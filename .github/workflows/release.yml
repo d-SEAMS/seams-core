@@ -46,6 +46,10 @@ jobs:
         env:
           TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            git fetch --depth 1 origin "$GITHUB_SHA"
+            git checkout "$GITHUB_SHA" -- ci/version
+          fi
           python3 -m venv "$RUNNER_TEMP/cogapp"
           "$RUNNER_TEMP/cogapp/bin/python" -m pip install 'cogapp==3.6.0'
           "$RUNNER_TEMP/cogapp/bin/python" -m cogapp -I ci/version --check @ci/version/files.txt
