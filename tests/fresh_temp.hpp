@@ -4,6 +4,7 @@
 #include <atomic>
 #include <filesystem>
 #include <string>
+#include <system_error>
 
 #if defined(_WIN32)
 #include <process.h>
@@ -33,5 +34,31 @@ inline std::filesystem::path freshDir() {
 inline std::filesystem::path freshFile(const std::string &name) {
   return freshDir() / name;
 }
+
+// Writers that use the process working directory share cij.txt, q3.txt
+// and q6.txt across parallel copies. A fresh child makes that directory
+// private to this process.
+class PrivateCwd {
+public:
+  PrivateCwd()
+      : root_(freshDir()), previous_(std::filesystem::current_path()) {
+    const auto cwd = root_ / "cwd";
+    std::filesystem::create_directories(cwd);
+    std::filesystem::current_path(cwd);
+  }
+
+  ~PrivateCwd() {
+    std::error_code ec;
+    std::filesystem::current_path(previous_, ec);
+    std::filesystem::remove_all(root_, ec);
+  }
+
+  PrivateCwd(const PrivateCwd &) = delete;
+  PrivateCwd &operator=(const PrivateCwd &) = delete;
+
+private:
+  std::filesystem::path root_;
+  std::filesystem::path previous_;
+};
 
 } // namespace dseams_test
