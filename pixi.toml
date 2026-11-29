@@ -359,10 +359,10 @@ chemparseplot = ">=1.8, <2"
 # cogapp regenerates and checks the version copies (ci/version/files.txt).
 # Its own environment, because the cogapp wheel installs a `cog` script that
 # would shadow cocogitto's `cog` in any environment that also runs cog bump.
-# linux-64 matches the release workflows. The other platforms stay on the
-# environments that build the engine.
+# The version copies are pure Python, so this environment is solved for
+# every workspace platform.
 [feature.version]
-platforms = ["linux-64"]
+platforms = ["linux-64", "osx-64", "osx-arm64"]
 
 [feature.version.dependencies]
 python = ">=3.11,<3.14"
