@@ -108,7 +108,16 @@ jobs:
           rustup toolchain install 1.88.0 --profile minimal
           rustup default 1.88.0
           meson subprojects download
-          meson setup build-dist -Dwith_tests=false -Dwith_chemfiles=disabled
+          # Pass an option only when this tag's meson_options.txt defines it.
+          # v2.13.0 has with_tests and does not have with_chemfiles.
+          opts=()
+          while IFS= read -r name; do
+            case "$name" in
+              with_tests) opts+=(-Dwith_tests=false) ;;
+              with_chemfiles) opts+=(-Dwith_chemfiles=disabled) ;;
+            esac
+          done < <(sed -n "s/^option('\\([^']*\\)'.*/\\1/p" meson_options.txt)
+          meson setup build-dist "${opts[@]}"
           meson dist -C build-dist --include-subprojects --formats gztar --no-tests
           mkdir -p dist
           cp "build-dist/meson-dist/seams-core-${VERSION}.tar.gz" dist/
