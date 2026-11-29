@@ -83,12 +83,22 @@ def version_paths(repo: Path) -> set[str]:
     return allowed
 
 
+# The notes hook also names the new series in these two indexes.
+NOTES_INDEXES = {
+    "docs/orgmode/index.org",
+    "docs/orgmode/reference/index.org",
+}
+
+
 def is_release_bump(repo: Path, changed: list[str]) -> bool:
     """A cut that touches the version copies and CHANGELOG.md, and nothing else."""
     if "CHANGELOG.md" not in changed or "meson.build" not in changed:
         return False
     allowed = version_paths(repo)
-    return all(path in allowed or NOTES_PATH.fullmatch(path) for path in changed)
+    return all(
+        path in allowed or path in NOTES_INDEXES or NOTES_PATH.fullmatch(path)
+        for path in changed
+    )
 
 
 def check_diff(repo: Path) -> int:

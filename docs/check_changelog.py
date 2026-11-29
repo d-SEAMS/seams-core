@@ -159,6 +159,60 @@ def ensure_series_page(version):
     )
 
 
+def link_series_page(version):
+    """Name the current series once in the reference toctree and the front page."""
+    series = minor_series(version)
+    entry = "release-{}".format(series)
+    reference = ROOT / "docs" / "orgmode" / "reference" / "index.org"
+    if reference.is_file():
+        text = reference.read_text(encoding="utf-8")
+        updated = text
+        link = "[[file:{}.org][{} release notes]]".format(entry, version)
+        row = re.compile(r"^(\| )\[\[file:{}\.org\]\[[^\]]*\]\]".format(re.escape(entry)), re.M)
+        if row.search(updated):
+            updated = row.sub(r"\1" + link, updated, count=1)
+        else:
+            lines = updated.splitlines()
+            spot = None
+            for index, line in enumerate(lines):
+                if line.startswith("| [[file:release-"):
+                    spot = index
+            if spot is not None:
+                lines.insert(
+                    spot + 1,
+                    "| {} | Changes in the {} series |".format(link, series),
+                )
+                updated = "\n".join(lines) + ("\n" if updated.endswith("\n") else "")
+        needle = "   {}".format(entry)
+        if needle not in updated.splitlines():
+            lines = updated.splitlines()
+            spot = None
+            for index, line in enumerate(lines):
+                if line.startswith("   release-"):
+                    spot = index
+            if spot is None:
+                for index, line in enumerate(lines):
+                    if line.startswith("   ../"):
+                        spot = index - 1
+                        break
+            if spot is not None:
+                lines.insert(spot + 1, needle)
+                updated = "\n".join(lines) + ("\n" if updated.endswith("\n") else "")
+        if updated != text:
+            reference.write_text(updated, encoding="utf-8")
+    front = ROOT / "docs" / "orgmode" / "index.org"
+    if front.is_file():
+        text = front.read_text(encoding="utf-8")
+        updated = re.sub(
+            r"\[\[file:reference/release-\d+\.\d+\.org\]\[The [\d.]+ notes\]\]",
+            "[[file:reference/{}.org][The {} notes]]".format(entry, version),
+            text,
+            count=1,
+        )
+        if updated != text:
+            front.write_text(updated, encoding="utf-8")
+
+
 def load_directory(directory, version, errors, found):
     for path in sorted(directory.iterdir()):
         if path.is_dir() and directory == FRAGMENTS:
@@ -462,15 +516,30 @@ def _root_for_minimum():
         return None
 
 
+def _root_fragment_count():
+    """How many top-level fragments the root release still has on disk."""
+    name = _root_for_minimum()
+    if not name:
+        return None
+    try:
+        _errors, found = load()
+    except (OSError, RuntimeError, ValueError, NameError):
+        return None
+    return name, sum(1 for item in found if item[0] == name)
+
+
 def check(fragments, text, version):
     errors = []
-    base_name = series_base(version)
-    if base_name == _root_for_minimum():
-        base = [item for item in fragments if item[0] == base_name]
-        if len(base) < MINIMUM_FRAGMENTS:
+    # The floor stays on the top-level fragment set, counted from disk.
+    # The notes passed in are only the current series, so a new minor
+    # with none of its own does not look empty.
+    counted = _root_fragment_count()
+    if counted is not None:
+        root_name, count = counted
+        if count < MINIMUM_FRAGMENTS:
             errors.append(
                 "expected at least {} towncrier fragments for {}, found {}".format(
-                    MINIMUM_FRAGMENTS, base_name, len(base)
+                    MINIMUM_FRAGMENTS, root_name, count
                 )
             )
     syntax, releases, parsed = parse(text)
@@ -565,6 +634,7 @@ def main(argv):
         NOTES.parent.mkdir(parents=True, exist_ok=True)
         NOTES.write_text(rendered)
         ensure_series_page(version)
+        link_series_page(version)
     with tempfile.TemporaryDirectory() as scratch:
         target = pathlib.Path(scratch) / NOTES.name if argv else NOTES
         target.parent.mkdir(parents=True, exist_ok=True)
