@@ -3,7 +3,9 @@
 """Render the 2.14 release notes from towncrier fragments and validate them.
 
 changelog.d is the only source. Top-level fragments are the 2.14.0 notes,
-and changelog.d/<X.Y.Z> holds each 2.14 patch release. The rendering has
+and changelog.d/<X.Y.Z> holds each 2.14 patch release. A directory newer
+than the version in meson.build is the next release: it can be staged
+before the bump, and it is not part of these 2.14 notes. The rendering has
 one section per release, newest first, and the newest must be the project
 version in meson.build. The docs build writes the rendering to
 docs/source/reference/release-2.14-notes.rst. ``--check`` writes it to a
@@ -100,15 +102,18 @@ def load():
     found = []
     if not FRAGMENTS.is_dir():
         return ["missing {}".format(FRAGMENTS.relative_to(ROOT))], []
+    current = version_key(project_version())
     load_directory(FRAGMENTS, SERIES_BASE, errors, found)
     for path in sorted(p for p in FRAGMENTS.iterdir() if p.is_dir()):
         version = path.name
         if not VERSION_DIR.fullmatch(version):
             errors.append("{} is not a release directory".format(path.relative_to(ROOT)))
             continue
-        if not version.startswith(SERIES + ".") or version_key(version) <= version_key(
+        patch = version.startswith(SERIES + ".") and version_key(version) > version_key(
             SERIES_BASE
-        ):
+        )
+        upcoming = version_key(version) > current
+        if not patch and not upcoming:
             errors.append(
                 "{} is not a {} patch release".format(path.relative_to(ROOT), SERIES)
             )
@@ -202,17 +207,25 @@ def section_bullets(section):
     return bullets
 
 
-def missing_versioned(changelog, fragments):
+def missing_versioned(changelog, fragments, current=None):
     """Versioned fragments whose towncrier bullet is absent from CHANGELOG.md.
 
     A match is an exact whole bullet equal to :func:`continuation_bullet`
     inside that version's release section. Substring and prefix matches do
-    not count, and internal whitespace is not folded away.
+    not count, and internal whitespace is not folded away. A directory newer
+    than ``current`` with no section yet is staged for the next bump.
     """
     missing = {}
+    current_key = version_key(current) if current else None
     for directory in sorted(path for path in fragments.iterdir() if path.is_dir()):
         version = directory.name
         if not VERSION_DIR.fullmatch(version):
+            continue
+        if (
+            current_key is not None
+            and version_key(version) > current_key
+            and changelog_section(changelog, version) == ""
+        ):
             continue
         bullets = set(section_bullets(changelog_section(changelog, version)))
         absent = [
@@ -387,7 +400,7 @@ def check(fragments, text, version):
     changelog_path = ROOT / "CHANGELOG.md"
     if changelog_path.is_file():
         absent = missing_versioned(
-            changelog_path.read_text(encoding="utf-8"), FRAGMENTS
+            changelog_path.read_text(encoding="utf-8"), FRAGMENTS, version
         )
         for release, missing_names in absent.items():
             errors.append(
@@ -429,12 +442,17 @@ def main(argv):
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    rendered = render(fragments)
+    notes = [
+        item
+        for item in fragments
+        if item[0] == SERIES_BASE or item[0].startswith(SERIES + ".")
+    ]
+    rendered = render(notes)
     with tempfile.TemporaryDirectory() as scratch:
         target = pathlib.Path(scratch) / NOTES.name if argv else NOTES
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(rendered)
-        errors = check(fragments, target.read_text(), version)
+        errors = check(notes, target.read_text(), version)
     if argv == ["--check"] and NOTES.is_file() and NOTES.read_text(encoding="utf-8") != rendered:
         errors.append(
             "{} differs from the fragment render".format(NOTES.relative_to(ROOT))
@@ -442,9 +460,9 @@ def main(argv):
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    releases, _items = ordered(fragments)
+    releases, _items = ordered(notes)
     counts = ", ".join(
-        "{} {}".format(ver, sum(1 for item in fragments if item[0] == ver)) for ver in releases
+        "{} {}".format(ver, sum(1 for item in notes if item[0] == ver)) for ver in releases
     )
     print(
         "{} release notes render {} fragments from {} ({})".format(

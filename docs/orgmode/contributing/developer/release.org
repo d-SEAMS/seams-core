@@ -47,7 +47,7 @@ the fragment directory.
 3. Run the bump from an environment that provides Meson, cogapp, and
    the notes builder. The pre-bump hooks use Meson's rewriter to set the source
    version, set the ship date in ~CITATION.cff~ and ~codemeta.json~,
-   regenerate ~ci/version/files.txt~, and build the notes for that version.
+   rewrite the copies listed in ~ci/version/files.txt~, and build the notes for that version.
    The hook writes that version's section from the fragments in its directory.
    With no fragments the section is the heading plus the ship date, and the
    2.14.0 files stay. Cocogitto commits the rendered changelog and creates the annotated tag.

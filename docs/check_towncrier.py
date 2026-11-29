@@ -3,11 +3,13 @@
 """Require every sourced CHANGELOG.md release section to be its towncrier draft.
 
 Top-level changelog.d fragments are the 2.14.0 release, and changelog.d/<X.Y.Z>
-holds each 2.14 patch release, as docs/check_changelog.py reads them. Each of
-those releases is rendered by towncrier from its own fragments, and its
-CHANGELOG.md section has to equal that draft: the same entries, under the same
-type headings, in towncrier order. A 2.14 patch-release section without a
-fragment directory fails, and so does a fragment directory without a section.
+holds each 2.14 patch release, as docs/check_changelog.py reads them. A
+directory newer than the project version can be staged before the bump and
+has no section yet. Each released directory is rendered by towncrier from
+its own fragments, and its CHANGELOG.md section has to equal that draft:
+the same entries, under the same type headings, in towncrier order. A 2.14
+patch-release section without a fragment directory fails, and so does a
+fragment directory without a section once that version is current.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from check_changelog import (  # noqa: E402
     SERIES,
     SERIES_BASE,
     VERSION_DIR,
+    project_version,
     version_key,
 )
 
@@ -332,10 +335,13 @@ def main():
         return 1
     changelog = CHANGELOG.read_text()
     dates = {version: date for version, date in RELEASE.findall(changelog)}
+    current = version_key(project_version())
     drafts = {}
     errors = []
     for version, paths in found.items():
         if version not in dates:
+            if version != SERIES_BASE and version_key(version) > current:
+                continue
             errors.append("CHANGELOG.md has no [{}] section for its fragments".format(version))
             continue
         text, error = draft(version, dates[version], paths, directory, template)

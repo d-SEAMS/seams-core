@@ -87,11 +87,23 @@ def selftest() -> int:
         tree = Path(tmp)
         fragment = tree / "changelog.d" / "9.9.9"
         fragment.mkdir(parents=True)
+        shipped = "SHIPPED_2144_BODY is already a changelog section."
         (tree / "changelog.d" / "+root-keep.fixed.md").write_text(root_body + "\n", encoding="utf-8")
+        shipped_dir = tree / "changelog.d" / "2.14.4"
+        shipped_dir.mkdir()
+        (shipped_dir / "+shipped.fixed.md").write_text(shipped + "\n", encoding="utf-8")
         (fragment / "+fresh.added.md").write_text(fresh + "\n", encoding="utf-8")
+        (fragment / "+second.changed.md").write_text("SECOND_UNRELEASED_BODY is also pending.\n", encoding="utf-8")
         (tree / "CHANGELOG.md").write_text("## [2.14.4] - 2026-11-25\n", encoding="utf-8")
         text, code = render(tree)
-        if code != 0 or fresh not in text or root_body in text or "## [2.14.4]" in text:
+        if (
+            code != 0
+            or fresh not in text
+            or "SECOND_UNRELEASED_BODY" not in text
+            or root_body in text
+            or shipped in text
+            or "## [2.14.4]" in text
+        ):
             sys.stderr.write(text)
             return 1
     print("preview shows only unreleased version fragments")

@@ -427,6 +427,20 @@ class ChangelogChecks(unittest.TestCase):
         self.fails("check_changelog.py", "changelog.d/2.13.5 is not a 2.14 patch release")
         self.fails("check_towncrier.py", "CHANGELOG.md has no [2.13.5] section for its fragments")
 
+    def test_next_minor_can_be_staged_before_the_bump(self):
+        body = "A note staged for the next minor release."
+        self.tree.write("changelog.d/2.15.0/+next-minor.added.md", body + "\n")
+        self.passes("check_changelog.py", "--check")
+        self.passes("check_towncrier.py")
+        text = self.tree.read("CHANGELOG.md")
+        at = RELEASE.search(text).start()
+        block = section("2.15.0", "2026-12-01", [("added", "next-minor", body)])
+        self.tree.write("CHANGELOG.md", text[:at] + block + "\n" + text[at:])
+        self.passes("check_towncrier.py")
+        self.passes("check_changelog.py", "--check")
+        self.tree.edit_section("2.15.0", lambda current: current.replace(body, body + " mismatch"))
+        self.fails("check_towncrier.py", "2.15.0")
+
     def test_directory_that_is_not_a_release(self):
         self.tree.write("changelog.d/notes/+control.fixed.md", "A fix in a stray directory.\n")
         self.fails("check_changelog.py", "changelog.d/notes is not a release directory")

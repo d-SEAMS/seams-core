@@ -116,10 +116,12 @@ python3 scripts/gen_llms_txt.py
 - Conventional Commits: `feat:`, `fix:`, `docs:`, `test:`, `build:`,
   `ci:`, `refactor:`, `perf:`, `chore:`, with a scope where it helps
   (`fix(cages): ...`). One logical change per commit.
-- Every user-visible change adds a fragment `changelog.d/+slug.<type>.md`
-  with type `added`, `changed`, `deprecated`, `removed`, `fixed` or
-  `security`, in the same commit. The release cut renders them with
-  towncrier.
+- Every user-visible change adds a fragment
+  `changelog.d/<version>/+slug.<type>.md` with type `added`, `changed`,
+  `deprecated`, `removed`, `fixed` or `security`, in the same commit.
+  `<version>` is the release that change will ship in. Files at the top
+  of `changelog.d` are the 2.14.0 set. The release cut reads
+  `changelog.d/<version>` and does not read a new file at the top.
 - ASCII punctuation in source, docs and commit messages.
 
 ## Releases
