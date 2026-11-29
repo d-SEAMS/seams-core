@@ -633,6 +633,52 @@ class ChangelogChecks(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn("docs/orgmode/index.org has no since clause to update", output)
 
+    def test_missing_since_clause_uses_posix_separators(self):
+        self.tree.add_release(
+            "2.15.0",
+            "2026-12-03",
+            [("added", "since-posix", "A note when the since path uses Windows separators.")],
+        )
+        front = "docs/orgmode/index.org"
+        target = self.tree.path / front
+        target.parent.mkdir(parents=True, exist_ok=True)
+        text = (ROOT / front).read_text(encoding="utf-8")
+        removed, count = re.subn(
+            r"\[\[file:reference/release-\d+\.\d+\.org\]\[The [\d.]+ notes\]\]"
+            r" are the changes\nsince [\d.]+\.\n?",
+            "",
+            text,
+            count=1,
+        )
+        self.assertEqual(count, 1)
+        target.write_text(removed, encoding="utf-8")
+        probe = (
+            "import pathlib\n"
+            "import sys\n"
+            "from pathlib import PureWindowsPath\n"
+            "sys.path.insert(0, 'docs')\n"
+            "import check_changelog as c\n"
+            "original = pathlib.Path.relative_to\n"
+            "def windows_relative(self, *args, **kwargs):\n"
+            "    rel = original(self, *args, **kwargs)\n"
+            "    return PureWindowsPath(*rel.parts)\n"
+            "pathlib.Path.relative_to = windows_relative\n"
+            "errors = c.link_series_page(c.project_version())\n"
+            "sys.stdout.write('\\n'.join(errors))\n"
+            "if not errors:\n"
+            "    sys.exit(1)\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", probe],
+            cwd=str(self.tree.path),
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.stdout, "docs/orgmode/index.org has no since clause to update")
+        self.assertNotIn("\\", done.stdout)
+
     def test_directory_that_is_not_a_release(self):
         self.tree.write("changelog.d/notes/+control.fixed.md", "A fix in a stray directory.\n")
         self.fails("check_changelog.py", "changelog.d/notes is not a release directory")
