@@ -6,6 +6,7 @@ Each case copies the changelog sources into a scratch tree, changes one
 thing, and runs the checkers there as the docs suite runs them.
 """
 
+import importlib.util
 import re
 import shutil
 import subprocess
@@ -15,18 +16,15 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = (
-    "CHANGELOG.md",
-    "meson.build",
-    "towncrier.toml",
-    "docs/check_changelog.py",
-    "docs/check_towncrier.py",
-    "docs/towncrier.md",
-    "docs/orgmode/reference/release-2.14.org",
-    "scripts/project_version.py",
-)
-NOTES = "docs/source/reference/release-2.14-notes.rst"
-PAGE = "docs/orgmode/reference/release-2.14.org"
+
+
+def series_of(version):
+    return ".".join(version.split(".")[:2])
+
+
+def next_minor(version):
+    major, minor, _patch = (int(part) for part in version.split("."))
+    return "{}.{}.0".format(major, minor + 1)
 HEADINGS = {
     "added": "Added",
     "changed": "Changed",
@@ -40,14 +38,29 @@ RELEASE = re.compile(r"^## \[(\d+\.\d+\.\d+)\] - \d{4}-\d{2}-\d{2}$", re.M)
 sys.path.insert(0, str(ROOT / "scripts"))
 from project_version import project_version  # noqa: E402
 
+CURRENT = project_version()
+SERIES = series_of(CURRENT)
+NEXT_MINOR = next_minor(CURRENT)
+NOTES = "docs/source/reference/release-{}-notes.rst".format(SERIES)
+PAGE = "docs/orgmode/reference/release-{}.org".format(SERIES)
+FILES = (
+    "CHANGELOG.md",
+    "meson.build",
+    "towncrier.toml",
+    "docs/check_changelog.py",
+    "docs/check_towncrier.py",
+    "docs/towncrier.md",
+    PAGE,
+    "scripts/project_version.py",
+)
+
 
 def bump(version, step):
     major, minor, patch = (int(part) for part in version.split("."))
     return "{}.{}.{}".format(major, minor, patch + step)
 
 
-# The control releases follow the current one: 2.14.1 and 2.14.2 on a 2.14.0 tree.
-CURRENT = project_version()
+# The control releases follow the current one.
 P1, P2, P3 = (bump(CURRENT, step) for step in (1, 2, 3))
 FIRST_P1 = "The {} control fix is sourced from changelog.d/{}.".format(P1, P1)
 SECOND_P1 = "The {} control change is sourced from changelog.d/{}.".format(P1, P1)
@@ -108,22 +121,48 @@ class Tree:
         self.write("CHANGELOG.md", text[:start] + change(text[start:end]) + text[end:])
 
     def set_version(self, version):
-        meson = re.sub(
-            r"^(\s*version:\s*')[^']+'",
-            r"\g<1>{}'".format(version),
-            self.read("meson.build"),
-            count=1,
-            flags=re.M,
+        spec = importlib.util.spec_from_file_location(
+            "project_version_copy", self.path / "scripts" / "project_version.py"
         )
-        self.write("meson.build", meson)
-        page = re.sub(
-            r"^#\+TITLE: .*$",
-            "#+TITLE: {} release notes".format(version),
-            self.read(PAGE),
-            count=1,
-            flags=re.M,
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.write(
+            "meson.build",
+            module.replace_project_version(self.read("meson.build"), version),
         )
-        self.write(PAGE, page)
+        series = series_of(version)
+        page = "docs/orgmode/reference/release-{}.org".format(series)
+        notes = "release-{}-notes.rst".format(series)
+        include = ".. include:: {}".format(notes)
+        if (self.path / page).is_file():
+            text = re.sub(
+                r"^#\+TITLE:.*$",
+                "#+TITLE: {} release notes".format(version),
+                self.read(page),
+                count=1,
+                flags=re.M,
+            )
+            if include not in text:
+                text = text.rstrip() + "\n\n#+begin_export rst\n{}\n#+end_export\n".format(include)
+            self.write(page, text)
+        else:
+            self.write(
+                page,
+                "\n".join(
+                    [
+                        "#+TITLE: {} release notes".format(version),
+                        "#+OPTIONS: toc:nil num:nil",
+                        "",
+                        "These notes describe the user-visible changes in this release.",
+                        "",
+                        "#+begin_export rst",
+                        include,
+                        "#+end_export",
+                        "",
+                    ]
+                )
+                + "\n",
+            )
 
     def add_release(self, version, date, entries, changelog=True):
         for typ, slug, body in entries:
@@ -384,10 +423,33 @@ class ChangelogChecks(unittest.TestCase):
 
     def test_newest_heading_is_not_the_project_version(self):
         self.tree.patch_releases()
-        self.tree.set_version(P1)
-        self.fails(
-            "check_changelog.py",
-            "newest release heading is {}, meson.build version is {}".format(P2, P1),
+        probe = (
+            "import sys\n"
+            "sys.path.insert(0, 'docs')\n"
+            "import check_changelog as c\n"
+            "assert c.main(['--check']) == 0\n"
+            "errors, fragments = c.load()\n"
+            "version = c.project_version()\n"
+            "base = c.version_key(c.series_base(version))\n"
+            "current = c.version_key(version)\n"
+            "series = c.minor_series(version) + '.'\n"
+            "notes = [item for item in fragments if item[0].startswith(series) and base <= c.version_key(item[0]) <= current]\n"
+            "good = c.render(notes, version)\n"
+            "older = '{older}'\n"
+            "bad = good.replace(version + '\\n' + ('-' * len(version)), older + '\\n' + ('-' * len(older)), 1)\n"
+            "print('|'.join(c.check(notes, bad, version)))\n"
+        ).format(older=P1)
+        done = subprocess.run(
+            [sys.executable, "-c", probe],
+            cwd=str(self.tree.path),
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(
+            "newest release heading is {}, meson.build version is {}".format(P1, P2),
+            done.stdout,
         )
 
     def test_page_title_is_not_the_project_version(self):
@@ -424,22 +486,37 @@ class ChangelogChecks(unittest.TestCase):
 
     def test_directory_outside_the_series(self):
         self.tree.write("changelog.d/2.13.5/+control.fixed.md", "A fix for another series.\n")
-        self.fails("check_changelog.py", "changelog.d/2.13.5 is not a 2.14 patch release")
+        self.fails(
+            "check_changelog.py",
+            "changelog.d/2.13.5 is not a {} patch release".format(SERIES),
+        )
         self.fails("check_towncrier.py", "CHANGELOG.md has no [2.13.5] section for its fragments")
 
     def test_next_minor_can_be_staged_before_the_bump(self):
         body = "A note staged for the next minor release."
-        self.tree.write("changelog.d/2.15.0/+next-minor.added.md", body + "\n")
+        self.tree.write("changelog.d/{}/+next-minor.added.md".format(NEXT_MINOR), body + "\n")
         self.passes("check_changelog.py", "--check")
         self.passes("check_towncrier.py")
         text = self.tree.read("CHANGELOG.md")
         at = RELEASE.search(text).start()
-        block = section("2.15.0", "2026-12-01", [("added", "next-minor", body)])
+        block = section(NEXT_MINOR, "2026-12-01", [("added", "next-minor", body)])
         self.tree.write("CHANGELOG.md", text[:at] + block + "\n" + text[at:])
         self.passes("check_towncrier.py")
         self.passes("check_changelog.py", "--check")
-        self.tree.edit_section("2.15.0", lambda current: current.replace(body, body + " mismatch"))
-        self.fails("check_towncrier.py", "2.15.0")
+        self.tree.edit_section(NEXT_MINOR, lambda current: current.replace(body, body + " mismatch"))
+        self.fails("check_towncrier.py", NEXT_MINOR)
+
+    def test_current_minor_is_part_of_the_series(self):
+        body = "A note for the minor that is now current."
+        self.tree.write("changelog.d/{}/+now-current.added.md".format(NEXT_MINOR), body + "\n")
+        text = self.tree.read("CHANGELOG.md")
+        at = RELEASE.search(text).start()
+        block = section(NEXT_MINOR, "2026-12-01", [("added", "now-current", body)])
+        self.tree.write("CHANGELOG.md", text[:at] + block + "\n" + text[at:])
+        self.tree.set_version(NEXT_MINOR)
+        output = self.passes("check_changelog.py", "--check")
+        self.assertIn(NEXT_MINOR, output)
+        self.passes("check_towncrier.py")
 
     def test_directory_that_is_not_a_release(self):
         self.tree.write("changelog.d/notes/+control.fixed.md", "A fix in a stray directory.\n")

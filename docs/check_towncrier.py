@@ -2,14 +2,16 @@
 # Copyright (c) d-SEAMS developers
 """Require every sourced CHANGELOG.md release section to be its towncrier draft.
 
-Top-level changelog.d fragments are the 2.14.0 release, and changelog.d/<X.Y.Z>
-holds each 2.14 patch release, as docs/check_changelog.py reads them. A
-directory newer than the project version can be staged before the bump and
-has no section yet. Each released directory is rendered by towncrier from
-its own fragments, and its CHANGELOG.md section has to equal that draft:
-the same entries, under the same type headings, in towncrier order. A 2.14
-patch-release section without a fragment directory fails, and so does a
-fragment directory without a section once that version is current.
+Top-level changelog.d fragments are the base release that has no version
+directory, and changelog.d/<X.Y.Z> holds each later release, as
+docs/check_changelog.py reads them. The current series is the major.minor
+of the project version. A directory newer than that version can be staged
+before the bump and has no section yet. Each released directory is rendered
+by towncrier from its own fragments, and its CHANGELOG.md section has to
+equal that draft: the same entries, under the same type headings, in
+towncrier order. A patch-release section in the current series without a
+fragment directory fails, and so does a fragment directory without a
+section once that version is current.
 """
 
 from __future__ import annotations
@@ -34,10 +36,11 @@ sys.path.insert(0, str(ROOT / "docs"))
 from check_changelog import (  # noqa: E402
     IGNORED,
     MINIMUM_FRAGMENTS,
-    SERIES,
-    SERIES_BASE,
     VERSION_DIR,
+    minor_series,
     project_version,
+    root_version,
+    series_base,
     version_key,
 )
 
@@ -58,7 +61,7 @@ def sources(fragments):
     """Return (errors, {version: [fragment paths]}) for each sourced release."""
     errors = []
     found = {
-        SERIES_BASE: sorted(
+        root_version(fragments): sorted(
             path for path in fragments.iterdir() if path.is_file() and path.name not in IGNORED
         )
     }
@@ -272,10 +275,13 @@ def changelog_errors(drafts, changelog):
             errors.append("CHANGELOG.md repeats the [{}] heading".format(version))
     if headings != sorted(headings, key=version_key, reverse=True):
         errors.append("CHANGELOG.md releases are not newest first: {}".format(headings))
+    current_version = project_version()
+    series = minor_series(current_version)
+    base = series_base(current_version)
     for version in headings:
         if (
-            version.startswith(SERIES + ".")
-            and version_key(version) > version_key(SERIES_BASE)
+            version.startswith(series + ".")
+            and version_key(version) > version_key(base)
             and version not in drafts
         ):
             errors.append(
@@ -327,9 +333,10 @@ def main():
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    if len(found[SERIES_BASE]) < MINIMUM_FRAGMENTS:
+    base = root_version(fragments)
+    if len(found[base]) < MINIMUM_FRAGMENTS:
         print(
-            "{} lost fragments ({})".format(directory, len(found[SERIES_BASE])),
+            "{} lost fragments ({})".format(directory, len(found[base])),
             file=sys.stderr,
         )
         return 1
@@ -340,7 +347,7 @@ def main():
     errors = []
     for version, paths in found.items():
         if version not in dates:
-            if version != SERIES_BASE and version_key(version) > current:
+            if version != base and version_key(version) > current:
                 continue
             errors.append("CHANGELOG.md has no [{}] section for its fragments".format(version))
             continue
