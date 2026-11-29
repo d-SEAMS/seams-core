@@ -8,7 +8,7 @@ include(joinpath(YGGDRASIL_DIR, "platforms", "macos_sdks.jl"))
 
 name = "libseams"
 # [[[cog import seams_version as v; cog.outl(f'version = v"{v.VERSION}"')]]]
-version = v"2.14.4"
+version = v"2.15.0"
 # [[[end]]]
 
 # BinaryBuilder refuses GitHub's generated archives, and seams-core publishes

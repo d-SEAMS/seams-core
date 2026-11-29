@@ -6,7 +6,7 @@ compatibility: "The engine builds with Meson. Python is the package pydseamslib.
 metadata:
   author: d-SEAMS
   # [[[cog import seams_version as v; cog.outl("  " + "version" + ": \"" + v.VERSION + "\"")]]]
-  version: "2.14.4"
+  version: "2.15.0"
   # [[[end]]]
 ---
 
