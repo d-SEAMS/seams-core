@@ -1,1 +1,1 @@
-`meson test` now builds the ring benchmark it runs on a fresh build directory.
+A fresh build directory builds the ring benchmark before the suite runs it.

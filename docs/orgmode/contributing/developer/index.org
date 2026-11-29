@@ -56,8 +56,8 @@ The fragment directory README has the file name.
 
 * Commits
 
-Conventional Commits: ~feat:~ bumps minor, ~fix:~ and ~perf:~ bump patch,
-and a breaking change marked with ~!~ bumps major. ~docs:~, ~test:~,
+Conventional Commits: ~feat:~ bumps minor, ~fix:~ bumps patch,
+and a breaking change marked with ~!~ bumps major. ~perf:~, ~docs:~, ~test:~,
 ~build:~, ~ci:~, ~chore:~, ~style:~ and ~refactor:~ do not bump.
 ~cog.toml~ sets ~tag_prefix~ to ~v~ and leaves the changelog to
 the notes builder.

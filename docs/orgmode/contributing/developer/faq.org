@@ -1,7 +1,7 @@
 #+TITLE: Release questions
 #+OPTIONS: toc:nil num:nil
 
-What stalled 2.14.1, and the checks that stay out of the meson suite.
+How a release tag is rebuilt, and the checks that stay out of the meson suite.
 The cut itself is [[file:release.org][release.org]].
 
 * Why the manylinux glibc 2.28 job exited 128
@@ -50,7 +50,7 @@ normal trigger; dispatch is the rebuild path and does not create a tag.
 
 A lookup of PyPI, conda-forge, crates.io or CRAN does not belong in
 the Meson suite. The suite runs offline. A registry that is slow, or a
-package that is not published yet, fails or hangs the test, and the
+package the lookup cannot resolve, fails or hangs the test, and the
 release sits in the queue behind it.
 
 Registry and release-tool checks stay in their own jobs. ~version-drift~

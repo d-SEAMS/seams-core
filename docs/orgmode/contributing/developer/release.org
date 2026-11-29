@@ -34,34 +34,33 @@ the fragment directory.
    cog bump --auto --dry-run
    #+end_example
 
-   Conventional commits may make ~--auto~ choose a minor release. Pin the
-   intended post-2.14.2 patch:
-
-   #+begin_example
-   cog bump --version 2.14.3 --dry-run
-   #+end_example
-
-   That prints ~v2.14.3~.
+   ~--auto~ follows the commit types in ~cog.toml~. A ~feat:~ commit
+   selects a minor bump, a ~fix:~ commit selects a patch bump, and a
+   breaking change marked with ~!~ selects a major bump. ~perf:~ does
+   not select a bump. The dry-run prints the next unreleased tag, the
+   same tag a later ~--auto~ will create. It does not print ~v2.14.3~:
+   that tag already exists and is below the version in ~meson.build~.
 
 3. Run the bump from an environment that provides Meson, cogapp, and
    the notes builder. The pre-bump hooks use Meson's rewriter to set the source
    version, set the ship date in ~CITATION.cff~ and ~codemeta.json~,
-   regenerate ~ci/version/files.txt~, and run the notes builder. Cocogitto
-   commits the rendered changelog and creates the annotated tag.
+   regenerate ~ci/version/files.txt~, and build the notes for that version.
+   Cocogitto commits the rendered changelog and creates the annotated tag.
 
    #+begin_example
-   cog bump --version 2.14.3
+   cog bump --auto
    #+end_example
 
-   Cocogitto creates the bump commit and annotated ~v2.14.3~ tag. Do not
-   create a second tag by hand.
+   Cocogitto creates the bump commit and the annotated tag from the
+   rule above. Do not create a second tag by hand.
 
-4. Check the metadata, copies, and tag.
+4. Check the metadata, copies, and tag. Replace ~vX.Y.Z~ with the tag
+   the dry-run printed.
 
    #+begin_example
-   python3 scripts/check_release_version.py --tag v2.14.3
+   python3 scripts/check_release_version.py --tag vX.Y.Z
    pixi run --frozen -e version version-drift
-   git rev-parse v2.14.3^{commit}
+   git rev-parse vX.Y.Z^{commit}
    git rev-parse HEAD
    #+end_example
 
@@ -89,7 +88,9 @@ binding and is not locked to this number.
 * A fix on top of a release
 
 Branch from the tag, add a ~fix:~ commit and a fragment, and
-~cog bump --auto~. With the tag in place, that is the next patch.
+~cog bump --auto~. The rule is the same one as the dry-run: a branch
+whose commits select only a patch bump gets the next patch, and a
+~feat:~ commit on that branch selects a minor bump.
 
 * What this replaces
 
