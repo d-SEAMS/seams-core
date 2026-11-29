@@ -85,9 +85,11 @@ jobs:
         run: |
           set -euxo pipefail
           # The version step overlays ci/version from the workflow commit.
-          # Put the tag's copy back so meson dist sees the tag tree.
+          # Released tags have no such directory, so checking that path
+          # back out does not match. Reset to the tag. meson dist still
+          # refuses a dirty tree.
           if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
-            git checkout HEAD -- ci/version
+            git reset --hard HEAD
           fi
           git diff-index --quiet HEAD
           sudo apt-get update
