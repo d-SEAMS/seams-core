@@ -62,6 +62,23 @@ def bump(version, step):
 
 # The control releases follow the current one.
 P1, P2, P3 = (bump(CURRENT, step) for step in (1, 2, 3))
+
+# The since clause of a series page names the .0 release of the series before
+# it. These are cogapp copies of the Meson project version; a bump rewrites
+# them (ci/version/files.txt).
+# [[[cog
+# import seams_version as v
+# major, minor, _ = (int(part) for part in v.VERSION.split("."))
+# cog.outl(f'BASE = "{major}.{minor}.0"')
+# cog.outl(f'PREV_BASE = "{major}.{minor - 1}.0"')
+# cog.outl(f'NEXT_SERIES = "{major}.{minor + 1}"')
+# cog.outl(f'NEXT_MAJOR = "{major + 1}.0.0"')
+# ]]]
+BASE = "2.15.0"
+PREV_BASE = "2.14.0"
+NEXT_SERIES = "2.16"
+NEXT_MAJOR = "3.0.0"
+# [[[end]]]
 FIRST_P1 = "The {} control fix is sourced from changelog.d/{}.".format(P1, P1)
 SECOND_P1 = "The {} control change is sourced from changelog.d/{}.".format(P1, P1)
 ONLY_P2 = "The {} control fix is sourced from changelog.d/{}.".format(P2, P2)
@@ -551,69 +568,69 @@ class ChangelogChecks(unittest.TestCase):
 
     def test_minor_series_since_baseline(self):
         self.tree.add_release(
-            "2.15.0",
-            "2026-12-03",
-            [("added", "since-215", "A note for the 2.15.0 series.")],
+            NEXT_MINOR,
+            "2099-12-03",
+            [("added", "since-minor", "A note for the next minor series.")],
         )
         front = install_front_page(self.tree)
         self.passes("check_changelog.py")
         self.assertIn(
-            "[[file:reference/release-2.15.org][The 2.15.0 notes]] are the changes\n"
-            "since 2.14.0.",
+            "[[file:reference/release-{}.org][The {} notes]] are the changes\n"
+            "since {}.".format(NEXT_SERIES, NEXT_MINOR, BASE),
             self.tree.read(front),
         )
 
     def test_patch_release_since_baseline(self):
         self.tree.add_release(
-            "2.14.5",
-            "2026-12-03",
-            [("added", "since-2145", "A note for the 2.14.5 patch.")],
+            P1,
+            "2099-12-03",
+            [("added", "since-patch", "A note for the next patch.")],
         )
         front = install_front_page(self.tree)
         self.passes("check_changelog.py")
         self.assertIn(
-            "[[file:reference/release-2.14.org][The 2.14.5 notes]] are the changes\n"
-            "since 2.13.0.",
+            "[[file:reference/release-{}.org][The {} notes]] are the changes\n"
+            "since {}.".format(SERIES, P1, PREV_BASE),
             self.tree.read(front),
         )
 
     def test_major_bump_since_previous_series(self):
         self.tree.add_release(
-            "3.0.0",
-            "2026-12-03",
-            [("added", "since-300", "A note for the 3.0.0 series.")],
+            NEXT_MAJOR,
+            "2099-12-03",
+            [("added", "since-major", "A note for the next major series.")],
         )
         front = install_front_page(self.tree)
         self.passes("check_changelog.py")
         text = self.tree.read(front)
         self.assertIn(
-            "[[file:reference/release-3.0.org][The 3.0.0 notes]] are the changes\n"
-            "since 2.14.0.",
+            "[[file:reference/release-{}.org][The {} notes]] are the changes\n"
+            "since {}.".format(series_of(NEXT_MAJOR), NEXT_MAJOR, BASE),
             text,
         )
         self.assertNotIn("-1.0", text)
 
     def test_crlf_front_page_since_clause(self):
         self.tree.add_release(
-            "2.15.0",
-            "2026-12-03",
+            NEXT_MINOR,
+            "2099-12-03",
             [("added", "since-crlf", "A note for a CRLF front page.")],
         )
         front = install_front_page(self.tree, newline="\r\n")
         self.passes("check_changelog.py")
         updated = (self.tree.path / front).read_bytes()
         self.assertIn(
-            b"[[file:reference/release-2.15.org][The 2.15.0 notes]] are the changes\r\n"
-            b"since 2.14.0.",
+            "[[file:reference/release-{}.org][The {} notes]] are the changes\r\n"
+            "since {}.".format(NEXT_SERIES, NEXT_MINOR, BASE).encode(),
             updated,
         )
-        self.assertNotIn(b"since 2.13.0.", updated)
+        self.assertNotIn("since {}.".format(PREV_BASE).encode(), updated)
         self.assertNotIn(b"are the changes\nsince", updated)
 
     def test_missing_since_clause_is_an_error(self):
         self.tree.add_release(
-            "2.15.0",
-            "2026-12-03",
+            NEXT_MINOR,
+            "2099-12-03",
             [("added", "since-absent", "A note when the since clause is absent.")],
         )
         front = "docs/orgmode/index.org"
@@ -635,8 +652,8 @@ class ChangelogChecks(unittest.TestCase):
 
     def test_missing_since_clause_uses_posix_separators(self):
         self.tree.add_release(
-            "2.15.0",
-            "2026-12-03",
+            NEXT_MINOR,
+            "2099-12-03",
             [("added", "since-posix", "A note when the since path uses Windows separators.")],
         )
         front = "docs/orgmode/index.org"
