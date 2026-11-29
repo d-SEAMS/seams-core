@@ -10,6 +10,7 @@ build the new section from changelog.d/<version>.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,23 @@ VERSION = "9.9.9"
 ROOT_BODY = "ROOT_KEEP_BODY stays with the 2.14.0 fragments."
 PATCH_BODY = "OLD_PATCH_BODY stays in the 2.14.4 directory."
 FRESH_BODY = "FRESH_FRAGMENT_BODY is the note for the version being cut."
+SHIP = "2026-12-01"
+
+
+def git_env() -> dict[str, str]:
+    """Drop inherited identity so the fixture commit has to pass its own."""
+    env = os.environ.copy()
+    for key in (
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL",
+        "EMAIL",
+    ):
+        env.pop(key, None)
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_CONFIG_SYSTEM"] = os.devnull
+    return env
 
 
 def notes_hook() -> str:
@@ -78,10 +96,15 @@ def main() -> int:
             "## [2.14.4] - 2026-11-25\n\n### Fixed\n\n- {}\n".format(PATCH_BODY),
         )
         git = ["git", "-C", str(tree)]
-        subprocess.run(git + ["init", "-q"], check=True)
-        subprocess.run(git + ["add", "."], check=True)
-        subprocess.run(git + ["commit", "-q", "-m", "fixture"], check=True)
-        ran = subprocess.run(hook, shell=True, cwd=tree, text=True, capture_output=True)
+        env = git_env()
+        subprocess.run(git + ["init", "-q"], check=True, env=env)
+        subprocess.run(git + ["add", "."], check=True, env=env)
+        subprocess.run(
+            git + ["-c", "user.name=seams-test", "-c", "user.email=seams-test@invalid", "commit", "-q", "-m", "fixture"],
+            check=True,
+            env=env,
+        )
+        ran = subprocess.run(hook, shell=True, cwd=tree, text=True, capture_output=True, env=env)
         changelog = (tree / "CHANGELOG.md").read_text(encoding="utf-8")
         fresh = section(changelog, VERSION)
         problems = []
@@ -104,6 +127,41 @@ def main() -> int:
             sys.stderr.write("\n".join(problems) + "\n")
             return 1
     print("bump keeps the 2.14.0 fragments and drafts the version directory")
+    return heading_without_fragments()
+
+
+def heading_without_fragments() -> int:
+    """A version with no fragments still gets a heading dated like the citation."""
+    script = ROOT / "scripts" / "assemble_release_changelog.py"
+    with tempfile.TemporaryDirectory(prefix="seams-empty-") as tmp:
+        tree = Path(tmp)
+        write(tree / "scripts" / "assemble_release_changelog.py", script.read_text(encoding="utf-8"))
+        write(tree / "changelog.d" / "+root-keep.fixed.md", ROOT_BODY + "\n")
+        write(tree / "CITATION.cff", 'date-released: "{}"\n'.format(SHIP))
+        write(
+            tree / "CHANGELOG.md",
+            "# Changelog\n\n<!-- towncrier release notes start -->\n\n"
+            "## [2.14.4] - 2026-11-25\n",
+        )
+        ran = subprocess.run(
+            [sys.executable, str(tree / "scripts" / "assemble_release_changelog.py"), VERSION],
+            cwd=tree,
+            text=True,
+            capture_output=True,
+        )
+        changelog = (tree / "CHANGELOG.md").read_text(encoding="utf-8")
+        problems = []
+        if ran.returncode != 0:
+            problems.append("empty version exited {}".format(ran.returncode))
+        if "## [{}] - {}".format(VERSION, SHIP) not in changelog:
+            problems.append("missing heading for the ship date")
+        if not (tree / "changelog.d" / "+root-keep.fixed.md").is_file():
+            problems.append("empty version removed the 2.14.0 root")
+        if problems:
+            sys.stderr.write(ran.stdout + ran.stderr)
+            sys.stderr.write("\n".join(problems) + "\n")
+            return 1
+    print("empty version writes the heading and keeps the 2.14.0 root")
     return 0
 
 

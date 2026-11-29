@@ -12,6 +12,7 @@ changelog.d or in a version directory.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -25,13 +26,32 @@ FRAGMENT = re.compile(
 )
 
 
-def git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+def git(
+    repo: Path, *args: str, check: bool = True, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", "-C", str(repo), *args],
         check=check,
         capture_output=True,
         text=True,
+        env=env,
     )
+
+
+def fixture_env() -> dict[str, str]:
+    """A runner with no git identity in its config or environment."""
+    env = os.environ.copy()
+    for key in (
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL",
+        "EMAIL",
+    ):
+        env.pop(key, None)
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_CONFIG_SYSTEM"] = os.devnull
+    return env
 
 
 def resolve_base(repo: Path) -> str | None:
@@ -67,8 +87,20 @@ def check_diff(repo: Path) -> int:
 
 
 def commit(repo: Path, message: str) -> None:
-    git(repo, "add", ".")
-    git(repo, "commit", "-q", "-m", message)
+    env = fixture_env()
+    git(repo, "add", ".", env=env)
+    git(
+        repo,
+        "-c",
+        "user.name=seams-test",
+        "-c",
+        "user.email=seams-test@invalid",
+        "commit",
+        "-q",
+        "-m",
+        message,
+        env=env,
+    )
 
 
 def selftest() -> int:
