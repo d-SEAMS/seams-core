@@ -73,28 +73,31 @@ def _load_module(name: str, path: Path):
     return module
 
 
+def _project_version_module(root: Path):
+    script = root / "scripts" / "project_version.py"
+    spec = importlib.util.spec_from_file_location("project_version", script)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
 def _meson_project_version(root: Path) -> str:
-    text = (root / "meson.build").read_text(encoding="utf-8")
-    match = re.search(
-        r"^project\([^)]*?version:\s*'([0-9]+\.[0-9]+\.[0-9]+)'",
-        text,
-        re.M,
-    )
-    assert match, "meson.build has no project version"
-    return match.group(1)
+    try:
+        return _project_version_module(root).read_project_version(
+            (root / "meson.build").read_text(encoding="utf-8")
+        )
+    except RuntimeError as exc:
+        raise AssertionError("meson.build has no project version") from exc
 
 
 def _bump_meson(root: Path, version: str) -> None:
     meson_path = root / "meson.build"
     text = meson_path.read_text(encoding="utf-8")
-    updated, count = re.subn(
-        r"(^project\([^)]*?version:\s*')[^']+(')",
-        r"\g<1>" + version + r"\g<2>",
-        text,
-        count=1,
-        flags=re.M,
-    )
-    assert count == 1, "failed to bump meson.build version"
+    try:
+        updated = _project_version_module(root).replace_project_version(text, version)
+    except RuntimeError as exc:
+        raise AssertionError("failed to bump meson.build version") from exc
     meson_path.write_text(updated, encoding="utf-8")
 
 

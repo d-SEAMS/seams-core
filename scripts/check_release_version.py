@@ -35,6 +35,17 @@ def read(name):
     return (ROOT / name).read_text(encoding="utf-8")
 
 
+def meson_version():
+    """The project() version, through scripts/project_version.py."""
+    import importlib.util
+
+    script = ROOT / "scripts" / "project_version.py"
+    spec = importlib.util.spec_from_file_location("project_version", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.read_project_version(read("meson.build"))
+
+
 def codemeta_version(text):
     try:
         data = json.loads(text)
@@ -48,7 +59,7 @@ def codemeta_version(text):
 
 def versions():
     found = {
-        "meson.build": first(r"^project\([^)]*?version\s*:\s*'([^']+)'", read("meson.build"), "meson.build"),
+        "meson.build": meson_version(),
         "pixi.toml": first(r'^\[workspace\](?:\n(?!\[)[^\n]*)*?\nversion\s*=\s*"([^"]+)"', read("pixi.toml"), "pixi.toml"),
         "recipe/recipe.yaml": first(r'^context:(?:\n(?!\S)[^\n]*)*?\n\s+version:\s*"([^"]+)"', read("recipe/recipe.yaml"), "recipe/recipe.yaml"),
         "CITATION.cff": first(r'^version:\s*"?([^"\s]+)"?', read("CITATION.cff"), "CITATION.cff"),
