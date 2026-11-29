@@ -169,7 +169,8 @@ def vendored_rev_errors(root=None, pins=None):
 
 
 def _calls(text):
-    return sorted(set(re.findall(r"\b(seams_[A-Za-z0-9_]+)\s*\(", text)))
+    """``seams_*`` calls. A type in ``seams_status (*fn)`` is not a call."""
+    return sorted(set(re.findall(r"\b(seams_[A-Za-z0-9_]+)\s*\((?!\s*\*)", text)))
 
 
 def _brace_end(text, start):
@@ -211,8 +212,22 @@ def _local_function_bodies(root):
     return bodies
 
 
+def _local_callees(text, names):
+    """Names in ``names`` that ``text`` calls."""
+    found = set()
+    for name in names:
+        if re.search(r"\b" + re.escape(name) + r"\s*\(", text):
+            found.add(name)
+    return found
+
+
 def _resolved_c_calls(calls, bodies):
-    """Drop binding-local helpers and keep the ``seams.h`` calls they reach."""
+    """Drop binding-local helpers and keep the ``seams.h`` calls they reach.
+
+    A helper may call another function the package defines, such as
+    ``seams_capi_nframes`` calling ``dseams_count_con_frames``. Follow that
+    call too, and keep the ``seams.h`` call at the end of the chain.
+    """
     resolved = set()
     pending = set(calls)
     seen = set()
@@ -222,7 +237,9 @@ def _resolved_c_calls(calls, bodies):
             continue
         seen.add(name)
         if name in bodies:
-            pending.update(_calls(bodies[name]))
+            body = bodies[name]
+            pending.update(_calls(body))
+            pending.update(_local_callees(body, bodies))
             continue
         resolved.add(name)
     return resolved
@@ -716,7 +733,8 @@ def languages():
                 "The title, ``@param``, ``@return``, and ``@examples`` lines are the "
                 "roxygen block above each function. "
                 "The C column is the ``seams.h`` call. A helper defined in the "
-                "package is followed to that call, so ``nframes`` lists "
+                "package is followed to that call. ``nframes`` follows "
+                "``seams_capi_nframes`` through ``dseams_count_con_frames`` to "
                 "``seams_path_nframes``."
             ),
             "lang": "r",
