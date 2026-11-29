@@ -1444,6 +1444,24 @@ if get_option('with_cli') and get_option('with_tests')
     suite: 'docs',
     timeout: 60)
   test(
+    'release_bump_fragments',
+    python3,
+    args: [meson.project_source_root() / 'docs' / 'test_release_bump.py'],
+    suite: 'release',
+    timeout: 60)
+  test(
+    'branch_fragments',
+    python3,
+    args: [meson.project_source_root() / 'scripts' / 'check_branch_fragments.py', '--selftest'],
+    suite: 'release',
+    timeout: 60)
+  test(
+    'present_version_copies',
+    python3,
+    args: [meson.project_source_root() / 'ci' / 'version' / 'present_copies.py', '--selftest'],
+    suite: 'release',
+    timeout: 60)
+  test(
     'docs_changelog_controls',
     python3,
     args: [meson.project_source_root() / 'docs' / 'test_changelog_checks.py'],

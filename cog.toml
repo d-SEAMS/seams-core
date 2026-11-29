@@ -11,7 +11,7 @@ skip_untracked = false
 pre_bump_hooks = [
   "meson rewrite kwargs set project / version {{version}}",
   "SEAMS_RELEASE_DATE=$(date +%F) python3 -m cogapp -I ci/version -r @ci/version/files.txt",
-  "towncrier build --yes --version {{version}}",
+  "python3 scripts/assemble_release_changelog.py {{version}}",
 ]
 post_bump_hooks = [
   "pixi run --frozen -e version version-drift",

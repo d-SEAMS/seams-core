@@ -11,5 +11,6 @@ Types (Keep a Changelog): `added`, `changed`, `deprecated`, `removed`,
 towncrier create -c "Short present-tense note." +slug.added.md
 ```
 
-The release cut is `towncrier build --version X.Y.Z`. That writes
-`CHANGELOG.md` and removes the consumed fragments.
+The release cut reads `changelog.d/<version>` and writes that section
+into `CHANGELOG.md`. It leaves the 2.14.0 fragments at the top of this
+directory in place.

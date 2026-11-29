@@ -10,6 +10,8 @@ name: Release
 # docs/examples/quickstart.c with pkg-config, and run it on an ice frame.
 # The upload waits for both jobs.
 # workflow_dispatch rebuilds an existing tag from that tag's tree.
+# That rebuild checks the version copies the tag contains. A tag push
+# checks every path in ci/version/files.txt.
 # GITHUB_TOKEN is the only credential;
 # nothing is published to a package registry.
 on:
@@ -52,7 +54,17 @@ jobs:
           fi
           python3 -m venv "$RUNNER_TEMP/cogapp"
           "$RUNNER_TEMP/cogapp/bin/python" -m pip install 'cogapp==3.6.0'
-          "$RUNNER_TEMP/cogapp/bin/python" -m cogapp -I ci/version --check @ci/version/files.txt
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            python3 ci/version/present_copies.py > "$RUNNER_TEMP/version-files.txt"
+            if [[ ! -s $RUNNER_TEMP/version-files.txt ]]; then
+              echo "the tagged tree has no version copies to check" >&2
+              exit 1
+            fi
+            version_files="$RUNNER_TEMP/version-files.txt"
+          else
+            version_files=ci/version/files.txt
+          fi
+          "$RUNNER_TEMP/cogapp/bin/python" -m cogapp -I ci/version --check @"$version_files"
           python3 scripts/check_release_version.py --tag "$TAG_NAME"
           version=$(python3 scripts/check_release_version.py --print)
           echo "version=${version}" >> "$GITHUB_OUTPUT"
