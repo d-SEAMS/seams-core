@@ -577,13 +577,14 @@ def main(argv):
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    releases, _items = ordered(notes)
+    shown = with_current(notes, version)
+    releases, _items = ordered(shown)
     counts = ", ".join(
         "{} {}".format(ver, sum(1 for item in notes if item[0] == ver)) for ver in releases
     )
     print(
         "{} release notes render {} fragments from {} ({})".format(
-            version, len(fragments), FRAGMENTS.relative_to(ROOT), counts
+            version, len(notes), FRAGMENTS.relative_to(ROOT), counts
         )
     )
     return 0
