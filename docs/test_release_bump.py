@@ -37,8 +37,6 @@ def git_env() -> dict[str, str]:
         "EMAIL",
     ):
         env.pop(key, None)
-    env["GIT_CONFIG_GLOBAL"] = os.devnull
-    env["GIT_CONFIG_SYSTEM"] = os.devnull
     return env
 
 

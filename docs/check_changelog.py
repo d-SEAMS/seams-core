@@ -654,21 +654,62 @@ def check(fragments, text, version):
     return errors
 
 
-def main(argv):
+def configure():
+    """Read the towncrier settings the loaders and renderers use."""
     global FRAGMENTS, TYPES, HEADINGS, NAME
-    if argv not in ([], ["--check"]):
-        print("usage: docs/check_changelog.py [--check]", file=sys.stderr)
-        return 2
-    try:
-        FRAGMENTS, TYPES, orphan_prefix, HEADINGS = read_config()
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
+    FRAGMENTS, TYPES, orphan_prefix, HEADINGS = read_config()
     NAME = re.compile(
         r"^(" + re.escape(orphan_prefix) + r"[A-Za-z0-9][A-Za-z0-9.-]*|[0-9]+)\.("
         + "|".join(TYPES)
         + r")\.md$"
     )
+
+
+def refresh_series(version):
+    """Render a closed series as of ``version``, its newest release.
+
+    The notes page, the org page title and every org link that names a
+    release of the series move to ``version``. The front page's since
+    clause belongs to the current series and is left alone. Returns a list
+    of errors.
+    """
+    configure()
+    bind_series(version)
+    errors, fragments = load()
+    if errors:
+        return errors
+    base_key = version_key(SERIES_BASE)
+    current_key = version_key(version)
+    notes = [
+        item
+        for item in fragments
+        if item[0].startswith(SERIES + ".") and base_key <= version_key(item[0]) <= current_key
+    ]
+    NOTES.parent.mkdir(parents=True, exist_ok=True)
+    NOTES.write_text(render(notes, version))
+    ensure_series_page(version)
+    link = re.compile(
+        r"(\[\[file:[^\]]*release-{}\.org\]\[){}\.\d+( release notes)?\]\]".format(
+            re.escape(SERIES), re.escape(SERIES)
+        )
+    )
+    for page in (ROOT / "docs" / "orgmode").rglob("*.org"):
+        text = page.read_text(encoding="utf-8")
+        updated = link.sub(lambda m: "{}{}{}]]".format(m.group(1), version, m.group(2) or ""), text)
+        if updated != text:
+            page.write_text(updated, encoding="utf-8")
+    return check(notes, NOTES.read_text(), version)
+
+
+def main(argv):
+    if argv not in ([], ["--check"]):
+        print("usage: docs/check_changelog.py [--check]", file=sys.stderr)
+        return 2
+    try:
+        configure()
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     version = project_version()
     bind_series(version)
     errors, fragments = load()

@@ -9,11 +9,15 @@ tag_prefix = "v"
 skip_untracked = false
 
 pre_bump_hooks = [
+  "python3 scripts/retarget_release.py {{version}}",
   "meson rewrite kwargs set project / version {{version}}",
   "SEAMS_RELEASE_DATE=$(date +%F) python3 -m cogapp -I ci/version -r @ci/version/files.txt",
   "python3 scripts/assemble_release_changelog.py {{version}}",
   "python3 docs/check_changelog.py",
   "python3 scripts/gen_llms_txt.py",
+  "python3 docs/test_changelog_checks.py",
+  "python3 docs/test_release_bump.py",
+  "python3 docs/test_retarget_release.py",
 ]
 post_bump_hooks = [
   "pixi run --frozen -e version version-drift",

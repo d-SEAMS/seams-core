@@ -1453,6 +1453,12 @@ if get_option('with_cli') and get_option('with_tests')
     suite: 'release',
     timeout: 60)
   test(
+    'release_retarget',
+    python3,
+    args: [meson.project_source_root() / 'docs' / 'test_retarget_release.py'],
+    suite: 'release',
+    timeout: 60)
+  test(
     'branch_fragments',
     python3,
     args: [meson.project_source_root() / 'scripts' / 'check_branch_fragments.py', '--selftest'],
