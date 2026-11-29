@@ -24,9 +24,12 @@ the fragment directory.
 
 1. Preview the notes and validate the fragment names.
 
-   The version environment tasks that validate fragment names and print
-   the unreleased notes are listed in ~pixi.toml~. Run those two tasks
-   with ~pixi run --frozen -e version~.
+   Fragments for the version being cut live in that version's directory.
+   The 2.14.0 files at the top of the fragment directory are not the next
+   release. The version environment tasks that validate fragment names and
+   print the unreleased notes are listed in ~pixi.toml~. The preview prints
+   only fragments that are not already a changelog section. Run those two
+   tasks with ~pixi run --frozen -e version~.
 
 2. Ask cocogitto for the tag. ~--dry-run~ prints it and does not write.
 
@@ -45,7 +48,9 @@ the fragment directory.
    the notes builder. The pre-bump hooks use Meson's rewriter to set the source
    version, set the ship date in ~CITATION.cff~ and ~codemeta.json~,
    regenerate ~ci/version/files.txt~, and build the notes for that version.
-   Cocogitto commits the rendered changelog and creates the annotated tag.
+   The hook writes that version's section from the fragments in its directory.
+   With no fragments the section is the heading plus the ship date, and the
+   2.14.0 files stay. Cocogitto commits the rendered changelog and creates the annotated tag.
 
    #+begin_example
    cog bump --auto
@@ -96,7 +101,9 @@ whose commits select only a patch bump gets the next patch, and a
 
 Cogapp regenerates the version copies, and ~version-drift~ checks them.
 The notes builder checks changed fragments and drafts the notes in
-release-prepare; the pre-bump hook builds the CHANGELOG section.
+release-prepare. The preview is the fragments that are not already a
+changelog section, and the pre-bump hook builds that section. With no
+fragments the section is the heading plus the ship date.
 ~scripts/check_release_version.py~ retains the release heading, date, and
 tag assertions. Duplicate fragment bodies, every misnamed fragment, and
 hand-added duplicate release headings remain outside the native checks.

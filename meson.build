@@ -1462,6 +1462,12 @@ if get_option('with_cli') and get_option('with_tests')
     suite: 'release',
     timeout: 60)
   test(
+    'preview_release_notes',
+    python3,
+    args: [meson.project_source_root() / 'scripts' / 'preview_release_notes.py', '--selftest'],
+    suite: 'release',
+    timeout: 60)
+  test(
     'docs_changelog_controls',
     python3,
     args: [meson.project_source_root() / 'docs' / 'test_changelog_checks.py'],

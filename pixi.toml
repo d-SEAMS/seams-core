@@ -375,4 +375,4 @@ towncrier = "==23.11.0"
 release-cog = { cmd = "python -m cogapp -I ci/version -r @ci/version/files.txt", description = "Regenerate every version copy from meson.build (ci/version/files.txt)" }
 version-drift = { cmd = "python -m cogapp -I ci/version --check @ci/version/files.txt", description = "Fail if a version copy differs from meson.build (prek version-drift hook)" }
 towncrier-check = { cmd = "python scripts/check_branch_fragments.py", description = "Require a changelog fragment against the develop base" }
-towncrier-draft = { cmd = "python -m towncrier build --draft", description = "Preview release notes" }
+towncrier-draft = { cmd = "python scripts/preview_release_notes.py", description = "Preview notes that are not already a changelog section" }
