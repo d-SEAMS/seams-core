@@ -13,6 +13,7 @@ pre_bump_hooks = [
   "SEAMS_RELEASE_DATE=$(date +%F) python3 -m cogapp -I ci/version -r @ci/version/files.txt",
   "python3 scripts/assemble_release_changelog.py {{version}}",
   "python3 docs/check_changelog.py",
+  "python3 scripts/gen_llms_txt.py",
 ]
 post_bump_hooks = [
   "pixi run --frozen -e version version-drift",

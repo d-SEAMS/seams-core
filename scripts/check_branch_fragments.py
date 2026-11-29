@@ -83,10 +83,11 @@ def version_paths(repo: Path) -> set[str]:
     return allowed
 
 
-# The notes hook also names the new series in these two indexes.
+# The notes hook names the new series in the indexes and rewrites llms.txt.
 NOTES_INDEXES = {
     "docs/orgmode/index.org",
     "docs/orgmode/reference/index.org",
+    "llms.txt",
 }
 
 
