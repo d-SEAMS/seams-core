@@ -74,7 +74,7 @@ Tests to know by name:
 | `seams_lang_fixtures`, `seams_lang_frames` | The `libseams_lang` C ABI the bindings rely on |
 | `docs_snippet_<page>` | Every C, C++ and Python block on that docs page |
 | `docs_check`, `docs_api_coverage`, `docs_c_symbols` | Every C and C++ symbol is documented with an example |
-| `docs_changelog`, `docs_towncrier` | `changelog.d/` renders into `CHANGELOG.md` |
+| `release_versions`, `release_versions_selftest` | Release metadata and its parser |
 | `docs_llms_txt` | `llms.txt` matches `scripts/gen_llms_txt.py` |
 | `docs_video_tapes` | The recording tapes whose sources live here replay and match `recorded.txt` |
 
@@ -116,16 +116,14 @@ python3 scripts/gen_llms_txt.py
 - Conventional Commits: `feat:`, `fix:`, `docs:`, `test:`, `build:`,
   `ci:`, `refactor:`, `perf:`, `chore:`, with a scope where it helps
   (`fix(cages): ...`). One logical change per commit.
-- Every user-visible change adds a fragment `changelog.d/+slug.<type>.md`
-  with type `added`, `changed`, `deprecated`, `removed`, `fixed` or
-  `security`, in the same commit. `docs_changelog` refuses a duplicate or
-  a misnamed fragment. The release cut renders them with towncrier
-  (`docs/orgmode/development/release.org`).
+- Every user-visible change adds a fragment
+  `changelog.d/<version>/+slug.<type>.md` with type `added`, `changed`,
+  `deprecated`, `removed`, `fixed` or `security`, in the same commit.
+  `<version>` is the release that change will ship in. Files at the top
+  of `changelog.d` are the 2.14.0 set. The release cut reads
+  `changelog.d/<version>` and does not read a new file at the top.
 - ASCII punctuation in source, docs and commit messages.
 
 ## Releases
 
-`RELEASING.md` is the seams-core cut: tag, GitHub release, conda
-`libseams`, `libseams_jll`. Each binding releases afterwards from its own
-repository against the tag; `docs/orgmode/development/repositories.org`
-has the order.
+`docs/orgmode/contributing/developer/release.org`.

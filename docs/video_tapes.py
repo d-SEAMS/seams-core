@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from tape_parse import parse_tape  # noqa: E402
 from shared_library import built_library  # noqa: E402
+from project_version import read_project_version  # noqa: E402
 
 NUMBER = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])")
 def leaked(text):
@@ -36,10 +37,10 @@ def present(number, text):
 
 def project_version(root):
     text = (Path(root) / "meson.build").read_text(encoding="utf-8")
-    match = re.search(r"^project\([^)]*?version:\s*'([0-9]+\.[0-9]+\.[0-9]+)'", text, re.M)
-    if match is None:
+    try:
+        return read_project_version(text)
+    except RuntimeError:
         fail("meson.build has no project version")
-    return match.group(1)
 
 
 def expand_version(text, version):

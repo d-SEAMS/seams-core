@@ -195,7 +195,7 @@ stdenv.mkDerivation (finalAttrs: {
       lines = lib.splitString "\n" projectBlock;
       matchLine =
         line:
-        builtins.match "[ \t]*version:[ \t]*'([0-9]+\\.[0-9]+\\.[0-9]+)',?[ \t]*" line;
+        builtins.match "[ \t]*version[ \t]*:[ \t]*'([0-9]+\\.[0-9]+\\.[0-9]+)',?[ \t]*" line;
       matches = lib.filter (m: m != null) (map matchLine lines);
     in
     if matches == [ ] then

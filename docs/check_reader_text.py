@@ -146,7 +146,6 @@ SKIP_FILES = {
     "explanation/performance-overview-tables.rst",
     "explanation/thread-scaling-tables.rst",
     "howto/pool-audit-v5-tables.rst",
-    "reference/release-2.14-notes.rst",
     "videos/players.rst",
 }
 

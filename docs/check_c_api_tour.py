@@ -19,11 +19,18 @@ def fail(message):
 
 
 def meson_version(root):
-    text = (root / "meson.build").read_text(encoding="utf-8")
-    match = re.search(r"^project\([^)]*?version:\s*'([0-9]+)\.([0-9]+)\.([0-9]+)'", text, re.M)
-    if match is None:
+    """Major, minor, patch from project(), including the spaced rewrite form."""
+    import importlib.util
+
+    script = Path(root) / "scripts" / "project_version.py"
+    spec = importlib.util.spec_from_file_location("project_version", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    try:
+        version = module.read_project_version((Path(root) / "meson.build").read_text(encoding="utf-8"))
+    except RuntimeError:
         fail("meson.build has no project version")
-    return tuple(int(part) for part in match.groups())
+    return tuple(int(part) for part in version.split("."))
 
 
 def resolve_page(page, root):

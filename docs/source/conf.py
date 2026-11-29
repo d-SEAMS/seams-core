@@ -466,7 +466,6 @@ def _include_orphan_pages():
         "user/howto/cutoff-padding-tables.rst",
         "user/tutorials/gallery-captions.rst",
         "user/tutorials/molecules.rst",
-        "reference/release-2.14-notes.rst",
         "science/figures/",
         "xml/",
         "doxygen-include/",
@@ -481,6 +480,8 @@ def _include_orphan_pages():
                 continue
             rel = os.path.relpath(os.path.join(dirpath, filename), _source).replace(os.sep, "/")
             if rel == "index.rst" or rel.startswith(skip_prefixes):
+                continue
+            if rel.startswith("reference/release-") and rel.endswith("-notes.rst"):
                 continue
             docname = os.path.splitext(rel)[0]
             if docname not in included:
@@ -693,7 +694,7 @@ exclude_patterns = [
     "user/howto/cutoff-padding-tables.rst",
     "user/tutorials/gallery-captions.rst",
     "user/tutorials/molecules.rst",
-    "reference/release-2.14-notes.rst",
+    "reference/release-*-notes.rst",
 ]
 # A warning is a failed book. Sphinx stops instead of publishing it.
 warningiserror = True

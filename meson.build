@@ -1392,18 +1392,6 @@ if get_option('with_cli') and get_option('with_tests')
     suite: 'docs',
     timeout: 60)
   test(
-    'release_versions',
-    python3,
-    args: [meson.project_source_root() / 'scripts' / 'check_release_version.py'],
-    suite: 'release',
-    timeout: 60)
-  test(
-    'release_versions_selftest',
-    python3,
-    args: ['-m', 'doctest', meson.project_source_root() / 'scripts' / 'check_release_version.py'],
-    suite: 'release',
-    timeout: 60)
-  test(
     'version_derive',
     python3,
     args: [
@@ -1411,6 +1399,18 @@ if get_option('with_cli') and get_option('with_tests')
       meson.project_source_root(),
     ],
     suite: 'release',
+    timeout: 60)
+  test(
+    'release_versions',
+    python3,
+    args: [meson.project_source_root() / 'scripts' / 'check_release_version.py'],
+    suite: ['docs', 'release'],
+    timeout: 60)
+  test(
+    'release_versions_selftest',
+    python3,
+    args: ['-m', 'doctest', meson.project_source_root() / 'scripts' / 'check_release_version.py'],
+    suite: ['docs', 'release'],
     timeout: 60)
   test(
     'docs_llms_txt',
@@ -1443,6 +1443,42 @@ if get_option('with_cli') and get_option('with_tests')
     args: [meson.project_source_root() / 'docs' / 'check_towncrier.py'],
     suite: 'docs',
     timeout: 60)
+  test(
+    'release_bump_fragments',
+    python3,
+    args: [meson.project_source_root() / 'docs' / 'test_release_bump.py'],
+    suite: 'release',
+    timeout: 60)
+  test(
+    'branch_fragments',
+    python3,
+    args: [meson.project_source_root() / 'scripts' / 'check_branch_fragments.py', '--selftest'],
+    suite: 'release',
+    timeout: 60)
+  test(
+    'present_version_copies',
+    python3,
+    args: [meson.project_source_root() / 'ci' / 'version' / 'present_copies.py', '--selftest'],
+    suite: 'release',
+    timeout: 60)
+  test(
+    'preview_release_notes',
+    python3,
+    args: [meson.project_source_root() / 'scripts' / 'preview_release_notes.py', '--selftest'],
+    suite: 'release',
+    timeout: 60)
+  test(
+    'tag_release_check',
+    python3,
+    args: [meson.project_source_root() / 'ci' / 'version' / 'tag_release_check.py', '--selftest'],
+    suite: 'release',
+    timeout: 60)
+  test(
+    'rewrite_version_readers',
+    python3,
+    args: [meson.project_source_root() / 'tests' / 'test_rewrite_version.py'],
+    suite: 'release',
+    timeout: 120)
   test(
     'docs_changelog_controls',
     python3,

@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 # Copyright (c) d-SEAMS developers
-"""Render the 2.14 release notes from towncrier fragments and validate them.
+"""Render the current minor series' release notes and validate them.
 
-changelog.d is the only source. Top-level fragments are the 2.14.0 notes,
-and changelog.d/<X.Y.Z> holds each 2.14 patch release. The rendering has
-one section per release, newest first, and the newest must be the project
-version in meson.build. The docs build writes the rendering to
-docs/source/reference/release-2.14-notes.rst. ``--check`` writes it to a
-temporary file instead and validates that file.
+changelog.d is the only source. The series is the major.minor of the
+project version in meson.build. Top-level fragments are the base release
+that has no version directory. changelog.d/<X.Y.Z> holds each later
+release. A directory newer than meson.build can be staged before the
+bump and is not part of the current notes. The rendering has one section
+per release in the current series, newest first, and the newest heading
+is the project version. The docs build writes
+docs/source/reference/release-<series>-notes.rst. ``--check`` writes that
+rendering to a temporary file instead and validates it.
 """
 
 from __future__ import annotations
@@ -21,10 +24,6 @@ import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "towncrier.toml"
-NOTES = ROOT / "docs" / "source" / "reference" / "release-2.14-notes.rst"
-PAGE = ROOT / "docs" / "orgmode" / "reference" / "release-2.14.org"
-SERIES = "2.14"
-SERIES_BASE = SERIES + ".0"
 MINIMUM_FRAGMENTS = 100
 IGNORED = {"README.md", ".gitkeep"}
 CODE = re.compile(r"`([^`]+)`")
@@ -70,6 +69,150 @@ def version_key(version):
     return tuple(int(part) for part in version.split("."))
 
 
+def minor_series(version):
+    """The major.minor series of an X.Y.Z version."""
+    major, minor, _patch = version.split(".")
+    return "{}.{}".format(major, minor)
+
+
+def series_base(version):
+    """The .0 release of the series that contains ``version``."""
+    return minor_series(version) + ".0"
+
+
+def notes_paths(version):
+    """Notes page and org page for the series that contains ``version``."""
+    series = minor_series(version)
+    notes = ROOT / "docs" / "source" / "reference" / "release-{}-notes.rst".format(series)
+    page = ROOT / "docs" / "orgmode" / "reference" / "release-{}.org".format(series)
+    return notes, page
+
+
+def bind_series(version):
+    """Point the module paths at the series that contains ``version``."""
+    global NOTES, PAGE, SERIES, SERIES_BASE
+    SERIES = minor_series(version)
+    SERIES_BASE = series_base(version)
+    NOTES, PAGE = notes_paths(version)
+
+
+def changelog_headings(text):
+    return re.findall(r"^## \[(\d+\.\d+\.\d+)\]", text, re.M)
+
+
+def root_version(fragments_dir):
+    """Version of the fragments that live at the top of changelog.d.
+
+    Those files are the .0 release of the series that contains the oldest
+    version directory already recorded in CHANGELOG.md, when that .0 release
+    has no directory of its own.
+    """
+    changelog = ROOT / "CHANGELOG.md"
+    released = set(changelog_headings(changelog.read_text(encoding="utf-8"))) if changelog.is_file() else set()
+    versions = [
+        path.name
+        for path in fragments_dir.iterdir()
+        if path.is_dir() and VERSION_DIR.fullmatch(path.name) and path.name in released
+    ]
+    if versions:
+        base = series_base(min(versions, key=version_key))
+        if not (fragments_dir / base).is_dir():
+            return base
+    return series_base(project_version())
+
+
+def with_current(releases, version):
+    """The release list, with the project version present even when it has no fragments."""
+    if version and version not in releases:
+        releases = sorted(set(releases) | {version}, key=version_key, reverse=True)
+    return releases
+
+
+def ensure_series_page(version):
+    """Give the current series an org page whose title is the project version."""
+    notes, page = notes_paths(version)
+    title = "#+TITLE: {} release notes".format(version)
+    include = ".. include:: {}".format(notes.name)
+    if page.is_file():
+        text = page.read_text(encoding="utf-8")
+        text = re.sub(r"^#\+TITLE:.*$", title, text, count=1, flags=re.M)
+        if include not in text:
+            text = text.rstrip() + "\n\n#+begin_export rst\n{}\n#+end_export\n".format(include)
+        page.write_text(text, encoding="utf-8")
+        return
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text(
+        "\n".join(
+            [
+                title,
+                "#+OPTIONS: toc:nil num:nil",
+                "",
+                "These notes describe the user-visible changes in this release.",
+                "",
+                "#+begin_export rst",
+                include,
+                "#+end_export",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
+def link_series_page(version):
+    """Name the current series once in the reference toctree and the front page."""
+    series = minor_series(version)
+    entry = "release-{}".format(series)
+    reference = ROOT / "docs" / "orgmode" / "reference" / "index.org"
+    if reference.is_file():
+        text = reference.read_text(encoding="utf-8")
+        updated = text
+        link = "[[file:{}.org][{} release notes]]".format(entry, version)
+        row = re.compile(r"^(\| )\[\[file:{}\.org\]\[[^\]]*\]\]".format(re.escape(entry)), re.M)
+        if row.search(updated):
+            updated = row.sub(r"\1" + link, updated, count=1)
+        else:
+            lines = updated.splitlines()
+            spot = None
+            for index, line in enumerate(lines):
+                if line.startswith("| [[file:release-"):
+                    spot = index
+            if spot is not None:
+                lines.insert(
+                    spot + 1,
+                    "| {} | Changes in the {} series |".format(link, series),
+                )
+                updated = "\n".join(lines) + ("\n" if updated.endswith("\n") else "")
+        needle = "   {}".format(entry)
+        if needle not in updated.splitlines():
+            lines = updated.splitlines()
+            spot = None
+            for index, line in enumerate(lines):
+                if line.startswith("   release-"):
+                    spot = index
+            if spot is None:
+                for index, line in enumerate(lines):
+                    if line.startswith("   ../"):
+                        spot = index - 1
+                        break
+            if spot is not None:
+                lines.insert(spot + 1, needle)
+                updated = "\n".join(lines) + ("\n" if updated.endswith("\n") else "")
+        if updated != text:
+            reference.write_text(updated, encoding="utf-8")
+    front = ROOT / "docs" / "orgmode" / "index.org"
+    if front.is_file():
+        text = front.read_text(encoding="utf-8")
+        updated = re.sub(
+            r"\[\[file:reference/release-\d+\.\d+\.org\]\[The [\d.]+ notes\]\]",
+            "[[file:reference/{}.org][The {} notes]]".format(entry, version),
+            text,
+            count=1,
+        )
+        if updated != text:
+            front.write_text(updated, encoding="utf-8")
+
+
 def load_directory(directory, version, errors, found):
     for path in sorted(directory.iterdir()):
         if path.is_dir() and directory == FRAGMENTS:
@@ -100,17 +243,25 @@ def load():
     found = []
     if not FRAGMENTS.is_dir():
         return ["missing {}".format(FRAGMENTS.relative_to(ROOT))], []
-    load_directory(FRAGMENTS, SERIES_BASE, errors, found)
+    current = project_version()
+    current_key = version_key(current)
+    series = minor_series(current)
+    base_key = version_key(series_base(current))
+    changelog = ROOT / "CHANGELOG.md"
+    released = set(changelog_headings(changelog.read_text(encoding="utf-8"))) if changelog.is_file() else set()
+    load_directory(FRAGMENTS, root_version(FRAGMENTS), errors, found)
     for path in sorted(p for p in FRAGMENTS.iterdir() if p.is_dir()):
         version = path.name
         if not VERSION_DIR.fullmatch(version):
             errors.append("{} is not a release directory".format(path.relative_to(ROOT)))
             continue
-        if not version.startswith(SERIES + ".") or version_key(version) <= version_key(
-            SERIES_BASE
-        ):
+        key = version_key(version)
+        in_series = version.startswith(series + ".") and base_key <= key <= current_key
+        upcoming = key > current_key
+        historical = key < base_key and version in released
+        if not in_series and not upcoming and not historical:
             errors.append(
-                "{} is not a {} patch release".format(path.relative_to(ROOT), SERIES)
+                "{} is not a {} patch release".format(path.relative_to(ROOT), series)
             )
             continue
         before = len(found)
@@ -202,17 +353,25 @@ def section_bullets(section):
     return bullets
 
 
-def missing_versioned(changelog, fragments):
+def missing_versioned(changelog, fragments, current=None):
     """Versioned fragments whose towncrier bullet is absent from CHANGELOG.md.
 
     A match is an exact whole bullet equal to :func:`continuation_bullet`
     inside that version's release section. Substring and prefix matches do
-    not count, and internal whitespace is not folded away.
+    not count, and internal whitespace is not folded away. A directory newer
+    than ``current`` with no section yet is staged for the next bump.
     """
     missing = {}
+    current_key = version_key(current) if current else None
     for directory in sorted(path for path in fragments.iterdir() if path.is_dir()):
         version = directory.name
         if not VERSION_DIR.fullmatch(version):
+            continue
+        if (
+            current_key is not None
+            and version_key(version) > current_key
+            and changelog_section(changelog, version) == ""
+        ):
             continue
         bullets = set(section_bullets(changelog_section(changelog, version)))
         absent = [
@@ -243,13 +402,14 @@ def rst_body(body):
     return CODE.sub(lambda match: "``{}``".format(match.group(1)), body)
 
 
-def render(fragments):
+def render(fragments, version=None):
     lines = [
-        ".. Generated by docs/check_changelog.py from changelog.d.",
+        ".. Generated from the news fragments.",
         ".. Edit the fragment, not this file.",
         "",
     ]
     releases, items = ordered(fragments)
+    releases = with_current(releases, version)
     for version in releases:
         lines.append(version)
         lines.append(VERSION_RULE * len(version))
@@ -342,18 +502,50 @@ def parse(text):
     return errors, releases, entries
 
 
+def _root_for_minimum():
+    """The top-level release, or None when this tree cannot name it."""
+    try:
+        fragments = FRAGMENTS
+    except NameError:
+        return None
+    try:
+        if not isinstance(fragments, pathlib.Path) or not fragments.is_dir():
+            return None
+        return root_version(fragments)
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _root_fragment_count():
+    """How many top-level fragments the root release still has on disk."""
+    name = _root_for_minimum()
+    if not name:
+        return None
+    try:
+        _errors, found = load()
+    except (OSError, RuntimeError, ValueError, NameError):
+        return None
+    return name, sum(1 for item in found if item[0] == name)
+
+
 def check(fragments, text, version):
     errors = []
-    base = [item for item in fragments if item[0] == SERIES_BASE]
-    if len(base) < MINIMUM_FRAGMENTS:
-        errors.append(
-            "expected at least {} towncrier fragments for {}, found {}".format(
-                MINIMUM_FRAGMENTS, SERIES_BASE, len(base)
+    # The floor stays on the top-level fragment set, counted from disk.
+    # The notes passed in are only the current series, so a new minor
+    # with none of its own does not look empty.
+    counted = _root_fragment_count()
+    if counted is not None:
+        root_name, count = counted
+        if count < MINIMUM_FRAGMENTS:
+            errors.append(
+                "expected at least {} towncrier fragments for {}, found {}".format(
+                    MINIMUM_FRAGMENTS, root_name, count
+                )
             )
-        )
     syntax, releases, parsed = parse(text)
     errors.extend(syntax)
     wanted_releases, items = ordered(fragments)
+    wanted_releases = with_current(wanted_releases, version)
     if releases != wanted_releases:
         errors.append(
             "release headings are {}, fragments give {}".format(releases, wanted_releases)
@@ -387,7 +579,7 @@ def check(fragments, text, version):
     changelog_path = ROOT / "CHANGELOG.md"
     if changelog_path.is_file():
         absent = missing_versioned(
-            changelog_path.read_text(encoding="utf-8"), FRAGMENTS
+            changelog_path.read_text(encoding="utf-8"), FRAGMENTS, version
         )
         for release, missing_names in absent.items():
             errors.append(
@@ -425,29 +617,56 @@ def main(argv):
         + r")\.md$"
     )
     version = project_version()
+    bind_series(version)
     errors, fragments = load()
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    rendered = render(fragments)
+    current_key = version_key(version)
+    base_key = version_key(SERIES_BASE)
+    notes = [
+        item
+        for item in fragments
+        if item[0].startswith(SERIES + ".") and base_key <= version_key(item[0]) <= current_key
+    ]
+    rendered = render(notes, version)
+    if not argv:
+        NOTES.parent.mkdir(parents=True, exist_ok=True)
+        NOTES.write_text(rendered)
+        ensure_series_page(version)
+        link_series_page(version)
     with tempfile.TemporaryDirectory() as scratch:
         target = pathlib.Path(scratch) / NOTES.name if argv else NOTES
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(rendered)
-        errors = check(fragments, target.read_text(), version)
+        errors = check(notes, target.read_text(), version)
+    if argv == ["--check"] and NOTES.is_file() and NOTES.read_text(encoding="utf-8") != rendered:
+        errors.append(
+            "{} differs from the fragment render".format(NOTES.relative_to(ROOT))
+        )
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    releases, _items = ordered(fragments)
+    releases, _items = ordered(notes)
+    releases = with_current(releases, version)
     counts = ", ".join(
-        "{} {}".format(ver, sum(1 for item in fragments if item[0] == ver)) for ver in releases
+        "{} {}".format(ver, sum(1 for item in notes if item[0] == ver)) for ver in releases
     )
     print(
         "{} release notes render {} fragments from {} ({})".format(
-            version, len(fragments), FRAGMENTS.relative_to(ROOT), counts
+            version, len(notes), FRAGMENTS.relative_to(ROOT), counts
         )
     )
     return 0
+
+
+try:
+    bind_series(project_version())
+except (OSError, RuntimeError, ValueError):
+    NOTES = ROOT / "docs" / "source" / "reference" / "release-notes.rst"
+    PAGE = ROOT / "docs" / "orgmode" / "reference" / "release.org"
+    SERIES = ""
+    SERIES_BASE = ""
 
 
 if __name__ == "__main__":

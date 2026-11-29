@@ -7,6 +7,15 @@ import re
 from pathlib import Path
 
 
+def _meson_version(root: Path) -> str:
+    """The project() version, through scripts/project_version.py."""
+    script = root / "scripts" / "project_version.py"
+    spec = importlib.util.spec_from_file_location("project_version", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.read_project_version((root / "meson.build").read_text(encoding="utf-8"))
+
+
 def _field(path: Path, pattern: str) -> str:
     text = path.read_text(encoding="utf-8")
     match = re.search(pattern, text, re.M)
@@ -60,7 +69,7 @@ def _sphinx_release(root: Path) -> str:
 def test_version_files_agree(root: Path):
     codemeta = json.loads((root / "codemeta.json").read_text(encoding="utf-8"))
     pins = {
-        "meson": _field(root / "meson.build", r"^project\([^)]*?version:\s*'([^']+)'"),
+        "meson": _meson_version(root),
         "pixi": _field(root / "pixi.toml", r'^version = "([^"]+)"'),
         "citation": _field(root / "CITATION.cff", r'^version: "([^"]+)"'),
         "codemeta": codemeta.get("version", ""),
