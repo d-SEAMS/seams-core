@@ -577,8 +577,8 @@ def main(argv):
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    shown = with_current(notes, version)
-    releases, _items = ordered(shown)
+    releases, _items = ordered(notes)
+    releases = with_current(releases, version)
     counts = ", ".join(
         "{} {}".format(ver, sum(1 for item in notes if item[0] == ver)) for ver in releases
     )
