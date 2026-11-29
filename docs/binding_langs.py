@@ -733,9 +733,8 @@ def languages():
                 "The title, ``@param``, ``@return``, and ``@examples`` lines are the "
                 "roxygen block above each function. "
                 "The C column is the ``seams.h`` call. A helper defined in the "
-                "package is followed to that call. ``nframes`` follows "
-                "``seams_capi_nframes`` through ``dseams_count_con_frames`` to "
-                "``seams_path_nframes``."
+                "package is followed to that call. ``nframes`` lists "
+                "``seams_last_error`` and ``seams_path_nframes``."
             ),
             "lang": "r",
             "load": r_symbols,
