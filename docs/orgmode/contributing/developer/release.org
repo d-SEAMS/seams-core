@@ -20,14 +20,13 @@ date.
 * The cut
 
 Work on ~main~, with the fragments for this version already in
-~changelog.d/~.
+the fragment directory.
 
 1. Preview the notes and validate the fragment names.
 
-   #+begin_example
-   pixi run --frozen -e version towncrier-check
-   pixi run --frozen -e version towncrier-draft
-   #+end_example
+   The version environment tasks that validate fragment names and print
+   the unreleased notes are listed in ~pixi.toml~. Run those two tasks
+   with ~pixi run --frozen -e version~.
 
 2. Ask cocogitto for the tag. ~--dry-run~ prints it and does not write.
 
@@ -45,9 +44,9 @@ Work on ~main~, with the fragments for this version already in
    That prints ~v2.14.3~.
 
 3. Run the bump from an environment that provides Meson, cogapp, and
-   towncrier. The pre-bump hooks use Meson's rewriter to set the source
+   the notes builder. The pre-bump hooks use Meson's rewriter to set the source
    version, set the ship date in ~CITATION.cff~ and ~codemeta.json~,
-   regenerate ~ci/version/files.txt~, and run plain towncrier. Cocogitto
+   regenerate ~ci/version/files.txt~, and run the notes builder. Cocogitto
    commits the rendered changelog and creates the annotated tag.
 
    #+begin_example
@@ -95,7 +94,7 @@ Branch from the tag, add a ~fix:~ commit and a fragment, and
 * What this replaces
 
 Cogapp regenerates the version copies, and ~version-drift~ checks them.
-Plain towncrier checks changed fragments and drafts the notes in
+The notes builder checks changed fragments and drafts the notes in
 release-prepare; the pre-bump hook builds the CHANGELOG section.
 ~scripts/check_release_version.py~ retains the release heading, date, and
 tag assertions. Duplicate fragment bodies, every misnamed fragment, and

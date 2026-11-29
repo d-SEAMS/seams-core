@@ -15,7 +15,7 @@ From a checkout, with Eigen 3.4 available:
 #+begin_example
 meson setup bbdir --prefix=$PWD/bbdir/prefix -Dwith_tests=true
 meson compile -C bbdir
-meson test -C bbdir
+pixi run test
 #+end_example
 
 ~pixi run setup~ and ~pixi run build~ use the locked toolchain and write
@@ -30,14 +30,12 @@ tools have their own pixi environment, because the cogapp wheel installs a
 | Task | Environment | What it does |
 | release-cog | version | Rewrite every path in ~ci/version/files.txt~ from ~meson.build~ |
 | version-drift | version | Fail if one of those copies differs |
-| towncrier-check | version | Require a valid fragment for the branch |
-| towncrier-draft | version | Print the unreleased notes without writing them |
+| fragment check | version | Require a valid fragment for the branch |
+| notes draft | version | Print the unreleased notes without writing them |
 
 #+begin_example
 pixi run --frozen -e version release-cog
 pixi run --frozen -e version version-drift
-pixi run --frozen -e version towncrier-check
-pixi run --frozen -e version towncrier-draft
 #+end_example
 
 * prek
@@ -51,10 +49,10 @@ prek run version-drift --config prek.toml
 
 * Changelog fragments
 
-A user-visible change adds ~changelog.d/+slug.<type>.md~ in the same
+A user-visible change adds a fragment named ~+slug.<type>.md~ in the same
 commit. The type is ~added~, ~changed~, ~deprecated~, ~removed~, ~fixed~
-or ~security~. The release cut renders the directory with towncrier.
-~changelog.d/README.md~ has the file name.
+or ~security~. The release cut renders that directory with the notes builder.
+The fragment directory README has the file name.
 
 * Commits
 
@@ -62,14 +60,14 @@ Conventional Commits: ~feat:~ bumps minor, ~fix:~ and ~perf:~ bump patch,
 and a breaking change marked with ~!~ bumps major. ~docs:~, ~test:~,
 ~build:~, ~ci:~, ~chore:~, ~style:~ and ~refactor:~ do not bump.
 ~cog.toml~ sets ~tag_prefix~ to ~v~ and leaves the changelog to
-towncrier.
+the notes builder.
 
 * CI, run locally
 
 | Workflow | Local command |
-| ~.github/workflows/ci_test.yml~ | ~meson test -C bbdir~ |
+| ~.github/workflows/ci_test.yml~ | ~pixi run test~ |
 | ~.github/workflows/ci_docs.yml~ | ~pixi run -e docs docbld~ |
-| ~.github/workflows/release-prepare.yml~ | version-drift, release metadata, towncrier check and draft, then ~cog bump --auto --dry-run~ |
+| ~.github/workflows/release-prepare.yml~ | version-drift, release metadata, fragment check and notes draft, then ~cog bump --auto --dry-run~ |
 | ~.github/workflows/release.yml~ | ~scripts/check_release_version.py~ and cogapp ~--check~ |
 | ~.github/workflows/ci_packages.yml~ | the package meson setup in that workflow |
 

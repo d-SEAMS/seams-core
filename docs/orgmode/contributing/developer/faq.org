@@ -46,13 +46,13 @@ The dispatch checks out that tag, validates its version, and uses the tag
 name for the concurrency group and GitHub release. A tag push remains the
 normal trigger; dispatch is the rebuild path and does not create a tag.
 
-* Why live registry checks stay out of meson test
+* Why live registry checks stay out of the Meson suite
 
 A lookup of PyPI, conda-forge, crates.io or CRAN does not belong in
-~meson test~. The suite runs offline. A registry that is slow, or a
+the Meson suite. The suite runs offline. A registry that is slow, or a
 package that is not published yet, fails or hangs the test, and the
 release sits in the queue behind it.
 
 Registry and release-tool checks stay in their own jobs. ~version-drift~
-and the towncrier checks run in release-prepare CI. Meson tests the
+and the fragment checks run in release-prepare CI. The suite checks the
 release metadata with Python already required by the test suite.

@@ -5,7 +5,21 @@ name: Release prepare
 #
 # workflow_dispatch takes bump: auto, patch, minor, or major.
 on:
+  push:
+    branches: [main, develop, modernize]
+    paths:
+      - cog.toml
+      - towncrier.toml
+      - changelog.d/**
+      - CHANGELOG.md
+      - meson.build
+      - pixi.toml
+      - pixi.lock
+      - ci/version/**
+      - .github/workflows/release.yml
+      - .github/workflows/release-prepare.yml
   pull_request:
+    branches: [main, develop]
     paths:
       - cog.toml
       - towncrier.toml
