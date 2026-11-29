@@ -38,6 +38,7 @@ sys.path.insert(0, str(HERE))
 
 import gen_ideal_ice as ice
 import h2h_protocol as proto
+from project_version import read_project_version
 
 CUTOFF = proto.CUTOFF_A
 REPEATS = 8
@@ -49,10 +50,12 @@ FIELDS = [
 ]
 
 
-def project_version():
-    text = (ROOT / "meson.build").read_text(encoding="utf-8")
-    match = re.search(r"version:\s*'([0-9.]+)'", text)
-    return match.group(1) if match else "unknown"
+def project_version(root=None):
+    base = ROOT if root is None else Path(root)
+    try:
+        return read_project_version((base / "meson.build").read_text(encoding="utf-8"))
+    except (OSError, RuntimeError):
+        return "unknown"
 
 
 def core_count(cpus):

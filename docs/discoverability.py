@@ -23,12 +23,15 @@ import json
 import re
 import struct
 import subprocess
+import sys
 import zlib
 from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from project_version import read_project_version  # noqa: E402
 SITE = "https://docs.dseams.info"
 DOI = "10.1021/acs.jcim.0c00031"
 DOI_URL = "https://doi.org/" + DOI
@@ -78,12 +81,9 @@ _FONT = {
 }
 
 
-def project_version():
-    text = (ROOT / "meson.build").read_text(encoding="utf-8")
-    match = re.search(r"version:\s*'([0-9]+\.[0-9]+\.[0-9]+)'", text)
-    if not match:
-        raise RuntimeError("meson.build has no project version")
-    return match.group(1)
+def project_version(root=None):
+    base = ROOT if root is None else Path(root)
+    return read_project_version((base / "meson.build").read_text(encoding="utf-8"))
 
 
 def clip(text, limit=155):

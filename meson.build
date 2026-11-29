@@ -1474,6 +1474,12 @@ if get_option('with_cli') and get_option('with_tests')
     suite: 'release',
     timeout: 60)
   test(
+    'rewrite_version_readers',
+    python3,
+    args: [meson.project_source_root() / 'tests' / 'test_rewrite_version.py'],
+    suite: 'release',
+    timeout: 120)
+  test(
     'docs_changelog_controls',
     python3,
     args: [meson.project_source_root() / 'docs' / 'test_changelog_checks.py'],

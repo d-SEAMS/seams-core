@@ -309,7 +309,7 @@ def _test_nix_extraction(tmp: Path, released: str) -> None:
     meson_text = (tmp / "meson.build").read_text(encoding="utf-8") + "\n# version: '0.0.1'\n"
     after_project = ("\n" + meson_text).split("\nproject(")[1]
     project_block = after_project.split(")")[0]
-    pattern = re.compile(r"^[ \t]*version:[ \t]*'([0-9]+\.[0-9]+\.[0-9]+)',?[ \t]*$")
+    pattern = re.compile(r"^[ \t]*version[ \t]*:[ \t]*'([0-9]+\.[0-9]+\.[0-9]+)',?[ \t]*$")
     matches = [
         m.group(1)
         for line in project_block.splitlines()
