@@ -38,6 +38,28 @@ PINS = {
 VENDORED_REV = ".seams-vendored-rev"
 
 
+def _fetch_pin(repo, name):
+    """Check out ``PINS[name]``.
+
+    ``origin HEAD`` follows the default branch, which is a wider tree than
+    the pin once that branch moves. The fetch is the same one ``meson dist``
+    uses in ``scripts/dist_vendor.py``.
+    """
+    pin = PINS[name]
+    subprocess.check_call(
+        ["git", "-C", str(repo), "fetch", "--quiet", "--depth", "1", "origin", pin]
+    )
+    subprocess.check_call(
+        ["git", "-C", str(repo), "checkout", "--quiet", "--force", "--detach", "FETCH_HEAD"]
+    )
+    got = subprocess.check_output(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        text=True,
+    ).strip()
+    if got != pin:
+        raise RuntimeError("{} checked out {} but the pin is {}".format(name, got, pin))
+
+
 def checkout(name):
     dest = CACHE / name
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -50,16 +72,19 @@ def checkout(name):
             "{} is not in docs/.cache/bindings and SEAMS_NO_NETWORK=1 forbids cloning".format(name)
         )
     if not (dest / ".git").is_dir():
-        # A dist tree keeps the sources and drops .git. Clone beside it and
-        # swap only after the clone succeeds, so a network failure leaves the
-        # snapshot in place for a later offline run.
+        # A dist tree keeps the sources and drops .git. Fetch the pin beside
+        # it and swap only after that fetch succeeds, so a network failure
+        # leaves the snapshot in place for a later offline run.
         staging = dest.with_name(".{}.partial".format(dest.name))
         if staging.exists():
             shutil.rmtree(staging)
         try:
+            staging.mkdir(parents=True)
+            subprocess.check_call(["git", "init", "--quiet", str(staging)])
             subprocess.check_call(
-                ["git", "clone", "--quiet", "--depth", "1", REPOS[name], str(staging)]
+                ["git", "-C", str(staging), "remote", "add", "origin", REPOS[name]]
             )
+            _fetch_pin(staging, name)
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise
@@ -68,8 +93,7 @@ def checkout(name):
         # next call restores .previous if a fallback swap was killed.
         install_snapshot(dest, staging)
     else:
-        subprocess.check_call(["git", "-C", str(dest), "fetch", "--quiet", "--depth", "1", "origin", "HEAD"])
-        subprocess.check_call(["git", "-C", str(dest), "reset", "--quiet", "--hard", "FETCH_HEAD"])
+        _fetch_pin(dest, name)
     return dest
 
 
@@ -224,8 +248,8 @@ def _local_callees(text, names):
 def _resolved_c_calls(calls, bodies):
     """Drop binding-local helpers and keep the ``seams.h`` calls they reach.
 
-    A helper may call another function the package defines, such as
-    ``seams_capi_nframes`` calling ``dseams_count_con_frames``. Follow that
+    A helper may call another function the package defines. ``nframes``
+    resolves to ``seams_last_error`` and ``seams_path_nframes``. Follow that
     call too, and keep the ``seams.h`` call at the end of the chain.
     """
     resolved = set()
