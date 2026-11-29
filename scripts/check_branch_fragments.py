@@ -65,6 +65,32 @@ def is_fragment(path: str) -> bool:
     return path.startswith("changelog.d/") and FRAGMENT.fullmatch(Path(path).name) is not None
 
 
+NOTES_PATH = re.compile(
+    r"^docs/(?:source/reference/release-\d+\.\d+-notes\.rst"
+    r"|orgmode/reference/release-\d+\.\d+\.org)$"
+)
+
+
+def version_paths(repo: Path) -> set[str]:
+    """Files a release bump is allowed to change, plus the changelog."""
+    allowed = {"CHANGELOG.md", "meson.build"}
+    listing = repo / "ci" / "version" / "files.txt"
+    if listing.is_file():
+        for line in listing.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                allowed.add(line)
+    return allowed
+
+
+def is_release_bump(repo: Path, changed: list[str]) -> bool:
+    """A cut that touches the version copies and CHANGELOG.md, and nothing else."""
+    if "CHANGELOG.md" not in changed or "meson.build" not in changed:
+        return False
+    allowed = version_paths(repo)
+    return all(path in allowed or NOTES_PATH.fullmatch(path) for path in changed)
+
+
 def check_diff(repo: Path) -> int:
     base = resolve_base(repo)
     if base is None:
@@ -80,6 +106,9 @@ def check_diff(repo: Path) -> int:
         return 0
     fragments = [path for path in changed if is_fragment(path)]
     if not fragments:
+        if is_release_bump(repo, changed):
+            print("release bump against {} carries its changelog section".format(base))
+            return 0
         print("no changelog fragment in the changes against {}".format(base), file=sys.stderr)
         return 1
     print("fragment check ran against {}: {} fragment(s)".format(base, len(fragments)))
@@ -134,6 +163,18 @@ def selftest() -> int:
         commit(repo, "version fragment")
         if check_diff(repo) != 0:
             print("a version-directory fragment was ignored", file=sys.stderr)
+            return 1
+        git(repo, "checkout", "-q", "-b", "bump", "develop")
+        (repo / "meson.build").write_text("project('seams', version: '9.9.9')\n", encoding="utf-8")
+        (repo / "CHANGELOG.md").write_text("## [9.9.9] - 2026-12-01\n", encoding="utf-8")
+        commit(repo, "bump")
+        if check_diff(repo) != 0:
+            print("a release bump was rejected", file=sys.stderr)
+            return 1
+        (repo / "src.txt").write_text("more code\n", encoding="utf-8")
+        commit(repo, "code with the bump")
+        if check_diff(repo) == 0:
+            print("a release bump with other files passed without a fragment", file=sys.stderr)
             return 1
     print("fragment check fails without a fragment and reads a version directory")
     return 0
