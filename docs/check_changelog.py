@@ -203,9 +203,16 @@ def link_series_page(version):
     front = ROOT / "docs" / "orgmode" / "index.org"
     if front.is_file():
         text = front.read_text(encoding="utf-8")
+        major, minor, _patch = version.split(".")
+        baseline = "{}.{}.0".format(major, int(minor) - 1)
+        sentence = (
+            "[[file:reference/{}.org][The {} notes]] are the changes\n"
+            "since {}."
+        ).format(entry, version, baseline)
         updated = re.sub(
-            r"\[\[file:reference/release-\d+\.\d+\.org\]\[The [\d.]+ notes\]\]",
-            "[[file:reference/{}.org][The {} notes]]".format(entry, version),
+            r"\[\[file:reference/release-\d+\.\d+\.org\]\[The [\d.]+ notes\]\]"
+            r" are the changes\nsince [\d.]+\.",
+            sentence,
             text,
             count=1,
         )

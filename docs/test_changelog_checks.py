@@ -518,6 +518,25 @@ class ChangelogChecks(unittest.TestCase):
         self.assertIn(NEXT_MINOR, output)
         self.passes("check_towncrier.py")
 
+    def test_minor_bump_front_page_baseline(self):
+        body = "A note for the minor that is now current."
+        self.tree.write("changelog.d/{}/+front-page.added.md".format(NEXT_MINOR), body + "\n")
+        text = self.tree.read("CHANGELOG.md")
+        at = RELEASE.search(text).start()
+        block = section(NEXT_MINOR, "2026-12-01", [("added", "front-page", body)])
+        self.tree.write("CHANGELOG.md", text[:at] + block + "\n" + text[at:])
+        self.tree.set_version(NEXT_MINOR)
+        front = "docs/orgmode/index.org"
+        target = self.tree.path / front
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / front, target)
+        self.passes("check_changelog.py")
+        sentence = (
+            "[[file:reference/release-{}.org][The {} notes]] are the changes\n"
+            "since {}."
+        ).format(series_of(NEXT_MINOR), NEXT_MINOR, SERIES + ".0")
+        self.assertIn(sentence, self.tree.read(front))
+
     def test_directory_that_is_not_a_release(self):
         self.tree.write("changelog.d/notes/+control.fixed.md", "A fix in a stray directory.\n")
         self.fails("check_changelog.py", "changelog.d/notes is not a release directory")
