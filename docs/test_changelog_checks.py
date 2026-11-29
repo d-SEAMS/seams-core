@@ -222,6 +222,18 @@ def append_entry(text):
     return body + "\n- Extra tracked entry that is not in the fragments.\n\n"
 
 
+def install_front_page(tree, newline="\n"):
+    """Copy the real front page into ``tree`` using ``newline``."""
+    front = "docs/orgmode/index.org"
+    target = tree.path / front
+    target.parent.mkdir(parents=True, exist_ok=True)
+    raw = (ROOT / front).read_bytes().replace(b"\r\n", b"\n")
+    if newline != "\n":
+        raw = raw.replace(b"\n", newline.encode("ascii"))
+    target.write_bytes(raw)
+    return front
+
+
 def move_under(text, source, destination):
     lines, found = single_lines(text, source)
     entry = lines.pop(found[0])
@@ -536,6 +548,50 @@ class ChangelogChecks(unittest.TestCase):
             "since {}."
         ).format(series_of(NEXT_MINOR), NEXT_MINOR, SERIES + ".0")
         self.assertIn(sentence, self.tree.read(front))
+
+    def test_minor_series_since_baseline(self):
+        self.tree.add_release(
+            "2.15.0",
+            "2026-12-03",
+            [("added", "since-215", "A note for the 2.15.0 series.")],
+        )
+        front = install_front_page(self.tree)
+        self.passes("check_changelog.py")
+        self.assertIn(
+            "[[file:reference/release-2.15.org][The 2.15.0 notes]] are the changes\n"
+            "since 2.14.0.",
+            self.tree.read(front),
+        )
+
+    def test_patch_release_since_baseline(self):
+        self.tree.add_release(
+            "2.14.5",
+            "2026-12-03",
+            [("added", "since-2145", "A note for the 2.14.5 patch.")],
+        )
+        front = install_front_page(self.tree)
+        self.passes("check_changelog.py")
+        self.assertIn(
+            "[[file:reference/release-2.14.org][The 2.14.5 notes]] are the changes\n"
+            "since 2.13.0.",
+            self.tree.read(front),
+        )
+
+    def test_major_bump_since_previous_series(self):
+        self.tree.add_release(
+            "3.0.0",
+            "2026-12-03",
+            [("added", "since-300", "A note for the 3.0.0 series.")],
+        )
+        front = install_front_page(self.tree)
+        self.passes("check_changelog.py")
+        text = self.tree.read(front)
+        self.assertIn(
+            "[[file:reference/release-3.0.org][The 3.0.0 notes]] are the changes\n"
+            "since 2.14.0.",
+            text,
+        )
+        self.assertNotIn("-1.0", text)
 
     def test_directory_that_is_not_a_release(self):
         self.tree.write("changelog.d/notes/+control.fixed.md", "A fix in a stray directory.\n")

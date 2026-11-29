@@ -159,8 +159,52 @@ def ensure_series_page(version):
     )
 
 
+def released_series():
+    """Major.minor series recorded in CHANGELOG.md or a release-*.org page."""
+    found = set()
+    changelog = ROOT / "CHANGELOG.md"
+    if changelog.is_file():
+        for version in changelog_headings(changelog.read_text(encoding="utf-8")):
+            found.add(minor_series(version))
+    reference = ROOT / "docs" / "orgmode" / "reference"
+    if reference.is_dir():
+        for path in reference.glob("release-*.org"):
+            match = re.fullmatch(r"release-(\d+\.\d+)\.org", path.name)
+            if match:
+                found.add(match.group(1))
+    return found
+
+
+def since_baseline(version):
+    """The version the front page says this series changed since.
+
+    A non-zero minor keeps the previous minor's .0 release. A new major has
+    no previous minor, so the baseline is the newest released series below
+    ``version``. No earlier series is an error, not a negative component.
+    """
+    major, minor, _patch = version.split(".")
+    minor_number = int(minor)
+    if minor_number > 0:
+        return "{}.{}.0".format(major, minor_number - 1)
+    current = version_key(series_base(version))
+    prior = [series for series in released_series() if version_key(series + ".0") < current]
+    if not prior:
+        raise ValueError(
+            "no earlier release series below {} for the since baseline".format(version)
+        )
+    newest = max(prior, key=lambda series: version_key(series + ".0"))
+    return newest + ".0"
+
+
 def link_series_page(version):
-    """Name the current series once in the reference toctree and the front page."""
+    """Name the current series once in the reference toctree and the front page.
+
+    Returns a list of errors. The since baseline is never a negative version.
+    """
+    try:
+        baseline = since_baseline(version)
+    except ValueError as exc:
+        return [str(exc)]
     series = minor_series(version)
     entry = "release-{}".format(series)
     reference = ROOT / "docs" / "orgmode" / "reference" / "index.org"
@@ -203,8 +247,6 @@ def link_series_page(version):
     front = ROOT / "docs" / "orgmode" / "index.org"
     if front.is_file():
         text = front.read_text(encoding="utf-8")
-        major, minor, _patch = version.split(".")
-        baseline = "{}.{}.0".format(major, int(minor) - 1)
         sentence = (
             "[[file:reference/{}.org][The {} notes]] are the changes\n"
             "since {}."
@@ -218,6 +260,7 @@ def link_series_page(version):
         )
         if updated != text:
             front.write_text(updated, encoding="utf-8")
+    return []
 
 
 def load_directory(directory, version, errors, found):
@@ -637,11 +680,12 @@ def main(argv):
         if item[0].startswith(SERIES + ".") and base_key <= version_key(item[0]) <= current_key
     ]
     rendered = render(notes, version)
+    link_errors = []
     if not argv:
         NOTES.parent.mkdir(parents=True, exist_ok=True)
         NOTES.write_text(rendered)
         ensure_series_page(version)
-        link_series_page(version)
+        link_errors = link_series_page(version)
     with tempfile.TemporaryDirectory() as scratch:
         target = pathlib.Path(scratch) / NOTES.name if argv else NOTES
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -651,6 +695,7 @@ def main(argv):
         errors.append(
             "{} differs from the fragment render".format(NOTES.relative_to(ROOT))
         )
+    errors.extend(link_errors)
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
