@@ -36,16 +36,20 @@ def _load_downstream_pydseams():
     return None
 
 
+# [[[cog import seams_version as v; cog.outl(f'_ENGINE_VERSION = "{v.VERSION}"')]]]
+_ENGINE_VERSION = "2.15.0"
+# [[[end]]]
+
 _downstream = _load_downstream_pydseams()
 if _downstream is not None:
     for _k, _v in vars(_downstream).items():
         if not _k.startswith("__"):
             globals()[_k] = _v
-    __version__ = getattr(_downstream, "__version__", "2.14.4")
+    __version__ = getattr(_downstream, "__version__", _ENGINE_VERSION)
 else:
     from .trajectory import CtypesFrame as Frame, _load_frame_at_step
 
-    __version__ = "2.14.4"
+    __version__ = _ENGINE_VERSION
 
     def read(path, frame=1, **kwargs):
         """Load one configuration via libseams."""
