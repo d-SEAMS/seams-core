@@ -172,6 +172,62 @@ def _calls(text):
     return sorted(set(re.findall(r"\b(seams_[A-Za-z0-9_]+)\s*\(", text)))
 
 
+def _brace_end(text, start):
+    depth = 0
+    for index in range(start, len(text)):
+        char = text[index]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
+
+
+def _local_function_bodies(root):
+    """Bodies of functions the binding itself defines.
+
+    A ``seams_*`` name in one of those bodies is not a ``seams.h`` symbol.
+    The C column follows the body to the stable call instead.
+    """
+    bodies = {}
+    src = root / "src"
+    if not src.is_dir():
+        return bodies
+    pattern = re.compile(r"(?m)^[A-Za-z_][\w\s\*\(\),]*?\b(\w+)\s*\([^;{}]*\)\s*\{")
+    for path in sorted(src.iterdir()):
+        if path.suffix not in {".c", ".cpp"}:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for match in pattern.finditer(text):
+            name = match.group(1)
+            if name in {"if", "for", "while", "switch"}:
+                continue
+            end = _brace_end(text, match.end() - 1)
+            if end is None:
+                continue
+            bodies.setdefault(name, text[match.end() - 1 : end + 1])
+    return bodies
+
+
+def _resolved_c_calls(calls, bodies):
+    """Drop binding-local helpers and keep the ``seams.h`` calls they reach."""
+    resolved = set()
+    pending = set(calls)
+    seen = set()
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        if name in bodies:
+            pending.update(_calls(bodies[name]))
+            continue
+        resolved.add(name)
+    return resolved
+
+
 def _numpy_doc(doc):
     if not doc:
         return "", [], "", ""
@@ -368,6 +424,7 @@ def _r_cpp_map(root):
 def r_symbols():
     root = checkout("dseams-r")
     cpp_map = _r_cpp_map(root)
+    local_bodies = _local_function_bodies(root)
     symbols = []
     seen = set()
     for path in sorted((root / "R").glob("*.R")):
@@ -407,6 +464,7 @@ def r_symbols():
             for callee in re.findall(r"\b([A-Za-z][\w]*?)_\s*\(", body):
                 calls.update(cpp_map.get(callee + "_", ()))
                 calls.update(cpp_map.get(callee, ()))
+            calls = _resolved_c_calls(calls, local_bodies)
             symbols.append(
                 {
                     "name": name,
@@ -656,7 +714,10 @@ def languages():
                 "Rd-style entries for the exported functions in "
                 "`dseams-r <https://github.com/d-SEAMS/dseams-r>`_. "
                 "The title, ``@param``, ``@return``, and ``@examples`` lines are the "
-                "roxygen block above each function."
+                "roxygen block above each function. "
+                "The C column is the ``seams.h`` call. A helper defined in the "
+                "package is followed to that call, so ``nframes`` lists "
+                "``seams_path_nframes``."
             ),
             "lang": "r",
             "load": r_symbols,
