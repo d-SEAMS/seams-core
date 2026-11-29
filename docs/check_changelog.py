@@ -254,7 +254,7 @@ def link_series_page(version):
             text,
         )
         if match is None:
-            return ["{} has no since clause to update".format(front.relative_to(ROOT))]
+            return ["{} has no since clause to update".format(front.relative_to(ROOT).as_posix())]
         ending = re.search(r"\r\n|\n|\r", match.group(0)).group(0)
         sentence = (
             "[[file:reference/{}.org][The {} notes]] are the changes{}"
@@ -271,11 +271,11 @@ def load_directory(directory, version, errors, found):
         if path.is_dir() and directory == FRAGMENTS:
             continue
         if not path.is_file():
-            errors.append("{} is not a news fragment".format(path.relative_to(FRAGMENTS)))
+            errors.append("{} is not a news fragment".format(path.relative_to(FRAGMENTS).as_posix()))
             continue
         if path.name in IGNORED:
             continue
-        name = str(path.relative_to(FRAGMENTS))
+        name = path.relative_to(FRAGMENTS).as_posix()
         if path.suffix != ".md":
             errors.append("{} is not a news fragment".format(name))
             continue
@@ -295,7 +295,7 @@ def load():
     errors = []
     found = []
     if not FRAGMENTS.is_dir():
-        return ["missing {}".format(FRAGMENTS.relative_to(ROOT))], []
+        return ["missing {}".format(FRAGMENTS.relative_to(ROOT).as_posix())], []
     current = project_version()
     current_key = version_key(current)
     series = minor_series(current)
@@ -306,7 +306,7 @@ def load():
     for path in sorted(p for p in FRAGMENTS.iterdir() if p.is_dir()):
         version = path.name
         if not VERSION_DIR.fullmatch(version):
-            errors.append("{} is not a release directory".format(path.relative_to(ROOT)))
+            errors.append("{} is not a release directory".format(path.relative_to(ROOT).as_posix()))
             continue
         key = version_key(version)
         in_series = version.startswith(series + ".") and base_key <= key <= current_key
@@ -314,13 +314,13 @@ def load():
         historical = key < base_key and version in released
         if not in_series and not upcoming and not historical:
             errors.append(
-                "{} is not a {} patch release".format(path.relative_to(ROOT), series)
+                "{} is not a {} patch release".format(path.relative_to(ROOT).as_posix(), series)
             )
             continue
         before = len(found)
         load_directory(path, version, errors, found)
         if len(found) == before:
-            errors.append("{} has no fragments".format(path.relative_to(ROOT)))
+            errors.append("{} has no fragments".format(path.relative_to(ROOT).as_posix()))
     seen = {}
     for _version, _typ, name, body in found:
         key = " ".join(body.split())
@@ -696,7 +696,7 @@ def main(argv):
         errors = check(notes, target.read_text(), version)
     if argv == ["--check"] and NOTES.is_file() and NOTES.read_text(encoding="utf-8") != rendered:
         errors.append(
-            "{} differs from the fragment render".format(NOTES.relative_to(ROOT))
+            "{} differs from the fragment render".format(NOTES.relative_to(ROOT).as_posix())
         )
     errors.extend(link_errors)
     if errors:
@@ -709,7 +709,7 @@ def main(argv):
     )
     print(
         "{} release notes render {} fragments from {} ({})".format(
-            version, len(notes), FRAGMENTS.relative_to(ROOT), counts
+            version, len(notes), FRAGMENTS.relative_to(ROOT).as_posix(), counts
         )
     )
     return 0
