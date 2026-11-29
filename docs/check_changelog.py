@@ -200,6 +200,7 @@ def link_series_page(version):
     """Name the current series once in the reference toctree and the front page.
 
     Returns a list of errors. The since baseline is never a negative version.
+    A front page whose since clause does not match is an error.
     """
     try:
         baseline = since_baseline(version)
@@ -246,20 +247,22 @@ def link_series_page(version):
             reference.write_text(updated, encoding="utf-8")
     front = ROOT / "docs" / "orgmode" / "index.org"
     if front.is_file():
-        text = front.read_text(encoding="utf-8")
-        sentence = (
-            "[[file:reference/{}.org][The {} notes]] are the changes\n"
-            "since {}."
-        ).format(entry, version, baseline)
-        updated = re.sub(
+        text = front.read_bytes().decode("utf-8")
+        match = re.search(
             r"\[\[file:reference/release-\d+\.\d+\.org\]\[The [\d.]+ notes\]\]"
-            r" are the changes\nsince [\d.]+\.",
-            sentence,
+            r" are the changes(?:\r\n|\n|\r)since [\d.]+\.",
             text,
-            count=1,
         )
+        if match is None:
+            return ["{} has no since clause to update".format(front.relative_to(ROOT))]
+        ending = re.search(r"\r\n|\n|\r", match.group(0)).group(0)
+        sentence = (
+            "[[file:reference/{}.org][The {} notes]] are the changes{}"
+            "since {}."
+        ).format(entry, version, ending, baseline)
+        updated = text[: match.start()] + sentence + text[match.end() :]
         if updated != text:
-            front.write_text(updated, encoding="utf-8")
+            front.write_bytes(updated.encode("utf-8"))
     return []
 
 

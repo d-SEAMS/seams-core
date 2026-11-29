@@ -593,6 +593,46 @@ class ChangelogChecks(unittest.TestCase):
         )
         self.assertNotIn("-1.0", text)
 
+    def test_crlf_front_page_since_clause(self):
+        self.tree.add_release(
+            "2.15.0",
+            "2026-12-03",
+            [("added", "since-crlf", "A note for a CRLF front page.")],
+        )
+        front = install_front_page(self.tree, newline="\r\n")
+        self.passes("check_changelog.py")
+        updated = (self.tree.path / front).read_bytes()
+        self.assertIn(
+            b"[[file:reference/release-2.15.org][The 2.15.0 notes]] are the changes\r\n"
+            b"since 2.14.0.",
+            updated,
+        )
+        self.assertNotIn(b"since 2.13.0.", updated)
+        self.assertNotIn(b"are the changes\nsince", updated)
+
+    def test_missing_since_clause_is_an_error(self):
+        self.tree.add_release(
+            "2.15.0",
+            "2026-12-03",
+            [("added", "since-absent", "A note when the since clause is absent.")],
+        )
+        front = "docs/orgmode/index.org"
+        target = self.tree.path / front
+        target.parent.mkdir(parents=True, exist_ok=True)
+        text = (ROOT / front).read_text(encoding="utf-8")
+        removed, count = re.subn(
+            r"\[\[file:reference/release-\d+\.\d+\.org\]\[The [\d.]+ notes\]\]"
+            r" are the changes\nsince [\d.]+\.\n?",
+            "",
+            text,
+            count=1,
+        )
+        self.assertEqual(count, 1)
+        target.write_text(removed, encoding="utf-8")
+        code, output = self.tree.run("check_changelog.py")
+        self.assertEqual(code, 1, output)
+        self.assertIn("docs/orgmode/index.org has no since clause to update", output)
+
     def test_directory_that_is_not_a_release(self):
         self.tree.write("changelog.d/notes/+control.fixed.md", "A fix in a stray directory.\n")
         self.fails("check_changelog.py", "changelog.d/notes is not a release directory")
