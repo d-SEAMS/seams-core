@@ -224,8 +224,8 @@ def _local_callees(text, names):
 def _resolved_c_calls(calls, bodies):
     """Drop binding-local helpers and keep the ``seams.h`` calls they reach.
 
-    A helper may call another function the package defines, such as
-    ``seams_capi_nframes`` calling ``dseams_count_con_frames``. Follow that
+    A helper may call another function the package defines. ``nframes``
+    resolves to ``seams_last_error`` and ``seams_path_nframes``. Follow that
     call too, and keep the ``seams.h`` call at the end of the chain.
     """
     resolved = set()
