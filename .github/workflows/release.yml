@@ -65,8 +65,19 @@ jobs:
             version_files=ci/version/files.txt
           fi
           "$RUNNER_TEMP/cogapp/bin/python" -m cogapp -I ci/version --check @"$version_files"
-          python3 scripts/check_release_version.py --tag "$TAG_NAME"
-          version=$(python3 scripts/check_release_version.py --print)
+          # The script is part of the tag. A tag that contains it still
+          # runs --tag and --print. A tag that does not (v2.13.0) reports
+          # the project version from that tag's meson.build.
+          mode=$(python3 ci/version/tag_release_check.py)
+          if [ "$mode" = script ]; then
+            python3 scripts/check_release_version.py --tag "$TAG_NAME"
+            version=$(python3 scripts/check_release_version.py --print)
+          elif [ "$mode" = meson ]; then
+            version=$(python3 ci/version/tag_release_check.py --print)
+          else
+            echo "unknown version check: $mode" >&2
+            exit 1
+          fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
       - name: Source archive
         env:
