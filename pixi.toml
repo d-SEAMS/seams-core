@@ -362,7 +362,7 @@ chemparseplot = ">=1.8, <2"
 # The version copies are pure Python, so this environment is solved for
 # every workspace platform.
 [feature.version]
-platforms = ["linux-64", "osx-64", "osx-arm64"]
+platforms = ["linux-64", "osx-64", "osx-arm64", "linux-64-glibc239"]
 
 [feature.version.dependencies]
 python = ">=3.11,<3.14"
