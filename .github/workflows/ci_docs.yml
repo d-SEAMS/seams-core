@@ -79,6 +79,14 @@ jobs:
         run: |
           export PATH="${{ github.workspace }}/.pixi/envs/figures/bin:${PATH}"
           pixi run -e docs docbld
+      - name: Keep rendered Cycles pairs for the stills dataset
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cycles-stills
+          include-hidden-files: true
+          path: |
+            docs/.cache/cycles/*.png
+            docs/.cache/cycles/*.world
       - name: Live docs registry claims
         run: python3 docs/check_registry_claims.py
       - name: SEO metadata
