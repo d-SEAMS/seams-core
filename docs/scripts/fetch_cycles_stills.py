@@ -14,10 +14,14 @@ STILL = re.compile(r"[0-9a-f]{64}\.(?:png|world)")
 def fetch_stills(pin):
     dataset, revision = pin.read_text(encoding="utf-8").split()
     hub = "https://huggingface.co"
-    with urlopen(f"{hub}/api/datasets/{dataset}/revision/{revision}", timeout=60) as reply:
+    with urlopen(
+        f"{hub}/api/datasets/{dataset}/revision/{revision}", timeout=60
+    ) as reply:
         manifest = json.load(reply)
     if manifest["sha"] != revision:
-        raise ValueError(f"Still dataset resolved to {manifest['sha']}, expected {revision}")
+        raise ValueError(
+            f"Still dataset resolved to {manifest['sha']}, expected {revision}"
+        )
     names = {
         entry["rfilename"]
         for entry in manifest["siblings"]
