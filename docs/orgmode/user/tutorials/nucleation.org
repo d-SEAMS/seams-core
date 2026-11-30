@@ -65,7 +65,8 @@ largest component holds 59 of them.
 #+begin_export rst
 .. figure:: molecules/nucleation/overlay-web.png
    :width: 480px
-   :alt: First nucleation frame, colored by published CHILL+.
+   :alt: Crystal cluster with molecules coloured by CHILL+.
 
-   First nucleation frame, colored by published CHILL+.
+   The renderer selects the largest crystal cluster across the three
+   frames with a 3.0 Å cluster cutoff. The table uses 3.5 Å.
 #+end_export
