@@ -104,7 +104,41 @@ class Tree:
             target = path / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, target)
-        shutil.copytree(ROOT / "changelog.d", path / "changelog.d")
+        self.seed_changelog()
+
+    def seed_changelog(self):
+        """Write changelog.d and CHANGELOG.md for this scratch tree.
+
+        Top-level fragments are the 2.14.0 release. changelog.d/2.14.1 is the
+        only version directory named in CHANGELOG.md, so those top-level files
+        stay that release. The 2.13.0 section is the one
+        test_entry_in_an_older_release names. The copied meson.build keeps the
+        project version.
+        """
+        added = ["Control added {:03d}.".format(index) for index in range(99)]
+        fixed = [
+            "An MPI build keeps the measured cut.",
+            "Zebra control fix is the last fixed note.",
+        ]
+        patch = "Control patch 2.14.1."
+        older = "An older control note."
+        for index, body in enumerate(added):
+            self.write("changelog.d/+control-added-{:03d}.added.md".format(index), body + "\n")
+        self.write("changelog.d/+mpi-measured-cut.fixed.md", fixed[0] + "\n")
+        self.write("changelog.d/+zebra-control.fixed.md", fixed[1] + "\n")
+        self.write("changelog.d/2.14.1/+control-patch.fixed.md", patch + "\n")
+        pieces = [
+            section(CURRENT, "2026-11-29", []),
+            section("2.14.1", "2026-11-16", [("fixed", "control-patch", patch)]),
+            section(
+                "2.14.0",
+                "2026-11-15",
+                [("added", "control", body) for body in added]
+                + [("fixed", "control", body) for body in fixed],
+            ),
+            section("2.13.0", "2026-11-06", [("added", "older", older)]),
+        ]
+        self.write("CHANGELOG.md", "".join(pieces))
 
     def read(self, name):
         return (self.path / name).read_text(encoding="utf-8")
