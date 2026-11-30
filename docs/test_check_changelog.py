@@ -7,7 +7,13 @@ from pathlib import Path
 from unittest import mock
 
 import check_changelog
-from check_changelog import ROOT, check, continuation_bullet, missing_versioned
+from check_changelog import (
+    ROOT,
+    check,
+    continuation_bullet,
+    missing_versioned,
+    project_version,
+)
 
 
 class ContinuationBullet(unittest.TestCase):
@@ -158,9 +164,41 @@ class ContinuationBullet(unittest.TestCase):
                     )
 
     def test_released_fragments_match_the_changelog(self):
+        """Released directories match CHANGELOG.md.
+
+        The comparison uses project_version(), the helper main() passes
+        into check(). A directory newer than that version, with no
+        changelog section yet, is staged for the next bump.
+        """
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         fragments = ROOT / "changelog.d"
-        self.assertEqual(missing_versioned(changelog, fragments), {})
+        version = project_version()
+        self.assertEqual(missing_versioned(changelog, fragments, version), {})
+
+    def test_absent_released_fragment_is_reported(self):
+        """A fragment at the project version is reported when its bullet is absent.
+
+        A directory one patch newer, with no changelog section, is staged
+        and stays out of the report.
+        """
+        version = project_version()
+        major, minor, patch = version.split(".")
+        staged = "{}.{}.{}".format(major, minor, int(patch) + 1)
+        released_body = "Released text that the changelog never received.\n"
+        staged_body = "Staged text waiting for a later patch.\n"
+        changelog = "## [{}] - 2026-11-16\n\n- Some other bullet.\n".format(version)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            released = root / version
+            released.mkdir()
+            (released / "+absent.fixed.md").write_text(released_body, encoding="utf-8")
+            upcoming = root / staged
+            upcoming.mkdir()
+            (upcoming / "+later.fixed.md").write_text(staged_body, encoding="utf-8")
+            self.assertEqual(
+                missing_versioned(changelog, root, version),
+                {version: ["+absent.fixed.md"]},
+            )
 
 
 class TitleCheck(unittest.TestCase):
