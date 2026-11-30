@@ -29,8 +29,13 @@ The CLI lines are ~nop 250 interClathrate 9 water 241~ and ~nop 250 clathrate 1 
 
 * Cubic ice and an sI cage
 
-=input/traj/mW_cubic.lammpstrj= frame 1 is 4096 mW sites.
-The file holds 11 frames. ~frame=1~ selects the first.
+From the repository root, fetch the cubic mW trajectory.
+
+#+begin_src bash
+python3 input/fetch.py mW_cubic.lammpstrj
+#+end_src
+
+~frame=1~ selects its first frame, which contains 4096 mW sites.
 Both the cutoff list and the mutual list label every site cubic, and every site sits in a double-diamond cage.
 
 #+begin_src python

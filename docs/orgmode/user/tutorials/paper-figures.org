@@ -6,6 +6,10 @@ This page runs the same calls on the supplied example trajectories.
 Python is ~pip install pydseamslib~; the import is ~dseams.userframe~.
 Run the block from the repository root.
 
+#+begin_src bash
+python3 input/fetch.py mW_cubic.lammpstrj
+#+end_src
+
 | figure | trajectory | call | result |
 |--------+------------+------+--------|
 | cubic ice, CHILL+ | =mW_cubic.lammpstrj= frame 1, type 1 | ~chill_plus()~ | 4096 cubic |

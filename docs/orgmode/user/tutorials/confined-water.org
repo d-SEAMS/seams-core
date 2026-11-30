@@ -34,6 +34,7 @@ A hexagonal cage is not a prism block.
 
 #+begin_src bash
 seams prisms input/traj/ice1h.lammpstrj --type 1
+python3 input/fetch.py mW_cubic.lammpstrj
 seams prisms input/traj/mW_cubic.lammpstrj --type 1
 #+end_src
 

@@ -31,9 +31,14 @@ dropped.
 
 * Full run
 
-The paper ring census is one frame of
-~input/traj/mW_cubic.lammpstrj~. The dump holds 11 frames of 4096
-molecules. Frame 1 has 4096 molecules and 8192 six-rings.
+The full census uses the first frame of the pinned cubic mW trajectory.
+Fetch it from the repository root.
+
+#+begin_src bash
+python3 input/fetch.py mW_cubic.lammpstrj
+#+end_src
+
+Frame 1 has 4096 molecules and 8192 six-rings.
 
 #+begin_src text
 rings full input molecules 4096 frames 1 file-frames 11 file input/traj/mW_cubic.lammpstrj

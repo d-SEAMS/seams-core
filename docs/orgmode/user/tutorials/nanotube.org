@@ -23,6 +23,8 @@ perfect 51 imperfect 0
 
 Fifty-one perfect four-membered prisms.
 Ice Ih (~input/traj/ice1h.lammpstrj~, type 1) and frame 1 of the cubic cell (~input/traj/mW_cubic.lammpstrj~, type 1) print perfect 0 and imperfect 0 on every size.
+Fetch the cubic trajectory with ~python3 input/fetch.py mW_cubic.lammpstrj~
+from the repository root.
 Those crystals are hexagonal cages and double-diamond cages.
 They are not a prism stack under this count.
 

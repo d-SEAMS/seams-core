@@ -118,11 +118,13 @@ The longer argument is [[file:../../explanation/chill-plus-vs-cages.org][CHILL+ 
 
 * Step 5: A cubic crystal
 
-~input/traj/mW_cubic.lammpstrj~ holds 11 frames of 4096 mW sites, type 1.
+Fetch ~input/traj/mW_cubic.lammpstrj~ from the pinned tutorial dataset.
+Each frame contains 4096 monatomic mW sites of LAMMPS type 1.
 With no ~--last~, the commands read frame 1.
 Every site is cubic under CHILL+, and every site sits in a double-diamond cage.
 
 #+begin_src bash
+python3 input/fetch.py mW_cubic.lammpstrj
 seams cages input/traj/mW_cubic.lammpstrj --type 1
 seams chill-plus input/traj/mW_cubic.lammpstrj --type 1
 #+end_src
