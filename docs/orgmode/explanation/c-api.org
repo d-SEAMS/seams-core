@@ -8,12 +8,11 @@ the engine.
 
 * Handles
 
-The public types are opaque. =seams_system= is one frame.
+The analysis handles are opaque. =seams_system= is one frame.
 =seams_neighbours= is one neighbour list. =seams_rings= is one set of
 primitive rings. =seams_cage_set= is hexagonal and double-diamond
 membership. =seams_brine= is one planar ice front. =seams_topo= is the
-topological fingerprint of one bonded frame. No public struct has
-fields.
+topological fingerprint of one bonded frame.
 
 Each handle comes from a create, build, find, or analyse call and is
 released by the matching destroy function. =seams_system_create=
@@ -80,10 +79,14 @@ integer width is =SEAMS_ERR_RANGE= on the =size_t= entry as well.
 while every shipped function keeps its signature and every shipped
 enumerator keeps its numeric value. New functions and new
 enumerators are appended. =SEAMS_GRAPH_CUTOFF= is 0,
-=SEAMS_GRAPH_MUTUAL= is 1, and =SEAMS_GRAPH_SEEDED= is 2. A later
-struct, if one is added, starts with a =uint32_t= size set by the
-caller to the size of the struct that caller compiled. The library
-reads only the prefix that size covers.
+=SEAMS_GRAPH_MUTUAL= is 1, and =SEAMS_GRAPH_SEEDED= is 2.
+
+The output records =seams_hbond_edge= and =seams_directed_hbond=
+expose frame indices and bond geometry. Set the =uint32_t size=
+field of each record to =sizeof= that type before the call. The
+library uses it to validate the record layout and limit its writes.
+The distance fields are in angstroms and the angle fields are in
+degrees.
 
 =SEAMS_API= marks every exported symbol. The rest of the library is
 hidden. =SEAMS_VERSION_MAJOR=, =SEAMS_VERSION_MINOR=,

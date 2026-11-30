@@ -1,6 +1,10 @@
 #+TITLE: Primitive rings and the shortest-path test
 #+OPTIONS: toc:nil num:nil
 
+Count primitive rings on a small ice Ih cell, then find the six-ring
+census of cubic ice. Start in a seams-core checkout with the =seams=
+executable built in =bbdir= and GenIce 2 available as =genice2=.
+
 A ring search first walks every simple cycle up to a chosen size.
 Many of those cycles are not useful: a chord gives a shorter route
 between two vertices, so the long way around is not a ring of the
@@ -16,7 +20,13 @@ listed, and the same neighbour list is what the primitive search uses.
 A larger crystal would hide the filter, because almost every six-cycle
 in ice Ih already passes.
 
-The ring search gives
+Generate the small cell and run the two searches on its oxygen graph.
+The script prints the primitive, shortest-path, and unfiltered counts.
+
+#+begin_src bash
+python3 docs/tutorials/paper_science.py rings bbdir/seams bbdir/src ring-example
+#+end_src
+
 
 #+begin_src text
 rings primitive 4 24 6 32
@@ -36,9 +46,11 @@ Fetch it from the repository root.
 
 #+begin_src bash
 python3 input/fetch.py mW_cubic.lammpstrj
+seams rings input/traj/mW_cubic.lammpstrj --type 1 --cutoff 3.5 --max 8 --frame 1 --last 1
 #+end_src
 
-Frame 1 has 4096 molecules and 8192 six-rings.
+Frame 1 has 4096 molecules and 8192 six-rings. To reproduce the full
+report below, pass =rings-full= as the topic to =paper_science.py=.
 
 #+begin_src text
 rings full input molecules 4096 frames 1 file-frames 11 file input/traj/mW_cubic.lammpstrj
