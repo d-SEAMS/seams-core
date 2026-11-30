@@ -1,7 +1,7 @@
 #+TITLE: Concepts
 #+OPTIONS: toc:nil num:nil
 
-These pages are for understanding. They are not recipes.
+Read how the analyses define their results and where their assumptions apply.
 
 | page | question |
 |------+----------|
@@ -19,6 +19,8 @@ These pages are for understanding. They are not recipes.
 | [[file:topological-network.org][Topological network criteria]] | The formulae the classifiers use |
 | [[file:symmetry.org][Local symmetry]] | The ice shell, the cages, and the held-out scores |
 | [[file:trace-assembly.org][TRACE and signature cages]] | Hydrogen-bond cages and \(V-E+F=2\) |
+| [[file:clavis-trace.org][ClavisCage TRACE]] | How TRACE and signature cages compare on reference structures |
+| [[file:sqq.org][SQQ]] | How chordless rings and primitive rings affect the ice labels |
 | [[file:stacking-disorder.org][Stacking disorder]] | Why a ring census separates cubic ice from hexagonal ice |
 | [[file:hop-ball.org][Carried rings]] | Which rings a changed bond can touch |
 | [[file:hydrogen-bonds.org][Directed hydrogen bonds]] | Donor, hydrogen, and acceptor, with separate type sets |

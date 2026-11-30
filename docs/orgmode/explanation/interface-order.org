@@ -70,6 +70,9 @@ No correlation in these two frames sits on ~-0.8~, ~-0.35~ or ~0.25~.
 Frame 1 of ~input/traj/nucleation_f1.lammpstrj~ (timestep 15677000,
 4096 mW molecules).
 The two rules disagree on 397 molecules.
+This count compares the two labels for each molecule. The population
+table gives the net change per label, which can be smaller when
+molecules switch in both directions.
 
 | label | 2015 | OVITO |
 |-------+------|-------|

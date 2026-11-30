@@ -60,9 +60,9 @@ needs backward-cpp when ~-Dwith_backward=enabled~ (the default is
 ~auto~, which also resolves to on when nothing blocks it). None of the
 three is required by conda-forge/nixpkgs the way Eigen is, so a setup
 with no system package for one of them and no network falls back to
-its Meson wrap, and ~meson setup~ fails outright rather than silently
-dropping the dependency. That failure is intentional: it is
-~--wrap-mode=nodownload~, set on purpose above, doing what it is for.
+its Meson wrap. Without network access, setup needs a cached copy of
+that wrap. Add ~--wrap-mode=nodownload~ to require all dependencies
+to be available locally.
 
 To build with no network, fetch every wrap once beforehand, while
 network is still available:

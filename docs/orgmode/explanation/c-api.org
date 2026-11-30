@@ -249,8 +249,8 @@ normalise the directed histogram by =N^2=. The histograms differ by
 directed normalisation, including the bin centers. The coordination
 number from =seams_coordination= carries the same factor, so the
 neighbour degree is that integral times =(N-1)/N=. On the 64-atom
-ice Ic cell the factor is 64/63. A degree of 4 is an unscaled
-coordination of 256/63.
+ice Ic cell, multiply the coordination by =63/64= to obtain the degree.
+A degree of 4 corresponds to an unscaled coordination of =256/63=.
 
 Freud refuses an =r_max= past half the shortest edge. d-SEAMS still
 bins minimum-image distances on a 10 Å cell out to 6 Å. A float32
