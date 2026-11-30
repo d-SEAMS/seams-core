@@ -4,6 +4,7 @@ updates:
   # Dependabot keeps that form when it bumps them.
   - package-ecosystem: github-actions
     directory: /
+    target-branch: "develop"
     schedule:
       interval: weekly
     groups:
