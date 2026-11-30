@@ -67,6 +67,8 @@ jobs:
         run: |
           pixi run -e default sh scripts/install_pydseamslib.sh
           pixi run -e docs sh scripts/install_pydseamslib.sh
+      - name: Stage pinned Cycles stills
+        run: python3 docs/scripts/fetch_cycles_stills.py
       - name: Publish the book
         env:
           DOCS_CI: "1"

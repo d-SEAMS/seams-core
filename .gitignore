@@ -141,6 +141,7 @@ bindings/r/dseams.Rcheck/
 docs/source/science/figures/
 docs/source/walkthrough/figures/
 docs/.cache/
+docs/scripts/cycles-stills/
 docs/source/*.rst
 docs/source/**/*.rst
 docs/source/user/tutorials/gallery/
