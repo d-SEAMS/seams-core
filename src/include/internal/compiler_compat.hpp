@@ -34,11 +34,15 @@
 // a handler by the address of typeinfo, and libseams is built with hidden
 // visibility, so the key function is one default-visibility symbol in
 // libyodaLib. On Windows, SEAMS_EH_EXPORT dllexports the class from
-// libyodaLib and every other translation unit dllimports it. MSVC matches
+// libyodaLib and every other translation unit dllimports it.
+// SEAMS_EH_STATIC keeps the class in this module, with neither
+// dllimport nor dllexport. MSVC matches
 // the decorated type name, so those addresses are not one value.
 #if defined(_WIN32)
 #if defined(SEAMS_EH_EXPORT)
 #define SEAMS_EH_API __declspec(dllexport)
+#elif defined(SEAMS_EH_STATIC)
+#define SEAMS_EH_API
 #else
 #define SEAMS_EH_API __declspec(dllimport)
 #endif
