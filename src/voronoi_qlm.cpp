@@ -23,155 +23,219 @@
 namespace {
 
 using Vec3 = std::array<double, 3>;
-using Polygon = std::vector<std::array<double, 2>>;
-
-void removeFlatVertices(Polygon &face, double lengthTolerance) {
-  for (std::size_t v = 0; face.size() > 3 && v < face.size();) {
-    const auto &prev = face[(v + face.size() - 1) % face.size()];
-    const auto &tip = face[v];
-    const auto &next = face[(v + 1) % face.size()];
-    const double ax = tip[0] - prev[0];
-    const double ay = tip[1] - prev[1];
-    const double bx = next[0] - tip[0];
-    const double by = next[1] - tip[1];
-    const double cross = std::abs(ax * by - ay * bx);
-    const double length = std::abs(ax) + std::abs(ay) + std::abs(bx) + std::abs(by);
-    if (ax * bx + ay * by >= -lengthTolerance * lengthTolerance &&
-        cross <= lengthTolerance * length) {
-      face.erase(face.begin() + static_cast<std::ptrdiff_t>(v));
-      if (v != 0) {
-        --v;
-      }
-    } else {
-      ++v;
-    }
-  }
+Vec3 subtract(const Vec3 &a, const Vec3 &b) {
+  return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
 }
 
-/**
- * @details One facet of a Voronoi cell, computed in the plane that carries
- *  it. The facet toward neighbour j lies on the perpendicular bisector of the
- *  displacement to j; it is the bisector's large in-plane square clipped
- *  against the half-space of every other candidate's bisector. Working facet
- *  by facet keeps the geometry two-dimensional: each clip is a
- *  Sutherland-Hodgman pass of a convex polygon against a half-plane, which
- *  avoids maintaining full polyhedron topology and its degeneracies.
- * @param[in] target Index into @a disp of the neighbour whose facet is wanted.
- * @param[in] disp Minimum-image displacements to every candidate.
- * @param[in] halfExtent Half-width of the starting square on the plane.
- * @param[in,out] maxVertexDistSq Running maximum of the squared distance
- *  from the central particle to any vertex of a surviving facet polygon;
- *  feeds the exactness certificate.
- * @param[out] vertices Cartesian vertex offsets if geometry is requested.
- * @return The facet area; zero when the candidates close the facet off.
- */
-double facetArea(size_t target, const std::vector<Vec3> &disp,
-                 double halfExtent, double &maxVertexDistSq,
-                 Polygon &poly, Polygon &next,
-                 std::vector<Vec3> *vertices) {
-  if (vertices != nullptr) {
-    vertices->clear();
-  }
-  const Vec3 &d = disp[target];
-  const double r = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-  if (r <= 0.0) {
-    return 0.0;
-  }
-  const Vec3 u = {d[0] / r, d[1] / r, d[2] / r};
-
-  // Orthonormal basis in the bisector plane
-  Vec3 e1 = (std::fabs(u[0]) < 0.9) ? Vec3{1.0, 0.0, 0.0} : Vec3{0.0, 1.0, 0.0};
-  const double proj = e1[0] * u[0] + e1[1] * u[1] + e1[2] * u[2];
-  for (int k = 0; k < 3; k++) {
-    e1[static_cast<std::size_t>(k)] -= proj * u[static_cast<std::size_t>(k)];
-  }
-  const double n1 =
-      std::sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
-  for (int k = 0; k < 3; k++) {
-    e1[static_cast<std::size_t>(k)] /= n1;
-  }
-  const Vec3 e2 = {u[1] * e1[2] - u[2] * e1[1], u[2] * e1[0] - u[0] * e1[2],
-                   u[0] * e1[1] - u[1] * e1[0]};
-
-  // Starting polygon: a large square about the plane's foot point (r/2) u
-  poly.clear();
-  poly.push_back({-halfExtent, -halfExtent});
-  poly.push_back({halfExtent, -halfExtent});
-  poly.push_back({halfExtent, halfExtent});
-  poly.push_back({-halfExtent, halfExtent});
-  const double h = 0.5 * r;
-
-  next.clear();
-  for (size_t k = 0; k < disp.size(); k++) {
-    if (k == target || poly.empty()) {
-      continue;
-    }
-    const Vec3 &dk = disp[k];
-    const double rk =
-        std::sqrt(dk[0] * dk[0] + dk[1] * dk[1] + dk[2] * dk[2]);
-    if (rk <= 0.0) {
-      continue;
-    }
-    // In-plane constraint: (h u + a e1 + b e2) . dk <= rk^2 / 2
-    const double c0 = h * (u[0] * dk[0] + u[1] * dk[1] + u[2] * dk[2]);
-    const double ca = e1[0] * dk[0] + e1[1] * dk[1] + e1[2] * dk[2];
-    const double cb = e2[0] * dk[0] + e2[1] * dk[1] + e2[2] * dk[2];
-    const double halfNormSq = 0.5 * rk * rk;
-    const double rhs = halfNormSq - c0;
-    const double roundoff = 32.0 * std::numeric_limits<double>::epsilon() *
-                            (halfNormSq + std::abs(c0) + halfExtent * (std::abs(ca) + std::abs(cb)));
-    const auto signedSide = [&](const auto &point) {
-      const double side = ca * point[0] + cb * point[1] - rhs;
-      return std::abs(side) <= roundoff ? 0.0 : side;
-    };
-
-    next.clear();
-    const size_t nv = poly.size();
-    double fp = signedSide(poly.front());
-    for (size_t v = 0; v < nv; v++) {
-      const auto &p = poly[v];
-      const auto &q = poly[(v + 1) % nv];
-      const double fq = signedSide(q);
-      if (fp <= 0.0) {
-        next.push_back(p);
-      }
-      if ((fp < 0.0 && fq > 0.0) || (fp > 0.0 && fq < 0.0)) {
-        const double t = fp / (fp - fq);
-        next.push_back({p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])});
-      }
-      fp = fq;
-    }
-    poly.swap(next);
-  }
-
-  if (poly.size() < 3) {
-    return 0.0;
-  }
-  double area = 0.0;
-  for (size_t v = 0; v < poly.size(); v++) {
-    const auto &p = poly[v];
-    const auto &q = poly[(v + 1) % poly.size()];
-    area += p[0] * q[1] - q[0] * p[1];
-    // A vertex at in-plane (a, b) sits at squared distance h^2 + a^2 + b^2
-    // from the central particle
-    maxVertexDistSq =
-        std::max(maxVertexDistSq, h * h + p[0] * p[0] + p[1] * p[1]);
-  }
-  if (vertices != nullptr) {
-    removeFlatVertices(poly, 64.0 * std::numeric_limits<double>::epsilon() * halfExtent);
-    vertices->reserve(poly.size());
-    // The bond-order convention points from the neighbour to the centre.
-    // Invert the offsets and reverse the winding for outward-facing polygons.
-    for (auto p = poly.rbegin(); p != poly.rend(); ++p) {
-      Vec3 offset{};
-      for (std::size_t axis = 0; axis < 3; ++axis) {
-        offset[axis] = -(h * u[axis] + (*p)[0] * e1[axis] + (*p)[1] * e2[axis]);
-      }
-      vertices->push_back(offset);
-    }
-  }
-  return 0.5 * std::fabs(area);
+Vec3 cross(const Vec3 &a, const Vec3 &b) {
+  return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
+          a[0] * b[1] - a[1] * b[0]};
 }
+
+double dot(const Vec3 &a, const Vec3 &b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+class CellClipper {
+public:
+  void reset(double size) {
+    active = 6;
+    if (faces.size() < active) {
+      faces.resize(active);
+    }
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      const auto u = (axis + 1) % 3;
+      const auto v = (axis + 2) % 3;
+      for (int sign : {-1, 1}) {
+        const auto slot = 2 * axis + (sign > 0 ? 1 : 0);
+        auto &face = faces[slot];
+        face.generator = noGenerator;
+        face.vertices.resize(4);
+        for (std::size_t vertex = 0; vertex < 4; ++vertex) {
+          auto &position = face.vertices[vertex];
+          position[axis] = sign * size;
+          position[u] = (vertex == 0 || vertex == 3) ? -size : size;
+          position[v] = (vertex < 2 ? -sign : sign) * size;
+        }
+      }
+    }
+    radiusSq = 3.0 * size * size;
+    mergeToleranceSq = std::pow(64.0 * std::numeric_limits<double>::epsilon() * size, 2);
+  }
+
+  void clip(const std::vector<Vec3> &displacements) {
+    order.resize(displacements.size());
+    squaredDistances.resize(displacements.size());
+    for (std::size_t k = 0; k < displacements.size(); ++k) {
+      order[k] = k;
+      squaredDistances[k] = dot(displacements[k], displacements[k]);
+    }
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+      return std::tie(squaredDistances[a], a) < std::tie(squaredDistances[b], b);
+    });
+    for (const auto generator : order) {
+      const double distanceSq = squaredDistances[generator];
+      // All remaining bisectors lie outside the cell's enclosing sphere.
+      if (distanceSq > 4.0 * radiusSq) {
+        break;
+      }
+      if (distanceSq > 0.0) {
+        cut(displacements[generator], 0.5 * distanceSq, generator);
+      }
+    }
+  }
+
+  double measure(std::vector<double> &areas, std::vector<std::vector<Vec3>> *vertices) const {
+    std::fill(areas.begin(), areas.end(), 0.0);
+    double totalArea = 0.0;
+    for (std::size_t f = 0; f < active; ++f) {
+      const auto &face = faces[f];
+      if (face.generator == noGenerator || face.vertices.size() < 3) {
+        continue;
+      }
+      Vec3 areaVector{};
+      const auto &origin = face.vertices.front();
+      for (std::size_t k = 2; k < face.vertices.size(); ++k) {
+        const auto triangle = cross(subtract(face.vertices[k - 1], origin),
+                                    subtract(face.vertices[k], origin));
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+          areaVector[axis] += triangle[axis];
+        }
+      }
+      const double area = 0.5 * std::sqrt(dot(areaVector, areaVector));
+      areas[face.generator] = area;
+      totalArea += area;
+      if (vertices != nullptr) {
+        auto &out = (*vertices)[face.generator];
+        out.clear();
+        out.reserve(face.vertices.size());
+        // The bond directions point toward the centre. Invert the offsets
+        // and reverse the winding to return an outward-facing polygon.
+        for (auto p = face.vertices.rbegin(); p != face.vertices.rend(); ++p) {
+          out.push_back({-(*p)[0], -(*p)[1], -(*p)[2]});
+        }
+      }
+    }
+    return totalArea;
+  }
+
+  [[nodiscard]] double radiusSquared() const { return radiusSq; }
+
+private:
+  static constexpr std::size_t noGenerator = std::numeric_limits<std::size_t>::max();
+  struct Face {
+    std::size_t generator = noGenerator;
+    std::vector<Vec3> vertices;
+  };
+  struct Corner {
+    Vec3 xyz;
+    double angle;
+  };
+
+  void addCapVertex(const Vec3 &point) {
+    for (const auto &other : cap) {
+      const auto delta = subtract(point, other.xyz);
+      if (dot(delta, delta) <= mergeToleranceSq) {
+        return;
+      }
+    }
+    cap.push_back({point, 0.0});
+  }
+
+  void cut(const Vec3 &normal, double rhs, std::size_t generator) {
+    cap.clear();
+    bool changed = false;
+    const double tolerance = 32.0 * std::numeric_limits<double>::epsilon() *
+                             (rhs + std::sqrt(2.0 * rhs * radiusSq));
+    for (std::size_t f = 0; f < active;) {
+      auto &vertices = faces[f].vertices;
+      sides.clear();
+      bool outside = false;
+      for (const auto &point : vertices) {
+        const double side = dot(normal, point) - rhs;
+        sides.push_back(std::abs(side) <= tolerance ? 0.0 : side);
+        outside |= side > tolerance;
+      }
+      if (!outside) {
+        ++f;
+        continue;
+      }
+      changed = true;
+      clipped.clear();
+      for (std::size_t k = 0; k < vertices.size(); ++k) {
+        const auto next = (k + 1) % vertices.size();
+        const double a = sides[k];
+        const double b = sides[next];
+        const auto &p = vertices[k];
+        if (a <= 0.0) {
+          clipped.push_back(p);
+          if (a == 0.0) {
+            addCapVertex(p);
+          }
+        }
+        if ((a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0)) {
+          const double t = a / (a - b);
+          const auto &q = vertices[next];
+          const Vec3 intersection = {p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]),
+                                     p[2] + t * (q[2] - p[2])};
+          clipped.push_back(intersection);
+          addCapVertex(intersection);
+        }
+      }
+      if (clipped.size() >= 3) {
+        vertices.swap(clipped);
+        ++f;
+      } else {
+        --active;
+        std::swap(faces[f], faces[active]);
+      }
+    }
+    if (!changed) {
+      return;
+    }
+    if (cap.size() >= 3) {
+      Vec3 centre{};
+      for (const auto &corner : cap) {
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+          centre[axis] += corner.xyz[axis] / static_cast<double>(cap.size());
+        }
+      }
+      const auto u = subtract(cap.front().xyz, centre);
+      const auto v = cross(normal, u);
+      const double length = std::sqrt(2.0 * rhs);
+      for (auto &corner : cap) {
+        const auto delta = subtract(corner.xyz, centre);
+        corner.angle = std::atan2(dot(v, delta), length * dot(u, delta));
+      }
+      std::sort(cap.begin(), cap.end(), [](const auto &a, const auto &b) { return a.angle < b.angle; });
+      if (active == faces.size()) {
+        faces.emplace_back();
+      }
+      auto &face = faces[active++];
+      face.generator = generator;
+      face.vertices.clear();
+      for (const auto &corner : cap) {
+        face.vertices.push_back(corner.xyz);
+      }
+    }
+    radiusSq = 0.0;
+    for (std::size_t f = 0; f < active; ++f) {
+      for (const auto &point : faces[f].vertices) {
+        radiusSq = std::max(radiusSq, dot(point, point));
+      }
+    }
+  }
+
+  double radiusSq = 0.0;
+  double mergeToleranceSq = 0.0;
+  std::size_t active = 0;
+  std::vector<Face> faces;
+  std::vector<Vec3> clipped;
+  std::vector<double> sides;
+  std::vector<Corner> cap;
+  std::vector<std::size_t> order;
+  std::vector<double> squaredDistances;
+};
 
 std::vector<chill::VoronoiWeights> voronoiFacets(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
@@ -218,10 +282,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       std::vector<std::array<int, 3>> shifts;
       std::vector<std::vector<Vec3>> vertices;
       std::vector<double> areas;
-      std::vector<std::array<double, 2>> poly;
-      std::vector<std::array<double, 2>> next;
-      poly.reserve(32);
-      next.reserve(32);
+      CellClipper clipper;
 #pragma omp for schedule(guided)
       for (int i = 0; i < yCloud.nop; ++i) {
         const auto site = static_cast<std::size_t>(i);
@@ -250,22 +311,18 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             shifts.push_back(pair.shift);
           }
         }
-        double total = 0.0;
-        double maxVertexDistSq = 0.0;
         areas.resize(disp.size());
         if (geometry != nullptr) {
           vertices.resize(disp.size());
         }
-        for (std::size_t t = 0; t < disp.size(); ++t) {
-          auto *faceVertices = geometry == nullptr ? nullptr : &vertices[t];
-          areas[t] = facetArea(t, disp, cutoff, maxVertexDistSq, poly, next, faceVertices);
-          total += areas[t];
-        }
+        clipper.reset(cutoff);
+        clipper.clip(disp);
+        const double total = clipper.measure(areas, geometry == nullptr ? nullptr : &vertices);
         cell.neighbours.clear();
         cell.weights.clear();
         cell.displacements.clear();
         // Outside the search radius no bisector can reach these vertices.
-        cell.certified = total > 0.0 && maxVertexDistSq <= 0.25 * cutoffSq;
+        cell.certified = total > 0.0 && clipper.radiusSquared() <= 0.25 * cutoffSq;
         pending += !cell.certified;
 
         if (geometry != nullptr) {
