@@ -1,7 +1,7 @@
 [tool.towncrier]
 name = "seams-core"
 # [[[cog import seams_version as v; cog.outl(f'version = "{v.VERSION}"')]]]
-version = "2.15.0"
+version = "2.16.0"
 # [[[end]]]
 directory = "changelog.d"
 filename = "CHANGELOG.md"

@@ -9,7 +9,7 @@
 project(
   'seams-core',
   ['cpp', 'c'],
-version : '2.15.0',
+version : '2.16.0',
   default_options : ['warning_level=2', 'cpp_std=c++20', 'b_ndebug=if-release'],
   meson_version : '>=1.3.0'
 )

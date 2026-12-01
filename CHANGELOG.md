@@ -10,6 +10,29 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.16.0] - 2026-12-01
+
+### Added
+
+- The native Voronoi tessellator produces certified volumes, surface areas and oriented face vertices. Each face identifies its neighbouring site and periodic lattice shift.
+- `SEAMS_EH_STATIC` leaves `SEAMS_EH_API` empty on Windows so a single-module embedder keeps the exception class in the current module. libyodaLib keeps building with `SEAMS_EH_EXPORT`.
+
+### Changed
+
+- A release bump moves notes staged under a version newer than the last tag into the version it cuts, drops `CHANGELOG.md` sections newer than the last tag, renders a series that lost such a release again as of its newest tag, and runs the changelog, bump and retarget self-tests before the commit and tag, so a fix staged as a patch lands in the minor release a later feature selects without hand edits.
+- Retry only uncertified periodic Voronoi cells. Reuse their supporting planes and read each expanded search shell from LinkCell's periodic grid.
+- Share periodic Voronoi vertices and edge intersections across adjacent faces. Construct each new facet by walking its boundary.
+- The Python tutorials and generated reference use the single `pydseams.Frame` interface from the `pydseamslib` distribution.
+- The offline source-tarball workflow uploads `tarball-results/` with actions/upload-artifact 7.0.2. The release workflow's tarball and distro jobs download the `release` artifact into `dist` with actions/download-artifact 8.0.2.
+
+### Fixed
+
+- Bound periodic Voronoi image searches by the cell geometry. Small starting radii can reach distant periodic images in elongated cells.
+- Run the cubic-ice ring and clathrate cage censuses in the migration guide and keep its C API mappings in sync.
+- The changelog controls write their own changelog.d and CHANGELOG.md in the scratch tree, so a fragment staged for the next patch leaves those controls on the fixture they define.
+- Voronoi-weighted bond order includes all periodic images that share a facet, including self-images in small cells. Use the displacement to each face's generator to evaluate its bond-order contribution.
+
+
 ## [2.15.0] - 2026-11-29
 
 ### Added
