@@ -604,8 +604,8 @@ if not os.path.isfile(_api_index):
     os.makedirs(os.path.dirname(_api_index), exist_ok=True)
     with open(_api_index, "w", encoding="utf-8") as _api_page:
         _api_page.write(
-            "API Reference\n"
-            "=============\n"
+            "C and C++ symbols\n"
+            "=================\n"
             "\n"
             "These pages are filled by Doxygen and Doxyrest.\n"
             "Until that step has run, the header map is the API page.\n"
