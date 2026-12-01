@@ -78,7 +78,7 @@ Tests to know by name:
 | `docs_llms_txt` | `llms.txt` matches `scripts/gen_llms_txt.py` |
 | `docs_video_tapes` | The recording tapes whose sources live here replay and match `recorded.txt` |
 
-The Python snippets in the docs import `dseams` and `pydseams` from the
+The Python snippets in the docs import `pydseams` from the
 installed `pydseamslib` of the same version
 (`pip install pydseamslib`, or a build of d-SEAMS/PydSEAMSlib).
 A `docs_snippet_` test fails, naming that pip line, when the package is

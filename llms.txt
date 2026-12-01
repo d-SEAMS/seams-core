@@ -87,7 +87,7 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 - [Worked examples](https://docs.dseams.info/user/tutorials/index.md): A tutorial is a learning path.
 - [Tasks](https://docs.dseams.info/user/howto/index.md): A how-to solves a goal you already have.
 - [Paper figures](https://docs.dseams.info/user/paper.md): The in-tree numbers behind the published figures, and the gallery drawn from those runs.
-- [Paper figures](https://docs.dseams.info/user/tutorials/paper-figures.md): The 2020 JCIM figures are drawn from figshare project 73545.
+- [Paper figures](https://docs.dseams.info/user/tutorials/paper-figures.md): The structures below come from the trajectories used to reproduce the 2020 paper analyses.
 - [CHILL+ on an ice/water slab](https://docs.dseams.info/user/tutorials/paper-interface.md): An interface is where a rule is easy to fool.
 - [Cage census of sI, sII and sH](https://docs.dseams.info/user/tutorials/paper-cages.md): A clathrate cage is a closed polyhedron of primitive rings.
 - [Primitive rings and the shortest-path test](https://docs.dseams.info/user/tutorials/paper-rings.md): Count primitive rings on a small ice Ih cell, then find the six-ring census of cubic ice.
@@ -135,7 +135,7 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 ## API reference
 
 - [API reference](https://docs.dseams.info/reference/index.md): Lookup pages for the engine. Tutorials and how-tos live elsewhere.
-- [Python Frame](https://docs.dseams.info/reference/python-frame.md): dseams.userframe.read in pydseamslib returns a Frame over libseams_lang.
+- [Python Frame](https://docs.dseams.info/reference/python-frame.md): Install pydseamslib with pip install pydseamslib, then import pydseams.
 - [seams CLI](https://docs.dseams.info/reference/cli.md): The engine command is seams. The parser is Argum. Help, errors, ice-type counts, and --features are colorized through Argum's environmentColorStatus.
 - [Data Formats](https://docs.dseams.info/reference/data-formats.md): seams and the C++ readers share one suffix table.
 - [walk_compare](https://docs.dseams.info/reference/walk-compare.md): tests/walk_compare walks a LAMMPS dump and prints one row per frame.
@@ -148,7 +148,7 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 - [C API](https://docs.dseams.info/capi/index.md): Every SEAMS_API function in include/seams.h.
 - [C](https://docs.dseams.info/stable/c.md): seams.h is ABI 1 of libseams. A handle is opaque.
 - [C++](https://docs.dseams.info/stable/cpp.md): include/seams.hpp is the header-only C++ API.
-- [Python](https://docs.dseams.info/stable/python.md): pydseamslib provides import dseams and import pydseams.
+- [Python](https://docs.dseams.info/stable/python.md): Install the pydseamslib distribution and import pydseams.
 - [Fortran](https://docs.dseams.info/stable/fortran.md): The Fortran binding is the fpm Git dependency dseams in d-SEAMS/dseams-fortran.
 - [Julia](https://docs.dseams.info/stable/julia.md): Both live in d-SEAMS/Dseams.jl.
 - [R](https://docs.dseams.info/stable/r.md): The R package dseams is d-SEAMS/dseams-r.
