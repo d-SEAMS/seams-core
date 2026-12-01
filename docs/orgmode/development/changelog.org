@@ -60,7 +60,7 @@ Each binding is version 2.14.0.
 
 | Language | Package | Repository |
 |----------+---------+------------|
-| Python | ~pydseamslib~ (~import dseams~ and ~import pydseams~) | [[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]] |
+| Python | ~pydseamslib~ (~import pydseams~) | [[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]] |
 | Rust | crates ~dseams-sys~ and ~dseams~ | [[https://github.com/d-SEAMS/dseams-rs][dseams-rs]] |
 | Fortran | fpm Git dependency ~dseams~ | [[https://github.com/d-SEAMS/dseams-fortran][dseams-fortran]] |
 | Lua, Fennel | Git source, ~require("dseams")~ | [[https://github.com/d-SEAMS/yodaStruct][yodaStruct]] |

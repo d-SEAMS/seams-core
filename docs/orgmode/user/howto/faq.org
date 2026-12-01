@@ -10,11 +10,8 @@ writes ~./bbdir/seams~. ~nix build~ writes ~./result/bin/seams~.
 
 [[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]].
 ~pip install pydseamslib~.
-~import pydseams~ is the Frame package.
-~import pydseamslib~ is that same package.
-~import dseams~ is the array module.
-The compiled extension is ~pydseams.yoda~. ~pydseams._core~ and
-~pydseams.cyoda~ are the same object.
+Import ~pydseams~. Use ~pydseams.read~ for a trajectory and
+~pydseams.Frame.from_arrays~ for coordinates.
 
 * Where is Lua / Fennel?
 

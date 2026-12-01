@@ -118,7 +118,7 @@ Each other language is its own repository.
 [[file:user/howto/bindings.org][Use a language binding]] names the package
 and the library each one links.
 
-- Python: ~pydseamslib~ (~import dseams~, ~import pydseams~),
+- Python: ~pydseamslib~ (~import pydseams~),
   with ~pip install pydseamslib~ from
   [[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]]
 - Lua and Fennel: ~require("dseams")~, clone
@@ -235,7 +235,7 @@ The sitting medians are on
 
 * Related projects
 
-- [[https://d-seams.github.io/PydSEAMSlib/][PydSEAMSlib docs]] :: Python, ~import dseams~ and ~import pydseams~
+- [[https://d-seams.github.io/PydSEAMSlib/][PydSEAMSlib docs]] :: Python, ~import pydseams~
 - [[https://d-seams.github.io/yodaStruct/][yodaStruct docs]] :: Lua and Fennel, ~require("dseams")~
 - [[https://dseams.info][dseams.info]] :: project site
 

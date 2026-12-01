@@ -41,7 +41,7 @@ See the [[file:paper-interface.org][interface]], [[file:paper-brine.org][brine]]
    The primitive ring census for this frame contains only six-rings.
 #+end_export
 
-Python is ~pip install pydseamslib~; the import is ~dseams.userframe~.
+Python is ~pip install pydseamslib~; the import is ~pydseams~.
 Run the block from the repository root.
 
 #+begin_src bash
@@ -73,7 +73,7 @@ The nucleation, nanotube, monolayer, and in-plane RDF figures use
 trajectories from figshare project 73545.
 
 #+begin_src python
-from dseams import userframe as ds
+import pydseams as ds
 
 ice = ds.read("input/traj/mW_cubic.lammpstrj", frame=1, atom_type=1)
 print(ice.chill_plus().cubic, ice.chill_plus(graph="mutual").cubic, ice.cages().n_ic)

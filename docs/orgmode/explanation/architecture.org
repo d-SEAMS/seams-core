@@ -41,7 +41,7 @@ calls that engine.
 
 | language | repository | package | calls |
 |----------+------------+---------+-------|
-| Python | [[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]] | ~pydseamslib~ | ~libseams~ (~import dseams~) and ~libseams_lang~ (~import pydseams~) |
+| Python | [[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]] | ~pydseamslib~ | ~libseams~ and native C++ (~import pydseams~) |
 | Lua, Fennel | [[https://github.com/d-SEAMS/yodaStruct][yodaStruct]] | Git source, ~require("dseams")~ | ~libseams~ |
 | R | [[https://github.com/d-SEAMS/dseams-r][dseams-r]] | ~dseams~ | ~libseams_lang~ |
 | Julia | [[https://github.com/d-SEAMS/Dseams.jl][Dseams.jl]] | ~Dseams~, ~Seams~ | ~Dseams~ calls ~libseams_lang~. ~Seams~ calls ~libseams~. |
@@ -53,9 +53,7 @@ commands.
 
 * Why the name is yoda
 
-The 1.x executable was ~yodaStruct~. This repository builds ~seams~.
-It does not build ~yodaStruct~. The compiled Python module is
-~pydseams.yoda~. ~_core~ and ~cyoda~ are aliases of ~yoda~. Lua loads
+The 1.x executable was ~yodaStruct~. This repository builds ~seams~. Lua loads
 ~require("dseams")~. ~require("yoda")~ is that table.
 
 * Cutoff list

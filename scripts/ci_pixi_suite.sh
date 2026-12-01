@@ -26,7 +26,7 @@ PY
 )
 export MOLECULES_BPY="$cycles_python"
 
-# The docs snippet and doc-block tests import dseams and pydseams from pydseamslib.
+# The docs snippet and doc-block tests import pydseams from pydseamslib.
 sh scripts/install_pydseamslib.sh --if-missing
 
 # abi is solved apart from default and carries libabigail's abidiff for

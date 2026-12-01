@@ -7,14 +7,12 @@ The result is 4096 cubic sites.
 | language | call | cubic |
 |----------+------+-------|
 | CLI | =seams chill-plus input/traj/mW_cubic.lammpstrj --type 1 --frame 1= | 4096 |
-| Python, yoda frame | =pydseams.read(path, atom_type=1).chill_plus().cubic= | 4096 |
-| Python, language frame | =userframe.read(path, atom_type=1).chill_plus().cubic= | 4096 |
+| Python | =pydseams.read(path, atom_type=1).chill_plus().cubic= | 4096 |
 | R | =sum(chill_plus(read_frame(path, type=1L))$name == "cubic")= | 4096 |
 | Julia | =chill_plus(read_frame(path; type=1)).counts["cubic"]= | 4096 |
 
 The distribution is ~pip install pydseamslib~.
-The imports are ~pydseams~ and ~dseams~.
-~from dseams import userframe~ is the language frame.
+Import ~pydseams~.
 R is the ~dseams~ package from [[https://github.com/d-SEAMS/dseams-r][dseams-r]].
 Its ~chill_plus~ returns a data frame with a ~name~ column.
 Julia is ~Dseams~ from [[https://github.com/d-SEAMS/Dseams.jl][Dseams.jl]], which calls =libseams_lang= with =ccall=.
@@ -47,10 +45,9 @@ The default is ~2.65,3.15~ in the coordinate units of the file.
 | front | call |
 |-------+------|
 | CLI | =seams cages FILE --signature 512 --cage-edge none= |
-| Python language frame | =userframe.Frame.cages_by_signature("512", edge="none")= |
+| Python | =pydseams.Frame.cages_by_signature("512", edge="none")= |
 | C | =seams_frame_signature_edge(frame, 3.5, 1, "cutoff", "512", "none", &n_cages, &n_atoms)= |
 
-~pydseams.Frame.cages_by_signature~ has no ~edge~ argument.
 Lua ~dseams.cages_by_signature(cloud, spec, o)~ calls ~findBySignature~ and does not read a window.
 
 The same CLI lines on bundled frames:

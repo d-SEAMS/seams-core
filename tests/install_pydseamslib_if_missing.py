@@ -49,7 +49,6 @@ def _write(path: Path, text: str) -> None:
 
 
 def _make_stub_module(path: Path) -> None:
-    _write(path / "dseams.py", "value = 'stub'\n")
     _write(
         path / "pydseams.py",
         "class Frame:\n"
@@ -69,7 +68,7 @@ from pathlib import Path
 
 NAME = "pydseamslib"
 VERSION = "0.0.0"
-MODULES = ("dseams.py", "pydseams.py")
+MODULES = ("pydseams.py",)
 DIST_INFO = f"{NAME}-{VERSION}.dist-info"
 
 
@@ -111,7 +110,6 @@ def _make_fake_pydseamslib(path: Path) -> None:
         'backend-path = ["."]\n',
     )
     _write(path / "fake_backend.py", FAKE_BACKEND)
-    _write(path / "dseams.py", "value = 'installed'\n")
     _write(
         path / "pydseams.py",
         "class Frame:\n"
@@ -185,18 +183,16 @@ def _inspect_target(venv: Path) -> dict[str, object]:
             "-I",
             "-c",
             (
-                "import json, sysconfig, dseams, pydseams; "
+                "import json, sysconfig, pydseams; "
                 "from pathlib import Path; "
                 "targets = sorted({str(Path(p).resolve()) for p in "
                 "(sysconfig.get_path('purelib'), sysconfig.get_path('platlib')) if p}); "
                 "p_path = Path(pydseams.__file__).resolve(); "
-                "d_path = Path(dseams.__file__).resolve(); "
                 "stamp = p_path.parent / '.seams-core-build.json'; "
                 "data = json.loads(stamp.read_text(encoding='utf-8')) if stamp.is_file() else None; "
                 "print(json.dumps({"
                 "'targets': targets, "
                 "'pydseams_file': str(p_path), "
-                "'dseams_file': str(d_path), "
                 "'classify': pydseams.Frame.classify_chill_plus(), "
                 "'stamp_path': str(stamp), "
                 "'stamp': data"
@@ -213,10 +209,9 @@ def _assert_valid_target_install(venv: Path, expected_root: str, expected_tree: 
     if info["classify"] != "installed":
         raise SystemExit(f"expected installed pydseams in venv, got {info['classify']!r}")
     targets = [Path(t) for t in info["targets"]]
-    for key in ("pydseams_file", "dseams_file"):
-        p = Path(info[key])
-        if not any(p.is_relative_to(t) for t in targets):
-            raise SystemExit(f"{key} resolved outside target site-packages: {p} not in {targets}")
+    p = Path(info["pydseams_file"])
+    if not any(p.is_relative_to(t) for t in targets):
+        raise SystemExit(f"pydseams resolved outside target site-packages: {p} not in {targets}")
     stamp = info["stamp"]
     if not isinstance(stamp, dict):
         raise SystemExit(f"missing install stamp in target site-packages at {info['stamp_path']}")

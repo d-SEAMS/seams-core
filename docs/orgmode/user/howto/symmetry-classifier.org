@@ -50,4 +50,4 @@ int seams_frame_symmetry(seams_frame *frame, double shell_rmsd, int *labels);
 seams_frame_symmetry(frame, 0.15, labels);
 #+end_src
 
-Python ~dseams.symmetry~ writes those labels from the same call.
+Python ~pydseams.Frame.shell_symmetry~ writes those labels from the same call.

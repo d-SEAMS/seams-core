@@ -24,7 +24,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import textwrap
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,7 +54,7 @@ MD_INCLUDE = re.compile(r"```\{literalinclude\}\s+(\S+)")
 MD_FENCE = re.compile(r"```([A-Za-z0-9_+-]+)\n(.*?)```", re.S)
 EXCERPT = re.compile(r"^(?:#|//|!)\s*excerpt:\s*(\S+)\s*$")
 OPTIONAL = ("ase", "solvis")
-BINDING = ("dseams", "pydseams")
+BINDING = ("pydseams",)
 
 
 def install_hint():
@@ -467,8 +466,8 @@ def python_with(module, env):
 def imports_of(text, names):
     """The names from ``names`` that ``text`` imports.
 
-    >>> imports_of("import dseams\\nfrom pydseams import read", BINDING)
-    ['dseams', 'pydseams']
+    >>> imports_of("from pydseams import read", BINDING)
+    ['pydseams']
     >>> imports_of("from dseams_insitu.engine import InSitu", BINDING)
     []
     """
@@ -963,18 +962,12 @@ def run_python(build, env, chunks):
     work = Path(tempfile.mkdtemp(prefix="seams-snippet-py-"))
     script = work / "snippet.py"
     body = "\n".join(chunks)
-    exe = sys.executable
-    prelude = ""
-    plain = body.replace("pydseams", "")
-    if re.search(r"(?<![A-Za-z_])dseams\.", plain) and not imports_of(plain, ("dseams",)):
-        prelude = "import dseams\n"
-    exe = binding_python(prelude + body, env)
+    exe = binding_python(body, env)
     for name in imports_of(body, OPTIONAL):
         if python_with(name, env) is None:
             raise Skip(name + " is not installed")
     script.write_text(
-        prelude
-        + "import math\n"
+        "import math\n"
         "import os\n"
         "import numpy as np\n"
         "a = 2.75 * 4 / 3**0.5\n"

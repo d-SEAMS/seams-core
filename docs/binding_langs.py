@@ -25,10 +25,9 @@ REPOS = {
     "dseams-fortran": "https://github.com/d-SEAMS/dseams-fortran.git",
     "yodaStruct": "https://github.com/d-SEAMS/yodaStruct.git",
 }
-# Default-branch HEAD from `git ls-remote <url> HEAD`. meson dist fetches
-# these commits, so a later upstream push does not change the tarball.
+# Source revisions used by the reference and vendored in the source archive.
 PINS = {
-    "PydSEAMSlib": "115f0ca9df37107c8ca824088b5d813fe41b2c3e",
+    "PydSEAMSlib": "178d59e496423756d1c89e2da73314fffeacba7e",
     "Dseams.jl": "24bd4e4d28956fc69a0bf69a86e36145505e7ffe",
     "dseams-r": "25dfa13e1b1542d88ac768ecd053ebcfe10c72da",
     "dseams-rs": "c462541512940a3101485a0f731cd1b3e6883fcd",
@@ -319,6 +318,10 @@ def _signature(node):
             args.append("{}={}".format(arg.arg, rendered))
     if node.args.vararg:
         args.append("*" + node.args.vararg.arg)
+    elif node.args.kwonlyargs:
+        args.append("*")
+    for arg, default in zip(node.args.kwonlyargs, node.args.kw_defaults):
+        args.append(arg.arg if default is None else f"{arg.arg}={ast.unparse(default)}")
     if node.args.kwarg:
         args.append("**" + node.args.kwarg.arg)
     return args
@@ -332,8 +335,11 @@ def _py_item(qual, node, source, core):
     calls.update(_calls(segment))
     for callee in re.findall(r"\.(\w+)\s*\(", segment):
         calls.update(core.get(callee, ()))
-    args = _signature(node) if isinstance(node, ast.FunctionDef) else []
-    signature = "{}({})".format(qual, ", ".join(args)) if args or isinstance(node, ast.FunctionDef) else qual
+    is_callable = isinstance(node, ast.FunctionDef) and not any(
+        isinstance(decorator, ast.Name) and decorator.id == "property"
+        for decorator in node.decorator_list
+    )
+    signature = "{}({})".format(qual, ", ".join(_signature(node))) if is_callable else qual
     return {
         "name": qual,
         "signature": signature,
@@ -357,19 +363,19 @@ def _core_map(text):
 
 def python_symbols():
     root = checkout("PydSEAMSlib")
-    core = _core_map((root / "src" / "dseams" / "_core.cpp").read_text(encoding="utf-8"))
+    package = root / "src" / "pydseams"
+    core = _core_map((package / "_native" / "_core.cpp").read_text(encoding="utf-8"))
     symbols = []
     seen = set()
-    for path in sorted((root / "src").rglob("*.py")):
-        if any(part.startswith("_") and part != "_core.cpp" for part in path.parts):
-            if path.name.startswith("_") and path.name != "__init__.py":
-                continue
-        if path.name.startswith("_"):
+    for path in sorted(package.rglob("*.py")):
+        if path != package / "__init__.py" and any(
+            part.startswith("_") for part in path.relative_to(package).parts
+        ):
             continue
         rel = path.relative_to(root / "src")
         module = ".".join(rel.with_suffix("").parts)
-        if module.endswith(".__init__"):
-            module = module[: -len(".__init__")]
+        if module in {"pydseams.__init__", "pydseams.frame"}:
+            module = "pydseams"
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source)
         for node in tree.body:
@@ -730,10 +736,10 @@ def languages():
         "python-api": {
             "title": "Python",
             "intro": (
-                "``pydseamslib`` provides ``import dseams`` and ``import pydseams``. "
+                "Install ``pydseamslib`` and import ``pydseams``. "
                 "Signatures, parameters, returns, and examples are read from the "
                 "docstrings in `d-SEAMS/PydSEAMSlib <https://github.com/d-SEAMS/PydSEAMSlib>`_. "
-                "The C column is taken from the nanobind definitions in ``src/dseams/_core.cpp`` "
+                "The C column is taken from the native bindings "
                 "and from ``seams_*`` calls in the function."
             ),
             "lang": "python",

@@ -1,11 +1,8 @@
 # Python
 
-`pydseamslib` provides `import dseams` and `import pydseams`.
-
-| name | role | library |
-| --- | --- | --- |
-| `dseams` | array calls | `libseams` (`include/seams.h`) |
-| `pydseams` | Frame API | `libseams` and `libseams_lang` (`bindings/cxx/seams_lang.h`) |
+Install the `pydseamslib` distribution and import `pydseams`.
+Use `pydseams.read` for trajectories and `pydseams.Frame.from_arrays`
+for Cartesian coordinates.
 
 The package and its symbol list are [d-SEAMS/PydSEAMSlib](https://github.com/d-SEAMS/PydSEAMSlib). The rendered reference is [PydSEAMSlib](https://d-seams.github.io/PydSEAMSlib/).
 
@@ -13,8 +10,9 @@ The package and its symbol list are [d-SEAMS/PydSEAMSlib](https://github.com/d-S
 pip install pydseamslib
 ```
 
-`dseams.chill_plus(coordinates, box)` returns one label per atom and nine counts. Index 0 is cubic and index 1 is hexagonal. On the eight-molecule cubic cell in the quickstart, index 0 is 8. On `input/traj/ice1h.lammpstrj` (128 oxygens, LAMMPS type 1) the same call returns 128 at index 1, and the CLI prints:
-
+On `input/traj/ice1h.lammpstrj`, `frame.chill_plus().hexagonal`
+is 128. Use `frame.ice_labels` for one label per site. The same
+cutoff graph and classification in the CLI print:
 ```
 nop 128 frame 1 box 15.6457 14.7071 18.073
 nop 128 hexagonal 128

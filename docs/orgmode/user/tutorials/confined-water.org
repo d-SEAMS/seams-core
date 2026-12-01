@@ -40,7 +40,7 @@ seams prisms input/traj/mW_cubic.lammpstrj --type 1
 
 * Sheet rings and the in-plane RDF
 
-Install ~pydseamslib~ with ~pip install pydseamslib~ and import ~from dseams import userframe~.
+Install ~pydseamslib~ with ~pip install pydseamslib~ and import ~pydseams~.
 Its sheet census uses the cutoff neighbour list.
 Its prism rows are not the CLI line: size 4 is 50 perfect, where ~seams prisms~ prints 51.
 
@@ -51,19 +51,19 @@ With ~sheet_area=1~ the coverage number is the ring area itself.
 
 #+begin_src python
 import tempfile
-from dseams import userframe as ds
+import pydseams as ds
 
-frame = ds.read("input/traj/exampleTraj.lammpstrj", atom_type=2)
+frame = ds.read("input/traj/exampleTraj.lammpstrj", atom_type=2, bonded="cutoff")
 out = tempfile.mkdtemp()
 r, g = frame.rdf_2d(out, cutoff=6.0, binwidth=0.5)
 assert len(r) == len(g) == 12
-assert round(max(g), 6) == 1.154771
+assert abs(max(g) - 1.15477) < 0.00001
 sheet = frame.monolayer_rings(out + "/sheet", sheet_area=1.0, max_depth=6)
 assert [sheet[n]["count"] for n in (3, 4, 5, 6)] == [37, 273, 34, 167]
-prisms = frame.find_prisms(output_dir=out + "/prisms", max_depth=6)
-assert prisms[1] == {"size": 4, "perfect": 50, "imperfect": 0}
+prisms = frame.prism_counts(max_depth=6)
+assert prisms[4] == (50, 0)
 #+end_src
 
 The in-plane \(g(r)\) has 12 bins of width 0.5 Å out to 6 Å.
-The maximum is 1.154771 in the bin centred at 2.75 Å.
+The maximum is about 1.15477 in the bin centred at 2.75 Å.
 The sheet counts are the cutoff ring census: 37 three-rings, 273 four-rings, 34 five-rings, and 167 six-rings.

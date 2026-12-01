@@ -16,10 +16,10 @@ import numpy as np
 from project_version import project_version
 
 try:
-    import dseams
+    import pydseams
 except ImportError as err:
     raise SystemExit(
-        "dseams is part of pydseamslib: pip install pydseamslib=={}".format(
+        "pydseams is part of pydseamslib: pip install pydseamslib=={}".format(
             project_version()
         )
     ) from err
@@ -70,7 +70,7 @@ def main():
             jobs.append((src, read_seed, out / f"seed-{seed}-200ps.csv"))
     for src, reader, dest in jobs:
         ids, xyz, box = reader(src)
-        kind = dseams.symmetry(xyz, np.diag(box))
+        kind = pydseams.Frame.from_arrays(xyz, np.diag(box)).shell_symmetry()
         write_csv(dest, ids, kind)
         ice = int((kind >= 0).sum())
         print(f"{dest.name} n={len(kind)} ice={ice} from {src}")

@@ -6,13 +6,22 @@ Classify ice Ih from Python. The recording uses `input/traj/ice1h.lammpstrj`: `s
 .. include:: ../videos/embeds/python.rst
 ```
 
-The binding is [d-SEAMS/PydSEAMSlib](https://github.com/d-SEAMS/PydSEAMSlib). `import dseams` is the array API over `libseams` (`include/seams.h`). `import pydseams` is the Frame API. The worked example and the symbol list are the [PydSEAMSlib documentation](https://d-seams.github.io/PydSEAMSlib/).
+The binding is [d-SEAMS/PydSEAMSlib](https://github.com/d-SEAMS/PydSEAMSlib). Install `pydseamslib` and import `pydseams`. The worked example and the symbol list are the [PydSEAMSlib documentation](https://d-seams.github.io/PydSEAMSlib/).
 
 ```bash
 pip install pydseamslib
 ```
 
-The same two engine commands, without the binding, print the ice Ih census. The box is orthorhombic and every oxygen is hexagonal:
+Run from the seams-core checkout.
+
+```python
+import pydseams as ds
+
+frame = ds.read("input/traj/ice1h.lammpstrj", atom_type=1)
+assert frame.chill_plus().hexagonal == frame.n_atoms == 128
+```
+
+The CLI prints the same ice Ih census. The box is orthorhombic and every oxygen is hexagonal:
 
 ```bash
 seams read input/traj/ice1h.lammpstrj

@@ -140,10 +140,10 @@ The mixed TIP4P frame is the one that separates the two scores.
 
 * Step 6: Python
 
-Install ~pydseamslib~ with ~pip install pydseamslib~ and import ~from dseams import userframe~, the Frame over ~libseams_lang~.
+Install ~pydseamslib~ with ~pip install pydseamslib~ and import ~pydseams~.
 
 #+begin_src python
-from dseams import userframe as ds
+import pydseams as ds
 
 frame = ds.read("input/traj/exampleTraj.lammpstrj", atom_type=2)
 print(frame.chill_plus())
@@ -164,7 +164,7 @@ The Frame walkthrough is the [[file:../../reference/python-frame.org][Python Fra
   mW is type 1.
 - Unknown command, exit 2: the binary is ~seams~.
   The ice commands used here are ~read~, ~chill~, ~chill-plus~, and ~cages~.
-- ~ModuleNotFoundError: dseams~: install the binding with ~pip install pydseamslib~.
+- ~ModuleNotFoundError: pydseams~: install the binding with ~pip install pydseamslib~.
 
 * Next steps
 

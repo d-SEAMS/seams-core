@@ -18,10 +18,7 @@ One engine (~libyodaLib~). Flags live on
 | Stable C | this repo (~libseams~, ~seams.h~) | ~seams_system_create~ |
 | Language ABI | this repo (~libseams_lang~, ~bindings/cxx/seams_lang.h~) | ~seams_frame_read~ |
 | Python | [[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]] (~import pydseams~) | ~pydseams.read(...)~ returns ~pydseams.Frame~ |
-| Python language frame | [[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]] (~from dseams import userframe~) | ~userframe.read(...)~ |
-| Python arrays | [[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]] (~import dseams~) | ~dseams.Frame~ |
 | Lua | [[https://github.com/d-SEAMS/yodaStruct][yodaStruct]] | ~require("dseams")~ |
-| Compiled module | PydSEAMSlib | ~pydseams.yoda~ (~_core~ and ~cyoda~ are aliases) |
 
 The same three CLI calls on the bundled multi-type frame:
 
@@ -31,10 +28,6 @@ seams chill-plus input/traj/il_tiny.lammpstrj
 seams cages input/traj/il_tiny.lammpstrj
 #+end_src
 
-~pydseams.yoda~ exposes the C++ names (~getCorrelPlus~,
-~neighbourListByIndex~, ~findBySignature~, ~seededCageAffiliation~).
-~dseams.Frame~ calls the C API in =include/seams.h=.
-~dseams.userframe.Frame~ calls =libseams_lang=.
 Chemfiles-aware language bindings can call ~seams_frame_read_options~
 with ~seams_chemfiles_load_options~. The structure carries residue and
 atom include/exclude arrays plus ~NAME=ID~ type-map entries; a null
@@ -199,9 +192,9 @@ The face-edge window is the same string on the fronts that take it.
 The default is ~2.65,3.15~ in the coordinate units of the file.
 ~none~ (also ~off~ or ~false~) leaves the cage bound to the face census.
 The CLI flag is ~--cage-edge~.
-~dseams.userframe.Frame.cages_by_signature("512", edge="none")~ passes it to ~seams_frame_signature_edge~.
+~pydseams.Frame.cages_by_signature("512", edge="none")~ passes it to ~seams_frame_signature_edge~.
 A null C edge string keeps the default.
-~pydseams.Frame.cages_by_signature~ and Lua ~dseams.cages_by_signature~ call ~findBySignature~ and do not read that window.
+With no edge argument Python uses the frame bond graph. Lua ~dseams.cages_by_signature~ uses a bond graph.
 Choose the window as the heavy-atom contact range of the model, and widen it for a compressed cell or a guest that stretches a cage.
 A nanometer file uses ~0.265,0.315~.
 
@@ -221,7 +214,7 @@ A null ~q4bar~ or ~q6bar~ skips that average.
 The Python, R and Julia ~q4_q6~ wrappers in their binding repositories call ~seams_frame_q4_q6~.
 ~seams steinhardt~ prints the means of the degrees named by ~--l~ (default \(q_4\) and \(q_6\)) and of each Lechner-Dellago average.
 The \(q_4\) and \(q_6\) means are this kernel.
-~dseams.Frame.q4q6~ returns the two local arrays from ~seams_q4q6~.
+In Python, ~Frame.steinhardt(4)~ and ~Frame.steinhardt(6)~ each return local values and their neighbour average.
 
 * Fused q4, q6 and CHILL+
 

@@ -20,13 +20,13 @@ atom order. See the
 [[https://python.dseams.info/tutorials/hydrogen-bonds.html][hydrogen-bond tutorial]]
 for a complete example, including how to build unique pairs from each frame.
 
-Pass one collection of oxygen pairs per saved frame to ~dseams.hbond_lifetime~.
+Pass one collection of oxygen pairs per saved frame to ~pydseams.hbond_lifetime~.
 Include empty frames and keep each oxygen's ID consistent. For an unordered
 pair, pass ~directed=False~. Use the saved-frame interval for ~dt~. In this
 example the bond disappears and returns over three frames saved every 0.5 ps.
 
 #+begin_src python
-from dseams import hbond_lifetime
+from pydseams import hbond_lifetime
 
 pairs = [{(1, 2)}, set(), {(1, 2)}]
 lifetime = hbond_lifetime(pairs, dt=0.5, directed=False)

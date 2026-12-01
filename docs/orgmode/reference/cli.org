@@ -393,7 +393,7 @@ seams cages input/traj/il_tiny.lammpstrj --graph cutoff --signature 512 --cage-e
 #+end_src
 
 The same string is ~SEAMS_CAGE_EDGE~.
-~dseams.userframe.Frame.cages_by_signature("512", edge="none")~ passes it through.
+~pydseams.Frame.cages_by_signature("512", edge="none")~ passes it through.
 ~pydseams.Frame.cages_by_signature~ does not take ~edge~.
 Lua ~dseams.cages_by_signature~ calls ~findBySignature~ and does not read a window.
 The C entry is ~seams_frame_signature_edge~; a null edge string is the default window.

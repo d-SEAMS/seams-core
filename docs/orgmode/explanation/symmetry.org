@@ -200,6 +200,6 @@ at the library ceiling. ~seams_symmetry_classify_tol~ takes an explicit
 ceiling. ~seams_symmetry_classify_gates~ also takes the tetrahedral
 cutoff and the bond-length ratio.
 
-Python is ~dseams.symmetry~ in
+Use ~pydseams.Frame.shell_symmetry~ from
 [[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]].
 The per-atom integers are the ones above.

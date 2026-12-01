@@ -25,8 +25,8 @@ Source and pixi builds are on
 [[file:install.org][Install the engine]].
 
 The Python binding is
-[[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]]. ~import dseams~
-is the array API below, and ~import pydseams~ is the Frame API:
+[[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]]. Install the
+~pydseamslib~ distribution and import ~pydseams~:
 
 #+begin_src bash
 pip install pydseamslib
@@ -41,7 +41,7 @@ The cell is the eight-atom diamond. The nearest-neighbour distance is
 2.75 Å, so the cubic lattice constant is ~2.75 * 4 / sqrt(3)~.
 
 #+begin_src python
-import dseams
+import pydseams as ds
 a = 2.75 * 4 / 3**0.5
 sites = (
     (0, 0, 0),
@@ -54,13 +54,13 @@ sites = (
     (0.25, 0.75, 0.75),
 )
 xyz = [[x * a, y * a, z * a] for x, y, z in sites]
-labels, counts = dseams.chill_plus(xyz, [a, a, a])
-print(int(counts[0]))
-assert counts[0] == 8
+frame = ds.Frame.from_arrays(xyz, [a, a, a])
+counts = frame.chill_plus()
+print(counts.cubic)
+assert counts.cubic == 8
 #+end_src
 
-~dseams.chill_plus~ returns one label per atom and nine counts, in the
-order of ~seams_label_name~. Index 0 is cubic. The call uses the
+~frame.chill_plus()~ returns populations by name. The call uses the
 published rule and the cutoff neighbour list at 3.5 Å. The program
 prints ~8~: every atom is cubic.
 
