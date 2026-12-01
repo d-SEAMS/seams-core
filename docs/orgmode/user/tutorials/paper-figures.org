@@ -1,8 +1,46 @@
 #+TITLE: Paper figures
 #+OPTIONS: toc:nil num:nil
 
-The 2020 JCIM figures are drawn from figshare project 73545.
-This page runs the same calls on the supplied example trajectories.
+The structures below are rendered from the trajectories used to
+reproduce the 2020 paper analyses. The commands reproduce the
+reported counts on the example trajectories.
+
+* Interface, brine, and nucleation
+
+#+begin_export rst
+.. figure:: gallery/gallery-interface.png
+   :alt: Ice next to liquid water in a basal interface slab.
+
+   The 864-water basal interface coloured by published CHILL+.
+   Orange marks hexagonal ice and sky blue marks liquid water.
+
+.. figure:: gallery/gallery-brine.png
+   :alt: A water and ice slab with sodium and chloride ions.
+
+   The brine frame contains 864 waters and nine ions. Vermilion marks
+   sodium and blue marks chloride.
+
+.. figure:: gallery/gallery-nucleation.png
+   :alt: Water molecules coloured by their neighbour-averaged q6.
+
+   Neighbour-averaged q6 for each molecule in frame 2 of the
+   148-frame nucleation trajectory. Dark blue marks lower values and
+   yellow marks higher values.
+#+end_export
+
+See the [[file:paper-interface.org][interface]], [[file:paper-brine.org][brine]], and
+[[file:paper-nucleation.org][nucleation]] walkthroughs to reproduce the analyses.
+
+* Ring and cage counts
+
+#+begin_export rst
+.. figure:: gallery/gallery-rings.png
+   :alt: Water oxygens joined by the edges of primitive rings in cubic ice.
+
+   The cutoff network in frame 1 of the 4096-water cubic mW trajectory.
+   The primitive ring census for this frame contains only six-rings.
+#+end_export
+
 Python is ~pip install pydseamslib~; the import is ~dseams.userframe~.
 Run the block from the repository root.
 
