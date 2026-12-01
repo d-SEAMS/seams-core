@@ -484,6 +484,8 @@ by [towncrier](https://towncrier.readthedocs.io/).
 - Fixed two README source links so they resolve in-tree: the clang-format configuration now links to `./.clang-format`, and the related-pages note now links to `docs/orgmode/user/index.org` instead of a generated `pages.html`.
 - Keep BondClassifier at the 2.13 layout, three doubles and one int. Open edges are an argument of classifyBond, so a caller that passes the struct by value is unchanged.
 - Keep a diamond shell while eight good (4,2,1) signatures, or the ambiguous band, are still reachable. The old count stopped once four bad rows made nine good signatures unreachable.
+- Keep generated symbols in the API tree and resolve missing Doxygen links
+  on their owning reference pages.
 - Keep spherical-harmonic scratch local to each call so concurrent frames and changing thread counts do not share buffers.
 - Keep the 2.13 signatures of `getCorrelPlus`, `getIceTypePlus`, and `getIceTypePlusNoPrint` as overloads. The longer forms take the open-edge flag and the OVITO neighbour test.
 - Keep the cutoff shell list and the per-share ring scratch on the calling thread. Overlapping calls no longer share those buffers.
