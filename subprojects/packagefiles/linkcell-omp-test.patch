@@ -1,22 +1,43 @@
 diff --git a/meson.build b/meson.build
 --- a/meson.build
 +++ b/meson.build
-@@ -419,6 +419,9 @@
-   # the dyadic metric often enough that an unoptimized run misses the
-   # meson budget on macOS. Opt level 3 keeps debug assertions, and this
-   # run does not use the release profile's LTO or single codegen unit.
-+  # Full debuginfo on that optimized profile compiles past the 300s
-+  # budget on a busy machine. The test profile keeps assertions and
-+  # drops debuginfo.
+@@ -424,18 +424,30 @@
+     _meson_test_env.prepend('PATH', meson.project_build_root())
+   endif
+   test('nd-capi-smoke-c', nd_capi_smoke, env: _meson_test_env)
+-  # Cargo's test profile compiles unoptimized. The neighbour checks call
+-  # the dyadic metric often enough that an unoptimized run misses the
+-  # meson budget on macOS. Opt level 3 keeps debug assertions, and this
+-  # run does not use the release profile's LTO or single codegen unit.
++  # Optimized tests keep debug assertions and avoid timing out on the
++  # dyadic neighbour checks. Compile the test profile before Meson starts
++  # the execution timer, including in cold offline builds.
++  _cargo_test_env = {
++    'LINKCELL_OPENMP': _use_openmp ? '1' : '0',
++    'CARGO_PROFILE_TEST_OPT_LEVEL': '3',
++    'CARGO_PROFILE_TEST_DEBUG': '0',
++    'OMP_NUM_THREADS': '2',
++  }
++  _cargo_test_args = ['--manifest-path', _msproot / 'Cargo.toml']
++  _cargo_test_binaries = custom_target(
++    'cargo-test-binaries',
++    output: 'cargo-test-binaries.log',
++    command: [cargo_prog, 'test', '--no-run'] + _cargo_test_args,
++    env: _cargo_test_env,
++    capture: true,
++    build_always_stale: true,
++  )
    test(
      'cargo-tests',
      cargo_prog,
-@@ -426,6 +429,8 @@
-     env: {
-       'LINKCELL_OPENMP': _use_openmp ? '1' : '0',
-       'CARGO_PROFILE_TEST_OPT_LEVEL': '3',
-+      'CARGO_PROFILE_TEST_DEBUG': '0',
-+      'OMP_NUM_THREADS': '2',
-     },
+-    args: ['test', '--manifest-path', _msproot / 'Cargo.toml'],
+-    env: {
+-      'LINKCELL_OPENMP': _use_openmp ? '1' : '0',
+-      'CARGO_PROFILE_TEST_OPT_LEVEL': '3',
+-    },
++    args: ['test'] + _cargo_test_args,
++    env: _cargo_test_env,
++    depends: _cargo_test_binaries,
      timeout: 300,
    )
+   _cpp = meson.get_compiler('cpp')
