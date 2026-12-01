@@ -12,6 +12,7 @@
 #include <bop.hpp>
 #include <mol_sys.hpp>
 
+#include <array>
 #include <vector>
 
 /** @file voronoi_qlm.hpp
@@ -33,12 +34,14 @@ struct VoronoiWeights {
   std::vector<int> neighbours;  //! Cloud indices of facet-sharing neighbours
   std::vector<double> weights;  //! Facet areas, normalized to sum to one
   bool certified = false;       //! The exactness certificate held (see below)
+  std::vector<std::array<double, 3>> displacements; //! From each neighbour image to the site
 };
 
 /** Facet neighbours and area weights for every particle, with an a
  *  posteriori exactness certificate. candidateCutoff seeds the bisector
  *  search; the cutoff is enlarged automatically until the certificate holds
- *  or the growth cap is reached.
+ *  or the growth cap is reached. Each periodic image has its own facet,
+ *  so the same cloud index can occur more than once, including the site itself.
  *
  *  Certificate. The cell of particle i clipped against every candidate
  *  within cutoff c is the true Voronoi cell whenever every vertex of the

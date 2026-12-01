@@ -1,0 +1,1 @@
+Voronoi-weighted bond order includes all periodic images that share a facet, including self-images in small cells. Use the displacement to each face's generator to evaluate its bond-order contribution.

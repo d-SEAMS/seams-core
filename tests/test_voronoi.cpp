@@ -51,6 +51,41 @@ Cloud lattice(const std::vector<std::array<double, 3>> &basis, int reps,
 
 } // namespace
 
+TEST_CASE("Periodic Voronoi faces include self-images", "[voronoi]") {
+  const auto cloud = lattice({{0.0, 0.0, 0.0}}, 1, 3.0);
+  const auto cells = chill::voronoiFacetWeights(cloud, 3.0);
+
+  REQUIRE(cells.size() == 1);
+  const auto &cell = cells.front();
+  REQUIRE(cell.certified);
+  REQUIRE(cell.neighbours == std::vector<int>(6, 0));
+  REQUIRE(cell.weights.size() == 6);
+  for (const double weight : cell.weights) {
+    REQUIRE_THAT(weight, Catch::Matchers::WithinAbs(1.0 / 6.0, 1e-12));
+  }
+
+  const auto order = chill::steinhardtQlVoronoi(cloud, cells, 4);
+  REQUIRE_THAT(order.ql.front(), Catch::Matchers::WithinAbs(std::sqrt(7.0 / 12.0), 1e-12));
+}
+
+TEST_CASE("Periodic Voronoi faces distinguish images of one neighbour", "[voronoi]") {
+  const auto cloud = lattice({{0.0, 0.0, 0.0}, {0.5, 0.0, 0.0}}, 1, 6.0);
+  const auto cells = chill::voronoiFacetWeights(cloud, 4.0);
+
+  REQUIRE(cells.size() == 2);
+  for (int site = 0; site < 2; ++site) {
+    const auto &cell = cells[static_cast<std::size_t>(site)];
+    REQUIRE(cell.certified);
+    REQUIRE(cell.neighbours.size() == 6);
+    REQUIRE(cell.weights.size() == 6);
+    REQUIRE(std::count(cell.neighbours.begin(), cell.neighbours.end(), 1 - site) == 2);
+    for (std::size_t face = 0; face < cell.neighbours.size(); ++face) {
+      const double expected = cell.neighbours[face] == site ? 0.125 : 0.25;
+      REQUIRE_THAT(cell.weights[face], Catch::Matchers::WithinAbs(expected, 1e-12));
+    }
+  }
+}
+
 TEST_CASE("Voronoi cell of simple cubic is a cube", "[voronoi]") {
   const double a = 3.0;
   auto cloud = lattice({{0.0, 0.0, 0.0}}, 4, a);

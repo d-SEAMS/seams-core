@@ -9,12 +9,15 @@
 #include <voronoi_qlm.hpp>
 
 #include <generic.hpp>
+#include <neighbours.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <numbers>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -129,73 +132,103 @@ std::vector<chill::VoronoiWeights> chill::voronoiFacetWeights(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     double candidateCutoff) {
   std::vector<chill::VoronoiWeights> result(static_cast<std::size_t>(yCloud.nop));
-  if (yCloud.box.size() < 3 || candidateCutoff <= 0.0) {
+  if (result.empty() || !gen::makeFracBox(yCloud).ok ||
+      !std::isfinite(candidateCutoff) || candidateCutoff <= 0.0) {
     return result;
   }
-  // Growth schedule for cells failing the exactness certificate; 1.5^6 gives
-  // an order of magnitude before the honest certified=false verdict
-  constexpr int kMaxEnlarge = 6;
-  std::vector<std::array<double, 2>> poly;
-  std::vector<std::array<double, 2>> next;
-  poly.reserve(32);
-  next.reserve(32);
+  const auto box = nneigh::lammpsBoxToLinkcell(yCloud.box, yCloud.boxLow);
+  std::vector<double> xyz;
+  xyz.reserve(3 * result.size());
+  for (const auto &site : yCloud.pts) {
+    xyz.insert(xyz.end(), {site.x, site.y, site.z});
+  }
+  std::vector<std::size_t> offsets(result.size() + 1);
 
-  for (int i = 0; i < yCloud.nop; i++) {
-    double cutoff = candidateCutoff;
-    for (int attempt = 0; attempt <= kMaxEnlarge; attempt++) {
-      const double cutoffSq = cutoff * cutoff;
+  // Cells that fail the certificate widen the image search.
+  constexpr int kMaxEnlarge = 6;
+  double cutoff = candidateCutoff;
+  for (int attempt = 0; attempt <= kMaxEnlarge; ++attempt, cutoff *= 1.5) {
+    const double searchRadius = std::nextafter(cutoff, std::numeric_limits<double>::infinity());
+    if (!std::isfinite(searchRadius * searchRadius)) {
+      break;
+    }
+    auto pairs = linkcell::pairs_within(xyz.data(), result.size(), box, searchRadius);
+    std::sort(pairs.begin(), pairs.end(), [](const auto &a, const auto &b) {
+      return std::tie(a.i, a.j, a.shift) < std::tie(b.i, b.j, b.shift);
+    });
+    std::size_t row = 0;
+    for (int i = 0; i < yCloud.nop; ++i) {
+      while (row < pairs.size() && pairs[row].i == i) {
+        ++row;
+      }
+      offsets[static_cast<std::size_t>(i) + 1] = row;
+    }
+
+    int pending = 0;
+    const double cutoffSq = cutoff * cutoff;
+#pragma omp parallel if (yCloud.nop >= 128) reduction(+ : pending)
+    {
       std::vector<Vec3> disp;
       std::vector<int> who;
-      for (int j = 0; j < yCloud.nop; j++) {
-        if (j == i) {
+      std::vector<double> areas;
+      std::vector<std::array<double, 2>> poly;
+      std::vector<std::array<double, 2>> next;
+      poly.reserve(32);
+      next.reserve(32);
+#pragma omp for schedule(guided)
+      for (int i = 0; i < yCloud.nop; ++i) {
+        const auto site = static_cast<std::size_t>(i);
+        auto &cell = result[site];
+        if (cell.certified) {
           continue;
         }
-        const auto d = gen::relDist(yCloud, i, j);
-        const double r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-        if (r2 > 0.0 && r2 <= cutoffSq) {
-          disp.push_back({d[0], d[1], d[2]});
-          who.push_back(j);
+        disp.clear();
+        who.clear();
+        for (std::size_t p = offsets[site]; p < offsets[site + 1]; ++p) {
+          const auto &pair = pairs[p];
+          if (pair.dist2 <= 0.0) {
+            continue;
+          }
+          Vec3 dr{};
+          const auto other = static_cast<std::size_t>(pair.j);
+          for (std::size_t axis = 0; axis < 3; ++axis) {
+            dr[axis] = xyz[3 * site + axis] - xyz[3 * other + axis] -
+                       pair.shift[0] * box.a[axis] - pair.shift[1] * box.b[axis] -
+                       pair.shift[2] * box.c[axis];
+          }
+          disp.push_back(dr);
+          who.push_back(pair.j);
         }
-      }
+        double total = 0.0;
+        double maxVertexDistSq = 0.0;
+        areas.resize(disp.size());
+        for (std::size_t t = 0; t < disp.size(); ++t) {
+          areas[t] = facetArea(t, disp, cutoff, maxVertexDistSq, poly, next);
+          total += areas[t];
+        }
+        cell.neighbours.clear();
+        cell.weights.clear();
+        cell.displacements.clear();
+        // Outside the search radius no bisector can reach these vertices.
+        cell.certified = total > 0.0 && maxVertexDistSq <= 0.25 * cutoffSq;
+        pending += !cell.certified;
 
-      double total = 0.0;
-      double maxVertexDistSq = 0.0;
-      std::vector<double> areas(disp.size(), 0.0);
-      for (size_t t = 0; t < disp.size(); t++) {
-        areas[t] = facetArea(t, disp, cutoff, maxVertexDistSq, poly, next);
-        total += areas[t];
-      }
-
-      result[static_cast<std::size_t>(i)].neighbours.clear();
-      result[static_cast<std::size_t>(i)].weights.clear();
-      // Certificate: every cell vertex within cutoff/2 of the particle, so
-      // no bisector from beyond the cutoff could have cut the cell
-      result[static_cast<std::size_t>(i)].certified =
-          total > 0.0 && maxVertexDistSq <= 0.25 * cutoffSq;
-
-      if (total > 0.0) {
-        for (size_t t = 0; t < disp.size(); t++) {
-          // Facets thinner than one part in 1e9 of the cell surface are
-          // clipping residue, not neighbours
+        double kept = 0.0;
+        for (std::size_t t = 0; t < disp.size(); ++t) {
           if (areas[t] > 1e-9 * total) {
-            result[static_cast<std::size_t>(i)].neighbours.push_back(who[t]);
-            result[static_cast<std::size_t>(i)].weights.push_back(areas[t] / total);
+            cell.neighbours.push_back(who[t]);
+            cell.weights.push_back(areas[t]);
+            cell.displacements.push_back(disp[t]);
+            kept += areas[t];
           }
         }
-        // Renormalise after dropping residue
-        double kept = 0.0;
-        for (const double w : result[static_cast<std::size_t>(i)].weights) {
-          kept += w;
-        }
-        for (double &w : result[static_cast<std::size_t>(i)].weights) {
-          w /= kept;
+        for (double &weight : cell.weights) {
+          weight /= kept;
         }
       }
-
-      if (result[static_cast<std::size_t>(i)].certified) {
-        break;
-      }
-      cutoff *= 1.5;
+    }
+    if (pending == 0) {
+      break;
     }
   }
   return result;
@@ -222,8 +255,8 @@ chill::SteinhardtQl steinhardtQlFromCells(
   for (int i = 0; i < yCloud.nop; i++) {
     const auto &cell = cells[static_cast<std::size_t>(i)];
     for (size_t k = 0; k < cell.neighbours.size(); k++) {
-      const int j = cell.neighbours[k];
-      const auto d = gen::relDist(yCloud, i, j);
+      const auto d = cell.displacements.empty() ? gen::relDist(yCloud, i, cell.neighbours[k])
+                                               : cell.displacements[k];
       // radialCoord carries the r > 0 guard
       const std::array<double, 2> angles = sph::radialCoord(d);
       const auto ylm = sph::spheriHarmo(orderL, angles);
