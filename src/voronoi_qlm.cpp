@@ -10,6 +10,7 @@
 
 #include <generic.hpp>
 #include <neighbours.hpp>
+#include <region_errors.hpp>
 
 #include <algorithm>
 #include <array>
@@ -243,7 +244,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     double candidateCutoff, std::vector<chill::VoronoiCell> *geometry) {
   std::vector<chill::VoronoiWeights> result(static_cast<std::size_t>(yCloud.nop));
-  if (result.empty() || !gen::makeFracBox(yCloud).ok ||
+  const auto frameBox = gen::makeFracBox(yCloud);
+  if (result.empty() || !frameBox.ok ||
       !std::isfinite(candidateCutoff) || candidateCutoff <= 0.0) {
     return result;
   }
@@ -253,6 +255,13 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   for (const auto &site : yCloud.pts) {
     xyz.insert(xyz.end(), {site.x, site.y, site.z});
   }
+  double maxCoordinate = std::max({std::abs(frameBox.ox), std::abs(frameBox.oy), std::abs(frameBox.oz)});
+  for (const double coordinate : xyz) {
+    maxCoordinate = std::max(maxCoordinate, std::abs(coordinate));
+  }
+  const bool wrapSafe = gen::plainWrapCertifies(frameBox, maxCoordinate) &&
+                        maxCoordinate < frameBox.halfMin * (std::numeric_limits<int>::max() / 4.0);
+  linkcell::PairCsr nearest;
   std::vector<std::size_t> offsets(result.size() + 1);
   std::vector<std::size_t> order;
 
@@ -264,25 +273,28 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     if (!std::isfinite(searchRadius * searchRadius)) {
       break;
     }
-    const auto pairs = linkcell::pairs_within(xyz.data(), result.size(), box, searchRadius);
-    if (geometry != nullptr && std::any_of(pairs.begin(), pairs.end(), [](const auto &pair) {
-          return pair.i != pair.j && pair.dist2 == 0.0;
-        })) {
-      throw std::invalid_argument("Voronoi sites coincide under periodic boundaries");
-    }
-    std::fill(offsets.begin(), offsets.end(), 0);
-    for (const auto &pair : pairs) {
-      ++offsets[static_cast<std::size_t>(pair.i) + 1];
-    }
-    std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
-    auto cursor = offsets;
-    order.resize(pairs.size());
-    for (std::size_t p = 0; p < pairs.size(); ++p) {
-      order[cursor[static_cast<std::size_t>(pairs[p].i)]++] = p;
+    // Inside this ball two images of one site cannot both qualify.
+    const bool singleImage = wrapSafe && searchRadius < frameBox.halfMin * (1.0 - 1e-12);
+    std::vector<linkcell::ShiftedPair> pairs;
+    if (singleImage) {
+      linkcell::pairs_within_csr(xyz.data(), result.size(), box, searchRadius, nearest);
+    } else {
+      pairs = linkcell::pairs_within(xyz.data(), result.size(), box, searchRadius);
+      std::fill(offsets.begin(), offsets.end(), 0);
+      for (const auto &pair : pairs) {
+        ++offsets[static_cast<std::size_t>(pair.i) + 1];
+      }
+      std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
+      auto cursor = offsets;
+      order.resize(pairs.size());
+      for (std::size_t p = 0; p < pairs.size(); ++p) {
+        order[cursor[static_cast<std::size_t>(pairs[p].i)]++] = p;
+      }
     }
 
     int pending = 0;
     const double cutoffSq = cutoff * cutoff;
+    seams::RegionErrors errors;
 #pragma omp parallel if (yCloud.nop >= 128) reduction(+ : pending)
     {
       std::vector<Vec3> disp;
@@ -293,82 +305,114 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       CellClipper clipper;
 #pragma omp for schedule(guided)
       for (int i = 0; i < yCloud.nop; ++i) {
-        const auto site = static_cast<std::size_t>(i);
-        auto &cell = result[site];
-        if (cell.certified) {
-          continue;
-        }
-        disp.clear();
-        who.clear();
-        shifts.clear();
-        const auto first = order.begin() + static_cast<std::ptrdiff_t>(offsets[site]);
-        const auto last = order.begin() + static_cast<std::ptrdiff_t>(offsets[site + 1]);
-        std::sort(first, last, [&](std::size_t a, std::size_t b) {
-          return std::tie(pairs[a].j, pairs[a].shift) < std::tie(pairs[b].j, pairs[b].shift);
-        });
-        for (std::size_t p = offsets[site]; p < offsets[site + 1]; ++p) {
-          const auto &pair = pairs[order[p]];
-          if (pair.dist2 <= 0.0) {
-            continue;
-          }
-          Vec3 dr{};
-          const auto other = static_cast<std::size_t>(pair.j);
-          for (std::size_t axis = 0; axis < 3; ++axis) {
-            dr[axis] = xyz[3 * site + axis] - xyz[3 * other + axis] -
-                       pair.shift[0] * box.a[axis] - pair.shift[1] * box.b[axis] -
-                       pair.shift[2] * box.c[axis];
-          }
-          disp.push_back(dr);
-          who.push_back(pair.j);
-          if (geometry != nullptr) {
-            shifts.push_back(pair.shift);
-          }
-        }
-        areas.resize(disp.size());
-        if (geometry != nullptr) {
-          vertices.resize(disp.size());
-        }
-        clipper.reset(cutoff);
-        clipper.clip(disp);
-        const double total = clipper.measure(areas, geometry == nullptr ? nullptr : &vertices);
-        cell.neighbours.clear();
-        cell.weights.clear();
-        cell.displacements.clear();
-        // Outside the search radius no bisector can reach these vertices.
-        cell.certified = total > 0.0 && clipper.radiusSquared() <= 0.25 * cutoffSq;
-        pending += !cell.certified;
-
-        if (geometry != nullptr) {
+        errors.run([&] {
+          const auto site = static_cast<std::size_t>(i);
+          auto &cell = result[site];
           if (cell.certified) {
-            auto &shape = (*geometry)[site];
-            shape.certified = true;
-            const double minArea = 32.0 * std::numeric_limits<double>::epsilon() * total;
-            for (std::size_t t = 0; t < disp.size(); ++t) {
-              if (areas[t] > minArea) {
-                const auto &d = disp[t];
-                shape.volume += areas[t] * std::hypot(d[0], d[1], d[2]) / 6.0;
-                shape.surfaceArea += areas[t];
-                shape.faces.push_back({who[t], shifts[t], areas[t], std::move(vertices[t])});
+            return;
+          }
+          disp.clear();
+          who.clear();
+          shifts.clear();
+          const auto append = [&](int neighbour, const Vec3 &delta, const std::array<int, 3> &shift) {
+            if (delta == Vec3{}) {
+              if (geometry != nullptr) {
+                throw std::invalid_argument("Voronoi sites coincide under periodic boundaries");
               }
+              return;
+            }
+            disp.push_back(delta);
+            who.push_back(neighbour);
+            if (geometry != nullptr && !singleImage) {
+              shifts.push_back(shift);
+            }
+          };
+          if (singleImage) {
+            for (int p = nearest.offsets[site]; p < nearest.offsets[site + 1]; ++p) {
+              const int neighbour = nearest.cols[static_cast<std::size_t>(p)];
+              const auto other = 3 * static_cast<std::size_t>(neighbour);
+              append(neighbour, gen::fracDelta(frameBox, xyz[3 * site], xyz[3 * site + 1],
+                                             xyz[3 * site + 2], xyz[other], xyz[other + 1],
+                                             xyz[other + 2]), {});
+            }
+          } else {
+            const auto first = order.begin() + static_cast<std::ptrdiff_t>(offsets[site]);
+            const auto last = order.begin() + static_cast<std::ptrdiff_t>(offsets[site + 1]);
+            std::sort(first, last, [&](std::size_t a, std::size_t b) {
+              return std::tie(pairs[a].j, pairs[a].shift) < std::tie(pairs[b].j, pairs[b].shift);
+            });
+            for (std::size_t p = offsets[site]; p < offsets[site + 1]; ++p) {
+              const auto &pair = pairs[order[p]];
+              Vec3 dr{};
+              const auto other = static_cast<std::size_t>(pair.j);
+              for (std::size_t axis = 0; axis < 3; ++axis) {
+                dr[axis] = xyz[3 * site + axis] - xyz[3 * other + axis] -
+                           pair.shift[0] * box.a[axis] - pair.shift[1] * box.b[axis] -
+                           pair.shift[2] * box.c[axis];
+              }
+              append(pair.j, dr, pair.shift);
             }
           }
-          continue;
-        }
-
-        double kept = 0.0;
-        for (std::size_t t = 0; t < disp.size(); ++t) {
-          if (areas[t] > 1e-9 * total) {
-            cell.neighbours.push_back(who[t]);
-            cell.weights.push_back(areas[t]);
-            cell.displacements.push_back(disp[t]);
-            kept += areas[t];
+          areas.resize(disp.size());
+          if (geometry != nullptr) {
+            vertices.resize(disp.size());
           }
-        }
-        for (double &weight : cell.weights) {
-          weight /= kept;
-        }
+          clipper.reset(cutoff);
+          clipper.clip(disp);
+          const double total = clipper.measure(areas, geometry == nullptr ? nullptr : &vertices);
+          cell.neighbours.clear();
+          cell.weights.clear();
+          cell.displacements.clear();
+          // Outside the search radius no bisector can reach these vertices.
+          cell.certified = total > 0.0 && clipper.radiusSquared() <= 0.25 * cutoffSq;
+          pending += !cell.certified;
+
+          if (geometry != nullptr) {
+            if (cell.certified) {
+              auto &shape = (*geometry)[site];
+              shape.certified = true;
+              const double minArea = 32.0 * std::numeric_limits<double>::epsilon() * total;
+              for (std::size_t t = 0; t < disp.size(); ++t) {
+                if (areas[t] > minArea) {
+                  const auto &d = disp[t];
+                  shape.volume += areas[t] * std::hypot(d[0], d[1], d[2]) / 6.0;
+                  shape.surfaceArea += areas[t];
+                  std::array<int, 3> shift{};
+                  if (singleImage) {
+                    const auto j = 3 * static_cast<std::size_t>(who[t]);
+                    const auto i0 = 3 * site;
+                    const double z = std::round((xyz[i0 + 2] - xyz[j + 2] - d[2]) / frameBox.lz);
+                    const double y = std::round((xyz[i0 + 1] - xyz[j + 1] - d[1] - z * frameBox.yz) /
+                                                frameBox.ly);
+                    const double x = std::round((xyz[i0] - xyz[j] - d[0] - z * frameBox.xz -
+                                                 y * frameBox.xy) / frameBox.lx);
+                    shift = {static_cast<int>(x), static_cast<int>(y), static_cast<int>(z)};
+                  } else {
+                    shift = shifts[t];
+                  }
+                  shape.faces.push_back({who[t], shift, areas[t], std::move(vertices[t])});
+                }
+              }
+            }
+            return;
+          }
+
+          double kept = 0.0;
+          for (std::size_t t = 0; t < disp.size(); ++t) {
+            if (areas[t] > 1e-9 * total) {
+              cell.neighbours.push_back(who[t]);
+              cell.weights.push_back(areas[t]);
+              cell.displacements.push_back(disp[t]);
+              kept += areas[t];
+            }
+          }
+          for (double &weight : cell.weights) {
+            weight /= kept;
+          }
+        });
       }
     }
+    errors.rethrow();
     if (pending == 0) {
       break;
     }
