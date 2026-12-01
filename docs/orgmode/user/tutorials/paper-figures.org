@@ -1,7 +1,7 @@
 #+TITLE: Paper figures
 #+OPTIONS: toc:nil num:nil
 
-The structures below are rendered from the trajectories used to
+The structures below come from the trajectories used to
 reproduce the 2020 paper analyses. The commands reproduce the
 reported counts on the example trajectories.
 

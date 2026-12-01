@@ -189,7 +189,7 @@ jobs:
       - name: Ice Ih, the C and C++ APIs, and science tutorials
         run: DOCS_CI=1 pixi run -e default meson test -C bbdir docs_changelog docs_towncrier docs_core_counts docs_capi_examples docs_capi_symbols docs_lang_ice docs_science_render_copy docs_science_tutorials docs_engine_walkthrough --print-errorlogs
 
-      # The Python snippets import dseams and pydseams from pydseamslib,
+      # The Python snippets import pydseams from pydseamslib,
       # built from d-SEAMS/PydSEAMSlib against this checkout of the engine.
       - name: Install pydseamslib
         run: pixi run -e default sh scripts/install_pydseamslib.sh
