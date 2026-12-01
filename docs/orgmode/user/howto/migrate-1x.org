@@ -124,7 +124,11 @@ seams rings input/traj/mW_cubic.lammpstrj --type 1 --cutoff 3.5 --max 6 --frame 
 The CHILL+ command prints ~nop 4096 cubic 4096~.
 ~seams rings~ prints ~nop 4096 rings 8192~ and ~6 8192~.
 ~seams_frame_chill_plus~ and ~seams_frame_rings~ take that same frame.
-The signature row is ~seams cages --signature 512 --cage-edge none~ on
-~input/traj/genice_sI.lammpstrj~. That command prints
-~nop 46 graph seeded signature 5:12 cages 2 atoms 40~.
+Count pentagonal dodecahedral cages in the structure I clathrate cell.
+
+#+begin_src bash
+seams cages input/traj/genice_sI.lammpstrj --type 1 --cutoff 3.5 --graph cutoff --signature 512 --cage-edge none
+#+end_src
+
+The cage census prints ~nop 46 graph cutoff signature 5:12 cages 2 atoms 40~.
 ~seams_frame_signature_edge~ takes that same frame.
