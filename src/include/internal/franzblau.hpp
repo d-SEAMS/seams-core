@@ -76,6 +76,9 @@
 
 namespace primitive {
 
+//! A simple undirected cycle needs at least three distinct vertices.
+inline constexpr int minimumRingSize = 3;
+
 /** @struct Vertex
  * @brief This is a collection of elements, for each point, required for graph
  * traversal.

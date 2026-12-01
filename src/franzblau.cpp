@@ -1918,7 +1918,7 @@ void enumerateFromSource(const Graph &adjacency, const DistOracle &oracle,
                          int src, int maxDepth, int maxLvl, RingScratch &scr,
                          Out &out, const std::vector<char> *through = nullptr,
                          bool legacyPairs = false, bool skipOdd = false,
-                         int minSize = 3, RingCall call = {}) {
+                         int minSize = primitive::minimumRingSize, RingCall call = {}) {
   const int nVertices = static_cast<int>(adjacency.size());
   // A two-word shell counts in its own file. The three-word instantiation
   // does not take this branch, and keeps the code it was tuned with.
@@ -2365,7 +2365,7 @@ struct SizeCounts {
 
 static std::vector<std::vector<int>>
 searchPacked(PackedRows adjacency, int maxDepth, const std::vector<char> &sources,
-             bool legacy, SizeCounts sizes = {}, int minSize = 3,
+             bool legacy, SizeCounts sizes = {}, int minSize = primitive::minimumRingSize,
              std::vector<int> *hist = nullptr, int forcedCap = -1,
              int *perAtom = nullptr, int perStride = 0);
 
@@ -2636,7 +2636,7 @@ int countFourShell(const std::vector<int> &L2, const std::uint64_t *shellArms,
 static std::vector<std::vector<int>>
 searchRings(const std::vector<std::vector<int>> &nList, int maxDepth,
             const std::vector<char> &sources, bool legacy,
-            primitive::RingRows rows = primitive::RingRows::Auto, int minSize = 3,
+            primitive::RingRows rows = primitive::RingRows::Auto, int minSize = primitive::minimumRingSize,
             std::vector<int> *hist = nullptr, int forcedCap = -1,
             int *perAtomCounts = nullptr, int perStride = 0) {
   const auto adjStart = std::chrono::steady_clock::now();
@@ -2681,9 +2681,7 @@ primitive::ringNetwork(const std::vector<std::vector<int>> &nList, int maxDepth,
 std::vector<std::vector<int>>
 primitive::ringNetworkMinSize(const std::vector<std::vector<int>> &nList, int maxDepth,
                               int minDepth) {
-  if (minDepth < 3) {
-    minDepth = 3;
-  }
+  minDepth = std::max(minDepth, minimumRingSize);
   return searchRings(nList, maxDepth, std::vector<char>(), false,
                      primitive::RingRows::Auto, minDepth);
 }

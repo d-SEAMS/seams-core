@@ -25,6 +25,22 @@
 
 namespace {
 
+// Adjacent faces can compute a shared intersection from opposite directions.
+constexpr double kIntersectionMergeUlps = 64.0;
+// Scale the plane comparison by the offset and the maximum projection.
+constexpr double kPlaneComparisonUlps = 32.0;
+// Reject vanishing exported facets at the scale of the total surface area.
+constexpr double kFaceAreaUlps = 32.0;
+// Steinhardt weights omit facets negligible relative to the surface area.
+constexpr double kMinWeightAreaFraction = 1e-9;
+// Leave a margin inside the one-image radius for the fractional wrap.
+constexpr double kOneImageSafetyFraction = 1.0 - 1e-12;
+// Reserve room for signed differences and sums of lattice indices.
+constexpr double kMaxImageIndex = std::numeric_limits<int>::max() / 4.0;
+constexpr int kMinParallelSites = 128;
+constexpr int kMaxRadiusExpansions = 6;
+constexpr double kRadiusGrowthFactor = 1.5;
+
 using Vec3 = std::array<double, 3>;
 Vec3 subtract(const Vec3 &a, const Vec3 &b) {
   return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
@@ -64,7 +80,8 @@ public:
         }
       }
     }
-    const double mergeTolerance = 64.0 * std::numeric_limits<double>::epsilon() * size;
+    const double mergeTolerance =
+        kIntersectionMergeUlps * std::numeric_limits<double>::epsilon() * size;
     mergeToleranceSq = mergeTolerance * mergeTolerance;
   }
 
@@ -151,7 +168,7 @@ private:
   void cut(const Vec3 &normal, double rhs, std::size_t generator) {
     cap.clear();
     bool changed = false;
-    const double tolerance = 32.0 * std::numeric_limits<double>::epsilon() *
+    const double tolerance = kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() *
                              (rhs + std::sqrt(2.0 * rhs * radiusSq));
     for (std::size_t f = 0; f < active;) {
       auto &face = faces[f];
@@ -284,21 +301,21 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     maxCoordinate = std::max(maxCoordinate, std::abs(coordinate));
   }
   const bool wrapSafe = gen::plainWrapCertifies(frameBox, maxCoordinate) &&
-                        maxCoordinate < frameBox.halfMin * (std::numeric_limits<int>::max() / 4.0);
+                        maxCoordinate < frameBox.halfMin * kMaxImageIndex;
   linkcell::PairCsr nearest;
   std::vector<std::size_t> offsets(result.size() + 1);
   std::vector<std::size_t> order;
 
   // Cells that fail the certificate widen the image search.
-  constexpr int kMaxEnlarge = 6;
   double cutoff = candidateCutoff;
-  for (int attempt = 0; attempt <= kMaxEnlarge; ++attempt, cutoff *= 1.5) {
+  for (int attempt = 0; attempt <= kMaxRadiusExpansions;
+       ++attempt, cutoff *= kRadiusGrowthFactor) {
     const double searchRadius = std::nextafter(cutoff, std::numeric_limits<double>::infinity());
     if (!std::isfinite(searchRadius * searchRadius)) {
       break;
     }
     // Inside this ball two images of one site cannot both qualify.
-    const bool singleImage = wrapSafe && searchRadius < frameBox.halfMin * (1.0 - 1e-12);
+    const bool singleImage = wrapSafe && searchRadius < frameBox.halfMin * kOneImageSafetyFraction;
     std::vector<linkcell::ShiftedPair> pairs;
     if (singleImage) {
       linkcell::pairs_within_csr(xyz.data(), result.size(), box, searchRadius, nearest);
@@ -319,7 +336,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     int pending = 0;
     const double cutoffSq = cutoff * cutoff;
     seams::RegionErrors errors;
-#pragma omp parallel if (yCloud.nop >= 128) reduction(+ : pending)
+#pragma omp parallel if (yCloud.nop >= kMinParallelSites) reduction(+ : pending)
     {
       std::vector<Vec3> disp;
       std::vector<int> who;
@@ -395,10 +412,11 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             if (cell.certified) {
               auto &shape = (*geometry)[site];
               shape.certified = true;
-              const double minArea = 32.0 * std::numeric_limits<double>::epsilon() * total;
+              const double minArea = kFaceAreaUlps * std::numeric_limits<double>::epsilon() * total;
               for (std::size_t t = 0; t < disp.size(); ++t) {
                 if (areas[t] > minArea) {
                   const auto &d = disp[t];
+                  // Each pyramid has height half the site separation.
                   shape.volume += areas[t] * std::sqrt(dot(d, d)) / 6.0;
                   shape.surfaceArea += areas[t];
                   std::array<int, 3> shift{};
@@ -423,7 +441,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
 
           double kept = 0.0;
           for (std::size_t t = 0; t < disp.size(); ++t) {
-            if (areas[t] > 1e-9 * total) {
+            if (areas[t] > kMinWeightAreaFraction * total) {
               cell.neighbours.push_back(who[t]);
               cell.weights.push_back(areas[t]);
               cell.displacements.push_back(disp[t]);

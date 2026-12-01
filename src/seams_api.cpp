@@ -394,7 +394,8 @@ Cloud unified_copy(const Cloud &cloud, int type, int &typ) {
 std::vector<std::vector<int>> bond_rows(const Cloud &cloud, double cutoff, int typ,
                                         int graph) {
   if (graph == SEAMS_GRAPH_MUTUAL) {
-    return nneigh::kNearestNeighbourList(cloud, 4, cutoff + 1.5, typ, true);
+    return nneigh::kNearestNeighbourList(cloud, chill::chillPlusNeighbours,
+                                      cutoff + chill::chillPlusMutualPadding, typ, true);
   }
   if (graph != SEAMS_GRAPH_CUTOFF) {
     throw std::invalid_argument("graph is cutoff or mutual");
@@ -1580,7 +1581,8 @@ seams_status seams_chill_plus(seams_system *sys, double cutoff, int type, int gr
       std::vector<int> cols;
       bool listed = false;
       if (graph == SEAMS_GRAPH_MUTUAL) {
-        nneigh::kNearestCsr(work, 4, cutoff + 1.5, typ, true, offsets, cols, false);
+        nneigh::kNearestCsr(work, chill::chillPlusNeighbours,
+                                      cutoff + chill::chillPlusMutualPadding, typ, true, offsets, cols, false);
         listed = static_cast<int>(offsets.size()) == work.nop + 1;
       } else {
         listed = nneigh::orthoFullCsr(work, sub, cutoff, offsets, cols, false);
@@ -1694,7 +1696,9 @@ seams_status seams_voronoi_find(seams_system *sys, double seed_radius,
     return fail(SEAMS_ERR_ARG, "Voronoi geometry needs a periodic frame with at least one site");
   }
   if (seed_radius == 0.0) {
-    seed_radius = 2.0 * std::cbrt(box.lx) * std::cbrt(box.ly) * std::cbrt(box.lz) /
+    // Start with two mean site spacings; the clipper certifies the cell.
+    constexpr double seedSpacings = 2.0;
+    seed_radius = seedSpacings * std::cbrt(box.lx) * std::cbrt(box.ly) * std::cbrt(box.lz) /
                   std::cbrt(static_cast<double>(sys->cloud.nop));
   }
   try {
@@ -2380,7 +2384,8 @@ seams_status seams_chill(seams_system *sys, double cutoff, int type, int graph, 
         }
         listed = nneigh::orthoFullCsr(work, sub, cutoff, offsets, cols, false);
       } else {
-        nneigh::kNearestCsr(work, 4, cutoff + 1.5, typ, true, offsets, cols, false);
+        nneigh::kNearestCsr(work, chill::chillPlusNeighbours,
+                                      cutoff + chill::chillPlusMutualPadding, typ, true, offsets, cols, false);
         listed = static_cast<int>(offsets.size()) == work.nop + 1;
       }
       if (listed) {
@@ -2479,7 +2484,8 @@ seams_status seams_ql(seams_system *sys, double cutoff, int type, int order_l, i
     if (graph == SEAMS_GRAPH_CUTOFF) {
       result = chill::steinhardtQlCutoff(work, cutoff, order_l, typ, qlbar != nullptr);
     } else if (work.box.size() == 3 || work.box.size() >= 6) {
-      result = chill::steinhardtQlMutual(work, 4, cutoff + 1.5, typ, order_l);
+      result = chill::steinhardtQlMutual(work, chill::chillPlusNeighbours,
+                                      cutoff + chill::chillPlusMutualPadding, typ, order_l);
     } else {
       auto rows = bond_rows(work, cutoff, typ, graph);
       result = chill::steinhardtQl(work, rows, order_l);
@@ -2926,7 +2932,7 @@ static seams_status signature_with_edge(seams_system *sys, double cutoff, int ty
     }
     const Cloud &work = *held;
     const auto signature = cage::Signature::parse(spec);
-    const int depth = std::max(signature.maxRingSize(), 3);
+    const int depth = std::max(signature.maxRingSize(), primitive::minimumRingSize);
     std::vector<std::vector<int>> idx;
     std::vector<std::vector<int>> found_rings;
     const bool csr = graph == SEAMS_GRAPH_CUTOFF &&
@@ -4272,7 +4278,8 @@ seams_status seams_prisms(seams_system *sys, double cutoff, int type, int *perfe
     const auto fair = use_threads();
     int typ = 1;
     Cloud &work = kernel_cloud(sys, type, typ);
-    auto rows = nneigh::kNearestNeighbourList(work, 4, cutoff + 1.5, typ, true);
+    auto rows = nneigh::kNearestNeighbourList(work, chill::chillPlusNeighbours,
+                                      cutoff + chill::chillPlusMutualPadding, typ, true);
     auto idx = nneigh::neighbourListByIndex(work, rows);
     auto rings = primitive::ringNetwork(idx, 6);
     for (std::size_t i = 0; i < len; ++i) {

@@ -42,6 +42,11 @@ namespace chill {
 
 enum class ChillPlusRule { Published, Ovito };
 
+//! Four nearest sites define the tetrahedral CHILL+ graph.
+inline constexpr int chillPlusNeighbours = 4;
+//! Extra candidate radius in angstroms for the mutual-neighbour search.
+inline constexpr double chillPlusMutualPadding = 1.5;
+
 //! Neighbours in one cutoff row, ignoring the leading atom id and any
 //! id that is not in the cloud. This is the Table 1 shell count.
 [[nodiscard]] int cutoffShellCount(

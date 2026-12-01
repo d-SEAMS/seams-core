@@ -304,7 +304,7 @@ void applyChillPlus(
       return;
     }
   }
-  getCorrelPlus(yCloud, nList, isSlice, 4);
+  getCorrelPlus(yCloud, nList, isSlice, chillPlusNeighbours);
   getIceTypePlusNoPrint(yCloud, nList, isSlice, true);
 }
 

@@ -1510,7 +1510,8 @@ int cmdRings(std::ostream &os, Cloud &cloud, double cutoff, int typeI, int maxSi
 
 int cmdPrisms(std::ostream &os, Cloud &cloud, double cutoff, int typeI) {
   const int typ = typeOf(cloud, typeI);
-  const auto ids = nneigh::kNearestNeighbourList(cloud, 4, cutoff + 1.5, typ, true);
+  const auto ids = nneigh::kNearestNeighbourList(cloud, chill::chillPlusNeighbours,
+                                      cutoff + chill::chillPlusMutualPadding, typ, true);
   const auto idx = nneigh::neighbourListByIndex(cloud, ids);
   const auto rings = primitive::ringNetwork(idx, 6);
   os << "nop " << cloud.nop << "\n";

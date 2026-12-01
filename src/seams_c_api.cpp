@@ -70,7 +70,8 @@ int chillLabels(molSys::PointCloud<molSys::Point<double>, double> &cloud,
   const auto nList =
       name == "cutoff"
           ? nneigh::neighListO(cutoff, cloud, 1)
-          : nneigh::kNearestNeighbourList(cloud, 4, cutoff + 1.5, 1, true);
+          : nneigh::kNearestNeighbourList(cloud, chill::chillPlusNeighbours,
+                                      cutoff + chill::chillPlusMutualPadding, 1, true);
   chill::applyChillPlus(cloud, nList,
                         chill::chillPlusRule(rule == nullptr ? "" : rule),
                         false);
