@@ -1696,8 +1696,10 @@ seams_status seams_voronoi_find(seams_system *sys, double seed_radius,
     return fail(SEAMS_ERR_ARG, "Voronoi geometry needs a periodic frame with at least one site");
   }
   if (seed_radius == 0.0) {
-    // Start with two mean site spacings; the clipper certifies the cell.
-    constexpr double seedSpacings = 2.0;
+    // Balance the cost of the initial neighbour pass and retries across
+    // jittered, Poisson and layered inputs. The radius certificate is
+    // independent of this starting estimate.
+    constexpr double seedSpacings = 2.3;
     seed_radius = seedSpacings * std::cbrt(box.lx) * std::cbrt(box.ly) * std::cbrt(box.lz) /
                   std::cbrt(static_cast<double>(sys->cloud.nop));
   }

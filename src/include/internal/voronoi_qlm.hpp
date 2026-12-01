@@ -61,7 +61,7 @@ struct VoronoiCell {
 /** Facet neighbours and area weights for every particle, with an a
  *  posteriori exactness certificate. candidateCutoff seeds the bisector
  *  search; the cutoff is enlarged automatically until the certificate holds
- *  or the growth cap is reached. Each periodic image has its own facet,
+ *  or the periodic covering bound is reached. Each periodic image has its own facet,
  *  so the same cloud index can occur more than once, including the site itself.
  *
  *  Certificate. The cell of particle i clipped against every candidate
@@ -70,7 +70,7 @@ struct VoronoiCell {
  *  abs(d_k) > c, its bisector plane sits at distance abs(d_k)/2 > c/2 from i, and
  *  a half-space whose boundary is farther than c/2 cannot cut a region
  *  contained in the ball of radius c/2. An open or under-clipped cell keeps
- *  vertices on the seeding square at distance ~c and fails the certificate,
+ *  vertices on the seeding cube at distance at least c and fails the certificate,
  *  which is exactly the failure the enlargement retries.
  */
 [[nodiscard]] std::vector<VoronoiWeights> voronoiFacetWeights(

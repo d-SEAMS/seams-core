@@ -16,7 +16,9 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <numeric>
 #include <stdexcept>
@@ -54,6 +56,42 @@ Vec3 cross(const Vec3 &a, const Vec3 &b) {
 double dot(const Vec3 &a, const Vec3 &b) {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
+
+struct SearchBounds {
+  Vec3 lower{};
+  Vec3 upper{};
+
+  void extend(const Vec3 &point) {
+    for (std::size_t axis = 0; axis < point.size(); ++axis) {
+      lower[axis] = std::min(lower[axis], point[axis]);
+      upper[axis] = std::max(upper[axis], point[axis]);
+    }
+  }
+
+  bool misses(const Vec3 &normal, double squaredDistance) const {
+    const Vec3 support{normal[0] >= 0.0 ? upper[0] : lower[0],
+                       normal[1] >= 0.0 ? upper[1] : lower[1],
+                       normal[2] >= 0.0 ? upper[2] : lower[2]};
+    const double rhs = 0.5 * squaredDistance;
+    const double scale = rhs + std::abs(normal[0] * support[0]) +
+                         std::abs(normal[1] * support[1]) + std::abs(normal[2] * support[2]);
+    return dot(normal, support) < rhs -
+        kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() * scale;
+  }
+};
+
+struct ClipPlane {
+  Vec3 displacement;
+  int neighbour;
+  std::array<int, 3> shift;
+};
+
+struct RetryHint {
+  std::vector<ClipPlane> active;
+  double nextCutoff = 0.0;
+  double priorCutoffSq = 0.0;
+  SearchBounds bounds;
+};
 
 template <typename Vertices, typename GetPoint>
 double measureFace(const Vertices &face, GetPoint point, std::vector<Vec3> *output) {
@@ -149,6 +187,25 @@ public:
   }
 
   [[nodiscard]] double radiusSquared() const { return radiusSq; }
+
+  template <typename Visit>
+  void generators(Visit visitor) const {
+    for (std::size_t i = 0; i < active; ++i) {
+      if (faces[i].generator != noGenerator) {
+        visitor(faces[i].generator);
+      }
+    }
+  }
+
+  SearchBounds bounds() const {
+    SearchBounds result;
+    for (std::size_t f = 0; f < active; ++f) {
+      for (const auto &vertex : faces[f].vertices) {
+        result.extend(vertex);
+      }
+    }
+    return result;
+  }
 
 private:
   static constexpr std::size_t noGenerator = std::numeric_limits<std::size_t>::max();
@@ -362,6 +419,30 @@ public:
     return total;
   }
 
+  template <typename Visit>
+  void generators(Visit visitor) const {
+    if (useFallback) {
+      fallback.generators(visitor);
+      return;
+    }
+    for (std::size_t i = 0; i < active; ++i) {
+      if (faces[i].generator != noGenerator) {
+        visitor(faces[i].generator);
+      }
+    }
+  }
+
+  SearchBounds bounds() const {
+    if (useFallback) {
+      return fallback.bounds();
+    }
+    SearchBounds result;
+    for (const int vertex : live) {
+      result.extend(points[vertex]);
+    }
+    return result;
+  }
+
 private:
   static constexpr auto noGenerator = std::numeric_limits<std::size_t>::max();
   struct Face {
@@ -507,6 +588,157 @@ private:
   std::vector<std::pair<double, std::size_t>> order;
 };
 
+// Retry queries visit only the periodic bins intersecting one site's search
+// ball. LinkCell supplies the initial all-site pass.
+class PeriodicRetryGrid {
+public:
+  using Shift = std::array<int, 3>;
+
+  struct BinImage {
+    int index;
+    int shift;
+    double lowerDistanceSq;
+  };
+  using AxisBins = std::array<std::vector<BinImage>, 3>;
+
+  PeriodicRetryGrid(const std::vector<double> &xyz, const gen::FracBox &box,
+                    double maxCoordinate, double firstRetryCutoff)
+      : widths{box.wx, box.wy, box.wz}, sites(xyz.size() / 3) {
+    coordinatePadding = kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() *
+                        (maxCoordinate + box.lx + box.ly + box.lz +
+                         std::abs(box.xy) + std::abs(box.xz) + std::abs(box.yz));
+    const double nx = box.wx / box.lx;
+    const double ny = box.wy / box.ly;
+    const double xy = box.xy / box.ly;
+    const double yz = box.yz / box.lz;
+    const double xz = box.xz / box.lz;
+    const std::array normals{
+        Vec3{nx, -nx * xy, nx * (xy * yz - xz)},
+        Vec3{0.0, ny, -ny * yz},
+        Vec3{0.0, 0.0, box.wz / box.lz},
+    };
+    // The reciprocal normals are not generally orthogonal. The maximum
+    // Gram row sum bounds the squared norm of their projection map.
+    for (const auto &normal : normals) {
+      double row = 0.0;
+      for (const auto &other : normals) {
+        row += std::abs(dot(normal, other));
+      }
+      projectionBound = std::isfinite(row) ? std::max(projectionBound, row)
+                                           : std::numeric_limits<double>::infinity();
+    }
+    projectionBound *= 1.0 + kPlaneComparisonUlps * std::numeric_limits<double>::epsilon();
+    const double meanSpacing = std::cbrt(box.lx) * std::cbrt(box.ly) * std::cbrt(box.lz) /
+                               std::cbrt(static_cast<double>(sites.size()));
+    // Use bins comparable to the first search ball so sparse retries
+    // visit a small number of bins without allocating empty cells.
+    const double binWidth = std::max(meanSpacing, 0.5 * firstRetryCutoff);
+    for (std::size_t axis = 0; axis < dims.size(); ++axis) {
+      dims[axis] = std::max(1, static_cast<int>(std::min(
+          widths[axis] / binWidth, static_cast<double>(sites.size()))));
+    }
+    while (static_cast<double>(dims[0]) * dims[1] * dims[2] > sites.size()) {
+      *std::max_element(dims.begin(), dims.end()) /= 2;
+    }
+
+    offsets.resize(static_cast<std::size_t>(dims[0]) * dims[1] * dims[2] + 1);
+    std::vector<std::size_t> bins(sites.size());
+    for (std::size_t i = 0; i < sites.size(); ++i) {
+      const double z = (xyz[3 * i + 2] - box.oz) / box.lz;
+      const double y = (xyz[3 * i + 1] - box.oy - box.yz * z) / box.ly;
+      const double x = (xyz[3 * i] - box.ox - box.xy * y - box.xz * z) / box.lx;
+      auto &site = sites[i];
+      site.fraction = {x, y, z};
+      Shift bin{};
+      for (std::size_t axis = 0; axis < dims.size(); ++axis) {
+        site.winding[axis] = static_cast<int>(std::floor(site.fraction[axis]));
+        site.fraction[axis] -= site.winding[axis];
+        bin[axis] = std::min(dims[axis] - 1,
+                             static_cast<int>(site.fraction[axis] * dims[axis]));
+      }
+      bins[i] = binIndex(bin[0], bin[1], bin[2]);
+      ++offsets[bins[i] + 1];
+    }
+    std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
+    auto cursor = offsets;
+    rows.resize(sites.size());
+    for (std::size_t i = 0; i < sites.size(); ++i) {
+      rows[cursor[bins[i]]++] = static_cast<int>(i);
+    }
+  }
+
+  template <typename Visit>
+  void within(int site, double radius, AxisBins &bins, Visit visit) const {
+    const auto &centre = sites[site];
+    const double padded = radius + coordinatePadding;
+    const double limit = padded * padded * projectionBound;
+    for (std::size_t axis = 0; axis < dims.size(); ++axis) {
+      auto &images = bins[axis];
+      images.clear();
+      const int count = dims[axis];
+      const double middle = centre.fraction[axis] * count;
+      const double width = widths[axis] / count;
+      const auto first = static_cast<std::int64_t>(std::floor(middle - padded / width));
+      const auto last = static_cast<std::int64_t>(std::floor(middle + padded / width));
+      for (auto bin = first; bin <= last; ++bin) {
+        const auto [index, shift] = wrapBin(bin, count);
+        const double distance = width * std::max(0.0, std::abs(bin + 0.5 - middle) - 0.5);
+        images.push_back({index, shift, distance * distance});
+      }
+    }
+    for (const auto &x : bins[0]) {
+      for (const auto &y : bins[1]) {
+        const double remaining = limit - x.lowerDistanceSq - y.lowerDistanceSq;
+        if (remaining < 0.0) {
+          continue;
+        }
+        for (const auto &z : bins[2]) {
+          if (z.lowerDistanceSq > remaining) {
+            continue;
+          }
+          const auto bin = binIndex(x.index, y.index, z.index);
+          for (std::size_t row = offsets[bin]; row < offsets[bin + 1]; ++row) {
+            const int other = rows[row];
+            if (other == site && x.shift == 0 && y.shift == 0 && z.shift == 0) {
+              continue;
+            }
+            const auto &winding = sites[other].winding;
+            visit(other, Shift{x.shift + centre.winding[0] - winding[0],
+                               y.shift + centre.winding[1] - winding[1],
+                               z.shift + centre.winding[2] - winding[2]});
+          }
+        }
+      }
+    }
+  }
+
+private:
+  struct Site {
+    Vec3 fraction{};
+    Shift winding{};
+  };
+
+  static std::pair<int, int> wrapBin(std::int64_t bin, int count) {
+    auto local = bin % count;
+    if (local < 0) {
+      local += count;
+    }
+    return {static_cast<int>(local), static_cast<int>((bin - local) / count)};
+  }
+
+  [[nodiscard]] std::size_t binIndex(int x, int y, int z) const {
+    return (static_cast<std::size_t>(x) * dims[1] + y) * dims[2] + z;
+  }
+
+  Vec3 widths;
+  double coordinatePadding = 0.0;
+  double projectionBound = 1.0;
+  Shift dims{};
+  std::vector<Site> sites;
+  std::vector<std::size_t> offsets;
+  std::vector<int> rows;
+};
+
 std::vector<chill::VoronoiWeights> voronoiFacets(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     double candidateCutoff, std::vector<chill::VoronoiCell> *geometry) {
@@ -529,6 +761,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   const bool wrapSafe = gen::plainWrapCertifies(frameBox, maxCoordinate) &&
                         maxCoordinate < frameBox.halfMin * kMaxImageIndex;
   linkcell::PairCsr nearest;
+  std::unique_ptr<PeriodicRetryGrid> retryGrid;
+  std::vector<RetryHint> hints(result.size());
   std::vector<std::size_t> offsets(result.size() + 1);
   std::vector<std::size_t> order;
 
@@ -540,17 +774,22 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
           std::hypot(frameBox.xz, frameBox.yz, frameBox.lz),
       std::numeric_limits<double>::infinity());
   double cutoff = std::min(candidateCutoff, maxCutoff);
+  bool retry = false;
   for (;;) {
     const double searchRadius = std::nextafter(cutoff, std::numeric_limits<double>::infinity());
     if (!std::isfinite(searchRadius * searchRadius)) {
       break;
     }
     // Inside this ball two images of one site cannot both qualify.
-    const bool singleImage = wrapSafe && searchRadius < frameBox.halfMin * kOneImageSafetyFraction;
+    const bool queryRows = wrapSafe && retry && searchRadius < frameBox.halfMin * kMaxImageIndex;
+    const bool singleImage = !queryRows && wrapSafe && searchRadius < frameBox.halfMin * kOneImageSafetyFraction;
+    if (queryRows && !retryGrid) {
+      retryGrid = std::make_unique<PeriodicRetryGrid>(xyz, frameBox, maxCoordinate, cutoff);
+    }
     std::vector<linkcell::ShiftedPair> pairs;
     if (singleImage) {
       linkcell::pairs_within_csr(xyz.data(), result.size(), box, searchRadius, nearest);
-    } else {
+    } else if (!queryRows) {
       pairs = linkcell::pairs_within(xyz.data(), result.size(), box, searchRadius);
       std::fill(offsets.begin(), offsets.end(), 0);
       for (const auto &pair : pairs) {
@@ -565,11 +804,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     }
 
     int pending = 0;
-    const double cutoffSq = cutoff * cutoff;
     seams::RegionErrors errors;
 #pragma omp parallel if (yCloud.nop >= kMinParallelSites) reduction(+ : pending)
     {
       std::vector<Vec3> disp;
+      std::vector<std::size_t> retained;
+      PeriodicRetryGrid::AxisBins bins;
       std::vector<int> who;
       std::vector<std::array<int, 3>> shifts;
       std::vector<std::vector<Vec3>> vertices;
@@ -583,6 +823,11 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
           if (cell.certified) {
             return;
           }
+          auto &hint = hints[site];
+          const double rowCutoff = queryRows && cutoff < maxCutoff ? hint.nextCutoff : cutoff;
+          const double rowCutoffSq = rowCutoff * rowCutoff;
+          const double rowSearch = std::nextafter(rowCutoff, std::numeric_limits<double>::infinity());
+          const double rowSearchSq = rowSearch * rowSearch;
           disp.clear();
           who.clear();
           shifts.clear();
@@ -595,11 +840,47 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             }
             disp.push_back(delta);
             who.push_back(neighbour);
-            if (geometry != nullptr && !singleImage) {
+            if (!singleImage) {
               shifts.push_back(shift);
             }
           };
-          if (singleImage) {
+          const auto shiftedDelta = [&](int neighbour, const std::array<int, 3> &shift) {
+            Vec3 dr{};
+            const auto other = static_cast<std::size_t>(neighbour);
+            for (std::size_t axis = 0; axis < dr.size(); ++axis) {
+              dr[axis] = xyz[3 * site + axis] - xyz[3 * other + axis] -
+                         shift[0] * box.a[axis] - shift[1] * box.b[axis] -
+                         shift[2] * box.c[axis];
+            }
+            return dr;
+          };
+          const auto latticeShift = [&](std::size_t t) {
+            if (!singleImage) {
+              return shifts[t];
+            }
+            const auto j = 3 * static_cast<std::size_t>(who[t]);
+            const auto i0 = 3 * site;
+            const auto &d = disp[t];
+            const double z = std::round((xyz[i0 + 2] - xyz[j + 2] - d[2]) / frameBox.lz);
+            const double y = std::round((xyz[i0 + 1] - xyz[j + 1] - d[1] - z * frameBox.yz) /
+                                        frameBox.ly);
+            const double x = std::round((xyz[i0] - xyz[j] - d[0] - z * frameBox.xz -
+                                        y * frameBox.xy) / frameBox.lx);
+            return std::array{static_cast<int>(x), static_cast<int>(y), static_cast<int>(z)};
+          };
+          if (queryRows) {
+            for (const auto &plane : hint.active) {
+              append(plane.neighbour, plane.displacement, plane.shift);
+            }
+            retryGrid->within(i, rowSearch, bins, [&](int neighbour, const auto &shift) {
+              const auto delta = shiftedDelta(neighbour, shift);
+              const auto squared = dot(delta, delta);
+              if (squared > hint.priorCutoffSq && squared <= rowSearchSq &&
+                  (hint.active.empty() || !hint.bounds.misses(delta, squared))) {
+                append(neighbour, delta, shift);
+              }
+            });
+          } else if (singleImage) {
             for (int p = nearest.offsets[site]; p < nearest.offsets[site + 1]; ++p) {
               const int neighbour = nearest.cols[static_cast<std::size_t>(p)];
               const auto other = 3 * static_cast<std::size_t>(neighbour);
@@ -615,69 +896,92 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             });
             for (std::size_t p = offsets[site]; p < offsets[site + 1]; ++p) {
               const auto &pair = pairs[order[p]];
-              Vec3 dr{};
-              const auto other = static_cast<std::size_t>(pair.j);
-              for (std::size_t axis = 0; axis < 3; ++axis) {
-                dr[axis] = xyz[3 * site + axis] - xyz[3 * other + axis] -
-                           pair.shift[0] * box.a[axis] - pair.shift[1] * box.b[axis] -
-                           pair.shift[2] * box.c[axis];
-              }
-              append(pair.j, dr, pair.shift);
+              append(pair.j, shiftedDelta(pair.j, pair.shift), pair.shift);
             }
+          }
+          clipper.reset(rowCutoff);
+          clipper.clip(disp);
+          const double radiusSq = clipper.radiusSquared();
+          const bool bounded = radiusSq <= 0.25 * rowCutoffSq;
+          // A surviving cube face would put a vertex at least one cutoff
+          // away. Only a closed outer cell bounds all remaining bisectors.
+          const bool outerCell = radiusSq < rowCutoffSq *
+              (1.0 - kPlaneComparisonUlps * std::numeric_limits<double>::epsilon());
+          hint.nextCutoff = std::max(rowSearch, rowCutoff * kRadiusGrowthFactor);
+          hint.priorCutoffSq = 0.0;
+          hint.active.clear();
+          if (!bounded && outerCell) {
+            const double sufficient = std::nextafter(2.0 * std::sqrt(radiusSq),
+                                                    std::numeric_limits<double>::infinity());
+            hint.nextCutoff = std::max(rowSearch, std::min(hint.nextCutoff, sufficient));
+            hint.priorCutoffSq = rowCutoffSq *
+                (1.0 - kPlaneComparisonUlps * std::numeric_limits<double>::epsilon());
+            hint.bounds = clipper.bounds();
+            // Once the artificial faces are gone, the supporting planes
+            // describe the full partial cell. Redundant planes from the
+            // same search stay redundant as the cell shrinks.
+            clipper.generators([&](std::size_t t) {
+              if (dot(disp[t], disp[t]) <= hint.priorCutoffSq) {
+                hint.active.push_back({disp[t], who[t], latticeShift(t)});
+              }
+            });
+            if (hint.active.empty()) {
+              hint.priorCutoffSq = 0.0;
+            }
+          }
+          if (!bounded && geometry != nullptr) {
+            ++pending;
+            return;
           }
           areas.resize(disp.size());
           if (geometry != nullptr) {
             vertices.resize(disp.size());
           }
-          clipper.reset(cutoff);
-          clipper.clip(disp);
           const double total = clipper.measure(areas, geometry == nullptr ? nullptr : &vertices);
           cell.neighbours.clear();
           cell.weights.clear();
           cell.displacements.clear();
           // Outside the search radius no bisector can reach these vertices.
-          cell.certified = total > 0.0 && clipper.radiusSquared() <= 0.25 * cutoffSq;
+          cell.certified = total > 0.0 && bounded;
           pending += !cell.certified;
+          const double minimumArea = total * (geometry != nullptr
+              ? kFaceAreaUlps * std::numeric_limits<double>::epsilon()
+              : kMinWeightAreaFraction);
+          retained.clear();
+          for (std::size_t t = 0; t < areas.size(); ++t) {
+            if (areas[t] > minimumArea) {
+              retained.push_back(t);
+            }
+          }
+          // Grid rows arrive in bin order. Order only the surviving faces.
+          if (queryRows) {
+            std::sort(retained.begin(), retained.end(), [&](auto a, auto b) {
+              return std::tie(who[a], shifts[a]) < std::tie(who[b], shifts[b]);
+            });
+          }
 
           if (geometry != nullptr) {
             if (cell.certified) {
               auto &shape = (*geometry)[site];
               shape.certified = true;
-              const double minArea = kFaceAreaUlps * std::numeric_limits<double>::epsilon() * total;
-              for (std::size_t t = 0; t < disp.size(); ++t) {
-                if (areas[t] > minArea) {
-                  const auto &d = disp[t];
-                  // Each pyramid has height half the site separation.
-                  shape.volume += areas[t] * std::sqrt(dot(d, d)) / 6.0;
-                  shape.surfaceArea += areas[t];
-                  std::array<int, 3> shift{};
-                  if (singleImage) {
-                    const auto j = 3 * static_cast<std::size_t>(who[t]);
-                    const auto i0 = 3 * site;
-                    const double z = std::round((xyz[i0 + 2] - xyz[j + 2] - d[2]) / frameBox.lz);
-                    const double y = std::round((xyz[i0 + 1] - xyz[j + 1] - d[1] - z * frameBox.yz) /
-                                                frameBox.ly);
-                    const double x = std::round((xyz[i0] - xyz[j] - d[0] - z * frameBox.xz -
-                                                 y * frameBox.xy) / frameBox.lx);
-                    shift = {static_cast<int>(x), static_cast<int>(y), static_cast<int>(z)};
-                  } else {
-                    shift = shifts[t];
-                  }
-                  shape.faces.push_back({who[t], shift, areas[t], std::move(vertices[t])});
-                }
+              shape.faces.reserve(retained.size());
+              for (const auto t : retained) {
+                const auto &d = disp[t];
+                // Each pyramid has height half the site separation.
+                shape.volume += areas[t] * std::sqrt(dot(d, d)) / 6.0;
+                shape.surfaceArea += areas[t];
+                shape.faces.push_back({who[t], latticeShift(t), areas[t], std::move(vertices[t])});
               }
             }
             return;
           }
 
           double kept = 0.0;
-          for (std::size_t t = 0; t < disp.size(); ++t) {
-            if (areas[t] > kMinWeightAreaFraction * total) {
-              cell.neighbours.push_back(who[t]);
-              cell.weights.push_back(areas[t]);
-              cell.displacements.push_back(disp[t]);
-              kept += areas[t];
-            }
+          for (const auto t : retained) {
+            cell.neighbours.push_back(who[t]);
+            cell.weights.push_back(areas[t]);
+            cell.displacements.push_back(disp[t]);
+            kept += areas[t];
           }
           for (double &weight : cell.weights) {
             weight /= kept;
@@ -689,6 +993,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     if (pending == 0 || cutoff >= maxCutoff) {
       break;
     }
+    retry = true;
     cutoff = std::min(maxCutoff, std::max(cutoff * kRadiusGrowthFactor, searchRadius));
   }
   return result;

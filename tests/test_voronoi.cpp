@@ -168,6 +168,37 @@ TEST_CASE("Indexed Voronoi cuts share oriented edges", "[voronoi]") {
   }
 }
 
+TEST_CASE("Voronoi retry images retain the original lattice shifts", "[voronoi]") {
+  auto cloud = lattice({{0.0, 0.0, 0.0}, {0.3, 0.6, 0.4}, {0.8, 0.2, 0.7}}, 1, 4.0);
+  cloud.box = {6.0, 5.5, 4.0, 1.5, -0.5, 1.5};
+  const auto reference = chill::voronoiCells(cloud, 4.0);
+  const std::array<std::array<int, 3>, 3> windings{{{1, -1, 0}, {0, 2, -1}, {-1, 0, 1}}};
+  for (std::size_t i = 0; i < windings.size(); ++i) {
+    const auto &[x, y, z] = windings[i];
+    cloud.pts[i].x += 4.0 * x + 1.5 * y - 0.5 * z;
+    cloud.pts[i].y += 4.0 * y + 1.5 * z;
+    cloud.pts[i].z += 4.0 * z;
+  }
+  const auto shifted = chill::voronoiCells(cloud, 1.0);
+  for (std::size_t i = 0; i < shifted.size(); ++i) {
+    REQUIRE(reference[i].certified);
+    REQUIRE(shifted[i].certified);
+    REQUIRE(shifted[i].faces.size() == reference[i].faces.size());
+    REQUIRE_THAT(shifted[i].volume, Catch::Matchers::WithinAbs(reference[i].volume, 1e-10));
+    for (const auto &face : reference[i].faces) {
+      const auto &neighbour = windings[static_cast<std::size_t>(face.neighbour)];
+      auto shift = face.shift;
+      for (std::size_t axis = 0; axis < shift.size(); ++axis) {
+        shift[axis] += windings[i][axis] - neighbour[axis];
+      }
+      const auto partner = std::find_if(shifted[i].faces.begin(), shifted[i].faces.end(),
+          [&](const auto &f) { return f.neighbour == face.neighbour && f.shift == shift; });
+      REQUIRE(partner != shifted[i].faces.end());
+      REQUIRE_THAT(partner->area, Catch::Matchers::WithinAbs(face.area, 1e-10));
+    }
+  }
+}
+
 TEST_CASE("Voronoi cell of simple cubic is a cube", "[voronoi]") {
   const double a = 3.0;
   auto cloud = lattice({{0.0, 0.0, 0.0}}, 4, a);
