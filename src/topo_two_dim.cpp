@@ -1,4 +1,5 @@
 #include <topo_two_dim.hpp>
+#include <stdexcept>
 
 // -----------------------------------------------------------------------------------------------------
 // MONOLAYER ALGORITHMS
@@ -34,19 +35,21 @@
  *  the quasi-two-dimensional sheet.
  * @param[in] firstFrame The first frame to be analyzed
  */
-int ring::polygonRingAnalysis(
-    std::string path, std::vector<std::vector<int>> rings,
-    std::vector<std::vector<int>> nList,
+ring::PolygonRingReport ring::polygonRingReport(
+    const std::string &path, const std::vector<std::vector<int>> &rings,
+    const std::vector<std::vector<int>> &nList,
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, int maxDepth,
     double sheetArea, int firstFrame) {
+  if (maxDepth < 3 || !std::isfinite(sheetArea) || sheetArea <= 0.0) {
+    throw std::invalid_argument("monolayer needs a positive sheet area and a ring depth of at least three");
+  }
+  PolygonRingReport report;
   //
   std::vector<std::vector<int>>
       ringsOneType;           // Vector of vectors of rings of a single size
   int nRings;                 // Number of rings of the current type
-  std::vector<int> nRingList; // Vector of the values of the number of prisms
-                              // for a particular frame
-  std::vector<double> coverageAreaXY; // Coverage area percent on the XY plane
-                                      // for a particular n and frame
+  auto &nRingList = report.counts;
+  auto &coverageAreaXY = report.coverageXY;
   std::vector<double> coverageAreaXZ; // Coverage area percent on the XZ plane
                                       // for a particular n and frame
   std::vector<double> coverageAreaYZ; // Coverage area percent on the YZ plane
@@ -109,5 +112,14 @@ int ring::polygonRingAnalysis(
   // Write out the lammps data file for the particular frame
   sout::writeLAMMPSdataAllRings(yCloud, nList, atomTypes, maxDepth, path);
 
+  return report;
+}
+
+int ring::polygonRingAnalysis(
+    std::string path, std::vector<std::vector<int>> rings,
+    std::vector<std::vector<int>> nList,
+    molSys::PointCloud<molSys::Point<double>, double> &yCloud, int maxDepth,
+    double sheetArea, int firstFrame) {
+  (void)polygonRingReport(path, rings, nList, yCloud, maxDepth, sheetArea, firstFrame);
   return 0;
 }
