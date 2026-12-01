@@ -14,5 +14,5 @@ docs/source/Doxyfile_doxyyoda.cfg
 Doxyfile-prj.cfg
 packaging/yggdrasil/L/libseams/build_tarballs.jl
 skills/d-seams/SKILL.md
-adapters/python/pydseams/__init__.py
+tests/fixtures/pydseams/__init__.py
 docs/test_changelog_checks.py

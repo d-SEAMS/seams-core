@@ -1,5 +1,5 @@
 # Copyright (c) d-SEAMS developers
-"""d-SEAMS Python front end with multi-frame TrajectorySequence and time-correlation tools."""
+"""Python test fixture for trajectories and time-correlation routines."""
 
 from __future__ import annotations
 

@@ -1080,7 +1080,7 @@ test('install_pydseamslib_if_missing', find_program('python3'),
   timeout: 180)
 
 _traj_py_env = environment()
-_traj_py_env.prepend('PYTHONPATH', meson.project_source_root() / 'adapters' / 'python')
+_traj_py_env.prepend('PYTHONPATH', meson.current_source_dir() / 'fixtures')
 _traj_py_env.set('SEAMS_LIB', seams_api_lib.full_path())
 _traj_py_env.set('SEAMS_HAS_CHEMFILES', chemfiles_dep.found() ? '1' : '0')
 _traj_py_env.prepend('LD_LIBRARY_PATH', meson.project_build_root() / 'src')
