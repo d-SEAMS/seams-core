@@ -494,7 +494,7 @@ def _make_frame_from_raw(
 ):
     import pydseams as _pkg
 
-    yoda_mod = getattr(_pkg, "yoda", None)
+    yoda_mod = getattr(_pkg, "_yoda", None)
     frame_cls = getattr(_pkg, "Frame", CtypesFrame)
     if yoda_mod is not None and frame_cls is not CtypesFrame:
         cloud = yoda_mod.PointCloudDouble()
@@ -565,7 +565,7 @@ def _load_frame_at_step(
     import pydseams as _pkg
 
     frame_cls = getattr(_pkg, "Frame", CtypesFrame)
-    yoda_mod = getattr(_pkg, "yoda", None)
+    yoda_mod = getattr(_pkg, "_yoda", None)
     suffix = path.suffix.lower()
 
     if yoda_mod is not None and frame_cls is not CtypesFrame:

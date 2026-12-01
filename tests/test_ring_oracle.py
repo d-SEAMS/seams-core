@@ -4,9 +4,9 @@
 The oracle lists every simple cycle up to the depth from its lowest
 vertex and keeps the ones no pair of members can shortcut through the
 graph (Franzblau's shortest-path rings). It is plain Python and shares
-nothing with the engine. The checks cover pydseams.yoda.ringNetwork,
-RingUpdater and cageAffiliation on index rows, and dseams.neighbours,
-dseams.rings, dseams.cages and dseams.signature_cages on coordinates.
+nothing with the engine. The checks cover pydseams._yoda.ringNetwork,
+RingUpdater and cageAffiliation on index rows, and _native.neighbours,
+_native.rings, frames.cages and frames.signature_cages on coordinates.
 
 Run with the source root as the only argument.
 """
@@ -20,8 +20,8 @@ from pathlib import Path
 
 import numpy as np
 
-import dseams
-import pydseams.yoda as yoda
+from pydseams import _native, _yoda as yoda
+from pydseams._native import frames
 
 
 def simple_graph(rows, n):
@@ -176,13 +176,13 @@ def check_rows(adj, depth, rng, what):
 def check_frame(xyz, box9, cutoff, depth, what):
     adj = cutoff_graph(xyz, box9, cutoff)
     n = len(adj)
-    off, cols = dseams.neighbours(xyz, box9, cutoff, dseams.CUTOFF)
+    off, cols = _native.neighbours(xyz, box9, cutoff, _native.CUTOFF)
     got_adj = simple_graph([list(cols[off[i]:off[i + 1]]) for i in range(n)], n)
-    check(got_adj == adj, f"{what}: dseams.neighbours differs from the cutoff graph")
+    check(got_adj == adj, f"{what}: _native.neighbours differs from the cutoff graph")
     want = primitive_rings(adj, depth)
-    sizes, symmetry, hist, six_fraction = dseams.rings(xyz, box9, cutoff, depth)
+    sizes, symmetry, hist, six_fraction = _native.rings(xyz, box9, cutoff, depth)
     check(sorted(int(s) for s in sizes) == sorted(len(r) for r in want),
-          f"{what}: dseams.rings sizes depth {depth}")
+          f"{what}: _native.rings sizes depth {depth}")
     for s in range(len(hist)):
         check(int(hist[s]) == sum(1 for r in want if len(r) == s), f"{what}: histogram size {s}")
     on_six = {v for r in want if len(r) == 6 for v in r}
@@ -238,20 +238,20 @@ def main():
         n = len(xyz)
         six = [r for r in want if len(r) == 6]
         hc, ddc = yoda.cageAffiliation(six, rows_of(adj))
-        _, symmetry, _, _ = dseams.rings(xyz, box9, 3.2, 6)
+        _, symmetry, _, _ = _native.rings(xyz, box9, 3.2, 6)
         codes = [int(c) for c in symmetry]
-        _, counts = dseams.cages(xyz, box9, 3.2, "cutoff")
+        _, counts = frames.cages(xyz, box9, 3.2, "cutoff")
         counts = [int(c) for c in counts]
         if name == "ice Ih":
             check(all(hc) and not any(ddc), "ice Ih: every six-ring is hexagonal-cage only")
-            check(counts == [n, 0, 0, 0], f"ice Ih: dseams.cages counts {counts}")
+            check(counts == [n, 0, 0, 0], f"ice Ih: frames.cages counts {counts}")
             check(codes.count(2) == n // 2 and codes.count(3) == 3 * n // 2,
-                  f"ice Ih: dseams.rings symmetry {sorted(set(codes))} "
+                  f"ice Ih: _native.rings symmetry {sorted(set(codes))} "
                   f"basal {codes.count(2)} prismatic {codes.count(3)} hexagon {codes.count(10)}")
         else:
             check(all(ddc) and not any(hc), "ice Ic: every six-ring is double-diamond only")
-            check(counts == [0, n, 0, 0], f"ice Ic: dseams.cages counts {counts}")
-            check(codes.count(1) == 2 * n, f"ice Ic: dseams.rings symmetry {sorted(set(codes))}")
+            check(counts == [0, n, 0, 0], f"ice Ic: frames.cages counts {counts}")
+            check(codes.count(1) == 2 * n, f"ice Ic: _native.rings symmetry {sorted(set(codes))}")
 
     si = read_table(root / "tests" / "hydrate_sites.inc", "kSIxyz")
     si_cell = float(re.search(r"kSIcell = ([0-9.]+);",
@@ -259,8 +259,8 @@ def main():
     si_box = [0, 0, 0, si_cell, si_cell, si_cell, 0, 0, 0]
     for depth in (6, 8):
         check_frame(si, si_box, 3.2, depth, f"sI depth {depth}")
-    check(tuple(dseams.signature_cages(si, si_box, "512", 3.2, "cutoff")) == (2, 40), "sI 512 cages")
-    check(tuple(dseams.signature_cages(si, si_box, "51262", 3.2, "cutoff")) == (6, 46),
+    check(tuple(frames.signature_cages(si, si_box, "512", 3.2, "cutoff")) == (2, 40), "sI 512 cages")
+    check(tuple(frames.signature_cages(si, si_box, "51262", 3.2, "cutoff")) == (6, 46),
           "sI 51262 cages")
 
     cells = root / "tests" / "ring_oracle_cells.inc"

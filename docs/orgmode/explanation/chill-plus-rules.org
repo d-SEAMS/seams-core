@@ -20,6 +20,9 @@ ends. The modifier skips the neighbour test in footnote a.
 implement that rule. ~seams chill-plus~ with no ~--rule~ is the 2015
 rule.
 
+In Python, call ~frame.chill_plus(rule="published")~ or
+~frame.chill_plus(rule="ovito")~ on a ~pydseams.Frame~.
+
 * One oxygen from the liquid
 
 ~input/chill-def/liquid-four-nearest.txt~ is an 18-atom piece of the

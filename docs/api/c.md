@@ -7842,6 +7842,7 @@ The tour call is in `docs/examples/c_api_tour.c`.
 Errors: SEAMS_ERR_NULL, SEAMS_ERR_RANGE, SEAMS_ERR_BOX, SEAMS_ERR_ARG, SEAMS_ERR_STATE, SEAMS_ERR_NOMEM, or SEAMS_ERR_INTERNAL. seams_last_error() holds the detail, and seams_handle_error(handle) when the call took a handle.
 
 Example: `docs/examples/c_api_tour.c`
+
 ### seams_voronoi
 
 Purpose: Own the ordinary 3D Voronoi cells of a periodic frame.
@@ -7860,33 +7861,56 @@ Example: `docs/examples/c_api_tour.c`
 
 ### seams_voronoi_find
 
-Purpose: Compute every cell, its volume, and its image-resolved faces.
+Purpose: Build the ordinary Voronoi tessellation of a fully periodic frame.
 
-Parameters: `sys` supplies the sites and the periodic cell. `seed_radius` is the initial search radius, or zero to derive it from the number density. `out` receives a new handle.
+```c
+seams_status seams_voronoi_find(seams_system *sys, double seed_radius, seams_voronoi **out);
+```
 
-Returns: `SEAMS_OK` on success. The result is independent of the frame.
+Parameters: `sys`, `seed_radius`, `out`.
 
-Ownership: Pass the result to `seams_voronoi_destroy`.
+- `sys`: Frame handle. Its selected sites are the generators.
+- `seed_radius`: Positive search radius in angstroms, or zero to choose from the site density.
+- `out`: Receives an owned result. On failure *out is NULL.
+
+Returns: SEAMS_OK, or an error for invalid input or a cell that cannot be certified.
+
+Ownership: Free the result with seams_voronoi_destroy(). The frame may be freed independently.
+
+Thread safety: Exclusive use of sys because the call writes the frame's error slot.
+
+Units: as given for each parameter above.
+
+The tour call is in `docs/examples/c_api_tour.c`.
 
 Errors: Null arguments, invalid inputs, coincident sites, or a search that reaches its limit without certifying every cell.
-
-Units: The seed radius is in angstroms.
 
 Example: `docs/examples/c_api_tour.c`
 
 ### seams_voronoi_get_view
 
-Purpose: Provide access to the result arrays without copying them.
+Purpose: Borrow the arrays of a tessellation.
 
-Parameters: `cells` is the result and `out` points to a `seams_voronoi_view`.
+```c
+seams_status seams_voronoi_get_view(const seams_voronoi *cells, seams_voronoi_view *out);
+```
 
-Returns: `SEAMS_OK` with a read-only view.
+Parameters: `cells`, `out`.
 
-Ownership: The arrays belong to the result and are valid while it lives.
+- `cells`: Result handle.
+- `out`: Receives a view valid until cells is destroyed.
+
+Returns: SEAMS_OK or SEAMS_ERR_NULL.
+
+Ownership: The result owns the arrays. Do not modify or free them.
+
+Thread safety: Read-only calls may share cells. Do not destroy a result while a reader uses its view.
+
+Units: as given for each parameter above.
+
+The tour call is in `docs/examples/c_api_tour.c`.
 
 Errors: Null result or output pointer.
-
-Units: The view documents the units of its arrays.
 
 Example: `docs/examples/c_api_tour.c`
 
@@ -7908,28 +7932,29 @@ Example: `docs/examples/c_api_tour.c`
 
 ### seams_voronoi_destroy
 
-Purpose: Release a Voronoi result and invalidate its views.
+Purpose: Release a tessellation and its arrays.
 
-Parameters: The result handle. A null handle is ignored.
+```c
+void seams_voronoi_destroy(seams_voronoi *cells);
+```
 
-Returns: No value.
+Parameters: `cells`.
 
-Ownership: The library frees the result and all of its arrays.
+- `cells`: Result handle, or NULL.
+
+Returns: nothing.
+
+Ownership: Releases the handle and invalidates its views.
+
+Thread safety: Exclusive use of cells.
+
+Units: as given for each parameter above.
+
+The tour call is in `docs/examples/c_api_tour.c`.
 
 Errors: Do not use the handle or any borrowed array after this call.
 
-Units: None.
-
 Example: `docs/examples/c_api_tour.c`
-
-The one-site periodic cube in the tour produces these lines.
-
-```text
-capi seams_voronoi_find ok
-capi seams_voronoi_get_view 1 6 27.0
-capi seams_voronoi_destroy ok
-```
-
 <!-- API_SYMBOLS_END -->
 
 The program those lines come from:

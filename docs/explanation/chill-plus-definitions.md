@@ -43,6 +43,9 @@ seams_chill_plus(sys, 3.5, 1, SEAMS_GRAPH_CUTOFF, SEAMS_CHILL_OVITO, labels, cou
 ```
 
 ```python
-labels, counts = dseams.chill_plus(positions, box, rule="paper")
-labels, counts = dseams.chill_plus(positions, box, rule="ovito")
+import pydseams as ds
+
+frame = ds.Frame.from_arrays(positions, box)
+paper = frame.chill_plus(rule="published")
+ovito = frame.chill_plus(rule="ovito")
 ```

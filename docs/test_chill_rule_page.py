@@ -124,7 +124,7 @@ def main():
         fail("CHILL+ reference does not link the rule page")
     if "chill-plus-rules.org" not in migration:
         fail("migration guide does not link the rule page")
-    for token in ("250", "235", "15", "4096", "all 4096", "SEAMS_CHILL_PUBLISHED", "SEAMS_CHILL_OVITO", "dseams.PUBLISHED", "dseams.OVITO"):
+    for token in ("250", "235", "15", "4096", "all 4096", "SEAMS_CHILL_PUBLISHED", "SEAMS_CHILL_OVITO", 'rule="published"', 'rule="ovito"'):
         if token not in page:
             fail("page missing {}".format(token))
     box, coords, focus = read_fixture(root / "input" / "chill-def" / "liquid-four-nearest.txt")

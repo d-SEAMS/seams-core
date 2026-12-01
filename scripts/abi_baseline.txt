@@ -131,6 +131,9 @@ T seams_version_major
 T seams_version_minor
 T seams_version_patch
 T seams_version_string
+T seams_voronoi_destroy
+T seams_voronoi_find
+T seams_voronoi_get_view
 T seams_water_vectors
 ### libseams_lang.so
 T seams_frame_box

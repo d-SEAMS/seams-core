@@ -8,6 +8,7 @@ Ice in a nanotube or a monolayer, and a triclinic cell whose edge lengths are no
    :maxdepth: 1
 
    tutorials/confined-water
+   tutorials/voronoi
    tutorials/nanotube
    howto/confined-ice
    howto/pore-profiles
