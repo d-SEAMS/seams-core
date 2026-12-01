@@ -46,7 +46,7 @@ Fetch it from the repository root.
 
 #+begin_src bash
 python3 input/fetch.py mW_cubic.lammpstrj
-seams rings input/traj/mW_cubic.lammpstrj --type 1 --cutoff 3.5 --max 8 --frame 1 --last 1
+bbdir/seams rings input/traj/mW_cubic.lammpstrj --type 1 --cutoff 3.5 --max 8 --frame 1 --last 1
 #+end_src
 
 Frame 1 has 4096 molecules and 8192 six-rings. To reproduce the full

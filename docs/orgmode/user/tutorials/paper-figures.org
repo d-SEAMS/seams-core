@@ -17,6 +17,14 @@ python3 input/fetch.py mW_cubic.lammpstrj
 | sI 5^12 cages | =genice_sI.lammpstrj~, type 1 | ~cages_by_signature("512")~ | 2 cages, ~n_atoms~ 40 |
 | mixed frame | =exampleTraj.lammpstrj~, type 2 | cutoff CHILL+ versus cages | interClathrate 9, water 241, cage ~n_ih~ 0, ~n_ic~ 0, ~n_water~ 250 |
 
+#+begin_export rst
+.. figure:: molecules/cage-si/overlay-web.png
+   :width: 480px
+   :alt: An sI clathrate host with one methane in each cage.
+
+   The sI host with methane guests. The cage census uses the empty host.
+#+end_export
+
 ~Frame.chill_plus~ defaults to the cutoff neighbour list.
 On the cubic mW frame that list and ~chill_plus(graph="mutual")~ both
 return 4096 cubic. On the mixed frame the cutoff list is the row above.

@@ -8,6 +8,22 @@ hydrogen-bond relaxation over thousands of frames. ~pydseams.TrajectorySequence~
 triclinic minimum-image unwrapping, per-molecule orientation vectors, and
 bounded-lag multi-origin accumulators.
 
+The examples on this page use the Python ctypes adapter in the
+seams-core checkout. From the repository root, add it to the import path and
+point it at your built shared library. On Linux, a build in =bbdir= uses
+the following settings.
+
+#+begin_src bash
+export PYTHONPATH="$PWD/adapters/python${PYTHONPATH:+:$PYTHONPATH}"
+export SEAMS_LIB="$PWD/bbdir/src/libseams.so"
+python3
+#+end_src
+
+For the installed Python package, the
+[[https://python.dseams.info/tutorials/hydrogen-bonds.html][hydrogen-bond tutorial]]
+shows how to compute continuous and intermittent lifetimes with
+~dseams.hbond_lifetime~.
+
 * Multi-frame ~TrajectorySequence~ container
 
 ~pydseams.open_trajectory~ returns a ~pydseams.TrajectorySequence~ over a
