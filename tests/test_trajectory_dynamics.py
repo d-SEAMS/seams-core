@@ -154,7 +154,7 @@ def test_overlay_preserves_downstream_public_names(tmp_path):
     (package / "__init__.py").write_text(
         "class Frame: pass\ndef from_ase(): pass\n__all__ = ['Frame', 'from_ase']\n"
     )
-    adapter = Path(__file__).resolve().parents[1] / "adapters" / "python"
+    adapter = Path(__file__).resolve().with_name("fixtures")
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(adapter), str(tmp_path)])}
     subprocess.run(
         [sys.executable, "-c",
