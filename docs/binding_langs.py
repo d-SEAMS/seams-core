@@ -27,7 +27,7 @@ REPOS = {
 }
 # Source revisions used by the reference and vendored in the source archive.
 PINS = {
-    "PydSEAMSlib": "178d59e496423756d1c89e2da73314fffeacba7e",
+    "PydSEAMSlib": "486aa074562558cb8a3371644a990aa3ab1faf1c",
     "Dseams.jl": "24bd4e4d28956fc69a0bf69a86e36145505e7ffe",
     "dseams-r": "25dfa13e1b1542d88ac768ecd053ebcfe10c72da",
     "dseams-rs": "c462541512940a3101485a0f731cd1b3e6883fcd",
