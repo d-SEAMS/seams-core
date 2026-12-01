@@ -268,6 +268,8 @@ typedef enum seams_cv_kind {
 typedef struct seams_system seams_system;
 /** @brief One neighbour list. Free with seams_neighbours_destroy(). */
 typedef struct seams_neighbours seams_neighbours;
+/** @brief Periodic cell geometry. Free with seams_voronoi_destroy(). */
+typedef struct seams_voronoi seams_voronoi;
 /** @brief One primitive-ring set. Free with seams_rings_destroy(). */
 typedef struct seams_rings seams_rings;
 /** @brief Hexagonal and double-diamond membership. Free with seams_cages_destroy(). */
@@ -1193,6 +1195,66 @@ SEAMS_API seams_status seams_lsi(seams_system *sys, const int *centres,
                                  size_t n_centres, const int *partners,
                                  size_t n_partners, double cutoff, double *lsi,
                                  size_t lsi_len);
+
+/** @} */
+
+/**
+ * @defgroup capi_voronoi Voronoi geometry
+ * @brief Cells and image-resolved faces of a 3D periodic tessellation.
+ * @{
+ */
+
+/** @brief Borrowed arrays from an immutable Voronoi result. */
+typedef struct seams_voronoi_view {
+  size_t n_sites;                 /**< Number of sites in the input frame. */
+  size_t n_faces;                 /**< Number of faces over all cells. */
+  size_t n_vertices;              /**< Number of face vertices, counting each occurrence. */
+  const double *volumes;          /**< One volume per site, in cubic angstroms. */
+  const double *surface_areas;    /**< One total face area per site, in square angstroms. */
+  const size_t *site_offsets;     /**< n_sites + 1 offsets delimiting face rows. */
+  const double *face_areas;       /**< One area per face, in square angstroms. */
+  const int *neighbours;         /**< Frame indices of the face neighbours. */
+  const int *shifts;              /**< Lattice shift triples applied to each neighbour. */
+  const size_t *face_offsets;     /**< n_faces + 1 offsets delimiting vertex rows. */
+  const double *vertex_offsets;   /**< Outward-wound Cartesian triples relative to the site, in angstroms. */
+} seams_voronoi_view;
+
+/**
+ * @brief Build the ordinary Voronoi tessellation of a fully periodic frame.
+ * @param sys Frame handle. Its selected sites are the generators.
+ * @param seed_radius Positive search radius in angstroms, or zero to choose from the site density.
+ * @param out Receives an owned result. On failure *out is NULL.
+ * @return ::SEAMS_OK, or an error for invalid input or a cell that cannot be certified.
+ * @par Ownership
+ * Free the result with seams_voronoi_destroy(). The frame may be freed independently.
+ * @par Thread safety
+ * Exclusive use of sys because the call writes the frame's error slot.
+ */
+SEAMS_API seams_status seams_voronoi_find(seams_system *sys, double seed_radius,
+                                          seams_voronoi **out);
+
+/**
+ * @brief Borrow the arrays of a tessellation.
+ * @param cells Result handle.
+ * @param out Receives a view valid until cells is destroyed.
+ * @return ::SEAMS_OK or ::SEAMS_ERR_NULL.
+ * @par Ownership
+ * The result owns the arrays. Do not modify or free them.
+ * @par Thread safety
+ * Read-only calls may share cells. Do not destroy a result while a reader uses its view.
+ */
+SEAMS_API seams_status seams_voronoi_get_view(const seams_voronoi *cells,
+                                              seams_voronoi_view *out);
+
+/**
+ * @brief Release a tessellation and its arrays.
+ * @param cells Result handle, or NULL.
+ * @par Ownership
+ * Releases the handle and invalidates its views.
+ * @par Thread safety
+ * Exclusive use of cells.
+ */
+SEAMS_API void seams_voronoi_destroy(seams_voronoi *cells);
 
 /** @} */
 

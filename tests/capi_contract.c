@@ -2701,6 +2701,41 @@ static void cv_contract(void) {
 
 /* ------------------------------------------------------------------ */
 
+static void voronoi_contract(void) {
+  const double point[] = {0.3, 0.0, 2.8};
+  const double box[] = {0, 0, 0, 3, 3, 3, 0, 0, 0};
+  seams_system *sys = seams_system_create();
+  seams_voronoi *cells = NULL;
+  const char *fn = "seams_voronoi_find";
+  expect(seams_voronoi_find(NULL, 0, &cells), SEAMS_ERR_NULL, fn, "null system");
+  expect(seams_voronoi_find(sys, 0, &cells), SEAMS_ERR_STATE, fn, "empty system");
+  expect(seams_system_set_atoms(sys, point, 1, box, 9, NULL, NULL), SEAMS_OK, fn, "cube");
+  expect(seams_voronoi_find(sys, -1, &cells), SEAMS_ERR_RANGE, fn, "negative seed radius");
+  expect(seams_voronoi_find(sys, 0, &cells), SEAMS_OK, fn, "automatic seed radius");
+  seams_system_destroy(sys);
+
+  fn = "seams_voronoi_get_view";
+  seams_voronoi_view view;
+  expect(seams_voronoi_get_view(NULL, &view), SEAMS_ERR_NULL, fn, "null tessellation");
+  expect(seams_voronoi_get_view(cells, NULL), SEAMS_ERR_NULL, fn, "null view");
+  expect(seams_voronoi_get_view(cells, &view), SEAMS_OK, fn, "geometry owns its data");
+  if (cells != NULL && view.n_sites == 1 && view.n_faces == 6 && view.n_vertices == 24) {
+    truth(fabs(view.volumes[0] - 27.0) < 1e-11, fn, "volume");
+    truth(fabs(view.surface_areas[0] - 54.0) < 1e-11, fn, "surface area");
+    truth(view.site_offsets[0] == 0 && view.site_offsets[1] == 6, fn, "site offsets");
+    for (size_t face = 0; face < view.n_faces; ++face) {
+      truth(view.neighbours[face] == 0, fn, "self-image");
+      truth(fabs(view.face_areas[face] - 9.0) < 1e-11, fn, "face area");
+      truth(view.face_offsets[face + 1] - view.face_offsets[face] == 4, fn, "four vertices");
+    }
+  } else {
+    truth(0, fn, "one site, six faces and 24 face vertices");
+  }
+  seams_voronoi_destroy(NULL);
+  cover("seams_voronoi_destroy");
+  seams_voronoi_destroy(cells);
+}
+
 static int coverage(const char *list) {
   FILE *in = fopen(list, "r");
   if (in == NULL) {
@@ -2756,6 +2791,7 @@ int main(int argc, char **argv) {
   trajectory_contract();
   pore_contract();
   cv_contract();
+  voronoi_contract();
   seams_system_destroy(g_good);
   seams_system_destroy(g_empty);
   seams_system_destroy(g_nan);

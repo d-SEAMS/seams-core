@@ -17,6 +17,8 @@
 #include <complex>
 #include <limits>
 #include <numbers>
+#include <numeric>
+#include <stdexcept>
 #include <tuple>
 #include <vector>
 
@@ -252,6 +254,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     xyz.insert(xyz.end(), {site.x, site.y, site.z});
   }
   std::vector<std::size_t> offsets(result.size() + 1);
+  std::vector<std::size_t> order;
 
   // Cells that fail the certificate widen the image search.
   constexpr int kMaxEnlarge = 6;
@@ -261,16 +264,21 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     if (!std::isfinite(searchRadius * searchRadius)) {
       break;
     }
-    auto pairs = linkcell::pairs_within(xyz.data(), result.size(), box, searchRadius);
-    std::sort(pairs.begin(), pairs.end(), [](const auto &a, const auto &b) {
-      return std::tie(a.i, a.j, a.shift) < std::tie(b.i, b.j, b.shift);
-    });
-    std::size_t row = 0;
-    for (int i = 0; i < yCloud.nop; ++i) {
-      while (row < pairs.size() && pairs[row].i == i) {
-        ++row;
-      }
-      offsets[static_cast<std::size_t>(i) + 1] = row;
+    const auto pairs = linkcell::pairs_within(xyz.data(), result.size(), box, searchRadius);
+    if (geometry != nullptr && std::any_of(pairs.begin(), pairs.end(), [](const auto &pair) {
+          return pair.i != pair.j && pair.dist2 == 0.0;
+        })) {
+      throw std::invalid_argument("Voronoi sites coincide under periodic boundaries");
+    }
+    std::fill(offsets.begin(), offsets.end(), 0);
+    for (const auto &pair : pairs) {
+      ++offsets[static_cast<std::size_t>(pair.i) + 1];
+    }
+    std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
+    auto cursor = offsets;
+    order.resize(pairs.size());
+    for (std::size_t p = 0; p < pairs.size(); ++p) {
+      order[cursor[static_cast<std::size_t>(pairs[p].i)]++] = p;
     }
 
     int pending = 0;
@@ -293,8 +301,13 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
         disp.clear();
         who.clear();
         shifts.clear();
+        const auto first = order.begin() + static_cast<std::ptrdiff_t>(offsets[site]);
+        const auto last = order.begin() + static_cast<std::ptrdiff_t>(offsets[site + 1]);
+        std::sort(first, last, [&](std::size_t a, std::size_t b) {
+          return std::tie(pairs[a].j, pairs[a].shift) < std::tie(pairs[b].j, pairs[b].shift);
+        });
         for (std::size_t p = offsets[site]; p < offsets[site + 1]; ++p) {
-          const auto &pair = pairs[p];
+          const auto &pair = pairs[order[p]];
           if (pair.dist2 <= 0.0) {
             continue;
           }

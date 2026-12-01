@@ -637,6 +637,20 @@ int main(int argc, char **argv) {
   free(cv_grad);
   printf("capi seams_cv_destroy ok\n");
 
+  seams_system *sites = seams_system_create();
+  const double site[] = {0.3, 0, 2.8};
+  need("periodic site", seams_system_set_ortho(sites, site, 1, 0, 0, 0, 3, 3, 3, NULL, NULL), sites);
+  seams_voronoi *cells = NULL;
+  need("Voronoi cells", seams_voronoi_find(sites, 0, &cells), sites);
+  printf("capi seams_voronoi_find ok\n");
+  seams_system_destroy(sites);
+  seams_voronoi_view geometry;
+  need("Voronoi view", seams_voronoi_get_view(cells, &geometry), cells);
+  printf("capi seams_voronoi_get_view %zu %zu %.1f\n", geometry.n_sites, geometry.n_faces,
+         geometry.volumes[0]);
+  seams_voronoi_destroy(cells);
+  printf("capi seams_voronoi_destroy ok\n");
+
   free(mix_mols);
   free(wbis);
 

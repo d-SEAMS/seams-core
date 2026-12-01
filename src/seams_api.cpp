@@ -37,6 +37,7 @@
 #include <order_parameter.hpp>
 #include <rdf.hpp>
 #include <topo_fingerprint.hpp>
+#include <voronoi_qlm.hpp>
 #include <seams_c_api.h>
 #include <seams_input.hpp>
 #ifdef SEAMS_HAS_READCON
@@ -472,6 +473,17 @@ struct seams_neighbours : seams_object {
   std::vector<int> offsets;
   std::vector<int> cols;
   int n = 0;
+};
+
+struct seams_voronoi : seams_object {
+  std::vector<double> volumes;
+  std::vector<double> surfaceAreas;
+  std::vector<std::size_t> siteOffsets{0};
+  std::vector<double> faceAreas;
+  std::vector<int> neighbours;
+  std::vector<int> shifts;
+  std::vector<std::size_t> faceOffsets{0};
+  std::vector<double> vertexOffsets;
 };
 
 struct seams_rings : seams_object {
@@ -1657,6 +1669,85 @@ seams_status seams_q4q6(seams_system *sys, double cutoff, int type, double *q4,
     return fail(SEAMS_ERR_ARG, ex.what());
   } catch (...) {
     return caught();
+  }
+}
+
+seams_status seams_voronoi_find(seams_system *sys, double seed_radius,
+                                 seams_voronoi **out) {
+  handle_guard guard(sys);
+  clear_error();
+  if (out == nullptr) {
+    return fail(SEAMS_ERR_NULL, "Voronoi result output is null");
+  }
+  *out = nullptr;
+  if (sys == nullptr) {
+    return fail(SEAMS_ERR_NULL, "system is null");
+  }
+  if (!sys->ready) {
+    return fail(SEAMS_ERR_STATE, "system has no frame");
+  }
+  if (!(seed_radius >= 0.0) || !std::isfinite(seed_radius)) {
+    return fail(SEAMS_ERR_RANGE, "Voronoi seed radius must be finite and nonnegative");
+  }
+  const auto box = gen::makeFracBox(sys->cloud);
+  if (!box.ok || sys->cloud.nop <= 0) {
+    return fail(SEAMS_ERR_ARG, "Voronoi geometry needs a periodic frame with at least one site");
+  }
+  if (seed_radius == 0.0) {
+    seed_radius = 2.0 * std::cbrt(box.lx) * std::cbrt(box.ly) * std::cbrt(box.lz) /
+                  std::cbrt(static_cast<double>(sys->cloud.nop));
+  }
+  try {
+    const auto fair = use_threads();
+    const auto shapes = chill::voronoiCells(sys->cloud, seed_radius);
+    auto result = std::make_unique<seams_voronoi>();
+    result->volumes.reserve(shapes.size());
+    result->surfaceAreas.reserve(shapes.size());
+    result->siteOffsets.reserve(shapes.size() + 1);
+    for (const auto &shape : shapes) {
+      if (!shape.certified) {
+        return fail(SEAMS_ERR_RANGE, "Voronoi search could not certify every cell");
+      }
+      result->volumes.push_back(shape.volume);
+      result->surfaceAreas.push_back(shape.surfaceArea);
+      for (const auto &face : shape.faces) {
+        result->faceAreas.push_back(face.area);
+        result->neighbours.push_back(face.neighbour);
+        result->shifts.insert(result->shifts.end(), face.shift.begin(), face.shift.end());
+        for (const auto &vertex : face.vertices) {
+          result->vertexOffsets.insert(result->vertexOffsets.end(), vertex.begin(), vertex.end());
+        }
+        result->faceOffsets.push_back(result->vertexOffsets.size() / 3);
+      }
+      result->siteOffsets.push_back(result->faceAreas.size());
+    }
+    *out = static_cast<seams_voronoi *>(track(result.release()));
+    return SEAMS_OK;
+  } catch (const std::bad_alloc &) {
+    return fail(SEAMS_ERR_NOMEM, "out of memory");
+  } catch (const std::invalid_argument &ex) {
+    return fail(SEAMS_ERR_ARG, ex.what());
+  } catch (...) {
+    return caught();
+  }
+}
+
+seams_status seams_voronoi_get_view(const seams_voronoi *cells, seams_voronoi_view *out) {
+  read_guard guard(cells);
+  clear_error();
+  if (out == nullptr || cells == nullptr) {
+    return fail(SEAMS_ERR_NULL, "Voronoi result or view is null");
+  }
+  *out = {cells->volumes.size(), cells->faceAreas.size(), cells->vertexOffsets.size() / 3,
+          cells->volumes.data(), cells->surfaceAreas.data(), cells->siteOffsets.data(),
+          cells->faceAreas.data(), cells->neighbours.data(), cells->shifts.data(),
+          cells->faceOffsets.data(), cells->vertexOffsets.data()};
+  return SEAMS_OK;
+}
+
+void seams_voronoi_destroy(seams_voronoi *cells) {
+  if (claim(cells)) {
+    delete cells;
   }
 }
 

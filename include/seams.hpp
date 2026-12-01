@@ -981,6 +981,19 @@ class Neighbours : public detail::Handle<seams_neighbours, seams_neighbours_dest
   }
 };
 
+/** @brief Owned periodic Voronoi geometry. @ingroup seams_cpp */
+class Voronoi : public detail::Handle<seams_voronoi, seams_voronoi_destroy> {
+ public:
+  using detail::Handle<seams_voronoi, seams_voronoi_destroy>::Handle;
+
+  /** @brief Borrow the cell and face arrays for the lifetime of this result. */
+  [[nodiscard]] seams_voronoi_view view() const {
+    seams_voronoi_view data{};
+    detail::check(seams_voronoi_get_view(get(), &data), get());
+    return data;
+  }
+};
+
 /**
  * @brief Owned primitive-ring set.
  * @ingroup seams_cpp
@@ -1584,6 +1597,13 @@ class System : public detail::Handle<seams_system, seams_system_destroy> {
    */
   [[nodiscard]] std::vector<int> neighbour_degree(double cutoff, int species = 0) {
     return neighbours(NeighbourOptions{cutoff, species, Graph::Cutoff}).degrees();
+  }
+
+  /** @brief Ordinary periodic Voronoi cells. Zero seed radius uses the site density. */
+  [[nodiscard]] Voronoi voronoi(double seed_radius = 0.0) {
+    seams_voronoi *out = nullptr;
+    detail::check(seams_voronoi_find(get(), seed_radius, &out), get());
+    return Voronoi(out);
   }
 
   /** @brief Primitive rings up to a maximum size. */

@@ -7842,6 +7842,94 @@ The tour call is in `docs/examples/c_api_tour.c`.
 Errors: SEAMS_ERR_NULL, SEAMS_ERR_RANGE, SEAMS_ERR_BOX, SEAMS_ERR_ARG, SEAMS_ERR_STATE, SEAMS_ERR_NOMEM, or SEAMS_ERR_INTERNAL. seams_last_error() holds the detail, and seams_handle_error(handle) when the call took a handle.
 
 Example: `docs/examples/c_api_tour.c`
+### seams_voronoi
+
+Purpose: Own the ordinary 3D Voronoi cells of a periodic frame.
+
+Parameters: Construct with `seams_voronoi_find`.
+
+Returns: An opaque handle for the result.
+
+Ownership: Free the handle with `seams_voronoi_destroy`.
+
+Errors: The constructor reports invalid frames and incomplete cells.
+
+Units: Angstroms, square angstroms, and cubic angstroms by field.
+
+Example: `docs/examples/c_api_tour.c`
+
+### seams_voronoi_find
+
+Purpose: Compute every cell, its volume, and its image-resolved faces.
+
+Parameters: `sys` supplies the sites and the periodic cell. `seed_radius` is the initial search radius, or zero to derive it from the number density. `out` receives a new handle.
+
+Returns: `SEAMS_OK` on success. The result is independent of the frame.
+
+Ownership: Pass the result to `seams_voronoi_destroy`.
+
+Errors: Null arguments, invalid inputs, coincident sites, or a search that reaches its limit without certifying every cell.
+
+Units: The seed radius is in angstroms.
+
+Example: `docs/examples/c_api_tour.c`
+
+### seams_voronoi_get_view
+
+Purpose: Provide access to the result arrays without copying them.
+
+Parameters: `cells` is the result and `out` points to a `seams_voronoi_view`.
+
+Returns: `SEAMS_OK` with a read-only view.
+
+Ownership: The arrays belong to the result and are valid while it lives.
+
+Errors: Null result or output pointer.
+
+Units: The view documents the units of its arrays.
+
+Example: `docs/examples/c_api_tour.c`
+
+### seams_voronoi_view
+
+Purpose: Provide cell scalars and the two nested index ranges for face and vertex data.
+
+Parameters: `site_offsets[i]` through `site_offsets[i+1]` delimit the face rows of site `i`, excluding the upper endpoint. `face_offsets[f]` through `face_offsets[f+1]` delimit each face's vertices in the same way.
+
+Returns: Each face row has an area, a zero-based neighbour index, and a lattice shift triple applied to that neighbour. Each vertex has a Cartesian offset from the site. Face vertices wind outward.
+
+Ownership: The view borrows the arrays. Keep the result alive.
+
+Errors: Obtain a valid view with `seams_voronoi_get_view`.
+
+Units: Vertex offsets are in angstroms, areas in square angstroms and volumes in cubic angstroms. Shifts and indices are integers.
+
+Example: `docs/examples/c_api_tour.c`
+
+### seams_voronoi_destroy
+
+Purpose: Release a Voronoi result and invalidate its views.
+
+Parameters: The result handle. A null handle is ignored.
+
+Returns: No value.
+
+Ownership: The library frees the result and all of its arrays.
+
+Errors: Do not use the handle or any borrowed array after this call.
+
+Units: None.
+
+Example: `docs/examples/c_api_tour.c`
+
+The one-site periodic cube in the tour produces these lines.
+
+```text
+capi seams_voronoi_find ok
+capi seams_voronoi_get_view 1 6 27.0
+capi seams_voronoi_destroy ok
+```
+
 <!-- API_SYMBOLS_END -->
 
 The program those lines come from:

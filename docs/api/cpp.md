@@ -144,6 +144,32 @@ ice Ih atoms 128 hexagonal 128 q6bar 0.562448843702 shell_ih 128 pockets 0
 
 The test rejects any other hexagonal count or q6-bar mean.
 
+## Periodic Voronoi cells
+
+Compute the volume and faces of a site in a 3 Å periodic cube. Even a
+one-site cell has six faces because its neighbours are all images of
+the same site.
+
+```cpp
+#include <seams.hpp>
+#include <iostream>
+
+int main() {
+  seams::System sites;
+  const double xyz[] = {0.3, 0.0, 2.8};
+  sites.set_ortho(xyz, 3.0, 3.0, 3.0);
+  const auto cells = sites.voronoi();
+  const auto data = cells.view();
+  std::cout << data.volumes[0] << ' ' << data.n_faces << '\n';
+}
+```
+
+The program prints `27 6`. `site_offsets[i]` and `site_offsets[i+1]`
+delimit the faces of site `i`. `shifts` gives the three lattice
+coefficients for each face's neighbour. `face_offsets` delimits the
+Cartesian vertex offsets of each face. Keep the `seams::Voronoi` result
+alive while using its view.
+
 ## Errors and ownership
 
 ```cpp
