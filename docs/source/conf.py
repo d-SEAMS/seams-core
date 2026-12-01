@@ -420,13 +420,18 @@ def _toctree_docnames():
                     continue
                 if raw.strip() == "":
                     continue
-                if not raw.startswith("   "):
+                if not raw[0].isspace():
                     in_tree = False
                     continue
                 entry = raw.strip()
                 if entry.startswith(":"):
                     continue
-                name = entry.split()[0]
+                name = entry
+                if " <" in entry and entry.endswith(">"):
+                    name = entry.rsplit(" <", 1)[1][:-1].strip()
+                if name == "self" or "://" in name:
+                    continue
+                name = name.removesuffix(".rst").removesuffix(".md")
                 if name.startswith("/"):
                     name = name.lstrip("/")
                 else:
@@ -469,6 +474,7 @@ def _include_orphan_pages():
         "science/figures/",
         "xml/",
         "doxygen-include/",
+        "api/generated_targets.rst",
         "videos/players.rst",
         "videos/embeds/",
     )
@@ -680,6 +686,7 @@ templates_path = ["_templates"]
 # players.rst and embeds/*.rst are untitled fragments that pages pull in
 # with ``.. include::``. They are not documents.
 exclude_patterns = [
+    "api/generated_targets.rst",
     "science/figures/**",
     "videos/players.rst",
     "videos/embeds/**",

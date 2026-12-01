@@ -1,4 +1,5 @@
 {
+  "api/generated_targets": "reference/index",
   "changelog": "development/changelog",
   "comparisons": "user/comparisons",
   "contributing/index": "getting-started/install",

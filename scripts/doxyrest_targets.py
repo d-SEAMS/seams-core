@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Write Sphinx targets for Doxyrest refs that have no anchor.
+"""Place missing Doxyrest anchors in the API pages that own them.
 
 Doxygen gives some enums and functions a group member id. Doxyrest links
 that id from signatures and prose, and the group page does not emit the
-anchor. This reads docs/source/xml and writes the missing anchors into
-docs/source/api/generated_targets.rst, then lists that file in the API
-toctree.
+anchor. The owning API page carries the target and the declaration's
+brief description from Doxygen.
 """
 
 from __future__ import annotations
@@ -13,6 +12,7 @@ from __future__ import annotations
 import re
 import sys
 import xml.etree.ElementTree as ET
+from collections import defaultdict
 from pathlib import Path
 
 
@@ -41,12 +41,16 @@ def main() -> int:
 
     refs: set[str] = set()
     defined: set[str] = set()
+    owners: dict[str, Path] = {}
     for path in api.glob("*.rst"):
         if path.name == "generated_targets.rst":
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         refs.update(ref_re.findall(text))
-        defined.update(explicit_re.findall(text))
+        explicit = explicit_re.findall(text)
+        defined.update(explicit)
+        for ident in explicit:
+            owners[ident] = path
         defined.update(target_re.findall(text))
     missing = sorted(refs - defined)
 
@@ -57,7 +61,7 @@ def main() -> int:
         except ET.ParseError:
             continue
         for el in root.iter():
-            if local(el.tag) not in ("memberdef", "compounddef"):
+            if local(el.tag) not in ("memberdef", "compounddef", "enumvalue"):
                 continue
             ident = el.get("id")
             if not ident or ident not in missing or ident in info:
@@ -78,39 +82,27 @@ def main() -> int:
                 name = ident
             info[ident] = (name, brief)
 
-    lines = [
-        "Generated anchors",
-        "=================",
-        "",
-        "Targets for Doxygen ids that the group pages do not anchor.",
-        "",
-    ]
+    pages: dict[Path, list[str]] = defaultdict(list)
     for ident in missing:
-        name, brief = info.get(ident, (ident, ""))
-        lines.append(f".. _doxid-{ident}:")
-        lines.append("")
-        lines.append(name)
-        lines.append("=" * len(name))
-        lines.append("")
+        owner = owners.get(ident.rpartition("_1")[0])
+        if owner is None or ident not in info:
+            print(f"doxyrest_targets: no declaration or owning page for {ident}", file=sys.stderr)
+            return 1
+        name, brief = info[ident]
+        pages[owner].extend([f".. _doxid-{ident}:", "", f"``{name}``", ""])
         if brief:
-            lines.append("::")
-            lines.append("")
-            for row in brief.splitlines() or [brief]:
-                lines.append(f"   {row}")
-            lines.append("")
-    out = api / "generated_targets.rst"
-    out.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+            pages[owner].extend([brief, ""])
+
+    for path, lines in pages.items():
+        contents = path.read_text(encoding="utf-8").rstrip()
+        declarations = "\n".join(["Related declarations", "~~~~~~~~~~~~~~~~~~~~", "", *lines])
+        path.write_text(f"{contents}\n\n{declarations}", encoding="utf-8")
 
     index = api / "index.rst"
     text = index.read_text(encoding="utf-8")
-    needle = "generated_targets.rst"
-    if needle not in text:
-        marker = ".. toctree::\n\t:hidden:\n\n"
-        if marker not in text:
-            print("doxyrest_targets: API index has no hidden toctree", file=sys.stderr)
-            return 1
-        text = text.replace(marker, marker + "\tgenerated_targets.rst\n", 1)
-        index.write_text(text, encoding="utf-8")
+    cleaned = re.sub(r"(?m)^[\t ]+generated_targets\.rst[\t ]*\n", "", text)
+    if cleaned != text:
+        index.write_text(cleaned, encoding="utf-8")
     print(f"doxyrest_targets: {len(missing)} anchors")
     return 0
 
