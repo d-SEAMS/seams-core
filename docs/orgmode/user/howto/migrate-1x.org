@@ -113,11 +113,12 @@ The lines are ~nop 250 hbonds 460~,
 #+end_src
 
 CHILL+ and rings use the cubic cell ~input/traj/mW_cubic.lammpstrj~.
-Fetch it and run published CHILL+ with a 3.5 Å cutoff.
+Fetch it and run published CHILL+ and the ring census with a 3.5 Å cutoff.
 
 #+begin_src bash
 python3 input/fetch.py mW_cubic.lammpstrj
 seams chill-plus input/traj/mW_cubic.lammpstrj --rule 'chill+' --type 1 --cutoff 3.5
+seams rings input/traj/mW_cubic.lammpstrj --type 1 --cutoff 3.5 --max 6 --frame 1 --last 1
 #+end_src
 
 The CHILL+ command prints ~nop 4096 cubic 4096~.

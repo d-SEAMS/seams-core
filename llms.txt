@@ -47,7 +47,7 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 - [Confined ice](https://docs.dseams.info/user/howto/confined-ice.md): Classify ice in a nanotube or a monolayer.
 - [Pore profiles](https://docs.dseams.info/user/howto/pore-profiles.md): Water in a hexagonal COF pore sits in a triclinic cell.
 - [Sheared cells](https://docs.dseams.info/user/howto/sheared-cells.md): You have a triclinic LAMMPS dump and want the engine to use the real cell, not a diagonal of bound spans.
-- [Trajectories, dipoles, and time-correlation functions](https://docs.dseams.info/user/howto/trajectories-and-dynamics.md): Confined-water trajectories wrap molecules across periodic boundaries, split transport into axial and in-plane components, and track orientational and hydrogen-bond relaxation over thousands of...
+- [Trajectories, dipoles, and time-correlation functions](https://docs.dseams.info/user/howto/trajectories-and-dynamics.md): Use the Python bindings to read a trajectory and track water hydrogen bonds.
 - [Engines](https://docs.dseams.info/user/engines.md): Read a trajectory from LAMMPS, GROMACS, OpenMM, or PLUMED, or label the frame inside the run.
 - [Run in situ](https://docs.dseams.info/user/tutorials/insitu-run.md): The recording scores the ice Ih cell: 128 hexagonal labels, 256 six-rings, and mean local q6 0.625855.
 - [LAMMPS](https://docs.dseams.info/user/howto/engine-lammps.md): Build run_hook against conda-forge LAMMPS from 2024.8.29 up through the 2025 releases.
@@ -79,7 +79,7 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 - [OpenMM tutorial](https://docs.dseams.info/fronts/openmm.md): DseamsReporter in adapters/python/dseams_insitu/openmm.py asks for positions every interval and calls InSitu.observe.
 - [PLUMED tutorial](https://docs.dseams.info/fronts/plumed.md): Use the PLUMED engine page to get the d-SEAMS PLUMED plugin v0.4.1.
 - [Versions and bindings](https://docs.dseams.info/user/versions.md): Move a 1.x script or a 2.13 install onto this release, and find the catalogue of tutorials and tasks.
-- [Upgrade from 2.13 to 2.14](https://docs.dseams.info/user/howto/upgrade-2.14.md): These notes cover the step from 2.13.0 to 2.14.0.
+- [Upgrade from 2.13 to 2.14](https://docs.dseams.info/user/howto/upgrade-2.14.md): These notes cover the step from 2.13.0 to 2.14.3.
 - [Migrate from d-SEAMS 1.x](https://docs.dseams.info/user/howto/migrate-1x.md): 1.x was a Lua script plus yodaStruct -c lua_inputs/config.yml.
 - [Use a language binding](https://docs.dseams.info/user/howto/bindings.md): This repository builds the engine, the C API libseams (include/seams.h), the C ABI libseams_lang (bindings/cxx/seams_lang.h), and the seams command.
 - [FAQ](https://docs.dseams.info/user/howto/faq.md): Install the engine. From a checkout, pixi run build writes ./bbdir/seams.
@@ -90,7 +90,7 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 - [Paper figures](https://docs.dseams.info/user/tutorials/paper-figures.md): The 2020 JCIM figures are drawn from figshare project 73545.
 - [CHILL+ on an ice/water slab](https://docs.dseams.info/user/tutorials/paper-interface.md): An interface is where a rule is easy to fool.
 - [Cage census of sI, sII and sH](https://docs.dseams.info/user/tutorials/paper-cages.md): A clathrate cage is a closed polyhedron of primitive rings.
-- [Primitive rings and the shortest-path test](https://docs.dseams.info/user/tutorials/paper-rings.md): A ring search first walks every simple cycle up to a chosen size.
+- [Primitive rings and the shortest-path test](https://docs.dseams.info/user/tutorials/paper-rings.md): Count primitive rings on a small ice Ih cell, then find the six-ring census of cubic ice.
 - [Ice growing into brine](https://docs.dseams.info/user/tutorials/paper-brine.md): The front is the height where the crystal slabs stop.
 - [Ice-likeness along a short nucleation run](https://docs.dseams.info/user/tutorials/paper-nucleation.md): Ice-likeness here is the mean Lechner-Dellago \bar q_6.
 - [Science gallery](https://docs.dseams.info/user/tutorials/gallery.md): These pictures show the interface, brine, ring, cage, and nucleation examples.
@@ -104,7 +104,7 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 - [Literature head-to-head](https://docs.dseams.info/user/howto/literature-h2h.md): Two recorded comparisons of d-SEAMS 2.14.0.
 - [Reproduce the literature head-to-head](https://docs.dseams.info/user/howto/literature-reproduce.md): scripts/h2h_rc3_sitting.py writes the six-call sitting.
 - [Head-to-head](https://docs.dseams.info/user/comparisons.md): Measured comparisons of d-SEAMS 2.14.0 with other structure codes.
-- [Concepts](https://docs.dseams.info/explanation/index.md): These pages are for understanding.
+- [Concepts](https://docs.dseams.info/explanation/index.md): Read how the analyses define their results and where their assumptions apply.
 - [Architecture](https://docs.dseams.info/explanation/architecture.md): d-SEAMS is one C++ engine, libyodaLib.
 - [Binding overhead](https://docs.dseams.info/explanation/binding-overhead.md): Ice Ih at 4096, 32768, and 110592 molecules.
 - [The C API](https://docs.dseams.info/explanation/c-api.md): include/seams.h is ABI 1 of libseams.
