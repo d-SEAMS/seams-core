@@ -14,9 +14,15 @@ class ApiNavigation(HTMLParser):
         self.sidebar = False
         self.root_item = False
         self.problems = set()
+        self.stylesheets = set()
+        self.doxyyoda = False
 
     def handle_starttag(self, tag, attrs):
         attr = dict(attrs)
+        if tag == "link" and attr.get("rel") == "stylesheet" and attr.get("href"):
+            self.stylesheets.add(urlsplit(attr["href"]).path)
+        if "grid-contents" in attr.get("class", "").split():
+            self.doxyyoda = True
         if tag == "aside":
             self.sidebar = attr.get("id") == "lside"
         elif self.sidebar and tag == "li":
@@ -45,7 +51,20 @@ def main():
         print("Missing generated GpuFootprint reference page", file=sys.stderr)
         return 1
     pages = [root / "index.html", *reference]
-    failed = False
+    standalone = root / "api-cpp"
+    theme = ApiNavigation("api-cpp/index.html")
+    entry = standalone / "index.html"
+    if entry.is_file():
+        theme.feed(entry.read_text(encoding="utf-8"))
+    stylesheet = standalone / "doxyYoda.min.css"
+    failed = (
+        not theme.doxyyoda
+        or "doxyYoda.min.css" not in theme.stylesheets
+        or not stylesheet.is_file()
+        or not stylesheet.stat().st_size
+    )
+    if failed:
+        print("Standalone API lacks the doxyYoda layout or stylesheet", file=sys.stderr)
     for file in pages:
         page = file.relative_to(root).as_posix()
         navigation = ApiNavigation(page)
