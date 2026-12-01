@@ -1251,6 +1251,30 @@ The call is in `docs/examples/c_api_tour.c`. The run prints:
 capi seams_cv_destroy ok
 ```
 
+### seams_voronoi_find
+
+The call is in `docs/examples/c_api_tour.c`. The run prints:
+
+```
+capi seams_voronoi_find ok
+```
+
+### seams_voronoi_get_view
+
+The call is in `docs/examples/c_api_tour.c`. The run prints:
+
+```
+capi seams_voronoi_get_view 1 6 27.0
+```
+
+### seams_voronoi_destroy
+
+The call is in `docs/examples/c_api_tour.c`. The run prints:
+
+```
+capi seams_voronoi_destroy ok
+```
+
 <!-- API_SYMBOLS_BEGIN -->
 
 ## Symbol reference
@@ -7799,63 +7823,45 @@ Errors: None.
 
 Example: `docs/examples/c_api_tour.c`
 
-### seams_water_vectors
-
-Purpose: Water orientation vectors: O to H-midpoint and H-to-H under PBC.
-
-Each water pairs one oxygen_type atom with two hydrogen_type atoms via shared molecule ids when available, or via minimum-image covalent distance otherwise. Pass NULL for all five output arrays to query n_waters.
-
-```c
-seams_status seams_water_vectors(const seams_system *sys, int oxygen_type, int hydrogen_type, int *mol_ids, double *oh_mid, double *bisector, double *hh, double *hh_unit, size_t cap, size_t *n_waters);
-```
-
-Parameters: `sys`, `oxygen_type`, `hydrogen_type`, `mol_ids`, `oh_mid`, `bisector`, `hh`, `hh_unit`, `cap`, `n_waters`.
-
-- `sys`: Frame handle.
-- `oxygen_type`: Species integer of water oxygen.
-- `hydrogen_type`: Species integer of water hydrogen, distinct from oxygen_type.
-- `mol_ids`: Receives molecule ids, length cap, or NULL.
-- `oh_mid`: Receives O-to-H-midpoint vectors in Angstrom, 3 * cap doubles, or NULL.
-- `bisector`: Receives unit bisector vectors, 3 * cap doubles, or NULL.
-- `hh`: Receives H1-to-H2 vectors in Angstrom, 3 * cap doubles, or NULL.
-- `hh_unit`: Receives unit H1-to-H2 vectors, 3 * cap doubles, or NULL.
-- `cap`: Molecule capacity of every non-NULL output array.
-- `n_waters`: Receives the water count.
-
-Returns: SEAMS_OK; SEAMS_ERR_NULL; SEAMS_ERR_STATE; SEAMS_ERR_RANGE; SEAMS_ERR_ARG; SEAMS_ERR_BOX; SEAMS_ERR_NOMEM.
-
-Ownership: The caller owns all output arrays.
-
-Thread safety: Read-only on sys.
-
-Units: as given for each parameter above.
-
-Example:
-
-```c
-size_t nw = 0;
-seams_water_vectors(sys, 1, 2, NULL, NULL, NULL, NULL, NULL, 0, &nw);
-```
-
-The tour call is in `docs/examples/c_api_tour.c`.
-
-Errors: SEAMS_ERR_NULL, SEAMS_ERR_RANGE, SEAMS_ERR_BOX, SEAMS_ERR_ARG, SEAMS_ERR_STATE, SEAMS_ERR_NOMEM, or SEAMS_ERR_INTERNAL. seams_last_error() holds the detail, and seams_handle_error(handle) when the call took a handle.
-
-Example: `docs/examples/c_api_tour.c`
-
 ### seams_voronoi
 
 Purpose: Own the ordinary 3D Voronoi cells of a periodic frame.
 
 Parameters: Construct with `seams_voronoi_find`.
 
-Returns: An opaque handle for the result.
+Returns: The opaque type.
 
-Ownership: Free the handle with `seams_voronoi_destroy`.
+Ownership: The caller creates the object and frees it with the matching destroy function.
 
-Errors: The constructor reports invalid frames and incomplete cells.
+Errors: None. This is a type.
 
 Units: Angstroms, square angstroms, and cubic angstroms by field.
+
+Example: `docs/examples/c_api_tour.c`
+
+### seams_voronoi_destroy
+
+Purpose: Release a tessellation and its arrays.
+
+```c
+void seams_voronoi_destroy(seams_voronoi *cells);
+```
+
+Parameters: `cells`.
+
+- `cells`: Result handle, or NULL.
+
+Returns: nothing.
+
+Ownership: Releases the handle and invalidates its views.
+
+Thread safety: Exclusive use of cells.
+
+Units: as given for each parameter above.
+
+The tour call is in `docs/examples/c_api_tour.c`.
+
+Errors: Do not use the handle or any borrowed array after this call.
 
 Example: `docs/examples/c_api_tour.c`
 
@@ -7920,39 +7926,57 @@ Purpose: Provide cell scalars and the two nested index ranges for face and verte
 
 Parameters: `site_offsets[i]` through `site_offsets[i+1]` delimit the face rows of site `i`, excluding the upper endpoint. `face_offsets[f]` through `face_offsets[f+1]` delimit each face's vertices in the same way.
 
-Returns: Each face row has an area, a zero-based neighbour index, and a lattice shift triple applied to that neighbour. Each vertex has a Cartesian offset from the site. Face vertices wind outward.
+Returns: The result declared for this name in include/seams.h.
 
-Ownership: The view borrows the arrays. Keep the result alive.
+Ownership: The caller owns any buffer it allocated. Library text is not freed by the caller.
 
-Errors: Obtain a valid view with `seams_voronoi_get_view`.
+Errors: SEAMS_ERR_NULL, SEAMS_ERR_RANGE, SEAMS_ERR_BOX, SEAMS_ERR_ARG, SEAMS_ERR_STATE, SEAMS_ERR_NOMEM, or SEAMS_ERR_INTERNAL. seams_last_error() holds the detail, and seams_handle_error(handle) when the call took a handle.
 
 Units: Vertex offsets are in angstroms, areas in square angstroms and volumes in cubic angstroms. Shifts and indices are integers.
 
 Example: `docs/examples/c_api_tour.c`
 
-### seams_voronoi_destroy
+### seams_water_vectors
 
-Purpose: Release a tessellation and its arrays.
+Purpose: Water orientation vectors: O to H-midpoint and H-to-H under PBC.
+
+Each water pairs one oxygen_type atom with two hydrogen_type atoms via shared molecule ids when available, or via minimum-image covalent distance otherwise. Pass NULL for all five output arrays to query n_waters.
 
 ```c
-void seams_voronoi_destroy(seams_voronoi *cells);
+seams_status seams_water_vectors(const seams_system *sys, int oxygen_type, int hydrogen_type, int *mol_ids, double *oh_mid, double *bisector, double *hh, double *hh_unit, size_t cap, size_t *n_waters);
 ```
 
-Parameters: `cells`.
+Parameters: `sys`, `oxygen_type`, `hydrogen_type`, `mol_ids`, `oh_mid`, `bisector`, `hh`, `hh_unit`, `cap`, `n_waters`.
 
-- `cells`: Result handle, or NULL.
+- `sys`: Frame handle.
+- `oxygen_type`: Species integer of water oxygen.
+- `hydrogen_type`: Species integer of water hydrogen, distinct from oxygen_type.
+- `mol_ids`: Receives molecule ids, length cap, or NULL.
+- `oh_mid`: Receives O-to-H-midpoint vectors in Angstrom, 3 * cap doubles, or NULL.
+- `bisector`: Receives unit bisector vectors, 3 * cap doubles, or NULL.
+- `hh`: Receives H1-to-H2 vectors in Angstrom, 3 * cap doubles, or NULL.
+- `hh_unit`: Receives unit H1-to-H2 vectors, 3 * cap doubles, or NULL.
+- `cap`: Molecule capacity of every non-NULL output array.
+- `n_waters`: Receives the water count.
 
-Returns: nothing.
+Returns: SEAMS_OK; SEAMS_ERR_NULL; SEAMS_ERR_STATE; SEAMS_ERR_RANGE; SEAMS_ERR_ARG; SEAMS_ERR_BOX; SEAMS_ERR_NOMEM.
 
-Ownership: Releases the handle and invalidates its views.
+Ownership: The caller owns all output arrays.
 
-Thread safety: Exclusive use of cells.
+Thread safety: Read-only on sys.
 
 Units: as given for each parameter above.
 
+Example:
+
+```c
+size_t nw = 0;
+seams_water_vectors(sys, 1, 2, NULL, NULL, NULL, NULL, NULL, 0, &nw);
+```
+
 The tour call is in `docs/examples/c_api_tour.c`.
 
-Errors: Do not use the handle or any borrowed array after this call.
+Errors: SEAMS_ERR_NULL, SEAMS_ERR_RANGE, SEAMS_ERR_BOX, SEAMS_ERR_ARG, SEAMS_ERR_STATE, SEAMS_ERR_NOMEM, or SEAMS_ERR_INTERNAL. seams_last_error() holds the detail, and seams_handle_error(handle) when the call took a handle.
 
 Example: `docs/examples/c_api_tour.c`
 <!-- API_SYMBOLS_END -->

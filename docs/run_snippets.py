@@ -984,14 +984,14 @@ def run_python(build, env, chunks):
 
 
 def run_doctest(env, body):
-    binding_python(body, env)
+    exe = binding_python(body, env)
     for name in imports_of(body, OPTIONAL):
         if python_with(name, env) is None:
             raise Skip(name + " is not installed")
     work = Path(tempfile.mkdtemp(prefix="seams-snippet-doc-"))
     path = work / "snippet.txt"
     path.write_text(body if body.endswith("\n") else body + "\n", encoding="utf-8")
-    run([sys.executable, "-m", "doctest", "-v", str(path)], env)
+    run([exe, "-m", "doctest", str(path)], env)
 
 
 def execute_page(path, build):

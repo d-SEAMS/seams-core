@@ -701,6 +701,27 @@ def refresh_series(version):
     return check(notes, NOTES.read_text(), version)
 
 
+def render_archived_notes(current, fragments):
+    """Write includes for published series linked from the reference."""
+    latest = {}
+    for version in changelog_headings((ROOT / "CHANGELOG.md").read_text()):
+        series = minor_series(version)
+        if version_key(version) >= version_key(current) or series == minor_series(current):
+            continue
+        if series not in latest or version_key(version) > version_key(latest[series]):
+            latest[series] = version
+    try:
+        for series, version in latest.items():
+            notes_path, page = notes_paths(version)
+            if not page.is_file() or notes_path.is_file():
+                continue
+            bind_series(version)
+            notes = [item for item in fragments if minor_series(item[0]) == series]
+            notes_path.write_text(render(notes, version), encoding="utf-8")
+    finally:
+        bind_series(current)
+
+
 def main(argv):
     if argv not in ([], ["--check"]):
         print("usage: docs/check_changelog.py [--check]", file=sys.stderr)
@@ -743,6 +764,8 @@ def main(argv):
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
+    if not argv:
+        render_archived_notes(version, fragments)
     releases, _items = ordered(notes)
     releases = with_current(releases, version)
     counts = ", ".join(

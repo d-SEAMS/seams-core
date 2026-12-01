@@ -88,7 +88,7 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 - [Worked examples](https://docs.dseams.info/user/tutorials/index.md): A tutorial is a learning path.
 - [Tasks](https://docs.dseams.info/user/howto/index.md): A how-to solves a goal you already have.
 - [Paper figures](https://docs.dseams.info/user/paper.md): The in-tree numbers behind the published figures, and the gallery drawn from those runs.
-- [Paper figures](https://docs.dseams.info/user/tutorials/paper-figures.md): The structures below are rendered from the trajectories used to reproduce the 2020 paper analyses.
+- [Paper figures](https://docs.dseams.info/user/tutorials/paper-figures.md): The structures below come from the trajectories used to reproduce the 2020 paper analyses.
 - [CHILL+ on an ice/water slab](https://docs.dseams.info/user/tutorials/paper-interface.md): An interface is where a rule is easy to fool.
 - [Cage census of sI, sII and sH](https://docs.dseams.info/user/tutorials/paper-cages.md): A clathrate cage is a closed polyhedron of primitive rings.
 - [Primitive rings and the shortest-path test](https://docs.dseams.info/user/tutorials/paper-rings.md): Count primitive rings on a small ice Ih cell, then find the six-ring census of cubic ice.
@@ -148,7 +148,7 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 - [2.15.0 release notes](https://docs.dseams.info/reference/release-2.15.md): These notes describe the user-visible changes in this release.
 - [2.16.0 release notes](https://docs.dseams.info/reference/release-2.16.md): These notes describe the user-visible changes in this release.
 - [C API](https://docs.dseams.info/capi/index.md): Every SEAMS_API function in include/seams.h.
-- [C](https://docs.dseams.info/stable/c.md): seams.h is ABI 1 of libseams. A handle is opaque.
+- [C API](https://docs.dseams.info/stable/c.md): seams.h is ABI 1 of libseams. A handle is opaque.
 - [C++](https://docs.dseams.info/stable/cpp.md): include/seams.hpp is the header-only C++ API.
 - [Python](https://docs.dseams.info/stable/python.md): Install the pydseamslib distribution and import pydseams.
 - [Fortran](https://docs.dseams.info/stable/fortran.md): The Fortran binding is the fpm Git dependency dseams in d-SEAMS/dseams-fortran.

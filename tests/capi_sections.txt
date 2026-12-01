@@ -139,6 +139,9 @@
 ### seams_cv_state_clause
 ### seams_cv_states
 ### seams_cv_destroy
+### seams_voronoi_find
+### seams_voronoi_get_view
+### seams_voronoi_destroy
 ## Symbol reference
 ### SEAMS_ABI
 ### SEAMS_BUILDING
@@ -359,10 +362,10 @@
 ### seams_version_minor
 ### seams_version_patch
 ### seams_version_string
-### seams_water_vectors
 ### seams_voronoi
+### seams_voronoi_destroy
 ### seams_voronoi_find
 ### seams_voronoi_get_view
 ### seams_voronoi_view
-### seams_voronoi_destroy
+### seams_water_vectors
 ## Ice Ih
