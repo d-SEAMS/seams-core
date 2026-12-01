@@ -16,7 +16,6 @@
 #include <array>
 #include <cmath>
 #include <complex>
-#include <cstdint>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -588,157 +587,6 @@ private:
   std::vector<std::pair<double, std::size_t>> order;
 };
 
-// Retry queries visit only the periodic bins intersecting one site's search
-// ball. LinkCell supplies the initial all-site pass.
-class PeriodicRetryGrid {
-public:
-  using Shift = std::array<int, 3>;
-
-  struct BinImage {
-    int index;
-    int shift;
-    double lowerDistanceSq;
-  };
-  using AxisBins = std::array<std::vector<BinImage>, 3>;
-
-  PeriodicRetryGrid(const std::vector<double> &xyz, const gen::FracBox &box,
-                    double maxCoordinate, double firstRetryCutoff)
-      : widths{box.wx, box.wy, box.wz}, sites(xyz.size() / 3) {
-    coordinatePadding = kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() *
-                        (maxCoordinate + box.lx + box.ly + box.lz +
-                         std::abs(box.xy) + std::abs(box.xz) + std::abs(box.yz));
-    const double nx = box.wx / box.lx;
-    const double ny = box.wy / box.ly;
-    const double xy = box.xy / box.ly;
-    const double yz = box.yz / box.lz;
-    const double xz = box.xz / box.lz;
-    const std::array normals{
-        Vec3{nx, -nx * xy, nx * (xy * yz - xz)},
-        Vec3{0.0, ny, -ny * yz},
-        Vec3{0.0, 0.0, box.wz / box.lz},
-    };
-    // The reciprocal normals are not generally orthogonal. The maximum
-    // Gram row sum bounds the squared norm of their projection map.
-    for (const auto &normal : normals) {
-      double row = 0.0;
-      for (const auto &other : normals) {
-        row += std::abs(dot(normal, other));
-      }
-      projectionBound = std::isfinite(row) ? std::max(projectionBound, row)
-                                           : std::numeric_limits<double>::infinity();
-    }
-    projectionBound *= 1.0 + kPlaneComparisonUlps * std::numeric_limits<double>::epsilon();
-    const double meanSpacing = std::cbrt(box.lx) * std::cbrt(box.ly) * std::cbrt(box.lz) /
-                               std::cbrt(static_cast<double>(sites.size()));
-    // Use bins comparable to the first search ball so sparse retries
-    // visit a small number of bins without allocating empty cells.
-    const double binWidth = std::max(meanSpacing, 0.5 * firstRetryCutoff);
-    for (std::size_t axis = 0; axis < dims.size(); ++axis) {
-      dims[axis] = std::max(1, static_cast<int>(std::min(
-          widths[axis] / binWidth, static_cast<double>(sites.size()))));
-    }
-    while (static_cast<double>(dims[0]) * dims[1] * dims[2] > sites.size()) {
-      *std::max_element(dims.begin(), dims.end()) /= 2;
-    }
-
-    offsets.resize(static_cast<std::size_t>(dims[0]) * dims[1] * dims[2] + 1);
-    std::vector<std::size_t> bins(sites.size());
-    for (std::size_t i = 0; i < sites.size(); ++i) {
-      const double z = (xyz[3 * i + 2] - box.oz) / box.lz;
-      const double y = (xyz[3 * i + 1] - box.oy - box.yz * z) / box.ly;
-      const double x = (xyz[3 * i] - box.ox - box.xy * y - box.xz * z) / box.lx;
-      auto &site = sites[i];
-      site.fraction = {x, y, z};
-      Shift bin{};
-      for (std::size_t axis = 0; axis < dims.size(); ++axis) {
-        site.winding[axis] = static_cast<int>(std::floor(site.fraction[axis]));
-        site.fraction[axis] -= site.winding[axis];
-        bin[axis] = std::min(dims[axis] - 1,
-                             static_cast<int>(site.fraction[axis] * dims[axis]));
-      }
-      bins[i] = binIndex(bin[0], bin[1], bin[2]);
-      ++offsets[bins[i] + 1];
-    }
-    std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
-    auto cursor = offsets;
-    rows.resize(sites.size());
-    for (std::size_t i = 0; i < sites.size(); ++i) {
-      rows[cursor[bins[i]]++] = static_cast<int>(i);
-    }
-  }
-
-  template <typename Visit>
-  void within(int site, double radius, AxisBins &bins, Visit visit) const {
-    const auto &centre = sites[site];
-    const double padded = radius + coordinatePadding;
-    const double limit = padded * padded * projectionBound;
-    for (std::size_t axis = 0; axis < dims.size(); ++axis) {
-      auto &images = bins[axis];
-      images.clear();
-      const int count = dims[axis];
-      const double middle = centre.fraction[axis] * count;
-      const double width = widths[axis] / count;
-      const auto first = static_cast<std::int64_t>(std::floor(middle - padded / width));
-      const auto last = static_cast<std::int64_t>(std::floor(middle + padded / width));
-      for (auto bin = first; bin <= last; ++bin) {
-        const auto [index, shift] = wrapBin(bin, count);
-        const double distance = width * std::max(0.0, std::abs(bin + 0.5 - middle) - 0.5);
-        images.push_back({index, shift, distance * distance});
-      }
-    }
-    for (const auto &x : bins[0]) {
-      for (const auto &y : bins[1]) {
-        const double remaining = limit - x.lowerDistanceSq - y.lowerDistanceSq;
-        if (remaining < 0.0) {
-          continue;
-        }
-        for (const auto &z : bins[2]) {
-          if (z.lowerDistanceSq > remaining) {
-            continue;
-          }
-          const auto bin = binIndex(x.index, y.index, z.index);
-          for (std::size_t row = offsets[bin]; row < offsets[bin + 1]; ++row) {
-            const int other = rows[row];
-            if (other == site && x.shift == 0 && y.shift == 0 && z.shift == 0) {
-              continue;
-            }
-            const auto &winding = sites[other].winding;
-            visit(other, Shift{x.shift + centre.winding[0] - winding[0],
-                               y.shift + centre.winding[1] - winding[1],
-                               z.shift + centre.winding[2] - winding[2]});
-          }
-        }
-      }
-    }
-  }
-
-private:
-  struct Site {
-    Vec3 fraction{};
-    Shift winding{};
-  };
-
-  static std::pair<int, int> wrapBin(std::int64_t bin, int count) {
-    auto local = bin % count;
-    if (local < 0) {
-      local += count;
-    }
-    return {static_cast<int>(local), static_cast<int>((bin - local) / count)};
-  }
-
-  [[nodiscard]] std::size_t binIndex(int x, int y, int z) const {
-    return (static_cast<std::size_t>(x) * dims[1] + y) * dims[2] + z;
-  }
-
-  Vec3 widths;
-  double coordinatePadding = 0.0;
-  double projectionBound = 1.0;
-  Shift dims{};
-  std::vector<Site> sites;
-  std::vector<std::size_t> offsets;
-  std::vector<int> rows;
-};
-
 std::vector<chill::VoronoiWeights> voronoiFacets(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     double candidateCutoff, std::vector<chill::VoronoiCell> *geometry) {
@@ -761,7 +609,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   const bool wrapSafe = gen::plainWrapCertifies(frameBox, maxCoordinate) &&
                         maxCoordinate < frameBox.halfMin * kMaxImageIndex;
   linkcell::PairCsr nearest;
-  std::unique_ptr<PeriodicRetryGrid> retryGrid;
+  std::unique_ptr<linkcell::RowGrid> retryGrid;
   std::vector<RetryHint> hints(result.size());
   std::vector<std::size_t> offsets(result.size() + 1);
   std::vector<std::size_t> order;
@@ -773,6 +621,11 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       frameBox.lx + std::hypot(frameBox.xy, frameBox.ly) +
           std::hypot(frameBox.xz, frameBox.yz, frameBox.lz),
       std::numeric_limits<double>::infinity());
+  const double imagePadding = kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() *
+                              (maxCoordinate + maxCutoff);
+  const double maxRowRadius =
+      std::nextafter(maxCutoff, std::numeric_limits<double>::infinity()) + imagePadding;
+  double retryGridRadius = 0.0;
   double cutoff = std::min(candidateCutoff, maxCutoff);
   bool retry = false;
   for (;;) {
@@ -781,11 +634,38 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       break;
     }
     // Inside this ball two images of one site cannot both qualify.
-    const bool queryRows = wrapSafe && retry && searchRadius < frameBox.halfMin * kMaxImageIndex;
-    const bool singleImage = !queryRows && wrapSafe && searchRadius < frameBox.halfMin * kOneImageSafetyFraction;
-    if (queryRows && !retryGrid) {
-      retryGrid = std::make_unique<PeriodicRetryGrid>(xyz, frameBox, maxCoordinate, cutoff);
+    const double rowRadius = searchRadius + imagePadding;
+    const bool canQueryRows = wrapSafe && retry && searchRadius < frameBox.halfMin * kMaxImageIndex;
+    if (canQueryRows && retryGridRadius < rowRadius) {
+      const double meanSpacing = std::cbrt(frameBox.lx) * std::cbrt(frameBox.ly) *
+                                 std::cbrt(frameBox.lz) / std::cbrt(result.size());
+      linkcell::RowQuery query;
+      query.cell_hint = std::max(meanSpacing, 0.5 * cutoff);
+      query.closed = true;
+      // Very thin boxes can exceed LinkCell's image limit at the covering
+      // radius. A grid bounded by the current pass still serves its rows.
+      const double preferredRadius = retryGrid ? rowRadius : maxRowRadius;
+      for (const double limit : {preferredRadius, rowRadius}) {
+        query.cutoff = limit;
+        try {
+          retryGrid = std::make_unique<linkcell::RowGrid>(xyz.data(), result.size(), box, query);
+          retryGridRadius = limit;
+          break;
+        } catch (const linkcell::Error &error) {
+          if (error.status() != LC_STATUS_TOO_MANY_IMAGES &&
+              error.status() != LC_STATUS_TOO_MANY_CELLS &&
+              error.status() != LC_STATUS_OVERFLOW) {
+            throw;
+          }
+          if (limit == rowRadius) {
+            break;
+          }
+        }
+      }
     }
+    const bool queryRows = canQueryRows && retryGridRadius >= rowRadius;
+    const bool singleImage = !queryRows && wrapSafe &&
+                             searchRadius < frameBox.halfMin * kOneImageSafetyFraction;
     std::vector<linkcell::ShiftedPair> pairs;
     if (singleImage) {
       linkcell::pairs_within_csr(xyz.data(), result.size(), box, searchRadius, nearest);
@@ -809,7 +689,6 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     {
       std::vector<Vec3> disp;
       std::vector<std::size_t> retained;
-      PeriodicRetryGrid::AxisBins bins;
       std::vector<int> who;
       std::vector<std::array<int, 3>> shifts;
       std::vector<std::vector<Vec3>> vertices;
@@ -872,14 +751,26 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             for (const auto &plane : hint.active) {
               append(plane.neighbour, plane.displacement, plane.shift);
             }
-            retryGrid->within(i, rowSearch, bins, [&](int neighbour, const auto &shift) {
+            const auto consider = [&](const linkcell::Row &row) {
+              const int neighbour = static_cast<int>(row.j);
+              const auto &shift = row.shift;
               const auto delta = shiftedDelta(neighbour, shift);
               const auto squared = dot(delta, delta);
               if (squared > hint.priorCutoffSq && squared <= rowSearchSq &&
                   (hint.active.empty() || !hint.bounds.misses(delta, squared))) {
                 append(neighbour, delta, shift);
               }
-            });
+            };
+            // The linked-cell grid folds coordinates before measuring
+            // distances. Round the interval outward before applying the
+            // exact shifted-coordinate filter in the visitor.
+            const double inner = std::sqrt(hint.priorCutoffSq) - imagePadding;
+            const double outer = rowSearch + imagePadding;
+            if (inner > 0.0) {
+              retryGrid->for_point_shell(site, inner * inner, outer, false, consider);
+            } else {
+              retryGrid->for_point_within(site, outer, false, consider);
+            }
           } else if (singleImage) {
             for (int p = nearest.offsets[site]; p < nearest.offsets[site + 1]; ++p) {
               const int neighbour = nearest.cols[static_cast<std::size_t>(p)];
@@ -917,9 +808,6 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             hint.priorCutoffSq = rowCutoffSq *
                 (1.0 - kPlaneComparisonUlps * std::numeric_limits<double>::epsilon());
             hint.bounds = clipper.bounds();
-            // Once the artificial faces are gone, the supporting planes
-            // describe the full partial cell. Redundant planes from the
-            // same search stay redundant as the cell shrinks.
             clipper.generators([&](std::size_t t) {
               if (dot(disp[t], disp[t]) <= hint.priorCutoffSq) {
                 hint.active.push_back({disp[t], who[t], latticeShift(t)});

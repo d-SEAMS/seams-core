@@ -152,8 +152,8 @@ let
     hash = "sha256-8Y9UFgj7hEiXcRNpUa0cHx6aT01QomJWCvvAuBfXya0=";
   };
   linkcellSrc = fetchzip {
-    url = "https://github.com/d-SEAMS/linkcell/archive/8da70c187d7afe12ec3d915b050077911e2d71db.tar.gz";
-    hash = "sha256-girboz3/paG037kS2X5M5z9Eo2ZO0FIx5en6uhiBnlI=";
+    url = "https://github.com/d-SEAMS/linkcell/archive/340a8dd27541aacce452ce89984beb7d07508bd6.tar.gz";
+    hash = "sha256-dAFzD/MhklG802Qn74zov4P+OOfx6+10pV2WeHjA61E=";
   };
   vesinSrc = fetchzip {
     url = "https://github.com/Luthaf/vesin/archive/refs/tags/v0.5.7.tar.gz";
@@ -161,7 +161,7 @@ let
   };
   linkcellCargoVendor = rustPlatform.fetchCargoVendor {
     src = linkcellSrc;
-    hash = "sha256-tA80Kdax1fXOXnezcGuTrQ+XT1CcCVp6S4L8aLJfZXk=";
+    hash = "sha256-s08tDv3kMDDfjdpspsfqYCqY+5g1Y7kLC9+Z/zsjaHM=";
   };
   minimageCargoVendor = rustPlatform.fetchCargoVendor {
     src = minimageSrc;
@@ -230,7 +230,6 @@ stdenv.mkDerivation (finalAttrs: {
     # profile keeps debug assertions. Full debuginfo compiles past the
     # 300s meson budget on a busy machine.
     # Remove when pin >= the linkcell commit that sets both on cargo-tests.
-    # 8da70c187d7afe12ec3d915b050077911e2d71db does not.
     # patch -N skips a hunk that is already applied. The dry run keeps a
     # second pass from failing the script.
     if patch -N --dry-run -d subprojects/linkcell -p1 < subprojects/packagefiles/linkcell-omp-test.patch >/dev/null; then

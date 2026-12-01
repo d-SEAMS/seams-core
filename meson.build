@@ -466,14 +466,23 @@ _linkcell_tsan = _capi_san.contains('thread')
 if _linkcell_tsan
   _linkcell_opts += ['sanitize=thread']
 endif
-# Every neighbour list is linkcell's. 0.6.0 has the threaded CSR rows
-# (lc_pairs_within_csr) the cutoff lists are built from.
+# LinkCell supplies both batched cutoff rows and individual search shells.
 if get_option('with_linkcell').disabled()
   error('with_linkcell=disabled is no longer supported: linkcell is the neighbour backend')
 endif
-linkcell_dep = dependency('linkcell', version: '>=0.6.0', required: true,
-                          fallback: ['linkcell', 'linkcell_dep'],
-                          default_options: _linkcell_opts)
+linkcell_dep = dependency('linkcell', version: '>=0.7.0', required: false,
+                          allow_fallback: false)
+_linkcell_row_probe = '''
+#include <linkcell.h>
+int main() {
+  return lc_row_point_shell(nullptr, 0, 0.0, 1.0, 0, nullptr, nullptr);
+}
+'''
+if not linkcell_dep.found() or not cppc.links(
+    _linkcell_row_probe, dependencies: linkcell_dep, name: 'LinkCell per-point shell queries')
+  _linkcell_wrap = subproject('linkcell', default_options: _linkcell_opts)
+  linkcell_dep = _linkcell_wrap.get_variable('linkcell_dep')
+endif
 # The Rust archive stays on libyodaLib. linkcell_eh is shared, so every
 # image that names linkcell::Error links that one library. A partial
 # dependency's links would also pull linkcell_gpu and the Rust archive.

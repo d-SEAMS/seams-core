@@ -67,7 +67,7 @@ periodic image outside the search can reach the returned cells.
 LinkCell builds the initial list of nearby sites. The search radius
 starts from the site density. For a cell entirely contained within
 half that radius, every distant bisector misses the cell. The engine
-grows the search for other cells and only visits periodic bins that
-can contain a closer image. A partial cell without artificial faces
+grows the search for other cells and asks LinkCell for the new shell of
+periodic images. A partial cell without artificial faces
 can reuse its supporting planes on a retry. All subsequent cuts can
 only shrink it.

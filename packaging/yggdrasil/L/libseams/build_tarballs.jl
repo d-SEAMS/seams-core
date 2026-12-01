@@ -37,7 +37,7 @@ const backward_cpp_tag_sha = "3bb9240cb15459768adb3e7d963a20e1523a6294"
 
 # The pinned main commit subprojects/linkcell.wrap names. linkcell is
 # the neighbour backend and is always built; its meson.build drives cargo.
-const linkcell_sha = "8da70c187d7afe12ec3d915b050077911e2d71db"
+const linkcell_sha = "340a8dd27541aacce452ce89984beb7d07508bd6"
 
 sources = [
     GitSource("https://github.com/d-SEAMS/seams-core.git", tag_sha),

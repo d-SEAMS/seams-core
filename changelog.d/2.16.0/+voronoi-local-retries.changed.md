@@ -1,1 +1,1 @@
-Retry only uncertified periodic Voronoi cells. Reuse their supporting planes and prune bins and candidates that cannot cut the partial cell.
+Retry only uncertified periodic Voronoi cells. Reuse their supporting planes and read each expanded search shell from LinkCell's periodic grid.
