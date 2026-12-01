@@ -43,6 +43,7 @@ class CellClipper {
 public:
   void reset(double size) {
     active = 6;
+    radiusSq = 3.0 * size * size;
     if (faces.size() < active) {
       faces.resize(active);
     }
@@ -53,6 +54,7 @@ public:
         const auto slot = 2 * axis + (sign > 0 ? 1 : 0);
         auto &face = faces[slot];
         face.generator = noGenerator;
+        face.radiusSq = radiusSq;
         face.vertices.resize(4);
         for (std::size_t vertex = 0; vertex < 4; ++vertex) {
           auto &position = face.vertices[vertex];
@@ -62,7 +64,6 @@ public:
         }
       }
     }
-    radiusSq = 3.0 * size * size;
     const double mergeTolerance = 64.0 * std::numeric_limits<double>::epsilon() * size;
     mergeToleranceSq = mergeTolerance * mergeTolerance;
   }
@@ -129,6 +130,7 @@ private:
   static constexpr std::size_t noGenerator = std::numeric_limits<std::size_t>::max();
   struct Face {
     std::size_t generator = noGenerator;
+    double radiusSq = 0.0;
     std::vector<Vec3> vertices;
   };
   struct Corner {
@@ -152,7 +154,8 @@ private:
     const double tolerance = 32.0 * std::numeric_limits<double>::epsilon() *
                              (rhs + std::sqrt(2.0 * rhs * radiusSq));
     for (std::size_t f = 0; f < active;) {
-      auto &vertices = faces[f].vertices;
+      auto &face = faces[f];
+      auto &vertices = face.vertices;
       sides.clear();
       bool outside = false;
       for (const auto &point : vertices) {
@@ -188,6 +191,7 @@ private:
       }
       if (clipped.size() >= 3) {
         vertices.swap(clipped);
+        face.radiusSq = vertexRadiusSquared(vertices);
         ++f;
       } else {
         --active;
@@ -199,10 +203,14 @@ private:
     }
     if (cap.size() >= 3) {
       Vec3 centre{};
+      const double inverseCount = 1.0 / static_cast<double>(cap.size());
       for (const auto &corner : cap) {
         for (std::size_t axis = 0; axis < 3; ++axis) {
-          centre[axis] += corner.xyz[axis] / static_cast<double>(cap.size());
+          centre[axis] += corner.xyz[axis];
         }
+      }
+      for (auto &value : centre) {
+        value *= inverseCount;
       }
       const auto u = subtract(cap.front().xyz, centre);
       const auto v = cross(normal, u);
@@ -225,16 +233,24 @@ private:
       auto &face = faces[active++];
       face.generator = generator;
       face.vertices.clear();
+      face.radiusSq = 0.0;
       for (const auto &corner : cap) {
         face.vertices.push_back(corner.xyz);
+        face.radiusSq = std::max(face.radiusSq, dot(corner.xyz, corner.xyz));
       }
     }
     radiusSq = 0.0;
     for (std::size_t f = 0; f < active; ++f) {
-      for (const auto &point : faces[f].vertices) {
-        radiusSq = std::max(radiusSq, dot(point, point));
-      }
+      radiusSq = std::max(radiusSq, faces[f].radiusSq);
     }
+  }
+
+  static double vertexRadiusSquared(const std::vector<Vec3> &vertices) {
+    double maximum = 0.0;
+    for (const auto &vertex : vertices) {
+      maximum = std::max(maximum, dot(vertex, vertex));
+    }
+    return maximum;
   }
 
   double radiusSq = 0.0;
