@@ -23,6 +23,30 @@
 namespace {
 
 using Vec3 = std::array<double, 3>;
+using Polygon = std::vector<std::array<double, 2>>;
+
+void removeFlatVertices(Polygon &face, double lengthTolerance) {
+  for (std::size_t v = 0; face.size() > 3 && v < face.size();) {
+    const auto &prev = face[(v + face.size() - 1) % face.size()];
+    const auto &tip = face[v];
+    const auto &next = face[(v + 1) % face.size()];
+    const double ax = tip[0] - prev[0];
+    const double ay = tip[1] - prev[1];
+    const double bx = next[0] - tip[0];
+    const double by = next[1] - tip[1];
+    const double cross = std::abs(ax * by - ay * bx);
+    const double length = std::abs(ax) + std::abs(ay) + std::abs(bx) + std::abs(by);
+    if (ax * bx + ay * by >= -lengthTolerance * lengthTolerance &&
+        cross <= lengthTolerance * length) {
+      face.erase(face.begin() + static_cast<std::ptrdiff_t>(v));
+      if (v != 0) {
+        --v;
+      }
+    } else {
+      ++v;
+    }
+  }
+}
 
 /**
  * @details One facet of a Voronoi cell, computed in the plane that carries
@@ -38,12 +62,16 @@ using Vec3 = std::array<double, 3>;
  * @param[in,out] maxVertexDistSq Running maximum of the squared distance
  *  from the central particle to any vertex of a surviving facet polygon;
  *  feeds the exactness certificate.
+ * @param[out] vertices Cartesian vertex offsets if geometry is requested.
  * @return The facet area; zero when the candidates close the facet off.
  */
 double facetArea(size_t target, const std::vector<Vec3> &disp,
                  double halfExtent, double &maxVertexDistSq,
-                 std::vector<std::array<double, 2>> &poly,
-                 std::vector<std::array<double, 2>> &next) {
+                 Polygon &poly, Polygon &next,
+                 std::vector<Vec3> *vertices) {
+  if (vertices != nullptr) {
+    vertices->clear();
+  }
   const Vec3 &d = disp[target];
   const double r = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
   if (r <= 0.0) {
@@ -88,24 +116,30 @@ double facetArea(size_t target, const std::vector<Vec3> &disp,
     const double c0 = h * (u[0] * dk[0] + u[1] * dk[1] + u[2] * dk[2]);
     const double ca = e1[0] * dk[0] + e1[1] * dk[1] + e1[2] * dk[2];
     const double cb = e2[0] * dk[0] + e2[1] * dk[1] + e2[2] * dk[2];
-    const double rhs = 0.5 * rk * rk - c0;
+    const double halfNormSq = 0.5 * rk * rk;
+    const double rhs = halfNormSq - c0;
+    const double roundoff = 32.0 * std::numeric_limits<double>::epsilon() *
+                            (halfNormSq + std::abs(c0) + halfExtent * (std::abs(ca) + std::abs(cb)));
+    const auto signedSide = [&](const auto &point) {
+      const double side = ca * point[0] + cb * point[1] - rhs;
+      return std::abs(side) <= roundoff ? 0.0 : side;
+    };
 
     next.clear();
     const size_t nv = poly.size();
+    double fp = signedSide(poly.front());
     for (size_t v = 0; v < nv; v++) {
       const auto &p = poly[v];
       const auto &q = poly[(v + 1) % nv];
-      const double fp = ca * p[0] + cb * p[1] - rhs;
-      const double fq = ca * q[0] + cb * q[1] - rhs;
-      const bool inP = fp <= 1e-12;
-      const bool inQ = fq <= 1e-12;
-      if (inP) {
+      const double fq = signedSide(q);
+      if (fp <= 0.0) {
         next.push_back(p);
       }
-      if (inP != inQ) {
+      if ((fp < 0.0 && fq > 0.0) || (fp > 0.0 && fq < 0.0)) {
         const double t = fp / (fp - fq);
         next.push_back({p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])});
       }
+      fp = fq;
     }
     poly.swap(next);
   }
@@ -123,14 +157,25 @@ double facetArea(size_t target, const std::vector<Vec3> &disp,
     maxVertexDistSq =
         std::max(maxVertexDistSq, h * h + p[0] * p[0] + p[1] * p[1]);
   }
+  if (vertices != nullptr) {
+    removeFlatVertices(poly, 64.0 * std::numeric_limits<double>::epsilon() * halfExtent);
+    vertices->reserve(poly.size());
+    // The bond-order convention points from the neighbour to the centre.
+    // Invert the offsets and reverse the winding for outward-facing polygons.
+    for (auto p = poly.rbegin(); p != poly.rend(); ++p) {
+      Vec3 offset{};
+      for (std::size_t axis = 0; axis < 3; ++axis) {
+        offset[axis] = -(h * u[axis] + (*p)[0] * e1[axis] + (*p)[1] * e2[axis]);
+      }
+      vertices->push_back(offset);
+    }
+  }
   return 0.5 * std::fabs(area);
 }
 
-} // namespace
-
-std::vector<chill::VoronoiWeights> chill::voronoiFacetWeights(
+std::vector<chill::VoronoiWeights> voronoiFacets(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-    double candidateCutoff) {
+    double candidateCutoff, std::vector<chill::VoronoiCell> *geometry) {
   std::vector<chill::VoronoiWeights> result(static_cast<std::size_t>(yCloud.nop));
   if (result.empty() || !gen::makeFracBox(yCloud).ok ||
       !std::isfinite(candidateCutoff) || candidateCutoff <= 0.0) {
@@ -170,6 +215,8 @@ std::vector<chill::VoronoiWeights> chill::voronoiFacetWeights(
     {
       std::vector<Vec3> disp;
       std::vector<int> who;
+      std::vector<std::array<int, 3>> shifts;
+      std::vector<std::vector<Vec3>> vertices;
       std::vector<double> areas;
       std::vector<std::array<double, 2>> poly;
       std::vector<std::array<double, 2>> next;
@@ -184,6 +231,7 @@ std::vector<chill::VoronoiWeights> chill::voronoiFacetWeights(
         }
         disp.clear();
         who.clear();
+        shifts.clear();
         for (std::size_t p = offsets[site]; p < offsets[site + 1]; ++p) {
           const auto &pair = pairs[p];
           if (pair.dist2 <= 0.0) {
@@ -198,12 +246,19 @@ std::vector<chill::VoronoiWeights> chill::voronoiFacetWeights(
           }
           disp.push_back(dr);
           who.push_back(pair.j);
+          if (geometry != nullptr) {
+            shifts.push_back(pair.shift);
+          }
         }
         double total = 0.0;
         double maxVertexDistSq = 0.0;
         areas.resize(disp.size());
+        if (geometry != nullptr) {
+          vertices.resize(disp.size());
+        }
         for (std::size_t t = 0; t < disp.size(); ++t) {
-          areas[t] = facetArea(t, disp, cutoff, maxVertexDistSq, poly, next);
+          auto *faceVertices = geometry == nullptr ? nullptr : &vertices[t];
+          areas[t] = facetArea(t, disp, cutoff, maxVertexDistSq, poly, next, faceVertices);
           total += areas[t];
         }
         cell.neighbours.clear();
@@ -212,6 +267,23 @@ std::vector<chill::VoronoiWeights> chill::voronoiFacetWeights(
         // Outside the search radius no bisector can reach these vertices.
         cell.certified = total > 0.0 && maxVertexDistSq <= 0.25 * cutoffSq;
         pending += !cell.certified;
+
+        if (geometry != nullptr) {
+          if (cell.certified) {
+            auto &shape = (*geometry)[site];
+            shape.certified = true;
+            const double minArea = 32.0 * std::numeric_limits<double>::epsilon() * total;
+            for (std::size_t t = 0; t < disp.size(); ++t) {
+              if (areas[t] > minArea) {
+                const auto &d = disp[t];
+                shape.volume += areas[t] * std::hypot(d[0], d[1], d[2]) / 6.0;
+                shape.surfaceArea += areas[t];
+                shape.faces.push_back({who[t], shifts[t], areas[t], std::move(vertices[t])});
+              }
+            }
+          }
+          continue;
+        }
 
         double kept = 0.0;
         for (std::size_t t = 0; t < disp.size(); ++t) {
@@ -233,8 +305,6 @@ std::vector<chill::VoronoiWeights> chill::voronoiFacetWeights(
   }
   return result;
 }
-
-namespace {
 
 chill::SteinhardtQl steinhardtQlFromCells(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
@@ -297,6 +367,20 @@ chill::SteinhardtQl steinhardtQlFromCells(
 }
 
 } // namespace
+
+std::vector<chill::VoronoiWeights> chill::voronoiFacetWeights(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+    double candidateCutoff) {
+  return voronoiFacets(yCloud, candidateCutoff, nullptr);
+}
+
+std::vector<chill::VoronoiCell> chill::voronoiCells(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+    double candidateCutoff) {
+  std::vector<VoronoiCell> geometry(static_cast<std::size_t>(yCloud.nop));
+  voronoiFacets(yCloud, candidateCutoff, &geometry);
+  return geometry;
+}
 
 chill::SteinhardtQl chill::steinhardtQlVoronoi(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,

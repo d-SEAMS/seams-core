@@ -86,6 +86,55 @@ TEST_CASE("Periodic Voronoi faces distinguish images of one neighbour", "[vorono
   }
 }
 
+TEST_CASE("Periodic Voronoi geometry closes the one-site cube", "[voronoi]") {
+  auto cloud = lattice({{0.0, 0.0, 0.0}}, 1, 3.0);
+  cloud.pts[0].x = 0.3;
+  cloud.pts[0].z = 2.8;
+  const auto cells = chill::voronoiCells(cloud, 3.0);
+
+  REQUIRE(cells.size() == 1);
+  const auto &cell = cells.front();
+  REQUIRE(cell.certified);
+  REQUIRE_THAT(cell.volume, Catch::Matchers::WithinAbs(27.0, 1e-11));
+  REQUIRE_THAT(cell.surfaceArea, Catch::Matchers::WithinAbs(54.0, 1e-11));
+  REQUIRE(cell.faces.size() == 6);
+  for (const auto &face : cell.faces) {
+    REQUIRE(face.neighbour == 0);
+    REQUIRE(face.vertices.size() == 4);
+    REQUIRE_THAT(face.area, Catch::Matchers::WithinAbs(9.0, 1e-11));
+    const auto &shift = face.shift;
+    REQUIRE(std::abs(shift[0]) + std::abs(shift[1]) + std::abs(shift[2]) == 1);
+    for (const auto &vertex : face.vertices) {
+      const double projection = vertex[0] * shift[0] + vertex[1] * shift[1] + vertex[2] * shift[2];
+      REQUIRE_THAT(projection, Catch::Matchers::WithinAbs(1.5, 1e-11));
+    }
+  }
+}
+
+TEST_CASE("Voronoi volumes partition a sheared periodic cell", "[voronoi]") {
+  auto cloud = lattice({{0.0, 0.0, 0.0}, {0.3, 0.6, 0.4}, {0.8, 0.2, 0.7}}, 1, 4.0);
+  cloud.box = {6.0, 5.5, 4.0, 1.5, -0.5, 1.5};
+  const auto cells = chill::voronoiCells(cloud, 3.5);
+
+  double total = 0.0;
+  for (std::size_t i = 0; i < cells.size(); ++i) {
+    const auto &cell = cells[i];
+    REQUIRE(cell.certified);
+    REQUIRE(cell.volume > 0.0);
+    total += cell.volume;
+    for (const auto &face : cell.faces) {
+      const auto &other = cells[static_cast<std::size_t>(face.neighbour)];
+      const auto partner = std::find_if(other.faces.begin(), other.faces.end(), [&](const auto &f) {
+        return f.neighbour == static_cast<int>(i) &&
+               f.shift == std::array<int, 3>{-face.shift[0], -face.shift[1], -face.shift[2]};
+      });
+      REQUIRE(partner != other.faces.end());
+      REQUIRE_THAT(face.area, Catch::Matchers::WithinAbs(partner->area, 1e-10));
+    }
+  }
+  REQUIRE_THAT(total, Catch::Matchers::WithinAbs(64.0, 1e-10));
+}
+
 TEST_CASE("Voronoi cell of simple cubic is a cube", "[voronoi]") {
   const double a = 3.0;
   auto cloud = lattice({{0.0, 0.0, 0.0}}, 4, a);

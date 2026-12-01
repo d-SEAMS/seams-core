@@ -37,6 +37,27 @@ struct VoronoiWeights {
   std::vector<std::array<double, 3>> displacements; //! From each neighbour image to the site
 };
 
+/** A face of an ordinary 3D periodic Voronoi cell. */
+struct VoronoiFace {
+  int neighbour = 0;               //! Cloud index of the face's generator
+  std::array<int, 3> shift{};       //! Lattice translation applied to the neighbour
+  double area = 0.0;
+  std::vector<std::array<double, 3>> vertices; //! Cartesian offsets from the site, outward winding
+};
+
+/** A periodic cell in cloud order. Geometry is present only when certified. */
+struct VoronoiCell {
+  bool certified = false;
+  double volume = 0.0;
+  double surfaceArea = 0.0;
+  std::vector<VoronoiFace> faces;
+};
+
+//! Ordinary periodic cells with face vertices, image shifts, areas and volumes.
+[[nodiscard]] std::vector<VoronoiCell> voronoiCells(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+    double candidateCutoff);
+
 /** Facet neighbours and area weights for every particle, with an a
  *  posteriori exactness certificate. candidateCutoff seeds the bisector
  *  search; the cutoff is enlarged automatically until the certificate holds
