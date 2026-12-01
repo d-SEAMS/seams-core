@@ -63,7 +63,8 @@ public:
       }
     }
     radiusSq = 3.0 * size * size;
-    mergeToleranceSq = std::pow(64.0 * std::numeric_limits<double>::epsilon() * size, 2);
+    const double mergeTolerance = 64.0 * std::numeric_limits<double>::epsilon() * size;
+    mergeToleranceSq = mergeTolerance * mergeTolerance;
   }
 
   void clip(const std::vector<Vec3> &displacements) {
@@ -132,7 +133,7 @@ private:
   };
   struct Corner {
     Vec3 xyz;
-    double angle;
+    std::array<double, 2> plane{};
   };
 
   void addCapVertex(const Vec3 &point) {
@@ -142,7 +143,7 @@ private:
         return;
       }
     }
-    cap.push_back({point, 0.0});
+    cap.push_back({point});
   }
 
   void cut(const Vec3 &normal, double rhs, std::size_t generator) {
@@ -205,12 +206,19 @@ private:
       }
       const auto u = subtract(cap.front().xyz, centre);
       const auto v = cross(normal, u);
-      const double length = std::sqrt(2.0 * rhs);
       for (auto &corner : cap) {
         const auto delta = subtract(corner.xyz, centre);
-        corner.angle = std::atan2(dot(v, delta), length * dot(u, delta));
+        corner.plane = {dot(u, delta), dot(v, delta)};
       }
-      std::sort(cap.begin(), cap.end(), [](const auto &a, const auto &b) { return a.angle < b.angle; });
+      std::sort(cap.begin(), cap.end(), [](const auto &a, const auto &b) {
+        const auto upper = [](const auto &p) { return p[1] > 0 || (p[1] == 0 && p[0] >= 0); };
+        if (upper(a.plane) != upper(b.plane)) {
+          return upper(a.plane);
+        }
+        const long double turn = static_cast<long double>(a.plane[0]) * b.plane[1] -
+                                 static_cast<long double>(a.plane[1]) * b.plane[0];
+        return turn != 0 ? turn > 0 : a.plane < b.plane;
+      });
       if (active == faces.size()) {
         faces.emplace_back();
       }
@@ -375,7 +383,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               for (std::size_t t = 0; t < disp.size(); ++t) {
                 if (areas[t] > minArea) {
                   const auto &d = disp[t];
-                  shape.volume += areas[t] * std::hypot(d[0], d[1], d[2]) / 6.0;
+                  shape.volume += areas[t] * std::sqrt(dot(d, d)) / 6.0;
                   shape.surfaceArea += areas[t];
                   std::array<int, 3> shift{};
                   if (singleImage) {
