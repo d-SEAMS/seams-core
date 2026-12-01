@@ -354,23 +354,23 @@ public:
     radiusSq = 3.0 * size * size;
     points.resize(8);
     live.resize(points.size());
-    std::iota(live.begin(), live.end(), 0);
+    std::iota(live.begin(), live.end(), std::size_t{0});
     active = 6;
     if (faces.size() < active) {
       faces.resize(active);
     }
-    for (int corner = 0; corner < 8; ++corner) {
-      for (int axis = 0; axis < 3; ++axis) {
-        points[corner][axis] = corner & (1 << axis) ? size : -size;
+    for (std::size_t corner = 0; corner < 8; ++corner) {
+      for (std::size_t axis = 0; axis < 3; ++axis) {
+        points[corner][axis] = corner & (std::size_t{1} << axis) ? size : -size;
       }
     }
-    for (int axis = 0; axis < 3; ++axis) {
-      const int u = 1 << ((axis + 1) % 3);
-      const int v = 1 << ((axis + 2) % 3);
-      const int high = 1 << axis;
-      faces[2 * axis].generator = noGenerator;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      const std::size_t u = std::size_t{1} << ((axis + 1) % 3);
+      const std::size_t v = std::size_t{1} << ((axis + 2) % 3);
+      const std::size_t high = std::size_t{1} << axis;
+      faces[2 * axis].generator = noIndex;
       faces[2 * axis].vertices.assign({v, u | v, u, 0});
-      faces[2 * axis + 1].generator = noGenerator;
+      faces[2 * axis + 1].generator = noIndex;
       faces[2 * axis + 1].vertices.assign({high, high | u, high | u | v, high | v});
     }
   }
@@ -406,12 +406,12 @@ public:
     double total = 0.0;
     for (std::size_t f = 0; f < active; ++f) {
       const auto &face = faces[f];
-      if (face.generator == noGenerator) {
+      if (face.generator == noIndex) {
         continue;
       }
       auto *output = vertices == nullptr ? nullptr : &(*vertices)[face.generator];
       const double area = measureFace(
-          face.vertices, [&](int vertex) -> const Vec3 & { return points[vertex]; }, output);
+          face.vertices, [&](std::size_t vertex) -> const Vec3 & { return points[vertex]; }, output);
       areas[face.generator] = area;
       total += area;
     }
@@ -425,7 +425,7 @@ public:
       return;
     }
     for (std::size_t i = 0; i < active; ++i) {
-      if (faces[i].generator != noGenerator) {
+      if (faces[i].generator != noIndex) {
         visitor(faces[i].generator);
       }
     }
@@ -436,26 +436,26 @@ public:
       return fallback.bounds();
     }
     SearchBounds result;
-    for (const int vertex : live) {
+    for (const std::size_t vertex : live) {
       result.extend(points[vertex]);
     }
     return result;
   }
 
 private:
-  static constexpr auto noGenerator = std::numeric_limits<std::size_t>::max();
+  static constexpr auto noIndex = std::numeric_limits<std::size_t>::max();
   struct Face {
-    std::size_t generator = noGenerator;
-    std::vector<int> vertices;
+    std::size_t generator = noIndex;
+    std::vector<std::size_t> vertices;
   };
   struct Crossing {
-    int inside;
-    int vertex;
-    int next;
+    std::size_t inside;
+    std::size_t vertex;
+    std::size_t next;
   };
 
-  int intersection(int inside, int outside) {
-    for (int edge = firstCrossing[outside]; edge >= 0; edge = crossings[edge].next) {
+  std::size_t intersection(std::size_t inside, std::size_t outside) {
+    for (auto edge = firstCrossing[outside]; edge != noIndex; edge = crossings[edge].next) {
       if (crossings[edge].inside == inside) {
         return crossings[edge].vertex;
       }
@@ -463,14 +463,14 @@ private:
     const auto &p = points[inside];
     const auto &q = points[outside];
     const double fraction = sides[inside] / (sides[inside] - sides[outside]);
-    const int vertex = static_cast<int>(points.size());
+    const auto vertex = points.size();
     points.push_back({p[0] + fraction * (q[0] - p[0]),
                           p[1] + fraction * (q[1] - p[1]),
                           p[2] + fraction * (q[2] - p[2])});
     live.push_back(vertex);
-    capSuccessor.push_back(-1);
+    capSuccessor.push_back(noIndex);
     crossings.push_back({inside, vertex, firstCrossing[outside]});
-    firstCrossing[outside] = static_cast<int>(crossings.size() - 1);
+    firstCrossing[outside] = crossings.size() - 1;
     return vertex;
   }
 
@@ -480,7 +480,7 @@ private:
                              (rhs + std::sqrt(2.0 * rhs * radiusSq));
     bool outside = false;
     bool marginal = false;
-    for (const int i : live) {
+    for (const auto i : live) {
       const double side = dot(normal, points[i]) - rhs;
       sides[i] = side;
       outside |= side > tolerance;
@@ -495,25 +495,25 @@ private:
 
     // Polygon rows keep their vertex indices across cuts.
     live.erase(std::remove_if(live.begin(), live.end(),
-                              [&](int vertex) { return sides[vertex] > 0.0; }),
+                              [&](std::size_t vertex) { return sides[vertex] > 0.0; }),
                live.end());
-    const int capStart = static_cast<int>(points.size());
+    const auto capStart = points.size();
     crossings.clear();
-    firstCrossing.assign(points.size(), -1);
+    firstCrossing.assign(points.size(), noIndex);
     capSuccessor.clear();
 
     for (std::size_t f = 0; f < active;) {
       auto &vertices = faces[f].vertices;
       if (std::none_of(vertices.begin(), vertices.end(),
-                       [&](int vertex) { return sides[vertex] > 0.0; })) {
+                       [&](std::size_t vertex) { return sides[vertex] > 0.0; })) {
         ++f;
         continue;
       }
       clipped.clear();
-      int enter = -1;
-      int exit = -1;
-      int previous = vertices.back();
-      for (const int current : vertices) {
+      auto enter = noIndex;
+      auto exit = noIndex;
+      auto previous = vertices.back();
+      for (const auto current : vertices) {
         const bool wasInside = sides[previous] < 0.0;
         const bool isInside = sides[current] < 0.0;
         if (isInside) {
@@ -528,8 +528,8 @@ private:
         }
         previous = current;
       }
-      if (enter >= 0) {
-        if (exit < 0 || capSuccessor[enter - capStart] >= 0) {
+      if (enter != noIndex) {
+        if (exit == noIndex || capSuccessor[enter - capStart] != noIndex) {
           return false;
         }
         // The cap traverses the shared edge in the opposite direction
@@ -552,20 +552,21 @@ private:
     auto &cap = faces[active++];
     cap.generator = generator;
     cap.vertices.clear();
-    int vertex = capStart;
+    auto capVertex = capStart;
     for (std::size_t i = 0; i < capSuccessor.size(); ++i) {
-      cap.vertices.push_back(vertex);
-      vertex = capSuccessor[vertex - capStart];
-      if (vertex < capStart || (vertex == capStart && i + 1 != capSuccessor.size())) {
+      cap.vertices.push_back(capVertex);
+      capVertex = capSuccessor[capVertex - capStart];
+      if (capVertex == noIndex || capVertex < capStart ||
+          (capVertex == capStart && i + 1 != capSuccessor.size())) {
         return false;
       }
     }
-    if (vertex != capStart) {
+    if (capVertex != capStart) {
       return false;
     }
 
     radiusSq = 0.0;
-    for (const int vertex : live) {
+    for (const std::size_t vertex : live) {
       radiusSq = std::max(radiusSq, dot(points[vertex], points[vertex]));
     }
     return true;
@@ -578,12 +579,12 @@ private:
   std::size_t active = 0;
   std::vector<Face> faces;
   std::vector<Vec3> points;
-  std::vector<int> live;
+  std::vector<std::size_t> live;
   std::vector<double> sides;
-  std::vector<int> firstCrossing;
+  std::vector<std::size_t> firstCrossing;
   std::vector<Crossing> crossings;
-  std::vector<int> clipped;
-  std::vector<int> capSuccessor;
+  std::vector<std::size_t> clipped;
+  std::vector<std::size_t> capSuccessor;
   std::vector<std::pair<double, std::size_t>> order;
 };
 
