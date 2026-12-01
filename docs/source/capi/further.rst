@@ -4,7 +4,7 @@ Further analyses
 
 Brine fronts, topology, and the remaining exports.
 
-The stable C interface provides 129 exported functions through ``include/seams.h``.
+The stable C interface provides 132 exported functions through ``include/seams.h``.
 
 .. _capi-seams_tetrahedral_order:
 
@@ -92,6 +92,70 @@ Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, 
 Shiratani-Sasai index. For each centre, selected-partner distances are sorted, r_1 < ... < r_N <= cutoff < r_{N+1}. The result is the population variance of the N gaps r_{i+1} - r_i, i = 1..N; the last gap reaches the first partner beyond cutoff. A centre with no partner inside cutoff, or none beyond it, receives quiet NaN.
 
 @par Handle access Non-const only because the call clears the handle error slot. @par Ownership The caller owns every selection and output buffer. @par Thread safety Exclusive use of sys.
+
+.. _capi-seams_voronoi_find:
+
+seams_voronoi_find
+------------------
+
+
+.. code-block:: c
+
+   seams_status seams_voronoi_find(seams_system *sys, double seed_radius, seams_voronoi **out)
+
+Build the ordinary Voronoi tessellation of a fully periodic frame.
+
+``sys``
+    Frame handle. Its selected sites are the generators.
+
+``seed_radius``
+    Positive search radius in angstroms, or zero to choose from the site density.
+
+``out``
+    Receives an owned result. On failure \*out is NULL.
+
+Returns: ::SEAMS_OK, or an error for invalid input or a cell that cannot be certified.
+
+@par Ownership Free the result with seams_voronoi_destroy(). The frame may be freed independently. @par Thread safety Exclusive use of sys because the call writes the frame's error slot.
+
+.. _capi-seams_voronoi_get_view:
+
+seams_voronoi_get_view
+----------------------
+
+
+.. code-block:: c
+
+   seams_status seams_voronoi_get_view(const seams_voronoi *cells, seams_voronoi_view *out)
+
+Borrow the arrays of a tessellation.
+
+``cells``
+    Result handle.
+
+``out``
+    Receives a view valid until cells is destroyed.
+
+Returns: ::SEAMS_OK or ::SEAMS_ERR_NULL.
+
+@par Ownership The result owns the arrays. Do not modify or free them. @par Thread safety Read-only calls may share cells. Do not destroy a result while a reader uses its view.
+
+.. _capi-seams_voronoi_destroy:
+
+seams_voronoi_destroy
+---------------------
+
+
+.. code-block:: c
+
+   void seams_voronoi_destroy(seams_voronoi *cells)
+
+Release a tessellation and its arrays.
+
+``cells``
+    Result handle, or NULL.
+
+@par Ownership Releases the handle and invalidates its views. @par Thread safety Exclusive use of cells.
 
 .. _capi-seams_switch_rational:
 

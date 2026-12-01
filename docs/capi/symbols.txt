@@ -69,6 +69,9 @@ seams_get_num_threads
 seams_last_error_message
 seams_tetrahedral_order
 seams_lsi
+seams_voronoi_find
+seams_voronoi_get_view
+seams_voronoi_destroy
 seams_switch_rational
 seams_cv_create
 seams_cv_destroy
