@@ -1,8 +1,9 @@
 /*! \mainpage seams-core C++ API
 
-The install, tutorials, and CLI live in the
-<a href="https://docs.dseams.info/">d-SEAMS book</a>.
-The C++ reference covers the public headers and links each declaration
-to the corresponding analysis in the d-SEAMS manual.
+Use this reference to look up C and C++ declarations. For a worked
+analysis, start with the
+<a href="https://docs.dseams.info/user/tutorials/">d-SEAMS tutorials</a>.
+The <a href="https://docs.dseams.info/user/tutorials/gallery">structure gallery</a>
+shows rendered structures and links to the analyses that identify them.
 
 */
