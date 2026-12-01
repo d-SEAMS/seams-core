@@ -38,7 +38,7 @@ constexpr double kOneImageSafetyFraction = 1.0 - 1e-12;
 // Reserve room for signed differences and sums of lattice indices.
 constexpr double kMaxImageIndex = std::numeric_limits<int>::max() / 4.0;
 constexpr int kMinParallelSites = 128;
-constexpr int kMaxRadiusExpansions = 6;
+// Growth amortizes the cost of rebuilding the candidate lists.
 constexpr double kRadiusGrowthFactor = 1.5;
 
 using Vec3 = std::array<double, 3>;
@@ -306,10 +306,15 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   std::vector<std::size_t> offsets(result.size() + 1);
   std::vector<std::size_t> order;
 
-  // Cells that fail the certificate widen the image search.
-  double cutoff = candidateCutoff;
-  for (int attempt = 0; attempt <= kMaxRadiusExpansions;
-       ++attempt, cutoff *= kRadiusGrowthFactor) {
+  // A point wrapped into the centred fundamental cell lies within half
+  // the sum of the basis lengths of the site's nearest periodic image.
+  // A bisector farther than twice that bound cannot cut the cell.
+  const double maxCutoff = std::nextafter(
+      frameBox.lx + std::hypot(frameBox.xy, frameBox.ly) +
+          std::hypot(frameBox.xz, frameBox.yz, frameBox.lz),
+      std::numeric_limits<double>::infinity());
+  double cutoff = std::min(candidateCutoff, maxCutoff);
+  for (;;) {
     const double searchRadius = std::nextafter(cutoff, std::numeric_limits<double>::infinity());
     if (!std::isfinite(searchRadius * searchRadius)) {
       break;
@@ -455,9 +460,10 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       }
     }
     errors.rethrow();
-    if (pending == 0) {
+    if (pending == 0 || cutoff >= maxCutoff) {
       break;
     }
+    cutoff = std::min(maxCutoff, std::max(cutoff * kRadiusGrowthFactor, searchRadius));
   }
   return result;
 }

@@ -2734,6 +2734,21 @@ static void voronoi_contract(void) {
   seams_voronoi_destroy(NULL);
   cover("seams_voronoi_destroy");
   seams_voronoi_destroy(cells);
+
+  const double long_box[] = {0, 0, 0, 3, 3, 30, 0, 0, 0};
+  sys = seams_system_create();
+  fn = "seams_voronoi_find";
+  expect(seams_system_set_atoms(sys, point, 1, long_box, 9, NULL, NULL),
+         SEAMS_OK, fn, "elongated box");
+  expect(seams_voronoi_find(sys, 1.25, &cells), SEAMS_OK, fn,
+         "a small seed reaches the long periodic image");
+  if (cells != NULL) {
+    expect(seams_voronoi_get_view(cells, &view), SEAMS_OK, fn, "elongated box view");
+    truth(view.n_faces == 6 && fabs(view.volumes[0] - 270.0) < 1e-10, fn,
+          "all six periodic images partition the elongated box");
+  }
+  seams_voronoi_destroy(cells);
+  seams_system_destroy(sys);
 }
 
 static int coverage(const char *list) {
