@@ -55,7 +55,31 @@ double dot(const Vec3 &a, const Vec3 &b) {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
-class CellClipper {
+template <typename Vertices, typename GetPoint>
+double measureFace(const Vertices &face, GetPoint point, std::vector<Vec3> *output) {
+  const auto &origin = point(face.front());
+  Vec3 areaVector{};
+  for (std::size_t k = 2; k < face.size(); ++k) {
+    const auto triangle =
+        cross(subtract(point(face[k - 1]), origin), subtract(point(face[k]), origin));
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      areaVector[axis] += triangle[axis];
+    }
+  }
+  if (output != nullptr) {
+    output->clear();
+    output->reserve(face.size());
+    // Displacements point toward the generating site. Invert the
+    // offsets and reverse the winding to export an outward-facing polygon.
+    for (auto it = face.rbegin(); it != face.rend(); ++it) {
+      const auto &p = point(*it);
+      output->push_back({-p[0], -p[1], -p[2]});
+    }
+  }
+  return 0.5 * std::sqrt(dot(areaVector, areaVector));
+}
+
+class CoordinateCellClipper {
 public:
   void reset(double size) {
     active = 6;
@@ -115,28 +139,11 @@ public:
       if (face.generator == noGenerator || face.vertices.size() < 3) {
         continue;
       }
-      Vec3 areaVector{};
-      const auto &origin = face.vertices.front();
-      for (std::size_t k = 2; k < face.vertices.size(); ++k) {
-        const auto triangle = cross(subtract(face.vertices[k - 1], origin),
-                                    subtract(face.vertices[k], origin));
-        for (std::size_t axis = 0; axis < 3; ++axis) {
-          areaVector[axis] += triangle[axis];
-        }
-      }
-      const double area = 0.5 * std::sqrt(dot(areaVector, areaVector));
+      auto *output = vertices == nullptr ? nullptr : &(*vertices)[face.generator];
+      const double area = measureFace(
+          face.vertices, [](const Vec3 &p) -> const Vec3 & { return p; }, output);
       areas[face.generator] = area;
       totalArea += area;
-      if (vertices != nullptr) {
-        auto &out = (*vertices)[face.generator];
-        out.clear();
-        out.reserve(face.vertices.size());
-        // The bond directions point toward the centre. Invert the offsets
-        // and reverse the winding to return an outward-facing polygon.
-        for (auto p = face.vertices.rbegin(); p != face.vertices.rend(); ++p) {
-          out.push_back({-(*p)[0], -(*p)[1], -(*p)[2]});
-        }
-      }
     }
     return totalArea;
   }
@@ -281,6 +288,225 @@ private:
   std::vector<double> squaredDistances;
 };
 
+// The indexed polygon mesh shares plane tests and intersections across faces.
+// The coordinate clipper handles marginal vertices and their degeneracies.
+class IndexedCellClipper {
+public:
+  void reset(double size) {
+    initialSize = size;
+    useFallback = false;
+    radiusSq = 3.0 * size * size;
+    points.resize(8);
+    live.resize(points.size());
+    std::iota(live.begin(), live.end(), 0);
+    active = 6;
+    if (faces.size() < active) {
+      faces.resize(active);
+    }
+    for (int corner = 0; corner < 8; ++corner) {
+      for (int axis = 0; axis < 3; ++axis) {
+        points[corner][axis] = corner & (1 << axis) ? size : -size;
+      }
+    }
+    for (int axis = 0; axis < 3; ++axis) {
+      const int u = 1 << ((axis + 1) % 3);
+      const int v = 1 << ((axis + 2) % 3);
+      const int high = 1 << axis;
+      faces[2 * axis].generator = noGenerator;
+      faces[2 * axis].vertices.assign({v, u | v, u, 0});
+      faces[2 * axis + 1].generator = noGenerator;
+      faces[2 * axis + 1].vertices.assign({high, high | u, high | u | v, high | v});
+    }
+  }
+
+  void clip(const std::vector<Vec3> &displacements) {
+    order.clear();
+    for (std::size_t i = 0; i < displacements.size(); ++i) {
+      order.emplace_back(dot(displacements[i], displacements[i]), i);
+    }
+    std::sort(order.begin(), order.end());
+    for (const auto &[distanceSq, generator] : order) {
+      if (distanceSq > 4.0 * radiusSq) {
+        break;
+      }
+      if (distanceSq > 0.0 && !cut(displacements[generator], 0.5 * distanceSq, generator)) {
+        useFallback = true;
+        fallback.reset(initialSize);
+        fallback.clip(displacements);
+        return;
+      }
+    }
+  }
+
+  [[nodiscard]] double radiusSquared() const {
+    return useFallback ? fallback.radiusSquared() : radiusSq;
+  }
+
+  double measure(std::vector<double> &areas, std::vector<std::vector<Vec3>> *vertices) const {
+    if (useFallback) {
+      return fallback.measure(areas, vertices);
+    }
+    std::fill(areas.begin(), areas.end(), 0.0);
+    double total = 0.0;
+    for (std::size_t f = 0; f < active; ++f) {
+      const auto &face = faces[f];
+      if (face.generator == noGenerator) {
+        continue;
+      }
+      auto *output = vertices == nullptr ? nullptr : &(*vertices)[face.generator];
+      const double area = measureFace(
+          face.vertices, [&](int vertex) -> const Vec3 & { return points[vertex]; }, output);
+      areas[face.generator] = area;
+      total += area;
+    }
+    return total;
+  }
+
+private:
+  static constexpr auto noGenerator = std::numeric_limits<std::size_t>::max();
+  struct Face {
+    std::size_t generator = noGenerator;
+    std::vector<int> vertices;
+  };
+  struct Crossing {
+    int inside;
+    int vertex;
+    int next;
+  };
+
+  int intersection(int inside, int outside) {
+    for (int edge = firstCrossing[outside]; edge >= 0; edge = crossings[edge].next) {
+      if (crossings[edge].inside == inside) {
+        return crossings[edge].vertex;
+      }
+    }
+    const auto &p = points[inside];
+    const auto &q = points[outside];
+    const double fraction = sides[inside] / (sides[inside] - sides[outside]);
+    const int vertex = static_cast<int>(points.size());
+    points.push_back({p[0] + fraction * (q[0] - p[0]),
+                          p[1] + fraction * (q[1] - p[1]),
+                          p[2] + fraction * (q[2] - p[2])});
+    live.push_back(vertex);
+    capSuccessor.push_back(-1);
+    crossings.push_back({inside, vertex, firstCrossing[outside]});
+    firstCrossing[outside] = static_cast<int>(crossings.size() - 1);
+    return vertex;
+  }
+
+  bool cut(const Vec3 &normal, double rhs, std::size_t generator) {
+    sides.resize(points.size());
+    const double tolerance = kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() *
+                             (rhs + std::sqrt(2.0 * rhs * radiusSq));
+    bool outside = false;
+    bool marginal = false;
+    for (const int i : live) {
+      const double side = dot(normal, points[i]) - rhs;
+      sides[i] = side;
+      outside |= side > tolerance;
+      marginal |= std::abs(side) <= tolerance;
+    }
+    if (!outside) {
+      return true;
+    }
+    if (marginal) {
+      return false;
+    }
+
+    // Polygon rows keep their vertex indices across cuts.
+    live.erase(std::remove_if(live.begin(), live.end(),
+                              [&](int vertex) { return sides[vertex] > 0.0; }),
+               live.end());
+    const int capStart = static_cast<int>(points.size());
+    crossings.clear();
+    firstCrossing.assign(points.size(), -1);
+    capSuccessor.clear();
+
+    for (std::size_t f = 0; f < active;) {
+      auto &vertices = faces[f].vertices;
+      if (std::none_of(vertices.begin(), vertices.end(),
+                       [&](int vertex) { return sides[vertex] > 0.0; })) {
+        ++f;
+        continue;
+      }
+      clipped.clear();
+      int enter = -1;
+      int exit = -1;
+      int previous = vertices.back();
+      for (const int current : vertices) {
+        const bool wasInside = sides[previous] < 0.0;
+        const bool isInside = sides[current] < 0.0;
+        if (isInside) {
+          if (!wasInside) {
+            enter = intersection(current, previous);
+            clipped.push_back(enter);
+          }
+          clipped.push_back(current);
+        } else if (wasInside) {
+          exit = intersection(previous, current);
+          clipped.push_back(exit);
+        }
+        previous = current;
+      }
+      if (enter >= 0) {
+        if (exit < 0 || capSuccessor[enter - capStart] >= 0) {
+          return false;
+        }
+        // The cap traverses the shared edge in the opposite direction
+        // to the closing edge of the clipped polygon.
+        capSuccessor[enter - capStart] = exit;
+      }
+      if (clipped.empty()) {
+        std::swap(faces[f], faces[--active]);
+      } else {
+        vertices.swap(clipped);
+        ++f;
+      }
+    }
+    if (capSuccessor.size() < 3) {
+      return false;
+    }
+    if (active == faces.size()) {
+      faces.emplace_back();
+    }
+    auto &cap = faces[active++];
+    cap.generator = generator;
+    cap.vertices.clear();
+    int vertex = capStart;
+    for (std::size_t i = 0; i < capSuccessor.size(); ++i) {
+      cap.vertices.push_back(vertex);
+      vertex = capSuccessor[vertex - capStart];
+      if (vertex < capStart || (vertex == capStart && i + 1 != capSuccessor.size())) {
+        return false;
+      }
+    }
+    if (vertex != capStart) {
+      return false;
+    }
+
+    radiusSq = 0.0;
+    for (const int vertex : live) {
+      radiusSq = std::max(radiusSq, dot(points[vertex], points[vertex]));
+    }
+    return true;
+  }
+
+  CoordinateCellClipper fallback;
+  bool useFallback = false;
+  double initialSize = 0.0;
+  double radiusSq = 0.0;
+  std::size_t active = 0;
+  std::vector<Face> faces;
+  std::vector<Vec3> points;
+  std::vector<int> live;
+  std::vector<double> sides;
+  std::vector<int> firstCrossing;
+  std::vector<Crossing> crossings;
+  std::vector<int> clipped;
+  std::vector<int> capSuccessor;
+  std::vector<std::pair<double, std::size_t>> order;
+};
+
 std::vector<chill::VoronoiWeights> voronoiFacets(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     double candidateCutoff, std::vector<chill::VoronoiCell> *geometry) {
@@ -348,7 +574,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       std::vector<std::array<int, 3>> shifts;
       std::vector<std::vector<Vec3>> vertices;
       std::vector<double> areas;
-      CellClipper clipper;
+      IndexedCellClipper clipper;
 #pragma omp for schedule(guided)
       for (int i = 0; i < yCloud.nop; ++i) {
         errors.run([&] {

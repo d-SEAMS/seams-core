@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
+#include <random>
 #include <vector>
 
 // Voronoi facet weights on the reference lattices have known geometry: the
@@ -133,6 +135,37 @@ TEST_CASE("Voronoi volumes partition a sheared periodic cell", "[voronoi]") {
     }
   }
   REQUIRE_THAT(total, Catch::Matchers::WithinAbs(64.0, 1e-10));
+}
+
+TEST_CASE("Indexed Voronoi cuts share oriented edges", "[voronoi]") {
+  auto cloud = lattice({{0.5, 0.5, 0.5}}, 4, 3.0);
+  std::mt19937 rng(187742);
+  std::uniform_real_distribution<double> jitter(-0.75, 0.75);
+  for (auto &point : cloud.pts) {
+    point.x += jitter(rng);
+    point.y += jitter(rng);
+    point.z += jitter(rng);
+  }
+  using Vertex = std::array<double, 3>;
+  const auto cells = chill::voronoiCells(cloud, 6.0);
+  for (const auto &cell : cells) {
+    REQUIRE(cell.certified);
+    std::map<std::pair<Vertex, Vertex>, int> edges;
+    for (const auto &face : cell.faces) {
+      REQUIRE(face.vertices.size() >= 3);
+      auto previous = face.vertices.back();
+      for (const auto &vertex : face.vertices) {
+        ++edges[{previous, vertex}];
+        previous = vertex;
+      }
+    }
+    for (const auto &[edge, count] : edges) {
+      REQUIRE(count == 1);
+      const auto reverse = edges.find({edge.second, edge.first});
+      REQUIRE(reverse != edges.end());
+      REQUIRE(reverse->second == 1);
+    }
+  }
 }
 
 TEST_CASE("Voronoi cell of simple cubic is a cube", "[voronoi]") {
