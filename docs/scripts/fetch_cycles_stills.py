@@ -12,7 +12,8 @@ STILL = re.compile(r"[0-9a-f]{64}\.(?:png|world)")
 
 
 def fetch_stills(pin):
-    dataset, revision = pin.read_text(encoding="utf-8").split()
+    dataset, revision, *directory = pin.read_text(encoding="utf-8").split()
+    prefix = f"{directory[0]}/" if directory else ""
     hub = "https://huggingface.co"
     with urlopen(
         f"{hub}/api/datasets/{dataset}/revision/{revision}", timeout=60
@@ -22,11 +23,11 @@ def fetch_stills(pin):
         raise ValueError(
             f"Still dataset resolved to {manifest['sha']}, expected {revision}"
         )
-    names = {
-        entry["rfilename"]
-        for entry in manifest["siblings"]
-        if STILL.fullmatch(entry["rfilename"])
-    }
+    names = set()
+    for entry in manifest["siblings"]:
+        path = entry["rfilename"]
+        if path.startswith(prefix) and STILL.fullmatch(path.removeprefix(prefix)):
+            names.add(path.removeprefix(prefix))
     images = {name.removesuffix(".png") for name in names if name.endswith(".png")}
     worlds = {name.removesuffix(".world") for name in names if name.endswith(".world")}
     if not images or images != worlds:
@@ -35,7 +36,7 @@ def fetch_stills(pin):
     dest = pin.with_name("cycles-stills")
     dest.mkdir(exist_ok=True)
     for name in sorted(names):
-        url = f"{hub}/datasets/{dataset}/resolve/{revision}/{name}"
+        url = f"{hub}/datasets/{dataset}/resolve/{revision}/{prefix}{name}"
         with urlopen(url, timeout=60) as reply:
             data = reply.read()
         with NamedTemporaryFile(dir=dest, delete=False) as part:
