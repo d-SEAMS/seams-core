@@ -28,8 +28,8 @@ by [towncrier](https://towncrier.readthedocs.io/).
 ### Fixed
 
 - Bound periodic Voronoi image searches by the cell geometry. Small starting radii can reach distant periodic images in elongated cells.
+- Keep release-note validation independent of fragments for other versions.
 - Run the cubic-ice ring and clathrate cage censuses in the migration guide and keep its C API mappings in sync.
-- The changelog controls write their own changelog.d and CHANGELOG.md in the scratch tree, so a fragment staged for the next patch leaves those controls on the fixture they define.
 - Voronoi-weighted bond order includes all periodic images that share a facet, including self-images in small cells. Use the displacement to each face's generator to evaluate its bond-order contribution.
 
 
