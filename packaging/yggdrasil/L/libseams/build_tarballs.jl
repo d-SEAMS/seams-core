@@ -35,20 +35,15 @@ const backward_cpp_tag_sha = "3bb9240cb15459768adb3e7d963a20e1523a6294"
 const linkcell_sha = "340a8dd27541aacce452ce89984beb7d07508bd6"
 
 sources = [
-    GitSource("https://github.com/d-SEAMS/seams-core.git", tag_sha),
+    GitSource("https://github.com/d-SEAMS/seams-core.git", tag_sha; tag = "v$(version)"),
     GitSource("https://github.com/bombela/backward-cpp.git", backward_cpp_tag_sha;
                tag = "v1.6", unpack_target = "seams-core/subprojects/backward-cpp-1.6"),
     GitSource("https://github.com/d-SEAMS/linkcell.git", linkcell_sha;
               unpack_target = "seams-core/subprojects/linkcell"),
 ]
 
-# The engine core, its stable C API (libseams), and the C ABI of the R and
-# Julia packages (libseams_lang). linkcell is always built from the source
-# above. Every optional backend is off: those come
-# from wraps that would be downloaded during the build, or from libraries
-# that have no JLL yet. with_backward stays on: the two extra sources
-# above pre-seed its subproject directory, so Meson finds a buildable
-# backward-cpp already on disk and the nodownload below never applies to it.
+# Optional backends depend on wrap downloads or libraries without JLLs.
+# backward-cpp is available from the pre-seeded subproject directory.
 script = raw"""
 cd ${WORKSPACE}/srcdir/seams-core
 cp -R subprojects/packagefiles/backward-cpp/. subprojects/backward-cpp-1.6/
@@ -79,10 +74,6 @@ meson setup build \
     -Dwith_chemfiles=disabled \
     -Dwith_readcon=disabled \
     -Dwith_minimage=disabled \
-    -Dwith_spglib=disabled \
-    -Dwith_sphericart=disabled \
-    -Dwith_nauty=disabled \
-    -Dwith_csm=disabled \
     -Dwith_backward=enabled
 ninja -C build -j${nproc} src/libyodaLib.${dlext} src/libseams.${dlext} bindings/libseams_lang.${dlext} seams${exeext}
 
@@ -105,9 +96,10 @@ install_license "${WORKSPACE}/srcdir/LICENSE.argum"
 # macOS SDK.
 sources, script = require_macos_sdk("14.5", sources, script; deployment_target = "11.0")
 
-# __int128 in the CRT accumulator rules out 32-bit targets. The Windows and
-# FreeBSD ports of the engine are not done yet.
-platforms = supported_platforms(; exclude = p -> nbits(p) == 32 || Sys.iswindows(p) || Sys.isfreebsd(p))
+platforms = supported_platforms()
+filter!(p -> nbits(p) == 64, platforms) # CRT accumulator requires __int128.
+filter!(!Sys.iswindows, platforms) # The recipe targets the POSIX engine.
+filter!(!Sys.isfreebsd, platforms) # FreeBSD is outside the tested platform set.
 platforms = expand_cxxstring_abis(platforms)
 
 products = [
