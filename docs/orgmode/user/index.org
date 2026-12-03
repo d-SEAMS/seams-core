@@ -5,6 +5,9 @@ Recipes and worked examples, grouped by the job you came to do. The
 background for those jobs is
 [[file:../explanation/index.org][the explanation pages]].
 
+To count water pairs or measure how long they stay bonded, start with
+[[https://python.dseams.info/tutorials/hydrogen-bonds.html][the Python hydrogen-bond tutorial]].
+
 #+begin_export rst
 .. toctree::
    :maxdepth: 1
