@@ -45,11 +45,13 @@ boundary and shows how to interpret its lattice shift.
 
 * Measure a trajectory frame in C
 
-Download the ice Ih example. The dump contains 128 oxygen sites of
-LAMMPS type 1 in a fully periodic box.
+The ice Ih dump contains 128 oxygen sites of LAMMPS type 1 in a fully
+periodic box. Run the example from a seams-core checkout, or download
+the dump into the same path from your working directory.
 
 #+begin_src bash
-curl -fsSLo ice-ih.lammpstrj \
+mkdir -p input/traj
+curl -fsSLo input/traj/ice1h.lammpstrj \
   https://raw.githubusercontent.com/d-SEAMS/seams-core/v2.16.0/input/traj/ice1h.lammpstrj
 #+end_src
 
@@ -69,7 +71,7 @@ int main(void) {
   }
 
   seams_voronoi *cells = NULL;
-  if (seams_system_read(frame, "ice-ih.lammpstrj", 1, 1) != SEAMS_OK ||
+  if (seams_system_read(frame, "input/traj/ice1h.lammpstrj", 1, 1) != SEAMS_OK ||
       seams_voronoi_find(frame, 0.0, &cells) != SEAMS_OK) {
     fprintf(stderr, "%s\n", seams_handle_error(frame));
     seams_system_destroy(frame);
