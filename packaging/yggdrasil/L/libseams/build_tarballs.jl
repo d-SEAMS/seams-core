@@ -20,6 +20,7 @@ sources = [
 
 script = raw"""
 cd ${WORKSPACE}/srcdir/seams-core-*
+cp -R subprojects/packagefiles/backward-cpp/. subprojects/backward-cpp-1.6/
 atomic_patch -p1 ${WORKSPACE}/srcdir/seams-overlays/patches/cargo-cross-artifacts.patch
 export CARGO_NET_OFFLINE=true
 export CARGO_BUILD_TARGET="${rust_target}"

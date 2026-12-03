@@ -20,6 +20,7 @@ build:
     - win
   script:
     - export CARGO_NET_OFFLINE=true
+    - cp -R subprojects/packagefiles/backward-cpp/. subprojects/backward-cpp-1.6/
     - bash "${RECIPE_DIR}/build-libseams.sh"
 requirements:
   build:
