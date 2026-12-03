@@ -33,11 +33,11 @@ julia --project=ENV -e 'using Pkg; Pkg.develop(path="bindings/julia/Dseams"); Pk
 
 ## The source pin
 
-`build_tarballs.jl` sets `tag_sha`. That constant is the stand-in
-for the `v$(version)` tag. The tag does not exist yet, so the constant is still
-`e5b21f7fc8180a672248f797b0a5783cfb008540`. After the tag is created,
-replace the constant with `git rev-parse v$(version)` when the tag points
-somewhere else, then open the Yggdrasil pull request. Register
+`build_tarballs.jl` pins the commit named by the released engine tag.
+For a release, obtain its commit with `git rev-parse 'vX.Y.Z^{commit}'`
+and set `tag_sha` to that value. The build copies the backward-cpp Meson
+files from the pinned engine source, so the recipe works from a
+Yggdrasil checkout. Register
 `libseams_jll` before Dseams: the General registry resolves
 `libseams_jll` when Registrator runs.
 

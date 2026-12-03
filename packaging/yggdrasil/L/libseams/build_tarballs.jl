@@ -11,21 +11,16 @@ name = "libseams"
 version = v"2.16.0"
 # [[[end]]]
 
-# BinaryBuilder refuses GitHub's generated archives, and seams-core publishes
-# no release tarball, so the tree is pinned by commit. v$(version) is not tagged.
-# tag_sha is the stand-in for that tag until the tag commit replaces it.
-# When the tag exists, replace this value with `git rev-parse v$(version)` if the
-# tag is a different commit. The portable
-# sources, optional-BLAS meson logic, and non-x86 guards are already in this
-# commit, so bundled/patches is not applied.
-const tag_sha = "e5b21f7fc8180a672248f797b0a5783cfb008540"
+# This is the peeled release tag. It contains the portable sources,
+# optional BLAS configuration, and non-x86 guards.
+const tag_sha = "09e497046a2c4f9012d97862d177a52272889c37"
 
 # Pinned to subprojects/backward-cpp.wrap: v1.6's tag commit (the wrap's
 # source_hash is a GitHub tarball hash of this same commit; BinaryBuilder
 # refuses to take GitHub's generated tag archives directly, see
 # check_github_archive in BinaryBuilderBase.jl, so this is a GitSource
-# instead), then the same ../../../../subprojects/packagefiles/backward-cpp
-# the wrap's own patch_directory applies: meson.build/meson_options.txt/
+# instead), then apply subprojects/packagefiles/backward-cpp from the
+# pinned seams-core tree, which supplies meson.build, meson_options.txt,
 # LICENSE.build, which upstream backward-cpp does not ship, plus
 # backward.hpp from the header this repository vendored (upstream
 # 1d43bfea, not the v1.6 tag). meson.build is trimmed of backward-cpp's
@@ -43,8 +38,6 @@ sources = [
     GitSource("https://github.com/d-SEAMS/seams-core.git", tag_sha),
     GitSource("https://github.com/bombela/backward-cpp.git", backward_cpp_tag_sha;
                tag = "v1.6", unpack_target = "seams-core/subprojects/backward-cpp-1.6"),
-    DirectorySource(joinpath(@__DIR__, "../../../../subprojects/packagefiles/backward-cpp");
-                     target = "seams-core/subprojects/backward-cpp-1.6"),
     GitSource("https://github.com/d-SEAMS/linkcell.git", linkcell_sha;
               unpack_target = "seams-core/subprojects/linkcell"),
 ]
@@ -58,6 +51,7 @@ sources = [
 # backward-cpp already on disk and the nodownload below never applies to it.
 script = raw"""
 cd ${WORKSPACE}/srcdir/seams-core
+cp -R subprojects/packagefiles/backward-cpp/. subprojects/backward-cpp-1.6/
 # linkcell's src/error.cpp is already the key function at this pin.
 # Meson builds it as the shared library linkcell_eh. nodownload does
 # not re-apply a wrap diff, and this script does not patch the tree.
@@ -93,6 +87,7 @@ meson setup build \
 ninja -C build -j${nproc} src/libyodaLib.${dlext} src/libseams.${dlext} bindings/libseams_lang.${dlext} seams${exeext}
 
 install -Dvm 755 build/src/libyodaLib.${dlext} "${libdir}/libyodaLib.${dlext}"
+install -Dvm 755 build/subprojects/linkcell/liblinkcell_eh.${dlext} "${libdir}/liblinkcell_eh.${dlext}"
 install -Dvm 755 build/src/libseams.${dlext} "${libdir}/libseams.${dlext}"
 install -Dvm 755 build/bindings/libseams_lang.${dlext} "${libdir}/libseams_lang.${dlext}"
 install -Dvm 755 build/seams${exeext} "${bindir}/seams${exeext}"
@@ -116,6 +111,7 @@ platforms = supported_platforms(; exclude = p -> nbits(p) == 32 || Sys.iswindows
 platforms = expand_cxxstring_abis(platforms)
 
 products = [
+    LibraryProduct("liblinkcell_eh", :liblinkcell_eh),
     LibraryProduct("libyodaLib", :libyodaLib),
     LibraryProduct("libseams", :libseams),
     LibraryProduct("libseams_lang", :libseams_lang),
