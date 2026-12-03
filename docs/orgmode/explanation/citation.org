@@ -22,7 +22,13 @@ Information and Modeling/ 2020, 60, 2169--2177.
 }
 #+end_src
 
-Cite the method paper when the reported result uses that method.
+For incremental ring and cage analysis, also cite the v2 manuscript,
+Goswami, R.; Goswami, A.; Goswami, R.; Singh, J. K. /d-SEAMS 2.0:
+Incremental ring and cage algorithms for ice structure analysis/.
+The [[https://zenodo.org/records/21967327][v2 reproducibility archive]]
+contains the benchmark workflow and source used for the manuscript.
+
+* Method references
 
 CHILL+: Nguyen, A. H.; Molinero, V. Identification of Clathrate
 Hydrates, Hexagonal Ice, Cubic Ice, and Liquid Water in Simulations:
@@ -79,3 +85,17 @@ Chemical Physics/ 1996, 104, 9932--9947.
   doi     = {10.1063/1.471721},
 }
 #+end_src
+
+** Ring statistics, hydrogen bonds, and Voronoi analysis
+
+- Franzblau, D. S. /Computation of ring statistics for network models
+  of solids/. 1991.
+  [[https://doi.org/10.1103/PhysRevB.44.4925][Shortest-path ring criterion]].
+- Luzar, A.; Chandler, D. /Hydrogen-bond kinetics in liquid water/.
+  1996. [[https://doi.org/10.1038/379055a0][Hydrogen-bond correlation functions]].
+- Rycroft, C. H. /VORO++: A three-dimensional Voronoi cell library in
+  C++/. 2009. [[https://doi.org/10.1063/1.3215722][Periodic Voronoi reference implementation]].
+- Mickel, W.; Kapfer, S. C.; Schröder-Turk, G. E.; Mecke, K.
+  /Shortcomings of the bond orientational order parameters for the
+  analysis of disordered particulate matter/. 2013.
+  [[https://doi.org/10.1063/1.4774084][Face-area-weighted orientational order]].

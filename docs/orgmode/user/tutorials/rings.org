@@ -8,10 +8,13 @@
 The recording counts primitive rings on the mixed TIP4P frame, 511
 rings, then the 256 six-rings of ice Ih.
 
-A primitive ring is a cycle that passes Franzblau's shortest-path test.
+A primitive ring is a cycle that passes
+[[https://doi.org/10.1103/PhysRevB.44.4925][Franzblau's shortest-path test]].
 For every pair of vertices on the cycle, a shortest path between them
 lies on the cycle. The worked example is on
 [[file:../../explanation/primitive-rings.org][Primitive rings and the full graph]].
+See [[file:../../explanation/citation.org][Cite d-SEAMS]] for the 2020
+software paper and the v2 manuscript on incremental rings and cages.
 
 ~seams rings~ counts those rings on the cutoff neighbour list. The
 default cutoff is 3.5 Å. The default deepest ring is 6.

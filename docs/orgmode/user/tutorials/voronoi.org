@@ -149,3 +149,12 @@ grows the search for other cells and asks LinkCell for the new shell of
 periodic images. A partial cell without artificial faces
 can reuse its supporting planes on a retry. All subsequent cuts can
 only shrink it.
+
+* References
+
+See [[https://doi.org/10.1063/1.3215722][Rycroft's Voro++ paper]] for a
+reference implementation of periodic Voronoi construction and
+[[https://doi.org/10.1063/1.4774084][Mickel et al.]] for the rationale
+for weighting bond order by face area. The
+[[file:../../explanation/citation.org][d-SEAMS citation page]] lists
+the software paper and v2 manuscript.
