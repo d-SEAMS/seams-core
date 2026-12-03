@@ -63,6 +63,59 @@ supports orthorhombic and triclinic cells, including cells that change from
 frame to frame. Supply frames close enough in time to resolve the direction
 of each displacement.
 
+* Stream hydrogen-bond pairs in C++
+
+Use ~seams::HbondTcf~ when a trajectory loop already gives you the
+hydrogen-bond pairs in each frame. Pass the two endpoint arrays in the
+same order. Keep each endpoint ID tied to the same atom across frames.
+The two arrays can be empty when a frame has no bonds.
+
+Save this example as ~hbond-lifetime.cpp~. It uses every frame as a
+possible time origin, with a saved-frame interval of 0.5 ps and a maximum
+lag of two frames. The final constructor argument makes pairs unordered.
+
+#+begin_src cpp
+#include <array>
+#include <cstddef>
+#include <iostream>
+#include "seams.hpp"
+
+int main() {
+  const std::array<int, 1> first{1};
+  const std::array<int, 1> second{2};
+  seams::HbondTcf lifetime(2, 1, 0.5, false);
+  lifetime.push(first, second);
+  lifetime.push({}, {});
+  lifetime.push(second, first);
+
+  const auto curve = lifetime.curve();
+  std::cout << "lag_ps intermittent continuous\n";
+  for (std::size_t i = 0; i < curve.lag_time.size(); ++i) {
+    std::cout << curve.lag_time[i] << ' ' << curve.c_intermittent[i]
+              << ' ' << curve.s_continuous[i] << '\n';
+  }
+}
+#+end_src
+
+With the d-SEAMS development headers installed and ~seams.pc~ on the
+pkg-config search path, compile and run the example.
+
+#+begin_src bash
+c++ -std=c++20 hbond-lifetime.cpp $(pkg-config --cflags --libs seams) -o hbond-lifetime
+./hbond-lifetime
+#+end_src
+
+#+begin_example
+lag_ps intermittent continuous
+0 1 1
+0.5 0 0
+1 1 0
+#+end_example
+
+At 1 ps the pair is present again with its endpoints reversed. The
+unordered intermittent curve counts that return. The continuous curve
+still records the gap.
+
 * Fit an axial and lateral mean-square displacement
 
 The C example follows one particle through a periodic cubic cell. The
