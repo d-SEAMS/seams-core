@@ -65,3 +65,26 @@ rings full histogram 6 8192
 #+end_src
 
 The histogram has one bin: 8192 six-rings.
+
+* Carry the analysis across frames
+
+Use a single worker to read the first three frames in order. Carrying
+the analysis reuses results whose neighbours are unchanged. Add
+~--rebuild~ to measure the same frames from scratch. Use ~diff~ to
+check that the two runs report the same ring histogram and cage labels.
+
+#+begin_src bash
+trajectory=input/traj/mW_cubic.lammpstrj
+bbdir/seams rings "$trajectory" --type 1 --cutoff 3.5 --max 6 --frame 1 --last 3 --jobs 1 > rings-carried.txt
+bbdir/seams rings "$trajectory" --type 1 --cutoff 3.5 --max 6 --frame 1 --last 3 --jobs 1 --rebuild > rings-rebuilt.txt
+diff -u rings-rebuilt.txt rings-carried.txt
+bbdir/seams cages "$trajectory" --type 1 --cutoff 3.5 --frame 1 --last 3 --jobs 1 > cages-carried.txt
+bbdir/seams cages "$trajectory" --type 1 --cutoff 3.5 --frame 1 --last 3 --jobs 1 --rebuild > cages-rebuilt.txt
+diff -u cages-rebuilt.txt cages-carried.txt
+#+end_src
+
+Both comparisons produce an empty diff. Each frame has 8192 six-rings,
+and the seeded cage classifier labels all 4096 sites cubic. The files
+contain one result per frame in trajectory order. The
+[[https://python.dseams.info/tutorials/incremental-rings-and-cages.html][Python walkthrough]] also reports how many ring search sources and
+cage affiliations were recomputed.
