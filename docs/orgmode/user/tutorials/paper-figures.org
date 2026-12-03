@@ -12,6 +12,9 @@ For the authors' follow-up work, see the
 [[file:../../explanation/citation.org][d-SEAMS papers and citation guide]].
 The v2 manuscript covers incremental ring and cage analysis
 [cite:@goswamiDSEAMSIncremental].
+The [[file:../howto/benchmarks.org][incremental benchmark walkthrough]]
+compares carried ring and cage updates with fresh analyses of the
+same trajectory frames.
 
 * Interface, brine, and nucleation
 
