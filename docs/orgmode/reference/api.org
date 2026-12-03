@@ -211,10 +211,11 @@ Both return 0 on success.
 ~q4~ and ~q6~ are required.
 A null ~q4bar~ or ~q6bar~ skips that average.
 
-The Python, R and Julia ~q4_q6~ wrappers in their binding repositories call ~seams_frame_q4_q6~.
+The R and Julia ~q4_q6~ wrappers call ~seams_frame_q4_q6~.
 ~seams steinhardt~ prints the means of the degrees named by ~--l~ (default \(q_4\) and \(q_6\)) and of each Lechner-Dellago average.
 The \(q_4\) and \(q_6\) means are this kernel.
-In Python, ~Frame.steinhardt(4)~ and ~Frame.steinhardt(6)~ each return local values and their neighbour average.
+In Python, ~pydseams.Frame.steinhardt(4)~ and ~pydseams.Frame.steinhardt(6)~ each return local values in ~ql~ and neighbour averages in ~ql_bar~.
+The [[https://python.dseams.info/tutorials/order-parameters.html][Python order-parameter tutorial]] shows how to interpret both arrays.
 
 * Fused q4, q6 and CHILL+
 
@@ -223,6 +224,5 @@ The averages are the same neighbour mean of \(q_{lm}\) as ~steinhardtQlCutoff~ w
 ~q4bar~ and ~q6bar~ may be null.
 Labels use the published closed edges, not ~ovito-chill+~.
 
-~q4_q6_chill~ in PydSEAMSlib ~examples/ctypes/chill_plus.py~ calls that entry and returns ~q4~, ~q6~, ~q4bar~, ~q6bar~, ~labels~ and ~counts~.
-~SEAMS_LANG_LIB~ selects ~libseams_lang~.
+In Python, call ~Frame.steinhardt(4)~, ~Frame.steinhardt(6)~, and ~Frame.chill_plus()~ on the same frame to obtain the order parameters and ice assignments.
 Nucleation analysis reads ~q6bar~.
