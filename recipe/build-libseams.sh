@@ -27,13 +27,9 @@ fi
 # a build-time BackwardConfig.cmake meant for add_subdirectory()/
 # add_backward(), not a find_package()-able target, so Meson's
 # dependency() cannot locate it, and nodownload rules out a wrap fetch
-# during this network-free script. recipe.yaml's source list instead
-# pre-seeds subprojects/backward-cpp-1.6 with exactly what Meson's own
-# wrap resolver would fetch and patch (the upstream v1.6 tarball, then
-# the WrapDB patch that adds its meson.build), so Meson finds a
-# buildable subproject already on disk and never needs the network
-# nodownload forbids. Tests (cxxopts, rang) are already off above.
-# The linkcell pin is already on disk. Its src/error.cpp is the key
+# during this network-free script. The release source archive
+# provides the patched backward-cpp wrap and the LinkCell source.
+# LinkCell's src/error.cpp is the key
 # function, built by linkcell's own meson as the shared library
 # linkcell_eh, so this script does not patch that tree.
 
