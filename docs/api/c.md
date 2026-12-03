@@ -829,7 +829,7 @@ capi seams_rdf 20 4158.665
 The call is in `docs/examples/c_api_tour.c`. The run prints:
 
 ```
-capi seams_running_cn 26.205
+capi seams_running_cn 26.000
 ```
 
 ### seams_coordination
@@ -837,7 +837,7 @@ capi seams_running_cn 26.205
 The call is in `docs/examples/c_api_tour.c`. The run prints:
 
 ```
-capi seams_coordination 4.031
+capi seams_coordination 4.000
 ```
 
 ### seams_hbonds
