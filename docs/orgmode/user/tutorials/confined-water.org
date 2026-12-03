@@ -15,8 +15,9 @@ Quasi-two-dimensional ice is a sheet of primitive rings plus an in-plane radial 
 The CLI has no command for the sheet census or the in-plane histogram.
 Those two calls are on the Python frame.
 
-The 2020 nanotube and monolayer dumps are figshare project 73545.
-They are not in this repository, so this page does not give their counts.
+The paper's nanotube and monolayer trajectories are separate Figshare
+deposits [cite:@goswamiNanotubeTrajectory2019;@goswamiMonolayerTrajectory2019].
+The [[https://python.dseams.info/tutorials/confined-water.html#measure-square-ring-coverage-in-the-published-monolayer][Python walkthrough]] includes the monolayer selection and reference area used in the analysis.
 The in-tree confined frame is =input/traj/exampleTraj.lammpstrj= (250 oxygens, LAMMPS type 2).
 
 * Prisms
