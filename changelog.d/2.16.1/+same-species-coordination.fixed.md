@@ -1,0 +1,1 @@
+Same-species coordination numbers account for the central site excluded from the radial distribution normalization. A shell with four neighbours integrates to four, including in small simulation cells.

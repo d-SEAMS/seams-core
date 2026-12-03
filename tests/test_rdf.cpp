@@ -133,6 +133,22 @@ TEST_CASE("runningCN at rmax is one for a single I-J pair", "[rdf]") {
                Catch::Matchers::WithinAbs(0.0, 1e-12));
 }
 
+TEST_CASE("same-species coordination excludes the central site", "[rdf]") {
+  const auto cloud = typedCloud(
+      {10.0, 10.0, 10.0}, {1, 1},
+      {{{1.0, 1.0, 1.0}, {3.0, 1.0, 1.0}}});
+  const auto gr = rdf::partialRdf(cloud, 1, 1, 4.0, 8);
+  const double bulkDensity = static_cast<double>(gr.nJ) / gr.volume;
+  REQUIRE(gr.count[4] == 1);
+  REQUIRE_THAT(rdf::runningCN(gr).back(), Catch::Matchers::WithinAbs(1.0, 1e-12));
+  REQUIRE_THAT(rdf::runningCN(gr, bulkDensity).back(),
+               Catch::Matchers::WithinAbs(1.0, 1e-12));
+  REQUIRE_THAT(rdf::coordinationNumber(gr, 4.0),
+               Catch::Matchers::WithinAbs(1.0, 1e-12));
+  REQUIRE_THAT(rdf::coordinationNumber(gr, 4.0, bulkDensity),
+               Catch::Matchers::WithinAbs(1.0, 1e-12));
+}
+
 TEST_CASE("neighList degree matches site-site CN past every pair and before none",
           "[rdf]") {
   auto cloud = typedCloud(
