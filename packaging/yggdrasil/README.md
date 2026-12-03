@@ -31,19 +31,16 @@ julia --project=ENV bindings/julia/Dseams/dev/develop_jll.jl ~/.julia/dev/libsea
 julia --project=ENV -e 'using Pkg; Pkg.develop(path="bindings/julia/Dseams"); Pkg.test("Dseams")'
 ```
 
-## The source pin
+## The source archive
 
-`build_tarballs.jl` pins the commit named by the released engine tag.
-For a release, obtain its commit with `git rev-parse 'vX.Y.Z^{commit}'`
-and set `tag_sha` to that value. The build copies the backward-cpp Meson
-files from the pinned engine source, so the recipe works from a
-Yggdrasil checkout. Register
-`libseams_jll` before Dseams: the General registry resolves
-`libseams_jll` when Registrator runs.
+`build_tarballs.jl` uses the released source archive and its SHA-256 from
+`SHA256SUMS`. The archive includes the vendored Chemfiles source and Cargo
+dependencies for LinkCell, minimage, and the readcon libraries. Register
+`libseams_jll` before Dseams so General can resolve the dependency.
 
 ## The patches
 
-`bundled/patches` records the portability diff that is already contained
-in `tag_sha` (non-x86 hosts, musl, libc++, optional BLAS). The
-recipe does not apply those patches. They stay in the tree as the record
-of that diff.
+`cargo-cross-artifacts.patch` uses the target Rust artifacts during the
+cross-build. `musl-runtime.patch` handles musl linkage and affinity.
+The numbered patches record engine changes that the archive already
+contains.
