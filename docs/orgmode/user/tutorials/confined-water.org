@@ -1,5 +1,11 @@
 #+TITLE: Confined water
+#+bibliography: ../../../source/references.bib
 #+OPTIONS: toc:nil num:nil
+
+The ring and prism analyses follow
+the topological criterion for monolayers and nanoribbons [cite:@goswamiConfinedTopology2020].
+The d-SEAMS software paper demonstrates them on confined ice trajectories
+[cite:@goswamiDSEAMSDeferredStructural2020].
 
 Quasi-one-dimensional ice is a stack of prism blocks.
 Quasi-two-dimensional ice is a sheet of primitive rings plus an in-plane radial distribution.

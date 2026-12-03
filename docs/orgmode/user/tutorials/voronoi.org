@@ -1,4 +1,5 @@
 #+TITLE: Measure periodic Voronoi cells
+#+bibliography: ../../../source/references.bib
 #+OPTIONS: toc:nil num:nil
 
 A Voronoi cell contains the points closest to one site. In a periodic
@@ -152,9 +153,7 @@ only shrink it.
 
 * References
 
-See [[https://doi.org/10.1063/1.3215722][Rycroft's Voro++ paper]] for a
-reference implementation of periodic Voronoi construction and
-[[https://doi.org/10.1063/1.4774084][Mickel et al.]] for the rationale
-for weighting bond order by face area. The
-[[file:../../explanation/citation.org][d-SEAMS citation page]] lists
-the software paper and v2 manuscript.
+Cite the d-SEAMS software paper [cite:@goswamiDSEAMSDeferredStructural2020]
+when reporting this analysis. [cite/t:@rycroftVoro2009] describes a
+reference implementation of periodic Voronoi construction.
+[cite/t:@mickelFaceArea2013] explain face-area weighting for bond order.

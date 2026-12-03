@@ -651,8 +651,11 @@ extensions = [
     "numpydoc",
     "sphinx_sitemap",
     "sphinx_design",
+    "sphinxcontrib.bibtex",
     "sphinxcontrib.mermaid",
 ]
+bibtex_bibfiles = ["references.bib"]
+bibtex_reference_style = "author_year"
 napoleon_numpy_docstring = True
 napoleon_google_docstring = False
 napoleon_include_special_with_doc = True

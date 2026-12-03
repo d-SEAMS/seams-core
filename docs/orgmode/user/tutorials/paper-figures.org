@@ -1,9 +1,17 @@
 #+TITLE: Paper figures
+#+bibliography: ../../../source/references.bib
 #+OPTIONS: toc:nil num:nil
 
-The structures below come from the trajectories used to
-reproduce the 2020 paper analyses. The commands reproduce the
-reported counts on the example trajectories.
+The original d-SEAMS paper [cite:@goswamiDSEAMSDeferredStructural2020]
+demonstrates ice nucleation in bulk and on silver iodide, square ice
+in a monolayer, and freezing in an ice nanotube. These walkthroughs
+identify the input to each calculation and give the expected counts
+for the example trajectories.
+
+For the authors' follow-up work, see the
+[[file:../../explanation/citation.org][d-SEAMS papers and citation guide]].
+The v2 manuscript covers incremental ring and cage analysis
+[cite:@goswamiDSEAMSIncremental].
 
 * Interface, brine, and nucleation
 

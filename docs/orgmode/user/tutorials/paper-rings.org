@@ -1,9 +1,14 @@
 #+TITLE: Primitive rings and the shortest-path test
+#+bibliography: ../../../source/references.bib
 #+OPTIONS: toc:nil num:nil
 
 Count primitive rings on a small ice Ih cell, then find the six-ring
 census of cubic ice. Start in a seams-core checkout with the =seams=
 executable built in =bbdir= and GenIce 2 available as =genice2=.
+
+[cite/t:@goswamiDSEAMSIncremental] describe the incremental ring and cage
+algorithms. This exercise applies the shortest-path criterion introduced
+by [cite/t:@franzblauRings1991].
 
 A ring search first walks every simple cycle up to a chosen size.
 Many of those cycles are not useful: a chord gives a shorter route

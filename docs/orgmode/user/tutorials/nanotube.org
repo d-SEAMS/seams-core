@@ -1,5 +1,10 @@
 #+TITLE: Quasi-one-dimensional ice
+#+bibliography: ../../../source/references.bib
 #+OPTIONS: toc:nil num:nil
+
+The prism criterion comes from [cite/t:@goswamiConfinedTopology2020].
+Their Topological Unit Matching method adds shape matching to identify
+distorted prism blocks [cite:@goswamiTopologicalUnitMatching2021].
 
 A nanotube ice is a stack of prism blocks of one ring size.
 ~seams prisms~ counts perfect and imperfect prisms of size 3 to 6 on the mutual four-nearest graph.

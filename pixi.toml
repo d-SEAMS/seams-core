@@ -219,6 +219,7 @@ myst-parser = ">=4.0, <5"
 sphinxcontrib-mermaid = ">=1.0, <2"
 breathe = ">=4.35"
 numpydoc = ">=1.8, <2"
+sphinxcontrib-bibtex = ">=2.7, <3"
 
 [feature.docs.tasks.setup-doxyrest]
 description = "Clones the doxyrest dependency into the subprojects directory"
