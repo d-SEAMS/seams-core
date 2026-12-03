@@ -10,6 +10,19 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.16.1] - 2026-12-03
+
+### Fixed
+
+- Direct the API map's Python order analysis examples to public `pydseams.Frame` methods and the runnable tutorial.
+- Place the periodic Voronoi tutorial under Rings, cages, and order and link to it from Confined ice.
+- Same-species coordination numbers account for the central site excluded from the radial distribution normalization. A shell with four neighbours integrates to four, including in small simulation cells.
+- The `seams rdf` and `seams cn` commands load the requested species for an explicit same-species `--pair-types` selection in both single-frame and frame-range runs.
+- Use the compact layout for generated C and C++ reference pages so that the symbol signature and local outline have room apart from the book navigation.
+- Use the shipped ice Ih trajectory path in the C Voronoi tutorial so the documented program also runs from a source checkout.
+- Validate the core against the current public Python bindings by default. Set `PYDSEAMSLIB_REF` to pin a binding branch or tag.
+
+
 ## [2.16.0] - 2026-12-01
 
 ### Added
