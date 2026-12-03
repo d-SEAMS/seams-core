@@ -6,7 +6,7 @@ meson compile -C build
 nop 128 frame 1 box 15.6457 14.7071 18.073
 ## scene-03.tape
 # site-site
-# types 1 1 cutoff 3.5 cn 4.0315 nI 128 nJ 128 volume 4158.66
+# types 1 1 cutoff 3.5 cn 4 nI 128 nJ 128 volume 4158.66
 ## scene-04.tape
 nop 128 rings 256
 6 256
