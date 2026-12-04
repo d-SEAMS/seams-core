@@ -334,7 +334,8 @@ one, and the topology holds 64 candidate hexagon pairs.
   dense neighbour list passes the step limit below. When
   ~max_ring~ is at most 6 and listing the cycles would pass 20000000
   ring-search steps or 2000000 candidate rings, the cycles are not stored
-  and a ring count is the sum of the weight of every simple cycle. A
+  and a ring count is the sum of the weight of every simple cycle, read
+  from each atom's neighbourhood out to distance 3. A
   ring-atom value, a hexagon-pair value, a ring-weighted gyration, or a
   ring-count gradient then returns an error that names 2000000 rings.
   Above ~max_ring~ 6 those listing limits, and a shortcut search that

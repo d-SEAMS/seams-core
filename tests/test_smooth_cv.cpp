@@ -1399,7 +1399,7 @@ TEST_CASE("a ring count past the search limit is the exact cycle sum", "[smooth_
           static_cast<double>(expect[3] + expect[4] + expect[5] + expect[6]));
 
   // Thirty-two mutually bonded atoms. max_ring 6 makes the complete-graph
-  // path count 31*30*29*28*27 = 21703560, past 20000000 steps, so the base
+  // path count 31*30*29*28*27 = 20389320, past 20000000 steps, so the base
   // rebuild is SEAMS_ERR_RANGE. Every chord has weight 1, so only the
   // C(32, 3) = 4960 triangles survive.
   Frame dense;
@@ -1441,4 +1441,91 @@ TEST_CASE("a ring count past the search limit is the exact cycle sum", "[smooth_
   REQUIRE(count == 1.0);
   REQUIRE(grad[0] == 7.0);
   REQUIRE(std::isfinite(summed.value(SEAMS_CV_GYRATION_RG2, -1)));
+}
+
+TEST_CASE("fractional chords on the summed path match the stored rings",
+          "[smooth_cv][limits]") {
+  // A pentagon with a chord at ring distance 2 and a hexagon with a chord
+  // at ring distance 3. Each bond lies in (d0, d_on), so the switch is
+  // strictly between 0 and 1, and every other pair is past d_max + skin.
+  // A disjoint 32-clique makes the path count 31*30*29*28*27 = 20389320,
+  // past 20000000 steps, so the joined frame is summed. The clique is
+  // inside d0, adds C(32, 3) = 4960 triangles, and shares no bond with the
+  // cluster. kSummedStoredAbs is the absolute tolerance of that summed
+  // count against the stored-ring count of the cluster alone.
+  constexpr double kSummedStoredAbs = 1e-9;
+  const double pent[5][3] = {
+      {0.0, 0.0, 0.0},
+      {2.8, 0.0, 0.0},
+      {1.5540178571, 2.5074944665, 0.0},
+      {-0.3240031243, 4.4473494078, 0.6},
+      {-2.2812178968, 1.9483441450, 1.0},
+  };
+  const double hex[6][3] = {
+      {0.0, 0.0, 0.0},
+      {-0.0122595806, 2.8678778057, -0.4404401340},
+      {3.0511912072, 2.8443213125, -0.4107598532},
+      {2.95, 0.0, 0.0},
+      {2.5610477387, -3.0553973471, -0.1178228346},
+      {-0.4573998670, -2.7591644789, -0.1559215229},
+  };
+  const double pentAt[3] = {10.0, 10.0, 10.0};
+  const double hexAt[3] = {30.0, 10.0, 10.0};
+  Frame cluster;
+  auto put = [](Frame &f, const double p[3], const double o[3]) {
+    f.xyz.insert(f.xyz.end(), {p[0] + o[0], p[1] + o[1], p[2] + o[2]});
+    ++f.n;
+  };
+  for (const auto &p : pent) {
+    put(cluster, p, pentAt);
+  }
+  for (const auto &p : hex) {
+    put(cluster, p, hexAt);
+  }
+  cluster.box9[3] = cluster.box9[4] = cluster.box9[5] = 90.0;
+
+  Api stored(cluster, 0.5, 2.5, 6, 0, 3.3, 3.5, 6);
+  stored.rebuild(0.1);
+  std::size_t storedRings = 0;
+  REQUIRE(seams_cv_topology(stored.cv, nullptr, &storedRings, nullptr) ==
+          SEAMS_OK);
+  REQUIRE(storedRings > 0U);
+  const double n3 = stored.value(SEAMS_CV_RING_COUNT, 3);
+  const double n4 = stored.value(SEAMS_CV_RING_COUNT, 4);
+  const double n5 = stored.value(SEAMS_CV_RING_COUNT, 5);
+  const double n6 = stored.value(SEAMS_CV_RING_COUNT, 6);
+  const double n0 = stored.value(SEAMS_CV_RING_COUNT, 0);
+  REQUIRE(n5 > 0.0);
+  REQUIRE(n5 < 1.0);
+  REQUIRE(n6 > 0.0);
+  REQUIRE(n6 < 1.0);
+
+  Frame joined;
+  for (int i = 0; i < 32; ++i) {
+    joined.xyz.insert(joined.xyz.end(),
+                      {55.0 + 0.45 * static_cast<double>(i % 4),
+                       55.0 + 0.45 * static_cast<double>((i / 4) % 4),
+                       55.0 + 0.45 * static_cast<double>(i / 16)});
+  }
+  joined.xyz.insert(joined.xyz.end(), cluster.xyz.begin(), cluster.xyz.end());
+  joined.n = 32 + cluster.n;
+  joined.box9[3] = joined.box9[4] = joined.box9[5] = 90.0;
+  Api summed(joined, 0.5, 2.5, 6, 0, 3.3, 3.5, 6);
+  REQUIRE(seams_cv_rebuild(summed.cv, summed.sys, 0, nullptr, 0, 0.1) ==
+          SEAMS_OK);
+  std::size_t rings = 1;
+  std::size_t pairs = 1;
+  REQUIRE(seams_cv_topology(summed.cv, nullptr, &rings, &pairs) == SEAMS_OK);
+  REQUIRE(rings == 0U);
+  REQUIRE(pairs == 0U);
+  REQUIRE(std::abs(summed.value(SEAMS_CV_RING_COUNT, 3) - (n3 + 4960.0)) <
+          kSummedStoredAbs);
+  REQUIRE(std::abs(summed.value(SEAMS_CV_RING_COUNT, 4) - n4) <
+          kSummedStoredAbs);
+  REQUIRE(std::abs(summed.value(SEAMS_CV_RING_COUNT, 5) - n5) <
+          kSummedStoredAbs);
+  REQUIRE(std::abs(summed.value(SEAMS_CV_RING_COUNT, 6) - n6) <
+          kSummedStoredAbs);
+  REQUIRE(std::abs(summed.value(SEAMS_CV_RING_COUNT, 0) - (n0 + 4960.0)) <
+          kSummedStoredAbs);
 }
