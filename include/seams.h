@@ -1652,10 +1652,15 @@ SEAMS_API void seams_cv_destroy(seams_cv *cv);
  * cell is unchanged, and every atom type is unchanged; so does a gyration
  * value of a compact selection (see seams_cv_value()). A type change marks
  * the selection stale. The ring and shortcut searches are bounded by the
- * ring size. A graph that would pass 20000000 ring-search steps, 2000000
- * candidate rings, 20000000 shortcut-search steps, or 2000000 shortcut
- * paths is ::SEAMS_ERR_RANGE and the message names that limit; rings and
- * paths are not dropped. seams_cv_needs_rebuild() reports when the
+ * ring size. When max_ring is at most 6 and listing the cycles would pass
+ * 20000000 ring-search steps or 2000000 candidate rings, the cycles are
+ * not stored and a ring count is the sum of the weight of every simple
+ * cycle. A ring-atom value, a hexagon-pair value, a ring-weighted gyration
+ * value, or a ring-count gradient then returns ::SEAMS_ERR_RANGE and the
+ * message names 2000000 rings. Above max_ring 6 those listing limits, and
+ * a shortcut search that would pass 20000000 steps or 2000000 paths, are
+ * ::SEAMS_ERR_RANGE and the message names that limit. Rings and paths are
+ * not dropped. seams_cv_needs_rebuild() reports when the
  * topology no longer matches the frame, and seams_cv_value() then refuses
  * the frame.
  * @param cv Workspace handle.
@@ -1726,8 +1731,10 @@ SEAMS_API seams_status seams_cv_needs_rebuild(const seams_cv *cv, const seams_sy
  * @brief Sizes of the fixed topology.
  * @param cv Workspace handle.
  * @param n_edges Receives the number of listed bonds, or NULL.
- * @param n_rings Receives the number of candidate rings, or NULL.
+ * @param n_rings Receives the number of candidate rings, or NULL. This is
+ *        0 when the ring count was summed instead of stored.
  * @param n_pairs Receives the number of candidate hexagon pairs, or NULL.
+ *        This is 0 when the ring count was summed instead of stored.
  * @return ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE before the
  *         first rebuild.
  * @par Ownership
@@ -1774,7 +1781,10 @@ SEAMS_API seams_status seams_cv_topology(const seams_cv *cv, size_t *n_edges,
  * state arg, as smooth as the variables its clauses read.
  * A value or gradient entry outside double range, from switch parameters
  * near the smallest doubles or coordinates near the largest, is
- * ::SEAMS_ERR_RANGE, and neither value nor grad is written.
+ * ::SEAMS_ERR_RANGE, and neither value nor grad is written. On a summed
+ * ring count, a ring-atom value, a hexagon-pair value, a ring-weighted
+ * gyration, or a ring-count gradient is ::SEAMS_ERR_RANGE and the message
+ * names 2000000 rings; the ring count itself is still returned.
  * @param cv Workspace handle after seams_cv_rebuild().
  * @param sys Frame with the atom count and cell of the rebuild.
  * @param kind A ::seams_cv_kind code.

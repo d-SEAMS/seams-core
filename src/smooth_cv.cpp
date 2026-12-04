@@ -397,19 +397,33 @@ Topology buildTopology(const std::vector<std::vector<int>> &rows, int maxRing) {
       paths *= static_cast<double>(factor);
     }
     if (paths > static_cast<double>(kMaxRingSearchSteps)) {
-      throw std::length_error("smooth collective-variable ring search exceeded " +
-                              std::to_string(kMaxRingSearchSteps) + " steps");
+      // Lengths through 6 are summed from this neighbour graph when a ring
+      // count is read. A longer ring still has to be listed.
+      if (maxRing > 6) {
+        throw std::length_error("smooth collective-variable ring search exceeded " +
+                                std::to_string(kMaxRingSearchSteps) + " steps");
+      }
+      topo.summed = true;
+      return topo;
     }
   }
-  auto graph = primitive::countAllRingsFromIndexWithin(
-      graphRows, maxRing,
-      primitive::RingSearchBudget{kMaxRingSearchSteps, kMaxCandidateRings});
   std::vector<std::vector<int>> cycles;
-  cycles.reserve(graph.rings.size());
-  for (auto &ring : graph.rings) {
-    if (ring.size() >= 3) {
-      cycles.push_back(canonicalCycle(std::move(ring)));
+  try {
+    auto graph = primitive::countAllRingsFromIndexWithin(
+        graphRows, maxRing,
+        primitive::RingSearchBudget{kMaxRingSearchSteps, kMaxCandidateRings});
+    cycles.reserve(graph.rings.size());
+    for (auto &ring : graph.rings) {
+      if (ring.size() >= 3) {
+        cycles.push_back(canonicalCycle(std::move(ring)));
+      }
     }
+  } catch (const std::length_error &) {
+    if (maxRing > 6) {
+      throw;
+    }
+    topo.summed = true;
+    return topo;
   }
   std::sort(cycles.begin(), cycles.end(), [](const auto &a, const auto &b) {
     return a.size() != b.size() ? a.size() < b.size() : a < b;
@@ -589,6 +603,431 @@ std::vector<double> ringWeights(const Topology &topo, const std::vector<double> 
 }
 
 namespace {
+
+// The weight of a simple cycle is its bond product times (1 - s) for every
+// pair at ring distance 2 and G for every pair at ring distance 3.
+// G(i, j) = (1 - s_ij) * prod (1 - s_ik * s_kj) over common neighbours k.
+// For a cycle of length at most 6 those are all the shortcuts, so the sum
+// equals the ring-count value of the retained search. Each cycle is added
+// once, at its lowest vertex. A bond of weight 0 is left out of the walk:
+// it kills any cycle that uses it, and a shortcut through it contributes 1.
+// Sources do not share terms. Their long-double partials are added in index
+// order, so the double result does not depend on how many threads run.
+std::vector<double> ringCountSums(const Topology &topo, const std::vector<double> &weight,
+                                  int maxRing) {
+  const int n = topo.nAtoms;
+  std::vector<double> out(static_cast<std::size_t>(std::max(maxRing, 0)) + 1, 0.0);
+  if (n < 3 || maxRing < 3) {
+    return out;
+  }
+  const auto ix = [n](int i, int j) {
+    return static_cast<std::size_t>(i) * static_cast<std::size_t>(n) + static_cast<std::size_t>(j);
+  };
+  std::vector<double> bond(static_cast<std::size_t>(n) * static_cast<std::size_t>(n), 0.0);
+  for (int e = 0; e < static_cast<int>(weight.size()); ++e) {
+    const int i = topo.edges[static_cast<std::size_t>(e)][0];
+    const int j = topo.edges[static_cast<std::size_t>(e)][1];
+    bond[ix(i, j)] = weight[static_cast<std::size_t>(e)];
+    bond[ix(j, i)] = weight[static_cast<std::size_t>(e)];
+  }
+  std::vector<int> off(static_cast<std::size_t>(n) + 1, 0);
+  std::vector<int> col;
+  col.reserve(weight.size() * 2);
+  for (int i = 0; i < n; ++i) {
+    for (int a = topo.adjOff[static_cast<std::size_t>(i)];
+         a < topo.adjOff[static_cast<std::size_t>(i) + 1]; ++a) {
+      const int j = topo.adjAtom[static_cast<std::size_t>(a)];
+      if (bond[ix(i, j)] != 0.0) {
+        col.push_back(j);
+      }
+    }
+    off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
+  }
+  std::vector<double> gap;
+  if (maxRing >= 6) {
+    gap.assign(bond.size(), 0.0);
+    std::vector<char> mark(static_cast<std::size_t>(n), 0);
+    for (int i = 0; i < n; ++i) {
+      for (int a = off[static_cast<std::size_t>(i)]; a < off[static_cast<std::size_t>(i) + 1]; ++a) {
+        mark[static_cast<std::size_t>(col[static_cast<std::size_t>(a)])] = 1;
+      }
+      for (int j = 0; j < n; ++j) {
+        if (j == i) {
+          continue;
+        }
+        double open = 1.0 - bond[ix(i, j)];
+        if (open != 0.0) {
+          for (int b = off[static_cast<std::size_t>(j)]; b < off[static_cast<std::size_t>(j) + 1];
+               ++b) {
+            const int k = col[static_cast<std::size_t>(b)];
+            if (mark[static_cast<std::size_t>(k)] == 0) {
+              continue;
+            }
+            open *= 1.0 - bond[ix(i, k)] * bond[ix(j, k)];
+            if (open == 0.0) {
+              break;
+            }
+          }
+        }
+        gap[ix(i, j)] = open;
+      }
+      for (int a = off[static_cast<std::size_t>(i)]; a < off[static_cast<std::size_t>(i) + 1]; ++a) {
+        mark[static_cast<std::size_t>(col[static_cast<std::size_t>(a)])] = 0;
+      }
+    }
+  }
+
+  std::vector<long double> part3(static_cast<std::size_t>(n), 0.0L);
+  std::vector<long double> part4(static_cast<std::size_t>(n), 0.0L);
+  std::vector<long double> part5(static_cast<std::size_t>(n), 0.0L);
+  std::vector<long double> part6(static_cast<std::size_t>(n), 0.0L);
+  const double *const bondBase = bond.data();
+  const double *const gapBase = gap.empty() ? nullptr : gap.data();
+  const int span = n;
+#ifdef SEAMS_HAS_OPENMP
+#pragma omp parallel for schedule(dynamic, 1)
+#endif
+  for (int s = 0; s < n; ++s) {
+    const int b0 = off[static_cast<std::size_t>(s)];
+    const int b1 = off[static_cast<std::size_t>(s) + 1];
+    auto at = [&](int i, int j) {
+      return bondBase[static_cast<std::size_t>(i) * static_cast<std::size_t>(span) +
+                      static_cast<std::size_t>(j)];
+    };
+    auto gat = [&](int i, int j) {
+      return gapBase == nullptr
+                 ? 0.0
+                 : gapBase[static_cast<std::size_t>(i) * static_cast<std::size_t>(span) +
+                           static_cast<std::size_t>(j)];
+    };
+    long double tri = 0.0L;
+    long double sq = 0.0L;
+    long double pent = 0.0L;
+    long double hex = 0.0L;
+    if (maxRing >= 3) {
+      for (int ia = b0; ia < b1; ++ia) {
+        const int a = col[static_cast<std::size_t>(ia)];
+        if (a <= s || at(s, a) == 0.0) {
+          continue;
+        }
+        for (int ib = ia + 1; ib < b1; ++ib) {
+          const int b = col[static_cast<std::size_t>(ib)];
+          const double sab = at(a, b);
+          if (b <= a || sab == 0.0) {
+            continue;
+          }
+          tri += static_cast<long double>(at(s, a)) * at(s, b) * sab;
+        }
+      }
+    }
+    if (maxRing >= 4) {
+      struct P2 {
+        int u;
+        int c;
+        double w;
+      };
+      std::vector<P2> paths;
+      for (int ia = b0; ia < b1; ++ia) {
+        const int u = col[static_cast<std::size_t>(ia)];
+        const double su = at(s, u);
+        if (u <= s || su == 0.0) {
+          continue;
+        }
+        for (int ib = off[static_cast<std::size_t>(u)]; ib < off[static_cast<std::size_t>(u) + 1];
+             ++ib) {
+          const int c = col[static_cast<std::size_t>(ib)];
+          const double suc = at(u, c);
+          if (c <= s || c == u || suc == 0.0) {
+            continue;
+          }
+          paths.push_back({u, c, su * suc});
+        }
+      }
+      std::vector<int> head(static_cast<std::size_t>(span), -1);
+      std::vector<int> link(paths.size());
+      std::vector<int> touched;
+      for (int i = 0; i < static_cast<int>(paths.size()); ++i) {
+        const int c = paths[static_cast<std::size_t>(i)].c;
+        if (head[static_cast<std::size_t>(c)] < 0) {
+          touched.push_back(c);
+        }
+        link[static_cast<std::size_t>(i)] = head[static_cast<std::size_t>(c)];
+        head[static_cast<std::size_t>(c)] = i;
+      }
+      std::vector<int> idx;
+      for (const int c : touched) {
+        idx.clear();
+        for (int i = head[static_cast<std::size_t>(c)]; i >= 0; i = link[static_cast<std::size_t>(i)]) {
+          idx.push_back(i);
+        }
+        head[static_cast<std::size_t>(c)] = -1;
+        const double fsc = 1.0 - at(s, c);
+        if (fsc == 0.0) {
+          continue;
+        }
+        for (std::size_t i = 0; i < idx.size(); ++i) {
+          const P2 &pi = paths[static_cast<std::size_t>(idx[i])];
+          for (std::size_t j = 0; j < i; ++j) {
+            const P2 &pj = paths[static_cast<std::size_t>(idx[j])];
+            if (pi.u == pj.u) {
+              continue;
+            }
+            const double fuv = 1.0 - at(pi.u, pj.u);
+            if (fuv == 0.0) {
+              continue;
+            }
+            sq += static_cast<long double>(pi.w) * pj.w * fsc * fuv;
+          }
+        }
+      }
+    }
+    if (maxRing >= 5) {
+      struct Short {
+        int u;
+        double w;
+      };
+      struct Long {
+        int u;
+        int v;
+        double w;
+      };
+      std::vector<std::vector<Short>> shorts(static_cast<std::size_t>(span));
+      std::vector<std::vector<Long>> longs(static_cast<std::size_t>(span));
+      for (int ia = b0; ia < b1; ++ia) {
+        const int u = col[static_cast<std::size_t>(ia)];
+        const double su = at(s, u);
+        if (u <= s || su == 0.0) {
+          continue;
+        }
+        for (int ib = off[static_cast<std::size_t>(u)]; ib < off[static_cast<std::size_t>(u) + 1];
+             ++ib) {
+          const int c = col[static_cast<std::size_t>(ib)];
+          if (c <= s || c == u || at(u, c) == 0.0 || 1.0 - at(s, c) == 0.0) {
+            continue;
+          }
+          shorts[static_cast<std::size_t>(c)].push_back({u, su * at(u, c)});
+        }
+      }
+      for (int ia = b0; ia < b1; ++ia) {
+        const int u = col[static_cast<std::size_t>(ia)];
+        const double su = at(s, u);
+        if (u <= s || su == 0.0) {
+          continue;
+        }
+        for (int ib = off[static_cast<std::size_t>(u)]; ib < off[static_cast<std::size_t>(u) + 1];
+             ++ib) {
+          const int v = col[static_cast<std::size_t>(ib)];
+          const double suv = at(u, v);
+          const double fsv = 1.0 - at(s, v);
+          if (v <= s || v == u || suv == 0.0 || fsv == 0.0) {
+            continue;
+          }
+          const double left = su * suv * fsv;
+          for (int ic = off[static_cast<std::size_t>(v)]; ic < off[static_cast<std::size_t>(v) + 1];
+               ++ic) {
+            const int c = col[static_cast<std::size_t>(ic)];
+            if (c <= s || c == u || c == v || shorts[static_cast<std::size_t>(c)].empty() ||
+                at(v, c) == 0.0 || 1.0 - at(u, c) == 0.0) {
+              continue;
+            }
+            longs[static_cast<std::size_t>(c)].push_back(
+                {u, v, left * at(v, c) * (1.0 - at(u, c))});
+          }
+        }
+      }
+      for (int c = 0; c < span; ++c) {
+        const auto &shs = shorts[static_cast<std::size_t>(c)];
+        const auto &lgs = longs[static_cast<std::size_t>(c)];
+        if (shs.empty() || lgs.empty()) {
+          continue;
+        }
+        const double fsc = 1.0 - at(s, c);
+        for (const Short &sh : shs) {
+          for (const Long &lg : lgs) {
+            if (sh.u >= lg.u || sh.u == lg.v) {
+              continue;
+            }
+            const double fad = 1.0 - at(sh.u, lg.v);
+            const double fab = 1.0 - at(sh.u, lg.u);
+            if (fad == 0.0 || fab == 0.0) {
+              continue;
+            }
+            pent += static_cast<long double>(sh.w) * lg.w * fsc * fad * fab;
+          }
+        }
+      }
+      if (maxRing >= 6 && gapBase != nullptr) {
+        struct Node {
+          int u;
+          int v;
+          double w;
+        };
+        std::vector<std::vector<Node>> bucket(static_cast<std::size_t>(span));
+        for (int ia = b0; ia < b1; ++ia) {
+          const int u = col[static_cast<std::size_t>(ia)];
+          const double su = at(s, u);
+          if (u <= s || su == 0.0) {
+            continue;
+          }
+          for (int ib = off[static_cast<std::size_t>(u)]; ib < off[static_cast<std::size_t>(u) + 1];
+               ++ib) {
+            const int v = col[static_cast<std::size_t>(ib)];
+            const double suv = at(u, v);
+            const double fsv = 1.0 - at(s, v);
+            if (v <= s || v == u || suv == 0.0 || fsv == 0.0) {
+              continue;
+            }
+            const double left = su * suv * fsv;
+            for (int ic = off[static_cast<std::size_t>(v)]; ic < off[static_cast<std::size_t>(v) + 1];
+                 ++ic) {
+              const int c = col[static_cast<std::size_t>(ic)];
+              if (c <= s || c == u || c == v || gat(s, c) == 0.0 || at(v, c) == 0.0 ||
+                  1.0 - at(u, c) == 0.0) {
+                continue;
+              }
+              bucket[static_cast<std::size_t>(c)].push_back(
+                  {u, v, left * at(v, c) * (1.0 - at(u, c))});
+            }
+          }
+        }
+        for (int c = 0; c < span; ++c) {
+          auto &ps = bucket[static_cast<std::size_t>(c)];
+          if (ps.size() < 2) {
+            continue;
+          }
+          const double gsc = gat(s, c);
+          if (gsc == 0.0) {
+            continue;
+          }
+          std::sort(ps.begin(), ps.end(), [](const Node &a, const Node &b) {
+            return a.u < b.u || (a.u == b.u && a.v < b.v);
+          });
+          std::vector<int> group;
+          std::vector<int> stop;
+          for (int i = 0; i < static_cast<int>(ps.size());) {
+            const int u = ps[static_cast<std::size_t>(i)].u;
+            int j = i + 1;
+            while (j < static_cast<int>(ps.size()) && ps[static_cast<std::size_t>(j)].u == u) {
+              ++j;
+            }
+            group.push_back(i);
+            stop.push_back(j);
+            i = j;
+          }
+          long double joined = 0.0L;
+          std::vector<int> ds;
+          std::vector<double> gd;
+          for (int ia = 0; ia < static_cast<int>(group.size()); ++ia) {
+            const int a = ps[static_cast<std::size_t>(group[static_cast<std::size_t>(ia)])].u;
+            for (int ie = ia + 1; ie < static_cast<int>(group.size()); ++ie) {
+              const int e = ps[static_cast<std::size_t>(group[static_cast<std::size_t>(ie)])].u;
+              const double chord = 1.0 - at(a, e);
+              if (chord == 0.0) {
+                continue;
+              }
+              ds.clear();
+              gd.clear();
+              double sumg = 0.0;
+              for (int i = group[static_cast<std::size_t>(ie)]; i < stop[static_cast<std::size_t>(ie)];
+                   ++i) {
+                const int d = ps[static_cast<std::size_t>(i)].v;
+                if (d == a || d == e) {
+                  continue;
+                }
+                const double gad = gat(a, d);
+                if (gad == 0.0) {
+                  continue;
+                }
+                const double term = ps[static_cast<std::size_t>(i)].w * gad;
+                ds.push_back(d);
+                gd.push_back(term);
+                sumg += term;
+              }
+              if (ds.empty()) {
+                continue;
+              }
+              double acc = 0.0;
+              for (int i = group[static_cast<std::size_t>(ia)]; i < stop[static_cast<std::size_t>(ia)];
+                   ++i) {
+                const int b = ps[static_cast<std::size_t>(i)].v;
+                if (b == e) {
+                  continue;
+                }
+                const double gbe = gat(b, e);
+                if (gbe == 0.0) {
+                  continue;
+                }
+                const double *const row =
+                    bondBase + static_cast<std::size_t>(b) * static_cast<std::size_t>(span);
+                double sub = 0.0;
+                double gb = 0.0;
+                for (int k = 0; k < static_cast<int>(ds.size()); ++k) {
+                  const int d = ds[static_cast<std::size_t>(k)];
+                  const double term = gd[static_cast<std::size_t>(k)];
+                  if (d == b) {
+                    gb = term;
+                  }
+                  sub += term * row[static_cast<std::size_t>(d)];
+                }
+                acc += ps[static_cast<std::size_t>(i)].w * gbe * (sumg - gb - sub);
+              }
+              joined += static_cast<long double>(acc * chord);
+            }
+          }
+          hex += joined * gsc;
+        }
+      }
+    }
+    part3[static_cast<std::size_t>(s)] = tri;
+    part4[static_cast<std::size_t>(s)] = sq;
+    part5[static_cast<std::size_t>(s)] = pent;
+    part6[static_cast<std::size_t>(s)] = hex;
+  }
+
+  long double tri = 0.0L;
+  long double sq = 0.0L;
+  long double pent = 0.0L;
+  long double hex = 0.0L;
+  for (int s = 0; s < n; ++s) {
+    tri += part3[static_cast<std::size_t>(s)];
+    sq += part4[static_cast<std::size_t>(s)];
+    pent += part5[static_cast<std::size_t>(s)];
+    hex += part6[static_cast<std::size_t>(s)];
+  }
+  if (maxRing >= 3) {
+    out[3] = static_cast<double>(tri);
+  }
+  if (maxRing >= 4) {
+    out[4] = static_cast<double>(sq);
+  }
+  if (maxRing >= 5) {
+    out[5] = static_cast<double>(pent);
+  }
+  if (maxRing >= 6) {
+    out[6] = static_cast<double>(hex);
+  }
+  long double total = 0.0L;
+  if (maxRing >= 3) {
+    total += tri;
+  }
+  if (maxRing >= 4) {
+    total += sq;
+  }
+  if (maxRing >= 5) {
+    total += pent;
+  }
+  if (maxRing >= 6) {
+    total += hex;
+  }
+  out[0] = static_cast<double>(total);
+  return out;
+}
+
+void refuseStoredRings() {
+  throw std::length_error("smooth collective-variable ring search exceeded " +
+                          std::to_string(kMaxCandidateRings) + " rings");
+}
+
 
 // prefix[k] * suffix[k] is the product of every factor but factor k.
 void leaveOneOut(const std::vector<double> &factors, std::vector<double> &out) {
@@ -808,6 +1247,9 @@ void Workspace::rebuild(const Cloud &cloud, std::vector<int> selected, double sk
   boxLow_ = cloud.boxLow;
   skin_ = skin;
   built_ = true;
+  sumsReady_ = false;
+  sumBy_.clear();
+  sumAt_.clear();
 }
 
 bool Workspace::stale(const Cloud &cloud) const {
@@ -903,6 +1345,9 @@ double Workspace::gyration(const Cloud &cloud, bool volume, int arg, std::vector
   std::vector<double> w;
   std::vector<double> participation;
   if (arg >= 0) {
+    if (topo_.summed) {
+      refuseStoredRings();
+    }
     w = ringWeights(topo_, s_);
     participation = ringParticipation(topo_, w, arg);
   }
@@ -1042,6 +1487,17 @@ double Workspace::channel(const Cloud &cloud, Kind kind, int arg, std::vector<do
   }
   if (kind == Kind::GyrationRg2 || kind == Kind::GyrationVolume) {
     return gyration(cloud, kind == Kind::GyrationVolume, arg, grad);
+  }
+  if (topo_.summed) {
+    if (kind != Kind::RingCount || grad != nullptr) {
+      refuseStoredRings();
+    }
+    if (!sumsReady_ || sumAt_ != s_) {
+      sumBy_ = ringCountSums(topo_, s_, maxRing_);
+      sumAt_ = s_;
+      sumsReady_ = true;
+    }
+    return arg == 0 ? sumBy_[0] : sumBy_[static_cast<std::size_t>(arg)];
   }
   const std::vector<double> w = ringWeights(topo_, s_);
   std::vector<double> wbar(w.size(), 0.0);

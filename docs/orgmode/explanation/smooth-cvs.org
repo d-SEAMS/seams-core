@@ -330,12 +330,17 @@ one, and the topology holds 64 candidate hexagon pairs.
 - The candidate rings are every simple cycle up to ~max_ring~ on the
   list at \(d_{max} + \text{skin}\), and the shortcut paths are the
   simple paths shorter than the ring separation. Both searches stop at
-  that length, so the work is polynomial in the neighbour count. A
-  rebuild that would pass 20000000 ring-search steps, 2000000 candidate
-  rings, 20000000 shortcut-search steps, or 2000000 shortcut paths
-  returns an error that names the limit. It does not drop rings or
-  paths. Keep \(d_{max} + \text{skin}\) inside the first minimum of the
-  oxygen RDF.
+  that length. Listing every simple cycle still walks those paths, so a
+  dense neighbour list passes the step limit below. When
+  ~max_ring~ is at most 6 and listing the cycles would pass 20000000
+  ring-search steps or 2000000 candidate rings, the cycles are not stored
+  and a ring count is the sum of the weight of every simple cycle. A
+  ring-atom value, a hexagon-pair value, a ring-weighted gyration, or a
+  ring-count gradient then returns an error that names 2000000 rings.
+  Above ~max_ring~ 6 those listing limits, and a shortcut search that
+  would pass 20000000 steps or 2000000 paths, return an error that names
+  the limit. The search does not drop rings or paths. Keep
+  \(d_{max} + \text{skin}\) inside the first minimum of the oxygen RDF.
 - Only the basal test of the hexagonal cage is smooth. Cage labels,
   double-diamond cages, prism stacks and the per-ring symmetry codes
   stay integer.
