@@ -212,7 +212,7 @@ void *operator new[](std::size_t bytes, std::align_val_t alignment) {
 void *operator new(std::size_t bytes, const std::nothrow_t &) noexcept {
   try {
     return operator new(bytes);
-  } catch (...) {
+  } catch (const std::bad_alloc &) {
     return nullptr;
   }
 }
@@ -220,7 +220,7 @@ void *operator new(std::size_t bytes, const std::nothrow_t &) noexcept {
 void *operator new[](std::size_t bytes, const std::nothrow_t &) noexcept {
   try {
     return operator new[](bytes);
-  } catch (...) {
+  } catch (const std::bad_alloc &) {
     return nullptr;
   }
 }
@@ -228,7 +228,7 @@ void *operator new[](std::size_t bytes, const std::nothrow_t &) noexcept {
 void *operator new(std::size_t bytes, std::align_val_t alignment, const std::nothrow_t &) noexcept {
   try {
     return operator new(bytes, alignment);
-  } catch (...) {
+  } catch (const std::bad_alloc &) {
     return nullptr;
   }
 }
@@ -237,7 +237,7 @@ void *operator new[](std::size_t bytes, std::align_val_t alignment,
                      const std::nothrow_t &) noexcept {
   try {
     return operator new[](bytes, alignment);
-  } catch (...) {
+  } catch (const std::bad_alloc &) {
     return nullptr;
   }
 }
