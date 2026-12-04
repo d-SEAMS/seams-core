@@ -1252,3 +1252,193 @@ TEST_CASE("a dense neighbour graph stops at the ring-search limit", "[smooth_cv]
   REQUIRE(seams_cv_value(api.cv, api.sys, SEAMS_CV_RING_COUNT, 0, &kept, nullptr, 0) ==
           SEAMS_ERR_STATE);
 }
+
+// Independent sum of simple-cycle weights. A cycle is recorded at its lowest
+// vertex, in one direction. The weight is the bond product times (1 - s) at
+// ring distance 2 and G at ring distance 3, with
+// G(i, j) = (1 - s_ij) * prod_k (1 - s_ik * s_kj).
+void independentCycleSums(const Frame &frame, const smooth::RationalSwitch &sw, double cutoff,
+                          long double *sum, int *cycles) {
+  const int n = static_cast<int>(frame.n);
+  std::vector<double> bond(static_cast<std::size_t>(n) * static_cast<std::size_t>(n), 0.0);
+  std::vector<char> linked(bond.size(), 0);
+  auto at = [&](int i, int j) {
+    return bond[static_cast<std::size_t>(i) * static_cast<std::size_t>(n) + static_cast<std::size_t>(j)];
+  };
+  auto near = [&](int i, int j) {
+    return linked[static_cast<std::size_t>(i) * static_cast<std::size_t>(n) + static_cast<std::size_t>(j)] != 0;
+  };
+  for (int i = 0; i < n; ++i) {
+    for (int j = i + 1; j < n; ++j) {
+      double r2 = 0.0;
+      for (int d = 0; d < 3; ++d) {
+        const double delta = frame.xyz[3 * static_cast<std::size_t>(i) + static_cast<std::size_t>(d)] -
+                             frame.xyz[3 * static_cast<std::size_t>(j) + static_cast<std::size_t>(d)];
+        r2 += delta * delta;
+      }
+      const double r = std::sqrt(r2);
+      if (!(r < cutoff)) {
+        continue;
+      }
+      double ds = 0.0;
+      const double w = sw(r, ds);
+      bond[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)] = w;
+      bond[static_cast<std::size_t>(j) * n + static_cast<std::size_t>(i)] = w;
+      linked[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)] = 1;
+      linked[static_cast<std::size_t>(j) * n + static_cast<std::size_t>(i)] = 1;
+    }
+  }
+  std::vector<double> gap(bond.size(), 0.0);
+  for (int i = 0; i < n; ++i) {
+    for (int j = 0; j < n; ++j) {
+      if (j == i) {
+        continue;
+      }
+      double open = 1.0 - at(i, j);
+      if (open != 0.0) {
+        for (int k = 0; k < n; ++k) {
+          if (k == i || k == j || at(i, k) == 0.0 || at(j, k) == 0.0) {
+            continue;
+          }
+          open *= 1.0 - at(i, k) * at(j, k);
+          if (open == 0.0) {
+            break;
+          }
+        }
+      }
+      gap[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)] = open;
+    }
+  }
+  auto gat = [&](int i, int j) {
+    return gap[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)];
+  };
+  std::vector<std::vector<int>> nbr(static_cast<std::size_t>(n));
+  for (int i = 0; i < n; ++i) {
+    for (int j = 0; j < n; ++j) {
+      if (i != j && near(i, j)) {
+        nbr[static_cast<std::size_t>(i)].push_back(j);
+      }
+    }
+  }
+  for (int len = 0; len <= 6; ++len) {
+    sum[len] = 0.0L;
+  }
+  *cycles = 0;
+  std::vector<char> on(static_cast<std::size_t>(n), 0);
+  int path[8];
+  for (int s = 0; s < n; ++s) {
+    path[0] = s;
+    on[static_cast<std::size_t>(s)] = 1;
+    auto walk = [&](auto &&self, int k) -> void {
+      if (k >= 3) {
+        const int last = path[k - 1];
+        if (path[1] < last && near(last, s)) {
+          long double w = 1.0L;
+          for (int t = 0; t < k; ++t) {
+            w *= at(path[t], path[(t + 1) % k]);
+          }
+          for (int a = 0; a < k && w != 0.0L; ++a) {
+            for (int b = a + 1; b < k; ++b) {
+              const int dist = std::min(b - a, k - (b - a));
+              if (dist == 2) {
+                w *= 1.0 - at(path[a], path[b]);
+              } else if (dist == 3) {
+                w *= gat(path[a], path[b]);
+              }
+            }
+          }
+          sum[k] += w;
+          ++*cycles;
+        }
+      }
+      if (k == 6) {
+        return;
+      }
+      const int u = path[k - 1];
+      for (const int v : nbr[static_cast<std::size_t>(u)]) {
+        if (v <= s || on[static_cast<std::size_t>(v)] != 0) {
+          continue;
+        }
+        path[k] = v;
+        on[static_cast<std::size_t>(v)] = 1;
+        self(self, k + 1);
+        on[static_cast<std::size_t>(v)] = 0;
+      }
+    };
+    walk(walk, 1);
+    on[static_cast<std::size_t>(s)] = 0;
+  }
+}
+
+TEST_CASE("a ring count past the search limit is the exact cycle sum", "[smooth_cv][limits]") {
+  // A square of side 2.49. The side is at most d0, so each bond weight is 1.
+  // The diagonal is 2.49*sqrt(2), which sits in [d_max, d_max + skin), so the
+  // chord is a neighbour of weight 0. Every cycle weight is an integer, and
+  // the expected counts are the independent enumeration above.
+  Frame soft;
+  soft.n = 4;
+  const double side = 2.49;
+  const double xyz[] = {20.0, 20.0, 20.0, 20.0 + side, 20.0, 20.0,
+                         20.0 + side, 20.0 + side, 20.0, 20.0, 20.0 + side, 20.0};
+  soft.xyz.assign(xyz, xyz + 12);
+  soft.box9[3] = soft.box9[4] = soft.box9[5] = 40.0;
+  const smooth::RationalSwitch sw = smooth::makeSwitch(0.5, 2.5, 6, 0, 3.3, 3.5);
+  long double expect[7] = {};
+  int cycles = 0;
+  independentCycleSums(soft, sw, 3.6, expect, &cycles);
+  Api listed(soft, 0.5, 2.5, 6, 0, 3.3, 3.5, 6);
+  listed.rebuild(0.1);
+  std::size_t nRings = 0;
+  REQUIRE(seams_cv_topology(listed.cv, nullptr, &nRings, nullptr) == SEAMS_OK);
+  REQUIRE(static_cast<int>(nRings) == cycles);
+  REQUIRE(listed.value(SEAMS_CV_RING_COUNT, 3) == static_cast<double>(expect[3]));
+  REQUIRE(listed.value(SEAMS_CV_RING_COUNT, 4) == static_cast<double>(expect[4]));
+  REQUIRE(listed.value(SEAMS_CV_RING_COUNT, 5) == static_cast<double>(expect[5]));
+  REQUIRE(listed.value(SEAMS_CV_RING_COUNT, 6) == static_cast<double>(expect[6]));
+  REQUIRE(listed.value(SEAMS_CV_RING_COUNT, 0) ==
+          static_cast<double>(expect[3] + expect[4] + expect[5] + expect[6]));
+
+  // Thirty-two mutually bonded atoms. max_ring 6 makes the complete-graph
+  // path count 31*30*29*28*27 = 21703560, past 20000000 steps, so the base
+  // rebuild is SEAMS_ERR_RANGE. Every chord has weight 1, so only the
+  // C(32, 3) = 4960 triangles survive.
+  Frame dense;
+  dense.n = 32;
+  for (int i = 0; i < 32; ++i) {
+    dense.xyz.insert(dense.xyz.end(),
+                     {10.0 + 0.45 * static_cast<double>(i % 4),
+                      10.0 + 0.45 * static_cast<double>((i / 4) % 4),
+                      10.0 + 0.45 * static_cast<double>(i / 16)});
+  }
+  dense.box9[3] = dense.box9[4] = dense.box9[5] = 40.0;
+  Api summed(dense, 0.5, 4.0, 6, 12, 5.0, 6.0, 6);
+  REQUIRE(seams_cv_rebuild(summed.cv, summed.sys, 0, nullptr, 0, 0.2) == SEAMS_OK);
+  std::size_t edges = 0;
+  std::size_t rings = 1;
+  std::size_t pairs = 1;
+  REQUIRE(seams_cv_topology(summed.cv, &edges, &rings, &pairs) == SEAMS_OK);
+  REQUIRE(edges == 32U * 31U / 2U);
+  REQUIRE(rings == 0U);
+  REQUIRE(pairs == 0U);
+  REQUIRE(summed.value(SEAMS_CV_RING_COUNT, 3) == 4960.0);
+  REQUIRE(summed.value(SEAMS_CV_RING_COUNT, 4) == 0.0);
+  REQUIRE(summed.value(SEAMS_CV_RING_COUNT, 5) == 0.0);
+  REQUIRE(summed.value(SEAMS_CV_RING_COUNT, 6) == 0.0);
+  REQUIRE(summed.value(SEAMS_CV_RING_COUNT, 0) == 4960.0);
+  double kept = 1.0;
+  const seams_status atoms =
+      seams_cv_value(summed.cv, summed.sys, SEAMS_CV_RING_ATOMS, 0, &kept, nullptr, 0);
+  REQUIRE(atoms == SEAMS_ERR_RANGE);
+  REQUIRE(kept == 1.0);
+  const std::string msg = seams_last_error_message();
+  REQUIRE(msg.find("2000000") != std::string::npos);
+  REQUIRE(msg.find("rings") != std::string::npos);
+  std::vector<double> grad(3 * dense.n, 7.0);
+  double count = 1.0;
+  const seams_status differentiated =
+      seams_cv_value(summed.cv, summed.sys, SEAMS_CV_RING_COUNT, 4, &count, grad.data(), grad.size());
+  REQUIRE(differentiated == SEAMS_ERR_RANGE);
+  REQUIRE(count == 1.0);
+  REQUIRE(grad[0] == 7.0);
+  REQUIRE(std::isfinite(summed.value(SEAMS_CV_GYRATION_RG2, -1)));
+}

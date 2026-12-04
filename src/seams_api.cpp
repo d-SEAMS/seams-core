@@ -5841,6 +5841,8 @@ seams_status seams_cv_value(seams_cv *cv, const seams_system *sys, int kind, int
     return SEAMS_OK;
   } catch (const std::bad_alloc &) {
     return fail(SEAMS_ERR_NOMEM, "out of memory");
+  } catch (const std::length_error &ex) {
+    return fail(SEAMS_ERR_RANGE, ex.what());
   } catch (const std::range_error &ex) {
     return fail(SEAMS_ERR_RANGE, ex.what());
   } catch (...) {
@@ -5901,6 +5903,8 @@ seams_status seams_cv_states(seams_cv *cv, const seams_system *sys, double *chi,
     return SEAMS_OK;
   } catch (const std::bad_alloc &) {
     return fail(SEAMS_ERR_NOMEM, "out of memory");
+  } catch (const std::length_error &ex) {
+    return fail(SEAMS_ERR_RANGE, ex.what());
   } catch (const std::range_error &ex) {
     return fail(SEAMS_ERR_RANGE, ex.what());
   } catch (...) {
