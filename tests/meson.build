@@ -292,7 +292,7 @@ test('ring_oracle',
   env: _test_env,
   timeout: 600)
 
-# 432-atom bcc at 3.5 A. The stored ring list does not fit in the cap.
+# 432-atom bcc at 3.5 A. The stored ring list does not fit in 6 GiB.
 test('bcc_ring_memory',
   executable('test_bcc_ring_memory', 'test_bcc_ring_memory.cpp',
     dependencies: [yds_dep, catch2_dep],

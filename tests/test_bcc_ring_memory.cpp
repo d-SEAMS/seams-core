@@ -1,9 +1,21 @@
 // Copyright (c) d-SEAMS developers
 // A 432-atom body-centred cell at 3.5 A has 627824952 primitive rings.
 // Storing each ring is what coverage and quench ran out of memory on.
-// The count and the size histogram have to match that census under an
-// address-space cap the stored list cannot fit in, and ring 0 has to be
-// the first ring of the same search.
+// The count and the size histogram have to match that census under a
+// 6 GiB live-allocation budget the stored list cannot fit in, and ring 0
+// has to be the first ring of the same search.
+//
+// The budget is the same 6 GiB the address-space cap used. Capping
+// RLIMIT_AS at that size makes AddressSanitizer fail its shadow mmap
+// before the search runs. This binary replaces the global operator new
+// and delete, counts the bytes those calls ask for, and throws
+// std::bad_alloc once the live total would pass the budget. Sanitizers
+// keep their own malloc. The counter does not include a direct malloc:
+// the quench neighbour list goes through linkcell, and that crate
+// allocates with the system allocator. ru_maxrss still sees those bytes
+// when it measures the application, which it does not under
+// AddressSanitizer (shadow pages and the quarantine sit in the same
+// high-water mark).
 
 #include "seams.h"
 
@@ -12,7 +24,13 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <limits>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -20,31 +38,128 @@
 
 namespace {
 
+constexpr std::size_t kBudgetBytes = static_cast<std::size_t>(6) * 1024 * 1024 * 1024;
+
+struct Block {
+  std::size_t bytes;
+  std::size_t skew;
+};
+
+std::atomic<std::size_t> g_live{0};
+std::atomic<std::size_t> g_peak{0};
+
+void note_peak() noexcept {
+  const std::size_t now = g_live.load(std::memory_order_relaxed);
+  std::size_t prev = g_peak.load(std::memory_order_relaxed);
+  while (now > prev && !g_peak.compare_exchange_weak(prev, now, std::memory_order_relaxed)) {
+  }
+}
+
+bool reserve(std::size_t bytes) noexcept {
+  std::size_t now = g_live.load(std::memory_order_relaxed);
+  for (;;) {
+    if (bytes > kBudgetBytes || now > kBudgetBytes - bytes) {
+      return false;
+    }
+    if (g_live.compare_exchange_weak(now, now + bytes, std::memory_order_relaxed)) {
+      return true;
+    }
+  }
+}
+
+void unreserve(std::size_t bytes) noexcept {
+  g_live.fetch_sub(bytes, std::memory_order_relaxed);
+}
+
+enum class Fit { Ok, Retry, Fatal };
+
+Fit place(std::size_t bytes, std::size_t alignment, void *&out) {
+  out = nullptr;
+  if (bytes == 0) {
+    bytes = 1;
+  }
+  constexpr std::size_t widest = alignof(std::max_align_t);
+  if (alignment < widest) {
+    alignment = widest;
+  }
+  if ((alignment & (alignment - 1)) != 0) {
+    return Fit::Fatal;
+  }
+  constexpr std::size_t header = sizeof(Block);
+  if (alignment - 1 > std::numeric_limits<std::size_t>::max() - header ||
+      bytes > std::numeric_limits<std::size_t>::max() - header - (alignment - 1)) {
+    return Fit::Fatal;
+  }
+  if (!reserve(bytes)) {
+    return Fit::Retry;
+  }
+  void *raw = std::malloc(bytes + header + (alignment - 1));
+  if (raw == nullptr) {
+    unreserve(bytes);
+    return Fit::Retry;
+  }
+  const auto raw_addr = reinterpret_cast<std::uintptr_t>(raw);
+  const auto user_addr = (raw_addr + header + alignment - 1) & ~(static_cast<std::uintptr_t>(alignment) - 1);
+  auto *block = reinterpret_cast<Block *>(user_addr - header);
+  block->bytes = bytes;
+  block->skew = static_cast<std::size_t>(user_addr - raw_addr);
+  note_peak();
+  out = reinterpret_cast<void *>(user_addr);
+  return Fit::Ok;
+}
+
+void take(void *user) noexcept {
+  if (user == nullptr) {
+    return;
+  }
+  auto *block = reinterpret_cast<Block *>(static_cast<unsigned char *>(user) - sizeof(Block));
+  const std::size_t bytes = block->bytes;
+  const std::size_t skew = block->skew;
+  void *raw = static_cast<unsigned char *>(user) - skew;
+  unreserve(bytes);
+  std::free(raw);
+}
+
+void *allocate_throwing(std::size_t bytes, std::size_t alignment) {
+  for (;;) {
+    void *p = nullptr;
+    const Fit fit = place(bytes, alignment, p);
+    if (fit == Fit::Ok) {
+      return p;
+    }
+    if (fit == Fit::Fatal) {
+      throw std::bad_alloc();
+    }
+    std::new_handler handler = std::get_new_handler();
+    if (handler == nullptr) {
+      throw std::bad_alloc();
+    }
+    handler();
+  }
+}
+
+std::size_t peak_tracked_bytes() noexcept { return g_peak.load(std::memory_order_relaxed); }
+
 void require_ok(seams_status rc) {
   if (rc != SEAMS_OK) {
     FAIL(std::string(seams_status_string(rc)) + " " + seams_last_error_message());
   }
 }
 
-struct AddressCap {
-  rlimit saved{};
-  bool on = false;
-  explicit AddressCap(rlim_t bytes) {
-    REQUIRE(getrlimit(RLIMIT_AS, &saved) == 0);
-    rlimit lim = saved;
-    lim.rlim_cur = bytes;
-    REQUIRE(setrlimit(RLIMIT_AS, &lim) == 0);
-    on = true;
-  }
-  ~AddressCap() {
-    if (on) {
-      setrlimit(RLIMIT_AS, &saved);
-    }
-  }
-  AddressCap(const AddressCap &) = delete;
-  AddressCap &operator=(const AddressCap &) = delete;
-};
+// AddressSanitizer's resident set includes its shadow and quarantine, so
+// ru_maxrss is not the allocation this test is bounding. The live-byte
+// budget above is the check that still runs there. Elsewhere ru_maxrss
+// is the process high-water mark, malloc included, and the old ceiling
+// stays.
+#if defined(__SANITIZE_ADDRESS__)
+#define SEAMS_RING_MEMORY_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define SEAMS_RING_MEMORY_ASAN 1
+#endif
+#endif
 
+#ifndef SEAMS_RING_MEMORY_ASAN
 long peak_rss_kb() {
   struct rusage usage {};
   if (getrusage(RUSAGE_SELF, &usage) != 0) {
@@ -52,6 +167,7 @@ long peak_rss_kb() {
   }
   return usage.ru_maxrss;
 }
+#endif
 
 seams_status identity_quench(const double *xyz, size_t n, const double *box9, size_t box_len,
                              double *xyz_out, size_t xyz_out_len, double *box9_out,
@@ -67,6 +183,68 @@ seams_status identity_quench(const double *xyz, size_t n, const double *box9, si
 }
 
 } // namespace
+
+void *operator new(std::size_t bytes) {
+  return allocate_throwing(bytes, alignof(std::max_align_t));
+}
+
+void *operator new[](std::size_t bytes) {
+  return allocate_throwing(bytes, alignof(std::max_align_t));
+}
+
+void *operator new(std::size_t bytes, std::align_val_t alignment) {
+  return allocate_throwing(bytes, static_cast<std::size_t>(alignment));
+}
+
+void *operator new[](std::size_t bytes, std::align_val_t alignment) {
+  return allocate_throwing(bytes, static_cast<std::size_t>(alignment));
+}
+
+void *operator new(std::size_t bytes, const std::nothrow_t &) noexcept {
+  try {
+    return operator new(bytes);
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+void *operator new[](std::size_t bytes, const std::nothrow_t &) noexcept {
+  try {
+    return operator new[](bytes);
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+void *operator new(std::size_t bytes, std::align_val_t alignment, const std::nothrow_t &) noexcept {
+  try {
+    return operator new(bytes, alignment);
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+void *operator new[](std::size_t bytes, std::align_val_t alignment,
+                     const std::nothrow_t &) noexcept {
+  try {
+    return operator new[](bytes, alignment);
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+void operator delete(void *p) noexcept { take(p); }
+void operator delete[](void *p) noexcept { take(p); }
+void operator delete(void *p, std::size_t) noexcept { take(p); }
+void operator delete[](void *p, std::size_t) noexcept { take(p); }
+void operator delete(void *p, std::align_val_t) noexcept { take(p); }
+void operator delete[](void *p, std::align_val_t) noexcept { take(p); }
+void operator delete(void *p, std::size_t, std::align_val_t) noexcept { take(p); }
+void operator delete[](void *p, std::size_t, std::align_val_t) noexcept { take(p); }
+void operator delete(void *p, const std::nothrow_t &) noexcept { take(p); }
+void operator delete[](void *p, const std::nothrow_t &) noexcept { take(p); }
+void operator delete(void *p, std::align_val_t, const std::nothrow_t &) noexcept { take(p); }
+void operator delete[](void *p, std::align_val_t, const std::nothrow_t &) noexcept { take(p); }
 
 TEST_CASE("a four-cycle is still the stored ring list", "[bcc_rings]") {
   const double xyz[] = {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0};
@@ -130,9 +308,6 @@ TEST_CASE("body-centred cutoff rings are counted under a 6 GiB cap", "[bcc_rings
   }
   REQUIRE(max_deg == 168);
 
-  const rlim_t cap = static_cast<rlim_t>(6) * 1024 * 1024 * 1024;
-  AddressCap limit(cap);
-
   seams_rings *rings = nullptr;
   require_ok(seams_rings_find(sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, 6, &rings));
   int hist[8] = {};
@@ -182,9 +357,20 @@ TEST_CASE("body-centred cutoff rings are counted under a 6 GiB cap", "[bcc_rings
   REQUIRE(n_out == src0.front().size());
   REQUIRE(std::equal(src0.front().begin(), src0.front().end(), atoms));
 
-  const long peak = peak_rss_kb();
-  REQUIRE(peak > 0);
-  REQUIRE(peak < 2000000);
+  const std::size_t tracked = peak_tracked_bytes();
+  std::fprintf(stderr, "peak_tracked_bytes %zu\n", tracked);
+  std::fflush(stderr);
+  REQUIRE(tracked > 0);
+  REQUIRE(tracked < kBudgetBytes);
+  REQUIRE(tracked < static_cast<std::size_t>(2000000) * 1024);
+
+#ifndef SEAMS_RING_MEMORY_ASAN
+  const long rss_kb = peak_rss_kb();
+  std::fprintf(stderr, "peak_rss_kb %ld\n", rss_kb);
+  std::fflush(stderr);
+  REQUIRE(rss_kb > 0);
+  REQUIRE(rss_kb < 2000000);
+#endif
 
   seams_rings_destroy(rings);
   seams_system_destroy(sys);
