@@ -1282,10 +1282,10 @@ void independentCycleSums(const Frame &frame, const smooth::RationalSwitch &sw, 
       }
       double ds = 0.0;
       const double w = sw(r, ds);
-      bond[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)] = w;
-      bond[static_cast<std::size_t>(j) * n + static_cast<std::size_t>(i)] = w;
-      linked[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)] = 1;
-      linked[static_cast<std::size_t>(j) * n + static_cast<std::size_t>(i)] = 1;
+      bond[static_cast<std::size_t>(i) * static_cast<std::size_t>(n) + static_cast<std::size_t>(j)] = w;
+      bond[static_cast<std::size_t>(j) * static_cast<std::size_t>(n) + static_cast<std::size_t>(i)] = w;
+      linked[static_cast<std::size_t>(i) * static_cast<std::size_t>(n) + static_cast<std::size_t>(j)] = 1;
+      linked[static_cast<std::size_t>(j) * static_cast<std::size_t>(n) + static_cast<std::size_t>(i)] = 1;
     }
   }
   std::vector<double> gap(bond.size(), 0.0);
@@ -1306,11 +1306,11 @@ void independentCycleSums(const Frame &frame, const smooth::RationalSwitch &sw, 
           }
         }
       }
-      gap[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)] = open;
+      gap[static_cast<std::size_t>(i) * static_cast<std::size_t>(n) + static_cast<std::size_t>(j)] = open;
     }
   }
   auto gat = [&](int i, int j) {
-    return gap[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)];
+    return gap[static_cast<std::size_t>(i) * static_cast<std::size_t>(n) + static_cast<std::size_t>(j)];
   };
   std::vector<std::vector<int>> nbr(static_cast<std::size_t>(n));
   for (int i = 0; i < n; ++i) {
