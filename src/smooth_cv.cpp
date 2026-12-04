@@ -723,19 +723,15 @@ std::vector<double> ringCountSums(const Topology &topo,
     degree[static_cast<std::size_t>(i)] =
         off[static_cast<std::size_t>(i) + 1] - off[static_cast<std::size_t>(i)];
   }
-  bonds.reset(degree);
-  for (int i = 0; i < n; ++i) {
-    for (int a = off[static_cast<std::size_t>(i)];
-         a < off[static_cast<std::size_t>(i) + 1]; ++a) {
-      bonds.insert(i, col[static_cast<std::size_t>(a)],
-                   wcol[static_cast<std::size_t>(a)]);
-    }
-  }
   // A hash slot is an id, a double and an empty neighbour, about four
   // doubles. A plain row of n doubles is smaller than that once the row
   // holds more than n/4 entries, and a missing bond is 0 either way.
   // The cap keeps a large sparse frame on the neighbourhood table.
+  // A row that is stored densely is not also hashed: the plain row is the
+  // value a probe would have returned. When every row is dense they sit at
+  // i * n, so a lookup is an index and not a reload of the base.
   constexpr std::size_t kDenseCap = std::size_t{64} * 1024u * 1024u;
+  const std::size_t nSz = static_cast<std::size_t>(n);
   std::size_t denseBytes = 0;
   auto denseBase = [&](std::vector<double> &rows, int count) -> int {
     if (count <= 0 ||
@@ -751,11 +747,13 @@ std::vector<double> ringCountSums(const Topology &topo,
     denseBytes += bytes;
     return base;
   };
-  std::vector<int> denseBondOf(static_cast<std::size_t>(n), -1);
+  std::vector<int> denseBondOf(nSz, -1);
   std::vector<double> denseBond;
+  std::vector<int> hashDegree(nSz, 0);
   for (int i = 0; i < n; ++i) {
     const int base = denseBase(denseBond, degree[static_cast<std::size_t>(i)]);
     if (base < 0) {
+      hashDegree[static_cast<std::size_t>(i)] = degree[static_cast<std::size_t>(i)];
       continue;
     }
     denseBondOf[static_cast<std::size_t>(i)] = base;
@@ -766,7 +764,26 @@ std::vector<double> ringCountSums(const Topology &topo,
           wcol[static_cast<std::size_t>(a)];
     }
   }
+  bool directBond = n > 0 && denseBond.size() == nSz * nSz;
+  for (int i = 0; i < n && directBond; ++i) {
+    directBond = denseBondOf[static_cast<std::size_t>(i)] == i * n;
+  }
+  bonds.reset(hashDegree);
+  for (int i = 0; i < n; ++i) {
+    if (denseBondOf[static_cast<std::size_t>(i)] >= 0) {
+      continue;
+    }
+    for (int a = off[static_cast<std::size_t>(i)];
+         a < off[static_cast<std::size_t>(i) + 1]; ++a) {
+      bonds.insert(i, col[static_cast<std::size_t>(a)],
+                   wcol[static_cast<std::size_t>(a)]);
+    }
+  }
   auto bondAt = [&](int i, int j) {
+    if (directBond) {
+      return denseBond[nSz * static_cast<std::size_t>(i) +
+                       static_cast<std::size_t>(j)];
+    }
     const int base = denseBondOf[static_cast<std::size_t>(i)];
     if (base >= 0) {
       return denseBond[static_cast<std::size_t>(base) +
@@ -795,6 +812,7 @@ std::vector<double> ringCountSums(const Topology &topo,
     return open;
   };
   IdPairs gaps;
+  bool directGap = false;
   // A stored 0 is a real G. An unstored pair is not, so a dense gap row
   // carries a flag for each entry it holds.
   std::vector<int> denseGapOf(static_cast<std::size_t>(n), -1);
@@ -860,6 +878,13 @@ std::vector<double> ringCountSums(const Topology &topo,
       }
       wipe();
     }
+    directGap = n > 0 && denseGap.size() == nSz * nSz;
+    for (int i = 0; i < n && directGap; ++i) {
+      // A full distance-3 ball stores every off-diagonal G, so the flag
+      // byte is set wherever a lookup can ask.
+      directGap = denseGapOf[static_cast<std::size_t>(i)] == i * n &&
+                  ball[static_cast<std::size_t>(i)] == n - 1;
+    }
   }
 
   std::vector<long double> part3(static_cast<std::size_t>(n), 0.0L);
@@ -867,6 +892,9 @@ std::vector<double> ringCountSums(const Topology &topo,
   std::vector<long double> part5(static_cast<std::size_t>(n), 0.0L);
   std::vector<long double> part6(static_cast<std::size_t>(n), 0.0L);
   const int span = n;
+  // DirectB / DirectG are constant in each copy, so a dense row is an index
+  // in the loop instead of a call that still carries the hash probe.
+  auto accumulate = [&]<bool DirectB, bool DirectG>() {
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel
 #endif
@@ -879,11 +907,21 @@ std::vector<double> ringCountSums(const Topology &topo,
     for (int s = 0; s < n; ++s) {
       const int b0 = off[static_cast<std::size_t>(s)];
       const int b1 = off[static_cast<std::size_t>(s) + 1];
-      auto at = [&](int i, int j) { return bondAt(i, j); };
-      auto gat = [&](int i, int j) {
-        if (maxRing < 6) {
-          return 0.0;
+      auto at = [&](int i, int j) {
+        if constexpr (DirectB) {
+          return denseBond[nSz * static_cast<std::size_t>(i) +
+                           static_cast<std::size_t>(j)];
+        } else {
+          return bondAt(i, j);
         }
+      };
+      auto gat = [&](int i, int j) {
+        if constexpr (DirectG) {
+          return denseGap[nSz * static_cast<std::size_t>(i) +
+                          static_cast<std::size_t>(j)];
+        } else if (maxRing < 6) {
+          return 0.0;
+        } else {
         const int base = denseGapOf[static_cast<std::size_t>(i)];
         if (base >= 0) {
           const std::size_t at =
@@ -894,6 +932,7 @@ std::vector<double> ringCountSums(const Topology &topo,
         }
         double g = 0.0;
         return gaps.find(i, j, g) ? g : gapOf(i, j);
+        }
       };
       long double tri = 0.0L;
       long double sq = 0.0L;
@@ -1040,16 +1079,35 @@ std::vector<double> ringCountSums(const Topology &topo,
           }
           const double fsc = 1.0 - at(s, c);
           for (const Short &sh : shs) {
-            for (const Long &lg : lgs) {
-              if (sh.u >= lg.u || sh.u == lg.v) {
-                continue;
+            // One row for every long path that starts at sh.u. The probe
+            // below is the same bond the hash would return.
+            const int bondBase = denseBondOf[static_cast<std::size_t>(sh.u)];
+            const double *row =
+                bondBase >= 0 ? denseBond.data() + static_cast<std::size_t>(bondBase) : nullptr;
+            if (row != nullptr) {
+              for (const Long &lg : lgs) {
+                if (sh.u >= lg.u || sh.u == lg.v) {
+                  continue;
+                }
+                const double fad = 1.0 - row[static_cast<std::size_t>(lg.v)];
+                const double fab = 1.0 - row[static_cast<std::size_t>(lg.u)];
+                if (fad == 0.0 || fab == 0.0) {
+                  continue;
+                }
+                pent += static_cast<long double>(sh.w) * lg.w * fsc * fad * fab;
               }
-              const double fad = 1.0 - at(sh.u, lg.v);
-              const double fab = 1.0 - at(sh.u, lg.u);
-              if (fad == 0.0 || fab == 0.0) {
-                continue;
+            } else {
+              for (const Long &lg : lgs) {
+                if (sh.u >= lg.u || sh.u == lg.v) {
+                  continue;
+                }
+                const double fad = 1.0 - at(sh.u, lg.v);
+                const double fab = 1.0 - at(sh.u, lg.u);
+                if (fad == 0.0 || fab == 0.0) {
+                  continue;
+                }
+                pent += static_cast<long double>(sh.w) * lg.w * fsc * fad * fab;
               }
-              pent += static_cast<long double>(sh.w) * lg.w * fsc * fad * fab;
             }
           }
         }
@@ -1204,6 +1262,16 @@ std::vector<double> ringCountSums(const Topology &topo,
       part5[static_cast<std::size_t>(s)] = pent;
       part6[static_cast<std::size_t>(s)] = hex;
     }
+  }
+  };
+  if (directBond && directGap) {
+    accumulate.template operator()<true, true>();
+  } else if (directBond) {
+    accumulate.template operator()<true, false>();
+  } else if (directGap) {
+    accumulate.template operator()<false, true>();
+  } else {
+    accumulate.template operator()<false, false>();
   }
 
   long double tri = 0.0L;
