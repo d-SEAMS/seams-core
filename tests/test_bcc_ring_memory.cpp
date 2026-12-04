@@ -1,15 +1,18 @@
 // Copyright (c) d-SEAMS developers
-// A 432-atom body-centred cell at 3.5 A has 627824952 primitive rings.
-// Storing each ring is what coverage and quench ran out of memory on.
-// The count and the size histogram have to match that census under a
-// 6 GiB live-allocation budget the stored list cannot fit in, and ring 0
+// A 432-atom body-centred cell at 2.75 A has degree 88 and 51332472
+// primitive rings: 240192 of size 3, 1147608 of size 4, 48034944 of size
+// 5 and 1909728 of size 6. Degree above 64 and a count above 50000000 is
+// the dense path, so the histogram is the full count and the rings are
+// not stored. Storing each ring of that search peaked at 3091164692
+// tracked bytes. Two plain runs peaked at 86468992 and 86473072 tracked
+// bytes, under the 128 MiB ceiling. ru_maxrss on those runs was 146628 KB
+// and 146656 KB; the resident ceiling below is 400000 KB. Ring 0
 // has to be the first ring of the same search.
 //
-// The budget is the same 6 GiB the address-space cap used. Capping
-// RLIMIT_AS at that size makes AddressSanitizer fail its shadow mmap
-// before the search runs. This binary replaces the global operator new
-// and delete, counts the bytes those calls ask for, and throws
-// std::bad_alloc once the live total would pass the budget. Sanitizers
+// Capping RLIMIT_AS makes AddressSanitizer fail its shadow mmap before
+// the search runs. This binary replaces the global operator new and
+// delete, counts the bytes those calls ask for, and throws
+// std::bad_alloc once the live total would pass 512 MiB. Sanitizers
 // keep their own malloc. The counter does not include a direct malloc:
 // the quench neighbour list goes through linkcell, and that crate
 // allocates with the system allocator. ru_maxrss still sees those bytes
@@ -38,7 +41,11 @@
 
 namespace {
 
-constexpr std::size_t kBudgetBytes = static_cast<std::size_t>(6) * 1024 * 1024 * 1024;
+// 512 MiB is under the stored list (3091164692 tracked bytes) and well
+// above the counting path. 128 MiB is the ceiling that path has to stay
+// under, in every build.
+constexpr std::size_t kBudgetBytes = static_cast<std::size_t>(512) * 1024 * 1024;
+constexpr std::size_t kTrackedCeilingBytes = static_cast<std::size_t>(128) * 1024 * 1024;
 
 struct Block {
   std::size_t bytes;
@@ -48,10 +55,12 @@ struct Block {
 std::atomic<std::size_t> g_live{0};
 std::atomic<std::size_t> g_peak{0};
 
-void note_peak() noexcept {
-  const std::size_t now = g_live.load(std::memory_order_relaxed);
+// The CAS that reserved `next` publishes that post-add total. Reading
+// g_live again after malloc would race with another thread's free or
+// reserve.
+void note_peak(std::size_t next) noexcept {
   std::size_t prev = g_peak.load(std::memory_order_relaxed);
-  while (now > prev && !g_peak.compare_exchange_weak(prev, now, std::memory_order_relaxed)) {
+  while (next > prev && !g_peak.compare_exchange_weak(prev, next, std::memory_order_relaxed)) {
   }
 }
 
@@ -61,7 +70,9 @@ bool reserve(std::size_t bytes) noexcept {
     if (bytes > kBudgetBytes || now > kBudgetBytes - bytes) {
       return false;
     }
-    if (g_live.compare_exchange_weak(now, now + bytes, std::memory_order_relaxed)) {
+    const std::size_t next = now + bytes;
+    if (g_live.compare_exchange_weak(now, next, std::memory_order_relaxed)) {
+      note_peak(next);
       return true;
     }
   }
@@ -103,7 +114,6 @@ Fit place(std::size_t bytes, std::size_t alignment, void *&out) {
   auto *block = reinterpret_cast<Block *>(user_addr - header);
   block->bytes = bytes;
   block->skew = static_cast<std::size_t>(user_addr - raw_addr);
-  note_peak();
   out = reinterpret_cast<void *>(user_addr);
   return Fit::Ok;
 }
@@ -149,8 +159,7 @@ void require_ok(seams_status rc) {
 // AddressSanitizer's resident set includes its shadow and quarantine, so
 // ru_maxrss is not the allocation this test is bounding. The live-byte
 // budget above is the check that still runs there. Elsewhere ru_maxrss
-// is the process high-water mark, malloc included, and the old ceiling
-// stays.
+// is the process high-water mark, malloc included.
 #if defined(__SANITIZE_ADDRESS__)
 #define SEAMS_RING_MEMORY_ASAN 1
 #elif defined(__has_feature)
@@ -267,7 +276,7 @@ TEST_CASE("a four-cycle is still the stored ring list", "[bcc_rings]") {
   seams_system_destroy(sys);
 }
 
-TEST_CASE("body-centred cutoff rings are counted under a 6 GiB cap", "[bcc_rings]") {
+TEST_CASE("body-centred cutoff rings are counted under a 512 MiB cap", "[bcc_rings]") {
   constexpr int cells = 6;
   constexpr double origin = -0.31;
   constexpr double length = 7.438;
@@ -287,6 +296,7 @@ TEST_CASE("body-centred cutoff rings are counted under a 6 GiB cap", "[bcc_rings
   const std::size_t n = xyz.size() / 3;
   REQUIRE(n == 432);
   const double box[9] = {origin, origin, origin, length, length, length, 0, 0, 0};
+  constexpr double cutoff = 2.75;
 
   require_ok(seams_set_num_threads(1));
   seams_system *sys = seams_system_create();
@@ -294,7 +304,7 @@ TEST_CASE("body-centred cutoff rings are counted under a 6 GiB cap", "[bcc_rings
   require_ok(seams_system_set_atoms(sys, xyz.data(), n, box, 9, nullptr, nullptr));
 
   seams_neighbours *nb = nullptr;
-  require_ok(seams_neighbours_build(sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, &nb));
+  require_ok(seams_neighbours_build(sys, cutoff, 0, SEAMS_GRAPH_CUTOFF, &nb));
   std::size_t n_off = 0;
   std::size_t nnz = 0;
   require_ok(seams_neighbours_copy(nb, nullptr, 0, &n_off, nullptr, 0, &nnz));
@@ -306,18 +316,18 @@ TEST_CASE("body-centred cutoff rings are counted under a 6 GiB cap", "[bcc_rings
   for (int i = 0; i + 1 < static_cast<int>(offsets.size()); ++i) {
     max_deg = std::max(max_deg, offsets[static_cast<std::size_t>(i) + 1] - offsets[static_cast<std::size_t>(i)]);
   }
-  REQUIRE(max_deg == 168);
+  REQUIRE(max_deg == 88);
 
   seams_rings *rings = nullptr;
-  require_ok(seams_rings_find(sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, 6, &rings));
+  require_ok(seams_rings_find(sys, cutoff, 0, SEAMS_GRAPH_CUTOFF, 6, &rings));
   int hist[8] = {};
   require_ok(seams_rings_histogram(rings, hist, 8));
-  REQUIRE(hist[3] == 1071360);
-  REQUIRE(hist[4] == 12541176);
-  REQUIRE(hist[5] == 614212416);
-  REQUIRE(hist[6] == 0);
-  const int total = hist[3] + hist[4] + hist[5];
-  REQUIRE(total == 627824952);
+  REQUIRE(hist[3] == 240192);
+  REQUIRE(hist[4] == 1147608);
+  REQUIRE(hist[5] == 48034944);
+  REQUIRE(hist[6] == 1909728);
+  const int total = hist[3] + hist[4] + hist[5] + hist[6];
+  REQUIRE(total == 51332472);
   REQUIRE(seams_rings_count(rings) == total);
   std::size_t n_rings = 0;
   require_ok(seams_rings_nrings(rings, &n_rings));
@@ -334,18 +344,18 @@ TEST_CASE("body-centred cutoff rings are counted under a 6 GiB cap", "[bcc_rings
   int rings_raw[8] = {};
   int rings_q[8] = {};
   int h_raw = 0, h_q = 0, h_delta = 0, ring_delta = 0, class_delta = 0;
-  require_ok(seams_quenched_analysis(sys, identity_quench, nullptr, 3.5, 0, SEAMS_GRAPH_CUTOFF, 6, 1, 2,
+  require_ok(seams_quenched_analysis(sys, identity_quench, nullptr, cutoff, 0, SEAMS_GRAPH_CUTOFF, 6, 1, 2,
                                      2.42, 30.0, raw.data(), raw.size(), quenched.data(), quenched.size(),
                                      counts_raw, counts_q, rings_raw, rings_q, 7, &h_raw, &h_q, &h_delta,
                                      &ring_delta, &class_delta));
-  REQUIRE(rings_raw[3] == 1071360);
-  REQUIRE(rings_raw[4] == 12541176);
-  REQUIRE(rings_raw[5] == 614212416);
-  REQUIRE(rings_raw[6] == 0);
+  REQUIRE(rings_raw[3] == 240192);
+  REQUIRE(rings_raw[4] == 1147608);
+  REQUIRE(rings_raw[5] == 48034944);
+  REQUIRE(rings_raw[6] == 1909728);
   REQUIRE(rings_q[3] == rings_raw[3]);
   REQUIRE(rings_q[4] == rings_raw[4]);
   REQUIRE(rings_q[5] == rings_raw[5]);
-  REQUIRE(rings_q[6] == 0);
+  REQUIRE(rings_q[6] == rings_raw[6]);
   REQUIRE(ring_delta == 0);
 
   std::vector<char> mask(n, 0);
@@ -362,14 +372,15 @@ TEST_CASE("body-centred cutoff rings are counted under a 6 GiB cap", "[bcc_rings
   std::fflush(stderr);
   REQUIRE(tracked > 0);
   REQUIRE(tracked < kBudgetBytes);
-  REQUIRE(tracked < static_cast<std::size_t>(2000000) * 1024);
+  REQUIRE(tracked < kTrackedCeilingBytes);
 
 #ifndef SEAMS_RING_MEMORY_ASAN
   const long rss_kb = peak_rss_kb();
   std::fprintf(stderr, "peak_rss_kb %ld\n", rss_kb);
   std::fflush(stderr);
   REQUIRE(rss_kb > 0);
-  REQUIRE(rss_kb < 2000000);
+  // Measured 146656 KB. The ceiling leaves room for the allocator.
+  REQUIRE(rss_kb < 400000);
 #endif
 
   seams_rings_destroy(rings);
