@@ -177,6 +177,11 @@ ringSizeHistogram(const std::vector<std::vector<int>> &rings, int maxDepth);
 void ringSizeCounts(const std::vector<int> &offsets, const std::vector<int> &cols,
                     int maxDepth, int *counts, int countsLen);
 
+//! The same counts as ringNetwork(nList, maxDepth). The returned vector has
+//! maxDepth + 1 entries and the rings themselves are not gathered.
+[[nodiscard]] std::vector<int>
+ringCensusCounts(const std::vector<std::vector<int>> &nList, int maxDepth);
+
 //! The same ring set, built with a bounded ball at every vertex and a
 //! primitivity test of every pair. ringNetwork leaves that table out when
 //! the largest ring is at most 7, because a strict shortcut is then a walk
