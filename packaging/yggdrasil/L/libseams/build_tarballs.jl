@@ -42,6 +42,12 @@ if [[ "${target}" == *apple* ]]; then
 fi
 export PATH="${host_bindir}:${PATH}"
 cmake --version
+# Meson does not re-apply wrap patches once the subproject directory
+# already contains meson.build. The release archive pre-seeds that
+# directory, so copy the overlay the same way the Nix recipe does.
+if [[ -d subprojects/backward-cpp-1.6 ]]; then
+    cp subprojects/packagefiles/backward-cpp/* subprojects/backward-cpp-1.6/
+fi
 # The nested Chemfiles install uses the private prefix selected by Meson.
 sed '/^ *set(CMAKE_INSTALL_PREFIX /d' "${CMAKE_TARGET_TOOLCHAIN}" > seams-chemfiles-toolchain.cmake
 cat > seams-chemfiles-cross.ini <<EOF
