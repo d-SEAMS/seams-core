@@ -174,7 +174,12 @@ long peak_rss_kb() {
   if (getrusage(RUSAGE_SELF, &usage) != 0) {
     return -1;
   }
+#if defined(__APPLE__)
+  // ru_maxrss is bytes on Darwin/Apple platforms, kilobytes everywhere else.
+  return usage.ru_maxrss / 1024;
+#else
   return usage.ru_maxrss;
+#endif
 }
 #endif
 
