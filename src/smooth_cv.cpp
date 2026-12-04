@@ -853,7 +853,25 @@ std::vector<double> ringCountSums(const Topology &topo,
       ball[static_cast<std::size_t>(i)] = static_cast<int>(bfs.size()) - 1;
       wipe();
     }
-    gaps.reset(ball);
+    // A row copied into the plain matrix is not hashed as well. The probe
+    // reads the matrix, and an empty hash row is what a miss would return.
+    std::vector<int> gapDegree(nSz, 0);
+    {
+      std::size_t bytes = denseBytes;
+      for (int i = 0; i < n; ++i) {
+        const int count = ball[static_cast<std::size_t>(i)];
+        const bool room =
+            count > 0 &&
+            static_cast<std::size_t>(count) * 4u > static_cast<std::size_t>(n) &&
+            bytes + nSz * sizeof(double) <= kDenseCap;
+        if (room) {
+          bytes += nSz * sizeof(double);
+        } else {
+          gapDegree[static_cast<std::size_t>(i)] = count;
+        }
+      }
+    }
+    gaps.reset(gapDegree);
     for (int i = 0; i < n; ++i) {
       walk(i);
       const int base = denseBase(denseGap, ball[static_cast<std::size_t>(i)]);
@@ -868,7 +886,9 @@ std::vector<double> ringCountSums(const Topology &topo,
           continue;
         }
         const double g = gapOf(i, j);
-        gaps.insert(i, j, g);
+        if (base < 0) {
+          gaps.insert(i, j, g);
+        }
         if (base >= 0) {
           const std::size_t at =
               static_cast<std::size_t>(base) + static_cast<std::size_t>(j);
@@ -901,6 +921,55 @@ std::vector<double> ringCountSums(const Topology &topo,
   {
     std::vector<double> brow(static_cast<std::size_t>(n), 0.0);
     std::vector<int> browTouch;
+    int browBuilt = -1;
+    // One scratch copy per thread. Bins are cleared after the source, so a
+    // later source does not walk the atoms that received no path.
+    struct P2 {
+      int u;
+      int c;
+      double w;
+    };
+    struct Short {
+      int u;
+      double w;
+    };
+    struct Long {
+      int u;
+      int v;
+      double w;
+    };
+    std::vector<P2> paths;
+    std::vector<int> head(static_cast<std::size_t>(span), -1);
+    std::vector<int> link;
+    std::vector<int> touched;
+    std::vector<int> idx;
+    std::vector<std::vector<Short>> shorts(static_cast<std::size_t>(span));
+    std::vector<std::vector<Long>> longs(static_cast<std::size_t>(span));
+    std::vector<int> shortTouch;
+    std::vector<int> longTouch;
+    // Hexagon paths reuse the long-path bins after those bins are cleared.
+    std::vector<int> hexTouch;
+    auto bondLine = [&](int b) -> const double * {
+      const int bondRow = denseBondOf[static_cast<std::size_t>(b)];
+      if (bondRow >= 0) {
+        return denseBond.data() + static_cast<std::size_t>(bondRow);
+      }
+      if (browBuilt == b) {
+        return brow.data();
+      }
+      for (const int nb : browTouch) {
+        brow[static_cast<std::size_t>(nb)] = 0.0;
+      }
+      browTouch.clear();
+      for (int na = off[static_cast<std::size_t>(b)];
+           na < off[static_cast<std::size_t>(b) + 1]; ++na) {
+        const int nb = col[static_cast<std::size_t>(na)];
+        brow[static_cast<std::size_t>(nb)] = wcol[static_cast<std::size_t>(na)];
+        browTouch.push_back(nb);
+      }
+      browBuilt = b;
+      return brow.data();
+    };
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp for schedule(dynamic, 1)
 #endif
@@ -922,16 +991,16 @@ std::vector<double> ringCountSums(const Topology &topo,
         } else if (maxRing < 6) {
           return 0.0;
         } else {
-        const int base = denseGapOf[static_cast<std::size_t>(i)];
-        if (base >= 0) {
-          const std::size_t at =
-              static_cast<std::size_t>(base) + static_cast<std::size_t>(j);
-          if (denseGapOn[at] != 0) {
-            return denseGap[at];
+          const int base = denseGapOf[static_cast<std::size_t>(i)];
+          if (base >= 0) {
+            const std::size_t at =
+                static_cast<std::size_t>(base) + static_cast<std::size_t>(j);
+            if (denseGapOn[at] != 0) {
+              return denseGap[at];
+            }
           }
-        }
-        double g = 0.0;
-        return gaps.find(i, j, g) ? g : gapOf(i, j);
+          double g = 0.0;
+          return gaps.find(i, j, g) ? g : gapOf(i, j);
         }
       };
       long double tri = 0.0L;
@@ -955,12 +1024,8 @@ std::vector<double> ringCountSums(const Topology &topo,
         }
       }
       if (maxRing >= 4) {
-        struct P2 {
-          int u;
-          int c;
-          double w;
-        };
-        std::vector<P2> paths;
+        paths.clear();
+        touched.clear();
         for (int ia = b0; ia < b1; ++ia) {
           const int u = col[static_cast<std::size_t>(ia)];
           const double su = at(s, u);
@@ -977,9 +1042,7 @@ std::vector<double> ringCountSums(const Topology &topo,
             paths.push_back({u, c, su * suc});
           }
         }
-        std::vector<int> head(static_cast<std::size_t>(span), -1);
-        std::vector<int> link(paths.size());
-        std::vector<int> touched;
+        link.resize(paths.size());
         for (int i = 0; i < static_cast<int>(paths.size()); ++i) {
           const int c = paths[static_cast<std::size_t>(i)].c;
           if (head[static_cast<std::size_t>(c)] < 0) {
@@ -988,7 +1051,6 @@ std::vector<double> ringCountSums(const Topology &topo,
           link[static_cast<std::size_t>(i)] = head[static_cast<std::size_t>(c)];
           head[static_cast<std::size_t>(c)] = i;
         }
-        std::vector<int> idx;
         for (const int c : touched) {
           idx.clear();
           for (int i = head[static_cast<std::size_t>(c)]; i >= 0;
@@ -1017,17 +1079,8 @@ std::vector<double> ringCountSums(const Topology &topo,
         }
       }
       if (maxRing >= 5) {
-        struct Short {
-          int u;
-          double w;
-        };
-        struct Long {
-          int u;
-          int v;
-          double w;
-        };
-        std::vector<std::vector<Short>> shorts(static_cast<std::size_t>(span));
-        std::vector<std::vector<Long>> longs(static_cast<std::size_t>(span));
+        shortTouch.clear();
+        longTouch.clear();
         for (int ia = b0; ia < b1; ++ia) {
           const int u = col[static_cast<std::size_t>(ia)];
           const double su = at(s, u);
@@ -1039,6 +1092,9 @@ std::vector<double> ringCountSums(const Topology &topo,
             const int c = col[static_cast<std::size_t>(ib)];
             if (c <= s || c == u || at(u, c) == 0.0 || 1.0 - at(s, c) == 0.0) {
               continue;
+            }
+            if (shorts[static_cast<std::size_t>(c)].empty()) {
+              shortTouch.push_back(c);
             }
             shorts[static_cast<std::size_t>(c)].push_back({u, su * at(u, c)});
           }
@@ -1066,15 +1122,19 @@ std::vector<double> ringCountSums(const Topology &topo,
                   at(v, c) == 0.0 || 1.0 - at(u, c) == 0.0) {
                 continue;
               }
+              if (longs[static_cast<std::size_t>(c)].empty()) {
+                longTouch.push_back(c);
+              }
               longs[static_cast<std::size_t>(c)].push_back(
                   {u, v, left * at(v, c) * (1.0 - at(u, c))});
             }
           }
         }
-        for (int c = 0; c < span; ++c) {
+        std::sort(shortTouch.begin(), shortTouch.end());
+        for (const int c : shortTouch) {
           const auto &shs = shorts[static_cast<std::size_t>(c)];
           const auto &lgs = longs[static_cast<std::size_t>(c)];
-          if (shs.empty() || lgs.empty()) {
+          if (lgs.empty()) {
             continue;
           }
           const double fsc = 1.0 - at(s, c);
@@ -1111,13 +1171,14 @@ std::vector<double> ringCountSums(const Topology &topo,
             }
           }
         }
+        for (const int c : shortTouch) {
+          shorts[static_cast<std::size_t>(c)].clear();
+        }
+        for (const int c : longTouch) {
+          longs[static_cast<std::size_t>(c)].clear();
+        }
         if (maxRing >= 6) {
-          struct Node {
-            int u;
-            int v;
-            double w;
-          };
-          std::vector<std::vector<Node>> bucket(static_cast<std::size_t>(span));
+          hexTouch.clear();
           for (int ia = b0; ia < b1; ++ia) {
             const int u = col[static_cast<std::size_t>(ia)];
             const double su = at(s, u);
@@ -1140,21 +1201,27 @@ std::vector<double> ringCountSums(const Topology &topo,
                     at(v, c) == 0.0 || 1.0 - at(u, c) == 0.0) {
                   continue;
                 }
-                bucket[static_cast<std::size_t>(c)].push_back(
+                if (longs[static_cast<std::size_t>(c)].empty()) {
+                  hexTouch.push_back(c);
+                }
+                longs[static_cast<std::size_t>(c)].push_back(
                     {u, v, left * at(v, c) * (1.0 - at(u, c))});
               }
             }
           }
-          for (int c = 0; c < span; ++c) {
-            auto &ps = bucket[static_cast<std::size_t>(c)];
+          std::sort(hexTouch.begin(), hexTouch.end());
+          for (const int c : hexTouch) {
+            auto &ps = longs[static_cast<std::size_t>(c)];
             if (ps.size() < 2) {
+              ps.clear();
               continue;
             }
             const double gsc = gat(s, c);
             if (gsc == 0.0) {
+              ps.clear();
               continue;
             }
-            std::sort(ps.begin(), ps.end(), [](const Node &a, const Node &b) {
+            std::sort(ps.begin(), ps.end(), [](const Long &a, const Long &b) {
               return a.u < b.u || (a.u == b.u && a.v < b.v);
             });
             std::vector<int> group;
@@ -1217,21 +1284,7 @@ std::vector<double> ringCountSums(const Topology &topo,
                   if (gbe == 0.0) {
                     continue;
                   }
-                  const int bondRow = denseBondOf[static_cast<std::size_t>(b)];
-                  const double *row = nullptr;
-                  if (bondRow >= 0) {
-                    row = denseBond.data() + static_cast<std::size_t>(bondRow);
-                  } else {
-                    browTouch.clear();
-                    for (int na = off[static_cast<std::size_t>(b)];
-                         na < off[static_cast<std::size_t>(b) + 1]; ++na) {
-                      const int nb = col[static_cast<std::size_t>(na)];
-                      brow[static_cast<std::size_t>(nb)] =
-                          wcol[static_cast<std::size_t>(na)];
-                      browTouch.push_back(nb);
-                    }
-                    row = brow.data();
-                  }
+                  const double *row = bondLine(b);
                   double sub = 0.0;
                   double gb = 0.0;
                   for (int k = 0; k < static_cast<int>(ds.size()); ++k) {
@@ -1242,11 +1295,6 @@ std::vector<double> ringCountSums(const Topology &topo,
                     }
                     sub += term * row[static_cast<std::size_t>(d)];
                   }
-                  if (bondRow < 0) {
-                    for (const int nb : browTouch) {
-                      brow[static_cast<std::size_t>(nb)] = 0.0;
-                    }
-                  }
                   acc += ps[static_cast<std::size_t>(i)].w * gbe *
                          (sumg - gb - sub);
                 }
@@ -1254,6 +1302,7 @@ std::vector<double> ringCountSums(const Topology &topo,
               }
             }
             hex += joined * gsc;
+            ps.clear();
           }
         }
       }
