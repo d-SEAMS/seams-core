@@ -680,241 +680,22 @@ struct IdPairs {
   }
 };
 
-// The weight of a simple cycle is its bond product times (1 - s) for every
-// pair at ring distance 2 and G for every pair at ring distance 3.
-// G(i, j) = (1 - s_ij) * prod (1 - s_ik * s_kj) over common neighbours k.
-// For a cycle of length at most 6 those are all the shortcuts, so the sum
-// equals the ring-count value of the retained search. Each cycle is added
-// once, at its lowest vertex. A bond of weight 0 is left out of the walk:
-// it kills any cycle that uses it, and a shortcut through it contributes 1.
-// Sources do not share terms. Their long-double partials are added in index
-// order, so the double result does not depend on how many threads run.
-// Bond weights and G are stored on each vertex's nonzero neighbourhood out
-// to distance 3. The memory follows that ball, not a dense pair matrix.
-std::vector<double> ringCountSums(const Topology &topo,
-                                  const std::vector<double> &weight,
-                                  int maxRing) {
-  const int n = topo.nAtoms;
-  std::vector<double> out(static_cast<std::size_t>(std::max(maxRing, 0)) + 1,
-                          0.0);
-  if (n < 3 || maxRing < 3) {
-    return out;
-  }
-  std::vector<int> off(static_cast<std::size_t>(n) + 1, 0);
-  std::vector<int> col;
-  std::vector<double> wcol;
-  col.reserve(weight.size() * 2);
-  wcol.reserve(weight.size() * 2);
-  for (int i = 0; i < n; ++i) {
-    for (int a = topo.adjOff[static_cast<std::size_t>(i)];
-         a < topo.adjOff[static_cast<std::size_t>(i) + 1]; ++a) {
-      const double w = weight[static_cast<std::size_t>(
-          topo.adjEdge[static_cast<std::size_t>(a)])];
-      if (w != 0.0) {
-        col.push_back(topo.adjAtom[static_cast<std::size_t>(a)]);
-        wcol.push_back(w);
-      }
-    }
-    off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
-  }
-  IdPairs bonds;
-  std::vector<int> degree(static_cast<std::size_t>(n), 0);
-  for (int i = 0; i < n; ++i) {
-    degree[static_cast<std::size_t>(i)] =
-        off[static_cast<std::size_t>(i) + 1] - off[static_cast<std::size_t>(i)];
-  }
-  // A hash slot is an id, a double and an empty neighbour, about four
-  // doubles. A plain row of n doubles is smaller than that once the row
-  // holds more than n/4 entries, and a missing bond is 0 either way.
-  // The cap keeps a large sparse frame on the neighbourhood table.
-  // A row that is stored densely is not also hashed: the plain row is the
-  // value a probe would have returned. When every row is dense they sit at
-  // i * n, so a lookup is an index and not a reload of the base.
-  constexpr std::size_t kDenseCap = std::size_t{64} * 1024u * 1024u;
-  const std::size_t nSz = static_cast<std::size_t>(n);
-  std::size_t denseBytes = 0;
-  auto denseBase = [&](std::vector<double> &rows, int count) -> int {
-    if (count <= 0 ||
-        static_cast<std::size_t>(count) * 4u <= static_cast<std::size_t>(n)) {
-      return -1;
-    }
-    const std::size_t bytes = static_cast<std::size_t>(n) * sizeof(double);
-    if (denseBytes + bytes > kDenseCap) {
-      return -1;
-    }
-    const int base = static_cast<int>(rows.size());
-    rows.resize(rows.size() + static_cast<std::size_t>(n), 0.0);
-    denseBytes += bytes;
-    return base;
-  };
-  std::vector<int> denseBondOf(nSz, -1);
-  std::vector<double> denseBond;
-  std::vector<int> hashDegree(nSz, 0);
-  for (int i = 0; i < n; ++i) {
-    const int base = denseBase(denseBond, degree[static_cast<std::size_t>(i)]);
-    if (base < 0) {
-      hashDegree[static_cast<std::size_t>(i)] = degree[static_cast<std::size_t>(i)];
-      continue;
-    }
-    denseBondOf[static_cast<std::size_t>(i)] = base;
-    for (int a = off[static_cast<std::size_t>(i)];
-         a < off[static_cast<std::size_t>(i) + 1]; ++a) {
-      denseBond[static_cast<std::size_t>(base) +
-                static_cast<std::size_t>(col[static_cast<std::size_t>(a)])] =
-          wcol[static_cast<std::size_t>(a)];
-    }
-  }
-  bool directBond = n > 0 && denseBond.size() == nSz * nSz;
-  for (int i = 0; i < n && directBond; ++i) {
-    directBond = denseBondOf[static_cast<std::size_t>(i)] == i * n;
-  }
-  bonds.reset(hashDegree);
-  for (int i = 0; i < n; ++i) {
-    if (denseBondOf[static_cast<std::size_t>(i)] >= 0) {
-      continue;
-    }
-    for (int a = off[static_cast<std::size_t>(i)];
-         a < off[static_cast<std::size_t>(i) + 1]; ++a) {
-      bonds.insert(i, col[static_cast<std::size_t>(a)],
-                   wcol[static_cast<std::size_t>(a)]);
-    }
-  }
-  auto bondAt = [&](int i, int j) {
-    if (directBond) {
-      return denseBond[nSz * static_cast<std::size_t>(i) +
-                       static_cast<std::size_t>(j)];
-    }
-    const int base = denseBondOf[static_cast<std::size_t>(i)];
-    if (base >= 0) {
-      return denseBond[static_cast<std::size_t>(base) +
-                       static_cast<std::size_t>(j)];
-    }
-    double v = 0.0;
-    return bonds.find(i, j, v) ? v : 0.0;
-  };
-  // Same product, in the same neighbour order, as the dense gap table.
-  auto gapOf = [&](int i, int j) {
-    double open = 1.0 - bondAt(i, j);
-    if (open == 0.0) {
-      return 0.0;
-    }
-    for (int b = off[static_cast<std::size_t>(j)];
-         b < off[static_cast<std::size_t>(j) + 1]; ++b) {
-      const double bik = bondAt(i, col[static_cast<std::size_t>(b)]);
-      if (bik == 0.0) {
-        continue;
-      }
-      open *= 1.0 - bik * wcol[static_cast<std::size_t>(b)];
-      if (open == 0.0) {
-        break;
-      }
-    }
-    return open;
-  };
-  IdPairs gaps;
-  bool directGap = false;
-  // A stored 0 is a real G. An unstored pair is not, so a dense gap row
-  // carries a flag for each entry it holds.
-  std::vector<int> denseGapOf(static_cast<std::size_t>(n), -1);
-  std::vector<double> denseGap;
-  std::vector<char> denseGapOn;
-  if (maxRing >= 6) {
-    std::vector<int> dist(static_cast<std::size_t>(n), -1);
-    std::vector<int> bfs;
-    std::vector<int> ball(static_cast<std::size_t>(n), 0);
-    auto walk = [&](int i) {
-      bfs.clear();
-      dist[static_cast<std::size_t>(i)] = 0;
-      bfs.push_back(i);
-      for (std::size_t q = 0; q < bfs.size(); ++q) {
-        const int u = bfs[q];
-        if (dist[static_cast<std::size_t>(u)] == 3) {
-          continue;
-        }
-        for (int a = off[static_cast<std::size_t>(u)];
-             a < off[static_cast<std::size_t>(u) + 1]; ++a) {
-          const int v = col[static_cast<std::size_t>(a)];
-          if (dist[static_cast<std::size_t>(v)] >= 0) {
-            continue;
-          }
-          dist[static_cast<std::size_t>(v)] =
-              dist[static_cast<std::size_t>(u)] + 1;
-          bfs.push_back(v);
-        }
-      }
-    };
-    auto wipe = [&]() {
-      for (const int v : bfs) {
-        dist[static_cast<std::size_t>(v)] = -1;
-      }
-    };
-    for (int i = 0; i < n; ++i) {
-      walk(i);
-      ball[static_cast<std::size_t>(i)] = static_cast<int>(bfs.size()) - 1;
-      wipe();
-    }
-    // A row copied into the plain matrix is not hashed as well. The probe
-    // reads the matrix, and an empty hash row is what a miss would return.
-    std::vector<int> gapDegree(nSz, 0);
-    {
-      std::size_t bytes = denseBytes;
-      for (int i = 0; i < n; ++i) {
-        const int count = ball[static_cast<std::size_t>(i)];
-        const bool room =
-            count > 0 &&
-            static_cast<std::size_t>(count) * 4u > static_cast<std::size_t>(n) &&
-            bytes + nSz * sizeof(double) <= kDenseCap;
-        if (room) {
-          bytes += nSz * sizeof(double);
-        } else {
-          gapDegree[static_cast<std::size_t>(i)] = count;
-        }
-      }
-    }
-    gaps.reset(gapDegree);
-    for (int i = 0; i < n; ++i) {
-      walk(i);
-      const int base = denseBase(denseGap, ball[static_cast<std::size_t>(i)]);
-      if (base >= 0) {
-        denseGapOf[static_cast<std::size_t>(i)] = base;
-        if (denseGapOn.size() < denseGap.size()) {
-          denseGapOn.resize(denseGap.size(), 0);
-        }
-      }
-      for (const int j : bfs) {
-        if (j == i) {
-          continue;
-        }
-        const double g = gapOf(i, j);
-        if (base < 0) {
-          gaps.insert(i, j, g);
-        }
-        if (base >= 0) {
-          const std::size_t at =
-              static_cast<std::size_t>(base) + static_cast<std::size_t>(j);
-          denseGap[at] = g;
-          denseGapOn[at] = 1;
-        }
-      }
-      wipe();
-    }
-    directGap = n > 0 && denseGap.size() == nSz * nSz;
-    for (int i = 0; i < n && directGap; ++i) {
-      // A full distance-3 ball stores every off-diagonal G, so the flag
-      // byte is set wherever a lookup can ask.
-      directGap = denseGapOf[static_cast<std::size_t>(i)] == i * n &&
-                  ball[static_cast<std::size_t>(i)] == n - 1;
-    }
-  }
-
-  std::vector<long double> part3(static_cast<std::size_t>(n), 0.0L);
-  std::vector<long double> part4(static_cast<std::size_t>(n), 0.0L);
-  std::vector<long double> part5(static_cast<std::size_t>(n), 0.0L);
-  std::vector<long double> part6(static_cast<std::size_t>(n), 0.0L);
+// DirectB and DirectG are constant in each copy, so a dense row is an index
+// in the loop instead of a call that still carries the hash probe.
+// Clang rejects an OpenMP region inside a generic lambda when a nested
+// lambda names a local of the enclosing function. This template takes those
+// values as arguments, so the parallel region is the template's own.
+template <bool DirectB, bool DirectG, class BondAt, class GapOf>
+static void accumulateRingCounts(
+    int n, const std::vector<int> &off, const std::vector<int> &col,
+    const std::vector<double> &wcol, const std::vector<int> &denseBondOf,
+    const std::vector<double> &denseBond, std::size_t nSz, int maxRing,
+    const std::vector<int> &denseGapOf, const std::vector<double> &denseGap,
+    const std::vector<char> &denseGapOn, const IdPairs &gaps,
+    const BondAt &bondAt, const GapOf &gapOf,
+    std::vector<long double> &part3, std::vector<long double> &part4,
+    std::vector<long double> &part5, std::vector<long double> &part6) {
   const int span = n;
-  // DirectB / DirectG are constant in each copy, so a dense row is an index
-  // in the loop instead of a call that still carries the hash probe.
-  auto accumulate = [&]<bool DirectB, bool DirectG>() {
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel
 #endif
@@ -1312,15 +1093,252 @@ std::vector<double> ringCountSums(const Topology &topo,
       part6[static_cast<std::size_t>(s)] = hex;
     }
   }
+}
+
+// The weight of a simple cycle is its bond product times (1 - s) for every
+// pair at ring distance 2 and G for every pair at ring distance 3.
+// G(i, j) = (1 - s_ij) * prod (1 - s_ik * s_kj) over common neighbours k.
+// For a cycle of length at most 6 those are all the shortcuts, so the sum
+// equals the ring-count value of the retained search. Each cycle is added
+// once, at its lowest vertex. A bond of weight 0 is left out of the walk:
+// it kills any cycle that uses it, and a shortcut through it contributes 1.
+// Sources do not share terms. Their long-double partials are added in index
+// order, so the double result does not depend on how many threads run.
+// Bond weights and G are stored on each vertex's nonzero neighbourhood out
+// to distance 3. The memory follows that ball, not a dense pair matrix.
+std::vector<double> ringCountSums(const Topology &topo,
+                                  const std::vector<double> &weight,
+                                  int maxRing) {
+  const int n = topo.nAtoms;
+  std::vector<double> out(static_cast<std::size_t>(std::max(maxRing, 0)) + 1,
+                          0.0);
+  if (n < 3 || maxRing < 3) {
+    return out;
+  }
+  std::vector<int> off(static_cast<std::size_t>(n) + 1, 0);
+  std::vector<int> col;
+  std::vector<double> wcol;
+  col.reserve(weight.size() * 2);
+  wcol.reserve(weight.size() * 2);
+  for (int i = 0; i < n; ++i) {
+    for (int a = topo.adjOff[static_cast<std::size_t>(i)];
+         a < topo.adjOff[static_cast<std::size_t>(i) + 1]; ++a) {
+      const double w = weight[static_cast<std::size_t>(
+          topo.adjEdge[static_cast<std::size_t>(a)])];
+      if (w != 0.0) {
+        col.push_back(topo.adjAtom[static_cast<std::size_t>(a)]);
+        wcol.push_back(w);
+      }
+    }
+    off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
+  }
+  IdPairs bonds;
+  std::vector<int> degree(static_cast<std::size_t>(n), 0);
+  for (int i = 0; i < n; ++i) {
+    degree[static_cast<std::size_t>(i)] =
+        off[static_cast<std::size_t>(i) + 1] - off[static_cast<std::size_t>(i)];
+  }
+  // A hash slot is an id, a double and an empty neighbour, about four
+  // doubles. A plain row of n doubles is smaller than that once the row
+  // holds more than n/4 entries, and a missing bond is 0 either way.
+  // The cap keeps a large sparse frame on the neighbourhood table.
+  // A row that is stored densely is not also hashed: the plain row is the
+  // value a probe would have returned. When every row is dense they sit at
+  // i * n, so a lookup is an index and not a reload of the base.
+  constexpr std::size_t kDenseCap = std::size_t{64} * 1024u * 1024u;
+  const std::size_t nSz = static_cast<std::size_t>(n);
+  std::size_t denseBytes = 0;
+  auto denseBase = [&](std::vector<double> &rows, int count) -> int {
+    if (count <= 0 ||
+        static_cast<std::size_t>(count) * 4u <= static_cast<std::size_t>(n)) {
+      return -1;
+    }
+    const std::size_t bytes = static_cast<std::size_t>(n) * sizeof(double);
+    if (denseBytes + bytes > kDenseCap) {
+      return -1;
+    }
+    const int base = static_cast<int>(rows.size());
+    rows.resize(rows.size() + static_cast<std::size_t>(n), 0.0);
+    denseBytes += bytes;
+    return base;
+  };
+  std::vector<int> denseBondOf(nSz, -1);
+  std::vector<double> denseBond;
+  std::vector<int> hashDegree(nSz, 0);
+  for (int i = 0; i < n; ++i) {
+    const int base = denseBase(denseBond, degree[static_cast<std::size_t>(i)]);
+    if (base < 0) {
+      hashDegree[static_cast<std::size_t>(i)] = degree[static_cast<std::size_t>(i)];
+      continue;
+    }
+    denseBondOf[static_cast<std::size_t>(i)] = base;
+    for (int a = off[static_cast<std::size_t>(i)];
+         a < off[static_cast<std::size_t>(i) + 1]; ++a) {
+      denseBond[static_cast<std::size_t>(base) +
+                static_cast<std::size_t>(col[static_cast<std::size_t>(a)])] =
+          wcol[static_cast<std::size_t>(a)];
+    }
+  }
+  bool directBond = n > 0 && denseBond.size() == nSz * nSz;
+  for (int i = 0; i < n && directBond; ++i) {
+    directBond = denseBondOf[static_cast<std::size_t>(i)] == i * n;
+  }
+  bonds.reset(hashDegree);
+  for (int i = 0; i < n; ++i) {
+    if (denseBondOf[static_cast<std::size_t>(i)] >= 0) {
+      continue;
+    }
+    for (int a = off[static_cast<std::size_t>(i)];
+         a < off[static_cast<std::size_t>(i) + 1]; ++a) {
+      bonds.insert(i, col[static_cast<std::size_t>(a)],
+                   wcol[static_cast<std::size_t>(a)]);
+    }
+  }
+  auto bondAt = [&](int i, int j) {
+    if (directBond) {
+      return denseBond[nSz * static_cast<std::size_t>(i) +
+                       static_cast<std::size_t>(j)];
+    }
+    const int base = denseBondOf[static_cast<std::size_t>(i)];
+    if (base >= 0) {
+      return denseBond[static_cast<std::size_t>(base) +
+                       static_cast<std::size_t>(j)];
+    }
+    double v = 0.0;
+    return bonds.find(i, j, v) ? v : 0.0;
+  };
+  // Same product, in the same neighbour order, as the dense gap table.
+  auto gapOf = [&](int i, int j) {
+    double open = 1.0 - bondAt(i, j);
+    if (open == 0.0) {
+      return 0.0;
+    }
+    for (int b = off[static_cast<std::size_t>(j)];
+         b < off[static_cast<std::size_t>(j) + 1]; ++b) {
+      const double bik = bondAt(i, col[static_cast<std::size_t>(b)]);
+      if (bik == 0.0) {
+        continue;
+      }
+      open *= 1.0 - bik * wcol[static_cast<std::size_t>(b)];
+      if (open == 0.0) {
+        break;
+      }
+    }
+    return open;
+  };
+  IdPairs gaps;
+  bool directGap = false;
+  // A stored 0 is a real G. An unstored pair is not, so a dense gap row
+  // carries a flag for each entry it holds.
+  std::vector<int> denseGapOf(static_cast<std::size_t>(n), -1);
+  std::vector<double> denseGap;
+  std::vector<char> denseGapOn;
+  if (maxRing >= 6) {
+    std::vector<int> dist(static_cast<std::size_t>(n), -1);
+    std::vector<int> bfs;
+    std::vector<int> ball(static_cast<std::size_t>(n), 0);
+    auto walk = [&](int i) {
+      bfs.clear();
+      dist[static_cast<std::size_t>(i)] = 0;
+      bfs.push_back(i);
+      for (std::size_t q = 0; q < bfs.size(); ++q) {
+        const int u = bfs[q];
+        if (dist[static_cast<std::size_t>(u)] == 3) {
+          continue;
+        }
+        for (int a = off[static_cast<std::size_t>(u)];
+             a < off[static_cast<std::size_t>(u) + 1]; ++a) {
+          const int v = col[static_cast<std::size_t>(a)];
+          if (dist[static_cast<std::size_t>(v)] >= 0) {
+            continue;
+          }
+          dist[static_cast<std::size_t>(v)] =
+              dist[static_cast<std::size_t>(u)] + 1;
+          bfs.push_back(v);
+        }
+      }
+    };
+    auto wipe = [&]() {
+      for (const int v : bfs) {
+        dist[static_cast<std::size_t>(v)] = -1;
+      }
+    };
+    for (int i = 0; i < n; ++i) {
+      walk(i);
+      ball[static_cast<std::size_t>(i)] = static_cast<int>(bfs.size()) - 1;
+      wipe();
+    }
+    // A row copied into the plain matrix is not hashed as well. The probe
+    // reads the matrix, and an empty hash row is what a miss would return.
+    std::vector<int> gapDegree(nSz, 0);
+    {
+      std::size_t bytes = denseBytes;
+      for (int i = 0; i < n; ++i) {
+        const int count = ball[static_cast<std::size_t>(i)];
+        const bool room =
+            count > 0 &&
+            static_cast<std::size_t>(count) * 4u > static_cast<std::size_t>(n) &&
+            bytes + nSz * sizeof(double) <= kDenseCap;
+        if (room) {
+          bytes += nSz * sizeof(double);
+        } else {
+          gapDegree[static_cast<std::size_t>(i)] = count;
+        }
+      }
+    }
+    gaps.reset(gapDegree);
+    for (int i = 0; i < n; ++i) {
+      walk(i);
+      const int base = denseBase(denseGap, ball[static_cast<std::size_t>(i)]);
+      if (base >= 0) {
+        denseGapOf[static_cast<std::size_t>(i)] = base;
+        if (denseGapOn.size() < denseGap.size()) {
+          denseGapOn.resize(denseGap.size(), 0);
+        }
+      }
+      for (const int j : bfs) {
+        if (j == i) {
+          continue;
+        }
+        const double g = gapOf(i, j);
+        if (base < 0) {
+          gaps.insert(i, j, g);
+        }
+        if (base >= 0) {
+          const std::size_t at =
+              static_cast<std::size_t>(base) + static_cast<std::size_t>(j);
+          denseGap[at] = g;
+          denseGapOn[at] = 1;
+        }
+      }
+      wipe();
+    }
+    directGap = n > 0 && denseGap.size() == nSz * nSz;
+    for (int i = 0; i < n && directGap; ++i) {
+      // A full distance-3 ball stores every off-diagonal G, so the flag
+      // byte is set wherever a lookup can ask.
+      directGap = denseGapOf[static_cast<std::size_t>(i)] == i * n &&
+                  ball[static_cast<std::size_t>(i)] == n - 1;
+    }
+  }
+
+  std::vector<long double> part3(static_cast<std::size_t>(n), 0.0L);
+  std::vector<long double> part4(static_cast<std::size_t>(n), 0.0L);
+  std::vector<long double> part5(static_cast<std::size_t>(n), 0.0L);
+  std::vector<long double> part6(static_cast<std::size_t>(n), 0.0L);
+  auto run = [&]<bool DirectB, bool DirectG>() {
+    accumulateRingCounts<DirectB, DirectG>(
+        n, off, col, wcol, denseBondOf, denseBond, nSz, maxRing, denseGapOf,
+        denseGap, denseGapOn, gaps, bondAt, gapOf, part3, part4, part5, part6);
   };
   if (directBond && directGap) {
-    accumulate.template operator()<true, true>();
+    run.template operator()<true, true>();
   } else if (directBond) {
-    accumulate.template operator()<true, false>();
+    run.template operator()<true, false>();
   } else if (directGap) {
-    accumulate.template operator()<false, true>();
+    run.template operator()<false, true>();
   } else {
-    accumulate.template operator()<false, false>();
+    run.template operator()<false, false>();
   }
 
   long double tri = 0.0L;
