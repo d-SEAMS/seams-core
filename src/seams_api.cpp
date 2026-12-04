@@ -504,6 +504,16 @@ struct seams_rings : seams_object {
   mutable std::vector<std::vector<int>> idx;
   mutable bool refined = false;
   mutable std::mutex refine_mu;
+  // Set when the primitive rings of this frame are counted instead of
+  // stored. One source is built when a caller reads a ring in it.
+  bool by_source = false;
+  int by_source_depth = 0;
+  std::size_t by_source_n = 0;
+  std::vector<int> by_source_hist;
+  mutable int page_src = -1;
+  mutable std::size_t page_base = 0;
+  mutable std::vector<std::vector<int>> page_cache;
+  mutable std::mutex page_mu;
 };
 
 struct seams_cage_set : seams_object {
@@ -1098,6 +1108,188 @@ static seams_status load_frame(seams_system *sys, const double *xyz, size_t n,
     return g_error == "out of memory" ? SEAMS_ERR_NOMEM : SEAMS_ERR_INTERNAL;
   }
 }
+
+namespace {
+
+// Ice and the liquid dump sit well below this degree, so they keep the
+// stored ring list and pay no extra search. A compressed bcc cell at the
+// 3.5 A cutoff has degree 168, and storing each of its primitive rings is
+// what exhausted memory during coverage and quench.
+constexpr int kDenseDegree = 64;
+
+// Fifty million rings is a few gigabytes of per-ring vectors, which still
+// fits beside the rest of a frame. The bcc cell is an order of magnitude
+// past this, so the handle keeps the histogram and one source.
+constexpr std::size_t kStoredRingLimit = 50000000;
+
+int max_csr_degree(const std::vector<int> &offsets) {
+  int maxDeg = 0;
+  if (offsets.size() < 2) {
+    return 0;
+  }
+  const int n = static_cast<int>(offsets.size()) - 1;
+  for (int i = 0; i < n; ++i) {
+    const int deg = offsets[static_cast<std::size_t>(i) + 1] - offsets[static_cast<std::size_t>(i)];
+    if (deg > maxDeg) {
+      maxDeg = deg;
+    }
+  }
+  return maxDeg;
+}
+
+int max_idx_degree(const std::vector<std::vector<int>> &idx) {
+  int maxDeg = 0;
+  for (int i = 0; i < static_cast<int>(idx.size()); ++i) {
+    int deg = 0;
+    for (int v : idx[static_cast<std::size_t>(i)]) {
+      if (v != i) {
+        ++deg;
+      }
+    }
+    if (deg > maxDeg) {
+      maxDeg = deg;
+    }
+  }
+  return maxDeg;
+}
+
+// Self in front of each row, which is the neighbour list ringNetwork
+// matches to this CSR.
+std::vector<std::vector<int>> rows_from_csr(const std::vector<int> &offsets,
+                                            const std::vector<int> &cols) {
+  std::vector<std::vector<int>> rows;
+  if (offsets.size() < 2) {
+    return rows;
+  }
+  const int n = static_cast<int>(offsets.size()) - 1;
+  rows.resize(static_cast<std::size_t>(n));
+  for (int i = 0; i < n; ++i) {
+    const int a = offsets[static_cast<std::size_t>(i)];
+    const int b = offsets[static_cast<std::size_t>(i) + 1];
+    auto &row = rows[static_cast<std::size_t>(i)];
+    row.reserve(static_cast<std::size_t>(std::max(b - a, 0)) + 1);
+    row.push_back(i);
+    if (a >= 0 && b >= a && b <= static_cast<int>(cols.size())) {
+      row.insert(row.end(), cols.begin() + a, cols.begin() + b);
+    }
+  }
+  return rows;
+}
+
+std::size_t hist_total(const std::vector<int> &hist) {
+  std::size_t n = 0;
+  for (int c : hist) {
+    if (c < 0) {
+      return kStoredRingLimit + 1;
+    }
+    n += static_cast<std::size_t>(c);
+  }
+  return n;
+}
+
+std::size_t ring_count_of(const seams_rings *rings) {
+  if (rings == nullptr) {
+    return 0;
+  }
+  return rings->by_source ? rings->by_source_n : rings->rings.size();
+}
+
+void write_ring_histogram(const seams_rings *rings, int *counts, std::size_t counts_len) {
+  for (std::size_t i = 0; i < counts_len; ++i) {
+    counts[i] = 0;
+  }
+  if (rings->by_source) {
+    const std::size_t n = std::min(counts_len, rings->by_source_hist.size());
+    for (std::size_t s = 0; s < n; ++s) {
+      counts[s] = rings->by_source_hist[s];
+    }
+    return;
+  }
+  for (const auto &ring : rings->rings) {
+    if (ring.size() < counts_len) {
+      counts[ring.size()] += 1;
+    }
+  }
+}
+
+std::vector<std::vector<int>> rings_of_source(const seams_rings *rings, int src) {
+  std::vector<char> mask(static_cast<std::size_t>(std::max(rings->n_atoms, 0)), 0);
+  if (src >= 0 && src < rings->n_atoms) {
+    mask[static_cast<std::size_t>(src)] = 1;
+  }
+  if (rings->offsets.size() >= 2) {
+    return primitive::ringNetwork(rings->offsets, rings->cols, rings->by_source_depth, mask);
+  }
+  return primitive::ringNetwork(rings->idx, rings->by_source_depth, mask);
+}
+
+// False from the visitor stops the walk. The walk is sequential, so a
+// frame of this size never has two sources resident.
+template <class Fn>
+seams_status each_by_source(const seams_rings *rings, Fn &&fn) {
+  try {
+    std::size_t base = 0;
+    for (int src = 0; src < rings->n_atoms; ++src) {
+      auto found = rings_of_source(rings, src);
+      if (!fn(base, found)) {
+        return SEAMS_OK;
+      }
+      base += found.size();
+    }
+  } catch (const std::bad_alloc &) {
+    return fail(SEAMS_ERR_NOMEM, "out of memory");
+  } catch (const std::invalid_argument &ex) {
+    return fail(SEAMS_ERR_ARG, ex.what());
+  } catch (...) {
+    return caught();
+  }
+  return SEAMS_OK;
+}
+
+seams_status copy_paged_ring(const seams_rings *rings, std::size_t index, std::vector<int> &out) {
+  std::lock_guard<std::mutex> lock(rings->page_mu);
+  const auto in_page = [&]() {
+    return rings->page_src >= 0 && index >= rings->page_base &&
+           index < rings->page_base + rings->page_cache.size();
+  };
+  if (!in_page()) {
+    int src = 0;
+    std::size_t base = 0;
+    if (rings->page_src >= 0 && index >= rings->page_base + rings->page_cache.size()) {
+      src = rings->page_src + 1;
+      base = rings->page_base + rings->page_cache.size();
+    }
+    while (src < rings->n_atoms && index >= base) {
+      auto found = rings_of_source(rings, src);
+      if (index < base + found.size()) {
+        rings->page_src = src;
+        rings->page_base = base;
+        rings->page_cache = std::move(found);
+        break;
+      }
+      base += found.size();
+      ++src;
+    }
+    if (!in_page()) {
+      return fail(SEAMS_ERR_RANGE, "ring index is out of range");
+    }
+  }
+  const auto &ring = rings->page_cache[index - rings->page_base];
+  out.assign(ring.begin(), ring.end());
+  return SEAMS_OK;
+}
+
+int ring_size_label(std::size_t size) {
+  if (size == 5) {
+    return SEAMS_RING_PENTAGON;
+  }
+  if (size == 6) {
+    return SEAMS_RING_HEXAGON;
+  }
+  return SEAMS_RING_OTHER;
+}
+
+} // namespace
 
 extern "C" {
 
@@ -1757,6 +1949,7 @@ void seams_voronoi_destroy(seams_voronoi *cells) {
   }
 }
 
+
 seams_status seams_rings_find(seams_system *sys, double cutoff, int type, int graph,
                               int max_depth, seams_rings **out) {
   handle_guard guard(sys);
@@ -1800,7 +1993,6 @@ seams_status seams_rings_find(seams_system *sys, double cutoff, int type, int gr
       }
       if (nneigh::orthoFullCsr(work, sub, cutoff, offsets, cols, false)) {
         listed = true;
-        found = primitive::ringNetwork(offsets, cols, max_depth);
       }
     }
     if (!listed) {
@@ -1809,7 +2001,18 @@ seams_status seams_rings_find(seams_system *sys, double cutoff, int type, int gr
       if (static_cast<int>(idx.size()) < work.nop) {
         idx.resize(static_cast<std::size_t>(work.nop));
       }
-      found = primitive::ringNetwork(idx, max_depth);
+    }
+    const int maxDeg = listed ? max_csr_degree(offsets) : max_idx_degree(idx);
+    std::vector<int> hist;
+    bool stream = false;
+    if (maxDeg > kDenseDegree) {
+      hist = listed ? primitive::ringCensusCounts(rows_from_csr(offsets, cols), max_depth)
+                    : primitive::ringCensusCounts(idx, max_depth);
+      stream = hist_total(hist) > kStoredRingLimit;
+    }
+    if (!stream) {
+      found = listed ? primitive::ringNetwork(offsets, cols, max_depth)
+                     : primitive::ringNetwork(idx, max_depth);
     }
     auto rings = std::make_unique<seams_rings>();
     rings->n_atoms = work.nop;
@@ -1818,15 +2021,17 @@ seams_status seams_rings_find(seams_system *sys, double cutoff, int type, int gr
     rings->cols = std::move(cols);
     rings->idx = std::move(idx);
     rings->rings = std::move(found);
-    rings->winding = ring::ringWindings(rings->rings, rings->cloud);
     rings->has_geometry = true;
-    rings->symmetry.assign(rings->rings.size(), SEAMS_RING_OTHER);
-    for (std::size_t i = 0; i < rings->rings.size(); ++i) {
-      const int size = static_cast<int>(rings->rings[i].size());
-      if (size == 5) {
-        rings->symmetry[i] = SEAMS_RING_PENTAGON;
-      } else if (size == 6) {
-        rings->symmetry[i] = SEAMS_RING_HEXAGON;
+    if (stream) {
+      rings->by_source = true;
+      rings->by_source_depth = max_depth;
+      rings->by_source_n = hist_total(hist);
+      rings->by_source_hist = std::move(hist);
+    } else {
+      rings->winding = ring::ringWindings(rings->rings, rings->cloud);
+      rings->symmetry.assign(rings->rings.size(), SEAMS_RING_OTHER);
+      for (std::size_t i = 0; i < rings->rings.size(); ++i) {
+        rings->symmetry[i] = ring_size_label(rings->rings[i].size());
       }
     }
     *out = static_cast<seams_rings *>(track(rings.release()));
@@ -1914,6 +2119,12 @@ void refine_ring_labels(const seams_rings *rings) {
   }
   std::lock_guard<std::mutex> lock(rings->refine_mu);
   if (rings->refined) {
+    return;
+  }
+  if (rings->by_source) {
+    // Cage and prism labels need every ring of one size at once. This
+    // frame is delivered one source at a time, so the size label stands.
+    rings->refined = true;
     return;
   }
   if (rings->idx.empty() && rings->offsets.size() >= 2) {
@@ -2052,7 +2263,7 @@ void seams_rings_destroy(seams_rings *rings) {
 }
 
 int seams_rings_count(const seams_rings *rings) {
-  return rings == nullptr ? 0 : static_cast<int>(rings->rings.size());
+  return rings == nullptr ? 0 : static_cast<int>(ring_count_of(rings));
 }
 
 seams_status seams_rings_histogram(const seams_rings *rings, int *counts,
@@ -2065,15 +2276,7 @@ seams_status seams_rings_histogram(const seams_rings *rings, int *counts,
   if (counts_len <= 0) {
     return fail(SEAMS_ERR_RANGE, "histogram length is empty");
   }
-  for (int i = 0; i < counts_len; ++i) {
-    counts[i] = 0;
-  }
-  for (const auto &ring : rings->rings) {
-    const int size = static_cast<int>(ring.size());
-    if (size >= 0 && size < counts_len) {
-      counts[size] += 1;
-    }
-  }
+  write_ring_histogram(rings, counts, static_cast<std::size_t>(counts_len));
   return SEAMS_OK;
 }
 
@@ -2085,6 +2288,20 @@ seams_status seams_rings_labels(const seams_rings *rings, int *sizes, int *symme
   }
   if (sizes == nullptr && symmetry == nullptr) {
     return fail(SEAMS_ERR_NULL, "sizes and symmetry are both null");
+  }
+  if (rings->by_source) {
+    return each_by_source(rings, [&](std::size_t base, const std::vector<std::vector<int>> &found) {
+      for (std::size_t i = 0; i < found.size(); ++i) {
+        const std::size_t at = base + i;
+        if (sizes != nullptr) {
+          sizes[at] = static_cast<int>(found[i].size());
+        }
+        if (symmetry != nullptr) {
+          symmetry[at] = ring_size_label(found[i].size());
+        }
+      }
+      return true;
+    });
   }
   if (symmetry != nullptr) {
     try {
@@ -2125,6 +2342,30 @@ seams_status seams_rings_fraction(const seams_rings *rings, int size, double *fr
     hit.assign(static_cast<std::size_t>(rings->n_atoms), 0);
   } catch (...) {
     return fail(SEAMS_ERR_NOMEM, "out of memory");
+  }
+  if (rings->by_source) {
+    int marked = 0;
+    const seams_status rc =
+        each_by_source(rings, [&](std::size_t, const std::vector<std::vector<int>> &found) {
+          for (const auto &ring : found) {
+            if (size > 0 && static_cast<int>(ring.size()) != size) {
+              continue;
+            }
+            for (int vertex : ring) {
+              if (vertex >= 0 && vertex < rings->n_atoms &&
+                  hit[static_cast<std::size_t>(vertex)] == 0) {
+                hit[static_cast<std::size_t>(vertex)] = 1;
+                ++marked;
+              }
+            }
+          }
+          return marked < rings->n_atoms;
+        });
+    if (rc != SEAMS_OK) {
+      return rc;
+    }
+    *fraction = static_cast<double>(marked) / static_cast<double>(rings->n_atoms);
+    return SEAMS_OK;
   }
   for (const auto &ring : rings->rings) {
     if (size > 0 && static_cast<int>(ring.size()) != size) {
@@ -2176,6 +2417,35 @@ seams_status seams_rings_vertices(const seams_rings *rings, int index, int *atom
   if (rings == nullptr || n_out == nullptr) {
     return fail(SEAMS_ERR_NULL, "ring vertex output is null");
   }
+  if (rings->by_source) {
+    if (index < 0 || static_cast<std::size_t>(index) >= rings->by_source_n) {
+      return fail(SEAMS_ERR_RANGE, "ring index is out of range");
+    }
+    std::vector<int> ring;
+    try {
+      const seams_status rc = copy_paged_ring(rings, static_cast<std::size_t>(index), ring);
+      if (rc != SEAMS_OK) {
+        return rc;
+      }
+    } catch (const std::bad_alloc &) {
+      return fail(SEAMS_ERR_NOMEM, "out of memory");
+    } catch (const std::invalid_argument &ex) {
+      return fail(SEAMS_ERR_ARG, ex.what());
+    } catch (...) {
+      return caught();
+    }
+    *n_out = ring.size();
+    if (atoms == nullptr) {
+      return SEAMS_OK;
+    }
+    if (cap < ring.size()) {
+      return fail(SEAMS_ERR_RANGE, "buffer is short");
+    }
+    for (std::size_t i = 0; i < ring.size(); ++i) {
+      atoms[i] = ring[i];
+    }
+    return SEAMS_OK;
+  }
   if (index < 0 || static_cast<std::size_t>(index) >= rings->rings.size()) {
     return fail(SEAMS_ERR_RANGE, "ring index is out of range");
   }
@@ -2207,8 +2477,34 @@ seams_status seams_rings_winding(
   if (axis < 0 || axis > 2) {
     return fail(SEAMS_ERR_RANGE, "periodic axis must be 0, 1, or 2");
   }
-  if (!rings->has_geometry ||
-      rings->winding.size() != rings->rings.size()) {
+  if (!rings->has_geometry) {
+    return fail(SEAMS_ERR_STATE, "ring geometry is unavailable");
+  }
+  if (rings->by_source) {
+    const std::size_t need = rings->by_source_n;
+    if ((axis_winding != nullptr && axis_winding_len < need) ||
+        (contractible != nullptr && contractible_len < need)) {
+      return fail(SEAMS_ERR_RANGE, "winding buffer is short");
+    }
+    return each_by_source(rings, [&](std::size_t base, const std::vector<std::vector<int>> &found) {
+      if (found.empty()) {
+        return true;
+      }
+      const auto winding = ring::ringWindings(found, rings->cloud);
+      for (std::size_t i = 0; i < winding.size(); ++i) {
+        const auto &shift = winding[i];
+        const std::size_t at = base + i;
+        if (axis_winding != nullptr) {
+          axis_winding[at] = shift[static_cast<std::size_t>(axis)];
+        }
+        if (contractible != nullptr) {
+          contractible[at] = shift[0] == 0 && shift[1] == 0 && shift[2] == 0 ? 1 : 0;
+        }
+      }
+      return true;
+    });
+  }
+  if (rings->winding.size() != rings->rings.size()) {
     return fail(SEAMS_ERR_STATE, "ring geometry is unavailable");
   }
   const std::size_t need = rings->rings.size();
@@ -3660,13 +3956,12 @@ seams_status seams_quenched_analysis(
       chill::applyChillPlus(work, nlist, chill::chillPlusRule(""), false);
       write_ice_labels(work, type, labels_out, counts9);
       auto idx = nneigh::neighbourListByIndex(work, nlist);
-      auto rings = primitive::ringNetwork(idx, max_depth);
+      // The caller keeps a size histogram. The census fills it and does
+      // not allocate a vector for every ring.
+      const auto hist = primitive::ringCensusCounts(idx, max_depth);
       std::fill(rings_out, rings_out + ring_counts_len, 0);
-      for (const auto &ring : rings) {
-        const int size = static_cast<int>(ring.size());
-        if (size >= 0 && static_cast<size_t>(size) < ring_counts_len) {
-          rings_out[size] += 1;
-        }
+      for (std::size_t s = 0; s < hist.size() && s < ring_counts_len; ++s) {
+        rings_out[s] = hist[s];
       }
       edges_out = hbond_edges_detailed(frame_cloud, cutoff, oxygen_type, hydrogen_type, dist_cutoff,
                                        angle_cutoff, true, true);
@@ -4475,7 +4770,7 @@ seams_status seams_rings_nrings(const seams_rings *rings, size_t *n) {
   if (rings == nullptr || n == nullptr) {
     return fail(SEAMS_ERR_NULL, "rings or count is null");
   }
-  *n = rings->rings.size();
+  *n = ring_count_of(rings);
   return SEAMS_OK;
 }
 
@@ -4525,7 +4820,7 @@ seams_status seams_rings_labels_n(const seams_rings *rings, int *sizes, size_t s
   if (sizes == nullptr && symmetry == nullptr) {
     return fail(SEAMS_ERR_NULL, "sizes and symmetry are both null");
   }
-  const size_t need = rings->rings.size();
+  const size_t need = ring_count_of(rings);
   if ((sizes != nullptr && sizes_len < need) ||
       (symmetry != nullptr && symmetry_len < need)) {
     return fail(SEAMS_ERR_RANGE, "ring label buffer is short");
@@ -4543,14 +4838,7 @@ seams_status seams_rings_histogram_n(const seams_rings *rings, int *counts,
   if (counts_len == 0) {
     return fail(SEAMS_ERR_RANGE, "histogram length is empty");
   }
-  for (size_t i = 0; i < counts_len; ++i) {
-    counts[i] = 0;
-  }
-  for (const auto &ring : rings->rings) {
-    if (ring.size() < counts_len) {
-      counts[ring.size()] += 1;
-    }
-  }
+  write_ring_histogram(rings, counts, counts_len);
   return SEAMS_OK;
 }
 
