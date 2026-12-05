@@ -53,11 +53,70 @@ and retain the matching labelled topology. An oxygen-only trajectory
 can give geometric neighbours but cannot give the directional
 hydrogen-bond criterion.
 
-Follow the
-[[https://python.dseams.info/tutorials/hydrogen-bonds.html][Python hydrogen-bond tutorial]]
-to read an example XTC and GRO, count bonded pairs at each frame,
-compute continuous and intermittent curves, and plot the results.
-It is a separate three-frame dataset from the TIP4P configuration above.
+Install the Python binding and import its public package, ~pydseams~.
+
+#+begin_src bash
+python -m pip install pydseamslib
+#+end_src
+
+The following three configurations contain two waters in a 20 Å periodic
+cube. Oxygen 2 donates to oxygen 1 in the first and last configurations.
+In the middle configuration its hydrogen points away. The molecule IDs
+associate hydrogens with their parent oxygens. The atom IDs remain fixed
+across the three frames.
+
+#+begin_src python
+import pydseams as ds
+
+def water_frame(hydrogen_x):
+    return ds.from_arrays(
+        [[5.0, 5.0, 5.0], [7.8, 5.0, 5.0]],
+        [20.0, 20.0, 20.0],
+        numbers=[8, 8],
+        mol_ids=[1, 2],
+        hydrogen_positions=[
+            [4.0, 5.0, 5.0],
+            [5.0, 4.0, 5.0],
+            [hydrogen_x, 5.0, 5.0],
+            [7.8, 6.0, 5.0],
+        ],
+        hydrogen_mol_ids=[1, 1, 2, 2],
+        cutoff=3.5,
+        bonded="hbond",
+    )
+
+edges = [water_frame(x).directed_hbonds() for x in (6.8, 8.8, 6.8)]
+assert edges == [[[2, 1]], [], [[2, 1]]]
+curve = ds.hbond_lifetime(edges, dt=0.5, max_lag=2, directed=True)
+assert curve.intermittent.tolist() == [1.0, 0.0, 1.0]
+assert curve.continuous.tolist() == [1.0, 0.0, 0.0]
+print(curve.lag_time, curve.intermittent, curve.continuous)
+#+end_src
+
+#+begin_example
+[0.  0.5 1. ] [1. 0. 1.] [1. 0. 0.]
+#+end_example
+
+The ordered pairs contain the donor and acceptor oxygen IDs in that
+order. Keep empty lists for frames without bonds. To follow unordered
+water pairs instead, use ~directed=False~, which treats the two
+orientations as the same pair.
+
+* Analyse a labelled trajectory
+
+The [[https://python.dseams.info/tutorials/hydrogen-bonds.html][Python hydrogen-bond tutorial]]
+uses a GROMACS XTC and its matching GRO topology to count bonded pairs
+at each saved frame, write the lag curves to CSV and plot them. It uses
+a separate three-frame water dataset from the TIP4P configuration
+above. The continuous and intermittent curves overlap at 1 ps but
+separate at 2 ps.
+
+#+begin_export rst
+.. figure:: ../../_static/hbond-lifetimes.svg
+   :alt: Intermittent and continuous water-pair correlation curves and the number of eligible starting frames.
+
+   The three-frame example in the Python tutorial; the intermittent correlation allows pairs to reform, while continuous survival does not.
+#+end_export
 
 Continuous survival requires a starting pair to remain bonded at every
 saved frame up to the chosen lag. Intermittent correlation allows a
