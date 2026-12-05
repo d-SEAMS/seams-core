@@ -27,12 +27,12 @@ REPOS = {
 }
 # Source revisions used by the reference and vendored in the source archive.
 PINS = {
-    "PydSEAMSlib": "a0026ff4ab067b46dc2229836ac0ec8fe9b0624b",
+    "PydSEAMSlib": "8a9237e90eaae38dccc4319c389fb8804934cbff",
     "Dseams.jl": "29f168ad664096bb78eb12d014f16525e7a78985",
     "dseams-r": "51ee95363be438c8fd2eaf879919492b1c187ee8",
     "dseams-rs": "57a7e1eced64501b29495047c2176cd2d08d992c",
     "dseams-fortran": "d52874be2147bbfd7956123dc4b2bf7f2833d918",
-    "yodaStruct": "65a1816678ab95af403927304d2217a8134d98a7",
+    "yodaStruct": "322ab91135e76af2817acbcd0e7f40a709c92f88",
 }
 VENDORED_REV = ".seams-vendored-rev"
 

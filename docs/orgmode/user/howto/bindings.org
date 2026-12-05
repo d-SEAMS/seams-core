@@ -18,8 +18,8 @@ Each repository's README has the install command.
 | Language    | Repository                                               | Package                                | Links                       |
 |-------------+----------------------------------------------------------+----------------------------------------+-----------------------------|
 | Python      | [[https://github.com/d-SEAMS/PydSEAMSlib][d-SEAMS/PydSEAMSlib]]       | ~pydseamslib~                          | =libseams=, =libseams_lang= |
-| Lua, Fennel | [[https://github.com/d-SEAMS/yodaStruct][d-SEAMS/yodaStruct]]         | Git source, ~require("dseams")~        | =libseams=                  |
-| R           | [[https://github.com/d-SEAMS/dseams-r][d-SEAMS/dseams-r]]             | ~dseams~                               | =libseams_lang=             |
+| Lua, Fennel | [[https://github.com/d-SEAMS/yodaStruct][d-SEAMS/yodaStruct]]         | ~dseams~, ~require("dseams")~           | =libseams=                  |
+| R           | [[https://github.com/d-SEAMS/dseams-r][d-SEAMS/dseams-r]]             | ~dseams~                               | =libseams=, =libseams_lang=             |
 | Julia       | [[https://github.com/d-SEAMS/Dseams.jl][d-SEAMS/Dseams.jl]]           | ~Dseams~                               | =libseams_lang=, =libseams= |
 | Rust        | [[https://github.com/d-SEAMS/dseams-rs][d-SEAMS/dseams-rs]]           | crates ~dseams-sys~, ~dseams~          | =libseams=                  |
 | Fortran     | [[https://github.com/d-SEAMS/dseams-fortran][d-SEAMS/dseams-fortran]] | fpm Git dependency ~dseams~            | =libseams=                  |
@@ -32,8 +32,19 @@ The [[file:../../reference/python-frame.org][Python Frame]] page lists common an
 ~Dseams~ calls =libseams_lang= for a frame and =libseams= for the
 re-exported ~seams_*~ functions. The same repository includes ~Seams~,
 an example of the =libseams= C API.
-The R package compiles the engine it ships, and the calls in its README
-use =libseams_lang=.
+The R package compiles the engine it ships or links an installed engine.
+It uses both =libseams= and =libseams_lang=.
+
+The language manuals contain the runnable examples, including the
+hydrogen-bond lifetime and periodic Voronoi workflows. Start with the
+manual for the language you use:
+
+- [[https://python.dseams.info/][Python]]
+- [[https://lua.dseams.info/][Lua and Fennel]]
+- [[https://r.dseams.info/][R]]
+- [[https://julia.dseams.info/][Julia]]
+- [[https://rust.dseams.info/][Rust]]
+- [[https://fortran.dseams.info/][Fortran]]
 
 * Ice Ih
 
