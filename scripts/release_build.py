@@ -45,8 +45,11 @@ def assert_release(build_dir: Path) -> str:
             f"refusing to time a {label} build; the harness requires release -O3")
     commands = Path(build_dir) / "compile_commands.json"
     if commands.is_file():
-        text = commands.read_text(encoding="utf-8", errors="replace")
-        if " -O0 " in text or " -O0\n" in text or text.rstrip().endswith(" -O0"):
+        # A whole token only: the -O0 in a per-target override (the ylm
+        # probe) is not the project's level, and a substring match on
+        # " -O0 " also hits unrelated flags.
+        from check_release_opt_flags import project_o0_sources
+        if project_o0_sources(commands):
             raise SystemExit("refusing to time a build whose compile commands use -O0")
     return label
 
