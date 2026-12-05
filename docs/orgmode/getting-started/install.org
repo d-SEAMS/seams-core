@@ -157,10 +157,12 @@ Each binding is its own repository. Use these install commands:
 
 - Python: ~pip install pydseamslib~ from
   [[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]].
-- Lua and Fennel: ~luarocks install dseams~ from
-  [[https://luarocks.org/modules/haozeke/dseams][LuaRocks]], then
-  ~require("dseams")~. See the [[https://lua.dseams.info/][Lua and Fennel manual]]
-  for the compiler prerequisites and source builds.
+- Lua and Fennel: install the
+  [[https://luarocks.org/modules/haozeke/dseams][LuaRocks package]] with
+  ~luarocks install dseams~.
+  Load it with ~require("dseams")~. See the
+  [[https://lua.dseams.info/][Lua and Fennel manual]] for the compiler
+  prerequisites and source builds.
 - R: ~remotes::install_github("d-SEAMS/dseams-r")~ from
   [[https://github.com/d-SEAMS/dseams-r][dseams-r]].
 - Julia: build and link the engine using the
