@@ -365,12 +365,41 @@ TEST_CASE("body-centred cutoff rings are counted under a 512 MiB cap", "[bcc_rin
 
   std::vector<char> mask(n, 0);
   mask[0] = 1;
-  const auto src0 = primitive::ringNetwork(offsets, cols, 6, mask);
-  REQUIRE(!src0.empty());
   int atoms[8] = {};
+  std::vector<int> firstRing;
+  std::vector<int> lastRing;
+  std::size_t boundary = 0;
+  {
+    const auto src0 = primitive::ringNetwork(offsets, cols, 6, mask);
+    REQUIRE(!src0.empty());
+    firstRing = src0.front();
+    lastRing = src0.back();
+    boundary = src0.size();
+    require_ok(seams_rings_vertices(rings, 0, atoms, 8, &n_out));
+    REQUIRE(n_out == src0.front().size());
+    REQUIRE(std::equal(src0.front().begin(), src0.front().end(), atoms));
+  }
+  REQUIRE(boundary < static_cast<std::size_t>(total));
+  mask[0] = 0;
+  std::vector<int> nextRing;
+  for (std::size_t src = 1; src < n && nextRing.empty(); ++src) {
+    mask[src] = 1;
+    const auto page = primitive::ringNetwork(offsets, cols, 6, mask);
+    if (!page.empty()) {
+      nextRing = page.front();
+    }
+    mask[src] = 0;
+  }
+  REQUIRE(!nextRing.empty());
+  require_ok(seams_rings_vertices(rings, static_cast<int>(boundary), atoms, 8, &n_out));
+  REQUIRE(n_out == nextRing.size());
+  REQUIRE(std::equal(nextRing.begin(), nextRing.end(), atoms));
+  require_ok(seams_rings_vertices(rings, static_cast<int>(boundary - 1), atoms, 8, &n_out));
+  REQUIRE(n_out == lastRing.size());
+  REQUIRE(std::equal(lastRing.begin(), lastRing.end(), atoms));
   require_ok(seams_rings_vertices(rings, 0, atoms, 8, &n_out));
-  REQUIRE(n_out == src0.front().size());
-  REQUIRE(std::equal(src0.front().begin(), src0.front().end(), atoms));
+  REQUIRE(n_out == firstRing.size());
+  REQUIRE(std::equal(firstRing.begin(), firstRing.end(), atoms));
 
   const std::size_t tracked = peak_tracked_bytes();
   std::fprintf(stderr, "peak_tracked_bytes %zu\n", tracked);

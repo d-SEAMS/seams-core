@@ -515,6 +515,7 @@ struct seams_rings : seams_object {
   std::vector<int> by_source_hist;
   mutable int page_src = -1;
   mutable std::size_t page_base = 0;
+  mutable std::vector<std::size_t> page_offsets;
   mutable std::vector<std::vector<int>> page_cache;
   mutable std::mutex page_mu;
 };
@@ -1268,25 +1269,42 @@ seams_status copy_paged_ring(const seams_rings *rings, std::size_t index, std::v
            index < rings->page_base + rings->page_cache.size();
   };
   if (!in_page()) {
-    int src = 0;
-    std::size_t base = 0;
-    if (rings->page_src >= 0 && index >= rings->page_base + rings->page_cache.size()) {
-      src = rings->page_src + 1;
-      base = rings->page_base + rings->page_cache.size();
+    // Keep only the prefix counts of visited sources. Reverse and random
+    // reads can locate an already visited source without walking from zero.
+    auto &prefix = rings->page_offsets;
+    if (prefix.empty()) {
+      prefix.push_back(0);
     }
-    while (src < rings->n_atoms && index >= base) {
-      auto found = rings_of_source(rings, src);
-      if (index < base + found.size()) {
-        rings->page_src = src;
+    std::size_t src = prefix.size() - 1;
+    if (index < prefix.back()) {
+      src = static_cast<std::size_t>(
+          std::upper_bound(prefix.begin(), prefix.end(), index) - prefix.begin() - 1);
+    }
+    // The old page is no longer needed when constructing the new one.
+    std::vector<std::vector<int>>().swap(rings->page_cache);
+    rings->page_src = -1;
+    while (src < static_cast<std::size_t>(rings->n_atoms)) {
+      const std::size_t base = prefix[src];
+      auto found = rings_of_source(rings, static_cast<int>(src));
+      if (found.size() > rings->by_source_n - base) {
+        return fail(SEAMS_ERR_INTERNAL, "ring walk passed the census count");
+      }
+      const std::size_t end = base + found.size();
+      if (src + 1 == prefix.size()) {
+        prefix.push_back(end);
+      } else if (prefix[src + 1] != end) {
+        return fail(SEAMS_ERR_INTERNAL, "ring source count changed between reads");
+      }
+      if (index < end) {
+        rings->page_src = static_cast<int>(src);
         rings->page_base = base;
         rings->page_cache = std::move(found);
         break;
       }
-      base += found.size();
       ++src;
     }
     if (!in_page()) {
-      return fail(SEAMS_ERR_RANGE, "ring index is out of range");
+      return fail(SEAMS_ERR_INTERNAL, "ring walk fell short of the census count");
     }
   }
   const auto &ring = rings->page_cache[index - rings->page_base];
