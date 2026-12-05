@@ -2946,6 +2946,17 @@ endif
 # these four: a consumer's meson test would otherwise run them, and
 # source_tree_untracked_parallel drives meson test -C on a build directory.
 if get_option('with_tests')
+  if not meson.is_subproject()
+    test(
+      'release_optimization_flags',
+      find_program('python3', required: true),
+      args: [
+        meson.project_source_root() / 'scripts' / 'check_release_opt_flags.py',
+        meson.global_build_root(),
+      ],
+      timeout: 60,
+    )
+  endif
   _untracked_py = find_program('python3', required: true)
   _untracked_meson = find_program('meson')
   if not meson.is_subproject()
