@@ -4,7 +4,7 @@
 #
 # The binding's seams-core subproject is this tree, so the docs tests run
 # the Python package against the engine under test, before either is
-# tagged. PYDSEAMSLIB_REF selects a PydSEAMSlib branch or tag.
+# tagged. PYDSEAMSLIB_REF selects a PydSEAMSlib branch or tag instead of main.
 # Pass --if-missing first to return immediately when pydseamslib is already
 # installed in the active Python environment for this checkout and HEAD tree.
 # A source tree without .git at its root, such as an unpacked meson dist
@@ -96,7 +96,7 @@ PY
     exit 0
   fi
 fi
-ref=${PYDSEAMSLIB_REF:-develop}
+ref=${PYDSEAMSLIB_REF:-main}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 git clone --quiet --depth 1 --branch "$ref" https://github.com/d-SEAMS/PydSEAMSlib.git "$work/PydSEAMSlib"

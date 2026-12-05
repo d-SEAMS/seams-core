@@ -9,9 +9,9 @@ of the project version. A directory newer than that version can be staged
 before the bump and has no section yet. Each released directory is rendered
 by towncrier from its own fragments, and its CHANGELOG.md section has to
 equal that draft: the same entries, under the same type headings, in
-towncrier order. A patch-release section in the current series without a
-fragment directory fails, and so does a fragment directory without a
-section once that version is current.
+towncrier order. A patch-release section in the current series can consist
+of just its heading. A section with content needs a fragment directory,
+and a fragment directory needs a section once that version is current.
 """
 
 from __future__ import annotations
@@ -278,11 +278,12 @@ def changelog_errors(drafts, changelog):
     current_version = project_version()
     series = minor_series(current_version)
     base = series_base(current_version)
-    for version in headings:
+    for version, start, end in section_spans(changelog):
         if (
             version.startswith(series + ".")
             and version_key(version) > version_key(base)
             and version not in drafts
+            and changelog[start:end].partition("\n")[2].strip()
         ):
             errors.append(
                 "CHANGELOG.md [{}] has no changelog.d/{} fragments".format(version, version)

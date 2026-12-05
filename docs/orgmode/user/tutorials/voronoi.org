@@ -1,4 +1,5 @@
 #+TITLE: Measure periodic Voronoi cells
+#+bibliography: ../../../source/references.bib
 #+OPTIONS: toc:nil num:nil
 
 A Voronoi cell contains the points closest to one site. In a periodic
@@ -37,6 +38,82 @@ When analysing a trajectory, select the sites whose cells you want.
 For example, a frame containing only water oxygens partitions the box
 among those oxygens. Including framework atoms changes that partition.
 
+The [[https://python.dseams.info/tutorials/voronoi.html][Python ice Ih walkthrough]]
+reads a trajectory and exports each oxygen's cell volume alongside
+cutoff and face-weighted q6. It also finds a face across a periodic
+boundary and shows how to interpret its lattice shift.
+
+* Measure a trajectory frame in C
+
+The ice Ih dump contains 128 oxygen sites of LAMMPS type 1 in a fully
+periodic box. Run the example from a seams-core checkout, or download
+the dump into the same path from your working directory.
+
+#+begin_src bash
+mkdir -p input/traj
+curl -fsSLo input/traj/ice1h.lammpstrj \
+  https://raw.githubusercontent.com/d-SEAMS/seams-core/v2.16.0/input/traj/ice1h.lammpstrj
+#+end_src
+
+Save this program as ~measure_cells.c~. It selects type 1 from frame 1,
+then passes zero as the initial search radius so the engine chooses it
+from the site density.
+
+#+begin_src c
+#include <seams.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+  seams_system *frame = seams_system_create();
+  if (frame == NULL) {
+    return EXIT_FAILURE;
+  }
+
+  seams_voronoi *cells = NULL;
+  if (seams_system_read(frame, "input/traj/ice1h.lammpstrj", 1, 1) != SEAMS_OK ||
+      seams_voronoi_find(frame, 0.0, &cells) != SEAMS_OK) {
+    fprintf(stderr, "%s\n", seams_handle_error(frame));
+    seams_system_destroy(frame);
+    return EXIT_FAILURE;
+  }
+  seams_system_destroy(frame);
+
+  seams_voronoi_view view;
+  if (seams_voronoi_get_view(cells, &view) != SEAMS_OK) {
+    seams_voronoi_destroy(cells);
+    return EXIT_FAILURE;
+  }
+
+  double volume = 0.0;
+  for (size_t i = 0; i < view.n_sites; ++i) {
+    volume += view.volumes[i];
+  }
+  printf("%zu oxygen cells, total %.2f cubic angstroms\n", view.n_sites, volume);
+  seams_voronoi_destroy(cells);
+  return EXIT_SUCCESS;
+}
+#+end_src
+
+Build against an installed ~libseams~ with its pkg-config file on
+~PKG_CONFIG_PATH~.
+
+#+begin_src bash
+cc -std=c11 measure_cells.c $(pkg-config --cflags --libs seams) -o measure_cells
+./measure_cells
+#+end_src
+
+#+begin_example
+128 oxygen cells, total 4158.66 cubic angstroms
+#+end_example
+
+The sum matches the volume of the simulation box.
+For site ~i~, faces start at ~view.site_offsets[i]~ and stop before
+~view.site_offsets[i + 1]~. The ~view.neighbours~ and ~view.shifts~
+arrays give the neighbour and its image for each face. The result owns
+these arrays independently of the input frame. Read them before
+calling ~seams_voronoi_destroy~.
+
 * Use the same result in C++
 
 Include ~seams.hpp~ and link against ~libseams~. The ~Voronoi~ result
@@ -57,10 +134,14 @@ int main() {
 }
 #+end_src
 
-The C API uses the same layout. Call ~seams_voronoi_find~ to create a
-result and ~seams_voronoi_get_view~ to borrow its arrays. Release the
-result with ~seams_voronoi_destroy~. The compiled code certifies that no
-periodic image outside the search can reach the returned cells.
+Save as ~one_cell.cpp~ and run it after building against an installed
+~libseams~. It exits successfully when the box has one cell with six
+faces and a volume of 27 Å³.
+
+#+begin_src bash
+c++ -std=c++20 one_cell.cpp $(pkg-config --cflags --libs seams) -o one_cell
+./one_cell
+#+end_src
 
 * How the engine handles sparse regions
 
@@ -71,3 +152,10 @@ grows the search for other cells and asks LinkCell for the new shell of
 periodic images. A partial cell without artificial faces
 can reuse its supporting planes on a retry. All subsequent cuts can
 only shrink it.
+
+* References
+
+Cite the d-SEAMS software paper [cite:@goswamiDSEAMSDeferredStructural2020]
+when reporting this analysis. [cite/t:@rycroftVoro2009] describes a
+reference implementation of periodic Voronoi construction.
+[cite/t:@mickelFaceArea2013] explain face-area weighting for bond order.

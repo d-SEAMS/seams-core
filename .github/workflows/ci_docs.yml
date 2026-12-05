@@ -106,6 +106,7 @@ jobs:
             --include-fragments=full
             --index-files index.html
             --root-dir ${{ github.workspace }}/docs/build
+            --remap "^https://doi[.]org/10[.] https://doi.org/api/handles/10."
             --remap "https://docs.dseams.info file://${{ github.workspace }}/docs/build"
             --remap "https://github.com/d-SEAMS/seams-core/blob/main file://${{ github.workspace }}"
             --max-retries 5
@@ -125,6 +126,7 @@ jobs:
         run: |
           python3 docs/check_discoverability.py
           python3 docs/check_api_navigation.py
+          python3 docs/check_science_images.py docs/build
       # Upstream main only. Netlify reads this gh-pages tree and serves
       # docs.dseams.info. A CNAME file in the tree would fight that site.
       # peaceiris still writes .nojekyll.
@@ -189,8 +191,8 @@ jobs:
       - name: Ice Ih, the C and C++ APIs, and science tutorials
         run: DOCS_CI=1 pixi run -e default meson test -C bbdir docs_changelog docs_towncrier docs_core_counts docs_capi_examples docs_capi_symbols docs_lang_ice docs_science_render_copy docs_science_tutorials docs_engine_walkthrough --print-errorlogs
 
-      # The Python snippets import dseams and pydseams from pydseamslib,
-      # built from d-SEAMS/PydSEAMSlib against this checkout of the engine.
+      # The Python snippets import pydseams from pydseamslib, built from
+      # d-SEAMS/PydSEAMSlib against this checkout of the engine.
       - name: Install pydseamslib
         run: pixi run -e default sh scripts/install_pydseamslib.sh
 
@@ -206,8 +208,7 @@ jobs:
         run: pixi run -e docs mkrst
 
       # lychee reads the exported sources and the top-level Markdown, with
-      # the same ignore list and retries as the published-site check. A
-      # slow publisher host is retried instead of failing the job.
+      # the same DOI registration checks and retries as the published site.
       - name: Link check
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
@@ -219,6 +220,7 @@ jobs:
             --timeout 30
             --max-concurrency 4
             --accept 200,202,206,429
+            --remap "^https://doi[.]org/10[.] https://doi.org/api/handles/10."
             --remap "https://github.com/d-SEAMS/seams-core/blob/main file://${{ github.workspace }}"
             --extensions rst,md,org,txt
             --exclude-path docs/source/api

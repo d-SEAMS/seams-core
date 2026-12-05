@@ -116,6 +116,68 @@ At 1 ps the pair is present again with its endpoints reversed. The
 unordered intermittent curve counts that return. The continuous curve
 still records the gap.
 
+* Measure water reorientation
+
+Track the unit bisector of the two O-H bonds. The first-order correlation
+is the mean of the dot products between bisectors at the two ends of a
+lag. The second-order correlation averages ~(3 * dot * dot - 1) / 2~.
+Keep the molecule order consistent across frames so each dot product
+compares the same water molecule.
+
+Save this as ~water-reorientation.cpp~. One water molecule rotates by
+90 degrees between two frames saved 0.5 ps apart. Type 1 is oxygen and
+type 2 is hydrogen. The molecule ID associates both hydrogens with the
+oxygen, including the hydrogen across the periodic boundary.
+
+#+begin_src cpp
+#include <array>
+#include <cstddef>
+#include <iostream>
+#include "seams.hpp"
+
+int main() {
+  const std::array<double, 3> origin{0.0, 0.0, 0.0};
+  const std::array<double, 3> lengths{10.0, 10.0, 10.0};
+  const std::array<int, 3> types{1, 2, 2};
+  const std::array<int, 3> molecules{7, 7, 7};
+  const std::array<double, 9> along_z{
+      0.0, 0.0, 0.0, 0.75, 0.0, 0.58, 9.25, 0.0, 0.58};
+  const std::array<double, 9> along_x{
+      0.0, 0.0, 0.0, 0.58, 0.0, 0.75, 0.58, 0.0, 9.25};
+
+  seams::System frame;
+  seams::Reorientation reorientation(1, 1, 1, 0.5);
+  for (const auto& positions : {along_z, along_x}) {
+    frame.set_ortho(positions, origin, lengths, types);
+    frame.set_mols(molecules);
+    reorientation.push(frame.water_vectors(1, 2).bisector);
+  }
+
+  const auto curve = reorientation.curve();
+  std::cout << "lag_ps C1 C2 origins\n";
+  for (std::size_t i = 0; i < curve.lag_time.size(); ++i) {
+    std::cout << curve.lag_time[i] << ' ' << curve.c1[i] << ' '
+              << curve.c2[i] << ' ' << curve.n_origins[i] << '\n';
+  }
+}
+#+end_src
+
+#+begin_src bash
+c++ -std=c++20 water-reorientation.cpp $(pkg-config --cflags --libs seams) -o water-reorientation
+./water-reorientation
+#+end_src
+
+#+begin_example
+lag_ps C1 C2 origins
+0 1 1 2
+0.5 0 -0.5 1
+#+end_example
+
+Each vector has unit overlap with itself at zero lag. At 0.5 ps, the
+perpendicular bisectors have a dot product of zero, giving C1 = 0 and
+C2 = -0.5. The finite-lag result has only one time origin. Use a longer
+trajectory with many origins to estimate a decay time.
+
 * Fit an axial and lateral mean-square displacement
 
 The C example follows one particle through a periodic cubic cell. The

@@ -1,81 +1,31 @@
-#+TITLE: Citation
+#+TITLE: Cite d-SEAMS
 #+OPTIONS: toc:nil num:nil
+#+bibliography: ../../source/references.bib
 
-If you use this software, cite the methods paper.
+* Papers by the d-SEAMS authors
 
-Goswami, R.; Goswami, A.; Singh, J. K. d-SEAMS: Deferred Structural
-Elucidation Analysis for Molecular Simulations. /Journal of Chemical
-Information and Modeling/ 2020, 60, 2169--2177.
-[[https://doi.org/10.1021/acs.jcim.0c00031][10.1021/acs.jcim.0c00031]]
-([[https://arxiv.org/abs/1909.09830][arXiv:1909.09830]]).
+Cite the original software paper [cite:@goswamiDSEAMSDeferredStructural2020]
+when using d-SEAMS. For the incremental ring and cage algorithms,
+also cite the v2 manuscript [cite:@goswamiDSEAMSIncremental].
+Its archive contains the benchmark workflow and software sources
+[cite:@goswamiDSEAMSIncrementalArchive].
 
-#+begin_src bibtex
-@Article{Goswami2020,
-  author  = {Goswami, Rohit and Goswami, Amrita and Singh, Jayant K.},
-  title   = {{d-SEAMS}: Deferred Structural Elucidation Analysis for Molecular Simulations},
-  journal = {Journal of Chemical Information and Modeling},
-  year    = {2020},
-  volume  = {60},
-  number  = {4},
-  pages   = {2169--2177},
-  doi     = {10.1021/acs.jcim.0c00031},
-}
-#+end_src
+For monolayer rings and prism topology, cite the confined-ice method
+[cite:@goswamiConfinedTopology2020]. For the shape-matching extension,
+cite the Topological Unit Matching paper
+[cite:@goswamiTopologicalUnitMatching2021]. The study of silver iodide
+surface defects is [cite/t:@prernaSilverIodide2019].
 
-Cite the method paper when the reported result uses that method.
+* Method references
 
-CHILL+: Nguyen, A. H.; Molinero, V. Identification of Clathrate
-Hydrates, Hexagonal Ice, Cubic Ice, and Liquid Water in Simulations:
-the CHILL+ Algorithm. /The Journal of Physical Chemistry B/ 2015,
-119, 9369--9376.
-[[https://doi.org/10.1021/jp510289t][10.1021/jp510289t]].
+Cite the corresponding method for CHILL+, CHILL, or local bond order
+[cite:@Nguyen2015;@Moore2010;@tenWolde1996]. The primitive-ring census
+uses the shortest-path criterion [cite:@franzblauRings1991].
+Hydrogen-bond correlations follow the analysis of
+[cite/t:@luzarChandler1996]. For periodic Voronoi construction and
+face-area-weighted order, see [cite/t:@rycroftVoro2009] and
+[cite/t:@mickelFaceArea2013], respectively.
 
-#+begin_src bibtex
-@Article{Nguyen2015,
-  author  = {Nguyen, Andrew H. and Molinero, Valeria},
-  title   = {Identification of Clathrate Hydrates, Hexagonal Ice, Cubic Ice, and Liquid Water in Simulations: the {CHILL+} Algorithm},
-  journal = {The Journal of Physical Chemistry B},
-  year    = {2015},
-  volume  = {119},
-  number  = {29},
-  pages   = {9369--9376},
-  doi     = {10.1021/jp510289t},
-}
-#+end_src
+* Bibliography
 
-CHILL: Moore, E. B.; de la Llave, E.; Welke, K.; Scherlis, D. A.;
-Molinero, V. Freezing, melting and structure of ice in a hydrophilic
-nanopore. /Physical Chemistry Chemical Physics/ 2010, 12, 4124--4134.
-DOI 10.1039/b919724a.
-
-#+begin_src bibtex
-@Article{Moore2010,
-  author  = {Moore, Emily B. and de la Llave, Ezequiel and Welke, Kai and Scherlis, Damian A. and Molinero, Valeria},
-  title   = {Freezing, melting and structure of ice in a hydrophilic nanopore},
-  journal = {Physical Chemistry Chemical Physics},
-  year    = {2010},
-  volume  = {12},
-  number  = {16},
-  pages   = {4124--4134},
-  doi     = {10.1039/b919724a},
-}
-#+end_src
-
-Local bond order: ten Wolde, P. R.; Ruiz-Montero, M. J.; Frenkel, D.
-Numerical calculation of the rate of crystal nucleation in a
-Lennard-Jones system at moderate undercooling. /The Journal of
-Chemical Physics/ 1996, 104, 9932--9947.
-[[https://doi.org/10.1063/1.471721][10.1063/1.471721]].
-
-#+begin_src bibtex
-@Article{tenWolde1996,
-  author  = {ten Wolde, Pieter Rein and Ruiz-Montero, Maria J. and Frenkel, Daan},
-  title   = {Numerical calculation of the rate of crystal nucleation in a {Lennard-Jones} system at moderate undercooling},
-  journal = {The Journal of Chemical Physics},
-  year    = {1996},
-  volume  = {104},
-  number  = {24},
-  pages   = {9932--9947},
-  doi     = {10.1063/1.471721},
-}
-#+end_src
+#+print_bibliography:

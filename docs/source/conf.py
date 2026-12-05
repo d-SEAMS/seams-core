@@ -651,8 +651,11 @@ extensions = [
     "numpydoc",
     "sphinx_sitemap",
     "sphinx_design",
+    "sphinxcontrib.bibtex",
     "sphinxcontrib.mermaid",
 ]
+bibtex_bibfiles = ["references.bib"]
+bibtex_reference_style = "author_year"
 napoleon_numpy_docstring = True
 napoleon_google_docstring = False
 napoleon_include_special_with_doc = True
@@ -924,10 +927,19 @@ def _edit_org_source(app, pagename, templatename, context, doctree):
     context["edit_source_link"] = edit_source_link
 
 
+def _symbol_page_layout(app, pagename, templatename, context, doctree):
+    """Give generated API pages room for signatures and their local outline."""
+    if pagename.startswith(("api/", "capi/")):
+        meta = dict(context.get("meta") or {})
+        meta.setdefault("layout", "compact")
+        context["meta"] = meta
+
+
 def setup(app):
     app.connect("source-read", _replace_project_version)
     app.connect("doctree-resolved", _relative_rst_links)
     app.connect("html-page-context", _edit_org_source)
+    app.connect("html-page-context", _symbol_page_layout)
     app.connect("build-finished", _canonical_sitemap)
     app.connect("build-finished", _copy_caption_tracks)
     app.connect("autodoc-skip-member", _skip_attributes)

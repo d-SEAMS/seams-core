@@ -350,8 +350,8 @@ The libraries used are:
 - [cxxopts](https://github.com/jarro2783/cxxopts) for the Catch2 test harness
 - [rang](https://github.com/agauniyal/rang) for terminal styles (ANSI)
 - [sol2](https://github.com/ThePhD/sol2) for the yodaStruct Lua bindings
-- [Linear Algebra PACKage (LAPACK)](http://www.netlib.org/lapack/)
-- [Basic Linear Algebra Subprograms (BLAS)](http://www.netlib.org/blas/)
+- [Linear Algebra PACKage (LAPACK)](https://netlib.org/lapack/)
+- [Basic Linear Algebra Subprograms (BLAS)](https://netlib.org/blas/)
 - [Spectra](https://github.com/yixuan/spectra/)
 - [Boost Geometry](https://www.boost.org/doc/libs/1_68_0/libs/geometry/doc/html/index.html) for working with different coordinates
 - [Boost Math](https://www.boost.org/doc/libs/?view=category_math) for spherical harmonics

@@ -138,6 +138,16 @@ double typeJDensity(const rdf::PartialRdf &h) {
   return static_cast<double>(h.nJ) / h.volume;
 }
 
+double neighbourDensity(const rdf::PartialRdf &h, double rhoJ) {
+  if (h.typeI != h.typeJ) {
+    return rhoJ;
+  }
+  if (h.nJ < 2) {
+    return 0.0;
+  }
+  return rhoJ * (static_cast<double>(h.nJ - 1) / static_cast<double>(h.nJ));
+}
+
 double shellIntegral(double rhoJ, double g, double r0, double r1) {
   return 4.0 * gen::pi * rhoJ * g * (r1 * r1 * r1 - r0 * r0 * r0) / 3.0;
 }
@@ -146,7 +156,8 @@ double shellIntegral(double rhoJ, double g, double r0, double r1) {
 
 /**
  * @details Discrete running integral 4 pi rho_J int_0^r s^2 g(s) ds
- *  with rho_J = nJ / volume. Each bin is a spherical shell of width
+ *  with rho_J = nJ / volume for unlike species and (nJ - 1) / volume
+ *  for like species. Each bin is a spherical shell of width
  *  binwidth, the same shell used to normalize g. The value at bin i
  *  is the CN at the outer edge of that bin. Unlike I-J with one
  *  unordered pair therefore integrates to 1 / nI at rmax.
@@ -162,14 +173,15 @@ std::vector<double> rdf::runningCN(const PartialRdf &h) {
  */
 std::vector<double> rdf::runningCN(const PartialRdf &h, double rhoJ) {
   std::vector<double> cn(h.g.size(), 0.0);
-  if (h.binwidth <= 0.0 || rhoJ == 0.0) {
+  const double density = neighbourDensity(h, rhoJ);
+  if (h.binwidth <= 0.0 || density == 0.0) {
     return cn;
   }
   double acc = 0.0;
   for (std::size_t i = 0; i < h.g.size(); ++i) {
     const double r0 = h.binwidth * static_cast<double>(i);
     const double r1 = h.binwidth * static_cast<double>(i + 1);
-    acc += shellIntegral(rhoJ, h.g[i], r0, r1);
+    acc += shellIntegral(density, h.g[i], r0, r1);
     cn[i] = acc;
   }
   return cn;
@@ -208,7 +220,7 @@ int rdf::firstMinimumBin(const PartialRdf &h) {
 /**
  * @details Site-site CN up to rMax. Partial last bins are cut at rMax.
  *  rMax is a caller input; this function does not pick a first
- *  minimum. rho_J = nJ / volume.
+ *  minimum. The density uses the neighbour population of the RDF.
  */
 double rdf::coordinationNumber(const PartialRdf &h, double rMax) {
   return coordinationNumber(h, rMax, typeJDensity(h));
@@ -219,7 +231,8 @@ double rdf::coordinationNumber(const PartialRdf &h, double rMax) {
  */
 double rdf::coordinationNumber(const PartialRdf &h, double rMax,
                                double rhoJ) {
-  if (rMax <= 0.0 || h.binwidth <= 0.0 || rhoJ == 0.0 || h.g.empty()) {
+  const double density = neighbourDensity(h, rhoJ);
+  if (rMax <= 0.0 || h.binwidth <= 0.0 || density == 0.0 || h.g.empty()) {
     return 0.0;
   }
   double cn = 0.0;
@@ -232,7 +245,7 @@ double rdf::coordinationNumber(const PartialRdf &h, double rMax,
     if (r1 > rMax) {
       r1 = rMax;
     }
-    cn += shellIntegral(rhoJ, h.g[i], r0, r1);
+    cn += shellIntegral(density, h.g[i], r0, r1);
   }
   return cn;
 }

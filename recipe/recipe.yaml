@@ -2,7 +2,7 @@ schema_version: 1
 
 # [[[cog import seams_version as v; cog.outl('context:'); cog.outl(f'  version: "{v.VERSION}"')]]]
 context:
-  version: "2.16.0"
+  version: "2.16.1"
 # [[[end]]]
 
 package:
@@ -10,38 +10,18 @@ package:
   version: ${{ version }}
 
 source:
-  # The build disables every subproject-backed backend except backward
-  # and linkcell (see the sources below) and takes Eigen from conda-forge,
-  # so the GitHub tag archive is most of the source.
-  # sha256 is that of the v${{ version }} archive; fill it in after the tag.
-  - url: https://github.com/d-SEAMS/seams-core/archive/refs/tags/v${{ version }}.tar.gz
-    sha256: 0000000000000000000000000000000000000000000000000000000000000000
-  # conda-forge's own backward-cpp has no find_package()-able target
-  # (see build-libseams.sh), so these two reproduce what Meson's own
-  # wrap resolver does for subprojects/backward-cpp.wrap: the upstream
-  # v1.6 tarball, then ../subprojects/packagefiles/backward-cpp
-  # (meson.build, meson_options.txt, LICENSE.build, backward.hpp).
-  # meson.build is that wrap's patch_directory overlay, trimmed of
-  # backward-cpp's upstream testexe_* targets. backward.hpp is the
-  # header this repository vendored (upstream 1d43bfea). Both land
-  # before the network-free build script runs.
-  - url: https://github.com/bombela/backward-cpp/archive/refs/tags/v1.6.tar.gz
-    sha256: c654d0923d43f1cea23d086729673498e4741fb2457e806cfaeaea7b20c97c10
-    target_directory: subprojects/backward-cpp-1.6
-  - path: ../subprojects/packagefiles/backward-cpp
-    target_directory: subprojects/backward-cpp-1.6
-  # linkcell is the neighbour backend and is always built. This is the
-  # pinned main commit subprojects/linkcell.wrap names; cargo fetches
-  # its crates.
-  - git: https://github.com/d-SEAMS/linkcell.git
-    rev: 340a8dd27541aacce452ce89984beb7d07508bd6
-    target_directory: subprojects/linkcell
+  # The release asset contains the patched Meson wraps and vendored Rust crates.
+  url: https://github.com/d-SEAMS/seams-core/releases/download/v${{ version }}/seams-core-${{ version }}.tar.gz
+  sha256: 12e9013522a728687a4eb0043e2cb83c40e01042b351c99bd1380b1664d5d005
 
 build:
   number: 0
   skip:
     - win
-  script: build-libseams.sh
+  script:
+    - export CARGO_NET_OFFLINE=true
+    - cp -R subprojects/packagefiles/backward-cpp/. subprojects/backward-cpp-1.6/
+    - bash "${RECIPE_DIR}/build-libseams.sh"
 requirements:
   build:
     - ${{ compiler('c') }}
@@ -69,6 +49,7 @@ tests:
         - seams
         - seams_lang
         - yodaLib
+        - linkcell_eh
       include:
         - seams.h
         - seams_version.h
@@ -76,9 +57,10 @@ tests:
       bin:
         - seams
       files:
-        - lib/pkgconfig/seams.pc
-        - lib/pkgconfig/seams-core.pc
-        - lib/cmake/seams/seams-config.cmake
+        exists:
+          - lib/pkgconfig/seams.pc
+          - lib/pkgconfig/seams-core.pc
+          - lib/cmake/seams/seams-config.cmake
   - files:
       source:
         - docs/examples/quickstart.c

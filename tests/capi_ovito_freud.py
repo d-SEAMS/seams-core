@@ -744,9 +744,8 @@ def compare_frame(lib: ctypes.CDLL, name: str, pts: np.ndarray, box: np.ndarray)
     record["degree"] = degree
     cn = ctypes.c_double()
     if status_ok(lib, lib.seams_coordination(handle, CUTOFF, 100, 0, 0, ctypes.byref(cn)), "cn"):
-        scaled = float(cn.value) * (n - 1) / n
-        record["cn"] = abs(scaled - degree)
-        expect(record["cn"] <= ABS_TOL, f"{name} coordination {scaled:.6g} degree {degree:.6g}")
+        record["cn"] = abs(cn.value - degree)
+        expect(record["cn"] <= ABS_TOL, f"{name} coordination {cn.value:.6g} degree {degree:.6g}")
 
     lib.seams_system_destroy(handle)
     return record
@@ -903,8 +902,7 @@ def analytic_origin(lib: ctypes.CDLL) -> None:
 
 
 def analytic_rdf(lib: ctypes.CDLL, pts: np.ndarray, box: np.ndarray) -> None:
-    """N(N-1) makes the shell integral N/(N-1) times the neighbour count."""
-    n = len(pts)
+    """The same-species shell integral agrees with the direct neighbour count."""
     handle = open_system(lib, pts, box)
     if handle is None:
         return
@@ -913,9 +911,7 @@ def analytic_rdf(lib: ctypes.CDLL, pts: np.ndarray, box: np.ndarray) -> None:
     cn = ctypes.c_double()
     status_ok(lib, lib.seams_coordination(handle, CUTOFF, 100, 0, 0, ctypes.byref(cn)), "ice cn")
     lib.seams_system_destroy(handle)
-    scaled = float(cn.value) * (n - 1) / n
-    expect(abs(scaled - degree) <= ABS_TOL, f"scaled cn {scaled} degree {degree}")
-    expect(abs(float(cn.value) - degree) > 1e-3, "rdf normalization already matched N^2")
+    expect(abs(cn.value - degree) <= ABS_TOL, f"cn {cn.value} degree {degree}")
     small = np.array(
         [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         dtype=np.float64,
@@ -939,7 +935,7 @@ def analytic_rdf(lib: ctypes.CDLL, pts: np.ndarray, box: np.ndarray) -> None:
         raised = True
     expect(raised, "freud accepted r_max past half the shortest edge")
     print(
-        f"analytic rdf cn {float(cn.value):.6f} scaled {scaled:.6f} degree {degree:.6f} "
+        f"analytic rdf cn {cn.value:.6f} degree {degree:.6f} "
         f"freud refuses r_max > L/2"
     )
 

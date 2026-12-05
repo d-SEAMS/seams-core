@@ -1,10 +1,16 @@
 #+TITLE: Quasi-one-dimensional ice
+#+bibliography: ../../../source/references.bib
 #+OPTIONS: toc:nil num:nil
+
+The prism criterion comes from [cite/t:@goswamiConfinedTopology2020].
+Their Topological Unit Matching method adds shape matching to identify
+distorted prism blocks [cite:@goswamiTopologicalUnitMatching2021].
 
 A nanotube ice is a stack of prism blocks of one ring size.
 ~seams prisms~ counts perfect and imperfect prisms of size 3 to 6 on the mutual four-nearest graph.
-The 2020 nanotube trajectory is figshare project 73545.
-It is not in this repository, so this page does not give that file's prism count.
+The trajectory used in the software paper is archived on Figshare
+[cite:@goswamiDSEAMSDeferredStructural2020;@goswamiNanotubeTrajectory2019].
+The [[https://python.dseams.info/tutorials/confined-water.html#count-prisms-in-the-published-nanotube][Python walkthrough]] uses that deposit with the hydrogen-bond graph.
 
 The in-tree confined frame is =input/traj/exampleTraj.lammpstrj=, 250 oxygens, LAMMPS type 2.
 

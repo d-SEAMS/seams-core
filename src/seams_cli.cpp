@@ -3051,13 +3051,19 @@ int main(int argc, char *argv[]) {
   const bool scoreGuess =
       scoringCommand(cmd) && typeI <= 0 && waterTypes.empty() && !molSet &&
       frameSource(file) == FrameSource::dump;
+  const bool rdfPair = (cmd == "rdf" || cmd == "cn") && typesSet;
   const bool loadAll =
       cmd == "pairs" || cmd == "ions" || cmd == "f4" ||
       (cmd == "cn" && ionsFlag) ||
-      ((cmd == "rdf" || cmd == "cn") && typesSet && rdfTypeI != rdfTypeJ) ||
+      (rdfPair && rdfTypeI != rdfTypeJ) ||
       (cmd == "density-z" && typeI <= 0) || cmd == "domains" ||
       !waterTypes.empty() || molSet || scoreGuess;
-  const int loadType = loadAll ? -1 : typeI;
+  int loadType = typeI;
+  if (loadAll) {
+    loadType = -1;
+  } else if (rdfPair && rdfTypeI > 0) {
+    loadType = rdfTypeI;
+  }
 
   if (last <= 0 || last == frame) {
 #ifdef SEAMS_HAS_MPI
@@ -3085,7 +3091,7 @@ int main(int argc, char *argv[]) {
   std::vector<std::string> outputLines(static_cast<std::size_t>(outputCount));
   std::vector<int> outputStatus(static_cast<std::size_t>(outputCount), 0);
   std::vector<bool> outputSeen(static_cast<std::size_t>(outputCount), false);
-  const int typeFilter = loadAll ? 0 : (typeI > 0 ? typeI : 0);
+  const int typeFilter = std::max(0, loadType);
   // Set below, before the walk starts, once the frame split is known
   std::unique_ptr<FrameCarry> walkCarry;
   auto processFrame = [&](int fr, Cloud &cloud) {

@@ -28,6 +28,7 @@
       (when (file-exists-p source)
         (load source nil t t)))))
 (require 'ox-publish)
+(load (expand-file-name "org-cite-sphinx.el" (file-name-directory load-file-name)))
 
 ;; ox-rst 2025-04 calls Org 9.7 element helpers. Emacs 29 ships Org 9.6.
 (require 'org-element)

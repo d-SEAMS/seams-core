@@ -72,7 +72,8 @@ seams rdf input/traj/il_tiny.lammpstrj --cutoff 6.0
 The in-plane sampler remains
 ~rdf2::sampleRDF_AA~ on a ~PointCloud~. ~rdf::runningCN~ and
 ~rdf::coordinationNumber~ integrate ~4 pi rho_J s^2 g ds~ with
-~rho_J = nJ / volume~; the cutoff is a caller input, not a
+~rho_J = nJ / volume~ for unlike species or ~(nJ - 1) / volume~ for
+like species; the cutoff is a caller input, not a
 hard-wired first minimum.
 
 * Empty or ortho clouds

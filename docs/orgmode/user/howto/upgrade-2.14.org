@@ -40,9 +40,11 @@ built against the matching seams-core ~vX.Y.Z~ tag and versioned
 | Rust | none | [[https://github.com/d-SEAMS/dseams-rs][dseams-rs]] | crates ~dseams-sys~ and ~dseams~ |
 | Fortran | none | [[https://github.com/d-SEAMS/dseams-fortran][dseams-fortran]] | fpm Git dependency ~dseams~ |
 
-~python -m pip install -U 'pydseamslib==2.14.3'~ installs the 2.14.3 release (or
-~pip install -U pydseamslib~ for the latest), with ~import dseams~ and
-~import pydseams~.
+~python -m pip install 'pydseamslib==2.14.3'~ reproduces the Python
+environment in the table. To use the current release, install with
+~python -m pip install -U pydseamslib~ and use ~import pydseams~.
+The [[https://python.dseams.info/howto/faq.html][Python migration table]]
+maps the older frame and analysis calls to the public interface.
 Julia reads ~libseams_lang~ from ~SEAMS_LANG_LIB~.
 Rust reads the directory that holds ~libseams~ from ~SEAMS_LIB_DIR~.
 R reads ~SEAMS_LIBDIR~ and ~SEAMS_INCLUDE~.
