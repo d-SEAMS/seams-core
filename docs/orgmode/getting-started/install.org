@@ -53,8 +53,12 @@ conda-forge recipe (~recipe/build-libseams.sh~) remove whole-token
 ~-O~ flags from ~CFLAGS~, ~CXXFLAGS~, ~FFLAGS~, ~FCFLAGS~,
 ~FORTRANFLAGS~, ~CPPFLAGS~, and the ~DEBUG_~ copies of those
 variables before ~meson setup~, so the toolchain's ~-O2~ does not
-replace that level. ~-Wl,-O2~ and ~-D_FORTIFY_SOURCE=2~ stay. That
-activation is part of the default environment and of ~plumed210~.
+replace that level. ~-Wl,-O2~ stays. The ~-D_FORTIFY_SOURCE~ that came
+with the removed ~-O~ goes with it, because a bare FORTIFY define
+without optimization warns under ~-Werror~; Meson puts the same level
+back for every build that optimizes, and leaves an unoptimized build
+without it. That activation is part of the default environment and of
+~plumed210~.
 
 ~-Dwith_tests=true~ is the Meson default and builds the Catch2 suite.
 ~-Dwith_readcon=disabled~ skips readcon-core and readcon-db.

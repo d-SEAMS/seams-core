@@ -110,6 +110,29 @@ if get_option('b_coverage') and (cpp_id == 'gcc' or cpp_id == 'clang')
   add_global_arguments('-fprofile-update=atomic', language: ['c', 'cpp'])
 endif
 
+# scripts/strip_compiler_opt_flags.sh drops -D_FORTIFY_SOURCE along with
+# the activation's -O flag, because a bare FORTIFY define without
+# optimization makes glibc warn and -Werror then stops the build. When
+# that happened the level it removed arrives as SEAMS_FORTIFY_SOURCE;
+# put it back for the builds that do optimize and leave an unoptimized
+# build without it. A setup that never ran the strip script has no
+# variable, so this adds nothing and the caller's flags stand. Global
+# arguments keep the subprojects covered, which is where the activation's
+# CPPFLAGS also applied. Meson has no way to read one environment
+# variable at configure time, so a native probe prints it, the same way
+# the backward overlay check above runs.
+_fortify_level = run_command(
+  _carry_python,
+  '-c',
+  'import os, sys' + '\n' +
+  'v = os.environ.get("SEAMS_FORTIFY_SOURCE", "").strip()' + '\n' +
+  'sys.stdout.write(v if v.isdigit() else "")',
+  check: true,
+).stdout().strip()
+if _fortify_level != '' and get_option('optimization') not in ['0', 'plain']
+  add_global_arguments('-D_FORTIFY_SOURCE=' + _fortify_level, language: ['c', 'cpp'])
+endif
+
 # Platform conditionals
 if host_system == 'darwin'
   _args += ['-DOSX=TRUE']
