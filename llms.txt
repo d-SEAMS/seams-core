@@ -25,8 +25,9 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 - [Classify a dump](https://docs.dseams.info/user/howto/classify-cli.md): You have a LAMMPS water dump and want counts.
 - [CHILL+](https://docs.dseams.info/user/howto/chill-plus.md): Label every oxygen with the published CHILL+ rule, or with the OVITO rule.
 - [The symmetry classifier](https://docs.dseams.info/user/howto/symmetry-classifier.md): Name the ice shell of each oxygen.
-- [Rings, cages, and order](https://docs.dseams.info/user/order.md): Measure primitive rings, cage signatures, Steinhardt order, and the geometry of periodic Voronoi cells.
+- [Rings, cages, and order](https://docs.dseams.info/user/order.md): Measure hydrogen-bonded networks, primitive rings, cage signatures, Steinhardt order, and the geometry of periodic Voronoi cells.
 - [Primitive rings](https://docs.dseams.info/user/tutorials/rings.md): The recording counts primitive rings on the mixed TIP4P frame, 511 rings, then the 256 six-rings of ice Ih.
+- [Hydrogen bonds in water](https://docs.dseams.info/user/tutorials/hydrogen-bonds.md): Count hydrogen-bonded water pairs in one configuration, then follow the same pairs through a trajectory to distinguish persistent bonds from bonds that break and form again.
 - [Bond-orientational order parameters](https://docs.dseams.info/user/tutorials/order-parameters.md): The local Steinhardt parameter of atom i is
 - [Measure periodic Voronoi cells](https://docs.dseams.info/user/tutorials/voronoi.md): A Voronoi cell contains the points closest to one site.
 - [Primitive rings](https://docs.dseams.info/user/howto/rings.md): Count primitive rings on a frame you already have.
@@ -146,7 +147,7 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 - [Glossary](https://docs.dseams.info/reference/glossary.md)
 - [2.14.3 release notes](https://docs.dseams.info/reference/release-2.14.md): These notes describe the user-visible changes since d-SEAMS 2.13.0.
 - [2.15.0 release notes](https://docs.dseams.info/reference/release-2.15.md): These notes describe the user-visible changes in this release.
-- [2.16.2 release notes](https://docs.dseams.info/reference/release-2.16.md): These notes describe the user-visible changes in this release.
+- [2.16.3 release notes](https://docs.dseams.info/reference/release-2.16.md): These notes describe the user-visible changes in this release.
 - [C API](https://docs.dseams.info/capi/index.md): Every SEAMS_API function in include/seams.h.
 - [C](https://docs.dseams.info/stable/c.md): seams.h is ABI 1 of libseams. A handle is opaque.
 - [C++](https://docs.dseams.info/stable/cpp.md): include/seams.hpp is the header-only C++ API.

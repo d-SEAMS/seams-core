@@ -10,6 +10,18 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.16.3] - 2026-12-05
+
+### Fixed
+
+- Check ring-count accumulation before converting to the public integer bins, including worker reductions and quenched count differences. Unrepresentable counts return a range error.
+- Include the integer type declarations required by the vendored cxxopts header so its configuration smoke test works with GCC 16.
+- Install matching bundled LinkCell and minimage headers for C++ development consumers, and advertise the LinkCell exception library or external dependencies through `seams-core.pc`.
+- Keep source offsets for dense ring handles so reverse and random reads reuse the census prefix. Check each source against its recorded count and retain only one ring page.
+- Preserve small positive smooth hexagon weights by summing compatible paths directly, including when several nearly fully bonded shortcuts compete.
+- Propagate allocation failures in the summed smooth ring walk to the API error handler across OpenMP workers.
+
+
 ## [2.16.2] - 2026-12-05
 
 ### Changed

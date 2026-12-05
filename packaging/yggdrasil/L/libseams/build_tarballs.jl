@@ -8,7 +8,7 @@ include(joinpath(YGGDRASIL_DIR, "platforms", "macos_sdks.jl"))
 
 name = "libseams"
 # [[[cog import seams_version as v; cog.outl(f'version = v"{v.VERSION}"')]]]
-version = v"2.16.2"
+version = v"2.16.3"
 # [[[end]]]
 
 # The source archive carries the patched dependencies and Cargo vendor trees.
