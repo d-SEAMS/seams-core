@@ -49,7 +49,7 @@ def strip_flags(text: str) -> str:
         tokens = shlex.split(text, posix=True)
     except ValueError:
         tokens = text.split()
-    return " ".join(token for token in tokens if not is_opt_token(token))
+    return shlex.join(token for token in tokens if not is_opt_token(token))
 
 
 def apply(env: dict[str, str] | None = None) -> dict[str, str]:
@@ -69,6 +69,9 @@ def self_check() -> None:
     want = "-march=nocona -D_FORTIFY_SOURCE=2 -Wl,-O2 -fopenmp -DNDEBUG"
     if got != want:
         raise SystemExit(f"strip self-check failed: {got}")
+    quoted = strip_flags('-O2 -DNAME="a b" -isystem "/p q"')
+    if quoted != "'-DNAME=a b' -isystem '/p q'" or strip_flags(quoted) != quoted:
+        raise SystemExit(f"quote self-check failed: {quoted}")
     if opt_tokens(shlex.split(sample)) != ["-O2", "-Ofast", "-Og", "-O3", "-O"]:
         raise SystemExit("opt token self-check failed")
 
