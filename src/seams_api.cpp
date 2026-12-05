@@ -1176,11 +1176,13 @@ std::vector<std::vector<int>> rows_from_csr(const std::vector<int> &offsets,
   return rows;
 }
 
+// A negative bin is a census count that wrapped. It is no count at all, so
+// the total is the largest size_t and seams_rings_find refuses the frame.
 std::size_t hist_total(const std::vector<int> &hist) {
   std::size_t n = 0;
   for (int c : hist) {
     if (c < 0) {
-      return kStoredRingLimit + 1;
+      return std::numeric_limits<std::size_t>::max();
     }
     n += static_cast<std::size_t>(c);
   }
@@ -1224,17 +1226,26 @@ std::vector<std::vector<int>> rings_of_source(const seams_rings *rings, int src)
 }
 
 // False from the visitor stops the walk. The walk is sequential, so a
-// frame of this size never has two sources resident.
+// frame of this size never has two sources resident. Callers size their
+// buffers by the census total, so a source whose rings would run past it,
+// or a walk that ends short of it, is refused before anything is written
+// out of range.
 template <class Fn>
 seams_status each_by_source(const seams_rings *rings, Fn &&fn) {
   try {
     std::size_t base = 0;
     for (int src = 0; src < rings->n_atoms; ++src) {
       auto found = rings_of_source(rings, src);
+      if (found.size() > rings->by_source_n - base) {
+        return fail(SEAMS_ERR_INTERNAL, "ring walk passed the census count");
+      }
       if (!fn(base, found)) {
         return SEAMS_OK;
       }
       base += found.size();
+    }
+    if (base != rings->by_source_n) {
+      return fail(SEAMS_ERR_INTERNAL, "ring walk fell short of the census count");
     }
   } catch (const std::bad_alloc &) {
     return fail(SEAMS_ERR_NOMEM, "out of memory");
@@ -2008,7 +2019,12 @@ seams_status seams_rings_find(seams_system *sys, double cutoff, int type, int gr
     if (maxDeg > kDenseDegree) {
       hist = listed ? primitive::ringCensusCounts(rows_from_csr(offsets, cols), max_depth)
                     : primitive::ringCensusCounts(idx, max_depth);
-      stream = hist_total(hist) > kStoredRingLimit;
+      const std::size_t total = hist_total(hist);
+      // seams_rings_count and seams_rings_vertices index rings with int.
+      if (total > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        return fail(SEAMS_ERR_RANGE, "the frame has more primitive rings than an int can index");
+      }
+      stream = total > kStoredRingLimit;
     }
     if (!stream) {
       found = listed ? primitive::ringNetwork(offsets, cols, max_depth)
