@@ -101,6 +101,31 @@ def _is_compiled_source(path: str) -> bool:
     return Path(path).suffix in _SOURCE_SUFFIXES
 
 
+# The one target this project builds at -O0 on purpose: the archive the
+# ylmAdd8 link probe checks (src/meson.build sets optimization=0).
+_DELIBERATE_O0 = "libylm_o0_probe.a.p"
+
+
+def project_o0_sources(commands_path: Path) -> list[str]:
+    """Compiled sources whose last -O flag is -O0, outside the known probe.
+
+    The ylm probe is a per-target override at -O0, so it is not the
+    project's level. Any other source that ends on -O0 is.
+    """
+    entries = json.loads(Path(commands_path).read_text(encoding="utf-8"))
+    found = []
+    for entry in entries:
+        source = str(entry.get("file") or "")
+        if not _is_compiled_source(source):
+            continue
+        if _DELIBERATE_O0 in str(entry.get("output") or ""):
+            continue
+        flags = opt_tokens(_command_tokens(entry))
+        if flags and flags[-1] == "-O0":
+            found.append(source)
+    return found
+
+
 def check(build: Path) -> int:
     self_check()
     buildtype = _option(build, "buildtype")
