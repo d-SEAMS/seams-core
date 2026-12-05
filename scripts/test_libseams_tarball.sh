@@ -42,6 +42,11 @@ case $CHECK in
     apt-get update
     apt-get install -y --no-install-recommends gfortran pkg-config ca-certificates curl git
     ;;
+  cpp-core)
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends build-essential libeigen3-dev pkg-config ca-certificates
+    ;;
   *)
     printf '%s\n' "unknown CHECK=$CHECK" >&2
     exit 1
@@ -124,6 +129,41 @@ if [[ $resolved != "$(realpath -- "$prefix/lib")" ]]; then
 fi
 
 case $CHECK in
+  cpp-core)
+    test "$(pkg-config --modversion seams-core)" = "$VERSION"
+    cdir=$(mktemp -d)
+    cat > "$cdir/consumer.cpp" <<'EOF'
+#include <bond.hpp>
+#include <neighbours.hpp>
+#include <cassert>
+
+int main() {
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  cloud.box = {20.0, 20.0, 20.0};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  cloud.nop = 3;
+  cloud.pts.resize(3);
+  const double x[] = {5.0, 7.8, 6.0};
+  const int types[] = {8, 8, 1};
+  const int mols[] = {1, 2, 1};
+  for (int i = 0; i < cloud.nop; ++i) {
+    auto &p = cloud.pts[i];
+    p.x = x[i];
+    p.y = p.z = 5.0;
+    p.type = types[i];
+    p.molID = mols[i];
+    p.atomID = i + 1;
+    cloud.idIndexMap.emplace(p.atomID, i);
+  }
+  const auto edges = bond::directedHydrogenBonds(cloud, 3.5, 2.42, 30.0, {8}, {8}, 1);
+  assert(edges.size() == 1);
+  assert(edges[0].donor == 0 && edges[0].hydrogen == 2 && edges[0].acceptor == 1);
+}
+EOF
+    c++ -std=c++20 "$cdir/consumer.cpp" -o "$cdir/consumer" $(pkg-config --cflags --libs seams-core)
+    "$cdir/consumer"
+    printf '%s\n' 'C++ core development consumer ok'
+    ;;
   c)
     if [[ -z ${QUICKSTART:-} || ! -f $QUICKSTART ]]; then
       printf '%s\n' "QUICKSTART must name quickstart.c" >&2

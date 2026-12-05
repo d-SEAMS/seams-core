@@ -260,21 +260,63 @@ endforeach
 # directory. It drops subdirs too, and takes its -I from the
 # include-only dependency instead.
 pkgconfig = import('pkgconfig')
+_core_requires = ['eigen3 >= 3.4.0']
+_core_libraries = [declare_dependency(include_directories: include_directories('include/internal')),
+                   '-L${yodalib_libdir}', '-lyodaLib']
+_core_cflags = _public_defines
+_core_variables = ['yodalib_libdir=${libdir}']
+_core_uninstalled_variables = [
+  'yodalib_libdir=${prefix}/' + import('fs').relative_to(meson.current_build_dir(),
+                                                        meson.global_build_root()),
+]
+if linkcell_dep.type_name() == 'internal'
+  # The Rust archive is part of libyodaLib, but the exception key function
+  # lives in its own shared library. Install the matching headers beside
+  # the core headers, without installing a second LinkCell implementation.
+  _linkcell_header_dir = subproject('linkcell').get_variable('_msproot') / 'include'
+  _core_libraries += ['-L${linkcell_eh_libdir}', '-llinkcell_eh']
+  _core_variables += ['linkcell_eh_libdir=${libdir}',
+                      'linkcell_includedir=${includedir}/seams']
+  _core_uninstalled_variables += [
+    'linkcell_eh_libdir=${prefix}/' + import('fs').relative_to(
+      subproject('linkcell').get_variable('_mbproot'), meson.global_build_root()),
+    'linkcell_includedir=' + _linkcell_header_dir,
+  ]
+  _core_cflags += ['-I${linkcell_includedir}']
+  meson.add_install_script(
+    _carry_python, files('../scripts/install_dependency_headers.py'),
+    _linkcell_header_dir, get_option('includedir') / 'seams',
+    'linkcell.h', 'linkcell.hpp', install_tag: 'devel')
+else
+  _core_requires += ['linkcell >= 0.7.0']
+endif
+if minimage_dep.found()
+  if minimage_dep.type_name() == 'internal'
+    _minimage_header_dir = subproject('minimage').get_variable('_msproot') / 'include'
+    _core_variables += ['minimage_includedir=${includedir}/seams']
+    _core_uninstalled_variables += [
+      'minimage_includedir=' + _minimage_header_dir,
+    ]
+    _core_cflags += ['-I${minimage_includedir}']
+    meson.add_install_script(
+      _carry_python, files('../scripts/install_dependency_headers.py'),
+      _minimage_header_dir, get_option('includedir') / 'seams',
+      'minimage.h', 'minimage.hpp', install_tag: 'devel')
+  else
+    _core_requires += ['minimage >= 0.1.4']
+  endif
+endif
 pkgconfig.generate(
   name: 'seams-core',
   filebase: 'seams-core',
   description: 'd-SEAMS structural elucidation engine',
   version: meson.project_version(),
   subdirs: ['seams'],
-  requires: ['eigen3 >= 3.4.0'],
-  libraries: [declare_dependency(include_directories: include_directories('include/internal')),
-              '-L${yodalib_libdir}', '-lyodaLib'],
-  extra_cflags: _public_defines,
-  variables: ['yodalib_libdir=${libdir}'],
-  uninstalled_variables: [
-    'yodalib_libdir=${prefix}/' + import('fs').relative_to(meson.current_build_dir(),
-                                                            meson.global_build_root()),
-  ])
+  requires: _core_requires,
+  libraries: _core_libraries,
+  extra_cflags: _core_cflags,
+  variables: _core_variables,
+  uninstalled_variables: _core_uninstalled_variables)
 
 # Stable C ABI. Language bindings and engine plugins link this library
 # and include seams.h. They do not include the C++ headers.

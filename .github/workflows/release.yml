@@ -214,6 +214,16 @@ jobs:
             -w "$GITHUB_WORKSPACE" \
             debian:12 \
             bash -s < scripts/test_libseams_tarball.sh
+          printf '%s\n' "testing debian:12 C++ core development headers"
+          docker run --rm -i \
+            -e VERSION \
+            -e CHECK=cpp-core \
+            -e CONSUMERS="$GITHUB_WORKSPACE/linux_tarball_consumers" \
+            -v "$GITHUB_WORKSPACE/dist:$GITHUB_WORKSPACE/dist:ro" \
+            -v "$GITHUB_WORKSPACE/scripts/linux_tarball_consumers:$GITHUB_WORKSPACE/linux_tarball_consumers:ro" \
+            -w "$GITHUB_WORKSPACE" \
+            debian:12 \
+            bash -s < scripts/test_libseams_tarball.sh
           printf '%s\n' "testing rust:1.85 dseams"
           docker run --rm -i \
             -e VERSION \
