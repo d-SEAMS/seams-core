@@ -14,7 +14,7 @@ lookup table.
 | [[file:bulk-ice.org][Classify ice on the mixed TIP4P example]] | ~seams read~, CHILL+, cages, and why the scores disagree |
 | [[file:ice-and-clathrate.org][Ice and clathrate labels]] | CHILL+ and cage signatures from Python |
 | [[file:rings.org][Primitive rings]] | Franzblau census on one frame |
-| [[https://python.dseams.info/tutorials/hydrogen-bonds.html][Hydrogen bonds in water]] | Count oxygen pairs, then measure continuous and intermittent lifetimes on a trajectory |
+| [[file:hydrogen-bonds.org][Hydrogen bonds in water]] | Count oxygen pairs, then measure continuous and intermittent lifetimes on a trajectory |
 | [[file:order-parameters.org][Bond-orientational order]] | ~q_l~ and the Lechner-Dellago average |
 | [[file:voronoi.org][Periodic Voronoi cells]] | Cell volume, facet area, and periodic images |
 | [[file:confined-water.org][Confined water]] | in-plane RDF, sheet rings, prisms |
