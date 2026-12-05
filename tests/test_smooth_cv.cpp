@@ -1589,5 +1589,8 @@ TEST_CASE("summed hexagons retain small positive weights with competing paths",
   REQUIRE(rings == 0U);
   const double value = summed.value(SEAMS_CV_RING_COUNT, 6);
   REQUIRE(value > 0.0);
-  REQUIRE(std::abs(value / reference - 1.0) < relativeTolerance);
+  // Both workspace evaluations use the same double-precision switch
+  // weights, so this comparison needs only an accumulation tolerance.
+  constexpr double accumulationTolerance = 1e-12;
+  REQUIRE(std::abs(value / reference - 1.0) < accumulationTolerance);
 }
