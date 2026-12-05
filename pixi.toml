@@ -45,6 +45,9 @@ mpfr = ">=4.2.2,<5"
 # The OpenMM docs and engine tests import openmm.app on every platform.
 openmm = ">=8.6.1,<9"
 
+[activation]
+scripts = ["scripts/strip_compiler_opt_flags.sh"]
+
 [tasks]
 setup = "meson setup bbdir --prefix=$CONDA_PREFIX -Dwith_tests=true --wipe 2>/dev/null; meson setup bbdir --prefix=$CONDA_PREFIX -Dwith_tests=true"
 build = { cmd = "ninja -j4 -C bbdir", depends-on = ["setup"] }
@@ -107,6 +110,9 @@ version = { features = ["version"], no-default-feature = true }
 
 [feature.plumed210]
 platforms = ["linux-64-glibc239"]
+
+[feature.plumed210.activation]
+scripts = ["scripts/strip_compiler_opt_flags.sh"]
 
 [feature.plumed210.dependencies]
 compilers = ">=1.9.0,<2"
