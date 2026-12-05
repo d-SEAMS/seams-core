@@ -486,7 +486,14 @@ double diskArea(const std::vector<P2> &poly, double radius, double far, double f
       } else {
         roots[nroot++] = root == 0.0 ? 0.0 : -bb / (2.0 * aa);
       }
-      std::sort(roots, roots + nroot);
+      // At most two roots, so an explicit swap sorts them. std::sort over
+      // the raw array is a false positive for GCC's -Warray-bounds at -O3,
+      // which the release builds enable.
+      if (nroot == 2 && roots[1] < roots[0]) {
+        const double lo = roots[1];
+        roots[1] = roots[0];
+        roots[0] = lo;
+      }
       // A root within 1e-12 of an endpoint is the crossing at that vertex.
       // Dropping it makes the edge a sector, and a Voronoi cell whose
       // vertices share one radius then sums to the full disk. Clamp the
