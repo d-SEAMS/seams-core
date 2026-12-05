@@ -175,7 +175,10 @@ if get_option('with_tests')
   ylm_o0_probe = static_library(
     'ylm_o0_probe',
     'steinhardt_parallel.cpp',
-    cpp_args: _ylm_probe_args,
+    # The archive is a link probe, so the hardening define this project
+    # adds for optimized builds has to come off: glibc warns about
+    # -D_FORTIFY_SOURCE at -O0 and the warning is an error under -Werror.
+    cpp_args: _ylm_probe_args + ['-U_FORTIFY_SOURCE'],
     override_options: ['optimization=0'],
     include_directories: _incdirs,
     dependencies: _deps,
