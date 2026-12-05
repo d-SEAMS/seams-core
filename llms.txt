@@ -146,7 +146,7 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 - [Glossary](https://docs.dseams.info/reference/glossary.md)
 - [2.14.3 release notes](https://docs.dseams.info/reference/release-2.14.md): These notes describe the user-visible changes since d-SEAMS 2.13.0.
 - [2.15.0 release notes](https://docs.dseams.info/reference/release-2.15.md): These notes describe the user-visible changes in this release.
-- [2.16.1 release notes](https://docs.dseams.info/reference/release-2.16.md): These notes describe the user-visible changes in this release.
+- [2.16.2 release notes](https://docs.dseams.info/reference/release-2.16.md): These notes describe the user-visible changes in this release.
 - [C API](https://docs.dseams.info/capi/index.md): Every SEAMS_API function in include/seams.h.
 - [C](https://docs.dseams.info/stable/c.md): seams.h is ABI 1 of libseams. A handle is opaque.
 - [C++](https://docs.dseams.info/stable/cpp.md): include/seams.hpp is the header-only C++ API.

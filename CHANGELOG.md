@@ -10,6 +10,21 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.16.2] - 2026-12-05
+
+### Changed
+
+- The smooth-CV summed ring count reads a dense neighbourhood row from its stored index instead of probing the sparse hash table, and each thread clears only the ring-count bins a walk actually reached instead of the whole table. The OpenMP ring walk also moved out of the generic switch-exponent lambda into its own function template, so it builds under Clang as well as GCC. On the 432-atom `bcc-real-30` fixture, the summed ring count is about 1.27 times faster than before at 1 thread and at 8 threads, and its counts of every ring size are bit-identical to the previous walk at both thread counts.
+
+### Fixed
+
+- A frame whose rings the handle does not store refuses, with `SEAMS_ERR_INTERNAL`, a ring walk that would write past the census count or end short of it, instead of writing past a buffer sized by `seams_rings_count()`. `seams_rings_find()` refuses with `SEAMS_ERR_RANGE` a frame with more rings than an `int` indexes, or a census bin that wrapped, instead of keeping a wrong count. The header now says that such dense frames give size-only symmetry codes, with no cage or prism codes.
+- Coverage and quenched analysis count primitive rings on a dense cutoff graph instead of storing one vector per ring. The size histogram is the full count, and a ring index still returns that ring.
+- Ring counts past the search limit keep each atom's distance-3 neighbourhood instead of two dense pair matrices, so a large sparse frame no longer asks for a quadratic allocation.
+- Smooth ring counts of length at most 6 are the sum over every simple cycle when listing them would pass the ring-search limit, instead of failing those frames.
+- The Yggdrasil build copies the backward-cpp overlay onto a pre-seeded subproject, which is what the offline recipes have to do because Meson does not re-apply wrap patches once that directory contains meson.build.
+
+
 ## [2.16.1] - 2026-12-03
 
 ### Fixed
