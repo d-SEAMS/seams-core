@@ -30,6 +30,7 @@
 #include <franzblau.hpp>
 #include <par_team.hpp>
 #include <region_errors.hpp>
+#include <ring_count.hpp>
 #include <thread_team.hpp>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -825,6 +826,7 @@ constexpr int kPathCap = 1;
 // stored, unless perAtom is set: then each member is counted and the ring
 // is not stored. A zero cap is the pairing walk with no count against the cap.
 struct RingCall {
+  // Parallel search workers receive their own histogram, reduced afterward.
   std::vector<int> *hist = nullptr;
   int cap = 0;
   int *perAtom = nullptr;
@@ -837,13 +839,14 @@ inline void tallyRing(const int *ring, int k, std::vector<int> *hist, int *perAt
     for (int i = 0; i < k; i++) {
       const int a = ring[i];
       if (a >= 0) {
-        perAtom[static_cast<std::size_t>(a) * static_cast<std::size_t>(perStride) +
-                static_cast<std::size_t>(k)] += 1;
+        primitive::addRingCount(
+            perAtom[static_cast<std::size_t>(a) * static_cast<std::size_t>(perStride) +
+                    static_cast<std::size_t>(k)]);
       }
     }
   }
   if (hist != nullptr && k >= 0 && k < static_cast<int>(hist->size())) {
-    (*hist)[static_cast<std::size_t>(k)]++;
+    primitive::addRingCount((*hist)[static_cast<std::size_t>(k)]);
   }
 }
 
@@ -1029,7 +1032,7 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
     }
     if (hist != nullptr) {
       if (k < static_cast<int>(hist->size())) {
-        (*hist)[static_cast<std::size_t>(k)]++;
+        primitive::addRingCount((*hist)[static_cast<std::size_t>(k)]);
       }
       return;
     }
@@ -1197,10 +1200,7 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
       // already lists those arms.
       const int c4 = countFourShell(L2, shellArms.data(), shellAdj.data(), lwords);
       if (c4 != 0 && 4 < static_cast<int>(hist->size())) {
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp atomic
-#endif
-        (*hist)[4] += c4;
+        primitive::addRingCount((*hist)[4], c4);
       }
     }
     if (maxDepth >= 5 && count5) {
@@ -1255,7 +1255,7 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
                       shellAdj.data() + static_cast<std::size_t>(ra) * 3;
                   const int cut = std::popcount(ba[0] & o0) + std::popcount(ba[1] & o1) +
                                   std::popcount(ba[2] & o2);
-                  c5 += otherN - cut;
+                  primitive::addRingCount(c5, otherN - cut);
                 }
               }
             } else {
@@ -1272,7 +1272,7 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
                   for (int k = 0; k < lwords; k++) {
                     cut += std::popcount(ba[k] & other[k]);
                   }
-                  c5 += otherN - cut;
+                  primitive::addRingCount(c5, otherN - cut);
                 }
               }
             }
@@ -1289,7 +1289,7 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
                 for (int k = 0; k < lwords; k++) {
                   cut += std::popcount(ba[k] & other[k]);
                 }
-                c5 += otherN - cut;
+                primitive::addRingCount(c5, otherN - cut);
               }
             }
           }
@@ -1339,10 +1339,7 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
       }
     }
     if (hist != nullptr && c5 != 0 && 5 < static_cast<int>(hist->size())) {
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp atomic
-#endif
-      (*hist)[5] += c5;
+      primitive::addRingCount((*hist)[5], c5);
     }
   }
   if (maxDepth >= 6 && !L3.empty()) {
@@ -1397,7 +1394,7 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
                 if (a == a2 || adjacent(a, a2) || within2(b, a2)) {
                   continue;
                 }
-                c6++;
+                primitive::addRingCount(c6);
               }
             }
           }
@@ -1407,10 +1404,7 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
         }
       }
       if (c6 != 0 && 6 < static_cast<int>(hist->size())) {
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp atomic
-#endif
-        (*hist)[6] += c6;
+        primitive::addRingCount((*hist)[6], c6);
       }
     } else {
       for (const int p : L3) {
@@ -1532,7 +1526,7 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
                         continue;
                       }
                       if (record7) {
-                        c7++;
+                        primitive::addRingCount(c7);
                       }
                     }
                   } else {
@@ -1552,7 +1546,7 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
                           continue;
                         }
                         if (record7) {
-                          c7++;
+                          primitive::addRingCount(c7);
                         }
                       }
                     }
@@ -1590,7 +1584,7 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
                       continue;
                     }
                     if (7 < static_cast<int>(hist->size())) {
-                      c7++;
+                      primitive::addRingCount(c7);
                     }
                   }
                 }
@@ -1639,10 +1633,7 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
         }
       }
       if (hist != nullptr && c7 != 0 && 7 < static_cast<int>(hist->size())) {
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp atomic
-#endif
-        (*hist)[7] += c7;
+        primitive::addRingCount((*hist)[7], c7);
       }
     }
   }
@@ -1854,12 +1845,12 @@ countSparseShells(const Graph &adjacency, const DistOracle &oracle, int src,
         if (lp == 2) {
           int r[4] = {src, armsP[i].a, p, armsP[j].a};
           if (unique(r, 4) && !shortcut(r, 4, 2)) {
-            ++c4;
+            primitive::addRingCount(c4);
           }
         } else {
           int r[6] = {src, armsP[i].a, armsP[i].b, p, armsP[j].b, armsP[j].a};
           if (unique(r, 6) && !shortcut(r, 6, 3)) {
-            ++c6;
+            primitive::addRingCount(c6);
           }
         }
       }
@@ -1872,7 +1863,7 @@ countSparseShells(const Graph &adjacency, const DistOracle &oracle, int src,
     if (lp == 1) {
       int r[3] = {src, p, q};
       if (unique(r, 3) && !shortcut(r, 3, -1)) {
-        ++c3;
+        primitive::addRingCount(c3);
       }
       continue;
     }
@@ -1888,12 +1879,12 @@ countSparseShells(const Graph &adjacency, const DistOracle &oracle, int src,
         if (lp == 2) {
           int r[5] = {src, armsP[i].a, p, q, armsQ[j].a};
           if (unique(r, 5) && !shortcut(r, 5, -1)) {
-            ++c5;
+            primitive::addRingCount(c5);
           }
         } else {
           int r[7] = {src, armsP[i].a, armsP[i].b, p, q, armsQ[j].b, armsQ[j].a};
           if (unique(r, 7) && !shortcut(r, 7, -1)) {
-            ++c7;
+            primitive::addRingCount(c7);
           }
         }
       }
@@ -1902,7 +1893,7 @@ countSparseShells(const Graph &adjacency, const DistOracle &oracle, int src,
 
   auto add = [&](int k, int c) {
     if (c != 0 && k < static_cast<int>(hist->size())) {
-      (*hist)[static_cast<std::size_t>(k)] += c;
+      primitive::addRingCount((*hist)[static_cast<std::size_t>(k)], c);
     }
   };
   add(3, c3);
@@ -2080,7 +2071,7 @@ void enumerateFromSource(const Graph &adjacency, const DistOracle &oracle,
     }
     if (call.hist != nullptr && through == nullptr) {
       if (static_cast<int>(r.size()) < static_cast<int>(call.hist->size())) {
-        (*call.hist)[r.size()]++;
+        primitive::addRingCount((*call.hist)[r.size()]);
       }
       return;
     }
@@ -2312,7 +2303,7 @@ sparseCensusTeam(const Graph &adjacency, const DistOracle &oracle,
   errors.rethrow();
   for (const auto &h : threadHists) {
     for (std::size_t i = 0; i < hist->size(); i++) {
-      (*hist)[i] += h[i];
+      primitive::addRingCount((*hist)[i], h[i]);
     }
   }
 }
@@ -2392,7 +2383,7 @@ static void countSizes(RingPool *pools, int nPools, int use, SizeCounts sizes) {
 #pragma omp critical(seams_ring_sizes)
     errors.run([&] {
       for (int i = 0; i < sizes.len; i++) {
-        sizes.counts[i] += static_cast<int>(local[static_cast<std::size_t>(i)]);
+        primitive::addRingCount(sizes.counts[i], local[static_cast<std::size_t>(i)]);
       }
     });
   }
@@ -2415,7 +2406,7 @@ int countFourShell(const std::vector<int> &L2, const std::uint64_t *shellArms,
     if (n < 2) {
       continue;
     }
-    int cuts = 0;
+    std::int64_t cuts = 0;
     for (int w = 0; w < lwords; w++) {
       std::uint64_t word = arms[w];
       const int base = w << 6;
@@ -2431,7 +2422,7 @@ int countFourShell(const std::vector<int> &L2, const std::uint64_t *shellArms,
         cuts += hit;
       }
     }
-    c4 += n * (n - 1) / 2 - cuts / 2;
+    primitive::addRingCount(c4, static_cast<std::int64_t>(n) * (n - 1) / 2 - cuts / 2);
   }
   return c4;
 }
@@ -2698,7 +2689,7 @@ std::vector<int> ringCensusCounts(const std::vector<std::vector<int>> &nList, in
                                  RingRows::Auto, 3, &hist, -1);
   for (const auto &ring : rings) {
     if (ring.size() < hist.size()) {
-      hist[ring.size()]++;
+      primitive::addRingCount(hist[ring.size()]);
     }
   }
   return hist;
@@ -2814,7 +2805,7 @@ primitive::ringSizeHistogram(const std::vector<std::vector<int>> &rings,
   std::vector<int> counts(static_cast<std::size_t>(maxDepth) + 1, 0);
   for (const auto &ring : rings) {
     if (ring.size() < counts.size()) {
-      counts[ring.size()] += 1;
+      primitive::addRingCount(counts[ring.size()]);
     }
   }
   return counts;
@@ -3181,7 +3172,7 @@ searchPacked(PackedRows adjacency, int maxDepth, const std::vector<char> &source
     if (hist != nullptr) {
       for (const auto &h : threadHists) {
         for (std::size_t i = 0; i < hist->size(); i++) {
-          (*hist)[i] += h[i];
+          primitive::addRingCount((*hist)[i], h[i]);
         }
       }
     }
@@ -3190,7 +3181,7 @@ searchPacked(PackedRows adjacency, int maxDepth, const std::vector<char> &source
           static_cast<std::size_t>(nVertices) * static_cast<std::size_t>(perStride);
       for (const auto &bin : threadBins) {
         for (std::size_t i = 0; i < span; i++) {
-          perAtom[i] += bin[i];
+          primitive::addRingCount(perAtom[i], bin[i]);
         }
       }
     }
@@ -3245,7 +3236,7 @@ searchPacked(PackedRows adjacency, int maxDepth, const std::vector<char> &source
       for (const auto &ring : pool) {
         const std::size_t size = ring.size();
         if (size < static_cast<std::size_t>(sizes.len)) {
-          sizes.counts[size] += 1;
+          primitive::addRingCount(sizes.counts[size]);
         }
       }
     }

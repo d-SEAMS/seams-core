@@ -1,15 +1,18 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <franzblau.hpp>
+#include <ring_count.hpp>
 #include <seams_input.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <map>
 #include <queue>
 #include <set>
+#include <stdexcept>
 #include <thread>
 #ifdef SEAMS_HAS_OPENMP
 #include <omp.h>
@@ -397,6 +400,57 @@ TEST_CASE("four-ring census matches the arm-pair walk", "[franzblau]") {
     REQUIRE(census[4] == tally4(paired));
     REQUIRE(census[4] == tally4(legacy));
   }
+}
+
+TEST_CASE("ring census agrees with enumeration above degree 64", "[franzblau]") {
+  // A 66-vertex clique and induced cycles of length 4 through 7 share
+  // only vertex zero. The maximum degree is 73, and no primitive ring
+  // traverses two of the components.
+  constexpr int clique = 66;
+  constexpr int n = clique + 3 + 4 + 5 + 6;
+  std::vector<std::vector<int>> rows(static_cast<std::size_t>(n));
+  for (int i = 0; i < n; ++i) {
+    rows[static_cast<std::size_t>(i)].push_back(i);
+  }
+  auto link = [&](int a, int b) {
+    rows[static_cast<std::size_t>(a)].push_back(b);
+    rows[static_cast<std::size_t>(b)].push_back(a);
+  };
+  for (int a = 0; a < clique; ++a) {
+    for (int b = a + 1; b < clique; ++b) {
+      link(a, b);
+    }
+  }
+  int next = clique;
+  for (int size = 4; size <= 7; ++size) {
+    int previous = 0;
+    for (int edge = 0; edge < size - 1; ++edge) {
+      link(previous, next);
+      previous = next++;
+    }
+    link(previous, 0);
+  }
+  REQUIRE(next == n);
+  REQUIRE(rows[0].size() - 1 == 73);
+  const auto census = primitive::ringCensusCounts(rows, 7);
+  REQUIRE(census == primitive::ringSizeHistogram(primitive::ringNetwork(rows, 7), 7));
+  REQUIRE(census[3] == clique * (clique - 1) * (clique - 2) / 6);
+  for (std::size_t size = 4; size <= 7; ++size) {
+    CAPTURE(size);
+    REQUIRE(census[size] == 1);
+  }
+}
+
+TEST_CASE("ring count accumulation refuses an unrepresentable count", "[franzblau]") {
+  constexpr int maximum = std::numeric_limits<int>::max();
+  int count = maximum - 1;
+  primitive::addRingCount(count);
+  REQUIRE(count == maximum);
+  REQUIRE_THROWS_AS(primitive::addRingCount(count), std::overflow_error);
+  REQUIRE(count == maximum);
+  count = 1;
+  REQUIRE_THROWS_AS(primitive::addRingCount(count, maximum), std::overflow_error);
+  REQUIRE(count == 1);
 }
 
 TEST_CASE("cropped dump-l rings match the pairing walk and the filtered search",

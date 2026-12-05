@@ -44,6 +44,7 @@
 #include <readcon-core.hpp>
 #endif
 #include <region_errors.hpp>
+#include <ring_count.hpp>
 #include <site.hpp>
 #include <smooth_cv.hpp>
 #include <team_run.hpp>
@@ -237,6 +238,8 @@ seams_status caught() noexcept {
   try {
     throw;
   } catch (const gen::mic::RangeError &) {
+    return SEAMS_ERR_RANGE;
+  } catch (const std::overflow_error &) {
     return SEAMS_ERR_RANGE;
   } catch (const linkcell::Error &ex) {
     return linkcell_status(ex);
@@ -1176,12 +1179,13 @@ std::vector<std::vector<int>> rows_from_csr(const std::vector<int> &offsets,
   return rows;
 }
 
-// A negative bin is a census count that wrapped. It is no count at all, so
-// the total is the largest size_t and seams_rings_find refuses the frame.
+// The ring handle has int indices. Reject invalid bins and totals that
+// cannot be represented, without overflowing size_t on any platform.
 std::size_t hist_total(const std::vector<int> &hist) {
+  constexpr auto maxCount = static_cast<std::size_t>(std::numeric_limits<int>::max());
   std::size_t n = 0;
   for (int c : hist) {
-    if (c < 0) {
+    if (c < 0 || static_cast<std::size_t>(c) > maxCount - n) {
       return std::numeric_limits<std::size_t>::max();
     }
     n += static_cast<std::size_t>(c);
@@ -2029,6 +2033,9 @@ seams_status seams_rings_find(seams_system *sys, double cutoff, int type, int gr
     if (!stream) {
       found = listed ? primitive::ringNetwork(offsets, cols, max_depth)
                      : primitive::ringNetwork(idx, max_depth);
+      if (found.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        return fail(SEAMS_ERR_RANGE, "the frame has more primitive rings than an int can index");
+      }
     }
     auto rings = std::make_unique<seams_rings>();
     rings->n_atoms = work.nop;
@@ -2100,6 +2107,9 @@ seams_status seams_rings_from_csr(
     result->n_atoms = n;
     result->rings =
         primitive::ringNetworkSymmetrized(off, cols, max_depth);
+    if (result->rings.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+      return fail(SEAMS_ERR_RANGE, "the frame has more primitive rings than an int can index");
+    }
     result->symmetry.assign(result->rings.size(), SEAMS_RING_OTHER);
     for (std::size_t i = 0; i < result->rings.size(); ++i) {
       if (result->rings[i].size() == 5) {
@@ -4073,7 +4083,7 @@ seams_status seams_quenched_analysis(
         static_cast<int>(raw_set.size() + quenched_set.size() - static_cast<size_t>(2 * shared));
     int ring_delta = 0;
     for (size_t i = 0; i < ring_counts_len; ++i) {
-      ring_delta += std::abs(rings_raw[i] - rings_quenched[i]);
+      primitive::addRingCount(ring_delta, std::abs(rings_raw[i] - rings_quenched[i]));
     }
     *ring_count_delta = ring_delta;
     int changed = 0;

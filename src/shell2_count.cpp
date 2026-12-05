@@ -18,6 +18,8 @@
 #include <cstdint>
 #include <vector>
 
+#include <ring_count.hpp>
+
 #ifdef SEAMS_HAS_OPENMP
 #include <omp.h>
 #endif
@@ -276,7 +278,7 @@ int countFourShell(const std::vector<int> &L2, const std::uint64_t *shellArms,
     if (n < 2) {
       continue;
     }
-    int cuts = 0;
+    std::int64_t cuts = 0;
     for (int w = 0; w < lwords; w++) {
       std::uint64_t word = arms[w];
       const int base = w << 6;
@@ -292,7 +294,7 @@ int countFourShell(const std::vector<int> &L2, const std::uint64_t *shellArms,
         cuts += hit;
       }
     }
-    c4 += n * (n - 1) / 2 - cuts / 2;
+    primitive::addRingCount(c4, static_cast<std::int64_t>(n) * (n - 1) / 2 - cuts / 2);
   }
   return c4;
 }
@@ -337,7 +339,7 @@ void enumerateChordlessPlain(const Graph &adjacency, const DistOracle &oracle,
   auto record = [&](const int *r, int k) {
     if (hist != nullptr) {
       if (k < static_cast<int>(hist->size())) {
-        (*hist)[static_cast<std::size_t>(k)]++;
+        primitive::addRingCount((*hist)[static_cast<std::size_t>(k)]);
       }
       return;
     }
@@ -505,10 +507,7 @@ void enumerateChordlessPlain(const Graph &adjacency, const DistOracle &oracle,
       // already lists those arms.
       const int c4 = countFourShell(L2, shellArms.data(), shellAdj.data(), lwords);
       if (c4 != 0 && 4 < static_cast<int>(hist->size())) {
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp atomic
-#endif
-        (*hist)[4] += c4;
+        primitive::addRingCount((*hist)[4], c4);
       }
     }
     if (maxDepth >= 5 && count5) {
@@ -563,7 +562,7 @@ void enumerateChordlessPlain(const Graph &adjacency, const DistOracle &oracle,
                       shellAdj.data() + static_cast<std::size_t>(ra) * 3;
                   const int cut = std::popcount(ba[0] & o0) + std::popcount(ba[1] & o1) +
                                   std::popcount(ba[2] & o2);
-                  c5 += otherN - cut;
+                  primitive::addRingCount(c5, otherN - cut);
                 }
               }
             } else {
@@ -580,7 +579,7 @@ void enumerateChordlessPlain(const Graph &adjacency, const DistOracle &oracle,
                   for (int k = 0; k < lwords; k++) {
                     cut += std::popcount(ba[k] & other[k]);
                   }
-                  c5 += otherN - cut;
+                  primitive::addRingCount(c5, otherN - cut);
                 }
               }
             }
@@ -597,7 +596,7 @@ void enumerateChordlessPlain(const Graph &adjacency, const DistOracle &oracle,
                 for (int k = 0; k < lwords; k++) {
                   cut += std::popcount(ba[k] & other[k]);
                 }
-                c5 += otherN - cut;
+                primitive::addRingCount(c5, otherN - cut);
               }
             }
           }
@@ -647,10 +646,7 @@ void enumerateChordlessPlain(const Graph &adjacency, const DistOracle &oracle,
       }
     }
     if (hist != nullptr && c5 != 0 && 5 < static_cast<int>(hist->size())) {
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp atomic
-#endif
-      (*hist)[5] += c5;
+      primitive::addRingCount((*hist)[5], c5);
     }
   }
   if (maxDepth >= 6 && !L3.empty()) {
@@ -705,7 +701,7 @@ void enumerateChordlessPlain(const Graph &adjacency, const DistOracle &oracle,
                 if (a == a2 || adjacent(a, a2) || within2(b, a2)) {
                   continue;
                 }
-                c6++;
+                primitive::addRingCount(c6);
               }
             }
           }
@@ -715,10 +711,7 @@ void enumerateChordlessPlain(const Graph &adjacency, const DistOracle &oracle,
         }
       }
       if (c6 != 0 && 6 < static_cast<int>(hist->size())) {
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp atomic
-#endif
-        (*hist)[6] += c6;
+        primitive::addRingCount((*hist)[6], c6);
       }
     } else {
       for (const int p : L3) {
@@ -842,7 +835,7 @@ void enumerateChordlessPlain(const Graph &adjacency, const DistOracle &oracle,
                         continue;
                       }
                       if (record7) {
-                        c7++;
+                        primitive::addRingCount(c7);
                       }
                     }
                   }
@@ -879,7 +872,7 @@ void enumerateChordlessPlain(const Graph &adjacency, const DistOracle &oracle,
                       continue;
                     }
                     if (7 < static_cast<int>(hist->size())) {
-                      c7++;
+                      primitive::addRingCount(c7);
                     }
                   }
                 }
@@ -928,10 +921,7 @@ void enumerateChordlessPlain(const Graph &adjacency, const DistOracle &oracle,
         }
       }
       if (hist != nullptr && c7 != 0 && 7 < static_cast<int>(hist->size())) {
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp atomic
-#endif
-        (*hist)[7] += c7;
+        primitive::addRingCount((*hist)[7], c7);
       }
     }
   }
@@ -960,7 +950,7 @@ void countOne(const RowView &graph, const DistOracle &oracle, RingScratch &scr, 
   }
   auto keep = [&](std::vector<int> &r) {
     if (hist != nullptr && static_cast<int>(r.size()) < static_cast<int>(hist->size())) {
-      (*hist)[r.size()]++;
+      primitive::addRingCount((*hist)[r.size()]);
     }
   };
   std::vector<int> &ring = scr.ring;
