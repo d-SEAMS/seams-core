@@ -8,6 +8,7 @@ patch_url = https://wrapdb.mesonbuild.com/v2/cxxopts_3.2.0-1/get_patch
 patch_hash = 7d8c5d49dc7f825fd153d2653a44e5cdb1a33e1591318e94007cf43acdaffc58
 source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/cxxopts_3.2.0-1/cxxopts-3.2.0.tar.gz
 wrapdb_version = 3.2.0-1
+diff_files = cxxopts-cstdint.patch
 
 [provide]
 cxxopts = cxxopts_dep
