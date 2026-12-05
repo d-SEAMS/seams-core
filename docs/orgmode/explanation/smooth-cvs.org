@@ -237,6 +237,29 @@ The gradient is in units of the variable per angstrom, laid out as
 ~grad[3 * i + d]~ for atom ~i~ and axis ~d~, and zero for atoms outside
 the selection. The signatures and status codes are on :doc:`/stable/c`.
 
+** Dense neighbour graphs
+
+When the candidate-ring search exceeds its storage or search budget and
+the maximum ring size is at most six, the workspace retains the neighbour
+graph and evaluates ring-count values by summation rather than storing
+individual rings. This is not a truncation of the count.
+In this case ~seams_cv_topology~ reports zero candidate rings and pairs;
+zero in these fields alone therefore does not establish that the system
+contains no rings.
+
+To evaluate a count for structural analysis, call ~seams_cv_value~ with
+~SEAMS_CV_RING_COUNT~, the desired ring size (or zero for the total), a
+value pointer, ~NULL~ for the gradient and zero for its length. A
+ring-count gradient, ring participation, hexagon pairs or ring-weighted
+gyration requires stored candidates and returns ~SEAMS_ERR_RANGE~ in
+summed mode. A state that depends on an unavailable channel also returns
+an error. Unweighted gyration remains available with ~arg = -1~.
+For enhanced sampling, check the return status of the gradient call;
+a valid count is not evidence that its gradient is available. Select a
+smaller physical region or use a less dense neighbour graph if that
+choice is scientifically appropriate. Neither change preserves the
+original observable in general.
+
 * Worked example
 
 One planar hexagon of side 2.75 A sits on the \(x = 0\) face of a
