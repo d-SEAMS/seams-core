@@ -18,7 +18,7 @@ Lookup pages for the engine. Tutorials and how-tos live elsewhere.
 | [[file:../explanation/trace-threads.org][Signature-search thread controls]] | ~OMP_NUM_THREADS~, ~taskset~, ~lc_set_threads~ |
 | [[file:release-2.14.org][2.14.3 release notes]] | API, engines, threads, and deprecations since v2.13.0 |
 | [[file:release-2.15.org][2.15.0 release notes]] | Changes in the 2.15 series |
-| [[file:release-2.16.org][2.16.1 release notes]] | Changes in the 2.16 series |
+| [[file:release-2.16.org][2.16.2 release notes]] | Changes in the 2.16 series |
 
 #+begin_export rst
 .. toctree::

@@ -292,6 +292,19 @@ test('ring_oracle',
   env: _test_env,
   timeout: 600)
 
+# 432-atom bcc at 2.75 A, 51332472 rings. The stored list does not fit in 512 MiB.
+test('bcc_ring_memory',
+  executable('test_bcc_ring_memory', 'test_bcc_ring_memory.cpp',
+    dependencies: [yds_dep, catch2_dep],
+    link_with: [seams_api_lib],
+    cpp_args: _args,
+    link_args: _test_link_args,
+    include_directories: _incdirs + _api_incdirs,
+    build_rpath: _test_rpath),
+  env: _test_env,
+  timeout: 90,
+  is_parallel: false)
+
 # The binary128 minimum-image oracle (mic_oracle/adv.cpp, mic_oracle/oracle.hpp)
 # needs __float128 and libquadmath. Its header says how to run it at full
 # scale and at other flags.

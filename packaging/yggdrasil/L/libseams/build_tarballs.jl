@@ -8,7 +8,7 @@ include(joinpath(YGGDRASIL_DIR, "platforms", "macos_sdks.jl"))
 
 name = "libseams"
 # [[[cog import seams_version as v; cog.outl(f'version = v"{v.VERSION}"')]]]
-version = v"2.16.1"
+version = v"2.16.2"
 # [[[end]]]
 
 # The source archive carries the patched dependencies and Cargo vendor trees.
@@ -43,6 +43,12 @@ if [[ "${target}" == *apple* ]]; then
 fi
 export PATH="${host_bindir}:${PATH}"
 cmake --version
+# Meson does not re-apply wrap patches once the subproject directory
+# already contains meson.build. The release archive pre-seeds that
+# directory, so copy the overlay the same way the Nix recipe does.
+if [[ -d subprojects/backward-cpp-1.6 ]]; then
+    cp subprojects/packagefiles/backward-cpp/* subprojects/backward-cpp-1.6/
+fi
 # The nested Chemfiles install uses the private prefix selected by Meson.
 sed '/^ *set(CMAKE_INSTALL_PREFIX /d' "${CMAKE_TARGET_TOOLCHAIN}" > seams-chemfiles-toolchain.cmake
 cat > seams-chemfiles-cross.ini <<EOF

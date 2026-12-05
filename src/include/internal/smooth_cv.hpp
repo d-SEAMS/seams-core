@@ -62,7 +62,14 @@
  *  std::length_error, and the message names the limit, when a ring search
  *  would pass kMaxRingSearchSteps visits or kMaxCandidateRings rings, or
  *  a shortcut search would pass kMaxShortcutSearchSteps visits or
- *  kMaxShortcutPaths paths. Rings and paths are not dropped.
+ *  kMaxShortcutPaths paths. Rings and paths are not dropped. When maxRing
+ *  is at most 6 and the ring search would pass one of those two ring
+ *  limits, the cycles are not retained and a ring count is the sum of the
+ *  weight of every simple cycle, read from each atom's neighbourhood out
+ *  to distance 3. A ring-atom value, a hexagon-pair value,
+ *  a ring-weighted gyration, or a ring-count gradient then throws
+ *  std::length_error naming kMaxCandidateRings, because those need the
+ *  stored cycles. Above maxRing 6 the ring limits throw as before.
  */
 namespace smooth {
 
@@ -165,6 +172,11 @@ struct Topology {
   };
   std::vector<HexPair> hexPairs;
 
+  //! The ring search would have passed its step or ring limit and maxRing
+  //! is at most 6, so no cycle is stored. Ring counts are the sum over
+  //! every simple cycle. ringCount() is 0.
+  bool summed = false;
+
   [[nodiscard]] int ringCount() const { return static_cast<int>(ringOff.size()) - 1; }
   [[nodiscard]] int ringSize(int k) const {
     return ringOff[static_cast<std::size_t>(k) + 1] - ringOff[static_cast<std::size_t>(k)];
@@ -176,9 +188,11 @@ struct Topology {
 //! Topology of a graph given as rows by index, each row starting with the
 //! vertex itself (the layout of primitive::ringNetwork). The rows must be
 //! symmetric. Throws std::invalid_argument for maxRing outside 3 .. 10.
-//! Throws std::length_error, naming the limit, when the ring or shortcut
-//! search exceeds kMaxRingSearchSteps, kMaxCandidateRings,
-//! kMaxShortcutSearchSteps, or kMaxShortcutPaths.
+//! Throws std::length_error, naming the limit, when the shortcut search
+//! exceeds its budget, or when the ring search would pass
+//! kMaxRingSearchSteps or kMaxCandidateRings and maxRing is above 6.
+//! With maxRing at most 6 that ring-search overflow returns the neighbour
+//! graph with summed set and no cycles stored.
 Topology buildTopology(const std::vector<std::vector<int>> &rows, int maxRing);
 
 //! Ring weights for bond weights s, one per edge
@@ -233,7 +247,8 @@ public:
   //! indices, ascending and unique. Throws std::invalid_argument when the
   //! cell has no volume or dMax + skin is not below half its narrowest
   //! width. Throws std::length_error, naming the limit, when the ring or
-  //! shortcut search exceeds its documented budget. Records every atom
+  //! shortcut search exceeds its documented budget and the cycles cannot
+  //! be summed (maxRing above 6, or a shortcut limit). Records every atom
   //! type so a later type change makes stale() true.
   void rebuild(const Cloud &cloud, std::vector<int> selected, double skin);
 
@@ -295,6 +310,9 @@ private:
   std::vector<double> s_;
   std::vector<double> ds_;
   std::vector<std::array<double, 3>> unit_;
+  bool sumsReady_ = false;
+  std::vector<double> sumBy_;
+  std::vector<double> sumAt_;
 };
 
 } // namespace smooth

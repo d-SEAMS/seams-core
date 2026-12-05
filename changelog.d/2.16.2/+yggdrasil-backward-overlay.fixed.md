@@ -1,0 +1,1 @@
+The Yggdrasil build copies the backward-cpp overlay onto a pre-seeded subproject, which is what the offline recipes have to do because Meson does not re-apply wrap patches once that directory contains meson.build.
