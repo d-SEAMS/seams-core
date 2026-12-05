@@ -14,7 +14,7 @@ version = v"2.16.2"
 # The source archive carries the patched dependencies and Cargo vendor trees.
 sources = [
     ArchiveSource("https://github.com/d-SEAMS/seams-core/releases/download/v$(version)/seams-core-$(version).tar.gz",
-                  "12e9013522a728687a4eb0043e2cb83c40e01042b351c99bd1380b1664d5d005"),
+                  "b424c13f32e42afac86b96ede26f66f4eb5fc036a6cf8dd300f994f21dec2cc4"),
     DirectorySource(joinpath(@__DIR__, "bundled"); target = "seams-overlays"),
 ]
 
