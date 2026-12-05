@@ -48,6 +48,12 @@ class RegistryClaimsSelfTest(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("live registry check failed", errors[0])
 
+    def test_luarocks_unversioned_command_with_html_punctuation(self):
+        self.assertEqual(
+            list(claims("luarocks install dseams . Load it")),
+            [("luarocks", "dseams", "*")],
+        )
+
     def test_local_pip_install_is_not_a_registry_claim(self):
         self.assertEqual(list(claims("Build the wheel with `pip install .`.")), [])
 

@@ -163,7 +163,9 @@ def claims(line: str):
         r"\bluarocks\s+install\s+([A-Za-z0-9_.-]+)(?:\s+([A-Za-z0-9_.+-]+))?",
         plain,
     ):
-        yield "luarocks", match.group(1).rstrip(".,;:"), (match.group(2) or "*").rstrip(".,;:")
+        package = match.group(1).rstrip(".,;:")
+        version = (match.group(2) or "").rstrip(".,;:") or "*"
+        yield "luarocks", package, version
 
     if not re.search(r"\bcargo\s+add\b[^\n]*\s--git(?:\s|=)", plain):
         for match in re.finditer(
