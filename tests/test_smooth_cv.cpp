@@ -1529,3 +1529,64 @@ TEST_CASE("fractional chords on the summed path match the stored rings",
   REQUIRE(std::abs(summed.value(SEAMS_CV_RING_COUNT, 0) - (n0 + 4960.0)) <
           kSummedStoredAbs);
 }
+
+TEST_CASE("summed hexagons retain small positive weights with competing paths",
+          "[smooth_cv][limits]") {
+  // A regular hexagon with two additional path vertices displaced out of
+  // its plane. Distance-two chords are just outside d0, so their weights
+  // are close to one and opposite pairs have several shortcut paths.
+  constexpr double radius = 2.5;
+  constexpr double r0 = 0.5;
+  constexpr double d0 = 4.31;
+  constexpr double dOn = 4.8;
+  constexpr double dMax = 5.2;
+  constexpr double skin = 0.1;
+  Frame cluster;
+  cluster.box9[3] = cluster.box9[4] = cluster.box9[5] = 90.0;
+  for (int i = 0; i < 6; ++i) {
+    const double theta = std::acos(-1.0) * static_cast<double>(i) / 3.0;
+    cluster.xyz.insert(cluster.xyz.end(),
+                       {20.0 + radius * std::cos(theta),
+                        20.0 + radius * std::sin(theta), 20.0});
+  }
+  for (const auto &[site, height] : {std::pair{2, 0.12}, std::pair{4, 0.18}}) {
+    const auto base = static_cast<std::size_t>(3 * site);
+    cluster.xyz.insert(cluster.xyz.end(),
+                       {cluster.xyz[base], cluster.xyz[base + 1], 20.0 + height});
+  }
+  cluster.n = cluster.xyz.size() / 3;
+  const auto sw = smooth::makeSwitch(r0, d0, 6, 12, dOn, dMax);
+  long double expect[7] = {};
+  int cycles = 0;
+  independentCycleSums(cluster, sw, dMax + skin, expect, &cycles);
+  REQUIRE(cycles > 0);
+  REQUIRE(expect[6] > 0.0L);
+  Api stored(cluster, r0, d0, 6, 12, dOn, dMax, 6);
+  stored.rebuild(skin);
+  const double reference = stored.value(SEAMS_CV_RING_COUNT, 6);
+  REQUIRE(reference > 0.0);
+  // Each near-unity switch weight is evaluated in double. The relative
+  // tolerance includes the rounding of its tiny complementary weight.
+  constexpr double relativeTolerance = 5e-6;
+  REQUIRE(std::abs(reference / static_cast<double>(expect[6]) - 1.0) <
+          relativeTolerance);
+
+  // The independent fully bonded clique forces the summed path while
+  // contributing no hexagons. It is well separated from the test cluster.
+  Frame joined = cluster;
+  for (int i = 0; i < 32; ++i) {
+    joined.xyz.insert(joined.xyz.end(),
+                      {55.0 + 0.45 * static_cast<double>(i % 4),
+                       55.0 + 0.45 * static_cast<double>((i / 4) % 4),
+                       55.0 + 0.45 * static_cast<double>(i / 16)});
+  }
+  joined.n = joined.xyz.size() / 3;
+  Api summed(joined, r0, d0, 6, 12, dOn, dMax, 6);
+  summed.rebuild(skin);
+  std::size_t rings = 1;
+  REQUIRE(seams_cv_topology(summed.cv, nullptr, &rings, nullptr) == SEAMS_OK);
+  REQUIRE(rings == 0U);
+  const double value = summed.value(SEAMS_CV_RING_COUNT, 6);
+  REQUIRE(value > 0.0);
+  REQUIRE(std::abs(value / reference - 1.0) < relativeTolerance);
+}

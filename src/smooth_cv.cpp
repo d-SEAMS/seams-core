@@ -1035,7 +1035,6 @@ static void accumulateRingCounts(
                 }
                 ds.clear();
                 gd.clear();
-                double sumg = 0.0;
                 for (int i = group[static_cast<std::size_t>(ie)];
                      i < stop[static_cast<std::size_t>(ie)]; ++i) {
                   const int d = ps[static_cast<std::size_t>(i)].v;
@@ -1049,12 +1048,11 @@ static void accumulateRingCounts(
                   const double term = ps[static_cast<std::size_t>(i)].w * gad;
                   ds.push_back(d);
                   gd.push_back(term);
-                  sumg += term;
                 }
                 if (ds.empty()) {
                   continue;
                 }
-                double acc = 0.0;
+                long double acc = 0.0L;
                 for (int i = group[static_cast<std::size_t>(ia)];
                      i < stop[static_cast<std::size_t>(ia)]; ++i) {
                   const int b = ps[static_cast<std::size_t>(i)].v;
@@ -1066,20 +1064,21 @@ static void accumulateRingCounts(
                     continue;
                   }
                   const double *row = bondLine(b);
-                  double sub = 0.0;
-                  double gb = 0.0;
+                  long double compatible = 0.0L;
+                  // Retain the non-negative weight of each compatible path.
+                  // Subtracting a chorded-path sum from the total loses
+                  // small surviving weights when a chord is close to one.
                   for (int k = 0; k < static_cast<int>(ds.size()); ++k) {
                     const int d = ds[static_cast<std::size_t>(k)];
-                    const double term = gd[static_cast<std::size_t>(k)];
-                    if (d == b) {
-                      gb = term;
+                    if (d != b) {
+                      compatible += static_cast<long double>(gd[static_cast<std::size_t>(k)]) *
+                                    (1.0 - row[static_cast<std::size_t>(d)]);
                     }
-                    sub += term * row[static_cast<std::size_t>(d)];
                   }
-                  acc += ps[static_cast<std::size_t>(i)].w * gbe *
-                         (sumg - gb - sub);
+                  acc += static_cast<long double>(ps[static_cast<std::size_t>(i)].w) * gbe *
+                         compatible;
                 }
-                joined += static_cast<long double>(acc * chord);
+                joined += acc * chord;
               }
             }
             hex += joined * gsc;
