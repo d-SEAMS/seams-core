@@ -33,6 +33,10 @@ fi
 # function, built by linkcell's own meson as the shared library
 # linkcell_eh, so this script does not patch that tree.
 
+# Compiler activation's -O2 is a whole token in CFLAGS, CXXFLAGS,
+# FFLAGS, and CPPFLAGS. Meson appends those after its own -O flag.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/../scripts/strip_compiler_opt_flags.sh"
+
 meson setup _build_lib ${MESON_ARGS} \
   --wrap-mode=nodownload \
   -Dwith_tests=false \

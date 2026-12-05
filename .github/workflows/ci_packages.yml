@@ -35,6 +35,7 @@ jobs:
           pipx install meson
       - name: Build and install libseams
         run: |
+          . scripts/strip_compiler_opt_flags.sh
           meson setup build-pkg --buildtype=release --prefix="$SEAMS_PREFIX" --libdir=lib \
             -Dwith_tests=false -Dwith_chemfiles=disabled \
             -Dwith_lammps=disabled -Dwith_gromacs=disabled -Dwith_openmm=disabled \

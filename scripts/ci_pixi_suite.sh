@@ -57,6 +57,7 @@ else
   set --
 fi
 
+. scripts/strip_compiler_opt_flags.sh
 meson setup build --buildtype=release \
   -Dwith_tests=true -Dwith_cli=true \
   -Dwith_gromacs=enabled -Dwith_lammps=enabled \
