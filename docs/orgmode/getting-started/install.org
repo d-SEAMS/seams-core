@@ -46,6 +46,16 @@ meson install -C build
 ~$HOME/.local/lib/pkgconfig~ before compiling another program against
 those files.
 
+A release setup uses the optimization level given to Meson.
+~meson setup build --buildtype=release -Doptimization=3~ puts ~-O3~
+on each C, C++, and Fortran compile. The pixi activation and the
+conda-forge recipe (~recipe/build-libseams.sh~) remove whole-token
+~-O~ flags from ~CFLAGS~, ~CXXFLAGS~, ~FFLAGS~, ~FCFLAGS~,
+~FORTRANFLAGS~, ~CPPFLAGS~, and the ~DEBUG_~ copies of those
+variables before ~meson setup~, so the toolchain's ~-O2~ does not
+replace that level. ~-Wl,-O2~ and ~-D_FORTIFY_SOURCE=2~ stay. That
+activation is part of the default environment and of ~plumed210~.
+
 ~-Dwith_tests=true~ is the Meson default and builds the Catch2 suite.
 ~-Dwith_readcon=disabled~ skips readcon-core and readcon-db.
 ~--wrap-mode=nodownload~ makes setup fail instead of fetching a

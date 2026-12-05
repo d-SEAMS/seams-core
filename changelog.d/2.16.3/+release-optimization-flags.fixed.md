@@ -1,0 +1,1 @@
+Release builds keep the optimization level Meson was given. Pixi activation and the conda-forge recipe remove whole-token -O flags from the compiler variables before meson setup, so a conda-forge -O2 no longer overrides -O3. -Wl,-O2 and -D_FORTIFY_SOURCE=2 stay.
