@@ -840,7 +840,8 @@ inline void tallyRing(const int *ring, int k, std::vector<int> *hist, int *perAt
       const int a = ring[i];
       if (a >= 0) {
         primitive::addRingCount(
-            perAtom[static_cast<std::size_t>(a) * static_cast<std::size_t>(perStride) +
+            perAtom[static_cast<std::size_t>(a) *
+                        static_cast<std::size_t>(perStride) +
                     static_cast<std::size_t>(k)]);
       }
     }
@@ -2383,7 +2384,8 @@ static void countSizes(RingPool *pools, int nPools, int use, SizeCounts sizes) {
 #pragma omp critical(seams_ring_sizes)
     errors.run([&] {
       for (int i = 0; i < sizes.len; i++) {
-        primitive::addRingCount(sizes.counts[i], local[static_cast<std::size_t>(i)]);
+        primitive::addRingCount(sizes.counts[i],
+                                local[static_cast<std::size_t>(i)]);
       }
     });
   }
@@ -2422,7 +2424,8 @@ int countFourShell(const std::vector<int> &L2, const std::uint64_t *shellArms,
         cuts += hit;
       }
     }
-    primitive::addRingCount(c4, static_cast<std::int64_t>(n) * (n - 1) / 2 - cuts / 2);
+    primitive::addRingCount(c4, static_cast<std::int64_t>(n) * (n - 1) / 2 -
+                                    cuts / 2);
   }
   return c4;
 }

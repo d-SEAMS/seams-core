@@ -402,7 +402,8 @@ TEST_CASE("four-ring census matches the arm-pair walk", "[franzblau]") {
   }
 }
 
-TEST_CASE("ring census agrees with enumeration above degree 64", "[franzblau]") {
+TEST_CASE("ring census agrees with enumeration above degree 64",
+          "[franzblau]") {
   // A 66-vertex clique and induced cycles of length 4 through 7 share
   // only vertex zero. The maximum degree is 73, and no primitive ring
   // traverses two of the components.
@@ -433,7 +434,8 @@ TEST_CASE("ring census agrees with enumeration above degree 64", "[franzblau]") 
   REQUIRE(next == n);
   REQUIRE(rows[0].size() - 1 == 73);
   const auto census = primitive::ringCensusCounts(rows, 7);
-  REQUIRE(census == primitive::ringSizeHistogram(primitive::ringNetwork(rows, 7), 7));
+  REQUIRE(census ==
+          primitive::ringSizeHistogram(primitive::ringNetwork(rows, 7), 7));
   REQUIRE(census[3] == clique * (clique - 1) * (clique - 2) / 6);
   for (std::size_t size = 4; size <= 7; ++size) {
     CAPTURE(size);
@@ -441,7 +443,8 @@ TEST_CASE("ring census agrees with enumeration above degree 64", "[franzblau]") 
   }
 }
 
-TEST_CASE("ring count accumulation refuses an unrepresentable count", "[franzblau]") {
+TEST_CASE("ring count accumulation refuses an unrepresentable count",
+          "[franzblau]") {
   constexpr int maximum = std::numeric_limits<int>::max();
   int count = maximum - 1;
   primitive::addRingCount(count);
@@ -449,7 +452,8 @@ TEST_CASE("ring count accumulation refuses an unrepresentable count", "[franzbla
   REQUIRE_THROWS_AS(primitive::addRingCount(count), std::overflow_error);
   REQUIRE(count == maximum);
   count = 1;
-  REQUIRE_THROWS_AS(primitive::addRingCount(count, maximum), std::overflow_error);
+  REQUIRE_THROWS_AS(primitive::addRingCount(count, maximum),
+                    std::overflow_error);
   REQUIRE(count == 1);
 }
 

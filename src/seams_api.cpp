@@ -1183,7 +1183,8 @@ std::vector<std::vector<int>> rows_from_csr(const std::vector<int> &offsets,
 // The ring handle has int indices. Reject invalid bins and totals that
 // cannot be represented, without overflowing size_t on any platform.
 std::size_t hist_total(const std::vector<int> &hist) {
-  constexpr auto maxCount = static_cast<std::size_t>(std::numeric_limits<int>::max());
+  constexpr auto maxCount =
+      static_cast<std::size_t>(std::numeric_limits<int>::max());
   std::size_t n = 0;
   for (int c : hist) {
     if (c < 0 || static_cast<std::size_t>(c) > maxCount - n) {
@@ -1278,7 +1279,8 @@ seams_status copy_paged_ring(const seams_rings *rings, std::size_t index, std::v
     std::size_t src = prefix.size() - 1;
     if (index < prefix.back()) {
       src = static_cast<std::size_t>(
-          std::upper_bound(prefix.begin(), prefix.end(), index) - prefix.begin() - 1);
+          std::upper_bound(prefix.begin(), prefix.end(), index) -
+          prefix.begin() - 1);
     }
     // The old page is no longer needed when constructing the new one.
     std::vector<std::vector<int>>().swap(rings->page_cache);
@@ -1293,7 +1295,8 @@ seams_status copy_paged_ring(const seams_rings *rings, std::size_t index, std::v
       if (src + 1 == prefix.size()) {
         prefix.push_back(end);
       } else if (prefix[src + 1] != end) {
-        return fail(SEAMS_ERR_INTERNAL, "ring source count changed between reads");
+        return fail(SEAMS_ERR_INTERNAL,
+                    "ring source count changed between reads");
       }
       if (index < end) {
         rings->page_src = static_cast<int>(src);
@@ -1304,7 +1307,8 @@ seams_status copy_paged_ring(const seams_rings *rings, std::size_t index, std::v
       ++src;
     }
     if (!in_page()) {
-      return fail(SEAMS_ERR_INTERNAL, "ring walk fell short of the census count");
+      return fail(SEAMS_ERR_INTERNAL,
+                  "ring walk fell short of the census count");
     }
   }
   const auto &ring = rings->page_cache[index - rings->page_base];
@@ -2051,8 +2055,10 @@ seams_status seams_rings_find(seams_system *sys, double cutoff, int type, int gr
     if (!stream) {
       found = listed ? primitive::ringNetwork(offsets, cols, max_depth)
                      : primitive::ringNetwork(idx, max_depth);
-      if (found.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-        return fail(SEAMS_ERR_RANGE, "the frame has more primitive rings than an int can index");
+      if (found.size() >
+          static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        return fail(SEAMS_ERR_RANGE,
+                    "the frame has more primitive rings than an int can index");
       }
     }
     auto rings = std::make_unique<seams_rings>();
@@ -2125,8 +2131,10 @@ seams_status seams_rings_from_csr(
     result->n_atoms = n;
     result->rings =
         primitive::ringNetworkSymmetrized(off, cols, max_depth);
-    if (result->rings.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-      return fail(SEAMS_ERR_RANGE, "the frame has more primitive rings than an int can index");
+    if (result->rings.size() >
+        static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+      return fail(SEAMS_ERR_RANGE,
+                  "the frame has more primitive rings than an int can index");
     }
     result->symmetry.assign(result->rings.size(), SEAMS_RING_OTHER);
     for (std::size_t i = 0; i < result->rings.size(); ++i) {
@@ -4101,7 +4109,8 @@ seams_status seams_quenched_analysis(
         static_cast<int>(raw_set.size() + quenched_set.size() - static_cast<size_t>(2 * shared));
     int ring_delta = 0;
     for (size_t i = 0; i < ring_counts_len; ++i) {
-      primitive::addRingCount(ring_delta, std::abs(rings_raw[i] - rings_quenched[i]));
+      primitive::addRingCount(ring_delta,
+                              std::abs(rings_raw[i] - rings_quenched[i]));
     }
     *ring_count_delta = ring_delta;
     int changed = 0;

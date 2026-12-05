@@ -391,10 +391,12 @@ TEST_CASE("body-centred cutoff rings are counted under a 512 MiB cap", "[bcc_rin
     mask[src] = 0;
   }
   REQUIRE(!nextRing.empty());
-  require_ok(seams_rings_vertices(rings, static_cast<int>(boundary), atoms, 8, &n_out));
+  require_ok(seams_rings_vertices(rings, static_cast<int>(boundary), atoms, 8,
+                                  &n_out));
   REQUIRE(n_out == nextRing.size());
   REQUIRE(std::equal(nextRing.begin(), nextRing.end(), atoms));
-  require_ok(seams_rings_vertices(rings, static_cast<int>(boundary - 1), atoms, 8, &n_out));
+  require_ok(seams_rings_vertices(rings, static_cast<int>(boundary - 1), atoms,
+                                  8, &n_out));
   REQUIRE(n_out == lastRing.size());
   REQUIRE(std::equal(lastRing.begin(), lastRing.end(), atoms));
   require_ok(seams_rings_vertices(rings, 0, atoms, 8, &n_out));

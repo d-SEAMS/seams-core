@@ -1551,8 +1551,9 @@ TEST_CASE("summed hexagons retain small positive weights with competing paths",
   }
   for (const auto &[site, height] : {std::pair{2, 0.12}, std::pair{4, 0.18}}) {
     const auto base = static_cast<std::size_t>(3 * site);
-    cluster.xyz.insert(cluster.xyz.end(),
-                       {cluster.xyz[base], cluster.xyz[base + 1], 20.0 + height});
+    cluster.xyz.insert(
+        cluster.xyz.end(),
+        {cluster.xyz[base], cluster.xyz[base + 1], 20.0 + height});
   }
   cluster.n = cluster.xyz.size() / 3;
   const auto sw = smooth::makeSwitch(r0, d0, 6, 12, dOn, dMax);

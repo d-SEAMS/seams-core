@@ -294,7 +294,8 @@ int countFourShell(const std::vector<int> &L2, const std::uint64_t *shellArms,
         cuts += hit;
       }
     }
-    primitive::addRingCount(c4, static_cast<std::int64_t>(n) * (n - 1) / 2 - cuts / 2);
+    primitive::addRingCount(c4, static_cast<std::int64_t>(n) * (n - 1) / 2 -
+                                    cuts / 2);
   }
   return c4;
 }

@@ -1076,12 +1076,14 @@ static void accumulateRingCounts(
                   for (int k = 0; k < static_cast<int>(ds.size()); ++k) {
                     const int d = ds[static_cast<std::size_t>(k)];
                     if (d != b) {
-                      compatible += static_cast<long double>(gd[static_cast<std::size_t>(k)]) *
+                      compatible += static_cast<long double>(
+                                        gd[static_cast<std::size_t>(k)]) *
                                     (1.0 - row[static_cast<std::size_t>(d)]);
                     }
                   }
-                  acc += static_cast<long double>(ps[static_cast<std::size_t>(i)].w) * gbe *
-                         compatible;
+                  acc += static_cast<long double>(
+                             ps[static_cast<std::size_t>(i)].w) *
+                         gbe * compatible;
                 }
                 joined += acc * chord;
               }
