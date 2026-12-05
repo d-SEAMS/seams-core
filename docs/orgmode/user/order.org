@@ -1,14 +1,15 @@
 #+TITLE: Rings, cages, and order
 #+OPTIONS: toc:nil num:nil
 
-Measure primitive rings, cage signatures, Steinhardt order, and the
-geometry of periodic Voronoi cells.
+Measure hydrogen-bonded networks, primitive rings, cage signatures,
+Steinhardt order, and the geometry of periodic Voronoi cells.
 
 #+begin_export rst
 .. toctree::
    :maxdepth: 1
 
    tutorials/rings
+   tutorials/hydrogen-bonds
    tutorials/order-parameters
    tutorials/voronoi
    howto/rings
