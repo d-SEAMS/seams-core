@@ -35,7 +35,13 @@ fi
 
 # Compiler activation's -O2 is a whole token in CFLAGS, CXXFLAGS,
 # FFLAGS, and CPPFLAGS. Meson appends those after its own -O flag.
-. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/../scripts/strip_compiler_opt_flags.sh"
+# conda-forge runs this script from RECIPE_DIR, which is not inside the
+# source tree, so the helper is found through SRC_DIR, the working
+# directory, rather than next to this file. SEAMS_STRIP_SCRIPT_DIR
+# overrides both.
+SEAMS_STRIP_SCRIPT_DIR="${SEAMS_STRIP_SCRIPT_DIR:-${SRC_DIR:-$PWD}/scripts}"
+export SEAMS_STRIP_SCRIPT_DIR
+. "$SEAMS_STRIP_SCRIPT_DIR/strip_compiler_opt_flags.sh"
 
 meson setup _build_lib ${MESON_ARGS} \
   --wrap-mode=nodownload \
