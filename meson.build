@@ -106,8 +106,16 @@ endif
 if get_option('b_coverage') and (cpp_id == 'gcc' or cpp_id == 'clang')
   _args += ['-fprofile-update=atomic']
   # Subprojects also have threaded kernels, so their counters must not
-  # use a read-modify-write update shared by several workers.
-  add_global_arguments('-fprofile-update=atomic', language: ['c', 'cpp'])
+  # use a read-modify-write update shared by several workers. A
+  # top-level build passes the flag globally so those subprojects are
+  # covered. add_global_arguments is rejected when this tree is itself
+  # a subproject, so the same flag is then limited to this project's
+  # targets.
+  if meson.is_subproject()
+    add_project_arguments('-fprofile-update=atomic', language: ['c', 'cpp'])
+  else
+    add_global_arguments('-fprofile-update=atomic', language: ['c', 'cpp'])
+  endif
 endif
 
 # scripts/strip_compiler_opt_flags.sh drops -D_FORTIFY_SOURCE along with
@@ -116,11 +124,14 @@ endif
 # that happened the level it removed arrives as SEAMS_FORTIFY_SOURCE;
 # put it back for the builds that do optimize and leave an unoptimized
 # build without it. A setup that never ran the strip script has no
-# variable, so this adds nothing and the caller's flags stand. Global
-# arguments keep the subprojects covered, which is where the activation's
-# CPPFLAGS also applied. Meson has no way to read one environment
-# variable at configure time, so a native probe prints it, the same way
-# the backward overlay check above runs.
+# variable, so this adds nothing and the caller's flags stand. A
+# top-level build adds the define globally so this project's
+# subprojects stay covered, which is where the activation's CPPFLAGS
+# also applied. add_global_arguments is rejected inside a subproject,
+# so the same define is then project-scoped and still reaches every
+# target here, including the -O0 probe that undefines it. Meson has no
+# way to read one environment variable at configure time, so a native
+# probe prints it, the same way the backward overlay check above runs.
 _fortify_level = run_command(
   _carry_python,
   '-c',
@@ -130,7 +141,11 @@ _fortify_level = run_command(
   check: true,
 ).stdout().strip()
 if _fortify_level != '' and get_option('optimization') not in ['0', 'plain']
-  add_global_arguments('-D_FORTIFY_SOURCE=' + _fortify_level, language: ['c', 'cpp'])
+  if meson.is_subproject()
+    add_project_arguments('-D_FORTIFY_SOURCE=' + _fortify_level, language: ['c', 'cpp'])
+  else
+    add_global_arguments('-D_FORTIFY_SOURCE=' + _fortify_level, language: ['c', 'cpp'])
+  endif
 endif
 
 # Platform conditionals
