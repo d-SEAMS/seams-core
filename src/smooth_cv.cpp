@@ -18,6 +18,7 @@
 #include <franzblau.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
+#include <region_errors.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -696,11 +697,12 @@ static void accumulateRingCounts(
     std::vector<long double> &part3, std::vector<long double> &part4,
     std::vector<long double> &part5, std::vector<long double> &part6) {
   const int span = n;
+  seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel
 #endif
   {
-    std::vector<double> brow(static_cast<std::size_t>(n), 0.0);
+    std::vector<double> brow;
     std::vector<int> browTouch;
     int browBuilt = -1;
     // One scratch copy per thread. Bins are cleared after the source, so a
@@ -720,16 +722,22 @@ static void accumulateRingCounts(
       double w;
     };
     std::vector<P2> paths;
-    std::vector<int> head(static_cast<std::size_t>(span), -1);
+    std::vector<int> head;
     std::vector<int> link;
     std::vector<int> touched;
     std::vector<int> idx;
-    std::vector<std::vector<Short>> shorts(static_cast<std::size_t>(span));
-    std::vector<std::vector<Long>> longs(static_cast<std::size_t>(span));
+    std::vector<std::vector<Short>> shorts;
+    std::vector<std::vector<Long>> longs;
     std::vector<int> shortTouch;
     std::vector<int> longTouch;
     // Hexagon paths reuse the long-path bins after those bins are cleared.
     std::vector<int> hexTouch;
+    errors.run([&] {
+      brow.assign(static_cast<std::size_t>(n), 0.0);
+      head.assign(static_cast<std::size_t>(span), -1);
+      shorts.resize(static_cast<std::size_t>(span));
+      longs.resize(static_cast<std::size_t>(span));
+    });
     auto bondLine = [&](int b) -> const double * {
       const int bondRow = denseBondOf[static_cast<std::size_t>(b)];
       if (bondRow >= 0) {
@@ -751,10 +759,7 @@ static void accumulateRingCounts(
       browBuilt = b;
       return brow.data();
     };
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp for schedule(dynamic, 1)
-#endif
-    for (int s = 0; s < n; ++s) {
+    auto countSource = [&](int s) {
       const int b0 = off[static_cast<std::size_t>(s)];
       const int b1 = off[static_cast<std::size_t>(s) + 1];
       auto at = [&](int i, int j) {
@@ -1090,8 +1095,15 @@ static void accumulateRingCounts(
       part4[static_cast<std::size_t>(s)] = sq;
       part5[static_cast<std::size_t>(s)] = pent;
       part6[static_cast<std::size_t>(s)] = hex;
+    };
+#ifdef SEAMS_HAS_OPENMP
+#pragma omp for schedule(dynamic, 1)
+#endif
+    for (int s = 0; s < n; ++s) {
+      errors.run([&] { countSource(s); });
     }
   }
+  errors.rethrow();
 }
 
 // The weight of a simple cycle is its bond product times (1 - s) for every
