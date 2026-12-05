@@ -61,6 +61,8 @@ def build_dir_of(lib: Path) -> Path | None:
 
 
 def setup_release() -> Path:
+    from strip_compiler_opt_flags import apply
+    apply()
     meson = shutil.which("meson")
     if meson is None:
         raise SystemExit("meson is not on PATH; cannot build release -O3")

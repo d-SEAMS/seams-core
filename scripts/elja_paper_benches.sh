@@ -85,6 +85,9 @@ else
   run() { "$@"; }
 fi
 
+# The conda activation's -O2 must not outrank this release setup.
+. "$SEAMS_ROOT/scripts/strip_compiler_opt_flags.sh"
+
 log "configuring tip"
 run meson setup build-tip --buildtype=release \
   -Dwith_tests=true \
