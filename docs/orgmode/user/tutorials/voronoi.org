@@ -31,6 +31,14 @@ print("volume", cells.volumes[0], "faces", faces.stop - faces.start)
 
 The result has volume 27 Å³ and six faces with area 9 Å² each. Every
 neighbour index is zero. The shift triples distinguish the six images.
+
+#+begin_export rst
+.. figure:: ../../_static/voronoi-one-site.svg
+   :alt: A cubic cell centred on one periodic site, with its six translated neighbours.
+
+   One site in a periodic cube. All faces touch an image of the same generator; the shifts identify which image supports each face.
+#+end_export
+
 Add the site coordinate to ~cells.face_vertices(faces.start)~ to
 place that face's vertices in the original Cartesian coordinates.
 
