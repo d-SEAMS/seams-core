@@ -6136,6 +6136,8 @@ Parameters: `sys`, `cutoff`, `type`, `graph`, `max_depth`, `out`.
 
 Returns: SEAMS_OK, or SEAMS_ERR_NULL, SEAMS_ERR_STATE, SEAMS_ERR_RANGE, SEAMS_ERR_ARG, SEAMS_ERR_NOMEM, SEAMS_ERR_INTERNAL.
 
+Dense frames: When an atom has more than 64 neighbours and the frame has more than 50000000 primitive rings, the handle keeps the size histogram and not the rings. seams_rings_vertices(), seams_rings_winding() and the label calls search the rings again, one source atom at a time, in the order the stored list would have. Their symmetry codes are then the size codes only (SEAMS_RING_PENTAGON, SEAMS_RING_HEXAGON, SEAMS_RING_OTHER), with no cage or prism codes, which need every ring of a size at once. A frame with more rings than an int can index is SEAMS_ERR_RANGE.
+
 Handle access: Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle.
 
 Ownership: The caller frees *out with seams_rings_destroy().
@@ -6316,7 +6318,7 @@ Parameters: `rings`, `sizes`, `symmetry`.
 
 - `rings`: Ring handle.
 - `sizes`: One int per ring, or NULL.
-- `symmetry`: One ::seams_ring_symmetry code per ring, or NULL. The two pointers may not both be NULL.
+- `symmetry`: One ::seams_ring_symmetry code per ring, or NULL. The two pointers may not both be NULL. A dense frame (see seams_rings_find()) gets the size codes only.
 
 Returns: SEAMS_OK, or SEAMS_ERR_NULL, SEAMS_ERR_RANGE, SEAMS_ERR_NOMEM, SEAMS_ERR_INTERNAL.
 
