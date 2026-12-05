@@ -1,0 +1,212 @@
+.. index:: pair: namespace; smooth
+.. _doxid-namespacesmooth:
+
+namespace smooth
+================
+
+.. toctree::
+	:hidden:
+
+	enum_smooth_Kind.rst
+	struct_smooth_RationalSwitch.rst
+	struct_smooth_Topology.rst
+	class_smooth_Workspace.rst
+
+Overview
+~~~~~~~~
+
+Smooth collective variables on the primitive-ring network. :ref:`More...<details-namespacesmooth>`
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	
+	namespace smooth {
+
+	// typedefs
+
+	typedef :ref:`molSys::PointCloud<doxid-structmol_sys_1_1_point_cloud>`<:ref:`molSys::Point<doxid-structmol_sys_1_1_point>`<double>, double> :target:`Cloud<doxid-namespacesmooth_1af7e2633f34976483dda4bc6cf70e0bb7>`;
+
+	// enums
+
+	enum :ref:`Kind<doxid-namespacesmooth_1a61ccfbbac7edc03359acb4378431e47b>`;
+
+	// structs
+
+	struct :ref:`RationalSwitch<doxid-structsmooth_1_1_rational_switch>`;
+	struct :ref:`Topology<doxid-structsmooth_1_1_topology>`;
+
+	// classes
+
+	class :ref:`Workspace<doxid-classsmooth_1_1_workspace>`;
+
+	// global variables
+
+	int :ref:`kMaxSwitchExponent<doxid-namespacesmooth_1a1c82f7d6a4fef456ba9fe294dd7af0c0>` = 4096;
+	double :ref:`kFlatEigenRatio<doxid-namespacesmooth_1a5bf0d55ff939658be97edb1d5040c7b4>` = 1e-10;
+	std::int64_t :ref:`kMaxRingSearchSteps<doxid-namespacesmooth_1aa0c9999547f8bd9390fd23fda5acb341>` = 20000000;
+	int :ref:`kMaxCandidateRings<doxid-namespacesmooth_1aeb0e501f7bfd3647bce15019e9445947>` = 2000000;
+	std::int64_t :ref:`kMaxShortcutSearchSteps<doxid-namespacesmooth_1a81381e64477a238549c18adabe715c06>` = 20000000;
+	int :ref:`kMaxShortcutPaths<doxid-namespacesmooth_1a2cdf24e5b7c030b918b3371eb6f03bcc>` = 2000000;
+
+	// global functions
+
+	:ref:`RationalSwitch<doxid-structsmooth_1_1_rational_switch>` :ref:`makeSwitch<doxid-namespacesmooth_1a1ba5000ad3805173a6ed6b844223603f>`(double r0, double d0, int n, int m, double dOn, double dMax);
+	:ref:`Topology<doxid-structsmooth_1_1_topology>` :ref:`buildTopology<doxid-namespacesmooth_1ab2b104ea3e468aeae6e70de6b900de01>`(const std::vector<std::vector<int>>& rows, int maxRing);
+	std::vector<double> :ref:`ringWeights<doxid-namespacesmooth_1aad0d4e4de839d38f80e5cc4e65a6ed3d>`(const :ref:`Topology<doxid-structsmooth_1_1_topology>`& topo, const std::vector<double>& s);
+	void :ref:`ringWeightsAdjoint<doxid-namespacesmooth_1a9fa9de593e2e65e3b0100123132691f0>`(const :ref:`Topology<doxid-structsmooth_1_1_topology>`& topo, const std::vector<double>& s, const std::vector<double>& wbar, std::vector<double>& sbar);
+	double :ref:`hexBasalPairs<doxid-namespacesmooth_1ac074b142e60db1abeb288ff645f7f4ea>`(const :ref:`Topology<doxid-structsmooth_1_1_topology>`& topo, const std::vector<double>& s, const std::vector<double>& w, std::vector<double>* sbar, std::vector<double>* wbar);
+	std::vector<double> :ref:`ringParticipation<doxid-namespacesmooth_1a2fae43dd6d85054b270e9d58e6831b65>`(const :ref:`Topology<doxid-structsmooth_1_1_topology>`& topo, const std::vector<double>& w, int size);
+	void :ref:`ringParticipationAdjoint<doxid-namespacesmooth_1a652f07400713b4f5d0f1b3711f39ec68>`(const :ref:`Topology<doxid-structsmooth_1_1_topology>`& topo, const std::vector<double>& w, int size, const std::vector<double>& pbar, std::vector<double>& wbar);
+
+	} // namespace smooth
+.. _details-namespacesmooth:
+
+Detailed Documentation
+~~~~~~~~~~~~~~~~~~~~~~
+
+Smooth collective variables on the primitive-ring network.
+
+Every bond of the graph carries a weight s(r) from a rational switching function with a C2 taper to zero at d_max. Every simple cycle of at most maxRing members found by :ref:`primitive::countAllRingsFromIndex <doxid-namespaceprimitive_1ac81b1dd4b67e8200de61e52c498c1b2f>` on the graph at d_max + skin is a candidate ring. Its weight is the product of its bond weights times one factor (1 - W_P) for every shortcut path P, a simple path between two ring members that is shorter than their separation around the ring, where W_P is the product of the path's bond weights. With weights 0 and 1 the rings of weight one are exactly the shortest-path rings of :ref:`primitive::ringNetwork <doxid-namespaceprimitive_1a69f1b870183f33e58426c88ee93f0635>`.
+
+Every ring weight, ring participation and hexagon-pair term is a fixed polynomial in the pair weights of the complete graph. A pair outside the neighbour list has weight zero, and a term that contains a zero bond weight, or a factor (1 - 0), contributes what it would contribute if the pair were listed. Those values therefore do not depend on which pairs beyond d_max the list holds, and they are as smooth as s(r) at every geometry, including where a bond crosses the list cutoff or a ring changes primitivity. The gyration values also depend on the unwrapped positions: they are as smooth only for a compact selection of positive total weight, and the volume is not differentiable where det G = 0. A tensor whose smallest eigenvalue is at most kFlatEigenRatio times its largest is treated as that flat cluster: the volume and its gradient are 0, including when rounding makes the determinant positive.
+
+Cycles and shortcut paths are simple and no longer than maxRing, so the work is polynomial in the neighbour count. The search throws std::length_error, and the message names the limit, when a ring search would pass kMaxRingSearchSteps visits or kMaxCandidateRings rings, or a shortcut search would pass kMaxShortcutSearchSteps visits or kMaxShortcutPaths paths. Rings and paths are not dropped. When maxRing is at most 6 and the ring search would pass one of those two ring limits, the cycles are not retained and a ring count is the sum of the weight of every simple cycle, read from each atom's neighbourhood out to distance 3. A ring-atom value, a hexagon-pair value, a ring-weighted gyration, or a ring-count gradient then throws std::length_error naming kMaxCandidateRings, because those need the stored cycles. Above maxRing 6 the ring limits throw as before.
+
+Global Variables
+----------------
+
+.. index:: pair: variable; kMaxSwitchExponent
+.. _doxid-namespacesmooth_1a1c82f7d6a4fef456ba9fe294dd7af0c0:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	int kMaxSwitchExponent = 4096
+
+Largest numerator or denominator exponent. m == 0 means 2n, and 2n must fit under the same limit. A larger exponent is std::invalid_argument and the message names this limit.
+
+.. index:: pair: variable; kFlatEigenRatio
+.. _doxid-namespacesmooth_1a5bf0d55ff939658be97edb1d5040c7b4:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	double kFlatEigenRatio = 1e-10
+
+Smallest gyration eigenvalue, as a fraction of the largest, at and below which the volume and its gradient are 0.
+
+.. index:: pair: variable; kMaxRingSearchSteps
+.. _doxid-namespacesmooth_1aa0c9999547f8bd9390fd23fda5acb341:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	std::int64_t kMaxRingSearchSteps = 20000000
+
+Visits of the ring search. A complete graph whose first root would pass this throws std::length_error before the search. The message names this limit.
+
+.. index:: pair: variable; kMaxCandidateRings
+.. _doxid-namespacesmooth_1aeb0e501f7bfd3647bce15019e9445947:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	int kMaxCandidateRings = 2000000
+
+Candidate rings recorded by one rebuild. Passing this throws std::length_error naming this limit.
+
+.. index:: pair: variable; kMaxShortcutSearchSteps
+.. _doxid-namespacesmooth_1a81381e64477a238549c18adabe715c06:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	std::int64_t kMaxShortcutSearchSteps = 20000000
+
+Visits of the shortcut-path search. Passing this throws std::length_error naming this limit.
+
+.. index:: pair: variable; kMaxShortcutPaths
+.. _doxid-namespacesmooth_1a2cdf24e5b7c030b918b3371eb6f03bcc:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	int kMaxShortcutPaths = 2000000
+
+Shortcut paths recorded by one rebuild. Passing this throws std::length_error naming this limit.
+
+Global Functions
+----------------
+
+.. index:: pair: function; makeSwitch
+.. _doxid-namespacesmooth_1a1ba5000ad3805173a6ed6b844223603f:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	:ref:`RationalSwitch<doxid-structsmooth_1_1_rational_switch>` makeSwitch(double r0, double d0, int n, int m, double dOn, double dMax)
+
+Builds and validates a switch. m == 0 selects m = 2n, as in PLUMED, and throws std::invalid_argument when 2n does not fit in an int.
+
+.. index:: pair: function; buildTopology
+.. _doxid-namespacesmooth_1ab2b104ea3e468aeae6e70de6b900de01:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	:ref:`Topology<doxid-structsmooth_1_1_topology>` buildTopology(const std::vector<std::vector<int>>& rows, int maxRing)
+
+:ref:`Topology <doxid-structsmooth_1_1_topology>` of a graph given as rows by index, each row starting with the vertex itself (the layout of :ref:`primitive::ringNetwork <doxid-namespaceprimitive_1a69f1b870183f33e58426c88ee93f0635>`). The rows must be symmetric. Throws std::invalid_argument for maxRing outside 3 .. 10. Throws std::length_error, naming the limit, when the shortcut search exceeds its budget, or when the ring search would pass kMaxRingSearchSteps or kMaxCandidateRings and maxRing is above 6. With maxRing at most 6 that ring-search overflow returns the neighbour graph with summed set and no cycles stored.
+
+.. index:: pair: function; ringWeights
+.. _doxid-namespacesmooth_1aad0d4e4de839d38f80e5cc4e65a6ed3d:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	std::vector<double> ringWeights(const :ref:`Topology<doxid-structsmooth_1_1_topology>`& topo, const std::vector<double>& s)
+
+Ring weights for bond weights s, one per edge.
+
+.. index:: pair: function; ringWeightsAdjoint
+.. _doxid-namespacesmooth_1a9fa9de593e2e65e3b0100123132691f0:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	void ringWeightsAdjoint(const :ref:`Topology<doxid-structsmooth_1_1_topology>`& topo, const std::vector<double>& s, const std::vector<double>& wbar, std::vector<double>& sbar)
+
+Adds d(sum_k wbar[k] w[k]) / ds to sbar.
+
+.. index:: pair: function; hexBasalPairs
+.. _doxid-namespacesmooth_1ac074b142e60db1abeb288ff645f7f4ea:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	double hexBasalPairs(const :ref:`Topology<doxid-structsmooth_1_1_topology>`& topo, const std::vector<double>& s, const std::vector<double>& w, std::vector<double>* sbar, std::vector<double>* wbar)
+
+Soft count of hexagon pairs that pass the HC basal test, from bond weights s and ring weights w. With sbar and wbar non-null the adjoint of the count is added to them.
+
+.. index:: pair: function; ringParticipation
+.. _doxid-namespacesmooth_1a2fae43dd6d85054b270e9d58e6831b65:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	std::vector<double> ringParticipation(const :ref:`Topology<doxid-structsmooth_1_1_topology>`& topo, const std::vector<double>& w, int size)
+
+Soft ring participation of every atom: 1 - prod (1 - w_k) over the candidate rings through the atom whose size is size (0 is every size)
+
+.. index:: pair: function; ringParticipationAdjoint
+.. _doxid-namespacesmooth_1a652f07400713b4f5d0f1b3711f39ec68:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	void ringParticipationAdjoint(const :ref:`Topology<doxid-structsmooth_1_1_topology>`& topo, const std::vector<double>& w, int size, const std::vector<double>& pbar, std::vector<double>& wbar)
+
+Adds d(sum_i pbar[i] p[i]) / dw to wbar.
+

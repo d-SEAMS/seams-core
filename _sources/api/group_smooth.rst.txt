@@ -1,0 +1,22 @@
+.. index:: pair: group; Smooth
+.. _doxid-group__smooth:
+
+Smooth
+======
+
+.. toctree::
+	:hidden:
+
+	namespace_smooth.rst
+
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	
+	// namespaces
+
+	namespace :ref:`smooth<doxid-namespacesmooth>`;
+

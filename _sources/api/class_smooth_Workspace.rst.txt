@@ -1,0 +1,108 @@
+.. index:: pair: class; smooth::Workspace
+.. _doxid-classsmooth_1_1_workspace:
+
+class smooth::Workspace
+=======================
+
+.. toctree::
+	:hidden:
+
+	struct_smooth_Workspace_Clause.rst
+
+Overview
+~~~~~~~~
+
+Switch, candidate topology, rebuild reference and state clauses. :ref:`More...<details-classsmooth_1_1_workspace>`
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/smooth_cv.hpp>
+	
+	class Workspace {
+	public:
+		// structs
+	
+		struct :ref:`Clause<doxid-structsmooth_1_1_workspace_1_1_clause>`;
+
+		// construction
+	
+		:target:`Workspace<doxid-classsmooth_1_1_workspace_1a87c5aaf129bb7758d0748f1b9982e96e>`(const :ref:`RationalSwitch<doxid-structsmooth_1_1_rational_switch>`& sw, int maxRing);
+
+		// methods
+	
+		void :ref:`rebuild<doxid-classsmooth_1_1_workspace_1aba8da0f212fcde5aef425534795acdba>`(const :ref:`Cloud<doxid-namespacesmooth_1af7e2633f34976483dda4bc6cf70e0bb7>`& cloud, std::vector<int> selected, double skin);
+		bool :target:`built<doxid-classsmooth_1_1_workspace_1a7a21eb967187175000e668eb5bd2864e>`() const;
+		bool :target:`stale<doxid-classsmooth_1_1_workspace_1a9e6f308e5d75d029eae18599af122c5d>`(const :ref:`Cloud<doxid-namespacesmooth_1af7e2633f34976483dda4bc6cf70e0bb7>`& cloud) const;
+		const :ref:`Topology<doxid-structsmooth_1_1_topology>`& :target:`topology<doxid-classsmooth_1_1_workspace_1a102be8b657b8387a576e45a748766f2e>`() const;
+		const :ref:`RationalSwitch<doxid-structsmooth_1_1_rational_switch>`& :target:`switching<doxid-classsmooth_1_1_workspace_1a5c69e5969e9df175afc5d11c42e292fa>`() const;
+		int :target:`maxRing<doxid-classsmooth_1_1_workspace_1afc316764931dd1b6649fd450dc0360f6>`() const;
+		int :target:`stateCount<doxid-classsmooth_1_1_workspace_1aaebd30b43627dae94973a2f212054547>`() const;
+		void :ref:`checkKind<doxid-classsmooth_1_1_workspace_1a8d33105d7072a76b910fb7f9062b796d>`(:ref:`Kind<doxid-namespacesmooth_1a61ccfbbac7edc03359acb4378431e47b>` kind, int arg) const;
+		double :ref:`value<doxid-classsmooth_1_1_workspace_1a7d43094bfc26de24375f17022dd25f94>`(const :ref:`Cloud<doxid-namespacesmooth_1af7e2633f34976483dda4bc6cf70e0bb7>`& cloud, :ref:`Kind<doxid-namespacesmooth_1a61ccfbbac7edc03359acb4378431e47b>` kind, int arg, double* grad);
+		void :ref:`addClause<doxid-classsmooth_1_1_workspace_1a5ec3251524d5355b535ba83b627703fe>`(int state, :ref:`Kind<doxid-namespacesmooth_1a61ccfbbac7edc03359acb4378431e47b>` kind, int arg, double threshold, double width, bool above);
+		void :ref:`states<doxid-classsmooth_1_1_workspace_1aec6b003433837702d22875012ebbc076>`(const :ref:`Cloud<doxid-namespacesmooth_1af7e2633f34976483dda4bc6cf70e0bb7>`& cloud, double* chi, double* grad);
+	};
+.. _details-classsmooth_1_1_workspace:
+
+Detailed Documentation
+~~~~~~~~~~~~~~~~~~~~~~
+
+Switch, candidate topology, rebuild reference and state clauses.
+
+:ref:`rebuild() <doxid-classsmooth_1_1_workspace_1aba8da0f212fcde5aef425534795acdba>` lists the selected atoms within dMax + skin with linkcell and fixes the candidate topology. :ref:`value() <doxid-classsmooth_1_1_workspace_1a7d43094bfc26de24375f17022dd25f94>` equals the value after a fresh rebuild (for the gyration kinds, of a compact selection) while no selected atom has moved more than skin / 2 from its position at the rebuild, the cell is unchanged, and every atom type is the type recorded at the rebuild. :ref:`stale() <doxid-classsmooth_1_1_workspace_1a9e6f308e5d75d029eae18599af122c5d>` reports when that fails. Any type change marks the selection stale so the next rebuild filters again.
+
+Methods
+-------
+
+.. index:: pair: function; rebuild
+.. _doxid-classsmooth_1_1_workspace_1aba8da0f212fcde5aef425534795acdba:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	void rebuild(const :ref:`Cloud<doxid-namespacesmooth_1af7e2633f34976483dda4bc6cf70e0bb7>`& cloud, std::vector<int> selected, double skin)
+
+Lists the graph and builds the topology. selected holds frame indices, ascending and unique. Throws std::invalid_argument when the cell has no volume or dMax + skin is not below half its narrowest width. Throws std::length_error, naming the limit, when the ring or shortcut search exceeds its documented budget and the cycles cannot be summed (maxRing above 6, or a shortcut limit). Records every atom type so a later type change makes :ref:`stale() <doxid-classsmooth_1_1_workspace_1a9e6f308e5d75d029eae18599af122c5d>` true.
+
+.. index:: pair: function; checkKind
+.. _doxid-classsmooth_1_1_workspace_1a8d33105d7072a76b910fb7f9062b796d:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	void checkKind(:ref:`Kind<doxid-namespacesmooth_1a61ccfbbac7edc03359acb4378431e47b>` kind, int arg) const
+
+Throws std::invalid_argument when kind and arg do not name a variable of this workspace.
+
+.. index:: pair: function; value
+.. _doxid-classsmooth_1_1_workspace_1a7d43094bfc26de24375f17022dd25f94:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	double value(const :ref:`Cloud<doxid-namespacesmooth_1af7e2633f34976483dda4bc6cf70e0bb7>`& cloud, :ref:`Kind<doxid-namespacesmooth_1a61ccfbbac7edc03359acb4378431e47b>` kind, int arg, double* grad)
+
+Value of one variable. With grad non-null, 3 \* cloud.nop entries of d value / d x are written, zero for unselected atoms. Throws std::range_error, writing nothing, when the value or a gradient entry is not finite.
+
+.. index:: pair: function; addClause
+.. _doxid-classsmooth_1_1_workspace_1a5ec3251524d5355b535ba83b627703fe:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	void addClause(int state, :ref:`Kind<doxid-namespacesmooth_1a61ccfbbac7edc03359acb4378431e47b>` kind, int arg, double threshold, double width, bool above)
+
+Appends a factor to state ``state`` (state == :ref:`stateCount() <doxid-classsmooth_1_1_workspace_1aaebd30b43627dae94973a2f212054547>` opens a new state). The factor is sigma((v - threshold) / width) when above is true and 1 - sigma(...) otherwise, sigma the logistic function. With kind State and width 0 the factor is chi_arg or 1 - chi_arg.
+
+.. index:: pair: function; states
+.. _doxid-classsmooth_1_1_workspace_1aec6b003433837702d22875012ebbc076:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	void states(const :ref:`Cloud<doxid-namespacesmooth_1af7e2633f34976483dda4bc6cf70e0bb7>`& cloud, double* chi, double* grad)
+
+chi of every state; with grad non-null, :ref:`stateCount() <doxid-classsmooth_1_1_workspace_1aaebd30b43627dae94973a2f212054547>` rows of 3 \* cloud.nop entries. Throws std::range_error, writing nothing, when a chi or a gradient entry is not finite.
+

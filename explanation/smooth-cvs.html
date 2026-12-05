@@ -1,0 +1,836 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="blue" data-content_root="../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Smooth collective variables (Concepts) - d-SEAMS</title><link rel="shortcut icon" href="../_static/favicon.ico"/><link rel="index" title="Index" href="../genindex.html" /><link rel="search" title="Search" href="../search.html" /><link rel="next" title="SQQ" href="sqq.html" /><link rel="prev" title="Rings on one thread" href="rings-one-thread.html" /><link rel="canonical" href="https://docs.dseams.info/explanation/smooth-cvs.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../_static/shibuya.css?v=2ceb65ce" />
+    <link rel="stylesheet" type="text/css" href="../_static/doxyrest-pygments.css?v=ff3f4257" />
+    <link rel="stylesheet" type="text/css" href="../_static/doxyrest-shibuya.css?v=f040eaf7" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
+    <link media="print" rel="stylesheet" type="text/css" href="../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../_static/dseams/dseams-tokens.css?v=d0993c48" />
+    <link rel="stylesheet" type="text/css" href="../_static/dseams/dseams-family.css?v=ab9c5117" />
+    <link rel="stylesheet" type="text/css" href="../_static/dseams/dseams-shibuya.css?v=95330a39" />
+    <link rel="stylesheet" type="text/css" href="../_static/dseams/dseams-doxyrest.css?v=cb763bf8" />
+    
+    
+  <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://docs.dseams.info/explanation/smooth-cvs.html"/>
+  <meta property="og:title" content="Smooth collective variables (Concepts)"/><meta property="og:image" content="https://docs.dseams.info/_static/og-dseams.png"/>
+    <meta name="description" content="A biased simulation (metadynamics, OPES) needs a collective variable that is a differentiable function of the coordinates, with its gradient."/>
+    <meta property="og:description" content="A biased simulation (metadynamics, OPES) needs a collective variable that is a differentiable function of the coordinates, with its gradient."/><meta name="twitter:card" content="summary_large_image"/>
+  <link rel="icon" type="image/png" sizes="32x32" href="../_static/dseams/favicon-32.png">
+<link rel="icon" type="image/svg+xml" href="../_static/dseams/favicon.svg">
+<link rel="apple-touch-icon" href="../_static/dseams/apple-touch-icon.png">
+<!-- Antics analytics -->
+<script defer src="https://antics-api.turtletech.us/antics.js"></script>
+<script>window.antics=window.antics||{event:function(){}};document.addEventListener('click',function(e){var a=e.target.closest('a');if(a&&a.hostname!==location.hostname)antics.event('Outbound Link',{url:a.href})});</script>
+<meta name="robots" content="index, follow">
+<meta name="twitter:title" content="Smooth collective variables (Concepts) - d-SEAMS">
+<meta name="twitter:description" content="A biased simulation (metadynamics, OPES) needs a collective variable that is a differentiable function of the coordinates, with its gradient.">
+<meta name="twitter:image" content="https://docs.dseams.info/_static/og-dseams.png">
+<meta property="og:image:alt" content="d-SEAMS. Deferred structural elucidation analysis for molecular simulations.">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:site_name" content="d-SEAMS">
+<link rel="alternate" type="text/markdown" href="https://docs.dseams.info/explanation/smooth-cvs.md" title="Markdown">
+<link rel="describedby" href="https://docs.dseams.info/llms.txt">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareSourceCode","name":"d-SEAMS","description":"d-SEAMS reads molecular-dynamics trajectories and classifies ice with CHILL and CHILL+, topological cages, primitive rings, Steinhardt q_l, and ice and brine fronts. Use it from the command line, a language binding, or a supported simulation engine.","version":"2.16.3","license":"https://spdx.org/licenses/MIT","codeRepository":"https://github.com/d-SEAMS/seams-core","url":"https://docs.dseams.info/","programmingLanguage":["C++","C"],"datePublished":"2026-11-15","citation":{"@type":"ScholarlyArticle","name":"d-SEAMS: Deferred Structural Elucidation Analysis for Molecular Simulations","identifier":"https://doi.org/10.1021/acs.jcim.0c00031","url":"https://doi.org/10.1021/acs.jcim.0c00031","datePublished":"2020-03-20","author":[{"@type":"Person","name":"Rohit Goswami"},{"@type":"Person","name":"Amrita Goswami"},{"@type":"Person","name":"Jayant K. Singh"}],"isPartOf":{"@type":"PublicationVolume","volumeNumber":"60","isPartOf":{"@type":"Periodical","name":"Journal of Chemical Information and Modeling"}}}},{"@type":"SoftwareApplication","name":"d-SEAMS","applicationCategory":"Science","operatingSystem":"Linux, macOS, Windows","softwareVersion":"2.16.3","license":"https://spdx.org/licenses/MIT","codeRepository":"https://github.com/d-SEAMS/seams-core","url":"https://docs.dseams.info/","programmingLanguage":["C++","C","Python","Lua","Fennel","R","Julia","Rust","Fortran"],"citation":{"@type":"ScholarlyArticle","name":"d-SEAMS: Deferred Structural Elucidation Analysis for Molecular Simulations","identifier":"https://doi.org/10.1021/acs.jcim.0c00031","url":"https://doi.org/10.1021/acs.jcim.0c00031","datePublished":"2020-03-20","author":[{"@type":"Person","name":"Rohit Goswami"},{"@type":"Person","name":"Amrita Goswami"},{"@type":"Person","name":"Jayant K. Singh"}],"isPartOf":{"@type":"PublicationVolume","volumeNumber":"60","isPartOf":{"@type":"Periodical","name":"Journal of Chemical Information and Modeling"}}},"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}},{"@type":"WebPage","name":"Smooth collective variables (Concepts) - d-SEAMS","description":"A biased simulation (metadynamics, OPES) needs a collective variable that is a differentiable function of the coordinates, with its gradient.","url":"https://docs.dseams.info/explanation/smooth-cvs.html","isPartOf":"https://docs.dseams.info/","inLanguage":"en"}]}</script></head>
+<body><nav class="dseams-family" aria-label="d-SEAMS">
+  <a class="dseams-family__brand" href="https://dseams.info/">d-SEAMS</a>
+  <ul class="dseams-family__nav">
+    <li class="dseams-family__anchor"><a href="https://dseams.info/#install">Install</a></li>
+    <li class="dseams-family__anchor"><a href="https://dseams.info/#output">Output</a></li>
+    <li class="dseams-family__anchor"><a href="https://dseams.info/#science">Methods</a></li>
+    <li class="dseams-family__docs">
+      <details>
+        <summary>Docs</summary>
+        <div class="dseams-family__menu">
+          <a href="https://docs.dseams.info/" aria-current="page">Engine &amp; CLI</a>
+          <a href="https://python.dseams.info/">Python</a>
+          <a href="https://rust.dseams.info/">Rust</a>
+          <a href="https://julia.dseams.info/">Julia</a>
+          <a href="https://r.dseams.info/">R</a>
+          <a href="https://lua.dseams.info/">Lua / Fennel</a>
+          <a href="https://fortran.dseams.info/">Fortran</a>
+          <a href="https://plumed.dseams.info/">PLUMED</a>
+        </div>
+      </details>
+    </li>
+    <li class="dseams-family__libraries">
+      <details>
+        <summary>Libraries</summary>
+        <div class="dseams-family__menu">
+          <a href="https://linkcell.dseams.info/">linkcell</a>
+        </div>
+      </details>
+    </li>
+    <li><a href="https://wiki.dseams.info/">Wiki</a></li>
+    <li class="dseams-family__anchor"><a href="https://dseams.info/#cite">Cite</a></li>
+    <li><a href="https://github.com/d-SEAMS">GitHub</a></li>
+  </ul>
+</nav><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../index.html">
+      
+      
+      <strong>d-SEAMS</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="/api-cpp/index.html">C++ API</a></li>
+      <li class="link"><button class="js-menu" type="button" id="nav-trigger-2" aria-controls="nav-children-2">
+            <span>Libraries</span>
+            <i class="i-lucide chevron-down"></i>
+          </button>
+        <ul id="nav-children-2" aria-labelledby="nav-trigger-2"><li><a href="https://linkcell.dseams.info">
+                <span>linkcell</span>
+                <small>Periodic linked-cell neighbour lists</small>
+              </a></li></ul>
+      </li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+<a href="https://github.com/d-SEAMS/seams-core" aria-label="GitHub">
+  <svg class="dseams-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+</a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="1"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Getting started</span></p>
+<ul>
+<li class="toctree-l1 _expand"><a class="reference internal" href="../getting-started/index.html">Getting started</a></li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">User guide</span></p>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="../user/index.html">User guide</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="../user/classify.html">Classify ice</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/order.html">Rings, cages, and order</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/interfaces.html">Interfaces, nucleation, and brine</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/confined.html">Confined ice</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/engines.html">Engines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/languages.html">Language walkthroughs</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/versions.html">Versions and bindings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/paper.html">Paper figures</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/performance.html">Performance and comparisons</a></li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html">Concepts</a><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="architecture.html">Architecture</a></li>
+<li class="toctree-l3"><a class="reference internal" href="binding-overhead.html">Binding overhead</a></li>
+<li class="toctree-l3"><a class="reference internal" href="c-api.html">The C API</a></li>
+<li class="toctree-l3"><a class="reference internal" href="chill-plus-rules.html">CHILL+: the published rule and the OVITO rule</a></li>
+<li class="toctree-l3"><a class="reference internal" href="chill-plus-vs-cages.html">CHILL+ versus cages</a></li>
+<li class="toctree-l3"><a class="reference internal" href="citation.html">Cite d-SEAMS</a></li>
+<li class="toctree-l3"><a class="reference internal" href="clavis-trace.html">ClavisCage TRACE</a></li>
+<li class="toctree-l3"><a class="reference internal" href="hop-ball.html">Carried rings and the hop ball</a></li>
+<li class="toctree-l3"><a class="reference internal" href="hydrogen-bonds.html">Directed hydrogen bonds</a></li>
+<li class="toctree-l3"><a class="reference internal" href="interface-order.html">Interface and confined ice</a></li>
+<li class="toctree-l3"><a class="reference internal" href="linkcell-scaling.html">Linkcell strong scaling</a></li>
+<li class="toctree-l3"><a class="reference internal" href="ovito-findrings.html">Primitive rings and OVITO FindRings</a></li>
+<li class="toctree-l3"><a class="reference internal" href="performance.html">Release-candidate sitting</a></li>
+<li class="toctree-l3"><a class="reference internal" href="performance-h2h.html">Performance</a></li>
+<li class="toctree-l3"><a class="reference internal" href="performance-overview.html">Performance overview</a></li>
+<li class="toctree-l3"><a class="reference internal" href="performance-range.html">Performance, 4096 to 110592</a></li>
+<li class="toctree-l3"><a class="reference internal" href="primitive-rings.html">Primitive rings and the full graph</a></li>
+<li class="toctree-l3"><a class="reference internal" href="ring-completion.html">Ring-adjacent completion</a></li>
+<li class="toctree-l3"><a class="reference internal" href="rings-one-thread.html">Rings on one thread</a></li>
+<li class="toctree-l3 current"><a class="current reference internal" href="#">Smooth collective variables</a></li>
+<li class="toctree-l3"><a class="reference internal" href="sqq.html">SQQ</a></li>
+<li class="toctree-l3"><a class="reference internal" href="stacking-disorder.html">Stacking disorder</a></li>
+<li class="toctree-l3"><a class="reference internal" href="symmetry.html">Local symmetry</a></li>
+<li class="toctree-l3"><a class="reference internal" href="topological-network.html">Topological network criteria</a></li>
+<li class="toctree-l3"><a class="reference internal" href="trace-assembly.html">TRACE and signature cages</a></li>
+<li class="toctree-l3"><a class="reference internal" href="trace-threads.html">Signature-search thread controls</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">API reference</span></p>
+<ul>
+<li class="toctree-l1 _expand"><a class="reference internal" href="../reference/index.html">API reference</a></li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project</span></p>
+<ul>
+<li class="toctree-l1 _expand"><a class="reference internal" href="../development/changelog.html">Changelog</a></li>
+<li class="toctree-l1 _expand"><a class="reference internal" href="../contributing/developer/index.html">Developing seams-core</a></li>
+</ul>
+<ul>
+<li class="toctree-l1 _expand"><a class="reference internal" href="comparisons-summary-tables.html">Head-to-head summary</a></li>
+<li class="toctree-l1 _expand"><a class="reference internal" href="sqq-tables.html">SQQ</a></li>
+</ul>
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div class="localtoc"><h3>On this page</h3><ul>
+<li><a class="reference internal" href="#the-switching-function">The switching function</a></li>
+<li><a class="reference internal" href="#soft-primitive-rings">Soft primitive rings</a></li>
+<li><a class="reference internal" href="#continuity">Continuity</a></li>
+<li><a class="reference internal" href="#hull-surrogate">Hull surrogate</a></li>
+<li><a class="reference internal" href="#soft-states">Soft states</a></li>
+<li><a class="reference internal" href="#gradients">Gradients</a></li>
+<li><a class="reference internal" href="#c-api">C API</a><ul>
+<li><a class="reference internal" href="#dense-neighbour-graphs">Dense neighbour graphs</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#worked-example">Worked example</a></li>
+<li><a class="reference internal" href="#limitations">Limitations</a></li>
+</ul>
+</div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../index.html"><span itemprop="name">d-SEAMS</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../user/index.html"><span itemprop="name">User guide</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="index.html"><span itemprop="name">Concepts</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="3" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">Smooth collective variables (Concepts)</strong>
+        <meta itemprop="position" content="4" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <article class="yue dark-code" role="main">
+          <section id="smooth-collective-variables">
+<h1>Smooth collective variables<a class="headerlink" href="#smooth-collective-variables" title="Link to this heading">#</a></h1>
+<p>A biased simulation (metadynamics, OPES) needs a collective variable
+that is a differentiable function of the coordinates, with its gradient.
+A Markov state model built on soft memberships needs the same. The ring
+census of <a class="reference external" href="primitive-rings.html">primitive rings</a> and the cage
+search are integer counts: they jump when a bond crosses the cutoff, and
+their gradient is zero almost everywhere.</p>
+<p>The <code class="docutils literal notranslate"><span class="pre">seams_cv</span></code> handle of <code class="docutils literal notranslate"><span class="pre">include/seams.h</span></code> gives smooth versions of those
+counts, each with its gradient in the Cartesian coordinates of every
+atom, under periodic boundaries. With bond weights of exactly zero and
+one they reduce to the integer counts. This page gives the formulas,
+the argument that they are continuous, the C API, a worked example, and
+what they do not cover.</p>
+<section id="the-switching-function">
+<h2>The switching function<a class="headerlink" href="#the-switching-function" title="Link to this heading">#</a></h2>
+<p>Every pair <span class="math notranslate nohighlight">\(i, j\)</span> at minimum-image distance <span class="math notranslate nohighlight">\(r\)</span> gets a weight</p>
+<div class="math-wrapper docutils container">
+<div class="math notranslate nohighlight">
+\[s(r) = R(r)\,T(r), \qquad
+R(r) = \frac{1 - x^n}{1 - x^m}, \quad x = \frac{r - d_0}{r_0},\]</div>
+</div>
+<p>with <span class="math notranslate nohighlight">\(R = 1\)</span> for <span class="math notranslate nohighlight">\(r \le d_0\)</span>. This is the PLUMED <code class="docutils literal notranslate"><span class="pre">RATIONAL</span></code> switch.
+The library evaluates it as the ratio of the geometric sums
+<span class="math notranslate nohighlight">\(1 + x + \dots + x^{n-1}\)</span> and <span class="math notranslate nohighlight">\(1 + x + \dots + x^{m-1}\)</span>, so
+<span class="math notranslate nohighlight">\(x = 1\)</span> needs no special case; there <span class="math notranslate nohighlight">\(R = n/m\)</span> and
+<span class="math notranslate nohighlight">\(R' = -n(m-n) / (2 m r_0)\)</span>. Above <span class="math notranslate nohighlight">\(x = 1\)</span> it uses
+<span class="math notranslate nohighlight">\(R = y^{m-n} G_n(y) / G_m(y)\)</span> with <span class="math notranslate nohighlight">\(y = 1/x\)</span> and <span class="math notranslate nohighlight">\(G_k\)</span> the
+geometric sum, which forms no power of <span class="math notranslate nohighlight">\(x\)</span>: <span class="math notranslate nohighlight">\(s\)</span> is finite for
+exponents through 4096 and any finite distance. A larger exponent is
+rejected and the error names 4096. Only <span class="math notranslate nohighlight">\(ds/dr\)</span> can leave double
+range, when <span class="math notranslate nohighlight">\(r_0\)</span> or <span class="math notranslate nohighlight">\(d_{max} - d_{on}\)</span> is near the smallest
+doubles, and the API then returns <code class="docutils literal notranslate"><span class="pre">SEAMS_ERR_RANGE</span></code> rather than a
+non-finite number. <code class="docutils literal notranslate"><span class="pre">m</span> <span class="pre">=</span> <span class="pre">0</span></code> selects <span class="math notranslate nohighlight">\(m = 2n\)</span>, as in PLUMED.</p>
+<p>PLUMED cuts <span class="math notranslate nohighlight">\(R\)</span> at <code class="docutils literal notranslate"><span class="pre">D_MAX</span></code> with a step, which leaves a jump of
+<span class="math notranslate nohighlight">\(R(d_{max})\)</span> in the value. Here the cut is a taper,</p>
+<div class="math-wrapper docutils container">
+<div class="math notranslate nohighlight">
+\[T(r) = 1 - u^3 (10 - 15u + 6u^2), \qquad u = \frac{r - d_{on}}{d_{max} - d_{on}},\]</div>
+</div>
+<p>with <span class="math notranslate nohighlight">\(T = 1\)</span> below <span class="math notranslate nohighlight">\(d_{on}\)</span> and <span class="math notranslate nohighlight">\(T = 0\)</span> from <span class="math notranslate nohighlight">\(d_{max}\)</span> on. <span class="math notranslate nohighlight">\(T\)</span>
+and its first two derivatives are continuous at both ends, so <span class="math notranslate nohighlight">\(s\)</span> is
+<span class="math notranslate nohighlight">\(C^2\)</span> at <span class="math notranslate nohighlight">\(d_{on}\)</span> and at <span class="math notranslate nohighlight">\(d_{max}\)</span>, and exactly zero beyond
+<span class="math notranslate nohighlight">\(d_{max}\)</span>. Near <span class="math notranslate nohighlight">\(d_0\)</span>, <span class="math notranslate nohighlight">\(R = 1 - x^n + O(x^m)\)</span>. At <span class="math notranslate nohighlight">\(d_0 &gt; 0\)</span>
+<span class="math notranslate nohighlight">\(s\)</span> is therefore <span class="math notranslate nohighlight">\(C^{n-1}\)</span> there and not <span class="math notranslate nohighlight">\(C^n\)</span>. At <span class="math notranslate nohighlight">\(d_0 = 0\)</span>
+the same expansion in <span class="math notranslate nohighlight">\(r = |v|\)</span>, with <span class="math notranslate nohighlight">\(v\)</span> the bond vector, is
+<span class="math notranslate nohighlight">\(C^2\)</span> in <span class="math notranslate nohighlight">\(v\)</span> for <span class="math notranslate nohighlight">\(n \ge 2\)</span>, but for <span class="math notranslate nohighlight">\(n = 1\)</span> it is the cone
+<span class="math notranslate nohighlight">\(1 - |v|/r_0\)</span>, which has no derivative where the two atoms coincide.
+The bond weights are <span class="math notranslate nohighlight">\(C^2\)</span> in the coordinates for <span class="math notranslate nohighlight">\(n \ge 3\)</span>, and
+for <span class="math notranslate nohighlight">\(n = 2\)</span> with <span class="math notranslate nohighlight">\(d_0 = 0\)</span>. At <span class="math notranslate nohighlight">\(r = d_0\)</span> the library reports the
+right derivative, <span class="math notranslate nohighlight">\(-1/r_0\)</span> for <span class="math notranslate nohighlight">\(n = 1\)</span> and 0 for <span class="math notranslate nohighlight">\(n \ge 2\)</span>. The
+parameters must satisfy <span class="math notranslate nohighlight">\(r_0 &gt; 0\)</span>, <span class="math notranslate nohighlight">\(1 \le n &lt; m\)</span> and
+<span class="math notranslate nohighlight">\(0 \le d_0 \le d_{on} &lt; d_{max}\)</span>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">seams_switch_rational()</span></code> returns <span class="math notranslate nohighlight">\(s\)</span> and <span class="math notranslate nohighlight">\(ds/dr\)</span> for one distance.</p>
+</section>
+<section id="soft-primitive-rings">
+<h2>Soft primitive rings<a class="headerlink" href="#soft-primitive-rings" title="Link to this heading">#</a></h2>
+<p>A ring is primitive when no two of its members are closer through the
+graph than around the ring (Franzblau). Weighting only the primitive
+rings of the graph inside <span class="math notranslate nohighlight">\(d_{max}\)</span> is discontinuous: when a chord of
+a square leaves the graph at <span class="math notranslate nohighlight">\(d_{max}\)</span>, with weight zero, the square
+becomes primitive and its weight <span class="math notranslate nohighlight">\(s_1 s_2 s_3 s_4\)</span> appears at once.</p>
+<p>The soft weight therefore carries the primitivity test as well. The
+candidate rings are every simple cycle of at most <code class="docutils literal notranslate"><span class="pre">max_ring</span></code> members on
+the listed graph. For a candidate ring <span class="math notranslate nohighlight">\(C\)</span>,</p>
+<div class="math-wrapper docutils container">
+<div class="math notranslate nohighlight">
+\[w_C = \prod_{e \in C} s_e \prod_{P \in \mathcal{S}(C)} \Bigl(1 - \prod_{e \in P} s_e\Bigr),\]</div>
+</div>
+<p>where <span class="math notranslate nohighlight">\(\mathcal{S}(C)\)</span> is the set of shortcut paths of <span class="math notranslate nohighlight">\(C\)</span>: simple
+paths between two members <span class="math notranslate nohighlight">\(a, b\)</span> of <span class="math notranslate nohighlight">\(C\)</span> with fewer edges than the
+separation of <span class="math notranslate nohighlight">\(a\)</span> and <span class="math notranslate nohighlight">\(b\)</span> around <span class="math notranslate nohighlight">\(C\)</span>. A path may pass other
+members of <span class="math notranslate nohighlight">\(C\)</span>. With weights in <span class="math notranslate nohighlight">\(\{0, 1\}\)</span>, <span class="math notranslate nohighlight">\(w_C = 1\)</span> exactly when
+<span class="math notranslate nohighlight">\(C\)</span> is a cycle of the graph with no shortcut, which is Franzblau’s
+test, and <span class="math notranslate nohighlight">\(w_C = 0\)</span> otherwise. <code class="docutils literal notranslate"><span class="pre">test_smooth_cv</span></code> checks that the rings of
+weight one on ice1h at 3.5 A are the rings <code class="docutils literal notranslate"><span class="pre">seams_rings_find</span></code> returns.</p>
+<p>The variables built on the ring weights are</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">SEAMS_CV_RING_COUNT</span></code>, <span class="math notranslate nohighlight">\(\sum_C w_C\)</span> over the rings of size <code class="docutils literal notranslate"><span class="pre">arg</span></code>
+(0 for every size);</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">SEAMS_CV_RING_ATOMS</span></code>, <span class="math notranslate nohighlight">\(\sum_i p_i\)</span> over the selected atoms, with
+<span class="math notranslate nohighlight">\(p_i = 1 - \prod_{C \ni i} (1 - w_C)\)</span>, the soft count of atoms on a
+ring of size <code class="docutils literal notranslate"><span class="pre">arg</span></code>;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">SEAMS_CV_HEX_BASAL_PAIRS</span></code>, <span class="math notranslate nohighlight">\(\sum_{(A,B)} w_A w_B\,\beta_{AB}\)</span> over
+vertex-disjoint candidate hexagons, where <span class="math notranslate nohighlight">\(\beta_{AB}\)</span> is
+<code class="docutils literal notranslate"><span class="pre">ring::basalConditions</span></code> in either direction with every “and” a product
+and every “some” a <span class="math notranslate nohighlight">\(1 - \prod (1 - \cdot)\)</span> over the bond weights
+between the two rings.</p></li>
+</ul>
+<p>With 0/1 weights the last one is the number of hexagon pairs that pass
+the basal test of the hexagonal-cage search, checked against
+<code class="docutils literal notranslate"><span class="pre">ring::basalConditions</span></code> on ice1h. It is the smooth form of that test
+alone. <code class="docutils literal notranslate"><span class="pre">ring::findHC</span></code> goes on to take prismatic rings and to claim rings
+in visiting order, and the double-diamond search shares rings between
+cages; those steps are choices, so the cage labels, the DDC count and the
+per-ring symmetry codes have no smooth counterpart here.</p>
+</section>
+<section id="continuity">
+<h2>Continuity<a class="headerlink" href="#continuity" title="Link to this heading">#</a></h2>
+<p>Each of the three ring variables above is a fixed polynomial in the
+weights <span class="math notranslate nohighlight">\(s_{ij}\)</span> of the pairs of the complete graph on the selected
+atoms, of bounded degree
+for a given <code class="docutils literal notranslate"><span class="pre">max_ring</span></code>. The neighbour list only decides which terms are
+written down. A term left out holds an unlisted pair, whose weight is
+zero, as a factor, so it is zero; a shortcut factor left out is
+<span class="math notranslate nohighlight">\(1 - 0 = 1\)</span>. The value computed from a list is therefore the value of
+the full polynomial, for any list that holds every pair inside
+<span class="math notranslate nohighlight">\(d_{max}\)</span>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">seams_cv_rebuild()</span></code> lists the pairs within <span class="math notranslate nohighlight">\(d_{max} + \text{skin}\)</span>.
+While no selected atom has moved more than <span class="math notranslate nohighlight">\(\text{skin}/2\)</span> since the
+rebuild, no pair distance has shrunk by more than the skin, so every
+pair now inside <span class="math notranslate nohighlight">\(d_{max}\)</span> is listed. The candidate rings, shortcut
+paths and hexagon pairs are fixed at the rebuild and cover every term
+with a nonzero weight on that list. Between rebuilds the variable is the
+same polynomial, so it is as smooth as <span class="math notranslate nohighlight">\(s\)</span>; across a rebuild the value
+does not change, because both lists give the full polynomial. The
+minimum-image distance is smooth while <span class="math notranslate nohighlight">\(d_{max} + \text{skin}\)</span> is
+below half the narrowest cell width, which <code class="docutils literal notranslate"><span class="pre">seams_cv_rebuild()</span></code> requires
+(<code class="docutils literal notranslate"><span class="pre">SEAMS_ERR_BOX</span></code> otherwise).</p>
+<p><code class="docutils literal notranslate"><span class="pre">seams_cv_needs_rebuild()</span></code> reports when an atom has moved more than half
+the skin, the atom count changed, the cell changed, or any atom type
+changed. A type change marks the selection stale so the next rebuild
+filters on the new types. <code class="docutils literal notranslate"><span class="pre">seams_cv_value()</span></code>
+and <code class="docutils literal notranslate"><span class="pre">seams_cv_states()</span></code> then return <code class="docutils literal notranslate"><span class="pre">SEAMS_ERR_STATE</span></code> until the next
+rebuild, so a stale topology is never evaluated.</p>
+<p><code class="docutils literal notranslate"><span class="pre">test_smooth_cv</span></code> checks this on a rhombus whose short diagonal sweeps
+through <span class="math notranslate nohighlight">\(d_{max}\)</span>: the count from a fresh rebuild at every step equals
+the count from one topology that holds the diagonal, the value and its
+slope change by no more than the switch bounds allow per step, and at
+<span class="math notranslate nohighlight">\(x = 1\)</span> the square keeps exactly half its weight. A second case
+compares a list at <span class="math notranslate nohighlight">\(d_{max}\)</span> with one that adds the near edge of the
+next shell of ice: the extra rings, paths and pairs change no value or
+gradient beyond rounding.</p>
+</section>
+<section id="hull-surrogate">
+<h2>Hull surrogate<a class="headerlink" href="#hull-surrogate" title="Link to this heading">#</a></h2>
+<p>There is no convex hull in the engine, and the hull volume is only
+piecewise smooth: its gradient jumps when a facet changes. The cluster
+size variables use the weighted gyration tensor instead. With weights
+<span class="math notranslate nohighlight">\(q_i\)</span> on the selected atoms, <span class="math notranslate nohighlight">\(W = \sum q_i\)</span>, <span class="math notranslate nohighlight">\(c = \sum q_i u_i / W\)</span>,</p>
+<div class="math-wrapper docutils container">
+<div class="math notranslate nohighlight">
+\[G = \frac{1}{W} \sum_i q_i (u_i - c)(u_i - c)^\top, \qquad
+R_g^2 = \operatorname{tr} G, \qquad
+V = \tfrac{4\pi}{3}\, 5^{3/2} \sqrt{\det G}.\]</div>
+</div>
+<p><span class="math notranslate nohighlight">\(V\)</span> is the volume of the uniform solid ellipsoid with gyration tensor
+<span class="math notranslate nohighlight">\(G\)</span>. <code class="docutils literal notranslate"><span class="pre">arg</span> <span class="pre">=</span> <span class="pre">-1</span></code> gives every selected atom <span class="math notranslate nohighlight">\(q_i = 1\)</span>; <code class="docutils literal notranslate"><span class="pre">arg</span> <span class="pre">=</span> <span class="pre">0</span></code> or a
+ring size gives <span class="math notranslate nohighlight">\(q_i = p_i\)</span>, the soft ring participation above, so the
+size follows the atoms that sit on rings. The gradients are</p>
+<div class="math-wrapper docutils container">
+<div class="math notranslate nohighlight">
+\[\frac{\partial R_g^2}{\partial u_i} = \frac{2 q_i (u_i - c)}{W}, \qquad
+\frac{\partial R_g^2}{\partial q_i} = \frac{|u_i - c|^2 - R_g^2}{W},\]</div>
+</div>
+<div class="math-wrapper docutils container">
+<div class="math notranslate nohighlight">
+\[\frac{\partial V}{\partial u_i} = \frac{V q_i}{W}\, G^{-1}(u_i - c), \qquad
+\frac{\partial V}{\partial q_i} = \frac{V}{2W}\Bigl((u_i - c)^\top G^{-1} (u_i - c) - 3\Bigr),\]</div>
+</div>
+<p>and <span class="math notranslate nohighlight">\(\partial q_i / \partial x\)</span> runs back through the ring weights to
+the bond weights. The positions <span class="math notranslate nohighlight">\(u_i\)</span> are unwrapped along the listed
+bonds from the first selected atom, so a cluster that straddles the
+cell boundary is measured whole.</p>
+<p>These two are not polynomials in the pair weights, and they are smooth
+only where three conditions hold. The selection must be compact: in
+some periodic image its atoms are all closer to each other than half the
+narrowest cell width. Every bond step and every placement then lands on
+that image, whatever the graph, so the <span class="math notranslate nohighlight">\(u_i\)</span> are smooth functions of
+the coordinates and a fresh rebuild gives the same value. The total weight <span class="math notranslate nohighlight">\(W\)</span> must be positive: <span class="math notranslate nohighlight">\(R_g^2\)</span> and <span class="math notranslate nohighlight">\(V\)</span> do
+not depend on the scale of the <span class="math notranslate nohighlight">\(q_i\)</span>, so they do not tend to 0 as
+<span class="math notranslate nohighlight">\(W\)</span> does, and at <span class="math notranslate nohighlight">\(W = 0\)</span> they are 0. For <span class="math notranslate nohighlight">\(V\)</span>, <span class="math notranslate nohighlight">\(\det G\)</span> must be
+positive: where the cluster becomes flat <span class="math notranslate nohighlight">\(V\)</span> is continuous but in
+general not differentiable. Where these hold, <span class="math notranslate nohighlight">\(R_g^2\)</span> and <span class="math notranslate nohighlight">\(V\)</span> are as
+smooth as the weights <span class="math notranslate nohighlight">\(q_i\)</span>, which with <code class="docutils literal notranslate"><span class="pre">arg</span> <span class="pre">=</span> <span class="pre">-1</span></code> is <span class="math notranslate nohighlight">\(C^\infty\)</span>.</p>
+</section>
+<section id="soft-states">
+<h2>Soft states<a class="headerlink" href="#soft-states" title="Link to this heading">#</a></h2>
+<p>A state is a product of clauses. A clause on a variable <span class="math notranslate nohighlight">\(v\)</span> is
+<span class="math notranslate nohighlight">\(\sigma((v - t)/w)\)</span> when <code class="docutils literal notranslate"><span class="pre">above</span></code> is nonzero and
+<span class="math notranslate nohighlight">\(1 - \sigma((v - t)/w)\)</span> otherwise, with <span class="math notranslate nohighlight">\(\sigma(z) = 1/(1 + e^{-z})\)</span>.
+A clause of kind <code class="docutils literal notranslate"><span class="pre">SEAMS_CV_STATE</span></code> with width 0 is <span class="math notranslate nohighlight">\(\chi_k\)</span> or
+<span class="math notranslate nohighlight">\(1 - \chi_k\)</span> of an earlier state <span class="math notranslate nohighlight">\(k\)</span>. Products are “and”, the
+complement is “not”, and “or” is <span class="math notranslate nohighlight">\(1 - (1 - \chi_a)(1 - \chi_b)\)</span>: a state
+of two complement clauses, then the complement of that state. Each
+<span class="math notranslate nohighlight">\(\chi\)</span> lies in <span class="math notranslate nohighlight">\([0, 1]\)</span>, and its gradient is the product rule over
+the clauses with the cached gradient of each variable.</p>
+</section>
+<section id="gradients">
+<h2>Gradients<a class="headerlink" href="#gradients" title="Link to this heading">#</a></h2>
+<p>All gradients are reverse mode. The adjoint of the ring weights is
+formed first, then pushed onto the bond weights with leave-one-out
+products, so a bond weight of zero inside a product is handled without
+dividing by it. The soft basal term uses forward-mode dual numbers over
+its 36 bond weights and two ring weights. A bond weight reaches the
+coordinates through <span class="math notranslate nohighlight">\(\partial s / \partial x_j = s'(r)\,\hat{r}_{ij}\)</span>
+and <span class="math notranslate nohighlight">\(\partial s / \partial x_i = -s'(r)\,\hat{r}_{ij}\)</span>, with
+<span class="math notranslate nohighlight">\(\hat{r}_{ij}\)</span> the minimum-image unit vector from <span class="math notranslate nohighlight">\(i\)</span> to <span class="math notranslate nohighlight">\(j\)</span>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">test_smooth_cv</span></code> compares every gradient with central differences at
+<span class="math notranslate nohighlight">\(h = 10^{-5}\)</span> A on jittered ice and on clusters that straddle the cell
+boundary, to <span class="math notranslate nohighlight">\(10^{-6}(1 + |g|)\)</span>.</p>
+</section>
+<section id="c-api">
+<h2>C API<a class="headerlink" href="#c-api" title="Link to this heading">#</a></h2>
+<div class="table-wrapper docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Call</p></th>
+<th class="head"><p>Role</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">seams_switch_rational(r,</span> <span class="pre">r0,</span> <span class="pre">d0,</span> <span class="pre">n,</span> <span class="pre">m,</span> <span class="pre">d_on,</span> <span class="pre">d_max,</span> <span class="pre">&amp;s,</span> <span class="pre">&amp;dsdr)</span></code></p></td>
+<td><p><span class="math notranslate nohighlight">\(s(r)\)</span> and <span class="math notranslate nohighlight">\(ds/dr\)</span></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">seams_cv_create(r0,</span> <span class="pre">d0,</span> <span class="pre">n,</span> <span class="pre">m,</span> <span class="pre">d_on,</span> <span class="pre">d_max,</span> <span class="pre">max_ring,</span> <span class="pre">&amp;cv)</span></code></p></td>
+<td><p>switch and largest ring, 3 to 10</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">seams_cv_rebuild(cv,</span> <span class="pre">sys,</span> <span class="pre">type,</span> <span class="pre">atoms,</span> <span class="pre">n_atoms,</span> <span class="pre">skin)</span></code></p></td>
+<td><p>list, candidate rings, paths and pairs</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">seams_cv_needs_rebuild(cv,</span> <span class="pre">sys,</span> <span class="pre">&amp;stale)</span></code></p></td>
+<td><p>1 after a move beyond skin / 2 or a new cell</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">seams_cv_topology(cv,</span> <span class="pre">&amp;n_edges,</span> <span class="pre">&amp;n_rings,</span> <span class="pre">&amp;n_pairs)</span></code></p></td>
+<td><p>sizes of the fixed topology</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">seams_cv_value(cv,</span> <span class="pre">sys,</span> <span class="pre">kind,</span> <span class="pre">arg,</span> <span class="pre">&amp;value,</span> <span class="pre">grad,</span> <span class="pre">grad_len)</span></code></p></td>
+<td><p>one variable and <span class="math notranslate nohighlight">\(3N\)</span> gradient entries</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">seams_cv_state_clause(cv,</span> <span class="pre">state,</span> <span class="pre">kind,</span> <span class="pre">arg,</span> <span class="pre">threshold,</span> <span class="pre">width,</span> <span class="pre">above)</span></code></p></td>
+<td><p>add a clause; <code class="docutils literal notranslate"><span class="pre">state</span></code> equal to the count opens a new state</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">seams_cv_states(cv,</span> <span class="pre">sys,</span> <span class="pre">chi,</span> <span class="pre">chi_len,</span> <span class="pre">&amp;n_states,</span> <span class="pre">grad,</span> <span class="pre">grad_len)</span></code></p></td>
+<td><p>every <span class="math notranslate nohighlight">\(\chi\)</span>, and <span class="math notranslate nohighlight">\(n_{states} \times 3N\)</span> gradient entries</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">seams_cv_destroy(cv)</span></code></p></td>
+<td><p>free the handle</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">kind</span></code> is a <code class="docutils literal notranslate"><span class="pre">seams_cv_kind</span></code>: <code class="docutils literal notranslate"><span class="pre">SEAMS_CV_RING_COUNT</span></code>,
+<code class="docutils literal notranslate"><span class="pre">SEAMS_CV_RING_ATOMS</span></code>, <code class="docutils literal notranslate"><span class="pre">SEAMS_CV_HEX_BASAL_PAIRS</span></code>,
+<code class="docutils literal notranslate"><span class="pre">SEAMS_CV_GYRATION_RG2</span></code>, <code class="docutils literal notranslate"><span class="pre">SEAMS_CV_GYRATION_VOLUME</span></code> or <code class="docutils literal notranslate"><span class="pre">SEAMS_CV_STATE</span></code>.
+The gradient is in units of the variable per angstrom, laid out as
+<code class="docutils literal notranslate"><span class="pre">grad[3</span> <span class="pre">*</span> <span class="pre">i</span> <span class="pre">+</span> <span class="pre">d]</span></code> for atom <code class="docutils literal notranslate"><span class="pre">i</span></code> and axis <code class="docutils literal notranslate"><span class="pre">d</span></code>, and zero for atoms outside
+the selection. The signatures and status codes are on :doc:`/stable/c`.</p>
+<section id="dense-neighbour-graphs">
+<h3>Dense neighbour graphs<a class="headerlink" href="#dense-neighbour-graphs" title="Link to this heading">#</a></h3>
+<p>When the candidate-ring search exceeds its storage or search budget and
+the maximum ring size is at most six, the workspace retains the neighbour
+graph and evaluates ring-count values by summation rather than storing
+individual rings. This is not a truncation of the count.
+In this case <code class="docutils literal notranslate"><span class="pre">seams_cv_topology</span></code> reports zero candidate rings and pairs;
+zero in these fields alone therefore does not establish that the system
+contains no rings.</p>
+<p>To evaluate a count for structural analysis, call <code class="docutils literal notranslate"><span class="pre">seams_cv_value</span></code> with
+<code class="docutils literal notranslate"><span class="pre">SEAMS_CV_RING_COUNT</span></code>, the desired ring size (or zero for the total), a
+value pointer, <code class="docutils literal notranslate"><span class="pre">NULL</span></code> for the gradient and zero for its length. A
+ring-count gradient, ring participation, hexagon pairs or ring-weighted
+gyration requires stored candidates and returns <code class="docutils literal notranslate"><span class="pre">SEAMS_ERR_RANGE</span></code> in
+summed mode. A state that depends on an unavailable channel also returns
+an error. Unweighted gyration remains available with <code class="docutils literal notranslate"><span class="pre">arg</span> <span class="pre">=</span> <span class="pre">-1</span></code>.
+For enhanced sampling, check the return status of the gradient call;
+a valid count is not evidence that its gradient is available. Select a
+smaller physical region or use a less dense neighbour graph if that
+choice is scientifically appropriate. Neither change preserves the
+original observable in general.</p>
+</section>
+</section>
+<section id="worked-example">
+<h2>Worked example<a class="headerlink" href="#worked-example" title="Link to this heading">#</a></h2>
+<p>One planar hexagon of side 2.75 A sits on the <span class="math notranslate nohighlight">\(x = 0\)</span> face of a
+20 A cell, so two of its bonds are measured through the boundary. With
+<span class="math notranslate nohighlight">\(r_0 = 0.3\)</span>, <span class="math notranslate nohighlight">\(d_0 = 2.6\)</span>, <span class="math notranslate nohighlight">\(n = 6\)</span>, <span class="math notranslate nohighlight">\(m = 12\)</span>, <span class="math notranslate nohighlight">\(x = 0.5\)</span> and
+<span class="math notranslate nohighlight">\(s = 64/65\)</span>. The ring weight is <span class="math notranslate nohighlight">\(s^6\)</span>, and growing the hexagon by
+<span class="math notranslate nohighlight">\(dR\)</span> lengthens every bond by <span class="math notranslate nohighlight">\(dR\)</span>, so
+<span class="math notranslate nohighlight">\(dw/dR = 6 s^5\, ds/dr\)</span>. The program checks both against the API and
+exits nonzero when they differ.</p>
+<div class="highlight-c notranslate"><div class="highlight"><pre><span></span><span data-line="1"><span class="cp">#include</span> <span class="cpf">"seams.h"</span>
+</span><span data-line="2">
+</span><span data-line="3"><span class="cp">#include</span> <span class="cpf">&lt;math.h&gt;</span>
+</span><span data-line="4"><span class="cp">#include</span> <span class="cpf">&lt;stdio.h&gt;</span>
+</span><span data-line="5">
+</span><span data-line="6"><span class="kt">int</span> <span class="nf">main</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="p">{</span>
+</span><span data-line="7">  <span class="k">const</span> <span class="kt">double</span> <span class="n">pi</span> <span class="o">=</span> <span class="n">acos</span><span class="p">(</span><span class="o">-</span><span class="mf">1.0</span><span class="p">);</span>
+</span><span data-line="8">  <span class="k">const</span> <span class="kt">double</span> <span class="n">side</span> <span class="o">=</span> <span class="mf">2.75</span><span class="p">;</span>
+</span><span data-line="9">  <span class="kt">double</span> <span class="n">xyz</span><span class="p">[</span><span class="mi">18</span><span class="p">];</span>
+</span><span data-line="10">  <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">k</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">k</span> <span class="o">&lt;</span> <span class="mi">6</span><span class="p">;</span> <span class="o">++</span><span class="n">k</span><span class="p">)</span> <span class="p">{</span>
+</span><span data-line="11">    <span class="k">const</span> <span class="kt">double</span> <span class="n">t</span> <span class="o">=</span> <span class="n">k</span> <span class="o">*</span> <span class="n">pi</span> <span class="o">/</span> <span class="mf">3.0</span><span class="p">;</span>
+</span><span data-line="12">    <span class="n">xyz</span><span class="p">[</span><span class="mi">3</span> <span class="o">*</span> <span class="n">k</span><span class="p">]</span> <span class="o">=</span> <span class="n">fmod</span><span class="p">(</span><span class="mf">20.0</span> <span class="o">+</span> <span class="n">side</span> <span class="o">*</span> <span class="n">cos</span><span class="p">(</span><span class="n">t</span><span class="p">),</span> <span class="mf">20.0</span><span class="p">);</span>
+</span><span data-line="13">    <span class="n">xyz</span><span class="p">[</span><span class="mi">3</span> <span class="o">*</span> <span class="n">k</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="mf">10.0</span> <span class="o">+</span> <span class="n">side</span> <span class="o">*</span> <span class="n">sin</span><span class="p">(</span><span class="n">t</span><span class="p">);</span>
+</span><span data-line="14">    <span class="n">xyz</span><span class="p">[</span><span class="mi">3</span> <span class="o">*</span> <span class="n">k</span> <span class="o">+</span> <span class="mi">2</span><span class="p">]</span> <span class="o">=</span> <span class="mf">10.0</span><span class="p">;</span>
+</span><span data-line="15">  <span class="p">}</span>
+</span><span data-line="16">  <span class="k">const</span> <span class="kt">double</span> <span class="n">box9</span><span class="p">[</span><span class="mi">9</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">20</span><span class="p">,</span> <span class="mi">20</span><span class="p">,</span> <span class="mi">20</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">};</span>
+</span><span data-line="17">  <span class="n">seams_system</span> <span class="o">*</span><span class="n">sys</span> <span class="o">=</span> <span class="n">seams_system_create</span><span class="p">();</span>
+</span><span data-line="18">  <span class="n">seams_cv</span> <span class="o">*</span><span class="n">cv</span> <span class="o">=</span> <span class="nb">NULL</span><span class="p">;</span>
+</span><span data-line="19">  <span class="k">if</span> <span class="p">(</span><span class="n">sys</span> <span class="o">==</span> <span class="nb">NULL</span> <span class="o">||</span> <span class="n">seams_system_set_atoms</span><span class="p">(</span><span class="n">sys</span><span class="p">,</span> <span class="n">xyz</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="n">box9</span><span class="p">,</span> <span class="mi">9</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">)</span> <span class="o">!=</span> <span class="n">SEAMS_OK</span> <span class="o">||</span>
+</span><span data-line="20">      <span class="n">seams_cv_create</span><span class="p">(</span><span class="mf">0.3</span><span class="p">,</span> <span class="mf">2.6</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">,</span> <span class="mf">3.5</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">cv</span><span class="p">)</span> <span class="o">!=</span> <span class="n">SEAMS_OK</span> <span class="o">||</span>
+</span><span data-line="21">      <span class="n">seams_cv_rebuild</span><span class="p">(</span><span class="n">cv</span><span class="p">,</span> <span class="n">sys</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mf">0.5</span><span class="p">)</span> <span class="o">!=</span> <span class="n">SEAMS_OK</span><span class="p">)</span> <span class="p">{</span>
+</span><span data-line="22">    <span class="n">fprintf</span><span class="p">(</span><span class="n">stderr</span><span class="p">,</span> <span class="s">"setup: %s</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span> <span class="n">seams_last_error</span><span class="p">());</span>
+</span><span data-line="23">    <span class="k">return</span> <span class="mi">1</span><span class="p">;</span>
+</span><span data-line="24">  <span class="p">}</span>
+</span><span data-line="25">
+</span><span data-line="26">  <span class="kt">double</span> <span class="n">s</span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span> <span class="n">dsdr</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span><span data-line="27">  <span class="n">seams_switch_rational</span><span class="p">(</span><span class="n">side</span><span class="p">,</span> <span class="mf">0.3</span><span class="p">,</span> <span class="mf">2.6</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">,</span> <span class="mf">3.5</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">s</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">dsdr</span><span class="p">);</span>
+</span><span data-line="28">  <span class="kt">double</span> <span class="n">w</span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span> <span class="n">grad</span><span class="p">[</span><span class="mi">18</span><span class="p">];</span>
+</span><span data-line="29">  <span class="n">seams_cv_value</span><span class="p">(</span><span class="n">cv</span><span class="p">,</span> <span class="n">sys</span><span class="p">,</span> <span class="n">SEAMS_CV_RING_COUNT</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">w</span><span class="p">,</span> <span class="n">grad</span><span class="p">,</span> <span class="mi">18</span><span class="p">);</span>
+</span><span data-line="30">  <span class="kt">double</span> <span class="n">radial</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span><span data-line="31">  <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">k</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">k</span> <span class="o">&lt;</span> <span class="mi">6</span><span class="p">;</span> <span class="o">++</span><span class="n">k</span><span class="p">)</span> <span class="p">{</span>
+</span><span data-line="32">    <span class="k">const</span> <span class="kt">double</span> <span class="n">t</span> <span class="o">=</span> <span class="n">k</span> <span class="o">*</span> <span class="n">pi</span> <span class="o">/</span> <span class="mf">3.0</span><span class="p">;</span>
+</span><span data-line="33">    <span class="n">radial</span> <span class="o">+=</span> <span class="n">grad</span><span class="p">[</span><span class="mi">3</span> <span class="o">*</span> <span class="n">k</span><span class="p">]</span> <span class="o">*</span> <span class="n">cos</span><span class="p">(</span><span class="n">t</span><span class="p">)</span> <span class="o">+</span> <span class="n">grad</span><span class="p">[</span><span class="mi">3</span> <span class="o">*</span> <span class="n">k</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span> <span class="o">*</span> <span class="n">sin</span><span class="p">(</span><span class="n">t</span><span class="p">);</span>
+</span><span data-line="34">  <span class="p">}</span>
+</span><span data-line="35">  <span class="n">printf</span><span class="p">(</span><span class="s">"ring weight %.6f, s^6 %.6f</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span> <span class="n">w</span><span class="p">,</span> <span class="n">pow</span><span class="p">(</span><span class="n">s</span><span class="p">,</span> <span class="mi">6</span><span class="p">));</span>
+</span><span data-line="36">  <span class="n">printf</span><span class="p">(</span><span class="s">"dw/dR %.6f, 6 s^5 ds/dr %.6f</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span> <span class="n">radial</span><span class="p">,</span> <span class="mi">6</span> <span class="o">*</span> <span class="n">pow</span><span class="p">(</span><span class="n">s</span><span class="p">,</span> <span class="mi">5</span><span class="p">)</span> <span class="o">*</span> <span class="n">dsdr</span><span class="p">);</span>
+</span><span data-line="37">  <span class="kt">int</span> <span class="n">bad</span> <span class="o">=</span> <span class="n">fabs</span><span class="p">(</span><span class="n">w</span> <span class="o">-</span> <span class="n">pow</span><span class="p">(</span><span class="n">s</span><span class="p">,</span> <span class="mi">6</span><span class="p">))</span> <span class="o">&gt;</span> <span class="mf">1e-12</span> <span class="o">||</span> <span class="n">fabs</span><span class="p">(</span><span class="n">radial</span> <span class="o">-</span> <span class="mi">6</span> <span class="o">*</span> <span class="n">pow</span><span class="p">(</span><span class="n">s</span><span class="p">,</span> <span class="mi">5</span><span class="p">)</span> <span class="o">*</span> <span class="n">dsdr</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mf">1e-9</span><span class="p">;</span>
+</span><span data-line="38">
+</span><span data-line="39">  <span class="cm">/* State 0: a six-ring is present. State 1: it is not. */</span>
+</span><span data-line="40">  <span class="n">seams_cv_state_clause</span><span class="p">(</span><span class="n">cv</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">SEAMS_CV_RING_COUNT</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="mf">0.5</span><span class="p">,</span> <span class="mf">0.1</span><span class="p">,</span> <span class="mi">1</span><span class="p">);</span>
+</span><span data-line="41">  <span class="n">seams_cv_state_clause</span><span class="p">(</span><span class="n">cv</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">SEAMS_CV_STATE</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mi">0</span><span class="p">);</span>
+</span><span data-line="42">  <span class="kt">double</span> <span class="n">chi</span><span class="p">[</span><span class="mi">2</span><span class="p">],</span> <span class="n">chi_grad</span><span class="p">[</span><span class="mi">2</span> <span class="o">*</span> <span class="mi">18</span><span class="p">];</span>
+</span><span data-line="43">  <span class="kt">size_t</span> <span class="n">n_states</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span><span data-line="44">  <span class="n">seams_cv_states</span><span class="p">(</span><span class="n">cv</span><span class="p">,</span> <span class="n">sys</span><span class="p">,</span> <span class="n">chi</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">n_states</span><span class="p">,</span> <span class="n">chi_grad</span><span class="p">,</span> <span class="mi">2</span> <span class="o">*</span> <span class="mi">18</span><span class="p">);</span>
+</span><span data-line="45">  <span class="n">printf</span><span class="p">(</span><span class="s">"chi %.6f %.6f</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span> <span class="n">chi</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">chi</span><span class="p">[</span><span class="mi">1</span><span class="p">]);</span>
+</span><span data-line="46">  <span class="n">bad</span> <span class="o">|=</span> <span class="n">n_states</span> <span class="o">!=</span> <span class="mi">2</span> <span class="o">||</span> <span class="n">fabs</span><span class="p">(</span><span class="n">chi</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">+</span> <span class="n">chi</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mf">1e-12</span><span class="p">;</span>
+</span><span data-line="47">
+</span><span data-line="48">  <span class="cm">/* A move beyond half the skin needs a rebuild before the next value. */</span>
+</span><span data-line="49">  <span class="n">xyz</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">+=</span> <span class="mf">0.3</span><span class="p">;</span>
+</span><span data-line="50">  <span class="kt">int</span> <span class="n">stale</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span><span data-line="51">  <span class="n">seams_system_set_positions</span><span class="p">(</span><span class="n">sys</span><span class="p">,</span> <span class="n">xyz</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">,</span> <span class="mi">0</span><span class="p">);</span>
+</span><span data-line="52">  <span class="n">seams_cv_needs_rebuild</span><span class="p">(</span><span class="n">cv</span><span class="p">,</span> <span class="n">sys</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">stale</span><span class="p">);</span>
+</span><span data-line="53">  <span class="n">bad</span> <span class="o">|=</span> <span class="n">stale</span> <span class="o">!=</span> <span class="mi">1</span> <span class="o">||</span> <span class="n">seams_cv_value</span><span class="p">(</span><span class="n">cv</span><span class="p">,</span> <span class="n">sys</span><span class="p">,</span> <span class="n">SEAMS_CV_RING_COUNT</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">w</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">!=</span> <span class="n">SEAMS_ERR_STATE</span><span class="p">;</span>
+</span><span data-line="54">  <span class="n">seams_cv_rebuild</span><span class="p">(</span><span class="n">cv</span><span class="p">,</span> <span class="n">sys</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mf">0.5</span><span class="p">);</span>
+</span><span data-line="55">  <span class="n">seams_cv_value</span><span class="p">(</span><span class="n">cv</span><span class="p">,</span> <span class="n">sys</span><span class="p">,</span> <span class="n">SEAMS_CV_RING_COUNT</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">w</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">,</span> <span class="mi">0</span><span class="p">);</span>
+</span><span data-line="56">  <span class="n">printf</span><span class="p">(</span><span class="s">"stale %d, ring weight after the move %.6f</span><span class="se">\n</span><span class="s">"</span><span class="p">,</span> <span class="n">stale</span><span class="p">,</span> <span class="n">w</span><span class="p">);</span>
+</span><span data-line="57">
+</span><span data-line="58">  <span class="n">seams_cv_destroy</span><span class="p">(</span><span class="n">cv</span><span class="p">);</span>
+</span><span data-line="59">  <span class="n">seams_system_destroy</span><span class="p">(</span><span class="n">sys</span><span class="p">);</span>
+</span><span data-line="60">  <span class="k">return</span> <span class="n">bad</span><span class="p">;</span>
+</span><span data-line="61"><span class="p">}</span>
+</span></pre></div>
+</div>
+<p>It prints</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span data-line="1"><span class="n">ring</span> <span class="n">weight</span> <span class="mf">0.911171</span><span class="p">,</span> <span class="n">s</span><span class="o">^</span><span class="mi">6</span> <span class="mf">0.911171</span>
+</span><span data-line="2"><span class="n">dw</span><span class="o">/</span><span class="n">dR</span> <span class="o">-</span><span class="mf">3.364322</span><span class="p">,</span> <span class="mi">6</span> <span class="n">s</span><span class="o">^</span><span class="mi">5</span> <span class="n">ds</span><span class="o">/</span><span class="n">dr</span> <span class="o">-</span><span class="mf">3.364322</span>
+</span><span data-line="3"><span class="n">chi</span> <span class="mf">0.983884</span> <span class="mf">0.016116</span>
+</span><span data-line="4"><span class="n">stale</span> <span class="mi">1</span><span class="p">,</span> <span class="n">ring</span> <span class="n">weight</span> <span class="n">after</span> <span class="n">the</span> <span class="n">move</span> <span class="mf">0.119536</span>
+</span></pre></div>
+</div>
+<p>The tour in <code class="docutils literal notranslate"><span class="pre">docs/examples/c_api_tour.c</span></code> runs the same calls on the
+ice Ih frame <code class="docutils literal notranslate"><span class="pre">input/traj/ice1h.lammpstrj</span></code>, where every bond, at most
+2.82 A, is inside <span class="math notranslate nohighlight">\(d_0 = 2.9\)</span> A: the 256 six-rings each have weight
+one, and the topology holds 64 candidate hexagon pairs.</p>
+</section>
+<section id="limitations">
+<h2>Limitations<a class="headerlink" href="#limitations" title="Link to this heading">#</a></h2>
+<ul class="simple">
+<li><p>The candidate rings are every simple cycle up to <code class="docutils literal notranslate"><span class="pre">max_ring</span></code> on the
+list at <span class="math notranslate nohighlight">\(d_{max} + \text{skin}\)</span>, and the shortcut paths are the
+simple paths shorter than the ring separation. Both searches stop at
+that length. Listing every simple cycle still walks those paths, so a
+dense neighbour list passes the step limit below. When
+<code class="docutils literal notranslate"><span class="pre">max_ring</span></code> is at most 6 and listing the cycles would pass 20000000
+ring-search steps or 2000000 candidate rings, the cycles are not stored
+and a ring count is the sum of the weight of every simple cycle, read
+from each atom’s neighbourhood out to distance 3. A
+ring-atom value, a hexagon-pair value, a ring-weighted gyration, or a
+ring-count gradient then returns an error that names 2000000 rings.
+Above <code class="docutils literal notranslate"><span class="pre">max_ring</span></code> 6 those listing limits, and a shortcut search that
+would pass 20000000 steps or 2000000 paths, return an error that names
+the limit. The search does not drop rings or paths. Keep
+<span class="math notranslate nohighlight">\(d_{max} + \text{skin}\)</span> inside the first minimum of the oxygen RDF.</p></li>
+<li><p>Only the basal test of the hexagonal cage is smooth. Cage labels,
+double-diamond cages, prism stacks and the per-ring symmetry codes
+stay integer.</p></li>
+<li><p>The gyration variables assume a compact selection. Otherwise a part
+of the selection with no listed bond to the rest is placed by its
+minimum image from the first selected atom, which jumps by a cell
+vector where two images are equally near. On a crystal that
+percolates through the cell the unwrapped positions depend on the
+search order and the variables have no meaning.</p></li>
+<li><p>With ring weights, <span class="math notranslate nohighlight">\(R_g^2\)</span> and <span class="math notranslate nohighlight">\(V\)</span> jump to 0 when the total ring
+participation reaches 0, for example when the last ring of the size
+breaks. A bias on them should keep a ring present, or use
+<code class="docutils literal notranslate"><span class="pre">arg</span> <span class="pre">=</span> <span class="pre">-1</span></code>.</p></li>
+<li><p><span class="math notranslate nohighlight">\(V\)</span> is <span class="math notranslate nohighlight">\(\sqrt{\det G}\)</span>: continuous, but in general not
+differentiable where the cluster becomes flat. Lifting one atom a
+height <span class="math notranslate nohighlight">\(h\)</span> off the plane of the others gives <span class="math notranslate nohighlight">\(V \propto |h|\)</span>, a
+kink. A flat or empty cluster returns 0 with a zero gradient. A
+cluster whose smallest gyration eigenvalue is at most 1e-10 times the
+largest is treated as flat in the same way, so a coplanar cloud whose
+determinant rounds positive still returns 0 with a zero gradient.</p></li>
+<li><p><span class="math notranslate nohighlight">\(s\)</span> is <span class="math notranslate nohighlight">\(C^{n-1}\)</span> at <span class="math notranslate nohighlight">\(d_0 &gt; 0\)</span>. With <span class="math notranslate nohighlight">\(n &lt; 3\)</span> and <span class="math notranslate nohighlight">\(d_0 &gt; 0\)</span> a
+second derivative jumps there. With <span class="math notranslate nohighlight">\(d_0 = 0\)</span> and <span class="math notranslate nohighlight">\(n = 1\)</span> a bond
+weight has a cone where its two atoms coincide, and the gradient
+reported there is zero.</p></li>
+<li><p>The rebuild runs on one thread, and a value costs one pass over the
+rings, their shortcut paths and the hexagon pairs. The values are for
+one frame of one handle at a time; concurrent calls need one handle
+each.</p></li>
+<li><p>The PLUMED, LAMMPS and OpenMM drivers in <code class="docutils literal notranslate"><span class="pre">engines/</span></code> do not call these
+variables. A bias needs a driver that calls <code class="docutils literal notranslate"><span class="pre">seams_cv_value()</span></code> each
+step and adds <span class="math notranslate nohighlight">\(-\partial U / \partial v\)</span> times <code class="docutils literal notranslate"><span class="pre">grad</span></code> to the forces.</p></li>
+</ul>
+</section>
+</section>
+
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"><div class="navigation-prev">
+    <a href="rings-one-thread.html">
+      <i class="i-lucide chevron-left"></i>
+      <div class="page-info">
+        <span>Previous</span><div class="title">Rings on one thread</div></div>
+    </a>
+  </div><div class="navigation-next">
+    <a href="sqq.html">
+      <div class="page-info">
+        <span>Next</span>
+        <div class="title">SQQ</div>
+      </div>
+      <i class="i-lucide chevron-right"></i>
+    </a>
+  </div></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div
+      style="
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        margin-bottom: 1.5rem;
+        color: var(--sy-c-text-weak);
+        font-size: 0.9em;
+      "
+    >
+      <div
+        style="
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: center;
+          gap: 1rem;
+          align-items: center;
+        "
+      >
+        
+        <span style="display: inline-flex; align-items: center; gap: 0.3em">
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="1em"
+            height="1em"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M7,20H4V4h3V20z M14,20h-3V12h3V20z M21,20h-3V8h3V20z" />
+          </svg>
+          <span
+            >Analytics by
+            <a
+              href="https://antics.turtletech.us/"
+              target="_blank"
+              rel="noopener noreferrer"
+              style="color: inherit; text-decoration: underline"
+              >Antics</a
+            ></span
+          >
+        </span>
+
+        
+        <span style="display: inline-flex; align-items: center; gap: 0.3em">
+          <span>provided by</span>
+          <span style="display: inline-flex; align-items: center; gap: 0.3em">
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="1.2em"
+              height="1.2em"
+              viewBox="0 0 64 64"
+              aria-hidden="true"
+            >
+              <g fill-rule="evenodd">
+                <ellipse cx="32" cy="11" fill="#80D25B" rx="7" ry="9" />
+                <path
+                  fill="#80D25B"
+                  d="M20.302104,46 C20.302104,46 17.1330329,55.8812548 20.6828149,59.7817355 C24.232597,63.6822162 26.8008673,63.215359 26.8008673,53.7414927 C26.8008673,44.2676263 20.302104,46 20.302104,46 Z"
+                />
+                <path
+                  fill="#80D25B"
+                  d="M38.302104,46 C38.302104,46 35.1330329,55.8812548 38.6828149,59.7817355 C42.232597,63.6822162 44.8008673,63.215359 44.8008673,53.7414927 C44.8008673,44.2676263 38.302104,46 38.302104,46 Z"
+                  transform="matrix(-1 0 0 1 81.8 0)"
+                />
+                <path
+                  fill="#80D25B"
+                  d="M20.6227767,21.2218684 C20.6227767,21.2218684 13.956214,15.3844007 10.091955,16.0534044 C6.22769598,16.722408 6,22.2124633 6,23.9992899 C6,25.7861165 7.78917398,37.3159836 9.78726488,36.4967476 C11.7853558,35.6775115 13.7411938,27.959322 13.7411938,27.959322 15.6510232,30.2287702 18.609193,30.4630388"
+                />
+                <path
+                  fill="#80D25B"
+                  d="M57.6227767,21.2218684 C57.6227767,21.2218684 50.956214,15.3844007 47.091955,16.0534044 C43.227696,16.722408 43,22.2124633 43,23.9992899 C43,25.7861165 44.789174,37.3159836 46.7872649,36.4967476 C48.7853558,35.6775115 50.7411938,27.959322 50.7411938,27.959322 52.6510232,30.2287702 55.609193,30.4630388"
+                  transform="matrix(-1 0 0 1 100.623 0)"
+                />
+                <path
+                  fill="#BD7575"
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M32,53 C40.836556,53 48,44.4934102 48,34 C48,23.5065898 46.6814044,17 32,17 C17.3185956,17 16,23.5065898 16,34 C16,44.4934102 23.163444,53 32,53 Z"
+                />
+                <polygon
+                  fill="#BD7575"
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  points="32 22 38.928 26 38.928 34 32 38 25.072 34 25.072 26"
+                />
+                <path
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M30,8 C28.8954305,8 28,8.8954305 28,10"
+                />
+                <path
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M36,8 C34.8954305,8 34,8.8954305 34,10"
+                  transform="matrix(-1 0 0 1 70 0)"
+                />
+                <path
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M32.1194396 38.1881507L32.1194396 52.4125899M32.0164956 21.7467197L32.0164956 17M25.2141026 26.0041506L17.737148 23.0721126M25.1254173 34.1534318L16.7659494 38.8876521"
+                />
+                <path
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M46.2141026,26.0041506 L38.737148,23.0721126"
+                  transform="matrix(-1 0 0 1 84.951 0)"
+                />
+                <path
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M47.1254173,34.1534318 L38.7659494,38.8876521"
+                  transform="matrix(-1 0 0 1 85.891 0)"
+                />
+              </g>
+            </svg>
+            <a
+              href="https://turtletech.us/"
+              target="_blank"
+              rel="noopener noreferrer"
+              style="color: inherit; text-decoration: underline"
+              >TurtleTech ehf</a
+            >
+          </span>
+        </span>
+      </div>
+    </div>
+
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2019-2026, d-SEAMS core team</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div> <div class="sy-foot-socials">
+<a href="https://github.com/d-SEAMS/seams-core" aria-label="GitHub">
+  <svg class="dseams-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+</a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../_static/documentation_options.js?v=afe43bcb"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+      <script src="../_static/target-highlight.js?v=df7d332b"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
+      <script src="../_static/shibuya.js?v=50760d75"></script>
+      <script async="async" src="../_static/dseams/mathjax/tex-chtml.js?v=20daa33d"></script></body>
+</html>

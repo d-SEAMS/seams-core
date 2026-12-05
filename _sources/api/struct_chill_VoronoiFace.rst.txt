@@ -1,0 +1,58 @@
+.. index:: pair: struct; chill::VoronoiFace
+.. _doxid-structchill_1_1_voronoi_face:
+
+struct chill::VoronoiFace
+=========================
+
+.. toctree::
+	:hidden:
+
+Overview
+~~~~~~~~
+
+A face of an ordinary 3D periodic Voronoi cell. :ref:`More...<details-structchill_1_1_voronoi_face>`
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/voronoi_qlm.hpp>
+	
+	struct VoronoiFace {
+		// fields
+	
+		int :target:`neighbour<doxid-structchill_1_1_voronoi_face_1a01dcdbce58214c8dc03e2e8c60571817>` = 0;
+		std::array<int, 3> :ref:`shift<doxid-structchill_1_1_voronoi_face_1a02325a5b6a832704421dc3afbddc3820>` {};
+		double :ref:`area<doxid-structchill_1_1_voronoi_face_1a9719b37093f5216568b51c2f4a50ed23>` = 0.0;
+		std::vector<std::array<double, 3>> :target:`vertices<doxid-structchill_1_1_voronoi_face_1af76f9ca442ef1df0e66e9a896e8c8a4e>`;
+	};
+.. _details-structchill_1_1_voronoi_face:
+
+Detailed Documentation
+~~~~~~~~~~~~~~~~~~~~~~
+
+A face of an ordinary 3D periodic Voronoi cell.
+
+Fields
+------
+
+.. index:: pair: variable; shift
+.. _doxid-structchill_1_1_voronoi_face_1a02325a5b6a832704421dc3afbddc3820:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	std::array<int, 3> shift {}
+
+Cloud index of the face's generator.
+
+.. index:: pair: variable; area
+.. _doxid-structchill_1_1_voronoi_face_1a9719b37093f5216568b51c2f4a50ed23:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	double area = 0.0
+
+Lattice translation applied to the neighbour.
+

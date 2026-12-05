@@ -1,0 +1,660 @@
+<!-- Copyright 2020–2026 Rohit Goswami <rog32@hi.is>
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+     http://www.apache.org/licenses/LICENSE-2.0
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License. -->
+<!-- HTML header for doxygen >= 1.17 (tested with 1.17.0 and 1.18.0) -->
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="generator" content="Doxygen 1.18.0"/>
+<title>seams-core: smooth::Workspace Class Reference</title>
+<link href="tabs.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="dynsections.js"></script>
+<script type="text/javascript" src="codefolding.js"></script>
+<link href="navtree.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="navtreedata.js"></script>
+<script type="text/javascript" src="navtree.js"></script>
+<script type="text/javascript" src="cookie.js"></script>
+<link href="search/search.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="search/searchdata.js"></script>
+<script type="text/javascript" src="search/search.js"></script>
+<script type="text/javascript">
+window.MathJax = {
+  options: {
+    ignoreHtmlClass: 'tex2jax_ignore',
+    processHtmlClass: 'tex2jax_process'
+  }
+};
+</script>
+<script type="text/javascript" id="MathJax-script" async="async" src="../_static/dseams/mathjax/es5/tex-chtml.js"></script>
+<script type="text/javascript" src="darkmode_toggle.js"></script>
+<!-- Antics analytics -->
+<script defer src="https://antics-api.turtletech.us/antics.js"></script>
+<script>window.antics=window.antics||{event:function(){}};document.addEventListener("click",function(e){var a=e.target.closest("a");if(a&&a.hostname!==location.hostname)antics.event("Outbound Link",{url:a.href});});</script>
+<!-- doxyYoda owns presentation; stock doxygen.css is not linked (theme SCSS covers Doxygen classes). -->
+<link href="doxyYoda.min.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript">
+/* doxyYoda theme boot: apply stored or OS preference before first paint */
+(function () {
+  try {
+    var stored = localStorage.getItem("doxyYoda-theme");
+    var root = document.documentElement;
+    if (stored === "dark") {
+      root.classList.add("dark");
+      root.classList.add("dark-mode");
+    } else if (stored === "light") {
+      root.classList.add("light");
+    } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+      root.classList.add("dark");
+      root.classList.add("dark-mode");
+    }
+  } catch (e) { /* private mode */ }
+})();
+</script>
+<meta name="description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<link rel="canonical" href="https://docs.dseams.info/api-cpp/classsmooth_1_1Workspace.html">
+<meta property="og:title" content="seams-core: smooth::Workspace Class Reference">
+<meta property="og:description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<meta property="og:image" content="https://dseams.info/images/og-card.png">
+<meta property="og:url" content="https://docs.dseams.info/api-cpp/classsmooth_1_1Workspace.html">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="seams-core: smooth::Workspace Class Reference">
+<meta name="twitter:description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<meta name="twitter:image" content="https://dseams.info/images/og-card.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","@id":"https://docs.dseams.info/#application","name":"d-SEAMS","description":"Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.","applicationCategory":"ScientificApplication","operatingSystem":"Linux, macOS","url":"https://docs.dseams.info/","softwareVersion":"2.16.3","license":"https://spdx.org/licenses/GPL-3.0-or-later.html","citation":"https://doi.org/10.1021/acs.jcim.0c00031"},{"@type":"SoftwareSourceCode","@id":"https://github.com/d-SEAMS/seams-core#source","name":"seams-core","codeRepository":"https://github.com/d-SEAMS/seams-core","programmingLanguage":["C++","C","Python"],"license":"https://spdx.org/licenses/GPL-3.0-or-later.html","citation":"https://doi.org/10.1021/acs.jcim.0c00031"}]}</script>
+</head>
+<body>
+<div class="grid-contents">
+<div id="top"><!-- do not remove this div, it is closed by doxygen! -->
+<nav class="title_area" aria-label="Project">
+<div class="title_area__start"></div>
+<div class="title_area__center">
+<span class="project_info">seams-core v2.16.3</span>
+<span class="project_brief">libyodaLib, the C++ engine of d-SEAMS</span>
+</div>
+<div class="title_area__end">
+<button type="button" class="dark-mode-toggle" id="darkModeToggle" title="Toggle dark mode" aria-label="Toggle dark mode" aria-pressed="false">&#9790;</button>
+</div>
+</nav>
+<!-- end header part -->
+<script type="text/javascript">
+/* doxyYoda interactive: foldable fragments, copy buttons, dark-mode toggle */
+document.addEventListener("DOMContentLoaded", function () {
+  function prefersDark() {
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+  function isDarkMode() {
+    var root = document.documentElement;
+    if (root.classList.contains("dark") || root.classList.contains("dark-mode")) return true;
+    if (root.classList.contains("light")) return false;
+    return prefersDark();
+  }
+  // Optional folding: wrap .fragment in open <details class="code-details">.
+  // Skip fragments already inside details and native Doxygen .foldopen listings.
+  document.querySelectorAll(".fragment").forEach(function (frag) {
+    if (frag.closest("details.code-details")) return;
+    if (frag.querySelector(".foldopen")) return;
+    var details = document.createElement("details");
+    details.className = "code-details";
+    details.open = true;
+    var summary = document.createElement("summary");
+    summary.textContent = "Code";
+    frag.parentNode.insertBefore(details, frag);
+    details.appendChild(summary);
+    details.appendChild(frag);
+  });
+  // Copy-to-clipboard on div.fragment (themed .copy-btn only)
+  document.querySelectorAll("div.fragment").forEach(function (frag) {
+    if (frag.querySelector(".copy-btn")) return;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "copy-btn";
+    btn.textContent = "Copy";
+    btn.setAttribute("aria-label", "Copy code");
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      var clone = frag.cloneNode(true);
+      var extra = clone.querySelector(".copy-btn");
+      if (extra) extra.remove();
+      var lines = clone.querySelectorAll(".line");
+      var text = lines.length
+        ? Array.prototype.map.call(lines, function (l) { return l.textContent; }).join("\n")
+        : clone.textContent;
+      var done = function () {
+        btn.textContent = "Copied!";
+        setTimeout(function () { btn.textContent = "Copy"; }, 2000);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(function () {
+          /* ignore */
+        });
+      }
+    });
+    frag.appendChild(btn);
+  });
+  // Dark mode toggle
+  var toggle = document.getElementById("darkModeToggle");
+  if (toggle) {
+    function updateIcon() {
+      var dark = isDarkMode();
+      toggle.innerHTML = dark ? "&#9788;" : "&#9790;";
+      toggle.setAttribute("aria-pressed", dark ? "true" : "false");
+    }
+    updateIcon();
+    toggle.addEventListener("click", function () {
+      var root = document.documentElement;
+      var nextDark = !isDarkMode();
+      root.classList.toggle("dark", nextDark);
+      root.classList.toggle("dark-mode", nextDark);
+      root.classList.toggle("light", !nextDark);
+      try {
+        localStorage.setItem("doxyYoda-theme", nextDark ? "dark" : "light");
+      } catch (e) { /* private mode */ }
+      updateIcon();
+    });
+  }
+});
+</script>
+<!-- Generated by Doxygen 1.18.0 -->
+<script type="text/javascript">
+let searchBox = new SearchBox("searchBox", "search/",'.html');
+</script>
+<script type="text/javascript">
+document.addEventListener('DOMContentLoaded', codefold.init);
+</script>
+<script type="application/json" id="doxygen-config">
+{
+  "relPath": "",
+  "generateTreeView": true,
+  "searchEngine": true,
+  "serverBasedSearch": false,
+  "disableIndex": false,
+  "dynamicMenus": true,
+  "fullSidebar": false
+}
+</script>
+<script type="text/javascript" src="menudata.js"></script>
+<script type="text/javascript" src="menu.js"></script>
+<div id="main-nav-mobile">
+<div class="sm sm-dox"><input id="main-menu-state" type="checkbox"/>
+<label class="main-menu-btn" for="main-menu-state">
+<span class="main-menu-btn-icon"></span> Toggle main menu visibility</label>
+<span id="searchBoxPos1"></span>
+</div>
+</div><!-- main-nav-mobile -->
+<div id="main-nav">
+  <ul class="sm sm-dox" id="main-menu">
+    <li id="searchBoxPos2">
+        <div id="MSearchBox" class="MSearchBoxInactive">
+        <span class="left">
+          <span id="MSearchSelect" class="search-icon"><span class="search-icon-dropdown"></span></span>
+          <input type="text" id="MSearchField" value="" placeholder="Search" accesskey="S"/>
+          </span><span class="right">
+            <a id="MSearchClose" href="javascript:searchBox.CloseResultsWindow()"><div id="MSearchCloseImg" class="close-icon"></div></a>
+          </span>
+        </div>
+    </li>
+  </ul>
+</div><!-- main-nav -->
+</div><!-- top -->
+<div id="side-nav" class="ui-resizable side-nav-resizable">
+  <div id="nav-tree">
+    <div id="nav-tree-contents">
+      <div id="nav-sync" class="sync"></div>
+    </div>
+  </div>
+  <div id="splitbar" class="ui-resizable-handle">
+  </div>
+</div>
+<script type="text/javascript">
+document.addEventListener('DOMContentLoaded',() => { initNavTree('classsmooth_1_1Workspace.html','','classsmooth_1_1Workspace-members'); });
+</script>
+<div id="container">
+<div id="doc-content">
+<!-- window showing the filter options -->
+<div id="MSearchSelectWindow">
+</div>
+
+<!-- iframe showing the search results (closed by default) -->
+<div id="MSearchResultsWindow">
+<div id="MSearchResults">
+<div class="SRPage">
+<div id="SRIndex">
+<div id="SRResults"></div>
+<div class="SRStatus" id="Loading">Loading...</div>
+<div class="SRStatus" id="Searching">Searching...</div>
+<div class="SRStatus" id="NoMatches">No Matches</div>
+</div>
+</div>
+</div>
+</div>
+
+<div class="header">
+  <div class="headertitle"><div class="title">smooth::Workspace Class Reference</div></div>
+</div><!--header-->
+<div class="contents">
+
+<p>Switch, candidate topology, rebuild reference and state clauses.  
+ <a href="#details">More...</a></p>
+
+<p><code>#include &lt;<a class="el" href="smooth__cv_8hpp_source.html">src/include/internal/smooth_cv.hpp</a>&gt;</code></p>
+<table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 id="header-pub-methods" class="groupheader"><a id="pub-methods" name="pub-methods"></a>
+Public Member Functions</h2></td></tr>
+<tr class="memitem:a87c5aaf129bb7758d0748f1b9982e96e" id="r_a87c5aaf129bb7758d0748f1b9982e96e"><td class="memItemLeft">&#160;</td><td class="memItemRight"><a class="el" href="#a87c5aaf129bb7758d0748f1b9982e96e">Workspace</a> (const <a class="el" href="structsmooth_1_1RationalSwitch.html">RationalSwitch</a> &amp;sw, int maxRing)</td></tr>
+<tr class="memitem:aba8da0f212fcde5aef425534795acdba" id="r_aba8da0f212fcde5aef425534795acdba"><td class="memItemLeft">void&#160;</td><td class="memItemRight"><a class="el" href="#aba8da0f212fcde5aef425534795acdba">rebuild</a> (const <a class="el" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">Cloud</a> &amp;cloud, std::vector&lt; int &gt; selected, double skin)</td></tr>
+<tr class="memitem:a7a21eb967187175000e668eb5bd2864e" id="r_a7a21eb967187175000e668eb5bd2864e"><td class="memItemLeft">bool&#160;</td><td class="memItemRight"><a class="el" href="#a7a21eb967187175000e668eb5bd2864e">built</a> () const</td></tr>
+<tr class="memitem:a9e6f308e5d75d029eae18599af122c5d" id="r_a9e6f308e5d75d029eae18599af122c5d"><td class="memItemLeft">bool&#160;</td><td class="memItemRight"><a class="el" href="#a9e6f308e5d75d029eae18599af122c5d">stale</a> (const <a class="el" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">Cloud</a> &amp;cloud) const</td></tr>
+<tr class="memitem:a102be8b657b8387a576e45a748766f2e" id="r_a102be8b657b8387a576e45a748766f2e"><td class="memItemLeft">const <a class="el" href="structsmooth_1_1Topology.html">Topology</a> &amp;&#160;</td><td class="memItemRight"><a class="el" href="#a102be8b657b8387a576e45a748766f2e">topology</a> () const</td></tr>
+<tr class="memitem:a5c69e5969e9df175afc5d11c42e292fa" id="r_a5c69e5969e9df175afc5d11c42e292fa"><td class="memItemLeft">const <a class="el" href="structsmooth_1_1RationalSwitch.html">RationalSwitch</a> &amp;&#160;</td><td class="memItemRight"><a class="el" href="#a5c69e5969e9df175afc5d11c42e292fa">switching</a> () const</td></tr>
+<tr class="memitem:afc316764931dd1b6649fd450dc0360f6" id="r_afc316764931dd1b6649fd450dc0360f6"><td class="memItemLeft">int&#160;</td><td class="memItemRight"><a class="el" href="#afc316764931dd1b6649fd450dc0360f6">maxRing</a> () const</td></tr>
+<tr class="memitem:aaebd30b43627dae94973a2f212054547" id="r_aaebd30b43627dae94973a2f212054547"><td class="memItemLeft">int&#160;</td><td class="memItemRight"><a class="el" href="#aaebd30b43627dae94973a2f212054547">stateCount</a> () const</td></tr>
+<tr class="memitem:a8d33105d7072a76b910fb7f9062b796d" id="r_a8d33105d7072a76b910fb7f9062b796d"><td class="memItemLeft">void&#160;</td><td class="memItemRight"><a class="el" href="#a8d33105d7072a76b910fb7f9062b796d">checkKind</a> (<a class="el" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47b">Kind</a> kind, int arg) const</td></tr>
+<tr class="memitem:a7d43094bfc26de24375f17022dd25f94" id="r_a7d43094bfc26de24375f17022dd25f94"><td class="memItemLeft">double&#160;</td><td class="memItemRight"><a class="el" href="#a7d43094bfc26de24375f17022dd25f94">value</a> (const <a class="el" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">Cloud</a> &amp;cloud, <a class="el" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47b">Kind</a> kind, int arg, double *grad)</td></tr>
+<tr class="memitem:a5ec3251524d5355b535ba83b627703fe" id="r_a5ec3251524d5355b535ba83b627703fe"><td class="memItemLeft">void&#160;</td><td class="memItemRight"><a class="el" href="#a5ec3251524d5355b535ba83b627703fe">addClause</a> (int state, <a class="el" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47b">Kind</a> kind, int arg, double threshold, double width, bool above)</td></tr>
+<tr class="memitem:aec6b003433837702d22875012ebbc076" id="r_aec6b003433837702d22875012ebbc076"><td class="memItemLeft">void&#160;</td><td class="memItemRight"><a class="el" href="#aec6b003433837702d22875012ebbc076">states</a> (const <a class="el" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">Cloud</a> &amp;cloud, double *chi, double *grad)</td></tr>
+</table>
+<a name="details" id="details"></a><h2 id="header-details" class="groupheader">Detailed Description</h2>
+<div class="textblock"><p>Switch, candidate topology, rebuild reference and state clauses. </p>
+<p><a class="el" href="#aba8da0f212fcde5aef425534795acdba">rebuild()</a> lists the selected atoms within dMax + skin with linkcell and fixes the candidate topology. <a class="el" href="#a7d43094bfc26de24375f17022dd25f94">value()</a> equals the value after a fresh rebuild (for the gyration kinds, of a compact selection) while no selected atom has moved more than skin / 2 from its position at the rebuild, the cell is unchanged, and every atom type is the type recorded at the rebuild. <a class="el" href="#a9e6f308e5d75d029eae18599af122c5d">stale()</a> reports when that fails. Any type change marks the selection stale so the next rebuild filters again. </p>
+
+<p class="definition">Definition at line <a class="el" href="smooth__cv_8hpp_source.html#l00242">242</a> of file <a class="el" href="smooth__cv_8hpp_source.html">smooth_cv.hpp</a>.</p>
+</div><a name="doc-constructors" id="doc-constructors"></a><h2 id="header-doc-constructors" class="groupheader">Constructor &amp; Destructor Documentation</h2>
+<a id="a87c5aaf129bb7758d0748f1b9982e96e" name="a87c5aaf129bb7758d0748f1b9982e96e"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a87c5aaf129bb7758d0748f1b9982e96e">&#9670;&#160;</a></span>Workspace()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">smooth::Workspace::Workspace </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="structsmooth_1_1RationalSwitch.html">RationalSwitch</a> &amp;</td>          <td class="paramname"><span class="paramname"><em>sw</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>maxRing</em></span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+</div>
+</div>
+<a name="doc-func-members" id="doc-func-members"></a><h2 id="header-doc-func-members" class="groupheader">Member Function Documentation</h2>
+<a id="a5ec3251524d5355b535ba83b627703fe" name="a5ec3251524d5355b535ba83b627703fe"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a5ec3251524d5355b535ba83b627703fe">&#9670;&#160;</a></span>addClause()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">void smooth::Workspace::addClause </td>
+          <td>(</td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>state</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype"><a class="el" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47b">Kind</a></td>          <td class="paramname"><span class="paramname"><em>kind</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>arg</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>threshold</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>width</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">bool</td>          <td class="paramname"><span class="paramname"><em>above</em></span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Appends a factor to state <span class="tt">state</span> (state == <a class="el" href="#aaebd30b43627dae94973a2f212054547">stateCount()</a> opens a new state). The factor is sigma((v - threshold) / width) when above is true and 1 - sigma(...) otherwise, sigma the logistic function. With kind State and width 0 the factor is chi_arg or 1 - chi_arg. </p>
+
+</div>
+</div>
+<a id="a7a21eb967187175000e668eb5bd2864e" name="a7a21eb967187175000e668eb5bd2864e"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a7a21eb967187175000e668eb5bd2864e">&#9670;&#160;</a></span>built()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool smooth::Workspace::built </td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel nodiscard">nodiscard</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="smooth__cv_8hpp_source.html#l00255">255</a> of file <a class="el" href="smooth__cv_8hpp_source.html">smooth_cv.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  255</span>{ <span class="keywordflow">return</span> built_; }</div>
+</div><!-- fragment -->
+</div>
+</div>
+<a id="a8d33105d7072a76b910fb7f9062b796d" name="a8d33105d7072a76b910fb7f9062b796d"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a8d33105d7072a76b910fb7f9062b796d">&#9670;&#160;</a></span>checkKind()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">void smooth::Workspace::checkKind </td>
+          <td>(</td>
+          <td class="paramtype"><a class="el" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47b">Kind</a></td>          <td class="paramname"><span class="paramname"><em>kind</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>arg</em></span>&#160;) const</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Throws std::invalid_argument when kind and arg do not name a variable of this workspace. </p>
+
+</div>
+</div>
+<a id="afc316764931dd1b6649fd450dc0360f6" name="afc316764931dd1b6649fd450dc0360f6"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#afc316764931dd1b6649fd450dc0360f6">&#9670;&#160;</a></span>maxRing()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">int smooth::Workspace::maxRing </td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel nodiscard">nodiscard</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="smooth__cv_8hpp_source.html#l00259">259</a> of file <a class="el" href="smooth__cv_8hpp_source.html">smooth_cv.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  259</span>{ <span class="keywordflow">return</span> maxRing_; }</div>
+</div><!-- fragment -->
+</div>
+</div>
+<a id="aba8da0f212fcde5aef425534795acdba" name="aba8da0f212fcde5aef425534795acdba"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aba8da0f212fcde5aef425534795acdba">&#9670;&#160;</a></span>rebuild()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">void smooth::Workspace::rebuild </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">Cloud</a> &amp;</td>          <td class="paramname"><span class="paramname"><em>cloud</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">std::vector&lt; int &gt;</td>          <td class="paramname"><span class="paramname"><em>selected</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>skin</em></span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Lists the graph and builds the topology. selected holds frame indices, ascending and unique. Throws std::invalid_argument when the cell has no volume or dMax + skin is not below half its narrowest width. Throws std::length_error, naming the limit, when the ring or shortcut search exceeds its documented budget and the cycles cannot be summed (maxRing above 6, or a shortcut limit). Records every atom type so a later type change makes <a class="el" href="#a9e6f308e5d75d029eae18599af122c5d">stale()</a> true. </p>
+
+</div>
+</div>
+<a id="a9e6f308e5d75d029eae18599af122c5d" name="a9e6f308e5d75d029eae18599af122c5d"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a9e6f308e5d75d029eae18599af122c5d">&#9670;&#160;</a></span>stale()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool smooth::Workspace::stale </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">Cloud</a> &amp;</td>          <td class="paramname"><span class="paramname"><em>cloud</em></span></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel nodiscard">nodiscard</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+</div>
+</div>
+<a id="aaebd30b43627dae94973a2f212054547" name="aaebd30b43627dae94973a2f212054547"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aaebd30b43627dae94973a2f212054547">&#9670;&#160;</a></span>stateCount()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">int smooth::Workspace::stateCount </td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel nodiscard">nodiscard</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="smooth__cv_8hpp_source.html#l00260">260</a> of file <a class="el" href="smooth__cv_8hpp_source.html">smooth_cv.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  260</span>{ <span class="keywordflow">return</span> <span class="keyword">static_cast&lt;</span><span class="keywordtype">int</span><span class="keyword">&gt;</span>(states_.size()); }</div>
+</div><!-- fragment -->
+</div>
+</div>
+<a id="aec6b003433837702d22875012ebbc076" name="aec6b003433837702d22875012ebbc076"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aec6b003433837702d22875012ebbc076">&#9670;&#160;</a></span>states()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">void smooth::Workspace::states </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">Cloud</a> &amp;</td>          <td class="paramname"><span class="paramname"><em>cloud</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double *</td>          <td class="paramname"><span class="paramname"><em>chi</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double *</td>          <td class="paramname"><span class="paramname"><em>grad</em></span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>chi of every state; with grad non-null, <a class="el" href="#aaebd30b43627dae94973a2f212054547">stateCount()</a> rows of 3 * cloud.nop entries. Throws std::range_error, writing nothing, when a chi or a gradient entry is not finite. </p>
+
+</div>
+</div>
+<a id="a5c69e5969e9df175afc5d11c42e292fa" name="a5c69e5969e9df175afc5d11c42e292fa"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a5c69e5969e9df175afc5d11c42e292fa">&#9670;&#160;</a></span>switching()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">const <a class="el" href="structsmooth_1_1RationalSwitch.html">RationalSwitch</a> &amp; smooth::Workspace::switching </td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel nodiscard">nodiscard</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="smooth__cv_8hpp_source.html#l00258">258</a> of file <a class="el" href="smooth__cv_8hpp_source.html">smooth_cv.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  258</span>{ <span class="keywordflow">return</span> sw_; }</div>
+</div><!-- fragment -->
+</div>
+</div>
+<a id="a102be8b657b8387a576e45a748766f2e" name="a102be8b657b8387a576e45a748766f2e"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a102be8b657b8387a576e45a748766f2e">&#9670;&#160;</a></span>topology()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">const <a class="el" href="structsmooth_1_1Topology.html">Topology</a> &amp; smooth::Workspace::topology </td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel nodiscard">nodiscard</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="smooth__cv_8hpp_source.html#l00257">257</a> of file <a class="el" href="smooth__cv_8hpp_source.html">smooth_cv.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  257</span>{ <span class="keywordflow">return</span> topo_; }</div>
+</div><!-- fragment -->
+</div>
+</div>
+<a id="a7d43094bfc26de24375f17022dd25f94" name="a7d43094bfc26de24375f17022dd25f94"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a7d43094bfc26de24375f17022dd25f94">&#9670;&#160;</a></span>value()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">double smooth::Workspace::value </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">Cloud</a> &amp;</td>          <td class="paramname"><span class="paramname"><em>cloud</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype"><a class="el" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47b">Kind</a></td>          <td class="paramname"><span class="paramname"><em>kind</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>arg</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double *</td>          <td class="paramname"><span class="paramname"><em>grad</em></span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+<p>Value of one variable. With grad non-null, 3 * cloud.nop entries of d value / d x are written, zero for unselected atoms. Throws std::range_error, writing nothing, when the value or a gradient entry is not finite. </p>
+
+</div>
+</div>
+<hr/>The documentation for this class was generated from the following file:<ul>
+<li>src/include/internal/<a class="el" href="smooth__cv_8hpp_source.html">smooth_cv.hpp</a></li>
+</ul>
+</div><!-- contents -->
+</div><!-- doc-content -->
+<div id="page-nav" class="page-nav-panel">
+<div id="page-nav-resize-handle"></div>
+<div id="page-nav-tree">
+<div id="page-nav-contents">
+</div><!-- page-nav-contents -->
+</div><!-- page-nav-tree -->
+</div><!-- page-nav -->
+</div><!-- container -->
+<!-- Copyright 2020–2026 Rohit Goswami <rog32@hi.is>
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+     http://www.apache.org/licenses/LICENSE-2.0
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License. -->
+<!-- HTML footer for doxygen >= 1.17 (tested with 1.17.0 and 1.18.0) -->
+<!-- Doxygen already closed #doc-content and #container before this template. -->
+<!-- start footer part -->
+<div id="nav-path" class="navpath"><!-- id is needed for treeview function! -->
+  <ul>
+    <li class="navelem"><a href="namespacesmooth.html">smooth</a></li><li class="navelem"><a href="classsmooth_1_1Workspace.html">Workspace</a></li>
+    <li class="footer">Generated by <a href="https://www.doxygen.org/index.html"><img class="footer" src="doxygen.svg" width="104" height="31" alt="doxygen"/></a> 1.18.0 </li>
+  </ul>
+</div>
+<div class="doxyyoda-attrib" role="contentinfo">
+  <span class="doxyyoda-attrib__item">
+    <span>Generated by <a href="https://www.doxygen.org/index.html">Doxygen 1.18.0</a></span>
+  </span>
+  <span class="doxyyoda-attrib__item">
+    <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7,20H4V4h3V20z M14,20h-3V12h3V20z M21,20h-3V8h3V20z"/></svg>
+    <span>Analytics by <a href="https://antics.turtletech.us/" target="_blank" rel="noopener noreferrer">Antics</a></span>
+  </span>
+  <span class="doxyyoda-attrib__item">
+    <span>provided by</span>
+    <span class="doxyyoda-attrib__brand">
+      <svg xmlns="http://www.w3.org/2000/svg" width="1.4em" height="1.4em" viewBox="0 0 64 64" aria-hidden="true"><g fill-rule="evenodd"><ellipse cx="32" cy="11" fill="#80D25B" rx="7" ry="9"/><path fill="#80D25B" d="M20.3,46c0,0-3.2,9.9.3,13.8c3.5,3.9 6.1,3.4 6.1-6C26.8,44.3 20.3,46 20.3,46Z"/><path fill="#80D25B" d="M38.3,46c0,0-3.2,9.9.4,13.8c3.5,3.9 6.1,3.4 6.1-6C44.8,44.3 38.3,46 38.3,46Z" transform="matrix(-1 0 0 1 81.8 0)"/><path fill="#80D25B" d="M20.6,21.2c0,0-6.7-5.8-10.5-5.2C6.2,16.7 6,22.2 6,24c0,1.8 1.8,13.3 3.8,12.5c2-0.8 4-8.5 4-8.5c1.9,2.3 4.8,2.5 4.8,2.5L20.6,21.2Z"/><path fill="#80D25B" d="M57.6,21.2c0,0-6.6-5.8-10.5-5.2C43.2,16.7 43,22.2 43,24c0,1.8 1.8,13.3 3.8,12.5c2-0.8 4-8.5 4-8.5c1.9,2.3 4.8,2.5 4.8,2.5L57.6,21.2Z" transform="matrix(-1 0 0 1 100.623 0)"/><path fill="#BD7575" stroke="#595959" stroke-linecap="round" stroke-width="2" d="M32,53C40.8,53 48,44.5 48,34C48,23.5 46.7,17 32,17C17.3,17 16,23.5 16,34C16,44.5 23.2,53 32,53Z"/><polygon fill="#BD7575" stroke="#595959" stroke-linecap="round" stroke-width="2" points="32 22 38.9 26 38.9 34 32 38 25.1 34 25.1 26"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M30,8C28.9,8 28,8.9 28,10"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M36,8C34.9,8 34,8.9 34,10" transform="matrix(-1 0 0 1 70 0)"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M32.1,38.2L32.1,52.4M32,21.7L32,17M25.2,26L17.7,23.1M25.1,34.2L16.8,38.9"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M46.2,26L38.7,23.1" transform="matrix(-1 0 0 1 84.951 0)"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M47.1,34.2L38.8,38.9" transform="matrix(-1 0 0 1 85.891 0)"/></g></svg>
+      <a href="https://turtletech.us/" target="_blank" rel="noopener noreferrer">TurtleTech ehf</a>
+    </span>
+  </span>
+</div>
+</div><!-- close .grid-contents (opened in header.html) -->
+</body>
+</html>
