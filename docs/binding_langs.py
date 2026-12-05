@@ -27,12 +27,12 @@ REPOS = {
 }
 # Source revisions used by the reference and vendored in the source archive.
 PINS = {
-    "PydSEAMSlib": "486aa074562558cb8a3371644a990aa3ab1faf1c",
-    "Dseams.jl": "24bd4e4d28956fc69a0bf69a86e36145505e7ffe",
-    "dseams-r": "25dfa13e1b1542d88ac768ecd053ebcfe10c72da",
-    "dseams-rs": "c462541512940a3101485a0f731cd1b3e6883fcd",
-    "dseams-fortran": "aafd4b85440c616338e2831ba3bdcdf64e16b2d2",
-    "yodaStruct": "79b6daa1ec74f37451765f537a0d0c37407380fe",
+    "PydSEAMSlib": "a0026ff4ab067b46dc2229836ac0ec8fe9b0624b",
+    "Dseams.jl": "29f168ad664096bb78eb12d014f16525e7a78985",
+    "dseams-r": "51ee95363be438c8fd2eaf879919492b1c187ee8",
+    "dseams-rs": "57a7e1eced64501b29495047c2176cd2d08d992c",
+    "dseams-fortran": "d52874be2147bbfd7956123dc4b2bf7f2833d918",
+    "yodaStruct": "65a1816678ab95af403927304d2217a8134d98a7",
 }
 VENDORED_REV = ".seams-vendored-rev"
 
@@ -358,6 +358,13 @@ def _core_map(text):
         found.setdefault(parts[index], set()).update(_calls(parts[index + 1][:2000]))
     for match in re.finditer(r'm\.def\(\s*"(\w+)"\s*,', text):
         found.setdefault(match.group(1), set()).update(_calls(text[match.end() : match.end() + 500]))
+    for match in re.finditer(r'nb::class_<([A-Za-z_]\w*)>\(m,\s*"([A-Za-z_]\w*)"', text):
+        native_name, python_name = match.groups()
+        declaration = re.search(r"(?m)^struct " + re.escape(native_name) + r"\s*\{", text)
+        if declaration:
+            end = _brace_end(text, declaration.end() - 1)
+            if end is not None:
+                found.setdefault(python_name, set()).update(_calls(text[declaration.end():end]))
     return found
 
 
@@ -365,10 +372,18 @@ def python_symbols():
     root = checkout("PydSEAMSlib")
     package = root / "src" / "pydseams"
     core = _core_map((package / "_native" / "_core.cpp").read_text(encoding="utf-8"))
+    public_init = ast.parse((package / "__init__.py").read_text(encoding="utf-8"))
+    native_exports = {
+        alias.name: alias.asname or alias.name
+        for node in public_init.body
+        if isinstance(node, ast.ImportFrom) and node.module == "_native"
+        for alias in node.names
+    }
+    native_path = package / "_native" / "__init__.py"
     symbols = []
     seen = set()
     for path in sorted(package.rglob("*.py")):
-        if path != package / "__init__.py" and any(
+        if path not in {package / "__init__.py", native_path} and any(
             part.startswith("_") for part in path.relative_to(package).parts
         ):
             continue
@@ -379,6 +394,10 @@ def python_symbols():
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source)
         for node in tree.body:
+            if path == native_path:
+                if getattr(node, "name", None) not in native_exports:
+                    continue
+                module = "pydseams"
             if isinstance(node, ast.FunctionDef) and not node.name.startswith("_"):
                 qual = module + "." + node.name
                 if qual in seen:
@@ -403,10 +422,10 @@ def python_symbols():
 
 def _julia_items(text, prefix):
     symbols = []
-    pattern = re.compile(r'"""(.*?)"""\s*(?:function\s+)?([A-Za-z][\w!]*)', re.S)
+    pattern = re.compile(r'"""(.*?)"""\s*(?:(?:function|(?:mutable\s+)?struct)\s+)?([A-Za-z][\w!]*)', re.S)
     for match in pattern.finditer(text):
         name = match.group(2)
-        if name.startswith("_"):
+        if name.startswith("_") or name in {"module", "const", "Base"}:
             continue
         doc = " ".join(match.group(1).split())
         start = match.end()
@@ -436,10 +455,20 @@ def _julia_items(text, prefix):
 
 def julia_symbols():
     root = checkout("Dseams.jl")
-    items = _julia_items((root / "src" / "Dseams.jl").read_text(encoding="utf-8"), "Dseams.")
-    seams = root / "lib" / "Seams" / "src" / "Seams.jl"
-    if seams.is_file():
-        items.extend(_julia_items(seams.read_text(encoding="utf-8"), "Seams."))
+    items = []
+    for folder, module in ((root / "src", "Dseams"), (root / "lib" / "Seams" / "src", "Seams")):
+        entry = folder / (module + ".jl")
+        if not entry.is_file():
+            continue
+        text = entry.read_text(encoding="utf-8")
+        sources = [text]
+        for name in re.findall(r'include\("([^"]+)"\)', text):
+            sources.append((folder / name).read_text(encoding="utf-8"))
+        found = {}
+        for source in sources:
+            for item in _julia_items(source, module + "."):
+                found.setdefault(item["name"], item)
+        items.extend(found.values())
     items.sort(key=lambda item: item["name"])
     return items
 
@@ -532,16 +561,25 @@ def rust_symbols():
     text = (root / "dseams" / "src" / "lib.rs").read_text(encoding="utf-8")
     symbols = []
     seen = set()
-    for match in re.finditer(r"(?m)^((?:///.*\n)*)pub (struct|enum|fn) (\w+)", text):
-        name = match.group(3)
+    declarations = [(match, "")
+                    for match in re.finditer(r"(?m)^((?:///.*\n)*)pub (struct|enum|fn) (\w+)", text)]
+    for impl in re.finditer(r"(?m)^impl(?:<[^>]+>)?\s+(\w+)(?:<[^>]+>)?\s*\{", text):
+        end = _brace_end(text, impl.end() - 1)
+        if end is None:
+            continue
+        pattern = re.compile(r"(?m)^((?:    ///.*\n)*)    pub (fn) (\w+)")
+        declarations.extend((match, impl.group(1) + "::")
+                            for match in pattern.finditer(text, impl.end(), end))
+    for match, prefix in declarations:
+        name = prefix + match.group(3)
         if name.startswith("_") or name in seen:
             continue
         seen.add(name)
-        docs = " ".join(line[3:].strip() for line in match.group(1).splitlines() if line.startswith("///"))
+        docs = " ".join(line.strip()[3:].strip() for line in match.group(1).splitlines() if line.strip().startswith("///"))
         kind = match.group(2)
         if kind == "fn":
             end = text.find("{", match.end())
-            signature = "pub fn " + name + " " + " ".join(text[match.end() : end].split())
+            signature = "pub fn " + match.group(3) + " " + " ".join(text[match.end() : end].split())
             body_end = end
             depth = 0
             for index in range(end, len(text)):
