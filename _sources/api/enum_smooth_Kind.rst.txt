@@ -1,0 +1,34 @@
+.. index:: pair: enum; Kind
+.. _doxid-namespacesmooth_1a61ccfbbac7edc03359acb4378431e47b:
+
+enum smooth::Kind
+=================
+
+Overview
+~~~~~~~~
+
+The collective variables of one frame, with their gradients. :ref:`More...<details-namespacesmooth_1a61ccfbbac7edc03359acb4378431e47b>`
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <smooth_cv.hpp>
+
+	enum Kind {
+	    :target:`RingCount<doxid-namespacesmooth_1a61ccfbbac7edc03359acb4378431e47ba9a53b87c15a9434d2691d49bcbe8c3fd>`      = 0,
+	    :target:`RingAtoms<doxid-namespacesmooth_1a61ccfbbac7edc03359acb4378431e47baf62d0bc7614ce560c8b7037e768d3041>`      = 1,
+	    :target:`HexBasalPairs<doxid-namespacesmooth_1a61ccfbbac7edc03359acb4378431e47ba0a252e25fb58ddc7223f8713b979f69c>`  = 2,
+	    :target:`GyrationRg2<doxid-namespacesmooth_1a61ccfbbac7edc03359acb4378431e47ba4e40be47ae459c237298a852f9a7fdd9>`    = 3,
+	    :target:`GyrationVolume<doxid-namespacesmooth_1a61ccfbbac7edc03359acb4378431e47ba1d82e5fd841b952b51471032728baa64>` = 4,
+	    :target:`State<doxid-namespacesmooth_1a61ccfbbac7edc03359acb4378431e47ba46a2a41cc6e552044816a2d04634545d>`          = 5,
+	};
+
+.. _details-namespacesmooth_1a61ccfbbac7edc03359acb4378431e47b:
+
+Detailed Documentation
+~~~~~~~~~~~~~~~~~~~~~~
+
+The collective variables of one frame, with their gradients.
+
+The first three are as smooth as the switch; see the namespace notes for the gyration kinds. A state is as smooth as its clauses.
+

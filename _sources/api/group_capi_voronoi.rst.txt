@@ -1,0 +1,22 @@
+.. index:: pair: group; Voronoi geometry
+.. _doxid-group__capi__voronoi:
+
+Voronoi geometry
+================
+
+.. toctree::
+	:hidden:
+
+	struct_seams_voronoi_view.rst
+
+Cells and image-resolved faces of a 3D periodic tessellation.
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	
+	// structs
+
+	struct :ref:`seams_voronoi_view<doxid-structseams__voronoi__view>`;
+

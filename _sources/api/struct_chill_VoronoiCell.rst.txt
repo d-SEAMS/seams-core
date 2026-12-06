@@ -1,0 +1,37 @@
+.. index:: pair: struct; chill::VoronoiCell
+.. _doxid-structchill_1_1_voronoi_cell:
+
+struct chill::VoronoiCell
+=========================
+
+.. toctree::
+	:hidden:
+
+Overview
+~~~~~~~~
+
+A periodic cell in cloud order. :ref:`More...<details-structchill_1_1_voronoi_cell>`
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/voronoi_qlm.hpp>
+	
+	struct VoronoiCell {
+		// fields
+	
+		bool :target:`certified<doxid-structchill_1_1_voronoi_cell_1af864c4e48617250046e11c70d4852e55>` = false;
+		double :target:`volume<doxid-structchill_1_1_voronoi_cell_1ad7a01c285cfe6fb8520df8a9a3e78dba>` = 0.0;
+		double :target:`surfaceArea<doxid-structchill_1_1_voronoi_cell_1a7379743bb1b05c94d9b987cae9ebbc7b>` = 0.0;
+		std::vector<:ref:`VoronoiFace<doxid-structchill_1_1_voronoi_face>`> :target:`faces<doxid-structchill_1_1_voronoi_cell_1abad31e8c338627173ad9f4aebe1f5143>`;
+	};
+.. _details-structchill_1_1_voronoi_cell:
+
+Detailed Documentation
+~~~~~~~~~~~~~~~~~~~~~~
+
+A periodic cell in cloud order.
+
+Geometry is present only when certified.
+

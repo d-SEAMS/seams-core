@@ -1,0 +1,85 @@
+.. index:: pair: struct; smooth::Topology
+.. _doxid-structsmooth_1_1_topology:
+
+struct smooth::Topology
+=======================
+
+.. toctree::
+	:hidden:
+
+	struct_smooth_Topology_HexPair.rst
+
+Overview
+~~~~~~~~
+
+Candidate rings, shortcut paths and hexagon pairs of one graph. :ref:`More...<details-structsmooth_1_1_topology>`
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/smooth_cv.hpp>
+	
+	struct Topology {
+		// structs
+	
+		struct :ref:`HexPair<doxid-structsmooth_1_1_topology_1_1_hex_pair>`;
+
+		// fields
+	
+		int :target:`nAtoms<doxid-structsmooth_1_1_topology_1a68039967c230f42c30e77413eb569833>` = 0;
+		int :target:`maxRing<doxid-structsmooth_1_1_topology_1a27787b5e4ed4f0ac0ace6456abb6f073>` = 0;
+		std::vector<std::array<int, 2>> :target:`edges<doxid-structsmooth_1_1_topology_1ac25d72101ef9d2db3119d53a5cbe542a>`;
+		std::vector<int> :target:`adjOff<doxid-structsmooth_1_1_topology_1a63151d147cff97afdd4c5e9e8f944090>`;
+		std::vector<int> :target:`adjAtom<doxid-structsmooth_1_1_topology_1a4c7042700d09cac5bc0b92e01e67e515>`;
+		std::vector<int> :target:`adjEdge<doxid-structsmooth_1_1_topology_1a39449e18831f8f2c1b49d65d8719cb1c>`;
+		std::vector<int> :target:`ringOff<doxid-structsmooth_1_1_topology_1a2d7f6c90ef35b44aa4411105e23be40f>` {0};
+		std::vector<int> :target:`ringAtoms<doxid-structsmooth_1_1_topology_1ae2e0f91b396ffd5668a97065eec03758>`;
+		std::vector<int> :target:`ringEdges<doxid-structsmooth_1_1_topology_1a0b24c4ce230fb44e8fdd9add3f3f2101>`;
+		std::vector<int> :target:`pathOff<doxid-structsmooth_1_1_topology_1a77ff0b323cc30bb902be027fa394866e>` {0};
+		std::vector<int> :target:`pathEdgeOff<doxid-structsmooth_1_1_topology_1a27078e116ea8a66a9ea9a7176df66ad7>` {0};
+		std::vector<int> :target:`pathEdges<doxid-structsmooth_1_1_topology_1aa9dd1c9cdfcd01181b316f5246567a5d>`;
+		std::vector<:ref:`HexPair<doxid-structsmooth_1_1_topology_1_1_hex_pair>`> :target:`hexPairs<doxid-structsmooth_1_1_topology_1a707376477754f576a7a6d882f5c234de>`;
+		bool :ref:`summed<doxid-structsmooth_1_1_topology_1a793109b5177d6489a50773c8c6c6da23>` = false;
+
+		// methods
+	
+		int :target:`ringCount<doxid-structsmooth_1_1_topology_1a13f146e4f0fbe694978f534a6e6f2c55>`() const;
+		int :target:`ringSize<doxid-structsmooth_1_1_topology_1a67f0f8910c076affbf8f21529fbbc8b0>`(int k) const;
+		int :ref:`edgeOf<doxid-structsmooth_1_1_topology_1a4e089e24bdb4ddfd05b6644208339ee8>`(int i, int j) const;
+	};
+.. _details-structsmooth_1_1_topology:
+
+Detailed Documentation
+~~~~~~~~~~~~~~~~~~~~~~
+
+Candidate rings, shortcut paths and hexagon pairs of one graph.
+
+Fixed between neighbour-list rebuilds. Edge e joins edges[e][0] < edges[e][1]. Ring k lists its members in ringAtoms[ringOff[k] .. ringOff[k + 1]], in cycle order from its lowest index toward the lesser of that member's ring neighbours, and the edge from member t to member t + 1 (cyclically) in ringEdges at the same offsets. The shortcut paths of ring k are paths pathOff[k] .. pathOff[k + 1]; path p is the edge list pathEdges[pathEdgeOff[p] .. pathEdgeOff[p + 1]].
+
+Fields
+------
+
+.. index:: pair: variable; summed
+.. _doxid-structsmooth_1_1_topology_1a793109b5177d6489a50773c8c6c6da23:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	bool summed = false
+
+The ring search would have passed its step or ring limit and maxRing is at most 6, so no cycle is stored. Ring counts are the sum over every simple cycle. :ref:`ringCount() <doxid-structsmooth_1_1_topology_1a13f146e4f0fbe694978f534a6e6f2c55>` is 0.
+
+Methods
+-------
+
+.. index:: pair: function; edgeOf
+.. _doxid-structsmooth_1_1_topology_1a4e089e24bdb4ddfd05b6644208339ee8:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	int edgeOf(int i, int j) const
+
+Edge id of the pair (i, j), or -1.
+
