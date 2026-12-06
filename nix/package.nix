@@ -152,8 +152,8 @@ let
     hash = "sha256-8Y9UFgj7hEiXcRNpUa0cHx6aT01QomJWCvvAuBfXya0=";
   };
   linkcellSrc = fetchzip {
-    url = "https://github.com/d-SEAMS/linkcell/archive/340a8dd27541aacce452ce89984beb7d07508bd6.tar.gz";
-    hash = "sha256-dAFzD/MhklG802Qn74zov4P+OOfx6+10pV2WeHjA61E=";
+    url = "https://github.com/d-SEAMS/linkcell/archive/c68eb701775dd1dca93111e54a2b8d919db3a89d.tar.gz";
+    hash = "sha256-0rTDEPHdcWV2IpnD0sQcMuSFaEo0txxB2rpuL+sM27Y=";
   };
   vesinSrc = fetchzip {
     url = "https://github.com/Luthaf/vesin/archive/refs/tags/v0.5.7.tar.gz";
