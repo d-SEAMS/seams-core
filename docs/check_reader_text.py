@@ -107,10 +107,6 @@ PROCESS_PATTERNS = (
         re.I,
     )),
     ("registry publication status", re.compile(r"\bregistry publication\b", re.I)),
-    ("unpublished LuaRocks package", re.compile(
-        r"\bLuaRocks\b[^\n]{0,80}\bdseams\b",
-        re.I,
-    )),
     ("unpublished fpm package", re.compile(
         r"\bfpm\b(?:(?!\bGit\s+dependency\b)[^\n]){0,80}\bdseams\b",
         re.I,

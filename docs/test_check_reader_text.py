@@ -65,13 +65,11 @@ class ReaderTextPatterns(unittest.TestCase):
             labels("Registry publication may follow the release.", PROCESS_PATTERNS),
         )
 
-    def test_rejects_luarocks_dseams(self):
-        for text in ("LuaRocks ~dseams~", "LuaRocks package ``dseams``"):
+    def test_luarocks_install_is_parsed_offline(self):
+        for text in ("~luarocks install dseams~.", "``luarocks install dseams``."):
             with self.subTest(text=text):
-                self.assertIn(
-                    "unpublished LuaRocks package",
-                    labels(text, PROCESS_PATTERNS),
-                )
+                self.assertFalse(labels(text, PROCESS_PATTERNS))
+                self.assertEqual(list(claims(text)), [("luarocks", "dseams", "*")])
 
     def test_rejects_fpm_registry_dseams(self):
         self.assertIn(

@@ -33,6 +33,24 @@ class RegistryClaimsSelfTest(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("unpublished install claim", errors[0])
 
+    def test_luarocks_install_claims_match_the_registry(self):
+        page = self._make_page(
+            "Install with `luarocks install dseams`.\n"
+            "Install with `luarocks install dseams 2.16.3-1`.\n"
+            "Install with `luarocks install dseams 9.9.9-1`.\n"
+        )
+
+        def fake_live_versions(manager, package):
+            self.assertEqual((manager, package), ("luarocks", "dseams"))
+            return {"2.16.3-1"}
+
+        errors, files_scanned, claim_count, package_count = check_registry_pages(
+            [(page, "page.rst")], resolve_versions=fake_live_versions
+        )
+        self.assertEqual((files_scanned, claim_count, package_count), (1, 3, 1))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("unpublished install claim: luarocks dseams 9.9.9-1", errors[0])
+
     def test_live_lookup_reports_registry_failure(self):
         page = self._make_page("Install with `pip install seams-core`.")
 
