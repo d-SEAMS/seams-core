@@ -4,6 +4,7 @@
 
 import atexit
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -173,12 +174,12 @@ def main():
         [pkg_config, define, "--libs", "seams"], env=env, text=True
     ).split()
     binary = work / "quickstart-pkg"
-    cc = os.environ.get("CC", "").strip()
+    cc = shlex.split(os.environ.get("CC", ""))
     if not cc:
         raise SystemExit("CC is unset. The test environment must name the compiler meson used.")
     omp = os.environ.get("SEAMS_OPENMP_LINK", "").split()
     run(
-        [cc, str(source / "examples" / "c" / "quickstart.c"), "-o", str(binary), *cflags, *libs, "-lm", *omp],
+        [*cc, str(source / "examples" / "c" / "quickstart.c"), "-o", str(binary), *cflags, *libs, "-lm", *omp],
         env=env,
     )
     compile_env = dict(env)
@@ -205,12 +206,17 @@ def main():
     find_check = source / "examples" / "c" / "find_check"
     version_bin = work / "version-pkg"
     run(
-        [cc, str(find_check / "version.c"), "-o", str(version_bin), *cflags, *libs, *omp],
+        [*cc, str(find_check / "version.c"), "-o", str(version_bin), *cflags, *libs, *omp],
         env=compile_env,
     )
     env = library_dirs(version_bin, env, [stage, build])
     run([str(version_bin), version], env=env)
 
+    cmake_compiler = (
+        ["-DCMAKE_C_COMPILER_LAUNCHER=" + cc[0], "-DCMAKE_C_COMPILER=" + cc[-1]]
+        if len(cc) > 1
+        else []
+    )
     cmake_build = work / "cmake"
     run(
         [
@@ -224,6 +230,7 @@ def main():
             "-DCMAKE_PREFIX_PATH=" + str(installed),
             "-Dseams_DIR=" + str(configs[0].parent),
             "-DCMAKE_BUILD_TYPE=Release",
+            *cmake_compiler,
         ]
     )
     run(["cmake", "--build", str(cmake_build)])
@@ -244,6 +251,7 @@ def main():
             "-DCMAKE_PREFIX_PATH=" + str(installed),
             "-Dseams_DIR=" + str(configs[0].parent),
             "-DSEAMS_EXPECT_VERSION=" + version,
+            *cmake_compiler,
         ]
     )
     run(["cmake", "--build", str(find_build)])

@@ -364,6 +364,7 @@ private:
   bool valid_ = false;
 
   std::size_t framesSeen_ = 0;
+  std::vector<std::uint64_t> curEdges_;
   std::deque<OriginSlot> activeOrigins_;
 
   std::vector<double> intermittentNum_;
