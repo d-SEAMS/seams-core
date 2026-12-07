@@ -1217,13 +1217,14 @@ bool HbondLifetimeAccumulator::push(const int *donors, const int *acceptors,
     return false;
   }
 
-  std::vector<std::uint64_t> curEdges;
-  curEdges.reserve(nEdges);
+  curEdges_.clear();
+  curEdges_.reserve(nEdges);
   for (std::size_t i = 0; i < nEdges; ++i) {
-    curEdges.push_back(packEdge(donors[i], acceptors[i], directed_));
+    curEdges_.push_back(packEdge(donors[i], acceptors[i], directed_));
   }
-  std::sort(curEdges.begin(), curEdges.end());
-  curEdges.erase(std::unique(curEdges.begin(), curEdges.end()), curEdges.end());
+  std::sort(curEdges_.begin(), curEdges_.end());
+  curEdges_.erase(std::unique(curEdges_.begin(), curEdges_.end()),
+                  curEdges_.end());
 
   const std::size_t curFrame = framesSeen_;
   if (maxLag_ == 0) {
@@ -1244,8 +1245,16 @@ bool HbondLifetimeAccumulator::push(const int *donors, const int *acceptors,
       continue;
     }
     const std::size_t nInter =
-        sortedIntersectionCount(origin.initialEdges, curEdges);
-    inplaceSortedIntersection(origin.survivingEdges, curEdges);
+        (origin.initialEdges.empty() || curEdges_.empty())
+            ? 0
+            : sortedIntersectionCount(origin.initialEdges, curEdges_);
+    if (!origin.survivingEdges.empty()) {
+      if (curEdges_.empty()) {
+        origin.survivingEdges.clear();
+      } else {
+        inplaceSortedIntersection(origin.survivingEdges, curEdges_);
+      }
+    }
     const std::size_t nCont = origin.survivingEdges.size();
 
     intermittentNum_[lag] += static_cast<double>(nInter);
@@ -1257,8 +1266,8 @@ bool HbondLifetimeAccumulator::push(const int *donors, const int *acceptors,
   if (curFrame % originStride_ == 0) {
     OriginSlot slot;
     slot.frameIndex = curFrame;
-    slot.initialEdges = curEdges;
-    slot.survivingEdges = std::move(curEdges);
+    slot.initialEdges = curEdges_;
+    slot.survivingEdges = curEdges_;
     const auto nInit = static_cast<double>(slot.initialEdges.size());
     intermittentNum_[0] += nInit;
     continuousNum_[0] += nInit;

@@ -2751,6 +2751,91 @@ static void voronoi_contract(void) {
   seams_system_destroy(sys);
 }
 
+static void two_pass_cache_contract(void) {
+  /* Two waters forming one directed H-bond: O1(1) -> H1(2) ... O2(1). */
+  const double box[9] = {0, 0, 0, 20.0, 20.0, 20.0, 0, 0, 0};
+  double xyz[6 * 3] = {
+      5.0, 5.0, 5.0,  /* O1 */
+      5.95, 5.0, 5.0, /* H11 pointing to O2 */
+      4.7, 5.9, 5.0,  /* H12 */
+      7.8, 5.0, 5.0,  /* O2 */
+      8.1, 5.9, 5.0,  /* H21 */
+      8.1, 4.1, 5.0,  /* H22 */
+  };
+  const int types[6] = {1, 2, 2, 1, 2, 2};
+  const int ids[6] = {1, 2, 3, 4, 5, 6};
+  const int mols_diff[6] = {1, 1, 1, 2, 2, 2};
+  const int mols_same[6] = {1, 1, 1, 1, 1, 1};
+  const int otype[1] = {1};
+
+  seams_system *sys = seams_system_create();
+  expect(seams_system_set_atoms(sys, xyz, 6, box, 9, types, ids), SEAMS_OK,
+         "seams_system_set_atoms", "two-pass cache frame");
+  expect(seams_set_mols(sys, mols_diff, 6), SEAMS_OK, "seams_set_mols", "distinct molecules");
+
+  /* Two-pass directed H-bond query + fill. */
+  size_t n = 0;
+  expect(seams_directed_hbonds(sys, 3.5, 2.42, 30.0, otype, 1, otype, 1, 2, 1, NULL, 0, &n),
+         SEAMS_OK, "seams_directed_hbonds", "size query");
+  truth(n == 1, "seams_directed_hbonds", "dimer has one directed H-bond");
+  seams_directed_hbond edge;
+  memset(&edge, 0, sizeof edge);
+  edge.size = (uint32_t)sizeof edge;
+  expect(seams_directed_hbonds(sys, 3.5, 2.42, 30.0, otype, 1, otype, 1, 2, 1, &edge, 1, &n),
+         SEAMS_OK, "seams_directed_hbonds", "cached fill");
+  truth(n == 1 && edge.donor == 0 && edge.hydrogen == 1 && edge.acceptor == 3,
+        "seams_directed_hbonds", "cached edge indices match dimer");
+
+  /* Mutating molIDs invalidates the directed H-bond cache. */
+  expect(seams_directed_hbonds(sys, 3.5, 2.42, 30.0, otype, 1, otype, 1, 2, 1, NULL, 0, &n),
+         SEAMS_OK, "seams_directed_hbonds", "re-populate cache");
+  expect(seams_set_mols(sys, mols_same, 6), SEAMS_OK, "seams_set_mols", "merge molecules");
+  edge.size = (uint32_t)sizeof edge;
+  expect(seams_directed_hbonds(sys, 3.5, 2.42, 30.0, otype, 1, otype, 1, 2, 1, &edge, 1, &n),
+         SEAMS_OK, "seams_directed_hbonds", "invalidated after set_mols");
+  truth(n == 0, "seams_directed_hbonds", "exclude_same_mol drops merged dimer");
+
+  /* Restore distinct molecules and verify set_positions invalidates cache. */
+  expect(seams_set_mols(sys, mols_diff, 6), SEAMS_OK, "seams_set_mols", "restore molecules");
+  expect(seams_directed_hbonds(sys, 3.5, 2.42, 30.0, otype, 1, otype, 1, 2, 1, NULL, 0, &n),
+         SEAMS_OK, "seams_directed_hbonds", "size query before move");
+  truth(n == 1, "seams_directed_hbonds", "restored dimer bond");
+  xyz[3 * 3] = 14.0; /* Move O2 far away. */
+  expect(seams_system_set_positions(sys, xyz, 6, NULL, 0), SEAMS_OK,
+         "seams_system_set_positions", "move acceptor away");
+  edge.size = (uint32_t)sizeof edge;
+  expect(seams_directed_hbonds(sys, 3.5, 2.42, 30.0, otype, 1, otype, 1, 2, 1, &edge, 1, &n),
+         SEAMS_OK, "seams_directed_hbonds", "invalidated after set_positions");
+  truth(n == 0, "seams_directed_hbonds", "moved dimer has no H-bond");
+
+  /* RDF / running_cn / density_axis O(1) size query + short buffer + fill parity. */
+  double vol_q = 0.0, vol_f = 0.0;
+  size_t nb_q = 0, nb_f = 0;
+  double r[8], g[8], cn[8], dz[6], drho[6];
+  expect(seams_rdf(sys, 6.0, 8, 1, 1, NULL, NULL, NULL, 0, &nb_q, &vol_q), SEAMS_OK,
+         "seams_rdf", "O(1) size query");
+  expect(seams_rdf(sys, 6.0, 8, 1, 1, r, g, NULL, 4, &nb_f, &vol_f), SEAMS_ERR_RANGE,
+         "seams_rdf", "short buffer rejected");
+  expect(seams_rdf(sys, 6.0, 8, 1, 1, r, g, NULL, 8, &nb_f, &vol_f), SEAMS_OK,
+         "seams_rdf", "full fill");
+  truth(nb_q == 8 && nb_f == 8 && fabs(vol_q - vol_f) < 1e-9, "seams_rdf",
+        "size query volume and bins match fill");
+
+  expect(seams_running_cn(sys, 6.0, 8, 1, 1, NULL, NULL, 0, &nb_q), SEAMS_OK,
+         "seams_running_cn", "O(1) size query");
+  expect(seams_running_cn(sys, 6.0, 8, 1, 1, r, cn, 8, &nb_f), SEAMS_OK,
+         "seams_running_cn", "full fill");
+  truth(nb_q == 8 && nb_f == 8, "seams_running_cn", "size query matches fill");
+
+  expect(seams_density_axis(sys, 1, 6, 2, NULL, NULL, 0, &nb_q), SEAMS_OK,
+         "seams_density_axis", "O(1) size query");
+  expect(seams_density_axis(sys, 1, 6, 2, dz, drho, 6, &nb_f), SEAMS_OK,
+         "seams_density_axis", "full fill");
+  truth(nb_q == 6 && nb_f == 6, "seams_density_axis", "size query matches fill");
+
+  seams_system_destroy(sys);
+}
+
 static int coverage(const char *list) {
   FILE *in = fopen(list, "r");
   if (in == NULL) {
@@ -2807,6 +2892,7 @@ int main(int argc, char **argv) {
   pore_contract();
   cv_contract();
   voronoi_contract();
+  two_pass_cache_contract();
   seams_system_destroy(g_good);
   seams_system_destroy(g_empty);
   seams_system_destroy(g_nan);

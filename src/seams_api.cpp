@@ -406,6 +406,66 @@ std::vector<std::vector<int>> bond_rows(const Cloud &cloud, double cutoff, int t
   return nneigh::neighListO(cutoff, cloud, typ);
 }
 
+struct hbond_edge_internal {
+  int donor = -1;
+  int acceptor = -1;
+  int hydrogen = -1;
+  double d_DA = NAN;
+  double angle = NAN;
+};
+
+struct hbond_edge_cache {
+  bool valid = false;
+  double cutoff = 0.0;
+  int oxygen_type = 0;
+  int hydrogen_type = 0;
+  double dist_cutoff = 0.0;
+  double angle_cutoff = 0.0;
+  bool with_h = false;
+  bool with_geometry = false;
+  std::vector<hbond_edge_internal> edges;
+
+  bool matches(double c, int o_type, int h_type, double d_cut, double a_cut,
+               bool h_flag, bool geom_flag) const noexcept {
+    return valid && cutoff == c && oxygen_type == o_type &&
+           hydrogen_type == h_type && dist_cutoff == d_cut &&
+           angle_cutoff == a_cut && with_h == h_flag &&
+           with_geometry == geom_flag;
+  }
+  void clear() noexcept {
+    valid = false;
+    edges.clear();
+  }
+};
+
+struct directed_hbond_cache {
+  bool valid = false;
+  double pair_cutoff = 0.0;
+  double dist_cutoff = 0.0;
+  double angle_cutoff = 0.0;
+  std::vector<int> donor_types;
+  std::vector<int> acceptor_types;
+  int hydrogen_type = 0;
+  bool exclude_same_mol = true;
+  std::vector<bond::DirectedHydrogenBond> edges;
+
+  bool matches(double p_cut, double d_cut, double a_cut,
+               const std::vector<int> &donors,
+               const std::vector<int> &acceptors, int h_type,
+               bool exclude_mol) const noexcept {
+    return valid && pair_cutoff == p_cut && dist_cutoff == d_cut &&
+           angle_cutoff == a_cut && hydrogen_type == h_type &&
+           exclude_same_mol == exclude_mol && donor_types == donors &&
+           acceptor_types == acceptors;
+  }
+  void clear() noexcept {
+    valid = false;
+    donor_types.clear();
+    acceptor_types.clear();
+    edges.clear();
+  }
+};
+
 } // namespace
 
 struct seams_system : seams_object {
@@ -434,6 +494,16 @@ struct seams_system : seams_object {
   int scratch_type = 0;
   int scratch_typ = 1;
   bool scratch_ready = false;
+  // One-shot size-query caches for two-pass C-API edge getters. Populated on
+  // a NULL-buffer count query and consumed on the matching fill call; cleared
+  // on any frame mutation.
+  hbond_edge_cache hbond_edges_cache;
+  directed_hbond_cache directed_hbonds_cache;
+
+  void clear_query_caches() noexcept {
+    hbond_edges_cache.clear();
+    directed_hbonds_cache.clear();
+  }
 };
 
 namespace {
@@ -885,24 +955,35 @@ seams_status copy_text(const std::string &text, char *buf, size_t cap, size_t *n
   return SEAMS_OK;
 }
 
-rdf::PartialRdf partial_of(const Cloud &cloud, double rmax, int bins, int type_i, int type_j) {
-  int bins_used = bins;
-  if (bins_used <= 0) {
-    bins_used = std::max(1, static_cast<int>(std::lround(rmax / 0.1)));
+int rdf_bins_used(double rmax, int bins) {
+  if (bins > 0) {
+    return bins;
   }
-  int typ = 1;
-  Cloud work = unified_copy(cloud, type_i, typ);
-  const int j = type_j > 0 ? type_j : typ;
-  return rdf::partialRdf(work, typ, j, rmax, bins_used);
+  return std::max(1, static_cast<int>(std::lround(rmax / 0.1)));
 }
 
-struct hbond_edge_internal {
-  int donor = -1;
-  int acceptor = -1;
-  int hydrogen = -1;
-  double d_DA = NAN;
-  double angle = NAN;
-};
+rdf::PartialRdf partial_of(const Cloud &cloud, double rmax, int bins, int type_i, int type_j) {
+  const int bins_used = rdf_bins_used(rmax, bins);
+  int typ = type_i > 0 ? type_i : 1;
+  const Cloud *src = &cloud;
+  Cloud owned;
+  if (type_i <= 0) {
+    const auto &pts = cloud.pts;
+    const int first = cloud.nop > 0 ? pts[0].type : 0;
+    bool uniform = first > 0;
+    for (int i = 1; i < cloud.nop && uniform; ++i) {
+      uniform = pts[static_cast<std::size_t>(i)].type == first;
+    }
+    if (uniform) {
+      typ = first;
+    } else {
+      owned = unified_copy(cloud, type_i, typ);
+      src = &owned;
+    }
+  }
+  const int j = type_j > 0 ? type_j : typ;
+  return rdf::partialRdf(*src, typ, j, rmax, bins_used);
+}
 
 std::vector<hbond_edge_internal>
 hbond_edges_detailed(const Cloud &cloud, double cutoff, int oxygen_type, int hydrogen_type,
@@ -1104,6 +1185,7 @@ static seams_status load_frame(seams_system *sys, const double *xyz, size_t n,
     sys->identity_ids = sequential ? n : 0;
     sys->ready = true;
     sys->scratch_ready = false;
+    sys->clear_query_caches();
     return SEAMS_OK;
   } catch (const std::bad_alloc &) {
     return fail(SEAMS_ERR_NOMEM, "out of memory");
@@ -2662,6 +2744,7 @@ seams_status seams_system_read(seams_system *sys, const char *path, int frame,
     sys->staged_current = false;
     sys->ready = true;
     sys->scratch_ready = false;
+    sys->clear_query_caches();
     return SEAMS_OK;
   } catch (const std::bad_alloc &) {
     return fail(SEAMS_ERR_NOMEM, "out of memory");
@@ -3625,14 +3708,22 @@ seams_status seams_rdf(seams_system *sys, double rmax, int bins, int type_i, int
     return fail(SEAMS_ERR_RANGE, "rmax must be positive");
   }
   try {
+    const auto n_bins = static_cast<std::size_t>(rdf_bins_used(rmax, bins));
+    *n_out = n_bins;
+    if (volume != nullptr) {
+      *volume = nneigh::dumpVolume(sys->cloud);
+    }
+    if (r == nullptr && g == nullptr && count == nullptr) {
+      return SEAMS_OK;
+    }
+    if (cap < n_bins) {
+      return fail(SEAMS_ERR_RANGE, "buffer is short");
+    }
     const auto fair = use_threads();
     const auto gr = partial_of(sys->cloud, rmax, bins, type_i, type_j);
     *n_out = gr.r.size();
     if (volume != nullptr) {
       *volume = gr.volume;
-    }
-    if (r == nullptr && g == nullptr && count == nullptr) {
-      return SEAMS_OK;
     }
     if (cap < gr.r.size()) {
       return fail(SEAMS_ERR_RANGE, "buffer is short");
@@ -3672,14 +3763,19 @@ seams_status seams_running_cn(seams_system *sys, double rmax, int bins, int type
     return fail(SEAMS_ERR_RANGE, "rmax must be positive");
   }
   try {
+    const auto n_bins = static_cast<std::size_t>(rdf_bins_used(rmax, bins));
+    *n_out = n_bins;
+    if (r == nullptr && cn == nullptr) {
+      return SEAMS_OK;
+    }
+    if (cap < n_bins) {
+      return fail(SEAMS_ERR_RANGE, "buffer is short");
+    }
     const auto fair = use_threads();
     const auto gr = partial_of(sys->cloud, rmax, bins, type_i, type_j);
     const double rho = gr.volume > 0.0 ? static_cast<double>(gr.nJ) / gr.volume : 0.0;
     const auto series = rdf::runningCN(gr, rho);
     *n_out = series.size();
-    if (r == nullptr && cn == nullptr) {
-      return SEAMS_OK;
-    }
     if (cap < series.size() || gr.r.size() < series.size()) {
       return fail(SEAMS_ERR_RANGE, "buffer is short");
     }
@@ -3824,13 +3920,33 @@ seams_status seams_hbond_edges(seams_system *sys, double cutoff, int oxygen_type
     const auto fair = use_threads();
     const bool with_h = (fields & SEAMS_HBOND_EDGE_WITH_H) != 0;
     const bool with_geometry = (fields & SEAMS_HBOND_EDGE_WITH_GEOMETRY) != 0;
-    const auto detailed = hbond_edges_detailed(sys->cloud, cutoff, oxygen_type, hydrogen_type,
-                                               dist_cutoff, angle_cutoff, with_h,
-                                               with_geometry);
-    *n_out = detailed.size();
     if (edges == nullptr) {
+      auto detailed = hbond_edges_detailed(sys->cloud, cutoff, oxygen_type, hydrogen_type,
+                                           dist_cutoff, angle_cutoff, with_h, with_geometry);
+      *n_out = detailed.size();
+      auto &cache = sys->hbond_edges_cache;
+      cache.cutoff = cutoff;
+      cache.oxygen_type = oxygen_type;
+      cache.hydrogen_type = hydrogen_type;
+      cache.dist_cutoff = dist_cutoff;
+      cache.angle_cutoff = angle_cutoff;
+      cache.with_h = with_h;
+      cache.with_geometry = with_geometry;
+      cache.edges = std::move(detailed);
+      cache.valid = true;
       return SEAMS_OK;
     }
+    std::vector<hbond_edge_internal> detailed;
+    if (sys->hbond_edges_cache.matches(cutoff, oxygen_type, hydrogen_type, dist_cutoff,
+                                       angle_cutoff, with_h, with_geometry)) {
+      detailed = std::move(sys->hbond_edges_cache.edges);
+      sys->hbond_edges_cache.clear();
+    } else {
+      sys->hbond_edges_cache.clear();
+      detailed = hbond_edges_detailed(sys->cloud, cutoff, oxygen_type, hydrogen_type,
+                                      dist_cutoff, angle_cutoff, with_h, with_geometry);
+    }
+    *n_out = detailed.size();
     if (cap > 0 && edges[0].size < sizeof(uint32_t)) {
       return fail(SEAMS_ERR_ARG, "hbond edge struct size is invalid");
     }
@@ -3913,13 +4029,36 @@ seams_status seams_directed_hbonds(
     }
     const std::vector<int> donors(donor_types, donor_types + n_donor_types);
     const std::vector<int> acceptors(acceptor_types, acceptor_types + n_acceptor_types);
-    const auto detailed = bond::directedHydrogenBonds(
-        sys->cloud, pair_cutoff, dist_cutoff, angle_cutoff, donors, acceptors, hydrogen_type,
-        exclude_same_mol != 0);
-    *n_out = detailed.size();
+    const bool exclude_mol = exclude_same_mol != 0;
     if (edges == nullptr) {
+      auto detailed = bond::directedHydrogenBonds(
+          sys->cloud, pair_cutoff, dist_cutoff, angle_cutoff, donors, acceptors, hydrogen_type,
+          exclude_mol);
+      *n_out = detailed.size();
+      auto &cache = sys->directed_hbonds_cache;
+      cache.pair_cutoff = pair_cutoff;
+      cache.dist_cutoff = dist_cutoff;
+      cache.angle_cutoff = angle_cutoff;
+      cache.donor_types = donors;
+      cache.acceptor_types = acceptors;
+      cache.hydrogen_type = hydrogen_type;
+      cache.exclude_same_mol = exclude_mol;
+      cache.edges = std::move(detailed);
+      cache.valid = true;
       return SEAMS_OK;
     }
+    std::vector<bond::DirectedHydrogenBond> detailed;
+    if (sys->directed_hbonds_cache.matches(pair_cutoff, dist_cutoff, angle_cutoff, donors,
+                                           acceptors, hydrogen_type, exclude_mol)) {
+      detailed = std::move(sys->directed_hbonds_cache.edges);
+      sys->directed_hbonds_cache.clear();
+    } else {
+      sys->directed_hbonds_cache.clear();
+      detailed = bond::directedHydrogenBonds(
+          sys->cloud, pair_cutoff, dist_cutoff, angle_cutoff, donors, acceptors, hydrogen_type,
+          exclude_mol);
+    }
+    *n_out = detailed.size();
     if (cap > 0 && edges[0].size < sizeof(seams_directed_hbond)) {
       return fail(SEAMS_ERR_ARG, "directed hbond struct size is short");
     }
@@ -4151,11 +4290,16 @@ seams_status seams_density_axis(seams_system *sys, int type, int bins, int axis,
                               : 0.0;
       bins_used = std::max(1, static_cast<int>(std::lround(span / 0.1)));
     }
-    const auto density = site::densityZ(sys->cloud, type, bins_used, axis);
-    *n_out = density.z.size();
+    const auto n_bins = static_cast<std::size_t>(std::max(1, bins_used));
+    *n_out = n_bins;
     if (z == nullptr && rho == nullptr) {
       return SEAMS_OK;
     }
+    if (cap < n_bins) {
+      return fail(SEAMS_ERR_RANGE, "buffer is short");
+    }
+    const auto density = site::densityZ(sys->cloud, type, bins_used, axis);
+    *n_out = density.z.size();
     if (cap < density.z.size()) {
       return fail(SEAMS_ERR_RANGE, "buffer is short");
     }
@@ -4967,6 +5111,7 @@ seams_status seams_system_set_positions(seams_system *sys, const double *xyz, si
       sys->cloud.box.swap(sys->spare_box);
       sys->cloud.boxLow.swap(sys->spare_low);
     }
+    sys->clear_query_caches();
     return SEAMS_OK;
   } catch (const std::bad_alloc &) {
     return fail(SEAMS_ERR_NOMEM, "out of memory");
@@ -5108,6 +5253,8 @@ seams_status seams_set_mols(seams_system *sys, const int *mols, size_t len) {
   for (std::size_t i = 0; i < n; ++i) {
     sys->cloud.pts[i].molID = mols[i];
   }
+  sys->scratch_ready = false;
+  sys->clear_query_caches();
   return SEAMS_OK;
 }
 
@@ -5574,13 +5721,7 @@ seams_status seams_msd_curve(const seams_msd *msd, double *lag_time,
     return fail(SEAMS_ERR_STATE, "msd accumulator has no frames");
   }
   try {
-    std::vector<double> lt;
-    std::vector<double> tot;
-    std::vector<double> ax;
-    std::vector<double> lat;
-    std::vector<std::size_t> orig;
-    msd->acc.curve(lt, tot, ax, lat, orig);
-    const std::size_t nl = lt.size();
+    const std::size_t nl = msd->acc.numLags();
     *n_lags = nl;
     if (lag_time == nullptr && total == nullptr && axial == nullptr &&
         lateral == nullptr && n_origins == nullptr) {
@@ -5589,6 +5730,12 @@ seams_status seams_msd_curve(const seams_msd *msd, double *lag_time,
     if (cap < nl) {
       return fail(SEAMS_ERR_RANGE, "msd curve output buffer is short");
     }
+    std::vector<double> lt;
+    std::vector<double> tot;
+    std::vector<double> ax;
+    std::vector<double> lat;
+    std::vector<std::size_t> orig;
+    msd->acc.curve(lt, tot, ax, lat, orig);
     if (lag_time != nullptr && nl > 0) {
       std::copy_n(lt.data(), nl, lag_time);
     }
@@ -5736,12 +5883,7 @@ seams_status seams_hbond_tcf_curve(const seams_hbond_tcf *tcf, double *lag_time,
     return fail(SEAMS_ERR_STATE, "tcf accumulator has no frames");
   }
   try {
-    std::vector<double> lt;
-    std::vector<double> chb;
-    std::vector<double> shb;
-    std::vector<std::size_t> orig;
-    tcf->acc.curve(lt, chb, shb, orig);
-    const std::size_t nl = lt.size();
+    const std::size_t nl = tcf->acc.numLags();
     *n_lags = nl;
     if (lag_time == nullptr && c_intermittent == nullptr &&
         s_continuous == nullptr && n_origins == nullptr) {
@@ -5750,6 +5892,11 @@ seams_status seams_hbond_tcf_curve(const seams_hbond_tcf *tcf, double *lag_time,
     if (cap < nl) {
       return fail(SEAMS_ERR_RANGE, "tcf curve buffer is short");
     }
+    std::vector<double> lt;
+    std::vector<double> chb;
+    std::vector<double> shb;
+    std::vector<std::size_t> orig;
+    tcf->acc.curve(lt, chb, shb, orig);
     if (lag_time != nullptr && nl > 0) {
       std::copy_n(lt.data(), nl, lag_time);
     }
@@ -5902,12 +6049,7 @@ seams_status seams_reorient_curve(const seams_reorient *reorient,
     return fail(SEAMS_ERR_STATE, "reorient accumulator has no frames");
   }
   try {
-    std::vector<double> lt;
-    std::vector<double> c1v;
-    std::vector<double> c2v;
-    std::vector<std::size_t> orig;
-    reorient->acc.curve(lt, c1v, c2v, orig);
-    const std::size_t nl = lt.size();
+    const std::size_t nl = reorient->acc.numLags();
     *n_lags = nl;
     if (lag_time == nullptr && c1 == nullptr && c2 == nullptr &&
         n_origins == nullptr) {
@@ -5916,6 +6058,11 @@ seams_status seams_reorient_curve(const seams_reorient *reorient,
     if (cap < nl) {
       return fail(SEAMS_ERR_RANGE, "reorient curve buffer is short");
     }
+    std::vector<double> lt;
+    std::vector<double> c1v;
+    std::vector<double> c2v;
+    std::vector<std::size_t> orig;
+    reorient->acc.curve(lt, c1v, c2v, orig);
     if (lag_time != nullptr && nl > 0) {
       std::copy_n(lt.data(), nl, lag_time);
     }

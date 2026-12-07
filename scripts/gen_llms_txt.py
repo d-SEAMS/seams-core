@@ -51,18 +51,18 @@ SUMMARY = (
 )
 
 BINDINGS = (
-    ("PydSEAMSlib", "https://github.com/d-SEAMS/PydSEAMSlib",
-     "Install the Python binding with pip install pydseamslib."),
-    ("yodaStruct", "https://github.com/d-SEAMS/yodaStruct",
-     "Clone the Lua and Fennel binding, then run luarocks make in the checkout."),
-    ("dseams-r", "https://github.com/d-SEAMS/dseams-r",
-     "Install the R binding with remotes::install_github(\"d-SEAMS/dseams-r\")."),
-    ("Dseams.jl", "https://github.com/d-SEAMS/Dseams.jl",
-     "Install the Julia binding with Pkg.add(url=\"https://github.com/d-SEAMS/Dseams.jl\")."),
-    ("dseams-rs", "https://github.com/d-SEAMS/dseams-rs",
-     "Install the Rust binding with cargo add dseams."),
-    ("dseams-fortran", "https://github.com/d-SEAMS/dseams-fortran",
-     "Add the Fortran binding as an fpm Git dependency."),
+    ("PydSEAMSlib", "https://python.dseams.info/",
+     "Python binding (https://github.com/d-SEAMS/PydSEAMSlib); install with pip install pydseamslib."),
+    ("yodaStruct", "https://lua.dseams.info/",
+     "Lua and Fennel binding (https://github.com/d-SEAMS/yodaStruct); clone and run luarocks make."),
+    ("dseams-r", "https://r.dseams.info/",
+     "R binding (https://github.com/d-SEAMS/dseams-r); install with remotes::install_github(\"d-SEAMS/dseams-r\")."),
+    ("Dseams.jl", "https://julia.dseams.info/",
+     "Julia binding (https://github.com/d-SEAMS/Dseams.jl); install with Pkg.add(url=\"https://github.com/d-SEAMS/Dseams.jl\")."),
+    ("dseams-rs", "https://rust.dseams.info/",
+     "Rust binding (https://github.com/d-SEAMS/dseams-rs); install with cargo add dseams."),
+    ("dseams-fortran", "https://fortran.dseams.info/",
+     "Fortran binding (https://github.com/d-SEAMS/dseams-fortran); add as an fpm Git dependency."),
 )
 
 PLUMED_PLUGIN = (
