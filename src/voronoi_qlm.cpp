@@ -28,6 +28,19 @@ extern "C" void lc_row_set_clip_bounds(const double *lower, const double *upper)
 
 namespace {
 
+// A buffer that lives with the thread, moved onto the stack for the call so
+// the site loop addresses it like any other local.
+template <typename T>
+struct TlsSlot {
+  T &slot;
+  T buf;
+  explicit TlsSlot(T &slot) : slot(slot), buf(std::move(slot)) {}
+  ~TlsSlot() { slot = std::move(buf); }
+  T &get() { return buf; }
+  TlsSlot(const TlsSlot &) = delete;
+  TlsSlot &operator=(const TlsSlot &) = delete;
+};
+
 // Adjacent faces can compute a shared intersection from opposite directions.
 constexpr double kIntersectionMergeUlps = 64.0;
 // Scale the plane comparison by the offset and the maximum projection.
@@ -1699,10 +1712,10 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   }
   const auto box = nneigh::lammpsBoxToLinkcell(yCloud.box, yCloud.boxLow);
   // The coordinate buffer outlives the frame. clear() keeps its capacity.
-  // A local reference is what the OpenMP team shares. The thread_local
-  // object itself would be a different buffer on each worker.
+  // The slot is moved to the stack so the site loop does not reload it.
   thread_local std::vector<double> xyzStore;
-  auto &xyz = xyzStore;
+  TlsSlot<std::vector<double>> xyzSlot(xyzStore);
+  auto &xyz = xyzSlot.get();
   xyz.clear();
   if (xyz.capacity() < 3 * result.size()) {
     xyz.reserve(3 * result.size());
@@ -1739,7 +1752,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   const bool wrapSafe = gen::plainWrapCertifies(frameBox, maxCoordinate) &&
                         maxCoordinate < frameBox.halfMin * kMaxImageIndex;
   thread_local linkcell::PairCsr nearestStore;
-  auto &nearest = nearestStore;
+  TlsSlot<linkcell::PairCsr> nearestSlot(nearestStore);
+  auto &nearest = nearestSlot.get();
   // The row grid is rebuilt only when the count or the radius changes. A
   // later frame of the same size calls update() on the stored mesh.
   thread_local std::unique_ptr<linkcell::RowGrid> retryGridStore;
@@ -1747,8 +1761,10 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   double retryGridRadius = 0.0;
   thread_local std::vector<std::size_t> offsetStore;
   thread_local std::vector<std::size_t> orderStore;
-  auto &offsets = offsetStore;
-  auto &order = orderStore;
+  TlsSlot<std::vector<std::size_t>> offsetSlot(offsetStore);
+  TlsSlot<std::vector<std::size_t>> orderSlot(orderStore);
+  auto &offsets = offsetSlot.get();
+  auto &order = orderSlot.get();
   if (offsets.size() != result.size() + 1) {
     offsets.resize(result.size() + 1);
   }
@@ -1772,9 +1788,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   thread_local std::vector<std::unique_ptr<IndexedCellClipper>> heldStore;
   thread_local std::vector<NeighSnap> snapStore;
   thread_local std::vector<RetryHint> hintStore;
-  auto &held = heldStore;
-  auto &snaps = snapStore;
-  auto &hints = hintStore;
+  TlsSlot<std::vector<std::unique_ptr<IndexedCellClipper>>> heldSlot(heldStore);
+  TlsSlot<std::vector<NeighSnap>> snapSlot(snapStore);
+  TlsSlot<std::vector<RetryHint>> hintSlot(hintStore);
+  auto &held = heldSlot.get();
+  auto &snaps = snapSlot.get();
+  auto &hints = hintSlot.get();
   if (held.size() != result.size()) {
     held.clear();
     snaps.clear();
@@ -1841,9 +1860,11 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     const bool canQueryRows = wrapSafe && retry && searchRadius < frameBox.halfMin * kMaxImageIndex;
     if (canQueryRows && retryGridRadius < rowRadius) {
       linkcell::RowQuery query;
-      // One density edge. The grid divides each box length by it, so the
-      // bins are sized per axis from the lengths and the density.
-      query.cell_hint = binEdge;
+      // Each box length is divided by one edge, so a long axis gets more
+      // bins. The edge is the larger of the mean spacing and half this
+      // pass: a density edge on a wide search walks cells the cutoff
+      // does not need.
+      query.cell_hint = std::max(binEdge, 0.5 * cutoff);
       query.closed = true;
       // Very thin boxes can exceed LinkCell's image limit at the covering
       // radius. A grid bounded by the current pass still serves its rows.
@@ -1874,11 +1895,14 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     const bool singleImage = !queryRows && wrapSafe &&
                              searchRadius < frameBox.halfMin * kOneImageSafetyFraction;
     std::vector<linkcell::ShiftedPair> pairs;
+    // A long vacuum box is binned at the mean spacing. A filled box keeps
+    // LinkCell's cutoff edge, which already divides each length.
+    const double pairHint = longVacuum ? binEdge : 0.0;
     if (singleImage) {
       linkcell::pairs_within_csr(xyz.data(), result.size(), box, queryRadius, nearest, false,
-                                 {true, true, true}, nullptr, binEdge);
+                                 {true, true, true}, nullptr, pairHint);
     } else if (!queryRows) {
-      pairs = linkcell::pairs_within(xyz.data(), result.size(), box, queryRadius, nullptr, binEdge);
+      pairs = linkcell::pairs_within(xyz.data(), result.size(), box, queryRadius, nullptr, pairHint);
       std::fill(offsets.begin(), offsets.end(), 0);
       for (const auto &pair : pairs) {
         ++offsets[static_cast<std::size_t>(pair.i) + 1];
@@ -1890,27 +1914,34 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
         order[cursor[static_cast<std::size_t>(pairs[p].i)]++] = p;
       }
     }
-
     int pending = 0;
     seams::RegionErrors errors;
 #pragma omp parallel if (yCloud.nop >= kMinParallelSites) reduction(+ : pending)
     {
-      // One set of buffers per worker, reused for every site and every later
-      // frame. reserve happens before the site loop, so the loop itself does
-      // not grow a vector.
-      thread_local std::vector<Vec3> disp;
-      thread_local std::vector<std::size_t> retained;
-      thread_local std::vector<int> who;
-      thread_local std::vector<std::array<int, 3>> shifts;
-      thread_local std::vector<std::vector<Vec3>> vertices;
-      thread_local std::vector<double> areas;
-      thread_local IndexedCellClipper localClip;
-      const auto neighbourBound = static_cast<std::size_t>(yCloud.nop);
-      if (disp.capacity() < neighbourBound) {
-        disp.reserve(neighbourBound);
-        who.reserve(neighbourBound);
-        shifts.reserve(neighbourBound);
-        areas.reserve(neighbourBound);
+      // Capacity stays with the worker. The live vectors are ordinary locals
+      // for the site loop, and a short reserve keeps that loop from growing.
+      struct Scratch {
+        std::vector<Vec3> disp;
+        std::vector<std::size_t> retained;
+        std::vector<int> who;
+        std::vector<std::array<int, 3>> shifts;
+        std::vector<std::vector<Vec3>> vertices;
+        std::vector<double> areas;
+      };
+      thread_local Scratch scratchStore;
+      TlsSlot<Scratch> scratchSlot(scratchStore);
+      auto &disp = scratchSlot.get().disp;
+      auto &retained = scratchSlot.get().retained;
+      auto &who = scratchSlot.get().who;
+      auto &shifts = scratchSlot.get().shifts;
+      auto &vertices = scratchSlot.get().vertices;
+      auto &areas = scratchSlot.get().areas;
+      IndexedCellClipper localClip;
+      if (disp.capacity() < 64) {
+        disp.reserve(64);
+        who.reserve(64);
+        shifts.reserve(64);
+        areas.reserve(64);
       }
       if (retained.capacity() < 64) {
         retained.reserve(64);
@@ -1937,14 +1968,19 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                             !snap.disp.empty();
           const std::size_t firstNew = cont ? snap.disp.size() : 0;
           if (cont) {
-            // Copy into the worker buffers. A swap would park their capacity
-            // in the snap and the next site would allocate again.
-            disp = snap.disp;
-            who = snap.who;
-            shifts = snap.shifts;
+            disp.swap(snap.disp);
+            who.swap(snap.who);
+            shifts.swap(snap.shifts);
+            // The swap leaves the previous site's buffer in the snap. Drop it
+            // so a cell that is not kept cannot resume on that buffer.
             snap.disp.clear();
             snap.who.clear();
             snap.shifts.clear();
+            if (disp.capacity() < 64) {
+              disp.reserve(64);
+              who.reserve(64);
+              shifts.reserve(64);
+            }
           } else {
             disp.clear();
             who.clear();
@@ -2192,12 +2228,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               if (!owned) {
                 held[site] = std::make_unique<IndexedCellClipper>(std::move(localClip));
               }
-              snap.disp = disp;
-              snap.who = who;
-              snap.shifts = shifts;
-              disp.clear();
-              who.clear();
-              shifts.clear();
+              snap.disp.swap(disp);
+              snap.who.swap(who);
+              snap.shifts.swap(shifts);
             }
             ++pending;
             return;
@@ -2264,12 +2297,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             if (!owned) {
               held[site] = std::make_unique<IndexedCellClipper>(std::move(localClip));
             }
-            snap.disp = disp;
-            snap.who = who;
-            snap.shifts = shifts;
-            disp.clear();
-            who.clear();
-            shifts.clear();
+            snap.disp.swap(disp);
+            snap.who.swap(who);
+            snap.shifts.swap(shifts);
           }
         });
       }
