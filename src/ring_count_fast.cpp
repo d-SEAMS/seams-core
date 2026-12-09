@@ -648,10 +648,10 @@ bool algebraicRingCounts(int n, const std::vector<int> &off, const std::vector<i
         maxDegree = degree;
       }
     }
-    // The matrix evaluation matches the join bit for bit. It is the cheaper
-    // of the two only while the atom count stays in this range: on the
-    // 432-atom crystal the contraction is slower than the join, so that
-    // frame stays on the join.
+    // The contraction is the cheaper of the two only while the atom count
+    // stays in this range. On the 432-atom crystal it is slower than the
+    // join, so that frame stays on the join. A few mixed-degree graphs
+    // still differ by one ulp; the join matches the exact rational there.
     if (maxDegree >= 80 && closedRingCounts(n, off, col, wcol, maxRing, out)) {
       return true;
     }
