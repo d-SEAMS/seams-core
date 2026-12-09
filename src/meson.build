@@ -37,6 +37,7 @@ ydslib_sources = files(
   'cutoff_csr.cpp',
   'diamond_cna.cpp',
   'order_parameter.cpp',
+  'coverage_stream.cpp',
   'ozaki.cpp',
   'phase.cpp',
   'pntCorrespondence.cpp',

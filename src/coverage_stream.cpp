@@ -1,0 +1,692 @@
+//-----------------------------------------------------------------------------------
+// d-SEAMS - Deferred Structural Elucidation Analysis for Molecular Simulations
+//
+// Copyright (c) 2018--present d-SEAMS core team
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the MIT License as published by
+// the Open Source Initiative.
+//
+// A copy of the MIT License is included in the LICENSE file of this repository.
+// You should have received a copy of the MIT License along with this program.
+// If not, see <https://opensource.org/licenses/MIT>.
+//-----------------------------------------------------------------------------------
+
+#include <order_parameter.hpp>
+
+#include <franzblau.hpp>
+#include <generic.hpp>
+#include <neighbours.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+#if defined(__x86_64__)
+#include <immintrin.h>
+#define SEAMS_COVERAGE_AVX512 1
+#endif
+
+namespace {
+
+struct V3 {
+  double x;
+  double y;
+  double z;
+};
+
+struct Plane {
+  double xy;
+  double xz;
+  double yz;
+};
+
+struct Acc {
+  double xy = 0.0;
+  double xz = 0.0;
+  double yz = 0.0;
+  std::int64_t n3 = 0;
+  std::int64_t n4 = 0;
+  std::int64_t n5 = 0;
+  std::int64_t n6 = 0;
+};
+
+Plane cross(V3 a, V3 b) {
+  return {a.x * b.y - a.y * b.x, a.x * b.z - a.z * b.x, a.y * b.z - a.z * b.y};
+}
+
+Plane addp(Plane a, Plane b) {
+  return {a.xy + b.xy, a.xz + b.xz, a.yz + b.yz};
+}
+
+void add_ring(Acc &a, const V3 *r, int k) {
+  double xy = 0.0;
+  double xz = 0.0;
+  double yz = 0.0;
+  for (int i = 0; i < k; ++i) {
+    const int j = (i + 1 == k) ? 0 : i + 1;
+    xy += (r[j].x + r[i].x) * (r[j].y - r[i].y);
+    xz += (r[j].x + r[i].x) * (r[j].z - r[i].z);
+    yz += (r[j].y + r[i].y) * (r[j].z - r[i].z);
+  }
+  a.xy += std::fabs(xy);
+  a.xz += std::fabs(xz);
+  a.yz += std::fabs(yz);
+}
+
+struct GroupSum {
+  double xy;
+  double xz;
+  double yz;
+  std::int64_t n;
+};
+
+GroupSum pentagon_scalar(const int *lid, const double *lxy, const double *lxz, const double *lyz,
+                         int nl, const int *rid, const double *rxy, const double *rxz,
+                         const double *ryz, int nr, const std::uint64_t *bits, int words) {
+  auto has = [&](int i, int j) {
+    return (bits[static_cast<std::size_t>(i) * static_cast<std::size_t>(words) +
+                 (static_cast<unsigned>(j) >> 6)] >>
+            (static_cast<unsigned>(j) & 63u)) &
+           1ull;
+  };
+  GroupSum s{0.0, 0.0, 0.0, 0};
+  for (int i = 0; i < nl; ++i) {
+    const int a = lid[i];
+    for (int c = 0; c < nr; ++c) {
+      if (has(a, rid[c])) {
+        continue;
+      }
+      s.xy += std::fabs(lxy[i] + rxy[c]);
+      s.xz += std::fabs(lxz[i] + rxz[c]);
+      s.yz += std::fabs(lyz[i] + ryz[c]);
+      ++s.n;
+    }
+  }
+  return s;
+}
+
+#ifdef SEAMS_COVERAGE_AVX512
+#pragma GCC push_options
+#pragma GCC target("avx512f,avx512dq,avx512vl,avx512bw,avx512cd,fma,bmi,bmi2")
+__attribute__((target("avx512f,avx512dq,avx512vl,avx512bw,avx512cd,fma,bmi,bmi2"), always_inline)) inline GroupSum
+pentagon_avx(const int *lid, const double *lxy, const double *lxz, const double *lyz, int nl,
+             const int *rid, const double *rxy, const double *rxz, const double *ryz, int nr,
+             const std::uint64_t *bits, int words) {
+  auto has = [&](int i, int j) {
+    return (bits[static_cast<std::size_t>(i) * static_cast<std::size_t>(words) +
+                 (static_cast<unsigned>(j) >> 6)] >>
+            (static_cast<unsigned>(j) & 63u)) &
+           1ull;
+  };
+  const __m512i keep = _mm512_set1_epi64(0x7fffffffffffffffLL);
+  GroupSum s{0.0, 0.0, 0.0, 0};
+  auto absd = [&](__m512d v) {
+    return _mm512_castsi512_pd(_mm512_and_si512(_mm512_castpd_si512(v), keep));
+  };
+  for (int i = 0; i < nl; ++i) {
+    const __m512d fx = _mm512_set1_pd(lxy[i]);
+    const __m512d fy = _mm512_set1_pd(lxz[i]);
+    const __m512d fz = _mm512_set1_pd(lyz[i]);
+    __m512d sx = _mm512_setzero_pd();
+    __m512d sy = _mm512_setzero_pd();
+    __m512d sz = _mm512_setzero_pd();
+    const int a = lid[i];
+    const std::uint64_t *row =
+        bits + static_cast<std::size_t>(a) * static_cast<std::size_t>(words);
+    int c = 0;
+    alignas(64) long widx[8];
+    alignas(64) long sh[8];
+    for (; c + 8 <= nr; c += 8) {
+      for (int k = 0; k < 8; ++k) {
+        const unsigned id = static_cast<unsigned>(rid[c + k]);
+        widx[k] = static_cast<long>(id >> 6);
+        sh[k] = static_cast<long>(id & 63u);
+      }
+      const __m512i gathered = _mm512_i64gather_epi64(_mm512_load_si512(widx), row, 8);
+      const __m512i bitv = _mm512_sllv_epi64(_mm512_set1_epi64(1), _mm512_load_si512(sh));
+      const __mmask8 adj = _mm512_test_epi64_mask(gathered, bitv);
+      const __mmask8 m = static_cast<__mmask8>(adj ^ 0xff);
+      const __m512d vx = absd(_mm512_add_pd(fx, _mm512_loadu_pd(rxy + c)));
+      const __m512d vy = absd(_mm512_add_pd(fy, _mm512_loadu_pd(rxz + c)));
+      const __m512d vz = absd(_mm512_add_pd(fz, _mm512_loadu_pd(ryz + c)));
+      sx = _mm512_mask_add_pd(sx, m, sx, vx);
+      sy = _mm512_mask_add_pd(sy, m, sy, vy);
+      sz = _mm512_mask_add_pd(sz, m, sz, vz);
+      s.n += __builtin_popcount(static_cast<unsigned>(m));
+    }
+    s.xy += _mm512_reduce_add_pd(sx);
+    s.xz += _mm512_reduce_add_pd(sy);
+    s.yz += _mm512_reduce_add_pd(sz);
+    for (; c < nr; ++c) {
+      if (has(a, rid[c])) {
+        continue;
+      }
+      s.xy += std::fabs(lxy[i] + rxy[c]);
+      s.xz += std::fabs(lxz[i] + rxz[c]);
+      s.yz += std::fabs(lyz[i] + ryz[c]);
+      ++s.n;
+    }
+  }
+  return s;
+}
+#pragma GCC pop_options
+#endif
+
+template <typename Sum>
+void add_source_pentagons(Acc &acc, const std::vector<int> &L2,
+                          const std::vector<std::vector<int>> &arms, const std::vector<V3> &image,
+                          const std::uint64_t *bits, int words, Sum &&sum_pairs) {
+  auto has = [&](int i, int j) {
+    return (bits[static_cast<std::size_t>(i) * static_cast<std::size_t>(words) +
+                 (static_cast<unsigned>(j) >> 6)] >>
+            (static_cast<unsigned>(j) & 63u)) &
+           1ull;
+  };
+  std::vector<int> left, right, lid, rid;
+  std::vector<double> lxy, lxz, lyz, rxy, rxz, ryz;
+  for (std::size_t pi = 0; pi < L2.size(); ++pi) {
+    const int p = L2[pi];
+    const auto &ap = arms[static_cast<std::size_t>(p)];
+    if (ap.empty()) {
+      continue;
+    }
+    const V3 P = image[static_cast<std::size_t>(p)];
+    for (std::size_t qi = pi + 1; qi < L2.size(); ++qi) {
+      const int q = L2[qi];
+      if (!has(p, q)) {
+        continue;
+      }
+      const auto &aq = arms[static_cast<std::size_t>(q)];
+      const V3 Q = image[static_cast<std::size_t>(q)];
+      const Plane K = cross(P, Q);
+      left.clear();
+      right.clear();
+      for (int a : ap) {
+        if (!has(a, q)) {
+          left.push_back(a);
+        }
+      }
+      for (int c : aq) {
+        if (!has(p, c)) {
+          right.push_back(c);
+        }
+      }
+      if (left.empty() || right.empty()) {
+        continue;
+      }
+      lid.clear();
+      rid.clear();
+      lxy.clear();
+      lxz.clear();
+      lyz.clear();
+      rxy.clear();
+      rxz.clear();
+      ryz.clear();
+      for (int a : left) {
+        const Plane fa = cross(image[static_cast<std::size_t>(a)], P);
+        lid.push_back(a);
+        lxy.push_back(fa.xy);
+        lxz.push_back(fa.xz);
+        lyz.push_back(fa.yz);
+      }
+      for (int c : right) {
+        const Plane gc = addp(cross(Q, image[static_cast<std::size_t>(c)]), K);
+        rid.push_back(c);
+        rxy.push_back(gc.xy);
+        rxz.push_back(gc.xz);
+        ryz.push_back(gc.yz);
+      }
+      const GroupSum g = sum_pairs(lid.data(), lxy.data(), lxz.data(), lyz.data(),
+                                   static_cast<int>(lid.size()), rid.data(), rxy.data(), rxz.data(),
+                                   ryz.data(), static_cast<int>(rid.size()), bits, words);
+      acc.xy += g.xy;
+      acc.xz += g.xz;
+      acc.yz += g.yz;
+      acc.n5 += g.n;
+    }
+  }
+}
+
+#ifdef SEAMS_COVERAGE_AVX512
+#pragma GCC push_options
+#pragma GCC target("avx512f,avx512dq,avx512vl,avx512bw,avx512cd,fma,bmi,bmi2")
+void add_source_pentagons_avx(Acc &acc, const std::vector<int> &L2,
+                              const std::vector<std::vector<int>> &arms, const std::vector<V3> &image,
+                              const std::uint64_t *bits, int words) {
+  auto has = [&](int i, int j) {
+    return (bits[static_cast<std::size_t>(i) * static_cast<std::size_t>(words) +
+                 (static_cast<unsigned>(j) >> 6)] >>
+            (static_cast<unsigned>(j) & 63u)) &
+           1ull;
+  };
+  std::vector<int> left, right, lid, rid;
+  std::vector<double> lxy, lxz, lyz, rxy, rxz, ryz;
+  for (std::size_t pi = 0; pi < L2.size(); ++pi) {
+    const int p = L2[pi];
+    const auto &ap = arms[static_cast<std::size_t>(p)];
+    if (ap.empty()) {
+      continue;
+    }
+    const V3 P = image[static_cast<std::size_t>(p)];
+    for (std::size_t qi = pi + 1; qi < L2.size(); ++qi) {
+      const int q = L2[qi];
+      if (!has(p, q)) {
+        continue;
+      }
+      const auto &aq = arms[static_cast<std::size_t>(q)];
+      const V3 Q = image[static_cast<std::size_t>(q)];
+      const Plane K = cross(P, Q);
+      left.clear();
+      right.clear();
+      for (int a : ap) {
+        if (!has(a, q)) {
+          left.push_back(a);
+        }
+      }
+      for (int c : aq) {
+        if (!has(p, c)) {
+          right.push_back(c);
+        }
+      }
+      if (left.empty() || right.empty()) {
+        continue;
+      }
+      lid.clear();
+      rid.clear();
+      lxy.clear();
+      lxz.clear();
+      lyz.clear();
+      rxy.clear();
+      rxz.clear();
+      ryz.clear();
+      for (int a : left) {
+        const Plane fa = cross(image[static_cast<std::size_t>(a)], P);
+        lid.push_back(a);
+        lxy.push_back(fa.xy);
+        lxz.push_back(fa.xz);
+        lyz.push_back(fa.yz);
+      }
+      for (int c : right) {
+        const Plane gc = addp(cross(Q, image[static_cast<std::size_t>(c)]), K);
+        rid.push_back(c);
+        rxy.push_back(gc.xy);
+        rxz.push_back(gc.xz);
+        ryz.push_back(gc.yz);
+      }
+      const GroupSum g = pentagon_avx(lid.data(), lxy.data(), lxz.data(), lyz.data(),
+                                      static_cast<int>(lid.size()), rid.data(), rxy.data(),
+                                      rxz.data(), ryz.data(), static_cast<int>(rid.size()), bits, words);
+      acc.xy += g.xy;
+      acc.xz += g.xz;
+      acc.yz += g.yz;
+      acc.n5 += g.n;
+    }
+  }
+}
+#pragma GCC pop_options
+#endif
+
+void add_source_pentagons_scalar(Acc &acc, const std::vector<int> &L2,
+                                 const std::vector<std::vector<int>> &arms,
+                                 const std::vector<V3> &image, const std::uint64_t *bits, int words) {
+  add_source_pentagons(acc, L2, arms, image, bits, words,
+                       [](const int *lid, const double *lxy, const double *lxz, const double *lyz,
+                          int nl, const int *rid, const double *rxy, const double *rxz,
+                          const double *ryz, int nr, const std::uint64_t *row, int w) {
+                         return pentagon_scalar(lid, lxy, lxz, lyz, nl, rid, rxy, rxz, ryz, nr, row, w);
+                       });
+}
+
+int max_degree(const std::vector<int> &offsets) {
+  int maxDeg = 0;
+  if (offsets.size() < 2) {
+    return 0;
+  }
+  const int n = static_cast<int>(offsets.size()) - 1;
+  for (int i = 0; i < n; ++i) {
+    const int deg = offsets[static_cast<std::size_t>(i) + 1] - offsets[static_cast<std::size_t>(i)];
+    if (deg > maxDeg) {
+      maxDeg = deg;
+    }
+  }
+  return maxDeg;
+}
+
+// Same degree that seams_rings_find treats as too wide to store.
+constexpr int kDenseDegree = 64;
+
+} // namespace
+
+topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud, const std::vector<int> &offsets,
+    const std::vector<int> &cols, int maxDepth) {
+  if (maxDepth < 3 || maxDepth > 6) {
+    throw std::invalid_argument("streaming coverage depth must be from 3 to 6");
+  }
+  const int n = yCloud.nop;
+  if (n < 0 || static_cast<int>(yCloud.pts.size()) < n) {
+    throw std::invalid_argument("coverage cloud has fewer points than nop");
+  }
+  if (n == 0) {
+    return {};
+  }
+  if (static_cast<int>(offsets.size()) != n + 1 || offsets.front() != 0 ||
+      offsets.back() != static_cast<int>(cols.size())) {
+    throw std::invalid_argument("coverage neighbour CSR does not match the cloud");
+  }
+
+  const int words = (n + 63) >> 6;
+  std::vector<std::uint64_t> bits(static_cast<std::size_t>(n) * static_cast<std::size_t>(words), 0);
+  auto setb = [&](int i, int j) {
+    bits[static_cast<std::size_t>(i) * static_cast<std::size_t>(words) +
+         (static_cast<unsigned>(j) >> 6)] |=
+        1ull << (static_cast<unsigned>(j) & 63u);
+  };
+  auto has = [&](int i, int j) {
+    return (bits[static_cast<std::size_t>(i) * static_cast<std::size_t>(words) +
+                 (static_cast<unsigned>(j) >> 6)] >>
+            (static_cast<unsigned>(j) & 63u)) &
+           1ull;
+  };
+  for (int i = 0; i < n; ++i) {
+    const int begin = offsets[static_cast<std::size_t>(i)];
+    const int end = offsets[static_cast<std::size_t>(i) + 1];
+    for (int k = begin; k < end; ++k) {
+      const int j = cols[static_cast<std::size_t>(k)];
+      if (j == i || j < 0 || j >= n) {
+        continue;
+      }
+      setb(i, j);
+    }
+  }
+
+  std::vector<std::uint64_t> near;
+  if (maxDepth >= 6) {
+    near.assign(static_cast<std::size_t>(n) * static_cast<std::size_t>(words), 0);
+    std::vector<std::uint64_t> row(static_cast<std::size_t>(words), 0);
+    for (int i = 0; i < n; ++i) {
+      std::fill(row.begin(), row.end(), 0);
+      const int begin = offsets[static_cast<std::size_t>(i)];
+      const int end = offsets[static_cast<std::size_t>(i) + 1];
+      for (int k = begin; k < end; ++k) {
+        const int j = cols[static_cast<std::size_t>(k)];
+        if (j < 0 || j >= n) {
+          continue;
+        }
+        for (int w = 0; w < words; ++w) {
+          row[static_cast<std::size_t>(w)] |=
+              bits[static_cast<std::size_t>(j) * static_cast<std::size_t>(words) +
+                   static_cast<std::size_t>(w)];
+        }
+        row[static_cast<unsigned>(j) >> 6] |= 1ull << (static_cast<unsigned>(j) & 63u);
+      }
+      for (int w = 0; w < words; ++w) {
+        near[static_cast<std::size_t>(i) * static_cast<std::size_t>(words) +
+             static_cast<std::size_t>(w)] = row[static_cast<std::size_t>(w)];
+      }
+    }
+  }
+  auto within2 = [&](int i, int j) {
+    return (near[static_cast<std::size_t>(i) * static_cast<std::size_t>(words) +
+                 (static_cast<unsigned>(j) >> 6)] >>
+            (static_cast<unsigned>(j) & 63u)) &
+           1ull;
+  };
+
+  const gen::FracBox box = gen::makeFracBox(yCloud);
+  std::vector<V3> image(static_cast<std::size_t>(n));
+  std::vector<char> have(static_cast<std::size_t>(n), 0);
+  std::vector<int> lvl(static_cast<std::size_t>(n), -1);
+  std::vector<int> touched;
+  std::vector<std::vector<int>> arms(static_cast<std::size_t>(n));
+  std::vector<int> L1, L2, L3;
+  Acc acc;
+#ifdef SEAMS_COVERAGE_AVX512
+  const bool use_avx = __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512dq") &&
+                       __builtin_cpu_supports("avx512vl") && __builtin_cpu_supports("avx512bw") &&
+                       __builtin_cpu_supports("avx512cd") && __builtin_cpu_supports("bmi2");
+#else
+  const bool use_avx = false;
+#endif
+  (void)use_avx;
+
+  auto at = [&](int src, int v) -> V3 {
+    if (!have[static_cast<std::size_t>(v)]) {
+      const auto &o = yCloud.pts[static_cast<std::size_t>(src)];
+      const auto &p = yCloud.pts[static_cast<std::size_t>(v)];
+      const auto dr = gen::fracDelta(box, o.x, o.y, o.z, p.x, p.y, p.z);
+      image[static_cast<std::size_t>(v)] = {-dr[0], -dr[1], -dr[2]};
+      have[static_cast<std::size_t>(v)] = 1;
+    }
+    return image[static_cast<std::size_t>(v)];
+  };
+
+  for (int src = 0; src < n; ++src) {
+    for (int v : touched) {
+      lvl[static_cast<std::size_t>(v)] = -1;
+      have[static_cast<std::size_t>(v)] = 0;
+    }
+    touched.clear();
+    lvl[static_cast<std::size_t>(src)] = 0;
+    touched.push_back(src);
+    for (std::size_t qi = 0; qi < touched.size(); ++qi) {
+      const int u = touched[qi];
+      if (lvl[static_cast<std::size_t>(u)] == 3) {
+        continue;
+      }
+      const int ub = offsets[static_cast<std::size_t>(u)];
+      const int ue = offsets[static_cast<std::size_t>(u) + 1];
+      for (int k = ub; k < ue; ++k) {
+        const int w = cols[static_cast<std::size_t>(k)];
+        if (w < 0 || w >= n) {
+          continue;
+        }
+        if (lvl[static_cast<std::size_t>(w)] < 0) {
+          lvl[static_cast<std::size_t>(w)] = lvl[static_cast<std::size_t>(u)] + 1;
+          touched.push_back(w);
+        }
+      }
+    }
+    for (int v : touched) {
+      if (v < src) {
+        lvl[static_cast<std::size_t>(v)] = -1;
+      }
+    }
+    L1.clear();
+    L2.clear();
+    L3.clear();
+    for (int v : touched) {
+      const int d = lvl[static_cast<std::size_t>(v)];
+      if (d == 1) {
+        L1.push_back(v);
+      } else if (d == 2) {
+        L2.push_back(v);
+      } else if (d == 3 && maxDepth >= 6) {
+        L3.push_back(v);
+      }
+    }
+    std::sort(L1.begin(), L1.end());
+    std::sort(L2.begin(), L2.end());
+    std::sort(L3.begin(), L3.end());
+
+    if (maxDepth >= 3) {
+      for (std::size_t i = 0; i < L1.size(); ++i) {
+        const int a = L1[i];
+        for (std::size_t j = i + 1; j < L1.size(); ++j) {
+          const int b = L1[j];
+          if (!has(a, b)) {
+            continue;
+          }
+          const V3 ring[3] = {{0, 0, 0}, at(src, a), at(src, b)};
+          add_ring(acc, ring, 3);
+          ++acc.n3;
+        }
+      }
+    }
+    if (maxDepth >= 4) {
+      for (int b : L2) {
+        auto &ar = arms[static_cast<std::size_t>(b)];
+        ar.clear();
+        for (int a : L1) {
+          if (has(a, b)) {
+            ar.push_back(a);
+          }
+        }
+      }
+      for (int b : L2) {
+        auto &ar = arms[static_cast<std::size_t>(b)];
+        const V3 B = at(src, b);
+        for (std::size_t i = 0; i < ar.size(); ++i) {
+          for (std::size_t j = i + 1; j < ar.size(); ++j) {
+            const int a = ar[i];
+            const int c = ar[j];
+            if (has(a, c)) {
+              continue;
+            }
+            const V3 ring[4] = {{0, 0, 0}, at(src, a), B, at(src, c)};
+            add_ring(acc, ring, 4);
+            ++acc.n4;
+          }
+        }
+      }
+    }
+    if (maxDepth >= 5) {
+      for (int a : L1) {
+        (void)at(src, a);
+      }
+      for (int b : L2) {
+        (void)at(src, b);
+      }
+#ifdef SEAMS_COVERAGE_AVX512
+      if (use_avx) {
+        add_source_pentagons_avx(acc, L2, arms, image, bits.data(), words);
+      } else
+#endif
+      {
+        add_source_pentagons_scalar(acc, L2, arms, image, bits.data(), words);
+      }
+    }
+    if (maxDepth >= 6 && !L3.empty()) {
+      for (int p : L3) {
+        struct Arm {
+          int a;
+          int b;
+        };
+        std::vector<Arm> ap;
+        for (int b : L2) {
+          if (!has(b, p)) {
+            continue;
+          }
+          for (int a : arms[static_cast<std::size_t>(b)]) {
+            ap.push_back({a, b});
+          }
+        }
+        std::vector<int> used;
+        std::vector<std::vector<int>> by(static_cast<std::size_t>(n));
+        for (const Arm arm : ap) {
+          auto &bucket = by[static_cast<std::size_t>(arm.b)];
+          if (bucket.empty()) {
+            used.push_back(arm.b);
+          }
+          bucket.push_back(arm.a);
+        }
+        const V3 P = at(src, p);
+        for (std::size_t i = 0; i < used.size(); ++i) {
+          const int b = used[i];
+          for (std::size_t j = i + 1; j < used.size(); ++j) {
+            const int b2 = used[j];
+            if (has(b, b2)) {
+              continue;
+            }
+            for (int a : by[static_cast<std::size_t>(b)]) {
+              if (within2(a, b2)) {
+                continue;
+              }
+              for (int a2 : by[static_cast<std::size_t>(b2)]) {
+                if (a == a2 || has(a, a2) || within2(b, a2)) {
+                  continue;
+                }
+                const V3 ring[6] = {{0, 0, 0}, at(src, a), at(src, b), P, at(src, b2), at(src, a2)};
+                add_ring(acc, ring, 6);
+                ++acc.n6;
+              }
+            }
+          }
+        }
+      }
+    }
+    for (int b : L2) {
+      arms[static_cast<std::size_t>(b)].clear();
+    }
+  }
+
+  topoparam::PrimitiveRingCoverage out;
+  out.xy = acc.xy * 0.5;
+  out.xz = acc.xz * 0.5;
+  out.yz = acc.yz * 0.5;
+  out.n3 = acc.n3;
+  out.n4 = acc.n4;
+  out.n5 = acc.n5;
+  out.n6 = acc.n6;
+  return out;
+}
+
+std::vector<double> topoparam::calcCoverageArea(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff, int maxDepth,
+    double sheetArea) {
+  if (!(sheetArea > 0.0) || !std::isfinite(sheetArea)) {
+    throw std::invalid_argument("coverage sheet area must be positive");
+  }
+  if (maxDepth < 3 || maxDepth > 12) {
+    throw std::invalid_argument("coverage depth must be from 3 to 12");
+  }
+  if (!(cutoff > 0.0) || !std::isfinite(cutoff)) {
+    throw std::invalid_argument("coverage cutoff must be positive");
+  }
+  std::vector<int> offsets;
+  std::vector<int> cols;
+  if (!nneigh::orthoFullCsr(yCloud, nullptr, cutoff, offsets, cols, false)) {
+    throw std::invalid_argument("coverage needs a periodic box");
+  }
+  const int maxDeg = max_degree(offsets);
+  // The stored ring list is what projAreaSingleRing sums, so a frame whose
+  // rings fit keeps that sum bit for bit. Past the stored limit the three
+  // areas are summed while the rings are counted. The packed size counter
+  // walks every candidate, so the decision uses the shell census instead.
+  if (maxDeg > kDenseDegree && maxDepth <= 6) {
+    const int n = static_cast<int>(offsets.size()) - 1;
+    std::vector<std::vector<int>> rows(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) {
+      const int a = offsets[static_cast<std::size_t>(i)];
+      const int b = offsets[static_cast<std::size_t>(i) + 1];
+      auto &row = rows[static_cast<std::size_t>(i)];
+      row.reserve(static_cast<std::size_t>(std::max(b - a, 0)) + 1);
+      row.push_back(i);
+      if (a >= 0 && b >= a && b <= static_cast<int>(cols.size())) {
+        row.insert(row.end(), cols.begin() + a, cols.begin() + b);
+      }
+    }
+    const std::vector<int> hist = primitive::ringCensusCounts(rows, maxDepth);
+    std::size_t total = 0;
+    bool over = false;
+    for (int count : hist) {
+      if (count < 0) {
+        over = true;
+        break;
+      }
+      total += static_cast<std::size_t>(count);
+    }
+    constexpr std::size_t kStoredRingLimit = 50000000;
+    if (over || total > kStoredRingLimit) {
+      const PrimitiveRingCoverage sum = primitiveRingCoverage(yCloud, offsets, cols, maxDepth);
+      const double scale = 100.0 / sheetArea;
+      return {sum.xy * scale, sum.xz * scale, sum.yz * scale};
+    }
+  }
+  const auto rings = primitive::ringNetwork(offsets, cols, maxDepth);
+  return calcCoverageArea(yCloud, rings, sheetArea);
+}

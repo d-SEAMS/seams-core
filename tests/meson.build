@@ -50,6 +50,7 @@ test_sources = {
   'domain': 'test_domain.cpp',
   'generic': 'test_generic.cpp',
   'order_parameter': 'test_order_parameter.cpp',
+  'bcc_coverage': 'test_bcc_coverage.cpp',
   'phase': 'test_phase.cpp',
   'rdf': 'test_rdf.cpp',
   'rdf2d': 'test_rdf2d.cpp',
