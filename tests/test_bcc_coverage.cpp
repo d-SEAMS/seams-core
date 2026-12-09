@@ -6,7 +6,9 @@
 #include <neighbours.hpp>
 #include <order_parameter.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cmath>
 #include <vector>
 
@@ -51,7 +53,7 @@ molSys::PointCloud<molSys::Point<double>, double> bccCloud(int cells) {
 
 void require_close(double got, double want) {
   const double scale = std::max(1.0, std::abs(want));
-  REQUIRE_THAT(got, Catch::Matchers::WithinAbs(want, 1e-9 * scale));
+  REQUIRE_THAT(got, Catch::Matchers::WithinAbs(want, 1e-12 * scale));
 }
 
 } // namespace
@@ -148,4 +150,45 @@ TEST_CASE("body-centred rings of size 3 to 6 keep their projected area", "[cover
   require_close(streamed.xy / sheet * 100.0, listed[0]);
   require_close(streamed.xz / sheet * 100.0, listed[1]);
   require_close(streamed.yz / sheet * 100.0, listed[2]);
+}
+
+TEST_CASE("a dense cutoff frame streams the same rings the stored list holds", "[coverage][bcc]") {
+  auto cloud = bccCloud(6);
+  REQUIRE(cloud.nop == 432);
+  constexpr double cutoff = 2.75;
+  constexpr int depth = 4;
+  const double sheet = cloud.box[0] * cloud.box[1];
+  std::vector<int> offsets;
+  std::vector<int> cols;
+  REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, cutoff, offsets, cols, false));
+  int maxDegree = 0;
+  for (int i = 0; i < cloud.nop; ++i) {
+    maxDegree = std::max(maxDegree, offsets[i + 1] - offsets[i]);
+  }
+  REQUIRE(maxDegree > 64);
+
+  const auto rings = primitive::ringNetwork(offsets, cols, depth);
+  std::int64_t counts[7] = {0, 0, 0, 0, 0, 0, 0};
+  for (const auto &ring : rings) {
+    ++counts[ring.size()];
+  }
+  const auto streamed = topoparam::primitiveRingCoverage(cloud, offsets, cols, depth);
+  REQUIRE(streamed.n3 == counts[3]);
+  REQUIRE(streamed.n4 == counts[4]);
+  REQUIRE(streamed.n5 == 0);
+  REQUIRE(streamed.n6 == 0);
+  REQUIRE(counts[3] == 240192);
+  REQUIRE(counts[4] == 1147608);
+  const auto listed = topoparam::calcCoverageArea(cloud, rings, sheet);
+  const auto stored = topoparam::calcCoverageArea(cloud, cutoff, depth, sheet);
+  REQUIRE(stored == listed);
+
+  const auto forced = topoparam::calcCoverageArea(cloud, cutoff, depth, sheet, 0);
+  const double scale = 100.0 / sheet;
+  REQUIRE(forced[0] == streamed.xy * scale);
+  REQUIRE(forced[1] == streamed.xz * scale);
+  REQUIRE(forced[2] == streamed.yz * scale);
+  require_close(forced[0], listed[0]);
+  require_close(forced[1], listed[1]);
+  require_close(forced[2], listed[2]);
 }

@@ -444,6 +444,8 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
   std::vector<int> touched;
   std::vector<std::vector<int>> arms(static_cast<std::size_t>(n));
   std::vector<int> L1, L2, L3;
+  std::vector<std::vector<int>> by(static_cast<std::size_t>(n));
+  std::vector<int> used;
   Acc acc;
 #ifdef SEAMS_COVERAGE_AVX512
   const bool use_avx = __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512dq") &&
@@ -585,8 +587,7 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
             ap.push_back({a, b});
           }
         }
-        std::vector<int> used;
-        std::vector<std::vector<int>> by(static_cast<std::size_t>(n));
+        used.clear();
         for (const Arm arm : ap) {
           auto &bucket = by[static_cast<std::size_t>(arm.b)];
           if (bucket.empty()) {
@@ -617,6 +618,9 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
             }
           }
         }
+        for (int b : used) {
+          by[static_cast<std::size_t>(b)].clear();
+        }
       }
     }
     for (int b : L2) {
@@ -637,7 +641,7 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
 
 std::vector<double> topoparam::calcCoverageArea(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff, int maxDepth,
-    double sheetArea) {
+    double sheetArea, std::size_t storedRingLimit) {
   if (!(sheetArea > 0.0) || !std::isfinite(sheetArea)) {
     throw std::invalid_argument("coverage sheet area must be positive");
   }
@@ -680,8 +684,7 @@ std::vector<double> topoparam::calcCoverageArea(
       }
       total += static_cast<std::size_t>(count);
     }
-    constexpr std::size_t kStoredRingLimit = 50000000;
-    if (over || total > kStoredRingLimit) {
+    if (over || total > storedRingLimit) {
       const PrimitiveRingCoverage sum = primitiveRingCoverage(yCloud, offsets, cols, maxDepth);
       const double scale = 100.0 / sheetArea;
       return {sum.xy * scale, sum.xz * scale, sum.yz * scale};

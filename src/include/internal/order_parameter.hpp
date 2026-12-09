@@ -96,10 +96,11 @@ PrimitiveRingCoverage primitiveRingCoverage(
 //! Coverage area% of the cutoff primitive rings. The same three percentages
 //! as calcCoverageArea on the ring list, and the same bits when that list
 //! fits. A frame with more primitive rings than the stored list keeps is
-//! summed while those rings are counted.
+//! summed while those rings are counted. storedRingLimit is that list size.
 std::vector<double>
 calcCoverageArea(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-                 double cutoff, int maxDepth, double sheetArea);
+                 double cutoff, int maxDepth, double sheetArea,
+                 std::size_t storedRingLimit = 50000000);
 
 //! Calculates the projected area on the XY, YZ and XZ planes
 std::vector<double>
