@@ -324,8 +324,18 @@ def compare_system(lib, sys, name, path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lib", type=Path, required=True, help="path to libseams.so")
-    parser.add_argument("--traj", type=Path, required=True, help="directory of the nine frame-0 trajectories")
+    parser.add_argument("--traj", type=Path, required=True, help="directory of the frame-0 trajectories")
+    parser.add_argument(
+        "--systems",
+        default="",
+        help="comma separated subset of system names; every system is compared when empty",
+    )
     args = parser.parse_args()
+    known = [name for name, _ in SYSTEMS]
+    wanted = [name for name in args.systems.split(",") if name]
+    unknown = [name for name in wanted if name not in known]
+    if unknown:
+        raise SystemExit(f"unknown systems {', '.join(unknown)}; known: {', '.join(known)}")
     import freud
 
     if freud.__version__ != "3.6.1":
@@ -337,6 +347,8 @@ def main():
     failed = 0
     try:
         for name, candidates in SYSTEMS:
+            if wanted and name not in wanted:
+                continue
             path = locate(args.traj, candidates)
             if not compare_system(lib, sys_handle, name, path):
                 failed += 1
