@@ -1443,6 +1443,53 @@ TEST_CASE("a ring count past the search limit is the exact cycle sum", "[smooth_
   REQUIRE(std::isfinite(summed.value(SEAMS_CV_GYRATION_RG2, -1)));
 }
 
+TEST_CASE("a complete graph past the step budget has the closed triangle count",
+          "[smooth_cv][limits]") {
+  // Eighty-four mutually bonded atoms. The complete-graph path count
+  // 83*82*81*80*79 is far past 20000000 steps, so the frame is summed and
+  // stores no rings. Every chord has weight 1, so the count is C(84, 3)
+  // and does not depend on the step cap. The degree is high enough that
+  // the closed count is the one that runs.
+  Frame dense;
+  dense.n = 84;
+  for (int i = 0; i < 84; ++i) {
+    dense.xyz.insert(dense.xyz.end(),
+                     {10.0 + 0.35 * static_cast<double>(i % 5),
+                      10.0 + 0.35 * static_cast<double>((i / 5) % 5),
+                      10.0 + 0.35 * static_cast<double>(i / 25)});
+  }
+  dense.box9[3] = dense.box9[4] = dense.box9[5] = 40.0;
+  Api closed(dense, 0.5, 4.0, 6, 12, 5.0, 6.0, 6);
+  REQUIRE(seams_cv_rebuild(closed.cv, closed.sys, 0, nullptr, 0, 0.2) == SEAMS_OK);
+  std::size_t edges = 0;
+  std::size_t rings = 1;
+  std::size_t pairs = 1;
+  REQUIRE(seams_cv_topology(closed.cv, &edges, &rings, &pairs) == SEAMS_OK);
+  REQUIRE(edges == 84U * 83U / 2U);
+  REQUIRE(rings == 0U);
+  REQUIRE(pairs == 0U);
+  const double triangles = 84.0 * 83.0 * 82.0 / 6.0;
+  REQUIRE(closed.value(SEAMS_CV_RING_COUNT, 3) == triangles);
+  REQUIRE(closed.value(SEAMS_CV_RING_COUNT, 4) == 0.0);
+  REQUIRE(closed.value(SEAMS_CV_RING_COUNT, 5) == 0.0);
+  REQUIRE(closed.value(SEAMS_CV_RING_COUNT, 6) == 0.0);
+  REQUIRE(closed.value(SEAMS_CV_RING_COUNT, 0) == triangles);
+  double kept = 1.0;
+  const seams_status atoms =
+      seams_cv_value(closed.cv, closed.sys, SEAMS_CV_RING_ATOMS, 0, &kept, nullptr, 0);
+  REQUIRE(atoms == SEAMS_ERR_RANGE);
+  REQUIRE(kept == 1.0);
+  const std::string msg = seams_last_error_message();
+  REQUIRE(msg.find("2000000") != std::string::npos);
+  std::vector<double> grad(3 * dense.n, 7.0);
+  double count = 1.0;
+  const seams_status differentiated =
+      seams_cv_value(closed.cv, closed.sys, SEAMS_CV_RING_COUNT, 4, &count, grad.data(), grad.size());
+  REQUIRE(differentiated == SEAMS_ERR_RANGE);
+  REQUIRE(count == 1.0);
+  REQUIRE(grad[0] == 7.0);
+}
+
 TEST_CASE("fractional chords on the summed path match the stored rings",
           "[smooth_cv][limits]") {
   // A pentagon with a chord at ring distance 2 and a hexagon with a chord
