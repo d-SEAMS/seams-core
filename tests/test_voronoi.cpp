@@ -2,6 +2,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <mol_sys.hpp>
+#include <seams_input.hpp>
 #include <voronoi_qlm.hpp>
 
 #include <algorithm>
@@ -321,5 +322,104 @@ TEST_CASE("weighted q6 on BCC differs from naive fourteen-neighbour q6",
                  Catch::Matchers::WithinAbs(weighted.ql[ui], 1e-9));
     REQUIRE_THAT(weighted.ql[ui],
                  Catch::Matchers::WithinAbs(weighted.ql[0], 1e-9));
+  }
+}
+
+TEST_CASE("Shipped ice and nanotube frames keep pinned Voronoi volumes", "[voronoi]") {
+  const auto seedOf = [](const Cloud &cloud) {
+    return 2.3 * std::cbrt(cloud.box[0] * cloud.box[1] * cloud.box[2] /
+                           static_cast<double>(cloud.nop));
+  };
+  const auto rel = [](double got, double expected) {
+    return std::abs(got - expected) / std::max(std::abs(expected), 1.0);
+  };
+  {
+    Cloud cloud;
+    cloud = sinp::readLammpsTrj("traj/ice1h.lammpstrj", 1, cloud);
+    const auto cells = chill::voronoiCells(cloud, seedOf(cloud));
+    REQUIRE(cells.size() == 128);
+    double total = 0.0;
+    for (const auto &cell : cells) {
+      REQUIRE(cell.certified);
+      total += cell.volume;
+    }
+    REQUIRE(rel(cells[0].volume, 32.67121583730092) <= 1e-12);
+    REQUIRE(rel(cells[1].volume, 32.770670628871407) <= 1e-12);
+    REQUIRE(rel(cells.back().volume, 32.931693455460504) <= 1e-12);
+    REQUIRE(rel(cells[0].surfaceArea, 64.139697503406566) <= 1e-12);
+    REQUIRE(rel(total, 4158.6646065790219) <= 1e-12);
+  }
+  {
+    Cloud cloud;
+    cloud = sinp::readLammpsTrj("traj/exampleTraj.lammpstrj", 1, cloud);
+    const auto cells = chill::voronoiCells(cloud, seedOf(cloud));
+    REQUIRE(cells.size() == 750);
+    double total = 0.0;
+    for (const auto &cell : cells) {
+      REQUIRE(cell.certified);
+      total += cell.volume;
+    }
+    REQUIRE(rel(cells[0].volume, 10.205578976450202) <= 1e-12);
+    REQUIRE(rel(cells[1].volume, 380.26130581186152) <= 1e-12);
+    REQUIRE(rel(total, 288324.25079417427) <= 1e-12);
+  }
+}
+
+// Perfect lattices put every bisector through existing cell vertices, which
+// is the marginal path of the clipper. Each facet must keep its analytic area
+// and its vertex count, with no zero-area or duplicate-vertex facets.
+TEST_CASE("Lattice cells keep analytic facet areas and vertex counts on the marginal path",
+          "[voronoi]") {
+  struct Expected {
+    double area;
+    std::size_t vertices;
+    std::size_t count;
+  };
+  const auto check = [](const Cloud &cloud, double seed, double volume,
+                        const std::vector<Expected> &expected) {
+    const auto cells = chill::voronoiCells(cloud, seed);
+    REQUIRE(cells.size() == static_cast<std::size_t>(cloud.nop));
+    for (const auto &cell : cells) {
+      REQUIRE(cell.certified);
+      REQUIRE(std::abs(cell.volume - volume) <= 1e-12 * volume);
+      std::size_t total = 0;
+      for (const auto &item : expected) {
+        total += item.count;
+      }
+      REQUIRE(cell.faces.size() == total);
+      for (const auto &item : expected) {
+        std::size_t matched = 0;
+        for (const auto &face : cell.faces) {
+          if (std::abs(face.area - item.area) <= 1e-12 * item.area) {
+            REQUIRE(face.vertices.size() == item.vertices);
+            ++matched;
+          }
+        }
+        REQUIRE(matched == item.count);
+      }
+    }
+  };
+  const double a = 4.0;
+  const auto seedOf = [](const Cloud &cloud) {
+    return 2.3 * std::cbrt(cloud.box[0] * cloud.box[1] * cloud.box[2] /
+                           static_cast<double>(cloud.nop));
+  };
+  {
+    const auto cloud = lattice({{0.0, 0.0, 0.0}}, 4, a);
+    check(cloud, seedOf(cloud), a * a * a, {{a * a, 4, 6}});
+  }
+  {
+    const auto cloud = lattice(
+        {{0.0, 0.0, 0.0}, {0.5, 0.5, 0.0}, {0.5, 0.0, 0.5}, {0.0, 0.5, 0.5}}, 3, a);
+    const double volume = a * a * a / 4.0;
+    const double edge = std::cbrt(9.0 * volume / (16.0 * std::sqrt(3.0)));
+    check(cloud, seedOf(cloud), volume, {{8.0 * std::sqrt(2.0) * edge * edge / 12.0, 4, 12}});
+  }
+  {
+    const auto cloud = lattice({{0.0, 0.0, 0.0}, {0.5, 0.5, 0.5}}, 3, a);
+    const double volume = a * a * a / 2.0;
+    const double edge = std::cbrt(volume / (8.0 * std::sqrt(2.0)));
+    check(cloud, seedOf(cloud), volume,
+          {{edge * edge, 4, 6}, {1.5 * std::sqrt(3.0) * edge * edge, 6, 8}});
   }
 }
