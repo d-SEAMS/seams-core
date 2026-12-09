@@ -1,0 +1,283 @@
+diff --git a/src/capi.rs b/src/capi.rs
+index 7a51d9f..842874d 100644
+--- a/src/capi.rs
++++ b/src/capi.rs
+@@ -2100,6 +2100,28 @@ unsafe extern "C" fn row_point(
+     unsafe { row_rows(grid, i, i + 1, half, visit, user) }
+ }
+ 
++/// Limit a later row walk on this thread to images that can cut the box.
++///
++/// `lower` and `upper` are the bounds of an axis-aligned cell in the
++/// `site - image` frame. A null pointer on either side clears the limit.
++/// The limit is thread-local and stays until the next call on this thread.
++///
++/// # Safety
++/// A non-null pointer is readable for three doubles.
++#[no_mangle]
++pub unsafe extern "C" fn lc_row_set_clip_bounds(lower: *const f64, upper: *const f64) {
++    if lower.is_null() || upper.is_null() {
++        crate::pairs::set_clip_bounds(None);
++        return;
++    }
++    let lower = unsafe { std::slice::from_raw_parts(lower, 3) };
++    let upper = unsafe { std::slice::from_raw_parts(upper, 3) };
++    crate::pairs::set_clip_bounds(Some((
++        [lower[0], lower[1], lower[2]],
++        [upper[0], upper[1], upper[2]],
++    )));
++}
++
+ /// Visit point `i` as [`lc_row_ops`].`point` does, at a finite positive
+ /// radius up to the grid's cutoff. This reuses the grid, including its
+ /// boundary convention and lattice shifts. An invalid radius returns
+diff --git a/src/pair_rows.rs b/src/pair_rows.rs
+index d0fab73..f37df82 100644
+--- a/src/pair_rows.rs
++++ b/src/pair_rows.rs
+@@ -27,6 +27,136 @@ use crate::cell::{periodic_face_collapsed, Cell};
+ use crate::open_cell::{next_up, MixedRows, PbcQuery};
+ use crate::Error;
+ 
++/// Optional cell bounds in the caller's displacement frame (`site - image`).
++/// A bin whose every corner misses this box is not visited. Unset on every
++/// thread unless a caller opts in for one query.
++#[derive(Clone, Copy)]
++struct ClipBounds {
++    lower: [f64; 3],
++    upper: [f64; 3],
++    on: bool,
++}
++
++thread_local! {
++    static CLIP_BOUNDS: std::cell::Cell<ClipBounds> = const {
++        std::cell::Cell::new(ClipBounds {
++            lower: [0.0; 3],
++            upper: [0.0; 3],
++            on: false,
++        })
++    };
++}
++
++pub(crate) fn set_clip_bounds(bounds: Option<([f64; 3], [f64; 3])>) {
++    CLIP_BOUNDS.with(|slot| {
++        slot.set(match bounds {
++            Some((lower, upper)) => ClipBounds {
++                lower,
++                upper,
++                on: true,
++            },
++            None => ClipBounds {
++                lower: [0.0; 3],
++                upper: [0.0; 3],
++                on: false,
++            },
++        });
++    });
++}
++
++fn clip_bounds() -> Option<([f64; 3], [f64; 3])> {
++    CLIP_BOUNDS.with(|slot| {
++        let bounds = slot.get();
++        if bounds.on {
++            Some((bounds.lower, bounds.upper))
++        } else {
++            None
++        }
++    })
++}
++
++/// `true` when no point of the bin can cut an axis-aligned cell. The
++/// support test is concave, so the maximum over the bin is at a corner.
++fn bin_cannot_cut(
++    cell: &Cell,
++    n: [i32; 3],
++    bin: usize,
++    probe: [f64; 3],
++    kind: Kind,
++    shift: [f64; 3],
++    lower: [f64; 3],
++    upper: [f64; 3],
++) -> bool {
++    if n[0] <= 0 || n[1] <= 0 || n[2] <= 0 {
++        return false;
++    }
++    let nx = n[0] as usize;
++    let ny = n[1] as usize;
++    let plane = nx * ny;
++    if plane == 0 || bin / plane >= n[2] as usize {
++        return false;
++    }
++    let ix = bin % nx;
++    let iy = (bin / nx) % ny;
++    let iz = bin / plane;
++    let frac = [
++        ix as f64 / n[0] as f64,
++        iy as f64 / n[1] as f64,
++        iz as f64 / n[2] as f64,
++    ];
++    let origin = cell.cartesian(frac);
++    let h = cell.h();
++    let edge = [
++        [
++            h[0][0] / n[0] as f64,
++            h[0][1] / n[0] as f64,
++            h[0][2] / n[0] as f64,
++        ],
++        [
++            h[1][0] / n[1] as f64,
++            h[1][1] / n[1] as f64,
++            h[1][2] / n[1] as f64,
++        ],
++        [
++            h[2][0] / n[2] as f64,
++            h[2][1] / n[2] as f64,
++            h[2][2] / n[2] as f64,
++        ],
++    ];
++    for mask in 0..8 {
++        let mut q = origin;
++        for axis in 0..3 {
++            if mask & (1 << axis) != 0 {
++                q[0] += edge[axis][0];
++                q[1] += edge[axis][1];
++                q[2] += edge[axis][2];
++            }
++        }
++        if kind == Kind::Target {
++            q[0] -= shift[0];
++            q[1] -= shift[1];
++            q[2] -= shift[2];
++        }
++        let d = [probe[0] - q[0], probe[1] - q[1], probe[2] - q[2]];
++        let mut support = 0.0;
++        let mut squared = 0.0;
++        for axis in 0..3 {
++            let bound = if d[axis] >= 0.0 {
++                upper[axis]
++            } else {
++                lower[axis]
++            };
++            support += d[axis] * bound;
++            squared += d[axis] * d[axis];
++        }
++        // A small slack keeps a bin whose corner merely rounds onto the plane.
++        if support + 1.0e-6 * (1.0 + squared) >= 0.5 * squared {
++            return false;
++        }
++    }
++    true
++}
++
+ /// Marks a point the mask dropped.
+ const MASKED: u32 = u32::MAX;
+ 
+@@ -717,6 +847,7 @@ impl PeriodicRows {
+         let co = &grid.coords;
+         let p = [co.x[s], co.y[s], co.z[s]];
+         let cut2 = narrow_cut2.unwrap_or(self.binned.cut2);
++        let reject = clip_bounds();
+         let steps = if narrow_cut2.is_some() {
+             let widest = *self.binned.reach.iter().max().unwrap();
+             let reduced = uniform_reach(grid.n, grid.widths, cut2, widest);
+@@ -781,34 +912,62 @@ impl PeriodicRows {
+                 ),
+                 Kind::Target => (p, [-step.s[0], -step.s[1], -step.s[2]]),
+             };
+-            for t in lo..hi {
+-                let mut q = [co.x[t], co.y[t], co.z[t]];
+-                if step.kind == Kind::Target {
+-                    q = [
+-                        q[0] - step.shift[0],
+-                        q[1] - step.shift[1],
+-                        q[2] - step.shift[2],
+-                    ];
+-                }
+-                let (dx, dy, dz) = (q[0] - probe[0], q[1] - probe[1], q[2] - probe[2]);
+-                let dist2 = dx * dx + dy * dy + dz * dz;
+-                if dist2 >= cut2 {
+-                    continue;
+-                }
+-                let j = co.id[t] as usize;
+-                if j == i && (step.kind == Kind::Plain || self.exclude_self) {
+-                    continue;
++            let mut scan = |t0: usize, t1: usize| -> bool {
++                for t in t0..t1 {
++                    let mut q = [co.x[t], co.y[t], co.z[t]];
++                    if step.kind == Kind::Target {
++                        q = [
++                            q[0] - step.shift[0],
++                            q[1] - step.shift[1],
++                            q[2] - step.shift[2],
++                        ];
++                    }
++                    let (dx, dy, dz) = (q[0] - probe[0], q[1] - probe[1], q[2] - probe[2]);
++                    let dist2 = dx * dx + dy * dy + dz * dz;
++                    if dist2 >= cut2 {
++                        continue;
++                    }
++                    let j = co.id[t] as usize;
++                    if j == i && (step.kind == Kind::Plain || self.exclude_self) {
++                        continue;
++                    }
++                    if half && j < i {
++                        continue;
++                    }
++                    let shift = self.images.shift(i, j, wrapped);
++                    if half && j == i && !keep_half(i, j, shift) {
++                        continue;
++                    }
++                    if !visit(j, shift, [dx, dy, dz], dist2) {
++                        return false;
++                    }
+                 }
+-                if half && j < i {
+-                    continue;
+-                }
+-                let shift = self.images.shift(i, j, wrapped);
+-                if half && j == i && !keep_half(i, j, shift) {
+-                    continue;
+-                }
+-                if !visit(j, shift, [dx, dy, dz], dist2) {
+-                    return Ok(false);
++                true
++            };
++            if let Some((lower, upper)) = reject {
++                for bin in first..first + step.bins {
++                    let (blo, bhi) = (off[bin], off[bin + 1]);
++                    if blo >= bhi {
++                        continue;
++                    }
++                    if bin_cannot_cut(
++                        &self.cell,
++                        grid.n,
++                        bin,
++                        probe,
++                        step.kind,
++                        step.shift,
++                        lower,
++                        upper,
++                    ) {
++                        continue;
++                    }
++                    if !scan(blo, bhi) {
++                        return Ok(false);
++                    }
+                 }
++            } else if !scan(lo, hi) {
++                return Ok(false);
+             }
+         }
+         Ok(true)
+diff --git a/src/pairs.rs b/src/pairs.rs
+index 71d0d43..f045ef4 100644
+--- a/src/pairs.rs
++++ b/src/pairs.rs
+@@ -31,6 +31,7 @@ mod rows;
+ pub(crate) use csr::{check as csr_check, csr_rows, CsrDest, CsrWrite};
+ pub use csr::{pairs_within_csr, PairCsr};
+ pub use rows::{Row, RowCursor, RowGrid};
++pub(crate) use rows::set_clip_bounds;
+ 
+ const MAX_IMAGES: i64 = 1 << 24;
+ 
