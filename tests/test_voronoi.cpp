@@ -52,6 +52,32 @@ Cloud lattice(const std::vector<std::array<double, 3>> &basis, int reps,
   return cloud;
 }
 
+Cloud rectangularLattice(int nx, int ny, int nz, double a) {
+  Cloud cloud;
+  int id = 1;
+  for (int k = 0; k < nz; k++) {
+    for (int j = 0; j < ny; j++) {
+      for (int i = 0; i < nx; i++) {
+        molSys::Point<double> p;
+        p.type = 1;
+        p.atomID = id;
+        p.molID = id;
+        p.x = i * a;
+        p.y = j * a;
+        p.z = k * a;
+        cloud.pts.push_back(p);
+        cloud.idIndexMap[id] = id - 1;
+        id++;
+      }
+    }
+  }
+  cloud.nop = static_cast<int>(cloud.pts.size());
+  cloud.currentFrame = 1;
+  cloud.box = {nx * a, ny * a, nz * a};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  return cloud;
+}
+
 } // namespace
 
 TEST_CASE("Periodic Voronoi faces include self-images", "[voronoi]") {
@@ -198,6 +224,46 @@ TEST_CASE("Voronoi retry images retain the original lattice shifts", "[voronoi]"
       REQUIRE_THAT(partner->area, Catch::Matchers::WithinAbs(face.area, 1e-10));
     }
   }
+}
+
+TEST_CASE("An elongated box matches a cubic replicate", "[voronoi]") {
+  const double a = 3.0;
+  const auto cube = rectangularLattice(4, 4, 4, a);
+  const auto rod = rectangularLattice(4, 4, 16, a);
+  const auto cubeCells = chill::voronoiCells(cube, 2.2 * a);
+  const auto rodCells = chill::voronoiCells(rod, 2.2 * a);
+  REQUIRE(cubeCells.size() == 64);
+  REQUIRE(rodCells.size() == 256);
+  for (const auto &cell : rodCells) {
+    REQUIRE(cell.certified);
+    REQUIRE(std::abs(cell.volume - cubeCells[0].volume) <= 1e-12 * a * a * a);
+    REQUIRE(cell.faces.size() == cubeCells[0].faces.size());
+    std::vector<double> rodAreas;
+    std::vector<double> cubeAreas;
+    for (const auto &face : cell.faces) {
+      rodAreas.push_back(face.area);
+    }
+    for (const auto &face : cubeCells[0].faces) {
+      cubeAreas.push_back(face.area);
+    }
+    std::sort(rodAreas.begin(), rodAreas.end());
+    std::sort(cubeAreas.begin(), cubeAreas.end());
+    for (std::size_t f = 0; f < rodAreas.size(); f++) {
+      REQUIRE(std::abs(rodAreas[f] - cubeAreas[f]) <= 1e-12 * cubeAreas[f]);
+    }
+  }
+  const auto cubeWeights = chill::voronoiFacetWeights(cube, 2.2 * a);
+  const auto rodWeights = chill::voronoiFacetWeights(rod, 2.2 * a);
+  for (const auto &cell : rodWeights) {
+    REQUIRE(cell.certified);
+    auto weights = cell.weights;
+    std::sort(weights.begin(), weights.end());
+    REQUIRE(weights.size() == 6);
+    for (const double w : weights) {
+      REQUIRE_THAT(w, Catch::Matchers::WithinAbs(1.0 / 6.0, 1e-9));
+    }
+  }
+  (void)cubeWeights;
 }
 
 TEST_CASE("Voronoi cell of simple cubic is a cube", "[voronoi]") {

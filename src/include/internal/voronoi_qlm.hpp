@@ -82,9 +82,13 @@ struct VoronoiCell {
  *  clipped cell lies within c/2 of i: a particle k beyond the cutoff has
  *  abs(d_k) > c, its bisector plane sits at distance abs(d_k)/2 > c/2 from i, and
  *  a half-space whose boundary is farther than c/2 cannot cut a region
- *  contained in the ball of radius c/2. An open or under-clipped cell keeps
- *  vertices on the seeding cube at distance at least c and fails the certificate,
- *  which is exactly the failure the enlargement retries.
+ *  contained in the ball of radius c/2. An axis whose particles occupy a
+ *  thin slice is closed by the periodic images of those neighbours; the
+ *  ball test is then applied to the other axes, and a vertex still on the
+ *  seeding face of the thin axis fails the certificate. An open or
+ *  under-clipped cell keeps vertices on the seeding box at distance at
+ *  least c and fails the certificate, which is exactly the failure the
+ *  enlargement retries.
  */
 [[nodiscard]] std::vector<VoronoiWeights> voronoiFacetWeights(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
