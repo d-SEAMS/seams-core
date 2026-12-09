@@ -3,10 +3,10 @@ message: "If you use this software, please cite it using the metadata below."
 title: "d-SEAMS: Deferred Structural Elucidation Analysis for Molecular Simulations"
 type: software
 # [[[cog import seams_version as v; cog.outl(f'version: "{v.VERSION}"')]]]
-version: "2.16.3"
+version: "2.16.4"
 # [[[end]]]
 # [[[cog import seams_version as v; cog.outl(f'date-released: "{v.RELEASE_DATE}"')]]]
-date-released: "2026-12-05"
+date-released: "2026-12-08"
 # [[[end]]]
 license: MIT
 repository-code: "https://github.com/d-SEAMS/seams-core"

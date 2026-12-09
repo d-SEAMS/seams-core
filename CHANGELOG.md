@@ -10,6 +10,16 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.16.4] - 2026-12-08
+### Changed
+
+- Eliminated redundant work on two-pass C API queries: `seams_rdf`, `seams_running_cn`, `seams_density_axis`, `seams_msd_curve`, `seams_hbond_tcf_curve`, and `seams_reorient_curve` answer size-only queries and short-buffer rejections in O(1), `partial_of` avoids copying uniform-type point clouds, `seams_directed_hbonds` and `seams_hbond_edges` reuse the count-pass result on the matching fill call without lingering memory, and `HbondLifetimeAccumulator::push` reuses its edge scratch buffer across frames.
+
+### Fixed
+
+- Release builds keep the optimization level Meson was given. Pixi activation and the conda-forge recipe remove whole-token -O flags from the compiler variables before meson setup, so a conda-forge -O2 no longer overrides -O3, and -Wl,-O2 stays. The -D_FORTIFY_SOURCE that came with that -O goes too, because a FORTIFY define without optimization warns under -Werror; Meson restores the level for any build that optimizes, so unoptimized builds build and optimized builds keep the hardening. The pore disk-intersection roots are sorted with an explicit two-element swap, which is exact and keeps the release -O3 build free of GCC's -Warray-bounds false positive under -Werror.
+
+
 ## [2.16.3] - 2026-12-05
 
 ### Fixed

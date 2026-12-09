@@ -2,7 +2,7 @@ schema_version: 1
 
 # [[[cog import seams_version as v; cog.outl('context:'); cog.outl(f'  version: "{v.VERSION}"')]]]
 context:
-  version: "2.16.3"
+  version: "2.16.4"
 # [[[end]]]
 
 package:
