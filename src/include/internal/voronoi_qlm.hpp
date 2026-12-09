@@ -29,6 +29,16 @@ namespace chill {
  *  which is the shortcoming Mickel, Kapfer, Schr\"oder-Turk and Mecke
  *  identified (J. Chem. Phys. 138, 044501, 2013): facet areas shrink to zero
  *  continuously as a neighbour leaves the first shell.
+ *
+ *  The areas and the cell volume are double precision. freud 3.6.1 casts
+ *  the coordinates and the box to float32, stores each face area as float32,
+ *  and omits a face from the neighbour weights when voro++ returns a zero
+ *  normal. A zero normal means no successive edge pair has a squared cross
+ *  product above 10*epsilon times the squared radius of the unit Voronoi
+ *  cell. That test follows the block grid, so the opposite cell can still
+ *  list the face, and the face still contributes to the volume. The cells
+ *  match a double-precision voro++ diagram; the float32 inputs and the
+ *  one-sided omission are the whole of a disagreement at 1e-4.
  */
 struct VoronoiWeights {
   std::vector<int> neighbours;  //! Cloud indices of facet-sharing neighbours

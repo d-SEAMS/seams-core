@@ -161,6 +161,21 @@ periodic images. A partial cell without artificial faces
 can reuse its supporting planes on a retry. All subsequent cuts can
 only shrink it.
 
+* Facet weights and freud
+
+d-SEAMS divides each double-precision face area by the cell surface, so
+the weights of one cell sum to one. freud 3.6.1 builds the same diagram
+from float32 coordinates and a float32 box, stores the areas as float32,
+and leaves a face out of the neighbour list when voro++ returns a zero
+normal. The normal is zero when no successive edge pair has a squared
+cross product above ten times machine epsilon times the squared radius of
+the unit Voronoi cell. The test depends on the block grid, so the opposite
+cell can still list the face, and the volume still includes it. The cells
+agree with double-precision voro++. ~bench/match_freud.py~ rounds both
+coordinate sets to float32, drops each one-sided freud face from both
+weight lists, and checks the original absolute and relative tolerance of
+1e-4.
+
 * References
 
 Cite the d-SEAMS software paper [cite:@goswamiDSEAMSDeferredStructural2020]
