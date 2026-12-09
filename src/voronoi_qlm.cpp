@@ -1564,11 +1564,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   std::vector<std::unique_ptr<IndexedCellClipper>> held(result.size());
   std::vector<NeighSnap> snaps(result.size());
   double retryGridRadius = 0.0;
-  // The caller cutoff is only the first radius. A start near one neighbour
-  // shell reaches a certifiable cell in one pass instead of several.
+  // A certified cell does not depend on which ball first held its cutting
+  // planes. The first pass is one neighbour shell. A wider caller radius is
+  // reached only when that shell leaves a cell open.
   const double naturalSeed = 2.3 * std::cbrt(std::abs(frameBox.lx * frameBox.ly * frameBox.lz) /
                                              static_cast<double>(result.size()));
-  double cutoff = std::min(maxCutoff, std::max(candidateCutoff, naturalSeed));
+  double cutoff = std::min(maxCutoff, naturalSeed);
   bool retry = false;
   for (;;) {
     const double searchRadius = std::nextafter(cutoff, std::numeric_limits<double>::infinity());
