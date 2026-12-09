@@ -348,9 +348,9 @@ private:
   std::vector<double> squaredDistances;
 };
 
-// A convex cell stored as degree-3 vertices. A strict plane cuts only the
-// outside cap: new vertices use the same edge fraction as the polygon clipper,
-// and a vertex within the plane tolerance leaves this table for that clipper.
+// A convex cell stored as a vertex star. A strict plane cuts only the outside
+// cap. A plane through one vertex with a single outside edge keeps that vertex
+// and gives it one more edge; any other marginal plane leaves the table unchanged.
 class EdgeCell {
 public:
   void reset(double size) {
@@ -451,7 +451,7 @@ public:
     std::vector<int> map(static_cast<std::size_t>(std::max(nv, 0)), -1);
     outPoints.reserve(static_cast<std::size_t>(std::max(nv, 0)));
     for (int i = 0; i < nv; ++i) {
-      if (v[i].deg != 3) {
+      if (v[i].deg < 3) {
         continue;
       }
       map[static_cast<std::size_t>(i)] = static_cast<int>(outPoints.size());
@@ -462,16 +462,18 @@ public:
     }
     if (++seenGen == 0) {
       for (int i = 0; i < kMaxV; ++i) {
-        seen[i][0] = seen[i][1] = seen[i][2] = 0;
+        for (int slot = 0; slot < kMaxDeg; ++slot) {
+          seen[i][slot] = 0;
+        }
       }
       seenGen = 1;
     }
     const unsigned gen = seenGen;
     for (int start = 0; start < nv; ++start) {
-      if (v[start].deg != 3) {
+      if (v[start].deg < 3) {
         continue;
       }
-      for (int slot = 0; slot < 3; ++slot) {
+      for (int slot = 0; slot < v[start].deg; ++slot) {
         if (v[start].to[slot] < 0 || seen[start][slot] == gen) {
           continue;
         }
@@ -481,7 +483,7 @@ public:
         const int limit = nv + 2;
         bool broken = false;
         do {
-          if (count >= limit || v[vertex].deg != 3 || seen[vertex][edge] == gen) {
+          if (count >= limit || v[vertex].deg < 3 || seen[vertex][edge] == gen) {
             broken = true;
             break;
           }
@@ -489,11 +491,11 @@ public:
           poly[count++] = vertex;
           const int next = v[vertex].to[edge];
           const int back = v[vertex].bk[edge];
-          if (next < 0 || next >= nv || back < 0 || back > 2) {
+          if (next < 0 || next >= nv || back < 0 || back >= v[next].deg) {
             broken = true;
             break;
           }
-          edge = cycle3(back);
+          edge = cycle(back, v[next].deg);
           vertex = next;
         } while (vertex != start);
         if (broken || count < 3) {
@@ -520,16 +522,18 @@ public:
     double total = 0.0;
     if (++seenGen == 0) {
       for (int i = 0; i < kMaxV; ++i) {
-        seen[i][0] = seen[i][1] = seen[i][2] = 0;
+        for (int slot = 0; slot < kMaxDeg; ++slot) {
+          seen[i][slot] = 0;
+        }
       }
       seenGen = 1;
     }
     const unsigned gen = seenGen;
     for (int start = 0; start < nv; ++start) {
-      if (v[start].deg != 3) {
+      if (v[start].deg < 3) {
         continue;
       }
-      for (int slot = 0; slot < 3; ++slot) {
+      for (int slot = 0; slot < v[start].deg; ++slot) {
         if (v[start].to[slot] < 0 || seen[start][slot] == gen) {
           continue;
         }
@@ -539,7 +543,7 @@ public:
         int count = 0;
         const int limit = nv + 2;
         do {
-          if (count >= limit || v[vertex].deg != 3 || seen[vertex][edge] == gen) {
+          if (count >= limit || v[vertex].deg < 3 || seen[vertex][edge] == gen) {
             count = -1;
             break;
           }
@@ -547,11 +551,11 @@ public:
           poly[count++] = vertex;
           const int next = v[vertex].to[edge];
           const int back = v[vertex].bk[edge];
-          if (next < 0 || next >= nv || back < 0 || back > 2) {
+          if (next < 0 || next >= nv || back < 0 || back >= v[next].deg) {
             count = -1;
             break;
           }
-          edge = cycle3(back);
+          edge = cycle(back, v[next].deg);
           vertex = next;
         } while (vertex != start);
         if (count < 3 || label < 0 ||
@@ -591,16 +595,18 @@ public:
   void generators(Visit visitor) const {
     if (++seenGen == 0) {
       for (int i = 0; i < kMaxV; ++i) {
-        seen[i][0] = seen[i][1] = seen[i][2] = 0;
+        for (int slot = 0; slot < kMaxDeg; ++slot) {
+          seen[i][slot] = 0;
+        }
       }
       seenGen = 1;
     }
     const unsigned gen = seenGen;
     for (int start = 0; start < nv; ++start) {
-      if (v[start].deg != 3) {
+      if (v[start].deg < 3) {
         continue;
       }
-      for (int slot = 0; slot < 3; ++slot) {
+      for (int slot = 0; slot < v[start].deg; ++slot) {
         if (v[start].to[slot] < 0 || seen[start][slot] == gen) {
           continue;
         }
@@ -612,10 +618,10 @@ public:
           seen[vertex][edge] = gen;
           const int next = v[vertex].to[edge];
           const int back = v[vertex].bk[edge];
-          if (next < 0 || back < 0 || back > 2 || ++guard > nv + 2) {
+          if (next < 0 || next >= nv || back < 0 || back >= v[next].deg || ++guard > nv + 2) {
             break;
           }
-          edge = cycle3(back);
+          edge = cycle(back, v[next].deg);
           vertex = next;
         } while (vertex != start);
         if (label >= 0) {
@@ -627,15 +633,16 @@ public:
 
 private:
   static constexpr int kMaxV = 160;
+  static constexpr int kMaxDeg = 8;
   static constexpr int kBoxFace = -1;
   struct Vertex {
-    int to[3]{};
-    int bk[3]{};
-    int face[3]{};
+    int to[kMaxDeg]{};
+    int bk[kMaxDeg]{};
+    int face[kMaxDeg]{};
     int deg = 0;
   };
 
-  static int cycle3(int slot) { return slot == 2 ? 0 : slot + 1; }
+  static int cycle(int slot, int deg) { return slot + 1 == deg ? 0 : slot + 1; }
 
   void markFlat() {
     const double ex = hull.upper[0] - hull.lower[0];
@@ -650,7 +657,7 @@ private:
     radiusSq = 0.0;
     bool any = false;
     for (int i = 0; i < nv; ++i) {
-      if (v[i].deg != 3) {
+      if (v[i].deg < 3) {
         continue;
       }
       const Vec3 point{x[i], y[i], z[i]};
@@ -691,12 +698,17 @@ private:
     if (!outside) {
       return 0;
     }
-    // A vertex on the plane leaves the edge table unchanged. A failed cap
-    // may already have written vertices, so the caller rebuilds.
+    // One vertex on the plane, with a single outside edge, stays in this
+    // table. Any other marginal plane is left untouched for the polygon mesh.
     if (marginal) {
-      return -1;
-    }
-    if (!buildCap(generator, oldCount)) {
+      if (!onPlaneCorner(oldCount)) {
+        return -1;
+      }
+      // The cap writes vertices before it can fail. Rebuild rather than adopt.
+      if (!buildCap(generator, oldCount)) {
+        return -2;
+      }
+    } else if (!buildCap(generator, oldCount)) {
       return -2;
     }
     for (int i = 0; i < oldCount; ++i) {
@@ -714,7 +726,7 @@ private:
     int map[kMaxV];
     int count = 0;
     for (int i = 0; i < nv; ++i) {
-      map[i] = v[i].deg == 3 ? count++ : -1;
+      map[i] = v[i].deg >= 3 ? count++ : -1;
     }
     if (count == nv) {
       return;
@@ -732,7 +744,7 @@ private:
       px[next] = x[i];
       py[next] = y[i];
       pz[next] = z[i];
-      for (int slot = 0; slot < 3; ++slot) {
+      for (int slot = 0; slot < packed[next].deg; ++slot) {
         const int other = packed[next].to[slot];
         packed[next].to[slot] = other < 0 || other >= nv ? -1 : map[other];
       }
@@ -746,16 +758,74 @@ private:
     nv = count;
   }
 
+  // True when the only vertex on the plane has a single outside neighbour.
+  // Raising its degree by one then keeps the cap in this table.
+  bool onPlaneCorner(int oldCount) const {
+    int found = -1;
+    for (int i = 0; i < oldCount; ++i) {
+      if (v[i].deg < 3 || side[i] != 0.0) {
+        continue;
+      }
+      if (found >= 0 || v[i].deg != 3) {
+        return false;
+      }
+      found = i;
+    }
+    if (found < 0) {
+      return false;
+    }
+    int nOut = 0;
+    for (int slot = 0; slot < v[found].deg; ++slot) {
+      const int other = v[found].to[slot];
+      if (other < 0 || other >= oldCount || v[other].deg < 3) {
+        return false;
+      }
+      if (side[other] > 0.0) {
+        ++nOut;
+      } else if (side[other] >= 0.0) {
+        return false;
+      }
+    }
+    return nOut == 1;
+  }
+
+  // Insert a free slot immediately after `at` and keep neighbour back-slots.
+  bool insertSlotAfter(int index, int at) {
+    auto &vertex = v[index];
+    const int deg = vertex.deg;
+    if (at < 0 || at >= deg || deg + 1 > kMaxDeg) {
+      return false;
+    }
+    for (int slot = deg; slot > at + 1; --slot) {
+      vertex.to[slot] = vertex.to[slot - 1];
+      vertex.bk[slot] = vertex.bk[slot - 1];
+      vertex.face[slot] = vertex.face[slot - 1];
+    }
+    vertex.to[at + 1] = -1;
+    vertex.bk[at + 1] = -1;
+    vertex.face[at + 1] = -1;
+    vertex.deg = deg + 1;
+    for (int slot = at + 2; slot < vertex.deg; ++slot) {
+      const int other = vertex.to[slot];
+      const int rev = vertex.bk[slot];
+      if (other < 0 || other >= kMaxV || rev < 0 || rev >= v[other].deg) {
+        return false;
+      }
+      v[other].bk[rev] = slot;
+    }
+    return true;
+  }
+
   bool buildCap(int generator, int oldCount) {
     int inV = -1;
     int inS = -1;
     int outV = -1;
     int outS = -1;
     for (int i = 0; i < oldCount && inV < 0; ++i) {
-      if (v[i].deg != 3 || side[i] >= 0.0) {
+      if (v[i].deg < 3 || side[i] >= 0.0) {
         continue;
       }
-      for (int slot = 0; slot < 3; ++slot) {
+      for (int slot = 0; slot < v[i].deg; ++slot) {
         const int other = v[i].to[slot];
         if (other >= 0 && other < oldCount && side[other] > 0.0) {
           inV = i;
@@ -766,7 +836,7 @@ private:
         }
       }
     }
-    if (inV < 0 || nv >= kMaxV) {
+    if (inV < 0 || outS < 0 || outS >= v[outV].deg || nv >= kMaxV) {
       return false;
     }
     const int first = nv++;
@@ -779,7 +849,7 @@ private:
     v[first].to[1] = inV;
     v[first].bk[1] = inS;
     int cs = 2;
-    int qs = cycle3(outS);
+    int qs = cycle(outS, v[outV].deg);
     int qp = outV;
     int cp = first;
     int guard = 0;
@@ -791,19 +861,37 @@ private:
       const double nextSide = side[next];
       if (nextSide > 0.0) {
         const int back = v[qp].bk[qs];
-        if (back < 0 || back > 2) {
+        if (back < 0 || back >= v[next].deg) {
           return false;
         }
-        qs = cycle3(back);
+        qs = cycle(back, v[next].deg);
         qp = next;
         continue;
       }
-      if (nextSide == 0.0 || nv >= kMaxV) {
+      if (nextSide == 0.0) {
+        const int back = v[qp].bk[qs];
+        if (back < 0 || back >= v[next].deg || v[next].to[back] != qp ||
+            !insertSlotAfter(next, back)) {
+          return false;
+        }
+        v[cp].to[cs] = next;
+        v[cp].bk[cs] = back + 1;
+        v[next].to[back + 1] = cp;
+        v[next].bk[back + 1] = cs;
+        v[next].face[back + 1] = generator;
+        v[qp].to[qs] = -1;
+        cp = next;
+        cs = back;
+        qs = cycle(qs, v[qp].deg);
+        continue;
+      }
+      if (nv >= kMaxV) {
         return false;
       }
       const int neu = nv++;
       const int back = v[qp].bk[qs];
-      if (!place(neu, next, qp, generator, v[qp].face[qs], v[next].face[back])) {
+      if (back < 0 || back >= v[next].deg ||
+          !place(neu, next, qp, generator, v[qp].face[qs], v[next].face[back])) {
         return false;
       }
       v[neu].to[0] = cp;
@@ -815,7 +903,7 @@ private:
       v[cp].to[cs] = neu;
       v[cp].bk[cs] = 0;
       v[qp].to[qs] = -1;
-      qs = cycle3(qs);
+      qs = cycle(qs, v[qp].deg);
       cp = neu;
       cs = 2;
     }
@@ -855,7 +943,7 @@ private:
   alignas(32) double y[kMaxV]{};
   alignas(32) double z[kMaxV]{};
   alignas(32) double side[kMaxV]{};
-  mutable unsigned seen[kMaxV][3]{};
+  mutable unsigned seen[kMaxV][kMaxDeg]{};
   mutable int poly[kMaxV]{};
   mutable unsigned seenGen = 1;
   int nv = 0;
