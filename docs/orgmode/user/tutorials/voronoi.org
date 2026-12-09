@@ -167,14 +167,25 @@ d-SEAMS divides each double-precision face area by the cell surface, so
 the weights of one cell sum to one. freud 3.6.1 builds the same diagram
 from float32 coordinates and a float32 box, stores the areas as float32,
 and leaves a face out of the neighbour list when voro++ returns a zero
-normal. The normal is zero when no successive edge pair has a squared
-cross product above ten times machine epsilon times the squared radius of
-the unit Voronoi cell. The test depends on the block grid, so the opposite
-cell can still list the face, and the volume still includes it. The cells
-agree with double-precision voro++. ~bench/match_freud.py~ rounds both
-coordinate sets to float32, drops each one-sided freud face from both
+normal for it.
+
+voro++ builds a face normal from the cross product of one edge of the
+face with each later edge. It returns zero when no product is above its
+tolerance. freud makes its voro++ cell without a box size, so the
+tolerance is ten times machine epsilon times 1e6, the square of the
+default length 1000. A face with a short edge can lose its normal
+although its area is not small. On the water_320 frame 0, site 5103 loses
+its face to atom 999: the area is 0.0134 and the weight is 6.8e-4, and
+the face has an edge 6.6e-5 long. The edge the walk starts from depends
+on the order in which voro++ cut the cell, which follows the block grid.
+So the opposite cell can still list the face, and the volume still
+includes it.
+
+On that frame the d-SEAMS volumes agree with a double-precision voro++
+diagram to 3e-12 and the weights to 2e-14. ~bench/match_freud.py~ rounds
+both coordinate sets to float32, drops each one-sided freud face from both
 weight lists, and checks the original absolute and relative tolerance of
-1e-4.
+1e-4. The option ~--systems~ limits it to some of the nine systems.
 
 * References
 

@@ -33,12 +33,15 @@ namespace chill {
  *  The areas and the cell volume are double precision. freud 3.6.1 casts
  *  the coordinates and the box to float32, stores each face area as float32,
  *  and omits a face from the neighbour weights when voro++ returns a zero
- *  normal. A zero normal means no successive edge pair has a squared cross
- *  product above 10*epsilon times the squared radius of the unit Voronoi
- *  cell. That test follows the block grid, so the opposite cell can still
- *  list the face, and the face still contributes to the volume. The cells
- *  match a double-precision voro++ diagram; the float32 inputs and the
- *  one-sided omission are the whole of a disagreement at 1e-4.
+ *  normal. voro++ builds a normal from the cross product of one face edge
+ *  with each later edge, and returns zero when no product is above 10*epsilon
+ *  times 1e6 (the square of its default length 1000, which freud never
+ *  replaces by the box size). A face with a short edge can therefore
+ *  lose its normal although its area is not small. The edge the walk starts
+ *  from follows the order in which voro++ cut the cell, so the opposite cell
+ *  can still list the face, and the face still contributes to the volume.
+ *  The cells match a double-precision voro++ diagram; the float32 inputs and
+ *  the one-sided omission are the whole of a disagreement at 1e-4.
  */
 struct VoronoiWeights {
   std::vector<int> neighbours;  //! Cloud indices of facet-sharing neighbours
