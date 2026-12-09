@@ -1573,6 +1573,11 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             disp.swap(snap.disp);
             who.swap(snap.who);
             shifts.swap(snap.shifts);
+            // The swap leaves the previous site's buffer in the snap. Drop it
+            // so a cell that is not kept cannot resume on that buffer.
+            snap.disp.clear();
+            snap.who.clear();
+            snap.shifts.clear();
           } else {
             disp.clear();
             who.clear();
