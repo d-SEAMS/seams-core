@@ -32,6 +32,12 @@
 #include <type_traits>
 #include <utility>
 
+// Defined in ring_count_fast.cpp. Returns false when the graph should keep
+// the neighbourhood walk (no BLAS, a long ring, or a sparse frame).
+bool algebraicRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
+                         const std::vector<double> &wcol, int maxRing,
+                         std::vector<double> &out);
+
 namespace {
 
 // Forward-mode value with derivatives in 38 slots: the 36 bonds of a
@@ -1144,6 +1150,9 @@ std::vector<double> ringCountSums(const Topology &topo,
       }
     }
     off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
+  }
+  if (algebraicRingCounts(n, off, col, wcol, maxRing, out)) {
+    return out;
   }
   IdPairs bonds;
   std::vector<int> degree(static_cast<std::size_t>(n), 0);

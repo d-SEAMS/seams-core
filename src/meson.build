@@ -192,11 +192,22 @@ if chemfiles_libdir != ''
   _yds_build_rpath = _yds_build_rpath + ':' + chemfiles_libdir
 endif
 
+_ring_fast_args = []
+if flexiblas_dep.found()
+  _ring_fast_args += ['-DSEAMS_HAS_CBLAS=1']
+endif
+ring_fast = static_library(
+  'ringfast',
+  'ring_count_fast.cpp',
+  dependencies: _deps,
+  cpp_args: _args + _ring_fast_args + ['-DSEAMS_EH_EXPORT'],
+  include_directories: _incdirs)
+
 ydslib = library('yodaLib',
   ydslib_sources,
   dependencies: _deps + [linkcell_dep],
   cpp_args: _args + ['-DSEAMS_EH_EXPORT'],
-  link_with: _shell_link + _ylm_link,
+  link_with: _shell_link + _ylm_link + [ring_fast],
   link_args: _lib_link_args,
   include_directories: _incdirs,
   build_rpath: _yds_build_rpath,
