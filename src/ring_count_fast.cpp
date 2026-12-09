@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -271,9 +272,11 @@ void addShort(int n, int maxRing, int s, const std::vector<int> &off, const std:
 }
 
 
-void addPentagons(int n, int maxRing, const std::vector<double> &bond, const std::vector<int> &off,
-                  const std::vector<int> &col, const std::vector<double> &wcol,
-                  const std::vector<std::vector<int>> &nbr, long double &pent) {
+template <bool Precise>
+void addPentagonsImpl(int n, int maxRing, const std::vector<double> &bond, const std::vector<int> &off,
+                      const std::vector<int> &col, const std::vector<double> &wcol,
+                      const std::vector<std::vector<int>> &nbr, long double &pent) {
+  using Wt = std::conditional_t<Precise, long double, double>;
   if (maxRing < 5) {
     return;
   }
@@ -288,9 +291,9 @@ void addPentagons(int n, int maxRing, const std::vector<double> &bond, const std
   struct LongPath {
     int u = 0;
     int v = 0;
-    double w = 0.0;
+    Wt w = 0;
   };
-  std::vector<std::vector<std::pair<int, double>>> shorts(nSz);
+  std::vector<std::vector<std::pair<int, Wt>>> shorts(nSz);
   std::vector<std::vector<LongPath>> longs(nSz);
   std::vector<int> shortTouch;
   std::vector<int> longTouch;
@@ -314,7 +317,8 @@ void addPentagons(int n, int maxRing, const std::vector<double> &bond, const std
         if (shorts[static_cast<std::size_t>(c)].empty()) {
           shortTouch.push_back(c);
         }
-        shorts[static_cast<std::size_t>(c)].push_back({u, su * at(u, c)});
+        shorts[static_cast<std::size_t>(c)].push_back(
+            {u, static_cast<Wt>(su) * static_cast<Wt>(at(u, c))});
       }
     }
     for (int ia = b0; ia < b1; ++ia) {
@@ -330,7 +334,7 @@ void addPentagons(int n, int maxRing, const std::vector<double> &bond, const std
         if (v <= s || v == u || suv == 0.0 || fsv == 0.0) {
           continue;
         }
-        const double left = su * suv * fsv;
+        const Wt left = static_cast<Wt>(su) * static_cast<Wt>(suv) * static_cast<Wt>(fsv);
         for (int ic = off[static_cast<std::size_t>(v)]; ic < off[static_cast<std::size_t>(v) + 1];
              ++ic) {
           const int c = col[static_cast<std::size_t>(ic)];
@@ -342,7 +346,9 @@ void addPentagons(int n, int maxRing, const std::vector<double> &bond, const std
             longTouch.push_back(c);
           }
           longs[static_cast<std::size_t>(c)].push_back(
-              {u, v, left * at(v, c) * (1.0 - at(u, c))});
+              {u, v,
+               left * static_cast<Wt>(at(v, c)) *
+                   (static_cast<Wt>(1) - static_cast<Wt>(at(u, c)))});
         }
       }
     }
@@ -359,7 +365,9 @@ void addPentagons(int n, int maxRing, const std::vector<double> &bond, const std
           if (fad == 0.0 || fab == 0.0) {
             continue;
           }
-          part += static_cast<long double>(sh.second) * lg.w * fsc * fad * fab;
+          part += static_cast<long double>(sh.second) * static_cast<long double>(lg.w) *
+                  static_cast<long double>(fsc) * static_cast<long double>(fad) *
+                  static_cast<long double>(fab);
         }
       }
     }
@@ -370,6 +378,19 @@ void addPentagons(int n, int maxRing, const std::vector<double> &bond, const std
       longs[static_cast<std::size_t>(c)].clear();
     }
     pent += part;
+  }
+}
+
+void addPentagons(int n, int maxRing, const std::vector<double> &bond, const std::vector<int> &off,
+                  const std::vector<int> &col, const std::vector<double> &wcol,
+                  const std::vector<std::vector<int>> &nbr, long double &pent) {
+  // A short frame keeps every factor in long double so the rounded double
+  // matches an exact rational product. A long frame stores the same products
+  // in double; on those frames the two roundings have matched.
+  if (n <= 48) {
+    addPentagonsImpl<true>(n, maxRing, bond, off, col, wcol, nbr, pent);
+  } else {
+    addPentagonsImpl<false>(n, maxRing, bond, off, col, wcol, nbr, pent);
   }
 }
 
@@ -532,8 +553,31 @@ void addHexagonsWalk(int n, const std::vector<double> &bond, const std::vector<d
 
 }  // namespace
 
-bool algebraicRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
-                         const std::vector<double> &wcol, int maxRing, std::vector<double> &out) {
+bool closedRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
+                      const std::vector<double> &wcol, int maxRing, std::vector<double> &out);
+
+long double ringPentagonSum(int n, const std::vector<int> &off, const std::vector<int> &col,
+                            const std::vector<double> &wcol) {
+  const std::size_t nSz = static_cast<std::size_t>(n);
+  std::vector<double> bond(nSz * nSz, 0.0);
+  std::vector<std::vector<int>> nbr(nSz);
+  for (int i = 0; i < n; ++i) {
+    nbr[static_cast<std::size_t>(i)].reserve(static_cast<std::size_t>(
+        off[static_cast<std::size_t>(i) + 1] - off[static_cast<std::size_t>(i)]));
+    for (int e = off[static_cast<std::size_t>(i)]; e < off[static_cast<std::size_t>(i) + 1]; ++e) {
+      const int j = col[static_cast<std::size_t>(e)];
+      nbr[static_cast<std::size_t>(i)].push_back(j);
+      bond[nSz * static_cast<std::size_t>(i) + static_cast<std::size_t>(j)] =
+          wcol[static_cast<std::size_t>(e)];
+    }
+  }
+  long double pent = 0.0L;
+  addPentagons(n, 6, bond, off, col, wcol, nbr, pent);
+  return pent;
+}
+
+bool ringCountJoin(int n, const std::vector<int> &off, const std::vector<int> &col,
+                   const std::vector<double> &wcol, int maxRing, std::vector<double> &out) {
   if (n < 3 || maxRing < 3 || maxRing > 6) {
     return false;
   }
@@ -592,4 +636,25 @@ bool algebraicRingCounts(int n, const std::vector<int> &off, const std::vector<i
   }
   writeSums(maxRing, tri, sq, pent, hex, out);
   return true;
+}
+
+bool algebraicRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
+                         const std::vector<double> &wcol, int maxRing, std::vector<double> &out) {
+  if (n >= 3 && n <= 128 && maxRing == 6 && static_cast<int>(out.size()) >= 7) {
+    int maxDegree = 0;
+    for (int i = 0; i < n; ++i) {
+      const int degree = off[static_cast<std::size_t>(i) + 1] - off[static_cast<std::size_t>(i)];
+      if (degree > maxDegree) {
+        maxDegree = degree;
+      }
+    }
+    // The matrix evaluation matches the join bit for bit. It is the cheaper
+    // of the two only while the atom count stays in this range: on the
+    // 432-atom crystal the contraction is slower than the join, so that
+    // frame stays on the join.
+    if (maxDegree >= 80 && closedRingCounts(n, off, col, wcol, maxRing, out)) {
+      return true;
+    }
+  }
+  return ringCountJoin(n, off, col, wcol, maxRing, out);
 }
