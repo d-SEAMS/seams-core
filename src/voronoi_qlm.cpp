@@ -1698,8 +1698,15 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     return result;
   }
   const auto box = nneigh::lammpsBoxToLinkcell(yCloud.box, yCloud.boxLow);
-  std::vector<double> xyz;
-  xyz.reserve(3 * result.size());
+  // The coordinate buffer outlives the frame. clear() keeps its capacity.
+  // A local reference is what the OpenMP team shares. The thread_local
+  // object itself would be a different buffer on each worker.
+  thread_local std::vector<double> xyzStore;
+  auto &xyz = xyzStore;
+  xyz.clear();
+  if (xyz.capacity() < 3 * result.size()) {
+    xyz.reserve(3 * result.size());
+  }
   for (const auto &site : yCloud.pts) {
     xyz.insert(xyz.end(), {site.x, site.y, site.z});
   }
@@ -1731,11 +1738,20 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       vacuumMask != 0 && shortestEdge > 0.0 && longestEdge > 2.0 * shortestEdge;
   const bool wrapSafe = gen::plainWrapCertifies(frameBox, maxCoordinate) &&
                         maxCoordinate < frameBox.halfMin * kMaxImageIndex;
-  linkcell::PairCsr nearest;
-  std::unique_ptr<linkcell::RowGrid> retryGrid;
-  std::vector<RetryHint> hints(result.size());
-  std::vector<std::size_t> offsets(result.size() + 1);
-  std::vector<std::size_t> order;
+  thread_local linkcell::PairCsr nearestStore;
+  auto &nearest = nearestStore;
+  // The row grid is rebuilt only when the count or the radius changes. A
+  // later frame of the same size calls update() on the stored mesh.
+  thread_local std::unique_ptr<linkcell::RowGrid> retryGridStore;
+  auto &retryGrid = retryGridStore;
+  double retryGridRadius = 0.0;
+  thread_local std::vector<std::size_t> offsetStore;
+  thread_local std::vector<std::size_t> orderStore;
+  auto &offsets = offsetStore;
+  auto &order = orderStore;
+  if (offsets.size() != result.size() + 1) {
+    offsets.resize(result.size() + 1);
+  }
 
   // A point wrapped into the centred fundamental cell lies within half
   // the sum of the basis lengths of the site's nearest periodic image.
@@ -1753,9 +1769,34 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     std::vector<int> who;
     std::vector<std::array<int, 3>> shifts;
   };
-  std::vector<std::unique_ptr<IndexedCellClipper>> held(result.size());
-  std::vector<NeighSnap> snaps(result.size());
-  double retryGridRadius = 0.0;
+  thread_local std::vector<std::unique_ptr<IndexedCellClipper>> heldStore;
+  thread_local std::vector<NeighSnap> snapStore;
+  thread_local std::vector<RetryHint> hintStore;
+  auto &held = heldStore;
+  auto &snaps = snapStore;
+  auto &hints = hintStore;
+  if (held.size() != result.size()) {
+    held.clear();
+    snaps.clear();
+    hints.clear();
+    held.resize(result.size());
+    snaps.resize(result.size());
+    hints.resize(result.size());
+  } else {
+    for (auto &snap : snaps) {
+      snap.disp.clear();
+      snap.who.clear();
+      snap.shifts.clear();
+    }
+    for (auto &hint : hints) {
+      hint.active.clear();
+      hint.nextCutoff = 0.0;
+      hint.priorCutoffSq = 0.0;
+      hint.searchedSq = 0.0;
+      hint.widen = false;
+      hint.bounds = {};
+    }
+  }
   // A certified cell does not depend on which ball first held its cutting
   // planes. A caller radius within one growth step of a neighbour shell is
   // still the first pass. A much wider radius waits until a cell is open.
@@ -1810,7 +1851,11 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       for (const double limit : {preferredRadius, rowRadius}) {
         query.cutoff = limit;
         try {
-          retryGrid = std::make_unique<linkcell::RowGrid>(xyz.data(), result.size(), box, query);
+          if (retryGrid && retryGrid->size() == result.size()) {
+            retryGrid->update(xyz.data(), result.size(), box, query);
+          } else {
+            retryGrid = std::make_unique<linkcell::RowGrid>(xyz.data(), result.size(), box, query);
+          }
           retryGridRadius = limit;
           break;
         } catch (const linkcell::Error &error) {
@@ -1850,13 +1895,26 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     seams::RegionErrors errors;
 #pragma omp parallel if (yCloud.nop >= kMinParallelSites) reduction(+ : pending)
     {
-      std::vector<Vec3> disp;
-      std::vector<std::size_t> retained;
-      std::vector<int> who;
-      std::vector<std::array<int, 3>> shifts;
-      std::vector<std::vector<Vec3>> vertices;
-      std::vector<double> areas;
-      IndexedCellClipper localClip;
+      // One set of buffers per worker, reused for every site and every later
+      // frame. reserve happens before the site loop, so the loop itself does
+      // not grow a vector.
+      thread_local std::vector<Vec3> disp;
+      thread_local std::vector<std::size_t> retained;
+      thread_local std::vector<int> who;
+      thread_local std::vector<std::array<int, 3>> shifts;
+      thread_local std::vector<std::vector<Vec3>> vertices;
+      thread_local std::vector<double> areas;
+      thread_local IndexedCellClipper localClip;
+      const auto neighbourBound = static_cast<std::size_t>(yCloud.nop);
+      if (disp.capacity() < neighbourBound) {
+        disp.reserve(neighbourBound);
+        who.reserve(neighbourBound);
+        shifts.reserve(neighbourBound);
+        areas.reserve(neighbourBound);
+      }
+      if (retained.capacity() < 64) {
+        retained.reserve(64);
+      }
 #pragma omp for schedule(guided)
       for (int i = 0; i < yCloud.nop; ++i) {
         errors.run([&] {
@@ -1879,11 +1937,11 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                             !snap.disp.empty();
           const std::size_t firstNew = cont ? snap.disp.size() : 0;
           if (cont) {
-            disp.swap(snap.disp);
-            who.swap(snap.who);
-            shifts.swap(snap.shifts);
-            // The swap leaves the previous site's buffer in the snap. Drop it
-            // so a cell that is not kept cannot resume on that buffer.
+            // Copy into the worker buffers. A swap would park their capacity
+            // in the snap and the next site would allocate again.
+            disp = snap.disp;
+            who = snap.who;
+            shifts = snap.shifts;
             snap.disp.clear();
             snap.who.clear();
             snap.shifts.clear();
@@ -2134,15 +2192,18 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               if (!owned) {
                 held[site] = std::make_unique<IndexedCellClipper>(std::move(localClip));
               }
-              snap.disp.swap(disp);
-              snap.who.swap(who);
-              snap.shifts.swap(shifts);
+              snap.disp = disp;
+              snap.who = who;
+              snap.shifts = shifts;
+              disp.clear();
+              who.clear();
+              shifts.clear();
             }
             ++pending;
             return;
           }
           areas.resize(disp.size());
-          if (geometry != nullptr) {
+          if (geometry != nullptr && vertices.size() < disp.size()) {
             vertices.resize(disp.size());
           }
           const double total = clipper.measure(areas, geometry == nullptr ? nullptr : &vertices);
@@ -2178,7 +2239,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 // Each pyramid has height half the site separation.
                 shape.volume += areas[t] * std::sqrt(dot(d, d)) / 6.0;
                 shape.surfaceArea += areas[t];
-                shape.faces.push_back({who[t], latticeShift(t), areas[t], std::move(vertices[t])});
+                chill::VoronoiFace face;
+                face.neighbour = who[t];
+                face.shift = latticeShift(t);
+                face.area = areas[t];
+                face.vertices.assign(vertices[t].begin(), vertices[t].end());
+                shape.faces.push_back(std::move(face));
               }
             }
             return;
@@ -2198,9 +2264,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             if (!owned) {
               held[site] = std::make_unique<IndexedCellClipper>(std::move(localClip));
             }
-            snap.disp.swap(disp);
-            snap.who.swap(who);
-            snap.shifts.swap(shifts);
+            snap.disp = disp;
+            snap.who = who;
+            snap.shifts = shifts;
+            disp.clear();
+            who.clear();
+            shifts.clear();
           }
         });
       }

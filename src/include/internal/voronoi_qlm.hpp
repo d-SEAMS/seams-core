@@ -13,6 +13,8 @@
 #include <mol_sys.hpp>
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <vector>
 
 /** @file voronoi_qlm.hpp
@@ -50,12 +52,76 @@ struct VoronoiWeights {
   std::vector<std::array<double, 3>> displacements; //! From each neighbour image to the site
 };
 
+/** Outward vertices of one face. The first twelve live in the face; a larger
+ *  face keeps the rest on the heap. */
+class FaceVertices {
+ public:
+  static constexpr std::size_t inlineCap = 12;
+
+  FaceVertices() = default;
+  FaceVertices(const FaceVertices &) = default;
+  FaceVertices &operator=(const FaceVertices &) = default;
+  FaceVertices(FaceVertices &&other) noexcept
+      : inline_(other.inline_), n_(other.n_), heap_(std::move(other.heap_)) {
+    other.n_ = 0;
+  }
+  FaceVertices &operator=(FaceVertices &&other) noexcept {
+    if (this != &other) {
+      inline_ = other.inline_;
+      n_ = other.n_;
+      heap_ = std::move(other.heap_);
+      other.n_ = 0;
+    }
+    return *this;
+  }
+
+  void clear() {
+    n_ = 0;
+    heap_.clear();
+  }
+
+  void push_back(const std::array<double, 3> &point) {
+    if (heap_.empty()) {
+      if (n_ < inlineCap) {
+        inline_[n_++] = point;
+        return;
+      }
+      heap_.assign(inline_.begin(), inline_.begin() + static_cast<std::ptrdiff_t>(n_));
+    }
+    heap_.push_back(point);
+  }
+
+  template <typename It>
+  void assign(It first, It last) {
+    clear();
+    for (; first != last; ++first) {
+      push_back(*first);
+    }
+  }
+
+  [[nodiscard]] std::size_t size() const { return heap_.empty() ? n_ : heap_.size(); }
+  [[nodiscard]] bool empty() const { return size() == 0; }
+  [[nodiscard]] const std::array<double, 3> &operator[](std::size_t index) const {
+    return heap_.empty() ? inline_[index] : heap_[index];
+  }
+  [[nodiscard]] const std::array<double, 3> &back() const { return (*this)[size() - 1]; }
+  [[nodiscard]] const std::array<double, 3> *begin() const {
+    return heap_.empty() ? inline_.data() : heap_.data();
+  }
+  [[nodiscard]] const std::array<double, 3> *end() const { return begin() + size(); }
+
+ private:
+  std::array<std::array<double, 3>, inlineCap> inline_{};
+  std::uint8_t n_ = 0;
+  std::vector<std::array<double, 3>> heap_;
+};
+
 /** A face of an ordinary 3D periodic Voronoi cell. */
 struct VoronoiFace {
-  int neighbour = 0;               //! Cloud index of the face's generator
-  std::array<int, 3> shift{};       //! Lattice translation applied to the neighbour
+  int neighbour = 0;          //! Cloud index of the face's generator
+  std::array<int, 3> shift{}; //! Lattice translation applied to the neighbour
   double area = 0.0;
-  std::vector<std::array<double, 3>> vertices; //! Cartesian offsets from the site, outward winding
+  FaceVertices vertices; //! Cartesian offsets from the site, outward winding
 };
 
 /** A periodic cell in cloud order. Geometry is present only when certified. */
