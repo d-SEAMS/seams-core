@@ -25,12 +25,16 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <random>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
+
+bool algebraicRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
+                         const std::vector<double> &wcol, int maxRing, std::vector<double> &out);
 
 namespace {
 
@@ -1640,4 +1644,496 @@ TEST_CASE("summed hexagons retain small positive weights with competing paths",
   // weights, so this comparison needs only an accumulation tolerance.
   constexpr double accumulationTolerance = 1e-12;
   REQUIRE(std::abs(value / reference - 1.0) < accumulationTolerance);
+}
+
+TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smooth_cv]") {
+  // Explicit weights, so the polynomial and the walk see one graph. Degrees
+  // differ by vertex. The dense matrix and the neighbour lookup are the
+  // same polynomial.
+  auto same = [](double left, double right, const std::string &what) {
+    char a[64];
+    char b[64];
+    std::snprintf(a, sizeof a, "%.17g", left);
+    std::snprintf(b, sizeof b, "%.17g", right);
+    INFO(what << " " << a << " vs " << b);
+    REQUIRE(std::string(a) == b);
+  };
+  for (const unsigned seed : {1u, 4u, 9u, 17u, 42u}) {
+    constexpr int n = 11;
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<double> uni(0.05, 0.95);
+    std::vector<double> bond(static_cast<std::size_t>(n) * static_cast<std::size_t>(n), 0.0);
+    for (int i = 0; i < n; ++i) {
+      const int span = 2 + static_cast<int>((seed + static_cast<unsigned>(i) * 3u) % 7u);
+      for (int k = 1; k <= span; ++k) {
+        const int j = (i + k * (1 + (i % 3))) % n;
+        if (j == i) {
+          continue;
+        }
+        const double w = uni(rng);
+        bond[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)] = w;
+        bond[static_cast<std::size_t>(j) * n + static_cast<std::size_t>(i)] = w;
+      }
+    }
+    std::vector<std::vector<int>> nbr(static_cast<std::size_t>(n));
+    std::vector<int> off(static_cast<std::size_t>(n) + 1, 0);
+    std::vector<int> col;
+    std::vector<double> wcol;
+    for (int i = 0; i < n; ++i) {
+      for (int j = 0; j < n; ++j) {
+        const double w =
+            bond[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)];
+        if (i != j && w != 0.0) {
+          nbr[static_cast<std::size_t>(i)].push_back(j);
+          col.push_back(j);
+          wcol.push_back(w);
+        }
+      }
+      off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
+    }
+    auto at = [&](int i, int j) {
+      return bond[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)];
+    };
+    std::vector<double> gap(bond.size(), 0.0);
+    std::vector<int> dist(static_cast<std::size_t>(n), -1);
+    std::vector<int> bfs(static_cast<std::size_t>(n));
+    std::vector<int> seen(static_cast<std::size_t>(n), 0);
+    int mark = 0;
+    for (int i = 0; i < n; ++i) {
+      ++mark;
+      int head = 0;
+      int tail = 0;
+      seen[static_cast<std::size_t>(i)] = mark;
+      dist[static_cast<std::size_t>(i)] = 0;
+      bfs[static_cast<std::size_t>(tail++)] = i;
+      while (head < tail) {
+        const int u = bfs[static_cast<std::size_t>(head++)];
+        if (dist[static_cast<std::size_t>(u)] == 3) {
+          continue;
+        }
+        for (const int v : nbr[static_cast<std::size_t>(u)]) {
+          if (seen[static_cast<std::size_t>(v)] == mark) {
+            continue;
+          }
+          seen[static_cast<std::size_t>(v)] = mark;
+          dist[static_cast<std::size_t>(v)] = dist[static_cast<std::size_t>(u)] + 1;
+          bfs[static_cast<std::size_t>(tail++)] = v;
+        }
+      }
+      for (int t = 0; t < tail; ++t) {
+        const int j = bfs[static_cast<std::size_t>(t)];
+        if (j <= i) {
+          continue;
+        }
+        const int dij = dist[static_cast<std::size_t>(j)];
+        if (dij <= 0 || dij > 3) {
+          continue;
+        }
+        double open = 1.0 - at(i, j);
+        if (open == 0.0) {
+          continue;
+        }
+        for (const int k : nbr[static_cast<std::size_t>(j)]) {
+          const double bik = at(i, k);
+          if (bik == 0.0) {
+            continue;
+          }
+          open *= 1.0 - bik * at(j, k);
+          if (open == 0.0) {
+            break;
+          }
+        }
+        if (!(open > 1e-18)) {
+          continue;
+        }
+        gap[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)] = open;
+        gap[static_cast<std::size_t>(j) * n + static_cast<std::size_t>(i)] = open;
+      }
+      for (int t = 0; t < tail; ++t) {
+        dist[static_cast<std::size_t>(bfs[static_cast<std::size_t>(t)])] = -1;
+      }
+    }
+    auto gat = [&](int i, int j) {
+      return gap[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)];
+    };
+    long double sum[7] = {};
+    std::vector<char> on(static_cast<std::size_t>(n), 0);
+    int path[8];
+    for (int s = 0; s < n; ++s) {
+      long double part[7] = {};
+      path[0] = s;
+      on[static_cast<std::size_t>(s)] = 1;
+      auto walk = [&](auto &&self, int k) -> void {
+        if (k >= 3) {
+          const int last = path[k - 1];
+          if (path[1] < last && at(last, s) != 0.0) {
+            long double w = 1.0L;
+            for (int t = 0; t < k; ++t) {
+              w *= at(path[t], path[(t + 1) % k]);
+            }
+            for (int a = 0; a < k && w != 0.0L; ++a) {
+              for (int b = a + 1; b < k; ++b) {
+                const int distab = std::min(b - a, k - (b - a));
+                if (distab == 2) {
+                  w *= 1.0 - at(path[a], path[b]);
+                } else if (distab == 3) {
+                  w *= gat(path[a], path[b]);
+                }
+              }
+            }
+            part[k] += w;
+          }
+        }
+        if (k == 6) {
+          return;
+        }
+        const int u = path[k - 1];
+        for (const int v : nbr[static_cast<std::size_t>(u)]) {
+          if (v <= s || on[static_cast<std::size_t>(v)] != 0) {
+            continue;
+          }
+          path[k] = v;
+          on[static_cast<std::size_t>(v)] = 1;
+          self(self, k + 1);
+          on[static_cast<std::size_t>(v)] = 0;
+        }
+      };
+      walk(walk, 1);
+      on[static_cast<std::size_t>(s)] = 0;
+      for (int k = 3; k <= 6; ++k) {
+        sum[k] += part[k];
+      }
+    }
+    {
+      long double hex = 0.0L;
+      const std::size_t nSz = static_cast<std::size_t>(n);
+  struct LongPath {
+    int u = 0;
+    int v = 0;
+    double w = 0.0;
+  };
+  std::vector<std::vector<LongPath>> longs(nSz);
+  std::vector<int> hexTouch;
+  std::vector<int> group;
+  std::vector<int> stop;
+  std::vector<int> ds;
+  std::vector<double> gd;
+  for (int s = 0; s < n; ++s) {
+    long double part = 0.0L;
+    hexTouch.clear();
+    const int b0 = off[static_cast<std::size_t>(s)];
+    const int b1 = off[static_cast<std::size_t>(s) + 1];
+    for (int ia = b0; ia < b1; ++ia) {
+      const int u = col[static_cast<std::size_t>(ia)];
+      const double su = at(s, u);
+      if (u <= s || su == 0.0) {
+        continue;
+      }
+      for (int ib = off[static_cast<std::size_t>(u)]; ib < off[static_cast<std::size_t>(u) + 1];
+           ++ib) {
+        const int v = col[static_cast<std::size_t>(ib)];
+        const double suv = at(u, v);
+        const double fsv = 1.0 - at(s, v);
+        if (v <= s || v == u || suv == 0.0 || fsv == 0.0) {
+          continue;
+        }
+        const double left = su * suv * fsv;
+        for (int ic = off[static_cast<std::size_t>(v)]; ic < off[static_cast<std::size_t>(v) + 1];
+             ++ic) {
+          const int c = col[static_cast<std::size_t>(ic)];
+          if (c <= s || c == u || c == v || gat(s, c) == 0.0 || at(v, c) == 0.0 ||
+              1.0 - at(u, c) == 0.0) {
+            continue;
+          }
+          if (longs[static_cast<std::size_t>(c)].empty()) {
+            hexTouch.push_back(c);
+          }
+          longs[static_cast<std::size_t>(c)].push_back(
+              {u, v, left * at(v, c) * (1.0 - at(u, c))});
+        }
+      }
+    }
+    std::sort(hexTouch.begin(), hexTouch.end());
+    for (const int c : hexTouch) {
+      auto &ps = longs[static_cast<std::size_t>(c)];
+      if (ps.size() < 2) {
+        ps.clear();
+        continue;
+      }
+      const double gsc = gat(s, c);
+      if (gsc == 0.0) {
+        ps.clear();
+        continue;
+      }
+      std::sort(ps.begin(), ps.end(), [](const LongPath &a, const LongPath &b) {
+        return a.u < b.u || (a.u == b.u && a.v < b.v);
+      });
+      group.clear();
+      stop.clear();
+      for (int i = 0; i < static_cast<int>(ps.size());) {
+        const int u = ps[static_cast<std::size_t>(i)].u;
+        int j = i + 1;
+        while (j < static_cast<int>(ps.size()) && ps[static_cast<std::size_t>(j)].u == u) {
+          ++j;
+        }
+        group.push_back(i);
+        stop.push_back(j);
+        i = j;
+      }
+      long double joined = 0.0L;
+      for (int ia = 0; ia < static_cast<int>(group.size()); ++ia) {
+        const int a = ps[static_cast<std::size_t>(group[static_cast<std::size_t>(ia)])].u;
+        for (int ie = ia + 1; ie < static_cast<int>(group.size()); ++ie) {
+          const int e = ps[static_cast<std::size_t>(group[static_cast<std::size_t>(ie)])].u;
+          const double chord = 1.0 - at(a, e);
+          if (chord == 0.0) {
+            continue;
+          }
+          ds.clear();
+          gd.clear();
+          for (int i = group[static_cast<std::size_t>(ie)]; i < stop[static_cast<std::size_t>(ie)];
+               ++i) {
+            const int d = ps[static_cast<std::size_t>(i)].v;
+            if (d == a || d == e) {
+              continue;
+            }
+            const double gad = gat(a, d);
+            if (gad == 0.0) {
+              continue;
+            }
+            ds.push_back(d);
+            gd.push_back(ps[static_cast<std::size_t>(i)].w * gad);
+          }
+          if (ds.empty()) {
+            continue;
+          }
+          long double acc = 0.0L;
+          for (int i = group[static_cast<std::size_t>(ia)]; i < stop[static_cast<std::size_t>(ia)];
+               ++i) {
+            const int b = ps[static_cast<std::size_t>(i)].v;
+            if (b == e) {
+              continue;
+            }
+            const double gbe = gat(b, e);
+            if (gbe == 0.0) {
+              continue;
+            }
+            long double compatible = 0.0L;
+            for (int k = 0; k < static_cast<int>(ds.size()); ++k) {
+              const int d = ds[static_cast<std::size_t>(k)];
+              if (d != b) {
+                compatible += static_cast<long double>(gd[static_cast<std::size_t>(k)]) *
+                              (1.0 - at(b, d));
+              }
+            }
+            acc += static_cast<long double>(ps[static_cast<std::size_t>(i)].w) * gbe * compatible;
+          }
+          joined += acc * chord;
+        }
+      }
+      part += joined * gsc;
+      ps.clear();
+    }
+    hex += part;
+  }
+
+      sum[6] = hex;
+    }
+    const double enumerated[3] = {static_cast<double>(sum[3]), static_cast<double>(sum[4]),
+                                  static_cast<double>(sum[5])};
+    long double tri = 0.0L;
+    long double sq = 0.0L;
+    struct SqPath {
+      int u;
+      int c;
+      double w;
+    };
+    std::vector<SqPath> paths;
+    std::vector<int> link;
+    std::vector<int> touched;
+    std::vector<int> idx;
+    std::vector<int> head(static_cast<std::size_t>(n), -1);
+    for (int s = 0; s < n; ++s) {
+      long double triS = 0.0L;
+      long double sqS = 0.0L;
+      const int b0 = off[static_cast<std::size_t>(s)];
+      const int b1 = off[static_cast<std::size_t>(s) + 1];
+      for (int ia = b0; ia < b1; ++ia) {
+        const int a = col[static_cast<std::size_t>(ia)];
+        if (a <= s || at(s, a) == 0.0) {
+          continue;
+        }
+        for (int ib = ia + 1; ib < b1; ++ib) {
+          const int b = col[static_cast<std::size_t>(ib)];
+          const double sab = at(a, b);
+          if (b <= a || sab == 0.0) {
+            continue;
+          }
+          triS += static_cast<long double>(at(s, a)) * at(s, b) * sab;
+        }
+      }
+      tri += triS;
+      paths.clear();
+      touched.clear();
+      for (int ia = b0; ia < b1; ++ia) {
+        const int u = col[static_cast<std::size_t>(ia)];
+        const double su = at(s, u);
+        if (u <= s || su == 0.0) {
+          continue;
+        }
+        for (int ib = off[static_cast<std::size_t>(u)]; ib < off[static_cast<std::size_t>(u) + 1];
+             ++ib) {
+          const int c = col[static_cast<std::size_t>(ib)];
+          const double suc = at(u, c);
+          if (c <= s || c == u || suc == 0.0) {
+            continue;
+          }
+          paths.push_back({u, c, su * suc});
+        }
+      }
+      link.resize(paths.size());
+      for (int i = 0; i < static_cast<int>(paths.size()); ++i) {
+        const int c = paths[static_cast<std::size_t>(i)].c;
+        if (head[static_cast<std::size_t>(c)] < 0) {
+          touched.push_back(c);
+        }
+        link[static_cast<std::size_t>(i)] = head[static_cast<std::size_t>(c)];
+        head[static_cast<std::size_t>(c)] = i;
+      }
+      for (const int c : touched) {
+        idx.clear();
+        for (int i = head[static_cast<std::size_t>(c)]; i >= 0;
+             i = link[static_cast<std::size_t>(i)]) {
+          idx.push_back(i);
+        }
+        head[static_cast<std::size_t>(c)] = -1;
+        const double fsc = 1.0 - at(s, c);
+        if (fsc == 0.0) {
+          continue;
+        }
+        for (std::size_t i = 0; i < idx.size(); ++i) {
+          const SqPath &pi = paths[static_cast<std::size_t>(idx[i])];
+          for (std::size_t j = 0; j < i; ++j) {
+            const SqPath &pj = paths[static_cast<std::size_t>(idx[j])];
+            if (pi.u == pj.u) {
+              continue;
+            }
+            const double fuv = 1.0 - at(pi.u, pj.u);
+            if (fuv == 0.0) {
+              continue;
+            }
+            sqS += static_cast<long double>(pi.w) * pj.w * fsc * fuv;
+          }
+        }
+      }
+      sq += sqS;
+    }
+    long double pent = 0.0L;
+    {
+      struct PLong {
+        int u;
+        int v;
+        double w;
+      };
+      std::vector<std::vector<std::pair<int, double>>> shorts(static_cast<std::size_t>(n));
+      std::vector<std::vector<PLong>> longs(static_cast<std::size_t>(n));
+      for (int s = 0; s < n; ++s) {
+        long double part = 0.0L;
+        std::vector<int> shortTouch;
+        std::vector<int> longTouch;
+        const int b0 = off[static_cast<std::size_t>(s)];
+        const int b1 = off[static_cast<std::size_t>(s) + 1];
+        for (int ia = b0; ia < b1; ++ia) {
+          const int u = col[static_cast<std::size_t>(ia)];
+          const double su = at(s, u);
+          if (u <= s || su == 0.0) {
+            continue;
+          }
+          for (int ib = off[static_cast<std::size_t>(u)]; ib < off[static_cast<std::size_t>(u) + 1];
+               ++ib) {
+            const int c = col[static_cast<std::size_t>(ib)];
+            if (c <= s || c == u || at(u, c) == 0.0 || 1.0 - at(s, c) == 0.0) {
+              continue;
+            }
+            if (shorts[static_cast<std::size_t>(c)].empty()) {
+              shortTouch.push_back(c);
+            }
+            shorts[static_cast<std::size_t>(c)].push_back({u, su * at(u, c)});
+          }
+        }
+        for (int ia = b0; ia < b1; ++ia) {
+          const int u = col[static_cast<std::size_t>(ia)];
+          const double su = at(s, u);
+          if (u <= s || su == 0.0) {
+            continue;
+          }
+          for (int ib = off[static_cast<std::size_t>(u)]; ib < off[static_cast<std::size_t>(u) + 1];
+               ++ib) {
+            const int v = col[static_cast<std::size_t>(ib)];
+            const double suv = at(u, v);
+            const double fsv = 1.0 - at(s, v);
+            if (v <= s || v == u || suv == 0.0 || fsv == 0.0) {
+              continue;
+            }
+            const double left = su * suv * fsv;
+            for (int ic = off[static_cast<std::size_t>(v)];
+                 ic < off[static_cast<std::size_t>(v) + 1]; ++ic) {
+              const int c = col[static_cast<std::size_t>(ic)];
+              if (c <= s || c == u || c == v || shorts[static_cast<std::size_t>(c)].empty() ||
+                  at(v, c) == 0.0 || 1.0 - at(u, c) == 0.0) {
+                continue;
+              }
+              if (longs[static_cast<std::size_t>(c)].empty()) {
+                longTouch.push_back(c);
+              }
+              longs[static_cast<std::size_t>(c)].push_back(
+                  {u, v, left * at(v, c) * (1.0 - at(u, c))});
+            }
+          }
+        }
+        std::sort(shortTouch.begin(), shortTouch.end());
+        for (const int c : shortTouch) {
+          const double fsc = 1.0 - at(s, c);
+          for (const auto &sh : shorts[static_cast<std::size_t>(c)]) {
+            for (const auto &lg : longs[static_cast<std::size_t>(c)]) {
+              if (sh.first >= lg.u || sh.first == lg.v) {
+                continue;
+              }
+              const double fad = 1.0 - at(sh.first, lg.v);
+              const double fab = 1.0 - at(sh.first, lg.u);
+              if (fad == 0.0 || fab == 0.0) {
+                continue;
+              }
+              part += static_cast<long double>(sh.second) * lg.w * fsc * fad * fab;
+            }
+          }
+        }
+        for (const int c : shortTouch) {
+          shorts[static_cast<std::size_t>(c)].clear();
+        }
+        for (const int c : longTouch) {
+          longs[static_cast<std::size_t>(c)].clear();
+        }
+        pent += part;
+      }
+    }
+    sum[3] = tri;
+    sum[4] = sq;
+    sum[5] = pent;
+    const long double total = sum[3] + sum[4] + sum[5] + sum[6];
+    std::vector<double> got(7, 0.0);
+    REQUIRE(algebraicRingCounts(n, off, col, wcol, 6, got));
+    const double want[4] = {static_cast<double>(sum[3]), static_cast<double>(sum[4]),
+                            static_cast<double>(sum[5]), static_cast<double>(sum[6])};
+    const int slot[4] = {3, 4, 5, 6};
+    for (int k = 0; k < 3; ++k) {
+      same(want[k], enumerated[k],
+           "seed " + std::to_string(seed) + " enum " + std::to_string(slot[k]));
+    }
+    for (int k = 0; k < 4; ++k) {
+      same(got[static_cast<std::size_t>(slot[k])], want[k],
+           "seed " + std::to_string(seed) + " slot " + std::to_string(slot[k]));
+    }
+    same(got[0], static_cast<double>(total), "seed " + std::to_string(seed) + " slot 0");
+  }
 }

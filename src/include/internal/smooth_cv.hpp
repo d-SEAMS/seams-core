@@ -62,14 +62,15 @@
  *  std::length_error, and the message names the limit, when a ring search
  *  would pass kMaxRingSearchSteps visits or kMaxCandidateRings rings, or
  *  a shortcut search would pass kMaxShortcutSearchSteps visits or
- *  kMaxShortcutPaths paths. Rings and paths are not dropped. When maxRing
- *  is at most 6 and the ring search would pass one of those two ring
- *  limits, the cycles are not retained and a ring count is the sum of the
- *  weight of every simple cycle, read from each atom's neighbourhood out
- *  to distance 3. A ring-atom value, a hexagon-pair value,
- *  a ring-weighted gyration, or a ring-count gradient then throws
- *  std::length_error naming kMaxCandidateRings, because those need the
- *  stored cycles. Above maxRing 6 the ring limits throw as before.
+ *  kMaxShortcutPaths paths. Rings and paths are not dropped. A ring count
+ *  of length 3 to 6 is the bounded neighbourhood join on every frame,
+ *  whether or not the cycles were stored. When maxRing is at most 6 and the ring
+ *  search would pass one of those two ring limits, the cycles are not
+ *  retained. A ring-atom value, a hexagon-pair value, a ring-weighted
+ *  gyration, or a ring-count gradient then throws std::length_error
+ *  naming kMaxCandidateRings, because those need the stored cycles.
+ *  Above maxRing 6 the ring limits throw as before, and a ring count
+ *  walks the stored cycles.
  */
 namespace smooth {
 

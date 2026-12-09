@@ -1,1 +1,1 @@
-The summed ring count of a dense frame is a closed form for cycles of length at most six. A frame of modest degree, and every ring longer than six, still uses the neighbourhood walk.
+The summed ring count for cycles of length 3 to 6 uses the bounded neighbourhood join on every frame, including a liquid and a few thousand molecules, with no degree cut and no search-step cap. A ring longer than six still walks stored cycles, and a stored ring or a ring gradient still stops at the candidate limit.

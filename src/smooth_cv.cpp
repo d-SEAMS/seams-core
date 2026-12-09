@@ -32,8 +32,9 @@
 #include <type_traits>
 #include <utility>
 
-// Defined in ring_count_fast.cpp. Returns false when the graph should keep
-// the neighbourhood walk (no BLAS, a long ring, or a sparse frame).
+// Defined in ring_count_fast.cpp. Returns false when maxRing is outside
+// 3..6 or the output cannot hold every size. A count of length at most 6
+// is the bounded neighbourhood join on every frame.
 bool algebraicRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
                          const std::vector<double> &wcol, int maxRing,
                          std::vector<double> &out);
@@ -1867,16 +1868,16 @@ double Workspace::channel(const Cloud &cloud, Kind kind, int arg, std::vector<do
   if (kind == Kind::GyrationRg2 || kind == Kind::GyrationVolume) {
     return gyration(cloud, kind == Kind::GyrationVolume, arg, grad);
   }
-  if (topo_.summed) {
-    if (kind != Kind::RingCount || grad != nullptr) {
-      refuseStoredRings();
-    }
+  if (kind == Kind::RingCount && grad == nullptr && maxRing_ <= 6) {
     if (!sumsReady_ || sumAt_ != s_) {
       sumBy_ = ringCountSums(topo_, s_, maxRing_);
       sumAt_ = s_;
       sumsReady_ = true;
     }
     return arg == 0 ? sumBy_[0] : sumBy_[static_cast<std::size_t>(arg)];
+  }
+  if (topo_.summed) {
+    refuseStoredRings();
   }
   const std::vector<double> w = ringWeights(topo_, s_);
   std::vector<double> wbar(w.size(), 0.0);
