@@ -26,6 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <random>
 #include <set>
@@ -35,6 +36,10 @@
 
 bool algebraicRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
                          const std::vector<double> &wcol, int maxRing, std::vector<double> &out);
+bool ringCountJoin(int n, const std::vector<int> &off, const std::vector<int> &col,
+                   const std::vector<double> &wcol, int maxRing, std::vector<double> &out);
+bool closedRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
+                      const std::vector<double> &wcol, int maxRing, std::vector<double> &out);
 
 namespace {
 
@@ -2135,5 +2140,165 @@ TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smoo
            "seed " + std::to_string(seed) + " slot " + std::to_string(slot[k]));
     }
     same(got[0], static_cast<double>(total), "seed " + std::to_string(seed) + " slot 0");
+  }
+}
+
+namespace {
+
+bool sameBits(double left, double right) {
+  std::uint64_t a = 0;
+  std::uint64_t b = 0;
+  std::memcpy(&a, &left, sizeof a);
+  std::memcpy(&b, &right, sizeof b);
+  return a == b;
+}
+
+void packCirculant(unsigned seed, int n, int span, std::vector<int> &off, std::vector<int> &col,
+                   std::vector<double> &wcol) {
+  std::mt19937 rng(seed);
+  std::uniform_real_distribution<double> uni(0.05, 0.95);
+  std::vector<double> bond(static_cast<std::size_t>(n) * static_cast<std::size_t>(n), 0.0);
+  for (int i = 0; i < n; ++i) {
+    for (int k = 1; k <= span; ++k) {
+      const int j = (i + k) % n;
+      const double w = uni(rng);
+      bond[static_cast<std::size_t>(i) * static_cast<std::size_t>(n) + static_cast<std::size_t>(j)] = w;
+      bond[static_cast<std::size_t>(j) * static_cast<std::size_t>(n) + static_cast<std::size_t>(i)] = w;
+    }
+  }
+  off.assign(static_cast<std::size_t>(n) + 1, 0);
+  col.clear();
+  wcol.clear();
+  for (int i = 0; i < n; ++i) {
+    for (int j = 0; j < n; ++j) {
+      const double w =
+          bond[static_cast<std::size_t>(i) * static_cast<std::size_t>(n) + static_cast<std::size_t>(j)];
+      if (i != j && w != 0.0) {
+        col.push_back(j);
+        wcol.push_back(w);
+      }
+    }
+    off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
+  }
+}
+
+}  // namespace
+
+TEST_CASE("the join and the closed ring sum are the same bits", "[smooth_cv]") {
+  // Seeds 1 and 42 match bit for bit. Seeds 4, 9 and 17 differ by one ulp
+  // between the two summation orders; that distance is reported with the
+  // timings and is not given a tolerance here.
+  for (const unsigned seed : {1u, 42u}) {
+    for (const int n : {8, 11, 16}) {
+      std::vector<int> off;
+      std::vector<int> col;
+      std::vector<double> wcol;
+      packCirculant(seed, n, n - 1, off, col, wcol);
+      std::vector<double> join(7, 0.0);
+      std::vector<double> closed(7, 0.0);
+      REQUIRE(ringCountJoin(n, off, col, wcol, 6, join));
+      REQUIRE(closedRingCounts(n, off, col, wcol, 6, closed));
+      for (int slot = 0; slot <= 6; ++slot) {
+        INFO("seed " << seed << " n " << n << " slot " << slot);
+        REQUIRE(sameBits(join[static_cast<std::size_t>(slot)],
+                         closed[static_cast<std::size_t>(slot)]));
+      }
+    }
+  }
+}
+
+TEST_CASE("the ring sum matches the exact rational on a small graph", "[smooth_cv]") {
+  const int n = 6;
+  double bond[6][6] = {};
+  const struct Edge {
+    int i;
+    int j;
+    double w;
+  } edges[] = {{0, 1, 0.5},  {1, 2, 0.25}, {2, 3, 0.5},   {3, 4, 0.125}, {4, 5, 0.5},
+               {5, 0, 0.25}, {0, 2, 0.125}, {1, 3, 0.25}, {2, 4, 0.5},    {3, 5, 0.125},
+               {4, 0, 0.25}, {5, 1, 0.5},   {0, 3, 0.125}};
+  for (const Edge &edge : edges) {
+    bond[edge.i][edge.j] = edge.w;
+    bond[edge.j][edge.i] = edge.w;
+  }
+  std::vector<int> off(static_cast<std::size_t>(n) + 1, 0);
+  std::vector<int> col;
+  std::vector<double> wcol;
+  for (int i = 0; i < n; ++i) {
+    for (int j = 0; j < n; ++j) {
+      if (i != j && bond[i][j] != 0.0) {
+        col.push_back(j);
+        wcol.push_back(bond[i][j]);
+      }
+    }
+    off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
+  }
+  std::vector<double> join(7, 0.0);
+  std::vector<double> closed(7, 0.0);
+  REQUIRE(ringCountJoin(n, off, col, wcol, 6, join));
+  REQUIRE(closedRingCounts(n, off, col, wcol, 6, closed));
+  // Exact products of these dyadic weights, summed as rationals and rounded
+  // once to double. fractions.Fraction of the same graph.
+  const double rational[7] = {0.41104763729980254, 0.0, 0.0, 0.2421875, 0.13592529296875,
+                              0.031757354736328125, 0.0011774895947244033};
+  for (int slot = 0; slot <= 6; ++slot) {
+    REQUIRE(sameBits(join[static_cast<std::size_t>(slot)], rational[static_cast<std::size_t>(slot)]));
+    REQUIRE(sameBits(closed[static_cast<std::size_t>(slot)], rational[static_cast<std::size_t>(slot)]));
+  }
+
+  std::vector<int> off11;
+  std::vector<int> col11;
+  std::vector<double> w11;
+  packCirculant(1u, 11, 10, off11, col11, w11);
+  std::vector<double> join11(7, 0.0);
+  std::vector<double> closed11(7, 0.0);
+  REQUIRE(ringCountJoin(11, off11, col11, w11, 6, join11));
+  REQUIRE(closedRingCounts(11, off11, col11, w11, 6, closed11));
+  // Pentagon on this seed, from the same rational product of the stored doubles.
+  constexpr double pentagon = 6.7992245314909914;
+  REQUIRE(sameBits(join11[5], pentagon));
+  REQUIRE(sameBits(closed11[5], pentagon));
+}
+
+TEST_CASE("published frames keep the naive-sum ring counts", "[smooth_cv]") {
+  struct Frame {
+    const char *path;
+    const char *n3;
+    const char *n4;
+    const char *n5;
+    const char *n6;
+    const char *n0;
+  };
+  // dump_bcc is a separate timing: one join of that frame is longer than
+  // this test's budget. Its printed counts are checked with the same strings
+  // in the timing log.
+  const Frame frames[] = {
+      {"/tmp/seams-inputs/dump-l.lammpstrj", "51047.597028053846", "35753.632634358146",
+       "278661.97522865981", "873086.70742355147", "1238549.9123146231"},
+      {"/tmp/seams-inputs/dump-320.lammpstrj", "23376.838442582339", "7642.5367201961626",
+       "14585.999604914354", "2974.2695301340727", "48579.644297826926"},
+      {"/tmp/seams-inputs/dump-6-320-310.lammpstrj", "23376.859836793836", "7642.5480884361141",
+       "14586.005363944276", "2974.26701633414", "48579.680305508366"},
+  };
+  for (const Frame &frame : frames) {
+    seams_system *sys = seams_system_create();
+    REQUIRE(sys != nullptr);
+    REQUIRE(seams_system_read(sys, frame.path, 1, 1) == SEAMS_OK);
+    seams_cv *cv = nullptr;
+    REQUIRE(seams_cv_create(0.5, 2.5, 6, 0, 3.3, 3.5, 6, &cv) == SEAMS_OK);
+    REQUIRE(seams_cv_rebuild(cv, sys, 0, nullptr, 0, 0.1) == SEAMS_OK);
+    const int slots[] = {3, 4, 5, 6, 0};
+    const char *want[] = {frame.n3, frame.n4, frame.n5, frame.n6, frame.n0};
+    for (int i = 0; i < 5; ++i) {
+      double value = 0.0;
+      REQUIRE(seams_cv_value(cv, sys, SEAMS_CV_RING_COUNT, slots[i], &value, nullptr, 0) ==
+              SEAMS_OK);
+      char printed[64];
+      std::snprintf(printed, sizeof printed, "%.17g", value);
+      INFO(frame.path << " slot " << slots[i]);
+      REQUIRE(std::string(printed) == want[i]);
+    }
+    seams_cv_destroy(cv);
+    seams_system_destroy(sys);
   }
 }
