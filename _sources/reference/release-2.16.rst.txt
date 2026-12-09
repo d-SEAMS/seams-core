@@ -1,0 +1,8 @@
+====================
+2.16.4 release notes
+====================
+
+
+These notes describe the user-visible changes in this release.
+
+.. include:: release-2.16-notes.rst

@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="blue" data-content_root="../../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Cutting a seams-core release - d-SEAMS</title><link rel="shortcut icon" href="../../_static/favicon.ico"/><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" /><link rel="next" title="Release questions" href="faq.html" /><link rel="prev" title="Developing seams-core" href="index.html" /><link rel="canonical" href="https://docs.dseams.info/contributing/developer/release.html" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../../_static/shibuya.css?v=2ceb65ce" />
+    <link rel="stylesheet" type="text/css" href="../../_static/doxyrest-pygments.css?v=ff3f4257" />
+    <link rel="stylesheet" type="text/css" href="../../_static/doxyrest-shibuya.css?v=f040eaf7" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sphinx-design.min.css?v=6a604523" />
+    <link media="print" rel="stylesheet" type="text/css" href="../../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../../_static/dseams/dseams-tokens.css?v=d0993c48" />
+    <link rel="stylesheet" type="text/css" href="../../_static/dseams/dseams-family.css?v=ab9c5117" />
+    <link rel="stylesheet" type="text/css" href="../../_static/dseams/dseams-shibuya.css?v=95330a39" />
+    <link rel="stylesheet" type="text/css" href="../../_static/dseams/dseams-doxyrest.css?v=cb763bf8" />
+    
+    
+  <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://docs.dseams.info/contributing/developer/release.html"/>
+  <meta property="og:title" content="Cutting a seams-core release"/><meta property="og:image" content="https://docs.dseams.info/_static/og-dseams.png"/>
+    <meta name="description" content="The numbered seams-core release cut. Part of the d-SEAMS manual."/>
+    <meta property="og:description" content="The numbered seams-core release cut. Part of the d-SEAMS manual."/><meta name="twitter:card" content="summary_large_image"/>
+  <link rel="icon" type="image/png" sizes="32x32" href="../../_static/dseams/favicon-32.png">
+<link rel="icon" type="image/svg+xml" href="../../_static/dseams/favicon.svg">
+<link rel="apple-touch-icon" href="../../_static/dseams/apple-touch-icon.png">
+<!-- Antics analytics -->
+<script defer src="https://antics-api.turtletech.us/antics.js"></script>
+<script>window.antics=window.antics||{event:function(){}};document.addEventListener('click',function(e){var a=e.target.closest('a');if(a&&a.hostname!==location.hostname)antics.event('Outbound Link',{url:a.href})});</script>
+<meta name="robots" content="index, follow">
+<meta name="twitter:title" content="Cutting a seams-core release - d-SEAMS">
+<meta name="twitter:description" content="The numbered seams-core release cut. Part of the d-SEAMS manual.">
+<meta name="twitter:image" content="https://docs.dseams.info/_static/og-dseams.png">
+<meta property="og:image:alt" content="d-SEAMS. Deferred structural elucidation analysis for molecular simulations.">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:site_name" content="d-SEAMS">
+<link rel="alternate" type="text/markdown" href="https://docs.dseams.info/contributing/developer/release.md" title="Markdown">
+<link rel="describedby" href="https://docs.dseams.info/llms.txt">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareSourceCode","name":"d-SEAMS","description":"d-SEAMS reads molecular-dynamics trajectories and classifies ice with CHILL and CHILL+, topological cages, primitive rings, Steinhardt q_l, and ice and brine fronts. Use it from the command line, a language binding, or a supported simulation engine.","version":"2.16.4","license":"https://spdx.org/licenses/MIT","codeRepository":"https://github.com/d-SEAMS/seams-core","url":"https://docs.dseams.info/","programmingLanguage":["C++","C"],"datePublished":"2026-11-15","citation":{"@type":"ScholarlyArticle","name":"d-SEAMS: Deferred Structural Elucidation Analysis for Molecular Simulations","identifier":"https://doi.org/10.1021/acs.jcim.0c00031","url":"https://doi.org/10.1021/acs.jcim.0c00031","datePublished":"2020-03-20","author":[{"@type":"Person","name":"Rohit Goswami"},{"@type":"Person","name":"Amrita Goswami"},{"@type":"Person","name":"Jayant K. Singh"}],"isPartOf":{"@type":"PublicationVolume","volumeNumber":"60","isPartOf":{"@type":"Periodical","name":"Journal of Chemical Information and Modeling"}}}},{"@type":"SoftwareApplication","name":"d-SEAMS","applicationCategory":"Science","operatingSystem":"Linux, macOS, Windows","softwareVersion":"2.16.4","license":"https://spdx.org/licenses/MIT","codeRepository":"https://github.com/d-SEAMS/seams-core","url":"https://docs.dseams.info/","programmingLanguage":["C++","C","Python","Lua","Fennel","R","Julia","Rust","Fortran"],"citation":{"@type":"ScholarlyArticle","name":"d-SEAMS: Deferred Structural Elucidation Analysis for Molecular Simulations","identifier":"https://doi.org/10.1021/acs.jcim.0c00031","url":"https://doi.org/10.1021/acs.jcim.0c00031","datePublished":"2020-03-20","author":[{"@type":"Person","name":"Rohit Goswami"},{"@type":"Person","name":"Amrita Goswami"},{"@type":"Person","name":"Jayant K. Singh"}],"isPartOf":{"@type":"PublicationVolume","volumeNumber":"60","isPartOf":{"@type":"Periodical","name":"Journal of Chemical Information and Modeling"}}},"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}},{"@type":"WebPage","name":"Cutting a seams-core release - d-SEAMS","description":"The numbered seams-core release cut. Part of the d-SEAMS manual.","url":"https://docs.dseams.info/contributing/developer/release.html","isPartOf":"https://docs.dseams.info/","inLanguage":"en"}]}</script></head>
+<body><nav class="dseams-family" aria-label="d-SEAMS">
+  <a class="dseams-family__brand" href="https://dseams.info/">d-SEAMS</a>
+  <ul class="dseams-family__nav">
+    <li class="dseams-family__anchor"><a href="https://dseams.info/#install">Install</a></li>
+    <li class="dseams-family__anchor"><a href="https://dseams.info/#output">Output</a></li>
+    <li class="dseams-family__anchor"><a href="https://dseams.info/#science">Methods</a></li>
+    <li class="dseams-family__docs">
+      <details>
+        <summary>Docs</summary>
+        <div class="dseams-family__menu">
+          <a href="https://docs.dseams.info/" aria-current="page">Engine &amp; CLI</a>
+          <a href="https://python.dseams.info/">Python</a>
+          <a href="https://rust.dseams.info/">Rust</a>
+          <a href="https://julia.dseams.info/">Julia</a>
+          <a href="https://r.dseams.info/">R</a>
+          <a href="https://lua.dseams.info/">Lua / Fennel</a>
+          <a href="https://fortran.dseams.info/">Fortran</a>
+          <a href="https://plumed.dseams.info/">PLUMED</a>
+        </div>
+      </details>
+    </li>
+    <li class="dseams-family__libraries">
+      <details>
+        <summary>Libraries</summary>
+        <div class="dseams-family__menu">
+          <a href="https://linkcell.dseams.info/">linkcell</a>
+        </div>
+      </details>
+    </li>
+    <li><a href="https://wiki.dseams.info/">Wiki</a></li>
+    <li class="dseams-family__anchor"><a href="https://dseams.info/#cite">Cite</a></li>
+    <li><a href="https://github.com/d-SEAMS">GitHub</a></li>
+  </ul>
+</nav><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../../index.html">
+      
+      
+      <strong>d-SEAMS</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="/api-cpp/index.html">C++ API</a></li>
+      <li class="link"><button class="js-menu" type="button" id="nav-trigger-2" aria-controls="nav-children-2">
+            <span>Libraries</span>
+            <i class="i-lucide chevron-down"></i>
+          </button>
+        <ul id="nav-children-2" aria-labelledby="nav-trigger-2"><li><a href="https://linkcell.dseams.info">
+                <span>linkcell</span>
+                <small>Periodic linked-cell neighbour lists</small>
+              </a></li></ul>
+      </li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+<a href="https://github.com/d-SEAMS/seams-core" aria-label="GitHub">
+  <svg class="dseams-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+</a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="1"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Getting started</span></p>
+<ul>
+<li class="toctree-l1 _expand"><a class="reference internal" href="../../getting-started/index.html">Getting started</a></li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">User guide</span></p>
+<ul>
+<li class="toctree-l1 _expand"><a class="reference internal" href="../../user/index.html">User guide</a></li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">API reference</span></p>
+<ul>
+<li class="toctree-l1 _expand"><a class="reference internal" href="../../reference/index.html">API reference</a></li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project</span></p>
+<ul class="current">
+<li class="toctree-l1 _expand"><a class="reference internal" href="../../development/changelog.html">Changelog</a></li>
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">Developing seams-core</a><ul class="current">
+<li class="toctree-l2 current"><a class="current reference internal" href="#">Cutting a seams-core release</a></li>
+<li class="toctree-l2"><a class="reference internal" href="faq.html">Release questions</a></li>
+</ul>
+</li>
+</ul>
+<ul>
+<li class="toctree-l1 _expand"><a class="reference internal" href="../../explanation/comparisons-summary-tables.html">Head-to-head summary</a></li>
+<li class="toctree-l1 _expand"><a class="reference internal" href="../../explanation/sqq-tables.html">SQQ</a></li>
+</ul>
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div class="localtoc"><h3>On this page</h3><ul>
+<li><a class="reference internal" href="#one-version-then-the-copies">One version, then the copies</a></li>
+<li><a class="reference internal" href="#the-cut">The cut</a></li>
+<li><a class="reference internal" href="#after-the-tag">After the tag</a></li>
+<li><a class="reference internal" href="#a-fix-on-top-of-a-release">A fix on top of a release</a></li>
+<li><a class="reference internal" href="#what-this-replaces">What this replaces</a></li>
+</ul>
+</div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../../index.html"><span itemprop="name">d-SEAMS</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="index.html"><span itemprop="name">Developing seams-core</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">Cutting a seams-core release</strong>
+        <meta itemprop="position" content="3" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <article class="yue dark-code" role="main">
+          <section id="cutting-a-seams-core-release">
+<h1>Cutting a seams-core release<a class="headerlink" href="#cutting-a-seams-core-release" title="Link to this heading">#</a></h1>
+<p>The numbered seams-core release cut. <code class="docutils literal notranslate"><span class="pre">meson.build</span></code> is the version source.
+Everything in <code class="docutils literal notranslate"><span class="pre">ci/version/files.txt</span></code> is a cogapp copy. The tag prefix in
+<code class="docutils literal notranslate"><span class="pre">cog.toml</span></code> is <code class="docutils literal notranslate"><span class="pre">v</span></code>.</p>
+<section id="one-version-then-the-copies">
+<h2>One version, then the copies<a class="headerlink" href="#one-version-then-the-copies" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">ci/version/seams_version.py</span></code> reads <code class="docutils literal notranslate"><span class="pre">project(...,</span> <span class="pre">version:</span> <span class="pre">'...')</span></code> from
+<code class="docutils literal notranslate"><span class="pre">meson.build</span></code>. <code class="docutils literal notranslate"><span class="pre">pixi</span> <span class="pre">run</span> <span class="pre">--frozen</span> <span class="pre">-e</span> <span class="pre">version</span> <span class="pre">release-cog</span></code> rewrites the
+copies. <code class="docutils literal notranslate"><span class="pre">pixi</span> <span class="pre">run</span> <span class="pre">--frozen</span> <span class="pre">-e</span> <span class="pre">version</span> <span class="pre">version-drift</span></code> fails if a copy has
+drifted. The prek hook <code class="docutils literal notranslate"><span class="pre">version-drift</span></code> runs that check.</p>
+<p>Do not edit a copy by hand. Cocogitto changes <code class="docutils literal notranslate"><span class="pre">meson.build</span></code> with Meson’s
+rewriter before cogapp regenerates the copies. Its cogapp hook supplies the
+ship day as <code class="docutils literal notranslate"><span class="pre">SEAMS_RELEASE_DATE</span></code>; ordinary drift checks keep the committed
+date.</p>
+</section>
+<section id="the-cut">
+<h2>The cut<a class="headerlink" href="#the-cut" title="Link to this heading">#</a></h2>
+<p>Work on <code class="docutils literal notranslate"><span class="pre">main</span></code>, with the fragments for this version already in
+the fragment directory.</p>
+<ol class="arabic">
+<li><p>Preview the notes and validate the fragment names.</p>
+<p>Fragments for the version being cut live in that version’s directory.
+The 2.14.0 files at the top of the fragment directory are not the next
+release. The version environment tasks that validate fragment names and
+print the unreleased notes are listed in <code class="docutils literal notranslate"><span class="pre">pixi.toml</span></code>. The preview prints
+only fragments that are not already a changelog section. Run those two
+tasks with <code class="docutils literal notranslate"><span class="pre">pixi</span> <span class="pre">run</span> <span class="pre">--frozen</span> <span class="pre">-e</span> <span class="pre">version</span></code>.</p>
+</li>
+<li><p>Ask cocogitto for the tag. <code class="docutils literal notranslate"><span class="pre">--dry-run</span></code> prints it and does not write.</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span data-line="1"><span class="n">cog</span> <span class="n">bump</span> <span class="o">--</span><span class="n">auto</span> <span class="o">--</span><span class="n">dry</span><span class="o">-</span><span class="n">run</span>
+</span></pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">--auto</span></code> follows the commit types in <code class="docutils literal notranslate"><span class="pre">cog.toml</span></code>. A <code class="docutils literal notranslate"><span class="pre">feat:</span></code> commit
+selects a minor bump, a <code class="docutils literal notranslate"><span class="pre">fix:</span></code> commit selects a patch bump, and a
+breaking change marked with <code class="docutils literal notranslate"><span class="pre">!</span></code> selects a major bump. <code class="docutils literal notranslate"><span class="pre">perf:</span></code> does
+not select a bump. The dry-run prints the next unreleased tag, the
+same tag a later <code class="docutils literal notranslate"><span class="pre">--auto</span></code> will create. It does not print <code class="docutils literal notranslate"><span class="pre">v2.14.3</span></code>:
+that tag already exists and is below the version in <code class="docutils literal notranslate"><span class="pre">meson.build</span></code>.</p>
+</li>
+<li><p>Run the bump from an environment that provides Meson, cogapp, and
+the notes builder. The first hook, <code class="docutils literal notranslate"><span class="pre">scripts/retarget_release.py</span></code>, moves
+fragments staged under a version newer than the last tag into the
+version the bump chose, drops the <code class="docutils literal notranslate"><span class="pre">CHANGELOG.md</span></code> sections newer than the
+last tag, and renders any series that lost such a release again as of its
+newest tag. A fix staged under a patch number therefore lands in the
+minor release a later <code class="docutils literal notranslate"><span class="pre">feat:</span></code> commit selects. The last hooks run the
+changelog, bump and retarget self-tests, so a test that no longer agrees
+with the new version stops the bump before the commit and tag. The pre-bump hooks use Meson’s rewriter to set the source
+version, set the ship date in <code class="docutils literal notranslate"><span class="pre">CITATION.cff</span></code> and <code class="docutils literal notranslate"><span class="pre">codemeta.json</span></code>,
+rewrite the copies listed in <code class="docutils literal notranslate"><span class="pre">ci/version/files.txt</span></code>, and build the notes for that version.
+The hook writes that version’s section from the fragments in its directory.
+With no fragments the section is the heading plus the ship date, and the
+2.14.0 files stay. Cocogitto commits the rendered changelog and creates the annotated tag.</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span data-line="1"><span class="n">cog</span> <span class="n">bump</span> <span class="o">--</span><span class="n">auto</span>
+</span></pre></div>
+</div>
+<p>Cocogitto creates the bump commit and the annotated tag from the
+rule above. Do not create a second tag by hand.</p>
+</li>
+<li><p>Check the metadata, copies, and tag. Replace <code class="docutils literal notranslate"><span class="pre">vX.Y.Z</span></code> with the tag
+the dry-run printed.</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span data-line="1"><span class="n">python3</span> <span class="n">scripts</span><span class="o">/</span><span class="n">check_release_version</span><span class="o">.</span><span class="n">py</span> <span class="o">--</span><span class="n">tag</span> <span class="n">vX</span><span class="o">.</span><span class="n">Y</span><span class="o">.</span><span class="n">Z</span>
+</span><span data-line="2"><span class="n">pixi</span> <span class="n">run</span> <span class="o">--</span><span class="n">frozen</span> <span class="o">-</span><span class="n">e</span> <span class="n">version</span> <span class="n">version</span><span class="o">-</span><span class="n">drift</span>
+</span><span data-line="3"><span class="n">git</span> <span class="n">rev</span><span class="o">-</span><span class="n">parse</span> <span class="n">vX</span><span class="o">.</span><span class="n">Y</span><span class="o">.</span><span class="n">Z</span><span class="o">^</span><span class="p">{</span><span class="n">commit</span><span class="p">}</span>
+</span><span data-line="4"><span class="n">git</span> <span class="n">rev</span><span class="o">-</span><span class="n">parse</span> <span class="n">HEAD</span>
+</span></pre></div>
+</div>
+</li>
+<li><p>Push the bump commit and the tag. <code class="docutils literal notranslate"><span class="pre">.github/workflows/release.yml</span></code> runs
+on a <code class="docutils literal notranslate"><span class="pre">v*</span></code> tag of <code class="docutils literal notranslate"><span class="pre">d-SEAMS/seams-core</span></code>. It checks the tag against
+<code class="docutils literal notranslate"><span class="pre">meson.build</span></code>, checks the cogapp copies, and opens the GitHub release
+with <code class="docutils literal notranslate"><span class="pre">GITHUB_TOKEN</span></code>. A <code class="docutils literal notranslate"><span class="pre">workflow_dispatch</span></code> with an existing tag
+rebuilds that tag without creating another one. The workflow does not
+publish to a package registry. <code class="docutils literal notranslate"><span class="pre">ci_docs.yml</span></code> updates <code class="docutils literal notranslate"><span class="pre">gh-pages</span></code> from
+<code class="docutils literal notranslate"><span class="pre">main</span></code>, also with <code class="docutils literal notranslate"><span class="pre">GITHUB_TOKEN</span></code>. A tag push does not deploy the book.</p></li>
+</ol>
+</section>
+<section id="after-the-tag">
+<h2>After the tag<a class="headerlink" href="#after-the-tag" title="Link to this heading">#</a></h2>
+<p>conda-forge <code class="docutils literal notranslate"><span class="pre">libseams</span></code> takes <code class="docutils literal notranslate"><span class="pre">recipe/recipe.yaml</span></code>. Fill the archive sha256
+once the tag exists. <code class="docutils literal notranslate"><span class="pre">libseams_jll</span></code> takes
+<code class="docutils literal notranslate"><span class="pre">packaging/yggdrasil/L/libseams/build_tarballs.jl</span></code>, including the commit
+the tag points at.</p>
+<p>The bindings release from their own repositories against this tag, in
+this order: PydSEAMSlib (PyPI), dseams-rs (crates.io), dseams-r (CRAN),
+Dseams.jl (General, after <code class="docutils literal notranslate"><span class="pre">libseams_jll</span></code>), dseams-fortran (fpm), then
+dseams-plumed when its plugin version changes. yodaStruct is the Lua
+binding and is not locked to this number.</p>
+</section>
+<section id="a-fix-on-top-of-a-release">
+<h2>A fix on top of a release<a class="headerlink" href="#a-fix-on-top-of-a-release" title="Link to this heading">#</a></h2>
+<p>Branch from the tag, add a <code class="docutils literal notranslate"><span class="pre">fix:</span></code> commit and a fragment, and
+<code class="docutils literal notranslate"><span class="pre">cog</span> <span class="pre">bump</span> <span class="pre">--auto</span></code>. The rule is the same one as the dry-run: a branch
+whose commits select only a patch bump gets the next patch, and a
+<code class="docutils literal notranslate"><span class="pre">feat:</span></code> commit on that branch selects a minor bump.</p>
+</section>
+<section id="what-this-replaces">
+<h2>What this replaces<a class="headerlink" href="#what-this-replaces" title="Link to this heading">#</a></h2>
+<p>Cogapp regenerates the version copies, and <code class="docutils literal notranslate"><span class="pre">version-drift</span></code> checks them.
+The notes builder checks changed fragments and drafts the notes in
+release-prepare. The preview is the fragments that are not already a
+changelog section, and the pre-bump hook builds that section. With no
+fragments the section is the heading plus the ship date.
+<code class="docutils literal notranslate"><span class="pre">scripts/check_release_version.py</span></code> retains the release heading, date, and
+tag assertions. Duplicate fragment bodies, every misnamed fragment, and
+hand-added duplicate release headings remain outside the native checks.
+<code class="docutils literal notranslate"><span class="pre">.github/workflows/release-prepare.yml</span></code> is the dry-run on a pull request
+and on <code class="docutils literal notranslate"><span class="pre">workflow_dispatch</span></code>.</p>
+</section>
+</section>
+
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"><div class="navigation-prev">
+    <a href="index.html">
+      <i class="i-lucide chevron-left"></i>
+      <div class="page-info">
+        <span>Previous</span><div class="title">Developing seams-core</div></div>
+    </a>
+  </div><div class="navigation-next">
+    <a href="faq.html">
+      <div class="page-info">
+        <span>Next</span>
+        <div class="title">Release questions</div>
+      </div>
+      <i class="i-lucide chevron-right"></i>
+    </a>
+  </div></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div
+      style="
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        margin-bottom: 1.5rem;
+        color: var(--sy-c-text-weak);
+        font-size: 0.9em;
+      "
+    >
+      <div
+        style="
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: center;
+          gap: 1rem;
+          align-items: center;
+        "
+      >
+        
+        <span style="display: inline-flex; align-items: center; gap: 0.3em">
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="1em"
+            height="1em"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M7,20H4V4h3V20z M14,20h-3V12h3V20z M21,20h-3V8h3V20z" />
+          </svg>
+          <span
+            >Analytics by
+            <a
+              href="https://antics.turtletech.us/"
+              target="_blank"
+              rel="noopener noreferrer"
+              style="color: inherit; text-decoration: underline"
+              >Antics</a
+            ></span
+          >
+        </span>
+
+        
+        <span style="display: inline-flex; align-items: center; gap: 0.3em">
+          <span>provided by</span>
+          <span style="display: inline-flex; align-items: center; gap: 0.3em">
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="1.2em"
+              height="1.2em"
+              viewBox="0 0 64 64"
+              aria-hidden="true"
+            >
+              <g fill-rule="evenodd">
+                <ellipse cx="32" cy="11" fill="#80D25B" rx="7" ry="9" />
+                <path
+                  fill="#80D25B"
+                  d="M20.302104,46 C20.302104,46 17.1330329,55.8812548 20.6828149,59.7817355 C24.232597,63.6822162 26.8008673,63.215359 26.8008673,53.7414927 C26.8008673,44.2676263 20.302104,46 20.302104,46 Z"
+                />
+                <path
+                  fill="#80D25B"
+                  d="M38.302104,46 C38.302104,46 35.1330329,55.8812548 38.6828149,59.7817355 C42.232597,63.6822162 44.8008673,63.215359 44.8008673,53.7414927 C44.8008673,44.2676263 38.302104,46 38.302104,46 Z"
+                  transform="matrix(-1 0 0 1 81.8 0)"
+                />
+                <path
+                  fill="#80D25B"
+                  d="M20.6227767,21.2218684 C20.6227767,21.2218684 13.956214,15.3844007 10.091955,16.0534044 C6.22769598,16.722408 6,22.2124633 6,23.9992899 C6,25.7861165 7.78917398,37.3159836 9.78726488,36.4967476 C11.7853558,35.6775115 13.7411938,27.959322 13.7411938,27.959322 15.6510232,30.2287702 18.609193,30.4630388"
+                />
+                <path
+                  fill="#80D25B"
+                  d="M57.6227767,21.2218684 C57.6227767,21.2218684 50.956214,15.3844007 47.091955,16.0534044 C43.227696,16.722408 43,22.2124633 43,23.9992899 C43,25.7861165 44.789174,37.3159836 46.7872649,36.4967476 C48.7853558,35.6775115 50.7411938,27.959322 50.7411938,27.959322 52.6510232,30.2287702 55.609193,30.4630388"
+                  transform="matrix(-1 0 0 1 100.623 0)"
+                />
+                <path
+                  fill="#BD7575"
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M32,53 C40.836556,53 48,44.4934102 48,34 C48,23.5065898 46.6814044,17 32,17 C17.3185956,17 16,23.5065898 16,34 C16,44.4934102 23.163444,53 32,53 Z"
+                />
+                <polygon
+                  fill="#BD7575"
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  points="32 22 38.928 26 38.928 34 32 38 25.072 34 25.072 26"
+                />
+                <path
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M30,8 C28.8954305,8 28,8.8954305 28,10"
+                />
+                <path
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M36,8 C34.8954305,8 34,8.8954305 34,10"
+                  transform="matrix(-1 0 0 1 70 0)"
+                />
+                <path
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M32.1194396 38.1881507L32.1194396 52.4125899M32.0164956 21.7467197L32.0164956 17M25.2141026 26.0041506L17.737148 23.0721126M25.1254173 34.1534318L16.7659494 38.8876521"
+                />
+                <path
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M46.2141026,26.0041506 L38.737148,23.0721126"
+                  transform="matrix(-1 0 0 1 84.951 0)"
+                />
+                <path
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M47.1254173,34.1534318 L38.7659494,38.8876521"
+                  transform="matrix(-1 0 0 1 85.891 0)"
+                />
+              </g>
+            </svg>
+            <a
+              href="https://turtletech.us/"
+              target="_blank"
+              rel="noopener noreferrer"
+              style="color: inherit; text-decoration: underline"
+              >TurtleTech ehf</a
+            >
+          </span>
+        </span>
+      </div>
+    </div>
+
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2019-2026, d-SEAMS core team</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div> <div class="sy-foot-socials">
+<a href="https://github.com/d-SEAMS/seams-core" aria-label="GitHub">
+  <svg class="dseams-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+</a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../../_static/documentation_options.js?v=646dab06"></script>
+      <script src="../../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
+      <script src="../../_static/target-highlight.js?v=df7d332b"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../../_static/design-tabs.js?v=fcb327ea"></script>
+      <script src="../../_static/shibuya.js?v=50760d75"></script></body>
+</html>

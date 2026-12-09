@@ -1,0 +1,894 @@
+<!-- Copyright 2020–2026 Rohit Goswami <rog32@hi.is>
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+     http://www.apache.org/licenses/LICENSE-2.0
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License. -->
+<!-- HTML header for doxygen >= 1.17 (tested with 1.17.0 and 1.18.0) -->
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="generator" content="Doxygen 1.18.0"/>
+<title>seams-core: Smooth collective variables</title>
+<link href="tabs.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="dynsections.js"></script>
+<script type="text/javascript" src="codefolding.js"></script>
+<link href="navtree.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="navtreedata.js"></script>
+<script type="text/javascript" src="navtree.js"></script>
+<script type="text/javascript" src="cookie.js"></script>
+<link href="search/search.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="search/searchdata.js"></script>
+<script type="text/javascript" src="search/search.js"></script>
+<script type="text/javascript">
+window.MathJax = {
+  options: {
+    ignoreHtmlClass: 'tex2jax_ignore',
+    processHtmlClass: 'tex2jax_process'
+  }
+};
+</script>
+<script type="text/javascript" id="MathJax-script" async="async" src="../_static/dseams/mathjax/es5/tex-chtml.js"></script>
+<script type="text/javascript" src="darkmode_toggle.js"></script>
+<!-- Antics analytics -->
+<script defer src="https://antics-api.turtletech.us/antics.js"></script>
+<script>window.antics=window.antics||{event:function(){}};document.addEventListener("click",function(e){var a=e.target.closest("a");if(a&&a.hostname!==location.hostname)antics.event("Outbound Link",{url:a.href});});</script>
+<!-- doxyYoda owns presentation; stock doxygen.css is not linked (theme SCSS covers Doxygen classes). -->
+<link href="doxyYoda.min.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript">
+/* doxyYoda theme boot: apply stored or OS preference before first paint */
+(function () {
+  try {
+    var stored = localStorage.getItem("doxyYoda-theme");
+    var root = document.documentElement;
+    if (stored === "dark") {
+      root.classList.add("dark");
+      root.classList.add("dark-mode");
+    } else if (stored === "light") {
+      root.classList.add("light");
+    } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+      root.classList.add("dark");
+      root.classList.add("dark-mode");
+    }
+  } catch (e) { /* private mode */ }
+})();
+</script>
+<meta name="description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<link rel="canonical" href="https://docs.dseams.info/api-cpp/group__capi__cv.html">
+<meta property="og:title" content="seams-core: Smooth collective variables">
+<meta property="og:description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<meta property="og:image" content="https://dseams.info/images/og-card.png">
+<meta property="og:url" content="https://docs.dseams.info/api-cpp/group__capi__cv.html">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="seams-core: Smooth collective variables">
+<meta name="twitter:description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<meta name="twitter:image" content="https://dseams.info/images/og-card.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","@id":"https://docs.dseams.info/#application","name":"d-SEAMS","description":"Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.","applicationCategory":"ScientificApplication","operatingSystem":"Linux, macOS","url":"https://docs.dseams.info/","softwareVersion":"2.16.4","license":"https://spdx.org/licenses/GPL-3.0-or-later.html","citation":"https://doi.org/10.1021/acs.jcim.0c00031"},{"@type":"SoftwareSourceCode","@id":"https://github.com/d-SEAMS/seams-core#source","name":"seams-core","codeRepository":"https://github.com/d-SEAMS/seams-core","programmingLanguage":["C++","C","Python"],"license":"https://spdx.org/licenses/GPL-3.0-or-later.html","citation":"https://doi.org/10.1021/acs.jcim.0c00031"}]}</script>
+</head>
+<body>
+<div class="grid-contents">
+<div id="top"><!-- do not remove this div, it is closed by doxygen! -->
+<nav class="title_area" aria-label="Project">
+<div class="title_area__start"></div>
+<div class="title_area__center">
+<span class="project_info">seams-core v2.16.4</span>
+<span class="project_brief">libyodaLib, the C++ engine of d-SEAMS</span>
+</div>
+<div class="title_area__end">
+<button type="button" class="dark-mode-toggle" id="darkModeToggle" title="Toggle dark mode" aria-label="Toggle dark mode" aria-pressed="false">&#9790;</button>
+</div>
+</nav>
+<!-- end header part -->
+<script type="text/javascript">
+/* doxyYoda interactive: foldable fragments, copy buttons, dark-mode toggle */
+document.addEventListener("DOMContentLoaded", function () {
+  function prefersDark() {
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+  function isDarkMode() {
+    var root = document.documentElement;
+    if (root.classList.contains("dark") || root.classList.contains("dark-mode")) return true;
+    if (root.classList.contains("light")) return false;
+    return prefersDark();
+  }
+  // Optional folding: wrap .fragment in open <details class="code-details">.
+  // Skip fragments already inside details and native Doxygen .foldopen listings.
+  document.querySelectorAll(".fragment").forEach(function (frag) {
+    if (frag.closest("details.code-details")) return;
+    if (frag.querySelector(".foldopen")) return;
+    var details = document.createElement("details");
+    details.className = "code-details";
+    details.open = true;
+    var summary = document.createElement("summary");
+    summary.textContent = "Code";
+    frag.parentNode.insertBefore(details, frag);
+    details.appendChild(summary);
+    details.appendChild(frag);
+  });
+  // Copy-to-clipboard on div.fragment (themed .copy-btn only)
+  document.querySelectorAll("div.fragment").forEach(function (frag) {
+    if (frag.querySelector(".copy-btn")) return;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "copy-btn";
+    btn.textContent = "Copy";
+    btn.setAttribute("aria-label", "Copy code");
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      var clone = frag.cloneNode(true);
+      var extra = clone.querySelector(".copy-btn");
+      if (extra) extra.remove();
+      var lines = clone.querySelectorAll(".line");
+      var text = lines.length
+        ? Array.prototype.map.call(lines, function (l) { return l.textContent; }).join("\n")
+        : clone.textContent;
+      var done = function () {
+        btn.textContent = "Copied!";
+        setTimeout(function () { btn.textContent = "Copy"; }, 2000);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(function () {
+          /* ignore */
+        });
+      }
+    });
+    frag.appendChild(btn);
+  });
+  // Dark mode toggle
+  var toggle = document.getElementById("darkModeToggle");
+  if (toggle) {
+    function updateIcon() {
+      var dark = isDarkMode();
+      toggle.innerHTML = dark ? "&#9788;" : "&#9790;";
+      toggle.setAttribute("aria-pressed", dark ? "true" : "false");
+    }
+    updateIcon();
+    toggle.addEventListener("click", function () {
+      var root = document.documentElement;
+      var nextDark = !isDarkMode();
+      root.classList.toggle("dark", nextDark);
+      root.classList.toggle("dark-mode", nextDark);
+      root.classList.toggle("light", !nextDark);
+      try {
+        localStorage.setItem("doxyYoda-theme", nextDark ? "dark" : "light");
+      } catch (e) { /* private mode */ }
+      updateIcon();
+    });
+  }
+});
+</script>
+<!-- Generated by Doxygen 1.18.0 -->
+<script type="text/javascript">
+let searchBox = new SearchBox("searchBox", "search/",'.html');
+</script>
+<script type="text/javascript">
+document.addEventListener('DOMContentLoaded', codefold.init);
+</script>
+<script type="application/json" id="doxygen-config">
+{
+  "relPath": "",
+  "generateTreeView": true,
+  "searchEngine": true,
+  "serverBasedSearch": false,
+  "disableIndex": false,
+  "dynamicMenus": true,
+  "fullSidebar": false
+}
+</script>
+<script type="text/javascript" src="menudata.js"></script>
+<script type="text/javascript" src="menu.js"></script>
+<div id="main-nav-mobile">
+<div class="sm sm-dox"><input id="main-menu-state" type="checkbox"/>
+<label class="main-menu-btn" for="main-menu-state">
+<span class="main-menu-btn-icon"></span> Toggle main menu visibility</label>
+<span id="searchBoxPos1"></span>
+</div>
+</div><!-- main-nav-mobile -->
+<div id="main-nav">
+  <ul class="sm sm-dox" id="main-menu">
+    <li id="searchBoxPos2">
+        <div id="MSearchBox" class="MSearchBoxInactive">
+        <span class="left">
+          <span id="MSearchSelect" class="search-icon"><span class="search-icon-dropdown"></span></span>
+          <input type="text" id="MSearchField" value="" placeholder="Search" accesskey="S"/>
+          </span><span class="right">
+            <a id="MSearchClose" href="javascript:searchBox.CloseResultsWindow()"><div id="MSearchCloseImg" class="close-icon"></div></a>
+          </span>
+        </div>
+    </li>
+  </ul>
+</div><!-- main-nav -->
+</div><!-- top -->
+<div id="side-nav" class="ui-resizable side-nav-resizable">
+  <div id="nav-tree">
+    <div id="nav-tree-contents">
+      <div id="nav-sync" class="sync"></div>
+    </div>
+  </div>
+  <div id="splitbar" class="ui-resizable-handle">
+  </div>
+</div>
+<script type="text/javascript">
+document.addEventListener('DOMContentLoaded',() => { initNavTree('group__capi__cv.html','',''); });
+</script>
+<div id="container">
+<div id="doc-content">
+<!-- window showing the filter options -->
+<div id="MSearchSelectWindow">
+</div>
+
+<!-- iframe showing the search results (closed by default) -->
+<div id="MSearchResultsWindow">
+<div id="MSearchResults">
+<div class="SRPage">
+<div id="SRIndex">
+<div id="SRResults"></div>
+<div class="SRStatus" id="Loading">Loading...</div>
+<div class="SRStatus" id="Searching">Searching...</div>
+<div class="SRStatus" id="NoMatches">No Matches</div>
+</div>
+</div>
+</div>
+</div>
+
+<div class="header">
+  <div class="headertitle"><div class="title">Smooth collective variables </div></div>
+</div><!--header-->
+<div class="contents">
+
+<p>Soft ring counts, hexagon-pair counts, gyration and states, with gradients.  
+<a href="#details">More...</a></p>
+<table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 id="header-func-members" class="groupheader"><a id="func-members" name="func-members"></a>
+Functions</h2></td></tr>
+<tr class="memitem:ga0d1c792943e77384c25656143e29e0f3" id="r_ga0d1c792943e77384c25656143e29e0f3"><td class="memItemLeft"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> <a class="el" href="group__capi__types.html#gac77ff4b4eced39c40520bb71495b0b0d">seams_status</a>&#160;</td><td class="memItemRight"><a class="el" href="#ga0d1c792943e77384c25656143e29e0f3">seams_switch_rational</a> (double r, double r0, double d0, int n, int m, double d_on, double d_max, double *s, double *dsdr)</td></tr>
+<tr class="memdesc:ga0d1c792943e77384c25656143e29e0f3"><td class="mdescLeft">&#160;</td><td class="mdescRight">PLUMED RATIONAL switching function with a C2 taper to zero.  <br /></td></tr>
+<tr class="memitem:ga5f26f4d7643a2ca0985190375b8a9f10" id="r_ga5f26f4d7643a2ca0985190375b8a9f10"><td class="memItemLeft"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> <a class="el" href="group__capi__types.html#gac77ff4b4eced39c40520bb71495b0b0d">seams_status</a>&#160;</td><td class="memItemRight"><a class="el" href="#ga5f26f4d7643a2ca0985190375b8a9f10">seams_cv_create</a> (double r0, double d0, int n, int m, double d_on, double d_max, int max_ring, <a class="el" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> **out)</td></tr>
+<tr class="memdesc:ga5f26f4d7643a2ca0985190375b8a9f10"><td class="mdescLeft">&#160;</td><td class="mdescRight">Create a smooth collective-variable workspace.  <br /></td></tr>
+<tr class="memitem:gaceeed38c58ac01d0a20c007b6451f0b3" id="r_gaceeed38c58ac01d0a20c007b6451f0b3"><td class="memItemLeft"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> void&#160;</td><td class="memItemRight"><a class="el" href="#gaceeed38c58ac01d0a20c007b6451f0b3">seams_cv_destroy</a> (<a class="el" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *cv)</td></tr>
+<tr class="memdesc:gaceeed38c58ac01d0a20c007b6451f0b3"><td class="mdescLeft">&#160;</td><td class="mdescRight">Free a collective-variable workspace.  <br /></td></tr>
+<tr class="memitem:gafd40a7f6f4003dcc31cf4b60b6be50ec" id="r_gafd40a7f6f4003dcc31cf4b60b6be50ec"><td class="memItemLeft"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> <a class="el" href="group__capi__types.html#gac77ff4b4eced39c40520bb71495b0b0d">seams_status</a>&#160;</td><td class="memItemRight"><a class="el" href="#gafd40a7f6f4003dcc31cf4b60b6be50ec">seams_cv_rebuild</a> (<a class="el" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *cv, const <a class="el" href="group__capi__types.html#gaf3cef135f90d3f656144f0f819e8f831">seams_system</a> *sys, int type, const int *atoms, size_t n_atoms, double skin)</td></tr>
+<tr class="memdesc:gafd40a7f6f4003dcc31cf4b60b6be50ec"><td class="mdescLeft">&#160;</td><td class="mdescRight">List the graph and fix the candidate rings for the next frames.  <br /></td></tr>
+<tr class="memitem:gac39abaeaaebf7a5ae202fd0494eba9c3" id="r_gac39abaeaaebf7a5ae202fd0494eba9c3"><td class="memItemLeft"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> <a class="el" href="group__capi__types.html#gac77ff4b4eced39c40520bb71495b0b0d">seams_status</a>&#160;</td><td class="memItemRight"><a class="el" href="#gac39abaeaaebf7a5ae202fd0494eba9c3">seams_cv_needs_rebuild</a> (const <a class="el" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *cv, const <a class="el" href="group__capi__types.html#gaf3cef135f90d3f656144f0f819e8f831">seams_system</a> *sys, int *stale)</td></tr>
+<tr class="memdesc:gac39abaeaaebf7a5ae202fd0494eba9c3"><td class="mdescLeft">&#160;</td><td class="mdescRight">Whether a frame needs <a class="el" href="#gafd40a7f6f4003dcc31cf4b60b6be50ec" title="List the graph and fix the candidate rings for the next frames.">seams_cv_rebuild()</a> before the next value.  <br /></td></tr>
+<tr class="memitem:ga57bb1f3cf65303b896888a3e743444ce" id="r_ga57bb1f3cf65303b896888a3e743444ce"><td class="memItemLeft"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> <a class="el" href="group__capi__types.html#gac77ff4b4eced39c40520bb71495b0b0d">seams_status</a>&#160;</td><td class="memItemRight"><a class="el" href="#ga57bb1f3cf65303b896888a3e743444ce">seams_cv_topology</a> (const <a class="el" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *cv, size_t *n_edges, size_t *n_rings, size_t *n_pairs)</td></tr>
+<tr class="memdesc:ga57bb1f3cf65303b896888a3e743444ce"><td class="mdescLeft">&#160;</td><td class="mdescRight">Sizes of the fixed topology.  <br /></td></tr>
+<tr class="memitem:ga0fb4f71dcf49a8492330be4b1e762853" id="r_ga0fb4f71dcf49a8492330be4b1e762853"><td class="memItemLeft"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> <a class="el" href="group__capi__types.html#gac77ff4b4eced39c40520bb71495b0b0d">seams_status</a>&#160;</td><td class="memItemRight"><a class="el" href="#ga0fb4f71dcf49a8492330be4b1e762853">seams_cv_value</a> (<a class="el" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *cv, const <a class="el" href="group__capi__types.html#gaf3cef135f90d3f656144f0f819e8f831">seams_system</a> *sys, int kind, int arg, double *value, double *grad, size_t grad_len)</td></tr>
+<tr class="memdesc:ga0fb4f71dcf49a8492330be4b1e762853"><td class="mdescLeft">&#160;</td><td class="mdescRight">Value and gradient of one collective variable.  <br /></td></tr>
+<tr class="memitem:gaa5d023c19d4d4ab3bf704baf9793e8c2" id="r_gaa5d023c19d4d4ab3bf704baf9793e8c2"><td class="memItemLeft"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> <a class="el" href="group__capi__types.html#gac77ff4b4eced39c40520bb71495b0b0d">seams_status</a>&#160;</td><td class="memItemRight"><a class="el" href="#gaa5d023c19d4d4ab3bf704baf9793e8c2">seams_cv_state_clause</a> (<a class="el" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *cv, int state, int kind, int arg, double threshold, double width, int above)</td></tr>
+<tr class="memdesc:gaa5d023c19d4d4ab3bf704baf9793e8c2"><td class="mdescLeft">&#160;</td><td class="mdescRight">Add a soft threshold factor to a state.  <br /></td></tr>
+<tr class="memitem:gacdf3d1004f41b98bde58b0ac1b83c10d" id="r_gacdf3d1004f41b98bde58b0ac1b83c10d"><td class="memItemLeft"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> <a class="el" href="group__capi__types.html#gac77ff4b4eced39c40520bb71495b0b0d">seams_status</a>&#160;</td><td class="memItemRight"><a class="el" href="#gacdf3d1004f41b98bde58b0ac1b83c10d">seams_cv_states</a> (<a class="el" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *cv, const <a class="el" href="group__capi__types.html#gaf3cef135f90d3f656144f0f819e8f831">seams_system</a> *sys, double *chi, size_t chi_len, size_t *n_states, double *grad, size_t grad_len)</td></tr>
+<tr class="memdesc:gacdf3d1004f41b98bde58b0ac1b83c10d"><td class="mdescLeft">&#160;</td><td class="mdescRight">Soft indicator of every state, with gradients on request.  <br /></td></tr>
+</table>
+<a name="details" id="details"></a><h2 id="header-details" class="groupheader">Detailed Description</h2>
+<div class="textblock"><p>Soft ring counts, hexagon-pair counts, gyration and states, with gradients. </p>
+<p>Every bond within d_max carries the weight s(r) of <a class="el" href="#ga0d1c792943e77384c25656143e29e0f3" title="PLUMED RATIONAL switching function with a C2 taper to zero.">seams_switch_rational()</a>. A candidate ring is any simple cycle of at most max_ring members in the graph at d_max + skin. Its weight is the product of its bond weights times (1 - W_P) for every shortcut path P between two of its members, W_P the product of the path's bond weights. With bond weights 0 and 1 the rings of weight one are the primitive rings of <a class="el" href="group__capi__ring.html#gaafe8218c78687207df6f4b895233c4d2" title="Primitive rings (Franzblau) up to a maximum size.">seams_rings_find()</a>. The ring counts, ring-atom counts and hexagon pairs are fixed polynomials in the pair weights, so they are as smooth as s(r) also where a bond crosses the list cutoff or a ring gains or loses a shortcut. The weights are twice continuously differentiable in the coordinates for n &gt;= 3, and for n = 2 with d0 = 0. At d0 &gt; 0 the weight is only C^(n-1) at r = d0; with d0 = 0 and n = 1 it has a cone, s = 1 - r / r0 to first order, where two atoms coincide.</p>
+<p>The gyration values are not polynomials in the weights. They are as smooth as the weights for a compact selection, one whose atoms are all closer to each other than half the narrowest cell width in some periodic image, while the total weight is positive. Otherwise the unwrapped positions can jump by a cell vector, and with ring weights the value drops to 0 where the total weight reaches 0. The volume is a square root of det G: continuous where G is, but in general not differentiable where the cluster becomes flat, det G = 0. It has a kink there, like the distance of one atom from the plane of the others.</p>
+<p>Gradients are d value / d x, 3 * natoms doubles in frame order, x0 y0 z0 x1 ..., zero for atoms outside the selection. The force of a bias V(value) on atom i is -dV/dvalue times its three entries. </p>
+</div><a name="doc-func-members" id="doc-func-members"></a><h2 id="header-doc-func-members" class="groupheader">Function Documentation</h2>
+<a id="ga5f26f4d7643a2ca0985190375b8a9f10" name="ga5f26f4d7643a2ca0985190375b8a9f10"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ga5f26f4d7643a2ca0985190375b8a9f10">&#9670;&#160;</a></span>seams_cv_create()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> <a class="el" href="group__capi__types.html#gac77ff4b4eced39c40520bb71495b0b0d">seams_status</a> seams_cv_create </td>
+          <td>(</td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>r0</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>d0</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>n</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>m</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>d_on</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>d_max</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>max_ring</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype"><a class="el" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> **</td>          <td class="paramname"><span class="paramname"><em>out</em></span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Create a smooth collective-variable workspace. </p>
+<dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramname">r0</td><td>Switching length scale, Angstrom. See <a class="el" href="#ga0d1c792943e77384c25656143e29e0f3" title="PLUMED RATIONAL switching function with a C2 taper to zero.">seams_switch_rational()</a>. </td></tr>
+    <tr><td class="paramname">d0</td><td>Switching plateau radius, Angstrom. </td></tr>
+    <tr><td class="paramname">n</td><td>Switching numerator exponent, from 1 through 4096. </td></tr>
+    <tr><td class="paramname">m</td><td>Switching denominator exponent, greater than n and at most 4096. Zero selects 2 * n, which needs 2 * n &lt;= 4096. </td></tr>
+    <tr><td class="paramname">d_on</td><td>Taper start, Angstrom. </td></tr>
+    <tr><td class="paramname">d_max</td><td>Radius where every bond weight reaches zero, Angstrom. </td></tr>
+    <tr><td class="paramname">max_ring</td><td>Largest candidate ring, from 3 through 10. </td></tr>
+    <tr><td class="paramname">out</td><td>Receives a new handle. On failure *out is NULL. </td></tr>
+  </table>
+  </dd>
+</dl>
+<dl class="section return"><dt>Returns</dt><dd><a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0dab757d8abcc819eef054476cb4e46c3de" title="The call succeeded.">SEAMS_OK</a>, or <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da2e567092f8cf32c0ef0d47cf05a0dfd9" title="A required pointer is null.">SEAMS_ERR_NULL</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da0c7737409a557fdbb1a0b219e7bdc129" title="A number or a buffer length is outside the accepted range, a tilted cell needs a lattice coefficient ...">SEAMS_ERR_RANGE</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da2c9a8dca4b1d16acf08546871ee940d7" title="An allocation failed.">SEAMS_ERR_NOMEM</a>. </dd></dl>
+<dl class="section user"><dt>Ownership</dt><dd>The caller frees *out with <a class="el" href="#gaceeed38c58ac01d0a20c007b6451f0b3" title="Free a collective-variable workspace.">seams_cv_destroy()</a>. The handle holds no frame until <a class="el" href="#gafd40a7f6f4003dcc31cf4b60b6be50ec" title="List the graph and fix the candidate rings for the next frames.">seams_cv_rebuild()</a>. </dd></dl>
+<dl class="section user"><dt>Thread safety</dt><dd>The new handle is private to the caller. </dd></dl>
+<dl class="section user"><dt>Example</dt><dd><div class="fragment"><div class="line"><a class="code hl_typedef" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *cv = NULL;</div>
+<div class="line"><span class="keywordflow">if</span> (<a class="code hl_function" href="#ga5f26f4d7643a2ca0985190375b8a9f10">seams_cv_create</a>(0.5, 2.5, 6, 0, 3.3, 3.5, 6, &amp;cv) == <a class="code hl_enumvalue" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0dab757d8abcc819eef054476cb4e46c3de">SEAMS_OK</a>) {</div>
+<div class="line">  <a class="code hl_function" href="#gaceeed38c58ac01d0a20c007b6451f0b3">seams_cv_destroy</a>(cv);</div>
+<div class="line">}</div>
+<div class="ttc" id="agroup__capi__cv_html_ga5f26f4d7643a2ca0985190375b8a9f10"><div class="ttname"><a href="#ga5f26f4d7643a2ca0985190375b8a9f10">seams_cv_create</a></div><div class="ttdeci">SEAMS_API seams_status seams_cv_create(double r0, double d0, int n, int m, double d_on, double d_max, int max_ring, seams_cv **out)</div><div class="ttdoc">Create a smooth collective-variable workspace.</div></div>
+<div class="ttc" id="agroup__capi__cv_html_gaceeed38c58ac01d0a20c007b6451f0b3"><div class="ttname"><a href="#gaceeed38c58ac01d0a20c007b6451f0b3">seams_cv_destroy</a></div><div class="ttdeci">SEAMS_API void seams_cv_destroy(seams_cv *cv)</div><div class="ttdoc">Free a collective-variable workspace.</div></div>
+<div class="ttc" id="agroup__capi__types_html_ga043a6c70607d3d6dc1a00cb15531d220"><div class="ttname"><a href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a></div><div class="ttdeci">struct seams_cv seams_cv</div><div class="ttdoc">Smooth collective-variable workspace.</div><div class="ttdef"><b>Definition</b> <a href="seams_8h_source.html#l00288">seams.h:288</a></div></div>
+<div class="ttc" id="agroup__capi__types_html_ggac77ff4b4eced39c40520bb71495b0b0dab757d8abcc819eef054476cb4e46c3de"><div class="ttname"><a href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0dab757d8abcc819eef054476cb4e46c3de">SEAMS_OK</a></div><div class="ttdeci">@ SEAMS_OK</div><div class="ttdoc">The call succeeded.</div><div class="ttdef"><b>Definition</b> <a href="seams_8h_source.html#l00155">seams.h:155</a></div></div>
+</div><!-- fragment --> </dd></dl>
+
+</div>
+</div>
+<a id="gaceeed38c58ac01d0a20c007b6451f0b3" name="gaceeed38c58ac01d0a20c007b6451f0b3"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#gaceeed38c58ac01d0a20c007b6451f0b3">&#9670;&#160;</a></span>seams_cv_destroy()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> void seams_cv_destroy </td>
+          <td>(</td>
+          <td class="paramtype"><a class="el" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *</td>          <td class="paramname"><span class="paramname"><em>cv</em></span></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Free a collective-variable workspace. </p>
+<dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramname">cv</td><td>Handle from <a class="el" href="#ga5f26f4d7643a2ca0985190375b8a9f10" title="Create a smooth collective-variable workspace.">seams_cv_create()</a>, or NULL. NULL is ignored. </td></tr>
+  </table>
+  </dd>
+</dl>
+<dl class="section user"><dt>Ownership</dt><dd>Releases the handle, its topology and its state clauses. </dd></dl>
+<dl class="section user"><dt>Thread safety</dt><dd>The caller must not use cv after this returns. </dd></dl>
+<dl class="section user"><dt>Example</dt><dd><div class="fragment"><div class="line"><a class="code hl_typedef" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *cv = NULL;</div>
+<div class="line"><a class="code hl_function" href="#ga5f26f4d7643a2ca0985190375b8a9f10">seams_cv_create</a>(0.3, 2.8, 6, 0, 2.9, 3.0, 6, &amp;cv);</div>
+<div class="line"><a class="code hl_function" href="#gaceeed38c58ac01d0a20c007b6451f0b3">seams_cv_destroy</a>(cv);</div>
+</div><!-- fragment --> </dd></dl>
+
+</div>
+</div>
+<a id="gac39abaeaaebf7a5ae202fd0494eba9c3" name="gac39abaeaaebf7a5ae202fd0494eba9c3"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#gac39abaeaaebf7a5ae202fd0494eba9c3">&#9670;&#160;</a></span>seams_cv_needs_rebuild()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> <a class="el" href="group__capi__types.html#gac77ff4b4eced39c40520bb71495b0b0d">seams_status</a> seams_cv_needs_rebuild </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *</td>          <td class="paramname"><span class="paramname"><em>cv</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const <a class="el" href="group__capi__types.html#gaf3cef135f90d3f656144f0f819e8f831">seams_system</a> *</td>          <td class="paramname"><span class="paramname"><em>sys</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int *</td>          <td class="paramname"><span class="paramname"><em>stale</em></span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Whether a frame needs <a class="el" href="#gafd40a7f6f4003dcc31cf4b60b6be50ec" title="List the graph and fix the candidate rings for the next frames.">seams_cv_rebuild()</a> before the next value. </p>
+<p>It compares state only and does not bin the cell. A too-fine mesh is reported by <a class="el" href="#gafd40a7f6f4003dcc31cf4b60b6be50ec" title="List the graph and fix the candidate rings for the next frames.">seams_cv_rebuild()</a> as <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da0c7737409a557fdbb1a0b219e7bdc129" title="A number or a buffer length is outside the accepted range, a tilted cell needs a lattice coefficient ...">SEAMS_ERR_RANGE</a>. stale is written only on <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0dab757d8abcc819eef054476cb4e46c3de" title="The call succeeded.">SEAMS_OK</a> and left unchanged on any error. With skin 0.1, the atoms (0, 0, 0) and (1, 0, 0) in an orthorhombic cell of edge 30 with origin (0, 0, 0) rebuild, and moving the first atom to (30 * 2^52, 0, 0) on that same cell returns <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da0c7737409a557fdbb1a0b219e7bdc129" title="A number or a buffer length is outside the accepted range, a tilted cell needs a lattice coefficient ...">SEAMS_ERR_RANGE</a> and leaves a pre-set stale of 7 unchanged. </p><dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramname">cv</td><td>Workspace handle. </td></tr>
+    <tr><td class="paramname">sys</td><td>Frame handle that holds a frame. </td></tr>
+    <tr><td class="paramname">stale</td><td>Written only on <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0dab757d8abcc819eef054476cb4e46c3de" title="The call succeeded.">SEAMS_OK</a>. Then 1 when the workspace has not been rebuilt, the atom count, cell, or origin differs, an atom type differs, or a selected atom's squared minimum-image displacement is greater than (skin / 2)^2, and 0 when none of those holds. Left unchanged on any error. </td></tr>
+  </table>
+  </dd>
+</dl>
+<dl class="section return"><dt>Returns</dt><dd><a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0dab757d8abcc819eef054476cb4e46c3de" title="The call succeeded.">SEAMS_OK</a>, or <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da2e567092f8cf32c0ef0d47cf05a0dfd9" title="A required pointer is null.">SEAMS_ERR_NULL</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da37b2eb290a365fdd3e71664bfef4f818" title="The handle has no frame yet.">SEAMS_ERR_STATE</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da0c7737409a557fdbb1a0b219e7bdc129" title="A number or a buffer length is outside the accepted range, a tilted cell needs a lattice coefficient ...">SEAMS_ERR_RANGE</a>. </dd></dl>
+<dl class="section user"><dt>Ownership</dt><dd>The caller owns stale. </dd></dl>
+<dl class="section user"><dt>Thread safety</dt><dd>Read-only: may run alongside other const calls on cv and sys. </dd></dl>
+<dl class="section user"><dt>Example</dt><dd><div class="fragment"><div class="line"><a class="code hl_typedef" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *cv = NULL;</div>
+<div class="line"><a class="code hl_function" href="#ga5f26f4d7643a2ca0985190375b8a9f10">seams_cv_create</a>(0.3, 2.8, 6, 0, 2.9, 3.0, 6, &amp;cv);</div>
+<div class="line"><a class="code hl_function" href="#gafd40a7f6f4003dcc31cf4b60b6be50ec">seams_cv_rebuild</a>(cv, sys, 0, NULL, 0, 0.1);</div>
+<div class="line"><span class="keywordtype">int</span> stale = 0;</div>
+<div class="line"><a class="code hl_function" href="#gac39abaeaaebf7a5ae202fd0494eba9c3">seams_cv_needs_rebuild</a>(cv, sys, &amp;stale);</div>
+<div class="line"><a class="code hl_function" href="#gaceeed38c58ac01d0a20c007b6451f0b3">seams_cv_destroy</a>(cv);</div>
+<div class="ttc" id="agroup__capi__cv_html_gac39abaeaaebf7a5ae202fd0494eba9c3"><div class="ttname"><a href="#gac39abaeaaebf7a5ae202fd0494eba9c3">seams_cv_needs_rebuild</a></div><div class="ttdeci">SEAMS_API seams_status seams_cv_needs_rebuild(const seams_cv *cv, const seams_system *sys, int *stale)</div><div class="ttdoc">Whether a frame needs seams_cv_rebuild() before the next value.</div></div>
+<div class="ttc" id="agroup__capi__cv_html_gafd40a7f6f4003dcc31cf4b60b6be50ec"><div class="ttname"><a href="#gafd40a7f6f4003dcc31cf4b60b6be50ec">seams_cv_rebuild</a></div><div class="ttdeci">SEAMS_API seams_status seams_cv_rebuild(seams_cv *cv, const seams_system *sys, int type, const int *atoms, size_t n_atoms, double skin)</div><div class="ttdoc">List the graph and fix the candidate rings for the next frames.</div></div>
+</div><!-- fragment --> </dd></dl>
+
+</div>
+</div>
+<a id="gafd40a7f6f4003dcc31cf4b60b6be50ec" name="gafd40a7f6f4003dcc31cf4b60b6be50ec"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#gafd40a7f6f4003dcc31cf4b60b6be50ec">&#9670;&#160;</a></span>seams_cv_rebuild()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> <a class="el" href="group__capi__types.html#gac77ff4b4eced39c40520bb71495b0b0d">seams_status</a> seams_cv_rebuild </td>
+          <td>(</td>
+          <td class="paramtype"><a class="el" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *</td>          <td class="paramname"><span class="paramname"><em>cv</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const <a class="el" href="group__capi__types.html#gaf3cef135f90d3f656144f0f819e8f831">seams_system</a> *</td>          <td class="paramname"><span class="paramname"><em>sys</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>type</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const int *</td>          <td class="paramname"><span class="paramname"><em>atoms</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t</td>          <td class="paramname"><span class="paramname"><em>n_atoms</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>skin</em></span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>List the graph and fix the candidate rings for the next frames. </p>
+<p>Bonds are the selected pairs within d_max + skin, from linkcell. The candidate rings, their shortcut paths and the hexagon pairs are fixed until the next rebuild. A ring, ring-atom or hexagon-pair value computed from this topology equals the value from a fresh rebuild while no selected atom has moved more than skin / 2 from its position here, the cell is unchanged, and every atom type is unchanged; so does a gyration value of a compact selection (see <a class="el" href="#ga0fb4f71dcf49a8492330be4b1e762853" title="Value and gradient of one collective variable.">seams_cv_value()</a>). A type change marks the selection stale. The ring and shortcut searches are bounded by the ring size. When max_ring is at most 6 and listing the cycles would pass 20000000 ring-search steps or 2000000 candidate rings, the cycles are not stored and a ring count is the sum of the weight of every simple cycle. A ring-atom value, a hexagon-pair value, a ring-weighted gyration value, or a ring-count gradient then returns <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da0c7737409a557fdbb1a0b219e7bdc129" title="A number or a buffer length is outside the accepted range, a tilted cell needs a lattice coefficient ...">SEAMS_ERR_RANGE</a> and the message names 2000000 rings. Above max_ring 6 those listing limits, and a shortcut search that would pass 20000000 steps or 2000000 paths, are <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da0c7737409a557fdbb1a0b219e7bdc129" title="A number or a buffer length is outside the accepted range, a tilted cell needs a lattice coefficient ...">SEAMS_ERR_RANGE</a> and the message names that limit. Rings and paths are not dropped. <a class="el" href="#gac39abaeaaebf7a5ae202fd0494eba9c3" title="Whether a frame needs seams_cv_rebuild() before the next value.">seams_cv_needs_rebuild()</a> reports when the topology no longer matches the frame, and <a class="el" href="#ga0fb4f71dcf49a8492330be4b1e762853" title="Value and gradient of one collective variable.">seams_cv_value()</a> then refuses the frame. </p><dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramname">cv</td><td>Workspace handle. </td></tr>
+    <tr><td class="paramname">sys</td><td>Frame handle that holds a frame. </td></tr>
+    <tr><td class="paramname">type</td><td>Species to select. Zero and negative select every atom. </td></tr>
+    <tr><td class="paramname">atoms</td><td>Frame indices to select, or NULL for every atom of type. </td></tr>
+    <tr><td class="paramname">n_atoms</td><td>Length of atoms. Ignored when atoms is NULL. </td></tr>
+    <tr><td class="paramname">skin</td><td>Verlet skin, Angstrom, at least zero. d_max + skin must be below half the narrowest width of the cell. </td></tr>
+  </table>
+  </dd>
+</dl>
+<dl class="section return"><dt>Returns</dt><dd><a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0dab757d8abcc819eef054476cb4e46c3de" title="The call succeeded.">SEAMS_OK</a>, or <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da2e567092f8cf32c0ef0d47cf05a0dfd9" title="A required pointer is null.">SEAMS_ERR_NULL</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da37b2eb290a365fdd3e71664bfef4f818" title="The handle has no frame yet.">SEAMS_ERR_STATE</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da0c7737409a557fdbb1a0b219e7bdc129" title="A number or a buffer length is outside the accepted range, a tilted cell needs a lattice coefficient ...">SEAMS_ERR_RANGE</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0daa83d04e9bf4177cbca654bc2062fbf79" title="A caller argument is the wrong shape, or a coordinate is not finite.">SEAMS_ERR_ARG</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da40e67dcc1865ada3d030821f24354322" title="The cell is missing, non-finite, or has no volume.">SEAMS_ERR_BOX</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da2c9a8dca4b1d16acf08546871ee940d7" title="An allocation failed.">SEAMS_ERR_NOMEM</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da422d39321a0a63b27ba9bdcf1e13b12c" title="The library hit an internal failure.">SEAMS_ERR_INTERNAL</a>. </dd></dl>
+<dl class="section user"><dt>Handle access</dt><dd>Writes the topology into cv. Reads sys. </dd></dl>
+<dl class="section user"><dt>Ownership</dt><dd>The caller owns atoms. The workspace keeps a copy of the selection and of the coordinates and cell of this frame. </dd></dl>
+<dl class="section user"><dt>Thread safety</dt><dd>Exclusive use of cv. Read-only use of sys. </dd></dl>
+<dl class="section user"><dt>Example</dt><dd><div class="fragment"><div class="line"><a class="code hl_typedef" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *cv = NULL;</div>
+<div class="line"><a class="code hl_function" href="#ga5f26f4d7643a2ca0985190375b8a9f10">seams_cv_create</a>(0.3, 2.8, 6, 0, 2.9, 3.0, 6, &amp;cv);</div>
+<div class="line"><a class="code hl_function" href="#gafd40a7f6f4003dcc31cf4b60b6be50ec">seams_cv_rebuild</a>(cv, sys, 0, NULL, 0, 0.1);</div>
+<div class="line"><a class="code hl_function" href="#gaceeed38c58ac01d0a20c007b6451f0b3">seams_cv_destroy</a>(cv);</div>
+</div><!-- fragment --> </dd></dl>
+
+</div>
+</div>
+<a id="gaa5d023c19d4d4ab3bf704baf9793e8c2" name="gaa5d023c19d4d4ab3bf704baf9793e8c2"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#gaa5d023c19d4d4ab3bf704baf9793e8c2">&#9670;&#160;</a></span>seams_cv_state_clause()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> <a class="el" href="group__capi__types.html#gac77ff4b4eced39c40520bb71495b0b0d">seams_status</a> seams_cv_state_clause </td>
+          <td>(</td>
+          <td class="paramtype"><a class="el" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *</td>          <td class="paramname"><span class="paramname"><em>cv</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>state</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>kind</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>arg</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>threshold</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>width</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>above</em></span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Add a soft threshold factor to a state. </p>
+<p>A state is the product of its factors. A factor on a collective variable v is sigma((v - threshold) / width) when above is nonzero and 1 - sigma((v - threshold) / width) otherwise, sigma(z) = 1 / (1 + e^-z). A factor of kind <a class="el" href="group__capi__types.html#gga565e65c48f923e92c2b32c48ead94ef8a44c1e1be799dd08f29ecbf3e74e76f22" title="Soft indicator of state arg from seams_cv_state_clause(); as smooth as its clauses.">SEAMS_CV_STATE</a> reads an earlier state chi; with width zero it is chi itself, or 1 - chi when above is zero, so states compose by product (and), complement (not), and 1 - (1 - a)(1 - b) (or). </p><dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramname">cv</td><td>Workspace handle. </td></tr>
+    <tr><td class="paramname">state</td><td>Index of the state to extend, or the current number of states to open a new one. </td></tr>
+    <tr><td class="paramname">kind</td><td>A <a class="el" href="group__capi__types.html#ga565e65c48f923e92c2b32c48ead94ef8" title="Collective variable evaluated by seams_cv_value().">seams_cv_kind</a> code. </td></tr>
+    <tr><td class="paramname">arg</td><td>Argument of kind, as for <a class="el" href="#ga0fb4f71dcf49a8492330be4b1e762853" title="Value and gradient of one collective variable.">seams_cv_value()</a>; for <a class="el" href="group__capi__types.html#gga565e65c48f923e92c2b32c48ead94ef8a44c1e1be799dd08f29ecbf3e74e76f22" title="Soft indicator of state arg from seams_cv_state_clause(); as smooth as its clauses.">SEAMS_CV_STATE</a> an index below state. </td></tr>
+    <tr><td class="paramname">threshold</td><td>Threshold, in the unit of the variable. </td></tr>
+    <tr><td class="paramname">width</td><td>Positive logistic width, in the unit of the variable. Zero only for <a class="el" href="group__capi__types.html#gga565e65c48f923e92c2b32c48ead94ef8a44c1e1be799dd08f29ecbf3e74e76f22" title="Soft indicator of state arg from seams_cv_state_clause(); as smooth as its clauses.">SEAMS_CV_STATE</a>. </td></tr>
+    <tr><td class="paramname">above</td><td>Nonzero for a factor that rises through the threshold. </td></tr>
+  </table>
+  </dd>
+</dl>
+<dl class="section return"><dt>Returns</dt><dd><a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0dab757d8abcc819eef054476cb4e46c3de" title="The call succeeded.">SEAMS_OK</a>, or <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da2e567092f8cf32c0ef0d47cf05a0dfd9" title="A required pointer is null.">SEAMS_ERR_NULL</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da0c7737409a557fdbb1a0b219e7bdc129" title="A number or a buffer length is outside the accepted range, a tilted cell needs a lattice coefficient ...">SEAMS_ERR_RANGE</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da2c9a8dca4b1d16acf08546871ee940d7" title="An allocation failed.">SEAMS_ERR_NOMEM</a>. </dd></dl>
+<dl class="section user"><dt>Handle access</dt><dd>Appends to the state list of cv. </dd></dl>
+<dl class="section user"><dt>Ownership</dt><dd>The workspace keeps the clause until it is destroyed. </dd></dl>
+<dl class="section user"><dt>Thread safety</dt><dd>Exclusive use of cv. </dd></dl>
+<dl class="section user"><dt>Example</dt><dd><div class="fragment"><div class="line"><a class="code hl_typedef" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *cv = NULL;</div>
+<div class="line"><a class="code hl_function" href="#ga5f26f4d7643a2ca0985190375b8a9f10">seams_cv_create</a>(0.3, 2.8, 6, 0, 2.9, 3.0, 6, &amp;cv);</div>
+<div class="line"><a class="code hl_function" href="#gaa5d023c19d4d4ab3bf704baf9793e8c2">seams_cv_state_clause</a>(cv, 0, <a class="code hl_enumvalue" href="group__capi__types.html#gga565e65c48f923e92c2b32c48ead94ef8a12b67b47dde49e96d7435acc6b032a98">SEAMS_CV_RING_COUNT</a>, 6, 40.0, 4.0, 1);</div>
+<div class="line"><a class="code hl_function" href="#gaceeed38c58ac01d0a20c007b6451f0b3">seams_cv_destroy</a>(cv);</div>
+<div class="ttc" id="agroup__capi__cv_html_gaa5d023c19d4d4ab3bf704baf9793e8c2"><div class="ttname"><a href="#gaa5d023c19d4d4ab3bf704baf9793e8c2">seams_cv_state_clause</a></div><div class="ttdeci">SEAMS_API seams_status seams_cv_state_clause(seams_cv *cv, int state, int kind, int arg, double threshold, double width, int above)</div><div class="ttdoc">Add a soft threshold factor to a state.</div></div>
+<div class="ttc" id="agroup__capi__types_html_gga565e65c48f923e92c2b32c48ead94ef8a12b67b47dde49e96d7435acc6b032a98"><div class="ttname"><a href="group__capi__types.html#gga565e65c48f923e92c2b32c48ead94ef8a12b67b47dde49e96d7435acc6b032a98">SEAMS_CV_RING_COUNT</a></div><div class="ttdeci">@ SEAMS_CV_RING_COUNT</div><div class="ttdoc">Sum of soft ring weights of size arg; as smooth as the switch.</div><div class="ttdef"><b>Definition</b> <a href="seams_8h_source.html#l00259">seams.h:259</a></div></div>
+</div><!-- fragment --> </dd></dl>
+
+</div>
+</div>
+<a id="gacdf3d1004f41b98bde58b0ac1b83c10d" name="gacdf3d1004f41b98bde58b0ac1b83c10d"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#gacdf3d1004f41b98bde58b0ac1b83c10d">&#9670;&#160;</a></span>seams_cv_states()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> <a class="el" href="group__capi__types.html#gac77ff4b4eced39c40520bb71495b0b0d">seams_status</a> seams_cv_states </td>
+          <td>(</td>
+          <td class="paramtype"><a class="el" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *</td>          <td class="paramname"><span class="paramname"><em>cv</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const <a class="el" href="group__capi__types.html#gaf3cef135f90d3f656144f0f819e8f831">seams_system</a> *</td>          <td class="paramname"><span class="paramname"><em>sys</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double *</td>          <td class="paramname"><span class="paramname"><em>chi</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t</td>          <td class="paramname"><span class="paramname"><em>chi_len</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t *</td>          <td class="paramname"><span class="paramname"><em>n_states</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double *</td>          <td class="paramname"><span class="paramname"><em>grad</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t</td>          <td class="paramname"><span class="paramname"><em>grad_len</em></span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Soft indicator of every state, with gradients on request. </p>
+<dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramname">cv</td><td>Workspace handle after <a class="el" href="#gafd40a7f6f4003dcc31cf4b60b6be50ec" title="List the graph and fix the candidate rings for the next frames.">seams_cv_rebuild()</a>. </td></tr>
+    <tr><td class="paramname">sys</td><td>Frame with the atom count and cell of the rebuild. </td></tr>
+    <tr><td class="paramname">chi</td><td>Caller buffer of one double per state, each in [0, 1], or NULL to query n_states. </td></tr>
+    <tr><td class="paramname">chi_len</td><td>Length of chi. Ignored when chi is NULL. </td></tr>
+    <tr><td class="paramname">n_states</td><td>Receives the number of states. </td></tr>
+    <tr><td class="paramname">grad</td><td>Caller buffer of n_states rows of 3 * natoms doubles, d chi / d x in 1/Angstrom, or NULL to skip it. </td></tr>
+    <tr><td class="paramname">grad_len</td><td>Length of grad. Ignored when grad is NULL. </td></tr>
+  </table>
+  </dd>
+</dl>
+<dl class="section return"><dt>Returns</dt><dd><a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0dab757d8abcc819eef054476cb4e46c3de" title="The call succeeded.">SEAMS_OK</a>, or <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da2e567092f8cf32c0ef0d47cf05a0dfd9" title="A required pointer is null.">SEAMS_ERR_NULL</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da37b2eb290a365fdd3e71664bfef4f818" title="The handle has no frame yet.">SEAMS_ERR_STATE</a> when cv needs a rebuild for sys, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da0c7737409a557fdbb1a0b219e7bdc129" title="A number or a buffer length is outside the accepted range, a tilted cell needs a lattice coefficient ...">SEAMS_ERR_RANGE</a>, also when a chi or a gradient entry is outside double range and neither chi nor grad is written, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da2c9a8dca4b1d16acf08546871ee940d7" title="An allocation failed.">SEAMS_ERR_NOMEM</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da422d39321a0a63b27ba9bdcf1e13b12c" title="The library hit an internal failure.">SEAMS_ERR_INTERNAL</a>. </dd></dl>
+<dl class="section user"><dt>Handle access</dt><dd>Non-const because the evaluation keeps bond-weight scratch on cv. </dd></dl>
+<dl class="section user"><dt>Ownership</dt><dd>The caller owns chi, n_states and grad. </dd></dl>
+<dl class="section user"><dt>Thread safety</dt><dd>Exclusive use of cv. Read-only use of sys. </dd></dl>
+<dl class="section user"><dt>Example</dt><dd><div class="fragment"><div class="line"><a class="code hl_typedef" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *cv = NULL;</div>
+<div class="line"><a class="code hl_function" href="#ga5f26f4d7643a2ca0985190375b8a9f10">seams_cv_create</a>(0.3, 2.8, 6, 0, 2.9, 3.0, 6, &amp;cv);</div>
+<div class="line"><a class="code hl_function" href="#gafd40a7f6f4003dcc31cf4b60b6be50ec">seams_cv_rebuild</a>(cv, sys, 0, NULL, 0, 0.1);</div>
+<div class="line"><a class="code hl_function" href="#gaa5d023c19d4d4ab3bf704baf9793e8c2">seams_cv_state_clause</a>(cv, 0, <a class="code hl_enumvalue" href="group__capi__types.html#gga565e65c48f923e92c2b32c48ead94ef8a12b67b47dde49e96d7435acc6b032a98">SEAMS_CV_RING_COUNT</a>, 6, 40.0, 4.0, 1);</div>
+<div class="line"><a class="code hl_function" href="#gaa5d023c19d4d4ab3bf704baf9793e8c2">seams_cv_state_clause</a>(cv, 1, <a class="code hl_enumvalue" href="group__capi__types.html#gga565e65c48f923e92c2b32c48ead94ef8a44c1e1be799dd08f29ecbf3e74e76f22">SEAMS_CV_STATE</a>, 0, 0.0, 0.0, 0);</div>
+<div class="line"><span class="keywordtype">double</span> chi[2];</div>
+<div class="line"><span class="keywordtype">size_t</span> n_states = 0;</div>
+<div class="line"><a class="code hl_function" href="#gacdf3d1004f41b98bde58b0ac1b83c10d">seams_cv_states</a>(cv, sys, chi, 2, &amp;n_states, NULL, 0);</div>
+<div class="line"><a class="code hl_function" href="#gaceeed38c58ac01d0a20c007b6451f0b3">seams_cv_destroy</a>(cv);</div>
+<div class="ttc" id="agroup__capi__cv_html_gacdf3d1004f41b98bde58b0ac1b83c10d"><div class="ttname"><a href="#gacdf3d1004f41b98bde58b0ac1b83c10d">seams_cv_states</a></div><div class="ttdeci">SEAMS_API seams_status seams_cv_states(seams_cv *cv, const seams_system *sys, double *chi, size_t chi_len, size_t *n_states, double *grad, size_t grad_len)</div><div class="ttdoc">Soft indicator of every state, with gradients on request.</div></div>
+<div class="ttc" id="agroup__capi__types_html_gga565e65c48f923e92c2b32c48ead94ef8a44c1e1be799dd08f29ecbf3e74e76f22"><div class="ttname"><a href="group__capi__types.html#gga565e65c48f923e92c2b32c48ead94ef8a44c1e1be799dd08f29ecbf3e74e76f22">SEAMS_CV_STATE</a></div><div class="ttdeci">@ SEAMS_CV_STATE</div><div class="ttdoc">Soft indicator of state arg from seams_cv_state_clause(); as smooth as its clauses.</div><div class="ttdef"><b>Definition</b> <a href="seams_8h_source.html#l00264">seams.h:264</a></div></div>
+</div><!-- fragment --> </dd></dl>
+
+</div>
+</div>
+<a id="ga57bb1f3cf65303b896888a3e743444ce" name="ga57bb1f3cf65303b896888a3e743444ce"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ga57bb1f3cf65303b896888a3e743444ce">&#9670;&#160;</a></span>seams_cv_topology()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> <a class="el" href="group__capi__types.html#gac77ff4b4eced39c40520bb71495b0b0d">seams_status</a> seams_cv_topology </td>
+          <td>(</td>
+          <td class="paramtype">const <a class="el" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *</td>          <td class="paramname"><span class="paramname"><em>cv</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t *</td>          <td class="paramname"><span class="paramname"><em>n_edges</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t *</td>          <td class="paramname"><span class="paramname"><em>n_rings</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t *</td>          <td class="paramname"><span class="paramname"><em>n_pairs</em></span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Sizes of the fixed topology. </p>
+<dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramname">cv</td><td>Workspace handle. </td></tr>
+    <tr><td class="paramname">n_edges</td><td>Receives the number of listed bonds, or NULL. </td></tr>
+    <tr><td class="paramname">n_rings</td><td>Receives the number of candidate rings, or NULL. This is 0 when the ring count was summed instead of stored. </td></tr>
+    <tr><td class="paramname">n_pairs</td><td>Receives the number of candidate hexagon pairs, or NULL. This is 0 when the ring count was summed instead of stored. </td></tr>
+  </table>
+  </dd>
+</dl>
+<dl class="section return"><dt>Returns</dt><dd><a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0dab757d8abcc819eef054476cb4e46c3de" title="The call succeeded.">SEAMS_OK</a>, or <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da2e567092f8cf32c0ef0d47cf05a0dfd9" title="A required pointer is null.">SEAMS_ERR_NULL</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da37b2eb290a365fdd3e71664bfef4f818" title="The handle has no frame yet.">SEAMS_ERR_STATE</a> before the first rebuild. </dd></dl>
+<dl class="section user"><dt>Ownership</dt><dd>The caller owns the three outputs. </dd></dl>
+<dl class="section user"><dt>Thread safety</dt><dd>Read-only: may run alongside other const calls on cv. </dd></dl>
+<dl class="section user"><dt>Example</dt><dd><div class="fragment"><div class="line"><a class="code hl_typedef" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *cv = NULL;</div>
+<div class="line"><a class="code hl_function" href="#ga5f26f4d7643a2ca0985190375b8a9f10">seams_cv_create</a>(0.3, 2.8, 6, 0, 2.9, 3.0, 6, &amp;cv);</div>
+<div class="line"><a class="code hl_function" href="#gafd40a7f6f4003dcc31cf4b60b6be50ec">seams_cv_rebuild</a>(cv, sys, 0, NULL, 0, 0.1);</div>
+<div class="line"><span class="keywordtype">size_t</span> edges = 0, rings = 0, pairs = 0;</div>
+<div class="line"><a class="code hl_function" href="#ga57bb1f3cf65303b896888a3e743444ce">seams_cv_topology</a>(cv, &amp;edges, &amp;rings, &amp;pairs);</div>
+<div class="line"><a class="code hl_function" href="#gaceeed38c58ac01d0a20c007b6451f0b3">seams_cv_destroy</a>(cv);</div>
+<div class="ttc" id="agroup__capi__cv_html_ga57bb1f3cf65303b896888a3e743444ce"><div class="ttname"><a href="#ga57bb1f3cf65303b896888a3e743444ce">seams_cv_topology</a></div><div class="ttdeci">SEAMS_API seams_status seams_cv_topology(const seams_cv *cv, size_t *n_edges, size_t *n_rings, size_t *n_pairs)</div><div class="ttdoc">Sizes of the fixed topology.</div></div>
+</div><!-- fragment --> </dd></dl>
+
+</div>
+</div>
+<a id="ga0fb4f71dcf49a8492330be4b1e762853" name="ga0fb4f71dcf49a8492330be4b1e762853"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ga0fb4f71dcf49a8492330be4b1e762853">&#9670;&#160;</a></span>seams_cv_value()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> <a class="el" href="group__capi__types.html#gac77ff4b4eced39c40520bb71495b0b0d">seams_status</a> seams_cv_value </td>
+          <td>(</td>
+          <td class="paramtype"><a class="el" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *</td>          <td class="paramname"><span class="paramname"><em>cv</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const <a class="el" href="group__capi__types.html#gaf3cef135f90d3f656144f0f819e8f831">seams_system</a> *</td>          <td class="paramname"><span class="paramname"><em>sys</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>kind</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>arg</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double *</td>          <td class="paramname"><span class="paramname"><em>value</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double *</td>          <td class="paramname"><span class="paramname"><em>grad</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">size_t</td>          <td class="paramname"><span class="paramname"><em>grad_len</em></span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>Value and gradient of one collective variable. </p>
+<p><a class="el" href="group__capi__types.html#gga565e65c48f923e92c2b32c48ead94ef8a12b67b47dde49e96d7435acc6b032a98" title="Sum of soft ring weights of size arg; as smooth as the switch.">SEAMS_CV_RING_COUNT</a> sums the ring weights of size arg. <a class="el" href="group__capi__types.html#gga565e65c48f923e92c2b32c48ead94ef8a638a2b9cb3de6ce980117e2e7b1587a1" title="Soft number of selected atoms on a ring of size arg; as smooth as the switch.">SEAMS_CV_RING_ATOMS</a> sums 1 - prod (1 - w) over the rings of size arg through each selected atom. <a class="el" href="group__capi__types.html#gga565e65c48f923e92c2b32c48ead94ef8af8826b7bbf71a237bfc161561d96a632" title="Soft number of hexagon pairs that pass the HC basal test, arg 0; as smooth as the switch.">SEAMS_CV_HEX_BASAL_PAIRS</a> sums w_a w_b B over vertex-disjoint hexagon pairs, B the soft form of the hexagonal-cage basal test of either ring against the other; arg is 0. These three are as smooth as the switch. <a class="el" href="group__capi__types.html#gga565e65c48f923e92c2b32c48ead94ef8a8a6e6f7395fae36fe55acb76306e7f41" title="Weighted squared radius of gyration, square angstrom; smooth for a compact selection of positive weig...">SEAMS_CV_GYRATION_RG2</a> and <a class="el" href="group__capi__types.html#gga565e65c48f923e92c2b32c48ead94ef8a0b0d931c4ae3602a5df7b9347e22c0b5" title="Volume of the gyration ellipsoid, cubic angstrom; as RG2, and in general not differentiable where the...">SEAMS_CV_GYRATION_VOLUME</a> use the gyration tensor G of the selected atoms, unwrapped along bonds, with weight 1 when arg is -1 and the ring participation of size arg otherwise; the volume is (4 pi / 3) 5^(3/2) sqrt(det G), the volume of the uniform ellipsoid with that tensor. A part of the selection that no bond reaches is placed by its minimum image from the first selected atom. Both are smooth while the selection is compact, its atoms all closer to each other than half the narrowest cell width in some periodic image, and its total weight is positive. With total weight 0 both values and gradients are 0, so with ring weights they jump to 0 as the last ring breaks. The volume is in general not differentiable where the cluster becomes flat, det G = 0; there it and its gradient are 0. The same 0 value and 0 gradient are returned when the smallest eigenvalue of G is at most 1e-10 times the largest, so a coplanar cloud whose determinant rounds positive stays flat. <a class="el" href="group__capi__types.html#gga565e65c48f923e92c2b32c48ead94ef8a44c1e1be799dd08f29ecbf3e74e76f22" title="Soft indicator of state arg from seams_cv_state_clause(); as smooth as its clauses.">SEAMS_CV_STATE</a> returns state arg, as smooth as the variables its clauses read. A value or gradient entry outside double range, from switch parameters near the smallest doubles or coordinates near the largest, is <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da0c7737409a557fdbb1a0b219e7bdc129" title="A number or a buffer length is outside the accepted range, a tilted cell needs a lattice coefficient ...">SEAMS_ERR_RANGE</a>, and neither value nor grad is written. On a summed ring count, a ring-atom value, a hexagon-pair value, a ring-weighted gyration, or a ring-count gradient is <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da0c7737409a557fdbb1a0b219e7bdc129" title="A number or a buffer length is outside the accepted range, a tilted cell needs a lattice coefficient ...">SEAMS_ERR_RANGE</a> and the message names 2000000 rings; the ring count itself is still returned. </p><dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramname">cv</td><td>Workspace handle after <a class="el" href="#gafd40a7f6f4003dcc31cf4b60b6be50ec" title="List the graph and fix the candidate rings for the next frames.">seams_cv_rebuild()</a>. </td></tr>
+    <tr><td class="paramname">sys</td><td>Frame with the atom count and cell of the rebuild. </td></tr>
+    <tr><td class="paramname">kind</td><td>A <a class="el" href="group__capi__types.html#ga565e65c48f923e92c2b32c48ead94ef8" title="Collective variable evaluated by seams_cv_value().">seams_cv_kind</a> code. </td></tr>
+    <tr><td class="paramname">arg</td><td>Ring size, weight choice, or state index, as above. </td></tr>
+    <tr><td class="paramname">value</td><td>Receives the value. </td></tr>
+    <tr><td class="paramname">grad</td><td>Caller buffer of 3 * natoms doubles for d value / d x in 1/Angstrom times the unit of value, or NULL to skip it. </td></tr>
+    <tr><td class="paramname">grad_len</td><td>Length of grad. Ignored when grad is NULL. </td></tr>
+  </table>
+  </dd>
+</dl>
+<dl class="section return"><dt>Returns</dt><dd><a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0dab757d8abcc819eef054476cb4e46c3de" title="The call succeeded.">SEAMS_OK</a>, or <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da2e567092f8cf32c0ef0d47cf05a0dfd9" title="A required pointer is null.">SEAMS_ERR_NULL</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da37b2eb290a365fdd3e71664bfef4f818" title="The handle has no frame yet.">SEAMS_ERR_STATE</a> when cv needs a rebuild for sys, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da0c7737409a557fdbb1a0b219e7bdc129" title="A number or a buffer length is outside the accepted range, a tilted cell needs a lattice coefficient ...">SEAMS_ERR_RANGE</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da2c9a8dca4b1d16acf08546871ee940d7" title="An allocation failed.">SEAMS_ERR_NOMEM</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da422d39321a0a63b27ba9bdcf1e13b12c" title="The library hit an internal failure.">SEAMS_ERR_INTERNAL</a>. </dd></dl>
+<dl class="section user"><dt>Handle access</dt><dd>Non-const because the evaluation keeps bond-weight scratch on cv. The topology is not changed. </dd></dl>
+<dl class="section user"><dt>Ownership</dt><dd>The caller owns value and grad. </dd></dl>
+<dl class="section user"><dt>Thread safety</dt><dd>Exclusive use of cv. Read-only use of sys. </dd></dl>
+<dl class="section user"><dt>Example</dt><dd><div class="fragment"><div class="line"><a class="code hl_typedef" href="group__capi__types.html#ga043a6c70607d3d6dc1a00cb15531d220">seams_cv</a> *cv = NULL;</div>
+<div class="line"><a class="code hl_function" href="#ga5f26f4d7643a2ca0985190375b8a9f10">seams_cv_create</a>(0.3, 2.8, 6, 0, 2.9, 3.0, 6, &amp;cv);</div>
+<div class="line"><a class="code hl_function" href="#gafd40a7f6f4003dcc31cf4b60b6be50ec">seams_cv_rebuild</a>(cv, sys, 0, NULL, 0, 0.1);</div>
+<div class="line"><span class="keywordtype">double</span> n6 = 0;</div>
+<div class="line"><a class="code hl_function" href="#ga0fb4f71dcf49a8492330be4b1e762853">seams_cv_value</a>(cv, sys, <a class="code hl_enumvalue" href="group__capi__types.html#gga565e65c48f923e92c2b32c48ead94ef8a12b67b47dde49e96d7435acc6b032a98">SEAMS_CV_RING_COUNT</a>, 6, &amp;n6, NULL, 0);</div>
+<div class="line"><a class="code hl_function" href="#gaceeed38c58ac01d0a20c007b6451f0b3">seams_cv_destroy</a>(cv);</div>
+<div class="ttc" id="agroup__capi__cv_html_ga0fb4f71dcf49a8492330be4b1e762853"><div class="ttname"><a href="#ga0fb4f71dcf49a8492330be4b1e762853">seams_cv_value</a></div><div class="ttdeci">SEAMS_API seams_status seams_cv_value(seams_cv *cv, const seams_system *sys, int kind, int arg, double *value, double *grad, size_t grad_len)</div><div class="ttdoc">Value and gradient of one collective variable.</div></div>
+</div><!-- fragment --> </dd></dl>
+
+</div>
+</div>
+<a id="ga0d1c792943e77384c25656143e29e0f3" name="ga0d1c792943e77384c25656143e29e0f3"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ga0d1c792943e77384c25656143e29e0f3">&#9670;&#160;</a></span>seams_switch_rational()</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="seams_8h.html#a7b6e907d1aec143f224d85fdbdf57605">SEAMS_API</a> <a class="el" href="group__capi__types.html#gac77ff4b4eced39c40520bb71495b0b0d">seams_status</a> seams_switch_rational </td>
+          <td>(</td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>r</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>r0</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>d0</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>n</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>m</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>d_on</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>d_max</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double *</td>          <td class="paramname"><span class="paramname"><em>s</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double *</td>          <td class="paramname"><span class="paramname"><em>dsdr</em></span>&#160;)</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>PLUMED RATIONAL switching function with a C2 taper to zero. </p>
+<p>For x = (r - d0) / r0, s = (1 - x^n) / (1 - x^m) for r &gt; d0 and 1 for r &lt;= d0, times a taper that is 1 below d_on, 0 at and beyond d_max, and 1 - u^3 (10 - 15u + 6u^2) for u = (r - d_on) / (d_max - d_on) between them. s and its first two derivatives vanish at d_max. On r &gt;= 0, s is C^2 in r except at r = d0 &gt; 0 with n &lt; 3, where it is only C^(n-1). At r = d0, dsdr is the right derivative: -1 / r0 for n = 1 and 0 otherwise. Above x = 1, s is evaluated in 1 / x, so for every finite argument s is finite when n and m are at most 4096. A larger exponent is <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da0c7737409a557fdbb1a0b219e7bdc129" title="A number or a buffer length is outside the accepted range, a tilted cell needs a lattice coefficient ...">SEAMS_ERR_RANGE</a> and the message names 4096. ds/dr can exceed double range when r0 or d_max - d_on is near the smallest doubles; when dsdr is not NULL that is <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da0c7737409a557fdbb1a0b219e7bdc129" title="A number or a buffer length is outside the accepted range, a tilted cell needs a lattice coefficient ...">SEAMS_ERR_RANGE</a>, and neither output is written. </p><dl class="params"><dt>Parameters</dt><dd>
+  <table class="params">
+    <tr><td class="paramname">r</td><td>Distance, Angstrom. Not negative. </td></tr>
+    <tr><td class="paramname">r0</td><td>Positive length scale, Angstrom. </td></tr>
+    <tr><td class="paramname">d0</td><td>Plateau radius, Angstrom, at least zero. </td></tr>
+    <tr><td class="paramname">n</td><td>Numerator exponent, from 1 through 4096. </td></tr>
+    <tr><td class="paramname">m</td><td>Denominator exponent, greater than n and at most 4096. Zero selects 2 * n, which needs 2 * n &lt;= 4096. </td></tr>
+    <tr><td class="paramname">d_on</td><td>Taper start, Angstrom, from d0 and below d_max. </td></tr>
+    <tr><td class="paramname">d_max</td><td>Radius where s reaches zero, Angstrom. </td></tr>
+    <tr><td class="paramname">s</td><td>Receives s(r). </td></tr>
+    <tr><td class="paramname">dsdr</td><td>Receives ds/dr in 1/Angstrom, the right derivative at r = d0, or NULL. </td></tr>
+  </table>
+  </dd>
+</dl>
+<dl class="section return"><dt>Returns</dt><dd><a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0dab757d8abcc819eef054476cb4e46c3de" title="The call succeeded.">SEAMS_OK</a>, or <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da2e567092f8cf32c0ef0d47cf05a0dfd9" title="A required pointer is null.">SEAMS_ERR_NULL</a>, <a class="el" href="group__capi__types.html#ggac77ff4b4eced39c40520bb71495b0b0da0c7737409a557fdbb1a0b219e7bdc129" title="A number or a buffer length is outside the accepted range, a tilted cell needs a lattice coefficient ...">SEAMS_ERR_RANGE</a>. </dd></dl>
+<dl class="section user"><dt>Ownership</dt><dd>The caller owns s and dsdr. The call keeps no state. </dd></dl>
+<dl class="section user"><dt>Thread safety</dt><dd>Safe from any thread. </dd></dl>
+<dl class="section user"><dt>Example</dt><dd><div class="fragment"><div class="line"><span class="keywordtype">double</span> sw = 0, dsw = 0;</div>
+<div class="line"><a class="code hl_function" href="#ga0d1c792943e77384c25656143e29e0f3">seams_switch_rational</a>(3.0, 0.5, 2.5, 6, 0, 3.3, 3.5, &amp;sw, &amp;dsw);</div>
+<div class="ttc" id="agroup__capi__cv_html_ga0d1c792943e77384c25656143e29e0f3"><div class="ttname"><a href="#ga0d1c792943e77384c25656143e29e0f3">seams_switch_rational</a></div><div class="ttdeci">SEAMS_API seams_status seams_switch_rational(double r, double r0, double d0, int n, int m, double d_on, double d_max, double *s, double *dsdr)</div><div class="ttdoc">PLUMED RATIONAL switching function with a C2 taper to zero.</div></div>
+</div><!-- fragment --> </dd></dl>
+
+</div>
+</div>
+</div><!-- contents -->
+</div><!-- doc-content -->
+<div id="page-nav" class="page-nav-panel">
+<div id="page-nav-resize-handle"></div>
+<div id="page-nav-tree">
+<div id="page-nav-contents">
+</div><!-- page-nav-contents -->
+</div><!-- page-nav-tree -->
+</div><!-- page-nav -->
+</div><!-- container -->
+<!-- Copyright 2020–2026 Rohit Goswami <rog32@hi.is>
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+     http://www.apache.org/licenses/LICENSE-2.0
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License. -->
+<!-- HTML footer for doxygen >= 1.17 (tested with 1.17.0 and 1.18.0) -->
+<!-- Doxygen already closed #doc-content and #container before this template. -->
+<!-- start footer part -->
+<div id="nav-path" class="navpath"><!-- id is needed for treeview function! -->
+  <ul>
+    <li class="footer">Generated by <a href="https://www.doxygen.org/index.html"><img class="footer" src="doxygen.svg" width="104" height="31" alt="doxygen"/></a> 1.18.0 </li>
+  </ul>
+</div>
+<div class="doxyyoda-attrib" role="contentinfo">
+  <span class="doxyyoda-attrib__item">
+    <span>Generated by <a href="https://www.doxygen.org/index.html">Doxygen 1.18.0</a></span>
+  </span>
+  <span class="doxyyoda-attrib__item">
+    <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7,20H4V4h3V20z M14,20h-3V12h3V20z M21,20h-3V8h3V20z"/></svg>
+    <span>Analytics by <a href="https://antics.turtletech.us/" target="_blank" rel="noopener noreferrer">Antics</a></span>
+  </span>
+  <span class="doxyyoda-attrib__item">
+    <span>provided by</span>
+    <span class="doxyyoda-attrib__brand">
+      <svg xmlns="http://www.w3.org/2000/svg" width="1.4em" height="1.4em" viewBox="0 0 64 64" aria-hidden="true"><g fill-rule="evenodd"><ellipse cx="32" cy="11" fill="#80D25B" rx="7" ry="9"/><path fill="#80D25B" d="M20.3,46c0,0-3.2,9.9.3,13.8c3.5,3.9 6.1,3.4 6.1-6C26.8,44.3 20.3,46 20.3,46Z"/><path fill="#80D25B" d="M38.3,46c0,0-3.2,9.9.4,13.8c3.5,3.9 6.1,3.4 6.1-6C44.8,44.3 38.3,46 38.3,46Z" transform="matrix(-1 0 0 1 81.8 0)"/><path fill="#80D25B" d="M20.6,21.2c0,0-6.7-5.8-10.5-5.2C6.2,16.7 6,22.2 6,24c0,1.8 1.8,13.3 3.8,12.5c2-0.8 4-8.5 4-8.5c1.9,2.3 4.8,2.5 4.8,2.5L20.6,21.2Z"/><path fill="#80D25B" d="M57.6,21.2c0,0-6.6-5.8-10.5-5.2C43.2,16.7 43,22.2 43,24c0,1.8 1.8,13.3 3.8,12.5c2-0.8 4-8.5 4-8.5c1.9,2.3 4.8,2.5 4.8,2.5L57.6,21.2Z" transform="matrix(-1 0 0 1 100.623 0)"/><path fill="#BD7575" stroke="#595959" stroke-linecap="round" stroke-width="2" d="M32,53C40.8,53 48,44.5 48,34C48,23.5 46.7,17 32,17C17.3,17 16,23.5 16,34C16,44.5 23.2,53 32,53Z"/><polygon fill="#BD7575" stroke="#595959" stroke-linecap="round" stroke-width="2" points="32 22 38.9 26 38.9 34 32 38 25.1 34 25.1 26"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M30,8C28.9,8 28,8.9 28,10"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M36,8C34.9,8 34,8.9 34,10" transform="matrix(-1 0 0 1 70 0)"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M32.1,38.2L32.1,52.4M32,21.7L32,17M25.2,26L17.7,23.1M25.1,34.2L16.8,38.9"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M46.2,26L38.7,23.1" transform="matrix(-1 0 0 1 84.951 0)"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M47.1,34.2L38.8,38.9" transform="matrix(-1 0 0 1 85.891 0)"/></g></svg>
+      <a href="https://turtletech.us/" target="_blank" rel="noopener noreferrer">TurtleTech ehf</a>
+    </span>
+  </span>
+</div>
+</div><!-- close .grid-contents (opened in header.html) -->
+</body>
+</html>

@@ -1,0 +1,155 @@
+.. index:: pair: struct; seams_voronoi_view
+.. _doxid-structseams__voronoi__view:
+
+struct seams_voronoi_view
+=========================
+
+.. toctree::
+	:hidden:
+
+Overview
+~~~~~~~~
+
+Borrowed arrays from an immutable Voronoi result. :ref:`More...<details-structseams__voronoi__view>`
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <include/seams.h>
+	
+	struct seams_voronoi_view {
+		// fields
+	
+		size_t :ref:`n_sites<doxid-structseams__voronoi__view_1acf081f5936c87fc9466939c9e1f9cb50>`;
+		size_t :ref:`n_faces<doxid-structseams__voronoi__view_1afd171bdb13f56cb423b36a32ade1ec15>`;
+		size_t :ref:`n_vertices<doxid-structseams__voronoi__view_1a5be5c7e2b94755dc051fe79f25a40ff1>`;
+		const double* :ref:`volumes<doxid-structseams__voronoi__view_1ab39ba59ecef0f833fa91a391d6a2ca55>`;
+		const double* :ref:`surface_areas<doxid-structseams__voronoi__view_1a6706a233ffba2d632d59dbc7d355ea05>`;
+		const size_t* :ref:`site_offsets<doxid-structseams__voronoi__view_1ae16e6db5d30166531969f458db1b2eeb>`;
+		const double* :ref:`face_areas<doxid-structseams__voronoi__view_1a6e440f15092b7af76c2899afcacc51f0>`;
+		const int* :ref:`neighbours<doxid-structseams__voronoi__view_1ae56772d5d8d79b5f64624bdc051f33c9>`;
+		const int* :ref:`shifts<doxid-structseams__voronoi__view_1a42b0105d67b257cd98568c710142c4d1>`;
+		const size_t* :ref:`face_offsets<doxid-structseams__voronoi__view_1a2bb255477adeca7cb18e379b26a4d8a2>`;
+		const double* :ref:`vertex_offsets<doxid-structseams__voronoi__view_1a10e695aac9888a155198d692c37c42a2>`;
+	};
+.. _details-structseams__voronoi__view:
+
+Detailed Documentation
+~~~~~~~~~~~~~~~~~~~~~~
+
+Borrowed arrays from an immutable Voronoi result.
+
+Fields
+------
+
+.. index:: pair: variable; n_sites
+.. _doxid-structseams__voronoi__view_1acf081f5936c87fc9466939c9e1f9cb50:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	size_t n_sites
+
+Number of sites in the input frame.
+
+.. index:: pair: variable; n_faces
+.. _doxid-structseams__voronoi__view_1afd171bdb13f56cb423b36a32ade1ec15:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	size_t n_faces
+
+Number of faces over all cells.
+
+.. index:: pair: variable; n_vertices
+.. _doxid-structseams__voronoi__view_1a5be5c7e2b94755dc051fe79f25a40ff1:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	size_t n_vertices
+
+Number of face vertices, counting each occurrence.
+
+.. index:: pair: variable; volumes
+.. _doxid-structseams__voronoi__view_1ab39ba59ecef0f833fa91a391d6a2ca55:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	const double* volumes
+
+One volume per site, in cubic angstroms.
+
+.. index:: pair: variable; surface_areas
+.. _doxid-structseams__voronoi__view_1a6706a233ffba2d632d59dbc7d355ea05:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	const double* surface_areas
+
+One total face area per site, in square angstroms.
+
+.. index:: pair: variable; site_offsets
+.. _doxid-structseams__voronoi__view_1ae16e6db5d30166531969f458db1b2eeb:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	const size_t* site_offsets
+
+n_sites + 1 offsets delimiting face rows.
+
+.. index:: pair: variable; face_areas
+.. _doxid-structseams__voronoi__view_1a6e440f15092b7af76c2899afcacc51f0:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	const double* face_areas
+
+One area per face, in square angstroms.
+
+.. index:: pair: variable; neighbours
+.. _doxid-structseams__voronoi__view_1ae56772d5d8d79b5f64624bdc051f33c9:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	const int* neighbours
+
+Frame indices of the face neighbours.
+
+.. index:: pair: variable; shifts
+.. _doxid-structseams__voronoi__view_1a42b0105d67b257cd98568c710142c4d1:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	const int* shifts
+
+Lattice shift triples applied to each neighbour.
+
+.. index:: pair: variable; face_offsets
+.. _doxid-structseams__voronoi__view_1a2bb255477adeca7cb18e379b26a4d8a2:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	const size_t* face_offsets
+
+n_faces + 1 offsets delimiting vertex rows.
+
+.. index:: pair: variable; vertex_offsets
+.. _doxid-structseams__voronoi__view_1a10e695aac9888a155198d692c37c42a2:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	const double* vertex_offsets
+
+Outward-wound Cartesian triples relative to the site, in angstroms.
+
