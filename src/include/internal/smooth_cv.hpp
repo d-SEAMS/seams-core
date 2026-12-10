@@ -63,10 +63,11 @@
  *  would pass kMaxRingSearchSteps visits or kMaxCandidateRings rings, or
  *  a shortcut search would pass kMaxShortcutSearchSteps visits or
  *  kMaxShortcutPaths paths. Rings and paths are not dropped. A ring count
- *  of length 3 to 6 is the bounded neighbourhood join on every frame,
- *  whether or not the cycles were stored. When maxRing is at most 6 and the ring
- *  search would pass one of those two ring limits, the cycles are not
- *  retained. A ring-atom value, a hexagon-pair value, a ring-weighted
+ *  of length 3 to 6 adds the stored ring weights in double, in ring
+ *  order, when the search stores the cycles. When maxRing is at most 6
+ *  and the ring search would pass one of those two ring limits, the
+ *  cycles are not retained and the count is the bounded neighbourhood
+ *  join. A ring-atom value, a hexagon-pair value, a ring-weighted
  *  gyration, or a ring-count gradient then throws std::length_error
  *  naming kMaxCandidateRings, because those need the stored cycles.
  *  Above maxRing 6 the ring limits throw as before, and a ring count

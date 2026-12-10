@@ -34,7 +34,8 @@
 
 // Defined in ring_count_fast.cpp. Returns false when maxRing is outside
 // 3..6 or the output cannot hold every size. A count of length at most 6
-// is the bounded neighbourhood join on every frame.
+// uses this join when the search did not store the cycles. A stored frame
+// adds the ring weights in double, in ring order.
 bool algebraicRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
                          const std::vector<double> &wcol, int maxRing,
                          std::vector<double> &out);
@@ -1868,7 +1869,7 @@ double Workspace::channel(const Cloud &cloud, Kind kind, int arg, std::vector<do
   if (kind == Kind::GyrationRg2 || kind == Kind::GyrationVolume) {
     return gyration(cloud, kind == Kind::GyrationVolume, arg, grad);
   }
-  if (kind == Kind::RingCount && grad == nullptr && maxRing_ <= 6) {
+  if (kind == Kind::RingCount && grad == nullptr && maxRing_ <= 6 && topo_.summed) {
     if (!sumsReady_ || sumAt_ != s_) {
       sumBy_ = ringCountSums(topo_, s_, maxRing_);
       sumAt_ = s_;
