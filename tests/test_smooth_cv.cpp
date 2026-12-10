@@ -26,8 +26,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <limits>
+#include <memory>
 #include <random>
 #include <set>
 #include <string>
@@ -38,8 +41,6 @@ bool algebraicRingCounts(int n, const std::vector<int> &off, const std::vector<i
                          const std::vector<double> &wcol, int maxRing, std::vector<double> &out);
 bool ringCountJoin(int n, const std::vector<int> &off, const std::vector<int> &col,
                    const std::vector<double> &wcol, int maxRing, std::vector<double> &out);
-bool closedRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
-                      const std::vector<double> &wcol, int maxRing, std::vector<double> &out);
 
 namespace {
 
@@ -1452,13 +1453,12 @@ TEST_CASE("a ring count past the search limit is the exact cycle sum", "[smooth_
   REQUIRE(std::isfinite(summed.value(SEAMS_CV_GYRATION_RG2, -1)));
 }
 
-TEST_CASE("a complete graph past the step budget has the closed triangle count",
+TEST_CASE("a complete graph past the step budget has the triangle count",
           "[smooth_cv][limits]") {
   // Eighty-four mutually bonded atoms. The complete-graph path count
   // 83*82*81*80*79 is far past 20000000 steps, so the frame is summed and
   // stores no rings. Every chord has weight 1, so the count is C(84, 3)
-  // and does not depend on the step cap. The degree is high enough that
-  // the closed count is the one that runs.
+  // and does not depend on the step cap. The join supplies that count.
   Frame dense;
   dense.n = 84;
   for (int i = 0; i < 84; ++i) {
@@ -2184,26 +2184,100 @@ void packCirculant(unsigned seed, int n, int span, std::vector<int> &off, std::v
 
 }  // namespace
 
-TEST_CASE("the join and the closed ring sum are the same bits", "[smooth_cv]") {
-  // Seeds 1 and 42 match bit for bit. Seeds 4, 9 and 17 differ by one ulp
-  // between the two summation orders; that distance is reported with the
-  // timings and is not given a tolerance here.
-  for (const unsigned seed : {1u, 42u}) {
+TEST_CASE("algebraicRingCounts stays on the positive join across dense and sparse graphs",
+          "[smooth_cv]") {
+  for (const unsigned seed : {1u, 4u, 9u, 17u, 42u}) {
     for (const int n : {8, 11, 16}) {
       std::vector<int> off;
       std::vector<int> col;
       std::vector<double> wcol;
       packCirculant(seed, n, n - 1, off, col, wcol);
       std::vector<double> join(7, 0.0);
-      std::vector<double> closed(7, 0.0);
+      std::vector<double> alg(7, 0.0);
       REQUIRE(ringCountJoin(n, off, col, wcol, 6, join));
-      REQUIRE(closedRingCounts(n, off, col, wcol, 6, closed));
+      REQUIRE(algebraicRingCounts(n, off, col, wcol, 6, alg));
       for (int slot = 0; slot <= 6; ++slot) {
         INFO("seed " << seed << " n " << n << " slot " << slot);
         REQUIRE(sameBits(join[static_cast<std::size_t>(slot)],
-                         closed[static_cast<std::size_t>(slot)]));
+                         alg[static_cast<std::size_t>(slot)]));
       }
     }
+  }
+
+  // Dense n=85, maxDegree>=80 graph with near-unit weights where the true
+  // pentagon count is zero. Positive accumulation stays exact zero.
+  for (const double w : {0.999, 0.999999}) {
+    constexpr int n = 85;
+    std::vector<double> bond(static_cast<std::size_t>(n) * static_cast<std::size_t>(n), 0.0);
+    for (int j = 1; j <= 80; ++j) {
+      bond[static_cast<std::size_t>(j)] = 1.0;
+      bond[static_cast<std::size_t>(j) * n] = 1.0;
+    }
+    bond[1 * n + 81] = bond[81 * n + 1] = 1.0;
+    bond[81 * n + 82] = bond[82 * n + 81] = 1.0;
+    bond[82 * n + 83] = bond[83 * n + 82] = 1.0;
+    bond[83 * n + 2] = bond[2 * n + 83] = 1.0;
+    for (int t = 1; t <= 20; ++t) {
+      bond[static_cast<std::size_t>(t) * n + 81] = bond[81 * n + static_cast<std::size_t>(t)] = 1.0;
+      bond[static_cast<std::size_t>(t) * n + 83] = bond[83 * n + static_cast<std::size_t>(t)] = 1.0;
+      bond[static_cast<std::size_t>(t) * n + 82] = bond[82 * n + static_cast<std::size_t>(t)] = w;
+    }
+    bond[81 * n + 83] = bond[83 * n + 81] = w;
+    std::vector<int> off(static_cast<std::size_t>(n) + 1, 0);
+    std::vector<int> col;
+    std::vector<double> wcol;
+    for (int i = 0; i < n; ++i) {
+      for (int j = 0; j < n; ++j) {
+        const double wij = bond[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)];
+        if (i != j && wij != 0.0) {
+          col.push_back(j);
+          wcol.push_back(wij);
+        }
+      }
+      off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
+    }
+    std::vector<double> alg(7, 0.0);
+    REQUIRE(algebraicRingCounts(n, off, col, wcol, 6, alg));
+    REQUIRE(alg[5] == 0.0);
+    REQUIRE(alg[6] == 0.0);
+  }
+
+  // Sparse path (n > kMatrixAtoms = 2048): 350 disjoint 6-cycles of weight 0.5.
+  {
+    constexpr int rings = 350;
+    constexpr int n = rings * 6;
+    std::vector<int> off(static_cast<std::size_t>(n) + 1, 0);
+    std::vector<int> col;
+    std::vector<double> wcol;
+    col.reserve(static_cast<std::size_t>(n) * 2);
+    wcol.reserve(static_cast<std::size_t>(n) * 2);
+    for (int r = 0; r < rings; ++r) {
+      const int base = r * 6;
+      for (int k = 0; k < 6; ++k) {
+        int a = base + (k + 5) % 6;
+        int b = base + (k + 1) % 6;
+        if (a > b) {
+          std::swap(a, b);
+        }
+        col.push_back(a);
+        wcol.push_back(0.5);
+        col.push_back(b);
+        wcol.push_back(0.5);
+        off[static_cast<std::size_t>(base + k) + 1] = static_cast<int>(col.size());
+      }
+    }
+    std::vector<double> got6(7, 0.0);
+    REQUIRE(algebraicRingCounts(n, off, col, wcol, 6, got6));
+    const double want = static_cast<double>(rings) / 64.0;
+    REQUIRE(got6[3] == 0.0);
+    REQUIRE(got6[4] == 0.0);
+    REQUIRE(got6[5] == 0.0);
+    REQUIRE(got6[6] == want);
+    REQUIRE(got6[0] == want);
+
+    std::vector<double> got5(6, 0.0);
+    REQUIRE(algebraicRingCounts(n, off, col, wcol, 5, got5));
+    REQUIRE(got5[0] == 0.0);
   }
 }
 
@@ -2234,16 +2308,16 @@ TEST_CASE("the ring sum matches the exact rational on a small graph", "[smooth_c
     off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
   }
   std::vector<double> join(7, 0.0);
-  std::vector<double> closed(7, 0.0);
+  std::vector<double> alg(7, 0.0);
   REQUIRE(ringCountJoin(n, off, col, wcol, 6, join));
-  REQUIRE(closedRingCounts(n, off, col, wcol, 6, closed));
+  REQUIRE(algebraicRingCounts(n, off, col, wcol, 6, alg));
   // Exact products of these dyadic weights, summed as rationals and rounded
   // once to double. fractions.Fraction of the same graph.
   const double rational[7] = {0.41104763729980254, 0.0, 0.0, 0.2421875, 0.13592529296875,
                               0.031757354736328125, 0.0011774895947244033};
   for (int slot = 0; slot <= 6; ++slot) {
     REQUIRE(sameBits(join[static_cast<std::size_t>(slot)], rational[static_cast<std::size_t>(slot)]));
-    REQUIRE(sameBits(closed[static_cast<std::size_t>(slot)], rational[static_cast<std::size_t>(slot)]));
+    REQUIRE(sameBits(alg[static_cast<std::size_t>(slot)], rational[static_cast<std::size_t>(slot)]));
   }
 
   std::vector<int> off11;
@@ -2251,54 +2325,80 @@ TEST_CASE("the ring sum matches the exact rational on a small graph", "[smooth_c
   std::vector<double> w11;
   packCirculant(1u, 11, 10, off11, col11, w11);
   std::vector<double> join11(7, 0.0);
-  std::vector<double> closed11(7, 0.0);
+  std::vector<double> alg11(7, 0.0);
   REQUIRE(ringCountJoin(11, off11, col11, w11, 6, join11));
-  REQUIRE(closedRingCounts(11, off11, col11, w11, 6, closed11));
+  REQUIRE(algebraicRingCounts(11, off11, col11, w11, 6, alg11));
   // Pentagon on this seed, from the same rational product of the stored doubles.
   constexpr double pentagon = 6.7992245314909914;
   REQUIRE(sameBits(join11[5], pentagon));
-  REQUIRE(sameBits(closed11[5], pentagon));
+  REQUIRE(sameBits(alg11[5], pentagon));
 }
 
+namespace {
+
+void requirePrinted(double value, const char *want, const std::string &what) {
+  char printed[64];
+  std::snprintf(printed, sizeof printed, "%.17g", value);
+  INFO(what << " got " << printed << " want " << want);
+  REQUIRE(std::string(printed) == want);
+}
+
+struct PublishedFrame {
+  const char *file;
+  const char *n3;
+  const char *n4;
+  const char *n5;
+  const char *n6;
+  const char *n0;
+};
+
+void checkPublished(const std::string &path, const PublishedFrame &frame) {
+  std::unique_ptr<seams_system, decltype(&seams_system_destroy)> sys(seams_system_create(),
+                                                                     &seams_system_destroy);
+  REQUIRE(sys != nullptr);
+  REQUIRE(seams_system_read(sys.get(), path.c_str(), 1, 1) == SEAMS_OK);
+  seams_cv *raw = nullptr;
+  REQUIRE(seams_cv_create(0.5, 2.5, 6, 0, 3.3, 3.5, 6, &raw) == SEAMS_OK);
+  std::unique_ptr<seams_cv, decltype(&seams_cv_destroy)> cv(raw, &seams_cv_destroy);
+  REQUIRE(seams_cv_rebuild(cv.get(), sys.get(), 0, nullptr, 0, 0.1) == SEAMS_OK);
+  const int slots[] = {3, 4, 5, 6, 0};
+  const char *want[] = {frame.n3, frame.n4, frame.n5, frame.n6, frame.n0};
+  for (int i = 0; i < 5; ++i) {
+    double value = 0.0;
+    REQUIRE(seams_cv_value(cv.get(), sys.get(), SEAMS_CV_RING_COUNT, slots[i], &value, nullptr,
+                           0) == SEAMS_OK);
+    requirePrinted(value, want[i], path + " slot " + std::to_string(slots[i]));
+  }
+}
+
+}  // namespace
+
 TEST_CASE("published frames keep the naive-sum ring counts", "[smooth_cv]") {
-  struct Frame {
-    const char *path;
-    const char *n3;
-    const char *n4;
-    const char *n5;
-    const char *n6;
-    const char *n0;
-  };
-  // dump_bcc is a separate timing: one join of that frame is longer than
-  // this test's budget. Its printed counts are checked with the same strings
-  // in the timing log.
-  const Frame frames[] = {
-      {"/tmp/seams-inputs/dump-l.lammpstrj", "51047.597028053846", "35753.632634358146",
-       "278661.97522865981", "873086.70742355147", "1238549.9123146231"},
-      {"/tmp/seams-inputs/dump-320.lammpstrj", "23376.838442582339", "7642.5367201961626",
-       "14585.999604914354", "2974.2695301340727", "48579.644297826926"},
-      {"/tmp/seams-inputs/dump-6-320-310.lammpstrj", "23376.859836793836", "7642.5480884361141",
+  // develop 460c7b51, frame 1, type 1, the double sum of stored ring weights.
+  const PublishedFrame ice1h{"traj/ice1h.lammpstrj", "0", "0", "0", "223.25918830373857",
+                             "223.25918830373857"};
+  checkPublished(ice1h.file, ice1h);
+}
+
+TEST_CASE("published external frames keep the naive-sum ring counts",
+          "[smooth_cv][published_inputs]") {
+  const char *dir = std::getenv("SEAMS_TEST_INPUTS_DIR");
+  REQUIRE(dir != nullptr);
+  REQUIRE(dir[0] != '\0');
+  const PublishedFrame frames[] = {
+      {"dump-l.lammpstrj", "51047.597028053846", "35753.632634358146", "278661.97522865981",
+       "873086.70742355147", "1238549.9123146231"},
+      {"dump-bcc.lammpstrj", "513110.84822969488", "5220574.2146113245", "180793989.51009396",
+       "102477.35661396926", "186630151.92954895"},
+      {"dump-320.lammpstrj", "23376.838442582339", "7642.5367201961626", "14585.999604914354",
+       "2974.2695301340727", "48579.644297826926"},
+      {"dump-6-320-310.lammpstrj", "23376.859836793836", "7642.5480884361141",
        "14586.005363944276", "2974.26701633414", "48579.680305508366"},
   };
-  for (const Frame &frame : frames) {
-    seams_system *sys = seams_system_create();
-    REQUIRE(sys != nullptr);
-    REQUIRE(seams_system_read(sys, frame.path, 1, 1) == SEAMS_OK);
-    seams_cv *cv = nullptr;
-    REQUIRE(seams_cv_create(0.5, 2.5, 6, 0, 3.3, 3.5, 6, &cv) == SEAMS_OK);
-    REQUIRE(seams_cv_rebuild(cv, sys, 0, nullptr, 0, 0.1) == SEAMS_OK);
-    const int slots[] = {3, 4, 5, 6, 0};
-    const char *want[] = {frame.n3, frame.n4, frame.n5, frame.n6, frame.n0};
-    for (int i = 0; i < 5; ++i) {
-      double value = 0.0;
-      REQUIRE(seams_cv_value(cv, sys, SEAMS_CV_RING_COUNT, slots[i], &value, nullptr, 0) ==
-              SEAMS_OK);
-      char printed[64];
-      std::snprintf(printed, sizeof printed, "%.17g", value);
-      INFO(frame.path << " slot " << slots[i]);
-      REQUIRE(std::string(printed) == want[i]);
-    }
-    seams_cv_destroy(cv);
-    seams_system_destroy(sys);
+  for (const PublishedFrame &frame : frames) {
+    const std::filesystem::path full = std::filesystem::path(dir) / frame.file;
+    INFO(full.string());
+    REQUIRE(std::filesystem::is_regular_file(full));
+    checkPublished(full.string(), frame);
   }
 }

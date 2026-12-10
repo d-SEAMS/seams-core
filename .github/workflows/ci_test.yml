@@ -64,6 +64,23 @@ jobs:
       - name: Check that OpenMM imports
         run: pixi run python -c "import openmm, openmm.app"
       - run: pixi run setup
+      - name: Fetch pinned published frames
+        run: |
+          set -eu
+          dir="${RUNNER_TEMP}/seams-published-inputs"
+          pixi run python input/fetch.py --output-dir "$dir"
+          fetch_figshare() {
+            id="$1"
+            name="$2"
+            md5="$3"
+            curl -fsSL -L -o "$dir/$name" "https://ndownloader.figshare.com/files/${id}"
+            echo "${md5}  $dir/$name" | md5sum -c -
+          }
+          fetch_figshare 20418318 dump-320.lammpstrj 71eb895b197600dc89ac64d5dc6b15a5
+          fetch_figshare 20418408 dump-6-320-310.lammpstrj 09a4a595052f399ac94d583474e5ae89
+          echo "SEAMS_PUBLISHED_INPUTS=${dir}" >> "$GITHUB_ENV"
+      - name: Register the published-input test
+        run: pixi run meson configure bbdir -Dtest_inputs_dir="${SEAMS_PUBLISHED_INPUTS}"
       - run: pixi run build
       - run: pixi run test
       - run: pixi run install
@@ -112,9 +129,25 @@ jobs:
       # The docs snippet tests import dseams and pydseams from pydseamslib.
       - name: Install pydseamslib
         run: pixi run sh scripts/install_pydseamslib.sh
+      - name: Fetch pinned published frames
+        run: |
+          set -eu
+          dir="${RUNNER_TEMP}/seams-published-inputs"
+          pixi run python input/fetch.py --output-dir "$dir"
+          fetch_figshare() {
+            id="$1"
+            name="$2"
+            md5="$3"
+            curl -fsSL -L -o "$dir/$name" "https://ndownloader.figshare.com/files/${id}"
+            echo "${md5}  $dir/$name" | md5sum -c -
+          }
+          fetch_figshare 20418318 dump-320.lammpstrj 71eb895b197600dc89ac64d5dc6b15a5
+          fetch_figshare 20418408 dump-6-320-310.lammpstrj 09a4a595052f399ac94d583474e5ae89
+          echo "SEAMS_PUBLISHED_INPUTS=${dir}" >> "$GITHUB_ENV"
       - name: Configure with an unsigned plain char
         run: |
           pixi run bash -c 'CFLAGS="$CFLAGS -funsigned-char" CXXFLAGS="$CXXFLAGS -funsigned-char" meson setup build-uchar -Dwith_tests=true'
+          pixi run meson configure build-uchar -Dtest_inputs_dir="${SEAMS_PUBLISHED_INPUTS}"
           grep -q -- '-funsigned-char' build-uchar/compile_commands.json
       - run: pixi run ninja -C build-uchar
       - run: pixi run meson test -C build-uchar --print-errorlogs --no-suite heavy

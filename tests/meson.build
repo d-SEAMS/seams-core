@@ -326,16 +326,41 @@ if quadmath_dep.found() and cppc.links('''
     timeout: 300)
 endif
 
-test('smooth_cv',
-  executable('test_smooth_cv', 'test_smooth_cv.cpp',
-    dependencies: [yds_dep, catch2_dep],
-    link_with: [seams_api_lib],
-    cpp_args: _args,
-    link_args: _test_link_args,
-    include_directories: _incdirs + _api_incdirs + [include_directories('.')],
-    build_rpath: _test_rpath),
+_smooth_cv = executable('test_smooth_cv', 'test_smooth_cv.cpp',
+  dependencies: [yds_dep, catch2_dep],
+  link_with: [seams_api_lib],
+  cpp_args: _args,
+  link_args: _test_link_args,
+  include_directories: _incdirs + _api_incdirs + [include_directories('.')],
+  build_rpath: _test_rpath)
+test('smooth_cv', _smooth_cv,
+  args: ['~[published_inputs]'],
   workdir: meson.project_source_root() / 'input',
   env: _test_env)
+_published_dir = get_option('test_inputs_dir')
+if _published_dir != ''
+  _published_env = environment()
+  _published_env.prepend('LD_LIBRARY_PATH', meson.project_build_root() / 'src')
+  if host_machine.system() == 'darwin'
+    _published_env.prepend('DYLD_LIBRARY_PATH', meson.project_build_root() / 'src')
+  endif
+  if chemfiles_libdir != ''
+    _published_env.prepend('LD_LIBRARY_PATH', chemfiles_libdir)
+    if host_machine.system() == 'darwin'
+      _published_env.prepend('DYLD_LIBRARY_PATH', chemfiles_libdir)
+    endif
+  endif
+  if get_option('b_coverage')
+    _published_env.set('OMP_NUM_THREADS', '1')
+  endif
+  _published_env.set('SEAMS_TEST_INPUTS_DIR', _published_dir)
+  test('smooth_cv_published_inputs', _smooth_cv,
+    args: ['[published_inputs]'],
+    workdir: meson.project_source_root() / 'input',
+    env: _published_env,
+    timeout: 900,
+    is_parallel: false)
+endif
 
 # .lammpsdata has no chemfiles extension. The CLI, the C API read, and
 # seams_path_nframes have to name the LAMMPS Data format. A malformed file

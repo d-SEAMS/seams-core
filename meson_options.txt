@@ -2,6 +2,8 @@ option('with_tests', type: 'boolean', value: true,
   description: 'Build Catch2 C++ tests')
 option('with_full_trajectory_tests', type: 'boolean', value: false,
   description: 'Require fetched full trajectories and run their regression suite')
+option('test_inputs_dir', type: 'string', value: '',
+  description: 'Directory of pinned published frames. Empty leaves that test unregistered. A set directory fails the test when a named frame is missing')
 option('with_lammps', type: 'feature', value: 'auto',
   description: 'Build the LAMMPS hook when liblammps is found')
 option('with_gromacs', type: 'feature', value: 'auto',
