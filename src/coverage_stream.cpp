@@ -25,7 +25,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(__x86_64__)
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #include <immintrin.h>
 #define SEAMS_COVERAGE_AVX512 1
 #endif
@@ -110,9 +110,7 @@ GroupSum pentagon_scalar(const int *lid, const double *lxy, const double *lxz, c
 }
 
 #ifdef SEAMS_COVERAGE_AVX512
-#pragma GCC push_options
-#pragma GCC target("avx512f,avx512dq,avx512vl,avx512bw,avx512cd,fma,bmi,bmi2")
-__attribute__((target("avx512f,avx512dq,avx512vl,avx512bw,avx512cd,fma,bmi,bmi2"), always_inline)) inline GroupSum
+__attribute__((target("avx512f"), always_inline)) inline GroupSum
 pentagon_avx(const int *lid, const double *lxy, const double *lxz, const double *lyz, int nl,
              const int *rid, const double *rxy, const double *rxz, const double *ryz, int nr,
              const std::uint64_t *bits, int words) {
@@ -124,9 +122,6 @@ pentagon_avx(const int *lid, const double *lxy, const double *lxz, const double 
   };
   const __m512i keep = _mm512_set1_epi64(0x7fffffffffffffffLL);
   GroupSum s{0.0, 0.0, 0.0, 0};
-  auto absd = [&](__m512d v) {
-    return _mm512_castsi512_pd(_mm512_and_si512(_mm512_castpd_si512(v), keep));
-  };
   for (int i = 0; i < nl; ++i) {
     const __m512d fx = _mm512_set1_pd(lxy[i]);
     const __m512d fy = _mm512_set1_pd(lxz[i]);
@@ -138,21 +133,24 @@ pentagon_avx(const int *lid, const double *lxy, const double *lxz, const double 
     const std::uint64_t *row =
         bits + static_cast<std::size_t>(a) * static_cast<std::size_t>(words);
     int c = 0;
-    alignas(64) long widx[8];
-    alignas(64) long sh[8];
+    alignas(64) std::int64_t widx[8];
+    alignas(64) std::int64_t sh[8];
     for (; c + 8 <= nr; c += 8) {
       for (int k = 0; k < 8; ++k) {
         const unsigned id = static_cast<unsigned>(rid[c + k]);
-        widx[k] = static_cast<long>(id >> 6);
-        sh[k] = static_cast<long>(id & 63u);
+        widx[k] = static_cast<std::int64_t>(id >> 6);
+        sh[k] = static_cast<std::int64_t>(id & 63u);
       }
       const __m512i gathered = _mm512_i64gather_epi64(_mm512_load_si512(widx), row, 8);
       const __m512i bitv = _mm512_sllv_epi64(_mm512_set1_epi64(1), _mm512_load_si512(sh));
       const __mmask8 adj = _mm512_test_epi64_mask(gathered, bitv);
       const __mmask8 m = static_cast<__mmask8>(adj ^ 0xff);
-      const __m512d vx = absd(_mm512_add_pd(fx, _mm512_loadu_pd(rxy + c)));
-      const __m512d vy = absd(_mm512_add_pd(fy, _mm512_loadu_pd(rxz + c)));
-      const __m512d vz = absd(_mm512_add_pd(fz, _mm512_loadu_pd(ryz + c)));
+      const __m512d vx = _mm512_castsi512_pd(
+          _mm512_and_si512(_mm512_castpd_si512(_mm512_add_pd(fx, _mm512_loadu_pd(rxy + c))), keep));
+      const __m512d vy = _mm512_castsi512_pd(
+          _mm512_and_si512(_mm512_castpd_si512(_mm512_add_pd(fy, _mm512_loadu_pd(rxz + c))), keep));
+      const __m512d vz = _mm512_castsi512_pd(
+          _mm512_and_si512(_mm512_castpd_si512(_mm512_add_pd(fz, _mm512_loadu_pd(ryz + c))), keep));
       sx = _mm512_mask_add_pd(sx, m, sx, vx);
       sy = _mm512_mask_add_pd(sy, m, sy, vy);
       sz = _mm512_mask_add_pd(sz, m, sz, vz);
@@ -173,7 +171,6 @@ pentagon_avx(const int *lid, const double *lxy, const double *lxz, const double 
   }
   return s;
 }
-#pragma GCC pop_options
 #endif
 
 template <typename Sum>
@@ -252,11 +249,9 @@ void add_source_pentagons(Acc &acc, const std::vector<int> &L2,
 }
 
 #ifdef SEAMS_COVERAGE_AVX512
-#pragma GCC push_options
-#pragma GCC target("avx512f,avx512dq,avx512vl,avx512bw,avx512cd,fma,bmi,bmi2")
-void add_source_pentagons_avx(Acc &acc, const std::vector<int> &L2,
-                              const std::vector<std::vector<int>> &arms, const std::vector<V3> &image,
-                              const std::uint64_t *bits, int words) {
+__attribute__((target("avx512f"))) void add_source_pentagons_avx(
+    Acc &acc, const std::vector<int> &L2, const std::vector<std::vector<int>> &arms,
+    const std::vector<V3> &image, const std::uint64_t *bits, int words) {
   auto has = [&](int i, int j) {
     return (bits[static_cast<std::size_t>(i) * static_cast<std::size_t>(words) +
                  (static_cast<unsigned>(j) >> 6)] >>
@@ -327,7 +322,6 @@ void add_source_pentagons_avx(Acc &acc, const std::vector<int> &L2,
     }
   }
 }
-#pragma GCC pop_options
 #endif
 
 void add_source_pentagons_scalar(Acc &acc, const std::vector<int> &L2,
@@ -377,6 +371,17 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
   if (static_cast<int>(offsets.size()) != n + 1 || offsets.front() != 0 ||
       offsets.back() != static_cast<int>(cols.size())) {
     throw std::invalid_argument("coverage neighbour CSR does not match the cloud");
+  }
+  for (int i = 0; i < n; ++i) {
+    const int begin = offsets[static_cast<std::size_t>(i)];
+    const int end = offsets[static_cast<std::size_t>(i) + 1];
+    if (begin < 0 || end < begin || end > static_cast<int>(cols.size())) {
+      throw std::invalid_argument("coverage neighbour CSR offsets are not monotone");
+    }
+  }
+  const gen::FracBox box = gen::makeFracBox(yCloud);
+  if (!box.ok) {
+    throw std::invalid_argument("coverage needs a periodic box");
   }
 
   const int words = (n + 63) >> 6;
@@ -437,7 +442,6 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
            1ull;
   };
 
-  const gen::FracBox box = gen::makeFracBox(yCloud);
   std::vector<V3> image(static_cast<std::size_t>(n));
   std::vector<char> have(static_cast<std::size_t>(n), 0);
   std::vector<int> lvl(static_cast<std::size_t>(n), -1);
@@ -448,9 +452,7 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
   std::vector<int> used;
   Acc acc;
 #ifdef SEAMS_COVERAGE_AVX512
-  const bool use_avx = __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512dq") &&
-                       __builtin_cpu_supports("avx512vl") && __builtin_cpu_supports("avx512bw") &&
-                       __builtin_cpu_supports("avx512cd") && __builtin_cpu_supports("bmi2");
+  const bool use_avx = __builtin_cpu_supports("avx512f");
 #else
   const bool use_avx = false;
 #endif
@@ -674,15 +676,19 @@ std::vector<double> topoparam::calcCoverageArea(
         row.insert(row.end(), cols.begin() + a, cols.begin() + b);
       }
     }
-    const std::vector<int> hist = primitive::ringCensusCounts(rows, maxDepth);
     std::size_t total = 0;
     bool over = false;
-    for (int count : hist) {
-      if (count < 0) {
-        over = true;
-        break;
+    try {
+      const std::vector<int> hist = primitive::ringCensusCounts(rows, maxDepth);
+      for (int count : hist) {
+        if (count < 0) {
+          over = true;
+          break;
+        }
+        total += static_cast<std::size_t>(count);
       }
-      total += static_cast<std::size_t>(count);
+    } catch (const std::overflow_error &) {
+      over = true;
     }
     if (over || total > storedRingLimit) {
       const PrimitiveRingCoverage sum = primitiveRingCoverage(yCloud, offsets, cols, maxDepth);

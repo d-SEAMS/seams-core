@@ -163,7 +163,9 @@ TEST_CASE("a dense cutoff frame streams the same rings the stored list holds", "
   REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, cutoff, offsets, cols, false));
   int maxDegree = 0;
   for (int i = 0; i < cloud.nop; ++i) {
-    maxDegree = std::max(maxDegree, offsets[i + 1] - offsets[i]);
+    maxDegree = std::max(maxDegree,
+                         offsets[static_cast<std::size_t>(i) + 1] -
+                             offsets[static_cast<std::size_t>(i)]);
   }
   REQUIRE(maxDegree > 64);
 
@@ -191,4 +193,18 @@ TEST_CASE("a dense cutoff frame streams the same rings the stored list holds", "
   require_close(forced[0], listed[0]);
   require_close(forced[1], listed[1]);
   require_close(forced[2], listed[2]);
+}
+
+TEST_CASE("streaming coverage rejects invalid boxes and non-monotone CSR", "[coverage][bcc]") {
+  auto cloud = bccCloud(2);
+  std::vector<int> offsets = {0, 2, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2};
+  std::vector<int> cols = {1, 2};
+  REQUIRE_THROWS_AS(topoparam::primitiveRingCoverage(cloud, offsets, cols, 6),
+                    std::invalid_argument);
+
+  cloud.box = {0.0, 0.0, 0.0};
+  std::vector<int> emptyOffsets(static_cast<std::size_t>(cloud.nop) + 1, 0);
+  std::vector<int> emptyCols;
+  REQUIRE_THROWS_AS(topoparam::primitiveRingCoverage(cloud, emptyOffsets, emptyCols, 6),
+                    std::invalid_argument);
 }
