@@ -178,9 +178,8 @@ _deps += [eigen_dep]
 # Prefer FlexiBLAS (one wrapper for BLAS and LAPACK). The conda-forge
 # ABI packages still provide libblas/liblapack; those are the fallback
 # when pkg-config does not find FlexiBLAS.
-# ring_count_fast.cpp calls CBLAS when FlexiBLAS is found. A build
-# without it keeps the neighbourhood walk, so a wheel that disables
-# BLAS does not gain a library it would not call.
+# No source calls BLAS or LAPACK today; disabling them keeps the wheel
+# from grafting a BLAS it never uses.
 blas_opt = get_option('with_blas')
 blas_backend = 'none'
 flexiblas_dep = dependency('flexiblas', required: blas_opt.disabled() ? blas_opt : false)

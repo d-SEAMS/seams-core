@@ -32,13 +32,14 @@
 // G is the product over the neighbours of the higher index, on both orders,
 // and 0 outside the unweighted distance-3 ball. The
 // same joins run for every frame. A dense table is only storage: above
-// 16384 atoms the bonds and gaps are read from the neighbour lists. A ring
+// 2048 atoms (64 MiB for the bond and gap tables) the bonds and gaps are
+// read by binary search from the neighbour and gap lists. A ring
 // longer than 6 stays on the stored-cycle walk. No degree cut and no
 // search-step cap is applied to a count.
 
 namespace {
 
-constexpr int kMatrixAtoms = 16384;
+constexpr int kMatrixAtoms = 2048;
 
 struct Gap {
   int j = 0;
@@ -138,6 +139,13 @@ void fillGaps(int n, const std::vector<double> &bond, const std::vector<int> &of
     }
     for (int t = 0; t < tail; ++t) {
       dist[static_cast<std::size_t>(bfs[static_cast<std::size_t>(t)])] = -1;
+    }
+  }
+  if (!dense) {
+    for (int i = 0; i < n; ++i) {
+      auto &row = gaps[static_cast<std::size_t>(i)];
+      std::sort(row.begin(), row.end(),
+                [](const Gap &a, const Gap &b) { return a.j < b.j; });
     }
   }
 }
@@ -411,10 +419,12 @@ void addHexagonsWalk(int n, const std::vector<double> &bond, const std::vector<d
     if (!gapM.empty()) {
       return gapM[nSz * static_cast<std::size_t>(i) + static_cast<std::size_t>(j)];
     }
-    for (const Gap &gd : gaps[static_cast<std::size_t>(i)]) {
-      if (gd.j == j) {
-        return gd.g;
-      }
+    const auto &row = gaps[static_cast<std::size_t>(i)];
+    const auto it = std::lower_bound(
+        row.begin(), row.end(), j,
+        [](const Gap &gd, int target) { return gd.j < target; });
+    if (it != row.end() && it->j == j) {
+      return it->g;
     }
     return 0.0;
   };
@@ -553,29 +563,6 @@ void addHexagonsWalk(int n, const std::vector<double> &bond, const std::vector<d
 
 }  // namespace
 
-bool closedRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
-                      const std::vector<double> &wcol, int maxRing, std::vector<double> &out);
-
-long double ringPentagonSum(int n, const std::vector<int> &off, const std::vector<int> &col,
-                            const std::vector<double> &wcol) {
-  const std::size_t nSz = static_cast<std::size_t>(n);
-  std::vector<double> bond(nSz * nSz, 0.0);
-  std::vector<std::vector<int>> nbr(nSz);
-  for (int i = 0; i < n; ++i) {
-    nbr[static_cast<std::size_t>(i)].reserve(static_cast<std::size_t>(
-        off[static_cast<std::size_t>(i) + 1] - off[static_cast<std::size_t>(i)]));
-    for (int e = off[static_cast<std::size_t>(i)]; e < off[static_cast<std::size_t>(i) + 1]; ++e) {
-      const int j = col[static_cast<std::size_t>(e)];
-      nbr[static_cast<std::size_t>(i)].push_back(j);
-      bond[nSz * static_cast<std::size_t>(i) + static_cast<std::size_t>(j)] =
-          wcol[static_cast<std::size_t>(e)];
-    }
-  }
-  long double pent = 0.0L;
-  addPentagons(n, 6, bond, off, col, wcol, nbr, pent);
-  return pent;
-}
-
 bool ringCountJoin(int n, const std::vector<int> &off, const std::vector<int> &col,
                    const std::vector<double> &wcol, int maxRing, std::vector<double> &out) {
   if (n < 3 || maxRing < 3 || maxRing > 6) {
@@ -606,10 +593,10 @@ bool ringCountJoin(int n, const std::vector<int> &off, const std::vector<int> &c
   }
   std::vector<std::vector<Gap>> gaps;
   std::vector<double> gapM;
-  if (dense && maxRing >= 5) {
+  if (dense && maxRing >= 6) {
     gapM.assign(nSz * nSz, 0.0);
   }
-  if (maxRing >= 5) {
+  if (maxRing >= 6) {
     fillGaps(n, bond, off, col, wcol, nbr, gaps, gapM);
   }
   long double tri = 0.0L;
@@ -640,21 +627,5 @@ bool ringCountJoin(int n, const std::vector<int> &off, const std::vector<int> &c
 
 bool algebraicRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
                          const std::vector<double> &wcol, int maxRing, std::vector<double> &out) {
-  if (n >= 3 && n <= 128 && maxRing == 6 && static_cast<int>(out.size()) >= 7) {
-    int maxDegree = 0;
-    for (int i = 0; i < n; ++i) {
-      const int degree = off[static_cast<std::size_t>(i) + 1] - off[static_cast<std::size_t>(i)];
-      if (degree > maxDegree) {
-        maxDegree = degree;
-      }
-    }
-    // The contraction is the cheaper of the two only while the atom count
-    // stays in this range. On the 432-atom crystal it is slower than the
-    // join, so that frame stays on the join. A few mixed-degree graphs
-    // still differ by one ulp; the join matches the exact rational there.
-    if (maxDegree >= 80 && closedRingCounts(n, off, col, wcol, maxRing, out)) {
-      return true;
-    }
-  }
   return ringCountJoin(n, off, col, wcol, maxRing, out);
 }
