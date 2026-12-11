@@ -8,9 +8,10 @@
 // Ring sums of length 3 to 6 on a dense crystal graph. The neighbour join is
 // the reference. This path is used when the atom count is above 128 and at
 // most kDenseCrystalMaxAtoms, the largest degree is at least 80, and the
-// longest ring is 6, and only when no bond is also a gap. Products that the
-// 2-slice split makes exact are accumulated by a plain loop or by CBLAS; both
-// give the same bits.
+// longest ring is 6, and only when no bond is also a gap. Only the high-by-high
+// slice of the 2-slice split is exact. The other slices, the hexagon tensor
+// and the small pentagon products are rounded doubles, so a plain loop and
+// CBLAS can differ in the last bit of a sum on other graphs.
 // The bilinear kernels have a scalar path and an AVX-512 path with the same
 // parenthesization. Nothing here changes a process-wide BLAS thread count.
 
