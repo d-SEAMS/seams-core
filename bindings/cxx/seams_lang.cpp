@@ -2615,30 +2615,33 @@ int seams_frame_monolayer(seams_frame *frame, double cutoff, int type,
         max_depth <= 6 &&
         nneigh::orthoFullCsr(frame->cloud, sub, cutoff, offsets, cols, false);
     if (streamed) {
+      const bool write_output = output_dir != nullptr && output_dir[0] != '\0';
+      if (write_output && (!(sheet_area > 0.0) || !std::isfinite(sheet_area))) {
+        throw std::invalid_argument(
+            "monolayer needs a positive sheet area and a ring depth of at least three");
+      }
       const auto sum =
           topoparam::primitiveRingCoverage(frame->cloud, offsets, cols, max_depth);
-      std::fill(counts, counts + counts_len, 0);
       const std::int64_t raw[4] = {sum.n3, sum.n4, sum.n5, sum.n6};
       bool fits = true;
-      std::size_t total = 0;
+      std::uint64_t total = 0;
       for (int size = 3; size <= max_depth; ++size) {
         const std::int64_t n = raw[size - 3];
         if (n < 0 || n > static_cast<std::int64_t>(INT_MAX)) {
           fits = false;
           break;
         }
-        counts[size] = static_cast<int>(n);
-        total += static_cast<std::size_t>(n);
+        total += static_cast<std::uint64_t>(n);
       }
-      const bool store = fits && total <= 50000000;
       if (!fits) {
         throw std::invalid_argument("ring count does not fit");
       }
-      if (output_dir != nullptr && output_dir[0] != '\0') {
-        if (!(sheet_area > 0.0) || !std::isfinite(sheet_area)) {
-          throw std::invalid_argument(
-              "monolayer needs a positive sheet area and a ring depth of at least three");
-        }
+      std::fill(counts, counts + counts_len, 0);
+      for (int size = 3; size <= max_depth; ++size) {
+        counts[size] = static_cast<int>(raw[size - 3]);
+      }
+      const bool store = total <= 50000000ull;
+      if (write_output) {
         std::string dir(output_dir);
         if (dir.back() != '/') {
           dir.push_back('/');
@@ -2650,13 +2653,12 @@ int seams_frame_monolayer(seams_frame *frame, double cutoff, int type,
         std::vector<double> covXY(static_cast<std::size_t>(nsize));
         std::vector<double> covXZ(static_cast<std::size_t>(nsize));
         std::vector<double> covYZ(static_cast<std::size_t>(nsize));
-        const double scale = 100.0 / sheet_area;
         for (int depth = 3; depth <= max_depth; ++depth) {
           const std::size_t slot = static_cast<std::size_t>(depth - 3);
           nRingList[slot] = counts[depth];
-          covXY[slot] = sum.by_size[slot][0] * scale;
-          covXZ[slot] = sum.by_size[slot][1] * scale;
-          covYZ[slot] = sum.by_size[slot][2] * scale;
+          covXY[slot] = sum.by_size[slot][0] / sheet_area * 100.0;
+          covXZ[slot] = sum.by_size[slot][1] / sheet_area * 100.0;
+          covYZ[slot] = sum.by_size[slot][2] / sheet_area * 100.0;
         }
         if (store) {
           auto ids = bond_list(frame->cloud, cutoff, typ, "cutoff", 4);

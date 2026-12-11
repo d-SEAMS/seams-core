@@ -4908,14 +4908,13 @@ seams_status seams_coverage(seams_system *sys, double cutoff, int type, int max_
   }
   try {
     const auto fair = use_threads();
-    int typ = 1;
-    Cloud &work = kernel_cloud(sys, type, typ);
+    const Cloud &work = sys->cloud;
     std::vector<int> subset;
     const std::vector<int> *sub = nullptr;
     if (type > 0) {
-      subset.reserve(static_cast<std::size_t>(work.nop));
+      subset.reserve(static_cast<std::size_t>(std::max(work.nop, 0)));
       for (int i = 0; i < work.nop; ++i) {
-        if (work.pts[static_cast<std::size_t>(i)].type == typ) {
+        if (work.pts[static_cast<std::size_t>(i)].type == type) {
           subset.push_back(i);
         }
       }
