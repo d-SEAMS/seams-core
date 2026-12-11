@@ -9,7 +9,6 @@
 #include <topo_two_dim.hpp>
 
 #include <algorithm>
-#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -146,18 +145,74 @@ TEST_CASE("coverage matches the streamed area and the listed area on ice Ih", "[
   }
   const double sheet = cloud.box[0] * cloud.box[1];
   const auto percent = topoparam::calcCoverageArea(cloud, listed, sheet);
-  // The streamed sum halves the shoelace once, in discovery order.
-  // calcCoverageArea halves each ring and adds in ring-list order.
-  // On this frame the three percentages differ by 2, 3, and 3 ulps.
   const double streamed[3] = {xy / sheet * 100.0, xz / sheet * 100.0, yz / sheet * 100.0};
-  const std::uint64_t gap[3] = {2, 3, 3};
   for (int plane = 0; plane < 3; ++plane) {
-    std::uint64_t got = 0;
-    std::uint64_t want = 0;
-    std::memcpy(&got, &streamed[plane], sizeof(got));
-    std::memcpy(&want, &percent[static_cast<std::size_t>(plane)], sizeof(want));
-    REQUIRE(want > got);
-    REQUIRE(want - got == gap[plane]);
+    REQUIRE(same_bits(streamed[plane], percent[static_cast<std::size_t>(plane)]));
+  }
+  seams_rings_destroy(rings);
+  seams_system_destroy(sys);
+}
+
+TEST_CASE("coverage matches the listed area on a dump-bcc corner", "[coverage][capi]") {
+  molSys::PointCloud<molSys::Point<double>, double> scratch;
+  auto full = sinp::readLammpsTrj("traj/dump-bcc.lammpstrj", 1, scratch);
+  REQUIRE(full.nop == 432);
+  // Frame 1 at 3.5 A does not fit as a stored ring list. The corner does,
+  // and every neighbour degree stays within the list.
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  cloud.box = full.box;
+  cloud.boxLow = full.boxLow;
+  cloud.currentFrame = full.currentFrame;
+  for (const auto &point : full.pts) {
+    if (point.x < 2.5 && point.y < 2.5 && point.z < 2.5) {
+      cloud.pts.push_back(point);
+    }
+  }
+  cloud.nop = static_cast<int>(cloud.pts.size());
+  REQUIRE(cloud.nop > 3);
+  REQUIRE(cloud.nop <= 64);
+  std::vector<double> xyz(static_cast<std::size_t>(cloud.nop) * 3);
+  std::vector<int> types(static_cast<std::size_t>(cloud.nop));
+  std::vector<int> ids(static_cast<std::size_t>(cloud.nop));
+  cloud.idIndexMap.clear();
+  for (int i = 0; i < cloud.nop; ++i) {
+    auto &point = cloud.pts[static_cast<std::size_t>(i)];
+    point.atomID = i + 1;
+    point.molID = point.atomID;
+    point.inSlice = true;
+    cloud.idIndexMap[point.atomID] = i;
+    xyz[static_cast<std::size_t>(3 * i)] = point.x;
+    xyz[static_cast<std::size_t>(3 * i + 1)] = point.y;
+    xyz[static_cast<std::size_t>(3 * i + 2)] = point.z;
+    types[static_cast<std::size_t>(i)] = point.type;
+    ids[static_cast<std::size_t>(i)] = point.atomID;
+  }
+  const double box9[9] = {cloud.boxLow[0], cloud.boxLow[1], cloud.boxLow[2], cloud.box[0],
+                          cloud.box[1],     cloud.box[2],     0,             0,
+                          0};
+  seams_system *sys = seams_system_create();
+  REQUIRE(sys != nullptr);
+  REQUIRE(seams_system_set_atoms(sys, xyz.data(), static_cast<std::size_t>(cloud.nop), box9, 9,
+                                 types.data(), ids.data()) == SEAMS_OK);
+  double xy = 0, xz = 0, yz = 0;
+  REQUIRE(seams_coverage(sys, 3.5, 0, 6, &xy, &xz, &yz) == SEAMS_OK);
+  seams_rings *rings = nullptr;
+  REQUIRE(seams_rings_find(sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, 6, &rings) == SEAMS_OK);
+  const int n = seams_rings_count(rings);
+  REQUIRE(n > 0);
+  std::vector<std::vector<int>> listed(static_cast<std::size_t>(n));
+  for (int i = 0; i < n; ++i) {
+    std::size_t len = 0;
+    REQUIRE(seams_rings_vertices(rings, i, nullptr, 0, &len) == SEAMS_OK);
+    listed[static_cast<std::size_t>(i)].resize(len);
+    REQUIRE(seams_rings_vertices(rings, i, listed[static_cast<std::size_t>(i)].data(), len, &len) ==
+            SEAMS_OK);
+  }
+  const double sheet = cloud.box[0] * cloud.box[1];
+  const auto percent = topoparam::calcCoverageArea(cloud, listed, sheet);
+  const double streamed[3] = {xy / sheet * 100.0, xz / sheet * 100.0, yz / sheet * 100.0};
+  for (int plane = 0; plane < 3; ++plane) {
+    REQUIRE(same_bits(streamed[plane], percent[static_cast<std::size_t>(plane)]));
   }
   seams_rings_destroy(rings);
   seams_system_destroy(sys);

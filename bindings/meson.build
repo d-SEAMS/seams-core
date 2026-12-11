@@ -126,7 +126,6 @@ if get_option('with_tests')
     'coverage_api',
     coverage_api_test,
     workdir: meson.project_source_root() / 'input',
-    timeout: 180,
   )
 
   if chemfiles_dep.found()

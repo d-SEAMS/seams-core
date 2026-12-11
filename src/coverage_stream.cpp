@@ -65,19 +65,29 @@ Plane addp(Plane a, Plane b) {
   return {a.xy + b.xy, a.xz + b.xz, a.yz + b.yz};
 }
 
-void add_ring(Acc &a, const V3 *r, int k) {
+// Shoelace on the same coordinates as projAreaSingleRing: the source atom
+// stays put, and every other vertex is the image already stored relative
+// to that source. Halve the ring, then the caller adds it. Doing the
+// halving on the finished sum rounds differently.
+void add_ring(Acc &a, const V3 *r, int k, const V3 &origin) {
   double xy = 0.0;
   double xz = 0.0;
   double yz = 0.0;
   for (int i = 0; i < k; ++i) {
     const int j = (i + 1 == k) ? 0 : i + 1;
-    xy += (r[j].x + r[i].x) * (r[j].y - r[i].y);
-    xz += (r[j].x + r[i].x) * (r[j].z - r[i].z);
-    yz += (r[j].y + r[i].y) * (r[j].z - r[i].z);
+    const double xi = r[i].x + origin.x;
+    const double yi = r[i].y + origin.y;
+    const double zi = r[i].z + origin.z;
+    const double xj = r[j].x + origin.x;
+    const double yj = r[j].y + origin.y;
+    const double zj = r[j].z + origin.z;
+    xy += (xj + xi) * (yj - yi);
+    xz += (xj + xi) * (zj - zi);
+    yz += (yj + yi) * (zj - zi);
   }
-  const double axy = std::fabs(xy);
-  const double axz = std::fabs(xz);
-  const double ayz = std::fabs(yz);
+  const double axy = std::fabs(xy) * 0.5;
+  const double axz = std::fabs(xz) * 0.5;
+  const double ayz = std::fabs(yz) * 0.5;
   a.xy += axy;
   a.xz += axz;
   a.yz += ayz;
@@ -112,9 +122,9 @@ GroupSum pentagon_scalar(const int *lid, const double *lxy, const double *lxz, c
       if (has(a, rid[c])) {
         continue;
       }
-      s.xy += std::fabs(lxy[i] + rxy[c]);
-      s.xz += std::fabs(lxz[i] + rxz[c]);
-      s.yz += std::fabs(lyz[i] + ryz[c]);
+      s.xy += std::fabs(lxy[i] + rxy[c]) * 0.5;
+      s.xz += std::fabs(lxz[i] + rxz[c]) * 0.5;
+      s.yz += std::fabs(lyz[i] + ryz[c]) * 0.5;
       ++s.n;
     }
   }
@@ -157,12 +167,16 @@ pentagon_avx(const int *lid, const double *lxy, const double *lxz, const double 
       const __m512i bitv = _mm512_sllv_epi64(_mm512_set1_epi64(1), _mm512_load_si512(sh));
       const __mmask8 adj = _mm512_test_epi64_mask(gathered, bitv);
       const __mmask8 m = static_cast<__mmask8>(adj ^ 0xff);
-      const __m512d vx = _mm512_castsi512_pd(
-          _mm512_and_si512(_mm512_castpd_si512(_mm512_add_pd(fx, _mm512_loadu_pd(rxy + c))), keep));
-      const __m512d vy = _mm512_castsi512_pd(
-          _mm512_and_si512(_mm512_castpd_si512(_mm512_add_pd(fy, _mm512_loadu_pd(rxz + c))), keep));
-      const __m512d vz = _mm512_castsi512_pd(
-          _mm512_and_si512(_mm512_castpd_si512(_mm512_add_pd(fz, _mm512_loadu_pd(ryz + c))), keep));
+      const __m512d half = _mm512_set1_pd(0.5);
+      const __m512d vx = _mm512_mul_pd(
+          half, _mm512_castsi512_pd(_mm512_and_si512(
+                    _mm512_castpd_si512(_mm512_add_pd(fx, _mm512_loadu_pd(rxy + c))), keep)));
+      const __m512d vy = _mm512_mul_pd(
+          half, _mm512_castsi512_pd(_mm512_and_si512(
+                    _mm512_castpd_si512(_mm512_add_pd(fy, _mm512_loadu_pd(rxz + c))), keep)));
+      const __m512d vz = _mm512_mul_pd(
+          half, _mm512_castsi512_pd(_mm512_and_si512(
+                    _mm512_castpd_si512(_mm512_add_pd(fz, _mm512_loadu_pd(ryz + c))), keep)));
       sx = _mm512_mask_add_pd(sx, m, sx, vx);
       sy = _mm512_mask_add_pd(sy, m, sy, vy);
       sz = _mm512_mask_add_pd(sz, m, sz, vz);
@@ -175,9 +189,9 @@ pentagon_avx(const int *lid, const double *lxy, const double *lxz, const double 
       if (has(a, rid[c])) {
         continue;
       }
-      s.xy += std::fabs(lxy[i] + rxy[c]);
-      s.xz += std::fabs(lxz[i] + rxz[c]);
-      s.yz += std::fabs(lyz[i] + ryz[c]);
+      s.xy += std::fabs(lxy[i] + rxy[c]) * 0.5;
+      s.xz += std::fabs(lxz[i] + rxz[c]) * 0.5;
+      s.yz += std::fabs(lyz[i] + ryz[c]) * 0.5;
       ++s.n;
     }
   }
@@ -402,6 +416,37 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
     throw std::invalid_argument("coverage needs a periodic box");
   }
 
+  // A frame this narrow is the one calcCoverageArea sums from the stored
+  // ring list. Halve each ring there, then add in that list's order.
+  // The wide frame never stores those rings; it keeps the running sum.
+  if (max_degree(offsets) <= kDenseDegree) {
+    const auto rings = primitive::ringNetwork(offsets, cols, maxDepth);
+    topoparam::PrimitiveRingCoverage out;
+    for (const auto &ring : rings) {
+      const auto area = topoparam::projAreaSingleRing(yCloud, ring);
+      out.xy += area[0];
+      out.xz += area[1];
+      out.yz += area[2];
+      const int k = static_cast<int>(ring.size());
+      if (k >= 3 && k <= 6) {
+        const int slot = k - 3;
+        out.by_size[slot][0] += area[0];
+        out.by_size[slot][1] += area[1];
+        out.by_size[slot][2] += area[2];
+      }
+      if (k == 3) {
+        ++out.n3;
+      } else if (k == 4) {
+        ++out.n4;
+      } else if (k == 5) {
+        ++out.n5;
+      } else if (k == 6) {
+        ++out.n6;
+      }
+    }
+    return out;
+  }
+
   const int words = (n + 63) >> 6;
   std::vector<std::uint64_t> bits(static_cast<std::size_t>(n) * static_cast<std::size_t>(words), 0);
   auto setb = [&](int i, int j) {
@@ -534,6 +579,8 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
     std::sort(L1.begin(), L1.end());
     std::sort(L2.begin(), L2.end());
     std::sort(L3.begin(), L3.end());
+    const auto &src_pt = yCloud.pts[static_cast<std::size_t>(src)];
+    const V3 origin = {src_pt.x, src_pt.y, src_pt.z};
 
     if (maxDepth >= 3) {
       for (std::size_t i = 0; i < L1.size(); ++i) {
@@ -544,7 +591,7 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
             continue;
           }
           const V3 ring[3] = {{0, 0, 0}, at(src, a), at(src, b)};
-          add_ring(acc, ring, 3);
+          add_ring(acc, ring, 3, origin);
           ++acc.n3;
         }
       }
@@ -570,7 +617,7 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
               continue;
             }
             const V3 ring[4] = {{0, 0, 0}, at(src, a), B, at(src, c)};
-            add_ring(acc, ring, 4);
+            add_ring(acc, ring, 4, origin);
             ++acc.n4;
           }
         }
@@ -632,7 +679,7 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
                   continue;
                 }
                 const V3 ring[6] = {{0, 0, 0}, at(src, a), at(src, b), P, at(src, b2), at(src, a2)};
-                add_ring(acc, ring, 6);
+                add_ring(acc, ring, 6, origin);
                 ++acc.n6;
               }
             }
@@ -649,13 +696,13 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
   }
 
   topoparam::PrimitiveRingCoverage out;
-  out.xy = acc.xy * 0.5;
-  out.xz = acc.xz * 0.5;
-  out.yz = acc.yz * 0.5;
+  out.xy = acc.xy;
+  out.xz = acc.xz;
+  out.yz = acc.yz;
   for (int slot = 0; slot < 4; ++slot) {
-    out.by_size[slot][0] = acc.sxy[slot] * 0.5;
-    out.by_size[slot][1] = acc.sxz[slot] * 0.5;
-    out.by_size[slot][2] = acc.syz[slot] * 0.5;
+    out.by_size[slot][0] = acc.sxy[slot];
+    out.by_size[slot][1] = acc.sxz[slot];
+    out.by_size[slot][2] = acc.syz[slot];
   }
   out.n3 = acc.n3;
   out.n4 = acc.n4;
