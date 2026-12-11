@@ -16,6 +16,7 @@
 #include <ring_count.hpp>
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <type_traits>
 #include <utility>
@@ -47,6 +48,112 @@ struct Gap {
   double g = 0.0;
 };
 
+// Open-addressed id to weight. Empty slots hold key -1. Each row is at most
+// half full, so a missing id stops at an empty slot. The stored weight is the
+// first one inserted, which is the lower_bound hit when the row was sorted.
+struct SparsePairs {
+  std::vector<int> off;
+  std::vector<int> key;
+  std::vector<double> val;
+
+  static int capOf(int count) {
+    if (count <= 0) {
+      return 0;
+    }
+    std::size_t cap = 1;
+    const std::size_t need = static_cast<std::size_t>(count) * 2;
+    while (cap < need) {
+      cap <<= 1;
+    }
+    return static_cast<int>(cap);
+  }
+
+  void reset(const std::vector<int> &counts) {
+    const int n = static_cast<int>(counts.size());
+    off.assign(static_cast<std::size_t>(n) + 1, 0);
+    std::size_t total = 0;
+    for (int i = 0; i < n; ++i) {
+      total += static_cast<std::size_t>(capOf(counts[static_cast<std::size_t>(i)]));
+      off[static_cast<std::size_t>(i) + 1] = static_cast<int>(total);
+    }
+    key.assign(total, -1);
+    val.assign(total, 0.0);
+  }
+
+  void insertNew(int i, int id, double v) {
+    const int begin = off[static_cast<std::size_t>(i)];
+    const int cap = off[static_cast<std::size_t>(i) + 1] - begin;
+    if (cap == 0) {
+      return;
+    }
+    const int mask = cap - 1;
+    const std::uint32_t mixed = static_cast<std::uint32_t>(id) * 2654435761u;
+    int slot = static_cast<int>(mixed & static_cast<std::uint32_t>(mask));
+    for (;;) {
+      const int found = key[static_cast<std::size_t>(begin + slot)];
+      if (found == id) {
+        return;
+      }
+      if (found < 0) {
+        key[static_cast<std::size_t>(begin + slot)] = id;
+        val[static_cast<std::size_t>(begin + slot)] = v;
+        return;
+      }
+      slot = (slot + 1) & mask;
+    }
+  }
+
+  double find(int i, int id) const {
+    const int begin = off[static_cast<std::size_t>(i)];
+    const int cap = off[static_cast<std::size_t>(i) + 1] - begin;
+    if (cap == 0) {
+      return 0.0;
+    }
+    const int mask = cap - 1;
+    const std::uint32_t mixed = static_cast<std::uint32_t>(id) * 2654435761u;
+    int slot = static_cast<int>(mixed & static_cast<std::uint32_t>(mask));
+    for (;;) {
+      const int found = key[static_cast<std::size_t>(begin + slot)];
+      if (found == id) {
+        return val[static_cast<std::size_t>(begin + slot)];
+      }
+      if (found < 0) {
+        return 0.0;
+      }
+      slot = (slot + 1) & mask;
+    }
+  }
+};
+
+void loadBonds(SparsePairs &dst, int n, const std::vector<int> &off, const std::vector<int> &col,
+               const std::vector<double> &wcol) {
+  std::vector<int> counts(static_cast<std::size_t>(n), 0);
+  for (int i = 0; i < n; ++i) {
+    counts[static_cast<std::size_t>(i)] =
+        off[static_cast<std::size_t>(i) + 1] - off[static_cast<std::size_t>(i)];
+  }
+  dst.reset(counts);
+  for (int i = 0; i < n; ++i) {
+    const int b0 = off[static_cast<std::size_t>(i)];
+    const int b1 = off[static_cast<std::size_t>(i) + 1];
+    for (int e = b0; e < b1; ++e) {
+      dst.insertNew(i, col[static_cast<std::size_t>(e)], wcol[static_cast<std::size_t>(e)]);
+    }
+  }
+}
+
+void loadGaps(SparsePairs &dst, const std::vector<std::vector<Gap>> &gaps) {
+  std::vector<int> counts(gaps.size(), 0);
+  for (std::size_t i = 0; i < gaps.size(); ++i) {
+    counts[i] = static_cast<int>(gaps[i].size());
+  }
+  dst.reset(counts);
+  for (std::size_t i = 0; i < gaps.size(); ++i) {
+    for (const Gap &g : gaps[i]) {
+      dst.insertNew(static_cast<int>(i), g.j, g.g);
+    }
+  }
+}
 
 double csrWeight(const std::vector<int> &off, const std::vector<int> &col,
                  const std::vector<double> &wcol, int i, int j) {
@@ -67,11 +174,15 @@ void fillGaps(int n, const std::vector<double> &bond, const std::vector<int> &of
               std::vector<double> &gapM) {
   const std::size_t nSz = static_cast<std::size_t>(n);
   const bool dense = !bond.empty();
+  SparsePairs fastBonds;
+  if (!dense) {
+    loadBonds(fastBonds, n, off, col, wcol);
+  }
   auto at = [&](int i, int j) {
     if (dense) {
       return bond[nSz * static_cast<std::size_t>(i) + static_cast<std::size_t>(j)];
     }
-    return csrWeight(off, col, wcol, i, j);
+    return fastBonds.find(i, j);
   };
   std::vector<int> dist(nSz, -1);
   std::vector<int> bfs(nSz);
@@ -294,11 +405,15 @@ void addPentagonsImpl(int n, int maxRing, const std::vector<double> &bond, const
   }
   const std::size_t nSz = static_cast<std::size_t>(n);
   const bool dense = !bond.empty();
+  SparsePairs fastBonds;
+  if (!dense) {
+    loadBonds(fastBonds, n, off, col, wcol);
+  }
   auto at = [&](int i, int j) {
     if (dense) {
       return bond[nSz * static_cast<std::size_t>(i) + static_cast<std::size_t>(j)];
     }
-    return csrWeight(off, col, wcol, i, j);
+    return fastBonds.find(i, j);
   };
   struct LongPath {
     int u = 0;
@@ -413,24 +528,23 @@ void addHexagonsWalk(int n, const std::vector<double> &bond, const std::vector<d
                      const std::vector<std::vector<Gap>> &gaps, long double &hex) {
   const std::size_t nSz = static_cast<std::size_t>(n);
   const bool dense = !bond.empty();
+  SparsePairs fastBonds;
+  SparsePairs fastGaps;
+  if (!dense) {
+    loadBonds(fastBonds, n, off, col, wcol);
+    loadGaps(fastGaps, gaps);
+  }
   auto at = [&](int i, int j) {
     if (dense) {
       return bond[nSz * static_cast<std::size_t>(i) + static_cast<std::size_t>(j)];
     }
-    return csrWeight(off, col, wcol, i, j);
+    return fastBonds.find(i, j);
   };
   auto gAt = [&](int i, int j) {
     if (!gapM.empty()) {
       return gapM[nSz * static_cast<std::size_t>(i) + static_cast<std::size_t>(j)];
     }
-    const auto &row = gaps[static_cast<std::size_t>(i)];
-    const auto it = std::lower_bound(
-        row.begin(), row.end(), j,
-        [](const Gap &gd, int target) { return gd.j < target; });
-    if (it != row.end() && it->j == j) {
-      return it->g;
-    }
-    return 0.0;
+    return fastGaps.find(i, j);
   };
   struct LongPath {
     int u = 0;
@@ -443,6 +557,35 @@ void addHexagonsWalk(int n, const std::vector<double> &bond, const std::vector<d
   std::vector<int> stop;
   std::vector<int> ds;
   std::vector<double> gd;
+  // A sparse chord test used to binary-search the neighbour row on every
+  // candidate. One dense row, filled from that neighbour list and cleared
+  // by the ids it wrote, is the same weight and an index.
+  std::vector<double> brow;
+  std::vector<int> browTouch;
+  int browBuilt = -1;
+  auto bondLine = [&](int b) -> const double * {
+    if (brow.empty()) {
+      brow.assign(nSz, 0.0);
+    }
+    if (browBuilt == b) {
+      return brow.data();
+    }
+    for (const int nb : browTouch) {
+      brow[static_cast<std::size_t>(nb)] = 0.0;
+    }
+    browTouch.clear();
+    const int e0 = off[static_cast<std::size_t>(b)];
+    const int e1 = off[static_cast<std::size_t>(b) + 1];
+    for (int e = e0; e < e1; ++e) {
+      const int nb = col[static_cast<std::size_t>(e)];
+      if (brow[static_cast<std::size_t>(nb)] == 0.0) {
+        brow[static_cast<std::size_t>(nb)] = wcol[static_cast<std::size_t>(e)];
+        browTouch.push_back(nb);
+      }
+    }
+    browBuilt = b;
+    return brow.data();
+  };
   for (int s = 0; s < n; ++s) {
     long double part = 0.0L;
     hexTouch.clear();
@@ -544,11 +687,11 @@ void addHexagonsWalk(int n, const std::vector<double> &bond, const std::vector<d
               continue;
             }
             long double compatible = 0.0L;
-            const double *row = dense ? bond.data() + nSz * static_cast<std::size_t>(b) : nullptr;
+            const double *row = dense ? bond.data() + nSz * static_cast<std::size_t>(b) : bondLine(b);
             for (int k = 0; k < static_cast<int>(ds.size()); ++k) {
               const int d = ds[static_cast<std::size_t>(k)];
               if (d != b) {
-                const double abd = row != nullptr ? row[static_cast<std::size_t>(d)] : at(b, d);
+                const double abd = row[static_cast<std::size_t>(d)];
                 compatible += static_cast<long double>(gd[static_cast<std::size_t>(k)]) * (1.0 - abd);
               }
             }
