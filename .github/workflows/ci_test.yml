@@ -74,16 +74,16 @@ jobs:
             name="$2"
             md5="$3"
             curl -fsSL -L -o "$dir/$name" "https://ndownloader.figshare.com/files/${id}"
-            echo "${md5}  $dir/$name" | md5sum -c -
+            pixi run python -c 'import hashlib, pathlib, sys; got = hashlib.md5(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest(); sys.exit(0 if got == sys.argv[2] else f"md5 mismatch for {sys.argv[1]}: {got} != {sys.argv[2]}")' "$dir/$name" "$md5"
           }
           fetch_figshare 20418318 dump-320.lammpstrj 71eb895b197600dc89ac64d5dc6b15a5
           fetch_figshare 20418408 dump-6-320-310.lammpstrj 09a4a595052f399ac94d583474e5ae89
           echo "SEAMS_PUBLISHED_INPUTS=${dir}" >> "$GITHUB_ENV"
       - name: Register the published-input test
         run: pixi run meson configure bbdir -Dtest_inputs_dir="${SEAMS_PUBLISHED_INPUTS}"
-      - run: pixi run build
-      - run: pixi run test
-      - run: pixi run install
+      - run: pixi run ninja -j4 -C bbdir
+      - run: pixi run meson test -C bbdir -v
+      - run: pixi run meson install -C bbdir
 
   full-trajectories:
     runs-on: ubuntu-latest
@@ -139,7 +139,7 @@ jobs:
             name="$2"
             md5="$3"
             curl -fsSL -L -o "$dir/$name" "https://ndownloader.figshare.com/files/${id}"
-            echo "${md5}  $dir/$name" | md5sum -c -
+            pixi run python -c 'import hashlib, pathlib, sys; got = hashlib.md5(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest(); sys.exit(0 if got == sys.argv[2] else f"md5 mismatch for {sys.argv[1]}: {got} != {sys.argv[2]}")' "$dir/$name" "$md5"
           }
           fetch_figshare 20418318 dump-320.lammpstrj 71eb895b197600dc89ac64d5dc6b15a5
           fetch_figshare 20418408 dump-6-320-310.lammpstrj 09a4a595052f399ac94d583474e5ae89
