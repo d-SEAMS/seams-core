@@ -1,0 +1,211 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include <franzblau.hpp>
+#include <mol_sys.hpp>
+#include <neighbours.hpp>
+#include <order_parameter.hpp>
+#include <seams.h>
+#include <seams_input.hpp>
+#include <topo_two_dim.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+struct seams_frame;
+
+extern "C" {
+seams_frame *seams_frame_read(const char *path, int frame, int type_filter);
+void seams_frame_free(seams_frame *frame);
+int seams_frame_index(const seams_frame *frame);
+int seams_frame_monolayer(seams_frame *frame, double cutoff, int type, int max_depth,
+                          double sheet_area, const char *output_dir, int *counts, int counts_len);
+}
+
+namespace {
+
+bool same_bits(double a, double b) {
+  return std::memcmp(&a, &b, sizeof(double)) == 0;
+}
+
+std::string file_text(const fs::path &path) {
+  std::ifstream in(path);
+  std::ostringstream out;
+  out << in.rdbuf();
+  return out.str();
+}
+
+void fill_cloud(molSys::PointCloud<molSys::Point<double>, double> &cloud, const double *xyz,
+                int n, const double *box) {
+  cloud.nop = n;
+  cloud.box = {box[0], box[1], box[2]};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  cloud.currentFrame = 1;
+  cloud.pts.resize(static_cast<std::size_t>(n));
+  cloud.idIndexMap.clear();
+  for (int i = 0; i < n; ++i) {
+    auto &point = cloud.pts[static_cast<std::size_t>(i)];
+    point.x = xyz[3 * i];
+    point.y = xyz[3 * i + 1];
+    point.z = xyz[3 * i + 2];
+    point.type = 1;
+    point.atomID = i + 1;
+    point.molID = point.atomID;
+    point.inSlice = true;
+    cloud.idIndexMap[point.atomID] = i;
+  }
+}
+
+} // namespace
+
+TEST_CASE("coverage matches the streamed area on a right triangle", "[coverage][capi]") {
+  const double xyz[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+  const double box9[9] = {0, 0, 0, 10, 10, 10, 0, 0, 0};
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  fill_cloud(cloud, xyz, 3, box9 + 3);
+  seams_system *sys = seams_system_create();
+  REQUIRE(sys != nullptr);
+  REQUIRE(seams_system_set_atoms(sys, xyz, 3, box9, 9, nullptr, nullptr) == SEAMS_OK);
+  double xy = 0, xz = 0, yz = 0;
+  REQUIRE(seams_coverage(sys, 1.5, 0, 3, &xy, &xz, &yz) == SEAMS_OK);
+  std::vector<int> offsets;
+  std::vector<int> cols;
+  REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, 1.5, offsets, cols, false));
+  const auto sum = topoparam::primitiveRingCoverage(cloud, offsets, cols, 3);
+  REQUIRE(same_bits(xy, sum.xy));
+  REQUIRE(same_bits(xz, sum.xz));
+  REQUIRE(same_bits(yz, sum.yz));
+  REQUIRE(xy == 0.5);
+  REQUIRE(xz == 0.0);
+  REQUIRE(yz == 0.0);
+  REQUIRE(seams_coverage(nullptr, 1.5, 0, 3, &xy, &xz, &yz) == SEAMS_ERR_NULL);
+  REQUIRE(seams_coverage(sys, 1.5, 0, 3, nullptr, &xz, &yz) == SEAMS_ERR_NULL);
+  REQUIRE(seams_coverage(sys, 1.5, 0, 3, &xy, nullptr, &yz) == SEAMS_ERR_NULL);
+  REQUIRE(seams_coverage(sys, 1.5, 0, 3, &xy, &xz, nullptr) == SEAMS_ERR_NULL);
+  REQUIRE(seams_coverage(sys, 0.0, 0, 3, &xy, &xz, &yz) == SEAMS_ERR_RANGE);
+  REQUIRE(seams_coverage(sys, 1.5, 0, 2, &xy, &xz, &yz) == SEAMS_ERR_RANGE);
+  REQUIRE(seams_coverage(sys, 1.5, 0, 7, &xy, &xz, &yz) == SEAMS_ERR_RANGE);
+  seams_system *empty = seams_system_create();
+  REQUIRE(empty != nullptr);
+  REQUIRE(seams_coverage(empty, 1.5, 0, 3, &xy, &xz, &yz) == SEAMS_ERR_STATE);
+  seams_system_destroy(empty);
+  seams_system_destroy(sys);
+}
+
+TEST_CASE("coverage matches the streamed area and the listed area on ice Ih", "[coverage][capi]") {
+  molSys::PointCloud<molSys::Point<double>, double> scratch;
+  auto cloud = sinp::readLammpsTrj("traj/ice1h.lammpstrj", 1, scratch);
+  REQUIRE(cloud.nop == 128);
+  REQUIRE(cloud.box.size() >= 2);
+  std::vector<double> xyz(static_cast<std::size_t>(cloud.nop) * 3);
+  std::vector<int> types(static_cast<std::size_t>(cloud.nop));
+  std::vector<int> ids(static_cast<std::size_t>(cloud.nop));
+  for (int i = 0; i < cloud.nop; ++i) {
+    const auto &point = cloud.pts[static_cast<std::size_t>(i)];
+    xyz[static_cast<std::size_t>(3 * i)] = point.x;
+    xyz[static_cast<std::size_t>(3 * i + 1)] = point.y;
+    xyz[static_cast<std::size_t>(3 * i + 2)] = point.z;
+    types[static_cast<std::size_t>(i)] = point.type;
+    ids[static_cast<std::size_t>(i)] = point.atomID;
+  }
+  const double box9[9] = {cloud.boxLow[0], cloud.boxLow[1], cloud.boxLow[2], cloud.box[0],
+                          cloud.box[1],     cloud.box[2],     0,             0,
+                          0};
+  seams_system *sys = seams_system_create();
+  REQUIRE(sys != nullptr);
+  REQUIRE(seams_system_set_atoms(sys, xyz.data(), static_cast<std::size_t>(cloud.nop), box9, 9,
+                                 types.data(), ids.data()) == SEAMS_OK);
+  double xy = 0, xz = 0, yz = 0;
+  REQUIRE(seams_coverage(sys, 3.5, 0, 6, &xy, &xz, &yz) == SEAMS_OK);
+  std::vector<int> offsets;
+  std::vector<int> cols;
+  REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, 3.5, offsets, cols, false));
+  const auto sum = topoparam::primitiveRingCoverage(cloud, offsets, cols, 6);
+  REQUIRE(same_bits(xy, sum.xy));
+  REQUIRE(same_bits(xz, sum.xz));
+  REQUIRE(same_bits(yz, sum.yz));
+
+  seams_rings *rings = nullptr;
+  REQUIRE(seams_rings_find(sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, 6, &rings) == SEAMS_OK);
+  const int n = seams_rings_count(rings);
+  REQUIRE(n > 0);
+  std::vector<std::vector<int>> listed(static_cast<std::size_t>(n));
+  for (int i = 0; i < n; ++i) {
+    std::size_t len = 0;
+    REQUIRE(seams_rings_vertices(rings, i, nullptr, 0, &len) == SEAMS_OK);
+    listed[static_cast<std::size_t>(i)].resize(len);
+    REQUIRE(seams_rings_vertices(rings, i, listed[static_cast<std::size_t>(i)].data(), len, &len) ==
+            SEAMS_OK);
+  }
+  const double sheet = cloud.box[0] * cloud.box[1];
+  const auto percent = topoparam::calcCoverageArea(cloud, listed, sheet);
+  // The streamed sum halves the shoelace once, in discovery order.
+  // calcCoverageArea halves each ring and adds in ring-list order.
+  // On this frame the three percentages differ by 2, 3, and 3 ulps.
+  const double streamed[3] = {xy / sheet * 100.0, xz / sheet * 100.0, yz / sheet * 100.0};
+  const std::uint64_t gap[3] = {2, 3, 3};
+  for (int plane = 0; plane < 3; ++plane) {
+    std::uint64_t got = 0;
+    std::uint64_t want = 0;
+    std::memcpy(&got, &streamed[plane], sizeof(got));
+    std::memcpy(&want, &percent[static_cast<std::size_t>(plane)], sizeof(want));
+    REQUIRE(want > got);
+    REQUIRE(want - got == gap[plane]);
+  }
+  seams_rings_destroy(rings);
+  seams_system_destroy(sys);
+}
+
+TEST_CASE("the monolayer writer keeps the ice Ih coverage files", "[coverage][driver]") {
+  molSys::PointCloud<molSys::Point<double>, double> scratch;
+  auto cloud = sinp::readLammpsTrj("traj/ice1h.lammpstrj", 1, scratch);
+  REQUIRE(cloud.nop == 128);
+  seams_frame *frame = seams_frame_read("traj/ice1h.lammpstrj", 1, 0);
+  REQUIRE(frame != nullptr);
+  const int frame_no = seams_frame_index(frame);
+  cloud.currentFrame = frame_no;
+  const double sheet = cloud.box[0] * cloud.box[1];
+  auto ids = nneigh::neighListO(3.5, cloud, 1);
+  auto idx = nneigh::neighbourListByIndex(cloud, ids);
+  auto rings = primitive::ringNetwork(idx, 6);
+  const fs::path root = fs::temp_directory_path() / "seams-coverage-api";
+  fs::remove_all(root);
+  const fs::path old_dir = root / "old";
+  const fs::path neu_dir = root / "new";
+  fs::create_directories(old_dir);
+  fs::create_directories(neu_dir);
+  std::string old_path = old_dir.string();
+  if (old_path.back() != '/') {
+    old_path.push_back('/');
+  }
+  REQUIRE(ring::polygonRingAnalysis(old_path, rings, idx, cloud, 6, sheet, frame_no) == 0);
+  int counts[8] = {};
+  REQUIRE(seams_frame_monolayer(frame, 3.5, 1, 6, sheet, neu_dir.string().c_str(), counts, 8) == 0);
+  std::vector<fs::path> old_files;
+  std::vector<fs::path> new_files;
+  for (const auto &entry : fs::recursive_directory_iterator(old_dir)) {
+    if (entry.is_regular_file()) {
+      old_files.push_back(fs::relative(entry.path(), old_dir));
+    }
+  }
+  for (const auto &entry : fs::recursive_directory_iterator(neu_dir)) {
+    if (entry.is_regular_file()) {
+      new_files.push_back(fs::relative(entry.path(), neu_dir));
+    }
+  }
+  std::sort(old_files.begin(), old_files.end());
+  std::sort(new_files.begin(), new_files.end());
+  REQUIRE(old_files == new_files);
+  for (const auto &name : old_files) {
+    REQUIRE(file_text(old_dir / name) == file_text(neu_dir / name));
+  }
+  seams_frame_free(frame);
+  fs::remove_all(root);
+}

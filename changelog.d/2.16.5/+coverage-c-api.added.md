@@ -1,0 +1,1 @@
+seams_coverage returns the projected area of the primitive rings on the XY, XZ, and YZ planes. A frame is covered without copying the rings out. The monolayer writer uses that sum for the coverage columns.

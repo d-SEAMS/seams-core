@@ -113,6 +113,22 @@ if get_option('with_tests')
   )
   test('seams_lang_frames', seams_frames_test, timeout: 60)
 
+  coverage_api_test = executable(
+    'test_coverage_api',
+    files('../tests/test_coverage_api.cpp'),
+    dependencies: [seams_lang_dep, catch2_dep],
+    link_with: seams_api_lib,
+    include_directories: [_incdirs, include_directories('../include')],
+    cpp_args: ['-I' + meson.project_build_root() / 'src'],
+    build_rpath: meson.project_build_root() / 'src' + ':' + meson.current_build_dir(),
+  )
+  test(
+    'coverage_api',
+    coverage_api_test,
+    workdir: meson.project_source_root() / 'input',
+    timeout: 180,
+  )
+
   if chemfiles_dep.found()
     test(
       'chemfiles_load_options_python',

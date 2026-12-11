@@ -508,6 +508,9 @@ int main(int argc, char **argv) {
   int mono[9] = {0};
   need("mono", seams_monolayer(ih, 3.5, 1, 6, 100.0, mono, 9), ih);
   printf("capi seams_monolayer %d\n", mono[6]);
+  double cov_xy = 0, cov_xz = 0, cov_yz = 0;
+  need("coverage", seams_coverage(ih, 3.5, 1, 6, &cov_xy, &cov_xz, &cov_yz), ih);
+  printf("capi seams_coverage %.6f %.6f %.6f\n", cov_xy, cov_xz, cov_yz);
   int *kinds = calloc((size_t)seams_system_count(mix), sizeof(int));
   /* kinds[] holds seams_site_kind values, one per atom. */
   need("sites", seams_site_table(mix, "1=waterH,2=waterO", kinds, (size_t)seams_system_count(mix)),

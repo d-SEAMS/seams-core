@@ -4890,6 +4890,57 @@ seams_status seams_monolayer(seams_system *sys, double cutoff, int type, int max
   }
 }
 
+seams_status seams_coverage(seams_system *sys, double cutoff, int type, int max_depth, double *xy,
+                            double *xz, double *yz) {
+  handle_guard guard(sys);
+  clear_error();
+  if (sys == nullptr || xy == nullptr || xz == nullptr || yz == nullptr) {
+    return fail(SEAMS_ERR_NULL, "coverage output is null");
+  }
+  if (!sys->ready) {
+    return fail(SEAMS_ERR_STATE, "system has no frame");
+  }
+  if (max_depth < 3 || max_depth > 6) {
+    return fail(SEAMS_ERR_RANGE, "coverage depth must be from 3 to 6");
+  }
+  if (!(cutoff > 0.0) || !std::isfinite(cutoff)) {
+    return fail(SEAMS_ERR_RANGE, "cutoff must be positive");
+  }
+  try {
+    const auto fair = use_threads();
+    int typ = 1;
+    Cloud &work = kernel_cloud(sys, type, typ);
+    std::vector<int> subset;
+    const std::vector<int> *sub = nullptr;
+    if (type > 0) {
+      subset.reserve(static_cast<std::size_t>(work.nop));
+      for (int i = 0; i < work.nop; ++i) {
+        if (work.pts[static_cast<std::size_t>(i)].type == typ) {
+          subset.push_back(i);
+        }
+      }
+      sub = &subset;
+    }
+    std::vector<int> offsets;
+    std::vector<int> cols;
+    if (!nneigh::orthoFullCsr(work, sub, cutoff, offsets, cols, false)) {
+      return fail(SEAMS_ERR_BOX, "coverage needs a periodic box");
+    }
+    const topoparam::PrimitiveRingCoverage sum =
+        topoparam::primitiveRingCoverage(work, offsets, cols, max_depth);
+    *xy = sum.xy;
+    *xz = sum.xz;
+    *yz = sum.yz;
+    return SEAMS_OK;
+  } catch (const std::bad_alloc &) {
+    return fail(SEAMS_ERR_NOMEM, "out of memory");
+  } catch (const std::invalid_argument &ex) {
+    return fail(SEAMS_ERR_ARG, ex.what());
+  } catch (...) {
+    return caught();
+  }
+}
+
 seams_status seams_site_table(seams_system *sys, const char *spec, int *kinds, size_t len) {
   handle_guard guard(sys);
   clear_error();

@@ -16,6 +16,7 @@
 #include <ring.hpp>
 #include <seams_c_api.h>
 #include <seams_input.hpp>
+#include <seams_output.hpp>
 #include <thread_team.hpp>
 #include <topo_bulk.hpp>
 #include <topo_one_dim.hpp>
@@ -2596,6 +2597,94 @@ int seams_frame_monolayer(seams_frame *frame, double cutoff, int type,
   }
   try {
     const int typ = resolve_type(frame->cloud, type);
+    std::vector<int> subset;
+    subset.reserve(static_cast<std::size_t>(std::max(frame->cloud.nop, 0)));
+    for (int i = 0; i < frame->cloud.nop; ++i) {
+      if (frame->cloud.pts[static_cast<std::size_t>(i)].type == typ) {
+        subset.push_back(i);
+      }
+    }
+    std::vector<int> offsets;
+    std::vector<int> cols;
+    const std::vector<int> *sub =
+        static_cast<int>(subset.size()) == frame->cloud.nop ? nullptr : &subset;
+    // Depth 3 to 6 is the streamed coverage. The areas are summed while
+    // the rings are counted, and the ring vectors are built only when the
+    // caller asked for the data file and the census still fits.
+    const bool streamed =
+        max_depth <= 6 &&
+        nneigh::orthoFullCsr(frame->cloud, sub, cutoff, offsets, cols, false);
+    if (streamed) {
+      const auto sum =
+          topoparam::primitiveRingCoverage(frame->cloud, offsets, cols, max_depth);
+      std::fill(counts, counts + counts_len, 0);
+      const std::int64_t raw[4] = {sum.n3, sum.n4, sum.n5, sum.n6};
+      bool fits = true;
+      std::size_t total = 0;
+      for (int size = 3; size <= max_depth; ++size) {
+        const std::int64_t n = raw[size - 3];
+        if (n < 0 || n > static_cast<std::int64_t>(INT_MAX)) {
+          fits = false;
+          break;
+        }
+        counts[size] = static_cast<int>(n);
+        total += static_cast<std::size_t>(n);
+      }
+      const bool store = fits && total <= 50000000;
+      if (!fits) {
+        throw std::invalid_argument("ring count does not fit");
+      }
+      if (output_dir != nullptr && output_dir[0] != '\0') {
+        if (!(sheet_area > 0.0) || !std::isfinite(sheet_area)) {
+          throw std::invalid_argument(
+              "monolayer needs a positive sheet area and a ring depth of at least three");
+        }
+        std::string dir(output_dir);
+        if (dir.back() != '/') {
+          dir.push_back('/');
+        }
+        const int frame_no =
+            frame->cloud.currentFrame > 0 ? frame->cloud.currentFrame : 1;
+        const int nsize = max_depth - 2;
+        std::vector<int> nRingList(static_cast<std::size_t>(nsize));
+        std::vector<double> covXY(static_cast<std::size_t>(nsize));
+        std::vector<double> covXZ(static_cast<std::size_t>(nsize));
+        std::vector<double> covYZ(static_cast<std::size_t>(nsize));
+        const double scale = 100.0 / sheet_area;
+        for (int depth = 3; depth <= max_depth; ++depth) {
+          const std::size_t slot = static_cast<std::size_t>(depth - 3);
+          nRingList[slot] = counts[depth];
+          covXY[slot] = sum.by_size[slot][0] * scale;
+          covXZ[slot] = sum.by_size[slot][1] * scale;
+          covYZ[slot] = sum.by_size[slot][2] * scale;
+        }
+        if (store) {
+          auto ids = bond_list(frame->cloud, cutoff, typ, "cutoff", 4);
+          auto idx = nneigh::neighbourListByIndex(frame->cloud, ids);
+          auto rings = primitive::ringNetwork(idx, max_depth);
+          std::fill(counts, counts + counts_len, 0);
+          for (const auto &ring : rings) {
+            const int size = static_cast<int>(ring.size());
+            if (size >= 0 && size < counts_len) {
+              counts[size] += 1;
+            }
+          }
+          for (int size = 3; size <= max_depth; ++size) {
+            nRingList[static_cast<std::size_t>(size - 3)] = counts[size];
+          }
+          sout::writeRingNum(dir, frame->cloud.currentFrame, nRingList, covXY, covXZ,
+                             covYZ, max_depth, frame_no);
+          std::vector<int> atomTypes(
+              static_cast<std::size_t>(std::max(frame->cloud.nop, 0)), 1);
+          ring::assignPolygonType(rings, atomTypes, nRingList);
+          sout::writeLAMMPSdataAllRings(frame->cloud, idx, atomTypes, max_depth, dir);
+        } else {
+          sout::writeRingNum(dir, frame->cloud.currentFrame, nRingList, covXY, covXZ,
+                             covYZ, max_depth, frame_no);
+        }
+      }
+      return 0;
+    }
     auto ids = bond_list(frame->cloud, cutoff, typ, "cutoff", 4);
     auto idx = nneigh::neighbourListByIndex(frame->cloud, ids);
     auto rings = primitive::ringNetwork(idx, max_depth);

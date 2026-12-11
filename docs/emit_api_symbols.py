@@ -127,6 +127,7 @@ RAW = {
         ("seams_cages", "Build hexagonal and double-diamond cage membership.", "sys; cutoff; type; graph; k; complete; out", "cutoff in angstrom"),
         ("seams_contact_pairs", "Count mutual nearest unlike contacts of a site table.", "sys; site_spec; n_pairs; n_cation; n_anion", "dimensionless counts"),
         ("seams_coordination", "Coordination number integrated to rmax.", "sys; rmax; bins; type_i; type_j; cn", "rmax in angstrom; cn is dimensionless"),
+        ("seams_coverage", "Absolute projected area of the primitive rings.", "sys; cutoff; type; max_depth; xy; xz; yz", "cutoff in angstrom; areas in square angstrom"),
         ("SEAMS_CV_GYRATION_RG2", "Collective variable: squared radius of gyration, smooth for a compact selection of positive weight.", "none", "dimensionless code 3"),
         ("SEAMS_CV_GYRATION_VOLUME", "Collective variable: ellipsoid volume from the gyration tensor, in general not differentiable where the cluster becomes flat.", "none", "dimensionless code 4"),
         ("SEAMS_CV_HEX_BASAL_PAIRS", "Collective variable: hexagon pairs that pass the HC basal test, as smooth as the switch.", "none", "dimensionless code 2"),

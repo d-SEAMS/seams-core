@@ -48,6 +48,9 @@ struct Acc {
   double xy = 0.0;
   double xz = 0.0;
   double yz = 0.0;
+  double sxy[4] = {};
+  double sxz[4] = {};
+  double syz[4] = {};
   std::int64_t n3 = 0;
   std::int64_t n4 = 0;
   std::int64_t n5 = 0;
@@ -72,9 +75,18 @@ void add_ring(Acc &a, const V3 *r, int k) {
     xz += (r[j].x + r[i].x) * (r[j].z - r[i].z);
     yz += (r[j].y + r[i].y) * (r[j].z - r[i].z);
   }
-  a.xy += std::fabs(xy);
-  a.xz += std::fabs(xz);
-  a.yz += std::fabs(yz);
+  const double axy = std::fabs(xy);
+  const double axz = std::fabs(xz);
+  const double ayz = std::fabs(yz);
+  a.xy += axy;
+  a.xz += axz;
+  a.yz += ayz;
+  if (k >= 3 && k <= 6) {
+    const int slot = k - 3;
+    a.sxy[slot] += axy;
+    a.sxz[slot] += axz;
+    a.syz[slot] += ayz;
+  }
 }
 
 struct GroupSum {
@@ -243,6 +255,9 @@ void add_source_pentagons(Acc &acc, const std::vector<int> &L2,
       acc.xy += g.xy;
       acc.xz += g.xz;
       acc.yz += g.yz;
+      acc.sxy[2] += g.xy;
+      acc.sxz[2] += g.xz;
+      acc.syz[2] += g.yz;
       acc.n5 += g.n;
     }
   }
@@ -318,6 +333,9 @@ __attribute__((target("avx512f"))) void add_source_pentagons_avx(
       acc.xy += g.xy;
       acc.xz += g.xz;
       acc.yz += g.yz;
+      acc.sxy[2] += g.xy;
+      acc.sxz[2] += g.xz;
+      acc.syz[2] += g.yz;
       acc.n5 += g.n;
     }
   }
@@ -634,6 +652,11 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
   out.xy = acc.xy * 0.5;
   out.xz = acc.xz * 0.5;
   out.yz = acc.yz * 0.5;
+  for (int slot = 0; slot < 4; ++slot) {
+    out.by_size[slot][0] = acc.sxy[slot] * 0.5;
+    out.by_size[slot][1] = acc.sxz[slot] * 0.5;
+    out.by_size[slot][2] = acc.syz[slot] * 0.5;
+  }
   out.n3 = acc.n3;
   out.n4 = acc.n4;
   out.n5 = acc.n5;

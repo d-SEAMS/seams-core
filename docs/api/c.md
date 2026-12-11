@@ -984,6 +984,14 @@ The call is in `docs/examples/c_api_tour.c`. The run prints:
 capi seams_monolayer 256
 ```
 
+### seams_coverage
+
+The call is in `docs/examples/c_api_tour.c`. The run prints:
+
+```
+capi seams_coverage 1857.278314 1165.930894 2138.186739
+```
+
 ### seams_site_table
 
 The call is in `docs/examples/c_api_tour.c`. The run prints:
@@ -3131,6 +3139,49 @@ Example:
 ```c
 double cn = 0;
 seams_coordination(sys, 3.5, 0, 1, 1, &cn);
+```
+
+The tour call is in `docs/examples/c_api_tour.c`.
+
+Errors: SEAMS_ERR_NULL, SEAMS_ERR_RANGE, SEAMS_ERR_BOX, SEAMS_ERR_ARG, SEAMS_ERR_STATE, SEAMS_ERR_NOMEM, or SEAMS_ERR_INTERNAL. seams_last_error() holds the detail, and seams_handle_error(handle) when the call took a handle.
+
+Example: `docs/examples/c_api_tour.c`
+
+### seams_coverage
+
+Purpose: Absolute projected area of the primitive rings.
+
+The three numbers are the projected area of every primitive ring of size 3 through max_depth, on the XY, XZ, and YZ planes. The rings are not copied out.
+
+```c
+seams_status seams_coverage(seams_system *sys, double cutoff, int type, int max_depth, double *xy, double *xz, double *yz);
+```
+
+Parameters: `sys`, `cutoff`, `type`, `max_depth`, `xy`, `xz`, `yz`.
+
+- `sys`: Frame handle.
+- `cutoff`: Positive finite cutoff, Angstrom.
+- `type`: Species filter.
+- `max_depth`: Largest ring size, from 3 through 6.
+- `xy`: Receives the XY projected area, square Angstrom.
+- `xz`: Receives the XZ projected area, square Angstrom.
+- `yz`: Receives the YZ projected area, square Angstrom.
+
+Returns: SEAMS_OK, or SEAMS_ERR_NULL, SEAMS_ERR_STATE, SEAMS_ERR_RANGE, SEAMS_ERR_BOX, SEAMS_ERR_ARG, SEAMS_ERR_NOMEM, SEAMS_ERR_INTERNAL.
+
+Handle access: Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle.
+
+Ownership: The caller owns xy, xz, and yz.
+
+Thread safety: Exclusive use of sys.
+
+Units: as given for each parameter above.
+
+Example:
+
+```c
+double xy = 0, xz = 0, yz = 0;
+seams_coverage(sys, 3.5, 0, 6, &xy, &xz, &yz);
 ```
 
 The tour call is in `docs/examples/c_api_tour.c`.

@@ -4,7 +4,7 @@ Further analyses
 
 Brine fronts, topology, and the remaining exports.
 
-The stable C interface provides 132 exported functions through ``include/seams.h``.
+The stable C interface provides 133 exported functions through ``include/seams.h``.
 
 .. _capi-seams_tetrahedral_order:
 

@@ -106,6 +106,7 @@
 ### seams_domains
 ### seams_prisms
 ### seams_monolayer
+### seams_coverage
 ### seams_site_table
 ### seams_mols
 ### seams_set_mols
@@ -233,6 +234,7 @@
 ### seams_chill_rule
 ### seams_contact_pairs
 ### seams_coordination
+### seams_coverage
 ### seams_cv
 ### seams_cv_create
 ### seams_cv_destroy

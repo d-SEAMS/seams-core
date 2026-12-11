@@ -21,6 +21,7 @@ T seams_chill_plus
 T seams_chill_plus_n
 T seams_contact_pairs
 T seams_coordination
+T seams_coverage
 T seams_cv_create
 T seams_cv_destroy
 T seams_cv_needs_rebuild

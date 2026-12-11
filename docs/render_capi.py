@@ -52,7 +52,7 @@ GROUPS = [
         "Cages",
         "Hexagonal, cubic, and signature cages.",
         "docs/examples/capi_cages.c",
-        ("seams_cages", "seams_signature_cages", "seams_system_symmetry", "seams_prisms", "seams_monolayer"),
+        ("seams_cages", "seams_signature_cages", "seams_system_symmetry", "seams_prisms", "seams_monolayer", "seams_coverage"),
     ),
     (
         "errors",

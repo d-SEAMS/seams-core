@@ -54,6 +54,7 @@ seams_signature_cages
 seams_signature_cages_edge
 seams_prisms
 seams_monolayer
+seams_coverage
 seams_abi
 seams_version
 seams_version_major

@@ -1957,6 +1957,20 @@ class System : public detail::Handle<seams_system, seams_system_destroy> {
   }
 
   /**
+   * @brief Absolute projected area of the primitive rings.
+   * @param cutoff Positive finite cutoff, Angstrom.
+   * @param species Species filter.
+   * @param max_depth Largest ring size, from 3 through 6.
+   * @return XY, XZ, and YZ areas, square Angstrom.
+   */
+  [[nodiscard]] std::array<double, 3> coverage(double cutoff, int species, int max_depth) {
+    std::array<double, 3> area{};
+    detail::check(seams_coverage(get(), cutoff, species, max_depth, &area[0], &area[1], &area[2]),
+                  get());
+    return area;
+  }
+
+  /**
    * @brief Per-atom site kind.
    * @param spec Site-table text, for example `1=waterO`.
    * @return One kind code per atom.

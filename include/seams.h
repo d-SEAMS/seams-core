@@ -3062,6 +3062,39 @@ SEAMS_API seams_status seams_monolayer(seams_system *sys, double cutoff, int typ
                                        size_t counts_len);
 
 /**
+ * @brief Absolute projected area of the primitive rings.
+ *
+ * The three numbers are the projected area of every primitive ring of
+ * size 3 through max_depth, on the XY, XZ, and YZ planes. The rings are
+ * not copied out.
+ * @param sys Frame handle.
+ * @param cutoff Positive finite cutoff, Angstrom.
+ * @param type Species filter.
+ * @param max_depth Largest ring size, from 3 through 6.
+ * @param xy Receives the XY projected area, square Angstrom.
+ * @param xz Receives the XZ projected area, square Angstrom.
+ * @param yz Receives the YZ projected area, square Angstrom.
+ * @return ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE,
+ *         ::SEAMS_ERR_RANGE, ::SEAMS_ERR_BOX, ::SEAMS_ERR_ARG,
+ *         ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
+ * @par Handle access
+ * Non-const only because the call clears the handle's error slot on
+ * entry, so seams_handle_error() reports this call. It reads the frame
+ * and keeps no scratch on the handle.
+ * @par Ownership
+ * The caller owns xy, xz, and yz.
+ * @par Thread safety
+ * Exclusive use of sys.
+ * @par Example
+ * @code
+ * double xy = 0, xz = 0, yz = 0;
+ * seams_coverage(sys, 3.5, 0, 6, &xy, &xz, &yz);
+ * @endcode
+ */
+SEAMS_API seams_status seams_coverage(seams_system *sys, double cutoff, int type,
+                                      int max_depth, double *xy, double *xz, double *yz);
+
+/**
  * @brief Per-atom site kind from a site-table spec.
  * @param sys Frame handle.
  * @param spec Site table text such as "1=cationHead,2=anion". Must be

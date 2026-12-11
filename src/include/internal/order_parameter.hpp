@@ -83,6 +83,9 @@ struct PrimitiveRingCoverage {
   double xy = 0.0;
   double xz = 0.0;
   double yz = 0.0;
+  // Absolute area of one ring size. Slot 0 is size 3. The three columns
+  // are XY, XZ, and YZ, halved the same way as xy, xz, and yz.
+  double by_size[4][3] = {};
   std::int64_t n3 = 0;
   std::int64_t n4 = 0;
   std::int64_t n5 = 0;
