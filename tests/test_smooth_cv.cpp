@@ -17,6 +17,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <franzblau.hpp>
+#include <ring_count.hpp>
 #include <smooth_cv.hpp>
 #include <topo_bulk.hpp>
 
@@ -2416,5 +2417,110 @@ TEST_CASE("published external frames keep the naive-sum ring counts",
     INFO(full.string());
     REQUIRE(std::filesystem::is_regular_file(full));
     checkPublished(full.string(), frame);
+  }
+}
+
+TEST_CASE("dense crystal ring counts match join on BCC 3x3x3 and complete graph", "[smooth_cv]") {
+  // Complete graph K_16: C(16,3) = 560 triangles and no chordless 4-, 5-, or 6-ring.
+  {
+    const int n = 16;
+    std::vector<int> off(static_cast<std::size_t>(n) + 1, 0);
+    std::vector<int> col;
+    std::vector<double> wcol;
+    for (int i = 0; i < n; ++i) {
+      for (int j = 0; j < n; ++j) {
+        if (i != j) {
+          col.push_back(j);
+          wcol.push_back(1.0);
+        }
+      }
+      off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
+    }
+    std::vector<double> join(7, 0.0);
+    std::vector<double> dense(7, 0.0);
+    REQUIRE(ringCountJoin(n, off, col, wcol, 6, join));
+    REQUIRE(denseCrystalRingCounts(n, off, col, wcol, 6, dense));
+    const double exact[7] = {560.0, 0.0, 0.0, 560.0, 0.0, 0.0, 0.0};
+    for (int slot = 0; slot <= 6; ++slot) {
+      INFO("K_16 slot " << slot);
+      REQUIRE(sameBits(join[static_cast<std::size_t>(slot)], exact[slot]));
+      REQUIRE(sameBits(dense[static_cast<std::size_t>(slot)], exact[slot]));
+    }
+  }
+
+  // Periodic BCC 3x3x3 (54 atoms, a = 2.8665).
+  {
+    const double a = 2.8665;
+    const double L = 3.0 * a;
+    std::vector<double> xyz;
+    std::vector<int> ids;
+    std::vector<int> types;
+    int id = 1;
+    for (int ix = 0; ix < 3; ++ix) {
+      for (int iy = 0; iy < 3; ++iy) {
+        for (int iz = 0; iz < 3; ++iz) {
+          xyz.push_back(ix * a);
+          xyz.push_back(iy * a);
+          xyz.push_back(iz * a);
+          ids.push_back(id++);
+          types.push_back(1);
+          xyz.push_back((ix + 0.5) * a);
+          xyz.push_back((iy + 0.5) * a);
+          xyz.push_back((iz + 0.5) * a);
+          ids.push_back(id++);
+          types.push_back(1);
+        }
+      }
+    }
+    const double box9[9] = {0.0, 0.0, 0.0, L, L, L, 0.0, 0.0, 0.0};
+    seams_system *sys = seams_system_create();
+    REQUIRE(sys != nullptr);
+    REQUIRE(seams_system_set_atoms(sys, xyz.data(), ids.size(), box9, 9, types.data(),
+                                   ids.data()) == SEAMS_OK);
+    seams_cv *cv = nullptr;
+    REQUIRE(seams_cv_create(0.5, 2.5, 6, 0, 3.3, 3.5, 6, &cv) == SEAMS_OK);
+    REQUIRE(seams_cv_rebuild(cv, sys, 0, nullptr, 0, 0.1) == SEAMS_OK);
+
+    const int n = static_cast<int>(ids.size());
+    std::vector<int> off(static_cast<std::size_t>(n) + 1, 0);
+    std::vector<int> col;
+    std::vector<double> wcol;
+    for (int i = 0; i < n; ++i) {
+      for (int j = 0; j < n; ++j) {
+        if (i == j) {
+          continue;
+        }
+        double dx = xyz[static_cast<std::size_t>(3 * i)] - xyz[static_cast<std::size_t>(3 * j)];
+        double dy = xyz[static_cast<std::size_t>(3 * i + 1)] - xyz[static_cast<std::size_t>(3 * j + 1)];
+        double dz = xyz[static_cast<std::size_t>(3 * i + 2)] - xyz[static_cast<std::size_t>(3 * j + 2)];
+        dx -= L * std::round(dx / L);
+        dy -= L * std::round(dy / L);
+        dz -= L * std::round(dz / L);
+        const double r = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (r < 3.5) {
+          double w = 0.0;
+          REQUIRE(seams_switch_rational(r, 0.5, 2.5, 6, 0, 3.3, 3.5, &w, nullptr) == SEAMS_OK);
+          if (w > 0.0) {
+            col.push_back(j);
+            wcol.push_back(w);
+          }
+        }
+      }
+      off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
+    }
+    std::vector<double> join(7, 0.0);
+    std::vector<double> dense(7, 0.0);
+    REQUIRE(ringCountJoin(n, off, col, wcol, 6, join));
+    REQUIRE(denseCrystalRingCounts(n, off, col, wcol, 6, dense));
+    const int slots[] = {3, 4, 5, 6, 0};
+    for (const int slot : slots) {
+      double cvVal = 0.0;
+      REQUIRE(seams_cv_value(cv, sys, SEAMS_CV_RING_COUNT, slot, &cvVal, nullptr, 0) == SEAMS_OK);
+      INFO("BCC 3x3x3 slot " << slot);
+      REQUIRE(sameBits(dense[static_cast<std::size_t>(slot)], join[static_cast<std::size_t>(slot)]));
+      REQUIRE(sameBits(cvVal, join[static_cast<std::size_t>(slot)]));
+    }
+    seams_cv_destroy(cv);
+    seams_system_destroy(sys);
   }
 }

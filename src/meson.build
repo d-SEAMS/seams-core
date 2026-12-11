@@ -195,6 +195,7 @@ endif
 ring_fast = static_library(
   'ringfast',
   'ring_count_fast.cpp',
+  'ring_count_dense.cpp',
   dependencies: _deps,
   cpp_args: _args + ['-DSEAMS_EH_EXPORT'],
   include_directories: _incdirs)

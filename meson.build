@@ -211,6 +211,9 @@ elif not blas_opt.disabled()
     blas_backend = 'blas+lapack'
   endif
 endif
+if blas_backend != 'none' and cppc.has_header('cblas.h', dependencies: _deps)
+  _args += ['-DSEAMS_HAS_CBLAS=1']
+endif
 
 # Shared-memory parallelism. libstdc++ routes std::execution::par through TBB,
 # which conda-forge does not put in this environment, so a build relying on it

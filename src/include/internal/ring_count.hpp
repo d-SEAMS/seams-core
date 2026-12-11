@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 namespace primitive {
 
@@ -18,3 +19,13 @@ inline void addRingCount(int &count, std::int64_t increment = 1) {
 }
 
 } // namespace primitive
+
+// Counts for a dense crystal: more than 128 atoms, at most 1024, degree at
+// least 80, rings through length 6, and no bond that is also a gap. Returns
+// false when that decomposition does not apply.
+bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
+                            const std::vector<double> &wcol, int maxRing, std::vector<double> &out);
+
+long double joinPentagonSum(int n, const std::vector<int> &off, const std::vector<int> &col,
+                            const std::vector<double> &wcol);
+
