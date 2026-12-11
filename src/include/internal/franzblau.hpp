@@ -177,6 +177,13 @@ ringSizeHistogram(const std::vector<std::vector<int>> &rings, int maxDepth);
 void ringSizeCounts(const std::vector<int> &offsets, const std::vector<int> &cols,
                     int maxDepth, int *counts, int countsLen);
 
+//! Visits every primitive ring of the CSR graph in the exact order
+//! ringNetwork(offsets, cols, maxDepth) returns them, one source at a time,
+//! without materializing the frame's ring list.
+void forEachRing(const std::vector<int> &offsets, const std::vector<int> &cols,
+                 int maxDepth, void (*visitor)(const int *ring, int len, void *ctx),
+                 void *ctx);
+
 //! The same counts as ringNetwork(nList, maxDepth). The returned vector has
 //! maxDepth + 1 entries and the rings themselves are not gathered.
 [[nodiscard]] std::vector<int>

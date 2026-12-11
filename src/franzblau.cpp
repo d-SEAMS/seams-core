@@ -2830,6 +2830,80 @@ void primitive::ringSizeCounts(const std::vector<int> &offsets, const std::vecto
                      SizeCounts{counts, countsLen});
 }
 
+void primitive::forEachRing(const std::vector<int> &offsets, const std::vector<int> &cols,
+                            int maxDepth, void (*visitor)(const int *ring, int len, void *ctx),
+                            void *ctx) {
+  const seams::PinSession placed;
+  seams::adoptThreads();
+  if (offsets.size() < 2 || maxDepth < minimumRingSize || visitor == nullptr) {
+    return;
+  }
+  PackedRows adjacency = csrRows(offsets, cols);
+  const int nVertices = static_cast<int>(adjacency.size());
+  if (nVertices == 0) {
+    return;
+  }
+  const int maxLvl = maxDepth / 2;
+  const int radius = std::max(maxLvl - 1, 1);
+  const bool hopOnly = maxLvl <= 3;
+  const bool meet = maxLvl == 5;
+  bool skipOdd = false;
+  {
+    std::vector<std::int8_t> color(static_cast<std::size_t>(nVertices), -1);
+    std::vector<int> queue;
+    bool bipartite = true;
+    for (int s = 0; bipartite && s < nVertices; s++) {
+      if (color[static_cast<std::size_t>(s)] >= 0) {
+        continue;
+      }
+      color[static_cast<std::size_t>(s)] = 0;
+      queue.assign(1, s);
+      for (std::size_t q = 0; bipartite && q < queue.size(); q++) {
+        const int u = queue[q];
+        const std::int8_t cu = color[static_cast<std::size_t>(u)];
+        for (const int w : adjacency[static_cast<std::size_t>(u)]) {
+          if (w < 0 || w >= nVertices) {
+            continue;
+          }
+          std::int8_t &cw = color[static_cast<std::size_t>(w)];
+          if (cw < 0) {
+            cw = static_cast<std::int8_t>(1 - cu);
+            queue.push_back(w);
+          } else if (cw == cu) {
+            bipartite = false;
+            break;
+          }
+        }
+      }
+    }
+    skipOdd = bipartite;
+  }
+  const RingCall call{nullptr, capForGraph(adjacency)};
+  BoundedBalls balls;
+  if (!hopOnly) {
+    std::vector<int> all(static_cast<std::size_t>(nVertices));
+    std::iota(all.begin(), all.end(), 0);
+    balls.fillList(adjacency, meet ? 2 : radius, all);
+  }
+  DistOracle oracle;
+  oracle.adj = &adjacency;
+  oracle.balls = hopOnly ? nullptr : &balls;
+  oracle.bits = nullptr;
+  oracle.hop2 = maxLvl <= 5;
+  oracle.meet4 = meet;
+
+  RingScratch scratch;
+  RingPool pool;
+  for (int src = 0; src < nVertices; ++src) {
+    pool.reset();
+    enumerateFromSource(adjacency, oracle, src, maxDepth, maxLvl, scratch, pool,
+                        nullptr, false, skipOdd, minimumRingSize, call);
+    for (const auto &ring : pool) {
+      visitor(ring.data(), static_cast<int>(ring.size()), ctx);
+    }
+  }
+}
+
 /**
  * @details The rings of the whole search whose lowest-indexed member is
  *  flagged in @a sources, in the same order; an empty mask flags every

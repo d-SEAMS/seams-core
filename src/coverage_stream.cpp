@@ -417,34 +417,68 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
   }
 
   // A frame this narrow is the one calcCoverageArea sums from the stored
-  // ring list. Halve each ring there, then add in that list's order.
-  // The wide frame never stores those rings; it keeps the running sum.
+  // ring list. Visit each source's rings in that list's order without
+  // holding the frame's rings in memory, and halve each ring identically to
+  // projAreaSingleRing.
   if (max_degree(offsets) <= kDenseDegree) {
-    const auto rings = primitive::ringNetwork(offsets, cols, maxDepth);
-    topoparam::PrimitiveRingCoverage out;
-    for (const auto &ring : rings) {
-      const auto area = topoparam::projAreaSingleRing(yCloud, ring);
-      out.xy += area[0];
-      out.xz += area[1];
-      out.yz += area[2];
-      const int k = static_cast<int>(ring.size());
-      if (k >= 3 && k <= 6) {
-        const int slot = k - 3;
-        out.by_size[slot][0] += area[0];
-        out.by_size[slot][1] += area[1];
-        out.by_size[slot][2] += area[2];
+    struct NarrowCtx {
+      const molSys::PointCloud<molSys::Point<double>, double> *cloud;
+      const gen::FracBox *box;
+      topoparam::PrimitiveRingCoverage out;
+    };
+    NarrowCtx ctx{&yCloud, &box, {}};
+    auto visit = [](const int *ring, int k, void *raw) {
+      if (k < 3 || k > 6) {
+        return;
       }
+      auto &c = *static_cast<NarrowCtx *>(raw);
+      const auto &cloud = *c.cloud;
+      double xs[6];
+      double ys[6];
+      double zs[6];
+      const int origin = ring[0];
+      const auto &p0 = cloud.pts[static_cast<std::size_t>(origin)];
+      xs[0] = p0.x;
+      ys[0] = p0.y;
+      zs[0] = p0.z;
+      for (int i = 1; i < k; ++i) {
+        const auto &pi = cloud.pts[static_cast<std::size_t>(ring[i])];
+        const auto dr = gen::relDistFromPoint(*c.box, cloud, origin, pi.x, pi.y, pi.z);
+        xs[i] = p0.x - dr[0];
+        ys[i] = p0.y - dr[1];
+        zs[i] = p0.z - dr[2];
+      }
+      double areaXY = 0.0;
+      double areaXZ = 0.0;
+      double areaYZ = 0.0;
+      for (int i = 0; i < k; ++i) {
+        const int next = (i + 1) % k;
+        areaXY += (xs[next] + xs[i]) * (ys[next] - ys[i]);
+        areaXZ += (xs[next] + xs[i]) * (zs[next] - zs[i]);
+        areaYZ += (ys[next] + ys[i]) * (zs[next] - zs[i]);
+      }
+      areaXY = std::abs(areaXY * 0.5);
+      areaXZ = std::abs(areaXZ * 0.5);
+      areaYZ = std::abs(areaYZ * 0.5);
+      c.out.xy += areaXY;
+      c.out.xz += areaXZ;
+      c.out.yz += areaYZ;
+      const int slot = k - 3;
+      c.out.by_size[slot][0] += areaXY;
+      c.out.by_size[slot][1] += areaXZ;
+      c.out.by_size[slot][2] += areaYZ;
       if (k == 3) {
-        ++out.n3;
+        ++c.out.n3;
       } else if (k == 4) {
-        ++out.n4;
+        ++c.out.n4;
       } else if (k == 5) {
-        ++out.n5;
+        ++c.out.n5;
       } else if (k == 6) {
-        ++out.n6;
+        ++c.out.n6;
       }
-    }
-    return out;
+    };
+    primitive::forEachRing(offsets, cols, maxDepth, visit, &ctx);
+    return ctx.out;
   }
 
   const int words = (n + 63) >> 6;
@@ -523,9 +557,8 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
 
   auto at = [&](int src, int v) -> V3 {
     if (!have[static_cast<std::size_t>(v)]) {
-      const auto &o = yCloud.pts[static_cast<std::size_t>(src)];
       const auto &p = yCloud.pts[static_cast<std::size_t>(v)];
-      const auto dr = gen::fracDelta(box, o.x, o.y, o.z, p.x, p.y, p.z);
+      const auto dr = gen::relDistFromPoint(box, yCloud, src, p.x, p.y, p.z);
       image[static_cast<std::size_t>(v)] = {-dr[0], -dr[1], -dr[2]};
       have[static_cast<std::size_t>(v)] = 1;
     }
