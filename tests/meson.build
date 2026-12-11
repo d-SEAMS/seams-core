@@ -358,7 +358,6 @@ if _published_dir != ''
     args: ['[published_inputs]'],
     workdir: meson.project_source_root() / 'input',
     env: _published_env,
-    timeout: 900,
     is_parallel: false)
 endif
 

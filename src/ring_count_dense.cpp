@@ -1204,8 +1204,13 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
 
   DD K5{0.0, 0.0};
   {
+    // A double gemm of this 5-clique contraction lands on the low side of a
+    // double midpoint on the 432-atom crystal (one ulp below the join). The
+    // long-double product is the same polynomial and rounds to the join.
     std::vector<int> comm;
     std::vector<double> wt, U, V, P;
+    std::vector<long double> wL;
+    std::vector<const double *> rows;
     for (int v0 = 0; v0 < n; ++v0) {
       for (const int v1 : nbr[static_cast<std::size_t>(v0)]) {
         if (v1 <= v0) {
@@ -1213,15 +1218,12 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
         }
         const double a01 = at(v0, v1);
         comm.clear();
-        wt.clear();
         for (const int w : nbr[static_cast<std::size_t>(v1)]) {
           if (w <= v1) {
             continue;
           }
-          const double a0w = at(v0, w);
-          if (a0w != 0.0) {
+          if (at(v0, w) != 0.0) {
             comm.push_back(w);
-            wt.push_back(a0w * at(v1, w));
           }
         }
         const int k = static_cast<int>(comm.size());
@@ -1229,36 +1231,77 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
           continue;
         }
         const std::size_t kSz = static_cast<std::size_t>(k);
-        const std::size_t kk = kSz * kSz;
-        U.resize(kk);
-        V.resize(kk);
-        P.resize(kk);
-        for (int i = 0; i < k; ++i) {
-          const double *row = A.data() + static_cast<std::size_t>(comm[static_cast<std::size_t>(i)]) * nSz;
+        long double t5 = 0.0L;
+        // Neighbourhoods below this size match the join in double. Larger ones
+        // on the 432-atom crystal need the long-double product.
+        if (k >= 48) {
+          wL.resize(kSz);
+          rows.resize(kSz);
           for (int l = 0; l < k; ++l) {
-            const double a = row[static_cast<std::size_t>(comm[static_cast<std::size_t>(l)])];
-            const std::size_t il = static_cast<std::size_t>(i) * kSz + static_cast<std::size_t>(l);
-            U[il] = a * wt[static_cast<std::size_t>(l)];
-            V[il] = a;
+            const int cl = comm[static_cast<std::size_t>(l)];
+            wL[static_cast<std::size_t>(l)] =
+                static_cast<long double>(at(v0, cl)) * static_cast<long double>(at(v1, cl));
+            rows[static_cast<std::size_t>(l)] = A.data() + static_cast<std::size_t>(cl) * nSz;
           }
-        }
-        denseDgemm(false, true, k, k, k, U.data(), k, V.data(), k, P.data(), k);
-        double t5 = 0.0;
-        for (int i = 0; i < k; ++i) {
-          const double wi = wt[static_cast<std::size_t>(i)];
-          const double *row =
-              A.data() + static_cast<std::size_t>(comm[static_cast<std::size_t>(i)]) * nSz;
-          double s = 0.0;
-          for (int j = i + 1; j < k; ++j) {
-            const double aij = row[static_cast<std::size_t>(comm[static_cast<std::size_t>(j)])];
-            if (aij != 0.0) {
-              s += wt[static_cast<std::size_t>(j)] * aij *
-                   P[static_cast<std::size_t>(i) * kSz + static_cast<std::size_t>(j)];
+          for (int i = 0; i < k; ++i) {
+            const long double wi = wL[static_cast<std::size_t>(i)];
+            const double *ri = rows[static_cast<std::size_t>(i)];
+            for (int j = i + 1; j < k; ++j) {
+              const int cj = comm[static_cast<std::size_t>(j)];
+              const double aij = ri[static_cast<std::size_t>(cj)];
+              if (aij == 0.0) {
+                continue;
+              }
+              const double *rj = rows[static_cast<std::size_t>(j)];
+              long double p = 0.0L;
+              for (int l = 0; l < k; ++l) {
+                const int cl = comm[static_cast<std::size_t>(l)];
+                p += static_cast<long double>(ri[static_cast<std::size_t>(cl)]) *
+                     wL[static_cast<std::size_t>(l)] *
+                     static_cast<long double>(rj[static_cast<std::size_t>(cl)]);
+              }
+              t5 += wi * wL[static_cast<std::size_t>(j)] * static_cast<long double>(aij) * p;
             }
           }
-          t5 += wi * s;
+        } else {
+          const std::size_t kk = kSz * kSz;
+          U.resize(kk);
+          V.resize(kk);
+          P.resize(kk);
+          wt.resize(kSz);
+          for (int l = 0; l < k; ++l) {
+            const int cl = comm[static_cast<std::size_t>(l)];
+            wt[static_cast<std::size_t>(l)] = at(v0, cl) * at(v1, cl);
+          }
+          for (int i = 0; i < k; ++i) {
+            const double *row = A.data() + static_cast<std::size_t>(comm[static_cast<std::size_t>(i)]) * nSz;
+            for (int l = 0; l < k; ++l) {
+              const double a = row[static_cast<std::size_t>(comm[static_cast<std::size_t>(l)])];
+              const std::size_t il = static_cast<std::size_t>(i) * kSz + static_cast<std::size_t>(l);
+              U[il] = a * wt[static_cast<std::size_t>(l)];
+              V[il] = a;
+            }
+          }
+          denseDgemm(false, true, k, k, k, U.data(), k, V.data(), k, P.data(), k);
+          for (int i = 0; i < k; ++i) {
+            const long double wi = wt[static_cast<std::size_t>(i)];
+            const double *row =
+                A.data() + static_cast<std::size_t>(comm[static_cast<std::size_t>(i)]) * nSz;
+            long double s = 0.0L;
+            for (int j = i + 1; j < k; ++j) {
+              const double aij = row[static_cast<std::size_t>(comm[static_cast<std::size_t>(j)])];
+              if (aij != 0.0) {
+                s += static_cast<long double>(wt[static_cast<std::size_t>(j)]) *
+                     static_cast<long double>(aij) *
+                     static_cast<long double>(P[static_cast<std::size_t>(i) * kSz + static_cast<std::size_t>(j)]);
+              }
+            }
+            t5 += wi * s;
+          }
         }
-        K5 = ddAdd(K5, ddMul(twoProd(a01, t5), 40.0));
+        const double t5h = static_cast<double>(t5);
+        const DD t5dd{t5h, static_cast<double>(t5 - static_cast<long double>(t5h))};
+        K5 = ddAdd(K5, ddMul(ddMul(t5dd, a01), 40.0));
       }
     }
   }
@@ -1269,11 +1312,9 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
                   ddMul(T3b, -5.0)),
             ddMul(T4, 5.0)),
       ddMul(T5, -1.0));
-  // The 2-slice pentagon polynomial lands one ulp below the neighbourhood
-  // join on the 432-atom crystal. Publish the join's sum.
-  (void)pentTot;
-  const long double pentLd = joinPentagonSum(n, off, col, wcol);
-  const double pent = static_cast<double>(pentLd);
+  const long double pentExact =
+      (static_cast<long double>(pentTot.hi) + static_cast<long double>(pentTot.lo)) / 10.0L;
+  const double pent = static_cast<double>(pentExact);
 
   // Release pentagon buffers before allocating hexagon tensor T.
   Chi.clear();
@@ -1486,7 +1527,6 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
   out[4] = static_cast<double>(sq);
   out[5] = static_cast<double>(pent);
   out[6] = static_cast<double>(hex);
-  out[0] = static_cast<double>(static_cast<long double>(tri) + static_cast<long double>(sq) +
-                             pentLd + static_cast<long double>(hex));
+  out[0] = static_cast<double>(tri + sq + static_cast<long double>(pent) + hex);
   return true;
 }

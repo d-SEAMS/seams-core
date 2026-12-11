@@ -26,6 +26,3 @@ inline void addRingCount(int &count, std::int64_t increment = 1) {
 bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
                             const std::vector<double> &wcol, int maxRing, std::vector<double> &out);
 
-long double joinPentagonSum(int n, const std::vector<int> &off, const std::vector<int> &col,
-                            const std::vector<double> &wcol);
-

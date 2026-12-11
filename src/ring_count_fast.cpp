@@ -711,29 +711,6 @@ void addHexagonsWalk(int n, const std::vector<double> &bond, const std::vector<d
 
 }  // namespace
 
-long double joinPentagonSum(int n, const std::vector<int> &off, const std::vector<int> &col,
-                            const std::vector<double> &wcol) {
-  const std::size_t nSz = static_cast<std::size_t>(n);
-  const bool dense = n <= kMatrixAtoms;
-  std::vector<double> bond;
-  if (dense) {
-    bond.assign(nSz * nSz, 0.0);
-    for (int i = 0; i < n; ++i) {
-      const int b0 = off[static_cast<std::size_t>(i)];
-      const int b1 = off[static_cast<std::size_t>(i) + 1];
-      for (int e = b0; e < b1; ++e) {
-        const int j = col[static_cast<std::size_t>(e)];
-        bond[nSz * static_cast<std::size_t>(i) + static_cast<std::size_t>(j)] =
-            wcol[static_cast<std::size_t>(e)];
-      }
-    }
-  }
-  long double pent = 0.0L;
-  addPentagons(n, 6, bond, off, col, wcol, pent);
-  return pent;
-}
-
-
 bool ringCountJoin(int n, const std::vector<int> &off, const std::vector<int> &col,
                    const std::vector<double> &wcol, int maxRing, std::vector<double> &out) {
   if (n < 3 || maxRing < 3 || maxRing > 6) {
