@@ -18,6 +18,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
+#include <new>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -34,8 +36,9 @@
 // G is the product over the neighbours of the higher index, on both orders,
 // and 0 outside the unweighted distance-3 ball. The
 // same joins run for every frame. A dense table is only storage: above
-// 2048 atoms (64 MiB for the bond and gap tables) the bonds and gaps are
-// read by binary search from the neighbour and gap lists. A ring
+// 2048 atoms (64 MiB for the bond and gap tables) the gap fill and the
+// pentagon and hexagon joins read bonds and gaps from open-addressed rows,
+// and triangles and squares binary-search the neighbour list. A ring
 // longer than 6 stays on the stored-cycle walk. No degree cut and no
 // search-step cap is applied to a count.
 
@@ -63,17 +66,25 @@ struct SparsePairs {
     std::size_t cap = 1;
     const std::size_t need = static_cast<std::size_t>(count) * 2;
     while (cap < need) {
+      if (cap >= (static_cast<std::size_t>(1) << 30)) {
+        throw std::bad_alloc();
+      }
       cap <<= 1;
     }
     return static_cast<int>(cap);
   }
 
+  // Slots are addressed by int offsets, so a table past INT_MAX slots is
+  // refused instead of wrapping.
   void reset(const std::vector<int> &counts) {
     const int n = static_cast<int>(counts.size());
     off.assign(static_cast<std::size_t>(n) + 1, 0);
     std::size_t total = 0;
     for (int i = 0; i < n; ++i) {
       total += static_cast<std::size_t>(capOf(counts[static_cast<std::size_t>(i)]));
+      if (total > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        throw std::bad_alloc();
+      }
       off[static_cast<std::size_t>(i) + 1] = static_cast<int>(total);
     }
     key.assign(total, -1);
