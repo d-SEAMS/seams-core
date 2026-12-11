@@ -20,9 +20,13 @@ inline void addRingCount(int &count, std::int64_t increment = 1) {
 
 } // namespace primitive
 
-// Counts for a dense crystal: more than 128 atoms, at most 1024, degree at
-// least 80, rings through length 6, and no bond that is also a gap. Returns
-// false when that decomposition does not apply.
+// The hexagon term stores n^3 doubles, 1 GiB at this many atoms.
+constexpr int kDenseCrystalMaxAtoms = 512;
+
+// Counts for a dense crystal: at most kDenseCrystalMaxAtoms atoms, rings
+// through length 6, and no bond that is also a gap. algebraicRingCounts
+// sends frames with more than 128 atoms and degree at least 80 here.
+// Returns false when that decomposition does not apply.
 bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
                             const std::vector<double> &wcol, int maxRing, std::vector<double> &out);
 

@@ -786,7 +786,7 @@ bool ringCountJoin(int n, const std::vector<int> &off, const std::vector<int> &c
 
 bool algebraicRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
                          const std::vector<double> &wcol, int maxRing, std::vector<double> &out) {
-  if (n > 128 && n <= 1024 && maxRing == 6 && static_cast<int>(out.size()) >= 7) {
+  if (n > 128 && n <= kDenseCrystalMaxAtoms && maxRing == 6 && static_cast<int>(out.size()) >= 7) {
     int maxDegree = 0;
     for (int i = 0; i < n; ++i) {
       const int degree = off[static_cast<std::size_t>(i) + 1] - off[static_cast<std::size_t>(i)];

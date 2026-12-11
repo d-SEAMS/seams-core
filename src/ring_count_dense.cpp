@@ -7,9 +7,10 @@
 
 // Ring sums of length 3 to 6 on a dense crystal graph. The neighbour join is
 // the reference. This path is used when the atom count is above 128 and at
-// most 1024, the largest degree is at least 80, and the longest ring is 6,
-// and only when no bond is also a gap. Products that the 2-slice split makes
-// exact are accumulated by a plain loop or by CBLAS; both give the same bits.
+// most kDenseCrystalMaxAtoms, the largest degree is at least 80, and the
+// longest ring is 6, and only when no bond is also a gap. Products that the
+// 2-slice split makes exact are accumulated by a plain loop or by CBLAS; both
+// give the same bits.
 // The bilinear kernels have a scalar path and an AVX-512 path with the same
 // parenthesization. Nothing here changes a process-wide BLAS thread count.
 
@@ -761,7 +762,7 @@ long double h23Scalar(
 bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
                             const std::vector<double> &wcol, int maxRing,
                             std::vector<double> &out) {
-  if (n < 3 || n > 1024 || maxRing != 6 || static_cast<int>(out.size()) < 7) {
+  if (n < 3 || n > kDenseCrystalMaxAtoms || maxRing != 6 || static_cast<int>(out.size()) < 7) {
     return false;
   }
   const std::size_t nSz = static_cast<std::size_t>(n);
