@@ -76,7 +76,9 @@ void fillGaps(int n, const std::vector<double> &bond, const std::vector<int> &of
   std::vector<int> bfs(nSz);
   std::vector<int> seen(nSz, 0);
   int mark = 0;
-  gaps.assign(nSz, {});
+  if (!dense) {
+    gaps.assign(nSz, {});
+  }
   std::fill(gapM.begin(), gapM.end(), 0.0);
   for (int i = 0; i < n; ++i) {
     ++mark;
@@ -130,11 +132,12 @@ void fillGaps(int n, const std::vector<double> &bond, const std::vector<int> &of
       if (open == 0.0) {
         continue;
       }
-      gaps[static_cast<std::size_t>(i)].push_back({j, open});
-      gaps[static_cast<std::size_t>(j)].push_back({i, open});
       if (dense) {
         gapM[nSz * static_cast<std::size_t>(i) + static_cast<std::size_t>(j)] = open;
         gapM[nSz * static_cast<std::size_t>(j) + static_cast<std::size_t>(i)] = open;
+      } else {
+        gaps[static_cast<std::size_t>(i)].push_back({j, open});
+        gaps[static_cast<std::size_t>(j)].push_back({i, open});
       }
     }
     for (int t = 0; t < tail; ++t) {
@@ -283,7 +286,7 @@ void addShort(int n, int maxRing, int s, const std::vector<int> &off, const std:
 template <bool Precise>
 void addPentagonsImpl(int n, int maxRing, const std::vector<double> &bond, const std::vector<int> &off,
                       const std::vector<int> &col, const std::vector<double> &wcol,
-                      const std::vector<std::vector<int>> &nbr, long double &pent) {
+                      long double &pent) {
   using Wt = std::conditional_t<Precise, long double, double>;
   if (maxRing < 5) {
     return;
@@ -391,21 +394,21 @@ void addPentagonsImpl(int n, int maxRing, const std::vector<double> &bond, const
 
 void addPentagons(int n, int maxRing, const std::vector<double> &bond, const std::vector<int> &off,
                   const std::vector<int> &col, const std::vector<double> &wcol,
-                  const std::vector<std::vector<int>> &nbr, long double &pent) {
+                  long double &pent) {
   // A short frame keeps every factor in long double so the rounded double
   // matches an exact rational product. A long frame stores the same products
   // in double; on those frames the two roundings have matched.
   if (n <= 48) {
-    addPentagonsImpl<true>(n, maxRing, bond, off, col, wcol, nbr, pent);
+    addPentagonsImpl<true>(n, maxRing, bond, off, col, wcol, pent);
   } else {
-    addPentagonsImpl<false>(n, maxRing, bond, off, col, wcol, nbr, pent);
+    addPentagonsImpl<false>(n, maxRing, bond, off, col, wcol, pent);
   }
 }
 
 
 void addHexagonsWalk(int n, const std::vector<double> &bond, const std::vector<double> &gapM,
                      const std::vector<int> &off, const std::vector<int> &col,
-                     const std::vector<double> &wcol, const std::vector<std::vector<int>> &nbr,
+                     const std::vector<double> &wcol,
                      const std::vector<std::vector<Gap>> &gaps, long double &hex) {
   const std::size_t nSz = static_cast<std::size_t>(n);
   const bool dense = !bond.empty();
@@ -617,9 +620,9 @@ bool ringCountJoin(int n, const std::vector<int> &off, const std::vector<int> &c
                       head);
     }
   }
-  addPentagons(n, maxRing, bond, off, col, wcol, nbr, pent);
+  addPentagons(n, maxRing, bond, off, col, wcol, pent);
   if (maxRing >= 6) {
-    addHexagonsWalk(n, bond, gapM, off, col, wcol, nbr, gaps, hex);
+    addHexagonsWalk(n, bond, gapM, off, col, wcol, gaps, hex);
   }
   writeSums(maxRing, tri, sq, pent, hex, out);
   return true;
