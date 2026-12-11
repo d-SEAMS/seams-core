@@ -211,7 +211,9 @@ elif not blas_opt.disabled()
     blas_backend = 'blas+lapack'
   endif
 endif
-if blas_backend != 'none' and cppc.has_header('cblas.h', dependencies: _deps)
+# A netlib libblas ships the header but leaves cblas_* in libcblas, so the
+# symbol has to link from the BLAS dependency itself.
+if blas_backend != 'none' and cppc.has_header('cblas.h', dependencies: _deps) and cppc.has_function('cblas_dgemm', prefix: '#include <cblas.h>', dependencies: _deps)
   _args += ['-DSEAMS_HAS_CBLAS=1']
 endif
 
