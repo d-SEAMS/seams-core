@@ -643,7 +643,10 @@ std::vector<double> ringCountSums(const Topology &topo,
     }
     off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
   }
-  algebraicRingCounts(n, off, col, wcol, maxRing, out);
+  if (!algebraicRingCounts(n, off, col, wcol, maxRing, out)) {
+    throw std::logic_error("ring count sums need a ring length of 3 to 6, got " +
+                           std::to_string(maxRing));
+  }
   return out;
 }
 
