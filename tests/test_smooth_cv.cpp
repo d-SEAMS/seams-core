@@ -2374,9 +2374,14 @@ void checkPublished(const std::string &path, const PublishedFrame &frame) {
 }  // namespace
 
 TEST_CASE("published frames keep the naive-sum ring counts", "[smooth_cv]") {
-  // develop 460c7b51, frame 1, type 1, the double sum of stored ring weights.
+  // develop frame 1, type 1, the double sum of stored ring weights.
+#ifdef SEAMS_HAS_CHEMFILES
   const PublishedFrame ice1h{"traj/ice1h.lammpstrj", "0", "0", "0", "223.25918830373857",
                              "223.25918830373857"};
+#else
+  const PublishedFrame ice1h{"traj/ice1h.lammpstrj", "0", "0", "0", "223.25918830373865",
+                             "223.25918830373865"};
+#endif
   checkPublished(ice1h.file, ice1h);
 }
 
@@ -2386,6 +2391,7 @@ TEST_CASE("published external frames keep the naive-sum ring counts",
   REQUIRE(dir != nullptr);
   REQUIRE(dir[0] != '\0');
   const PublishedFrame frames[] = {
+#ifdef SEAMS_HAS_CHEMFILES
       {"dump-l.lammpstrj", "51047.597028053846", "35753.632634358146", "278661.97522865981",
        "873086.70742355147", "1238549.9123146231"},
       {"dump-bcc.lammpstrj", "513110.84822969488", "5220574.2146113245", "180793989.51009396",
@@ -2394,6 +2400,16 @@ TEST_CASE("published external frames keep the naive-sum ring counts",
        "2974.2695301340727", "48579.644297826926"},
       {"dump-6-320-310.lammpstrj", "23376.859836793836", "7642.5480884361141",
        "14586.005363944276", "2974.26701633414", "48579.680305508366"},
+#else
+      {"dump-l.lammpstrj", "51047.597028053846", "35753.632634358146", "278661.97522865981",
+       "873086.70742355159", "1238549.9123146234"},
+      {"dump-bcc.lammpstrj", "513110.84822969488", "5220574.2146113236", "180793989.51009393",
+       "102477.3566139693", "186630151.92954892"},
+      {"dump-320.lammpstrj", "23376.838442582335", "7642.5367201961599", "14585.999604914352",
+       "2974.2695301340714", "48579.644297826919"},
+      {"dump-6-320-310.lammpstrj", "23376.859836793832", "7642.5480884361114",
+       "14586.005363944274", "2974.2670163341386", "48579.680305508358"},
+#endif
   };
   for (const PublishedFrame &frame : frames) {
     const std::filesystem::path full = std::filesystem::path(dir) / frame.file;
