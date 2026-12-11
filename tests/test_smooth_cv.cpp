@@ -2524,3 +2524,26 @@ TEST_CASE("dense crystal ring counts match join on BCC 3x3x3 and complete graph"
     seams_system_destroy(sys);
   }
 }
+
+TEST_CASE("dense crystal ring counts refuse frames above the atom cap", "[smooth_cv]") {
+  const int n = kDenseCrystalMaxAtoms + 1;
+  std::vector<int> off(static_cast<std::size_t>(n) + 1, 0);
+  std::vector<int> col;
+  std::vector<double> wcol;
+  for (int i = 0; i < n; ++i) {
+    col.push_back((i + n - 1) % n);
+    col.push_back((i + 1) % n);
+    wcol.push_back(1.0);
+    wcol.push_back(1.0);
+    off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
+  }
+  std::vector<double> dense(7, 0.0);
+  REQUIRE_FALSE(denseCrystalRingCounts(n, off, col, wcol, 6, dense));
+  std::vector<double> alg(7, 0.0);
+  std::vector<double> join(7, 0.0);
+  REQUIRE(algebraicRingCounts(n, off, col, wcol, 6, alg));
+  REQUIRE(ringCountJoin(n, off, col, wcol, 6, join));
+  for (int slot = 0; slot <= 6; ++slot) {
+    REQUIRE(sameBits(alg[static_cast<std::size_t>(slot)], join[static_cast<std::size_t>(slot)]));
+  }
+}
