@@ -18,13 +18,13 @@
 #include <complex>
 #include <limits>
 #include <memory>
-
-extern "C" void lc_row_set_clip_bounds(const double *lower, const double *upper);
 #include <numbers>
 #include <numeric>
 #include <stdexcept>
 #include <tuple>
 #include <vector>
+
+extern "C" void lc_row_set_clip_bounds(const double *lower, const double *upper);
 
 namespace {
 
@@ -107,6 +107,79 @@ struct RetryHint {
   double searchedSq = 0.0;
   bool widen = false;
   SearchBounds bounds;
+};
+
+// Exactness certificate for an orthorhombic box where one or more axes
+// occupy a thin slice closed by periodic images along those axes.
+struct VacuumCert {
+  int mask = 0;
+  double radius = 0.0;
+  double edge[3]{};
+  double lo[3]{};
+  double hi[3]{};
+  double spanV2 = 0.0;
+  double rF = 0.0;
+
+  static double maxQuadOnInterval(double v, double a, double b) {
+    const double d = std::clamp(v, a, b);
+    return d * (2.0 * v - d);
+  }
+
+  [[nodiscard]] bool holdsForVertex(const Vec3 &vertex) const {
+    const double v2 = dot(vertex, vertex);
+    const double tol = kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() *
+                           (radius * radius + v2 + 1.0) +
+                       1e-12 * (radius * radius + 1.0);
+    double vF2 = 0.0;
+    double sV = 0.0;
+    for (int axis = 0; axis < 3; ++axis) {
+      const double va = vertex[static_cast<std::size_t>(axis)];
+      if ((mask & (1 << axis)) != 0) {
+        if (std::abs(va) > 0.5 * edge[axis] * (1.0 + 1e-11) + 1e-11) {
+          return false;
+        }
+        sV += std::max(lo[axis] * va, hi[axis] * va);
+      } else {
+        vF2 += va * va;
+      }
+    }
+    if (mask == 7 && radius * radius > spanV2) {
+      return true;
+    }
+    const double vF = std::sqrt(vF2);
+    if (!(radius > vF) || 2.0 * radius * vF + 2.0 * sV - radius * radius >= -tol) {
+      return false;
+    }
+    const double mF = (mask == 7) ? 0.0 : (rF >= vF ? (2.0 * rF * vF - rF * rF) : vF2);
+    const int lo0 = (mask & 1) != 0 ? -1 : 0;
+    const int hi0 = (mask & 1) != 0 ? 1 : 0;
+    const int lo1 = (mask & 2) != 0 ? -1 : 0;
+    const int hi1 = (mask & 2) != 0 ? 1 : 0;
+    const int lo2 = (mask & 4) != 0 ? -1 : 0;
+    const int hi2 = (mask & 4) != 0 ? 1 : 0;
+    for (int s0 = lo0; s0 <= hi0; ++s0) {
+      for (int s1 = lo1; s1 <= hi1; ++s1) {
+        for (int s2 = lo2; s2 <= hi2; ++s2) {
+          if (s0 == 0 && s1 == 0 && s2 == 0) {
+            continue;
+          }
+          const int s[3] = {s0, s1, s2};
+          double sumV = 0.0;
+          for (int axis = 0; axis < 3; ++axis) {
+            if ((mask & (1 << axis)) != 0) {
+              const double shift = static_cast<double>(s[axis]) * edge[axis];
+              sumV += maxQuadOnInterval(vertex[static_cast<std::size_t>(axis)],
+                                        lo[axis] - shift, hi[axis] - shift);
+            }
+          }
+          if (mF + sumV >= -tol) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
 };
 
 template <typename Vertices, typename GetPoint>
@@ -206,22 +279,24 @@ public:
 
   [[nodiscard]] double radiusSquared() const { return radiusSq; }
 
-  // True when every stored vertex lies in the ellipsoid of these semi-axes.
-  [[nodiscard]] bool insideEllipsoid(const double semi[3]) const {
-    if (!(semi[0] > 0.0) || !(semi[1] > 0.0) || !(semi[2] > 0.0)) {
+  [[nodiscard]] bool hasBoxFace() const {
+    for (std::size_t f = 0; f < active; ++f) {
+      if (faces[f].generator == noGenerator && faces[f].vertices.size() >= 3) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  [[nodiscard]] bool certifiedBy(const VacuumCert &cert) const {
+    if (hasBoxFace()) {
       return false;
     }
-    const double inv[3] = {1.0 / (semi[0] * semi[0]), 1.0 / (semi[1] * semi[1]),
-                           1.0 / (semi[2] * semi[2])};
     bool any = false;
     for (std::size_t f = 0; f < active; ++f) {
       for (const auto &vertex : faces[f].vertices) {
         any = true;
-        const double acc = vertex[0] * vertex[0] * inv[0] + vertex[1] * vertex[1] * inv[1] +
-                           vertex[2] * vertex[2] * inv[2];
-        // A vertex still on the seeding face sits at acc == 1. A cut
-        // vertex is strictly inside.
-        if (acc > 1.0 - 1e-8) {
+        if (!cert.holdsForVertex(vertex)) {
           return false;
         }
       }
@@ -423,20 +498,31 @@ public:
     }
   }
 
-  [[nodiscard]] bool insideEllipsoid(const double semi[3]) const {
-    if (!(semi[0] > 0.0) || !(semi[1] > 0.0) || !(semi[2] > 0.0)) {
+  [[nodiscard]] bool hasBoxFace() const {
+    for (int i = 0; i < nv; ++i) {
+      if (v[i].deg < 3) {
+        continue;
+      }
+      for (int slot = 0; slot < v[i].deg; ++slot) {
+        if (v[i].face[slot] == kBoxFace) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  [[nodiscard]] bool certifiedBy(const VacuumCert &cert) const {
+    if (hasBoxFace()) {
       return false;
     }
-    const double inv[3] = {1.0 / (semi[0] * semi[0]), 1.0 / (semi[1] * semi[1]),
-                           1.0 / (semi[2] * semi[2])};
     bool any = false;
     for (int i = 0; i < nv; ++i) {
       if (v[i].deg < 3) {
         continue;
       }
       any = true;
-      const double acc = x[i] * x[i] * inv[0] + y[i] * y[i] * inv[1] + z[i] * z[i] * inv[2];
-      if (acc > 1.0 - 1e-8) {
+      if (!cert.holdsForVertex({x[i], y[i], z[i]})) {
         return false;
       }
     }
@@ -886,6 +972,33 @@ private:
   // 1 when a plane through existing vertices was sealed onto them.
   // 0 when this mesh was not changed. -1 when a failed seal dirtied it.
   int sealOnPlane(int generator, int oldCount) {
+    int onPlaneWithOut = 0;
+    for (int i = 0; i < oldCount; ++i) {
+      if (v[i].deg < 3 || side[i] != 0.0) {
+        continue;
+      }
+      int nOut = 0;
+      for (int slot = 0; slot < v[i].deg; ++slot) {
+        const int other = v[i].to[slot];
+        if (other < 0 || other >= oldCount || v[other].deg < 3) {
+          return 0;
+        }
+        if (side[other] > 0.0) {
+          ++nOut;
+        } else if (side[other] == 0.0) {
+          return 0;
+        }
+      }
+      if (nOut > 1 || (nOut == 1 && v[i].deg + 1 > kMaxDeg)) {
+        return 0;
+      }
+      if (nOut == 1) {
+        ++onPlaneWithOut;
+      }
+    }
+    if (onPlaneWithOut == 0) {
+      return 0;
+    }
     int inV = -1;
     int inS = -1;
     int outV = -1;
@@ -917,6 +1030,7 @@ private:
     int qs = cycle(outS, v[outV].deg);
     int qp = outV;
     int cp = inV;
+    int sealedOnPlane = 1;
     int guard = 0;
     while ((qp != outV || qs != outS) && guard++ <= kMaxV) {
       const int next = v[qp].to[qs];
@@ -934,6 +1048,9 @@ private:
         continue;
       }
       if (nextSide == 0.0) {
+        if (next == inV) {
+          return -1;
+        }
         const int back = v[qp].bk[qs];
         if (back < 0 || back >= v[next].deg || v[next].to[back] != qp ||
             !insertSlotAfter(next, back)) {
@@ -945,6 +1062,7 @@ private:
         v[next].bk[back + 1] = cs;
         v[next].face[back + 1] = generator;
         v[qp].to[qs] = -1;
+        ++sealedOnPlane;
         cp = next;
         cs = back;
         qs = cycle(qs, v[qp].deg);
@@ -972,7 +1090,7 @@ private:
       cp = neu;
       cs = 2;
     }
-    if (qp != outV || qs != outS) {
+    if (qp != outV || qs != outS || sealedOnPlane != onPlaneWithOut) {
       return -1;
     }
     v[cp].to[cs] = inV;
@@ -980,7 +1098,22 @@ private:
     v[inV].to[closeSlot] = cp;
     v[inV].bk[closeSlot] = cs;
     v[inV].face[closeSlot] = generator;
-    return 1;
+    return noRemainingOutsideLinks(oldCount) ? 1 : -1;
+  }
+
+  bool noRemainingOutsideLinks(int oldCount) const {
+    for (int i = 0; i < oldCount; ++i) {
+      if (v[i].deg < 3 || side[i] > 0.0) {
+        continue;
+      }
+      for (int slot = 0; slot < v[i].deg; ++slot) {
+        const int other = v[i].to[slot];
+        if (other < 0 || other >= nv || (other < oldCount && side[other] > 0.0)) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   bool buildCap(int generator, int oldCount) {
@@ -1081,7 +1214,7 @@ private:
     v[cp].bk[cs] = 0;
     v[first].to[0] = cp;
     v[first].bk[0] = cs;
-    return true;
+    return noRemainingOutsideLinks(oldCount);
   }
 
   bool place(int index, int inside, int outside, int generator, int faceOut, int faceIn) {
@@ -1313,26 +1446,33 @@ public:
     return edgeLive ? edge.radiusSquared() : radiusSq;
   }
 
-  [[nodiscard]] bool insideEllipsoid(const double semi[3]) const {
+  [[nodiscard]] bool hasBoxFace() const {
     if (useFallback) {
-      return fallback.insideEllipsoid(semi);
+      return fallback.hasBoxFace();
     }
     if (edgeLive) {
-      return edge.insideEllipsoid(semi);
+      return edge.hasBoxFace();
     }
-    if (!(semi[0] > 0.0) || !(semi[1] > 0.0) || !(semi[2] > 0.0)) {
-      return false;
+    for (std::size_t f = 0; f < active; ++f) {
+      if (faces[f].generator == noIndex && faces[f].vertices.size() >= 3) {
+        return true;
+      }
     }
-    const double inv[3] = {1.0 / (semi[0] * semi[0]), 1.0 / (semi[1] * semi[1]),
-                           1.0 / (semi[2] * semi[2])};
-    if (live.empty()) {
+    return false;
+  }
+
+  [[nodiscard]] bool certifiedBy(const VacuumCert &cert) const {
+    if (useFallback) {
+      return fallback.certifiedBy(cert);
+    }
+    if (edgeLive) {
+      return edge.certifiedBy(cert);
+    }
+    if (hasBoxFace() || live.empty()) {
       return false;
     }
     for (const std::size_t vertex : live) {
-      const auto &point = points[vertex];
-      const double acc = point[0] * point[0] * inv[0] + point[1] * point[1] * inv[1] +
-                         point[2] * point[2] * inv[2];
-      if (acc > 1.0 - 1e-8) {
+      if (!cert.holdsForVertex(points[vertex])) {
         return false;
       }
     }
@@ -1732,14 +1872,15 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     cloudMin[axis] = std::min(cloudMin[axis], xyz[i]);
     cloudMax[axis] = std::max(cloudMax[axis], xyz[i]);
   }
-  // An axis whose particles occupy a thin slice of the periodic box is closed
-  // by a periodic image, not by another particle in the empty direction.
+  // On an orthorhombic box, an axis whose particles occupy a thin slice of
+  // the periodic box is closed by periodic images along that axis.
+  const bool orthoBox = frameBox.xy == 0.0 && frameBox.xz == 0.0 && frameBox.yz == 0.0;
   const double edge[3] = {frameBox.lx, frameBox.ly, frameBox.lz};
   double span[3];
   int vacuumMask = 0;
   for (int axis = 0; axis < 3; ++axis) {
     span[axis] = cloudMax[axis] - cloudMin[axis];
-    if (edge[axis] > 0.0 && span[axis] + 2.0 < 0.5 * edge[axis]) {
+    if (orthoBox && edge[axis] > 0.0 && span[axis] + 2.0 < 0.5 * edge[axis]) {
       vacuumMask |= 1 << axis;
     }
   }
@@ -1835,26 +1976,6 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     if (!std::isfinite(searchRadius * searchRadius)) {
       break;
     }
-    // Real neighbours of a vacuum axis sit inside the occupied spans. The
-    // periodic image that closes that axis is added beside this ball, so the
-    // pair search does not have to cover the empty box.
-    double queryRadius = searchRadius;
-    if (longVacuum) {
-      double cap[3];
-      for (int axis = 0; axis < 3; ++axis) {
-        if ((vacuumMask & (1 << axis)) != 0) {
-          cap[axis] = span[axis];
-        } else {
-          cap[axis] = std::min(span[axis], cutoff);
-        }
-      }
-      const double reach = std::hypot(cap[0], cap[1], cap[2]);
-      const double padded = std::nextafter(reach * (1.0 + 1e-8) + 1e-8,
-                                           std::numeric_limits<double>::infinity());
-      if (padded > 0.0 && padded < queryRadius) {
-        queryRadius = padded;
-      }
-    }
     // Inside this ball two images of one site cannot both qualify.
     const double rowRadius = searchRadius + imagePadding;
     const bool canQueryRows = wrapSafe && retry && searchRadius < frameBox.halfMin * kMaxImageIndex;
@@ -1868,7 +1989,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       query.closed = true;
       // Very thin boxes can exceed LinkCell's image limit at the covering
       // radius. A grid bounded by the current pass still serves its rows.
-      const double preferredRadius = retryGrid ? rowRadius : maxRowRadius;
+      const double preferredRadius = retryGridRadius > 0.0 ? rowRadius : maxRowRadius;
       for (const double limit : {preferredRadius, rowRadius}) {
         query.cutoff = limit;
         try {
@@ -1899,10 +2020,10 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     // LinkCell's cutoff edge, which already divides each length.
     const double pairHint = longVacuum ? binEdge : 0.0;
     if (singleImage) {
-      linkcell::pairs_within_csr(xyz.data(), result.size(), box, queryRadius, nearest, false,
+      linkcell::pairs_within_csr(xyz.data(), result.size(), box, searchRadius, nearest, false,
                                  {true, true, true}, nullptr, pairHint);
     } else if (!queryRows) {
-      pairs = linkcell::pairs_within(xyz.data(), result.size(), box, queryRadius, nullptr, pairHint);
+      pairs = linkcell::pairs_within(xyz.data(), result.size(), box, searchRadius, nullptr, pairHint);
       std::fill(offsets.begin(), offsets.end(), 0);
       for (const auto &pair : pairs) {
         ++offsets[static_cast<std::size_t>(pair.i) + 1];
@@ -2052,12 +2173,15 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             rejectBins = std::make_unique<ClipRejectGuard>(clipper.bounds());
           }
           if (queryRows) {
+            const double lowerSq = cont ? hint.searchedSq : hint.priorCutoffSq;
             if (!cont) {
               for (const auto &plane : hint.active) {
-                append(plane.neighbour, plane.displacement, plane.shift);
+                const double d2 = dot(plane.displacement, plane.displacement);
+                if (d2 <= lowerSq || d2 > rowSearchSq) {
+                  append(plane.neighbour, plane.displacement, plane.shift);
+                }
               }
             }
-            const double lowerSq = cont ? hint.searchedSq : hint.priorCutoffSq;
             const double inner = std::sqrt(lowerSq) - imagePadding;
             const double outer = rowSearch + imagePadding;
             const auto consider = [&](const linkcell::Row &row) {
@@ -2109,51 +2233,65 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               append(pair.j, delta, pair.shift);
             }
           }
+          const auto hasVacuumShift = [&](const std::array<int, 3> &shift) {
+            for (int axis = 0; axis < 3; ++axis) {
+              if ((vacuumMask & (1 << axis)) != 0 &&
+                  shift[static_cast<std::size_t>(axis)] != 0) {
+                return true;
+              }
+            }
+            return false;
+          };
           if (vacuumMask != 0) {
-            // The closing plane is an image of a neighbour already in hand.
-            // A cube the size of this cutoff cannot reach that image.
-            hint.widen = true;
-            const std::size_t baseCount = disp.size();
-            for (std::size_t t = firstNew; t < baseCount; ++t) {
-              const auto baseShift = latticeShift(t);
-              for (int axis = 0; axis < 3; ++axis) {
-                if ((vacuumMask & (1 << axis)) == 0 ||
-                    baseShift[static_cast<std::size_t>(axis)] != 0) {
-                  continue;
-                }
-                for (int step : {-1, 1}) {
-                  auto image = baseShift;
-                  image[static_cast<std::size_t>(axis)] += step;
-                  const auto extra = shiftedDelta(who[t], image);
-                  const double extraSq = dot(extra, extra);
-                  // The row query returns one image. The copy across the
-                  // empty axis is a second shift of the same neighbour.
-                  const double fetched = queryRows ? rowSearch : queryRadius;
-                  if (extraSq > fetched * fetched && extraSq < 4.0 * maxCutoff * maxCutoff) {
-                    append(who[t], extra, image);
+            const double fetched = queryRows ? rowSearch : searchRadius;
+            const double fetchedSq = fetched * fetched;
+            const int lo0 = (vacuumMask & 1) != 0 ? -1 : 0;
+            const int hi0 = (vacuumMask & 1) != 0 ? 1 : 0;
+            const int lo1 = (vacuumMask & 2) != 0 ? -1 : 0;
+            const int hi1 = (vacuumMask & 2) != 0 ? 1 : 0;
+            const int lo2 = (vacuumMask & 4) != 0 ? -1 : 0;
+            const int hi2 = (vacuumMask & 4) != 0 ? 1 : 0;
+            const auto addVacuumImages = [&](int neighbour, const std::array<int, 3> &baseShift) {
+              if (hasVacuumShift(baseShift)) {
+                return;
+              }
+              for (int s0 = lo0; s0 <= hi0; ++s0) {
+                for (int s1 = lo1; s1 <= hi1; ++s1) {
+                  for (int s2 = lo2; s2 <= hi2; ++s2) {
+                    if (s0 == 0 && s1 == 0 && s2 == 0) {
+                      continue;
+                    }
+                    const std::array<int, 3> image{baseShift[0] + s0, baseShift[1] + s1,
+                                                   baseShift[2] + s2};
+                    const auto extra = shiftedDelta(neighbour, image);
+                    if (dot(extra, extra) > fetchedSq) {
+                      append(neighbour, extra, image);
+                    }
                   }
                 }
               }
+            };
+            const std::size_t baseCount = disp.size();
+            if (!cont) {
+              addVacuumImages(i, {0, 0, 0});
+            }
+            for (std::size_t t = firstNew; t < baseCount; ++t) {
+              addVacuumImages(who[t], latticeShift(t));
             }
           }
           if (!cont) {
             // A filled cell starts as a cube of this cutoff. A vacuum axis
-            // starts at the image plane instead, so a long empty box is not
-            // a cube of the covering radius. A flat cell that still shows a
-            // seeding face is rebuilt on a cube that can hold it.
-            double hx = rowCutoff;
-            double hy = rowCutoff;
-            double hz = rowCutoff;
-            if (hint.widen && vacuumMask == 0) {
-              hx = hy = hz = maxCutoff;
-            } else if (vacuumMask != 0) {
-              const double reach[3] = {hx, hy, hz};
-              double boxed[3];
+            // starts beyond the periodic self-image plane, so a long empty
+            // box is not a cube of the covering radius. A flat cell that
+            // still shows a seeding face is rebuilt on a cube that can hold it.
+            double hx = hint.widen ? maxCutoff : rowCutoff;
+            double hy = hx;
+            double hz = hx;
+            if (vacuumMask != 0) {
+              double boxed[3] = {hx, hy, hz};
               for (int axis = 0; axis < 3; ++axis) {
                 if ((vacuumMask & (1 << axis)) != 0) {
                   boxed[axis] = 0.5 * (edge[axis] + span[axis]) + 1.0;
-                } else {
-                  boxed[axis] = reach[axis];
                 }
               }
               hx = boxed[0];
@@ -2164,30 +2302,37 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
           }
           clipper.clip(disp, firstNew);
           const double radiusSq = clipper.radiusSquared();
-          bool bounded = radiusSq <= 0.25 * rowCutoffSq;
-          if (longVacuum && !bounded) {
-            // The filled axes use this pass's radius. A vacuum axis is closed
-            // by the image, out to half the reach of that image.
-            double semi[3];
+          const bool hasBox = clipper.hasBoxFace();
+          bool bounded = !hasBox && radiusSq <= 0.25 * rowCutoffSq;
+          if (longVacuum && !bounded && !hasBox) {
+            VacuumCert cert;
+            cert.mask = vacuumMask;
+            cert.radius = rowCutoff;
+            cert.spanV2 = 0.0;
             for (int axis = 0; axis < 3; ++axis) {
-              semi[axis] = (vacuumMask & (1 << axis)) != 0
-                               ? 0.5 * (edge[axis] + span[axis]) + 1.0
-                               : 0.5 * rowCutoff;
+              cert.edge[axis] = edge[axis];
+              const double pos = xyz[3 * site + static_cast<std::size_t>(axis)];
+              cert.lo[axis] = pos - cloudMax[axis];
+              cert.hi[axis] = pos - cloudMin[axis];
+              if ((vacuumMask & (1 << axis)) != 0) {
+                const double bound = std::max(std::abs(cert.lo[axis]), std::abs(cert.hi[axis]));
+                cert.spanV2 += bound * bound;
+              }
             }
-            bounded = clipper.insideEllipsoid(semi);
+            cert.rF = std::sqrt(std::max(0.0, rowCutoffSq - cert.spanV2));
+            bounded = clipper.certifiedBy(cert);
           }
-          // A surviving cube face would put a vertex at least one cutoff
-          // away. Only a closed outer cell bounds all remaining bisectors.
-          const bool outerCell = radiusSq < rowCutoffSq *
-              (1.0 - kPlaneComparisonUlps * std::numeric_limits<double>::epsilon());
+          // Only a closed outer cell (no surviving seeding-box faces) bounds
+          // all remaining bisectors and can safely be kept across passes.
+          const bool outerCell = !hasBox;
           hint.nextCutoff = std::max(rowSearch, rowCutoff * kRadiusGrowthFactor);
           hint.priorCutoffSq = 0.0;
           hint.searchedSq = bounded ? 0.0 : rowSearchSq;
           hint.active.clear();
           // Round cells rebuild on the cutoff cube, as before. A flat cell keeps
-          // its mesh, or moves to a cube large enough once a cube face remains.
+          // its mesh once closed, or widens its seeding box if a box face remains.
           const bool flat = clipper.selectiveReject();
-          const bool keepCell = !bounded && flat && (outerCell || hint.widen);
+          const bool keepCell = !bounded && flat && outerCell;
           if (!bounded && flat && !keepCell) {
             hint.widen = true;
             hint.searchedSq = 0.0;
@@ -2215,8 +2360,10 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 (1.0 - kPlaneComparisonUlps * std::numeric_limits<double>::epsilon());
             hint.bounds = clipper.bounds();
             clipper.generators([&](std::size_t t) {
-              if (dot(disp[t], disp[t]) <= hint.priorCutoffSq) {
-                hint.active.push_back({disp[t], who[t], latticeShift(t)});
+              const auto shift = latticeShift(t);
+              if (dot(disp[t], disp[t]) <= hint.priorCutoffSq ||
+                  (vacuumMask != 0 && hasVacuumShift(shift))) {
+                hint.active.push_back({disp[t], who[t], shift});
               }
             });
             if (hint.active.empty()) {
