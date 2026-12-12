@@ -156,9 +156,20 @@ std::vector<int> findDDC(const std::vector<std::vector<int>> &rings,
 /** Proof that the reported number of equatorial rings is maximum.
  *  method 1: the mutual-conflict graph is the line graph of a bipartite
  *  graph, and a matching equals a König cover.
- *  method 2: each connected component was solved by branch-and-bound. The
- *  cover is a clique partition (an upper bound). When it equals the set,
- *  that partition is the certificate; otherwise the exhausted search is.
+ *  method 2: a component was solved by branch-and-bound. The cover is a
+ *  clique partition (an upper bound). When it equals the set, that
+ *  partition is the certificate; otherwise the exhausted search is.
+ *  method 3: no component needed that search. A declined component of more
+ *  than 20 vertices took an exact bounded path. A bipartite component of
+ *  at most 512 vertices takes the full König path, including the repair
+ *  walk when the rank-greedy set is short of the maximum. A bipartite
+ *  component of 513 to 4096 vertices uses that matching only when the
+ *  rank-greedy set is already maximum; a short greedy set falls back to
+ *  branch-and-bound. A non-bipartite component is treewidth DP when it has
+ *  at most 512 vertices and minimum-degree elimination width at most 11.
+ *  The König and DP sets are the lexicographically least maximum set in
+ *  rank order. Components of 20 or fewer vertices, bipartite components
+ *  past 4096 vertices, and every other declined component stay on method 2.
  */
 struct PackingCertificate {
   int cages = 0;
@@ -201,12 +212,31 @@ struct EquatorChoice {
 
 void releaseEquatorOverflow();
 
+//! Lexicographically least maximum independent set of @a adj.
+//! A bipartite graph of at most 512 vertices is a König matching, and the
+//! repair walk when the rank-greedy set is short of the maximum. From 513
+//! to 4096 vertices that matching is used only when the greedy set is
+//! already maximum. A non-bipartite graph uses treewidth DP when the
+//! minimum-degree elimination width is at most 11 and the graph has at
+//! most 512 vertices. The dense matrix for that DP is allocated only after
+//! the 512 check. Returns false otherwise. @a elimWidth is 0 on the
+//! bipartite path.
+bool eq9BoundedMis(const std::vector<std::vector<int>> &adj, std::vector<int> &picked,
+                   int &elimWidth);
+
 //! Maximum set of mutually non-conflicting equatorial rings. @a periph[i].n
 //! is 0 when ring i is not a candidate. The returned ids are a maximum
 //! packing; @a certificate is filled when non-null.
 [[nodiscard]] std::vector<int>
 maximumEquators(const std::vector<EquatorChoice> &periph,
                 const std::vector<int> &order, PackingCertificate *certificate);
+
+//! As maximumEquators. mode 0 is that solver. mode 1 keeps branch-and-bound
+//! for every component the line-graph matching declines.
+[[nodiscard]] std::vector<int>
+maximumEquatorsMode(const std::vector<EquatorChoice> &periph,
+                    const std::vector<int> &order, PackingCertificate *certificate,
+                    int mode);
 
 //! As findDDC, reusing an index the caller has already built. When
 //! @a certificate is given it receives the matching or search bound.

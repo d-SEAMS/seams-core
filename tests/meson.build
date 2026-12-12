@@ -103,6 +103,7 @@ test_sources = {
   'keep_axial_name': 'test_keep_axial_name.cpp',
   'basal_needle': 'test_basal_needle.cpp',
   'ddc_copies': 'test_ddc_copies.cpp',
+  'eq9_cover': 'test_eq9_cover.cpp',
   'hc_template': 'test_hc_template.cpp',
   'avx_gemm': 'test_avx_gemm.cpp',
   'ylm_fallback': 'test_ylm_fallback.cpp',
@@ -590,6 +591,19 @@ executable('bench_ddc_ladder', 'bench_ddc_ladder.cpp',
   link_args: _test_link_args,
   include_directories: _incdirs,
   build_rpath: '$ORIGIN/../src')
+
+executable('bench_eq9_cover', 'bench_eq9_cover.cpp',
+  dependencies: [yds_dep],
+  cpp_args: _args,
+  link_args: _test_link_args,
+  include_directories: _incdirs,
+  build_rpath: '$ORIGIN/../src')
+
+# The brute-lex block in src/eq9_cover.cpp. It is not part of libyodaLib.
+test('eq9_selftest',
+  executable('eq9_selftest', '../src/eq9_cover.cpp',
+    cpp_args: _args + ['-DEQ9_SELFTEST'],
+    include_directories: _incdirs))
 
 executable('bench_pool_audit', 'bench_pool_audit.cpp',
   dependencies: [yds_dep],

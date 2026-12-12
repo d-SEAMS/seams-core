@@ -2003,9 +2003,20 @@ void misSelfTest() {
   std::fprintf(stderr, "mis-selftest ok\n");
 }
 
+namespace ring {
+bool eq9BoundedMis(const std::vector<std::vector<int>> &adj, std::vector<int> &picked,
+                   int &elimWidth);
+}
+
 std::vector<int> ring::maximumEquators(const std::vector<ring::EquatorChoice> &periph,
                                        const std::vector<int> &order,
                                        ring::PackingCertificate *certificate) {
+  return ring::maximumEquatorsMode(periph, order, certificate, 0);
+}
+
+std::vector<int> ring::maximumEquatorsMode(const std::vector<ring::EquatorChoice> &periph,
+                                           const std::vector<int> &order,
+                                           ring::PackingCertificate *certificate, int mode) {
   RowSpillGuard spillGuard;
   static int selfTested = 0;
   if (selfTested == 0 && std::getenv("DSEAMS_MIS_SELFTEST") != nullptr) {
@@ -2071,6 +2082,7 @@ std::vector<int> ring::maximumEquators(const std::vector<ring::EquatorChoice> &p
   int matchSum = 0;
   int coverSum = 0;
   bool anySearch = false;
+  bool usedBounded = false;
   bool allSolved = true;
   int nDropped = 0;
   struct Comp {
@@ -2120,6 +2132,9 @@ std::vector<int> ring::maximumEquators(const std::vector<ring::EquatorChoice> &p
   });
   gPackParts.conf_ms =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  // One local-index map for every declined component. A fresh buffer of all
+  // candidates per component would grow with components times candidates.
+  std::vector<int> localAt;
   for (Comp &comp : comps) {
     const auto orderStart = std::chrono::steady_clock::now();
     std::sort(comp.mem.begin(), comp.mem.end(), [&](int a, int b) {
@@ -2140,6 +2155,146 @@ std::vector<int> ring::maximumEquators(const std::vector<ring::EquatorChoice> &p
       matchSum += partMatch;
       coverSum += partCover;
       continue;
+    }
+    // Components of 20 vertices or fewer stay on the branch-and-bound search.
+    // A larger bipartite component uses a König matching: the repair walk
+    // runs through 512 vertices, and from there through 4096 only when the
+    // rank-greedy set is already maximum. A non-bipartite component uses
+    // treewidth DP when the elimination width is at most 11 and the component
+    // has at most 512 vertices. mode 1 is the search the benchmark times.
+    if (mode != 1 && static_cast<int>(comp.mem.size()) > 20) {
+      const int mComp = static_cast<int>(comp.mem.size());
+      // Past 4096 the search below is the fallback, so this map is not filled.
+      if (mComp <= 4096) {
+      if (localAt.size() != conf.size()) {
+        localAt.assign(conf.size(), -1);
+      }
+      std::vector<int> &at = localAt;
+      for (int local = 0; local < mComp; local++) {
+        at[static_cast<std::size_t>(comp.mem[static_cast<std::size_t>(local)])] = local;
+      }
+      // Bipartite components whose rank-greedy set is certified by one
+      // matching scan (grids) skip the adjacency copy. An odd cycle falls
+      // through to the treewidth solver.
+      bool certified = false;
+      std::vector<int> greedyLocal;
+      {
+        std::vector<int> color(static_cast<std::size_t>(mComp), -1);
+        std::vector<int> queue(static_cast<std::size_t>(mComp));
+        bool bipartite = true;
+        for (int source = 0; source < mComp && bipartite; source++) {
+          if (color[static_cast<std::size_t>(source)] >= 0) {
+            continue;
+          }
+          color[static_cast<std::size_t>(source)] = 0;
+          int head = 0;
+          int tail = 0;
+          queue[static_cast<std::size_t>(tail++)] = source;
+          while (head < tail && bipartite) {
+            const int vertex = queue[static_cast<std::size_t>(head++)];
+            const Row &row = conf[static_cast<std::size_t>(comp.mem[static_cast<std::size_t>(vertex)])];
+            for (int slot = 0; slot < row.n; slot++) {
+              const int other = at[static_cast<std::size_t>(row[slot])];
+              if (other < 0) {
+                continue;
+              }
+              if (color[static_cast<std::size_t>(other)] < 0) {
+                color[static_cast<std::size_t>(other)] = 1 - color[static_cast<std::size_t>(vertex)];
+                queue[static_cast<std::size_t>(tail++)] = other;
+              } else if (color[static_cast<std::size_t>(other)] ==
+                         color[static_cast<std::size_t>(vertex)]) {
+                bipartite = false;
+                break;
+              }
+            }
+          }
+        }
+        if (bipartite) {
+          std::vector<char> blocked(static_cast<std::size_t>(mComp), 0);
+          for (int vertex = 0; vertex < mComp; vertex++) {
+            if (blocked[static_cast<std::size_t>(vertex)] != 0) {
+              continue;
+            }
+            greedyLocal.push_back(vertex);
+            blocked[static_cast<std::size_t>(vertex)] = 1;
+            const Row &row =
+                conf[static_cast<std::size_t>(comp.mem[static_cast<std::size_t>(vertex)])];
+            for (int slot = 0; slot < row.n; slot++) {
+              const int other = at[static_cast<std::size_t>(row[slot])];
+              if (other >= 0) {
+                blocked[static_cast<std::size_t>(other)] = 1;
+              }
+            }
+          }
+          std::vector<char> used(static_cast<std::size_t>(mComp), 0);
+          int scanned = 0;
+          for (int vertex = 0; vertex < mComp; vertex++) {
+            if (used[static_cast<std::size_t>(vertex)] != 0) {
+              continue;
+            }
+            const Row &row =
+                conf[static_cast<std::size_t>(comp.mem[static_cast<std::size_t>(vertex)])];
+            for (int slot = 0; slot < row.n; slot++) {
+              const int other = at[static_cast<std::size_t>(row[slot])];
+              if (other < 0 || other == vertex || used[static_cast<std::size_t>(other)] != 0) {
+                continue;
+              }
+              used[static_cast<std::size_t>(vertex)] = 1;
+              used[static_cast<std::size_t>(other)] = 1;
+              scanned++;
+              break;
+            }
+          }
+          certified = static_cast<int>(greedyLocal.size()) + scanned == mComp;
+        }
+      }
+      bool tookBounded = false;
+      if (certified) {
+        usedBounded = true;
+        picked.clear();
+        picked.reserve(greedyLocal.size());
+        for (const int local : greedyLocal) {
+          picked.push_back(comp.mem[static_cast<std::size_t>(local)]);
+        }
+        take.insert(take.end(), picked.begin(), picked.end());
+        matchSum += static_cast<int>(picked.size());
+        coverSum += static_cast<int>(picked.size());
+        tookBounded = true;
+      } else {
+        std::vector<std::vector<int>> adj(static_cast<std::size_t>(mComp));
+        for (int local = 0; local < mComp; local++) {
+          const int global = comp.mem[static_cast<std::size_t>(local)];
+          const Row &row = conf[static_cast<std::size_t>(global)];
+          for (int slot = 0; slot < row.n; slot++) {
+            const int other = at[static_cast<std::size_t>(row[slot])];
+            if (other > local) {
+              adj[static_cast<std::size_t>(local)].push_back(other);
+              adj[static_cast<std::size_t>(other)].push_back(local);
+            }
+          }
+        }
+        std::vector<int> localPicked;
+        int elimWidth = -1;
+        if (ring::eq9BoundedMis(adj, localPicked, elimWidth)) {
+          usedBounded = true;
+          picked.clear();
+          picked.reserve(localPicked.size());
+          for (const int local : localPicked) {
+            picked.push_back(comp.mem[static_cast<std::size_t>(local)]);
+          }
+          take.insert(take.end(), picked.begin(), picked.end());
+          matchSum += static_cast<int>(picked.size());
+          coverSum += static_cast<int>(picked.size());
+          tookBounded = true;
+        }
+      }
+      for (int local = 0; local < mComp; local++) {
+        at[static_cast<std::size_t>(comp.mem[static_cast<std::size_t>(local)])] = -1;
+      }
+      if (tookBounded) {
+        continue;
+      }
+      }
     }
     anySearch = true;
     const auto searchStart = std::chrono::steady_clock::now();
@@ -2171,7 +2326,7 @@ std::vector<int> ring::maximumEquators(const std::vector<ring::EquatorChoice> &p
     certificate->edges = nEdges;
     certificate->components = nComp;
     certificate->dropped = nDropped;
-    certificate->method = anySearch ? 2 : 1;
+    certificate->method = anySearch ? 2 : (usedBounded ? 3 : 1);
     certificate->tight = allSolved && coverSum == cages;
     certificate->milliseconds =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

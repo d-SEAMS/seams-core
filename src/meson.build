@@ -59,6 +59,7 @@ ydslib_sources = files(
   'steinhardt_parallel.cpp',
   'topo_bulk.cpp',
   'cage_pack.cpp',
+  'eq9_cover.cpp',
   'voronoi_qlm.cpp',
   'structure_desc.cpp',
   'topo_one_dim.cpp',
