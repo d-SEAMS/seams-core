@@ -155,13 +155,17 @@ size variables use the weighted gyration tensor instead. With weights
 \[
 G = \frac{1}{W} \sum_i q_i (u_i - c)(u_i - c)^\top, \qquad
 R_g^2 = \operatorname{tr} G, \qquad
-V = \tfrac{4\pi}{3}\, 5^{3/2} \sqrt{\det G}.
+V = \tfrac{4\pi}{3}\, 5^{3/2} \sqrt{\det G}, \qquad
+e_2 = \tfrac{1}{2}\Bigl((\operatorname{tr} G)^2 - \operatorname{tr}(G^2)\Bigr).
 \]
 
 \(V\) is the volume of the uniform solid ellipsoid with gyration tensor
-\(G\). ~arg = -1~ gives every selected atom \(q_i = 1\); ~arg = 0~ or a
-ring size gives \(q_i = p_i\), the soft ring participation above, so the
-size follows the atoms that sit on rings. The gradients are
+\(G\), and \(e_2\) (~SEAMS_CV_GYRATION_E2~, in angstrom to the fourth)
+is the sum of pairwise products of the eigenvalues of \(G\). ~arg = -1~
+gives every selected atom \(q_i = 1\); ~arg = 0~ or a ring size gives
+\(q_i = p_i\), the soft ring participation above, so the size follows
+the atoms that sit on rings. With \(m_i = (\operatorname{tr} G)(u_i - c) - G(u_i - c)\),
+the gradients are
 
 \[
 \frac{\partial R_g^2}{\partial u_i} = \frac{2 q_i (u_i - c)}{W}, \qquad
@@ -171,22 +175,29 @@ size follows the atoms that sit on rings. The gradients are
 \frac{\partial V}{\partial u_i} = \frac{V q_i}{W}\, G^{-1}(u_i - c), \qquad
 \frac{\partial V}{\partial q_i} = \frac{V}{2W}\Bigl((u_i - c)^\top G^{-1} (u_i - c) - 3\Bigr),
 \]
+\[
+\frac{\partial e_2}{\partial u_i} = \frac{2 q_i m_i}{W}, \qquad
+\frac{\partial e_2}{\partial q_i} = \frac{(u_i - c)^\top m_i - 2 e_2}{W},
+\]
 
 and \(\partial q_i / \partial x\) runs back through the ring weights to
 the bond weights. The positions \(u_i\) are unwrapped along the listed
 bonds from the first selected atom, so a cluster that straddles the
 cell boundary is measured whole.
 
-These two are not polynomials in the pair weights, and they are smooth
-only where three conditions hold. The selection must be compact: in
-some periodic image its atoms are all closer to each other than half the
-narrowest cell width. Every bond step and every placement then lands on
-that image, whatever the graph, so the \(u_i\) are smooth functions of
-the coordinates and a fresh rebuild gives the same value. The total weight \(W\) must be positive: \(R_g^2\) and \(V\) do
-not depend on the scale of the \(q_i\), so they do not tend to 0 as
-\(W\) does, and at \(W = 0\) they are 0. For \(V\), \(\det G\) must be
-positive: where the cluster becomes flat \(V\) is continuous but in
-general not differentiable. Where these hold, \(R_g^2\) and \(V\) are as
+These three are not polynomials in the pair weights, and they are smooth
+only where the following conditions hold. The selection must be compact:
+in some periodic image its atoms are all closer to each other than half
+the narrowest cell width. Every bond step and every placement then lands
+on that image, whatever the graph, so the \(u_i\) are smooth functions of
+the coordinates and a fresh rebuild gives the same value. The total
+weight \(W\) must be positive: \(R_g^2\), \(V\) and \(e_2\) do not depend
+on the scale of the \(q_i\), so they do not tend to 0 as \(W\) does, and
+at \(W = 0\) they are 0. For \(V\), \(\det G\) must also be positive:
+where the cluster becomes flat \(V\) is continuous but in general not
+differentiable. Because \(e_2\) is a polynomial in \(G\), it stays smooth
+on a flat cluster and keeps a nonzero gradient when an in-plane motion
+changes the extent. Where these hold, \(R_g^2\), \(V\) and \(e_2\) are as
 smooth as the weights \(q_i\), which with ~arg = -1~ is \(C^\infty\).
 
 * Soft states

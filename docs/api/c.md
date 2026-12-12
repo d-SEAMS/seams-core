@@ -3300,7 +3300,7 @@ Example: `docs/examples/c_api_tour.c`
 
 ### seams_cv_kind
 
-Purpose: @brief Collective variable evaluated by seams_cv_value(). Ring sizes in arg are 0 (every size) or 3 through the workspace's max_ring. The ring kinds and the hexagon pairs are polynomials in the bond weights, as smooth as the switch of seams_switch_rational(). The gyration kinds are smooth only for a compact selection of positive total weight, and the volume is in general not differentiable where the cluster becomes flat; seams_cv_value() gives the conditions. A state is as smooth as the variables its clauses read. Declared in include/seams.h.
+Purpose: @brief Collective variable evaluated by seams_cv_value(). Ring sizes in arg are 0 (every size) or 3 through the workspace's max_ring. The ring kinds and the hexagon pairs are polynomials in the bond weights, as smooth as the switch of seams_switch_rational(). The gyration kinds are smooth only for a compact selection of positive total weight, and the volume is in general not differentiable where the cluster becomes flat. The pairwise eigenvalue product stays smooth on that flat cluster. seams_cv_value() gives the conditions. A state is as smooth as the variables its clauses read. Declared in include/seams.h.
 
 Parameters: none
 

@@ -1044,9 +1044,10 @@ TEST_CASE("soft states compose and their gradients match central differences",
   api.rebuild(0.4);
   const double six = api.value(SEAMS_CV_RING_COUNT, 6);
   const double rg2 = api.value(SEAMS_CV_GYRATION_RG2, -1);
+  const double e2 = api.value(SEAMS_CV_GYRATION_E2, 6);
   const double pairs = api.value(SEAMS_CV_HEX_BASAL_PAIRS, 0);
   // State 0: many six-rings and a compact cluster. State 1: not state 0.
-  // State 2: state 0 and some basal pairs.
+  // State 2: state 0 and some basal pairs. State 3: six-ring gyration e2.
   REQUIRE(seams_cv_state_clause(api.cv, 0, SEAMS_CV_RING_COUNT, 6, six - 0.5, 1.0, 1) ==
           SEAMS_OK);
   REQUIRE(seams_cv_state_clause(api.cv, 0, SEAMS_CV_GYRATION_RG2, -1, rg2 + 0.3, 0.5, 0) ==
@@ -1055,21 +1056,24 @@ TEST_CASE("soft states compose and their gradients match central differences",
   REQUIRE(seams_cv_state_clause(api.cv, 2, SEAMS_CV_STATE, 0, 0.0, 0.0, 1) == SEAMS_OK);
   REQUIRE(seams_cv_state_clause(api.cv, 2, SEAMS_CV_HEX_BASAL_PAIRS, 0, pairs - 0.2, 0.4, 1) ==
           SEAMS_OK);
-  REQUIRE(seams_cv_state_clause(api.cv, 4, SEAMS_CV_STATE, 0, 0.0, 0.0, 1) ==
+  REQUIRE(seams_cv_state_clause(api.cv, 3, SEAMS_CV_GYRATION_E2, 6, e2 - 1.0, 2.0, 1) ==
+          SEAMS_OK);
+  REQUIRE(seams_cv_state_clause(api.cv, 5, SEAMS_CV_STATE, 0, 0.0, 0.0, 1) ==
           SEAMS_ERR_RANGE);
-  REQUIRE(seams_cv_state_clause(api.cv, 3, SEAMS_CV_STATE, 3, 0.0, 0.0, 1) ==
+  REQUIRE(seams_cv_state_clause(api.cv, 4, SEAMS_CV_STATE, 4, 0.0, 0.0, 1) ==
           SEAMS_ERR_RANGE);
-  REQUIRE(seams_cv_state_clause(api.cv, 3, SEAMS_CV_RING_COUNT, 6, 1.0, 0.0, 1) ==
+  REQUIRE(seams_cv_state_clause(api.cv, 4, SEAMS_CV_RING_COUNT, 6, 1.0, 0.0, 1) ==
           SEAMS_ERR_RANGE);
 
   std::vector<double> grad;
   const std::vector<double> chi = api.states(&grad);
-  REQUIRE(chi.size() == 3);
+  REQUIRE(chi.size() == 4);
   const double logistic0 = 1.0 / (1.0 + std::exp(-0.5));
   const double logistic1 = 1.0 - 1.0 / (1.0 + std::exp(-(-0.3 / 0.5)));
   REQUIRE(std::abs(chi[0] - logistic0 * logistic1) < 1e-12);
   REQUIRE(std::abs(chi[0] + chi[1] - 1.0) < 1e-14);
   REQUIRE(std::abs(chi[2] - chi[0] / (1.0 + std::exp(-0.5))) < 1e-12);
+  REQUIRE(std::abs(chi[3] - logistic0) < 1e-12);
   const std::size_t dim = 3 * cluster.n;
   for (std::size_t k = 0; k < chi.size(); ++k) {
     std::vector<double> row(grad.begin() + static_cast<std::ptrdiff_t>(k * dim),
@@ -1296,6 +1300,12 @@ TEST_CASE("exactly and nearly planar clusters have zero volume and a matching gr
       INFO("component " << c << " fd " << fd[c]);
       REQUIRE(std::abs(fd[c]) < 1e-8);
     }
+    const double e2 = api.value(SEAMS_CV_GYRATION_E2, -1, &grad);
+    REQUIRE(e2 > 0.0);
+    REQUIRE(std::abs(*std::max_element(grad.begin(), grad.end(), [](double a, double b) {
+              return std::abs(a) < std::abs(b);
+            })) > 1.0);
+    checkGradient(api, SEAMS_CV_GYRATION_E2, -1, "e2, oblique planar hexagon");
   }
 }
 
