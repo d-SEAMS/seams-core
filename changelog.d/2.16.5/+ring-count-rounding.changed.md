@@ -1,0 +1,1 @@
+A stored ring count of length 3 to 6 is a Neumaier compensated sum in double, rounded once. The bits do not depend on the width of long double. The published ice Ih frame stays 223.25918830373843 with chemfiles and 223.25918830373865 without it.

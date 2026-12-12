@@ -1665,15 +1665,24 @@ SEAMS_API void seams_cv_destroy(seams_cv *cv);
  * cell is unchanged, and every atom type is unchanged; so does a gyration
  * value of a compact selection (see seams_cv_value()). A type change marks
  * the selection stale. The ring and shortcut searches are bounded by the
- * ring size. When max_ring is at most 6 and listing the cycles would pass
- * 20000000 ring-search steps or 2000000 candidate rings, the cycles are
- * not stored and a ring count is the sum of the weight of every simple
- * cycle. A ring-atom value, a hexagon-pair value, a ring-weighted gyration
- * value, or a ring-count gradient then returns ::SEAMS_ERR_RANGE and the
- * message names 2000000 rings. Above max_ring 6 those listing limits, and
- * a shortcut search that would pass 20000000 steps or 2000000 paths, are
- * ::SEAMS_ERR_RANGE and the message names that limit. Rings and paths are
- * not dropped. seams_cv_needs_rebuild() reports when the
+ * ring size. Each cycle is grown once, from its lowest-index atom, as two
+ * vertex-disjoint paths no longer than half the ring. With D the largest
+ * degree in the list and L = floor(max_ring / 2), one root may take
+ * sum_{k=1}^{L} D^k path steps and at most the smaller of the square of
+ * that sum and max_ring squared times that sum cycles. Passing either
+ * stores no cycles, and the message names that limit and that root atom.
+ * When max_ring is at most 6 the ring count is one rounding of a Neumaier
+ * compensated sum, in double, of the stored weights. A complete graph
+ * whose closed-form cycle count or simple-path node count would pass that
+ * same budget is refused before the search; when max_ring is at most 6
+ * that refusal also stores no cycles and the message names the budget.
+ * A ring-atom value, a hexagon-pair value, a ring-weighted gyration
+ * value, or a ring-count gradient then returns ::SEAMS_ERR_RANGE and
+ * repeats that message. Above max_ring 6 those listing limits, and a
+ * shortcut search on one ring that would pass its degree-and-ring visit
+ * budget, are ::SEAMS_ERR_RANGE and the message names that limit. Rings
+ * and paths are not dropped. Hexagon pairs are indexed by vertex pair at
+ * every frame size. seams_cv_needs_rebuild() reports when the
  * topology no longer matches the frame, and seams_cv_value() then refuses
  * the frame.
  * @param cv Workspace handle.
@@ -1808,7 +1817,9 @@ SEAMS_API seams_status seams_cv_topology(const seams_cv *cv, size_t *n_edges,
  * ::SEAMS_ERR_RANGE, and neither value nor grad is written. On a summed
  * ring count, a ring-atom value, a hexagon-pair value, a ring-weighted
  * gyration, or a ring-count gradient is ::SEAMS_ERR_RANGE and the message
- * names 2000000 rings; the ring count itself is still returned.
+ * names the per-root degree limit and the root atom, or the cycle budget
+ * when the complete graph was refused before the search; the ring count
+ * itself is still returned.
  * @param cv Workspace handle after seams_cv_rebuild().
  * @param sys Frame with the atom count and cell of the rebuild.
  * @param kind A ::seams_cv_kind code.

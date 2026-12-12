@@ -30,7 +30,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <limits>
+#include <sstream>
 #include <memory>
 #include <random>
 #include <set>
@@ -520,8 +522,9 @@ TEST_CASE("weights of one reproduce the primitive rings and the HC basal test",
     }
   }
 
-  const smooth::Topology topo = smooth::buildTopology(rows, 6);
+  smooth::Topology topo = smooth::buildTopology(rows, 6);
   const std::vector<double> ones(topo.edges.size(), 1.0);
+  smooth::indexHexPairs(topo, ones);
   const std::vector<double> w = smooth::ringWeights(topo, ones);
   std::set<std::vector<int>> soft;
   for (int r = 0; r < topo.ringCount(); ++r) {
@@ -1312,9 +1315,9 @@ TEST_CASE("exactly and nearly planar clusters have zero volume and a matching gr
 TEST_CASE("a dense neighbour graph stops at the ring-search limit", "[smooth_cv][limits]") {
   // Eight mutually bonded atoms are inside the budget. Every triangle has
   // weight 1 and every longer cycle has a chord, so the ring count is
-  // C(8, 3) = 56. Thirty-two mutually bonded atoms with max_ring 7 would
-  // visit more than 20000000 ring-search steps; the rebuild names that
-  // limit and does not return a partial count.
+  // C(8, 3) = 56. Thirty-two mutually bonded atoms with max_ring 7 hold
+  // more cycles than the per-root degree-and-ring budget; the rebuild
+  // names that limit and does not return a partial count.
   auto clique = [](int n, double spacing) {
     Frame f;
     f.n = static_cast<std::size_t>(n);
@@ -1345,8 +1348,16 @@ TEST_CASE("a dense neighbour graph stops at the ring-search limit", "[smooth_cv]
   REQUIRE(rc == SEAMS_ERR_RANGE);
   REQUIRE(value == 1.0);
   const std::string msg = seams_last_error_message();
-  REQUIRE(msg.find("20000000") != std::string::npos);
-  REQUIRE(msg.find("steps") != std::string::npos);
+  // D = 31, L = 3, step sum S = 31 + 31^2 + 31^3, cycle budget min(S^2, 49 S).
+  std::int64_t term = 1;
+  std::int64_t steps = 0;
+  for (int k = 0; k < 3; ++k) {
+    term *= 31;
+    steps += term;
+  }
+  const std::int64_t budget = std::min(steps * steps, static_cast<std::int64_t>(49) * steps);
+  REQUIRE(msg.find(std::to_string(budget)) != std::string::npos);
+  REQUIRE(msg.find("rings") != std::string::npos);
   double kept = -1.0;
   REQUIRE(seams_cv_value(api.cv, api.sys, SEAMS_CV_RING_COUNT, 0, &kept, nullptr, 0) ==
           SEAMS_ERR_STATE);
@@ -1497,10 +1508,10 @@ TEST_CASE("a ring count past the search limit is the exact cycle sum", "[smooth_
   REQUIRE(listed.value(SEAMS_CV_RING_COUNT, 0) ==
           static_cast<double>(expect[3] + expect[4] + expect[5] + expect[6]));
 
-  // Thirty-two mutually bonded atoms. max_ring 6 makes the complete-graph
-  // path count 31*30*29*28*27 = 20389320, past 20000000 steps, so the base
-  // rebuild is SEAMS_ERR_RANGE. Every chord has weight 1, so only the
-  // C(32, 3) = 4960 triangles survive.
+  // Thirty-two mutually bonded atoms. max_ring 6 makes the closed-form
+  // cycle count larger than the per-root degree-and-ring budget, so the
+  // frame is summed and stores no rings. Every chord has weight 1, so only
+  // the C(32, 3) = 4960 triangles survive.
   Frame dense;
   dense.n = 32;
   for (int i = 0; i < 32; ++i) {
@@ -1530,7 +1541,14 @@ TEST_CASE("a ring count past the search limit is the exact cycle sum", "[smooth_
   REQUIRE(atoms == SEAMS_ERR_RANGE);
   REQUIRE(kept == 1.0);
   const std::string msg = seams_last_error_message();
-  REQUIRE(msg.find("2000000") != std::string::npos);
+  std::int64_t term = 1;
+  std::int64_t steps = 0;
+  for (int k = 0; k < 3; ++k) {
+    term *= 31;
+    steps += term;
+  }
+  const std::int64_t budget = std::min(steps * steps, static_cast<std::int64_t>(36) * steps);
+  REQUIRE(msg.find(std::to_string(budget)) != std::string::npos);
   REQUIRE(msg.find("rings") != std::string::npos);
   std::vector<double> grad(3 * dense.n, 7.0);
   double count = 1.0;
@@ -1544,9 +1562,9 @@ TEST_CASE("a ring count past the search limit is the exact cycle sum", "[smooth_
 
 TEST_CASE("a complete graph past the step budget has the triangle count",
           "[smooth_cv][limits]") {
-  // Eighty-four mutually bonded atoms. The complete-graph path count
-  // 83*82*81*80*79 is far past 20000000 steps, so the frame is summed and
-  // stores no rings. Every chord has weight 1, so the count is C(84, 3)
+  // Eighty-four mutually bonded atoms. The closed-form cycle count is past
+  // the per-root degree-and-ring budget, so the frame is summed and stores
+  // no rings. Every chord has weight 1, so the count is C(84, 3)
   // and does not depend on the step cap. The join supplies that count.
   Frame dense;
   dense.n = 84;
@@ -1578,7 +1596,15 @@ TEST_CASE("a complete graph past the step budget has the triangle count",
   REQUIRE(atoms == SEAMS_ERR_RANGE);
   REQUIRE(kept == 1.0);
   const std::string msg = seams_last_error_message();
-  REQUIRE(msg.find("2000000") != std::string::npos);
+  std::int64_t term = 1;
+  std::int64_t steps = 0;
+  for (int k = 0; k < 3; ++k) {
+    term *= 83;
+    steps += term;
+  }
+  const std::int64_t budget = std::min(steps * steps, static_cast<std::int64_t>(36) * steps);
+  REQUIRE(msg.find(std::to_string(budget)) != std::string::npos);
+  REQUIRE(msg.find("rings") != std::string::npos);
   std::vector<double> grad(3 * dense.n, 7.0);
   double count = 1.0;
   const seams_status differentiated =
@@ -1593,8 +1619,8 @@ TEST_CASE("fractional chords on the summed path match the stored rings",
   // A pentagon with a chord at ring distance 2 and a hexagon with a chord
   // at ring distance 3. Each bond lies in (d0, d_on), so the switch is
   // strictly between 0 and 1, and every other pair is past d_max + skin.
-  // A disjoint 32-clique makes the path count 31*30*29*28*27 = 20389320,
-  // past 20000000 steps, so the joined frame is summed. The clique is
+  // A disjoint 32-clique makes the closed-form cycle count larger than the
+  // per-root degree-and-ring budget, so the joined frame is summed. The clique is
   // inside d0, adds C(32, 3) = 4960 triangles, and shares no bond with the
   // cluster. kSummedStoredAbs is the absolute tolerance of that summed
   // count against the stored-ring count of the cluster alone.
@@ -2463,10 +2489,11 @@ void checkPublished(const std::string &path, const PublishedFrame &frame) {
 }  // namespace
 
 TEST_CASE("published frames keep the naive-sum ring counts", "[smooth_cv]") {
-  // develop frame 1, type 1, the double sum of stored ring weights.
+  // develop frame 1, type 1. The stored weights are a Neumaier sum in
+  // double, rounded once. The printed digits are that rounding.
 #ifdef SEAMS_HAS_CHEMFILES
-  const PublishedFrame ice1h{"traj/ice1h.lammpstrj", "0", "0", "0", "223.25918830373857",
-                             "223.25918830373857"};
+  const PublishedFrame ice1h{"traj/ice1h.lammpstrj", "0", "0", "0", "223.25918830373843",
+                             "223.25918830373843"};
 #else
   const PublishedFrame ice1h{"traj/ice1h.lammpstrj", "0", "0", "0", "223.25918830373865",
                              "223.25918830373865"};
@@ -2634,4 +2661,307 @@ TEST_CASE("dense crystal ring counts refuse frames above the atom cap", "[smooth
   for (int slot = 0; slot <= 6; ++slot) {
     REQUIRE(sameBits(alg[static_cast<std::size_t>(slot)], join[static_cast<std::size_t>(slot)]));
   }
+}
+
+Frame cubicIceCell() {
+  seams_system *sys = seams_system_create();
+  REQUIRE(sys != nullptr);
+  REQUIRE(seams_system_read(sys, "traj/cubic-real-7.fixture.lammpstrj", 1, -1) == SEAMS_OK);
+  std::size_t n = 0;
+  REQUIRE(seams_system_natoms(sys, &n) == SEAMS_OK);
+  Frame cell;
+  cell.n = n;
+  cell.xyz.resize(3 * n);
+  REQUIRE(seams_system_positions(sys, cell.xyz.data(), cell.xyz.size()) == SEAMS_OK);
+  REQUIRE(seams_system_box(sys, cell.box9, 9) == SEAMS_OK);
+  seams_system_destroy(sys);
+  return cell;
+}
+
+Frame tileFrame(const Frame &cell, int nrep) {
+  const double ox = cell.box9[0];
+  const double oy = cell.box9[1];
+  const double oz = cell.box9[2];
+  const double lx = cell.box9[3];
+  const double ly = cell.box9[4];
+  const double lz = cell.box9[5];
+  Frame tiled;
+  tiled.n = cell.n * static_cast<std::size_t>(nrep) * static_cast<std::size_t>(nrep) *
+            static_cast<std::size_t>(nrep);
+  tiled.xyz.resize(3 * tiled.n);
+  std::size_t w = 0;
+  for (int ix = 0; ix < nrep; ++ix) {
+    for (int iy = 0; iy < nrep; ++iy) {
+      for (int iz = 0; iz < nrep; ++iz) {
+        for (std::size_t a = 0; a < cell.n; ++a) {
+          tiled.xyz[w++] = cell.xyz[3 * a] - ox + static_cast<double>(ix) * lx;
+          tiled.xyz[w++] = cell.xyz[3 * a + 1] - oy + static_cast<double>(iy) * ly;
+          tiled.xyz[w++] = cell.xyz[3 * a + 2] - oz + static_cast<double>(iz) * lz;
+        }
+      }
+    }
+  }
+  tiled.box9[3] = static_cast<double>(nrep) * lx;
+  tiled.box9[4] = static_cast<double>(nrep) * ly;
+  tiled.box9[5] = static_cast<double>(nrep) * lz;
+  return tiled;
+}
+
+TEST_CASE("a cubic ice tile past the frame step budget keeps the cell value", "[smooth_cv]") {
+  const Frame cell = cubicIceCell();
+  REQUIRE(cell.n == 4096);
+  const Frame tiled = tileFrame(cell, 3);
+  REQUIRE(tiled.n == 110592);
+  Api small(cell, 0.3, 2.6, 6, 12, 3.0, 3.5, 6);
+  Api large(tiled, 0.3, 2.6, 6, 12, 3.0, 3.5, 6);
+  small.rebuild(0.0);
+  large.rebuild(0.0);
+  std::size_t cellEdges = 0;
+  std::size_t cellRings = 0;
+  std::size_t cellPairs = 0;
+  std::size_t tileEdges = 0;
+  std::size_t tileRings = 0;
+  std::size_t tilePairs = 0;
+  REQUIRE(seams_cv_topology(small.cv, &cellEdges, &cellRings, &cellPairs) == SEAMS_OK);
+  REQUIRE(seams_cv_topology(large.cv, &tileEdges, &tileRings, &tilePairs) == SEAMS_OK);
+  REQUIRE(cellRings > 0);
+  REQUIRE(tileRings == 27 * cellRings);
+  REQUIRE(tileEdges == 27 * cellEdges);
+  const double one = small.value(SEAMS_CV_HEX_BASAL_PAIRS, 0);
+  const double many = large.value(SEAMS_CV_HEX_BASAL_PAIRS, 0);
+  INFO("cell " << one << " tile " << many);
+  if (one == 0.0) {
+    REQUIRE(many == 0.0);
+  } else {
+    REQUIRE(std::abs(many / one - 27.0) <= 1e-10);
+  }
+}
+
+TEST_CASE("a body-centred crystal stays inside the per-root degree budget", "[smooth_cv]") {
+  const double a = 2.8665;
+  const double L = 3.0 * a;
+  Frame frame;
+  frame.n = 54;
+  frame.xyz.reserve(3 * frame.n);
+  for (int ix = 0; ix < 3; ++ix) {
+    for (int iy = 0; iy < 3; ++iy) {
+      for (int iz = 0; iz < 3; ++iz) {
+        frame.xyz.insert(frame.xyz.end(), {ix * a, iy * a, iz * a});
+        frame.xyz.insert(frame.xyz.end(), {(ix + 0.5) * a, (iy + 0.5) * a, (iz + 0.5) * a});
+      }
+    }
+  }
+  frame.box9[3] = frame.box9[4] = frame.box9[5] = L;
+  Api api(frame, 0.5, 2.5, 6, 0, 3.3, 3.5, 6);
+  api.rebuild(0.1);
+  const double rings = api.value(SEAMS_CV_RING_COUNT, 0);
+  REQUIRE(std::isfinite(rings));
+  REQUIRE(rings > 0.0);
+  seams_neighbours *nb = nullptr;
+  REQUIRE(seams_neighbours_build(api.sys, 3.6, 0, SEAMS_GRAPH_CUTOFF, &nb) == SEAMS_OK);
+  std::size_t nOff = 0;
+  std::size_t nnz = 0;
+  REQUIRE(seams_neighbours_copy(nb, nullptr, 0, &nOff, nullptr, 0, &nnz) == SEAMS_OK);
+  std::vector<int> off(nOff);
+  std::vector<int> cols(nnz);
+  REQUIRE(seams_neighbours_copy(nb, off.data(), nOff, &nOff, cols.data(), nnz, &nnz) == SEAMS_OK);
+  seams_neighbours_destroy(nb);
+  const int n = static_cast<int>(nOff) - 1;
+  std::vector<std::vector<int>> rows(static_cast<std::size_t>(n));
+  int degree = 0;
+  for (int i = 0; i < n; ++i) {
+    rows[static_cast<std::size_t>(i)].push_back(i);
+    const int span = off[static_cast<std::size_t>(i) + 1] - off[static_cast<std::size_t>(i)];
+    degree = std::max(degree, span);
+    for (int k = off[static_cast<std::size_t>(i)]; k < off[static_cast<std::size_t>(i) + 1]; ++k) {
+      rows[static_cast<std::size_t>(i)].push_back(cols[static_cast<std::size_t>(k)]);
+    }
+  }
+  const smooth::Topology topo = smooth::buildTopology(rows, 6);
+  std::int64_t term = 1;
+  std::int64_t bound = 0;
+  for (int k = 0; k < 3; ++k) {
+    term *= degree;
+    bound += term;
+  }
+  REQUIRE(topo.stepBudget == bound);
+  REQUIRE(topo.maxRootSteps <= topo.stepBudget);
+  REQUIRE(static_cast<std::int64_t>(topo.maxRootRings) <= topo.ringBudget);
+  std::fprintf(stderr,
+               "bcc steps %lld root %d budget %lld headroom %lld rings %d ring_root %d\n",
+               static_cast<long long>(topo.maxRootSteps), topo.maxRootStepAtom,
+               static_cast<long long>(topo.stepBudget),
+               static_cast<long long>(topo.stepBudget - topo.maxRootSteps), topo.maxRootRings,
+               topo.maxRootRingAtom);
+}
+
+Frame readLammps(const std::string &path) {
+  std::ifstream in(path);
+  REQUIRE(in.good());
+  std::string line;
+  int n = 0;
+  double lo[3]{};
+  double hi[3]{};
+  bool sawAtoms = false;
+  while (std::getline(in, line)) {
+    if (line.rfind("ITEM: NUMBER OF ATOMS", 0) == 0) {
+      REQUIRE(static_cast<bool>(std::getline(in, line)));
+      n = std::stoi(line);
+    } else if (line.rfind("ITEM: BOX BOUNDS", 0) == 0) {
+      for (int d = 0; d < 3; ++d) {
+        REQUIRE(static_cast<bool>(std::getline(in, line)));
+        std::istringstream row(line);
+        REQUIRE(static_cast<bool>(row >> lo[d] >> hi[d]));
+      }
+    } else if (line.rfind("ITEM: ATOMS", 0) == 0) {
+      sawAtoms = true;
+      break;
+    }
+  }
+  REQUIRE(sawAtoms);
+  REQUIRE(n > 0);
+  std::vector<std::pair<int, std::array<double, 3>>> rows;
+  rows.reserve(static_cast<std::size_t>(n));
+  for (int i = 0; i < n; ++i) {
+    REQUIRE(static_cast<bool>(std::getline(in, line)));
+    std::istringstream row(line);
+    int id = 0;
+    int type = 0;
+    std::array<double, 3> xyz{};
+    REQUIRE(static_cast<bool>(row >> id >> type >> xyz[0] >> xyz[1] >> xyz[2]));
+    rows.push_back({id, xyz});
+  }
+  std::sort(rows.begin(), rows.end(),
+            [](const auto &a, const auto &b) { return a.first < b.first; });
+  Frame frame;
+  frame.n = static_cast<std::size_t>(n);
+  for (int d = 0; d < 3; ++d) {
+    frame.box9[d] = lo[d];
+    frame.box9[3 + d] = hi[d] - lo[d];
+  }
+  frame.xyz.reserve(3 * frame.n);
+  for (const auto &row : rows) {
+    frame.xyz.push_back(row.second[0]);
+    frame.xyz.push_back(row.second[1]);
+    frame.xyz.push_back(row.second[2]);
+  }
+  return frame;
+}
+
+TEST_CASE("the ice interface returns rings at neighbour skins 0, 0.5 and 1", "[smooth_cv]") {
+  const Frame frame = readLammps("traj/interface_f0.lammpstrj");
+  REQUIRE(frame.n == 864);
+  for (const double skin : {0.0, 0.5, 1.0}) {
+    Api api(frame, 0.3, 2.6, 6, 12, 3.0, 3.5, 6);
+    api.rebuild(skin);
+    const double counted = api.value(SEAMS_CV_RING_COUNT, 6);
+    REQUIRE(std::isfinite(counted));
+    REQUIRE(counted > 0.0);
+    if (skin == 0.0) {
+      const double basal = api.value(SEAMS_CV_HEX_BASAL_PAIRS, 0);
+      REQUIRE(std::isfinite(basal));
+    }
+    const double cutoff = 3.5 + skin;
+    seams_neighbours *nb = nullptr;
+    REQUIRE(seams_neighbours_build(api.sys, cutoff, 0, SEAMS_GRAPH_CUTOFF, &nb) == SEAMS_OK);
+    std::size_t nOff = 0;
+    std::size_t nnz = 0;
+    REQUIRE(seams_neighbours_copy(nb, nullptr, 0, &nOff, nullptr, 0, &nnz) == SEAMS_OK);
+    std::vector<int> off(nOff);
+    std::vector<int> cols(nnz);
+    REQUIRE(seams_neighbours_copy(nb, off.data(), nOff, &nOff, cols.data(), nnz, &nnz) ==
+            SEAMS_OK);
+    seams_neighbours_destroy(nb);
+    const int n = static_cast<int>(nOff) - 1;
+    std::vector<std::vector<int>> rows(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) {
+      rows[static_cast<std::size_t>(i)].push_back(i);
+      for (int k = off[static_cast<std::size_t>(i)]; k < off[static_cast<std::size_t>(i) + 1];
+           ++k) {
+        rows[static_cast<std::size_t>(i)].push_back(cols[static_cast<std::size_t>(k)]);
+      }
+    }
+    const smooth::Topology topo = smooth::buildTopology(rows, 6);
+    REQUIRE(topo.maxRootSteps <= topo.stepBudget);
+    REQUIRE(static_cast<std::int64_t>(topo.maxRootRings) <= topo.ringBudget);
+    // Bond weights of 1 make a shortcut a factor of zero, so weight one is
+    // exactly the cycles with no shorter path. That is the primitive set.
+    std::vector<double> ones(topo.edges.size(), 1.0);
+    const std::vector<double> weights = smooth::ringWeights(topo, ones);
+    std::set<std::vector<int>> soft;
+    for (int r = 0; r < topo.ringCount(); ++r) {
+      if (weights[static_cast<std::size_t>(r)] != 1.0) {
+        continue;
+      }
+      std::vector<int> ring(topo.ringAtoms.begin() + topo.ringOff[static_cast<std::size_t>(r)],
+                            topo.ringAtoms.begin() +
+                                topo.ringOff[static_cast<std::size_t>(r) + 1]);
+      std::sort(ring.begin(), ring.end());
+      soft.insert(std::move(ring));
+    }
+    seams_rings *found = nullptr;
+    REQUIRE(seams_rings_find(api.sys, cutoff, 0, SEAMS_GRAPH_CUTOFF, 6, &found) == SEAMS_OK);
+    std::set<std::vector<int>> hard;
+    std::vector<int> atoms(16);
+    for (int k = 0; k < seams_rings_count(found); ++k) {
+      std::size_t len = 0;
+      REQUIRE(seams_rings_vertices(found, k, atoms.data(), atoms.size(), &len) == SEAMS_OK);
+      std::vector<int> ring(atoms.begin(), atoms.begin() + static_cast<std::ptrdiff_t>(len));
+      std::sort(ring.begin(), ring.end());
+      hard.insert(std::move(ring));
+    }
+    seams_rings_destroy(found);
+    std::fprintf(stderr,
+                 "interface skin %.1f steps %lld root %d budget %lld headroom %lld rings %d "
+                 "ring_root %d ring_budget %lld ring_headroom %lld soft %zu hard %zu\n",
+                 skin, static_cast<long long>(topo.maxRootSteps), topo.maxRootStepAtom,
+                 static_cast<long long>(topo.stepBudget),
+                 static_cast<long long>(topo.stepBudget - topo.maxRootSteps), topo.maxRootRings,
+                 topo.maxRootRingAtom, static_cast<long long>(topo.ringBudget),
+                 static_cast<long long>(topo.ringBudget - topo.maxRootRings), soft.size(),
+                 hard.size());
+    REQUIRE(soft.size() == hard.size());
+    REQUIRE(soft == hard);
+  }
+}
+
+TEST_CASE("a Voronoi query leaves the next collective-variable rebuild unchanged",
+          "[smooth_cv]") {
+  auto load = []() {
+    seams_system *sys = seams_system_create();
+    REQUIRE(sys != nullptr);
+    REQUIRE(seams_system_read(sys, "traj/ice1h.lammpstrj", 1, -1) == SEAMS_OK);
+    return sys;
+  };
+  auto measure = [](seams_system *sys, std::size_t &edges, double &basal) {
+    seams_cv *cv = nullptr;
+    REQUIRE(seams_cv_create(0.3, 2.6, 6, 12, 3.0, 3.5, 6, &cv) == SEAMS_OK);
+    REQUIRE(seams_cv_rebuild(cv, sys, 0, nullptr, 0, 0.0) == SEAMS_OK);
+    std::size_t rings = 0;
+    std::size_t pairs = 0;
+    REQUIRE(seams_cv_topology(cv, &edges, &rings, &pairs) == SEAMS_OK);
+    REQUIRE(seams_cv_value(cv, sys, SEAMS_CV_HEX_BASAL_PAIRS, 0, &basal, nullptr, 0) ==
+            SEAMS_OK);
+    seams_cv_destroy(cv);
+    REQUIRE(edges > 0);
+    REQUIRE(rings > 0);
+  };
+
+  seams_system *sys = load();
+  seams_voronoi *cells = nullptr;
+  REQUIRE(seams_voronoi_find(sys, 0.0, &cells) == SEAMS_OK);
+  REQUIRE(cells != nullptr);
+  seams_voronoi_destroy(cells);
+  std::size_t edges = 0;
+  double basal = 0.0;
+  measure(sys, edges, basal);
+  seams_system_destroy(sys);
+
+  seams_system *fresh = load();
+  std::size_t freshEdges = 0;
+  double freshBasal = 0.0;
+  measure(fresh, freshEdges, freshBasal);
+  seams_system_destroy(fresh);
+  REQUIRE(edges == freshEdges);
+  REQUIRE(basal == freshBasal);
 }
