@@ -56,6 +56,10 @@
  *  A tensor whose smallest eigenvalue is at most kFlatEigenRatio times
  *  its largest is treated as that flat cluster: the volume and its
  *  gradient are 0, including when rounding makes the determinant positive.
+ *  The pairwise eigenvalue product is a polynomial in G, so that term
+ *  stays smooth on the same flat cluster. Zero total weight returns 0
+ *  and a zero gradient. A non-compact selection keeps the minimum-image
+ *  placement; its value and gradient stay finite.
  *
  *  Cycles and shortcut paths are simple and no longer than maxRing, so
  *  the work is polynomial in the neighbour count. The search throws
@@ -229,7 +233,8 @@ enum class Kind {
   HexBasalPairs = 2,
   GyrationRg2 = 3,
   GyrationVolume = 4,
-  State = 5
+  State = 5,
+  GyrationE2 = 6
 };
 
 /** @brief Switch, candidate topology, rebuild reference and state clauses.
@@ -293,7 +298,9 @@ private:
 
   void edgeWeights(const Cloud &cloud);
   double channel(const Cloud &cloud, Kind kind, int arg, std::vector<double> *grad);
-  double gyration(const Cloud &cloud, bool volume, int arg, std::vector<double> *grad);
+  enum class GyrationTerm { Rg2, Volume, E2 };
+
+  double gyration(const Cloud &cloud, GyrationTerm term, int arg, std::vector<double> *grad);
   void stateValues(const Cloud &cloud, std::vector<double> &chi,
                    std::vector<std::vector<double>> *grads);
   void edgesToAtoms(const std::vector<double> &sbar, std::vector<double> &grad) const;

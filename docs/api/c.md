@@ -1415,6 +1415,22 @@ Units: dimensionless code
 
 Example: `docs/examples/c_api_tour.c`
 
+### SEAMS_CV_GYRATION_E2
+
+Purpose: Sum of pairwise products of the gyration eigenvalues, angstrom to the fourth; smooth where the cluster is flat, with a nonzero gradient when an in-plane motion changes the extent. Declared in include/seams.h.
+
+Parameters: none
+
+Returns: The enumerator value 6.
+
+Ownership: No allocation.
+
+Errors: None.
+
+Units: dimensionless code
+
+Example: `docs/examples/c_api_tour.c`
+
 ### SEAMS_CV_GYRATION_RG2
 
 Purpose: Weighted squared radius of gyration, square angstrom; smooth for a compact selection of positive weight. Declared in include/seams.h.
@@ -3520,7 +3536,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: Value and gradient of one collective variable.
 
-SEAMS_CV_RING_COUNT sums the ring weights of size arg. SEAMS_CV_RING_ATOMS sums 1 - prod (1 - w) over the rings of size arg through each selected atom. SEAMS_CV_HEX_BASAL_PAIRS sums w_a w_b B over vertex-disjoint hexagon pairs, B the soft form of the hexagonal-cage basal test of either ring against the other; arg is 0. These three are as smooth as the switch. SEAMS_CV_GYRATION_RG2 and SEAMS_CV_GYRATION_VOLUME use the gyration tensor G of the selected atoms, unwrapped along bonds, with weight 1 when arg is -1 and the ring participation of size arg otherwise; the volume is (4 pi / 3) 5^(3/2) sqrt(det G), the volume of the uniform ellipsoid with that tensor. A part of the selection that no bond reaches is placed by its minimum image from the first selected atom. Both are smooth while the selection is compact, its atoms all closer to each other than half the narrowest cell width in some periodic image, and its total weight is positive. With total weight 0 both values and gradients are 0, so with ring weights they jump to 0 as the last ring breaks. The volume is in general not differentiable where the cluster becomes flat, det G = 0; there it and its gradient are 0. The same 0 value and 0 gradient are returned when the smallest eigenvalue of G is at most 1e-10 times the largest, so a coplanar cloud whose determinant rounds positive stays flat. SEAMS_CV_STATE returns state arg, as smooth as the variables its clauses read. A value or gradient entry outside double range, from switch parameters near the smallest doubles or coordinates near the largest, is SEAMS_ERR_RANGE, and neither value nor grad is written. On a summed ring count, a ring-atom value, a hexagon-pair value, a ring-weighted gyration, or a ring-count gradient is SEAMS_ERR_RANGE and the message names 2000000 rings; the ring count itself is still returned.
+SEAMS_CV_RING_COUNT sums the ring weights of size arg. SEAMS_CV_RING_ATOMS sums 1 - prod (1 - w) over the rings of size arg through each selected atom. SEAMS_CV_HEX_BASAL_PAIRS sums w_a w_b B over vertex-disjoint hexagon pairs, B the soft form of the hexagonal-cage basal test of either ring against the other; arg is 0. These three are as smooth as the switch. SEAMS_CV_GYRATION_RG2, SEAMS_CV_GYRATION_VOLUME and SEAMS_CV_GYRATION_E2 use the gyration tensor G of the selected atoms, unwrapped along bonds, with weight 1 when arg is -1 and the ring participation of size arg otherwise. The squared radius is tr G. The volume is (4 pi / 3) 5^(3/2) sqrt(det G), the volume of the uniform ellipsoid with that tensor. SEAMS_CV_GYRATION_E2 is the sum of the pairwise products of the eigenvalues of G, (tr G)^2 - tr(G^2) over 2, in angstrom to the fourth. A part of the selection that no bond reaches is placed by its minimum image from the first selected atom. A selection that is not compact, one whose unwrapped diameter is at least half the narrowest cell width, uses that same placement: the value and the gradient stay finite, and they are not a smooth function of the coordinates where a minimum-image vector flips. The three are smooth while the selection is compact, its atoms all closer to each other than half the narrowest cell width in some periodic image, and its total weight is positive. With total weight 0 each value and gradient is 0, so with ring weights they jump to 0 as the last ring breaks. The volume is in general not differentiable where the cluster becomes flat, det G = 0; there it and its gradient are 0. The same 0 value and 0 gradient are returned when the smallest eigenvalue of G is at most 1e-10 times the largest, so a coplanar cloud whose determinant rounds positive stays flat. SEAMS_CV_GYRATION_E2 is a polynomial in the coordinates, so it stays smooth on that flat cluster, and its gradient is nonzero there when an in-plane motion changes the extent. The ellipsoid volume of a cluster that is not flat is unchanged. SEAMS_CV_STATE returns state arg, as smooth as the variables its clauses read. A value or gradient entry outside double range, from switch parameters near the smallest doubles or coordinates near the largest, is SEAMS_ERR_RANGE, and neither value nor grad is written. On a summed ring count, a ring-atom value, a hexagon-pair value, a ring-weighted gyration, or a ring-count gradient is SEAMS_ERR_RANGE and the message names 2000000 rings; the ring count itself is still returned.
 
 ```c
 seams_status seams_cv_value(seams_cv *cv, const seams_system *sys, int kind, int arg, double *value, double *grad, size_t grad_len);

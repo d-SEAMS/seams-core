@@ -2659,7 +2659,10 @@ static void cv_contract(void) {
          "null value");
   expect(seams_cv_value(cv, g_empty, SEAMS_CV_RING_COUNT, 6, &v, NULL, 0), SEAMS_ERR_STATE, fn,
          "no frame");
-  expect(seams_cv_value(cv, g_good, 6, 0, &v, NULL, 0), SEAMS_ERR_RANGE, fn, "unknown kind");
+  expect(seams_cv_value(cv, g_good, 7, 0, &v, NULL, 0), SEAMS_ERR_RANGE, fn, "unknown kind");
+  expect(seams_cv_value(cv, g_good, SEAMS_CV_GYRATION_E2, -1, &v, NULL, 0), SEAMS_OK, fn,
+         "eigenvalue product");
+  truth(v > 0.0, fn, "eigenvalue product of ice is positive");
   expect(seams_cv_value(cv, g_good, SEAMS_CV_RING_COUNT, 7, &v, NULL, 0), SEAMS_ERR_RANGE, fn,
          "ring size above max_ring");
   expect(seams_cv_value(cv, g_good, SEAMS_CV_HEX_BASAL_PAIRS, 6, &v, NULL, 0), SEAMS_ERR_RANGE,

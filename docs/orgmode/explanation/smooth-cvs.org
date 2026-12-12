@@ -232,7 +232,9 @@ boundary, to \(10^{-6}(1 + |g|)\).
 
 ~kind~ is a ~seams_cv_kind~: ~SEAMS_CV_RING_COUNT~,
 ~SEAMS_CV_RING_ATOMS~, ~SEAMS_CV_HEX_BASAL_PAIRS~,
-~SEAMS_CV_GYRATION_RG2~, ~SEAMS_CV_GYRATION_VOLUME~ or ~SEAMS_CV_STATE~.
+~SEAMS_CV_GYRATION_RG2~, ~SEAMS_CV_GYRATION_VOLUME~,
+~SEAMS_CV_GYRATION_E2~ or ~SEAMS_CV_STATE~.
+~SEAMS_CV_GYRATION_E2~ stays smooth and keeps a nonzero gradient on a flat cluster.
 The gradient is in units of the variable per angstrom, laid out as
 ~grad[3 * i + d]~ for atom ~i~ and axis ~d~, and zero for atoms outside
 the selection. The signatures and status codes are on :doc:`/stable/c`.

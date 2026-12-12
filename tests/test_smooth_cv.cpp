@@ -604,6 +604,8 @@ TEST_CASE("gyration gradients match central differences across the boundary", "[
   checkGradient(api, SEAMS_CV_GYRATION_RG2, 6, "rg2, six-ring weights");
   checkGradient(api, SEAMS_CV_GYRATION_VOLUME, -1, "volume, uniform");
   checkGradient(api, SEAMS_CV_GYRATION_VOLUME, 0, "volume, ring weights");
+  checkGradient(api, SEAMS_CV_GYRATION_E2, -1, "e2, uniform");
+  checkGradient(api, SEAMS_CV_GYRATION_E2, 6, "e2, six-ring weights");
 }
 
 TEST_CASE("translation through the boundary leaves values and gradients alone",
@@ -620,12 +622,13 @@ TEST_CASE("translation through the boundary leaves values and gradients alone",
   Api b(moved, kR0, kD0, kN, kM, kOn, kMax, 6);
   a.rebuild(0.4);
   b.rebuild(0.4);
-  const std::array<std::pair<int, int>, 6> cvs{{{SEAMS_CV_RING_COUNT, 6},
+  const std::array<std::pair<int, int>, 7> cvs{{{SEAMS_CV_RING_COUNT, 6},
                                                 {SEAMS_CV_RING_ATOMS, 0},
                                                 {SEAMS_CV_HEX_BASAL_PAIRS, 0},
                                                 {SEAMS_CV_GYRATION_RG2, -1},
                                                 {SEAMS_CV_GYRATION_VOLUME, 6},
-                                                {SEAMS_CV_GYRATION_RG2, 0}}};
+                                                {SEAMS_CV_GYRATION_RG2, 0},
+                                                {SEAMS_CV_GYRATION_E2, -1}}};
   for (const auto &[kind, arg] : cvs) {
     std::vector<double> ga;
     std::vector<double> gb;
@@ -675,6 +678,71 @@ TEST_CASE("the gyration volume has a kink where the cluster becomes flat", "[smo
   }
 }
 
+TEST_CASE("the gyration eigenvalue product keeps a nonzero gradient on a flat cluster",
+          "[smooth_cv]") {
+  // A regular hexagon of radius 2.75 A lies in a plane, so det G = 0 and
+  // the ellipsoid volume and its gradient are 0. The in-plane eigenvalues
+  // are each r^2 / 2, so e2 = r^4 / 4. The radial derivative on the atom
+  // at angle 0 is r^3 / 6.
+  const double pi = std::acos(-1.0);
+  const double radius = 2.75;
+  Frame hex;
+  hex.n = 6;
+  for (int k = 0; k < 6; ++k) {
+    const double t = k * pi / 3.0;
+    hex.xyz.insert(hex.xyz.end(),
+                   {10.0 + radius * std::cos(t), 10.0 + radius * std::sin(t), 10.0});
+  }
+  hex.box9[3] = hex.box9[4] = hex.box9[5] = 20.0;
+  Api api(hex, kR0, kD0, kN, kM, kOn, kMax, 6);
+  api.rebuild(0.3);
+  std::vector<double> grad;
+  REQUIRE(api.value(SEAMS_CV_GYRATION_VOLUME, -1, &grad) == 0.0);
+  REQUIRE(std::all_of(grad.begin(), grad.end(), [](double g) { return g == 0.0; }));
+  const double e2 = api.value(SEAMS_CV_GYRATION_E2, -1, &grad);
+  const double r2 = radius * radius;
+  INFO("e2 " << e2);
+  REQUIRE(std::abs(e2 - r2 * r2 / 4.0) < 1e-9);
+  REQUIRE(std::abs(grad[0] - radius * r2 / 6.0) < 1e-8);
+  REQUIRE(std::abs(grad[1]) < 1e-9);
+  REQUIRE(grad[2] == 0.0);
+  REQUIRE(std::abs(*std::max_element(grad.begin(), grad.end(), [](double a, double b) {
+            return std::abs(a) < std::abs(b);
+          })) > 1.0);
+  checkGradient(api, SEAMS_CV_GYRATION_E2, -1, "e2, planar hexagon");
+  checkGradient(api, SEAMS_CV_GYRATION_E2, 6, "e2, planar hexagon, six-ring weights");
+}
+
+TEST_CASE("a non-compact gyration selection stays finite", "[smooth_cv]") {
+  // Four corners of a square of side 4.5 A in a cell of width 10 A. The
+  // diagonal is 6.36 A, more than half the cell, and no periodic image
+  // shortens every pair, so the selection is not compact. No bond is
+  // listed. The placement is the Euclidean minimum image from the first
+  // atom. The value and the gradient stay finite, with no NaN.
+  Frame f;
+  f.n = 4;
+  f.xyz = {0.0, 0.0, 5.0, 4.5, 0.0, 5.0, 0.0, 4.5, 5.0, 4.5, 4.5, 5.0};
+  f.box9[3] = f.box9[4] = f.box9[5] = 10.0;
+  Api api(f, 0.3, 0.0, 6, 12, 0.5, 1.0, 6);
+  api.rebuild(0.2);
+  std::size_t edges = 1;
+  REQUIRE(seams_cv_topology(api.cv, &edges, nullptr, nullptr) == SEAMS_OK);
+  REQUIRE(edges == 0);
+  for (const int kind : {SEAMS_CV_GYRATION_RG2, SEAMS_CV_GYRATION_VOLUME, SEAMS_CV_GYRATION_E2}) {
+    std::vector<double> grad;
+    const double v = api.value(kind, -1, &grad);
+    INFO("kind " << kind << " value " << v);
+    REQUIRE(std::isfinite(v));
+    REQUIRE(std::all_of(grad.begin(), grad.end(), [](double g) { return std::isfinite(g); }));
+  }
+  const double side = 4.5;
+  const double e2 = api.value(SEAMS_CV_GYRATION_E2, -1);
+  REQUIRE(std::abs(e2 - side * side * side * side / 16.0) < 1e-9);
+  REQUIRE(api.value(SEAMS_CV_GYRATION_VOLUME, -1) == 0.0);
+  checkGradient(api, SEAMS_CV_GYRATION_E2, -1, "e2, non-compact square");
+  checkGradient(api, SEAMS_CV_GYRATION_RG2, -1, "rg2, non-compact square");
+}
+
 TEST_CASE("ring-weighted gyration drops to 0 when the last ring breaks", "[smooth_cv]") {
   // The ring-weighted values are ratios over the total participation W, so
   // an equilateral triangle keeps Rg^2 = side^2 / 3 while W fades and has
@@ -704,13 +772,19 @@ TEST_CASE("ring-weighted gyration drops to 0 when the last ring breaks", "[smoot
     const double plain = api.value(SEAMS_CV_GYRATION_RG2, -1);
     INFO("side " << side << ": ring weight " << ring << ", ring Rg2 " << rg2);
     REQUIRE(std::abs(plain - side * side / 3.0) < 1e-12);
+    const double e2 = side * side * side * side / 36.0;
     if (side < kMax) {
       REQUIRE(ring > 0.0);
       REQUIRE(std::abs(rg2 - side * side / 3.0) < 1e-9);
+      REQUIRE(std::abs(api.value(SEAMS_CV_GYRATION_E2, 3, &grad) - e2) < 1e-9);
+      REQUIRE(std::all_of(grad.begin(), grad.end(), [](double g) { return std::isfinite(g); }));
     } else {
       REQUIRE(ring == 0.0);
       REQUIRE(rg2 == 0.0);
       REQUIRE(std::all_of(grad.begin(), grad.end(), [](double g) { return g == 0.0; }));
+      REQUIRE(api.value(SEAMS_CV_GYRATION_E2, 3, &grad) == 0.0);
+      REQUIRE(std::all_of(grad.begin(), grad.end(), [](double g) { return g == 0.0; }));
+      REQUIRE(std::abs(api.value(SEAMS_CV_GYRATION_E2, -1) - e2) < 1e-9);
     }
   }
 }
@@ -812,13 +886,14 @@ TEST_CASE("a cluster in a triclinic cell has the values and gradients of the cub
   Api b(tilted, kR0, kD0, kN, kM, kOn, kMax, 6);
   a.rebuild(0.4);
   b.rebuild(0.4);
-  const std::array<std::pair<int, int>, 7> cvs{{{SEAMS_CV_RING_COUNT, 6},
+  const std::array<std::pair<int, int>, 8> cvs{{{SEAMS_CV_RING_COUNT, 6},
                                                 {SEAMS_CV_RING_ATOMS, 0},
                                                 {SEAMS_CV_HEX_BASAL_PAIRS, 0},
                                                 {SEAMS_CV_GYRATION_RG2, -1},
                                                 {SEAMS_CV_GYRATION_RG2, 6},
                                                 {SEAMS_CV_GYRATION_VOLUME, -1},
-                                                {SEAMS_CV_GYRATION_VOLUME, 0}}};
+                                                {SEAMS_CV_GYRATION_VOLUME, 0},
+                                                {SEAMS_CV_GYRATION_E2, -1}}};
   for (const auto &[kind, arg] : cvs) {
     std::vector<double> ga;
     std::vector<double> gb;
@@ -835,6 +910,7 @@ TEST_CASE("a cluster in a triclinic cell has the values and gradients of the cub
   checkGradient(b, SEAMS_CV_HEX_BASAL_PAIRS, 0, "hexagon basal pairs, tilted cell");
   checkGradient(b, SEAMS_CV_GYRATION_RG2, 6, "rg2, six-ring weights, tilted cell");
   checkGradient(b, SEAMS_CV_GYRATION_VOLUME, -1, "volume, uniform, tilted cell");
+  checkGradient(b, SEAMS_CV_GYRATION_E2, -1, "e2, uniform, tilted cell");
 }
 
 TEST_CASE("pairs beyond d_max in the list change nothing", "[smooth_cv]") {
@@ -1071,6 +1147,8 @@ TEST_CASE("collective variables are finite or SEAMS_ERR_RANGE for every finite s
     REQUIRE(api.value(SEAMS_CV_RING_COUNT, 4, &grad) == 0.0);
     REQUIRE(std::all_of(grad.begin(), grad.end(), [](double g) { return std::isfinite(g); }));
     REQUIRE(api.value(SEAMS_CV_GYRATION_RG2, 4, &grad) == 0.0);
+    REQUIRE(api.value(SEAMS_CV_GYRATION_E2, 4, &grad) == 0.0);
+    REQUIRE(std::all_of(grad.begin(), grad.end(), [](double g) { return g == 0.0; }));
   }
   // Sides of exactly d0 = 2 A with n = 1 and r0 = 1e-310 A: the slope there
   // is -1 / r0, beyond the largest double, and the diagonals sit at

@@ -918,6 +918,7 @@ void Workspace::checkKind(Kind kind, int arg) const {
     return;
   case Kind::GyrationRg2:
   case Kind::GyrationVolume:
+  case Kind::GyrationE2:
     if (!(arg == -1 || size)) {
       throw std::invalid_argument("gyration weights are -1, 0 or a ring size up to max_ring");
     }
@@ -966,7 +967,8 @@ void Workspace::edgesToAtoms(const std::vector<double> &sbar, std::vector<double
   }
 }
 
-double Workspace::gyration(const Cloud &cloud, bool volume, int arg, std::vector<double> *grad) {
+double Workspace::gyration(const Cloud &cloud, GyrationTerm term, int arg,
+                           std::vector<double> *grad) {
   const int n = topo_.nAtoms;
   std::vector<double> weight(static_cast<std::size_t>(n), 0.0);
   std::vector<double> w;
@@ -1069,10 +1071,17 @@ double Workspace::gyration(const Cloud &cloud, bool volume, int arg, std::vector
   const double kEllipsoid = 4.0 * 3.14159265358979323846 / 3.0 * std::pow(5.0, 1.5);
   // Coplanar within kFlatEigenRatio, including a determinant that rounds
   // positive. The volume and its gradient are then the flat-cluster value 0.
-  const bool flat = volume && gyrationIsFlat(g);
-  const double vol = !flat && det > 0.0 ? kEllipsoid * std::sqrt(det) : 0.0;
-  const double result = volume ? vol : rg2;
-  if (grad == nullptr || (volume && (flat || !(det > 0.0)))) {
+  const bool flat = term == GyrationTerm::Volume && gyrationIsFlat(g);
+  const double vol =
+      term == GyrationTerm::Volume && !flat && det > 0.0 ? kEllipsoid * std::sqrt(det) : 0.0;
+  // e2 is the sum of the pairwise eigenvalue products. It is a polynomial,
+  // so a zero eigenvalue leaves a finite value and a finite gradient. On a
+  // plane it is the product of the two in-plane eigenvalues.
+  const double e2 = g[0][0] * g[1][1] + g[0][0] * g[2][2] + g[1][1] * g[2][2] -
+                    g[0][1] * g[0][1] - g[0][2] * g[0][2] - g[1][2] * g[1][2];
+  const double result =
+      term == GyrationTerm::Rg2 ? rg2 : term == GyrationTerm::Volume ? vol : e2;
+  if (grad == nullptr || (term == GyrationTerm::Volume && (flat || !(det > 0.0)))) {
     return result;
   }
   std::vector<double> wbar(static_cast<std::size_t>(n), 0.0);
@@ -1081,12 +1090,12 @@ double Workspace::gyration(const Cloud &cloud, bool volume, int arg, std::vector
     const auto &ui = u[static_cast<std::size_t>(i)];
     const double x[3] = {ui[0] - c[0], ui[1] - c[1], ui[2] - c[2]};
     double *gi = grad->data() + 3 * static_cast<std::size_t>(i);
-    if (!volume) {
+    if (term == GyrationTerm::Rg2) {
       for (int k = 0; k < 3; ++k) {
         gi[k] += 2.0 * wi * x[k] / total;
       }
       wbar[static_cast<std::size_t>(i)] = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2] - rg2) / total;
-    } else {
+    } else if (term == GyrationTerm::Volume) {
       double gx[3];
       for (int a = 0; a < 3; ++a) {
         gx[a] = (cof[a][0] * x[0] + cof[a][1] * x[1] + cof[a][2] * x[2]) / det;
@@ -1096,6 +1105,20 @@ double Workspace::gyration(const Cloud &cloud, bool volume, int arg, std::vector
       }
       wbar[static_cast<std::size_t>(i)] =
           0.5 * vol * (x[0] * gx[0] + x[1] * gx[1] + x[2] * gx[2] - 3.0) / total;
+    } else {
+      // q = (tr G) x - G x. Then de2 = (2 w / W) q · du and
+      // de2/dw = (x · q - 2 e2) / W.
+      const double yG0 = g[0][0] * x[0] + g[0][1] * x[1] + g[0][2] * x[2];
+      const double yG1 = g[1][0] * x[0] + g[1][1] * x[1] + g[1][2] * x[2];
+      const double yG2 = g[2][0] * x[0] + g[2][1] * x[1] + g[2][2] * x[2];
+      const double q0 = rg2 * x[0] - yG0;
+      const double q1 = rg2 * x[1] - yG1;
+      const double q2 = rg2 * x[2] - yG2;
+      gi[0] += 2.0 * wi * q0 / total;
+      gi[1] += 2.0 * wi * q1 / total;
+      gi[2] += 2.0 * wi * q2 / total;
+      wbar[static_cast<std::size_t>(i)] =
+          (x[0] * q0 + x[1] * q1 + x[2] * q2 - 2.0 * e2) / total;
     }
   }
   if (arg >= 0) {
@@ -1112,8 +1135,11 @@ double Workspace::channel(const Cloud &cloud, Kind kind, int arg, std::vector<do
   if (grad != nullptr) {
     grad->assign(3 * static_cast<std::size_t>(cloud.nop), 0.0);
   }
-  if (kind == Kind::GyrationRg2 || kind == Kind::GyrationVolume) {
-    return gyration(cloud, kind == Kind::GyrationVolume, arg, grad);
+  if (kind == Kind::GyrationRg2 || kind == Kind::GyrationVolume || kind == Kind::GyrationE2) {
+    const GyrationTerm term = kind == Kind::GyrationRg2       ? GyrationTerm::Rg2
+                              : kind == Kind::GyrationVolume ? GyrationTerm::Volume
+                                                             : GyrationTerm::E2;
+    return gyration(cloud, term, arg, grad);
   }
   if (kind == Kind::RingCount && grad == nullptr && maxRing_ <= 6 && topo_.summed) {
     if (!sumsReady_ || sumAt_ != s_) {
