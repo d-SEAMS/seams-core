@@ -1,0 +1,35 @@
+schema_version = 1
+
+[project]
+name = "d-SEAMS (seams-core)"
+slug = "seams-core"
+docs_url = "https://docs.dseams.info"
+repo = "d-SEAMS/seams-core"
+citations_file = "citations.toml"
+
+[registries]
+pypi = ["pydseamslib"]
+
+[scholarly]
+zenodo_records = [
+  { record_id = "21967327", label = "d-SEAMS 2.0 Reproducibility Archive", note = "(2026)" },
+]
+
+[antics]
+mode = "dashboard"
+share_token = ""
+domain = "docs.dseams.info"
+period = "30d"
+embed = false
+
+[output]
+format = "org"
+json = "docs/source/_static/stats.json"
+svg = "docs/source/_static/adoption_summary.svg"
+svg_doc_path = "/_static/adoption_summary.svg"
+page = "docs/orgmode/stats.org"
+title = "Usage & Adoption Statistics"
+author = "d-SEAMS Core Team"
+privacy_note = "``seams`` and ``libyodaLib`` contain **zero** runtime telemetry and never phone home. All figures below come exclusively from public package registries, GitHub Releases, Zenodo, open bibliographic indexes, and cookieless Antics documentation aggregates."
+workflow_path = ".github/workflows/update_stats.yml"
+stats_json_url = "https://docs.dseams.info/_static/stats.json"

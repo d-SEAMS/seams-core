@@ -9,6 +9,7 @@
 #include <chill_plus_scheme.hpp>
 #include <cage_affiliation.hpp>
 #include <cage_enum.hpp>
+#include <citations_registry.hpp>
 #include <franzblau.hpp>
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
@@ -3065,6 +3066,22 @@ int main(int argc, char *argv[]) {
     loadType = rdfTypeI;
   }
 
+  auto recordCmdCitation = [&](const std::string &subcmd) {
+    if (subcmd == "chill-plus" || subcmd == "chill") {
+      seams::cite::please_cite(seams::cite::CiteKey::ChillPlus);
+    } else if (subcmd == "rings" || subcmd == "cages") {
+      seams::cite::please_cite(seams::cite::CiteKey::FranzblauRings);
+    } else if (subcmd == "monolayer" || subcmd == "nanotube" || subcmd == "confined") {
+      seams::cite::please_cite(seams::cite::CiteKey::DseamsConfined2020);
+    } else if (subcmd == "tum" || subcmd == "fingerprint") {
+      seams::cite::please_cite(seams::cite::CiteKey::DseamsTum2021);
+    } else if (subcmd == "hbonds") {
+      seams::cite::please_cite(seams::cite::CiteKey::LuzarChandler);
+    } else if (subcmd == "voronoi") {
+      seams::cite::please_cite(seams::cite::CiteKey::Voropp);
+    }
+  };
+
   if (last <= 0 || last == frame) {
 #ifdef SEAMS_HAS_MPI
     if (ranks.rank != 0) {
@@ -3083,6 +3100,10 @@ int main(int argc, char *argv[]) {
     const int rc = runOne(line, frameCarry, cloud);
     emitResult(std::cout, outputFormat, cmd, cloud.currentFrame, rc,
                line.str());
+    if (rc == 0) {
+      recordCmdCitation(cmd);
+      seams::cite::emit_summary(std::cerr);
+    }
     return rc;
   }
 
@@ -3166,6 +3187,10 @@ int main(int argc, char *argv[]) {
   }
   if (!frameError.empty()) {
     return 2;
+  }
+  if (rc == 0) {
+    recordCmdCitation(cmd);
+    seams::cite::emit_summary(std::cerr);
   }
   return rc;
 }

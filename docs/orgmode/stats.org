@@ -1,0 +1,77 @@
+#+OPTIONS: author:nil
+#+TITLE: Usage & Adoption Statistics
+#+AUTHOR: d-SEAMS Core Team
+
+Public, aggregate adoption and distribution metrics for ~d-SEAMS (seams-core)~ refreshed
+automatically each week from public registry and scholarly APIs. Machine-readable
+snapshot (including longitudinal history): [[https://docs.dseams.info/_static/stats.json][stats.json]].
+
+#+begin_export rst
+.. note::
+
+   **Privacy guarantee**: ``seams`` and ``libyodaLib`` contain **zero** runtime telemetry and never phone home. All figures below come exclusively from public package registries, GitHub Releases, Zenodo, open bibliographic indexes, and cookieless Antics documentation aggregates.
+
+.. grid:: 1 2 4 4
+   :gutter: 2
+
+   .. grid-item-card:: Total Downloads
+      :text-align: center
+
+      **6,875**
+
+      PyPI + GitHub + Zenodo
+
+   .. grid-item-card:: GitHub Community
+      :text-align: center
+
+      **44 stars | 10 forks**
+
+      37 releases (v2.16.4)
+
+   .. grid-item-card:: Scholarly Citations
+      :text-align: center
+
+      **21**
+
+      3 tracked DOI(s)
+
+   .. grid-item-card:: Distribution Channels
+      :text-align: center
+
+      **2 channels**
+
+      PyPI + GitHub + Zenodo
+
+.. figure:: /_static/adoption_summary.svg
+   :alt: Bar chart of d-SEAMS (seams-core) cumulative downloads by distribution channel
+   :align: center
+   :width: 100%
+
+   Cumulative tracked downloads as of 2026-12-13 UTC (updated weekly via GitHub Actions).
+#+end_export
+
+* Package Registries & Releases
+
+| Channel | Package / Artifact | Latest | Total Downloads | Recent / Notes |
+|---------+--------------------+--------+-----------------+----------------|
+| [[https://pypi.org/project/pydseamslib/][PyPI]] | =pydseamslib= | =2.16.4= | 6,267 | 3,655 (30d), 19 releases |
+| [[https://github.com/d-SEAMS/seams-core/releases][GitHub Releases]] | =Release assets & installers= | =v2.16.4= | 145 | 37 tagged releases |
+
+* Scholarly Impact & Reproducibility Archives
+
+| Source | Identifier | Citations / Downloads | Views / Notes |
+|--------+------------+-----------------------+---------------|
+| d-SEAMS (2020) | [[https://doi.org/10.1021/acs.jcim.0c00031][doi:10.1021/acs.jcim.0c00031]] | 9 (Crossref) / 12 (OpenAlex) | paper |
+| Confined Topology (2020) | [[https://doi.org/10.1039/C9CP04902A][doi:10.1039/C9CP04902A]] | 7 (Crossref) / 7 (OpenAlex) | paper |
+| Topological Unit Matching (2021) | [[https://doi.org/10.1063/5.0046419][doi:10.1063/5.0046419]] | 2 (Crossref) / 2 (OpenAlex) | paper |
+| d-SEAMS 2.0 Reproducibility Archive | [[https://doi.org/10.5281/zenodo.21967327][doi:10.5281/zenodo.21967327]] | 463 unique downloads | 2,843 unique views (2026) |
+
+* Documentation Traffic
+
+Documentation pages on =docs.dseams.info= use cookieless, privacy-respecting [[https://antics.turtletech.us/][Antics]] analytics. View the live read-only public dashboard: [[https://antics.turtletech.us][Antics public dashboard]].
+
+* Updating These Statistics
+
+This page and =docs/source/_static/stats.json= are regenerated automatically
+each week by =.github/workflows/update_stats.yml= using =TurtleTech-ehf/meerkat=.
+Last updated: *2026-12-13T13:47:39Z*.

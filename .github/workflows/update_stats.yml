@@ -1,0 +1,36 @@
+name: Update Usage Stats
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh-stats:
+    name: Fetch public adoption metrics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Fetch registry, GitHub, citation, Zenodo, and Antics stats
+        uses: TurtleTech-ehf/meerkat@v1
+        with:
+          config: meerkat.toml
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Commit updated stats snapshot
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/source/_static/stats.json docs/source/_static/adoption_summary.svg docs/orgmode/stats.org
+          if git diff --cached --quiet; then
+            echo "No stats changes to commit."
+            exit 0
+          fi
+          git commit -m "chore(stats): refresh public adoption metrics"
+          git push

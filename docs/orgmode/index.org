@@ -217,6 +217,7 @@ task. The explanation pages are the background for those tasks.
 
    development/changelog
    contributing/developer/index
+   stats
 #+end_export
 
 The C++ header reference is
