@@ -370,10 +370,11 @@ std::int64_t saturatingMul(std::int64_t left, std::int64_t right) {
   return left * right;
 }
 
-// Cycles one root may store. The walk forms at most stepBudget^2 arc pairs.
-// Each stored cycle is a vertex list of length at most maxRing, and each of
-// the stepBudget path nodes is charged at most maxRing such lists, so the
-// list kept is also at most maxRing^2 * stepBudget. The smaller of the two
+// Cycles one root may store. The walk forms at most stepBudget^2 arc pairs,
+// so that square bounds the cycles of one root. maxRing^2 * stepBudget
+// charges each of the stepBudget path nodes maxRing vertex lists of at most
+// maxRing atoms. That second number is a cap, not a bound: a dense root can
+// have more cycles, and the search then refuses it. The smaller of the two
 // is the limit the search names.
 std::int64_t cycleStorageBudget(std::int64_t steps, int maxRing) {
   const std::int64_t pairs = squareBudget(steps);
