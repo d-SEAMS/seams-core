@@ -338,7 +338,7 @@ Sizes of the fixed topology.
     Receives the number of candidate rings, or NULL. This is 0 when the ring count was summed instead of stored.
 
 ``n_pairs``
-    Receives the number of candidate hexagon pairs, or NULL. This is 0 when the ring count was summed instead of stored.
+    Receives the number of candidate hexagon pairs, or NULL. A pair whose rings have a bond of weight 0 at the bond weights of the last rebuild or value call is not counted. This is 0 when the ring count was summed instead of stored.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE before the first rebuild.
 

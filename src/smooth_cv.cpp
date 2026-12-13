@@ -949,10 +949,10 @@ int maxDegree(const Topology &topo) {
   return degree;
 }
 
-void indexHexPairs(Topology &topo, const std::vector<double> &s) {
-  topo.hexPairs.clear();
+std::vector<Topology::HexPair> hexPairsOf(const Topology &topo, const std::vector<double> &s) {
+  std::vector<Topology::HexPair> out;
   if (topo.maxRing < 6 || s.size() != topo.edges.size()) {
-    return;
+    return out;
   }
   const int n = topo.nAtoms;
   // Partners are the open hexagons that share an alternating triplet,
@@ -1164,10 +1164,15 @@ void indexHexPairs(Topology &topo, const std::vector<double> &s) {
           }
         }
         if (reachable(pair.bond, false) || reachable(pair.bond, true)) {
-          topo.hexPairs.push_back(pair);
+          out.push_back(pair);
         }
       }
     }
+  return out;
+}
+
+void indexHexPairs(Topology &topo, const std::vector<double> &s) {
+  topo.hexPairs = hexPairsOf(topo, s);
 }
 
 std::vector<double> ringWeights(const Topology &topo, const std::vector<double> &s) {
@@ -1589,6 +1594,14 @@ void Workspace::edgeWeights(const Cloud &cloud) {
       unit_[e] = {d[0] / r, d[1] / r, d[2] / r};
     }
   }
+}
+
+std::size_t Workspace::hexPairCount() const {
+  bool current = hexZero_.size() == s_.size();
+  for (std::size_t e = 0; e < s_.size() && current; ++e) {
+    current = (s_[e] == 0.0) == (hexZero_[e] != 0);
+  }
+  return current ? topo_.hexPairs.size() : hexPairsOf(topo_, s_).size();
 }
 
 void Workspace::refreshHexPairs() {

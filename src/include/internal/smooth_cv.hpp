@@ -213,7 +213,10 @@ struct Topology {
 Topology buildTopology(const std::vector<std::vector<int>> &rows, int maxRing);
 
 //! Hexagon pairs whose rings have no zero bond, indexed by vertex pair.
-//! Clears topo.hexPairs first. s is one weight per edge, in edge order.
+//! s is one weight per edge, in edge order.
+std::vector<Topology::HexPair> hexPairsOf(const Topology &topo, const std::vector<double> &s);
+
+//! Replaces topo.hexPairs with hexPairsOf(topo, s).
 void indexHexPairs(Topology &topo, const std::vector<double> &s);
 
 //! Ring weights for bond weights s, one per edge
@@ -296,8 +299,10 @@ public:
   [[nodiscard]] bool stale(const Cloud &cloud) const;
   [[nodiscard]] const Topology &topology() const { return topo_; }
 
-  //! Fills the vertex-pair hexagon index for the current bond weights.
-  void ensureHexPairs() { refreshHexPairs(); }
+  //! Hexagon pairs for the current bond weights. Reads the index when its
+  //! zero pattern is current and otherwise counts without storing, so it
+  //! does not write the workspace.
+  [[nodiscard]] std::size_t hexPairCount() const;
   [[nodiscard]] const RationalSwitch &switching() const { return sw_; }
   [[nodiscard]] int maxRing() const { return maxRing_; }
   [[nodiscard]] int stateCount() const { return static_cast<int>(states_.size()); }

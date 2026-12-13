@@ -6343,8 +6343,7 @@ seams_status seams_cv_topology(const seams_cv *cv, size_t *n_edges, size_t *n_ri
     *n_rings = static_cast<size_t>(topo.ringCount());
   }
   if (n_pairs != nullptr) {
-    const_cast<seams_cv *>(cv)->ws.ensureHexPairs();
-    *n_pairs = cv->ws.topology().hexPairs.size();
+    *n_pairs = cv->ws.hexPairCount();
   }
   return SEAMS_OK;
 }

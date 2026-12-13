@@ -1762,7 +1762,9 @@ SEAMS_API seams_status seams_cv_needs_rebuild(const seams_cv *cv, const seams_sy
  * @param n_rings Receives the number of candidate rings, or NULL. This is
  *        0 when the ring count was summed instead of stored.
  * @param n_pairs Receives the number of candidate hexagon pairs, or NULL.
- *        This is 0 when the ring count was summed instead of stored.
+ *        A pair whose rings have a bond of weight 0 at the bond weights
+ *        of the last rebuild or value call is not counted. This is 0 when
+ *        the ring count was summed instead of stored.
  * @return ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE before the
  *         first rebuild.
  * @par Ownership

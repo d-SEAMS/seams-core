@@ -298,3 +298,24 @@ TEST_CASE("cage indexes follow the zero pattern when a ring product underflows",
   REQUIRE(unit[2] > 0);
   REQUIRE(tiny == unit);
 }
+
+TEST_CASE("the hexagon-pair count reads the index without writing it",
+          "[smooth_cv][cage_cache]") {
+  const Frame frame = readInterface();
+  const auto cloud = cloudOf(frame);
+  std::vector<int> selected(static_cast<std::size_t>(cloud.nop));
+  for (int i = 0; i < cloud.nop; ++i) {
+    selected[static_cast<std::size_t>(i)] = i;
+  }
+  smooth::Workspace ws(smooth::makeSwitch(0.3, 2.6, 6, 12, 3.0, 3.5), 6);
+  ws.rebuild(cloud, selected, 0.5);
+  REQUIRE(ws.hexZero_.empty());
+  REQUIRE(ws.topo_.hexPairs.empty());
+  const std::size_t counted = ws.hexPairCount();
+  REQUIRE(counted > 0);
+  REQUIRE(ws.hexZero_.empty());
+  REQUIRE(ws.topo_.hexPairs.empty());
+  ws.refreshHexPairs();
+  REQUIRE(ws.topo_.hexPairs.size() == counted);
+  REQUIRE(ws.hexPairCount() == counted);
+}
