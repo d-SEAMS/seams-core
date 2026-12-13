@@ -16,10 +16,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cage_affiliation.hpp>
 #include <franzblau.hpp>
+#include <mol_sys.hpp>
 #include <ring_count.hpp>
 #include <smooth_cv.hpp>
 #include <topo_bulk.hpp>
+#include <topo_one_dim.hpp>
 
 #include <algorithm>
 #include <array>
@@ -32,10 +35,11 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
-#include <sstream>
 #include <memory>
 #include <random>
 #include <set>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -2663,6 +2667,683 @@ TEST_CASE("dense crystal ring counts refuse frames above the atom cap", "[smooth
   }
 }
 
+namespace {
+
+std::vector<std::vector<int>> rowsWithin(const Frame &frame, double cutoff) {
+  const int n = static_cast<int>(frame.n);
+  std::vector<std::vector<int>> rows(static_cast<std::size_t>(n));
+  const double cut2 = cutoff * cutoff;
+  for (int i = 0; i < n; ++i) {
+    rows[static_cast<std::size_t>(i)].push_back(i);
+  }
+  for (int i = 0; i < n; ++i) {
+    for (int j = i + 1; j < n; ++j) {
+      double r2 = 0.0;
+      for (int d = 0; d < 3; ++d) {
+        double x = frame.xyz[3 * static_cast<std::size_t>(j) + static_cast<std::size_t>(d)] -
+                   frame.xyz[3 * static_cast<std::size_t>(i) + static_cast<std::size_t>(d)];
+        const double length = lengthOf(frame, d);
+        x -= std::round(x / length) * length;
+        r2 += x * x;
+      }
+      if (r2 <= cut2) {
+        rows[static_cast<std::size_t>(i)].push_back(j);
+        rows[static_cast<std::size_t>(j)].push_back(i);
+      }
+    }
+  }
+  return rows;
+}
+
+int eitherWayPrisms(const std::vector<std::vector<int>> &rows, int size) {
+  const smooth::Topology topo = smooth::buildTopology(rows, 6);
+  const std::vector<double> ones(topo.edges.size(), 1.0);
+  const std::vector<double> weight = smooth::ringWeights(topo, ones);
+  std::vector<std::vector<int>> rings;
+  for (int r = 0; r < topo.ringCount(); ++r) {
+    if (topo.ringSize(r) != size || weight[static_cast<std::size_t>(r)] != 1.0) {
+      continue;
+    }
+    rings.emplace_back(topo.ringAtoms.begin() + topo.ringOff[static_cast<std::size_t>(r)],
+                       topo.ringAtoms.begin() + topo.ringOff[static_cast<std::size_t>(r) + 1]);
+  }
+  int count = 0;
+  for (std::size_t a = 0; a < rings.size(); ++a) {
+    for (std::size_t b = a + 1; b < rings.size(); ++b) {
+      bool share = false;
+      for (const int atom : rings[a]) {
+        share = share || std::find(rings[b].begin(), rings[b].end(), atom) != rings[b].end();
+      }
+      if (share) {
+        continue;
+      }
+      auto left = rings[a];
+      auto right = rings[b];
+      count += static_cast<int>(ring::basalPrismConditions(rows, left, right) ||
+                                ring::basalPrismConditions(rows, right, left));
+    }
+  }
+  return count;
+}
+
+Frame regularPrism() {
+  Frame frame;
+  frame.n = 12;
+  frame.box9[3] = 40.0;
+  frame.box9[4] = 40.0;
+  frame.box9[5] = 40.0;
+  constexpr double kSide = 2.4;
+  constexpr double kPi = 3.14159265358979323846;
+  for (int layer = 0; layer < 2; ++layer) {
+    for (int i = 0; i < 6; ++i) {
+      const double ang = i * kPi / 3.0;
+      frame.xyz.push_back(20.0 + kSide * std::cos(ang));
+      frame.xyz.push_back(20.0 + kSide * std::sin(ang));
+      frame.xyz.push_back(layer == 0 ? 10.0 : 12.4);
+    }
+  }
+  return frame;
+}
+
+Frame doubleDiamond() {
+  static constexpr double kXyz[14][3] = {
+      {25.4799996, 25.4799996, 19.1100006}, {25.4799996, 25.4799996, 25.4799996},
+      {25.4799996, 22.2950001, 22.2950001}, {25.4799996, 28.6650009, 22.2950001},
+      {22.2950001, 22.2950001, 25.4799996}, {22.2950001, 25.4799996, 22.2950001},
+      {28.6650009, 25.4799996, 22.2950001}, {23.8880006, 20.7029991, 23.8880006},
+      {23.8880006, 27.073, 23.8880006},     {27.073, 27.073, 20.7029991},
+      {20.7029991, 23.8880006, 23.8880006}, {27.073, 23.8880006, 23.8880006},
+      {23.8880006, 23.8880006, 20.7029991}, {23.8880006, 23.8880006, 27.073}};
+  Frame frame;
+  frame.n = 14;
+  frame.box9[3] = 53.9690018;
+  frame.box9[4] = 54.5289994;
+  frame.box9[5] = 51.257;
+  for (const auto &point : kXyz) {
+    frame.xyz.push_back(point[0]);
+    frame.xyz.push_back(point[1]);
+    frame.xyz.push_back(point[2]);
+  }
+  return frame;
+}
+
+void bondGap(const Frame &frame, double cutoff, double &maxBond, double &minNon) {
+  maxBond = 0.0;
+  minNon = std::numeric_limits<double>::infinity();
+  const int n = static_cast<int>(frame.n);
+  for (int i = 0; i < n; ++i) {
+    for (int j = i + 1; j < n; ++j) {
+      double r2 = 0.0;
+      for (int d = 0; d < 3; ++d) {
+        const double x = frame.xyz[3 * static_cast<std::size_t>(j) + static_cast<std::size_t>(d)] -
+                         frame.xyz[3 * static_cast<std::size_t>(i) + static_cast<std::size_t>(d)];
+        r2 += x * x;
+      }
+      const double r = std::sqrt(r2);
+      if (r <= cutoff) {
+        maxBond = std::max(maxBond, r);
+      } else {
+        minNon = std::min(minNon, r);
+      }
+    }
+  }
+}
+
+molSys::PointCloud<molSys::Point<double>, double> cloudOf(const Frame &frame) {
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  cloud.box = {lengthOf(frame, 0), lengthOf(frame, 1), lengthOf(frame, 2)};
+  cloud.nop = static_cast<int>(frame.n);
+  for (int i = 0; i < cloud.nop; ++i) {
+    molSys::Point<double> point;
+    point.type = 1;
+    point.atomID = i;
+    point.x = frame.xyz[3 * static_cast<std::size_t>(i)];
+    point.y = frame.xyz[3 * static_cast<std::size_t>(i) + 1];
+    point.z = frame.xyz[3 * static_cast<std::size_t>(i) + 2];
+    cloud.pts.push_back(point);
+    cloud.idIndexMap[i] = i;
+  }
+  return cloud;
+}
+
+int equatorialFlags(const Frame &frame, double cutoff) {
+  const auto rows = rowsWithin(frame, cutoff);
+  auto cloud = cloudOf(frame);
+  auto kept = ring::contractibleRings(primitive::ringNetwork(rows, 6), cloud);
+  std::vector<std::vector<int>> six;
+  for (auto &ring : kept) {
+    if (ring.size() == 6) {
+      six.push_back(std::move(ring));
+    }
+  }
+  const ring::StackingPlanes planes = ring::stackingPlanes(six, rows);
+  int count = 0;
+  for (const bool flag : planes.equatorial) {
+    count += static_cast<int>(flag);
+  }
+  return count;
+}
+
+} // namespace
+
+TEST_CASE("prism stacks match the either-direction basal test at 0/1", "[smooth_cv]") {
+  const Frame frame = regularPrism();
+  const auto rows = rowsWithin(frame, 3.2);
+  const int oracle = eitherWayPrisms(rows, 6);
+  REQUIRE(oracle == 1);
+  auto cloud = cloudOf(frame);
+  auto kept = ring::contractibleRings(primitive::ringNetwork(rows, 6), cloud);
+  std::vector<std::vector<int>> six;
+  for (auto &ring : kept) {
+    if (ring.size() == 6) {
+      six.push_back(std::move(ring));
+    }
+  }
+  std::vector<ring::strucType> types(six.size(), ring::strucType::unclassified);
+  int perfect = 0;
+  int imperfect = 0;
+  std::vector<double> rmsd;
+  ring::findPrisms(six, types, perfect, imperfect, rows, cloud, rmsd, false);
+  REQUIRE(perfect == 1);
+
+  Api api(frame, kR0, 2.6, kN, kM, 3.0, 3.2, 6);
+  api.rebuild(0.0);
+  REQUIRE(api.value(SEAMS_CV_PRISM_STACKS, 6) == static_cast<double>(oracle));
+  REQUIRE(api.value(SEAMS_CV_PRISM_STACKS, 0) == static_cast<double>(oracle));
+  REQUIRE(api.value(SEAMS_CV_PRISM_STACKS, 5) == 0.0);
+  seams_cage_set *cages = nullptr;
+  REQUIRE(seams_cages_find(api.sys, 3.2, 0, SEAMS_GRAPH_CUTOFF, 0, 0, &cages) == SEAMS_OK);
+  int nHex = 0;
+  int nCubic = 0;
+  int nWater = 0;
+  int nBoth = 0;
+  REQUIRE(seams_cages_counts(cages, &nHex, &nCubic, &nWater, &nBoth) == SEAMS_OK);
+  seams_cages_destroy(cages);
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_WATER) == static_cast<double>(nWater));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_HEX) == static_cast<double>(nHex));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_CUBIC) == static_cast<double>(nCubic));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_BOTH) == static_cast<double>(nBoth));
+}
+
+TEST_CASE("cage labels and equatorial counts match affiliation at 0/1", "[smooth_cv]") {
+  const Frame frame = doubleDiamond();
+  double maxBond = 0.0;
+  double minNon = 0.0;
+  bondGap(frame, 3.5, maxBond, minNon);
+  REQUIRE(maxBond + 1.0e-3 < minNon);
+  REQUIRE(maxBond < 3.5);
+  REQUIRE(minNon > 3.5);
+  const double d0 = maxBond;
+  const double dMax = 3.5;
+  const double dOn = 0.5 * (d0 + dMax);
+  Api api(frame, kR0, d0, kN, kM, dOn, dMax, 6);
+  api.rebuild(0.0);
+
+  seams_cage_set *cages = nullptr;
+  REQUIRE(seams_cages_find(api.sys, dMax, 0, SEAMS_GRAPH_CUTOFF, 0, 0, &cages) == SEAMS_OK);
+  int nHex = 0;
+  int nCubic = 0;
+  int nWater = 0;
+  int nBoth = 0;
+  REQUIRE(seams_cages_counts(cages, &nHex, &nCubic, &nWater, &nBoth) == SEAMS_OK);
+  seams_cages_destroy(cages);
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_WATER) == static_cast<double>(nWater));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_HEX) == static_cast<double>(nHex));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_CUBIC) == static_cast<double>(nCubic));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_BOTH) == static_cast<double>(nBoth));
+  REQUIRE(nWater + nHex + nCubic + nBoth == static_cast<int>(frame.n));
+
+  const int equators = equatorialFlags(frame, dMax);
+  REQUIRE(equators > 0);
+  REQUIRE(api.value(SEAMS_CV_EQUATOR_COUNT, 0) == static_cast<double>(equators));
+}
+
+TEST_CASE("prism, cage-label and equatorial-count gradients match central differences",
+          "[smooth_cv]") {
+  Frame prism = regularPrism();
+  prism.xyz[6 * 3 + 2] = 12.85;
+  Api softPrism(prism, kR0, 2.6, kN, kM, 3.0, 3.2, 6);
+  softPrism.rebuild(0.05);
+  REQUIRE(softPrism.value(SEAMS_CV_PRISM_STACKS, 6) > 0.0);
+  checkGradient(softPrism, SEAMS_CV_PRISM_STACKS, 6, "prism stacks");
+
+  const Frame cage = doubleDiamond();
+  double maxBond = 0.0;
+  double minNon = 0.0;
+  bondGap(cage, 3.5, maxBond, minNon);
+  REQUIRE(maxBond + 0.05 < minNon);
+  const double d0 = maxBond - 0.2;
+  const double dMax = std::min(3.5, maxBond + 0.5 * (minNon - maxBond));
+  const double dOn = 0.5 * (d0 + dMax);
+  const double skin = std::min(0.05, 0.25 * (minNon - dMax));
+  REQUIRE(d0 > 0.0);
+  REQUIRE(d0 < dOn);
+  REQUIRE(dOn < dMax);
+  REQUIRE(dMax + skin < minNon);
+  Api softCage(cage, kR0, d0, kN, kM, dOn, dMax, 6);
+  softCage.rebuild(skin);
+  REQUIRE(softCage.value(SEAMS_CV_EQUATOR_COUNT, 0) > 0.0);
+  checkGradient(softCage, SEAMS_CV_EQUATOR_COUNT, 0, "equatorial count");
+  checkGradient(softCage, SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_CUBIC, "double-diamond label");
+  checkGradient(softCage, SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_WATER, "water label");
+}
+
+namespace {
+
+Frame iceCell(const IceIhCell &cell) {
+  Frame frame;
+  frame.xyz = cell.xyz;
+  std::copy(cell.box9, cell.box9 + 9, frame.box9);
+  frame.n = static_cast<std::size_t>(cell.n);
+  return frame;
+}
+
+Frame iceIcCell(int side) {
+  const double bond = 2.75;
+  const double a = 4.0 * bond / std::sqrt(3.0);
+  const double basis[8][3] = {{0.0, 0.0, 0.0},         {0.5, 0.5, 0.0},
+                              {0.5, 0.0, 0.5},         {0.0, 0.5, 0.5},
+                              {0.25, 0.25, 0.25},      {0.75, 0.75, 0.25},
+                              {0.75, 0.25, 0.75},      {0.25, 0.75, 0.75}};
+  Frame frame;
+  frame.n = static_cast<std::size_t>(8 * side * side * side);
+  frame.box9[3] = frame.box9[4] = frame.box9[5] = a * static_cast<double>(side);
+  frame.xyz.reserve(3 * frame.n);
+  for (int ix = 0; ix < side; ++ix) {
+    for (int iy = 0; iy < side; ++iy) {
+      for (int iz = 0; iz < side; ++iz) {
+        for (int b = 0; b < 8; ++b) {
+          frame.xyz.push_back((ix + basis[b][0]) * a);
+          frame.xyz.push_back((iy + basis[b][1]) * a);
+          frame.xyz.push_back((iz + basis[b][2]) * a);
+        }
+      }
+    }
+  }
+  return frame;
+}
+
+Frame prismOf(int k, double cx, double cy) {
+  Frame frame;
+  frame.n = static_cast<std::size_t>(2 * k);
+  constexpr double kSide = 2.4;
+  constexpr double kPi = 3.14159265358979323846;
+  const double radius = kSide / (2.0 * std::sin(kPi / static_cast<double>(k)));
+  for (int layer = 0; layer < 2; ++layer) {
+    for (int i = 0; i < k; ++i) {
+      const double ang = 2.0 * kPi * static_cast<double>(i) / static_cast<double>(k);
+      frame.xyz.push_back(cx + radius * std::cos(ang));
+      frame.xyz.push_back(cy + radius * std::sin(ang));
+      frame.xyz.push_back(layer == 0 ? 10.0 : 12.4);
+    }
+  }
+  return frame;
+}
+
+Frame joinFrames(const Frame &left, const Frame &right, double lx, double ly, double lz) {
+  Frame frame;
+  frame.n = left.n + right.n;
+  frame.box9[3] = lx;
+  frame.box9[4] = ly;
+  frame.box9[5] = lz;
+  frame.xyz = left.xyz;
+  frame.xyz.insert(frame.xyz.end(), right.xyz.begin(), right.xyz.end());
+  return frame;
+}
+
+void bondGapWrapped(const Frame &frame, double cutoff, double &maxBond, double &minNon) {
+  maxBond = 0.0;
+  minNon = std::numeric_limits<double>::infinity();
+  const int n = static_cast<int>(frame.n);
+  for (int i = 0; i < n; ++i) {
+    for (int j = i + 1; j < n; ++j) {
+      double r2 = 0.0;
+      for (int d = 0; d < 3; ++d) {
+        double x = frame.xyz[3 * static_cast<std::size_t>(j) + static_cast<std::size_t>(d)] -
+                   frame.xyz[3 * static_cast<std::size_t>(i) + static_cast<std::size_t>(d)];
+        const double length = lengthOf(frame, d);
+        x -= std::round(x / length) * length;
+        r2 += x * x;
+      }
+      const double r = std::sqrt(r2);
+      if (r <= cutoff) {
+        maxBond = std::max(maxBond, r);
+      } else {
+        minNon = std::min(minNon, r);
+      }
+    }
+  }
+}
+
+Frame readXyz(const std::string &path) {
+  std::ifstream in(path);
+  REQUIRE(in.good());
+  std::string line;
+  REQUIRE(static_cast<bool>(std::getline(in, line)));
+  Frame frame;
+  frame.n = static_cast<std::size_t>(std::stoul(line));
+  REQUIRE(static_cast<bool>(std::getline(in, line)));
+  const auto key = line.find("Lattice=\"");
+  REQUIRE(key != std::string::npos);
+  std::istringstream lattice(line.substr(key + 9));
+  double cell[9];
+  for (double &entry : cell) {
+    REQUIRE(static_cast<bool>(lattice >> entry));
+  }
+  frame.box9[3] = cell[0];
+  frame.box9[4] = cell[4];
+  frame.box9[5] = cell[8];
+  frame.xyz.reserve(3 * frame.n);
+  for (std::size_t i = 0; i < frame.n; ++i) {
+    REQUIRE(static_cast<bool>(std::getline(in, line)));
+    std::istringstream row(line);
+    std::string species;
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    REQUIRE(static_cast<bool>(row >> species >> x >> y >> z));
+    frame.xyz.push_back(x);
+    frame.xyz.push_back(y);
+    frame.xyz.push_back(z);
+  }
+  return frame;
+}
+
+Frame readLammps(const std::string &path) {
+  std::ifstream in(path);
+  REQUIRE(in.good());
+  std::string line;
+  int n = 0;
+  double lo[3]{};
+  double hi[3]{};
+  bool sawAtoms = false;
+  while (std::getline(in, line)) {
+    if (line.rfind("ITEM: NUMBER OF ATOMS", 0) == 0) {
+      REQUIRE(static_cast<bool>(std::getline(in, line)));
+      n = std::stoi(line);
+    } else if (line.rfind("ITEM: BOX BOUNDS", 0) == 0) {
+      for (int d = 0; d < 3; ++d) {
+        REQUIRE(static_cast<bool>(std::getline(in, line)));
+        std::istringstream row(line);
+        REQUIRE(static_cast<bool>(row >> lo[d] >> hi[d]));
+      }
+    } else if (line.rfind("ITEM: ATOMS", 0) == 0) {
+      sawAtoms = true;
+      break;
+    }
+  }
+  REQUIRE(sawAtoms);
+  REQUIRE(n > 0);
+  std::vector<std::pair<int, std::array<double, 3>>> rows;
+  rows.reserve(static_cast<std::size_t>(n));
+  for (int i = 0; i < n; ++i) {
+    REQUIRE(static_cast<bool>(std::getline(in, line)));
+    std::istringstream row(line);
+    int id = 0;
+    int type = 0;
+    std::array<double, 3> xyz{};
+    REQUIRE(static_cast<bool>(row >> id >> type >> xyz[0] >> xyz[1] >> xyz[2]));
+    rows.push_back({id, xyz});
+  }
+  std::sort(rows.begin(), rows.end(),
+            [](const auto &a, const auto &b) { return a.first < b.first; });
+  Frame frame;
+  frame.n = static_cast<std::size_t>(n);
+  for (int d = 0; d < 3; ++d) {
+    frame.box9[d] = lo[d];
+    frame.box9[3 + d] = hi[d] - lo[d];
+  }
+  frame.xyz.reserve(3 * frame.n);
+  for (const auto &row : rows) {
+    frame.xyz.push_back(row.second[0]);
+    frame.xyz.push_back(row.second[1]);
+    frame.xyz.push_back(row.second[2]);
+  }
+  return frame;
+}
+
+int packedDoubleDiamonds(const Frame &frame, double cutoff) {
+  const auto rows = rowsWithin(frame, cutoff);
+  auto cloud = cloudOf(frame);
+  auto kept = ring::contractibleRings(primitive::ringNetwork(rows, 6), cloud);
+  std::vector<std::vector<int>> six;
+  for (auto &ring : kept) {
+    if (ring.size() == 6) {
+      six.push_back(std::move(ring));
+    }
+  }
+  std::vector<ring::strucType> types(six.size(), ring::strucType::unclassified);
+  std::vector<cage::Cage> cages;
+  const auto hc = ring::findHC(six, types, rows, cages);
+  ring::findDDC(six, types, hc, cages);
+  int packed = 0;
+  for (const auto &one : cages) {
+    packed += static_cast<int>(one.type == cage::cageType::DoubleDiaC);
+  }
+  return packed;
+}
+
+std::vector<std::vector<int>> pageGraph(int pages) {
+  const int n = 6 + 6 * pages * 3;
+  std::vector<std::vector<int>> rows(static_cast<std::size_t>(n));
+  auto link = [&](int a, int b) {
+    rows[static_cast<std::size_t>(a)].push_back(b);
+    rows[static_cast<std::size_t>(b)].push_back(a);
+  };
+  for (int i = 0; i < n; ++i) {
+    rows[static_cast<std::size_t>(i)].push_back(i);
+  }
+  for (int i = 0; i < 6; ++i) {
+    link(i, (i + 1) % 6);
+  }
+  int next = 6;
+  for (int leg = 0; leg < 6; ++leg) {
+    const int from = leg;
+    const int to = (leg + 2) % 6;
+    for (int page = 0; page < pages; ++page) {
+      const int a = next++;
+      const int b = next++;
+      const int c = next++;
+      link(from, a);
+      link(a, b);
+      link(b, c);
+      link(c, to);
+    }
+  }
+  REQUIRE(next == n);
+  return rows;
+}
+
+// The hexagonal cage and the double-diamond cage share one atom. The
+// diamond is turned by 80 degrees about that atom, which is the turn that
+// keeps every other cross pair longer than the cage bonds.
+Frame fusedCages() {
+  const Frame hc = readXyz("../templates/hc.xyz");
+  const Frame ddc = readXyz("../templates/ddc.xyz");
+  const double origin[3] = {hc.xyz[0], hc.xyz[1], hc.xyz[2]};
+  const double from[3] = {ddc.xyz[0], ddc.xyz[1], ddc.xyz[2]};
+  constexpr double kPi = 3.14159265358979323846;
+  const double ang = 4.0 * kPi / 9.0;
+  const double c = std::cos(ang);
+  const double s = std::sin(ang);
+  Frame frame;
+  frame.n = hc.n + ddc.n - 1;
+  frame.box9[3] = 80.0;
+  frame.box9[4] = 80.0;
+  frame.box9[5] = 80.0;
+  frame.xyz = hc.xyz;
+  for (std::size_t i = 1; i < ddc.n; ++i) {
+    const double x = ddc.xyz[3 * i] - from[0];
+    const double y = ddc.xyz[3 * i + 1] - from[1];
+    const double z = ddc.xyz[3 * i + 2] - from[2];
+    frame.xyz.push_back(origin[0] + c * x - s * y);
+    frame.xyz.push_back(origin[1] + s * x + c * y);
+    frame.xyz.push_back(origin[2] + z);
+  }
+  return frame;
+}
+
+void requireSharpAgreement(const Frame &frame, const char *name, bool wantCage) {
+  INFO(name);
+  double maxBond = 0.0;
+  double minNon = 0.0;
+  bondGapWrapped(frame, 3.5, maxBond, minNon);
+  REQUIRE(maxBond > 0.0);
+  REQUIRE(maxBond + 1.0e-3 < minNon);
+  REQUIRE(minNon > 3.5);
+  const double d0 = maxBond;
+  const double dMax = 3.5;
+  const double dOn = 0.5 * (d0 + dMax);
+  Api api(frame, kR0, d0, kN, kM, dOn, dMax, 6);
+  api.rebuild(0.0);
+  seams_cage_set *cages = nullptr;
+  REQUIRE(seams_cages_find(api.sys, dMax, 0, SEAMS_GRAPH_CUTOFF, 0, 0, &cages) == SEAMS_OK);
+  int nHex = 0;
+  int nCubic = 0;
+  int nWater = 0;
+  int nBoth = 0;
+  REQUIRE(seams_cages_counts(cages, &nHex, &nCubic, &nWater, &nBoth) == SEAMS_OK);
+  seams_cages_destroy(cages);
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_WATER) == static_cast<double>(nWater));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_HEX) == static_cast<double>(nHex));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_CUBIC) == static_cast<double>(nCubic));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_BOTH) == static_cast<double>(nBoth));
+  REQUIRE(nWater + nHex + nCubic + nBoth == static_cast<int>(frame.n));
+  if (wantCage) {
+    REQUIRE((nHex > 0 || nCubic > 0));
+  }
+}
+
+} // namespace
+
+TEST_CASE("HC and BOTH labels match the cage census at 0/1", "[smooth_cv]") {
+  requireSharpAgreement(readXyz("../templates/hc.xyz"), "hc.xyz", true);
+  requireSharpAgreement(readXyz("../templates/ddc.xyz"), "ddc.xyz", true);
+  requireSharpAgreement(iceCell(iceIhOrtho(2, 2, 2)), "ice Ih", true);
+  requireSharpAgreement(iceIcCell(2), "ice Ic", true);
+  requireSharpAgreement(readLammps("traj/genice_sI.lammpstrj"), "sI", false);
+
+  const Frame hc = readXyz("../templates/hc.xyz");
+  double maxBond = 0.0;
+  double minNon = 0.0;
+  bondGapWrapped(hc, 3.5, maxBond, minNon);
+  Api api(hc, kR0, maxBond, kN, kM, 0.5 * (maxBond + 3.5), 3.5, 6);
+  api.rebuild(0.0);
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_HEX) > 0.0);
+  seams_cage_set *cages = nullptr;
+  REQUIRE(seams_cages_find(api.sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, 0, 0, &cages) == SEAMS_OK);
+  int nHex = 0;
+  int nCubic = 0;
+  int nWater = 0;
+  int nBoth = 0;
+  REQUIRE(seams_cages_counts(cages, &nHex, &nCubic, &nWater, &nBoth) == SEAMS_OK);
+  seams_cages_destroy(cages);
+  REQUIRE(nHex > 0);
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_HEX) == static_cast<double>(nHex));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_BOTH) == static_cast<double>(nBoth));
+
+  const Frame fused = fusedCages();
+  requireSharpAgreement(fused, "shared atom", true);
+  double fusedBond = 0.0;
+  double fusedNon = 0.0;
+  bondGapWrapped(fused, 3.5, fusedBond, fusedNon);
+  Api fusedApi(fused, kR0, fusedBond, kN, kM, 0.5 * (fusedBond + 3.5), 3.5, 6);
+  fusedApi.rebuild(0.0);
+  REQUIRE(fusedApi.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_BOTH) > 0.0);
+  REQUIRE(fusedApi.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_HEX) > 0.0);
+}
+
+TEST_CASE("HC and BOTH label gradients match central differences", "[smooth_cv]") {
+  const Frame hc = readXyz("../templates/hc.xyz");
+  double maxBond = 0.0;
+  double minNon = 0.0;
+  bondGapWrapped(hc, 3.5, maxBond, minNon);
+  REQUIRE(maxBond + 0.05 < minNon);
+  const double d0 = maxBond - 0.2;
+  const double dMax = std::min(3.5, maxBond + 0.5 * (minNon - maxBond));
+  const double dOn = 0.5 * (d0 + dMax);
+  const double skin = std::min(0.05, 0.25 * (minNon - dMax));
+  REQUIRE(dMax + skin < minNon);
+  Api softHc(hc, kR0, d0, kN, kM, dOn, dMax, 6);
+  softHc.rebuild(skin);
+  REQUIRE(softHc.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_HEX) > 0.0);
+  checkGradient(softHc, SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_HEX, "hexagonal label");
+
+  const Frame fused = fusedCages();
+  bondGapWrapped(fused, 3.2, maxBond, minNon);
+  REQUIRE(maxBond > 2.6);
+  REQUIRE(maxBond < 3.2);
+  REQUIRE(minNon > 3.25);
+  Api softBoth(fused, kR0, 2.6, kN, kM, 2.85, 3.2, 6);
+  softBoth.rebuild(0.05);
+  REQUIRE(softBoth.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_BOTH) > 0.0);
+  checkGradient(softBoth, SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_BOTH, "both label");
+}
+
+TEST_CASE("pentagonal prisms and mixed sizes match the either-direction test", "[smooth_cv]") {
+  Frame pentagon = prismOf(5, 20.0, 20.0);
+  pentagon.box9[3] = 80.0;
+  pentagon.box9[4] = 80.0;
+  pentagon.box9[5] = 40.0;
+  const auto pentRows = rowsWithin(pentagon, 3.2);
+  REQUIRE(eitherWayPrisms(pentRows, 5) == 1);
+  Api pentApi(pentagon, kR0, 2.6, kN, kM, 3.0, 3.2, 6);
+  pentApi.rebuild(0.0);
+  REQUIRE(pentApi.value(SEAMS_CV_PRISM_STACKS, 5) == 1.0);
+  REQUIRE(pentApi.value(SEAMS_CV_PRISM_STACKS, 6) ==
+          static_cast<double>(eitherWayPrisms(pentRows, 6)));
+  double pentSum = 0.0;
+  for (int size = 3; size <= 6; ++size) {
+    pentSum += static_cast<double>(eitherWayPrisms(pentRows, size));
+  }
+  REQUIRE(pentApi.value(SEAMS_CV_PRISM_STACKS, 0) == pentSum);
+
+  Frame hexagon = prismOf(6, 55.0, 20.0);
+  Frame mixed = joinFrames(pentagon, hexagon, 80.0, 80.0, 40.0);
+  const auto mixedRows = rowsWithin(mixed, 3.2);
+  Api mixedApi(mixed, kR0, 2.6, kN, kM, 3.0, 3.2, 6);
+  mixedApi.rebuild(0.0);
+  REQUIRE(eitherWayPrisms(mixedRows, 5) == 1);
+  REQUIRE(eitherWayPrisms(mixedRows, 6) == 1);
+  REQUIRE(mixedApi.value(SEAMS_CV_PRISM_STACKS, 5) == 1.0);
+  REQUIRE(mixedApi.value(SEAMS_CV_PRISM_STACKS, 6) == 1.0);
+  double mixedSum = 0.0;
+  for (int size = 3; size <= 6; ++size) {
+    mixedSum += static_cast<double>(eitherWayPrisms(mixedRows, size));
+  }
+  REQUIRE(mixedApi.value(SEAMS_CV_PRISM_STACKS, 0) == mixedSum);
+  REQUIRE(mixedSum > 2.0 - 1.0e-12);
+}
+
+TEST_CASE("equatorial census and the packed double-diamond count differ", "[smooth_cv]") {
+  const Frame frame = iceIcCell(2);
+  double maxBond = 0.0;
+  double minNon = 0.0;
+  bondGapWrapped(frame, 3.5, maxBond, minNon);
+  REQUIRE(maxBond + 1.0e-3 < minNon);
+  const double d0 = maxBond;
+  const double dMax = 3.5;
+  const double dOn = 0.5 * (d0 + dMax);
+  Api api(frame, kR0, d0, kN, kM, dOn, dMax, 6);
+  api.rebuild(0.0);
+  const int census = equatorialFlags(frame, dMax);
+  const int packed = packedDoubleDiamonds(frame, dMax);
+  INFO("census " << census << " packed " << packed);
+  REQUIRE(census > 0);
+  REQUIRE(packed > 1);
+  REQUIRE(census != packed);
+  REQUIRE(api.value(SEAMS_CV_EQUATOR_COUNT, 0) == static_cast<double>(census));
+}
+
+TEST_CASE("a wide equatorial page spans more than fourteen molecules", "[smooth_cv]") {
+  // Each page adds three atoms none of the other pages use, so six pages
+  // already cannot form a 14-atom chain, and a seventh page does not throw.
+  smooth::Workspace six(smooth::makeSwitch(kR0, kD0, kN, kM, kOn, kMax), 6);
+  REQUIRE_NOTHROW(six.indexNeighbourRows(pageGraph(6)));
+  smooth::Workspace seven(smooth::makeSwitch(kR0, kD0, kN, kM, kOn, kMax), 6);
+  REQUIRE_NOTHROW(seven.indexNeighbourRows(pageGraph(7)));
+}
+
 Frame cubicIceCell() {
   seams_system *sys = seams_system_create();
   REQUIRE(sys != nullptr);
@@ -2727,13 +3408,22 @@ TEST_CASE("a cubic ice tile past the frame step budget keeps the cell value", "[
   REQUIRE(cellRings > 0);
   REQUIRE(tileRings == 27 * cellRings);
   REQUIRE(tileEdges == 27 * cellEdges);
-  const double one = small.value(SEAMS_CV_HEX_BASAL_PAIRS, 0);
-  const double many = large.value(SEAMS_CV_HEX_BASAL_PAIRS, 0);
-  INFO("cell " << one << " tile " << many);
-  if (one == 0.0) {
-    REQUIRE(many == 0.0);
-  } else {
-    REQUIRE(std::abs(many / one - 27.0) <= 1e-10);
+  const int kinds[] = {SEAMS_CV_HEX_BASAL_PAIRS, SEAMS_CV_PRISM_STACKS, SEAMS_CV_CAGE_LABEL,
+                       SEAMS_CV_CAGE_LABEL, SEAMS_CV_EQUATOR_COUNT};
+  const int args[] = {0, 0, 1, 2, 0};
+  for (int i = 0; i < 5; ++i) {
+    const double one = small.value(kinds[i], args[i]);
+    const double many = large.value(kinds[i], args[i]);
+    INFO("kind " << kinds[i] << " arg " << args[i] << " cell " << one << " tile " << many);
+    if (kinds[i] == SEAMS_CV_EQUATOR_COUNT || args[i] == 2) {
+      REQUIRE(one > 0.0);
+    }
+    if (one == 0.0) {
+      REQUIRE(many == 0.0);
+    } else {
+      // Summation order moves the ratio by about 1e-11 on this equator.
+      REQUIRE(std::abs(many / one - 27.0) <= 1e-10);
+    }
   }
 }
 
@@ -2793,59 +3483,6 @@ TEST_CASE("a body-centred crystal stays inside the per-root degree budget", "[sm
                static_cast<long long>(topo.stepBudget),
                static_cast<long long>(topo.stepBudget - topo.maxRootSteps), topo.maxRootRings,
                topo.maxRootRingAtom);
-}
-
-Frame readLammps(const std::string &path) {
-  std::ifstream in(path);
-  REQUIRE(in.good());
-  std::string line;
-  int n = 0;
-  double lo[3]{};
-  double hi[3]{};
-  bool sawAtoms = false;
-  while (std::getline(in, line)) {
-    if (line.rfind("ITEM: NUMBER OF ATOMS", 0) == 0) {
-      REQUIRE(static_cast<bool>(std::getline(in, line)));
-      n = std::stoi(line);
-    } else if (line.rfind("ITEM: BOX BOUNDS", 0) == 0) {
-      for (int d = 0; d < 3; ++d) {
-        REQUIRE(static_cast<bool>(std::getline(in, line)));
-        std::istringstream row(line);
-        REQUIRE(static_cast<bool>(row >> lo[d] >> hi[d]));
-      }
-    } else if (line.rfind("ITEM: ATOMS", 0) == 0) {
-      sawAtoms = true;
-      break;
-    }
-  }
-  REQUIRE(sawAtoms);
-  REQUIRE(n > 0);
-  std::vector<std::pair<int, std::array<double, 3>>> rows;
-  rows.reserve(static_cast<std::size_t>(n));
-  for (int i = 0; i < n; ++i) {
-    REQUIRE(static_cast<bool>(std::getline(in, line)));
-    std::istringstream row(line);
-    int id = 0;
-    int type = 0;
-    std::array<double, 3> xyz{};
-    REQUIRE(static_cast<bool>(row >> id >> type >> xyz[0] >> xyz[1] >> xyz[2]));
-    rows.push_back({id, xyz});
-  }
-  std::sort(rows.begin(), rows.end(),
-            [](const auto &a, const auto &b) { return a.first < b.first; });
-  Frame frame;
-  frame.n = static_cast<std::size_t>(n);
-  for (int d = 0; d < 3; ++d) {
-    frame.box9[d] = lo[d];
-    frame.box9[3 + d] = hi[d] - lo[d];
-  }
-  frame.xyz.reserve(3 * frame.n);
-  for (const auto &row : rows) {
-    frame.xyz.push_back(row.second[0]);
-    frame.xyz.push_back(row.second[1]);
-    frame.xyz.push_back(row.second[2]);
-  }
-  return frame;
 }
 
 TEST_CASE("the ice interface returns rings at neighbour skins 0, 0.5 and 1", "[smooth_cv]") {

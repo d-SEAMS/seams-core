@@ -95,19 +95,27 @@ The variables built on the ring weights are
   vertex-disjoint candidate hexagons, where \(\beta_{AB}\) is
   ~ring::basalConditions~ in either direction with every "and" a product
   and every "some" a \(1 - \prod (1 - \cdot)\) over the bond weights
-  between the two rings.
+  between the two rings;
+- ~SEAMS_CV_PRISM_STACKS~, the same product for equal rings of one size,
+  or of every size when ~arg~ is 0, with the prism basal test taken either
+  way;
+- ~SEAMS_CV_CAGE_LABEL~, the soft population of one label, water,
+  hexagonal, double-diamond or both, from the cutoff-graph ring flags
+  only;
+- ~SEAMS_CV_EQUATOR_COUNT~, the soft number of hexagons that pass the
+  equatorial test and are not hexagonally affiliated.
 
-With 0/1 weights the last one is the number of hexagon pairs that pass
-the basal test of the hexagonal-cage search, checked against
+With 0/1 weights the hexagon-pair variable is the number of hexagon pairs
+that pass the basal test of the hexagonal-cage search, checked against
 ~ring::basalConditions~ on ice1h. It is the smooth form of that test
 alone. ~ring::findHC~ goes on to take prismatic rings and to claim rings
-in visiting order, and the double-diamond search shares rings between
-cages; those steps are choices, so the cage labels, the DDC count and the
-per-ring symmetry codes have no smooth counterpart here.
+in visiting order, and the double-diamond search packs equatorial rings
+into cages; the smooth label mirrors the cutoff-graph flags and not that
+packing, and the per-ring symmetry codes stay integer.
 
 * Continuity
 
-Each of the three ring variables above is a fixed polynomial in the
+Each of the ring variables above is a fixed polynomial in the
 weights \(s_{ij}\) of the pairs of the complete graph on the selected
 atoms, of bounded degree
 for a given ~max_ring~. The neighbour list only decides which terms are
@@ -244,7 +252,8 @@ boundary, to \(10^{-6}(1 + |g|)\).
 ~kind~ is a ~seams_cv_kind~: ~SEAMS_CV_RING_COUNT~,
 ~SEAMS_CV_RING_ATOMS~, ~SEAMS_CV_HEX_BASAL_PAIRS~,
 ~SEAMS_CV_GYRATION_RG2~, ~SEAMS_CV_GYRATION_VOLUME~,
-~SEAMS_CV_GYRATION_E2~ or ~SEAMS_CV_STATE~.
+~SEAMS_CV_GYRATION_E2~, ~SEAMS_CV_PRISM_STACKS~,
+~SEAMS_CV_CAGE_LABEL~, ~SEAMS_CV_EQUATOR_COUNT~ or ~SEAMS_CV_STATE~.
 ~SEAMS_CV_GYRATION_E2~ stays smooth and keeps a nonzero gradient on a flat cluster.
 The gradient is in units of the variable per angstrom, laid out as
 ~grad[3 * i + d]~ for atom ~i~ and axis ~d~, and zero for atoms outside
@@ -372,16 +381,19 @@ one, and the topology holds 64 candidate hexagon pairs.
   degree-and-ring budget, the cycles are not stored and a ring count is
   the sum of the weight of every simple cycle, read from each atom's
   neighbourhood out to distance 3. A ring-atom value, a hexagon-pair
-  value, a ring-weighted gyration, or a ring-count gradient then returns
-  an error that names that budget. Above ~max_ring~ 6 those listing
-  limits, and a shortcut search on one ring that would pass its
-  degree-and-ring visit budget, return an error that names the limit.
-  The search does not drop rings or paths. A stored ring count is one
-  rounding of a Neumaier compensated sum in double. Keep
+  value, a prism-stack value, a cage-label value, an equatorial count, a
+  ring-weighted gyration, or a ring-count gradient then returns an error
+  that names that budget. Above ~max_ring~ 6 those listing limits, and a
+  shortcut search on one ring that would pass its degree-and-ring visit
+  budget, return an error that names the limit. The search does not drop
+  rings or paths. A stored ring count is one rounding of a Neumaier
+  compensated sum in double. Keep
   \(d_{max} + \text{skin}\) inside the first minimum of the oxygen RDF.
-- Only the basal test of the hexagonal cage is smooth. Cage labels,
-  double-diamond cages, prism stacks and the per-ring symmetry codes
-  stay integer.
+- The prism stacks, the four cage labels and the equatorial count are
+  smooth polynomials in the bond weights. The label mirrors only the
+  cutoff-graph flags: it does not run the seeded flood,
+  ringAdjacentCompletion, or the tetragon and shape filters. The packed
+  double-diamond count and the per-ring symmetry codes stay integer.
 - The gyration variables assume a compact selection. Otherwise a part
   of the selection with no listed bond to the rest is placed by its
   minimum image from the first selected atom, which jumps by a cell

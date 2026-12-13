@@ -253,8 +253,10 @@ typedef enum seams_site_kind {
  * gyration kinds are smooth only for a compact selection of positive
  * total weight, and the volume is in general not differentiable where the
  * cluster becomes flat. The pairwise eigenvalue product stays smooth on
- * that flat cluster. seams_cv_value() gives the conditions. A state is
- * as smooth as the variables its clauses read.
+ * that flat cluster. Prism stacks, cage labels and the equatorial count
+ * are polynomials in the bond weights, as smooth as the switch.
+ * seams_cv_value() gives the conditions. A state is as smooth as the
+ * variables its clauses read.
  */
 typedef enum seams_cv_kind {
   SEAMS_CV_RING_COUNT = 0,      /**< Sum of soft ring weights of size arg; as smooth as the switch. */
@@ -263,7 +265,10 @@ typedef enum seams_cv_kind {
   SEAMS_CV_GYRATION_RG2 = 3,    /**< Weighted squared radius of gyration, square angstrom; smooth for a compact selection of positive weight. */
   SEAMS_CV_GYRATION_VOLUME = 4, /**< Volume of the gyration ellipsoid, cubic angstrom; as RG2, and in general not differentiable where the cluster becomes flat. */
   SEAMS_CV_STATE = 5,           /**< Soft indicator of state arg from seams_cv_state_clause(); as smooth as its clauses. */
-  SEAMS_CV_GYRATION_E2 = 6      /**< Sum of pairwise products of the gyration eigenvalues, angstrom to the fourth; smooth where the cluster is flat, with a nonzero gradient when an in-plane motion changes the extent. */
+  SEAMS_CV_GYRATION_E2 = 6,     /**< Sum of pairwise products of the gyration eigenvalues, angstrom to the fourth; smooth where the cluster is flat, with a nonzero gradient when an in-plane motion changes the extent. */
+  SEAMS_CV_PRISM_STACKS = 7,    /**< Soft number of vertex-disjoint equal rings of size arg that pass the prism basal test either way; 0 is every size. */
+  SEAMS_CV_CAGE_LABEL = 8,      /**< Soft population of cage label arg (0 water, 1 hexagonal, 2 double-diamond, 3 both) over the selected atoms. */
+  SEAMS_CV_EQUATOR_COUNT = 9    /**< Soft number of hexagons that pass the equatorial test and are not hexagonally affiliated; arg 0. */
 } seams_cv_kind;
 
 /** @brief One frame. Create with seams_system_create(), free with seams_system_destroy(). */
@@ -1676,12 +1681,13 @@ SEAMS_API void seams_cv_destroy(seams_cv *cv);
  * whose closed-form cycle count or simple-path node count would pass that
  * same budget is refused before the search; when max_ring is at most 6
  * that refusal also stores no cycles and the message names the budget.
- * A ring-atom value, a hexagon-pair value, a ring-weighted gyration
- * value, or a ring-count gradient then returns ::SEAMS_ERR_RANGE and
- * repeats that message. Above max_ring 6 those listing limits, and a
- * shortcut search on one ring that would pass its degree-and-ring visit
- * budget, are ::SEAMS_ERR_RANGE and the message names that limit. Rings
- * and paths are not dropped. Hexagon pairs are indexed by vertex pair at
+ * A ring-atom value, a hexagon-pair value, a prism-stack value, a
+ * cage-label value, an equatorial count, a ring-weighted gyration value,
+ * or a ring-count gradient then returns ::SEAMS_ERR_RANGE and repeats
+ * that message. Above max_ring 6 those listing limits, and a shortcut
+ * search on one ring that would pass its degree-and-ring visit budget,
+ * are ::SEAMS_ERR_RANGE and the message names that limit. Rings and
+ * paths are not dropped. Hexagon pairs are indexed by vertex pair at
  * every frame size. seams_cv_needs_rebuild() reports when the
  * topology no longer matches the frame, and seams_cv_value() then refuses
  * the frame.
@@ -1785,6 +1791,20 @@ SEAMS_API seams_status seams_cv_topology(const seams_cv *cv, size_t *n_edges,
  * w_a w_b B over vertex-disjoint hexagon pairs, B the soft form of the
  * hexagonal-cage basal test of either ring against the other; arg is 0.
  * These three are as smooth as the switch.
+ * ::SEAMS_CV_PRISM_STACKS sums w_a w_b P over vertex-disjoint equal rings
+ * of size arg, or of every size when arg is 0, where P is the soft prism
+ * basal test of either ring against the other. ::SEAMS_CV_CAGE_LABEL sums
+ * the soft population of label arg over the selected atoms: 0 is water,
+ * 1 hexagonal, 2 double-diamond and 3 both. That label mirrors only the
+ * cutoff-graph labelling. A ring carries a hexagonal flag from the smooth
+ * basal or prismatic test and a double-diamond flag from the smooth
+ * equatorial test, and an atom's label is the product of those flags over
+ * the candidate cycles through it. The label does not run the seeded
+ * flood, ringAdjacentCompletion, or the tetragon and shape filters, and
+ * it uses those candidate cycles rather than the primitive rings plus the
+ * contractible rings. ::SEAMS_CV_EQUATOR_COUNT sums the soft equatorial
+ * indicator of each hexagon and takes arg 0. The prism, label and
+ * equatorial values are as smooth as the switch.
  * ::SEAMS_CV_GYRATION_RG2, ::SEAMS_CV_GYRATION_VOLUME and
  * ::SEAMS_CV_GYRATION_E2 use the gyration tensor G of the selected atoms,
  * unwrapped along bonds, with weight 1 when arg is -1 and the ring
@@ -1815,7 +1835,8 @@ SEAMS_API seams_status seams_cv_topology(const seams_cv *cv, size_t *n_edges,
  * A value or gradient entry outside double range, from switch parameters
  * near the smallest doubles or coordinates near the largest, is
  * ::SEAMS_ERR_RANGE, and neither value nor grad is written. On a summed
- * ring count, a ring-atom value, a hexagon-pair value, a ring-weighted
+ * ring count, a ring-atom value, a hexagon-pair value, a prism-stack
+ * value, a cage-label value, an equatorial count, a ring-weighted
  * gyration, or a ring-count gradient is ::SEAMS_ERR_RANGE and the message
  * names the per-root degree limit and the root atom, or the cycle budget
  * when the complete graph was refused before the search; the ring count

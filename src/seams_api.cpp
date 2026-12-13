@@ -6343,7 +6343,8 @@ seams_status seams_cv_topology(const seams_cv *cv, size_t *n_edges, size_t *n_ri
     *n_rings = static_cast<size_t>(topo.ringCount());
   }
   if (n_pairs != nullptr) {
-    *n_pairs = topo.hexPairs.size();
+    const_cast<seams_cv *>(cv)->ws.ensureHexPairs();
+    *n_pairs = cv->ws.topology().hexPairs.size();
   }
   return SEAMS_OK;
 }
@@ -6358,7 +6359,7 @@ seams_status seams_cv_value(seams_cv *cv, const seams_system *sys, int kind, int
   if (!sys->ready) {
     return fail(SEAMS_ERR_STATE, "system has no frame");
   }
-  if (kind < SEAMS_CV_RING_COUNT || kind > SEAMS_CV_GYRATION_E2) {
+  if (kind < SEAMS_CV_RING_COUNT || kind > SEAMS_CV_EQUATOR_COUNT) {
     return fail(SEAMS_ERR_RANGE, "unknown collective variable kind");
   }
   try {
@@ -6395,7 +6396,7 @@ seams_status seams_cv_state_clause(seams_cv *cv, int state, int kind, int arg, d
   if (cv == nullptr) {
     return fail(SEAMS_ERR_NULL, "cv is null");
   }
-  if (kind < SEAMS_CV_RING_COUNT || kind > SEAMS_CV_GYRATION_E2) {
+  if (kind < SEAMS_CV_RING_COUNT || kind > SEAMS_CV_EQUATOR_COUNT) {
     return fail(SEAMS_ERR_RANGE, "unknown collective variable kind");
   }
   try {

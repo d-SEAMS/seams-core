@@ -1358,6 +1358,33 @@ double hexBasalPairs(const Topology &topo, const std::vector<double> &s,
   return total;
 }
 
+BasalDirs basalDirections(const Topology::HexPair &pair, const std::vector<double> &s) {
+  Dual fwd[6][6];
+  Dual rev[6][6];
+  for (int i = 0; i < 6; ++i) {
+    for (int j = 0; j < 6; ++j) {
+      const int e = pair.bond[static_cast<std::size_t>(6 * i + j)];
+      const double weight = e < 0 ? 0.0 : s[static_cast<std::size_t>(e)];
+      const Dual b = e < 0 ? Dual(weight) : Dual::seed(weight, 6 * i + j);
+      fwd[i][j] = b;
+      rev[j][i] = b;
+    }
+  }
+  const Dual f = basalSoft(fwd);
+  const Dual r = basalSoft(rev);
+  const Dual either = 1.0 - (1.0 - f) * (1.0 - r);
+  BasalDirs out;
+  out.fwd = f.v;
+  out.rev = r.v;
+  out.either = either.v;
+  for (int k = 0; k < 36; ++k) {
+    out.dfwd[static_cast<std::size_t>(k)] = f.g[static_cast<std::size_t>(k)];
+    out.drev[static_cast<std::size_t>(k)] = r.g[static_cast<std::size_t>(k)];
+    out.deither[static_cast<std::size_t>(k)] = either.g[static_cast<std::size_t>(k)];
+  }
+  return out;
+}
+
 std::vector<double> ringParticipation(const Topology &topo, const std::vector<double> &w,
                                       int size) {
   std::vector<double> none(static_cast<std::size_t>(topo.nAtoms), 1.0);
@@ -1471,6 +1498,7 @@ void Workspace::rebuild(const Cloud &cloud, std::vector<int> selected, double sk
   sumsReady_ = false;
   sumBy_.clear();
   sumAt_.clear();
+  cage_ = CageIndex{};
   hexZero_.clear();
   edgeWeights(cloud);
 }
@@ -1524,6 +1552,21 @@ void Workspace::checkKind(Kind kind, int arg) const {
       throw std::invalid_argument("no state with that index");
     }
     return;
+  case Kind::PrismStacks:
+    if (!size) {
+      throw std::invalid_argument("prism stacks take arg 0 or a ring size from 3 to max_ring");
+    }
+    return;
+  case Kind::CageLabel:
+    if (arg < 0 || arg > 3) {
+      throw std::invalid_argument("a cage label is 0, 1, 2 or 3");
+    }
+    return;
+  case Kind::EquatorCount:
+    if (arg != 0) {
+      throw std::invalid_argument("the equatorial count takes arg 0");
+    }
+    return;
   }
   throw std::invalid_argument("unknown collective variable kind");
 }
@@ -1561,6 +1604,7 @@ void Workspace::refreshHexPairs() {
     hexZero_[e] = s_[e] == 0.0 ? 1 : 0;
   }
   indexHexPairs(topo_, s_);
+  cage_ = CageIndex{};
 }
 
 void Workspace::edgesToAtoms(const std::vector<double> &sbar, std::vector<double> &grad) const {
@@ -1801,6 +1845,10 @@ double Workspace::channel(const Cloud &cloud, Kind kind, int arg, std::vector<do
     refreshHexPairs();
     total = hexBasalPairs(topo_, s_, w, grad != nullptr ? &sbar : nullptr,
                           grad != nullptr ? &wbar : nullptr);
+  } else if (kind == Kind::PrismStacks || kind == Kind::CageLabel || kind == Kind::EquatorCount) {
+    refreshHexPairs();
+    total = cageValue(kind, arg, w, grad != nullptr ? &sbar : nullptr,
+                      grad != nullptr ? &wbar : nullptr);
   }
   if (grad != nullptr) {
     ringWeightsAdjoint(topo_, s_, wbar, sbar);

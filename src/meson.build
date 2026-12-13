@@ -55,6 +55,7 @@ ydslib_sources = files(
   'water_select.cpp',
   'site.cpp',
   'smooth_cv.cpp',
+  'smooth_cage.cpp',
   'brine_front.cpp',
   'steinhardt_parallel.cpp',
   'topo_bulk.cpp',

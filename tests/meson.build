@@ -338,6 +338,28 @@ test('smooth_cv', _smooth_cv,
   args: ['~[published_inputs]'],
   workdir: meson.project_source_root() / 'input',
   env: _test_env)
+
+# Public header only. The interface case above also reads internal fields.
+_smooth_cv_public = executable('test_smooth_cv_public', 'test_smooth_cv_public.cpp',
+  dependencies: [yds_dep, catch2_dep],
+  link_with: [seams_api_lib],
+  cpp_args: _args,
+  link_args: _test_link_args,
+  include_directories: _api_incdirs,
+  build_rpath: _test_rpath)
+test('smooth_cv_public', _smooth_cv_public,
+  workdir: meson.project_source_root() / 'input',
+  env: _test_env)
+_smooth_cv_cache = executable('test_smooth_cv_cache', 'test_smooth_cage_cache.cpp',
+  dependencies: [yds_dep, catch2_dep],
+  link_with: [seams_api_lib],
+  cpp_args: _args,
+  link_args: _test_link_args,
+  include_directories: _incdirs + _api_incdirs + [include_directories('.')],
+  build_rpath: _test_rpath)
+test('smooth_cv_cache', _smooth_cv_cache,
+  workdir: meson.project_source_root() / 'input',
+  env: _test_env)
 _published_dir = get_option('test_inputs_dir')
 if _published_dir != ''
   _published_env = environment()

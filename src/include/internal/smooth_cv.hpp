@@ -86,11 +86,12 @@
  *  When maxRing is at most 6 and a root or the complete-graph check would
  *  pass its limit, the cycles are not retained and the count is the
  *  bounded neighbourhood join. A ring-atom value, a hexagon-pair value, a
- *  ring-weighted gyration, or a ring-count gradient then throws
- *  std::length_error repeating that refusal, because those need the
- *  stored cycles. Above maxRing 6 the ring limits throw as before, and
- *  a ring count walks the stored cycles. Hexagon pairs are indexed by
- *  vertex pair at every frame size.
+ *  prism-stack value, a cage label, an equatorial count, a ring-weighted
+ *  gyration, or a ring-count gradient then throws std::length_error
+ *  repeating that refusal, because those need the stored cycles. Above
+ *  maxRing 6 the ring limits throw as before, and a ring count walks the
+ *  stored cycles. Hexagon pairs are indexed by vertex pair at every
+ *  frame size.
  */
 namespace smooth {
 
@@ -229,6 +230,21 @@ double hexBasalPairs(const Topology &topo, const std::vector<double> &s,
                      const std::vector<double> &w, std::vector<double> *sbar,
                      std::vector<double> *wbar);
 
+/** @brief One-way and either-way soft HC basal tests of a hexagon pair.
+ *  @details fwd and rev are basalSoft of each orientation. either is
+ *  1 - (1 - fwd) * (1 - rev). The 36 derivatives are with respect to the
+ *  pair's bond weights, in HexPair::bond order. */
+struct BasalDirs {
+  double fwd = 0.0;
+  double rev = 0.0;
+  double either = 0.0;
+  std::array<double, 36> dfwd{};
+  std::array<double, 36> drev{};
+  std::array<double, 36> deither{};
+};
+
+BasalDirs basalDirections(const Topology::HexPair &pair, const std::vector<double> &s);
+
 //! Soft ring participation of every atom: 1 - prod (1 - w_k) over the
 //! candidate rings through the atom whose size is size (0 is every size)
 std::vector<double> ringParticipation(const Topology &topo, const std::vector<double> &w,
@@ -248,7 +264,10 @@ enum class Kind {
   GyrationRg2 = 3,
   GyrationVolume = 4,
   State = 5,
-  GyrationE2 = 6
+  GyrationE2 = 6,
+  PrismStacks = 7,
+  CageLabel = 8,
+  EquatorCount = 9
 };
 
 /** @brief Switch, candidate topology, rebuild reference and state clauses.
@@ -276,6 +295,9 @@ public:
   [[nodiscard]] bool built() const { return built_; }
   [[nodiscard]] bool stale(const Cloud &cloud) const;
   [[nodiscard]] const Topology &topology() const { return topo_; }
+
+  //! Fills the vertex-pair hexagon index for the current bond weights.
+  void ensureHexPairs() { refreshHexPairs(); }
   [[nodiscard]] const RationalSwitch &switching() const { return sw_; }
   [[nodiscard]] int maxRing() const { return maxRing_; }
   [[nodiscard]] int stateCount() const { return static_cast<int>(states_.size()); }
@@ -283,6 +305,11 @@ public:
   //! Throws std::invalid_argument when kind and arg do not name a variable
   //! of this workspace.
   void checkKind(Kind kind, int arg) const;
+
+  //! Builds the cage index from an explicit neighbour list. Each row starts
+  //! with its own atom index and then lists the neighbours. An equatorial
+  //! chain is kept only when its seven hexagons span 14 atoms.
+  void indexNeighbourRows(const std::vector<std::vector<int>> &rows);
 
   //! Value of one variable. With grad non-null, 3 * cloud.nop entries of
   //! d value / d x are written, zero for unselected atoms. Throws
@@ -319,6 +346,57 @@ private:
   void stateValues(const Cloud &cloud, std::vector<double> &chi,
                    std::vector<std::vector<double>> *grads);
   void edgesToAtoms(const std::vector<double> &sbar, std::vector<double> &grad) const;
+  void ensurePrisms();
+  void ensureChains();
+  double cageValue(Kind kind, int arg, const std::vector<double> &w, std::vector<double> *sbar,
+                   std::vector<double> *wbar);
+
+  struct CageIndex {
+    bool prismsReady = false;
+    //! Zero/nonzero pattern of the bond weights the prisms were built from.
+    //! A ring with a zero bond is left out. The list is built again when
+    //! that pattern changes, not when a nonzero weight changes.
+    std::vector<double> prismsAt;
+    bool chainsReady = false;
+    struct Prism {
+      int a = 0;
+      int b = 0;
+      int n = 0;
+      std::array<int, 100> bond{};
+    };
+    std::vector<Prism> prisms;
+    //! pair is an index into Topology::hexPairs. prism < 0 is the basal
+    //! mark (factor w_a w_b either). Otherwise the factor is
+    //! w_a w_b dir(dir) w_prism, dir 0 forward and 1 reversed.
+    struct Contrib {
+      int pair = 0;
+      int dir = 0;
+      int prism = -1;
+    };
+    std::vector<int> contribOff;
+    std::vector<Contrib> contribs;
+    struct Chain {
+      int equator = 0;
+      int peri[6]{};
+    };
+    std::vector<int> chainOff;
+    std::vector<Chain> chains;
+    //! Zero/nonzero pattern of the bond weights the chains were built from.
+    //! A bond that is 0 has a zero derivative at dMax, so a chain through
+    //! that bond is left out until the pattern changes and the chains are
+    //! built again.
+    std::vector<double> chainsAt;
+    //! Chains whose equator or a peripheral is this ring.
+    std::vector<int> touchOff;
+    std::vector<int> touch;
+    //! Rings through each atom, built with the chains.
+    std::vector<int> atomOff;
+    std::vector<int> atomRings;
+    //! Basal tests of the current bond weights. Reused until the weights change.
+    bool basalReady = false;
+    std::vector<BasalDirs> basal;
+    std::vector<double> basalAt;
+  };
 
   RationalSwitch sw_;
   int maxRing_ = 6;
@@ -338,6 +416,7 @@ private:
   bool sumsReady_ = false;
   std::vector<double> sumBy_;
   std::vector<double> sumAt_;
+  CageIndex cage_;
 };
 
 } // namespace smooth
