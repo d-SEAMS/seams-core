@@ -17,7 +17,7 @@ snapshot (including longitudinal history): [[https://docs.dseams.info/_static/st
    .. grid-item-card:: Total Downloads
       :text-align: center
 
-      **6,875**
+      **6,876**
 
       PyPI + GitHub + Zenodo
 
@@ -26,7 +26,7 @@ snapshot (including longitudinal history): [[https://docs.dseams.info/_static/st
 
       **44 stars | 10 forks**
 
-      37 releases (v2.16.4)
+      38 releases (v2.8.0)
 
    .. grid-item-card:: Scholarly Citations
       :text-align: center
@@ -55,7 +55,7 @@ snapshot (including longitudinal history): [[https://docs.dseams.info/_static/st
 | Channel | Package / Artifact | Latest | Total Downloads | Recent / Notes |
 |---------+--------------------+--------+-----------------+----------------|
 | [[https://pypi.org/project/pydseamslib/][PyPI]] | =pydseamslib= | =2.16.4= | 6,267 | 3,655 (30d), 19 releases |
-| [[https://github.com/d-SEAMS/seams-core/releases][GitHub Releases]] | =Release assets & installers= | =v2.16.4= | 145 | 37 tagged releases |
+| [[https://github.com/d-SEAMS/seams-core/releases][GitHub Releases]] | =Release assets & installers= | =v2.8.0= | 146 | 38 tagged releases |
 
 * Scholarly Impact & Reproducibility Archives
 
@@ -74,4 +74,4 @@ Documentation pages on =docs.dseams.info= use cookieless, privacy-respecting [[h
 
 This page and =docs/source/_static/stats.json= are regenerated automatically
 each week by =.github/workflows/update_stats.yml= using =TurtleTech-ehf/meerkat=.
-Last updated: *2026-12-13T13:47:39Z*.
+Last updated: *2026-12-13T17:13:25Z*.

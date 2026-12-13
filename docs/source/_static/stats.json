@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_utc": "2026-12-13T13:47:39Z",
+  "updated_utc": "2026-12-13T17:13:25Z",
   "project": {
     "name": "d-SEAMS (seams-core)",
     "slug": "seams-core",
@@ -19,7 +19,7 @@
       "last_month": 3655,
       "downloads": 6267,
       "status": "ok",
-      "fetched_at": "2026-12-13T13:47:39Z"
+      "fetched_at": "2026-12-13T17:13:25Z"
     }
   },
   "conda_forge": {},
@@ -32,12 +32,12 @@
     "forks": 10,
     "watchers": 3,
     "open_issues": 3,
-    "release_count": 37,
-    "latest_tag": "v2.16.4",
-    "release_downloads": 145,
+    "release_count": 38,
+    "latest_tag": "v2.8.0",
+    "release_downloads": 146,
     "contributors": 4,
     "status": "ok",
-    "fetched_at": "2026-12-13T13:47:39Z"
+    "fetched_at": "2026-12-13T17:13:25Z"
   },
   "scholarly": {
     "works": [
@@ -50,7 +50,7 @@
         "openalex_citations": 12,
         "citations": 12,
         "status": "ok",
-        "fetched_at": "2026-12-13T13:47:39Z"
+        "fetched_at": "2026-12-13T17:13:25Z"
       },
       {
         "doi": "10.1039/C9CP04902A",
@@ -61,7 +61,7 @@
         "openalex_citations": 7,
         "citations": 7,
         "status": "ok",
-        "fetched_at": "2026-12-13T13:47:39Z"
+        "fetched_at": "2026-12-13T17:13:25Z"
       },
       {
         "doi": "10.1063/5.0046419",
@@ -72,7 +72,7 @@
         "openalex_citations": 2,
         "citations": 2,
         "status": "ok",
-        "fetched_at": "2026-12-13T13:47:39Z"
+        "fetched_at": "2026-12-13T17:13:25Z"
       }
     ],
     "zenodo": [
@@ -84,14 +84,14 @@
         "unique_downloads": 463,
         "unique_views": 2843,
         "status": "ok",
-        "fetched_at": "2026-12-13T13:47:39Z"
+        "fetched_at": "2026-12-13T17:13:25Z"
       }
     ],
     "total_citations": 21,
     "zenodo_downloads": 463,
     "zenodo_views": 2843,
     "status": "ok",
-    "fetched_at": "2026-12-13T13:47:39Z"
+    "fetched_at": "2026-12-13T17:13:25Z"
   },
   "antics": {
     "mode": "dashboard",
@@ -105,26 +105,26 @@
     "top_sources": [],
     "top_countries": [],
     "status": "ok",
-    "fetched_at": "2026-12-13T13:47:39Z"
+    "fetched_at": "2026-12-13T17:13:25Z"
   },
   "ecosystems": [],
   "totals": {
-    "all_downloads": 6875,
+    "all_downloads": 6876,
     "crates_downloads": 0,
     "pypi_downloads": 6267,
     "conda_forge_downloads": 0,
-    "github_release_downloads": 145,
+    "github_release_downloads": 146,
     "zenodo_downloads": 463,
     "citations": 21
   },
   "history": [
     {
       "date": "2026-12-13",
-      "all_downloads": 6875,
+      "all_downloads": 6876,
       "crates_downloads": 0,
       "pypi_downloads": 6267,
       "conda_forge_downloads": 0,
-      "github_releases": 145,
+      "github_releases": 146,
       "github_stars": 44,
       "citations": 21,
       "antics_visitor_days": 0,
