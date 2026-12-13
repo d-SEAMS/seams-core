@@ -263,3 +263,38 @@ TEST_CASE("cage indexes follow the zero pattern of the bonds", "[smooth_cv][cage
   REQUIRE(cage3 == againCage);
   REQUIRE(equator3 == againEquator);
 }
+
+TEST_CASE("cage indexes follow the zero pattern when a ring product underflows",
+          "[smooth_cv][cage_cache]") {
+  const Frame frame = readInterface();
+  const auto cloud = cloudOf(frame);
+  std::vector<int> selected(static_cast<std::size_t>(cloud.nop));
+  for (int i = 0; i < cloud.nop; ++i) {
+    selected[static_cast<std::size_t>(i)] = i;
+  }
+  // Every nonzero bond is set to one value, so both workspaces share one
+  // zero pattern. Two bonds of 1e-170 multiply to 0 in double.
+  const auto indexed = [&](double nonzero) {
+    smooth::Workspace ws(smooth::makeSwitch(0.3, 2.6, 6, 12, 3.0, 3.5), 6);
+    ws.rebuild(cloud, selected, 0.5);
+    for (double &s : ws.s_) {
+      if (s != 0.0) {
+        s = nonzero;
+      }
+    }
+    ws.refreshHexPairs();
+    ws.ensurePrisms();
+    ws.ensureChains();
+    return std::array<std::size_t, 4>{ws.topo_.hexPairs.size(), ws.cage_.prisms.size(),
+                                      ws.cage_.contribs.size(), ws.cage_.chains.size()};
+  };
+  const auto unit = indexed(1.0);
+  const auto tiny = indexed(1e-170);
+  std::fprintf(stderr,
+               "cache underflow hex_pairs %zu/%zu prisms %zu/%zu contribs %zu/%zu chains %zu/%zu\n",
+               unit[0], tiny[0], unit[1], tiny[1], unit[2], tiny[2], unit[3], tiny[3]);
+  REQUIRE(unit[0] > 0);
+  REQUIRE(unit[1] > 0);
+  REQUIRE(unit[2] > 0);
+  REQUIRE(tiny == unit);
+}

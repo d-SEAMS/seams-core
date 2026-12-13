@@ -159,6 +159,20 @@ void storeZeroPattern(std::vector<double> &key, const std::vector<double> &weigh
   }
 }
 
+// True when no bond of ring r has weight 0. Each bond is tested, not their
+// product: a product of nonzero weights can underflow to 0, and the cached
+// indexes must depend on the zero pattern alone.
+bool ringBondsOpen(const smooth::Topology &topo, const std::vector<double> &s, int r) {
+  const int begin = topo.ringOff[static_cast<std::size_t>(r)];
+  const int end = topo.ringOff[static_cast<std::size_t>(r) + 1];
+  for (int t = begin; t < end; ++t) {
+    if (s[static_cast<std::size_t>(topo.ringEdges[static_cast<std::size_t>(t)])] == 0.0) {
+      return false;
+    }
+  }
+  return true;
+}
+
 void refuseSummed(const smooth::Topology &topo) {
   if (!topo.refusal.empty()) {
     throw std::length_error(topo.refusal);
@@ -191,24 +205,14 @@ void Workspace::ensurePrisms() {
   if (topo_.summed) {
     refuseSummed(topo_);
   }
+  cage_.prismsReady = false;
   cage_.prisms.clear();
   const int nR = topo_.ringCount();
   const int nA = topo_.nAtoms;
   std::vector<int> size(static_cast<std::size_t>(nR), 0);
   std::vector<const int *> atoms(static_cast<std::size_t>(nR), nullptr);
   std::vector<std::vector<int>> ringsOf(static_cast<std::size_t>(std::max(nA, 0)));
-  auto bondsOpen = [&](int r) {
-    double bonds = 1.0;
-    const int begin = topo_.ringOff[static_cast<std::size_t>(r)];
-    const int end = topo_.ringOff[static_cast<std::size_t>(r) + 1];
-    for (int t = begin; t < end; ++t) {
-      bonds *= s_[static_cast<std::size_t>(topo_.ringEdges[static_cast<std::size_t>(t)])];
-      if (bonds == 0.0) {
-        return false;
-      }
-    }
-    return true;
-  };
+  auto bondsOpen = [&](int r) { return ringBondsOpen(topo_, s_, r); };
   for (int r = 0; r < nR; ++r) {
     if (!bondsOpen(r)) {
       continue;
@@ -331,23 +335,13 @@ void Workspace::ensureChains() {
   if (topo_.summed) {
     refuseSummed(topo_);
   }
+  cage_.chainsReady = false;
   const int nR = topo_.ringCount();
   const int nA = topo_.nAtoms;
   std::vector<const int *> atoms(static_cast<std::size_t>(std::max(nR, 0)), nullptr);
   std::vector<int> hexes;
   std::vector<std::vector<int>> hexOf(static_cast<std::size_t>(std::max(nA, 0)));
-  auto bondsOpen = [&](int r) {
-    double bonds = 1.0;
-    const int begin = topo_.ringOff[static_cast<std::size_t>(r)];
-    const int end = topo_.ringOff[static_cast<std::size_t>(r) + 1];
-    for (int t = begin; t < end; ++t) {
-      bonds *= s_[static_cast<std::size_t>(topo_.ringEdges[static_cast<std::size_t>(t)])];
-      if (bonds == 0.0) {
-        return false;
-      }
-    }
-    return true;
-  };
+  auto bondsOpen = [&](int r) { return ringBondsOpen(topo_, s_, r); };
   for (int r = 0; r < nR; ++r) {
     if (topo_.ringSize(r) != 6 || !bondsOpen(r)) {
       continue;

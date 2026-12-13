@@ -965,16 +965,15 @@ void indexHexPairs(Topology &topo, const std::vector<double> &s) {
     if (topo.ringSize(r) != 6) {
       continue;
     }
-    double bonds = 1.0;
+    // Each bond is tested, not their product: a product of nonzero weights
+    // can underflow to 0, and the index must follow the zero pattern alone.
+    bool open = true;
     const int begin = topo.ringOff[static_cast<std::size_t>(r)];
     const int end = topo.ringOff[static_cast<std::size_t>(r) + 1];
-    for (int t = begin; t < end; ++t) {
-      bonds *= s[static_cast<std::size_t>(topo.ringEdges[static_cast<std::size_t>(t)])];
-      if (bonds == 0.0) {
-        break;
-      }
+    for (int t = begin; t < end && open; ++t) {
+      open = s[static_cast<std::size_t>(topo.ringEdges[static_cast<std::size_t>(t)])] != 0.0;
     }
-    if (bonds != 0.0) {
+    if (open) {
       hexes.push_back(r);
     }
   }
@@ -1600,12 +1599,14 @@ void Workspace::refreshHexPairs() {
   if (!changed) {
     return;
   }
+  // The key is stored last, so a throw while indexing leaves it unmatched.
+  hexZero_.clear();
+  cage_ = CageIndex{};
+  indexHexPairs(topo_, s_);
   hexZero_.assign(s_.size(), 0);
   for (std::size_t e = 0; e < s_.size(); ++e) {
     hexZero_[e] = s_[e] == 0.0 ? 1 : 0;
   }
-  indexHexPairs(topo_, s_);
-  cage_ = CageIndex{};
 }
 
 void Workspace::edgesToAtoms(const std::vector<double> &sbar, std::vector<double> &grad) const {
