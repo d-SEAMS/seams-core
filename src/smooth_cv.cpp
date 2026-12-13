@@ -490,6 +490,9 @@ void pushCycle(std::vector<int> &atoms, int root, const Arc &a, const Arc &b, bo
   }
 }
 
+constexpr std::size_t kMaxStoredRingAtoms =
+    static_cast<std::size_t>(std::numeric_limits<int>::max());
+
 // Every simple cycle of length 3..maxRing, once, from its lowest-index atom.
 // The two arcs are vertex-disjoint paths of length at most floor(maxRing/2).
 void enumerateCycles(Topology &topo, std::vector<int> &flatOff, std::vector<int> &flatAtoms) {
@@ -614,6 +617,11 @@ void enumerateCycles(Topology &topo, std::vector<int> &flatOff, std::vector<int>
         topo.maxRootRings = born;
         topo.maxRootRingAtom = root;
         fail(true, topo.ringBudget, root);
+      }
+      // The budget is per root, and ring offsets are int across the frame.
+      if (flatAtoms.size() > kMaxStoredRingAtoms - static_cast<std::size_t>(maxRing)) {
+        throw std::length_error("smooth collective-variable ring search exceeded " +
+                                std::to_string(kMaxStoredRingAtoms) + " stored ring atoms");
       }
       pushCycle(flatAtoms, root, a, b, odd);
       flatOff.push_back(static_cast<int>(flatAtoms.size()));

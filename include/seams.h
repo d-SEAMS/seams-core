@@ -1676,6 +1676,9 @@ SEAMS_API void seams_cv_destroy(seams_cv *cv);
  * sum_{k=1}^{L} D^k path steps and at most the smaller of the square of
  * that sum and max_ring squared times that sum cycles. Passing either
  * stores no cycles, and the message names that limit and that root atom.
+ * The stored cycles of the whole frame may hold at most 2147483647 ring
+ * atoms; passing that also stores no cycles, and the message names that
+ * limit.
  * When max_ring is at most 6 the ring count is one rounding of a Neumaier
  * compensated sum, in double, of the stored weights. A complete graph
  * whose closed-form cycle count or simple-path node count would pass that

@@ -72,7 +72,9 @@
  *  L = floor(maxRing / 2), one root visits at most sum_{k=1}^{L} D^k
  *  path nodes. It stores at most the smaller of the square of that sum
  *  and maxRing^2 times that sum. Passing either throws
- *  std::length_error naming that limit and the root atom. A complete
+ *  std::length_error naming that limit and the root atom. The stored
+ *  cycles of the frame hold at most INT_MAX ring atoms, because ring
+ *  offsets are int; passing that throws the same way. A complete
  *  graph whose closed-form cycle count, or whose simple-path node count,
  *  exceeds that same budget is refused before the walk. A chord and a
  *  length-2 shortcut are read from the neighbour rows when the ring is
