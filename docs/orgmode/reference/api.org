@@ -226,3 +226,12 @@ Labels use the published closed edges, not ~ovito-chill+~.
 
 In Python, call ~Frame.steinhardt(4)~, ~Frame.steinhardt(6)~, and ~Frame.chill_plus()~ on the same frame to obtain the order parameters and ice assignments.
 Nucleation analysis reads ~q6bar~.
+
+* SOAP power spectra via rgdesc
+
+When built with ~-Dwith_rgdesc=enabled~ (~SEAMS_HAS_RGDESC=1~, resolved from
+pkg-config ~rgdesc~ or ~subprojects/rgdesc.wrap~), ~seams_soap_spectrum~ in
+=include/seams.h= evaluates periodic or open-boundary SOAP power spectra
+through ~rgdesc.hpp~ with species-resolved GTO radial channels and smooth
+cutoff windows. Query the output width by passing a null output buffer before
+filling the caller's contiguous ~double~ array.

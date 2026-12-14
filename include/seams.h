@@ -4450,6 +4450,24 @@ SEAMS_API seams_status seams_host_guest(seams_system *sys, int guest_type, int f
                                         size_t type_cap, size_t *n_types, int *contact_counts,
                                         size_t contact_cap);
 
+/**
+ * @brief Evaluate Smooth Overlap of Atomic Positions (SOAP) power spectra
+ *        (and optional analytic Cartesian Jacobians when built with rgdesc).
+ *
+ * When built with `SEAMS_HAS_RGDESC`, delegates to the `rgdesc` C ABI so
+ * both per-atom SOAP vectors and exact analytic Jacobians are computed in
+ * Rust with full periodic minimum-image support. Without `SEAMS_HAS_RGDESC`,
+ * evaluates values using the built-in `chill::soapSpectrumAll` backend
+ * (`jacobian` must be NULL).
+ *
+ * Pass `values == NULL` to query `dim_out` (`*dim_out = per-atom SOAP dimension`)
+ * without computing descriptors.
+ */
+SEAMS_API seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double cutoff,
+                                           double sigma, double *values, size_t values_cap,
+                                           double *jacobian, size_t jacobian_cap,
+                                           size_t *dim_out);
+
 /** @} */
 
 

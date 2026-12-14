@@ -9,7 +9,7 @@
 project(
   'seams-core',
   ['cpp', 'c'],
-version : '2.16.4',
+version : '2.17.0',
   default_options : ['warning_level=2', 'cpp_std=c++20', 'b_ndebug=if-release'],
   meson_version : '>=1.3.0'
 )
@@ -559,6 +559,13 @@ minimage_dep = dependency('minimage', version: '>=0.1.4', required: get_option('
 if minimage_dep.found()
   _deps += [minimage_dep]
   _args += ['-DSEAMS_HAS_MINIMAGE=1']
+endif
+
+rgdesc_dep = dependency('rgdesc', version: '>=0.1.0', required: get_option('with_rgdesc'),
+                        fallback: ['rgdesc', 'rgdesc_dep'])
+if rgdesc_dep.found()
+  _deps += [rgdesc_dep]
+  _args += ['-DSEAMS_HAS_RGDESC=1']
 endif
 
 chemfiles_libdir = ''

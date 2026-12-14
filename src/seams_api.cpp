@@ -33,6 +33,10 @@
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <structure_desc.hpp>
+#ifdef SEAMS_HAS_RGDESC
+#include <rgdesc.hpp>
+#endif
 #include <nucleation_pathway.hpp>
 #include <order_parameter.hpp>
 #include <rdf.hpp>
@@ -6395,6 +6399,112 @@ seams_status seams_cv_states(seams_cv *cv, const seams_system *sys, double *chi,
     return fail(SEAMS_ERR_RANGE, ex.what());
   } catch (const std::range_error &ex) {
     return fail(SEAMS_ERR_RANGE, ex.what());
+  } catch (...) {
+    return caught();
+  }
+}
+
+seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double cutoff,
+                                 double sigma, double *values, size_t values_cap,
+                                 double *jacobian, size_t jacobian_cap, size_t *dim_out) {
+  handle_guard guard(sys);
+  clear_error();
+  if (sys == nullptr || dim_out == nullptr) {
+    return fail(SEAMS_ERR_NULL, "system or dim_out is null");
+  }
+  if (!sys->ready) {
+    return fail(SEAMS_ERR_STATE, "system has no frame");
+  }
+  if (n_max < 1 || l_max < 0 || cutoff <= 0.0 || sigma <= 0.0) {
+    return fail(SEAMS_ERR_ARG, "n_max >= 1, l_max >= 0, cutoff > 0, sigma > 0 required");
+  }
+  try {
+    const size_t n = static_cast<size_t>(sys->cloud.nop);
+#ifdef SEAMS_HAS_RGDESC
+    std::vector<double> pos(3 * n);
+    std::vector<uint32_t> species(n);
+    std::vector<uint32_t> uniq;
+    for (size_t i = 0; i < n; ++i) {
+      const auto &p = sys->cloud.pts[i];
+      pos[3 * i + 0] = p.x;
+      pos[3 * i + 1] = p.y;
+      pos[3 * i + 2] = p.z;
+      const uint32_t z = p.type > 0 ? static_cast<uint32_t>(p.type) : 1u;
+      species[i] = z;
+      if (std::find(uniq.begin(), uniq.end(), z) == uniq.end()) {
+        uniq.push_back(z);
+      }
+    }
+    std::sort(uniq.begin(), uniq.end());
+    rgdesc_soap_config_t cfg = rgdesc_soap_config_default();
+    cfg.max_radial = static_cast<uint32_t>(n_max);
+    cfg.max_angular = static_cast<uint32_t>(l_max);
+    cfg.cutoff = cutoff;
+    cfg.gaussian_width = sigma;
+    cfg.species_vocab = uniq.data();
+    cfg.n_species = uniq.size();
+    cfg.aggregation = RGDESC_AGG_PER_ATOM;
+    auto plan = rgdesc::Plan::soap(cfg);
+    double H[3][3] = {{0.0}};
+    double origin[3] = {0.0};
+    nneigh::dumpBoundsToH(sys->cloud.box, sys->cloud.boxLow, H, origin);
+    std::array<double, 9> cell9 = {
+        H[0][0], H[0][1], H[0][2],
+        H[1][0], H[1][1], H[1][2],
+        H[2][0], H[2][1], H[2][2],
+    };
+    const bool has_box =
+        std::abs(cell9[0]) > 0.0 && std::abs(cell9[4]) > 0.0 && std::abs(cell9[8]) > 0.0;
+    const rgdesc::SystemView view =
+        has_box ? rgdesc::SystemView::triclinic(pos, cell9, {true, true, true}, species)
+                : rgdesc::SystemView::free(pos, species);
+    const size_t total_dim = plan.dim(view);
+    const size_t per_atom_dim = n > 0 ? (total_dim / n) : 0;
+    *dim_out = per_atom_dim;
+    if (values == nullptr) {
+      return SEAMS_OK;
+    }
+    if (values_cap < total_dim) {
+      return fail(SEAMS_ERR_RANGE, "values buffer too small for natoms * dim");
+    }
+    if (jacobian != nullptr) {
+      const size_t n_dof = 3 * n;
+      if (jacobian_cap < total_dim * n_dof) {
+        return fail(SEAMS_ERR_RANGE, "jacobian buffer too small for natoms * dim * 3 * natoms");
+      }
+      auto res = plan.eval_with_jacobian(view);
+      std::memcpy(values, res.values.data(), res.values.size() * sizeof(double));
+      std::memcpy(jacobian, res.jacobian.data(), res.jacobian.size() * sizeof(double));
+    } else {
+      auto vals = plan.eval(view);
+      std::memcpy(values, vals.data(), vals.size() * sizeof(double));
+    }
+    return SEAMS_OK;
+#else
+    if (jacobian != nullptr) {
+      return fail(SEAMS_ERR_ARG, "seams_soap_spectrum Jacobian requires SEAMS_HAS_RGDESC");
+    }
+    const size_t per_atom_dim =
+        static_cast<size_t>((n_max * (n_max + 1)) / 2) * static_cast<size_t>(l_max + 1);
+    *dim_out = per_atom_dim;
+    if (values == nullptr) {
+      return SEAMS_OK;
+    }
+    if (values_cap < n * per_atom_dim) {
+      return fail(SEAMS_ERR_RANGE, "values buffer too small for natoms * dim");
+    }
+    const auto nList = nneigh::neighListO(cutoff, sys->cloud, 1);
+    const auto spectra = chill::soapSpectrumAll(sys->cloud, nList, n_max, l_max, cutoff);
+    for (size_t i = 0; i < n; ++i) {
+      for (size_t k = 0; k < per_atom_dim; ++k) {
+        values[i * per_atom_dim + k] =
+            k < spectra[i].size() ? spectra[i][k] : 0.0;
+      }
+    }
+    return SEAMS_OK;
+#endif
+  } catch (const std::bad_alloc &) {
+    return fail(SEAMS_ERR_NOMEM, "out of memory");
   } catch (...) {
     return caught();
   }

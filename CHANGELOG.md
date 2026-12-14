@@ -10,6 +10,12 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.17.0] - 2026-12-14
+### Added
+
+- Optional `rgdesc` integration (`-Dwith_rgdesc=enabled`, `subprojects/rgdesc.wrap` pinned to `v0.1.0`) exposing `seams_soap_spectrum` in `include/seams.h` and `src/seams_api.cpp` (delegating to `rgdesc.hpp` when `SEAMS_HAS_RGDESC=1`) for periodic and free-boundary SOAP power spectra over the stable C ABI.
+
+
 ## [2.16.4] - 2026-12-08
 ### Changed
 
