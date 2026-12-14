@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_utc": "2026-12-13T17:13:25Z",
+  "updated_utc": "2026-12-14T23:45:05Z",
   "project": {
     "name": "d-SEAMS (seams-core)",
     "slug": "seams-core",
@@ -14,12 +14,12 @@
       "url": "https://pypi.org/project/pydseamslib/",
       "latest_version": "2.16.4",
       "releases": 19,
-      "last_day": 72,
-      "last_week": 624,
-      "last_month": 3655,
-      "downloads": 6267,
+      "last_day": 135,
+      "last_week": 662,
+      "last_month": 3788,
+      "downloads": 6398,
       "status": "ok",
-      "fetched_at": "2026-12-13T17:13:25Z"
+      "fetched_at": "2026-12-14T23:45:05Z"
     }
   },
   "conda_forge": {},
@@ -34,10 +34,10 @@
     "open_issues": 3,
     "release_count": 38,
     "latest_tag": "v2.8.0",
-    "release_downloads": 146,
-    "contributors": 4,
+    "release_downloads": 148,
+    "contributors": 5,
     "status": "ok",
-    "fetched_at": "2026-12-13T17:13:25Z"
+    "fetched_at": "2026-12-14T23:45:05Z"
   },
   "scholarly": {
     "works": [
@@ -50,7 +50,7 @@
         "openalex_citations": 12,
         "citations": 12,
         "status": "ok",
-        "fetched_at": "2026-12-13T17:13:25Z"
+        "fetched_at": "2026-12-14T23:45:05Z"
       },
       {
         "doi": "10.1039/C9CP04902A",
@@ -61,7 +61,7 @@
         "openalex_citations": 7,
         "citations": 7,
         "status": "ok",
-        "fetched_at": "2026-12-13T17:13:25Z"
+        "fetched_at": "2026-12-14T23:45:05Z"
       },
       {
         "doi": "10.1063/5.0046419",
@@ -72,7 +72,7 @@
         "openalex_citations": 2,
         "citations": 2,
         "status": "ok",
-        "fetched_at": "2026-12-13T17:13:25Z"
+        "fetched_at": "2026-12-14T23:45:05Z"
       }
     ],
     "zenodo": [
@@ -81,17 +81,17 @@
         "doi": "10.5281/zenodo.21967327",
         "label": "d-SEAMS 2.0 Reproducibility Archive",
         "note": "(2026)",
-        "unique_downloads": 463,
-        "unique_views": 2843,
+        "unique_downloads": 491,
+        "unique_views": 2844,
         "status": "ok",
-        "fetched_at": "2026-12-13T17:13:25Z"
+        "fetched_at": "2026-12-14T23:45:05Z"
       }
     ],
     "total_citations": 21,
-    "zenodo_downloads": 463,
-    "zenodo_views": 2843,
+    "zenodo_downloads": 491,
+    "zenodo_views": 2844,
     "status": "ok",
-    "fetched_at": "2026-12-13T17:13:25Z"
+    "fetched_at": "2026-12-14T23:45:05Z"
   },
   "antics": {
     "mode": "dashboard",
@@ -105,16 +105,16 @@
     "top_sources": [],
     "top_countries": [],
     "status": "ok",
-    "fetched_at": "2026-12-13T17:13:25Z"
+    "fetched_at": "2026-12-14T23:45:05Z"
   },
   "ecosystems": [],
   "totals": {
-    "all_downloads": 6876,
+    "all_downloads": 7037,
     "crates_downloads": 0,
-    "pypi_downloads": 6267,
+    "pypi_downloads": 6398,
     "conda_forge_downloads": 0,
-    "github_release_downloads": 146,
-    "zenodo_downloads": 463,
+    "github_release_downloads": 148,
+    "zenodo_downloads": 491,
     "citations": 21
   },
   "history": [
@@ -125,6 +125,18 @@
       "pypi_downloads": 6267,
       "conda_forge_downloads": 0,
       "github_releases": 146,
+      "github_stars": 44,
+      "citations": 21,
+      "antics_visitor_days": 0,
+      "antics_pageviews": 0
+    },
+    {
+      "date": "2026-12-14",
+      "all_downloads": 7037,
+      "crates_downloads": 0,
+      "pypi_downloads": 6398,
+      "conda_forge_downloads": 0,
+      "github_releases": 148,
       "github_stars": 44,
       "citations": 21,
       "antics_visitor_days": 0,

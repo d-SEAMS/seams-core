@@ -2,60 +2,48 @@
 #+TITLE: Usage & Adoption Statistics
 #+AUTHOR: d-SEAMS Core Team
 
-Public, aggregate adoption and distribution metrics for ~d-SEAMS (seams-core)~ refreshed
-automatically each week from public registry and scholarly APIs. Machine-readable
-snapshot (including longitudinal history): [[https://docs.dseams.info/_static/stats.json][stats.json]].
+Public, aggregate adoption and distribution metrics for ~d-SEAMS (seams-core)~ are refreshed automatically each week from public registry and scholarly APIs.
+Machine-readable snapshot (including longitudinal history): [[https://docs.dseams.info/_static/stats.json][stats.json]].
 
 #+begin_export rst
 .. note::
 
    **Privacy guarantee**: ``seams`` and ``libyodaLib`` contain **zero** runtime telemetry and never phone home. All figures below come exclusively from public package registries, GitHub Releases, Zenodo, open bibliographic indexes, and cookieless Antics documentation aggregates.
 
-.. grid:: 1 2 4 4
-   :gutter: 2
+.. list-table:: Adoption Summary
+   :header-rows: 1
+   :widths: auto
 
-   .. grid-item-card:: Total Downloads
-      :text-align: center
-
-      **6,876**
-
-      PyPI + GitHub + Zenodo
-
-   .. grid-item-card:: GitHub Community
-      :text-align: center
-
-      **44 stars | 10 forks**
-
-      38 releases (v2.8.0)
-
-   .. grid-item-card:: Scholarly Citations
-      :text-align: center
-
-      **21**
-
-      3 tracked DOI(s)
-
-   .. grid-item-card:: Distribution Channels
-      :text-align: center
-
-      **2 channels**
-
-      PyPI + GitHub + Zenodo
+   * - Metric
+     - Value
+     - Scope
+   * - **Total Downloads**
+     - **7,037**
+     - PyPI + GitHub + Zenodo
+   * - **GitHub Community**
+     - **44 stars | 10 forks**
+     - 38 releases (v2.8.0)
+   * - **Scholarly Citations**
+     - **21**
+     - 3 tracked DOI(s)
+   * - **Distribution Channels**
+     - **2 channels**
+     - PyPI + GitHub + Zenodo
 
 .. figure:: /_static/adoption_summary.svg
    :alt: Bar chart of d-SEAMS (seams-core) cumulative downloads by distribution channel
    :align: center
    :width: 100%
 
-   Cumulative tracked downloads as of 2026-12-13 UTC (updated weekly via GitHub Actions).
+   Cumulative tracked downloads as of 2026-12-14 UTC (updated weekly via GitHub Actions).
 #+end_export
 
 * Package Registries & Releases
 
 | Channel | Package / Artifact | Latest | Total Downloads | Recent / Notes |
 |---------+--------------------+--------+-----------------+----------------|
-| [[https://pypi.org/project/pydseamslib/][PyPI]] | =pydseamslib= | =2.16.4= | 6,267 | 3,655 (30d), 19 releases |
-| [[https://github.com/d-SEAMS/seams-core/releases][GitHub Releases]] | =Release assets & installers= | =v2.8.0= | 146 | 38 tagged releases |
+| [[https://pypi.org/project/pydseamslib/][PyPI]] | =pydseamslib= | =2.16.4= | 6,398 | 3,788 (30d), 19 releases |
+| [[https://github.com/d-SEAMS/seams-core/releases][GitHub Releases]] | =Release assets & installers= | =v2.8.0= | 148 | 38 tagged releases |
 
 * Scholarly Impact & Reproducibility Archives
 
@@ -64,7 +52,7 @@ snapshot (including longitudinal history): [[https://docs.dseams.info/_static/st
 | d-SEAMS (2020) | [[https://doi.org/10.1021/acs.jcim.0c00031][doi:10.1021/acs.jcim.0c00031]] | 9 (Crossref) / 12 (OpenAlex) | paper |
 | Confined Topology (2020) | [[https://doi.org/10.1039/C9CP04902A][doi:10.1039/C9CP04902A]] | 7 (Crossref) / 7 (OpenAlex) | paper |
 | Topological Unit Matching (2021) | [[https://doi.org/10.1063/5.0046419][doi:10.1063/5.0046419]] | 2 (Crossref) / 2 (OpenAlex) | paper |
-| d-SEAMS 2.0 Reproducibility Archive | [[https://doi.org/10.5281/zenodo.21967327][doi:10.5281/zenodo.21967327]] | 463 unique downloads | 2,843 unique views (2026) |
+| d-SEAMS 2.0 Reproducibility Archive | [[https://doi.org/10.5281/zenodo.21967327][doi:10.5281/zenodo.21967327]] | 491 unique downloads | 2,844 unique views (2026) |
 
 * Documentation Traffic
 
@@ -72,6 +60,5 @@ Documentation pages on =docs.dseams.info= use cookieless, privacy-respecting [[h
 
 * Updating These Statistics
 
-This page and =docs/source/_static/stats.json= are regenerated automatically
-each week by =.github/workflows/update_stats.yml= using =TurtleTech-ehf/meerkat=.
-Last updated: *2026-12-13T17:13:25Z*.
+This page and =docs/source/_static/stats.json= are regenerated automatically each week by =.github/workflows/update_stats.yml= using =TurtleTech-ehf/meerkat=.
+Last updated: *2026-12-14T23:45:05Z*.
