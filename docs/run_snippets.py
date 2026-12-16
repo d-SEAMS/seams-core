@@ -5,7 +5,7 @@
 One Meson test is docs_snippet_<page>. A missing compiler exits 77. A
 snippet that does not match the current API fails.
 
-Python snippets import ``dseams`` and ``pydseams`` from the installed
+Python snippets import ``pydseams`` from the installed
 pydseamslib package, built from d-SEAMS/PydSEAMSlib. Nothing in this tree
 is put on the import path for them. When the package is missing the page
 fails and names the pip line that installs it.
