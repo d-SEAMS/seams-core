@@ -16,6 +16,7 @@ A page here that still carries one fails with the repository it belongs in.
 
 from __future__ import annotations
 
+import doctest
 import hashlib
 import os
 import re
@@ -54,6 +55,10 @@ MD_INCLUDE = re.compile(r"```\{literalinclude\}\s+(\S+)")
 MD_FENCE = re.compile(r"```([A-Za-z0-9_+-]+)\n(.*?)```", re.S)
 EXCERPT = re.compile(r"^(?:#|//|!)\s*excerpt:\s*(\S+)\s*$")
 OPTIONAL = ("ase", "solvis")
+OPTIONAL_CALLS = {
+    "ase": (".to_ase(", ".from_ase("),
+    "solvis": (".to_solvis(", ".from_solvis("),
+}
 BINDING = ("pydseams",)
 
 
@@ -963,7 +968,7 @@ def run_python(build, env, chunks):
     script = work / "snippet.py"
     body = "\n".join(chunks)
     exe = binding_python(body, env)
-    for name in imports_of(body, OPTIONAL):
+    for name in optional_modules_of(body):
         if python_with(name, env) is None:
             raise Skip(name + " is not installed")
     script.write_text(
@@ -983,15 +988,45 @@ def run_python(build, env, chunks):
     run([exe, str(script)], env)
 
 
+def doctest_case_count(body):
+    """Count executable ``>>>`` examples inside a Python doctest block.
+
+    >>> doctest_case_count(">>> 1 + 1\\n2\\n>>> 2 + 2\\n4\\n")
+    2
+    >>> doctest_case_count("x = 1\\n")
+    0
+    """
+    return len(doctest.DocTestParser().get_examples(body))
+
+
+def optional_modules_of(text):
+    """Optional extras referenced by import or interop helper call.
+
+    >>> optional_modules_of("frame.to_solvis()")
+    ['solvis']
+    >>> optional_modules_of("Frame.from_ase(atoms)")
+    ['ase']
+    """
+    found = list(imports_of(text, OPTIONAL))
+    for name, markers in OPTIONAL_CALLS.items():
+        if name not in found and any(m in text for m in markers):
+            found.append(name)
+    return found
+
+
 def run_doctest(env, body):
+    cases = doctest_case_count(body)
+    if cases == 0:
+        raise Fail("python doctest block has no executable >>> cases")
     exe = binding_python(body, env)
-    for name in imports_of(body, OPTIONAL):
+    for name in optional_modules_of(body):
         if python_with(name, env) is None:
             raise Skip(name + " is not installed")
     work = Path(tempfile.mkdtemp(prefix="seams-snippet-doc-"))
     path = work / "snippet.txt"
     path.write_text(body if body.endswith("\n") else body + "\n", encoding="utf-8")
     run([exe, "-m", "doctest", str(path)], env)
+    return cases
 
 
 def execute_page(path, build):
@@ -999,6 +1034,7 @@ def execute_page(path, build):
     env = base_env(build)
     env["SNIPPET_PAGE"] = page_id(path)
     ran = 0
+    doctest_cases = 0
     skips = []
     fails = []
     prototypes = []
@@ -1041,7 +1077,7 @@ def execute_page(path, build):
                 prototypes.append(body)
                 continue
             if lang == "python" and body.lstrip().startswith(">>>"):
-                run_doctest(env, body)
+                doctest_cases += run_doctest(env, body)
                 ran += 1
                 continue
             if lang == "python":
@@ -1076,26 +1112,74 @@ def execute_page(path, build):
             skips.append(str(exc))
         except Fail as exc:
             fails.append("\n".join(str(exc).strip().splitlines()[-6:]) if str(exc).strip() else "python")
-    return ran, skips, fails
+    return ran, skips, fails, doctest_cases
+
+
+def run_python_doctests(build):
+    """Execute every documented Python ``>>>`` block and report the case count."""
+    dt_pages = 0
+    dt_blocks = 0
+    dt_cases = 0
+    skips = []
+    fails = []
+    for path in pages():
+        name = page_id(path)
+        os.environ["SNIPPET_PAGE"] = name
+        env = base_env(build)
+        env["SNIPPET_PAGE"] = name
+        page_blocks = 0
+        page_cases = 0
+        for kind, lang, body in snippets_of(path):
+            if kind == "include" or lang != "python" or not body.lstrip().startswith(">>>"):
+                continue
+            body = fixture_inputs(body, env)
+            try:
+                cases = run_doctest(env, body)
+                page_blocks += 1
+                page_cases += cases
+            except Skip as exc:
+                skips.append(f"{name}: {exc}")
+            except Fail as exc:
+                msg = "\n".join(str(exc).strip().splitlines()[-6:]) if str(exc).strip() else "failed"
+                fails.append(f"{name}: {msg}")
+        if page_blocks:
+            dt_pages += 1
+            dt_blocks += page_blocks
+            dt_cases += page_cases
+            print(f"OK {name} doctest blocks={page_blocks} cases={page_cases}")
+    for item in skips:
+        print("SKIP", item, file=sys.stderr)
+    for item in fails:
+        print("FAIL", item, file=sys.stderr)
+    print(f"python doctests: pages={dt_pages} blocks={dt_blocks} cases={dt_cases} skipped={len(skips)} failed={len(fails)}")
+    if fails or dt_cases == 0:
+        return 1
+    return 0
 
 
 def main(argv):
     if not argv:
-        print("usage: run_snippets.py --list | --report BUILD | PAGE BUILD", file=sys.stderr)
+        print("usage: run_snippets.py --list | --report BUILD | --python-doctests BUILD | PAGE BUILD", file=sys.stderr)
         return 2
     if argv[0] == "--list":
         for path in pages():
             print(page_id(path))
         return 0
+    if argv[0] == "--python-doctests":
+        if len(argv) < 2:
+            return 2
+        return run_python_doctests(Path(argv[1]).resolve())
     if argv[0] == "--report":
         build = Path(argv[1]).resolve()
         broken = []
         skipped = []
         ok = 0
         total_snippets = 0
+        total_doctest_cases = 0
         for path in pages():
             total_snippets += len(snippets_of(path))
-            ran, skips, fails = execute_page(path, build)
+            ran, skips, fails, doctest_cases = execute_page(path, build)
+            total_doctest_cases += doctest_cases
             name = page_id(path)
             if fails:
                 broken.append((name, fails))
@@ -1107,8 +1191,8 @@ def main(argv):
                 print("SKIP", name, "; ".join(skips))
             else:
                 ok += 1
-                print("OK", name, "ran", ran, "skipped", len(skips))
-        print("pages", len(pages()), "snippets", total_snippets, "ok", ok, "skipped", len(skipped), "broken", len(broken))
+                print("OK", name, "ran", ran, "doctest_cases", doctest_cases, "skipped", len(skips))
+        print("pages", len(pages()), "snippets", total_snippets, "doctest_cases", total_doctest_cases, "ok", ok, "skipped", len(skipped), "broken", len(broken))
         return 1 if broken else 0
     if len(argv) < 2:
         return 2
@@ -1118,7 +1202,7 @@ def main(argv):
     if not match:
         print("unknown page " + wanted, file=sys.stderr)
         return 2
-    ran, skips, fails = execute_page(match[0], build)
+    ran, skips, fails, doctest_cases = execute_page(match[0], build)
     for item in skips:
         print("skipped:", item, file=sys.stderr)
     if fails:
@@ -1126,6 +1210,10 @@ def main(argv):
         return 1
     if ran == 0:
         return 77
+    if doctest_cases:
+        print(f"executed {ran} snippets ({doctest_cases} python doctest cases)")
+    else:
+        print(f"executed {ran} snippets")
     return 0
 
 
