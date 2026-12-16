@@ -26,6 +26,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -947,4 +948,189 @@ TEST_CASE("one frame handle gives each kernel the frame a fresh handle would",
           chillOf(fresh(small, smallTypes)->handle, small.nop, Chill::plusOvito, 1));
   REQUIRE(cagesOf(reused.handle, small.nop, 1) ==
           cagesOf(fresh(small, smallTypes)->handle, small.nop, 1));
+}
+
+TEST_CASE("triclinic C API CSR and tiltFullCsr match neighListO across thread widths",
+          "[thread_invariance][c_api][triclinic]") {
+  REQUIRE(kFixedWidth);
+  const auto makeTriclinic = [](int n, const double box9[9], std::uint64_t seed,
+                                double shiftCoord = 0.0, bool mixedTypes = false) {
+    Cloud cloud;
+    cloud.currentFrame = 1;
+    REQUIRE(nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, box9[0], box9[1], box9[2],
+                                          box9[3], box9[4], box9[5], box9[6], box9[7], box9[8]));
+    std::uint64_t s = seed;
+    const auto nextU = [&]() {
+      s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+      return static_cast<double>(s >> 11) * (1.0 / 9007199254740992.0);
+    };
+    cloud.pts.reserve(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) {
+      const double f0 = nextU();
+      const double f1 = nextU();
+      const double f2 = nextU();
+      molSys::Point<double> p;
+      p.x = box9[0] + box9[3] * f0 + box9[6] * f1 + box9[7] * f2 + shiftCoord;
+      p.y = box9[1] + box9[4] * f1 + box9[8] * f2 + shiftCoord;
+      p.z = box9[2] + box9[5] * f2 + shiftCoord;
+      p.type = (mixedTypes && (i % 5 == 0)) ? 2 : 1;
+      p.atomID = i + 1;
+      p.molID = p.atomID;
+      cloud.idIndexMap[p.atomID] = i;
+      cloud.pts.push_back(p);
+    }
+    cloud.nop = n;
+    return cloud;
+  };
+
+  const auto csrFromNeighListO = [](const Cloud &cloud, double rc, int typeI) {
+    const auto idRows = nneigh::neighListO(rc, cloud, typeI);
+    const auto idxRows = nneigh::neighbourListByIndex(cloud, idRows);
+    Csr out;
+    out.ok = true;
+    out.offsets.assign(static_cast<std::size_t>(cloud.nop) + 1, 0);
+    for (int i = 0; i < cloud.nop; ++i) {
+      std::vector<int> row;
+      if (i < static_cast<int>(idxRows.size()) && idxRows[static_cast<std::size_t>(i)].size() > 1) {
+        row.assign(idxRows[static_cast<std::size_t>(i)].begin() + 1,
+                   idxRows[static_cast<std::size_t>(i)].end());
+        std::sort(row.begin(), row.end());
+      }
+      out.offsets[static_cast<std::size_t>(i) + 1] =
+          out.offsets[static_cast<std::size_t>(i)] + static_cast<int>(row.size());
+      out.cols.insert(out.cols.end(), row.begin(), row.end());
+    }
+    return out;
+  };
+
+  const auto csrFromHandle = [](seams_system *sys, double rc, int typeI) {
+    seams_neighbours *nb = nullptr;
+    REQUIRE(seams_neighbours_build(sys, rc, typeI, SEAMS_GRAPH_CUTOFF, &nb) == SEAMS_OK);
+    std::size_t nOff = 0;
+    std::size_t nnz = 0;
+    REQUIRE(seams_neighbours_copy(nb, nullptr, 0, &nOff, nullptr, 0, &nnz) == SEAMS_OK);
+    Csr out;
+    out.ok = true;
+    out.offsets.assign(nOff, -1);
+    out.cols.assign(nnz, -1);
+    REQUIRE(seams_neighbours_copy(nb, out.offsets.data(), nOff, &nOff, out.cols.data(), nnz,
+                                  &nnz) == SEAMS_OK);
+    seams_neighbours_destroy(nb);
+    for (std::size_t i = 0; i + 1 < out.offsets.size(); ++i) {
+      std::sort(out.cols.begin() + out.offsets[i], out.cols.begin() + out.offsets[i + 1]);
+    }
+    return out;
+  };
+
+  // Case 1: skewed triclinic box in the shifted fast-path regime, all atoms and filtered species.
+  const double boxShifted[9] = {0.5, -1.0, 0.25, 16.0, 15.0, 14.5, 4.2, -3.1, 2.8};
+  const Cloud cloudShifted = makeTriclinic(400, boxShifted, 0x9e3779b97f4a7c15ULL, 0.0, true);
+  const auto xyzShifted = flatXyz(cloudShifted);
+  std::vector<int> typesShifted(static_cast<std::size_t>(cloudShifted.nop));
+  std::vector<int> subsetType1;
+  for (int i = 0; i < cloudShifted.nop; ++i) {
+    typesShifted[static_cast<std::size_t>(i)] = cloudShifted.pts[static_cast<std::size_t>(i)].type;
+    if (typesShifted[static_cast<std::size_t>(i)] == 1) {
+      subsetType1.push_back(i);
+    }
+  }
+  const Csr wantType1 = csrFromNeighListO(cloudShifted, 3.5, 1);
+  REQUIRE(wantType1.cols.size() > 0);
+  Cloud cloudAll = cloudShifted;
+  for (auto &p : cloudAll.pts) {
+    p.type = 1;
+  }
+  const Csr wantAll = csrFromNeighListO(cloudAll, 3.5, 1);
+  REQUIRE(wantAll.cols.size() > wantType1.cols.size());
+
+  seams_system *sys = seams_system_create();
+  REQUIRE(sys != nullptr);
+  REQUIRE(seams_system_set_atoms(sys, xyzShifted.data(), static_cast<std::size_t>(cloudShifted.nop),
+                                 boxShifted, 9, typesShifted.data(), nullptr) == SEAMS_OK);
+  for (const int width : {1, 2, 4}) {
+    INFO("shifted triclinic width " << width);
+    const Width team(width);
+    const Csr directAll = csrAt(width, cloudAll, nullptr, 3.5);
+    requireSameCsr(directAll, wantAll);
+    const Csr directSub = csrAt(width, cloudShifted, &subsetType1, 3.5);
+    requireSameCsr(directSub, wantType1);
+    const Csr handleAll = csrFromHandle(sys, 3.5, 0);
+    requireSameCsr(handleAll, wantAll);
+    const Csr handleSub = csrFromHandle(sys, 3.5, 1);
+    requireSameCsr(handleSub, wantType1);
+    std::vector<int> off(static_cast<std::size_t>(cloudAll.nop) + 1, -1);
+    std::vector<int> cols(wantAll.cols.size() + 16, -1);
+    int nCols = -1;
+    REQUIRE(seams_cutoff_csr(xyzShifted.data(), cloudAll.nop, boxShifted, 3.5, off.data(),
+                             cols.data(), static_cast<int>(cols.size()), &nCols) == 0);
+    REQUIRE(nCols == static_cast<int>(wantAll.cols.size()));
+    cols.resize(static_cast<std::size_t>(nCols));
+    REQUIRE(off == wantAll.offsets);
+    REQUIRE(cols == wantAll.cols);
+  }
+
+  // Case 2: narrow skewed triclinic box (width < 2*rc -> non-shifted Euclidean MIC path).
+  const double boxNarrow[9] = {0.0, 0.0, 0.0, 6.4, 6.2, 6.3, 2.8, -2.2, 2.1};
+  const Cloud cloudNarrow = makeTriclinic(96, boxNarrow, 0xbf58476d1ce4e5b9ULL);
+  const auto xyzNarrow = flatXyz(cloudNarrow);
+  const Csr wantNarrow = csrFromNeighListO(cloudNarrow, 3.4, 1);
+  REQUIRE(wantNarrow.cols.size() > 0);
+  REQUIRE(seams_system_set_atoms(sys, xyzNarrow.data(), static_cast<std::size_t>(cloudNarrow.nop),
+                                 boxNarrow, 9, nullptr, nullptr) == SEAMS_OK);
+  for (const int width : {1, 2, 4}) {
+    INFO("narrow triclinic width " << width);
+    const Width team(width);
+    requireSameCsr(csrAt(width, cloudNarrow, nullptr, 3.4), wantNarrow);
+    requireSameCsr(csrFromHandle(sys, 3.4, 0), wantNarrow);
+  }
+
+  // Case 3: dense shifted triclinic call that overflows the per-atom stash, followed immediately
+  // by a large-coordinate triclinic call taking the cartesian path (sc.overflowed must not leak).
+  const double boxDense[9] = {0.0, 0.0, 0.0, 10.0, 10.0, 10.0, 2.5, 1.5, 1.0};
+  const Cloud cloudDense = makeTriclinic(320, boxDense, 0x94d049bb133111ebULL);
+  const Csr wantDense = csrFromNeighListO(cloudDense, 3.8, 1);
+  REQUIRE(wantDense.cols.size() > static_cast<std::size_t>(cloudDense.nop) * 20U);
+
+  const double boxHuge[9] = {0.0, 0.0, 0.0, 16.0, 15.0, 14.5, 3.5, -2.5, 2.0};
+  const Cloud cloudHuge = makeTriclinic(180, boxHuge, 0x2545f4914f6cdd1dULL, 1.0e12);
+  const Csr wantHuge = csrFromNeighListO(cloudHuge, 3.5, 1);
+  REQUIRE(wantHuge.cols.size() > 0);
+  {
+    const Width team(1);
+    requireSameCsr(csrAt(1, cloudDense, nullptr, 3.8), wantDense);
+    requireSameCsr(csrAt(1, cloudHuge, nullptr, 3.5), wantHuge);
+  }
+  seams_system_destroy(sys);
+}
+
+TEST_CASE("seams_set_num_threads and seams_get_num_threads stay consistent across host threads",
+          "[thread_invariance][c_api]") {
+  const int initial = seams_get_num_threads();
+  REQUIRE(initial >= 1);
+  std::vector<std::thread> workers;
+  std::vector<int> bad(4, 0);
+  for (int t = 0; t < 4; ++t) {
+    workers.emplace_back([t, &bad]() {
+      for (int iter = 0; iter < 400; ++iter) {
+        const int target = ((t + iter) % 4) + 1;
+        if (seams_set_num_threads(target) != SEAMS_OK) {
+          bad[static_cast<std::size_t>(t)] = 1;
+          return;
+        }
+        const int seen = seams_get_num_threads();
+        if (seen < 1 || seen > 4) {
+          bad[static_cast<std::size_t>(t)] = 2;
+          return;
+        }
+      }
+    });
+  }
+  for (auto &w : workers) {
+    w.join();
+  }
+  REQUIRE(seams_set_num_threads(0) == SEAMS_OK);
+  REQUIRE(seams_get_num_threads() >= 1);
+  for (int code : bad) {
+    REQUIRE(code == 0);
+  }
 }

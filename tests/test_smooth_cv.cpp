@@ -16,21 +16,38 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cage_affiliation.hpp>
 #include <franzblau.hpp>
+#include <mol_sys.hpp>
+#include <ring_count.hpp>
 #include <smooth_cv.hpp>
 #include <topo_bulk.hpp>
+#include <topo_one_dim.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
+#include <memory>
 #include <random>
 #include <set>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+
+bool algebraicRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
+                         const std::vector<double> &wcol, int maxRing, std::vector<double> &out);
+bool ringCountJoin(int n, const std::vector<int> &off, const std::vector<int> &col,
+                   const std::vector<double> &wcol, int maxRing, std::vector<double> &out);
 
 namespace {
 
@@ -509,8 +526,9 @@ TEST_CASE("weights of one reproduce the primitive rings and the HC basal test",
     }
   }
 
-  const smooth::Topology topo = smooth::buildTopology(rows, 6);
+  smooth::Topology topo = smooth::buildTopology(rows, 6);
   const std::vector<double> ones(topo.edges.size(), 1.0);
+  smooth::indexHexPairs(topo, ones);
   const std::vector<double> w = smooth::ringWeights(topo, ones);
   std::set<std::vector<int>> soft;
   for (int r = 0; r < topo.ringCount(); ++r) {
@@ -593,6 +611,8 @@ TEST_CASE("gyration gradients match central differences across the boundary", "[
   checkGradient(api, SEAMS_CV_GYRATION_RG2, 6, "rg2, six-ring weights");
   checkGradient(api, SEAMS_CV_GYRATION_VOLUME, -1, "volume, uniform");
   checkGradient(api, SEAMS_CV_GYRATION_VOLUME, 0, "volume, ring weights");
+  checkGradient(api, SEAMS_CV_GYRATION_E2, -1, "e2, uniform");
+  checkGradient(api, SEAMS_CV_GYRATION_E2, 6, "e2, six-ring weights");
 }
 
 TEST_CASE("translation through the boundary leaves values and gradients alone",
@@ -609,12 +629,13 @@ TEST_CASE("translation through the boundary leaves values and gradients alone",
   Api b(moved, kR0, kD0, kN, kM, kOn, kMax, 6);
   a.rebuild(0.4);
   b.rebuild(0.4);
-  const std::array<std::pair<int, int>, 6> cvs{{{SEAMS_CV_RING_COUNT, 6},
+  const std::array<std::pair<int, int>, 7> cvs{{{SEAMS_CV_RING_COUNT, 6},
                                                 {SEAMS_CV_RING_ATOMS, 0},
                                                 {SEAMS_CV_HEX_BASAL_PAIRS, 0},
                                                 {SEAMS_CV_GYRATION_RG2, -1},
                                                 {SEAMS_CV_GYRATION_VOLUME, 6},
-                                                {SEAMS_CV_GYRATION_RG2, 0}}};
+                                                {SEAMS_CV_GYRATION_RG2, 0},
+                                                {SEAMS_CV_GYRATION_E2, -1}}};
   for (const auto &[kind, arg] : cvs) {
     std::vector<double> ga;
     std::vector<double> gb;
@@ -664,6 +685,71 @@ TEST_CASE("the gyration volume has a kink where the cluster becomes flat", "[smo
   }
 }
 
+TEST_CASE("the gyration eigenvalue product keeps a nonzero gradient on a flat cluster",
+          "[smooth_cv]") {
+  // A regular hexagon of radius 2.75 A lies in a plane, so det G = 0 and
+  // the ellipsoid volume and its gradient are 0. The in-plane eigenvalues
+  // are each r^2 / 2, so e2 = r^4 / 4. The radial derivative on the atom
+  // at angle 0 is r^3 / 6.
+  const double pi = std::acos(-1.0);
+  const double radius = 2.75;
+  Frame hex;
+  hex.n = 6;
+  for (int k = 0; k < 6; ++k) {
+    const double t = k * pi / 3.0;
+    hex.xyz.insert(hex.xyz.end(),
+                   {10.0 + radius * std::cos(t), 10.0 + radius * std::sin(t), 10.0});
+  }
+  hex.box9[3] = hex.box9[4] = hex.box9[5] = 20.0;
+  Api api(hex, kR0, kD0, kN, kM, kOn, kMax, 6);
+  api.rebuild(0.3);
+  std::vector<double> grad;
+  REQUIRE(api.value(SEAMS_CV_GYRATION_VOLUME, -1, &grad) == 0.0);
+  REQUIRE(std::all_of(grad.begin(), grad.end(), [](double g) { return g == 0.0; }));
+  const double e2 = api.value(SEAMS_CV_GYRATION_E2, -1, &grad);
+  const double r2 = radius * radius;
+  INFO("e2 " << e2);
+  REQUIRE(std::abs(e2 - r2 * r2 / 4.0) < 1e-9);
+  REQUIRE(std::abs(grad[0] - radius * r2 / 6.0) < 1e-8);
+  REQUIRE(std::abs(grad[1]) < 1e-9);
+  REQUIRE(grad[2] == 0.0);
+  REQUIRE(std::abs(*std::max_element(grad.begin(), grad.end(), [](double a, double b) {
+            return std::abs(a) < std::abs(b);
+          })) > 1.0);
+  checkGradient(api, SEAMS_CV_GYRATION_E2, -1, "e2, planar hexagon");
+  checkGradient(api, SEAMS_CV_GYRATION_E2, 6, "e2, planar hexagon, six-ring weights");
+}
+
+TEST_CASE("a non-compact gyration selection stays finite", "[smooth_cv]") {
+  // Four corners of a square of side 4.5 A in a cell of width 10 A. The
+  // diagonal is 6.36 A, more than half the cell, and no periodic image
+  // shortens every pair, so the selection is not compact. No bond is
+  // listed. The placement is the Euclidean minimum image from the first
+  // atom. The value and the gradient stay finite, with no NaN.
+  Frame f;
+  f.n = 4;
+  f.xyz = {0.0, 0.0, 5.0, 4.5, 0.0, 5.0, 0.0, 4.5, 5.0, 4.5, 4.5, 5.0};
+  f.box9[3] = f.box9[4] = f.box9[5] = 10.0;
+  Api api(f, 0.3, 0.0, 6, 12, 0.5, 1.0, 6);
+  api.rebuild(0.2);
+  std::size_t edges = 1;
+  REQUIRE(seams_cv_topology(api.cv, &edges, nullptr, nullptr) == SEAMS_OK);
+  REQUIRE(edges == 0);
+  for (const int kind : {SEAMS_CV_GYRATION_RG2, SEAMS_CV_GYRATION_VOLUME, SEAMS_CV_GYRATION_E2}) {
+    std::vector<double> grad;
+    const double v = api.value(kind, -1, &grad);
+    INFO("kind " << kind << " value " << v);
+    REQUIRE(std::isfinite(v));
+    REQUIRE(std::all_of(grad.begin(), grad.end(), [](double g) { return std::isfinite(g); }));
+  }
+  const double side = 4.5;
+  const double e2 = api.value(SEAMS_CV_GYRATION_E2, -1);
+  REQUIRE(std::abs(e2 - side * side * side * side / 16.0) < 1e-9);
+  REQUIRE(api.value(SEAMS_CV_GYRATION_VOLUME, -1) == 0.0);
+  checkGradient(api, SEAMS_CV_GYRATION_E2, -1, "e2, non-compact square");
+  checkGradient(api, SEAMS_CV_GYRATION_RG2, -1, "rg2, non-compact square");
+}
+
 TEST_CASE("ring-weighted gyration drops to 0 when the last ring breaks", "[smooth_cv]") {
   // The ring-weighted values are ratios over the total participation W, so
   // an equilateral triangle keeps Rg^2 = side^2 / 3 while W fades and has
@@ -693,13 +779,19 @@ TEST_CASE("ring-weighted gyration drops to 0 when the last ring breaks", "[smoot
     const double plain = api.value(SEAMS_CV_GYRATION_RG2, -1);
     INFO("side " << side << ": ring weight " << ring << ", ring Rg2 " << rg2);
     REQUIRE(std::abs(plain - side * side / 3.0) < 1e-12);
+    const double e2 = side * side * side * side / 36.0;
     if (side < kMax) {
       REQUIRE(ring > 0.0);
       REQUIRE(std::abs(rg2 - side * side / 3.0) < 1e-9);
+      REQUIRE(std::abs(api.value(SEAMS_CV_GYRATION_E2, 3, &grad) - e2) < 1e-9);
+      REQUIRE(std::all_of(grad.begin(), grad.end(), [](double g) { return std::isfinite(g); }));
     } else {
       REQUIRE(ring == 0.0);
       REQUIRE(rg2 == 0.0);
       REQUIRE(std::all_of(grad.begin(), grad.end(), [](double g) { return g == 0.0; }));
+      REQUIRE(api.value(SEAMS_CV_GYRATION_E2, 3, &grad) == 0.0);
+      REQUIRE(std::all_of(grad.begin(), grad.end(), [](double g) { return g == 0.0; }));
+      REQUIRE(std::abs(api.value(SEAMS_CV_GYRATION_E2, -1) - e2) < 1e-9);
     }
   }
 }
@@ -801,13 +893,14 @@ TEST_CASE("a cluster in a triclinic cell has the values and gradients of the cub
   Api b(tilted, kR0, kD0, kN, kM, kOn, kMax, 6);
   a.rebuild(0.4);
   b.rebuild(0.4);
-  const std::array<std::pair<int, int>, 7> cvs{{{SEAMS_CV_RING_COUNT, 6},
+  const std::array<std::pair<int, int>, 8> cvs{{{SEAMS_CV_RING_COUNT, 6},
                                                 {SEAMS_CV_RING_ATOMS, 0},
                                                 {SEAMS_CV_HEX_BASAL_PAIRS, 0},
                                                 {SEAMS_CV_GYRATION_RG2, -1},
                                                 {SEAMS_CV_GYRATION_RG2, 6},
                                                 {SEAMS_CV_GYRATION_VOLUME, -1},
-                                                {SEAMS_CV_GYRATION_VOLUME, 0}}};
+                                                {SEAMS_CV_GYRATION_VOLUME, 0},
+                                                {SEAMS_CV_GYRATION_E2, -1}}};
   for (const auto &[kind, arg] : cvs) {
     std::vector<double> ga;
     std::vector<double> gb;
@@ -824,6 +917,7 @@ TEST_CASE("a cluster in a triclinic cell has the values and gradients of the cub
   checkGradient(b, SEAMS_CV_HEX_BASAL_PAIRS, 0, "hexagon basal pairs, tilted cell");
   checkGradient(b, SEAMS_CV_GYRATION_RG2, 6, "rg2, six-ring weights, tilted cell");
   checkGradient(b, SEAMS_CV_GYRATION_VOLUME, -1, "volume, uniform, tilted cell");
+  checkGradient(b, SEAMS_CV_GYRATION_E2, -1, "e2, uniform, tilted cell");
 }
 
 TEST_CASE("pairs beyond d_max in the list change nothing", "[smooth_cv]") {
@@ -957,9 +1051,10 @@ TEST_CASE("soft states compose and their gradients match central differences",
   api.rebuild(0.4);
   const double six = api.value(SEAMS_CV_RING_COUNT, 6);
   const double rg2 = api.value(SEAMS_CV_GYRATION_RG2, -1);
+  const double e2 = api.value(SEAMS_CV_GYRATION_E2, 6);
   const double pairs = api.value(SEAMS_CV_HEX_BASAL_PAIRS, 0);
   // State 0: many six-rings and a compact cluster. State 1: not state 0.
-  // State 2: state 0 and some basal pairs.
+  // State 2: state 0 and some basal pairs. State 3: six-ring gyration e2.
   REQUIRE(seams_cv_state_clause(api.cv, 0, SEAMS_CV_RING_COUNT, 6, six - 0.5, 1.0, 1) ==
           SEAMS_OK);
   REQUIRE(seams_cv_state_clause(api.cv, 0, SEAMS_CV_GYRATION_RG2, -1, rg2 + 0.3, 0.5, 0) ==
@@ -968,21 +1063,24 @@ TEST_CASE("soft states compose and their gradients match central differences",
   REQUIRE(seams_cv_state_clause(api.cv, 2, SEAMS_CV_STATE, 0, 0.0, 0.0, 1) == SEAMS_OK);
   REQUIRE(seams_cv_state_clause(api.cv, 2, SEAMS_CV_HEX_BASAL_PAIRS, 0, pairs - 0.2, 0.4, 1) ==
           SEAMS_OK);
-  REQUIRE(seams_cv_state_clause(api.cv, 4, SEAMS_CV_STATE, 0, 0.0, 0.0, 1) ==
+  REQUIRE(seams_cv_state_clause(api.cv, 3, SEAMS_CV_GYRATION_E2, 6, e2 - 1.0, 2.0, 1) ==
+          SEAMS_OK);
+  REQUIRE(seams_cv_state_clause(api.cv, 5, SEAMS_CV_STATE, 0, 0.0, 0.0, 1) ==
           SEAMS_ERR_RANGE);
-  REQUIRE(seams_cv_state_clause(api.cv, 3, SEAMS_CV_STATE, 3, 0.0, 0.0, 1) ==
+  REQUIRE(seams_cv_state_clause(api.cv, 4, SEAMS_CV_STATE, 4, 0.0, 0.0, 1) ==
           SEAMS_ERR_RANGE);
-  REQUIRE(seams_cv_state_clause(api.cv, 3, SEAMS_CV_RING_COUNT, 6, 1.0, 0.0, 1) ==
+  REQUIRE(seams_cv_state_clause(api.cv, 4, SEAMS_CV_RING_COUNT, 6, 1.0, 0.0, 1) ==
           SEAMS_ERR_RANGE);
 
   std::vector<double> grad;
   const std::vector<double> chi = api.states(&grad);
-  REQUIRE(chi.size() == 3);
+  REQUIRE(chi.size() == 4);
   const double logistic0 = 1.0 / (1.0 + std::exp(-0.5));
   const double logistic1 = 1.0 - 1.0 / (1.0 + std::exp(-(-0.3 / 0.5)));
   REQUIRE(std::abs(chi[0] - logistic0 * logistic1) < 1e-12);
   REQUIRE(std::abs(chi[0] + chi[1] - 1.0) < 1e-14);
   REQUIRE(std::abs(chi[2] - chi[0] / (1.0 + std::exp(-0.5))) < 1e-12);
+  REQUIRE(std::abs(chi[3] - logistic0) < 1e-12);
   const std::size_t dim = 3 * cluster.n;
   for (std::size_t k = 0; k < chi.size(); ++k) {
     std::vector<double> row(grad.begin() + static_cast<std::ptrdiff_t>(k * dim),
@@ -1060,6 +1158,8 @@ TEST_CASE("collective variables are finite or SEAMS_ERR_RANGE for every finite s
     REQUIRE(api.value(SEAMS_CV_RING_COUNT, 4, &grad) == 0.0);
     REQUIRE(std::all_of(grad.begin(), grad.end(), [](double g) { return std::isfinite(g); }));
     REQUIRE(api.value(SEAMS_CV_GYRATION_RG2, 4, &grad) == 0.0);
+    REQUIRE(api.value(SEAMS_CV_GYRATION_E2, 4, &grad) == 0.0);
+    REQUIRE(std::all_of(grad.begin(), grad.end(), [](double g) { return g == 0.0; }));
   }
   // Sides of exactly d0 = 2 A with n = 1 and r0 = 1e-310 A: the slope there
   // is -1 / r0, beyond the largest double, and the diagonals sit at
@@ -1207,15 +1307,21 @@ TEST_CASE("exactly and nearly planar clusters have zero volume and a matching gr
       INFO("component " << c << " fd " << fd[c]);
       REQUIRE(std::abs(fd[c]) < 1e-8);
     }
+    const double e2 = api.value(SEAMS_CV_GYRATION_E2, -1, &grad);
+    REQUIRE(e2 > 0.0);
+    REQUIRE(std::abs(*std::max_element(grad.begin(), grad.end(), [](double a, double b) {
+              return std::abs(a) < std::abs(b);
+            })) > 1.0);
+    checkGradient(api, SEAMS_CV_GYRATION_E2, -1, "e2, oblique planar hexagon");
   }
 }
 
 TEST_CASE("a dense neighbour graph stops at the ring-search limit", "[smooth_cv][limits]") {
   // Eight mutually bonded atoms are inside the budget. Every triangle has
   // weight 1 and every longer cycle has a chord, so the ring count is
-  // C(8, 3) = 56. Thirty-two mutually bonded atoms with max_ring 7 would
-  // visit more than 20000000 ring-search steps; the rebuild names that
-  // limit and does not return a partial count.
+  // C(8, 3) = 56. Thirty-two mutually bonded atoms with max_ring 7 hold
+  // more cycles than the per-root degree-and-ring budget; the rebuild
+  // names that limit and does not return a partial count.
   auto clique = [](int n, double spacing) {
     Frame f;
     f.n = static_cast<std::size_t>(n);
@@ -1246,8 +1352,16 @@ TEST_CASE("a dense neighbour graph stops at the ring-search limit", "[smooth_cv]
   REQUIRE(rc == SEAMS_ERR_RANGE);
   REQUIRE(value == 1.0);
   const std::string msg = seams_last_error_message();
-  REQUIRE(msg.find("20000000") != std::string::npos);
-  REQUIRE(msg.find("steps") != std::string::npos);
+  // D = 31, L = 3, step sum S = 31 + 31^2 + 31^3, cycle budget min(S^2, 49 S).
+  std::int64_t term = 1;
+  std::int64_t steps = 0;
+  for (int k = 0; k < 3; ++k) {
+    term *= 31;
+    steps += term;
+  }
+  const std::int64_t budget = std::min(steps * steps, static_cast<std::int64_t>(49) * steps);
+  REQUIRE(msg.find(std::to_string(budget)) != std::string::npos);
+  REQUIRE(msg.find("rings") != std::string::npos);
   double kept = -1.0;
   REQUIRE(seams_cv_value(api.cv, api.sys, SEAMS_CV_RING_COUNT, 0, &kept, nullptr, 0) ==
           SEAMS_ERR_STATE);
@@ -1398,10 +1512,10 @@ TEST_CASE("a ring count past the search limit is the exact cycle sum", "[smooth_
   REQUIRE(listed.value(SEAMS_CV_RING_COUNT, 0) ==
           static_cast<double>(expect[3] + expect[4] + expect[5] + expect[6]));
 
-  // Thirty-two mutually bonded atoms. max_ring 6 makes the complete-graph
-  // path count 31*30*29*28*27 = 20389320, past 20000000 steps, so the base
-  // rebuild is SEAMS_ERR_RANGE. Every chord has weight 1, so only the
-  // C(32, 3) = 4960 triangles survive.
+  // Thirty-two mutually bonded atoms. max_ring 6 makes the closed-form
+  // cycle count larger than the per-root degree-and-ring budget, so the
+  // frame is summed and stores no rings. Every chord has weight 1, so only
+  // the C(32, 3) = 4960 triangles survive.
   Frame dense;
   dense.n = 32;
   for (int i = 0; i < 32; ++i) {
@@ -1431,7 +1545,14 @@ TEST_CASE("a ring count past the search limit is the exact cycle sum", "[smooth_
   REQUIRE(atoms == SEAMS_ERR_RANGE);
   REQUIRE(kept == 1.0);
   const std::string msg = seams_last_error_message();
-  REQUIRE(msg.find("2000000") != std::string::npos);
+  std::int64_t term = 1;
+  std::int64_t steps = 0;
+  for (int k = 0; k < 3; ++k) {
+    term *= 31;
+    steps += term;
+  }
+  const std::int64_t budget = std::min(steps * steps, static_cast<std::int64_t>(36) * steps);
+  REQUIRE(msg.find(std::to_string(budget)) != std::string::npos);
   REQUIRE(msg.find("rings") != std::string::npos);
   std::vector<double> grad(3 * dense.n, 7.0);
   double count = 1.0;
@@ -1443,13 +1564,67 @@ TEST_CASE("a ring count past the search limit is the exact cycle sum", "[smooth_
   REQUIRE(std::isfinite(summed.value(SEAMS_CV_GYRATION_RG2, -1)));
 }
 
+TEST_CASE("a complete graph past the step budget has the triangle count",
+          "[smooth_cv][limits]") {
+  // Eighty-four mutually bonded atoms. The closed-form cycle count is past
+  // the per-root degree-and-ring budget, so the frame is summed and stores
+  // no rings. Every chord has weight 1, so the count is C(84, 3)
+  // and does not depend on the step cap. The join supplies that count.
+  Frame dense;
+  dense.n = 84;
+  for (int i = 0; i < 84; ++i) {
+    dense.xyz.insert(dense.xyz.end(),
+                     {10.0 + 0.35 * static_cast<double>(i % 5),
+                      10.0 + 0.35 * static_cast<double>((i / 5) % 5),
+                      10.0 + 0.35 * static_cast<double>(i / 25)});
+  }
+  dense.box9[3] = dense.box9[4] = dense.box9[5] = 40.0;
+  Api closed(dense, 0.5, 4.0, 6, 12, 5.0, 6.0, 6);
+  REQUIRE(seams_cv_rebuild(closed.cv, closed.sys, 0, nullptr, 0, 0.2) == SEAMS_OK);
+  std::size_t edges = 0;
+  std::size_t rings = 1;
+  std::size_t pairs = 1;
+  REQUIRE(seams_cv_topology(closed.cv, &edges, &rings, &pairs) == SEAMS_OK);
+  REQUIRE(edges == 84U * 83U / 2U);
+  REQUIRE(rings == 0U);
+  REQUIRE(pairs == 0U);
+  const double triangles = 84.0 * 83.0 * 82.0 / 6.0;
+  REQUIRE(closed.value(SEAMS_CV_RING_COUNT, 3) == triangles);
+  REQUIRE(closed.value(SEAMS_CV_RING_COUNT, 4) == 0.0);
+  REQUIRE(closed.value(SEAMS_CV_RING_COUNT, 5) == 0.0);
+  REQUIRE(closed.value(SEAMS_CV_RING_COUNT, 6) == 0.0);
+  REQUIRE(closed.value(SEAMS_CV_RING_COUNT, 0) == triangles);
+  double kept = 1.0;
+  const seams_status atoms =
+      seams_cv_value(closed.cv, closed.sys, SEAMS_CV_RING_ATOMS, 0, &kept, nullptr, 0);
+  REQUIRE(atoms == SEAMS_ERR_RANGE);
+  REQUIRE(kept == 1.0);
+  const std::string msg = seams_last_error_message();
+  std::int64_t term = 1;
+  std::int64_t steps = 0;
+  for (int k = 0; k < 3; ++k) {
+    term *= 83;
+    steps += term;
+  }
+  const std::int64_t budget = std::min(steps * steps, static_cast<std::int64_t>(36) * steps);
+  REQUIRE(msg.find(std::to_string(budget)) != std::string::npos);
+  REQUIRE(msg.find("rings") != std::string::npos);
+  std::vector<double> grad(3 * dense.n, 7.0);
+  double count = 1.0;
+  const seams_status differentiated =
+      seams_cv_value(closed.cv, closed.sys, SEAMS_CV_RING_COUNT, 4, &count, grad.data(), grad.size());
+  REQUIRE(differentiated == SEAMS_ERR_RANGE);
+  REQUIRE(count == 1.0);
+  REQUIRE(grad[0] == 7.0);
+}
+
 TEST_CASE("fractional chords on the summed path match the stored rings",
           "[smooth_cv][limits]") {
   // A pentagon with a chord at ring distance 2 and a hexagon with a chord
   // at ring distance 3. Each bond lies in (d0, d_on), so the switch is
   // strictly between 0 and 1, and every other pair is past d_max + skin.
-  // A disjoint 32-clique makes the path count 31*30*29*28*27 = 20389320,
-  // past 20000000 steps, so the joined frame is summed. The clique is
+  // A disjoint 32-clique makes the closed-form cycle count larger than the
+  // per-root degree-and-ring budget, so the joined frame is summed. The clique is
   // inside d0, adds C(32, 3) = 4960 triangles, and shares no bond with the
   // cluster. kSummedStoredAbs is the absolute tolerance of that summed
   // count against the stored-ring count of the cluster alone.
@@ -1593,4 +1768,1837 @@ TEST_CASE("summed hexagons retain small positive weights with competing paths",
   // weights, so this comparison needs only an accumulation tolerance.
   constexpr double accumulationTolerance = 1e-12;
   REQUIRE(std::abs(value / reference - 1.0) < accumulationTolerance);
+}
+
+TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smooth_cv]") {
+  // Explicit weights, so the polynomial and the walk see one graph. Degrees
+  // differ by vertex. The dense matrix and the neighbour lookup are the
+  // same polynomial.
+  auto same = [](double left, double right, const std::string &what) {
+    char a[64];
+    char b[64];
+    std::snprintf(a, sizeof a, "%.17g", left);
+    std::snprintf(b, sizeof b, "%.17g", right);
+    INFO(what << " " << a << " vs " << b);
+    REQUIRE(std::string(a) == b);
+  };
+  for (const unsigned seed : {1u, 4u, 9u, 17u, 42u}) {
+    constexpr int n = 11;
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<double> uni(0.05, 0.95);
+    std::vector<double> bond(static_cast<std::size_t>(n) * static_cast<std::size_t>(n), 0.0);
+    for (int i = 0; i < n; ++i) {
+      const int span = 2 + static_cast<int>((seed + static_cast<unsigned>(i) * 3u) % 7u);
+      for (int k = 1; k <= span; ++k) {
+        const int j = (i + k * (1 + (i % 3))) % n;
+        if (j == i) {
+          continue;
+        }
+        const double w = uni(rng);
+        bond[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)] = w;
+        bond[static_cast<std::size_t>(j) * n + static_cast<std::size_t>(i)] = w;
+      }
+    }
+    std::vector<std::vector<int>> nbr(static_cast<std::size_t>(n));
+    std::vector<int> off(static_cast<std::size_t>(n) + 1, 0);
+    std::vector<int> col;
+    std::vector<double> wcol;
+    for (int i = 0; i < n; ++i) {
+      for (int j = 0; j < n; ++j) {
+        const double w =
+            bond[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)];
+        if (i != j && w != 0.0) {
+          nbr[static_cast<std::size_t>(i)].push_back(j);
+          col.push_back(j);
+          wcol.push_back(w);
+        }
+      }
+      off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
+    }
+    auto at = [&](int i, int j) {
+      return bond[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)];
+    };
+    std::vector<double> gap(bond.size(), 0.0);
+    std::vector<int> dist(static_cast<std::size_t>(n), -1);
+    std::vector<int> bfs(static_cast<std::size_t>(n));
+    std::vector<int> seen(static_cast<std::size_t>(n), 0);
+    int mark = 0;
+    for (int i = 0; i < n; ++i) {
+      ++mark;
+      int head = 0;
+      int tail = 0;
+      seen[static_cast<std::size_t>(i)] = mark;
+      dist[static_cast<std::size_t>(i)] = 0;
+      bfs[static_cast<std::size_t>(tail++)] = i;
+      while (head < tail) {
+        const int u = bfs[static_cast<std::size_t>(head++)];
+        if (dist[static_cast<std::size_t>(u)] == 3) {
+          continue;
+        }
+        for (const int v : nbr[static_cast<std::size_t>(u)]) {
+          if (seen[static_cast<std::size_t>(v)] == mark) {
+            continue;
+          }
+          seen[static_cast<std::size_t>(v)] = mark;
+          dist[static_cast<std::size_t>(v)] = dist[static_cast<std::size_t>(u)] + 1;
+          bfs[static_cast<std::size_t>(tail++)] = v;
+        }
+      }
+      for (int t = 0; t < tail; ++t) {
+        const int j = bfs[static_cast<std::size_t>(t)];
+        if (j <= i) {
+          continue;
+        }
+        const int dij = dist[static_cast<std::size_t>(j)];
+        if (dij <= 0 || dij > 3) {
+          continue;
+        }
+        double open = 1.0 - at(i, j);
+        if (open == 0.0) {
+          continue;
+        }
+        for (const int k : nbr[static_cast<std::size_t>(j)]) {
+          const double bik = at(i, k);
+          if (bik == 0.0) {
+            continue;
+          }
+          open *= 1.0 - bik * at(j, k);
+          if (open == 0.0) {
+            break;
+          }
+        }
+        if (!(open > 1e-18)) {
+          continue;
+        }
+        gap[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)] = open;
+        gap[static_cast<std::size_t>(j) * n + static_cast<std::size_t>(i)] = open;
+      }
+      for (int t = 0; t < tail; ++t) {
+        dist[static_cast<std::size_t>(bfs[static_cast<std::size_t>(t)])] = -1;
+      }
+    }
+    auto gat = [&](int i, int j) {
+      return gap[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)];
+    };
+    long double sum[7] = {};
+    std::vector<char> on(static_cast<std::size_t>(n), 0);
+    int path[8];
+    for (int s = 0; s < n; ++s) {
+      long double part[7] = {};
+      path[0] = s;
+      on[static_cast<std::size_t>(s)] = 1;
+      auto walk = [&](auto &&self, int k) -> void {
+        if (k >= 3) {
+          const int last = path[k - 1];
+          if (path[1] < last && at(last, s) != 0.0) {
+            long double w = 1.0L;
+            for (int t = 0; t < k; ++t) {
+              w *= at(path[t], path[(t + 1) % k]);
+            }
+            for (int a = 0; a < k && w != 0.0L; ++a) {
+              for (int b = a + 1; b < k; ++b) {
+                const int distab = std::min(b - a, k - (b - a));
+                if (distab == 2) {
+                  w *= 1.0 - at(path[a], path[b]);
+                } else if (distab == 3) {
+                  w *= gat(path[a], path[b]);
+                }
+              }
+            }
+            part[k] += w;
+          }
+        }
+        if (k == 6) {
+          return;
+        }
+        const int u = path[k - 1];
+        for (const int v : nbr[static_cast<std::size_t>(u)]) {
+          if (v <= s || on[static_cast<std::size_t>(v)] != 0) {
+            continue;
+          }
+          path[k] = v;
+          on[static_cast<std::size_t>(v)] = 1;
+          self(self, k + 1);
+          on[static_cast<std::size_t>(v)] = 0;
+        }
+      };
+      walk(walk, 1);
+      on[static_cast<std::size_t>(s)] = 0;
+      for (int k = 3; k <= 6; ++k) {
+        sum[k] += part[k];
+      }
+    }
+    {
+      long double hex = 0.0L;
+      const std::size_t nSz = static_cast<std::size_t>(n);
+  struct LongPath {
+    int u = 0;
+    int v = 0;
+    double w = 0.0;
+  };
+  std::vector<std::vector<LongPath>> longs(nSz);
+  std::vector<int> hexTouch;
+  std::vector<int> group;
+  std::vector<int> stop;
+  std::vector<int> ds;
+  std::vector<double> gd;
+  for (int s = 0; s < n; ++s) {
+    long double part = 0.0L;
+    hexTouch.clear();
+    const int b0 = off[static_cast<std::size_t>(s)];
+    const int b1 = off[static_cast<std::size_t>(s) + 1];
+    for (int ia = b0; ia < b1; ++ia) {
+      const int u = col[static_cast<std::size_t>(ia)];
+      const double su = at(s, u);
+      if (u <= s || su == 0.0) {
+        continue;
+      }
+      for (int ib = off[static_cast<std::size_t>(u)]; ib < off[static_cast<std::size_t>(u) + 1];
+           ++ib) {
+        const int v = col[static_cast<std::size_t>(ib)];
+        const double suv = at(u, v);
+        const double fsv = 1.0 - at(s, v);
+        if (v <= s || v == u || suv == 0.0 || fsv == 0.0) {
+          continue;
+        }
+        const double left = su * suv * fsv;
+        for (int ic = off[static_cast<std::size_t>(v)]; ic < off[static_cast<std::size_t>(v) + 1];
+             ++ic) {
+          const int c = col[static_cast<std::size_t>(ic)];
+          if (c <= s || c == u || c == v || gat(s, c) == 0.0 || at(v, c) == 0.0 ||
+              1.0 - at(u, c) == 0.0) {
+            continue;
+          }
+          if (longs[static_cast<std::size_t>(c)].empty()) {
+            hexTouch.push_back(c);
+          }
+          longs[static_cast<std::size_t>(c)].push_back(
+              {u, v, left * at(v, c) * (1.0 - at(u, c))});
+        }
+      }
+    }
+    std::sort(hexTouch.begin(), hexTouch.end());
+    for (const int c : hexTouch) {
+      auto &ps = longs[static_cast<std::size_t>(c)];
+      if (ps.size() < 2) {
+        ps.clear();
+        continue;
+      }
+      const double gsc = gat(s, c);
+      if (gsc == 0.0) {
+        ps.clear();
+        continue;
+      }
+      std::sort(ps.begin(), ps.end(), [](const LongPath &a, const LongPath &b) {
+        return a.u < b.u || (a.u == b.u && a.v < b.v);
+      });
+      group.clear();
+      stop.clear();
+      for (int i = 0; i < static_cast<int>(ps.size());) {
+        const int u = ps[static_cast<std::size_t>(i)].u;
+        int j = i + 1;
+        while (j < static_cast<int>(ps.size()) && ps[static_cast<std::size_t>(j)].u == u) {
+          ++j;
+        }
+        group.push_back(i);
+        stop.push_back(j);
+        i = j;
+      }
+      long double joined = 0.0L;
+      for (int ia = 0; ia < static_cast<int>(group.size()); ++ia) {
+        const int a = ps[static_cast<std::size_t>(group[static_cast<std::size_t>(ia)])].u;
+        for (int ie = ia + 1; ie < static_cast<int>(group.size()); ++ie) {
+          const int e = ps[static_cast<std::size_t>(group[static_cast<std::size_t>(ie)])].u;
+          const double chord = 1.0 - at(a, e);
+          if (chord == 0.0) {
+            continue;
+          }
+          ds.clear();
+          gd.clear();
+          for (int i = group[static_cast<std::size_t>(ie)]; i < stop[static_cast<std::size_t>(ie)];
+               ++i) {
+            const int d = ps[static_cast<std::size_t>(i)].v;
+            if (d == a || d == e) {
+              continue;
+            }
+            const double gad = gat(a, d);
+            if (gad == 0.0) {
+              continue;
+            }
+            ds.push_back(d);
+            gd.push_back(ps[static_cast<std::size_t>(i)].w * gad);
+          }
+          if (ds.empty()) {
+            continue;
+          }
+          long double acc = 0.0L;
+          for (int i = group[static_cast<std::size_t>(ia)]; i < stop[static_cast<std::size_t>(ia)];
+               ++i) {
+            const int b = ps[static_cast<std::size_t>(i)].v;
+            if (b == e) {
+              continue;
+            }
+            const double gbe = gat(b, e);
+            if (gbe == 0.0) {
+              continue;
+            }
+            long double compatible = 0.0L;
+            for (int k = 0; k < static_cast<int>(ds.size()); ++k) {
+              const int d = ds[static_cast<std::size_t>(k)];
+              if (d != b) {
+                compatible += static_cast<long double>(gd[static_cast<std::size_t>(k)]) *
+                              (1.0 - at(b, d));
+              }
+            }
+            acc += static_cast<long double>(ps[static_cast<std::size_t>(i)].w) * gbe * compatible;
+          }
+          joined += acc * chord;
+        }
+      }
+      part += joined * gsc;
+      ps.clear();
+    }
+    hex += part;
+  }
+
+      sum[6] = hex;
+    }
+    const double enumerated[3] = {static_cast<double>(sum[3]), static_cast<double>(sum[4]),
+                                  static_cast<double>(sum[5])};
+    long double tri = 0.0L;
+    long double sq = 0.0L;
+    struct SqPath {
+      int u;
+      int c;
+      double w;
+    };
+    std::vector<SqPath> paths;
+    std::vector<int> link;
+    std::vector<int> touched;
+    std::vector<int> idx;
+    std::vector<int> head(static_cast<std::size_t>(n), -1);
+    for (int s = 0; s < n; ++s) {
+      long double triS = 0.0L;
+      long double sqS = 0.0L;
+      const int b0 = off[static_cast<std::size_t>(s)];
+      const int b1 = off[static_cast<std::size_t>(s) + 1];
+      for (int ia = b0; ia < b1; ++ia) {
+        const int a = col[static_cast<std::size_t>(ia)];
+        if (a <= s || at(s, a) == 0.0) {
+          continue;
+        }
+        for (int ib = ia + 1; ib < b1; ++ib) {
+          const int b = col[static_cast<std::size_t>(ib)];
+          const double sab = at(a, b);
+          if (b <= a || sab == 0.0) {
+            continue;
+          }
+          triS += static_cast<long double>(at(s, a)) * at(s, b) * sab;
+        }
+      }
+      tri += triS;
+      paths.clear();
+      touched.clear();
+      for (int ia = b0; ia < b1; ++ia) {
+        const int u = col[static_cast<std::size_t>(ia)];
+        const double su = at(s, u);
+        if (u <= s || su == 0.0) {
+          continue;
+        }
+        for (int ib = off[static_cast<std::size_t>(u)]; ib < off[static_cast<std::size_t>(u) + 1];
+             ++ib) {
+          const int c = col[static_cast<std::size_t>(ib)];
+          const double suc = at(u, c);
+          if (c <= s || c == u || suc == 0.0) {
+            continue;
+          }
+          paths.push_back({u, c, su * suc});
+        }
+      }
+      link.resize(paths.size());
+      for (int i = 0; i < static_cast<int>(paths.size()); ++i) {
+        const int c = paths[static_cast<std::size_t>(i)].c;
+        if (head[static_cast<std::size_t>(c)] < 0) {
+          touched.push_back(c);
+        }
+        link[static_cast<std::size_t>(i)] = head[static_cast<std::size_t>(c)];
+        head[static_cast<std::size_t>(c)] = i;
+      }
+      for (const int c : touched) {
+        idx.clear();
+        for (int i = head[static_cast<std::size_t>(c)]; i >= 0;
+             i = link[static_cast<std::size_t>(i)]) {
+          idx.push_back(i);
+        }
+        head[static_cast<std::size_t>(c)] = -1;
+        const double fsc = 1.0 - at(s, c);
+        if (fsc == 0.0) {
+          continue;
+        }
+        for (std::size_t i = 0; i < idx.size(); ++i) {
+          const SqPath &pi = paths[static_cast<std::size_t>(idx[i])];
+          for (std::size_t j = 0; j < i; ++j) {
+            const SqPath &pj = paths[static_cast<std::size_t>(idx[j])];
+            if (pi.u == pj.u) {
+              continue;
+            }
+            const double fuv = 1.0 - at(pi.u, pj.u);
+            if (fuv == 0.0) {
+              continue;
+            }
+            sqS += static_cast<long double>(pi.w) * pj.w * fsc * fuv;
+          }
+        }
+      }
+      sq += sqS;
+    }
+    long double pent = 0.0L;
+    {
+      struct PLong {
+        int u;
+        int v;
+        double w;
+      };
+      std::vector<std::vector<std::pair<int, double>>> shorts(static_cast<std::size_t>(n));
+      std::vector<std::vector<PLong>> longs(static_cast<std::size_t>(n));
+      for (int s = 0; s < n; ++s) {
+        long double part = 0.0L;
+        std::vector<int> shortTouch;
+        std::vector<int> longTouch;
+        const int b0 = off[static_cast<std::size_t>(s)];
+        const int b1 = off[static_cast<std::size_t>(s) + 1];
+        for (int ia = b0; ia < b1; ++ia) {
+          const int u = col[static_cast<std::size_t>(ia)];
+          const double su = at(s, u);
+          if (u <= s || su == 0.0) {
+            continue;
+          }
+          for (int ib = off[static_cast<std::size_t>(u)]; ib < off[static_cast<std::size_t>(u) + 1];
+               ++ib) {
+            const int c = col[static_cast<std::size_t>(ib)];
+            if (c <= s || c == u || at(u, c) == 0.0 || 1.0 - at(s, c) == 0.0) {
+              continue;
+            }
+            if (shorts[static_cast<std::size_t>(c)].empty()) {
+              shortTouch.push_back(c);
+            }
+            shorts[static_cast<std::size_t>(c)].push_back({u, su * at(u, c)});
+          }
+        }
+        for (int ia = b0; ia < b1; ++ia) {
+          const int u = col[static_cast<std::size_t>(ia)];
+          const double su = at(s, u);
+          if (u <= s || su == 0.0) {
+            continue;
+          }
+          for (int ib = off[static_cast<std::size_t>(u)]; ib < off[static_cast<std::size_t>(u) + 1];
+               ++ib) {
+            const int v = col[static_cast<std::size_t>(ib)];
+            const double suv = at(u, v);
+            const double fsv = 1.0 - at(s, v);
+            if (v <= s || v == u || suv == 0.0 || fsv == 0.0) {
+              continue;
+            }
+            const double left = su * suv * fsv;
+            for (int ic = off[static_cast<std::size_t>(v)];
+                 ic < off[static_cast<std::size_t>(v) + 1]; ++ic) {
+              const int c = col[static_cast<std::size_t>(ic)];
+              if (c <= s || c == u || c == v || shorts[static_cast<std::size_t>(c)].empty() ||
+                  at(v, c) == 0.0 || 1.0 - at(u, c) == 0.0) {
+                continue;
+              }
+              if (longs[static_cast<std::size_t>(c)].empty()) {
+                longTouch.push_back(c);
+              }
+              longs[static_cast<std::size_t>(c)].push_back(
+                  {u, v, left * at(v, c) * (1.0 - at(u, c))});
+            }
+          }
+        }
+        std::sort(shortTouch.begin(), shortTouch.end());
+        for (const int c : shortTouch) {
+          const double fsc = 1.0 - at(s, c);
+          for (const auto &sh : shorts[static_cast<std::size_t>(c)]) {
+            for (const auto &lg : longs[static_cast<std::size_t>(c)]) {
+              if (sh.first >= lg.u || sh.first == lg.v) {
+                continue;
+              }
+              const double fad = 1.0 - at(sh.first, lg.v);
+              const double fab = 1.0 - at(sh.first, lg.u);
+              if (fad == 0.0 || fab == 0.0) {
+                continue;
+              }
+              part += static_cast<long double>(sh.second) * lg.w * fsc * fad * fab;
+            }
+          }
+        }
+        for (const int c : shortTouch) {
+          shorts[static_cast<std::size_t>(c)].clear();
+        }
+        for (const int c : longTouch) {
+          longs[static_cast<std::size_t>(c)].clear();
+        }
+        pent += part;
+      }
+    }
+    sum[3] = tri;
+    sum[4] = sq;
+    sum[5] = pent;
+    const long double total = sum[3] + sum[4] + sum[5] + sum[6];
+    std::vector<double> got(7, 0.0);
+    REQUIRE(algebraicRingCounts(n, off, col, wcol, 6, got));
+    const double want[4] = {static_cast<double>(sum[3]), static_cast<double>(sum[4]),
+                            static_cast<double>(sum[5]), static_cast<double>(sum[6])};
+    const int slot[4] = {3, 4, 5, 6};
+    for (int k = 0; k < 3; ++k) {
+      same(want[k], enumerated[k],
+           "seed " + std::to_string(seed) + " enum " + std::to_string(slot[k]));
+    }
+    for (int k = 0; k < 4; ++k) {
+      same(got[static_cast<std::size_t>(slot[k])], want[k],
+           "seed " + std::to_string(seed) + " slot " + std::to_string(slot[k]));
+    }
+    same(got[0], static_cast<double>(total), "seed " + std::to_string(seed) + " slot 0");
+  }
+}
+
+namespace {
+
+bool sameBits(double left, double right) {
+  std::uint64_t a = 0;
+  std::uint64_t b = 0;
+  std::memcpy(&a, &left, sizeof a);
+  std::memcpy(&b, &right, sizeof b);
+  return a == b;
+}
+
+void packCirculant(unsigned seed, int n, int span, std::vector<int> &off, std::vector<int> &col,
+                   std::vector<double> &wcol) {
+  std::mt19937 rng(seed);
+  std::uniform_real_distribution<double> uni(0.05, 0.95);
+  std::vector<double> bond(static_cast<std::size_t>(n) * static_cast<std::size_t>(n), 0.0);
+  for (int i = 0; i < n; ++i) {
+    for (int k = 1; k <= span; ++k) {
+      const int j = (i + k) % n;
+      const double w = uni(rng);
+      bond[static_cast<std::size_t>(i) * static_cast<std::size_t>(n) + static_cast<std::size_t>(j)] = w;
+      bond[static_cast<std::size_t>(j) * static_cast<std::size_t>(n) + static_cast<std::size_t>(i)] = w;
+    }
+  }
+  off.assign(static_cast<std::size_t>(n) + 1, 0);
+  col.clear();
+  wcol.clear();
+  for (int i = 0; i < n; ++i) {
+    for (int j = 0; j < n; ++j) {
+      const double w =
+          bond[static_cast<std::size_t>(i) * static_cast<std::size_t>(n) + static_cast<std::size_t>(j)];
+      if (i != j && w != 0.0) {
+        col.push_back(j);
+        wcol.push_back(w);
+      }
+    }
+    off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
+  }
+}
+
+}  // namespace
+
+TEST_CASE("algebraicRingCounts stays on the positive join across dense and sparse graphs",
+          "[smooth_cv]") {
+  for (const unsigned seed : {1u, 4u, 9u, 17u, 42u}) {
+    for (const int n : {8, 11, 16}) {
+      std::vector<int> off;
+      std::vector<int> col;
+      std::vector<double> wcol;
+      packCirculant(seed, n, n - 1, off, col, wcol);
+      std::vector<double> join(7, 0.0);
+      std::vector<double> alg(7, 0.0);
+      REQUIRE(ringCountJoin(n, off, col, wcol, 6, join));
+      REQUIRE(algebraicRingCounts(n, off, col, wcol, 6, alg));
+      for (int slot = 0; slot <= 6; ++slot) {
+        INFO("seed " << seed << " n " << n << " slot " << slot);
+        REQUIRE(sameBits(join[static_cast<std::size_t>(slot)],
+                         alg[static_cast<std::size_t>(slot)]));
+      }
+    }
+  }
+
+  // Dense n=85, maxDegree>=80 graph with near-unit weights where the true
+  // pentagon count is zero. Positive accumulation stays exact zero.
+  for (const double w : {0.999, 0.999999}) {
+    constexpr int n = 85;
+    std::vector<double> bond(static_cast<std::size_t>(n) * static_cast<std::size_t>(n), 0.0);
+    for (int j = 1; j <= 80; ++j) {
+      bond[static_cast<std::size_t>(j)] = 1.0;
+      bond[static_cast<std::size_t>(j) * n] = 1.0;
+    }
+    bond[1 * n + 81] = bond[81 * n + 1] = 1.0;
+    bond[81 * n + 82] = bond[82 * n + 81] = 1.0;
+    bond[82 * n + 83] = bond[83 * n + 82] = 1.0;
+    bond[83 * n + 2] = bond[2 * n + 83] = 1.0;
+    for (int t = 1; t <= 20; ++t) {
+      bond[static_cast<std::size_t>(t) * n + 81] = bond[81 * n + static_cast<std::size_t>(t)] = 1.0;
+      bond[static_cast<std::size_t>(t) * n + 83] = bond[83 * n + static_cast<std::size_t>(t)] = 1.0;
+      bond[static_cast<std::size_t>(t) * n + 82] = bond[82 * n + static_cast<std::size_t>(t)] = w;
+    }
+    bond[81 * n + 83] = bond[83 * n + 81] = w;
+    std::vector<int> off(static_cast<std::size_t>(n) + 1, 0);
+    std::vector<int> col;
+    std::vector<double> wcol;
+    for (int i = 0; i < n; ++i) {
+      for (int j = 0; j < n; ++j) {
+        const double wij = bond[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)];
+        if (i != j && wij != 0.0) {
+          col.push_back(j);
+          wcol.push_back(wij);
+        }
+      }
+      off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
+    }
+    std::vector<double> alg(7, 0.0);
+    REQUIRE(algebraicRingCounts(n, off, col, wcol, 6, alg));
+    REQUIRE(alg[5] == 0.0);
+    REQUIRE(alg[6] == 0.0);
+  }
+
+  // Sparse path (n > kMatrixAtoms = 2048): 350 disjoint 6-cycles of weight 0.5.
+  {
+    constexpr int rings = 350;
+    constexpr int n = rings * 6;
+    std::vector<int> off(static_cast<std::size_t>(n) + 1, 0);
+    std::vector<int> col;
+    std::vector<double> wcol;
+    col.reserve(static_cast<std::size_t>(n) * 2);
+    wcol.reserve(static_cast<std::size_t>(n) * 2);
+    for (int r = 0; r < rings; ++r) {
+      const int base = r * 6;
+      for (int k = 0; k < 6; ++k) {
+        int a = base + (k + 5) % 6;
+        int b = base + (k + 1) % 6;
+        if (a > b) {
+          std::swap(a, b);
+        }
+        col.push_back(a);
+        wcol.push_back(0.5);
+        col.push_back(b);
+        wcol.push_back(0.5);
+        off[static_cast<std::size_t>(base + k) + 1] = static_cast<int>(col.size());
+      }
+    }
+    std::vector<double> got6(7, 0.0);
+    REQUIRE(algebraicRingCounts(n, off, col, wcol, 6, got6));
+    const double want = static_cast<double>(rings) / 64.0;
+    REQUIRE(got6[3] == 0.0);
+    REQUIRE(got6[4] == 0.0);
+    REQUIRE(got6[5] == 0.0);
+    REQUIRE(got6[6] == want);
+    REQUIRE(got6[0] == want);
+
+    std::vector<double> got5(6, 0.0);
+    REQUIRE(algebraicRingCounts(n, off, col, wcol, 5, got5));
+    REQUIRE(got5[0] == 0.0);
+  }
+}
+
+TEST_CASE("the ring sum matches the exact rational on a small graph", "[smooth_cv]") {
+  const int n = 6;
+  double bond[6][6] = {};
+  const struct Edge {
+    int i;
+    int j;
+    double w;
+  } edges[] = {{0, 1, 0.5},  {1, 2, 0.25}, {2, 3, 0.5},   {3, 4, 0.125}, {4, 5, 0.5},
+               {5, 0, 0.25}, {0, 2, 0.125}, {1, 3, 0.25}, {2, 4, 0.5},    {3, 5, 0.125},
+               {4, 0, 0.25}, {5, 1, 0.5},   {0, 3, 0.125}};
+  for (const Edge &edge : edges) {
+    bond[edge.i][edge.j] = edge.w;
+    bond[edge.j][edge.i] = edge.w;
+  }
+  std::vector<int> off(static_cast<std::size_t>(n) + 1, 0);
+  std::vector<int> col;
+  std::vector<double> wcol;
+  for (int i = 0; i < n; ++i) {
+    for (int j = 0; j < n; ++j) {
+      if (i != j && bond[i][j] != 0.0) {
+        col.push_back(j);
+        wcol.push_back(bond[i][j]);
+      }
+    }
+    off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
+  }
+  std::vector<double> join(7, 0.0);
+  std::vector<double> alg(7, 0.0);
+  REQUIRE(ringCountJoin(n, off, col, wcol, 6, join));
+  REQUIRE(algebraicRingCounts(n, off, col, wcol, 6, alg));
+  // Exact products of these dyadic weights, summed as rationals and rounded
+  // once to double. fractions.Fraction of the same graph.
+  const double rational[7] = {0.41104763729980254, 0.0, 0.0, 0.2421875, 0.13592529296875,
+                              0.031757354736328125, 0.0011774895947244033};
+  for (int slot = 0; slot <= 6; ++slot) {
+    REQUIRE(sameBits(join[static_cast<std::size_t>(slot)], rational[static_cast<std::size_t>(slot)]));
+    REQUIRE(sameBits(alg[static_cast<std::size_t>(slot)], rational[static_cast<std::size_t>(slot)]));
+  }
+
+  std::vector<int> off11;
+  std::vector<int> col11;
+  std::vector<double> w11;
+  packCirculant(1u, 11, 10, off11, col11, w11);
+  std::vector<double> join11(7, 0.0);
+  std::vector<double> alg11(7, 0.0);
+  REQUIRE(ringCountJoin(11, off11, col11, w11, 6, join11));
+  REQUIRE(algebraicRingCounts(11, off11, col11, w11, 6, alg11));
+  // Pentagon on this seed, from the same rational product of the stored doubles.
+  constexpr double pentagon = 6.7992245314909914;
+  REQUIRE(sameBits(join11[5], pentagon));
+  REQUIRE(sameBits(alg11[5], pentagon));
+}
+
+namespace {
+
+void requirePrinted(double value, const char *want, const std::string &what) {
+  char printed[64];
+  std::snprintf(printed, sizeof printed, "%.17g", value);
+  INFO(what << " got " << printed << " want " << want);
+  REQUIRE(std::string(printed) == want);
+}
+
+struct PublishedFrame {
+  const char *file;
+  const char *n3;
+  const char *n4;
+  const char *n5;
+  const char *n6;
+  const char *n0;
+};
+
+void checkPublished(const std::string &path, const PublishedFrame &frame) {
+  std::unique_ptr<seams_system, decltype(&seams_system_destroy)> sys(seams_system_create(),
+                                                                     &seams_system_destroy);
+  REQUIRE(sys != nullptr);
+  REQUIRE(seams_system_read(sys.get(), path.c_str(), 1, 1) == SEAMS_OK);
+  seams_cv *raw = nullptr;
+  REQUIRE(seams_cv_create(0.5, 2.5, 6, 0, 3.3, 3.5, 6, &raw) == SEAMS_OK);
+  std::unique_ptr<seams_cv, decltype(&seams_cv_destroy)> cv(raw, &seams_cv_destroy);
+  REQUIRE(seams_cv_rebuild(cv.get(), sys.get(), 0, nullptr, 0, 0.1) == SEAMS_OK);
+  const int slots[] = {3, 4, 5, 6, 0};
+  const char *want[] = {frame.n3, frame.n4, frame.n5, frame.n6, frame.n0};
+  for (int i = 0; i < 5; ++i) {
+    double value = 0.0;
+    REQUIRE(seams_cv_value(cv.get(), sys.get(), SEAMS_CV_RING_COUNT, slots[i], &value, nullptr,
+                           0) == SEAMS_OK);
+    requirePrinted(value, want[i], path + " slot " + std::to_string(slots[i]));
+  }
+}
+
+}  // namespace
+
+TEST_CASE("published frames keep the naive-sum ring counts", "[smooth_cv]") {
+  // develop frame 1, type 1. The stored weights are a Neumaier sum in
+  // double, rounded once. The printed digits are that rounding.
+#ifdef SEAMS_HAS_CHEMFILES
+  const PublishedFrame ice1h{"traj/ice1h.lammpstrj", "0", "0", "0", "223.25918830373843",
+                             "223.25918830373843"};
+#else
+  const PublishedFrame ice1h{"traj/ice1h.lammpstrj", "0", "0", "0", "223.25918830373865",
+                             "223.25918830373865"};
+#endif
+  checkPublished(ice1h.file, ice1h);
+}
+
+TEST_CASE("published external frames keep the naive-sum ring counts",
+          "[smooth_cv][published_inputs]") {
+  const char *dir = std::getenv("SEAMS_TEST_INPUTS_DIR");
+  REQUIRE(dir != nullptr);
+  REQUIRE(dir[0] != '\0');
+  const PublishedFrame frames[] = {
+#ifdef SEAMS_HAS_CHEMFILES
+      {"dump-l.lammpstrj", "51047.597028053846", "35753.632634358146", "278661.97522865981",
+       "873086.70742355147", "1238549.9123146231"},
+      {"dump-bcc.lammpstrj", "513110.84822969488", "5220574.2146113245", "180793989.51009396",
+       "102477.35661396926", "186630151.92954895"},
+      {"dump-320.lammpstrj", "23376.838442582339", "7642.5367201961626", "14585.999604914354",
+       "2974.2695301340727", "48579.644297826926"},
+      {"dump-6-320-310.lammpstrj", "23376.859836793836", "7642.5480884361141",
+       "14586.005363944276", "2974.26701633414", "48579.680305508366"},
+#else
+      {"dump-l.lammpstrj", "51047.597028053846", "35753.632634358146", "278661.97522865981",
+       "873086.70742355159", "1238549.9123146234"},
+      {"dump-bcc.lammpstrj", "513110.84822969488", "5220574.2146113236", "180793989.51009393",
+       "102477.3566139693", "186630151.92954892"},
+      {"dump-320.lammpstrj", "23376.838442582335", "7642.5367201961599", "14585.999604914352",
+       "2974.2695301340714", "48579.644297826919"},
+      {"dump-6-320-310.lammpstrj", "23376.859836793832", "7642.5480884361114",
+       "14586.005363944274", "2974.2670163341386", "48579.680305508358"},
+#endif
+  };
+  for (const PublishedFrame &frame : frames) {
+    const std::filesystem::path full = std::filesystem::path(dir) / frame.file;
+    INFO(full.string());
+    REQUIRE(std::filesystem::is_regular_file(full));
+    checkPublished(full.string(), frame);
+  }
+}
+
+TEST_CASE("dense crystal ring counts match join on BCC 3x3x3 and complete graph", "[smooth_cv]") {
+  // Complete graph K_16: C(16,3) = 560 triangles and no chordless 4-, 5-, or 6-ring.
+  {
+    const int n = 16;
+    std::vector<int> off(static_cast<std::size_t>(n) + 1, 0);
+    std::vector<int> col;
+    std::vector<double> wcol;
+    for (int i = 0; i < n; ++i) {
+      for (int j = 0; j < n; ++j) {
+        if (i != j) {
+          col.push_back(j);
+          wcol.push_back(1.0);
+        }
+      }
+      off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
+    }
+    std::vector<double> join(7, 0.0);
+    std::vector<double> dense(7, 0.0);
+    REQUIRE(ringCountJoin(n, off, col, wcol, 6, join));
+    REQUIRE(denseCrystalRingCounts(n, off, col, wcol, 6, dense));
+    const double exact[7] = {560.0, 0.0, 0.0, 560.0, 0.0, 0.0, 0.0};
+    for (int slot = 0; slot <= 6; ++slot) {
+      INFO("K_16 slot " << slot);
+      REQUIRE(sameBits(join[static_cast<std::size_t>(slot)], exact[slot]));
+      REQUIRE(sameBits(dense[static_cast<std::size_t>(slot)], exact[slot]));
+    }
+  }
+
+  // Periodic BCC 3x3x3 (54 atoms, a = 2.8665).
+  {
+    const double a = 2.8665;
+    const double L = 3.0 * a;
+    std::vector<double> xyz;
+    std::vector<int> ids;
+    std::vector<int> types;
+    int id = 1;
+    for (int ix = 0; ix < 3; ++ix) {
+      for (int iy = 0; iy < 3; ++iy) {
+        for (int iz = 0; iz < 3; ++iz) {
+          xyz.push_back(ix * a);
+          xyz.push_back(iy * a);
+          xyz.push_back(iz * a);
+          ids.push_back(id++);
+          types.push_back(1);
+          xyz.push_back((ix + 0.5) * a);
+          xyz.push_back((iy + 0.5) * a);
+          xyz.push_back((iz + 0.5) * a);
+          ids.push_back(id++);
+          types.push_back(1);
+        }
+      }
+    }
+    const double box9[9] = {0.0, 0.0, 0.0, L, L, L, 0.0, 0.0, 0.0};
+    seams_system *sys = seams_system_create();
+    REQUIRE(sys != nullptr);
+    REQUIRE(seams_system_set_atoms(sys, xyz.data(), ids.size(), box9, 9, types.data(),
+                                   ids.data()) == SEAMS_OK);
+    seams_cv *cv = nullptr;
+    REQUIRE(seams_cv_create(0.5, 2.5, 6, 0, 3.3, 3.5, 6, &cv) == SEAMS_OK);
+    REQUIRE(seams_cv_rebuild(cv, sys, 0, nullptr, 0, 0.1) == SEAMS_OK);
+
+    const int n = static_cast<int>(ids.size());
+    std::vector<int> off(static_cast<std::size_t>(n) + 1, 0);
+    std::vector<int> col;
+    std::vector<double> wcol;
+    for (int i = 0; i < n; ++i) {
+      for (int j = 0; j < n; ++j) {
+        if (i == j) {
+          continue;
+        }
+        double dx = xyz[static_cast<std::size_t>(3 * i)] - xyz[static_cast<std::size_t>(3 * j)];
+        double dy = xyz[static_cast<std::size_t>(3 * i + 1)] - xyz[static_cast<std::size_t>(3 * j + 1)];
+        double dz = xyz[static_cast<std::size_t>(3 * i + 2)] - xyz[static_cast<std::size_t>(3 * j + 2)];
+        dx -= L * std::round(dx / L);
+        dy -= L * std::round(dy / L);
+        dz -= L * std::round(dz / L);
+        const double r = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (r < 3.5) {
+          double w = 0.0;
+          REQUIRE(seams_switch_rational(r, 0.5, 2.5, 6, 0, 3.3, 3.5, &w, nullptr) == SEAMS_OK);
+          if (w > 0.0) {
+            col.push_back(j);
+            wcol.push_back(w);
+          }
+        }
+      }
+      off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
+    }
+    std::vector<double> join(7, 0.0);
+    std::vector<double> dense(7, 0.0);
+    REQUIRE(ringCountJoin(n, off, col, wcol, 6, join));
+    REQUIRE(denseCrystalRingCounts(n, off, col, wcol, 6, dense));
+    const int slots[] = {3, 4, 5, 6, 0};
+    for (const int slot : slots) {
+      double cvVal = 0.0;
+      REQUIRE(seams_cv_value(cv, sys, SEAMS_CV_RING_COUNT, slot, &cvVal, nullptr, 0) == SEAMS_OK);
+      INFO("BCC 3x3x3 slot " << slot);
+      REQUIRE(sameBits(dense[static_cast<std::size_t>(slot)], join[static_cast<std::size_t>(slot)]));
+      REQUIRE(sameBits(cvVal, join[static_cast<std::size_t>(slot)]));
+    }
+    seams_cv_destroy(cv);
+    seams_system_destroy(sys);
+  }
+}
+
+TEST_CASE("dense crystal ring counts refuse frames above the atom cap", "[smooth_cv]") {
+  const int n = kDenseCrystalMaxAtoms + 1;
+  std::vector<int> off(static_cast<std::size_t>(n) + 1, 0);
+  std::vector<int> col;
+  std::vector<double> wcol;
+  for (int i = 0; i < n; ++i) {
+    col.push_back((i + n - 1) % n);
+    col.push_back((i + 1) % n);
+    wcol.push_back(1.0);
+    wcol.push_back(1.0);
+    off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
+  }
+  std::vector<double> dense(7, 0.0);
+  REQUIRE_FALSE(denseCrystalRingCounts(n, off, col, wcol, 6, dense));
+  std::vector<double> alg(7, 0.0);
+  std::vector<double> join(7, 0.0);
+  REQUIRE(algebraicRingCounts(n, off, col, wcol, 6, alg));
+  REQUIRE(ringCountJoin(n, off, col, wcol, 6, join));
+  for (int slot = 0; slot <= 6; ++slot) {
+    REQUIRE(sameBits(alg[static_cast<std::size_t>(slot)], join[static_cast<std::size_t>(slot)]));
+  }
+}
+
+namespace {
+
+std::vector<std::vector<int>> rowsWithin(const Frame &frame, double cutoff) {
+  const int n = static_cast<int>(frame.n);
+  std::vector<std::vector<int>> rows(static_cast<std::size_t>(n));
+  const double cut2 = cutoff * cutoff;
+  for (int i = 0; i < n; ++i) {
+    rows[static_cast<std::size_t>(i)].push_back(i);
+  }
+  for (int i = 0; i < n; ++i) {
+    for (int j = i + 1; j < n; ++j) {
+      double r2 = 0.0;
+      for (int d = 0; d < 3; ++d) {
+        double x = frame.xyz[3 * static_cast<std::size_t>(j) + static_cast<std::size_t>(d)] -
+                   frame.xyz[3 * static_cast<std::size_t>(i) + static_cast<std::size_t>(d)];
+        const double length = lengthOf(frame, d);
+        x -= std::round(x / length) * length;
+        r2 += x * x;
+      }
+      if (r2 <= cut2) {
+        rows[static_cast<std::size_t>(i)].push_back(j);
+        rows[static_cast<std::size_t>(j)].push_back(i);
+      }
+    }
+  }
+  return rows;
+}
+
+int eitherWayPrisms(const std::vector<std::vector<int>> &rows, int size) {
+  const smooth::Topology topo = smooth::buildTopology(rows, 6);
+  const std::vector<double> ones(topo.edges.size(), 1.0);
+  const std::vector<double> weight = smooth::ringWeights(topo, ones);
+  std::vector<std::vector<int>> rings;
+  for (int r = 0; r < topo.ringCount(); ++r) {
+    if (topo.ringSize(r) != size || weight[static_cast<std::size_t>(r)] != 1.0) {
+      continue;
+    }
+    rings.emplace_back(topo.ringAtoms.begin() + topo.ringOff[static_cast<std::size_t>(r)],
+                       topo.ringAtoms.begin() + topo.ringOff[static_cast<std::size_t>(r) + 1]);
+  }
+  int count = 0;
+  for (std::size_t a = 0; a < rings.size(); ++a) {
+    for (std::size_t b = a + 1; b < rings.size(); ++b) {
+      bool share = false;
+      for (const int atom : rings[a]) {
+        share = share || std::find(rings[b].begin(), rings[b].end(), atom) != rings[b].end();
+      }
+      if (share) {
+        continue;
+      }
+      auto left = rings[a];
+      auto right = rings[b];
+      count += static_cast<int>(ring::basalPrismConditions(rows, left, right) ||
+                                ring::basalPrismConditions(rows, right, left));
+    }
+  }
+  return count;
+}
+
+Frame regularPrism() {
+  Frame frame;
+  frame.n = 12;
+  frame.box9[3] = 40.0;
+  frame.box9[4] = 40.0;
+  frame.box9[5] = 40.0;
+  constexpr double kSide = 2.4;
+  constexpr double kPi = 3.14159265358979323846;
+  for (int layer = 0; layer < 2; ++layer) {
+    for (int i = 0; i < 6; ++i) {
+      const double ang = i * kPi / 3.0;
+      frame.xyz.push_back(20.0 + kSide * std::cos(ang));
+      frame.xyz.push_back(20.0 + kSide * std::sin(ang));
+      frame.xyz.push_back(layer == 0 ? 10.0 : 12.4);
+    }
+  }
+  return frame;
+}
+
+Frame doubleDiamond() {
+  static constexpr double kXyz[14][3] = {
+      {25.4799996, 25.4799996, 19.1100006}, {25.4799996, 25.4799996, 25.4799996},
+      {25.4799996, 22.2950001, 22.2950001}, {25.4799996, 28.6650009, 22.2950001},
+      {22.2950001, 22.2950001, 25.4799996}, {22.2950001, 25.4799996, 22.2950001},
+      {28.6650009, 25.4799996, 22.2950001}, {23.8880006, 20.7029991, 23.8880006},
+      {23.8880006, 27.073, 23.8880006},     {27.073, 27.073, 20.7029991},
+      {20.7029991, 23.8880006, 23.8880006}, {27.073, 23.8880006, 23.8880006},
+      {23.8880006, 23.8880006, 20.7029991}, {23.8880006, 23.8880006, 27.073}};
+  Frame frame;
+  frame.n = 14;
+  frame.box9[3] = 53.9690018;
+  frame.box9[4] = 54.5289994;
+  frame.box9[5] = 51.257;
+  for (const auto &point : kXyz) {
+    frame.xyz.push_back(point[0]);
+    frame.xyz.push_back(point[1]);
+    frame.xyz.push_back(point[2]);
+  }
+  return frame;
+}
+
+void bondGap(const Frame &frame, double cutoff, double &maxBond, double &minNon) {
+  maxBond = 0.0;
+  minNon = std::numeric_limits<double>::infinity();
+  const int n = static_cast<int>(frame.n);
+  for (int i = 0; i < n; ++i) {
+    for (int j = i + 1; j < n; ++j) {
+      double r2 = 0.0;
+      for (int d = 0; d < 3; ++d) {
+        const double x = frame.xyz[3 * static_cast<std::size_t>(j) + static_cast<std::size_t>(d)] -
+                         frame.xyz[3 * static_cast<std::size_t>(i) + static_cast<std::size_t>(d)];
+        r2 += x * x;
+      }
+      const double r = std::sqrt(r2);
+      if (r <= cutoff) {
+        maxBond = std::max(maxBond, r);
+      } else {
+        minNon = std::min(minNon, r);
+      }
+    }
+  }
+}
+
+molSys::PointCloud<molSys::Point<double>, double> cloudOf(const Frame &frame) {
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  cloud.box = {lengthOf(frame, 0), lengthOf(frame, 1), lengthOf(frame, 2)};
+  cloud.nop = static_cast<int>(frame.n);
+  for (int i = 0; i < cloud.nop; ++i) {
+    molSys::Point<double> point;
+    point.type = 1;
+    point.atomID = i;
+    point.x = frame.xyz[3 * static_cast<std::size_t>(i)];
+    point.y = frame.xyz[3 * static_cast<std::size_t>(i) + 1];
+    point.z = frame.xyz[3 * static_cast<std::size_t>(i) + 2];
+    cloud.pts.push_back(point);
+    cloud.idIndexMap[i] = i;
+  }
+  return cloud;
+}
+
+int equatorialFlags(const Frame &frame, double cutoff) {
+  const auto rows = rowsWithin(frame, cutoff);
+  auto cloud = cloudOf(frame);
+  auto kept = ring::contractibleRings(primitive::ringNetwork(rows, 6), cloud);
+  std::vector<std::vector<int>> six;
+  for (auto &ring : kept) {
+    if (ring.size() == 6) {
+      six.push_back(std::move(ring));
+    }
+  }
+  const ring::StackingPlanes planes = ring::stackingPlanes(six, rows);
+  int count = 0;
+  for (const bool flag : planes.equatorial) {
+    count += static_cast<int>(flag);
+  }
+  return count;
+}
+
+} // namespace
+
+TEST_CASE("prism stacks match the either-direction basal test at 0/1", "[smooth_cv]") {
+  const Frame frame = regularPrism();
+  const auto rows = rowsWithin(frame, 3.2);
+  const int oracle = eitherWayPrisms(rows, 6);
+  REQUIRE(oracle == 1);
+  auto cloud = cloudOf(frame);
+  auto kept = ring::contractibleRings(primitive::ringNetwork(rows, 6), cloud);
+  std::vector<std::vector<int>> six;
+  for (auto &ring : kept) {
+    if (ring.size() == 6) {
+      six.push_back(std::move(ring));
+    }
+  }
+  std::vector<ring::strucType> types(six.size(), ring::strucType::unclassified);
+  int perfect = 0;
+  int imperfect = 0;
+  std::vector<double> rmsd;
+  ring::findPrisms(six, types, perfect, imperfect, rows, cloud, rmsd, false);
+  REQUIRE(perfect == 1);
+
+  Api api(frame, kR0, 2.6, kN, kM, 3.0, 3.2, 6);
+  api.rebuild(0.0);
+  REQUIRE(api.value(SEAMS_CV_PRISM_STACKS, 6) == static_cast<double>(oracle));
+  REQUIRE(api.value(SEAMS_CV_PRISM_STACKS, 0) == static_cast<double>(oracle));
+  REQUIRE(api.value(SEAMS_CV_PRISM_STACKS, 5) == 0.0);
+  seams_cage_set *cages = nullptr;
+  REQUIRE(seams_cages_find(api.sys, 3.2, 0, SEAMS_GRAPH_CUTOFF, 0, 0, &cages) == SEAMS_OK);
+  int nHex = 0;
+  int nCubic = 0;
+  int nWater = 0;
+  int nBoth = 0;
+  REQUIRE(seams_cages_counts(cages, &nHex, &nCubic, &nWater, &nBoth) == SEAMS_OK);
+  seams_cages_destroy(cages);
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_WATER) == static_cast<double>(nWater));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_HEX) == static_cast<double>(nHex));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_CUBIC) == static_cast<double>(nCubic));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_BOTH) == static_cast<double>(nBoth));
+}
+
+TEST_CASE("cage labels and equatorial counts match affiliation at 0/1", "[smooth_cv]") {
+  const Frame frame = doubleDiamond();
+  double maxBond = 0.0;
+  double minNon = 0.0;
+  bondGap(frame, 3.5, maxBond, minNon);
+  REQUIRE(maxBond + 1.0e-3 < minNon);
+  REQUIRE(maxBond < 3.5);
+  REQUIRE(minNon > 3.5);
+  const double d0 = maxBond;
+  const double dMax = 3.5;
+  const double dOn = 0.5 * (d0 + dMax);
+  Api api(frame, kR0, d0, kN, kM, dOn, dMax, 6);
+  api.rebuild(0.0);
+
+  seams_cage_set *cages = nullptr;
+  REQUIRE(seams_cages_find(api.sys, dMax, 0, SEAMS_GRAPH_CUTOFF, 0, 0, &cages) == SEAMS_OK);
+  int nHex = 0;
+  int nCubic = 0;
+  int nWater = 0;
+  int nBoth = 0;
+  REQUIRE(seams_cages_counts(cages, &nHex, &nCubic, &nWater, &nBoth) == SEAMS_OK);
+  seams_cages_destroy(cages);
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_WATER) == static_cast<double>(nWater));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_HEX) == static_cast<double>(nHex));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_CUBIC) == static_cast<double>(nCubic));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_BOTH) == static_cast<double>(nBoth));
+  REQUIRE(nWater + nHex + nCubic + nBoth == static_cast<int>(frame.n));
+
+  const int equators = equatorialFlags(frame, dMax);
+  REQUIRE(equators > 0);
+  REQUIRE(api.value(SEAMS_CV_EQUATOR_COUNT, 0) == static_cast<double>(equators));
+}
+
+TEST_CASE("prism, cage-label and equatorial-count gradients match central differences",
+          "[smooth_cv]") {
+  Frame prism = regularPrism();
+  prism.xyz[6 * 3 + 2] = 12.85;
+  Api softPrism(prism, kR0, 2.6, kN, kM, 3.0, 3.2, 6);
+  softPrism.rebuild(0.05);
+  REQUIRE(softPrism.value(SEAMS_CV_PRISM_STACKS, 6) > 0.0);
+  checkGradient(softPrism, SEAMS_CV_PRISM_STACKS, 6, "prism stacks");
+
+  const Frame cage = doubleDiamond();
+  double maxBond = 0.0;
+  double minNon = 0.0;
+  bondGap(cage, 3.5, maxBond, minNon);
+  REQUIRE(maxBond + 0.05 < minNon);
+  const double d0 = maxBond - 0.2;
+  const double dMax = std::min(3.5, maxBond + 0.5 * (minNon - maxBond));
+  const double dOn = 0.5 * (d0 + dMax);
+  const double skin = std::min(0.05, 0.25 * (minNon - dMax));
+  REQUIRE(d0 > 0.0);
+  REQUIRE(d0 < dOn);
+  REQUIRE(dOn < dMax);
+  REQUIRE(dMax + skin < minNon);
+  Api softCage(cage, kR0, d0, kN, kM, dOn, dMax, 6);
+  softCage.rebuild(skin);
+  REQUIRE(softCage.value(SEAMS_CV_EQUATOR_COUNT, 0) > 0.0);
+  checkGradient(softCage, SEAMS_CV_EQUATOR_COUNT, 0, "equatorial count");
+  checkGradient(softCage, SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_CUBIC, "double-diamond label");
+  checkGradient(softCage, SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_WATER, "water label");
+}
+
+namespace {
+
+Frame iceCell(const IceIhCell &cell) {
+  Frame frame;
+  frame.xyz = cell.xyz;
+  std::copy(cell.box9, cell.box9 + 9, frame.box9);
+  frame.n = static_cast<std::size_t>(cell.n);
+  return frame;
+}
+
+Frame iceIcCell(int side) {
+  const double bond = 2.75;
+  const double a = 4.0 * bond / std::sqrt(3.0);
+  const double basis[8][3] = {{0.0, 0.0, 0.0},         {0.5, 0.5, 0.0},
+                              {0.5, 0.0, 0.5},         {0.0, 0.5, 0.5},
+                              {0.25, 0.25, 0.25},      {0.75, 0.75, 0.25},
+                              {0.75, 0.25, 0.75},      {0.25, 0.75, 0.75}};
+  Frame frame;
+  frame.n = static_cast<std::size_t>(8 * side * side * side);
+  frame.box9[3] = frame.box9[4] = frame.box9[5] = a * static_cast<double>(side);
+  frame.xyz.reserve(3 * frame.n);
+  for (int ix = 0; ix < side; ++ix) {
+    for (int iy = 0; iy < side; ++iy) {
+      for (int iz = 0; iz < side; ++iz) {
+        for (int b = 0; b < 8; ++b) {
+          frame.xyz.push_back((ix + basis[b][0]) * a);
+          frame.xyz.push_back((iy + basis[b][1]) * a);
+          frame.xyz.push_back((iz + basis[b][2]) * a);
+        }
+      }
+    }
+  }
+  return frame;
+}
+
+Frame prismOf(int k, double cx, double cy) {
+  Frame frame;
+  frame.n = static_cast<std::size_t>(2 * k);
+  constexpr double kSide = 2.4;
+  constexpr double kPi = 3.14159265358979323846;
+  const double radius = kSide / (2.0 * std::sin(kPi / static_cast<double>(k)));
+  for (int layer = 0; layer < 2; ++layer) {
+    for (int i = 0; i < k; ++i) {
+      const double ang = 2.0 * kPi * static_cast<double>(i) / static_cast<double>(k);
+      frame.xyz.push_back(cx + radius * std::cos(ang));
+      frame.xyz.push_back(cy + radius * std::sin(ang));
+      frame.xyz.push_back(layer == 0 ? 10.0 : 12.4);
+    }
+  }
+  return frame;
+}
+
+Frame joinFrames(const Frame &left, const Frame &right, double lx, double ly, double lz) {
+  Frame frame;
+  frame.n = left.n + right.n;
+  frame.box9[3] = lx;
+  frame.box9[4] = ly;
+  frame.box9[5] = lz;
+  frame.xyz = left.xyz;
+  frame.xyz.insert(frame.xyz.end(), right.xyz.begin(), right.xyz.end());
+  return frame;
+}
+
+void bondGapWrapped(const Frame &frame, double cutoff, double &maxBond, double &minNon) {
+  maxBond = 0.0;
+  minNon = std::numeric_limits<double>::infinity();
+  const int n = static_cast<int>(frame.n);
+  for (int i = 0; i < n; ++i) {
+    for (int j = i + 1; j < n; ++j) {
+      double r2 = 0.0;
+      for (int d = 0; d < 3; ++d) {
+        double x = frame.xyz[3 * static_cast<std::size_t>(j) + static_cast<std::size_t>(d)] -
+                   frame.xyz[3 * static_cast<std::size_t>(i) + static_cast<std::size_t>(d)];
+        const double length = lengthOf(frame, d);
+        x -= std::round(x / length) * length;
+        r2 += x * x;
+      }
+      const double r = std::sqrt(r2);
+      if (r <= cutoff) {
+        maxBond = std::max(maxBond, r);
+      } else {
+        minNon = std::min(minNon, r);
+      }
+    }
+  }
+}
+
+Frame readXyz(const std::string &path) {
+  std::ifstream in(path);
+  REQUIRE(in.good());
+  std::string line;
+  REQUIRE(static_cast<bool>(std::getline(in, line)));
+  Frame frame;
+  frame.n = static_cast<std::size_t>(std::stoul(line));
+  REQUIRE(static_cast<bool>(std::getline(in, line)));
+  const auto key = line.find("Lattice=\"");
+  REQUIRE(key != std::string::npos);
+  std::istringstream lattice(line.substr(key + 9));
+  double cell[9];
+  for (double &entry : cell) {
+    REQUIRE(static_cast<bool>(lattice >> entry));
+  }
+  frame.box9[3] = cell[0];
+  frame.box9[4] = cell[4];
+  frame.box9[5] = cell[8];
+  frame.xyz.reserve(3 * frame.n);
+  for (std::size_t i = 0; i < frame.n; ++i) {
+    REQUIRE(static_cast<bool>(std::getline(in, line)));
+    std::istringstream row(line);
+    std::string species;
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    REQUIRE(static_cast<bool>(row >> species >> x >> y >> z));
+    frame.xyz.push_back(x);
+    frame.xyz.push_back(y);
+    frame.xyz.push_back(z);
+  }
+  return frame;
+}
+
+Frame readLammps(const std::string &path) {
+  std::ifstream in(path);
+  REQUIRE(in.good());
+  std::string line;
+  int n = 0;
+  double lo[3]{};
+  double hi[3]{};
+  bool sawAtoms = false;
+  while (std::getline(in, line)) {
+    if (line.rfind("ITEM: NUMBER OF ATOMS", 0) == 0) {
+      REQUIRE(static_cast<bool>(std::getline(in, line)));
+      n = std::stoi(line);
+    } else if (line.rfind("ITEM: BOX BOUNDS", 0) == 0) {
+      for (int d = 0; d < 3; ++d) {
+        REQUIRE(static_cast<bool>(std::getline(in, line)));
+        std::istringstream row(line);
+        REQUIRE(static_cast<bool>(row >> lo[d] >> hi[d]));
+      }
+    } else if (line.rfind("ITEM: ATOMS", 0) == 0) {
+      sawAtoms = true;
+      break;
+    }
+  }
+  REQUIRE(sawAtoms);
+  REQUIRE(n > 0);
+  std::vector<std::pair<int, std::array<double, 3>>> rows;
+  rows.reserve(static_cast<std::size_t>(n));
+  for (int i = 0; i < n; ++i) {
+    REQUIRE(static_cast<bool>(std::getline(in, line)));
+    std::istringstream row(line);
+    int id = 0;
+    int type = 0;
+    std::array<double, 3> xyz{};
+    REQUIRE(static_cast<bool>(row >> id >> type >> xyz[0] >> xyz[1] >> xyz[2]));
+    rows.push_back({id, xyz});
+  }
+  std::sort(rows.begin(), rows.end(),
+            [](const auto &a, const auto &b) { return a.first < b.first; });
+  Frame frame;
+  frame.n = static_cast<std::size_t>(n);
+  for (int d = 0; d < 3; ++d) {
+    frame.box9[d] = lo[d];
+    frame.box9[3 + d] = hi[d] - lo[d];
+  }
+  frame.xyz.reserve(3 * frame.n);
+  for (const auto &row : rows) {
+    frame.xyz.push_back(row.second[0]);
+    frame.xyz.push_back(row.second[1]);
+    frame.xyz.push_back(row.second[2]);
+  }
+  return frame;
+}
+
+int packedDoubleDiamonds(const Frame &frame, double cutoff) {
+  const auto rows = rowsWithin(frame, cutoff);
+  auto cloud = cloudOf(frame);
+  auto kept = ring::contractibleRings(primitive::ringNetwork(rows, 6), cloud);
+  std::vector<std::vector<int>> six;
+  for (auto &ring : kept) {
+    if (ring.size() == 6) {
+      six.push_back(std::move(ring));
+    }
+  }
+  std::vector<ring::strucType> types(six.size(), ring::strucType::unclassified);
+  std::vector<cage::Cage> cages;
+  const auto hc = ring::findHC(six, types, rows, cages);
+  ring::findDDC(six, types, hc, cages);
+  int packed = 0;
+  for (const auto &one : cages) {
+    packed += static_cast<int>(one.type == cage::cageType::DoubleDiaC);
+  }
+  return packed;
+}
+
+std::vector<std::vector<int>> pageGraph(int pages) {
+  const int n = 6 + 6 * pages * 3;
+  std::vector<std::vector<int>> rows(static_cast<std::size_t>(n));
+  auto link = [&](int a, int b) {
+    rows[static_cast<std::size_t>(a)].push_back(b);
+    rows[static_cast<std::size_t>(b)].push_back(a);
+  };
+  for (int i = 0; i < n; ++i) {
+    rows[static_cast<std::size_t>(i)].push_back(i);
+  }
+  for (int i = 0; i < 6; ++i) {
+    link(i, (i + 1) % 6);
+  }
+  int next = 6;
+  for (int leg = 0; leg < 6; ++leg) {
+    const int from = leg;
+    const int to = (leg + 2) % 6;
+    for (int page = 0; page < pages; ++page) {
+      const int a = next++;
+      const int b = next++;
+      const int c = next++;
+      link(from, a);
+      link(a, b);
+      link(b, c);
+      link(c, to);
+    }
+  }
+  REQUIRE(next == n);
+  return rows;
+}
+
+// The hexagonal cage and the double-diamond cage share one atom. The
+// diamond is turned by 80 degrees about that atom, which is the turn that
+// keeps every other cross pair longer than the cage bonds.
+Frame fusedCages() {
+  const Frame hc = readXyz("../templates/hc.xyz");
+  const Frame ddc = readXyz("../templates/ddc.xyz");
+  const double origin[3] = {hc.xyz[0], hc.xyz[1], hc.xyz[2]};
+  const double from[3] = {ddc.xyz[0], ddc.xyz[1], ddc.xyz[2]};
+  constexpr double kPi = 3.14159265358979323846;
+  const double ang = 4.0 * kPi / 9.0;
+  const double c = std::cos(ang);
+  const double s = std::sin(ang);
+  Frame frame;
+  frame.n = hc.n + ddc.n - 1;
+  frame.box9[3] = 80.0;
+  frame.box9[4] = 80.0;
+  frame.box9[5] = 80.0;
+  frame.xyz = hc.xyz;
+  for (std::size_t i = 1; i < ddc.n; ++i) {
+    const double x = ddc.xyz[3 * i] - from[0];
+    const double y = ddc.xyz[3 * i + 1] - from[1];
+    const double z = ddc.xyz[3 * i + 2] - from[2];
+    frame.xyz.push_back(origin[0] + c * x - s * y);
+    frame.xyz.push_back(origin[1] + s * x + c * y);
+    frame.xyz.push_back(origin[2] + z);
+  }
+  return frame;
+}
+
+void requireSharpAgreement(const Frame &frame, const char *name, bool wantCage) {
+  INFO(name);
+  double maxBond = 0.0;
+  double minNon = 0.0;
+  bondGapWrapped(frame, 3.5, maxBond, minNon);
+  REQUIRE(maxBond > 0.0);
+  REQUIRE(maxBond + 1.0e-3 < minNon);
+  REQUIRE(minNon > 3.5);
+  const double d0 = maxBond;
+  const double dMax = 3.5;
+  const double dOn = 0.5 * (d0 + dMax);
+  Api api(frame, kR0, d0, kN, kM, dOn, dMax, 6);
+  api.rebuild(0.0);
+  seams_cage_set *cages = nullptr;
+  REQUIRE(seams_cages_find(api.sys, dMax, 0, SEAMS_GRAPH_CUTOFF, 0, 0, &cages) == SEAMS_OK);
+  int nHex = 0;
+  int nCubic = 0;
+  int nWater = 0;
+  int nBoth = 0;
+  REQUIRE(seams_cages_counts(cages, &nHex, &nCubic, &nWater, &nBoth) == SEAMS_OK);
+  seams_cages_destroy(cages);
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_WATER) == static_cast<double>(nWater));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_HEX) == static_cast<double>(nHex));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_CUBIC) == static_cast<double>(nCubic));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_BOTH) == static_cast<double>(nBoth));
+  REQUIRE(nWater + nHex + nCubic + nBoth == static_cast<int>(frame.n));
+  if (wantCage) {
+    REQUIRE((nHex > 0 || nCubic > 0));
+  }
+}
+
+} // namespace
+
+TEST_CASE("HC and BOTH labels match the cage census at 0/1", "[smooth_cv]") {
+  requireSharpAgreement(readXyz("../templates/hc.xyz"), "hc.xyz", true);
+  requireSharpAgreement(readXyz("../templates/ddc.xyz"), "ddc.xyz", true);
+  requireSharpAgreement(iceCell(iceIhOrtho(2, 2, 2)), "ice Ih", true);
+  requireSharpAgreement(iceIcCell(2), "ice Ic", true);
+  requireSharpAgreement(readLammps("traj/genice_sI.lammpstrj"), "sI", false);
+
+  const Frame hc = readXyz("../templates/hc.xyz");
+  double maxBond = 0.0;
+  double minNon = 0.0;
+  bondGapWrapped(hc, 3.5, maxBond, minNon);
+  Api api(hc, kR0, maxBond, kN, kM, 0.5 * (maxBond + 3.5), 3.5, 6);
+  api.rebuild(0.0);
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_HEX) > 0.0);
+  seams_cage_set *cages = nullptr;
+  REQUIRE(seams_cages_find(api.sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, 0, 0, &cages) == SEAMS_OK);
+  int nHex = 0;
+  int nCubic = 0;
+  int nWater = 0;
+  int nBoth = 0;
+  REQUIRE(seams_cages_counts(cages, &nHex, &nCubic, &nWater, &nBoth) == SEAMS_OK);
+  seams_cages_destroy(cages);
+  REQUIRE(nHex > 0);
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_HEX) == static_cast<double>(nHex));
+  REQUIRE(api.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_BOTH) == static_cast<double>(nBoth));
+
+  const Frame fused = fusedCages();
+  requireSharpAgreement(fused, "shared atom", true);
+  double fusedBond = 0.0;
+  double fusedNon = 0.0;
+  bondGapWrapped(fused, 3.5, fusedBond, fusedNon);
+  Api fusedApi(fused, kR0, fusedBond, kN, kM, 0.5 * (fusedBond + 3.5), 3.5, 6);
+  fusedApi.rebuild(0.0);
+  REQUIRE(fusedApi.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_BOTH) > 0.0);
+  REQUIRE(fusedApi.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_HEX) > 0.0);
+}
+
+TEST_CASE("HC and BOTH label gradients match central differences", "[smooth_cv]") {
+  const Frame hc = readXyz("../templates/hc.xyz");
+  double maxBond = 0.0;
+  double minNon = 0.0;
+  bondGapWrapped(hc, 3.5, maxBond, minNon);
+  REQUIRE(maxBond + 0.05 < minNon);
+  const double d0 = maxBond - 0.2;
+  const double dMax = std::min(3.5, maxBond + 0.5 * (minNon - maxBond));
+  const double dOn = 0.5 * (d0 + dMax);
+  const double skin = std::min(0.05, 0.25 * (minNon - dMax));
+  REQUIRE(dMax + skin < minNon);
+  Api softHc(hc, kR0, d0, kN, kM, dOn, dMax, 6);
+  softHc.rebuild(skin);
+  REQUIRE(softHc.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_HEX) > 0.0);
+  checkGradient(softHc, SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_HEX, "hexagonal label");
+
+  const Frame fused = fusedCages();
+  bondGapWrapped(fused, 3.2, maxBond, minNon);
+  REQUIRE(maxBond > 2.6);
+  REQUIRE(maxBond < 3.2);
+  REQUIRE(minNon > 3.25);
+  Api softBoth(fused, kR0, 2.6, kN, kM, 2.85, 3.2, 6);
+  softBoth.rebuild(0.05);
+  REQUIRE(softBoth.value(SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_BOTH) > 0.0);
+  checkGradient(softBoth, SEAMS_CV_CAGE_LABEL, SEAMS_CAGE_BOTH, "both label");
+}
+
+TEST_CASE("pentagonal prisms and mixed sizes match the either-direction test", "[smooth_cv]") {
+  Frame pentagon = prismOf(5, 20.0, 20.0);
+  pentagon.box9[3] = 80.0;
+  pentagon.box9[4] = 80.0;
+  pentagon.box9[5] = 40.0;
+  const auto pentRows = rowsWithin(pentagon, 3.2);
+  REQUIRE(eitherWayPrisms(pentRows, 5) == 1);
+  Api pentApi(pentagon, kR0, 2.6, kN, kM, 3.0, 3.2, 6);
+  pentApi.rebuild(0.0);
+  REQUIRE(pentApi.value(SEAMS_CV_PRISM_STACKS, 5) == 1.0);
+  REQUIRE(pentApi.value(SEAMS_CV_PRISM_STACKS, 6) ==
+          static_cast<double>(eitherWayPrisms(pentRows, 6)));
+  double pentSum = 0.0;
+  for (int size = 3; size <= 6; ++size) {
+    pentSum += static_cast<double>(eitherWayPrisms(pentRows, size));
+  }
+  REQUIRE(pentApi.value(SEAMS_CV_PRISM_STACKS, 0) == pentSum);
+
+  Frame hexagon = prismOf(6, 55.0, 20.0);
+  Frame mixed = joinFrames(pentagon, hexagon, 80.0, 80.0, 40.0);
+  const auto mixedRows = rowsWithin(mixed, 3.2);
+  Api mixedApi(mixed, kR0, 2.6, kN, kM, 3.0, 3.2, 6);
+  mixedApi.rebuild(0.0);
+  REQUIRE(eitherWayPrisms(mixedRows, 5) == 1);
+  REQUIRE(eitherWayPrisms(mixedRows, 6) == 1);
+  REQUIRE(mixedApi.value(SEAMS_CV_PRISM_STACKS, 5) == 1.0);
+  REQUIRE(mixedApi.value(SEAMS_CV_PRISM_STACKS, 6) == 1.0);
+  double mixedSum = 0.0;
+  for (int size = 3; size <= 6; ++size) {
+    mixedSum += static_cast<double>(eitherWayPrisms(mixedRows, size));
+  }
+  REQUIRE(mixedApi.value(SEAMS_CV_PRISM_STACKS, 0) == mixedSum);
+  REQUIRE(mixedSum > 2.0 - 1.0e-12);
+}
+
+TEST_CASE("equatorial census and the packed double-diamond count differ", "[smooth_cv]") {
+  const Frame frame = iceIcCell(2);
+  double maxBond = 0.0;
+  double minNon = 0.0;
+  bondGapWrapped(frame, 3.5, maxBond, minNon);
+  REQUIRE(maxBond + 1.0e-3 < minNon);
+  const double d0 = maxBond;
+  const double dMax = 3.5;
+  const double dOn = 0.5 * (d0 + dMax);
+  Api api(frame, kR0, d0, kN, kM, dOn, dMax, 6);
+  api.rebuild(0.0);
+  const int census = equatorialFlags(frame, dMax);
+  const int packed = packedDoubleDiamonds(frame, dMax);
+  INFO("census " << census << " packed " << packed);
+  REQUIRE(census > 0);
+  REQUIRE(packed > 1);
+  REQUIRE(census != packed);
+  REQUIRE(api.value(SEAMS_CV_EQUATOR_COUNT, 0) == static_cast<double>(census));
+}
+
+TEST_CASE("a wide equatorial page spans more than fourteen molecules", "[smooth_cv]") {
+  // Each page adds three atoms none of the other pages use, so six pages
+  // already cannot form a 14-atom chain, and a seventh page does not throw.
+  smooth::Workspace six(smooth::makeSwitch(kR0, kD0, kN, kM, kOn, kMax), 6);
+  REQUIRE_NOTHROW(six.indexNeighbourRows(pageGraph(6)));
+  smooth::Workspace seven(smooth::makeSwitch(kR0, kD0, kN, kM, kOn, kMax), 6);
+  REQUIRE_NOTHROW(seven.indexNeighbourRows(pageGraph(7)));
+}
+
+Frame cubicIceCell() {
+  seams_system *sys = seams_system_create();
+  REQUIRE(sys != nullptr);
+  REQUIRE(seams_system_read(sys, "traj/cubic-real-7.fixture.lammpstrj", 1, -1) == SEAMS_OK);
+  std::size_t n = 0;
+  REQUIRE(seams_system_natoms(sys, &n) == SEAMS_OK);
+  Frame cell;
+  cell.n = n;
+  cell.xyz.resize(3 * n);
+  REQUIRE(seams_system_positions(sys, cell.xyz.data(), cell.xyz.size()) == SEAMS_OK);
+  REQUIRE(seams_system_box(sys, cell.box9, 9) == SEAMS_OK);
+  seams_system_destroy(sys);
+  return cell;
+}
+
+Frame tileFrame(const Frame &cell, int nrep) {
+  const double ox = cell.box9[0];
+  const double oy = cell.box9[1];
+  const double oz = cell.box9[2];
+  const double lx = cell.box9[3];
+  const double ly = cell.box9[4];
+  const double lz = cell.box9[5];
+  Frame tiled;
+  tiled.n = cell.n * static_cast<std::size_t>(nrep) * static_cast<std::size_t>(nrep) *
+            static_cast<std::size_t>(nrep);
+  tiled.xyz.resize(3 * tiled.n);
+  std::size_t w = 0;
+  for (int ix = 0; ix < nrep; ++ix) {
+    for (int iy = 0; iy < nrep; ++iy) {
+      for (int iz = 0; iz < nrep; ++iz) {
+        for (std::size_t a = 0; a < cell.n; ++a) {
+          tiled.xyz[w++] = cell.xyz[3 * a] - ox + static_cast<double>(ix) * lx;
+          tiled.xyz[w++] = cell.xyz[3 * a + 1] - oy + static_cast<double>(iy) * ly;
+          tiled.xyz[w++] = cell.xyz[3 * a + 2] - oz + static_cast<double>(iz) * lz;
+        }
+      }
+    }
+  }
+  tiled.box9[3] = static_cast<double>(nrep) * lx;
+  tiled.box9[4] = static_cast<double>(nrep) * ly;
+  tiled.box9[5] = static_cast<double>(nrep) * lz;
+  return tiled;
+}
+
+TEST_CASE("a cubic ice tile past the frame step budget keeps the cell value", "[smooth_cv]") {
+  const Frame cell = cubicIceCell();
+  REQUIRE(cell.n == 4096);
+  const Frame tiled = tileFrame(cell, 3);
+  REQUIRE(tiled.n == 110592);
+  Api small(cell, 0.3, 2.6, 6, 12, 3.0, 3.5, 6);
+  Api large(tiled, 0.3, 2.6, 6, 12, 3.0, 3.5, 6);
+  small.rebuild(0.0);
+  large.rebuild(0.0);
+  std::size_t cellEdges = 0;
+  std::size_t cellRings = 0;
+  std::size_t cellPairs = 0;
+  std::size_t tileEdges = 0;
+  std::size_t tileRings = 0;
+  std::size_t tilePairs = 0;
+  REQUIRE(seams_cv_topology(small.cv, &cellEdges, &cellRings, &cellPairs) == SEAMS_OK);
+  REQUIRE(seams_cv_topology(large.cv, &tileEdges, &tileRings, &tilePairs) == SEAMS_OK);
+  REQUIRE(cellRings > 0);
+  REQUIRE(tileRings == 27 * cellRings);
+  REQUIRE(tileEdges == 27 * cellEdges);
+  const int kinds[] = {SEAMS_CV_HEX_BASAL_PAIRS, SEAMS_CV_PRISM_STACKS, SEAMS_CV_CAGE_LABEL,
+                       SEAMS_CV_CAGE_LABEL, SEAMS_CV_EQUATOR_COUNT};
+  const int args[] = {0, 0, 1, 2, 0};
+  for (int i = 0; i < 5; ++i) {
+    const double one = small.value(kinds[i], args[i]);
+    const double many = large.value(kinds[i], args[i]);
+    INFO("kind " << kinds[i] << " arg " << args[i] << " cell " << one << " tile " << many);
+    if (kinds[i] == SEAMS_CV_EQUATOR_COUNT || args[i] == 2) {
+      REQUIRE(one > 0.0);
+    }
+    if (one == 0.0) {
+      REQUIRE(many == 0.0);
+    } else {
+      // Summation order moves the ratio by about 1e-11 on this equator.
+      REQUIRE(std::abs(many / one - 27.0) <= 1e-10);
+    }
+  }
+}
+
+TEST_CASE("a body-centred crystal stays inside the per-root degree budget", "[smooth_cv]") {
+  const double a = 2.8665;
+  const double L = 3.0 * a;
+  Frame frame;
+  frame.n = 54;
+  frame.xyz.reserve(3 * frame.n);
+  for (int ix = 0; ix < 3; ++ix) {
+    for (int iy = 0; iy < 3; ++iy) {
+      for (int iz = 0; iz < 3; ++iz) {
+        frame.xyz.insert(frame.xyz.end(), {ix * a, iy * a, iz * a});
+        frame.xyz.insert(frame.xyz.end(), {(ix + 0.5) * a, (iy + 0.5) * a, (iz + 0.5) * a});
+      }
+    }
+  }
+  frame.box9[3] = frame.box9[4] = frame.box9[5] = L;
+  Api api(frame, 0.5, 2.5, 6, 0, 3.3, 3.5, 6);
+  api.rebuild(0.1);
+  const double rings = api.value(SEAMS_CV_RING_COUNT, 0);
+  REQUIRE(std::isfinite(rings));
+  REQUIRE(rings > 0.0);
+  seams_neighbours *nb = nullptr;
+  REQUIRE(seams_neighbours_build(api.sys, 3.6, 0, SEAMS_GRAPH_CUTOFF, &nb) == SEAMS_OK);
+  std::size_t nOff = 0;
+  std::size_t nnz = 0;
+  REQUIRE(seams_neighbours_copy(nb, nullptr, 0, &nOff, nullptr, 0, &nnz) == SEAMS_OK);
+  std::vector<int> off(nOff);
+  std::vector<int> cols(nnz);
+  REQUIRE(seams_neighbours_copy(nb, off.data(), nOff, &nOff, cols.data(), nnz, &nnz) == SEAMS_OK);
+  seams_neighbours_destroy(nb);
+  const int n = static_cast<int>(nOff) - 1;
+  std::vector<std::vector<int>> rows(static_cast<std::size_t>(n));
+  int degree = 0;
+  for (int i = 0; i < n; ++i) {
+    rows[static_cast<std::size_t>(i)].push_back(i);
+    const int span = off[static_cast<std::size_t>(i) + 1] - off[static_cast<std::size_t>(i)];
+    degree = std::max(degree, span);
+    for (int k = off[static_cast<std::size_t>(i)]; k < off[static_cast<std::size_t>(i) + 1]; ++k) {
+      rows[static_cast<std::size_t>(i)].push_back(cols[static_cast<std::size_t>(k)]);
+    }
+  }
+  const smooth::Topology topo = smooth::buildTopology(rows, 6);
+  std::int64_t term = 1;
+  std::int64_t bound = 0;
+  for (int k = 0; k < 3; ++k) {
+    term *= degree;
+    bound += term;
+  }
+  REQUIRE(topo.stepBudget == bound);
+  REQUIRE(topo.maxRootSteps <= topo.stepBudget);
+  REQUIRE(static_cast<std::int64_t>(topo.maxRootRings) <= topo.ringBudget);
+  std::fprintf(stderr,
+               "bcc steps %lld root %d budget %lld headroom %lld rings %d ring_root %d\n",
+               static_cast<long long>(topo.maxRootSteps), topo.maxRootStepAtom,
+               static_cast<long long>(topo.stepBudget),
+               static_cast<long long>(topo.stepBudget - topo.maxRootSteps), topo.maxRootRings,
+               topo.maxRootRingAtom);
+}
+
+TEST_CASE("the ice interface returns rings at neighbour skins 0, 0.5 and 1", "[smooth_cv]") {
+  const Frame frame = readLammps("traj/interface_f0.lammpstrj");
+  REQUIRE(frame.n == 864);
+  for (const double skin : {0.0, 0.5, 1.0}) {
+    Api api(frame, 0.3, 2.6, 6, 12, 3.0, 3.5, 6);
+    api.rebuild(skin);
+    const double counted = api.value(SEAMS_CV_RING_COUNT, 6);
+    REQUIRE(std::isfinite(counted));
+    REQUIRE(counted > 0.0);
+    if (skin == 0.0) {
+      const double basal = api.value(SEAMS_CV_HEX_BASAL_PAIRS, 0);
+      REQUIRE(std::isfinite(basal));
+    }
+    const double cutoff = 3.5 + skin;
+    seams_neighbours *nb = nullptr;
+    REQUIRE(seams_neighbours_build(api.sys, cutoff, 0, SEAMS_GRAPH_CUTOFF, &nb) == SEAMS_OK);
+    std::size_t nOff = 0;
+    std::size_t nnz = 0;
+    REQUIRE(seams_neighbours_copy(nb, nullptr, 0, &nOff, nullptr, 0, &nnz) == SEAMS_OK);
+    std::vector<int> off(nOff);
+    std::vector<int> cols(nnz);
+    REQUIRE(seams_neighbours_copy(nb, off.data(), nOff, &nOff, cols.data(), nnz, &nnz) ==
+            SEAMS_OK);
+    seams_neighbours_destroy(nb);
+    const int n = static_cast<int>(nOff) - 1;
+    std::vector<std::vector<int>> rows(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) {
+      rows[static_cast<std::size_t>(i)].push_back(i);
+      for (int k = off[static_cast<std::size_t>(i)]; k < off[static_cast<std::size_t>(i) + 1];
+           ++k) {
+        rows[static_cast<std::size_t>(i)].push_back(cols[static_cast<std::size_t>(k)]);
+      }
+    }
+    const smooth::Topology topo = smooth::buildTopology(rows, 6);
+    REQUIRE(topo.maxRootSteps <= topo.stepBudget);
+    REQUIRE(static_cast<std::int64_t>(topo.maxRootRings) <= topo.ringBudget);
+    // Bond weights of 1 make a shortcut a factor of zero, so weight one is
+    // exactly the cycles with no shorter path. That is the primitive set.
+    std::vector<double> ones(topo.edges.size(), 1.0);
+    const std::vector<double> weights = smooth::ringWeights(topo, ones);
+    std::set<std::vector<int>> soft;
+    for (int r = 0; r < topo.ringCount(); ++r) {
+      if (weights[static_cast<std::size_t>(r)] != 1.0) {
+        continue;
+      }
+      std::vector<int> ring(topo.ringAtoms.begin() + topo.ringOff[static_cast<std::size_t>(r)],
+                            topo.ringAtoms.begin() +
+                                topo.ringOff[static_cast<std::size_t>(r) + 1]);
+      std::sort(ring.begin(), ring.end());
+      soft.insert(std::move(ring));
+    }
+    seams_rings *found = nullptr;
+    REQUIRE(seams_rings_find(api.sys, cutoff, 0, SEAMS_GRAPH_CUTOFF, 6, &found) == SEAMS_OK);
+    std::set<std::vector<int>> hard;
+    std::vector<int> atoms(16);
+    for (int k = 0; k < seams_rings_count(found); ++k) {
+      std::size_t len = 0;
+      REQUIRE(seams_rings_vertices(found, k, atoms.data(), atoms.size(), &len) == SEAMS_OK);
+      std::vector<int> ring(atoms.begin(), atoms.begin() + static_cast<std::ptrdiff_t>(len));
+      std::sort(ring.begin(), ring.end());
+      hard.insert(std::move(ring));
+    }
+    seams_rings_destroy(found);
+    std::fprintf(stderr,
+                 "interface skin %.1f steps %lld root %d budget %lld headroom %lld rings %d "
+                 "ring_root %d ring_budget %lld ring_headroom %lld soft %zu hard %zu\n",
+                 skin, static_cast<long long>(topo.maxRootSteps), topo.maxRootStepAtom,
+                 static_cast<long long>(topo.stepBudget),
+                 static_cast<long long>(topo.stepBudget - topo.maxRootSteps), topo.maxRootRings,
+                 topo.maxRootRingAtom, static_cast<long long>(topo.ringBudget),
+                 static_cast<long long>(topo.ringBudget - topo.maxRootRings), soft.size(),
+                 hard.size());
+    REQUIRE(soft.size() == hard.size());
+    REQUIRE(soft == hard);
+  }
+}
+
+TEST_CASE("a Voronoi query leaves the next collective-variable rebuild unchanged",
+          "[smooth_cv]") {
+  auto load = []() {
+    seams_system *sys = seams_system_create();
+    REQUIRE(sys != nullptr);
+    REQUIRE(seams_system_read(sys, "traj/ice1h.lammpstrj", 1, -1) == SEAMS_OK);
+    return sys;
+  };
+  auto measure = [](seams_system *sys, std::size_t &edges, double &basal) {
+    seams_cv *cv = nullptr;
+    REQUIRE(seams_cv_create(0.3, 2.6, 6, 12, 3.0, 3.5, 6, &cv) == SEAMS_OK);
+    REQUIRE(seams_cv_rebuild(cv, sys, 0, nullptr, 0, 0.0) == SEAMS_OK);
+    std::size_t rings = 0;
+    std::size_t pairs = 0;
+    REQUIRE(seams_cv_topology(cv, &edges, &rings, &pairs) == SEAMS_OK);
+    REQUIRE(seams_cv_value(cv, sys, SEAMS_CV_HEX_BASAL_PAIRS, 0, &basal, nullptr, 0) ==
+            SEAMS_OK);
+    seams_cv_destroy(cv);
+    REQUIRE(edges > 0);
+    REQUIRE(rings > 0);
+  };
+
+  seams_system *sys = load();
+  seams_voronoi *cells = nullptr;
+  REQUIRE(seams_voronoi_find(sys, 0.0, &cells) == SEAMS_OK);
+  REQUIRE(cells != nullptr);
+  seams_voronoi_destroy(cells);
+  std::size_t edges = 0;
+  double basal = 0.0;
+  measure(sys, edges, basal);
+  seams_system_destroy(sys);
+
+  seams_system *fresh = load();
+  std::size_t freshEdges = 0;
+  double freshBasal = 0.0;
+  measure(fresh, freshEdges, freshBasal);
+  seams_system_destroy(fresh);
+  REQUIRE(edges == freshEdges);
+  REQUIRE(basal == freshBasal);
 }

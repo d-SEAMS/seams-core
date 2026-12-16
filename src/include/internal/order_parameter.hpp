@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -74,6 +75,35 @@ normHeightPercent(const molSys::PointCloud<molSys::Point<double>, double> &yClou
 std::vector<double>
 calcCoverageArea(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                  const std::vector<std::vector<int>> &rings, double sheetArea);
+
+//! Absolute projected areas of the primitive rings, summed without storing
+//! the rings. xy, xz and yz are the same three quantities projAreaSingleRing
+//! adds. The neighbour rows are a cutoff CSR with no self entry.
+struct PrimitiveRingCoverage {
+  double xy = 0.0;
+  double xz = 0.0;
+  double yz = 0.0;
+  // Absolute area of one ring size. Slot 0 is size 3. The three columns
+  // are XY, XZ, and YZ, halved the same way as xy, xz, and yz.
+  double by_size[4][3] = {};
+  std::int64_t n3 = 0;
+  std::int64_t n4 = 0;
+  std::int64_t n5 = 0;
+  std::int64_t n6 = 0;
+};
+
+PrimitiveRingCoverage primitiveRingCoverage(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+    const std::vector<int> &offsets, const std::vector<int> &cols, int maxDepth);
+
+//! Coverage area% of the cutoff primitive rings. The same three percentages
+//! as calcCoverageArea on the ring list, and the same bits when that list
+//! fits. A frame with more primitive rings than the stored list keeps is
+//! summed while those rings are counted. storedRingLimit is that list size.
+std::vector<double>
+calcCoverageArea(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                 double cutoff, int maxDepth, double sheetArea,
+                 std::size_t storedRingLimit = 50000000);
 
 //! Calculates the projected area on the XY, YZ and XZ planes
 std::vector<double>

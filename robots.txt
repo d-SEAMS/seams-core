@@ -1,1 +1,6 @@
-sitemap: http://a194977.sitemaphosting2.com/4137995/sitemap.xml
+User-agent: *
+Allow: /
+Content-Signal: search=yes, ai-input=yes, ai-train=yes
+
+# Markdown index: https://docs.dseams.info/llms.txt
+Sitemap: https://docs.dseams.info/sitemap.xml

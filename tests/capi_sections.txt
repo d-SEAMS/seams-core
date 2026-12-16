@@ -106,6 +106,7 @@
 ### seams_domains
 ### seams_prisms
 ### seams_monolayer
+### seams_coverage
 ### seams_site_table
 ### seams_mols
 ### seams_set_mols
@@ -151,9 +152,13 @@
 ### SEAMS_CAGE_WATER
 ### SEAMS_CHILL_OVITO
 ### SEAMS_CHILL_PUBLISHED
+### SEAMS_CV_CAGE_LABEL
+### SEAMS_CV_EQUATOR_COUNT
+### SEAMS_CV_GYRATION_E2
 ### SEAMS_CV_GYRATION_RG2
 ### SEAMS_CV_GYRATION_VOLUME
 ### SEAMS_CV_HEX_BASAL_PAIRS
+### SEAMS_CV_PRISM_STACKS
 ### SEAMS_CV_RING_ATOMS
 ### SEAMS_CV_RING_COUNT
 ### SEAMS_CV_STATE
@@ -233,6 +238,7 @@
 ### seams_chill_rule
 ### seams_contact_pairs
 ### seams_coordination
+### seams_coverage
 ### seams_cv
 ### seams_cv_create
 ### seams_cv_destroy

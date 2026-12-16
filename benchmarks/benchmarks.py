@@ -1329,3 +1329,26 @@ class H2HSqqBox:
 
 H2HSqqBox.time_check.repeat = 1
 H2HSqqBox.time_check.number = 8
+
+
+class Eq9Cover:
+    """König cover of one 24 by 24 grid, new path only.
+
+    `bench_eq9_cover 4 4 6` still times both paths on a Petersen chain.
+    That process is shorter than startup. A 24 by 24 grid is one bipartite
+    component on the König path. One solve is a few hundredths of a
+    millisecond, so two thousand repeats keep that solve ahead of process start.
+    """
+
+    def setup(self):
+        self.cmd = CORE + [
+            _release_binary("tests", "bench_eq9_cover"),
+            "new",
+            "grid",
+            "24",
+            "24",
+            "2000",
+        ]
+
+    def time_bounded(self):
+        _run(self.cmd)

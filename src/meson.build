@@ -37,6 +37,7 @@ ydslib_sources = files(
   'cutoff_csr.cpp',
   'diamond_cna.cpp',
   'order_parameter.cpp',
+  'coverage_stream.cpp',
   'ozaki.cpp',
   'phase.cpp',
   'pntCorrespondence.cpp',
@@ -54,10 +55,12 @@ ydslib_sources = files(
   'water_select.cpp',
   'site.cpp',
   'smooth_cv.cpp',
+  'smooth_cage.cpp',
   'brine_front.cpp',
   'steinhardt_parallel.cpp',
   'topo_bulk.cpp',
   'cage_pack.cpp',
+  'eq9_cover.cpp',
   'voronoi_qlm.cpp',
   'structure_desc.cpp',
   'topo_one_dim.cpp',
@@ -191,11 +194,19 @@ if chemfiles_libdir != ''
   _yds_build_rpath = _yds_build_rpath + ':' + chemfiles_libdir
 endif
 
+ring_fast = static_library(
+  'ringfast',
+  'ring_count_fast.cpp',
+  'ring_count_dense.cpp',
+  dependencies: _deps,
+  cpp_args: _args + ['-DSEAMS_EH_EXPORT'],
+  include_directories: _incdirs)
+
 ydslib = library('yodaLib',
   ydslib_sources,
   dependencies: _deps + [linkcell_dep],
   cpp_args: _args + ['-DSEAMS_EH_EXPORT'],
-  link_with: _shell_link + _ylm_link,
+  link_with: _shell_link + _ylm_link + [ring_fast],
   link_args: _lib_link_args,
   include_directories: _incdirs,
   build_rpath: _yds_build_rpath,

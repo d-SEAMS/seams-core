@@ -1,0 +1,1 @@
+Documented that facet weights are double-precision face areas over the cell surface, while freud 3.6.1 tessellates float32 coordinates and omits a face whose voro++ normal is zero. bench/match_freud.py applies that definition on both sides at the original 1e-4 tolerance.

@@ -1,6 +1,6 @@
 ---
 name: d-seams
-description: "Classify ice and hydrate cages in a molecular-dynamics trajectory with d-SEAMS. Use when installing the engine, running the seams CLI, calling libseams (seams.h) or pydseamslib (import dseams), or debugging CHILL+, cages, primitive rings, or Steinhardt q_l. Keywords: molecular dynamics, water, ice Ih, ice Ic, clathrate, cutoff, ABI."
+description: "Classify ice and hydrate cages in a molecular-dynamics trajectory with d-SEAMS. Use when installing the engine, running the seams CLI, calling libseams (seams.h) or pydseamslib (import pydseams), or debugging CHILL+, cages, primitive rings, or Steinhardt q_l. Keywords: molecular dynamics, water, ice Ih, ice Ic, clathrate, cutoff, ABI."
 license: MIT
 compatibility: "The engine builds with Meson. Python is the package pydseamslib. Lua, R, Julia, Rust, and Fortran bindings live in their own repositories."
 metadata:
@@ -39,8 +39,8 @@ Install the Python package separately:
 pip install pydseamslib
 ```
 
-`import dseams` is the analysis API. `import pydseams` is the lower-level
-module from the same package.
+`import pydseams` is the analysis API. `pydseams.read` loads a trajectory
+and `pydseams.Frame.from_arrays` loads Cartesian coordinates.
 
 ## CLI
 
@@ -75,14 +75,14 @@ the flag. `seams --print-config` prints the resolved table.
 ## Python
 
 ```python
-import dseams
+import pydseams as ds
 a = 2.75 * 4 / 3**0.5
 sites = ((0, 0, 0), (0.5, 0.5, 0), (0.5, 0, 0.5), (0, 0.5, 0.5),
          (0.25, 0.25, 0.25), (0.75, 0.75, 0.25), (0.75, 0.25, 0.75),
          (0.25, 0.75, 0.75))
 xyz = [[x * a, y * a, z * a] for x, y, z in sites]
-labels, counts = dseams.chill_plus(xyz, [a, a, a])
-assert counts[0] == 8  # cubic
+frame = ds.Frame.from_arrays(xyz, [a, a, a])
+assert frame.chill_plus().cubic == 8
 ```
 
 Coordinates are Cartesian, in angstrom. Pass orthorhombic lengths, or the

@@ -13,7 +13,7 @@ Each one links ``libseams`` or ``libseams_lang``.
      - Package
    * - Python
      - `d-SEAMS/PydSEAMSlib <https://github.com/d-SEAMS/PydSEAMSlib>`_
-     - ``pydseamslib`` (``import dseams``)
+     - ``pydseamslib`` (``import pydseams``)
    * - R
      - `d-SEAMS/dseams-r <https://github.com/d-SEAMS/dseams-r>`_
      - ``dseams``

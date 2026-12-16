@@ -2,6 +2,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <mol_sys.hpp>
+#include <seams_input.hpp>
 #include <voronoi_qlm.hpp>
 
 #include <algorithm>
@@ -47,6 +48,32 @@ Cloud lattice(const std::vector<std::array<double, 3>> &basis, int reps,
   cloud.currentFrame = 1;
   const double L = reps * a;
   cloud.box = {L, L, L};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  return cloud;
+}
+
+Cloud rectangularLattice(int nx, int ny, int nz, double a) {
+  Cloud cloud;
+  int id = 1;
+  for (int k = 0; k < nz; k++) {
+    for (int j = 0; j < ny; j++) {
+      for (int i = 0; i < nx; i++) {
+        molSys::Point<double> p;
+        p.type = 1;
+        p.atomID = id;
+        p.molID = id;
+        p.x = i * a;
+        p.y = j * a;
+        p.z = k * a;
+        cloud.pts.push_back(p);
+        cloud.idIndexMap[id] = id - 1;
+        id++;
+      }
+    }
+  }
+  cloud.nop = static_cast<int>(cloud.pts.size());
+  cloud.currentFrame = 1;
+  cloud.box = {nx * a, ny * a, nz * a};
   cloud.boxLow = {0.0, 0.0, 0.0};
   return cloud;
 }
@@ -199,6 +226,54 @@ TEST_CASE("Voronoi retry images retain the original lattice shifts", "[voronoi]"
   }
 }
 
+TEST_CASE("An elongated box matches a cubic replicate", "[voronoi]") {
+  const double a = 3.0;
+  const auto cube = rectangularLattice(4, 4, 4, a);
+  const auto rod = rectangularLattice(4, 4, 16, a);
+  const auto cubeCells = chill::voronoiCells(cube, 2.2 * a);
+  const auto rodCells = chill::voronoiCells(rod, 2.2 * a);
+  REQUIRE(cubeCells.size() == 64);
+  REQUIRE(rodCells.size() == 256);
+  for (const auto &cell : rodCells) {
+    REQUIRE(cell.certified);
+    REQUIRE(std::abs(cell.volume - cubeCells[0].volume) <= 1e-12 * a * a * a);
+    REQUIRE(cell.faces.size() == cubeCells[0].faces.size());
+    std::vector<double> rodAreas;
+    std::vector<double> cubeAreas;
+    for (const auto &face : cell.faces) {
+      rodAreas.push_back(face.area);
+    }
+    for (const auto &face : cubeCells[0].faces) {
+      cubeAreas.push_back(face.area);
+    }
+    std::sort(rodAreas.begin(), rodAreas.end());
+    std::sort(cubeAreas.begin(), cubeAreas.end());
+    for (std::size_t f = 0; f < rodAreas.size(); f++) {
+      REQUIRE(std::abs(rodAreas[f] - cubeAreas[f]) <= 1e-12 * cubeAreas[f]);
+    }
+  }
+  const auto cubeWeights = chill::voronoiFacetWeights(cube, 2.2 * a);
+  const auto rodWeights = chill::voronoiFacetWeights(rod, 2.2 * a);
+  REQUIRE(cubeWeights.size() == 64);
+  REQUIRE(rodWeights.size() == 256);
+  for (const auto &cell : cubeWeights) {
+    REQUIRE(cell.certified);
+    REQUIRE(cell.weights.size() == 6);
+    for (const double w : cell.weights) {
+      REQUIRE_THAT(w, Catch::Matchers::WithinAbs(1.0 / 6.0, 1e-9));
+    }
+  }
+  for (const auto &cell : rodWeights) {
+    REQUIRE(cell.certified);
+    auto weights = cell.weights;
+    std::sort(weights.begin(), weights.end());
+    REQUIRE(weights.size() == 6);
+    for (const double w : weights) {
+      REQUIRE_THAT(w, Catch::Matchers::WithinAbs(1.0 / 6.0, 1e-9));
+    }
+  }
+}
+
 TEST_CASE("Voronoi cell of simple cubic is a cube", "[voronoi]") {
   const double a = 3.0;
   auto cloud = lattice({{0.0, 0.0, 0.0}}, 4, a);
@@ -322,4 +397,229 @@ TEST_CASE("weighted q6 on BCC differs from naive fourteen-neighbour q6",
     REQUIRE_THAT(weighted.ql[ui],
                  Catch::Matchers::WithinAbs(weighted.ql[0], 1e-9));
   }
+}
+
+TEST_CASE("Shipped ice and nanotube frames keep pinned Voronoi volumes", "[voronoi]") {
+  const auto seedOf = [](const Cloud &cloud) {
+    return 2.3 * std::cbrt(cloud.box[0] * cloud.box[1] * cloud.box[2] /
+                           static_cast<double>(cloud.nop));
+  };
+  const auto rel = [](double got, double expected) {
+    return std::abs(got - expected) / std::max(std::abs(expected), 1.0);
+  };
+  {
+    Cloud cloud;
+    cloud = sinp::readLammpsTrj("traj/ice1h.lammpstrj", 1, cloud);
+    const auto cells = chill::voronoiCells(cloud, seedOf(cloud));
+    REQUIRE(cells.size() == 128);
+    double total = 0.0;
+    for (const auto &cell : cells) {
+      REQUIRE(cell.certified);
+      total += cell.volume;
+    }
+    REQUIRE(rel(cells[0].volume, 32.67121583730092) <= 1e-12);
+    REQUIRE(rel(cells[1].volume, 32.770670628871407) <= 1e-12);
+    REQUIRE(rel(cells.back().volume, 32.931693455460504) <= 1e-12);
+    REQUIRE(rel(cells[0].surfaceArea, 64.139697503406566) <= 1e-12);
+    REQUIRE(rel(total, 4158.6646065790219) <= 1e-12);
+  }
+  {
+    Cloud cloud;
+    cloud = sinp::readLammpsTrj("traj/exampleTraj.lammpstrj", 1, cloud);
+    const auto cells = chill::voronoiCells(cloud, seedOf(cloud));
+    REQUIRE(cells.size() == 750);
+    double total = 0.0;
+    for (const auto &cell : cells) {
+      REQUIRE(cell.certified);
+      total += cell.volume;
+    }
+    REQUIRE(rel(cells[0].volume, 10.205578976450202) <= 1e-12);
+    REQUIRE(rel(cells[1].volume, 380.26130581186152) <= 1e-12);
+    REQUIRE(rel(total, 288324.25079417427) <= 1e-12);
+  }
+}
+
+// Perfect lattices put every bisector through existing cell vertices, which
+// is the marginal path of the clipper. Each facet must keep its analytic area
+// and its vertex count, with no zero-area or duplicate-vertex facets.
+TEST_CASE("Lattice cells keep analytic facet areas and vertex counts on the marginal path",
+          "[voronoi]") {
+  struct Expected {
+    double area;
+    std::size_t vertices;
+    std::size_t count;
+  };
+  const auto check = [](const Cloud &cloud, double seed, double volume,
+                        const std::vector<Expected> &expected) {
+    const auto cells = chill::voronoiCells(cloud, seed);
+    REQUIRE(cells.size() == static_cast<std::size_t>(cloud.nop));
+    for (const auto &cell : cells) {
+      REQUIRE(cell.certified);
+      REQUIRE(std::abs(cell.volume - volume) <= 1e-12 * volume);
+      std::size_t total = 0;
+      for (const auto &item : expected) {
+        total += item.count;
+      }
+      REQUIRE(cell.faces.size() == total);
+      for (const auto &item : expected) {
+        std::size_t matched = 0;
+        for (const auto &face : cell.faces) {
+          if (std::abs(face.area - item.area) <= 1e-12 * item.area) {
+            REQUIRE(face.vertices.size() == item.vertices);
+            ++matched;
+          }
+        }
+        REQUIRE(matched == item.count);
+      }
+    }
+  };
+  const double a = 4.0;
+  const auto seedOf = [](const Cloud &cloud) {
+    return 2.3 * std::cbrt(cloud.box[0] * cloud.box[1] * cloud.box[2] /
+                           static_cast<double>(cloud.nop));
+  };
+  {
+    const auto cloud = lattice({{0.0, 0.0, 0.0}}, 4, a);
+    check(cloud, seedOf(cloud), a * a * a, {{a * a, 4, 6}});
+  }
+  {
+    const auto cloud = lattice(
+        {{0.0, 0.0, 0.0}, {0.5, 0.5, 0.0}, {0.5, 0.0, 0.5}, {0.0, 0.5, 0.5}}, 3, a);
+    const double volume = a * a * a / 4.0;
+    const double edge = std::cbrt(9.0 * volume / (16.0 * std::sqrt(3.0)));
+    check(cloud, seedOf(cloud), volume, {{8.0 * std::sqrt(2.0) * edge * edge / 12.0, 4, 12}});
+  }
+  {
+    const auto cloud = lattice({{0.0, 0.0, 0.0}, {0.5, 0.5, 0.5}}, 3, a);
+    const double volume = a * a * a / 2.0;
+    const double edge = std::cbrt(volume / (8.0 * std::sqrt(2.0)));
+    check(cloud, seedOf(cloud), volume,
+          {{edge * edge, 4, 6}, {1.5 * std::sqrt(3.0) * edge * edge, 6, 8}});
+  }
+}
+
+TEST_CASE("Elongated vacuum slabs and single-site boxes match the full covering seed",
+          "[voronoi]") {
+  const auto makeCloud = [](const std::vector<std::array<double, 3>> &coords,
+                            std::array<double, 3> box) {
+    Cloud cloud;
+    int id = 1;
+    for (const auto &c : coords) {
+      molSys::Point<double> p;
+      p.type = 1;
+      p.atomID = id;
+      p.molID = id;
+      p.x = c[0];
+      p.y = c[1];
+      p.z = c[2];
+      cloud.pts.push_back(p);
+      cloud.idIndexMap[id] = id - 1;
+      id++;
+    }
+    cloud.nop = static_cast<int>(cloud.pts.size());
+    cloud.currentFrame = 1;
+    cloud.box = {box[0], box[1], box[2]};
+    cloud.boxLow = {0.0, 0.0, 0.0};
+    return cloud;
+  };
+
+  // Single site in an elongated box: self-images must partition the full box.
+  {
+    const auto cloud = makeCloud({{1.5, 1.5, 1.5}}, {3.0, 3.0, 30.0});
+    const auto cells = chill::voronoiCells(cloud, 1.25);
+    REQUIRE(cells.size() == 1);
+    REQUIRE(cells[0].certified);
+    REQUIRE(cells[0].faces.size() == 6);
+    REQUIRE(std::abs(cells[0].volume - 270.0) <= 1e-11);
+  }
+
+  // Flat 2D sheet (span_z == 0) in a tall box: self-images close +-z cleanly.
+  {
+    std::vector<std::array<double, 3>> coords;
+    for (int iy = 0; iy < 4; ++iy) {
+      for (int ix = 0; ix < 4; ++ix) {
+        coords.push_back({ix * 3.0 + 1.5, iy * 3.0 + 1.5, 5.0});
+      }
+    }
+    const auto cloud = makeCloud(coords, {12.0, 12.0, 100.0});
+    const auto cells = chill::voronoiCells(cloud, 4.0);
+    REQUIRE(cells.size() == coords.size());
+    for (const auto &cell : cells) {
+      REQUIRE(cell.certified);
+      REQUIRE(cell.faces.size() == 6);
+      REQUIRE(std::abs(cell.volume - 900.0) <= 1e-10);
+    }
+  }
+
+  // Thick vacuum slab: a site recessed from the top surface has its vacuum
+  // cap cut by a higher neighbour farther away than pass 1's cutoff.
+  {
+    std::vector<std::array<double, 3>> coords;
+    for (int iy = 0; iy < 4; ++iy) {
+      for (int ix = 0; ix < 4; ++ix) {
+        coords.push_back({ix * 5.0 + 1.0, iy * 5.0 + 1.0, 0.0});
+      }
+    }
+    coords.push_back({11.0, 11.0, 18.0});
+    const auto cloud = makeCloud(coords, {20.0, 20.0, 100.0});
+    const auto smallSeed = chill::voronoiCells(cloud, 6.0);
+    const auto largeSeed = chill::voronoiCells(cloud, 140.0);
+    REQUIRE(smallSeed.size() == largeSeed.size());
+    double sumSmall = 0.0;
+    for (std::size_t i = 0; i < smallSeed.size(); ++i) {
+      REQUIRE(smallSeed[i].certified);
+      REQUIRE(largeSeed[i].certified);
+      REQUIRE(smallSeed[i].faces.size() == largeSeed[i].faces.size());
+      REQUIRE(std::abs(smallSeed[i].volume - largeSeed[i].volume) <=
+              1e-11 * largeSeed[i].volume);
+      sumSmall += smallSeed[i].volume;
+    }
+    REQUIRE(std::abs(sumSmall - 40000.0) <= 1e-9);
+  }
+}
+
+TEST_CASE("Multi-vertex degenerate cut and repeated calls keep exact cells", "[voronoi]") {
+  // Site 0 is bounded by z in [-1, 1], x >= -1, y in [-3, 3], and two oblique
+  // planes x +- 2y <= 10 (distance sqrt(80) ~ 8.944), producing vertices at
+  // (4, +-3, +-1) and (10, 0, +-1). A farther neighbour at (-8, -6, 0)
+  // (distance 10 > sqrt(80)) has bisector 8x + 6y <= 50, passing exactly
+  // through the vertical edge (4, 3, -1)--(4, 3, +1) while cutting off
+  // (10, 0, +-1). The kept 2D polygon has vertices (-1, -3), (4, -3),
+  // (80/11, -15/11), (4, 3), (-1, 3) with area 438/11 and height 2.
+  Cloud cloud;
+  const std::vector<std::array<double, 3>> offsets = {
+      {0.0, 0.0, 0.0},
+      {0.0, 0.0, 2.0}, {0.0, 0.0, -2.0},
+      {2.0, 0.0, 0.0},
+      {0.0, 6.0, 0.0}, {0.0, -6.0, 0.0},
+      {-4.0, -8.0, 0.0}, {-4.0, 8.0, 0.0},
+      {-8.0, -6.0, 0.0},
+  };
+  int id = 1;
+  for (const auto &o : offsets) {
+    molSys::Point<double> p;
+    p.type = 1;
+    p.atomID = id;
+    p.molID = id;
+    p.x = 20.0 + o[0];
+    p.y = 20.0 + o[1];
+    p.z = 20.0 + o[2];
+    cloud.pts.push_back(p);
+    cloud.idIndexMap[id] = id - 1;
+    id++;
+  }
+  cloud.nop = static_cast<int>(cloud.pts.size());
+  cloud.currentFrame = 1;
+  cloud.box = {60.0, 60.0, 60.0};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+
+  const double expectedVol = 876.0 / 11.0;
+  const auto firstRun = chill::voronoiCells(cloud, 12.0);
+  const auto secondRun = chill::voronoiCells(cloud, 12.0);
+  REQUIRE(firstRun[0].certified);
+  REQUIRE(secondRun[0].certified);
+  REQUIRE(firstRun[0].faces.size() == 7);
+  REQUIRE(secondRun[0].faces.size() == 7);
+  REQUIRE(std::abs(firstRun[0].volume - expectedVol) <= 1e-11);
+  REQUIRE(std::abs(secondRun[0].volume - expectedVol) <= 1e-11);
 }

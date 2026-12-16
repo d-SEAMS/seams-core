@@ -99,7 +99,7 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/llvm.sh" https://apt.llvm.org/llvm.sh
           sudo bash "$RUNNER_TEMP/llvm.sh" 21
           sudo apt-get install -y libomp-21-dev
-      # The docs snippet tests import dseams from pydseamslib.
+      # The docs snippet tests import pydseams from pydseamslib.
       - name: Install pydseamslib
         run: pixi run sh scripts/install_pydseamslib.sh
       - name: Build every target with warnings as errors

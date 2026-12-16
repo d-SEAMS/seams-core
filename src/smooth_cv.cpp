@@ -15,7 +15,6 @@
 
 #include <smooth_cv.hpp>
 
-#include <franzblau.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
 #include <region_errors.hpp>
@@ -24,13 +23,21 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <numeric>
 #include <map>
 #include <new>
-#include <set>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
+
+// Defined in ring_count_fast.cpp. Returns false when maxRing is outside
+// 3..6 or the output cannot hold every size. A count of length at most 6
+// uses this join when the search did not store the cycles. A stored frame
+// adds the ring weights in double, in ring order.
+bool algebraicRingCounts(int n, const std::vector<int> &off, const std::vector<int> &col,
+                         const std::vector<double> &wcol, int maxRing,
+                         std::vector<double> &out);
 
 namespace {
 
@@ -121,13 +128,20 @@ T hexPairTerm(const smooth::Topology::HexPair &pair, const std::vector<double> &
 
 // The orientation primitive::ringNetwork reports: lowest member first,
 // toward the lesser of its two ring neighbours.
-std::vector<int> canonicalCycle(std::vector<int> ring) {
-  const auto low = std::min_element(ring.begin(), ring.end());
-  std::rotate(ring.begin(), low, ring.end());
-  if (ring.size() > 2 && ring.back() < ring[1]) {
-    std::reverse(ring.begin() + 1, ring.end());
+void canonicalSpan(int *begin, int *end) {
+  if (end - begin <= 0) {
+    return;
   }
-  return ring;
+  int *low = begin;
+  for (int *p = begin + 1; p != end; ++p) {
+    if (*p < *low) {
+      low = p;
+    }
+  }
+  std::rotate(begin, low, end);
+  if (end - begin > 2 && *(end - 1) < *(begin + 1)) {
+    std::reverse(begin + 1, end);
+  }
 }
 
 double logistic(double z) {
@@ -315,6 +329,481 @@ int Topology::edgeOf(int i, int j) const {
   return adjEdge[static_cast<std::size_t>(it - adjAtom.begin())];
 }
 
+// sum_{k=1}^{half} degree^k. This is an upper bound on the simple paths of
+// length 1..half that one root can grow, and so on the nodes the search visits.
+std::int64_t pathNodeBudget(int degree, int half) {
+  if (degree <= 0 || half <= 0) {
+    return 0;
+  }
+  std::int64_t term = 1;
+  std::int64_t sum = 0;
+  for (int k = 0; k < half; ++k) {
+    if (term > std::numeric_limits<std::int64_t>::max() / degree) {
+      return std::numeric_limits<std::int64_t>::max();
+    }
+    term *= degree;
+    if (sum > std::numeric_limits<std::int64_t>::max() - term) {
+      return std::numeric_limits<std::int64_t>::max();
+    }
+    sum += term;
+  }
+  return sum;
+}
+
+std::int64_t squareBudget(std::int64_t paths) {
+  if (paths <= 1) {
+    return paths;
+  }
+  if (paths > std::numeric_limits<std::int64_t>::max() / paths) {
+    return std::numeric_limits<std::int64_t>::max();
+  }
+  return paths * paths;
+}
+
+std::int64_t saturatingMul(std::int64_t left, std::int64_t right) {
+  if (left <= 0 || right <= 0) {
+    return 0;
+  }
+  if (left > std::numeric_limits<std::int64_t>::max() / right) {
+    return std::numeric_limits<std::int64_t>::max();
+  }
+  return left * right;
+}
+
+// Cycles one root may store. The walk forms at most stepBudget^2 arc pairs,
+// so that square bounds the cycles of one root. maxRing^2 * stepBudget
+// charges each of the stepBudget path nodes maxRing vertex lists of at most
+// maxRing atoms. That second number is a cap, not a bound: a dense root can
+// have more cycles, and the search then refuses it. The smaller of the two
+// is the limit the search names.
+std::int64_t cycleStorageBudget(std::int64_t steps, int maxRing) {
+  const std::int64_t pairs = squareBudget(steps);
+  const std::int64_t shaped = saturatingMul(saturatingMul(maxRing, maxRing), steps);
+  return shaped < pairs ? shaped : pairs;
+}
+
+// P(n, k) = n (n-1) ... (n-k+1). Saturated at the top of int64.
+std::int64_t falling(int n, int k) {
+  if (k < 0) {
+    return 0;
+  }
+  if (k == 0) {
+    return 1;
+  }
+  std::int64_t prod = 1;
+  for (int i = 0; i < k; ++i) {
+    const int factor = n - i;
+    if (factor <= 0) {
+      return 0;
+    }
+    if (prod > std::numeric_limits<std::int64_t>::max() / factor) {
+      return std::numeric_limits<std::int64_t>::max();
+    }
+    prod *= factor;
+  }
+  return prod;
+}
+
+// Simple cycles of length 3..maxRing whose lowest vertex is adjacent to
+// `degree` higher-index vertices in a clique. That is P(degree, len-1) / 2
+// at each length.
+std::int64_t cliqueRootCycles(int degree, int maxRing) {
+  std::int64_t total = 0;
+  for (int len = 3; len <= maxRing; ++len) {
+    const std::int64_t paths = falling(degree, len - 1);
+    const std::int64_t add =
+        paths == std::numeric_limits<std::int64_t>::max() ? paths : paths / 2;
+    if (total > std::numeric_limits<std::int64_t>::max() - add) {
+      return std::numeric_limits<std::int64_t>::max();
+    }
+    total += add;
+  }
+  return total;
+}
+
+// Nodes a clique root grows: sum_{k=1}^{half} P(degree, k).
+std::int64_t cliqueRootNodes(int degree, int half) {
+  std::int64_t total = 0;
+  for (int k = 1; k <= half; ++k) {
+    const std::int64_t term = falling(degree, k);
+    if (total > std::numeric_limits<std::int64_t>::max() - term) {
+      return std::numeric_limits<std::int64_t>::max();
+    }
+    total += term;
+  }
+  return total;
+}
+
+// Visits, and paths, of the shortcut walk on one ring. A shortcut is a
+// simple path of at most L-1 edges, L = floor(maxRing/2), and one ring has
+// at most maxRing*(maxRing-1)/2 pairs. A chord and a length-2 path are not
+// charged against this; they are one read of the neighbour rows.
+std::int64_t shortcutVisitBudget(int degree, int maxRing) {
+  const int reach = maxRing / 2 - 1;
+  if (reach <= 0) {
+    return 0;
+  }
+  const std::int64_t perPair = pathNodeBudget(degree, reach);
+  const std::int64_t pairs = static_cast<std::int64_t>(maxRing) * (maxRing - 1) / 2;
+  return saturatingMul(perPair, pairs);
+}
+
+// A path grown from the root. at[0 .. len) starts with the first step and
+// ends at `end`. Interiors are at[0 .. len-1).
+struct Arc {
+  int first = -1;
+  int end = -1;
+  int len = 0;
+  int at[8]{};
+};
+
+bool interiorsDisjoint(const Arc &a, const Arc &b) {
+  for (int i = 0; i < a.len - 1; ++i) {
+    const int v = a.at[i];
+    if (v == b.end) {
+      return false;
+    }
+    for (int j = 0; j < b.len - 1; ++j) {
+      if (v == b.at[j]) {
+        return false;
+      }
+    }
+  }
+  for (int j = 0; j < b.len - 1; ++j) {
+    if (b.at[j] == a.end) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void pushCycle(std::vector<int> &atoms, int root, const Arc &a, const Arc &b, bool odd) {
+  atoms.push_back(root);
+  for (int i = 0; i < a.len; ++i) {
+    atoms.push_back(a.at[i]);
+  }
+  if (odd) {
+    atoms.push_back(b.end);
+  }
+  for (int i = b.len - 2; i >= 0; --i) {
+    atoms.push_back(b.at[i]);
+  }
+}
+
+constexpr std::size_t kMaxStoredRingAtoms =
+    static_cast<std::size_t>(std::numeric_limits<int>::max());
+
+// Every simple cycle of length 3..maxRing, once, from its lowest-index atom.
+// The two arcs are vertex-disjoint paths of length at most floor(maxRing/2).
+void enumerateCycles(Topology &topo, std::vector<int> &flatOff, std::vector<int> &flatAtoms) {
+  const int n = topo.nAtoms;
+  const int maxRing = topo.maxRing;
+  const int half = maxRing / 2;
+  int degree = 0;
+  for (int i = 0; i < n; ++i) {
+    const int d = topo.adjOff[static_cast<std::size_t>(i) + 1] - topo.adjOff[static_cast<std::size_t>(i)];
+    if (d > degree) {
+      degree = d;
+    }
+  }
+  topo.stepBudget = pathNodeBudget(degree, half);
+  topo.ringBudget = cycleStorageBudget(topo.stepBudget, maxRing);
+  // A clique's first root is the busiest. Its simple-path node count and
+  // its closed-form cycle count are known before any arc is stored. Either
+  // one past the degree-and-ring budget refuses the frame here.
+  bool complete = n >= 2 && degree == n - 1;
+  for (int i = 0; i < n && complete; ++i) {
+    const int d =
+        topo.adjOff[static_cast<std::size_t>(i) + 1] - topo.adjOff[static_cast<std::size_t>(i)];
+    complete = d == n - 1;
+  }
+  if (complete) {
+    const std::int64_t nodes = cliqueRootNodes(degree, half);
+    if (nodes > topo.stepBudget) {
+      throw std::length_error("smooth collective-variable ring search exceeded " +
+                              std::to_string(topo.stepBudget) + " steps");
+    }
+    const std::int64_t cycles = cliqueRootCycles(degree, maxRing);
+    if (cycles > topo.ringBudget) {
+      throw std::length_error("smooth collective-variable ring search exceeded " +
+                              std::to_string(topo.ringBudget) + " rings");
+    }
+  }
+  topo.maxRootSteps = 0;
+  topo.maxRootStepAtom = -1;
+  topo.maxRootRings = 0;
+  topo.maxRootRingAtom = -1;
+  flatOff.assign(1, 0);
+  flatAtoms.clear();
+
+  std::vector<Arc> arcs;
+  std::vector<int> stack;
+  std::vector<char> on(static_cast<std::size_t>(n), 0);
+  auto fail = [&](bool rings, std::int64_t limit, int root) {
+    throw std::length_error("smooth collective-variable ring search exceeded " +
+                            std::to_string(limit) + (rings ? " rings at root " : " steps at root ") +
+                            std::to_string(root));
+  };
+  for (int root = 0; root < n; ++root) {
+    arcs.clear();
+    std::int64_t steps = 0;
+    const auto grow = [&](auto &&self, int node, int depth) -> void {
+      if (++steps > topo.stepBudget) {
+        topo.maxRootSteps = steps;
+        topo.maxRootStepAtom = root;
+        fail(false, topo.stepBudget, root);
+      }
+      if (depth > 5) {
+        return;
+      }
+      Arc arc;
+      arc.len = depth;
+      arc.first = stack.front();
+      arc.end = node;
+      for (int i = 0; i < 5; ++i) {
+        if (i < depth) {
+          arc.at[i] = stack[static_cast<std::size_t>(i)];
+        }
+      }
+      arcs.push_back(arc);
+      if (depth == half || depth == 5) {
+        return;
+      }
+      for (int a = topo.adjOff[static_cast<std::size_t>(node)];
+           a < topo.adjOff[static_cast<std::size_t>(node) + 1]; ++a) {
+        const int v = topo.adjAtom[static_cast<std::size_t>(a)];
+        if (v <= root || on[static_cast<std::size_t>(v)] != 0) {
+          continue;
+        }
+        on[static_cast<std::size_t>(v)] = 1;
+        stack.push_back(v);
+        self(self, v, depth + 1);
+        stack.pop_back();
+        on[static_cast<std::size_t>(v)] = 0;
+      }
+    };
+    for (int a = topo.adjOff[static_cast<std::size_t>(root)];
+         a < topo.adjOff[static_cast<std::size_t>(root) + 1]; ++a) {
+      const int v = topo.adjAtom[static_cast<std::size_t>(a)];
+      if (v <= root) {
+        continue;
+      }
+      stack.clear();
+      stack.push_back(v);
+      on[static_cast<std::size_t>(v)] = 1;
+      grow(grow, v, 1);
+      on[static_cast<std::size_t>(v)] = 0;
+    }
+    if (steps > topo.maxRootSteps) {
+      topo.maxRootSteps = steps;
+      topo.maxRootStepAtom = root;
+    }
+    std::vector<int> order(arcs.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::sort(order.begin(), order.end(), [&](int i, int j) {
+      const Arc &a = arcs[static_cast<std::size_t>(i)];
+      const Arc &b = arcs[static_cast<std::size_t>(j)];
+      if (a.len != b.len) {
+        return a.len < b.len;
+      }
+      if (a.end != b.end) {
+        return a.end < b.end;
+      }
+      return a.first < b.first;
+    });
+    int born = 0;
+    auto emit = [&](const Arc &a, const Arc &b, bool odd) {
+      if (static_cast<std::int64_t>(born) >= topo.ringBudget) {
+        topo.maxRootRings = born;
+        topo.maxRootRingAtom = root;
+        fail(true, topo.ringBudget, root);
+      }
+      // The budget is per root, and ring offsets are int across the frame.
+      if (flatAtoms.size() > kMaxStoredRingAtoms - static_cast<std::size_t>(maxRing)) {
+        throw std::length_error("smooth collective-variable ring search exceeded " +
+                                std::to_string(kMaxStoredRingAtoms) + " stored ring atoms");
+      }
+      pushCycle(flatAtoms, root, a, b, odd);
+      flatOff.push_back(static_cast<int>(flatAtoms.size()));
+      ++born;
+    };
+    for (std::size_t g = 0; g < order.size();) {
+      const Arc &head = arcs[static_cast<std::size_t>(order[g])];
+      std::size_t g1 = g + 1;
+      while (g1 < order.size()) {
+        const Arc &next = arcs[static_cast<std::size_t>(order[g1])];
+        if (next.len != head.len || next.end != head.end) {
+          break;
+        }
+        ++g1;
+      }
+      const int len = head.len;
+      if (len >= 2 && 2 * len <= maxRing) {
+        for (std::size_t i = g; i < g1; ++i) {
+          const Arc &a = arcs[static_cast<std::size_t>(order[i])];
+          for (std::size_t j = i + 1; j < g1; ++j) {
+            const Arc &b = arcs[static_cast<std::size_t>(order[j])];
+            if (a.first < b.first && interiorsDisjoint(a, b)) {
+              emit(a, b, false);
+            }
+          }
+        }
+      }
+      g = g1;
+    }
+    for (int len = 1; len <= half && 2 * len + 1 <= maxRing; ++len) {
+      std::size_t begin = 0;
+      while (begin < order.size() && arcs[static_cast<std::size_t>(order[begin])].len < len) {
+        ++begin;
+      }
+      std::size_t span = begin;
+      while (span < order.size() && arcs[static_cast<std::size_t>(order[span])].len == len) {
+        ++span;
+      }
+      for (std::size_t g = begin; g < span;) {
+        const int u = arcs[static_cast<std::size_t>(order[g])].end;
+        std::size_t g1 = g + 1;
+        while (g1 < span && arcs[static_cast<std::size_t>(order[g1])].end == u) {
+          ++g1;
+        }
+        for (std::size_t h = g1; h < span;) {
+          const int v = arcs[static_cast<std::size_t>(order[h])].end;
+          std::size_t h1 = h + 1;
+          while (h1 < span && arcs[static_cast<std::size_t>(order[h1])].end == v) {
+            ++h1;
+          }
+          if (topo.edgeOf(u, v) >= 0) {
+            for (std::size_t i = g; i < g1; ++i) {
+              const Arc &a = arcs[static_cast<std::size_t>(order[i])];
+              for (std::size_t j = h; j < h1; ++j) {
+                const Arc &b = arcs[static_cast<std::size_t>(order[j])];
+                if (!interiorsDisjoint(a, b)) {
+                  continue;
+                }
+                if (a.first < b.first) {
+                  emit(a, b, true);
+                } else if (b.first < a.first) {
+                  emit(b, a, true);
+                }
+              }
+            }
+          }
+          h = h1;
+        }
+        g = g1;
+      }
+    }
+    if (born > topo.maxRootRings) {
+      topo.maxRootRings = born;
+      topo.maxRootRingAtom = root;
+    }
+  }
+}
+
+// Shortcuts of one ring, in the same neighbour order as a stored walk.
+// fn(edges, nedges) sees each simple path shorter than the ring separation.
+// A chord and a length-2 path are not charged. A longer path is charged
+// against visitBudget, which is one ring's degree-and-ring limit.
+template <class Fn>
+void eachShortcut(const Topology &topo, const int *ring, int k, std::vector<char> &onPath,
+                  std::int64_t visitBudget, Fn &&fn) {
+  std::vector<int> path;
+  std::int64_t steps = 0;
+  std::int64_t recorded = 0;
+  bool stop = false;
+  auto emit = [&](const int *edges, int nedges) {
+    if (stop) {
+      return;
+    }
+    using Result = std::invoke_result_t<Fn &, const int *, int>;
+    if constexpr (std::is_same_v<Result, bool>) {
+      stop = !fn(edges, nedges);
+    } else {
+      fn(edges, nedges);
+    }
+  };
+  for (int pa = 0; pa < k && !stop; ++pa) {
+      for (int pb = pa + 1; pb < k && !stop; ++pb) {
+      const int d = std::min(pb - pa, k - (pb - pa));
+      if (d < 2) {
+        continue;
+      }
+      const int from = ring[pa];
+      const int goal = ring[pb];
+      const int limit = d - 1;
+      if (d <= 3) {
+        onPath[static_cast<std::size_t>(from)] = 1;
+        for (int a = topo.adjOff[static_cast<std::size_t>(from)];
+             a < topo.adjOff[static_cast<std::size_t>(from) + 1] && !stop; ++a) {
+          const int v = topo.adjAtom[static_cast<std::size_t>(a)];
+          const int e = topo.adjEdge[static_cast<std::size_t>(a)];
+          if (onPath[static_cast<std::size_t>(v)] != 0) {
+            continue;
+          }
+          if (v == goal) {
+            emit(&e, 1);
+            continue;
+          }
+          if (d < 3) {
+            continue;
+          }
+          onPath[static_cast<std::size_t>(v)] = 1;
+          for (int b = topo.adjOff[static_cast<std::size_t>(v)];
+               b < topo.adjOff[static_cast<std::size_t>(v) + 1]; ++b) {
+            const int w = topo.adjAtom[static_cast<std::size_t>(b)];
+            if (onPath[static_cast<std::size_t>(w)] != 0 || w != goal) {
+              continue;
+            }
+            const int pair[2] = {e, topo.adjEdge[static_cast<std::size_t>(b)]};
+            emit(pair, 2);
+            if (stop) {
+              break;
+            }
+          }
+          onPath[static_cast<std::size_t>(v)] = 0;
+        }
+        onPath[static_cast<std::size_t>(from)] = 0;
+        continue;
+      }
+      path.clear();
+      onPath[static_cast<std::size_t>(from)] = 1;
+      auto walk = [&](auto &&self, int u) -> void {
+        for (int a = topo.adjOff[static_cast<std::size_t>(u)];
+             a < topo.adjOff[static_cast<std::size_t>(u) + 1]; ++a) {
+          const int v = topo.adjAtom[static_cast<std::size_t>(a)];
+          const int edge = topo.adjEdge[static_cast<std::size_t>(a)];
+          if (++steps > visitBudget) {
+            throw std::length_error("smooth collective-variable shortcut search exceeded " +
+                                    std::to_string(visitBudget) + " steps");
+          }
+          if (onPath[static_cast<std::size_t>(v)] != 0) {
+            continue;
+          }
+          if (v == goal) {
+            if (++recorded > visitBudget) {
+              throw std::length_error("smooth collective-variable shortcut search exceeded " +
+                                      std::to_string(visitBudget) + " paths");
+            }
+            std::vector<int> found = path;
+            found.push_back(edge);
+            emit(found.data(), static_cast<int>(found.size()));
+            continue;
+          }
+          if (static_cast<int>(path.size()) + 1 < limit) {
+            onPath[static_cast<std::size_t>(v)] = 1;
+            path.push_back(edge);
+            self(self, v);
+            path.pop_back();
+            onPath[static_cast<std::size_t>(v)] = 0;
+          }
+        }
+      };
+      walk(walk, from);
+      onPath[static_cast<std::size_t>(from)] = 0;
+    }
+  }
+}
+
 Topology buildTopology(const std::vector<std::vector<int>> &rows, int maxRing) {
   if (maxRing < 3 || maxRing > 10) {
     throw std::invalid_argument("max_ring must be from 3 to 10");
@@ -373,145 +862,195 @@ Topology buildTopology(const std::vector<std::vector<int>> &rows, int maxRing) {
     }
   }
 
-  // Every simple cycle, from the backtracking search behind the Franzblau
-  // rings. The shortest-path filter is replaced by the soft factors below.
-  std::vector<std::vector<int>> graphRows(static_cast<std::size_t>(n));
-  for (int i = 0; i < n; ++i) {
-    auto &row = graphRows[static_cast<std::size_t>(i)];
-    row.push_back(i);
-    row.insert(row.end(), nbrs[static_cast<std::size_t>(i)].begin(),
-               nbrs[static_cast<std::size_t>(i)].end());
-  }
-  // A complete graph's first root visits every simple path of length
-  // maxRing. That count is a lower bound, so passing the step budget is
-  // known before the search allocates a ring.
-  bool complete = n >= 2;
-  for (int i = 0; i < n && complete; ++i) {
-    complete = static_cast<int>(nbrs[static_cast<std::size_t>(i)].size()) == n - 1;
-  }
-  if (complete) {
-    double paths = 1.0;
-    for (int len = 0; len < maxRing - 1; ++len) {
-      const int factor = n - 1 - len;
-      if (factor <= 0) {
-        paths = 0.0;
-        break;
-      }
-      paths *= static_cast<double>(factor);
-    }
-    if (paths > static_cast<double>(kMaxRingSearchSteps)) {
-      // Lengths through 6 are summed from this neighbour graph when a ring
-      // count is read. A longer ring still has to be listed.
-      if (maxRing > 6) {
-        throw std::length_error("smooth collective-variable ring search exceeded " +
-                                std::to_string(kMaxRingSearchSteps) + " steps");
-      }
-      topo.summed = true;
-      return topo;
-    }
-  }
-  std::vector<std::vector<int>> cycles;
+  std::vector<int> flatOff;
+  std::vector<int> flatAtoms;
   try {
-    auto graph = primitive::countAllRingsFromIndexWithin(
-        graphRows, maxRing,
-        primitive::RingSearchBudget{kMaxRingSearchSteps, kMaxCandidateRings});
-    cycles.reserve(graph.rings.size());
-    for (auto &ring : graph.rings) {
-      if (ring.size() >= 3) {
-        cycles.push_back(canonicalCycle(std::move(ring)));
-      }
-    }
-  } catch (const std::length_error &) {
+    enumerateCycles(topo, flatOff, flatAtoms);
+  } catch (const std::length_error &ex) {
     if (maxRing > 6) {
       throw;
     }
     topo.summed = true;
+    topo.refusal = ex.what();
     return topo;
   }
-  std::sort(cycles.begin(), cycles.end(), [](const auto &a, const auto &b) {
-    return a.size() != b.size() ? a.size() < b.size() : a < b;
-  });
-  cycles.erase(std::unique(cycles.begin(), cycles.end()), cycles.end());
-
-  std::vector<int> path;
-  std::vector<char> onPath(static_cast<std::size_t>(n), 0);
-  std::int64_t shortcutSteps = 0;
-  int shortcutPaths = 0;
-  for (const auto &ring : cycles) {
-    const int k = static_cast<int>(ring.size());
-    for (int t = 0; t < k; ++t) {
-      topo.ringAtoms.push_back(ring[static_cast<std::size_t>(t)]);
-      topo.ringEdges.push_back(topo.edgeOf(ring[static_cast<std::size_t>(t)],
-                                           ring[static_cast<std::size_t>((t + 1) % k)]));
+  const int nRaw = flatOff.empty() ? 0 : static_cast<int>(flatOff.size()) - 1;
+  for (int raw = 0; raw < nRaw; ++raw) {
+    const int begin = flatOff[static_cast<std::size_t>(raw)];
+    const int end = flatOff[static_cast<std::size_t>(raw + 1)];
+    if (end - begin >= 3) {
+      canonicalSpan(flatAtoms.data() + begin, flatAtoms.data() + end);
     }
-    topo.ringOff.push_back(static_cast<int>(topo.ringAtoms.size()));
-    // Shortcuts: simple paths between members a and b shorter than their
-    // separation d around the ring. Paths may pass other members; such a
-    // path holds a shorter shortcut of its own, so the product is unchanged
-    // in the 0/1 limit and stays a polynomial in the weights.
-    for (int pa = 0; pa < k; ++pa) {
-      for (int pb = pa + 1; pb < k; ++pb) {
-        const int d = std::min(pb - pa, k - (pb - pa));
-        if (d < 2) {
-          continue;
-        }
-        const int from = ring[static_cast<std::size_t>(pa)];
-        const int goal = ring[static_cast<std::size_t>(pb)];
-        const int limit = d - 1;
-        path.clear();
-        onPath[static_cast<std::size_t>(from)] = 1;
-        auto walk = [&](auto &&self, int u) -> void {
-          for (int a = topo.adjOff[static_cast<std::size_t>(u)];
-               a < topo.adjOff[static_cast<std::size_t>(u) + 1]; ++a) {
-            const int v = topo.adjAtom[static_cast<std::size_t>(a)];
-            const int e = topo.adjEdge[static_cast<std::size_t>(a)];
-            if (++shortcutSteps > kMaxShortcutSearchSteps) {
-              throw std::length_error("smooth collective-variable shortcut search exceeded " +
-                                      std::to_string(kMaxShortcutSearchSteps) + " steps");
-            }
-            if (onPath[static_cast<std::size_t>(v)] != 0) {
-              continue;
-            }
-            if (v == goal) {
-              if (++shortcutPaths > kMaxShortcutPaths) {
-                throw std::length_error("smooth collective-variable shortcut search exceeded " +
-                                        std::to_string(kMaxShortcutPaths) + " paths");
-              }
-              topo.pathEdges.insert(topo.pathEdges.end(), path.begin(), path.end());
-              topo.pathEdges.push_back(e);
-              topo.pathEdgeOff.push_back(static_cast<int>(topo.pathEdges.size()));
-              continue;
-            }
-            if (static_cast<int>(path.size()) + 1 < limit) {
-              onPath[static_cast<std::size_t>(v)] = 1;
-              path.push_back(e);
-              self(self, v);
-              path.pop_back();
-              onPath[static_cast<std::size_t>(v)] = 0;
-            }
-          }
-        };
-        walk(walk, from);
-        onPath[static_cast<std::size_t>(from)] = 0;
+  }
+  std::vector<int> order(static_cast<std::size_t>(std::max(nRaw, 0)));
+  std::iota(order.begin(), order.end(), 0);
+  auto atomsOf = [&](int raw) {
+    const int begin = flatOff[static_cast<std::size_t>(raw)];
+    const int end = flatOff[static_cast<std::size_t>(raw + 1)];
+    return std::pair<const int *, const int *>{flatAtoms.data() + begin,
+                                               flatAtoms.data() + end};
+  };
+  std::sort(order.begin(), order.end(), [&](int a, int b) {
+    const auto [ab, ae] = atomsOf(a);
+    const auto [bb, be] = atomsOf(b);
+    const auto as = ae - ab;
+    const auto bs = be - bb;
+    if (as != bs) {
+      return as < bs;
+    }
+    return std::lexicographical_compare(ab, ae, bb, be);
+  });
+  std::vector<int> uniqueIdx;
+  uniqueIdx.reserve(order.size());
+  for (const int raw : order) {
+    const auto [b, e] = atomsOf(raw);
+    if (e - b < 3) {
+      continue;
+    }
+    if (!uniqueIdx.empty()) {
+      const auto [pb, pe] = atomsOf(uniqueIdx.back());
+      if (pe - pb == e - b && std::equal(b, e, pb)) {
+        continue;
       }
     }
-    topo.pathOff.push_back(static_cast<int>(topo.pathEdgeOff.size()) - 1);
+    uniqueIdx.push_back(raw);
   }
 
-  // Hexagon pairs that can pass the basal test: vertex-disjoint, with every
-  // bond of at least one matched triplet in the graph. A pair without one
-  // has weight zero until the next rebuild.
-  if (maxRing >= 6) {
-    std::vector<std::vector<int>> hexOf(static_cast<std::size_t>(n));
-    std::vector<int> hexes;
-    for (int r = 0; r < topo.ringCount(); ++r) {
-      if (topo.ringSize(r) == 6) {
-        hexes.push_back(r);
-        for (int t = 0; t < 6; ++t) {
-          hexOf[static_cast<std::size_t>(topo.ringAtoms[static_cast<std::size_t>(
-                    topo.ringOff[static_cast<std::size_t>(r)] + t)])]
-              .push_back(r);
+  int degree = 0;
+  for (int i = 0; i < n; ++i) {
+    const int d =
+        topo.adjOff[static_cast<std::size_t>(i) + 1] - topo.adjOff[static_cast<std::size_t>(i)];
+    if (d > degree) {
+      degree = d;
+    }
+  }
+  const std::int64_t shortcutLimit = shortcutVisitBudget(degree, maxRing);
+  std::vector<char> onPath(static_cast<std::size_t>(n), 0);
+  for (const int raw : uniqueIdx) {
+    const auto span = atomsOf(raw);
+    const int *ring = span.first;
+    const int k = static_cast<int>(span.second - span.first);
+    for (int t = 0; t < k; ++t) {
+      topo.ringAtoms.push_back(ring[t]);
+      topo.ringEdges.push_back(topo.edgeOf(ring[t], ring[(t + 1) % k]));
+    }
+    topo.ringOff.push_back(static_cast<int>(topo.ringAtoms.size()));
+    // Rings of length at most 6 have no shortcut longer than two edges.
+    // A longer ring's shortcut walk is bounded per ring and is not stored.
+    if (maxRing > 6) {
+      eachShortcut(topo, ring, k, onPath, shortcutLimit, [](const int *, int) {});
+    }
+  }
+
+  return topo;
+}
+
+int maxDegree(const Topology &topo) {
+  int degree = 0;
+  for (int i = 0; i < topo.nAtoms; ++i) {
+    const int d =
+        topo.adjOff[static_cast<std::size_t>(i) + 1] - topo.adjOff[static_cast<std::size_t>(i)];
+    if (d > degree) {
+      degree = d;
+    }
+  }
+  return degree;
+}
+
+std::vector<Topology::HexPair> hexPairsOf(const Topology &topo, const std::vector<double> &s) {
+  std::vector<Topology::HexPair> out;
+  if (topo.maxRing < 6 || s.size() != topo.edges.size()) {
+    return out;
+  }
+  const int n = topo.nAtoms;
+  // Partners are the open hexagons that share an alternating triplet,
+  // indexed by vertex pair. A ring with a zero bond weight is left out:
+  // the switch and its first two derivatives are zero there, so the pair
+  // does not move the value or the position gradient. The same index runs
+  // at every frame size.
+  std::vector<int> hexes;
+  for (int r = 0; r < topo.ringCount(); ++r) {
+    if (topo.ringSize(r) != 6) {
+      continue;
+    }
+    // Each bond is tested, not their product: a product of nonzero weights
+    // can underflow to 0, and the index must follow the zero pattern alone.
+    bool open = true;
+    const int begin = topo.ringOff[static_cast<std::size_t>(r)];
+    const int end = topo.ringOff[static_cast<std::size_t>(r) + 1];
+    for (int t = begin; t < end && open; ++t) {
+      open = s[static_cast<std::size_t>(topo.ringEdges[static_cast<std::size_t>(t)])] != 0.0;
+    }
+    if (open) {
+      hexes.push_back(r);
+    }
+  }
+    struct Ref {
+      std::uint64_t key = 0;
+      int z = 0;
+      int hex = 0;
+    };
+    std::vector<Ref> refs;
+    std::vector<int> slotBegin;
+    std::vector<std::uint64_t> slotKey;
+    std::vector<int> slotOf;
+    {
+      const auto pairKey = [](int a, int b) {
+        if (a > b) {
+          std::swap(a, b);
         }
+        return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(a)) << 32) |
+               static_cast<std::uint32_t>(b);
+      };
+      refs.reserve(hexes.size() * 6);
+      for (const int h : hexes) {
+        const int *v = topo.ringAtoms.data() + topo.ringOff[static_cast<std::size_t>(h)];
+        for (int side = 0; side < 2; ++side) {
+          const int t0 = v[side];
+          const int t1 = v[side + 2];
+          const int t2 = v[side + 4];
+          refs.push_back(Ref{pairKey(t0, t1), t2, h});
+          refs.push_back(Ref{pairKey(t1, t2), t0, h});
+          refs.push_back(Ref{pairKey(t2, t0), t1, h});
+        }
+      }
+      std::sort(refs.begin(), refs.end(), [](const Ref &a, const Ref &b) {
+        if (a.key != b.key) {
+          return a.key < b.key;
+        }
+        if (a.z != b.z) {
+          return a.z < b.z;
+        }
+        return a.hex < b.hex;
+      });
+      std::size_t cap = 1;
+      while (cap < refs.size() * 2 + 1) {
+        cap <<= 1;
+      }
+      slotOf.assign(cap, -1);
+      slotKey.reserve(refs.size() / 3 + 1);
+      slotBegin.reserve(refs.size() / 3 + 1);
+      for (int i = 0; i < static_cast<int>(refs.size());) {
+        int j = i + 1;
+        while (j < static_cast<int>(refs.size()) && refs[static_cast<std::size_t>(j)].key == refs[static_cast<std::size_t>(i)].key) {
+          ++j;
+        }
+        const std::uint64_t key = refs[static_cast<std::size_t>(i)].key;
+        std::size_t bit = key;
+        bit ^= bit >> 30;
+        bit *= 0xbf58476d1ce4e5b9ULL;
+        bit ^= bit >> 27;
+        bit *= 0x94d049bb133111ebULL;
+        bit ^= bit >> 31;
+        std::size_t at = bit & (cap - 1);
+        while (slotOf[at] >= 0) {
+          at = (at + 1) & (cap - 1);
+        }
+        slotOf[at] = static_cast<int>(slotKey.size());
+        slotKey.push_back(key);
+        slotBegin.push_back(i);
+        slotBegin.push_back(j);
+        i = j;
       }
     }
     static constexpr int kPerm[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2},
@@ -523,9 +1062,9 @@ Topology buildTopology(const std::vector<std::vector<int>> &rows, int maxRing) {
       };
       for (int q = 0; q < 2; ++q) {
         for (int p = 0; p < 2; ++p) {
-          for (const auto &s : kPerm) {
-            if (at(p, q + 2 * s[0]) >= 0 && at(p + 2, q + 2 * s[1]) >= 0 &&
-                at(p + 4, q + 2 * s[2]) >= 0) {
+          for (const auto &perm : kPerm) {
+            if (at(p, q + 2 * perm[0]) >= 0 && at(p + 2, q + 2 * perm[1]) >= 0 &&
+                at(p + 4, q + 2 * perm[2]) >= 0) {
               return true;
             }
           }
@@ -533,35 +1072,97 @@ Topology buildTopology(const std::vector<std::vector<int>> &rows, int maxRing) {
       }
       return false;
     };
+    const auto findSlot = [&](std::uint64_t key) {
+      std::size_t bit = key;
+      bit ^= bit >> 30;
+      bit *= 0xbf58476d1ce4e5b9ULL;
+      bit ^= bit >> 27;
+      bit *= 0x94d049bb133111ebULL;
+      bit ^= bit >> 31;
+      std::size_t at = bit & (slotOf.size() - 1);
+      while (slotOf[at] >= 0 && slotKey[static_cast<std::size_t>(slotOf[at])] != key) {
+        at = (at + 1) & (slotOf.size() - 1);
+      }
+      return slotOf[at];
+    };
+    std::vector<char> onA(static_cast<std::size_t>(n), 0);
+    std::vector<int> stamp(static_cast<std::size_t>(std::max(topo.ringCount(), 0)), -1);
+    std::vector<int> partners;
     for (const int a : hexes) {
       const int *ra = topo.ringAtoms.data() + topo.ringOff[static_cast<std::size_t>(a)];
-      std::set<int> partners;
-      for (int t = 0; t < 6; ++t) {
-        const int atom = ra[t];
-        for (int x = topo.adjOff[static_cast<std::size_t>(atom)];
-             x < topo.adjOff[static_cast<std::size_t>(atom) + 1]; ++x) {
-          const int nbr = topo.adjAtom[static_cast<std::size_t>(x)];
-          for (const int b : hexOf[static_cast<std::size_t>(nbr)]) {
-            if (b > a) {
-              partners.insert(b);
+      partners.clear();
+      {
+        for (int i = 0; i < 6; ++i) {
+          onA[static_cast<std::size_t>(ra[i])] = 1;
+        }
+        const auto pairKey = [](int p, int q) {
+          if (p > q) {
+            std::swap(p, q);
+          }
+          return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(p)) << 32) |
+                 static_cast<std::uint32_t>(q);
+        };
+        for (int side = 0; side < 2; ++side) {
+          const int t0 = ra[side];
+          const int t1 = ra[side + 2];
+          const int t2 = ra[side + 4];
+          for (int ix = topo.adjOff[static_cast<std::size_t>(t0)];
+               ix < topo.adjOff[static_cast<std::size_t>(t0) + 1]; ++ix) {
+            const int x = topo.adjAtom[static_cast<std::size_t>(ix)];
+            if (onA[static_cast<std::size_t>(x)] != 0) {
+              continue;
+            }
+            for (int iy = topo.adjOff[static_cast<std::size_t>(t1)];
+                 iy < topo.adjOff[static_cast<std::size_t>(t1) + 1]; ++iy) {
+              const int y = topo.adjAtom[static_cast<std::size_t>(iy)];
+              if (y == x || onA[static_cast<std::size_t>(y)] != 0) {
+                continue;
+              }
+              const int slot = findSlot(pairKey(x, y));
+              if (slot < 0) {
+                continue;
+              }
+              const int from = slotBegin[static_cast<std::size_t>(2 * slot)];
+              const int to = slotBegin[static_cast<std::size_t>(2 * slot + 1)];
+              for (int iz = topo.adjOff[static_cast<std::size_t>(t2)];
+                   iz < topo.adjOff[static_cast<std::size_t>(t2) + 1]; ++iz) {
+                const int z = topo.adjAtom[static_cast<std::size_t>(iz)];
+                if (z == x || z == y || onA[static_cast<std::size_t>(z)] != 0) {
+                  continue;
+                }
+                const auto first = refs.begin() + from;
+                const auto last = refs.begin() + to;
+                const auto it = std::lower_bound(
+                    first, last, z, [](const Ref &ref, int zz) { return ref.z < zz; });
+                for (auto hit = it; hit != last && hit->z == z; ++hit) {
+                  const int b = hit->hex;
+                  if (b <= a || stamp[static_cast<std::size_t>(b)] == a) {
+                    continue;
+                  }
+                  const int *rb = topo.ringAtoms.data() + topo.ringOff[static_cast<std::size_t>(b)];
+                  bool disjoint = true;
+                  for (int j = 0; j < 6; ++j) {
+                    if (onA[static_cast<std::size_t>(rb[j])] != 0) {
+                      disjoint = false;
+                      break;
+                    }
+                  }
+                  stamp[static_cast<std::size_t>(b)] = a;
+                  if (disjoint) {
+                    partners.push_back(b);
+                  }
+                }
+              }
             }
           }
+        }
+        std::sort(partners.begin(), partners.end());
+        for (int i = 0; i < 6; ++i) {
+          onA[static_cast<std::size_t>(ra[i])] = 0;
         }
       }
       for (const int b : partners) {
         const int *rb = topo.ringAtoms.data() + topo.ringOff[static_cast<std::size_t>(b)];
-        bool disjoint = true;
-        for (int i = 0; i < 6 && disjoint; ++i) {
-          for (int j = 0; j < 6; ++j) {
-            if (ra[i] == rb[j]) {
-              disjoint = false;
-              break;
-            }
-          }
-        }
-        if (!disjoint) {
-          continue;
-        }
         Topology::HexPair pair;
         pair.a = a;
         pair.b = b;
@@ -571,16 +1172,21 @@ Topology buildTopology(const std::vector<std::vector<int>> &rows, int maxRing) {
           }
         }
         if (reachable(pair.bond, false) || reachable(pair.bond, true)) {
-          topo.hexPairs.push_back(pair);
+          out.push_back(pair);
         }
       }
     }
-  }
-  return topo;
+  return out;
+}
+
+void indexHexPairs(Topology &topo, const std::vector<double> &s) {
+  topo.hexPairs = hexPairsOf(topo, s);
 }
 
 std::vector<double> ringWeights(const Topology &topo, const std::vector<double> &s) {
   std::vector<double> w(static_cast<std::size_t>(topo.ringCount()), 0.0);
+  std::vector<char> onPath(static_cast<std::size_t>(std::max(topo.nAtoms, 0)), 0);
+  const std::int64_t shortcutLimit = shortcutVisitBudget(maxDegree(topo), topo.maxRing);
   for (int r = 0; r < topo.ringCount(); ++r) {
     double bonds = 1.0;
     for (int t = topo.ringOff[static_cast<std::size_t>(r)];
@@ -591,15 +1197,19 @@ std::vector<double> ringWeights(const Topology &topo, const std::vector<double> 
       continue;
     }
     double open = 1.0;
-    for (int p = topo.pathOff[static_cast<std::size_t>(r)];
-         p < topo.pathOff[static_cast<std::size_t>(r) + 1] && open != 0.0; ++p) {
+    const int *ring = topo.ringAtoms.data() + topo.ringOff[static_cast<std::size_t>(r)];
+    const int k = topo.ringSize(r);
+    eachShortcut(topo, ring, k, onPath, shortcutLimit, [&](const int *edges, int nedges) -> bool {
+      if (open == 0.0) {
+        return false;
+      }
       double through = 1.0;
-      for (int q = topo.pathEdgeOff[static_cast<std::size_t>(p)];
-           q < topo.pathEdgeOff[static_cast<std::size_t>(p) + 1]; ++q) {
-        through *= s[static_cast<std::size_t>(topo.pathEdges[static_cast<std::size_t>(q)])];
+      for (int q = 0; q < nedges; ++q) {
+        through *= s[static_cast<std::size_t>(edges[q])];
       }
       open *= 1.0 - through;
-    }
+      return open != 0.0;
+    });
     w[static_cast<std::size_t>(r)] = bonds * open;
   }
   return w;
@@ -607,518 +1217,8 @@ std::vector<double> ringWeights(const Topology &topo, const std::vector<double> 
 
 namespace {
 
-// Open-addressed map from a vertex id to a double. Empty slots hold key -1.
-// Each row is at most half full, so a lookup stops at an empty slot.
-struct IdPairs {
-  std::vector<int> off;
-  std::vector<int> key;
-  std::vector<double> val;
-
-  static int capOf(int count) {
-    if (count <= 0) {
-      return 0;
-    }
-    std::size_t cap = 1;
-    const std::size_t need = static_cast<std::size_t>(count) * 2;
-    while (cap < need) {
-      if (cap > (static_cast<std::size_t>(1) << 30)) {
-        throw std::bad_alloc();
-      }
-      cap <<= 1;
-    }
-    return static_cast<int>(cap);
-  }
-
-  void reset(const std::vector<int> &counts) {
-    const int n = static_cast<int>(counts.size());
-    off.assign(static_cast<std::size_t>(n) + 1, 0);
-    std::size_t total = 0;
-    for (int i = 0; i < n; ++i) {
-      total +=
-          static_cast<std::size_t>(capOf(counts[static_cast<std::size_t>(i)]));
-      if (total > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-        throw std::bad_alloc();
-      }
-      off[static_cast<std::size_t>(i) + 1] = static_cast<int>(total);
-    }
-    key.assign(total, -1);
-    val.assign(total, 0.0);
-  }
-
-  void insert(int i, int id, double v) {
-    const int begin = off[static_cast<std::size_t>(i)];
-    const int cap = off[static_cast<std::size_t>(i) + 1] - begin;
-    const int mask = cap - 1;
-    const std::uint32_t mixed = static_cast<std::uint32_t>(id) * 2654435761u;
-    int slot = static_cast<int>(mixed & static_cast<std::uint32_t>(mask));
-    while (key[static_cast<std::size_t>(begin + slot)] >= 0) {
-      slot = (slot + 1) & mask;
-    }
-    key[static_cast<std::size_t>(begin + slot)] = id;
-    val[static_cast<std::size_t>(begin + slot)] = v;
-  }
-
-  bool find(int i, int id, double &out) const {
-    const int begin = off[static_cast<std::size_t>(i)];
-    const int cap = off[static_cast<std::size_t>(i) + 1] - begin;
-    if (cap == 0) {
-      return false;
-    }
-    const int mask = cap - 1;
-    const std::uint32_t mixed = static_cast<std::uint32_t>(id) * 2654435761u;
-    int slot = static_cast<int>(mixed & static_cast<std::uint32_t>(mask));
-    for (;;) {
-      const int found = key[static_cast<std::size_t>(begin + slot)];
-      if (found == id) {
-        out = val[static_cast<std::size_t>(begin + slot)];
-        return true;
-      }
-      if (found < 0) {
-        return false;
-      }
-      slot = (slot + 1) & mask;
-    }
-  }
-};
-
-// DirectB and DirectG are constant in each copy, so a dense row is an index
-// in the loop instead of a call that still carries the hash probe.
-// Clang rejects an OpenMP region inside a generic lambda when a nested
-// lambda names a local of the enclosing function. This template takes those
-// values as arguments, so the parallel region is the template's own.
-template <bool DirectB, bool DirectG, class BondAt, class GapOf>
-static void accumulateRingCounts(
-    int n, const std::vector<int> &off, const std::vector<int> &col,
-    const std::vector<double> &wcol, const std::vector<int> &denseBondOf,
-    const std::vector<double> &denseBond, std::size_t nSz, int maxRing,
-    const std::vector<int> &denseGapOf, const std::vector<double> &denseGap,
-    const std::vector<char> &denseGapOn, const IdPairs &gaps,
-    const BondAt &bondAt, const GapOf &gapOf,
-    std::vector<long double> &part3, std::vector<long double> &part4,
-    std::vector<long double> &part5, std::vector<long double> &part6) {
-  const int span = n;
-  seams::RegionErrors errors;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel
-#endif
-  {
-    std::vector<double> brow;
-    std::vector<int> browTouch;
-    int browBuilt = -1;
-    // One scratch copy per thread. Bins are cleared after the source, so a
-    // later source does not walk the atoms that received no path.
-    struct P2 {
-      int u;
-      int c;
-      double w;
-    };
-    struct Short {
-      int u;
-      double w;
-    };
-    struct Long {
-      int u;
-      int v;
-      double w;
-    };
-    std::vector<P2> paths;
-    std::vector<int> head;
-    std::vector<int> link;
-    std::vector<int> touched;
-    std::vector<int> idx;
-    std::vector<std::vector<Short>> shorts;
-    std::vector<std::vector<Long>> longs;
-    std::vector<int> shortTouch;
-    std::vector<int> longTouch;
-    // Hexagon paths reuse the long-path bins after those bins are cleared.
-    std::vector<int> hexTouch;
-    errors.run([&] {
-      brow.assign(static_cast<std::size_t>(n), 0.0);
-      head.assign(static_cast<std::size_t>(span), -1);
-      shorts.resize(static_cast<std::size_t>(span));
-      longs.resize(static_cast<std::size_t>(span));
-    });
-    auto bondLine = [&](int b) -> const double * {
-      const int bondRow = denseBondOf[static_cast<std::size_t>(b)];
-      if (bondRow >= 0) {
-        return denseBond.data() + static_cast<std::size_t>(bondRow);
-      }
-      if (browBuilt == b) {
-        return brow.data();
-      }
-      for (const int nb : browTouch) {
-        brow[static_cast<std::size_t>(nb)] = 0.0;
-      }
-      browTouch.clear();
-      for (int na = off[static_cast<std::size_t>(b)];
-           na < off[static_cast<std::size_t>(b) + 1]; ++na) {
-        const int nb = col[static_cast<std::size_t>(na)];
-        brow[static_cast<std::size_t>(nb)] = wcol[static_cast<std::size_t>(na)];
-        browTouch.push_back(nb);
-      }
-      browBuilt = b;
-      return brow.data();
-    };
-    auto countSource = [&](int s) {
-      const int b0 = off[static_cast<std::size_t>(s)];
-      const int b1 = off[static_cast<std::size_t>(s) + 1];
-      auto at = [&](int i, int j) {
-        if constexpr (DirectB) {
-          return denseBond[nSz * static_cast<std::size_t>(i) +
-                           static_cast<std::size_t>(j)];
-        } else {
-          return bondAt(i, j);
-        }
-      };
-      auto gat = [&](int i, int j) {
-        if constexpr (DirectG) {
-          return denseGap[nSz * static_cast<std::size_t>(i) +
-                          static_cast<std::size_t>(j)];
-        } else if (maxRing < 6) {
-          return 0.0;
-        } else {
-          const int base = denseGapOf[static_cast<std::size_t>(i)];
-          if (base >= 0) {
-            const std::size_t at =
-                static_cast<std::size_t>(base) + static_cast<std::size_t>(j);
-            if (denseGapOn[at] != 0) {
-              return denseGap[at];
-            }
-          }
-          double g = 0.0;
-          return gaps.find(i, j, g) ? g : gapOf(i, j);
-        }
-      };
-      long double tri = 0.0L;
-      long double sq = 0.0L;
-      long double pent = 0.0L;
-      long double hex = 0.0L;
-      if (maxRing >= 3) {
-        for (int ia = b0; ia < b1; ++ia) {
-          const int a = col[static_cast<std::size_t>(ia)];
-          if (a <= s || at(s, a) == 0.0) {
-            continue;
-          }
-          for (int ib = ia + 1; ib < b1; ++ib) {
-            const int b = col[static_cast<std::size_t>(ib)];
-            const double sab = at(a, b);
-            if (b <= a || sab == 0.0) {
-              continue;
-            }
-            tri += static_cast<long double>(at(s, a)) * at(s, b) * sab;
-          }
-        }
-      }
-      if (maxRing >= 4) {
-        paths.clear();
-        touched.clear();
-        for (int ia = b0; ia < b1; ++ia) {
-          const int u = col[static_cast<std::size_t>(ia)];
-          const double su = at(s, u);
-          if (u <= s || su == 0.0) {
-            continue;
-          }
-          for (int ib = off[static_cast<std::size_t>(u)];
-               ib < off[static_cast<std::size_t>(u) + 1]; ++ib) {
-            const int c = col[static_cast<std::size_t>(ib)];
-            const double suc = at(u, c);
-            if (c <= s || c == u || suc == 0.0) {
-              continue;
-            }
-            paths.push_back({u, c, su * suc});
-          }
-        }
-        link.resize(paths.size());
-        for (int i = 0; i < static_cast<int>(paths.size()); ++i) {
-          const int c = paths[static_cast<std::size_t>(i)].c;
-          if (head[static_cast<std::size_t>(c)] < 0) {
-            touched.push_back(c);
-          }
-          link[static_cast<std::size_t>(i)] = head[static_cast<std::size_t>(c)];
-          head[static_cast<std::size_t>(c)] = i;
-        }
-        for (const int c : touched) {
-          idx.clear();
-          for (int i = head[static_cast<std::size_t>(c)]; i >= 0;
-               i = link[static_cast<std::size_t>(i)]) {
-            idx.push_back(i);
-          }
-          head[static_cast<std::size_t>(c)] = -1;
-          const double fsc = 1.0 - at(s, c);
-          if (fsc == 0.0) {
-            continue;
-          }
-          for (std::size_t i = 0; i < idx.size(); ++i) {
-            const P2 &pi = paths[static_cast<std::size_t>(idx[i])];
-            for (std::size_t j = 0; j < i; ++j) {
-              const P2 &pj = paths[static_cast<std::size_t>(idx[j])];
-              if (pi.u == pj.u) {
-                continue;
-              }
-              const double fuv = 1.0 - at(pi.u, pj.u);
-              if (fuv == 0.0) {
-                continue;
-              }
-              sq += static_cast<long double>(pi.w) * pj.w * fsc * fuv;
-            }
-          }
-        }
-      }
-      if (maxRing >= 5) {
-        shortTouch.clear();
-        longTouch.clear();
-        for (int ia = b0; ia < b1; ++ia) {
-          const int u = col[static_cast<std::size_t>(ia)];
-          const double su = at(s, u);
-          if (u <= s || su == 0.0) {
-            continue;
-          }
-          for (int ib = off[static_cast<std::size_t>(u)];
-               ib < off[static_cast<std::size_t>(u) + 1]; ++ib) {
-            const int c = col[static_cast<std::size_t>(ib)];
-            if (c <= s || c == u || at(u, c) == 0.0 || 1.0 - at(s, c) == 0.0) {
-              continue;
-            }
-            if (shorts[static_cast<std::size_t>(c)].empty()) {
-              shortTouch.push_back(c);
-            }
-            shorts[static_cast<std::size_t>(c)].push_back({u, su * at(u, c)});
-          }
-        }
-        for (int ia = b0; ia < b1; ++ia) {
-          const int u = col[static_cast<std::size_t>(ia)];
-          const double su = at(s, u);
-          if (u <= s || su == 0.0) {
-            continue;
-          }
-          for (int ib = off[static_cast<std::size_t>(u)];
-               ib < off[static_cast<std::size_t>(u) + 1]; ++ib) {
-            const int v = col[static_cast<std::size_t>(ib)];
-            const double suv = at(u, v);
-            const double fsv = 1.0 - at(s, v);
-            if (v <= s || v == u || suv == 0.0 || fsv == 0.0) {
-              continue;
-            }
-            const double left = su * suv * fsv;
-            for (int ic = off[static_cast<std::size_t>(v)];
-                 ic < off[static_cast<std::size_t>(v) + 1]; ++ic) {
-              const int c = col[static_cast<std::size_t>(ic)];
-              if (c <= s || c == u || c == v ||
-                  shorts[static_cast<std::size_t>(c)].empty() ||
-                  at(v, c) == 0.0 || 1.0 - at(u, c) == 0.0) {
-                continue;
-              }
-              if (longs[static_cast<std::size_t>(c)].empty()) {
-                longTouch.push_back(c);
-              }
-              longs[static_cast<std::size_t>(c)].push_back(
-                  {u, v, left * at(v, c) * (1.0 - at(u, c))});
-            }
-          }
-        }
-        std::sort(shortTouch.begin(), shortTouch.end());
-        for (const int c : shortTouch) {
-          const auto &shs = shorts[static_cast<std::size_t>(c)];
-          const auto &lgs = longs[static_cast<std::size_t>(c)];
-          if (lgs.empty()) {
-            continue;
-          }
-          const double fsc = 1.0 - at(s, c);
-          for (const Short &sh : shs) {
-            // One row for every long path that starts at sh.u. The probe
-            // below is the same bond the hash would return.
-            const int bondBase = denseBondOf[static_cast<std::size_t>(sh.u)];
-            const double *row =
-                bondBase >= 0 ? denseBond.data() + static_cast<std::size_t>(bondBase) : nullptr;
-            if (row != nullptr) {
-              for (const Long &lg : lgs) {
-                if (sh.u >= lg.u || sh.u == lg.v) {
-                  continue;
-                }
-                const double fad = 1.0 - row[static_cast<std::size_t>(lg.v)];
-                const double fab = 1.0 - row[static_cast<std::size_t>(lg.u)];
-                if (fad == 0.0 || fab == 0.0) {
-                  continue;
-                }
-                pent += static_cast<long double>(sh.w) * lg.w * fsc * fad * fab;
-              }
-            } else {
-              for (const Long &lg : lgs) {
-                if (sh.u >= lg.u || sh.u == lg.v) {
-                  continue;
-                }
-                const double fad = 1.0 - at(sh.u, lg.v);
-                const double fab = 1.0 - at(sh.u, lg.u);
-                if (fad == 0.0 || fab == 0.0) {
-                  continue;
-                }
-                pent += static_cast<long double>(sh.w) * lg.w * fsc * fad * fab;
-              }
-            }
-          }
-        }
-        for (const int c : shortTouch) {
-          shorts[static_cast<std::size_t>(c)].clear();
-        }
-        for (const int c : longTouch) {
-          longs[static_cast<std::size_t>(c)].clear();
-        }
-        if (maxRing >= 6) {
-          hexTouch.clear();
-          for (int ia = b0; ia < b1; ++ia) {
-            const int u = col[static_cast<std::size_t>(ia)];
-            const double su = at(s, u);
-            if (u <= s || su == 0.0) {
-              continue;
-            }
-            for (int ib = off[static_cast<std::size_t>(u)];
-                 ib < off[static_cast<std::size_t>(u) + 1]; ++ib) {
-              const int v = col[static_cast<std::size_t>(ib)];
-              const double suv = at(u, v);
-              const double fsv = 1.0 - at(s, v);
-              if (v <= s || v == u || suv == 0.0 || fsv == 0.0) {
-                continue;
-              }
-              const double left = su * suv * fsv;
-              for (int ic = off[static_cast<std::size_t>(v)];
-                   ic < off[static_cast<std::size_t>(v) + 1]; ++ic) {
-                const int c = col[static_cast<std::size_t>(ic)];
-                if (c <= s || c == u || c == v || gat(s, c) == 0.0 ||
-                    at(v, c) == 0.0 || 1.0 - at(u, c) == 0.0) {
-                  continue;
-                }
-                if (longs[static_cast<std::size_t>(c)].empty()) {
-                  hexTouch.push_back(c);
-                }
-                longs[static_cast<std::size_t>(c)].push_back(
-                    {u, v, left * at(v, c) * (1.0 - at(u, c))});
-              }
-            }
-          }
-          std::sort(hexTouch.begin(), hexTouch.end());
-          for (const int c : hexTouch) {
-            auto &ps = longs[static_cast<std::size_t>(c)];
-            if (ps.size() < 2) {
-              ps.clear();
-              continue;
-            }
-            const double gsc = gat(s, c);
-            if (gsc == 0.0) {
-              ps.clear();
-              continue;
-            }
-            std::sort(ps.begin(), ps.end(), [](const Long &a, const Long &b) {
-              return a.u < b.u || (a.u == b.u && a.v < b.v);
-            });
-            std::vector<int> group;
-            std::vector<int> stop;
-            for (int i = 0; i < static_cast<int>(ps.size());) {
-              const int u = ps[static_cast<std::size_t>(i)].u;
-              int j = i + 1;
-              while (j < static_cast<int>(ps.size()) &&
-                     ps[static_cast<std::size_t>(j)].u == u) {
-                ++j;
-              }
-              group.push_back(i);
-              stop.push_back(j);
-              i = j;
-            }
-            long double joined = 0.0L;
-            std::vector<int> ds;
-            std::vector<double> gd;
-            for (int ia = 0; ia < static_cast<int>(group.size()); ++ia) {
-              const int a = ps[static_cast<std::size_t>(
-                                   group[static_cast<std::size_t>(ia)])]
-                                .u;
-              for (int ie = ia + 1; ie < static_cast<int>(group.size()); ++ie) {
-                const int e = ps[static_cast<std::size_t>(
-                                     group[static_cast<std::size_t>(ie)])]
-                                  .u;
-                const double chord = 1.0 - at(a, e);
-                if (chord == 0.0) {
-                  continue;
-                }
-                ds.clear();
-                gd.clear();
-                for (int i = group[static_cast<std::size_t>(ie)];
-                     i < stop[static_cast<std::size_t>(ie)]; ++i) {
-                  const int d = ps[static_cast<std::size_t>(i)].v;
-                  if (d == a || d == e) {
-                    continue;
-                  }
-                  const double gad = gat(a, d);
-                  if (gad == 0.0) {
-                    continue;
-                  }
-                  const double term = ps[static_cast<std::size_t>(i)].w * gad;
-                  ds.push_back(d);
-                  gd.push_back(term);
-                }
-                if (ds.empty()) {
-                  continue;
-                }
-                long double acc = 0.0L;
-                for (int i = group[static_cast<std::size_t>(ia)];
-                     i < stop[static_cast<std::size_t>(ia)]; ++i) {
-                  const int b = ps[static_cast<std::size_t>(i)].v;
-                  if (b == e) {
-                    continue;
-                  }
-                  const double gbe = gat(b, e);
-                  if (gbe == 0.0) {
-                    continue;
-                  }
-                  const double *row = bondLine(b);
-                  long double compatible = 0.0L;
-                  // Retain the non-negative weight of each compatible path.
-                  // Subtracting a chorded-path sum from the total loses
-                  // small surviving weights when a chord is close to one.
-                  for (int k = 0; k < static_cast<int>(ds.size()); ++k) {
-                    const int d = ds[static_cast<std::size_t>(k)];
-                    if (d != b) {
-                      compatible += static_cast<long double>(
-                                        gd[static_cast<std::size_t>(k)]) *
-                                    (1.0 - row[static_cast<std::size_t>(d)]);
-                    }
-                  }
-                  acc += static_cast<long double>(
-                             ps[static_cast<std::size_t>(i)].w) *
-                         gbe * compatible;
-                }
-                joined += acc * chord;
-              }
-            }
-            hex += joined * gsc;
-            ps.clear();
-          }
-        }
-      }
-      part3[static_cast<std::size_t>(s)] = tri;
-      part4[static_cast<std::size_t>(s)] = sq;
-      part5[static_cast<std::size_t>(s)] = pent;
-      part6[static_cast<std::size_t>(s)] = hex;
-    };
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp for schedule(dynamic, 1)
-#endif
-    for (int s = 0; s < n; ++s) {
-      errors.run([&] { countSource(s); });
-    }
-  }
-  errors.rethrow();
-}
-
-// The weight of a simple cycle is its bond product times (1 - s) for every
-// pair at ring distance 2 and G for every pair at ring distance 3.
-// G(i, j) = (1 - s_ij) * prod (1 - s_ik * s_kj) over common neighbours k.
-// For a cycle of length at most 6 those are all the shortcuts, so the sum
-// equals the ring-count value of the retained search. Each cycle is added
-// once, at its lowest vertex. A bond of weight 0 is left out of the walk:
-// it kills any cycle that uses it, and a shortcut through it contributes 1.
-// Sources do not share terms. Their long-double partials are added in index
-// order, so the double result does not depend on how many threads run.
-// Bond weights and G are stored on each vertex's nonzero neighbourhood out
-// to distance 3. The memory follows that ball, not a dense pair matrix.
+// A count of length 3 to 6 is the neighbourhood join. The only caller asks
+// for at most 6, which that join answers.
 std::vector<double> ringCountSums(const Topology &topo,
                                   const std::vector<double> &weight,
                                   int maxRing) {
@@ -1145,257 +1245,19 @@ std::vector<double> ringCountSums(const Topology &topo,
     }
     off[static_cast<std::size_t>(i) + 1] = static_cast<int>(col.size());
   }
-  IdPairs bonds;
-  std::vector<int> degree(static_cast<std::size_t>(n), 0);
-  for (int i = 0; i < n; ++i) {
-    degree[static_cast<std::size_t>(i)] =
-        off[static_cast<std::size_t>(i) + 1] - off[static_cast<std::size_t>(i)];
+  if (!algebraicRingCounts(n, off, col, wcol, maxRing, out)) {
+    throw std::logic_error("ring count sums need a ring length of 3 to 6, got " +
+                           std::to_string(maxRing));
   }
-  // A hash slot is an id, a double and an empty neighbour, about four
-  // doubles. A plain row of n doubles is smaller than that once the row
-  // holds more than n/4 entries, and a missing bond is 0 either way.
-  // The cap keeps a large sparse frame on the neighbourhood table.
-  // A row that is stored densely is not also hashed: the plain row is the
-  // value a probe would have returned. When every row is dense they sit at
-  // i * n, so a lookup is an index and not a reload of the base.
-  constexpr std::size_t kDenseCap = std::size_t{64} * 1024u * 1024u;
-  const std::size_t nSz = static_cast<std::size_t>(n);
-  std::size_t denseBytes = 0;
-  auto denseBase = [&](std::vector<double> &rows, int count) -> int {
-    if (count <= 0 ||
-        static_cast<std::size_t>(count) * 4u <= static_cast<std::size_t>(n)) {
-      return -1;
-    }
-    const std::size_t bytes = static_cast<std::size_t>(n) * sizeof(double);
-    if (denseBytes + bytes > kDenseCap) {
-      return -1;
-    }
-    const int base = static_cast<int>(rows.size());
-    rows.resize(rows.size() + static_cast<std::size_t>(n), 0.0);
-    denseBytes += bytes;
-    return base;
-  };
-  std::vector<int> denseBondOf(nSz, -1);
-  std::vector<double> denseBond;
-  std::vector<int> hashDegree(nSz, 0);
-  for (int i = 0; i < n; ++i) {
-    const int base = denseBase(denseBond, degree[static_cast<std::size_t>(i)]);
-    if (base < 0) {
-      hashDegree[static_cast<std::size_t>(i)] = degree[static_cast<std::size_t>(i)];
-      continue;
-    }
-    denseBondOf[static_cast<std::size_t>(i)] = base;
-    for (int a = off[static_cast<std::size_t>(i)];
-         a < off[static_cast<std::size_t>(i) + 1]; ++a) {
-      denseBond[static_cast<std::size_t>(base) +
-                static_cast<std::size_t>(col[static_cast<std::size_t>(a)])] =
-          wcol[static_cast<std::size_t>(a)];
-    }
-  }
-  bool directBond = n > 0 && denseBond.size() == nSz * nSz;
-  for (int i = 0; i < n && directBond; ++i) {
-    directBond = denseBondOf[static_cast<std::size_t>(i)] == i * n;
-  }
-  bonds.reset(hashDegree);
-  for (int i = 0; i < n; ++i) {
-    if (denseBondOf[static_cast<std::size_t>(i)] >= 0) {
-      continue;
-    }
-    for (int a = off[static_cast<std::size_t>(i)];
-         a < off[static_cast<std::size_t>(i) + 1]; ++a) {
-      bonds.insert(i, col[static_cast<std::size_t>(a)],
-                   wcol[static_cast<std::size_t>(a)]);
-    }
-  }
-  auto bondAt = [&](int i, int j) {
-    if (directBond) {
-      return denseBond[nSz * static_cast<std::size_t>(i) +
-                       static_cast<std::size_t>(j)];
-    }
-    const int base = denseBondOf[static_cast<std::size_t>(i)];
-    if (base >= 0) {
-      return denseBond[static_cast<std::size_t>(base) +
-                       static_cast<std::size_t>(j)];
-    }
-    double v = 0.0;
-    return bonds.find(i, j, v) ? v : 0.0;
-  };
-  // Same product, in the same neighbour order, as the dense gap table.
-  auto gapOf = [&](int i, int j) {
-    double open = 1.0 - bondAt(i, j);
-    if (open == 0.0) {
-      return 0.0;
-    }
-    for (int b = off[static_cast<std::size_t>(j)];
-         b < off[static_cast<std::size_t>(j) + 1]; ++b) {
-      const double bik = bondAt(i, col[static_cast<std::size_t>(b)]);
-      if (bik == 0.0) {
-        continue;
-      }
-      open *= 1.0 - bik * wcol[static_cast<std::size_t>(b)];
-      if (open == 0.0) {
-        break;
-      }
-    }
-    return open;
-  };
-  IdPairs gaps;
-  bool directGap = false;
-  // A stored 0 is a real G. An unstored pair is not, so a dense gap row
-  // carries a flag for each entry it holds.
-  std::vector<int> denseGapOf(static_cast<std::size_t>(n), -1);
-  std::vector<double> denseGap;
-  std::vector<char> denseGapOn;
-  if (maxRing >= 6) {
-    std::vector<int> dist(static_cast<std::size_t>(n), -1);
-    std::vector<int> bfs;
-    std::vector<int> ball(static_cast<std::size_t>(n), 0);
-    auto walk = [&](int i) {
-      bfs.clear();
-      dist[static_cast<std::size_t>(i)] = 0;
-      bfs.push_back(i);
-      for (std::size_t q = 0; q < bfs.size(); ++q) {
-        const int u = bfs[q];
-        if (dist[static_cast<std::size_t>(u)] == 3) {
-          continue;
-        }
-        for (int a = off[static_cast<std::size_t>(u)];
-             a < off[static_cast<std::size_t>(u) + 1]; ++a) {
-          const int v = col[static_cast<std::size_t>(a)];
-          if (dist[static_cast<std::size_t>(v)] >= 0) {
-            continue;
-          }
-          dist[static_cast<std::size_t>(v)] =
-              dist[static_cast<std::size_t>(u)] + 1;
-          bfs.push_back(v);
-        }
-      }
-    };
-    auto wipe = [&]() {
-      for (const int v : bfs) {
-        dist[static_cast<std::size_t>(v)] = -1;
-      }
-    };
-    for (int i = 0; i < n; ++i) {
-      walk(i);
-      ball[static_cast<std::size_t>(i)] = static_cast<int>(bfs.size()) - 1;
-      wipe();
-    }
-    // A row copied into the plain matrix is not hashed as well. The probe
-    // reads the matrix, and an empty hash row is what a miss would return.
-    std::vector<int> gapDegree(nSz, 0);
-    {
-      std::size_t bytes = denseBytes;
-      for (int i = 0; i < n; ++i) {
-        const int count = ball[static_cast<std::size_t>(i)];
-        const bool room =
-            count > 0 &&
-            static_cast<std::size_t>(count) * 4u > static_cast<std::size_t>(n) &&
-            bytes + nSz * sizeof(double) <= kDenseCap;
-        if (room) {
-          bytes += nSz * sizeof(double);
-        } else {
-          gapDegree[static_cast<std::size_t>(i)] = count;
-        }
-      }
-    }
-    gaps.reset(gapDegree);
-    for (int i = 0; i < n; ++i) {
-      walk(i);
-      const int base = denseBase(denseGap, ball[static_cast<std::size_t>(i)]);
-      if (base >= 0) {
-        denseGapOf[static_cast<std::size_t>(i)] = base;
-        if (denseGapOn.size() < denseGap.size()) {
-          denseGapOn.resize(denseGap.size(), 0);
-        }
-      }
-      for (const int j : bfs) {
-        if (j == i) {
-          continue;
-        }
-        const double g = gapOf(i, j);
-        if (base < 0) {
-          gaps.insert(i, j, g);
-        }
-        if (base >= 0) {
-          const std::size_t at =
-              static_cast<std::size_t>(base) + static_cast<std::size_t>(j);
-          denseGap[at] = g;
-          denseGapOn[at] = 1;
-        }
-      }
-      wipe();
-    }
-    directGap = n > 0 && denseGap.size() == nSz * nSz;
-    for (int i = 0; i < n && directGap; ++i) {
-      // A full distance-3 ball stores every off-diagonal G, so the flag
-      // byte is set wherever a lookup can ask.
-      directGap = denseGapOf[static_cast<std::size_t>(i)] == i * n &&
-                  ball[static_cast<std::size_t>(i)] == n - 1;
-    }
-  }
-
-  std::vector<long double> part3(static_cast<std::size_t>(n), 0.0L);
-  std::vector<long double> part4(static_cast<std::size_t>(n), 0.0L);
-  std::vector<long double> part5(static_cast<std::size_t>(n), 0.0L);
-  std::vector<long double> part6(static_cast<std::size_t>(n), 0.0L);
-  auto run = [&]<bool DirectB, bool DirectG>() {
-    accumulateRingCounts<DirectB, DirectG>(
-        n, off, col, wcol, denseBondOf, denseBond, nSz, maxRing, denseGapOf,
-        denseGap, denseGapOn, gaps, bondAt, gapOf, part3, part4, part5, part6);
-  };
-  if (directBond && directGap) {
-    run.template operator()<true, true>();
-  } else if (directBond) {
-    run.template operator()<true, false>();
-  } else if (directGap) {
-    run.template operator()<false, true>();
-  } else {
-    run.template operator()<false, false>();
-  }
-
-  long double tri = 0.0L;
-  long double sq = 0.0L;
-  long double pent = 0.0L;
-  long double hex = 0.0L;
-  for (int s = 0; s < n; ++s) {
-    tri += part3[static_cast<std::size_t>(s)];
-    sq += part4[static_cast<std::size_t>(s)];
-    pent += part5[static_cast<std::size_t>(s)];
-    hex += part6[static_cast<std::size_t>(s)];
-  }
-  if (maxRing >= 3) {
-    out[3] = static_cast<double>(tri);
-  }
-  if (maxRing >= 4) {
-    out[4] = static_cast<double>(sq);
-  }
-  if (maxRing >= 5) {
-    out[5] = static_cast<double>(pent);
-  }
-  if (maxRing >= 6) {
-    out[6] = static_cast<double>(hex);
-  }
-  long double total = 0.0L;
-  if (maxRing >= 3) {
-    total += tri;
-  }
-  if (maxRing >= 4) {
-    total += sq;
-  }
-  if (maxRing >= 5) {
-    total += pent;
-  }
-  if (maxRing >= 6) {
-    total += hex;
-  }
-  out[0] = static_cast<double>(total);
   return out;
 }
 
-void refuseStoredRings() {
+void refuseStoredRings(const Topology &topo) {
+  if (!topo.refusal.empty()) {
+    throw std::length_error(topo.refusal);
+  }
   throw std::length_error("smooth collective-variable ring search exceeded " +
-                          std::to_string(kMaxCandidateRings) + " rings");
+                          std::to_string(topo.ringBudget) + " rings");
 }
 
 
@@ -1423,7 +1285,9 @@ void ringWeightsAdjoint(const Topology &topo, const std::vector<double> &s,
   std::vector<double> others;
   std::vector<double> pathOthers;
   std::vector<double> edgeOthers;
-  std::vector<double> through;
+  std::vector<std::vector<int>> paths;
+  std::vector<char> onPath(static_cast<std::size_t>(std::max(topo.nAtoms, 0)), 0);
+  const std::int64_t shortcutLimit = shortcutVisitBudget(maxDegree(topo), topo.maxRing);
   for (int r = 0; r < topo.ringCount(); ++r) {
     const double gbar = wbar[static_cast<std::size_t>(r)];
     if (gbar == 0.0) {
@@ -1437,17 +1301,18 @@ void ringWeightsAdjoint(const Topology &topo, const std::vector<double> &s,
     }
     leaveOneOut(factors, others);
     const double bonds = others.front() * factors.front();
-    const int p0 = topo.pathOff[static_cast<std::size_t>(r)];
-    const int p1 = topo.pathOff[static_cast<std::size_t>(r) + 1];
-    through.clear();
+    paths.clear();
+    const int *ring = topo.ringAtoms.data() + topo.ringOff[static_cast<std::size_t>(r)];
+    eachShortcut(topo, ring, topo.ringSize(r), onPath, shortcutLimit,
+                 [&](const int *edges, int nedges) {
+                   paths.emplace_back(edges, edges + nedges);
+                 });
     factors.clear();
-    for (int p = p0; p < p1; ++p) {
+    for (const auto &path : paths) {
       double prod = 1.0;
-      for (int q = topo.pathEdgeOff[static_cast<std::size_t>(p)];
-           q < topo.pathEdgeOff[static_cast<std::size_t>(p) + 1]; ++q) {
-        prod *= s[static_cast<std::size_t>(topo.pathEdges[static_cast<std::size_t>(q)])];
+      for (const int edge : path) {
+        prod *= s[static_cast<std::size_t>(edge)];
       }
-      through.push_back(prod);
       factors.push_back(1.0 - prod);
     }
     leaveOneOut(factors, pathOthers);
@@ -1459,21 +1324,20 @@ void ringWeightsAdjoint(const Topology &topo, const std::vector<double> &s,
     if (bonds == 0.0) {
       continue;
     }
-    for (int p = p0; p < p1; ++p) {
-      const double dPath = -gbar * bonds * pathOthers[static_cast<std::size_t>(p - p0)];
+    for (int p = 0; p < static_cast<int>(paths.size()); ++p) {
+      const double dPath = -gbar * bonds * pathOthers[static_cast<std::size_t>(p)];
       if (dPath == 0.0) {
         continue;
       }
-      const int q0 = topo.pathEdgeOff[static_cast<std::size_t>(p)];
-      const int q1 = topo.pathEdgeOff[static_cast<std::size_t>(p) + 1];
+      const auto &path = paths[static_cast<std::size_t>(p)];
       factors.clear();
-      for (int q = q0; q < q1; ++q) {
-        factors.push_back(s[static_cast<std::size_t>(topo.pathEdges[static_cast<std::size_t>(q)])]);
+      for (const int edge : path) {
+        factors.push_back(s[static_cast<std::size_t>(edge)]);
       }
       leaveOneOut(factors, edgeOthers);
-      for (int q = q0; q < q1; ++q) {
-        sbar[static_cast<std::size_t>(topo.pathEdges[static_cast<std::size_t>(q)])] +=
-            dPath * edgeOthers[static_cast<std::size_t>(q - q0)];
+      for (int q = 0; q < static_cast<int>(path.size()); ++q) {
+        sbar[static_cast<std::size_t>(path[static_cast<std::size_t>(q)])] +=
+            dPath * edgeOthers[static_cast<std::size_t>(q)];
       }
     }
   }
@@ -1505,6 +1369,33 @@ double hexBasalPairs(const Topology &topo, const std::vector<double> &s,
     (*wbar)[static_cast<std::size_t>(pair.b)] += term.g[37];
   }
   return total;
+}
+
+BasalDirs basalDirections(const Topology::HexPair &pair, const std::vector<double> &s) {
+  Dual fwd[6][6];
+  Dual rev[6][6];
+  for (int i = 0; i < 6; ++i) {
+    for (int j = 0; j < 6; ++j) {
+      const int e = pair.bond[static_cast<std::size_t>(6 * i + j)];
+      const double weight = e < 0 ? 0.0 : s[static_cast<std::size_t>(e)];
+      const Dual b = e < 0 ? Dual(weight) : Dual::seed(weight, 6 * i + j);
+      fwd[i][j] = b;
+      rev[j][i] = b;
+    }
+  }
+  const Dual f = basalSoft(fwd);
+  const Dual r = basalSoft(rev);
+  const Dual either = 1.0 - (1.0 - f) * (1.0 - r);
+  BasalDirs out;
+  out.fwd = f.v;
+  out.rev = r.v;
+  out.either = either.v;
+  for (int k = 0; k < 36; ++k) {
+    out.dfwd[static_cast<std::size_t>(k)] = f.g[static_cast<std::size_t>(k)];
+    out.drev[static_cast<std::size_t>(k)] = r.g[static_cast<std::size_t>(k)];
+    out.deither[static_cast<std::size_t>(k)] = either.g[static_cast<std::size_t>(k)];
+  }
+  return out;
 }
 
 std::vector<double> ringParticipation(const Topology &topo, const std::vector<double> &w,
@@ -1620,6 +1511,9 @@ void Workspace::rebuild(const Cloud &cloud, std::vector<int> selected, double sk
   sumsReady_ = false;
   sumBy_.clear();
   sumAt_.clear();
+  cage_ = CageIndex{};
+  hexZero_.clear();
+  edgeWeights(cloud);
 }
 
 bool Workspace::stale(const Cloud &cloud) const {
@@ -1661,6 +1555,7 @@ void Workspace::checkKind(Kind kind, int arg) const {
     return;
   case Kind::GyrationRg2:
   case Kind::GyrationVolume:
+  case Kind::GyrationE2:
     if (!(arg == -1 || size)) {
       throw std::invalid_argument("gyration weights are -1, 0 or a ring size up to max_ring");
     }
@@ -1668,6 +1563,21 @@ void Workspace::checkKind(Kind kind, int arg) const {
   case Kind::State:
     if (arg < 0 || arg >= stateCount()) {
       throw std::invalid_argument("no state with that index");
+    }
+    return;
+  case Kind::PrismStacks:
+    if (!size) {
+      throw std::invalid_argument("prism stacks take arg 0 or a ring size from 3 to max_ring");
+    }
+    return;
+  case Kind::CageLabel:
+    if (arg < 0 || arg > 3) {
+      throw std::invalid_argument("a cage label is 0, 1, 2 or 3");
+    }
+    return;
+  case Kind::EquatorCount:
+    if (arg != 0) {
+      throw std::invalid_argument("the equatorial count takes arg 0");
     }
     return;
   }
@@ -1694,6 +1604,32 @@ void Workspace::edgeWeights(const Cloud &cloud) {
   }
 }
 
+std::size_t Workspace::hexPairCount() const {
+  bool current = hexZero_.size() == s_.size();
+  for (std::size_t e = 0; e < s_.size() && current; ++e) {
+    current = (s_[e] == 0.0) == (hexZero_[e] != 0);
+  }
+  return current ? topo_.hexPairs.size() : hexPairsOf(topo_, s_).size();
+}
+
+void Workspace::refreshHexPairs() {
+  bool changed = hexZero_.size() != s_.size();
+  for (std::size_t e = 0; e < s_.size() && !changed; ++e) {
+    changed = (s_[e] == 0.0) != (hexZero_[e] != 0);
+  }
+  if (!changed) {
+    return;
+  }
+  // The key is stored last, so a throw while indexing leaves it unmatched.
+  hexZero_.clear();
+  cage_ = CageIndex{};
+  indexHexPairs(topo_, s_);
+  hexZero_.assign(s_.size(), 0);
+  for (std::size_t e = 0; e < s_.size(); ++e) {
+    hexZero_[e] = s_[e] == 0.0 ? 1 : 0;
+  }
+}
+
 void Workspace::edgesToAtoms(const std::vector<double> &sbar, std::vector<double> &grad) const {
   for (std::size_t e = 0; e < topo_.edges.size(); ++e) {
     const double g = sbar[e] * ds_[e];
@@ -1709,14 +1645,15 @@ void Workspace::edgesToAtoms(const std::vector<double> &sbar, std::vector<double
   }
 }
 
-double Workspace::gyration(const Cloud &cloud, bool volume, int arg, std::vector<double> *grad) {
+double Workspace::gyration(const Cloud &cloud, GyrationTerm term, int arg,
+                           std::vector<double> *grad) {
   const int n = topo_.nAtoms;
   std::vector<double> weight(static_cast<std::size_t>(n), 0.0);
   std::vector<double> w;
   std::vector<double> participation;
   if (arg >= 0) {
     if (topo_.summed) {
-      refuseStoredRings();
+      refuseStoredRings(topo_);
     }
     w = ringWeights(topo_, s_);
     participation = ringParticipation(topo_, w, arg);
@@ -1812,10 +1749,17 @@ double Workspace::gyration(const Cloud &cloud, bool volume, int arg, std::vector
   const double kEllipsoid = 4.0 * 3.14159265358979323846 / 3.0 * std::pow(5.0, 1.5);
   // Coplanar within kFlatEigenRatio, including a determinant that rounds
   // positive. The volume and its gradient are then the flat-cluster value 0.
-  const bool flat = volume && gyrationIsFlat(g);
-  const double vol = !flat && det > 0.0 ? kEllipsoid * std::sqrt(det) : 0.0;
-  const double result = volume ? vol : rg2;
-  if (grad == nullptr || (volume && (flat || !(det > 0.0)))) {
+  const bool flat = term == GyrationTerm::Volume && gyrationIsFlat(g);
+  const double vol =
+      term == GyrationTerm::Volume && !flat && det > 0.0 ? kEllipsoid * std::sqrt(det) : 0.0;
+  // e2 is the sum of the pairwise eigenvalue products. It is a polynomial,
+  // so a zero eigenvalue leaves a finite value and a finite gradient. On a
+  // plane it is the product of the two in-plane eigenvalues.
+  const double e2 = g[0][0] * g[1][1] + g[0][0] * g[2][2] + g[1][1] * g[2][2] -
+                    g[0][1] * g[0][1] - g[0][2] * g[0][2] - g[1][2] * g[1][2];
+  const double result =
+      term == GyrationTerm::Rg2 ? rg2 : term == GyrationTerm::Volume ? vol : e2;
+  if (grad == nullptr || (term == GyrationTerm::Volume && (flat || !(det > 0.0)))) {
     return result;
   }
   std::vector<double> wbar(static_cast<std::size_t>(n), 0.0);
@@ -1824,12 +1768,12 @@ double Workspace::gyration(const Cloud &cloud, bool volume, int arg, std::vector
     const auto &ui = u[static_cast<std::size_t>(i)];
     const double x[3] = {ui[0] - c[0], ui[1] - c[1], ui[2] - c[2]};
     double *gi = grad->data() + 3 * static_cast<std::size_t>(i);
-    if (!volume) {
+    if (term == GyrationTerm::Rg2) {
       for (int k = 0; k < 3; ++k) {
         gi[k] += 2.0 * wi * x[k] / total;
       }
       wbar[static_cast<std::size_t>(i)] = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2] - rg2) / total;
-    } else {
+    } else if (term == GyrationTerm::Volume) {
       double gx[3];
       for (int a = 0; a < 3; ++a) {
         gx[a] = (cof[a][0] * x[0] + cof[a][1] * x[1] + cof[a][2] * x[2]) / det;
@@ -1839,6 +1783,20 @@ double Workspace::gyration(const Cloud &cloud, bool volume, int arg, std::vector
       }
       wbar[static_cast<std::size_t>(i)] =
           0.5 * vol * (x[0] * gx[0] + x[1] * gx[1] + x[2] * gx[2] - 3.0) / total;
+    } else {
+      // q = (tr G) x - G x. Then de2 = (2 w / W) q · du and
+      // de2/dw = (x · q - 2 e2) / W.
+      const double yG0 = g[0][0] * x[0] + g[0][1] * x[1] + g[0][2] * x[2];
+      const double yG1 = g[1][0] * x[0] + g[1][1] * x[1] + g[1][2] * x[2];
+      const double yG2 = g[2][0] * x[0] + g[2][1] * x[1] + g[2][2] * x[2];
+      const double q0 = rg2 * x[0] - yG0;
+      const double q1 = rg2 * x[1] - yG1;
+      const double q2 = rg2 * x[2] - yG2;
+      gi[0] += 2.0 * wi * q0 / total;
+      gi[1] += 2.0 * wi * q1 / total;
+      gi[2] += 2.0 * wi * q2 / total;
+      wbar[static_cast<std::size_t>(i)] =
+          (x[0] * q0 + x[1] * q1 + x[2] * q2 - 2.0 * e2) / total;
     }
   }
   if (arg >= 0) {
@@ -1855,13 +1813,13 @@ double Workspace::channel(const Cloud &cloud, Kind kind, int arg, std::vector<do
   if (grad != nullptr) {
     grad->assign(3 * static_cast<std::size_t>(cloud.nop), 0.0);
   }
-  if (kind == Kind::GyrationRg2 || kind == Kind::GyrationVolume) {
-    return gyration(cloud, kind == Kind::GyrationVolume, arg, grad);
+  if (kind == Kind::GyrationRg2 || kind == Kind::GyrationVolume || kind == Kind::GyrationE2) {
+    const GyrationTerm term = kind == Kind::GyrationRg2       ? GyrationTerm::Rg2
+                              : kind == Kind::GyrationVolume ? GyrationTerm::Volume
+                                                             : GyrationTerm::E2;
+    return gyration(cloud, term, arg, grad);
   }
-  if (topo_.summed) {
-    if (kind != Kind::RingCount || grad != nullptr) {
-      refuseStoredRings();
-    }
+  if (kind == Kind::RingCount && grad == nullptr && maxRing_ <= 6 && topo_.summed) {
     if (!sumsReady_ || sumAt_ != s_) {
       sumBy_ = ringCountSums(topo_, s_, maxRing_);
       sumAt_ = s_;
@@ -1869,17 +1827,33 @@ double Workspace::channel(const Cloud &cloud, Kind kind, int arg, std::vector<do
     }
     return arg == 0 ? sumBy_[0] : sumBy_[static_cast<std::size_t>(arg)];
   }
+  if (topo_.summed) {
+    refuseStoredRings(topo_);
+  }
   const std::vector<double> w = ringWeights(topo_, s_);
   std::vector<double> wbar(w.size(), 0.0);
   std::vector<double> sbar(s_.size(), 0.0);
   double total = 0.0;
   if (kind == Kind::RingCount) {
+    // Neumaier compensated sum in double, then one rounding. The bits do
+    // not depend on the width of long double.
+    double sum = 0.0;
+    double comp = 0.0;
     for (int r = 0; r < topo_.ringCount(); ++r) {
-      if (sizeMatches(topo_.ringSize(r), arg)) {
-        total += w[static_cast<std::size_t>(r)];
-        wbar[static_cast<std::size_t>(r)] = 1.0;
+      if (!sizeMatches(topo_.ringSize(r), arg)) {
+        continue;
       }
+      const double x = w[static_cast<std::size_t>(r)];
+      const double t = sum + x;
+      if (std::fabs(sum) >= std::fabs(x)) {
+        comp += (sum - t) + x;
+      } else {
+        comp += (x - t) + sum;
+      }
+      sum = t;
+      wbar[static_cast<std::size_t>(r)] = 1.0;
     }
+    total = sum + comp;
   } else if (kind == Kind::RingAtoms) {
     const auto p = ringParticipation(topo_, w, arg);
     std::vector<double> pbar(p.size(), 0.0);
@@ -1891,8 +1865,13 @@ double Workspace::channel(const Cloud &cloud, Kind kind, int arg, std::vector<do
       ringParticipationAdjoint(topo_, w, arg, pbar, wbar);
     }
   } else if (kind == Kind::HexBasalPairs) {
+    refreshHexPairs();
     total = hexBasalPairs(topo_, s_, w, grad != nullptr ? &sbar : nullptr,
                           grad != nullptr ? &wbar : nullptr);
+  } else if (kind == Kind::PrismStacks || kind == Kind::CageLabel || kind == Kind::EquatorCount) {
+    refreshHexPairs();
+    total = cageValue(kind, arg, w, grad != nullptr ? &sbar : nullptr,
+                      grad != nullptr ? &wbar : nullptr);
   }
   if (grad != nullptr) {
     ringWeightsAdjoint(topo_, s_, wbar, sbar);

@@ -1,0 +1,1 @@
+Projected ring coverage on a dense cutoff graph is summed while the primitive rings are counted, instead of storing one vector per ring. A 16-atom body-centered cell at a 3.5 Å cutoff still has 560 triangles, and the three projected areas match that ring list.

@@ -4,7 +4,7 @@ Rings
 
 Primitive rings and their histogram.
 
-The stable C interface provides 132 exported functions through ``include/seams.h``.
+The stable C interface provides 133 exported functions through ``include/seams.h``.
 
 .. literalinclude:: ../../../docs/examples/capi_rings.c
    :language: c
@@ -60,7 +60,7 @@ Primitive rings (Franzblau) up to a maximum size.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_ARG, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
-@par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller frees \*out with seams_rings_destroy(). @par Thread safety Exclusive use of sys. @par Example @code seams_rings \*rings = NULL; if (seams_rings_find(sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, 6, &rings) == SEAMS_OK) { seams_rings_destroy(rings); } @endcode
+@par Dense frames When an atom has more than 64 neighbours and the frame has more than 50000000 primitive rings, the handle keeps the size histogram and not the rings. seams_rings_vertices(), seams_rings_winding() and the label calls search the rings again, one source atom at a time, in the order the stored list would have. Their symmetry codes are then the size codes only (::SEAMS_RING_PENTAGON, ::SEAMS_RING_HEXAGON, ::SEAMS_RING_OTHER), with no cage or prism codes, which need every ring of a size at once. A frame with more rings than an int can index is ::SEAMS_ERR_RANGE. @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller frees \*out with seams_rings_destroy(). @par Thread safety Exclusive use of sys. @par Example @code seams_rings \*rings = NULL; if (seams_rings_find(sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, 6, &rings) == SEAMS_OK) { seams_rings_destroy(rings); } @endcode
 
 .. _capi-seams_rings_from_csr:
 
@@ -185,7 +185,7 @@ Size and symmetry of each ring, without buffer lengths.
     One int per ring, or NULL.
 
 ``symmetry``
-    One ::seams_ring_symmetry code per ring, or NULL. The two pointers may not both be NULL.
+    One ::seams_ring_symmetry code per ring, or NULL. The two pointers may not both be NULL. A dense frame (see seams_rings_find()) gets the size codes only.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 

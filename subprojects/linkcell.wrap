@@ -2,7 +2,7 @@
 url = https://github.com/d-SEAMS/linkcell.git
 revision = 9235b9b757be846c44a12d810991b1739f4db9e0
 depth = 1
-diff_files = linkcell-omp-test.patch
+diff_files = linkcell-omp-test.patch, linkcell-row-clip.patch
 
 [provide]
 linkcell = linkcell_dep

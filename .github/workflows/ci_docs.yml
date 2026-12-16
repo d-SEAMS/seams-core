@@ -204,6 +204,11 @@ jobs:
           # libseams and the engine SDKs are on the rpath. The loader path stays unset.
           env -u LD_LIBRARY_PATH pixi run -e default meson test -C bbdir --print-errorlogs --no-rebuild "${names[@]}"
 
+      - name: Python doctest case count
+        run: |
+          set -euo pipefail
+          env -u LD_LIBRARY_PATH pixi run -e default python3 docs/run_snippets.py --python-doctests bbdir
+
       - name: Export the org book
         run: pixi run -e docs mkrst
 
@@ -226,15 +231,3 @@ jobs:
             --exclude-path docs/source/api
             docs/source README.md CHANGELOG.md
           token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Export the org book for doctest
-        run: pixi run -e docs mkrst
-
-      - name: Install pydseamslib for the doctest
-        run: pixi run -e docs sh scripts/install_pydseamslib.sh
-
-      - name: Python doctest
-        run: |
-          export SEAMS_LIBDIR="$PWD/bbdir/src"
-          export LD_LIBRARY_PATH="$PWD/bbdir/src:$PWD/bbdir/bindings${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-          pixi run -e docs sphinx-build -W --keep-going -j 2 -b doctest -d docs/doctrees docs/source docs/doctest

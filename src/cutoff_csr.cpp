@@ -1599,7 +1599,8 @@ bool tiltFullCsr(const molSys::PointCloud<molSys::Point<double>, double> &yCloud
     }
   }
   const auto tCount = Clock::now();
-  const bool stashOk = shifted && !half;
+  const bool stashOk = !cartesian && shifted && !half;
+  sc.overflowed = 0;
   if (stashOk &&
       sc.tiltStash.size() < static_cast<std::size_t>(nop) * static_cast<std::size_t>(kStashCap)) {
     sc.tiltStash.resize(static_cast<std::size_t>(nop) * static_cast<std::size_t>(kStashCap));

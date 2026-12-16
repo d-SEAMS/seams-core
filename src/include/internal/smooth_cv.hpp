@@ -19,6 +19,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include <mol_sys.hpp>
@@ -35,8 +36,9 @@
 /** @brief Smooth collective variables on the primitive-ring network.
  *  @details Every bond of the graph carries a weight s(r) from a rational
  *  switching function with a C2 taper to zero at d_max. Every simple cycle
- *  of at most maxRing members found by primitive::countAllRingsFromIndex on
- *  the graph at d_max + skin is a candidate ring. Its weight is the product
+ *  of at most maxRing members in the graph at d_max + skin is a candidate
+ *  ring. Each cycle is grown once, from its lowest-index atom, as two
+ *  vertex-disjoint paths no longer than half the ring. Its weight is the product
  *  of its bond weights times one factor (1 - W_P) for every shortcut path P,
  *  a simple path between two ring members that is shorter than their
  *  separation around the ring, where W_P is the product of the path's bond
@@ -56,20 +58,42 @@
  *  A tensor whose smallest eigenvalue is at most kFlatEigenRatio times
  *  its largest is treated as that flat cluster: the volume and its
  *  gradient are 0, including when rounding makes the determinant positive.
+ *  The pairwise eigenvalue product is a polynomial in G, so that term
+ *  stays smooth on the same flat cluster. Zero total weight returns 0
+ *  and a zero gradient. A non-compact selection keeps the minimum-image
+ *  placement; its value and gradient stay finite.
  *
  *  Cycles and shortcut paths are simple and no longer than maxRing, so
- *  the work is polynomial in the neighbour count. The search throws
- *  std::length_error, and the message names the limit, when a ring search
- *  would pass kMaxRingSearchSteps visits or kMaxCandidateRings rings, or
- *  a shortcut search would pass kMaxShortcutSearchSteps visits or
- *  kMaxShortcutPaths paths. Rings and paths are not dropped. When maxRing
- *  is at most 6 and the ring search would pass one of those two ring
- *  limits, the cycles are not retained and a ring count is the sum of the
- *  weight of every simple cycle, read from each atom's neighbourhood out
- *  to distance 3. A ring-atom value, a hexagon-pair value,
- *  a ring-weighted gyration, or a ring-count gradient then throws
- *  std::length_error naming kMaxCandidateRings, because those need the
- *  stored cycles. Above maxRing 6 the ring limits throw as before.
+ *  the work is polynomial in the neighbour count. Each ring is grown
+ *  once, from its lowest-index atom, by the Yuan-Cormack split: two
+ *  vertex-disjoint paths whose lengths are the two arcs, and neither
+ *  path is longer than half the ring. A walk longer than that is not
+ *  enumerated. With D the largest degree in the list and
+ *  L = floor(maxRing / 2), one root visits at most sum_{k=1}^{L} D^k
+ *  path nodes. It stores at most the smaller of the square of that sum
+ *  and maxRing^2 times that sum. Passing either throws
+ *  std::length_error naming that limit and the root atom. The stored
+ *  cycles of the frame hold at most INT_MAX ring atoms, because ring
+ *  offsets are int; passing that throws the same way. A complete
+ *  graph whose closed-form cycle count, or whose simple-path node count,
+ *  exceeds that same budget is refused before the walk. A chord and a
+ *  length-2 shortcut are read from the neighbour rows when the ring is
+ *  weighed, and are not stored and not charged. A longer shortcut on one
+ *  ring throws when it would pass the per-ring visit budget
+ *  (maxRing * (maxRing - 1) / 2) * sum_{k=1}^{L-1} D^k steps or that many
+ *  paths. Rings and paths are not dropped. A ring count of length 3 to 6
+ *  adds the stored ring weights with a Neumaier compensated sum in double
+ *  and rounds once, when the search stores the cycles. That rounding
+ *  matches the neighbourhood join and does not depend on long double.
+ *  When maxRing is at most 6 and a root or the complete-graph check would
+ *  pass its limit, the cycles are not retained and the count is the
+ *  bounded neighbourhood join. A ring-atom value, a hexagon-pair value, a
+ *  prism-stack value, a cage label, an equatorial count, a ring-weighted
+ *  gyration, or a ring-count gradient then throws std::length_error
+ *  repeating that refusal, because those need the stored cycles. Above
+ *  maxRing 6 the ring limits throw as before, and a ring count walks the
+ *  stored cycles. Hexagon pairs are indexed by vertex pair at every
+ *  frame size.
  */
 namespace smooth {
 
@@ -83,23 +107,6 @@ inline constexpr int kMaxSwitchExponent = 4096;
 //! Smallest gyration eigenvalue, as a fraction of the largest, at and
 //! below which the volume and its gradient are 0.
 inline constexpr double kFlatEigenRatio = 1e-10;
-
-//! Visits of the ring search. A complete graph whose first root would
-//! pass this throws std::length_error before the search. The message
-//! names this limit.
-inline constexpr std::int64_t kMaxRingSearchSteps = 20000000;
-
-//! Candidate rings recorded by one rebuild. Passing this throws
-//! std::length_error naming this limit.
-inline constexpr int kMaxCandidateRings = 2000000;
-
-//! Visits of the shortcut-path search. Passing this throws
-//! std::length_error naming this limit.
-inline constexpr std::int64_t kMaxShortcutSearchSteps = 20000000;
-
-//! Shortcut paths recorded by one rebuild. Passing this throws
-//! std::length_error naming this limit.
-inline constexpr int kMaxShortcutPaths = 2000000;
 
 /** @brief PLUMED RATIONAL switching function times a C2 taper.
  *  @details For x = (r - d0) / r0 the rational part is
@@ -144,9 +151,9 @@ RationalSwitch makeSwitch(double r0, double d0, int n, int m, double dOn,
  *  ringAtoms[ringOff[k] .. ringOff[k + 1]], in cycle order from its lowest
  *  index toward the lesser of that member's ring neighbours, and the edge
  *  from member t to member t + 1 (cyclically) in ringEdges at the same
- *  offsets. The shortcut paths of ring k are paths pathOff[k] ..
- *  pathOff[k + 1]; path p is the edge list
- *  pathEdges[pathEdgeOff[p] .. pathEdgeOff[p + 1]].
+ *  offsets. Shortcut paths are not stored. A chord and a length-2 path are
+ *  read from the neighbour rows when the ring is weighed. A longer shortcut
+ *  is walked under that ring's degree-and-ring budget.
  */
 struct Topology {
   int nAtoms = 0;
@@ -158,9 +165,6 @@ struct Topology {
   std::vector<int> ringOff{0};
   std::vector<int> ringAtoms;
   std::vector<int> ringEdges;
-  std::vector<int> pathOff{0};
-  std::vector<int> pathEdgeOff{0};
-  std::vector<int> pathEdges;
 
   /** @brief Two vertex-disjoint candidate hexagons a < b that may pass the
    *  HC basal test. bond[6 * i + j] is the edge between member i of a and
@@ -177,6 +181,20 @@ struct Topology {
   //! every simple cycle. ringCount() is 0.
   bool summed = false;
 
+  //! The length_error text from the search that set summed, including the
+  //! limit and, when the walk had started, the root atom.
+  std::string refusal;
+
+  //! Path-node budget of one root, sum of D^k for k = 1 .. floor(maxRing/2),
+  //! and the most nodes any root visited. ringBudget is the smaller of that
+  //! sum squared and maxRing^2 times that sum.
+  std::int64_t stepBudget = 0;
+  std::int64_t maxRootSteps = 0;
+  int maxRootStepAtom = -1;
+  std::int64_t ringBudget = 0;
+  int maxRootRings = 0;
+  int maxRootRingAtom = -1;
+
   [[nodiscard]] int ringCount() const { return static_cast<int>(ringOff.size()) - 1; }
   [[nodiscard]] int ringSize(int k) const {
     return ringOff[static_cast<std::size_t>(k) + 1] - ringOff[static_cast<std::size_t>(k)];
@@ -188,12 +206,20 @@ struct Topology {
 //! Topology of a graph given as rows by index, each row starting with the
 //! vertex itself (the layout of primitive::ringNetwork). The rows must be
 //! symmetric. Throws std::invalid_argument for maxRing outside 3 .. 10.
-//! Throws std::length_error, naming the limit, when the shortcut search
-//! exceeds its budget, or when the ring search would pass
-//! kMaxRingSearchSteps or kMaxCandidateRings and maxRing is above 6.
-//! With maxRing at most 6 that ring-search overflow returns the neighbour
-//! graph with summed set and no cycles stored.
+//! Throws std::length_error, naming the limit, when a longer shortcut
+//! search exceeds its per-ring budget, or when a root would pass the
+//! degree-and-ring path or cycle budget, or a complete graph would pass
+//! that budget, and maxRing is above 6. With maxRing at most 6 that
+//! ring-search overflow returns the neighbour graph with summed set, no
+//! cycles stored, and refusal set to the search message.
 Topology buildTopology(const std::vector<std::vector<int>> &rows, int maxRing);
+
+//! Hexagon pairs whose rings have no zero bond, indexed by vertex pair.
+//! s is one weight per edge, in edge order.
+std::vector<Topology::HexPair> hexPairsOf(const Topology &topo, const std::vector<double> &s);
+
+//! Replaces topo.hexPairs with hexPairsOf(topo, s).
+void indexHexPairs(Topology &topo, const std::vector<double> &s);
 
 //! Ring weights for bond weights s, one per edge
 std::vector<double> ringWeights(const Topology &topo, const std::vector<double> &s);
@@ -208,6 +234,21 @@ void ringWeightsAdjoint(const Topology &topo, const std::vector<double> &s,
 double hexBasalPairs(const Topology &topo, const std::vector<double> &s,
                      const std::vector<double> &w, std::vector<double> *sbar,
                      std::vector<double> *wbar);
+
+/** @brief One-way and either-way soft HC basal tests of a hexagon pair.
+ *  @details fwd and rev are basalSoft of each orientation. either is
+ *  1 - (1 - fwd) * (1 - rev). The 36 derivatives are with respect to the
+ *  pair's bond weights, in HexPair::bond order. */
+struct BasalDirs {
+  double fwd = 0.0;
+  double rev = 0.0;
+  double either = 0.0;
+  std::array<double, 36> dfwd{};
+  std::array<double, 36> drev{};
+  std::array<double, 36> deither{};
+};
+
+BasalDirs basalDirections(const Topology::HexPair &pair, const std::vector<double> &s);
 
 //! Soft ring participation of every atom: 1 - prod (1 - w_k) over the
 //! candidate rings through the atom whose size is size (0 is every size)
@@ -227,7 +268,11 @@ enum class Kind {
   HexBasalPairs = 2,
   GyrationRg2 = 3,
   GyrationVolume = 4,
-  State = 5
+  State = 5,
+  GyrationE2 = 6,
+  PrismStacks = 7,
+  CageLabel = 8,
+  EquatorCount = 9
 };
 
 /** @brief Switch, candidate topology, rebuild reference and state clauses.
@@ -255,6 +300,11 @@ public:
   [[nodiscard]] bool built() const { return built_; }
   [[nodiscard]] bool stale(const Cloud &cloud) const;
   [[nodiscard]] const Topology &topology() const { return topo_; }
+
+  //! Hexagon pairs for the current bond weights. Reads the index when its
+  //! zero pattern is current and otherwise counts without storing, so it
+  //! does not write the workspace.
+  [[nodiscard]] std::size_t hexPairCount() const;
   [[nodiscard]] const RationalSwitch &switching() const { return sw_; }
   [[nodiscard]] int maxRing() const { return maxRing_; }
   [[nodiscard]] int stateCount() const { return static_cast<int>(states_.size()); }
@@ -262,6 +312,11 @@ public:
   //! Throws std::invalid_argument when kind and arg do not name a variable
   //! of this workspace.
   void checkKind(Kind kind, int arg) const;
+
+  //! Builds the cage index from an explicit neighbour list. Each row starts
+  //! with its own atom index and then lists the neighbours. An equatorial
+  //! chain is kept only when its seven hexagons span 14 atoms.
+  void indexNeighbourRows(const std::vector<std::vector<int>> &rows);
 
   //! Value of one variable. With grad non-null, 3 * cloud.nop entries of
   //! d value / d x are written, zero for unselected atoms. Throws
@@ -290,11 +345,65 @@ private:
   };
 
   void edgeWeights(const Cloud &cloud);
+  void refreshHexPairs();
   double channel(const Cloud &cloud, Kind kind, int arg, std::vector<double> *grad);
-  double gyration(const Cloud &cloud, bool volume, int arg, std::vector<double> *grad);
+  enum class GyrationTerm { Rg2, Volume, E2 };
+
+  double gyration(const Cloud &cloud, GyrationTerm term, int arg, std::vector<double> *grad);
   void stateValues(const Cloud &cloud, std::vector<double> &chi,
                    std::vector<std::vector<double>> *grads);
   void edgesToAtoms(const std::vector<double> &sbar, std::vector<double> &grad) const;
+  void ensurePrisms();
+  void ensureChains();
+  double cageValue(Kind kind, int arg, const std::vector<double> &w, std::vector<double> *sbar,
+                   std::vector<double> *wbar);
+
+  struct CageIndex {
+    bool prismsReady = false;
+    //! Zero/nonzero pattern of the bond weights the prisms were built from.
+    //! A ring with a zero bond is left out. The list is built again when
+    //! that pattern changes, not when a nonzero weight changes.
+    std::vector<double> prismsAt;
+    bool chainsReady = false;
+    struct Prism {
+      int a = 0;
+      int b = 0;
+      int n = 0;
+      std::array<int, 100> bond{};
+    };
+    std::vector<Prism> prisms;
+    //! pair is an index into Topology::hexPairs. prism < 0 is the basal
+    //! mark (factor w_a w_b either). Otherwise the factor is
+    //! w_a w_b dir(dir) w_prism, dir 0 forward and 1 reversed.
+    struct Contrib {
+      int pair = 0;
+      int dir = 0;
+      int prism = -1;
+    };
+    std::vector<int> contribOff;
+    std::vector<Contrib> contribs;
+    struct Chain {
+      int equator = 0;
+      int peri[6]{};
+    };
+    std::vector<int> chainOff;
+    std::vector<Chain> chains;
+    //! Zero/nonzero pattern of the bond weights the chains were built from.
+    //! A bond that is 0 has a zero derivative at dMax, so a chain through
+    //! that bond is left out until the pattern changes and the chains are
+    //! built again.
+    std::vector<double> chainsAt;
+    //! Chains whose equator or a peripheral is this ring.
+    std::vector<int> touchOff;
+    std::vector<int> touch;
+    //! Rings through each atom, built with the chains.
+    std::vector<int> atomOff;
+    std::vector<int> atomRings;
+    //! Basal tests of the current bond weights. Reused until the weights change.
+    bool basalReady = false;
+    std::vector<BasalDirs> basal;
+    std::vector<double> basalAt;
+  };
 
   RationalSwitch sw_;
   int maxRing_ = 6;
@@ -308,11 +417,13 @@ private:
   double skin_ = 0.0;
   std::vector<std::vector<Clause>> states_;
   std::vector<double> s_;
+  std::vector<char> hexZero_;
   std::vector<double> ds_;
   std::vector<std::array<double, 3>> unit_;
   bool sumsReady_ = false;
   std::vector<double> sumBy_;
   std::vector<double> sumAt_;
+  CageIndex cage_;
 };
 
 } // namespace smooth

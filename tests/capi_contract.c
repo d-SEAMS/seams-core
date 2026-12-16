@@ -783,6 +783,14 @@ static seams_status p_prisms(seams_system *sys, double cutoff, size_t len) {
 static seams_status p_monolayer(seams_system *sys, double cutoff, size_t len) {
   return seams_monolayer(sys, cutoff, 0, 6, 100.0, g_null_out ? NULL : g_ibuf, len);
 }
+static seams_status p_coverage(seams_system *sys, double cutoff, size_t len) {
+  (void)len;
+  double xy = 0.0, xz = 0.0, yz = 0.0;
+  if (g_null_out) {
+    return seams_coverage(sys, cutoff, 0, 6, NULL, &xz, &yz);
+  }
+  return seams_coverage(sys, cutoff, 0, 6, &xy, &xz, &yz);
+}
 static seams_status p_site_table(seams_system *sys, double cutoff, size_t len) {
   (void)cutoff;
   return seams_site_table(sys, "1=waterO", g_null_out ? NULL : g_ibuf, len);
@@ -1068,6 +1076,7 @@ static void analysis_contract(void) {
   probe("seams_domains", p_domains, C | O, 0);
   probe("seams_prisms", p_prisms, C | L | O, 7);
   probe("seams_monolayer", p_monolayer, C | L | O, 7);
+  probe("seams_coverage", p_coverage, C | O, 0);
   probe("seams_site_table", p_site_table, L | O, 0);
 
   for (int i = 0; i <= g_n; ++i) {
@@ -1172,6 +1181,17 @@ static void analysis_contract(void) {
                                    counts_raw, counts_q, rings_raw, rings_q, 16, &h_raw, &h_q,
                                    &ed, &rd, &cd),
            SEAMS_ERR_ARG, "seams_quenched_analysis", "hydrogen type 0");
+  }
+  {
+    double xy = 0.0, xz = 0.0, yz = 0.0;
+    expect(seams_coverage(g_good, 3.5, 0, 2, &xy, &xz, &yz), SEAMS_ERR_RANGE, "seams_coverage",
+           "depth below 3");
+    expect(seams_coverage(g_good, 3.5, 0, 7, &xy, &xz, &yz), SEAMS_ERR_RANGE, "seams_coverage",
+           "depth above 6");
+    expect(seams_coverage(g_good, 3.5, 0, 6, &xy, NULL, &yz), SEAMS_ERR_NULL, "seams_coverage",
+           "NULL xz");
+    expect(seams_coverage(g_good, 3.5, 0, 6, &xy, &xz, NULL), SEAMS_ERR_NULL, "seams_coverage",
+           "NULL yz");
   }
   expect(seams_monolayer(g_good, 3.5, 0, 6, NAN, g_ibuf, 7), SEAMS_ERR_RANGE, "seams_monolayer",
          "NaN sheet area");
@@ -2639,7 +2659,10 @@ static void cv_contract(void) {
          "null value");
   expect(seams_cv_value(cv, g_empty, SEAMS_CV_RING_COUNT, 6, &v, NULL, 0), SEAMS_ERR_STATE, fn,
          "no frame");
-  expect(seams_cv_value(cv, g_good, 6, 0, &v, NULL, 0), SEAMS_ERR_RANGE, fn, "unknown kind");
+  expect(seams_cv_value(cv, g_good, 10, 0, &v, NULL, 0), SEAMS_ERR_RANGE, fn, "unknown kind");
+  expect(seams_cv_value(cv, g_good, SEAMS_CV_GYRATION_E2, -1, &v, NULL, 0), SEAMS_OK, fn,
+         "eigenvalue product");
+  truth(v > 0.0, fn, "eigenvalue product of ice is positive");
   expect(seams_cv_value(cv, g_good, SEAMS_CV_RING_COUNT, 7, &v, NULL, 0), SEAMS_ERR_RANGE, fn,
          "ring size above max_ring");
   expect(seams_cv_value(cv, g_good, SEAMS_CV_HEX_BASAL_PAIRS, 6, &v, NULL, 0), SEAMS_ERR_RANGE,
@@ -2660,7 +2683,7 @@ static void cv_contract(void) {
          fn, "null cv");
   expect(seams_cv_state_clause(cv, 1, SEAMS_CV_RING_COUNT, 6, 1.0, 1.0, 1), SEAMS_ERR_RANGE,
          fn, "skips a state");
-  expect(seams_cv_state_clause(cv, 0, 9, 0, 1.0, 1.0, 1), SEAMS_ERR_RANGE, fn, "unknown kind");
+  expect(seams_cv_state_clause(cv, 0, 10, 0, 1.0, 1.0, 1), SEAMS_ERR_RANGE, fn, "unknown kind");
   expect(seams_cv_state_clause(cv, 0, SEAMS_CV_RING_COUNT, 6, 1.0, 0.0, 1), SEAMS_ERR_RANGE,
          fn, "zero width");
   expect(seams_cv_state_clause(cv, 0, SEAMS_CV_RING_COUNT, 6, NAN, 1.0, 1), SEAMS_ERR_RANGE,

@@ -1,0 +1,1 @@
+Voronoi volumes and facet-area weights keep a closed cell between cutoff passes, reject neighbour bins that cannot cut a flat cell, and close a thin periodic direction with images of the layer already in hand.

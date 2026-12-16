@@ -95,19 +95,27 @@ The variables built on the ring weights are
   vertex-disjoint candidate hexagons, where \(\beta_{AB}\) is
   ~ring::basalConditions~ in either direction with every "and" a product
   and every "some" a \(1 - \prod (1 - \cdot)\) over the bond weights
-  between the two rings.
+  between the two rings;
+- ~SEAMS_CV_PRISM_STACKS~, the same product for equal rings of one size,
+  or of every size when ~arg~ is 0, with the prism basal test taken either
+  way;
+- ~SEAMS_CV_CAGE_LABEL~, the soft population of one label, water,
+  hexagonal, double-diamond or both, from the cutoff-graph ring flags
+  only;
+- ~SEAMS_CV_EQUATOR_COUNT~, the soft number of hexagons that pass the
+  equatorial test and are not hexagonally affiliated.
 
-With 0/1 weights the last one is the number of hexagon pairs that pass
-the basal test of the hexagonal-cage search, checked against
+With 0/1 weights the hexagon-pair variable is the number of hexagon pairs
+that pass the basal test of the hexagonal-cage search, checked against
 ~ring::basalConditions~ on ice1h. It is the smooth form of that test
 alone. ~ring::findHC~ goes on to take prismatic rings and to claim rings
-in visiting order, and the double-diamond search shares rings between
-cages; those steps are choices, so the cage labels, the DDC count and the
-per-ring symmetry codes have no smooth counterpart here.
+in visiting order, and the double-diamond search packs equatorial rings
+into cages; the smooth label mirrors the cutoff-graph flags and not that
+packing, and the per-ring symmetry codes stay integer.
 
 * Continuity
 
-Each of the three ring variables above is a fixed polynomial in the
+Each of the ring variables above is a fixed polynomial in the
 weights \(s_{ij}\) of the pairs of the complete graph on the selected
 atoms, of bounded degree
 for a given ~max_ring~. The neighbour list only decides which terms are
@@ -155,13 +163,17 @@ size variables use the weighted gyration tensor instead. With weights
 \[
 G = \frac{1}{W} \sum_i q_i (u_i - c)(u_i - c)^\top, \qquad
 R_g^2 = \operatorname{tr} G, \qquad
-V = \tfrac{4\pi}{3}\, 5^{3/2} \sqrt{\det G}.
+V = \tfrac{4\pi}{3}\, 5^{3/2} \sqrt{\det G}, \qquad
+e_2 = \tfrac{1}{2}\Bigl((\operatorname{tr} G)^2 - \operatorname{tr}(G^2)\Bigr).
 \]
 
 \(V\) is the volume of the uniform solid ellipsoid with gyration tensor
-\(G\). ~arg = -1~ gives every selected atom \(q_i = 1\); ~arg = 0~ or a
-ring size gives \(q_i = p_i\), the soft ring participation above, so the
-size follows the atoms that sit on rings. The gradients are
+\(G\), and \(e_2\) (~SEAMS_CV_GYRATION_E2~, in angstrom to the fourth)
+is the sum of pairwise products of the eigenvalues of \(G\). ~arg = -1~
+gives every selected atom \(q_i = 1\); ~arg = 0~ or a ring size gives
+\(q_i = p_i\), the soft ring participation above, so the size follows
+the atoms that sit on rings. With \(m_i = (\operatorname{tr} G)(u_i - c) - G(u_i - c)\),
+the gradients are
 
 \[
 \frac{\partial R_g^2}{\partial u_i} = \frac{2 q_i (u_i - c)}{W}, \qquad
@@ -171,22 +183,29 @@ size follows the atoms that sit on rings. The gradients are
 \frac{\partial V}{\partial u_i} = \frac{V q_i}{W}\, G^{-1}(u_i - c), \qquad
 \frac{\partial V}{\partial q_i} = \frac{V}{2W}\Bigl((u_i - c)^\top G^{-1} (u_i - c) - 3\Bigr),
 \]
+\[
+\frac{\partial e_2}{\partial u_i} = \frac{2 q_i m_i}{W}, \qquad
+\frac{\partial e_2}{\partial q_i} = \frac{(u_i - c)^\top m_i - 2 e_2}{W},
+\]
 
 and \(\partial q_i / \partial x\) runs back through the ring weights to
 the bond weights. The positions \(u_i\) are unwrapped along the listed
 bonds from the first selected atom, so a cluster that straddles the
 cell boundary is measured whole.
 
-These two are not polynomials in the pair weights, and they are smooth
-only where three conditions hold. The selection must be compact: in
-some periodic image its atoms are all closer to each other than half the
-narrowest cell width. Every bond step and every placement then lands on
-that image, whatever the graph, so the \(u_i\) are smooth functions of
-the coordinates and a fresh rebuild gives the same value. The total weight \(W\) must be positive: \(R_g^2\) and \(V\) do
-not depend on the scale of the \(q_i\), so they do not tend to 0 as
-\(W\) does, and at \(W = 0\) they are 0. For \(V\), \(\det G\) must be
-positive: where the cluster becomes flat \(V\) is continuous but in
-general not differentiable. Where these hold, \(R_g^2\) and \(V\) are as
+These three are not polynomials in the pair weights, and they are smooth
+only where the following conditions hold. The selection must be compact:
+in some periodic image its atoms are all closer to each other than half
+the narrowest cell width. Every bond step and every placement then lands
+on that image, whatever the graph, so the \(u_i\) are smooth functions of
+the coordinates and a fresh rebuild gives the same value. The total
+weight \(W\) must be positive: \(R_g^2\), \(V\) and \(e_2\) do not depend
+on the scale of the \(q_i\), so they do not tend to 0 as \(W\) does, and
+at \(W = 0\) they are 0. For \(V\), \(\det G\) must also be positive:
+where the cluster becomes flat \(V\) is continuous but in general not
+differentiable. Because \(e_2\) is a polynomial in \(G\), it stays smooth
+on a flat cluster and keeps a nonzero gradient when an in-plane motion
+changes the extent. Where these hold, \(R_g^2\), \(V\) and \(e_2\) are as
 smooth as the weights \(q_i\), which with ~arg = -1~ is \(C^\infty\).
 
 * Soft states
@@ -232,7 +251,10 @@ boundary, to \(10^{-6}(1 + |g|)\).
 
 ~kind~ is a ~seams_cv_kind~: ~SEAMS_CV_RING_COUNT~,
 ~SEAMS_CV_RING_ATOMS~, ~SEAMS_CV_HEX_BASAL_PAIRS~,
-~SEAMS_CV_GYRATION_RG2~, ~SEAMS_CV_GYRATION_VOLUME~ or ~SEAMS_CV_STATE~.
+~SEAMS_CV_GYRATION_RG2~, ~SEAMS_CV_GYRATION_VOLUME~,
+~SEAMS_CV_GYRATION_E2~, ~SEAMS_CV_PRISM_STACKS~,
+~SEAMS_CV_CAGE_LABEL~, ~SEAMS_CV_EQUATOR_COUNT~ or ~SEAMS_CV_STATE~.
+~SEAMS_CV_GYRATION_E2~ stays smooth and keeps a nonzero gradient on a flat cluster.
 The gradient is in units of the variable per angstrom, laid out as
 ~grad[3 * i + d]~ for atom ~i~ and axis ~d~, and zero for atoms outside
 the selection. The signatures and status codes are on :doc:`/stable/c`.
@@ -355,19 +377,23 @@ one, and the topology holds 64 candidate hexagon pairs.
   simple paths shorter than the ring separation. Both searches stop at
   that length. Listing every simple cycle still walks those paths, so a
   dense neighbour list passes the step limit below. When
-  ~max_ring~ is at most 6 and listing the cycles would pass 20000000
-  ring-search steps or 2000000 candidate rings, the cycles are not stored
-  and a ring count is the sum of the weight of every simple cycle, read
-  from each atom's neighbourhood out to distance 3. A
-  ring-atom value, a hexagon-pair value, a ring-weighted gyration, or a
-  ring-count gradient then returns an error that names 2000000 rings.
-  Above ~max_ring~ 6 those listing limits, and a shortcut search that
-  would pass 20000000 steps or 2000000 paths, return an error that names
-  the limit. The search does not drop rings or paths. Keep
+  ~max_ring~ is at most 6 and listing the cycles would pass the per-root
+  degree-and-ring budget, the cycles are not stored and a ring count is
+  the sum of the weight of every simple cycle, read from each atom's
+  neighbourhood out to distance 3. A ring-atom value, a hexagon-pair
+  value, a prism-stack value, a cage-label value, an equatorial count, a
+  ring-weighted gyration, or a ring-count gradient then returns an error
+  that names that budget. Above ~max_ring~ 6 those listing limits, and a
+  shortcut search on one ring that would pass its degree-and-ring visit
+  budget, return an error that names the limit. The search does not drop
+  rings or paths. A stored ring count is one rounding of a Neumaier
+  compensated sum in double. Keep
   \(d_{max} + \text{skin}\) inside the first minimum of the oxygen RDF.
-- Only the basal test of the hexagonal cage is smooth. Cage labels,
-  double-diamond cages, prism stacks and the per-ring symmetry codes
-  stay integer.
+- The prism stacks, the four cage labels and the equatorial count are
+  smooth polynomials in the bond weights. The label mirrors only the
+  cutoff-graph flags: it does not run the seeded flood,
+  ringAdjacentCompletion, or the tetragon and shape filters. The packed
+  double-diamond count and the per-ring symmetry codes stay integer.
 - The gyration variables assume a compact selection. Otherwise a part
   of the selection with no listed bond to the rest is placed by its
   minimum image from the first selected atom, which jumps by a cell

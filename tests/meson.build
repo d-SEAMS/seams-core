@@ -50,6 +50,7 @@ test_sources = {
   'domain': 'test_domain.cpp',
   'generic': 'test_generic.cpp',
   'order_parameter': 'test_order_parameter.cpp',
+  'bcc_coverage': 'test_bcc_coverage.cpp',
   'phase': 'test_phase.cpp',
   'rdf': 'test_rdf.cpp',
   'rdf2d': 'test_rdf2d.cpp',
@@ -102,6 +103,7 @@ test_sources = {
   'keep_axial_name': 'test_keep_axial_name.cpp',
   'basal_needle': 'test_basal_needle.cpp',
   'ddc_copies': 'test_ddc_copies.cpp',
+  'eq9_cover': 'test_eq9_cover.cpp',
   'hc_template': 'test_hc_template.cpp',
   'avx_gemm': 'test_avx_gemm.cpp',
   'ylm_fallback': 'test_ylm_fallback.cpp',
@@ -325,16 +327,63 @@ if quadmath_dep.found() and cppc.links('''
     timeout: 300)
 endif
 
-test('smooth_cv',
-  executable('test_smooth_cv', 'test_smooth_cv.cpp',
-    dependencies: [yds_dep, catch2_dep],
-    link_with: [seams_api_lib],
-    cpp_args: _args,
-    link_args: _test_link_args,
-    include_directories: _incdirs + _api_incdirs + [include_directories('.')],
-    build_rpath: _test_rpath),
+_smooth_cv = executable('test_smooth_cv', 'test_smooth_cv.cpp',
+  dependencies: [yds_dep, catch2_dep],
+  link_with: [seams_api_lib],
+  cpp_args: _args,
+  link_args: _test_link_args,
+  include_directories: _incdirs + _api_incdirs + [include_directories('.')],
+  build_rpath: _test_rpath)
+test('smooth_cv', _smooth_cv,
+  args: ['~[published_inputs]'],
   workdir: meson.project_source_root() / 'input',
   env: _test_env)
+
+# Public header only. The interface case above also reads internal fields.
+_smooth_cv_public = executable('test_smooth_cv_public', 'test_smooth_cv_public.cpp',
+  dependencies: [yds_dep, catch2_dep],
+  link_with: [seams_api_lib],
+  cpp_args: _args,
+  link_args: _test_link_args,
+  include_directories: _api_incdirs,
+  build_rpath: _test_rpath)
+test('smooth_cv_public', _smooth_cv_public,
+  workdir: meson.project_source_root() / 'input',
+  env: _test_env)
+_smooth_cv_cache = executable('test_smooth_cv_cache', 'test_smooth_cage_cache.cpp',
+  dependencies: [yds_dep, catch2_dep],
+  link_with: [seams_api_lib],
+  cpp_args: _args,
+  link_args: _test_link_args,
+  include_directories: _incdirs + _api_incdirs + [include_directories('.')],
+  build_rpath: _test_rpath)
+test('smooth_cv_cache', _smooth_cv_cache,
+  workdir: meson.project_source_root() / 'input',
+  env: _test_env)
+_published_dir = get_option('test_inputs_dir')
+if _published_dir != ''
+  _published_env = environment()
+  _published_env.prepend('LD_LIBRARY_PATH', meson.project_build_root() / 'src')
+  if host_machine.system() == 'darwin'
+    _published_env.prepend('DYLD_LIBRARY_PATH', meson.project_build_root() / 'src')
+  endif
+  if chemfiles_libdir != ''
+    _published_env.prepend('LD_LIBRARY_PATH', chemfiles_libdir)
+    if host_machine.system() == 'darwin'
+      _published_env.prepend('DYLD_LIBRARY_PATH', chemfiles_libdir)
+    endif
+  endif
+  if get_option('b_coverage')
+    _published_env.set('OMP_NUM_THREADS', '1')
+  endif
+  _published_env.set('SEAMS_TEST_INPUTS_DIR', _published_dir)
+  test('smooth_cv_published_inputs', _smooth_cv,
+    args: ['[published_inputs]'],
+    workdir: meson.project_source_root() / 'input',
+    env: _published_env,
+    timeout: 900,
+    is_parallel: false)
+endif
 
 # .lammpsdata has no chemfiles extension. The CLI, the C API read, and
 # seams_path_nframes have to name the LAMMPS Data format. A malformed file
@@ -564,6 +613,19 @@ executable('bench_ddc_ladder', 'bench_ddc_ladder.cpp',
   link_args: _test_link_args,
   include_directories: _incdirs,
   build_rpath: '$ORIGIN/../src')
+
+executable('bench_eq9_cover', 'bench_eq9_cover.cpp',
+  dependencies: [yds_dep],
+  cpp_args: _args,
+  link_args: _test_link_args,
+  include_directories: _incdirs,
+  build_rpath: '$ORIGIN/../src')
+
+# The brute-lex block in src/eq9_cover.cpp. It is not part of libyodaLib.
+test('eq9_selftest',
+  executable('eq9_selftest', '../src/eq9_cover.cpp',
+    cpp_args: _args + ['-DEQ9_SELFTEST'],
+    include_directories: _incdirs))
 
 executable('bench_pool_audit', 'bench_pool_audit.cpp',
   dependencies: [yds_dep],

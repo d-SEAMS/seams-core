@@ -984,6 +984,14 @@ The call is in `docs/examples/c_api_tour.c`. The run prints:
 capi seams_monolayer 256
 ```
 
+### seams_coverage
+
+The call is in `docs/examples/c_api_tour.c`. The run prints:
+
+```
+capi seams_coverage 1857.278314 1165.930894 2138.186739
+```
+
 ### seams_site_table
 
 The call is in `docs/examples/c_api_tour.c`. The run prints:
@@ -1407,6 +1415,54 @@ Units: dimensionless code
 
 Example: `docs/examples/c_api_tour.c`
 
+### SEAMS_CV_CAGE_LABEL
+
+Purpose: Soft population of cage label arg (0 water, 1 hexagonal, 2 double-diamond, 3 both) over the selected atoms. The label mirrors only the cutoff-graph labelling. Declared in include/seams.h.
+
+Parameters: none
+
+Returns: The enumerator value 8.
+
+Ownership: No allocation.
+
+Errors: None.
+
+Units: dimensionless code
+
+Example: `docs/examples/c_api_tour.c`
+
+### SEAMS_CV_EQUATOR_COUNT
+
+Purpose: Soft number of hexagons that pass the equatorial test and are not hexagonally affiliated; arg 0. Declared in include/seams.h.
+
+Parameters: none
+
+Returns: The enumerator value 9.
+
+Ownership: No allocation.
+
+Errors: None.
+
+Units: dimensionless code
+
+Example: `docs/examples/c_api_tour.c`
+
+### SEAMS_CV_GYRATION_E2
+
+Purpose: Sum of pairwise products of the gyration eigenvalues, angstrom to the fourth; smooth where the cluster is flat, with a nonzero gradient when an in-plane motion changes the extent. Declared in include/seams.h.
+
+Parameters: none
+
+Returns: The enumerator value 6.
+
+Ownership: No allocation.
+
+Errors: None.
+
+Units: dimensionless code
+
+Example: `docs/examples/c_api_tour.c`
+
 ### SEAMS_CV_GYRATION_RG2
 
 Purpose: Weighted squared radius of gyration, square angstrom; smooth for a compact selection of positive weight. Declared in include/seams.h.
@@ -1446,6 +1502,22 @@ Purpose: Soft number of hexagon pairs that pass the HC basal test, arg 0; as smo
 Parameters: none
 
 Returns: The enumerator value 2.
+
+Ownership: No allocation.
+
+Errors: None.
+
+Units: dimensionless code
+
+Example: `docs/examples/c_api_tour.c`
+
+### SEAMS_CV_PRISM_STACKS
+
+Purpose: Soft number of vertex-disjoint equal rings of size arg that pass the prism basal test either way; 0 is every size. Declared in include/seams.h.
+
+Parameters: none
+
+Returns: The enumerator value 7.
 
 Ownership: No allocation.
 
@@ -3139,6 +3211,49 @@ Errors: SEAMS_ERR_NULL, SEAMS_ERR_RANGE, SEAMS_ERR_BOX, SEAMS_ERR_ARG, SEAMS_ERR
 
 Example: `docs/examples/c_api_tour.c`
 
+### seams_coverage
+
+Purpose: Absolute projected area of the primitive rings.
+
+The three numbers are the projected area of every primitive ring of size 3 through max_depth, on the XY, XZ, and YZ planes. The rings are not copied out.
+
+```c
+seams_status seams_coverage(seams_system *sys, double cutoff, int type, int max_depth, double *xy, double *xz, double *yz);
+```
+
+Parameters: `sys`, `cutoff`, `type`, `max_depth`, `xy`, `xz`, `yz`.
+
+- `sys`: Frame handle.
+- `cutoff`: Positive finite cutoff, Angstrom.
+- `type`: Species filter.
+- `max_depth`: Largest ring size, from 3 through 6.
+- `xy`: Receives the XY projected area, square Angstrom.
+- `xz`: Receives the XZ projected area, square Angstrom.
+- `yz`: Receives the YZ projected area, square Angstrom.
+
+Returns: SEAMS_OK, or SEAMS_ERR_NULL, SEAMS_ERR_STATE, SEAMS_ERR_RANGE, SEAMS_ERR_BOX, SEAMS_ERR_ARG, SEAMS_ERR_NOMEM, SEAMS_ERR_INTERNAL.
+
+Handle access: Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle.
+
+Ownership: The caller owns xy, xz, and yz.
+
+Thread safety: Exclusive use of sys.
+
+Units: as given for each parameter above.
+
+Example:
+
+```c
+double xy = 0, xz = 0, yz = 0;
+seams_coverage(sys, 3.5, 0, 6, &xy, &xz, &yz);
+```
+
+The tour call is in `docs/examples/c_api_tour.c`.
+
+Errors: SEAMS_ERR_NULL, SEAMS_ERR_RANGE, SEAMS_ERR_BOX, SEAMS_ERR_ARG, SEAMS_ERR_STATE, SEAMS_ERR_NOMEM, or SEAMS_ERR_INTERNAL. seams_last_error() holds the detail, and seams_handle_error(handle) when the call took a handle.
+
+Example: `docs/examples/c_api_tour.c`
+
 ### seams_cv
 
 Purpose: @brief Smooth collective-variable workspace. Free with seams_cv_destroy(). Declared in include/seams.h.
@@ -3233,7 +3348,7 @@ Example: `docs/examples/c_api_tour.c`
 
 ### seams_cv_kind
 
-Purpose: @brief Collective variable evaluated by seams_cv_value(). Ring sizes in arg are 0 (every size) or 3 through the workspace's max_ring. The ring kinds and the hexagon pairs are polynomials in the bond weights, as smooth as the switch of seams_switch_rational(). The gyration kinds are smooth only for a compact selection of positive total weight, and the volume is in general not differentiable where the cluster becomes flat; seams_cv_value() gives the conditions. A state is as smooth as the variables its clauses read. Declared in include/seams.h.
+Purpose: @brief Collective variable evaluated by seams_cv_value(). Ring sizes in arg are 0 (every size) or 3 through the workspace's max_ring. The ring kinds and the hexagon pairs are polynomials in the bond weights, as smooth as the switch of seams_switch_rational(). The gyration kinds are smooth only for a compact selection of positive total weight, and the volume is in general not differentiable where the cluster becomes flat. The pairwise eigenvalue product stays smooth on that flat cluster. Prism stacks, cage labels and the equatorial count are polynomials in the bond weights, as smooth as the switch. seams_cv_value() gives the conditions. A state is as smooth as the variables its clauses read. Declared in include/seams.h.
 
 Parameters: none
 
@@ -3292,7 +3407,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: List the graph and fix the candidate rings for the next frames.
 
-Bonds are the selected pairs within d_max + skin, from linkcell. The candidate rings, their shortcut paths and the hexagon pairs are fixed until the next rebuild. A ring, ring-atom or hexagon-pair value computed from this topology equals the value from a fresh rebuild while no selected atom has moved more than skin / 2 from its position here, the cell is unchanged, and every atom type is unchanged; so does a gyration value of a compact selection (see seams_cv_value()). A type change marks the selection stale. The ring and shortcut searches are bounded by the ring size. When max_ring is at most 6 and listing the cycles would pass 20000000 ring-search steps or 2000000 candidate rings, the cycles are not stored and a ring count is the sum of the weight of every simple cycle. A ring-atom value, a hexagon-pair value, a ring-weighted gyration value, or a ring-count gradient then returns SEAMS_ERR_RANGE and the message names 2000000 rings. Above max_ring 6 those listing limits, and a shortcut search that would pass 20000000 steps or 2000000 paths, are SEAMS_ERR_RANGE and the message names that limit. Rings and paths are not dropped. seams_cv_needs_rebuild() reports when the topology no longer matches the frame, and seams_cv_value() then refuses the frame.
+Bonds are the selected pairs within d_max + skin, from linkcell. The candidate rings, their shortcut paths and the hexagon pairs are fixed until the next rebuild. A ring, ring-atom or hexagon-pair value computed from this topology equals the value from a fresh rebuild while no selected atom has moved more than skin / 2 from its position here, the cell is unchanged, and every atom type is unchanged; so does a gyration value of a compact selection (see seams_cv_value()). A type change marks the selection stale. The ring and shortcut searches are bounded by the ring size. Each cycle is grown once, from its lowest-index atom, as two vertex-disjoint paths no longer than half the ring. With D the largest degree in the list and L = floor(max_ring / 2), one root may take sum_{k=1}^{L} D^k path steps and at most the smaller of the square of that sum and max_ring squared times that sum cycles. Passing either stores no cycles, and the message names that limit and that root atom. The stored cycles of the whole frame may hold at most 2147483647 ring atoms; passing that also stores no cycles, and the message names that limit. When max_ring is at most 6 the ring count is one rounding of a Neumaier compensated sum, in double, of the stored weights. A complete graph whose closed-form cycle count or simple-path node count would pass that same budget is refused before the search; when max_ring is at most 6 that refusal also stores no cycles and the message names the budget. A ring-atom value, a hexagon-pair value, a prism-stack value, a cage-label value, an equatorial count, a ring-weighted gyration value, or a ring-count gradient then returns SEAMS_ERR_RANGE and repeats that message. Above max_ring 6 those listing limits, and a shortcut search on one ring that would pass its degree-and-ring visit budget, are SEAMS_ERR_RANGE and the message names that limit. Rings and paths are not dropped. Hexagon pairs are indexed by vertex pair at every frame size. seams_cv_needs_rebuild() reports when the topology no longer matches the frame, and seams_cv_value() then refuses the frame.
 
 ```c
 seams_status seams_cv_rebuild(seams_cv *cv, const seams_system *sys, int type, const int *atoms, size_t n_atoms, double skin);
@@ -3438,7 +3553,7 @@ Parameters: `cv`, `n_edges`, `n_rings`, `n_pairs`.
 - `cv`: Workspace handle.
 - `n_edges`: Receives the number of listed bonds, or NULL.
 - `n_rings`: Receives the number of candidate rings, or NULL. This is 0 when the ring count was summed instead of stored.
-- `n_pairs`: Receives the number of candidate hexagon pairs, or NULL. This is 0 when the ring count was summed instead of stored.
+- `n_pairs`: Receives the number of candidate hexagon pairs, or NULL. A pair whose rings have a bond of weight 0 at the bond weights of the last rebuild or value call is not counted. This is 0 when the ring count was summed instead of stored.
 
 Returns: SEAMS_OK, or SEAMS_ERR_NULL, SEAMS_ERR_STATE before the first rebuild.
 
@@ -3469,7 +3584,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: Value and gradient of one collective variable.
 
-SEAMS_CV_RING_COUNT sums the ring weights of size arg. SEAMS_CV_RING_ATOMS sums 1 - prod (1 - w) over the rings of size arg through each selected atom. SEAMS_CV_HEX_BASAL_PAIRS sums w_a w_b B over vertex-disjoint hexagon pairs, B the soft form of the hexagonal-cage basal test of either ring against the other; arg is 0. These three are as smooth as the switch. SEAMS_CV_GYRATION_RG2 and SEAMS_CV_GYRATION_VOLUME use the gyration tensor G of the selected atoms, unwrapped along bonds, with weight 1 when arg is -1 and the ring participation of size arg otherwise; the volume is (4 pi / 3) 5^(3/2) sqrt(det G), the volume of the uniform ellipsoid with that tensor. A part of the selection that no bond reaches is placed by its minimum image from the first selected atom. Both are smooth while the selection is compact, its atoms all closer to each other than half the narrowest cell width in some periodic image, and its total weight is positive. With total weight 0 both values and gradients are 0, so with ring weights they jump to 0 as the last ring breaks. The volume is in general not differentiable where the cluster becomes flat, det G = 0; there it and its gradient are 0. The same 0 value and 0 gradient are returned when the smallest eigenvalue of G is at most 1e-10 times the largest, so a coplanar cloud whose determinant rounds positive stays flat. SEAMS_CV_STATE returns state arg, as smooth as the variables its clauses read. A value or gradient entry outside double range, from switch parameters near the smallest doubles or coordinates near the largest, is SEAMS_ERR_RANGE, and neither value nor grad is written. On a summed ring count, a ring-atom value, a hexagon-pair value, a ring-weighted gyration, or a ring-count gradient is SEAMS_ERR_RANGE and the message names 2000000 rings; the ring count itself is still returned.
+SEAMS_CV_RING_COUNT sums the ring weights of size arg. SEAMS_CV_RING_ATOMS sums 1 - prod (1 - w) over the rings of size arg through each selected atom. SEAMS_CV_HEX_BASAL_PAIRS sums w_a w_b B over vertex-disjoint hexagon pairs, B the soft form of the hexagonal-cage basal test of either ring against the other; arg is 0. These three are as smooth as the switch. SEAMS_CV_PRISM_STACKS sums w_a w_b P over vertex-disjoint equal rings of size arg, or of every size when arg is 0, where P is the soft prism basal test of either ring against the other. SEAMS_CV_CAGE_LABEL sums the soft population of label arg over the selected atoms: 0 is water, 1 hexagonal, 2 double-diamond and 3 both. That label mirrors only the cutoff-graph labelling. A ring carries a hexagonal flag from the smooth basal or prismatic test and a double-diamond flag from the smooth equatorial test, and an atom's label is the product of those flags over the candidate cycles through it. The label does not run the seeded flood, ringAdjacentCompletion, or the tetragon and shape filters, and it uses those candidate cycles rather than the primitive rings plus the contractible rings. SEAMS_CV_EQUATOR_COUNT sums the soft equatorial indicator of each hexagon and takes arg 0. The prism, label and equatorial values are as smooth as the switch. SEAMS_CV_GYRATION_RG2, SEAMS_CV_GYRATION_VOLUME and SEAMS_CV_GYRATION_E2 use the gyration tensor G of the selected atoms, unwrapped along bonds, with weight 1 when arg is -1 and the ring participation of size arg otherwise. The squared radius is tr G. The volume is (4 pi / 3) 5^(3/2) sqrt(det G), the volume of the uniform ellipsoid with that tensor. SEAMS_CV_GYRATION_E2 is the sum of the pairwise products of the eigenvalues of G, (tr G)^2 - tr(G^2) over 2, in angstrom to the fourth. A part of the selection that no bond reaches is placed by its minimum image from the first selected atom. A selection that is not compact, one whose unwrapped diameter is at least half the narrowest cell width, uses that same placement: the value and the gradient stay finite, and they are not a smooth function of the coordinates where a minimum-image vector flips. The three are smooth while the selection is compact, its atoms all closer to each other than half the narrowest cell width in some periodic image, and its total weight is positive. With total weight 0 each value and gradient is 0, so with ring weights they jump to 0 as the last ring breaks. The volume is in general not differentiable where the cluster becomes flat, det G = 0; there it and its gradient are 0. The same 0 value and 0 gradient are returned when the smallest eigenvalue of G is at most 1e-10 times the largest, so a coplanar cloud whose determinant rounds positive stays flat. SEAMS_CV_GYRATION_E2 is a polynomial in the coordinates, so it stays smooth on that flat cluster, and its gradient is nonzero there when an in-plane motion changes the extent. The ellipsoid volume of a cluster that is not flat is unchanged. SEAMS_CV_STATE returns state arg, as smooth as the variables its clauses read. A value or gradient entry outside double range, from switch parameters near the smallest doubles or coordinates near the largest, is SEAMS_ERR_RANGE, and neither value nor grad is written. On a summed ring count, a ring-atom value, a hexagon-pair value, a prism-stack value, a cage-label value, an equatorial count, a ring-weighted gyration, or a ring-count gradient is SEAMS_ERR_RANGE and the message names the per-root degree limit and the root atom, or the cycle budget when the complete graph was refused before the search; the ring count itself is still returned.
 
 ```c
 seams_status seams_cv_value(seams_cv *cv, const seams_system *sys, int kind, int arg, double *value, double *grad, size_t grad_len);
