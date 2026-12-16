@@ -54,8 +54,9 @@
 #include <trajectory.hpp>
 #include <tum_offload.hpp>
 
-#include <array>
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <charconv>
 #include <climits>
 #include <cmath>
@@ -95,7 +96,7 @@ struct seams_object {
 
 thread_local std::string g_error;
 thread_local const seams_object *g_current = nullptr;
-int g_threads = 0;
+std::atomic<int> g_threads{0};
 std::mutex g_live_mu;
 std::unordered_set<void *> g_live;
 
@@ -250,8 +251,9 @@ seams_status caught() noexcept {
 
 void set_threads() {
 #ifdef SEAMS_HAS_OPENMP
-  if (g_threads > 0) {
-    omp_set_num_threads(g_threads);
+  const int threads = g_threads.load(std::memory_order_relaxed);
+  if (threads > 0) {
+    omp_set_num_threads(threads);
   }
 #endif
 }
@@ -1520,7 +1522,7 @@ seams_status seams_set_num_threads(int n) {
   if (n < 0) {
     return fail(SEAMS_ERR_RANGE, "thread count is negative");
   }
-  g_threads = n;
+  g_threads.store(n, std::memory_order_relaxed);
 #ifdef SEAMS_HAS_OPENMP
   const int saved = saved_omp_threads();
   omp_set_num_threads(n > 0 ? n : saved);
@@ -1544,8 +1546,9 @@ seams_status seams_set_num_threads(int n) {
 }
 
 int seams_get_num_threads(void) {
-  if (g_threads > 0) {
-    return g_threads;
+  const int threads = g_threads.load(std::memory_order_relaxed);
+  if (threads > 0) {
+    return threads;
   }
 #ifdef SEAMS_HAS_OPENMP
   const int n = omp_get_max_threads();
