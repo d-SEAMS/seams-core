@@ -10,6 +10,41 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.18.0] - 2026-12-17
+
+### Added
+
+- Wire optional `rgsafemath` (>=0.5.2, `-Dwith_rgsafemath=auto|enabled|disabled`, `subprojects/rgsafemath.wrap`) as the certified compensated floating-point backend for `SEAMS_PRODUCT=dot2`, Residue Number System Ozaki Scheme II (`SEAMS_PRODUCT=ozaki2`), compensated summation (`SEAMS_SUM=neumaier`), and permutation/thread-order invariant reproducible summation (`SEAMS_SUM=repro`). Pin `linkcell` to `v0.8.6` (dropping local Meson subproject patches), add `seams --features` reporting for `rgsafemath` and `rgdesc`, `--no-cite` / `DSEAMS_NO_CITE=1` runtime citation suppression, and update `voronoi_qlm.cpp` to use `linkcell`'s per-call clipped row-grid API (`for_point`/`for_point_shell`/`for_point_within` with `[lower, upper]` bounds) without thread-local state.
+- `seams_cv_value()` accepts `SEAMS_CV_CAGE_LABEL`, the soft population of the water, hexagonal, double-diamond and both labels from the cutoff-graph ring flags.
+- `seams_cv_value()` accepts `SEAMS_CV_EQUATOR_COUNT`, the soft number of hexagons that pass the equatorial test and are not hexagonally affiliated.
+- `seams_cv_value()` accepts `SEAMS_CV_GYRATION_E2`, the sum of the pairwise products of the gyration eigenvalues. The term stays smooth on a flat cluster and its gradient is nonzero when an in-plane motion changes the extent. The ellipsoid volume is unchanged. A zero total weight still returns 0, and a non-compact selection keeps the minimum-image placement with a finite value and gradient.
+- `seams_cv_value()` accepts `SEAMS_CV_PRISM_STACKS`, the soft number of vertex-disjoint equal rings that pass the prism basal test in either direction.
+- seams_coverage returns the projected area of the primitive rings on the XY, XZ, and YZ planes. A frame is covered without copying the rings out. The monolayer writer uses that sum for the coverage columns.
+
+### Changed
+
+- A Voronoi bisector through one vertex of the edge cell is applied on that cell. The vertex gains one edge and the polygon mesh is not rebuilt for that plane.
+- A Voronoi plane through several cell vertices is cut in the edge table, on those vertices.
+- A stored frame sums ring counts of length 3 to 6 by adding the stored ring weights in double, in ring order. A frame that does not store its cycles uses the neighbourhood join, with no degree cut and no search-step cap. Both match the earlier ring sum bit for bit. A ring longer than six still walks stored cycles, and a stored ring or a ring gradient still stops at the candidate limit.
+- A stored ring count of length 3 to 6 is a Neumaier compensated sum in double, rounded once. The bits do not depend on the width of long double. The published ice Ih frame stays 223.25918830373843 with chemfiles and 223.25918830373865 without it.
+- Declined conflict components of 20 vertices or fewer stay on the branch-and-bound search. A larger bipartite component is a König matching: up to 512 vertices the matching and the repair walk return the lexicographically least maximum set in rank order, and from 513 to 4096 vertices the matching is used only when the rank-greedy set is already maximum. Past 4096 vertices, and when that greedy set is short of the maximum, the component stays on the search. A non-bipartite component uses treewidth DP when it has at most 512 vertices and minimum-degree elimination width at most 11, and the search otherwise. On the König and DP path the kept set can differ from the branch-and-bound pick at the same size. PackingCertificate method 3 records a packing that used that path and did not use the search.
+- Dense crystal graphs with more than 128 atoms, at most 512 atoms, and degree at least 80 sum rings of length 3 to 6 with a 2-slice matrix product instead of the neighbourhood join. The hexagon term stores the cube of the atom count in doubles, 1 GiB at 512 atoms, so larger frames stay on the join. The pentagon 5-clique term is accumulated in long double, because a double product of that contraction rounds one ulp below the neighbourhood join on the 432-atom crystal. On the published frames the counts match the join to the last bit with or without BLAS, with one or four BLAS threads, and with the scalar kernel or AVX-512, where long double is the x87 80-bit type. Other dense graphs can differ from the join, or between a BLAS and a plain-loop build, by a few ulp. Other frames stay on the neighbourhood join.
+- Documented that facet weights are double-precision face areas over the cell surface, while freud 3.6.1 tessellates float32 coordinates and omits a face whose voro++ normal is zero. bench/match_freud.py applies that definition on both sides at the original 1e-4 tolerance.
+- Sparse ring counts above 2048 atoms look up each bond and gap weight in an open-addressed row. The 9000-atom frames keep the same doubles and the speed of the previous walk.
+- Voronoi neighbour bins follow each box length at the mean spacing, and a long box with a thin occupied axis is closed by periodic images instead of a cube of the empty volume.
+- Voronoi neighbour bins stay no finer than half the current search radius, and a filled box keeps the cutoff edge. A long box with a thin occupied axis is still binned at the mean spacing.
+- Voronoi reuses the neighbour grid, the clipper, and the face-vertex buffers across frames, and a face of at most twelve vertices no longer allocates.
+- Voronoi volumes and facet-area weights apply strict bisectors on a compact degree-3 cell, and continue a marginal bisector on the polygon mesh from the cuts already made.
+- Voronoi volumes and facet-area weights keep a closed cell between cutoff passes, reject neighbour bins that cannot cut a flat cell, and close a thin periodic direction with images of the layer already in hand.
+- Voronoi volumes and facet-area weights keep a requested radius that sits near one neighbour shell, and defer a much wider radius until a cell is still open.
+
+### Fixed
+
+- A Voronoi cell kept between cutoff passes resumes from its own neighbour list. The scratch buffer of the site handled next on the same thread is no longer left in that list.
+- Projected ring coverage on a dense cutoff graph is summed while the primitive rings are counted, instead of storing one vector per ring. A 16-atom body-centered cell at a 3.5 Å cutoff still has 560 triangles, and the three projected areas match that ring list.
+- The smooth ring search grows each simple cycle once, from its lowest-index atom, as two vertex-disjoint paths no longer than half the ring. A root may take the sum of D^k path steps for k from 1 to half the ring, D the largest degree, and at most the smaller of the square of that sum and the square of the maximum ring times that sum cycles. Passing either stores no cycles, and the error names that limit and the root. The stored cycles of one frame hold at most 2147483647 ring atoms, and passing that is refused the same way. A complete graph is refused before the search when its closed-form cycle count or its simple-path node count passes that budget. Shortcuts longer than two edges are limited per ring by that same degree and ring size, and they are not stored. Hexagon pairs are indexed by vertex pair at every frame size.
+
+
 ## [2.17.0] - 2026-12-14
 ### Added
 
