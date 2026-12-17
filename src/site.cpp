@@ -499,6 +499,17 @@ std::vector<std::vector<int>> brokenRings(const std::vector<std::vector<int>> &n
   return out;
 }
 
+ShellRings shellRings(const std::vector<std::vector<int>> &waterRings,
+                      const std::vector<std::vector<int>> &nList, int ion,
+                      const std::vector<int> &shell, int maxRingSize) {
+  ShellRings out;
+  out.census = shellRingCensus(waterRings, shell, maxRingSize);
+  out.capped = static_cast<int>(cappedRings(waterRings, shell, maxRingSize).size());
+  if (ion >= 0) {
+    out.broken = static_cast<int>(brokenRings(nList, shell, maxRingSize).size());
+  }
+  return out;
+}
 
 namespace {
 // minimum-image displacement r - p for a point r and a reference p
@@ -955,6 +966,30 @@ guestOccupancyInside(const molSys::PointCloud<molSys::Point<double>, double> &yC
   for (int n : out.guestsPerCage) {
     ++out.occupancyHistogram[static_cast<std::size_t>(n)];
   }
+  return out;
+}
+
+DualOccupancy
+guestOccupancyBoth(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                   const std::vector<std::vector<int>> &cages,
+                   const std::vector<std::vector<std::vector<int>>> &faces,
+                   const std::vector<int> &guestIndices, double radius) {
+  DualOccupancy out;
+  out.radius = guestOccupancy(yCloud, cages, guestIndices, radius);
+  std::vector<std::vector<int>> rings;
+  std::vector<std::vector<int>> cageFaces(cages.size());
+  for (std::size_t c = 0; c < cages.size(); ++c) {
+    if (c >= faces.size()) {
+      continue;
+    }
+    auto &idx = cageFaces[c];
+    idx.reserve(faces[c].size());
+    for (const auto &face : faces[c]) {
+      idx.push_back(static_cast<int>(rings.size()));
+      rings.push_back(face);
+    }
+  }
+  out.inside = guestOccupancyInside(yCloud, rings, cageFaces, guestIndices);
   return out;
 }
 

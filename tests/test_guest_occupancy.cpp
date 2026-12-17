@@ -149,6 +149,32 @@ TEST_CASE("ray-parity occupancy keeps a center guest and rejects one outside",
   REQUIRE(occ.free == 2);
 }
 
+std::vector<std::vector<int>> cubeFaces(int base) {
+  return {
+      {base + 0, base + 1, base + 3, base + 2},
+      {base + 4, base + 5, base + 7, base + 6},
+      {base + 0, base + 1, base + 5, base + 4},
+      {base + 2, base + 3, base + 7, base + 6},
+      {base + 0, base + 2, base + 6, base + 4},
+      {base + 1, base + 3, base + 7, base + 5},
+  };
+}
+
+TEST_CASE("both predicates agree on a centred guest and differ on a near miss",
+          "[guests]") {
+  // (2, 2, 4.5) is outside the cube of edge 4 but within r=3 of its center
+  const auto cloud = twoCubes({{2.0, 2.0, 2.0}, {2.0, 2.0, 4.5}});
+  const std::vector<std::vector<int>> cages = {range(0, 8), range(8, 16)};
+  const std::vector<std::vector<std::vector<int>>> faces = {cubeFaces(0), cubeFaces(8)};
+  const auto both = site::guestOccupancyBoth(cloud, cages, faces, {16, 17}, 3.0);
+  REQUIRE(both.radius.cageOfGuest == std::vector<int>{0, 0});
+  REQUIRE(both.inside.cageOfGuest == std::vector<int>{0, -1});
+  REQUIRE(both.radius.occupied == 1);
+  REQUIRE(both.inside.occupied == 1);
+  REQUIRE(both.radius.free == 0);
+  REQUIRE(both.inside.free == 1);
+}
+
 TEST_CASE("a guest on a face of the cage is inside", "[guests][inside]") {
   // on the top face, on the edge the top face shares with the x = 4 face,
   // at a corner, and just above the top face

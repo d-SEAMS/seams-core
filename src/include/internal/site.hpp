@@ -136,6 +136,20 @@ std::vector<std::vector<int>> brokenRings(const std::vector<std::vector<int>> &n
                                           const std::vector<int> &shell,
                                           int maxRingSize);
 
+/// Census, capped-ring count, and broken-ring count for one ion.
+/// `census` is `shellRingCensus` of `waterRings`. `capped` is how many
+/// rings `cappedRings` returns. `broken` is how many rings `brokenRings`
+/// returns: one virtual ion bonded to `shell`, appended after `nList`,
+/// not the index `ion`. A negative `ion` reports no broken rings.
+struct ShellRings {
+  std::vector<int> census;
+  int capped = 0;
+  int broken = 0;
+};
+ShellRings shellRings(const std::vector<std::vector<int>> &waterRings,
+                      const std::vector<std::vector<int>> &nList, int ion,
+                      const std::vector<int> &shell, int maxRingSize);
+
 /// Guests read against enumerated cages. A cage is a set of vertex atoms;
 /// its center is the periodic centroid of the vertices. A guest (methane,
 /// THF, an ion, any atom outside the network) sits in the cage whose
@@ -208,6 +222,19 @@ guestOccupancyInside(const molSys::PointCloud<molSys::Point<double>, double> &yC
                      const std::vector<std::vector<int>> &rings,
                      const std::vector<std::vector<int>> &cageFaces,
                      const std::vector<int> &guestIndices);
+
+/// Radius occupancy and the inside occupancy of the same guests.
+/// `faces[c]` lists the rings of cage `c` as vertex index lists. The
+/// inside half is `guestOccupancyInside` on those rings.
+struct DualOccupancy {
+  GuestOccupancy radius;
+  GuestOccupancy inside;
+};
+DualOccupancy
+guestOccupancyBoth(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                   const std::vector<std::vector<int>> &cages,
+                   const std::vector<std::vector<std::vector<int>>> &faces,
+                   const std::vector<int> &guestIndices, double radius);
 
 /// Connected components of ice atoms on the water graph, and the ion
 /// count per component: each ion is assigned to the cluster of the

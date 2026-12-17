@@ -91,6 +91,11 @@ TEST_CASE("the rings through an ion's shell are the squares that survive it", "[
   REQUIRE(site::shellRingCensus(rings, all, 4)[4] == static_cast<int>(rings.size()));
   // a cap below the ring size counts nothing
   REQUIRE(site::shellRingCensus(rings, env.members[0], 3) == std::vector<int>{0, 0, 0, 0});
+  const auto report = site::shellRings(rings, rows, ion, env.members[0], 4);
+  REQUIRE(report.census == census);
+  REQUIRE(report.capped == 0);
+  REQUIRE(report.broken == 12);
+  REQUIRE(site::shellRings(rings, rows, -1, env.members[0], 4).broken == 0);
 }
 
 TEST_CASE("capped and broken rings on a hand-built graph", "[ions][rings]") {
@@ -136,6 +141,10 @@ TEST_CASE("capped and broken rings on a hand-built graph", "[ions][rings]") {
   REQUIRE(site::brokenRings(rows, shell, 4).size() == 8);
   REQUIRE(site::brokenRings(rows, shell, 3).size() == 7);
   REQUIRE(site::brokenRings(rows, {}, 6).empty());
+  const auto report = site::shellRings(rings, rows, 0, shell, 6);
+  REQUIRE(report.census == census);
+  REQUIRE(report.capped == 1);
+  REQUIRE(report.broken == static_cast<int>(broken.size()));
 }
 
 TEST_CASE("the broken rings of a lattice ion are the rings its removal lost",
