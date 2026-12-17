@@ -12,6 +12,10 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 ## [2.18.2] - 2026-12-17
 
+### Fixed
+
+- Regenerated the C API documentation, ``docs/capi/symbols.txt``, ``tests/capi_symbols.txt``, ``tests/capi_sections.txt``, and contract checks to cover ``seams_soap_spectrum`` (134 exported functions), pinned ``subprojects/linkcell.wrap`` to the immutable ``v0.8.6`` commit SHA (and updated ``scripts/check_external_linkcell.sh`` to dereference tag pins), and patched ``subprojects/rgsafemath.wrap`` so ``rgsafemath`` ``v0.5.3`` ``Cargo.lock`` matches its workspace version during offline vendored tarball builds.
+
 
 ## [2.18.1] - 2026-12-17
 
