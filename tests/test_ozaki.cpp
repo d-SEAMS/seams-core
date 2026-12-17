@@ -18,6 +18,7 @@
 #include <complex>
 #include <cstdint>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 namespace {
@@ -67,6 +68,134 @@ void fill(std::vector<double> &x, unsigned seed, double scale) {
   std::srand(seed);
   for (double &v : x) {
     v = scale * ((std::rand() % 20001) / 10000.0 - 1.0);
+  }
+}
+
+void requireErr(double got, mpfr_t exact, double bound) {
+  mpfr_t g, err;
+  mpfr_init2(g, 256);
+  mpfr_init2(err, 256);
+  mpfr_set_d(g, got, MPFR_RNDN);
+  mpfr_sub(err, g, exact, MPFR_RNDN);
+  mpfr_abs(err, err, MPFR_RNDN);
+  const double e = mpfr_get_d(err, MPFR_RNDU);
+  mpfr_clears(g, err, static_cast<mpfr_ptr>(nullptr));
+  REQUIRE(e <= bound);
+}
+
+void checkComplex(const std::vector<std::complex<double>> &a,
+                  const std::vector<std::complex<double>> &b, seams::product::Mode mode) {
+  const int n = static_cast<int>(a.size());
+  const auto d = seams::product::complexDot(a.data(), b.data(), n, mode);
+  REQUIRE(d.certified);
+  mpfr_t re, im, nA, nB, t, u, p, cij;
+  mpfr_init2(re, 4096);
+  mpfr_init2(im, 4096);
+  mpfr_init2(nA, 4096);
+  mpfr_init2(nB, 4096);
+  mpfr_init2(t, 4096);
+  mpfr_init2(u, 4096);
+  mpfr_init2(p, 4096);
+  mpfr_init2(cij, 4096);
+  mpfr_set_zero(re, 1);
+  mpfr_set_zero(im, 1);
+  mpfr_set_zero(nA, 1);
+  mpfr_set_zero(nB, 1);
+  for (int i = 0; i < n; i++) {
+    const double ar = a[static_cast<std::size_t>(i)].real();
+    const double ai = a[static_cast<std::size_t>(i)].imag();
+    const double br = b[static_cast<std::size_t>(i)].real();
+    const double bi = b[static_cast<std::size_t>(i)].imag();
+    mpfr_set_d(t, ar, MPFR_RNDN);
+    mpfr_set_d(u, br, MPFR_RNDN);
+    mpfr_mul(p, t, u, MPFR_RNDN);
+    mpfr_add(re, re, p, MPFR_RNDN);
+    mpfr_set_d(t, ai, MPFR_RNDN);
+    mpfr_set_d(u, bi, MPFR_RNDN);
+    mpfr_mul(p, t, u, MPFR_RNDN);
+    mpfr_add(re, re, p, MPFR_RNDN);
+    mpfr_set_d(t, ai, MPFR_RNDN);
+    mpfr_set_d(u, br, MPFR_RNDN);
+    mpfr_mul(p, t, u, MPFR_RNDN);
+    mpfr_add(im, im, p, MPFR_RNDN);
+    mpfr_set_d(t, ar, MPFR_RNDN);
+    mpfr_set_d(u, bi, MPFR_RNDN);
+    mpfr_mul(p, t, u, MPFR_RNDN);
+    mpfr_sub(im, im, p, MPFR_RNDN);
+    mpfr_set_d(t, ar, MPFR_RNDN);
+    mpfr_sqr(p, t, MPFR_RNDN);
+    mpfr_add(nA, nA, p, MPFR_RNDN);
+    mpfr_set_d(t, ai, MPFR_RNDN);
+    mpfr_sqr(p, t, MPFR_RNDN);
+    mpfr_add(nA, nA, p, MPFR_RNDN);
+    mpfr_set_d(t, br, MPFR_RNDN);
+    mpfr_sqr(p, t, MPFR_RNDN);
+    mpfr_add(nB, nB, p, MPFR_RNDN);
+    mpfr_set_d(t, bi, MPFR_RNDN);
+    mpfr_sqr(p, t, MPFR_RNDN);
+    mpfr_add(nB, nB, p, MPFR_RNDN);
+  }
+  requireErr(d.re, re, d.boundRe);
+  requireErr(d.im, im, d.boundIm);
+  requireErr(d.normA, nA, d.boundNormA);
+  requireErr(d.normB, nB, d.boundNormB);
+  const auto got = seams::product::bondCorrelation(a.data(), b.data(), n, mode);
+  REQUIRE(got.certified);
+  mpfr_mul(p, nA, nB, MPFR_RNDN);
+  mpfr_sqrt(p, p, MPFR_RNDN);
+  mpfr_div(cij, re, p, MPFR_RNDN);
+  requireErr(got.value, cij, got.bound);
+  mpfr_clears(re, im, nA, nB, t, u, p, cij, static_cast<mpfr_ptr>(nullptr));
+}
+
+void checkAutoGemm(int m, int n, int k, int lda, int ldb, int ldc) {
+  std::vector<double> A(static_cast<std::size_t>(m) * static_cast<std::size_t>(lda), 12345.0);
+  std::vector<double> B(static_cast<std::size_t>(k) * static_cast<std::size_t>(ldb), -6789.0);
+  std::vector<double> C(static_cast<std::size_t>(m) * static_cast<std::size_t>(ldc), 0.0);
+  std::vector<double> bound(static_cast<std::size_t>(m) * static_cast<std::size_t>(n), 0.0);
+  for (int i = 0; i < m; i++) {
+    for (int t = 0; t < k; t++) {
+      A[static_cast<std::size_t>(i) * static_cast<std::size_t>(lda) + static_cast<std::size_t>(t)] =
+          0.15 * (i - t) + 0.01 * t;
+    }
+  }
+  for (int t = 0; t < k; t++) {
+    for (int j = 0; j < n; j++) {
+      B[static_cast<std::size_t>(t) * static_cast<std::size_t>(ldb) + static_cast<std::size_t>(j)] =
+          0.2 * (t + 1) - 0.05 * j;
+    }
+  }
+  const auto info = seams::product::gemm(m, n, k, A.data(), lda, B.data(), ldb, C.data(), ldc,
+                                         seams::product::Mode::OzakiII, bound.data(),
+                                         seams::product::Int8Backend::Auto);
+  REQUIRE(info.ok);
+  double seen = 0.0;
+  for (int i = 0; i < m; i++) {
+    for (int j = 0; j < n; j++) {
+      std::vector<double> row(static_cast<std::size_t>(k));
+      std::vector<double> col(static_cast<std::size_t>(k));
+      for (int t = 0; t < k; t++) {
+        row[static_cast<std::size_t>(t)] =
+            A[static_cast<std::size_t>(i) * static_cast<std::size_t>(lda) + static_cast<std::size_t>(t)];
+        col[static_cast<std::size_t>(t)] =
+            B[static_cast<std::size_t>(t) * static_cast<std::size_t>(ldb) + static_cast<std::size_t>(j)];
+      }
+      const double err =
+          mpfrAbsErr(row.data(), col.data(), k, C[static_cast<std::size_t>(i) * static_cast<std::size_t>(ldc) +
+                                                   static_cast<std::size_t>(j)]);
+      const double b = bound[static_cast<std::size_t>(i) * static_cast<std::size_t>(n) +
+                             static_cast<std::size_t>(j)];
+      REQUIRE(err <= b);
+      if (b > seen) {
+        seen = b;
+      }
+    }
+  }
+  REQUIRE(info.maxBound == seen);
+  if (seams::product::rgsafemathAvailable()) {
+    REQUIRE(std::string(info.backend) == "rgsafemath-ozaki-ii");
+    REQUIRE(info.sliceWidth == 53);
+    REQUIRE(info.moduli >= 1);
   }
 }
 
@@ -277,4 +406,55 @@ TEST_CASE("bond correlation certificate holds for an l=3 pair", "[ozaki]") {
   const double e = mpfr_get_d(err, MPFR_RNDU);
   REQUIRE(e <= cij.bound);
   mpfr_clears(acc, t, u, p, nA, nB, got, err, static_cast<mpfr_ptr>(nullptr));
+}
+
+TEST_CASE("rgsafemath availability matches the build and contraction stays off", "[ozaki]") {
+#ifdef SEAMS_HAS_RGSAFEMATH
+  REQUIRE(seams::product::rgsafemathAvailable());
+#else
+  REQUIRE_FALSE(seams::product::rgsafemathAvailable());
+#endif
+  REQUIRE(seams::product::verifyNoFpContraction());
+  REQUIRE(std::string(seams::product::reductionName(seams::product::Reduction::Repro)) == "repro");
+}
+
+TEST_CASE("repro sum is bit-identical across permutations", "[ozaki]") {
+  const double base[] = {1e16, 1.0, -1e16, 1e-8, -1.0, 0.5, 1e-16, 3.0, -2.5, 4.0};
+  const int perms[10][10] = {
+      {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, {9, 8, 7, 6, 5, 4, 3, 2, 1, 0},
+      {2, 0, 3, 1, 5, 4, 8, 7, 9, 6}, {3, 2, 1, 0, 7, 6, 5, 4, 9, 8},
+      {1, 3, 5, 7, 9, 0, 2, 4, 6, 8}, {8, 6, 4, 2, 0, 9, 7, 5, 3, 1},
+      {4, 5, 6, 7, 0, 1, 2, 3, 8, 9}, {9, 0, 8, 1, 7, 2, 6, 3, 5, 4},
+      {5, 4, 3, 2, 1, 0, 9, 8, 7, 6}, {2, 3, 0, 1, 6, 7, 4, 5, 9, 8},
+  };
+  const double ref = seams::product::reproSum(base, 10);
+  REQUIRE(seams::product::reduce(base, 10, seams::product::Reduction::Repro) == ref);
+  for (const auto &perm : perms) {
+    double shuffled[10];
+    for (int i = 0; i < 10; i++) {
+      shuffled[i] = base[perm[i]];
+    }
+    REQUIRE(seams::product::reproSum(shuffled, 10) == ref);
+  }
+}
+
+TEST_CASE("complex dots and bond correlations stay inside MPFR bounds", "[ozaki]") {
+  const double scales[] = {1.0, 1e-8, 1e8};
+  const seams::product::Mode modes[] = {seams::product::Mode::Dot2, seams::product::Mode::OzakiII};
+  for (double scale : scales) {
+    std::vector<std::complex<double>> a(7);
+    std::vector<std::complex<double>> b(7);
+    for (int i = 0; i < 7; i++) {
+      a[static_cast<std::size_t>(i)] = {scale * 0.2 * (i - 3), scale * -0.1 * (i + 1)};
+      b[static_cast<std::size_t>(i)] = {scale * 0.05 * (i + 1), scale * 0.03 * (3 - i)};
+    }
+    for (auto mode : modes) {
+      checkComplex(a, b, mode);
+    }
+  }
+}
+
+TEST_CASE("Ozaki-II GEMM Auto stays inside MPFR bounds", "[ozaki]") {
+  checkAutoGemm(6, 5, 9, 9, 5, 5);
+  checkAutoGemm(32, 4, 6, 9, 7, 8);
 }

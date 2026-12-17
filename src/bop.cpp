@@ -1066,117 +1066,154 @@ void chill::classifyBonds(
     return;
   }
   constexpr int l = 3;
-  chill::QlmAtom QlmTotal; // Qlm for each iatom
-  std::vector<std::complex<double>>
-      yl; // temp q_lm for each pair of iatom and jatom
+  constexpr int nM = 2 * l + 1;
+  constexpr int qStride = 2 * nM;
+  const int nop = yCloud.nop;
+  const seams::product::Mode prodMode = seams::product::mode();
+  const seams::product::Reduction redMode = seams::product::reduction();
+  const bool pairwiseQlm = redMode != seams::product::Reduction::Left;
 
-  QlmTotal.ptq.resize(static_cast<std::size_t>(yCloud.nop));
   for (auto &point : yCloud.pts) {
     point.c_ij.clear();
   }
 
-  // Loop through the neighbour list
-  for (int iatom = 0; iatom < nList.size(); iatom++) {
-    // CHILL and CHILL+ average over the four nearest neighbours, not over
-    // every neighbour that falls inside the cutoff; other rule sets bring
-    // their own coordination
-    const std::vector<int> nearest = nearestNeighbourIndices(
-        yCloud, nList, iatom, rule.coordinationNumber);
-    const int nnumNeighbours = static_cast<int>(nearest.size());
-    const bool pairwiseQlm =
-        seams::product::reduction() != seams::product::Reduction::Left;
-    std::vector<double> qlmRe;
-    std::vector<double> qlmIm;
-    if (pairwiseQlm) {
-      qlmRe.assign(static_cast<std::size_t>(nnumNeighbours) * (2 * l + 1), 0.0);
-      qlmIm.assign(static_cast<std::size_t>(nnumNeighbours) * (2 * l + 1), 0.0);
-    }
-    for (int j = 0; j < nnumNeighbours; j++) {
-      const int jatomIndex = nearest[static_cast<std::size_t>(j)];
+  // q is [Re(q_{-l..l}), Im(q_{-l..l})]. Neighbour lists are kept so the
+  // bond loop does not build them again.
+  std::vector<double> qFlat(static_cast<std::size_t>(nop) * static_cast<std::size_t>(qStride), 0.0);
+  std::vector<double> qNorm(static_cast<std::size_t>(nop), 0.0);
+  std::vector<std::vector<int>> nearest(static_cast<std::size_t>(nop));
 
-      // Get the relative distance now that the index values are known
-      const std::array<double, 3> delta =
-          gen::relDist(yCloud, iatom, jatomIndex);
-      // radialCoord carries the r > 0 guard, so coincident atoms yield a
-      // defined angle instead of acos(0/0)
-      const std::array<double, 2> angles = sph::radialCoord(delta);
-
-      // Now add over all nearest neighbours
-      sph::spheriHarmoInto(l, angles, yl);
-      if (pairwiseQlm) {
-        for (int m = 0; m < 2 * l + 1; m++) {
-          qlmRe[static_cast<std::size_t>(m) * static_cast<std::size_t>(nnumNeighbours) + static_cast<std::size_t>(j)] = yl[static_cast<std::size_t>(m)].real();
-          qlmIm[static_cast<std::size_t>(m) * static_cast<std::size_t>(nnumNeighbours) + static_cast<std::size_t>(j)] = yl[static_cast<std::size_t>(m)].imag();
+  seams::RegionErrors errors;
+#ifdef SEAMS_HAS_OPENMP
+#pragma omp parallel if (nop >= 2048 && omp_get_max_threads() > 1)
+#endif
+  {
+    std::vector<std::complex<double>> yl(static_cast<std::size_t>(nM));
+#ifdef SEAMS_HAS_OPENMP
+#pragma omp for schedule(static)
+#endif
+    for (int iatom = 0; iatom < nop; iatom++) {
+      errors.run([&] {
+        if (static_cast<std::size_t>(iatom) >= nList.size()) {
+          return;
         }
-        continue;
-      }
-      if (j == 0) {
-        QlmTotal.ptq[static_cast<std::size_t>(iatom)].ylm = yl;
-        continue;
-      }
-      for (int m = 0; m < 2 * l + 1; m++) {
-        QlmTotal.ptq[static_cast<std::size_t>(iatom)].ylm[static_cast<std::size_t>(m)] += yl[static_cast<std::size_t>(m)];
-      }
-    } // End of loop over nearest neighbours
-    if (pairwiseQlm) {
-      QlmTotal.ptq[static_cast<std::size_t>(iatom)].ylm.assign(static_cast<std::size_t>(2 * l + 1), {0.0, 0.0});
-      for (int m = 0; m < 2 * l + 1; m++) {
-        const double re = seams::product::reduce(
-            qlmRe.data() + static_cast<std::size_t>(m) * static_cast<std::size_t>(nnumNeighbours),
-            nnumNeighbours, seams::product::reduction());
-        const double im = seams::product::reduce(
-            qlmIm.data() + static_cast<std::size_t>(m) * static_cast<std::size_t>(nnumNeighbours),
-            nnumNeighbours, seams::product::reduction());
-        QlmTotal.ptq[static_cast<std::size_t>(iatom)].ylm[static_cast<std::size_t>(m)] = {re, im};
-      }
+        nearest[static_cast<std::size_t>(iatom)] = nearestNeighbourIndices(
+            yCloud, nList, iatom, rule.coordinationNumber);
+        const std::vector<int> &nearestI = nearest[static_cast<std::size_t>(iatom)];
+        const int nnum = static_cast<int>(nearestI.size());
+        double reAcc[7] = {};
+        double imAcc[7] = {};
+        auto harm = [&](int jatomIndex) {
+          const std::array<double, 3> delta = gen::relDist(yCloud, iatom, jatomIndex);
+          const std::array<double, 2> angles = sph::radialCoord(delta);
+          sph::spheriHarmoInto(l, angles, yl);
+        };
+        if (pairwiseQlm && nnum > 0) {
+          std::complex<double> stackY[32 * 7];
+          std::vector<std::complex<double>> heapY;
+          std::complex<double> *stored = stackY;
+          if (nnum > 32) {
+            heapY.resize(static_cast<std::size_t>(nnum) * static_cast<std::size_t>(nM));
+            stored = heapY.data();
+          }
+          for (int j = 0; j < nnum; j++) {
+            harm(nearestI[static_cast<std::size_t>(j)]);
+            for (int m = 0; m < nM; m++) {
+              stored[static_cast<std::size_t>(j) * static_cast<std::size_t>(nM) +
+                     static_cast<std::size_t>(m)] = yl[static_cast<std::size_t>(m)];
+            }
+          }
+          double qlmRe[32];
+          double qlmIm[32];
+          std::vector<double> heapRe;
+          std::vector<double> heapIm;
+          double *reRow = qlmRe;
+          double *imRow = qlmIm;
+          if (nnum > 32) {
+            heapRe.resize(static_cast<std::size_t>(nnum));
+            heapIm.resize(static_cast<std::size_t>(nnum));
+            reRow = heapRe.data();
+            imRow = heapIm.data();
+          }
+          for (int m = 0; m < nM; m++) {
+            for (int j = 0; j < nnum; j++) {
+              const std::complex<double> &z =
+                  stored[static_cast<std::size_t>(j) * static_cast<std::size_t>(nM) +
+                         static_cast<std::size_t>(m)];
+              reRow[j] = z.real();
+              imRow[j] = z.imag();
+            }
+            reAcc[m] = seams::product::reduce(reRow, nnum, redMode);
+            imAcc[m] = seams::product::reduce(imRow, nnum, redMode);
+          }
+        } else {
+          for (int j = 0; j < nnum; j++) {
+            harm(nearestI[static_cast<std::size_t>(j)]);
+            for (int m = 0; m < nM; m++) {
+              reAcc[m] += yl[static_cast<std::size_t>(m)].real();
+              imAcc[m] += yl[static_cast<std::size_t>(m)].imag();
+            }
+          }
+        }
+        if (nnum > 0) {
+          double *qRow = qFlat.data() +
+                         static_cast<std::size_t>(iatom) * static_cast<std::size_t>(qStride);
+          const double inv = 1.0 / static_cast<double>(nnum);
+          for (int m = 0; m < nM; m++) {
+            qRow[m] = reAcc[m] * inv;
+            qRow[nM + m] = imAcc[m] * inv;
+          }
+          qNorm[static_cast<std::size_t>(iatom)] =
+              seams::product::realDotValue(qRow, qRow, qStride, prodMode);
+        }
+      });
     }
-
-    // Average over the bond count
-    QlmTotal.ptq[static_cast<std::size_t>(iatom)].ylm =
-        gen::avgVector(QlmTotal.ptq[static_cast<std::size_t>(iatom)].ylm, l, nnumNeighbours);
-  } // End of looping over all iatom
-
-  // ------------------------------------------------
-  // Now that you have all qlm for the particles, find c_ij
-  for (int iatom = 0; iatom < yCloud.nop; iatom++) {
-    // if this is a slice and the particle is not in the slice then skip
-    if (isSlice && !yCloud.pts[static_cast<std::size_t>(iatom)].inSlice) {
-      continue;
-    }
-    // The same neighbours the q_lm were averaged over, so that the bond
-    // count the classification tables are written against matches
-    const std::vector<int> nearestBonds = nearestNeighbourIndices(
-        yCloud, nList, iatom, rule.coordinationNumber);
-    yCloud.pts[static_cast<std::size_t>(iatom)].c_ij.reserve(nearestBonds.size());
-    const seams::product::Mode productMode = seams::product::mode();
-    for (const int jatomIndex : nearestBonds) {
-      std::complex<double> dot_product = {0, 0};
-      std::complex<double> Inorm = {0, 0};
-      std::complex<double> Jnorm = {0, 0};
-      if (productMode == seams::product::Mode::Fp64) {
-        for (int m = 0; m < 2 * l + 1; m++) {
-          const std::complex<double> qI = QlmTotal.ptq[static_cast<std::size_t>(iatom)].ylm[static_cast<std::size_t>(m)];
-          const std::complex<double> qJ = QlmTotal.ptq[static_cast<std::size_t>(jatomIndex)].ylm[static_cast<std::size_t>(m)];
-          dot_product += qI * std::conj(qJ); // unnormalized
-          Inorm += qI * std::conj(qI);
-          Jnorm += qJ * std::conj(qJ);
-        } // end loop over m components
-      } else {
-        const auto got = seams::product::complexDot(
-            QlmTotal.ptq[static_cast<std::size_t>(iatom)].ylm.data(),
-            QlmTotal.ptq[static_cast<std::size_t>(jatomIndex)].ylm.data(), 2 * l + 1, productMode);
-        dot_product = {got.re, got.im};
-        Inorm = {got.normA, 0.0};
-        Jnorm = {got.normB, 0.0};
-      }
-      const double cij_real =
-          correlationOf(dot_product.real(), Inorm.real(), Jnorm.real());
-      molSys::Result temp_cij;
-      temp_cij.c_value = cij_real;
-      temp_cij.classifier = chill::classifyBond(cij_real, rule, closed);
-      yCloud.pts[static_cast<std::size_t>(iatom)].c_ij.push_back(temp_cij);
-    } // end loop over nearest neighbours
   }
+  errors.rethrow();
+
+#ifdef SEAMS_HAS_OPENMP
+#pragma omp parallel for schedule(static) if (nop >= 2048 && omp_get_max_threads() > 1)
+#endif
+  for (int iatom = 0; iatom < nop; iatom++) {
+    errors.run([&] {
+      if (isSlice && !yCloud.pts[static_cast<std::size_t>(iatom)].inSlice) {
+        return;
+      }
+      const std::vector<int> &nearestBonds = nearest[static_cast<std::size_t>(iatom)];
+      auto &bonds = yCloud.pts[static_cast<std::size_t>(iatom)].c_ij;
+      bonds.reserve(nearestBonds.size());
+      const double *qI =
+          qFlat.data() + static_cast<std::size_t>(iatom) * static_cast<std::size_t>(qStride);
+      const double normI = qNorm[static_cast<std::size_t>(iatom)];
+      for (const int jatomIndex : nearestBonds) {
+        if (jatomIndex < 0 || jatomIndex >= nop) {
+          continue;
+        }
+        const double *qJ = qFlat.data() + static_cast<std::size_t>(jatomIndex) *
+                                              static_cast<std::size_t>(qStride);
+        // Re(qI . conj(qJ)) = sum_m (reI*reJ + imI*imJ).
+        const double numVal =
+            seams::product::realDotValue(qI, qJ, qStride, prodMode);
+        const double normJ = qNorm[static_cast<std::size_t>(jatomIndex)];
+        const double prod = normI * normJ;
+        double cij_real = 0.0;
+        if (normI > kCancelledShell && normJ > kCancelledShell && prod > 0.0) {
+          const double denom = std::sqrt(prod);
+          if (denom > 0.0) {
+            cij_real = numVal / denom;
+            if (!std::isfinite(cij_real)) {
+              cij_real = 0.0;
+            }
+          }
+        }
+        molSys::Result temp_cij;
+        temp_cij.c_value = cij_real;
+        temp_cij.classifier = chill::classifyBond(cij_real, rule, closed);
+        bonds.push_back(temp_cij);
+      }
+    });
+  }
+  errors.rethrow();
 }
 
 chill::BondClassifier chill::chillRule() { return {-0.8, -0.2, -0.05, 4}; }

@@ -24,8 +24,6 @@
 #include <tuple>
 #include <vector>
 
-extern "C" void lc_row_set_clip_bounds(const double *lower, const double *upper);
-
 namespace {
 
 // A buffer that lives with the thread, moved onto the stack for the call so
@@ -2144,33 +2142,22 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                                         y * frameBox.xy) / frameBox.lx);
             return std::array{static_cast<int>(x), static_cast<int>(y), static_cast<int>(z)};
           };
-          struct ClipRejectGuard {
-            bool armed = false;
-            explicit ClipRejectGuard(const SearchBounds &hull) {
-              double lower[3];
-              double upper[3];
-              for (int axis = 0; axis < 3; ++axis) {
-                const double span = std::max(
-                    1.0, std::abs(hull.upper[static_cast<std::size_t>(axis)]) +
-                             std::abs(hull.lower[static_cast<std::size_t>(axis)]));
-                const double pad = 0.05 + 1e-6 * span;
-                lower[axis] = hull.lower[static_cast<std::size_t>(axis)] - pad;
-                upper[axis] = hull.upper[static_cast<std::size_t>(axis)] + pad;
-              }
-              lc_row_set_clip_bounds(lower, upper);
-              armed = true;
-            }
-            ~ClipRejectGuard() {
-              if (armed) {
-                lc_row_set_clip_bounds(nullptr, nullptr);
-              }
-            }
-            ClipRejectGuard(const ClipRejectGuard &) = delete;
-            ClipRejectGuard &operator=(const ClipRejectGuard &) = delete;
-          };
-          std::unique_ptr<ClipRejectGuard> rejectBins;
+          double clipLowerBuf[3];
+          double clipUpperBuf[3];
+          const double *clipLower = nullptr;
+          const double *clipUpper = nullptr;
           if (cont && clipper.selectiveReject()) {
-            rejectBins = std::make_unique<ClipRejectGuard>(clipper.bounds());
+            const SearchBounds &hull = clipper.bounds();
+            for (int axis = 0; axis < 3; ++axis) {
+              const double span = std::max(
+                  1.0, std::abs(hull.upper[static_cast<std::size_t>(axis)]) +
+                           std::abs(hull.lower[static_cast<std::size_t>(axis)]));
+              const double pad = 0.05 + 1e-6 * span;
+              clipLowerBuf[axis] = hull.lower[static_cast<std::size_t>(axis)] - pad;
+              clipUpperBuf[axis] = hull.upper[static_cast<std::size_t>(axis)] + pad;
+            }
+            clipLower = clipLowerBuf;
+            clipUpper = clipUpperBuf;
           }
           if (queryRows) {
             const double lowerSq = cont ? hint.searchedSq : hint.priorCutoffSq;
@@ -2200,11 +2187,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             // The full row uses the stencil tabulated when the grid was
             // built. A narrower query rebuilds that stencil per site.
             if (outer + 1e-12 >= retryGridRadius) {
-              retryGrid->for_point(site, false, consider);
+              retryGrid->for_point(site, false, clipLower, clipUpper, consider);
             } else if (inner > 0.0) {
-              retryGrid->for_point_shell(site, inner * inner, outer, false, consider);
+              retryGrid->for_point_shell(site, inner * inner, outer, false, clipLower, clipUpper,
+                                         consider);
             } else {
-              retryGrid->for_point_within(site, outer, false, consider);
+              retryGrid->for_point_within(site, outer, false, clipLower, clipUpper, consider);
             }
           } else if (singleImage) {
             for (int p = nearest.offsets[site]; p < nearest.offsets[site + 1]; ++p) {

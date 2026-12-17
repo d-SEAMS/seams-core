@@ -34,6 +34,7 @@ enum class Reduction {
   Left = 0,
   Pairwise = 1,
   Neumaier = 2,
+  Repro = 3,
 };
 
 enum class Int8Backend {
@@ -74,12 +75,15 @@ const char *reductionName(Reduction r);
 
 bool amxAvailable();
 bool vnniAvailable();
+bool rgsafemathAvailable();
+bool verifyNoFpContraction();
 
 void twoSum(double a, double b, double &s, double &e);
 void twoProd(double a, double b, double &hi, double &lo);
 
 double pairwiseSum(const double *x, int n);
 double neumaierSum(const double *x, int n);
+double reproSum(const double *x, int n);
 double leftSum(const double *x, int n);
 double reduce(const double *x, int n, Reduction r);
 
@@ -89,6 +93,7 @@ double reduce(const double *x, int n, Reduction r);
 double pairwiseBound(int n, long double absSum);
 
 RealDot realDot(const double *x, const double *y, int n, Mode m);
+double realDotValue(const double *x, const double *y, int n, Mode m);
 
 ComplexDot complexDot(const std::complex<double> *a,
                       const std::complex<double> *b, int n, Mode m);
@@ -116,6 +121,7 @@ struct GemmInfo {
   const char *backend;
   int moduli;
   int sliceWidth;
+  double maxBound;
 };
 
 GemmInfo gemm(int m, int n, int k, const double *A, int lda, const double *B,

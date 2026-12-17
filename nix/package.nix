@@ -152,8 +152,8 @@ let
     hash = "sha256-8Y9UFgj7hEiXcRNpUa0cHx6aT01QomJWCvvAuBfXya0=";
   };
   linkcellSrc = fetchzip {
-    url = "https://github.com/d-SEAMS/linkcell/archive/9235b9b757be846c44a12d810991b1739f4db9e0.tar.gz";
-    hash = "sha256-nLgwgvtShNaYHZsyph83UVfrw+KPqLYb7RcDbLad4OE=";
+    url = "https://github.com/d-SEAMS/linkcell/archive/refs/tags/v0.8.6.tar.gz";
+    hash = "sha256-n1PfQW/IyH3YmoIkevhFicVlLxMHIlb1PguflLt75dI=";
   };
   vesinSrc = fetchzip {
     url = "https://github.com/Luthaf/vesin/archive/refs/tags/v0.5.7.tar.gz";
@@ -224,17 +224,6 @@ stdenv.mkDerivation (finalAttrs: {
     cp -R ${linkcellSrc} subprojects/linkcell
     cp -R ${vesinSrc} subprojects/vesin
     chmod -R u+w subprojects/minimage subprojects/linkcell subprojects/vesin
-    # linkcell's cargo tests check a two-worker pool. Nix's check hook
-    # sets OMP_NUM_THREADS=1, so this patch pins that environment to 2.
-    # It also turns debuginfo off on the opt-level 3 test profile. That
-    # profile keeps debug assertions. Full debuginfo compiles past the
-    # 300s meson budget on a busy machine.
-    # Remove when pin >= the linkcell commit that sets both on cargo-tests.
-    # patch -N skips a hunk that is already applied. The dry run keeps a
-    # second pass from failing the script.
-    if patch -N --dry-run -d subprojects/linkcell -p1 < subprojects/packagefiles/linkcell-omp-test.patch >/dev/null; then
-      patch -N -d subprojects/linkcell -p1 < subprojects/packagefiles/linkcell-omp-test.patch
-    fi
     cp -R subprojects/packagefiles/vesin/. subprojects/vesin/
     patch -d subprojects/vesin -p1 < subprojects/packagefiles/vesin-null-reset.patch
     mkdir -p docs/.cache/figshare-11448702

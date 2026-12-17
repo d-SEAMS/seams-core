@@ -27,6 +27,7 @@ post_bump_hooks = [
 feat = { changelog_title = "Added" }
 fix = { changelog_title = "Fixed" }
 perf = { changelog_title = "Changed" }
+bench = { changelog_title = "Changed" }
 refactor = { changelog_title = "Changed" }
 docs = { changelog_title = "Changed" }
 test = { changelog_title = "Changed" }
@@ -36,3 +37,7 @@ chore = { changelog_title = "Changed" }
 style = { changelog_title = "Changed" }
 revert = { changelog_title = "Changed" }
 release = { changelog_title = "Changed" }
+
+[changelog]
+path = "CHANGELOG.md"
+authors = [{ username = "HaoZeke", signature = "Rohit Goswami" }]

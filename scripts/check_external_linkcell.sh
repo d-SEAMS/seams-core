@@ -63,6 +63,7 @@ meson setup "$seams_build" "$root" \
   -Dwith_gromacs=disabled -Dwith_openmm=disabled \
   -Dwith_plumed=disabled -Dwith_gpulite=disabled \
   -Dwith_readcon=disabled -Dwith_minimage=disabled \
+  -Dwith_rgsafemath=disabled \
   -Dwith_blas=disabled -Dwith_ira=disabled \
   -Dwith_spglib=disabled -Dwith_nauty=disabled \
   -Dwith_sphericart=disabled -Dwith_backward=disabled \

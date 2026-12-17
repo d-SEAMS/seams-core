@@ -113,6 +113,10 @@ if [[ -n ${READCON_DB_SRC:-} ]]; then
   mkdir -p "$lic/readcon-db"
   cp "$READCON_DB_SRC/LICENSE" "$lic/readcon-db/LICENSE"
 fi
+if [[ -n ${RGSAFEMATH_SRC:-} && -f $RGSAFEMATH_SRC/LICENSE ]]; then
+  mkdir -p "$lic/rgsafemath"
+  cp "$RGSAFEMATH_SRC/LICENSE" "$lic/rgsafemath/LICENSE"
+fi
 if [[ ! -f $lic/readcon-core/LICENSE || ! -f $lic/readcon-db/LICENSE ]]; then
   printf '%s\n' "readcon licence texts were not copied" >&2
   exit 1

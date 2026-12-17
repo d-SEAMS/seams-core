@@ -8,7 +8,7 @@
   "version": "2.17.0",
   "_cog_version_end": "[[[end]]]",
   "_cog_date": "[[[cog import seams_version as v; cog.outl(f'  \"datePublished\": \"{v.RELEASE_DATE}\",')]]]",
-  "datePublished": "2026-12-08",
+  "datePublished": "2026-12-14",
   "_cog_date_end": "[[[end]]]",
   "license": "https://spdx.org/licenses/MIT",
   "codeRepository": "https://github.com/d-SEAMS/seams-core",

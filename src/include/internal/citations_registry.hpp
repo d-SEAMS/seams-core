@@ -26,7 +26,11 @@ enum class CiteKey : std::size_t {
     FranzblauRings = 4,
     LuzarChandler = 5,
     Voropp = 6,
-    Count = 7
+    Rgsafemath = 7,
+    OgitaRumpOishi2005 = 8,
+    Ozaki2026Scheme2 = 9,
+    DemmelNguyen2015 = 10,
+    Count = 11
 };
 
 struct CitationEntry {
@@ -39,7 +43,7 @@ struct CitationEntry {
     bool always;
 };
 
-inline constexpr std::array<CitationEntry, 7> kEntries = {{
+inline constexpr std::array<CitationEntry, 11> kEntries = {{
     CitationEntry{
         "dseams_jcim2020",
         "d-SEAMS (2020)",
@@ -103,6 +107,42 @@ inline constexpr std::array<CitationEntry, 7> kEntries = {{
         false,
         false,
     },
+    CitationEntry{
+        "rgsafemath",
+        "rgsafemath (2026)",
+        "",
+        "Goswami, rgsafemath: Certified Compensated Floating-Point, Ozaki Scheme II, and Sollya Elementary Kernels (https://rgsafemath.rgoswami.me)",
+        "@misc{goswami2026rgsafemath,\n  author       = {Goswami, Rohit},\n  title        = {rgsafemath: Certified Compensated Floating-Point, Ozaki Scheme II, and Sollya Elementary Kernels [software]},\n  year         = {2026},\n  howpublished = {\\url{https://rgsafemath.rgoswami.me}}\n}",
+        true,
+        false,
+    },
+    CitationEntry{
+        "ogita_rump_oishi_2005",
+        "Ogita, Rump & Oishi (2005)",
+        "10.1137/030601818",
+        "Ogita, Rump & Oishi, SIAM J. Sci. Comput. 26(6), 1955-1988 (2005)",
+        "@article{ogitaAccurateSumDot2005,\n  author  = {Ogita, Takeshi and Rump, Siegfried M. and Oishi, Shin'ichi},\n  title   = {Accurate Sum and Dot Product},\n  journal = {SIAM Journal on Scientific Computing},\n  volume  = {26},\n  number  = {6},\n  pages   = {1955--1988},\n  year    = {2005},\n  doi     = {10.1137/030601818}\n}",
+        false,
+        false,
+    },
+    CitationEntry{
+        "ozaki_2026_scheme2",
+        "Ozaki, Uchino & Imamura (2026)",
+        "10.1177/10943420261467787",
+        "Ozaki, Uchino & Imamura, Int. J. High Perform. Comput. Appl. (2026)",
+        "@article{ozakiSchemeII2026,\n  author  = {Ozaki, Katsuhisa and Uchino, Yuki and Imamura, Toshiyuki},\n  title   = {Ozaki scheme {II}: A {GEMM}-oriented emulation of floating-point matrix multiplication using an integer modular technique},\n  journal = {The International Journal of High Performance Computing Applications},\n  year    = {2026},\n  doi     = {10.1177/10943420261467787}\n}",
+        false,
+        false,
+    },
+    CitationEntry{
+        "demmel_nguyen_2015",
+        "Demmel & Nguyen (2015)",
+        "10.1109/TC.2014.2345391",
+        "Demmel & Nguyen, IEEE Trans. Comput. 64(7), 2060-2070 (2015)",
+        "@article{demmelParallelReproducibleSummation2015,\n  author  = {Demmel, James and Nguyen, Hong Diep},\n  title   = {Parallel Reproducible Summation},\n  journal = {IEEE Transactions on Computers},\n  volume  = {64},\n  number  = {7},\n  pages   = {2060--2070},\n  year    = {2015},\n  doi     = {10.1109/TC.2014.2345391}\n}",
+        false,
+        false,
+    },
 }};
 
 inline constexpr std::string_view kSoftware = "d-SEAMS";
@@ -119,8 +159,8 @@ public:
 
     void cite(CiteKey key) noexcept {
         const auto idx = static_cast<std::size_t>(key);
-        if (idx >= 7) return;
-        if constexpr (7 <= 64) {
+        if (idx >= 11) return;
+        if constexpr (11 <= 64) {
             mask_.fetch_or(std::uint64_t{1} << idx, std::memory_order_relaxed);
         } else {
             std::lock_guard<std::mutex> lock(mu_);
@@ -130,9 +170,9 @@ public:
 
     void reset() noexcept {
         mask_.store(kAlwaysMask, std::memory_order_relaxed);
-        if constexpr (7 > 64) {
+        if constexpr (11 > 64) {
             std::lock_guard<std::mutex> lock(mu_);
-            for (std::size_t i = 0; i < 7; ++i) {
+            for (std::size_t i = 0; i < 11; ++i) {
                 extra_[i] = kEntries[i].always;
             }
         }
@@ -140,8 +180,8 @@ public:
 
     bool is_cited(CiteKey key) const noexcept {
         const auto idx = static_cast<std::size_t>(key);
-        if (idx >= 7) return false;
-        if constexpr (7 <= 64) {
+        if (idx >= 11) return false;
+        if constexpr (11 <= 64) {
             return (mask_.load(std::memory_order_relaxed) & (std::uint64_t{1} << idx)) != 0;
         } else {
             std::lock_guard<std::mutex> lock(mu_);
@@ -151,12 +191,12 @@ public:
 
     std::vector<const CitationEntry*> active_entries() const {
         std::vector<const CitationEntry*> out;
-        for (std::size_t i = 0; i < 7; ++i) {
+        for (std::size_t i = 0; i < 11; ++i) {
             if (is_cited(static_cast<CiteKey>(i)) && kEntries[i].always) {
                 out.push_back(&kEntries[i]);
             }
         }
-        for (std::size_t i = 0; i < 7; ++i) {
+        for (std::size_t i = 0; i < 11; ++i) {
             if (is_cited(static_cast<CiteKey>(i)) && !kEntries[i].always) {
                 out.push_back(&kEntries[i]);
             }
@@ -232,14 +272,14 @@ private:
     static constexpr std::uint64_t kAlwaysMask = 1ULL;
 
     Registry() : mask_(kAlwaysMask) {
-        for (std::size_t i = 0; i < 7; ++i) {
+        for (std::size_t i = 0; i < 11; ++i) {
             extra_[i] = kEntries[i].always;
         }
     }
 
     std::atomic<std::uint64_t> mask_;
     mutable std::mutex mu_;
-    std::array<bool, 7> extra_{};
+    std::array<bool, 11> extra_{};
 };
 
 inline void please_cite(CiteKey key) noexcept {

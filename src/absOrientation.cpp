@@ -142,17 +142,27 @@ Eigen::MatrixXd absor::calcMatrixS(const Eigen::MatrixXd &centeredRefPnts,
     return centeredTargetPnts.transpose() * centeredRefPnts;
   }
   Eigen::MatrixXd S(dim, dim);
-  std::vector<double> left(static_cast<std::size_t>(nop));
-  std::vector<double> right(static_cast<std::size_t>(nop));
+  double stackLeft[64];
+  double stackRight[64];
+  std::vector<double> heapLeft;
+  std::vector<double> heapRight;
+  double *left = stackLeft;
+  double *right = stackRight;
+  if (nop > 64) {
+    heapLeft.resize(static_cast<std::size_t>(nop));
+    heapRight.resize(static_cast<std::size_t>(nop));
+    left = heapLeft.data();
+    right = heapRight.data();
+  }
   for (int i = 0; i < dim; i++) {
     for (int t = 0; t < nop; t++) {
-      left[static_cast<std::size_t>(t)] = centeredTargetPnts(t, i);
+      left[t] = centeredTargetPnts(t, i);
     }
     for (int j = 0; j < dim; j++) {
       for (int t = 0; t < nop; t++) {
-        right[static_cast<std::size_t>(t)] = centeredRefPnts(t, j);
+        right[t] = centeredRefPnts(t, j);
       }
-      S(i, j) = seams::product::realDot(left.data(), right.data(), nop, productMode).value;
+      S(i, j) = seams::product::realDotValue(left, right, nop, productMode);
     }
   }
   return S;

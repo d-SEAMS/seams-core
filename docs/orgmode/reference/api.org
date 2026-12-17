@@ -235,3 +235,17 @@ pkg-config ~rgdesc~ or ~subprojects/rgdesc.wrap~), ~seams_soap_spectrum~ in
 through ~rgdesc.hpp~ with species-resolved GTO radial channels and smooth
 cutoff windows. Query the output width by passing a null output buffer before
 filling the caller's contiguous ~double~ array.
+
+* Certified floating-point arithmetic via rgsafemath
+
+When built with ~-Dwith_rgsafemath=auto~ or ~enabled~ (~SEAMS_HAS_RGSAFEMATH=1~,
+resolved from pkg-config ~rgsafemath~ or ~subprojects/rgsafemath.wrap~ from
+[[https://rgsafemath.rgoswami.me][rgsafemath]]), compensated dot products
+(~SEAMS_PRODUCT=dot2~), Residue Number System Ozaki Scheme II dot products and
+matrix products (~SEAMS_PRODUCT=ozaki2~), compensated summation
+(~SEAMS_SUM=neumaier~), and order-independent reproducible summation
+(~SEAMS_SUM=repro~) delegate to ~rgsafemath~ with outward-rounded error
+certificates while leaving the default ~SEAMS_PRODUCT=fp64~ / ~SEAMS_SUM=left~
+paths untouched. Check runtime support via ~seams --features~ (~rgsafemath~)
+and suppress automatic runtime bibliography notices with ~--no-cite~ or
+~DSEAMS_NO_CITE=1~.

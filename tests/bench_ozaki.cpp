@@ -381,7 +381,78 @@ int main(int argc, char **argv) {
                  jsonNum(fp.median, a, 64), jsonNum(d2.median, b, 64), jsonNum(o1.median, c, 64),
                  jsonNum(o2.median, d, 64));
   }
-  std::fprintf(out, "\n  ]\n}\n");
+  std::fprintf(out, "\n  ],\n");
+
+  constexpr int nRed = 1 << 16;
+  std::vector<double> xs(static_cast<std::size_t>(nRed));
+  for (int i = 0; i < nRed; i++) {
+    xs[static_cast<std::size_t>(i)] = 0.125 * ((i % 5) - 2) * ((i % 17) - 8);
+  }
+  xs[0] = 1e16;
+  xs[1] = -1e16;
+  xs[2] = 1.0;
+  xs[3] = 1e-8;
+  auto perSec = [](const Stats &s, int count) {
+    return s.median > 0.0 ? static_cast<double>(count) * 1000.0 / s.median : 0.0;
+  };
+  const auto left = time11([&] {
+    const double acc = seams::product::leftSum(xs.data(), nRed);
+    if (acc == 1e300) {
+      std::fprintf(stderr, "unreachable\n");
+    }
+  });
+  const auto pair = time11([&] {
+    const double acc = seams::product::pairwiseSum(xs.data(), nRed);
+    if (acc == 1e300) {
+      std::fprintf(stderr, "unreachable\n");
+    }
+  });
+  const auto neu = time11([&] {
+    const double acc = seams::product::neumaierSum(xs.data(), nRed);
+    if (acc == 1e300) {
+      std::fprintf(stderr, "unreachable\n");
+    }
+  });
+  const auto repro = time11([&] {
+    const double acc = seams::product::reproSum(xs.data(), nRed);
+    if (acc == 1e300) {
+      std::fprintf(stderr, "unreachable\n");
+    }
+  });
+  const double base[] = {1e16, 1.0, -1e16, 1e-8, -1.0, 0.5, 1e-16, 3.0, -2.5, 4.0};
+  const int perms[10][10] = {
+      {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, {9, 8, 7, 6, 5, 4, 3, 2, 1, 0},
+      {2, 0, 3, 1, 5, 4, 8, 7, 9, 6}, {3, 2, 1, 0, 7, 6, 5, 4, 9, 8},
+      {1, 3, 5, 7, 9, 0, 2, 4, 6, 8}, {8, 6, 4, 2, 0, 9, 7, 5, 3, 1},
+      {4, 5, 6, 7, 0, 1, 2, 3, 8, 9}, {9, 0, 8, 1, 7, 2, 6, 3, 5, 4},
+      {5, 4, 3, 2, 1, 0, 9, 8, 7, 6}, {2, 3, 0, 1, 6, 7, 4, 5, 9, 8},
+  };
+  const double ref = seams::product::reproSum(base, 10);
+  bool bitSame = true;
+  for (const auto &perm : perms) {
+    double shuffled[10];
+    for (int i = 0; i < 10; i++) {
+      shuffled[i] = base[perm[i]];
+    }
+    if (seams::product::reproSum(shuffled, 10) != ref) {
+      bitSame = false;
+    }
+  }
+  char a[64], b[64], c[64], d[64], e[64], f[64], g[64], h[64];
+  std::fprintf(out, "  \"reductions\": {\n");
+  std::fprintf(out, "    \"n\": %d,\n", nRed);
+  std::fprintf(out,
+               "    \"left_median_ms\": %s, \"left_per_s\": %s,\n"
+               "    \"pairwise_median_ms\": %s, \"pairwise_per_s\": %s,\n"
+               "    \"neumaier_median_ms\": %s, \"neumaier_per_s\": %s,\n"
+               "    \"repro_median_ms\": %s, \"repro_per_s\": %s,\n"
+               "    \"repro_bit_identical_across_permutations\": %s\n",
+               jsonNum(left.median, a, 64), jsonNum(perSec(left, nRed), b, 64),
+               jsonNum(pair.median, c, 64), jsonNum(perSec(pair, nRed), d, 64),
+               jsonNum(neu.median, e, 64), jsonNum(perSec(neu, nRed), f, 64),
+               jsonNum(repro.median, g, 64), jsonNum(perSec(repro, nRed), h, 64),
+               bitSame ? "true" : "false");
+  std::fprintf(out, "  }\n}\n");
   std::fclose(out);
   (void)trajDir;
   seams::product::setMode(seams::product::Mode::Fp64);

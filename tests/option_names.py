@@ -159,7 +159,10 @@ def main() -> int:
     for project, options in sorted(listed.items()):
         if project in third_party:
             continue
-        src = root / wrap_directory(root, project) / "meson_options.txt"
+        sub_dir = root / wrap_directory(root, project)
+        src = sub_dir / "meson_options.txt"
+        if not src.is_file():
+            src = sub_dir / "meson.options"
         if not src.is_file():
             if options and not options <= top_level_options:
                 # Non-empty, and not this project's own option names, so

@@ -30,6 +30,10 @@
 #include <cblas.h>
 #endif
 
+#if defined(SEAMS_HAS_RGSAFEMATH)
+#include <rgsafemath.hpp>
+#endif
+
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #include <immintrin.h>
 #endif
@@ -129,16 +133,26 @@ struct DD {
 };
 
 inline DD twoSum(double a, double b) {
+#if defined(SEAMS_HAS_RGSAFEMATH)
+  const auto p = rgsafemath::two_sum_inline(a, b);
+  return {p.hi, p.lo};
+#else
   const double s = a + b;
   const double v = s - a;
   const double e = (a - (s - v)) + (b - v);
   return {s, e};
+#endif
 }
 
 inline DD twoProd(double a, double b) {
+#if defined(SEAMS_HAS_RGSAFEMATH)
+  const auto p = rgsafemath::two_prod_fma_inline(a, b);
+  return {p.hi, p.lo};
+#else
   const double p = a * b;
   const double e = std::fma(a, b, -p);
   return {p, e};
+#endif
 }
 
 inline DD ddAdd(DD a, DD b) {

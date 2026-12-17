@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main, develop, "release/**"]
 
+permissions:
+  contents: read
+
 jobs:
   dist-offline:
     runs-on: ubuntu-24.04
@@ -30,8 +33,8 @@ jobs:
           export RUSTUP_HOME="$RUNNER_TEMP/rustup"
           "$RUNNER_TEMP/rustup-init" -y --default-toolchain none --profile minimal
           . "$CARGO_HOME/env"
-          rustup toolchain install 1.88.0 --profile minimal
-          rustup default 1.88.0
+          rustup toolchain install 1.89.0 --profile minimal
+          rustup default 1.89.0
           meson subprojects download
           meson setup build-dist -Dwith_tests=false -Dwith_chemfiles=disabled
           meson dist -C build-dist --include-subprojects --formats gztar --no-tests

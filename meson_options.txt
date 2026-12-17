@@ -50,6 +50,8 @@ option('use_vendored_chemfiles', type: 'feature', value: 'auto',
 option('with_linkcell', type: 'feature', value: 'enabled', description: 'Deprecated: linkcell is always required; disabled is an error')
 option('with_minimage', type: 'feature', value: 'auto', description: 'Euclidean minimum-image geometry')
 option('with_rgdesc', type: 'feature', value: 'auto', description: 'Differentiable SOAP/ACE/Steinhardt descriptors via rgdesc C ABI')
+option('with_rgsafemath', type: 'feature', value: 'auto',
+  description: 'Certified compensated summation, Dot2, Ozaki-II, and rank-invariant reductions via rgsafemath')
 option('paper_full', type: 'boolean', value: false,
   description: 'Run the full paper Snakemake tutorials. Off by default; those tests exit 77 until this is enabled')
 option('with_blas', type: 'feature', value: 'auto',

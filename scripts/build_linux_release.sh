@@ -150,7 +150,7 @@ curl --proto '=https' --tlsv1.2 -fsS \
   https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init
 echo "${rustup_sha256}  $work/rustup-init" | sha256sum -c -
 chmod +x "$work/rustup-init"
-"$work/rustup-init" -y --default-toolchain 1.88.0 --profile minimal
+"$work/rustup-init" -y --default-toolchain 1.89.0 --profile minimal
 # rustup writes this file.
 . "$CARGO_HOME/env"
 printf '%s\n' "rustc: $(rustc --version)"
@@ -162,6 +162,7 @@ export SEAMS_WITH_READCON=enabled
 
 EIGEN_SRC=$eigen_src \
   LINKCELL_SRC=$src/subprojects/linkcell \
+  RGSAFEMATH_SRC=$src/subprojects/rgsafemath \
   READCON_CORE_SRC=$src/subprojects/readcon-core \
   READCON_DB_SRC=$src/subprojects/readcon-db \
   bash "$root/scripts/finish_libseams_prefix.sh" "$prefix"

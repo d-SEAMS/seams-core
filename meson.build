@@ -518,7 +518,10 @@ linkcell_dep = dependency('linkcell', version: '>=0.7.0', required: false,
 _linkcell_row_probe = '''
 #include <linkcell.h>
 int main() {
-  return lc_row_point_shell(nullptr, 0, 0.0, 1.0, 0, nullptr, nullptr);
+  return lc_row_point_shell(nullptr, 0, 0.0, 1.0, 0, nullptr, nullptr) +
+         lc_row_point_clip(nullptr, 0, 0, nullptr, nullptr, nullptr, nullptr) +
+         lc_row_point_within_clip(nullptr, 0, 1.0, 0, nullptr, nullptr, nullptr, nullptr) +
+         lc_row_point_shell_clip(nullptr, 0, 0.0, 1.0, 0, nullptr, nullptr, nullptr, nullptr);
 }
 '''
 if not linkcell_dep.found() or not cppc.links(
@@ -571,6 +574,23 @@ rgdesc_dep = dependency('rgdesc', version: '>=0.1.0', required: get_option('with
 if rgdesc_dep.found()
   _deps += [rgdesc_dep]
   _args += ['-DSEAMS_HAS_RGDESC=1']
+endif
+
+rgsafemath_dep = dependency(
+  'rgsafemath',
+  version: '>=0.5.1',
+  required: get_option('with_rgsafemath'),
+  fallback: ['rgsafemath', 'rgsafemath_dep'],
+  default_options: [
+    'build_tests=false',
+    'build_fortran=false',
+    'with_highway=disabled',
+    'with_par=false',
+  ],
+)
+if rgsafemath_dep.found()
+  _deps += [rgsafemath_dep]
+  _args += ['-DSEAMS_HAS_RGSAFEMATH=1']
 endif
 
 chemfiles_libdir = ''
@@ -1237,6 +1257,7 @@ summary({
   'IRA/SOFI shape matching (libira)': ira_found,
   'Cartesian Ylm (sphericart)': sphericart_found,
   'Cage certificates (nauty)': nauty_found,
+  'Certified FP / Ozaki-II (rgsafemath)': rgsafemath_dep.found(),
 }, section: 'Optional backends', bool_yn: true)
 
 if not readcon_dep.found()
@@ -3010,31 +3031,33 @@ if get_option('with_tests')
   _untracked_py = find_program('python3', required: true)
   _untracked_meson = find_program('meson')
   if not meson.is_subproject()
-    _git = find_program('git', required: true)
-    _untracked_state = meson.project_build_root() / 'source-tree-untracked'
-    foreach _mode : [['snapshot', 100000], ['check', -100000]]
-      test('source_tree_untracked_' + _mode[0], _untracked_py,
-        args: [meson.project_source_root() / 'tests' / 'source_tree_untracked.py',
-          _mode[0], _git.full_path(), meson.project_source_root(), _untracked_state,
-          meson.project_build_root()],
-        priority: _mode[1],
-        is_parallel: false,
+    _git = find_program('git', required: false)
+    if _git.found()
+      _untracked_state = meson.project_build_root() / 'source-tree-untracked'
+      foreach _mode : [['snapshot', 100000], ['check', -100000]]
+        test('source_tree_untracked_' + _mode[0], _untracked_py,
+          args: [meson.project_source_root() / 'tests' / 'source_tree_untracked.py',
+            _mode[0], _git.full_path(), meson.project_source_root(), _untracked_state,
+            meson.project_build_root()],
+          priority: _mode[1],
+          is_parallel: false,
+          timeout: 60)
+      endforeach
+      test('source_tree_untracked_selftest', _untracked_py,
+        args: [meson.project_source_root() / 'tests' / 'source_tree_untracked_selftest.py', _git.full_path()],
         timeout: 60)
-    endforeach
-    test('source_tree_untracked_selftest', _untracked_py,
-      args: [meson.project_source_root() / 'tests' / 'source_tree_untracked_selftest.py', _git.full_path()],
-      timeout: 60)
-    test('source_tree_untracked_parallel', _untracked_py,
-      args: [meson.project_source_root() / 'tests' / 'source_tree_untracked_parallel.py',
-        _untracked_meson.full_path(), meson.project_source_root(), meson.global_build_root(),
-        meson.project_name()],
-      is_parallel: false,
-      timeout: 300)
-    test('source_tree_untracked_not_in_subproject', _untracked_py,
-      args: [meson.project_source_root() / 'tests' / 'subproject_consumer.py', 'source-tree-hidden',
-        _untracked_meson.full_path(), meson.project_source_root(), meson.global_build_root(),
-        '', meson.current_build_dir() / 'source-tree-hidden'],
-      timeout: 600)
+      test('source_tree_untracked_parallel', _untracked_py,
+        args: [meson.project_source_root() / 'tests' / 'source_tree_untracked_parallel.py',
+          _untracked_meson.full_path(), meson.project_source_root(), meson.global_build_root(),
+          meson.project_name()],
+        is_parallel: false,
+        timeout: 300)
+      test('source_tree_untracked_not_in_subproject', _untracked_py,
+        args: [meson.project_source_root() / 'tests' / 'subproject_consumer.py', 'source-tree-hidden',
+          _untracked_meson.full_path(), meson.project_source_root(), meson.global_build_root(),
+          '', meson.current_build_dir() / 'source-tree-hidden'],
+        timeout: 600)
+    endif
   endif
   test('with_tests_false_registers_none', _untracked_py,
     args: [meson.project_source_root() / 'tests' / 'subproject_consumer.py', 'with-tests-false',

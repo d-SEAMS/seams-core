@@ -30,6 +30,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <numeric>
 #include <vector>
@@ -472,8 +473,16 @@ void qlmOneAtomDrPairwise(int iatom, int orderL, const double *dr,
   }
   const int j0 = offsets[iatom];
   const int j1 = offsets[iatom + 1];
-  std::vector<double> bonds;
-  bonds.reserve(static_cast<std::size_t>(std::max(0, j1 - j0)) * static_cast<std::size_t>(nComp) * 2);
+  const int maxBonds = std::max(0, j1 - j0);
+  const std::size_t stride = static_cast<std::size_t>(nComp) * 2;
+  // Stack scratch for typical coordination shells (<= 32 bonds, l <= 8 -> <= 34 doubles/bond).
+  double stackBonds[32 * 34];
+  std::vector<double> heapBonds;
+  double *bondsBuf = stackBonds;
+  if (maxBonds > 32) {
+    heapBonds.resize(static_cast<std::size_t>(maxBonds) * stride);
+    bondsBuf = heapBonds.data();
+  }
   int nUsed = 0;
   for (int p = j0; p < j1; p++) {
     double tmp[34] = {};
@@ -483,25 +492,30 @@ void qlmOneAtomDrPairwise(int iatom, int orderL, const double *dr,
     if (one == 0) {
       continue;
     }
-    bonds.insert(bonds.end(), tmp, tmp + nComp * 2);
+    std::memcpy(bondsBuf + static_cast<std::size_t>(nUsed) * stride, tmp,
+                stride * sizeof(double));
     ++nUsed;
   }
   if (nUsed == 0) {
     return;
   }
-  std::vector<double> comp(static_cast<std::size_t>(nUsed));
+  double stackComp[64];
+  std::vector<double> heapComp;
+  double *comp = stackComp;
+  if (nUsed > 64) {
+    heapComp.resize(static_cast<std::size_t>(nUsed));
+    comp = heapComp.data();
+  }
+  const auto red = seams::product::reduction();
   for (int m = 0; m < nComp; m++) {
     for (int t = 0; t < nUsed; t++) {
-      comp[static_cast<std::size_t>(t)] = bonds[static_cast<std::size_t>(t) * static_cast<std::size_t>(nComp) * 2 + static_cast<std::size_t>(2 * m)];
+      comp[t] = bondsBuf[static_cast<std::size_t>(t) * stride + static_cast<std::size_t>(2 * m)];
     }
-    qlmInterleaved[2 * (row + m)] =
-        seams::product::reduce(comp.data(), nUsed, seams::product::reduction());
+    qlmInterleaved[2 * (row + m)] = seams::product::reduce(comp, nUsed, red);
     for (int t = 0; t < nUsed; t++) {
-      comp[static_cast<std::size_t>(t)] =
-          bonds[static_cast<std::size_t>(t) * static_cast<std::size_t>(nComp) * 2 + static_cast<std::size_t>(2 * m) + 1];
+      comp[t] = bondsBuf[static_cast<std::size_t>(t) * stride + static_cast<std::size_t>(2 * m) + 1];
     }
-    qlmInterleaved[2 * (row + m) + 1] =
-        seams::product::reduce(comp.data(), nUsed, seams::product::reduction());
+    qlmInterleaved[2 * (row + m) + 1] = seams::product::reduce(comp, nUsed, red);
   }
   const double inv = 1.0 / static_cast<double>(nUsed);
   for (int m = 0; m < nComp; m++) {
@@ -744,9 +758,11 @@ void runPass2(const NeighbourCSR &g, int orderL, int begin, int end,
       constexpr double pi = 3.14159265358979323846;
       const double prefactor = 4.0 * pi / (2.0 * orderL + 1.0);
       const int row = i * nComp;
-      const auto norm = seams::product::realDot(qlm.data() + 2 * row, qlm.data() + 2 * row,
-                                                2 * nComp, seams::product::mode());
-      ql[static_cast<size_t>(i)] = std::sqrt(prefactor * norm.value);
+      const auto pmode = seams::product::mode();
+      const auto red = seams::product::reduction();
+      const double normVal = seams::product::realDotValue(
+          qlm.data() + 2 * row, qlm.data() + 2 * row, 2 * nComp, pmode);
+      ql[static_cast<size_t>(i)] = std::sqrt(prefactor * normVal);
       const int j0 = g.offsets[static_cast<size_t>(i)];
       const int j1 = g.offsets[static_cast<size_t>(i) + 1];
       if (j0 == j1) {
@@ -754,22 +770,31 @@ void runPass2(const NeighbourCSR &g, int orderL, int begin, int end,
         return;
       }
       const int nContrib = 1 + (j1 - j0);
-      std::vector<double> comp(static_cast<size_t>(nContrib));
-      std::vector<double> bar(static_cast<size_t>(2 * nComp));
+      double stackComp[64];
+      std::vector<double> heapComp;
+      double *comp = stackComp;
+      if (nContrib > 64) {
+        heapComp.resize(static_cast<size_t>(nContrib));
+        comp = heapComp.data();
+      }
+      double stackBar[64];
+      std::vector<double> heapBar;
+      double *bar = stackBar;
+      if (2 * nComp > 64) {
+        heapBar.resize(static_cast<size_t>(2 * nComp));
+        bar = heapBar.data();
+      }
+      const double invContrib = 1.0 / static_cast<double>(nContrib);
       for (int m = 0; m < 2 * nComp; m++) {
         comp[0] = qlm[static_cast<size_t>(2 * row + m)];
         for (int p = j0; p < j1; p++) {
           const int jatom = g.cols[static_cast<size_t>(p)];
-          comp[static_cast<size_t>(1 + (p - j0))] =
-              qlm[static_cast<size_t>(2 * (jatom * nComp) + m)];
+          comp[1 + (p - j0)] = qlm[static_cast<size_t>(2 * (jatom * nComp) + m)];
         }
-        bar[static_cast<size_t>(m)] =
-            seams::product::reduce(comp.data(), nContrib, seams::product::reduction()) /
-            static_cast<double>(nContrib);
+        bar[m] = seams::product::reduce(comp, nContrib, red) * invContrib;
       }
-      const auto barNorm = seams::product::realDot(bar.data(), bar.data(), 2 * nComp,
-                                                   seams::product::mode());
-      qlBar[static_cast<size_t>(i)] = std::sqrt(prefactor * barNorm.value);
+      const double barNormVal = seams::product::realDotValue(bar, bar, 2 * nComp, pmode);
+      qlBar[static_cast<size_t>(i)] = std::sqrt(prefactor * barNormVal);
     });
   }
   errors.rethrow();

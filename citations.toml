@@ -133,3 +133,72 @@ bibtex = '''@article{rycroftVoro2009,
   pages   = {041111},
   doi     = {10.1063/1.3215722}
 }'''
+
+[[entries]]
+key = "rgsafemath"
+label = "rgsafemath (2026)"
+own = true
+always = false
+doi = ""
+citation = "Goswami, rgsafemath: Certified Compensated Floating-Point, Ozaki Scheme II, and Sollya Elementary Kernels (https://rgsafemath.rgoswami.me)"
+trigger = "Compensated EFT (Dot2/Sum2), Ozaki Scheme II, and rank-invariant reproducible reductions"
+bibtex = '''@misc{goswami2026rgsafemath,
+  author       = {Goswami, Rohit},
+  title        = {rgsafemath: Certified Compensated Floating-Point, Ozaki Scheme II, and Sollya Elementary Kernels [software]},
+  year         = {2026},
+  howpublished = {\url{https://rgsafemath.rgoswami.me}}
+}'''
+
+[[entries]]
+key = "ogita_rump_oishi_2005"
+label = "Ogita, Rump & Oishi (2005)"
+own = false
+always = false
+doi = "10.1137/030601818"
+citation = "Ogita, Rump & Oishi, SIAM J. Sci. Comput. 26(6), 1955-1988 (2005)"
+trigger = "Compensated EFT reductions (Sum2, Dot2)"
+bibtex = '''@article{ogitaAccurateSumDot2005,
+  author  = {Ogita, Takeshi and Rump, Siegfried M. and Oishi, Shin'ichi},
+  title   = {Accurate Sum and Dot Product},
+  journal = {SIAM Journal on Scientific Computing},
+  volume  = {26},
+  number  = {6},
+  pages   = {1955--1988},
+  year    = {2005},
+  doi     = {10.1137/030601818}
+}'''
+
+[[entries]]
+key = "ozaki_2026_scheme2"
+label = "Ozaki, Uchino & Imamura (2026)"
+own = false
+always = false
+doi = "10.1177/10943420261467787"
+citation = "Ozaki, Uchino & Imamura, Int. J. High Perform. Comput. Appl. (2026)"
+trigger = "Ozaki Scheme II CRT matrix multiplication and inner products"
+bibtex = '''@article{ozakiSchemeII2026,
+  author  = {Ozaki, Katsuhisa and Uchino, Yuki and Imamura, Toshiyuki},
+  title   = {Ozaki scheme {II}: A {GEMM}-oriented emulation of floating-point matrix multiplication using an integer modular technique},
+  journal = {The International Journal of High Performance Computing Applications},
+  year    = {2026},
+  doi     = {10.1177/10943420261467787}
+}'''
+
+[[entries]]
+key = "demmel_nguyen_2015"
+label = "Demmel & Nguyen (2015)"
+own = false
+always = false
+doi = "10.1109/TC.2014.2345391"
+citation = "Demmel & Nguyen, IEEE Trans. Comput. 64(7), 2060-2070 (2015)"
+trigger = "Rank- and permutation-invariant reproducible summation (ReproAcc)"
+bibtex = '''@article{demmelParallelReproducibleSummation2015,
+  author  = {Demmel, James and Nguyen, Hong Diep},
+  title   = {Parallel Reproducible Summation},
+  journal = {IEEE Transactions on Computers},
+  volume  = {64},
+  number  = {7},
+  pages   = {2060--2070},
+  year    = {2015},
+  doi     = {10.1109/TC.2014.2345391}
+}'''

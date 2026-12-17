@@ -763,6 +763,16 @@ void printFeatures(std::ostream &os) {
 #else
   line("nauty", false);
 #endif
+#ifdef SEAMS_HAS_RGSAFEMATH
+  line("rgsafemath", true);
+#else
+  line("rgsafemath", false);
+#endif
+#ifdef SEAMS_HAS_RGDESC
+  line("rgdesc", true);
+#else
+  line("rgdesc", false);
+#endif
 }
 
 int cmdRead(std::ostream &os, Cloud &cloud) {
@@ -2193,6 +2203,7 @@ int main(int argc, char *argv[]) {
   std::string chillRule;
   bool chillRuleSet = false;
   sinp::ChemfilesLoadOptions loadOptions;
+  bool noCite = false;
 
   const char *progname = argv[0];
   Parser parser;
@@ -2223,6 +2234,11 @@ int main(int argc, char *argv[]) {
                    printFeatures(std::cout);
                    std::exit(EXIT_SUCCESS);
                  }));
+
+  parser.add(Option("--no-cite")
+                 .help("Do not print the citation banner "
+                       "(or set DSEAMS_NO_CITE=1)")
+                 .handler([&]() { noCite = true; }));
 
   parser.add(Option("--format")
                  .argName("KIND")
@@ -3102,7 +3118,7 @@ int main(int argc, char *argv[]) {
                line.str());
     if (rc == 0) {
       recordCmdCitation(cmd);
-      seams::cite::emit_summary(std::cerr);
+      seams::cite::emit_citations(std::cerr, {}, noCite);
     }
     return rc;
   }
@@ -3190,7 +3206,7 @@ int main(int argc, char *argv[]) {
   }
   if (rc == 0) {
     recordCmdCitation(cmd);
-    seams::cite::emit_summary(std::cerr);
+    seams::cite::emit_citations(std::cerr, {}, noCite);
   }
   return rc;
 }
