@@ -10,6 +10,13 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.18.1] - 2026-12-17
+
+### Fixed
+
+- Updated the `rgsafemath` wrap to `v0.5.3` and split header-only vs link-time propagation across `libyodaLib` so static subproject builds (including `PydSEAMSlib` wheels) and offline vendored source tarballs build cleanly without `link_whole` conflicts. Disabled the optional `with_rgdesc` subproject by default, skipped `rgdesc` during offline Cargo vendoring, resolved `-Wshadow` warnings in `src/voronoi_qlm.cpp`, and exported `seams_has_structure_readers` for `dseams-plumed` subproject builds.
+
+
 ## [2.18.0] - 2026-12-17
 
 ### Added
