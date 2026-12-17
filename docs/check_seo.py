@@ -47,7 +47,18 @@ class MetadataParser(HTMLParser):
             self.title.append(data)
 
 
-def _canonical_file(url: str, root: Path) -> Path | None:
+def _expected_route(path: Path, root: Path) -> str:
+    rel = path.relative_to(root).as_posix()
+    if rel == "index.html":
+        return ""
+    if rel.endswith("/index.html"):
+        return rel[:-10]
+    if rel.endswith(".html"):
+        return rel[:-5]
+    return rel
+
+
+def _url_matches_page(url: str, path: Path, root: Path) -> bool:
     parsed = urlsplit(url)
     expected = urlsplit(BASE_URL)
     if (
@@ -56,14 +67,20 @@ def _canonical_file(url: str, root: Path) -> Path | None:
         or parsed.query
         or parsed.fragment
     ):
-        return None
-    path = unquote(parsed.path)
-    if path.endswith("/"):
-        path += "index.html"
-    relative = Path(path.lstrip("/"))
+        return False
+    raw = unquote(parsed.path)
+    if not raw.startswith("/"):
+        return False
+    url_rel = raw.lstrip("/")
+    relative = Path(url_rel)
     if relative.is_absolute() or ".." in relative.parts:
-        return None
-    return root / relative
+        return False
+    if url_rel == _expected_route(path, root).lower():
+        return True
+    file_rel = path.relative_to(root).as_posix()
+    if url_rel == file_rel:
+        return True
+    return url_rel.endswith("/") and (url_rel + "index.html") == file_rel
 
 
 def page_problems(path: Path, root: Path) -> list[str]:
@@ -77,7 +94,7 @@ def page_problems(path: Path, root: Path) -> list[str]:
         problems.append(f"{label}: missing non-empty meta description")
     if len(parser.canonicals) != 1:
         problems.append(f"{label}: expected one canonical URL, found {len(parser.canonicals)}")
-    elif _canonical_file(parser.canonicals[0], root) != path:
+    elif not _url_matches_page(parser.canonicals[0], path, root):
         problems.append(f"{label}: canonical URL does not resolve to this page")
     for prop in sorted(REQUIRED_OG):
         values = parser.open_graph.get(prop, [])
@@ -85,7 +102,7 @@ def page_problems(path: Path, root: Path) -> list[str]:
             problems.append(f"{label}: expected one non-empty {prop}, found {len(values)}")
     if (
         len(parser.open_graph.get("og:url", [])) == 1
-        and _canonical_file(parser.open_graph["og:url"][0], root) != path
+        and not _url_matches_page(parser.open_graph["og:url"][0], path, root)
     ):
         problems.append(f"{label}: og:url does not resolve to this page")
     return problems
@@ -117,6 +134,19 @@ def self_test() -> list[str]:
         )
         if page_problems(good, root):
             return ["self-test rejected valid metadata"]
+        extless = root / "api" / "class_chill_FaceVertices.html"
+        extless.parent.mkdir()
+        extless.write_text(
+            """<title>FaceVertices</title><meta name="description" content="Class page">
+<link rel="canonical" href="https://docs.dseams.info/api/class_chill_facevertices">
+<meta property="og:title" content="FaceVertices"><meta property="og:description" content="Class page">
+<meta property="og:image" content="https://dseams.info/images/og-card.png">
+<meta property="og:url" content="https://docs.dseams.info/api/class_chill_facevertices">
+<meta property="og:type" content="website">""",
+            encoding="utf-8",
+        )
+        if page_problems(extless, root):
+            return ["self-test rejected valid lowercase extensionless canonical URL"]
         bad = root / "bad.html"
         bad.write_text("<html><head><title></title></head></html>", encoding="utf-8")
         found = page_problems(bad, root)

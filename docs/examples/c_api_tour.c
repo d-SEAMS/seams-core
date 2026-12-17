@@ -654,6 +654,10 @@ int main(int argc, char **argv) {
   seams_voronoi_destroy(cells);
   printf("capi seams_voronoi_destroy ok\n");
 
+  size_t soap_dim = 0;
+  need("soap", seams_soap_spectrum(ih, 4, 4, 3.5, 0.5, NULL, 0, NULL, 0, &soap_dim), ih);
+  printf("capi seams_soap_spectrum %zu\n", soap_dim);
+
   free(mix_mols);
   free(wbis);
 

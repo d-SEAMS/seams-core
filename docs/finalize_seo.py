@@ -24,7 +24,7 @@ DESCRIPTION = (
 
 
 def canonical_url(path: Path, root: Path) -> str:
-    return BASE_URL + path.relative_to(root).as_posix()
+    return sitemap_url(path, root)
 
 
 def sitemap_url(path: Path, root: Path) -> str:

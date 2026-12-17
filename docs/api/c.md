@@ -1283,6 +1283,14 @@ The call is in `docs/examples/c_api_tour.c`. The run prints:
 capi seams_voronoi_destroy ok
 ```
 
+### seams_soap_spectrum
+
+The call is in `docs/examples/c_api_tour.c`. The run prints:
+
+```
+capi seams_soap_spectrum 50
+```
+
 <!-- API_SYMBOLS_BEGIN -->
 
 ## Symbol reference

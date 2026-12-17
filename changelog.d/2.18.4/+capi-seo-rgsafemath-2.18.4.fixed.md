@@ -1,0 +1,1 @@
+Added `seams_soap_spectrum` to `scripts/abi_baseline.txt`, `docs/examples/c_api_tour.c`, and `docs/api/c.md`; aligned `docs/finalize_seo.py` and `docs/check_seo.py` with lowercase extensionless canonical URLs; fixed `2.18.3` towncrier spacing in `CHANGELOG.md`; and updated `subprojects/rgsafemath.wrap` to `v0.6.0` (dropping the superseded `0.5.3` lockfile patch).

@@ -105,6 +105,7 @@ T seams_set_num_threads
 T seams_signature_cages
 T seams_signature_cages_edge
 T seams_site_table
+T seams_soap_spectrum
 T seams_status_string
 T seams_steinhardt
 T seams_switch_rational
