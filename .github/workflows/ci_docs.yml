@@ -106,14 +106,26 @@ jobs:
           if routes.exists():
               shutil.rmtree(routes)
           routes.mkdir(parents=True, exist_ok=True)
-          for src in sorted(build.rglob("*")):
-              if src.is_file():
-                  rel = src.relative_to(build)
-                  for target_rel in {rel, pathlib.Path(rel.as_posix().lower())}:
-                      dst = routes / target_rel
-                      dst.parent.mkdir(parents=True, exist_ok=True)
-                      if not dst.exists():
-                          dst.symlink_to(src)
+          files = [p for p in sorted(build.rglob("*")) if p.is_file()]
+          for src in files:
+              rel = src.relative_to(build)
+              for target_rel in {rel, pathlib.Path(rel.as_posix().lower())}:
+                  dst = routes / target_rel
+                  dst.parent.mkdir(parents=True, exist_ok=True)
+                  if not dst.exists():
+                      dst.symlink_to(src)
+          # Netlify serves extensionless clean URLs (e.g. /reference/release-2.14).
+          # Lychee's --fallback-extensions skips paths containing a dot in the
+          # basename, so mirror extensionless routes after all directories exist.
+          for src in files:
+              rel = src.relative_to(build)
+              if rel.suffix != ".html" or rel.stem == "index":
+                  continue
+              clean = rel.with_suffix("")
+              for target_rel in {clean, pathlib.Path(clean.as_posix().lower())}:
+                  dst = routes / target_rel
+                  if not dst.exists():
+                      dst.symlink_to(src)
           PY
       - name: Lychee
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
