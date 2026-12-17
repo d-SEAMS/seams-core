@@ -50,12 +50,15 @@ def ignore_checkout(_directory, names):
     return [name for name in names if name in {".git", "target"}]
 
 
+SKIP_SUBPROJECTS = {"packagecache", "packagefiles", "rgdesc"}
+
+
 def copy_subprojects(source_root, dist_root):
     source = source_root / "subprojects"
     dest = dist_root / "subprojects"
     dest.mkdir(exist_ok=True)
     for child in sorted(source.iterdir()):
-        if not child.is_dir() or child.name in {"packagecache", "packagefiles"}:
+        if not child.is_dir() or child.name in SKIP_SUBPROJECTS:
             continue
         target = dest / child.name
         if target.exists():
@@ -328,9 +331,12 @@ def main():
     write_tracked_manifest(source_root, dist_root)
     copy_subprojects(source_root, dist_root)
     subprojects = dist_root / "subprojects"
+    rgdesc_dir = subprojects / "rgdesc"
+    if rgdesc_dir.is_dir():
+        shutil.rmtree(rgdesc_dir)
     drop_build_trees(subprojects)
     for child in sorted(subprojects.iterdir()):
-        if child.is_dir():
+        if child.is_dir() and child.name not in SKIP_SUBPROJECTS:
             vendor_cargo(child)
     for item in (CHEMFILES,) + DATA:
         fetch_checked(dist_root, item)

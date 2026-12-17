@@ -588,8 +588,10 @@ rgsafemath_dep = dependency(
     'with_par=false',
   ],
 )
+_rgsafemath_link_dep = []
 if rgsafemath_dep.found()
-  _deps += [rgsafemath_dep]
+  _deps += [rgsafemath_dep.partial_dependency(compile_args: true, includes: true, sources: true)]
+  _rgsafemath_link_dep = [rgsafemath_dep]
   _args += ['-DSEAMS_HAS_RGSAFEMATH=1']
 endif
 
@@ -1239,6 +1241,10 @@ if not nauty_opt.disabled()
     error('with_nauty=enabled but nauty does not link')
   endif
 endif
+
+# Downstream subproject consumers (e.g. dseams-plumed) read this variable to
+# register optional structure-reader tests when both readers are enabled.
+seams_has_structure_readers = chemfiles_dep.found() and readcon_dep.found()
 
 # Report which optional backends this build actually got. Each of these
 # degrades silently: without a reader the corresponding formats are

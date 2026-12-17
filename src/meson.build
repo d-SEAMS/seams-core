@@ -204,7 +204,7 @@ ring_fast = static_library(
 
 ydslib = library('yodaLib',
   ydslib_sources,
-  dependencies: _deps + [linkcell_dep],
+  dependencies: _deps + [linkcell_dep] + _rgsafemath_link_dep,
   cpp_args: _args + ['-DSEAMS_EH_EXPORT'],
   link_with: _shell_link + _ylm_link + [ring_fast],
   link_args: _lib_link_args,
@@ -223,6 +223,9 @@ _linkto += ydslib
 _yds_link_deps = []
 if linkcell_dep.type_name() != 'internal'
   _yds_link_deps += [linkcell_dep]
+endif
+if rgsafemath_dep.found() and (get_option('default_library') == 'static' or rgsafemath_dep.type_name() != 'internal')
+  _yds_link_deps += [rgsafemath_dep]
 endif
 
 yds_dep = declare_dependency(

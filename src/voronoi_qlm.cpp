@@ -1555,9 +1555,9 @@ private:
   }
 
   std::size_t intersection(std::size_t inside, std::size_t outside) {
-    for (auto edge = firstCrossing[outside]; edge != noIndex; edge = crossings[edge].next) {
-      if (crossings[edge].inside == inside) {
-        return crossings[edge].vertex;
+    for (auto crossing = firstCrossing[outside]; crossing != noIndex; crossing = crossings[crossing].next) {
+      if (crossings[crossing].inside == inside) {
+        return crossings[crossing].vertex;
       }
     }
     const auto &p = points[inside];
@@ -2149,10 +2149,10 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
           if (cont && clipper.selectiveReject()) {
             const SearchBounds &hull = clipper.bounds();
             for (int axis = 0; axis < 3; ++axis) {
-              const double span = std::max(
+              const double hullSpan = std::max(
                   1.0, std::abs(hull.upper[static_cast<std::size_t>(axis)]) +
                            std::abs(hull.lower[static_cast<std::size_t>(axis)]));
-              const double pad = 0.05 + 1e-6 * span;
+              const double pad = 0.05 + 1e-6 * hullSpan;
               clipLowerBuf[axis] = hull.lower[static_cast<std::size_t>(axis)] - pad;
               clipUpperBuf[axis] = hull.upper[static_cast<std::size_t>(axis)] + pad;
             }
