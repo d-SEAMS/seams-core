@@ -518,7 +518,8 @@ def page_problems(html_path, md_path):
     elif not 40 <= len(descriptions[0]) <= 180:
         problems.append("{} description length is {}".format(rel, len(descriptions[0])))
     canonical = _links(parser, "canonical")
-    expected = SITE + "/" + rel
+    stem = rel[:-5] if rel.endswith(".html") else rel
+    expected = pub.canonical_url(stem)
     if canonical != [expected]:
         problems.append("{} canonical is {}".format(rel, canonical))
     for prop in ("og:title", "og:description", "og:url", "og:type", "og:image"):
@@ -712,6 +713,24 @@ def fixture_problems():
                 problems.append("json_ld lacks " + kind)
             for node in found.get(kind, []):
                 problems.extend(_software_problems(node, kind))
+        blob = json.dumps(data)
+        if "https://research.rgoswami.me/#person" not in blob:
+            problems.append("json_ld lacks the unified person id")
+        pages = found.get("WebPage") or []
+        if not pages or pages[0].get("url") != pub.canonical_url("quickstart"):
+            problems.append("WebPage url is not the canonical URL")
+    index_url = pub.canonical_url("index")
+    class_url = pub.canonical_url("api/classFoo")
+    section_url = pub.canonical_url("getting-started/index")
+    quick_url = pub.canonical_url("getting-started/quickstart")
+    if index_url != SITE + "/":
+        problems.append("canonical index is {}".format(index_url))
+    if class_url != SITE + "/api/classfoo":
+        problems.append("canonical class page is {}".format(class_url))
+    if section_url != SITE + "/getting-started/":
+        problems.append("canonical section index is {}".format(section_url))
+    if quick_url != SITE + "/getting-started/quickstart":
+        problems.append("canonical quickstart is {}".format(quick_url))
     with tempfile.TemporaryDirectory() as tmp:
         sitemap = Path(tmp) / "sitemap.xml"
         sitemap.write_text(

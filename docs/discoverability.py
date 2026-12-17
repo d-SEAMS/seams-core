@@ -41,6 +41,21 @@ OG_PATH = "_static/og-dseams.png"
 OG_URL = SITE + "/" + OG_PATH
 OG_ALT = "d-SEAMS. Deferred structural elucidation analysis for molecular simulations."
 SITEMAP_NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
+ROHIT = {
+    "@type": "Person",
+    "@id": "https://research.rgoswami.me/#person",
+    "name": "Rohit Goswami",
+    "url": "https://research.rgoswami.me/",
+    "identifier": "https://orcid.org/0000-0002-2393-8056",
+    "sameAs": [
+        "https://rgoswami.me/",
+        "https://research.rgoswami.me/",
+        "https://orcid.org/0000-0002-2393-8056",
+        "https://github.com/HaoZeke",
+        "https://scholar.google.com/citations?user=36gIdJMAAAAJ",
+        "https://bsky.app/profile/rgoswami.me",
+    ],
+}
 ID_OK = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 _LLMS = None
 _GIT_TIME = {}
@@ -160,7 +175,20 @@ def describe_page(pagename, title, doctree):
 
 
 def canonical_url(pagename):
-    return "{}/{}.html".format(SITE, pagename)
+    """Lowercase extensionless URL, matching ``_canonical_sitemap``.
+
+    Cloudflare Pages serves these paths with HTTP 200 and no redirect.
+    ``index`` is the site root. A trailing ``/index`` page is its directory.
+    """
+    route = "/" + str(pagename or "index").strip("/") + ".html"
+    if route.endswith("/index.html"):
+        route = route[:-10] or "/"
+    elif route.endswith(".html"):
+        route = route[:-5]
+    route = route.lower()
+    if route == "/":
+        return SITE + "/"
+    return SITE + route
 
 
 def markdown_url(pagename):
@@ -178,7 +206,7 @@ def _citation():
         "url": DOI_URL,
         "datePublished": "2020-03-20",
         "author": [
-            {"@type": "Person", "name": "Rohit Goswami"},
+            ROHIT,
             {"@type": "Person", "name": "Amrita Goswami"},
             {"@type": "Person", "name": "Jayant K. Singh"},
         ],
@@ -734,7 +762,7 @@ def not_found_html():
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <meta name="description" content="That page is not in the d-SEAMS manual.">
-  <link rel="canonical" href="{site}/404.html">
+  <link rel="canonical" href="{canonical}">
   <style>
     body {{ margin: 0; font: 18px/1.5 Georgia, serif; background: #f4fffc; color: #102220; }}
     main {{ max-width: 38rem; margin: 4rem auto; padding: 0 1.5rem; }}
@@ -756,7 +784,12 @@ def not_found_html():
 </main>
 </body>
 </html>
-""".format(site=SITE, version=version, graph=graph)
+""".format(
+        site=SITE,
+        version=version,
+        graph=graph,
+        canonical=canonical_url("404"),
+    )
 
 
 def _captions():
