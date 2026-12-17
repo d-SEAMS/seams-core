@@ -4541,10 +4541,37 @@ SEAMS_API seams_status seams_host_guest(seams_system *sys, int guest_type, int f
  * both per-atom SOAP vectors and exact analytic Jacobians are computed in
  * Rust with full periodic minimum-image support. Without `SEAMS_HAS_RGDESC`,
  * evaluates values using the built-in `chill::soapSpectrumAll` backend
- * (`jacobian` must be NULL).
+ * (`jacobian` must be NULL). Pass `values == NULL` to query `dim_out`
+ * (`*dim_out` is the per-atom SOAP dimension) without computing descriptors.
  *
- * Pass `values == NULL` to query `dim_out` (`*dim_out = per-atom SOAP dimension`)
- * without computing descriptors.
+ * @param sys Frame handle.
+ * @param n_max Maximum radial basis order. Must be at least 1.
+ * @param l_max Maximum spherical harmonic degree. Must be non-negative.
+ * @param cutoff Neighbour cutoff distance in Angstrom. Must be positive.
+ * @param sigma Gaussian smearing width in Angstrom. Must be positive.
+ * @param values Output buffer receiving `natoms * (*dim_out)` doubles in
+ *        row-major atom order, or NULL to query `*dim_out` only.
+ * @param values_cap Capacity of `values` in doubles when `values` is non-NULL.
+ * @param jacobian Optional output buffer receiving `natoms * (*dim_out) * 3 * natoms`
+ *        Cartesian derivatives when built with `SEAMS_HAS_RGDESC`, or NULL to skip.
+ * @param jacobian_cap Capacity of `jacobian` in doubles when `jacobian` is non-NULL.
+ * @param dim_out Receives the per-atom SOAP spectrum length.
+ * @return ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE,
+ *         ::SEAMS_ERR_ARG, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_NOMEM,
+ *         ::SEAMS_ERR_INTERNAL.
+ * @par Handle access
+ * Non-const only because the call clears the handle's error slot on
+ * entry, so seams_handle_error() reports this call. It reads the frame
+ * and keeps no scratch on the handle.
+ * @par Ownership
+ * The caller owns `values`, `jacobian`, and `dim_out`. The library keeps no pointer.
+ * @par Thread safety
+ * Exclusive use of sys.
+ * @par Example
+ * @code
+ * size_t dim = 0;
+ * seams_soap_spectrum(sys, 4, 4, 3.5, 0.5, NULL, 0, NULL, 0, &dim);
+ * @endcode
  */
 SEAMS_API seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double cutoff,
                                            double sigma, double *values, size_t values_cap,

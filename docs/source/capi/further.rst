@@ -4,7 +4,7 @@ Further analyses
 
 Brine fronts, topology, and the remaining exports.
 
-The stable C interface provides 133 exported functions through ``include/seams.h``.
+The stable C interface provides 134 exported functions through ``include/seams.h``.
 
 .. _capi-seams_tetrahedral_order:
 
@@ -289,7 +289,7 @@ List the graph and fix the candidate rings for the next frames.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_ARG, ::SEAMS_ERR_BOX, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
-Bonds are the selected pairs within d_max + skin, from linkcell. The candidate rings, their shortcut paths and the hexagon pairs are fixed until the next rebuild. A ring, ring-atom or hexagon-pair value computed from this topology equals the value from a fresh rebuild while no selected atom has moved more than skin / 2 from its position here, the cell is unchanged, and every atom type is unchanged; so does a gyration value of a compact selection (see seams_cv_value()). A type change marks the selection stale. The ring and shortcut searches are bounded by the ring size. Each cycle is grown once, from its lowest-index atom, as two vertex-disjoint paths no longer than half the ring. With D the largest degree in the list and L = floor(max_ring / 2), one root may take sum_{k=1}^{L} D^k path steps and at most the smaller of the square of that sum and max_ring squared times that sum cycles. Passing either stores no cycles, and the message names that limit and that root atom. The stored cycles of the whole frame may hold at most 2147483647 ring atoms; passing that also stores no cycles, and the message names that limit. When max_ring is at most 6 the ring count is one rounding of a Neumaier compensated sum, in double, of the stored weights. A complete graph whose closed-form cycle count or simple-path node count would pass that same budget is refused before the search; when max_ring is at most 6 that refusal also stores no cycles and the message names the budget. A ring-atom value, a hexagon-pair value, a prism-stack value, a cage-label value, an equatorial count, a ring-weighted gyration value, or a ring-count gradient then returns ::SEAMS_ERR_RANGE and repeats that message. Above max_ring 6 those listing limits, and a shortcut search on one ring that would pass its degree-and-ring visit budget, are ::SEAMS_ERR_RANGE and the message names that limit. Rings and paths are not dropped. seams_cv_needs_rebuild() reports when the topology no longer matches the frame, and seams_cv_value() then refuses the frame. @par Handle access Writes the topology into cv. Reads sys. @par Ownership The caller owns atoms. The workspace keeps a copy of the selection and of the coordinates and cell of this frame. @par Thread safety Exclusive use of cv. Read-only use of sys. @par Example @code seams_cv \*cv = NULL; seams_cv_create(0.3, 2.8, 6, 0, 2.9, 3.0, 6, &cv); seams_cv_rebuild(cv, sys, 0, NULL, 0, 0.1); seams_cv_destroy(cv); @endcode
+Bonds are the selected pairs within d_max + skin, from linkcell. The candidate rings, their shortcut paths and the hexagon pairs are fixed until the next rebuild. A ring, ring-atom or hexagon-pair value computed from this topology equals the value from a fresh rebuild while no selected atom has moved more than skin / 2 from its position here, the cell is unchanged, and every atom type is unchanged; so does a gyration value of a compact selection (see seams_cv_value()). A type change marks the selection stale. The ring and shortcut searches are bounded by the ring size. Each cycle is grown once, from its lowest-index atom, as two vertex-disjoint paths no longer than half the ring. With D the largest degree in the list and L = floor(max_ring / 2), one root may take sum_{k=1}^{L} D^k path steps and at most the smaller of the square of that sum and max_ring squared times that sum cycles. Passing either stores no cycles, and the message names that limit and that root atom. The stored cycles of the whole frame may hold at most 2147483647 ring atoms; passing that also stores no cycles, and the message names that limit. When max_ring is at most 6 the ring count is one rounding of a Neumaier compensated sum, in double, of the stored weights. A complete graph whose closed-form cycle count or simple-path node count would pass that same budget is refused before the search; when max_ring is at most 6 that refusal also stores no cycles and the message names the budget. A ring-atom value, a hexagon-pair value, a prism-stack value, a cage-label value, an equatorial count, a ring-weighted gyration value, or a ring-count gradient then returns ::SEAMS_ERR_RANGE and repeats that message. Above max_ring 6 those listing limits, and a shortcut search on one ring that would pass its degree-and-ring visit budget, are ::SEAMS_ERR_RANGE and the message names that limit. Rings and paths are not dropped. Hexagon pairs are indexed by vertex pair at every frame size. seams_cv_needs_rebuild() reports when the topology no longer matches the frame, and seams_cv_value() then refuses the frame. @par Handle access Writes the topology into cv. Reads sys. @par Ownership The caller owns atoms. The workspace keeps a copy of the selection and of the coordinates and cell of this frame. @par Thread safety Exclusive use of cv. Read-only use of sys. @par Example @code seams_cv \*cv = NULL; seams_cv_create(0.3, 2.8, 6, 0, 2.9, 3.0, 6, &cv); seams_cv_rebuild(cv, sys, 0, NULL, 0, 0.1); seams_cv_destroy(cv); @endcode
 
 .. _capi-seams_cv_needs_rebuild:
 
@@ -2378,4 +2378,52 @@ A lattice coefficient at or above 2^52, or a cell edge past the Euclidean range 
 guest_type must be positive. framework_type 0 keeps every atom of another type. framework_type equal to guest_type is an error. nearest_distance is negative when a guest has no framework atom. A contact is a framework atom at or inside cutoff under the triclinic minimum image. contact_counts is row-major, one row per guest and one column per framework type, types sorted. Pass NULL columns to query the guest and type counts.
 
 @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns every column. The library keeps no pointer. @par Thread safety Exclusive use of sys. @par Example @code size_t ng = 0, nt = 0; seams_host_guest(sys, 1, 0, 3.5, NULL, NULL, NULL, NULL, 0, &ng, NULL, 0, &nt, NULL, 0); @endcode
+
+.. _capi-seams_soap_spectrum:
+
+seams_soap_spectrum
+-------------------
+
+
+.. code-block:: c
+
+   seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double cutoff, double sigma, double *values, size_t values_cap, double *jacobian, size_t jacobian_cap, size_t *dim_out)
+
+Evaluate Smooth Overlap of Atomic Positions (SOAP) power spectra (and optional analytic Cartesian Jacobians when built with rgdesc).
+
+``sys``
+    Frame handle.
+
+``n_max``
+    Maximum radial basis order. Must be at least 1.
+
+``l_max``
+    Maximum spherical harmonic degree. Must be non-negative.
+
+``cutoff``
+    Neighbour cutoff distance in Angstrom. Must be positive.
+
+``sigma``
+    Gaussian smearing width in Angstrom. Must be positive.
+
+``values``
+    Output buffer receiving \`natoms \* (\*dim_out)\` doubles in row-major atom order, or NULL to query \`\*dim_out\` only.
+
+``values_cap``
+    Capacity of \`values\` in doubles when \`values\` is non-NULL.
+
+``jacobian``
+    Optional output buffer receiving \`natoms \* (\*dim_out) \* 3 \* natoms\` Cartesian derivatives when built with \`SEAMS_HAS_RGDESC\`, or NULL to skip.
+
+``jacobian_cap``
+    Capacity of \`jacobian\` in doubles when \`jacobian\` is non-NULL.
+
+``dim_out``
+    Receives the per-atom SOAP spectrum length.
+
+Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_ARG, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
+
+When built with \`SEAMS_HAS_RGDESC\`, delegates to the \`rgdesc\` C ABI so both per-atom SOAP vectors and exact analytic Jacobians are computed in Rust with full periodic minimum-image support. Without \`SEAMS_HAS_RGDESC\`, evaluates values using the built-in \`chill::soapSpectrumAll\` backend (\`jacobian\` must be NULL). Pass \`values == NULL\` to query \`dim_out\` (\`\*dim_out\` is the per-atom SOAP dimension) without computing descriptors.
+
+@par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns \`values\`, \`jacobian\`, and \`dim_out\`. The library keeps no pointer. @par Thread safety Exclusive use of sys. @par Example @code size_t dim = 0; seams_soap_spectrum(sys, 4, 4, 3.5, 0.5, NULL, 0, NULL, 0, &dim); @endcode
 

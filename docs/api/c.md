@@ -1751,6 +1751,22 @@ Units: dimensionless code
 
 Example: `docs/examples/c_api_tour.c`
 
+### SEAMS_HAS_RGDESC
+
+Purpose: SEAMS_HAS_RGDESC
+
+Parameters: none
+
+Returns: The result declared for this name in include/seams.h.
+
+Ownership: The caller owns any buffer it allocated. Library text is not freed by the caller.
+
+Errors: None.
+
+Units: as named by the parameters
+
+Example: `docs/examples/c_api_tour.c`
+
 ### SEAMS_HBOND_EDGE_WITH_GEOMETRY
 
 Purpose: Field mask bit that requests `seams_hbond_edge.d_DA` and `seams_hbond_edge.angle`.
@@ -6843,6 +6859,52 @@ Example:
 
 ```c
 seams_site_table(sys, "1=cationHead,2=anion", kinds, n);
+```
+
+The tour call is in `docs/examples/c_api_tour.c`.
+
+Errors: SEAMS_ERR_NULL, SEAMS_ERR_RANGE, SEAMS_ERR_BOX, SEAMS_ERR_ARG, SEAMS_ERR_STATE, SEAMS_ERR_NOMEM, or SEAMS_ERR_INTERNAL. seams_last_error() holds the detail, and seams_handle_error(handle) when the call took a handle.
+
+Example: `docs/examples/c_api_tour.c`
+
+### seams_soap_spectrum
+
+Purpose: Evaluate Smooth Overlap of Atomic Positions (SOAP) power spectra (and optional analytic Cartesian Jacobians when built with rgdesc).
+
+When built with `SEAMS_HAS_RGDESC`, delegates to the `rgdesc` C ABI so both per-atom SOAP vectors and exact analytic Jacobians are computed in Rust with full periodic minimum-image support. Without `SEAMS_HAS_RGDESC`, evaluates values using the built-in `chill::soapSpectrumAll` backend (`jacobian` must be NULL). Pass `values == NULL` to query `dim_out` (`*dim_out` is the per-atom SOAP dimension) without computing descriptors.
+
+```c
+seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double cutoff, double sigma, double *values, size_t values_cap, double *jacobian, size_t jacobian_cap, size_t *dim_out);
+```
+
+Parameters: `sys`, `n_max`, `l_max`, `cutoff`, `sigma`, `values`, `values_cap`, `jacobian`, `jacobian_cap`, `dim_out`.
+
+- `sys`: Frame handle.
+- `n_max`: Maximum radial basis order. Must be at least 1.
+- `l_max`: Maximum spherical harmonic degree. Must be non-negative.
+- `cutoff`: Neighbour cutoff distance in Angstrom. Must be positive.
+- `sigma`: Gaussian smearing width in Angstrom. Must be positive.
+- `values`: Output buffer receiving `natoms * (*dim_out)` doubles in row-major atom order, or NULL to query `*dim_out` only.
+- `values_cap`: Capacity of `values` in doubles when `values` is non-NULL.
+- `jacobian`: Optional output buffer receiving `natoms * (*dim_out) * 3 * natoms` Cartesian derivatives when built with `SEAMS_HAS_RGDESC`, or NULL to skip.
+- `jacobian_cap`: Capacity of `jacobian` in doubles when `jacobian` is non-NULL.
+- `dim_out`: Receives the per-atom SOAP spectrum length.
+
+Returns: SEAMS_OK, or SEAMS_ERR_NULL, SEAMS_ERR_STATE, SEAMS_ERR_ARG, SEAMS_ERR_RANGE, SEAMS_ERR_NOMEM, SEAMS_ERR_INTERNAL.
+
+Handle access: Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle.
+
+Ownership: The caller owns `values`, `jacobian`, and `dim_out`. The library keeps no pointer.
+
+Thread safety: Exclusive use of sys.
+
+Units: as given for each parameter above.
+
+Example:
+
+```c
+size_t dim = 0;
+seams_soap_spectrum(sys, 4, 4, 3.5, 0.5, NULL, 0, NULL, 0, &dim);
 ```
 
 The tour call is in `docs/examples/c_api_tour.c`.

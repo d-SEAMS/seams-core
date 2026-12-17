@@ -103,6 +103,7 @@ seams_set_num_threads
 seams_signature_cages
 seams_signature_cages_edge
 seams_site_table
+seams_soap_spectrum
 seams_status_string
 seams_steinhardt
 seams_switch_rational

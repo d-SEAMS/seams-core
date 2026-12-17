@@ -173,6 +173,7 @@
 ### SEAMS_GRAPH_CUTOFF
 ### SEAMS_GRAPH_MUTUAL
 ### SEAMS_GRAPH_SEEDED
+### SEAMS_HAS_RGDESC
 ### SEAMS_HBOND_EDGE_WITH_GEOMETRY
 ### SEAMS_HBOND_EDGE_WITH_H
 ### SEAMS_LABEL_CLATHRATE
@@ -337,6 +338,7 @@
 ### seams_signature_cages_edge
 ### seams_site_kind
 ### seams_site_table
+### seams_soap_spectrum
 ### seams_status
 ### seams_status_string
 ### seams_steinhardt

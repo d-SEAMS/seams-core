@@ -16,17 +16,20 @@ seams_build=$base/seams-build
 lc_src=$root/subprojects/linkcell
 pin=$(sed -n 's/^revision = //p' "$root/subprojects/linkcell.wrap")
 got=""
+expected=$pin
 if git -C "$lc_src" rev-parse HEAD > "$base/linkcell-rev.txt" 2>/dev/null; then
   got=$(cat "$base/linkcell-rev.txt")
+  expected=$(git -C "$lc_src" rev-parse "${pin}^{commit}" 2>/dev/null || printf '%s\n' "$pin")
 fi
-if [ ! -f "$lc_src/meson.build" ] || [ "$got" != "$pin" ]; then
+if [ ! -f "$lc_src/meson.build" ] || [ "$got" != "$expected" ]; then
   rm -rf "$lc_src"
   meson subprojects download linkcell
   git -C "$lc_src" rev-parse HEAD > "$base/linkcell-rev.txt"
   got=$(cat "$base/linkcell-rev.txt")
+  expected=$(git -C "$lc_src" rev-parse "${pin}^{commit}" 2>/dev/null || printf '%s\n' "$pin")
 fi
-if [ "$got" != "$pin" ]; then
-  echo "linkcell checkout $got is not the wrap pin $pin" >&2
+if [ "$got" != "$expected" ]; then
+  echo "linkcell checkout $got is not the wrap pin $pin ($expected)" >&2
   exit 1
 fi
 if [ ! -f "$root/subprojects/rang-3.2/meson.build" ]; then

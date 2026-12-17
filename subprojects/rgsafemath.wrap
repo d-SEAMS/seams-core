@@ -2,6 +2,7 @@
 url = https://github.com/OmniPotentRPC/rgsafemath.git
 revision = v0.5.3
 depth = 1
+diff_files = rgsafemath-lock-053.patch
 
 [provide]
 rgsafemath = rgsafemath_dep

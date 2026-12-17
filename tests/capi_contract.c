@@ -2511,6 +2511,29 @@ static void pore_contract(void) {
   expect(seams_host_guest(g_good, 1, 0, 0.0, NULL, NULL, NULL, NULL, 0, &ng, NULL, 0, &nty, NULL, 0),
          SEAMS_OK, fn, "query");
   truth(ng == (size_t)g_n && nty == 0, fn, "every atom is a guest and no framework type remains");
+
+  fn = "seams_soap_spectrum";
+  size_t soap_dim = 0;
+  double soap_small[1] = {0.0};
+  expect(seams_soap_spectrum(NULL, 2, 2, 3.5, 0.5, NULL, 0, NULL, 0, &soap_dim),
+         SEAMS_ERR_NULL, fn, "NULL frame");
+  expect(seams_soap_spectrum(g_good, 2, 2, 3.5, 0.5, NULL, 0, NULL, 0, NULL),
+         SEAMS_ERR_NULL, fn, "NULL dim_out");
+  expect(seams_soap_spectrum(g_empty, 2, 2, 3.5, 0.5, NULL, 0, NULL, 0, &soap_dim),
+         SEAMS_ERR_STATE, fn, "frame never filled");
+  expect(seams_soap_spectrum(g_good, 0, 2, 3.5, 0.5, NULL, 0, NULL, 0, &soap_dim),
+         SEAMS_ERR_ARG, fn, "n_max 0");
+  expect(seams_soap_spectrum(g_good, 2, -1, 3.5, 0.5, NULL, 0, NULL, 0, &soap_dim),
+         SEAMS_ERR_ARG, fn, "negative l_max");
+  expect(seams_soap_spectrum(g_good, 2, 2, 0.0, 0.5, NULL, 0, NULL, 0, &soap_dim),
+         SEAMS_ERR_ARG, fn, "non-positive cutoff");
+  expect(seams_soap_spectrum(g_good, 2, 2, 3.5, 0.0, NULL, 0, NULL, 0, &soap_dim),
+         SEAMS_ERR_ARG, fn, "non-positive sigma");
+  expect(seams_soap_spectrum(g_good, 2, 2, 3.5, 0.5, soap_small, 1, NULL, 0, &soap_dim),
+         SEAMS_ERR_RANGE, fn, "short values buffer");
+  expect(seams_soap_spectrum(g_good, 2, 2, 3.5, 0.5, NULL, 0, NULL, 0, &soap_dim),
+         SEAMS_OK, fn, "query");
+  truth(soap_dim > 0, fn, "positive per-atom SOAP dimension");
 }
 
 /* ------------------------------------------------------------------ */
