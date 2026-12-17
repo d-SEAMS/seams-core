@@ -10,6 +10,15 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.18.3] - 2026-12-17
+### Added
+
+- Cage occupancy can be read as the radius assignment and the ray-parity inside test together. An ion shell reports that census beside the capped-ring and broken-ring counts.
+
+### Fixed
+
+- Moved the `2.18.2` towncrier fragment into `changelog.d/2.18.2/` and rebuilt its `CHANGELOG.md` section so `docs/check_towncrier.py` passes cleanly on release tags.
+
 ## [2.18.2] - 2026-12-17
 
 ### Fixed
