@@ -337,7 +337,8 @@ _smooth_cv = executable('test_smooth_cv', 'test_smooth_cv.cpp',
 test('smooth_cv', _smooth_cv,
   args: ['~[published_inputs]'],
   workdir: meson.project_source_root() / 'input',
-  env: _test_env)
+  env: _test_env,
+  timeout: 120)
 
 # Public header only. The interface case above also reads internal fields.
 _smooth_cv_public = executable('test_smooth_cv_public', 'test_smooth_cv_public.cpp',

@@ -143,6 +143,7 @@
 ### seams_voronoi_find
 ### seams_voronoi_get_view
 ### seams_voronoi_destroy
+### seams_soap_spectrum
 ## Symbol reference
 ### SEAMS_ABI
 ### SEAMS_BUILDING

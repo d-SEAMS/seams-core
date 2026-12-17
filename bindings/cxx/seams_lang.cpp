@@ -451,57 +451,7 @@ void apply_box(Cloud &cloud, const double *box9) {
   }
 }
 
-} // namespace
-
-struct seams_frame {
-  Cloud cloud;
-  std::vector<double> xyz;
-  std::vector<int> types;
-  std::vector<int> ids;
-  std::vector<int> labels;
-  std::vector<double> ql;
-  std::vector<double> qlbar;
-  std::vector<int> per_atom;
-  std::vector<double> rdf_r;
-  std::vector<double> rdf_g;
-  std::vector<int> ring_counts;
-  int neighbour_pairs = -1;
-  std::vector<std::vector<int>> wide_list;
-  std::vector<double> wide_xyz;
-  double wide_box[9] = {};
-  double wide_cutoff = -1.0;
-  double wide_skin = -1.0;
-  int wide_type = 0;
-  std::string wide_graph;
-  bool wide_ready = false;
-  // Empty, or one entry per kept water oxygen. A list shorter than nop
-  // means later analyses run on that subset and leave ions unclassified.
-  std::vector<int> oxygen_index;
-  // Dump the frame was read from. Hydrogen-bond rings re-read type 1
-  // from this path; an arrays frame has no path.
-  std::string source_path;
-
-  void sync_arrays() {
-    const int n = cloud.nop;
-    xyz.resize(static_cast<std::size_t>(std::max(n, 0)) * 3);
-    types.resize(static_cast<std::size_t>(std::max(n, 0)));
-    ids.resize(static_cast<std::size_t>(std::max(n, 0)));
-    for (int i = 0; i < n; ++i) {
-      const auto &point = cloud.pts[static_cast<std::size_t>(i)];
-      xyz[static_cast<std::size_t>(3 * i)] = point.x;
-      xyz[static_cast<std::size_t>(3 * i + 1)] = point.y;
-      xyz[static_cast<std::size_t>(3 * i + 2)] = point.z;
-      types[static_cast<std::size_t>(i)] = point.type;
-      ids[static_cast<std::size_t>(i)] = point.atomID;
-    }
-  }
-};
-
-const char *seams_lang_version(void) { return SEAMS_LANG_VERSION; }
-
-const char *seams_last_error(void) { return g_error.c_str(); }
-
-int seams_path_nframes(const char *path) {
+int path_nframes_local(const char *path) {
   clear_error();
   if (path == nullptr) {
     set_error("path is null");
@@ -571,6 +521,58 @@ int seams_path_nframes(const char *path) {
   }
 }
 
+} // namespace
+
+struct seams_frame {
+  Cloud cloud;
+  std::vector<double> xyz;
+  std::vector<int> types;
+  std::vector<int> ids;
+  std::vector<int> labels;
+  std::vector<double> ql;
+  std::vector<double> qlbar;
+  std::vector<int> per_atom;
+  std::vector<double> rdf_r;
+  std::vector<double> rdf_g;
+  std::vector<int> ring_counts;
+  int neighbour_pairs = -1;
+  std::vector<std::vector<int>> wide_list;
+  std::vector<double> wide_xyz;
+  double wide_box[9] = {};
+  double wide_cutoff = -1.0;
+  double wide_skin = -1.0;
+  int wide_type = 0;
+  std::string wide_graph;
+  bool wide_ready = false;
+  // Empty, or one entry per kept water oxygen. A list shorter than nop
+  // means later analyses run on that subset and leave ions unclassified.
+  std::vector<int> oxygen_index;
+  // Dump the frame was read from. Hydrogen-bond rings re-read type 1
+  // from this path; an arrays frame has no path.
+  std::string source_path;
+
+  void sync_arrays() {
+    const int n = cloud.nop;
+    xyz.resize(static_cast<std::size_t>(std::max(n, 0)) * 3);
+    types.resize(static_cast<std::size_t>(std::max(n, 0)));
+    ids.resize(static_cast<std::size_t>(std::max(n, 0)));
+    for (int i = 0; i < n; ++i) {
+      const auto &point = cloud.pts[static_cast<std::size_t>(i)];
+      xyz[static_cast<std::size_t>(3 * i)] = point.x;
+      xyz[static_cast<std::size_t>(3 * i + 1)] = point.y;
+      xyz[static_cast<std::size_t>(3 * i + 2)] = point.z;
+      types[static_cast<std::size_t>(i)] = point.type;
+      ids[static_cast<std::size_t>(i)] = point.atomID;
+    }
+  }
+};
+
+const char *seams_lang_version(void) { return SEAMS_LANG_VERSION; }
+
+const char *seams_last_error(void) { return g_error.c_str(); }
+
+int seams_path_nframes(const char *path) { return path_nframes_local(path); }
+
 seams_frame *seams_frame_read(const char *path, int frame, int type_filter) {
   return seams_frame_read_options(path, frame, type_filter, nullptr);
 }
@@ -587,7 +589,7 @@ seams_frame *seams_frame_read_options(
     set_error("frame index must be positive");
     return nullptr;
   }
-  const int nframes = seams_path_nframes(path);
+  const int nframes = path_nframes_local(path);
   if (nframes > 0 && frame > nframes) {
     set_error("frame index is past the end of the trajectory");
     return nullptr;

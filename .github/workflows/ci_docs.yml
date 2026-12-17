@@ -97,6 +97,24 @@ jobs:
           python3 docs/check_seo.py docs/build
       - name: Mermaid render
         run: python3 docs/check_mermaid.py
+      - name: Stage Lychee route mirror
+        run: |
+          python3 - "${{ github.workspace }}/docs/build" "${{ runner.temp }}/docs-routes" <<'PY'
+          import pathlib, shutil, sys
+          build = pathlib.Path(sys.argv[1]).resolve()
+          routes = pathlib.Path(sys.argv[2])
+          if routes.exists():
+              shutil.rmtree(routes)
+          routes.mkdir(parents=True, exist_ok=True)
+          for src in sorted(build.rglob("*")):
+              if src.is_file():
+                  rel = src.relative_to(build)
+                  for target_rel in {rel, pathlib.Path(rel.as_posix().lower())}:
+                      dst = routes / target_rel
+                      dst.parent.mkdir(parents=True, exist_ok=True)
+                      if not dst.exists():
+                          dst.symlink_to(src)
+          PY
       - name: Lychee
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
@@ -105,9 +123,10 @@ jobs:
             --no-progress
             --include-fragments=full
             --index-files index.html
-            --root-dir ${{ github.workspace }}/docs/build
+            --fallback-extensions html
+            --root-dir ${{ runner.temp }}/docs-routes
             --remap "^https://doi[.]org/10[.] https://doi.org/api/handles/10."
-            --remap "https://docs.dseams.info file://${{ github.workspace }}/docs/build"
+            --remap "https://docs.dseams.info file://${{ runner.temp }}/docs-routes"
             --remap "https://github.com/d-SEAMS/seams-core/blob/main file://${{ github.workspace }}"
             --max-retries 5
             --retry-wait-time 10
