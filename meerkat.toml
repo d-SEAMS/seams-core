@@ -16,9 +16,10 @@ zenodo_records = [
 ]
 
 [antics]
-mode = "dashboard"
-share_token = ""
+mode = "share"
+share_token = "fa6f4f2e-c673-4eb2-9f53-989dc1b38352"
 domain = "docs.dseams.info"
+dashboard_url = "https://antics.turtletech.us/share/fa6f4f2e-c673-4eb2-9f53-989dc1b38352"
 period = "30d"
 embed = false
 
