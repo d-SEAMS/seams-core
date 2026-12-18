@@ -10,6 +10,13 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.18.5] - 2026-12-17
+
+### Fixed
+
+- Avoided PLT interposition of `seams_path_nframes` in `bindings/cxx/seams_lang.cpp`, added the missing entry to `tests/capi_sections.txt`, raised the `smooth_cv` test timeout, and mirrored extensionless HTML routes in `.github/workflows/ci_docs.yml` for lychee dotted-filename checks.
+
+
 ## [2.18.4] - 2026-12-17
 
 ### Fixed
