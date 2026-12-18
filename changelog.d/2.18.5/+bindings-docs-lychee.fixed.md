@@ -1,0 +1,1 @@
+Avoided PLT interposition of `seams_path_nframes` in `bindings/cxx/seams_lang.cpp`, added the missing entry to `tests/capi_sections.txt`, raised the `smooth_cv` test timeout, and mirrored extensionless HTML routes in `.github/workflows/ci_docs.yml` for lychee dotted-filename checks.
