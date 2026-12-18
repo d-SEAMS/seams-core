@@ -21,29 +21,11 @@
           align-items: center;
         "
       >
-        {# Antics #}
-        <span style="display: inline-flex; align-items: center; gap: 0.3em">
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="1em"
-            height="1em"
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            aria-hidden="true"
-          >
-            <path d="M7,20H4V4h3V20z M14,20h-3V12h3V20z M21,20h-3V8h3V20z" />
-          </svg>
-          <span
-            >Analytics by
-            <a
-              href="https://antics.turtletech.us/"
-              target="_blank"
-              rel="noopener noreferrer"
-              style="color: inherit; text-decoration: underline"
-              >Antics</a
-            ></span
-          >
-        </span>
+        <a href="https://antics.turtletech.us/share/fa6f4f2e-c673-4eb2-9f53-989dc1b38352" style="display:inline-flex;align-items:center;min-height:44px"><img src="{{ pathto('_static/badges/antics-badge.svg', 1) }}" width="172" height="36" alt="Stats by Antics" loading="lazy"></a>
+        <a href="{{ pathto('stats') }}" style="display:inline-flex;align-items:center;min-height:44px"><img src="{{ pathto('_static/badges/meerkat-badge.svg', 1) }}" width="188" height="36" alt="Tracked with Meerkat" loading="lazy"></a>
+        <a href="https://snapper.turtletech.us/community/" style="display:inline-flex;align-items:center;min-height:44px"><img src="{{ pathto('_static/badges/snapper-badge.svg', 1) }}" width="172" height="36" alt="Read with Snapper" loading="lazy"></a>
+        <a href="{{ pathto('explanation/citation') }}" style="display:inline-flex;align-items:center;min-height:44px"><img src="{{ pathto('_static/badges/ookcite-badge.svg', 1) }}" width="172" height="36" alt="Cite with OokCite" loading="lazy"></a>
+        <button type="button" class="sembr-toggle" aria-pressed="false" title="Toggle Snapper semantic line breaks (one sentence per line)">semantic line breaks: <span class="sembr-state">off</span></button>
 
         {# TurtleTech #}
         <span style="display: inline-flex; align-items: center; gap: 0.3em">

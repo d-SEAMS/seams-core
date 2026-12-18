@@ -1,0 +1,12 @@
+# Semantic line-break settings (TurtleTech snapper).
+# https://github.com/TurtleTech-ehf/snapper
+
+max_width = 80
+ignore = [
+  "docs/requirements.txt",
+  "*.bib",
+  "pixi.lock",
+  "docs/source/_static/**",
+  "docs/orgmode/stats.org",
+  "subprojects/**",
+]

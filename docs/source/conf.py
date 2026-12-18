@@ -839,6 +839,36 @@ html_theme_options = {
                     "external": True,
                 },
                 {
+                    "title": "rgconf",
+                    "url": "https://rgconf.rgoswami.me/",
+                    "summary": "Cap'n Proto configuration schema and deterministic resolver",
+                    "external": True,
+                },
+                {
+                    "title": "rgdesc",
+                    "url": "https://rgdesc.rgoswami.me/",
+                    "summary": "Atomistic structural descriptors (SOAP, ACE, pair, Steinhardt)",
+                    "external": True,
+                },
+                {
+                    "title": "rgmin",
+                    "url": "https://rgmin.rgoswami.me/",
+                    "summary": "Local first-order minimization",
+                    "external": True,
+                },
+                {
+                    "title": "rgsaddle",
+                    "url": "https://rgsaddle.rgoswami.me/",
+                    "summary": "Band, minimum-mode, and IRC saddle sessions",
+                    "external": True,
+                },
+                {
+                    "title": "cpmdc",
+                    "url": "https://cpmdc.rgoswami.me/",
+                    "summary": "Stable C ABI and Cap'n Proto interface for OpenCPMD",
+                    "external": True,
+                },
+                {
                     "title": "rgsafemath",
                     "url": "https://rgsafemath.rgoswami.me/",
                     "summary": "Certified IEEE-754 kernels & Q16.112 Ozaki-II GEMM",

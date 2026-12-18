@@ -1,3 +1,6 @@
+# Keep Snapper config tracked; a global exclude of .*.* would hide it.
+!.snapperrc.toml
+
 # Additions
 .pixi/
 .venv-paper/
