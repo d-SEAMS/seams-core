@@ -86,10 +86,12 @@ the fragment directory.
 
 * After the tag
 
-conda-forge ~libseams~ takes ~recipe/recipe.yaml~. Fill the archive sha256
-once the tag exists. ~libseams_jll~ takes
-~packaging/yggdrasil/L/libseams/build_tarballs.jl~, including the commit
-the tag points at.
+Verify ~seams-core-VERSION.tar.gz~ against ~SHA256SUMS~ in the release.
+Put the source archive digest in the conda-forge ~libseams~ recipe
+~recipe/recipe.yaml~ and in ~packaging/yggdrasil/L/libseams/build_tarballs.jl~
+for ~libseams_jll~. The source archive includes the Cargo vendor trees.
+Check the installed ~seams --features~ output for rgsafemath and run the
+Dseams.jl tests against the local JLL as in ~packaging/yggdrasil/README.md~.
 
 The bindings release from their own repositories against this tag, in
 this order: PydSEAMSlib (PyPI), dseams-rs (crates.io), dseams-r (CRAN),

@@ -7,35 +7,30 @@ submitting is copying `L/libseams` into a Yggdrasil checkout.
 
 ## Building it here
 
-The recipe includes Yggdrasil's `platforms/macos_sdks.jl`, two levels up
-from the recipe. Outside Yggdrasil, fetch it next to `L/` first:
+In a Yggdrasil checkout, copy the recipe and the two cross-build patches
+listed below into `L/libseams`. Omit the version generator comments.
+Use the BinaryBuilder environment pinned by Yggdrasil. The Julia package
+and its JLL require Julia 1.10 or later.
 
 ```sh
-mkdir -p packaging/yggdrasil/platforms
-curl -fsSL -o packaging/yggdrasil/platforms/macos_sdks.jl \
-  https://raw.githubusercontent.com/JuliaPackaging/Yggdrasil/master/platforms/macos_sdks.jl
-cd packaging/yggdrasil/L/libseams
-julia --project=@bb -e 'using Pkg; Pkg.add("BinaryBuilder")'
-julia --project=@bb build_tarballs.jl --verbose --deploy=local x86_64-linux-gnu-cxx11
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
+julia --project=. L/libseams/build_tarballs.jl --verbose --deploy=local x86_64-linux-gnu-cxx11
 ```
 
-The audit step of the BinaryBuilder 0.6.6 release has no riscv64 entry and
-stops on that platform after it builds; Yggdrasil's CI runs a newer
-BinaryBuilder. Locally, list the other platforms explicitly.
-
-`--deploy=local` writes the JLL to `~/.julia/dev/libseams_jll`. To test
-Dseams against it:
+The local deployment writes `libseams_jll` under `~/.julia/dev`.
+Run the consumer tests from a separate Dseams.jl checkout with the local
+artifact and no library override.
 
 ```sh
-julia --project=ENV bindings/julia/Dseams/dev/develop_jll.jl ~/.julia/dev/libseams_jll
-julia --project=ENV -e 'using Pkg; Pkg.develop(path="bindings/julia/Dseams"); Pkg.test("Dseams")'
+julia --project=. dev/develop_jll.jl ~/.julia/dev/libseams_jll
+julia --project=. -e 'using Pkg; Pkg.test()'
 ```
 
 ## The source archive
 
 `build_tarballs.jl` uses the released source archive and its SHA-256 from
 `SHA256SUMS`. The archive includes the vendored Chemfiles source and Cargo
-dependencies for LinkCell, minimage, and the readcon libraries. Register
+dependencies for rgsafemath, LinkCell, minimage and both readcon libraries. Register
 `libseams_jll` before Dseams so General can resolve the dependency.
 
 ## The patches
