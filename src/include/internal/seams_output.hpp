@@ -20,6 +20,9 @@
 #include <generic.hpp>
 #include <iostream>
 #include <memory>
+#include <string>
+#include <system_error>
+#include <vector>
 #include <mol_sys.hpp>
 
 #include <filesystem>
@@ -35,13 +38,17 @@ namespace sout {
  */
 [[nodiscard]] inline int makePath(const std::string &path) {
   std::error_code ec;
-  if (fs::is_directory(path)) {
+  if (fs::is_directory(path, ec)) {
     return 0;
   }
-  if (fs::create_directories(path, ec)) {
+  if (ec && ec != std::errc::no_such_file_or_directory) {
+    return 1;
+  }
+  ec.clear();
+  if (fs::create_directories(path, ec) || !ec) {
     return 0;
   }
-  return ec ? 1 : 0;
+  return 1;
 }
 
 //! Function for printing out ring info, when there is no volume slice

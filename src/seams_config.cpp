@@ -48,6 +48,45 @@ std::string strip(std::string_view in) {
   return std::string(in.substr(a, b - a));
 }
 
+std::string cutComment(std::string_view in) {
+  bool quoted = false;
+  char q = 0;
+  for (std::size_t i = 0; i < in.size(); ++i) {
+    const char c = in[i];
+    if (quoted) {
+      if (c == q) {
+        quoted = false;
+      }
+      continue;
+    }
+    if (c == '"' || c == '\'') {
+      quoted = true;
+      q = c;
+      continue;
+    }
+    if (c == '#') {
+      return std::string(in.substr(0, i));
+    }
+  }
+  return std::string(in);
+}
+
+std::string fmtDouble(double v) {
+  char buf[64];
+  const auto wrote = std::to_chars(buf, buf + sizeof buf, v, std::chars_format::general, 17);
+  if (wrote.ec != std::errc{}) {
+    return "0";
+  }
+  return std::string(buf, wrote.ptr);
+}
+
+std::string quoteVal(const std::string &val) {
+  if (val.find_first_of(" \t#") == std::string::npos) {
+    return val;
+  }
+  return "\"" + val + "\"";
+}
+
 const char *env(const char *key) {
   const char *v = std::getenv(key);
   if (v == nullptr || v[0] == '\0') {
@@ -87,8 +126,26 @@ bool envBool(const char *key, bool fallback) {
   if (v == nullptr) {
     return fallback;
   }
-  return !(v[0] == '0' && v[1] == '\0') && v[0] != 'f' && v[0] != 'F' &&
-         v[0] != 'n' && v[0] != 'N';
+  std::string s(v);
+  std::size_t a = 0;
+  std::size_t b = s.size();
+  while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) {
+    ++a;
+  }
+  while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) {
+    --b;
+  }
+  for (std::size_t i = a; i < b; ++i) {
+    s[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(s[i])));
+  }
+  const std::string_view t(s.data() + a, b - a);
+  if (t == "1" || t == "true" || t == "yes" || t == "on") {
+    return true;
+  }
+  if (t == "0" || t == "false" || t == "no" || t == "off") {
+    return false;
+  }
+  return fallback;
 }
 
 std::string envStr(const char *key) {
@@ -97,7 +154,7 @@ std::string envStr(const char *key) {
 }
 
 void putEnv(const char *key, const std::string &val, bool overwrite) {
-  if (!overwrite && env(key) != nullptr) {
+  if (!overwrite && std::getenv(key) != nullptr) {
     return;
   }
 #if defined(_WIN32)
@@ -139,7 +196,7 @@ const char *familyName(Family f) {
   case Family::networkFormer:
     return "networkFormer";
   }
-  return "waterIce";
+  return "unknown";
 }
 
 Family parseFamily(std::string_view name) {
@@ -211,13 +268,16 @@ std::string pathFromArgv(int argc, char **argv) {
   for (int i = 1; i < argc; ++i) {
     const std::string_view a(argv[i]);
     if (a == "--config") {
-      if (i + 1 < argc) {
-        return argv[i + 1];
+      if (i + 1 >= argc) {
+        throw std::runtime_error("missing value for --config");
       }
-      return {};
+      return argv[i + 1];
     }
     constexpr std::string_view p = "--config=";
-    if (a.size() > p.size() && a.substr(0, p.size()) == p) {
+    if (a.size() >= p.size() && a.substr(0, p.size()) == p) {
+      if (a.size() == p.size()) {
+        throw std::runtime_error("missing value for --config");
+      }
       return std::string(a.substr(p.size()));
     }
   }
@@ -236,10 +296,13 @@ void applyFile(const std::string &path, bool required) {
   int lineno = 0;
   while (std::getline(in, line)) {
     ++lineno;
-    auto hash = line.find('#');
-    if (hash != std::string::npos) {
-      line = line.substr(0, hash);
+    if (lineno == 1 && line.size() >= 3 &&
+        static_cast<unsigned char>(line[0]) == 0xEF &&
+        static_cast<unsigned char>(line[1]) == 0xBB &&
+        static_cast<unsigned char>(line[2]) == 0xBF) {
+      line.erase(0, 3);
     }
+    line = cutComment(line);
     line = strip(line);
     if (line.empty()) {
       continue;
@@ -311,13 +374,13 @@ void exportEnviron(const Runtime &cfg) {
   putEnv("SEAMS_LAST", std::to_string(cfg.last), true);
   putEnv("SEAMS_JOBS", std::to_string(cfg.jobs), true);
   putEnv("SEAMS_TYPE", std::to_string(cfg.type), true);
-  putEnv("SEAMS_CUTOFF", std::to_string(cfg.cutoff), true);
+  putEnv("SEAMS_CUTOFF", fmtDouble(cfg.cutoff), true);
   putEnv("SEAMS_CAGE_EDGE", cfg.cageEdge, true);
   putEnv("SEAMS_K", std::to_string(cfg.k), true);
   putEnv("SEAMS_GRAPH", cfg.graph, true);
   putEnv("SEAMS_FAMILY", site::familyName(cfg.family), true);
-  putEnv("SEAMS_RESIDENT", std::to_string(cfg.resident), true);
-  putEnv("SEAMS_CELL", std::to_string(cfg.cell), true);
+  putEnv("SEAMS_RESIDENT", fmtDouble(cfg.resident), true);
+  putEnv("SEAMS_CELL", fmtDouble(cfg.cell), true);
   if (cfg.tpp > 0) {
     putEnv("LINKCELL_TPP", std::to_string(cfg.tpp), true);
     putEnv("SEAMS_TPP", std::to_string(cfg.tpp), true);
@@ -341,13 +404,13 @@ void dump(const Runtime &cfg, std::ostream &os) {
   os << "SEAMS_LAST=" << cfg.last << "\n";
   os << "SEAMS_JOBS=" << cfg.jobs << "\n";
   os << "SEAMS_TYPE=" << cfg.type << "\n";
-  os << "SEAMS_CUTOFF=" << cfg.cutoff << "\n";
-  os << "SEAMS_CAGE_EDGE=" << cfg.cageEdge << "\n";
+  os << "SEAMS_CUTOFF=" << fmtDouble(cfg.cutoff) << "\n";
+  os << "SEAMS_CAGE_EDGE=" << quoteVal(cfg.cageEdge) << "\n";
   os << "SEAMS_K=" << cfg.k << "\n";
-  os << "SEAMS_GRAPH=" << cfg.graph << "\n";
+  os << "SEAMS_GRAPH=" << quoteVal(cfg.graph) << "\n";
   os << "SEAMS_FAMILY=" << site::familyName(cfg.family) << "\n";
-  os << "SEAMS_RESIDENT=" << cfg.resident << "\n";
-  os << "SEAMS_CELL=" << cfg.cell << "\n";
+  os << "SEAMS_RESIDENT=" << fmtDouble(cfg.resident) << "\n";
+  os << "SEAMS_CELL=" << fmtDouble(cfg.cell) << "\n";
   if (cfg.tpp > 0) {
     os << "LINKCELL_TPP=" << cfg.tpp << "\n";
   }
@@ -357,10 +420,10 @@ void dump(const Runtime &cfg, std::ostream &os) {
   os << "SEAMS_OFFLOAD=" << (cfg.offload ? "1" : "0") << "\n";
   os << "SEAMS_CARRY=" << (cfg.carry ? "1" : "0") << "\n";
   if (!cfg.fennel.empty()) {
-    os << "YODA_FENNEL_PATH=" << cfg.fennel << "\n";
+    os << "YODA_FENNEL_PATH=" << quoteVal(cfg.fennel) << "\n";
   }
   if (!cfg.luaPath.empty()) {
-    os << "YODA_LUA_PATH=" << cfg.luaPath << "\n";
+    os << "YODA_LUA_PATH=" << quoteVal(cfg.luaPath) << "\n";
   }
   if (!cfg.source.empty()) {
     os << "# source=" << cfg.source << "\n";

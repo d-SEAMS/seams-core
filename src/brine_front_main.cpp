@@ -215,6 +215,9 @@ int main(int argc, char **argv) {
       havePrevious = true;
       if (!args.labels.empty() && used == 0) {
         std::ofstream labels(args.labels);
+        if (!labels) {
+          throw std::runtime_error("cannot write " + args.labels);
+        }
         labels << "# index atom x y z chill crystal\n";
         for (int water : labeled.waters) {
           const auto &point = cloud.pts[static_cast<std::size_t>(water)];
@@ -270,8 +273,7 @@ int main(int argc, char **argv) {
       for (int i = 0; i < repeats; ++i) {
         Cloud again = timedCloud;
         auto t0 = std::chrono::steady_clock::now();
-        std::sort(again.pts.begin(), again.pts.end(), gen::compareByAtomID);
-        again.nop = static_cast<int>(again.pts.size());
+        sortById(again);
         auto nList = nneigh::neighListO(args.cutoff, again, args.waterType);
         auto t1 = std::chrono::steady_clock::now();
         chill::applyChillPlus(again, nList, chill::ChillPlusRule::Published, false);

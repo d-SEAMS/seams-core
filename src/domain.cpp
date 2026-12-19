@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
 #include <cstring>
 #include <numeric>
 #include <unordered_map>
@@ -28,11 +29,18 @@ constexpr int kParallelMin = 4096;
 
 //! Grid cell along one axis of a fractional coordinate
 int cellAlong(double s, int n) {
+  if (n <= 0) {
+    return 0;
+  }
   double f = s - std::floor(s);
   if (!(f >= 0.0)) {
     f = 0.0;
   }
-  return std::min(n - 1, static_cast<int>(f * n));
+  const double scaled = f * static_cast<double>(n);
+  if (!(scaled < static_cast<double>(n))) {
+    return n - 1;
+  }
+  return static_cast<int>(scaled);
 }
 
 // Point-count cut of the periodic cell grid. Measured weights replace it
@@ -48,6 +56,7 @@ struct CountCut {
   std::uint32_t hwidth[3] = {0, 0, 0};
   std::vector<int> assign;
   std::vector<int> pointCell;
+  std::uint64_t coord = 0;
 };
 
 CountCut gCount;
@@ -66,18 +75,58 @@ struct MeasuredCut {
 
 MeasuredCut gMeasured[5];
 
-bool sameBox(const CountCut &cut, const Cloud &cloud, double halo, int parts) {
+void fnvMix(std::uint64_t &h, double s) {
+  static_assert(sizeof(double) == sizeof(std::uint64_t), "double is 8 bytes");
+  std::uint64_t u = 0;
+  std::memcpy(&u, &s, sizeof u);
+  h ^= u;
+  h *= 0x100000001b3ull;
+}
+
+std::uint64_t cloudCoord(const Cloud &cloud) {
+  std::uint64_t h = 1469598103934665603ull;
+  const bool nopOk =
+      cloud.nop >= 0 && static_cast<std::size_t>(cloud.nop) <= cloud.pts.size();
+  const int n = nopOk ? cloud.nop : 0;
+  if (!nopOk) {
+    h ^= 0x9e3779b97f4a7c15ull;
+    h *= 0x100000001b3ull;
+  }
+  for (int i = 0; i < n; i++) {
+    const auto &p = cloud.pts[static_cast<std::size_t>(i)];
+    fnvMix(h, p.x);
+    fnvMix(h, p.y);
+    fnvMix(h, p.z);
+  }
+  for (const double s : cloud.box) {
+    fnvMix(h, s);
+  }
+  for (const double s : cloud.boxLow) {
+    fnvMix(h, s);
+  }
+  return h;
+}
+
+bool sameBox(const CountCut &cut, const Cloud &cloud, double halo, int parts,
+             std::uint64_t coord) {
+  const double ox = cloud.boxLow.size() > 0 ? cloud.boxLow[0] : 0.0;
+  const double oy = cloud.boxLow.size() > 1 ? cloud.boxLow[1] : 0.0;
+  const double oz = cloud.boxLow.size() > 2 ? cloud.boxLow[2] : 0.0;
   return cut.nop == cloud.nop && cut.parts == parts && cut.halo == halo &&
+         cut.coord == coord && cut.origin[0] == ox && cut.origin[1] == oy &&
+         cut.origin[2] == oz &&
          cloud.box.size() == 3 && cut.lx == cloud.box[0] && cut.ly == cloud.box[1] &&
          cut.lz == cloud.box[2];
 }
 
 bool buildCountCut(const Cloud &cloud, double halo, int parts) {
-  if (sameBox(gCount, cloud, halo, parts) &&
+  const std::uint64_t coord = cloudCoord(cloud);
+  if (sameBox(gCount, cloud, halo, parts, coord) &&
       gCount.pointCell.size() == cloud.pts.size() && !gCount.assign.empty()) {
     return true;
   }
-  if (cloud.box.size() != 3 || !(halo > 0.0) || parts < 1 || cloud.nop <= 0) {
+  if (cloud.box.size() != 3 || !(halo > 0.0) || parts < 1 || cloud.nop <= 0 ||
+      static_cast<std::size_t>(cloud.nop) > cloud.pts.size()) {
     return false;
   }
   std::vector<double> xyz(static_cast<std::size_t>(cloud.nop) * 3);
@@ -134,6 +183,7 @@ bool buildCountCut(const Cloud &cloud, double halo, int parts) {
   }
   gCount.assign = std::move(assign);
   gCount.pointCell = std::move(point);
+  gCount.coord = coord;
   return true;
 }
 
@@ -168,8 +218,12 @@ bool shareFromAssign(const Cloud &cloud, int rank, const std::vector<int> &assig
 void linkcellSends(const Cloud &cloud, const Share &share, const std::vector<int> &assign,
                    const std::vector<int> &nbrs, std::vector<std::vector<int>> &sendAt) {
   sendAt.assign(nbrs.size(), {});
+  if (cloud.nop < 0) {
+    return;
+  }
   std::vector<int> hit(static_cast<std::size_t>(cloud.nop), 0);
   for (std::size_t sidx = 0; sidx < nbrs.size(); sidx++) {
+    std::fill(hit.begin(), hit.end(), 0);
     const int other = nbrs[sidx];
     if (lc_owned_mask(gCount.nxyz, assign.data(), assign.size(), gCount.pointCell.data(),
                       static_cast<std::size_t>(cloud.nop), other, gCount.hwidth, hit.data()) != 0) {
@@ -177,7 +231,7 @@ void linkcellSends(const Cloud &cloud, const Share &share, const std::vector<int
     }
     auto &dest = sendAt[sidx];
     for (std::size_t k = 0; k < share.local.size(); k++) {
-      if (!share.owned[k]) {
+      if (k >= share.owned.size() || !share.owned[k]) {
         continue;
       }
       const int frame = share.local[k];
@@ -195,8 +249,11 @@ void linkcellSends(const Cloud &cloud, const Share &share, const std::vector<int
 std::uint64_t hilbertKey(std::uint32_t x, std::uint32_t y, std::uint32_t z,
                          int bits) {
   // Skilling, AIP Conf. Proc. 707, 381 (2004): axes to transposed index
+  if (bits < 1 || bits > 32) {
+    return 0;
+  }
   std::uint32_t X[3] = {x, y, z};
-  const std::uint32_t top = 1u << (bits - 1);
+  const std::uint32_t top = 1u << static_cast<unsigned>(bits - 1);
   for (std::uint32_t q = top; q > 1; q >>= 1) {
     const std::uint32_t p = q - 1;
     for (int i = 0; i < 3; i++) {
@@ -237,7 +294,10 @@ struct BlockGrid {
 };
 
 BlockGrid chooseGrid(int nRanks, const double w[3], double halo) {
-  BlockGrid best{{nRanks, 1, 1}};
+  if (nRanks < 1) {
+    return BlockGrid{{1, 1, 1}};
+  }
+  BlockGrid best{{1, 1, 1}};
   double bestScore = -1.0;
   double bestMin = -1.0;
   for (int nx = 1; nx <= nRanks; nx++) {
@@ -272,9 +332,14 @@ BlockGrid chooseGrid(int nRanks, const double w[3], double halo) {
 }
 
 void blockAt(int rank, const int n[3], int out[3]) {
+  if (n[0] <= 0 || n[1] <= 0 || n[2] <= 0) {
+    out[0] = out[1] = out[2] = 0;
+    return;
+  }
   out[0] = rank % n[0];
   out[1] = (rank / n[0]) % n[1];
-  out[2] = rank / (n[0] * n[1]);
+  const long long span = static_cast<long long>(n[0]) * static_cast<long long>(n[1]);
+  out[2] = static_cast<int>(static_cast<long long>(rank) / span);
 }
 
 // Periodic gap from fractional coordinate @a f to the half-open interval
@@ -321,7 +386,9 @@ Share decompose(const Cloud &cloud, int rank, int nRanks, double halo) {
     return share;
   }
 
-  if (!gForceBlock && cloud.box.size() == 3 && buildCountCut(cloud, halo, nRanks)) {
+  const bool ortho = b.xy == 0.0 && b.xz == 0.0 && b.yz == 0.0;
+  if (!gForceBlock && ortho && cloud.box.size() == 3 &&
+      buildCountCut(cloud, halo, nRanks)) {
     Share cut;
     if (shareFromAssign(cloud, rank, gCount.assign, cut)) {
       return cut;
@@ -359,6 +426,10 @@ void markSources(const Cloud &cloud, const Share &share, double inner,
   if (share.local.empty()) {
     return;
   }
+  if (share.owned.size() != share.local.size() ||
+      share.owner.size() != share.local.size()) {
+    return;
+  }
   if (inner < 0.0) {
     for (std::size_t k = 0; k < share.local.size(); k++) {
       source[k] = share.owned[k];
@@ -367,11 +438,19 @@ void markSources(const Cloud &cloud, const Share &share, double inner,
   }
   int rank = 0;
   int nRanks = 1;
+  bool sawOwned = false;
   for (std::size_t k = 0; k < share.local.size(); k++) {
-    nRanks = std::max(nRanks, share.owner[k] + 1);
-    if (share.owned[k]) {
-      rank = share.owner[k];
+    const int own = share.owner[k];
+    if (own >= nRanks && own < 2147483647) {
+      nRanks = own + 1;
     }
+    if (share.owned[k] && own >= 0) {
+      rank = own;
+      sawOwned = true;
+    }
+  }
+  if (!sawOwned) {
+    return;
   }
   const gen::FracBox box = gen::makeFracBox(cloud);
   const double w[3] = {box.wx, box.wy, box.wz};
@@ -397,9 +476,13 @@ void markSources(const Cloud &cloud, const Share &share, double inner,
 
 std::vector<int> haloRanks(const Share &share) {
   std::vector<int> ranks;
+  if (share.owned.size() != share.local.size() ||
+      share.owner.size() != share.local.size()) {
+    return ranks;
+  }
   ranks.reserve(share.local.size());
   for (std::size_t k = 0; k < share.local.size(); k++) {
-    if (!share.owned.empty() && !share.owned[k]) {
+    if (!share.owned[k]) {
       ranks.push_back(share.owner[k]);
     }
   }
@@ -415,6 +498,9 @@ Cloud subCloud(const Cloud &cloud, const std::vector<int> &atoms) {
   out.boxLow = cloud.boxLow;
   out.pts.reserve(atoms.size());
   for (const int i : atoms) {
+    if (i < 0 || static_cast<std::size_t>(i) >= cloud.pts.size()) {
+      throw std::invalid_argument("subCloud atom index out of range");
+    }
     out.pts.push_back(cloud.pts[static_cast<std::size_t>(i)]);
   }
   out.nop = static_cast<int>(out.pts.size());
@@ -433,24 +519,13 @@ thread_local seams::domain::RingPhases gRingPhases;
 //! Bit mix of the coordinates. A later frame with the same atom ids still
 //! rebuilds its rows when a point has moved.
 std::uint64_t coordinateKey(const Cloud &local) {
-  std::uint64_t h = 1469598103934665603ull;
-  for (int i = 0; i < local.nop; i++) {
-    const auto &p = local.pts[static_cast<std::size_t>(i)];
-    const double xyz[3] = {p.x, p.y, p.z};
-    for (const double s : xyz) {
-      std::uint64_t u = 0;
-      std::memcpy(&u, &s, sizeof u);
-      h ^= u;
-      h *= 0x100000001b3ull;
-    }
-  }
-  return h;
+  return cloudCoord(local);
 }
 
 //! Rings on a cloud already limited to one share, by local index.
 const std::vector<std::vector<int>> &ringsOf(const Cloud &local, double cutoff,
                                                   int maxDepth, const std::vector<char> &owned) {
-  if (local.nop == 0) {
+  if (local.nop <= 0 || static_cast<std::size_t>(local.nop) > local.pts.size()) {
     static const std::vector<std::vector<int>> empty;
     return empty;
   }
@@ -513,7 +588,8 @@ const std::vector<std::vector<int>> &ringsOf(const Cloud &local, double cutoff,
       break;
     }
   }
-  if (hit >= 0 && cache[hit].maxDepth != -1 && cache[hit].maxDepth != maxDepth) {
+  if (hit >= 0 && cache[hit].maxDepth != -1 &&
+      (cache[hit].maxDepth != maxDepth || cache[hit].owned != owned)) {
     cache[hit].nop = -1;
     hit = -1;
   }
@@ -711,6 +787,9 @@ void localTypes(const std::vector<std::vector<int>> &ringList,
   for (const auto &ring : ringList) {
     const int size = static_cast<int>(ring.size());
     for (const int v : ring) {
+      if (v < 0 || static_cast<std::size_t>(v) >= type.size()) {
+        continue;
+      }
       type[static_cast<std::size_t>(v)] =
           std::max(type[static_cast<std::size_t>(v)], size);
     }

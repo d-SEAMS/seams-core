@@ -15,6 +15,7 @@
 #ifndef SEAMS_SEAMS_INPUT_H_
 #define SEAMS_SEAMS_INPUT_H_
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <iostream>
