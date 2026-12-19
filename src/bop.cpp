@@ -14,7 +14,9 @@
 
 #include <compiler_compat.hpp>
 #include <cpu_features.hpp>
-#include <chrono>
+#ifdef SEAMS_HAS_RGSAFEMATH
+#include <rgsafemath.hpp>
+#endif
 
 #include <bop.hpp>
 #include <index_range.hpp>
@@ -535,6 +537,14 @@ struct L3Arithmetic {
     if (count == 0) {
       std::fill_n(dst, kRealL3, 0.0);
       return 0.0;
+    }
+    if (count == 4 && simd && reduction == seams::product::Reduction::Left) {
+      const double xs[] = {neighbours[0].x, neighbours[1].x, neighbours[2].x, neighbours[3].x};
+      const double ys[] = {neighbours[0].y, neighbours[1].y, neighbours[2].y, neighbours[3].y};
+      const double zs[] = {neighbours[0].z, neighbours[1].z, neighbours[2].z, neighbours[3].z};
+      std::fill_n(dst, kRealL3, 0.0);
+      realYlm3Accumulate(xs, ys, zs, 4, dst, nullptr, 4);
+      return dot(dst, dst);
     }
     const auto stride = static_cast<std::size_t>(count);
     double acc[kRealL3] = {};
@@ -2632,14 +2642,32 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
         auto *bonds = keepBonds ? &yCloud.pts[static_cast<std::size_t>(i)].c_ij : nullptr;
         if (bonds) bonds->resize(shell.kept);
         int staggered = 0, eclipsed = 0;
-        for (int s = 0; s < shell.kept; ++s) {
+        const auto countBond = [&](int s, double numerator) {
           const auto &other = order[shell.chosen[s]];
-          const double value = correlationOf(arithmetic.dot(center.q, other.q),
-                                             center.norm, other.norm);
+          const double value = correlationOf(numerator, center.norm, other.norm);
           const auto classifier = chill::classifyBond(value, rule);
           staggered += classifier == molSys::bond_type::staggered;
           eclipsed += classifier == molSys::bond_type::eclipsed;
           if (bonds) (*bonds)[s] = {classifier, value};
+        };
+#ifdef SEAMS_HAS_RGSAFEMATH
+        // Interleave four independent Dot2 chains in channel order. Each
+        // product uses the same weights and rounding as the single-bond path.
+        if (shell.kept == 4 && arithmetic.product == seams::product::Mode::Dot2) {
+          rgsafemath::Sum2 sums[4];
+          for (int k = 0; k < kRealL3; ++k) {
+            const double a = k == 0 ? center.q[k] : 2.0 * center.q[k];
+            for (int s = 0; s < 4; ++s) {
+              sums[s].add_prod(a, order[shell.chosen[s]].q[k]);
+            }
+          }
+          for (int s = 0; s < 4; ++s) countBond(s, sums[s].value());
+        } else
+#endif
+        {
+          for (int s = 0; s < shell.kept; ++s) {
+            countBond(s, arithmetic.dot(center.q, order[shell.chosen[s]].q));
+          }
         }
         shell.staggered = static_cast<std::uint8_t>(staggered);
         shell.eclipsed = static_cast<std::uint8_t>(eclipsed);
