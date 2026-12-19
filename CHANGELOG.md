@@ -10,6 +10,12 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.18.8] - 2026-12-19
+### Changed
+
+- Bumped `subprojects/rgsafemath.wrap` to `v0.8.0` and `subprojects/linkcell.wrap` to `v0.8.7`, hardened count-cut cache hashing, config parsing, and `makePath` error handling, updated the `-Dwith_chemfiles=disabled` Neumaier reference ring count in `tests/test_smooth_cv.cpp`, and aligned Ozaki Scheme II source comments with the published IJHPCA 2026 DOI (`10.1177/10943420261467787`).
+
+
 ## [2.18.7] - 2026-12-19
 
 ### Fixed
