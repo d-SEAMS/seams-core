@@ -82,7 +82,9 @@ meson compile -C build -j 2
 
 meson install -C build --no-rebuild
 install_license LICENSE
-for dep in subprojects/{linkcell,rgsafemath,minimage,readcon-core,readcon-db,vesin} third_party/argum; do
+install -Dvm 644 third_party/argum/LICENSE "${WORKSPACE}/srcdir/LICENSE.argum"
+install_license "${WORKSPACE}/srcdir/LICENSE.argum"
+for dep in subprojects/{linkcell,rgsafemath,minimage,readcon-core,readcon-db,vesin}; do
     notice="${WORKSPACE}/srcdir/LICENSE.${dep##*/}"
     install -Dvm 644 "$dep/LICENSE" "$notice"
     install_license "$notice"
