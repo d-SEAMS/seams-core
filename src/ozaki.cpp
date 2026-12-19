@@ -148,6 +148,8 @@ void citeRgsafemath(seams::cite::CiteKey methodKey) noexcept {
   }
 }
 
+#endif
+
 // Certified outward-rounded Ogita-Rump-Oishi (2005) Prop. 5.5 error bound
 // for Dot2 of length n:
 //   |fl(x.y) - x.y| <= (u * |val| + gamma_{2n}^2 * sum |x_i y_i|) / (1 - u)
@@ -174,7 +176,6 @@ double dot2Bound(int n, double value, double absSum, long double underflowSlack)
   b *= 1.0L + 16.0L * std::numeric_limits<long double>::epsilon();
   return upward(b);
 }
-#endif
 
 int ceilLog2(int n) {
   if (n <= 1) {
@@ -450,21 +451,33 @@ RealDot dotRepro(const double *x, const double *y, int n) {
 RealDot dotPairwiseProducts(const double *x, const double *y, int n) {
 #ifdef SEAMS_HAS_RGSAFEMATH
   citeRgsafemath(seams::cite::CiteKey::OgitaRumpOishi2005);
+  constexpr auto backend = "rgsafemath-dot2";
+  const bool streaming = n <= 32;
+#else
+  constexpr auto backend = "dot2";
+  constexpr bool streaming = true;
+#endif
   if (n <= 0) {
-    return RealDot{0.0, 0.0, true, 0, "rgsafemath-dot2"};
+    return RealDot{0.0, 0.0, true, 0, backend};
   }
   double absSum = 0.0;
   int underflows = 0;
   bool exact = true;
   double val = 0.0;
-  if (n <= 32) {
+  if (streaming) {
     double sum = 0.0;
     double comp = 0.0;
     for (int i = 0; i < n; i++) {
       const double xi = x[i];
       const double yi = y[i];
+#ifdef SEAMS_HAS_RGSAFEMATH
       const auto [hi, lo] = rgsafemath::two_prod_fma_inline(xi, yi);
       const auto [s, es] = rgsafemath::two_sum_inline(sum, hi);
+#else
+      double hi, lo, s, es;
+      twoProd(xi, yi, hi, lo);
+      twoSum(sum, hi, s, es);
+#endif
       sum = s;
       comp += es + lo;
       const double ah = std::fabs(hi);
@@ -479,6 +492,7 @@ RealDot dotPairwiseProducts(const double *x, const double *y, int n) {
       }
     }
     val = sum + comp;
+#ifdef SEAMS_HAS_RGSAFEMATH
   } else {
     val = rgsafemath_dot2(x, y, static_cast<std::size_t>(n));
     for (int i = 0; i < n; i++) {
@@ -496,6 +510,7 @@ RealDot dotPairwiseProducts(const double *x, const double *y, int n) {
         }
       }
     }
+#endif
   }
   RealDot out;
   out.value = val;
@@ -505,35 +520,8 @@ RealDot dotPairwiseProducts(const double *x, const double *y, int n) {
                               static_cast<long double>(underflows) * 0x1p-1074L)
                   : std::numeric_limits<double>::infinity();
   out.work = 2 * n;
-  out.backend = "rgsafemath-dot2";
+  out.backend = backend;
   return out;
-#else
-  std::vector<double> terms(static_cast<std::size_t>(std::max(n, 0)) * 2);
-  long double absSum = 0.0;
-  bool exact = true;
-  for (int i = 0; i < n; i++) {
-    double hi = 0.0;
-    double lo = 0.0;
-    twoProd(x[i], y[i], hi, lo);
-    terms[static_cast<std::size_t>(2 * i)] = hi;
-    terms[static_cast<std::size_t>(2 * i + 1)] = lo;
-    absSum += std::fabs(static_cast<long double>(hi));
-    absSum += std::fabs(static_cast<long double>(lo));
-    if (!finitePair(x[i], y[i]) || !std::isfinite(hi) || !std::isfinite(lo)) {
-      exact = false;
-    }
-    if (hi == 0.0 && lo == 0.0 && x[i] != 0.0 && y[i] != 0.0) {
-      exact = false;
-    }
-  }
-  RealDot out;
-  out.value = pairwiseSum(terms.data(), static_cast<int>(terms.size()));
-  out.bound = pairwiseBound(static_cast<int>(terms.size()), absSum);
-  out.certified = exact;
-  out.work = static_cast<int>(terms.size());
-  out.backend = "dot2";
-  return out;
-#endif
 }
 
 RealDot dotOzakiI(const double *x, const double *y, int n) {
@@ -1404,15 +1392,11 @@ double realDotValue(const double *x, const double *y, int n, Mode m) {
 #ifdef SEAMS_HAS_RGSAFEMATH
     citeRgsafemath(seams::cite::CiteKey::OgitaRumpOishi2005);
     if (n <= 32) {
-      double sum = 0.0;
-      double comp = 0.0;
+      rgsafemath::Sum2 acc;
       for (int i = 0; i < n; i++) {
-        const auto [hi, lo] = rgsafemath::two_prod_fma_inline(x[i], y[i]);
-        const auto [s, es] = rgsafemath::two_sum_inline(sum, hi);
-        sum = s;
-        comp += es + lo;
+        acc.add_prod(x[i], y[i]);
       }
-      return sum + comp;
+      return acc.value();
     }
     return rgsafemath_dot2(x, y, static_cast<std::size_t>(n));
 #else
