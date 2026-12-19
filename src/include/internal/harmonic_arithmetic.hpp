@@ -87,9 +87,10 @@ struct Arithmetic {
 class BondSum {
 public:
   BondSum(double *dst, int width, int capacity, product::Reduction sum)
-      : dst_(dst), width_(width), stride_(static_cast<std::size_t>(capacity)), sum_(sum) {
+      : dst_(dst), width_(static_cast<std::size_t>(width)),
+        stride_(static_cast<std::size_t>(capacity)), sum_(sum) {
     if (sum_ != product::Reduction::Left) {
-      const auto size = stride_ * static_cast<std::size_t>(width);
+      const auto size = stride_ * width_;
       if (size > 16 * 26) overflow_.reset(new double[size]);
       terms_ = overflow_ ? overflow_.get() : local_;
     }
@@ -97,12 +98,13 @@ public:
 
   void add(const double *re, const double *im) {
     if (terms_) {
-      for (int c = 0; c < width_; c += 2) {
-        terms_[c * stride_ + count_] = re[c / 2];
-        terms_[(c + 1) * stride_ + count_] = im[c / 2];
+      double *column = terms_ + count_;
+      for (std::size_t c = 0; c < width_; c += 2) {
+        column[c * stride_] = re[c / 2];
+        column[(c + 1) * stride_] = im[c / 2];
       }
     } else {
-      for (int c = 0; c < width_; c += 2) {
+      for (std::size_t c = 0; c < width_; c += 2) {
         dst_[c] += re[c / 2];
         dst_[c + 1] += im[c / 2];
       }
@@ -114,17 +116,17 @@ public:
     if (count_ == 0) return;
     const double inv = 1.0 / count_;
     if (terms_) {
-      for (int c = 0; c < width_; ++c) {
+      for (std::size_t c = 0; c < width_; ++c) {
         dst_[c] = product::reduce(terms_ + c * stride_, count_, sum_) * inv;
       }
     } else {
-      for (int c = 0; c < width_; ++c) dst_[c] *= inv;
+      for (std::size_t c = 0; c < width_; ++c) dst_[c] *= inv;
     }
   }
 
 private:
   double *dst_;
-  int width_;
+  std::size_t width_;
   std::size_t stride_;
   product::Reduction sum_;
   int count_ = 0;

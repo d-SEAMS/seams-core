@@ -355,8 +355,8 @@ void addOrStoreYlm3(double x, double y, double z, const std::array<double, 4> &n
   }
   double v[kRealL3] = {};
   addRealYlm3Scalar(x, y, z, norm, v);
-  for (int k = 0; k < kRealL3; ++k) {
-    terms[k * stride + bond] = v[k];
+  for (std::size_t k = 0; k < kRealL3; ++k) {
+    terms[k * stride + static_cast<std::size_t>(bond)] = v[k];
   }
 }
 
@@ -399,7 +399,7 @@ SEAMS_TARGET("avx2,fma") void realYlm3Accumulate(
         _mm256_blendv_pd(zero, _mm256_mul_pd(n2, _mm256_mul_pd(two, _mm256_mul_pd(X, _mm256_mul_pd(Y, _mm256_mul_pd(Z, inv))))), live),
         _mm256_blendv_pd(zero, _mm256_mul_pd(n3, _mm256_mul_pd(Y, _mm256_mul_pd(_mm256_fmsub_pd(y2, one, _mm256_mul_pd(three, x2)), inv))), live),
         _mm256_blendv_pd(zero, _mm256_mul_pd(n3, _mm256_mul_pd(X, _mm256_mul_pd(_mm256_fmsub_pd(_mm256_mul_pd(three, y2), one, x2), inv))), live)};
-    for (int k = 0; k < kRealL3; ++k) {
+    for (std::size_t k = 0; k < kRealL3; ++k) {
       if (terms != nullptr) {
         _mm256_storeu_pd(terms + k * stride + bond, channel[k]);
         continue;
@@ -468,7 +468,7 @@ void realYlm3Accumulate(const double *x, const double *y, const double *z, int n
         _mm_and_pd(live, _mm_mul_pd(n2, _mm_mul_pd(two, _mm_mul_pd(X, _mm_mul_pd(Y, _mm_mul_pd(Z, inv)))))),
         _mm_and_pd(live, _mm_mul_pd(n3, _mm_mul_pd(Y, _mm_mul_pd(_mm_sub_pd(y2, _mm_mul_pd(three, x2)), inv)))),
         _mm_and_pd(live, _mm_mul_pd(n3, _mm_mul_pd(X, _mm_mul_pd(_mm_sub_pd(_mm_mul_pd(three, y2), x2), inv))))};
-    for (int k = 0; k < kRealL3; ++k) {
+    for (std::size_t k = 0; k < kRealL3; ++k) {
       if (terms != nullptr) {
         _mm_storeu_pd(terms + k * stride + bond, channel[k]);
         continue;
@@ -577,7 +577,7 @@ struct L3Arithmetic {
       }
     }
     if (terms != nullptr) {
-      for (int k = 0; k < kRealL3; ++k) {
+      for (std::size_t k = 0; k < kRealL3; ++k) {
         acc[k] = seams::product::reduce(terms + k * stride, count, reduction);
       }
     }
