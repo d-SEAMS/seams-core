@@ -1175,7 +1175,7 @@ bool rgsafemathAvailable() {
 bool reproDotAvailable() {
 #ifdef SEAMS_HAS_RGSAFEMATH
   // Full-exponent products require the extended accumulator.
-  const auto v = rgsafemath::abi_version();
+  static const auto v = rgsafemath::abi_version();
   return v.major != 0 || v.minor >= 7;
 #else
   return false;
@@ -1728,11 +1728,20 @@ Cij bondCorrelation(const std::complex<double> *a, const std::complex<double> *b
 }
 
 double meanOfFinite(const double *x, int n, Reduction r) {
+  if (n <= 0) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  const auto finite = [](double value) { return std::isfinite(value); };
+  const auto *firstMissing = std::find_if_not(x, x + n, finite);
+  if (firstMissing == x + n) {
+    return reduce(x, n, r) / static_cast<double>(n);
+  }
   std::vector<double> kept;
-  kept.reserve(static_cast<std::size_t>(std::max(n, 0)));
-  for (int i = 0; i < n; i++) {
-    if (std::isfinite(x[i])) {
-      kept.push_back(x[i]);
+  kept.reserve(static_cast<std::size_t>(n - 1));
+  kept.insert(kept.end(), x, firstMissing);
+  for (auto p = firstMissing + 1; p != x + n; ++p) {
+    if (finite(*p)) {
+      kept.push_back(*p);
     }
   }
   if (kept.empty()) {
@@ -2067,26 +2076,53 @@ GemmInfo gemm(int m, int n, int k, const double *A, int lda, const double *B, in
     return info;
   }
   info.backend = modeName(which);
+  if (m <= 0 || n <= 0) {
+    return info;
+  }
+  if (k <= 0) {
+    for (int i = 0; i < m; ++i) {
+      std::fill_n(C + static_cast<std::ptrdiff_t>(i) * ldc, n, 0.0);
+    }
+    if (bounds) {
+      std::fill_n(bounds, static_cast<std::ptrdiff_t>(m) * n, 0.0);
+    }
+    return info;
+  }
+#ifdef SEAMS_HAS_RGSAFEMATH
+  if (which == Mode::Dot2 && !bounds && lda == k && ldb == n && ldc == n) {
+    citeRgsafemath(seams::cite::CiteKey::OgitaRumpOishi2005);
+    if (rgsafemath_gemm_dot2(A, B, static_cast<std::size_t>(m), static_cast<std::size_t>(k),
+                             static_cast<std::size_t>(n), C) == RGSAFEMATH_OK) {
+      info.backend = "rgsafemath-dot2";
+      return info;
+    }
+  }
+#endif
+  // A row is contiguous even with a padded leading dimension. Pack B once
+  // for all rows, keeping the output stride independent of the bounds.
+  std::vector<double> bt(static_cast<std::size_t>(n) * static_cast<std::size_t>(k));
+  for (int j = 0; j < n; ++j) {
+    for (int t = 0; t < k; ++t) {
+      bt[static_cast<std::size_t>(j) * static_cast<std::size_t>(k) + static_cast<std::size_t>(t)] =
+          B[static_cast<std::ptrdiff_t>(t) * ldb + j];
+    }
+  }
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (m * n >= 256)
+#pragma omp parallel for schedule(static) if (static_cast<long long>(m) * n >= 256)
 #endif
   for (int i = 0; i < m; i++) {
     errors.run([&] {
-      std::vector<double> row(static_cast<std::size_t>(k));
-      for (int t = 0; t < k; t++) {
-        row[static_cast<std::size_t>(t)] = A[static_cast<std::ptrdiff_t>(i) * lda + t];
-      }
+      const double *row = A + static_cast<std::ptrdiff_t>(i) * lda;
       for (int j = 0; j < n; j++) {
-        std::vector<double> col(static_cast<std::size_t>(k));
-        for (int t = 0; t < k; t++) {
-          col[static_cast<std::size_t>(t)] = B[static_cast<std::ptrdiff_t>(t) * ldb + j];
-        }
-        const RealDot d = realDot(row.data(), col.data(), k, which);
-        C[static_cast<std::ptrdiff_t>(i) * ldc + j] = d.value;
-        if (bounds != nullptr) {
-          bounds[static_cast<std::size_t>(i) * static_cast<std::size_t>(n) +
-                 static_cast<std::size_t>(j)] = d.bound;
+        const double *col = bt.data() + static_cast<std::ptrdiff_t>(j) * k;
+        double &result = C[static_cast<std::ptrdiff_t>(i) * ldc + j];
+        if (!bounds) {
+          result = realDotValue(row, col, k, which);
+        } else {
+          const RealDot d = realDot(row, col, k, which);
+          result = d.value;
+          bounds[static_cast<std::ptrdiff_t>(i) * n + j] = d.bound;
         }
       }
     });

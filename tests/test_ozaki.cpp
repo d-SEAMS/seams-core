@@ -461,6 +461,51 @@ TEST_CASE("Ozaki-II GEMM Auto stays inside MPFR bounds", "[ozaki]") {
   checkAutoGemm(32, 4, 6, 9, 7, 8);
 }
 
+TEST_CASE("Dot2 matrix products support packed and padded rows", "[ozaki]") {
+  using namespace seams::product;
+  const double a[] = {1e20, 1, -1e20, 2, 3, 4};
+  const double b[] = {1, 0, 1, 2, 1, 0};
+  double c[4] = {};
+  const auto info = gemm(2, 2, 3, a, 3, b, 2, c, 2, Mode::Dot2, nullptr);
+  REQUIRE(info.ok);
+  if (rgsafemathAvailable()) {
+    REQUIRE(std::string(info.backend) == "rgsafemath-dot2");
+    REQUIRE(c[0] == 1.0);
+  }
+  REQUIRE(c[1] == 2.0);
+  REQUIRE(c[2] == 9.0);
+  REQUIRE(c[3] == 6.0);
+  const double paddedA[] = {1, 2, 3, 111, 4, 5, 6, 222};
+  const double paddedB[] = {1, 0, 333, 1, 2, 444, 1, 0, 555};
+  double paddedC[] = {0, 0, 777, 0, 0, 888};
+  double bounds[4] = {};
+  for (double *out : {bounds + 0, static_cast<double *>(nullptr)}) {
+    REQUIRE(gemm(2, 2, 3, paddedA, 4, paddedB, 3, paddedC, 3, Mode::Dot2, out).ok);
+    REQUIRE(paddedC[0] == 6.0);
+    REQUIRE(paddedC[1] == 4.0);
+    REQUIRE(paddedC[2] == 777.0);
+    REQUIRE(paddedC[3] == 15.0);
+    REQUIRE(paddedC[4] == 10.0);
+    REQUIRE(paddedC[5] == 888.0);
+  }
+  REQUIRE(gemm(2, 2, 0, nullptr, 0, nullptr, 2, paddedC, 3, Mode::Dot2, bounds).ok);
+  REQUIRE(paddedC[3] == 0.0);
+  REQUIRE(paddedC[5] == 888.0);
+  REQUIRE(bounds[3] == 0.0);
+}
+
+TEST_CASE("finite means preserve the selected reduction and ignore missing values", "[ozaki]") {
+  using namespace seams::product;
+  const double missing[] = {std::numeric_limits<double>::quiet_NaN(),
+                            std::numeric_limits<double>::infinity(), 1.0, 4.0, 7.0};
+  for (auto r : {Reduction::Left, Reduction::Pairwise, Reduction::Neumaier, Reduction::Repro}) {
+    REQUIRE(meanOfFinite(missing, 5, r) == 4.0);
+    REQUIRE(meanOfFinite(missing + 2, 3, r) == 4.0);
+    REQUIRE(std::isnan(meanOfFinite(missing, 2, r)));
+    REQUIRE(std::isnan(meanOfFinite(nullptr, 0, r)));
+  }
+}
+
 TEST_CASE("repro dots round the full product exponent range once", "[ozaki]") {
   using namespace seams::product;
   constexpr auto selected = Mode::Repro;
