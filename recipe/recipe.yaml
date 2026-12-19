@@ -70,6 +70,7 @@ tests:
         - pkg-config
     script:
       - seams --version
+      - seams --features | grep '^rgsafemath.*enabled'
       - test "$(pkg-config --modversion seams)" = "${{ version }}"
       - ${CC} ${CFLAGS} docs/examples/quickstart.c $(pkg-config --cflags --libs seams) -lm ${LDFLAGS} -Wl,-rpath,${PREFIX}/lib -o quickstart
       - ./quickstart
@@ -85,6 +86,7 @@ about:
   license_file:
     - LICENSE
     - subprojects/linkcell/LICENSE
+    - subprojects/rgsafemath/LICENSE
     - third_party/argum/LICENSE
   summary: d-SEAMS structural analysis engine for molecular simulations of water and ice
   description: |

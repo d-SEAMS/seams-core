@@ -95,6 +95,17 @@
      shutil.copy2(built / shared_name, out_shared)
      shutil.copy2(built / static_name, out_static)
      return 0
+--- a/subprojects/rgsafemath/scripts/meson_cargo_build.py
++++ b/subprojects/rgsafemath/scripts/meson_cargo_build.py
+@@ -58,7 +58,7 @@
+         cmd.append("--offline")
+ 
+     subprocess.run(cmd, cwd=manifest_dir, check=True)
+-    profile_dir = Path(args.target_dir) / args.profile
++    profile_dir = Path(args.target_dir) / os.environ.get("CARGO_BUILD_TARGET", "") / args.profile
+     candidates = [profile_dir / "librgsafemath.a", profile_dir / "rgsafemath.lib"]
+     built = next((path for path in candidates if path.is_file()), None)
+     if built is None:
 --- a/subprojects/linkcell/build.rs
 +++ b/subprojects/linkcell/build.rs
 @@ -85,7 +85,9 @@

@@ -113,10 +113,8 @@ if [[ -n ${READCON_DB_SRC:-} ]]; then
   mkdir -p "$lic/readcon-db"
   cp "$READCON_DB_SRC/LICENSE" "$lic/readcon-db/LICENSE"
 fi
-if [[ -n ${RGSAFEMATH_SRC:-} && -f $RGSAFEMATH_SRC/LICENSE ]]; then
-  mkdir -p "$lic/rgsafemath"
-  cp "$RGSAFEMATH_SRC/LICENSE" "$lic/rgsafemath/LICENSE"
-fi
+mkdir -p "$lic/rgsafemath"
+cp "${RGSAFEMATH_SRC:?}/LICENSE" "$lic/rgsafemath/LICENSE"
 if [[ ! -f $lic/readcon-core/LICENSE || ! -f $lic/readcon-db/LICENSE ]]; then
   printf '%s\n' "readcon licence texts were not copied" >&2
   exit 1
@@ -139,6 +137,9 @@ backward-cpp
 
 linkcell
   The neighbour backend compiled into libyodaLib. MIT.
+
+rgsafemath
+  Compensated and reproducible arithmetic compiled into libyodaLib. MIT.
 
 gcc-runtime
   GCC runtime objects the manylinux_2_28 compiler links statically

@@ -114,6 +114,7 @@ jobs:
           while IFS= read -r name; do
             case "$name" in
               with_tests) opts+=(-Dwith_tests=false) ;;
+              with_rgsafemath) opts+=(-Dwith_rgsafemath=enabled) ;;
               with_chemfiles) opts+=(-Dwith_chemfiles=disabled) ;;
             esac
           done < <(sed -n "s/^option('\\([^']*\\)'.*/\\1/p" meson_options.txt)

@@ -63,6 +63,7 @@ meson setup build \
     -Ddefault_library=shared \
     -Dwith_tests=false \
     -Dwith_cli=true \
+    -Dwith_rgsafemath=enabled \
     -Dwith_lammps=disabled \
     -Dwith_gromacs=disabled \
     -Dwith_openmm=disabled \
@@ -86,6 +87,8 @@ meson install -C build --no-rebuild
 install_license LICENSE
 cp subprojects/linkcell/LICENSE "${WORKSPACE}/srcdir/LICENSE.linkcell"
 install_license "${WORKSPACE}/srcdir/LICENSE.linkcell"
+cp subprojects/rgsafemath/LICENSE "${WORKSPACE}/srcdir/LICENSE.rgsafemath"
+install_license "${WORKSPACE}/srcdir/LICENSE.rgsafemath"
 cp third_party/argum/LICENSE "${WORKSPACE}/srcdir/LICENSE.argum"
 install_license "${WORKSPACE}/srcdir/LICENSE.argum"
 """
