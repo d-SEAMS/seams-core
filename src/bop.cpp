@@ -2629,21 +2629,23 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
         if (keep > 1 && keep < 4) {
           sortNearest(best, keep);
         }
-        auto &shell = shells[i];
+        const auto index = static_cast<std::size_t>(i);
+        auto &shell = shells[index];
         shell.four = nShell == 4;
         shell.kept = static_cast<std::uint8_t>(keep);
         for (int s = 0; s < keep; ++s) shell.chosen[s] = best[s].j;
-        order[i].norm = arithmetic.evaluate(best, keep, order[i].q);
+        order[index].norm = arithmetic.evaluate(best, keep, order[index].q);
       }
     } else if (stage == 1) {
       for (int i = lo; i < hi; ++i) {
-        auto &shell = shells[i];
-        const auto &center = order[i];
+        const auto index = static_cast<std::size_t>(i);
+        auto &shell = shells[index];
+        const auto &center = order[index];
         auto *bonds = keepBonds ? &yCloud.pts[static_cast<std::size_t>(i)].c_ij : nullptr;
         if (bonds) bonds->resize(shell.kept);
         int staggered = 0, eclipsed = 0;
         const auto countBond = [&](int s, double numerator) {
-          const auto &other = order[shell.chosen[s]];
+          const auto &other = order[static_cast<std::size_t>(shell.chosen[s])];
           const double value = correlationOf(numerator, center.norm, other.norm);
           const auto classifier = chill::classifyBond(value, rule);
           staggered += classifier == molSys::bond_type::staggered;
@@ -2658,7 +2660,8 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
           for (int k = 0; k < kRealL3; ++k) {
             const double a = k == 0 ? center.q[k] : 2.0 * center.q[k];
             for (int s = 0; s < 4; ++s) {
-              sums[s].add_prod(a, order[shell.chosen[s]].q[k]);
+              const auto j = static_cast<std::size_t>(shell.chosen[s]);
+              sums[s].add_prod(a, order[j].q[k]);
             }
           }
           for (int s = 0; s < 4; ++s) countBond(s, sums[s].value());
@@ -2666,7 +2669,8 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
 #endif
         {
           for (int s = 0; s < shell.kept; ++s) {
-            countBond(s, arithmetic.dot(center.q, order[shell.chosen[s]].q));
+            const auto j = static_cast<std::size_t>(shell.chosen[s]);
+            countBond(s, arithmetic.dot(center.q, order[j].q));
           }
         }
         shell.staggered = static_cast<std::uint8_t>(staggered);
@@ -2678,7 +2682,7 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
       // the bond loop would see a neighbour that had not been written yet.
       int found = 0;
       for (int i = lo; i < hi; ++i) {
-        const auto &shell = shells[i];
+        const auto &shell = shells[static_cast<std::size_t>(i)];
         const int nstag = shell.staggered;
         const int neclip = shell.eclipsed;
         const bool four = shell.four;
@@ -2686,7 +2690,7 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
         if (four && (nstag == 2 || (nstag == 3 && neclip == 0))) {
           const int threshold = nstag == 2 ? 2 : 1;
           for (int j : shell.chosen) {
-            if (shells[j].staggered > threshold) {
+            if (shells[static_cast<std::size_t>(j)].staggered > threshold) {
               inter = true;
               break;
             }

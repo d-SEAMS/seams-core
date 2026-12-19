@@ -910,7 +910,7 @@ void localQlOnly(const NeighbourCSR &g, int orderL, const std::vector<double> &q
 #endif
   for (int i = 0; i < g.nop; ++i) {
     errors.run([&] {
-      const auto *row = qlm.data() + static_cast<std::size_t>(i) * 2 * nComp;
+      const auto *row = qlm.data() + static_cast<std::ptrdiff_t>(i) * 2 * nComp;
       ql[static_cast<std::size_t>(i)] = std::sqrt(prefactor * math.complexPower(row, 2 * nComp));
     });
   }
