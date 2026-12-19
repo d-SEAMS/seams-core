@@ -97,9 +97,7 @@
      return 0
 --- a/subprojects/rgsafemath/scripts/meson_cargo_build.py
 +++ b/subprojects/rgsafemath/scripts/meson_cargo_build.py
-@@ -58,7 +58,7 @@
-         cmd.append("--offline")
- 
+@@ -60,5 +60,5 @@
      subprocess.run(cmd, cwd=manifest_dir, check=True)
 -    profile_dir = Path(args.target_dir) / args.profile
 +    profile_dir = Path(args.target_dir) / os.environ.get("CARGO_BUILD_TARGET", "") / args.profile
