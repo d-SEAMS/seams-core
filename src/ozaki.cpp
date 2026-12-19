@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <stdexcept>
 #include <string>
 
 #if defined(__x86_64__)
@@ -92,6 +93,12 @@ int fromEnvMode() {
   }
   if (std::strcmp(env, "dot2") == 0) {
     return static_cast<int>(Mode::Dot2);
+  }
+  if (std::strcmp(env, "repro") == 0) {
+    if (!reproDotAvailable()) {
+      throw std::invalid_argument("SEAMS_PRODUCT=repro requires rgsafemath >= 0.7.0");
+    }
+    return static_cast<int>(Mode::Repro);
   }
   if (std::strcmp(env, "ozaki1") == 0 || std::strcmp(env, "ozaki-i") == 0) {
     return static_cast<int>(Mode::OzakiI);
@@ -417,6 +424,27 @@ RealDot dotFp64(const double *x, const double *y, int n) {
   out.work = n;
   out.backend = "fp64";
   return out;
+}
+
+RealDot dotRepro(const double *x, const double *y, int n) {
+#ifdef SEAMS_HAS_RGSAFEMATH
+  if (reproDotAvailable()) {
+    citeRgsafemath(seams::cite::CiteKey::DemmelNguyen2015);
+    const double value = rgsafemath_repro_dot(x, y, static_cast<std::size_t>(n));
+    // One nearest-even rounding of the exact sum of products. A whole
+    // subnormal spacing also covers a nonzero result rounded to zero.
+    const bool finite = std::isfinite(value);
+    const double bound = finite ? std::max(std::numeric_limits<double>::denorm_min(),
+                                           std::fabs(value) * 0x1p-53)
+                                : std::numeric_limits<double>::infinity();
+    return {value, bound, finite, n, "rgsafemath-repro"};
+  }
+#else
+  (void)x;
+  (void)y;
+  (void)n;
+#endif
+  throw std::invalid_argument("SEAMS_PRODUCT=repro requires rgsafemath >= 0.7.0");
 }
 
 RealDot dotPairwiseProducts(const double *x, const double *y, int n) {
@@ -1045,6 +1073,8 @@ const char *modeName(Mode m) {
     return "fp64";
   case Mode::Dot2:
     return "dot2";
+  case Mode::Repro:
+    return "repro";
   case Mode::OzakiI:
     return "ozaki-i";
   case Mode::OzakiII:
@@ -1137,6 +1167,16 @@ void twoProd(double a, double b, double &hi, double &lo) {
 bool rgsafemathAvailable() {
 #ifdef SEAMS_HAS_RGSAFEMATH
   return true;
+#else
+  return false;
+#endif
+}
+
+bool reproDotAvailable() {
+#ifdef SEAMS_HAS_RGSAFEMATH
+  // Full-exponent products require the extended accumulator.
+  const auto v = rgsafemath::abi_version();
+  return v.major != 0 || v.minor >= 7;
 #else
   return false;
 #endif
@@ -1334,6 +1374,8 @@ RealDot realDot(const double *x, const double *y, int n, Mode m) {
   switch (m) {
   case Mode::Dot2:
     return dotPairwiseProducts(x, y, n);
+  case Mode::Repro:
+    return dotRepro(x, y, n);
   case Mode::OzakiI:
     return dotOzakiI(x, y, n);
   case Mode::OzakiII:
@@ -1356,6 +1398,8 @@ double realDotValue(const double *x, const double *y, int n, Mode m) {
     }
     return acc;
   }
+  case Mode::Repro:
+    return dotRepro(x, y, n).value;
   case Mode::Dot2: {
 #ifdef SEAMS_HAS_RGSAFEMATH
     citeRgsafemath(seams::cite::CiteKey::OgitaRumpOishi2005);
@@ -1465,8 +1509,10 @@ ComplexDot complexDot(const std::complex<double> *a, const std::complex<double> 
     out.backend = "rgsafemath-dot2";
     return out;
   }
-  if (mode == Mode::OzakiII) {
-    citeRgsafemath(seams::cite::CiteKey::Ozaki2026Scheme2);
+  if (mode == Mode::OzakiII || mode == Mode::Repro) {
+    if (mode == Mode::OzakiII) {
+      citeRgsafemath(seams::cite::CiteKey::Ozaki2026Scheme2);
+    }
     const int packed = n * 2;
     double stackL[64];
     double stackR[64];
@@ -1492,6 +1538,17 @@ ComplexDot complexDot(const std::complex<double> *a, const std::complex<double> 
       right[n + i] = bi;
       leftIm[i] = ai;
       leftIm[n + i] = -ar;
+    }
+    if (mode == Mode::Repro) {
+      // Each component rounds once, including cancellation between the
+      // real and imaginary halves of the Hermitian product.
+      const auto re = dotRepro(left, right, packed);
+      const auto im = dotRepro(leftIm, right, packed);
+      const auto na = dotRepro(left, left, packed);
+      const auto nb = dotRepro(right, right, packed);
+      return {re.value, im.value, na.value, nb.value, re.bound, im.bound, na.bound,
+              nb.bound, re.certified && im.certified && na.certified && nb.certified,
+              re.backend};
     }
     auto oz = [&](const double *x, const double *y, double &val, double &bound) {
       val = 0.0;

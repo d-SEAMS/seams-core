@@ -18,6 +18,8 @@
 #include <complex>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -457,4 +459,33 @@ TEST_CASE("complex dots and bond correlations stay inside MPFR bounds", "[ozaki]
 TEST_CASE("Ozaki-II GEMM Auto stays inside MPFR bounds", "[ozaki]") {
   checkAutoGemm(6, 5, 9, 9, 5, 5);
   checkAutoGemm(32, 4, 6, 9, 7, 8);
+}
+
+TEST_CASE("repro dots round the full product exponent range once", "[ozaki]") {
+  using namespace seams::product;
+  constexpr auto selected = Mode::Repro;
+  REQUIRE(std::string(modeName(selected)) == "repro");
+  const double largest = std::numeric_limits<double>::max();
+  const double x[] = {largest, largest, 1.0};
+  const double y[] = {2.0, -2.0, 3.0};
+  if (!reproDotAvailable()) {
+    REQUIRE_THROWS_AS(realDot(x, y, 3, selected), std::invalid_argument);
+    REQUIRE_THROWS_AS(realDotValue(x, y, 3, selected), std::invalid_argument);
+    return;
+  }
+  const auto d = realDot(x, y, 3, selected);
+  REQUIRE(d.certified);
+  REQUIRE(std::string(d.backend) == "rgsafemath-repro");
+  REQUIRE(d.value == 3.0);
+  REQUIRE(mpfrAbsErr(x, y, 3, d.value) <= d.bound);
+  const double tiny[] = {0x1p-1022, 0x1p-1022};
+  const double half[] = {0x1p-53, 0x1p-53};
+  REQUIRE(realDotValue(tiny, half, 2, selected) == std::numeric_limits<double>::denorm_min());
+  const auto rounded = realDot(tiny, half, 1, selected);
+  REQUIRE(rounded.value == 0.0);
+  REQUIRE(rounded.bound == std::numeric_limits<double>::denorm_min());
+  const std::vector<std::complex<double>> a = {{1e20, -1e20}, {1.0, 2.0}};
+  const std::vector<std::complex<double>> b = {{1.0, 1.0}, {1.0, 1.0}};
+  REQUIRE(complexDot(a.data(), b.data(), 2, selected).re == 3.0);
+  checkComplex(a, b, selected);
 }

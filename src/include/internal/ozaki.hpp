@@ -29,6 +29,7 @@ enum class Mode {
   Dot2 = 1,
   OzakiI = 2,
   OzakiII = 3,
+  Repro = 4,
 };
 
 enum class Reduction {
@@ -77,6 +78,7 @@ const char *reductionName(Reduction r);
 bool amxAvailable();
 bool vnniAvailable();
 bool rgsafemathAvailable();
+bool reproDotAvailable();
 bool verifyNoFpContraction();
 
 void twoSum(double a, double b, double &s, double &e);
