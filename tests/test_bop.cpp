@@ -1291,6 +1291,78 @@ chill::SteinhardtQl perBondSteinhardt(
 
 } // namespace
 
+TEST_CASE("CHILL uses the selected arithmetic for rows, CSR and exchanged bond order",
+          "[bop][ozaki]") {
+  using namespace seams::product;
+  struct Restore {
+    Mode m = mode();
+    Reduction r = reduction();
+    ~Restore() {
+      setMode(m);
+      setReduction(r);
+    }
+  } restore;
+
+  // A full shell crosses both the harmonic scratch size and the neighbour
+  // spill boundary. Its last three terms exercise the scalar tail.
+  auto cloud = xorshiftLattice(4, 0.0, 7919, 13);
+  const auto n = cloud.pts.size();
+  std::vector<std::vector<int>> rows(n);
+  std::vector<int> offsets{0}, cols;
+  for (std::size_t i = 0; i < n; ++i) {
+    rows[i].push_back(cloud.pts[i].atomID);
+    for (std::size_t j = 0; j < n; ++j) {
+      if (i == j) continue;
+      rows[i].push_back(cloud.pts[j].atomID);
+      cols.push_back(static_cast<int>(j));
+    }
+    offsets.push_back(static_cast<int>(cols.size()));
+  }
+  for (const int keep : {4, 0}) {
+    auto rule = chill::chillPlusRule();
+    rule.coordinationNumber = keep;
+    setMode(Mode::Fp64);
+    setReduction(Reduction::Left);
+    chill::BondOrder left;
+    chill::bondOrder(cloud, rows, rule, left, nullptr);
+    for (const auto r : {Reduction::Neumaier, Reduction::Pairwise, Reduction::Repro}) {
+      const auto m = r == Reduction::Repro && reproDotAvailable() ? Mode::Repro : Mode::Dot2;
+      CAPTURE(keep, reductionName(r), modeName(m));
+      setReduction(r);
+      setMode(m);
+      chill::BondOrder order;
+      chill::bondOrder(cloud, rows, rule, order, nullptr);
+      REQUIRE(order.q != left.q);
+      chill::correlFromOrder(cloud, order, rule, false, nullptr);
+      auto byRow = cloud, byCsr = cloud, fused = cloud;
+      chill::classifyBonds(byRow, rows, rule);
+      chill::classifyBondsCsr(byCsr, offsets, cols, rule);
+      if (keep == 4) chill::chillPlusFromCsr(fused, offsets, cols, true);
+      for (std::size_t i = 0; i < n; ++i) {
+        const auto *qi = order.q.data() + i * 7;
+        double weighted[7];
+        for (int k = 0; k < 7; ++k) weighted[k] = k == 0 ? qi[k] : 2.0 * qi[k];
+        REQUIRE(order.norm[i] == realDotValue(weighted, qi, 7, m));
+        const auto &bonds = cloud.pts[i].c_ij;
+        REQUIRE(bonds.size() == (keep == 4 ? 4 : n - 1));
+        REQUIRE(byRow.pts[i].c_ij.size() == bonds.size());
+        REQUIRE(byCsr.pts[i].c_ij.size() == bonds.size());
+        if (keep == 4) REQUIRE(fused.pts[i].c_ij.size() == bonds.size());
+        for (std::size_t k = 0; k < bonds.size(); ++k) {
+          const auto j = static_cast<std::size_t>(
+              keep == 4 ? order.chosen[4 * i + k] : order.rows[i][k]);
+          const double expected = realDotValue(weighted, order.q.data() + 7 * j, 7, m) /
+                                  std::sqrt(order.norm[i] * order.norm[j]);
+          REQUIRE(bonds[k].c_value == expected);
+          REQUIRE(byRow.pts[i].c_ij[k].c_value == expected);
+          REQUIRE(byCsr.pts[i].c_ij[k].c_value == expected);
+          if (keep == 4) REQUIRE(fused.pts[i].c_ij[k].c_value == expected);
+        }
+      }
+    }
+  }
+}
+
 TEST_CASE("steinhardtQl matches a per-bond reference on threaded frames with "
           "sparse atom IDs",
           "[bop]") {
