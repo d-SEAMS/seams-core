@@ -524,6 +524,70 @@ RealDot dotPairwiseProducts(const double *x, const double *y, int n) {
   return out;
 }
 
+// Short harmonic rows usually need three or four slices. Keep the integer
+// coefficients on the stack and share the two operands of a squared norm.
+// Wider exponent ranges use the general splitter below.
+struct ShortSlices {
+  static constexpr int capacity = 6;
+  double coeff[capacity][64];
+  int exponent[capacity];
+  int count = 0;
+
+  bool split(const double *x, int n, int width) {
+    double residual[64];
+    double peak = 0.0;
+    for (int i = 0; i < n; ++i) {
+      if (!std::isfinite(x[i])) return false;
+      peak = std::max(peak, std::fabs(x[i]));
+    }
+    while (peak > 0.0) {
+      if (count == capacity) return false;
+      const int e = std::ilogb(peak) - (width - 1);
+      // The scale, inverse scale and every integer dot rescaled by two
+      // such powers of two must stay in the normal binary64 range.
+      if (e < -480 || e > 480) return false;
+      const double unit = std::ldexp(1.0, e);
+      const double scale = std::ldexp(1.0, -e);
+      exponent[count] = e;
+      double *dst = coeff[count++];
+      peak = 0.0;
+      for (int i = 0; i < n; ++i) {
+        const double v = x[i];
+        // width <= 26 keeps the truncating conversion within int32_t.
+        const double q = std::fabs(v) < unit ? 0.0 : static_cast<std::int32_t>(v * scale);
+        dst[i] = q;
+        residual[i] = v - q * unit;
+        peak = std::max(peak, std::fabs(residual[i]));
+      }
+      x = residual;
+    }
+    return true;
+  }
+};
+
+bool shortOzakiI(const double *x, const double *y, int n, int width, RealDot &out) {
+  ShortSlices a, other;
+  if (!a.split(x, n, width) || (x != y && !other.split(y, n, width))) return false;
+  const auto &b = x == y ? a : other;
+  double terms[ShortSlices::capacity * ShortSlices::capacity];
+  int size = 0;
+  long double absSum = 0.0;
+  for (int i = 0; i < a.count; ++i) {
+    for (int j = 0; j < b.count; ++j) {
+      // Preserve the full row-major reduction tree, including both copies
+      // of each cross term in a squared norm.
+      const double piece = x == y && j < i
+          ? terms[j * b.count + i]
+          : std::ldexp(exactIntegerDot(a.coeff[i], b.coeff[j], n),
+                       a.exponent[i] + b.exponent[j]);
+      terms[size++] = piece;
+      absSum += std::fabs(static_cast<long double>(piece));
+    }
+  }
+  out = {pairwiseSum(terms, size), pairwiseBound(size, absSum), true, size, "ozaki-i"};
+  return std::isfinite(out.value);
+}
+
 RealDot dotOzakiI(const double *x, const double *y, int n) {
   if (n <= 0) {
     return RealDot{0.0, 0.0, true, 0, "ozaki-i"};
@@ -531,6 +595,8 @@ RealDot dotOzakiI(const double *x, const double *y, int n) {
   const int w = sliceWidthFor(n);
   const int lg = ceilLog2(n);
   const bool widthOk = (2 * w + lg) <= 53;
+  RealDot shortResult;
+  if (n <= 64 && widthOk && shortOzakiI(x, y, n, w, shortResult)) return shortResult;
   std::vector<double> rx(x, x + n);
   std::vector<double> ry(y, y + n);
   std::vector<Slice> sx;

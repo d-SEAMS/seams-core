@@ -250,6 +250,29 @@ TEST_CASE("certified dots stay inside their MPFR bounds", "[ozaki]") {
   REQUIRE(mpfrAbsErr(wide.data(), wideY.data(), 8, wideDot.value) <= wideDot.bound);
 }
 
+TEST_CASE("short Ozaki-I norms and cross products meet their MPFR bounds", "[ozaki]") {
+  using namespace seams::product;
+  for (int n : {1, 7, 14, 26, 50, 64, 65}) {
+    CAPTURE(n);
+    std::vector<double> x(n), y(n), zero(n);
+    fill(x, 77, 1.0);
+    fill(y, 88, 1.0);
+    for (int i = 0; i < n; ++i) y[i] = std::ldexp(y[i], -15 * (i % 4));
+    for (auto *rhs : {x.data(), y.data(), zero.data()}) {
+      const auto result = realDot(x.data(), rhs, n, Mode::OzakiI);
+      REQUIRE(result.certified);
+      REQUIRE(mpfrAbsErr(x.data(), rhs, n, result.value) <= result.bound);
+      REQUIRE(realDotValue(x.data(), rhs, n, Mode::OzakiI) == result.value);
+    }
+    const auto copy = x;
+    const auto shared = realDot(x.data(), x.data(), n, Mode::OzakiI);
+    const auto distinct = realDot(x.data(), copy.data(), n, Mode::OzakiI);
+    REQUIRE(shared.value == distinct.value);
+    REQUIRE(shared.work == distinct.work);
+    REQUIRE(shared.bound == distinct.bound);
+  }
+}
+
 TEST_CASE("pairwise sum does not depend on a left fold and is repeatable", "[ozaki]") {
   const double x[] = {1.0, 1.0, 1e20, -1e20};
   const double left = seams::product::leftSum(x, 4);
