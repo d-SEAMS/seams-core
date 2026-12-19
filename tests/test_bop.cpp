@@ -1363,6 +1363,56 @@ TEST_CASE("CHILL uses the selected arithmetic for rows, CSR and exchanged bond o
   }
 }
 
+TEST_CASE("Compensated Steinhardt agrees across masks, cutoff rows and fused q4/q6",
+          "[bop][ozaki]") {
+  using namespace seams::product;
+  struct Restore {
+    Mode m = mode();
+    Reduction r = reduction();
+    ~Restore() {
+      setMode(m);
+      setReduction(r);
+    }
+  } restore;
+
+  auto cloud = xorshiftLattice(6, 0.0, 1, 1);
+  constexpr double cutoff = 5.2;
+  const auto rows = nneigh::neighListO(cutoff, cloud, 1);
+  const auto n = cloud.pts.size();
+  std::vector<char> mask(n, 0);
+  for (std::size_t i = 0; i < n; i += 2) mask[i] = 1;
+  for (auto sum : {Reduction::Neumaier, Reduction::Repro}) {
+    setMode(sum == Reduction::Repro && reproDotAvailable() ? Mode::Repro : Mode::Dot2);
+    setReduction(sum);
+    std::vector<double> local4, local6, q4, q6, bar4, bar6;
+    REQUIRE(chill::localCutoffQ4Q6(cloud, cutoff, 1, local4, local6));
+    REQUIRE(chill::q4q6ChillPlus(cloud, cutoff, 1, q4, q6, bar4, bar6));
+    for (int l : {3, 4, 6, 8, 12}) {
+      CAPTURE(l, reductionName(sum), modeName(mode()));
+      const auto expected = chill::steinhardtQl(cloud, rows, l);
+      const auto csr = chill::steinhardtQlCutoff(cloud, cutoff, l, 1, true);
+      std::vector<double> qlm, ql(n, -1.0), bar(n, -1.0);
+      chill::writeSteinhardtQlm(cloud, rows, l, qlm, nullptr);
+      chill::readSteinhardtQl(cloud, rows, l, qlm, ql, bar, &mask);
+      REQUIRE(qlm.size() == n * static_cast<std::size_t>(2 * (2 * l + 1)));
+      for (std::size_t i = 0; i < n; ++i) {
+        REQUIRE(ql[i] == (mask[i] ? expected.ql[i] : -1.0));
+        REQUIRE(bar[i] == (mask[i] ? expected.qlBar[i] : -1.0));
+        REQUIRE_THAT(csr.ql[i], Catch::Matchers::WithinAbs(expected.ql[i], 1e-12));
+        REQUIRE_THAT(csr.qlBar[i], Catch::Matchers::WithinAbs(expected.qlBar[i], 1e-12));
+        if (l == 4 || l == 6) {
+          const auto &local = l == 4 ? local4 : local6;
+          const auto &fused = l == 4 ? q4 : q6;
+          const auto &averaged = l == 4 ? bar4 : bar6;
+          REQUIRE(local[i] == csr.ql[i]);
+          REQUIRE_THAT(fused[i], Catch::Matchers::WithinAbs(expected.ql[i], 1e-12));
+          REQUIRE_THAT(averaged[i], Catch::Matchers::WithinAbs(expected.qlBar[i], 1e-12));
+        }
+      }
+    }
+  }
+}
+
 TEST_CASE("steinhardtQl matches a per-bond reference on threaded frames with "
           "sparse atom IDs",
           "[bop]") {
