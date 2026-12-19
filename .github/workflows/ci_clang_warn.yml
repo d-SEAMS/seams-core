@@ -48,7 +48,7 @@ jobs:
         run: |
           meson subprojects download linkcell
           CC=clang-22 CXX=clang++-22 meson setup build-bindings-min --wrap-mode=nodownload \
-            -Dauto_features=disabled -Dwerror=true -Dwith_tests=false -Dwith_cli=false
+            -Dauto_features=disabled -Dwith_rgsafemath=disabled -Dwerror=true -Dwith_tests=false -Dwith_cli=false
           grep -q -- '-DSEAMS_HAS_LINKCELL=1' build-bindings-min/compile_commands.json
           if optional_backends=$(grep -o -- '-DSEAMS_HAS_[A-Z_0-9]*' build-bindings-min/compile_commands.json |
               sort -u | grep -vx -- '-DSEAMS_HAS_LINKCELL'); then
