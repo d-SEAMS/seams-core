@@ -1,0 +1,1217 @@
+Julia
+=====
+
+Documenter-style docstrings from `Dseams.jl <https://github.com/d-SEAMS/Dseams.jl>`_ and the ``Seams`` package in that repository. ``Dseams`` is the language front. ``Seams`` calls ``libseams`` with ``ccall``.
+
+Native API
+----------
+
+Generated from the sources named below. A name on this page is a public call in that language.
+
+Dseams.CageScore
+~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.CageScore
+
+.. code-block:: julia
+
+   CageScore
+
+Hexagonal and double-diamond membership. The four counts are disjoint.
+
+Dseams.ChillPlus
+~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.ChillPlus
+
+.. code-block:: julia
+
+   ChillPlus
+
+CHILL+ labels, per-atom names, and the nine-label histogram.
+
+Dseams.DirectedHbond
+~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.DirectedHbond
+
+.. code-block:: julia
+
+   DirectedHbond One directed bond with persistent atom IDs `donor`, `hydrogen`, and `acceptor`; minimum-image distances `d_DA` and `d_AH` in angstrom; and acceptor-first `angle` in degrees.
+
+DirectedHbond One directed bond with persistent atom IDs \`donor\`, \`hydrogen\`, and \`acceptor\`; minimum-image distances \`d\_DA\` and \`d\_AH\` in angstrom; and acceptor-first \`angle\` in degrees.
+
+Dseams.Frame
+~~~~~~~~~~~~
+
+.. api-symbol: Dseams.Frame
+
+.. code-block:: julia
+
+   Frame One frame from `libseams_lang`
+
+Frame One frame from \`libseams\_lang\`. The finalizer calls \`seams\_frame\_free\`. Do not use \`ptr\` after the frame is finalized.
+
+Dseams.HbondLifetime
+~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.HbondLifetime
+
+.. code-block:: julia
+
+   HbondLifetime(max_lag, dt; origin_stride=1, directed=true) Create a native streaming hydrogen-bond lifetime accumulator
+
+HbondLifetime(max\_lag, dt; origin\_stride=1, directed=true) Create a native streaming hydrogen-bond lifetime accumulator. \`max\_lag\` and \`origin\_stride\` count saved frames, and \`dt\` is their time spacing. If \`directed=false\`, the two heavy-atom IDs are unordered. The finalizer frees the native handle; \`close(lifetime)\` allows explicit release. \`\`\`jldoctest julia> lifetime = HbondLifetime(2, 0.5); julia> close(lifetime) \`\`\`
+
+Dseams.Q4Q6
+~~~~~~~~~~~
+
+.. api-symbol: Dseams.Q4Q6
+
+.. code-block:: julia
+
+   Q4Q6
+
+Local and averaged q4 and q6.
+
+Dseams.RingHistogram
+~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.RingHistogram
+
+.. code-block:: julia
+
+   RingHistogram
+
+Primitive-ring histogram. \`counts\` holds the sizes that occur, and \`hist[size]\` is the number of rings of that size, 0 for a size that does not occur. An empty frame, or one with no ring, gives an empty \`counts\`.
+
+Dseams.SeamsError
+~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.SeamsError
+
+.. code-block:: julia
+
+   SeamsError
+
+A failed \`libseams\` call. \`message\` is the text from \`seams\_handle\_error\`.
+
+Dseams.SignatureCages
+~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.SignatureCages
+
+.. code-block:: julia
+
+   SignatureCages
+
+Closed cages of one ring census.
+
+Dseams.SteinhardtOrder
+~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.SteinhardtOrder
+
+.. code-block:: julia
+
+   SteinhardtOrder
+
+Local Steinhardt \`ql\` and the Lechner-Dellago \`qlbar\`.
+
+Dseams.System
+~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.System
+
+.. code-block:: julia
+
+   System() One frame from `seams_system_create`
+
+System() One frame from \`seams\_system\_create\`. The finalizer calls \`seams\_system\_destroy\`. Neighbour, ring, and cage handles copied out of it stay valid after \`System\` is freed. A \`System\` that has not read a frame holds no atoms: \`seams\_system\_count\` is 0 and every analysis throws [\`SeamsError\`](@ref).
+
+Dseams.cages
+~~~~~~~~~~~~
+
+.. api-symbol: Dseams.cages
+
+.. code-block:: julia
+
+   cages(frame; cutoff=3.5, type=0, k=4, graph="seeded") Hexagonal and double-diamond membership
+
+cages(frame; cutoff=3.5, type=0, k=4, graph="seeded") Hexagonal and double-diamond membership. \`cage\` is 0 water, 1 hexagonal only, 2 double-diamond only, 3 both. The four counts are disjoint and match \`seams cages\`. \`cutoff\` is angstrom. A frame with no atoms gives an empty \`cage\` and four zero counts.
+
+Dseams.capi_library_path
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.capi_library_path
+
+.. code-block:: julia
+
+   capi_library_path() Name or path of `libseams`, the library behind the re-exported C API
+
+capi\_library\_path() Name or path of \`libseams\`, the library behind the re-exported C API. \`SEAMS\_LIB\` overrides it. A local \`libseams\_lang\` override keeps the C API on the system loader path unless \`SEAMS\_LIB\` is set. The default uses the matching \`libseams\` from \`libseams\_jll\`.
+
+Dseams.chill_plus
+~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.chill_plus
+
+.. code-block:: julia
+
+   chill_plus(frame; cutoff = 3.5, type = 0, graph = "cutoff") CHILL+ labels
+
+chill\_plus(frame; cutoff = 3.5, type = 0, graph = "cutoff") CHILL+ labels. \`graph = "cutoff"\` (the default) bonds every pair closer than \`cutoff\`. \`graph = "mutual"\` bonds the mutual four nearest neighbours; \`cutoff + 1.5\` only sizes the search cells and does not bound a bond, so an atom with no neighbour within \`cutoff\` can still be bonded. A frame with no atoms gives empty \`labels\` and \`names\` and nine zero counts.
+
+Dseams.engine_version
+~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.engine_version
+
+.. code-block:: julia
+
+   engine_version() Version of the engine behind the loaded `libseams_lang`
+
+engine\_version() Version of the engine behind the loaded \`libseams\_lang\`. \`\`\`jldoctest julia> using Dseams julia> VersionNumber(Dseams.engine\_version()) >= v"2.14.0" true \`\`\`
+
+Dseams.example_path
+~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.example_path
+
+.. code-block:: julia
+
+   example_path(name) Path of a trajectory shipped with the package
+
+example\_path(name) Path of a trajectory shipped with the package. \`ice1h.lammpstrj\` is a 128-molecule ice Ih cell, \`exampleTraj.lammpstrj\` a TIP4P/ice frame and \`nucleation\_f1.lammpstrj\` a frame of an mW nucleation run.
+
+Dseams.features
+~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.features
+
+.. code-block:: julia
+
+   features() Optional reader backends supported by the loaded `libseams_lang`, returned as `(chemfiles = Bool, readcon = Bool)`
+
+features() Optional reader backends supported by the loaded \`libseams\_lang\`, returned as \`(chemfiles = Bool, readcon = Bool)\`. \`\`\`jldoctest julia> using Dseams julia> keys(features()) == (:chemfiles, :readcon) true \`\`\`
+
+Dseams.has_chemfiles
+~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.has_chemfiles
+
+.. code-block:: julia
+
+   has_chemfiles() `true` when the loaded engine was built with chemfiles support (PDB, GRO, DCD, CIF, and related trajectory formats), `false` when only the native LAMMPS and XYZ readers are built in
+
+has\_chemfiles() \`true\` when the loaded engine was built with chemfiles support (PDB, GRO, DCD, CIF, and related trajectory formats), \`false\` when only the native LAMMPS and XYZ readers are built in. \`\`\`jldoctest julia> using Dseams julia> has\_chemfiles() isa Bool true \`\`\`
+
+Dseams.has_readcon
+~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.has_readcon
+
+.. code-block:: julia
+
+   has_readcon() `true` when the loaded engine was built with `readcon-core` support for `.con` trajectories, `false` otherwise
+
+has\_readcon() \`true\` when the loaded engine was built with \`readcon-core\` support for \`.con\` trajectories, \`false\` otherwise. \`\`\`jldoctest julia> using Dseams julia> has\_readcon() isa Bool true \`\`\`
+
+Dseams.ice_ih_path
+~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.ice_ih_path
+
+.. code-block:: julia
+
+   ice_ih_path() Path of the Ice Ih example, `example_path("ice1h.lammpstrj")`.
+
+ice\_ih\_path() Path of the Ice Ih example, \`example\_path("ice1h.lammpstrj")\`.
+
+Dseams.jump_tau90
+~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.jump_tau90
+
+.. code-block:: julia
+
+   jump_tau90(first, second, dt=1.0; oxygen_type=1, hydrogen_type=2) Time for an H-H vector to rotate 90 degrees between two frames
+
+jump\_tau90(first, second, dt=1.0; oxygen\_type=1, hydrogen\_type=2) Time for an H-H vector to rotate 90 degrees between two frames. Returns \`dt\` when any water rotates that far, and \`NaN\` otherwise: when none does, when a frame has no water, or when \`dt\` is not positive.
+
+Dseams.library_path
+~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.library_path
+
+.. code-block:: julia
+
+   library_path() The `libseams_lang` that Dseams opens: `ENV["SEAMS_LANG_LIB"]`, else the `libseams_lang` preference, else the one from `libseams_jll`
+
+library\_path() The \`libseams\_lang\` that Dseams opens: \`ENV["SEAMS\_LANG\_LIB"]\`, else the \`libseams\_lang\` preference, else the one from \`libseams\_jll\`. Where the JLL has no build, \`"libseams\_lang"\` is looked up on the loader path.
+
+Dseams.neighbour_pairs
+~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.neighbour_pairs
+
+.. code-block:: julia
+
+   neighbour_pairs(frame; cutoff=3.5, type=0, graph="cutoff") Directed pairs in the neighbour list
+
+neighbour\_pairs(frame; cutoff=3.5, type=0, graph="cutoff") Directed pairs in the neighbour list. The self entry is omitted. A frame with no atoms, or no pair within \`cutoff\`, has 0 pairs. \`graph = "mutual"\` is the four nearest neighbours and is not bounded by \`cutoff\`.
+
+Dseams.nframes
+~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.nframes
+
+.. code-block:: julia
+
+   nframes(path) Number of frames in a trajectory
+
+nframes(path) Number of frames in a trajectory. Native LAMMPS dumps and XYZ files are always supported; PDB, GRO, and other chemfiles formats are counted when [\`has\_chemfiles\`](@ref) is \`true\`.
+
+Dseams.nop
+~~~~~~~~~~
+
+.. api-symbol: Dseams.nop
+
+.. code-block:: julia
+
+   nop(frame) Number of atoms in `frame`.
+
+nop(frame) Number of atoms in \`frame\`.
+
+Dseams.primitive_rings
+~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.primitive_rings
+
+.. code-block:: julia
+
+   primitive_rings(frame; cutoff=3.5, type=0, graph="mutual", max_depth=6) Histogram of primitive rings
+
+primitive\_rings(frame; cutoff=3.5, type=0, graph="mutual", max\_depth=6) Histogram of primitive rings. Index with the ring size: \`rings[6]\`, which is 0 when there is no such ring. \`max\_depth\` is at least 3, else [\`SeamsError\`](@ref). A frame with no atoms or no ring gives an empty histogram.
+
+Dseams.q4_q6
+~~~~~~~~~~~~
+
+.. api-symbol: Dseams.q4_q6
+
+.. code-block:: julia
+
+   q4_q6(frame; cutoff=3.5, type=0) Local and Lechner-Dellago q4 and q6 on the cutoff shell
+
+q4\_q6(frame; cutoff=3.5, type=0) Local and Lechner-Dellago q4 and q6 on the cutoff shell. \`cutoff\` is angstrom. An atom with an empty shell has 0 for all four values, and a frame with no atoms gives empty vectors.
+
+Dseams.read_frame
+~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.read_frame
+
+.. code-block:: julia
+
+   read_frame(path; frame=1, type=0) Read one frame
+
+read\_frame(path; frame=1, type=0) Read one frame. Native LAMMPS trajectory dumps and XYZ files are always supported; PDB, GRO, DCD, and CIF require [\`has\_chemfiles\`](@ref), and \`.con\` files require [\`has\_readcon\`](@ref). \`frame\` is 1-based. \`type = 0\` guesses oxygen. A positive type keeps that species. A negative type keeps every atom. A frame that holds no atoms, or none of the kept \`type\`, is a valid frame with \`nop(frame) == 0\`, and every analysis accepts it. A \`frame\` below 1, or past the la
+
+Dseams.seams_cages
+~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_cages
+
+.. code-block:: julia
+
+   seams_cages(sys; cutoff=3.5, graph=2, k=4, complete=false) Disjoint cage counts `(n_hex, n_cubic, n_water, n_both)`
+
+seams\_cages(sys; cutoff=3.5, graph=2, k=4, complete=false) Disjoint cage counts \`(n\_hex, n\_cubic, n\_water, n\_both)\`. The cage handle is freed before return.
+
+Dseams.seams_chill
+~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_chill
+
+.. code-block:: julia
+
+   seams_chill(sys; cutoff=3.5, type=0, graph=0, rule=0) Original CHILL labels and nine population counts
+
+seams\_chill(sys; cutoff=3.5, type=0, graph=0, rule=0) Original CHILL labels and nine population counts. \`cutoff\` is angstrom. \`graph\` 0 is cutoff, 1 is mutual. \`rule\` 0 is published, 1 is OVITO.
+
+Dseams.seams_contact_pairs
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_contact_pairs
+
+.. code-block:: julia
+
+   seams_contact_pairs(sys, spec) Mutual nearest unlike contacts
+
+seams\_contact\_pairs(sys, spec) Mutual nearest unlike contacts. Returns \`(n\_pairs, n\_cation, n\_anion)\`.
+
+Dseams.seams_coordination
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_coordination
+
+.. code-block:: julia
+
+   seams_coordination(sys; rmax=3.5, bins=8) Coordination number integrated to `rmax` angstrom.
+
+seams\_coordination(sys; rmax=3.5, bins=8) Coordination number integrated to \`rmax\` angstrom.
+
+Dseams.seams_density_axis
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_density_axis
+
+.. code-block:: julia
+
+   seams_density_axis(sys; type=0, bins=4, axis=2) Number density along one cell axis
+
+seams\_density\_axis(sys; type=0, bins=4, axis=2) Number density along one cell axis. Returns the density column.
+
+Dseams.seams_directed_hbonds
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_directed_hbonds
+
+.. code-block:: julia
+
+   seams_directed_hbonds(sys, donor_types, acceptor_types; hydrogen_type=2, cutoff=3.5, dist=2.42, angle=30.0, exclude_same_mol=true) Identify directed donor-hydrogen-acceptor triplets in a system that retains all atom types and molecule IDs
+
+seams\_directed\_hbonds(sys, donor\_types, acceptor\_types; hydrogen\_type=2, cutoff=3.5, dist=2.42, angle=30.0, exclude\_same\_mol=true) Identify directed donor-hydrogen-acceptor triplets in a system that retains all atom types and molecule IDs. Select heavy-atom donor and acceptor species independently. Return a vector of [\`DirectedHbond\`](@ref) with stored atom IDs, not frame indices. The geometry uses angstrom and degrees; zero angle is linear. A pair may contribute more than one hydrogen. The life
+
+Dseams.seams_domains
+~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_domains
+
+.. code-block:: julia
+
+   seams_domains(sys, spec; cutoff=3.5, subset=0) Largest domain
+
+seams\_domains(sys, spec; cutoff=3.5, subset=0) Largest domain. \`subset\` 0 is apolar and 1 is polar. Returns \`(n\_subset, largest, percolation)\`.
+
+Dseams.seams_fingerprint
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_fingerprint
+
+.. code-block:: julia
+
+   seams_fingerprint(sys; cutoff=3.5, hops=2) Frame-key length and the sum of the stored ring census
+
+seams\_fingerprint(sys; cutoff=3.5, hops=2) Frame-key length and the sum of the stored ring census. The handle is freed before return.
+
+Dseams.seams_hbond_lifetime_curve
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_hbond_lifetime_curve
+
+.. code-block:: julia
+
+   seams_hbond_lifetime_curve(lifetime) Return `lag_time`, `intermittent`, `continuous`, and `n_origins`
+
+seams\_hbond\_lifetime\_curve(lifetime) Return \`lag\_time\`, \`intermittent\`, \`continuous\`, and \`n\_origins\`. Intermittent correlation allows a pair to break and reform. Continuous survival requires the pair to be present at every saved frame. \`n\_origins\` counts eligible origin frames at each lag; it decreases as fewer origin frames fit within the trajectory. \`\`\`jldoctest julia> lifetime = HbondLifetime(2, 0.5); julia> seams\_hbond\_lifetime\_push!(lifetime, [11], [21]); julia> seams\_hbond\_lifetime\_push!(
+
+Dseams.seams_hbond_lifetime_push!
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_hbond_lifetime_push!
+
+.. code-block:: julia
+
+   seams_hbond_lifetime_push!(lifetime, donors, acceptors) seams_hbond_lifetime_push!(lifetime, edges) Add one saved frame
+
+seams\_hbond\_lifetime\_push!(lifetime, donors, acceptors) seams\_hbond\_lifetime\_push!(lifetime, edges) Add one saved frame. The integer arrays store persistent atom IDs, or \`edges\` is the vector from [\`seams\_directed\_hbonds\`](@ref). An empty frame must still be pushed. Repeated pairs count once per frame. \`\`\`jldoctest julia> lifetime = HbondLifetime(1, 0.5); julia> seams\_hbond\_lifetime\_push!(lifetime, [11], [21]); julia> seams\_hbond\_lifetime\_push!(lifetime, Int[], Int[]); \`\`\`
+
+Dseams.seams_hbonds
+~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_hbonds
+
+.. code-block:: julia
+
+   seams_hbonds(sys; cutoff=3.5, oxygen_type=1, hydrogen_type=2, dist=2.42, angle=30.0) Hydrogen-bond count
+
+seams\_hbonds(sys; cutoff=3.5, oxygen\_type=1, hydrogen\_type=2, dist=2.42, angle=30.0) Hydrogen-bond count. Distances are angstrom. \`angle\` is degrees.
+
+Dseams.seams_monolayer
+~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_monolayer
+
+.. code-block:: julia
+
+   seams_monolayer(sys; cutoff=3.5, max_depth=6, sheet_area=100.0) Primitive-ring histogram of a monolayer
+
+seams\_monolayer(sys; cutoff=3.5, max\_depth=6, sheet\_area=100.0) Primitive-ring histogram of a monolayer. \`sheet\_area\` is square angstrom.
+
+Dseams.seams_neighbours_knn
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_neighbours_knn
+
+.. code-block:: julia
+
+   seams_neighbours_knn(sys; k=4, cutoff=3.5, mutual=true) Number of neighbour-list columns
+
+seams\_neighbours\_knn(sys; k=4, cutoff=3.5, mutual=true) Number of neighbour-list columns. The handle is freed before return.
+
+Dseams.seams_prisms
+~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_prisms
+
+.. code-block:: julia
+
+   seams_prisms(sys; cutoff=3.5) Perfect prism counts by ring size
+
+seams\_prisms(sys; cutoff=3.5) Perfect prism counts by ring size. Index 7 (1-based) is size 6.
+
+Dseams.seams_rdf
+~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_rdf
+
+.. code-block:: julia
+
+   seams_rdf(sys; rmax=6.0, bins=8) Partial radial distribution
+
+seams\_rdf(sys; rmax=6.0, bins=8) Partial radial distribution. Returns \`(r, g, volume)\`. \`r\` is angstrom.
+
+Dseams.seams_rings_vertices
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_rings_vertices
+
+.. code-block:: julia
+
+   seams_rings_vertices(sys; cutoff=3.5, max_depth=6, index=0) Atom indices of one primitive ring
+
+seams\_rings\_vertices(sys; cutoff=3.5, max\_depth=6, index=0) Atom indices of one primitive ring. The ring handle is freed before return. Throws [\`SeamsError\`](@ref) when \`index\` is out of range, which is every index when the frame has no ring.
+
+Dseams.seams_running_cn
+~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_running_cn
+
+.. code-block:: julia
+
+   seams_running_cn(sys; rmax=6.0, bins=8) Running coordination number along the partial RDF.
+
+seams\_running\_cn(sys; rmax=6.0, bins=8) Running coordination number along the partial RDF.
+
+Dseams.seams_signature_cages
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_signature_cages
+
+.. code-block:: julia
+
+   seams_signature_cages(sys, spec; cutoff=3.5, graph=0) Closed cages of one ring census
+
+seams\_signature\_cages(sys, spec; cutoff=3.5, graph=0) Closed cages of one ring census. Returns \`(n\_cages, n\_atoms)\`.
+
+Dseams.seams_site_table
+~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_site_table
+
+.. code-block:: julia
+
+   seams_site_table(sys, spec) Per-atom site kind from a site-table spec such as `"1=waterO"`.
+
+seams\_site\_table(sys, spec) Per-atom site kind from a site-table spec such as \`"1=waterO"\`.
+
+Dseams.seams_steinhardt
+~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_steinhardt
+
+.. code-block:: julia
+
+   seams_steinhardt(sys, order; cutoff=3.5, average=false) Local Steinhardt `q_l` on the cutoff shell
+
+seams\_steinhardt(sys, order; cutoff=3.5, average=false) Local Steinhardt \`q\_l\` on the cutoff shell. \`order\` is 3, 4, 6, 8, or 12. \`average=true\` also returns the Lechner-Dellago mean.
+
+Dseams.seams_system_count
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_system_count
+
+.. code-block:: julia
+
+   seams_system_count(sys) Atom count stored on `sys`, or 0 when the handle is empty.
+
+seams\_system\_count(sys) Atom count stored on \`sys\`, or 0 when the handle is empty.
+
+Dseams.seams_system_read
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_system_read
+
+.. code-block:: julia
+
+   seams_system_read(sys, path, frame=1, type_filter=-1) Read one frame into `sys`
+
+seams\_system\_read(sys, path, frame=1, type\_filter=-1) Read one frame into \`sys\`. \`frame\` is 1-based. A negative filter keeps every atom. The previous frame is kept when the call throws [\`SeamsError\`](@ref). A frame with no atoms, or none of the kept type, is an error, not an empty \`System\`.
+
+Dseams.seams_voronoi
+~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.seams_voronoi
+
+.. code-block:: julia
+
+   seams_voronoi(sys; seed_radius=0.0) Ordinary periodic Voronoi geometry of all sites in the system
+
+seams\_voronoi(sys; seed\_radius=0.0) Ordinary periodic Voronoi geometry of all sites in the system. \`seed\_radius\` is the initial search radius in angstrom; zero chooses it from the site density. The native construction certifies every cell. Return a named tuple with \`volumes\`, \`surface\_areas\`, zero-based \`site\_offsets\` delimiting faces, \`face\_areas\`, one-based frame indices \`neighbours\`, \`shifts\` (3 by number of faces), zero-based \`face\_offsets\` delimiting vertices, and \`vertex\_offsets\` (3 by num
+
+Dseams.set_library!
+~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.set_library!
+
+.. code-block:: julia
+
+   set_library!(path) set_library!(nothing) Use the `libseams_lang` at `path` (for instance `build/bindings` of a seams-core checkout) instead of the one in `libseams_jll`, or go back to the JLL with `nothing`
+
+set\_library!(path) set\_library!(nothing) Use the \`libseams\_lang\` at \`path\` (for instance \`build/bindings\` of a seams-core checkout) instead of the one in \`libseams\_jll\`, or go back to the JLL with \`nothing\`. Stored in \`LocalPreferences.toml\` of the active project; restart Julia to take effect.
+
+Dseams.signature_cages
+~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.signature_cages
+
+.. code-block:: julia
+
+   signature_cages(frame, spec; cutoff=3.5, type=0, graph="cutoff") Closed cages whose ring census matches `spec`, for example `"512"`
+
+signature\_cages(frame, spec; cutoff=3.5, type=0, graph="cutoff") Closed cages whose ring census matches \`spec\`, for example \`"512"\`. A frame with no atoms or no closed cage has 0 cages and 0 atoms.
+
+Dseams.steinhardt
+~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.steinhardt
+
+.. code-block:: julia
+
+   steinhardt(frame, order_l; cutoff=3.5, type=0, graph=nothing) Local Steinhardt parameter
+
+steinhardt(frame, order\_l; cutoff=3.5, type=0, graph=nothing) Local Steinhardt parameter. \`order\_l\` is 3, 4, 6, 8, or 12, and any other degree throws [\`SeamsError\`](@ref). Omitting \`graph\` uses the cutoff shell. \`"mutual"\` is the four nearest neighbours, not bounded by \`cutoff\`. An atom with an empty shell has \`ql\` and \`qlbar\` equal to 0, and a frame with no atoms gives empty vectors.
+
+Dseams.symmetry
+~~~~~~~~~~~~~~~
+
+.. api-symbol: Dseams.symmetry
+
+.. code-block:: julia
+
+   symmetry(frame; shell_rmsd=0.12) Per-atom shell label
+
+symmetry(frame; shell\_rmsd=0.12) Per-atom shell label. 0 is ice Ih, 1 is ice Ic, 2 is stacking disorder, and -1 is anything else, which includes an atom with no neighbours. A frame with no atoms gives an empty vector.
+
+Seams.ChillLabels
+~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.ChillLabels
+
+.. code-block:: julia
+
+   ChillLabels
+
+CHILL+ labels and the nine population counts. Iterates as \`(labels, counts)\`.
+
+Seams.DirectedHbond
+~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.DirectedHbond
+
+.. code-block:: julia
+
+   DirectedHbond One directed bond with persistent atom IDs `donor`, `hydrogen`, and `acceptor`; minimum-image distances `d_DA` and `d_AH` in angstrom; and acceptor-first `angle` in degrees.
+
+DirectedHbond One directed bond with persistent atom IDs \`donor\`, \`hydrogen\`, and \`acceptor\`; minimum-image distances \`d\_DA\` and \`d\_AH\` in angstrom; and acceptor-first \`angle\` in degrees.
+
+Seams.HbondLifetime
+~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.HbondLifetime
+
+.. code-block:: julia
+
+   HbondLifetime(max_lag, dt; origin_stride=1, directed=true) Create a native streaming hydrogen-bond lifetime accumulator
+
+HbondLifetime(max\_lag, dt; origin\_stride=1, directed=true) Create a native streaming hydrogen-bond lifetime accumulator. \`max\_lag\` and \`origin\_stride\` count saved frames, and \`dt\` is their time spacing. If \`directed=false\`, the two heavy-atom IDs are unordered. The finalizer frees the native handle; \`close(lifetime)\` allows explicit release. \`\`\`jldoctest julia> lifetime = HbondLifetime(2, 0.5); julia> close(lifetime) \`\`\`
+
+Seams.Q4Q6Pair
+~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.Q4Q6Pair
+
+.. code-block:: julia
+
+   Q4Q6Pair
+
+Local q4 and q6. Iterates as \`(q4, q6)\`.
+
+Seams.SeamsError
+~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.SeamsError
+
+.. code-block:: julia
+
+   SeamsError
+
+A failed \`libseams\` call. \`message\` is the text from \`seams\_handle\_error\`.
+
+Seams.SixRings
+~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.SixRings
+
+.. code-block:: julia
+
+   SixRings
+
+Six-ring count and the fraction of atoms on a six-ring. Iterates as \`(count, fraction)\`.
+
+Seams.System
+~~~~~~~~~~~~
+
+.. api-symbol: Seams.System
+
+.. code-block:: julia
+
+   System() One frame from `seams_system_create`
+
+System() One frame from \`seams\_system\_create\`. The finalizer calls \`seams\_system\_destroy\`. Neighbour, ring, and cage handles copied out of it stay valid after \`System\` is freed. A \`System\` that has not read a frame holds no atoms: \`seams\_system\_count\` is 0 and every analysis throws [\`SeamsError\`](@ref).
+
+Seams.chill_plus
+~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.chill_plus
+
+.. code-block:: julia
+
+   chill_plus(sys; cutoff=3.5, graph=CUTOFF, rule=PUBLISHED) chill_plus(xyz, lengths; kwargs...) CHILL+ on a [`System`](@ref), or on a `3 × n` matrix in an orthorhombic cell
+
+chill\_plus(sys; cutoff=3.5, graph=CUTOFF, rule=PUBLISHED) chill\_plus(xyz, lengths; kwargs...) CHILL+ on a [\`System\`](@ref), or on a \`3 × n\` matrix in an orthorhombic cell. \`cutoff\` is angstrom.
+
+Seams.num_threads
+~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.num_threads
+
+.. code-block:: julia
+
+   num_threads() Width the next analysis call will request.
+
+num\_threads() Width the next analysis call will request.
+
+Seams.q4q6
+~~~~~~~~~~
+
+.. api-symbol: Seams.q4q6
+
+.. code-block:: julia
+
+   q4q6(sys; cutoff=3.5) Local q4 and q6 on the cutoff shell
+
+q4q6(sys; cutoff=3.5) Local q4 and q6 on the cutoff shell. \`cutoff\` is angstrom.
+
+Seams.seams_cages
+~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_cages
+
+.. code-block:: julia
+
+   seams_cages(sys; cutoff=3.5, graph=2, k=4, complete=false) Disjoint cage counts `(n_hex, n_cubic, n_water, n_both)`
+
+seams\_cages(sys; cutoff=3.5, graph=2, k=4, complete=false) Disjoint cage counts \`(n\_hex, n\_cubic, n\_water, n\_both)\`. The cage handle is freed before return.
+
+Seams.seams_chill
+~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_chill
+
+.. code-block:: julia
+
+   seams_chill(sys; cutoff=3.5, type=0, graph=0, rule=0) Original CHILL labels and nine population counts
+
+seams\_chill(sys; cutoff=3.5, type=0, graph=0, rule=0) Original CHILL labels and nine population counts. \`cutoff\` is angstrom. \`graph\` 0 is cutoff, 1 is mutual. \`rule\` 0 is published, 1 is OVITO.
+
+Seams.seams_contact_pairs
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_contact_pairs
+
+.. code-block:: julia
+
+   seams_contact_pairs(sys, spec) Mutual nearest unlike contacts
+
+seams\_contact\_pairs(sys, spec) Mutual nearest unlike contacts. Returns \`(n\_pairs, n\_cation, n\_anion)\`.
+
+Seams.seams_coordination
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_coordination
+
+.. code-block:: julia
+
+   seams_coordination(sys; rmax=3.5, bins=8) Coordination number integrated to `rmax` angstrom.
+
+seams\_coordination(sys; rmax=3.5, bins=8) Coordination number integrated to \`rmax\` angstrom.
+
+Seams.seams_density_axis
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_density_axis
+
+.. code-block:: julia
+
+   seams_density_axis(sys; type=0, bins=4, axis=2) Number density along one cell axis
+
+seams\_density\_axis(sys; type=0, bins=4, axis=2) Number density along one cell axis. Returns the density column.
+
+Seams.seams_directed_hbonds
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_directed_hbonds
+
+.. code-block:: julia
+
+   seams_directed_hbonds(sys, donor_types, acceptor_types; hydrogen_type=2, cutoff=3.5, dist=2.42, angle=30.0, exclude_same_mol=true) Identify directed donor-hydrogen-acceptor triplets in a system that retains all atom types and molecule IDs
+
+seams\_directed\_hbonds(sys, donor\_types, acceptor\_types; hydrogen\_type=2, cutoff=3.5, dist=2.42, angle=30.0, exclude\_same\_mol=true) Identify directed donor-hydrogen-acceptor triplets in a system that retains all atom types and molecule IDs. Select heavy-atom donor and acceptor species independently. Return a vector of [\`DirectedHbond\`](@ref) with stored atom IDs, not frame indices. The geometry uses angstrom and degrees; zero angle is linear. A pair may contribute more than one hydrogen. The life
+
+Seams.seams_domains
+~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_domains
+
+.. code-block:: julia
+
+   seams_domains(sys, spec; cutoff=3.5, subset=0) Largest domain
+
+seams\_domains(sys, spec; cutoff=3.5, subset=0) Largest domain. \`subset\` 0 is apolar and 1 is polar. Returns \`(n\_subset, largest, percolation)\`.
+
+Seams.seams_fingerprint
+~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_fingerprint
+
+.. code-block:: julia
+
+   seams_fingerprint(sys; cutoff=3.5, hops=2) Frame-key length and the sum of the stored ring census
+
+seams\_fingerprint(sys; cutoff=3.5, hops=2) Frame-key length and the sum of the stored ring census. The handle is freed before return.
+
+Seams.seams_hbond_lifetime_curve
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_hbond_lifetime_curve
+
+.. code-block:: julia
+
+   seams_hbond_lifetime_curve(lifetime) Return `lag_time`, `intermittent`, `continuous`, and `n_origins`
+
+seams\_hbond\_lifetime\_curve(lifetime) Return \`lag\_time\`, \`intermittent\`, \`continuous\`, and \`n\_origins\`. Intermittent correlation allows a pair to break and reform. Continuous survival requires the pair to be present at every saved frame. \`n\_origins\` counts eligible origin frames at each lag; it decreases as fewer origin frames fit within the trajectory. \`\`\`jldoctest julia> lifetime = HbondLifetime(2, 0.5); julia> seams\_hbond\_lifetime\_push!(lifetime, [11], [21]); julia> seams\_hbond\_lifetime\_push!(
+
+Seams.seams_hbond_lifetime_push!
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_hbond_lifetime_push!
+
+.. code-block:: julia
+
+   seams_hbond_lifetime_push!(lifetime, donors, acceptors) seams_hbond_lifetime_push!(lifetime, edges) Add one saved frame
+
+seams\_hbond\_lifetime\_push!(lifetime, donors, acceptors) seams\_hbond\_lifetime\_push!(lifetime, edges) Add one saved frame. The integer arrays store persistent atom IDs, or \`edges\` is the vector from [\`seams\_directed\_hbonds\`](@ref). An empty frame must still be pushed. Repeated pairs count once per frame. \`\`\`jldoctest julia> lifetime = HbondLifetime(1, 0.5); julia> seams\_hbond\_lifetime\_push!(lifetime, [11], [21]); julia> seams\_hbond\_lifetime\_push!(lifetime, Int[], Int[]); \`\`\`
+
+Seams.seams_hbonds
+~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_hbonds
+
+.. code-block:: julia
+
+   seams_hbonds(sys; cutoff=3.5, oxygen_type=1, hydrogen_type=2, dist=2.42, angle=30.0) Hydrogen-bond count
+
+seams\_hbonds(sys; cutoff=3.5, oxygen\_type=1, hydrogen\_type=2, dist=2.42, angle=30.0) Hydrogen-bond count. Distances are angstrom. \`angle\` is degrees.
+
+Seams.seams_monolayer
+~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_monolayer
+
+.. code-block:: julia
+
+   seams_monolayer(sys; cutoff=3.5, max_depth=6, sheet_area=100.0) Primitive-ring histogram of a monolayer
+
+seams\_monolayer(sys; cutoff=3.5, max\_depth=6, sheet\_area=100.0) Primitive-ring histogram of a monolayer. \`sheet\_area\` is square angstrom.
+
+Seams.seams_neighbours_knn
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_neighbours_knn
+
+.. code-block:: julia
+
+   seams_neighbours_knn(sys; k=4, cutoff=3.5, mutual=true) Number of neighbour-list columns
+
+seams\_neighbours\_knn(sys; k=4, cutoff=3.5, mutual=true) Number of neighbour-list columns. The handle is freed before return.
+
+Seams.seams_prisms
+~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_prisms
+
+.. code-block:: julia
+
+   seams_prisms(sys; cutoff=3.5) Perfect prism counts by ring size
+
+seams\_prisms(sys; cutoff=3.5) Perfect prism counts by ring size. Index 7 (1-based) is size 6.
+
+Seams.seams_rdf
+~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_rdf
+
+.. code-block:: julia
+
+   seams_rdf(sys; rmax=6.0, bins=8) Partial radial distribution
+
+seams\_rdf(sys; rmax=6.0, bins=8) Partial radial distribution. Returns \`(r, g, volume)\`. \`r\` is angstrom.
+
+Seams.seams_rings_vertices
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_rings_vertices
+
+.. code-block:: julia
+
+   seams_rings_vertices(sys; cutoff=3.5, max_depth=6, index=0) Atom indices of one primitive ring
+
+seams\_rings\_vertices(sys; cutoff=3.5, max\_depth=6, index=0) Atom indices of one primitive ring. The ring handle is freed before return. Throws [\`SeamsError\`](@ref) when \`index\` is out of range, which is every index when the frame has no ring.
+
+Seams.seams_running_cn
+~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_running_cn
+
+.. code-block:: julia
+
+   seams_running_cn(sys; rmax=6.0, bins=8) Running coordination number along the partial RDF.
+
+seams\_running\_cn(sys; rmax=6.0, bins=8) Running coordination number along the partial RDF.
+
+Seams.seams_signature_cages
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_signature_cages
+
+.. code-block:: julia
+
+   seams_signature_cages(sys, spec; cutoff=3.5, graph=0) Closed cages of one ring census
+
+seams\_signature\_cages(sys, spec; cutoff=3.5, graph=0) Closed cages of one ring census. Returns \`(n\_cages, n\_atoms)\`.
+
+Seams.seams_site_table
+~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_site_table
+
+.. code-block:: julia
+
+   seams_site_table(sys, spec) Per-atom site kind from a site-table spec such as `"1=waterO"`.
+
+seams\_site\_table(sys, spec) Per-atom site kind from a site-table spec such as \`"1=waterO"\`.
+
+Seams.seams_steinhardt
+~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_steinhardt
+
+.. code-block:: julia
+
+   seams_steinhardt(sys, order; cutoff=3.5, average=false) Local Steinhardt `q_l` on the cutoff shell
+
+seams\_steinhardt(sys, order; cutoff=3.5, average=false) Local Steinhardt \`q\_l\` on the cutoff shell. \`order\` is 3, 4, 6, 8, or 12. \`average=true\` also returns the Lechner-Dellago mean.
+
+Seams.seams_system_count
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_system_count
+
+.. code-block:: julia
+
+   seams_system_count(sys) Atom count stored on `sys`, or 0 when the handle is empty.
+
+seams\_system\_count(sys) Atom count stored on \`sys\`, or 0 when the handle is empty.
+
+Seams.seams_system_read
+~~~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_system_read
+
+.. code-block:: julia
+
+   seams_system_read(sys, path, frame=1, type_filter=-1) Read one frame into `sys`
+
+seams\_system\_read(sys, path, frame=1, type\_filter=-1) Read one frame into \`sys\`. \`frame\` is 1-based. A negative filter keeps every atom. The previous frame is kept when the call throws [\`SeamsError\`](@ref). A frame with no atoms, or none of the kept type, is an error, not an empty \`System\`.
+
+Seams.seams_voronoi
+~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.seams_voronoi
+
+.. code-block:: julia
+
+   seams_voronoi(sys; seed_radius=0.0) Ordinary periodic Voronoi geometry of all sites in the system
+
+seams\_voronoi(sys; seed\_radius=0.0) Ordinary periodic Voronoi geometry of all sites in the system. \`seed\_radius\` is the initial search radius in angstrom; zero chooses it from the site density. The native construction certifies every cell. Return a named tuple with \`volumes\`, \`surface\_areas\`, zero-based \`site\_offsets\` delimiting faces, \`face\_areas\`, one-based frame indices \`neighbours\`, \`shifts\` (3 by number of faces), zero-based \`face\_offsets\` delimiting vertices, and \`vertex\_offsets\` (3 by num
+
+Seams.set_num_threads
+~~~~~~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.set_num_threads
+
+.. code-block:: julia
+
+   set_num_threads(n) OpenMP width for later analysis
+
+set\_num\_threads(n) OpenMP width for later analysis. \`n = 0\` restores the saved default. A negative width throws [\`SeamsError\`](@ref). The width is process-global.
+
+Seams.set_ortho!
+~~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.set_ortho!
+
+.. code-block:: julia
+
+   set_ortho!(sys, xyz, lengths) Store a `3 × n` coordinate matrix in an orthorhombic cell at the origin
+
+set\_ortho!(sys, xyz, lengths) Store a \`3 × n\` coordinate matrix in an orthorhombic cell at the origin. \`lengths\` is \`(lx, ly, lz)\` in angstrom. The library copies the arrays.
+
+Seams.six_rings
+~~~~~~~~~~~~~~~
+
+.. api-symbol: Seams.six_rings
+
+.. code-block:: julia
+
+   six_rings(sys; cutoff=3.5) Primitive six-ring count and the fraction of atoms on a six-ring
+
+six\_rings(sys; cutoff=3.5) Primitive six-ring count and the fraction of atoms on a six-ring. The ring handle is freed before this function returns.
+
+Seams.version
+~~~~~~~~~~~~~
+
+.. api-symbol: Seams.version
+
+.. code-block:: julia
+
+   version() Version text from `seams_version_string`
+
+version() Version text from \`seams\_version\_string\`. The caller does not free it.
+
+C API
+-----
+
+Each native call and the ``seams.h`` or ``seams_lang.h`` function it uses. The C column is the stable ABI.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Native
+     - C
+   * - ``Dseams.CageScore``
+     - no direct C call
+   * - ``Dseams.ChillPlus``
+     - no direct C call
+   * - ``Dseams.DirectedHbond``
+     - no direct C call
+   * - ``Dseams.Frame``
+     - ``seams_frame_free``
+   * - ``Dseams.HbondLifetime``
+     - ``seams_hbond_tcf_create``
+   * - ``Dseams.Q4Q6``
+     - no direct C call
+   * - ``Dseams.RingHistogram``
+     - no direct C call
+   * - ``Dseams.SeamsError``
+     - no direct C call
+   * - ``Dseams.SignatureCages``
+     - no direct C call
+   * - ``Dseams.SteinhardtOrder``
+     - no direct C call
+   * - ``Dseams.System``
+     - ``seams_system_create``, ``seams_system_destroy``
+   * - ``Dseams.cages``
+     - ``seams_frame_cages``
+   * - ``Dseams.capi_library_path``
+     - no direct C call
+   * - ``Dseams.chill_plus``
+     - ``seams_frame_chill_plus``
+   * - ``Dseams.engine_version``
+     - ``seams_lang_version``, ``seams_last_error``
+   * - ``Dseams.example_path``
+     - no direct C call
+   * - ``Dseams.features``
+     - no direct C call
+   * - ``Dseams.has_chemfiles``
+     - ``seams_frame_free``
+   * - ``Dseams.has_readcon``
+     - ``seams_frame_free``
+   * - ``Dseams.ice_ih_path``
+     - no direct C call
+   * - ``Dseams.jump_tau90``
+     - ``seams_frames_jump_tau90``
+   * - ``Dseams.library_path``
+     - no direct C call
+   * - ``Dseams.neighbour_pairs``
+     - ``seams_frame_neighbour_pairs``, ``seams_frame_neighbours``
+   * - ``Dseams.nframes``
+     - ``seams_path_nframes``
+   * - ``Dseams.nop``
+     - ``seams_frame_chill_plus``, ``seams_frame_nop``
+   * - ``Dseams.primitive_rings``
+     - ``seams_frame_rings``
+   * - ``Dseams.q4_q6``
+     - ``seams_frame_q4_q6``
+   * - ``Dseams.read_frame``
+     - ``seams_frame_read``
+   * - ``Dseams.seams_cages``
+     - ``seams_cages``, ``seams_cages_counts``, ``seams_cages_destroy``
+   * - ``Dseams.seams_chill``
+     - ``seams_chill``
+   * - ``Dseams.seams_contact_pairs``
+     - ``seams_contact_pairs``
+   * - ``Dseams.seams_coordination``
+     - ``seams_coordination``
+   * - ``Dseams.seams_density_axis``
+     - ``seams_density_axis``
+   * - ``Dseams.seams_directed_hbonds``
+     - ``seams_directed_hbonds``, ``seams_system_count``, ``seams_system_ids``
+   * - ``Dseams.seams_domains``
+     - ``seams_domains``
+   * - ``Dseams.seams_fingerprint``
+     - ``seams_fingerprint``, ``seams_fingerprint_destroy``, ``seams_fingerprint_key``, ``seams_fingerprint_rings``
+   * - ``Dseams.seams_hbond_lifetime_curve``
+     - ``seams_hbond_tcf_curve``
+   * - ``Dseams.seams_hbond_lifetime_push!``
+     - ``seams_hbond_tcf_push``
+   * - ``Dseams.seams_hbonds``
+     - ``seams_hbonds``
+   * - ``Dseams.seams_monolayer``
+     - ``seams_monolayer``
+   * - ``Dseams.seams_neighbours_knn``
+     - ``seams_neighbours_copy``, ``seams_neighbours_destroy``, ``seams_neighbours_knn``
+   * - ``Dseams.seams_prisms``
+     - ``seams_prisms``
+   * - ``Dseams.seams_rdf``
+     - ``seams_rdf``
+   * - ``Dseams.seams_rings_vertices``
+     - ``seams_rings_destroy``, ``seams_rings_find``, ``seams_rings_vertices``
+   * - ``Dseams.seams_running_cn``
+     - ``seams_running_cn``
+   * - ``Dseams.seams_signature_cages``
+     - ``seams_signature_cages``
+   * - ``Dseams.seams_site_table``
+     - ``seams_site_table``
+   * - ``Dseams.seams_steinhardt``
+     - ``seams_steinhardt``
+   * - ``Dseams.seams_system_count``
+     - ``seams_system_count``
+   * - ``Dseams.seams_system_read``
+     - ``seams_system_read``
+   * - ``Dseams.seams_voronoi``
+     - ``seams_voronoi_destroy``, ``seams_voronoi_find``, ``seams_voronoi_get_view``
+   * - ``Dseams.set_library!``
+     - no direct C call
+   * - ``Dseams.signature_cages``
+     - ``seams_frame_signature``
+   * - ``Dseams.steinhardt``
+     - ``seams_frame_steinhardt``, ``seams_frame_steinhardt_graph``
+   * - ``Dseams.symmetry``
+     - ``seams_frame_symmetry``
+   * - ``Seams.ChillLabels``
+     - no direct C call
+   * - ``Seams.DirectedHbond``
+     - no direct C call
+   * - ``Seams.HbondLifetime``
+     - ``seams_hbond_tcf_create``
+   * - ``Seams.Q4Q6Pair``
+     - no direct C call
+   * - ``Seams.SeamsError``
+     - no direct C call
+   * - ``Seams.SixRings``
+     - no direct C call
+   * - ``Seams.System``
+     - ``seams_system_create``, ``seams_system_destroy``
+   * - ``Seams.chill_plus``
+     - ``seams_chill_plus``, ``seams_system_count``
+   * - ``Seams.num_threads``
+     - ``seams_get_num_threads``, ``seams_system_set_ortho``
+   * - ``Seams.q4q6``
+     - ``seams_q4q6``, ``seams_system_count``
+   * - ``Seams.seams_cages``
+     - ``seams_cages``, ``seams_cages_counts``, ``seams_cages_destroy``
+   * - ``Seams.seams_chill``
+     - ``seams_chill``
+   * - ``Seams.seams_contact_pairs``
+     - ``seams_contact_pairs``
+   * - ``Seams.seams_coordination``
+     - ``seams_coordination``
+   * - ``Seams.seams_density_axis``
+     - ``seams_density_axis``
+   * - ``Seams.seams_directed_hbonds``
+     - ``seams_directed_hbonds``, ``seams_system_count``, ``seams_system_ids``
+   * - ``Seams.seams_domains``
+     - ``seams_domains``
+   * - ``Seams.seams_fingerprint``
+     - ``seams_fingerprint``, ``seams_fingerprint_destroy``, ``seams_fingerprint_key``, ``seams_fingerprint_rings``
+   * - ``Seams.seams_hbond_lifetime_curve``
+     - ``seams_hbond_tcf_curve``
+   * - ``Seams.seams_hbond_lifetime_push!``
+     - ``seams_hbond_tcf_push``
+   * - ``Seams.seams_hbonds``
+     - ``seams_hbonds``
+   * - ``Seams.seams_monolayer``
+     - ``seams_monolayer``
+   * - ``Seams.seams_neighbours_knn``
+     - ``seams_neighbours_copy``, ``seams_neighbours_destroy``, ``seams_neighbours_knn``
+   * - ``Seams.seams_prisms``
+     - ``seams_prisms``
+   * - ``Seams.seams_rdf``
+     - ``seams_rdf``
+   * - ``Seams.seams_rings_vertices``
+     - ``seams_rings_destroy``, ``seams_rings_find``, ``seams_rings_vertices``
+   * - ``Seams.seams_running_cn``
+     - ``seams_running_cn``
+   * - ``Seams.seams_signature_cages``
+     - ``seams_signature_cages``
+   * - ``Seams.seams_site_table``
+     - ``seams_site_table``
+   * - ``Seams.seams_steinhardt``
+     - ``seams_steinhardt``
+   * - ``Seams.seams_system_count``
+     - ``seams_system_count``
+   * - ``Seams.seams_system_read``
+     - ``seams_system_read``
+   * - ``Seams.seams_voronoi``
+     - ``seams_voronoi_destroy``, ``seams_voronoi_find``, ``seams_voronoi_get_view``
+   * - ``Seams.set_num_threads``
+     - ``seams_set_num_threads``
+   * - ``Seams.set_ortho!``
+     - ``seams_system_set_ortho``
+   * - ``Seams.six_rings``
+     - ``seams_rings_destroy``, ``seams_rings_find``, ``seams_rings_fraction``, ``seams_rings_histogram``
+   * - ``Seams.version``
+     - ``seams_set_num_threads``, ``seams_version_string``

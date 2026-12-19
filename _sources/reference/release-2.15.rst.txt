@@ -1,0 +1,8 @@
+====================
+2.15.0 release notes
+====================
+
+
+These notes describe the user-visible changes in this release.
+
+.. include:: release-2.15-notes.rst

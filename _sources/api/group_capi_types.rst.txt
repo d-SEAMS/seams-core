@@ -1,0 +1,25 @@
+.. index:: pair: group; Types
+.. _doxid-group__capi__types:
+
+Types
+=====
+
+.. toctree::
+	:hidden:
+
+Status codes, label codes, and opaque handles.
+
+Related declarations
+~~~~~~~~~~~~~~~~~~~~
+
+.. _doxid-group__capi__types_1gac77ff4b4eced39c40520bb71495b0b0d:
+
+``seams_status``
+
+Status codes.
+
+.. _doxid-group__capi__types_1gaf3cef135f90d3f656144f0f819e8f831:
+
+``seams_system``
+
+One frame.

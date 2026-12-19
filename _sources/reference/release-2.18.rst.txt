@@ -1,0 +1,8 @@
+====================
+2.18.7 release notes
+====================
+
+
+These notes describe the user-visible changes in this release.
+
+.. include:: release-2.18-notes.rst

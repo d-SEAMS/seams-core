@@ -1,0 +1,39 @@
+.. index:: pair: struct; smooth::BasalDirs
+.. _doxid-structsmooth_1_1_basal_dirs:
+
+struct smooth::BasalDirs
+========================
+
+.. toctree::
+	:hidden:
+
+Overview
+~~~~~~~~
+
+One-way and either-way soft HC basal tests of a hexagon pair. :ref:`More...<details-structsmooth_1_1_basal_dirs>`
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/smooth_cv.hpp>
+	
+	struct BasalDirs {
+		// fields
+	
+		double :target:`fwd<doxid-structsmooth_1_1_basal_dirs_1adae8bbdb6165803a16572b9f445eae18>` = 0.0;
+		double :target:`rev<doxid-structsmooth_1_1_basal_dirs_1a49ee3eb74e55ca1e73ac9f175bfb3f26>` = 0.0;
+		double :target:`either<doxid-structsmooth_1_1_basal_dirs_1abf257cc0e42d16da5385829fb9c6cfca>` = 0.0;
+		std::array<double, 36> :target:`dfwd<doxid-structsmooth_1_1_basal_dirs_1a5f58bf7b30ef22e463baa0586b2151cf>` {};
+		std::array<double, 36> :target:`drev<doxid-structsmooth_1_1_basal_dirs_1ab5783aa15c510aa9abb669b27aff67a8>` {};
+		std::array<double, 36> :target:`deither<doxid-structsmooth_1_1_basal_dirs_1a3ef888beb159b0693699de93b7b97e20>` {};
+	};
+.. _details-structsmooth_1_1_basal_dirs:
+
+Detailed Documentation
+~~~~~~~~~~~~~~~~~~~~~~
+
+One-way and either-way soft HC basal tests of a hexagon pair.
+
+fwd and rev are basalSoft of each orientation. either is 1 - (1 - fwd) \* (1 - rev). The 36 derivatives are with respect to the pair's bond weights, in HexPair::bond order.
+

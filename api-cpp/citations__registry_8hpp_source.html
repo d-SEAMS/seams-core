@@ -1,0 +1,647 @@
+<!-- Copyright 2020–2026 Rohit Goswami <rog32@hi.is>
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+     http://www.apache.org/licenses/LICENSE-2.0
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License. -->
+<!-- HTML header for doxygen >= 1.17 (tested with 1.17.0 and 1.18.0) -->
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="generator" content="Doxygen 1.18.0"/>
+<title>seams-core: src/include/internal/citations_registry.hpp Source File</title>
+<link href="tabs.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="dynsections.js"></script>
+<script type="text/javascript" src="codefolding.js"></script>
+<link href="navtree.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="navtreedata.js"></script>
+<script type="text/javascript" src="navtree.js"></script>
+<script type="text/javascript" src="cookie.js"></script>
+<link href="search/search.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="search/searchdata.js"></script>
+<script type="text/javascript" src="search/search.js"></script>
+<script type="text/javascript" src="darkmode_toggle.js"></script>
+<!-- Antics analytics -->
+<script defer src="https://antics-api.turtletech.us/antics.js"></script>
+<script>window.antics=window.antics||{event:function(){}};document.addEventListener("click",function(e){var a=e.target.closest("a");if(a&&a.hostname!==location.hostname)antics.event("Outbound Link",{url:a.href});});</script>
+<!-- doxyYoda owns presentation; stock doxygen.css is not linked (theme SCSS covers Doxygen classes). -->
+<link href="doxyYoda.min.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript">
+/* doxyYoda theme boot: apply stored or OS preference before first paint */
+(function () {
+  try {
+    var stored = localStorage.getItem("doxyYoda-theme");
+    var root = document.documentElement;
+    if (stored === "dark") {
+      root.classList.add("dark");
+      root.classList.add("dark-mode");
+    } else if (stored === "light") {
+      root.classList.add("light");
+    } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+      root.classList.add("dark");
+      root.classList.add("dark-mode");
+    }
+  } catch (e) { /* private mode */ }
+})();
+</script>
+<meta name="description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<link rel="canonical" href="https://docs.dseams.info/api-cpp/citations__registry_8hpp_source">
+<meta property="og:title" content="seams-core: src/include/internal/citations_registry.hpp Source File">
+<meta property="og:description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<meta property="og:image" content="https://dseams.info/images/og-card.png">
+<meta property="og:url" content="https://docs.dseams.info/api-cpp/citations__registry_8hpp_source">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="seams-core: src/include/internal/citations_registry.hpp Source File">
+<meta name="twitter:description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<meta name="twitter:image" content="https://dseams.info/images/og-card.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","@id":"https://docs.dseams.info/#application","name":"d-SEAMS","description":"Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.","applicationCategory":"ScientificApplication","operatingSystem":"Linux, macOS","url":"https://docs.dseams.info/","softwareVersion":"2.18.7","license":"https://spdx.org/licenses/GPL-3.0-or-later.html","citation":"https://doi.org/10.1021/acs.jcim.0c00031"},{"@type":"SoftwareSourceCode","@id":"https://github.com/d-SEAMS/seams-core#source","name":"seams-core","codeRepository":"https://github.com/d-SEAMS/seams-core","programmingLanguage":["C++","C","Python"],"license":"https://spdx.org/licenses/GPL-3.0-or-later.html","citation":"https://doi.org/10.1021/acs.jcim.0c00031"}]}</script>
+</head>
+<body>
+<div class="grid-contents">
+<div id="top"><!-- do not remove this div, it is closed by doxygen! -->
+<nav class="title_area" aria-label="Project">
+<div class="title_area__start"></div>
+<div class="title_area__center">
+<span class="project_info">seams-core v2.18.7</span>
+<span class="project_brief">libyodaLib, the C++ engine of d-SEAMS</span>
+</div>
+<div class="title_area__end">
+<button type="button" class="dark-mode-toggle" id="darkModeToggle" title="Toggle dark mode" aria-label="Toggle dark mode" aria-pressed="false">&#9790;</button>
+</div>
+</nav>
+<!-- end header part -->
+<script type="text/javascript">
+/* doxyYoda interactive: foldable fragments, copy buttons, dark-mode toggle */
+document.addEventListener("DOMContentLoaded", function () {
+  function prefersDark() {
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+  function isDarkMode() {
+    var root = document.documentElement;
+    if (root.classList.contains("dark") || root.classList.contains("dark-mode")) return true;
+    if (root.classList.contains("light")) return false;
+    return prefersDark();
+  }
+  // Optional folding: wrap .fragment in open <details class="code-details">.
+  // Skip fragments already inside details and native Doxygen .foldopen listings.
+  document.querySelectorAll(".fragment").forEach(function (frag) {
+    if (frag.closest("details.code-details")) return;
+    if (frag.querySelector(".foldopen")) return;
+    var details = document.createElement("details");
+    details.className = "code-details";
+    details.open = true;
+    var summary = document.createElement("summary");
+    summary.textContent = "Code";
+    frag.parentNode.insertBefore(details, frag);
+    details.appendChild(summary);
+    details.appendChild(frag);
+  });
+  // Copy-to-clipboard on div.fragment (themed .copy-btn only)
+  document.querySelectorAll("div.fragment").forEach(function (frag) {
+    if (frag.querySelector(".copy-btn")) return;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "copy-btn";
+    btn.textContent = "Copy";
+    btn.setAttribute("aria-label", "Copy code");
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      var clone = frag.cloneNode(true);
+      var extra = clone.querySelector(".copy-btn");
+      if (extra) extra.remove();
+      var lines = clone.querySelectorAll(".line");
+      var text = lines.length
+        ? Array.prototype.map.call(lines, function (l) { return l.textContent; }).join("\n")
+        : clone.textContent;
+      var done = function () {
+        btn.textContent = "Copied!";
+        setTimeout(function () { btn.textContent = "Copy"; }, 2000);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(function () {
+          /* ignore */
+        });
+      }
+    });
+    frag.appendChild(btn);
+  });
+  // Dark mode toggle
+  var toggle = document.getElementById("darkModeToggle");
+  if (toggle) {
+    function updateIcon() {
+      var dark = isDarkMode();
+      toggle.innerHTML = dark ? "&#9788;" : "&#9790;";
+      toggle.setAttribute("aria-pressed", dark ? "true" : "false");
+    }
+    updateIcon();
+    toggle.addEventListener("click", function () {
+      var root = document.documentElement;
+      var nextDark = !isDarkMode();
+      root.classList.toggle("dark", nextDark);
+      root.classList.toggle("dark-mode", nextDark);
+      root.classList.toggle("light", !nextDark);
+      try {
+        localStorage.setItem("doxyYoda-theme", nextDark ? "dark" : "light");
+      } catch (e) { /* private mode */ }
+      updateIcon();
+    });
+  }
+});
+</script>
+<!-- Generated by Doxygen 1.18.0 -->
+<script type="text/javascript">
+let searchBox = new SearchBox("searchBox", "search/",'.html');
+</script>
+<script type="text/javascript">
+document.addEventListener('DOMContentLoaded', codefold.init);
+</script>
+<script type="application/json" id="doxygen-config">
+{
+  "relPath": "",
+  "generateTreeView": true,
+  "searchEngine": true,
+  "serverBasedSearch": false,
+  "disableIndex": false,
+  "dynamicMenus": true,
+  "fullSidebar": false
+}
+</script>
+<script type="text/javascript" src="menudata.js"></script>
+<script type="text/javascript" src="menu.js"></script>
+<div id="main-nav-mobile">
+<div class="sm sm-dox"><input id="main-menu-state" type="checkbox"/>
+<label class="main-menu-btn" for="main-menu-state">
+<span class="main-menu-btn-icon"></span> Toggle main menu visibility</label>
+<span id="searchBoxPos1"></span>
+</div>
+</div><!-- main-nav-mobile -->
+<div id="main-nav">
+  <ul class="sm sm-dox" id="main-menu">
+    <li id="searchBoxPos2">
+        <div id="MSearchBox" class="MSearchBoxInactive">
+        <span class="left">
+          <span id="MSearchSelect" class="search-icon"><span class="search-icon-dropdown"></span></span>
+          <input type="text" id="MSearchField" value="" placeholder="Search" accesskey="S"/>
+          </span><span class="right">
+            <a id="MSearchClose" href="javascript:searchBox.CloseResultsWindow()"><div id="MSearchCloseImg" class="close-icon"></div></a>
+          </span>
+        </div>
+    </li>
+  </ul>
+</div><!-- main-nav -->
+</div><!-- top -->
+<div id="side-nav" class="ui-resizable side-nav-resizable">
+  <div id="nav-tree">
+    <div id="nav-tree-contents">
+      <div id="nav-sync" class="sync"></div>
+    </div>
+  </div>
+  <div id="splitbar" class="ui-resizable-handle">
+  </div>
+</div>
+<script type="text/javascript">
+document.addEventListener('DOMContentLoaded',() => { initNavTree('citations__registry_8hpp_source.html','',''); });
+</script>
+<div id="container">
+<div id="doc-content">
+<!-- window showing the filter options -->
+<div id="MSearchSelectWindow">
+</div>
+
+<!-- iframe showing the search results (closed by default) -->
+<div id="MSearchResultsWindow">
+<div id="MSearchResults">
+<div class="SRPage">
+<div id="SRIndex">
+<div id="SRResults"></div>
+<div class="SRStatus" id="Loading">Loading...</div>
+<div class="SRStatus" id="Searching">Searching...</div>
+<div class="SRStatus" id="NoMatches">No Matches</div>
+</div>
+</div>
+</div>
+</div>
+
+<div class="header">
+  <div class="headertitle"><div class="title">citations_registry.hpp</div></div>
+</div><!--header-->
+<div class="contents">
+<a href="citations__registry_8hpp.html">Go to the documentation of this file.</a><div class="fragment"><div class="line"><a id="l00001" name="l00001"></a><span class="lineno">    1</span><span class="comment">// Auto-generated by TurtleTech-ehf/meerkat from citations.toml.</span></div>
+<div class="line"><a id="l00002" name="l00002"></a><span class="lineno">    2</span><span class="comment">// Do not edit manually; regenerate with `meerkat codegen-cite --lang cpp`.</span></div>
+<div class="line"><a id="l00003" name="l00003"></a><span class="lineno">    3</span><span class="preprocessor">#pragma once</span></div>
+<div class="line"><a id="l00004" name="l00004"></a><span class="lineno">    4</span> </div>
+<div class="line"><a id="l00005" name="l00005"></a><span class="lineno">    5</span><span class="preprocessor">#include &lt;array&gt;</span></div>
+<div class="line"><a id="l00006" name="l00006"></a><span class="lineno">    6</span><span class="preprocessor">#include &lt;atomic&gt;</span></div>
+<div class="line"><a id="l00007" name="l00007"></a><span class="lineno">    7</span><span class="preprocessor">#include &lt;cstdint&gt;</span></div>
+<div class="line"><a id="l00008" name="l00008"></a><span class="lineno">    8</span><span class="preprocessor">#include &lt;cstdlib&gt;</span></div>
+<div class="line"><a id="l00009" name="l00009"></a><span class="lineno">    9</span><span class="preprocessor">#include &lt;filesystem&gt;</span></div>
+<div class="line"><a id="l00010" name="l00010"></a><span class="lineno">   10</span><span class="preprocessor">#include &lt;fstream&gt;</span></div>
+<div class="line"><a id="l00011" name="l00011"></a><span class="lineno">   11</span><span class="preprocessor">#include &lt;iostream&gt;</span></div>
+<div class="line"><a id="l00012" name="l00012"></a><span class="lineno">   12</span><span class="preprocessor">#include &lt;mutex&gt;</span></div>
+<div class="line"><a id="l00013" name="l00013"></a><span class="lineno">   13</span><span class="preprocessor">#include &lt;ostream&gt;</span></div>
+<div class="line"><a id="l00014" name="l00014"></a><span class="lineno">   14</span><span class="preprocessor">#include &lt;sstream&gt;</span></div>
+<div class="line"><a id="l00015" name="l00015"></a><span class="lineno">   15</span><span class="preprocessor">#include &lt;string&gt;</span></div>
+<div class="line"><a id="l00016" name="l00016"></a><span class="lineno">   16</span><span class="preprocessor">#include &lt;string_view&gt;</span></div>
+<div class="line"><a id="l00017" name="l00017"></a><span class="lineno">   17</span><span class="preprocessor">#include &lt;vector&gt;</span></div>
+<div class="line"><a id="l00018" name="l00018"></a><span class="lineno">   18</span> </div>
+<div class="foldopen" id="foldopen00019" data-start="{" data-end="}">
+<div class="line"><a id="l00019" name="l00019"></a><span class="lineno"><a class="line" href="namespaceseams.html">   19</a></span><span class="keyword">namespace </span><a class="code hl_namespace" href="namespaceseams_1_1cite.html">seams::cite</a> {</div>
+<div class="line"><a id="l00020" name="l00020"></a><span class="lineno">   20</span> </div>
+<div class="foldopen" id="foldopen00021" data-start="{" data-end="};">
+<div class="line"><a id="l00021" name="l00021"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1">   21</a></span><span class="keyword">enum class</span> <a class="code hl_enumeration" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1">CiteKey</a> : std::size_t {</div>
+<div class="line"><a id="l00022" name="l00022"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a09e19f7fb3b4036251a8a005b1d43e11">   22</a></span>    <a class="code hl_enumvalue" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a09e19f7fb3b4036251a8a005b1d43e11">DseamsJcim2020</a> = 0,</div>
+<div class="line"><a id="l00023" name="l00023"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1ae3dcdda66c91c8036884fd4e174aa174">   23</a></span>    <a class="code hl_enumvalue" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1ae3dcdda66c91c8036884fd4e174aa174">DseamsConfined2020</a> = 1,</div>
+<div class="line"><a id="l00024" name="l00024"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a8d45a48b767837063587009c496b6d40">   24</a></span>    <a class="code hl_enumvalue" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a8d45a48b767837063587009c496b6d40">DseamsTum2021</a> = 2,</div>
+<div class="line"><a id="l00025" name="l00025"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a31a79b5a7733edbf767985db9b5e2151">   25</a></span>    <a class="code hl_enumvalue" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a31a79b5a7733edbf767985db9b5e2151">ChillPlus</a> = 3,</div>
+<div class="line"><a id="l00026" name="l00026"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1ac8db700e5ca38f9949763dff8cace558">   26</a></span>    <a class="code hl_enumvalue" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1ac8db700e5ca38f9949763dff8cace558">FranzblauRings</a> = 4,</div>
+<div class="line"><a id="l00027" name="l00027"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a0fd5315ee0c4cd6dfa09453e88b9420f">   27</a></span>    <a class="code hl_enumvalue" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a0fd5315ee0c4cd6dfa09453e88b9420f">LuzarChandler</a> = 5,</div>
+<div class="line"><a id="l00028" name="l00028"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1ae76d4bde95ec19a30e7d841ea7dec7e3">   28</a></span>    <a class="code hl_enumvalue" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1ae76d4bde95ec19a30e7d841ea7dec7e3">Voropp</a> = 6,</div>
+<div class="line"><a id="l00029" name="l00029"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1af991c6dba7e527143561a317a1e0fcea">   29</a></span>    <a class="code hl_enumvalue" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1af991c6dba7e527143561a317a1e0fcea">Rgsafemath</a> = 7,</div>
+<div class="line"><a id="l00030" name="l00030"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a1edf3a359fa11ba196b0c4789ac30928">   30</a></span>    <a class="code hl_enumvalue" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a1edf3a359fa11ba196b0c4789ac30928">OgitaRumpOishi2005</a> = 8,</div>
+<div class="line"><a id="l00031" name="l00031"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1af9d982317e082554d525bde406d65e1b">   31</a></span>    <a class="code hl_enumvalue" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1af9d982317e082554d525bde406d65e1b">Ozaki2026Scheme2</a> = 9,</div>
+<div class="line"><a id="l00032" name="l00032"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a8befdcae205fe8d3eb5b28d23ee62f65">   32</a></span>    <a class="code hl_enumvalue" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a8befdcae205fe8d3eb5b28d23ee62f65">DemmelNguyen2015</a> = 10,</div>
+<div class="line"><a id="l00033" name="l00033"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1ae93f994f01c537c4e2f7d8528c3eb5e9">   33</a></span>    <a class="code hl_enumvalue" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1ae93f994f01c537c4e2f7d8528c3eb5e9">Count</a> = 11</div>
+<div class="line"><a id="l00034" name="l00034"></a><span class="lineno">   34</span>};</div>
+</div>
+<div class="line"><a id="l00035" name="l00035"></a><span class="lineno">   35</span> </div>
+<div class="foldopen" id="foldopen00036" data-start="{" data-end="};">
+<div class="line"><a id="l00036" name="l00036"></a><span class="lineno"><a class="line" href="structseams_1_1cite_1_1CitationEntry.html">   36</a></span><span class="keyword">struct </span><a class="code hl_struct" href="structseams_1_1cite_1_1CitationEntry.html">CitationEntry</a> {</div>
+<div class="line"><a id="l00037" name="l00037"></a><span class="lineno"><a class="line" href="structseams_1_1cite_1_1CitationEntry.html#acaa42300cf9f2094f573af0fc4d759a0">   37</a></span>    std::string_view <a class="code hl_variable" href="structseams_1_1cite_1_1CitationEntry.html#acaa42300cf9f2094f573af0fc4d759a0">key</a>;</div>
+<div class="line"><a id="l00038" name="l00038"></a><span class="lineno"><a class="line" href="structseams_1_1cite_1_1CitationEntry.html#a407508946283485115ff684d7772fe5f">   38</a></span>    std::string_view <a class="code hl_variable" href="structseams_1_1cite_1_1CitationEntry.html#a407508946283485115ff684d7772fe5f">label</a>;</div>
+<div class="line"><a id="l00039" name="l00039"></a><span class="lineno"><a class="line" href="structseams_1_1cite_1_1CitationEntry.html#a82036abad54ba133a35d9f60a5ca9a46">   39</a></span>    std::string_view <a class="code hl_variable" href="structseams_1_1cite_1_1CitationEntry.html#a82036abad54ba133a35d9f60a5ca9a46">doi</a>;</div>
+<div class="line"><a id="l00040" name="l00040"></a><span class="lineno"><a class="line" href="structseams_1_1cite_1_1CitationEntry.html#ad026be1f5ca1c687cbef806a6d49782e">   40</a></span>    std::string_view <a class="code hl_variable" href="structseams_1_1cite_1_1CitationEntry.html#ad026be1f5ca1c687cbef806a6d49782e">citation</a>;</div>
+<div class="line"><a id="l00041" name="l00041"></a><span class="lineno"><a class="line" href="structseams_1_1cite_1_1CitationEntry.html#ac6fade023e9eb23ba44aad4f0224600e">   41</a></span>    std::string_view <a class="code hl_variable" href="structseams_1_1cite_1_1CitationEntry.html#ac6fade023e9eb23ba44aad4f0224600e">bibtex</a>;</div>
+<div class="line"><a id="l00042" name="l00042"></a><span class="lineno"><a class="line" href="structseams_1_1cite_1_1CitationEntry.html#ad700b9ac5ba4b773815dd6d3fe87ff89">   42</a></span>    <span class="keywordtype">bool</span> <a class="code hl_variable" href="structseams_1_1cite_1_1CitationEntry.html#ad700b9ac5ba4b773815dd6d3fe87ff89">own</a>;</div>
+<div class="line"><a id="l00043" name="l00043"></a><span class="lineno"><a class="line" href="structseams_1_1cite_1_1CitationEntry.html#ae379b357fcb98eda28a8becd45025aaf">   43</a></span>    <span class="keywordtype">bool</span> <a class="code hl_variable" href="structseams_1_1cite_1_1CitationEntry.html#ae379b357fcb98eda28a8becd45025aaf">always</a>;</div>
+<div class="line"><a id="l00044" name="l00044"></a><span class="lineno">   44</span>};</div>
+</div>
+<div class="line"><a id="l00045" name="l00045"></a><span class="lineno">   45</span> </div>
+<div class="foldopen" id="foldopen00046" data-start="{" data-end="};">
+<div class="line"><a id="l00046" name="l00046"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#ac486a09586920995e03a500058fcb602">   46</a></span><span class="keyword">inline</span> <span class="keyword">constexpr</span> std::array&lt;CitationEntry, 11&gt; <a class="code hl_variable" href="namespaceseams_1_1cite.html#ac486a09586920995e03a500058fcb602">kEntries</a> = {{</div>
+<div class="line"><a id="l00047" name="l00047"></a><span class="lineno">   47</span>    <a class="code hl_struct" href="structseams_1_1cite_1_1CitationEntry.html">CitationEntry</a>{</div>
+<div class="line"><a id="l00048" name="l00048"></a><span class="lineno">   48</span>        <span class="stringliteral">&quot;dseams_jcim2020&quot;</span>,</div>
+<div class="line"><a id="l00049" name="l00049"></a><span class="lineno">   49</span>        <span class="stringliteral">&quot;d-SEAMS (2020)&quot;</span>,</div>
+<div class="line"><a id="l00050" name="l00050"></a><span class="lineno">   50</span>        <span class="stringliteral">&quot;10.1021/acs.jcim.0c00031&quot;</span>,</div>
+<div class="line"><a id="l00051" name="l00051"></a><span class="lineno">   51</span>        <span class="stringliteral">&quot;Goswami, Goswami &amp; Singh, J. Chem. Inf. Model. 60(4), 2169-2177 (2020)&quot;</span>,</div>
+<div class="line"><a id="l00052" name="l00052"></a><span class="lineno">   52</span>        <span class="stringliteral">&quot;@article{goswamiDSEAMSDeferredStructural2020,\n  author  = {Goswami, Rohit and Goswami, Amrita and Singh, Jayant K.},\n  title   = {{d-SEAMS}: Deferred Structural Elucidation Analysis for Molecular Simulations},\n  journal = {Journal of Chemical Information and Modeling},\n  year    = {2020},\n  volume  = {60},\n  number  = {4},\n  pages   = {2169--2177},\n  doi     = {10.1021/acs.jcim.0c00031}\n}&quot;</span>,</div>
+<div class="line"><a id="l00053" name="l00053"></a><span class="lineno">   53</span>        <span class="keyword">true</span>,</div>
+<div class="line"><a id="l00054" name="l00054"></a><span class="lineno">   54</span>        <span class="keyword">true</span>,</div>
+<div class="line"><a id="l00055" name="l00055"></a><span class="lineno">   55</span>    },</div>
+<div class="line"><a id="l00056" name="l00056"></a><span class="lineno">   56</span>    <a class="code hl_struct" href="structseams_1_1cite_1_1CitationEntry.html">CitationEntry</a>{</div>
+<div class="line"><a id="l00057" name="l00057"></a><span class="lineno">   57</span>        <span class="stringliteral">&quot;dseams_confined2020&quot;</span>,</div>
+<div class="line"><a id="l00058" name="l00058"></a><span class="lineno">   58</span>        <span class="stringliteral">&quot;Confined Topology (2020)&quot;</span>,</div>
+<div class="line"><a id="l00059" name="l00059"></a><span class="lineno">   59</span>        <span class="stringliteral">&quot;10.1039/C9CP04902A&quot;</span>,</div>
+<div class="line"><a id="l00060" name="l00060"></a><span class="lineno">   60</span>        <span class="stringliteral">&quot;Goswami &amp; Singh, Phys. Chem. Chem. Phys. 22, 3800-3808 (2020)&quot;</span>,</div>
+<div class="line"><a id="l00061" name="l00061"></a><span class="lineno">   61</span>        <span class="stringliteral">&quot;@article{goswamiConfinedTopology2020,\n  author  = {Goswami, Amrita and Singh, Jayant K.},\n  title   = {A General Topological Network Criterion for Exploring the Structure of Icy Nanoribbons and Monolayers},\n  journal = {Physical Chemistry Chemical Physics},\n  year    = {2020},\n  volume  = {22},\n  pages   = {3800--3808},\n  doi     = {10.1039/C9CP04902A}\n}&quot;</span>,</div>
+<div class="line"><a id="l00062" name="l00062"></a><span class="lineno">   62</span>        <span class="keyword">true</span>,</div>
+<div class="line"><a id="l00063" name="l00063"></a><span class="lineno">   63</span>        <span class="keyword">false</span>,</div>
+<div class="line"><a id="l00064" name="l00064"></a><span class="lineno">   64</span>    },</div>
+<div class="line"><a id="l00065" name="l00065"></a><span class="lineno">   65</span>    <a class="code hl_struct" href="structseams_1_1cite_1_1CitationEntry.html">CitationEntry</a>{</div>
+<div class="line"><a id="l00066" name="l00066"></a><span class="lineno">   66</span>        <span class="stringliteral">&quot;dseams_tum2021&quot;</span>,</div>
+<div class="line"><a id="l00067" name="l00067"></a><span class="lineno">   67</span>        <span class="stringliteral">&quot;Topological Unit Matching (2021)&quot;</span>,</div>
+<div class="line"><a id="l00068" name="l00068"></a><span class="lineno">   68</span>        <span class="stringliteral">&quot;10.1063/5.0046419&quot;</span>,</div>
+<div class="line"><a id="l00069" name="l00069"></a><span class="lineno">   69</span>        <span class="stringliteral">&quot;Goswami &amp; Singh, J. Chem. Phys. 154, 154502 (2021)&quot;</span>,</div>
+<div class="line"><a id="l00070" name="l00070"></a><span class="lineno">   70</span>        <span class="stringliteral">&quot;@article{goswamiTopologicalUnitMatching2021,\n  author  = {Goswami, Amrita and Singh, Jayant K.},\n  title   = {A Hybrid Topological and Shape-Matching Approach for Structure Analysis},\n  journal = {The Journal of Chemical Physics},\n  year    = {2021},\n  volume  = {154},\n  pages   = {154502},\n  doi     = {10.1063/5.0046419}\n}&quot;</span>,</div>
+<div class="line"><a id="l00071" name="l00071"></a><span class="lineno">   71</span>        <span class="keyword">true</span>,</div>
+<div class="line"><a id="l00072" name="l00072"></a><span class="lineno">   72</span>        <span class="keyword">false</span>,</div>
+<div class="line"><a id="l00073" name="l00073"></a><span class="lineno">   73</span>    },</div>
+<div class="line"><a id="l00074" name="l00074"></a><span class="lineno">   74</span>    <a class="code hl_struct" href="structseams_1_1cite_1_1CitationEntry.html">CitationEntry</a>{</div>
+<div class="line"><a id="l00075" name="l00075"></a><span class="lineno">   75</span>        <span class="stringliteral">&quot;chill_plus&quot;</span>,</div>
+<div class="line"><a id="l00076" name="l00076"></a><span class="lineno">   76</span>        <span class="stringliteral">&quot;CHILL+ (2015)&quot;</span>,</div>
+<div class="line"><a id="l00077" name="l00077"></a><span class="lineno">   77</span>        <span class="stringliteral">&quot;10.1021/jp510289t&quot;</span>,</div>
+<div class="line"><a id="l00078" name="l00078"></a><span class="lineno">   78</span>        <span class="stringliteral">&quot;Nguyen &amp; Molinero, J. Phys. Chem. B 119, 9369-9376 (2015)&quot;</span>,</div>
+<div class="line"><a id="l00079" name="l00079"></a><span class="lineno">   79</span>        <span class="stringliteral">&quot;@article{Nguyen2015,\n  author  = {Nguyen, Andrew H. and Molinero, Valeria},\n  title   = {Identification of Clathrate Hydrates, Hexagonal Ice, Cubic Ice, and Liquid Water in Simulations: The {CHILL+} Algorithm},\n  journal = {The Journal of Physical Chemistry B},\n  year    = {2015},\n  volume  = {119},\n  pages   = {9369--9376},\n  doi     = {10.1021/jp510289t}\n}&quot;</span>,</div>
+<div class="line"><a id="l00080" name="l00080"></a><span class="lineno">   80</span>        <span class="keyword">false</span>,</div>
+<div class="line"><a id="l00081" name="l00081"></a><span class="lineno">   81</span>        <span class="keyword">false</span>,</div>
+<div class="line"><a id="l00082" name="l00082"></a><span class="lineno">   82</span>    },</div>
+<div class="line"><a id="l00083" name="l00083"></a><span class="lineno">   83</span>    <a class="code hl_struct" href="structseams_1_1cite_1_1CitationEntry.html">CitationEntry</a>{</div>
+<div class="line"><a id="l00084" name="l00084"></a><span class="lineno">   84</span>        <span class="stringliteral">&quot;franzblau_rings&quot;</span>,</div>
+<div class="line"><a id="l00085" name="l00085"></a><span class="lineno">   85</span>        <span class="stringliteral">&quot;Franzblau Rings (1991)&quot;</span>,</div>
+<div class="line"><a id="l00086" name="l00086"></a><span class="lineno">   86</span>        <span class="stringliteral">&quot;10.1103/PhysRevB.44.4925&quot;</span>,</div>
+<div class="line"><a id="l00087" name="l00087"></a><span class="lineno">   87</span>        <span class="stringliteral">&quot;Franzblau, Phys. Rev. B 44, 4925-4930 (1991)&quot;</span>,</div>
+<div class="line"><a id="l00088" name="l00088"></a><span class="lineno">   88</span>        <span class="stringliteral">&quot;@article{franzblauRings1991,\n  author  = {Franzblau, D. S.},\n  title   = {Computation of Ring Statistics for Network Models of Solids},\n  journal = {Physical Review B},\n  year    = {1991},\n  volume  = {44},\n  pages   = {4925--4930},\n  doi     = {10.1103/PhysRevB.44.4925}\n}&quot;</span>,</div>
+<div class="line"><a id="l00089" name="l00089"></a><span class="lineno">   89</span>        <span class="keyword">false</span>,</div>
+<div class="line"><a id="l00090" name="l00090"></a><span class="lineno">   90</span>        <span class="keyword">false</span>,</div>
+<div class="line"><a id="l00091" name="l00091"></a><span class="lineno">   91</span>    },</div>
+<div class="line"><a id="l00092" name="l00092"></a><span class="lineno">   92</span>    <a class="code hl_struct" href="structseams_1_1cite_1_1CitationEntry.html">CitationEntry</a>{</div>
+<div class="line"><a id="l00093" name="l00093"></a><span class="lineno">   93</span>        <span class="stringliteral">&quot;luzar_chandler&quot;</span>,</div>
+<div class="line"><a id="l00094" name="l00094"></a><span class="lineno">   94</span>        <span class="stringliteral">&quot;Luzar-Chandler H-bonds (1996)&quot;</span>,</div>
+<div class="line"><a id="l00095" name="l00095"></a><span class="lineno">   95</span>        <span class="stringliteral">&quot;10.1038/379055a0&quot;</span>,</div>
+<div class="line"><a id="l00096" name="l00096"></a><span class="lineno">   96</span>        <span class="stringliteral">&quot;Luzar &amp; Chandler, Nature 379, 55-57 (1996)&quot;</span>,</div>
+<div class="line"><a id="l00097" name="l00097"></a><span class="lineno">   97</span>        <span class="stringliteral">&quot;@article{luzarChandler1996,\n  author  = {Luzar, Alenka and Chandler, David},\n  title   = {Hydrogen-Bond Kinetics in Liquid Water},\n  journal = {Nature},\n  year    = {1996},\n  volume  = {379},\n  pages   = {55--57},\n  doi     = {10.1038/379055a0}\n}&quot;</span>,</div>
+<div class="line"><a id="l00098" name="l00098"></a><span class="lineno">   98</span>        <span class="keyword">false</span>,</div>
+<div class="line"><a id="l00099" name="l00099"></a><span class="lineno">   99</span>        <span class="keyword">false</span>,</div>
+<div class="line"><a id="l00100" name="l00100"></a><span class="lineno">  100</span>    },</div>
+<div class="line"><a id="l00101" name="l00101"></a><span class="lineno">  101</span>    <a class="code hl_struct" href="structseams_1_1cite_1_1CitationEntry.html">CitationEntry</a>{</div>
+<div class="line"><a id="l00102" name="l00102"></a><span class="lineno">  102</span>        <span class="stringliteral">&quot;voropp&quot;</span>,</div>
+<div class="line"><a id="l00103" name="l00103"></a><span class="lineno">  103</span>        <span class="stringliteral">&quot;Voro++ (2009)&quot;</span>,</div>
+<div class="line"><a id="l00104" name="l00104"></a><span class="lineno">  104</span>        <span class="stringliteral">&quot;10.1063/1.3215722&quot;</span>,</div>
+<div class="line"><a id="l00105" name="l00105"></a><span class="lineno">  105</span>        <span class="stringliteral">&quot;Rycroft, Chaos 19, 041111 (2009)&quot;</span>,</div>
+<div class="line"><a id="l00106" name="l00106"></a><span class="lineno">  106</span>        <span class="stringliteral">&quot;@article{rycroftVoro2009,\n  author  = {Rycroft, Chris H.},\n  title   = {{VORO++}: A Three-Dimensional Voronoi Cell Library in {C++}},\n  journal = {Chaos},\n  year    = {2009},\n  volume  = {19},\n  pages   = {041111},\n  doi     = {10.1063/1.3215722}\n}&quot;</span>,</div>
+<div class="line"><a id="l00107" name="l00107"></a><span class="lineno">  107</span>        <span class="keyword">false</span>,</div>
+<div class="line"><a id="l00108" name="l00108"></a><span class="lineno">  108</span>        <span class="keyword">false</span>,</div>
+<div class="line"><a id="l00109" name="l00109"></a><span class="lineno">  109</span>    },</div>
+<div class="line"><a id="l00110" name="l00110"></a><span class="lineno">  110</span>    <a class="code hl_struct" href="structseams_1_1cite_1_1CitationEntry.html">CitationEntry</a>{</div>
+<div class="line"><a id="l00111" name="l00111"></a><span class="lineno">  111</span>        <span class="stringliteral">&quot;rgsafemath&quot;</span>,</div>
+<div class="line"><a id="l00112" name="l00112"></a><span class="lineno">  112</span>        <span class="stringliteral">&quot;rgsafemath (2026)&quot;</span>,</div>
+<div class="line"><a id="l00113" name="l00113"></a><span class="lineno">  113</span>        <span class="stringliteral">&quot;&quot;</span>,</div>
+<div class="line"><a id="l00114" name="l00114"></a><span class="lineno">  114</span>        <span class="stringliteral">&quot;Goswami, rgsafemath: Certified Compensated Floating-Point, Ozaki Scheme II, and Sollya Elementary Kernels (https://rgsafemath.rgoswami.me)&quot;</span>,</div>
+<div class="line"><a id="l00115" name="l00115"></a><span class="lineno">  115</span>        <span class="stringliteral">&quot;@misc{goswami2026rgsafemath,\n  author       = {Goswami, Rohit},\n  title        = {rgsafemath: Certified Compensated Floating-Point, Ozaki Scheme II, and Sollya Elementary Kernels [software]},\n  year         = {2026},\n  howpublished = {\\url{https://rgsafemath.rgoswami.me}}\n}&quot;</span>,</div>
+<div class="line"><a id="l00116" name="l00116"></a><span class="lineno">  116</span>        <span class="keyword">true</span>,</div>
+<div class="line"><a id="l00117" name="l00117"></a><span class="lineno">  117</span>        <span class="keyword">false</span>,</div>
+<div class="line"><a id="l00118" name="l00118"></a><span class="lineno">  118</span>    },</div>
+<div class="line"><a id="l00119" name="l00119"></a><span class="lineno">  119</span>    <a class="code hl_struct" href="structseams_1_1cite_1_1CitationEntry.html">CitationEntry</a>{</div>
+<div class="line"><a id="l00120" name="l00120"></a><span class="lineno">  120</span>        <span class="stringliteral">&quot;ogita_rump_oishi_2005&quot;</span>,</div>
+<div class="line"><a id="l00121" name="l00121"></a><span class="lineno">  121</span>        <span class="stringliteral">&quot;Ogita, Rump &amp; Oishi (2005)&quot;</span>,</div>
+<div class="line"><a id="l00122" name="l00122"></a><span class="lineno">  122</span>        <span class="stringliteral">&quot;10.1137/030601818&quot;</span>,</div>
+<div class="line"><a id="l00123" name="l00123"></a><span class="lineno">  123</span>        <span class="stringliteral">&quot;Ogita, Rump &amp; Oishi, SIAM J. Sci. Comput. 26(6), 1955-1988 (2005)&quot;</span>,</div>
+<div class="line"><a id="l00124" name="l00124"></a><span class="lineno">  124</span>        <span class="stringliteral">&quot;@article{ogitaAccurateSumDot2005,\n  author  = {Ogita, Takeshi and Rump, Siegfried M. and Oishi, Shin&#39;ichi},\n  title   = {Accurate Sum and Dot Product},\n  journal = {SIAM Journal on Scientific Computing},\n  volume  = {26},\n  number  = {6},\n  pages   = {1955--1988},\n  year    = {2005},\n  doi     = {10.1137/030601818}\n}&quot;</span>,</div>
+<div class="line"><a id="l00125" name="l00125"></a><span class="lineno">  125</span>        <span class="keyword">false</span>,</div>
+<div class="line"><a id="l00126" name="l00126"></a><span class="lineno">  126</span>        <span class="keyword">false</span>,</div>
+<div class="line"><a id="l00127" name="l00127"></a><span class="lineno">  127</span>    },</div>
+<div class="line"><a id="l00128" name="l00128"></a><span class="lineno">  128</span>    <a class="code hl_struct" href="structseams_1_1cite_1_1CitationEntry.html">CitationEntry</a>{</div>
+<div class="line"><a id="l00129" name="l00129"></a><span class="lineno">  129</span>        <span class="stringliteral">&quot;ozaki_2026_scheme2&quot;</span>,</div>
+<div class="line"><a id="l00130" name="l00130"></a><span class="lineno">  130</span>        <span class="stringliteral">&quot;Ozaki, Uchino &amp; Imamura (2026)&quot;</span>,</div>
+<div class="line"><a id="l00131" name="l00131"></a><span class="lineno">  131</span>        <span class="stringliteral">&quot;10.1177/10943420261467787&quot;</span>,</div>
+<div class="line"><a id="l00132" name="l00132"></a><span class="lineno">  132</span>        <span class="stringliteral">&quot;Ozaki, Uchino &amp; Imamura, Int. J. High Perform. Comput. Appl. (2026)&quot;</span>,</div>
+<div class="line"><a id="l00133" name="l00133"></a><span class="lineno">  133</span>        <span class="stringliteral">&quot;@article{ozakiSchemeII2026,\n  author  = {Ozaki, Katsuhisa and Uchino, Yuki and Imamura, Toshiyuki},\n  title   = {Ozaki scheme {II}: A {GEMM}-oriented emulation of floating-point matrix multiplication using an integer modular technique},\n  journal = {The International Journal of High Performance Computing Applications},\n  year    = {2026},\n  doi     = {10.1177/10943420261467787}\n}&quot;</span>,</div>
+<div class="line"><a id="l00134" name="l00134"></a><span class="lineno">  134</span>        <span class="keyword">false</span>,</div>
+<div class="line"><a id="l00135" name="l00135"></a><span class="lineno">  135</span>        <span class="keyword">false</span>,</div>
+<div class="line"><a id="l00136" name="l00136"></a><span class="lineno">  136</span>    },</div>
+<div class="line"><a id="l00137" name="l00137"></a><span class="lineno">  137</span>    <a class="code hl_struct" href="structseams_1_1cite_1_1CitationEntry.html">CitationEntry</a>{</div>
+<div class="line"><a id="l00138" name="l00138"></a><span class="lineno">  138</span>        <span class="stringliteral">&quot;demmel_nguyen_2015&quot;</span>,</div>
+<div class="line"><a id="l00139" name="l00139"></a><span class="lineno">  139</span>        <span class="stringliteral">&quot;Demmel &amp; Nguyen (2015)&quot;</span>,</div>
+<div class="line"><a id="l00140" name="l00140"></a><span class="lineno">  140</span>        <span class="stringliteral">&quot;10.1109/TC.2014.2345391&quot;</span>,</div>
+<div class="line"><a id="l00141" name="l00141"></a><span class="lineno">  141</span>        <span class="stringliteral">&quot;Demmel &amp; Nguyen, IEEE Trans. Comput. 64(7), 2060-2070 (2015)&quot;</span>,</div>
+<div class="line"><a id="l00142" name="l00142"></a><span class="lineno">  142</span>        <span class="stringliteral">&quot;@article{demmelParallelReproducibleSummation2015,\n  author  = {Demmel, James and Nguyen, Hong Diep},\n  title   = {Parallel Reproducible Summation},\n  journal = {IEEE Transactions on Computers},\n  volume  = {64},\n  number  = {7},\n  pages   = {2060--2070},\n  year    = {2015},\n  doi     = {10.1109/TC.2014.2345391}\n}&quot;</span>,</div>
+<div class="line"><a id="l00143" name="l00143"></a><span class="lineno">  143</span>        <span class="keyword">false</span>,</div>
+<div class="line"><a id="l00144" name="l00144"></a><span class="lineno">  144</span>        <span class="keyword">false</span>,</div>
+<div class="line"><a id="l00145" name="l00145"></a><span class="lineno">  145</span>    },</div>
+<div class="line"><a id="l00146" name="l00146"></a><span class="lineno">  146</span>}};</div>
+</div>
+<div class="line"><a id="l00147" name="l00147"></a><span class="lineno">  147</span> </div>
+<div class="line"><a id="l00148" name="l00148"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#afb3057b0812515e2d6449919308b2f69">  148</a></span><span class="keyword">inline</span> <span class="keyword">constexpr</span> std::string_view <a class="code hl_variable" href="namespaceseams_1_1cite.html#afb3057b0812515e2d6449919308b2f69">kSoftware</a> = <span class="stringliteral">&quot;d-SEAMS&quot;</span>;</div>
+<div class="line"><a id="l00149" name="l00149"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#a9ec3d3f8e7571897040e0d008b999974">  149</a></span><span class="keyword">inline</span> <span class="keyword">constexpr</span> std::string_view <a class="code hl_variable" href="namespaceseams_1_1cite.html#a9ec3d3f8e7571897040e0d008b999974">kEnvDisable</a> = <span class="stringliteral">&quot;DSEAMS_NO_CITE&quot;</span>;</div>
+<div class="line"><a id="l00150" name="l00150"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#aa203451d885b37b83df76ac21bd911b7">  150</a></span><span class="keyword">inline</span> <span class="keyword">constexpr</span> std::string_view <a class="code hl_variable" href="namespaceseams_1_1cite.html#aa203451d885b37b83df76ac21bd911b7">kBibtexFilename</a> = <span class="stringliteral">&quot;dseams_citations.bib&quot;</span>;</div>
+<div class="line"><a id="l00151" name="l00151"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#ab28a694022f961a990693e1a1292cb4b">  151</a></span><span class="keyword">inline</span> <span class="keyword">constexpr</span> std::string_view <a class="code hl_variable" href="namespaceseams_1_1cite.html#ab28a694022f961a990693e1a1292cb4b">kBannerHeader</a> = <span class="stringliteral">&quot;Please cite the following works for the methods used in this d-SEAMS run:&quot;</span>;</div>
+<div class="line"><a id="l00152" name="l00152"></a><span class="lineno">  152</span> </div>
+<div class="foldopen" id="foldopen00153" data-start="{" data-end="};">
+<div class="line"><a id="l00153" name="l00153"></a><span class="lineno"><a class="line" href="classseams_1_1cite_1_1Registry.html">  153</a></span><span class="keyword">class </span>Registry {</div>
+<div class="line"><a id="l00154" name="l00154"></a><span class="lineno">  154</span><span class="keyword">public</span>:</div>
+<div class="foldopen" id="foldopen00155" data-start="{" data-end="}">
+<div class="line"><a id="l00155" name="l00155"></a><span class="lineno"><a class="line" href="classseams_1_1cite_1_1Registry.html#a821977b5d3757c6570aef29227a27b59">  155</a></span>    <span class="keyword">static</span> Registry&amp; <a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#a821977b5d3757c6570aef29227a27b59">instance</a>() {</div>
+<div class="line"><a id="l00156" name="l00156"></a><span class="lineno">  156</span>        <span class="keyword">static</span> Registry reg;</div>
+<div class="line"><a id="l00157" name="l00157"></a><span class="lineno">  157</span>        <span class="keywordflow">return</span> reg;</div>
+<div class="line"><a id="l00158" name="l00158"></a><span class="lineno">  158</span>    }</div>
+</div>
+<div class="line"><a id="l00159" name="l00159"></a><span class="lineno">  159</span> </div>
+<div class="foldopen" id="foldopen00160" data-start="{" data-end="}">
+<div class="line"><a id="l00160" name="l00160"></a><span class="lineno"><a class="line" href="classseams_1_1cite_1_1Registry.html#aa35ab2ba0f655a97cb471797872f2954">  160</a></span>    <span class="keywordtype">void</span> <a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#aa35ab2ba0f655a97cb471797872f2954">cite</a>(<a class="code hl_enumeration" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1">CiteKey</a> key) <span class="keyword">noexcept</span> {</div>
+<div class="line"><a id="l00161" name="l00161"></a><span class="lineno">  161</span>        <span class="keyword">const</span> <span class="keyword">auto</span> idx = <span class="keyword">static_cast&lt;</span>std::size_t<span class="keyword">&gt;</span>(key);</div>
+<div class="line"><a id="l00162" name="l00162"></a><span class="lineno">  162</span>        <span class="keywordflow">if</span> (idx &gt;= 11) <span class="keywordflow">return</span>;</div>
+<div class="line"><a id="l00163" name="l00163"></a><span class="lineno">  163</span>        <span class="keywordflow">if</span> <span class="keyword">constexpr</span> (11 &lt;= 64) {</div>
+<div class="line"><a id="l00164" name="l00164"></a><span class="lineno">  164</span>            mask_.fetch_or(std::uint64_t{1} &lt;&lt; idx, std::memory_order_relaxed);</div>
+<div class="line"><a id="l00165" name="l00165"></a><span class="lineno">  165</span>        } <span class="keywordflow">else</span> {</div>
+<div class="line"><a id="l00166" name="l00166"></a><span class="lineno">  166</span>            std::lock_guard&lt;std::mutex&gt; lock(mu_);</div>
+<div class="line"><a id="l00167" name="l00167"></a><span class="lineno">  167</span>            extra_[idx] = <span class="keyword">true</span>;</div>
+<div class="line"><a id="l00168" name="l00168"></a><span class="lineno">  168</span>        }</div>
+<div class="line"><a id="l00169" name="l00169"></a><span class="lineno">  169</span>    }</div>
+</div>
+<div class="line"><a id="l00170" name="l00170"></a><span class="lineno">  170</span> </div>
+<div class="foldopen" id="foldopen00171" data-start="{" data-end="}">
+<div class="line"><a id="l00171" name="l00171"></a><span class="lineno"><a class="line" href="classseams_1_1cite_1_1Registry.html#a622b64155643b1b34b3c0714cb6234ae">  171</a></span>    <span class="keywordtype">void</span> <a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#a622b64155643b1b34b3c0714cb6234ae">reset</a>() noexcept {</div>
+<div class="line"><a id="l00172" name="l00172"></a><span class="lineno">  172</span>        mask_.store(kAlwaysMask, std::memory_order_relaxed);</div>
+<div class="line"><a id="l00173" name="l00173"></a><span class="lineno">  173</span>        <span class="keywordflow">if</span> <span class="keyword">constexpr</span> (11 &gt; 64) {</div>
+<div class="line"><a id="l00174" name="l00174"></a><span class="lineno">  174</span>            std::lock_guard&lt;std::mutex&gt; lock(mu_);</div>
+<div class="line"><a id="l00175" name="l00175"></a><span class="lineno">  175</span>            <span class="keywordflow">for</span> (std::size_t i = 0; i &lt; 11; ++i) {</div>
+<div class="line"><a id="l00176" name="l00176"></a><span class="lineno">  176</span>                extra_[i] = <a class="code hl_variable" href="namespaceseams_1_1cite.html#ac486a09586920995e03a500058fcb602">kEntries</a>[i].always;</div>
+<div class="line"><a id="l00177" name="l00177"></a><span class="lineno">  177</span>            }</div>
+<div class="line"><a id="l00178" name="l00178"></a><span class="lineno">  178</span>        }</div>
+<div class="line"><a id="l00179" name="l00179"></a><span class="lineno">  179</span>    }</div>
+</div>
+<div class="line"><a id="l00180" name="l00180"></a><span class="lineno">  180</span> </div>
+<div class="foldopen" id="foldopen00181" data-start="{" data-end="}">
+<div class="line"><a id="l00181" name="l00181"></a><span class="lineno"><a class="line" href="classseams_1_1cite_1_1Registry.html#a6053d224bdc15c98c59abb3ce150aeaf">  181</a></span>    <span class="keywordtype">bool</span> <a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#a6053d224bdc15c98c59abb3ce150aeaf">is_cited</a>(<a class="code hl_enumeration" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1">CiteKey</a> key) <span class="keyword">const</span> <span class="keyword">noexcept</span> {</div>
+<div class="line"><a id="l00182" name="l00182"></a><span class="lineno">  182</span>        <span class="keyword">const</span> <span class="keyword">auto</span> idx = <span class="keyword">static_cast&lt;</span>std::size_t<span class="keyword">&gt;</span>(key);</div>
+<div class="line"><a id="l00183" name="l00183"></a><span class="lineno">  183</span>        <span class="keywordflow">if</span> (idx &gt;= 11) <span class="keywordflow">return</span> <span class="keyword">false</span>;</div>
+<div class="line"><a id="l00184" name="l00184"></a><span class="lineno">  184</span>        <span class="keywordflow">if</span> <span class="keyword">constexpr</span> (11 &lt;= 64) {</div>
+<div class="line"><a id="l00185" name="l00185"></a><span class="lineno">  185</span>            <span class="keywordflow">return</span> (mask_.load(std::memory_order_relaxed) &amp; (std::uint64_t{1} &lt;&lt; idx)) != 0;</div>
+<div class="line"><a id="l00186" name="l00186"></a><span class="lineno">  186</span>        } <span class="keywordflow">else</span> {</div>
+<div class="line"><a id="l00187" name="l00187"></a><span class="lineno">  187</span>            std::lock_guard&lt;std::mutex&gt; lock(mu_);</div>
+<div class="line"><a id="l00188" name="l00188"></a><span class="lineno">  188</span>            <span class="keywordflow">return</span> extra_[idx];</div>
+<div class="line"><a id="l00189" name="l00189"></a><span class="lineno">  189</span>        }</div>
+<div class="line"><a id="l00190" name="l00190"></a><span class="lineno">  190</span>    }</div>
+</div>
+<div class="line"><a id="l00191" name="l00191"></a><span class="lineno">  191</span> </div>
+<div class="foldopen" id="foldopen00192" data-start="{" data-end="}">
+<div class="line"><a id="l00192" name="l00192"></a><span class="lineno"><a class="line" href="classseams_1_1cite_1_1Registry.html#a1e09e5de3af36f826a01d1758fe25ac8">  192</a></span>    std::vector&lt;const CitationEntry*&gt; <a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#a1e09e5de3af36f826a01d1758fe25ac8">active_entries</a>()<span class="keyword"> const </span>{</div>
+<div class="line"><a id="l00193" name="l00193"></a><span class="lineno">  193</span>        std::vector&lt;const CitationEntry*&gt; out;</div>
+<div class="line"><a id="l00194" name="l00194"></a><span class="lineno">  194</span>        <span class="keywordflow">for</span> (std::size_t i = 0; i &lt; 11; ++i) {</div>
+<div class="line"><a id="l00195" name="l00195"></a><span class="lineno">  195</span>            <span class="keywordflow">if</span> (<a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#a6053d224bdc15c98c59abb3ce150aeaf">is_cited</a>(<span class="keyword">static_cast&lt;</span><a class="code hl_enumeration" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1">CiteKey</a><span class="keyword">&gt;</span>(i)) &amp;&amp; <a class="code hl_variable" href="namespaceseams_1_1cite.html#ac486a09586920995e03a500058fcb602">kEntries</a>[i].always) {</div>
+<div class="line"><a id="l00196" name="l00196"></a><span class="lineno">  196</span>                out.push_back(&amp;<a class="code hl_variable" href="namespaceseams_1_1cite.html#ac486a09586920995e03a500058fcb602">kEntries</a>[i]);</div>
+<div class="line"><a id="l00197" name="l00197"></a><span class="lineno">  197</span>            }</div>
+<div class="line"><a id="l00198" name="l00198"></a><span class="lineno">  198</span>        }</div>
+<div class="line"><a id="l00199" name="l00199"></a><span class="lineno">  199</span>        <span class="keywordflow">for</span> (std::size_t i = 0; i &lt; 11; ++i) {</div>
+<div class="line"><a id="l00200" name="l00200"></a><span class="lineno">  200</span>            <span class="keywordflow">if</span> (<a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#a6053d224bdc15c98c59abb3ce150aeaf">is_cited</a>(<span class="keyword">static_cast&lt;</span><a class="code hl_enumeration" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1">CiteKey</a><span class="keyword">&gt;</span>(i)) &amp;&amp; !<a class="code hl_variable" href="namespaceseams_1_1cite.html#ac486a09586920995e03a500058fcb602">kEntries</a>[i].always) {</div>
+<div class="line"><a id="l00201" name="l00201"></a><span class="lineno">  201</span>                out.push_back(&amp;<a class="code hl_variable" href="namespaceseams_1_1cite.html#ac486a09586920995e03a500058fcb602">kEntries</a>[i]);</div>
+<div class="line"><a id="l00202" name="l00202"></a><span class="lineno">  202</span>            }</div>
+<div class="line"><a id="l00203" name="l00203"></a><span class="lineno">  203</span>        }</div>
+<div class="line"><a id="l00204" name="l00204"></a><span class="lineno">  204</span>        <span class="keywordflow">return</span> out;</div>
+<div class="line"><a id="l00205" name="l00205"></a><span class="lineno">  205</span>    }</div>
+</div>
+<div class="line"><a id="l00206" name="l00206"></a><span class="lineno">  206</span> </div>
+<div class="foldopen" id="foldopen00207" data-start="{" data-end="}">
+<div class="line"><a id="l00207" name="l00207"></a><span class="lineno"><a class="line" href="classseams_1_1cite_1_1Registry.html#ab00e86b02f2f7966c1696f8220d19457">  207</a></span>    <span class="keyword">static</span> <span class="keywordtype">bool</span> <a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#ab00e86b02f2f7966c1696f8220d19457">is_suppressed</a>(<span class="keywordtype">bool</span> cli_no_cite = <span class="keyword">false</span>) noexcept {</div>
+<div class="line"><a id="l00208" name="l00208"></a><span class="lineno">  208</span>        <span class="keywordflow">if</span> (cli_no_cite) <span class="keywordflow">return</span> <span class="keyword">true</span>;</div>
+<div class="line"><a id="l00209" name="l00209"></a><span class="lineno">  209</span>        <span class="keyword">const</span> <span class="keyword">auto</span> env_truthy = [](<span class="keyword">const</span> <span class="keywordtype">char</span>* name) -&gt; <span class="keywordtype">bool</span> {</div>
+<div class="line"><a id="l00210" name="l00210"></a><span class="lineno">  210</span>            <span class="keyword">const</span> <span class="keywordtype">char</span>* v = std::getenv(name);</div>
+<div class="line"><a id="l00211" name="l00211"></a><span class="lineno">  211</span>            <span class="keywordflow">return</span> v != <span class="keyword">nullptr</span> &amp;&amp; v[0] != <span class="charliteral">&#39;\0&#39;</span> &amp;&amp; std::string_view(v) != <span class="stringliteral">&quot;0&quot;</span>;</div>
+<div class="line"><a id="l00212" name="l00212"></a><span class="lineno">  212</span>        };</div>
+<div class="line"><a id="l00213" name="l00213"></a><span class="lineno">  213</span>        <span class="keywordflow">return</span> env_truthy(<span class="stringliteral">&quot;NO_CITE&quot;</span>) || env_truthy(<span class="stringliteral">&quot;RG_NO_CITE&quot;</span>) || env_truthy(<a class="code hl_variable" href="namespaceseams_1_1cite.html#a9ec3d3f8e7571897040e0d008b999974">kEnvDisable</a>.data());</div>
+<div class="line"><a id="l00214" name="l00214"></a><span class="lineno">  214</span>    }</div>
+</div>
+<div class="line"><a id="l00215" name="l00215"></a><span class="lineno">  215</span> </div>
+<div class="foldopen" id="foldopen00216" data-start="{" data-end="}">
+<div class="line"><a id="l00216" name="l00216"></a><span class="lineno"><a class="line" href="classseams_1_1cite_1_1Registry.html#acadab33893011fdbb1a64146d7c25f60">  216</a></span>    std::string <a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#acadab33893011fdbb1a64146d7c25f60">format_banner</a>(std::string_view bib_written_path = <span class="stringliteral">&quot;&quot;</span>)<span class="keyword"> const </span>{</div>
+<div class="line"><a id="l00217" name="l00217"></a><span class="lineno">  217</span>        <span class="keyword">const</span> <span class="keyword">auto</span> entries = <a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#a1e09e5de3af36f826a01d1758fe25ac8">active_entries</a>();</div>
+<div class="line"><a id="l00218" name="l00218"></a><span class="lineno">  218</span>        <span class="keywordflow">if</span> (entries.empty()) <span class="keywordflow">return</span> <span class="stringliteral">&quot;&quot;</span>;</div>
+<div class="line"><a id="l00219" name="l00219"></a><span class="lineno">  219</span>        std::ostringstream oss;</div>
+<div class="line"><a id="l00220" name="l00220"></a><span class="lineno">  220</span>        oss &lt;&lt; <span class="stringliteral">&quot;------------------------------------------------------------------------\n&quot;</span>;</div>
+<div class="line"><a id="l00221" name="l00221"></a><span class="lineno">  221</span>        oss &lt;&lt; <a class="code hl_variable" href="namespaceseams_1_1cite.html#ab28a694022f961a990693e1a1292cb4b">kBannerHeader</a> &lt;&lt; <span class="stringliteral">&quot;\n&quot;</span>;</div>
+<div class="line"><a id="l00222" name="l00222"></a><span class="lineno">  222</span>        <span class="keywordflow">for</span> (<span class="keyword">const</span> <span class="keyword">auto</span>* e : entries) {</div>
+<div class="line"><a id="l00223" name="l00223"></a><span class="lineno">  223</span>            oss &lt;&lt; <span class="stringliteral">&quot;  [&quot;</span> &lt;&lt; e-&gt;label &lt;&lt; <span class="stringliteral">&quot;]  &quot;</span> &lt;&lt; e-&gt;citation;</div>
+<div class="line"><a id="l00224" name="l00224"></a><span class="lineno">  224</span>            <span class="keywordflow">if</span> (!e-&gt;doi.empty()) {</div>
+<div class="line"><a id="l00225" name="l00225"></a><span class="lineno">  225</span>                oss &lt;&lt; <span class="stringliteral">&quot;  doi:&quot;</span> &lt;&lt; e-&gt;doi;</div>
+<div class="line"><a id="l00226" name="l00226"></a><span class="lineno">  226</span>            }</div>
+<div class="line"><a id="l00227" name="l00227"></a><span class="lineno">  227</span>            oss &lt;&lt; <span class="stringliteral">&quot;\n&quot;</span>;</div>
+<div class="line"><a id="l00228" name="l00228"></a><span class="lineno">  228</span>        }</div>
+<div class="line"><a id="l00229" name="l00229"></a><span class="lineno">  229</span>        <span class="keywordflow">if</span> (!bib_written_path.empty()) {</div>
+<div class="line"><a id="l00230" name="l00230"></a><span class="lineno">  230</span>            oss &lt;&lt; <span class="stringliteral">&quot;Full BibTeX written to: &quot;</span> &lt;&lt; bib_written_path</div>
+<div class="line"><a id="l00231" name="l00231"></a><span class="lineno">  231</span>                &lt;&lt; <span class="stringliteral">&quot; (suppress with --no-cite or &quot;</span> &lt;&lt; <a class="code hl_variable" href="namespaceseams_1_1cite.html#a9ec3d3f8e7571897040e0d008b999974">kEnvDisable</a> &lt;&lt; <span class="stringliteral">&quot;=1)\n&quot;</span>;</div>
+<div class="line"><a id="l00232" name="l00232"></a><span class="lineno">  232</span>        } <span class="keywordflow">else</span> {</div>
+<div class="line"><a id="l00233" name="l00233"></a><span class="lineno">  233</span>            oss &lt;&lt; <span class="stringliteral">&quot;(suppress with --no-cite or &quot;</span> &lt;&lt; <a class="code hl_variable" href="namespaceseams_1_1cite.html#a9ec3d3f8e7571897040e0d008b999974">kEnvDisable</a> &lt;&lt; <span class="stringliteral">&quot;=1)\n&quot;</span>;</div>
+<div class="line"><a id="l00234" name="l00234"></a><span class="lineno">  234</span>        }</div>
+<div class="line"><a id="l00235" name="l00235"></a><span class="lineno">  235</span>        oss &lt;&lt; <span class="stringliteral">&quot;------------------------------------------------------------------------\n&quot;</span>;</div>
+<div class="line"><a id="l00236" name="l00236"></a><span class="lineno">  236</span>        <span class="keywordflow">return</span> oss.str();</div>
+<div class="line"><a id="l00237" name="l00237"></a><span class="lineno">  237</span>    }</div>
+</div>
+<div class="line"><a id="l00238" name="l00238"></a><span class="lineno">  238</span> </div>
+<div class="foldopen" id="foldopen00239" data-start="{" data-end="}">
+<div class="line"><a id="l00239" name="l00239"></a><span class="lineno"><a class="line" href="classseams_1_1cite_1_1Registry.html#accd14a0d4f1e95c7e14b300cfff3eaad">  239</a></span>    std::string <a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#accd14a0d4f1e95c7e14b300cfff3eaad">format_bibtex</a>()<span class="keyword"> const </span>{</div>
+<div class="line"><a id="l00240" name="l00240"></a><span class="lineno">  240</span>        <span class="keyword">const</span> <span class="keyword">auto</span> entries = <a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#a1e09e5de3af36f826a01d1758fe25ac8">active_entries</a>();</div>
+<div class="line"><a id="l00241" name="l00241"></a><span class="lineno">  241</span>        std::ostringstream oss;</div>
+<div class="line"><a id="l00242" name="l00242"></a><span class="lineno">  242</span>        <span class="keywordflow">for</span> (<span class="keyword">const</span> <span class="keyword">auto</span>* e : entries) {</div>
+<div class="line"><a id="l00243" name="l00243"></a><span class="lineno">  243</span>            oss &lt;&lt; e-&gt;bibtex &lt;&lt; <span class="stringliteral">&quot;\n\n&quot;</span>;</div>
+<div class="line"><a id="l00244" name="l00244"></a><span class="lineno">  244</span>        }</div>
+<div class="line"><a id="l00245" name="l00245"></a><span class="lineno">  245</span>        <span class="keywordflow">return</span> oss.str();</div>
+<div class="line"><a id="l00246" name="l00246"></a><span class="lineno">  246</span>    }</div>
+</div>
+<div class="line"><a id="l00247" name="l00247"></a><span class="lineno">  247</span> </div>
+<div class="foldopen" id="foldopen00248" data-start="{" data-end="}">
+<div class="line"><a id="l00248" name="l00248"></a><span class="lineno"><a class="line" href="classseams_1_1cite_1_1Registry.html#a6acf788ac926dbee2f4646d82577dee4">  248</a></span>    <span class="keywordtype">bool</span> <a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#a6acf788ac926dbee2f4646d82577dee4">write_bibtex</a>(<span class="keyword">const</span> std::filesystem::path&amp; path)<span class="keyword"> const </span>{</div>
+<div class="line"><a id="l00249" name="l00249"></a><span class="lineno">  249</span>        std::ofstream ofs(path, std::ios::binary | std::ios::trunc);</div>
+<div class="line"><a id="l00250" name="l00250"></a><span class="lineno">  250</span>        <span class="keywordflow">if</span> (!ofs) <span class="keywordflow">return</span> <span class="keyword">false</span>;</div>
+<div class="line"><a id="l00251" name="l00251"></a><span class="lineno">  251</span>        ofs &lt;&lt; <a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#accd14a0d4f1e95c7e14b300cfff3eaad">format_bibtex</a>();</div>
+<div class="line"><a id="l00252" name="l00252"></a><span class="lineno">  252</span>        <span class="keywordflow">return</span> <span class="keyword">static_cast&lt;</span><span class="keywordtype">bool</span><span class="keyword">&gt;</span>(ofs);</div>
+<div class="line"><a id="l00253" name="l00253"></a><span class="lineno">  253</span>    }</div>
+</div>
+<div class="line"><a id="l00254" name="l00254"></a><span class="lineno">  254</span> </div>
+<div class="foldopen" id="foldopen00255" data-start="{" data-end="}">
+<div class="line"><a id="l00255" name="l00255"></a><span class="lineno"><a class="line" href="classseams_1_1cite_1_1Registry.html#af0b04a1a2eb3e883bd028adb68536764">  255</a></span>    <span class="keywordtype">void</span> <a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#af0b04a1a2eb3e883bd028adb68536764">emit</a>(</div>
+<div class="line"><a id="l00256" name="l00256"></a><span class="lineno">  256</span>        std::ostream&amp; err = std::cerr,</div>
+<div class="line"><a id="l00257" name="l00257"></a><span class="lineno">  257</span>        <span class="keyword">const</span> std::filesystem::path&amp; run_dir = {},</div>
+<div class="line"><a id="l00258" name="l00258"></a><span class="lineno">  258</span>        <span class="keywordtype">bool</span> cli_no_cite = false</div>
+<div class="line"><a id="l00259" name="l00259"></a><span class="lineno">  259</span>    ) <span class="keyword">const</span> {</div>
+<div class="line"><a id="l00260" name="l00260"></a><span class="lineno">  260</span>        <span class="keywordflow">if</span> (<a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#ab00e86b02f2f7966c1696f8220d19457">is_suppressed</a>(cli_no_cite)) <span class="keywordflow">return</span>;</div>
+<div class="line"><a id="l00261" name="l00261"></a><span class="lineno">  261</span>        std::string bib_note;</div>
+<div class="line"><a id="l00262" name="l00262"></a><span class="lineno">  262</span>        <span class="keywordflow">if</span> (!run_dir.empty()) {</div>
+<div class="line"><a id="l00263" name="l00263"></a><span class="lineno">  263</span>            <span class="keyword">const</span> <span class="keyword">auto</span> bib_path = run_dir / std::string(<a class="code hl_variable" href="namespaceseams_1_1cite.html#aa203451d885b37b83df76ac21bd911b7">kBibtexFilename</a>);</div>
+<div class="line"><a id="l00264" name="l00264"></a><span class="lineno">  264</span>            <span class="keywordflow">if</span> (<a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#a6acf788ac926dbee2f4646d82577dee4">write_bibtex</a>(bib_path)) {</div>
+<div class="line"><a id="l00265" name="l00265"></a><span class="lineno">  265</span>                bib_note = bib_path.string();</div>
+<div class="line"><a id="l00266" name="l00266"></a><span class="lineno">  266</span>            }</div>
+<div class="line"><a id="l00267" name="l00267"></a><span class="lineno">  267</span>        }</div>
+<div class="line"><a id="l00268" name="l00268"></a><span class="lineno">  268</span>        err &lt;&lt; <a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#acadab33893011fdbb1a64146d7c25f60">format_banner</a>(bib_note);</div>
+<div class="line"><a id="l00269" name="l00269"></a><span class="lineno">  269</span>    }</div>
+</div>
+<div class="line"><a id="l00270" name="l00270"></a><span class="lineno">  270</span> </div>
+<div class="line"><a id="l00271" name="l00271"></a><span class="lineno">  271</span><span class="keyword">private</span>:</div>
+<div class="line"><a id="l00272" name="l00272"></a><span class="lineno">  272</span>    <span class="keyword">static</span> <span class="keyword">constexpr</span> std::uint64_t kAlwaysMask = 1ULL;</div>
+<div class="line"><a id="l00273" name="l00273"></a><span class="lineno">  273</span> </div>
+<div class="line"><a id="l00274" name="l00274"></a><span class="lineno">  274</span>    Registry() : mask_(kAlwaysMask) {</div>
+<div class="line"><a id="l00275" name="l00275"></a><span class="lineno">  275</span>        <span class="keywordflow">for</span> (std::size_t i = 0; i &lt; 11; ++i) {</div>
+<div class="line"><a id="l00276" name="l00276"></a><span class="lineno">  276</span>            extra_[i] = <a class="code hl_variable" href="namespaceseams_1_1cite.html#ac486a09586920995e03a500058fcb602">kEntries</a>[i].always;</div>
+<div class="line"><a id="l00277" name="l00277"></a><span class="lineno">  277</span>        }</div>
+<div class="line"><a id="l00278" name="l00278"></a><span class="lineno">  278</span>    }</div>
+<div class="line"><a id="l00279" name="l00279"></a><span class="lineno">  279</span> </div>
+<div class="line"><a id="l00280" name="l00280"></a><span class="lineno">  280</span>    std::atomic&lt;std::uint64_t&gt; mask_;</div>
+<div class="line"><a id="l00281" name="l00281"></a><span class="lineno">  281</span>    <span class="keyword">mutable</span> std::mutex mu_;</div>
+<div class="line"><a id="l00282" name="l00282"></a><span class="lineno">  282</span>    std::array&lt;bool, 11&gt; extra_{};</div>
+<div class="line"><a id="l00283" name="l00283"></a><span class="lineno">  283</span>};</div>
+</div>
+<div class="line"><a id="l00284" name="l00284"></a><span class="lineno">  284</span> </div>
+<div class="foldopen" id="foldopen00285" data-start="{" data-end="}">
+<div class="line"><a id="l00285" name="l00285"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#afb48cc95e5a07c567352e2c3c2411ca6">  285</a></span><span class="keyword">inline</span> <span class="keywordtype">void</span> <a class="code hl_function" href="namespaceseams_1_1cite.html#afb48cc95e5a07c567352e2c3c2411ca6">please_cite</a>(<a class="code hl_enumeration" href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1">CiteKey</a> key) <span class="keyword">noexcept</span> {</div>
+<div class="line"><a id="l00286" name="l00286"></a><span class="lineno">  286</span>    <a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#a821977b5d3757c6570aef29227a27b59">Registry::instance</a>().<a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#aa35ab2ba0f655a97cb471797872f2954">cite</a>(key);</div>
+<div class="line"><a id="l00287" name="l00287"></a><span class="lineno">  287</span>}</div>
+</div>
+<div class="line"><a id="l00288" name="l00288"></a><span class="lineno">  288</span> </div>
+<div class="foldopen" id="foldopen00289" data-start="{" data-end="}">
+<div class="line"><a id="l00289" name="l00289"></a><span class="lineno"><a class="line" href="namespaceseams_1_1cite.html#a7a9fe6e2c40d37668e863875c9d76459">  289</a></span><span class="keyword">inline</span> <span class="keywordtype">void</span> <a class="code hl_function" href="namespaceseams_1_1cite.html#a7a9fe6e2c40d37668e863875c9d76459">emit_citations</a>(</div>
+<div class="line"><a id="l00290" name="l00290"></a><span class="lineno">  290</span>    std::ostream&amp; err = std::cerr,</div>
+<div class="line"><a id="l00291" name="l00291"></a><span class="lineno">  291</span>    <span class="keyword">const</span> std::filesystem::path&amp; run_dir = {},</div>
+<div class="line"><a id="l00292" name="l00292"></a><span class="lineno">  292</span>    <span class="keywordtype">bool</span> cli_no_cite = false</div>
+<div class="line"><a id="l00293" name="l00293"></a><span class="lineno">  293</span>) {</div>
+<div class="line"><a id="l00294" name="l00294"></a><span class="lineno">  294</span>    <a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#a821977b5d3757c6570aef29227a27b59">Registry::instance</a>().<a class="code hl_function" href="classseams_1_1cite_1_1Registry.html#af0b04a1a2eb3e883bd028adb68536764">emit</a>(err, run_dir, cli_no_cite);</div>
+<div class="line"><a id="l00295" name="l00295"></a><span class="lineno">  295</span>}</div>
+</div>
+<div class="line"><a id="l00296" name="l00296"></a><span class="lineno">  296</span> </div>
+<div class="line"><a id="l00297" name="l00297"></a><span class="lineno">  297</span>}  <span class="comment">// namespace seams::cite</span></div>
+</div>
+<div class="ttc" id="aclassseams_1_1cite_1_1Registry_html_a1e09e5de3af36f826a01d1758fe25ac8"><div class="ttname"><a href="classseams_1_1cite_1_1Registry.html#a1e09e5de3af36f826a01d1758fe25ac8">seams::cite::Registry::active_entries</a></div><div class="ttdeci">std::vector&lt; const CitationEntry * &gt; active_entries() const</div><div class="ttdef"><b>Definition</b> <a href="#l00192">citations_registry.hpp:192</a></div></div>
+<div class="ttc" id="aclassseams_1_1cite_1_1Registry_html_a6053d224bdc15c98c59abb3ce150aeaf"><div class="ttname"><a href="classseams_1_1cite_1_1Registry.html#a6053d224bdc15c98c59abb3ce150aeaf">seams::cite::Registry::is_cited</a></div><div class="ttdeci">bool is_cited(CiteKey key) const noexcept</div><div class="ttdef"><b>Definition</b> <a href="#l00181">citations_registry.hpp:181</a></div></div>
+<div class="ttc" id="aclassseams_1_1cite_1_1Registry_html_a622b64155643b1b34b3c0714cb6234ae"><div class="ttname"><a href="classseams_1_1cite_1_1Registry.html#a622b64155643b1b34b3c0714cb6234ae">seams::cite::Registry::reset</a></div><div class="ttdeci">void reset() noexcept</div><div class="ttdef"><b>Definition</b> <a href="#l00171">citations_registry.hpp:171</a></div></div>
+<div class="ttc" id="aclassseams_1_1cite_1_1Registry_html_a6acf788ac926dbee2f4646d82577dee4"><div class="ttname"><a href="classseams_1_1cite_1_1Registry.html#a6acf788ac926dbee2f4646d82577dee4">seams::cite::Registry::write_bibtex</a></div><div class="ttdeci">bool write_bibtex(const std::filesystem::path &amp;path) const</div><div class="ttdef"><b>Definition</b> <a href="#l00248">citations_registry.hpp:248</a></div></div>
+<div class="ttc" id="aclassseams_1_1cite_1_1Registry_html_a821977b5d3757c6570aef29227a27b59"><div class="ttname"><a href="classseams_1_1cite_1_1Registry.html#a821977b5d3757c6570aef29227a27b59">seams::cite::Registry::instance</a></div><div class="ttdeci">static Registry &amp; instance()</div><div class="ttdef"><b>Definition</b> <a href="#l00155">citations_registry.hpp:155</a></div></div>
+<div class="ttc" id="aclassseams_1_1cite_1_1Registry_html_aa35ab2ba0f655a97cb471797872f2954"><div class="ttname"><a href="classseams_1_1cite_1_1Registry.html#aa35ab2ba0f655a97cb471797872f2954">seams::cite::Registry::cite</a></div><div class="ttdeci">void cite(CiteKey key) noexcept</div><div class="ttdef"><b>Definition</b> <a href="#l00160">citations_registry.hpp:160</a></div></div>
+<div class="ttc" id="aclassseams_1_1cite_1_1Registry_html_ab00e86b02f2f7966c1696f8220d19457"><div class="ttname"><a href="classseams_1_1cite_1_1Registry.html#ab00e86b02f2f7966c1696f8220d19457">seams::cite::Registry::is_suppressed</a></div><div class="ttdeci">static bool is_suppressed(bool cli_no_cite=false) noexcept</div><div class="ttdef"><b>Definition</b> <a href="#l00207">citations_registry.hpp:207</a></div></div>
+<div class="ttc" id="aclassseams_1_1cite_1_1Registry_html_acadab33893011fdbb1a64146d7c25f60"><div class="ttname"><a href="classseams_1_1cite_1_1Registry.html#acadab33893011fdbb1a64146d7c25f60">seams::cite::Registry::format_banner</a></div><div class="ttdeci">std::string format_banner(std::string_view bib_written_path=&quot;&quot;) const</div><div class="ttdef"><b>Definition</b> <a href="#l00216">citations_registry.hpp:216</a></div></div>
+<div class="ttc" id="aclassseams_1_1cite_1_1Registry_html_accd14a0d4f1e95c7e14b300cfff3eaad"><div class="ttname"><a href="classseams_1_1cite_1_1Registry.html#accd14a0d4f1e95c7e14b300cfff3eaad">seams::cite::Registry::format_bibtex</a></div><div class="ttdeci">std::string format_bibtex() const</div><div class="ttdef"><b>Definition</b> <a href="#l00239">citations_registry.hpp:239</a></div></div>
+<div class="ttc" id="aclassseams_1_1cite_1_1Registry_html_af0b04a1a2eb3e883bd028adb68536764"><div class="ttname"><a href="classseams_1_1cite_1_1Registry.html#af0b04a1a2eb3e883bd028adb68536764">seams::cite::Registry::emit</a></div><div class="ttdeci">void emit(std::ostream &amp;err=std::cerr, const std::filesystem::path &amp;run_dir={}, bool cli_no_cite=false) const</div><div class="ttdef"><b>Definition</b> <a href="#l00255">citations_registry.hpp:255</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html"><div class="ttname"><a href="namespaceseams_1_1cite.html">seams::cite</a></div><div class="ttdef"><b>Definition</b> <a href="#l00019">citations_registry.hpp:19</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_a7a9fe6e2c40d37668e863875c9d76459"><div class="ttname"><a href="namespaceseams_1_1cite.html#a7a9fe6e2c40d37668e863875c9d76459">seams::cite::emit_citations</a></div><div class="ttdeci">void emit_citations(std::ostream &amp;err=std::cerr, const std::filesystem::path &amp;run_dir={}, bool cli_no_cite=false)</div><div class="ttdef"><b>Definition</b> <a href="#l00289">citations_registry.hpp:289</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_a9ec3d3f8e7571897040e0d008b999974"><div class="ttname"><a href="namespaceseams_1_1cite.html#a9ec3d3f8e7571897040e0d008b999974">seams::cite::kEnvDisable</a></div><div class="ttdeci">constexpr std::string_view kEnvDisable</div><div class="ttdef"><b>Definition</b> <a href="#l00149">citations_registry.hpp:149</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_aa203451d885b37b83df76ac21bd911b7"><div class="ttname"><a href="namespaceseams_1_1cite.html#aa203451d885b37b83df76ac21bd911b7">seams::cite::kBibtexFilename</a></div><div class="ttdeci">constexpr std::string_view kBibtexFilename</div><div class="ttdef"><b>Definition</b> <a href="#l00150">citations_registry.hpp:150</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_ab28a694022f961a990693e1a1292cb4b"><div class="ttname"><a href="namespaceseams_1_1cite.html#ab28a694022f961a990693e1a1292cb4b">seams::cite::kBannerHeader</a></div><div class="ttdeci">constexpr std::string_view kBannerHeader</div><div class="ttdef"><b>Definition</b> <a href="#l00151">citations_registry.hpp:151</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_ac486a09586920995e03a500058fcb602"><div class="ttname"><a href="namespaceseams_1_1cite.html#ac486a09586920995e03a500058fcb602">seams::cite::kEntries</a></div><div class="ttdeci">constexpr std::array&lt; CitationEntry, 11 &gt; kEntries</div><div class="ttdef"><b>Definition</b> <a href="#l00046">citations_registry.hpp:46</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_ad08d669513debcbc745f1ae09d2916c1"><div class="ttname"><a href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1">seams::cite::CiteKey</a></div><div class="ttdeci">CiteKey</div><div class="ttdef"><b>Definition</b> <a href="#l00021">citations_registry.hpp:21</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_ad08d669513debcbc745f1ae09d2916c1a09e19f7fb3b4036251a8a005b1d43e11"><div class="ttname"><a href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a09e19f7fb3b4036251a8a005b1d43e11">seams::cite::CiteKey::DseamsJcim2020</a></div><div class="ttdeci">@ DseamsJcim2020</div><div class="ttdef"><b>Definition</b> <a href="#l00022">citations_registry.hpp:22</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_ad08d669513debcbc745f1ae09d2916c1a0fd5315ee0c4cd6dfa09453e88b9420f"><div class="ttname"><a href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a0fd5315ee0c4cd6dfa09453e88b9420f">seams::cite::CiteKey::LuzarChandler</a></div><div class="ttdeci">@ LuzarChandler</div><div class="ttdef"><b>Definition</b> <a href="#l00027">citations_registry.hpp:27</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_ad08d669513debcbc745f1ae09d2916c1a1edf3a359fa11ba196b0c4789ac30928"><div class="ttname"><a href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a1edf3a359fa11ba196b0c4789ac30928">seams::cite::CiteKey::OgitaRumpOishi2005</a></div><div class="ttdeci">@ OgitaRumpOishi2005</div><div class="ttdef"><b>Definition</b> <a href="#l00030">citations_registry.hpp:30</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_ad08d669513debcbc745f1ae09d2916c1a31a79b5a7733edbf767985db9b5e2151"><div class="ttname"><a href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a31a79b5a7733edbf767985db9b5e2151">seams::cite::CiteKey::ChillPlus</a></div><div class="ttdeci">@ ChillPlus</div><div class="ttdef"><b>Definition</b> <a href="#l00025">citations_registry.hpp:25</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_ad08d669513debcbc745f1ae09d2916c1a8befdcae205fe8d3eb5b28d23ee62f65"><div class="ttname"><a href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a8befdcae205fe8d3eb5b28d23ee62f65">seams::cite::CiteKey::DemmelNguyen2015</a></div><div class="ttdeci">@ DemmelNguyen2015</div><div class="ttdef"><b>Definition</b> <a href="#l00032">citations_registry.hpp:32</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_ad08d669513debcbc745f1ae09d2916c1a8d45a48b767837063587009c496b6d40"><div class="ttname"><a href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1a8d45a48b767837063587009c496b6d40">seams::cite::CiteKey::DseamsTum2021</a></div><div class="ttdeci">@ DseamsTum2021</div><div class="ttdef"><b>Definition</b> <a href="#l00024">citations_registry.hpp:24</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_ad08d669513debcbc745f1ae09d2916c1ac8db700e5ca38f9949763dff8cace558"><div class="ttname"><a href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1ac8db700e5ca38f9949763dff8cace558">seams::cite::CiteKey::FranzblauRings</a></div><div class="ttdeci">@ FranzblauRings</div><div class="ttdef"><b>Definition</b> <a href="#l00026">citations_registry.hpp:26</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_ad08d669513debcbc745f1ae09d2916c1ae3dcdda66c91c8036884fd4e174aa174"><div class="ttname"><a href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1ae3dcdda66c91c8036884fd4e174aa174">seams::cite::CiteKey::DseamsConfined2020</a></div><div class="ttdeci">@ DseamsConfined2020</div><div class="ttdef"><b>Definition</b> <a href="#l00023">citations_registry.hpp:23</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_ad08d669513debcbc745f1ae09d2916c1ae76d4bde95ec19a30e7d841ea7dec7e3"><div class="ttname"><a href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1ae76d4bde95ec19a30e7d841ea7dec7e3">seams::cite::CiteKey::Voropp</a></div><div class="ttdeci">@ Voropp</div><div class="ttdef"><b>Definition</b> <a href="#l00028">citations_registry.hpp:28</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_ad08d669513debcbc745f1ae09d2916c1ae93f994f01c537c4e2f7d8528c3eb5e9"><div class="ttname"><a href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1ae93f994f01c537c4e2f7d8528c3eb5e9">seams::cite::CiteKey::Count</a></div><div class="ttdeci">@ Count</div><div class="ttdef"><b>Definition</b> <a href="#l00033">citations_registry.hpp:33</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_ad08d669513debcbc745f1ae09d2916c1af991c6dba7e527143561a317a1e0fcea"><div class="ttname"><a href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1af991c6dba7e527143561a317a1e0fcea">seams::cite::CiteKey::Rgsafemath</a></div><div class="ttdeci">@ Rgsafemath</div><div class="ttdef"><b>Definition</b> <a href="#l00029">citations_registry.hpp:29</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_ad08d669513debcbc745f1ae09d2916c1af9d982317e082554d525bde406d65e1b"><div class="ttname"><a href="namespaceseams_1_1cite.html#ad08d669513debcbc745f1ae09d2916c1af9d982317e082554d525bde406d65e1b">seams::cite::CiteKey::Ozaki2026Scheme2</a></div><div class="ttdeci">@ Ozaki2026Scheme2</div><div class="ttdef"><b>Definition</b> <a href="#l00031">citations_registry.hpp:31</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_afb3057b0812515e2d6449919308b2f69"><div class="ttname"><a href="namespaceseams_1_1cite.html#afb3057b0812515e2d6449919308b2f69">seams::cite::kSoftware</a></div><div class="ttdeci">constexpr std::string_view kSoftware</div><div class="ttdef"><b>Definition</b> <a href="#l00148">citations_registry.hpp:148</a></div></div>
+<div class="ttc" id="anamespaceseams_1_1cite_html_afb48cc95e5a07c567352e2c3c2411ca6"><div class="ttname"><a href="namespaceseams_1_1cite.html#afb48cc95e5a07c567352e2c3c2411ca6">seams::cite::please_cite</a></div><div class="ttdeci">void please_cite(CiteKey key) noexcept</div><div class="ttdef"><b>Definition</b> <a href="#l00285">citations_registry.hpp:285</a></div></div>
+<div class="ttc" id="astructseams_1_1cite_1_1CitationEntry_html"><div class="ttname"><a href="structseams_1_1cite_1_1CitationEntry.html">seams::cite::CitationEntry</a></div><div class="ttdef"><b>Definition</b> <a href="#l00036">citations_registry.hpp:36</a></div></div>
+<div class="ttc" id="astructseams_1_1cite_1_1CitationEntry_html_a407508946283485115ff684d7772fe5f"><div class="ttname"><a href="structseams_1_1cite_1_1CitationEntry.html#a407508946283485115ff684d7772fe5f">seams::cite::CitationEntry::label</a></div><div class="ttdeci">std::string_view label</div><div class="ttdef"><b>Definition</b> <a href="#l00038">citations_registry.hpp:38</a></div></div>
+<div class="ttc" id="astructseams_1_1cite_1_1CitationEntry_html_a82036abad54ba133a35d9f60a5ca9a46"><div class="ttname"><a href="structseams_1_1cite_1_1CitationEntry.html#a82036abad54ba133a35d9f60a5ca9a46">seams::cite::CitationEntry::doi</a></div><div class="ttdeci">std::string_view doi</div><div class="ttdef"><b>Definition</b> <a href="#l00039">citations_registry.hpp:39</a></div></div>
+<div class="ttc" id="astructseams_1_1cite_1_1CitationEntry_html_ac6fade023e9eb23ba44aad4f0224600e"><div class="ttname"><a href="structseams_1_1cite_1_1CitationEntry.html#ac6fade023e9eb23ba44aad4f0224600e">seams::cite::CitationEntry::bibtex</a></div><div class="ttdeci">std::string_view bibtex</div><div class="ttdef"><b>Definition</b> <a href="#l00041">citations_registry.hpp:41</a></div></div>
+<div class="ttc" id="astructseams_1_1cite_1_1CitationEntry_html_acaa42300cf9f2094f573af0fc4d759a0"><div class="ttname"><a href="structseams_1_1cite_1_1CitationEntry.html#acaa42300cf9f2094f573af0fc4d759a0">seams::cite::CitationEntry::key</a></div><div class="ttdeci">std::string_view key</div><div class="ttdef"><b>Definition</b> <a href="#l00037">citations_registry.hpp:37</a></div></div>
+<div class="ttc" id="astructseams_1_1cite_1_1CitationEntry_html_ad026be1f5ca1c687cbef806a6d49782e"><div class="ttname"><a href="structseams_1_1cite_1_1CitationEntry.html#ad026be1f5ca1c687cbef806a6d49782e">seams::cite::CitationEntry::citation</a></div><div class="ttdeci">std::string_view citation</div><div class="ttdef"><b>Definition</b> <a href="#l00040">citations_registry.hpp:40</a></div></div>
+<div class="ttc" id="astructseams_1_1cite_1_1CitationEntry_html_ad700b9ac5ba4b773815dd6d3fe87ff89"><div class="ttname"><a href="structseams_1_1cite_1_1CitationEntry.html#ad700b9ac5ba4b773815dd6d3fe87ff89">seams::cite::CitationEntry::own</a></div><div class="ttdeci">bool own</div><div class="ttdef"><b>Definition</b> <a href="#l00042">citations_registry.hpp:42</a></div></div>
+<div class="ttc" id="astructseams_1_1cite_1_1CitationEntry_html_ae379b357fcb98eda28a8becd45025aaf"><div class="ttname"><a href="structseams_1_1cite_1_1CitationEntry.html#ae379b357fcb98eda28a8becd45025aaf">seams::cite::CitationEntry::always</a></div><div class="ttdeci">bool always</div><div class="ttdef"><b>Definition</b> <a href="#l00043">citations_registry.hpp:43</a></div></div>
+</div><!-- fragment --></div><!-- contents -->
+</div><!-- doc-content -->
+</div><!-- container -->
+<!-- Copyright 2020–2026 Rohit Goswami <rog32@hi.is>
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+     http://www.apache.org/licenses/LICENSE-2.0
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License. -->
+<!-- HTML footer for doxygen >= 1.17 (tested with 1.17.0 and 1.18.0) -->
+<!-- Doxygen already closed #doc-content and #container before this template. -->
+<!-- start footer part -->
+<div id="nav-path" class="navpath"><!-- id is needed for treeview function! -->
+  <ul>
+    <li class="navelem"><a href="dir_68267d1309a1af8e8297ef4c3efbcdba.html">src</a></li><li class="navelem"><a href="dir_b0856f6b0d80ccb263b2f415c91f9e17.html">include</a></li><li class="navelem"><a href="dir_37a9b835d5ced2a8f90c237a2ad84fdf.html">internal</a></li><li class="navelem"><a href="citations__registry_8hpp.html">citations_registry.hpp</a></li>
+    <li class="footer">Generated by <a href="https://www.doxygen.org/index.html"><img class="footer" src="doxygen.svg" width="104" height="31" alt="doxygen"/></a> 1.18.0 </li>
+  </ul>
+</div>
+<div class="doxyyoda-attrib" role="contentinfo">
+  <span class="doxyyoda-attrib__item">
+    <span>Generated by <a href="https://www.doxygen.org/index.html">Doxygen 1.18.0</a></span>
+  </span>
+  <span class="doxyyoda-attrib__item">
+    <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7,20H4V4h3V20z M14,20h-3V12h3V20z M21,20h-3V8h3V20z"/></svg>
+    <span>Analytics by <a href="https://antics.turtletech.us/" target="_blank" rel="noopener noreferrer">Antics</a></span>
+  </span>
+  <span class="doxyyoda-attrib__item">
+    <span>provided by</span>
+    <span class="doxyyoda-attrib__brand">
+      <svg xmlns="http://www.w3.org/2000/svg" width="1.4em" height="1.4em" viewBox="0 0 64 64" aria-hidden="true"><g fill-rule="evenodd"><ellipse cx="32" cy="11" fill="#80D25B" rx="7" ry="9"/><path fill="#80D25B" d="M20.3,46c0,0-3.2,9.9.3,13.8c3.5,3.9 6.1,3.4 6.1-6C26.8,44.3 20.3,46 20.3,46Z"/><path fill="#80D25B" d="M38.3,46c0,0-3.2,9.9.4,13.8c3.5,3.9 6.1,3.4 6.1-6C44.8,44.3 38.3,46 38.3,46Z" transform="matrix(-1 0 0 1 81.8 0)"/><path fill="#80D25B" d="M20.6,21.2c0,0-6.7-5.8-10.5-5.2C6.2,16.7 6,22.2 6,24c0,1.8 1.8,13.3 3.8,12.5c2-0.8 4-8.5 4-8.5c1.9,2.3 4.8,2.5 4.8,2.5L20.6,21.2Z"/><path fill="#80D25B" d="M57.6,21.2c0,0-6.6-5.8-10.5-5.2C43.2,16.7 43,22.2 43,24c0,1.8 1.8,13.3 3.8,12.5c2-0.8 4-8.5 4-8.5c1.9,2.3 4.8,2.5 4.8,2.5L57.6,21.2Z" transform="matrix(-1 0 0 1 100.623 0)"/><path fill="#BD7575" stroke="#595959" stroke-linecap="round" stroke-width="2" d="M32,53C40.8,53 48,44.5 48,34C48,23.5 46.7,17 32,17C17.3,17 16,23.5 16,34C16,44.5 23.2,53 32,53Z"/><polygon fill="#BD7575" stroke="#595959" stroke-linecap="round" stroke-width="2" points="32 22 38.9 26 38.9 34 32 38 25.1 34 25.1 26"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M30,8C28.9,8 28,8.9 28,10"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M36,8C34.9,8 34,8.9 34,10" transform="matrix(-1 0 0 1 70 0)"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M32.1,38.2L32.1,52.4M32,21.7L32,17M25.2,26L17.7,23.1M25.1,34.2L16.8,38.9"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M46.2,26L38.7,23.1" transform="matrix(-1 0 0 1 84.951 0)"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M47.1,34.2L38.8,38.9" transform="matrix(-1 0 0 1 85.891 0)"/></g></svg>
+      <a href="https://turtletech.us/" target="_blank" rel="noopener noreferrer">TurtleTech ehf</a>
+    </span>
+  </span>
+</div>
+</div><!-- close .grid-contents (opened in header.html) -->
+</body>
+</html>

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="172" height="36" viewBox="0 0 172 36" role="img" aria-labelledby="badge-title">
+  <title id="badge-title">Read with Snapper</title>
+  <rect x=".6" y=".6" width="170.8" height="34.8" rx="17.4" fill="#073f36" stroke="#90d5a5" stroke-width="1.2"/>
+  <g stroke="#073f36" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M12 19 6.5 17q0 5 6 6m2-1q-4 5-1 6t6-5m3 0q1 6 5 5t0-7" fill="#a2e8b3"/>
+    <path d="M24 18q3-1 4-5c2-7 12-6 12 1 0 5-4 6-7 6l-4 4-7-2Z" fill="#aceabd"/>
+    <path d="M10 21c1-8 5-12 11-12s10 5 10 12q-10 5-21 0Z" fill="#fad65d"/>
+    <path d="M16 14h8m-10 3h12m-12 3h7" fill="none"/>
+    <circle cx="35.1" cy="12.2" r="1.3" fill="#073f36" stroke="none"/>
+    <path d="M36 16q1 1.5 3 .3" fill="none"/>
+  </g>
+  <text textLength="115" lengthAdjust="spacingAndGlyphs" x="46" y="23" font-family="system-ui, sans-serif" font-size="13" fill="#fffdf3">Read with <tspan font-weight="700" fill="#ffe490">Snapper</tspan></text>
+</svg>

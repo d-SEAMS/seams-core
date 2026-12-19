@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en" data-accent-color="blue" data-content_root="../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>2.18.7 release notes - d-SEAMS</title><link rel="shortcut icon" href="../_static/favicon.ico"/><link rel="index" title="Index" href="../genindex.html" /><link rel="search" title="Search" href="../search.html" /><link rel="next" title="C API" href="../capi/index.html" /><link rel="prev" title="2.16.4 release notes" href="release-2.16.html" /><link rel="canonical" href="https://docs.dseams.info/reference/release-2.18" /><script>
+    function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
+    setColorMode(localStorage._theme||"auto");
+  </script><link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=e1a1ceaf" />
+    <link rel="stylesheet" type="text/css" href="../_static/shibuya.css?v=2ceb65ce" />
+    <link rel="stylesheet" type="text/css" href="../_static/doxyrest-pygments.css?v=ff3f4257" />
+    <link rel="stylesheet" type="text/css" href="../_static/doxyrest-shibuya.css?v=f040eaf7" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=6a604523" />
+    <link media="print" rel="stylesheet" type="text/css" href="../_static/print.css?v=20ff2c19" />
+    <link rel="stylesheet" type="text/css" href="../_static/dseams/dseams-tokens.css?v=d0993c48" />
+    <link rel="stylesheet" type="text/css" href="../_static/dseams/dseams-family.css?v=ab9c5117" />
+    <link rel="stylesheet" type="text/css" href="../_static/dseams/dseams-shibuya.css?v=95330a39" />
+    <link rel="stylesheet" type="text/css" href="../_static/dseams/dseams-doxyrest.css?v=cb763bf8" />
+    
+    
+  <meta property="og:type" content="website"/>
+  <meta property="og:url" content="https://docs.dseams.info/reference/release-2.18"/>
+  <meta property="og:title" content="2.18.7 release notes"/><meta property="og:image" content="https://docs.dseams.info/_static/og-dseams.png"/>
+    <meta name="description" content="These notes describe the user-visible changes in this release."/>
+    <meta property="og:description" content="These notes describe the user-visible changes in this release."/><meta name="twitter:card" content="summary_large_image"/>
+  <link rel="icon" type="image/png" sizes="32x32" href="../_static/dseams/favicon-32.png">
+<link rel="icon" type="image/svg+xml" href="../_static/dseams/favicon.svg">
+<link rel="apple-touch-icon" href="../_static/dseams/apple-touch-icon.png">
+<!-- Antics analytics -->
+<script defer src="https://antics-api.turtletech.us/antics.js" data-errors="true"></script>
+<script>window.antics=window.antics||{event:function(){}};document.addEventListener('click',function(e){var a=e.target.closest('a');if(a&&a.hostname&&a.hostname!==location.hostname)antics.event('Outbound Link',{url:a.href});});</script>
+<script defer src="https://snapper.turtletech.us/sembr.js"></script>
+<meta name="robots" content="index, follow">
+<meta name="twitter:title" content="2.18.7 release notes - d-SEAMS">
+<meta name="twitter:description" content="These notes describe the user-visible changes in this release.">
+<meta name="twitter:image" content="https://docs.dseams.info/_static/og-dseams.png">
+<meta property="og:image:alt" content="d-SEAMS. Deferred structural elucidation analysis for molecular simulations.">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:site_name" content="d-SEAMS">
+<link rel="alternate" type="text/markdown" href="https://docs.dseams.info/reference/release-2.18.md" title="Markdown">
+<link rel="describedby" href="https://docs.dseams.info/llms.txt">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareSourceCode","name":"d-SEAMS","description":"d-SEAMS reads molecular-dynamics trajectories and classifies ice with CHILL and CHILL+, topological cages, primitive rings, Steinhardt q_l, and ice and brine fronts. Use it from the command line, a language binding, or a supported simulation engine.","version":"2.18.7","license":"https://spdx.org/licenses/MIT","codeRepository":"https://github.com/d-SEAMS/seams-core","url":"https://docs.dseams.info/","programmingLanguage":["C++","C"],"datePublished":"2026-11-15","citation":{"@type":"ScholarlyArticle","name":"d-SEAMS: Deferred Structural Elucidation Analysis for Molecular Simulations","identifier":"https://doi.org/10.1021/acs.jcim.0c00031","url":"https://doi.org/10.1021/acs.jcim.0c00031","datePublished":"2020-03-20","author":[{"@type":"Person","@id":"https://research.rgoswami.me/#person","name":"Rohit Goswami","url":"https://research.rgoswami.me/","identifier":"https://orcid.org/0000-0002-2393-8056","sameAs":["https://rgoswami.me/","https://research.rgoswami.me/","https://orcid.org/0000-0002-2393-8056","https://github.com/HaoZeke","https://scholar.google.com/citations?user=36gIdJMAAAAJ","https://bsky.app/profile/rgoswami.me"]},{"@type":"Person","name":"Amrita Goswami"},{"@type":"Person","name":"Jayant K. Singh"}],"isPartOf":{"@type":"PublicationVolume","volumeNumber":"60","isPartOf":{"@type":"Periodical","name":"Journal of Chemical Information and Modeling"}}}},{"@type":"SoftwareApplication","name":"d-SEAMS","applicationCategory":"Science","operatingSystem":"Linux, macOS, Windows","softwareVersion":"2.18.7","license":"https://spdx.org/licenses/MIT","codeRepository":"https://github.com/d-SEAMS/seams-core","url":"https://docs.dseams.info/","programmingLanguage":["C++","C","Python","Lua","Fennel","R","Julia","Rust","Fortran"],"citation":{"@type":"ScholarlyArticle","name":"d-SEAMS: Deferred Structural Elucidation Analysis for Molecular Simulations","identifier":"https://doi.org/10.1021/acs.jcim.0c00031","url":"https://doi.org/10.1021/acs.jcim.0c00031","datePublished":"2020-03-20","author":[{"@type":"Person","@id":"https://research.rgoswami.me/#person","name":"Rohit Goswami","url":"https://research.rgoswami.me/","identifier":"https://orcid.org/0000-0002-2393-8056","sameAs":["https://rgoswami.me/","https://research.rgoswami.me/","https://orcid.org/0000-0002-2393-8056","https://github.com/HaoZeke","https://scholar.google.com/citations?user=36gIdJMAAAAJ","https://bsky.app/profile/rgoswami.me"]},{"@type":"Person","name":"Amrita Goswami"},{"@type":"Person","name":"Jayant K. Singh"}],"isPartOf":{"@type":"PublicationVolume","volumeNumber":"60","isPartOf":{"@type":"Periodical","name":"Journal of Chemical Information and Modeling"}}},"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}},{"@type":"WebPage","name":"2.18.7 release notes - d-SEAMS","description":"These notes describe the user-visible changes in this release.","url":"https://docs.dseams.info/reference/release-2.18","isPartOf":"https://docs.dseams.info/","inLanguage":"en"}]}</script></head>
+<body><nav class="dseams-family" aria-label="d-SEAMS">
+  <a class="dseams-family__brand" href="https://dseams.info/">d-SEAMS</a>
+  <ul class="dseams-family__nav">
+    <li class="dseams-family__anchor"><a href="https://dseams.info/#install">Install</a></li>
+    <li class="dseams-family__anchor"><a href="https://dseams.info/#output">Output</a></li>
+    <li class="dseams-family__anchor"><a href="https://dseams.info/#science">Methods</a></li>
+    <li class="dseams-family__docs">
+      <details>
+        <summary>Docs</summary>
+        <div class="dseams-family__menu">
+          <a href="https://docs.dseams.info/" aria-current="page">Engine &amp; CLI</a>
+          <a href="https://python.dseams.info/">Python</a>
+          <a href="https://rust.dseams.info/">Rust</a>
+          <a href="https://julia.dseams.info/">Julia</a>
+          <a href="https://r.dseams.info/">R</a>
+          <a href="https://lua.dseams.info/">Lua / Fennel</a>
+          <a href="https://fortran.dseams.info/">Fortran</a>
+          <a href="https://plumed.dseams.info/">PLUMED</a>
+        </div>
+      </details>
+    </li>
+    <li class="dseams-family__libraries">
+      <details>
+        <summary>Libraries</summary>
+        <div class="dseams-family__menu">
+          <a href="https://linkcell.dseams.info/">linkcell</a>
+        </div>
+      </details>
+    </li>
+    <li><a href="https://wiki.dseams.info/">Wiki</a></li>
+    <li class="dseams-family__anchor"><a href="https://dseams.info/#cite">Cite</a></li>
+    <li><a href="https://github.com/d-SEAMS">GitHub</a></li>
+  </ul>
+</nav><div class="sy-head">
+  <div class="sy-head-blur"></div>
+  <div class="sy-head-inner sy-container mx-auto">
+    <a class="sy-head-brand" href="../index.html">
+      
+      
+      <strong>d-SEAMS</strong>
+    </a>
+    <div class="sy-head-nav" id="head-nav">
+      <nav class="sy-head-links"><ul><li class="link"><a href="/api-cpp/index.html">C++ API</a></li>
+      <li class="link"><button class="js-menu" type="button" id="nav-trigger-2" aria-controls="nav-children-2">
+            <span>Libraries</span>
+            <i class="i-lucide chevron-down"></i>
+          </button>
+        <ul id="nav-children-2" aria-labelledby="nav-trigger-2"><li><a href="https://linkcell.dseams.info">
+                <span>linkcell</span>
+                <small>Periodic linked-cell neighbour lists</small>
+              </a></li></ul>
+      </li>
+      <li class="link"><button class="js-menu" type="button" id="nav-trigger-3" aria-controls="nav-children-3">
+            <span>Ecosystem</span>
+            <i class="i-lucide chevron-down"></i>
+          </button>
+        <ul id="nav-children-3" aria-labelledby="nav-trigger-3"><li><a href="https://research.rgoswami.me/software/">
+                <span>Research Portal</span>
+                <small>Software portfolio, adoption stats, and papers</small>
+              </a></li><li><a href="https://scimap.rgoswami.me/">
+                <span>SciMap</span>
+                <small>Interactive research & software map</small>
+              </a></li><li><a href="https://eondocs.org/">
+                <span>eOn</span>
+                <small>Long-timescale atomistic kinetics and saddle searches</small>
+              </a></li><li><a href="https://gpridge.rgoswami.me/">
+                <span>GPRidge</span>
+                <small>Gaussian-process surrogate saddle-point acceleration</small>
+              </a></li><li><a href="https://rgpot.rgoswami.me/">
+                <span>rgpot</span>
+                <small>Potential-energy library and Cap'n Proto RPC server</small>
+              </a></li><li><a href="https://rgconf.rgoswami.me/">
+                <span>rgconf</span>
+                <small>Cap'n Proto configuration schema and deterministic resolver</small>
+              </a></li><li><a href="https://rgdesc.rgoswami.me/">
+                <span>rgdesc</span>
+                <small>Atomistic structural descriptors (SOAP, ACE, pair, Steinhardt)</small>
+              </a></li><li><a href="https://rgmin.rgoswami.me/">
+                <span>rgmin</span>
+                <small>Local first-order minimization</small>
+              </a></li><li><a href="https://rgsaddle.rgoswami.me/">
+                <span>rgsaddle</span>
+                <small>Band, minimum-mode, and IRC saddle sessions</small>
+              </a></li><li><a href="https://cpmdc.rgoswami.me/">
+                <span>cpmdc</span>
+                <small>Stable C ABI and Cap'n Proto interface for OpenCPMD</small>
+              </a></li><li><a href="https://rgsafemath.rgoswami.me/">
+                <span>rgsafemath</span>
+                <small>Certified IEEE-754 kernels & Q16.112 Ozaki-II GEMM</small>
+              </a></li><li><a href="https://rgpycrumbs.rgoswami.me/">
+                <span>rgpycrumbs</span>
+                <small>Reproducible scientific Python CLI & plotting helpers</small>
+              </a></li><li><a href="https://chemparseplot.rgoswami.me/">
+                <span>chemparseplot</span>
+                <small>Publication plots for NEB, surfaces, and trajectories</small>
+              </a></li><li><a href="https://anneal.rgoswami.me/">
+                <span>anneal</span>
+                <small>Simulated annealing, nested sampling & HMC in Rust</small>
+              </a></li><li><a href="https://rsx.rgoswami.me/">
+                <span>rsx-rs</span>
+                <small>Exact Gram and certified statistical genetics kernels</small>
+              </a></li></ul>
+      </li></ul></nav>
+      <div class="sy-head-extra flex items-center print:hidden"><form class="searchbox flex items-center" action="../search.html" method="get">
+  <input type="text" name="q" placeholder="Search" />
+  <kbd>/</kbd>
+</form><div class="sy-head-socials">
+<a href="https://github.com/d-SEAMS/seams-core" aria-label="GitHub">
+  <svg class="dseams-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+</a></div></div>
+    </div>
+    <div class="sy-head-actions flex items-center shrink-0 print:hidden"><button class="js-theme theme-switch flex items-center"
+data-aria-auto="Switch to light color mode"
+data-aria-light="Switch to dark color mode"
+data-aria-dark="Switch to auto color mode">
+<i class="i-lucide theme-icon"></i>
+</button><button class="md:hidden flex items-center js-menu" aria-label="Menu" type="button" aria-controls="head-nav" aria-expanded="false">
+        <div class="hamburger">
+          <span class="hamburger_1"></span>
+          <span class="hamburger_2"></span>
+          <span class="hamburger_3"></span>
+        </div>
+      </button>
+    </div>
+  </div>
+</div>
+<div class="sy-page sy-container flex mx-auto">
+  <aside id="lside" class="sy-lside md:w-72 md:shrink-0 print:hidden">
+    <div class="sy-lside-inner md:sticky">
+      <div class="sy-scrollbar p-6">
+        <div class="globaltoc" data-expand-depth="1"><p class="caption" role="heading" aria-level="3"><span class="caption-text">Getting started</span></p>
+<ul>
+<li class="toctree-l1 _expand"><a class="reference internal" href="../getting-started/index.html">Getting started</a></li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">User guide</span></p>
+<ul>
+<li class="toctree-l1 _expand"><a class="reference internal" href="../user/index.html">User guide</a></li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">API reference</span></p>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="c-api.html">C</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cpp-api.html">C++</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python-api.html">Python</a></li>
+<li class="toctree-l2"><a class="reference internal" href="julia-api.html">Julia</a></li>
+<li class="toctree-l2"><a class="reference internal" href="r-api.html">R</a></li>
+<li class="toctree-l2"><a class="reference internal" href="rust-api.html">Rust</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fortran-api.html">Fortran</a></li>
+<li class="toctree-l2"><a class="reference internal" href="lua-api.html">Lua</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cli-api.html">Command line</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python-frame.html">Python Frame</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cli.html">seams CLI</a></li>
+<li class="toctree-l2"><a class="reference internal" href="data-formats.html">Data Formats</a></li>
+<li class="toctree-l2"><a class="reference internal" href="walk-compare.html">walk_compare</a></li>
+<li class="toctree-l2"><a class="reference internal" href="api.html">API map</a></li>
+<li class="toctree-l2"><a class="reference internal" href="nix.html">Nix flake</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cross-language.html">One task on every front</a></li>
+<li class="toctree-l2"><a class="reference internal" href="glossary.html">Glossary</a></li>
+<li class="toctree-l2"><a class="reference internal" href="release-2.14.html">2.14.3 release notes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="release-2.15.html">2.15.0 release notes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="release-2.16.html">2.16.4 release notes</a></li>
+<li class="toctree-l2 current"><a class="current reference internal" href="#">2.18.7 release notes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../capi/index.html">C API</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../stable/index.html">Stable API</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../stable/c.html">C</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../stable/cpp.html">C++</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../stable/python.html">Python</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../stable/fortran.html">Fortran</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../stable/julia.html">Julia</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../stable/r.html">R</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../stable/lua.html">Lua and Fennel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../stable/rust.html">Rust</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../stable/cli.html">Command line</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../stable/science.html">Science front</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../lang/index.html">Language APIs</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../api/index.html">C and C++ symbols</a></li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading" aria-level="3"><span class="caption-text">Project</span></p>
+<ul>
+<li class="toctree-l1 _expand"><a class="reference internal" href="../development/changelog.html">Changelog</a></li>
+<li class="toctree-l1 _expand"><a class="reference internal" href="../contributing/developer/index.html">Developing seams-core</a></li>
+<li class="toctree-l1 _expand"><a class="reference internal" href="../stats.html">Usage &amp; Adoption Statistics</a></li>
+</ul>
+<ul>
+<li class="toctree-l1 _expand"><a class="reference internal" href="../explanation/comparisons-summary-tables.html">Head-to-head summary</a></li>
+<li class="toctree-l1 _expand"><a class="reference internal" href="../explanation/sqq-tables.html">SQQ</a></li>
+</ul>
+        </div>
+      </div>
+    </div>
+  </aside>
+  <div class="lside-overlay js-menu" role="button" aria-label="Close left sidebar" aria-controls="lside" aria-expanded="false"></div>
+  <aside id="rside" class="sy-rside pb-3 w-64 shrink-0 order-last">
+    <button class="rside-close js-menu xl:hidden" aria-label="Close Table of Contents" type="button" aria-controls="rside" aria-expanded="false">
+      <i class="i-lucide close"></i>
+    </button>
+    <div class="sy-scrollbar sy-rside-inner px-6 xl:top-16 xl:sticky xl:pl-0 pt-6 pb-4"><div class="localtoc"><h3>On this page</h3><ul>
+<li><a class="reference internal" href="#id1">2.18.7</a><ul>
+<li><a class="reference internal" href="#fixed">Fixed</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#id2">2.18.6</a><ul>
+<li><a class="reference internal" href="#id3">Fixed</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#id4">2.18.5</a><ul>
+<li><a class="reference internal" href="#id5">Fixed</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#id6">2.18.4</a><ul>
+<li><a class="reference internal" href="#id7">Fixed</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#id8">2.18.3</a><ul>
+<li><a class="reference internal" href="#added">Added</a></li>
+<li><a class="reference internal" href="#id9">Fixed</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#id10">2.18.2</a><ul>
+<li><a class="reference internal" href="#id11">Fixed</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#id12">2.18.1</a><ul>
+<li><a class="reference internal" href="#id13">Fixed</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#id14">2.18.0</a><ul>
+<li><a class="reference internal" href="#id15">Added</a></li>
+<li><a class="reference internal" href="#changed">Changed</a></li>
+<li><a class="reference internal" href="#id16">Fixed</a></li>
+</ul>
+</li>
+</ul>
+</div></div>
+  </aside>
+  <div class="rside-overlay js-menu" role="button" aria-label="Close Table of Contents" aria-controls="rside" aria-expanded="false"></div>
+  <main class="sy-main w-full max-sm:max-w-full print:pt-6">
+<div class="sy-breadcrumbs" role="navigation">
+  <div class="sy-breadcrumbs-inner flex items-center">
+    <div class="md:hidden mr-3">
+      <button class="js-menu" aria-label="Menu" type="button" aria-controls="lside" aria-expanded="false">
+        <i class="i-lucide menu"></i>
+      </button>
+    </div>
+    <ol class="flex-1" itemscope itemtype="https://schema.org/BreadcrumbList"><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="../index.html"><span itemprop="name">d-SEAMS</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="1" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <a itemprop="item" href="index.html"><span itemprop="name">API reference</span></a>
+        <span>/</span>
+        <meta itemprop="position" content="2" />
+      </li><li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
+        <strong itemprop="name">2.18.7 release notes</strong>
+        <meta itemprop="position" content="3" />
+      </li></ol>
+    <div class="xl:hidden ml-1">
+      <button class="js-menu" aria-label="Show table of contents" type="button" aria-controls="rside"
+        aria-expanded="false">
+        <i class="i-lucide outdent"></i>
+      </button>
+    </div>
+  </div>
+</div><div class="flex flex-col break-words justify-between">
+      <div class="relative min-w-0 max-w-6xl px-6 pb-6 pt-8 xl:px-12">
+  <article class="yue dark-code" role="main">
+          <section id="release-notes">
+<h1>2.18.7 release notes<a class="headerlink" href="#release-notes" title="Link to this heading">#</a></h1>
+<p>These notes describe the user-visible changes in this release.</p>
+<section id="id1">
+<h2>2.18.7<a class="headerlink" href="#id1" title="Link to this heading">#</a></h2>
+<section id="fixed">
+<h3>Fixed<a class="headerlink" href="#fixed" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p>Replaced <code class="docutils literal notranslate"><span class="pre">long</span> <span class="pre">double</span></code> ring-weight accumulation in <code class="docutils literal notranslate"><span class="pre">src/ring_count_fast.cpp</span></code>, <code class="docutils literal notranslate"><span class="pre">src/ring_count_dense.cpp</span></code>, and <code class="docutils literal notranslate"><span class="pre">tests/test_smooth_cv.cpp</span></code> with 106-bit IEEE-754 double-double (<code class="docutils literal notranslate"><span class="pre">DD</span></code>) arithmetic and disabled FP contraction across the ring-count, smooth-CV, and Ozaki translation units so macOS ARM64 matches x86_64 bit-for-bit despite 64-bit <code class="docutils literal notranslate"><span class="pre">long</span> <span class="pre">double</span></code> and hardware FMA; added <code class="docutils literal notranslate"><span class="pre">-Dbuildtype=debugoptimized</span></code> to <code class="docutils literal notranslate"><span class="pre">pixi.toml</span></code> (<code class="docutils literal notranslate"><span class="pre">setup</span></code>), <code class="docutils literal notranslate"><span class="pre">.github/workflows/ci_test.yml</span></code> (<code class="docutils literal notranslate"><span class="pre">unsigned-char</span></code>), and <code class="docutils literal notranslate"><span class="pre">.github/workflows/ci_clang_warn.yml</span></code> (<code class="docutils literal notranslate"><span class="pre">clang21-all</span></code>) to prevent <code class="docutils literal notranslate"><span class="pre">-O0</span></code> test timeouts in <code class="docutils literal notranslate"><span class="pre">smooth_cv</span></code>, <code class="docutils literal notranslate"><span class="pre">smooth_cv_published_inputs</span></code>, and <code class="docutils literal notranslate"><span class="pre">ring_oracle</span></code>.</p></li>
+</ul>
+</section>
+</section>
+<section id="id2">
+<h2>2.18.6<a class="headerlink" href="#id2" title="Link to this heading">#</a></h2>
+<section id="id3">
+<h3>Fixed<a class="headerlink" href="#id3" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p>Added the <code class="docutils literal notranslate"><span class="pre">with_highway</span></code> Meson feature option (<code class="docutils literal notranslate"><span class="pre">auto</span></code>, <code class="docutils literal notranslate"><span class="pre">enabled</span></code>, <code class="docutils literal notranslate"><span class="pre">disabled</span></code>) in <code class="docutils literal notranslate"><span class="pre">meson_options.txt</span></code>, <code class="docutils literal notranslate"><span class="pre">meson.build</span></code>, <code class="docutils literal notranslate"><span class="pre">tests/meson.build</span></code>, and <code class="docutils literal notranslate"><span class="pre">docs/orgmode/getting-started/install.org</span></code>; removed the local <code class="docutils literal notranslate"><span class="pre">within2</span></code> lambda in <code class="docutils literal notranslate"><span class="pre">src/coverage_stream.cpp</span></code> to fix GCC 15 <code class="docutils literal notranslate"><span class="pre">lcov</span></code> inconsistent-record errors; reverted <code class="docutils literal notranslate"><span class="pre">twoSum</span></code> and <code class="docutils literal notranslate"><span class="pre">twoProd</span></code> in <code class="docutils literal notranslate"><span class="pre">src/ring_count_dense.cpp</span></code> to plain IEEE-754/FMA arithmetic and replaced the stack spill in <code class="docutils literal notranslate"><span class="pre">reduce512</span></code> with register-only AVX-512 reduction (fixing <code class="docutils literal notranslate"><span class="pre">smooth_cv</span></code> and <code class="docutils literal notranslate"><span class="pre">ring_oracle</span></code> timeouts, the macOS ARM64 2-ULP diff, and the GCC ASan SEGV); updated <code class="docutils literal notranslate"><span class="pre">subprojects/rgsafemath.wrap</span></code> to <code class="docutils literal notranslate"><span class="pre">v0.7.0</span></code>; and ignored <code class="docutils literal notranslate"><span class="pre">subprojects/rgdesc/</span></code> and <code class="docutils literal notranslate"><span class="pre">subprojects/rgsafemath/</span></code> in <code class="docutils literal notranslate"><span class="pre">.gitignore</span></code>.</p></li>
+</ul>
+</section>
+</section>
+<section id="id4">
+<h2>2.18.5<a class="headerlink" href="#id4" title="Link to this heading">#</a></h2>
+<section id="id5">
+<h3>Fixed<a class="headerlink" href="#id5" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p>Avoided PLT interposition of <code class="docutils literal notranslate"><span class="pre">seams_path_nframes</span></code> in <code class="docutils literal notranslate"><span class="pre">bindings/cxx/seams_lang.cpp</span></code>, added the missing entry to <code class="docutils literal notranslate"><span class="pre">tests/capi_sections.txt</span></code>, raised the <code class="docutils literal notranslate"><span class="pre">smooth_cv</span></code> test timeout, and mirrored extensionless HTML routes in <code class="docutils literal notranslate"><span class="pre">.github/workflows/ci_docs.yml</span></code> for lychee dotted-filename checks.</p></li>
+</ul>
+</section>
+</section>
+<section id="id6">
+<h2>2.18.4<a class="headerlink" href="#id6" title="Link to this heading">#</a></h2>
+<section id="id7">
+<h3>Fixed<a class="headerlink" href="#id7" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p>Added <code class="docutils literal notranslate"><span class="pre">seams_soap_spectrum</span></code> to <code class="docutils literal notranslate"><span class="pre">scripts/abi_baseline.txt</span></code>, <code class="docutils literal notranslate"><span class="pre">docs/examples/c_api_tour.c</span></code>, and <code class="docutils literal notranslate"><span class="pre">docs/api/c.md</span></code>; aligned <code class="docutils literal notranslate"><span class="pre">docs/finalize_seo.py</span></code> and <code class="docutils literal notranslate"><span class="pre">docs/check_seo.py</span></code> with lowercase extensionless canonical URLs; fixed <code class="docutils literal notranslate"><span class="pre">2.18.3</span></code> towncrier spacing in <code class="docutils literal notranslate"><span class="pre">CHANGELOG.md</span></code>; and updated <code class="docutils literal notranslate"><span class="pre">subprojects/rgsafemath.wrap</span></code> to <code class="docutils literal notranslate"><span class="pre">v0.6.0</span></code> (dropping the superseded <code class="docutils literal notranslate"><span class="pre">0.5.3</span></code> lockfile patch).</p></li>
+</ul>
+</section>
+</section>
+<section id="id8">
+<h2>2.18.3<a class="headerlink" href="#id8" title="Link to this heading">#</a></h2>
+<section id="added">
+<h3>Added<a class="headerlink" href="#added" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p>Cage occupancy can be read as the radius assignment and the ray-parity inside test together. An ion shell reports that census beside the capped-ring and broken-ring counts.</p></li>
+</ul>
+</section>
+<section id="id9">
+<h3>Fixed<a class="headerlink" href="#id9" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p>Moved the <code class="docutils literal notranslate"><span class="pre">2.18.2</span></code> towncrier fragment into <code class="docutils literal notranslate"><span class="pre">changelog.d/2.18.2/</span></code> and rebuilt its <code class="docutils literal notranslate"><span class="pre">CHANGELOG.md</span></code> section so <code class="docutils literal notranslate"><span class="pre">docs/check_towncrier.py</span></code> passes cleanly on release tags.</p></li>
+</ul>
+</section>
+</section>
+<section id="id10">
+<h2>2.18.2<a class="headerlink" href="#id10" title="Link to this heading">#</a></h2>
+<section id="id11">
+<h3>Fixed<a class="headerlink" href="#id11" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p>Regenerated the C API documentation, <code class="docutils literal notranslate"><span class="pre">`docs/capi/symbols.txt``</span></code>, <code class="docutils literal notranslate"><span class="pre">``tests/capi_symbols.txt``</span></code>, <code class="docutils literal notranslate"><span class="pre">``tests/capi_sections.txt``</span></code>, and contract checks to cover <code class="docutils literal notranslate"><span class="pre">``seams_soap_spectrum``</span></code> (134 exported functions), pinned <code class="docutils literal notranslate"><span class="pre">``subprojects/linkcell.wrap``</span></code> to the immutable <code class="docutils literal notranslate"><span class="pre">``v0.8.6``</span></code> commit SHA (and updated <code class="docutils literal notranslate"><span class="pre">``scripts/check_external_linkcell.sh``</span></code> to dereference tag pins), and patched <code class="docutils literal notranslate"><span class="pre">``subprojects/rgsafemath.wrap``</span></code> so <code class="docutils literal notranslate"><span class="pre">``rgsafemath``</span></code> <code class="docutils literal notranslate"><span class="pre">``v0.5.3``</span></code> <code class="docutils literal notranslate"><span class="pre">``Cargo.lock`</span></code> matches its workspace version during offline vendored tarball builds.</p></li>
+</ul>
+</section>
+</section>
+<section id="id12">
+<h2>2.18.1<a class="headerlink" href="#id12" title="Link to this heading">#</a></h2>
+<section id="id13">
+<h3>Fixed<a class="headerlink" href="#id13" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p>Updated the <code class="docutils literal notranslate"><span class="pre">rgsafemath</span></code> wrap to <code class="docutils literal notranslate"><span class="pre">v0.5.3</span></code> and split header-only vs link-time propagation across <code class="docutils literal notranslate"><span class="pre">libyodaLib</span></code> so static subproject builds (including <code class="docutils literal notranslate"><span class="pre">PydSEAMSlib</span></code> wheels) and offline vendored source tarballs build cleanly without <code class="docutils literal notranslate"><span class="pre">link_whole</span></code> conflicts. Disabled the optional <code class="docutils literal notranslate"><span class="pre">with_rgdesc</span></code> subproject by default, skipped <code class="docutils literal notranslate"><span class="pre">rgdesc</span></code> during offline Cargo vendoring, resolved <code class="docutils literal notranslate"><span class="pre">-Wshadow</span></code> warnings in <code class="docutils literal notranslate"><span class="pre">src/voronoi_qlm.cpp</span></code>, and exported <code class="docutils literal notranslate"><span class="pre">seams_has_structure_readers</span></code> for <code class="docutils literal notranslate"><span class="pre">dseams-plumed</span></code> subproject builds.</p></li>
+</ul>
+</section>
+</section>
+<section id="id14">
+<h2>2.18.0<a class="headerlink" href="#id14" title="Link to this heading">#</a></h2>
+<section id="id15">
+<h3>Added<a class="headerlink" href="#id15" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">seams_cv_value()</span></code> accepts <code class="docutils literal notranslate"><span class="pre">SEAMS_CV_CAGE_LABEL</span></code>, the soft population of the water, hexagonal, double-diamond and both labels from the cutoff-graph ring flags.</p></li>
+<li><p>seams_coverage returns the projected area of the primitive rings on the XY, XZ, and YZ planes. A frame is covered without copying the rings out. The monolayer writer uses that sum for the coverage columns.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">seams_cv_value()</span></code> accepts <code class="docutils literal notranslate"><span class="pre">SEAMS_CV_EQUATOR_COUNT</span></code>, the soft number of hexagons that pass the equatorial test and are not hexagonally affiliated.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">seams_cv_value()</span></code> accepts <code class="docutils literal notranslate"><span class="pre">SEAMS_CV_GYRATION_E2</span></code>, the sum of the pairwise products of the gyration eigenvalues. The term stays smooth on a flat cluster and its gradient is nonzero when an in-plane motion changes the extent. The ellipsoid volume is unchanged. A zero total weight still returns 0, and a non-compact selection keeps the minimum-image placement with a finite value and gradient.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">seams_cv_value()</span></code> accepts <code class="docutils literal notranslate"><span class="pre">SEAMS_CV_PRISM_STACKS</span></code>, the soft number of vertex-disjoint equal rings that pass the prism basal test in either direction.</p></li>
+<li><p>Wire optional <code class="docutils literal notranslate"><span class="pre">rgsafemath</span></code> (&gt;=0.5.2, <code class="docutils literal notranslate"><span class="pre">-Dwith_rgsafemath=auto|enabled|disabled</span></code>, <code class="docutils literal notranslate"><span class="pre">subprojects/rgsafemath.wrap</span></code>) as the certified compensated floating-point backend for <code class="docutils literal notranslate"><span class="pre">SEAMS_PRODUCT=dot2</span></code>, Residue Number System Ozaki Scheme II (<code class="docutils literal notranslate"><span class="pre">SEAMS_PRODUCT=ozaki2</span></code>), compensated summation (<code class="docutils literal notranslate"><span class="pre">SEAMS_SUM=neumaier</span></code>), and permutation/thread-order invariant reproducible summation (<code class="docutils literal notranslate"><span class="pre">SEAMS_SUM=repro</span></code>). Pin <code class="docutils literal notranslate"><span class="pre">linkcell</span></code> to <code class="docutils literal notranslate"><span class="pre">v0.8.6</span></code> (dropping local Meson subproject patches), add <code class="docutils literal notranslate"><span class="pre">seams</span> <span class="pre">--features</span></code> reporting for <code class="docutils literal notranslate"><span class="pre">rgsafemath</span></code> and <code class="docutils literal notranslate"><span class="pre">rgdesc</span></code>, <code class="docutils literal notranslate"><span class="pre">--no-cite</span></code> / <code class="docutils literal notranslate"><span class="pre">DSEAMS_NO_CITE=1</span></code> runtime citation suppression, and update <code class="docutils literal notranslate"><span class="pre">voronoi_qlm.cpp</span></code> to use <code class="docutils literal notranslate"><span class="pre">linkcell</span></code>’s per-call clipped row-grid API (<code class="docutils literal notranslate"><span class="pre">for_point</span></code>/<code class="docutils literal notranslate"><span class="pre">for_point_shell</span></code>/<code class="docutils literal notranslate"><span class="pre">for_point_within</span></code> with <code class="docutils literal notranslate"><span class="pre">[lower,</span> <span class="pre">upper]</span></code> bounds) without thread-local state.</p></li>
+</ul>
+</section>
+<section id="changed">
+<h3>Changed<a class="headerlink" href="#changed" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p>Declined conflict components of 20 vertices or fewer stay on the branch-and-bound search. A larger bipartite component is a König matching: up to 512 vertices the matching and the repair walk return the lexicographically least maximum set in rank order, and from 513 to 4096 vertices the matching is used only when the rank-greedy set is already maximum. Past 4096 vertices, and when that greedy set is short of the maximum, the component stays on the search. A non-bipartite component uses treewidth DP when it has at most 512 vertices and minimum-degree elimination width at most 11, and the search otherwise. On the König and DP path the kept set can differ from the branch-and-bound pick at the same size. PackingCertificate method 3 records a packing that used that path and did not use the search.</p></li>
+<li><p>Documented that facet weights are double-precision face areas over the cell surface, while freud 3.6.1 tessellates float32 coordinates and omits a face whose voro++ normal is zero. bench/match_freud.py applies that definition on both sides at the original 1e-4 tolerance.</p></li>
+<li><p>A stored ring count of length 3 to 6 is a Neumaier compensated sum in double, rounded once. The bits do not depend on the width of long double. The published ice Ih frame stays 223.25918830373843 with chemfiles and 223.25918830373865 without it.</p></li>
+<li><p>A stored frame sums ring counts of length 3 to 6 by adding the stored ring weights in double, in ring order. A frame that does not store its cycles uses the neighbourhood join, with no degree cut and no search-step cap. Both match the earlier ring sum bit for bit. A ring longer than six still walks stored cycles, and a stored ring or a ring gradient still stops at the candidate limit.</p></li>
+<li><p>Dense crystal graphs with more than 128 atoms, at most 512 atoms, and degree at least 80 sum rings of length 3 to 6 with a 2-slice matrix product instead of the neighbourhood join. The hexagon term stores the cube of the atom count in doubles, 1 GiB at 512 atoms, so larger frames stay on the join. The pentagon 5-clique term is accumulated in long double, because a double product of that contraction rounds one ulp below the neighbourhood join on the 432-atom crystal. On the published frames the counts match the join to the last bit with or without BLAS, with one or four BLAS threads, and with the scalar kernel or AVX-512, where long double is the x87 80-bit type. Other dense graphs can differ from the join, or between a BLAS and a plain-loop build, by a few ulp. Other frames stay on the neighbourhood join.</p></li>
+<li><p>Sparse ring counts above 2048 atoms look up each bond and gap weight in an open-addressed row. The 9000-atom frames keep the same doubles and the speed of the previous walk.</p></li>
+<li><p>Voronoi neighbour bins follow each box length at the mean spacing, and a long box with a thin occupied axis is closed by periodic images instead of a cube of the empty volume.</p></li>
+<li><p>Voronoi volumes and facet-area weights apply strict bisectors on a compact degree-3 cell, and continue a marginal bisector on the polygon mesh from the cuts already made.</p></li>
+<li><p>A Voronoi plane through several cell vertices is cut in the edge table, on those vertices.</p></li>
+<li><p>A Voronoi bisector through one vertex of the edge cell is applied on that cell. The vertex gains one edge and the polygon mesh is not rebuilt for that plane.</p></li>
+<li><p>Voronoi volumes and facet-area weights keep a closed cell between cutoff passes, reject neighbour bins that cannot cut a flat cell, and close a thin periodic direction with images of the layer already in hand.</p></li>
+<li><p>Voronoi reuses the neighbour grid, the clipper, and the face-vertex buffers across frames, and a face of at most twelve vertices no longer allocates.</p></li>
+<li><p>Voronoi neighbour bins stay no finer than half the current search radius, and a filled box keeps the cutoff edge. A long box with a thin occupied axis is still binned at the mean spacing.</p></li>
+<li><p>Voronoi volumes and facet-area weights keep a requested radius that sits near one neighbour shell, and defer a much wider radius until a cell is still open.</p></li>
+</ul>
+</section>
+<section id="id16">
+<h3>Fixed<a class="headerlink" href="#id16" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p>Projected ring coverage on a dense cutoff graph is summed while the primitive rings are counted, instead of storing one vector per ring. A 16-atom body-centered cell at a 3.5 Å cutoff still has 560 triangles, and the three projected areas match that ring list.</p></li>
+<li><p>The smooth ring search grows each simple cycle once, from its lowest-index atom, as two vertex-disjoint paths no longer than half the ring. A root may take the sum of D^k path steps for k from 1 to half the ring, D the largest degree, and at most the smaller of the square of that sum and the square of the maximum ring times that sum cycles. Passing either stores no cycles, and the error names that limit and the root. The stored cycles of one frame hold at most 2147483647 ring atoms, and passing that is refused the same way. A complete graph is refused before the search when its closed-form cycle count or its simple-path node count passes that budget. Shortcuts longer than two edges are limited per ring by that same degree and ring size, and they are not stored. Hexagon pairs are indexed by vertex pair at every frame size.</p></li>
+<li><p>A Voronoi cell kept between cutoff passes resumes from its own neighbour list. The scratch buffer of the site handled next on the same thread is no longer left in that list.</p></li>
+</ul>
+</section>
+</section>
+</section>
+
+        </article><button class="back-to-top" type="button">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+  </svg>
+  <span>Back to top</span>
+</button><div class="navigation flex print:hidden"><div class="navigation-prev">
+    <a href="release-2.16.html">
+      <i class="i-lucide chevron-left"></i>
+      <div class="page-info">
+        <span>Previous</span><div class="title">2.16.4 release notes</div></div>
+    </a>
+  </div><div class="navigation-next">
+    <a href="../capi/index.html">
+      <div class="page-info">
+        <span>Next</span>
+        <div class="title">C API</div>
+      </div>
+      <i class="i-lucide chevron-right"></i>
+    </a>
+  </div></div></div>
+    </div>
+  </main>
+</div>
+<footer class="sy-foot">
+  <div class="sy-foot-inner sy-container mx-auto">
+    <div
+      style="
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        margin-bottom: 1.5rem;
+        color: var(--sy-c-text-weak);
+        font-size: 0.9em;
+      "
+    >
+      <div
+        style="
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: center;
+          gap: 1rem;
+          align-items: center;
+        "
+      >
+        <a href="https://antics.turtletech.us/share/fa6f4f2e-c673-4eb2-9f53-989dc1b38352" style="display:inline-flex;align-items:center;min-height:44px"><img src="../_static/badges/antics-badge.svg" width="172" height="36" alt="Stats by Antics" loading="lazy"></a>
+        <a href="../stats.html" style="display:inline-flex;align-items:center;min-height:44px"><img src="../_static/badges/meerkat-badge.svg" width="188" height="36" alt="Tracked with Meerkat" loading="lazy"></a>
+        <a href="https://snapper.turtletech.us/community/" style="display:inline-flex;align-items:center;min-height:44px"><img src="../_static/badges/snapper-badge.svg" width="172" height="36" alt="Read with Snapper" loading="lazy"></a>
+        <a href="../explanation/citation.html" style="display:inline-flex;align-items:center;min-height:44px"><img src="../_static/badges/ookcite-badge.svg" width="172" height="36" alt="Cite with OokCite" loading="lazy"></a>
+        <button type="button" class="sembr-toggle" aria-pressed="false" title="Toggle Snapper semantic line breaks (one sentence per line)">semantic line breaks: <span class="sembr-state">off</span></button>
+
+        
+        <span style="display: inline-flex; align-items: center; gap: 0.3em">
+          <span>provided by</span>
+          <span style="display: inline-flex; align-items: center; gap: 0.3em">
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="1.2em"
+              height="1.2em"
+              viewBox="0 0 64 64"
+              aria-hidden="true"
+            >
+              <g fill-rule="evenodd">
+                <ellipse cx="32" cy="11" fill="#80D25B" rx="7" ry="9" />
+                <path
+                  fill="#80D25B"
+                  d="M20.302104,46 C20.302104,46 17.1330329,55.8812548 20.6828149,59.7817355 C24.232597,63.6822162 26.8008673,63.215359 26.8008673,53.7414927 C26.8008673,44.2676263 20.302104,46 20.302104,46 Z"
+                />
+                <path
+                  fill="#80D25B"
+                  d="M38.302104,46 C38.302104,46 35.1330329,55.8812548 38.6828149,59.7817355 C42.232597,63.6822162 44.8008673,63.215359 44.8008673,53.7414927 C44.8008673,44.2676263 38.302104,46 38.302104,46 Z"
+                  transform="matrix(-1 0 0 1 81.8 0)"
+                />
+                <path
+                  fill="#80D25B"
+                  d="M20.6227767,21.2218684 C20.6227767,21.2218684 13.956214,15.3844007 10.091955,16.0534044 C6.22769598,16.722408 6,22.2124633 6,23.9992899 C6,25.7861165 7.78917398,37.3159836 9.78726488,36.4967476 C11.7853558,35.6775115 13.7411938,27.959322 13.7411938,27.959322 15.6510232,30.2287702 18.609193,30.4630388"
+                />
+                <path
+                  fill="#80D25B"
+                  d="M57.6227767,21.2218684 C57.6227767,21.2218684 50.956214,15.3844007 47.091955,16.0534044 C43.227696,16.722408 43,22.2124633 43,23.9992899 C43,25.7861165 44.789174,37.3159836 46.7872649,36.4967476 C48.7853558,35.6775115 50.7411938,27.959322 50.7411938,27.959322 52.6510232,30.2287702 55.609193,30.4630388"
+                  transform="matrix(-1 0 0 1 100.623 0)"
+                />
+                <path
+                  fill="#BD7575"
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M32,53 C40.836556,53 48,44.4934102 48,34 C48,23.5065898 46.6814044,17 32,17 C17.3185956,17 16,23.5065898 16,34 C16,44.4934102 23.163444,53 32,53 Z"
+                />
+                <polygon
+                  fill="#BD7575"
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  points="32 22 38.928 26 38.928 34 32 38 25.072 34 25.072 26"
+                />
+                <path
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M30,8 C28.8954305,8 28,8.8954305 28,10"
+                />
+                <path
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M36,8 C34.8954305,8 34,8.8954305 34,10"
+                  transform="matrix(-1 0 0 1 70 0)"
+                />
+                <path
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M32.1194396 38.1881507L32.1194396 52.4125899M32.0164956 21.7467197L32.0164956 17M25.2141026 26.0041506L17.737148 23.0721126M25.1254173 34.1534318L16.7659494 38.8876521"
+                />
+                <path
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M46.2141026,26.0041506 L38.737148,23.0721126"
+                  transform="matrix(-1 0 0 1 84.951 0)"
+                />
+                <path
+                  stroke="#595959"
+                  stroke-linecap="round"
+                  stroke-width="2"
+                  d="M47.1254173,34.1534318 L38.7659494,38.8876521"
+                  transform="matrix(-1 0 0 1 85.891 0)"
+                />
+              </g>
+            </svg>
+            <a
+              href="https://turtletech.us/"
+              target="_blank"
+              rel="noopener noreferrer"
+              style="color: inherit; text-decoration: underline"
+              >TurtleTech ehf</a
+            >
+          </span>
+        </span>
+      </div>
+    </div>
+
+    <div class="sy-foot-reserved md:flex justify-between items-center">
+      <div class="sy-foot-copyright"><p>2019-2026, d-SEAMS core team</p>
+  
+  <p>
+    Made with
+    
+    <a href="https://www.sphinx-doc.org/">Sphinx</a> and
+    
+    <a href="https://shibuya.lepture.com">Shibuya theme</a>.
+  </p>
+</div> <div class="sy-foot-socials">
+<a href="https://github.com/d-SEAMS/seams-core" aria-label="GitHub">
+  <svg class="dseams-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+</a></div>
+    </div>
+  </div>
+</footer>
+      <script src="../_static/documentation_options.js?v=9453c4b1"></script>
+      <script src="../_static/doctools.js?v=9bcbadda"></script>
+      <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+      <script src="../_static/target-highlight.js?v=df7d332b"></script>
+      <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="../_static/design-tabs.js?v=fcb327ea"></script>
+      <script src="../_static/shibuya.js?v=50760d75"></script></body>
+</html>

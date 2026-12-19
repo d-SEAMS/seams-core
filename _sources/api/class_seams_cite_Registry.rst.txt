@@ -1,0 +1,32 @@
+.. index:: pair: class; seams::cite::Registry
+.. _doxid-classseams_1_1cite_1_1_registry:
+
+class seams::cite::Registry
+===========================
+
+.. toctree::
+	:hidden:
+
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/citations_registry.hpp>
+	
+	class Registry {
+	public:
+		// methods
+	
+		static Registry& :target:`instance<doxid-classseams_1_1cite_1_1_registry_1a821977b5d3757c6570aef29227a27b59>`();
+		static bool :target:`is_suppressed<doxid-classseams_1_1cite_1_1_registry_1ab00e86b02f2f7966c1696f8220d19457>`(bool cli_no_cite = false);
+		void :target:`cite<doxid-classseams_1_1cite_1_1_registry_1aa35ab2ba0f655a97cb471797872f2954>`(:ref:`CiteKey<doxid-namespaceseams_1_1cite_1ad08d669513debcbc745f1ae09d2916c1>` key);
+		void :target:`reset<doxid-classseams_1_1cite_1_1_registry_1a622b64155643b1b34b3c0714cb6234ae>`();
+		bool :target:`is_cited<doxid-classseams_1_1cite_1_1_registry_1a6053d224bdc15c98c59abb3ce150aeaf>`(:ref:`CiteKey<doxid-namespaceseams_1_1cite_1ad08d669513debcbc745f1ae09d2916c1>` key) const;
+		std::vector<const :ref:`CitationEntry<doxid-structseams_1_1cite_1_1_citation_entry>`*> :target:`active_entries<doxid-classseams_1_1cite_1_1_registry_1a1e09e5de3af36f826a01d1758fe25ac8>`() const;
+		std::string :target:`format_banner<doxid-classseams_1_1cite_1_1_registry_1acadab33893011fdbb1a64146d7c25f60>`(std::string_view bib_written_path = "") const;
+		std::string :target:`format_bibtex<doxid-classseams_1_1cite_1_1_registry_1accd14a0d4f1e95c7e14b300cfff3eaad>`() const;
+		bool :target:`write_bibtex<doxid-classseams_1_1cite_1_1_registry_1a6acf788ac926dbee2f4646d82577dee4>`(const std::filesystem::path& path) const;
+		void :target:`emit<doxid-classseams_1_1cite_1_1_registry_1af0b04a1a2eb3e883bd028adb68536764>`(std::ostream& err = std::cerr, const std::filesystem::path& run_dir = {}, bool cli_no_cite = false) const;
+	};

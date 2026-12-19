@@ -1,0 +1,24 @@
+.. index:: pair: struct; smooth::Workspace::CageIndex::Contrib
+.. _doxid-structsmooth_1_1_workspace_1_1_cage_index_1_1_contrib:
+
+struct smooth::Workspace::CageIndex::Contrib
+============================================
+
+.. toctree::
+	:hidden:
+
+pair is an index into :ref:`Topology::hexPairs <doxid-structsmooth_1_1_topology_1a707376477754f576a7a6d882f5c234de>`. prism < 0 is the basal mark (factor w_a w_b either). Otherwise the factor is w_a w_b :ref:`dir(dir) <doxid-structsmooth_1_1_workspace_1_1_cage_index_1_1_contrib_1adeee106e9b00f45b6ba7310b051aa60e>` w_prism, dir 0 forward and 1 reversed.
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/smooth_cv.hpp>
+	
+	struct Contrib {
+		// fields
+	
+		int :target:`pair<doxid-structsmooth_1_1_workspace_1_1_cage_index_1_1_contrib_1a2ddb2794661f2b7f4a9e950a67a28b43>` = 0;
+		int :target:`dir<doxid-structsmooth_1_1_workspace_1_1_cage_index_1_1_contrib_1adeee106e9b00f45b6ba7310b051aa60e>` = 0;
+		int :target:`prism<doxid-structsmooth_1_1_workspace_1_1_cage_index_1_1_contrib_1ab80ba9260b5116d7aa68803d3a207d12>` = -1;
+	};
