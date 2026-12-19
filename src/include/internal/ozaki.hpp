@@ -7,7 +7,8 @@
 // are exact in FP64 (Ozaki, Ogita and Oishi, Numer. Algorithms 59, 95, 2012).
 // Ozaki scheme II replaces that slicing by an integer matrix product modulo
 // several coprime moduli and a Chinese-remainder reconstruction (Ozaki,
-// Uchino and Imamura, arXiv:2504.08009, 2025). The INT8 products use
+// Uchino and Imamura, Int. J. High Perform. Comput. Appl., 2026,
+// doi:10.1177/10943420261467787). The INT8 products use
 // AVX-512 VNNI or AMX-INT8 when the shape fills a tile; shorter products
 // use an INT32 accumulator, which is exact for the lengths that occur here.
 //

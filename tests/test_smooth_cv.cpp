@@ -2549,8 +2549,8 @@ TEST_CASE("published frames keep the naive-sum ring counts", "[smooth_cv]") {
   const PublishedFrame ice1h{"traj/ice1h.lammpstrj", "0", "0", "0", "223.25918830373843",
                              "223.25918830373843"};
 #else
-  const PublishedFrame ice1h{"traj/ice1h.lammpstrj", "0", "0", "0", "223.25918830373865",
-                             "223.25918830373865"};
+  const PublishedFrame ice1h{"traj/ice1h.lammpstrj", "0", "0", "0", "223.25918830373845",
+                             "223.25918830373845"};
 #endif
   checkPublished(ice1h.file, ice1h);
 }

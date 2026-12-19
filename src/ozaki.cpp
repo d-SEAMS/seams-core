@@ -210,7 +210,8 @@ struct CrtTable {
 
 CrtTable makeCrt() {
   // Largest pairwise-coprime moduli in 2..256, the INT8 set of Ozaki,
-  // Uchino and Imamura, arXiv:2504.08009, equation (19). The product is
+  // Uchino and Imamura, Int. J. High Perform. Comput. Appl., 2026,
+  // doi:10.1177/10943420261467787, equation (19). The product is
   // kept inside a signed 128-bit CRT accumulator.
   static const uint32_t cand[] = {256, 255, 253, 251, 247, 239, 233, 229,
                                   227, 223, 217, 211, 199, 197, 193, 191};
