@@ -230,6 +230,33 @@ TEST_CASE("getq6 computes Q6 order parameter for each atom", "[bop]") {
   }
 }
 
+TEST_CASE("getq6 preserves tetrahedral correlations across arithmetic modes", "[bop][ozaki]") {
+  using namespace seams::product;
+  struct Restore {
+    Mode m = mode();
+    Reduction r = reduction();
+    ~Restore() {
+      setMode(m);
+      setReduction(r);
+    }
+  } restore;
+  auto cloud = makeTetraCloud();
+  auto rows = nneigh::neighListO(3.0, cloud, 1);
+  setMode(Mode::Fp64);
+  setReduction(Reduction::Left);
+  const auto reference = chill::getq6(cloud, rows, false);
+  for (const auto r : {Reduction::Pairwise, Reduction::Neumaier, Reduction::Repro}) {
+    setReduction(r);
+    setMode(r == Reduction::Repro && reproDotAvailable() ? Mode::Repro : Mode::Dot2);
+    const auto actual = chill::getq6(cloud, rows, false);
+    REQUIRE(actual.size() == reference.size());
+    for (std::size_t i = 0; i < actual.size(); ++i) {
+      REQUIRE_THAT(actual[i], Catch::Matchers::WithinAbs(reference[i], 1e-13));
+    }
+    REQUIRE(chill::getq6(cloud, {}, false) == std::vector<double>(actual.size(), 0.0));
+  }
+}
+
 TEST_CASE("getq6 uses the four nearest neighbours, not the cutoff list",
           "[bop]") {
   auto cloud = makeTetraCloud();

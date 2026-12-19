@@ -3206,98 +3206,68 @@ chill::getIceTypePlus(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
  */
 std::vector<double>
 chill::getq6(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-             const std::vector<std::vector<int>> &nList, bool isSlice) {
-  //
-  int l = 6;
-  std::array<double, 3> delta;
-  std::array<double, 2> angles;
-  chill::QlmAtom QlmTotal; // Qlm for each iatom
-  std::vector<std::complex<double>>
-      yl; // temp q_lm for each pair of iatom and jatom
-  std::complex<double> dot_product = {0, 0};
-  std::complex<double> qI = {0, 0};
-  std::complex<double> qJ = {0, 0};
-  std::complex<double> Inorm = {0, 0};
-  std::complex<double> Jnorm = {0, 0};
-  std::complex<double> complexDenominator = {0, 0};
-  std::complex<double> complexCij = {0, 0};
-  double cij_real;
-  std::vector<double> resultQ;
-  double q_value = 0.0;        // Averaged q value per neighbour pair
+             const std::vector<std::vector<int>> &nList, bool /*isSlice*/) {
+  constexpr int l = 6;
+  constexpr int width = 2 * (2 * l + 1);
+  constexpr int coordination = 4;
+  using Row = std::array<double, width>;
+  struct Shell {
+    Row q;
+    double norm = 0.0;
+    std::array<int, coordination> neighbours;
+    int count = 0;
+  };
+  const seams::harmonics::Arithmetic math;
+  const auto inner = [&](const Row &a, const Row &b) {
+    if (math.mode != seams::product::Mode::Fp64)
+      return seams::product::realDotValue(a.data(), b.data(), width, math.mode);
+    double total = 0.0;
+    for (int m = 0; m < width; m += 2)
+      total += a[m] * b[m] + a[m + 1] * b[m + 1];
+    return total;
+  };
 
-  QlmTotal.ptq.resize(static_cast<std::size_t>(yCloud.nop));
-  resultQ.resize(static_cast<std::size_t>(yCloud.nop));
-
-  // Loop through every index in yCloud
-  for (int iatom = 0; iatom < yCloud.nop; iatom++) {
-    // if(yCloud.pts[iatom].type!=typeO){continue;}
-
-    auto &dstYlm = QlmTotal.ptq[static_cast<std::size_t>(iatom)].ylm;
-    dstYlm.assign(static_cast<std::size_t>(2 * l + 1), {0.0, 0.0});
-    const auto nearest = nearestNeighbourIndices(yCloud, nList, iatom, 4);
-    int nUsed = 0;
-    for (int jatomIndex : nearest) {
-      delta = gen::relDist(yCloud, iatom, jatomIndex);
-      const double r = std::sqrt(delta[0] * delta[0] + delta[1] * delta[1] +
-                                 delta[2] * delta[2]);
-      if (!(r > 0.0)) {
-        continue;
-      }
-      const double cosTheta = std::max(-1.0, std::min(1.0, delta[2] / r));
-      angles[1] = std::acos(cosTheta);
-      angles[0] = std::atan2(delta[0], delta[1]);
-
+  // Q6 is defined for every particle, including neighbours outside a slice.
+  // Keep the four nominations for the correlation pass. Coincident pairs
+  // carry no direction but still contribute to the number of neighbours.
+  const auto size = static_cast<std::size_t>(yCloud.nop);
+  std::vector<Shell> shells(size);
+  std::vector<std::complex<double>> yl;
+  for (std::size_t i = 0; i < std::min(size, nList.size()); ++i) {
+    auto &shell = shells[i];
+    const auto nearest = nearestNeighbourIndices(yCloud, nList, static_cast<int>(i), coordination);
+    Row terms[coordination];
+    int used = 0;
+    for (const int j : nearest) {
+      shell.neighbours[shell.count++] = j;
+      const auto delta = gen::relDist(yCloud, static_cast<int>(i), j);
+      const double r = std::sqrt(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]);
+      if (!(r > 0.0)) continue;
+      const double cosTheta = std::clamp(delta[2] / r, -1.0, 1.0);
+      const std::array<double, 2> angles{std::atan2(delta[0], delta[1]), std::acos(cosTheta)};
       sph::spheriHarmoInto(l, angles, yl);
-      for (int m = 0; m < 2 * l + 1; m++) {
-        dstYlm[static_cast<std::size_t>(m)] += yl[static_cast<std::size_t>(m)];
+      auto &term = terms[used++];
+      for (int m = 0; m < 2 * l + 1; ++m) {
+        term[2 * m] = yl[m].real();
+        term[2 * m + 1] = yl[m].imag();
       }
-      ++nUsed;
     }
-
-    if (nUsed > 0) {
-      dstYlm = gen::avgVector(dstYlm, l, nUsed);
-    }
-  } // End of looping over all iatom
-
-  // ------------------------------------------------
-  // Now that you have all qlm for the particles,
-  // find c_ij
-  for (int iatom = 0; iatom < yCloud.nop; iatom++) {
-    // if(yCloud.pts[iatom].type!=typeO){continue;}
-    // if this is a slice and the particle is not in the slice
-    // then skip TODO: UNCOMMENT
-    // if(isSlice){
-    // 	if(yCloud.pts[iatom].inSlice==false){continue;}
-    // }
-
-    const auto nearest = nearestNeighbourIndices(yCloud, nList, iatom, 4);
-    q_value = 0.0;
-    for (int jatomIndex : nearest) {
-      dot_product = {0, 0};
-      Inorm = {0, 0};
-      Jnorm = {0, 0};
-
-      for (int m = 0; m < 2 * l + 1; m++) {
-        qI = QlmTotal.ptq[static_cast<std::size_t>(iatom)].ylm[static_cast<std::size_t>(m)];
-        qJ = QlmTotal.ptq[static_cast<std::size_t>(jatomIndex)].ylm[static_cast<std::size_t>(m)];
-        dot_product = dot_product + (qI * std::conj(qJ));
-        Inorm = Inorm + (qI * std::conj(qI));
-        Jnorm = Jnorm + (qJ * std::conj(qJ));
-      }
-      const double denom = std::sqrt(Inorm.real() * Jnorm.real());
-      cij_real = (denom > 0.0) ? (dot_product.real() / denom) : 0.0;
-
-      q_value += cij_real;
-    }
-
-    if (!nearest.empty()) {
-      q_value /= static_cast<double>(nearest.size());
-    }
-    resultQ[static_cast<std::size_t>(iatom)] = q_value;
+    math.mean(shell.q.data(), width, used, [&](int k) { return terms[k].data(); });
+    shell.norm = inner(shell.q, shell.q);
   }
 
-  // ------------------------------------------------
-
+  std::vector<double> resultQ(size, 0.0);
+  for (std::size_t i = 0; i < size; ++i) {
+    const auto &a = shells[i];
+    if (!a.count) continue;
+    double correlations[coordination];
+    for (int k = 0; k < a.count; ++k) {
+      const auto &b = shells[static_cast<std::size_t>(a.neighbours[k])];
+      const double denom = std::sqrt(a.norm * b.norm);
+      correlations[k] = denom > 0.0 ? inner(a.q, b.q) / denom : 0.0;
+    }
+    resultQ[i] = seams::product::reduce(correlations, a.count, math.sum) / a.count;
+  }
   return resultQ;
 }
 
