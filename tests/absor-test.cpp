@@ -4,6 +4,7 @@
 #include <franzblau.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <ozaki.hpp>
 #include <pntCorrespondence.hpp>
 #include <ring.hpp>
 #include <topo_bulk.hpp>
@@ -15,6 +16,46 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <rang.hpp>
+
+TEST_CASE("Scale and RMSD remain representable when squared lengths do not", "[absor]") {
+  Eigen::VectorXd quat(4);
+  quat << 1.0, 0.0, 0.0, 0.0;
+  for (int e : {-700, 700}) {
+    CAPTURE(e);
+    const double a = std::ldexp(1.0, e);
+    Eigen::MatrixXd points(2, 3);
+    points << a, 0.0, 0.0, -a, 0.0, 0.0;
+    REQUIRE(absor::calcScaleFactor(2.0 * points, points, 2) == 2.0);
+    std::vector<double> residuals;
+    const double rmsd = absor::getRMSD(2.0 * points, points, quat, residuals, 2, 1.0);
+    REQUIRE_THAT(rmsd / a, Catch::Matchers::WithinAbs(1.0, 4e-16));
+    REQUIRE(residuals.size() == 2);
+    REQUIRE(residuals[0] == a);
+    REQUIRE(residuals[1] == a);
+  }
+}
+
+TEST_CASE("Compensated centroids and column products retain the small term", "[absor]") {
+  using namespace seams::product;
+  const auto originalSum = reduction();
+  const auto originalProduct = mode();
+  Eigen::MatrixXd points = Eigen::MatrixXd::Zero(67, 3);
+  points(0, 0) = 1e18;
+  points(1, 0) = 67.0;
+  points(2, 0) = -1e18;
+  points(65, 1) = 3.0;
+  const Eigen::MatrixXd target = Eigen::MatrixXd::Ones(67, 3);
+  setReduction(Reduction::Neumaier);
+  setMode(Mode::Dot2);
+  const auto centered = absor::centerWRTcentroid(points);
+  const auto products = absor::calcMatrixS(points, target, 67, 3);
+  setReduction(originalSum);
+  setMode(originalProduct);
+  REQUIRE(centered(66, 0) == -1.0);
+  REQUIRE(products(2, 0) == 67.0);
+  REQUIRE(products(0, 1) == 3.0);
+  REQUIRE(products(1, 2) == 0.0);
+}
 
 // Regression test for quat2RotMatrix: 90-degree rotation around z-axis
 TEST_CASE("quat2RotMatrix produces correct rotation for 90deg around z",
