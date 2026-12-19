@@ -753,14 +753,21 @@ class ChangelogChecks(unittest.TestCase):
             "    'edited': good.replace(first, first + ' mismatch', 1),\n"
             "    'dropped': good.replace('- ' + first + '\\n', '', 1),\n"
             "    'repeated': good.replace('- ' + first + '\\n', '- ' + first + '\\n\\n- ' + first + '\\n', 1),\n"
-            "    'unsourced': good.replace('{0}\\n------\\n', '{1}\\n------\\n', 1),\n"
+            "    'unsourced': good.replace('{0}\\n{2}\\n', '{1}\\n{3}\\n', 1),\n"
             "}\n"
             "for name, text in cases.items():\n"
             "    assert text != good, name\n"
             "    print(name, '|'.join(c.check(fragments, text, version)))\n"
         )
         done = subprocess.run(
-            [sys.executable, "-c", probe.replace("{0}", P2).replace("{1}", P3)],
+            [
+                sys.executable,
+                "-c",
+                probe.replace("{0}", P2)
+                .replace("{1}", P3)
+                .replace("{2}", "-" * len(P2))
+                .replace("{3}", "-" * len(P3)),
+            ],
             cwd=str(self.tree.path),
             check=False,
             capture_output=True,
