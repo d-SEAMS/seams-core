@@ -11,6 +11,10 @@
 // 1e-6 (1 + |g|) is above both, and an analytic gradient that is wrong in
 // one term is off by the size of that term, 1e-2 or more here.
 
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+
 #include "ice_ih.hpp"
 #include "seams.h"
 
@@ -1367,12 +1371,51 @@ TEST_CASE("a dense neighbour graph stops at the ring-search limit", "[smooth_cv]
           SEAMS_ERR_STATE);
 }
 
+namespace {
+
+struct TestDD {
+  double hi;
+  double lo;
+};
+
+inline TestDD testTwoSum(double a, double b) {
+  const double s = a + b;
+  const double v = s - a;
+  const double e = (a - (s - v)) + (b - v);
+  return {s, e};
+}
+
+inline TestDD testTwoProd(double a, double b) {
+  const double p = a * b;
+  const double e = std::fma(a, b, -p);
+  return {p, e};
+}
+
+inline TestDD testDdAdd(TestDD a, TestDD b) {
+  const TestDD s = testTwoSum(a.hi, b.hi);
+  const TestDD t = testTwoSum(a.lo, b.lo);
+  const TestDD c = testTwoSum(s.hi, s.lo + t.hi);
+  return testTwoSum(c.hi, c.lo + t.lo);
+}
+
+inline TestDD testDdMul(TestDD a, TestDD b) {
+  const TestDD p = testTwoProd(a.hi, b.hi);
+  return testTwoSum(p.hi, p.lo + (a.hi * b.lo + a.lo * b.hi));
+}
+
+inline TestDD testDdMul(TestDD a, double b) {
+  const TestDD p = testTwoProd(a.hi, b);
+  return testTwoSum(p.hi, p.lo + a.lo * b);
+}
+
+}  // namespace
+
 // Independent sum of simple-cycle weights. A cycle is recorded at its lowest
 // vertex, in one direction. The weight is the bond product times (1 - s) at
 // ring distance 2 and G at ring distance 3, with
 // G(i, j) = (1 - s_ij) * prod_k (1 - s_ik * s_kj).
 void independentCycleSums(const Frame &frame, const smooth::RationalSwitch &sw, double cutoff,
-                          long double *sum, int *cycles) {
+                          TestDD *sum, int *cycles) {
   const int n = static_cast<int>(frame.n);
   std::vector<double> bond(static_cast<std::size_t>(n) * static_cast<std::size_t>(n), 0.0);
   std::vector<char> linked(bond.size(), 0);
@@ -1435,7 +1478,7 @@ void independentCycleSums(const Frame &frame, const smooth::RationalSwitch &sw, 
     }
   }
   for (int len = 0; len <= 6; ++len) {
-    sum[len] = 0.0L;
+    sum[len] = {0.0, 0.0};
   }
   *cycles = 0;
   std::vector<char> on(static_cast<std::size_t>(n), 0);
@@ -1447,21 +1490,21 @@ void independentCycleSums(const Frame &frame, const smooth::RationalSwitch &sw, 
       if (k >= 3) {
         const int last = path[k - 1];
         if (path[1] < last && near(last, s)) {
-          long double w = 1.0L;
+          TestDD w{1.0, 0.0};
           for (int t = 0; t < k; ++t) {
-            w *= at(path[t], path[(t + 1) % k]);
+            w = testDdMul(w, at(path[t], path[(t + 1) % k]));
           }
-          for (int a = 0; a < k && w != 0.0L; ++a) {
+          for (int a = 0; a < k && (w.hi != 0.0 || w.lo != 0.0); ++a) {
             for (int b = a + 1; b < k; ++b) {
               const int dist = std::min(b - a, k - (b - a));
               if (dist == 2) {
-                w *= 1.0 - at(path[a], path[b]);
+                w = testDdMul(w, testTwoSum(1.0, -at(path[a], path[b])));
               } else if (dist == 3) {
-                w *= gat(path[a], path[b]);
+                w = testDdMul(w, gat(path[a], path[b]));
               }
             }
           }
-          sum[k] += w;
+          sum[k] = testDdAdd(sum[k], w);
           ++*cycles;
         }
       }
@@ -1497,7 +1540,7 @@ TEST_CASE("a ring count past the search limit is the exact cycle sum", "[smooth_
   soft.xyz.assign(xyz, xyz + 12);
   soft.box9[3] = soft.box9[4] = soft.box9[5] = 40.0;
   const smooth::RationalSwitch sw = smooth::makeSwitch(0.5, 2.5, 6, 0, 3.3, 3.5);
-  long double expect[7] = {};
+  TestDD expect[7] = {};
   int cycles = 0;
   independentCycleSums(soft, sw, 3.6, expect, &cycles);
   Api listed(soft, 0.5, 2.5, 6, 0, 3.3, 3.5, 6);
@@ -1505,12 +1548,13 @@ TEST_CASE("a ring count past the search limit is the exact cycle sum", "[smooth_
   std::size_t nRings = 0;
   REQUIRE(seams_cv_topology(listed.cv, nullptr, &nRings, nullptr) == SEAMS_OK);
   REQUIRE(static_cast<int>(nRings) == cycles);
-  REQUIRE(listed.value(SEAMS_CV_RING_COUNT, 3) == static_cast<double>(expect[3]));
-  REQUIRE(listed.value(SEAMS_CV_RING_COUNT, 4) == static_cast<double>(expect[4]));
-  REQUIRE(listed.value(SEAMS_CV_RING_COUNT, 5) == static_cast<double>(expect[5]));
-  REQUIRE(listed.value(SEAMS_CV_RING_COUNT, 6) == static_cast<double>(expect[6]));
-  REQUIRE(listed.value(SEAMS_CV_RING_COUNT, 0) ==
-          static_cast<double>(expect[3] + expect[4] + expect[5] + expect[6]));
+  REQUIRE(listed.value(SEAMS_CV_RING_COUNT, 3) == expect[3].hi + expect[3].lo);
+  REQUIRE(listed.value(SEAMS_CV_RING_COUNT, 4) == expect[4].hi + expect[4].lo);
+  REQUIRE(listed.value(SEAMS_CV_RING_COUNT, 5) == expect[5].hi + expect[5].lo);
+  REQUIRE(listed.value(SEAMS_CV_RING_COUNT, 6) == expect[6].hi + expect[6].lo);
+  const TestDD expectTot =
+      testDdAdd(testDdAdd(testDdAdd(expect[3], expect[4]), expect[5]), expect[6]);
+  REQUIRE(listed.value(SEAMS_CV_RING_COUNT, 0) == expectTot.hi + expectTot.lo);
 
   // Thirty-two mutually bonded atoms. max_ring 6 makes the closed-form
   // cycle count larger than the per-root degree-and-ring budget, so the
@@ -1732,11 +1776,12 @@ TEST_CASE("summed hexagons retain small positive weights with competing paths",
   }
   cluster.n = cluster.xyz.size() / 3;
   const auto sw = smooth::makeSwitch(r0, d0, 6, 12, dOn, dMax);
-  long double expect[7] = {};
+  TestDD expect[7] = {};
   int cycles = 0;
   independentCycleSums(cluster, sw, dMax + skin, expect, &cycles);
   REQUIRE(cycles > 0);
-  REQUIRE(expect[6] > 0.0L);
+  const double expect6 = expect[6].hi + expect[6].lo;
+  REQUIRE(expect6 > 0.0);
   Api stored(cluster, r0, d0, 6, 12, dOn, dMax, 6);
   stored.rebuild(skin);
   const double reference = stored.value(SEAMS_CV_RING_COUNT, 6);
@@ -1744,7 +1789,7 @@ TEST_CASE("summed hexagons retain small positive weights with competing paths",
   // Each near-unity switch weight is evaluated in double. The relative
   // tolerance includes the rounding of its tiny complementary weight.
   constexpr double relativeTolerance = 5e-6;
-  REQUIRE(std::abs(reference / static_cast<double>(expect[6]) - 1.0) <
+  REQUIRE(std::abs(reference / expect6 - 1.0) <
           relativeTolerance);
 
   // The independent fully bonded clique forces the summed path while
@@ -1880,32 +1925,32 @@ TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smoo
     auto gat = [&](int i, int j) {
       return gap[static_cast<std::size_t>(i) * n + static_cast<std::size_t>(j)];
     };
-    long double sum[7] = {};
+    TestDD sum[7] = {};
     std::vector<char> on(static_cast<std::size_t>(n), 0);
     int path[8];
     for (int s = 0; s < n; ++s) {
-      long double part[7] = {};
+      TestDD part[7] = {};
       path[0] = s;
       on[static_cast<std::size_t>(s)] = 1;
       auto walk = [&](auto &&self, int k) -> void {
         if (k >= 3) {
           const int last = path[k - 1];
           if (path[1] < last && at(last, s) != 0.0) {
-            long double w = 1.0L;
+            TestDD w{1.0, 0.0};
             for (int t = 0; t < k; ++t) {
-              w *= at(path[t], path[(t + 1) % k]);
+              w = testDdMul(w, at(path[t], path[(t + 1) % k]));
             }
-            for (int a = 0; a < k && w != 0.0L; ++a) {
+            for (int a = 0; a < k && (w.hi != 0.0 || w.lo != 0.0); ++a) {
               for (int b = a + 1; b < k; ++b) {
                 const int distab = std::min(b - a, k - (b - a));
                 if (distab == 2) {
-                  w *= 1.0 - at(path[a], path[b]);
+                  w = testDdMul(w, testTwoSum(1.0, -at(path[a], path[b])));
                 } else if (distab == 3) {
-                  w *= gat(path[a], path[b]);
+                  w = testDdMul(w, gat(path[a], path[b]));
                 }
               }
             }
-            part[k] += w;
+            part[k] = testDdAdd(part[k], w);
           }
         }
         if (k == 6) {
@@ -1925,11 +1970,11 @@ TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smoo
       walk(walk, 1);
       on[static_cast<std::size_t>(s)] = 0;
       for (int k = 3; k <= 6; ++k) {
-        sum[k] += part[k];
+        sum[k] = testDdAdd(sum[k], part[k]);
       }
     }
     {
-      long double hex = 0.0L;
+      TestDD hex{0.0, 0.0};
       const std::size_t nSz = static_cast<std::size_t>(n);
   struct LongPath {
     int u = 0;
@@ -1943,7 +1988,7 @@ TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smoo
   std::vector<int> ds;
   std::vector<double> gd;
   for (int s = 0; s < n; ++s) {
-    long double part = 0.0L;
+    TestDD part{0.0, 0.0};
     hexTouch.clear();
     const int b0 = off[static_cast<std::size_t>(s)];
     const int b1 = off[static_cast<std::size_t>(s) + 1];
@@ -2004,7 +2049,7 @@ TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smoo
         stop.push_back(j);
         i = j;
       }
-      long double joined = 0.0L;
+      TestDD joined{0.0, 0.0};
       for (int ia = 0; ia < static_cast<int>(group.size()); ++ia) {
         const int a = ps[static_cast<std::size_t>(group[static_cast<std::size_t>(ia)])].u;
         for (int ie = ia + 1; ie < static_cast<int>(group.size()); ++ie) {
@@ -2031,7 +2076,7 @@ TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smoo
           if (ds.empty()) {
             continue;
           }
-          long double acc = 0.0L;
+          TestDD acc{0.0, 0.0};
           for (int i = group[static_cast<std::size_t>(ia)]; i < stop[static_cast<std::size_t>(ia)];
                ++i) {
             const int b = ps[static_cast<std::size_t>(i)].v;
@@ -2042,31 +2087,32 @@ TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smoo
             if (gbe == 0.0) {
               continue;
             }
-            long double compatible = 0.0L;
+            TestDD compatible{0.0, 0.0};
             for (int k = 0; k < static_cast<int>(ds.size()); ++k) {
               const int d = ds[static_cast<std::size_t>(k)];
               if (d != b) {
-                compatible += static_cast<long double>(gd[static_cast<std::size_t>(k)]) *
-                              (1.0 - at(b, d));
+                compatible = testDdAdd(
+                    compatible, testTwoProd(gd[static_cast<std::size_t>(k)], 1.0 - at(b, d)));
               }
             }
-            acc += static_cast<long double>(ps[static_cast<std::size_t>(i)].w) * gbe * compatible;
+            acc = testDdAdd(acc, testDdMul(testTwoProd(ps[static_cast<std::size_t>(i)].w, gbe),
+                                           compatible));
           }
-          joined += acc * chord;
+          joined = testDdAdd(joined, testDdMul(acc, chord));
         }
       }
-      part += joined * gsc;
+      part = testDdAdd(part, testDdMul(joined, gsc));
       ps.clear();
     }
-    hex += part;
+    hex = testDdAdd(hex, part);
   }
 
       sum[6] = hex;
     }
-    const double enumerated[3] = {static_cast<double>(sum[3]), static_cast<double>(sum[4]),
-                                  static_cast<double>(sum[5])};
-    long double tri = 0.0L;
-    long double sq = 0.0L;
+    const double enumerated[3] = {sum[3].hi + sum[3].lo, sum[4].hi + sum[4].lo,
+                                  sum[5].hi + sum[5].lo};
+    TestDD tri{0.0, 0.0};
+    TestDD sq{0.0, 0.0};
     struct SqPath {
       int u;
       int c;
@@ -2078,8 +2124,8 @@ TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smoo
     std::vector<int> idx;
     std::vector<int> head(static_cast<std::size_t>(n), -1);
     for (int s = 0; s < n; ++s) {
-      long double triS = 0.0L;
-      long double sqS = 0.0L;
+      TestDD triS{0.0, 0.0};
+      TestDD sqS{0.0, 0.0};
       const int b0 = off[static_cast<std::size_t>(s)];
       const int b1 = off[static_cast<std::size_t>(s) + 1];
       for (int ia = b0; ia < b1; ++ia) {
@@ -2093,10 +2139,10 @@ TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smoo
           if (b <= a || sab == 0.0) {
             continue;
           }
-          triS += static_cast<long double>(at(s, a)) * at(s, b) * sab;
+          triS = testDdAdd(triS, testDdMul(testTwoProd(at(s, a), at(s, b)), sab));
         }
       }
-      tri += triS;
+      tri = testDdAdd(tri, triS);
       paths.clear();
       touched.clear();
       for (int ia = b0; ia < b1; ++ia) {
@@ -2146,23 +2192,23 @@ TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smoo
             if (fuv == 0.0) {
               continue;
             }
-            sqS += static_cast<long double>(pi.w) * pj.w * fsc * fuv;
+            sqS = testDdAdd(sqS, testDdMul(testDdMul(testTwoProd(pi.w, pj.w), fsc), fuv));
           }
         }
       }
-      sq += sqS;
+      sq = testDdAdd(sq, sqS);
     }
-    long double pent = 0.0L;
+    TestDD pent{0.0, 0.0};
     {
       struct PLong {
         int u;
         int v;
-        double w;
+        TestDD w;
       };
-      std::vector<std::vector<std::pair<int, double>>> shorts(static_cast<std::size_t>(n));
+      std::vector<std::vector<std::pair<int, TestDD>>> shorts(static_cast<std::size_t>(n));
       std::vector<std::vector<PLong>> longs(static_cast<std::size_t>(n));
       for (int s = 0; s < n; ++s) {
-        long double part = 0.0L;
+        TestDD part{0.0, 0.0};
         std::vector<int> shortTouch;
         std::vector<int> longTouch;
         const int b0 = off[static_cast<std::size_t>(s)];
@@ -2182,7 +2228,7 @@ TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smoo
             if (shorts[static_cast<std::size_t>(c)].empty()) {
               shortTouch.push_back(c);
             }
-            shorts[static_cast<std::size_t>(c)].push_back({u, su * at(u, c)});
+            shorts[static_cast<std::size_t>(c)].push_back({u, testTwoProd(su, at(u, c))});
           }
         }
         for (int ia = b0; ia < b1; ++ia) {
@@ -2199,7 +2245,7 @@ TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smoo
             if (v <= s || v == u || suv == 0.0 || fsv == 0.0) {
               continue;
             }
-            const double left = su * suv * fsv;
+            const TestDD left = testDdMul(testTwoProd(su, suv), testTwoSum(1.0, -at(s, v)));
             for (int ic = off[static_cast<std::size_t>(v)];
                  ic < off[static_cast<std::size_t>(v) + 1]; ++ic) {
               const int c = col[static_cast<std::size_t>(ic)];
@@ -2211,13 +2257,13 @@ TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smoo
                 longTouch.push_back(c);
               }
               longs[static_cast<std::size_t>(c)].push_back(
-                  {u, v, left * at(v, c) * (1.0 - at(u, c))});
+                  {u, v, testDdMul(testDdMul(left, at(v, c)), testTwoSum(1.0, -at(u, c)))});
             }
           }
         }
         std::sort(shortTouch.begin(), shortTouch.end());
         for (const int c : shortTouch) {
-          const double fsc = 1.0 - at(s, c);
+          const TestDD fsc = testTwoSum(1.0, -at(s, c));
           for (const auto &sh : shorts[static_cast<std::size_t>(c)]) {
             for (const auto &lg : longs[static_cast<std::size_t>(c)]) {
               if (sh.first >= lg.u || sh.first == lg.v) {
@@ -2228,7 +2274,11 @@ TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smoo
               if (fad == 0.0 || fab == 0.0) {
                 continue;
               }
-              part += static_cast<long double>(sh.second) * lg.w * fsc * fad * fab;
+              part = testDdAdd(
+                  part,
+                  testDdMul(testDdMul(testDdMul(testDdMul(sh.second, lg.w), fsc),
+                                      testTwoSum(1.0, -at(sh.first, lg.v))),
+                            testTwoSum(1.0, -at(sh.first, lg.u))));
             }
           }
         }
@@ -2238,17 +2288,17 @@ TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smoo
         for (const int c : longTouch) {
           longs[static_cast<std::size_t>(c)].clear();
         }
-        pent += part;
+        pent = testDdAdd(pent, part);
       }
     }
     sum[3] = tri;
     sum[4] = sq;
     sum[5] = pent;
-    const long double total = sum[3] + sum[4] + sum[5] + sum[6];
+    const TestDD total = testDdAdd(testDdAdd(testDdAdd(sum[3], sum[4]), sum[5]), sum[6]);
     std::vector<double> got(7, 0.0);
     REQUIRE(algebraicRingCounts(n, off, col, wcol, 6, got));
-    const double want[4] = {static_cast<double>(sum[3]), static_cast<double>(sum[4]),
-                            static_cast<double>(sum[5]), static_cast<double>(sum[6])};
+    const double want[4] = {sum[3].hi + sum[3].lo, sum[4].hi + sum[4].lo,
+                            sum[5].hi + sum[5].lo, sum[6].hi + sum[6].lo};
     const int slot[4] = {3, 4, 5, 6};
     for (int k = 0; k < 3; ++k) {
       same(want[k], enumerated[k],
@@ -2258,7 +2308,7 @@ TEST_CASE("the general ring sum matches the cycle walk on mixed degrees", "[smoo
       same(got[static_cast<std::size_t>(slot[k])], want[k],
            "seed " + std::to_string(seed) + " slot " + std::to_string(slot[k]));
     }
-    same(got[0], static_cast<double>(total), "seed " + std::to_string(seed) + " slot 0");
+    same(got[0], total.hi + total.lo, "seed " + std::to_string(seed) + " slot 0");
   }
 }
 

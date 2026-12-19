@@ -327,10 +327,14 @@ if quadmath_dep.found() and cppc.links('''
     timeout: 300)
 endif
 
+_smooth_cv_args = _args
+if cpp_id == 'gcc' or cpp_id == 'clang'
+  _smooth_cv_args += ['-ffp-contract=off']
+endif
 _smooth_cv = executable('test_smooth_cv', 'test_smooth_cv.cpp',
   dependencies: [yds_dep, catch2_dep],
   link_with: [seams_api_lib],
-  cpp_args: _args,
+  cpp_args: _smooth_cv_args,
   link_args: _test_link_args,
   include_directories: _incdirs + _api_incdirs + [include_directories('.')],
   build_rpath: _test_rpath)

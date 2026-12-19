@@ -15,6 +15,10 @@
 // The bilinear kernels have a scalar path and an AVX-512 path with the same
 // parenthesization. Nothing here changes a process-wide BLAS thread count.
 
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+
 #include <ring_count.hpp>
 
 #include <cpu_features.hpp>
@@ -163,6 +167,40 @@ inline DD ddMul(DD a, double b) {
   return twoSum(p.hi, p.lo + a.lo * b);
 }
 
+inline DD ddSub(DD a, DD b) {
+  return ddAdd(a, DD{-b.hi, -b.lo});
+}
+
+inline DD ddDiv(DD a, double b) {
+  const double q1 = a.hi / b;
+  const DD p = twoProd(q1, b);
+  const DD r = ddSub(a, p);
+  const double q2 = (r.hi + r.lo) / b;
+  return twoSum(q1, q2);
+}
+
+inline DD h23Term(double t0v, double t2v, double t4v, double sum02, double sum24, double sum40,
+                  double s2term, double s4term, double s0term, double tri024, double a13,
+                  double a35, double a51) {
+  DD val = ddMul(twoProd(t0v, t2v), t4v);
+  val = ddSub(val, twoProd(sum02, t4v));
+  val = ddSub(val, twoProd(sum24, t0v));
+  val = ddSub(val, twoProd(sum40, t2v));
+  val = ddAdd(val, s2term);
+  val = ddAdd(val, s4term);
+  val = ddAdd(val, s0term);
+  val = ddAdd(val, -tri024);
+  DD coef{0.0, 0.0};
+  if (a51 != 0.0) {
+    const DD pairSum = ddAdd(ddAdd(twoProd(a13, a35), twoProd(a35, a51)), twoProd(a51, a13));
+    const DD triple = ddMul(twoProd(a13, a35), a51);
+    coef = ddMul(ddSub(pairSum, triple), 3.0);
+  } else {
+    coef = ddMul(twoProd(a13, a35), 3.0);
+  }
+  return ddMul(coef, val);
+}
+
 // Split matrix entries into 21-bit hi + 32-bit lo so hi*hi sums up to 2048 terms
 // are exact in double.
 void splitMatrix21(const double *M, std::size_t count, double *hi, double *lo) {
@@ -257,7 +295,7 @@ __attribute__((always_inline, target("avx512f"))) inline double reduce512(__m512
   return _mm_cvtsd_f64(_mm_add_sd(u, _mm_unpackhi_pd(u, u)));
 }
 
-__attribute__((target("avx512f"))) long double h23Avx512(
+__attribute__((target("avx512f"))) DD h23Avx512(
     int n, int nWords, const std::vector<std::vector<int>> &nbr, const double *A, const double *G,
     const std::uint64_t *aMask, const std::uint64_t *gnMask) {
   const std::size_t nSz = static_cast<std::size_t>(n);
@@ -268,7 +306,7 @@ __attribute__((target("avx512f"))) long double h23Avx512(
   double w0Base[1024], w2Base[1024], w4Base[1024];
   std::vector<double> A04buf(nSz * 64);
   std::vector<double> A24buf(nSz * 64);
-  long double H23 = 0.0L;
+  DD H23{0.0, 0.0};
   for (int v3 = 0; v3 < n; ++v3) {
     const auto &nb3 = nbr[static_cast<std::size_t>(v3)];
     const std::uint64_t *gm3 = gnMask + static_cast<std::size_t>(v3) * nwSz;
@@ -457,25 +495,9 @@ __attribute__((target("avx512f"))) long double h23Avx512(
         for (int a = 0; a < m0; ++a) {
           s0term += s0W[a] * p04[a] * p02[a];
         }
-        const long double val = static_cast<long double>(t0v) * static_cast<long double>(t2v) *
-                                    static_cast<long double>(t4v) -
-                                static_cast<long double>(sum02) * static_cast<long double>(t4v) -
-                                static_cast<long double>(sum24) * static_cast<long double>(t0v) -
-                                static_cast<long double>(sum40) * static_cast<long double>(t2v) +
-                                static_cast<long double>(s2term) +
-                                static_cast<long double>(s4term) +
-                                static_cast<long double>(s0term) -
-                                static_cast<long double>(tri024);
         const double a35 = A3[static_cast<std::size_t>(v5)];
-        const long double coef =
-            (a51 != 0.0)
-                ? (3.0L * (static_cast<long double>(a13) * static_cast<long double>(a35) +
-                           static_cast<long double>(a35) * static_cast<long double>(a51) +
-                           static_cast<long double>(a51) * static_cast<long double>(a13)) -
-                   3.0L * static_cast<long double>(a13) * static_cast<long double>(a35) *
-                       static_cast<long double>(a51))
-                : (3.0L * static_cast<long double>(a13) * static_cast<long double>(a35));
-        H23 += coef * val;
+        H23 = ddAdd(H23, h23Term(t0v, t2v, t4v, sum02, sum24, sum40, s2term, s4term, s0term,
+                                 tri024, a13, a35, a51));
       }
     }
   }
@@ -539,7 +561,7 @@ __attribute__((target("avx512f"))) double h1BilinearAvx512(const double *M2, int
 }
 #endif
 
-long double h23Scalar(
+DD h23Scalar(
     int n, int nWords, const std::vector<std::vector<int>> &nbr, const double *A, const double *G,
     const std::uint64_t *aMask, const std::uint64_t *gnMask) {
   const std::size_t nSz = static_cast<std::size_t>(n);
@@ -550,7 +572,7 @@ long double h23Scalar(
   double w0Base[1024], w2Base[1024], w4Base[1024];
   std::vector<double> A04buf(nSz * 64);
   std::vector<double> A24buf(nSz * 64);
-  long double H23 = 0.0L;
+  DD H23{0.0, 0.0};
   for (int v3 = 0; v3 < n; ++v3) {
     const auto &nb3 = nbr[static_cast<std::size_t>(v3)];
     const std::uint64_t *gm3 = gnMask + static_cast<std::size_t>(v3) * nwSz;
@@ -737,25 +759,9 @@ long double h23Scalar(
         for (int a = 0; a < m0; ++a) {
           s0term += s0W[a] * p04[a] * p02[a];
         }
-        const long double val = static_cast<long double>(t0v) * static_cast<long double>(t2v) *
-                                    static_cast<long double>(t4v) -
-                                static_cast<long double>(sum02) * static_cast<long double>(t4v) -
-                                static_cast<long double>(sum24) * static_cast<long double>(t0v) -
-                                static_cast<long double>(sum40) * static_cast<long double>(t2v) +
-                                static_cast<long double>(s2term) +
-                                static_cast<long double>(s4term) +
-                                static_cast<long double>(s0term) -
-                                static_cast<long double>(tri024);
         const double a35 = A3[static_cast<std::size_t>(v5)];
-        const long double coef =
-            (a51 != 0.0)
-                ? (3.0L * (static_cast<long double>(a13) * static_cast<long double>(a35) +
-                           static_cast<long double>(a35) * static_cast<long double>(a51) +
-                           static_cast<long double>(a51) * static_cast<long double>(a13)) -
-                   3.0L * static_cast<long double>(a13) * static_cast<long double>(a35) *
-                       static_cast<long double>(a51))
-                : (3.0L * static_cast<long double>(a13) * static_cast<long double>(a35));
-        H23 += coef * val;
+        H23 = ddAdd(H23, h23Term(t0v, t2v, t4v, sum02, sum24, sum40, s2term, s4term, s0term,
+                                 tri024, a13, a35, a51));
       }
     }
   }
@@ -874,9 +880,7 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
   for (std::size_t i = 0; i < nn; ++i) {
     triSum = ddAdd(triSum, ddMul(DD{Bhi[i], Blo[i]}, A[i]));
   }
-  const double tri = static_cast<double>((static_cast<long double>(triSum.hi) +
-                                          static_cast<long double>(triSum.lo)) /
-                                         6.0L);
+  const DD triDD = ddDiv(triSum, 6.0);
 
   // Squares: (1/8) * (sum B^2 - 2 sum D*B^2 + sum A^4 + 2 sum (S^2)*A + 24*K4)
   DD sq1{0.0, 0.0};
@@ -933,25 +937,23 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
         }
       }
       const int k = static_cast<int>(comm4.size());
-      long double acc = 0.0L;
+      DD acc{0.0, 0.0};
       for (int i = 0; i < k; ++i) {
-        const long double wi = static_cast<long double>(wt4[static_cast<std::size_t>(i)]);
+        const double wi = wt4[static_cast<std::size_t>(i)];
         const double *row = A.data() + static_cast<std::size_t>(comm4[static_cast<std::size_t>(i)]) * nSz;
-        long double s = 0.0L;
+        DD s{0.0, 0.0};
         for (int j = i + 1; j < k; ++j) {
-          s += static_cast<long double>(wt4[static_cast<std::size_t>(j)]) *
-               static_cast<long double>(row[static_cast<std::size_t>(comm4[static_cast<std::size_t>(j)])]);
+          s = ddAdd(s, twoProd(wt4[static_cast<std::size_t>(j)],
+                               row[static_cast<std::size_t>(comm4[static_cast<std::size_t>(j)])]));
         }
-        acc += wi * s;
+        acc = ddAdd(acc, ddMul(s, wi));
       }
-      const long double term = static_cast<long double>(a01) * acc;
-      const double th = static_cast<double>(term);
-      k4Sum = ddAdd(k4Sum, DD{th, static_cast<double>(term - static_cast<long double>(th))});
+      k4Sum = ddAdd(k4Sum, ddMul(acc, a01));
     }
   }
   const DD sqTot = ddAdd(ddAdd(ddAdd(ddAdd(sq1, ddMul(sq2, -2.0)), sqA4), ddMul(sqDiag, 2.0)),
                          ddMul(k4Sum, 24.0));
-  const double sq = (sqTot.hi + sqTot.lo) / 8.0;
+  const DD sqDD = ddDiv(sqTot, 8.0);
 
   // --- Pentagons ---
   std::vector<double> A3hi(nn), A3lo(nn);
@@ -1212,10 +1214,10 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
   {
     // A double gemm of this 5-clique contraction lands on the low side of a
     // double midpoint on the 432-atom crystal (one ulp below the join). The
-    // long-double product is the same polynomial and rounds to the join.
+    // double-double product is the same polynomial and rounds to the join.
     std::vector<int> comm;
     std::vector<double> wt, U, V, P;
-    std::vector<long double> wL;
+    std::vector<DD> wL;
     std::vector<const double *> rows;
     for (int v0 = 0; v0 < n; ++v0) {
       for (const int v1 : nbr[static_cast<std::size_t>(v0)]) {
@@ -1237,20 +1239,19 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
           continue;
         }
         const std::size_t kSz = static_cast<std::size_t>(k);
-        long double t5 = 0.0L;
+        DD t5{0.0, 0.0};
         // Neighbourhoods below this size match the join in double. Larger ones
-        // on the 432-atom crystal need the long-double product.
+        // on the 432-atom crystal need the double-double product.
         if (k >= 48) {
           wL.resize(kSz);
           rows.resize(kSz);
           for (int l = 0; l < k; ++l) {
             const int cl = comm[static_cast<std::size_t>(l)];
-            wL[static_cast<std::size_t>(l)] =
-                static_cast<long double>(at(v0, cl)) * static_cast<long double>(at(v1, cl));
+            wL[static_cast<std::size_t>(l)] = twoProd(at(v0, cl), at(v1, cl));
             rows[static_cast<std::size_t>(l)] = A.data() + static_cast<std::size_t>(cl) * nSz;
           }
           for (int i = 0; i < k; ++i) {
-            const long double wi = wL[static_cast<std::size_t>(i)];
+            const DD wi = wL[static_cast<std::size_t>(i)];
             const double *ri = rows[static_cast<std::size_t>(i)];
             for (int j = i + 1; j < k; ++j) {
               const int cj = comm[static_cast<std::size_t>(j)];
@@ -1259,14 +1260,14 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
                 continue;
               }
               const double *rj = rows[static_cast<std::size_t>(j)];
-              long double p = 0.0L;
+              DD p{0.0, 0.0};
               for (int l = 0; l < k; ++l) {
                 const int cl = comm[static_cast<std::size_t>(l)];
-                p += static_cast<long double>(ri[static_cast<std::size_t>(cl)]) *
-                     wL[static_cast<std::size_t>(l)] *
-                     static_cast<long double>(rj[static_cast<std::size_t>(cl)]);
+                p = ddAdd(p, ddMul(wL[static_cast<std::size_t>(l)],
+                                   twoProd(ri[static_cast<std::size_t>(cl)],
+                                           rj[static_cast<std::size_t>(cl)])));
               }
-              t5 += wi * wL[static_cast<std::size_t>(j)] * static_cast<long double>(aij) * p;
+              t5 = ddAdd(t5, ddMul(ddMul(ddMul(wi, wL[static_cast<std::size_t>(j)]), aij), p));
             }
           }
         } else {
@@ -1290,24 +1291,21 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
           }
           denseDgemm(false, true, k, k, k, U.data(), k, V.data(), k, P.data(), k);
           for (int i = 0; i < k; ++i) {
-            const long double wi = wt[static_cast<std::size_t>(i)];
+            const double wi = wt[static_cast<std::size_t>(i)];
             const double *row =
                 A.data() + static_cast<std::size_t>(comm[static_cast<std::size_t>(i)]) * nSz;
-            long double s = 0.0L;
+            DD s{0.0, 0.0};
             for (int j = i + 1; j < k; ++j) {
               const double aij = row[static_cast<std::size_t>(comm[static_cast<std::size_t>(j)])];
               if (aij != 0.0) {
-                s += static_cast<long double>(wt[static_cast<std::size_t>(j)]) *
-                     static_cast<long double>(aij) *
-                     static_cast<long double>(P[static_cast<std::size_t>(i) * kSz + static_cast<std::size_t>(j)]);
+                s = ddAdd(s, ddMul(twoProd(wt[static_cast<std::size_t>(j)], aij),
+                                   P[static_cast<std::size_t>(i) * kSz + static_cast<std::size_t>(j)]));
               }
             }
-            t5 += wi * s;
+            t5 = ddAdd(t5, ddMul(s, wi));
           }
         }
-        const double t5h = static_cast<double>(t5);
-        const DD t5dd{t5h, static_cast<double>(t5 - static_cast<long double>(t5h))};
-        K5 = ddAdd(K5, ddMul(ddMul(t5dd, a01), 40.0));
+        K5 = ddAdd(K5, ddMul(ddMul(t5, a01), 40.0));
       }
     }
   }
@@ -1318,9 +1316,7 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
                   ddMul(T3b, -5.0)),
             ddMul(T4, 5.0)),
       ddMul(T5, -1.0));
-  const long double pentExact =
-      (static_cast<long double>(pentTot.hi) + static_cast<long double>(pentTot.lo)) / 10.0L;
-  const double pent = static_cast<double>(pentExact);
+  const DD pentDD = ddDiv(pentTot, 10.0);
 
   // Release pentagon buffers before allocating hexagon tensor T.
   Chi.clear();
@@ -1355,7 +1351,7 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
   }
 
   // H0
-  long double H0 = 0.0L;
+  DD H0{0.0, 0.0};
   for (int i = 0; i < n; ++i) {
     const double *Ai = A.data() + static_cast<std::size_t>(i) * nSz;
     for (int j = i + 1; j < n; ++j) {
@@ -1366,24 +1362,24 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
       const double *Aj = A.data() + static_cast<std::size_t>(j) * nSz;
       const double *Tij = T.data() + static_cast<std::size_t>(i) * nn + static_cast<std::size_t>(j) * nSz;
       const double *Tji = T.data() + static_cast<std::size_t>(j) * nn + static_cast<std::size_t>(i) * nSz;
-      long double acc = 0.0L;
+      DD acc{0.0, 0.0};
       for (int k = j + 1; k < n; ++k) {
         const double fjk = 1.0 - Aj[static_cast<std::size_t>(k)];
         const double fki = 1.0 - Ai[static_cast<std::size_t>(k)];
         if (fjk == 0.0 || fki == 0.0) {
           continue;
         }
-        acc += static_cast<long double>(fjk) * static_cast<long double>(fki) *
-               static_cast<long double>(Tij[static_cast<std::size_t>(k)]) *
-               static_cast<long double>(Tji[static_cast<std::size_t>(k)]) *
-               static_cast<long double>(
-                   T[static_cast<std::size_t>(k) * nn + static_cast<std::size_t>(i) * nSz +
-                     static_cast<std::size_t>(j)]);
+        const DD term = ddMul(
+            ddMul(twoProd(fjk, fki),
+                  twoProd(Tij[static_cast<std::size_t>(k)], Tji[static_cast<std::size_t>(k)])),
+            T[static_cast<std::size_t>(k) * nn + static_cast<std::size_t>(i) * nSz +
+              static_cast<std::size_t>(j)]);
+        acc = ddAdd(acc, term);
       }
-      H0 += static_cast<long double>(fij) * acc;
+      H0 = ddAdd(H0, ddMul(acc, fij));
     }
   }
-  H0 *= 0.5L;
+  H0 = ddMul(H0, 0.5);
 
   // H1
   struct PairList {
@@ -1438,7 +1434,7 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
   std::vector<double> M2(nn);
   std::vector<int> f0Idx(nSz), f4Idx(nSz);
   std::vector<double> f0W(nSz), f4W(nSz);
-  long double H1 = 0.0L;
+  DD H1{0.0, 0.0};
   for (int v2 = 0; v2 < n; ++v2) {
     const double *T2 = T.data() + static_cast<std::size_t>(v2) * nn;
     const double *A2 = A.data() + static_cast<std::size_t>(v2) * nSz;
@@ -1457,7 +1453,7 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
             T2i[static_cast<std::size_t>(j)];
       }
     }
-    long double accV2 = 0.0L;
+    DD accV2{0.0, 0.0};
     for (const auto &et : byV2[static_cast<std::size_t>(v2)]) {
       const auto &p0 = eS0[static_cast<std::size_t>(et.e)];
       const auto &p4 = eS4[static_cast<std::size_t>(et.e)];
@@ -1494,15 +1490,15 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
       {
         s = h1BilinearScalar(M2.data(), n, f0Idx.data(), f0W.data(), m0, f4Idx.data(), f4W.data(), m4);
       }
-      accV2 += static_cast<long double>(et.w) * static_cast<long double>(s);
+      accV2 = ddAdd(accV2, twoProd(et.w, s));
     }
-    H1 += accV2;
+    H1 = ddAdd(H1, accV2);
   }
-  H1 *= -0.5L;
+  H1 = ddMul(H1, -0.5);
 
   // H23 (unified exact evaluation over triples (v1, v3, v5) with T0, T2, T4 > 0,
   // using bitset intersections and the 7-term pairwise + triangle expansion)
-  long double H23 = 0.0L;
+  DD H23{0.0, 0.0};
   {
     const int nWords = (n + 63) / 64;
     const std::size_t nwSz = static_cast<std::size_t>(nWords);
@@ -1526,13 +1522,17 @@ bool denseCrystalRingCounts(int n, const std::vector<int> &off, const std::vecto
       H23 = h23Scalar(n, nWords, nbr, A.data(), G.data(), aMask.data(), gnMask.data());
     }
   }
-  H23 /= 6.0L;
-  const long double hex = H0 + H1 + H23;
+  H23 = ddDiv(H23, 6.0);
+  const DD hexDD = ddAdd(ddAdd(H0, H1), H23);
+  const double tri = triDD.hi + triDD.lo;
+  const double sq = sqDD.hi + sqDD.lo;
+  const double pent = pentDD.hi + pentDD.lo;
+  const DD totalDD = ddAdd(twoSum(tri + sq, pent), hexDD);
 
-  out[3] = static_cast<double>(tri);
-  out[4] = static_cast<double>(sq);
-  out[5] = static_cast<double>(pent);
-  out[6] = static_cast<double>(hex);
-  out[0] = static_cast<double>(tri + sq + static_cast<long double>(pent) + hex);
+  out[3] = tri;
+  out[4] = sq;
+  out[5] = pent;
+  out[6] = hexDD.hi + hexDD.lo;
+  out[0] = totalDD.hi + totalDD.lo;
   return true;
 }

@@ -149,7 +149,7 @@ jobs:
           echo "SEAMS_PUBLISHED_INPUTS=${dir}" >> "$GITHUB_ENV"
       - name: Configure with an unsigned plain char
         run: |
-          pixi run bash -c 'CFLAGS="$CFLAGS -funsigned-char" CXXFLAGS="$CXXFLAGS -funsigned-char" meson setup build-uchar -Dwith_tests=true'
+          pixi run bash -c 'CFLAGS="$CFLAGS -funsigned-char" CXXFLAGS="$CXXFLAGS -funsigned-char" meson setup build-uchar -Dbuildtype=debugoptimized -Dwith_tests=true'
           pixi run meson configure build-uchar -Dtest_inputs_dir="${SEAMS_PUBLISHED_INPUTS}"
           grep -q -- '-funsigned-char' build-uchar/compile_commands.json
       - run: pixi run ninja -C build-uchar

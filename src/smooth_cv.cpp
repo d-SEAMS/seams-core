@@ -13,6 +13,10 @@
 // If not, see <https://opensource.org/licenses/MIT>.
 //-----------------------------------------------------------------------------------
 
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+
 #include <smooth_cv.hpp>
 
 #include <generic.hpp>
@@ -256,6 +260,9 @@ RationalSwitch makeSwitch(double r0, double d0, int n, int m, double dOn, double
   return sw;
 }
 
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("fp-contract=off")))
+#endif
 double RationalSwitch::operator()(double r, double &dsdr) const {
   dsdr = 0.0;
   if (r >= dMax) {
@@ -1584,6 +1591,9 @@ void Workspace::checkKind(Kind kind, int arg) const {
   throw std::invalid_argument("unknown collective variable kind");
 }
 
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("fp-contract=off")))
+#endif
 void Workspace::edgeWeights(const Cloud &cloud) {
   const gen::FracBox box = gen::makeFracBox(cloud);
   const std::size_t ne = topo_.edges.size();

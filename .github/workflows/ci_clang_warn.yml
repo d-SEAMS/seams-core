@@ -107,7 +107,7 @@ jobs:
         run: pixi run sh scripts/install_pydseamslib.sh
       - name: Build every target with warnings as errors
         run: |
-          pixi run bash -lc 'CC=clang-21 CXX=clang++-21 meson setup build-clang21 -Dwerror=true -Dwith_tests=true'
+          pixi run bash -lc 'CC=clang-21 CXX=clang++-21 meson setup build-clang21 -Dbuildtype=debugoptimized -Dwerror=true -Dwith_tests=true'
           pixi run ninja -C build-clang21
       - name: Test the Clang build
         run: pixi run meson test -C build-clang21 --print-errorlogs --no-suite heavy

@@ -1,3 +1,7 @@
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+
 #include <citations_registry.hpp>
 #include <cpu_features.hpp>
 #include <ozaki.hpp>

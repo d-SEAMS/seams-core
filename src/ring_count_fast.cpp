@@ -13,8 +13,13 @@
 // If not, see <https://opensource.org/licenses/MIT>.
 //-----------------------------------------------------------------------------------
 
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+
 #include <ring_count.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -31,7 +36,8 @@
 // accumulated once, at its lowest vertex, in the neighbourhood-walk order:
 // triangles and squares from the neighbour pairs, pentagons from one double
 // product per meeting of a 2-path and a 3-path, hexagons from the positive
-// join of two 3-paths. Sources are added in index order as long doubles.
+// join of two 3-paths. Sources are added in index order as double-double
+// pairs so the rounded double does not depend on the width of long double.
 //
 // G is the product over the neighbours of the higher index, on both orders,
 // and 0 outside the unweighted distance-3 ball. The
@@ -45,6 +51,41 @@
 namespace {
 
 constexpr int kMatrixAtoms = 2048;
+
+struct DD {
+  double hi;
+  double lo;
+};
+
+inline DD twoSum(double a, double b) {
+  const double s = a + b;
+  const double v = s - a;
+  const double e = (a - (s - v)) + (b - v);
+  return {s, e};
+}
+
+inline DD twoProd(double a, double b) {
+  const double p = a * b;
+  const double e = std::fma(a, b, -p);
+  return {p, e};
+}
+
+inline DD ddAdd(DD a, DD b) {
+  const DD s = twoSum(a.hi, b.hi);
+  const DD t = twoSum(a.lo, b.lo);
+  const DD c = twoSum(s.hi, s.lo + t.hi);
+  return twoSum(c.hi, c.lo + t.lo);
+}
+
+inline DD ddMul(DD a, DD b) {
+  const DD p = twoProd(a.hi, b.hi);
+  return twoSum(p.hi, p.lo + (a.hi * b.lo + a.lo * b.hi));
+}
+
+inline DD ddMul(DD a, double b) {
+  const DD p = twoProd(a.hi, b);
+  return twoSum(p.hi, p.lo + a.lo * b);
+}
 
 struct Gap {
   int j = 0;
@@ -276,34 +317,34 @@ void fillGaps(int n, const std::vector<double> &bond, const std::vector<int> &of
   }
 }
 
-void writeSums(int maxRing, long double tri, long double sq, long double pent, long double hex,
+void writeSums(int maxRing, DD tri, DD sq, DD pent, DD hex,
                std::vector<double> &out) {
   if (maxRing >= 3) {
-    out[3] = static_cast<double>(tri);
+    out[3] = tri.hi + tri.lo;
   }
   if (maxRing >= 4) {
-    out[4] = static_cast<double>(sq);
+    out[4] = sq.hi + sq.lo;
   }
   if (maxRing >= 5) {
-    out[5] = static_cast<double>(pent);
+    out[5] = pent.hi + pent.lo;
   }
   if (maxRing >= 6) {
-    out[6] = static_cast<double>(hex);
+    out[6] = hex.hi + hex.lo;
   }
-  long double total = 0.0L;
+  DD total{0.0, 0.0};
   if (maxRing >= 3) {
-    total += tri;
+    total = ddAdd(total, tri);
   }
   if (maxRing >= 4) {
-    total += sq;
+    total = ddAdd(total, sq);
   }
   if (maxRing >= 5) {
-    total += pent;
+    total = ddAdd(total, pent);
   }
   if (maxRing >= 6) {
-    total += hex;
+    total = ddAdd(total, hex);
   }
-  out[0] = static_cast<double>(total);
+  out[0] = total.hi + total.lo;
 }
 
 struct SqPath {
@@ -314,8 +355,8 @@ struct SqPath {
 
 template <bool Dense>
 void addShort(int n, int maxRing, int s, const std::vector<int> &off, const std::vector<int> &col,
-              const std::vector<double> &wcol, const std::vector<double> &bond, long double &tri,
-              long double &sq, std::vector<SqPath> &paths, std::vector<int> &link,
+              const std::vector<double> &wcol, const std::vector<double> &bond, DD &tri,
+              DD &sq, std::vector<SqPath> &paths, std::vector<int> &link,
               std::vector<int> &touched, std::vector<int> &idx, std::vector<int> &head) {
   const std::size_t nSz = static_cast<std::size_t>(n);
   auto at = [&](int i, int j) {
@@ -327,8 +368,8 @@ void addShort(int n, int maxRing, int s, const std::vector<int> &off, const std:
   };
   const int b0 = off[static_cast<std::size_t>(s)];
   const int b1 = off[static_cast<std::size_t>(s) + 1];
-  long double triS = 0.0L;
-  long double sqS = 0.0L;
+  DD triS{0.0, 0.0};
+  DD sqS{0.0, 0.0};
   if (maxRing >= 3) {
     for (int ia = b0; ia < b1; ++ia) {
       const int a = col[static_cast<std::size_t>(ia)];
@@ -341,11 +382,11 @@ void addShort(int n, int maxRing, int s, const std::vector<int> &off, const std:
         if (b <= a || sab == 0.0) {
           continue;
         }
-        triS += static_cast<long double>(at(s, a)) * at(s, b) * sab;
+        triS = ddAdd(triS, ddMul(twoProd(at(s, a), at(s, b)), sab));
       }
     }
   }
-  tri += triS;
+  tri = ddAdd(tri, triS);
   if (maxRing < 4) {
     return;
   }
@@ -398,19 +439,19 @@ void addShort(int n, int maxRing, int s, const std::vector<int> &off, const std:
         if (fuv == 0.0) {
           continue;
         }
-        sqS += static_cast<long double>(pi.w) * pj.w * fsc * fuv;
+        sqS = ddAdd(sqS, ddMul(ddMul(twoProd(pi.w, pj.w), fsc), fuv));
       }
     }
   }
-  sq += sqS;
+  sq = ddAdd(sq, sqS);
 }
 
 
 template <bool Precise>
 void addPentagonsImpl(int n, int maxRing, const std::vector<double> &bond, const std::vector<int> &off,
                       const std::vector<int> &col, const std::vector<double> &wcol,
-                      long double &pent) {
-  using Wt = std::conditional_t<Precise, long double, double>;
+                      DD &pent) {
+  using Wt = std::conditional_t<Precise, DD, double>;
   if (maxRing < 5) {
     return;
   }
@@ -429,14 +470,14 @@ void addPentagonsImpl(int n, int maxRing, const std::vector<double> &bond, const
   struct LongPath {
     int u = 0;
     int v = 0;
-    Wt w = 0;
+    Wt w{};
   };
   std::vector<std::vector<std::pair<int, Wt>>> shorts(nSz);
   std::vector<std::vector<LongPath>> longs(nSz);
   std::vector<int> shortTouch;
   std::vector<int> longTouch;
   for (int s = 0; s < n; ++s) {
-    long double part = 0.0L;
+    DD part{0.0, 0.0};
     shortTouch.clear();
     longTouch.clear();
     const int b0 = off[static_cast<std::size_t>(s)];
@@ -455,8 +496,11 @@ void addPentagonsImpl(int n, int maxRing, const std::vector<double> &bond, const
         if (shorts[static_cast<std::size_t>(c)].empty()) {
           shortTouch.push_back(c);
         }
-        shorts[static_cast<std::size_t>(c)].push_back(
-            {u, static_cast<Wt>(su) * static_cast<Wt>(at(u, c))});
+        if constexpr (Precise) {
+          shorts[static_cast<std::size_t>(c)].push_back({u, twoProd(su, at(u, c))});
+        } else {
+          shorts[static_cast<std::size_t>(c)].push_back({u, su * at(u, c)});
+        }
       }
     }
     for (int ia = b0; ia < b1; ++ia) {
@@ -472,7 +516,13 @@ void addPentagonsImpl(int n, int maxRing, const std::vector<double> &bond, const
         if (v <= s || v == u || suv == 0.0 || fsv == 0.0) {
           continue;
         }
-        const Wt left = static_cast<Wt>(su) * static_cast<Wt>(suv) * static_cast<Wt>(fsv);
+        const Wt left = [&]() -> Wt {
+          if constexpr (Precise) {
+            return ddMul(twoProd(su, suv), twoSum(1.0, -at(s, v)));
+          } else {
+            return su * suv * fsv;
+          }
+        }();
         for (int ic = off[static_cast<std::size_t>(v)]; ic < off[static_cast<std::size_t>(v) + 1];
              ++ic) {
           const int c = col[static_cast<std::size_t>(ic)];
@@ -483,16 +533,25 @@ void addPentagonsImpl(int n, int maxRing, const std::vector<double> &bond, const
           if (longs[static_cast<std::size_t>(c)].empty()) {
             longTouch.push_back(c);
           }
-          longs[static_cast<std::size_t>(c)].push_back(
-              {u, v,
-               left * static_cast<Wt>(at(v, c)) *
-                   (static_cast<Wt>(1) - static_cast<Wt>(at(u, c)))});
+          if constexpr (Precise) {
+            longs[static_cast<std::size_t>(c)].push_back(
+                {u, v, ddMul(ddMul(left, at(v, c)), twoSum(1.0, -at(u, c)))});
+          } else {
+            longs[static_cast<std::size_t>(c)].push_back(
+                {u, v, left * at(v, c) * (1.0 - at(u, c))});
+          }
         }
       }
     }
     std::sort(shortTouch.begin(), shortTouch.end());
     for (const int c : shortTouch) {
-      const double fsc = 1.0 - at(s, c);
+      const Wt fsc = [&]() -> Wt {
+        if constexpr (Precise) {
+          return twoSum(1.0, -at(s, c));
+        } else {
+          return 1.0 - at(s, c);
+        }
+      }();
       for (const auto &sh : shorts[static_cast<std::size_t>(c)]) {
         for (const auto &lg : longs[static_cast<std::size_t>(c)]) {
           if (sh.first >= lg.u || sh.first == lg.v) {
@@ -503,9 +562,16 @@ void addPentagonsImpl(int n, int maxRing, const std::vector<double> &bond, const
           if (fad == 0.0 || fab == 0.0) {
             continue;
           }
-          part += static_cast<long double>(sh.second) * static_cast<long double>(lg.w) *
-                  static_cast<long double>(fsc) * static_cast<long double>(fad) *
-                  static_cast<long double>(fab);
+          if constexpr (Precise) {
+            const DD prod =
+                ddMul(ddMul(ddMul(ddMul(sh.second, lg.w), fsc),
+                            twoSum(1.0, -at(sh.first, lg.v))),
+                      twoSum(1.0, -at(sh.first, lg.u)));
+            part = ddAdd(part, prod);
+          } else {
+            const DD prod = ddMul(ddMul(ddMul(twoProd(sh.second, lg.w), fsc), fad), fab);
+            part = ddAdd(part, prod);
+          }
         }
       }
     }
@@ -515,14 +581,14 @@ void addPentagonsImpl(int n, int maxRing, const std::vector<double> &bond, const
     for (const int c : longTouch) {
       longs[static_cast<std::size_t>(c)].clear();
     }
-    pent += part;
+    pent = ddAdd(pent, part);
   }
 }
 
 void addPentagons(int n, int maxRing, const std::vector<double> &bond, const std::vector<int> &off,
                   const std::vector<int> &col, const std::vector<double> &wcol,
-                  long double &pent) {
-  // A short frame keeps every factor in long double so the rounded double
+                  DD &pent) {
+  // A short frame keeps every factor in double-double so the rounded double
   // matches an exact rational product. A long frame stores the same products
   // in double; on those frames the two roundings have matched.
   if (n <= 48) {
@@ -536,7 +602,7 @@ void addPentagons(int n, int maxRing, const std::vector<double> &bond, const std
 void addHexagonsWalk(int n, const std::vector<double> &bond, const std::vector<double> &gapM,
                      const std::vector<int> &off, const std::vector<int> &col,
                      const std::vector<double> &wcol,
-                     const std::vector<std::vector<Gap>> &gaps, long double &hex) {
+                     const std::vector<std::vector<Gap>> &gaps, DD &hex) {
   const std::size_t nSz = static_cast<std::size_t>(n);
   const bool dense = !bond.empty();
   SparsePairs fastBonds;
@@ -598,7 +664,7 @@ void addHexagonsWalk(int n, const std::vector<double> &bond, const std::vector<d
     return brow.data();
   };
   for (int s = 0; s < n; ++s) {
-    long double part = 0.0L;
+    DD part{0.0, 0.0};
     hexTouch.clear();
     const int b0 = off[static_cast<std::size_t>(s)];
     const int b1 = off[static_cast<std::size_t>(s) + 1];
@@ -659,7 +725,7 @@ void addHexagonsWalk(int n, const std::vector<double> &bond, const std::vector<d
         stop.push_back(j);
         i = j;
       }
-      long double joined = 0.0L;
+      DD joined{0.0, 0.0};
       for (int ia = 0; ia < static_cast<int>(group.size()); ++ia) {
         const int a = ps[static_cast<std::size_t>(group[static_cast<std::size_t>(ia)])].u;
         for (int ie = ia + 1; ie < static_cast<int>(group.size()); ++ie) {
@@ -686,7 +752,7 @@ void addHexagonsWalk(int n, const std::vector<double> &bond, const std::vector<d
           if (ds.empty()) {
             continue;
           }
-          long double acc = 0.0L;
+          DD acc{0.0, 0.0};
           for (int i = group[static_cast<std::size_t>(ia)]; i < stop[static_cast<std::size_t>(ia)];
                ++i) {
             const int b = ps[static_cast<std::size_t>(i)].v;
@@ -697,24 +763,24 @@ void addHexagonsWalk(int n, const std::vector<double> &bond, const std::vector<d
             if (gbe == 0.0) {
               continue;
             }
-            long double compatible = 0.0L;
+            DD compatible{0.0, 0.0};
             const double *row = dense ? bond.data() + nSz * static_cast<std::size_t>(b) : bondLine(b);
             for (int k = 0; k < static_cast<int>(ds.size()); ++k) {
               const int d = ds[static_cast<std::size_t>(k)];
               if (d != b) {
                 const double abd = row[static_cast<std::size_t>(d)];
-                compatible += static_cast<long double>(gd[static_cast<std::size_t>(k)]) * (1.0 - abd);
+                compatible = ddAdd(compatible, twoProd(gd[static_cast<std::size_t>(k)], 1.0 - abd));
               }
             }
-            acc += static_cast<long double>(ps[static_cast<std::size_t>(i)].w) * gbe * compatible;
+            acc = ddAdd(acc, ddMul(twoProd(ps[static_cast<std::size_t>(i)].w, gbe), compatible));
           }
-          joined += acc * chord;
+          joined = ddAdd(joined, ddMul(acc, chord));
         }
       }
-      part += joined * gsc;
+      part = ddAdd(part, ddMul(joined, gsc));
       ps.clear();
     }
-    hex += part;
+    hex = ddAdd(hex, part);
   }
 }
 
@@ -758,10 +824,10 @@ bool ringCountJoin(int n, const std::vector<int> &off, const std::vector<int> &c
   if (maxRing >= 6) {
     fillGaps(n, bond, off, col, wcol, nbr, gaps, gapM);
   }
-  long double tri = 0.0L;
-  long double sq = 0.0L;
-  long double pent = 0.0L;
-  long double hex = 0.0L;
+  DD tri{0.0, 0.0};
+  DD sq{0.0, 0.0};
+  DD pent{0.0, 0.0};
+  DD hex{0.0, 0.0};
   std::vector<SqPath> paths;
   std::vector<int> link;
   std::vector<int> touched;
