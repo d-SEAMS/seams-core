@@ -15,7 +15,29 @@
 #include <absOrientation.hpp>
 #include <ozaki.hpp>
 
+#ifdef SEAMS_HAS_RGSAFEMATH
+#include <citations_registry.hpp>
+#include <rgsafemath.hpp>
+#endif
+
+#include <cmath>
+#include <limits>
 #include <vector>
+
+namespace {
+using Columns = Eigen::Ref<const Eigen::Matrix<double, Eigen::Dynamic,
+                                               Eigen::Dynamic, Eigen::ColMajor>>;
+
+double scaledNorm(const double *x, Eigen::Index n) {
+  if (n == 0) return 0.0;
+#ifdef SEAMS_HAS_RGSAFEMATH
+  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
+  return rgsafemath::blue_norm2(x, static_cast<std::size_t>(n));
+#else
+  return Eigen::Map<const Eigen::VectorXd>(x, n).stableNorm();
+#endif
+}
+} // namespace
 
 /**
  * @details Get the absolute orientation using Horn's algorithm (with
@@ -133,36 +155,18 @@ int absor::hornAbsOrientation(const Eigen::MatrixXd &refPoints,
 Eigen::MatrixXd absor::calcMatrixS(const Eigen::MatrixXd &centeredRefPnts,
                                    const Eigen::MatrixXd &centeredTargetPnts,
                                    int nop, int dim) {
-  // S = target^T * ref (each column dot product gives Sij).
-  // The default path is Eigen's product. Ozaki-I / Dot2 / Ozaki-II replace
-  // that  dim x nop x dim  product when a product mode is selected. nop is
-  // the shell size (about 6 to 12), so this is a short dot, not a tile.
+  // The default layout exposes each input column as a contiguous dot
+  // operand. A row-major build packs each matrix once through Eigen::Ref.
   const auto productMode = seams::product::mode();
   if (productMode == seams::product::Mode::Fp64 || nop <= 0 || dim <= 0) {
     return centeredTargetPnts.transpose() * centeredRefPnts;
   }
+  const Columns left(centeredTargetPnts), right(centeredRefPnts);
   Eigen::MatrixXd S(dim, dim);
-  double stackLeft[64];
-  double stackRight[64];
-  std::vector<double> heapLeft;
-  std::vector<double> heapRight;
-  double *left = stackLeft;
-  double *right = stackRight;
-  if (nop > 64) {
-    heapLeft.resize(static_cast<std::size_t>(nop));
-    heapRight.resize(static_cast<std::size_t>(nop));
-    left = heapLeft.data();
-    right = heapRight.data();
-  }
-  for (int i = 0; i < dim; i++) {
-    for (int t = 0; t < nop; t++) {
-      left[t] = centeredTargetPnts(t, i);
-    }
-    for (int j = 0; j < dim; j++) {
-      for (int t = 0; t < nop; t++) {
-        right[t] = centeredRefPnts(t, j);
-      }
-      S(i, j) = seams::product::realDotValue(left, right, nop, productMode);
+  for (int j = 0; j < dim; ++j) {
+    for (int i = 0; i < dim; ++i) {
+      S(i, j) = seams::product::realDotValue(left.col(i).data(), right.col(j).data(),
+                                             nop, productMode);
     }
   }
   return S;
@@ -242,7 +246,16 @@ Eigen::MatrixXd absor::calcMatrixN(const Eigen::MatrixXd &S) {
  *   point set.
  */
 Eigen::MatrixXd absor::centerWRTcentroid(const Eigen::MatrixXd &pointSet) {
-  Eigen::RowVectorXd centroid = pointSet.colwise().mean();
+  const auto sum = seams::product::reduction();
+  if (sum == seams::product::Reduction::Left || pointSet.rows() == 0) {
+    return pointSet.rowwise() - pointSet.colwise().mean();
+  }
+  const Columns points(pointSet);
+  const int n = static_cast<int>(points.rows());
+  Eigen::RowVectorXd centroid(points.cols());
+  for (Eigen::Index j = 0; j < points.cols(); ++j) {
+    centroid[j] = seams::product::reduce(points.col(j).data(), n, sum) / n;
+  }
   return pointSet.rowwise() - centroid;
 } // end of function
 
@@ -260,10 +273,10 @@ Eigen::MatrixXd absor::centerWRTcentroid(const Eigen::MatrixXd &pointSet) {
  */
 double absor::calcScaleFactor(const Eigen::MatrixXd &rightSys,
                               const Eigen::MatrixXd &leftSys, int n) {
-  // scale = sqrt(sum ||r_r||^2 / sum ||r_l||^2)
-  double v1 = rightSys.squaredNorm();
-  double v2 = leftSys.squaredNorm();
-  return std::sqrt(v1 / v2);
+  // Form the ratio of norms. Squaring a finite coordinate can overflow
+  // or underflow even when both norms and their ratio are representable.
+  return scaledNorm(rightSys.data(), rightSys.size()) /
+         scaledNorm(leftSys.data(), leftSys.size());
 } // end of function
 
 /**
@@ -326,31 +339,20 @@ double absor::getRMSD(const Eigen::MatrixXd &centeredRefPnts,
                       const Eigen::MatrixXd &centeredTargetPnts,
                       const Eigen::VectorXd &quat,
                       std::vector<double> &rmsdList, int nop, double scale) {
-  Eigen::MatrixXd R(3, 3); // The (3x3) rotation vector
-  // The RMSD per atom is filled in this vector
+  const Eigen::Matrix3d rotation = absor::quat2RotMatrix(quat);
+  const auto product = seams::product::mode();
   rmsdList.resize(static_cast<std::size_t>(nop));
-  //
-  R = absor::quat2RotMatrix(
-      quat); // orthonormal rotation matrix from the quaternion
-  // The total error is:
-  // sum_over_all_n (r'_r - s*rotated_r_l')
-  double rmsd = 0.0;           // Error
-  Eigen::VectorXd errorVec(3); // The vector which is the r_r -s*R
-  Eigen::VectorXd rotatedLeft(3);
-  Eigen::VectorXd targetCol(3);
-  Eigen::VectorXd refCol(3);
-  //
-  for (int i = 0; i < nop; i++) {
-    //
-    // Rotate the left system coordinate using the rotation matrix
-    targetCol = (centeredTargetPnts.row(i)).transpose();
-    refCol = (centeredRefPnts.row(i)).transpose();
-    //
-    rotatedLeft = R * targetCol;
-    errorVec = refCol - scale * rotatedLeft;
-    rmsd += errorVec.dot(errorVec);                // Total error
-    rmsdList[static_cast<std::size_t>(i)] = std::sqrt(errorVec.dot(errorVec)); // Error per atom
-  } // end of loop through every row
-  //
-  return std::sqrt(rmsd / nop);
+  for (int i = 0; i < nop; ++i) {
+    const Eigen::Vector3d target = centeredTargetPnts.row(i).transpose();
+    const Eigen::Vector3d error = centeredRefPnts.row(i).transpose() -
+                                  scale * (rotation * target);
+    const double sq = product == seams::product::Mode::Fp64
+                          ? error.squaredNorm()
+                          : seams::product::realDotValue(error.data(), error.data(), 3, product);
+    rmsdList[static_cast<std::size_t>(i)] =
+        sq >= std::numeric_limits<double>::min() && std::isfinite(sq)
+            ? std::sqrt(sq)
+            : scaledNorm(error.data(), 3);
+  }
+  return scaledNorm(rmsdList.data(), nop) / std::sqrt(static_cast<double>(nop));
 } // end of function
