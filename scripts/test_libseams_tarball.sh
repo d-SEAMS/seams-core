@@ -133,11 +133,15 @@ case $CHECK in
     test "$(pkg-config --modversion seams-core)" = "$VERSION"
     cdir=$(mktemp -d)
     cat > "$cdir/consumer.cpp" <<'EOF'
+#include <absOrientation.hpp>
 #include <bond.hpp>
 #include <neighbours.hpp>
 #include <cassert>
 
 int main() {
+  const Eigen::MatrixXd points = Eigen::MatrixXd::Identity(3, 3);
+  const Eigen::MatrixXd moment = absor::calcMatrixS(points, points, 3, 3);
+  assert(moment.isIdentity());
   molSys::PointCloud<molSys::Point<double>, double> cloud;
   cloud.box = {20.0, 20.0, 20.0};
   cloud.boxLow = {0.0, 0.0, 0.0};

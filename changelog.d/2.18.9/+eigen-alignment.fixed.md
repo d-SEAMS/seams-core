@@ -1,0 +1,1 @@
+The `seams-core` pkg-config file exports the engine's Eigen alignment and threading settings. A consumer can release a matrix returned by the orientation routines even when the engine targets a wider SIMD instruction set.

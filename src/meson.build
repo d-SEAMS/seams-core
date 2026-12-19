@@ -287,7 +287,13 @@ pkgconfig = import('pkgconfig')
 _core_requires = ['eigen3 >= 3.4.0']
 _core_libraries = [declare_dependency(include_directories: include_directories('include/internal')),
                    '-L${yodalib_libdir}', '-lyodaLib']
-_core_cflags = _public_defines
+# Eigen matrices cross the C++ boundary by value. Match the engine's
+# allocation alignment even when the consumer targets a different SIMD ISA.
+_eigen_alignment = cppc.get_define('EIGEN_MAX_ALIGN_BYTES',
+                                   prefix: '#include <Eigen/Core>',
+                                   dependencies: eigen_dep)
+_core_cflags = _public_defines + ['-DEIGEN_DONT_PARALLELIZE',
+                                  '-DEIGEN_MAX_ALIGN_BYTES=' + _eigen_alignment]
 _math_variables = ['rgsafemath_version=' + (rgsafemath_dep.found() ? rgsafemath_dep.version() : 'disabled')]
 _core_variables = _math_variables + ['yodalib_libdir=${libdir}']
 _core_uninstalled_variables = _math_variables + [
