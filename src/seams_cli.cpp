@@ -766,6 +766,7 @@ void printFeatures(std::ostream &os) {
 #endif
 #ifdef SEAMS_HAS_RGSAFEMATH
   line("rgsafemath", true);
+  os << "rgsafemath version: " << seams::product::rgsafemathVersion() << '\n';
 #else
   line("rgsafemath", false);
 #endif

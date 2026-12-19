@@ -32,7 +32,7 @@ double scaledNorm(const double *x, Eigen::Index n) {
   if (n == 0) return 0.0;
 #ifdef SEAMS_HAS_RGSAFEMATH
   seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
-  return rgsafemath::blue_norm2(x, static_cast<std::size_t>(n));
+  return rgsafemath_blue_norm2(x, static_cast<std::size_t>(n));
 #else
   return Eigen::Map<const Eigen::VectorXd>(x, n).stableNorm();
 #endif
@@ -248,7 +248,8 @@ Eigen::MatrixXd absor::calcMatrixN(const Eigen::MatrixXd &S) {
 Eigen::MatrixXd absor::centerWRTcentroid(const Eigen::MatrixXd &pointSet) {
   const auto sum = seams::product::reduction();
   if (sum == seams::product::Reduction::Left || pointSet.rows() == 0) {
-    return pointSet.rowwise() - pointSet.colwise().mean();
+    const Eigen::RowVectorXd centroid = pointSet.colwise().mean();
+    return pointSet.rowwise() - centroid;
   }
   const Columns points(pointSet);
   const int n = static_cast<int>(points.rows());

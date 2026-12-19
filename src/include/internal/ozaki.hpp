@@ -78,6 +78,7 @@ const char *reductionName(Reduction r);
 bool amxAvailable();
 bool vnniAvailable();
 bool rgsafemathAvailable();
+const char *rgsafemathVersion();
 bool reproDotAvailable();
 bool verifyNoFpContraction();
 

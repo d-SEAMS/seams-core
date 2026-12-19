@@ -258,6 +258,8 @@ yds_dep = declare_dependency(
 # taste, not part of its interface.
 install_subdir(
   'include/internal',
+  # Private implementation helpers are not part of the installed headers.
+  exclude_files: ['ring_arithmetic.hpp', 'harmonic_arithmetic.hpp'],
   install_dir: get_option('includedir') / 'seams',
   strip_directory: true)
 

@@ -1160,10 +1160,23 @@ bool rgsafemathAvailable() {
 #endif
 }
 
+const char *rgsafemathVersion() {
+#ifdef SEAMS_HAS_RGSAFEMATH
+  static const std::string version = [] {
+    const auto v = rgsafemath_abi_version();
+    return std::to_string(v.major) + "." + std::to_string(v.minor) + "." +
+           std::to_string(v.patch);
+  }();
+  return version.c_str();
+#else
+  return "disabled";
+#endif
+}
+
 bool reproDotAvailable() {
 #ifdef SEAMS_HAS_RGSAFEMATH
   // Full-exponent products require the extended accumulator.
-  static const auto v = rgsafemath::abi_version();
+  static const auto v = rgsafemath_abi_version();
   return v.major != 0 || v.minor >= 7;
 #else
   return false;
