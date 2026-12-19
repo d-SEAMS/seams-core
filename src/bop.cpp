@@ -331,11 +331,26 @@ void addRealYlm3Scalar(double x, double y, double z, const std::array<double, 4>
   acc[6] += norm[3] * (x * (3.0 * y2 - x2)) * inv;
 }
 
+// Each reduction sees individual harmonics, including the scalar SIMD tail.
+void addOrStoreYlm3(double x, double y, double z, const std::array<double, 4> &norm,
+                    double *acc, double *terms, std::size_t stride, int bond) {
+  if (terms == nullptr) {
+    addRealYlm3Scalar(x, y, z, norm, acc);
+    return;
+  }
+  double v[kRealL3] = {};
+  addRealYlm3Scalar(x, y, z, norm, v);
+  for (int k = 0; k < kRealL3; ++k) {
+    terms[k * stride + bond] = v[k];
+  }
+}
+
 #ifdef SEAMS_BOP_X86
 // Four bonds side by side. Hardware fma is a per-lane instruction; the
 // channels are then added in bond order so the sum matches the scalar loop.
-SEAMS_TARGET("avx2,fma") void realYlm3Accumulate(const double *x, const double *y,
-                                                           const double *z, int nBond, double *acc) {
+SEAMS_TARGET("avx2,fma") void realYlm3Accumulate(
+    const double *x, const double *y, const double *z, int nBond, double *acc,
+    double *terms, std::size_t stride) {
   const auto &norm = normQ3();
   int bond = 0;
   const __m256d zero = _mm256_setzero_pd();
@@ -370,6 +385,10 @@ SEAMS_TARGET("avx2,fma") void realYlm3Accumulate(const double *x, const double *
         _mm256_blendv_pd(zero, _mm256_mul_pd(n3, _mm256_mul_pd(Y, _mm256_mul_pd(_mm256_fmsub_pd(y2, one, _mm256_mul_pd(three, x2)), inv))), live),
         _mm256_blendv_pd(zero, _mm256_mul_pd(n3, _mm256_mul_pd(X, _mm256_mul_pd(_mm256_fmsub_pd(_mm256_mul_pd(three, y2), one, x2), inv))), live)};
     for (int k = 0; k < kRealL3; ++k) {
+      if (terms != nullptr) {
+        _mm256_storeu_pd(terms + k * stride + bond, channel[k]);
+        continue;
+      }
       alignas(32) double lane[4];
       _mm256_store_pd(lane, channel[k]);
       acc[k] += lane[0];
@@ -379,7 +398,7 @@ SEAMS_TARGET("avx2,fma") void realYlm3Accumulate(const double *x, const double *
     }
   }
   for (; bond < nBond; ++bond) {
-    addRealYlm3Scalar(x[bond], y[bond], z[bond], norm, acc);
+    addOrStoreYlm3(x[bond], y[bond], z[bond], norm, acc, terms, stride, bond);
   }
 }
 
@@ -400,7 +419,7 @@ bool hostHasAvx2Fma() {
 double realL3DotScalar(const double *a, const double *b);
 
 void realYlm3Accumulate(const double *x, const double *y, const double *z, int nBond,
-                        double *acc) {
+                         double *acc, double *terms, std::size_t stride) {
   const auto &norm = normQ3();
   int bond = 0;
   const __m128d zero = _mm_setzero_pd();
@@ -435,6 +454,10 @@ void realYlm3Accumulate(const double *x, const double *y, const double *z, int n
         _mm_and_pd(live, _mm_mul_pd(n3, _mm_mul_pd(Y, _mm_mul_pd(_mm_sub_pd(y2, _mm_mul_pd(three, x2)), inv)))),
         _mm_and_pd(live, _mm_mul_pd(n3, _mm_mul_pd(X, _mm_mul_pd(_mm_sub_pd(_mm_mul_pd(three, y2), x2), inv))))};
     for (int k = 0; k < kRealL3; ++k) {
+      if (terms != nullptr) {
+        _mm_storeu_pd(terms + k * stride + bond, channel[k]);
+        continue;
+      }
       alignas(16) double lane[2];
       _mm_store_pd(lane, channel[k]);
       acc[k] += lane[0];
@@ -442,7 +465,7 @@ void realYlm3Accumulate(const double *x, const double *y, const double *z, int n
     }
   }
   for (; bond < nBond; ++bond) {
-    addRealYlm3Scalar(x[bond], y[bond], z[bond], norm, acc);
+    addOrStoreYlm3(x[bond], y[bond], z[bond], norm, acc, terms, stride, bond);
   }
 }
 
@@ -455,10 +478,10 @@ bool hostHasAvx2Fma() { return true; }
 double realL3DotScalar(const double *a, const double *b);
 
 void realYlm3Accumulate(const double *x, const double *y, const double *z, int nBond,
-                        double *acc) {
+                         double *acc, double *terms, std::size_t stride) {
   const auto &norm = normQ3();
   for (int bond = 0; bond < nBond; ++bond) {
-    addRealYlm3Scalar(x[bond], y[bond], z[bond], norm, acc);
+    addOrStoreYlm3(x[bond], y[bond], z[bond], norm, acc, terms, stride, bond);
   }
 }
 
@@ -474,6 +497,71 @@ double realL3DotScalar(const double *a, const double *b) {
   }
   return dot;
 }
+
+// One selection per pass. The real basis stores m = 0 once and one member
+// of each conjugate pair, so the six nonzero-m components have weight two.
+struct L3Arithmetic {
+  const bool simd = hostHasAvx2Fma();
+  const seams::product::Mode product = seams::product::mode();
+  const seams::product::Reduction reduction = seams::product::reduction();
+
+  double dot(const double *a, const double *b) const {
+    if (product == seams::product::Mode::Fp64) {
+      return simd ? realL3Dot(a, b) : realL3DotScalar(a, b);
+    }
+    double weighted[kRealL3];
+    weighted[0] = a[0];
+    for (int k = 1; k < kRealL3; ++k) {
+      weighted[k] = 2.0 * a[k];
+    }
+    return seams::product::realDotValue(weighted, b, kRealL3, product);
+  }
+
+  template <class Near>
+  double evaluate(const Near *neighbours, int count, double *dst) const {
+    if (count == 0) {
+      std::fill_n(dst, kRealL3, 0.0);
+      return 0.0;
+    }
+    const auto stride = static_cast<std::size_t>(count);
+    double acc[kRealL3] = {};
+    double local[kRealL3 * 16];
+    std::unique_ptr<double[]> overflow;
+    double *terms = nullptr;
+    if (reduction != seams::product::Reduction::Left) {
+      if (count > 16) {
+        overflow.reset(new double[kRealL3 * stride]);
+      }
+      terms = overflow ? overflow.get() : local;
+    }
+    if (simd) {
+      for (int j = 0; j < count;) {
+        double xs[4], ys[4], zs[4];
+        const int batch = std::min(4, count - j);
+        for (int k = 0; k < batch; ++k) {
+          xs[k] = neighbours[j + k].x;
+          ys[k] = neighbours[j + k].y;
+          zs[k] = neighbours[j + k].z;
+        }
+        realYlm3Accumulate(xs, ys, zs, batch, acc, terms ? terms + j : nullptr, stride);
+        j += batch;
+      }
+    } else {
+      const auto &norm = normQ3();
+      for (int j = 0; j < count; ++j) {
+        const auto &p = neighbours[j];
+        addOrStoreYlm3(p.x, p.y, p.z, norm, acc, terms, stride, j);
+      }
+    }
+    if (terms != nullptr) {
+      for (int k = 0; k < kRealL3; ++k) {
+        acc[k] = seams::product::reduce(terms + k * stride, count, reduction);
+      }
+    }
+    std::copy_n(acc, kRealL3, dst);
+    return dot(acc, acc);
+  }
+};
 
 /**
  * @details Selects the neighbours CHILL and CHILL+ are defined over.
@@ -808,7 +896,7 @@ std::complex<double> sph::lookupTableQ6(int m, std::array<double, 2> angles) {
  *  and getCorrelPlus call this with the CHILL and CHILL+ water rules; other
  *  materials pass their own registered rules.
  */
-static void classifyBondsLeftFp64(
+static void classifyBondsReal(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &nList, const chill::BondClassifier &rule,
     bool isSlice, const std::vector<int> *csrOff = nullptr,
@@ -829,11 +917,13 @@ static void classifyBondsLeftFp64(
       false;
 #endif
   int maxId = 0;
+  if (csrOff == nullptr) {
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel for schedule(static) reduction(max : maxId) if (wide)
 #endif
-  for (int i = 0; i < nop; i++) {
-    maxId = std::max(maxId, yCloud.pts[static_cast<std::size_t>(i)].atomID);
+    for (int i = 0; i < nop; i++) {
+      maxId = std::max(maxId, yCloud.pts[static_cast<std::size_t>(i)].atomID);
+    }
   }
   const bool denseIds = maxId > 0 && maxId < nop * 4;
   std::vector<int> idToIndex;
@@ -905,7 +995,7 @@ static void classifyBondsLeftFp64(
     flat.assign(static_cast<std::size_t>(flatAt[static_cast<std::size_t>(nop)]), -1);
   }
 
-  const bool useAvx = hostHasAvx2Fma();
+  const L3Arithmetic arithmetic;
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel for schedule(static) if (nop >= 16384 && omp_get_max_threads() > 1)
@@ -951,7 +1041,7 @@ static void classifyBondsLeftFp64(
         ++nCand;
       };
       if (csrOff != nullptr && csrCols != nullptr &&
-          static_cast<int>(csrOff->size()) > iatom) {
+          static_cast<int>(csrOff->size()) > iatom + 1) {
         const int a = (*csrOff)[static_cast<std::size_t>(iatom)];
         const int b = (*csrOff)[static_cast<std::size_t>(iatom) + 1];
         for (int k = a; k < b; ++k) {
@@ -970,37 +1060,17 @@ static void classifyBondsLeftFp64(
       }
       std::partial_sort(candidates, candidates + keep, candidates + nCand);
       nkeep[static_cast<std::size_t>(iatom)] = keep;
-      double acc[kRealL3] = {};
-      for (int j = 0; j < keep;) {
-        double xs[4];
-        double ys[4];
-        double zs[4];
-        int batch = 0;
-        for (; batch < 4 && j < keep; ++j, ++batch) {
-          const int jatom = candidates[j].jatom;
-          if (fixedKeep) {
-            chosen[static_cast<std::size_t>(iatom) * static_cast<std::size_t>(keepMax) +
-                   static_cast<std::size_t>(j)] = jatom;
-          } else {
-            flat[static_cast<std::size_t>(flatAt[static_cast<std::size_t>(iatom)] + j)] = jatom;
-          }
-          xs[batch] = candidates[j].x;
-          ys[batch] = candidates[j].y;
-          zs[batch] = candidates[j].z;
-        }
-        if (useAvx) {
-          realYlm3Accumulate(xs, ys, zs, batch, acc);
+      for (int j = 0; j < keep; ++j) {
+        const int jatom = candidates[j].jatom;
+        if (fixedKeep) {
+          chosen[static_cast<std::size_t>(iatom) * static_cast<std::size_t>(keepMax) +
+                 static_cast<std::size_t>(j)] = jatom;
         } else {
-          for (int item = 0; item < batch; ++item) {
-            addRealYlm3Scalar(xs[item], ys[item], zs[item], normQ3(), acc);
-          }
+          flat[static_cast<std::size_t>(flatAt[static_cast<std::size_t>(iatom)] + j)] = jatom;
         }
       }
       double *dst = qAtom + static_cast<std::size_t>(iatom) * kRealL3;
-      for (int channel = 0; channel < kRealL3; ++channel) {
-        dst[channel] = acc[channel];
-      }
-      qNorm[static_cast<std::size_t>(iatom)] = useAvx ? realL3Dot(acc, acc) : realL3DotScalar(acc, acc);
+      qNorm[static_cast<std::size_t>(iatom)] = arithmetic.evaluate(candidates, keep, dst);
     });
   }
   errors.rethrow();
@@ -1035,7 +1105,7 @@ static void classifyBondsLeftFp64(
           continue;
         }
         const double *qJ = qAtom + static_cast<std::size_t>(jatom) * kRealL3;
-        const double dot = useAvx ? realL3Dot(qI, qJ) : realL3DotScalar(qI, qJ);
+        const double dot = arithmetic.dot(qI, qJ);
         const double cij = correlationOf(dot, normI, qNorm[static_cast<std::size_t>(jatom)]);
         molSys::Result temp_cij;
         temp_cij.c_value = cij;
@@ -1058,162 +1128,7 @@ void chill::classifyBonds(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &nList, const chill::BondClassifier &rule,
     bool isSlice, bool closed) {
-  // Left-to-right fp64 is the path CHILL and CHILL+ run on. A different
-  // product reduction or a non-fp64 dot product keeps the pairwise sum.
-  if (seams::product::reduction() == seams::product::Reduction::Left &&
-      seams::product::mode() == seams::product::Mode::Fp64) {
-    classifyBondsLeftFp64(yCloud, nList, rule, isSlice, nullptr, nullptr, closed);
-    return;
-  }
-  constexpr int l = 3;
-  constexpr int nM = 2 * l + 1;
-  constexpr int qStride = 2 * nM;
-  const int nop = yCloud.nop;
-  const seams::product::Mode prodMode = seams::product::mode();
-  const seams::product::Reduction redMode = seams::product::reduction();
-  const bool pairwiseQlm = redMode != seams::product::Reduction::Left;
-
-  for (auto &point : yCloud.pts) {
-    point.c_ij.clear();
-  }
-
-  // q is [Re(q_{-l..l}), Im(q_{-l..l})]. Neighbour lists are kept so the
-  // bond loop does not build them again.
-  std::vector<double> qFlat(static_cast<std::size_t>(nop) * static_cast<std::size_t>(qStride), 0.0);
-  std::vector<double> qNorm(static_cast<std::size_t>(nop), 0.0);
-  std::vector<std::vector<int>> nearest(static_cast<std::size_t>(nop));
-
-  seams::RegionErrors errors;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel if (nop >= 2048 && omp_get_max_threads() > 1)
-#endif
-  {
-    std::vector<std::complex<double>> yl(static_cast<std::size_t>(nM));
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp for schedule(static)
-#endif
-    for (int iatom = 0; iatom < nop; iatom++) {
-      errors.run([&] {
-        if (static_cast<std::size_t>(iatom) >= nList.size()) {
-          return;
-        }
-        nearest[static_cast<std::size_t>(iatom)] = nearestNeighbourIndices(
-            yCloud, nList, iatom, rule.coordinationNumber);
-        const std::vector<int> &nearestI = nearest[static_cast<std::size_t>(iatom)];
-        const int nnum = static_cast<int>(nearestI.size());
-        double reAcc[7] = {};
-        double imAcc[7] = {};
-        auto harm = [&](int jatomIndex) {
-          const std::array<double, 3> delta = gen::relDist(yCloud, iatom, jatomIndex);
-          const std::array<double, 2> angles = sph::radialCoord(delta);
-          sph::spheriHarmoInto(l, angles, yl);
-        };
-        if (pairwiseQlm && nnum > 0) {
-          std::complex<double> stackY[32 * 7];
-          std::vector<std::complex<double>> heapY;
-          std::complex<double> *stored = stackY;
-          if (nnum > 32) {
-            heapY.resize(static_cast<std::size_t>(nnum) * static_cast<std::size_t>(nM));
-            stored = heapY.data();
-          }
-          for (int j = 0; j < nnum; j++) {
-            harm(nearestI[static_cast<std::size_t>(j)]);
-            for (int m = 0; m < nM; m++) {
-              stored[static_cast<std::size_t>(j) * static_cast<std::size_t>(nM) +
-                     static_cast<std::size_t>(m)] = yl[static_cast<std::size_t>(m)];
-            }
-          }
-          double qlmRe[32];
-          double qlmIm[32];
-          std::vector<double> heapRe;
-          std::vector<double> heapIm;
-          double *reRow = qlmRe;
-          double *imRow = qlmIm;
-          if (nnum > 32) {
-            heapRe.resize(static_cast<std::size_t>(nnum));
-            heapIm.resize(static_cast<std::size_t>(nnum));
-            reRow = heapRe.data();
-            imRow = heapIm.data();
-          }
-          for (int m = 0; m < nM; m++) {
-            for (int j = 0; j < nnum; j++) {
-              const std::complex<double> &z =
-                  stored[static_cast<std::size_t>(j) * static_cast<std::size_t>(nM) +
-                         static_cast<std::size_t>(m)];
-              reRow[j] = z.real();
-              imRow[j] = z.imag();
-            }
-            reAcc[m] = seams::product::reduce(reRow, nnum, redMode);
-            imAcc[m] = seams::product::reduce(imRow, nnum, redMode);
-          }
-        } else {
-          for (int j = 0; j < nnum; j++) {
-            harm(nearestI[static_cast<std::size_t>(j)]);
-            for (int m = 0; m < nM; m++) {
-              reAcc[m] += yl[static_cast<std::size_t>(m)].real();
-              imAcc[m] += yl[static_cast<std::size_t>(m)].imag();
-            }
-          }
-        }
-        if (nnum > 0) {
-          double *qRow = qFlat.data() +
-                         static_cast<std::size_t>(iatom) * static_cast<std::size_t>(qStride);
-          const double inv = 1.0 / static_cast<double>(nnum);
-          for (int m = 0; m < nM; m++) {
-            qRow[m] = reAcc[m] * inv;
-            qRow[nM + m] = imAcc[m] * inv;
-          }
-          qNorm[static_cast<std::size_t>(iatom)] =
-              seams::product::realDotValue(qRow, qRow, qStride, prodMode);
-        }
-      });
-    }
-  }
-  errors.rethrow();
-
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (nop >= 2048 && omp_get_max_threads() > 1)
-#endif
-  for (int iatom = 0; iatom < nop; iatom++) {
-    errors.run([&] {
-      if (isSlice && !yCloud.pts[static_cast<std::size_t>(iatom)].inSlice) {
-        return;
-      }
-      const std::vector<int> &nearestBonds = nearest[static_cast<std::size_t>(iatom)];
-      auto &bonds = yCloud.pts[static_cast<std::size_t>(iatom)].c_ij;
-      bonds.reserve(nearestBonds.size());
-      const double *qI =
-          qFlat.data() + static_cast<std::size_t>(iatom) * static_cast<std::size_t>(qStride);
-      const double normI = qNorm[static_cast<std::size_t>(iatom)];
-      for (const int jatomIndex : nearestBonds) {
-        if (jatomIndex < 0 || jatomIndex >= nop) {
-          continue;
-        }
-        const double *qJ = qFlat.data() + static_cast<std::size_t>(jatomIndex) *
-                                              static_cast<std::size_t>(qStride);
-        // Re(qI . conj(qJ)) = sum_m (reI*reJ + imI*imJ).
-        const double numVal =
-            seams::product::realDotValue(qI, qJ, qStride, prodMode);
-        const double normJ = qNorm[static_cast<std::size_t>(jatomIndex)];
-        const double prod = normI * normJ;
-        double cij_real = 0.0;
-        if (normI > kCancelledShell && normJ > kCancelledShell && prod > 0.0) {
-          const double denom = std::sqrt(prod);
-          if (denom > 0.0) {
-            cij_real = numVal / denom;
-            if (!std::isfinite(cij_real)) {
-              cij_real = 0.0;
-            }
-          }
-        }
-        molSys::Result temp_cij;
-        temp_cij.c_value = cij_real;
-        temp_cij.classifier = chill::classifyBond(cij_real, rule, closed);
-        bonds.push_back(temp_cij);
-      }
-    });
-  }
-  errors.rethrow();
+  classifyBondsReal(yCloud, nList, rule, isSlice, nullptr, nullptr, closed);
 }
 
 chill::BondClassifier chill::chillRule() { return {-0.8, -0.2, -0.05, 4}; }
@@ -1569,8 +1484,7 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
   const double hx = 0.5 * Lx;
   const double hy = 0.5 * Ly;
   const double hz = 0.5 * Lz;
-  const auto &norm = normQ3();
-  const bool useAvx = hostHasAvx2Fma();
+  const L3Arithmetic arithmetic;
   const chill::BondClassifier rule = chill::chillPlusRule();
   const auto tWalk = std::chrono::steady_clock::now();
   seams::RegionErrors errors;
@@ -1681,30 +1595,11 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
         sortNearest(best, keep);
       }
       scratch.nkeep[static_cast<std::size_t>(i)] = keep + (shell << 8);
-      double xs[4], ys[4], zs[4];
       for (int s = 0; s < keep; s++) {
         scratch.chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] = best[s].j;
-        xs[s] = best[s].x;
-        ys[s] = best[s].y;
-        zs[s] = best[s].z;
-      }
-      double acc[kRealL3] = {};
-      if (keep > 0) {
-        if (useAvx) {
-          realYlm3Accumulate(xs, ys, zs, keep, acc);
-        } else {
-          for (int s = 0; s < keep; s++) {
-            addRealYlm3Scalar(xs[s], ys[s], zs[s], norm, acc);
-          }
-        }
       }
       double *dst = scratch.q.data() + static_cast<std::size_t>(i) * kRealL3;
-      for (int c = 0; c < kRealL3; c++) {
-        dst[c] = acc[c];
-      }
-      const double hnorm = useAvx ? realL3Dot(acc, acc) : realL3DotScalar(acc, acc);
-      scratch.qn[static_cast<std::size_t>(i)] = hnorm;
-      scratch.nkeep[static_cast<std::size_t>(i)] = keep + (shell << 8);
+      scratch.qn[static_cast<std::size_t>(i)] = arithmetic.evaluate(best, keep, dst);
     });
   }
   errors.rethrow();
@@ -1734,7 +1629,7 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
         const int j =
             scratch.chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)];
         const double *qj = scratch.q.data() + static_cast<std::size_t>(j) * kRealL3;
-        const double dot = useAvx ? realL3Dot(qi, qj) : realL3DotScalar(qi, qj);
+        const double dot = arithmetic.dot(qi, qj);
         molSys::Result bond;
         bond.c_value = correlationOf(dot, ni, scratch.qn[static_cast<std::size_t>(j)]);
         bond.classifier = chill::classifyBond(bond.c_value, rule);
@@ -1921,8 +1816,7 @@ bool chill::q4q6ChillPlus(
   constexpr double pi = 3.14159265358979323846;
   const double pre4 = 4.0 * pi / 9.0;
   const double pre6 = 4.0 * pi / 13.0;
-  const bool useAvx = hostHasAvx2Fma();
-  const auto &norm = normQ3();
+  const L3Arithmetic arithmetic;
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel for schedule(static) if (parallel)
@@ -2068,23 +1962,11 @@ bool chill::q4q6ChillPlus(
         std::copy_n(acc4, 18, qlm4.data() + static_cast<std::size_t>(i) * 18);
         std::copy_n(acc6, 26, qlm6.data() + static_cast<std::size_t>(i) * 26);
       }
-      double bx[4], by[4], bz[4];
       for (int s = 0; s < keep; ++s) {
         chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] = best[s].j;
-        bx[s] = best[s].x;
-        by[s] = best[s].y;
-        bz[s] = best[s].z;
-      }
-      double acc[kRealL3] = {};
-      if (keep > 0) {
-        if (useAvx) realYlm3Accumulate(bx, by, bz, keep, acc);
-        else {
-          for (int s = 0; s < keep; ++s) addRealYlm3Scalar(bx[s], by[s], bz[s], norm, acc);
-        }
       }
       double *dst = q3.data() + static_cast<std::size_t>(i) * kRealL3;
-      for (int c = 0; c < kRealL3; ++c) dst[c] = acc[c];
-      qn[static_cast<std::size_t>(i)] = useAvx ? realL3Dot(acc, acc) : realL3DotScalar(acc, acc);
+      qn[static_cast<std::size_t>(i)] = arithmetic.evaluate(best, keep, dst);
     });
   }
   errors.rethrow();
@@ -2130,7 +2012,7 @@ bool chill::q4q6ChillPlus(
       for (int s = 0; s < keep; ++s) {
         const int j = chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)];
         const double *qj = q3.data() + static_cast<std::size_t>(j) * kRealL3;
-        const double dot = useAvx ? realL3Dot(qi, qj) : realL3DotScalar(qi, qj);
+        const double dot = arithmetic.dot(qi, qj);
         molSys::Result bond;
         bond.c_value = correlationOf(dot, ni, qn[static_cast<std::size_t>(j)]);
         bond.classifier = chill::classifyBond(bond.c_value, rule);
@@ -2489,8 +2371,7 @@ bool chill::chillPlusPublishedCutoff(
   }
   const auto tCsr = std::chrono::steady_clock::now();
   const gen::FracBox frame = gen::makeFracBox(yCloud);
-  const auto &norm = normQ3();
-  const bool useAvx = hostHasAvx2Fma();
+  const L3Arithmetic arithmetic;
   const chill::BondClassifier rule = chill::chillPlusRule();
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
@@ -2551,30 +2432,12 @@ bool chill::chillPlusPublishedCutoff(
         std::partial_sort(near, near + keep, near + shell);
       }
       scratch.nkeep[static_cast<std::size_t>(i)] = keep;
-      double xs[4], ys[4], zs[4];
       for (int s = 0; s < keep; s++) {
         scratch.chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] =
             near[static_cast<std::size_t>(s)].j;
-        xs[s] = near[static_cast<std::size_t>(s)].x;
-        ys[s] = near[static_cast<std::size_t>(s)].y;
-        zs[s] = near[static_cast<std::size_t>(s)].z;
-      }
-      double acc[kRealL3] = {};
-      if (keep > 0) {
-        if (useAvx) {
-          realYlm3Accumulate(xs, ys, zs, keep, acc);
-        } else {
-          for (int s = 0; s < keep; s++) {
-            addRealYlm3Scalar(xs[s], ys[s], zs[s], norm, acc);
-          }
-        }
       }
       double *dst = scratch.q.data() + static_cast<std::size_t>(i) * kRealL3;
-      for (int c = 0; c < kRealL3; c++) {
-        dst[c] = acc[c];
-      }
-      scratch.qn[static_cast<std::size_t>(i)] =
-          useAvx ? realL3Dot(acc, acc) : realL3DotScalar(acc, acc);
+      scratch.qn[static_cast<std::size_t>(i)] = arithmetic.evaluate(near, keep, dst);
     });
   }
   errors.rethrow();
@@ -2594,7 +2457,7 @@ bool chill::chillPlusPublishedCutoff(
         const int j =
             scratch.chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)];
         const double *qj = scratch.q.data() + static_cast<std::size_t>(j) * kRealL3;
-        const double dot = useAvx ? realL3Dot(qi, qj) : realL3DotScalar(qi, qj);
+        const double dot = arithmetic.dot(qi, qj);
         molSys::Result bond;
         bond.c_value = correlationOf(dot, ni, scratch.qn[static_cast<std::size_t>(j)]);
         bond.classifier = chill::classifyBond(bond.c_value, rule);
@@ -2688,26 +2551,7 @@ void chill::classifyBondsCsr(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<int> &offsets, const std::vector<int> &cols,
     const chill::BondClassifier &rule, bool isSlice) {
-  const std::vector<std::vector<int>> none;
-  if (seams::product::reduction() == seams::product::Reduction::Left &&
-      seams::product::mode() == seams::product::Mode::Fp64) {
-    classifyBondsLeftFp64(yCloud, none, rule, isSlice, &offsets, &cols);
-    return;
-  }
-  std::vector<std::vector<int>> rows(static_cast<std::size_t>(yCloud.nop));
-  for (int i = 0; i < yCloud.nop && i + 1 < static_cast<int>(offsets.size()); ++i) {
-    rows[static_cast<std::size_t>(i)].push_back(
-        yCloud.pts[static_cast<std::size_t>(i)].atomID);
-    for (int k = offsets[static_cast<std::size_t>(i)];
-         k < offsets[static_cast<std::size_t>(i) + 1]; ++k) {
-      const int j = cols[static_cast<std::size_t>(k)];
-      if (j >= 0 && j < yCloud.nop) {
-        rows[static_cast<std::size_t>(i)].push_back(
-            yCloud.pts[static_cast<std::size_t>(j)].atomID);
-      }
-    }
-  }
-  classifyBonds(yCloud, rows, rule, isSlice);
+  classifyBondsReal(yCloud, {}, rule, isSlice, &offsets, &cols);
 }
 
 int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
@@ -2718,8 +2562,7 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
     return 0;
   }
   const gen::FracBox frame = gen::makeFracBox(yCloud);
-  const bool useAvx = hostHasAvx2Fma();
-  const auto &norm = normQ3();
+  const L3Arithmetic arithmetic;
   const chill::BondClassifier rule = chill::chillPlusRule();
   std::vector<double> q(static_cast<std::size_t>(n) * kRealL3, 0.0);
   std::vector<double> qn(static_cast<std::size_t>(n), 0.0);
@@ -2777,28 +2620,11 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
         }
         shell[static_cast<std::size_t>(i)] = nShell;
         nkeep[static_cast<std::size_t>(i)] = keep;
-        double xs[4], ys[4], zs[4];
         for (int s = 0; s < keep; ++s) {
           chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] = best[s].j;
-          xs[s] = best[s].x;
-          ys[s] = best[s].y;
-          zs[s] = best[s].z;
-        }
-        double acc[kRealL3] = {};
-        if (keep > 0) {
-          if (useAvx) {
-            realYlm3Accumulate(xs, ys, zs, keep, acc);
-          } else {
-            for (int s = 0; s < keep; ++s) {
-              addRealYlm3Scalar(xs[s], ys[s], zs[s], norm, acc);
-            }
-          }
         }
         double *dst = q.data() + static_cast<std::size_t>(i) * kRealL3;
-        for (int c = 0; c < kRealL3; ++c) {
-          dst[c] = acc[c];
-        }
-        qn[static_cast<std::size_t>(i)] = useAvx ? realL3Dot(acc, acc) : realL3DotScalar(acc, acc);
+        qn[static_cast<std::size_t>(i)] = arithmetic.evaluate(best, keep, dst);
       }
     } else if (stage == 1) {
       for (int i = lo; i < hi; ++i) {
@@ -2814,7 +2640,7 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
           const int j = chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)];
           const double *qj = q.data() + static_cast<std::size_t>(j) * kRealL3;
           const double c_value =
-              correlationOf(useAvx ? realL3Dot(qi, qj) : realL3DotScalar(qi, qj), ni,
+              correlationOf(arithmetic.dot(qi, qj), ni,
                             qn[static_cast<std::size_t>(j)]);
           const auto classifier = chill::classifyBond(c_value, rule);
           kind[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] =
@@ -2906,8 +2732,7 @@ int chill::chillPlusOvitoFromCsr(molSys::PointCloud<molSys::Point<double>, doubl
     return 0;
   }
   const gen::FracBox frame = gen::makeFracBox(yCloud);
-  const bool useAvx = hostHasAvx2Fma();
-  const auto &norm = normQ3();
+  const L3Arithmetic arithmetic;
   const chill::BondClassifier rule = chill::chillPlusRule();
   // Reused across calls. Every slot a later loop reads is written below.
   struct Scratch {
@@ -2969,33 +2794,13 @@ int chill::chillPlusOvitoFromCsr(molSys::PointCloud<molSys::Point<double>, doubl
         return;
       }
       std::sort(candidates, candidates + nCand);
-      double acc[kRealL3] = {};
-      int filled = 0;
-      double xs[4], ys[4], zs[4];
-      for (int s = 0; s < nCand; ++s) {
-        if (nCand == 4) {
+      if (nCand == 4) {
+        for (int s = 0; s < nCand; ++s) {
           chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] = candidates[s].j;
-        }
-        xs[filled] = candidates[s].x;
-        ys[filled] = candidates[s].y;
-        zs[filled] = candidates[s].z;
-        ++filled;
-        if (filled == 4 || s + 1 == nCand) {
-          if (useAvx) {
-            realYlm3Accumulate(xs, ys, zs, filled, acc);
-          } else {
-            for (int item = 0; item < filled; ++item) {
-              addRealYlm3Scalar(xs[item], ys[item], zs[item], norm, acc);
-            }
-          }
-          filled = 0;
         }
       }
       double *dst = q.data() + static_cast<std::size_t>(i) * kRealL3;
-      for (int c = 0; c < kRealL3; ++c) {
-        dst[c] = acc[c];
-      }
-      qn[static_cast<std::size_t>(i)] = useAvx ? realL3Dot(acc, acc) : realL3DotScalar(acc, acc);
+      qn[static_cast<std::size_t>(i)] = arithmetic.evaluate(candidates, nCand, dst);
     });
   }
   errors.rethrow();
@@ -3018,7 +2823,7 @@ int chill::chillPlusOvitoFromCsr(molSys::PointCloud<molSys::Point<double>, doubl
       const int j = chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)];
       const double *qj = q.data() + static_cast<std::size_t>(j) * kRealL3;
       const double c_value =
-          correlationOf(useAvx ? realL3Dot(qi, qj) : realL3DotScalar(qi, qj), ni,
+          correlationOf(arithmetic.dot(qi, qj), ni,
                         qn[static_cast<std::size_t>(j)]);
       const auto classifier = chill::classifyBond(c_value, rule, false);
       if (classifier == molSys::bond_type::staggered) {
@@ -3055,8 +2860,7 @@ int chill::chillFromCsr(molSys::PointCloud<molSys::Point<double>, double> &yClou
     return 0;
   }
   const gen::FracBox frame = gen::makeFracBox(yCloud);
-  const bool useAvx = hostHasAvx2Fma();
-  const auto &norm = normQ3();
+  const L3Arithmetic arithmetic;
   const chill::BondClassifier rule = chill::chillRule();
   const int keepMax = rule.coordinationNumber > 0 ? rule.coordinationNumber : 4;
   std::vector<double> q(static_cast<std::size_t>(n) * kRealL3, 0.0);
@@ -3110,32 +2914,12 @@ int chill::chillFromCsr(molSys::PointCloud<molSys::Point<double>, double> &yClou
       }
       std::partial_sort(candidates, candidates + keep, candidates + nCand);
       nkeep[static_cast<std::size_t>(i)] = keep;
-      double xs[4], ys[4], zs[4];
-      int filled = 0;
-      double acc[kRealL3] = {};
       for (int s = 0; s < keep; ++s) {
         chosen[static_cast<std::size_t>(i) * static_cast<std::size_t>(keepMax) +
                static_cast<std::size_t>(s)] = candidates[s].j;
-        xs[filled] = candidates[s].x;
-        ys[filled] = candidates[s].y;
-        zs[filled] = candidates[s].z;
-        ++filled;
-        if (filled == 4 || s + 1 == keep) {
-          if (useAvx) {
-            realYlm3Accumulate(xs, ys, zs, filled, acc);
-          } else {
-            for (int item = 0; item < filled; ++item) {
-              addRealYlm3Scalar(xs[item], ys[item], zs[item], norm, acc);
-            }
-          }
-          filled = 0;
-        }
       }
       double *dst = q.data() + static_cast<std::size_t>(i) * kRealL3;
-      for (int c = 0; c < kRealL3; ++c) {
-        dst[c] = acc[c];
-      }
-      qn[static_cast<std::size_t>(i)] = useAvx ? realL3Dot(acc, acc) : realL3DotScalar(acc, acc);
+      qn[static_cast<std::size_t>(i)] = arithmetic.evaluate(candidates, keep, dst);
     });
   }
   errors.rethrow();
@@ -3151,7 +2935,7 @@ int chill::chillFromCsr(molSys::PointCloud<molSys::Point<double>, double> &yClou
                            static_cast<std::size_t>(s)];
       const double *qj = q.data() + static_cast<std::size_t>(j) * kRealL3;
       const double c_value =
-          correlationOf(useAvx ? realL3Dot(qi, qj) : realL3DotScalar(qi, qj), ni,
+          correlationOf(arithmetic.dot(qi, qj), ni,
                         qn[static_cast<std::size_t>(j)]);
       kind[static_cast<std::size_t>(i) * static_cast<std::size_t>(keepMax) +
            static_cast<std::size_t>(s)] =
@@ -3846,7 +3630,7 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
     xyz[static_cast<std::size_t>(i)] = {p.x, p.y, p.z};
   }
   const gen::FracBox frame = gen::makeFracBox(yCloud);
-  const bool useAvx = hostHasAvx2Fma();
+  const L3Arithmetic arithmetic;
   const bool fixedKeep = keepMax > 0;
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
@@ -3904,35 +3688,16 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
       }
       std::partial_sort(candidates, candidates + keep, candidates + nCand);
       order.nkeep[static_cast<std::size_t>(iatom)] = keep;
-      double acc[kRealL3] = {};
-      for (int j = 0; j < keep;) {
-        double xs[4], ys[4], zs[4];
-        int batch = 0;
-        for (; batch < 4 && j < keep; ++j, ++batch) {
-          if (fixedKeep) {
-            order.chosen[static_cast<std::size_t>(iatom) * static_cast<std::size_t>(keepMax) +
-                         static_cast<std::size_t>(j)] = candidates[j].jatom;
-          } else {
-            order.rows[static_cast<std::size_t>(iatom)].push_back(candidates[j].jatom);
-          }
-          xs[batch] = candidates[j].x;
-          ys[batch] = candidates[j].y;
-          zs[batch] = candidates[j].z;
-        }
-        if (useAvx) {
-          realYlm3Accumulate(xs, ys, zs, batch, acc);
+      for (int j = 0; j < keep; ++j) {
+        if (fixedKeep) {
+          order.chosen[static_cast<std::size_t>(iatom) * static_cast<std::size_t>(keepMax) +
+                       static_cast<std::size_t>(j)] = candidates[j].jatom;
         } else {
-          for (int item = 0; item < batch; ++item) {
-            addRealYlm3Scalar(xs[item], ys[item], zs[item], normQ3(), acc);
-          }
+          order.rows[static_cast<std::size_t>(iatom)].push_back(candidates[j].jatom);
         }
       }
       double *dst = order.q.data() + static_cast<std::size_t>(iatom) * kRealL3;
-      for (int channel = 0; channel < kRealL3; ++channel) {
-        dst[channel] = acc[channel];
-      }
-      order.norm[static_cast<std::size_t>(iatom)] =
-          useAvx ? realL3Dot(acc, acc) : realL3DotScalar(acc, acc);
+      order.norm[static_cast<std::size_t>(iatom)] = arithmetic.evaluate(candidates, keep, dst);
     });
   }
   errors.rethrow();
@@ -3951,7 +3716,7 @@ void chill::correlFromOrder(molSys::PointCloud<molSys::Point<double>, double> &y
                             const std::vector<char> *which, bool closed) {
   const int nop = yCloud.nop;
   const int keepMax = order.keepMax;
-  const bool useAvx = hostHasAvx2Fma();
+  const L3Arithmetic arithmetic;
   const auto neighbourAt = [&](int atom, int slot) {
     if (keepMax > 0) {
       return order.chosen[static_cast<std::size_t>(atom) * static_cast<std::size_t>(keepMax) +
@@ -3987,7 +3752,7 @@ void chill::correlFromOrder(molSys::PointCloud<molSys::Point<double>, double> &y
           continue;
         }
         const double *qJ = order.q.data() + static_cast<std::size_t>(jatom) * kRealL3;
-        const double dot = useAvx ? realL3Dot(qI, qJ) : realL3DotScalar(qI, qJ);
+        const double dot = arithmetic.dot(qI, qJ);
         const double cij =
             correlationOf(dot, normI, order.norm[static_cast<std::size_t>(jatom)]);
         molSys::Result temp;
