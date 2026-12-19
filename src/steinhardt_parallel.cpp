@@ -417,7 +417,7 @@ void qlmOneAtomReduced(int iatom, int orderL, const double *dr, const int *offse
       ys[count] = y;
       zs[count++] = z;
     }
-    double *dst = qlm + static_cast<std::size_t>(iatom) * width;
+    double *dst = qlm + static_cast<std::ptrdiff_t>(iatom) * width;
     std::fill_n(dst, width, 0.0);
     if (count > 0) {
       seams::ylm::ylm12AddBonds(xs, ys, zs, count, dst, true);
@@ -434,7 +434,7 @@ void qlmOneAtomReduced(int iatom, int orderL, const double *dr, const int *offse
   double *rows = overflow ? overflow.get() : local;
   int count = 0;
   for (int p = begin; p < end; ++p) {
-    double *dst = rows + static_cast<std::size_t>(count) * width;
+    double *dst = rows + static_cast<std::ptrdiff_t>(count) * width;
     std::fill_n(dst, width, 0.0);
     if (orderL == 12) {
       qlmAddBond12(dr[3 * p], dr[3 * p + 1], dr[3 * p + 2], dst, 0, count);
@@ -443,8 +443,8 @@ void qlmOneAtomReduced(int iatom, int orderL, const double *dr, const int *offse
                                     dst, 0, nComp, count);
     }
   }
-  math.mean(qlm + static_cast<std::size_t>(iatom) * width, width, count,
-            [&](int k) { return rows + static_cast<std::size_t>(k) * width; });
+  math.mean(qlm + static_cast<std::ptrdiff_t>(iatom) * width, width, count,
+            [&](int k) { return rows + static_cast<std::ptrdiff_t>(k) * width; });
 }
 
 // Degrees four and six share the Cartesian evaluation for every reduction.
@@ -622,7 +622,7 @@ void runPass2(const NeighbourCSR &g, int orderL, int begin, int end,
                                      g.cols.data(), ql.data(), qlBar.data());
         return;
       }
-      const auto *row = qlm.data() + static_cast<std::size_t>(i) * width;
+      const auto *row = qlm.data() + static_cast<std::ptrdiff_t>(i) * width;
       ql[static_cast<std::size_t>(i)] = std::sqrt(prefactor * math.power(row, width));
       const int j0 = g.offsets[static_cast<size_t>(i)];
       const int j1 = g.offsets[static_cast<size_t>(i) + 1];

@@ -2648,7 +2648,7 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
           const auto classifier = chill::classifyBond(value, rule);
           staggered += classifier == molSys::bond_type::staggered;
           eclipsed += classifier == molSys::bond_type::eclipsed;
-          if (bonds) (*bonds)[s] = {classifier, value};
+          if (bonds) (*bonds)[static_cast<std::size_t>(s)] = {classifier, value};
         };
 #ifdef SEAMS_HAS_RGSAFEMATH
         // Interleave four independent Dot2 chains in channel order. Each
@@ -3241,7 +3241,7 @@ chill::getq6(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     if (math.mode != seams::product::Mode::Fp64)
       return seams::product::realDotValue(a.data(), b.data(), width, math.mode);
     double total = 0.0;
-    for (int m = 0; m < width; m += 2)
+    for (std::size_t m = 0; m < width; m += 2)
       total += a[m] * b[m] + a[m + 1] * b[m + 1];
     return total;
   };
@@ -3258,7 +3258,7 @@ chill::getq6(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     Row terms[coordination];
     int used = 0;
     for (const int j : nearest) {
-      shell.neighbours[shell.count++] = j;
+      shell.neighbours[static_cast<std::size_t>(shell.count++)] = j;
       const auto delta = gen::relDist(yCloud, static_cast<int>(i), j);
       const double r = std::sqrt(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]);
       if (!(r > 0.0)) continue;
@@ -3266,12 +3266,13 @@ chill::getq6(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
       const std::array<double, 2> angles{std::atan2(delta[0], delta[1]), std::acos(cosTheta)};
       sph::spheriHarmoInto(l, angles, yl);
       auto &term = terms[used++];
-      for (int m = 0; m < 2 * l + 1; ++m) {
+      for (std::size_t m = 0; m < 2 * l + 1; ++m) {
         term[2 * m] = yl[m].real();
         term[2 * m + 1] = yl[m].imag();
       }
     }
-    math.mean(shell.q.data(), width, used, [&](int k) { return terms[k].data(); });
+    math.mean<coordination>(shell.q.data(), width, used,
+                            [&](int k) { return terms[k].data(); });
     shell.norm = inner(shell.q, shell.q);
   }
 
@@ -3281,7 +3282,7 @@ chill::getq6(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     if (!a.count) continue;
     double correlations[coordination];
     for (int k = 0; k < a.count; ++k) {
-      const auto &b = shells[static_cast<std::size_t>(a.neighbours[k])];
+      const auto &b = shells[static_cast<std::size_t>(a.neighbours[static_cast<std::size_t>(k)])];
       const double denom = std::sqrt(a.norm * b.norm);
       correlations[k] = denom > 0.0 ? inner(a.q, b.q) / denom : 0.0;
     }

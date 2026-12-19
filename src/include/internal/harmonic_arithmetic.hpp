@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <memory>
 
 namespace seams::harmonics {
@@ -32,7 +33,7 @@ struct Arithmetic {
     return total;
   }
 
-  template <class Row>
+  template <int Capacity = std::numeric_limits<int>::max(), class Row>
   void mean(double *dst, int width, int count, Row row) const {
     if (count == 0) {
       std::fill_n(dst, width, 0.0);
@@ -50,12 +51,13 @@ struct Arithmetic {
     }
     // Four nearest neighbours, with or without the central atom.
     // Keep adjacent pairs together and reduce all channels in one pass.
-    if (sum == product::Reduction::Pairwise && (count == 4 || count == 5)) {
+    if (sum == product::Reduction::Pairwise &&
+        (count == 4 || (Capacity >= 5 && count == 5))) {
       const double *a = row(0), *b = row(1), *c = row(2), *d = row(3);
       if (count == 4) {
         for (int j = 0; j < width; ++j)
           dst[j] = ((a[j] + b[j]) + (c[j] + d[j])) * inv;
-      } else {
+      } else if constexpr (Capacity >= 5) {
         const double *e = row(4);
         for (int j = 0; j < width; ++j)
           dst[j] = (((a[j] + b[j]) + (c[j] + d[j])) + e[j]) * inv;
