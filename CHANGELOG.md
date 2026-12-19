@@ -10,6 +10,13 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.18.6] - 2026-12-18
+
+### Fixed
+
+- Added the `with_highway` Meson feature option (`auto`, `enabled`, `disabled`) in `meson_options.txt`, `meson.build`, `tests/meson.build`, and `docs/orgmode/getting-started/install.org`; removed the local `within2` lambda in `src/coverage_stream.cpp` to fix GCC 15 `lcov` inconsistent-record errors; reverted `twoSum` and `twoProd` in `src/ring_count_dense.cpp` to plain IEEE-754/FMA arithmetic and replaced the stack spill in `reduce512` with register-only AVX-512 reduction (fixing `smooth_cv` and `ring_oracle` timeouts, the macOS ARM64 2-ULP diff, and the GCC ASan SEGV); updated `subprojects/rgsafemath.wrap` to `v0.7.0`; and ignored `subprojects/rgdesc/` and `subprojects/rgsafemath/` in `.gitignore`.
+
+
 ## [2.18.5] - 2026-12-17
 
 ### Fixed
