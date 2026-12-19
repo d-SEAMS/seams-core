@@ -83,6 +83,18 @@ void sortNearest(Near *best, int keep) {
   }
 }
 
+// A water shell usually fits in four slots. Sorting that short row in
+// place avoids constructing a heap for every atom. Longer rows still
+// require only their nearest prefix.
+template <typename Near>
+void selectNearest(Near *items, int keep, int count) {
+  if (count <= 4) {
+    sortNearest(items, count);
+  } else {
+    std::partial_sort(items, items + keep, items + count);
+  }
+}
+
 /**
  * @brief Powers of @f$\sin\theta@f$ and @f$\cos\theta@f$ together with the
  *  unit-modulus phases @f$e^{im\phi}@f$, evaluated once per direction.
@@ -606,8 +618,12 @@ std::vector<int> nearestNeighbourIndices(
                           ? std::min(static_cast<size_t>(coordination),
                                      candidates.size())
                           : candidates.size();
-  std::partial_sort(candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(keep),
-                    candidates.end());
+  if (candidates.size() <= 4) {
+    sortNearest(candidates.data(), static_cast<int>(candidates.size()));
+  } else {
+    std::partial_sort(candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(keep),
+                      candidates.end());
+  }
 
   std::vector<int> nearest;
   nearest.reserve(keep);
@@ -1059,7 +1075,7 @@ static void classifyBondsReal(
       if (keep == 0) {
         return;
       }
-      std::partial_sort(candidates, candidates + keep, candidates + nCand);
+      selectNearest(candidates, keep, nCand);
       nkeep[static_cast<std::size_t>(iatom)] = keep;
       for (int j = 0; j < keep; ++j) {
         const int jatom = candidates[j].jatom;
@@ -2405,7 +2421,7 @@ bool chill::chillPlusPublishedCutoff(
       scratch.shell[static_cast<std::size_t>(i)] = shell;
       const int keep = std::min(4, shell);
       if (keep > 0) {
-        std::partial_sort(near, near + keep, near + shell);
+        selectNearest(near, keep, shell);
       }
       scratch.nkeep[static_cast<std::size_t>(i)] = keep;
       for (int s = 0; s < keep; s++) {
@@ -2769,7 +2785,11 @@ int chill::chillPlusOvitoFromCsr(molSys::PointCloud<molSys::Point<double>, doubl
       if (nCand == 0) {
         return;
       }
-      std::sort(candidates, candidates + nCand);
+      if (nCand <= 4) {
+        sortNearest(candidates, nCand);
+      } else {
+        std::sort(candidates, candidates + nCand);
+      }
       if (nCand == 4) {
         for (int s = 0; s < nCand; ++s) {
           chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] = candidates[s].j;
@@ -2888,7 +2908,7 @@ int chill::chillFromCsr(molSys::PointCloud<molSys::Point<double>, double> &yClou
       if (keep == 0) {
         return;
       }
-      std::partial_sort(candidates, candidates + keep, candidates + nCand);
+      selectNearest(candidates, keep, nCand);
       nkeep[static_cast<std::size_t>(i)] = keep;
       for (int s = 0; s < keep; ++s) {
         chosen[static_cast<std::size_t>(i) * static_cast<std::size_t>(keepMax) +
@@ -3632,7 +3652,7 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
       if (keep == 0) {
         return;
       }
-      std::partial_sort(candidates, candidates + keep, candidates + nCand);
+      selectNearest(candidates, keep, nCand);
       order.nkeep[static_cast<std::size_t>(iatom)] = keep;
       for (int j = 0; j < keep; ++j) {
         if (fixedKeep) {
