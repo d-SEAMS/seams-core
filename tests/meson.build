@@ -541,7 +541,7 @@ endif
 # SIMD verification test (header-only, does not need libyodaLib)
 _simd_deps = [catch2_dep]
 _simd_args = _args
-if hwy_dep.found()
+if hwy_dep.found() and not hwy_opt.disabled()
   _simd_deps += [hwy_dep]
   _simd_args += ['-DSEAMS_HAS_HWY=1']
 endif

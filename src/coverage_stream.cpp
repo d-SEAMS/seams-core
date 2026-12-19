@@ -532,12 +532,8 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
       }
     }
   }
-  auto within2 = [&](int i, int j) {
-    return (near[static_cast<std::size_t>(i) * static_cast<std::size_t>(words) +
-                 (static_cast<unsigned>(j) >> 6)] >>
-            (static_cast<unsigned>(j) & 63u)) &
-           1ull;
-  };
+  // Check 2-hop bitmask directly without a local lambda to keep GCC 15 lcov
+  // records consistent when the 6-ring branch is skipped on small inputs.
 
   std::vector<V3> image(static_cast<std::size_t>(n));
   std::vector<char> have(static_cast<std::size_t>(n), 0);
@@ -704,11 +700,18 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
               continue;
             }
             for (int a : by[static_cast<std::size_t>(b)]) {
-              if (within2(a, b2)) {
+              if ((near[static_cast<std::size_t>(a) * static_cast<std::size_t>(words) +
+                        (static_cast<unsigned>(b2) >> 6)] >>
+                   (static_cast<unsigned>(b2) & 63u)) &
+                  1ull) {
                 continue;
               }
               for (int a2 : by[static_cast<std::size_t>(b2)]) {
-                if (a == a2 || has(a, a2) || within2(b, a2)) {
+                if (a == a2 || has(a, a2) ||
+                    ((near[static_cast<std::size_t>(b) * static_cast<std::size_t>(words) +
+                           (static_cast<unsigned>(a2) >> 6)] >>
+                      (static_cast<unsigned>(a2) & 63u)) &
+                     1ull)) {
                   continue;
                 }
                 const V3 ring[6] = {{0, 0, 0}, at(src, a), at(src, b), P, at(src, b2), at(src, a2)};

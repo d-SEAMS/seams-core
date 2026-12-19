@@ -30,10 +30,6 @@
 #include <cblas.h>
 #endif
 
-#if defined(SEAMS_HAS_RGSAFEMATH)
-#include <rgsafemath.hpp>
-#endif
-
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #include <immintrin.h>
 #endif
@@ -133,26 +129,16 @@ struct DD {
 };
 
 inline DD twoSum(double a, double b) {
-#if defined(SEAMS_HAS_RGSAFEMATH)
-  const auto p = rgsafemath::two_sum_inline(a, b);
-  return {p.hi, p.lo};
-#else
   const double s = a + b;
   const double v = s - a;
   const double e = (a - (s - v)) + (b - v);
   return {s, e};
-#endif
 }
 
 inline DD twoProd(double a, double b) {
-#if defined(SEAMS_HAS_RGSAFEMATH)
-  const auto p = rgsafemath::two_prod_fma_inline(a, b);
-  return {p.hi, p.lo};
-#else
   const double p = a * b;
   const double e = std::fma(a, b, -p);
   return {p, e};
-#endif
 }
 
 inline DD ddAdd(DD a, DD b) {
@@ -261,10 +247,14 @@ double h1BilinearScalar(const double *M2, int n, const int *f0Idx, const double 
 }
 
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-__attribute__((target("avx512f"))) double reduce512(__m512d v) {
-  double a[8];
-  _mm512_storeu_pd(a, v);
-  return reduce8(a);
+__attribute__((always_inline, target("avx512f"))) inline double reduce512(__m512d v) {
+  const __m256d lo = _mm512_castpd512_pd256(v);
+  const __m256d hi = _mm512_extractf64x4_pd(v, 1);
+  const __m256d t = _mm256_add_pd(lo, hi);
+  const __m128d tlo = _mm256_castpd256_pd128(t);
+  const __m128d thi = _mm256_extractf128_pd(t, 1);
+  const __m128d u = _mm_add_pd(tlo, thi);
+  return _mm_cvtsd_f64(_mm_add_sd(u, _mm_unpackhi_pd(u, u)));
 }
 
 __attribute__((target("avx512f"))) long double h23Avx512(
