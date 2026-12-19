@@ -405,6 +405,28 @@ void qlmOneAtomReduced(int iatom, int orderL, const double *dr, const int *offse
   const int nComp = 2 * orderL + 1;
   const int width = 2 * nComp;
   const int begin = offsets[iatom], end = offsets[iatom + 1];
+#ifdef SEAMS_YLM_AVX512
+  if (orderL == 12 && math.sum == seams::product::Reduction::Pairwise &&
+      end - begin <= 8 && seams::ylm::avx512Kernels()) {
+    double xs[8], ys[8], zs[8];
+    int count = 0;
+    for (int p = begin; p < end; ++p) {
+      const double x = dr[3 * p], y = dr[3 * p + 1], z = dr[3 * p + 2];
+      if (x * x + y * y + z * z == 0.0) continue;
+      xs[count] = x;
+      ys[count] = y;
+      zs[count++] = z;
+    }
+    double *dst = qlm + static_cast<std::size_t>(iatom) * width;
+    std::fill_n(dst, width, 0.0);
+    if (count > 0) {
+      seams::ylm::ylm12AddBonds(xs, ys, zs, count, dst, true);
+      const double inv = 1.0 / count;
+      for (int c = 0; c < width; ++c) dst[c] *= inv;
+    }
+    return;
+  }
+#endif
   const auto size = static_cast<std::size_t>(end - begin) * static_cast<std::size_t>(width);
   double local[16 * 50];
   std::unique_ptr<double[]> overflow;
@@ -624,7 +646,7 @@ void runPass2Mask(const NeighbourCSR &g, int orderL, const std::vector<double> &
 
 #ifdef SEAMS_HAS_OFFLOAD
 bool wantOffload() {
-  if (seams::product::reduction() != seams::product::Reduction::Left) return false;
+  if (!seams::harmonics::Arithmetic{}.plain()) return false;
   const char *env = std::getenv("SEAMS_OFFLOAD");
   if (env != nullptr && env[0] == '0') {
     return false;

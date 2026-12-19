@@ -48,6 +48,20 @@ struct Arithmetic {
       for (int c = 0; c < width; ++c) dst[c] *= inv;
       return;
     }
+    // Four nearest neighbours, with or without the central atom.
+    // Keep adjacent pairs together and reduce all channels in one pass.
+    if (sum == product::Reduction::Pairwise && (count == 4 || count == 5)) {
+      const double *a = row(0), *b = row(1), *c = row(2), *d = row(3);
+      if (count == 4) {
+        for (int j = 0; j < width; ++j)
+          dst[j] = ((a[j] + b[j]) + (c[j] + d[j])) * inv;
+      } else {
+        const double *e = row(4);
+        for (int j = 0; j < width; ++j)
+          dst[j] = (((a[j] + b[j]) + (c[j] + d[j])) + e[j]) * inv;
+      }
+      return;
+    }
     double local[64];
     std::unique_ptr<double[]> overflow;
     if (count > 64) overflow.reset(new double[static_cast<std::size_t>(count)]);

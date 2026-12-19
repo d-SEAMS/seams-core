@@ -337,8 +337,16 @@ void ylm12Terms(T x, T y, T z, T u, T invR2, T *re, T *im) {
 }
 
 
+// Each 128-bit lane of hadd contains the sum of two adjacent bonds.
+// Combining the lanes yields (0+1)+(2+3) and (4+5)+(6+7).
+static double adjacentPairs(__m512d x) noexcept {
+  const auto pairs = _mm256_hadd_pd(_mm512_castpd512_pd256(x), _mm512_extractf64x4_pd(x, 1));
+  const auto halves = _mm_add_pd(_mm256_castpd256_pd128(pairs), _mm256_extractf128_pd(pairs, 1));
+  return _mm_cvtsd_f64(halves) + _mm_cvtsd_f64(_mm_unpackhi_pd(halves, halves));
+}
+
 void ylm12AddBonds(const double *dx, const double *dy, const double *dz, int n,
-                   double *qlmInterleaved) noexcept {
+                   double *qlmInterleaved, bool pairwise) noexcept {
   if (n <= 0) {
     return;
   }
@@ -363,8 +371,8 @@ void ylm12AddBonds(const double *dx, const double *dy, const double *dz, int n,
   for (int m = 0; m < 25; ++m) {
     const __m512d rv = _mm512_mask_blend_pd(ok, zero, re[m].v);
     const __m512d iv = _mm512_mask_blend_pd(ok, zero, im[m].v);
-    qlmInterleaved[2 * m] += _mm512_reduce_add_pd(rv);
-    qlmInterleaved[2 * m + 1] += _mm512_reduce_add_pd(iv);
+    qlmInterleaved[2 * m] += pairwise ? adjacentPairs(rv) : _mm512_reduce_add_pd(rv);
+    qlmInterleaved[2 * m + 1] += pairwise ? adjacentPairs(iv) : _mm512_reduce_add_pd(iv);
   }
 }
 

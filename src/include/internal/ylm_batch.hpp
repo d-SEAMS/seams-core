@@ -19,8 +19,9 @@ bool avx512Kernels();
 // solid harmonic.
 // Arithmetic only. noexcept so an OpenMP caller does not treat the call
 // as a path to std::terminate: the body is in another translation unit.
+// Pairwise combines adjacent bonds in the same tree as product::pairwiseSum.
 void ylm12AddBonds(const double *dx, const double *dy, const double *dz, int n,
-                   double *qlmInterleaved) noexcept;
+                   double *qlmInterleaved, bool pairwise = false) noexcept;
 
 // Bond-major output: component m of bond b is at b * (2 * orderL + 1) + m.
 // Host only. l is 3, 4 or 6.
