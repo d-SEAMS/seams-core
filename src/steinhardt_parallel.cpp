@@ -13,6 +13,7 @@
 #include <bop.hpp>
 #include <domain.hpp>
 #include <generic.hpp>
+#include <harmonic_arithmetic.hpp>
 #include <index_cast.hpp>
 #include <neighbours.hpp>
 #include <ozaki.hpp>
@@ -355,17 +356,15 @@ void runPass1Host12(const NeighbourCSR &g, int begin, int end,
 }
 
 #ifdef SEAMS_HAS_SPHERICART
-void runPass1Sphericart(const NeighbourCSR &g, int orderL, int begin, int end,
-                        std::vector<double> &qlm) {
-  const int nComp = 2 * orderL + 1;
-  const size_t comps = static_cast<size_t>(nComp);
-  int nBonds = 0;
-  for (int i = begin; i < end; i++) {
-    nBonds += g.offsets[static_cast<size_t>(i) + 1] - g.offsets[static_cast<size_t>(i)];
-  }
-  std::vector<double> cart(static_cast<size_t>(std::max(nBonds, 0)) * 3, 0.0);
-  std::vector<int> owner;
-  owner.reserve(static_cast<size_t>(std::max(nBonds, 0)));
+bool runPass1Sphericart(const NeighbourCSR &g, int orderL, int begin, int end,
+                        std::vector<double> &qlm, const seams::harmonics::Arithmetic &math) {
+  const std::size_t width = 2 * static_cast<std::size_t>(2 * orderL + 1);
+  const int nBonds = g.offsets[static_cast<std::size_t>(end)] -
+                     g.offsets[static_cast<std::size_t>(begin)];
+  std::vector<double> cart(static_cast<std::size_t>(nBonds) * 3);
+  // Zero-length bonds do not contribute to the mean. Keep the compacted
+  // row boundaries so normalisation visits each bond once.
+  std::vector<int> offsets(static_cast<std::size_t>(end - begin) + 1, 0);
   int b = 0;
   for (int i = begin; i < end; i++) {
     for (int p = g.offsets[static_cast<size_t>(i)];
@@ -381,153 +380,54 @@ void runPass1Sphericart(const NeighbourCSR &g, int orderL, int begin, int end,
       cart[static_cast<size_t>(3 * b)] = dx * inv;
       cart[static_cast<size_t>(3 * b + 1)] = dy * inv;
       cart[static_cast<size_t>(3 * b + 2)] = dz * inv;
-      owner.push_back(i);
-      b++;
+      ++b;
     }
+    offsets[static_cast<std::size_t>(i - begin + 1)] = b;
   }
-  std::vector<double> ylm(static_cast<size_t>(b) * comps * 2, 0.0);
-  if (seams::sphericart_ylm::ylmCartesian(orderL, cart.data(), b, ylm.data()) !=
-      0) {
-    if (orderL == 12) {
-      runPass1Host12(g, begin, end, qlm);
-      return;
-    }
-    for (int i = begin; i < end; i++) {
-      seams::steinhardt::qlmOneAtomDr(i, orderL, g.dr.data(), g.offsets.data(),
-                                      g.cols.data(), qlm.data());
-    }
-    return;
+  std::vector<double> ylm(static_cast<std::size_t>(b) * width);
+  if (b && seams::sphericart_ylm::ylmCartesian(orderL, cart.data(), b, ylm.data()) != 0) {
+    return false;
   }
-  const bool pairwise =
-      seams::product::reduction() != seams::product::Reduction::Left;
-  if (!pairwise) {
-    for (int k = 0; k < b; k++) {
-      const int i = owner[static_cast<size_t>(k)];
-      const size_t row = static_cast<size_t>(i) * comps;
-      const double *src = ylm.data() + static_cast<size_t>(k) * comps * 2;
-      for (int m = 0; m < nComp; m++) {
-        qlm[2 * (row + static_cast<size_t>(m))] += src[2 * m];
-        qlm[2 * (row + static_cast<size_t>(m)) + 1] += src[2 * m + 1];
-      }
-    }
-  } else {
-    int k = 0;
-    while (k < b) {
-      const int i = owner[static_cast<size_t>(k)];
-      int k1 = k + 1;
-      while (k1 < b && owner[static_cast<size_t>(k1)] == i) {
-        ++k1;
-      }
-      const int cnt = k1 - k;
-      std::vector<double> comp(static_cast<size_t>(cnt));
-      const size_t row = static_cast<size_t>(i) * comps;
-      for (int m = 0; m < nComp; m++) {
-        for (int t = 0; t < cnt; t++) {
-          const double *src =
-              ylm.data() + static_cast<size_t>(k + t) * comps * 2;
-          comp[static_cast<size_t>(t)] = src[2 * m];
-        }
-        qlm[2 * (row + static_cast<size_t>(m))] = seams::product::reduce(
-            comp.data(), cnt, seams::product::reduction());
-        for (int t = 0; t < cnt; t++) {
-          const double *src =
-              ylm.data() + static_cast<size_t>(k + t) * comps * 2;
-          comp[static_cast<size_t>(t)] = src[2 * m + 1];
-        }
-        qlm[2 * (row + static_cast<size_t>(m)) + 1] = seams::product::reduce(
-            comp.data(), cnt, seams::product::reduction());
-      }
-      k = k1;
-    }
+  for (int i = begin; i < end; ++i) {
+    const auto row = static_cast<std::size_t>(i - begin);
+    const int start = offsets[row];
+    math.mean(qlm.data() + static_cast<std::size_t>(i) * width, static_cast<int>(width),
+              offsets[row + 1] - start, [&](int k) {
+                return ylm.data() + static_cast<std::size_t>(start + k) * width;
+              });
   }
-  for (int i = begin; i < end; i++) {
-    int nUsed = 0;
-    for (int k = 0; k < b; k++) {
-      if (owner[static_cast<size_t>(k)] == i) {
-        nUsed++;
-      }
-    }
-    if (nUsed == 0) {
-      continue;
-    }
-    const double inv = 1.0 / static_cast<double>(nUsed);
-    const size_t row = static_cast<size_t>(i) * comps;
-    for (int m = 0; m < nComp; m++) {
-      qlm[2 * (row + static_cast<size_t>(m))] *= inv;
-      qlm[2 * (row + static_cast<size_t>(m)) + 1] *= inv;
-    }
-  }
+  return true;
 }
 #endif
 
-void qlmOneAtomDrPairwise(int iatom, int orderL, const double *dr,
-                          const int *offsets, double *qlmInterleaved) {
+void qlmOneAtomReduced(int iatom, int orderL, const double *dr, const int *offsets,
+                       double *qlm, const seams::harmonics::Arithmetic &math) {
   const int nComp = 2 * orderL + 1;
-  const int row = iatom * nComp;
-  for (int m = 0; m < nComp; m++) {
-    qlmInterleaved[2 * (row + m)] = 0.0;
-    qlmInterleaved[2 * (row + m) + 1] = 0.0;
-  }
-  if (orderL > 8) {
-    return;
-  }
-  const int j0 = offsets[iatom];
-  const int j1 = offsets[iatom + 1];
-  const int maxBonds = std::max(0, j1 - j0);
-  const std::size_t stride = static_cast<std::size_t>(nComp) * 2;
-  // Stack scratch for typical coordination shells (<= 32 bonds, l <= 8 -> <= 34 doubles/bond).
-  double stackBonds[32 * 34];
-  std::vector<double> heapBonds;
-  double *bondsBuf = stackBonds;
-  if (maxBonds > 32) {
-    heapBonds.resize(static_cast<std::size_t>(maxBonds) * stride);
-    bondsBuf = heapBonds.data();
-  }
-  int nUsed = 0;
-  for (int p = j0; p < j1; p++) {
-    double tmp[34] = {};
-    int one = 0;
-    seams::steinhardt::qlmAddBond(orderL, dr[3 * p], dr[3 * p + 1], dr[3 * p + 2],
-                                  tmp, 0, nComp, one);
-    if (one == 0) {
-      continue;
+  const int width = 2 * nComp;
+  const int begin = offsets[iatom], end = offsets[iatom + 1];
+  const auto size = static_cast<std::size_t>(end - begin) * static_cast<std::size_t>(width);
+  double local[16 * 50];
+  std::unique_ptr<double[]> overflow;
+  if (size > 16 * 50) overflow.reset(new double[size]);
+  double *rows = overflow ? overflow.get() : local;
+  int count = 0;
+  for (int p = begin; p < end; ++p) {
+    double *dst = rows + static_cast<std::size_t>(count) * width;
+    std::fill_n(dst, width, 0.0);
+    if (orderL == 12) {
+      qlmAddBond12(dr[3 * p], dr[3 * p + 1], dr[3 * p + 2], dst, 0, count);
+    } else {
+      seams::steinhardt::qlmAddBond(orderL, dr[3 * p], dr[3 * p + 1], dr[3 * p + 2],
+                                    dst, 0, nComp, count);
     }
-    std::memcpy(bondsBuf + static_cast<std::size_t>(nUsed) * stride, tmp,
-                stride * sizeof(double));
-    ++nUsed;
   }
-  if (nUsed == 0) {
-    return;
-  }
-  double stackComp[64];
-  std::vector<double> heapComp;
-  double *comp = stackComp;
-  if (nUsed > 64) {
-    heapComp.resize(static_cast<std::size_t>(nUsed));
-    comp = heapComp.data();
-  }
-  const auto red = seams::product::reduction();
-  for (int m = 0; m < nComp; m++) {
-    for (int t = 0; t < nUsed; t++) {
-      comp[t] = bondsBuf[static_cast<std::size_t>(t) * stride + static_cast<std::size_t>(2 * m)];
-    }
-    qlmInterleaved[2 * (row + m)] = seams::product::reduce(comp, nUsed, red);
-    for (int t = 0; t < nUsed; t++) {
-      comp[t] = bondsBuf[static_cast<std::size_t>(t) * stride + static_cast<std::size_t>(2 * m) + 1];
-    }
-    qlmInterleaved[2 * (row + m) + 1] = seams::product::reduce(comp, nUsed, red);
-  }
-  const double inv = 1.0 / static_cast<double>(nUsed);
-  for (int m = 0; m < nComp; m++) {
-    qlmInterleaved[2 * (row + m)] *= inv;
-    qlmInterleaved[2 * (row + m) + 1] *= inv;
-  }
+  math.mean(qlm + static_cast<std::size_t>(iatom) * width, width, count,
+            [&](int k) { return rows + static_cast<std::size_t>(k) * width; });
 }
 
-// Sum one atom's bonds. Groups of eight go through the Cartesian batch;
-// the sum is still in neighbour-list order. l is 3, 4 or 6.
+// Degrees four and six share the Cartesian evaluation for every reduction.
 void qlmOneAtomBatch(int iatom, int orderL, const double *dr, const int *offsets,
-                     double *qlm) {
+                     double *qlm, seams::product::Reduction sum) {
   const int nComp = 2 * orderL + 1;
   const int row = iatom * nComp;
   for (int m = 0; m < nComp; m++) {
@@ -543,7 +443,7 @@ void qlmOneAtomBatch(int iatom, int orderL, const double *dr, const int *offsets
   double re[8 * 13];
   double im[8 * 13];
   int filled = 0;
-  int nUsed = 0;
+  seams::harmonics::BondSum bonds(qlm + 2 * row, 2 * nComp, j1 - j0, sum);
   const auto flush = [&]() {
     if (filled == 0) {
       return;
@@ -552,10 +452,7 @@ void qlmOneAtomBatch(int iatom, int orderL, const double *dr, const int *offsets
     for (int b = 0; b < filled; b++) {
       const double *yr = re + static_cast<std::size_t>(b) * static_cast<std::size_t>(nComp);
       const double *yi = im + static_cast<std::size_t>(b) * static_cast<std::size_t>(nComp);
-      for (int m = 0; m < nComp; m++) {
-        qlm[2 * (row + m)] += yr[m];
-        qlm[2 * (row + m) + 1] += yi[m];
-      }
+      bonds.add(yr, yi);
     }
     filled = 0;
   };
@@ -570,50 +467,27 @@ void qlmOneAtomBatch(int iatom, int orderL, const double *dr, const int *offsets
     ys[filled] = dy;
     zs[filled] = dz;
     ++filled;
-    ++nUsed;
     if (filled == 8) {
       flush();
     }
   }
   flush();
-  if (nUsed == 0) {
-    return;
-  }
-  const double inv = 1.0 / static_cast<double>(nUsed);
-  for (int m = 0; m < nComp; m++) {
-    qlm[2 * (row + m)] *= inv;
-    qlm[2 * (row + m) + 1] *= inv;
-  }
+  bonds.finish();
 }
 
 void runPass1(const NeighbourCSR &g, int orderL, int begin, int end,
-              std::vector<double> &qlm) {
-  // l=12 is host-only. Prefer sphericart; otherwise associated Legendre.
-  // Device arrays still cap at l=8.
-  if (orderL == 12) {
+              std::vector<double> &qlm, const std::vector<char> *which = nullptr) {
+  const seams::harmonics::Arithmetic math;
 #ifdef SEAMS_HAS_SPHERICART
-    if (seams::sphericart_ylm::available()) {
-      runPass1Sphericart(g, orderL, begin, end, qlm);
-      return;
-    }
+  if (!which && seams::sphericart_ylm::available() &&
+      runPass1Sphericart(g, orderL, begin, end, qlm, math)) {
+    return;
+  }
 #endif
+  if (!which && orderL == 12 && math.sum == seams::product::Reduction::Left) {
     runPass1Host12(g, begin, end, qlm);
     return;
   }
-#ifdef SEAMS_HAS_SPHERICART
-  if (seams::sphericart_ylm::available()) {
-    runPass1Sphericart(g, orderL, begin, end, qlm);
-    return;
-  }
-#endif
-  const bool pairwise =
-      seams::product::reduction() != seams::product::Reduction::Left && orderL <= 8;
-  // Degrees 4 and 6 sum eight bonds through the Cartesian harmonic.
-  // Each atom still adds its own bonds in list order. Degree 3 stays
-  // on the one-bond kernel: the batch normalises by r^3, which is a
-  // square root and a divide, and on a four-neighbour shell that costs
-  // more than the seven components it writes.
-  const bool batchSolid = (orderL == 4 || orderL == 6) && !pairwise;
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
   const bool useThreads = g.nop >= kParallelThreshold && omp_get_max_threads() > 1;
@@ -621,10 +495,14 @@ void runPass1(const NeighbourCSR &g, int orderL, int begin, int end,
 #endif
   for (int i = begin; i < end; i++) {
     errors.run([&] {
-      if (pairwise) {
-        qlmOneAtomDrPairwise(i, orderL, g.dr.data(), g.offsets.data(), qlm.data());
-      } else if (batchSolid) {
-        qlmOneAtomBatch(i, orderL, g.dr.data(), g.offsets.data(), qlm.data());
+      if (which != nullptr &&
+          (static_cast<int>(which->size()) <= i || (*which)[static_cast<std::size_t>(i)] == 0)) {
+        return;
+      }
+      if (orderL == 4 || orderL == 6) {
+        qlmOneAtomBatch(i, orderL, g.dr.data(), g.offsets.data(), qlm.data(), math.sum);
+      } else if (math.sum != seams::product::Reduction::Left || orderL == 12) {
+        qlmOneAtomReduced(i, orderL, g.dr.data(), g.offsets.data(), qlm.data(), math);
       } else {
         seams::steinhardt::qlmOneAtomDr(i, orderL, g.dr.data(), g.offsets.data(),
                                         g.cols.data(), qlm.data());
@@ -636,56 +514,13 @@ void runPass1(const NeighbourCSR &g, int orderL, int begin, int end,
 
 void runPass1Mask(const NeighbourCSR &g, int orderL, std::vector<double> &qlm,
                   const std::vector<char> *which) {
-  const bool pairwise =
-      seams::product::reduction() != seams::product::Reduction::Left && orderL <= 8;
-  // Same split as runPass1: degree 3 stays on the one-bond kernel.
-  const bool batchSolid = (orderL == 4 || orderL == 6) && !pairwise;
-  seams::RegionErrors errors;
-#ifdef SEAMS_HAS_OPENMP
-  const bool useThreads = g.nop >= kParallelThreshold && omp_get_max_threads() > 1;
-#pragma omp parallel for schedule(static) if (useThreads)
-#endif
-  for (int i = 0; i < g.nop; i++) {
-    errors.run([&] {
-      if (which != nullptr &&
-          (static_cast<int>(which->size()) <= i || (*which)[static_cast<std::size_t>(i)] == 0)) {
-        return;
-      }
-      if (pairwise) {
-        qlmOneAtomDrPairwise(i, orderL, g.dr.data(), g.offsets.data(), qlm.data());
-      } else if (batchSolid) {
-        qlmOneAtomBatch(i, orderL, g.dr.data(), g.offsets.data(), qlm.data());
-      } else {
-        seams::steinhardt::qlmOneAtomDr(i, orderL, g.dr.data(), g.offsets.data(),
-                                        g.cols.data(), qlm.data());
-      }
-    });
-  }
-  errors.rethrow();
+  runPass1(g, orderL, 0, g.nop, qlm, which);
 }
 
-void runPass2Mask(const NeighbourCSR &g, int orderL, const std::vector<double> &qlm,
-                  std::vector<double> &ql, std::vector<double> &qlBar,
-                  const std::vector<char> *which) {
-#ifdef SEAMS_HAS_OPENMP
-  const bool useThreads = g.nop >= kParallelThreshold && omp_get_max_threads() > 1;
-#pragma omp parallel for schedule(static) if (useThreads)
-#endif
-  for (int i = 0; i < g.nop; i++) {
-    if (which != nullptr &&
-        (static_cast<int>(which->size()) <= i || (*which)[static_cast<std::size_t>(i)] == 0)) {
-      continue;
-    }
-    seams::steinhardt::qlOneAtom(i, orderL, qlm.data(), g.offsets.data(), g.cols.data(),
-                                 ql.data(), qlBar.data());
-  }
-}
-
-// qlOneAtom keeps barRe[17] for the device l<=8 path. l=12 uses
-// heap buffers on the host.
+// Degree twelve needs 25 complex components. The device kernel holds 17.
 void runPass2Host(const NeighbourCSR &g, int orderL, int begin, int end,
                   const std::vector<double> &qlm, std::vector<double> &ql,
-                  std::vector<double> &qlBar) {
+                  std::vector<double> &qlBar, const std::vector<char> *which) {
   const int nComp = 2 * orderL + 1;
   constexpr double pi = 3.14159265358979323846;
   const double prefactor = 4.0 * pi / (2.0 * orderL + 1.0);
@@ -694,6 +529,8 @@ void runPass2Host(const NeighbourCSR &g, int orderL, int begin, int end,
 #pragma omp parallel for schedule(static) if (useThreads)
 #endif
   for (int i = begin; i < end; i++) {
+    if (which && (static_cast<int>(which->size()) <= i ||
+                  !(*which)[static_cast<std::size_t>(i)])) continue;
     const int row = i * nComp;
     double sumLocal = 0.0;
     for (int m = 0; m < nComp; m++) {
@@ -738,10 +575,15 @@ void runPass2Host(const NeighbourCSR &g, int orderL, int begin, int end,
 
 void runPass2(const NeighbourCSR &g, int orderL, int begin, int end,
               const std::vector<double> &qlm, std::vector<double> &ql,
-              std::vector<double> &qlBar) {
-  const bool stock =
-      seams::product::mode() == seams::product::Mode::Fp64 &&
-      seams::product::reduction() == seams::product::Reduction::Left;
+              std::vector<double> &qlBar, const std::vector<char> *which = nullptr) {
+  const seams::harmonics::Arithmetic math;
+  if (math.plain() && orderL == 12) {
+    runPass2Host(g, orderL, begin, end, qlm, ql, qlBar, which);
+    return;
+  }
+  const int width = 2 * (2 * orderL + 1);
+  constexpr double pi = 3.14159265358979323846;
+  const double prefactor = 4.0 * pi / (2.0 * orderL + 1.0);
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
   const bool useThreads = g.nop >= kParallelThreshold;
@@ -749,59 +591,40 @@ void runPass2(const NeighbourCSR &g, int orderL, int begin, int end,
 #endif
   for (int i = begin; i < end; i++) {
     errors.run([&] {
-      if (stock) {
+      if (which != nullptr &&
+          (static_cast<int>(which->size()) <= i || (*which)[static_cast<std::size_t>(i)] == 0)) {
+        return;
+      }
+      if (math.plain()) {
         seams::steinhardt::qlOneAtom(i, orderL, qlm.data(), g.offsets.data(),
                                      g.cols.data(), ql.data(), qlBar.data());
         return;
       }
-      const int nComp = 2 * orderL + 1;
-      constexpr double pi = 3.14159265358979323846;
-      const double prefactor = 4.0 * pi / (2.0 * orderL + 1.0);
-      const int row = i * nComp;
-      const auto pmode = seams::product::mode();
-      const auto red = seams::product::reduction();
-      const double normVal = seams::product::realDotValue(
-          qlm.data() + 2 * row, qlm.data() + 2 * row, 2 * nComp, pmode);
-      ql[static_cast<size_t>(i)] = std::sqrt(prefactor * normVal);
+      const auto *row = qlm.data() + static_cast<std::size_t>(i) * width;
+      ql[static_cast<std::size_t>(i)] = std::sqrt(prefactor * math.power(row, width));
       const int j0 = g.offsets[static_cast<size_t>(i)];
       const int j1 = g.offsets[static_cast<size_t>(i) + 1];
       if (j0 == j1) {
         qlBar[static_cast<size_t>(i)] = ql[static_cast<size_t>(i)];
         return;
       }
-      const int nContrib = 1 + (j1 - j0);
-      double stackComp[64];
-      std::vector<double> heapComp;
-      double *comp = stackComp;
-      if (nContrib > 64) {
-        heapComp.resize(static_cast<size_t>(nContrib));
-        comp = heapComp.data();
-      }
-      double stackBar[64];
-      std::vector<double> heapBar;
-      double *bar = stackBar;
-      if (2 * nComp > 64) {
-        heapBar.resize(static_cast<size_t>(2 * nComp));
-        bar = heapBar.data();
-      }
-      const double invContrib = 1.0 / static_cast<double>(nContrib);
-      for (int m = 0; m < 2 * nComp; m++) {
-        comp[0] = qlm[static_cast<size_t>(2 * row + m)];
-        for (int p = j0; p < j1; p++) {
-          const int jatom = g.cols[static_cast<size_t>(p)];
-          comp[1 + (p - j0)] = qlm[static_cast<size_t>(2 * (jatom * nComp) + m)];
-        }
-        bar[m] = seams::product::reduce(comp, nContrib, red) * invContrib;
-      }
-      const double barNormVal = seams::product::realDotValue(bar, bar, 2 * nComp, pmode);
-      qlBar[static_cast<size_t>(i)] = std::sqrt(prefactor * barNormVal);
+      double bar[50];
+      math.neighbourMean(bar, width, qlm.data(), i, g.cols.data(), j0, j1);
+      qlBar[static_cast<std::size_t>(i)] = std::sqrt(prefactor * math.power(bar, width));
     });
   }
   errors.rethrow();
 }
 
+void runPass2Mask(const NeighbourCSR &g, int orderL, const std::vector<double> &qlm,
+                  std::vector<double> &ql, std::vector<double> &qlBar,
+                  const std::vector<char> *which) {
+  runPass2(g, orderL, 0, g.nop, qlm, ql, qlBar, which);
+}
+
 #ifdef SEAMS_HAS_OFFLOAD
 bool wantOffload() {
+  if (seams::product::reduction() != seams::product::Reduction::Left) return false;
   const char *env = std::getenv("SEAMS_OFFLOAD");
   if (env != nullptr && env[0] == '0') {
     return false;
@@ -1031,7 +854,6 @@ SteinhardtQl steinhardtQl(const molSys::PointCloud<molSys::Point<double>, double
   int end = graph.nop;
   atomRange(graph.nop, rank, nranks, begin, end);
   runPass1(graph, orderL, begin, end, qlm);
-  const bool hostPass2 = orderL == 12;
 
 #ifdef SEAMS_HAS_MPI
   if (initialized && nranks > 1) {
@@ -1040,11 +862,7 @@ SteinhardtQl steinhardtQl(const molSys::PointCloud<molSys::Point<double>, double
     allgathervDoubles(qlm, graph.nop, 2 * nComp, rank, nranks);
   }
 #endif
-  if (hostPass2) {
-    runPass2Host(graph, orderL, begin, end, qlm, result.ql, result.qlBar);
-  } else {
-    runPass2(graph, orderL, begin, end, qlm, result.ql, result.qlBar);
-  }
+  runPass2(graph, orderL, begin, end, qlm, result.ql, result.qlBar);
 #ifdef SEAMS_HAS_MPI
   if (initialized && nranks > 1) {
     allgathervDoubles(result.ql, graph.nop, 1, rank, nranks);
@@ -1932,11 +1750,7 @@ SteinhardtQl steinhardtQlCutoff(
     localQlOnly(g, orderL, qlm, result.ql);
     return result;
   }
-  if (orderL == 12) {
-    runPass2Host(g, orderL, 0, g.nop, qlm, result.ql, result.qlBar);
-  } else {
-    runPass2(g, orderL, 0, g.nop, qlm, result.ql, result.qlBar);
-  }
+  runPass2(g, orderL, 0, g.nop, qlm, result.ql, result.qlBar);
   return result;
 }
 
@@ -2161,7 +1975,8 @@ void readSteinhardtQl(const molSys::PointCloud<molSys::Point<double>, double> &y
     ql.assign(static_cast<std::size_t>(std::max(yCloud.nop, 0)), 0.0);
     qlBar.assign(ql.size(), 0.0);
   }
-  if (yCloud.nop <= 0) {
+  if (yCloud.nop <= 0 || (orderL != 3 && orderL != 4 && orderL != 6 &&
+                          orderL != 8 && orderL != 12)) {
     return;
   }
   const NeighbourCSR graph = flatten(yCloud, nList);

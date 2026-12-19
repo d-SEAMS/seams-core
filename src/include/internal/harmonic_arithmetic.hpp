@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <ozaki.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <memory>
+
+namespace seams::harmonics {
+
+// Capture the arithmetic once per parallel pass. Harmonics are interleaved
+// real and imaginary components, with one row per bond or per atom.
+struct Arithmetic {
+  const product::Mode mode = product::mode();
+  const product::Reduction sum = product::reduction();
+
+  bool plain() const {
+    return mode == product::Mode::Fp64 && sum == product::Reduction::Left;
+  }
+
+  double power(const double *row, int width) const {
+    return product::realDotValue(row, row, width, mode);
+  }
+
+  template <class Row>
+  void mean(double *dst, int width, int count, Row row) const {
+    if (count == 0) {
+      std::fill_n(dst, width, 0.0);
+      return;
+    }
+    const double inv = 1.0 / count;
+    if (sum == product::Reduction::Left) {
+      std::copy_n(row(0), width, dst);
+      for (int k = 1; k < count; ++k) {
+        const double *other = row(k);
+        for (int c = 0; c < width; ++c) dst[c] += other[c];
+      }
+      for (int c = 0; c < width; ++c) dst[c] *= inv;
+      return;
+    }
+    double local[64];
+    std::unique_ptr<double[]> overflow;
+    if (count > 64) overflow.reset(new double[static_cast<std::size_t>(count)]);
+    double *terms = overflow ? overflow.get() : local;
+    for (int c = 0; c < width; ++c) {
+      for (int k = 0; k < count; ++k) terms[k] = row(k)[c];
+      dst[c] = product::reduce(terms, count, sum) * inv;
+    }
+  }
+
+  void neighbourMean(double *dst, int width, const double *qlm, int i,
+                     const int *cols, int begin, int end) const {
+    mean(dst, width, end - begin + 1, [&](int k) {
+      const auto j = static_cast<std::size_t>(k == 0 ? i : cols[begin + k - 1]);
+      return qlm + j * static_cast<std::size_t>(width);
+    });
+  }
+};
+
+// A SIMD batch may end mid-shell. Store separate terms across batches for
+// compensated, pairwise and reproducible sums. The left fold streams into
+// the caller's zeroed row. Each bond supplies real and imaginary arrays.
+class BondSum {
+public:
+  BondSum(double *dst, int width, int capacity, product::Reduction sum)
+      : dst_(dst), width_(width), stride_(static_cast<std::size_t>(capacity)), sum_(sum) {
+    if (sum_ != product::Reduction::Left) {
+      const auto size = stride_ * static_cast<std::size_t>(width);
+      if (size > 16 * 26) overflow_.reset(new double[size]);
+      terms_ = overflow_ ? overflow_.get() : local_;
+    }
+  }
+
+  void add(const double *re, const double *im) {
+    if (terms_) {
+      for (int c = 0; c < width_; c += 2) {
+        terms_[c * stride_ + count_] = re[c / 2];
+        terms_[(c + 1) * stride_ + count_] = im[c / 2];
+      }
+    } else {
+      for (int c = 0; c < width_; c += 2) {
+        dst_[c] += re[c / 2];
+        dst_[c + 1] += im[c / 2];
+      }
+    }
+    ++count_;
+  }
+
+  void finish() {
+    if (count_ == 0) return;
+    const double inv = 1.0 / count_;
+    if (terms_) {
+      for (int c = 0; c < width_; ++c) {
+        dst_[c] = product::reduce(terms_ + c * stride_, count_, sum_) * inv;
+      }
+    } else {
+      for (int c = 0; c < width_; ++c) dst_[c] *= inv;
+    }
+  }
+
+private:
+  double *dst_;
+  int width_;
+  std::size_t stride_;
+  product::Reduction sum_;
+  int count_ = 0;
+  double local_[16 * 26];
+  std::unique_ptr<double[]> overflow_;
+  double *terms_ = nullptr;
+};
+} // namespace seams::harmonics
