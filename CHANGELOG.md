@@ -10,6 +10,13 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.18.7] - 2026-12-19
+
+### Fixed
+
+- Replaced `long double` ring-weight accumulation in `src/ring_count_fast.cpp`, `src/ring_count_dense.cpp`, and `tests/test_smooth_cv.cpp` with 106-bit IEEE-754 double-double (`DD`) arithmetic and disabled FP contraction across the ring-count, smooth-CV, and Ozaki translation units so macOS ARM64 matches x86_64 bit-for-bit despite 64-bit `long double` and hardware FMA; added `-Dbuildtype=debugoptimized` to `pixi.toml` (`setup`), `.github/workflows/ci_test.yml` (`unsigned-char`), and `.github/workflows/ci_clang_warn.yml` (`clang21-all`) to prevent `-O0` test timeouts in `smooth_cv`, `smooth_cv_published_inputs`, and `ring_oracle`.
+
+
 ## [2.18.6] - 2026-12-18
 
 ### Fixed
