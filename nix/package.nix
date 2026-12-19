@@ -152,16 +152,24 @@ let
     hash = "sha256-8Y9UFgj7hEiXcRNpUa0cHx6aT01QomJWCvvAuBfXya0=";
   };
   linkcellSrc = fetchzip {
-    url = "https://github.com/d-SEAMS/linkcell/archive/refs/tags/v0.8.6.tar.gz";
-    hash = "sha256-n1PfQW/IyH3YmoIkevhFicVlLxMHIlb1PguflLt75dI=";
+    url = "https://github.com/d-SEAMS/linkcell/archive/refs/tags/v0.8.7.tar.gz";
+    hash = "sha256-vT0fCMndMRZj/RwEWgkX5Eeb+e9MRiYapciEyNmD8Yg=";
   };
   vesinSrc = fetchzip {
     url = "https://github.com/Luthaf/vesin/archive/refs/tags/v0.5.7.tar.gz";
     hash = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
   };
+  rgsafemathSrc = fetchzip {
+    url = "https://github.com/OmniPotentRPC/rgsafemath/archive/refs/tags/v0.9.0.tar.gz";
+    hash = "sha256-i/MYLdFMgS4vn1N7NrMw1nTnXVr0AoJmIvm/A9aFxl4=";
+  };
+  rgsafemathCargoVendor = rustPlatform.fetchCargoVendor {
+    src = rgsafemathSrc;
+    hash = "sha256-gPZdOsMzJAOO1SckD0EsNDaJkhBfdLQJ5Qg/Nc3LkkE=";
+  };
   linkcellCargoVendor = rustPlatform.fetchCargoVendor {
     src = linkcellSrc;
-    hash = "sha256-s08tDv3kMDDfjdpspsfqYCqY+5g1Y7kLC9+Z/zsjaHM=";
+    hash = "sha256-7XxjflQNv6uS779A3aoAVzBUDpPeINEy3725VzewOWU=";
   };
   minimageCargoVendor = rustPlatform.fetchCargoVendor {
     src = minimageSrc;
@@ -172,6 +180,7 @@ let
     cp -R ${linkcellCargoVendor}/source-registry-0/. "$out/source-registry-0/"
     chmod -R u+w "$out/source-registry-0"
     cp -R --no-clobber ${minimageCargoVendor}/source-registry-0/. "$out/source-registry-0/"
+    cp -R --no-clobber ${rgsafemathCargoVendor}/source-registry-0/. "$out/source-registry-0/"
     cat > "$out/config.toml" <<EOF
 [source.vendored-source-registry-0]
 directory = "$out/source-registry-0"
@@ -222,6 +231,8 @@ stdenv.mkDerivation (finalAttrs: {
     '') bindingSources)}
     cp -R ${minimageSrc} subprojects/minimage
     cp -R ${linkcellSrc} subprojects/linkcell
+    cp -R ${rgsafemathSrc} subprojects/rgsafemath
+    chmod -R u+w subprojects/rgsafemath
     cp -R ${vesinSrc} subprojects/vesin
     chmod -R u+w subprojects/minimage subprojects/linkcell subprojects/vesin
     cp -R subprojects/packagefiles/vesin/. subprojects/vesin/
@@ -304,6 +315,7 @@ stdenv.mkDerivation (finalAttrs: {
     (lib.mesonEnable "with_sphericart" false)
     (lib.mesonEnable "with_gpulite" false)
     (lib.mesonEnable "with_linkcell" true)
+    (lib.mesonEnable "with_rgsafemath" true)
     (lib.mesonEnable "with_minimage" true)
   ]
   ++ lib.optional withLammps (lib.mesonOption "lammps_src_include" "${lammpsWithPlugin.src}/src")
