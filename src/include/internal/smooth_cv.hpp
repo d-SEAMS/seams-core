@@ -82,7 +82,7 @@
  *  ring throws when it would pass the per-ring visit budget
  *  (maxRing * (maxRing - 1) / 2) * sum_{k=1}^{L-1} D^k steps or that many
  *  paths. Rings and paths are not dropped. A ring count of length 3 to 6
- *  adds the stored ring weights with a Neumaier compensated sum in double
+ *  adds the stored ring weights with an ordered compensated sum in double
  *  and rounds once, when the search stores the cycles. That rounding
  *  matches the neighbourhood join and does not depend on long double.
  *  When maxRing is at most 6 and a root or the complete-graph check would

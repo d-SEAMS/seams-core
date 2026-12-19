@@ -22,6 +22,7 @@
 #include <generic.hpp>
 #include <neighbours.hpp>
 #include <region_errors.hpp>
+#include <ring_arithmetic.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -1841,36 +1842,33 @@ double Workspace::channel(const Cloud &cloud, Kind kind, int arg, std::vector<do
     refuseStoredRings(topo_);
   }
   const std::vector<double> w = ringWeights(topo_, s_);
-  std::vector<double> wbar(w.size(), 0.0);
-  std::vector<double> sbar(s_.size(), 0.0);
+  std::vector<double> wbar(grad ? w.size() : 0, 0.0);
+  std::vector<double> sbar(grad ? s_.size() : 0, 0.0);
   double total = 0.0;
   if (kind == Kind::RingCount) {
-    // Neumaier compensated sum in double, then one rounding. The bits do
-    // not depend on the width of long double.
-    double sum = 0.0;
-    double comp = 0.0;
+    // Keep the order of the stored weights for both values and gradients.
+    seams::rings::OrderedSum sum;
     for (int r = 0; r < topo_.ringCount(); ++r) {
       if (!sizeMatches(topo_.ringSize(r), arg)) {
         continue;
       }
-      const double x = w[static_cast<std::size_t>(r)];
-      const double t = sum + x;
-      if (std::fabs(sum) >= std::fabs(x)) {
-        comp += (sum - t) + x;
-      } else {
-        comp += (x - t) + sum;
+      sum.add(w[static_cast<std::size_t>(r)]);
+      if (grad) {
+        wbar[static_cast<std::size_t>(r)] = 1.0;
       }
-      sum = t;
-      wbar[static_cast<std::size_t>(r)] = 1.0;
     }
-    total = sum + comp;
+    total = sum.value();
   } else if (kind == Kind::RingAtoms) {
     const auto p = ringParticipation(topo_, w, arg);
-    std::vector<double> pbar(p.size(), 0.0);
+    std::vector<double> pbar(grad ? p.size() : 0, 0.0);
+    seams::rings::OrderedSum sum;
     for (const int i : selected_) {
-      total += p[static_cast<std::size_t>(i)];
-      pbar[static_cast<std::size_t>(i)] = 1.0;
+      sum.add(p[static_cast<std::size_t>(i)]);
+      if (grad) {
+        pbar[static_cast<std::size_t>(i)] = 1.0;
+      }
     }
+    total = sum.value();
     if (grad != nullptr) {
       ringParticipationAdjoint(topo_, w, arg, pbar, wbar);
     }

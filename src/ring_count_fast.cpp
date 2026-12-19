@@ -17,6 +17,7 @@
 #pragma STDC FP_CONTRACT OFF
 #endif
 
+#include <ring_arithmetic.hpp>
 #include <ring_count.hpp>
 #include <algorithm>
 #include <cmath>
@@ -52,40 +53,11 @@ namespace {
 
 constexpr int kMatrixAtoms = 2048;
 
-struct DD {
-  double hi;
-  double lo;
-};
-
-inline DD twoSum(double a, double b) {
-  const double s = a + b;
-  const double v = s - a;
-  const double e = (a - (s - v)) + (b - v);
-  return {s, e};
-}
-
-inline DD twoProd(double a, double b) {
-  const double p = a * b;
-  const double e = std::fma(a, b, -p);
-  return {p, e};
-}
-
-inline DD ddAdd(DD a, DD b) {
-  const DD s = twoSum(a.hi, b.hi);
-  const DD t = twoSum(a.lo, b.lo);
-  const DD c = twoSum(s.hi, s.lo + t.hi);
-  return twoSum(c.hi, c.lo + t.lo);
-}
-
-inline DD ddMul(DD a, DD b) {
-  const DD p = twoProd(a.hi, b.hi);
-  return twoSum(p.hi, p.lo + (a.hi * b.lo + a.lo * b.hi));
-}
-
-inline DD ddMul(DD a, double b) {
-  const DD p = twoProd(a.hi, b);
-  return twoSum(p.hi, p.lo + a.lo * b);
-}
+using seams::rings::DD;
+using seams::rings::ddAdd;
+using seams::rings::ddMul;
+using seams::rings::twoProd;
+using seams::rings::twoSum;
 
 struct Gap {
   int j = 0;
