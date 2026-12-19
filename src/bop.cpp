@@ -2556,12 +2556,21 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
   const gen::FracBox frame = gen::makeFracBox(yCloud);
   const L3Arithmetic arithmetic;
   const chill::BondClassifier rule = chill::chillPlusRule();
-  std::vector<double> q(static_cast<std::size_t>(n) * kRealL3, 0.0);
-  std::vector<double> qn(static_cast<std::size_t>(n), 0.0);
-  std::vector<int> chosen(static_cast<std::size_t>(n) * 4, -1);
-  std::vector<int> nkeep(static_cast<std::size_t>(n), 0);
-  std::vector<int> shell(static_cast<std::size_t>(n), 0);
-  std::vector<std::int8_t> kind(static_cast<std::size_t>(n) * 4, 0);
+  // Every bond needs both operands and both norms. Keep each atom's
+  // seven real components and its norm on the same cache line.
+  struct alignas(64) Order {
+    double q[kRealL3];
+    double norm;
+  };
+  struct Shell {
+    int chosen[4];
+    std::uint8_t kept;
+    bool four;
+    std::uint8_t staggered;
+    std::uint8_t eclipsed;
+  };
+  std::unique_ptr<Order[]> order(new Order[static_cast<std::size_t>(n)]);
+  std::unique_ptr<Shell[]> shells(new Shell[static_cast<std::size_t>(n)]);
   // The bonds read every atom's q_3m and the labels read every atom's
   // bonds, so the three loops are three stages of one team run.
   std::atomic<int> cubic{0};
@@ -2610,40 +2619,30 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
         if (keep > 1 && keep < 4) {
           sortNearest(best, keep);
         }
-        shell[static_cast<std::size_t>(i)] = nShell;
-        nkeep[static_cast<std::size_t>(i)] = keep;
-        for (int s = 0; s < keep; ++s) {
-          chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] = best[s].j;
-        }
-        double *dst = q.data() + static_cast<std::size_t>(i) * kRealL3;
-        qn[static_cast<std::size_t>(i)] = arithmetic.evaluate(best, keep, dst);
+        auto &shell = shells[i];
+        shell.four = nShell == 4;
+        shell.kept = static_cast<std::uint8_t>(keep);
+        for (int s = 0; s < keep; ++s) shell.chosen[s] = best[s].j;
+        order[i].norm = arithmetic.evaluate(best, keep, order[i].q);
       }
     } else if (stage == 1) {
       for (int i = lo; i < hi; ++i) {
-        const int keep = nkeep[static_cast<std::size_t>(i)];
-        const double *qi = q.data() + static_cast<std::size_t>(i) * kRealL3;
-        const double ni = qn[static_cast<std::size_t>(i)];
-        if (keepBonds) {
-          auto &bonds = yCloud.pts[static_cast<std::size_t>(i)].c_ij;
-          bonds.clear();
-          bonds.reserve(static_cast<std::size_t>(keep));
+        auto &shell = shells[i];
+        const auto &center = order[i];
+        auto *bonds = keepBonds ? &yCloud.pts[static_cast<std::size_t>(i)].c_ij : nullptr;
+        if (bonds) bonds->resize(shell.kept);
+        int staggered = 0, eclipsed = 0;
+        for (int s = 0; s < shell.kept; ++s) {
+          const auto &other = order[shell.chosen[s]];
+          const double value = correlationOf(arithmetic.dot(center.q, other.q),
+                                             center.norm, other.norm);
+          const auto classifier = chill::classifyBond(value, rule);
+          staggered += classifier == molSys::bond_type::staggered;
+          eclipsed += classifier == molSys::bond_type::eclipsed;
+          if (bonds) (*bonds)[s] = {classifier, value};
         }
-        for (int s = 0; s < keep; ++s) {
-          const int j = chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)];
-          const double *qj = q.data() + static_cast<std::size_t>(j) * kRealL3;
-          const double c_value =
-              correlationOf(arithmetic.dot(qi, qj), ni,
-                            qn[static_cast<std::size_t>(j)]);
-          const auto classifier = chill::classifyBond(c_value, rule);
-          kind[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] =
-              static_cast<std::int8_t>(classifier);
-          if (keepBonds) {
-            molSys::Result bond;
-            bond.c_value = c_value;
-            bond.classifier = classifier;
-            yCloud.pts[static_cast<std::size_t>(i)].c_ij.push_back(bond);
-          }
-        }
+        shell.staggered = static_cast<std::uint8_t>(staggered);
+        shell.eclipsed = static_cast<std::uint8_t>(eclipsed);
       }
     } else {
       // Bonds are complete before the neighbour test reads them. The published
@@ -2651,45 +2650,17 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
       // the bond loop would see a neighbour that had not been written yet.
       int found = 0;
       for (int i = lo; i < hi; ++i) {
-        const int keep = nkeep[static_cast<std::size_t>(i)];
-        int nstag = 0;
-        int neclip = 0;
-        for (int s = 0; s < keep; ++s) {
-          const auto classifier = static_cast<molSys::bond_type>(
-              kind[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)]);
-          if (classifier == molSys::bond_type::staggered) {
-            ++nstag;
-          } else if (classifier == molSys::bond_type::eclipsed) {
-            ++neclip;
-          }
-        }
-        const bool four = shell[static_cast<std::size_t>(i)] == 4 && keep == 4;
-        auto staggeredOf = [&](int j) {
-          int count = 0;
-          const int jk = nkeep[static_cast<std::size_t>(j)];
-          for (int s = 0; s < jk; ++s) {
-            if (static_cast<molSys::bond_type>(
-                    kind[static_cast<std::size_t>(j) * 4 + static_cast<std::size_t>(s)]) ==
-                molSys::bond_type::staggered) {
-              ++count;
-            }
-          }
-          return count;
-        };
+        const auto &shell = shells[i];
+        const int nstag = shell.staggered;
+        const int neclip = shell.eclipsed;
+        const bool four = shell.four;
         bool inter = false;
-        if (four && nstag == 2) {
-          for (int s = 0; s < 4; ++s) {
-            if (staggeredOf(chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)]) >
-                2) {
+        if (four && (nstag == 2 || (nstag == 3 && neclip == 0))) {
+          const int threshold = nstag == 2 ? 2 : 1;
+          for (int j : shell.chosen) {
+            if (shells[j].staggered > threshold) {
               inter = true;
-            }
-          }
-        }
-        if (four && nstag == 3 && neclip == 0) {
-          for (int s = 0; s < 4; ++s) {
-            if (staggeredOf(chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)]) >
-                1) {
-              inter = true;
+              break;
             }
           }
         }
