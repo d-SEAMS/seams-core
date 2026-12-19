@@ -20,6 +20,7 @@
 #include <index_range.hpp>
 #include <chill_plus_scheme.hpp>
 #include <domain.hpp>
+#include <harmonic_arithmetic.hpp>
 #include <neighbours.hpp>
 #include <region_errors.hpp>
 #include <team_run.hpp>
@@ -1817,6 +1818,7 @@ bool chill::q4q6ChillPlus(
   const double pre4 = 4.0 * pi / 9.0;
   const double pre6 = 4.0 * pi / 13.0;
   const L3Arithmetic arithmetic;
+  const seams::harmonics::Arithmetic math{arithmetic.product, arithmetic.reduction};
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel for schedule(static) if (parallel)
@@ -1834,9 +1836,12 @@ bool chill::q4q6ChillPlus(
       Near best[4];
       int keep = 0;
       int shell = 0;
-      int nUsed = 0;
+      const int a = offsets[static_cast<std::size_t>(i)];
+      const int b = offsets[static_cast<std::size_t>(i) + 1];
       double acc4[18] = {};
       double acc6[26] = {};
+      seams::harmonics::BondSum bonds4(acc4, 18, b - a, math.sum);
+      seams::harmonics::BondSum bonds6(acc6, 26, b - a, math.sum);
       double xs[8], ys[8], zs[8];
       double re4[8 * 9], im4[8 * 9], re6[8 * 13], im6[8 * 13];
       int filled = 0;
@@ -1849,22 +1854,14 @@ bool chill::q4q6ChillPlus(
           const double *i4 = im4 + bond * 9;
           const double *r6 = re6 + bond * 13;
           const double *i6 = im6 + bond * 13;
-          for (int m = 0; m < 9; ++m) {
-            acc4[2 * m] += r4[m];
-            acc4[2 * m + 1] += i4[m];
-          }
-          for (int m = 0; m < 13; ++m) {
-            acc6[2 * m] += r6[m];
-            acc6[2 * m + 1] += i6[m];
-          }
+          bonds4.add(r4, i4);
+          bonds6.add(r6, i6);
         }
         filled = 0;
       };
       const double xi = xyz[static_cast<std::size_t>(3 * i)];
       const double yi = xyz[static_cast<std::size_t>(3 * i) + 1];
       const double zi = xyz[static_cast<std::size_t>(3 * i) + 2];
-      const int a = offsets[static_cast<std::size_t>(i)];
-      const int b = offsets[static_cast<std::size_t>(i) + 1];
       for (int p = a; p < b; ++p) {
         const int j = cols[static_cast<std::size_t>(p)];
         double dx, dy, dz;
@@ -1927,7 +1924,6 @@ bool chill::q4q6ChillPlus(
         xs[filled] = dx;
         ys[filled] = dy;
         zs[filled] = dz;
-        ++nUsed;
         if (++filled == 8) flush();
         Near item{d2, j, dx, dy, dz};
         ++shell;
@@ -1943,22 +1939,11 @@ bool chill::q4q6ChillPlus(
       if (keep > 1 && keep < 4) sortNearest(best, keep);
       shellCount[static_cast<std::size_t>(i)] = shell;
       nkeep[static_cast<std::size_t>(i)] = keep;
-      if (nUsed > 0) {
-        const double inv = 1.0 / static_cast<double>(nUsed);
-        double sum4 = 0.0;
-        double sum6 = 0.0;
-        for (int m = 0; m < 9; ++m) {
-          acc4[2 * m] *= inv;
-          acc4[2 * m + 1] *= inv;
-          sum4 += acc4[2 * m] * acc4[2 * m] + acc4[2 * m + 1] * acc4[2 * m + 1];
-        }
-        for (int m = 0; m < 13; ++m) {
-          acc6[2 * m] *= inv;
-          acc6[2 * m + 1] *= inv;
-          sum6 += acc6[2 * m] * acc6[2 * m] + acc6[2 * m + 1] * acc6[2 * m + 1];
-        }
-        q4[static_cast<std::size_t>(i)] = std::sqrt(pre4 * sum4);
-        q6[static_cast<std::size_t>(i)] = std::sqrt(pre6 * sum6);
+      if (shell > 0) {
+        bonds4.finish();
+        bonds6.finish();
+        q4[static_cast<std::size_t>(i)] = std::sqrt(pre4 * math.complexPower(acc4, 18));
+        q6[static_cast<std::size_t>(i)] = std::sqrt(pre6 * math.complexPower(acc6, 26));
         std::copy_n(acc4, 18, qlm4.data() + static_cast<std::size_t>(i) * 18);
         std::copy_n(acc6, 26, qlm6.data() + static_cast<std::size_t>(i) * 26);
       }
@@ -1974,29 +1959,20 @@ bool chill::q4q6ChillPlus(
 #pragma omp parallel for schedule(static) if (parallel)
 #endif
   for (int i = 0; i < n; ++i) {
-    const int a = offsets[static_cast<std::size_t>(i)];
-    const int b = offsets[static_cast<std::size_t>(i) + 1];
-    const double inv = 1.0 / static_cast<double>(b - a + 1);
-    auto average = [&](const std::vector<double> &qlm, int width, double pre,
-                       std::vector<double> &out) {
-      double acc[26];
-      const double *self = qlm.data() + static_cast<std::size_t>(i) * static_cast<std::size_t>(width);
-      for (int c = 0; c < width; ++c) acc[c] = self[c];
-      for (int p = a; p < b; ++p) {
-        const int j = cols[static_cast<std::size_t>(p)];
-        const double *other = qlm.data() + static_cast<std::size_t>(j) * static_cast<std::size_t>(width);
-        for (int c = 0; c < width; ++c) acc[c] += other[c];
-      }
-      double sum = 0.0;
-      for (int c = 0; c < width; ++c) {
-        acc[c] *= inv;
-        sum += acc[c] * acc[c];
-      }
-      out[static_cast<std::size_t>(i)] = std::sqrt(pre * sum);
-    };
-    average(qlm4, 18, pre4, q4bar);
-    average(qlm6, 26, pre6, q6bar);
+    errors.run([&] {
+      const int a = offsets[static_cast<std::size_t>(i)];
+      const int b = offsets[static_cast<std::size_t>(i) + 1];
+      auto average = [&](const std::vector<double> &qlm, int width, double pre,
+                         std::vector<double> &out) {
+        double acc[26];
+        math.neighbourMean(acc, width, qlm.data(), i, cols.data(), a, b);
+        out[static_cast<std::size_t>(i)] = std::sqrt(pre * math.power(acc, width));
+      };
+      average(qlm4, 18, pre4, q4bar);
+      average(qlm6, 26, pre6, q6bar);
+    });
   }
+  errors.rethrow();
   const chill::BondClassifier rule = chill::chillPlusRule();
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel for schedule(static) if (parallel)

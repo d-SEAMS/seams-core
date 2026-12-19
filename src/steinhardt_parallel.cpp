@@ -880,20 +880,19 @@ void localQlOnly(const NeighbourCSR &g, int orderL, const std::vector<double> &q
   const int nComp = 2 * orderL + 1;
   constexpr double pi = 3.14159265358979323846;
   const double prefactor = 4.0 * pi / (2.0 * orderL + 1.0);
+  const seams::harmonics::Arithmetic math;
+  seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
   const bool useThreads = g.nop >= kParallelThreshold && !omp_in_parallel();
 #pragma omp parallel for schedule(static) if (useThreads)
 #endif
   for (int i = 0; i < g.nop; ++i) {
-    const int row = i * nComp;
-    double sum = 0.0;
-    for (int m = 0; m < nComp; ++m) {
-      const double re = qlm[static_cast<std::size_t>(2 * (row + m))];
-      const double im = qlm[static_cast<std::size_t>(2 * (row + m) + 1)];
-      sum += re * re + im * im;
-    }
-    ql[static_cast<std::size_t>(i)] = std::sqrt(prefactor * sum);
+    errors.run([&] {
+      const auto *row = qlm.data() + static_cast<std::size_t>(i) * 2 * nComp;
+      ql[static_cast<std::size_t>(i)] = std::sqrt(prefactor * math.complexPower(row, 2 * nComp));
+    });
   }
+  errors.rethrow();
 }
 
 // Power of one q_lm row. A mirrored row stores m = -l..0; each m > 0
@@ -948,9 +947,9 @@ SteinhardtQl cutoffSolid(
   result.ql.assign(static_cast<std::size_t>(n), 0.0);
   result.qlBar.assign(static_cast<std::size_t>(n), 0.0);
   const int nComp = 2 * orderL + 1;
-  // m > 0 repeats the modulus of m < 0, so the averaged row keeps
-  // m = -l..0. The normalised w invariant reads every component.
-  const bool mirror = !invariants && (orderL == 4 || orderL == 6);
+  const seams::harmonics::Arithmetic math;
+  // Preserve the full component order for compensated products and w_l.
+  const bool mirror = math.plain() && !invariants && (orderL == 4 || orderL == 6);
   const int nKeep = mirror ? orderL + 1 : nComp;
   const int width = 2 * nKeep;
   struct Scratch {
@@ -1165,7 +1164,7 @@ SteinhardtQl cutoffSolid(
   // neighbour shell is whatever the cutoff list stored, not a fixed
   // four, and the q_lm row is not written.
   bool wroteLocal = false;
-  if (!average && !invariants && uniform && (orderL == 4 || orderL == 6)) {
+  if (math.plain() && !average && !invariants && uniform && (orderL == 4 || orderL == 6)) {
     wroteLocal = true;
     // The eight-wide sum declines a tile the CPU cannot take. The scalar
     // fallback writes q_lm, so that row exists even when the average does not.
@@ -1427,7 +1426,7 @@ SteinhardtQl cutoffSolid(
       // Four bonds on eight atoms: the harmonics stay in SoA and one
       // blocked transpose writes each atom row. A per-bond lane
       // transpose was the cost this replaces.
-      bool rows = end - begin == 8 && (orderL == 4 || orderL == 6);
+      bool rows = math.plain() && end - begin == 8 && (orderL == 4 || orderL == 6);
 #if !defined(SEAMS_YLM_AVX512)
       rows = false;
 #endif
@@ -1513,7 +1512,7 @@ SteinhardtQl cutoffSolid(
       const double zi = scratch.xyz[static_cast<std::size_t>(3 * i) + 2];
       double xs[8], ys[8], zs[8], re[8 * 13], im[8 * 13];
       int filled = 0;
-      int nUsed = 0;
+      seams::harmonics::BondSum bonds(dst, width, b - a, math.sum);
       const auto flush = [&]() {
         if (filled == 0) {
           return;
@@ -1522,10 +1521,7 @@ SteinhardtQl cutoffSolid(
         for (int bond = 0; bond < filled; bond++) {
           const double *yr = re + static_cast<std::size_t>(bond) * static_cast<std::size_t>(nComp);
           const double *yi = im + static_cast<std::size_t>(bond) * static_cast<std::size_t>(nComp);
-          for (int m = 0; m < nKeep; m++) {
-            dst[2 * m] += yr[m];
-            dst[2 * m + 1] += yi[m];
-          }
+          bonds.add(yr, yi);
         }
         filled = 0;
       };
@@ -1551,22 +1547,14 @@ SteinhardtQl cutoffSolid(
         xs[filled] = dx;
         ys[filled] = dy;
         zs[filled] = dz;
-        ++nUsed;
         if (++filled == 8) {
           flush();
         }
       }
       flush();
-      if (nUsed == 0) {
-        continue;
-      }
-      const double inv = 1.0 / static_cast<double>(nUsed);
-      for (int m = 0; m < nKeep; m++) {
-        dst[2 * m] *= inv;
-        dst[2 * m + 1] *= inv;
-      }
-      result.ql[static_cast<std::size_t>(i)] =
-          std::sqrt(prefactor * rowPower(dst, nKeep, mirror));
+      bonds.finish();
+      const double power = math.plain() ? rowPower(dst, nKeep, mirror) : math.power(dst, width);
+      result.ql[static_cast<std::size_t>(i)] = std::sqrt(prefactor * power);
       }
     });
   }
@@ -1585,27 +1573,21 @@ SteinhardtQl cutoffSolid(
   }
   const auto tYlm = std::chrono::steady_clock::now();
   if (average) {
+    seams::RegionErrors averageErrors;
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel for schedule(static) if (parallel)
 #endif
     for (int i = 0; i < n; i++) {
-      const int a = scratch.offsets[static_cast<std::size_t>(i)];
-      const int b = scratch.offsets[static_cast<std::size_t>(i) + 1];
-      const double *self = scratch.qlm.data() + static_cast<std::size_t>(i) * static_cast<std::size_t>(width);
-      double acc[26];
-      for (int c = 0; c < width; ++c) acc[c] = self[c];
-      for (int p = a; p < b; p++) {
-        const int j = scratch.cols[static_cast<std::size_t>(p)];
-        const double *other = scratch.qlm.data() + static_cast<std::size_t>(j) * static_cast<std::size_t>(width);
-        for (int c = 0; c < width; ++c) acc[c] += other[c];
-      }
-      const double inv = 1.0 / static_cast<double>(b - a + 1);
-      for (int c = 0; c < width; ++c) {
-        acc[c] *= inv;
-      }
-      result.qlBar[static_cast<std::size_t>(i)] =
-          std::sqrt(prefactor * rowPower(acc, nKeep, mirror));
+      averageErrors.run([&] {
+        const int a = scratch.offsets[static_cast<std::size_t>(i)];
+        const int b = scratch.offsets[static_cast<std::size_t>(i) + 1];
+        double acc[26];
+        math.neighbourMean(acc, width, scratch.qlm.data(), i, scratch.cols.data(), a, b);
+        const double power = math.plain() ? rowPower(acc, nKeep, mirror) : math.power(acc, width);
+        result.qlBar[static_cast<std::size_t>(i)] = std::sqrt(prefactor * power);
+      });
     }
+    averageErrors.rethrow();
   }
 #ifdef SEAMS_HAS_OPENMP
   omp_set_num_threads(saved);
@@ -1636,6 +1618,13 @@ SteinhardtQl cutoffSolid(
 bool localCutoffQ4Q6(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
     int typeI, std::vector<double> &q4, std::vector<double> &q6) {
+  if (!seams::harmonics::Arithmetic{}.plain()) {
+    SteinhardtQl a4, a6;
+    if (!steinhardtQ4Q6Cutoff(yCloud, cutoff, typeI, false, a4, a6)) return false;
+    q4 = std::move(a4.ql);
+    q6 = std::move(a6.ql);
+    return true;
+  }
   q6.assign(static_cast<std::size_t>(std::max(yCloud.nop, 0)), 0.0);
   SteinhardtQl got = cutoffSolid(yCloud, cutoff, 4, typeI, false, false, &q6);
   if (got.ql.empty() || q6.size() != got.ql.size()) {
@@ -1804,6 +1793,7 @@ SteinhardtQl steinhardtQlMutual(
 
   const int nComp = 2 * orderL + 1;
   const int width = 2 * nComp;
+  const seams::harmonics::Arithmetic math;
   constexpr double pi = 3.14159265358979323846;
   const double prefactor = 4.0 * pi / (2.0 * orderL + 1.0);
   SteinhardtQl result;
@@ -1882,22 +1872,14 @@ SteinhardtQl steinhardtQlMutual(
       double re[32 * 13];
       double im[32 * 13];
       seams::ylm::ylmBatch(orderL, dxs, dys, dzs, count, re, im);
+      seams::harmonics::BondSum bonds(dst, width, count, math.sum);
       for (int b = 0; b < count; b++) {
         const double *yr = re + static_cast<std::size_t>(b) * static_cast<std::size_t>(nComp);
         const double *imag = im + static_cast<std::size_t>(b) * static_cast<std::size_t>(nComp);
-        for (int m = 0; m < nComp; m++) {
-          dst[2 * m] += yr[m];
-          dst[2 * m + 1] += imag[m];
-        }
+        bonds.add(yr, imag);
       }
-      const double inv = 1.0 / static_cast<double>(count);
-      double sum = 0.0;
-      for (int m = 0; m < nComp; m++) {
-        dst[2 * m] *= inv;
-        dst[2 * m + 1] *= inv;
-        sum += dst[2 * m] * dst[2 * m] + dst[2 * m + 1] * dst[2 * m + 1];
-      }
-      result.ql[static_cast<std::size_t>(i)] = std::sqrt(prefactor * sum);
+      bonds.finish();
+      result.ql[static_cast<std::size_t>(i)] = std::sqrt(prefactor * math.complexPower(dst, width));
     });
   }
   errors.rethrow();
@@ -1911,25 +1893,14 @@ SteinhardtQl steinhardtQlMutual(
       result.qlBar[static_cast<std::size_t>(i)] = result.ql[static_cast<std::size_t>(i)];
       continue;
     }
-    const double *self = qlm.data() + static_cast<std::size_t>(i) * static_cast<std::size_t>(width);
-    const int *nb = neigh.data() + static_cast<std::size_t>(i) * static_cast<std::size_t>(k);
-    double sum = 0.0;
-    const double inv = 1.0 / static_cast<double>(count + 1);
-    for (int m = 0; m < nComp; m++) {
-      double re = self[2 * m];
-      double im = self[2 * m + 1];
-      for (int s = 0; s < count; s++) {
-        const double *other =
-            qlm.data() + static_cast<std::size_t>(nb[s]) * static_cast<std::size_t>(width);
-        re += other[2 * m];
-        im += other[2 * m + 1];
-      }
-      re *= inv;
-      im *= inv;
-      sum += re * re + im * im;
-    }
-    result.qlBar[static_cast<std::size_t>(i)] = std::sqrt(prefactor * sum);
+    errors.run([&] {
+      const int *nb = neigh.data() + static_cast<std::size_t>(i) * static_cast<std::size_t>(k);
+      double bar[26];
+      math.neighbourMean(bar, width, qlm.data(), i, nb, 0, count);
+      result.qlBar[static_cast<std::size_t>(i)] = std::sqrt(prefactor * math.complexPower(bar, width));
+    });
   }
+  errors.rethrow();
   if (timing) {
     const auto ms = [](auto a, auto b) {
       return std::chrono::duration<double, std::milli>(b - a).count();

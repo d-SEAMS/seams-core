@@ -23,6 +23,15 @@ struct Arithmetic {
     return product::realDotValue(row, row, width, mode);
   }
 
+  double complexPower(const double *row, int width) const {
+    if (!plain()) return power(row, width);
+    double total = 0.0;
+    for (int c = 0; c < width; c += 2) {
+      total += row[c] * row[c] + row[c + 1] * row[c + 1];
+    }
+    return total;
+  }
+
   template <class Row>
   void mean(double *dst, int width, int count, Row row) const {
     if (count == 0) {
