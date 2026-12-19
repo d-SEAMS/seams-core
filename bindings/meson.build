@@ -82,6 +82,8 @@ pkg.generate(
   filebase: 'seams-lang',
   description: 'C ABI for the d-SEAMS language fronts',
   version: meson.project_version(),
+  variables: _math_variables,
+  uninstalled_variables: _math_variables,
   subdirs: ['seams'],
   requires: ['seams-core'],
 )

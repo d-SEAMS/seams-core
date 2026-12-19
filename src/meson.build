@@ -286,8 +286,9 @@ _core_requires = ['eigen3 >= 3.4.0']
 _core_libraries = [declare_dependency(include_directories: include_directories('include/internal')),
                    '-L${yodalib_libdir}', '-lyodaLib']
 _core_cflags = _public_defines
-_core_variables = ['yodalib_libdir=${libdir}']
-_core_uninstalled_variables = [
+_math_variables = ['rgsafemath_version=' + (rgsafemath_dep.found() ? rgsafemath_dep.version() : 'disabled')]
+_core_variables = _math_variables + ['yodalib_libdir=${libdir}']
+_core_uninstalled_variables = _math_variables + [
   'yodalib_libdir=${prefix}/' + import('fs').relative_to(meson.current_build_dir(),
                                                         meson.global_build_root()),
 ]
@@ -392,6 +393,8 @@ pkgconfig.generate(
   filebase: 'seams',
   description: 'd-SEAMS stable C API and the seams.hpp C++ wrapper',
   version: meson.project_version(),
+  variables: _math_variables,
+  uninstalled_variables: _math_variables,
   extra_cflags: _public_defines)
 
 _include_ups = ''

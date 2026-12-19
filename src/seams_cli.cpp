@@ -16,6 +16,7 @@
 #include <generic.hpp>
 #include <neighbours.hpp>
 #include <order_parameter.hpp>
+#include <ozaki.hpp>
 #include <cluster.hpp>
 #include <density.hpp>
 #include <edge_set.hpp>
@@ -773,6 +774,8 @@ void printFeatures(std::ostream &os) {
 #else
   line("rgdesc", false);
 #endif
+  os << "SEAMS_PRODUCT: " << seams::product::modeName(seams::product::mode()) << '\n'
+     << "SEAMS_SUM: " << seams::product::reductionName(seams::product::reduction()) << '\n';
 }
 
 int cmdRead(std::ostream &os, Cloud &cloud) {
