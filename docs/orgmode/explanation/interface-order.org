@@ -134,7 +134,7 @@ At RMSD below 0.1 it accepts 817 molecules, including
 Mean ~q6~ is 0.540 on the disagreeing set and 0.489 on the rest.
 Bulk ice Ih in the test set has mean ~q6~ 0.626.
 
-The measurements are in ~docs/data/interface-order-nucleus.csv~.
+The table in ~interface-order-nucleus.csv~ lists the counts and widths.
 From the repository root, run
 ~uv run --python 3.12 scripts/interface_order_nucleus.py --check~
 to compare both the CSV and this section with a new measurement.

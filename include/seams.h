@@ -1144,8 +1144,8 @@ SEAMS_API seams_status seams_q6bar(seams_system *sys, double cutoff, int type,
  * Errington-Debenedetti factor 3/8, and ignores cutoff. WITHIN_CUTOFF uses
  * every selected partner at or inside cutoff. In both modes a centre with
  * fewer than four neighbours receives quiet NaN.
- * SEAMS_PRODUCT controls the direction dot products. SEAMS_SUM
- * controls the sum of squared angular terms.
+ * The product mode selects how to compute direction dot products.
+ * The sum mode selects how to add the squared angular terms.
  *
  * @param sys Frame handle.
  * @param centres Centre indices, or NULL when n_centres is zero.

@@ -476,7 +476,7 @@ def paragraph(row):
             f"{row['q6_rest']:.3f} on the rest.",
             f"Bulk ice Ih in the test set has mean ~q6~ {row['q6_ice']:.3f}.",
             "",
-            "The measurements are in ~docs/data/interface-order-nucleus.csv~.",
+            "The table in ~interface-order-nucleus.csv~ lists the counts and widths.",
             "From the repository root, run",
             "~uv run --python 3.12 scripts/interface_order_nucleus.py --check~",
             "to compare both the CSV and this section with a new measurement.",
