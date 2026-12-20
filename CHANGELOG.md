@@ -10,6 +10,107 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.19.1] - 2026-12-20
+
+### Added
+
+- Run `uv run scripts/interface_order_nucleus.py --check` to measure the
+  nucleus and compare the CSV and Org section without rewriting either file.
+
+### Changed
+
+- Bootstrap intervals use SEAMS_SUM for the observed mean and each
+  resampled mean. The two type 7 percentiles use partial selection
+  and preserve the seeded draw order.
+- CHILL and CHILL+ avoid OpenMP worker placement and parallel label
+  counts when a frame has fewer than 16,384 atoms or its caller is
+  inside a parallel region.
+- CHILL and CHILL+ check the coordinate range of an orthorhombic frame
+  once. Short bonds avoid periodic wrapping. Tilted cells and large
+  coordinates retain the pairwise minimum-image calculation.
+- Dense orthorhombic frames use a finer initial mesh for four-nearest-neighbour
+  searches. The search still expands to the exact fourth neighbour.
+- Prism radius and height estimates sort the measurements once, compute both
+  quartiles in place and use the selected summation mode for the retained data.
+- Requests for several ring sizes on the same frame share one traversal of
+  the stored rings. The total and each size use independent compensated sums
+  in ring order. Changes to bond weights or topology invalidate the totals.
+- SOAP power spectra reuse the symmetry of the radial pairs. Compensated,
+  reproducible and Ozaki products compute the real contribution directly
+  without evaluating the two unused norms.
+- Shell matching and continuous shape measurements share a read-only
+  set of ideal coordinates for the three ice shells, three cages and
+  two rings.
+- Tetrahedral order uses the selected product and sum, and normalizes
+  only the retained neighbours. The local structure index sorts the
+  interior radii and keeps the nearest exterior partner for its last
+  gap. Builds with rgsafemath compute the population variance of the
+  gaps with Welford's algorithm.
+- The Willard-Chandler interface uses SEAMS_SUM for the crystal
+  centre, local densities and radial profiles. SEAMS_PRODUCT selects
+  the product for the mean square fluctuation of the surface. The
+  density scan shares the periodic cell and Gaussian normalization
+  across probes.
+- The Willard-Chandler scan screens groups of twelve probes in
+  orthorhombic cells. It retains the input atom order and the exact
+  Gaussian cutoff at each probe. Tilted cells and large translations
+  use the full minimum-image search.
+- The built-in SOAP calculation applies SEAMS_SUM to the real and imaginary
+  coefficients over neighbours. The default follows input order. Other
+  sums reuse the radial factors and spherical harmonics for each neighbour.
+- The four-neighbour and radial-gap calculations for array frames share
+  the engine's angular products, reductions and variance. A bounded
+  nearest-neighbour search keeps memory linear in the frame size.
+- The interface census fits a tetrahedron with one orthogonal decomposition
+  for all 24 neighbour assignments. The centroid uses `SEAMS_SUM`, and the
+  covariance and squared residual use `SEAMS_PRODUCT`. The RMSD cutoff is 0.1.
+- The nucleus report evaluates Gaussian weights eight samples at a time
+  with Dot2 and uses reproducible sums for profile means, scaled norms for
+  distances and Welford's population variance for the surface spread.
+- Water bond networks share the periodic cell and angular threshold across
+  all pairs in a frame. The Boolean donor check uses the scaled half angle
+  at close cutoffs and exceptional vector lengths.
+
+### Fixed
+
+- Dense six-ring searches count a lower bound on disjoint paths before storing
+  the cycles. A root that provably exceeds its storage budget uses the same
+  summed ring counts without allocating the intervening cycle lists.
+  Stored topologies allocate the vertex and edge tables once from the
+  lengths of the distinct rings.
+- Hydrogen bonds use the rgsafemath half-angle formula on the three displacement
+  components. Nearly parallel bonds retain their small angles, and a zero-length
+  direction cannot qualify as a bond.
+- Quaternion distances identify both signs of a rotation and preserve small
+  angles. The engine uses the acute angle between the quaternion axes in
+  rgsafemath. Scaled chord lengths cover angles whose squares underflow.
+  Nonzero rescaling of either quaternion leaves the distance unchanged.
+- Streaming ring coverage uses the engine's CPU and operating system checks
+  for AVX-512. Intel macOS cross-builds can link without `__cpu_model`.
+- The built-in C SOAP calculation uses the requested Gaussian width and
+  includes all atom types in a single channel. It writes each distinct
+  radial pair once, including the final diagonal, in increasing order of
+  the two radial indices and then harmonic degree.
+- The conda recipe finds the rgsafemath archive in Cargo's target
+  directory when the compiler environment sets `CARGO_BUILD_TARGET`.
+- The continuous shape measure sums the squared residuals of the
+  scaled overlay directly. Small distortions of a regular ring remain
+  visible. SEAMS_SUM selects centroid reductions and SEAMS_PRODUCT
+  selects the scale and residual dot products.
+- The interface growth fit centres the time and population offsets in
+  their own units. A large time origin no longer changes the fitted
+  rate when the frame spacings are representable. SEAMS_SUM selects
+  the means and SEAMS_PRODUCT selects the two least-squares products.
+- The nucleus report includes only profiles that reach both levels
+  in each mean width. It records the number of contributing directions
+  and leaves a width empty in the CSV when no profile qualifies. The
+  surface radius uses the separate midpoint crossing.
+- The nucleus report uses the installed Python binding and fits unit
+  bond directions with rgsafemath norms. Every ordering of a regular
+  tetrahedron gives the same score. The report keeps OVITO's separate
+  diamond classification.
+
+
 ## [2.19.0] - 2026-12-19
 
 ### Added

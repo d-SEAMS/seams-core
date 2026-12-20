@@ -8,7 +8,7 @@ include(joinpath(YGGDRASIL_DIR, "platforms", "macos_sdks.jl"))
 
 name = "libseams"
 # [[[cog import seams_version as v; cog.outl(f'version = v"{v.VERSION}"')]]]
-version = v"2.19.0"
+version = v"2.19.1"
 # [[[end]]]
 
 sources = [
@@ -21,7 +21,6 @@ script = raw"""
 cd ${WORKSPACE}/srcdir/seams-core-*
 cp -Rv subprojects/packagefiles/backward-cpp/. subprojects/backward-cpp-1.6/
 atomic_patch -p1 ${WORKSPACE}/srcdir/seams-overlays/patches/cargo-cross-artifacts.patch
-atomic_patch -p1 ${WORKSPACE}/srcdir/seams-overlays/patches/coverage-dispatch.patch
 export CARGO_NET_OFFLINE=true
 export CARGO_BUILD_TARGET="${rust_target}"
 # LinkCell uses this flag to leave ISA selection to the compiler wrapper.
