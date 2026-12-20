@@ -17,9 +17,11 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <sstream>
 #include <vector>
@@ -31,22 +33,23 @@ using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
 
 // Type 7 interpolates two adjacent order statistics. Partition at the
 // inner one so that the search for its neighbour scans the shorter tail.
-double quantile7(std::vector<double> &values, double q) {
+template <class T, class Value = std::identity>
+double quantile7(std::vector<T> &values, double q, Value value = {}) {
   const double pos = q * static_cast<double>(values.size() - 1);
   const auto lo = static_cast<std::ptrdiff_t>(pos);
   const double frac = pos - static_cast<double>(lo);
   auto pivot = values.begin() + lo;
   if (frac == 0.0) {
     std::nth_element(values.begin(), pivot, values.end());
-    return *pivot;
+    return value(*pivot);
   }
   if (q < 0.5) {
     ++pivot;
     std::nth_element(values.begin(), pivot, values.end());
-    return *std::max_element(values.begin(), pivot) * (1.0 - frac) + *pivot * frac;
+    return value(*std::max_element(values.begin(), pivot)) * (1.0 - frac) + value(*pivot) * frac;
   }
   std::nth_element(values.begin(), pivot, values.end());
-  return *pivot * (1.0 - frac) + *std::min_element(pivot + 1, values.end()) * frac;
+  return value(*pivot) * (1.0 - frac) + value(*std::min_element(pivot + 1, values.end())) * frac;
 }
 
 std::uint64_t xorshift(std::uint64_t &state) {
@@ -54,6 +57,62 @@ std::uint64_t xorshift(std::uint64_t &state) {
   state ^= state >> 7;
   state ^= state << 17;
   return state;
+}
+
+// A shared power of two turns each observation into an exact integer if
+// its low bits fit. Reserve enough headroom for n copies of the largest
+// magnitude. A wider range needs the full reproducible sum on every draw.
+bool rankDraws(const std::vector<double> &samples, int nDraw, std::uint64_t state,
+               BootstrapInterval &out) {
+  double largest = 0.0;
+  for (double x : samples) {
+    if (!std::isfinite(x) || (x == 0.0 && std::signbit(x))) {
+      return false;
+    }
+    largest = std::max(largest, std::abs(x));
+  }
+  int exponent = 0;
+  std::frexp(largest, &exponent);
+  const std::size_t n = samples.size();
+  constexpr int digits = std::numeric_limits<std::int64_t>::digits;
+  // A tiny negative mean can round to -0 and tie with +0. Keep
+  // the ordering of the rounded draws when a unit can underflow.
+  if (exponent - digits < std::numeric_limits<double>::min_exponent) {
+    return false;
+  }
+  const int scale = digits - static_cast<int>(std::bit_width(n - 1)) - exponent;
+  std::vector<std::int64_t> weights;
+  weights.reserve(n);
+  for (double x : samples) {
+    const double scaled = std::ldexp(x, scale);
+    if (std::trunc(scaled) != scaled || std::ldexp(scaled, -scale) != x) {
+      return false;
+    }
+    weights.push_back(static_cast<std::int64_t>(scaled));
+  }
+
+  std::vector<std::int64_t> totals;
+  totals.reserve(static_cast<std::size_t>(nDraw));
+  for (int draw = 0; draw < nDraw; ++draw) {
+    std::int64_t total = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+      total += weights[xorshift(state) % n];
+    }
+    totals.push_back(total);
+  }
+
+  // Rounding a sum and dividing by n both preserve rank. Only the
+  // adjacent totals entering each percentile need rounding. Each signed
+  // part has at most 32 significant bits and the two have the same sign.
+  const auto mean = [scale, n](std::int64_t total) {
+    constexpr std::int64_t base = std::int64_t{1} << 32;
+    const double parts[] = {std::ldexp(static_cast<double>(total / base), 32 - scale),
+                            std::ldexp(static_cast<double>(total % base), -scale)};
+    return seams::product::reproSum(parts, 2) / static_cast<double>(n);
+  };
+  out.lo = quantile7(totals, 0.025, mean);
+  out.hi = quantile7(totals, 0.975, mean);
+  return true;
 }
 
 double tenNinety(const std::vector<double> &coord, const std::vector<double> &value) {
@@ -123,6 +182,11 @@ BootstrapInterval bootstrapMean(const std::vector<double> &samples, int nDraw, s
   const int n = static_cast<int>(samples.size());
   out.mean = seams::product::reduce(samples.data(), n, sum) / n;
   std::uint64_t state = seed == 0 ? 1 : seed;
+  if (sum == seams::product::Reduction::Repro && seams::product::rgsafemathAvailable() &&
+      n > 1 && rankDraws(samples, nDraw, state, out)) {
+    out.excludesZero = out.lo > 0.0 || out.hi < 0.0;
+    return out;
+  }
   std::vector<double> means;
   means.reserve(static_cast<std::size_t>(nDraw));
   std::vector<double> resample(sum == seams::product::Reduction::Left ? 0 : samples.size());
