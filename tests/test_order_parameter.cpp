@@ -12,6 +12,7 @@
 #include <cmath>
 #include <functional>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -189,6 +190,44 @@ TEST_CASE("local structure index includes the gap beyond the cutoff",
   REQUIRE(std::isnan(noneInside[0]));
   const auto single = topoparam::localStructureIndex(cloud, {0}, {1, 5}, 3.7);
   REQUIRE_THAT(single[0], Catch::Matchers::WithinAbs(0.0, 1e-12));
+}
+
+TEST_CASE("LSI keeps tied radii and the closest exterior partner",
+          "[order_parameter][lsi]") {
+  auto cloud = makeCloud({{0, 0, 0}, {1, 0, 0}, {99, 0, 0}, {0, 2, 0},
+                          {0, 0, 5}, {0, 0, 3}});
+  // Radii 1, 1, 2, 3 give gaps 0, 1, 1. The radius at the cutoff is inside.
+  for (const auto &partners : {std::vector<int>{1, 2, 3, 4, 5},
+                               std::vector<int>{4, 3, 2, 0, 5, 1}}) {
+    const auto lsi = topoparam::localStructureIndex(cloud, {0}, partners, 2.0);
+    REQUIRE_THAT(lsi.at(0), Catch::Matchers::WithinAbs(2.0 / 9.0, 1e-15));
+  }
+  cloud.pts[1].x = 100.0;
+  REQUIRE_THROWS_AS(topoparam::localStructureIndex(cloud, {0}, {}, 2.0),
+                    std::invalid_argument);
+}
+
+TEST_CASE("LSI preserves small differences and scaled separations",
+          "[order_parameter][lsi]") {
+  SECTION("two gaps differ by one ulp") {
+    auto cloud = makeCloud({{0, 0, 0}, {0.5 - 0x1p-52, 0, 0},
+                            {1.5, 0, 0}, {2.5, 0, 0}});
+    const auto lsi = topoparam::localStructureIndex(cloud, {0}, {}, 1.5);
+    REQUIRE(lsi.at(0) == 0x1p-106);
+  }
+  SECTION("the first squared separation rounds to zero") {
+    auto cloud = makeCloud({{0, 0, 0}, {0x1p-560, 0, 0},
+                            {1, 0, 0}, {4, 0, 0}});
+    const auto lsi = topoparam::localStructureIndex(cloud, {0}, {}, 1.0);
+    REQUIRE(lsi.at(0) == 1.0);
+  }
+  SECTION("the exterior radius has an infinite square") {
+    const double unit = 0x1p510;
+    auto cloud = makeCloud({{0, 0, 0}, {unit, 0, 0}, {2 * unit, 0, 0},
+                            {6 * unit, 0, 0}}, 32 * unit);
+    const auto lsi = topoparam::localStructureIndex(cloud, {0}, {}, 2 * unit);
+    REQUIRE(lsi.at(0) == 0x1.2p1021);
+  }
 }
 
 // Regression test for projAreaSingleRing return order.
