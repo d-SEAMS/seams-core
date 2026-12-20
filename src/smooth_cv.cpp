@@ -951,21 +951,28 @@ Topology buildTopology(const std::vector<std::vector<int>> &rows, int maxRing) {
     }
     return std::lexicographical_compare(ab, ae, bb, be);
   });
-  std::vector<int> uniqueIdx;
-  uniqueIdx.reserve(order.size());
+  // Compact the sorted indices in place. The retained spans give the
+  // exact storage needed for both vertex and edge lists.
+  std::size_t retained = 0;
+  std::size_t storedAtoms = 0;
   for (const int raw : order) {
     const auto [b, e] = atomsOf(raw);
     if (e - b < 3) {
       continue;
     }
-    if (!uniqueIdx.empty()) {
-      const auto [pb, pe] = atomsOf(uniqueIdx.back());
+    if (retained > 0) {
+      const auto [pb, pe] = atomsOf(order[retained - 1]);
       if (pe - pb == e - b && std::equal(b, e, pb)) {
         continue;
       }
     }
-    uniqueIdx.push_back(raw);
+    order[retained++] = raw;
+    storedAtoms += static_cast<std::size_t>(e - b);
   }
+  order.resize(retained);
+  topo.ringAtoms.reserve(storedAtoms);
+  topo.ringEdges.reserve(storedAtoms);
+  topo.ringOff.reserve(retained + 1);
 
   int degree = 0;
   for (int i = 0; i < n; ++i) {
@@ -977,7 +984,7 @@ Topology buildTopology(const std::vector<std::vector<int>> &rows, int maxRing) {
   }
   const std::int64_t shortcutLimit = shortcutVisitBudget(degree, maxRing);
   std::vector<char> onPath(static_cast<std::size_t>(n), 0);
-  for (const int raw : uniqueIdx) {
+  for (const int raw : order) {
     const auto span = atomsOf(raw);
     const int *ring = span.first;
     const int k = static_cast<int>(span.second - span.first);
