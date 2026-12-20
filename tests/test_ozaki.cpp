@@ -254,10 +254,13 @@ TEST_CASE("short Ozaki-I norms and cross products meet their MPFR bounds", "[oza
   using namespace seams::product;
   for (int n : {1, 7, 14, 26, 50, 64, 65}) {
     CAPTURE(n);
-    std::vector<double> x(n), y(n), zero(n);
+    const auto size = static_cast<std::size_t>(n);
+    std::vector<double> x(size), y(size), zero(size);
     fill(x, 77, 1.0);
     fill(y, 88, 1.0);
-    for (int i = 0; i < n; ++i) y[i] = std::ldexp(y[i], -15 * (i % 4));
+    for (std::size_t i = 0; i < size; ++i) {
+      y[i] = std::ldexp(y[i], -15 * static_cast<int>(i % 4));
+    }
     for (auto *rhs : {x.data(), y.data(), zero.data()}) {
       const auto result = realDot(x.data(), rhs, n, Mode::OzakiI);
       REQUIRE(result.certified);
