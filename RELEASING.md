@@ -1,17 +1,12 @@
 # Releasing seams-core
 
-This file is the seams-core release: the tag, the GitHub release, conda
-`libseams`, and `libseams_jll`. Nothing in it uploads. The language
-bindings release afterwards from their own repositories; the last section
-points to each one.
+The release tag identifies the engine source for every package. The
+[release checklist](docs/orgmode/contributing/developer/release.org)
+describes version selection and changelog generation. The publishing
+workflow runs in `d-SEAMS/seams-core` with `GITHUB_TOKEN`.
 
-The tag commit is the source every package builds. A tag on a fork does
-not publish: `.github/workflows/release.yml` runs only when
-`github.repository == 'd-SEAMS/seams-core'`, with `GITHUB_TOKEN`. No other
-token is added for this repository.
-
-Build with `-j2`. Do not install into `/usr/lib`. Let `VERSION` be the
-Meson project version:
+Build with `-j2`. Use a separate installation prefix. Read the version
+from the release commit.
 
 ```sh
 VERSION=$(python3 scripts/check_release_version.py --print)
@@ -21,7 +16,7 @@ VERSION=$(python3 scripts/check_release_version.py --print)
 
 ```sh
 git checkout <release-commit>
-git tag -a "v${VERSION}" -m "d-SEAMS ${VERSION}"
+git tag -s "v${VERSION}" -m "d-SEAMS ${VERSION}"
 git push https://github.com/d-SEAMS/seams-core.git "v${VERSION}"
 ```
 
@@ -36,39 +31,38 @@ once the job finishes.
 
 `recipe/recipe.yaml` builds `libseams` (`libyodaLib`, `libseams`,
 `libseams_lang`, the `seams` CLI, the headers and the pkg-config and CMake
-files) from the GitHub tag archive. Fill in the archive digest:
+files) from the offline release archive. The archive includes the
+patched Meson subprojects and vendored Rust dependencies, including
+rgsafemath. The automatic GitHub tag snapshot omits these files.
+Verify the source in an empty directory.
 
 ```sh
-curl -L -o "seams-core-${VERSION}.tar.gz" \
-  "https://github.com/d-SEAMS/seams-core/archive/refs/tags/v${VERSION}.tar.gz"
-sha256sum "seams-core-${VERSION}.tar.gz"
+release="https://github.com/d-SEAMS/seams-core/releases/download/v${VERSION}"
+archive="seams-core-${VERSION}.tar.gz"
+curl -fsSLO "$release/$archive"
+curl -fsSLO "$release/SHA256SUMS"
+awk -v file="$archive" '$2 == file' SHA256SUMS | sha256sum --strict --check
+sha256sum "$archive"
 ```
 
-Write that digest into `recipe/recipe.yaml` (`source.sha256`). Then:
+Copy the verified digest to `source.sha256` in `recipe/recipe.yaml`.
+Build the package from the repository root.
 
 ```sh
 rattler-build build --recipe recipe -c conda-forge
 ```
 
-`rattler-build build` is the local proof. Copy `recipe/` into a
-conda-forge/staged-recipes pull request (or the feedstock, once it
-exists); opening that pull request is the publish step.
+Submit the tested recipe to conda-forge through staged-recipes or the
+package feedstock.
 
 ## 4. Yggdrasil `libseams_jll`
 
-`packaging/yggdrasil/L/libseams/build_tarballs.jl` pins the tag commit
-(`tag_sha`). If `git rev-parse "v${VERSION}^{commit}"` is not that
-constant, replace it with the tag commit. Build locally:
-
-```sh
-cd packaging/yggdrasil/L/libseams
-julia build_tarballs.jl --deploy=local
-```
-
-Copy `packaging/yggdrasil/L/libseams` into a Yggdrasil checkout and open
-that pull request. When it merges, the registry bot registers
-`libseams_jll` for `${VERSION}` in the Julia General registry, which
-Dseams.jl needs before it can register.
+Set the archive digest in
+`packaging/yggdrasil/L/libseams/build_tarballs.jl` to the same value.
+Follow the [BinaryBuilder instructions](packaging/yggdrasil/README.md)
+to copy the recipe and its two patches, build the JLL and check the
+Julia package against it. Submit the recipe to Yggdrasil. The matching
+`libseams_jll` version must appear in General before Dseams.jl can register.
 
 ## 5. Language bindings
 
@@ -84,8 +78,6 @@ to `${VERSION}`, and releases by the steps its own repository documents:
 | [d-SEAMS/dseams-r](https://github.com/d-SEAMS/dseams-r) | the R package `dseams` |
 | [d-SEAMS/Dseams.jl](https://github.com/d-SEAMS/Dseams.jl) | `Dseams` in the General registry |
 
-The first five can go in any order. Dseams.jl waits for `libseams_jll`.
-The core Docs workflow installs `pydseamslib` from the PydSEAMSlib
-`v${VERSION}` tag, so the published core documentation needs that tag.
-`docs/orgmode/development/repositories.org` has the pin locations and the
-release order in one place.
+The Docs workflow builds PydSEAMSlib against the engine checkout.
+`PYDSEAMSLIB_REF` selects the Python branch or tag and defaults to
+`main`. TagBot creates the Dseams.jl tag after Julia registration.
