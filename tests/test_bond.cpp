@@ -164,6 +164,20 @@ static molSys::Point<double> makeAtom(int atomID, int molID, double x, double y,
   return p;
 }
 
+TEST_CASE("a small rotation can cross a hydrogen-bond angle cutoff", "[bond]") {
+  molSys::PointCloud<molSys::Point<double>, double> oxygen, hydrogen;
+  oxygen.box = {12.0, 12.0, 12.0};
+  oxygen.boxLow = {0.0, 0.0, 0.0};
+  oxygen.pts = {makeAtom(1, 1, 0.0, 0.0, 0.0), makeAtom(2, 2, 2.8, 0.0, 0.0)};
+  oxygen.nop = 2;
+  hydrogen.pts = {makeAtom(3, 2, 1.8, 1.8e-9, 0.0)};
+  hydrogen.nop = 1;
+  REQUIRE_FALSE(bond::donatedHydrogenBond(oxygen, hydrogen, 0, 1, {0}, 2.42, 1e-8));
+  REQUIRE(bond::donatedHydrogenBond(oxygen, hydrogen, 0, 1, {0}, 2.42, 1e-7));
+  hydrogen.pts[0] = makeAtom(3, 2, 0.0, 0.0, 0.0);
+  REQUIRE_FALSE(bond::donatedHydrogenBond(oxygen, hydrogen, 0, 1, {0}, 2.42, 30.0));
+}
+
 TEST_CASE("populateHbondsWithInputClouds accepts acceptor-first angle",
           "[bond]") {
   molSys::PointCloud<molSys::Point<double>, double> oCloud, hCloud;

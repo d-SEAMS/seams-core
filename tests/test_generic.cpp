@@ -277,6 +277,21 @@ TEST_CASE("eigenVecAngle does not produce NaN for antiparallel vectors",
   REQUIRE_THAT(angle, Catch::Matchers::WithinAbs(gen::pi, 1e-10));
 }
 
+TEST_CASE("bond angles retain small rotations and tolerate extreme magnitudes",
+          "[generic][angle]") {
+  constexpr double small = 1e-12;
+  REQUIRE_THAT(gen::eigenVecAngle({1.0, 0.0, 0.0}, {1.0, small, 0.0}),
+               Catch::Matchers::WithinRel(std::atan(small), 1e-13));
+  REQUIRE_THAT(gen::angle3({1.0, 0.0, 0.0}, {-1.0, small, 0.0}),
+               Catch::Matchers::WithinAbs(gen::pi - std::atan(small), 1e-15));
+  const double hi = std::numeric_limits<double>::max();
+  const double lo = std::numeric_limits<double>::denorm_min();
+  REQUIRE_THAT(gen::angle3({hi, hi, 0.0}, {lo, -lo, 0.0}),
+               Catch::Matchers::WithinAbs(gen::pi / 2.0, 1e-15));
+  REQUIRE(std::isnan(gen::angle3({0.0, 0.0, 0.0}, {1.0, 0.0, 0.0})));
+  REQUIRE(std::isnan(gen::eigenVecAngle({1.0, 0.0}, {1.0, 0.0, 0.0})));
+}
+
 TEST_CASE("relDist mixed image disagrees with span wrap", "[generic]") {
   molSys::PointCloud<molSys::Point<double>, double> cloud;
   cloud.box = {15.0, 8.660254037844386, 10.0, 5.0, 0.0, 0.0};
