@@ -67,4 +67,6 @@ meson setup _build_lib ${MESON_ARGS} \
   -Dwith_backward=enabled
 
 meson compile -C _build_lib -j "${CPU_COUNT:-2}"
-meson install -C _build_lib --no-rebuild
+# The command-line tools compile their own crash handler against backward.hpp.
+# Only linkcell_eh and the engine libraries belong in the public prefix.
+meson install -C _build_lib --no-rebuild --skip-subprojects=backward-cpp

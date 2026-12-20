@@ -17,6 +17,7 @@ source:
 build:
   number: 0
   skip:
+    # The build script and library layout target POSIX systems.
     - win
   script:
     - export CARGO_NET_OFFLINE=true
@@ -30,13 +31,20 @@ requirements:
     - ${{ stdlib('c') }}
     - meson >=1.3
     - ninja
-    - pkg-config
-    - python *
+    - pkgconf
+    - python
   host:
     - eigen >=3.4.0
     # meson.build links Highway whenever pkg-config finds it, so the
     # SIMD distance kernel is declared rather than taken from the host.
     - libhwy >=1.3.0
+    - if: linux
+      then: libgomp
+    - if: osx
+      then: llvm-openmp
+  run:
+    # Consumers of seams-core.pc include the Eigen headers.
+    - eigen >=3.4.0
     - if: linux
       then: libgomp
     - if: osx
@@ -60,19 +68,32 @@ tests:
         exists:
           - lib/pkgconfig/seams.pc
           - lib/pkgconfig/seams-core.pc
+          - lib/pkgconfig/seams-lang.pc
           - lib/cmake/seams/seams-config.cmake
+        not_exists:
+          - lib/libbackward-cpp*
+          - include/backward/backward.hpp
   - files:
       source:
         - docs/examples/quickstart.c
+        - input/traj/ice1h.lammpstrj
     requirements:
       run:
         - ${{ compiler('c') }}
-        - pkg-config
+        - ${{ stdlib('c') }}
+        - pkgconf
     script:
       - seams --version
       - seams --features | grep '^rgsafemath.*enabled'
       - test "$(pkg-config --modversion seams)" = "${{ version }}"
-      - ${CC} ${CFLAGS} docs/examples/quickstart.c $(pkg-config --cflags --libs seams) -lm ${LDFLAGS} -Wl,-rpath,${PREFIX}/lib -o quickstart
+      - pkg-config --exists --print-errors seams-core seams-lang
+      - test "$(pkg-config --variable=rgsafemath_version seams)" = "0.9.0"
+      - |
+        for mode in fp64 dot2 repro ozaki-i ozaki-ii; do
+          census=$(SEAMS_PRODUCT="$mode" SEAMS_SUM=repro seams chill-plus input/traj/ice1h.lammpstrj --type 1 --cutoff 3.5)
+          test "$census" = "nop 128 hexagonal 128" || exit 1
+        done
+      - ${CC} ${CFLAGS} -std=c11 docs/examples/quickstart.c $(pkg-config --cflags --libs seams) -lm ${LDFLAGS} -Wl,-rpath,${PREFIX}/lib -o quickstart
       - ./quickstart
 
 
@@ -87,6 +108,7 @@ about:
     - LICENSE
     - subprojects/linkcell/LICENSE
     - subprojects/rgsafemath/LICENSE
+    - subprojects/backward-cpp-1.6/LICENSE.txt
     - third_party/argum/LICENSE
   summary: d-SEAMS structural analysis engine for molecular simulations of water and ice
   description: |
