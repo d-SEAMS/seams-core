@@ -223,38 +223,39 @@ void soapOne(const Cloud &yCloud, const gen::FracBox &frame, int iatom,
       lMax < 0 || rcut <= 0.0) {
     return;
   }
-  const int nComp = (lMax + 1) * (lMax + 1);
-  std::vector<std::complex<double>> coeff(
-      static_cast<size_t>(nMax) * static_cast<size_t>(nComp), {0.0, 0.0});
-  // The basis is a product of a radial and an angular factor, so each
-  // neighbour's Y_lm serve every radial function
-  std::vector<std::vector<std::complex<double>>> ylm(
-      static_cast<size_t>(lMax) + 1);
+  const auto stride = static_cast<std::size_t>((lMax + 1) * (lMax + 1));
+  const auto radial = static_cast<std::size_t>(nMax);
+  const auto sum = seams::product::reduction();
+  const bool direct = sum == seams::product::Reduction::Left;
+  std::vector<std::complex<double>> coeff(radial * stride);
+  std::vector<std::complex<double>> angular(stride), ylm;
+  angular[0] = 0.5 / std::sqrt(std::numbers::pi);
+  ylm.reserve(static_cast<std::size_t>(2 * lMax + 1));
+  // A nonsequential reduction needs the individual contributions. Store the
+  // two factors per neighbour, without materialising their outer product.
+  std::vector<std::complex<double>> fields;
+  std::vector<double> weights;
   auto addNeighbour = [&](const Vec3 &d) {
     const double r = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     if (r <= 0.0 || r >= rcut) {
       return;
     }
     const std::array<double, 2> angles = {std::atan2(d[0], d[1]),
-                                          std::acos(d[2] / r)};
-    for (int l = 1; l <= lMax; l++) {
-      sph::spheriHarmoInto(l, angles, ylm[static_cast<size_t>(l)]);
+                                          std::acos(std::clamp(d[2] / r, -1.0, 1.0))};
+    for (int l = 1; l <= lMax; ++l) {
+      sph::spheriHarmoInto(l, angles, ylm);
+      std::copy(ylm.begin(), ylm.end(), angular.data() + l * l);
     }
-    for (int n = 0; n < nMax; n++) {
-      const double rn = (n + 0.5) * rcut / static_cast<double>(nMax);
-      const double g = std::exp(-((r - rn) / sigma) * ((r - rn) / sigma));
-      for (int l = 0; l <= lMax; l++) {
-        const int base = l * l;
-        if (l == 0) {
-          coeff[static_cast<size_t>(n) * static_cast<std::size_t>(nComp) + static_cast<std::size_t>(base)] +=
-              g * (0.5 / std::sqrt(std::numbers::pi));
-          continue;
-        }
-        const auto &yl = ylm[static_cast<size_t>(l)];
-        for (int m = 0; m < 2 * l + 1; m++) {
-          coeff[static_cast<size_t>(n) * static_cast<std::size_t>(nComp) + static_cast<std::size_t>(base) + static_cast<std::size_t>(m)] +=
-              g * yl[static_cast<size_t>(m)];
-        }
+    if (!direct) fields.insert(fields.end(), angular.begin(), angular.end());
+    for (std::size_t n = 0; n < radial; ++n) {
+      const double rn = (static_cast<double>(n) + 0.5) * rcut / nMax;
+      const double z = (r - rn) / sigma;
+      const double g = std::exp(-z * z);
+      if (direct) {
+        auto *dst = coeff.data() + n * stride;
+        for (std::size_t k = 0; k < stride; ++k) dst[k] += g * angular[k];
+      } else {
+        weights.push_back(g);
       }
     }
   };
@@ -271,11 +272,29 @@ void soapOne(const Cloud &yCloud, const gen::FracBox &frame, int iatom,
     addNeighbour({d[0], d[1], d[2]});
   }
 
+  if (!direct && !weights.empty()) {
+    const auto count = weights.size() / radial;
+    if (count > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+      throw std::length_error("SOAP neighbour count exceeds the reduction range");
+    }
+    const auto length = static_cast<int>(count);
+    std::vector<double> re(count), im(count);
+    for (std::size_t n = 0; n < radial; ++n) {
+      for (std::size_t k = 0; k < stride; ++k) {
+        for (std::size_t j = 0; j < count; ++j) {
+          const auto term = weights[j * radial + n] * fields[j * stride + k];
+          re[j] = term.real();
+          im[j] = term.imag();
+        }
+        coeff[n * stride + k] = {seams::product::reduce(re.data(), length, sum),
+                                 seams::product::reduce(im.data(), length, sum)};
+      }
+    }
+  }
+
   std::size_t slot = 0;
   const auto productMode = seams::product::mode();
   const auto levels = static_cast<std::size_t>(lMax) + 1;
-  const auto radial = static_cast<std::size_t>(nMax);
-  const auto stride = static_cast<std::size_t>(nComp);
   for (std::size_t n = 0; n < radial; ++n) {
     for (std::size_t np = n; np < radial; ++np) {
       for (int l = 0; l <= lMax; ++l) {
