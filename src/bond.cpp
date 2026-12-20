@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -38,6 +39,49 @@ std::vector<int> donorHsFromMolList(const std::vector<std::vector<int>> &molIDli
   return donorHs;
 }
 
+using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
+
+struct DonorTest {
+  const Cloud &oxygen;
+  const Cloud &hydrogen;
+  const double distance;
+  const double degrees;
+  const gen::FracBox cell = gen::makeFracBox(oxygen);
+  const double dist2 = distance * distance;
+  const double cosine = std::cos(degrees * (gen::pi / 180.0));
+
+  bool operator()(int acceptor, int donor, const std::vector<int> &donorHs) const {
+    if (acceptor < 0 || donor < 0 || acceptor >= oxygen.nop || donor >= oxygen.nop ||
+        donorHs.empty() || !(degrees >= 0.0)) {
+      return false;
+    }
+    const auto &p = oxygen.pts[static_cast<std::size_t>(donor)];
+    const auto oo = gen::relDistFromPoint(cell, oxygen, acceptor, p.x, p.y, p.z);
+    const double oo2 = oo[0] * oo[0] + oo[1] * oo[1] + oo[2] * oo[2];
+    for (int index : donorHs) {
+      if (index < 0 || index >= hydrogen.nop) continue;
+      const auto &h = hydrogen.pts[static_cast<std::size_t>(index)];
+      const auto oh = gen::relDistFromPoint(cell, oxygen, acceptor, h.x, h.y, h.z);
+      const double oh2 = oh[0] * oh[0] + oh[1] * oh[1] + oh[2] * oh[2];
+      if (oh2 >= dist2) continue;
+
+      // A three-term dot and two squared lengths each incur a few ulps.
+      // Resolve close cutoffs and exceptional scales with the half angle.
+      const double product = oo2 * oh2;
+      if (std::isnormal(product) && std::isnormal(oo2) && std::isnormal(oh2)) {
+        if (degrees >= 180.0) return true;
+        const double dot = oo[0] * oh[0] + oo[1] * oh[1] + oo[2] * oh[2];
+        const double length = std::sqrt(product);
+        constexpr double guard = 32.0 * std::numeric_limits<double>::epsilon();
+        if (dot > (cosine + guard) * length) return true;
+        if (dot < (cosine - guard) * length) continue;
+      }
+      if (gen::radDeg(gen::angle3(oo, oh)) <= degrees) return true;
+    }
+    return false;
+  }
+};
+
 } // namespace
 
 bool bond::donatedHydrogenBond(
@@ -45,28 +89,8 @@ bool bond::donatedHydrogenBond(
     const molSys::PointCloud<molSys::Point<double>, double> &hCloud,
     int acceptorIndex, int donorIndex, const std::vector<int> &donorHs,
     double distCutoff, double angleCutoff) {
-  if (acceptorIndex < 0 || donorIndex < 0 ||
-      acceptorIndex >= yCloud.nop || donorIndex >= yCloud.nop) {
-    return false;
-  }
-  const auto oo = gen::relDist(yCloud, acceptorIndex, donorIndex);
-  const double dist2 = distCutoff * distCutoff;
-  for (int hAtomIndex : donorHs) {
-    if (hAtomIndex < 0 || hAtomIndex >= hCloud.nop) {
-      continue;
-    }
-    const auto oh = gen::relDistFromPoint(
-        yCloud, acceptorIndex, hCloud.pts[static_cast<std::size_t>(hAtomIndex)].x,
-        hCloud.pts[static_cast<std::size_t>(hAtomIndex)].y, hCloud.pts[static_cast<std::size_t>(hAtomIndex)].z);
-    const double oh2 = oh[0] * oh[0] + oh[1] * oh[1] + oh[2] * oh[2];
-    if (oh2 >= dist2) {
-      continue;
-    }
-    if (gen::radDeg(gen::angle3(oo, oh)) <= angleCutoff) {
-      return true;
-    }
-  }
-  return false;
+  return DonorTest{yCloud, hCloud, distCutoff, angleCutoff}(
+      acceptorIndex, donorIndex, donorHs);
 }
 
 /**
@@ -267,8 +291,10 @@ std::vector<std::vector<int>> bond::populateHbondsFromDonors(
     molSys::PointCloud<molSys::Point<double>, double> &hCloud,
     const std::vector<std::vector<int>> &nList,
     const std::vector<int> &donorHs, double distCutoff, double angleCutoff) {
-  std::vector<std::vector<int>> hBondNet;
+  const DonorTest donates{yCloud, hCloud, distCutoff, angleCutoff};
+  std::vector<std::vector<int>> hBondNet(static_cast<std::size_t>(yCloud.nop));
   std::unordered_map<int, std::vector<int>> donorHsByMol;
+  donorHsByMol.reserve(static_cast<std::size_t>(yCloud.nop));
   for (int hAtomIndex : donorHs) {
     if (hAtomIndex < 0 || hAtomIndex >= hCloud.nop) {
       continue;
@@ -276,9 +302,9 @@ std::vector<std::vector<int>> bond::populateHbondsFromDonors(
     donorHsByMol[hCloud.pts[static_cast<std::size_t>(hAtomIndex)].molID].push_back(hAtomIndex);
   }
 
-  for (int iatom = 0; iatom < yCloud.nop; iatom++) {
-    hBondNet.push_back(std::vector<int>());
-    hBondNet[static_cast<std::size_t>(iatom)].push_back(yCloud.pts[static_cast<std::size_t>(iatom)].atomID);
+  for (std::size_t i = 0; i < hBondNet.size(); ++i) {
+    if (i < nList.size()) hBondNet[i].reserve(nList[i].size());
+    hBondNet[i].push_back(yCloud.pts[i].atomID);
   }
 
   const std::vector<int> emptyHs;
@@ -307,12 +333,8 @@ std::vector<std::vector<int>> bond::populateHbondsFromDonors(
         continue;
       }
       const int jatomIndex = gotJ->second;
-      if (bond::donatedHydrogenBond(yCloud, hCloud, iatomIndex, jatomIndex,
-                                    hsFor(jatomIndex), distCutoff,
-                                    angleCutoff) ||
-          bond::donatedHydrogenBond(yCloud, hCloud, jatomIndex, iatomIndex,
-                                    hsFor(iatomIndex), distCutoff,
-                                    angleCutoff)) {
+      if (donates(iatomIndex, jatomIndex, hsFor(jatomIndex)) ||
+          donates(jatomIndex, iatomIndex, hsFor(iatomIndex))) {
         hBondNet[static_cast<std::size_t>(iatomIndex)].push_back(jatomID);
         hBondNet[static_cast<std::size_t>(jatomIndex)].push_back(iatomID);
       }
