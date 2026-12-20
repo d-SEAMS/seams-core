@@ -12,6 +12,7 @@
 #include <ylm_batch.hpp>
 
 #include <algorithm>
+#include <cfenv>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -47,7 +48,9 @@ TEST_CASE("polar angles retain transverse motion near a pole and at extreme scal
   REQUIRE_THAT(south[1], Catch::Matchers::WithinAbs(M_PI, 1e-15));
   for (double scale : {1e-200, 1.0, 1e200, std::numeric_limits<double>::max()}) {
     CAPTURE(scale);
+    std::feclearexcept(FE_OVERFLOW);
     const auto a = sph::radialCoord({scale, -scale, scale});
+    REQUIRE(std::fetestexcept(FE_OVERFLOW) == 0);
     REQUIRE_THAT(a[0], Catch::Matchers::WithinAbs(3.0 * M_PI / 4.0, 1e-15));
     REQUIRE_THAT(a[1], Catch::Matchers::WithinAbs(std::atan2(std::sqrt(2.0), 1.0), 1e-15));
   }

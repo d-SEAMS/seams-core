@@ -15,6 +15,7 @@
 #include <compiler_compat.hpp>
 #include <cpu_features.hpp>
 #ifdef SEAMS_HAS_RGSAFEMATH
+#include <citations_registry.hpp>
 #include <rgsafemath.hpp>
 #endif
 
@@ -781,13 +782,15 @@ std::array<double, 2> sph::radialCoord(std::array<double, 3> cartCoord) {
     return {phi, z < 0.0 ? std::numbers::pi : 0.0};
 
   // The transverse component resolves angles even when z / |r| rounds to one.
-  const double rho2 = x * x + y * y;
-  if (std::isnormal(rho2))
-    return {phi, std::atan2(std::sqrt(rho2), z)};
+  // Bound the squares before forming them so the sum cannot raise overflow.
+  const double span = std::max(std::abs(x), std::abs(y));
+  if (span >= 0x1p-511 && span < 0x1p511)
+    return {phi, std::atan2(std::sqrt(x * x + y * y), z)};
 
   // Scale the whole direction so even a transverse norm above DBL_MAX fits.
-  const double scale = std::max({std::abs(x), std::abs(y), std::abs(z)});
+  const double scale = std::max(span, std::abs(z));
 #ifdef SEAMS_HAS_RGSAFEMATH
+  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   const double transverse[] = {x / scale, y / scale};
   const double rho = rgsafemath_blue_norm2(transverse, 2);
 #else
