@@ -14,6 +14,11 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <utility>
+
 using Catch::Approx;
 
 TEST_CASE("a Gaussian-smoothed step has the normal-cdf width", "[iface]") {
@@ -130,4 +135,45 @@ TEST_CASE("prism blocks and sheet rings name confined ice that CHILL+ CNA and PT
   REQUIRE(bilayer.cnaCrystal == 0);
   REQUIRE(bilayer.diamondCubic + bilayer.diamondHex == 0);
   REQUIRE(bilayer.countPub[0] + bilayer.countPub[1] < bilayer.n);
+}
+
+TEST_CASE("the interface template counts the published slab environments", "[iface][tetra]") {
+  const auto slab = iface::studyDump("traj/interface_f0.lammpstrj", 1);
+  REQUIRE(slab.ptmPass == 346);
+  REQUIRE(slab.ptmPassDisagree == 8);
+}
+
+TEST_CASE("tetrahedral neighbours have the same cutoff under all 24 assignments",
+          "[iface][tetra]") {
+  // Changing the elevation of all four unit vectors by d keeps the centroid
+  // at zero and the covariance diagonal. The fitted RMSD is 2 sin(d/2).
+  const double signs[4][3] = {{1, 1, 1}, {1, -1, -1}, {-1, 1, -1}, {-1, -1, 1}};
+  for (double d : {0.0, 0.099, 0.101}) {
+    const double angle = std::asin(1.0 / std::sqrt(3.0)) + d;
+    const double xy = 2.75 * std::cos(angle) / std::sqrt(2.0);
+    const double z = 2.75 * std::sin(angle);
+    std::array<int, 4> order{0, 1, 2, 3};
+    do {
+      CAPTURE(d, order);
+      molSys::PointCloud<molSys::Point<double>, double> cloud;
+      cloud.box.assign(3, 24.0);
+      cloud.boxLow.assign(3, 0.0);
+      cloud.nop = 5;
+      for (int i = 0; i < cloud.nop; ++i) {
+        auto &p = cloud.pts.emplace_back();
+        p.atomID = p.molID = i + 1;
+        p.type = 1;
+        p.x = p.y = p.z = 12.0;
+        if (i > 0) {
+          const auto &s = signs[order[static_cast<std::size_t>(i - 1)]];
+          p.x += xy * s[0];
+          p.y += xy * s[1];
+          p.z += z * s[2];
+        }
+        cloud.idIndexMap[p.atomID] = i;
+      }
+      const int expected = 2.0 * std::sin(d / 2.0) < 0.1 ? 1 : 0;
+      REQUIRE(iface::studyCloud(std::move(cloud)).ptmPass == expected);
+    } while (std::next_permutation(order.begin(), order.end()));
+  }
 }
