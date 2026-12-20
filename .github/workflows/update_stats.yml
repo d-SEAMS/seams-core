@@ -15,12 +15,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      # The repository token exposes draft releases to the statistics collector.
+      # The unauthenticated release list matches what a visitor can download.
       - name: Fetch registry, GitHub, citation, Zenodo, and Antics stats
         uses: TurtleTech-ehf/meerkat@v1
         with:
           config: meerkat.toml
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Commit updated stats snapshot
         run: |
