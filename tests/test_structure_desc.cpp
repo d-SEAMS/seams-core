@@ -6,6 +6,7 @@
 #include <ira_sofi.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <ozaki.hpp>
 #include <structure_desc.hpp>
 #include <voronoi_qlm.hpp>
 
@@ -349,6 +350,70 @@ std::vector<double> soapByTerms(const Cloud &cloud,
 }
 
 } // namespace
+
+TEST_CASE("SOAP reduces neighbour coefficients and contracts radial pairs in the selected modes",
+          "[structure_desc][soap]") {
+  using namespace seams::product;
+  struct Restore {
+    Mode product = mode();
+    Reduction sum = reduction();
+    ~Restore() {
+      setMode(product);
+      setReduction(sum);
+    }
+  } restore;
+  const auto cloud = xorshiftFrame(96, 1.0);
+  const auto rows = nneigh::neighListO(5.0, cloud, 1);
+  std::vector<Mode> modes{Mode::Fp64, Mode::Dot2, Mode::OzakiI, Mode::OzakiII};
+  if (reproDotAvailable()) modes.push_back(Mode::Repro);
+  std::array<std::array<std::vector<double>, 6>, 2> terms;
+  for (std::size_t j = 1; j < rows[0].size(); ++j) {
+    const auto d = gen::relDist(cloud, 0, cloud.idIndexMap.at(rows[0][j]));
+    const double r = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    const auto yl = sph::spheriHarmo(1, {std::atan2(d[0], d[1]), std::acos(d[2] / r)});
+    for (std::size_t n = 0; n < 2; ++n) {
+      const double delta = (r - (n == 0 ? 1.25 : 3.75)) / 2.5;
+      for (std::size_t m = 0; m < 3; ++m) {
+        const auto z = std::exp(-delta * delta) * yl[m];
+        terms[n][2 * m].push_back(z.real());
+        terms[n][2 * m + 1].push_back(z.imag());
+      }
+    }
+  }
+  REQUIRE(terms[0][0].size() > 3);
+  for (const auto sum : {Reduction::Left, Reduction::Pairwise,
+                         Reduction::Neumaier, Reduction::Repro}) {
+    setReduction(sum);
+    std::array<std::array<std::complex<double>, 3>, 2> coeff;
+    for (std::size_t n = 0; n < 2; ++n) {
+      const auto component = [&](std::size_t k) {
+        const auto &t = terms[n][k];
+        return reduce(t.data(), static_cast<int>(t.size()), sum);
+      };
+      for (std::size_t m = 0; m < 3; ++m) {
+        coeff[n][m] = {component(2 * m), component(2 * m + 1)};
+      }
+    }
+    for (const auto product : modes) {
+      CAPTURE(reductionName(sum), modeName(product));
+      setMode(product);
+      const auto spec = chill::soapSpectrum(cloud, 0, rows, 2, 1, 5.0);
+      const auto *a = coeff[0].data();
+      const auto *b = coeff[1].data();
+      double reference;
+      if (product == Mode::Fp64) {
+        std::complex<double> accum = 0.;
+        for (int i = 0; i < 3; ++i) accum += a[i] * std::conj(b[i]);
+        reference = accum.real();
+      } else {
+        reference = complexDot(a, b, 3, product).re;
+      }
+      REQUIRE(spec.size() == 8);
+      REQUIRE(spec[3] == reference);
+      REQUIRE(spec[5] == reference);
+    }
+  }
+}
 
 TEST_CASE("SOAP equals its term-by-term expansion on disordered frames",
           "[structure_desc]") {
