@@ -203,6 +203,32 @@ void checkAutoGemm(int m, int n, int k, int lda, int ldb, int ldc) {
 
 } // namespace
 
+TEST_CASE("Real Hermitian products retain the component of the certified calculation",
+          "[ozaki][soap]") {
+  using namespace seams::product;
+  std::vector<std::complex<double>> a(65), b(65);
+  for (std::size_t j = 0; j < a.size(); ++j) {
+    const double x = static_cast<double>(j) + 0.25;
+    a[j] = {std::sin(x), std::cos(x)};
+    b[j] = {std::cos(2.0 * x), std::sin(3.0 * x)};
+  }
+  for (const auto m : {Mode::Fp64, Mode::Dot2, Mode::OzakiI, Mode::OzakiII}) {
+    for (const int n : {0, 1, 7, 13, 32, 33, 65}) {
+      CAPTURE(modeName(m), n);
+      for (const auto *rhs : {a.data(), b.data()}) {
+        const auto full = complexDot(a.data(), rhs, n, m);
+        REQUIRE(hermitianRealValue(a.data(), rhs, n, m) == full.re);
+      }
+    }
+  }
+  if (reproDotAvailable()) {
+    for (const int n : {1, 7, 33, 65}) {
+      const auto full = complexDot(a.data(), b.data(), n, Mode::Repro);
+      REQUIRE(hermitianRealValue(a.data(), b.data(), n, Mode::Repro) == full.re);
+    }
+  }
+}
+
 TEST_CASE("TwoProd matches the exact product at 4096 bits", "[ozaki]") {
   const double samples[][2] = {{1.25, -0.5}, {3.141592653589793, 2.718281828459045},
                                {1e-8, 1e-6}, {-1024.5, 7.0}};
