@@ -447,6 +447,19 @@ bool loadPoints(const Eigen::MatrixXd &m, double p[][3], int &n) {
   return true;
 }
 
+// The matcher only reads ideal coordinates. Constructing the cages for
+// each row-count lookup costs more than matching a small ring.
+const Eigen::MatrixXd &idealShell(symm::Kind kind) {
+  static const auto table = [] {
+    std::array<Eigen::MatrixXd, symm::kTemplateCount> rows;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      rows[i] = symm::points(static_cast<symm::Kind>(i));
+    }
+    return rows;
+  }();
+  return table[static_cast<std::size_t>(kind)];
+}
+
 void loadEigen(const Eigen::MatrixXd &m, double p[][3]) {
   const int n = static_cast<int>(m.rows());
   for (int i = 0; i < n; i++) {
@@ -1088,8 +1101,7 @@ Overlay matchKernel(const Eigen::MatrixXd &environment) {
   Kind chosen = Kind::iceIc;
   bool found = false;
   for (Kind kind : kinds) {
-    const Eigen::MatrixXd ref = points(kind);
-    if (ref.rows() != n) {
+    if (idealShell(kind).rows() != n) {
       continue;
     }
     found = true;
@@ -1110,7 +1122,7 @@ Overlay matchKernel(const Eigen::MatrixXd &environment) {
     }
   }
   double templ[kMaxN][3];
-  loadEigen(points(chosen), templ);
+  loadEigen(idealShell(chosen), templ);
   int perm[kMaxN];
   double R[3][3];
   double t[3];
@@ -1177,7 +1189,7 @@ double iceTemplateRmsd(const Eigen::MatrixXd &environment, Kind kind) {
     return -1.0;
   }
   double templ[kMaxN][3];
-  loadEigen(points(kind), templ);
+  loadEigen(idealShell(kind), templ);
   int perm[kMaxN];
   double R[3][3];
   double t[3];
@@ -1195,7 +1207,7 @@ double shapeMeasure(const Eigen::MatrixXd &environment) {
   if (hit.status != 0) {
     return 100.0;
   }
-  const Eigen::MatrixXd ref = points(hit.kind);
+  const Eigen::MatrixXd &ref = idealShell(hit.kind);
   const int n = static_cast<int>(ref.rows());
   double gp = 0.0;
   double gq = 0.0;
@@ -1233,7 +1245,7 @@ const int kEven4[12][4] = {
 
 void loadOneShell(symm::Kind kind, double first[4][3], double second[12][3], int parent[12]) {
   double p[kMaxN][3];
-  loadEigen(points(kind), p);
+  loadEigen(idealShell(kind), p);
   int hub[4];
   nearest4(p, 17, 0, hub);
   bool used[17] = {};
@@ -1307,7 +1319,7 @@ void prepareCanon(CanonShell &out) {
   for (int k = 0; k < 3; k++) {
     loadOneShell(kinds[k], out.first[k], out.second[k], out.parent[k]);
     double raw[kMaxN][3];
-    loadEigen(points(kinds[k]), raw);
+    loadEigen(idealShell(kinds[k]), raw);
     for (int i = 0; i < 17; i++) {
       for (int c = 0; c < 3; c++) {
         out.pts[k][i][c] = raw[i][c];
