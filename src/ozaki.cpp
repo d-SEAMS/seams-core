@@ -1500,8 +1500,9 @@ double realDotValue(const double *x, const double *y, int n, Mode m) {
   return 0.0;
 }
 
-ComplexDot complexDot(const std::complex<double> *a, const std::complex<double> *b,
-                      int n, Mode mode) {
+template <bool RealOnly>
+static ComplexDot contractComplex(const std::complex<double> *a, const std::complex<double> *b,
+                                  int n, Mode mode) {
   ComplexDot out{};
   out.backend = modeName(mode);
   out.certified = true;
@@ -1513,6 +1514,14 @@ ComplexDot complexDot(const std::complex<double> *a, const std::complex<double> 
   if (mode == Mode::Dot2) {
     citeRgsafemath(seams::cite::CiteKey::OgitaRumpOishi2005);
     rgsafemath::Sum2 re;
+    if constexpr (RealOnly) {
+      for (int i = 0; i < n; ++i) {
+        re.add_prod(a[i].real(), b[i].real());
+        re.add_prod(a[i].imag(), b[i].imag());
+      }
+      out.re = re.value();
+      return out;
+    }
     rgsafemath::Sum2 im;
     rgsafemath::Sum2 nA;
     rgsafemath::Sum2 nB;
@@ -1585,7 +1594,7 @@ ComplexDot complexDot(const std::complex<double> *a, const std::complex<double> 
     double *right = stackR;
     double *leftIm = stackI;
     if (n > 32) {
-      heap.resize(static_cast<std::size_t>(packed) * 3);
+      heap.resize(static_cast<std::size_t>(packed) * (RealOnly ? 2u : 3u));
       left = heap.data();
       right = left + packed;
       leftIm = right + packed;
@@ -1599,13 +1608,19 @@ ComplexDot complexDot(const std::complex<double> *a, const std::complex<double> 
       left[n + i] = ai;
       right[i] = br;
       right[n + i] = bi;
-      leftIm[i] = ai;
-      leftIm[n + i] = -ar;
+      if constexpr (!RealOnly) {
+        leftIm[i] = ai;
+        leftIm[n + i] = -ar;
+      }
     }
     if (mode == Mode::Repro) {
       // Each component rounds once, including cancellation between the
       // real and imaginary halves of the Hermitian product.
       const auto re = dotRepro(left, right, packed);
+      if constexpr (RealOnly) {
+        out.re = re.value;
+        return out;
+      }
       const auto im = dotRepro(leftIm, right, packed);
       const auto na = dotRepro(left, left, packed);
       const auto nb = dotRepro(right, right, packed);
@@ -1628,8 +1643,9 @@ ComplexDot complexDot(const std::complex<double> *a, const std::complex<double> 
     double bIm = 0.0;
     double bA = 0.0;
     double bB = 0.0;
-    if (oz(left, right, re, bRe) && oz(leftIm, right, im, bIm) && oz(left, left, nA, bA) &&
-        oz(right, right, nB, bB)) {
+    if (oz(left, right, re, bRe) &&
+        (RealOnly || (oz(leftIm, right, im, bIm) && oz(left, left, nA, bA) &&
+                      oz(right, right, nB, bB)))) {
       out.re = re;
       out.im = im;
       out.normA = nA;
@@ -1736,6 +1752,10 @@ ComplexDot complexDot(const std::complex<double> *a, const std::complex<double> 
   }
   const RealDot re1 = realDot(ar, br, n, mode);
   const RealDot re2 = realDot(ai, bi, n, mode);
+  if constexpr (RealOnly) {
+    out.re = re1.value + re2.value;
+    return out;
+  }
   const RealDot im1 = realDot(ai, br, n, mode);
   const RealDot im2 = realDot(ar, bi, n, mode);
   const RealDot nA1 = realDot(ar, ar, n, mode);
@@ -1758,6 +1778,16 @@ ComplexDot complexDot(const std::complex<double> *a, const std::complex<double> 
                   nA1.certified && nA2.certified && nB1.certified && nB2.certified;
   out.backend = re1.backend;
   return out;
+}
+
+ComplexDot complexDot(const std::complex<double> *a, const std::complex<double> *b,
+                      int n, Mode mode) {
+  return contractComplex<false>(a, b, n, mode);
+}
+
+double hermitianRealValue(const std::complex<double> *a, const std::complex<double> *b,
+                          int n, Mode mode) {
+  return contractComplex<true>(a, b, n, mode).re;
 }
 
 Cij bondCorrelation(const std::complex<double> *a, const std::complex<double> *b,

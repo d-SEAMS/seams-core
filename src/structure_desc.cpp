@@ -273,23 +273,30 @@ void soapOne(const Cloud &yCloud, const gen::FracBox &frame, int iatom,
 
   std::size_t slot = 0;
   const auto productMode = seams::product::mode();
-  for (int n = 0; n < nMax; n++) {
-    const int first = layout == SoapLayout::PackedByIndex ? n : 0;
-    for (int np = first; np < nMax; np++) {
-      for (int l = 0; l <= lMax; l++) {
-        const int base = l * l;
+  const auto levels = static_cast<std::size_t>(lMax) + 1;
+  const auto radial = static_cast<std::size_t>(nMax);
+  const auto stride = static_cast<std::size_t>(nComp);
+  for (std::size_t n = 0; n < radial; ++n) {
+    for (std::size_t np = n; np < radial; ++np) {
+      for (int l = 0; l <= lMax; ++l) {
+        const auto base = static_cast<std::size_t>(l * l);
+        const auto *a = coeff.data() + n * stride + base;
+        const auto *b = coeff.data() + np * stride + base;
+        const int width = 2 * l + 1;
+        double value;
         if (productMode == seams::product::Mode::Fp64) {
           std::complex<double> acc = 0.0;
-          for (int m = 0; m < 2 * l + 1; m++) {
-            acc += coeff[static_cast<size_t>(n) * static_cast<std::size_t>(nComp) + static_cast<std::size_t>(base) + static_cast<std::size_t>(m)] *
-                   std::conj(coeff[static_cast<size_t>(np) * static_cast<std::size_t>(nComp) + static_cast<std::size_t>(base) + static_cast<std::size_t>(m)]);
-          }
-          spec[slot++] = acc.real();
+          for (int m = 0; m < width; ++m) acc += a[m] * std::conj(b[m]);
+          value = acc.real();
         } else {
-          spec[slot++] = seams::product::complexDot(
-              coeff.data() + static_cast<size_t>(n) * static_cast<std::size_t>(nComp) + base,
-              coeff.data() + static_cast<size_t>(np) * static_cast<std::size_t>(nComp) + base, 2 * l + 1,
-              productMode).re;
+          value = seams::product::hermitianRealValue(a, b, width, productMode);
+        }
+        if (layout == SoapLayout::PackedByIndex) {
+          spec[slot++] = value;
+        } else {
+          const auto degree = static_cast<std::size_t>(l);
+          spec[(n * radial + np) * levels + degree] = value;
+          spec[(np * radial + n) * levels + degree] = value;
         }
       }
     }

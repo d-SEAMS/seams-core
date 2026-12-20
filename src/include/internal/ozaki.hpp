@@ -102,6 +102,10 @@ double realDotValue(const double *x, const double *y, int n, Mode m);
 ComplexDot complexDot(const std::complex<double> *a,
                       const std::complex<double> *b, int n, Mode m);
 
+// Real part of the Hermitian product without the two norms or a certificate.
+double hermitianRealValue(const std::complex<double> *a, const std::complex<double> *b,
+                          int n, Mode mode);
+
 // c = Re(a · conj(b)) / (|a| |b|), with an absolute certificate.
 struct Cij {
   double value;
