@@ -5,6 +5,7 @@
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
 #include <order_parameter.hpp>
+#include <ozaki.hpp>
 #include <seams_input.hpp>
 
 #include <algorithm>
@@ -165,6 +166,72 @@ TEST_CASE("tetrahedral order of an ideal gas averages zero",
         topoparam::TetrahedralNeighbours::WithinCutoff, 256, 4.0);
     REQUIRE(sample.count >= 1000);
     REQUIRE(std::abs(sample.mean) < 3.0 * sample.standardError);
+  }
+}
+
+TEST_CASE("tetrahedral shells keep ties at the fourth and fifth radii",
+          "[order_parameter][tetrahedral]") {
+  using Neighbours = topoparam::TetrahedralNeighbours;
+  auto cloud = makeCloud({{0, 0, 0}, {1, 0, 0}, {99, 0, 0}, {0, 1, 0},
+                          {0, 0, 2}, {0, 0, 98}, {0, 10, 0}});
+  const auto nearest = topoparam::tetrahedralOrder(
+      cloud, {0}, {}, Neighbours::NearestFour, 0.0);
+  const auto inside = topoparam::tetrahedralOrder(
+      cloud, {0}, {}, Neighbours::WithinCutoff, 2.0);
+  // One antiparallel pair among six, or two among ten. All others are orthogonal.
+  REQUIRE_THAT(nearest.at(0), Catch::Matchers::WithinAbs(0.625, 1e-15));
+  REQUIRE_THAT(inside.at(0), Catch::Matchers::WithinAbs(0.6, 1e-15));
+}
+
+TEST_CASE("tetrahedral order follows the analytic census across angular reductions",
+          "[order_parameter][tetrahedral]") {
+  using namespace seams::product;
+  struct Restore {
+    Mode product = mode();
+    Reduction sum = reduction();
+    ~Restore() {
+      setMode(product);
+      setReduction(sum);
+    }
+  } restore;
+  std::vector<Mode> modes{Mode::Fp64, Mode::Dot2, Mode::OzakiI, Mode::OzakiII};
+  if (reproDotAvailable()) modes.push_back(Mode::Repro);
+  for (const int count : {4, 64, 65}) {
+    std::vector<std::array<double, 3>> coords{{0, 0, 0}};
+    std::vector<double> terms;
+    int numerator = 0;
+    for (int i = 0; i < count; ++i) {
+      std::array<double, 3> p{};
+      const int sign = (i / 3) % 2 == 0 ? 1 : -1;
+      p[static_cast<std::size_t>(i % 3)] = sign * (i + 1) * 0.125;
+      coords.push_back(p);
+      for (int j = i + 1; j < count; ++j) {
+        const int cosine = i % 3 != j % 3 ? 0 : (i % 6 == j % 6 ? 1 : -1);
+        const int scaled = 3 * cosine + 1;
+        numerator += scaled * scaled;
+        const double shifted = cosine + 1.0 / 3.0;
+        terms.push_back(shifted * shifted);
+      }
+    }
+    const auto cloud = makeCloud(coords);
+    const double denom = 2.0 * count * (count - 1);
+    const double expected = 1.0 - numerator / denom;
+    for (auto m : modes) {
+      setMode(m);
+      for (auto r : {Reduction::Left, Reduction::Pairwise, Reduction::Neumaier,
+                     Reduction::Repro}) {
+        setReduction(r);
+        CAPTURE(count, modeName(m), reductionName(r));
+        const auto q = topoparam::tetrahedralOrder(
+            cloud, {0}, {}, topoparam::TetrahedralNeighbours::WithinCutoff,
+            0.125 * count);
+        REQUIRE_THAT(q.at(0), Catch::Matchers::WithinAbs(expected, 1e-13));
+        if (r == Reduction::Repro && rgsafemathAvailable()) {
+          const double total = reproSum(terms.data(), static_cast<int>(terms.size()));
+          REQUIRE(q.at(0) == 1.0 - (9.0 / denom) * total);
+        }
+      }
+    }
   }
 }
 
