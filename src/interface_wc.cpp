@@ -13,9 +13,11 @@
 #include <bop.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
+#include <ozaki.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <sstream>
 #include <vector>
@@ -25,21 +27,24 @@ namespace {
 
 using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
 
-double quantile7(const std::vector<double> &sorted, double q) {
-  if (sorted.empty()) {
-    return 0.0;
-  }
-  if (sorted.size() == 1) {
-    return sorted.front();
-  }
-  const double pos = q * static_cast<double>(sorted.size() - 1);
-  const int lo = static_cast<int>(pos);
+// Type 7 interpolates two adjacent order statistics. Partition at the
+// inner one so that the search for its neighbour scans the shorter tail.
+double quantile7(std::vector<double> &values, double q) {
+  const double pos = q * static_cast<double>(values.size() - 1);
+  const auto lo = static_cast<std::ptrdiff_t>(pos);
   const double frac = pos - static_cast<double>(lo);
-  if (lo + 1 >= static_cast<int>(sorted.size())) {
-    return sorted.back();
+  auto pivot = values.begin() + lo;
+  if (frac == 0.0) {
+    std::nth_element(values.begin(), pivot, values.end());
+    return *pivot;
   }
-  return sorted[static_cast<std::size_t>(lo)] * (1.0 - frac) +
-         sorted[static_cast<std::size_t>(lo + 1)] * frac;
+  if (q < 0.5) {
+    ++pivot;
+    std::nth_element(values.begin(), pivot, values.end());
+    return *std::max_element(values.begin(), pivot) * (1.0 - frac) + *pivot * frac;
+  }
+  std::nth_element(values.begin(), pivot, values.end());
+  return *pivot * (1.0 - frac) + *std::min_element(pivot + 1, values.end()) * frac;
 }
 
 std::uint64_t xorshift(std::uint64_t &state) {
@@ -122,24 +127,26 @@ BootstrapInterval bootstrapMean(const std::vector<double> &samples, int nDraw, s
   if (samples.empty() || nDraw <= 0) {
     return out;
   }
-  double sum = 0.0;
-  for (double v : samples) {
-    sum += v;
-  }
-  out.mean = sum / static_cast<double>(samples.size());
+  const auto sum = seams::product::reduction();
+  const int n = static_cast<int>(samples.size());
+  out.mean = seams::product::reduce(samples.data(), n, sum) / n;
   std::uint64_t state = seed == 0 ? 1 : seed;
   std::vector<double> means;
   means.reserve(static_cast<std::size_t>(nDraw));
-  const int n = static_cast<int>(samples.size());
+  std::vector<double> resample(sum == seams::product::Reduction::Left ? 0 : samples.size());
+  const auto pick = [&] { return samples[xorshift(state) % samples.size()]; };
   for (int draw = 0; draw < nDraw; ++draw) {
     double acc = 0.0;
-    for (int i = 0; i < n; ++i) {
-      const auto pick = static_cast<std::size_t>(xorshift(state) % static_cast<std::uint64_t>(n));
-      acc += samples[pick];
+    if (sum == seams::product::Reduction::Left) {
+      for (int i = 0; i < n; ++i) {
+        acc += pick();
+      }
+    } else {
+      std::generate(resample.begin(), resample.end(), pick);
+      acc = seams::product::reduce(resample.data(), n, sum);
     }
-    means.push_back(acc / static_cast<double>(n));
+    means.push_back(acc / n);
   }
-  std::sort(means.begin(), means.end());
   out.lo = quantile7(means, 0.025);
   out.hi = quantile7(means, 0.975);
   out.excludesZero = out.lo > 0.0 || out.hi < 0.0;
