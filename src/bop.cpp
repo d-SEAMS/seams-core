@@ -51,6 +51,7 @@
 #include <iostream>
 #include <mutex>
 #include <numbers>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #ifdef SEAMS_HAS_OPENMP
@@ -58,6 +59,17 @@
 #endif
 
 namespace {
+
+// The bond loops are serial on small frames. Pinning and restoring a
+// worker team would cost two parallel regions even without a bond to visit.
+bool useBondTeam(int atoms) {
+#ifdef SEAMS_HAS_OPENMP
+  return atoms >= 16384 && omp_get_max_threads() > 1 && !omp_in_parallel();
+#else
+  (void)atoms;
+  return false;
+#endif
+}
 
 // The four nearest neighbours live in a fixed array. GCC 14 and 15 outline
 // the OpenMP loop and then treat std::sort's runtime end as unbounded, so
@@ -976,7 +988,10 @@ static void classifyBondsReal(
     const std::vector<std::vector<int>> &nList, const chill::BondClassifier &rule,
     bool isSlice, const std::vector<int> *csrOff = nullptr,
     const std::vector<int> *csrCols = nullptr, bool closed = true) {
-  const seams::PinSession placed;
+  std::optional<seams::PinSession> placed;
+  if (useBondTeam(yCloud.nop)) {
+    placed.emplace();
+  }
   seams::prepareCompute();
   [[maybe_unused]] const seams::TeamWidth team(yCloud.nop);
   constexpr int l = 3;
@@ -985,12 +1000,7 @@ static void classifyBondsReal(
   const int keepMax = rule.coordinationNumber;
   const BondDisplacement displacement(yCloud);
 
-  const bool wide =
-#ifdef SEAMS_HAS_OPENMP
-      nop >= 16384 && omp_get_max_threads() > 1 && !omp_in_parallel();
-#else
-      false;
-#endif
+  const bool wide = useBondTeam(nop);
   int maxId = 0;
   if (csrOff == nullptr) {
 #ifdef SEAMS_HAS_OPENMP
@@ -1073,7 +1083,7 @@ static void classifyBondsReal(
   const L3Arithmetic arithmetic;
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (nop >= 16384 && omp_get_max_threads() > 1)
+#pragma omp parallel for schedule(static) if (wide)
 #endif
   for (int iatom = 0; iatom < nop; iatom++) {
     errors.run([&] {
@@ -1159,7 +1169,7 @@ static void classifyBondsReal(
 
   // c_ij from the real l = 3 inner product. Norms were formed once per atom.
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (nop >= 16384 && omp_get_max_threads() > 1)
+#pragma omp parallel for schedule(static) if (wide)
 #endif
   for (int iatom = 0; iatom < nop; iatom++) {
     errors.run([&] {
@@ -1275,7 +1285,7 @@ void chill::getIceTypeNoPrint(
   // own iceType, so atoms are independent.
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (yCloud.nop >= 16384 && omp_get_max_threads() > 1 && !omp_in_parallel()) reduction(+ : ih, ic, water, interIce, total) private(num_staggrd, num_eclipsd, na, bondType, nnumNeighbours)
+#pragma omp parallel for schedule(static) if (useBondTeam(yCloud.nop)) reduction(+ : ih, ic, water, interIce, total) private(num_staggrd, num_eclipsd, na, bondType, nnumNeighbours)
 #endif
   for (int iatom = 0; iatom < yCloud.nop; iatom++) {
     errors.run([&] {
@@ -3106,7 +3116,7 @@ void assignIceTypePlus(
 
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (omp_get_max_threads() > 1) \
+#pragma omp parallel for schedule(static) if (useBondTeam(yCloud.nop)) \
     reduction(+ : ihSum, icSum, waterSum, interSum, totalSum, clathSum, interClathSum)
 #endif
   for (int iatom = 0; iatom < yCloud.nop; iatom++) {
@@ -3558,10 +3568,14 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
                       const std::vector<std::vector<int>> &nList,
                       const BondClassifier &rule, BondOrder &order,
                       const std::vector<char> *which, bool fresh) {
-  const seams::PinSession placed;
+  std::optional<seams::PinSession> placed;
+  if (useBondTeam(yCloud.nop)) {
+    placed.emplace();
+  }
   seams::prepareCompute();
   [[maybe_unused]] const seams::TeamWidth team(yCloud.nop);
   const int nop = yCloud.nop;
+  [[maybe_unused]] const bool wide = useBondTeam(nop);
   const int keepMax = rule.coordinationNumber;
   order.keepMax = keepMax;
   const int qn = std::max(nop, 0) * kRealL3;
@@ -3586,13 +3600,13 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
     }
   } else if (fresh && nop > 0) {
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (omp_get_max_threads() > 1)
+#pragma omp parallel for schedule(static) if (wide)
 #endif
     for (int i = 0; i < qn; i++) {
       order.q[static_cast<std::size_t>(i)] = 0.0;
     }
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (omp_get_max_threads() > 1)
+#pragma omp parallel for schedule(static) if (wide)
 #endif
     for (int i = 0; i < nop; i++) {
       order.norm[static_cast<std::size_t>(i)] = 0.0;
@@ -3612,7 +3626,7 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
   }
   int maxId = 0;
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) reduction(max : maxId) if (omp_get_max_threads() > 1)
+#pragma omp parallel for schedule(static) reduction(max : maxId) if (wide)
 #endif
   for (int i = 0; i < nop; i++) {
     maxId = std::max(maxId, yCloud.pts[static_cast<std::size_t>(i)].atomID);
@@ -3624,7 +3638,7 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
   if (dense) {
     idToIndex.assign(static_cast<std::size_t>(maxId) + 1, -1);
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (omp_get_max_threads() > 1)
+#pragma omp parallel for schedule(static) if (wide)
 #endif
     for (int i = 0; i < nop; i++) {
       const int id = yCloud.pts[static_cast<std::size_t>(i)].atomID;
@@ -3638,7 +3652,7 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
   };
   std::vector<Xyz> xyz(static_cast<std::size_t>(nop));
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (omp_get_max_threads() > 1)
+#pragma omp parallel for schedule(static) if (wide)
 #endif
   for (int i = 0; i < nop; i++) {
     const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
@@ -3651,7 +3665,7 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
 #ifdef SEAMS_HAS_OPENMP
   const double orderT0 = omp_get_wtime();
   const int orderThreads = omp_get_max_threads();
-#pragma omp parallel for schedule(static) if (nop >= 16384 && omp_get_max_threads() > 1)
+#pragma omp parallel for schedule(static) if (wide)
 #endif
   for (int iatom = 0; iatom < nop; iatom++) {
     errors.run([&] {
@@ -3741,7 +3755,7 @@ void chill::correlFromOrder(molSys::PointCloud<molSys::Point<double>, double> &y
   };
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (nop >= 16384 && omp_get_max_threads() > 1)
+#pragma omp parallel for schedule(static) if (useBondTeam(nop))
 #endif
   for (int iatom = 0; iatom < nop; iatom++) {
     errors.run([&] {
