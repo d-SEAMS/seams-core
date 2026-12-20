@@ -310,6 +310,39 @@ harmonicPair(int orderL, int absM, const AngularTerms &terms) {
 //  by two, which is the complex inner product of the conjugate pair.
 //  Bonds are evaluated in structure-of-arrays groups so the polynomial
 //  is independent across the group and contracts with fma.
+// The worst coordinate in a frame bounds the rounding error of every pair.
+// A tilt or an uncertified frame needs the pairwise Euclidean image test.
+class BondDisplacement {
+  gen::FracBox box;
+  double interior = 0.0;
+  bool plain = false;
+
+public:
+  explicit BondDisplacement(const molSys::PointCloud<molSys::Point<double>, double> &cloud)
+      : box(gen::makeFracBox(cloud)) {
+    if (!box.ok || box.triclinic) return;
+    double span = 0.0;
+    for (const auto &p : cloud.pts) {
+      if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return;
+      span = std::max({span, std::abs(p.x), std::abs(p.y), std::abs(p.z)});
+    }
+    plain = gen::plainWrapCertifies(box, span);
+    interior = 0.25 * std::min({box.lx, box.ly, box.lz});
+  }
+
+  template <class Point>
+  std::array<double, 3> operator()(const Point &a, const Point &b) const {
+    if (!plain) return gen::exactDelta(box, a.x, a.y, a.z, b.x, b.y, b.z);
+    // Within a quarter of the shortest edge, all three wrap counts are zero.
+    // Keep the fractional convention for half-cell ties and translated images.
+    const std::array<double, 3> d{a.x - b.x, a.y - b.y, a.z - b.z};
+    if (std::max({std::abs(d[0]), std::abs(d[1]), std::abs(d[2])}) <= interior) {
+      return d;
+    }
+    return gen::fracDelta(box, a.x, a.y, a.z, b.x, b.y, b.z);
+  }
+};
+
 constexpr int kRealL3 = 7;
 // An odd harmonic of a centrosymmetric shell cancels. The leftover is
 // roundoff, and its correlation is not a bond angle. Exact cancellation
@@ -950,7 +983,7 @@ static void classifyBondsReal(
   static_assert(l == 3, "the closed form below is the l = 3 polynomial");
   const int nop = yCloud.nop;
   const int keepMax = rule.coordinationNumber;
-  const gen::FracBox frame = gen::makeFracBox(yCloud);
+  const BondDisplacement displacement(yCloud);
 
   const bool wide =
 #ifdef SEAMS_HAS_OPENMP
@@ -1067,7 +1100,7 @@ static void classifyBondsReal(
           return;
         }
         const Xyz pj = xyz[static_cast<std::size_t>(jatom)];
-        const auto dr = gen::exactDelta(frame, pi.x, pi.y, pi.z, pj.x, pj.y, pj.z);
+        const auto dr = displacement(pi, pj);
         if (nCand == 32 && candidates == stackNear) {
           heapNear.assign(stackNear, stackNear + 32);
           candidates = heapNear.data();
@@ -2578,7 +2611,7 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
   if (n <= 0 || static_cast<int>(offsets.size()) < n + 1) {
     return 0;
   }
-  const gen::FracBox frame = gen::makeFracBox(yCloud);
+  const BondDisplacement displacement(yCloud);
   const L3Arithmetic arithmetic;
   const chill::BondClassifier rule = chill::chillPlusRule();
   // Every bond needs both operands and both norms. Keep each atom's
@@ -2624,7 +2657,7 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
             continue;
           }
           const auto &pj = yCloud.pts[static_cast<std::size_t>(j)];
-          const auto dr = gen::exactDelta(frame, pi.x, pi.y, pi.z, pj.x, pj.y, pj.z);
+          const auto dr = displacement(pi, pj);
           const double d2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
           if (!(d2 > 0.0)) {
             continue;
@@ -2741,7 +2774,7 @@ int chill::chillPlusOvitoFromCsr(molSys::PointCloud<molSys::Point<double>, doubl
   if (n <= 0 || static_cast<int>(offsets.size()) < n + 1) {
     return 0;
   }
-  const gen::FracBox frame = gen::makeFracBox(yCloud);
+  const BondDisplacement displacement(yCloud);
   const L3Arithmetic arithmetic;
   const chill::BondClassifier rule = chill::chillPlusRule();
   // Reused across calls. Every slot a later loop reads is written below.
@@ -2785,7 +2818,7 @@ int chill::chillPlusOvitoFromCsr(molSys::PointCloud<molSys::Point<double>, doubl
           continue;
         }
         const auto &pj = yCloud.pts[static_cast<std::size_t>(j)];
-        const auto dr = gen::exactDelta(frame, pi.x, pi.y, pi.z, pj.x, pj.y, pj.z);
+        const auto dr = displacement(pi, pj);
         const double d2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
         if (nCand == 32 && candidates == stackNear) {
           heapNear.assign(stackNear, stackNear + 32);
@@ -2873,7 +2906,7 @@ int chill::chillFromCsr(molSys::PointCloud<molSys::Point<double>, double> &yClou
   if (n <= 0 || static_cast<int>(offsets.size()) < n + 1) {
     return 0;
   }
-  const gen::FracBox frame = gen::makeFracBox(yCloud);
+  const BondDisplacement displacement(yCloud);
   const L3Arithmetic arithmetic;
   const chill::BondClassifier rule = chill::chillRule();
   const int keepMax = rule.coordinationNumber > 0 ? rule.coordinationNumber : 4;
@@ -2908,7 +2941,7 @@ int chill::chillFromCsr(molSys::PointCloud<molSys::Point<double>, double> &yClou
           continue;
         }
         const auto &pj = yCloud.pts[static_cast<std::size_t>(j)];
-        const auto dr = gen::exactDelta(frame, pi.x, pi.y, pi.z, pj.x, pj.y, pj.z);
+        const auto dr = displacement(pi, pj);
         const double d2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
         if (nCand == 32 && candidates == stackNear) {
           heapNear.assign(stackNear, stackNear + 32);
