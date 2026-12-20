@@ -40,6 +40,19 @@ TEST_CASE("radialCoord converts Cartesian to spherical angles", "[bop]") {
   REQUIRE_THAT(angles[1], Catch::Matchers::WithinAbs(0.0, 1e-10));
 }
 
+TEST_CASE("polar angles retain transverse motion near a pole and at extreme scales", "[bop]") {
+  const auto near = sph::radialCoord({1e-12, 0.0, 1.0});
+  REQUIRE_THAT(near[1], Catch::Matchers::WithinRel(1e-12, 1e-14));
+  const auto south = sph::radialCoord({0.0, 0.0, -1.0});
+  REQUIRE_THAT(south[1], Catch::Matchers::WithinAbs(M_PI, 1e-15));
+  for (double scale : {1e-200, 1.0, 1e200, std::numeric_limits<double>::max()}) {
+    CAPTURE(scale);
+    const auto a = sph::radialCoord({scale, -scale, scale});
+    REQUIRE_THAT(a[0], Catch::Matchers::WithinAbs(3.0 * M_PI / 4.0, 1e-15));
+    REQUIRE_THAT(a[1], Catch::Matchers::WithinAbs(std::atan2(std::sqrt(2.0), 1.0), 1e-15));
+  }
+}
+
 TEST_CASE("radialCoord for point along x-axis", "[bop]") {
   std::array<double, 3> xAxis = {1.0, 0.0, 0.0};
   auto angles = sph::radialCoord(xAxis);

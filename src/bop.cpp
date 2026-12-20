@@ -770,18 +770,30 @@ std::complex<double> sph::lookupTableQ8(int m, std::array<double, 2> angles) {
 
 /**
  * @details Function for the azimuth and polar angles, given the Cartesian
- *  coordinates. Pure trigonometry, no external dependencies.
+ *  coordinates. The azimuth is measured from the positive y-axis.
  *  @param[in] cartCoord The Cartesian coordinates of a particular point
  *  @return a double array, holding the azimuth and polar angles
  */
 std::array<double, 2> sph::radialCoord(std::array<double, 3> cartCoord) {
-  std::array<double, 2> result;
-  double r = std::sqrt(cartCoord[0] * cartCoord[0] +
-                       cartCoord[1] * cartCoord[1] +
-                       cartCoord[2] * cartCoord[2]);
-  result[0] = std::atan2(cartCoord[0], cartCoord[1]); // azimuth (phi)
-  result[1] = (r > 0.0) ? std::acos(cartCoord[2] / r) : 0.0; // polar (theta)
-  return result;
+  const auto [x, y, z] = cartCoord;
+  const double phi = std::atan2(x, y);
+  if (x == 0.0 && y == 0.0)
+    return {phi, z < 0.0 ? std::numbers::pi : 0.0};
+
+  // The transverse component resolves angles even when z / |r| rounds to one.
+  const double rho2 = x * x + y * y;
+  if (std::isnormal(rho2))
+    return {phi, std::atan2(std::sqrt(rho2), z)};
+
+  // Scale the whole direction so even a transverse norm above DBL_MAX fits.
+  const double scale = std::max({std::abs(x), std::abs(y), std::abs(z)});
+#ifdef SEAMS_HAS_RGSAFEMATH
+  const double transverse[] = {x / scale, y / scale};
+  const double rho = rgsafemath_blue_norm2(transverse, 2);
+#else
+  const double rho = std::hypot(x / scale, y / scale);
+#endif
+  return {phi, std::atan2(rho, z / scale)};
 }
 
 /**
@@ -3264,11 +3276,8 @@ chill::getq6(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     for (const int j : nearest) {
       shell.neighbours[static_cast<std::size_t>(shell.count++)] = j;
       const auto delta = gen::relDist(yCloud, static_cast<int>(i), j);
-      const double r = std::sqrt(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]);
-      if (!(r > 0.0)) continue;
-      const double cosTheta = std::clamp(delta[2] / r, -1.0, 1.0);
-      const std::array<double, 2> angles{std::atan2(delta[0], delta[1]), std::acos(cosTheta)};
-      sph::spheriHarmoInto(l, angles, yl);
+      if (delta[0] == 0.0 && delta[1] == 0.0 && delta[2] == 0.0) continue;
+      sph::spheriHarmoInto(l, sph::radialCoord(delta), yl);
       auto &term = terms[used++];
       for (std::size_t m = 0; m < 2 * l + 1; ++m) {
         term[2 * m] = yl[m].real();
