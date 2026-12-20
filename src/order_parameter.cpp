@@ -131,6 +131,32 @@ double gapVariance(std::vector<double> &radii, double outside) {
   return exponent == 0 ? variance : std::ldexp(variance, 2 * exponent);
 }
 
+double angularTerm(const RadialPartner &a, const RadialPartner &b,
+                   seams::product::Mode product) {
+  const auto &u = a.direction;
+  const auto &v = b.direction;
+  const double cosine =
+      product == seams::product::Mode::Fp64
+          ? u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+          : seams::product::realDotValue(u.data(), v.data(), 3, product);
+  const double shifted = cosine + 1.0 / 3.0;
+  return shifted * shifted;
+}
+
+// Four unit directions have six distinct pairs in the same order as
+// the upper triangle of the variable-size shell.
+double tetrahedron(const RadialPartner *shell, seams::product::Mode product,
+                   seams::product::Reduction reduction) {
+  std::array<double, 6> terms;
+  std::size_t index = 0;
+  for (std::size_t j = 0; j < 3; ++j) {
+    for (std::size_t k = j + 1; k < 4; ++k) {
+      terms[index++] = angularTerm(shell[j], shell[k], product);
+    }
+  }
+  return 1.0 - (3.0 / 8.0) * seams::product::reduce(terms.data(), 6, reduction);
+}
+
 void selectNearestFour(std::vector<RadialPartner> &shell) {
   const auto closer = [](const RadialPartner &a, const RadialPartner &b) {
     return a.distance < b.distance;
@@ -208,6 +234,10 @@ std::vector<double> topoparam::tetrahedralOrder(
         component /= partner.distance;
       }
     }
+    if (neighbours == 4) {
+      result[row] = tetrahedron(shell.data(), product, reduction);
+      continue;
+    }
     double angular = 0.0;
     terms.clear();
     rows.clear();
@@ -225,17 +255,11 @@ std::vector<double> topoparam::tetrahedralOrder(
 #endif
     for (std::size_t j = 0; j + 1 < neighbours; ++j) {
       for (std::size_t k = j + 1; k < neighbours; ++k) {
-        const auto &u = shell[j].direction;
-        const auto &v = shell[k].direction;
-        const double cosine =
-            product == seams::product::Mode::Fp64
-                ? u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
-                : seams::product::realDotValue(u.data(), v.data(), 3, product);
-        const double shifted = cosine + 1.0 / 3.0;
+        const double term = angularTerm(shell[j], shell[k], product);
         if (fold) {
-          angular += shifted * shifted;
+          angular += term;
         } else {
-          terms.push_back(shifted * shifted);
+          terms.push_back(term);
         }
       }
       if (split) {
