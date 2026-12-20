@@ -198,7 +198,26 @@ jobs:
         run: pixi run sh scripts/install_pydseamslib.sh
       - run: pixi run coverage-setup
       - run: pixi run coverage-build
+      # The science examples run the Julia binding when Julia is on PATH.
+      # Its development project loads the libraries built for coverage.
+      - name: Prepare the Julia science tutorials
+        env:
+          JULIA_PROJECT: ${{ runner.temp }}/Dseams.jl
+        run: |
+          git clone --quiet --no-checkout https://github.com/d-SEAMS/Dseams.jl.git "$JULIA_PROJECT"
+          git -C "$JULIA_PROJECT" checkout --quiet --detach 23dad764fcb8bae30fb878df4fbb8d9b1fe5713b
+          julia --startup-file=no "$JULIA_PROJECT/dev/develop_jll.jl"
+          julia --startup-file=no -e 'using Dseams; @assert isfile(joinpath(pkgdir(Dseams), "examples", "science_tutorials.jl"))'
       - run: pixi run coverage-run
+        env:
+          JULIA_PROJECT: ${{ runner.temp }}/Dseams.jl
+      - name: Show coverage test failures
+        if: failure()
+        run: |
+          log=bbdir-cov/meson-logs/testlog.txt
+          if [[ -f "$log" ]]; then
+            awk '/^=+ [0-9]+\/[0-9]+ =+/ { show=0 } /^result:.*(FAIL|ERROR|TIMEOUT)/ { show=1 } show' "$log"
+          fi
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: bbdir-cov/meson-logs/coverage.info
