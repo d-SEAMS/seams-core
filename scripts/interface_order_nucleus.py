@@ -20,7 +20,10 @@ The CSV and Org section use the same measurements.
 
 from __future__ import annotations
 
+import argparse
 import csv
+import difflib
+import io
 from pathlib import Path
 
 import numpy as np
@@ -350,16 +353,13 @@ def measure():
     return row
 
 
-def write_csv(row):
-    CSV_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with CSV_PATH.open("w", newline="\n") as handle:
-        writer = csv.writer(handle, lineterminator="\n")
-        writer.writerow(("key", "value"))
-        for key, value in row.items():
-            if isinstance(value, float):
-                writer.writerow((key, f"{value:.6f}"))
-            else:
-                writer.writerow((key, value))
+def render_csv(row):
+    handle = io.StringIO(newline="")
+    writer = csv.writer(handle, lineterminator="\n")
+    writer.writerow(("key", "value"))
+    for key, value in row.items():
+        writer.writerow((key, f"{value:.6f}" if isinstance(value, float) else value))
+    return handle.getvalue()
 
 
 def angstrom(value):
@@ -450,19 +450,38 @@ def paragraph(row):
     return "\n".join(lines)
 
 
-def write_org(row):
-    text = ORG.read_text()
-    start = text.index("* Nucleus\n")
-    end = text.index("* Slab\n")
-    body = "* Nucleus\n\n" + paragraph(row)
-    ORG.write_text(text[:start] + body + text[end:])
-
-
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--check", action="store_true", help="compare both files without writing them"
+    )
+    args = parser.parse_args()
     row = measure()
-    write_csv(row)
-    write_org(row)
-    print(f"wrote {CSV_PATH}")
+    text = ORG.read_text(encoding="utf-8")
+    start = text.index("* Nucleus\n")
+    end = text.index("* Slab\n", start)
+    rendered = text[:start] + "* Nucleus\n\n" + paragraph(row) + text[end:]
+    files = {CSV_PATH: render_csv(row), ORG: rendered}
+    if args.check:
+        changed = False
+        for path, expected in files.items():
+            actual = path.read_text(encoding="utf-8") if path.is_file() else ""
+            if actual != expected:
+                changed = True
+                diff = difflib.unified_diff(
+                    actual.splitlines(keepends=True),
+                    expected.splitlines(keepends=True),
+                    fromfile=str(path.relative_to(ROOT)),
+                    tofile="measured",
+                )
+                print("".join(diff), end="")
+        if changed:
+            return 1
+    else:
+        CSV_PATH.parent.mkdir(parents=True, exist_ok=True)
+        for path, content in files.items():
+            path.write_text(content, encoding="utf-8", newline="\n")
+            print(f"wrote {path}")
     print(f"disagree {row['disagree']} tetrahedron {row['tetrahedron']}")
     return 0
 
