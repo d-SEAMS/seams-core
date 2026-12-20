@@ -531,7 +531,7 @@ struct NeighbourOptions {
  */
 struct KnnOptions {
   int k = 4;            /**< Positive neighbour count. */
-  double cutoff = 3.5;  /**< Nominal cutoff, Angstrom. Candidates lie inside cutoff + 1.5. */
+  double cutoff = 3.5;  /**< Positive cutoff, Angstrom. The search uses cutoff + 1.5 as a hint. */
   int species = 0;      /**< Species filter. */
   bool mutual = false;  /**< Keep only pairs that name each other. */
 };

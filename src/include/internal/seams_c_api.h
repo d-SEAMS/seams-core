@@ -12,7 +12,7 @@ extern "C" {
  * Returns 0 on success.
  * seams_chill_plus bonds every pair closer than 3.5 A (the cutoff list).
  * seams_chill_plus_graph takes the cutoff and graph: "cutoff" (also NULL
- * or "") or "mutual", the mutual four nearest inside cutoff + 1.5. */
+ * or "") or "mutual", the mutual four nearest with cutoff + 1.5 as a search hint. */
 int seams_chill_plus_flat(const double *xyz, int n, const double *box, int *labels);
 int seams_chill_plus_graph(const double *xyz, int n, const double *box,
                            double cutoff, const char *graph, int *labels);

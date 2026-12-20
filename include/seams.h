@@ -207,7 +207,7 @@ typedef enum seams_chill_rule {
 /** @brief Neighbour graph. Seeded is a cage graph: mutual seeds, union completions. */
 typedef enum seams_graph {
   SEAMS_GRAPH_CUTOFF = 0, /**< Every neighbour inside the cutoff. */
-  SEAMS_GRAPH_MUTUAL = 1, /**< Mutual four nearest inside cutoff + 1.5. */
+  SEAMS_GRAPH_MUTUAL = 1, /**< Mutual four nearest neighbours. */
   SEAMS_GRAPH_SEEDED = 2  /**< Mutual seeds with union completions, for cages only. */
 } seams_graph;
 
@@ -819,8 +819,8 @@ SEAMS_API int seams_system_count(const seams_system *sys);
  * coordinates are inf, so each squared separation is NaN.
  *
  * @param sys Frame handle that already holds a frame.
- * @param cutoff Positive finite cutoff, Angstrom. The mutual graph keeps
- *        the four nearest neighbours inside cutoff + 1.5.
+ * @param cutoff Positive finite cutoff, Angstrom. The mutual graph uses
+ *        cutoff + 1.5 as a search hint and keeps reciprocal nominations.
  * @param type Species to keep. Zero and negative keep every atom.
  * @param graph ::SEAMS_GRAPH_CUTOFF or ::SEAMS_GRAPH_MUTUAL.
  *        ::SEAMS_GRAPH_SEEDED is rejected here.
@@ -1030,8 +1030,8 @@ SEAMS_API seams_status seams_chill_plus(seams_system *sys, double cutoff, int ty
  * order_l is 3, 4, 6, 8, or 12. Either array may be NULL. A non-NULL
  * array has one double per atom and its length must be at least the
  * frame count. The average is the neighbour mean of q_lm. The cutoff
- * graph reads the cutoff shell. The mutual graph reads the four nearest
- * neighbours inside cutoff + 1.5.
+ * graph reads the cutoff shell. The mutual graph keeps reciprocal nominations
+ * among the four nearest neighbours.
  *
  * @param sys Frame handle.
  * @param cutoff Positive finite cutoff, Angstrom.
@@ -2444,11 +2444,11 @@ SEAMS_API seams_status seams_steinhardt(seams_system *sys, double cutoff, int ty
  * @brief k-nearest neighbour list.
  * @param sys Frame handle.
  * @param k Positive neighbour count.
- * @param cutoff Nominal positive cutoff, Angstrom. Candidates are taken
- *        inside cutoff + 1.5.
+ * @param cutoff Positive finite cutoff, Angstrom. The search uses
+ *        cutoff + 1.5 as a cell-size hint and expands to find k neighbours.
  * @param type Species filter. Zero and negative keep every atom.
- * @param mutual Non-zero keeps the mutual graph. Zero keeps the one-way
- *        k-nearest graph.
+ * @param mutual Non-zero requires both atoms to nominate each other.
+ *        Zero keeps an undirected edge if either atom nominates the other.
  * @param out Receives a neighbour handle. On failure *out is NULL.
  * @return ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE,
  *         ::SEAMS_ERR_RANGE, ::SEAMS_ERR_ARG, ::SEAMS_ERR_NOMEM,
@@ -3055,7 +3055,8 @@ SEAMS_API seams_status seams_domains(seams_system *sys, double cutoff, const cha
 /**
  * @brief Perfect and imperfect prism counts by ring size.
  *
- * Rings come from the mutual four-nearest graph inside cutoff + 1.5.
+ * Rings come from the mutual four-nearest graph. The search uses
+ * cutoff + 1.5 as a cell-size hint.
  *
  * @param sys Frame handle.
  * @param cutoff Positive finite cutoff, Angstrom.

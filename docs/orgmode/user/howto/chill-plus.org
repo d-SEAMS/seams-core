@@ -14,8 +14,8 @@ rule. Cage membership is a separate score. Why the two disagree is in
 ~seams chill-plus~ bonds every pair closer than ~--cutoff~ (default
 3.5 Å). The stored name of that default graph is ~seeded~. CHILL and
 CHILL+ map ~seeded~ onto the cutoff list. ~--graph mutual~ keeps the
-mutual four nearest neighbours inside ~--cutoff~ + 1.5 Å. ~seams
-cages~ leaves ~seeded~ as its own two-list graph.
+mutual four nearest neighbours. The search uses ~--cutoff + 1.5~ as a
+cell-size hint and expands to find the four nearest sites. ~seams cages~ leaves ~seeded~ as its own two-list graph.
 
 #+begin_src bash
 # excerpt: docs/orgmode/user/tutorials/bulk-ice.org

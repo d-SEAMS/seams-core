@@ -130,8 +130,10 @@ origin =ox, oy, oz=, edge lengths =lx, ly, lz=, then the tilts
 
 A cutoff neighbour is kept when the squared minimum-image distance
 is strictly below the cutoff squared. =seams_neighbours_build= with
-=SEAMS_GRAPH_MUTUAL= keeps the four nearest neighbours inside
-cutoff + 1.5. That call rejects =SEAMS_GRAPH_SEEDED=. Cage searches
+=SEAMS_GRAPH_MUTUAL= keeps a pair when each atom lists the other
+among its four nearest neighbours. The search uses cutoff + 1.5 as
+a cell-size hint and expands as needed to find the nearest sites.
+That call rejects =SEAMS_GRAPH_SEEDED=. Cage searches
 accept the seeded graph: mutual seeds, then union completions. A
 zero neighbour count on a seeded search selects 4.
 
@@ -154,8 +156,8 @@ same length. The later call writes coordinates.
 |------+----------|
 | =seams_system_set_atoms= / =seams_system_set_frame= | coordinates and a nine-number cell |
 | =seams_system_read= / =seams_path_nframes= | one trajectory frame; the index starts at 1 |
-| =seams_neighbours_build= | cutoff list, or the mutual four nearest inside cutoff + 1.5 |
-| =seams_neighbours_knn= | k nearest inside cutoff + 1.5, mutual or one-way |
+| =seams_neighbours_build= | cutoff list or mutual four nearest |
+| =seams_neighbours_knn= | k nearest, mutual or union |
 | =seams_rings_find= | Franzblau rings; the largest size runs from 3 to 12 |
 | =seams_ql= / =seams_steinhardt= | =q_l= for =l= of 3, 4, 6, 8, or 12, and the Lechner-Dellago average |
 | =seams_q4q6= | local q4 and q6 on the cutoff shell |
@@ -183,8 +185,8 @@ same length. The later call writes coordinates.
 =seams_cages= is the same search as =seams_cages_find=.
 =seams_signature_cages= is the same search as =seams_cages_signature=.
 =seams_steinhardt= is =seams_ql= on the cutoff graph. The mutual
-graph of =seams_ql= reads the four nearest neighbours inside
-cutoff + 1.5. =seams_signature_cages_edge= takes the same census
+graph of =seams_ql= uses the same reciprocal four-neighbour rule.
+=seams_signature_cages_edge= takes the same census
 with an explicit face-edge window. A null or empty window keeps
 2.65 to 3.15 in the coordinate units of the file. The text =none=
 leaves the cage bound to the face census.
@@ -215,7 +217,7 @@ its k nearest. With the flag set, both atoms must list each other.
 Freud and OVITO return the directed k nearest. Closing those
 directed lists the same way reproduces the C rows. Four points on a
 line at 0, 1, 3, and 6 Å, with k = 1, put both adjacent indices in
-the one-way row of the point at 1 Å. The mutual row of that point
+the union row of the point at 1 Å. The mutual row of that point
 holds only the point at 0 Å.
 
 Local =q_l= is the norm of the spherical harmonic of the cutoff

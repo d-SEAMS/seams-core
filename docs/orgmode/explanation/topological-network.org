@@ -77,6 +77,15 @@ The bond graph is an argument.
 Mutual k-nearest, the union of those nominations, and a distance cutoff are three different graphs.
 Quote the graph with the census.
 
+The four-nearest search grows the set of bins until it can exclude
+every unvisited site. A large initial bin can cost many distance
+evaluations in dense systems. For an orthorhombic frame with all sites
+selected, the engine limits the bin edge to the longest box length
+divided by the cube root of half the site count. In a cube that gives
+about two sites per bin. The divisor is capped at 256 to respect
+LinkCell's mesh limit. Packed nominations and compressed rows use the
+same bound.
+
 * Cages
 
 A hexagonal cage is two basal six-rings and three prismatic six-rings.

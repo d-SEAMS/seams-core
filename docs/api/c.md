@@ -5088,7 +5088,7 @@ seams_status seams_neighbours_build(seams_system *sys, double cutoff, int type, 
 Parameters: `sys`, `cutoff`, `type`, `graph`, `out`.
 
 - `sys`: Frame handle that already holds a frame.
-- `cutoff`: Positive finite cutoff, Angstrom. The mutual graph keeps the four nearest neighbours inside cutoff + 1.5.
+- `cutoff`: Positive finite cutoff, Angstrom. The mutual graph uses cutoff + 1.5 as a search hint and keeps reciprocal nominations.
 - `type`: Species to keep. Zero and negative keep every atom.
 - `graph`: SEAMS_GRAPH_CUTOFF or SEAMS_GRAPH_MUTUAL. SEAMS_GRAPH_SEEDED is rejected here.
 - `out`: Receives a new handle. On failure *out is NULL.
@@ -5279,9 +5279,9 @@ Parameters: `sys`, `k`, `cutoff`, `type`, `mutual`, `out`.
 
 - `sys`: Frame handle.
 - `k`: Positive neighbour count.
-- `cutoff`: Nominal positive cutoff, Angstrom. Candidates are taken inside cutoff + 1.5.
+- `cutoff`: Positive finite cutoff, Angstrom. The search uses cutoff + 1.5 as a cell-size hint and expands to find k neighbours.
 - `type`: Species filter. Zero and negative keep every atom.
-- `mutual`: Non-zero keeps the mutual graph. Zero keeps the one-way k-nearest graph.
+- `mutual`: Non-zero requires both atoms to nominate each other. Zero keeps an undirected edge if either atom nominates the other.
 - `out`: Receives a neighbour handle. On failure *out is NULL.
 
 Returns: SEAMS_OK, or SEAMS_ERR_NULL, SEAMS_ERR_STATE, SEAMS_ERR_RANGE, SEAMS_ERR_ARG, SEAMS_ERR_NOMEM, SEAMS_ERR_INTERNAL.
@@ -5544,7 +5544,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: Perfect and imperfect prism counts by ring size.
 
-Rings come from the mutual four-nearest graph inside cutoff + 1.5.
+Rings come from the mutual four-nearest graph. The search uses cutoff + 1.5 as a cell-size hint.
 
 ```c
 seams_status seams_prisms(seams_system *sys, double cutoff, int type, int *perfect, int *imperfect, size_t len);
@@ -5712,7 +5712,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: Local Steinhardt q_l, and the Lechner-Dellago average on request.
 
-order_l is 3, 4, 6, 8, or 12. Either array may be NULL. A non-NULL array has one double per atom and its length must be at least the frame count. The average is the neighbour mean of q_lm. The cutoff graph reads the cutoff shell. The mutual graph reads the four nearest neighbours inside cutoff + 1.5.
+order_l is 3, 4, 6, 8, or 12. Either array may be NULL. A non-NULL array has one double per atom and its length must be at least the frame count. The average is the neighbour mean of q_lm. The cutoff graph reads the cutoff shell. The mutual graph keeps reciprocal nominations among the four nearest neighbours.
 
 ```c
 seams_status seams_ql(seams_system *sys, double cutoff, int type, int order_l, int graph, double *ql, size_t ql_len, double *qlbar, size_t qlbar_len);
