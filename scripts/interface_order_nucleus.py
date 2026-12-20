@@ -84,25 +84,23 @@ def com_of(pos, mask, lengths):
     picked = np.flatnonzero(mask)
     seed = pos[picked[0]]
     delta = mic(pos[picked] - seed, lengths)
-    return seed + delta.mean(axis=0)
+    return seed + np.array([mean(axis) for axis in delta.T])
 
 
 def radii_from(pos, origin, lengths):
-    return np.linalg.norm(mic(pos - origin, lengths), axis=1)
+    return safe.blue_norm2_rows(mic(pos - origin, lengths))
 
 
 def shell_fraction(radius, mask, width=0.5):
     edges = np.arange(0.0, float(radius.max()) + width, width)
-    mid = []
-    frac = []
-    for lo, hi in zip(edges[:-1], edges[1:]):
-        sel = (radius >= lo) & (radius < hi)
-        count = int(sel.sum())
-        if count == 0:
-            continue
-        mid.append(0.5 * (lo + hi))
-        frac.append(float(mask[sel].mean()))
-    return np.asarray(mid), np.asarray(frac)
+    index = np.searchsorted(edges, radius, side="right") - 1
+    # Shells are half open. A particle on the uppermost edge is outside.
+    inside = (index >= 0) & (index < len(edges) - 1)
+    total = np.bincount(index[inside], minlength=len(edges) - 1)
+    hits = np.bincount(index[inside & mask], minlength=len(total))
+    keep = total > 0
+    mid = 0.5 * (edges[:-1] + edges[1:])
+    return mid[keep], hits[keep] / total[keep]
 
 
 def outward_level(mid, frac, level, start):
@@ -138,24 +136,56 @@ def fibonacci(n):
     return points
 
 
+def ray_density(delta, lengths, direction, samples, scale, ones):
+    """Sum the periodic Gaussian weights at each point along one ray."""
+    # Both the ray and the wrapped coordinates lie within half a box of
+    # the origin. One comparison per axis selects the nearest image.
+    steps = samples[:, None] * direction
+    rho = np.empty_like(samples)
+    block = 8
+    distance2 = np.empty((block, len(delta)))
+    gap = np.empty_like(distance2)
+    wrapped = np.empty_like(distance2)
+    for i in range(0, len(steps), block):
+        segment = steps[i : i + block]
+        weights = distance2[: len(segment)]
+        dx = gap[: len(segment)]
+        image = wrapped[: len(segment)]
+        for axis in range(3):
+            np.subtract(delta[:, axis], segment[:, axis, None], out=dx)
+            np.abs(dx, out=dx)
+            np.subtract(lengths[axis], dx, out=image)
+            np.minimum(dx, image, out=dx)
+            if axis == 0:
+                np.square(dx, out=weights)
+            else:
+                np.square(dx, out=dx)
+                weights += dx
+        weights /= -scale
+        np.exp(weights, out=weights)
+        rho[i : i + block] = safe.gemv_dot2(weights, ones)
+    return rho
+
+
+def mean(values):
+    return safe.repro_sum(values) / len(values) if len(values) else float("nan")
+
+
 def willard(pos, origin, lengths, xi, solid, ovito_solid):
     directions = fibonacci(N_RAYS)
     reach = float(np.min(lengths)) * 0.5
     samples = np.linspace(0.0, reach, 64)
     scale = 2.0 * xi * xi
     delta = mic(pos - origin, lengths)
-    distance = np.linalg.norm(delta, axis=1)
+    distance = safe.blue_norm2_rows(delta)
     direction_of = delta / np.maximum(distance[:, None], 1e-12)
     surface = []
     width_rho = []
     width_pub = []
     width_ovi = []
+    ones = np.ones(len(pos))
     for direction in directions:
-        rho = np.empty(samples.shape)
-        for i, step in enumerate(samples):
-            point = origin + direction * step
-            moved = mic(pos - point, lengths)
-            rho[i] = np.exp(-np.sum(moved * moved, axis=1) / scale).sum()
+        rho = ray_density(delta, lengths, direction, samples, scale, ones)
         core = float(rho[0])
         outer = float(np.median(rho[-8:]))
         level = 0.5 * (core + outer)
@@ -173,7 +203,7 @@ def willard(pos, origin, lengths, xi, solid, ovito_solid):
         high = outward_level(samples, scaled, 0.9, 0.0)
         low = outward_level(samples, scaled, 0.1, high)
         width_rho.append(abs(low - high))
-        cone = np.abs(direction_of @ direction) > 0.95
+        cone = np.abs(safe.gemv_dot2(direction_of, direction)) > 0.95
         if int(cone.sum()) < 8:
             continue
         mid, frac = shell_fraction(distance[cone], solid[cone])
@@ -182,15 +212,15 @@ def willard(pos, origin, lengths, xi, solid, ovito_solid):
             continue
         width_pub.append(abs(outward_level(mid, frac, 0.1, 0.0) - outward_level(mid, frac, 0.9, 0.0)))
         width_ovi.append(abs(outward_level(_mid, ovi, 0.1, 0.0) - outward_level(_mid, ovi, 0.9, 0.0)))
-    surface = np.asarray(surface)
+    _, _, _, variance, _ = safe.welford_stats(surface)
     return (
-        int(surface.size),
+        len(surface),
         N_RAYS,
-        float(surface.mean()),
-        float(surface.std()),
-        float(np.mean(width_rho)),
-        float(np.mean(width_pub)),
-        float(np.mean(width_ovi)),
+        mean(surface),
+        float(np.sqrt(variance)),
+        mean(width_rho),
+        mean(width_pub),
+        mean(width_ovi),
     )
 
 
@@ -269,8 +299,7 @@ def ring_members(frame, n):
 
 
 def q6_mean(values):
-    picked = values[np.isfinite(values)]
-    return safe.repro_sum(picked) / picked.size if picked.size else float("nan")
+    return mean(values[np.isfinite(values)])
 
 
 def measure():
