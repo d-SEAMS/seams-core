@@ -10,7 +10,9 @@ diamond test, adaptive common-neighbour analysis and a tetrahedron
 template do not.
 The rule itself is
 [[file:chill-plus-rules.org][CHILL+: the published rule and the OVITO rule]].
-The counts below are ~seams chill-plus~ on the shipped frames.
+The CHILL+ counts use the coordinates in the supplied frames. The
+OVITO column applies the OVITO bond rule to those same coordinates.
+The diamond and tetrahedron counts use separate structure tests.
 
 Ideal ice Ih (~input/traj/ice1h.lammpstrj~, 128 molecules) is
 hexagonal under both rules, with no disagreements.
@@ -185,7 +187,9 @@ Forty-five lie on a 6-ring.
 There is no prism and no bilayer.
 
 Adaptive common-neighbour analysis calls every molecule other.
-The diamond test calls 143 hexagonal and none cubic.
+OVITO 3.17.2 identifies 313 hexagonal diamond sites and no cubic sites.
+The d-SEAMS shell classifier assigns 337 sites to hexagonal ice and
+none to cubic ice.
 The tetrahedron template passes 346 molecules, 8 of them in the
 disagreeing set.
 Mean ~q6~ is 0.527 and 0.511.
@@ -234,8 +238,12 @@ The bilayer rings cover all 96, and there is no prism.
 Adaptive common-neighbour analysis is the Stukowski test: 12
 neighbours for FCC, HCP and icosahedral, 14 for BCC, with the
 adaptive cutoff ~(1+sqrt(2))/2~ times the mean neighbour distance.
-The diamond test is the second-shell common-neighbour test used for
-cubic and hexagonal diamond.
+OVITO's ~IdentifyDiamondModifier~ uses second-shell connectivity.
+The diamond column in the confined table and the ~diamond_hex~ and
+~diamond_cubic~ fields of ~interface_order study~ use the d-SEAMS ice
+shell classifier. On the nucleus frame, d-SEAMS counts 28 cubic and
+23 hexagonal sites. The separate OVITO counts are in the nucleus
+section.
 The template uses the four nearest neighbours inside the cutoff.
 Normalize the four bond vectors to unit length and subtract their
 centroid. Accept a site when the best rigid fit to the four vertices
