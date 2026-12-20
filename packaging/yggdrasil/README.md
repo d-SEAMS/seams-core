@@ -36,6 +36,8 @@ dependencies for rgsafemath, LinkCell, minimage and both readcon libraries. Regi
 ## The patches
 
 `cargo-cross-artifacts.patch` uses the target Rust artifacts during the
-cross-build. `musl-runtime.patch` handles musl linkage and affinity.
+cross-build and limits the LinkCell SIMD tile import to the two
+architectures that define it. Other architectures use the scalar pair
+walk. `musl-runtime.patch` handles musl linkage and affinity.
 The numbered patches record engine changes that the archive already
 contains.
