@@ -43,13 +43,19 @@ double quantile7(std::vector<T> &values, double q, Value value = {}) {
     std::nth_element(values.begin(), pivot, values.end());
     return value(*pivot);
   }
+  // Round the upper contribution first. Otherwise contraction can
+  // choose opposite products for ranked totals and sorted means.
+  const auto interpolate = [frac](double lower, double upper) {
+    const volatile double upperPart = frac * upper;
+    return (1.0 - frac) * lower + upperPart;
+  };
   if (q < 0.5) {
     ++pivot;
     std::nth_element(values.begin(), pivot, values.end());
-    return value(*std::max_element(values.begin(), pivot)) * (1.0 - frac) + value(*pivot) * frac;
+    return interpolate(value(*std::max_element(values.begin(), pivot)), value(*pivot));
   }
   std::nth_element(values.begin(), pivot, values.end());
-  return value(*pivot) * (1.0 - frac) + value(*std::min_element(pivot + 1, values.end())) * frac;
+  return interpolate(value(*pivot), value(*std::min_element(pivot + 1, values.end())));
 }
 
 std::uint64_t xorshift(std::uint64_t &state) {
