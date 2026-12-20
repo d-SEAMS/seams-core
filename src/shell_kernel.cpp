@@ -41,9 +41,6 @@ constexpr double kShell = 5.6;
 constexpr double kGrid = 2.8;
 constexpr double kEclipsed = 0.90;
 
-// Rotate mobile (env) onto fixed (template). Proper rotation.
-double rmsdOf(const double fixed[][3], const double mobile[][3], int n, const double R[3][3]);
-
 // Largest eigenvector of a 4x4 symmetric matrix. One Jacobi sweep is a
 // closed rotation; a handful of sweeps is the quaternion form of Kabsch
 // (Coutsias, Seok, Dill 2004; Theobald 2005) without a 3x3 SVD.
@@ -106,31 +103,7 @@ void quatToR(const double q[4], double R[3][3]) {
   R[2][2] = 1.0 - 2.0 * (x * x + y * y);
 }
 
-bool kabschQuat(const double fixed[][3], const double mobile[][3], int n, double R[3][3],
-                double &rmsd, double *scaleFree = nullptr) {
-  double cf[3] = {0, 0, 0};
-  double cm[3] = {0, 0, 0};
-  for (int i = 0; i < n; i++) {
-    for (int k = 0; k < 3; k++) {
-      cf[k] += fixed[i][k];
-      cm[k] += mobile[i][k];
-    }
-  }
-  const double inv = 1.0 / static_cast<double>(std::max(n, 1));
-  for (int k = 0; k < 3; k++) {
-    cf[k] *= inv;
-    cm[k] *= inv;
-  }
-  double H[3][3] = {};
-  for (int i = 0; i < n; i++) {
-    const double p[3] = {fixed[i][0] - cf[0], fixed[i][1] - cf[1], fixed[i][2] - cf[2]};
-    const double q[3] = {mobile[i][0] - cm[0], mobile[i][1] - cm[1], mobile[i][2] - cm[2]};
-    for (int a = 0; a < 3; a++) {
-      for (int b = 0; b < 3; b++) {
-        H[a][b] += p[a] * q[b];
-      }
-    }
-  }
+void rotationFromCovariance(const double H[3][3], double R[3][3]) {
   // K such that its largest eigenvector is the quaternion taking q onto p.
   double K[4][4];
   K[0][0] = H[0][0] + H[1][1] + H[2][2];
@@ -167,32 +140,6 @@ bool kabschQuat(const double fixed[][3], const double mobile[][3], int n, double
     }
   }
   quatToR(q, R);
-  // Theobald: λ_max of K is the maximum of sum p·(R q). With both clouds
-  // centered, N * RMSD^2 = |p|^2 + |q|^2 - 2 λ_max.
-  double gp = 0.0;
-  double gq = 0.0;
-  for (int i = 0; i < n; i++) {
-    for (int k = 0; k < 3; k++) {
-      const double dp = fixed[i][k] - cf[k];
-      const double dq = mobile[i][k] - cm[k];
-      gp += dp * dp;
-      gq += dq * dq;
-    }
-  }
-  const double lam = K[best][best];
-  const double acc = gp + gq - 2.0 * lam;
-  rmsd = std::sqrt(std::max(0.0, acc) / static_cast<double>(n));
-  if (scaleFree != nullptr) {
-    // Optimal scale s = λ / |q|^2 removes the lattice constant. The
-    // unexplained fraction of the template is then 1 - λ^2 / (|p|^2 |q|^2)
-    // (Horn 1987; Larsen, Schmidt, Schiotz 2016).
-    double frac = 1.0;
-    if (gp > 1e-18 && gq > 1e-18) {
-      frac = std::sqrt(std::max(0.0, 1.0 - (lam * lam) / (gp * gq)));
-    }
-    *scaleFree = frac;
-  }
-  return true;
 }
 
 void applyR(const double R[3][3], const double v[3], double out[3]) {
@@ -201,7 +148,12 @@ void applyR(const double R[3][3], const double v[3], double out[3]) {
   }
 }
 
-double rmsdOf(const double fixed[][3], const double mobile[][3], int n, const double R[3][3]) {
+// Fit the mobile points to the fixed ones, allowing a reflection.
+bool kabschEither(const double fixed[][3], const double mobile[][3], int n, double R[3][3],
+                  double &rmsd) {
+  if (n < 1 || n > kMaxN) {
+    return false;
+  }
   double cf[3] = {0, 0, 0};
   double cm[3] = {0, 0, 0};
   for (int i = 0; i < n; i++) {
@@ -215,66 +167,57 @@ double rmsdOf(const double fixed[][3], const double mobile[][3], int n, const do
     cf[k] *= inv;
     cm[k] *= inv;
   }
-  double sum = 0.0;
-  for (int i = 0; i < n; i++) {
-    double y[3] = {mobile[i][0] - cm[0], mobile[i][1] - cm[1], mobile[i][2] - cm[2]};
-    double ry[3];
-    applyR(R, y, ry);
-    const double dx = (fixed[i][0] - cf[0]) - ry[0];
-    const double dy = (fixed[i][1] - cf[1]) - ry[1];
-    const double dz = (fixed[i][2] - cf[2]) - ry[2];
-    sum += dx * dx + dy * dy + dz * dz;
-  }
-  return std::sqrt(sum / static_cast<double>(n));
-}
-
-// Proper and improper. R maps mobile onto fixed: fixed ≈ R * (mobile - cm) + cf.
-bool kabschEither(const double fixed[][3], const double mobile[][3], int n, double R[3][3],
-                  double &rmsd) {
-  double bestR[3][3];
-  double best = 1e300;
-  bool ok = false;
-  double trial[kMaxN][3];
-  for (int mirror = 0; mirror < 2; mirror++) {
-    for (int i = 0; i < n; i++) {
-      trial[i][0] = mobile[i][0];
-      trial[i][1] = mobile[i][1];
-      trial[i][2] = mirror ? -mobile[i][2] : mobile[i][2];
+  double p[kMaxN][3], q[kMaxN][3];
+  double H[3][3] = {};
+  for (int i = 0; i < n; ++i) {
+    for (int k = 0; k < 3; ++k) {
+      p[i][k] = fixed[i][k] - cf[k];
+      q[i][k] = mobile[i][k] - cm[k];
     }
-    double Rm[3][3];
-    double rms = 0.0;
-    if (!kabschQuat(fixed, trial, n, Rm, rms)) {
-      continue;
-    }
-    const double measured = rmsdOf(fixed, trial, n, Rm);
-    if (measured < best) {
-      best = measured;
-      ok = true;
-      if (mirror) {
-        for (int i = 0; i < 3; i++) {
-          bestR[i][0] = Rm[i][0];
-          bestR[i][1] = Rm[i][1];
-          bestR[i][2] = -Rm[i][2];
-        }
-      } else {
-        for (int i = 0; i < 3; i++) {
-          for (int j = 0; j < 3; j++) {
-            bestR[i][j] = Rm[i][j];
-          }
-        }
+    for (int a = 0; a < 3; ++a) {
+      for (int b = 0; b < 3; ++b) {
+        H[a][b] += p[i][a] * q[i][b];
       }
     }
   }
-  if (!ok) {
-    return false;
-  }
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      R[i][j] = bestR[i][j];
+
+  double best = 1e300;
+  bool ok = false;
+  for (int mirror = 0; mirror < 2; ++mirror) {
+    // Reflecting z negates one column of the covariance. Fold that
+    // sign into the rotation to measure both fits on the same points.
+    if (mirror) {
+      for (auto &row : H) {
+        row[2] = -row[2];
+      }
+    }
+    double trial[3][3];
+    rotationFromCovariance(H, trial);
+    if (mirror) {
+      for (auto &row : trial) {
+        row[2] = -row[2];
+      }
+    }
+    double sum = 0.0;
+    for (int i = 0; i < n; ++i) {
+      double fitted[3];
+      applyR(trial, q[i], fitted);
+      const double dx = p[i][0] - fitted[0];
+      const double dy = p[i][1] - fitted[1];
+      const double dz = p[i][2] - fitted[2];
+      sum += dx * dx + dy * dy + dz * dz;
+    }
+    const double measured = std::sqrt(sum / static_cast<double>(n));
+    if (measured < best) {
+      best = measured;
+      ok = true;
+      for (int i = 0; i < 3; ++i) {
+        std::copy_n(trial[i], 3, R[i]);
+      }
     }
   }
   rmsd = best;
-  return true;
+  return ok;
 }
 
 void translationOf(const double fixed[][3], const double mobile[][3], int n, const double R[3][3],
@@ -592,11 +535,10 @@ bool matchRing(const double env[][3], int n, const double templ[][3], int perm[k
         mob[step][2] = env[permTry[step]][2];
       }
       double Rtry[3][3];
-      double rms = 0.0;
-      if (!kabschEither(templ, mob, n, Rtry, rms)) {
+      double measured = 0.0;
+      if (!kabschEither(templ, mob, n, Rtry, measured)) {
         continue;
       }
-      const double measured = rmsdOf(templ, mob, n, Rtry);
       if (measured < best) {
         best = measured;
         rmsd = measured;
@@ -654,7 +596,6 @@ bool matchIce(const double env[][3], int n, const double templ[][3], int perm[kM
   nearest4(templ, n, 0, tf);
   // Template atom 0 is the center by construction. tf should be 1..4.
   double best = 1e300;
-  double best5 = 1e300;
   int bestPerm[kMaxN];
   double bestR[3][3];
   int order[4] = {0, 1, 2, 3};
@@ -697,7 +638,6 @@ bool matchIce(const double env[][3], int n, const double templ[][3], int perm[kM
     if (!kabschEither(fixed5, mob5, 5, R5, rms5)) {
       continue;
     }
-    best5 = std::min(best5, rmsdOf(fixed5, mob5, 5, R5));
     double cf[3] = {0, 0, 0};
     double cm[3] = {0, 0, 0};
     for (int s = 0; s < 5; s++) {
@@ -750,19 +690,16 @@ bool matchIce(const double env[][3], int n, const double templ[][3], int perm[kM
       continue;
     }
     double mob[kMaxN][3];
-    double fix[kMaxN][3];
     for (int ti = 0; ti < n; ti++) {
       for (int c = 0; c < 3; c++) {
-        fix[ti][c] = templ[ti][c];
         mob[ti][c] = env[permTry[ti]][c];
       }
     }
     double Rall[3][3];
-    double rms = 0.0;
-    if (!kabschEither(fix, mob, n, Rall, rms)) {
+    double measured = 0.0;
+    if (!kabschEither(templ, mob, n, Rall, measured)) {
       continue;
     }
-    const double measured = rmsdOf(fix, mob, n, Rall);
     if (measured < best) {
       best = measured;
       for (int ti = 0; ti < n; ti++) {
@@ -775,7 +712,6 @@ bool matchIce(const double env[][3], int n, const double templ[][3], int perm[kM
       }
     }
   } while (std::next_permutation(order, order + 4));
-  (void)best5;
   rmsd = best;
   if (!(best < 1.0)) {
     return false;
@@ -1008,11 +944,10 @@ bool matchCage(const double env[][3], int n, const double templ[][3], int perm[k
         mob[ti][2] = env[permTry[ti]][2];
       }
       double Rtry[3][3];
-      double rms = 0.0;
-      if (!kabschEither(templ, mob, n, Rtry, rms)) {
+      double measured = 0.0;
+      if (!kabschEither(templ, mob, n, Rtry, measured)) {
         continue;
       }
-      const double measured = rmsdOf(templ, mob, n, Rtry);
       if (measured < best) {
         best = measured;
         for (int ti = 0; ti < n; ti++) {
