@@ -7,3 +7,7 @@ geninfo_unexecuted_blocks = 1
 # its enclosing function. lcov's consistency check already exempts the first
 # line of a C++ lambda, but isLambda() only matches demangled names.
 demangle_cpp = c++filt
+# Drop compiler-synthesized branches on non-conditional lines (such as C++
+# catch headers and scope-exit cleanup); enabling filter requires keeping
+# region and branch_region explicit so LCOV_EXCL_* markers stay active.
+filter = branch,region,branch_region

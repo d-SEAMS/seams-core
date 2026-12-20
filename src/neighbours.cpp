@@ -735,61 +735,61 @@ bool nneigh::blockWindowRows(
   if (nAnchor == 0) {
     return false;
   }
-  // A domain that crosses the periodic boundary has atoms at both ends of
-  // the box. The largest empty gap is the outside of that domain. Folding
-  // the anchors onto the other side keeps the window shorter than the box.
-  auto foldSpan = [&](double &lo, double &hi, int axis) {
-    const double edge = lenBox[axis];
-    if (!(edge > 0.0) || !(hi - lo > 0.5 * edge) || nAnchor < 2) {
-      return;
-    }
-    constexpr int kBins = 64;
-    int hist[kBins] = {};
-    for (int i = 0; i < n; i++) {
-      if (source != nullptr &&
-          (static_cast<int>(source->size()) <= i || (*source)[static_cast<std::size_t>(i)] == 0)) {
-        continue;
-      }
-      const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
-      const double xyz[3] = {p.x, p.y, p.z};
-      double f = xyz[axis] / edge;
-      f -= std::floor(f);
-      int b = static_cast<int>(f * kBins);
-      if (b < 0) {
-        b = 0;
-      }
-      if (b >= kBins) {
-        b = kBins - 1;
-      }
-      hist[b]++;
-    }
-    int best = 0;
-    int startBin = 0;
-    for (int i = 0; i < kBins; i++) {
-      if (hist[i] != 0) {
-        continue;
-      }
-      int run = 1;
-      while (run < kBins && hist[(i + run) % kBins] == 0) {
-        run++;
-      }
-      if (run > best) {
-        best = run;
-        startBin = i;
-      }
-    }
-    if (best <= 0 || best >= kBins) {
-      return;
-    }
-    const double width = edge / kBins;
-    const int cluster = (startBin + best) % kBins;
-    lo = cluster * width - width;
-    hi = startBin * width + width;
-    if (hi <= lo) {
-      hi += edge;
-    }
-  };
   if (source != nullptr) {
+    // A domain that crosses the periodic boundary has atoms at both ends of
+    // the box. The largest empty gap is the outside of that domain. Folding
+    // the anchors onto the other side keeps the window shorter than the box.
+    auto foldSpan = [&](double &lo, double &hi, int axis) {
+      const double edge = lenBox[axis];
+      if (!(edge > 0.0) || !(hi - lo > 0.5 * edge) || nAnchor < 2) {
+        return;
+      }
+      constexpr int kBins = 64;
+      int hist[kBins] = {};
+      for (int i = 0; i < n; i++) {
+        if (static_cast<int>(source->size()) <= i ||
+            (*source)[static_cast<std::size_t>(i)] == 0) {
+          continue;
+        }
+        const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
+        const double xyz[3] = {p.x, p.y, p.z};
+        double f = xyz[axis] / edge;
+        f -= std::floor(f);
+        int b = static_cast<int>(f * kBins);
+        if (b < 0) {
+          b = 0;
+        }
+        if (b >= kBins) {
+          b = kBins - 1;
+        }
+        hist[b]++;
+      }
+      int best = 0;
+      int startBin = 0;
+      for (int i = 0; i < kBins; i++) {
+        if (hist[i] != 0) {
+          continue;
+        }
+        int run = 1;
+        while (run < kBins && hist[(i + run) % kBins] == 0) {
+          run++;
+        }
+        if (run > best) {
+          best = run;
+          startBin = i;
+        }
+      }
+      if (best <= 0 || best >= kBins) {
+        return;
+      }
+      const double width = edge / kBins;
+      const int cluster = (startBin + best) % kBins;
+      lo = cluster * width - width;
+      hi = startBin * width + width;
+      if (hi <= lo) {
+        hi += edge;
+      }
+    };
     foldSpan(lo0, hi0, 0);
     foldSpan(lo1, hi1, 1);
     foldSpan(lo2, hi2, 2);

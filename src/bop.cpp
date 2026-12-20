@@ -2139,8 +2139,8 @@ bool chill::chillPlusSymbolicPrefilter(
 bool chill::chillPlusPublishedCutoff(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
     int typeI) {
-  if (yCloud.nop > 0 && cutoff > 0.0 &&
-      (yCloud.box.size() == 3 || yCloud.box.size() >= 6)) {
+  const std::size_t boxSize = yCloud.box.size();
+  if (yCloud.nop > 0 && cutoff > 0.0 && (boxSize == 3 || boxSize >= 6)) {
     return orthoChill(yCloud, cutoff, typeI, false);
   }
   const int n = yCloud.nop;

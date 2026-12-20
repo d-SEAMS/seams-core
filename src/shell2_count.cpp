@@ -511,59 +511,78 @@ void enumerateChordlessPlain(const Graph &adjacency, const DistOracle &oracle,
         primitive::addRingCount((*hist)[4], c4);
       }
     }
-    if (maxDepth >= 5 && count5) {
-      // |{(a,c)}| with the three shortcut tests, without listing rings.
-      // a is an arm of p that is not an arm of q, so the bit row already
-      // names those arms. Walking the bits skips the arms both vertices share.
-      for (std::size_t pi = 0; pi < L2.size(); pi++) {
-        const int p = L2[pi];
-        if (arms2[static_cast<std::size_t>(p)].empty()) {
-          continue;
-        }
-        const std::uint64_t *pArms =
-            shellArms.data() + static_cast<std::size_t>(p) * static_cast<std::size_t>(lwords);
-        for (std::size_t qi = pi + 1; qi < L2.size(); qi++) {
-          const int q = L2[qi];
-          if (!adjacent(p, q)) {
+    if (maxDepth >= 5) {
+      if (count5) {
+        // |{(a,c)}| with the three shortcut tests, without listing rings.
+        // a is an arm of p that is not an arm of q, so the bit row already
+        // names those arms. Walking the bits skips the arms both vertices share.
+        for (std::size_t pi = 0; pi < L2.size(); pi++) {
+          const int p = L2[pi];
+          if (arms2[static_cast<std::size_t>(p)].empty()) {
             continue;
           }
-          const std::uint64_t *qArms =
-              shellArms.data() + static_cast<std::size_t>(q) * static_cast<std::size_t>(lwords);
-          int pc = 0;
-          int lc = 0;
-          for (int w = 0; w < lwords; w++) {
-            rightBits[static_cast<std::size_t>(w)] = qArms[w] & ~pArms[w];
-            leftBits[static_cast<std::size_t>(w)] = pArms[w] & ~qArms[w];
-            pc += std::popcount(rightBits[static_cast<std::size_t>(w)]);
-            lc += std::popcount(leftBits[static_cast<std::size_t>(w)]);
-          }
-          if (pc == 0 || lc == 0) {
-            continue;
-          }
-          // Each exclusive arm of one side is tested against the other side.
-          // The two sides are the same count, so the shorter one is enough.
-          const std::uint64_t *walk = lc <= pc ? leftBits.data() : rightBits.data();
-          const std::uint64_t *other = lc <= pc ? rightBits.data() : leftBits.data();
-          const int otherN = lc <= pc ? pc : lc;
-          // ShellWords is chosen once per frame from the widest shell. A
-          // narrower frame never instantiates this arm, so its loop is the
-          // general one.
-          if constexpr (ShellWords == 3) {
-            if (lwords == 3) {
-              const std::uint64_t o0 = other[0];
-              const std::uint64_t o1 = other[1];
-              const std::uint64_t o2 = other[2];
-              for (int w = 0; w < 3; w++) {
-                std::uint64_t word = walk[w];
-                const int base = w << 6;
-                while (word != 0) {
-                  const int ra = base + std::countr_zero(word);
-                  word &= word - 1;
-                  const std::uint64_t *ba =
-                      shellAdj.data() + static_cast<std::size_t>(ra) * 3;
-                  const int cut = std::popcount(ba[0] & o0) + std::popcount(ba[1] & o1) +
-                                  std::popcount(ba[2] & o2);
-                  primitive::addRingCount(c5, otherN - cut);
+          const std::uint64_t *pArms =
+              shellArms.data() + static_cast<std::size_t>(p) * static_cast<std::size_t>(lwords);
+          for (std::size_t qi = pi + 1; qi < L2.size(); qi++) {
+            const int q = L2[qi];
+            if (!adjacent(p, q)) {
+              continue;
+            }
+            const std::uint64_t *qArms =
+                shellArms.data() + static_cast<std::size_t>(q) * static_cast<std::size_t>(lwords);
+            int pc = 0;
+            int lc = 0;
+            for (int w = 0; w < lwords; w++) {
+              rightBits[static_cast<std::size_t>(w)] = qArms[w] & ~pArms[w];
+              leftBits[static_cast<std::size_t>(w)] = pArms[w] & ~qArms[w];
+              pc += std::popcount(rightBits[static_cast<std::size_t>(w)]);
+              lc += std::popcount(leftBits[static_cast<std::size_t>(w)]);
+            }
+            if (pc == 0 || lc == 0) {
+              continue;
+            }
+            // Each exclusive arm of one side is tested against the other side.
+            // The two sides are the same count, so the shorter one is enough.
+            const std::uint64_t *walk = lc <= pc ? leftBits.data() : rightBits.data();
+            const std::uint64_t *other = lc <= pc ? rightBits.data() : leftBits.data();
+            const int otherN = lc <= pc ? pc : lc;
+            // ShellWords is chosen once per frame from the widest shell. A
+            // narrower frame never instantiates this arm, so its loop is the
+            // general one.
+            if constexpr (ShellWords == 3) {
+              if (lwords == 3) {
+                const std::uint64_t o0 = other[0];
+                const std::uint64_t o1 = other[1];
+                const std::uint64_t o2 = other[2];
+                for (int w = 0; w < 3; w++) {
+                  std::uint64_t word = walk[w];
+                  const int base = w << 6;
+                  while (word != 0) {
+                    const int ra = base + std::countr_zero(word);
+                    word &= word - 1;
+                    const std::uint64_t *ba =
+                        shellAdj.data() + static_cast<std::size_t>(ra) * 3;
+                    const int cut = std::popcount(ba[0] & o0) + std::popcount(ba[1] & o1) +
+                                    std::popcount(ba[2] & o2);
+                    primitive::addRingCount(c5, otherN - cut);
+                  }
+                }
+              } else {
+                for (int w = 0; w < lwords; w++) {
+                  std::uint64_t word = walk[w];
+                  const int base = w << 6;
+                  while (word != 0) {
+                    const int ra = base + std::countr_zero(word);
+                    word &= word - 1;
+                    const std::uint64_t *ba = shellAdj.data() +
+                                              static_cast<std::size_t>(ra) *
+                                                  static_cast<std::size_t>(lwords);
+                    int cut = 0;
+                    for (int k = 0; k < lwords; k++) {
+                      cut += std::popcount(ba[k] & other[k]);
+                    }
+                    primitive::addRingCount(c5, otherN - cut);
+                  }
                 }
               }
             } else {
@@ -573,9 +592,8 @@ void enumerateChordlessPlain(const Graph &adjacency, const DistOracle &oracle,
                 while (word != 0) {
                   const int ra = base + std::countr_zero(word);
                   word &= word - 1;
-                  const std::uint64_t *ba = shellAdj.data() +
-                                            static_cast<std::size_t>(ra) *
-                                                static_cast<std::size_t>(lwords);
+                  const std::uint64_t *ba =
+                      shellAdj.data() + static_cast<std::size_t>(ra) * static_cast<std::size_t>(lwords);
                   int cut = 0;
                   for (int k = 0; k < lwords; k++) {
                     cut += std::popcount(ba[k] & other[k]);
@@ -584,62 +602,46 @@ void enumerateChordlessPlain(const Graph &adjacency, const DistOracle &oracle,
                 }
               }
             }
-          } else {
-            for (int w = 0; w < lwords; w++) {
-              std::uint64_t word = walk[w];
-              const int base = w << 6;
-              while (word != 0) {
-                const int ra = base + std::countr_zero(word);
-                word &= word - 1;
-                const std::uint64_t *ba =
-                    shellAdj.data() + static_cast<std::size_t>(ra) * static_cast<std::size_t>(lwords);
-                int cut = 0;
-                for (int k = 0; k < lwords; k++) {
-                  cut += std::popcount(ba[k] & other[k]);
-                }
-                primitive::addRingCount(c5, otherN - cut);
-              }
-            }
           }
         }
-      }
-    } else if (maxDepth >= 5) {
-      for (std::size_t pi = 0; pi < L2.size(); pi++) {
-        const int p = L2[pi];
-        const auto &ap = arms2[static_cast<std::size_t>(p)];
-        if (ap.empty()) {
-          continue;
-        }
-        for (std::size_t qi = pi + 1; qi < L2.size(); qi++) {
-          const int q = L2[qi];
-          if (!adjacent(p, q)) {
+      } else {
+        for (std::size_t pi = 0; pi < L2.size(); pi++) {
+          const int p = L2[pi];
+          const auto &ap = arms2[static_cast<std::size_t>(p)];
+          if (ap.empty()) {
             continue;
           }
-          const auto &aq = arms2[static_cast<std::size_t>(q)];
-          for (const int a : ap) {
-            for (const int c : aq) {
-              if (a == c) {
-                continue;
-              }
-              if (fast && (minSize > 5 || adjacent(a, c) || adjacent(a, q) ||
-                           adjacent(p, c))) {
-                continue;
-              }
-              if (a < c) {
-                ring[1] = a;
-                ring[2] = p;
-                ring[3] = q;
-                ring[4] = c;
-              } else {
-                ring[1] = c;
-                ring[2] = q;
-                ring[3] = p;
-                ring[4] = a;
-              }
-              if (fast) {
-                record(ring, 5);
-              } else {
-                keep(ring, 5, -1);
+          for (std::size_t qi = pi + 1; qi < L2.size(); qi++) {
+            const int q = L2[qi];
+            if (!adjacent(p, q)) {
+              continue;
+            }
+            const auto &aq = arms2[static_cast<std::size_t>(q)];
+            for (const int a : ap) {
+              for (const int c : aq) {
+                if (a == c) {
+                  continue;
+                }
+                if (fast && (minSize > 5 || adjacent(a, c) || adjacent(a, q) ||
+                             adjacent(p, c))) {
+                  continue;
+                }
+                if (a < c) {
+                  ring[1] = a;
+                  ring[2] = p;
+                  ring[3] = q;
+                  ring[4] = c;
+                } else {
+                  ring[1] = c;
+                  ring[2] = q;
+                  ring[3] = p;
+                  ring[4] = a;
+                }
+                if (fast) {
+                  record(ring, 5);
+                } else {
+                  keep(ring, 5, -1);
+                }
               }
             }
           }

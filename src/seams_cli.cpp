@@ -669,6 +669,16 @@ waterGraph(Cloud &cloud, double cutoff, int typ,
   return nneigh::kNearestNeighbourList(cloud, k, cand, typ, mutual);
 }
 
+std::pair<std::vector<std::vector<int>>, std::vector<std::vector<int>>>
+waterGraphPair(Cloud &cloud, double cutoff, int typ,
+               const std::vector<int> &waterTypes, int k = 4) {
+  const double cand = cutoff + 1.5;
+  if (!waterTypes.empty()) {
+    return nneigh::kNearestNeighbourPair(cloud, k, cand, waterTypes);
+  }
+  return nneigh::kNearestNeighbourPair(cloud, k, cand, typ);
+}
+
 std::string iceColor(std::string_view name) {
   if (name == "cubic") {
     return colorizer.longOption(name);
@@ -1788,19 +1798,6 @@ int cmdCages(std::ostream &os, FrameCarry &carry, Cloud &cloud, double cutoff,
     return 0;
   }
   const int typ = typeOf(cloud, typeI);
-  const double cand = cutoff + 1.5;
-  auto knnOf = [&](bool mutual) {
-    if (!waterTypes.empty()) {
-      return nneigh::kNearestNeighbourList(cloud, k, cand, waterTypes, mutual);
-    }
-    return nneigh::kNearestNeighbourList(cloud, k, cand, typ, mutual);
-  };
-  auto knnPairOf = [&]() {
-    if (!waterTypes.empty()) {
-      return nneigh::kNearestNeighbourPair(cloud, k, cand, waterTypes);
-    }
-    return nneigh::kNearestNeighbourPair(cloud, k, cand, typ);
-  };
 
   if (!signatureSpec.empty()) {
     const auto sigs = parseSignatures(signatureSpec);
@@ -1900,7 +1897,7 @@ int cmdCages(std::ostream &os, FrameCarry &carry, Cloud &cloud, double cutoff,
       return 0;
     };
     if (graphName == "seeded") {
-      auto graphs = knnPairOf();
+      auto graphs = waterGraphPair(cloud, cutoff, typ, waterTypes, k);
       auto idxU = nneigh::neighbourListByIndex(cloud, graphs.second);
       return emit(idxU);
     }
@@ -1910,7 +1907,7 @@ int cmdCages(std::ostream &os, FrameCarry &carry, Cloud &cloud, double cutoff,
       nList = cutoffWater(cloud, cutoff, typ, waterTypes);
     } else {
       const bool mutual = graph == nneigh::BondGraph::KnnMutual;
-      nList = knnOf(mutual);
+      nList = waterGraph(cloud, cutoff, typ, waterTypes, k, mutual);
     }
     auto idx = nneigh::neighbourListByIndex(cloud, nList);
     return emit(idx);
@@ -1960,7 +1957,7 @@ int cmdCages(std::ostream &os, FrameCarry &carry, Cloud &cloud, double cutoff,
   if (graphName == "seeded") {
     const bool cageTime = std::getenv("SEAMS_CAGE_TIME") != nullptr;
     const auto cageT0 = std::chrono::steady_clock::now();
-    auto graphs = knnPairOf();
+    auto graphs = waterGraphPair(cloud, cutoff, typ, waterTypes, k);
     const auto tKnn = std::chrono::steady_clock::now();
     const auto &mutual = graphs.first;
     const auto &uni = graphs.second;
@@ -2027,7 +2024,7 @@ int cmdCages(std::ostream &os, FrameCarry &carry, Cloud &cloud, double cutoff,
       nList = cutoffWater(cloud, cutoff, typ, waterTypes);
     } else {
       const bool mutual = graph == nneigh::BondGraph::KnnMutual;
-      nList = knnOf(mutual);
+      nList = waterGraph(cloud, cutoff, typ, waterTypes, k, mutual);
     }
     auto idx = nneigh::neighbourListByIndex(cloud, nList);
     if (tum::preferOffload()) {

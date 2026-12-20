@@ -219,6 +219,26 @@ void notePrism(std::vector<ring::strucType> &ringType, std::vector<int> &listPri
   }
 }
 
+#ifdef SEAMS_HAS_OPENMP
+bool isStrictPrismPair(
+    const std::vector<std::vector<int>> &rings,
+    const std::vector<std::vector<int>> &nList,
+    molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+    bool doShapeMatching, int ringSize, int iring, int jring) {
+  auto &basal1 = const_cast<std::vector<int> &>(rings[static_cast<std::size_t>(iring)]);
+  auto &basal2 = const_cast<std::vector<int> &>(rings[static_cast<std::size_t>(jring)]);
+  if (doShapeMatching || ringSize == 4) {
+    if (!ring::discardExtraTetragonBlocks(basal1, basal2, yCloud)) {
+      return false;
+    }
+  }
+  if (ring::hasCommonElements(basal1, basal2)) {
+    return false;
+  }
+  return ring::basalPrismConditions(nList, basal1, basal2);
+}
+#endif
+
 } // namespace
 
 std::vector<int>
@@ -251,20 +271,6 @@ ring::findPrisms(const std::vector<std::vector<int>> &rings,
   const auto ringIndex = ring::buildRingSearchIndex(rings, nAtoms, false);
   const auto &off = ringIndex.ringOff;
   const auto &col = ringIndex.ringCol;
-
-  auto strictPair = [&](int iring, int jring) -> bool {
-    auto &basal1 = const_cast<std::vector<int> &>(rings[static_cast<std::size_t>(iring)]);
-    auto &basal2 = const_cast<std::vector<int> &>(rings[static_cast<std::size_t>(jring)]);
-    if (doShapeMatching || ringSize == 4) {
-      if (!ring::discardExtraTetragonBlocks(basal1, basal2, yCloud)) {
-        return false;
-      }
-    }
-    if (ring::hasCommonElements(basal1, basal2)) {
-      return false;
-    }
-    return ring::basalPrismConditions(nList, basal1, basal2);
-  };
 
 #ifdef SEAMS_HAS_OPENMP
   // Shape matching writes RMSD in pair order, so that path stays serial.
@@ -320,7 +326,8 @@ ring::findPrisms(const std::vector<std::vector<int>> &rings,
             }
           }
           for (const int jring : candidates) {
-            if (strictPair(iring, jring)) {
+            if (isStrictPrismPair(rings, nList, yCloud, doShapeMatching, ringSize,
+                                  iring, jring)) {
               mine.emplace_back(iring, jring);
             }
           }
