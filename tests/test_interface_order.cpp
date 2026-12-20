@@ -101,6 +101,19 @@ TEST_CASE("growth rates are independent of the clock origin and units", "[iface]
   }
 }
 
+TEST_CASE("the sampled surface matches the full atom scan", "[iface][density]") {
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  cloud = sinp::readLammpsTrjO("traj/nucleation_f1.lammpstrj", 1, cloud, 1);
+  const auto profile = iface::willardChandler(std::move(cloud), 2.4);
+  REQUIRE(profile.defined);
+  REQUIRE(profile.nRays == 280);
+  REQUIRE(profile.meanRadius == Approx(5.491369430945275).epsilon(1e-10));
+  REQUIRE(profile.surfaceRms == Approx(5.024783087554299).epsilon(1e-10));
+  REQUIRE(profile.densityWidth == Approx(3.523898646567496).epsilon(1e-10));
+  REQUIRE(profile.solidWidthPub == Approx(3.068195473857164).epsilon(1e-10));
+  REQUIRE(profile.solidWidthOvi == Approx(3.181719870937215).epsilon(1e-10));
+}
+
 TEST_CASE("ideal ice Ih is the same crystal under both CHILL+ rules", "[iface]") {
   const auto ice = iface::studyDump("traj/ice1h.lammpstrj", 1);
   REQUIRE(ice.n == 128);
