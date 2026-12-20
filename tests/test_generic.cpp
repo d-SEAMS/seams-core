@@ -3,6 +3,7 @@
 
 #include <generic.hpp>
 #include <mol_sys.hpp>
+#include <ozaki.hpp>
 
 #include <array>
 #include <cmath>
@@ -242,6 +243,28 @@ TEST_CASE("getAverageWithoutOutliers handles odd length and empty input",
                Catch::Matchers::WithinAbs(2.0, 1e-10));
   REQUIRE_THAT(gen::getAverageWithoutOutliers({1.0, 2.0, 3.0}),
                Catch::Matchers::WithinAbs(2.0, 1e-10));
+}
+
+TEST_CASE("prism quartiles and means stay finite near the binary64 limit", "[generic]") {
+  const double hi = std::numeric_limits<double>::max();
+  std::vector<double> pair{hi, hi};
+  REQUIRE(gen::calcMedian(&pair) == hi);
+  REQUIRE(gen::getAverageWithoutOutliers({hi, hi, hi, hi}) == hi);
+  REQUIRE(gen::getAverageWithoutOutliers({hi, hi / 2, hi / 2, hi / 2, hi / 2, hi / 2}) ==
+          hi / 2);
+}
+
+TEST_CASE("the selected reduction applies to the retained prism measurements", "[generic]") {
+  using seams::product::Reduction;
+  const auto saved = seams::product::reduction();
+  const std::vector<double> values{-1e20, -1e16, 1.0, 1e16, 1e20};
+  seams::product::setReduction(Reduction::Neumaier);
+  const auto compensated = gen::getAverageWithoutOutliers(values);
+  seams::product::setReduction(Reduction::Repro);
+  const auto reproducible = gen::getAverageWithoutOutliers(values);
+  seams::product::setReduction(saved);
+  REQUIRE(compensated == 0.2);
+  REQUIRE(reproducible == 0.2);
 }
 
 TEST_CASE("getAverageWithoutOutliers normal case with outlier excluded",
