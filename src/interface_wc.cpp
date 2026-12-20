@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <sstream>
 #include <vector>
 
@@ -219,13 +220,49 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
   const double norm = std::pow(2.0 * pi * s2, -1.5);
   std::vector<double> weights;
   weights.reserve(static_cast<std::size_t>(cloud.nop));
+  double span = std::max({std::abs(cx), std::abs(cy), std::abs(cz)}) + dr * nR;
+  span = std::max({span, box.lx, box.ly, box.lz});
+  for (const auto &p : cloud.pts) {
+    span = std::max({span, std::abs(p.x), std::abs(p.y), std::abs(p.z)});
+  }
+  const bool ortho = !box.triclinic && gen::plainWrapCertifies(box, span);
+  using XYZ = std::array<double, 3>;
+  const auto squared = [](const XYZ &v) { return v[0] * v[0] + v[1] * v[1] + v[2] * v[2]; };
+  std::vector<XYZ> points, candidates;
+  if (ortho) {
+    points.reserve(static_cast<std::size_t>(cloud.nop));
+    candidates.reserve(static_cast<std::size_t>(cloud.nop));
+    for (int i = 0; i < cloud.nop; ++i) {
+      const auto &p = cloud.pts[static_cast<std::size_t>(i)];
+      points.push_back({p.x, p.y, p.z});
+    }
+  }
+  // Every probe in a segment lies within half its length of the midpoint.
+  // Expand the screening sphere by that distance and a rounding allowance.
+  // The exact three-sigma cut is applied per probe, in the input atom order.
+  auto selectSegment = [&](double x, double y, double z, double halfLength) {
+    candidates.clear();
+    const double reach = 3.0 * xi + halfLength + 64.0 * std::numeric_limits<double>::epsilon() * span;
+    for (const auto &p : points) {
+      if (squared(gen::fracDelta(box, p[0], p[1], p[2], x, y, z)) <= reach * reach) {
+        candidates.push_back(p);
+      }
+    }
+  };
   auto densityAt = [&](double x, double y, double z) {
     weights.clear();
-    for (int i = 0; i < cloud.nop; ++i) {
-      const auto d = gen::relDistFromPoint(box, cloud, i, x, y, z);
-      const double d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    const auto add = [&](double d2) {
       if (d2 < cut2) {
         weights.push_back(norm * std::exp(-0.5 * d2 / s2));
+      }
+    };
+    if (ortho) {
+      for (const auto &p : candidates) {
+        add(squared(gen::fracDelta(box, p[0], p[1], p[2], x, y, z)));
+      }
+    } else {
+      for (int i = 0; i < cloud.nop; ++i) {
+        add(squared(gen::relDistFromPoint(box, cloud, i, x, y, z)));
       }
     }
     return seams::product::reduce(weights.data(), static_cast<int>(weights.size()), sum);
@@ -249,6 +286,12 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
       const double uz = ct;
       direction[static_cast<std::size_t>(ray)] = {ux, uy, uz};
       for (int ir = 1; ir < nR; ++ir) {
+        constexpr int segment = 12;
+        if (ortho && (ir - 1) % segment == 0) {
+          const double half = 0.5 * dr * std::min(segment - 1, nR - 1 - ir);
+          const double mid = ir * dr + half;
+          selectSegment(cx + ux * mid, cy + uy * mid, cz + uz * mid, half);
+        }
         const double r = ir * dr;
         const double rho = densityAt(cx + ux * r, cy + uy * r, cz + uz * r);
         along[static_cast<std::size_t>(ray)][static_cast<std::size_t>(ir)] = rho;
