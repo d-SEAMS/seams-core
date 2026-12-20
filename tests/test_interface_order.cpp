@@ -47,6 +47,20 @@ TEST_CASE("a straight line has slope two", "[iface]") {
   REQUIRE(iface::slope({}, {}) == 0.0);
 }
 
+TEST_CASE("growth rates are independent of the clock origin and units", "[iface][growth]") {
+  const double t = 0x1p52;
+  const std::vector<double> time{t, t + 1, t + 2, t + 3};
+  REQUIRE(iface::slope(time, {0, 2, 4, 6}) == Approx(2.0));
+  REQUIRE(iface::slope(time, {t + 3, t + 2, t + 1, t}) == Approx(-1.0));
+  REQUIRE(iface::slope({t, t, t, t}, {0, 2, 4, 6}) == 0.0);
+  REQUIRE(iface::slope(time, {0, 2, 4, 6, -1.0e20}) == Approx(2.0));
+  for (const double unit : {0x1p-900, 0x1p900}) {
+    REQUIRE(iface::slope({-unit, 0, unit}, {-3 * unit, 0, 3 * unit}) == Approx(3.0));
+    REQUIRE(iface::slope({0, unit, 2 * unit}, {0, 2, 4}) * unit == Approx(2.0));
+    REQUIRE(iface::slope({-1, 0, 1}, {-unit, 0, unit}) / unit == Approx(1.0));
+  }
+}
+
 TEST_CASE("ideal ice Ih is the same crystal under both CHILL+ rules", "[iface]") {
   const auto ice = iface::studyDump("traj/ice1h.lammpstrj", 1);
   REQUIRE(ice.n == 128);
