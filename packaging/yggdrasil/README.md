@@ -7,7 +7,7 @@ submitting is copying `L/libseams` into a Yggdrasil checkout.
 
 ## Building it here
 
-In a Yggdrasil checkout, copy the recipe and the two cross-build patches
+In a Yggdrasil checkout, copy the recipe and the three cross-build patches
 listed below into `L/libseams`. Omit the version generator comments.
 Use the BinaryBuilder environment pinned by Yggdrasil. The Julia package
 and its JLL require Julia 1.10 or later.
@@ -39,5 +39,8 @@ dependencies for rgsafemath, LinkCell, minimage and both readcon libraries. Regi
 cross-build and limits the LinkCell SIMD tile import to the two
 architectures that define it. Other architectures use the scalar pair
 walk. `musl-runtime.patch` handles musl linkage and affinity.
+`coverage-dispatch.patch` applies the [streaming ring dispatch fix](https://github.com/d-SEAMS/seams-core/commit/f2fd8e5870a2c0435912af15e8892f4b4d56a5a0)
+to 2.19.0. The engine checks whether the processor and operating system
+support AVX-512 without relying on the compiler runtime on Intel macOS.
 The numbered patches record engine changes that the archive already
 contains.
