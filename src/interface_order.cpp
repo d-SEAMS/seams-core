@@ -20,6 +20,7 @@
 #include <franzblau.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
+#include <ozaki.hpp>
 #include <ring.hpp>
 #include <seams_input.hpp>
 #include <topo_one_dim.hpp>
@@ -440,41 +441,37 @@ int adaptiveCnaLabel(const Cloud &cloud, int iatom, const std::vector<int> &offs
 }
 
 double tetraRmsd(const double u[4][3]) {
+  // Every permutation of a regular tetrahedron is an orthogonal symmetry.
+  // An odd permutation reverses orientation, so the best proper rotation
+  // over all assignments is the best unrestricted fit for one assignment.
+  using Star = Eigen::Matrix<double, 4, 3, Eigen::ColMajor>;
   const double inv = 1.0 / std::sqrt(3.0);
-  const double tet[4][3] = {{inv, inv, inv},
-                            {inv, -inv, -inv},
-                            {-inv, inv, -inv},
-                            {-inv, -inv, inv}};
-  int order[4] = {0, 1, 2, 3};
-  double best = 1.0e9;
-  do {
-    Eigen::Matrix<double, 3, 4> A;
-    Eigen::Matrix<double, 3, 4> B;
+  Star ideal;
+  ideal << inv, inv, inv,
+           inv, -inv, -inv,
+           -inv, inv, -inv,
+           -inv, -inv, inv;
+  const auto sum = seams::product::reduction();
+  const auto product = seams::product::mode();
+  Star centered;
+  Eigen::Matrix3d covariance;
+  for (int d = 0; d < 3; ++d) {
     for (int k = 0; k < 4; ++k) {
-      A(0, k) = u[k][0];
-      A(1, k) = u[k][1];
-      A(2, k) = u[k][2];
-      const int t = order[k];
-      B(0, k) = tet[t][0];
-      B(1, k) = tet[t][1];
-      B(2, k) = tet[t][2];
+      centered(k, d) = u[k][d];
     }
-    const Eigen::Vector3d ca = A.rowwise().mean();
-    const Eigen::Vector3d cb = B.rowwise().mean();
-    const Eigen::Matrix<double, 3, 4> Ac = A.colwise() - ca;
-    const Eigen::Matrix<double, 3, 4> Bc = B.colwise() - cb;
-    const Eigen::Matrix3d H = Ac * Bc.transpose();
-    Eigen::JacobiSVD<Eigen::Matrix3d> svd(H, Eigen::ComputeFullU | Eigen::ComputeFullV);
-    Eigen::Matrix3d V = svd.matrixV();
-    const Eigen::Matrix3d U = svd.matrixU();
-    if ((V * U.transpose()).determinant() < 0.0) {
-      V.col(2) *= -1.0;
+    auto axis = centered.col(d);
+    axis.array() -= 0.25 * seams::product::reduce(axis.data(), 4, sum);
+    for (int j = 0; j < 3; ++j) {
+      covariance(d, j) =
+          seams::product::realDotValue(axis.data(), ideal.col(j).data(), 4, product);
     }
-    const Eigen::Matrix3d R = V * U.transpose();
-    const Eigen::Matrix<double, 3, 4> D = R * Ac - Bc;
-    best = std::min(best, std::sqrt(D.squaredNorm() / 4.0));
-  } while (std::next_permutation(order, order + 4));
-  return best;
+  }
+  const Eigen::JacobiSVD<Eigen::Matrix3d> svd(covariance,
+                                             Eigen::ComputeFullU | Eigen::ComputeFullV);
+  const Eigen::Matrix3d fit = svd.matrixU() * svd.matrixV().transpose();
+  const Star delta = centered * fit - ideal;
+  const double error = seams::product::realDotValue(delta.data(), delta.data(), 12, product);
+  return std::sqrt(0.25 * error);
 }
 
 bool ptmPass(const Cloud &cloud, int iatom, const std::vector<std::vector<int>> &rows) {
