@@ -21,6 +21,7 @@
 #endif
 #include <algorithm>
 #include <iostream>
+#include <stdexcept>
 
 /**
  * @details Function for printing out
@@ -153,7 +154,7 @@ double gen::getAverageWithoutOutliers(std::vector<double> values) {
   if (n == 0) {
     return 0.0;
   }
-  if (std::any_of(values.begin(), values.end(), [](double x) { return std::isnan(x); })) {
+  if (std::any_of(values.begin(), values.end(), [](double x) { return !std::isfinite(x); })) {
     return std::numeric_limits<double>::quiet_NaN();
   }
   std::sort(values.begin(), values.end());
@@ -178,10 +179,17 @@ double gen::getAverageWithoutOutliers(std::vector<double> values) {
     first = std::lower_bound(first, last, q1 - fence);
     last = std::upper_bound(first, last, q3 + fence);
   }
+  if (*first == *(last - 1)) {
+    return std::ldexp(*first, shift);
+  }
+  if (last - first > std::numeric_limits<int>::max()) {
+    throw std::length_error("too many retained prism measurements");
+  }
   const auto count = static_cast<int>(last - first);
   const double sum = seams::product::reduce(values.data() + (first - values.begin()),
                                             count, seams::product::reduction());
-  return std::ldexp(sum / count, shift);
+  const double mean = std::clamp(sum / count, *first, *(last - 1));
+  return shift == 0 ? mean : std::ldexp(mean, shift);
 }
 
 /**

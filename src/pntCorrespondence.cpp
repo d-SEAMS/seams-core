@@ -15,6 +15,7 @@
 #include <pntCorrespondence.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
+#include <utility>
 
 /**
  * @details Fills up an eigen matrix point set a reference ring, which is a
@@ -118,6 +119,7 @@ double pntToPnt::getRadiusFromRings(
   std::vector<double> dist;     // Distances
   int ringSize = static_cast<int>(basal1.size()); // Number of nodes in the basal rings
   double r1, r2;                // Distance from the centroid
+  dist.reserve(2 * basal1.size());
   int iatom; // Atom index in yCloud for the current point in basal1
   int jatom; // Atom index in yCloud for the current point in basal2
   // -----------------------
@@ -160,7 +162,7 @@ double pntToPnt::getRadiusFromRings(
   } // Loop through every point in basal1 and basal2
   // -----------------------
   // Calculate the average, excluding the outliers
-  avgRadius = gen::getAverageWithoutOutliers(dist);
+  avgRadius = gen::getAverageWithoutOutliers(std::move(dist));
   // -----------------------
   return avgRadius;
 } // end of function
@@ -176,6 +178,7 @@ double pntToPnt::getAvgHeightPrismBlock(
   double avgHeight = 0.0;
   double r_ij;                  // Distance between a point in basal1 and basal2
   std::vector<double> dist;     // Distances
+  dist.reserve(basal1.size());
   int ringSize = static_cast<int>(basal1.size()); // Number of nodes in the basal rings
   int iatom; // Atom index in yCloud for the current point in basal1
   int jatom; // Atom index in yCloud for the current point in basal2
@@ -193,7 +196,7 @@ double pntToPnt::getAvgHeightPrismBlock(
   } // Loop through every point in basal1 and basal2
   // -----------------------
   // Calculate the average, excluding the outliers
-  avgHeight = gen::getAverageWithoutOutliers(dist);
+  avgHeight = gen::getAverageWithoutOutliers(std::move(dist));
   // -----------------------
   return avgHeight;
 } // end of function
