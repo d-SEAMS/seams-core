@@ -1608,6 +1608,51 @@ TEST_CASE("a ring count past the search limit is the exact cycle sum", "[smooth_
   REQUIRE(std::isfinite(summed.value(SEAMS_CV_GYRATION_RG2, -1)));
 }
 
+TEST_CASE("stored ring totals track the bond weights without a rebuild", "[smooth_cv]") {
+  // Disjoint polygons with one soft bond length and no chord inside the skin.
+  Frame f;
+  const double pi = std::acos(-1.0);
+  double x = 8.0;
+  for (int k : {3, 4, 7}) {
+    const double radius = 1.4 / std::sin(pi / k);
+    for (int i = 0; i < k; ++i) {
+      const double angle = 2.0 * pi * i / k;
+      f.xyz.insert(f.xyz.end(), {x + radius * std::cos(angle), 8.0 + radius * std::sin(angle), 8.0});
+    }
+    x += 14.0;
+  }
+  f.n = 14;
+  f.box9[3] = f.box9[4] = f.box9[5] = 48.0;
+  Api api(f, kR0, kD0, 6, 12, kOn, kMax, 7);
+  api.rebuild(0.2);
+  const auto checkCounts = [&]() {
+    std::array<double, 8> counts{};
+    std::vector<double> gradient;
+    for (int size : {4, 0, 7, 3, 5, 6}) {
+      const double value = api.value(SEAMS_CV_RING_COUNT, size);
+      REQUIRE(value == api.value(SEAMS_CV_RING_COUNT, size, &gradient));
+      counts[static_cast<std::size_t>(size)] = value;
+    }
+    REQUIRE(counts[3] > 0.0);
+    REQUIRE(counts[4] > 0.0);
+    REQUIRE(counts[7] > 0.0);
+    REQUIRE(counts[5] == 0.0);
+    REQUIRE(counts[6] == 0.0);
+    return counts;
+  };
+  const auto initial = checkCounts();
+  auto moved = f.xyz;
+  moved[0] += 0.04;
+  api.place(moved);
+  const auto changed = checkCounts();
+  REQUIRE(changed[0] < initial[0]);
+  REQUIRE(changed[3] < initial[3]);
+  REQUIRE(changed[4] == initial[4]);
+  REQUIRE(changed[7] == initial[7]);
+  api.place(f.xyz);
+  REQUIRE(checkCounts() == initial);
+}
+
 TEST_CASE("one missing bond preserves the six-ring storage boundary", "[smooth_cv][limits]") {
   const auto almostComplete = [](int n) {
     std::vector<std::vector<int>> rows(static_cast<std::size_t>(n));
