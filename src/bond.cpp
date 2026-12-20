@@ -50,7 +50,6 @@ bool bond::donatedHydrogenBond(
     return false;
   }
   const auto oo = gen::relDist(yCloud, acceptorIndex, donorIndex);
-  const std::vector<double> ooVec{oo[0], oo[1], oo[2]};
   const double dist2 = distCutoff * distCutoff;
   for (int hAtomIndex : donorHs) {
     if (hAtomIndex < 0 || hAtomIndex >= hCloud.nop) {
@@ -63,8 +62,7 @@ bool bond::donatedHydrogenBond(
     if (oh2 >= dist2) {
       continue;
     }
-    const std::vector<double> ohVec{oh[0], oh[1], oh[2]};
-    if (gen::radDeg(gen::eigenVecAngle(ooVec, ohVec)) <= angleCutoff) {
+    if (gen::radDeg(gen::angle3(oo, oh)) <= angleCutoff) {
       return true;
     }
   }
@@ -410,7 +408,6 @@ std::vector<bond::DirectedHydrogenBond> bond::directedHydrogenBonds(
       if (!(oo2 > 0.0) || oo2 >= pair2 || !std::isfinite(oo2)) {
         continue;
       }
-      const std::vector<double> ooVec{oo[0], oo[1], oo[2]};
       for (const int hydrogen : owned) {
         const auto &hpoint = cloud.pts[static_cast<std::size_t>(hydrogen)];
         const auto oh = gen::relDistFromPoint(cloud, acceptor, hpoint.x, hpoint.y, hpoint.z);
@@ -418,8 +415,7 @@ std::vector<bond::DirectedHydrogenBond> bond::directedHydrogenBonds(
         if (!(oh2 > 0.0) || oh2 >= dist2 || !std::isfinite(oh2)) {
           continue;
         }
-        const std::vector<double> ohVec{oh[0], oh[1], oh[2]};
-        const double angle = gen::radDeg(gen::eigenVecAngle(ooVec, ohVec));
+        const double angle = gen::radDeg(gen::angle3(oo, oh));
         if (!std::isfinite(angle) || angle > angleCutoff) {
           continue;
         }

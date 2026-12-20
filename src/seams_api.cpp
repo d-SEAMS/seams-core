@@ -1068,7 +1068,6 @@ hbond_edges_detailed(const Cloud &cloud, double cutoff, int oxygen_type, int hyd
           continue;
         }
         const auto oo = gen::relDist(heavy, acceptor, donor);
-        const std::vector<double> oo_vec{oo[0], oo[1], oo[2]};
         const double oo_len = std::sqrt(oo[0] * oo[0] + oo[1] * oo[1] + oo[2] * oo[2]);
         const double dist2 = dist_cutoff * dist_cutoff;
         for (const int hindex : donor_it->second) {
@@ -1083,9 +1082,8 @@ hbond_edges_detailed(const Cloud &cloud, double cutoff, int oxygen_type, int hyd
           if (oh2 >= dist2) {
             continue;
           }
-          const std::vector<double> oh_vec{oh[0], oh[1], oh[2]};
-          const double angle = gen::radDeg(gen::eigenVecAngle(oo_vec, oh_vec));
-          if (angle > angle_cutoff) {
+          const double angle = gen::radDeg(gen::angle3(oo, oh));
+          if (!std::isfinite(angle) || angle > angle_cutoff) {
             continue;
           }
           hbond_edge_internal edge;

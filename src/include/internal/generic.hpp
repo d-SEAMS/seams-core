@@ -72,7 +72,10 @@ constexpr double pi = std::numbers::pi;
  */
 inline double radDeg(double angle) { return (angle * 180) / gen::pi; }
 
-//! Eigen function for getting the angle (in radians) between the O--O and O-H vectors
+//! Angle in radians between two directions, or NaN for an undefined direction.
+double angle3(const std::array<double, 3> &a, const std::array<double, 3> &b);
+
+//! Vector interface for three-dimensional O--O and O--H displacements.
 double eigenVecAngle(std::vector<double> OO, std::vector<double> OH);
 
 //! Get the average, after excluding the outliers, using quartiles

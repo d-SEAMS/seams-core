@@ -13,6 +13,11 @@
 //-----------------------------------------------------------------------------------
 
 #include <generic.hpp>
+
+#ifdef SEAMS_HAS_RGSAFEMATH
+#include <citations_registry.hpp>
+#include <rgsafemath.hpp>
+#endif
 #include <algorithm>
 #include <iostream>
 
@@ -88,22 +93,52 @@ int gen::unwrappedCoordShift(
   return 0;
 }
 
-/**
- * @details Function for obtaining the angle between two input vectors
- * (std::vector). Internally, the vectors are converted to Eigen vectors. The
- * dot product between the input vectors is used to calculate the angle between
- * them.
- * @param[in] OO The O--O vector (but can be any vector, in general).
- * @param[in] OH The O-H vector (but can be any vector, in general).
- * @return The output angle between the input vectors, in radians
- */
+namespace {
+using Direction = std::array<double, 3>;
+
+double largestComponent(const Direction &v) {
+  return std::max({std::abs(v[0]), std::abs(v[1]), std::abs(v[2])});
+}
+
+Direction scaledDirection(const Direction &v, double scale) {
+  return {v[0] / scale, v[1] / scale, v[2] / scale};
+}
+} // namespace
+
+double gen::angle3(const Direction &a, const Direction &b) {
+  const double x = largestComponent(a);
+  const double y = largestComponent(b);
+  if (!(x > 0.0 && y > 0.0) || !std::isfinite(x) || !std::isfinite(y)) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+#ifdef SEAMS_HAS_RGSAFEMATH
+  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
+  // Keep both norms representable even when the components approach DBL_MAX.
+  if (std::max(x, y) > std::numeric_limits<double>::max() / 2.0 ||
+      std::min(x, y) < std::numeric_limits<double>::min()) {
+    const auto u = scaledDirection(a, x);
+    const auto v = scaledDirection(b, y);
+    return rgsafemath_angle_rad(u.data(), v.data(), 3);
+  }
+  return rgsafemath_angle_rad(a.data(), b.data(), 3);
+#else
+  const auto unit = [](const Direction &v, double scale) {
+    const auto w = scaledDirection(v, scale);
+    return scaledDirection(w, std::hypot(w[0], w[1], w[2]));
+  };
+  const auto u = unit(a, x);
+  const auto v = unit(b, y);
+  const double diff = std::hypot(u[0] - v[0], u[1] - v[1], u[2] - v[2]);
+  const double sum = std::hypot(u[0] + v[0], u[1] + v[1], u[2] + v[2]);
+  return 2.0 * std::atan2(diff, sum);
+#endif
+}
+
 double gen::eigenVecAngle(std::vector<double> OO, std::vector<double> OH) {
-  Eigen::Vector3d eigOO = Eigen::Map<Eigen::Vector3d>(OO.data(), static_cast<std::ptrdiff_t>(OO.size()));
-  Eigen::Vector3d eigOH = Eigen::Map<Eigen::Vector3d>(OH.data(), static_cast<std::ptrdiff_t>(OH.size()));
-  double cosAngle = eigOO.dot(eigOH) / (eigOO.norm() * eigOH.norm());
-  // Clamp to [-1, 1] to guard against floating-point imprecision in acos
-  cosAngle = std::clamp(cosAngle, -1.0, 1.0);
-  return acos(cosAngle);
+  if (OO.size() != 3 || OH.size() != 3) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  return angle3({OO[0], OO[1], OO[2]}, {OH[0], OH[1], OH[2]});
 }
 
 /**
