@@ -1608,6 +1608,44 @@ TEST_CASE("a ring count past the search limit is the exact cycle sum", "[smooth_
   REQUIRE(std::isfinite(summed.value(SEAMS_CV_GYRATION_RG2, -1)));
 }
 
+TEST_CASE("one missing bond preserves the six-ring storage boundary", "[smooth_cv][limits]") {
+  const auto almostComplete = [](int n) {
+    std::vector<std::vector<int>> rows(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) {
+      auto &row = rows[static_cast<std::size_t>(i)];
+      row.push_back(i);
+      for (int j = 0; j < n; ++j) {
+        if (i != j && (i < n - 2 || j < n - 2)) {
+          row.push_back(j);
+        }
+      }
+    }
+    return smooth::buildTopology(rows, 6);
+  };
+
+  // There are P(n, k)/(2k) undirected cycles in K_n. Fixing the
+  // direction of the missing edge removes P(n - 2, k - 2) of them.
+  const auto stored = almostComplete(12);
+  REQUIRE_FALSE(stored.summed);
+  std::array<int, 7> counts{};
+  for (int r = 0; r < stored.ringCount(); ++r) {
+    ++counts.at(static_cast<std::size_t>(stored.ringSize(r)));
+  }
+  REQUIRE(counts[3] == 220 - 10);
+  REQUIRE(counts[4] == 1485 - 90);
+  REQUIRE(counts[5] == 9504 - 720);
+  REQUIRE(counts[6] == 55440 - 5040);
+
+  const auto summed = almostComplete(18);
+  REQUIRE(summed.summed);
+  REQUIRE(summed.ringCount() == 0);
+  REQUIRE(summed.ringBudget == 36 * (17 + 17 * 17 + 17 * 17 * 17));
+  REQUIRE(summed.maxRootRings == summed.ringBudget);
+  REQUIRE(summed.maxRootRingAtom == 0);
+  REQUIRE(summed.refusal == "smooth collective-variable ring search exceeded " +
+                                std::to_string(summed.ringBudget) + " rings at root 0");
+}
+
 TEST_CASE("a complete graph past the step budget has the triangle count",
           "[smooth_cv][limits]") {
   // Eighty-four mutually bonded atoms. The closed-form cycle count is past
