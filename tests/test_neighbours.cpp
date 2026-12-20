@@ -2293,6 +2293,36 @@ TEST_CASE("linkcell CSR rows match brute force on open and mixed boundaries",
 #endif
 }
 
+TEST_CASE("dense four-neighbour rows preserve exact indices and order across meshes",
+          "[neighbours][linkcell][knn]") {
+  auto cloud = randomCloud(432, 7.4, 7.5, 7.6, 91);
+  cloud.box = {7.4, 7.5, 7.6};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  for (auto &p : cloud.pts) {
+    p.type = 1;
+  }
+  const auto exact = bruteKnnPacked(cloud, 4);
+  std::vector<double> xyz;
+  std::vector<int> packed;
+  nneigh::kNearestPacked(cloud, 4, 5.5, 1, xyz, packed);
+  REQUIRE(packed == exact);
+  for (bool mutual : {true, false}) {
+    const auto rows = nneigh::kNearestNeighbourList(cloud, 4, 1.0, 1, mutual);
+    REQUIRE(nneigh::kNearestNeighbourList(cloud, 4, 5.5, 1, mutual) == rows);
+    std::vector<int> offsets, cols;
+    nneigh::kNearestCsr(cloud, 4, 5.5, 1, mutual, offsets, cols);
+    std::vector<int> expectedOffsets{0}, expectedCols;
+    for (const auto &row : rows) {
+      for (std::size_t t = 1; t < row.size(); ++t) {
+        expectedCols.push_back(cloud.idIndexMap.at(row[t]));
+      }
+      expectedOffsets.push_back(static_cast<int>(expectedCols.size()));
+    }
+    REQUIRE(offsets == expectedOffsets);
+    REQUIRE(cols == expectedCols);
+  }
+}
+
 TEST_CASE("linkcell k-nearest nominations match the brute-force minimum image",
           "[neighbours][linkcell][knn]") {
   auto ortho = randomCloud(200, 12.0, 11.0, 10.0, 21);
