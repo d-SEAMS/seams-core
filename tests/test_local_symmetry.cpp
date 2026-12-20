@@ -569,6 +569,22 @@ double shapeProgram(const std::string &bin, const std::string &studied,
   return value;
 }
 
+TEST_CASE("the shape measure resolves alternating heights of a hexagon", "[symmetry][shape]") {
+  const auto ring = symm::points(symm::Kind::ring6);
+  const double radius = ring(0, 0);
+  for (const double height : {1e-2, 1e-4, 1e-6, 1e-8, 1e-9, 1e-10}) {
+    CAPTURE(height);
+    Eigen::MatrixXd puckered = ring;
+    for (int i = 0; i < 6; ++i) {
+      puckered(i, 2) = i % 2 == 0 ? height : -height;
+    }
+    // The height vector is orthogonal to the two in-plane coordinates
+    // and has zero mean. The fit removes only the common scale.
+    const double value = 100.0 * height * height / (radius * radius + height * height);
+    REQUIRE_THAT(symm::shapeMeasure(puckered), Catch::Matchers::WithinRel(value, 1e-8));
+  }
+}
+
 TEST_CASE("the in-tree shape measure matches the shape program", "[symmetry]") {
   const char *bin = std::getenv("CSM_SHAPE");
   if (bin == nullptr || bin[0] == '\0') {
