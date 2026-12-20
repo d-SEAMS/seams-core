@@ -254,6 +254,15 @@ TEST_CASE("prism quartiles and means stay finite near the binary64 limit", "[gen
           hi / 2);
 }
 
+TEST_CASE("a discarded extreme cannot rescale the retained prism measurements", "[generic]") {
+  const double hi = std::numeric_limits<double>::max();
+  const double tiny = std::numeric_limits<double>::denorm_min();
+  REQUIRE(gen::getAverageWithoutOutliers({tiny, tiny, tiny, tiny, tiny, hi}) == tiny);
+  REQUIRE(gen::getAverageWithoutOutliers({tiny, tiny, 2 * tiny, 3 * tiny, 3 * tiny, hi}) ==
+          2 * tiny);
+  REQUIRE(gen::getAverageWithoutOutliers({-hi, -hi, hi, hi}) == 0.0);
+}
+
 TEST_CASE("the selected reduction applies to the retained prism measurements", "[generic]") {
   using seams::product::Reduction;
   const auto saved = seams::product::reduction();

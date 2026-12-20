@@ -144,10 +144,8 @@ double gen::eigenVecAngle(std::vector<double> OO, std::vector<double> OH) {
 }
 
 /**
- * @details Get the average, after excluding
- *  the outliers, using quartiles
- * @param[in] inpVec The vector containing values whose average is desired
- * @return The desired average value
+ * @param[in] values Prism measurements, sorted in place.
+ * @return The mean within the inclusive 1.5 IQR fences, or zero for an empty sample.
  */
 double gen::getAverageWithoutOutliers(std::vector<double> values) {
   const std::size_t n = values.size();
@@ -158,16 +156,7 @@ double gen::getAverageWithoutOutliers(std::vector<double> values) {
     return std::numeric_limits<double>::quiet_NaN();
   }
   std::sort(values.begin(), values.end());
-  // Leave room for both the quartile fences and the largest partial sum.
-  const double span = std::max(std::abs(values.front()), std::abs(values.back()));
-  const double bound = std::max(4.0, static_cast<double>(n));
-  int shift = 0;
-  if (span > std::numeric_limits<double>::max() / bound) {
-    std::frexp(bound, &shift);
-    for (double &x : values) {
-      x = std::ldexp(x, -shift);
-    }
-  }
+  constexpr double limit = std::numeric_limits<double>::max();
   auto first = values.begin();
   auto last = values.end();
   if (n >= 4) {
@@ -175,19 +164,34 @@ double gen::getAverageWithoutOutliers(std::vector<double> values) {
     const std::size_t half = n / 2;
     const double q1 = sortedMedian(values.data(), half);
     const double q3 = sortedMedian(values.data() + (n - half), half);
-    const double fence = 1.5 * (q3 - q1);
-    first = std::lower_bound(first, last, q1 - fence);
-    last = std::upper_bound(first, last, q3 + fence);
+    if (q1 == q3) {
+      return q1;
+    }
+    // Scale only the fence calculation. A large outlier must not erase
+    // subnormal measurements that lie inside the fences.
+    const double scale = std::max(std::abs(q1), std::abs(q3)) > limit / 4.0 ? 0.125 : 1.0;
+    const double fence = 1.5 * (scale * q3 - scale * q1);
+    const double lo = std::max(-limit * scale, scale * q1 - fence) / scale;
+    const double hi = std::min(limit * scale, scale * q3 + fence) / scale;
+    first = std::lower_bound(first, last, lo);
+    last = std::upper_bound(first, last, hi);
   }
   if (*first == *(last - 1)) {
-    return std::ldexp(*first, shift);
+    return *first;
   }
   if (last - first > std::numeric_limits<int>::max()) {
     throw std::length_error("too many retained prism measurements");
   }
   const auto count = static_cast<int>(last - first);
-  const double sum = seams::product::reduce(values.data() + (first - values.begin()),
-                                            count, seams::product::reduction());
+  const double span = std::max(std::abs(*first), std::abs(*(last - 1)));
+  int shift = 0;
+  if (span > limit / count) {
+    std::frexp(static_cast<double>(count), &shift);
+    for (auto it = first; it != last; ++it) {
+      *it = std::ldexp(*it, -shift);
+    }
+  }
+  const double sum = seams::product::reduce(&*first, count, seams::product::reduction());
   const double mean = std::clamp(sum / count, *first, *(last - 1));
   return shift == 0 ? mean : std::ldexp(mean, shift);
 }
