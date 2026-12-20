@@ -569,3 +569,30 @@ TEST_CASE("an off-lattice candidate is not a lattice image", "[generic]") {
   const std::array<double, 3> off = {1.2, 0.35, -0.1};
   REQUIRE_FALSE(gen::mic::latticeImage(10.0, 10.0, 10.0, 0.0, 0.0, 0.0, raw, off));
 }
+
+TEST_CASE("quaternion distance measures rotation modulo sign and scale", "[generic][rotation]") {
+  using Catch::Matchers::WithinAbs;
+  using gen::angDistDegQuaternions;
+  const std::vector<double> id{1, 0, 0, 0};
+  const std::vector<double> quarter{1, 1, 0, 0};
+  REQUIRE(angDistDegQuaternions(quarter, quarter) == 0.0);
+  REQUIRE(angDistDegQuaternions(quarter, {-1, -1, 0, 0}) == 0.0);
+  REQUIRE(angDistDegQuaternions(id, {-1, 0, 0, 0}) == 0.0);
+  REQUIRE_THAT(angDistDegQuaternions(quarter, {0, 1, 0, 0}), WithinAbs(90.0, 1e-12));
+  REQUIRE_THAT(angDistDegQuaternions(quarter, {1, -1, 0, 0}), WithinAbs(180.0, 1e-12));
+  REQUIRE_THAT(angDistDegQuaternions(quarter, {1, 0, 1, 0}), WithinAbs(120.0, 1e-12));
+  const double large = std::numeric_limits<double>::max();
+  const double small = std::numeric_limits<double>::denorm_min();
+  REQUIRE_THAT(angDistDegQuaternions({large, large, 0, 0}, {0, -small, 0, 0}),
+               WithinAbs(90.0, 1e-12));
+  const double half = 1.0e-12;
+  for (const double sign : {-1.0, 1.0}) {
+    REQUIRE_THAT(angDistDegQuaternions(id, {sign, sign * half, 0, 0}),
+                 WithinAbs(360.0 * std::atan(half) / gen::pi, 1e-24));
+  }
+  REQUIRE(std::isnan(angDistDegQuaternions(id, {})));
+  REQUIRE(std::isnan(angDistDegQuaternions({0, 0, 0, 0}, id)));
+  REQUIRE(std::isnan(angDistDegQuaternions(id, {1, 0, 0, 0, 0})));
+  REQUIRE(std::isnan(angDistDegQuaternions({1, std::numeric_limits<double>::infinity(), 0, 0}, id)));
+  REQUIRE(std::isnan(angDistDegQuaternions(id, {1, 0, std::numeric_limits<double>::quiet_NaN(), 0})));
+}
