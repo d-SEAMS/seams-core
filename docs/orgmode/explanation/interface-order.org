@@ -70,9 +70,8 @@ No correlation in these two frames sits on ~-0.8~, ~-0.35~ or ~0.25~.
 Frame 1 of ~input/traj/nucleation_f1.lammpstrj~ (timestep 15677000,
 4096 mW molecules).
 The two rules disagree on 397 molecules.
-This count compares the two labels for each molecule. The population
-table gives the net change per label, which can be smaller when
-molecules switch in both directions.
+The table shows the net change per label. Two molecules that exchange
+labels contribute two disagreements and leave both populations unchanged.
 
 | label | 2015 | OVITO |
 |-------+------|-------|
@@ -94,7 +93,8 @@ Ring membership does not separate the 397.
 395 of them lie on a primitive 6-ring, 381 on a 5-ring and 111 on a
 4-ring, on the 3.5 Å graph.
 The agreeing population is 3656, 3583 and 1957 on those same rings.
-The primitive-ring search finds 40 prismatic faces.
+The ring labels identify 66 prismatic faces of hexagonal
+cages with the code ~SEAMS_RING_HC_PRISMATIC~.
 
 The crystal radius, read outward from the shell of highest crystal
 fraction to the 0.5 crossing, is 4.75 Å.
@@ -118,12 +118,19 @@ On the same coordinate the 2015 solid fraction has a 10-90 width of
 1.75 Å and the OVITO solid fraction has 1.79 Å.
 The 10.26 Å and 14.56 Å widths are the center-of-mass profiles.
 Adaptive common-neighbour analysis calls 4096 of 4096 molecules other.
-The diamond test calls 13 cubic and 14 hexagonal.
-A tetrahedron template with RMSD below 0.1, the OVITO polyhedral
-template matching cutoff, passes 12 molecules, of which 1 is in
-the disagreeing set.
+OVITO's diamond modifier calls 13 cubic and 14 hexagonal.
+The tetrahedron test fits four unit bond vectors over all assignments.
+At RMSD below 0.1 it accepts 817 molecules, including
+119 in the disagreeing set.
 Mean ~q6~ is 0.540 on the disagreeing set and 0.489 on the rest.
 Bulk ice Ih in the test set has mean ~q6~ 0.626.
+
+The measurements are in ~docs/data/interface-order-nucleus.csv~.
+From the repository root, run
+~uv run --python 3.12 scripts/interface_order_nucleus.py --check~
+to compare both the CSV and this section with a new measurement.
+The command prints the disagreement and tetrahedron counts on success.
+Omit ~--check~ to write the results.
 
 * Slab
 

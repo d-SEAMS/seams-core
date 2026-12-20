@@ -13,7 +13,7 @@ ring4_disagree,111
 ring6_agree,3656
 ring5_agree,3583
 ring4_agree,1957
-prism_rings,40
+prism_rings,66
 crystal_radius,4.750000
 crystal_width,7.688889
 solid_radius_2015,2.250000
@@ -32,8 +32,8 @@ acna_other,4096
 acna_n,4096
 diamond_cubic,13
 diamond_hex,14
-tetrahedron,12
-tetrahedron_disagree,1
+tetrahedron,817
+tetrahedron_disagree,119
 q6_disagree,0.540166
 q6_rest,0.488517
 q6_ice,0.625855
