@@ -22,13 +22,13 @@ Machine-readable snapshot (including longitudinal history): [[https://docs.dseam
      - PyPI + GitHub + Zenodo
    * - **GitHub Community**
      - **44 stars | 10 forks**
-     - 47 releases (v2.8.0)
+     - 46 releases (v2.19.0)
    * - **Scholarly Citations**
      - **21**
      - 3 tracked DOI(s)
    * - **Docs Traffic (30d)**
-     - **20,097 views**
-     - 1,504 visitor-days (Antics)
+     - **20,099 views**
+     - 1,506 visitor-days (Antics)
 
 .. figure:: /_static/adoption_summary.svg
    :alt: Bar chart of d-SEAMS (seams-core) cumulative downloads by distribution channel
@@ -43,7 +43,7 @@ Machine-readable snapshot (including longitudinal history): [[https://docs.dseam
 | Channel | Package / Artifact | Latest | Total Downloads | Recent / Notes |
 |---------+--------------------+--------+-----------------+----------------|
 | [[https://pypi.org/project/pydseamslib/][PyPI]] | =pydseamslib= | =2.19.0= | 8,068 | 5,040 (30d), 24 releases |
-| [[https://github.com/d-SEAMS/seams-core/releases][GitHub Releases]] | =Release assets & installers= | =v2.8.0= | 203 | 47 tagged releases |
+| [[https://github.com/d-SEAMS/seams-core/releases][GitHub Releases]] | =Release assets & installers= | =v2.19.0= | 203 | 46 tagged releases |
 
 * Scholarly Impact & Reproducibility Archives
 
@@ -60,8 +60,8 @@ Documentation pages on =docs.dseams.info= use cookieless, privacy-respecting [[h
 
 | Metric (30d snapshot) | Count |
 |---+---|
-| Visitor-days | 1,504 |
-| Pageviews | 20,097 |
+| Visitor-days | 1,506 |
+| Pageviews | 20,099 |
 
 | Top Documentation Pages | Visitor-days | Pageviews |
 |---+---+---|
@@ -74,4 +74,4 @@ Documentation pages on =docs.dseams.info= use cookieless, privacy-respecting [[h
 * Updating These Statistics
 
 This page and =docs/source/_static/stats.json= are regenerated automatically each week by =.github/workflows/update_stats.yml= using =TurtleTech-ehf/meerkat=.
-Last updated: *2026-12-20T05:28:24Z*.
+Last updated: *2026-12-20T05:36:37Z*.
