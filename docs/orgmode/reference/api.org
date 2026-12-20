@@ -19,6 +19,16 @@ One engine (~libyodaLib~). Flags live on
 | Language ABI | this repo (~libseams_lang~, ~bindings/cxx/seams_lang.h~) | ~seams_frame_read~ |
 | Python | [[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]] (~import pydseams~) | ~pydseams.read(...)~ returns ~pydseams.Frame~ |
 | Lua | [[https://github.com/d-SEAMS/yodaStruct][yodaStruct]] | ~require("dseams")~ |
+| Rust | [[https://github.com/d-SEAMS/dseams-rs][dseams]] | ~seams::System::new()~ |
+| Fortran | [[https://github.com/d-SEAMS/dseams-fortran][dseams]] (~use seams~) | ~frame = new_frame()~ |
+| R | [[https://github.com/d-SEAMS/dseams-r][dseams]] | ~dseams::read_frame(...)~ |
+| Julia | [[https://github.com/d-SEAMS/Dseams.jl][Dseams]] | ~Dseams.read_frame(...)~ |
+
+Each binding uses the arithmetic compiled into its engine. A bundled
+engine can differ from the one on the shell path. Choose the product
+and reduction in the environment of the process running the analysis.
+The [[file:../explanation/smooth-cvs.org][smooth collective variables guide]] explains the independent compensated
+sums for ring counts.
 
 The same three CLI calls on the bundled multi-type frame:
 
