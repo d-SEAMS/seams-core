@@ -1,24 +1,31 @@
 #!/usr/bin/env python3
 # Copyright (c) d-SEAMS developers
-"""Measure the nucleus paragraph and write it from the CSV.
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#     "numpy>=1.26",
+#     "ovito==3.17.2",
+#     "pydseamslib==2.19.0",
+#     "rgsafemath==0.9.0",
+# ]
+# ///
+"""Measure the nucleus in input/traj/nucleation_f1.lammpstrj.
 
-The frame is input/traj/nucleation_f1.lammpstrj. CHILL+, the cutoff
-neighbour list, primitive rings, and q6 come from libseams. Adaptive
-common-neighbor analysis and the diamond test come from OVITO. The
-tetrahedron count is the RMSD of the four nearest neighbours against a
-regular tetrahedron, at the OVITO polyhedral-template cutoff of 0.1.
-The org page is rewritten from the CSV, so a new measurement replaces
-the numbers in the text.
+Run with `uv run scripts/interface_order_nucleus.py`. The Python binding
+computes CHILL+, the cutoff graph, primitive rings and q6. OVITO supplies
+adaptive common-neighbour analysis and the diamond counts. A separate
+fit of the four unit bond vectors checks the engine's tetrahedron test.
+The CSV and Org section use the same measurements.
 """
 
 from __future__ import annotations
 
 import csv
-import os
 from pathlib import Path
 
 import numpy as np
-from project_version import project_version
+import rgsafemath as safe
+from pydseams import Frame, _native
 
 ROOT = Path(__file__).resolve().parents[1]
 FRAME = ROOT / "input" / "traj" / "nucleation_f1.lammpstrj"
@@ -29,6 +36,7 @@ CUTOFF = 3.5
 XI = 2.4
 N_RAYS = 288
 TETRA_CUTOFF = 0.1
+SEAMS_RING_HC_PRISMATIC = 3
 
 NAMES = (
     "cubic",
@@ -38,23 +46,6 @@ NAMES = (
     "clathrate",
     "interfacial clathrate",
 )
-
-
-def library():
-    lib = os.environ.get("SEAMS_LIB")
-    if not lib:
-        built = ROOT / "bbdir" / "src" / "libseams.so"
-        if built.is_file():
-            os.environ["SEAMS_LIB"] = str(built)
-    try:
-        import seams
-    except ImportError as err:
-        raise SystemExit(
-            "the seams ctypes package is part of pydseamslib: "
-            "pip install pydseamslib=={}".format(project_version())
-        ) from err
-
-    return seams
 
 
 def read_dump(path):
@@ -210,35 +201,39 @@ def solid_widths(radius, solid, ovito_solid):
 
 
 def tetrahedron(pos, columns, offsets, lengths):
+    """Test the four nearest bond directions against a regular tetrahedron."""
+    n = len(pos)
+    passed = np.zeros(n, dtype=bool)
+    center = np.repeat(np.arange(n), np.diff(offsets))
+    other = columns != center
+    delta = mic(pos[columns[other]] - pos[center[other]], lengths)
+    center = center[other]
+    distance = safe.blue_norm2_rows(delta)
+    count = np.bincount(center, minlength=n)
+    sites = np.flatnonzero(count >= 4)
+    if not sites.size:
+        return passed
+
+    # Sorting by center and radius keeps the four nearest bonds in each row.
+    order = np.lexsort((distance, center))
+    first = (np.cumsum(count) - count)[sites]
+    nearest = order[first[:, None] + np.arange(4)]
+    valid = distance[nearest[:, 0]] > 1.0e-8
+    if not valid.any():
+        return passed
+    nearest = nearest[valid]
+    cloud = delta[nearest] / distance[nearest, None]
+    cloud -= cloud.mean(axis=1, keepdims=True)
+
     ideal = np.array(
-        [[1.0, 1.0, 1.0], [1.0, -1.0, -1.0], [-1.0, 1.0, -1.0], [-1.0, -1.0, 1.0]],
-        dtype=float,
-    )
-    ideal -= ideal.mean(axis=0)
-    ideal /= np.linalg.norm(ideal[0])
-    passed = np.zeros(pos.shape[0], dtype=bool)
-    for i in range(pos.shape[0]):
-        cols = columns[offsets[i] : offsets[i + 1]]
-        cols = cols[cols != i]
-        if cols.size < 4:
-            continue
-        delta = mic(pos[cols] - pos[i], lengths)
-        order = np.argsort(np.sum(delta * delta, axis=1))[:4]
-        cloud = delta[order]
-        cloud -= cloud.mean(axis=0)
-        scale = np.linalg.norm(cloud, axis=1).mean()
-        if scale <= 0.0:
-            continue
-        trial = ideal * scale
-        cov = cloud.T @ trial
-        _u, _s, vt = np.linalg.svd(cov)
-        rot = vt.T @ _u.T
-        if np.linalg.det(rot) < 0.0:
-            vt[-1] *= -1.0
-            rot = vt.T @ _u.T
-        fitted = cloud @ rot
-        rmsd = np.sqrt(np.mean(np.sum((fitted - trial) ** 2, axis=1))) / scale
-        passed[i] = rmsd < TETRA_CUTOFF
+        [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]], dtype=float
+    ) / np.sqrt(3.0)
+    # Rows multiply the fit on the right. Odd vertex permutations account
+    # for reflections, so the orthogonal minimum covers all 24 assignments.
+    u, _, vt = np.linalg.svd(cloud.swapaxes(1, 2) @ ideal)
+    residual = cloud @ (u @ vt) - ideal
+    rmsd = 0.5 * safe.blue_norm2_rows(residual.reshape(-1, 12))
+    passed[sites[valid]] = rmsd < TETRA_CUTOFF
     return passed
 
 
@@ -262,56 +257,37 @@ def ovito_counts(path):
     return cubic, hexagonal, other, int(kind.shape[0])
 
 
-def degree(columns, offsets, n):
-    out = np.empty(n, dtype=int)
-    for i in range(n):
-        cols = columns[offsets[i] : offsets[i + 1]]
-        out[i] = int(np.count_nonzero(cols != i))
-    return out
+def ring_members(frame, n):
+    on = {size: np.zeros(n, dtype=bool) for size in (4, 5, 6)}
+    for cycle in frame.rings:
+        if len(cycle) in on:
+            on[len(cycle)][cycle] = True
+    return on
 
 
-def ring_members(system, seams, n):
-    on = {4: np.zeros(n, dtype=bool), 5: np.zeros(n, dtype=bool), 6: np.zeros(n, dtype=bool)}
-    prism = 0
-    with system.rings(CUTOFF, max_depth=6) as rings:
-        labels = rings.labels()
-        for index, size in enumerate(labels.sizes):
-            size = int(size)
-            if int(labels.symmetry[index]) == 3:
-                prism += 1
-            if size not in on:
-                continue
-            verts = rings.vertices(index)
-            on[size][verts] = True
-    return on, prism
-
-
-def q6_mean(system, mask):
-    order = system.ql(6, CUTOFF)
-    values = np.asarray(order.ql, dtype=float)
-    picked = values[mask]
-    picked = picked[np.isfinite(picked)]
-    if picked.size == 0:
-        return float("nan")
-    return float(picked.mean())
+def q6_mean(values):
+    picked = values[np.isfinite(values)]
+    return safe.repro_sum(picked) / picked.size if picked.size else float("nan")
 
 
 def measure():
-    seams = library()
-    pos, lengths, _origin = read_dump(FRAME)
-    with seams.System(FRAME, frame=1) as system:
-        published = system.chill_plus(rule=seams.PUBLISHED)
-        ovito = system.chill_plus(rule=seams.OVITO)
-        pub = np.asarray(published.labels)
-        ovi = np.asarray(ovito.labels)
-        with system.neighbours(CUTOFF) as neighbours:
-            csr = neighbours.copy()
-        members, prism = ring_members(system, seams, pos.shape[0])
-        disagree = pub != ovi
-        q_dis = q6_mean(system, disagree)
-        q_rest = q6_mean(system, ~disagree)
-    with seams.System(ICE, frame=1) as ice:
-        q_ice = q6_mean(ice, np.ones(ice.count(), dtype=bool))
+    pos, lengths, low = read_dump(FRAME)
+    system = Frame.from_arrays(pos, lengths, box_low=low, cutoff=CUTOFF)
+    system.chill_plus(rule="published")
+    pub = system.ice_labels
+    system.chill_plus(rule="ovito")
+    ovi = system.ice_labels
+    disagree = pub != ovi
+    members = ring_members(system, len(pos))
+    # The array adapter takes box lengths and assumes zero lower bounds.
+    offsets, columns = _native.neighbours(pos - low, lengths, cutoff=CUTOFF)
+    _, symmetry, _, _ = _native.rings(pos - low, lengths, cutoff=CUTOFF, max_depth=6)
+    prism = int(np.count_nonzero(symmetry == SEAMS_RING_HC_PRISMATIC))
+    q6 = np.asarray(system.steinhardt(6)["ql"])
+    q_dis = q6_mean(q6[disagree])
+    q_rest = q6_mean(q6[~disagree])
+    ice = Frame.from_file(str(ICE), frame=1, cutoff=CUTOFF, bonded="cutoff")
+    q_ice = q6_mean(np.asarray(ice.steinhardt(6)["ql"]))
     crystal = np.isin(pub, (0, 1))
     solid = np.isin(pub, (0, 1, 3))
     solid_ovi = np.isin(ovi, (0, 1, 3))
@@ -324,9 +300,9 @@ def measure():
     rays, ray_total, mean_r, rms_r, rho_width, along_pub, along_ovi = willard(
         pos, origin, lengths, XI, solid, solid_ovi
     )
-    passed = tetrahedron(pos, csr.columns, csr.offsets, lengths)
+    passed = tetrahedron(pos, columns, offsets, lengths)
     cubic, hexagonal, other, n_cna = ovito_counts(FRAME)
-    coord = degree(csr.columns, csr.offsets, pos.shape[0])
+    coord = np.diff(offsets)
     agree = ~disagree
     row = {
         "n": int(pos.shape[0]),
