@@ -174,6 +174,11 @@ std::vector<double> topoparam::tetrahedralOrder(
   const double nan = std::numeric_limits<double>::quiet_NaN();
   std::vector<double> result(centreAtoms.size(), nan);
   const bool nearest = convention == TetrahedralNeighbours::NearestFour;
+  const auto product = seams::product::mode();
+  const auto reduction = seams::product::reduction();
+  const bool fold = reduction == seams::product::Reduction::Left;
+  std::vector<double> terms;
+  std::vector<double> rows;
   std::vector<RadialPartner> shell;
   if (nearest) {
     shell.reserve(partnerAtoms.size());
@@ -204,14 +209,36 @@ std::vector<double> topoparam::tetrahedralOrder(
       }
     }
     double angular = 0.0;
-    for (std::size_t j = 0; j < neighbours; ++j) {
+    terms.clear();
+    rows.clear();
+    // A local shell fits in a single reduction. For dense selections
+    // reduce each row of the pair triangle to keep storage linear.
+    const bool split = !fold && neighbours > 64;
+    for (std::size_t j = 0; j + 1 < neighbours; ++j) {
       for (std::size_t k = j + 1; k < neighbours; ++k) {
         const auto &u = shell[j].direction;
         const auto &v = shell[k].direction;
-        const double shifted =
-            u[0] * v[0] + u[1] * v[1] + u[2] * v[2] + 1.0 / 3.0;
-        angular += shifted * shifted;
+        const double cosine =
+            product == seams::product::Mode::Fp64
+                ? u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+                : seams::product::realDotValue(u.data(), v.data(), 3, product);
+        const double shifted = cosine + 1.0 / 3.0;
+        if (fold) {
+          angular += shifted * shifted;
+        } else {
+          terms.push_back(shifted * shifted);
+        }
       }
+      if (split) {
+        rows.push_back(seams::product::reduce(
+            terms.data(), static_cast<int>(terms.size()), reduction));
+        terms.clear();
+      }
+    }
+    if (!fold) {
+      const auto &values = split ? rows : terms;
+      angular = seams::product::reduce(
+          values.data(), static_cast<int>(values.size()), reduction);
     }
     // An isotropic pair has <(cos psi + 1/3)^2> = 4/9, so this factor puts
     // the ideal-gas mean at zero for every N; it is 3/8 at N = 4.
