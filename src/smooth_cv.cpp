@@ -1241,8 +1241,10 @@ void indexHexPairs(Topology &topo, const std::vector<double> &s) {
   topo.hexPairs = hexPairsOf(topo, s);
 }
 
-std::vector<double> ringWeights(const Topology &topo, const std::vector<double> &s) {
-  std::vector<double> w(static_cast<std::size_t>(topo.ringCount()), 0.0);
+namespace {
+
+template <typename Visit>
+void eachRingWeight(const Topology &topo, const std::vector<double> &s, Visit visit) {
   std::vector<char> onPath(static_cast<std::size_t>(std::max(topo.nAtoms, 0)), 0);
   const std::int64_t shortcutLimit = shortcutVisitBudget(maxDegree(topo), topo.maxRing);
   for (int r = 0; r < topo.ringCount(); ++r) {
@@ -1252,6 +1254,7 @@ std::vector<double> ringWeights(const Topology &topo, const std::vector<double> 
       bonds *= s[static_cast<std::size_t>(topo.ringEdges[static_cast<std::size_t>(t)])];
     }
     if (bonds == 0.0) {
+      visit(r, 0.0);
       continue;
     }
     double open = 1.0;
@@ -1268,8 +1271,32 @@ std::vector<double> ringWeights(const Topology &topo, const std::vector<double> 
       open *= 1.0 - through;
       return open != 0.0;
     });
-    w[static_cast<std::size_t>(r)] = bonds * open;
+    visit(r, bonds * open);
   }
+}
+
+std::vector<double> storedRingSums(const Topology &topo, const std::vector<double> &s) {
+  // Each size and the total see the same ordered weights as the gradient
+  // path. Summing rounded subtotals would change the all-size result.
+  std::vector<seams::rings::OrderedSum> sums(static_cast<std::size_t>(topo.maxRing) + 1);
+  eachRingWeight(topo, s, [&](int r, double weight) {
+    sums[0].add(weight);
+    sums[static_cast<std::size_t>(topo.ringSize(r))].add(weight);
+  });
+  std::vector<double> values(sums.size());
+  for (std::size_t k = 0; k < sums.size(); ++k) {
+    values[k] = sums[k].value();
+  }
+  return values;
+}
+
+} // namespace
+
+std::vector<double> ringWeights(const Topology &topo, const std::vector<double> &s) {
+  std::vector<double> w(static_cast<std::size_t>(topo.ringCount()));
+  eachRingWeight(topo, s, [&](int r, double weight) {
+    w[static_cast<std::size_t>(r)] = weight;
+  });
   return w;
 }
 
@@ -1880,13 +1907,14 @@ double Workspace::channel(const Cloud &cloud, Kind kind, int arg, std::vector<do
                                                              : GyrationTerm::E2;
     return gyration(cloud, term, arg, grad);
   }
-  if (kind == Kind::RingCount && grad == nullptr && maxRing_ <= 6 && topo_.summed) {
+  if (kind == Kind::RingCount && grad == nullptr) {
     if (!sumsReady_ || sumAt_ != s_) {
-      sumBy_ = ringCountSums(topo_, s_, maxRing_);
+      auto totals = topo_.summed ? ringCountSums(topo_, s_, maxRing_) : storedRingSums(topo_, s_);
       sumAt_ = s_;
+      sumBy_ = std::move(totals);
       sumsReady_ = true;
     }
-    return arg == 0 ? sumBy_[0] : sumBy_[static_cast<std::size_t>(arg)];
+    return sumBy_[static_cast<std::size_t>(arg)];
   }
   if (topo_.summed) {
     refuseStoredRings(topo_);
@@ -1903,9 +1931,7 @@ double Workspace::channel(const Cloud &cloud, Kind kind, int arg, std::vector<do
         continue;
       }
       sum.add(w[static_cast<std::size_t>(r)]);
-      if (grad) {
-        wbar[static_cast<std::size_t>(r)] = 1.0;
-      }
+      wbar[static_cast<std::size_t>(r)] = 1.0;
     }
     total = sum.value();
   } else if (kind == Kind::RingAtoms) {
