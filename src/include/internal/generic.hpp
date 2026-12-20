@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numeric>
 #include <filesystem>
 #include <iostream>
 #include <sstream>
@@ -81,31 +82,20 @@ double eigenVecAngle(std::vector<double> OO, std::vector<double> OH);
 //! Get the average, after excluding the outliers, using quartiles
 double getAverageWithoutOutliers(std::vector<double> inpVec);
 
-/**
- *  @brief Inline generic function for calculating the median given a vector of
- * the values
- *  @param[in] yCloud The input PointCloud, which contains the particle
- * coordinates, simulation box lengths etc.
- *  @param[in] input The input vector with the values
- *  @return The median value
- */
-inline double calcMedian(std::vector<double> *input) {
-  int n = static_cast<int>((*input).size()); // Number of elements
-  double median;           // Output median value
+//! Middle value or midpoint of the central pair in a sorted range.
+inline double sortedMedian(const double *values, std::size_t n) {
+  if (n == 0) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  const std::size_t mid = n / 2;
+  return n % 2 == 0 ? std::midpoint(values[mid - 1], values[mid]) : values[mid];
+}
 
-  // Sort a copy (avoid mutating input)
+//! Compute the median without changing the input order.
+inline double calcMedian(std::vector<double> *input) {
   std::vector<double> sorted = *input;
   std::sort(sorted.begin(), sorted.end());
-
-  // Calculate the median
-  // For even values, the median is the average of the two middle values
-  if (n % 2 == 0) {
-    median = 0.5 * (sorted[static_cast<std::size_t>(n / 2)] + sorted[static_cast<std::size_t>(n / 2 - 1)]);
-  } else {
-    median = sorted[static_cast<std::size_t>((n + 1) / 2 - 1)];
-  }
-
-  return median;
+  return sortedMedian(sorted.data(), sorted.size());
 }
 
 #ifdef SEAMS_HAS_MINIMAGE

@@ -13,6 +13,7 @@
 //-----------------------------------------------------------------------------------
 
 #include <generic.hpp>
+#include <ozaki.hpp>
 
 #ifdef SEAMS_HAS_RGSAFEMATH
 #include <citations_registry.hpp>
@@ -147,83 +148,40 @@ double gen::eigenVecAngle(std::vector<double> OO, std::vector<double> OH) {
  * @param[in] inpVec The vector containing values whose average is desired
  * @return The desired average value
  */
-double gen::getAverageWithoutOutliers(std::vector<double> inpVec) {
-  double avgVal = 0.0;
-  const int n = static_cast<int>(inpVec.size());
+double gen::getAverageWithoutOutliers(std::vector<double> values) {
+  const std::size_t n = values.size();
   if (n == 0) {
     return 0.0;
   }
-  std::vector<double> sorted = inpVec;
-  std::sort(sorted.begin(), sorted.end());
-  if (n < 4) {
-    double sumVal = 0.0;
-    for (double v : sorted) {
-      sumVal += v;
-    }
-    return sumVal / n;
+  if (std::any_of(values.begin(), values.end(), [](double x) { return std::isnan(x); })) {
+    return std::numeric_limits<double>::quiet_NaN();
   }
-  std::vector<double> lowerRange;
-  std::vector<double> upperRange;
-  double firstQuartile, thirdQuartile;
-  double iqr;
-  double outlierLimLow, outlierLimHigh;
-  int numOfObservations = 0;
-  if (n % 2 == 0) {
-    for (int i = 0; i < n / 2; i++) {
-      lowerRange.push_back(sorted[static_cast<std::size_t>(i)]);
-      upperRange.push_back(sorted[static_cast<std::size_t>(n / 2 + i)]);
-    }
-  } else {
-    const int mid = n / 2;
-    for (int i = 0; i < mid; i++) {
-      lowerRange.push_back(sorted[static_cast<std::size_t>(i)]);
-      upperRange.push_back(sorted[static_cast<std::size_t>(mid + 1 + i)]);
+  std::sort(values.begin(), values.end());
+  // Leave room for both the quartile fences and the largest partial sum.
+  const double span = std::max(std::abs(values.front()), std::abs(values.back()));
+  const double bound = std::max(4.0, static_cast<double>(n));
+  int shift = 0;
+  if (span > std::numeric_limits<double>::max() / bound) {
+    std::frexp(bound, &shift);
+    for (double &x : values) {
+      x = std::ldexp(x, -shift);
     }
   }
-  // ----------------------
-  // Calculate the first and third quartiles, and interquartile range
-  //
-  // First quartile
-  firstQuartile = calcMedian(&lowerRange);
-  // Third quartile
-  thirdQuartile = calcMedian(&upperRange);
-  // Interquartile range
-  iqr = thirdQuartile - firstQuartile;
-  // ----------------------
-  // Calculate the average without outliers
-  // Outliers are defined as values which
-  // are less than Q1 - 1.5IQR
-  // or greater than Q3 + 1.5IQR
-  //
-  // Get the limits for the outliers
-  outlierLimLow = firstQuartile - 1.5 * iqr;
-  outlierLimHigh = thirdQuartile + 1.5 * iqr;
-  //
-  // Loop through the values in inpVec to get the average, excluding outliers
-  for (int i = 0; i < n; i++) {
-    if (sorted[static_cast<std::size_t>(i)] < outlierLimLow || sorted[static_cast<std::size_t>(i)] > outlierLimHigh) {
-      continue;
-    }
-    numOfObservations++;
-    avgVal += sorted[static_cast<std::size_t>(i)];
+  auto first = values.begin();
+  auto last = values.end();
+  if (n >= 4) {
+    // Each half excludes the middle observation when n is odd.
+    const std::size_t half = n / 2;
+    const double q1 = sortedMedian(values.data(), half);
+    const double q3 = sortedMedian(values.data() + (n - half), half);
+    const double fence = 1.5 * (q3 - q1);
+    first = std::lower_bound(first, last, q1 - fence);
+    last = std::upper_bound(first, last, q3 + fence);
   }
-  // ----------------------
-  // This fails if there are not enough observations (ring size = 3)
-  if (numOfObservations == 0) {
-    double sumVal = 0.0;
-    // Loop through all the values and sum
-    for (int i = 0; i < n; i++) {
-      sumVal += inpVec[static_cast<std::size_t>(i)];
-    } // end of sum
-    // Normalize
-    avgVal = sumVal / n;
-    return avgVal;
-  } // for triangular prism blocks
-  // ----------------------
-  // Divide by the number of observations used
-  avgVal /= numOfObservations;
-
-  return avgVal;
+  const auto count = static_cast<int>(last - first);
+  const double sum = seams::product::reduce(values.data() + (first - values.begin()),
+                                            count, seams::product::reduction());
+  return std::ldexp(sum / count, shift);
 }
 
 /**
