@@ -1341,8 +1341,8 @@ TEST_CASE("CHILL frame wrapping agrees with per-bond images at half-cell ties",
     for (const double half : {std::nextafter(6.0, 0.0), 6.0, std::nextafter(6.0, 7.0)}) {
       CAPTURE(shift, half);
       molSys::PointCloud<molSys::Point<double>, double> cloud;
-      cloud.box = {12.0, 16.0, 20.0};
-      cloud.boxLow = {0.0, 0.0, 0.0};
+      cloud.box = std::vector<double>{12.0, 16.0, 20.0};
+      cloud.boxLow = std::vector<double>{0.0, 0.0, 0.0};
       const double xyz[5][3] = {{0, 0, 0}, {half, 0, 0}, {1, 0.75, 2},
                                 {-0.5, 16.75, 0.5}, {1, -2, -40.25}};
       std::vector<std::vector<int>> rows;
