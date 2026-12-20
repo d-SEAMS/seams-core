@@ -596,3 +596,12 @@ TEST_CASE("quaternion distance measures rotation modulo sign and scale", "[gener
   REQUIRE(std::isnan(angDistDegQuaternions({1, std::numeric_limits<double>::infinity(), 0, 0}, id)));
   REQUIRE(std::isnan(angDistDegQuaternions(id, {1, 0, std::numeric_limits<double>::quiet_NaN(), 0})));
 }
+
+TEST_CASE("the shortest chord survives a squared length below binary64 range", "[generic][rotation]") {
+  for (const double d : {1.0e-150, 1.0e-170, 1.0e-220}) {
+    for (const double sign : {-1.0, 1.0}) {
+      const double angle = gen::angDistDegQuaternions({1, 0, 0, 0}, {sign, 0, 0, d});
+      REQUIRE_THAT(angle / d, Catch::Matchers::WithinAbs(360.0 / gen::pi, 1e-12));
+    }
+  }
+}
