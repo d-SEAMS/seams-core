@@ -108,17 +108,24 @@ is 10.26 Å under the 2015 rule and 14.56 Å under OVITO.
 The same frame has an instantaneous surface in the sense of Willard
 and Chandler, J. Phys. Chem. B 114, 1954 (2010).
 The coarse-graining Gaussian has their width, ξ = 2.40 Å.
-Rays leave the center of mass of the 2015 crystal.
-The surface on a ray is where the coarse density crosses the midpoint
-of the core and the outer liquid.
-288 of 288 rays cross.
+The Python report samples 64 radii in each direction on a Fibonacci
+sphere around the center of mass of the 2015 crystal. All atoms
+contribute periodic Gaussian weights. Each ray has its own midpoint
+between the central density and the median of its last eight samples.
+On 288 of 288 rays the density crosses that level.
+The first crossing is upward on 114 rays.
 The mean radius is 9.19 Å and the root-mean-square deviation of the
 surface about that mean is 7.59 Å.
-The 10-90 width of the coarse density, measured along the local
-normal of that surface, is 1.34 Å.
-On the same coordinate the 2015 solid fraction has a 10-90 width of
-1.75 Å and the OVITO solid fraction has 1.79 Å.
-The 10.26 Å and 14.56 Å widths are the center-of-mass profiles.
+
+The density width requires crossings at 90% and then 10% of the
+central density. The mean is undefined (0 rays with both levels).
+An empty width field in the CSV means no ray reached both levels.
+For the solid fraction, take both cones with absolute direction
+cosine above 0.95 and measure the separation of the first 10% and
+90% crossings in either order. The means over directions with both
+crossings are 1.66 Å (287 directions, 2015) and
+1.70 Å (287 directions, OVITO).
+
 Adaptive common-neighbour analysis calls 4096 of 4096 molecules other.
 OVITO's diamond modifier calls 13 cubic and 14 hexagonal.
 The tetrahedron test fits four unit bond vectors over all assignments.
