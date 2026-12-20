@@ -24,11 +24,17 @@ For two unit displacement vectors \(u\) and \(v\), the angle in radians is
 2\,\operatorname{atan2}(\lVert u-v\rVert_2,\lVert u+v\rVert_2).
 \]
 
-The engine evaluates this expression with ~rgsafemath_angle_rad~ and
-compares the result in degrees with the angle cutoff. The difference
-of the vectors retains a small rotation even when their dot product
-rounds to one. A zero displacement has no direction and cannot form
-a bond. The angle calculation is independent of ~SEAMS_PRODUCT~.
+The directed bond record stores the angle from ~rgsafemath_angle_rad~
+in degrees. The difference of the vectors retains a small rotation
+even when their dot product rounds to one. A zero displacement has no
+direction and cannot form a bond.
+
+When only the donor direction is needed, the water network compares
+the dot product with the product of the two lengths and the cosine of
+the cutoff. It uses the half angle for close comparisons and when the
+squared lengths or their product fall outside the normal range. This
+keeps the inclusive angular boundary. Neither calculation depends on
+~SEAMS_PRODUCT~.
 
 Each hydrogen is assigned to the nearest heavy atom that shares its
 molecule id, then kept only when that heavy atom has a requested donor

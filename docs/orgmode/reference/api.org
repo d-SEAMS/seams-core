@@ -246,6 +246,15 @@ through ~rgdesc.hpp~ with species-resolved GTO radial channels and smooth
 cutoff windows. Query the output width by passing a null output buffer before
 filling the caller's contiguous ~double~ array.
 
+The built-in C implementation uses one channel for all atom types and
+takes the radial Gaussian width from ~sigma~. It stores the upper
+triangle of the radial pairs, with harmonic degree varying fastest.
+For two radial functions and degree zero, the entries are ~(0,0)~,
+~(0,1)~ and ~(1,1)~. The C++ functions ~chill::soapSpectrum~ and
+~chill::soapSpectrumAll~ return the full square for compatibility
+with Python and Lua. Their radial width is the cutoff divided by the
+number of radial functions.
+
 * Certified floating-point arithmetic via rgsafemath
 
 The engine uses [[https://rgsafemath.rgoswami.me][rgsafemath]] for compensated ring weights and scaled

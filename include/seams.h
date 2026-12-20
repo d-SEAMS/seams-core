@@ -4543,8 +4543,12 @@ SEAMS_API seams_status seams_host_guest(seams_system *sys, int guest_type, int f
  * When built with `SEAMS_HAS_RGDESC`, delegates to the `rgdesc` C ABI so
  * both per-atom SOAP vectors and exact analytic Jacobians are computed in
  * Rust with full periodic minimum-image support. Without `SEAMS_HAS_RGDESC`,
- * evaluates values using the built-in `chill::soapSpectrumAll` backend
- * (`jacobian` must be NULL). Pass `values == NULL` to query `dim_out`
+ * a single channel includes every atom type. Its radial Gaussians have
+ * centres (k + 0.5) * cutoff / n_max and weights exp(-((r-centre)/sigma)^2).
+ * Each atom has n_max * (n_max + 1) / 2 * (l_max + 1) entries in order
+ * (k, k', l), with k <= k' and l varying fastest. This built-in backend
+ * requires a periodic cell and a NULL Jacobian.
+ * Pass `values == NULL` to query `dim_out`
  * (`*dim_out` is the per-atom SOAP dimension) without computing descriptors.
  *
  * @param sys Frame handle.
