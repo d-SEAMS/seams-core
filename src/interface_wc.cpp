@@ -16,6 +16,7 @@
 #include <ozaki.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -65,14 +66,10 @@ double tenNinety(const std::vector<double> &coord, const std::vector<double> &va
     }
   }
   const double hi = value[static_cast<std::size_t>(imax)];
-  double tail = 0.0;
-  int nTail = 0;
-  const int tail0 = static_cast<int>(value.size() * 3 / 4);
-  for (int i = tail0; i < static_cast<int>(value.size()); ++i) {
-    tail += value[static_cast<std::size_t>(i)];
-    ++nTail;
-  }
-  const double lo = nTail > 0 ? tail / static_cast<double>(nTail) : value.back();
+  const auto first = value.size() * 3 / 4;
+  const int count = static_cast<int>(value.size() - first);
+  const double lo =
+      seams::product::reduce(value.data() + first, count, seams::product::reduction()) / count;
   if (!(hi > lo)) {
     return 0.0;
   }
@@ -104,12 +101,6 @@ double tenNinety(const std::vector<double> &coord, const std::vector<double> &va
     return std::abs(s10 - s90);
   }
   return 0.0;
-}
-
-double gauss(double d2, double xi) {
-  const double s2 = xi * xi;
-  const double norm = std::pow(2.0 * 3.14159265358979323846 * s2, -1.5);
-  return norm * std::exp(-0.5 * d2 / s2);
 }
 
 bool solidLabel(int label) {
@@ -189,27 +180,32 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
   if (anchor < 0) {
     return surface;
   }
-  std::array<double, 3> acc{0.0, 0.0, 0.0};
-  int nCrystal = 0;
-  for (int i = 0; i < cloud.nop; ++i) {
+  const auto box = gen::makeFracBox(cloud);
+  const auto sum = seams::product::reduction();
+  const auto meanOf = [sum](const std::vector<double> &values) {
+    const int n = static_cast<int>(values.size());
+    return n > 0 ? seams::product::reduce(values.data(), n, sum) / n : 0.0;
+  };
+  std::array<std::vector<double>, 3> offsets;
+  for (int i = anchor; i < cloud.nop; ++i) {
     const int label = static_cast<int>(published.pts[static_cast<std::size_t>(i)].iceType);
     if (label != static_cast<int>(molSys::atom_state_type::cubic) &&
         label != static_cast<int>(molSys::atom_state_type::hexagonal)) {
       continue;
     }
     const auto &p = cloud.pts[static_cast<std::size_t>(i)];
-    const auto dr = gen::relDistFromPoint(cloud, anchor, p.x, p.y, p.z);
-    acc[0] += dr[0];
-    acc[1] += dr[1];
-    acc[2] += dr[2];
-    ++nCrystal;
+    const auto delta = gen::relDistFromPoint(box, cloud, anchor, p.x, p.y, p.z);
+    for (std::size_t k = 0; k < offsets.size(); ++k) {
+      offsets[k].push_back(delta[k]);
+    }
   }
-  if (nCrystal < 8) {
+  if (offsets[0].size() < 8) {
     return surface;
   }
-  const double cx = cloud.pts[static_cast<std::size_t>(anchor)].x - acc[0] / nCrystal;
-  const double cy = cloud.pts[static_cast<std::size_t>(anchor)].y - acc[1] / nCrystal;
-  const double cz = cloud.pts[static_cast<std::size_t>(anchor)].z - acc[2] / nCrystal;
+  const auto &origin = cloud.pts[static_cast<std::size_t>(anchor)];
+  const double cx = origin.x - meanOf(offsets[0]);
+  const double cy = origin.y - meanOf(offsets[1]);
+  const double cz = origin.z - meanOf(offsets[2]);
   const double rMax =
       0.5 * std::min(cloud.box[0], std::min(cloud.box[1], cloud.box[2]));
   const double cut2 = (3.0 * xi) * (3.0 * xi);
@@ -219,22 +215,23 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
   const double dr = 0.5;
   const int nR = std::max(4, static_cast<int>(rMax / dr));
 
+  const double s2 = xi * xi;
+  const double norm = std::pow(2.0 * pi * s2, -1.5);
+  std::vector<double> weights;
+  weights.reserve(static_cast<std::size_t>(cloud.nop));
   auto densityAt = [&](double x, double y, double z) {
-    double rho = 0.0;
+    weights.clear();
     for (int i = 0; i < cloud.nop; ++i) {
-      const auto drv = gen::relDistFromPoint(cloud, i, x, y, z);
-      const double d2 = drv[0] * drv[0] + drv[1] * drv[1] + drv[2] * drv[2];
+      const auto d = gen::relDistFromPoint(box, cloud, i, x, y, z);
+      const double d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
       if (d2 < cut2) {
-        rho += gauss(d2, xi);
+        weights.push_back(norm * std::exp(-0.5 * d2 / s2));
       }
     }
-    return rho;
+    return seams::product::reduce(weights.data(), static_cast<int>(weights.size()), sum);
   };
 
-  double rhoIn = 0.0;
-  double rhoOut = 0.0;
-  int nIn = 0;
-  int nOut = 0;
+  std::vector<double> inner, outer;
   const int nRay = nTheta * nPhi;
   std::vector<double> radius(static_cast<std::size_t>(nRay), -1.0);
   std::vector<std::array<double, 3>> direction(radius.size());
@@ -256,21 +253,19 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
         const double rho = densityAt(cx + ux * r, cy + uy * r, cz + uz * r);
         along[static_cast<std::size_t>(ray)][static_cast<std::size_t>(ir)] = rho;
         if (r < 4.0) {
-          rhoIn += rho;
-          ++nIn;
+          inner.push_back(rho);
         }
         if (r > 0.4 * rMax) {
-          rhoOut += rho;
-          ++nOut;
+          outer.push_back(rho);
         }
       }
     }
   }
-  if (nIn == 0 || nOut == 0) {
+  if (inner.empty() || outer.empty()) {
     return surface;
   }
-  rhoIn /= static_cast<double>(nIn);
-  rhoOut /= static_cast<double>(nOut);
+  const double rhoIn = meanOf(inner);
+  const double rhoOut = meanOf(outer);
   const double threshold = 0.5 * (rhoIn + rhoOut);
   if (!(rhoIn > rhoOut)) {
     return surface;
@@ -299,19 +294,14 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
   if (kept.size() < 8) {
     return surface;
   }
-  double mean = 0.0;
-  for (double r : kept) {
-    mean += r;
-  }
-  mean /= static_cast<double>(kept.size());
-  double var = 0.0;
-  for (double r : kept) {
-    const double d = r - mean;
-    var += d * d;
-  }
-  surface.meanRadius = mean;
-  surface.surfaceRms = std::sqrt(var / static_cast<double>(kept.size()));
+  surface.meanRadius = meanOf(kept);
   surface.nRays = static_cast<int>(kept.size());
+  for (double &r : kept) {
+    r -= surface.meanRadius;
+  }
+  const double variance = seams::product::realDotValue(
+      kept.data(), kept.data(), surface.nRays, seams::product::mode()) / surface.nRays;
+  surface.surfaceRms = std::sqrt(variance);
 
   const int nBin = 48;
   const double d0 = -8.0;
@@ -320,8 +310,7 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
   std::vector<int> solidP(count.size(), 0);
   std::vector<int> solidO(count.size(), 0);
   for (int i = 0; i < cloud.nop; ++i) {
-    const auto &p = cloud.pts[static_cast<std::size_t>(i)];
-    const auto drv = gen::relDistFromPoint(cloud, i, cx, cy, cz);
+    const auto drv = gen::relDistFromPoint(box, cloud, i, cx, cy, cz);
     const double vx = drv[0];
     const double vy = drv[1];
     const double vz = drv[2];
@@ -354,12 +343,10 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
     solidO[static_cast<std::size_t>(bin)] += solidLabel(lo) ? 1 : 0;
   }
   std::vector<double> coord(static_cast<std::size_t>(nBin));
-  std::vector<double> dens(static_cast<std::size_t>(nBin), 0.0);
   std::vector<double> fracP(static_cast<std::size_t>(nBin), 0.0);
   std::vector<double> fracO(static_cast<std::size_t>(nBin), 0.0);
   for (int b = 0; b < nBin; ++b) {
     coord[static_cast<std::size_t>(b)] = d0 + (static_cast<double>(b) + 0.5) * bw;
-    dens[static_cast<std::size_t>(b)] = static_cast<double>(count[static_cast<std::size_t>(b)]);
     if (count[static_cast<std::size_t>(b)] > 0) {
       fracP[static_cast<std::size_t>(b)] =
           static_cast<double>(solidP[static_cast<std::size_t>(b)]) / count[static_cast<std::size_t>(b)];
@@ -370,8 +357,7 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
   std::vector<double> fieldX;
   std::vector<double> fieldY;
   for (double delta = -8.0; delta <= 12.0; delta += 0.5) {
-    double sum = 0.0;
-    int nField = 0;
+    weights.clear();
     for (int k = 0; k < nRay; ++k) {
       if (radius[static_cast<std::size_t>(k)] < 0.0) {
         continue;
@@ -384,15 +370,13 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
       }
       const double frac = idx - static_cast<double>(lo);
       const auto &row = along[static_cast<std::size_t>(k)];
-      sum += row[static_cast<std::size_t>(lo)] * (1.0 - frac) +
-             row[static_cast<std::size_t>(lo + 1)] * frac;
-      ++nField;
+      weights.push_back(row[static_cast<std::size_t>(lo)] * (1.0 - frac) +
+                        row[static_cast<std::size_t>(lo + 1)] * frac);
     }
     fieldX.push_back(delta);
-    fieldY.push_back(nField > 0 ? sum / static_cast<double>(nField) : 0.0);
+    fieldY.push_back(meanOf(weights));
   }
   surface.densityWidth = tenNinety(fieldX, fieldY);
-  (void)dens;
   surface.solidWidthPub = tenNinety(coord, fracP);
   surface.solidWidthOvi = tenNinety(coord, fracO);
   surface.defined = surface.densityWidth > 0.0;
