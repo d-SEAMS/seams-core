@@ -401,6 +401,8 @@ def paragraph(row):
         "Frame 1 of ~input/traj/nucleation_f1.lammpstrj~ (timestep 15677000,",
         f"{row['n']} mW molecules).",
         f"The two rules disagree on {disagree} molecules.",
+        "The table shows the net change per label. Two molecules that exchange",
+        "labels contribute two disagreements and leave both populations unchanged.",
         "",
         "| label | 2015 | OVITO |",
         "|-------+------|-------|",
@@ -419,7 +421,7 @@ def paragraph(row):
             f"{row['coord_agree_7plus']} have seven or more.",
             f"{row['coord_agree_3']} have three.",
             "The extra neighbours sit on the agreeing population.",
-            "They change a neighbour's ~q3~, and that is the shell lever.",
+            r"They change a neighbour's \(q_3\), and that is the shell lever.",
             "",
             f"Ring membership does not separate the {disagree}.",
             f"{row['ring6_disagree']} of them lie on a primitive 6-ring, "
@@ -427,9 +429,8 @@ def paragraph(row):
             "4-ring, on the 3.5 Å graph.",
             f"The agreeing population is {row['ring6_agree']}, {row['ring5_agree']} and "
             f"{row['ring4_agree']} on those same rings.",
-            "No prism block is present."
-            if row["prism_rings"] == 0
-            else f"The primitive-ring search finds {row['prism_rings']} prismatic faces.",
+            f"The ring labels identify {row['prism_rings']} prismatic faces of hexagonal",
+            "cages with the code ~SEAMS_RING_HC_PRISMATIC~.",
             "",
             "The crystal radius, read outward from the shell of highest crystal",
             f"fraction to the 0.5 crossing, is {angstrom(row['crystal_radius'])} Å.",
@@ -459,19 +460,21 @@ def paragraph(row):
             f"{angstrom(row['solid_width_ovito'])} Å widths are the center-of-mass profiles.",
             "Adaptive common-neighbour analysis calls "
             f"{row['acna_other']} of {row['acna_n']} molecules other.",
-            f"The diamond test calls {row['diamond_cubic']} cubic and {row['diamond_hex']} hexagonal.",
-            "A tetrahedron template with RMSD below 0.1, the OVITO polyhedral",
-            "template matching cutoff, passes "
-            f"{row['tetrahedron']} molecules, of which "
-            f"{row['tetrahedron_disagree']} "
-            f"{'is' if row['tetrahedron_disagree'] == 1 else 'are'} in",
-            "the disagreeing set.",
+            f"OVITO's diamond modifier calls {row['diamond_cubic']} cubic and "
+            f"{row['diamond_hex']} hexagonal.",
+            "The tetrahedron test fits four unit bond vectors over all assignments.",
+            f"At RMSD below 0.1 it accepts {row['tetrahedron']} molecules, including",
+            f"{row['tetrahedron_disagree']} in the disagreeing set.",
             f"Mean ~q6~ is {row['q6_disagree']:.3f} on the disagreeing set and "
             f"{row['q6_rest']:.3f} on the rest.",
             f"Bulk ice Ih in the test set has mean ~q6~ {row['q6_ice']:.3f}.",
             "",
-            "The numbers are ~docs/data/interface-order-nucleus.csv~, written by",
-            "~scripts/interface_order_nucleus.py~.",
+            "The measurements are in ~docs/data/interface-order-nucleus.csv~.",
+            "From the repository root, run",
+            "~uv run --python 3.12 scripts/interface_order_nucleus.py --check~",
+            "to compare both the CSV and this section with a new measurement.",
+            "The command prints the disagreement and tetrahedron counts on success.",
+            "Omit ~--check~ to write the results.",
             "",
             "",
         ]
