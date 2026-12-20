@@ -104,19 +104,17 @@ def shell_fraction(radius, mask, width=0.5):
 
 
 def outward_level(mid, frac, level, start):
-    """First intersection at or beyond start, including an exact endpoint."""
+    """Use the outer edge of a plateau and return None for a missing level."""
     begin = max(0, int(np.searchsorted(mid, start, side="right")) - 1)
     for i in range(begin, len(mid) - 1):
         left, right = float(frac[i]), float(frac[i + 1])
-        if left == right:
-            if left == level and mid[i + 1] >= start:
-                return max(float(mid[i]), start)
-            continue
-        if left <= level <= right or right <= level <= left:
+        if left >= level > right or left <= level < right:
             weight = (level - left) / (right - left)
             cross = float(mid[i] + weight * (mid[i + 1] - mid[i]))
             if cross >= start:
                 return cross
+    if len(mid) > 1 and mid[-1] >= start and frac[-1] == level and np.any(frac[:-1] != level):
+        return float(mid[-1])
     return None
 
 
