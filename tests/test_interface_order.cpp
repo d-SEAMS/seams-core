@@ -19,6 +19,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <utility>
 
 using Catch::Approx;
@@ -68,6 +69,56 @@ TEST_CASE("the bootstrap interpolates adjacent ranks of the seeded draws", "[ifa
     REQUIRE(result.mean == Approx(4.2));
     REQUIRE(result.lo == Approx(reference(0.025)));
     REQUIRE(result.hi == Approx(reference(0.975)));
+  }
+}
+
+TEST_CASE("reproducible intervals match full reductions of the seeded draws", "[iface][interval]") {
+  using namespace seams::product;
+  const double tiny = std::numeric_limits<double>::denorm_min();
+  const std::vector<std::vector<double>> series{
+      {-0.0, -0.0},
+      {tiny, tiny, tiny},
+      {1e16, 1.0, -1e16},
+      {-0.3, 0.25, -0.5, -1.0, 1.5},
+      {0.125, -0.5, 0.75, 1.125, 0.0625, -0.125, 0.875, -1.5},
+      {0x1.fffffffffffp+750, 0x1.1p+750, -0x1.08p+750},
+  };
+  for (const auto &samples : series) {
+    const int n = static_cast<int>(samples.size());
+    for (const int draws : {1, 17, 41, 256}) {
+      std::uint64_t state = 1;
+      std::vector<double> resample(samples.size());
+      std::vector<double> means;
+      for (int draw = 0; draw < draws; ++draw) {
+        for (double &x : resample) {
+          state ^= state << 13;
+          state ^= state >> 7;
+          state ^= state << 17;
+          x = samples[state % samples.size()];
+        }
+        means.push_back(reproSum(resample.data(), n) / n);
+      }
+      std::sort(means.begin(), means.end());
+      const auto quantile = [&](double q) {
+        const double rank = q * (draws - 1);
+        const auto lo = static_cast<std::size_t>(rank);
+        const double frac = rank - static_cast<double>(lo);
+        return frac == 0.0 ? means[lo] : (1.0 - frac) * means[lo] + frac * means[lo + 1];
+      };
+      const auto saved = reduction();
+      setReduction(Reduction::Repro);
+      const auto interval = iface::bootstrapMean(samples, draws, 0);
+      setReduction(saved);
+      const double low = quantile(0.025);
+      const double high = quantile(0.975);
+      CAPTURE(samples, draws);
+      REQUIRE(interval.mean == reproSum(samples.data(), n) / n);
+      REQUIRE(interval.lo == low);
+      REQUIRE(interval.hi == high);
+      REQUIRE(std::signbit(interval.lo) == std::signbit(low));
+      REQUIRE(std::signbit(interval.hi) == std::signbit(high));
+      REQUIRE(interval.excludesZero == (low > 0.0 || high < 0.0));
+    }
   }
 }
 
