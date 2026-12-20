@@ -9,6 +9,7 @@
 //-----------------------------------------------------------------------------------
 
 #include <interface_order.hpp>
+#include <ozaki.hpp>
 #include <seams_input.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -17,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <utility>
 
 using Catch::Approx;
@@ -38,6 +40,44 @@ TEST_CASE("bootstrap intervals on a paired difference", "[iface]") {
   REQUIRE(gap.mean == Approx(10.0));
   REQUIRE(gap.excludesZero);
   REQUIRE(gap.lo > 0.0);
+}
+
+TEST_CASE("the bootstrap interpolates adjacent ranks of the seeded draws", "[iface][interval]") {
+  const std::vector<double> samples{-8, -2, 1, 11, 19};
+  for (const int draws : {1, 2, 7, 41, 201, 256}) {
+    std::uint64_t state = 270;
+    std::vector<double> means;
+    for (int draw = 0; draw < draws; ++draw) {
+      double total = 0.0;
+      for (std::size_t i = 0; i < samples.size(); ++i) {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        total += samples[state % samples.size()];
+      }
+      means.push_back(total / 5);
+    }
+    std::sort(means.begin(), means.end());
+    const auto reference = [&](double probability) {
+      const double rank = (draws - 1) * probability;
+      const auto lo = static_cast<std::size_t>(std::floor(rank));
+      const auto hi = static_cast<std::size_t>(std::ceil(rank));
+      return std::lerp(means[lo], means[hi], rank - std::floor(rank));
+    };
+    const auto result = iface::bootstrapMean(samples, draws, 270);
+    REQUIRE(result.mean == Approx(4.2));
+    REQUIRE(result.lo == Approx(reference(0.025)));
+    REQUIRE(result.hi == Approx(reference(0.975)));
+  }
+}
+
+TEST_CASE("compensated resampling preserves small paired differences", "[iface][interval]") {
+  using namespace seams::product;
+  const auto saved = reduction();
+  setReduction(Reduction::Neumaier);
+  const auto result = iface::pairedDifference({1e16, 3, -1e16}, {0, 2, 0}, 500, 270);
+  setReduction(saved);
+  REQUIRE(result.mean == Approx(1.0 / 3.0));
 }
 
 TEST_CASE("a straight line has slope two", "[iface]") {
