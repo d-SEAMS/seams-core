@@ -259,12 +259,21 @@ The gradient is in units of the variable per angstrom, laid out as
 ~grad[3 * i + d]~ for atom ~i~ and axis ~d~, and zero for atoms outside
 the selection. The signatures and status codes are on :doc:`/stable/c`.
 
+** Counting several ring sizes
+
+For a count without a gradient, one traversal gives the total and the
+individual sizes. Each accumulator receives its own sequence of ring
+weights in ring order. Adding the rounded size totals can give a different
+last digit. The default build uses ~rgsafemath::Sum2~ for these sums.
+An unchanged topology and identical bond weights let the workspace reuse
+the counts. A different weight or a rebuild invalidates them.
+
 ** Dense neighbour graphs
 
 When the candidate-ring search exceeds its storage or search budget and
 the maximum ring size is at most six, the workspace retains the neighbour
 graph and evaluates ring-count values by summation rather than storing
-individual rings. This is not a truncation of the count.
+individual rings. The sum includes every cycle.
 In this case ~seams_cv_topology~ reports zero candidate rings and pairs;
 zero in these fields alone therefore does not establish that the system
 contains no rings.
@@ -281,6 +290,39 @@ a valid count is not evidence that its gradient is available. Select a
 smaller physical region or use a less dense neighbour graph if that
 choice is scientifically appropriate. Neither change preserves the
 original observable in general.
+
+For a maximum ring size of six, consider a root and an endpoint with
+~m~ simple three-edge paths between them. A path has two interior
+vertices. For each one, a conflicting path can place it in either
+interior position, leaving at most ~D~ choices for the other vertex
+when the largest degree is ~D~. This bounds the conflicts, including
+the path itself, by ~4D~. The endpoint therefore supplies at least
+~m max(0, m - 4D) / 2~ six-rings. Each disjoint pair occurs twice.
+If these lower bounds exceed the root budget, the engine can choose
+the summed calculation without allocating the cycle lists. The check
+applies only when the frame offset limit cannot be reached first.
+
+** Cost on the four external frames
+
+The ~published_inputs~ case in ~tests/test_smooth_cv.cpp~ gives the
+input names, switch parameters and expected counts. For each input,
+the timing covers one topology rebuild with a skin of 0.1 angstrom
+and five calls to ~seams_cv_value~ for sizes 3, 4, 5, 6 and the total.
+Reading the frame is outside the timer. Each measurement uses a fresh
+process on one Zen 5 core. The order is release, candidate, candidate,
+release. Each time is the mean of two measurements. Memory is peak
+resident size including input and library data.
+
+The release is ~v2.19.0~ and the candidate is ~b21cedfd4~. The speed
+ratio divides the release time by the candidate time. All 20 counts
+agree when printed with 17 significant digits.
+
+| Frame | Release (s) | Candidate (s) | Ratio | Release (MiB) | Candidate (MiB) |
+|-------+-------------+---------------+-------+---------------+-----------------|
+| ~dump-l.lammpstrj~ | 2.86 | 2.51 | 1.14 | 980 | 50 |
+| ~dump-bcc.lammpstrj~ | 15.95 | 9.24 | 1.73 | 13490 | 757 |
+| ~dump-320.lammpstrj~ | 36.26 | 16.73 | 2.17 | 5333 | 3925 |
+| ~dump-6-320-310.lammpstrj~ | 33.44 | 14.84 | 2.25 | 5334 | 3926 |
 
 * Worked example
 
@@ -386,8 +428,8 @@ one, and the topology holds 64 candidate hexagon pairs.
   that names that budget. Above ~max_ring~ 6 those listing limits, and a
   shortcut search on one ring that would pass its degree-and-ring visit
   budget, return an error that names the limit. The search does not drop
-  rings or paths. A stored ring count is one rounding of a Neumaier
-  compensated sum in double. Keep
+  rings or paths. Stored counts use compensated binary64 sums.
+  Keep
   \(d_{max} + \text{skin}\) inside the first minimum of the oxygen RDF.
 - The prism stacks, the four cage labels and the equatorial count are
   smooth polynomials in the bond weights. The label mirrors only the
@@ -415,10 +457,8 @@ one, and the topology holds 64 candidate hexagon pairs.
   second derivative jumps there. With \(d_0 = 0\) and \(n = 1\) a bond
   weight has a cone where its two atoms coincide, and the gradient
   reported there is zero.
-- The rebuild runs on one thread, and a value costs one pass over the
-  rings, their shortcut paths and the hexagon pairs. The values are for
-  one frame of one handle at a time; concurrent calls need one handle
-  each.
+- The rebuild runs on one thread. Each handle holds one frame and its
+  cached counts. Concurrent calls need one handle each.
 - The PLUMED, LAMMPS and OpenMM drivers in =engines/= do not call these
   variables. A bias needs a driver that calls ~seams_cv_value()~ each
   step and adds \(-\partial U / \partial v\) times ~grad~ to the forces.

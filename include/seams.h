@@ -1679,8 +1679,10 @@ SEAMS_API void seams_cv_destroy(seams_cv *cv);
  * The stored cycles of the whole frame may hold at most 2147483647 ring
  * atoms; passing that also stores no cycles, and the message names that
  * limit.
- * When max_ring is at most 6 the ring count is one rounding of a Neumaier
- * compensated sum, in double, of the stored weights. A complete graph
+ * Stored ring counts use compensated binary64 sums in ring order.
+ * A value call without a gradient accumulates all sizes and the total
+ * in one traversal. The workspace reuses those counts while the topology
+ * and bond weights are unchanged. A complete graph
  * whose closed-form cycle count or simple-path node count would pass that
  * same budget is refused before the search; when max_ring is at most 6
  * that refusal also stores no cycles and the message names the budget.
