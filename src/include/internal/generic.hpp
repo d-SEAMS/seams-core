@@ -743,8 +743,8 @@ inline bool compareByAtomID(const molSys::Point<double> &a,
     int jatomIndex, double *x_i, double *y_i, double *z_i, double *x_j,
     double *y_j, double *z_j);
 
-//! Function for getting the angular distance between two quaternions. Returns
-//! the result in degrees
+//! Shortest rotation between two quaternions, in degrees from 0 to 180.
+//! Each vector must have four finite components and nonzero norm, else NaN.
 double angDistDegQuaternions(std::vector<double> quat1,
                              std::vector<double> quat2);
 

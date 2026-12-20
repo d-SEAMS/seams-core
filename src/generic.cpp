@@ -205,16 +205,50 @@ double gen::getAverageWithoutOutliers(std::vector<double> values) {
  */
 double gen::angDistDegQuaternions(std::vector<double> quat1,
                                   std::vector<double> quat2) {
-  //
-  double prod; // Product of quat1 and conjugate of quat2
-  // The angular distance is
-  // angularDistance = 2*cosInverse(quat1*conj(quat2))
-  prod = quat1[0] * quat2[0] - quat1[1] * quat2[1] - quat1[2] * quat2[2] -
-         quat1[3] * quat2[3];
-  // Clamp to [-1, 1] to guard against floating-point imprecision in acos
-  prod = std::clamp(prod, -1.0, 1.0);
-  // The angular distance is:
-  double angDist = 2 * acos(prod) * 180.0 / (gen::pi);
-  // Return the angular distance
-  return angDist;
+  // Scaling each input independently keeps both norms representable.
+  const auto scale = [](std::vector<double> &q) {
+    if (q.size() != 4) {
+      return false;
+    }
+    double largest = 0.0;
+    for (double v : q) {
+      if (!std::isfinite(v)) {
+        return false;
+      }
+      largest = std::max(largest, std::abs(v));
+    }
+    if (largest == 0.0) {
+      return false;
+    }
+    for (double &v : q) {
+      v /= largest;
+    }
+    return true;
+  };
+  if (!scale(quat1) || !scale(quat2)) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+
+  // q and -q represent the same rotation. The physical angle is twice
+  // the acute angle between the quaternion axes.
+#ifdef SEAMS_HAS_RGSAFEMATH
+  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
+  const double angle = rgsafemath_acute_angle_rad(quat1.data(), quat2.data(), 4);
+#else
+  const auto norm = [](const std::vector<double> &q) {
+    return std::hypot(std::hypot(q[0], q[1]), std::hypot(q[2], q[3]));
+  };
+  const double a = norm(quat1);
+  const double b = norm(quat2);
+  double diff = 0.0;
+  double sum = 0.0;
+  for (std::size_t i = 0; i < 4; ++i) {
+    const double u = quat1[i] / a;
+    const double v = quat2[i] / b;
+    diff = std::hypot(diff, u - v);
+    sum = std::hypot(sum, u + v);
+  }
+  const double angle = 2.0 * std::atan2(std::min(diff, sum), std::max(diff, sum));
+#endif
+  return angle * (360.0 / gen::pi);
 }
