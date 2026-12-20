@@ -164,6 +164,30 @@ static molSys::Point<double> makeAtom(int atomID, int molID, double x, double y,
   return p;
 }
 
+TEST_CASE("Boolean donations agree with the measured angle next to each cutoff", "[bond]") {
+  molSys::PointCloud<molSys::Point<double>, double> oxygen, hydrogen;
+  oxygen.box = {12.0, 12.0, 12.0};
+  oxygen.boxLow = {0.0, 0.0, 0.0};
+  oxygen.pts = {makeAtom(1, 1, 0.0, 0.0, 0.0), makeAtom(2, 2, 2.8, 0.0, 0.0)};
+  oxygen.nop = 2;
+  hydrogen.nop = 1;
+  const auto oo = gen::relDist(oxygen, 0, 1);
+  for (double angle : {0., 1.e-9, 1., 30., 60., 90., 120., 150., 179., 180.}) {
+    CAPTURE(angle);
+    const double radians = angle * (gen::pi / 180.);
+    const auto h = makeAtom(3, 2, 1.8 * std::cos(radians), 1.8 * std::sin(radians), 0.);
+    hydrogen.pts = {h};
+    const auto oh = gen::relDistFromPoint(oxygen, 0, h.x, h.y, h.z);
+    const double measured = gen::radDeg(gen::angle3(oo, oh));
+    for (double limit : {std::nextafter(measured, -1.), measured,
+                         std::nextafter(measured, 181.), 30., 120.}) {
+      CAPTURE(limit);
+      REQUIRE(bond::donatedHydrogenBond(oxygen, hydrogen, 0, 1, {0}, 2.42, limit) ==
+              (measured <= limit));
+    }
+  }
+}
+
 TEST_CASE("a small rotation can cross a hydrogen-bond angle cutoff", "[bond]") {
   molSys::PointCloud<molSys::Point<double>, double> oxygen, hydrogen;
   oxygen.box = {12.0, 12.0, 12.0};
