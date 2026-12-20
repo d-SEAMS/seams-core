@@ -13,7 +13,9 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <numbers>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -142,6 +144,34 @@ TEST_CASE("IRA/Horn templates assign FCC, HCP and BCC lattices",
     REQUIRE(hcpOk > hcpCloud.nop / 2);
   } else {
     REQUIRE(hcpClose > hcpCloud.nop / 2);
+  }
+}
+
+TEST_CASE("Packed SOAP contains each radial pair at the requested Gaussian width",
+          "[structure_desc][soap]") {
+  auto cloud = lattice({{0., 0., 0.}, {1. / 12., 0., 0.}}, 1, 12.);
+  cloud.pts[1].type = 2;
+  REQUIRE(chill::packedSoapWidth(2, 0) == 3);
+  REQUIRE(chill::packedSoapWidth(4, 6) == 70);
+  REQUIRE_THROWS_AS(chill::packedSoapWidth(std::numeric_limits<int>::max(), 6),
+                    std::length_error);
+  REQUIRE_THROWS_AS(chill::packedSoapWidth(1, std::numeric_limits<int>::max()),
+                    std::length_error);
+  for (double sigma : {1., 2.}) {
+    CAPTURE(sigma);
+    // The two radii are 1 and 3. A single neighbour at 1 has weights
+    // 1 and exp(-4/sigma^2). The l = 0 harmonic contributes 1/(4*pi).
+    const double unit = 1. / (4. * std::numbers::pi);
+    const double g = std::exp(-4. / (sigma * sigma));
+    const std::array<double, 3> expected{unit, unit * g, unit * g * g};
+    std::array<double, 8> out;
+    out.fill(-1.);
+    chill::writePackedSoap(cloud, 2, 0, 4., sigma, out.data() + 1);
+    REQUIRE(out.front() == -1.);
+    REQUIRE(out.back() == -1.);
+    for (std::size_t k = 0; k < 6; ++k) {
+      REQUIRE_THAT(out[k + 1], Catch::Matchers::WithinAbs(expected[k % 3], 2e-15));
+    }
   }
 }
 

@@ -2534,6 +2534,10 @@ static void pore_contract(void) {
   expect(seams_soap_spectrum(g_good, 2, 2, 3.5, 0.5, NULL, 0, NULL, 0, &soap_dim),
          SEAMS_OK, fn, "query");
   truth(soap_dim > 0, fn, "positive per-atom SOAP dimension");
+  expect(seams_soap_spectrum(g_good, 2, 2, INFINITY, 0.5, NULL, 0, NULL, 0, &soap_dim),
+         SEAMS_ERR_ARG, fn, "infinite SOAP cutoff");
+  expect(seams_soap_spectrum(g_good, 2, 2, 3.5, NAN, NULL, 0, NULL, 0, &soap_dim),
+         SEAMS_ERR_ARG, fn, "nonfinite Gaussian width");
 }
 
 /* ------------------------------------------------------------------ */
