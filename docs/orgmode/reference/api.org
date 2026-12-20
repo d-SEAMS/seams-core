@@ -283,3 +283,23 @@ certified dot products cover the arithmetic of those products alone.
 
 Check the linked backend and selected modes with ~seams --features~.
 Use ~--no-cite~ or ~DSEAMS_NO_CITE=1~ to silence the runtime bibliography.
+
+** Geometry and prism measurements
+
+For [[file:../explanation/hydrogen-bonds.org][directed hydrogen bonds]], ~gen::angle3~ computes the angle at the
+acceptor from three components per displacement. A build without
+rgsafemath evaluates the same half-angle formula with scaled norms.
+
+~pntToPnt::getRadiusFromRings~ measures distances from the two basal
+ring centres. ~pntToPnt::getAvgHeightPrismBlock~ measures distances
+between corresponding atoms of the two rings. Both pass the distances
+to ~gen::getAverageWithoutOutliers~.
+
+For four or more distances, the function sorts the sample and takes
+the median of each half, omitting the central observation from both
+halves for an odd sample size. With \(I=Q_3-Q_1\), it keeps every
+observation in \([Q_1-1.5I,Q_3+1.5I]\), including the endpoints.
+~SEAMS_SUM~ selects how to add the retained distances in sorted order.
+For example, the sample \(1,2,3,4,5,100\) has quartiles 2 and 5.
+The upper limit of 9.5 excludes 100 and the mean is 3.
+Shorter samples keep every distance. An empty sample returns zero.

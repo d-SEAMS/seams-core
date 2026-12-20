@@ -18,6 +18,18 @@ triclinic cell, every face separation must be at least twice the
 donor-acceptor cutoff; the current neighbour search can miss valid pairs
 in a thinner cell.
 
+For two unit displacement vectors \(u\) and \(v\), the angle in radians is
+
+\[
+2\,\operatorname{atan2}(\lVert u-v\rVert_2,\lVert u+v\rVert_2).
+\]
+
+The engine evaluates this expression with ~rgsafemath_angle_rad~ and
+compares the result in degrees with the angle cutoff. The difference
+of the vectors retains a small rotation even when their dot product
+rounds to one. A zero displacement has no direction and cannot form
+a bond. The angle calculation is independent of ~SEAMS_PRODUCT~.
+
 Each hydrogen is assigned to the nearest heavy atom that shares its
 molecule id, then kept only when that heavy atom has a requested donor
 type. The lower frame index wins an equal distance. A carbonyl oxygen
