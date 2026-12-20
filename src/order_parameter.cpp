@@ -17,6 +17,11 @@
 #include <neighbours.hpp>
 #include <ozaki.hpp>
 
+#ifdef SEAMS_HAS_RGSAFEMATH
+#include <citations_registry.hpp>
+#include <rgsafemath.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <vector>
@@ -51,12 +56,12 @@ std::vector<int> selectedAtoms(const std::vector<int> &selection, int n,
   return checked;
 }
 
-std::vector<RadialPartner> partnerShell(
+template <class Visit>
+void visitPartners(
     const molSys::PointCloud<molSys::Point<double>, double> &cloud,
-    const gen::FracBox &box, int centre, const std::vector<int> &partners) {
+    const gen::FracBox &box, int centre, const std::vector<int> &partners,
+    Visit visit) {
   const auto &origin = cloud.pts[static_cast<std::size_t>(centre)];
-  std::vector<RadialPartner> shell;
-  shell.reserve(partners.size());
   for (const int partner : partners) {
     if (partner == centre) {
       continue;
@@ -65,14 +70,75 @@ std::vector<RadialPartner> partnerShell(
     const auto dr = gen::fracDelta(box, point.x, point.y, point.z, origin.x,
                                    origin.y, origin.z);
     const double r2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
-    if (!(r2 > 0.0)) {
-      throw std::invalid_argument(
-          "a selected centre and partner occupy the same position");
+    double r;
+    if (std::isnormal(r2)) {
+      r = std::sqrt(r2);
+    } else {
+      // A representable separation can have a zero or infinite square.
+#ifdef SEAMS_HAS_RGSAFEMATH
+      seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
+      r = rgsafemath_blue_norm2(dr.data(), dr.size());
+#else
+      r = std::hypot(dr[0], dr[1], dr[2]);
+#endif
+      if (!(r > 0.0) || !std::isfinite(r)) {
+        throw std::invalid_argument(
+            "a selected centre and partner need a finite nonzero separation");
+      }
     }
-    const double r = std::sqrt(r2);
-    shell.push_back(
-        {r, {dr[0] / r, dr[1] / r, dr[2] / r}});
+    visit(r, dr);
   }
+}
+
+// Variance is invariant under translation. Subtract the first gap so a
+// nearly uniform sequence retains differences below one ulp of its mean.
+double gapVariance(std::vector<double> &radii, double outside) {
+  const std::size_t n = radii.size();
+  if (n == 1) {
+    return 0.0;
+  }
+  const double first = radii[1] - radii[0];
+  double largest = 0.0;
+  for (std::size_t i = 0; i < n; ++i) {
+    const double next = i + 1 < n ? radii[i + 1] : outside;
+    radii[i] = (next - radii[i]) - first;
+    largest = std::max(largest, std::abs(radii[i]));
+  }
+  // Bound the sum of squared deviations even for INT_MAX partners.
+  int exponent = 0;
+  if (largest > 0x1p490 || (largest > 0.0 && largest < 0x1p-490)) {
+    std::frexp(largest, &exponent);
+    for (double &d : radii) {
+      d = std::ldexp(d, -exponent);
+    }
+  }
+  double mean = 0.0, variance = 0.0;
+#ifdef SEAMS_HAS_RGSAFEMATH
+  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
+  if (rgsafemath_welford_variance_pop(radii.data(), n, &mean, &variance) != RGSAFEMATH_OK) {
+    throw std::runtime_error("cannot compute the LSI gap variance");
+  }
+#else
+  for (const double d : radii) {
+    mean += d;
+  }
+  mean /= static_cast<double>(n);
+  for (const double d : radii) {
+    variance += (d - mean) * (d - mean);
+  }
+  variance /= static_cast<double>(n);
+#endif
+  return exponent == 0 ? variance : std::ldexp(variance, 2 * exponent);
+}
+
+std::vector<RadialPartner> partnerShell(
+    const molSys::PointCloud<molSys::Point<double>, double> &cloud,
+    const gen::FracBox &box, int centre, const std::vector<int> &partners) {
+  std::vector<RadialPartner> shell;
+  shell.reserve(partners.size());
+  visitPartners(cloud, box, centre, partners, [&](double r, const auto &dr) {
+    shell.push_back({r, {dr[0] / r, dr[1] / r, dr[2] / r}});
+  });
   std::sort(shell.begin(), shell.end(),
             [](const RadialPartner &a, const RadialPartner &b) {
               return a.distance < b.distance;
@@ -153,32 +219,25 @@ std::vector<double> topoparam::localStructureIndex(
   const auto partnerAtoms = selectedAtoms(partners, n, "partner");
   const double nan = std::numeric_limits<double>::quiet_NaN();
   std::vector<double> result(centreAtoms.size(), nan);
+  std::vector<double> radii;
   for (std::size_t row = 0; row < centreAtoms.size(); ++row) {
-    const auto shell =
-        partnerShell(cloud, box, centreAtoms[row], partnerAtoms);
-    const auto outside =
-        std::upper_bound(shell.begin(), shell.end(), cutoff,
-                         [](double r, const RadialPartner &entry) {
-                           return r < entry.distance;
-                         });
-    // Shiratani-Sasai: N neighbours inside the cutoff give N gaps, the last
-    // one reaching the first neighbour beyond it.
-    const auto gaps = static_cast<std::size_t>(outside - shell.begin());
-    if (gaps == 0 || outside == shell.end()) {
+    radii.clear();
+    double outside = std::numeric_limits<double>::infinity();
+    // Shiratani-Sasai includes the gap to the closest partner beyond
+    // the cutoff. Other exterior distances cannot enter the variance.
+    visitPartners(cloud, box, centreAtoms[row], partnerAtoms,
+                  [&](double r, const auto &) {
+                    if (r <= cutoff) {
+                      radii.push_back(r);
+                    } else {
+                      outside = std::min(outside, r);
+                    }
+                  });
+    if (radii.empty() || !std::isfinite(outside)) {
       continue;
     }
-    double mean = 0.0;
-    for (std::size_t i = 0; i < gaps; ++i) {
-      mean += shell[i + 1].distance - shell[i].distance;
-    }
-    mean /= static_cast<double>(gaps);
-    double variance = 0.0;
-    for (std::size_t i = 0; i < gaps; ++i) {
-      const double delta =
-          shell[i + 1].distance - shell[i].distance - mean;
-      variance += delta * delta;
-    }
-    result[row] = variance / static_cast<double>(gaps);
+    std::sort(radii.begin(), radii.end());
+    result[row] = gapVariance(radii, outside);
   }
   return result;
 }
