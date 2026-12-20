@@ -201,6 +201,39 @@ The tetrahedron template passes 346 molecules, 8 of them in the
 disagreeing set.
 Mean ~q6~ is 0.527 and 0.511.
 
+* Comparing the two surface estimates
+
+The nucleus CSV and the C++ interface test use different estimators.
+Both use the same frame and Gaussian width. Their sampling grids,
+density references and definitions of width differ.
+
+The Python report measures individual rays. A midpoint can exist
+on a profile that never reaches 10% of the density at the origin.
+Such a ray contributes a radius and no density width. In the example
+above, the 288 midpoint crossings include 114 rising crossings.
+The profile check covers missing levels, interpolation and a plateau
+where the crystal fraction is 0.5 from 3.75 to 4.75 angstroms.
+The radius uses the outer edge. Run the check from the source root
+with ~uv run --python 3.12 tests/nucleus_profile_selftest.py~.
+It reports three tests and ~OK~.
+
+The C++ driver samples 12 polar angles and 24 azimuths at intervals
+of 0.5 angstroms along a ray. It keeps atoms within three Gaussian
+widths of a sample. All rays share one threshold halfway between the
+mean inner and outer densities. Only the first downward crossing
+counts. On the same frame, 280 rays cross at a mean radius of 5.49
+angstroms. The density width is 3.52 angstroms on the profile
+averaged at fixed offsets from those crossings. Its levels refer to
+the difference between the peak and the outer tail of that profile.
+
+~SEAMS_SUM~ selects the reductions for the crystal center, the
+density at each sample, and the profile means. ~SEAMS_PRODUCT~
+selects the mean square calculation for the spread of the radii.
+For ordinary orthorhombic cells the driver groups twelve consecutive
+samples. A sphere centered halfway along this segment covers the
+cutoff sphere of every sample. Each sample still applies its own
+cutoff in the input atom order.
+
 * Confined ice
 
 The frameworks are ideal oxygen sites at a nearest-neighbour
@@ -294,6 +327,16 @@ The difference is the 2015 rate minus the OVITO rate on the same
 seed, resampled by the shared seed index.
 It excludes zero when those two percentiles lie on the same side of
 zero.
+
+The C++ growth fit centers both axes relative to the midpoint of
+their ranges. For example, four successive timestamps starting at
+~2^52~ have a mean halfway between two representable times. Their
+offsets retain that half step. Populations 0, 2, 4 and 6 give a
+slope of 2 per time unit. ~SEAMS_SUM~ selects the offset means and
+~SEAMS_PRODUCT~ selects the covariance and squared time deviation.
+The C++ bootstrap uses the chosen sum for both the sample and each
+draw. It finds the adjacent ranks for each percentile by partial
+selection.
 
 The thickness below is the ice slab on that fixed-volume cell.
 It is the sum of the two fronts.

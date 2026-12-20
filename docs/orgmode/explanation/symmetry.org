@@ -123,6 +123,20 @@ recovery is one pass over the atoms left unmatched. It tries an atom
 that already has three crystal neighbours, and on that pass four
 eclipsed arms can be ice Ih.
 
+** Comparing rotations
+
+A unit quaternion and its negative represent one rotation. For
+orientation comparisons the engine takes the acute angle between
+the two quaternion axes and doubles it. Thus two copies of a quarter
+turn have distance zero, and a quarter turn compared with the
+identity has distance 90 degrees. The result lies between 0 and 180
+degrees. A zero quaternion or a nonfinite component gives ~NaN~.
+
+With rgsafemath the calculation uses ~rgsafemath_acute_angle_rad~.
+The two chord lengths retain small angular differences that can
+vanish when a dot product rounds to one. The fit residual still
+measures differences between the rotated points.
+
 * Cages, rings, and the other codes
 
 The in-tree matcher uses the bond graph to pair the atoms in a cage
