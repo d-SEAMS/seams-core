@@ -74,9 +74,9 @@ P1, P2, P3 = (bump(CURRENT, step) for step in (1, 2, 3))
 # cog.outl(f'NEXT_SERIES = "{major}.{minor + 1}"')
 # cog.outl(f'NEXT_MAJOR = "{major + 1}.0.0"')
 # ]]]
-BASE = "2.18.0"
-PREV_BASE = "2.17.0"
-NEXT_SERIES = "2.19"
+BASE = "2.19.0"
+PREV_BASE = "2.18.0"
+NEXT_SERIES = "2.20"
 NEXT_MAJOR = "3.0.0"
 # [[[end]]]
 FIRST_P1 = "The {} control fix is sourced from changelog.d/{}.".format(P1, P1)

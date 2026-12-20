@@ -10,6 +10,63 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.19.0] - 2026-12-19
+
+### Added
+
+- `SEAMS_PRODUCT=repro` computes real and complex dot products with a single
+  rounding per component, including cancelling products outside the binary64
+  range. It requires rgsafemath 0.7.0 or newer.
+
+### Changed
+
+- CHILL and CHILL+ apply the selected summation and dot product to the same
+  seven real harmonics in row, CSR, fused and distributed calculations.
+  Compensated reductions keep the SIMD polynomial evaluation and avoid
+  reconstructing neighbour rows from CSR indices. A four-bond shell uses
+  one SIMD batch and accumulates its four Dot2 correlations together.
+- Meson requires rgsafemath by default. Use
+  `-Dwith_rgsafemath=disabled` for a standalone control or
+  `-Dwith_rgsafemath=auto` for optional discovery.
+- Nix supplies rgsafemath 0.9.0 and LinkCell 0.8.7 with their locked Cargo
+  dependencies and enables the arithmetic backend in offline builds.
+- Offline source builds, Linux archives, the libseams recipe and the Julia
+  binary recipe require rgsafemath. Binary packages include its MIT licence.
+- Ozaki-I keeps short products on the stack and reuses symmetric slice
+  products for squared harmonic norms. The certificate uses the full
+  pairwise sum.
+- Packed Dot2 matrix products use the rgsafemath matrix kernel. Products with
+  padding or error bounds share a single transpose. Finite means avoid copying
+  the input when every value is finite.
+- Pairwise Steinhardt sums process adjacent bonds together on short
+  shells. Product modes that the OpenMP target cannot evaluate run on the
+  host.
+- Steinhardt order parameters respect the selected sums and products for
+  degree twelve and masked rows. Sphericart normalisation visits each bond
+  once. Degrees four and six retain their batched harmonic evaluation for
+  compensated sums.
+- The dense and sparse ring joins share the rgsafemath error-free transforms.
+  Stored ring counts and ring participation use ordered compensated sums.
+  Value-only queries avoid allocating the gradient buffers.
+- The engine wrap pins rgsafemath 0.9.0. Check the resolved version with
+  `pkg-config --variable=rgsafemath_version seams` and the selected product
+  and reduction modes with `seams --features`.
+- The four-neighbour Q6 correlation reuses each neighbour list and harmonic
+  norm. Both passes honour the selected product and summation methods.
+- The install, CLI and API guides explain backend discovery and how to
+  choose product and reduction modes for each process.
+
+### Fixed
+
+- Absolute orientation uses scaled norms for the scale factor and RMSD.
+  The centroid follows the selected sum, and covariance products read
+  contiguous columns without copying each pair. Polar angles retain small
+  transverse displacements near the poles and scale extreme bond vectors.
+- The `seams-core` pkg-config file exports the engine's Eigen alignment and threading settings. A consumer can release a matrix returned by the orientation routines even when the engine targets a wider SIMD instruction set.
+- The standalone Dot2 calculation accumulates product and sum residuals
+  together. Cancellation tests use the same result with either backend.
+
+
 ## [2.18.8] - 2026-12-19
 
 ### Changed

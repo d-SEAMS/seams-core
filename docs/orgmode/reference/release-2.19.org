@@ -1,0 +1,8 @@
+#+TITLE: 2.19.0 release notes
+#+OPTIONS: toc:nil num:nil
+
+These notes describe the user-visible changes in this release.
+
+#+begin_export rst
+.. include:: release-2.19-notes.rst
+#+end_export
