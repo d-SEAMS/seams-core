@@ -15,6 +15,7 @@
 
 #include <cpu_features.hpp>
 #include <local_symmetry.hpp>
+#include <ozaki.hpp>
 #include <region_errors.hpp>
 #include <shell_hot.hpp>
 
@@ -1209,32 +1210,38 @@ double shapeMeasure(const Eigen::MatrixXd &environment) {
   }
   const Eigen::MatrixXd &ref = idealShell(hit.kind);
   const int n = static_cast<int>(ref.rows());
-  double gp = 0.0;
-  double gq = 0.0;
-  double dot = 0.0;
-  Eigen::Vector3d cf = Eigen::Vector3d::Zero();
-  Eigen::Vector3d cm = Eigen::Vector3d::Zero();
-  for (int i = 0; i < n; i++) {
-    cf += ref.row(i).transpose();
-    const int j = hit.permutation[static_cast<size_t>(i)];
-    cm += environment.row(j).transpose();
+  const auto sum = seams::product::reduction();
+  const auto product = seams::product::mode();
+  using Shell = Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::ColMajor, kMaxN, 3>;
+  Shell fixed = ref;
+  Shell mobile(n, 3);
+  // Work relative to a site in the shell to keep a common translation
+  // out of the centroid sums. The permutation pairs rows of the two shells.
+  const auto origin = environment.row(hit.permutation.front());
+  for (int i = 0; i < n; ++i) {
+    mobile.row(i) = environment.row(hit.permutation[static_cast<std::size_t>(i)]) - origin;
   }
-  cf /= static_cast<double>(n);
-  cm /= static_cast<double>(n);
-  for (int i = 0; i < n; i++) {
-    const Eigen::Vector3d p = ref.row(i).transpose() - cf;
-    const int j = hit.permutation[static_cast<size_t>(i)];
-    const Eigen::Vector3d q = hit.rotation * (environment.row(j).transpose() - cm);
-    gp += p.squaredNorm();
-    gq += q.squaredNorm();
-    dot += p.dot(q);
+  for (int k = 0; k < 3; ++k) {
+    fixed.col(k).array() -= seams::product::reduce(fixed.col(k).data(), n, sum) / n;
+    mobile.col(k).array() -= seams::product::reduce(mobile.col(k).data(), n, sum) / n;
   }
+  Shell rotated(n, 3);
+  rotated.noalias() = mobile * hit.rotation.transpose();
+  const auto dot = [n, product](const Shell &a, const Shell &b) {
+    return seams::product::realDotValue(a.data(), b.data(), 3 * n, product);
+  };
+  const double gp = dot(fixed, fixed);
+  const double gq = dot(rotated, rotated);
   if (!(gp > 0.0) || !(gq > 0.0)) {
     return 100.0;
   }
-  const double scale = dot / gq;
-  const double residual = gp - 2.0 * scale * dot + scale * scale * gq;
-  return 100.0 * std::max(0.0, residual) / gp;
+  const double scale = dot(fixed, rotated) / gq;
+  // Subtract the fitted coordinates before squaring. Differences of
+  // whole-shell powers erase small departures from an ideal template.
+  for (int i = 0; i < 3 * n; ++i) {
+    rotated.data()[i] = std::fma(-scale, rotated.data()[i], fixed.data()[i]);
+  }
+  return 100.0 * dot(rotated, rotated) / gp;
 }
 
 // Even permutations of four bonds: the rotation group of the tetrahedron.
