@@ -1000,7 +1000,9 @@ static void classifyBondsReal(
   const int keepMax = rule.coordinationNumber;
   const BondDisplacement displacement(yCloud);
 
+#ifdef SEAMS_HAS_OPENMP
   const bool wide = useBondTeam(nop);
+#endif
   int maxId = 0;
   if (csrOff == nullptr) {
 #ifdef SEAMS_HAS_OPENMP
@@ -3575,7 +3577,9 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
   seams::prepareCompute();
   [[maybe_unused]] const seams::TeamWidth team(yCloud.nop);
   const int nop = yCloud.nop;
-  [[maybe_unused]] const bool wide = useBondTeam(nop);
+#ifdef SEAMS_HAS_OPENMP
+  const bool wide = useBondTeam(nop);
+#endif
   const int keepMax = rule.coordinationNumber;
   order.keepMax = keepMax;
   const int qn = std::max(nop, 0) * kRealL3;
