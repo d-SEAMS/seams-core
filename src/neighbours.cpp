@@ -1531,6 +1531,21 @@ bool stageLinkcell(const molSys::PointCloud<molSys::Point<double>, double> &yClo
   return true;
 }
 
+// A cutoff expressed in water units can put an entire dense frame into
+// one bin. For the unmasked four-neighbour walk, aim for two sites per
+// bin in a cube. The longest edge bounds the other two bin counts and
+// 256^3 is LinkCell's mesh limit. The hint only sets the initial mesh.
+double fourNeighbourEdge(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
+                         int k, const int *mask, double hint) {
+  if (k != 4 || mask != nullptr || cloud.box.size() != 3 || !std::isfinite(hint)) {
+    return hint;
+  }
+  const double longest = std::max({cloud.box[0], cloud.box[1], cloud.box[2]});
+  const double bins = std::min(256.0, std::cbrt(0.5 * cloud.nop));
+  const double edge = longest / bins;
+  return edge > 0.0 ? std::min(hint, edge) : hint;
+}
+
 // Writes n*k cloud indices, nearest first, unused slots -1. Throws
 // linkcell::Error when the search fails.
 void nominateByLinkcell(
@@ -1551,6 +1566,7 @@ void nominateByLinkcell(
   }
   const linkcell::Cell cell =
       nneigh::lammpsBoxToLinkcell(yCloud.box, yCloud.boxLow);
+  cellHint = fourNeighbourEdge(yCloud, k, maskPtr, cellHint);
   seams::withTeamAsleep(seams::teamWidth(), [&] {
     linkcell::knearest_into(xyz.data(), static_cast<std::size_t>(n), cell,
                             static_cast<std::size_t>(k), nom.data(), nom.size(),
@@ -1915,7 +1931,8 @@ void nneigh::kNearestCsr(const molSys::PointCloud<molSys::Point<double>, double>
   }
   linkcell::knearest_csr(xyz.data(), static_cast<std::size_t>(n),
                          nneigh::lammpsBoxToLinkcell(yCloud.box, yCloud.boxLow),
-                         static_cast<std::size_t>(k), mutual, offsets, cols, maskPtr, hint);
+                         static_cast<std::size_t>(k), mutual, offsets, cols, maskPtr,
+                         fourNeighbourEdge(yCloud, k, maskPtr, hint));
 }
 
 void nneigh::kNearestPacked(
