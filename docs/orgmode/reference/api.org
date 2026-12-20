@@ -19,10 +19,10 @@ One engine (~libyodaLib~). Flags live on
 | Language ABI | this repo (~libseams_lang~, ~bindings/cxx/seams_lang.h~) | ~seams_frame_read~ |
 | Python | [[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]] (~import pydseams~) | ~pydseams.read(...)~ returns ~pydseams.Frame~ |
 | Lua | [[https://github.com/d-SEAMS/yodaStruct][yodaStruct]] | ~require("dseams")~ |
-| Rust | [[https://github.com/d-SEAMS/dseams-rs][dseams]] | ~seams::System::new()~ |
-| Fortran | [[https://github.com/d-SEAMS/dseams-fortran][dseams]] (~use seams~) | ~frame = new_frame()~ |
-| R | [[https://github.com/d-SEAMS/dseams-r][dseams]] | ~dseams::read_frame(...)~ |
-| Julia | [[https://github.com/d-SEAMS/Dseams.jl][Dseams]] | ~Dseams.read_frame(...)~ |
+| Rust | [[https://github.com/d-SEAMS/dseams-rs][dseams crate]] | ~seams::System::new()~ |
+| Fortran | [[https://github.com/d-SEAMS/dseams-fortran][dseams fpm package]] (~use seams~) | ~frame = new_frame()~ |
+| R | [[https://github.com/d-SEAMS/dseams-r][dseams R package]] | ~dseams::read_frame(...)~ |
+| Julia | [[https://github.com/d-SEAMS/Dseams.jl][Dseams.jl]] | ~Dseams.read_frame(...)~ |
 
 Each binding uses the arithmetic compiled into its engine. A bundled
 engine can differ from the one on the shell path. Choose the product
