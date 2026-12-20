@@ -225,14 +225,17 @@ void soapOne(const Cloud &yCloud, const gen::FracBox &frame, int iatom,
   }
   const auto stride = static_cast<std::size_t>((lMax + 1) * (lMax + 1));
   const auto radial = static_cast<std::size_t>(nMax);
+  const auto productMode = seams::product::mode();
   const auto sum = seams::product::reduction();
-  const bool direct = sum == seams::product::Reduction::Left;
+  // Plain FP64 follows the term-by-term expansion. For every other policy
+  // the reduction consumes rounded coefficients, independent of FMA support.
+  const bool direct = productMode == seams::product::Mode::Fp64 &&
+                      sum == seams::product::Reduction::Left;
   std::vector<std::complex<double>> coeff(radial * stride);
   std::vector<std::complex<double>> angular(stride), ylm;
   angular[0] = 0.5 / std::sqrt(std::numbers::pi);
   ylm.reserve(static_cast<std::size_t>(2 * lMax + 1));
-  // A nonsequential reduction needs the individual contributions. Store the
-  // two factors per neighbour, without materialising their outer product.
+  // Store two factors per neighbour without materialising their outer product.
   std::vector<std::complex<double>> fields;
   std::vector<double> weights;
   auto addNeighbour = [&](const Vec3 &d) {
@@ -293,7 +296,6 @@ void soapOne(const Cloud &yCloud, const gen::FracBox &frame, int iatom,
   }
 
   std::size_t slot = 0;
-  const auto productMode = seams::product::mode();
   const auto levels = static_cast<std::size_t>(lMax) + 1;
   for (std::size_t n = 0; n < radial; ++n) {
     for (std::size_t np = n; np < radial; ++np) {
