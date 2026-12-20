@@ -6879,7 +6879,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: Evaluate Smooth Overlap of Atomic Positions (SOAP) power spectra (and optional analytic Cartesian Jacobians when built with rgdesc).
 
-When built with `SEAMS_HAS_RGDESC`, delegates to the `rgdesc` C ABI so both per-atom SOAP vectors and exact analytic Jacobians are computed in Rust with full periodic minimum-image support. Without `SEAMS_HAS_RGDESC`, evaluates values using the built-in `chill::soapSpectrumAll` backend (`jacobian` must be NULL). Pass `values == NULL` to query `dim_out` (`*dim_out` is the per-atom SOAP dimension) without computing descriptors.
+When built with `SEAMS_HAS_RGDESC`, delegates to the `rgdesc` C ABI so both per-atom SOAP vectors and exact analytic Jacobians are computed in Rust with full periodic minimum-image support. Without `SEAMS_HAS_RGDESC`, a single channel includes every atom type. Its radial Gaussians have centres (k + 0.5) * cutoff / n_max and weights exp(-((r-centre)/sigma)^2). Each atom has n_max * (n_max + 1) / 2 * (l_max + 1) entries in order (k, k', l), with k <= k' and l varying fastest. This built-in backend requires a periodic cell and a NULL Jacobian. Pass `values == NULL` to query `dim_out` (`*dim_out` is the per-atom SOAP dimension) without computing descriptors.
 
 ```c
 seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double cutoff, double sigma, double *values, size_t values_cap, double *jacobian, size_t jacobian_cap, size_t *dim_out);

@@ -253,7 +253,17 @@ For two radial functions and degree zero, the entries are ~(0,0)~,
 ~(0,1)~ and ~(1,1)~. The C++ functions ~chill::soapSpectrum~ and
 ~chill::soapSpectrumAll~ return the full square for compatibility
 with Python and Lua. Their radial width is the cutoff divided by the
-number of radial functions.
+number of radial functions. The built-in engine applies ~SEAMS_SUM~
+separately to each real and imaginary coefficient across neighbours.
+~SEAMS_PRODUCT~ chooses the contraction over the magnetic components.
+The power spectrum only uses the real part of that product.
+
+For archived runs from the 2.19.0 tag, the built-in C function used
+the full square's first entries and a fixed radial width. With two
+radial functions it repeated ~(1,0)~ in place of ~(1,1)~. Recompute
+those C results with the corrected implementation. The Python and Lua
+interfaces expose the full square. The optional rgdesc backend has
+its own species channels and normalisation.
 
 * Certified floating-point arithmetic via rgsafemath
 
