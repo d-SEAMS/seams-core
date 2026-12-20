@@ -180,7 +180,7 @@ averages \(q=0\) for every \(N\).
 Both conventions return quiet NaN when fewer than four neighbours are
 available.
 
-In [[https://github.com/d-SEAMS/seams-core/commit/49f33040f][builds with selectable tetrahedral arithmetic]], ~SEAMS_PRODUCT~
+In 2.19.1, ~SEAMS_PRODUCT~
 controls the three-component dot product between unit bond vectors.
 ~SEAMS_SUM~ controls the sum of the squared angular terms. Set both
 variables before loading a binding. For example, ~dot2~ with ~repro~
@@ -209,9 +209,21 @@ before applying Welford's algorithm. This leaves the variance unchanged
 and preserves small differences when the gaps are almost equal.
 
 The stable C entries are ~seams_tetrahedral_order~ and ~seams_lsi~.
-~seams_frame_tetrahedral~ and ~seams_frame_lsi~ are the language ABI consumed
-by Python.  A null selection with length zero means every frame atom; output
-order follows centre-selection order.
+The corresponding language ABI entries are ~seams_frame_tetrahedral~
+and ~seams_frame_lsi~. A null selection with length zero means every
+frame atom. Output order follows centre-selection order.
+
+The Python frame methods use ~topoparam::localWaterOrder~ to evaluate
+all sites in a periodic frame. ~Frame.tetrahedral_q~ takes the four
+closest sites and reports NaN if the fourth lies beyond the cutoff or
+a bond has zero length. Pass ~cutoff=None~ to omit the distance limit.
+The selected product and sum apply to all six angular terms.
+
+For ~Frame.local_structure_index~ a radius equal to the cutoff counts
+as exterior. In the C API it counts as interior. With radii 1, 2, 3
+and 4.5 and cutoff 3, Python uses the two gaps 1 and 1. The C API
+includes the gap 1.5 as well. The engine uses the same population
+variance calculation for both selections.
 
 The face-edge window is the same string on the fronts that take it.
 The default is ~2.65,3.15~ in the coordinate units of the file.
