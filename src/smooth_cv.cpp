@@ -501,6 +501,40 @@ void pushCycle(std::vector<int> &atoms, int root, const Arc &a, const Arc &b, bo
 constexpr std::size_t kMaxStoredRingAtoms =
     static_cast<std::size_t>(std::numeric_limits<int>::max());
 
+// Three-edge paths with the same endpoints form a six-ring if their two
+// interior vertices are disjoint. For a fixed path, each of its two
+// vertices can occupy either interior position in a conflicting path,
+// with at most degree choices for the other position. The 4*degree
+// bound includes the path itself. Each disjoint pair occurs twice.
+bool sixRingsExceedBudget(const std::vector<Arc> &arcs, const std::vector<int> &order,
+                          int degree, std::int64_t remaining) {
+  const std::int64_t conflicts = 4LL * degree;
+  std::size_t end = order.size();
+  while (end > static_cast<std::size_t>(conflicts)) {
+    const Arc &last = arcs[static_cast<std::size_t>(order[end - 1])];
+    if (last.len != 3) {
+      break;
+    }
+    std::size_t begin = end - 1;
+    while (begin > 0) {
+      const Arc &prev = arcs[static_cast<std::size_t>(order[begin - 1])];
+      if (prev.len != 3 || prev.end != last.end) {
+        break;
+      }
+      --begin;
+    }
+    const auto paths = static_cast<std::int64_t>(end - begin);
+    if (paths > conflicts) {
+      remaining -= saturatingMul(paths, paths - conflicts) / 2;
+      if (remaining < 0) {
+        return true;
+      }
+    }
+    end = begin;
+  }
+  return false;
+}
+
 // Every simple cycle of length 3..maxRing, once, from its lowest-index atom.
 // The two arcs are vertex-disjoint paths of length at most floor(maxRing/2).
 void enumerateCycles(Topology &topo, std::vector<int> &flatOff, std::vector<int> &flatAtoms) {
@@ -619,6 +653,15 @@ void enumerateCycles(Topology &topo, std::vector<int> &flatOff, std::vector<int>
       }
       return a.first < b.first;
     });
+    // Preserve the first refusal, including its root and diagnostic. A
+    // frame-wide offset overflow can take precedence over the root limit.
+    if (maxRing == 6 &&
+        topo.ringBudget <= static_cast<std::int64_t>((kMaxStoredRingAtoms - flatAtoms.size()) / 6) &&
+        sixRingsExceedBudget(arcs, order, degree, topo.ringBudget)) {
+      topo.maxRootRings = static_cast<int>(topo.ringBudget);
+      topo.maxRootRingAtom = root;
+      fail(true, topo.ringBudget, root);
+    }
     int born = 0;
     auto emit = [&](const Arc &a, const Arc &b, bool odd) {
       if (static_cast<std::int64_t>(born) >= topo.ringBudget) {
