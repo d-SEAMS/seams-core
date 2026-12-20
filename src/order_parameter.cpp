@@ -14,8 +14,10 @@
 
 #include <order_parameter.hpp>
 #include <generic.hpp>
+#include <linkcell.hpp>
 #include <neighbours.hpp>
 #include <ozaki.hpp>
+#include <thread_team.hpp>
 
 #ifdef SEAMS_HAS_RGSAFEMATH
 #include <citations_registry.hpp>
@@ -181,6 +183,112 @@ void selectNearestFour(std::vector<RadialPartner> &shell) {
 }
 
 } // namespace
+
+void topoparam::localWaterOrder(std::span<const double> xyz,
+                                const std::array<double, 9> &cell,
+                                WaterOrder measure, double cutoff,
+                                std::span<double> result) {
+  const std::size_t n = result.size();
+  const bool angles = measure == WaterOrder::Tetrahedral;
+  if (xyz.size() % 3 != 0 || xyz.size() / 3 != n ||
+      n > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+    throw std::invalid_argument("local water order needs three coordinates per site");
+  }
+  if (!(cutoff > 0.0) || (!angles && !std::isfinite(cutoff))) {
+    throw std::invalid_argument("invalid local water order cutoff");
+  }
+  molSys::PointCloud<molSys::Point<double>, double> geometry;
+  const auto &[ox, oy, oz, lx, ly, lz, xy, xz, yz] = cell;
+  if (!nneigh::setBoxFromLammpsEdges(geometry.box, geometry.boxLow,
+                                     ox, oy, oz, lx, ly, lz, xy, xz, yz)) {
+    throw std::invalid_argument("local water order requires a periodic cell");
+  }
+  std::fill(result.begin(), result.end(), std::numeric_limits<double>::quiet_NaN());
+  if (n < (angles ? 5U : 3U)) {
+    return;
+  }
+  const auto box = gen::makeFracBox(geometry);
+  const auto lattice = nneigh::lammpsBoxToLinkcell(geometry.box, geometry.boxLow);
+  const auto displacement = [&](std::size_t i, std::size_t j) {
+    return gen::exactDelta(box, xyz[3 * j], xyz[3 * j + 1], xyz[3 * j + 2],
+                           xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]);
+  };
+
+  // Keep a bounded set of candidates per centre. For a dense shell only
+  // the rows lacking an exterior partner need a scan of the full frame.
+  const std::size_t k = angles ? 4 : std::min<std::size_t>(n - 1, 12);
+  if (n > std::vector<double>().max_size() / k) {
+    throw std::length_error("local water order exceeds the neighbour buffer");
+  }
+  std::vector<int> indices(n * k);
+  std::vector<double> squared(n * k);
+  const seams::PinSession placed;
+  seams::prepareCompute();
+  lc_set_threads(seams::poolFor(static_cast<int>(n)));
+  seams::withTeamAsleep(seams::teamWidth(), [&] {
+    linkcell::knearest_into(xyz.data(), n, lattice, k, indices.data(),
+                            indices.size(), nullptr, 0.0, squared.data());
+  });
+
+  if (angles) {
+    const auto product = seams::product::mode();
+    const auto reduction = seams::product::reduction();
+    for (std::size_t i = 0; i < n; ++i) {
+      std::array<RadialPartner, 4> shell;
+      std::size_t j = 0;
+      for (; j < shell.size(); ++j) {
+        const auto slot = i * k + j;
+        if (indices[slot] < 0 || !(squared[slot] > 0.0) ||
+            squared[slot] > cutoff * cutoff) {
+          break;
+        }
+        const auto dr = displacement(i, static_cast<std::size_t>(indices[slot]));
+        const double r = std::sqrt(dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2]);
+        if (!(r > 0.0) || !std::isfinite(r)) {
+          break;
+        }
+        shell[j] = {r, {dr[0] / r, dr[1] / r, dr[2] / r}};
+      }
+      if (j == shell.size()) {
+        result[i] = tetrahedron(shell.data(), product, reduction);
+      }
+    }
+    return;
+  }
+
+  std::vector<double> radii;
+  for (std::size_t i = 0; i < n; ++i) {
+    radii.clear();
+    double outside = std::numeric_limits<double>::infinity();
+    for (std::size_t j = 0; j < k; ++j) {
+      const double r = std::sqrt(squared[i * k + j]);
+      if (!(r < cutoff)) {
+        outside = r;
+        break;
+      }
+      radii.push_back(r);
+    }
+    if (radii.size() == k && k < n - 1) {
+      radii.clear();
+      for (std::size_t j = 0; j < n; ++j) {
+        if (i == j) {
+          continue;
+        }
+        const auto dr = displacement(i, j);
+        const double r = std::sqrt(dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2]);
+        if (r < cutoff) {
+          radii.push_back(r);
+        } else {
+          outside = std::min(outside, r);
+        }
+      }
+      std::sort(radii.begin(), radii.end());
+    }
+    if (!radii.empty() && std::isfinite(outside)) {
+      result[i] = gapVariance(radii, outside);
+    }
+  }
+}
 
 std::vector<double> topoparam::tetrahedralOrder(
     const molSys::PointCloud<molSys::Point<double>, double> &cloud,

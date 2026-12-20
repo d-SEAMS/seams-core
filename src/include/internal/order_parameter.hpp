@@ -23,6 +23,7 @@
 #include <iterator>
 #include <cmath>
 #include <memory>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -34,6 +35,18 @@
 #include <seams_output.hpp>
 
 namespace topoparam {
+
+//! Four nearest bonds limited by a radius, or radial gaps through the
+//! first neighbour at or beyond a strict cutoff.
+enum class WaterOrder { Tetrahedral, GapVariance };
+
+//! Evaluate one value per site in a flat Cartesian frame. The cell is
+//! (ox,oy,oz,lx,ly,lz,xy,xz,yz) with edge lengths, not dump-bound spans.
+//! A positive infinite cutoff permits four bonds at any distance.
+//! Missing shells and coincident tetrahedral neighbours give quiet NaN.
+void localWaterOrder(std::span<const double> xyz,
+                     const std::array<double, 9> &cell, WaterOrder measure,
+                     double cutoff, std::span<double> result);
 
 //! Neighbour convention for the Errington-Debenedetti tetrahedral order.
 enum class TetrahedralNeighbours {
