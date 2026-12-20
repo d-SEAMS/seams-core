@@ -1144,6 +1144,8 @@ SEAMS_API seams_status seams_q6bar(seams_system *sys, double cutoff, int type,
  * Errington-Debenedetti factor 3/8, and ignores cutoff. WITHIN_CUTOFF uses
  * every selected partner at or inside cutoff. In both modes a centre with
  * fewer than four neighbours receives quiet NaN.
+ * SEAMS_PRODUCT controls the direction dot products. SEAMS_SUM
+ * controls the sum of squared angular terms.
  *
  * @param sys Frame handle.
  * @param centres Centre indices, or NULL when n_centres is zero.
@@ -1175,7 +1177,7 @@ SEAMS_API seams_status seams_tetrahedral_order(
  * @brief Local Structure Index for arbitrary selections.
  *
  * Shiratani-Sasai index. For each centre, selected-partner distances are
- * sorted, r_1 < ... < r_N <= cutoff < r_{N+1}. The result is the population
+ * sorted, r_1 <= ... <= r_N <= cutoff < r_{N+1}. The result is the population
  * variance of the N gaps r_{i+1} - r_i, i = 1..N; the last gap reaches the
  * first partner beyond cutoff. A centre with no partner inside cutoff, or
  * none beyond it, receives quiet NaN.

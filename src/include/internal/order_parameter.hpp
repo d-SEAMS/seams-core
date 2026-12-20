@@ -55,7 +55,7 @@ std::vector<double> tetrahedralOrder(
     TetrahedralNeighbours convention, double cutoff);
 
 //! Shiratani-Sasai Local Structure Index for selected centres and partners.
-//! With sorted distances r_1 < ... < r_N <= cutoff < r_{N+1}, LSI is the
+//! With sorted distances r_1 <= ... <= r_N <= cutoff < r_{N+1}, LSI is the
 //! population variance of the N gaps r_{i+1} - r_i. No partner inside the
 //! cutoff, or none beyond it, is quiet NaN.
 std::vector<double> localStructureIndex(

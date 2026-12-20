@@ -178,11 +178,19 @@ For \(N=4\) this is the Errington--Debenedetti factor \(3/8\), and
 uncorrelated directions each term averages \(4/9\), so an ideal gas
 averages \(q=0\) for every \(N\).
 Both conventions return quiet NaN when fewer than four neighbours are
-available; they never substitute zero.
+available.
 
-~topoparam::localStructureIndex~ is the Shiratani--Sasai index.  It sorts
-selected-partner distances so that
-\(r_1<\dots<r_N\le r_c<r_{N+1}\), takes the \(N\) gaps
+In [[https://github.com/d-SEAMS/seams-core/commit/49f33040f][builds with selectable tetrahedral arithmetic]], ~SEAMS_PRODUCT~
+controls the three-component dot product between unit bond vectors.
+~SEAMS_SUM~ controls the sum of the squared angular terms. Set both
+variables before loading a binding. For example, ~dot2~ with ~repro~
+compensates each dot product and accumulates the terms reproducibly.
+The 2.19.0 release uses binary64 and a left fold for this calculation.
+The neighbour selection rule is independent of both settings.
+
+~topoparam::localStructureIndex~ is the Shiratani--Sasai index.
+It sorts the radii inside the cutoff and retains the nearest exterior
+radius. For \(r_1\le\dots\le r_N\le r_c<r_{N+1}\), it takes the \(N\) gaps
 \(\Delta_i=r_{i+1}-r_i\) for \(i=1,\dots,N\), and returns their population
 variance
 
@@ -192,6 +200,13 @@ I = \frac{1}{N}\sum_{i=1}^{N}\left(\Delta_i-\bar\Delta\right)^2 .
 
 The last gap reaches the first partner beyond the cutoff.  A centre with no
 partner inside the cutoff, or none beyond it, returns quiet NaN.
+Tied radii contribute zero gaps. For example, the radii 1, 1, 2, 3
+and 5 with cutoff 2 give the gaps 0, 1 and 1. Their population
+variance is 2/9. The radius 5 has no effect.
+
+The [[https://github.com/d-SEAMS/seams-core/commit/f954826b0][rgsafemath implementation]] subtracts the first gap from every gap
+before applying Welford's algorithm. This leaves the variance unchanged
+and preserves small differences when the gaps are almost equal.
 
 The stable C entries are ~seams_tetrahedral_order~ and ~seams_lsi~.
 ~seams_frame_tetrahedral~ and ~seams_frame_lsi~ are the language ABI consumed
