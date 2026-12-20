@@ -14,6 +14,7 @@
 
 #include <order_parameter.hpp>
 
+#include <cpu_features.hpp>
 #include <franzblau.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
@@ -545,11 +546,8 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
   std::vector<int> used;
   Acc acc;
 #ifdef SEAMS_COVERAGE_AVX512
-  const bool use_avx = __builtin_cpu_supports("avx512f");
-#else
-  const bool use_avx = false;
+  const bool use_avx = seams::cpu::simdKernelsAllowed() && seams::cpu::features().avx512f;
 #endif
-  (void)use_avx;
 
   auto at = [&](int src, int v) -> V3 {
     if (!have[static_cast<std::size_t>(v)]) {
