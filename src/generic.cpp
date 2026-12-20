@@ -233,22 +233,31 @@ double gen::angDistDegQuaternions(std::vector<double> quat1,
   // the acute angle between the quaternion axes.
 #ifdef SEAMS_HAS_RGSAFEMATH
   seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
-  const double angle = rgsafemath_acute_angle_rad(quat1.data(), quat2.data(), 4);
+  const double acute = rgsafemath_acute_angle_rad(quat1.data(), quat2.data(), 4);
+  if (acute >= 0x1p-500) {
+    return acute * (360.0 / gen::pi);
+  }
+  // A chord can be representable even when squaring its components
+  // underflows. Use scaled norms on both normalized chords in that case.
+  const auto norm = [](const std::vector<double> &q) {
+    return rgsafemath_blue_norm2(q.data(), q.size());
+  };
 #else
   const auto norm = [](const std::vector<double> &q) {
     return std::hypot(std::hypot(q[0], q[1]), std::hypot(q[2], q[3]));
   };
+#endif
   const double a = norm(quat1);
   const double b = norm(quat2);
-  double diff = 0.0;
-  double sum = 0.0;
   for (std::size_t i = 0; i < 4; ++i) {
     const double u = quat1[i] / a;
     const double v = quat2[i] / b;
-    diff = std::hypot(diff, u - v);
-    sum = std::hypot(sum, u + v);
+    quat1[i] = u - v;
+    quat2[i] = u + v;
   }
-  const double angle = 2.0 * std::atan2(std::min(diff, sum), std::max(diff, sum));
-#endif
+  const double diff = norm(quat1);
+  const double sum = norm(quat2);
+  const double chord = std::min(diff, sum);
+  const double angle = chord < 0x1p-500 ? chord : 2.0 * std::atan2(chord, std::max(diff, sum));
   return angle * (360.0 / gen::pi);
 }
