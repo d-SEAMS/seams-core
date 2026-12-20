@@ -9,18 +9,18 @@
   </style>
   <rect class="bg" x="0" y="0" width="760" height="236" rx="12" />
   <text class="title" x="24" y="32">d-SEAMS (seams-core) Cumulative Downloads by Channel</text>
-  <text class="sub" x="24" y="50">Updated 2026-12-17 UTC | Total tracked downloads: 7,276</text>
+  <text class="sub" x="24" y="50">Updated 2026-12-20 UTC | Total tracked downloads: 8,795</text>
   <text class="lbl" x="24" y="86">PyPI: pydseamslib</text>
   <rect class="track" x="215" y="71" width="435" height="20" rx="5" />
   <rect x="215" y="71" width="435.0" height="20" rx="5" fill="#0ea5e9" />
-  <text class="val" x="736" text-anchor="end" y="86">6,623</text>
+  <text class="val" x="736" text-anchor="end" y="86">8,068</text>
   <text class="lbl" x="24" y="130">Zenodo Archive</text>
   <rect class="track" x="215" y="115" width="435" height="20" rx="5" />
-  <rect x="215" y="115" width="33.103" height="20" rx="5" fill="#f59e0b" />
-  <text class="val" x="736" text-anchor="end" y="130">504</text>
+  <rect x="215" y="115" width="28.252" height="20" rx="5" fill="#f59e0b" />
+  <text class="val" x="736" text-anchor="end" y="130">524</text>
   <text class="lbl" x="24" y="174">GitHub Releases</text>
   <rect class="track" x="215" y="159" width="435" height="20" rx="5" />
-  <rect x="215" y="159" width="9.786" height="20" rx="5" fill="#10b981" />
-  <text class="val" x="736" text-anchor="end" y="174">149</text>
+  <rect x="215" y="159" width="10.945" height="20" rx="5" fill="#10b981" />
+  <text class="val" x="736" text-anchor="end" y="174">203</text>
   <text class="sub" x="24" y="222">Sources: pypistats.org (non-mirror), GitHub Releases API, Zenodo API | Zero runtime telemetry.</text>
 </svg>
