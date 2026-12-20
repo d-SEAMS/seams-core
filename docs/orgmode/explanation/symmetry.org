@@ -125,13 +125,33 @@ eclipsed arms can be ice Ih.
 
 * Cages, rings, and the other codes
 
-The same in-tree matcher names a cage or a ring. It is a 3×3 SVD with
-the permutation fixed by the bond graph. The continuous shape measure
+The in-tree matcher uses the bond graph to pair the atoms in a cage
+or ring with the ideal template. It fits a quaternion for each trial
+and checks both orientations. The continuous shape measure
 of that overlay is the scaled residual of Pinsky and Avnir (/Inorganic
 Chemistry/ 37, 5575, 1998,
 [[https://doi.org/10.1021/ic9804925][10.1021/ic9804925]]) and of the
 Alvarez shape measure (/Coordination Chemistry Reviews/ 249, 1693,
 2005, [[https://doi.org/10.1016/j.ccr.2005.03.031][10.1016/j.ccr.2005.03.031]]).
+
+In [[https://github.com/d-SEAMS/seams-core/commit/2c3d1922a][builds with direct residuals]], ~symm::shapeMeasure~ centers the
+paired coordinates and rotates the observed shell onto the template.
+Write \(p\) for the template and \(q\) for the rotated shell. The
+fitted scale \(s\) and the shape measure \(S\) are
+
+\[
+s = \frac{p \cdot q}{q \cdot q}, \qquad
+S = 100\,\frac{\|p-sq\|^2}{\|p\|^2}.
+\]
+
+~SEAMS_SUM~ selects the centroid sums. ~SEAMS_PRODUCT~ selects the
+dot products for the fit and its residual. For a regular hexagon of
+radius \(r\) with alternating heights \(+h\) and \(-h\), the answer is
+\(100 h^2/(r^2+h^2)\). With \(r=2.75\) and \(h=10^{-8}\) the answer is
+about \(1.32 \times 10^{-15}\). Squaring the coordinate errors directly
+preserves that signal. Subtracting the total powers in 2.19.0 loses
+precision near an exact fit. This measure does not enter the per-atom
+ice label.
 
 IRA (Gunde, Salles, Hémeryck and Martin-Samos, /Journal of Chemical
 Information and Modeling/ 61, 5446, 2021,

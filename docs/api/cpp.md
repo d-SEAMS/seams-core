@@ -144,6 +144,17 @@ ice Ih atoms 128 hexagonal 128 q6bar 0.562448843702 shell_ih 128 pockets 0
 
 The test rejects any other hexagonal count or q6-bar mean.
 
+## Continuous shape measure in the engine
+
+The internal C++ function `symm::shapeMeasure` fits a shell to an ideal
+ice, cage or ring template. A score of zero denotes an exact fit. The
+[direct residual calculation](https://github.com/d-SEAMS/seams-core/commit/2c3d1922a)
+uses `SEAMS_SUM` for centroids and `SEAMS_PRODUCT` for dot products.
+In 2.19.0 subtraction of nearly equal powers can obscure small changes
+in the score. The [local symmetry guide](https://docs.dseams.info/explanation/symmetry.html)
+works through a hexagon with alternating heights. The installed header
+`seams.hpp` does not export this internal function.
+
 ## Periodic Voronoi cells
 
 Compute the volume and faces of a site in a 3 Å periodic cube. Even a

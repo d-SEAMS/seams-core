@@ -60,7 +60,7 @@ std::vector<Overlay> score(const Eigen::MatrixXd &environment,
                            const char *backend = nullptr);
 Overlay best(const Eigen::MatrixXd &environment, const char *backend = nullptr);
 
-// In-tree matcher (3x3 SVD Kabsch, bond-graph permutations). backend "kernel".
+// In-tree matcher (quaternion fit, bond-graph permutations). backend "kernel".
 Overlay matchKernel(const Eigen::MatrixXd &environment);
 
 // Same matcher on many environments. Independent shells run in parallel.
