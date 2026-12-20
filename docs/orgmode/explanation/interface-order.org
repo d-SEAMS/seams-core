@@ -229,8 +229,27 @@ neighbours for FCC, HCP and icosahedral, 14 for BCC, with the
 adaptive cutoff ~(1+sqrt(2))/2~ times the mean neighbour distance.
 The diamond test is the second-shell common-neighbour test used for
 cubic and hexagonal diamond.
-The template is the four unit vectors of a tetrahedron, accepted
-when the best rigid match has RMSD below 0.1.
+The template uses the four nearest neighbours inside the cutoff.
+Normalize the four bond vectors to unit length and subtract their
+centroid. Accept a site when the best rigid fit to the four vertices
+of a regular unit tetrahedron has RMSD below 0.1.
+
+Every permutation of the ideal vertices is a symmetry of the
+tetrahedron. The twelve even permutations preserve orientation.
+The twelve odd permutations reverse it. For the minimum RMSD over
+all assignments, a reflection of the template has the same effect
+as exchanging two vertices and rotating it. This lets one orthogonal
+fit cover all 24 assignments. It gives the minimum error without
+determining a unique neighbour order.
+
+The centroid uses ~SEAMS_SUM~. The nine covariance entries and the
+squared norm of the twelve coordinate residuals use ~SEAMS_PRODUCT~.
+To check the cutoff, change the absolute elevation of each ideal
+bond by an angle ~d~ in radians while keeping its azimuth.
+The centroid stays at zero and each bond moves by ~2 sin(d/2)~ for
+small positive ~d~. The test accepts ~d = 0.099~ and rejects
+~d = 0.101~ in every ordering.
+
 ~q6~ is the Steinhardt invariant on the 3.5 Å shell, the quantity
 ~freud.order.Steinhardt(l=6)~ returns for that neighbour list.
 
