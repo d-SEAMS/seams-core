@@ -1334,6 +1334,58 @@ chill::SteinhardtQl perBondSteinhardt(
 
 } // namespace
 
+TEST_CASE("CHILL frame wrapping agrees with per-bond images at half-cell ties",
+          "[bop][periodic]") {
+  const auto rule = chill::chillPlusRule();
+  for (const double shift : {0.0, 60.0, 1.2e11}) {
+    for (const double half : {std::nextafter(6.0, 0.0), 6.0, std::nextafter(6.0, 7.0)}) {
+      CAPTURE(shift, half);
+      molSys::PointCloud<molSys::Point<double>, double> cloud;
+      cloud.box = {12.0, 16.0, 20.0};
+      cloud.boxLow = {0.0, 0.0, 0.0};
+      const double xyz[5][3] = {{0, 0, 0}, {half, 0, 0}, {1, 0.75, 2},
+                                {-0.5, 16.75, 0.5}, {1, -2, -40.25}};
+      std::vector<std::vector<int>> rows;
+      std::vector<int> offsets{0}, cols;
+      cloud.nop = 5;
+      for (int i = 0; i < cloud.nop; ++i) {
+        auto &p = cloud.pts.emplace_back();
+        p.atomID = i + 1;
+        p.type = 1;
+        p.x = shift + xyz[i][0];
+        p.y = xyz[i][1];
+        p.z = xyz[i][2];
+        cloud.idIndexMap[p.atomID] = i;
+        auto &row = rows.emplace_back();
+        row.push_back(p.atomID);
+        for (int j = 0; j < cloud.nop; ++j) {
+          if (j == i) continue;
+          row.push_back(j + 1);
+          cols.push_back(j);
+        }
+        offsets.push_back(static_cast<int>(cols.size()));
+      }
+      auto csr = cloud, fused = cloud;
+      chill::BondOrder reference;
+      chill::bondOrder(cloud, rows, rule, reference, nullptr);
+      chill::correlFromOrder(cloud, reference, rule, false, nullptr);
+      chill::classifyBondsCsr(csr, offsets, cols, rule);
+      chill::chillPlusFromCsr(fused, offsets, cols);
+      for (std::size_t i = 0; i < cloud.pts.size(); ++i) {
+        const auto &bonds = cloud.pts[i].c_ij;
+        REQUIRE(bonds.size() == 4);
+        for (const auto *candidate : {&csr, &fused}) {
+          const auto &actual = candidate->pts[i].c_ij;
+          REQUIRE(actual.size() == bonds.size());
+          for (std::size_t k = 0; k < bonds.size(); ++k) {
+            REQUIRE(actual[k].c_value == bonds[k].c_value);
+          }
+        }
+      }
+    }
+  }
+}
+
 TEST_CASE("CHILL uses the selected arithmetic for rows, CSR and exchanged bond order",
           "[bop][ozaki]") {
   using namespace seams::product;

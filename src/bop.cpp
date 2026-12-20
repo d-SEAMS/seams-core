@@ -303,13 +303,6 @@ harmonicPair(int orderL, int absM, const AngularTerms &terms) {
   return {negative, positive};
 }
 
-// Real l = 3 harmonics, one row per bond. Channels are
-// (Y_30, A_1 cos phi, A_1 sin phi, A_2 cos 2phi, A_2 sin 2phi,
-//  A_3 cos 3phi, A_3 sin 3phi), with A_m the normalized associated
-//  Legendre value. The correlation multiplies every |m| > 0 channel
-//  by two, which is the complex inner product of the conjugate pair.
-//  Bonds are evaluated in structure-of-arrays groups so the polynomial
-//  is independent across the group and contracts with fma.
 // The worst coordinate in a frame bounds the rounding error of every pair.
 // A tilt or an uncertified frame needs the pairwise Euclidean image test.
 class BondDisplacement {
@@ -343,6 +336,13 @@ public:
   }
 };
 
+// Real l = 3 harmonics, one row per bond. Channels are
+// (Y_30, A_1 cos phi, A_1 sin phi, A_2 cos 2phi, A_2 sin 2phi,
+//  A_3 cos 3phi, A_3 sin 3phi), with A_m the normalized associated
+//  Legendre value. The correlation multiplies every |m| > 0 channel
+//  by two, which is the complex inner product of the conjugate pair.
+//  Bonds are evaluated in structure-of-arrays groups so the polynomial
+//  is independent across the group and contracts with fma.
 constexpr int kRealL3 = 7;
 // An odd harmonic of a centrosymmetric shell cancels. The leftover is
 // roundoff, and its correlation is not a bond angle. Exact cancellation
