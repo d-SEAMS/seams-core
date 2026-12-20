@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <numeric>
 #include <sstream>
 #include <utility>
 
@@ -1121,25 +1122,39 @@ double slope(const std::vector<double> &x, const std::vector<double> &y) {
   if (n < 2) {
     return 0.0;
   }
-  double mx = 0.0;
-  double my = 0.0;
-  for (int i = 0; i < n; ++i) {
-    mx += x[static_cast<std::size_t>(i)];
-    my += y[static_cast<std::size_t>(i)];
-  }
-  mx /= static_cast<double>(n);
-  my /= static_cast<double>(n);
-  double num = 0.0;
-  double den = 0.0;
-  for (int i = 0; i < n; ++i) {
-    const double dx = x[static_cast<std::size_t>(i)] - mx;
-    num += dx * (y[static_cast<std::size_t>(i)] - my);
-    den += dx * dx;
-  }
+  const auto sum = seams::product::reduction();
+  const auto product = seams::product::mode();
+  // Work relative to the midpoint so the mean offset can lie between
+  // two representable timestamps. Scale extreme ranges before squaring.
+  const auto center = [n, sum](const std::vector<double> &v, double *delta) {
+    const auto [lo, hi] = std::minmax_element(v.begin(), v.begin() + n);
+    const double origin = std::midpoint(*lo, *hi);
+    const double span = std::max(origin - *lo, *hi - origin);
+    int exponent = 0;
+    if (span > 0x1p400 || (span > 0.0 && span < 0x1p-400)) {
+      std::frexp(span, &exponent);
+    }
+    for (int i = 0; i < n; ++i) {
+      const double d = v[static_cast<std::size_t>(i)] - origin;
+      delta[i] = exponent == 0 ? d : std::scalbn(d, -exponent);
+    }
+    const double offset = seams::product::reduce(delta, n, sum) / n;
+    for (int i = 0; i < n; ++i) {
+      delta[i] -= offset;
+    }
+    return exponent;
+  };
+  std::vector<double> delta(2 * static_cast<std::size_t>(n));
+  double *dx = delta.data();
+  double *dy = dx + n;
+  const int ex = center(x, dx);
+  const double den = seams::product::realDotValue(dx, dx, n, product);
   if (!(den > 0.0)) {
     return 0.0;
   }
-  return num / den;
+  const int ey = center(y, dy);
+  const double num = seams::product::realDotValue(dx, dy, n, product);
+  return std::scalbn(num / den, ey - ex);
 }
 
 Growth studyTrajectory(const std::string &path, double dumpEveryPs, double cutoff) {
