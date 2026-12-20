@@ -104,25 +104,35 @@ def shell_fraction(radius, mask, width=0.5):
 
 
 def outward_level(mid, frac, level, start):
-    begin = int(np.argmin(np.abs(mid - start)))
+    """First intersection at or beyond start, including an exact endpoint."""
+    begin = max(0, int(np.searchsorted(mid, start, side="right")) - 1)
     for i in range(begin, len(mid) - 1):
         left, right = float(frac[i]), float(frac[i + 1])
-        if left >= level > right or left <= level < right:
-            span = right - left
-            if span == 0.0:
-                return float(mid[i])
-            weight = (level - left) / span
-            return float(mid[i] + weight * (mid[i + 1] - mid[i]))
-    return float(mid[-1])
+        if left == right:
+            if left == level and mid[i + 1] >= start:
+                return max(float(mid[i]), start)
+            continue
+        if left <= level <= right or right <= level <= left:
+            weight = (level - left) / (right - left)
+            cross = float(mid[i] + weight * (mid[i + 1] - mid[i]))
+            if cross >= start:
+                return cross
+    return None
+
+
+def level_separation(mid, frac, start=0.0, *, high_first=False):
+    high = outward_level(mid, frac, 0.9, start)
+    if high is None:
+        return None
+    low = outward_level(mid, frac, 0.1, high if high_first else start)
+    return None if low is None else abs(low - high)
 
 
 def front(radius, mask):
     mid, frac = shell_fraction(radius, mask)
     peak = float(mid[int(np.argmax(frac))])
     half = outward_level(mid, frac, 0.5, peak)
-    high = outward_level(mid, frac, 0.9, peak)
-    low = outward_level(mid, frac, 0.1, high)
-    return half, abs(low - high)
+    return half, level_separation(mid, frac, peak, high_first=True)
 
 
 def fibonacci(n):
@@ -180,6 +190,7 @@ def willard(pos, origin, lengths, xi, solid, ovito_solid):
     distance = safe.blue_norm2_rows(delta)
     direction_of = delta / np.maximum(distance[:, None], 1e-12)
     surface = []
+    rising = 0
     width_rho = []
     width_pub = []
     width_ovi = []
@@ -189,48 +200,46 @@ def willard(pos, origin, lengths, xi, solid, ovito_solid):
         core = float(rho[0])
         outer = float(np.median(rho[-8:]))
         level = 0.5 * (core + outer)
-        cross = None
-        for i in range(len(samples) - 1):
-            if rho[i] >= level >= rho[i + 1] or rho[i] <= level <= rho[i + 1]:
-                span = float(rho[i + 1] - rho[i])
-                weight = 0.0 if span == 0.0 else (level - rho[i]) / span
-                cross = float(samples[i] + weight * (samples[i + 1] - samples[i]))
-                break
+        cross = outward_level(samples, rho, level, 0.0)
         if cross is None:
             continue
         surface.append(cross)
-        scaled = rho / max(core, 1e-12)
-        high = outward_level(samples, scaled, 0.9, 0.0)
-        low = outward_level(samples, scaled, 0.1, high)
-        width_rho.append(abs(low - high))
+        rising += int(core < level)
+        width = level_separation(samples, rho / max(core, 1e-12), high_first=True)
+        if width is not None:
+            width_rho.append(width)
         cone = np.abs(safe.gemv_dot2(direction_of, direction)) > 0.95
         if int(cone.sum()) < 8:
             continue
         mid, frac = shell_fraction(distance[cone], solid[cone])
-        _mid, ovi = shell_fraction(distance[cone], ovito_solid[cone])
-        if mid.size < 2:
-            continue
-        width_pub.append(abs(outward_level(mid, frac, 0.1, 0.0) - outward_level(mid, frac, 0.9, 0.0)))
-        width_ovi.append(abs(outward_level(_mid, ovi, 0.1, 0.0) - outward_level(_mid, ovi, 0.9, 0.0)))
-    _, _, _, variance, _ = safe.welford_stats(surface)
-    return (
-        len(surface),
-        N_RAYS,
-        mean(surface),
-        float(np.sqrt(variance)),
-        mean(width_rho),
-        mean(width_pub),
-        mean(width_ovi),
-    )
+        _, ovi = shell_fraction(distance[cone], ovito_solid[cone])
+        for profile, widths in ((frac, width_pub), (ovi, width_ovi)):
+            width = level_separation(mid, profile)
+            if width is not None:
+                widths.append(width)
+    rms = None
+    if surface:
+        _, _, _, variance, _ = safe.welford_stats(surface)
+        rms = float(np.sqrt(variance))
+    return {
+        "rays_cross": len(surface),
+        "rays": N_RAYS,
+        "rays_rising": rising,
+        "surface_mean": mean(surface) if surface else None,
+        "surface_rms": rms,
+        "density_width": mean(width_rho) if width_rho else None,
+        "density_width_rays": len(width_rho),
+        "density_width_2015": mean(width_pub) if width_pub else None,
+        "density_width_rays_2015": len(width_pub),
+        "density_width_ovito": mean(width_ovi) if width_ovi else None,
+        "density_width_rays_ovito": len(width_ovi),
+    }
 
 
 def solid_widths(radius, solid, ovito_solid):
     mid, frac = shell_fraction(radius, solid)
     _, ovito = shell_fraction(radius, ovito_solid)
-    # Same bin centers. The 10-90 width is read from the center outward.
-    pub = abs(outward_level(mid, frac, 0.1, 0.0) - outward_level(mid, frac, 0.9, 0.0))
-    ovi = abs(outward_level(mid, ovito, 0.1, 0.0) - outward_level(mid, ovito, 0.9, 0.0))
-    return pub, ovi
+    return level_separation(mid, frac), level_separation(mid, ovito)
 
 
 def tetrahedron(pos, columns, offsets, lengths):
@@ -329,9 +338,7 @@ def measure():
     solid_radius, _solid_width = front(radius, solid)
     ovito_radius, _ovito_width = front(radius, solid_ovi)
     com_pub, com_ovi = solid_widths(radius, solid, solid_ovi)
-    rays, ray_total, mean_r, rms_r, rho_width, along_pub, along_ovi = willard(
-        pos, origin, lengths, XI, solid, solid_ovi
-    )
+    surface = willard(pos, origin, lengths, XI, solid, solid_ovi)
     passed = tetrahedron(pos, columns, offsets, lengths)
     cubic, hexagonal, other, n_cna = ovito_counts(FRAME)
     coord = np.diff(offsets)
@@ -359,13 +366,7 @@ def measure():
         "solid_width_2015": com_pub,
         "solid_width_ovito": com_ovi,
         "xi": XI,
-        "rays_cross": rays,
-        "rays": ray_total,
-        "surface_mean": mean_r,
-        "surface_rms": rms_r,
-        "density_width": rho_width,
-        "density_width_2015": along_pub,
-        "density_width_ovito": along_ovi,
+        **surface,
         "acna_other": other,
         "acna_n": n_cna,
         "diamond_cubic": cubic,
@@ -392,7 +393,7 @@ def render_csv(row):
 
 
 def angstrom(value):
-    return f"{value:.2f}"
+    return "undefined" if value is None else f"{value:.2f} Å"
 
 
 def paragraph(row):
@@ -433,31 +434,39 @@ def paragraph(row):
             "cages with the code ~SEAMS_RING_HC_PRISMATIC~.",
             "",
             "The crystal radius, read outward from the shell of highest crystal",
-            f"fraction to the 0.5 crossing, is {angstrom(row['crystal_radius'])} Å.",
-            f"The 10-90 width of that crystal front is {angstrom(row['crystal_width'])} Å.",
-            f"The solid radius is {angstrom(row['solid_radius_2015'])} Å (2015) and "
-            f"{angstrom(row['solid_radius_ovito'])} Å (OVITO).",
+            f"fraction to the 0.5 crossing, is {angstrom(row['crystal_radius'])}.",
+            f"The 10-90 width of that crystal front is {angstrom(row['crystal_width'])}.",
+            f"The solid radius is {angstrom(row['solid_radius_2015'])} (2015) and "
+            f"{angstrom(row['solid_radius_ovito'])} (OVITO).",
             "The 10-90 width of the solid front, measured from the center of mass,",
-            f"is {angstrom(row['solid_width_2015'])} Å under the 2015 rule and "
-            f"{angstrom(row['solid_width_ovito'])} Å under OVITO.",
+            f"is {angstrom(row['solid_width_2015'])} under the 2015 rule and "
+            f"{angstrom(row['solid_width_ovito'])} under OVITO.",
             "",
             "The same frame has an instantaneous surface in the sense of Willard",
             "and Chandler, J. Phys. Chem. B 114, 1954 (2010).",
-            f"The coarse-graining Gaussian has their width, ξ = {angstrom(row['xi'])} Å.",
-            "Rays leave the center of mass of the 2015 crystal.",
-            "The surface on a ray is where the coarse density crosses the midpoint",
-            "of the core and the outer liquid.",
-            f"{row['rays_cross']} of {row['rays']} rays cross.",
-            f"The mean radius is {angstrom(row['surface_mean'])} Å and the "
+            f"The coarse-graining Gaussian has their width, ξ = {angstrom(row['xi'])}.",
+            "The Python report samples 64 radii in each direction on a Fibonacci",
+            "sphere around the center of mass of the 2015 crystal. All atoms",
+            "contribute periodic Gaussian weights. Each ray has its own midpoint",
+            "between the central density and the median of its last eight samples.",
+            f"On {row['rays_cross']} of {row['rays']} rays the density crosses that level.",
+            f"The first crossing is upward on {row['rays_rising']} rays.",
+            f"The mean radius is {angstrom(row['surface_mean'])} and the "
             "root-mean-square deviation of the",
-            f"surface about that mean is {angstrom(row['surface_rms'])} Å.",
-            "The 10-90 width of the coarse density, measured along the local",
-            f"normal of that surface, is {angstrom(row['density_width'])} Å.",
-            "On the same coordinate the 2015 solid fraction has a 10-90 width of",
-            f"{angstrom(row['density_width_2015'])} Å and the OVITO solid fraction has "
-            f"{angstrom(row['density_width_ovito'])} Å.",
-            f"The {angstrom(row['solid_width_2015'])} Å and "
-            f"{angstrom(row['solid_width_ovito'])} Å widths are the center-of-mass profiles.",
+            f"surface about that mean is {angstrom(row['surface_rms'])}.",
+            "",
+            "The density width requires crossings at 90% and then 10% of the",
+            f"central density. The mean is {angstrom(row['density_width'])} "
+            f"({row['density_width_rays']} rays with both levels).",
+            "An empty width field in the CSV means no ray reached both levels.",
+            "For the solid fraction, take both cones with absolute direction",
+            "cosine above 0.95 and measure the separation of the first 10% and",
+            "90% crossings in either order. The means over directions with both",
+            f"crossings are {angstrom(row['density_width_2015'])} "
+            f"({row['density_width_rays_2015']} directions, 2015) and",
+            f"{angstrom(row['density_width_ovito'])} "
+            f"({row['density_width_rays_ovito']} directions, OVITO).",
+            "",
             "Adaptive common-neighbour analysis calls "
             f"{row['acna_other']} of {row['acna_n']} molecules other.",
             f"OVITO's diamond modifier calls {row['diamond_cubic']} cubic and "
