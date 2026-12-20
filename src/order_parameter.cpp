@@ -131,19 +131,27 @@ double gapVariance(std::vector<double> &radii, double outside) {
   return exponent == 0 ? variance : std::ldexp(variance, 2 * exponent);
 }
 
-std::vector<RadialPartner> partnerShell(
-    const molSys::PointCloud<molSys::Point<double>, double> &cloud,
-    const gen::FracBox &box, int centre, const std::vector<int> &partners) {
-  std::vector<RadialPartner> shell;
-  shell.reserve(partners.size());
-  visitPartners(cloud, box, centre, partners, [&](double r, const auto &dr) {
-    shell.push_back({r, {dr[0] / r, dr[1] / r, dr[2] / r}});
-  });
-  std::sort(shell.begin(), shell.end(),
-            [](const RadialPartner &a, const RadialPartner &b) {
-              return a.distance < b.distance;
-            });
-  return shell;
+void selectNearestFour(std::vector<RadialPartner> &shell) {
+  const auto closer = [](const RadialPartner &a, const RadialPartner &b) {
+    return a.distance < b.distance;
+  };
+  if (shell.size() > 4) {
+    // The fifth radius detects a tie across the selection boundary. Keep
+    // the input order intact for the full sort when equal radii occur.
+    std::array<RadialPartner, 5> first;
+    std::partial_sort_copy(shell.begin(), shell.end(), first.begin(), first.end(), closer);
+    if (first[0].distance < first[1].distance &&
+        first[1].distance < first[2].distance &&
+        first[2].distance < first[3].distance &&
+        first[3].distance < first[4].distance) {
+      std::copy_n(first.begin(), 4, shell.begin());
+    } else {
+      std::sort(shell.begin(), shell.end(), closer);
+    }
+    shell.resize(4);
+  } else {
+    std::sort(shell.begin(), shell.end(), closer);
+  }
 }
 
 } // namespace
@@ -165,23 +173,35 @@ std::vector<double> topoparam::tetrahedralOrder(
   const auto partnerAtoms = selectedAtoms(partners, n, "partner");
   const double nan = std::numeric_limits<double>::quiet_NaN();
   std::vector<double> result(centreAtoms.size(), nan);
+  const bool nearest = convention == TetrahedralNeighbours::NearestFour;
+  std::vector<RadialPartner> shell;
+  if (nearest) {
+    shell.reserve(partnerAtoms.size());
+  }
   for (std::size_t row = 0; row < centreAtoms.size(); ++row) {
-    auto shell = partnerShell(cloud, box, centreAtoms[row], partnerAtoms);
-    if (convention == TetrahedralNeighbours::NearestFour) {
-      if (shell.size() > 4) {
-        shell.resize(4);
-      }
+    shell.clear();
+    visitPartners(cloud, box, centreAtoms[row], partnerAtoms,
+                  [&](double r, const auto &dr) {
+                    if (nearest || r <= cutoff) {
+                      shell.push_back({r, dr});
+                    }
+                  });
+    if (shell.size() < 4) {
+      continue;
+    }
+    if (nearest) {
+      selectNearestFour(shell);
     } else {
-      const auto outside =
-          std::upper_bound(shell.begin(), shell.end(), cutoff,
-                           [](double r, const RadialPartner &entry) {
-                             return r < entry.distance;
-                           });
-      shell.erase(outside, shell.end());
+      std::sort(shell.begin(), shell.end(),
+                [](const RadialPartner &a, const RadialPartner &b) {
+                  return a.distance < b.distance;
+                });
     }
     const std::size_t neighbours = shell.size();
-    if (neighbours < 4) {
-      continue;
+    for (auto &partner : shell) {
+      for (double &component : partner.direction) {
+        component /= partner.distance;
+      }
     }
     double angular = 0.0;
     for (std::size_t j = 0; j < neighbours; ++j) {
