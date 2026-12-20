@@ -8,6 +8,7 @@
 
 #include <mol_sys.hpp>
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -51,6 +52,15 @@ struct TemplateHit {
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &nList, int nMax, int lMax,
     double rcut);
+
+//! Number of distinct (n, n', l) entries per atom for n <= n'.
+[[nodiscard]] std::size_t packedSoapWidth(int nMax, int lMax);
+
+//! One species channel over all atoms. The caller supplies nop * packedSoapWidth
+//! doubles. Each atom's row enumerates n, then n' >= n, then l.
+void writePackedSoap(
+    const molSys::PointCloud<molSys::Point<double>, double> &cloud,
+    int nMax, int lMax, double cutoff, double sigma, double *values);
 
 //! One-versus-rest ridge classifier on a dense feature matrix.
 struct LinearClassifier {

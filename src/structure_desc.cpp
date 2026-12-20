@@ -9,6 +9,7 @@
 #include <absOrientation.hpp>
 #include <bop.hpp>
 #include <generic.hpp>
+#include <neighbours.hpp>
 #include <region_errors.hpp>
 #include <ira_sofi.hpp>
 #include <voronoi_qlm.hpp>
@@ -20,6 +21,8 @@
 #include <cmath>
 #include <complex>
 #include <numbers>
+#include <limits>
+#include <stdexcept>
 #include <utility>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -197,19 +200,32 @@ double overlayRmsd(const Eigen::MatrixXd &refIn, const Eigen::MatrixXd &tgtIn) {
   return best;
 }
 
-std::vector<double> soapOne(const Cloud &yCloud, const gen::FracBox &frame,
-                            int iatom,
-                            const std::vector<std::vector<int>> &nList,
-                            int nMax, int lMax, double rcut) {
+enum class SoapLayout { FullById, PackedByIndex };
+
+std::size_t soapWidth(int nMax, int lMax, SoapLayout layout) {
+  if (nMax < 1 || lMax < 0) return 0;
+  const auto n = static_cast<std::size_t>(nMax);
+  const auto l = static_cast<std::size_t>(lMax) + 1;
+  const auto limit = std::vector<double>().max_size();
+  if (l > static_cast<std::size_t>(std::numeric_limits<int>::max()) / l ||
+      n > limit / l / n) {
+    throw std::length_error("SOAP dimensions exceed the index range");
+  }
+  const auto pairs = layout == SoapLayout::FullById ? n * n : n * (n + 1) / 2;
+  return pairs * l;
+}
+
+void soapOne(const Cloud &yCloud, const gen::FracBox &frame, int iatom,
+             const std::vector<std::vector<int>> &nList,
+             int nMax, int lMax, double rcut, double sigma, SoapLayout layout,
+             double *spec) {
+  if (iatom < 0 || iatom >= static_cast<int>(nList.size()) || nMax < 1 ||
+      lMax < 0 || rcut <= 0.0) {
+    return;
+  }
   const int nComp = (lMax + 1) * (lMax + 1);
   std::vector<std::complex<double>> coeff(
       static_cast<size_t>(nMax) * static_cast<size_t>(nComp), {0.0, 0.0});
-  if (iatom < 0 || iatom >= static_cast<int>(nList.size()) || nMax < 1 ||
-      lMax < 0 || rcut <= 0.0) {
-    return std::vector<double>(static_cast<size_t>(nMax * nMax * (lMax + 1)),
-                               0.0);
-  }
-  const double sigma = rcut / static_cast<double>(nMax);
   // The basis is a product of a radial and an angular factor, so each
   // neighbour's Y_lm serve every radial function
   std::vector<std::vector<std::complex<double>>> ylm(
@@ -243,33 +259,34 @@ std::vector<double> soapOne(const Cloud &yCloud, const gen::FracBox &frame,
     }
   };
   for (size_t j = 1; j < nList[static_cast<std::size_t>(iatom)].size(); j++) {
-    const int id = nList[static_cast<std::size_t>(iatom)][j];
-    const auto it = yCloud.idIndexMap.find(id);
-    if (it == yCloud.idIndexMap.end()) {
-      continue;
+    int index = nList[static_cast<std::size_t>(iatom)][j];
+    if (layout == SoapLayout::FullById) {
+      const auto it = yCloud.idIndexMap.find(index);
+      if (it == yCloud.idIndexMap.end()) continue;
+      index = it->second;
     }
-    const auto &pj = yCloud.pts[static_cast<size_t>(it->second)];
+    const auto &pj = yCloud.pts[static_cast<size_t>(index)];
     const auto d =
         gen::relDistFromPoint(frame, yCloud, iatom, pj.x, pj.y, pj.z);
     addNeighbour({d[0], d[1], d[2]});
   }
 
-  std::vector<double> spec(static_cast<size_t>(nMax * nMax * (lMax + 1)), 0.0);
-  int slot = 0;
+  std::size_t slot = 0;
+  const auto productMode = seams::product::mode();
   for (int n = 0; n < nMax; n++) {
-    for (int np = 0; np < nMax; np++) {
+    const int first = layout == SoapLayout::PackedByIndex ? n : 0;
+    for (int np = first; np < nMax; np++) {
       for (int l = 0; l <= lMax; l++) {
         const int base = l * l;
-        const auto productMode = seams::product::mode();
         if (productMode == seams::product::Mode::Fp64) {
           std::complex<double> acc = 0.0;
           for (int m = 0; m < 2 * l + 1; m++) {
             acc += coeff[static_cast<size_t>(n) * static_cast<std::size_t>(nComp) + static_cast<std::size_t>(base) + static_cast<std::size_t>(m)] *
                    std::conj(coeff[static_cast<size_t>(np) * static_cast<std::size_t>(nComp) + static_cast<std::size_t>(base) + static_cast<std::size_t>(m)]);
           }
-          spec[static_cast<size_t>(slot++)] = acc.real();
+          spec[slot++] = acc.real();
         } else {
-          spec[static_cast<size_t>(slot++)] = seams::product::complexDot(
+          spec[slot++] = seams::product::complexDot(
               coeff.data() + static_cast<size_t>(n) * static_cast<std::size_t>(nComp) + base,
               coeff.data() + static_cast<size_t>(np) * static_cast<std::size_t>(nComp) + base, 2 * l + 1,
               productMode).re;
@@ -277,7 +294,24 @@ std::vector<double> soapOne(const Cloud &yCloud, const gen::FracBox &frame,
       }
     }
   }
-  return spec;
+}
+
+template <class Row>
+void soapMany(const Cloud &cloud, const std::vector<std::vector<int>> &rows,
+              int nMax, int lMax, double cutoff, double sigma,
+              SoapLayout layout, Row row) {
+  const auto frame = gen::makeFracBox(cloud);
+  seams::RegionErrors errors;
+#ifdef SEAMS_HAS_OPENMP
+#pragma omp parallel for schedule(static) if (cloud.nop >= 64)
+#endif
+  for (int i = 0; i < cloud.nop; ++i) {
+    errors.run([&] {
+      soapOne(cloud, frame, i, rows, nMax, lMax, cutoff, sigma, layout,
+              row(static_cast<std::size_t>(i)));
+    });
+  }
+  errors.rethrow();
 }
 
 } // namespace
@@ -357,27 +391,44 @@ std::vector<chill::TemplateHit> chill::classifyTemplates(
 std::vector<double> chill::soapSpectrum(
     const Cloud &yCloud, int iatom, const std::vector<std::vector<int>> &nList,
     int nMax, int lMax, double rcut) {
-  return soapOne(yCloud, gen::makeFracBox(yCloud), iatom, nList, nMax, lMax,
-                 rcut);
+  constexpr auto layout = SoapLayout::FullById;
+  std::vector<double> spec(soapWidth(nMax, lMax, layout));
+  if (!spec.empty()) {
+    soapOne(yCloud, gen::makeFracBox(yCloud), iatom, nList, nMax, lMax, rcut,
+            rcut / nMax, layout, spec.data());
+  }
+  return spec;
 }
 
 std::vector<std::vector<double>> chill::soapSpectrumAll(
     const Cloud &yCloud, const std::vector<std::vector<int>> &nList, int nMax,
     int lMax, double rcut) {
+  constexpr auto layout = SoapLayout::FullById;
+  const auto width = soapWidth(nMax, lMax, layout);
   std::vector<std::vector<double>> out(static_cast<size_t>(yCloud.nop));
-  const gen::FracBox frame = gen::makeFracBox(yCloud);
-  seams::RegionErrors errors;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (yCloud.nop >= 64)
-#endif
-  for (int i = 0; i < yCloud.nop; i++) {
-    errors.run([&] {
-      out[static_cast<size_t>(i)] =
-          soapOne(yCloud, frame, i, nList, nMax, lMax, rcut);
-    });
+  if (width) {
+    soapMany(yCloud, nList, nMax, lMax, rcut, rcut / nMax, layout,
+             [&](std::size_t i) {
+               out[i].resize(width);
+               return out[i].data();
+             });
   }
-  errors.rethrow();
   return out;
+}
+
+std::size_t chill::packedSoapWidth(int nMax, int lMax) {
+  return soapWidth(nMax, lMax, SoapLayout::PackedByIndex);
+}
+
+void chill::writePackedSoap(const Cloud &cloud, int nMax, int lMax,
+                            double cutoff, double sigma, double *values) {
+  const auto width = packedSoapWidth(nMax, lMax);
+  const auto rows = nneigh::getNewNeighbourListByIndex(cloud, cutoff);
+  if (rows.size() != static_cast<std::size_t>(cloud.nop)) {
+    throw std::invalid_argument("SOAP requires a periodic cell");
+  }
+  soapMany(cloud, rows, nMax, lMax, cutoff, sigma, SoapLayout::PackedByIndex,
+           [=](std::size_t i) { return values + i * width; });
 }
 
 void chill::LinearClassifier::fit(const std::vector<std::vector<double>> &X,

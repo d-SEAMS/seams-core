@@ -6466,7 +6466,8 @@ seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double
   if (!sys->ready) {
     return fail(SEAMS_ERR_STATE, "system has no frame");
   }
-  if (n_max < 1 || l_max < 0 || cutoff <= 0.0 || sigma <= 0.0) {
+  if (n_max < 1 || l_max < 0 || !std::isfinite(cutoff) || cutoff <= 0.0 ||
+      !std::isfinite(sigma) || sigma <= 0.0) {
     return fail(SEAMS_ERR_ARG, "n_max >= 1, l_max >= 0, cutoff > 0, sigma > 0 required");
   }
   try {
@@ -6535,25 +6536,22 @@ seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double
     if (jacobian != nullptr) {
       return fail(SEAMS_ERR_ARG, "seams_soap_spectrum Jacobian requires SEAMS_HAS_RGDESC");
     }
-    const size_t per_atom_dim =
-        static_cast<size_t>((n_max * (n_max + 1)) / 2) * static_cast<size_t>(l_max + 1);
+    const size_t per_atom_dim = chill::packedSoapWidth(n_max, l_max);
     *dim_out = per_atom_dim;
+    if (n > std::numeric_limits<size_t>::max() / sizeof(double) / per_atom_dim) {
+      return fail(SEAMS_ERR_RANGE, "SOAP output size exceeds addressable memory");
+    }
     if (values == nullptr) {
       return SEAMS_OK;
     }
     if (values_cap < n * per_atom_dim) {
       return fail(SEAMS_ERR_RANGE, "values buffer too small for natoms * dim");
     }
-    const auto nList = nneigh::neighListO(cutoff, sys->cloud, 1);
-    const auto spectra = chill::soapSpectrumAll(sys->cloud, nList, n_max, l_max, cutoff);
-    for (size_t i = 0; i < n; ++i) {
-      for (size_t k = 0; k < per_atom_dim; ++k) {
-        values[i * per_atom_dim + k] =
-            k < spectra[i].size() ? spectra[i][k] : 0.0;
-      }
-    }
+    chill::writePackedSoap(sys->cloud, n_max, l_max, cutoff, sigma, values);
     return SEAMS_OK;
 #endif
+  } catch (const std::length_error &e) {
+    return fail(SEAMS_ERR_RANGE, e.what());
   } catch (const std::bad_alloc &) {
     return fail(SEAMS_ERR_NOMEM, "out of memory");
   } catch (...) {
