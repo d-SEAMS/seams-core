@@ -61,14 +61,14 @@ build-bindings = { cmd = "ninja -C bbdir-lang bindings/test_seams_lang", depends
 test-bindings = { cmd = "meson test -C bbdir-lang seams_lang_fixtures --print-errorlogs", depends-on = ["build-bindings"] }
 # Coverage runs the same docs and OpenMM tests as the default build.
 coverage-setup = """
-# Use the runner compiler and its matching gcov from .lcovrc.
+# GCC can fold a branch into the surrounding loop at -O1 and leave
+# a line hit with no evaluated arcs. Use the debug build for gcov.
 export CC=/usr/bin/gcc
 export CXX=/usr/bin/g++
-export CFLAGS="$CFLAGS -O1 -fno-inline -fprofile-update=atomic -fprofile-abs-path -fprofile-filter-files=../src/.*\\;../bindings/.*\\;../subprojects/vesin/.*\\;../subprojects/minimage/.*\\;../subprojects/readcon-core/.*\\;../subprojects/readcon-db/.*\\;../subprojects/gpulite/.*\\;../subprojects/linkcell/.* -fprofile-exclude-files=.*Catch2.*\\;../tests/.*"
-export CXXFLAGS="$CXXFLAGS -O1 -fno-inline -fno-default-inline -fprofile-update=atomic -fprofile-abs-path -fprofile-filter-files=../src/.*\\;../bindings/.*\\;../subprojects/vesin/.*\\;../subprojects/minimage/.*\\;../subprojects/readcon-core/.*\\;../subprojects/readcon-db/.*\\;../subprojects/gpulite/.*\\;../subprojects/linkcell/.* -fprofile-exclude-files=.*Catch2.*\\;../tests/.*"
-export CPPFLAGS="$CPPFLAGS -O1"
-meson setup bbdir-cov --prefix=$CONDA_PREFIX -Dwith_tests=true -Db_coverage=true -Dbuildtype=debugoptimized --wipe 2>/dev/null
-meson setup bbdir-cov --prefix=$CONDA_PREFIX -Dwith_tests=true -Db_coverage=true -Dbuildtype=debugoptimized
+export CFLAGS="$CFLAGS -fno-inline -fprofile-update=atomic -fprofile-abs-path -fprofile-filter-files=../src/.*\\;../bindings/.*\\;../subprojects/vesin/.*\\;../subprojects/minimage/.*\\;../subprojects/readcon-core/.*\\;../subprojects/readcon-db/.*\\;../subprojects/gpulite/.*\\;../subprojects/linkcell/.* -fprofile-exclude-files=.*Catch2.*\\;../tests/.*"
+export CXXFLAGS="$CXXFLAGS -fno-inline -fno-default-inline -fprofile-update=atomic -fprofile-abs-path -fprofile-filter-files=../src/.*\\;../bindings/.*\\;../subprojects/vesin/.*\\;../subprojects/minimage/.*\\;../subprojects/readcon-core/.*\\;../subprojects/readcon-db/.*\\;../subprojects/gpulite/.*\\;../subprojects/linkcell/.* -fprofile-exclude-files=.*Catch2.*\\;../tests/.*"
+meson setup bbdir-cov --prefix=$CONDA_PREFIX -Dwith_tests=true -Db_coverage=true -Dbuildtype=debug --wipe 2>/dev/null
+meson setup bbdir-cov --prefix=$CONDA_PREFIX -Dwith_tests=true -Db_coverage=true -Dbuildtype=debug
 """
 coverage-build = { cmd = "ninja -j4 -C bbdir-cov", depends-on = ["coverage-setup"] }
 # gcov also attributes template instantiations to system headers. Capture
