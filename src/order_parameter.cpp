@@ -214,6 +214,15 @@ std::vector<double> topoparam::tetrahedralOrder(
     // A local shell fits in a single reduction. For dense selections
     // reduce each row of the pair triangle to keep storage linear.
     const bool split = !fold && neighbours > 64;
+#ifdef SEAMS_HAS_RGSAFEMATH
+    const bool stream = split && reduction == seams::product::Reduction::Repro;
+    rgsafemath_repro_acc_t accumulator;
+    if (stream) {
+      seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
+      seams::cite::please_cite(seams::cite::CiteKey::DemmelNguyen2015);
+      accumulator = rgsafemath_repro_acc_init();
+    }
+#endif
     for (std::size_t j = 0; j + 1 < neighbours; ++j) {
       for (std::size_t k = j + 1; k < neighbours; ++k) {
         const auto &u = shell[j].direction;
@@ -230,12 +239,25 @@ std::vector<double> topoparam::tetrahedralOrder(
         }
       }
       if (split) {
+#ifdef SEAMS_HAS_RGSAFEMATH
+        // Row boundaries must not round partial reproducible sums.
+        if (stream) {
+          rgsafemath_repro_acc_add_slice(&accumulator, terms.data(), terms.size());
+          terms.clear();
+          continue;
+        }
+#endif
         rows.push_back(seams::product::reduce(
             terms.data(), static_cast<int>(terms.size()), reduction));
         terms.clear();
       }
     }
-    if (!fold) {
+#ifdef SEAMS_HAS_RGSAFEMATH
+    if (stream) {
+      angular = rgsafemath_repro_acc_finalize(&accumulator);
+    }
+#endif
+    if (!fold && (!split || !rows.empty())) {
       const auto &values = split ? rows : terms;
       angular = seams::product::reduce(
           values.data(), static_cast<int>(values.size()), reduction);
