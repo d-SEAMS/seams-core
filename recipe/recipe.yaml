@@ -12,7 +12,7 @@ package:
 source:
   # The release asset contains the patched Meson wraps and vendored Rust crates.
   url: https://github.com/d-SEAMS/seams-core/releases/download/v${{ version }}/seams-core-${{ version }}.tar.gz
-  sha256: 815a909d56103e6cdde7c2ee81e806eb577b072bcc54958ce0514000428cc913
+  sha256: 23829ae9a85611193b1b114a6c74529e5d6a02295172f05764fc1e604ae3c27e
   # Compiler activation sets CARGO_BUILD_TARGET even for native builds.
   # Cargo places the static archive under the corresponding target triple.
   patches:
