@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_utc": "2026-12-20T05:36:37Z",
+  "updated_utc": "2026-12-21T13:47:07Z",
   "project": {
     "name": "d-SEAMS (seams-core)",
     "slug": "seams-core",
@@ -14,12 +14,12 @@
       "url": "https://pypi.org/project/pydseamslib/",
       "latest_version": "2.19.0",
       "releases": 24,
-      "last_day": 868,
-      "last_week": 1818,
-      "last_month": 5040,
-      "downloads": 8068,
+      "last_day": 585,
+      "last_week": 2268,
+      "last_month": 5569,
+      "downloads": 8648,
       "status": "ok",
-      "fetched_at": "2026-12-20T05:36:37Z"
+      "fetched_at": "2026-12-21T13:47:07Z"
     }
   },
   "conda_forge": {},
@@ -32,12 +32,12 @@
     "forks": 10,
     "watchers": 3,
     "open_issues": 3,
-    "release_count": 46,
-    "latest_tag": "v2.19.0",
-    "release_downloads": 203,
+    "release_count": 47,
+    "latest_tag": "v2.19.1",
+    "release_downloads": 222,
     "contributors": 5,
     "status": "ok",
-    "fetched_at": "2026-12-20T05:36:37Z"
+    "fetched_at": "2026-12-21T13:47:07Z"
   },
   "scholarly": {
     "works": [
@@ -50,7 +50,7 @@
         "openalex_citations": 12,
         "citations": 12,
         "status": "ok",
-        "fetched_at": "2026-12-20T05:36:37Z"
+        "fetched_at": "2026-12-21T13:47:07Z"
       },
       {
         "doi": "10.1039/C9CP04902A",
@@ -61,7 +61,7 @@
         "openalex_citations": 7,
         "citations": 7,
         "status": "ok",
-        "fetched_at": "2026-12-20T05:36:37Z"
+        "fetched_at": "2026-12-21T13:47:07Z"
       },
       {
         "doi": "10.1063/5.0046419",
@@ -72,7 +72,7 @@
         "openalex_citations": 2,
         "citations": 2,
         "status": "ok",
-        "fetched_at": "2026-12-20T05:36:37Z"
+        "fetched_at": "2026-12-21T13:47:07Z"
       }
     ],
     "zenodo": [
@@ -81,17 +81,17 @@
         "doi": "10.5281/zenodo.21967327",
         "label": "d-SEAMS 2.0 Reproducibility Archive",
         "note": "(2026)",
-        "unique_downloads": 524,
-        "unique_views": 3236,
+        "unique_downloads": 532,
+        "unique_views": 3349,
         "status": "ok",
-        "fetched_at": "2026-12-20T05:36:37Z"
+        "fetched_at": "2026-12-21T13:47:07Z"
       }
     ],
     "total_citations": 21,
-    "zenodo_downloads": 524,
-    "zenodo_views": 3236,
+    "zenodo_downloads": 532,
+    "zenodo_views": 3349,
     "status": "ok",
-    "fetched_at": "2026-12-20T05:36:37Z"
+    "fetched_at": "2026-12-21T13:47:07Z"
   },
   "antics": {
     "mode": "share",
@@ -99,50 +99,50 @@
     "embed": false,
     "domain": "docs.dseams.info",
     "dashboard_url": "https://antics.turtletech.us/share/fa6f4f2e-c673-4eb2-9f53-989dc1b38352",
-    "visitor_days": 1506,
-    "pageviews": 20099,
+    "visitor_days": 1555,
+    "pageviews": 22135,
     "top_pages": [
       {
         "label": "/user/tutorials",
-        "visitors": 311,
-        "pageviews": 4652
+        "visitors": 315,
+        "pageviews": 4695
       },
       {
         "label": "/",
-        "visitors": 135,
-        "pageviews": 1468
+        "visitors": 141,
+        "pageviews": 1479
       },
       {
         "label": "/user/interfaces",
-        "visitors": 60,
-        "pageviews": 1328
+        "visitors": 61,
+        "pageviews": 1330
       },
       {
         "label": "/user/howto",
-        "visitors": 330,
-        "pageviews": 1028
+        "visitors": 341,
+        "pageviews": 1098
       },
       {
         "label": "Crawler",
-        "visitors": 198,
-        "pageviews": 413
+        "visitors": 209,
+        "pageviews": 435
       }
     ],
     "top_sources": [
       {
         "label": "Direct",
-        "visitors": 1447,
-        "pageviews": 13077
+        "visitors": 1491,
+        "pageviews": 13174
       },
       {
         "label": "www.google.com",
-        "visitors": 43,
-        "pageviews": 7987
+        "visitors": 46,
+        "pageviews": 9935
       },
       {
         "label": "www.aocr.org",
-        "visitors": 10,
-        "pageviews": 20
+        "visitors": 12,
+        "pageviews": 24
       },
       {
         "label": "cn.bing.com",
@@ -158,42 +158,42 @@
     "top_countries": [
       {
         "label": "TR",
-        "visitors": 16,
-        "pageviews": 6540
+        "visitors": 17,
+        "pageviews": 8480
       },
       {
         "label": "US",
-        "visitors": 264,
-        "pageviews": 4163
+        "visitors": 270,
+        "pageviews": 4180
       },
       {
         "label": "CN",
-        "visitors": 581,
-        "pageviews": 3792
+        "visitors": 603,
+        "pageviews": 3839
       },
       {
         "label": "NL",
-        "visitors": 37,
-        "pageviews": 1256
+        "visitors": 38,
+        "pageviews": 1258
       },
       {
         "label": "SG",
-        "visitors": 346,
-        "pageviews": 1168
+        "visitors": 358,
+        "pageviews": 1203
       }
     ],
     "status": "ok",
-    "fetched_at": "2026-12-20T05:36:37Z",
+    "fetched_at": "2026-12-21T13:47:07Z",
     "title": "d-SEAMS Docs"
   },
   "ecosystems": [],
   "totals": {
-    "all_downloads": 8795,
+    "all_downloads": 9402,
     "crates_downloads": 0,
-    "pypi_downloads": 8068,
+    "pypi_downloads": 8648,
     "conda_forge_downloads": 0,
-    "github_release_downloads": 203,
-    "zenodo_downloads": 524,
+    "github_release_downloads": 222,
+    "zenodo_downloads": 532,
     "citations": 21
   },
   "history": [
@@ -244,6 +244,18 @@
       "citations": 21,
       "antics_visitor_days": 1506,
       "antics_pageviews": 20099
+    },
+    {
+      "date": "2026-12-21",
+      "all_downloads": 9402,
+      "crates_downloads": 0,
+      "pypi_downloads": 8648,
+      "conda_forge_downloads": 0,
+      "github_releases": 222,
+      "github_stars": 44,
+      "citations": 21,
+      "antics_visitor_days": 1555,
+      "antics_pageviews": 22135
     }
   ]
 }
