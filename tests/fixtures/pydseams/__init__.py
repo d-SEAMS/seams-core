@@ -37,7 +37,7 @@ def _load_downstream_pydseams():
 
 
 # [[[cog import seams_version as v; cog.outl(f'_ENGINE_VERSION = "{v.VERSION}"')]]]
-_ENGINE_VERSION = "2.19.1"
+_ENGINE_VERSION = "2.20.0"
 # [[[end]]]
 
 _downstream = _load_downstream_pydseams()
