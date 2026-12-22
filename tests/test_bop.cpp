@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <limits>
+#include <numbers>
 #include <numeric>
 #include <random>
 #include <sstream>
@@ -1666,12 +1667,13 @@ TEST_CASE("Q8 satisfies the addition theorem and Condon-Shortley", "[bop]") {
       REQUIRE_THAT(q8[8 + m].imag(),
                    Catch::Matchers::WithinAbs(expected.imag(), 1e-15));
     }
+    // A compiler may fuse other products in the single order than in the row.
     for (int m = 0; m < 17; m++) {
       const auto single = sph::lookupTableQ8(m, {phi, theta});
       REQUIRE_THAT(single.real(),
-                   Catch::Matchers::WithinAbs(q8[static_cast<std::size_t>(m)].real(), 1e-15));
+                   Catch::Matchers::WithinAbs(q8[static_cast<std::size_t>(m)].real(), 1e-13));
       REQUIRE_THAT(single.imag(),
-                   Catch::Matchers::WithinAbs(q8[static_cast<std::size_t>(m)].imag(), 1e-15));
+                   Catch::Matchers::WithinAbs(q8[static_cast<std::size_t>(m)].imag(), 1e-13));
     }
   }
 }
@@ -2416,4 +2418,41 @@ TEST_CASE("a min-image throw inside CHILL leaves the OpenMP region as an excepti
 #endif
   REQUIRE_THROWS_AS(chill::getIceTypePlusNoPrint(cloud, nList, false), std::runtime_error);
   REQUIRE_THROWS_AS(chill::getIceTypeNoPrint(cloud, nList, false), std::runtime_error);
+}
+
+TEST_CASE("spherical harmonics and radialCoord preserve accuracy near the poles", "[bop]") {
+  const double eps = 1.0e-10;
+  const std::array<double, 3> north{eps, 0.0, 1.0};
+  const std::array<double, 3> south{eps, 0.0, -1.0};
+  const auto angN = sph::radialCoord(north);
+  const auto angS = sph::radialCoord(south);
+  REQUIRE_THAT(angN[1], Catch::Matchers::WithinRel(eps, 1e-12));
+  // Near theta = pi, ulp(pi) = 4.44e-16 limits pi - angS[1] to ~4.4e-6 relative to eps = 1e-10.
+  REQUIRE_THAT(angS[1], Catch::Matchers::WithinAbs(std::numbers::pi - eps, 1e-15));
+  REQUIRE_THAT(std::numbers::pi - angS[1], Catch::Matchers::WithinRel(eps, 1e-5));
+
+  // At a pole |Y_l^1| -> (theta/2) * sqrt((2l+1) * l * (l+1) / (4*pi)), the leading
+  // term in the distance theta from that pole. acos(z/r) returns 0 (or pi) for
+  // eps = 1e-10, and sqrt(1 - cos^2(theta)) returns 0, so either form drops the
+  // whole m = +/-1 pair. Orders 3, 4, 6 and 8 take the closed forms and the rest
+  // take the general recurrence, so the sweep covers both.
+  for (int l = 1; l <= 9; ++l) {
+    INFO("l " << l);
+    const double want =
+        0.5 * eps * std::sqrt((2.0 * l + 1.0) * l * (l + 1.0) / (4.0 * std::numbers::pi));
+    const auto yN = sph::spheriHarmo(l, angN);
+    const auto yS = sph::spheriHarmo(l, angS);
+    REQUIRE(yN.size() == static_cast<std::size_t>(2 * l + 1));
+    REQUIRE(yS.size() == static_cast<std::size_t>(2 * l + 1));
+    for (const int m : {-1, 1}) {
+      const auto at = static_cast<std::size_t>(l + m);
+      REQUIRE_THAT(std::abs(yN[at]), Catch::Matchers::WithinRel(want, 1e-11));
+      REQUIRE_THAT(std::abs(yS[at]), Catch::Matchers::WithinRel(want, 1e-5));
+    }
+  }
+  const auto y6N = sph::spheriHarmo(6, angN);
+  for (const auto &v : y6N) {
+    REQUIRE(std::isfinite(v.real()));
+    REQUIRE(std::isfinite(v.imag()));
+  }
 }

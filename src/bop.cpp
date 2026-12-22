@@ -687,9 +687,10 @@ std::vector<int> nearestNeighbourIndices(
   return nearest;
 }
 
-void associatedP(int L, double x, std::vector<double> &p) {
+// x = cos(theta) and s = sin(theta), both taken from theta. Rebuilding s from
+// x loses it within about 1e-8 of a pole, where cos(theta) rounds to +/-1.
+void associatedP(int L, double x, double s, std::vector<double> &p) {
   p.assign(static_cast<std::size_t>(L) + 1, 0.0);
-  const double s = std::sqrt(std::max(0.0, 1.0 - x * x));
   double pmm = 1.0;
   for (int m = 0; m <= L; m++) {
     if (m > 0) {
@@ -729,7 +730,7 @@ void spheriHarmoGeneral(int orderL, std::array<double, 2> angles,
                         std::vector<std::complex<double>> &out) {
   out.assign(static_cast<std::size_t>(2 * orderL + 1), {0.0, 0.0});
   std::vector<double> p;
-  associatedP(orderL, std::cos(angles[1]), p);
+  associatedP(orderL, std::cos(angles[1]), std::sin(angles[1]), p);
   const double phi = angles[0];
   for (int m = 0; m <= orderL; m++) {
     const double amp = nlmNorm(orderL, m) * p[static_cast<std::size_t>(m)];
