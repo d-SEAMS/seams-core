@@ -1203,72 +1203,58 @@ bool nneigh::blockWindowRows(
     }
   }
   const std::vector<int> indexToID = byId ? indexToIDTable(yCloud) : std::vector<int>{};
-  std::vector<int> threadDegree(static_cast<std::size_t>(nThreads) * static_cast<std::size_t>(n), 0);
+  const auto atoms = static_cast<std::size_t>(n);
+  // How many partners each bag adds to a row, then where in the row they go.
+  // The bags are shared out by index, so a team smaller than the one that
+  // filled them leaves none behind.
+  std::vector<int> share(static_cast<std::size_t>(nThreads) * atoms, 0);
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel if (nThreads > 1)
+#pragma omp parallel for schedule(static, 1) if (nThreads > 1)
 #endif
-  {
-    int tid = 0;
-#ifdef SEAMS_HAS_OPENMP
-    tid = omp_get_thread_num();
-#endif
-    int *deg = threadDegree.data() + static_cast<std::size_t>(tid) * static_cast<std::size_t>(n);
-    for (const auto &hit : partial[static_cast<std::size_t>(tid)].pairs) {
+  for (int t = 0; t < nThreads; t++) {
+    int *const count = share.data() + static_cast<std::size_t>(t) * atoms;
+    for (const auto &hit : partial[static_cast<std::size_t>(t)].pairs) {
       if (anchor[static_cast<std::size_t>(hit.first)]) {
-        ++deg[hit.first];
+        ++count[hit.first];
       }
       if (anchor[static_cast<std::size_t>(hit.second)]) {
-        ++deg[hit.second];
+        ++count[hit.second];
       }
     }
   }
-  std::vector<int> degree(static_cast<std::size_t>(n), 0);
+  // Where the rows start. All of them together can exceed an int.
+  std::vector<std::size_t> cursor(atoms + 1, 0);
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel for schedule(static) if (nThreads > 1)
 #endif
   for (int i = 0; i < n; i++) {
-    int sum = 0;
+    int at = 0;
     for (int t = 0; t < nThreads; t++) {
-      sum += threadDegree[static_cast<std::size_t>(t) * static_cast<std::size_t>(n) +
-                          static_cast<std::size_t>(i)];
+      int &part = share[static_cast<std::size_t>(t) * atoms + static_cast<std::size_t>(i)];
+      const int count = part;
+      part = at;
+      at += count;
     }
-    degree[static_cast<std::size_t>(i)] = sum;
+    cursor[static_cast<std::size_t>(i) + 1] = static_cast<std::size_t>(at);
   }
-  std::vector<int> cursor(static_cast<std::size_t>(n) + 1, 0);
-  for (int i = 0; i < n; i++) {
-    cursor[static_cast<std::size_t>(i) + 1] =
-        cursor[static_cast<std::size_t>(i)] + degree[static_cast<std::size_t>(i)];
+  for (std::size_t i = 0; i < atoms; i++) {
+    cursor[i + 1] += cursor[i];
   }
-  std::vector<int> partner(static_cast<std::size_t>(cursor[static_cast<std::size_t>(n)]));
-  std::vector<int> threadAt(static_cast<std::size_t>(nThreads) * static_cast<std::size_t>(n), 0);
+  std::vector<int> partner(cursor[atoms]);
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (nThreads > 1)
+#pragma omp parallel for schedule(static, 1) if (nThreads > 1)
 #endif
-  for (int i = 0; i < n; i++) {
-    int at = cursor[static_cast<std::size_t>(i)];
-    for (int t = 0; t < nThreads; t++) {
-      threadAt[static_cast<std::size_t>(t) * static_cast<std::size_t>(n) +
-               static_cast<std::size_t>(i)] = at;
-      at += threadDegree[static_cast<std::size_t>(t) * static_cast<std::size_t>(n) +
-                         static_cast<std::size_t>(i)];
-    }
-  }
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel if (nThreads > 1)
-#endif
-  {
-    int tid = 0;
-#ifdef SEAMS_HAS_OPENMP
-    tid = omp_get_thread_num();
-#endif
-    int *at = threadAt.data() + static_cast<std::size_t>(tid) * static_cast<std::size_t>(n);
-    for (const auto &hit : partial[static_cast<std::size_t>(tid)].pairs) {
-      if (anchor[static_cast<std::size_t>(hit.first)]) {
-        partner[static_cast<std::size_t>(at[hit.first]++)] = hit.second;
+  for (int t = 0; t < nThreads; t++) {
+    int *const at = share.data() + static_cast<std::size_t>(t) * atoms;
+    const auto put = [&](int row, int other) {
+      const auto i = static_cast<std::size_t>(row);
+      if (anchor[i]) {
+        partner[cursor[i] + static_cast<std::size_t>(at[row]++)] = other;
       }
-      if (anchor[static_cast<std::size_t>(hit.second)]) {
-        partner[static_cast<std::size_t>(at[hit.second]++)] = hit.first;
-      }
+    };
+    for (const auto &hit : partial[static_cast<std::size_t>(t)].pairs) {
+      put(hit.first, hit.second);
+      put(hit.second, hit.first);
     }
   }
   if (static_cast<int>(rows.size()) != n) {
@@ -1303,17 +1289,11 @@ bool nneigh::blockWindowRows(
       if (!anchor[static_cast<std::size_t>(i)]) {
         return;
       }
-      const int begin = cursor[static_cast<std::size_t>(i)];
-      const int end = cursor[static_cast<std::size_t>(i) + 1];
-      std::sort(partner.begin() + begin, partner.begin() + end);
-      int prev = -1;
-      for (int t = begin; t < end; t++) {
-        const int j = partner[static_cast<std::size_t>(t)];
-        if (j == prev) {
-          continue;
-        }
-        prev = j;
-        const int idj = idOf(j);
+      int *const begin = partner.data() + cursor[static_cast<std::size_t>(i)];
+      int *const end = partner.data() + cursor[static_cast<std::size_t>(i) + 1];
+      std::sort(begin, end);
+      for (const int *j = begin; j != end; ++j) {
+        const int idj = idOf(*j);
         if (idj >= 0) {
           row.push_back(idj);
         }
