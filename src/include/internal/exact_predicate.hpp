@@ -12,15 +12,18 @@
 #pragma once
 
 #include <compiler_compat.hpp>
+#include <euclidean_mic.hpp>
 #include <mol_sys.hpp>
 #include <rgsafemath.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 // Membership in the open cutoff sphere, decided exactly.
 //
@@ -392,6 +395,27 @@ inline void bringNear(const Lattice &h, double *r) noexcept {
   }
 }
 
+// Squared length of the nearest image of raw as computed. Throws
+// gen::mic::RangeError when doubles cannot hold it. The reduced cell is not
+// kept for the next pair: CutoffTest::settle must leave no trace.
+inline double nearestImage2(const Lattice &h, const std::array<double, 3> &raw) {
+  // The reducer needs three edges. One this long brings no image of an open
+  // axis nearer.
+  const double apart = std::fabs(raw[0]) + std::fabs(raw[1]) + std::fabs(raw[2]);
+  const double open = 4.0 * h.skew() * (h.longest() + apart);
+  const double a = h.lx > 0.0 ? h.lx : open;
+  const double b = h.ly > 0.0 ? h.ly : open;
+  const double c = h.lz > 0.0 ? h.lz : open;
+  const auto w = gen::mic::fractionalWrap(a, b, c, h.xy, h.xz, h.yz, raw);
+  if (!gen::mic::latticeImage(a, b, c, h.xy, h.xz, h.yz, raw, w)) {
+    throw gen::mic::RangeError("the separation of two atoms leaves the lattice in binary64");
+  }
+  const auto d = gen::mic::closestDisplacement(
+      gen::mic::obtuseSuperbasis({a, 0.0, 0.0}, {h.xy, b, 0.0}, {h.xz, h.yz, c}),
+      {w[0], w[1], w[2]});
+  return d.x * d.x + d.y * d.y + d.z * d.z;
+}
+
 // The cutoff test shared by the list builders.
 class CutoffTest {
 public:
@@ -447,14 +471,30 @@ public:
     if (d2 > hi2_) {
       return (*this)(nearer(), i, j);
     }
-    return stored(i, j, nearer);
+    return stored(i, j);
   }
 
   // The same for a caller that has no distance it can trust: the exact answer
-  // for every pair. nearer() may throw, and is called only when there is none.
-  template <typename Nearer> bool stored(int i, int j, Nearer &&nearer) const {
-    const int answer = decide(i, j);
-    return answer < 0 ? nearer() < rc2_ : answer != 0;
+  // for every pair, or that of the nearest image as computed when there is
+  // none. Throws gen::mic::RangeError when doubles cannot hold that image.
+  SEAMS_NOINLINE SEAMS_COLD bool stored(int i, int j) const {
+    Expansion e[3];
+    const int answer = decide(i, j, e);
+    return answer < 0 ? computed(e) : answer != 0;
+  }
+
+  // The same for a caller that cannot throw. d2 then decides.
+  SEAMS_NOINLINE SEAMS_COLD SEAMS_PURE bool settle(double d2, int i, int j) const noexcept {
+    Expansion e[3];
+    const int answer = decide(i, j, e);
+    if (answer >= 0) {
+      return answer != 0;
+    }
+    try {
+      return computed(e);
+    } catch (const gen::mic::RangeError &) {
+      return d2 < rc2_;
+    }
   }
 
   double lo2() const noexcept { return lo2_; }
@@ -470,21 +510,25 @@ public:
   // of the cutoff is too large or too small for a band.
   double wide() const noexcept { return wide_; }
 
-  // The exact answer, or that of d2 when there is none.
-  SEAMS_NOINLINE SEAMS_COLD SEAMS_PURE bool settle(double d2, int i, int j) const noexcept {
-    const int answer = decide(i, j);
-    return answer < 0 ? d2 < rc2_ : answer != 0;
-  }
-
   // 1 inside, 0 outside, from the stored coordinates. -1 when the sphere
   // reaches more than kRows rows of images in a tilted cell, or a point lies
   // too many edges out for bringAlong.
-  SEAMS_NOINLINE SEAMS_COLD SEAMS_PURE int decide(int i, int j) const noexcept {
+  int decide(int i, int j) const noexcept {
+    Expansion e[3];
+    return decide(i, j, e);
+  }
+
+private:
+  static constexpr double kRows = 65536.0;
+
+  // The same. e starts empty, and an answer of -1 leaves an image of the pair
+  // in it.
+  SEAMS_NOINLINE SEAMS_COLD int decide(int i, int j, Expansion (&e)[3]) const noexcept {
     const auto &p = pts_[static_cast<std::size_t>(i)];
     const auto &q = pts_[static_cast<std::size_t>(j)];
-    const double a[3] = {p.x, p.y, p.z};
-    const double b[3] = {q.x, q.y, q.z};
-    for (int d = 0; d < 3; ++d) {
+    std::array<double, 3> a = {p.x, p.y, p.z};
+    std::array<double, 3> b = {q.x, q.y, q.z};
+    for (std::size_t d = 0; d < 3; ++d) {
       if (!std::isfinite(a[d]) || !std::isfinite(b[d])) {
         return 0;
       }
@@ -495,9 +539,13 @@ public:
     if (std::isinf(rc_)) {
       return 1;
     }
-    Expansion e[3];
     if (cell_.tilted()) {
-      for (int d = 0; d < 3; ++d) {
+      // The rows below count towards kRows, so both ends of a pair have to
+      // look at it from the same side.
+      if (a < b) {
+        std::swap(a, b);
+      }
+      for (std::size_t d = 0; d < 3; ++d) {
         e[d].add(a[d]);
         e[d].add(-b[d]);
       }
@@ -505,7 +553,7 @@ public:
     }
     // Right angles: the nearest image is nearest along every axis.
     const double edge[3] = {cell_.lx, cell_.ly, cell_.lz};
-    for (int d = 0; d < 3; ++d) {
+    for (std::size_t d = 0; d < 3; ++d) {
       if (edge[d] > 0.0) {
         e[d].add(nearZero(a[d], edge[d]));
         e[d].add(-nearZero(b[d], edge[d]));
@@ -520,8 +568,10 @@ public:
     return inside(e) ? 1 : 0;
   }
 
-private:
-  static constexpr double kRows = 65536.0;
+  // Is the nearest image as computed from the image e inside?
+  SEAMS_NOINLINE SEAMS_COLD bool computed(const Expansion (&e)[3]) const {
+    return nearestImage2(cell_, {e[0].value(), e[1].value(), e[2].value()}) < rc2_;
+  }
 
   // |e| < rc for one image. The parts of e are finite.
   bool inside(const Expansion (&e)[3]) const noexcept {

@@ -49,6 +49,14 @@ In a tilted cell the edges in that decision are the ones ~makeFracBox~
 recovers from the spans. They can differ from the edges a caller started
 from by a rounding.
 
+The exact decision has limits in a tilted cell. It gives up when the
+cutoff reaches 65536 or more rows of images, or when two atoms are more
+than about 2^200 edges apart. The nearest image found in double precision
+then decides, the same one in every builder. The call throws
+~gen::mic::RangeError~ when doubles cannot hold that image.
+~linkcellCutoffCsr~ also misses a pair more than about 1e154 apart,
+because the square of that distance overflows.
+
 ~nneigh::setBoxFromLammpsEdges~ stores edge lengths plus tilt as that
 dump box. A zero tilt stays three spans, so the orthorhombic loop is
 unchanged. ~seams read~ prints the three bound spans. When the box has

@@ -356,8 +356,7 @@ CutoffTest linkcellTest(double peak, const Lattice &h, double rcutoff,
 //! Removes from @a csr the pairs that are not inside the cutoff of @a test.
 //! A pair is measured from the packed coordinates @a xyz, which costs less
 //! than having linkcell carry its distances along. Any image below the
-//! rounding band will do. The exact test takes the other pairs, and one it
-//! gives up on stays, because linkcell found it within reach.
+//! rounding band will do. The stored points settle the other pairs.
 void keepInside(const CutoffTest &test, const Lattice &h, const std::vector<double> &xyz,
                 bool half, int nop, int width, linkcell::PairCsr &csr) {
   constexpr double kInf = std::numeric_limits<double>::infinity();
@@ -389,7 +388,7 @@ void keepInside(const CutoffTest &test, const Lattice &h, const std::vector<doub
       y = seams::exact::nearZero(y, edge[1]);
       z = seams::exact::nearZero(z, edge[2]);
     }
-    return !(x * x + y * y + z * z < sure) && test.decide(i, j) == 0;
+    return !(x * x + y * y + z * z < sure) && !test.stored(i, j);
   };
   int *const offsets = csr.offsets.data();
   int *const cols = csr.cols.data();

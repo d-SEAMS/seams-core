@@ -111,6 +111,7 @@ The partners of atom ~i~ are ~cols[offsets[i] .. offsets[i + 1]]~, sorted, with 
 A pair is kept when its nearest image is strictly within the cutoff.
 A pair whose computed distance is within rounding of the cutoff is decided exactly from the stored coordinates and the cell.
 In a tilted cell the edges of that decision are the ones recovered from the bound spans, which can differ from a caller's edges by a rounding.
+The limits of that decision in a tilted cell are on [[file:../user/howto/neighbour-lists.org][Cutoff neighbour lists]].
 The partners therefore do not depend on the box origin, the order of the atoms, the thread count or the instruction set.
 ~linkcellCutoffCsr~, ~cellListRowsThreaded~, ~blockWindowRows~, ~CutoffSkin~ and ~SkinNeighborList~ apply the same rule.
 ~half~ keeps that pair only on the lower cloud index.

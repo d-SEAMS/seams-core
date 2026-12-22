@@ -1357,13 +1357,7 @@ void passTilt(const double *xs, const double *ys, const double *zs, const int *i
                   if (cartesian) {
                     // Fractional coordinates of a long edge are not a
                     // distance, so the stored points settle the pair.
-                    in = test.stored(ii, jj, [&] {
-                      const std::array<double, 3> raw = {xs[i] - xs[j], ys[i] - ys[j],
-                                                         zs[i] - zs[j]};
-                      return norm2(gen::mic::euclideanIfShorter(
-                          h.lx, h.ly, h.lz, h.xy, h.xz, h.yz, raw,
-                          gen::mic::fractionalWrap(h.lx, h.ly, h.lz, h.xy, h.xz, h.yz, raw)));
-                    });
+                    in = test.stored(ii, jj);
                   } else if (shifted) {
                     const double dsx = xs[i] - xs[j] - ssx;
                     const double dsy = ys[i] - ys[j] - ssy;

@@ -421,7 +421,16 @@ void preferSerialCutoff(bool on);
 /// coordinates and the cell, so the pair set does not depend on the walker,
 /// the thread count, the box origin or the order of the atoms. @a half keeps
 /// the pair only on the lower cloud index. Scratch buffers stay allocated and
-/// are refilled on the next call. Returns false when the box is not usable.
+/// are refilled on the next call.
+///
+/// In a tilted cell the exact decision gives up when the cutoff reaches 65536
+/// or more rows of images, and for atoms more than about 2^200 edges apart.
+/// The nearest image as computed in doubles then decides, the same one in
+/// every builder. Throws gen::mic::RangeError when doubles cannot hold it.
+///
+/// Returns false when the box or the cutoff is not usable, when @a subset
+/// holds an index that is not in the cloud, and when there are more pairs
+/// than a 32-bit offset counts.
 bool orthoFullCsr(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<int> *subset, double rcutoff, std::vector<int> &offsets,
