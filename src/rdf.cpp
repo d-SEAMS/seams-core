@@ -17,6 +17,17 @@
 #include <generic.hpp>
 #include <neighbours.hpp>
 
+namespace {
+
+// Volume between two spheres. A difference of cubes loses the digits of a
+// thin shell, and r1 - r0 carries the rounding of both radii, so the caller
+// passes the width.
+double shellVolume(double r0, double r1, double width) {
+  return 4.0 * gen::pi * width * (r0 * r0 + r0 * r1 + r1 * r1) / 3.0;
+}
+
+} // namespace
+
 /**
  * @details Partial g_IJ(r) for one frame. Distances are the dump
  *  minimum image. Each unordered I-J pair is counted once. The
@@ -101,8 +112,7 @@ rdf::PartialRdf rdf::partialRdf(
   for (int ibin = 0; ibin < nbins; ++ibin) {
     const double r0 = out.binwidth * static_cast<double>(ibin);
     const double r1 = out.binwidth * static_cast<double>(ibin + 1);
-    const double shell =
-        4.0 * gen::pi * (r1 * r1 * r1 - r0 * r0 * r0) / 3.0;
+    const double shell = shellVolume(r0, r1, out.binwidth);
     if (shell <= 0.0 || out.volume <= 0.0) {
       continue;
     }
@@ -148,10 +158,6 @@ double neighbourDensity(const rdf::PartialRdf &h, double rhoJ) {
   return rhoJ * (static_cast<double>(h.nJ - 1) / static_cast<double>(h.nJ));
 }
 
-double shellIntegral(double rhoJ, double g, double r0, double r1) {
-  return 4.0 * gen::pi * rhoJ * g * (r1 * r1 * r1 - r0 * r0 * r0) / 3.0;
-}
-
 } // namespace
 
 /**
@@ -181,7 +187,7 @@ std::vector<double> rdf::runningCN(const PartialRdf &h, double rhoJ) {
   for (std::size_t i = 0; i < h.g.size(); ++i) {
     const double r0 = h.binwidth * static_cast<double>(i);
     const double r1 = h.binwidth * static_cast<double>(i + 1);
-    acc += shellIntegral(density, h.g[i], r0, r1);
+    acc += density * h.g[i] * shellVolume(r0, r1, h.binwidth);
     cn[i] = acc;
   }
   return cn;
@@ -242,10 +248,12 @@ double rdf::coordinationNumber(const PartialRdf &h, double rMax,
       break;
     }
     double r1 = h.binwidth * static_cast<double>(i + 1);
+    double width = h.binwidth;
     if (r1 > rMax) {
       r1 = rMax;
+      width = rMax - r0;
     }
-    cn += shellIntegral(density, h.g[i], r0, r1);
+    cn += density * h.g[i] * shellVolume(r0, r1, width);
   }
   return cn;
 }
