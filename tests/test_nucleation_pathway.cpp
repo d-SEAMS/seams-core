@@ -18,6 +18,7 @@
 #include <neighbours.hpp>
 #include <nucleation_pathway.hpp>
 
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -213,4 +214,41 @@ TEST_CASE("a periodic diamond is cubic ice under both CHILL+ rules",
   REQUIRE(bare.q6barMean < ice.q6barMean);
   REQUIRE(bare.chillCubic < ice.chillCubic);
   REQUIRE(bare.symCubic < ice.symCubic);
+}
+
+TEST_CASE("q6DotScore of a bond next to the z axis is the same in a turned frame",
+          "[nucleation]") {
+  // A cyclic exchange of the axes is a rotation that keeps every coordinate
+  // bit for bit, so the two frames hold the same atoms. The first bond is
+  // 1e-8 rad off the z axis in one frame and off the x axis in the other. An
+  // error in its polar angle changes the angle to the second bond.
+  const std::array<std::array<double, 3>, 3> atoms{
+      {{10.0, 10.0, 10.0}, {10.0 + 2.0e-8, 10.0, 12.0}, {11.1, 11.3, 9.1}}};
+  const std::vector<int> offsets = {0, 2, 3, 4};
+  const std::vector<int> cols = {1, 2, 0, 0};
+  const auto score = [&](std::size_t shift) {
+    Cloud cloud;
+    cloud.box = {20.0, 20.0, 20.0};
+    cloud.boxLow = {0.0, 0.0, 0.0};
+    for (const auto &at : atoms) {
+      molSys::Point<double> p;
+      p.type = 1;
+      p.atomID = cloud.nop + 1;
+      p.molID = p.atomID;
+      p.x = at[shift % 3];
+      p.y = at[(shift + 1) % 3];
+      p.z = at[(shift + 2) % 3];
+      cloud.idIndexMap[p.atomID] = cloud.nop++;
+      cloud.pts.push_back(p);
+    }
+    return nucleation::q6DotScore(cloud, offsets, cols);
+  };
+  const auto atPole = score(0);
+  const auto offPole = score(2);
+  REQUIRE(atPole.size() == 3);
+  REQUIRE(offPole.size() == 3);
+  for (std::size_t i = 0; i < atPole.size(); ++i) {
+    INFO("atom " << i << ": " << atPole[i] << " and " << offPole[i]);
+    REQUIRE_THAT(atPole[i], Catch::Matchers::WithinAbs(offPole[i], 1e-13));
+  }
 }
