@@ -364,8 +364,8 @@ TEST_CASE("SOAP reduces neighbour coefficients and contracts radial pairs in the
   } restore;
   const auto cloud = xorshiftFrame(96, 1.0);
   const auto rows = nneigh::neighListO(5.0, cloud, 1);
-  std::vector<Mode> modes{Mode::Fp64, Mode::Dot2, Mode::OzakiI, Mode::OzakiII};
-  if (reproDotAvailable()) modes.push_back(Mode::Repro);
+  const std::vector<Mode> modes{Mode::Fp64, Mode::Dot2, Mode::OzakiI,
+                                Mode::OzakiII, Mode::Repro};
   std::array<std::array<std::vector<double>, 6>, 2> terms;
   for (std::size_t j = 1; j < rows[0].size(); ++j) {
     const auto d = gen::relDist(cloud, 0, cloud.idIndexMap.at(rows[0][j]));

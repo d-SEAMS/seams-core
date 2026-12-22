@@ -14,10 +14,8 @@
 
 #include <compiler_compat.hpp>
 #include <cpu_features.hpp>
-#ifdef SEAMS_HAS_RGSAFEMATH
 #include <citations_registry.hpp>
 #include <rgsafemath.hpp>
-#endif
 
 #include <bop.hpp>
 #include <index_range.hpp>
@@ -834,13 +832,9 @@ std::array<double, 2> sph::radialCoord(std::array<double, 3> cartCoord) {
 
   // Scale the whole direction so even a transverse norm above DBL_MAX fits.
   const double scale = std::max(span, std::abs(z));
-#ifdef SEAMS_HAS_RGSAFEMATH
   seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   const double transverse[] = {x / scale, y / scale};
   const double rho = rgsafemath_blue_norm2(transverse, 2);
-#else
-  const double rho = std::hypot(x / scale, y / scale);
-#endif
   return {phi, std::atan2(rho, z / scale)};
 }
 
@@ -2712,7 +2706,6 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
           eclipsed += classifier == molSys::bond_type::eclipsed;
           if (bonds) (*bonds)[static_cast<std::size_t>(s)] = {classifier, value};
         };
-#ifdef SEAMS_HAS_RGSAFEMATH
         // Interleave four independent Dot2 chains in channel order. Each
         // product uses the same weights and rounding as the single-bond path.
         if (shell.kept == 4 && arithmetic.product == seams::product::Mode::Dot2) {
@@ -2725,9 +2718,7 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
             }
           }
           for (int s = 0; s < 4; ++s) countBond(s, sums[s].value());
-        } else
-#endif
-        {
+        } else {
           for (int s = 0; s < shell.kept; ++s) {
             const auto j = static_cast<std::size_t>(shell.chosen[s]);
             countBond(s, arithmetic.dot(center.q, order[j].q));

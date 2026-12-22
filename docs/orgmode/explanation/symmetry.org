@@ -132,7 +132,7 @@ turn have distance zero, and a quarter turn compared with the
 identity has distance 90 degrees. The result lies between 0 and 180
 degrees. A zero quaternion or a nonfinite component gives ~NaN~.
 
-With rgsafemath the calculation uses ~rgsafemath_acute_angle_rad~.
+The calculation uses ~rgsafemath_acute_angle_rad~.
 The two chord lengths retain small angular differences that can
 vanish when a dot product rounds to one. The fit residual still
 measures differences between the rotated points.

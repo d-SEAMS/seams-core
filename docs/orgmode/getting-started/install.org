@@ -69,20 +69,20 @@ leaves Highway off. The pixi environment below provides it.
 
 ** Arithmetic backend
 
-Meson looks for the ~rgsafemath~ pkg-config module and otherwise builds
-the pinned 0.9.0 source. ~-Dwith_rgsafemath=enabled~ is the default.
-An offline build needs the wrap source and its Cargo dependencies.
-Use ~-Dwith_rgsafemath=disabled~ to build a control or
-~-Dwith_rgsafemath=auto~ for optional detection. Run the following
-command against the installation prefix to identify the backend used by
-the linked engine.
+~rgsafemath~ (0.7.0 or newer; the bundled wrap pins 0.9.0) is a required
+dependency. Meson looks for the ~rgsafemath~ pkg-config module and
+otherwise builds the pinned 0.9.0 source. Passing
+~-Dwith_rgsafemath=disabled~ is a configure error. An offline build
+needs the wrap source and its Cargo dependencies. Run the following
+command against the installation prefix to identify the linked library
+version.
 
 #+begin_src bash
 pkg-config --variable=rgsafemath_version seams
 #+end_src
 
-The result is a version such as ~0.9.0~ or the word ~disabled~. The
-~seams-core~ and ~seams-lang~ modules carry the same variable.
+The result is the linked version, such as ~0.9.0~. The ~seams-core~ and
+~seams-lang~ modules carry the same variable.
 
 ** Offline builds
 

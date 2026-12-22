@@ -263,7 +263,7 @@ TEST_CASE("getq6 preserves tetrahedral correlations across arithmetic modes", "[
   const auto reference = chill::getq6(cloud, rows, false);
   for (const auto r : {Reduction::Pairwise, Reduction::Neumaier, Reduction::Repro}) {
     setReduction(r);
-    setMode(r == Reduction::Repro && reproDotAvailable() ? Mode::Repro : Mode::Dot2);
+    setMode(r == Reduction::Repro ? Mode::Repro : Mode::Dot2);
     const auto actual = chill::getq6(cloud, rows, false);
     REQUIRE(actual.size() == reference.size());
     for (std::size_t i = 0; i < actual.size(); ++i) {
@@ -1421,7 +1421,7 @@ TEST_CASE("CHILL uses the selected arithmetic for rows, CSR and exchanged bond o
     chill::BondOrder left;
     chill::bondOrder(cloud, rows, rule, left, nullptr);
     for (const auto r : {Reduction::Neumaier, Reduction::Pairwise, Reduction::Repro}) {
-      const auto m = r == Reduction::Repro && reproDotAvailable() ? Mode::Repro : Mode::Dot2;
+      const auto m = r == Reduction::Repro ? Mode::Repro : Mode::Dot2;
       CAPTURE(keep, reductionName(r), modeName(m));
       setReduction(r);
       setMode(m);
@@ -1477,7 +1477,7 @@ TEST_CASE("Compensated Steinhardt agrees across masks, cutoff rows and fused q4/
   std::vector<char> mask(n, 0);
   for (std::size_t i = 0; i < n; i += 2) mask[i] = 1;
   for (auto sum : {Reduction::Neumaier, Reduction::Repro}) {
-    setMode(sum == Reduction::Repro && reproDotAvailable() ? Mode::Repro : Mode::Dot2);
+    setMode(sum == Reduction::Repro ? Mode::Repro : Mode::Dot2);
     setReduction(sum);
     std::vector<double> local4, local6, q4, q6, bar4, bar6;
     REQUIRE(chill::localCutoffQ4Q6(cloud, cutoff, 1, local4, local6));

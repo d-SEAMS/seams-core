@@ -194,11 +194,9 @@ void checkAutoGemm(int m, int n, int k, int lda, int ldb, int ldc) {
     }
   }
   REQUIRE(info.maxBound == seen);
-  if (seams::product::rgsafemathAvailable()) {
-    REQUIRE(std::string(info.backend) == "rgsafemath-ozaki-ii");
-    REQUIRE(info.sliceWidth == 53);
-    REQUIRE(info.moduli >= 1);
-  }
+  REQUIRE(std::string(info.backend) == "rgsafemath-ozaki-ii");
+  REQUIRE(info.sliceWidth == 53);
+  REQUIRE(info.moduli >= 1);
 }
 
 } // namespace
@@ -221,11 +219,9 @@ TEST_CASE("Real Hermitian products retain the component of the certified calcula
       }
     }
   }
-  if (reproDotAvailable()) {
-    for (const int n : {1, 7, 33, 65}) {
-      const auto full = complexDot(a.data(), b.data(), n, Mode::Repro);
-      REQUIRE(hermitianRealValue(a.data(), b.data(), n, Mode::Repro) == full.re);
-    }
+  for (const int n : {1, 7, 33, 65}) {
+    const auto full = complexDot(a.data(), b.data(), n, Mode::Repro);
+    REQUIRE(hermitianRealValue(a.data(), b.data(), n, Mode::Repro) == full.re);
   }
 }
 
@@ -462,12 +458,9 @@ TEST_CASE("bond correlation certificate holds for an l=3 pair", "[ozaki]") {
   mpfr_clears(acc, t, u, p, nA, nB, got, err, static_cast<mpfr_ptr>(nullptr));
 }
 
-TEST_CASE("rgsafemath availability matches the build and contraction stays off", "[ozaki]") {
-#ifdef SEAMS_HAS_RGSAFEMATH
+TEST_CASE("rgsafemath is always available and contraction stays off", "[ozaki]") {
   REQUIRE(seams::product::rgsafemathAvailable());
-#else
-  REQUIRE_FALSE(seams::product::rgsafemathAvailable());
-#endif
+  REQUIRE(seams::product::reproDotAvailable());
   REQUIRE(seams::product::verifyNoFpContraction());
   REQUIRE(std::string(seams::product::reductionName(seams::product::Reduction::Repro)) == "repro");
 }
@@ -520,10 +513,8 @@ TEST_CASE("Dot2 matrix products support packed and padded rows", "[ozaki]") {
   double c[4] = {};
   const auto info = gemm(2, 2, 3, a, 3, b, 2, c, 2, Mode::Dot2, nullptr);
   REQUIRE(info.ok);
-  if (rgsafemathAvailable()) {
-    REQUIRE(std::string(info.backend) == "rgsafemath-dot2");
-    REQUIRE(c[0] == 1.0);
-  }
+  REQUIRE(std::string(info.backend) == "rgsafemath-dot2");
+  REQUIRE(c[0] == 1.0);
   REQUIRE(c[1] == 2.0);
   REQUIRE(c[2] == 9.0);
   REQUIRE(c[3] == 6.0);
@@ -565,11 +556,6 @@ TEST_CASE("repro dots round the full product exponent range once", "[ozaki]") {
   const double largest = std::numeric_limits<double>::max();
   const double x[] = {largest, largest, 1.0};
   const double y[] = {2.0, -2.0, 3.0};
-  if (!reproDotAvailable()) {
-    REQUIRE_THROWS_AS(realDot(x, y, 3, selected), std::invalid_argument);
-    REQUIRE_THROWS_AS(realDotValue(x, y, 3, selected), std::invalid_argument);
-    return;
-  }
   const auto d = realDot(x, y, 3, selected);
   REQUIRE(d.certified);
   REQUIRE(std::string(d.backend) == "rgsafemath-repro");

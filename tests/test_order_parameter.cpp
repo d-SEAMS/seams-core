@@ -194,8 +194,7 @@ TEST_CASE("tetrahedral order follows the analytic census across angular reductio
       setReduction(sum);
     }
   } restore;
-  std::vector<Mode> modes{Mode::Fp64, Mode::Dot2, Mode::OzakiI, Mode::OzakiII};
-  if (reproDotAvailable()) modes.push_back(Mode::Repro);
+  std::vector<Mode> modes{Mode::Fp64, Mode::Dot2, Mode::OzakiI, Mode::OzakiII, Mode::Repro};
   for (const int count : {4, 64, 65}) {
     std::vector<std::array<double, 3>> coords{{0, 0, 0}};
     std::vector<double> terms;
@@ -226,7 +225,7 @@ TEST_CASE("tetrahedral order follows the analytic census across angular reductio
             cloud, {0}, {}, topoparam::TetrahedralNeighbours::WithinCutoff,
             0.125 * count);
         REQUIRE_THAT(q.at(0), Catch::Matchers::WithinAbs(expected, 1e-13));
-        if (r == Reduction::Repro && rgsafemathAvailable()) {
+        if (r == Reduction::Repro) {
           const double total = reproSum(terms.data(), static_cast<int>(terms.size()));
           REQUIRE(q.at(0) == 1.0 - (9.0 / denom) * total);
         }

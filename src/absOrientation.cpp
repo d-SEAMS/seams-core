@@ -15,10 +15,8 @@
 #include <absOrientation.hpp>
 #include <ozaki.hpp>
 
-#ifdef SEAMS_HAS_RGSAFEMATH
 #include <citations_registry.hpp>
 #include <rgsafemath.hpp>
-#endif
 
 #include <cmath>
 #include <limits>
@@ -30,12 +28,8 @@ using Columns = Eigen::Ref<const Eigen::Matrix<double, Eigen::Dynamic,
 
 double scaledNorm(const double *x, Eigen::Index n) {
   if (n == 0) return 0.0;
-#ifdef SEAMS_HAS_RGSAFEMATH
   seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   return rgsafemath_blue_norm2(x, static_cast<std::size_t>(n));
-#else
-  return Eigen::Map<const Eigen::VectorXd>(x, n).stableNorm();
-#endif
 }
 } // namespace
 

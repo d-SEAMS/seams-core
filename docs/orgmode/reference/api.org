@@ -315,9 +315,10 @@ settings on first use.
 For example, use ~SEAMS_PRODUCT=dot2~ and ~SEAMS_SUM=neumaier~ to
 compensate both steps of a CHILL+ calculation. For an order-sensitive
 comparison of the same neighbour graph, set both variables to ~repro~.
-Reproducible products require rgsafemath 0.7.0 or newer. An unavailable
-product is an error. The names ~ozaki1~ and ~ozaki2~ select the same
-products as ~ozaki-i~ and ~ozaki-ii~.
+~rgsafemath~ (0.7.0 or newer) is a required dependency, so every
+product and reduction mode is available in all builds. The names
+~ozaki1~ and ~ozaki2~ select the same products as ~ozaki-i~ and
+~ozaki-ii~.
 
 CHILL and CHILL+ use the same selection for neighbour rows and compressed
 sparse row graphs. Steinhardt averages and the four-neighbour Q6
@@ -333,8 +334,8 @@ Use ~--no-cite~ or ~DSEAMS_NO_CITE=1~ to silence the runtime bibliography.
 ** Geometry and prism measurements
 
 For [[file:../explanation/hydrogen-bonds.org][directed hydrogen bonds]], ~gen::angle3~ computes the angle at the
-acceptor from three components per displacement. A build without
-rgsafemath evaluates the same half-angle formula with scaled norms.
+acceptor from three components per displacement via
+~rgsafemath_angle_rad~.
 
 ~pntToPnt::getRadiusFromRings~ measures distances from the two basal
 ring centres. ~pntToPnt::getAvgHeightPrismBlock~ measures distances

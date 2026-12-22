@@ -6,10 +6,7 @@
 #include <cpu_features.hpp>
 #include <ozaki.hpp>
 #include <region_errors.hpp>
-
-#ifdef SEAMS_HAS_RGSAFEMATH
 #include <rgsafemath.hpp>
-#endif
 
 #include <algorithm>
 #include <atomic>
@@ -137,7 +134,6 @@ double upward(long double x) {
   return std::nextafter(d, std::numeric_limits<double>::infinity());
 }
 
-#ifdef SEAMS_HAS_RGSAFEMATH
 void citeRgsafemath(seams::cite::CiteKey methodKey) noexcept {
   static std::atomic<uint32_t> seen{0};
   const uint32_t bit = 1u << static_cast<uint32_t>(methodKey);
@@ -147,8 +143,6 @@ void citeRgsafemath(seams::cite::CiteKey methodKey) noexcept {
     seams::cite::please_cite(methodKey);
   }
 }
-
-#endif
 
 // Certified outward-rounded Ogita-Rump-Oishi (2005) Prop. 5.5 error bound
 // for Dot2 of length n:
@@ -428,35 +422,24 @@ RealDot dotFp64(const double *x, const double *y, int n) {
 }
 
 RealDot dotRepro(const double *x, const double *y, int n) {
-#ifdef SEAMS_HAS_RGSAFEMATH
-  if (reproDotAvailable()) {
-    citeRgsafemath(seams::cite::CiteKey::DemmelNguyen2015);
-    const double value = rgsafemath_repro_dot(x, y, static_cast<std::size_t>(n));
-    // One nearest-even rounding of the exact sum of products. A whole
-    // subnormal spacing also covers a nonzero result rounded to zero.
-    const bool finite = std::isfinite(value);
-    const double bound = finite ? std::max(std::numeric_limits<double>::denorm_min(),
-                                           std::fabs(value) * 0x1p-53)
-                                : std::numeric_limits<double>::infinity();
-    return {value, bound, finite, n, "rgsafemath-repro"};
+  if (!reproDotAvailable()) {
+    throw std::invalid_argument("SEAMS_PRODUCT=repro requires rgsafemath >= 0.7.0");
   }
-#else
-  (void)x;
-  (void)y;
-  (void)n;
-#endif
-  throw std::invalid_argument("SEAMS_PRODUCT=repro requires rgsafemath >= 0.7.0");
+  citeRgsafemath(seams::cite::CiteKey::DemmelNguyen2015);
+  const double value = rgsafemath_repro_dot(x, y, static_cast<std::size_t>(n));
+  // One nearest-even rounding of the exact sum of products. A whole
+  // subnormal spacing also covers a nonzero result rounded to zero.
+  const bool finite = std::isfinite(value);
+  const double bound = finite ? std::max(std::numeric_limits<double>::denorm_min(),
+                                         std::fabs(value) * 0x1p-53)
+                              : std::numeric_limits<double>::infinity();
+  return {value, bound, finite, n, "rgsafemath-repro"};
 }
 
 RealDot dotPairwiseProducts(const double *x, const double *y, int n) {
-#ifdef SEAMS_HAS_RGSAFEMATH
   citeRgsafemath(seams::cite::CiteKey::OgitaRumpOishi2005);
   constexpr auto backend = "rgsafemath-dot2";
   const bool streaming = n <= 32;
-#else
-  constexpr auto backend = "dot2";
-  constexpr bool streaming = true;
-#endif
   if (n <= 0) {
     return RealDot{0.0, 0.0, true, 0, backend};
   }
@@ -470,14 +453,8 @@ RealDot dotPairwiseProducts(const double *x, const double *y, int n) {
     for (int i = 0; i < n; i++) {
       const double xi = x[i];
       const double yi = y[i];
-#ifdef SEAMS_HAS_RGSAFEMATH
       const auto [hi, lo] = rgsafemath::two_prod_fma_inline(xi, yi);
       const auto [s, es] = rgsafemath::two_sum_inline(sum, hi);
-#else
-      double hi, lo, s, es;
-      twoProd(xi, yi, hi, lo);
-      twoSum(sum, hi, s, es);
-#endif
       sum = s;
       comp += es + lo;
       const double ah = std::fabs(hi);
@@ -492,7 +469,6 @@ RealDot dotPairwiseProducts(const double *x, const double *y, int n) {
       }
     }
     val = sum + comp;
-#ifdef SEAMS_HAS_RGSAFEMATH
   } else {
     val = rgsafemath_dot2(x, y, static_cast<std::size_t>(n));
     for (int i = 0; i < n; i++) {
@@ -510,7 +486,6 @@ RealDot dotPairwiseProducts(const double *x, const double *y, int n) {
         }
       }
     }
-#endif
   }
   RealDot out;
   out.value = val;
@@ -686,7 +661,6 @@ bool truncScaled(const double *x, int n, int kBits, std::vector<int64_t> &out,
 }
 
 RealDot dotOzakiII(const double *x, const double *y, int n) {
-#ifdef SEAMS_HAS_RGSAFEMATH
   citeRgsafemath(seams::cite::CiteKey::Ozaki2026Scheme2);
   if (n <= 0) {
     return RealDot{0.0, 0.0, true, 0, "rgsafemath-ozaki-ii"};
@@ -700,14 +674,7 @@ RealDot dotOzakiII(const double *x, const double *y, int n) {
       return RealDot{val, bound, true, 6, "rgsafemath-ozaki-ii"};
     }
   }
-#endif
   RealDot out{0.0, std::numeric_limits<double>::infinity(), false, 0, "ozaki-ii"};
-  if (n <= 0) {
-    out.value = 0.0;
-    out.bound = 0.0;
-    out.certified = true;
-    return out;
-  }
   const CrtTable &table = crt();
   if (table.s < 2 || table.sumBits <= ceilLog2(std::max(n, 1))) {
     return out;
@@ -1190,63 +1157,38 @@ bool vnniAvailable() {
 __attribute__((optimize("fp-contract=off")))
 #endif
 void twoSum(double a, double b, double &s, double &e) {
-#ifdef SEAMS_HAS_RGSAFEMATH
   const auto [hs, he] = rgsafemath::two_sum_inline(a, b);
   s = hs;
   e = he;
-#else
-  s = a + b;
-  const double a1 = s - b;
-  const double b1 = s - a1;
-  const double da = a - a1;
-  const double db = b - b1;
-  e = da + db;
-#endif
 }
 
 #if defined(__GNUC__) && !defined(__clang__)
 __attribute__((optimize("fp-contract=off")))
 #endif
 void twoProd(double a, double b, double &hi, double &lo) {
-#ifdef SEAMS_HAS_RGSAFEMATH
   const auto [ph, pe] = rgsafemath::two_prod_fma_inline(a, b);
   hi = ph;
   lo = pe;
-#else
-  hi = a * b;
-  lo = std::fma(a, b, -hi);
-#endif
 }
 
 bool rgsafemathAvailable() {
-#ifdef SEAMS_HAS_RGSAFEMATH
   return true;
-#else
-  return false;
-#endif
 }
 
 const char *rgsafemathVersion() {
-#ifdef SEAMS_HAS_RGSAFEMATH
   static const std::string version = [] {
     const auto v = rgsafemath_abi_version();
     return std::to_string(v.major) + "." + std::to_string(v.minor) + "." +
            std::to_string(v.patch);
   }();
   return version.c_str();
-#else
-  return "disabled";
-#endif
 }
 
 bool reproDotAvailable() {
-#ifdef SEAMS_HAS_RGSAFEMATH
-  // Full-exponent products require the extended accumulator.
+  // Full-exponent products require the extended accumulator. A shared library
+  // loaded at run time can be older than the one Meson found.
   static const auto v = rgsafemath_abi_version();
   return v.major != 0 || v.minor >= 7;
-#else
-  return false;
-#endif
 }
 
 bool verifyNoFpContraction() {
@@ -1255,14 +1197,7 @@ bool verifyNoFpContraction() {
   const double probe = 1.0 + 0x1p-27;
   twoProd(probe, probe, hi, lo);
   const bool prodExact = hi == (1.0 + 0x1p-26) && lo == 0x1p-54;
-#ifdef SEAMS_HAS_RGSAFEMATH
   return rgsafemath::verify_no_fp_contraction() && prodExact;
-#else
-  double s = 0.0;
-  double err = 0.0;
-  twoSum(1.0, 0x1p-54, s, err);
-  return prodExact && s == 1.0 && err == 0x1p-54;
-#endif
 }
 
 double leftSum(const double *x, int n) {
@@ -1308,7 +1243,6 @@ double neumaierSum(const double *x, int n) {
   if (n <= 0) {
     return 0.0;
   }
-#ifdef SEAMS_HAS_RGSAFEMATH
   citeRgsafemath(seams::cite::CiteKey::OgitaRumpOishi2005);
   if (n <= 32) {
     rgsafemath::Sum2 acc;
@@ -1318,89 +1252,14 @@ double neumaierSum(const double *x, int n) {
     return acc.value();
   }
   return rgsafemath_sum2(x, static_cast<std::size_t>(n));
-#else
-  double s = x[0];
-  double c = 0.0;
-  for (int i = 1; i < n; i++) {
-    const double v = x[i];
-    const double t = s + v;
-    if (std::fabs(s) >= std::fabs(v)) {
-      c += (s - t) + v;
-    } else {
-      c += (v - t) + s;
-    }
-    s = t;
-  }
-  return s + c;
-#endif
 }
 
 double reproSum(const double *x, int n) {
   if (n <= 0) {
     return 0.0;
   }
-#ifdef SEAMS_HAS_RGSAFEMATH
   citeRgsafemath(seams::cite::CiteKey::DemmelNguyen2015);
   return rgsafemath_repro_sum(x, static_cast<std::size_t>(n));
-#else
-  double stack[64];
-  std::vector<double> heap;
-  double *buf = stack;
-  if (n <= 64) {
-    for (int i = 0; i < n; i++) {
-      stack[i] = x[i];
-    }
-  } else {
-    heap.resize(static_cast<std::size_t>(n));
-    buf = heap.data();
-    for (int i = 0; i < n; i++) {
-      buf[i] = x[i];
-    }
-  }
-  std::sort(buf, buf + n, [](double a, double b) {
-    const bool fa = std::isfinite(a);
-    const bool fb = std::isfinite(b);
-    if (fa != fb) {
-      return fa;
-    }
-    if (!fa) {
-      const bool sa = std::signbit(a);
-      const bool sb = std::signbit(b);
-      if (sa != sb) {
-        return sa;
-      }
-      return false;
-    }
-    const double aa = std::fabs(a);
-    const double bb = std::fabs(b);
-    if (aa < bb) {
-      return true;
-    }
-    if (bb < aa) {
-      return false;
-    }
-    if (a < b) {
-      return true;
-    }
-    if (b < a) {
-      return false;
-    }
-    return std::signbit(a) && !std::signbit(b);
-  });
-  double s = buf[0];
-  double c = 0.0;
-  for (int i = 1; i < n; i++) {
-    const double v = buf[i];
-    const double t = s + v;
-    if (std::fabs(s) >= std::fabs(v)) {
-      c += (s - t) + v;
-    } else {
-      c += (v - t) + s;
-    }
-    s = t;
-  }
-  return s + c;
-#endif
 }
 
 double reduce(const double *x, int n, Reduction r) {
@@ -1468,7 +1327,6 @@ double realDotValue(const double *x, const double *y, int n, Mode m) {
   case Mode::Repro:
     return dotRepro(x, y, n).value;
   case Mode::Dot2: {
-#ifdef SEAMS_HAS_RGSAFEMATH
     citeRgsafemath(seams::cite::CiteKey::OgitaRumpOishi2005);
     if (n <= 32) {
       rgsafemath::Sum2 acc;
@@ -1478,12 +1336,8 @@ double realDotValue(const double *x, const double *y, int n, Mode m) {
       return acc.value();
     }
     return rgsafemath_dot2(x, y, static_cast<std::size_t>(n));
-#else
-    return dotPairwiseProducts(x, y, n).value;
-#endif
   }
   case Mode::OzakiII: {
-#ifdef SEAMS_HAS_RGSAFEMATH
     citeRgsafemath(seams::cite::CiteKey::Ozaki2026Scheme2);
     double val = 0.0;
     const int32_t rc =
@@ -1491,7 +1345,6 @@ double realDotValue(const double *x, const double *y, int n, Mode m) {
     if (rc == RGSAFEMATH_OK && std::isfinite(val)) {
       return val;
     }
-#endif
     return dotOzakiII(x, y, n).value;
   }
   case Mode::OzakiI:
@@ -1510,7 +1363,6 @@ static ComplexDot contractComplex(const std::complex<double> *a, const std::comp
     return out;
   }
 
-#ifdef SEAMS_HAS_RGSAFEMATH
   if (mode == Mode::Dot2) {
     citeRgsafemath(seams::cite::CiteKey::OgitaRumpOishi2005);
     rgsafemath::Sum2 re;
@@ -1659,7 +1511,6 @@ static ComplexDot contractComplex(const std::complex<double> *a, const std::comp
       return out;
     }
   }
-#endif
 
   if (mode == Mode::Fp64) {
     double re = 0.0;
@@ -1887,7 +1738,6 @@ double maxBoundOf(const double *v, int count) {
   return hi;
 }
 
-#ifdef SEAMS_HAS_RGSAFEMATH
 // Prime count rgsafemath's Ozaki-II kernel reports for inner length k.
 // 2 * 53 + ceil(log2(chunk)) + 2 bits, covered by the 21-bit prime prefix.
 int ozakiCoveredModuli(int k) {
@@ -2015,7 +1865,6 @@ GemmInfo gemmOzakiIIRgsafemath(int m, int n, int k, const double *A, int lda, co
   info.maxBound = maxBoundOf(bounds, m * n);
   return info;
 }
-#endif
 
 void fp64Gemm(int m, int n, int k, const double *A, int lda, const double *B,
               int ldb, double *C, int ldc) {
@@ -2031,7 +1880,6 @@ void fp64Gemm(int m, int n, int k, const double *A, int lda, const double *B,
 GemmInfo gemmOzakiII(int m, int n, int k, const double *A, int lda, const double *B,
                      int ldb, double *C, int ldc, double *bounds, Int8Backend backend) {
   GemmInfo info{false, "ozaki-ii", 0, 0, 0.0};
-#ifdef SEAMS_HAS_RGSAFEMATH
   if (backend == Int8Backend::Auto) {
     const GemmInfo fast =
         gemmOzakiIIRgsafemath(m, n, k, A, lda, B, ldb, C, ldc, bounds);
@@ -2039,7 +1887,6 @@ GemmInfo gemmOzakiII(int m, int n, int k, const double *A, int lda, const double
       return fast;
     }
   }
-#endif
   const CrtTable &table = crt();
   info.moduli = table.s;
   if (m <= 0 || n <= 0 || k <= 0) {
@@ -2181,7 +2028,6 @@ GemmInfo gemm(int m, int n, int k, const double *A, int lda, const double *B, in
     }
     return info;
   }
-#ifdef SEAMS_HAS_RGSAFEMATH
   if (which == Mode::Dot2 && !bounds && lda == k && ldb == n && ldc == n) {
     citeRgsafemath(seams::cite::CiteKey::OgitaRumpOishi2005);
     if (rgsafemath_gemm_dot2(A, B, static_cast<std::size_t>(m), static_cast<std::size_t>(k),
@@ -2190,7 +2036,6 @@ GemmInfo gemm(int m, int n, int k, const double *A, int lda, const double *B, in
       return info;
     }
   }
-#endif
   // A row is contiguous even with a padded leading dimension. Pack B once
   // for all rows, keeping the output stride independent of the bounds.
   std::vector<double> bt(static_cast<std::size_t>(n) * static_cast<std::size_t>(k));
