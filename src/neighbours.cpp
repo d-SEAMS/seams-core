@@ -716,6 +716,14 @@ void searchSlots(const double *cx, const double *cy, const double *cz, const int
                  int nc2, const CutoffTest &test, double ex, double ey, double ez,
                  std::vector<std::pair<int, int>> &mine) {
   mine.clear();
+  // Steps to either side end in the same cell on a periodic axis of two cells,
+  // and in the home cell on one of a single cell. Each cell is taken once.
+  const int dxLow = (PX && nc0 < 3) ? 0 : -1;
+  const int dyLow = (PY && nc1 < 3) ? 0 : -1;
+  const int dzLow = (PZ && nc2 < 3) ? 0 : -1;
+  const int dxHigh = (PX && nc0 < 2) ? 0 : 1;
+  const int dyHigh = (PY && nc1 < 2) ? 0 : 1;
+  const int dzHigh = (PZ && nc2 < 2) ? 0 : 1;
   for (int slot = slot0; slot < slot1; ++slot) {
       const int i = slotAtom[slot];
       const double ixv = cx[slot];
@@ -727,8 +735,8 @@ void searchSlots(const double *cx, const double *cy, const double *cz, const int
       const int hz = home / (nc0 * nc1);
       // A non-periodic window has no image of a pair in another cell, so
       // the forward half of the 27-cell stencil lists each pair once.
-      const int dz0 = (!PX && !PY && !PZ) ? 0 : -1;
-      for (int dz = dz0; dz <= 1; ++dz) {
+      const int dz0 = (!PX && !PY && !PZ) ? 0 : dzLow;
+      for (int dz = dz0; dz <= dzHigh; ++dz) {
         int jz = hz + dz;
         if constexpr (PZ) {
           if (jz < 0) {
@@ -739,8 +747,8 @@ void searchSlots(const double *cx, const double *cy, const double *cz, const int
         } else if (jz < 0 || jz >= nc2) {
           continue;
         }
-        const int dy0 = (!PX && !PY && !PZ && dz == 0) ? 0 : -1;
-        for (int dy = dy0; dy <= 1; ++dy) {
+        const int dy0 = (!PX && !PY && !PZ && dz == 0) ? 0 : dyLow;
+        for (int dy = dy0; dy <= dyHigh; ++dy) {
           int jy = hy + dy;
           if constexpr (PY) {
             if (jy < 0) {
@@ -751,8 +759,8 @@ void searchSlots(const double *cx, const double *cy, const double *cz, const int
           } else if (jy < 0 || jy >= nc1) {
             continue;
           }
-          const int dx0 = (!PX && !PY && !PZ && dz == 0 && dy == 0) ? 0 : -1;
-          for (int dx = dx0; dx <= 1; ++dx) {
+          const int dx0 = (!PX && !PY && !PZ && dz == 0 && dy == 0) ? 0 : dxLow;
+          for (int dx = dx0; dx <= dxHigh; ++dx) {
             int jx = hx + dx;
             if constexpr (PX) {
               if (jx < 0) {

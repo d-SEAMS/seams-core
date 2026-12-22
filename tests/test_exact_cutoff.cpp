@@ -1179,6 +1179,38 @@ TEST_CASE("a window keeps the pairs across the axes it leaves periodic", "[exact
   }
 }
 
+TEST_CASE("a window keeps the pairs across an axis of one to three cells", "[exact_cutoff]") {
+  // That many cells of the cutoff fit along a periodic axis. The points fill
+  // 12 of the 40 along an open one.
+  const double rc = 1.3;
+  constexpr std::array<double, 4> kEdges = {12.0, 2.2, 2.9, 4.1};
+  std::mt19937_64 rng(32);
+  for (std::size_t code = 0; code < 64; ++code) {
+    const std::array<std::size_t, 3> cells = {code % 4, code / 4 % 4, code / 16};
+    if (cells[0] != 0 && cells[1] != 0 && cells[2] != 0) {
+      continue; // no open axis
+    }
+    INFO("cells along the axes: " << cells[0] << ' ' << cells[1] << ' ' << cells[2]);
+    Cell block;
+    Cell cell;
+    Vec corner{};
+    for (std::size_t d = 0; d < 3; ++d) {
+      block.edge[d] = kEdges[cells[d]];
+      cell.edge[d] = cells[d] == 0 ? 40.0 : block.edge[d];
+      corner[d] = cells[d] == 0 ? 15.0 : 0.0;
+    }
+    const Cloud cloud = cloudOf(cell, pairsAtCutoff(block, rc, 60, 0.0, rng, corner));
+    const Rows want = exactRows(cloud, rc);
+    for (const int threads : {1, 4}) {
+      const Setting setting({threads, true});
+      INFO("threads " << threads);
+      Rows rows;
+      REQUIRE(nneigh::blockWindowRows(cloud, rc, nullptr, rows, false));
+      CHECK(difference(rows, withSelf(want)) == "");
+    }
+  }
+}
+
 TEST_CASE("a block across the box faces meets its ghosts on either side", "[exact_cutoff]") {
   // Owned points lie within 1.5 of the corner of the box and are stored
   // inside it, so they sit at both ends of every edge.
