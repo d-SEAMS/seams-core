@@ -2999,6 +2999,8 @@ if get_option('with_tests')
       # Under scripts/sanitize_suite.sh only the process that hosts libseams
       # gets the sanitizer runtime. The harness is that process, so the
       # shell sets LD_PRELOAD for the exec and is not mapped itself.
+      # libFuzzer exits with 77 on a finding unless told otherwise, and
+      # Meson reads 77 as a skipped test.
       test(
         _fuzz[0],
         find_program('sh'),
@@ -3013,6 +3015,7 @@ if get_option('with_tests')
           _fuzz_exe.full_path(),
           '-max_total_time=' + get_option('capi_fuzz_seconds').to_string(),
           '-timeout=15', '-rss_limit_mb=4096', '-fork=1', '-ignore_timeouts=1',
+          '-error_exitcode=1',
         ],
         timeout: get_option('capi_fuzz_seconds') + 180,
         is_parallel: false)
