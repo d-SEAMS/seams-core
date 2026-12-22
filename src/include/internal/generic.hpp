@@ -145,11 +145,9 @@ struct FracBox {
   bool ok = false;
 };
 
-inline FracBox
-makeFracBox(const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
+inline FracBox makeFracBox(const std::vector<double> &box,
+                           const std::vector<double> &boxLow) {
   FracBox b;
-  const auto &box = yCloud.box;
-  const auto &boxLow = yCloud.boxLow;
   b.ox = boxLow.size() > 0 ? boxLow[0] : 0.0;
   b.oy = boxLow.size() > 1 ? boxLow[1] : 0.0;
   b.oz = boxLow.size() > 2 ? boxLow[2] : 0.0;
@@ -189,6 +187,11 @@ makeFracBox(const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
   b.halfMin = 0.5 * std::min(b.wx, std::min(b.wy, b.wz));
   b.ok = true;
   return b;
+}
+
+inline FracBox
+makeFracBox(const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
+  return makeFracBox(yCloud.box, yCloud.boxLow);
 }
 
 // Displacement from (xj, yj, zj) to (xi, yi, zi). Orthorhombic axes wrap

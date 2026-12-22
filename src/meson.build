@@ -259,7 +259,8 @@ yds_dep = declare_dependency(
 install_subdir(
   'include/internal',
   # Private implementation helpers are not part of the installed headers.
-  exclude_files: ['ring_arithmetic.hpp', 'harmonic_arithmetic.hpp'],
+  exclude_files: ['ring_arithmetic.hpp', 'harmonic_arithmetic.hpp',
+                  'exact_predicate.hpp', 'cutoff_frame.hpp'],
   install_dir: get_option('includedir') / 'seams',
   strip_directory: true)
 

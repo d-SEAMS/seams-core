@@ -128,8 +128,9 @@ Coordinates and cutoffs are Angstrom. The cell is nine doubles:
 origin =ox, oy, oz=, edge lengths =lx, ly, lz=, then the tilts
 =xy, xz, yz=. A zero tilt is orthorhombic.
 
-A cutoff neighbour is kept when the squared minimum-image distance
-is strictly below the cutoff squared. =seams_neighbours_build= with
+A cutoff neighbour is kept when its nearest image is strictly closer
+than the cutoff. Where rounding could change the answer, the stored
+coordinates and the cell decide it exactly. =seams_neighbours_build= with
 =SEAMS_GRAPH_MUTUAL= keeps a pair when each atom lists the other
 among its four nearest neighbours. The search uses cutoff + 1.5 as
 a cell-size hint and expands as needed to find the nearest sites.
