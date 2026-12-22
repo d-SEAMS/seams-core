@@ -458,6 +458,11 @@ void nneigh::linkcellCutoffCsr(
     xyz[3 * static_cast<std::size_t>(i) + 2] = p.z;
   });
   const gen::FracBox box = gen::makeFracBox(yCloud);
+  // linkcell refuses an edge of zero and takes one below it.
+  if ((periodic[0] && !(box.lx > 0.0)) || (periodic[1] && !(box.ly > 0.0)) ||
+      (periodic[2] && !(box.lz > 0.0))) {
+    throw linkcell::Error("singular or non-positive cell");
+  }
   const Lattice lattice = periodicLattice(box, periodic);
   double peak = peakOf(xyz, mask);
   // Points far from the cell widen the rounding band until it holds many

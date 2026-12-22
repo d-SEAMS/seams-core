@@ -340,8 +340,10 @@ inline void residentFrameCell(const double *box, const double *boxLow,
 /// are the same at every width. @a out keeps its capacity between calls,
 /// and `out.dist2` is left empty.
 /// Throws std::invalid_argument for a cutoff that is not finite and
-/// positive or a periodic axis without a box, and linkcell::Error for
-/// coordinates that are not finite or a cell linkcell cannot search.
+/// positive, a mask of another length or a periodic axis without a box,
+/// linkcell::Error for coordinates that are not finite, a periodic axis
+/// without a positive edge or a cell linkcell cannot search, and
+/// gen::mic::RangeError where orthoFullCsr does.
 void linkcellCutoffCsr(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                        double rcutoff, bool half, const std::array<bool, 3> &periodic,
                        const std::vector<int> &mask, int threads, linkcell::PairCsr &out);

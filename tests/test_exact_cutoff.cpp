@@ -1334,8 +1334,12 @@ TEST_CASE("linkcell takes no part of a cell along an open axis", "[exact_cutoff]
     cloud.box = {10.0, 10.0, edge};
     CHECK(linkcellRows(cloud, 3.5, kOpenC) == bonded);
   }
-  cloud.box = {10.0, 10.0, 0.0};
-  CHECK_THROWS_AS(linkcellRows(cloud, 3.5, kPeriodic), linkcell::Error);
+  // Along a periodic axis an edge has to be positive.
+  for (const double edge : {0.0, -10.0}) {
+    INFO("periodic edge " << edge);
+    cloud.box = {10.0, 10.0, edge};
+    CHECK_THROWS_AS(linkcellRows(cloud, 3.5, kPeriodic), linkcell::Error);
+  }
 
   // An atom the mask leaves out may be anywhere.
   auto more = points;
