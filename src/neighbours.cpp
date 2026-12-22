@@ -1326,10 +1326,17 @@ const std::vector<std::vector<int>> &nneigh::reusedShellList(
     rows.clear();
     return rows;
   }
+  const int width = cutoffWidth();
   if (blockWindowRows(yCloud, rcutoff, source, rows)) {
+    // The window lists the partners in cloud order.
+    forEachRow(n, width, [&](int i) {
+      auto &row = rows[static_cast<std::size_t>(i)];
+      if (row.size() > 2 && !std::is_sorted(row.begin() + 1, row.end())) {
+        std::sort(row.begin() + 1, row.end());
+      }
+    });
     return rows;
   }
-  const int width = cutoffWidth();
   linkcellCutoffCsr(yCloud, rcutoff, false, kPeriodic, {}, width, csr);
   const std::vector<int> indexToID = indexToIDTable(yCloud);
   rows.resize(static_cast<std::size_t>(n));

@@ -1211,6 +1211,25 @@ TEST_CASE("a window keeps the pairs across an axis of one to three cells", "[exa
   }
 }
 
+TEST_CASE("rows by atom ID ascend whichever way they are found", "[exact_cutoff]") {
+  // The IDs do not follow the cloud. The points fill a corner of the first
+  // box, so their rows come from a window. The second box is too small for one.
+  constexpr std::array<int, 3> kIds = {30, 10, 20};
+  for (const Vec &edge : {Vec{10.0, 10.0, 10.0}, Vec{4.5, 2.9, 2.9}}) {
+    INFO("edge " << edge[0]);
+    Cloud cloud = cloudOf({edge}, {{1.0, 1.0, 1.0}, {2.0, 1.0, 1.0}, {3.0, 1.0, 1.0}});
+    cloud.idIndexMap.clear();
+    for (std::size_t i = 0; i < kIds.size(); ++i) {
+      cloud.pts[i].atomID = kIds[i];
+      cloud.idIndexMap[kIds[i]] = static_cast<int>(i);
+    }
+    Rows rows;
+    REQUIRE(nneigh::blockWindowRows(cloud, 3.0, nullptr, rows, false) == (edge[0] == 10.0));
+    CHECK(nneigh::reusedShellList(3.0, cloud, nullptr) ==
+          Rows{{30, 10, 20}, {10, 20, 30}, {20, 10, 30}});
+  }
+}
+
 TEST_CASE("a block across the box faces meets its ghosts on either side", "[exact_cutoff]") {
   // Owned points lie within 1.5 of the corner of the box and are stored
   // inside it, so they sit at both ends of every edge.
