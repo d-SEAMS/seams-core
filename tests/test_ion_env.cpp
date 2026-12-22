@@ -4,21 +4,22 @@
 #include <site.hpp>
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace {
 
 using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
 
-// A 3x3x3 simple-cubic lattice of "water" at spacing 3.0 in a periodic box,
-// with two lattice sites turned into ions (type 3).
-Cloud lattice(std::vector<int> ionSites) {
+// A simple-cubic lattice of "water" at spacing 3.0 in a periodic box, with
+// side sites along each edge. The sites named are ions (type 3).
+Cloud lattice(std::vector<int> ionSites, int side = 3) {
   Cloud cloud;
   const double a = 3.0;
   int id = 0;
-  for (int x = 0; x < 3; x++) {
-    for (int y = 0; y < 3; y++) {
-      for (int z = 0; z < 3; z++) {
+  for (int x = 0; x < side; x++) {
+    for (int y = 0; y < side; y++) {
+      for (int z = 0; z < side; z++) {
         molSys::Point<double> p;
         p.x = x * a;
         p.y = y * a;
@@ -38,7 +39,7 @@ Cloud lattice(std::vector<int> ionSites) {
     }
   }
   cloud.nop = id;
-  cloud.box = {3 * a, 3 * a, 3 * a};
+  cloud.box = {side * a, side * a, side * a};
   cloud.boxLow = {0.0, 0.0, 0.0};
   return cloud;
 }
@@ -192,4 +193,28 @@ TEST_CASE("an ion shell from the cell list matches the full periodic scan",
     nonEmpty += want.empty() ? 0 : 1;
   }
   REQUIRE(nonEmpty > 5);
+}
+
+TEST_CASE("a water or an ion without a finite coordinate is in no shell", "[ions]") {
+  constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+  constexpr double kInf = std::numeric_limits<double>::infinity();
+  // The box of side 3 is scanned in full, that of side 5 through cells.
+  for (const int side : {3, 5}) {
+    INFO("side " << side);
+    const int ion = side * side * side / 2;
+    auto cloud = lattice({0, ion}, side);
+    const auto atom = [&](int i) -> molSys::Point<double> & {
+      return cloud.pts[static_cast<std::size_t>(i)];
+    };
+    atom(ion - 1).x = kNaN;
+    atom(ion + side).z = kInf;
+    atom(0).y = kNaN;
+    const std::vector<bool> ice(static_cast<std::size_t>(cloud.nop), true);
+    const auto env = site::ionEnvironment(cloud, ice, {0, ion}, 1, 3.5);
+    CHECK(env.shell == std::vector<int>{0, 4});
+    REQUIRE(env.members.size() == 2);
+    CHECK(env.members[0].empty());
+    CHECK(env.members[1] ==
+          std::vector<int>{ion - side * side, ion - side, ion + 1, ion + side * side});
+  }
 }
