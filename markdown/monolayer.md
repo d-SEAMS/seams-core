@@ -24,9 +24,8 @@ Pass the sheet area for the system you downloaded.
 ## Lua
 
 The library call is `require("dseams")` plus
-`dseams.core.ringAnalysis`. The 1.x scripts under
-`example_lua/monolayer/` still use the 2020 globals; rewrite them.
-Do not run `yodaStruct -c`.
+`dseams.core.ringAnalysis`. `example_lua/monolayer/script.lua` runs it
+on one frame.
 
 ## References
 

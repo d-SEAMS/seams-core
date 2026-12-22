@@ -8,7 +8,9 @@ Figshare:
 (`dump-240-square.lammpstrj`, 750 TIP4P/2005 waters in a smooth (13,0)
 tube at 240 K). Tetragonal prism blocks.
 
-The `seams` CLI has no prism command. Use a front end.
+`seams prisms` prints the number of prism blocks of each ring size on the
+mutual four-nearest graph. A front end takes the hydrogen-bond graph and
+also writes the blocks to files.
 
 ## Python
 
@@ -21,9 +23,10 @@ frame.find_prisms(output_dir="output/")
 
 ## Lua
 
-The 1.x scripts live under `example_lua/iceNanotube/` in
-[yodaStruct](https://github.com/d-SEAMS/yodaStruct). The library call
-is `require("dseams")`, not `yodaStruct -c`.
+`example_lua/iceNanotube/script.lua` in
+[yodaStruct](https://github.com/d-SEAMS/yodaStruct) loads
+`require("dseams")` and counts the blocks with the strict criterion and
+with shape matching.
 
 ## References
 
