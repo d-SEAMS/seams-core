@@ -130,7 +130,7 @@ A region that is already parallel does not fork again.
 |------+-----------|
 | ~nneigh::orthoFullCsr~ | ~bool (const PointCloud&, const vector<int>* subset, double rcutoff, vector<int>& offsets, vector<int>& cols, bool half = false, vector<vector<int>>* directRows = nullptr, const int* indexToID = nullptr, bool* wroteRows = nullptr, bool branchy = false)~. Null ~subset~ is every atom. Returns false for a box or a cutoff that is not usable, a subset index out of range, or more pairs than a 32-bit offset counts. Scratch is refilled on the next call. ~directRows~, ~indexToID~, and ~wroteRows~ are not used. |
 | ~nneigh::CutoffSkin~ | ~CutoffSkin(double cutoff, double skin)~. Candidates are built at ~cutoff + skin~. |
-| ~CutoffSkin::update~ | ~bool update(const PointCloud&, const vector<int>* subset = nullptr, bool half = false)~. Rebuilds when the indices in ~subset~ or ~half~ change or ~moved~ is true, then ~filter~s to ~cutoff~. |
+| ~CutoffSkin::update~ | ~bool update(const PointCloud&, const vector<int>* subset = nullptr, bool half = false)~. Rebuilds when the indices in ~subset~ or ~half~ change or ~moved~ is true, then ~filter~s to ~cutoff~. Returns false, with an empty list, for a cutoff that is not positive and when the list out to ~cutoff + skin~ cannot be built. |
 | ~CutoffSkin::lastReused~ | ~bool lastReused() const~. True when the last ~update~ kept the wide list. |
 | ~CutoffSkin::offsets~, ~cols~ | ~offsets()~ and ~cols()~, the filtered CSR. |
 | ~CutoffSkin::moved~ | Private. True when the atom count changed, or a pair from outside the wide shell may now be within ~cutoff~. In a fixed cell that is an atom that moved by ~skin/2~ or more. A change of the cell carries the atoms with it and takes a share of the skin. |

@@ -1466,12 +1466,17 @@ TEST_CASE("a skin list is built again after a frame that left none", "[exact_cut
   CHECK(fromIds(list.update(good)) == withSelf(bonded));
   for (const Cloud *bad : {&noBox, &lost}) {
     CHECK_THROWS(list.update(*bad));
+    CHECK(list.bonds().empty());
     CHECK(fromIds(list.update(good)) == withSelf(bonded));
   }
 
   nneigh::CutoffSkin csr(3.5, 1.0);
+  const auto empty = [](const nneigh::CutoffSkin &skin) {
+    return skin.offsets().empty() && skin.cols().empty();
+  };
   REQUIRE(csr.update(good));
   CHECK_FALSE(csr.update(noBox));
+  CHECK(empty(csr));
   REQUIRE(csr.update(good));
   CHECK(rowsOf(csr.offsets(), csr.cols()) == bonded);
   REQUIRE(csr.update(lost));
@@ -1488,8 +1493,78 @@ TEST_CASE("a skin list is built again after a frame that left none", "[exact_cut
   REQUIRE(thin.update(tilted));
   CHECK(rowsOf(thin.offsets(), thin.cols()) == bonded);
   CHECK_THROWS_AS(thin.update(needle), gen::mic::RangeError);
+  CHECK(empty(thin));
   REQUIRE(thin.update(tilted));
   CHECK(rowsOf(thin.offsets(), thin.cols()) == bonded);
+}
+
+TEST_CASE("a skin list holds the pairs of a new list at any scale", "[exact_cutoff]") {
+  const Rows none(2);
+  const Rows bonded = {{1}, {0}};
+  // 2^60 is six tenths of an edge past a whole number of edges.
+  for (const double tilt : {0.0, 1.0}) {
+    nneigh::CutoffSkin csr(4.5, 1.0);
+    nneigh::SkinNeighborList list(4.5, 1.0, 1, nneigh::BondGraph::Cutoff);
+    for (const double x : {4.0, 0x1p60}) {
+      INFO("tilt " << tilt << ", x " << x);
+      const Cloud cloud =
+          cloudOf({{10.0, 10.0, 10.0}, {tilt, 0.0, 0.0}}, {{0.0, 0.0, 0.0}, {x, 0.0, 0.0}});
+      REQUIRE(csr.update(cloud));
+      CHECK(rowsOf(csr.offsets(), csr.cols()) == bonded);
+      CHECK(fromIds(list.update(cloud)) == withSelf(bonded));
+    }
+  }
+
+  // An edge too long for linkcell's mesh.
+  nneigh::CutoffSkin needle(3.5, 1.0);
+  REQUIRE(needle.update(cloudOf({{1.0e17, 10.0, 10.0}}, {{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}})));
+  CHECK(rowsOf(needle.offsets(), needle.cols()) == bonded);
+
+  // Moves whose squares are zero in a double.
+  nneigh::CutoffSkin tiny(0x1p-540, 0x1p-540);
+  for (const double apart : {2.5, 0.5}) {
+    INFO("cutoffs apart " << apart);
+    REQUIRE(tiny.update(cloudOf({{0x1p-530, 0x1p-530, 0x1p-530}},
+                                {{0.0, 0.0, 0.0}, {apart * 0x1p-540, 0.0, 0.0}})));
+    CHECK(rowsOf(tiny.offsets(), tiny.cols()) == (apart < 1.0 ? bonded : none));
+  }
+
+  // A skin below zero is none.
+  const Cloud three = cloudOf({{20.0, 20.0, 20.0}}, {{1.0, 1.0, 1.0}, {4.0, 1.0, 1.0}});
+  nneigh::CutoffSkin csr(3.5, -1.0);
+  REQUIRE(csr.update(three));
+  CHECK(rowsOf(csr.offsets(), csr.cols()) == bonded);
+  nneigh::SkinNeighborList list(3.5, -1.0, 1, nneigh::BondGraph::Cutoff);
+  CHECK(fromIds(list.update(three)) == withSelf(bonded));
+}
+
+TEST_CASE("a skin list refuses a frame that a new list refuses", "[exact_cutoff]") {
+  // The atom is of another type, so it is in no pair. linkcell takes no frame
+  // that has an atom without a place.
+  Cloud cloud =
+      cloudOf({{20.0, 20.0, 20.0}}, {{1.0, 1.0, 1.0}, {3.0, 1.0, 1.0}, {10.0, 10.0, 10.0}});
+  cloud.pts[2].type = 2;
+  Cloud lost = cloud;
+  lost.pts[2].y = kNaN;
+  const Rows want = withSelf({{1}, {0}, {}});
+  nneigh::SkinNeighborList list(3.5, 1.0, 1, nneigh::BondGraph::Cutoff);
+  CHECK(fromIds(list.update(cloud)) == want);
+  for (int frame = 0; frame < 2; ++frame) {
+    CHECK_THROWS_AS(list.update(lost), linkcell::Error);
+    CHECK(list.bonds().empty());
+  }
+  CHECK(fromIds(list.update(cloud)) == want);
+
+  // No list has a cutoff of zero or less, whatever the skin adds to it.
+  for (const double rc : {0.0, -1.0, -kInf, kNaN}) {
+    INFO("cutoff " << rc);
+    nneigh::CutoffSkin csr(rc, 3.0);
+    CHECK_FALSE(csr.update(cloud));
+    CHECK((csr.offsets().empty() && csr.cols().empty()));
+    nneigh::SkinNeighborList none(rc, 3.0, 1, nneigh::BondGraph::Cutoff);
+    CHECK_THROWS_AS(none.update(cloud), std::invalid_argument);
+    CHECK(none.bonds().empty());
+  }
 }
 
 TEST_CASE("a k-nearest skin list finds a pair that was outside the skin", "[exact_cutoff]") {
@@ -1510,6 +1585,42 @@ TEST_CASE("a k-nearest skin list finds a pair that was outside the skin", "[exac
   };
   CHECK(fromIds(list.update(two(9.25))) == withSelf(Rows(2)));
   CHECK(fromIds(list.update(two(8.875))) == Rows{{0, 1}, {1, 0}});
+
+  // The third point is stored 2^40 edges out, where a double moves in steps of
+  // 1/256. The first comes in from the end of the skin and is nearer to it than
+  // the fourth is, by less than that.
+  nneigh::SkinNeighborList away(1.0, 1.00048828125, 1, nneigh::BondGraph::KnnMutual, 1);
+  const auto four = [](double x) {
+    return cloudOf({{16.0, 16.0, 16.0}}, {{x, 8.0, 8.0},
+                                          {13.99951171875, 9.0, 8.0},
+                                          {0x1p44, 8.0, 8.0},
+                                          {2.0004730224609375, 8.0, 8.0}});
+  };
+  CHECK(fromIds(away.update(four(13.99951171875))) == Rows{{0, 1}, {1, 0}, {2, 3}, {3, 2}});
+  CHECK(fromIds(away.update(four(13.99957275390625))) == Rows{{0, 1}, {1, 0}, {2}, {3}});
+}
+
+TEST_CASE("a k-nearest skin list ranks equal distances as a new list does", "[exact_cutoff]") {
+  // Points 5 and 6 are at one distance of point 4, so the lower index is the
+  // nearer one. The pair 1, 2 leaves the reach of a new list between the
+  // frames, which moves the later pairs up by one place.
+  constexpr double kOff = 1.25 * 0x1p-27;
+  const auto frame = [](double step) {
+    return cloudOf({{20.0, 20.0, 20.0}}, {{1.0 - step, 15.0, 15.0},
+                                          {2.0 - step, 15.0, 15.0},
+                                          {3.79 + step, 15.0, 15.0},
+                                          {4.79 + step, 15.0, 15.0},
+                                          {5.0, 5.0, 5.0},
+                                          {6.0, 5.0 + kOff, 5.0 + kOff},
+                                          {4.0, 5.0 - kOff, 5.0 - kOff}});
+  };
+  const Rows want = {{0, 1}, {1, 0}, {2, 3}, {3, 2}, {4, 5}, {5, 4}, {6}};
+  nneigh::SkinNeighborList list(1.2, 0.6, 1, nneigh::BondGraph::KnnMutual, 1);
+  CHECK(fromIds(list.update(frame(0.0))) == want);
+  CHECK(fromIds(list.update(frame(0.01))) == want);
+  CHECK_FALSE(list.lastRebuilt());
+  nneigh::SkinNeighborList fresh(1.2, 0.6, 1, nneigh::BondGraph::KnnMutual, 1);
+  CHECK(fromIds(fresh.update(frame(0.01))) == want);
 }
 
 TEST_CASE("a skin list follows an atom that changes its type", "[exact_cutoff]") {

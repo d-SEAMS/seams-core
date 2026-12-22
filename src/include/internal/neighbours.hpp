@@ -369,7 +369,9 @@ std::vector<std::vector<int>> neighListPair(
 //! calling thread and is refilled in place, so overlapping calls do not
 //! share it. The returned reference is valid on this thread until the
 //! next call on this thread. Same partners as neighListO for the rows
-//! that are filled.
+//! that are filled. An atom with a coordinate that is not finite has no
+//! partners when blockWindowRows takes the frame, and makes linkcell throw
+//! when it does not.
 const std::vector<std::vector<int>> &reusedShellList(
     double rcutoff, const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<char> *source);
@@ -396,7 +398,8 @@ bool blockWindowRows(
 //! Threaded cell-list neighbour rows. `rows[k]` holds the indices strictly
 //! within `rcutoff` of `subset[k]` under the minimum image convention,
 //! ascending and without the atom itself: the partners linkcellCutoffCsr
-//! lists. Atoms are binned in fractional coordinates of the recovered
+//! lists. Every entry of `subset` is an index into the cloud; the call does
+//! not check that. Atoms are binned in fractional coordinates of the recovered
 //! triclinic cell H; every axis needs at least three cells of perpendicular
 //! width `rcutoff`, plus a margin for rounding, so that the nearest image of
 //! every neighbour sits in one of the 27 surrounding cells. Returns false, with
@@ -432,7 +435,8 @@ void preferSerialCutoff(bool on);
 ///
 /// Returns false when the box or the cutoff is not usable, when @a subset
 /// holds an index that is not in the cloud, and when there are more pairs
-/// than a 32-bit offset counts.
+/// than a 32-bit offset counts. @a offsets and @a cols are then not a list.
+/// @a directRows, @a indexToID and @a wroteRows are not used.
 bool orthoFullCsr(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<int> *subset, double rcutoff, std::vector<int> &offsets,
@@ -462,10 +466,15 @@ bool directedKNearestCsr(
 /// `cutoff`. In a fixed cell every atom may move by less than `skin/2`. A
 /// change of the cell carries the atoms with it, and its strain takes a
 /// share of the skin. Other atoms in `subset` or another `half` also
-/// rebuild. The filtered list matches a fresh build at `cutoff`.
+/// rebuild. The filtered list matches a fresh build at `cutoff`. A negative
+/// skin counts as none.
 class CutoffSkin {
 public:
   CutoffSkin(double cutoff, double skin);
+  /// False when the cutoff is not positive, and when orthoFullCsr cannot
+  /// build the list out to `cutoff + skin`. That list can have too many pairs
+  /// when the one out to `cutoff` has not. The list is empty after that and
+  /// after an exception.
   bool update(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
               const std::vector<int> *subset = nullptr, bool half = false);
   [[nodiscard]] bool lastReused() const { return reused_; }
@@ -645,7 +654,10 @@ const char *bondGraphName(BondGraph graph);
  *  the k nearest candidates of each atom, however far within cutoff+skin.
  *  The list is then rebuilt as well when an atom that is not a candidate
  *  could be nearer than one of the k, so every update gives the graph of a
- *  new list.
+ *  new list. An atom of any type without a finite coordinate makes every
+ *  update throw, as it does for a new list, and so does a cutoff graph whose
+ *  cutoff is not positive. bonds() is empty after an exception. A negative
+ *  skin counts as none.
  */
 class SkinNeighborList {
 public:

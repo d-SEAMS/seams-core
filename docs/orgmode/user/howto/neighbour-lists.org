@@ -93,7 +93,8 @@ within ~((cutoff + skin) (1 - e) - cutoff) / 2~ of its carried position.
 ~lastReused~ is true when the list was kept.
 ~filter~ then copies the wide CSR down to the pairs now within ~cutoff~.
 ~moved~ and ~filter~ are private. ~offsets~ and ~cols~ are the filtered
-list.
+list. When the list out to ~cutoff + skin~ cannot be built, ~update~
+returns false and leaves both empty.
 
 ~SkinNeighborList~ keeps its candidates by the same rule and gives rows
 of atom ids for one type.

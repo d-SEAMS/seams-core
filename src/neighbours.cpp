@@ -32,7 +32,6 @@
 
 #include <neighbours.hpp>
 #include <region_errors.hpp>
-#include <simd_distance.hpp>
 #include <thread_team.hpp>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -2426,15 +2425,18 @@ const char *nneigh::bondGraphName(BondGraph graph) {
 
 nneigh::SkinNeighborList::SkinNeighborList(double cutoff, double skin,
                                            int typeI, BondGraph graph, int k)
-    : cutoff_(cutoff), skin_(skin), typeI_(typeI), k_(graph == BondGraph::Cutoff ? 0 : k),
-      graph_(graph), mutual_(graph != BondGraph::KnnUnion) {}
+    : cutoff_(cutoff), skin_(skin > 0.0 ? skin : 0.0), typeI_(typeI),
+      k_(graph == BondGraph::Cutoff ? 0 : k), graph_(graph),
+      mutual_(graph != BondGraph::KnnUnion) {}
 
 double nneigh::SkinNeighborList::covered(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud) const {
   const std::size_t n = kept0_.size();
   bool sameAtoms = yCloud.nop >= 0 && n == static_cast<std::size_t>(yCloud.nop);
   for (std::size_t i = 0; i < n && sameAtoms; ++i) {
-    sameAtoms = (yCloud.pts[i].type == typeI_) == (kept0_[i] != 0);
+    // linkcell refuses a frame with an atom that has no place, of any type.
+    sameAtoms =
+        hasPlace(yCloud.pts[i]) && (yCloud.pts[i].type == typeI_) == (kept0_[i] != 0);
   }
   if (!sameAtoms) {
     return -std::numeric_limits<double>::infinity();
@@ -2445,19 +2447,16 @@ double nneigh::SkinNeighborList::covered(
 
 void nneigh::SkinNeighborList::rebuildCandidates(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
-  // Without the old frame the next update builds again, should this one throw.
-  candidates_.clear();
-  x0_.clear();
-  kept0_.clear();
-  const double wide = cutoff_ + skin_;
   if (!hasPeriodicBox(yCloud)) {
     throw std::invalid_argument("SkinNeighborList needs the cloud's box");
   }
+  const double wide = cutoff_ + skin_;
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
   linkcellCutoffCsr(yCloud, wide, true, kPeriodic,
                     typeMask(yCloud, [this](int t) { return t == typeI_; }),
                     seams::poolWidth(cutoffWidth()), csr);
+  candidates_.clear();
   candidates_.reserve(csr.cols.size());
   for (int i = 0; i < yCloud.nop; i++) {
     for (int k = csr.offsets[static_cast<std::size_t>(i)];
@@ -2483,60 +2482,27 @@ bool nneigh::SkinNeighborList::refreshBonds(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double reach) {
   std::vector<std::pair<int, int>> next;
   next.reserve(candidates_.size());
-  const std::size_t m = candidates_.size();
-  std::vector<double> dx(m), dy(m), dz(m), r2(m);
-  for (std::size_t t = 0; t < m; t++) {
-    const int i = candidates_[t].first;
-    const int j = candidates_[t].second;
-    if (i < 0 || j < 0 || i >= yCloud.nop || j >= yCloud.nop) {
-      dx[t] = dy[t] = dz[t] = 0.0;
-      continue;
-    }
-    dx[t] = yCloud.pts[static_cast<std::size_t>(j)].x -
-            yCloud.pts[static_cast<std::size_t>(i)].x;
-    dy[t] = yCloud.pts[static_cast<std::size_t>(j)].y -
-            yCloud.pts[static_cast<std::size_t>(i)].y;
-    dz[t] = yCloud.pts[static_cast<std::size_t>(j)].z -
-            yCloud.pts[static_cast<std::size_t>(i)].z;
-  }
   const gen::FracBox frame = gen::makeFracBox(yCloud);
-  if (yCloud.box.size() >= 6 && m > 0) {
-    for (std::size_t t = 0; t < m; t++) {
-      const int i = candidates_[t].first;
-      const int j = candidates_[t].second;
-      if (i < 0 || j < 0 || i >= yCloud.nop || j >= yCloud.nop) {
-        r2[t] = 0.0;
-        continue;
-      }
-      r2[t] = gen::periodicDistSq(frame, yCloud, i, j);
-    }
-  } else if (yCloud.box.size() >= 3 && m > 0) {
-    seams::BatchPeriodicDistSq(dx.data(), dy.data(), dz.data(), yCloud.box[0],
-                               yCloud.box[1], yCloud.box[2], r2.data(), m);
-  }
   if (k_ <= 0) {
     const CutoffTest test(cutoff_, latticeOf(frame), spanOf(yCloud, frame), yCloud.pts.data());
-    for (std::size_t t = 0; t < m; t++) {
-      const int i = candidates_[t].first;
-      const int j = candidates_[t].second;
-      if (i < 0 || j < 0 || i >= yCloud.nop || j >= yCloud.nop) {
-        continue;
-      }
-      if (test(r2[t], i, j)) {
+    for (const auto &[i, j] : candidates_) {
+      if (seams::exact::pairInside(test, frame, yCloud, i, j)) {
         next.emplace_back(i, j);
       }
     }
   } else {
+    // A pair has to measure the same wherever it stands among the candidates,
+    // because the index ranks partners at equal distances.
     std::vector<std::vector<std::pair<double, int>>> byDist(
         static_cast<std::size_t>(yCloud.nop));
-    for (std::size_t t = 0; t < m; t++) {
-      const int i = candidates_[t].first;
-      const int j = candidates_[t].second;
-      if (i < 0 || j < 0 || i >= yCloud.nop || j >= yCloud.nop) {
-        continue;
-      }
-      byDist[static_cast<std::size_t>(i)].emplace_back(r2[t], j);
-      byDist[static_cast<std::size_t>(j)].emplace_back(r2[t], i);
+    for (const auto &[i, j] : candidates_) {
+      const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
+      const auto &q = yCloud.pts[static_cast<std::size_t>(j)];
+      const double d2 = frame.triclinic
+                            ? gen::periodicDistSq(frame, yCloud, i, j)
+                            : gen::fracDistSq(frame, p.x, p.y, p.z, q.x, q.y, q.z);
+      byDist[static_cast<std::size_t>(i)].emplace_back(d2, j);
+      byDist[static_cast<std::size_t>(j)].emplace_back(d2, i);
     }
     // A pair that is not a candidate is at least reach apart. It could be
     // nearer than a k-th candidate that lies further out than that. A new list
@@ -2610,11 +2576,30 @@ bool nneigh::SkinNeighborList::refreshBonds(
 
 const std::vector<std::vector<int>> &nneigh::SkinNeighborList::update(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
+  // An exception leaves no bonds, and no candidates to use again.
+  struct Emptied {
+    SkinNeighborList &list;
+    bool filled = false;
+    ~Emptied() {
+      if (!filled) {
+        list.candidates_.clear();
+        list.x0_.clear();
+        list.kept0_.clear();
+        list.bonded_.clear();
+        list.nList_.clear();
+        list.changedAtoms_ = 0;
+      }
+    }
+  } emptied{*this};
+  if (graph_ == BondGraph::Cutoff && !(cutoff_ > 0.0)) {
+    throw std::invalid_argument("the neighbour cutoff must be finite and positive");
+  }
   const double reach = covered(yCloud);
   rebuilt_ = !(reach >= cutoff_) || !refreshBonds(yCloud, reach);
   if (rebuilt_) {
     rebuildCandidates(yCloud);
     refreshBonds(yCloud, std::numeric_limits<double>::infinity());
   }
+  emptied.filled = true;
   return nList_;
 }

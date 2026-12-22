@@ -2640,7 +2640,7 @@ std::vector<std::vector<int>> idRowsFromCsr(
 }
 
 nneigh::CutoffSkin::CutoffSkin(double cutoff, double skin)
-    : cutoff_(cutoff), skin_(skin) {}
+    : cutoff_(cutoff), skin_(skin > 0.0 ? skin : 0.0) {}
 
 bool nneigh::CutoffSkin::moved(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud) const {
@@ -2670,7 +2670,7 @@ void nneigh::CutoffSkin::filter(
       int at = from;
       for (int k = from; k < to; ++k) {
         const int j = wideCols_[static_cast<std::size_t>(k)];
-        if (test(gen::periodicDistSq(frame, yCloud, i, j), i, j)) {
+        if (seams::exact::pairInside(test, frame, yCloud, i, j)) {
           cols_[static_cast<std::size_t>(at++)] = j;
         }
       }
@@ -2697,12 +2697,22 @@ bool nneigh::CutoffSkin::update(
   const bool sameRows = half_ == half && every_ == (subset == nullptr) &&
                         (subset == nullptr || subset_ == *subset);
   reused_ = have_ && sameRows && !moved(yCloud);
+  // A build or a filter that fails leaves the list empty.
+  struct Emptied {
+    CutoffSkin &skin;
+    bool filled = false;
+    ~Emptied() {
+      if (!filled) {
+        skin.offsets_.clear();
+        skin.cols_.clear();
+      }
+    }
+  } emptied{*this};
   if (!reused_) {
-    // A build that fails or throws leaves no list to use again.
+    // Nor does a build that fails leave candidates to use again.
     have_ = false;
-    if (!orthoFullCsr(yCloud, subset, cutoff_ + skin_, wideOff_, wideCols_, half)) {
-      offsets_.clear();
-      cols_.clear();
+    if (!(cutoff_ > 0.0) ||
+        !orthoFullCsr(yCloud, subset, cutoff_ + skin_, wideOff_, wideCols_, half)) {
       return false;
     }
     x0_.resize(static_cast<std::size_t>(yCloud.nop));
@@ -2721,6 +2731,7 @@ bool nneigh::CutoffSkin::update(
     have_ = true;
   }
   filter(yCloud);
+  emptied.filled = true;
   return true;
 }
 

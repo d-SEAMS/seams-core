@@ -20,8 +20,8 @@
 #include <limits>
 #include <vector>
 
-// CutoffTest on the cell and points of a cloud, and the rule for using a
-// candidate list again in a later frame.
+// CutoffTest on the cell and points of a cloud, the test that filters a
+// candidate list, and the rule for using such a list again in a later frame.
 
 namespace seams::exact {
 
@@ -59,6 +59,32 @@ inline double spanOf(const Cloud &yCloud, const gen::FracBox &b) {
     }
   }
   return spanOf(std::max({x, y, z}), b);
+}
+
+// Is a pair of a candidate list inside the cutoff of test now? test takes its
+// span from spanOf(yCloud, b). The answer is that of a new list. Throws
+// gen::mic::RangeError where a new list would.
+inline bool pairInside(const CutoffTest &test, const gen::FracBox &b, const Cloud &yCloud, int i,
+                       int j) {
+  const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
+  const auto &q = yCloud.pts[static_cast<std::size_t>(j)];
+  const double wrapped = gen::fracDistSq(b, p.x, p.y, p.z, q.x, q.y, q.z);
+  // At right angles the wrap is the nearest image.
+  if (!b.triclinic) {
+    return test(wrapped, i, j);
+  }
+  if (wrapped < test.lo2()) {
+    return true;
+  }
+  // In a tilted cell another image can be nearer than one past the band.
+  if (wrapped > test.hi2()) {
+    try {
+      return test(gen::periodicDistSq(b, yCloud, i, j), i, j);
+    } catch (const gen::mic::RangeError &) {
+      // Doubles do not reach that image from here. The stored points decide.
+    }
+  }
+  return test.stored(i, j);
 }
 
 // The frame a candidate list was built from.
@@ -106,22 +132,28 @@ double coveredRadius(const ListFrame &old, const Cloud &now, double reach, Liste
   // so the same frame again needs no skin.
   const bool sameCell = old.box == now.box && old.boxLow == now.boxLow;
   bool moved = false;
-  double most2 = 0.0;
+  double most2 = 0x1p-1000; // the square of a shorter move may underflow
   double peak = 0.0;
   for (std::size_t i = 0; i < n; ++i) {
     const auto &p = now.pts[i];
+    if (!listed(p)) {
+      continue;
+    }
     const double x = old.x[i];
     const double y = old.y[i];
     const double z = old.z[i];
-    if (!listed(p) || (sameCell && p.x == x && p.y == y && p.z == z)) {
-      continue;
-    }
     const bool here = hasPlace(p);
     if (here != hasPlace(x, y, z)) {
       return kNone;
     }
     if (!here) {
       continue; // in no pair, then or now
+    }
+    // The distances of a point that stays carry its rounding as well.
+    peak = std::max({peak, std::fabs(p.x), std::fabs(p.y), std::fabs(p.z), std::fabs(x),
+                     std::fabs(y), std::fabs(z)});
+    if (sameCell && p.x == x && p.y == y && p.z == z) {
+      continue;
     }
     const double cx = x - h0.ox;
     const double cy = y - h0.oy;
@@ -136,8 +168,6 @@ double coveredRadius(const ListFrame &old, const Cloud &now, double reach, Liste
     }
     moved = true;
     most2 = std::max(most2, d2);
-    peak = std::max({peak, std::fabs(p.x), std::fabs(p.y), std::fabs(p.z), std::fabs(x),
-                     std::fabs(y), std::fabs(z)});
   }
   const double covered = reach * (1.0 - strain);
   if (!moved) {
