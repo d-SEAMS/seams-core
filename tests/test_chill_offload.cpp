@@ -5,7 +5,10 @@
 #include <seams_input.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -99,4 +102,55 @@ TEST_CASE("specialized CHILL+ matches host on primitive hexagonal triclinic Ice 
     }
   }
   REQUIRE(mismatch == 0);
+}
+
+TEST_CASE("specialized CHILL+ matches host on a bond close to the z axis", "[chill][offload]") {
+  // Four bonds in a cone around z, the first of them 1e-8 off the axis. The
+  // second opens away from it until its correlation passes -0.8. The tilt of
+  // the first moves the angle where that happens by a few 1e-9.
+  const std::vector<std::vector<int>> rows = {{1, 2, 3, 4, 5}, {2, 1}, {3, 1}, {4, 1}, {5, 1}};
+  const auto centre = [&rows](double angle, bool specialized) {
+    const auto bond = [](double length, double polar, double azimuth) {
+      return std::array<double, 3>{length * std::sin(polar) * std::cos(azimuth),
+                                   length * std::sin(polar) * std::sin(azimuth),
+                                   length * std::cos(polar)};
+    };
+    const std::array<std::array<double, 3>, 5> at = {{{0.0, 0.0, 0.0},
+                                                      {2.0e-8, 0.0, 2.0},
+                                                      bond(2.1, angle, 0.0),
+                                                      bond(2.2, 0.2, 2.0),
+                                                      bond(2.3, 0.2, 4.0)}};
+    molSys::PointCloud<molSys::Point<double>, double> cloud;
+    cloud.box = {20.0, 20.0, 20.0};
+    cloud.boxLow = {0.0, 0.0, 0.0};
+    cloud.currentFrame = 1;
+    cloud.nop = static_cast<int>(at.size());
+    for (const auto &r : at) {
+      molSys::Point<double> p;
+      p.type = 1;
+      p.atomID = static_cast<int>(cloud.pts.size()) + 1;
+      p.molID = p.atomID;
+      p.x = 10.0 + r[0];
+      p.y = 10.0 + r[1];
+      p.z = 10.0 + r[2];
+      cloud.idIndexMap[p.atomID] = static_cast<int>(cloud.pts.size());
+      cloud.pts.push_back(p);
+    }
+    const auto result = specialized ? chill::specializedChillPlus(cloud, rows)
+                                    : chill::hostChillPlus(cloud, rows);
+    return result.iceType[0];
+  };
+
+  const int cubic = static_cast<int>(molSys::atom_state_type::cubic);
+  const int water = static_cast<int>(molSys::atom_state_type::water);
+  double narrow = 0.2;
+  double wide = 0.5;
+  REQUIRE(centre(narrow, false) == cubic);
+  REQUIRE(centre(wide, false) == water);
+  for (int step = 0; step < 50; ++step) {
+    const double middle = 0.5 * (narrow + wide);
+    (centre(middle, false) == cubic ? narrow : wide) = middle;
+  }
+  CHECK(centre(narrow - 1.0e-10, true) == cubic);
+  CHECK(centre(wide + 1.0e-10, true) == water);
 }

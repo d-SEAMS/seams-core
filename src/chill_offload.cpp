@@ -52,10 +52,9 @@ void y3(double dx, double dy, double dz, double *re, double *im) {
     return;
   }
   const double phi = std::atan2(dx, dy);
-  const double cosTheta = std::max(-1.0, std::min(1.0, dz / r));
-  const double theta = std::acos(cosTheta);
-  const double s = std::sin(theta);
-  const double c = std::cos(theta);
+  // An arccosine of dz / r loses the tilt of a bond close to the z axis.
+  const double s = std::sqrt(dx * dx + dy * dy) / r;
+  const double c = dz / r;
   const double s2 = s * s;
   const double s3 = s2 * s;
   const double c2 = c * c;
