@@ -3,7 +3,7 @@
 Build the C library and the API test:
 
 ```bash
-meson setup build --wrap-mode=nofallback -Dwith_tests=true
+meson setup build -Dwith_tests=true
 meson compile -C build test_seams_api docs_ice_example
 ./build/src/test_seams_api
 ./build/src/docs_ice_example
