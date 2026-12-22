@@ -7,6 +7,7 @@
 #include <chordless.hpp>
 #include <cage_affiliation.hpp>
 #include <cage_enum.hpp>
+#include <cutoff_frame.hpp>
 #include <franzblau.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
@@ -536,9 +537,13 @@ struct seams_frame {
   std::vector<double> rdf_g;
   std::vector<int> ring_counts;
   int neighbour_pairs = -1;
+  // Skin list of seams_frame_chill_rings and the frame it was built from.
   std::vector<std::vector<int>> wide_list;
-  std::vector<double> wide_xyz;
-  double wide_box[9] = {};
+  std::vector<double> wide_x;
+  std::vector<double> wide_y;
+  std::vector<double> wide_z;
+  std::vector<double> wide_box;
+  std::vector<double> wide_low;
   double wide_cutoff = -1.0;
   double wide_skin = -1.0;
   int wide_type = 0;
@@ -962,13 +967,16 @@ std::vector<std::vector<int>> index_graph(seams_frame *frame, double cutoff,
   return nneigh::neighbourListByIndex(frame->cloud, ids);
 }
 
-// Pairs of a wide list whose current minimum-image distance is inside cutoff.
-// The same strict test as neighListO: a pair on the cutoff is not a neighbour.
+// Pairs of a wide list whose nearest image is inside cutoff now. The same test
+// as neighListO: a pair on the cutoff is not a neighbour, and a pair within
+// rounding of it is settled exactly, so the rows match a fresh list.
 std::vector<std::vector<int>>
 pairs_within(const Cloud &cloud, const std::vector<std::vector<int>> &wide,
              double cutoff) {
-  const double cut2 = cutoff * cutoff;
   const gen::FracBox box = gen::makeFracBox(cloud);
+  const seams::exact::CutoffTest test(cutoff, seams::exact::latticeOf(box),
+                                      seams::exact::spanOf(cloud, box),
+                                      cloud.pts.data());
   std::vector<std::vector<int>> out(wide.size());
   for (std::size_t row = 0; row < wide.size(); ++row) {
     if (wide[row].empty()) {
@@ -980,16 +988,24 @@ pairs_within(const Cloud &cloud, const std::vector<std::vector<int>> &wide,
     if (self == cloud.idIndexMap.end()) {
       continue;
     }
-    const auto &here = cloud.pts[static_cast<std::size_t>(self->second)];
+    const int iatom = self->second;
+    const auto &here = cloud.pts[static_cast<std::size_t>(iatom)];
     for (std::size_t j = 1; j < wide[row].size(); ++j) {
       const auto other = cloud.idIndexMap.find(wide[row][j]);
       if (other == cloud.idIndexMap.end()) {
         continue;
       }
-      const auto &there = cloud.pts[static_cast<std::size_t>(other->second)];
-      const double dist2 = gen::fracDistSq(box, here.x, here.y, here.z, there.x,
-                                           there.y, there.z);
-      if (dist2 < cut2) {
+      const int jatom = other->second;
+      const auto &there = cloud.pts[static_cast<std::size_t>(jatom)];
+      const double wrapped = gen::fracDistSq(box, here.x, here.y, here.z,
+                                             there.x, there.y, there.z);
+      // At right angles the wrap is the nearest image. In a tilted cell it
+      // need not be.
+      const auto nearer = [&] {
+        return gen::periodicDistSq(box, cloud, iatom, jatom);
+      };
+      if (box.triclinic ? test.nearest(wrapped, iatom, jatom, nearer)
+                        : test(wrapped, iatom, jatom)) {
         kept.push_back(wide[row][j]);
       }
     }
@@ -997,56 +1013,39 @@ pairs_within(const Cloud &cloud, const std::vector<std::vector<int>> &wide,
   return out;
 }
 
-double max_drift(const Cloud &cloud, const std::vector<double> &previous) {
-  const gen::FracBox box = gen::makeFracBox(cloud);
-  double furthest = 0.0;
-  const int n = cloud.nop;
-  for (int i = 0; i < n; ++i) {
-    const auto &point = cloud.pts[static_cast<std::size_t>(i)];
-    const std::size_t base = static_cast<std::size_t>(3 * i);
-    const double dist2 =
-        gen::fracDistSq(box, point.x, point.y, point.z, previous[base],
-                        previous[base + 1], previous[base + 2]);
-    if (dist2 > furthest) {
-      furthest = dist2;
-    }
-  }
-  return std::sqrt(furthest);
-}
-
+// Does the wide list still hold every pair inside cutoff? Only in the cell it
+// was built in, and until some atom has moved by half the skin.
 bool wide_reusable(const seams_frame *frame, double cutoff, double skin, int typ,
-                   const std::string &graph, const double *box9) {
+                   const std::string &graph) {
   if (frame == nullptr || !frame->wide_ready || !(skin > 0.0) ||
       frame->wide_graph != graph || frame->wide_type != typ ||
-      frame->wide_cutoff != cutoff || frame->wide_skin != skin) {
+      frame->wide_cutoff != cutoff || frame->wide_skin != skin ||
+      frame->wide_box != frame->cloud.box ||
+      frame->wide_low != frame->cloud.boxLow) {
     return false;
   }
-  for (int k = 0; k < 9; ++k) {
-    if (frame->wide_box[k] != box9[k]) {
-      return false;
-    }
-  }
-  if (frame->wide_xyz.size() !=
-      static_cast<std::size_t>(std::max(frame->cloud.nop, 0)) * 3) {
-    return false;
-  }
-  return max_drift(frame->cloud, frame->wide_xyz) <= 0.5 * skin;
+  return seams::exact::skinCovers(
+      {frame->wide_x, frame->wide_y, frame->wide_z, frame->wide_box,
+       frame->wide_low},
+      frame->cloud, cutoff, skin, [](const auto &) { return true; });
 }
 
 void remember_wide(seams_frame *frame, std::vector<std::vector<int>> wide,
-                   double cutoff, double skin, int typ, const std::string &graph,
-                   const double *box9) {
+                   double cutoff, double skin, int typ,
+                   const std::string &graph) {
   frame->wide_list = std::move(wide);
-  const int n = frame->cloud.nop;
-  frame->wide_xyz.resize(static_cast<std::size_t>(std::max(n, 0)) * 3);
-  for (int i = 0; i < n; ++i) {
-    const auto &point = frame->cloud.pts[static_cast<std::size_t>(i)];
-    const std::size_t base = static_cast<std::size_t>(3 * i);
-    frame->wide_xyz[base] = point.x;
-    frame->wide_xyz[base + 1] = point.y;
-    frame->wide_xyz[base + 2] = point.z;
+  const auto n = static_cast<std::size_t>(std::max(frame->cloud.nop, 0));
+  frame->wide_x.resize(n);
+  frame->wide_y.resize(n);
+  frame->wide_z.resize(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    const auto &point = frame->cloud.pts[i];
+    frame->wide_x[i] = point.x;
+    frame->wide_y[i] = point.y;
+    frame->wide_z[i] = point.z;
   }
-  std::memcpy(frame->wide_box, box9, sizeof(frame->wide_box));
+  frame->wide_box = frame->cloud.box;
+  frame->wide_low = frame->cloud.boxLow;
   frame->wide_cutoff = cutoff;
   frame->wide_skin = skin;
   frame->wide_type = typ;
@@ -1129,8 +1128,6 @@ int seams_frame_chill_rings(seams_frame *frame, double cutoff, int type,
     const int typ = resolve_type(frame->cloud, type);
     const std::string which =
         (graph == nullptr || graph[0] == '\0') ? std::string("cutoff") : graph;
-    double box9[9];
-    fill_box(frame->cloud, box9);
     const auto t0 = clock::now();
     struct SerialCutoffGuard {
       SerialCutoffGuard() { nneigh::preferSerialCutoff(true); }
@@ -1139,7 +1136,7 @@ int seams_frame_chill_rings(seams_frame *frame, double cutoff, int type,
     int reused = 0;
     std::vector<std::vector<int>> bonds;
     if (which == "cutoff" && skin > 0.0 &&
-        wide_reusable(frame, cutoff, skin, typ, which, box9)) {
+        wide_reusable(frame, cutoff, skin, typ, which)) {
       bonds = pairs_within(frame->cloud, frame->wide_list, cutoff);
       reused = 1;
     } else if (which == "cutoff" && skin > 0.0) {
@@ -1148,7 +1145,7 @@ int seams_frame_chill_rings(seams_frame *frame, double cutoff, int type,
       // clears the flag if the neighbour build throws.
       SerialCutoffGuard guard;
       auto wide = nneigh::neighListO(cutoff + skin, frame->cloud, typ);
-      remember_wide(frame, wide, cutoff, skin, typ, which, box9);
+      remember_wide(frame, std::move(wide), cutoff, skin, typ, which);
       bonds = pairs_within(frame->cloud, frame->wide_list, cutoff);
     } else if (which == "cutoff") {
       frame->wide_ready = false;

@@ -175,7 +175,7 @@ typedef struct seams_phase_times {
 
 /** CHILL+ and primitive rings on one neighbour list.
  * skin > 0 builds that list at cutoff+skin and keeps it while every atom's
- * minimum-image displacement stays within skin/2. Bonds are the pairs
+ * minimum-image displacement stays below skin/2. Bonds are the pairs
  * still inside cutoff, so the labels match a fresh cutoff list.
  * skin <= 0 builds a fresh cutoff list on every call. */
 /** @ingroup lang_rings */

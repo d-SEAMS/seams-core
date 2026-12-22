@@ -129,6 +129,60 @@ int chordless_selection() {
   return bad;
 }
 
+// Three atoms that bond each other make one triangle, whether the bonds come
+// from a fresh list, a new skin list or a skin list kept from the last call.
+int skin_list_triangle(const std::vector<double> &xyz, const double *box, double cutoff,
+                       const std::string &name) {
+  const int types[3] = {1, 1, 1};
+  const int ids[3] = {1, 2, 3};
+  seams_frame *frame = seams_frame_from_arrays(xyz.data(), 3, box, types, ids);
+  int bad = check(frame != nullptr, (name + " frame").c_str());
+  if (bad != 0) {
+    return bad;
+  }
+  const auto one_triangle = [&](double extra, int want_reused, const char *what) {
+    int labels[3] = {};
+    int counts[9] = {};
+    int rings[4] = {};
+    seams_phase_times times = {};
+    const int rc = seams_frame_chill_rings(frame, cutoff, 1, "cutoff", 3, extra, labels, counts,
+                                           rings, 4, &times);
+    return check(rc == 0 && rings[3] == 1 && times.reused == want_reused,
+                 (name + ": " + what).c_str());
+  };
+  const auto shifted = [&](double dy) {
+    std::vector<double> moved = xyz;
+    for (std::size_t i = 1; i < moved.size(); i += 3) {
+      moved[i] += dy;
+    }
+    return seams_frame_set_positions(frame, moved.data(), 3, box) == 0;
+  };
+  const double skin = 0.5;
+  bad += one_triangle(0.0, 0, "fresh list");
+  bad += one_triangle(skin, 0, "new skin list");
+  bad += one_triangle(skin, 1, "same frame again");
+  bad += check(shifted(0.125), "shift by a quarter of the skin");
+  bad += one_triangle(skin, 1, "atoms moved by less than half the skin");
+  bad += check(shifted(0.5), "shift by the skin");
+  bad += one_triangle(skin, 0, "atoms moved by more than half the skin");
+  seams_frame_free(frame);
+  return bad;
+}
+
+int skin_list_matches_fresh_list() {
+  // 0.3 and 9.8 are 7e-16 closer than 0.5 across the face, while 0.3 - 9.8 + 10
+  // is 0.5 in binary64.
+  const double cube[9] = {0, 0, 0, 10, 10, 10, 0, 0, 0};
+  int bad = skin_list_triangle({0.3, 0, 0, 9.8, 0, 0, 0.05, 0.25, 0}, cube, 0.5,
+                               "pair within rounding of the cutoff");
+  // The nearest image of the second atom is at (-1.06, 1.96, 0), 2.23 away. The
+  // wrap in cell coordinates leaves it at (2.94, 1.96, 0), 3.53 away.
+  const double leaning[9] = {0, 0, 0, 4, 4, 4, 2, 0, 0};
+  bad += skin_list_triangle({0, 0, 0, 2.94, 1.96, 0, 3.5, 1, 0}, leaning, 2.5,
+                            "pair whose wrap is not the nearest image");
+  return bad;
+}
+
 int rdf2d_elongated_triclinic() {
   const double lx = 1.0e4;
   const double ly = 12.0;
@@ -267,6 +321,7 @@ int main() {
     bad += check(seams_path_nframes(half.c_str()) == -1, "half xyz");
   }
   bad += chordless_selection();
+  bad += skin_list_matches_fresh_list();
   bad += rdf2d_elongated_triclinic();
   std::filesystem::remove_all(root);
   return bad == 0 ? 0 : 1;

@@ -75,7 +75,7 @@ merges the rings that stay.
 calls. A positive skin on the cutoff graph builds that list at cutoff
 plus skin, and the next call reuses it while the box, cutoff, skin,
 type, and graph are unchanged and every atom's minimum-image
-displacement is at most half the skin. The rings of that call are
+displacement is less than half the skin. The rings of that call are
 ~ringNetwork~. The ring carry is the updater above, on a sequential
 ~seams~ frame walk.
 

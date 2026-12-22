@@ -35,7 +35,7 @@ class InSitu:
     """One library handle. Each observe() is one frame.
 
     A skin above zero keeps the neighbour list while every oxygen has
-    moved by at most half that skin. The bonds are still the pairs
+    moved by less than half that skin. The bonds are still the pairs
     inside the cutoff.
     """
 
