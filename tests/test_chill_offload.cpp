@@ -154,3 +154,33 @@ TEST_CASE("specialized CHILL+ matches host on a bond close to the z axis", "[chi
   CHECK(centre(narrow - 1.0e-10, true) == cubic);
   CHECK(centre(wide + 1.0e-10, true) == water);
 }
+
+TEST_CASE("specialized CHILL+ matches host where the bonds of a shell cancel", "[chill][offload]") {
+  // On a square lattice every atom has two pairs of opposite bonds. Their
+  // harmonics of odd degree sum to rounding noise, which is no correlation.
+  // Four bonds without one are eclipsed, as in a clathrate.
+  constexpr int kSide = 4;
+  constexpr double kSpacing = 3.0;
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  cloud.box = {kSide * kSpacing, kSide * kSpacing, 20.0};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  cloud.currentFrame = 1;
+  cloud.nop = kSide * kSide;
+  for (int k = 0; k < cloud.nop; ++k) {
+    molSys::Point<double> p;
+    p.type = 1;
+    p.atomID = k + 1;
+    p.molID = p.atomID;
+    p.x = kSpacing * (k % kSide);
+    p.y = kSpacing * (k / kSide);
+    p.z = 10.0;
+    cloud.idIndexMap[p.atomID] = k;
+    cloud.pts.push_back(p);
+  }
+  const auto rows = nneigh::neighListO(3.5, cloud, 1);
+  auto copy = cloud;
+  const std::vector<int> want(static_cast<std::size_t>(cloud.nop),
+                              static_cast<int>(molSys::atom_state_type::clathrate));
+  CHECK(chill::hostChillPlus(cloud, rows).iceType == want);
+  CHECK(chill::specializedChillPlus(copy, rows).iceType == want);
+}
