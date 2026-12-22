@@ -174,10 +174,13 @@ typedef struct seams_phase_times {
 } seams_phase_times;
 
 /** CHILL+ and primitive rings on one neighbour list.
- * skin > 0 builds that list at cutoff+skin and keeps it while every atom's
- * minimum-image displacement stays below skin/2. Bonds are the pairs
- * still inside cutoff, so the labels match a fresh cutoff list.
- * skin <= 0 builds a fresh cutoff list on every call. */
+ * On the "cutoff" graph, skin > 0 keeps a list built at cutoff+skin from
+ * call to call while it still holds every pair inside cutoff. Each atom may
+ * move by less than skin/2, and a change of the box takes a share of that.
+ * Bonds are the pairs inside cutoff in this frame, so labels and rings are
+ * those of skin <= 0, which builds a new list on every call. Other graphs
+ * ignore skin. After seams_frame_select the bonds join the selected atoms
+ * only. */
 /** @ingroup lang_rings */
 int seams_frame_chill_rings(seams_frame *frame, double cutoff, int type,
                            const char *graph, int max_ring, double skin,
@@ -324,12 +327,15 @@ int seams_frame_monolayer(seams_frame *frame, double cutoff, int type,
                           int max_depth, double sheet_area,
                           const char *output_dir, int *counts, int counts_len);
 
-/** Keep water oxygens for later neighbours, CHILL, CHILL+, rings, cages
- * and Steinhardt. type > 0 is that LAMMPS type. nmol > 0 keeps those
- * molecule ids as well. type == 0 and nmol == 0 infers the oxygen of
- * each multi-atom molecule. A missing type or molecule, or a selection
- * that keeps nothing, returns 1 and sets seams_last_error. Atoms that
- * are not selected stay in the frame and are left unclassified. */
+/** Keep water oxygens for later calls to seams_frame_neighbours, the CHILL
+ * and CHILL+ calls, the ring and chordless-cycle calls, seams_frame_cages
+ * and the Steinhardt order parameters. The other calls use every atom of
+ * the frame. type > 0 is that LAMMPS type. nmol > 0 keeps those molecule
+ * ids as well. type == 0 and nmol == 0 infers the oxygen of each
+ * multi-atom molecule. A missing type or molecule, or a selection that
+ * keeps nothing, returns 1 and sets seams_last_error. Atoms that are not
+ * selected stay in the frame. They are left unclassified, and their order
+ * parameters are 0. */
 /** @ingroup lang_frame */
 int seams_frame_select(seams_frame *frame, int type, const int *mols, int nmol);
 

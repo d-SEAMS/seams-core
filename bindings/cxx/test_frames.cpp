@@ -3,12 +3,15 @@
 #include "seams_lang.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <numbers>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -21,37 +24,53 @@ int check(bool ok, const char *message) {
   return 0;
 }
 
-// A diamond lattice of type 1 with a type 2 atom beside each site.
-// Selecting type 1 must give the rows a type 1 graph gives, with the
-// type 2 atoms on no cycle.
-int chordless_selection() {
-  const double a = 2.75 * 4.0 / std::sqrt(3.0);
-  const double fcc[4][3] = {{0, 0, 0}, {0.5, 0.5, 0}, {0.5, 0, 0.5}, {0, 0.5, 0.5}};
+// A diamond lattice of type 1 with a type 2 atom beside each site. The type 2
+// atoms make the same lattice. Each has 64 sites with bonds of 2.75.
+struct TwoLattices {
   std::vector<double> xyz;
   std::vector<int> types;
   std::vector<int> ids;
-  for (int i = 0; i < 2; ++i) {
-    for (int j = 0; j < 2; ++j) {
-      for (int k = 0; k < 2; ++k) {
-        for (const auto &shift : fcc) {
-          for (double site : {0.0, 0.25}) {
-            const double x = (i + shift[0] + site) * a;
-            const double y = (j + shift[1] + site) * a;
-            const double z = (k + shift[2] + site) * a;
-            xyz.insert(xyz.end(), {x, y, z, x + 0.6, y + 0.6, z});
-            types.insert(types.end(), {1, 2});
+  double box[9] = {};
+
+  TwoLattices() {
+    const double a = 2.75 * 4.0 / std::sqrt(3.0);
+    const double fcc[4][3] = {{0, 0, 0}, {0.5, 0.5, 0}, {0.5, 0, 0.5}, {0, 0.5, 0.5}};
+    for (int i = 0; i < 2; ++i) {
+      for (int j = 0; j < 2; ++j) {
+        for (int k = 0; k < 2; ++k) {
+          for (const auto &shift : fcc) {
+            for (double site : {0.0, 0.25}) {
+              const double x = (i + shift[0] + site) * a;
+              const double y = (j + shift[1] + site) * a;
+              const double z = (k + shift[2] + site) * a;
+              xyz.insert(xyz.end(), {x, y, z, x + 0.6, y + 0.6, z});
+              types.insert(types.end(), {1, 2});
+            }
           }
         }
       }
     }
+    for (int i = 0; i < atoms(); ++i) {
+      ids.push_back(i + 1);
+    }
+    std::fill(box + 3, box + 6, 2 * a);
   }
-  const int n = static_cast<int>(types.size());
-  for (int i = 0; i < n; ++i) {
-    ids.push_back(i + 1);
+
+  int atoms() const { return static_cast<int>(types.size()); }
+
+  seams_frame *frame() const {
+    return seams_frame_from_arrays(xyz.data(), atoms(), box, types.data(), ids.data());
   }
-  const double box[9] = {0, 0, 0, 2 * a, 2 * a, 2 * a, 0, 0, 0};
-  seams_frame *typed = seams_frame_from_arrays(xyz.data(), n, box, types.data(), ids.data());
-  seams_frame *picked = seams_frame_from_arrays(xyz.data(), n, box, types.data(), ids.data());
+};
+
+// Selecting type 1 must give the rows a type 1 graph gives, with the
+// type 2 atoms on no cycle.
+int chordless_selection() {
+  const TwoLattices lattice;
+  const std::vector<int> &types = lattice.types;
+  const int n = lattice.atoms();
+  seams_frame *typed = lattice.frame();
+  seams_frame *picked = lattice.frame();
   int bad = check(typed != nullptr && picked != nullptr, "chordless frames");
   if (bad != 0) {
     return bad;
@@ -180,6 +199,170 @@ int skin_list_matches_fresh_list() {
   const double leaning[9] = {0, 0, 0, 4, 4, 4, 2, 0, 0};
   bad += skin_list_triangle({0, 0, 0, 2.94, 1.96, 0, 3.5, 1, 0}, leaning, 2.5,
                             "pair whose wrap is not the nearest image");
+  return bad;
+}
+
+// CHILL+ labels and rings of up to six atoms on the cutoff graph, type 0.
+struct ChillRings {
+  int rc = 1;
+  int reused = -1;
+  std::vector<int> labels;
+  std::array<int, 9> counts{};
+  std::array<int, 7> rings{};
+
+  bool matches(const ChillRings &other) const {
+    return rc == 0 && other.rc == 0 && labels == other.labels && counts == other.counts &&
+           rings == other.rings;
+  }
+};
+
+ChillRings chill_rings(seams_frame *frame, double cutoff, double skin) {
+  ChillRings out;
+  out.labels.assign(static_cast<std::size_t>(seams_frame_nop(frame)), -1);
+  seams_phase_times times = {};
+  out.rc = seams_frame_chill_rings(frame, cutoff, 0, "cutoff", 6, skin, out.labels.data(),
+                                   out.counts.data(), out.rings.data(),
+                                   static_cast<int>(out.rings.size()), &times);
+  out.reused = times.reused;
+  return out;
+}
+
+// Six atoms on a hexagon, each bonded to the next one. Their types alternate
+// and the first is 0, so a call with type 0 bonds every atom.
+int skin_list_hexagon() {
+  std::vector<double> xyz;
+  std::vector<int> types;
+  std::vector<int> ids;
+  for (int k = 0; k < 6; ++k) {
+    const double angle = k * std::numbers::pi / 3.0;
+    xyz.insert(xyz.end(), {10.0 + 2.75 * std::cos(angle), 10.0 + 2.75 * std::sin(angle), 10.0});
+    types.push_back(k % 2);
+    ids.push_back(k + 1);
+  }
+  const double cube[9] = {0, 0, 0, 20, 20, 20, 0, 0, 0};
+  const double wider[9] = {0, 0, 0, 20.01, 20.01, 20.01, 0, 0, 0};
+  seams_frame *frame = seams_frame_from_arrays(xyz.data(), 6, cube, types.data(), ids.data());
+  int bad = check(frame != nullptr, "hexagon frame");
+  if (bad != 0) {
+    return bad;
+  }
+  const ChillRings fresh = chill_rings(frame, 3.5, 0.0);
+  bad += check(fresh.rc == 0 && fresh.rings[6] == 1, "one ring through both types");
+  const ChillRings built = chill_rings(frame, 3.5, 0.5);
+  bad += check(built.matches(fresh) && built.reused == 0, "new skin list on both types");
+  bad += check(seams_frame_set_positions(frame, xyz.data(), 6, wider) == 0, "wider cell");
+  const ChillRings kept = chill_rings(frame, 3.5, 0.5);
+  bad += check(kept.matches(fresh) && kept.reused == 1, "skin list in a wider cell");
+  // An atom without a place has no bonds, with a skin list as without one.
+  xyz[0] = std::numeric_limits<double>::quiet_NaN();
+  bad += check(seams_frame_set_positions(frame, xyz.data(), 6, wider) == 0, "atom without a place");
+  const ChillRings open = chill_rings(frame, 3.5, 0.0);
+  bad += check(open.rc == 0 && open.rings[6] == 0, "no ring through an atom without a place");
+  bad += check(chill_rings(frame, 3.5, 0.5).matches(open), "skin list with an atom without a place");
+  seams_frame_free(frame);
+  return bad;
+}
+
+// The bonds join the selected atoms, whatever keeps the list.
+int chill_rings_selection() {
+  const TwoLattices lattice;
+  seams_frame *frame = lattice.frame();
+  int bad = check(frame != nullptr, "frame with a selection");
+  if (bad != 0) {
+    return bad;
+  }
+  bad += check(seams_frame_select(frame, 2, nullptr, 0) == 0, "select type 2");
+  std::vector<int> cubic(lattice.types.size());
+  std::transform(lattice.types.begin(), lattice.types.end(), cubic.begin(),
+                 [](int type) { return type == 2 ? 0 : 6; });
+  std::vector<int> labels(cubic.size(), -1);
+  std::array<int, 9> counts{};
+  bad += check(seams_frame_chill_plus(frame, 3.5, 0, "cutoff", labels.data(), counts.data()) == 0 &&
+                   labels == cubic && counts[0] == 64,
+               "the selected atoms are cubic ice");
+  const std::pair<double, int> calls[] = {{0.0, 0}, {0.5, 0}, {0.5, 1}};
+  for (const auto &[skin, reused] : calls) {
+    const ChillRings got = chill_rings(frame, 3.5, skin);
+    bad += check(got.rc == 0 && got.labels == cubic && got.counts == counts,
+                 "labels of the selected atoms");
+    bad += check(got.rings[6] == 64 * 12 / 6, "rings of the selected atoms");
+    bad += check(got.reused == reused, "skin list of the selected atoms");
+  }
+  seams_frame_free(frame);
+  return bad;
+}
+
+// The neighbour count and the order parameters are those of the selected atoms,
+// as on a frame where the call names their type. Every other atom gets zero.
+int order_selection() {
+  const TwoLattices lattice;
+  seams_frame *typed = lattice.frame();
+  seams_frame *picked = lattice.frame();
+  int bad = check(typed != nullptr && picked != nullptr, "order parameter frames");
+  if (bad != 0) {
+    return bad;
+  }
+  bad += check(seams_frame_select(picked, 2, nullptr, 0) == 0, "select type 2");
+  for (const std::string graph : {"cutoff", "mutual"}) {
+    const auto pairs = [&](seams_frame *frame, int type) {
+      return seams_frame_neighbours(frame, 3.5, type, graph.c_str()) == 0
+                 ? seams_frame_neighbour_pairs(frame)
+                 : -1;
+    };
+    bad += check(pairs(typed, 2) == 64 * 4, (graph + " pairs of type 2").c_str());
+    bad += check(pairs(picked, 0) == 64 * 4, (graph + " pairs of the selected atoms").c_str());
+    bad += check(pairs(picked, 1) == 0, (graph + " pairs of a type left out").c_str());
+  }
+
+  const std::size_t n = lattice.types.size();
+  using Column = std::vector<double>;
+  const Column unset(n, -1.0);
+  const auto matches = [&](const Column &got, const Column &want) {
+    for (std::size_t i = 0; i < n; ++i) {
+      if ((got[i] != 0.0) != (lattice.types[i] == 2) || !(std::abs(got[i] - want[i]) < 1e-12)) {
+        return false;
+      }
+    }
+    return true;
+  };
+  for (const int l : {4, 6}) {
+    Column want = unset;
+    Column got = unset;
+    bad += check(seams_frame_wl(typed, 3.5, 2, l, want.data()) == 0 &&
+                     seams_frame_wl(picked, 3.5, 0, l, got.data()) == 0 && matches(got, want),
+                 ("w" + std::to_string(l) + " of the selected atoms").c_str());
+  }
+  std::array<Column, 4> want = {unset, unset, unset, unset};
+  bad += check(seams_frame_q4_q6(typed, 3.5, 2, want[0].data(), want[1].data(), want[2].data(),
+                                 want[3].data()) == 0,
+               "q4 and q6 of type 2");
+  for (const bool average : {false, true}) {
+    std::array<Column, 4> got = {unset, unset, unset, unset};
+    bad += check(seams_frame_q4_q6(picked, 3.5, 0, got[0].data(), got[1].data(),
+                                   average ? got[2].data() : nullptr,
+                                   average ? got[3].data() : nullptr) == 0,
+                 "q4 and q6 with a selection");
+    for (std::size_t c = 0; c < got.size(); ++c) {
+      bad += check(c < 2 || average ? matches(got[c], want[c]) : got[c] == unset,
+                   "q4 and q6 of the selected atoms");
+    }
+  }
+  std::vector<int> cubic(n);
+  std::transform(lattice.types.begin(), lattice.types.end(), cubic.begin(),
+                 [](int type) { return type == 2 ? 0 : 6; });
+  std::vector<int> labels(n, -1);
+  std::array<int, 9> counts{};
+  std::array<Column, 4> got = {unset, unset, unset, unset};
+  bad += check(seams_frame_q4_q6_chill(picked, 3.5, 0, got[0].data(), got[1].data(),
+                                       got[2].data(), got[3].data(), labels.data(),
+                                       counts.data()) == 0,
+               "q4, q6 and CHILL+ with a selection");
+  for (std::size_t c = 0; c < got.size(); ++c) {
+    bad += check(matches(got[c], want[c]), "q4 and q6 beside CHILL+");
+  }
+  bad += check(labels == cubic && counts[0] == 64, "CHILL+ labels beside q4 and q6");
+  seams_frame_free(typed);
+  seams_frame_free(picked);
   return bad;
 }
 
@@ -322,6 +505,9 @@ int main() {
   }
   bad += chordless_selection();
   bad += skin_list_matches_fresh_list();
+  bad += skin_list_hexagon();
+  bad += chill_rings_selection();
+  bad += order_selection();
   bad += rdf2d_elongated_triclinic();
   std::filesystem::remove_all(root);
   return bad == 0 ? 0 : 1;
