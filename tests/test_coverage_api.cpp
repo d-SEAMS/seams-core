@@ -108,6 +108,20 @@ TEST_CASE("coverage matches the streamed area on a right triangle", "[coverage][
   seams_system_destroy(sys);
 }
 
+TEST_CASE("coverage refuses a list with more entries than an int counts", "[coverage][capi]") {
+  // Every atom is a neighbour of all the others.
+  constexpr std::size_t n = 46342;
+  static_assert(n * (n - 1) > std::numeric_limits<int>::max());
+  const std::vector<double> xyz(3 * n, 1.0);
+  const double box9[9] = {0, 0, 0, 10, 10, 10, 0, 0, 0};
+  seams_system *sys = seams_system_create();
+  REQUIRE(sys != nullptr);
+  REQUIRE(seams_system_set_atoms(sys, xyz.data(), n, box9, 9, nullptr, nullptr) == SEAMS_OK);
+  double xy = 0, xz = 0, yz = 0;
+  CHECK(seams_coverage(sys, 20.0, 0, 3, &xy, &xz, &yz) == SEAMS_ERR_RANGE);
+  seams_system_destroy(sys);
+}
+
 TEST_CASE("coverage matches the streamed area and the listed area on ice Ih", "[coverage][capi]") {
   molSys::PointCloud<molSys::Point<double>, double> scratch;
   auto cloud = sinp::readLammpsTrj("traj/ice1h.lammpstrj", 1, scratch);

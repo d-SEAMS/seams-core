@@ -223,11 +223,12 @@ void remember() noexcept {
 /* linkcell's C calls return status 1 for every failure and name the kind in
  * the message. The frame's cell was checked when it was stored, so a cell
  * linkcell finds singular, or a mesh or image stencil it cannot represent,
- * is a cell outside what its binary64 search resolves. */
+ * is a cell outside what its binary64 search resolves. A list with more
+ * entries than a 32-bit offset counts comes as an overflow. */
 seams_status linkcell_status(const linkcell::Error &ex) noexcept {
   const std::string_view what = ex.what();
   if (what == "linked-cell mesh is too fine" || what == "periodic image count exceeds 2^24" ||
-      what == "singular or non-positive cell") {
+      what == "singular or non-positive cell" || what == "n * k overflows") {
     return SEAMS_ERR_RANGE;
   }
   if (what == "a coordinate is not finite") {
@@ -3150,8 +3151,7 @@ bool cutoff_csr_graph(const Cloud &work, double cutoff, int typ,
     rings.clear();
     return true;
   }
-  // The tilted cell list does not feed the same pairs as neighListO.
-  // Keep that builder for triclinic frames.
+  // Triclinic frames keep neighListO, which bonds the same pairs.
   if (work.box.size() != 3) {
     return false;
   }
@@ -4928,7 +4928,12 @@ seams_status seams_coverage(seams_system *sys, double cutoff, int type, int max_
     std::vector<int> offsets;
     std::vector<int> cols;
     if (!nneigh::orthoFullCsr(work, sub, cutoff, offsets, cols, false)) {
-      return fail(SEAMS_ERR_BOX, "coverage needs a periodic box");
+      // The cutoff and the subset are good, so it is the cell or the length
+      // of the list.
+      if (!gen::makeFracBox(work).ok) {
+        return fail(SEAMS_ERR_BOX, "coverage needs a periodic box");
+      }
+      return fail(SEAMS_ERR_RANGE, "the neighbour list has more than 2^31 - 1 entries");
     }
     const topoparam::PrimitiveRingCoverage sum =
         topoparam::primitiveRingCoverage(work, offsets, cols, max_depth);

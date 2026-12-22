@@ -42,7 +42,7 @@ On the cutoff graph two atoms are neighbours when some periodic image of one lie
 
 In a tilted cell the edges are those seams_system_box() returns. They can differ from the values passed in by a rounding. The exact test has limits there. It gives up when the cutoff reaches 65536 or more rows of images, or when two atoms are more than about 2^200 edges apart. The nearest image found in binary64 then decides, and the call returns ::SEAMS_ERR_RANGE when the cell is outside the range of that search.
 
-The mutual graph ranks distances computed in binary64. It returns ::SEAMS_ERR_RANGE when linkcell finds no grid for the cell, for example at an edge of 1e160, and when the nearest image is outside the range of the search in binary64. A type that no atom has gives an empty list on both graphs.
+The mutual graph ranks distances computed in binary64. It returns ::SEAMS_ERR_RANGE when linkcell finds no grid for the cell, for example at an edge of 1e160, and when the nearest image is outside the range of the search in binary64. A type that no atom has gives an empty list on both graphs. A list holds at most 2^31 - 1 entries. A longer one returns ::SEAMS_ERR_RANGE.
 
 @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller frees \*out with seams_neighbours_destroy(). The list is a copy and does not borrow sys. @par Thread safety Exclusive use of sys. The new handle is private to the caller. @par Example @code seams_neighbours \*nb = NULL; if (seams_neighbours_build(sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, &nb) == SEAMS_OK) { seams_neighbours_destroy(nb); } @endcode
 

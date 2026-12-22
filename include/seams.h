@@ -154,7 +154,7 @@ extern "C" {
 typedef enum seams_status {
   SEAMS_OK = 0,            /**< The call succeeded. */
   SEAMS_ERR_NULL = 1,      /**< A required pointer is null. */
-  SEAMS_ERR_RANGE = 2,     /**< A number or a buffer length is outside the accepted range, a tilted cell needs a lattice coefficient at or above 2^52 for its minimum image, or the cell is outside what the linked-cell search resolves, such as an edge that needs more bins than linkcell allows. */
+  SEAMS_ERR_RANGE = 2,     /**< A number or a buffer length is outside the accepted range, a tilted cell needs a lattice coefficient at or above 2^52 for its minimum image, the cell is outside what the linked-cell search resolves, such as an edge that needs more bins than linkcell allows, or a neighbour list has more than 2^31 - 1 entries. */
   SEAMS_ERR_BOX = 3,       /**< The cell is missing, non-finite, or has no volume. */
   SEAMS_ERR_ARG = 4,       /**< A caller argument is the wrong shape, or a coordinate is not finite. */
   SEAMS_ERR_STATE = 5,     /**< The handle has no frame yet. */
@@ -762,7 +762,8 @@ SEAMS_API int seams_system_count(const seams_system *sys);
  * ::SEAMS_ERR_RANGE when linkcell finds no grid for the cell, for
  * example at an edge of 1e160, and when the nearest image is outside
  * the range of the search in binary64. A type that no atom has gives an
- * empty list on both graphs.
+ * empty list on both graphs. A list holds at most 2^31 - 1 entries. A
+ * longer one returns ::SEAMS_ERR_RANGE.
  *
  * @param sys Frame handle that already holds a frame.
  * @param cutoff Positive finite cutoff, Angstrom. The mutual graph uses
