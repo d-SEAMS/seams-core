@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include <cmath>
 #include <rgsafemath.hpp>
 
 // Both ring joins carry the high and low words through the same sequence
