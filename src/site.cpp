@@ -5,6 +5,7 @@
 
 #include <site.hpp>
 
+#include <cutoff_frame.hpp>
 #include <franzblau.hpp>
 #include <generic.hpp>
 #include <mol_sys.hpp>
@@ -320,7 +321,8 @@ ionEnvironment(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
   // The waters are collected once. A box at least three cells wide gives
   // each ion its candidates from a cell list, built a hair past the
   // cutoff; the same distance test as the full scan then keeps a water,
-  // and the members stay in index order.
+  // and the members stay in index order. A coordinate that is not finite
+  // puts a water in no shell and leaves the shell of an ion empty.
   std::vector<char> isWater(static_cast<std::size_t>(std::max(n, 0)), 0);
   std::vector<int> waters;
   waters.reserve(static_cast<std::size_t>(std::max(n, 0)));
@@ -331,6 +333,9 @@ ionEnvironment(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     if (!waterTypes.empty() &&
         std::find(waterTypes.begin(), waterTypes.end(),
                   yCloud.pts[static_cast<std::size_t>(j)].type) == waterTypes.end()) {
+      continue;
+    }
+    if (!seams::exact::hasPlace(yCloud.pts[static_cast<std::size_t>(j)])) {
       continue;
     }
     isWater[static_cast<std::size_t>(j)] = 1;
@@ -351,6 +356,7 @@ ionEnvironment(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
       cutoff > 0.0 && !ionIndices.empty() && !waters.empty() &&
       nneigh::cellListRowsThreaded(yCloud, subset, cutoff * (1.0 + 1e-9) + 1e-9, rows);
   std::vector<int> candidates;
+  const std::vector<int> none;
   for (std::size_t k = 0; k < ionIndices.size(); ++k) {
     const int i = ionIndices[k];
     if (i < 0 || i >= n) {
@@ -359,7 +365,8 @@ ionEnvironment(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     int shell = 0;
     int labeled = 0;
     std::vector<int> members;
-    const std::vector<int> *scan = &waters;
+    const bool here = seams::exact::hasPlace(yCloud.pts[static_cast<std::size_t>(i)]);
+    const std::vector<int> *scan = here ? &waters : &none;
     if (haveCells) {
       candidates.clear();
       for (const int j : rows[static_cast<std::size_t>(ionRow[k])]) {

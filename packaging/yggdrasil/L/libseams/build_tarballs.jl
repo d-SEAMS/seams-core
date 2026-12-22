@@ -67,7 +67,6 @@ meson setup build \
     -Ddefault_library=shared \
     -Dwith_tests=false \
     -Dwith_cli=true \
-    -Dwith_rgsafemath=enabled \
     -Dwith_lammps=disabled \
     -Dwith_gromacs=disabled \
     -Dwith_openmm=disabled \

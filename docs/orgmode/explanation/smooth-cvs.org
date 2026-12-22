@@ -264,7 +264,7 @@ the selection. The signatures and status codes are on :doc:`/stable/c`.
 For a count without a gradient, one traversal gives the total and the
 individual sizes. Each accumulator receives its own sequence of ring
 weights in ring order. Adding the rounded size totals can give a different
-last digit. The default build uses ~rgsafemath::Sum2~ for these sums.
+last digit. The engine uses ~rgsafemath::Sum2~ for these sums.
 An unchanged topology and identical bond weights let the workspace reuse
 the counts. A different weight or a rebuild invalidates them.
 

@@ -16,9 +16,11 @@
  * more linked-cell bins than linkcell allows.
  *
  * With lx = 2^57, 2e16, 1e17, 1e160 and 2^532 (ly 1, lz 0.4 and tilts 0.3
- * for the decimal ones) the lattice coefficients are past binary64, and
- * each entry point must return SEAMS_ERR_RANGE: never SEAMS_OK with wrong
- * pairs, never SEAMS_ERR_INTERNAL and never an abort.
+ * for the decimal ones) the lattice coefficients are past binary64. The
+ * cutoff graph does not use them: it settles each pair from the stored
+ * points and must still be exact. Every other entry point must return
+ * SEAMS_ERR_RANGE: never SEAMS_OK with wrong pairs, never
+ * SEAMS_ERR_INTERNAL and never an abort.
  */
 #include <seams.h>
 
@@ -563,7 +565,29 @@ static void same_across_widths(const char *name, const results *a, const results
   }
 }
 
-static void run_past(const cell_t *c, double rc, int width) {
+/* The directed cutoff pairs of the cell's atoms. On a decimal cell exact_d2
+ * rounds, by about 1e-14, so no pair may lie that close to the cutoff. */
+static void past_pairs(const cell_t *c, double rc, unsigned char *pair) {
+  static double xyz[3 * N_ATOMS];
+  static int types[N_ATOMS];
+  static int mols[N_ATOMS];
+  make_atoms(c, xyz, types, mols);
+  long n_pairs = 0;
+  for (int i = 0; i < N_ATOMS; i++) {
+    for (int j = 0; j < N_ATOMS; j++) {
+      const double gap = exact_d2(c, &xyz[3 * i], &xyz[3 * j], 1.0) - rc * rc;
+      if (fabs(gap) < 1e-12) {
+        printf("FAIL test data: %s atoms %d and %d are at the cutoff\n", c->name, i, j);
+        exit(1);
+      }
+      pair[(size_t)i * N_ATOMS + j] = i != j && gap < 0.0;
+      n_pairs += pair[(size_t)i * N_ATOMS + j];
+    }
+  }
+  printf("%s: %ld directed cutoff pairs\n", c->name, n_pairs);
+}
+
+static void run_past(const cell_t *c, double rc, const unsigned char *pair, int width) {
   double xyz[3 * N_ATOMS];
   int types[N_ATOMS];
   int mols[N_ATOMS];
@@ -574,12 +598,14 @@ static void run_past(const cell_t *c, double rc, int width) {
   results r;
   memset(&r, 0, sizeof r);
 
-  expect_range(where, "neighbours",
-               neighbours(sys, rc, SEAMS_GRAPH_CUTOFF, &r.offsets, &r.cols, &r.nnz),
-               kMinimumImage);
+  seams_status st = neighbours(sys, rc, SEAMS_GRAPH_CUTOFF, &r.offsets, &r.cols, &r.nnz);
+  if (st != SEAMS_OK) {
+    fail("status %ld, expected %ld", where, "neighbours", st, SEAMS_OK);
+  } else {
+    compare_pairs(where, "neighbours", r.offsets, r.cols, pair);
+  }
   /* linkcell's cell construction rejects the cells near 1e160 as singular. */
-  const seams_status st =
-      neighbours(sys, rc, SEAMS_GRAPH_MUTUAL, &r.knn_offsets, &r.knn_cols, &r.knn_nnz);
+  st = neighbours(sys, rc, SEAMS_GRAPH_MUTUAL, &r.knn_offsets, &r.knn_cols, &r.knn_nnz);
   if (!is_range(st, kMinimumImage) && !is_range(st, kSingular)) {
     expect_range(where, "mutual neighbours", st, kMesh);
   }
@@ -674,9 +700,10 @@ int main(void) {
 
   for (int c = 0; c < N_PAST; c++) {
     const double cutoff = kPast[c].lz == 0.4 ? kGateCutoff : rc;
+    past_pairs(&kPast[c], cutoff, ref.pair);
     for (int w = 0; w < 2; w++) {
       seams_set_num_threads(widths[w]);
-      run_past(&kPast[c], cutoff, widths[w]);
+      run_past(&kPast[c], cutoff, ref.pair, widths[w]);
     }
   }
   seams_set_num_threads(0);

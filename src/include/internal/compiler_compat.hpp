@@ -18,6 +18,9 @@
 #define SEAMS_NOINLINE __attribute__((noinline))
 #define SEAMS_ALWAYS_INLINE __attribute__((always_inline)) inline
 #define SEAMS_COLD __attribute__((cold))
+// Reads memory and returns a value, nothing else. A caller can keep its own
+// loads in registers across the call.
+#define SEAMS_PURE __attribute__((pure))
 #define SEAMS_EXPORT_USED __attribute__((visibility("default"), used))
 #define SEAMS_GNU_TARGET 1
 #else
@@ -27,6 +30,7 @@
 #define SEAMS_NOINLINE
 #define SEAMS_ALWAYS_INLINE __forceinline
 #define SEAMS_COLD
+#define SEAMS_PURE
 #define SEAMS_EXPORT_USED
 #endif
 

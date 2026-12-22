@@ -774,12 +774,8 @@ void printFeatures(std::ostream &os) {
 #else
   line("nauty", false);
 #endif
-#ifdef SEAMS_HAS_RGSAFEMATH
   line("rgsafemath", true);
   os << "rgsafemath version: " << seams::product::rgsafemathVersion() << '\n';
-#else
-  line("rgsafemath", false);
-#endif
 #ifdef SEAMS_HAS_RGDESC
   line("rgdesc", true);
 #else

@@ -73,11 +73,11 @@ merges the rings that stay.
 
 ~seams_frame_chill_rings~ can keep a cutoff neighbour list across
 calls. A positive skin on the cutoff graph builds that list at cutoff
-plus skin, and the next call reuses it while the box, cutoff, skin,
-type, and graph are unchanged and every atom's minimum-image
-displacement is at most half the skin. The rings of that call are
-~ringNetwork~. The ring carry is the updater above, on a sequential
-~seams~ frame walk.
+plus skin. The next call with the same cutoff, skin, and atoms uses it
+again while it holds every pair inside the cutoff: each atom may move by
+less than half the skin, and a change of the box takes a share of that.
+The rings of that call are ~ringNetwork~. The ring carry is the updater
+above, on a sequential ~seams~ frame walk.
 
 #+begin_export rst
 The ring calls are on :doc:`/stable/c` and :doc:`/stable/cpp`.

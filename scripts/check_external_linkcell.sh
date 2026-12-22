@@ -41,6 +41,9 @@ fi
 if [ ! -f "$root/subprojects/Catch2-3.14.0/meson.build" ]; then
   meson subprojects download catch2
 fi
+if [ ! -f "$root/subprojects/rgsafemath/meson.build" ]; then
+  meson subprojects download rgsafemath
+fi
 
 meson setup "$lc_build" "$lc_src" \
   --prefix="$prefix" --libdir=lib --buildtype=debug \
@@ -54,7 +57,7 @@ if [ -n "${PKG_CONFIG_PATH-}" ]; then
   pc_dir=$pc_dir:$PKG_CONFIG_PATH
 fi
 export PKG_CONFIG_PATH=$pc_dir
-pkg-config --print-errors --exists 'linkcell >= 0.6.0'
+pkg-config --print-errors --exists 'linkcell >= 0.7.0'
 pkg-config --libs linkcell > "$base/linkcell-libs.txt"
 grep -q -- '-llinkcell_eh' "$base/linkcell-libs.txt"
 
@@ -66,7 +69,6 @@ meson setup "$seams_build" "$root" \
   -Dwith_gromacs=disabled -Dwith_openmm=disabled \
   -Dwith_plumed=disabled -Dwith_gpulite=disabled \
   -Dwith_readcon=disabled -Dwith_minimage=disabled \
-  -Dwith_rgsafemath=disabled \
   -Dwith_blas=disabled -Dwith_ira=disabled \
   -Dwith_spglib=disabled -Dwith_nauty=disabled \
   -Dwith_sphericart=disabled -Dwith_backward=disabled \

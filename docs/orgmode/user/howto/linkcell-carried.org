@@ -36,7 +36,9 @@ full list~:
 #+end_src
 
 A skin reuses the wide list while every atom stays inside the Verlet
-shell. Bonds are the pairs still inside the cutoff.
+shell. On a cutoff graph the bonds are the pairs still inside the cutoff.
+A nearest-neighbour graph, the default of ~SkinNeighborList~, ranks the
+pairs of the wide list again.
 
 * Carried rings
 

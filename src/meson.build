@@ -229,7 +229,7 @@ _yds_link_deps = []
 if linkcell_dep.type_name() != 'internal'
   _yds_link_deps += [linkcell_dep]
 endif
-if rgsafemath_dep.found() and (get_option('default_library') == 'static' or rgsafemath_dep.type_name() != 'internal')
+if get_option('default_library') == 'static' or rgsafemath_dep.type_name() != 'internal'
   _yds_link_deps += [rgsafemath_dep]
 endif
 
@@ -259,7 +259,8 @@ yds_dep = declare_dependency(
 install_subdir(
   'include/internal',
   # Private implementation helpers are not part of the installed headers.
-  exclude_files: ['ring_arithmetic.hpp', 'harmonic_arithmetic.hpp'],
+  exclude_files: ['ring_arithmetic.hpp', 'harmonic_arithmetic.hpp',
+                  'exact_predicate.hpp', 'cutoff_frame.hpp'],
   install_dir: get_option('includedir') / 'seams',
   strip_directory: true)
 
@@ -294,7 +295,7 @@ _eigen_alignment = cppc.get_define('EIGEN_MAX_ALIGN_BYTES',
                                    dependencies: eigen_dep)
 _core_cflags = _public_defines + ['-DEIGEN_DONT_PARALLELIZE',
                                   '-DEIGEN_MAX_ALIGN_BYTES=' + _eigen_alignment]
-_math_variables = ['rgsafemath_version=' + (rgsafemath_dep.found() ? rgsafemath_dep.version() : 'disabled')]
+_math_variables = ['rgsafemath_version=' + rgsafemath_dep.version()]
 _core_variables = _math_variables + ['yodalib_libdir=${libdir}']
 _core_uninstalled_variables = _math_variables + [
   'yodalib_libdir=${prefix}/' + import('fs').relative_to(meson.current_build_dir(),

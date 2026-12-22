@@ -184,3 +184,43 @@ TEST_CASE("firstMinimumBin finds the valley after the first of two peaks",
   rising.g = {0.1, 0.2, 0.4, 0.8, 1.2};
   REQUIRE(rdf::firstMinimumBin(rising) == -1);
 }
+
+TEST_CASE("a thin shell at long range keeps its volume in g and in the CN",
+          "[rdf]") {
+  // The shell of bin n is 4 pi / 3 dr^3 (n^3 - (n - 1)^3), and the bracket
+  // is the integer 3 n^2 - 3 n + 1. Here n is 100000.
+  const double coords[2][3] = {{0.0, 0.0, 0.0}, {99.9995, 0.0, 0.0}};
+  const auto cloud = twoTypeCloud({300.0, 300.0, 300.0}, coords);
+  const int nbins = 100000;
+  const double rmax = 100.0;
+  auto gr = rdf::partialRdf(cloud, 1, 2, rmax, nbins);
+  const auto last = static_cast<std::size_t>(nbins - 1);
+  REQUIRE(gr.count[last] == 1);
+  const double dr = gr.binwidth;
+  const double shell = 4.0 * gen::pi / 3.0 * dr * dr * dr * 29999700001.0;
+  REQUIRE_THAT(gr.g[last],
+               Catch::Matchers::WithinRel(gr.volume / shell, 1e-14));
+
+  // The integral uses the shell that normalizes g, so one pair is one
+  // neighbour.
+  REQUIRE_THAT(rdf::runningCN(gr).back(), Catch::Matchers::WithinRel(1.0, 1e-14));
+  REQUIRE_THAT(rdf::coordinationNumber(gr, rmax),
+               Catch::Matchers::WithinRel(1.0, 1e-14));
+
+  gr.g[last] = 1.0;
+  REQUIRE_THAT(rdf::runningCN(gr, 1.0).back(),
+               Catch::Matchers::WithinRel(shell, 1e-14));
+  REQUIRE_THAT(rdf::coordinationNumber(gr, rmax, 1.0),
+               Catch::Matchers::WithinRel(shell, 1e-14));
+}
+
+TEST_CASE("coordinationNumber cuts the last shell at rMax", "[rdf]") {
+  rdf::PartialRdf h;
+  h.typeI = 1;
+  h.typeJ = 2;
+  h.binwidth = 0.5;
+  h.g = {0.0, 0.0, 0.0, 0.0, 1.0, 1.0};
+  // 2.25^3 - 2^3
+  REQUIRE_THAT(rdf::coordinationNumber(h, 2.25, 1.0),
+               Catch::Matchers::WithinRel(4.0 * gen::pi / 3.0 * 3.390625, 1e-14));
+}

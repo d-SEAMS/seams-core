@@ -188,7 +188,7 @@ BootstrapInterval bootstrapMean(const std::vector<double> &samples, int nDraw, s
   const int n = static_cast<int>(samples.size());
   out.mean = seams::product::reduce(samples.data(), n, sum) / n;
   std::uint64_t state = seed == 0 ? 1 : seed;
-  if (sum == seams::product::Reduction::Repro && seams::product::rgsafemathAvailable() &&
+  if (sum == seams::product::Reduction::Repro &&
       n > 1 && rankDraws(samples, nDraw, state, out)) {
     out.excludesZero = out.lo > 0.0 || out.hi < 0.0;
     return out;

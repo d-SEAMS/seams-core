@@ -44,6 +44,7 @@ test_sources = {
   'absor': 'absor-test.cpp',
   'mol_sys': 'test_mol_sys.cpp',
   'neighbours': 'test_neighbours.cpp',
+  'exact_cutoff': 'test_exact_cutoff.cpp',
   'bond': 'test_bond.cpp',
   'bop': 'test_bop.cpp',
   'cluster': 'test_cluster.cpp',
@@ -240,6 +241,10 @@ foreach name, src : test_sources
     _timeout = 600
   elif name == 'science_front'
     _timeout = 300
+  elif name == 'exact_cutoff'
+    # Every list of 2197 sites at eight cutoffs and two team widths. An
+    # unoptimised coverage run is the bound.
+    _timeout = 600
   endif
   _exe = executable('test_' + name, src,
     dependencies: [yds_dep, catch2_dep] + (name in _rang_names ? [rang_dep] : []) +

@@ -31,12 +31,31 @@ The cartesian image of a fractional shift ~(sx, sy, sz)~ is
 - ~y = ly * sy + yz * sz~
 - ~z = lz * sz~
 
-Cells are sized from those perpendicular widths.
-When every axis has reach 1 and at least two cells, both boxes walk
-the 27 image shifts filled once for that call.
-A reach above 1 uses the fractional minimum image.
-The pair is kept when the squared length is strictly below the cutoff
-squared.
+Cells are sized from those perpendicular widths, each wider than the
+cutoff by a margin for rounding.
+With at least two cells on every axis, both boxes walk the 27 image
+shifts filled once for that call.
+With one cell along an axis, the walk takes the minimum image of each
+pair.
+The pair is kept when its nearest image is strictly within the cutoff.
+A pair whose computed distance is within rounding of the cutoff is
+decided exactly, from the stored coordinates and the cell.
+Such a pair gives the same answer from every cutoff builder, at any box
+origin and in any order of the atoms.
+A perfect crystal with a shell of neighbours exactly at the cutoff has
+many such pairs, and its list takes several times longer to build. A
+cutoff between two shells avoids that.
+In a tilted cell the edges in that decision are the ones ~makeFracBox~
+recovers from the spans. They can differ from the edges a caller started
+from by a rounding.
+
+The exact decision has limits in a tilted cell. It gives up when the
+cutoff reaches 65536 or more rows of images, or when two atoms are more
+than about 2^200 edges apart. The nearest image found in double precision
+then decides, the same one in every builder. The call throws
+~gen::mic::RangeError~ when doubles cannot hold that image.
+~linkcellCutoffCsr~ also misses a pair more than about 1e154 apart,
+because the square of that distance overflows.
 
 ~nneigh::setBoxFromLammpsEdges~ stores edge lengths plus tilt as that
 dump box. A zero tilt stays three spans, so the orthorhombic loop is
@@ -52,7 +71,9 @@ no self entry.
 A null subset is every atom.
 ~half~ keeps the pair only on the lower cloud index.
 The pair set does not depend on the thread count.
-The call returns false when the box is not usable.
+The call returns false when the box or the cutoff is not usable, when the
+subset names an atom that is not there, and when there are more pairs than
+a 32-bit offset counts.
 Outside a parallel region the scratch stays allocated and is refilled
 on the next call. Inside one, the call uses a local scratch.
 
@@ -62,13 +83,26 @@ as atom ids.
 their rows from linkcell's CSR instead.
 
 ~CutoffSkin~ builds candidates at ~cutoff + skin~.
-~update~ calls ~moved~. That is true when the atom count, the box, the
-origin, or any minimum-image displacement exceeds ~skin / 2~, and also
-when the subset pointer or the half flag changes.
-Otherwise ~lastReused~ is true.
-~filter~ then copies the wide CSR down to pairs still inside ~cutoff~.
+~update~ builds them again when the atom count, the indices in the
+subset, or the half flag change, and when ~moved~ finds that a pair from
+outside the wide shell may now be within ~cutoff~.
+In a fixed cell that is once an atom has moved by ~skin / 2~.
+In a changed cell, a strain of norm ~e~ takes the old cell to the new
+one and carries the atoms along. The list is kept while each atom is
+within ~((cutoff + skin) (1 - e) - cutoff) / 2~ of its carried position.
+~lastReused~ is true when the list was kept.
+~filter~ then copies the wide CSR down to the pairs now within ~cutoff~.
 ~moved~ and ~filter~ are private. ~offsets~ and ~cols~ are the filtered
-list.
+list. When the list out to ~cutoff + skin~ cannot be built, ~update~
+returns false and leaves both empty.
+
+~SkinNeighborList~ keeps its candidates by the same rule and gives rows
+of atom ids for one type.
+Its ~k~-nearest graphs need more: an atom from outside the wide shell
+may now be nearer than one of the ~k~ nearest. The list is built again
+when that is possible. An atom with fewer than ~k~ candidates has room
+for any other, so with one in the frame the list is built again whenever
+something has moved.
 
 ~chill::classifyBondsCsr~ labels the bonds of that CSR.
 ~chill::chillPlusFromCsr~ keeps the four nearest of each row, accumulates

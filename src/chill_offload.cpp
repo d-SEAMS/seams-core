@@ -33,6 +33,9 @@ namespace {
 constexpr int kL = 3;
 constexpr int kM = 7;
 constexpr int kNb = 4;
+// Harmonics summed over a shell whose bonds cancel are rounding noise at or
+// below this norm. correlationOf in bop.cpp has the same floor.
+constexpr double kCancelledShell = 1e-12;
 
 bool envOffload() {
   const char *v = std::getenv("SEAMS_OFFLOAD");
@@ -52,10 +55,9 @@ void y3(double dx, double dy, double dz, double *re, double *im) {
     return;
   }
   const double phi = std::atan2(dx, dy);
-  const double cosTheta = std::max(-1.0, std::min(1.0, dz / r));
-  const double theta = std::acos(cosTheta);
-  const double s = std::sin(theta);
-  const double c = std::cos(theta);
+  // An arccosine of dz / r loses the tilt of a bond close to the z axis.
+  const double s = std::sqrt(dx * dx + dy * dy) / r;
+  const double c = dz / r;
   const double s2 = s * s;
   const double s3 = s2 * s;
   const double c2 = c * c;
@@ -304,8 +306,12 @@ chill::ChillPlusResult chill::specializedChillPlus(
         iN += qiR * qiR + qiI * qiI;
         jN += qjR * qjR + qjI * qjI;
       }
-      const double den = std::sqrt(iN * jN);
-      const double cij = (den > 0.0) ? (dotR / den) : 0.0;
+      // The norms here are those of means over the bonds of a shell.
+      const double ni = static_cast<double>(nbi);
+      const double nj = static_cast<double>(nbp[j]);
+      const bool noise =
+          !(ni * ni * iN > kCancelledShell && nj * nj * jN > kCancelledShell);
+      const double cij = noise ? 0.0 : dotR / std::sqrt(iN * jN);
       if (cij <= -0.8) {
         ++ns;
       } else if (cij >= -0.35 && cij <= 0.25) {

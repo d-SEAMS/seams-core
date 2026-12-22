@@ -47,7 +47,6 @@ meson setup _build_lib ${MESON_ARGS} \
   --wrap-mode=nodownload \
   -Dwith_tests=false \
   -Dwith_cli=true \
-  -Dwith_rgsafemath=enabled \
   -Dwith_blas=disabled \
   -Dwith_chemfiles=disabled \
   "$readcon_opt" \

@@ -329,14 +329,21 @@ inline void residentFrameCell(const double *box, const double *boxLow,
 /// Cutoff rows of the cloud from linkcell's threaded CSR search, in
 /// cloud indices. Row `i` lists every `j != i` whose nearest image is
 /// strictly within @a rcutoff, once and ascending; @a half keeps `j > i`.
+/// A pair within rounding of the cutoff is decided from the stored
+/// coordinates, the same way in every cutoff list of this header. A pair
+/// more than about 1e154 apart is not found, because the square of its
+/// distance overflows.
 /// An open axis of @a periodic takes no image, and a cloud with every
 /// axis open needs no box. A nonzero entry of @a mask keeps that atom;
 /// a masked atom has an empty row and is in no row. An empty mask keeps
 /// every atom. The search runs on @a threads Rayon workers, and the rows
-/// are the same at every width. @a out keeps its capacity between calls.
+/// are the same at every width. @a out keeps its capacity between calls,
+/// and `out.dist2` is left empty.
 /// Throws std::invalid_argument for a cutoff that is not finite and
-/// positive or a periodic axis without a box, and linkcell::Error for
-/// coordinates that are not finite.
+/// positive, a mask of another length or a periodic axis without a box,
+/// linkcell::Error for coordinates that are not finite, a periodic axis
+/// without a positive edge or a cell linkcell cannot search, and
+/// gen::mic::RangeError where orthoFullCsr does.
 void linkcellCutoffCsr(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                        double rcutoff, bool half, const std::array<bool, 3> &periodic,
                        const std::vector<int> &mask, int threads, linkcell::PairCsr &out);
@@ -362,7 +369,9 @@ std::vector<std::vector<int>> neighListPair(
 //! calling thread and is refilled in place, so overlapping calls do not
 //! share it. The returned reference is valid on this thread until the
 //! next call on this thread. Same partners as neighListO for the rows
-//! that are filled.
+//! that are filled. An atom with a coordinate that is not finite has no
+//! partners when blockWindowRows takes the frame, and makes linkcell throw
+//! when it does not.
 const std::vector<std::vector<int>> &reusedShellList(
     double rcutoff, const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<char> *source);
@@ -372,7 +381,10 @@ const std::vector<std::vector<int>> &reusedShellList(
 //! included, is shifted by a box length so it sits against that block. An
 //! axis whose empty gap is wider than the cutoff does not wrap, and the
 //! fused cutoff list runs on that window rather than on the periodic box.
-//! Returns false when the atoms fill the box or the box is not orthorhombic.
+//! Along an axis that wraps, atoms are folded into the box instead. An atom
+//! with a coordinate that is not finite has no partners.
+//! Returns false when the atoms fill the box, when the box is not
+//! orthorhombic, and when no anchor has finite coordinates.
 //! Rows are atom IDs when @a byId is set, and cloud indices otherwise.
 //! Self is first, then partners in ascending order, matching neighListO.
 //! A null source marks every atom as an anchor; otherwise only marked
@@ -383,12 +395,14 @@ bool blockWindowRows(
     const std::vector<char> *source, std::vector<std::vector<int>> &rows,
     bool byId = true, bool everyRow = false);
 
-//! Threaded cell-list neighbour rows. `rows[k]` holds the indices within
-//! `rcutoff` of `subset[k]` under the minimum image convention, ascending
-//! and without the atom itself. Atoms are binned in fractional coordinates
-//! of the recovered triclinic cell H; every axis needs at least three cells
-//! of perpendicular width `rcutoff`, so that the nearest image of every
-//! neighbour sits in one of the 27 surrounding cells. Returns false, with
+//! Threaded cell-list neighbour rows. `rows[k]` holds the indices strictly
+//! within `rcutoff` of `subset[k]` under the minimum image convention,
+//! ascending and without the atom itself: the partners linkcellCutoffCsr
+//! lists. Every entry of `subset` is an index into the cloud; the call does
+//! not check that. Atoms are binned in fractional coordinates of the recovered
+//! triclinic cell H; every axis needs at least three cells of perpendicular
+//! width `rcutoff`, plus a margin for rounding, so that the nearest image of
+//! every neighbour sits in one of the 27 surrounding cells. Returns false, with
 //! `rows` untouched, when the cell is too small for that. Each row is
 //! built by one thread.
 bool cellListRowsThreaded(
@@ -406,11 +420,23 @@ void preferSerialCutoff(bool on);
 /// Orthorhombic boxes (`box.size() == 3`) and restricted triclinic dump
 /// boxes (`box.size() >= 6`) both use the parallel cell sort. A null
 /// @a subset is every atom. `cols[offsets[i] .. offsets[i + 1]]` is
-/// sorted and has no self entry. A neighbour is kept when the squared
-/// minimum image is strictly below the cutoff squared. @a half keeps the
-/// pair only on the lower cloud index. The pair set does not depend on
-/// the thread count. Scratch buffers stay allocated and are refilled on
-/// the next call. Returns false when the box is not usable.
+/// sorted and has no self entry. A neighbour is kept when its nearest
+/// image is strictly within the cutoff. A pair whose computed distance is
+/// within rounding of the cutoff is decided exactly from the stored
+/// coordinates and the cell, so the pair set does not depend on the walker,
+/// the thread count, the box origin or the order of the atoms. @a half keeps
+/// the pair only on the lower cloud index. Scratch buffers stay allocated and
+/// are refilled on the next call.
+///
+/// In a tilted cell the exact decision gives up when the cutoff reaches 65536
+/// or more rows of images, and for atoms more than about 2^200 edges apart.
+/// The nearest image as computed in doubles then decides, the same one in
+/// every builder. Throws gen::mic::RangeError when doubles cannot hold it.
+///
+/// Returns false when the box or the cutoff is not usable, when @a subset
+/// holds an index that is not in the cloud, and when there are more pairs
+/// than a 32-bit offset counts. @a offsets and @a cols are then not a list.
+/// @a directRows, @a indexToID and @a wroteRows are not used.
 bool orthoFullCsr(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<int> *subset, double rcutoff, std::vector<int> &offsets,
@@ -436,11 +462,19 @@ bool directedKNearestCsr(
     double candidateCutoff, std::vector<int> &offsets, std::vector<int> &cols);
 
 /// In-situ cutoff list. Candidates are built at `cutoff + skin` and
-/// reused while every atom and the box have moved by at most `skin/2`.
-/// The filtered list matches a fresh build at `cutoff`.
+/// reused while no pair from outside that shell can have come within
+/// `cutoff`. In a fixed cell every atom may move by less than `skin/2`. A
+/// change of the cell carries the atoms with it, and its strain takes a
+/// share of the skin. Other atoms in `subset` or another `half` also
+/// rebuild. The filtered list matches a fresh build at `cutoff`. A negative
+/// skin counts as none.
 class CutoffSkin {
 public:
   CutoffSkin(double cutoff, double skin);
+  /// False when the cutoff is not positive, and when orthoFullCsr cannot
+  /// build the list out to `cutoff + skin`. That list can have too many pairs
+  /// when the one out to `cutoff` has not. The list is empty after that and
+  /// after an exception.
   bool update(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
               const std::vector<int> *subset = nullptr, bool half = false);
   [[nodiscard]] bool lastReused() const { return reused_; }
@@ -453,7 +487,8 @@ private:
   bool half_{false};
   bool reused_{false};
   bool have_{false};
-  int nop_{0};
+  bool every_{true};  // the wide list has every atom, and subset_ is empty
+  std::vector<int> subset_;
   std::vector<double> x0_;
   std::vector<double> y0_;
   std::vector<double> z0_;
@@ -463,7 +498,6 @@ private:
   std::vector<int> wideCols_;
   std::vector<int> offsets_;
   std::vector<int> cols_;
-  const std::vector<int> *subset_{nullptr};
 
   bool moved(const molSys::PointCloud<molSys::Point<double>, double> &yCloud) const;
   void filter(const molSys::PointCloud<molSys::Point<double>, double> &yCloud);
@@ -611,10 +645,19 @@ const char *bondGraphName(BondGraph graph);
 /** Persistent neighbour list with a LAMMPS skin.
  *  linkcell's half rows are the candidates at cutoff+skin,
  *  which is the ghost halo: periodic images already sit in that shell.
- *  The cell list is rebuilt only when some atom has moved more than
- *  skin/2 from the last rebuild, the Verlet trigger. The bond graph
- *  for rings is the candidate pairs whose current distance is inside
- *  the analysis cutoff.
+ *  The cell list is rebuilt when some atom has moved skin/2 or more
+ *  from the last rebuild, the Verlet trigger. When the cell changed as
+ *  well, the move is taken relative to the cell and the strain is charged
+ *  to the skin, as in CutoffSkin. A change of which atoms have the type
+ *  also rebuilds. The bond graph for rings is the candidate pairs whose
+ *  current distance is inside the analysis cutoff. A k-nearest graph takes
+ *  the k nearest candidates of each atom, however far within cutoff+skin.
+ *  The list is then rebuilt as well when an atom that is not a candidate
+ *  could be nearer than one of the k, so every update gives the graph of a
+ *  new list. An atom of any type without a finite coordinate makes every
+ *  update throw, as it does for a new list, and so does a cutoff graph whose
+ *  cutoff is not positive. bonds() is empty after an exception. A negative
+ *  skin counts as none.
  */
 class SkinNeighborList {
 public:
@@ -640,8 +683,6 @@ public:
 private:
   double cutoff_;
   double skin_;
-  double cutoffSq_;
-  double triggerSq_;
   int typeI_;
   int k_;
   BondGraph graph_{BondGraph::KnnMutual};
@@ -652,16 +693,23 @@ private:
   std::vector<double> y0_;
   std::vector<double> z0_;
   std::vector<double> box0_;
+  std::vector<double> boxLow0_;
+  std::vector<char> kept0_;  // which atoms had the type at the last rebuild
   std::vector<std::pair<int, int>> candidates_;
   std::vector<std::pair<int, int>> bonded_;
   std::vector<std::vector<int>> nList_;
 
-  bool mustRebuild(
+  // Every pair closer than this is a candidate. Minus infinity when the
+  // candidates do not fit the frame at all.
+  double covered(
       const molSys::PointCloud<molSys::Point<double>, double> &yCloud) const;
   void rebuildCandidates(
       const molSys::PointCloud<molSys::Point<double>, double> &yCloud);
-  void refreshBonds(
-      const molSys::PointCloud<molSys::Point<double>, double> &yCloud);
+  // Bonds of this frame, when every pair closer than reach is a candidate.
+  // False, with the bonds of the last frame left alone, when that does not
+  // settle a k-nearest graph.
+  bool refreshBonds(
+      const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double reach);
 };
 
 }  // namespace nneigh

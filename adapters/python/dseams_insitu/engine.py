@@ -34,9 +34,9 @@ class _PhaseTimes(ctypes.Structure):
 class InSitu:
     """One library handle. Each observe() is one frame.
 
-    A skin above zero keeps the neighbour list while every oxygen has
-    moved by at most half that skin. The bonds are still the pairs
-    inside the cutoff.
+    A skin above zero keeps the list of the cutoff graph while every oxygen
+    has moved by less than half of it, less a share for a change of the box.
+    The bonds are still the pairs inside the cutoff.
     """
 
     def __init__(self, library=None, cutoff=3.5, graph="cutoff", max_ring=6, skin=0.0):

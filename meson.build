@@ -580,10 +580,14 @@ if rgdesc_dep.found()
   _args += ['-DSEAMS_HAS_RGDESC=1']
 endif
 
+# Certified compensated/reproducible arithmetic and exact cutoff predicates.
+if get_option('with_rgsafemath').disabled()
+  error('with_rgsafemath=disabled is no longer supported: rgsafemath is a required dependency')
+endif
 rgsafemath_dep = dependency(
   'rgsafemath',
-  version: '>=0.5.1',
-  required: get_option('with_rgsafemath'),
+  version: '>=0.7.0',
+  required: true,
   fallback: ['rgsafemath', 'rgsafemath_dep'],
   default_options: [
     'build_tests=false',
@@ -592,12 +596,10 @@ rgsafemath_dep = dependency(
     'with_par=false',
   ],
 )
-_rgsafemath_link_dep = []
-if rgsafemath_dep.found()
-  _deps += [rgsafemath_dep.partial_dependency(compile_args: true, includes: true, sources: true)]
-  _rgsafemath_link_dep = [rgsafemath_dep]
-  _args += ['-DSEAMS_HAS_RGSAFEMATH=1']
-endif
+_deps += [rgsafemath_dep.partial_dependency(compile_args: true, includes: true, sources: true)]
+_rgsafemath_link_dep = [rgsafemath_dep]
+# Always set, for consumers that test it: the pkg-config files pass it on.
+_args += ['-DSEAMS_HAS_RGSAFEMATH=1']
 
 chemfiles_libdir = ''
 _chem_vendored = false
@@ -1267,7 +1269,6 @@ summary({
   'IRA/SOFI shape matching (libira)': ira_found,
   'Cartesian Ylm (sphericart)': sphericart_found,
   'Cage certificates (nauty)': nauty_found,
-  'Certified FP / Ozaki-II (rgsafemath)': rgsafemath_dep.found(),
 }, section: 'Optional backends', bool_yn: true)
 
 if not readcon_dep.found()
@@ -2998,6 +2999,8 @@ if get_option('with_tests')
       # Under scripts/sanitize_suite.sh only the process that hosts libseams
       # gets the sanitizer runtime. The harness is that process, so the
       # shell sets LD_PRELOAD for the exec and is not mapped itself.
+      # libFuzzer exits with 77 on a finding unless told otherwise, and
+      # Meson reads 77 as a skipped test.
       test(
         _fuzz[0],
         find_program('sh'),
@@ -3012,6 +3015,7 @@ if get_option('with_tests')
           _fuzz_exe.full_path(),
           '-max_total_time=' + get_option('capi_fuzz_seconds').to_string(),
           '-timeout=15', '-rss_limit_mb=4096', '-fork=1', '-ignore_timeouts=1',
+          '-error_exitcode=1',
         ],
         timeout: get_option('capi_fuzz_seconds') + 180,
         is_parallel: false)

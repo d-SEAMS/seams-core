@@ -14,10 +14,8 @@
 
 #include <compiler_compat.hpp>
 #include <cpu_features.hpp>
-#ifdef SEAMS_HAS_RGSAFEMATH
 #include <citations_registry.hpp>
 #include <rgsafemath.hpp>
-#endif
 
 #include <bop.hpp>
 #include <index_range.hpp>
@@ -689,9 +687,10 @@ std::vector<int> nearestNeighbourIndices(
   return nearest;
 }
 
-void associatedP(int L, double x, std::vector<double> &p) {
+// x = cos(theta) and s = sin(theta), both taken from theta. Rebuilding s from
+// x loses it within about 1e-8 of a pole, where cos(theta) rounds to +/-1.
+void associatedP(int L, double x, double s, std::vector<double> &p) {
   p.assign(static_cast<std::size_t>(L) + 1, 0.0);
-  const double s = std::sqrt(std::max(0.0, 1.0 - x * x));
   double pmm = 1.0;
   for (int m = 0; m <= L; m++) {
     if (m > 0) {
@@ -731,7 +730,7 @@ void spheriHarmoGeneral(int orderL, std::array<double, 2> angles,
                         std::vector<std::complex<double>> &out) {
   out.assign(static_cast<std::size_t>(2 * orderL + 1), {0.0, 0.0});
   std::vector<double> p;
-  associatedP(orderL, std::cos(angles[1]), p);
+  associatedP(orderL, std::cos(angles[1]), std::sin(angles[1]), p);
   const double phi = angles[0];
   for (int m = 0; m <= orderL; m++) {
     const double amp = nlmNorm(orderL, m) * p[static_cast<std::size_t>(m)];
@@ -834,13 +833,9 @@ std::array<double, 2> sph::radialCoord(std::array<double, 3> cartCoord) {
 
   // Scale the whole direction so even a transverse norm above DBL_MAX fits.
   const double scale = std::max(span, std::abs(z));
-#ifdef SEAMS_HAS_RGSAFEMATH
   seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   const double transverse[] = {x / scale, y / scale};
   const double rho = rgsafemath_blue_norm2(transverse, 2);
-#else
-  const double rho = std::hypot(x / scale, y / scale);
-#endif
   return {phi, std::atan2(rho, z / scale)};
 }
 
@@ -2712,7 +2707,6 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
           eclipsed += classifier == molSys::bond_type::eclipsed;
           if (bonds) (*bonds)[static_cast<std::size_t>(s)] = {classifier, value};
         };
-#ifdef SEAMS_HAS_RGSAFEMATH
         // Interleave four independent Dot2 chains in channel order. Each
         // product uses the same weights and rounding as the single-bond path.
         if (shell.kept == 4 && arithmetic.product == seams::product::Mode::Dot2) {
@@ -2725,9 +2719,7 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
             }
           }
           for (int s = 0; s < 4; ++s) countBond(s, sums[s].value());
-        } else
-#endif
-        {
+        } else {
           for (int s = 0; s < shell.kept; ++s) {
             const auto j = static_cast<std::size_t>(shell.chosen[s]);
             countBond(s, arithmetic.dot(center.q, order[j].q));

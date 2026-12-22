@@ -19,10 +19,8 @@
 #include <ozaki.hpp>
 #include <thread_team.hpp>
 
-#ifdef SEAMS_HAS_RGSAFEMATH
 #include <citations_registry.hpp>
 #include <rgsafemath.h>
-#endif
 
 #include <algorithm>
 #include <array>
@@ -77,12 +75,8 @@ void visitPartners(
       r = std::sqrt(r2);
     } else {
       // A representable separation can have a zero or infinite square.
-#ifdef SEAMS_HAS_RGSAFEMATH
       seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
       r = rgsafemath_blue_norm2(dr.data(), dr.size());
-#else
-      r = std::hypot(dr[0], dr[1], dr[2]);
-#endif
       if (!(r > 0.0) || !std::isfinite(r)) {
         throw std::invalid_argument(
             "a selected centre and partner need a finite nonzero separation");
@@ -115,21 +109,10 @@ double gapVariance(std::vector<double> &radii, double outside) {
     }
   }
   double mean = 0.0, variance = 0.0;
-#ifdef SEAMS_HAS_RGSAFEMATH
   seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   if (rgsafemath_welford_variance_pop(radii.data(), n, &mean, &variance) != RGSAFEMATH_OK) {
     throw std::runtime_error("cannot compute the LSI gap variance");
   }
-#else
-  for (const double d : radii) {
-    mean += d;
-  }
-  mean /= static_cast<double>(n);
-  for (const double d : radii) {
-    variance += (d - mean) * (d - mean);
-  }
-  variance /= static_cast<double>(n);
-#endif
   return exponent == 0 ? variance : std::ldexp(variance, 2 * exponent);
 }
 
@@ -352,7 +335,6 @@ std::vector<double> topoparam::tetrahedralOrder(
     // A local shell fits in a single reduction. For dense selections
     // reduce each row of the pair triangle to keep storage linear.
     const bool split = !fold && neighbours > 64;
-#ifdef SEAMS_HAS_RGSAFEMATH
     const bool stream = split && reduction == seams::product::Reduction::Repro;
     rgsafemath_repro_acc_t accumulator;
     if (stream) {
@@ -360,7 +342,6 @@ std::vector<double> topoparam::tetrahedralOrder(
       seams::cite::please_cite(seams::cite::CiteKey::DemmelNguyen2015);
       accumulator = rgsafemath_repro_acc_init();
     }
-#endif
     for (std::size_t j = 0; j + 1 < neighbours; ++j) {
       for (std::size_t k = j + 1; k < neighbours; ++k) {
         const double term = angularTerm(shell[j], shell[k], product);
@@ -371,24 +352,20 @@ std::vector<double> topoparam::tetrahedralOrder(
         }
       }
       if (split) {
-#ifdef SEAMS_HAS_RGSAFEMATH
         // Row boundaries must not round partial reproducible sums.
         if (stream) {
           rgsafemath_repro_acc_add_slice(&accumulator, terms.data(), terms.size());
           terms.clear();
           continue;
         }
-#endif
         rows.push_back(seams::product::reduce(
             terms.data(), static_cast<int>(terms.size()), reduction));
         terms.clear();
       }
     }
-#ifdef SEAMS_HAS_RGSAFEMATH
     if (stream) {
       angular = rgsafemath_repro_acc_finalize(&accumulator);
     }
-#endif
     if (!fold && (!split || !rows.empty())) {
       const auto &values = split ? rows : terms;
       angular = seams::product::reduce(

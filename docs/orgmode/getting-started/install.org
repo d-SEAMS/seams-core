@@ -26,8 +26,8 @@ A default setup fetches gpulite, linkcell, minimage, rgsafemath, readcon-core,
 and readcon-db when those libraries are not already installed, and
 vesin for the neighbour tests. linkcell is the neighbour backend and is
 always built: ~-Dwith_linkcell=disabled~ is a configure error. linkcell,
-minimage, and the two readcon projects need the Rust toolchain above. When chemfiles is not already installed, setup
-builds it with CMake. LAMMPS dump and XYZ files still read through the
+minimage, rgsafemath, and the two readcon projects need the Rust toolchain
+above. When chemfiles is not already installed, setup builds it with CMake. LAMMPS dump and XYZ files still read through the
 native parsers when chemfiles is left out.
 
 #+begin_src bash
@@ -69,20 +69,25 @@ leaves Highway off. The pixi environment below provides it.
 
 ** Arithmetic backend
 
-Meson looks for the ~rgsafemath~ pkg-config module and otherwise builds
-the pinned 0.9.0 source. ~-Dwith_rgsafemath=enabled~ is the default.
-An offline build needs the wrap source and its Cargo dependencies.
-Use ~-Dwith_rgsafemath=disabled~ to build a control or
-~-Dwith_rgsafemath=auto~ for optional detection. Run the following
-command against the installation prefix to identify the backend used by
-the linked engine.
+~rgsafemath~ (0.7.0 or newer; the bundled wrap pins 0.9.0) is a required
+dependency. Meson looks for the ~rgsafemath~ pkg-config module and
+otherwise builds the pinned 0.9.0 source. Passing
+~-Dwith_rgsafemath=disabled~ is a configure error. An offline build
+needs the wrap source and its Cargo dependencies. Run the following
+command against the installation prefix to identify the linked library
+version.
 
 #+begin_src bash
 pkg-config --variable=rgsafemath_version seams
 #+end_src
 
-The result is a version such as ~0.9.0~ or the word ~disabled~. The
-~seams-core~ and ~seams-lang~ modules carry the same variable.
+The result is the linked version, such as ~0.9.0~. The ~seams-core~ and
+~seams-lang~ modules carry the same variable.
+
+Do not compile with ~-ffast-math~, ~-Ofast~ or ~-ffp-contract=fast~.
+They let the compiler reorder operations or fuse a product with a later
+sum. The test that decides a pair at the cutoff needs its operations as
+they are written.
 
 ** Offline builds
 
@@ -102,11 +107,22 @@ network is still available:
 meson subprojects download
 #+end_src
 
-This downloads every ~[wrap-file]~ this repository lists (including
+This puts the source of every wrap this repository lists (including
 ~backward-cpp.wrap~, ~cxxopts.wrap~, ~rang.wrap~, and ~catch2.wrap~)
-into ~subprojects/packagecache~ and extracts them, after which
-~meson setup~ with ~--wrap-mode=nodownload~ (or no flag at all)
-resolves every one of them from disk, with no further network access.
+into ~subprojects~, after which ~meson setup~ with
+~--wrap-mode=nodownload~ (or no flag at all) resolves every one of them
+from disk.
+
+The crates of the Rust wraps are still missing then. Cargo fetches them
+when Meson builds linkcell, minimage, rgsafemath, readcon-core and
+readcon-db. Run ~cargo fetch --locked~ in each of those directories
+under ~subprojects~ too, and set ~CARGO_NET_OFFLINE=true~ for the build.
+
+The source archive on the release page holds the wraps and their crates.
+Cargo finds those crates only when it starts next to its manifest, so
+put a copy of ~scripts/cargo-from-source~ named ~cargo~ first on ~PATH~
+before ~meson setup~. It starts the real Cargo there.
+
 The packaged builds that must stay fully offline (~recipe/recipe.yaml~
 for conda-forge, ~packaging/yggdrasil/L/libseams/build_tarballs.jl~ for
 Yggdrasil, and ~nix/package.nix~'s ~fetchurl~) use the same mechanism

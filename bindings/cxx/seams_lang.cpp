@@ -7,6 +7,7 @@
 #include <chordless.hpp>
 #include <cage_affiliation.hpp>
 #include <cage_enum.hpp>
+#include <cutoff_frame.hpp>
 #include <franzblau.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
@@ -37,6 +38,7 @@
 #include <fstream>
 #include <generic.hpp>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -524,6 +526,13 @@ int path_nframes_local(const char *path) {
 } // namespace
 
 struct seams_frame {
+  // The list that seams_frame_chill_rings keeps from call to call.
+  struct SkinList {
+    double cutoff;
+    double skin;
+    nneigh::CutoffSkin list;
+  };
+
   Cloud cloud;
   std::vector<double> xyz;
   std::vector<int> types;
@@ -536,14 +545,7 @@ struct seams_frame {
   std::vector<double> rdf_g;
   std::vector<int> ring_counts;
   int neighbour_pairs = -1;
-  std::vector<std::vector<int>> wide_list;
-  std::vector<double> wide_xyz;
-  double wide_box[9] = {};
-  double wide_cutoff = -1.0;
-  double wide_skin = -1.0;
-  int wide_type = 0;
-  std::string wide_graph;
-  bool wide_ready = false;
+  std::optional<SkinList> skin_list;
   // Empty, or one entry per kept water oxygen. A list shorter than nop
   // means later analyses run on that subset and leave ions unclassified.
   std::vector<int> oxygen_index;
@@ -829,6 +831,79 @@ seams_frame oxygen_subframe(const seams_frame *frame) {
   return sub;
 }
 
+// Labels of the selected atoms, written over the whole frame. Every other
+// atom is unclassified.
+void spread_labels(seams_frame *frame, const std::vector<int> &picked,
+                   int *labels) {
+  const int n = frame->cloud.nop;
+  frame->labels.assign(
+      static_cast<std::size_t>(std::max(n, 0)),
+      static_cast<int>(molSys::atom_state_type::unclassified));
+  for (std::size_t k = 0; k < frame->oxygen_index.size(); ++k) {
+    const int index = frame->oxygen_index[k];
+    if (index >= 0 && index < n) {
+      frame->labels[static_cast<std::size_t>(index)] = picked[k];
+    }
+  }
+  if (labels != nullptr && n > 0) {
+    std::memcpy(labels, frame->labels.data(),
+                static_cast<std::size_t>(n) * sizeof(int));
+  }
+}
+
+// One value per selected atom, written over the whole frame. Every other
+// atom gets zero. Nothing is written to a null out.
+void spread_values(const seams_frame *frame, const std::vector<double> &picked,
+                   double *out) {
+  if (out == nullptr) {
+    return;
+  }
+  const int n = frame->cloud.nop;
+  std::fill_n(out, std::max(n, 0), 0.0);
+  const std::size_t kept = std::min(picked.size(), frame->oxygen_index.size());
+  for (std::size_t k = 0; k < kept; ++k) {
+    const int index = frame->oxygen_index[k];
+    if (index >= 0 && index < n) {
+      out[index] = picked[k];
+    }
+  }
+}
+
+// The order parameters of the last call stay on the frame, here those of
+// its selected atoms.
+void keep_order(seams_frame *frame, const seams_frame &sub) {
+  const auto n = static_cast<std::size_t>(std::max(frame->cloud.nop, 0));
+  frame->ql.resize(n);
+  spread_values(frame, sub.ql, frame->ql.data());
+  frame->qlbar.resize(n);
+  spread_values(frame, sub.qlbar, frame->qlbar.data());
+}
+
+// q4 and q6 of the selected atoms, written over the whole frame. call fills
+// the columns of the frame of those atoms.
+template <class Call>
+int selected_q4_q6(seams_frame *frame, double *q4, double *q6, double *q4bar,
+                   double *q6bar, const Call &call) {
+  seams_frame sub = oxygen_subframe(frame);
+  const auto size = static_cast<std::size_t>(sub.cloud.nop);
+  std::vector<double> sub4(size);
+  std::vector<double> sub6(size);
+  std::vector<double> bar4(q4bar != nullptr ? size : 0);
+  std::vector<double> bar6(q6bar != nullptr ? size : 0);
+  const int rc = call(&sub, sub4.data(), sub6.data(),
+                      q4bar != nullptr ? bar4.data() : nullptr,
+                      q6bar != nullptr ? bar6.data() : nullptr);
+  if (rc != 0) {
+    return rc;
+  }
+  spread_values(frame, sub4, q4);
+  spread_values(frame, sub6, q6);
+  spread_values(frame, bar4, q4bar);
+  spread_values(frame, bar6, q6bar);
+  keep_order(frame, sub);
+  return 0;
+}
+
 int classify_chill(seams_frame *frame, double cutoff, int type,
                    const char *graph, bool plus, const char *rule, int *labels,
                    int counts9[9]) {
@@ -853,21 +928,7 @@ int classify_chill(seams_frame *frame, double cutoff, int type,
     if (rc != 0) {
       return rc;
     }
-    const int n = frame->cloud.nop;
-    const int unclassified =
-        static_cast<int>(molSys::atom_state_type::unclassified);
-    frame->labels.assign(static_cast<std::size_t>(std::max(n, 0)), unclassified);
-    for (std::size_t k = 0; k < frame->oxygen_index.size(); ++k) {
-      const int index = frame->oxygen_index[k];
-      if (index >= 0 && index < n) {
-        frame->labels[static_cast<std::size_t>(index)] =
-            subLabels[k];
-      }
-    }
-    if (labels != nullptr && n > 0) {
-      std::memcpy(labels, frame->labels.data(),
-                  static_cast<std::size_t>(n) * sizeof(int));
-    }
+    spread_labels(frame, subLabels, labels);
     if (counts9 != nullptr) {
       std::memcpy(counts9, subCounts, sizeof(subCounts));
     }
@@ -962,13 +1023,16 @@ std::vector<std::vector<int>> index_graph(seams_frame *frame, double cutoff,
   return nneigh::neighbourListByIndex(frame->cloud, ids);
 }
 
-// Pairs of a wide list whose current minimum-image distance is inside cutoff.
-// The same strict test as neighListO: a pair on the cutoff is not a neighbour.
+// Pairs of a wide list whose nearest image is inside cutoff now, by the test of
+// neighListO: a pair on the cutoff is not a neighbour, and a pair within
+// rounding of it is settled exactly.
 std::vector<std::vector<int>>
 pairs_within(const Cloud &cloud, const std::vector<std::vector<int>> &wide,
              double cutoff) {
-  const double cut2 = cutoff * cutoff;
   const gen::FracBox box = gen::makeFracBox(cloud);
+  const seams::exact::CutoffTest test(cutoff, seams::exact::latticeOf(box),
+                                      seams::exact::spanOf(cloud, box),
+                                      cloud.pts.data());
   std::vector<std::vector<int>> out(wide.size());
   for (std::size_t row = 0; row < wide.size(); ++row) {
     if (wide[row].empty()) {
@@ -980,78 +1044,16 @@ pairs_within(const Cloud &cloud, const std::vector<std::vector<int>> &wide,
     if (self == cloud.idIndexMap.end()) {
       continue;
     }
-    const auto &here = cloud.pts[static_cast<std::size_t>(self->second)];
     for (std::size_t j = 1; j < wide[row].size(); ++j) {
       const auto other = cloud.idIndexMap.find(wide[row][j]);
-      if (other == cloud.idIndexMap.end()) {
-        continue;
-      }
-      const auto &there = cloud.pts[static_cast<std::size_t>(other->second)];
-      const double dist2 = gen::fracDistSq(box, here.x, here.y, here.z, there.x,
-                                           there.y, there.z);
-      if (dist2 < cut2) {
+      if (other != cloud.idIndexMap.end() &&
+          seams::exact::pairInside(test, box, cloud, self->second,
+                                   other->second)) {
         kept.push_back(wide[row][j]);
       }
     }
   }
   return out;
-}
-
-double max_drift(const Cloud &cloud, const std::vector<double> &previous) {
-  const gen::FracBox box = gen::makeFracBox(cloud);
-  double furthest = 0.0;
-  const int n = cloud.nop;
-  for (int i = 0; i < n; ++i) {
-    const auto &point = cloud.pts[static_cast<std::size_t>(i)];
-    const std::size_t base = static_cast<std::size_t>(3 * i);
-    const double dist2 =
-        gen::fracDistSq(box, point.x, point.y, point.z, previous[base],
-                        previous[base + 1], previous[base + 2]);
-    if (dist2 > furthest) {
-      furthest = dist2;
-    }
-  }
-  return std::sqrt(furthest);
-}
-
-bool wide_reusable(const seams_frame *frame, double cutoff, double skin, int typ,
-                   const std::string &graph, const double *box9) {
-  if (frame == nullptr || !frame->wide_ready || !(skin > 0.0) ||
-      frame->wide_graph != graph || frame->wide_type != typ ||
-      frame->wide_cutoff != cutoff || frame->wide_skin != skin) {
-    return false;
-  }
-  for (int k = 0; k < 9; ++k) {
-    if (frame->wide_box[k] != box9[k]) {
-      return false;
-    }
-  }
-  if (frame->wide_xyz.size() !=
-      static_cast<std::size_t>(std::max(frame->cloud.nop, 0)) * 3) {
-    return false;
-  }
-  return max_drift(frame->cloud, frame->wide_xyz) <= 0.5 * skin;
-}
-
-void remember_wide(seams_frame *frame, std::vector<std::vector<int>> wide,
-                   double cutoff, double skin, int typ, const std::string &graph,
-                   const double *box9) {
-  frame->wide_list = std::move(wide);
-  const int n = frame->cloud.nop;
-  frame->wide_xyz.resize(static_cast<std::size_t>(std::max(n, 0)) * 3);
-  for (int i = 0; i < n; ++i) {
-    const auto &point = frame->cloud.pts[static_cast<std::size_t>(i)];
-    const std::size_t base = static_cast<std::size_t>(3 * i);
-    frame->wide_xyz[base] = point.x;
-    frame->wide_xyz[base + 1] = point.y;
-    frame->wide_xyz[base + 2] = point.z;
-  }
-  std::memcpy(frame->wide_box, box9, sizeof(frame->wide_box));
-  frame->wide_cutoff = cutoff;
-  frame->wide_skin = skin;
-  frame->wide_type = typ;
-  frame->wide_graph = graph;
-  frame->wide_ready = true;
 }
 
 void write_ice_labels(seams_frame *frame, int type, int *labels, int counts9[9]) {
@@ -1125,33 +1127,32 @@ int seams_frame_chill_rings(seams_frame *frame, double cutoff, int type,
     return 1;
   }
   try {
+    if (drops_atoms(frame)) {
+      seams_frame sub = oxygen_subframe(frame);
+      std::vector<int> subLabels(static_cast<std::size_t>(sub.cloud.nop));
+      // A list kept between calls joins the selected atoms.
+      std::swap(sub.skin_list, frame->skin_list);
+      const int rc = seams_frame_chill_rings(
+          &sub, cutoff, type, graph, max_ring, skin, subLabels.data(), counts9,
+          ring_counts, ring_counts_len, times);
+      std::swap(sub.skin_list, frame->skin_list);
+      if (rc == 0) {
+        spread_labels(frame, subLabels, labels);
+      }
+      return rc;
+    }
     using clock = std::chrono::steady_clock;
     const int typ = resolve_type(frame->cloud, type);
     const std::string which =
         (graph == nullptr || graph[0] == '\0') ? std::string("cutoff") : graph;
-    double box9[9];
-    fill_box(frame->cloud, box9);
     const auto t0 = clock::now();
-    struct SerialCutoffGuard {
-      SerialCutoffGuard() { nneigh::preferSerialCutoff(true); }
-      ~SerialCutoffGuard() { nneigh::preferSerialCutoff(false); }
-    };
+    bool listed = false;
     int reused = 0;
-    std::vector<std::vector<int>> bonds;
-    if (which == "cutoff" && skin > 0.0 &&
-        wide_reusable(frame, cutoff, skin, typ, which, box9)) {
-      bonds = pairs_within(frame->cloud, frame->wide_list, cutoff);
-      reused = 1;
-    } else if (which == "cutoff" && skin > 0.0) {
-      // Leave the OpenMP team as it is. Changing its width sleeps the
-      // workers and the ring search pays to create them again. The guard
-      // clears the flag if the neighbour build throws.
-      SerialCutoffGuard guard;
-      auto wide = nneigh::neighListO(cutoff + skin, frame->cloud, typ);
-      remember_wide(frame, wide, cutoff, skin, typ, which, box9);
-      bonds = pairs_within(frame->cloud, frame->wide_list, cutoff);
-    } else if (which == "cutoff") {
-      frame->wide_ready = false;
+    std::vector<int> fresh_offsets;
+    std::vector<int> fresh_cols;
+    const std::vector<int> *offsets = &fresh_offsets;
+    const std::vector<int> *cols = &fresh_cols;
+    if (which == "cutoff") {
       std::vector<int> subset;
       const std::vector<int> *sub = nullptr;
       if (typ > 0) {
@@ -1163,46 +1164,47 @@ int seams_frame_chill_rings(seams_frame *frame, double cutoff, int type,
         }
         sub = &subset;
       }
-      std::vector<int> offsets;
-      std::vector<int> cols;
-      if (!nneigh::orthoFullCsr(frame->cloud, sub, cutoff, offsets, cols, false)) {
-        bonds = bond_list(frame->cloud, cutoff, typ, which, 4);
+      if (skin > 0.0) {
+        auto &kept = frame->skin_list;
+        if (!kept || kept->cutoff != cutoff || kept->skin != skin) {
+          kept.emplace(seams_frame::SkinList{
+              cutoff, skin, nneigh::CutoffSkin(cutoff, skin)});
+        }
+        listed = kept->list.update(frame->cloud, sub);
+        reused = kept->list.lastReused() ? 1 : 0;
+        offsets = &kept->list.offsets();
+        cols = &kept->list.cols();
       } else {
-        const auto t1 = clock::now();
-        chill::chillPlusFromCsr(frame->cloud, offsets, cols);
-        write_ice_labels(frame, type, labels, counts9);
-        const auto t2 = clock::now();
-        const auto rings = primitive::ringNetwork(offsets, cols, max_ring);
-        std::fill(ring_counts, ring_counts + ring_counts_len, 0);
-        for (const auto &ring : rings) {
-          const int size = static_cast<int>(ring.size());
-          if (size >= 0 && size < ring_counts_len) {
-            ring_counts[size] += 1;
-          }
-        }
-        const auto t3 = clock::now();
-        if (times != nullptr) {
-          const auto seconds = [](clock::duration span) {
-            return std::chrono::duration<double>(span).count();
-          };
-          times->neighbours = seconds(t1 - t0);
-          times->chill = seconds(t2 - t1);
-          times->rings = seconds(t3 - t2);
-          times->reused = 0;
-        }
-        return 0;
+        listed = nneigh::orthoFullCsr(frame->cloud, sub, cutoff, fresh_offsets,
+                                      fresh_cols, false);
       }
-    } else {
-      frame->wide_ready = false;
-      SerialCutoffGuard guard;
+    }
+    std::vector<std::vector<int>> bonds;
+    if (!listed) {
+      // Leave the OpenMP team as it is. Changing its width sleeps the
+      // workers and the ring search pays to create them again. The guard
+      // clears the flag if the neighbour build throws.
+      struct SerialCutoffGuard {
+        SerialCutoffGuard() { nneigh::preferSerialCutoff(true); }
+        ~SerialCutoffGuard() { nneigh::preferSerialCutoff(false); }
+      };
+      const SerialCutoffGuard guard;
       bonds = bond_list(frame->cloud, cutoff, typ, which, 4);
     }
     const auto t1 = clock::now();
-    chill::applyChillPlus(frame->cloud, bonds, chill::chillPlusRule(""), false);
+    if (listed) {
+      chill::chillPlusFromCsr(frame->cloud, *offsets, *cols);
+    } else {
+      chill::applyChillPlus(frame->cloud, bonds, chill::chillPlusRule(""),
+                            false);
+    }
     write_ice_labels(frame, type, labels, counts9);
     const auto t2 = clock::now();
-    const auto indexed = nneigh::neighbourListByIndex(frame->cloud, bonds);
-    const auto rings = primitive::ringNetwork(indexed, max_ring);
+    const auto rings =
+        listed ? primitive::ringNetwork(*offsets, *cols, max_ring)
+               : primitive::ringNetwork(
+                     nneigh::neighbourListByIndex(frame->cloud, bonds),
+                     max_ring);
     std::fill(ring_counts, ring_counts + ring_counts_len, 0);
     for (const auto &ring : rings) {
       const int size = static_cast<int>(ring.size());
@@ -1590,6 +1592,14 @@ int seams_frame_neighbours(seams_frame *frame, double cutoff, int type,
     return 1;
   }
   try {
+    if (drops_atoms(frame)) {
+      seams_frame sub = oxygen_subframe(frame);
+      const int rc = seams_frame_neighbours(&sub, cutoff, type, graph);
+      if (rc == 0) {
+        frame->neighbour_pairs = sub.neighbour_pairs;
+      }
+      return rc;
+    }
     const int typ = resolve_type(frame->cloud, type);
     const std::string which = graph == nullptr ? "cutoff" : graph;
     auto rows = bond_list(frame->cloud, cutoff, typ, which, 4);
@@ -1818,23 +1828,9 @@ int seams_frame_steinhardt_graph(seams_frame *frame, double cutoff, int type,
     if (rc != 0) {
       return rc;
     }
-    const int n = frame->cloud.nop;
-    frame->ql.assign(static_cast<std::size_t>(std::max(n, 0)), 0.0);
-    frame->qlbar.assign(frame->ql.size(), 0.0);
-    for (std::size_t k = 0; k < frame->oxygen_index.size(); ++k) {
-      const int index = frame->oxygen_index[k];
-      if (index >= 0 && index < n) {
-        frame->ql[static_cast<std::size_t>(index)] = subQl[k];
-        frame->qlbar[static_cast<std::size_t>(index)] = subBar[k];
-      }
-    }
-    if (ql != nullptr && n > 0) {
-      std::memcpy(ql, frame->ql.data(), static_cast<std::size_t>(n) * sizeof(double));
-    }
-    if (qlbar != nullptr && n > 0) {
-      std::memcpy(qlbar, frame->qlbar.data(),
-                  static_cast<std::size_t>(n) * sizeof(double));
-    }
+    spread_values(frame, subQl, ql);
+    spread_values(frame, subBar, qlbar);
+    keep_order(frame, sub);
     return 0;
   }
   try {
@@ -1885,6 +1881,15 @@ int seams_frame_wl(seams_frame *frame, double cutoff, int type, int order_l,
     return 1;
   }
   try {
+    if (drops_atoms(frame)) {
+      seams_frame sub = oxygen_subframe(frame);
+      std::vector<double> picked(static_cast<std::size_t>(sub.cloud.nop));
+      const int rc = seams_frame_wl(&sub, cutoff, type, order_l, picked.data());
+      if (rc == 0) {
+        spread_values(frame, picked, wl);
+      }
+      return rc;
+    }
     const int typ = resolve_type(frame->cloud, type);
     if (!(frame->cloud.box.size() == 3 || frame->cloud.box.size() >= 6)) {
       set_error("wl needs an orthorhombic or restricted triclinic frame");
@@ -1920,6 +1925,13 @@ int seams_frame_q4_q6(seams_frame *frame, double cutoff, int type, double *q4,
     return 1;
   }
   try {
+    if (drops_atoms(frame)) {
+      return selected_q4_q6(
+          frame, q4, q6, q4bar, q6bar,
+          [&](seams_frame *sub, double *s4, double *s6, double *b4, double *b6) {
+            return seams_frame_q4_q6(sub, cutoff, type, s4, s6, b4, b6);
+          });
+    }
     const int typ = resolve_type(frame->cloud, type);
     chill::SteinhardtQl a4;
     chill::SteinhardtQl a6;
@@ -2048,6 +2060,19 @@ int seams_frame_q4_q6_chill(seams_frame *frame, double cutoff, int type,
         std::memset(counts9, 0, 9 * sizeof(int));
       }
       return 0;
+    }
+    if (drops_atoms(frame)) {
+      std::vector<int> picked(frame->oxygen_index.size());
+      const int rc = selected_q4_q6(
+          frame, q4, q6, q4bar, q6bar,
+          [&](seams_frame *sub, double *s4, double *s6, double *b4, double *b6) {
+            return seams_frame_q4_q6_chill(sub, cutoff, type, s4, s6, b4, b6,
+                                           picked.data(), counts9);
+          });
+      if (rc == 0) {
+        spread_labels(frame, picked, labels);
+      }
+      return rc;
     }
     const int typ = resolve_type(frame->cloud, type);
     std::vector<double> out4;

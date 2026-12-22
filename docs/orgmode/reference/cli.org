@@ -556,16 +556,18 @@ line is ~NAME: enabled~ or ~NAME: disabled~.
 | ~spglib~ | ~SEAMS_HAS_SPGLIB~ |
 | ~sphericart~ | ~SEAMS_HAS_SPHERICART~ |
 | ~nauty~ | ~SEAMS_HAS_NAUTY~ |
+| ~rgdesc~ | ~SEAMS_HAS_RGDESC~ |
 
-The report includes the linked rgsafemath version when enabled. The
+linkcell and rgsafemath are required, so those two lines are always
+~enabled~. The report also has the version of the linked rgsafemath. The
 product and sum lines describe the current process. For example, to check
-that a binary can use reproducible products and sums, run
+that a binary is configured for reproducible products and sums, run
 
 #+begin_src bash
 SEAMS_PRODUCT=repro SEAMS_SUM=repro seams --features
 #+end_src
 
-A build with the bundled library includes these lines in the report.
+The report then has these lines, with the version of the linked library.
 
 #+begin_example
 rgsafemath: enabled

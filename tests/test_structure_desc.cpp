@@ -313,8 +313,7 @@ std::vector<double> soapByTerms(const Cloud &cloud,
     if (r <= 0.0 || r >= rcut) {
       continue;
     }
-    const std::array<double, 2> angles = {std::atan2(d[0], d[1]),
-                                          std::acos(d[2] / r)};
+    const std::array<double, 2> angles = sph::radialCoord(d);
     for (int n = 0; n < nMax; n++) {
       const double rn = (n + 0.5) * rcut / static_cast<double>(nMax);
       const double g = std::exp(-((r - rn) / sigma) * ((r - rn) / sigma));
@@ -364,13 +363,13 @@ TEST_CASE("SOAP reduces neighbour coefficients and contracts radial pairs in the
   } restore;
   const auto cloud = xorshiftFrame(96, 1.0);
   const auto rows = nneigh::neighListO(5.0, cloud, 1);
-  std::vector<Mode> modes{Mode::Fp64, Mode::Dot2, Mode::OzakiI, Mode::OzakiII};
-  if (reproDotAvailable()) modes.push_back(Mode::Repro);
+  const std::vector<Mode> modes{Mode::Fp64, Mode::Dot2, Mode::OzakiI,
+                                Mode::OzakiII, Mode::Repro};
   std::array<std::array<std::vector<double>, 6>, 2> terms;
   for (std::size_t j = 1; j < rows[0].size(); ++j) {
     const auto d = gen::relDist(cloud, 0, cloud.idIndexMap.at(rows[0][j]));
     const double r = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-    const auto yl = sph::spheriHarmo(1, {std::atan2(d[0], d[1]), std::acos(d[2] / r)});
+    const auto yl = sph::spheriHarmo(1, sph::radialCoord(d));
     for (std::size_t n = 0; n < 2; ++n) {
       const double delta = (r - (n == 0 ? 1.25 : 3.75)) / 2.5;
       for (std::size_t m = 0; m < 3; ++m) {
@@ -401,16 +400,20 @@ TEST_CASE("SOAP reduces neighbour coefficients and contracts radial pairs in the
       const auto *a = coeff[0].data();
       const auto *b = coeff[1].data();
       double reference;
+      double slack = 0.;
       if (product == Mode::Fp64) {
         std::complex<double> accum = 0.;
         for (int i = 0; i < 3; ++i) accum += a[i] * std::conj(b[i]);
         reference = accum.real();
+        // A compiler may fuse these products with the sum, here or in the
+        // library, and the last bits then differ.
+        slack = 1e-14 * std::abs(reference);
       } else {
         reference = complexDot(a, b, 3, product).re;
       }
       REQUIRE(spec.size() == 8);
-      REQUIRE(spec[3] == reference);
-      REQUIRE(spec[5] == reference);
+      REQUIRE_THAT(spec[3], Catch::Matchers::WithinAbs(reference, slack));
+      REQUIRE_THAT(spec[5], Catch::Matchers::WithinAbs(reference, slack));
     }
   }
 }
@@ -480,4 +483,45 @@ TEST_CASE("soapSpectrum includes l=1 and l=2", "[structure_desc]") {
   }
   REQUIRE(l1 > 0.0);
   REQUIRE(l2 > 0.0);
+}
+
+TEST_CASE("the SOAP power spectrum of a bond next to the z axis is the same in a turned frame",
+          "[structure_desc][soap]") {
+  // A cyclic exchange of the axes is a rotation that keeps every coordinate
+  // bit for bit, so the two frames hold the same atoms. The first bond is
+  // 1e-8 rad off the z axis in one frame and off the x axis in the other. An
+  // error in its polar angle changes the angle to the second bond, and with it
+  // the terms that couple the two.
+  const std::array<std::array<double, 3>, 3> atoms{
+      {{10.0, 10.0, 10.0}, {10.0 + 2.0e-8, 10.0, 12.0}, {11.1, 11.3, 9.1}}};
+  const auto frame = [&](std::size_t shift) {
+    Cloud cloud;
+    cloud.box = {20.0, 20.0, 20.0};
+    cloud.boxLow = {0.0, 0.0, 0.0};
+    for (const auto &at : atoms) {
+      molSys::Point<double> p;
+      p.type = 1;
+      p.atomID = cloud.nop + 1;
+      p.molID = p.atomID;
+      p.x = at[shift % 3];
+      p.y = at[(shift + 1) % 3];
+      p.z = at[(shift + 2) % 3];
+      cloud.idIndexMap[p.atomID] = cloud.nop++;
+      cloud.pts.push_back(p);
+    }
+    return cloud;
+  };
+  const auto pole = frame(0);
+  const auto turned = frame(2);
+  const auto atPole = chill::soapSpectrum(pole, 0, nneigh::neighListO(3.5, pole, 1), 2, 6, 3.5);
+  const auto offPole =
+      chill::soapSpectrum(turned, 0, nneigh::neighListO(3.5, turned, 1), 2, 6, 3.5);
+  REQUIRE(atPole.size() == 2 * 2 * 7);
+  REQUIRE(offPole.size() == atPole.size());
+  const double scale = *std::max_element(offPole.begin(), offPole.end());
+  REQUIRE(scale > 0.01);
+  for (std::size_t i = 0; i < atPole.size(); ++i) {
+    INFO("entry " << i << ": " << atPole[i] << " and " << offPole[i]);
+    REQUIRE_THAT(atPole[i], Catch::Matchers::WithinAbs(offPole[i], 1e-13 * scale));
+  }
 }

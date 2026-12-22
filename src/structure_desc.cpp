@@ -243,8 +243,7 @@ void soapOne(const Cloud &yCloud, const gen::FracBox &frame, int iatom,
     if (r <= 0.0 || r >= rcut) {
       return;
     }
-    const std::array<double, 2> angles = {std::atan2(d[0], d[1]),
-                                          std::acos(std::clamp(d[2] / r, -1.0, 1.0))};
+    const std::array<double, 2> angles = sph::radialCoord(d);
     for (int l = 1; l <= lMax; ++l) {
       sph::spheriHarmoInto(l, angles, ylm);
       std::copy(ylm.begin(), ylm.end(), angular.data() + l * l);

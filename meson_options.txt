@@ -51,7 +51,7 @@ option('with_linkcell', type: 'feature', value: 'enabled', description: 'Depreca
 option('with_minimage', type: 'feature', value: 'auto', description: 'Euclidean minimum-image geometry')
 option('with_rgdesc', type: 'feature', value: 'disabled', description: 'Differentiable SOAP/ACE/Steinhardt descriptors via rgdesc C ABI')
 option('with_rgsafemath', type: 'feature', value: 'enabled',
-  description: 'Compensated and reproducible products, reductions and scaled norms via rgsafemath')
+  description: 'Deprecated: rgsafemath is always required; disabled is an error')
 option('with_highway', type: 'feature', value: 'auto',
   description: 'SIMD distance kernels via Google Highway (hwy / libhwy >= 1.3.0)')
 option('paper_full', type: 'boolean', value: false,

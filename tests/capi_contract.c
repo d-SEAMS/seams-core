@@ -1218,6 +1218,31 @@ static void analysis_contract(void) {
 /* ------------------------------------------------------------------ */
 /* Result handles                                                      */
 
+/* The cutoff graph of the frame in sys must build, and its rows must hold
+ * want neighbours together. */
+static void expect_listed(seams_system *sys, double cutoff, size_t want, const char *what) {
+  const char *fn = "seams_neighbours_build";
+  seams_neighbours *nb = NULL;
+  expect(seams_neighbours_build(sys, cutoff, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn, what);
+  if (nb == NULL) {
+    return;
+  }
+  size_t n_off = 0, nnz = 0;
+  expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK,
+         "seams_neighbours_copy", what);
+  if (nnz != want) {
+    char detail[64];
+    snprintf(detail, sizeof detail, "%lu listed at cutoff %g", (unsigned long)nnz, cutoff);
+    fault(fn, what, detail);
+  }
+  g_checks += 1;
+  seams_neighbours_destroy(nb);
+}
+
+/* Two atoms are neighbours when some periodic image of the pair is strictly
+ * closer than the cutoff, on the coordinates and the cell as stored. The
+ * frames here are the ones a wrap, a cell coordinate or a square computed in
+ * binary64 gets wrong. */
 static void neighbour_cell_contract(void) {
   const char *fn = "seams_neighbours_build";
   const double cutoffs[2] = {0.5, 3.5};
@@ -1283,102 +1308,40 @@ static void neighbour_cell_contract(void) {
     }
     seams_neighbours_destroy(nb);
   }
-  /* Negative coordinates that round onto the boundary wrap to one
-   * point. (-0.9, 0, 0) with (0.1, 0.2, 0.1), and (-2, -1, -4) with
-   * (-1, -0.8, -3.9), fall inside cutoff 0.5 on an edge of 1e160 and
-   * stay outside it on an edge of 30. */
-  const double moved[2][6] = {
+  /* Both pairs are sqrt(1.05) apart. A wrap into [0, 1e160) rounds every
+   * small negative coordinate to the far face, so in wrapped coordinates the
+   * atoms of a pair coincide along x. */
+  const double negative[2][6] = {
       {-0.9, 0.0, 0.0, 0.1, 0.2, 0.1},
       {-2.0, -1.0, -4.0, -1.0, -0.8, -3.9},
   };
   for (int p = 0; p < 2; ++p) {
-    expect(seams_system_set_atoms(sys, moved[p], 2, wide, 9, NULL, NULL), SEAMS_OK,
-           "seams_system_set_atoms", "pair the huge-cell wrap moves");
-    {
-      seams_neighbours *nb = NULL;
-      expect(seams_neighbours_build(sys, 0.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-             "moved pair on edge 1e160 at cutoff 0.5");
-      size_t n_off = 0, nnz = 0;
-      if (nb == NULL) {
-        truth(0, fn, "moved pair on edge 1e160 at cutoff 0.5");
-      } else {
-        expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-               "query the moved pair");
-        truth(nnz == 2, fn, "wrap puts the pair inside cutoff 0.5");
-      }
-      seams_neighbours_destroy(nb);
-    }
-    expect(seams_system_set_atoms(sys, moved[p], 2, modest, 9, NULL, NULL), SEAMS_OK,
-           "seams_system_set_atoms", "same pair on edge 30");
-    {
-      seams_neighbours *nb = NULL;
-      expect(seams_neighbours_build(sys, 0.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-             "unmoved pair on edge 30 at cutoff 0.5");
-      size_t n_off = 0, nnz = 0;
-      if (nb == NULL) {
-        truth(0, fn, "unmoved pair on edge 30 at cutoff 0.5");
-      } else {
-        expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-               "query the unmoved pair");
-        truth(nnz == 0, fn, "edge 30 leaves the pair outside cutoff 0.5");
-      }
-      seams_neighbours_destroy(nb);
-    }
+    expect(seams_system_set_atoms(sys, negative[p], 2, wide, 9, NULL, NULL), SEAMS_OK,
+           "seams_system_set_atoms", "negative coordinates, edge 1e160");
+    expect_listed(sys, 0.5, 0, "negative coordinates, edge 1e160");
+    expect_listed(sys, 3.5, 2, "negative coordinates, edge 1e160");
+    expect(seams_system_set_atoms(sys, negative[p], 2, modest, 9, NULL, NULL), SEAMS_OK,
+           "seams_system_set_atoms", "negative coordinates, edge 30");
+    expect_listed(sys, 0.5, 0, "negative coordinates, edge 30");
+    expect_listed(sys, 3.5, 2, "negative coordinates, edge 30");
   }
-  /* 0x1.6c2d4256ffcc4p+588 is a whole number of edges. The wrap stores
-   * the origin, and that move is more than half the spacing of the edge. */
+  /* 0x1.6c2d4256ffcc4p+588 / 1e160 rounds to a whole number. The remainder
+   * is 4.95e159, close to half the edge. */
   const double whole[6] = {0.0, 0.0, 0.0, 0x1.6c2d4256ffcc4p+588, 0.0, 0.0};
   expect(seams_system_set_atoms(sys, whole, 2, wide, 9, NULL, NULL), SEAMS_OK,
-         "seams_system_set_atoms", "coordinate past half the edge spacing");
-  {
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, 0.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "whole-number quotient on edge 1e160");
-    size_t n_off = 0, nnz = 0;
-    if (nb == NULL) {
-      truth(0, fn, "whole-number quotient on edge 1e160");
-    } else {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-             "query the whole-number quotient");
-      truth(nnz == 2, fn, "the coordinate is stored at the origin");
-    }
-    seams_neighbours_destroy(nb);
-  }
-  /* Both x coordinates lie below origin 5 and store that origin. */
+         "seams_system_set_atoms", "whole-number quotient on edge 1e160");
+  expect_listed(sys, 0.5, 0, "whole-number quotient on edge 1e160");
+  /* The box origin does not enter the distance of a pair. */
   const double shiftedBox[9] = {5.0, -2.0, 0.25, 1e160, 1e160, 1e160, 0.0, 0.0, 0.0};
   const double shiftedSmall[9] = {5.0, -2.0, 0.25, 30.0, 30.0, 30.0, 0.0, 0.0, 0.0};
   expect(seams_system_set_atoms(sys, near, 2, shiftedBox, 9, NULL, NULL), SEAMS_OK,
          "seams_system_set_atoms", "origin (5, -2, 0.25), edge 1e160");
-  {
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, 0.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "named atoms at origin (5, -2, 0.25)");
-    size_t n_off = 0, nnz = 0;
-    if (nb == NULL) {
-      truth(0, fn, "named atoms at origin (5, -2, 0.25)");
-    } else {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-             "query origin (5, -2, 0.25)");
-      truth(nnz == 2, fn, "origin (5, -2, 0.25) puts the pair inside cutoff 0.5");
-    }
-    seams_neighbours_destroy(nb);
-  }
+  expect_listed(sys, 0.5, 0, "origin (5, -2, 0.25), edge 1e160");
+  expect_listed(sys, 3.5, 2, "origin (5, -2, 0.25), edge 1e160");
   expect(seams_system_set_atoms(sys, near, 2, shiftedSmall, 9, NULL, NULL), SEAMS_OK,
          "seams_system_set_atoms", "origin (5, -2, 0.25), edge 30");
-  {
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, 0.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "named atoms at origin (5, -2, 0.25) on edge 30");
-    size_t n_off = 0, nnz = 0;
-    if (nb == NULL) {
-      truth(0, fn, "named atoms at origin (5, -2, 0.25) on edge 30");
-    } else {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-             "query origin (5, -2, 0.25) on edge 30");
-      truth(nnz == 0, fn, "edge 30 with that origin leaves the pair outside");
-    }
-    seams_neighbours_destroy(nb);
-  }
+  expect_listed(sys, 0.5, 0, "origin (5, -2, 0.25), edge 30");
+  expect_listed(sys, 3.5, 2, "origin (5, -2, 0.25), edge 30");
   const double tri160[9] = {0.0, 0.0, 0.0, 1e160, 1e160, 1e160, 1.0, 0.5, -0.25};
   expect(seams_system_set_atoms(sys, near, 2, tri160, 9, NULL, NULL), SEAMS_OK,
          "seams_system_set_atoms", "triclinic edge 1e160");
@@ -1391,180 +1354,61 @@ static void neighbour_cell_contract(void) {
           "triclinic mutual mesh message");
     seams_neighbours_destroy(nb);
   }
-  {
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, 0.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_ERR_RANGE, fn,
-           "triclinic edge 1e160 at cutoff 0.5");
-    const char *msg = seams_last_error_message();
-    truth(msg != NULL && strstr(msg, "minimum-image cell exceeds binary64 range") != NULL, fn,
-          "wrap outside the short cutoff");
-    seams_neighbours_destroy(nb);
-    nb = NULL;
-    expect(seams_neighbours_build(sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "triclinic edge 1e160 at cutoff 3.5");
-    size_t n_off = 0, nnz = 0;
-    if (nb == NULL) {
-      truth(0, fn, "triclinic edge 1e160 at cutoff 3.5");
-    } else {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-             "query triclinic edge 1e160");
-      truth(nnz == 2, fn, "fractional wrap is inside cutoff 3.5");
-    }
-    seams_neighbours_destroy(nb);
-  }
+  expect_listed(sys, 0.5, 0, "triclinic edge 1e160");
+  expect_listed(sys, 3.5, 2, "triclinic edge 1e160");
 
-  /* 10 * 2^52 is exact. On a triclinic edge of 10 the unrounded
-   * quotient is 2^52, which is the throw threshold. */
+  /* 10 * 2^52 is exact, and a whole number of edges of 10. */
   const double coef = 10.0 * 4503599627370496.0;
   const double ends[6] = {0.0, 0.0, 0.0, coef, 0.0, 0.0};
   const double tilted[9] = {0.0, 0.0, 0.0, 10.0, 10.0, 10.0, 1.0, 0.0, 0.0};
   const double ortho[9] = {0.0, 0.0, 0.0, 10.0, 10.0, 10.0, 0.0, 0.0, 0.0};
   expect(seams_system_set_atoms(sys, ends, 2, tilted, 9, NULL, NULL), SEAMS_OK,
-         "seams_system_set_atoms", "triclinic coefficient at 2^52");
-  for (int i = 0; i < 2; ++i) {
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, cutoffs[i], 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_ERR_RANGE,
-           fn, "triclinic lattice coefficient at 2^52");
-    const char *msg = seams_last_error_message();
-    truth(msg != NULL &&
-              strstr(msg, "minimum-image lattice coefficient exceeds binary64 integer precision") !=
-                  NULL,
-          fn, "triclinic coefficient message");
-    seams_neighbours_destroy(nb);
-  }
-  /* (2^53 - 1) / 2 = 2^52 - 0.5. Cutoff 3.5 lists the pair. Cutoffs
-   * 0.5 and 1.0 return RANGE because the wrap is not a lattice image. */
+         "seams_system_set_atoms", "2^52 triclinic edges apart");
+  expect_listed(sys, 0.5, 2, "2^52 triclinic edges apart");
+  expect_listed(sys, 3.5, 2, "2^52 triclinic edges apart");
+  /* (2^53 - 1) / 2 = 2^52 - 0.5, so the nearest images are half an edge, or
+   * exactly 1, apart. */
   const double below[6] = {0.0, 0.0, 0.0, 9007199254740991.0, 0.0, 0.0};
   const double belowBox[9] = {0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 0.25, 0.0, 0.0};
   expect(seams_system_set_atoms(sys, below, 2, belowBox, 9, NULL, NULL), SEAMS_OK,
-         "seams_system_set_atoms", "triclinic quotient just below 2^52");
-  {
-    const double shortCut[2] = {0.5, 1.0};
-    for (int i = 0; i < 2; ++i) {
-      seams_neighbours *nb = NULL;
-      expect(seams_neighbours_build(sys, shortCut[i], 0, SEAMS_GRAPH_CUTOFF, &nb),
-             SEAMS_ERR_RANGE, fn,
-             i == 0 ? "quotient below 2^52 at cutoff 0.5" : "quotient below 2^52 at cutoff 1.0");
-      const char *msg = seams_last_error_message();
-      truth(msg != NULL && strstr(msg, "wrap is not a lattice image") != NULL, fn,
-            i == 0 ? "lattice-image message at cutoff 0.5" : "lattice-image message at cutoff 1.0");
-      seams_neighbours_destroy(nb);
-    }
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "unrounded quotient below 2^52 at cutoff 3.5");
-    size_t n_off = 0, nnz = 0;
-    if (nb == NULL) {
-      truth(0, fn, "unrounded quotient below 2^52 at cutoff 3.5");
-    } else {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-             "query the rounded image");
-      truth(nnz == 2, fn, "a quotient of 2^52 - 0.5 lists the pair at cutoff 3.5");
-    }
-    seams_neighbours_destroy(nb);
-  }
-  /* dx / lx is past 2^52, and the x coefficient solved from the cell
-   * matrix is 0. */
+         "seams_system_set_atoms", "2^52 - 0.5 triclinic edges apart");
+  expect_listed(sys, 0.5, 0, "2^52 - 0.5 triclinic edges apart");
+  expect_listed(sys, 1.0, 0, "2^52 - 0.5 triclinic edges apart, at the cutoff");
+  expect_listed(sys, nextafter(1.0, 2.0), 2, "2^52 - 0.5 triclinic edges apart");
+  expect_listed(sys, 3.5, 2, "2^52 - 0.5 triclinic edges apart");
+  /* 2^51 of the second cell vector (100, 10, 0). dx / lx is past 2^52. */
   const double step = 4503599627370496.0;
   const double solved[6] = {0.0, 0.0, 0.0, 50.0 * step, 10.0 * (step / 2.0), 0.0};
   const double skew[9] = {0.0, 0.0, 0.0, 10.0, 10.0, 10.0, 100.0, 0.0, 0.0};
   expect(seams_system_set_atoms(sys, solved, 2, skew, 9, NULL, NULL), SEAMS_OK,
-         "seams_system_set_atoms", "separation over lx past 2^52");
-  for (int i = 0; i < 2; ++i) {
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, cutoffs[i], 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "solved lattice coefficient below 2^52");
-    size_t n_off = 0, nnz = 0;
-    if (nb == NULL) {
-      truth(0, fn, "solved lattice coefficient below 2^52");
-    } else {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-             "query the solved coefficient");
-      truth(nnz == 2, fn, "a solved coefficient of 0 lists the pair");
-    }
-    seams_neighbours_destroy(nb);
-  }
+         "seams_system_set_atoms", "2^51 tilted cell vectors apart");
+  expect_listed(sys, 0.5, 2, "2^51 tilted cell vectors apart");
+  expect_listed(sys, 3.5, 2, "2^51 tilted cell vectors apart");
   expect(seams_system_set_atoms(sys, ends, 2, ortho, 9, NULL, NULL), SEAMS_OK,
-         "seams_system_set_atoms", "orthorhombic image of the same pair");
-  for (int i = 0; i < 2; ++i) {
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, cutoffs[i], 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "orthorhombic cutoff keeps the pair");
-    size_t n_off = 0, nnz = 0;
-    if (nb != NULL) {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn, "query");
-      truth(nnz == 2, fn, "both atoms are neighbours");
-    } else {
-      truth(0, fn, "orthorhombic cutoff keeps the pair");
-    }
-    seams_neighbours_destroy(nb);
-  }
+         "seams_system_set_atoms", "2^52 orthorhombic edges apart");
+  expect_listed(sys, 0.5, 2, "2^52 orthorhombic edges apart");
+  expect_listed(sys, 3.5, 2, "2^52 orthorhombic edges apart");
 
-  /* Cutoff 0.5 does not visit this pair. Cutoff 3.5 does, and the wrap's
-   * coefficient is at least 2^52. */
-  const double skipped[6] = {5.0, 5.0, 5.0, 45035996273704968.0, 5.0, 5.0};
-  expect(seams_system_set_atoms(sys, skipped, 2, tilted, 9, NULL, NULL), SEAMS_OK,
-         "seams_system_set_atoms", "triclinic pair the short stencil skips");
-  {
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, 0.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "stencil skips the coefficient pair");
-    size_t n_off = 0, nnz = 0;
-    if (nb != NULL) {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-             "query skipped pair");
-      truth(nnz == 0, fn, "skipped pair is absent");
-    } else {
-      truth(0, fn, "stencil skips the coefficient pair");
-    }
-    seams_neighbours_destroy(nb);
-    nb = NULL;
-    expect(seams_neighbours_build(sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_ERR_RANGE, fn,
-           "stencil visits the coefficient pair");
-    const char *msg = seams_last_error_message();
-    truth(msg != NULL &&
-              strstr(msg, "minimum-image lattice coefficient exceeds binary64 integer precision") !=
-                  NULL,
-          fn, "visited coefficient message");
-    seams_neighbours_destroy(nb);
-  }
+  /* 45035996273704968 is 10 * 2^52 + 8, so the images are 3 apart. */
+  const double threeApart[6] = {5.0, 5.0, 5.0, 45035996273704968.0, 5.0, 5.0};
+  expect(seams_system_set_atoms(sys, threeApart, 2, tilted, 9, NULL, NULL), SEAMS_OK,
+         "seams_system_set_atoms", "triclinic images 3 apart");
+  expect_listed(sys, 0.5, 0, "triclinic images 3 apart");
+  expect_listed(sys, 3.0, 0, "triclinic images 3 apart, at the cutoff");
+  expect_listed(sys, 3.5, 2, "triclinic images 3 apart");
 
-  /* 4 + 10*2^52 rounds to a lattice point. The wrapped distance is 4. */
-  const double apart[6] = {4.0, 0.0, 0.0, 4.0 + coef, 0.0, 0.0};
-  expect(seams_system_set_atoms(sys, apart, 2, ortho, 9, NULL, NULL), SEAMS_OK,
-         "seams_system_set_atoms", "orthorhombic non-coincident pair");
-  for (int i = 0; i < 2; ++i) {
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, cutoffs[i], 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "orthorhombic wrap stays inside the cutoff test");
-    size_t n_off = 0, nnz = 0;
-    if (nb != NULL) {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-             "query non-coincident pair");
-      truth(nnz == 0, fn, "wrapped distance is outside both cutoffs");
-    } else {
-      truth(0, fn, "orthorhombic wrap stays inside the cutoff test");
-    }
-    seams_neighbours_destroy(nb);
-  }
-  /* d^2 == rc^2 is not inside the cutoff. */
+  /* 4 + 10 * 2^52 is stored as 10 * 2^52, so the images are 4 apart. */
+  const double fourApart[6] = {4.0, 0.0, 0.0, 4.0 + coef, 0.0, 0.0};
+  expect(seams_system_set_atoms(sys, fourApart, 2, ortho, 9, NULL, NULL), SEAMS_OK,
+         "seams_system_set_atoms", "orthorhombic images 4 apart");
+  expect_listed(sys, 0.5, 0, "orthorhombic images 4 apart");
+  expect_listed(sys, 3.5, 0, "orthorhombic images 4 apart");
+  /* A pair at the cutoff is not inside it. */
   const double touch[6] = {0.0, 0.0, 0.0, 0.5, 0.0, 0.0};
   expect(seams_system_set_atoms(sys, touch, 2, ortho, 9, NULL, NULL), SEAMS_OK,
          "seams_system_set_atoms", "pair at the cutoff");
-  {
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, 0.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "distance equal to the cutoff");
-    size_t n_off = 0, nnz = 0;
-    if (nb == NULL) {
-      truth(0, fn, "distance equal to the cutoff");
-    } else {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-             "query the cutoff pair");
-      truth(nnz == 0, fn, "equal distance is outside the cutoff");
-    }
-    seams_neighbours_destroy(nb);
-  }
+  expect_listed(sys, 0.5, 0, "pair at the cutoff");
+  expect_listed(sys, nextafter(0.5, 1.0), 2, "pair just inside the cutoff");
   /* Type 99 matches no atom, so the link-cell stage returns before the
    * cell is built. */
   expect(seams_system_set_atoms(sys, near, 2, wide, 9, NULL, NULL), SEAMS_OK,
@@ -1613,151 +1457,70 @@ static void neighbour_cell_contract(void) {
     }
     seams_neighbours_destroy(nb);
   }
-  /* Multiply by the reciprocal, then the floor. A result that is not
-   * strictly below 1, NaN included, becomes 0. */
-  const double far162[6] = {0.0, 0.0, 0.0, 1e162, 0.0, 0.0};
-  expect(seams_system_set_atoms(sys, far162, 2, wide, 9, NULL, NULL), SEAMS_OK,
-         "seams_system_set_atoms", "coordinate 1e162");
-  {
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, 0.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "1e162 on edge 1e160");
-    size_t n_off = 0, nnz = 0;
-    if (nb == NULL) {
-      truth(0, fn, "1e162 on edge 1e160");
-    } else {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-             "query 1e162");
-      truth(nnz == 0, fn, "1e162 is not stored at the origin");
-    }
-    seams_neighbours_destroy(nb);
-  }
+  /* 1e160 and 1e162 are not powers of ten in binary64. The remainder of the
+   * second by the first is -6.9e145. */
+  const double hundredEdges[6] = {0.0, 0.0, 0.0, 1e162, 0.0, 0.0};
+  expect(seams_system_set_atoms(sys, hundredEdges, 2, wide, 9, NULL, NULL), SEAMS_OK,
+         "seams_system_set_atoms", "1e162 on edge 1e160");
+  expect_listed(sys, 0.5, 0, "1e162 on edge 1e160");
   const double oneAndHalf[6] = {0.0, 0.0, 0.0, 1.5e160, 0.0, 0.0};
   expect(seams_system_set_atoms(sys, oneAndHalf, 2, wide, 9, NULL, NULL), SEAMS_OK,
-         "seams_system_set_atoms", "coordinate 1.5e160");
-  {
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, 0.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "1.5e160 on edge 1e160");
-    size_t n_off = 0, nnz = 0;
-    if (nb == NULL) {
-      truth(0, fn, "1.5e160 on edge 1e160");
-    } else {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-             "query 1.5e160");
-      truth(nnz == 0, fn, "1.5e160 is not stored at the origin");
-    }
-    seams_neighbours_destroy(nb);
-  }
-  const double closePair[6] = {3.2581295480326344e+46, 0.0, 0.0, 3.2581295480326338e+46, 0.0,
-                               0.0};
-  expect(seams_system_set_atoms(sys, closePair, 2, wide, 9, NULL, NULL), SEAMS_OK,
-         "seams_system_set_atoms", "pair the reciprocal stores together");
-  {
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, 0.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "close pair on edge 1e160");
-    size_t n_off = 0, nnz = 0;
-    if (nb == NULL) {
-      truth(0, fn, "close pair on edge 1e160");
-    } else {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-             "query the close pair");
-      truth(nnz == 2, fn, "reciprocal stores the close pair together");
-    }
-    seams_neighbours_destroy(nb);
-  }
+         "seams_system_set_atoms", "1.5e160 on edge 1e160");
+  expect_listed(sys, 0.5, 0, "1.5e160 on edge 1e160");
+  /* Adjacent doubles, 5.1e30 apart. */
+  const double adjacent[6] = {3.2581295480326344e+46, 0.0, 0.0, 3.2581295480326338e+46, 0.0,
+                              0.0};
+  expect(seams_system_set_atoms(sys, adjacent, 2, wide, 9, NULL, NULL), SEAMS_OK,
+         "seams_system_set_atoms", "adjacent doubles on edge 1e160");
+  expect_listed(sys, 0.5, 0, "adjacent doubles on edge 1e160");
+  /* 5 and 4096 are 4091 apart whatever the edge and the origin. */
   const double originFive[9] = {5.0, 0.0, 0.0, 1e160, 1e160, 1e160, 0.0, 0.0, 0.0};
   const double at4096[6] = {5.0, 0.0, 0.0, 4096.0, 0.0, 0.0};
   expect(seams_system_set_atoms(sys, at4096, 2, originFive, 9, NULL, NULL), SEAMS_OK,
          "seams_system_set_atoms", "origin 5 and x = 4096");
-  {
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, 4091.0, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "origin 5 at cutoff 4091");
-    size_t n_off = 0, nnz = 0;
-    if (nb == NULL) {
-      truth(0, fn, "origin 5 at cutoff 4091");
-    } else {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-             "query origin 5");
-      truth(nnz == 2, fn, "origin 5 stores 4096 inside cutoff 4091");
-    }
-    seams_neighbours_destroy(nb);
-  }
+  expect_listed(sys, 4091.0, 0, "origin 5 and x = 4096, at the cutoff");
+  expect_listed(sys, nextafter(4091.0, 5000.0), 2, "origin 5 and x = 4096");
+  /* The squares of the separation and of the cutoff overflow. */
   const double overflow[6] = {0.0, 0.0, 0.0, 2e154, 0.0, 0.0};
   expect(seams_system_set_atoms(sys, overflow, 2, wide, 9, NULL, NULL), SEAMS_OK,
-         "seams_system_set_atoms", "separation whose square overflows");
-  {
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, 3e154, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "overflowing square at cutoff 3e154");
-    size_t n_off = 0, nnz = 0;
-    if (nb == NULL) {
-      truth(0, fn, "overflowing square at cutoff 3e154");
-    } else {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-             "query the overflowing square");
-      truth(nnz == 0, fn, "squared separation overflows");
-    }
-    seams_neighbours_destroy(nb);
-  }
-  /* inf - floor(inf) is NaN, and a NaN fraction becomes 0. */
-  const double nanOrigin[9] = {-1e308, 0.0, 0.0, 30.0, 30.0, 30.0, 0.0, 0.0, 0.0};
-  const double nanPair[6] = {-1e308, 0.0, 0.0, 1e308, 0.0, 0.0};
-  expect(seams_system_set_atoms(sys, nanPair, 2, nanOrigin, 9, NULL, NULL), SEAMS_OK,
-         "seams_system_set_atoms", "origin -1e308");
-  {
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, 0.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "NaN fraction on edge 30");
-    size_t n_off = 0, nnz = 0;
-    if (nb == NULL) {
-      truth(0, fn, "NaN fraction on edge 30");
-    } else {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-             "query the NaN fraction");
-      truth(nnz == 2, fn, "NaN fraction snaps both atoms to the origin");
-    }
-    seams_neighbours_destroy(nb);
-  }
-  /* 1/edge overflows. 0 * inf and 1 * inf both become 0. */
+         "seams_system_set_atoms", "squares that overflow");
+  expect_listed(sys, 3e154, 2, "squares that overflow");
+  expect_listed(sys, 2e154, 0, "squares that overflow, at the cutoff");
+  /* 1e308 - origin overflows. The atoms are 2e308 apart, which leaves 8 on an
+   * edge of 30. */
+  const double lowOrigin[9] = {-1e308, 0.0, 0.0, 30.0, 30.0, 30.0, 0.0, 0.0, 0.0};
+  const double ofRange[6] = {-1e308, 0.0, 0.0, 1e308, 0.0, 0.0};
+  expect(seams_system_set_atoms(sys, ofRange, 2, lowOrigin, 9, NULL, NULL), SEAMS_OK,
+         "seams_system_set_atoms", "2e308 apart on edge 30");
+  expect_listed(sys, 0.5, 0, "2e308 apart on edge 30");
+  expect_listed(sys, 8.0, 0, "2e308 apart on edge 30, at the cutoff");
+  expect_listed(sys, 8.5, 2, "2e308 apart on edge 30");
+  /* The reciprocal of the edge overflows. 1 is a whole number of edges. */
   const double tiny = ldexp(1.0, -1070);
   const double tinyBox[9] = {0.0, 0.0, 0.0, tiny, tiny, tiny, 0.0, 0.0, 0.0};
   const double tinyPair[6] = {0.0, 0.0, 0.0, 1.0, 0.0, 0.0};
   expect(seams_system_set_atoms(sys, tinyPair, 2, tinyBox, 9, NULL, NULL), SEAMS_OK,
          "seams_system_set_atoms", "edge 2^-1070");
+  expect_listed(sys, 0.5, 2, "edge 2^-1070");
+  /* origin + coordinate overflows. The atoms are 1e305 apart. */
+  const double highOrigin[9] = {1e308, 0.0, 0.0, 1e308, 1e308, 1e308, 0.0, 0.0, 0.0};
+  const double highPair[6] = {0.9e308, 0.0, 0.0, 0.901e308, 0.0, 0.0};
+  expect(seams_system_set_atoms(sys, highPair, 2, highOrigin, 9, NULL, NULL), SEAMS_OK,
+         "seams_system_set_atoms", "origin and edge 1e308");
+  expect_listed(sys, 0.5, 0, "origin and edge 1e308");
+  /* Layers 1e-17 apart, and a pair that is 3 apart as stored. At a cutoff of
+   * 3.5 that settles it. At 2.5 another layer could be closer, but there are
+   * too many in reach to try, and the lattice reduction that decides instead
+   * takes no cell this thin. */
+  const double layered[9] = {0.0, 0.0, 0.0, 10.0, 10.0, 1e-17, 1.0, 0.0, 0.0};
+  const double inLayer[6] = {0.0, 0.0, 0.0, 3.0, 0.0, 0.0};
+  expect(seams_system_set_atoms(sys, inLayer, 2, layered, 9, NULL, NULL), SEAMS_OK,
+         "seams_system_set_atoms", "layers 1e-17 apart");
+  expect_listed(sys, 3.5, 2, "layers 1e-17 apart");
   {
     seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, 0.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "infinite reciprocal");
-    size_t n_off = 0, nnz = 0;
-    if (nb == NULL) {
-      truth(0, fn, "infinite reciprocal");
-    } else {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-             "query the infinite reciprocal");
-      truth(nnz == 2, fn, "infinite reciprocal stores both atoms at the origin");
-    }
-    seams_neighbours_destroy(nb);
-  }
-  /* Both wrapped x coordinates are inf, so every squared separation is NaN. */
-  const double infBox[9] = {1e308, 0.0, 0.0, 1e308, 1e308, 1e308, 0.0, 0.0, 0.0};
-  const double infPair[6] = {0.9e308, 0.0, 0.0, 0.901e308, 0.0, 0.0};
-  expect(seams_system_set_atoms(sys, infPair, 2, infBox, 9, NULL, NULL), SEAMS_OK,
-         "seams_system_set_atoms", "stored coordinates overflow");
-  {
-    seams_neighbours *nb = NULL;
-    expect(seams_neighbours_build(sys, 0.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_OK, fn,
-           "NaN squared separation");
-    size_t n_off = 0, nnz = 0;
-    if (nb == NULL) {
-      truth(0, fn, "NaN squared separation");
-    } else {
-      expect(seams_neighbours_copy(nb, NULL, 0, &n_off, NULL, 0, &nnz), SEAMS_OK, fn,
-             "query the NaN square");
-      truth(nnz == 0, fn, "NaN square is not below the cutoff");
-    }
+    expect(seams_neighbours_build(sys, 2.5, 0, SEAMS_GRAPH_CUTOFF, &nb), SEAMS_ERR_RANGE, fn,
+           "layers 1e-17 apart");
     seams_neighbours_destroy(nb);
   }
   seams_system_destroy(sys);
@@ -2613,7 +2376,7 @@ static void cv_contract(void) {
   expect(seams_cv_rebuild(cv, g_good, 0, NULL, 0, 0.3), SEAMS_OK, fn, "valid");
 
   /* Edges 1e8, 1e8 and 20 pass the half-cell check and overflow linkcell's
-   * bins. The same failure is SEAMS_ERR_RANGE from seams_neighbours_build. */
+   * bins. The mutual graph of seams_neighbours_build fails the same way. */
   {
     seams_system *wide = seams_system_create();
     const double xyz[6] = {1.0, 1.0, 1.0, 2.0, 1.2, 1.1};

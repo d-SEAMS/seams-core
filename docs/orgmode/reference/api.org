@@ -108,13 +108,19 @@ SIMD distance, device batches, and Cartesian ~Y_lm~.
 The list both boxes build is one CSR of cloud indices.
 ~offsets~ has length ~nop + 1~.
 The partners of atom ~i~ are ~cols[offsets[i] .. offsets[i + 1]]~, sorted, with no self entry.
-A pair is kept when the squared minimum image is strictly below the cutoff squared.
+A pair is kept when its nearest image is strictly within the cutoff.
+A pair whose computed distance is within rounding of the cutoff is decided exactly from the stored coordinates and the cell.
+In a tilted cell the edges of that decision are the ones recovered from the bound spans, which can differ from a caller's edges by a rounding.
+The limits of that decision in a tilted cell are on [[file:../user/howto/neighbour-lists.org][Cutoff neighbour lists]].
+The partners therefore do not depend on the box origin, the order of the atoms, the thread count or the instruction set.
+~linkcellCutoffCsr~, ~cellListRowsThreaded~, ~blockWindowRows~, ~CutoffSkin~ and ~SkinNeighborList~ apply the same rule.
 ~half~ keeps that pair only on the lower cloud index.
 A length-3 ~box~ is orthorhombic (~Lx, Ly, Lz~).
 A length of at least 6 is a LAMMPS dump: bound spans, then tilt factors ~xy, xz, yz~.
 Both enter ~nneigh::orthoFullCsr~.
-The length-3 path fills the 27 image shifts once and walks that stencil when every cell is at most the cutoff and the grid has at least two cells on each axis.
-A wider cell uses the fractional minimum image.
+The length-3 path fills the 27 image shifts once and walks that stencil when the grid has at least two cells on each axis.
+Each cell is wider than the cutoff by a margin for rounding.
+With one cell along an axis the walk takes the minimum image of each pair.
 The builders call ~omp_set_dynamic(0)~ and take the team from ~omp_get_max_threads~.
 Set ~OMP_NUM_THREADS~.
 There is no thread-count argument.
@@ -122,13 +128,13 @@ A region that is already parallel does not fork again.
 
 | name | signature |
 |------+-----------|
-| ~nneigh::orthoFullCsr~ | ~bool (const PointCloud&, const vector<int>* subset, double rcutoff, vector<int>& offsets, vector<int>& cols, bool half = false, vector<vector<int>>* directRows = nullptr, const int* indexToID = nullptr, bool* wroteRows = nullptr, bool branchy = false)~. Null ~subset~ is every atom. Returns false when the box is not usable. Scratch is refilled on the next call. ~directRows~, ~indexToID~, and ~wroteRows~ are filled when ~box.size()==3~. A dump box (~size() >= 6~) does not use them. |
+| ~nneigh::orthoFullCsr~ | ~bool (const PointCloud&, const vector<int>* subset, double rcutoff, vector<int>& offsets, vector<int>& cols, bool half = false, vector<vector<int>>* directRows = nullptr, const int* indexToID = nullptr, bool* wroteRows = nullptr, bool branchy = false)~. Null ~subset~ is every atom. Returns false for a box or a cutoff that is not usable, a subset index out of range, or more pairs than a 32-bit offset counts. Scratch is refilled on the next call. ~directRows~, ~indexToID~, and ~wroteRows~ are not used. |
 | ~nneigh::CutoffSkin~ | ~CutoffSkin(double cutoff, double skin)~. Candidates are built at ~cutoff + skin~. |
-| ~CutoffSkin::update~ | ~bool update(const PointCloud&, const vector<int>* subset = nullptr, bool half = false)~. Rebuilds when the subset, ~half~, or ~moved~ changed, then ~filter~s to ~cutoff~. |
+| ~CutoffSkin::update~ | ~bool update(const PointCloud&, const vector<int>* subset = nullptr, bool half = false)~. Rebuilds when the indices in ~subset~ or ~half~ change or ~moved~ is true, then ~filter~s to ~cutoff~. Returns false, with an empty list, for a cutoff that is not positive and when the list out to ~cutoff + skin~ cannot be built. |
 | ~CutoffSkin::lastReused~ | ~bool lastReused() const~. True when the last ~update~ kept the wide list. |
 | ~CutoffSkin::offsets~, ~cols~ | ~offsets()~ and ~cols()~, the filtered CSR. |
-| ~CutoffSkin::moved~ | Private. True when there is no previous list, or the atom count, the box, ~boxLow~, or any minimum-image displacement has changed by more than ~skin/2~. |
-| ~CutoffSkin::filter~ | Private. Copies the wide CSR down to pairs whose current squared minimum image is below ~cutoff~ squared. |
+| ~CutoffSkin::moved~ | Private. True when the atom count changed, or a pair from outside the wide shell may now be within ~cutoff~. In a fixed cell that is an atom that moved by ~skin/2~ or more. A change of the cell carries the atoms with it and takes a share of the skin. |
+| ~CutoffSkin::filter~ | Private. Copies the wide CSR down to the pairs now within ~cutoff~, by the rule above. |
 | ~nneigh::idRowsFromCsr~ | ~vector<vector<int>> (const PointCloud&, const vector<int>& indexToID, const vector<int>& offsets, const vector<int>& cols)~. Atom-ID rows, self first. |
 | ~chill::classifyBondsCsr~ | ~void (PointCloud&, const vector<int>& offsets, const vector<int>& cols, const BondClassifier& rule, bool isSlice = false)~. Bond labels ~c_ij~ from the CSR. |
 | ~chill::chillPlusFromCsr~ | ~int (PointCloud&, const vector<int>& offsets, const vector<int>& cols, bool keepBonds = true)~. Four nearest of each row, real ~l = 3~ harmonics, CHILL+ labels. Returns the cubic count. ~keepBonds~ false still writes ~iceType~ and skips the bond vectors. |
@@ -315,17 +321,23 @@ settings on first use.
 For example, use ~SEAMS_PRODUCT=dot2~ and ~SEAMS_SUM=neumaier~ to
 compensate both steps of a CHILL+ calculation. For an order-sensitive
 comparison of the same neighbour graph, set both variables to ~repro~.
-Reproducible products require rgsafemath 0.7.0 or newer. An unavailable
-product is an error. The names ~ozaki1~ and ~ozaki2~ select the same
-products as ~ozaki-i~ and ~ozaki-ii~.
+~rgsafemath~ (0.7.0 or newer) is a required dependency, so every
+product and reduction mode is available in all builds. The names
+~ozaki1~ and ~ozaki2~ select the same products as ~ozaki-i~ and
+~ozaki-ii~.
 
 CHILL and CHILL+ use the same selection for neighbour rows and compressed
 sparse row graphs. Steinhardt averages and the four-neighbour Q6
 correlation use it for the local harmonics and their inner products.
 If a device kernel lacks the requested arithmetic, Steinhardt evaluates
-it on the host. A reproducible sum cannot remove a difference in the
-neighbours selected at a geometric cutoff. Error bounds returned by
-certified dot products cover the arithmetic of those products alone.
+it on the host. Error bounds returned by certified dot products cover the
+arithmetic of those products alone.
+
+A reproducible sum cannot remove a difference between two neighbour
+graphs. The [[*Cutoff CSR][cutoff lists]] therefore decide a pair within rounding of
+the cutoff exactly, and builders that search in different ways give the
+same graph. Lists of the ~k~ nearest atoms and mutual graphs still rank
+distances computed in binary64.
 
 Check the linked backend and selected modes with ~seams --features~.
 Use ~--no-cite~ or ~DSEAMS_NO_CITE=1~ to silence the runtime bibliography.
@@ -333,8 +345,8 @@ Use ~--no-cite~ or ~DSEAMS_NO_CITE=1~ to silence the runtime bibliography.
 ** Geometry and prism measurements
 
 For [[file:../explanation/hydrogen-bonds.org][directed hydrogen bonds]], ~gen::angle3~ computes the angle at the
-acceptor from three components per displacement. A build without
-rgsafemath evaluates the same half-angle formula with scaled norms.
+acceptor from three components per displacement via
+~rgsafemath_angle_rad~.
 
 ~pntToPnt::getRadiusFromRings~ measures distances from the two basal
 ring centres. ~pntToPnt::getAvgHeightPrismBlock~ measures distances

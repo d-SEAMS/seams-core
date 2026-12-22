@@ -15,10 +15,8 @@
 #include <generic.hpp>
 #include <ozaki.hpp>
 
-#ifdef SEAMS_HAS_RGSAFEMATH
 #include <citations_registry.hpp>
 #include <rgsafemath.hpp>
-#endif
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
@@ -113,7 +111,6 @@ double gen::angle3(const Direction &a, const Direction &b) {
   if (!(x > 0.0 && y > 0.0) || !std::isfinite(x) || !std::isfinite(y)) {
     return std::numeric_limits<double>::quiet_NaN();
   }
-#ifdef SEAMS_HAS_RGSAFEMATH
   seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   // Keep both norms representable even when the components approach DBL_MAX.
   if (std::max(x, y) > std::numeric_limits<double>::max() / 2.0 ||
@@ -123,17 +120,6 @@ double gen::angle3(const Direction &a, const Direction &b) {
     return rgsafemath_angle_rad(u.data(), v.data(), 3);
   }
   return rgsafemath_angle_rad(a.data(), b.data(), 3);
-#else
-  const auto unit = [](const Direction &v, double scale) {
-    const auto w = scaledDirection(v, scale);
-    return scaledDirection(w, std::hypot(w[0], w[1], w[2]));
-  };
-  const auto u = unit(a, x);
-  const auto v = unit(b, y);
-  const double diff = std::hypot(u[0] - v[0], u[1] - v[1], u[2] - v[2]);
-  const double sum = std::hypot(u[0] + v[0], u[1] + v[1], u[2] + v[2]);
-  return 2.0 * std::atan2(diff, sum);
-#endif
 }
 
 double gen::eigenVecAngle(std::vector<double> OO, std::vector<double> OH) {
@@ -231,7 +217,6 @@ double gen::angDistDegQuaternions(std::vector<double> quat1,
 
   // q and -q represent the same rotation. The physical angle is twice
   // the acute angle between the quaternion axes.
-#ifdef SEAMS_HAS_RGSAFEMATH
   seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   const double acute = rgsafemath_acute_angle_rad(quat1.data(), quat2.data(), 4);
   if (acute >= 0x1p-500) {
@@ -242,11 +227,6 @@ double gen::angDistDegQuaternions(std::vector<double> quat1,
   const auto norm = [](const std::vector<double> &q) {
     return rgsafemath_blue_norm2(q.data(), q.size());
   };
-#else
-  const auto norm = [](const std::vector<double> &q) {
-    return std::hypot(std::hypot(q[0], q[1]), std::hypot(q[2], q[3]));
-  };
-#endif
   const double a = norm(quat1);
   const double b = norm(quat2);
   for (std::size_t i = 0; i < 4; ++i) {
