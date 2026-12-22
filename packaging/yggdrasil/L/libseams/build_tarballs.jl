@@ -13,7 +13,7 @@ version = v"2.20.0"
 
 sources = [
     ArchiveSource("https://github.com/d-SEAMS/seams-core/releases/download/v$(version)/seams-core-$(version).tar.gz",
-                  "23829ae9a85611193b1b114a6c74529e5d6a02295172f05764fc1e604ae3c27e"),
+                  "108f49af69e1b0f3d39175f72240b0915e0cd660d649b0897deb1ef84bff8d5a"),
     DirectorySource(joinpath(@__DIR__, "bundled"); target = "seams-overlays"),
 ]
 
