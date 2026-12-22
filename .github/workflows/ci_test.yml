@@ -263,7 +263,7 @@ jobs:
           printf "[binaries]\nabidiff = '%s'\n" "$abidiff" > "$RUNNER_TEMP/abidiff.ini"
           SEAMS_MESON_ARGS="--native-file $RUNNER_TEMP/abidiff.ini" pixi run bash scripts/ci_pixi_suite.sh
 
-  # Installed linkcell >= 0.6.0 is a pkg-config dependency. Partializing it
+  # Installed linkcell >= 0.7.0 is a pkg-config dependency. Partializing it
   # drops -llinkcell_eh, so exception_typeinfo must link that library from
   # the prefix and run.
   external-linkcell:

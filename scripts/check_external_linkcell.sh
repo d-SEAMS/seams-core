@@ -57,7 +57,7 @@ if [ -n "${PKG_CONFIG_PATH-}" ]; then
   pc_dir=$pc_dir:$PKG_CONFIG_PATH
 fi
 export PKG_CONFIG_PATH=$pc_dir
-pkg-config --print-errors --exists 'linkcell >= 0.6.0'
+pkg-config --print-errors --exists 'linkcell >= 0.7.0'
 pkg-config --libs linkcell > "$base/linkcell-libs.txt"
 grep -q -- '-llinkcell_eh' "$base/linkcell-libs.txt"
 
