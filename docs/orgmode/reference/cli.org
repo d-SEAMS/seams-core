@@ -556,6 +556,7 @@ line is ~NAME: enabled~ or ~NAME: disabled~.
 | ~spglib~ | ~SEAMS_HAS_SPGLIB~ |
 | ~sphericart~ | ~SEAMS_HAS_SPHERICART~ |
 | ~nauty~ | ~SEAMS_HAS_NAUTY~ |
+| ~rgdesc~ | ~SEAMS_HAS_RGDESC~ |
 
 linkcell and rgsafemath are required, so those two lines are always
 ~enabled~. The report also has the version of the linked rgsafemath. The

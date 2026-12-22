@@ -7,7 +7,7 @@ Commands below are run from the repository root.
 * Install
 
 The build needs a C++20 compiler, Eigen 3.4, and Rust (linkcell,
-minimage, and readcon). The install page pins conda-forge ~eigen~ to
+minimage, rgsafemath, and readcon). The install page pins conda-forge ~eigen~ to
 the 3.4 series. An unpinned ~eigen~ package on that channel currently
 resolves to 5.0.1, and this release builds with Eigen 3.4.
 
@@ -159,11 +159,12 @@ from the ~d-SEAMS/seams-core-inputs~ dataset and verifies its SHA-256 digest.
 
 The command prints ~Compile-time features:~ and one line per backend.
 The names are OpenMP, MPI, Highway SIMD, linkcell pairs_within,
-chemfiles, readcon-core, readcon-db, IRA/SOFI,
-spglib, sphericart, and nauty. Each line ends with ~enabled~ or
-~disabled~. Which lines are enabled depends on the build; linkcell is
-always enabled. chemfiles is
-the PDB, GRO, and DCD reader. readcon-core is the CON reader.
+chemfiles, readcon-core, readcon-db, IRA/SOFI, spglib, sphericart, nauty,
+rgsafemath, and rgdesc. Each of these lines ends with ~enabled~ or
+~disabled~. Which ones are enabled depends on the build; linkcell and
+rgsafemath always are. Three more lines have the version of rgsafemath
+and the product and sum modes of the process. chemfiles is the PDB, GRO,
+and DCD reader. readcon-core is the CON reader.
 
 Frame, atom type, cutoff, and graph are flags, or the variables
 printed by ~./build/seams --print-config~. The names and the
