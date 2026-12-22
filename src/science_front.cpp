@@ -661,7 +661,9 @@ std::vector<AtomRow> labelAtoms(Cloud cloud, double q6Cut) {
   }
   std::vector<int> offsets;
   std::vector<int> cols;
-  nneigh::orthoFullCsr(ovitoCloud, nullptr, kCutoffA, offsets, cols, false);
+  if (!nneigh::orthoFullCsr(ovitoCloud, nullptr, kCutoffA, offsets, cols, false)) {
+    offsets.assign(indexToID.size() + 1, 0);
+  }
   const auto idRows = nneigh::idRowsFromCsr(ovitoCloud, indexToID, offsets, cols);
   chill::applyChillPlus(ovitoCloud, idRows, chill::ChillPlusRule::Ovito, false);
 

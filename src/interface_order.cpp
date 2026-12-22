@@ -746,9 +746,6 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
     }
   }
 
-  std::vector<int> offsets;
-  std::vector<int> cols;
-  nneigh::orthoFullCsr(cloud, nullptr, cutoff, offsets, cols, false);
   std::vector<int> diamond;
   symm::classifyIceCloud(cloud, diamond);
   for (int kind : diamond) {
@@ -763,7 +760,9 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
 
   std::vector<int> wideOff;
   std::vector<int> wideCol;
-  nneigh::orthoFullCsr(cloud, nullptr, 8.0, wideOff, wideCol, false);
+  if (!nneigh::orthoFullCsr(cloud, nullptr, 8.0, wideOff, wideCol, false)) {
+    wideOff.assign(static_cast<std::size_t>(cloud.nop) + 1, 0);
+  }
   const auto q6 = chill::steinhardtQl(cloud, rows, 6);
   double qDisagree = 0.0;
   double qAgree = 0.0;
