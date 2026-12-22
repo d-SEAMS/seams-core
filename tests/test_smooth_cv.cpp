@@ -3735,3 +3735,59 @@ TEST_CASE("a Voronoi query leaves the next collective-variable rebuild unchanged
   REQUIRE(edges == freshEdges);
   REQUIRE(basal == freshBasal);
 }
+
+TEST_CASE("a thin cluster above the flatness limit keeps its volume and gradient",
+          "[smooth_cv][limits]") {
+  // Eight atoms along an oblique axis, h apart, each moved sideways by w. The
+  // signs make the gyration tensor diagonal in these axes, with eigenvalues
+  // 5.25 h^2, w^2 and w^2, so the volume and its gradient have closed forms.
+  // The tensor is stored to one rounding of its largest entry, and that
+  // rounding over the smallest eigenvalue sets the tolerance.
+  const double h = 1.1;
+  const double r5 = std::sqrt(5.0);
+  const double r14 = std::sqrt(14.0);
+  const double r70 = std::sqrt(70.0);
+  const std::array<std::array<double, 3>, 3> axes{{{1.0 / r14, 2.0 / r14, 3.0 / r14},
+                                                   {2.0 / r5, -1.0 / r5, 0.0},
+                                                   {3.0 / r70, 6.0 / r70, -5.0 / r70}}};
+  constexpr std::array<double, 8> kSide{1.0, -1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0};
+  constexpr std::array<double, 8> kUp{1.0, -1.0, 1.0, -1.0, -1.0, 1.0, -1.0, 1.0};
+  for (const double ratio : {1e-7, 1e-9, 2e-10, 5e-11}) {
+    const double w = h * std::sqrt(5.25 * ratio);
+    Frame f;
+    f.n = kSide.size();
+    for (std::size_t k = 0; k < f.n; ++k) {
+      const double t = (static_cast<double>(k) - 3.5) * h;
+      for (std::size_t d = 0; d < 3; ++d) {
+        f.xyz.push_back(25.0 + t * axes[0][d] + w * (kSide[k] * axes[1][d] + kUp[k] * axes[2][d]));
+      }
+    }
+    f.box9[3] = f.box9[4] = f.box9[5] = 50.0;
+    Api api(f, kR0, kD0, kN, kM, kOn, kMax, 6);
+    api.rebuild(0.3);
+    std::vector<double> grad;
+    const double v = api.value(SEAMS_CV_GYRATION_VOLUME, -1, &grad);
+    INFO("eigenvalue ratio " << ratio << ", V " << v);
+    if (ratio <= 1e-10) {
+      REQUIRE(v == 0.0);
+      REQUIRE(std::all_of(grad.begin(), grad.end(), [](double g) { return g == 0.0; }));
+      continue;
+    }
+    const double tolerance = 1e-14 / ratio;
+    const double volume =
+        4.0 * std::acos(-1.0) / 3.0 * std::pow(5.0, 1.5) * std::sqrt(5.25) * h * w * w;
+    REQUIRE(std::abs(v - volume) < tolerance * volume);
+    for (std::size_t k = 0; k < f.n; ++k) {
+      // dV/du = V G^-1 (u - c) / 8, one component along each axis.
+      const std::array<double, 3> inverse{(static_cast<double>(k) - 3.5) / (5.25 * h),
+                                          kSide[k] / w, kUp[k] / w};
+      for (std::size_t a = 0; a < 3; ++a) {
+        const double want = volume * inverse[a] / 8.0;
+        const double got = grad[3 * k] * axes[a][0] + grad[3 * k + 1] * axes[a][1] +
+                           grad[3 * k + 2] * axes[a][2];
+        INFO("atom " << k << ", axis " << a << ", gradient " << got << ", exact " << want);
+        REQUIRE(std::abs(got - want) < tolerance * std::abs(want));
+      }
+    }
+  }
+}

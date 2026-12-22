@@ -168,57 +168,63 @@ void requireFinite(double value, const std::vector<double> *grad) {
   }
 }
 
-// Eigenvalues of a symmetric 3x3 matrix. A vanishing off-diagonal part is
-// already diagonal. Otherwise the trigonometric form of the cubic is used.
-void symmetricEigenvalues(const double m[3][3], double eval[3]) {
-  const double a00 = m[0][0];
-  const double a01 = m[0][1];
-  const double a02 = m[0][2];
-  const double a11 = m[1][1];
-  const double a12 = m[1][2];
-  const double a22 = m[2][2];
-  const double p1 = a01 * a01 + a02 * a02 + a12 * a12;
-  if (!(p1 > 0.0)) {
-    eval[0] = a00;
-    eval[1] = a11;
-    eval[2] = a22;
-    return;
-  }
-  const double q = (a00 + a11 + a22) / 3.0;
-  const double b00 = a00 - q;
-  const double b11 = a11 - q;
-  const double b22 = a22 - q;
-  const double p = std::sqrt((b00 * b00 + b11 * b11 + b22 * b22 + 2.0 * p1) / 6.0);
-  const double c00 = b00 / p;
-  const double c01 = a01 / p;
-  const double c02 = a02 / p;
-  const double c11 = b11 / p;
-  const double c12 = a12 / p;
-  const double c22 = b22 / p;
-  const double detC = c00 * (c11 * c22 - c12 * c12) - c01 * (c01 * c22 - c12 * c02) +
-                      c02 * (c01 * c12 - c11 * c02);
-  double r = 0.5 * detC;
-  if (r < -1.0) {
-    r = -1.0;
-  } else if (r > 1.0) {
-    r = 1.0;
-  }
-  const double pi = std::acos(-1.0);
-  const double phi = std::acos(r) / 3.0;
-  eval[0] = q + 2.0 * p * std::cos(phi);
-  eval[1] = q + 2.0 * p * std::cos(phi + 2.0 * pi / 3.0);
-  eval[2] = 3.0 * q - eval[0] - eval[1];
-}
+// Eigenvalues of a symmetric 3x3 matrix, and its unit eigenvectors as the
+// rows of axis.
+struct PrincipalAxes {
+  double value[3];
+  double axis[3][3];
+};
 
-// Scale-aware coplanar test: the out-of-plane eigenvalue against the
-// largest one. A positive determinant from rounding still counts as flat.
-bool gyrationIsFlat(const double g[3][3]) {
-  double eval[3];
-  symmetricEigenvalues(g, eval);
-  const double largest = std::max(eval[0], std::max(eval[1], eval[2]));
-  const double smallest = std::min(eval[0], std::min(eval[1], eval[2]));
-  const double span = largest > 0.0 ? largest : 0.0;
-  return !(smallest > smooth::kFlatEigenRatio * span);
+// Cyclic Jacobi rotations (Demmel and Veselic, SIAM J. Matrix Anal. Appl. 13,
+// 1204, 1992). The closed form for the eigenvalues takes an arccosine near 1
+// when two of them are close, as the two small ones of a thin cluster are,
+// and is then off by about 1e-8 of the largest.
+PrincipalAxes principalAxes(const double m[3][3]) {
+  double a[3][3] = {{m[0][0], m[0][1], m[0][2]},
+                    {m[0][1], m[1][1], m[1][2]},
+                    {m[0][2], m[1][2], m[2][2]}};
+  PrincipalAxes out{{0.0, 0.0, 0.0}, {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
+  constexpr int kSweeps = 32;
+  constexpr int kTurns[3][3] = {{0, 1, 2}, {0, 2, 1}, {1, 2, 0}};
+  for (int sweep = 0; sweep < kSweeps; ++sweep) {
+    bool rotated = false;
+    for (const auto &turn : kTurns) {
+      const int p = turn[0];
+      const int q = turn[1];
+      const int r = turn[2];
+      const double apq = a[p][q];
+      const double level = std::sqrt(std::fabs(a[p][p])) * std::sqrt(std::fabs(a[q][q]));
+      // A smaller entry moves both eigenvalues by less than their rounding.
+      if (!(std::fabs(apq) > 0x1p-53 * level)) {
+        continue;
+      }
+      rotated = true;
+      const double gap = a[q][q] - a[p][p];
+      const double t = 2.0 * apq / (gap + std::copysign(std::hypot(gap, 2.0 * apq), gap));
+      const double c = 1.0 / std::sqrt(1.0 + t * t);
+      const double s = t * c;
+      const double arp = a[r][p];
+      const double arq = a[r][q];
+      a[p][p] -= t * apq;
+      a[q][q] += t * apq;
+      a[p][q] = a[q][p] = 0.0;
+      a[r][p] = a[p][r] = c * arp - s * arq;
+      a[r][q] = a[q][r] = s * arp + c * arq;
+      for (int k = 0; k < 3; ++k) {
+        const double vp = out.axis[p][k];
+        const double vq = out.axis[q][k];
+        out.axis[p][k] = c * vp - s * vq;
+        out.axis[q][k] = s * vp + c * vq;
+      }
+    }
+    if (!rotated) {
+      break;
+    }
+  }
+  for (int k = 0; k < 3; ++k) {
+    out.value[k] = a[k][k];
+  }
+  return out;
 }
 
 } // namespace
@@ -1821,25 +1827,22 @@ double Workspace::gyration(const Cloud &cloud, GyrationTerm term, int arg,
     }
   }
   const double rg2 = g[0][0] + g[1][1] + g[2][2];
-  const double cof[3][3] = {{g[1][1] * g[2][2] - g[1][2] * g[2][1],
-                             g[0][2] * g[2][1] - g[0][1] * g[2][2],
-                             g[0][1] * g[1][2] - g[0][2] * g[1][1]},
-                            {g[1][2] * g[2][0] - g[1][0] * g[2][2],
-                             g[0][0] * g[2][2] - g[0][2] * g[2][0],
-                             g[0][2] * g[1][0] - g[0][0] * g[1][2]},
-                            {g[1][0] * g[2][1] - g[1][1] * g[2][0],
-                             g[0][1] * g[2][0] - g[0][0] * g[2][1],
-                             g[0][0] * g[1][1] - g[0][1] * g[1][0]}};
-  const double det = g[0][0] * cof[0][0] + g[0][1] * cof[1][0] + g[0][2] * cof[2][0];
   // A uniform solid ellipsoid with semi-axes a, b, c has gyration
-  // eigenvalues a^2/5, b^2/5, c^2/5, so its volume is this multiple of
-  // sqrt(det G).
+  // eigenvalues a^2/5, b^2/5, c^2/5, so its volume is this multiple of the
+  // square root of their product. A cluster that is flat within
+  // kFlatEigenRatio has volume 0 and a zero gradient. The cofactors of G
+  // would give the same product and the inverse of G, but in a thin cluster
+  // they cancel to rounding noise.
   const double kEllipsoid = 4.0 * 3.14159265358979323846 / 3.0 * std::pow(5.0, 1.5);
-  // Coplanar within kFlatEigenRatio, including a determinant that rounds
-  // positive. The volume and its gradient are then the flat-cluster value 0.
-  const bool flat = term == GyrationTerm::Volume && gyrationIsFlat(g);
-  const double vol =
-      term == GyrationTerm::Volume && !flat && det > 0.0 ? kEllipsoid * std::sqrt(det) : 0.0;
+  PrincipalAxes axes{};
+  double vol = 0.0;
+  if (term == GyrationTerm::Volume) {
+    axes = principalAxes(g);
+    const auto &e = axes.value;
+    if (std::min({e[0], e[1], e[2]}) > smooth::kFlatEigenRatio * std::max({e[0], e[1], e[2]})) {
+      vol = kEllipsoid * std::sqrt(e[0] * e[1] * e[2]);
+    }
+  }
   // e2 is the sum of the pairwise eigenvalue products. It is a polynomial,
   // so a zero eigenvalue leaves a finite value and a finite gradient. On a
   // plane it is the product of the two in-plane eigenvalues.
@@ -1847,7 +1850,7 @@ double Workspace::gyration(const Cloud &cloud, GyrationTerm term, int arg,
                     g[0][1] * g[0][1] - g[0][2] * g[0][2] - g[1][2] * g[1][2];
   const double result =
       term == GyrationTerm::Rg2 ? rg2 : term == GyrationTerm::Volume ? vol : e2;
-  if (grad == nullptr || (term == GyrationTerm::Volume && (flat || !(det > 0.0)))) {
+  if (grad == nullptr || (term == GyrationTerm::Volume && !(vol > 0.0))) {
     return result;
   }
   std::vector<double> wbar(static_cast<std::size_t>(n), 0.0);
@@ -1862,9 +1865,13 @@ double Workspace::gyration(const Cloud &cloud, GyrationTerm term, int arg,
       }
       wbar[static_cast<std::size_t>(i)] = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2] - rg2) / total;
     } else if (term == GyrationTerm::Volume) {
-      double gx[3];
+      double gx[3] = {0.0, 0.0, 0.0}; // G^-1 x, one principal axis at a time
       for (int a = 0; a < 3; ++a) {
-        gx[a] = (cof[a][0] * x[0] + cof[a][1] * x[1] + cof[a][2] * x[2]) / det;
+        const auto &e = axes.axis[a];
+        const double part = (e[0] * x[0] + e[1] * x[1] + e[2] * x[2]) / axes.value[a];
+        for (int k = 0; k < 3; ++k) {
+          gx[k] += part * e[k];
+        }
       }
       for (int k = 0; k < 3; ++k) {
         gi[k] += vol * wi * gx[k] / total;
