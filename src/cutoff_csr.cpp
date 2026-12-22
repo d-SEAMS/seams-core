@@ -2189,20 +2189,20 @@ bool orthoFullCsr(
   if (!(len[0] > 0.0 && len[1] > 0.0 && len[2] > 0.0)) {
     return false;
   }
+  const int nSubset = subset == nullptr ? nop : static_cast<int>(subset->size());
   // Every minimum image is strictly inside this cutoff, so the list is
   // the complete pair set. That set does not fit in a 32-bit offset.
-  if (nop > 1) {
+  if (nSubset > 1) {
     const double maxImage =
         0.5 * std::sqrt(len[0] * len[0] + len[1] * len[1] + len[2] * len[2]);
     if (rcutoff > maxImage) {
-      const std::int64_t pairs = half ? std::int64_t{nop} * (nop - 1) / 2
-                                      : std::int64_t{nop} * (nop - 1);
+      const std::int64_t pairs = half ? std::int64_t{nSubset} * (nSubset - 1) / 2
+                                      : std::int64_t{nSubset} * (nSubset - 1);
       if (pairs > std::numeric_limits<int>::max()) {
         return false;
       }
     }
   }
-  const int nSubset = subset == nullptr ? nop : static_cast<int>(subset->size());
   // Eight threads lose to one thread below this size. A 1000-molecule
   // ring census was slower with a team than without one.
   struct SerialBelow {

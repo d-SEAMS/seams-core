@@ -1230,6 +1230,28 @@ TEST_CASE("rows by atom ID ascend whichever way they are found", "[exact_cutoff]
   }
 }
 
+TEST_CASE("a list on a few atoms of a large cloud holds their pairs", "[exact_cutoff]") {
+  // The cutoff takes every pair. Those of the whole cloud are too many to
+  // count in an int, those of three atoms are not.
+  std::mt19937_64 rng(33);
+  std::uniform_real_distribution<double> unit(0.0, 10.0);
+  std::vector<Vec> points(50000);
+  for (Vec &r : points) {
+    r = {unit(rng), unit(rng), unit(rng)};
+  }
+  const Cloud cloud = cloudOf({{10.0, 10.0, 10.0}}, points);
+  std::vector<int> offsets;
+  std::vector<int> cols;
+  CHECK_FALSE(nneigh::orthoFullCsr(cloud, nullptr, 9.0, offsets, cols));
+  const std::vector<int> some = {7, 11, 49999};
+  REQUIRE(nneigh::orthoFullCsr(cloud, &some, 9.0, offsets, cols));
+  Rows want(points.size());
+  want[7] = {11, 49999};
+  want[11] = {7, 49999};
+  want[49999] = {7, 11};
+  CHECK(difference(rowsOf(offsets, cols), want) == "");
+}
+
 TEST_CASE("a block across the box faces meets its ghosts on either side", "[exact_cutoff]") {
   // Owned points lie within 1.5 of the corner of the box and are stored
   // inside it, so they sit at both ends of every edge.

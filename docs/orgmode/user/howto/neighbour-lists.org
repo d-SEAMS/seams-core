@@ -71,7 +71,9 @@ no self entry.
 A null subset is every atom.
 ~half~ keeps the pair only on the lower cloud index.
 The pair set does not depend on the thread count.
-The call returns false when the box is not usable.
+The call returns false when the box or the cutoff is not usable, when the
+subset names an atom that is not there, and when there are more pairs than
+a 32-bit offset counts.
 Outside a parallel region the scratch stays allocated and is refilled
 on the next call. Inside one, the call uses a local scratch.
 
