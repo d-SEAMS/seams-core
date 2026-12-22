@@ -23,9 +23,9 @@ sheet through ~polygonRingAnalysis~. The calls, and a run on
 Bulk CHILL+ on that dump is
 [[file:../tutorials/bulk-ice.org][the mixed TIP4P tutorial]].
 
-Lua examples live under ~example_lua/iceNanotube/~
-(~shapeMatching~ and ~strictCriterion~) in
-[[https://github.com/d-SEAMS/yodaStruct][yodaStruct]].
+The Lua example is ~example_lua/iceNanotube/script.lua~ in
+[[https://github.com/d-SEAMS/yodaStruct][yodaStruct]]. It counts the
+prism blocks with the strict criterion and with shape matching.
 
 The 2020 trajectories are figshare project
 [[https://figshare.com/projects/d-SEAMS_Datasets/73545][d-SEAMS Datasets]]:

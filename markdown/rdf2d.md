@@ -24,9 +24,9 @@ r, g = frame.rdf_2d(output_dir="output/", cutoff=12.0, binwidth=0.05)
 
 ## Lua
 
-Compiled name: `dseams.core.calcRDF`. There is no
-`require("dseams")` RDF helper. The 1.x scripts under
-`example_lua/rdf2D-example/` still use the 2020 globals.
+Compiled name: `dseams.core.calcRDF`.
+`example_lua/monolayer/script.lua` calls it. `dseams.rdf` is the
+three-dimensional RDF.
 
 ## References
 
