@@ -314,8 +314,6 @@ stdenv.mkDerivation (finalAttrs: {
     (lib.mesonEnable "with_ira" false)
     (lib.mesonEnable "with_sphericart" false)
     (lib.mesonEnable "with_gpulite" false)
-    (lib.mesonEnable "with_linkcell" true)
-    (lib.mesonEnable "with_rgsafemath" true)
     (lib.mesonEnable "with_minimage" true)
   ]
   ++ lib.optional withLammps (lib.mesonOption "lammps_src_include" "${lammpsWithPlugin.src}/src")
