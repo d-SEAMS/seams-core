@@ -8,7 +8,7 @@ include(joinpath(YGGDRASIL_DIR, "platforms", "macos_sdks.jl"))
 
 name = "libseams"
 # [[[cog import seams_version as v; cog.outl(f'version = v"{v.VERSION}"')]]]
-version = v"2.20.1"
+version = v"2.20.2"
 # [[[end]]]
 
 sources = [
