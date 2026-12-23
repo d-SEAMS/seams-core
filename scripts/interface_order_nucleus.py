@@ -5,7 +5,7 @@
 # dependencies = [
 #     "numpy>=1.26",
 #     "ovito==3.17.2",
-#     "pydseamslib==2.19.1",
+#     "pydseamslib==2.20.0",
 #     "rgsafemath==0.9.0",
 # ]
 # ///
