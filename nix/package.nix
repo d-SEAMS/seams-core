@@ -152,8 +152,8 @@ let
     hash = "sha256-8Y9UFgj7hEiXcRNpUa0cHx6aT01QomJWCvvAuBfXya0=";
   };
   linkcellSrc = fetchzip {
-    url = "https://github.com/d-SEAMS/linkcell/archive/refs/tags/v0.8.7.tar.gz";
-    hash = "sha256-vT0fCMndMRZj/RwEWgkX5Eeb+e9MRiYapciEyNmD8Yg=";
+    url = "https://github.com/d-SEAMS/linkcell/archive/refs/tags/v0.8.8.tar.gz";
+    hash = "sha256-3OHwl/eVW/DyLMuracdiV8oN2DtnHIQlFMaESYcOuu4=";
   };
   vesinSrc = fetchzip {
     url = "https://github.com/Luthaf/vesin/archive/refs/tags/v0.5.7.tar.gz";
@@ -169,7 +169,7 @@ let
   };
   linkcellCargoVendor = rustPlatform.fetchCargoVendor {
     src = linkcellSrc;
-    hash = "sha256-7XxjflQNv6uS779A3aoAVzBUDpPeINEy3725VzewOWU=";
+    hash = "sha256-iGrTF2pQWURLL0HNMqZnO+iP5suJy4Kf1vc7E3YgWlU=";
   };
   minimageCargoVendor = rustPlatform.fetchCargoVendor {
     src = minimageSrc;

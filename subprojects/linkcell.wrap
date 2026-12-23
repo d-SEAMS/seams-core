@@ -1,7 +1,7 @@
 [wrap-git]
 url = https://github.com/d-SEAMS/linkcell.git
-# Annotated tag v0.8.7.
-revision = dee77d1551f1b344e6449ac4f40d134f0531ca5f
+# Annotated tag v0.8.8.
+revision = c13e12a43a17c5c0dad96a0ee4746012dcfc159a
 depth = 1
 
 [provide]

@@ -36,9 +36,7 @@ dependencies for rgsafemath, LinkCell, minimage and both readcon libraries. Regi
 ## The patches
 
 `cargo-cross-artifacts.patch` uses the target Rust artifacts during the
-cross-build and limits the LinkCell SIMD tile import to the two
-architectures that define it. Other architectures use the scalar pair
-walk. `musl-runtime.patch` handles musl linkage and affinity.
+cross-build. `musl-runtime.patch` handles musl linkage and affinity.
 
 For the 2.19.0 archive only, `coverage-dispatch.patch` applies the [streaming ring dispatch fix](https://github.com/d-SEAMS/seams-core/commit/f2fd8e5870a2c0435912af15e8892f4b4d56a5a0)
 included in 2.19.1. The engine checks whether the processor and operating system
