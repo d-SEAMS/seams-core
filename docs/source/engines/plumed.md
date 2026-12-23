@@ -10,6 +10,8 @@ The thread count comes from `PLUMED_NUM_THREADS`. Set that variable
 before PLUMED starts. `OMP_NUM_THREADS` does not change the PLUMED team.
 The standalone PLUMED action (`dseams-plumed` v0.4.1) is indexed in
 [PLUMED-NEST egg 26.018](https://www.plumed-nest.org/eggs/26/018/).
+That version counts correctly only in orthorhombic boxes. A tilted box
+needs v0.5.6 or later. The `SEAMS` action on this page is not affected.
 
 `SEAMS` is a collective variable with five components.
 
