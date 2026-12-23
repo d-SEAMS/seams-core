@@ -41,7 +41,8 @@ The d-SEAMS PLUMED plugin v0.4.1 has a
 [PLUMED-NEST egg](https://www.plumed-nest.org/eggs/26/018/)
 (plumID:26.018) and a
 [companion repository](https://github.com/d-SEAMS/dseams-plumed). It is
-tested with PLUMED v2.10 and master.
+tested with PLUMED v2.10 and master. v0.4.1 counts correctly only in
+orthorhombic boxes. A tilted box needs v0.5.6 or later.
 
 | Language | Repository | Package |
 |----------|------------|---------|

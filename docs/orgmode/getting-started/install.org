@@ -183,6 +183,8 @@ Each hook is built when its library is found. The engine pages are
 [[file:../user/howto/engine-openmm.org][OpenMM]], and [[file:../user/howto/engine-plumed.org][PLUMED]].
 The standalone PLUMED action (~dseams-plumed~ v0.4.1) is indexed in
 [[https://www.plumed-nest.org/eggs/26/018/][PLUMED-NEST egg 26.018]].
+That version counts correctly only in orthorhombic boxes. A tilted box
+needs v0.5.6 or later.
 
 * Language bindings
 
