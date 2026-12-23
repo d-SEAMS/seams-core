@@ -10,6 +10,20 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.20.1] - 2026-12-23
+
+### Changed
+
+- The pinned linkcell is 0.8.8. It also compiles for targets other than x86-64
+  and AArch64, such as RISC-V, POWER and WebAssembly, where every search takes
+  the scalar path. No result changes.
+
+### Fixed
+
+- `src/smooth_cv.cpp` compiles without a warning on Apple clang 16. The
+  loop over the two directions of a bond copied each pair.
+
+
 ## [2.20.0] - 2026-12-22
 
 ### Changed
