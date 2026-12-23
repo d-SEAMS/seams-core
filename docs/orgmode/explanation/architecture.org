@@ -66,7 +66,7 @@ seams-core maps them to atom IDs or cloud indices. That covers the
 full and half lists, orthorhombic and restricted triclinic boxes, and
 cutoffs past half the box. This repository asks for linkcell 0.7.0 or
 newer, and ~subprojects/linkcell.wrap~ pins ~d-SEAMS/linkcell~ at a
-verified revision (~v0.8.7~).
+verified revision (~v0.8.8~).
 linkcell's release number is its own, and a seams-core release tag does
 not name it. ~libyodaLib~ links one copy and exports the ~lc_~ symbols.
 

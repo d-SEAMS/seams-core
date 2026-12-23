@@ -911,7 +911,7 @@ Topology buildTopology(const std::vector<std::vector<int>> &rows, int maxRing) {
   }
   for (int e = 0; e < static_cast<int>(topo.edges.size()); ++e) {
     const auto [i, j] = topo.edges[static_cast<std::size_t>(e)];
-    for (const auto [a, b] : {std::pair<int, int>{i, j}, std::pair<int, int>{j, i}}) {
+    for (const auto &[a, b] : {std::pair<int, int>{i, j}, std::pair<int, int>{j, i}}) {
       const auto begin = topo.adjAtom.begin() + topo.adjOff[static_cast<std::size_t>(a)];
       const auto end = topo.adjAtom.begin() + topo.adjOff[static_cast<std::size_t>(a) + 1];
       const auto it = std::lower_bound(begin, end, b);
