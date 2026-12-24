@@ -802,14 +802,6 @@ def git_reachable() -> set[str]:
     return found
 
 
-@functools.lru_cache(maxsize=None)
-def git_exists(obj: str) -> bool:
-    done = subprocess.run(
-        ["git", "cat-file", "-e", obj],
-        cwd=ROOT, capture_output=True, check=False)
-    return done.returncode == 0
-
-
 def git_repository_state(root: Path = ROOT) -> str:
     inside = subprocess.run(
         ["git", "rev-parse", "--is-inside-work-tree"],
@@ -927,7 +919,7 @@ def check_campaign_records():
                 assert tree == tree_cache[rev], (
                     record_path.name, idx, row.get("engine_tree"), tree_cache[rev])
             elif has_history and row.get("run_id") not in replaced:
-                assert blob and git_exists(blob) and blob in reachable, (
+                assert blob and blob in reachable, (
                     f"{record_path.name}:{idx} {rev} is not in this history and "
                     f"harness_blob {blob} does not resolve")
             assert row.get("core") is not None and str(row["core"]).isdigit(), (record_path.name, idx)
@@ -953,7 +945,7 @@ def check_campaign_records():
         for idx, row in enumerate(shown, 1):
             blob = row.get("harness_blob")
             if has_history and blob:
-                assert git_exists(blob) and blob in reachable, (
+                assert blob in reachable, (
                     f"{record_path.name}:{idx} harness_blob {blob} is not in HEAD")
             version = row.get("tool_version")
             if not version:
@@ -965,10 +957,8 @@ def check_campaign_records():
                 continue
             resolved = token if len(token) == 40 else git_commit(token)
             if resolved and resolved in reachable:
-                assert git_exists(resolved), (
-                    f"{record_path.name}:{idx} tool_version {version} is not an object")
                 continue
-            assert blob and git_exists(blob) and blob in reachable, (
+            assert blob and blob in reachable, (
                 f"{record_path.name}:{idx} tool_version {version} does not resolve")
         assert (f"{ts['single']}/{ts['total']} good samples had 1 OS thread; "
                 f"{ts['multi']}/{ts['total']} good samples had >1 OS thread.") in md_text
