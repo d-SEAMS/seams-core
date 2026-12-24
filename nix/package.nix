@@ -136,7 +136,7 @@ let
     };
   wraps = lib.mapAttrs wrapSource {
     linkcell = "sha256-3OHwl/eVW/DyLMuracdiV8oN2DtnHIQlFMaESYcOuu4=";
-    minimage = "sha256-nfSBrFdH5tyk/Gk3EvNjOFNmFXkIF37jo+zdVtGp6Y4=";
+    minimage = "sha256-W+Aps+ySNde9eVsyXTjDk55zF1geXpYf5ZlxVcw6jzY=";
     rgsafemath = "sha256-i/MYLdFMgS4vn1N7NrMw1nTnXVr0AoJmIvm/A9aFxl4=";
     vesin = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
   };
