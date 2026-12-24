@@ -543,8 +543,10 @@ def main() -> int:
         print(f"4 processes: not run, {ncpu} cpus in the mask", flush=True)
 
     # Narrower process mask. The requested threads must stay inside it.
+    # The worker uses seams-pin-lone.
+    # Other python processes on the mask are not copies of this worker.
     narrow = narrow_cpus(mask_cpus())
-    narrow_env = child_env()
+    narrow_env = child_env(SEAMS_PIN_COMM="seams-pin-lone")
     narrow_env["SEAMS_ROOT"] = str(ROOT)
     _singles, after, team, seen = one_placed(
         narrow_env, ["taskset", "-c", cpu_spec(narrow)])
