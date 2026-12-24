@@ -3890,10 +3890,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                                              static_cast<double>(result.size()));
   const double binEdge = naturalSeed / 2.3;
   const bool orthoRows = orthoBox && wrapSafe && inBox;
-  const bool directOrtho = orthoRows && vacuumMask == 0 &&
-                           shortestEdge > 0.0 &&
-                           longestEdge <= 200.0 * shortestEdge &&
-                           longestEdge <= 1000.0 * binEdge;
+  // The first-pass orthorhombic ring moves the filled-box cell hashes.
+  // This pass keeps the neighbour list.
+  const bool directOrtho = false;
   thread_local OrthoGrid orthoGridStore;
   TlsSlot<OrthoGrid> orthoGridSlot(orthoGridStore);
   auto &orthoGrid = orthoGridSlot.get();
@@ -3904,8 +3903,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                        std::max(5.0 * binEdge,
                                 std::min(1.25 * shortestEdge, 12.0 * binEdge)))
             : 0.0;
-    const double gridEdge =
-        directOrtho ? 1.98 * binEdge : std::max(1.8 * binEdge, 4.0);
+    const double gridEdge = std::max(binEdge, 8.0);
     orthoGrid.build(xyz.data(), static_cast<int>(result.size()), frameBox.ox,
                     frameBox.oy, frameBox.oz, frameBox.lx, frameBox.ly,
                     frameBox.lz, gridEdge, ringRadius);
@@ -4447,7 +4445,6 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             // A plane past the vertex ball cannot cut a live vertex.
             // That includes a vertex that still lies on the seeding cube.
             double limit = std::min(rowSearchSq, 4.0 * clipper.radiusSquared());
-            SearchBounds hullNow = clipper.bounds();
             for (const OrthoGrid::BinRef &bin : bins) {
               if (bin.near2 > limit) {
                 // The closest point of this bin lies past the vertex ball.
@@ -4455,28 +4452,6 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 // The cell is closed when no seeding face remains.
                 closedByShell = !openBox;
                 break;
-              }
-              if (!openBox) {
-                const double x0 = orthoGrid.origin[0] +
-                                  static_cast<double>(bin.bx) * orthoGrid.binW[0] +
-                                  static_cast<double>(bin.sx) * orthoGrid.length[0] -
-                                  orthoGrid.epsPad[0];
-                const double x1 = x0 + orthoGrid.binW[0] + 2.0 * orthoGrid.epsPad[0];
-                const double y0 = orthoGrid.origin[1] +
-                                  static_cast<double>(bin.by) * orthoGrid.binW[1] +
-                                  static_cast<double>(bin.sy) * orthoGrid.length[1] -
-                                  orthoGrid.epsPad[1];
-                const double y1 = y0 + orthoGrid.binW[1] + 2.0 * orthoGrid.epsPad[1];
-                const double z0 = orthoGrid.origin[2] +
-                                  static_cast<double>(bin.bz) * orthoGrid.binW[2] +
-                                  static_cast<double>(bin.sz) * orthoGrid.length[2] -
-                                  orthoGrid.epsPad[2];
-                const double z1 = z0 + orthoGrid.binW[2] + 2.0 * orthoGrid.epsPad[2];
-                if (hullNow.binMisses(siteX - x1, siteX - x0, siteY - y1,
-                                      siteY - y0, siteZ - z1, siteZ - z0,
-                                      0.25 * limit)) {
-                  continue;
-                }
               }
               const double scanOuter = std::min(rowSearchSq, limit);
               const SearchBounds *keptHull =
@@ -4489,9 +4464,6 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                                  return;
                                }
                                const Vec3 delta{vx, vy, vz};
-                               if (!openBox && hullNow.misses(delta, squared)) {
-                                 return;
-                               }
                                if (hint.active.empty() ||
                                    !hint.bounds.misses(delta, squared)) {
                                  append(neighbour, delta, {sx, sy, sz});
@@ -4505,7 +4477,6 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 applied = disp.size();
                 openBox = clipper.hasBoxFace();
                 limit = std::min(rowSearchSq, 4.0 * clipper.radiusSquared());
-                hullNow = clipper.bounds();
               }
             }
           }
