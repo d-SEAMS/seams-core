@@ -430,10 +430,6 @@ cpu_set_t allowedSet() {
   return cpus;
 }
 
-// Runnable threads of other processes on cpus.
-// procs_running counts the whole machine.
-// A four-cpu taskset would then see load outside its mask.
-// The result is -1 when /proc cannot be listed.
 struct TaskStat {
   char state = '\0';
   int threads = 1;
@@ -518,6 +514,10 @@ bool parseTaskStat(const char *stat, TaskStat &out, bool needThreads) {
   return false;
 }
 
+// Other runnable threads whose last cpu lies in cpus.
+// procs_running counts the whole machine.
+// A four-cpu taskset would then count load outside its mask.
+// The result is -1 when /proc cannot be listed.
 int othersOnCpus(const cpu_set_t &cpus) {
   DIR *proc = opendir("/proc");
   if (proc == nullptr) {

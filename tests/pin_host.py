@@ -130,7 +130,7 @@ _PRIVATE_PROC: list[str] | None = None
 
 
 def private_proc() -> list[str]:
-    """Prefix that runs a worker where other processes are not listed.
+    """Prefix for a worker whose process list omits other processes.
 
     Placement counts other runnable threads.
     A private process list keeps unrelated load out of that count.
@@ -172,7 +172,7 @@ def cpu_busy() -> dict[int, int]:
 
 
 def quiet_cpus(cpus: list[int], width: int) -> list[int]:
-    """The width least busy cpus of cpus over a short interval."""
+    """The quietest cpus in the list, up to width, over a short interval."""
     before = cpu_busy()
     time.sleep(0.05)
     after = cpu_busy()
@@ -194,9 +194,9 @@ def run_worker(code: str, env: dict[str, str], prefix: list[str] | None = None) 
 
 _WORKER_HEAD = r"""
 import os, sys, threading, time
-# Placement counts every running process of this comm as a copy.
-# Each copy gets a slice.
-# A private comm keeps this worker alone on the mask taskset applied.
+# Placement counts each running process with this command name as a copy.
+# Each copy gets a slice of the mask.
+# A private name keeps other python processes off this worker's mask.
 _pin_comm = os.environ.get("SEAMS_PIN_COMM")
 if _pin_comm:
     import ctypes as _pin_ctypes
@@ -621,11 +621,8 @@ def main() -> int:
     if not any("-" in item or "," in item for item in after):
         raise SystemExit(f"affinity was not restored: {after}")
 
-    # A lone team narrower than its mask stays unpinned.
-    # Two threads on eight cpus are that team.
-    # taskset applies those eight cpus.
-    # The worker uses the comm seams-pin-lone.
-    # Other python processes stay outside the copy set.
+    # Two threads on an eight-cpu mask stay unpinned.
+    # The command name seams-pin-lone keeps other python processes out.
     controlled = mask_cpus()[:8]
     spec = cpu_spec(controlled)
     lone = child_env(OMP_NUM_THREADS="2", SEAMS_PIN_COMM="seams-pin-lone")
@@ -677,8 +674,7 @@ def main() -> int:
         print(f"4 processes: not run, {ncpu} cpus in the mask", flush=True)
 
     # Narrower process mask. The requested threads must stay inside it.
-    # The worker uses seams-pin-lone.
-    # Other python processes on the mask are not copies of this worker.
+    # The same private command name keeps other python processes out.
     host = mask_cpus()
     narrow = quiet_cpus(host, len(narrow_cpus(host)))
     narrow_env = child_env(SEAMS_PIN_COMM="seams-pin-lone")
@@ -689,9 +685,7 @@ def main() -> int:
     if team < 2 or not seen or not seen <= set(narrow):
         raise SystemExit(f"left the taskset mask: {seen}")
 
-    # Three busy python processes sit beside the check.
-    # The private process list keeps those threads out of the count.
-    # The lone team on the narrow mask still has at least two threads.
+    # A private process list hides the busy processes beside the check.
     busy = []
     try:
         for _k in range(3):
@@ -723,8 +717,7 @@ def main() -> int:
         for proc in busy:
             proc.wait()
 
-    # Three busy processes outside a four-cpu mask sit in the same list.
-    # Those processes must leave the lone team on that mask placed.
+    # Load off a mask of at most four cpus leaves the team placed.
     probe_width = min(len(narrow), 4)
     probe_narrow = quiet_cpus(host, probe_width)
     other_half = [cpu for cpu in host if cpu not in probe_narrow]
@@ -738,7 +731,7 @@ def main() -> int:
         if team < 2 or not seen or not seen <= set(probe_narrow):
             raise SystemExit(f"off-mask load unplaced the taskset team: {seen}")
 
-        # Busy processes on half of the allowed cpus keep the lone team unpinned.
+        # When half of the allowed cpus are busy, the lone team stays unpinned.
         half_load = (len(probe_narrow) + 1) // 2
         _singles, after, team, seen = one_with_spinners(
             narrow_env, probe_narrow, probe_narrow[:half_load], retries=1)
