@@ -2585,6 +2585,16 @@ struct SiteMesh {
   std::vector<int> shifts;
   std::vector<int> counts;
   std::vector<double> xyz;
+
+  void reset() {
+    volume = 0.0;
+    surface = 0.0;
+    faceAreas.clear();
+    neighbours.clear();
+    shifts.clear();
+    counts.clear();
+    xyz.clear();
+  }
 };
 
 std::vector<chill::VoronoiWeights> voronoiFacets(
@@ -2592,9 +2602,16 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     double candidateCutoff, std::vector<chill::VoronoiCell> *geometry,
     chill::VoronoiPacked *packed = nullptr) {
   std::vector<chill::VoronoiWeights> result(static_cast<std::size_t>(yCloud.nop));
-  std::vector<SiteMesh> siteMeshes;
+  // Capacity survives the call. clear() keeps each site's buffers.
+  thread_local std::vector<SiteMesh> siteMeshes;
   if (packed != nullptr) {
-    siteMeshes.resize(result.size());
+    if (siteMeshes.size() != result.size()) {
+      siteMeshes.assign(result.size(), SiteMesh{});
+    } else {
+      for (auto &mesh : siteMeshes) {
+        mesh.reset();
+      }
+    }
   }
   SiteMesh *meshes = packed == nullptr ? nullptr : siteMeshes.data();
   const bool asMesh = geometry != nullptr || meshes != nullptr;
@@ -3158,13 +3175,14 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             std::size_t applied = firstNew;
             for (const OrthoGrid::BinRef &bin : bins) {
               const bool openBox = clipper.hasBoxFace();
+              // A plane past the vertex ball cannot cut a live vertex.
+              // That includes a vertex that still lies on the seeding cube.
               const double limit =
-                  openBox ? rowSearchSq : 4.0 * clipper.radiusSquared();
+                  std::min(rowSearchSq, 4.0 * clipper.radiusSquared());
               if (bin.near2 > limit) {
                 // The closest point of this bin lies past the vertex ball.
                 // Every later bin is farther.
                 // The cell is closed when no seeding face remains.
-                // A seeding face still needs the rest of the shell.
                 closedByShell = !openBox;
                 break;
               }
@@ -3529,10 +3547,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 mesh.shifts.push_back(shift[2]);
                 const auto &ring = vertices[t];
                 mesh.counts.push_back(static_cast<int>(ring.size()));
-                for (const auto &point : ring) {
-                  mesh.xyz.push_back(point[0]);
-                  mesh.xyz.push_back(point[1]);
-                  mesh.xyz.push_back(point[2]);
+                if (!ring.empty()) {
+                  const double *raw = ring.front().data();
+                  mesh.xyz.insert(mesh.xyz.end(), raw, raw + ring.size() * 3);
                 }
               }
             }
