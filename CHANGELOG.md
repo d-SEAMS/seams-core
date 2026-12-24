@@ -10,6 +10,50 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.20.3] - 2026-12-24
+
+### Changed
+
+- The Yggdrasil recipe needs no patches, names every optional backend and
+  installs the licenses of Chemfiles and of the libraries inside it. The install
+  page names GCC 11.3 as the oldest compiler, and CI builds the recipe's
+  configuration with GCC 11.
+- The conda recipe stays on Eigen 3.4, the version the engine is tested with,
+  and does not ask for Highway at run time, because the engine only compiles
+  its headers.
+- The manual uses Snapper's WebAssembly sentence splitter when readers choose one sentence per line.
+
+### Fixed
+
+- LinkCell places its worker threads on musl as well. musl has no
+  `pthread_attr_setaffinity_np`, so each thread takes its place once it exists.
+- The README, the manual and `context7.json` name only packages that can be
+  installed. The conda-forge badge is gone until `libseams` is on that channel,
+  Lua and Fennel install with `luarocks install dseams`, and the Python hints
+  name `pydseamslib` without a patch version. The live registry check reads
+  badges, links and `context7.json` as well. No result and no interface of the
+  engine changes.
+- The build of the bundled Chemfiles honours `CMAKE_BUILD_PARALLEL_LEVEL`, and
+  it installs into the build directory when a CMake toolchain file sets a
+  prefix of its own.
+- The macOS build reports a function that is newer than its deployment target.
+  It had switched that check off for one call, the `std::to_chars` for `double`,
+  which the system library has only from macOS 13.3. The engine writes those
+  numbers through a stream in the C locale, with the same digits. The sources
+  compile with the macOS 12.3 SDK for macOS 11.0; the 11.3 SDK lacks parts of
+  the C++20 library they use. The Meson dependency and the pkg-config files no
+  longer hand that setting to other builds, so a program built against the
+  engine gets the same check.
+- The release archive builds where `CARGO_BUILD_TARGET` is set, as in a cross
+  build and under the conda-forge compilers. The wraps of minimage,
+  readcon-core, readcon-db and rgsafemath look for the Rust library in the
+  directory of that target, and take the linker flags from the library's suffix.
+- `libyodaLib` on Linux keeps the symbols of the Rust archives it links to
+  itself and drops the parts of Rust's standard library that nothing uses. One
+  of them names a function that musl 1.1 lacks. The functions of LinkCell and
+  rgsafemath stay exported.
+
+
 ## [2.20.2] - 2026-12-23
 
 ### Changed
