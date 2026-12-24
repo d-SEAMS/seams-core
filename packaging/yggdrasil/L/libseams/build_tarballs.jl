@@ -81,7 +81,8 @@ for license in third_party/argum/LICENSE \
 done
 """
 
-# The C++20 concepts and std::in_range are missing from the 11.3 SDK.
+# The C++20 concepts and std::in_range are missing from the 11.3 SDK. std::atomic::wait
+# needs macOS 11.
 sources, script = require_macos_sdk("12.3", sources, script; deployment_target="11.0")
 
 platforms = supported_platforms()
@@ -106,13 +107,15 @@ dependencies = [
     Dependency("SQLite_jll"; compat="3.48.0"),
     # The Chemfiles build needs CMake 3.24.
     HostBuildDependency(PackageSpec(; name="CMake_jll", version="3.31.9")),
+    # The engine is tested with Eigen 3.4 only.
     BuildDependency(PackageSpec(; name="Eigen_jll", version="3.4")),
     # 1.1.2 has riscv64 builds. Julia 1.10 ships 1.0.5.
     Dependency("CompilerSupportLibraries_jll", v"1.1.2"; platforms=filter(!Sys.isbsd, platforms), compat="1.0.5"),
     # Clang 19 and later call __kmpc_dispatch_deinit, which older libomp lacks.
-    Dependency("LLVMOpenMP_jll"; platforms=filter(Sys.isbsd, platforms), compat="19.1.7, 20, 21, 22, 23"),
+    Dependency("LLVMOpenMP_jll"; platforms=filter(Sys.isbsd, platforms), compat="19.1.7 - 23"),
 ]
 
-# std::atomic::wait and the AMX intrinsics need GCC 11.
 build_tarballs(ARGS, name, version, sources, script, platforms, products, dependencies;
-               julia_compat="1.10", compilers=[:c, :rust], preferred_gcc_version=v"11")
+               julia_compat="1.10", # as Dseams.jl, the package that uses this JLL
+               compilers=[:c, :rust],
+               preferred_gcc_version=v"11") # std::atomic::wait and the AMX intrinsics
