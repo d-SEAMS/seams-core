@@ -3028,7 +3028,11 @@ struct OrthoGrid {
     }
   }
 
+  // The slice tests make this walk too large for the bulk clip.
+  // That clip is slower with the walk inlined.
+  // The walk is a separate call.
   template <typename Fn>
+  [[gnu::noinline]]
   void forEachBin(int site, const double *xyz, double inner2, double outer2,
                   Fn &&fn, const SearchBounds *keptHull = nullptr) const {
     if (!(outer2 > 0.0) || !std::isfinite(outer2)) {
