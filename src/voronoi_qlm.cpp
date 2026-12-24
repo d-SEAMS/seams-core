@@ -4937,8 +4937,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       packed->neighbours.reserve(nFaces);
       packed->shifts.reserve(nFaces * 3);
       packed->vertices.reserve(nVerts * 3);
-      packed->siteOffsets.assign(nSites + 1, 0);
-      packed->faceOffsets.assign(nFaces + 1, 0);
+      packed->siteOffsets.clear();
+      packed->faceOffsets.clear();
+      packed->siteOffsets.reserve(nSites + 1);
+      packed->faceOffsets.reserve(nFaces + 1);
+      packed->siteOffsets.push_back(0);
+      packed->faceOffsets.push_back(0);
       std::size_t faceAt = 0;
       std::size_t vertAt = 0;
       for (std::size_t site = 0; site < nSites; ++site) {
@@ -4954,12 +4958,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                               mesh.shifts.end());
         packed->vertices.insert(packed->vertices.end(), mesh.xyz.begin(),
                                 mesh.xyz.end());
-        for (std::size_t face = 0; face < mesh.counts.size(); ++face) {
-          vertAt += static_cast<std::size_t>(mesh.counts[face]);
-          packed->faceOffsets[faceAt + face + 1] = vertAt;
+        for (const auto count : mesh.counts) {
+          vertAt += static_cast<std::size_t>(count);
+          packed->faceOffsets.push_back(vertAt);
         }
         faceAt += mesh.counts.size();
-        packed->siteOffsets[site + 1] = faceAt;
+        packed->siteOffsets.push_back(faceAt);
       }
     }
   }
