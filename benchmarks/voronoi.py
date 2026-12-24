@@ -1,9 +1,9 @@
 """Serial periodic Voronoi tessellation against freud.
 
 The Open Visualization Tool (OVITO) is the other comparison.
-Times seams_voronoi_find alone with a density seed (radius 0).
+The bench driver times seams_voronoi_find on one frame.
 The call runs on one thread.
-Result handles are freed in teardown, outside the timed call.
+The driver frees the result before it reports the sample.
 FIXTURES names the ice, nanotube, mW, nucleation, body-centered cubic,
 liquid, water, monolayer and square-nanotube dumps.
 A missing file is skipped.
@@ -55,15 +55,6 @@ def _builds():
     return [ROOT / "bbdir-release", ROOT / "build"]
 
 
-def _library():
-    for build in _builds():
-        library = build / "src" / "libseams.so"
-        companion = build / "src" / "libyodaLib.so"
-        if library.is_file() and companion.is_file():
-            return library, companion
-    raise NotImplementedError("libseams.so is not built")
-
-
 def _fixture(fixture):
     name = Path(fixture).name
     candidates = [ROOT / "input" / fixture]
@@ -91,101 +82,35 @@ def _first_frame(fixture):
 
 
 class Voronoi:
-    """One Voronoi call on a shipped frame."""
+    """seams_voronoi_find on one frame, timed inside the bench driver."""
 
     param_names: ClassVar[list[str]] = ["fixture"]
     params = FIXTURES
+    unit = "seconds"
 
     def setup(self, fixture):
-        import ctypes
-
         _pin()
-        path = _fixture(fixture)
-        library, companion = _library()
-        ctypes.CDLL(str(companion), mode=ctypes.RTLD_GLOBAL)
-        lib = ctypes.CDLL(str(library))
-        lib.seams_system_create.restype = ctypes.c_void_p
-        lib.seams_system_destroy.argtypes = [ctypes.c_void_p]
-        lib.seams_system_read.argtypes = [
-            ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int,
-        ]
-        lib.seams_system_read.restype = ctypes.c_int
-        class View(ctypes.Structure):
-            _fields_ = [
-                ("n_sites", ctypes.c_size_t),
-                ("n_faces", ctypes.c_size_t),
-                ("n_vertices", ctypes.c_size_t),
-                ("volumes", ctypes.c_void_p),
-                ("surface_areas", ctypes.c_void_p),
-                ("site_offsets", ctypes.c_void_p),
-                ("face_areas", ctypes.c_void_p),
-                ("neighbours", ctypes.c_void_p),
-                ("shifts", ctypes.c_void_p),
-                ("face_offsets", ctypes.c_void_p),
-                ("vertex_offsets", ctypes.c_void_p),
-            ]
+        self._path = _fixture(fixture)
+        for build in _builds():
+            driver = build / "bench" / "seams_voronoi_frames"
+            if driver.is_file():
+                self._driver = driver
+                return
+        raise NotImplementedError("bench/seams_voronoi_frames is not built")
 
-        lib.seams_voronoi_find.argtypes = [
-            ctypes.c_void_p, ctypes.c_double, ctypes.POINTER(ctypes.c_void_p),
-        ]
-        lib.seams_voronoi_find.restype = ctypes.c_int
-        lib.seams_voronoi_get_view.argtypes = [
-            ctypes.c_void_p, ctypes.POINTER(View),
-        ]
-        lib.seams_voronoi_get_view.restype = ctypes.c_int
-        lib.seams_voronoi_destroy.argtypes = [ctypes.c_void_p]
-        self._view_type = View
-        lib.seams_last_error.restype = ctypes.c_char_p
-        sys = lib.seams_system_create()
-        if not sys:
-            raise RuntimeError("seams_system_create failed")
-        rc = lib.seams_system_read(sys, str(path).encode(), 1, -1)
-        if rc != 0:
-            err = lib.seams_last_error()
-            text = err.decode() if err else str(rc)
-            lib.seams_system_destroy(sys)
-            raise RuntimeError(text)
-        self._lib = lib
-        self._sys = sys
-        self._cells = []
-        cells = ctypes.c_void_p()
-        rc = lib.seams_voronoi_find(sys, 0.0, ctypes.byref(cells))
-        if rc != 0:
-            err = lib.seams_last_error()
-            text = err.decode() if err else str(rc)
-            raise RuntimeError(text)
-        view = View()
-        rc = lib.seams_voronoi_get_view(cells, ctypes.byref(view))
-        if rc != 0 or view.n_sites == 0:
-            raise RuntimeError("seams_voronoi_get_view failed")
-        lib.seams_voronoi_destroy(cells)
+    def track_find(self, fixture):
+        import statistics
+        import tempfile
 
-    def time_find(self, fixture):
-        import ctypes
-
-        cells = ctypes.c_void_p()
-        rc = self._lib.seams_voronoi_find(self._sys, 0.0, ctypes.byref(cells))
-        if cells:
-            self._cells.append(cells)
-        if rc != 0:
-            err = self._lib.seams_last_error()
-            text = err.decode() if err else str(rc)
-            raise RuntimeError(text)
-
-    def teardown(self, fixture):
-        lib = getattr(self, "_lib", None)
-        for cells in getattr(self, "_cells", []):
-            lib.seams_voronoi_destroy(cells)
-        self._cells = []
-        sys = getattr(self, "_sys", None)
-        if lib is not None and sys:
-            lib.seams_system_destroy(sys)
-            self._sys = None
+        with tempfile.NamedTemporaryFile("r", suffix=".txt") as raw:
+            command = [str(self._driver), str(self._path), "--frames", "1"]
+            command += ["--reps", str(SAMPLES), "--raw", raw.name]
+            subprocess.run(command, check=True, capture_output=True)
+            rows = [line.split() for line in raw.read().splitlines()[1:]]
+        return statistics.median(float(row[4]) for row in rows)
 
 
-Voronoi.time_find.repeat = SAMPLES
-Voronoi.time_find.number = 1
-Voronoi.time_find.warmup_time = 0
+Voronoi.track_find.unit = "seconds"
 
 
 class FacetWeights:
