@@ -2,9 +2,9 @@
 <link rel="icon" type="image/svg+xml" href="{{ pathto('_static/dseams/favicon.svg', 1) }}">
 <link rel="apple-touch-icon" href="{{ pathto('_static/dseams/apple-touch-icon.png', 1) }}">
 <!-- Antics analytics -->
-<script defer src="https://antics-api.turtletech.us/antics.js" data-errors="true"></script>
+<script defer src="https://antics-api.turtletech.us/antics.js" data-token="6d5b9864e87d42bebc7049859f9515d0" data-errors="true"></script>
 <script>window.antics=window.antics||{event:function(){}};document.addEventListener('click',function(e){var a=e.target.closest('a');if(a&&a.hostname&&a.hostname!==location.hostname)antics.event('Outbound Link',{url:a.href});});</script>
-<script defer src="https://snapper.turtletech.us/sembr.js"></script>
+<script defer src="https://snapper.turtletech.us/sembr.js" data-sembr-engine="wasm"></script>
 {%- if dseams_title %}
 <meta name="robots" content="{{ dseams_robots|e }}">
 <meta name="twitter:title" content="{{ dseams_title|e }}">
