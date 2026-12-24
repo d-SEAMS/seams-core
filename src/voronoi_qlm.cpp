@@ -233,6 +233,8 @@ constexpr double kRadiusGrowthFactor = 1.5;
   hi2 = std::max(std::max(buf[0], buf[1]), std::max(buf[2], buf[3]));
   _mm256_store_pd(buf, maxR);
   nrad = std::max(std::max(buf[0], buf[1]), std::max(buf[2], buf[3]));
+}
+
 // Four shell distances at a time, then the kept-cell hull.
 // The squared distance is summed as the scalar caller sums it.
 // A plane the kept cell already misses is left out of the hits.
@@ -1305,9 +1307,6 @@ private:
       x[i] = x0;
       y[i] = y0;
       z[i] = z0;
-    }
-  }
-      first[hole] = key;
     }
   }
 
@@ -4364,14 +4363,11 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                                   siteY, siteZ, imgX, imgY, imgZ);
             std::size_t applied = disp.size();
             bool openBox = clipper.hasBoxFace();
-            double limit = openBox ? rowSearchSq : 4.0 * clipper.radiusSquared();
+            // A plane past the vertex ball cannot cut a live vertex.
+            // That includes a vertex that still lies on the seeding cube.
+            double limit = std::min(rowSearchSq, 4.0 * clipper.radiusSquared());
             SearchBounds hullNow = clipper.bounds();
             for (const OrthoGrid::BinRef &bin : bins) {
-              const bool openBox = clipper.hasBoxFace();
-              // A plane past the vertex ball cannot cut a live vertex.
-              // That includes a vertex that still lies on the seeding cube.
-              const double limit =
-                  std::min(rowSearchSq, 4.0 * clipper.radiusSquared());
               if (bin.near2 > limit) {
                 // The closest point of this bin lies past the vertex ball.
                 // Every later bin is farther.
@@ -4427,7 +4423,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 clipper.clip(disp, applied);
                 applied = disp.size();
                 openBox = clipper.hasBoxFace();
-                limit = openBox ? rowSearchSq : 4.0 * clipper.radiusSquared();
+                limit = std::min(rowSearchSq, 4.0 * clipper.radiusSquared());
                 hullNow = clipper.bounds();
               }
             }
