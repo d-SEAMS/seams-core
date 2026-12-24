@@ -2999,7 +2999,6 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             const double siteY = xyz[3 * site + 1];
             const double siteZ = xyz[3 * site + 2];
             std::size_t applied = firstNew;
-            constexpr std::size_t kShellBatch = 12;
             const bool flatBox = longestEdge > 2.0 * shortestEdge;
             for (const OrthoGrid::BinRef &bin : bins) {
               const bool openBox = clipper.hasBoxFace();
@@ -3030,16 +3029,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                                  append(neighbour, delta, {sx, sy, sz});
                                }
                              });
-              // A few bins share one clip.
-              // Each clip rebuilds and orders its plane list.
-              if (disp.size() - applied >= kShellBatch) {
+              // Clip each bin before the next bin is admitted.
+              // The next bin then sees the shrunk cell.
+              if (disp.size() > applied) {
                 clipper.clip(disp, applied);
                 applied = disp.size();
               }
-            }
-            if (disp.size() > applied) {
-              clipper.clip(disp, applied);
-              applied = disp.size();
             }
           }
           const auto certifiedNow = [&]() {
