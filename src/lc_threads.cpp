@@ -440,27 +440,33 @@ int statCpu(const char *stat) {
   return -1;
 }
 
-bool allowedCpu(int cpu) {
-  for (int i = 0; i < gAllowedN; ++i) {
-    if (gAllowed[i] == cpu) {
-      return true;
-    }
-  }
-  return false;
+bool cpuIn(const cpu_set_t &cpus, int cpu) {
+  return cpu >= 0 && cpu < CPU_SETSIZE && CPU_ISSET(cpu, &cpus);
 }
 
-// Runnable threads of other processes on the allowed cpus.
+cpu_set_t allowedSet() {
+  cpu_set_t cpus;
+  CPU_ZERO(&cpus);
+  for (int i = 0; i < gAllowedN; ++i) {
+    if (gAllowed[i] >= 0 && gAllowed[i] < CPU_SETSIZE) {
+      CPU_SET(gAllowed[i], &cpus);
+    }
+  }
+  return cpus;
+}
+
+// Runnable threads of other processes on cpus.
 // procs_running counts the whole machine.
 // A four-cpu taskset would then see load outside its mask.
 // The result is -1 when /proc cannot be listed.
-int othersOnAllowed() {
+int othersOnCpus(const cpu_set_t &cpus) {
   DIR *proc = opendir("/proc");
   if (proc == nullptr) {
     return -1;
   }
   const int self = static_cast<int>(getpid());
   int others = 0;
-  char path[512];
+  char path[640];
   char buf[1024];
   while (const dirent *ent = readdir(proc)) {
     if (ent->d_name[0] < '1' || ent->d_name[0] > '9') {
@@ -488,7 +494,7 @@ int othersOnAllowed() {
         continue;
       }
       const int cpu = statCpu(buf);
-      if (cpu >= 0 && allowedCpu(cpu)) {
+      if (cpuIn(cpus, cpu)) {
         ++others;
       }
     }
@@ -498,13 +504,12 @@ int othersOnAllowed() {
   return others;
 }
 
-// othersOnAllowed, the lower of two looks.
-int othersOnAllowedSteady() {
-  int others = othersOnAllowed();
+// othersOnCpus, the lower of two looks.
+int othersOnCpusSteady(const cpu_set_t &cpus, int others) {
   if (others <= 0) {
     return others;
   }
-  const int again = othersOnAllowed();
+  const int again = othersOnCpus(cpus);
   if (again >= 0 && again < others) {
     others = again;
   }
@@ -561,14 +566,15 @@ void choosePlan(int width) {
     // Only a look that would narrow a full team is taken again, so a
     // crowded process does not sleep on the timed call that looks.
     // The count is the other runnable threads on the allowed cpus.
-    int others = othersOnAllowed();
+    const cpu_set_t allowed = allowedSet();
+    int others = othersOnCpus(allowed);
     if (others < 0) {
       others = othersRunning();
       if (others > 0 && !gCrowded) {
         others = othersSteady(others);
       }
     } else if (others > 0 && !gCrowded) {
-      others = othersOnAllowedSteady();
+      others = othersOnCpusSteady(allowed, others);
     }
     gCrowded = others > 0;
     // Other runnable threads hold half the mask or more. A worker tied to
@@ -840,8 +846,8 @@ bool placementHeld() {
 
 // Cpus' worth of load other processes put on teamCpus(), or -1 where it
 // cannot be read or the caller has a single cpu. The first look counts
-// their runnable threads (othersSteady); later looks average over at
-// least 0.1 s.
+// their runnable threads on those cpus.
+// Later looks average over at least 0.1 s.
 static double othersLoad(int &ncpu) {
 #ifdef __linux__
   static std::mutex lock;
@@ -866,7 +872,13 @@ static double othersLoad(int &ncpu) {
     if (looked) {
       others = std::max(0.0, (busy - lastBusy) - (own - lastOwn)) / (now - lastAt);
     } else {
-      others = static_cast<double>(othersSteady(othersRunning()));
+      int counted = othersOnCpus(cpus);
+      if (counted < 0) {
+        counted = othersSteady(othersRunning());
+      } else if (counted > 0) {
+        counted = othersOnCpusSteady(cpus, counted);
+      }
+      others = static_cast<double>(std::max(0, counted));
       looked = true;
     }
     lastAt = now;
