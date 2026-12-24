@@ -110,6 +110,92 @@ constexpr double kRadiusGrowthFactor = 1.5;
   }
   return kept;
 }
+
+// Four shell distances at a time, then the kept-cell hull.
+// The squared distance is summed as the scalar caller sums it.
+// A plane the kept cell already misses is left out of the hits.
+[[gnu::target("avx2,fma")]] int orthoShellHull4(
+    const double *xs, const double *ys, const double *zs, const int *ids,
+    int span,
+    double siteX, double siteY, double siteZ, double xShift, double yShift,
+    double zShift, double inner2, double outer2,
+    const double *lower, const double *upper, double ulp,
+    int *hitId, double *hitX, double *hitY, double *hitZ, int hitCap) {
+  const __m256d sx = _mm256_set1_pd(siteX - xShift);
+  const __m256d sy = _mm256_set1_pd(siteY - yShift);
+  const __m256d sz = _mm256_set1_pd(siteZ - zShift);
+  const __m256d lo = _mm256_set1_pd(inner2);
+  const __m256d hi = _mm256_set1_pd(outer2);
+  const __m256d zero = _mm256_setzero_pd();
+  const __m256d half = _mm256_set1_pd(0.5);
+  const __m256d absMask =
+      _mm256_castsi256_pd(_mm256_set1_epi64x(0x7fffffffffffffffLL));
+  const __m256d lx0 = _mm256_set1_pd(lower[0]);
+  const __m256d ly0 = _mm256_set1_pd(lower[1]);
+  const __m256d lz0 = _mm256_set1_pd(lower[2]);
+  const __m256d ux0 = _mm256_set1_pd(upper[0]);
+  const __m256d uy0 = _mm256_set1_pd(upper[1]);
+  const __m256d uz0 = _mm256_set1_pd(upper[2]);
+  const __m256d eps = _mm256_set1_pd(ulp);
+  int kept = 0;
+  int i = 0;
+  for (; i + 4 <= span; i += 4) {
+    const __m256d vx = _mm256_sub_pd(sx, _mm256_loadu_pd(xs + i));
+    const __m256d vy = _mm256_sub_pd(sy, _mm256_loadu_pd(ys + i));
+    const __m256d vz = _mm256_sub_pd(sz, _mm256_loadu_pd(zs + i));
+    const __m256d d2 =
+        _mm256_fmadd_pd(vx, vx, _mm256_fmadd_pd(vy, vy, _mm256_mul_pd(vz, vz)));
+    const __m256d inside = _mm256_and_pd(_mm256_cmp_pd(d2, lo, _CMP_GT_OQ),
+                                         _mm256_cmp_pd(d2, hi, _CMP_LE_OQ));
+    int mask = _mm256_movemask_pd(inside);
+    if (mask == 0) {
+      continue;
+    }
+    const __m256d qx = _mm256_mul_pd(vx, vx);
+    const __m256d qy = _mm256_mul_pd(vy, vy);
+    const __m256d qz = _mm256_mul_pd(vz, vz);
+    const __m256d squared = _mm256_add_pd(_mm256_add_pd(qx, qy), qz);
+    const __m256d supx =
+        _mm256_blendv_pd(lx0, ux0, _mm256_cmp_pd(vx, zero, _CMP_GE_OQ));
+    const __m256d supy =
+        _mm256_blendv_pd(ly0, uy0, _mm256_cmp_pd(vy, zero, _CMP_GE_OQ));
+    const __m256d supz =
+        _mm256_blendv_pd(lz0, uz0, _mm256_cmp_pd(vz, zero, _CMP_GE_OQ));
+    const __m256d rhs = _mm256_mul_pd(half, squared);
+    const __m256d px = _mm256_mul_pd(vx, supx);
+    const __m256d py = _mm256_mul_pd(vy, supy);
+    const __m256d pz = _mm256_mul_pd(vz, supz);
+    const __m256d scale = _mm256_add_pd(
+        _mm256_add_pd(_mm256_add_pd(rhs, _mm256_and_pd(px, absMask)),
+                      _mm256_and_pd(py, absMask)),
+        _mm256_and_pd(pz, absMask));
+    const __m256d support = _mm256_add_pd(_mm256_add_pd(px, py), pz);
+    const __m256d limit = _mm256_sub_pd(rhs, _mm256_mul_pd(eps, scale));
+    const __m256d miss = _mm256_cmp_pd(support, limit, _CMP_LT_OQ);
+    mask &= ~_mm256_movemask_pd(miss) & 0xf;
+    if (mask == 0) {
+      continue;
+    }
+    alignas(32) double lx[4], ly[4], lz[4];
+    _mm256_store_pd(lx, vx);
+    _mm256_store_pd(ly, vy);
+    _mm256_store_pd(lz, vz);
+    for (int lane = 0; lane < 4; ++lane) {
+      if ((mask & (1 << lane)) == 0) {
+        continue;
+      }
+      if (kept >= hitCap) {
+        return kept;
+      }
+      hitId[kept] = ids[i + lane];
+      hitX[kept] = lx[lane];
+      hitY[kept] = ly[lane];
+      hitZ[kept] = lz[lane];
+      ++kept;
+    }
+  }
+  return kept;
+}
 #endif
 
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
@@ -2383,7 +2469,11 @@ struct OrthoGrid {
 
   template <typename Visit>
   void emit(const BinRef &bin, double siteX, double siteY, double siteZ,
-            double inner2, double outer2, Visit &&accept) const {
+            double inner2, double outer2, Visit &&accept,
+            const SearchBounds *keptHull = nullptr) const {
+#if !(defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)))
+    (void)keptHull;
+#endif
     const double xShift = static_cast<double>(bin.sx) * length[0];
     const double yShift = static_cast<double>(bin.sy) * length[1];
     const double zShift = static_cast<double>(bin.sz) * length[2];
@@ -2399,13 +2489,23 @@ struct OrthoGrid {
       // One buffer collects the hits.
       int hitId[64];
       double hitX[64], hitY[64], hitZ[64];
+      const double ulp =
+          kPlaneComparisonUlps * std::numeric_limits<double>::epsilon();
       while (slot + 4 <= span) {
         const int chunk = std::min(64, span - slot);
         const int aligned = chunk - (chunk % 4);
         const int kept =
-            orthoShell4(xs + slot, ys + slot, zs + slot, id + slot, aligned,
-                        siteX, siteY, siteZ, xShift, yShift, zShift, inner2,
-                        outer2, hitId, hitX, hitY, hitZ, 64);
+            keptHull != nullptr
+                ? orthoShellHull4(xs + slot, ys + slot, zs + slot, id + slot,
+                                  aligned, siteX, siteY, siteZ, xShift, yShift,
+                                  zShift, inner2, outer2,
+                                  keptHull->lower.data(),
+                                  keptHull->upper.data(), ulp, hitId, hitX,
+                                  hitY, hitZ, 64)
+                : orthoShell4(xs + slot, ys + slot, zs + slot, id + slot,
+                              aligned, siteX, siteY, siteZ, xShift, yShift,
+                              zShift, inner2, outer2, hitId, hitX, hitY, hitZ,
+                              64);
         for (int k = 0; k < kept; ++k) {
           accept(hitId[k], hitX[k], hitY[k], hitZ[k], bin.sx, bin.sy, bin.sz);
         }
@@ -3008,6 +3108,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 break;
               }
               const double scanOuter = std::min(rowSearchSq, limit);
+              const SearchBounds *keptHull =
+                  hint.active.empty() ? nullptr : &hint.bounds;
               orthoGrid.emit(bin, siteX, siteY, siteZ, shellLowerSq, scanOuter,
                              [&](int neighbour, double vx, double vy, double vz,
                                  int sx, int sy, int sz) {
@@ -3018,7 +3120,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                                    !hint.bounds.misses(delta, squared)) {
                                  append(neighbour, delta, {sx, sy, sz});
                                }
-                             });
+                             },
+                             keptHull);
               // Clip each bin before the next bin is admitted.
               // The next bin then sees the shrunk cell.
               if (disp.size() > applied) {
