@@ -35,6 +35,10 @@ meson setup build -Dwith_plumed=enabled
 meson compile -C build
 #+end_src
 
+On macOS the plugin is ~libSeamsPlumed.dylib~. An input file with
+~LOAD FILE=./libSeamsPlumed.so~ works there as well, because PLUMED
+replaces the suffix with that of the platform.
+
 ~SEAMS~ components are ~seams.q6~ (mean local q6), ~seams.ice~ (cubic
 fraction), ~seams.ring~ (fraction of atoms on a primitive six-ring),
 ~seams.hexagonal~ (hexagonal count), and ~seams.six~ (six-ring count).
