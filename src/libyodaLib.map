@@ -1,0 +1,9 @@
+/* libyodaLib links Rust archives, and each of them carries Rust's standard
+   library. Those symbols are private to this library. _R starts the
+   current names; the legacy names end in h and 16 hexadecimal digits.
+   Every other symbol keeps the visibility it was compiled with. */
+{
+  local:
+    _R*;
+    _ZN*17h[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]E;
+};

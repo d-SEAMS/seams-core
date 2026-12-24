@@ -2802,6 +2802,17 @@ if get_option('with_tests')
     ],
     depends: [seams_api_lib],
     timeout: 60)
+  if yds_hides_rust and get_option('default_library') != 'static'
+    test(
+      'rust_symbols',
+      find_program('python3', required: true),
+      args: [
+        meson.project_source_root() / 'tests' / 'rust_symbols.py',
+        ydslib.full_path(),
+      ],
+      depends: [ydslib],
+      timeout: 60)
+  endif
   test(
     'capi_symbols_selftest',
     find_program('python3', required: true),
