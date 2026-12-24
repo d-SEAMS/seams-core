@@ -87,7 +87,9 @@ TEST_CASE("a move under half the skin keeps prism, cage-label and equator on the
 }
 
 // Prism stacks, cage labels and the equatorial count are state clauses.
-// The state gradient matches a central difference.
+// The state is the product of the three clause logistics.
+// An ignored clause changes that product.
+// Its gradient matches a central difference.
 TEST_CASE("prism, cage-label and equator clauses form a state with a matching gradient",
           "[smooth_cv][public]") {
   seams_system *sys = seams_system_create();
@@ -102,19 +104,25 @@ TEST_CASE("prism, cage-label and equator clauses form a state with a matching gr
   REQUIRE(seams_cv_rebuild(cv, sys, 0, nullptr, 0, 0.4) == SEAMS_OK);
   const int kinds[] = {SEAMS_CV_PRISM_STACKS, SEAMS_CV_CAGE_LABEL, SEAMS_CV_EQUATOR_COUNT};
   const int args[] = {0, SEAMS_CAGE_HEX, 0};
+  double product = 1.0;
   for (int i = 0; i < 3; ++i) {
     double v = 0.0;
     REQUIRE(seams_cv_value(cv, sys, kinds[i], args[i], &v, nullptr, 0) == SEAMS_OK);
     // Half a width below the value, so the logistic is on its slope.
     const double centre = v - 0.5;
     REQUIRE(seams_cv_state_clause(cv, 0, kinds[i], args[i], centre, 1.0, 1) == SEAMS_OK);
+    product *= 1.0 / (1.0 + std::exp(-(v - centre) / 1.0));
   }
   const size_t dim = 3 * n;
   std::vector<double> grad(dim);
   double chi = -1.0;
   REQUIRE(seams_cv_value(cv, sys, SEAMS_CV_STATE, 0, &chi, grad.data(), dim) == SEAMS_OK);
+  std::fprintf(stderr, "state clause chi %.17g product %.17g\n", chi, product);
   REQUIRE(chi > 0.0);
   REQUIRE(chi < 1.0);
+  // Dropping any one clause leaves a product of two logistics.
+  // That product differs from this one by a factor near 1.6.
+  REQUIRE(std::abs(chi - product) < 1.0e-12 * (1.0 + std::abs(product)));
   for (size_t k = 0; k < dim; k += 37) {
     const double h = 1.0e-5;
     std::vector<double> moved = xyz;
