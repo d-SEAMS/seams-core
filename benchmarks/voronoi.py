@@ -182,13 +182,13 @@ class OvitoVoronoi:
     params = FIXTURES
 
     def setup(self, fixture):
-        import ctypes
         import warnings
 
         _pin()
-        egl = Path(sys.prefix) / "lib" / "libEGL.so.1"
-        if egl.is_file():
-            ctypes.CDLL(str(egl), mode=ctypes.RTLD_GLOBAL)
+        sys.path.insert(0, str(ROOT / "bench"))
+        from voronoi_h2h import prepare_ovito
+
+        prepare_ovito()
         warnings.filterwarnings("ignore", message=".*OVITO.*PyPI")
         try:
             from ovito.data import DataCollection

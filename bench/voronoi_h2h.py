@@ -55,6 +55,126 @@ THREAD_ENV = {
     "OPENBLAS_NUM_THREADS": "1",
     "OVITO_THREAD_COUNT": "1",
 }
+# OVITO 3.18 includes the libraries Qt asks for.
+# It skips a bundled copy when the same file exists on the host.
+# The European Environment for Scientific Software Installations
+# interpreter does not search that directory.
+# The load then stops on libGL, libglib or libsystemd.
+# The GL family has to come from one side.
+# A host libGL beside a bundled libEGL mixes libGLdispatch.
+# The import fails.
+_OVITO_GL = {
+    "libGLdispatch.so.0",
+    "libGLX.so.0",
+    "libGL.so.1",
+    "libEGL.so.1",
+    "libOpenGL.so.0",
+}
+_OVITO_LIBC = {
+    "libc.so.6",
+    "libm.so.6",
+    "libdl.so.2",
+    "libpthread.so.0",
+    "librt.so.1",
+    "libresolv.so.2",
+    "ld-linux-x86-64.so.2",
+}
+
+
+def _ovito_soname(error: OSError) -> str:
+    head = str(error).split(":", 1)[0].strip()
+    if head.startswith("lib") and ".so" in head:
+        return head
+    return ""
+
+
+def _ovito_lib_dirs() -> list[Path]:
+    """Prefix libraries first, then the host directories the linker skips."""
+    roots = [sys.prefix, os.environ.get("CONDA_PREFIX", "")]
+    roots.append(str(ROOT / ".pixi" / "envs" / "default"))
+    dirs: list[Path] = []
+    for root in roots:
+        if not root:
+            continue
+        lib = Path(root) / "lib"
+        if lib.is_dir() and lib not in dirs:
+            dirs.append(lib)
+    machine = os.uname().machine
+    for raw in (f"/usr/lib/{machine}-linux-gnu", f"/lib/{machine}-linux-gnu"):
+        path = Path(raw)
+        if path.is_dir() and path not in dirs:
+            dirs.append(path)
+    return dirs
+
+
+def _ovito_bundle() -> Path | None:
+    """The bundled system libraries, without importing OVITO."""
+    for entry in sys.path:
+        bundle = Path(entry) / "ovito" / "plugins" / "syslibs"
+        if (bundle / "libGL.so.1").is_file():
+            return bundle
+    return None
+
+
+def _linker_has(soname: str) -> bool:
+    """Whether this interpreter can open soname. The probe is a child."""
+    script = "import ctypes, sys\nctypes.CDLL(sys.argv[1], mode=ctypes.RTLD_LOCAL)\n"
+    done = subprocess.run(
+        [sys.executable, "-c", script, soname],
+        capture_output=True,
+        check=False,
+    )
+    return done.returncode == 0
+
+
+def _map_library(path: Path, bundle: Path, dirs: list[Path], depth: int = 0) -> bool:
+    """Open path. A missing dependency is opened by absolute path first."""
+    import ctypes
+
+    try:
+        ctypes.CDLL(os.fspath(path), mode=ctypes.RTLD_LOCAL)
+        return True
+    except OSError as error:
+        if depth >= 8:
+            return False
+        soname = _ovito_soname(error)
+        if not soname or soname in _OVITO_LIBC:
+            return False
+        dep = bundle / soname
+        if soname not in _OVITO_GL and not dep.exists():
+            dep = next((item / soname for item in dirs if (item / soname).exists()), None)
+        if dep is None or not dep.exists() or dep.resolve() == path.resolve():
+            return False
+        if not _map_library(dep, bundle, dirs, depth + 1):
+            return False
+        return _map_library(path, bundle, dirs, depth + 1)
+
+
+def prepare_ovito() -> None:
+    """Open the libraries Qt needs. LD_LIBRARY_PATH stays unset."""
+    import ctypes
+
+    bundle = _ovito_bundle()
+    # A linker that already opens libGL can use OVITO's own choice.
+    # Forcing the bundle on top of that loads a second libGLdispatch.
+    if bundle is not None and not _linker_has("libGL.so.1"):
+        dirs = _ovito_lib_dirs()
+        pending = [path for path in bundle.iterdir() if path.is_file() or path.is_symlink()]
+        for _ in range(len(pending) + 1):
+            failed: list[Path] = []
+            moved = False
+            for path in pending:
+                if _map_library(path, bundle, dirs):
+                    moved = True
+                else:
+                    failed.append(path)
+            pending = failed
+            if not pending or not moved:
+                break
+        return
+    egl = Path(sys.prefix) / "lib" / "libEGL.so.1"
+    if egl.is_file():
+        ctypes.CDLL(os.fspath(egl), mode=ctypes.RTLD_GLOBAL)
 
 
 def read_dump(path: Path, stride: int, limit: int) -> dict[str, np.ndarray]:
@@ -129,11 +249,9 @@ def freud_pass(frames: dict[str, np.ndarray], raw) -> tuple[float, float]:
 
 
 def ovito_pass(frames: dict[str, np.ndarray], raw) -> tuple[float, float]:
-    import ctypes
     import warnings
 
-    # The OVITO wheel needs libEGL from the environment, and LD_LIBRARY_PATH stays unset.
-    ctypes.CDLL(str(Path(sys.prefix) / "lib" / "libEGL.so.1"), mode=ctypes.RTLD_GLOBAL)
+    prepare_ovito()
     warnings.filterwarnings("ignore", message=".*OVITO.*PyPI")
     from ovito.data import DataCollection
     from ovito.modifiers import VoronoiAnalysisModifier
