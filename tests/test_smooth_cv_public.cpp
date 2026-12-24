@@ -40,14 +40,16 @@ TEST_CASE("interface skins keep the four public collective variables", "[smooth_
   seams_system_destroy(sys);
 }
 
-// Move one atom by less than skin / 2 after a rebuild.
+// Move every atom by less than skin / 2 after a rebuild.
 // Read the prism stacks, cage labels and equatorial counts.
+// Those values are all nonzero on this nucleation frame.
+// The move must change each value.
 // Each must equal a fresh rebuild at the moved positions.
 TEST_CASE("a move under half the skin keeps prism, cage-label and equator on the held topology",
           "[smooth_cv][public]") {
   seams_system *sys = seams_system_create();
   REQUIRE(sys != nullptr);
-  REQUIRE(seams_system_read(sys, "traj/interface_f0.lammpstrj", 1, -1) == SEAMS_OK);
+  REQUIRE(seams_system_read(sys, "traj/nucleation_f1.lammpstrj", 1, -1) == SEAMS_OK);
   size_t n = 0;
   REQUIRE(seams_system_natoms(sys, &n) == SEAMS_OK);
   std::vector<double> xyz(3 * n);
@@ -58,8 +60,14 @@ TEST_CASE("a move under half the skin keeps prism, cage-label and equator on the
   seams_cv *held = nullptr;
   REQUIRE(seams_cv_create(0.3, 2.6, 6, 12, 3.0, 3.5, 6, &held) == SEAMS_OK);
   REQUIRE(seams_cv_rebuild(held, sys, 0, nullptr, 0, 0.4) == SEAMS_OK);
+  double before[5] = {};
+  for (int i = 0; i < 5; ++i) {
+    REQUIRE(seams_cv_value(held, sys, kinds[i], args[i], &before[i], nullptr, 0) == SEAMS_OK);
+  }
   // 0.19 < 0.4 / 2: every atom has moved less than half the skin.
-  xyz[3 * 5] += 0.19;
+  for (size_t a = 0; a < n; ++a) {
+    xyz[3 * a] += a % 2 == 0 ? 0.19 : -0.19;
+  }
   REQUIRE(seams_system_set_positions(sys, xyz.data(), n, nullptr, 0) == SEAMS_OK);
   int stale = -1;
   REQUIRE(seams_cv_needs_rebuild(held, sys, &stale) == SEAMS_OK);
@@ -73,6 +81,7 @@ TEST_CASE("a move under half the skin keeps prism, cage-label and equator on the
     REQUIRE(seams_cv_value(held, sys, kinds[i], args[i], &kept, nullptr, 0) == SEAMS_OK);
     REQUIRE(seams_cv_value(fresh, sys, kinds[i], args[i], &rebuilt, nullptr, 0) == SEAMS_OK);
     REQUIRE(std::isfinite(kept));
+    REQUIRE(kept != before[i]);
     REQUIRE(kept == rebuilt);
   }
   seams_cv_destroy(fresh);
