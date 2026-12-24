@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_registry_claims import check_registry_pages
+from check_registry_claims import INDEX_FILES, check_registry_pages, scanned_registry_pages
 from registry_claims import RegistryError, claims
 
 
@@ -71,6 +71,35 @@ class RegistryClaimsSelfTest(unittest.TestCase):
             list(claims("luarocks install dseams . Load it")),
             [("luarocks", "dseams", "*")],
         )
+
+    def test_link_to_a_registry_page_is_a_claim(self):
+        for link, claim in (
+            ("https://pypi.org/project/pydseamslib/", ("pip", "pydseamslib", "*")),
+            ("https://anaconda.org/conda-forge/eigen", ("conda", "eigen", "*")),
+            ("https://crates.io/crates/dseams", ("cargo", "dseams", "*")),
+            ("https://luarocks.org/modules/haozeke/dseams", ("luarocks", "dseams", "*")),
+        ):
+            for text in (f"[![b](badge.svg)]({link})", f"[[{link}][the package]]", f"See {link}."):
+                with self.subTest(text=text):
+                    self.assertEqual(list(claims(text)), [claim])
+
+    def test_badge_of_an_unpublished_package_is_an_error(self):
+        page = self._make_page("[![v](badge.svg)](https://anaconda.org/conda-forge/absent)")
+        errors, _files, claim_count, _packages = check_registry_pages(
+            [(page, "README.md")], resolve_versions=lambda manager, package: set()
+        )
+        self.assertEqual(claim_count, 1)
+        self.assertEqual(
+            errors, ["README.md:1: unpublished install claim: conda absent *"]
+        )
+
+    def test_index_files_are_read(self):
+        missing = {"README.md", "llms.txt", *INDEX_FILES}
+        for _path, rel, _text in scanned_registry_pages():
+            missing.discard(rel)
+            if not missing:
+                break
+        self.assertFalse(missing)
 
     def test_local_pip_install_is_not_a_registry_claim(self):
         self.assertEqual(list(claims("Build the wheel with `pip install .`.")), [])

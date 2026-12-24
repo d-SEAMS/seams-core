@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared install-claim parser and live package-registry lookups."""
+"""Shared parser of package claims and live package-registry lookups."""
 
 from __future__ import annotations
 
@@ -125,9 +125,26 @@ def live_versions(manager: str, package: str) -> set[str]:
     raise RegistryError(f"unsupported package manager: {manager}")
 
 
+# A link to a registry page says that the package is on that registry.
+REGISTRY_PAGES = (
+    ("pip", re.compile(r"https?://pypi\.org/project/([A-Za-z0-9_.-]+)")),
+    ("conda", re.compile(r"https?://anaconda\.org/conda-forge/([A-Za-z0-9_.-]+)")),
+    ("cargo", re.compile(r"https?://crates\.io/crates/([A-Za-z0-9_.-]+)")),
+    ("luarocks", re.compile(r"https?://luarocks\.org/modules/[^/\s]+/([A-Za-z0-9_.-]+)")),
+)
+
+
 def claims(line: str):
-    """Yield (manager, package, version) install claims found in one line."""
+    """Yield (manager, package, version) claims found in one line.
+
+    A claim is an install command or a link to the registry page of a
+    package.
+    """
     plain = line.replace("~", "").replace("`", "")
+
+    for manager, page in REGISTRY_PAGES:
+        for match in page.finditer(plain):
+            yield manager, match.group(1).rstrip(".,;:"), "*"
 
     for match in re.finditer(
         r"\bpip(?:3)?\s+install(?:\s+-\S+)*\s+['\"]?([A-Za-z0-9_.-]+)"
