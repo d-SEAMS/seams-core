@@ -109,12 +109,10 @@ dependencies = [
     BuildDependency(PackageSpec(; name="Eigen_jll", version="3.4")),
     # 1.1.2 has riscv64 builds. Julia 1.10 ships 1.0.5.
     Dependency("CompilerSupportLibraries_jll", v"1.1.2"; platforms=filter(!Sys.isbsd, platforms), compat="1.0.5"),
-    # libomp must not be older than the compiler, LLVM 17.
-    Dependency("LLVMOpenMP_jll"; platforms=filter(Sys.isbsd, platforms), compat="17.0.6, 18, 19, 20, 21, 22, 23"),
+    # Clang 19 and later call __kmpc_dispatch_deinit, which older libomp lacks.
+    Dependency("LLVMOpenMP_jll"; platforms=filter(Sys.isbsd, platforms), compat="19.1.7, 20, 21, 22, 23"),
 ]
 
-# C++20 (<numbers>, <span>, std::from_chars on integers) needs GCC 12 and,
-# on macOS, LLVM 17.
+# std::atomic::wait and the AMX intrinsics need GCC 11.
 build_tarballs(ARGS, name, version, sources, script, platforms, products, dependencies;
-               julia_compat="1.10", compilers=[:c, :rust], preferred_gcc_version=v"12",
-               preferred_llvm_version=v"17")
+               julia_compat="1.10", compilers=[:c, :rust], preferred_gcc_version=v"11")
