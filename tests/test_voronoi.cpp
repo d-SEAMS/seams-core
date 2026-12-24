@@ -578,6 +578,24 @@ TEST_CASE("Elongated vacuum slabs and single-site boxes match the full covering 
   }
 }
 
+TEST_CASE("A thick ice slab with a vacuum gap fills the periodic box",
+          "[voronoi]") {
+  Cloud cloud;
+  cloud = sinp::readLammpsTrj("traj/ice1h.lammpstrj", 1, cloud);
+  cloud.box[2] *= 3.0;
+  const double boxVolume = cloud.box[0] * cloud.box[1] * cloud.box[2];
+  for (const double seed : {2.0, 40.0}) {
+    const auto cells = chill::voronoiCells(cloud, seed);
+    REQUIRE(cells.size() == cloud.pts.size());
+    double sum = 0.0;
+    for (const auto &cell : cells) {
+      REQUIRE(cell.certified);
+      sum += cell.volume;
+    }
+    REQUIRE(std::abs(sum - boxVolume) <= 1e-8 * boxVolume);
+  }
+}
+
 TEST_CASE("Multi-vertex degenerate cut and repeated calls keep exact cells", "[voronoi]") {
   // Site 0 is bounded by z in [-1, 1], x >= -1, y in [-3, 3], and two oblique
   // planes x +- 2y <= 10 (distance sqrt(80) ~ 8.944), producing vertices at

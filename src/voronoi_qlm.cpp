@@ -2231,7 +2231,10 @@ struct OrthoGrid {
                         siteX, siteY, siteZ, xShift, yShift, zShift, inner2,
                         outer2, hitId, hitX, hitY, hitZ, 64);
         for (int k = 0; k < kept; ++k) {
-          accept(hitId[k], hitX[k], hitY[k], hitZ[k], bin.sx, bin.sy, bin.sz);
+          const double squared =
+              hitX[k] * hitX[k] + hitY[k] * hitY[k] + hitZ[k] * hitZ[k];
+          accept(hitId[k], hitX[k], hitY[k], hitZ[k], squared, bin.sx, bin.sy,
+                 bin.sz);
         }
         slot += aligned;
       }
@@ -2245,7 +2248,7 @@ struct OrthoGrid {
       if (squared <= inner2 || squared > outer2) {
         continue;
       }
-      accept(id[slot], vx, vy, vz, bin.sx, bin.sy, bin.sz);
+      accept(id[slot], vx, vy, vz, squared, bin.sx, bin.sy, bin.sz);
     }
   }
 
@@ -2627,10 +2630,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               } else {
                 orthoGrid.visit(
                     static_cast<int>(site), xyz.data(), lowerSq, rowSearchSq,
-                    [&](int neighbour, double vx, double vy, double vz, int sx,
-                        int sy, int sz) {
+                    [&](int neighbour, double vx, double vy, double vz,
+                        double squared, int sx, int sy, int sz) {
                       const Vec3 delta{vx, vy, vz};
-                      const double squared = vx * vx + vy * vy + vz * vz;
                       if (hint.active.empty() ||
                           !hint.bounds.misses(delta, squared)) {
                         append(neighbour, delta, {sx, sy, sz});
@@ -2834,10 +2836,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               const double scanOuter = std::min(rowSearchSq, limit);
               orthoGrid.emit(bin, siteX, siteY, siteZ, shellLowerSq, scanOuter,
                              [&](int neighbour, double vx, double vy, double vz,
-                                 int sx, int sy, int sz) {
+                                 double squared, int sx, int sy, int sz) {
                                const Vec3 delta{vx, vy, vz};
-                               const double squared =
-                                   vx * vx + vy * vy + vz * vz;
                                if (hint.active.empty() ||
                                    !hint.bounds.misses(delta, squared)) {
                                  append(neighbour, delta, {sx, sy, sz});
@@ -2986,6 +2986,86 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 clipper.clip(disp, 0);
               } else {
                 clipper.clip(disp, nearEnd);
+              }
+            }
+            // The base list holds only the images inside the search ball.
+            // A vacuum copy of a site outside that ball can still cut.
+            const std::size_t sweepFrom = disp.size();
+            const double sweepLimit = 4.0 * clipper.radiusSquared() *
+                (1.0 + kPlaneComparisonUlps * std::numeric_limits<double>::epsilon());
+            const SearchBounds sweepHull = clipper.bounds();
+            const bool sweepOpen = clipper.hasBoxFace();
+            const auto sweepVacuum = [&](int neighbour, const Vec3 &extra,
+                                         const std::array<int, 3> &image) {
+              const double reach = dot(extra, extra);
+              if (!(reach > 0.0) || reach > sweepLimit) {
+                return;
+              }
+              if (!sweepOpen && sweepHull.misses(extra, reach)) {
+                return;
+              }
+              for (std::size_t t = 0; t < disp.size(); ++t) {
+                if (who[t] != neighbour) {
+                  continue;
+                }
+                const Vec3 gap{disp[t][0] - extra[0], disp[t][1] - extra[1],
+                               disp[t][2] - extra[2]};
+                if (dot(gap, gap) <= 1e-18 * (reach + 1.0)) {
+                  return;
+                }
+              }
+              append(neighbour, extra, image);
+            };
+            if (orthoRows) {
+              orthoGrid.visit(
+                  static_cast<int>(site), xyz.data(), -1.0, sweepLimit,
+                  [&](int neighbour, double vx, double vy, double vz,
+                      double squared, int sx, int sy, int sz) {
+                    const std::array<int, 3> image{sx, sy, sz};
+                    if (!hasVacuumShift(image)) {
+                      return;
+                    }
+                    (void)squared;
+                    sweepVacuum(neighbour, Vec3{vx, vy, vz}, image);
+                  });
+            } else {
+              for (int neighbour = 0; neighbour < static_cast<int>(result.size());
+                   ++neighbour) {
+                const auto other = 3 * static_cast<std::size_t>(neighbour);
+                const auto here = 3 * site;
+                Vec3 base{xyz[here] - xyz[other], xyz[here + 1] - xyz[other + 1],
+                          xyz[here + 2] - xyz[other + 2]};
+                std::array<int, 3> baseShift{0, 0, 0};
+                for (int axis = 0; axis < 3; ++axis) {
+                  const auto a = static_cast<std::size_t>(axis);
+                  const double turns = std::round(base[a] / edge[axis]);
+                  baseShift[a] = static_cast<int>(turns);
+                  base[a] -= turns * edge[axis];
+                }
+                for (int s0 = lo0; s0 <= hi0; ++s0) {
+                  for (int s1 = lo1; s1 <= hi1; ++s1) {
+                    for (int s2 = lo2; s2 <= hi2; ++s2) {
+                      if (s0 == 0 && s1 == 0 && s2 == 0) {
+                        continue;
+                      }
+                      const Vec3 extra{
+                          base[0] - static_cast<double>(s0) * edge[0],
+                          base[1] - static_cast<double>(s1) * edge[1],
+                          base[2] - static_cast<double>(s2) * edge[2]};
+                      sweepVacuum(neighbour, extra,
+                                  {baseShift[0] + s0, baseShift[1] + s1,
+                                   baseShift[2] + s2});
+                    }
+                  }
+                }
+              }
+            }
+            if (disp.size() > sweepFrom) {
+              if (!clipper.canContinue()) {
+                clipper.reseed();
+                clipper.clip(disp, 0);
+              } else {
+                clipper.clip(disp, sweepFrom);
               }
             }
           } else if (!stageShell) {
