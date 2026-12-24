@@ -948,9 +948,11 @@ public:
     // A marginal plane sorts the planes still waiting.
     // The polygon mesh can then resume on a distance prefix.
     constexpr int kBands = 64;
+    constexpr int kSmallBatch = 24;
     int bandOf[kBands + 1] = {};
     double bandMin[kBands];
     bool banded = false;
+    bool partialBatch = false;
     if (norder <= 1) {
       // Single plane needs no ordering.
     } else if (norder <= 16) {
@@ -964,9 +966,18 @@ public:
         }
         order[static_cast<std::size_t>(j + 1)] = key;
       }
-    } else if (norder < kBands) {
+    } else if (norder <= kSmallBatch) {
       std::sort(order.begin(),
                 order.begin() + static_cast<std::ptrdiff_t>(norder));
+    } else if (norder < kBands) {
+      // The nearest 24 planes are a complete distance prefix.
+      // Sorting that prefix and the in-ball tail matches a full sort.
+      std::nth_element(order.begin(),
+                       order.begin() + static_cast<std::ptrdiff_t>(kSmallBatch),
+                       order.begin() + static_cast<std::ptrdiff_t>(norder));
+      std::sort(order.begin(),
+                order.begin() + static_cast<std::ptrdiff_t>(kSmallBatch));
+      partialBatch = true;
     } else {
       double lo = std::numeric_limits<double>::infinity();
       double hi = 0.0;
@@ -1047,10 +1058,38 @@ public:
           break;
         }
       }
+    } else if (partialBatch) {
+      status = applyPlanesScalar(displacements, 0, kSmallBatch, true);
+      if (status == 1) {
+        std::sort(order.begin() + static_cast<std::ptrdiff_t>(kSmallBatch),
+                  order.begin() + static_cast<std::ptrdiff_t>(norder));
+      } else if (status == 0) {
+        const double limitSq = 4.0 * radiusSq;
+        auto *ord = order.data();
+        if (ord[kSmallBatch - 1].first <= limitSq &&
+            ord[kSmallBatch].first <= limitSq) {
+          int tail = kSmallBatch;
+          for (int i = kSmallBatch; i < norder; ++i) {
+            if (ord[i].first <= limitSq) {
+              if (i != tail) {
+                std::swap(ord[i], ord[tail]);
+              }
+              ++tail;
+            }
+          }
+          std::sort(order.begin() + static_cast<std::ptrdiff_t>(kSmallBatch),
+                    order.begin() + static_cast<std::ptrdiff_t>(tail));
+          status = applyPlanesScalar(displacements, kSmallBatch, tail, true);
+          if (status == 1 && tail < norder) {
+            std::sort(order.begin() + static_cast<std::ptrdiff_t>(tail),
+                      order.begin() + static_cast<std::ptrdiff_t>(norder));
+          }
+        }
+      }
     } else {
       status = applyPlanesScalar(displacements, 0, norder, true);
     }
-    markFlat();
+    // Each cut refreshes the hull, so the trailing vertex scan is idle.
     return status;
   }
 
@@ -1366,42 +1405,6 @@ private:
     const double big = std::max(ex, std::max(ey, ez));
     const double small = std::min(ex, std::min(ey, ez));
     return small > 0.0 && big > 2.5 * small;
-  }
-
-  void markFlat() {
-    bool any = false;
-    double lo0 = 0.0;
-    double lo1 = 0.0;
-    double lo2 = 0.0;
-    double hi0 = 0.0;
-    double hi1 = 0.0;
-    double hi2 = 0.0;
-    for (int i = 0; i < nv; ++i) {
-      if (deg[i] < 3) {
-        continue;
-      }
-      const double px = x[i];
-      const double py = y[i];
-      const double pz = z[i];
-      if (!any) {
-        lo0 = hi0 = px;
-        lo1 = hi1 = py;
-        lo2 = hi2 = pz;
-        any = true;
-      } else {
-        lo0 = std::min(lo0, px);
-        lo1 = std::min(lo1, py);
-        lo2 = std::min(lo2, pz);
-        hi0 = std::max(hi0, px);
-        hi1 = std::max(hi1, py);
-        hi2 = std::max(hi2, pz);
-      }
-    }
-    if (any) {
-      hull.lower = {lo0, lo1, lo2};
-      hull.upper = {hi0, hi1, hi2};
-    }
-    elongated = hullIsLong();
   }
 
   int applyCap(int generator, int oldCount, int seedOut, bool marginal) {
@@ -3942,6 +3945,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
         std::vector<int> vacHead;
         std::vector<int> vacNext;
         std::uint32_t vacGen = 0;
+        IndexedCellClipper localClip;
       };
       thread_local Scratch scratchStore;
       TlsSlot<Scratch> scratchSlot(scratchStore);
@@ -3953,7 +3957,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       auto &areas = scratchSlot.get().areas;
       auto &measuredFaces = scratchSlot.get().measuredFaces;
       auto &measuredVerts = scratchSlot.get().measuredVerts;
-      IndexedCellClipper localClip;
+      auto &localClip = scratchSlot.get().localClip;
       if (disp.capacity() < 64) {
         disp.reserve(64);
         who.reserve(64);
