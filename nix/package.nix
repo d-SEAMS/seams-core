@@ -135,7 +135,7 @@ let
       patches = lib.filter (patch: patch != "") (lib.splitString ", " (field "diff_files"));
     };
   wraps = lib.mapAttrs wrapSource {
-    linkcell = "sha256-3OHwl/eVW/DyLMuracdiV8oN2DtnHIQlFMaESYcOuu4=";
+    linkcell = "sha256-NGS0Zir9fmdsfBm4FV9UPIq8bgVDILJxV9fKtkI0Vas=";
     minimage = "sha256-W+Aps+ySNde9eVsyXTjDk55zF1geXpYf5ZlxVcw6jzY=";
     rgsafemath = "sha256-i/MYLdFMgS4vn1N7NrMw1nTnXVr0AoJmIvm/A9aFxl4=";
     vesin = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
@@ -204,7 +204,7 @@ let
   };
   linkcellCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.linkcell.src;
-    hash = "sha256-iGrTF2pQWURLL0HNMqZnO+iP5suJy4Kf1vc7E3YgWlU=";
+    hash = "sha256-ASREcLidM3655nngut0jLb8eX6q8Qs0Jzy1Fm3BlOLA=";
   };
   minimageCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.minimage.src;
