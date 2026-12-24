@@ -1,7 +1,7 @@
 [wrap-git]
 url = https://github.com/lode-org/minimage.git
 # Annotated tag v0.3.7.
-revision = eae8e823545b5cfd6c10708e4564c7d23b55f7bc
+revision = e9e819eb85203a7bce110704e020dec8e0fe21a7
 depth = 1
 
 [provide]

@@ -135,8 +135,8 @@ let
       patches = lib.filter (patch: patch != "") (lib.splitString ", " (field "diff_files"));
     };
   wraps = lib.mapAttrs wrapSource {
-    linkcell = "sha256-NGS0Zir9fmdsfBm4FV9UPIq8bgVDILJxV9fKtkI0Vas=";
-    minimage = "sha256-W+Aps+ySNde9eVsyXTjDk55zF1geXpYf5ZlxVcw6jzY=";
+    linkcell = "sha256-BHkfmmSe0C3xr+vAx8MH4HhJxsLWK642JuxiJx+qfDo=";
+    minimage = "sha256-BxdvPm098z53We93p1E1ZuDJ6wrdBtuopprupSsz6/Y=";
     rgsafemath = "sha256-LcC+SVH5jb+Qhso1/i7IxOIdOOY79uWZZQUmjPOnOZs=";
     vesin = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
   };
@@ -200,7 +200,7 @@ let
   };
   minimageSrc = fetchzip {
     url = "https://github.com/lode-org/minimage/archive/refs/tags/v0.3.7.tar.gz";
-    hash = "sha256-W+Aps+ySNde9eVsyXTjDk55zF1geXpYf5ZlxVcw6jzY=";
+    hash = "sha256-BxdvPm098z53We93p1E1ZuDJ6wrdBtuopprupSsz6/Y=";
   };
   linkcellSrc = fetchzip {
     url = "https://github.com/d-SEAMS/linkcell/archive/refs/tags/v0.8.10.tar.gz";
@@ -220,11 +220,11 @@ let
   };
   linkcellCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.linkcell.src;
-    hash = "sha256-ASREcLidM3655nngut0jLb8eX6q8Qs0Jzy1Fm3BlOLA=";
+    hash = "sha256-X6MejqYNXNGkyBgoIEcqDi8opq1j5p7blBTDC2dXR2w=";
   };
   minimageCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.minimage.src;
-    hash = "sha256-nBIHliFQKiz7vFR5M2CD3ooJW9PwzQ27eZ7dPYqMyJE=";
+    hash = "sha256-W3fRIY0uHafIuWX9xNTVVFHsm7MR+a7v7HNRWS4nZjI=";
   };
   cargoHome = runCommand "seams-cargo-home" { } ''
     mkdir -p "$out/source-registry-0"
