@@ -645,6 +645,9 @@ public:
   int clip(const std::vector<Vec3> &displacements, std::size_t first) {
     resumeAt = -1;
     norder = 0;
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+    avx2Sides = edgeAvx2();
+#endif
     if (failed || nv <= 0) {
       return -1;
     }
@@ -1042,7 +1045,7 @@ private:
     // Live vertices occupy 0..nv after every successful cut, so this dot
     // product has no holes and no per-vertex call.
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-    if (edgeAvx2()) {
+    if (avx2Sides) {
       seedOut = edgeSides4(x, y, z, side, oldCount, nx, ny, nz, rhs, tolerance, marginal);
       outside = seedOut >= 0;
     } else
@@ -1523,6 +1526,9 @@ private:
   double radiusSq = 0.0;
   bool failed = false;
   bool elongated = false;
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+  bool avx2Sides = false;
+#endif
   int norder = 0;
   int resumeAt = -1;
   SearchBounds hull;
@@ -2925,6 +2931,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             const double siteY = xyz[3 * site + 1];
             const double siteZ = xyz[3 * site + 2];
             std::size_t applied = firstNew;
+            constexpr std::size_t kShellBatch = 12;
             for (const OrthoGrid::BinRef &bin : bins) {
               const bool openBox = clipper.hasBoxFace();
               const double limit =
@@ -2949,10 +2956,16 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                                  append(neighbour, delta, {sx, sy, sz});
                                }
                              });
-              if (disp.size() > applied) {
+              // A few bins share one clip.
+              // Each clip rebuilds and orders its plane list.
+              if (disp.size() - applied >= kShellBatch) {
                 clipper.clip(disp, applied);
                 applied = disp.size();
               }
+            }
+            if (disp.size() > applied) {
+              clipper.clip(disp, applied);
+              applied = disp.size();
             }
           }
           const auto certifiedNow = [&]() {
