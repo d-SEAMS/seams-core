@@ -1613,7 +1613,7 @@ public:
     elongated = false;
     edgeLive = true;
     edge.reset(hx, hy, hz);
-    loadCube();
+    // The polygon mesh loads its cube when it takes the cell.
   }
 
   // The coordinate clipper restarts from this cube.
