@@ -71,7 +71,7 @@ jobs:
           path: libseams-prefix.tar.gz
           retention-days: 3
 
-  # The oldest GCC the install page names, with the options of the Julia
+  # The oldest GCC series the install page names, with the options of the Julia
   # recipe, so an option the engine renames fails here as well.
   oldest-gcc:
     runs-on: ubuntu-24.04
