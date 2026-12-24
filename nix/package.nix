@@ -200,7 +200,7 @@ let
   };
   minimageSrc = fetchzip {
     url = "https://github.com/lode-org/minimage/archive/refs/tags/v0.3.7.tar.gz";
-    hash = "sha256-BxdvPm098z53We93p1E1ZuDJ6wrdBtuopprupSsz6/Y=";
+    hash = "sha256-NUVKxwmRb6gtmpxLx5YTW03m2UEDieugkNk9i4B8JUY=";
   };
   linkcellSrc = fetchzip {
     url = "https://github.com/d-SEAMS/linkcell/archive/refs/tags/v0.8.10.tar.gz";
