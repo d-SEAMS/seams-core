@@ -136,9 +136,9 @@ Cage labels (~SEAMS_CV_CAGE_LABEL~) read those candidates.
 Equatorial counts (~SEAMS_CV_EQUATOR_COUNT~) read those candidates.
 Those three values match a fresh rebuild inside half the skin.
 The cell and the atom types stay unchanged across that span.
-Between rebuilds the variable is
-the same polynomial, so it is as smooth as \(s\); across a rebuild the
-value does not change, because both lists give the full polynomial. The
+Between rebuilds the variable is the
+same polynomial, so it is as smooth as \(s\); across a rebuild the value
+does not change, because both lists give the full polynomial. The
 minimum-image distance is smooth while \(d_{max} + \text{skin}\) is
 below half the narrowest cell width, which ~seams_cv_rebuild()~ requires
 (~SEAMS_ERR_BOX~ otherwise).
