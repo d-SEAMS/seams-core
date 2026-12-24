@@ -102,9 +102,10 @@ def main(argv):
     libname = libs[0].name
 
     pkg_config = help_mod.pkg_config_program()
-    # Conda's pkg-config drops the staged include when a sysroot is set.
-    # The compile line then has no -I, and seams.h is not found.
-    # Name the staged prefix and do not set a sysroot.
+    # pkg-config drops an -I whose path CPATH or C_INCLUDE_PATH lists.
+    # It compares that path before it adds the sysroot.
+    # <prefix>/include on CPATH therefore drops the staged include.
+    # Name the staged prefix and set no sysroot.
     # examples/c/check_installed.py does the same.
     installed = stage / Path(help_mod.prefix_of(build)).relative_to("/")
     pc_env = dict(env)
@@ -124,7 +125,6 @@ def main(argv):
         binaries.append((family, binary))
     run_examples("pkg-config", binaries, run_env, source, search, help_mod, libname)
 
-    installed = stage / Path(help_mod.prefix_of(build)).relative_to("/")
     cmake_build = work / "cmake"
     subprocess.check_call(
         [
