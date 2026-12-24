@@ -84,8 +84,9 @@ constexpr double kRadiusGrowthFactor = 1.5;
     const __m256d vx = _mm256_sub_pd(sx, _mm256_loadu_pd(xs + i));
     const __m256d vy = _mm256_sub_pd(sy, _mm256_loadu_pd(ys + i));
     const __m256d vz = _mm256_sub_pd(sz, _mm256_loadu_pd(zs + i));
-    const __m256d d2 =
-        _mm256_fmadd_pd(vx, vx, _mm256_fmadd_pd(vy, vy, _mm256_mul_pd(vz, vz)));
+    const __m256d d2 = _mm256_add_pd(
+        _mm256_add_pd(_mm256_mul_pd(vx, vx), _mm256_mul_pd(vy, vy)),
+        _mm256_mul_pd(vz, vz));
     const __m256d inside = _mm256_and_pd(_mm256_cmp_pd(d2, lo, _CMP_GT_OQ),
                                          _mm256_cmp_pd(d2, hi, _CMP_LE_OQ));
     int mask = _mm256_movemask_pd(inside);
@@ -300,18 +301,16 @@ constexpr double kRadiusGrowthFactor = 1.5;
     const __m256d vx = _mm256_sub_pd(sx, _mm256_loadu_pd(xs + i));
     const __m256d vy = _mm256_sub_pd(sy, _mm256_loadu_pd(ys + i));
     const __m256d vz = _mm256_sub_pd(sz, _mm256_loadu_pd(zs + i));
-    const __m256d d2 =
-        _mm256_fmadd_pd(vx, vx, _mm256_fmadd_pd(vy, vy, _mm256_mul_pd(vz, vz)));
+    const __m256d d2 = _mm256_add_pd(
+        _mm256_add_pd(_mm256_mul_pd(vx, vx), _mm256_mul_pd(vy, vy)),
+        _mm256_mul_pd(vz, vz));
     const __m256d inside = _mm256_and_pd(_mm256_cmp_pd(d2, lo, _CMP_GT_OQ),
                                          _mm256_cmp_pd(d2, hi, _CMP_LE_OQ));
     int mask = _mm256_movemask_pd(inside);
     if (mask == 0) {
       continue;
     }
-    const __m256d qx = _mm256_mul_pd(vx, vx);
-    const __m256d qy = _mm256_mul_pd(vy, vy);
-    const __m256d qz = _mm256_mul_pd(vz, vz);
-    const __m256d squared = _mm256_add_pd(_mm256_add_pd(qx, qy), qz);
+    const __m256d squared = d2;
     const __m256d supx =
         _mm256_blendv_pd(lx0, ux0, _mm256_cmp_pd(vx, zero, _CMP_GE_OQ));
     const __m256d supy =
