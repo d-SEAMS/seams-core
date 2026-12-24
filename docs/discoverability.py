@@ -57,7 +57,7 @@ ROHIT = {
     ],
 }
 ID_OK = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
-_LLMS = None
+_MANUAL_MAP = None
 _GIT_TIME = {}
 _HEAD_TIME = None
 
@@ -116,20 +116,20 @@ def clip(text, limit=155):
     return window.rstrip()
 
 
-def _llms():
-    global _LLMS
-    if _LLMS is None:
-        path = ROOT / "scripts" / "gen_llms_txt.py"
-        spec = importlib.util.spec_from_file_location("gen_llms_txt", path)
+def _manual_map():
+    global _MANUAL_MAP
+    if _MANUAL_MAP is None:
+        path = ROOT / "scripts" / "gen_manual_map.py"
+        spec = importlib.util.spec_from_file_location("gen_manual_map", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        _LLMS = module
-    return _LLMS
+        _MANUAL_MAP = module
+    return _MANUAL_MAP
 
 
 def page_summary(pagename):
     """First sentence of the page source, or the project summary."""
-    module = _llms()
+    module = _manual_map()
     path = module.source_of(pagename)
     if path is not None:
         _title, summary = module.title_and_paragraph(path)
@@ -155,7 +155,7 @@ def _at_least(text, title):
 
 def describe_page(pagename, title, doctree):
     """A page-specific description. Shared boilerplate keeps the page title."""
-    module = _llms()
+    module = _manual_map()
     generic = clip(module.SUMMARY)
     specific = ""
     source = page_summary(pagename)
@@ -243,7 +243,7 @@ def json_ld(pagename, title, description):
             {
                 "@type": "SoftwareSourceCode",
                 "name": "d-SEAMS",
-                "description": clip(_llms().SUMMARY, 300),
+                "description": clip(_manual_map().SUMMARY, 300),
                 "version": version,
                 "license": LICENSE,
                 "codeRepository": REPO,
@@ -707,7 +707,7 @@ def docname_from_loc(loc):
 
 def lastmod_for(loc):
     docname = docname_from_loc(loc)
-    source = _llms().source_of(docname) if docname else None
+    source = _manual_map().source_of(docname) if docname else None
     found = _git_time(source) if source is not None else None
     if found:
         return found
@@ -793,7 +793,7 @@ def not_found_html():
 
 
 def _captions():
-    module = _llms()
+    module = _manual_map()
     found = {}
     for path in sorted(module.ORG.rglob("*.org")):
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -898,8 +898,8 @@ def _on_page(app, pagename, templatename, context, doctree):
     out.write_text(page_markdown(doctree, pagename, plain), encoding="utf-8")
 
 
-def _llms_full(outdir):
-    text = _llms().render()
+def _one_file_manual(outdir):
+    text = _manual_map().render()
     parts = ["<!-- Generated from the Markdown twins. Prefer llms.txt, then one page. -->", ""]
     seen = set()
     for match in re.finditer(r"\((https://docs\.dseams\.info/[^)\s]+\.md)\)", text):
@@ -941,7 +941,7 @@ def write_manual_for_linkcheck(directory):
     """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    module = _llms()
+    module = _manual_map()
     seen = set()
     for match in re.finditer(
         r"\((https://docs\.dseams\.info/[^)\s]+\.md)\)", module.render()
@@ -961,7 +961,7 @@ def write_manual_for_linkcheck(directory):
             "<!-- {} -->\n\n{}\n".format(url, source.read_text(encoding="utf-8").rstrip()),
             encoding="utf-8",
         )
-    _llms_full(directory)
+    _one_file_manual(directory)
     manual = directory / "llms-full.txt"
     problems = full_manual_problems(manual.read_text(encoding="utf-8"))
     if problems:
@@ -978,7 +978,7 @@ def _on_linkcheck_uri(app, uri):
         return None
     cached = getattr(_on_linkcheck_uri, "path", None)
     if cached is None:
-        manual = write_manual_for_linkcheck(ROOT / "docs" / ".cache" / "llms-linkcheck")
+        manual = write_manual_for_linkcheck(ROOT / "docs" / ".cache" / "one-file-manual")
         cached = str(manual.resolve())
         _on_linkcheck_uri.path = cached
     return cached
@@ -993,7 +993,7 @@ def _on_finished(app, exception):
     (static / "og-dseams.png").write_bytes(social_png())
     (out / "robots.txt").write_text(robots_txt(), encoding="utf-8")
     (out / "404.html").write_text(not_found_html(), encoding="utf-8")
-    _llms_full(out)
+    _one_file_manual(out)
     sitemap = out / "sitemap.xml"
     if sitemap.is_file():
         stamp_sitemap(sitemap, lastmod_for)

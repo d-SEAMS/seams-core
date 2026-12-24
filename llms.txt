@@ -142,7 +142,7 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 - [Data Formats](https://docs.dseams.info/reference/data-formats.md): seams and the C++ readers share one suffix table.
 - [walk_compare](https://docs.dseams.info/reference/walk-compare.md): tests/walk_compare walks a LAMMPS dump and prints one row per frame.
 - [API map](https://docs.dseams.info/reference/api.md): Lookup for the C++ identifiers in src/include/internal.
-- [Nix flake](https://docs.dseams.info/reference/nix.md): The flake builds libyodaLib and the seams CLI with Meson. It does not build Python or Lua. There are no overlays.
+- [Nix flake](https://docs.dseams.info/reference/nix.md): The flake builds libyodaLib and the seams CLI with Meson. It does not install the Python or the Lua binding, and it exports no overlay.
 - [One task on every front](https://docs.dseams.info/reference/cross-language.md): The task is CHILL+ on frame 1 of input/traj/mW_cubic.lammpstrj, LAMMPS type 1.
 - [Glossary](https://docs.dseams.info/reference/glossary.md)
 - [2.14.3 release notes](https://docs.dseams.info/reference/release-2.14.md): These notes describe the user-visible changes since d-SEAMS 2.13.0.

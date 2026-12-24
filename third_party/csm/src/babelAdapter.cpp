@@ -1,3 +1,5 @@
+// Changed by the d-SEAMS developers on 2026-11-18: writeMolecule prints the
+// molecule through a format string.
 #include <iostream>
 #include <sstream>
 
