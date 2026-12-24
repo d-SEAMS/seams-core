@@ -777,8 +777,9 @@ public:
 
 private:
   static constexpr int kMaxV = 160;
-  // A generic Voronoi vertex meets three faces. One spare slot covers a
-  // single on-plane split; a higher degree hands the cell to the polygon mesh.
+  // A generic Voronoi vertex meets three faces.
+  // One spare slot covers a single on-plane split.
+  // A higher degree hands the cell to the polygon mesh.
   static constexpr int kMaxDeg = 4;
   static constexpr int kBoxFace = -1;
   struct Vertex {
@@ -1104,8 +1105,8 @@ private:
     v[inV].to[closeSlot] = cp;
     v[inV].bk[closeSlot] = cs;
     v[inV].face[closeSlot] = generator;
-    // A convex cut meets the mesh in one cycle. The walk above returns
-    // false when that cycle does not collect every outside edge.
+    // A convex cut meets the mesh in one cycle.
+    // Reaching this return means that cycle collected every outside edge.
     return 1;
   }
 
@@ -1207,8 +1208,8 @@ private:
     v[cp].bk[cs] = 0;
     v[first].to[0] = cp;
     v[first].bk[0] = cs;
-    // A convex cut meets the mesh in one cycle. The walk above returns
-    // false when that cycle does not collect every outside edge.
+    // A convex cut meets the mesh in one cycle.
+    // Reaching this return means that cycle collected every outside edge.
     return true;
   }
 
@@ -2467,8 +2468,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                   if (s0 == 0 && s1 == 0 && s2 == 0) {
                     continue;
                   }
-                  // The stored plane is already the base image. Subtracting the
-                  // vacuum lattice vector is that plane's periodic copy.
+                  // The stored plane is the base image.
+                  // Subtracting the vacuum vector yields its periodic copy.
                   const Vec3 extra{local[0] - static_cast<double>(s0) * edge[0],
                                    local[1] - static_cast<double>(s1) * edge[1],
                                    local[2] - static_cast<double>(s2) * edge[2]};
@@ -2619,7 +2620,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
           hint.priorCutoffSq = 0.0;
           hint.searchedSq = bounded ? 0.0 : rowSearchSq;
           hint.active.clear();
-          // A closed cell keeps its mesh and the next pass adds the outer shell.
+          // A closed cell keeps its mesh.
+          // The next pass adds the outer shell.
           // A flat cell that still shows a seeding face widens that cube.
           const bool flat = clipper.selectiveReject();
           const bool keepCell = !bounded && outerCell && clipper.canContinue();
