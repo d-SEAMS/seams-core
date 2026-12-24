@@ -1,6 +1,7 @@
+/* Changed by the d-SEAMS developers on 2026-12-24: stdlib.h declares calloc
+ * and free, and macOS has no malloc.h. */
 #include <stdlib.h>
 #include <math.h>
-#include <malloc.h>
 #include <stdio.h>
 #include "externs.h"
 
