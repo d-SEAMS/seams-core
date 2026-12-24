@@ -767,8 +767,14 @@ public:
     double bandMin[kBands];
     bool banded = false;
     if (norder < kBands) {
-      std::sort(order.begin(),
-                order.begin() + static_cast<std::ptrdiff_t>(norder));
+      // Sixteen planes are ordered by insertion.
+      // A longer list uses std::sort.
+      if (norder <= 16) {
+        sortByDistance(order.data(), norder);
+      } else {
+        std::sort(order.begin(),
+                  order.begin() + static_cast<std::ptrdiff_t>(norder));
+      }
     } else {
       double lo = std::numeric_limits<double>::infinity();
       double hi = 0.0;
@@ -1113,6 +1119,19 @@ private:
   };
 
   static int cycle(int slot, int deg) { return slot + 1 == deg ? 0 : slot + 1; }
+
+  // Distance is the first key and the plane index is the second.
+  static void sortByDistance(std::pair<double, int> *first, int count) {
+    for (int i = 1; i < count; ++i) {
+      const auto key = first[i];
+      int hole = i;
+      while (hole > 0 && key < first[hole - 1]) {
+        first[hole] = first[hole - 1];
+        --hole;
+      }
+      first[hole] = key;
+    }
+  }
 
   [[nodiscard]] bool hullIsLong() const {
     const double ex = hull.upper[0] - hull.lower[0];
