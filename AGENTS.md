@@ -75,7 +75,7 @@ Tests to know by name:
 | `docs_snippet_<page>` | Every C, C++ and Python block on that docs page |
 | `docs_check`, `docs_api_coverage`, `docs_c_symbols` | Every C and C++ symbol is documented with an example |
 | `release_versions`, `release_versions_selftest` | Release metadata and its parser |
-| `docs_llms_txt` | `llms.txt` matches `scripts/gen_llms_txt.py` |
+| `docs_manual_map` | `llms.txt` matches `scripts/gen_manual_map.py` |
 | `docs_video_tapes` | The recording tapes whose sources live here replay and match `recorded.txt` |
 
 The Python snippets in the docs import `pydseams` from the
@@ -108,7 +108,7 @@ copies of those pages are generated. `pixi run -e docs docbld` builds the
 site. After adding, renaming or retitling a page, regenerate `llms.txt`:
 
 ```bash
-python3 scripts/gen_llms_txt.py
+python3 scripts/gen_manual_map.py
 ```
 
 ## Commits and changelog
