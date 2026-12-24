@@ -632,6 +632,7 @@ void choosePlan(int width) {
     // Only a look that would narrow a full team is taken again, so a
     // crowded process does not sleep on the timed call that looks.
     // The count is the other runnable threads on the allowed cpus.
+    // When /proc cannot be listed, it is the machine-wide thread count.
     const cpu_set_t allowed = allowedSet();
     int others = othersOnCpus(allowed);
     if (others < 0) {
@@ -910,9 +911,10 @@ bool placementHeld() {
 #endif
 }
 
-// Cpus' worth of load other processes put on teamCpus(), or -1 where it
-// cannot be read or the caller has a single cpu. The first look counts
-// their runnable threads on those cpus.
+// Load other processes put on teamCpus(), or -1 where it cannot be read
+// or the caller has a single cpu.
+// The first look counts their runnable threads on those cpus.
+// When /proc cannot be listed, that look uses the machine-wide thread count.
 // Later looks average over at least 0.1 s.
 static double othersLoad(int &ncpu) {
 #ifdef __linux__
