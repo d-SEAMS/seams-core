@@ -143,16 +143,16 @@ let
   bindingSources = {
     PydSEAMSlib = bindingSource "PydSEAMSlib" "23b5f1dced85a56de8fff7331936d3c1252ceb98"
       "sha256-qNX9pI/eBacK3ejJGAA8T6DS1/JQBQ1WyyVHSwws6KA=";
-    "Dseams.jl" = bindingSource "Dseams.jl" "24bd4e4d28956fc69a0bf69a86e36145505e7ffe"
-      "sha256-ZbwL/Qd00IZ1PJ9PrC9vkwRzjg2PaSXPamd5TfbqgtY=";
-    dseams-r = bindingSource "dseams-r" "25dfa13e1b1542d88ac768ecd053ebcfe10c72da"
-      "sha256-3KF4IwNGnHCEfGOfCvyMTj2KvdRYk4k4V4ITZ1b7kRk=";
-    dseams-rs = bindingSource "dseams-rs" "c462541512940a3101485a0f731cd1b3e6883fcd"
-      "sha256-Iedu4qlFRDMX0roxTwBxoaX5cLotkIpkaVThLidee+o=";
-    dseams-fortran = bindingSource "dseams-fortran" "aafd4b85440c616338e2831ba3bdcdf64e16b2d2"
-      "sha256-RwV+wyDaKDcQYIXeG1YRUNomcU8LrjBFgvYNvvIm8v0=";
-    yodaStruct = bindingSource "yodaStruct" "79b6daa1ec74f37451765f537a0d0c37407380fe"
-      "sha256-TlC4TAI3LQB95G1+oZRdChp7L+hHWjRWi9mBonnqdg0=";
+    "Dseams.jl" = bindingSource "Dseams.jl" "29f168ad664096bb78eb12d014f16525e7a78985"
+      "sha256-LgKWWXBhdhz0XpzfGE5BWzLjZfwvyeS3AMNcaHIe+lY=";
+    dseams-r = bindingSource "dseams-r" "51ee95363be438c8fd2eaf879919492b1c187ee8"
+      "sha256-NbqOi/EAEXq70PsPNG/52kGdXMeBrKhsGNZVFYk6nNc=";
+    dseams-rs = bindingSource "dseams-rs" "57a7e1eced64501b29495047c2176cd2d08d992c"
+      "sha256-g+wMRJWUoj1VCJlzlic5+7hVkIZCbcSx9rSdyhnku1k=";
+    dseams-fortran = bindingSource "dseams-fortran" "d52874be2147bbfd7956123dc4b2bf7f2833d918"
+      "sha256-zotSvhJiotzHPCzltn5yxThC3XXrAXi1zkLk9VAhqck=";
+    yodaStruct = bindingSource "yodaStruct" "322ab91135e76af2817acbcd0e7f40a709c92f88"
+      "sha256-gCCto9dsYoM4a61ADNSfkBQ/yLKvEtmyANMmJtLwqEk=";
   };
   # freud needs parsnip. The wheel's distribution name is parsnip_cif.
   py = python3.override {
@@ -206,22 +206,6 @@ let
   chemfilesArchive = fetchurl {
     url = "https://github.com/chemfiles/chemfiles/archive/refs/tags/0.10.4.tar.gz";
     hash = "sha256-uCMt2q4pU1OCdJgoOKpsLfh9MA9+L4DpLBcVgeBjJbo=";
-  };
-  minimageSrc = fetchzip {
-    url = "https://github.com/lode-org/minimage/archive/refs/tags/v0.3.7.tar.gz";
-    hash = "sha256-vr9AK4GIX1wqSxk3pUKpvJ8O6lO+/uA7guXsxvE1y6g=";
-  };
-  linkcellSrc = fetchzip {
-    url = "https://github.com/d-SEAMS/linkcell/archive/refs/tags/v0.8.10.tar.gz";
-    hash = "sha256-PbE29gKSPFCef9B/1F34lL0GmHBv1gQkyn3ypdwVmGA=";
-  };
-  vesinSrc = fetchzip {
-    url = "https://github.com/Luthaf/vesin/archive/refs/tags/v0.5.7.tar.gz";
-    hash = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
-  };
-  rgsafemathSrc = fetchzip {
-    url = "https://github.com/OmniPotentRPC/rgsafemath/archive/refs/tags/v0.13.0.tar.gz";
-    hash = "sha256-VqfPZPhmEIroWrFsLAuFgjkP8GcwV7kQt0qQr643rZI=";
   };
   rgsafemathCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.rgsafemath.src;
