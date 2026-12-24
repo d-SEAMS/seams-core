@@ -58,18 +58,30 @@ class FaceVertices {
  public:
   static constexpr std::size_t inlineCap = 12;
 
-  FaceVertices() = default;
-  FaceVertices(const FaceVertices &) = default;
-  FaceVertices &operator=(const FaceVertices &) = default;
+  // Unused inline slots are not part of the face.
+  // Copies touch only the live prefix, so those slots stay unread.
+  FaceVertices() {}
+  FaceVertices(const FaceVertices &other) : n_(other.n_), heap_(other.heap_) {
+    copy_live(other);
+  }
+  FaceVertices &operator=(const FaceVertices &other) {
+    if (this != &other) {
+      n_ = other.n_;
+      heap_ = other.heap_;
+      copy_live(other);
+    }
+    return *this;
+  }
   FaceVertices(FaceVertices &&other) noexcept
-      : inline_(other.inline_), n_(other.n_), heap_(std::move(other.heap_)) {
+      : n_(other.n_), heap_(std::move(other.heap_)) {
+    copy_live(other);
     other.n_ = 0;
   }
   FaceVertices &operator=(FaceVertices &&other) noexcept {
     if (this != &other) {
-      inline_ = other.inline_;
       n_ = other.n_;
       heap_ = std::move(other.heap_);
+      copy_live(other);
       other.n_ = 0;
     }
     return *this;
@@ -99,6 +111,20 @@ class FaceVertices {
     }
   }
 
+  // Replace the polygon with n points stored in order.
+  void assign_n(const std::array<double, 3> *src, std::size_t n) {
+    heap_.clear();
+    if (n <= inlineCap) {
+      for (std::size_t i = 0; i < n; ++i) {
+        inline_[i] = src[i];
+      }
+      n_ = static_cast<std::uint8_t>(n);
+      return;
+    }
+    heap_.assign(src, src + n);
+    n_ = 0;
+  }
+
   [[nodiscard]] std::size_t size() const { return heap_.empty() ? n_ : heap_.size(); }
   [[nodiscard]] bool empty() const { return size() == 0; }
   [[nodiscard]] const std::array<double, 3> &operator[](std::size_t index) const {
@@ -111,7 +137,14 @@ class FaceVertices {
   [[nodiscard]] const std::array<double, 3> *end() const { return begin() + size(); }
 
  private:
-  std::array<std::array<double, 3>, inlineCap> inline_{};
+  void copy_live(const FaceVertices &other) {
+    const std::uint8_t n = other.heap_.empty() ? other.n_ : 0;
+    for (std::uint8_t i = 0; i < n; ++i) {
+      inline_[i] = other.inline_[i];
+    }
+  }
+
+  std::array<std::array<double, 3>, inlineCap> inline_;
   std::uint8_t n_ = 0;
   std::vector<std::array<double, 3>> heap_;
 };
