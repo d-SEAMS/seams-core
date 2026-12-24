@@ -212,7 +212,7 @@ let
   };
   rgsafemathSrc = fetchzip {
     url = "https://github.com/OmniPotentRPC/rgsafemath/archive/refs/tags/v0.13.0.tar.gz";
-    hash = "sha256-LcC+SVH5jb+Qhso1/i7IxOIdOOY79uWZZQUmjPOnOZs=";
+    hash = "sha256-VqfPZPhmEIroWrFsLAuFgjkP8GcwV7kQt0qQr643rZI=";
   };
   rgsafemathCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.rgsafemath.src;
