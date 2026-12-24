@@ -204,7 +204,7 @@ let
   };
   linkcellSrc = fetchzip {
     url = "https://github.com/d-SEAMS/linkcell/archive/refs/tags/v0.8.10.tar.gz";
-    hash = "sha256-RSielJmiKy/0Cwv+wnzgRtSEE+YZqCa4QXru7ixn//8=";
+    hash = "sha256-PbE29gKSPFCef9B/1F34lL0GmHBv1gQkyn3ypdwVmGA=";
   };
   vesinSrc = fetchzip {
     url = "https://github.com/Luthaf/vesin/archive/refs/tags/v0.5.7.tar.gz";
