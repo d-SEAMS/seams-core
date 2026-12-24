@@ -19,7 +19,6 @@ on:
       - .github/workflows/release.yml
       - .github/workflows/release-prepare.yml
   pull_request:
-    branches: [main, develop]
     paths:
       - cog.toml
       - towncrier.toml
