@@ -1069,6 +1069,9 @@ private:
       }
     }
     if (!outside) {
+      if (marginal) {
+        claimSeedFaces(generator, oldCount);
+      }
       return 0;
     }
     // One vertex on the plane, with a single outside edge, stays in this
@@ -1095,6 +1098,59 @@ private:
     // The pack drops them and refreshes the hull together.
     compact(oldCount);
     return 1;
+  }
+
+  // A neighbour plane through a whole seeding face owns that face.
+  // The seeding tag would otherwise keep the cell open.
+  void claimSeedFaces(int generator, int oldCount) {
+    for (int start = 0; start < oldCount; ++start) {
+      if (v[start].deg < 3) {
+        continue;
+      }
+      for (int slot = 0; slot < v[start].deg; ++slot) {
+        if (v[start].face[slot] != kBoxFace || v[start].to[slot] < 0) {
+          continue;
+        }
+        int vertex = start;
+        int edge = slot;
+        bool onPlane = true;
+        int count = 0;
+        do {
+          if (count > oldCount + 2 || v[vertex].deg < 3) {
+            onPlane = false;
+            break;
+          }
+          if (side[vertex] != 0.0) {
+            onPlane = false;
+            break;
+          }
+          const int next = v[vertex].to[edge];
+          const int back = v[vertex].bk[edge];
+          if (next < 0 || next >= oldCount || back < 0 ||
+              back >= v[next].deg) {
+            onPlane = false;
+            break;
+          }
+          edge = cycle(back, v[next].deg);
+          vertex = next;
+          ++count;
+        } while (vertex != start || edge != slot);
+        if (!onPlane || count < 2) {
+          continue;
+        }
+        vertex = start;
+        edge = slot;
+        int walked = 0;
+        do {
+          v[vertex].face[edge] = generator;
+          const int next = v[vertex].to[edge];
+          const int back = v[vertex].bk[edge];
+          edge = cycle(back, v[next].deg);
+          vertex = next;
+          ++walked;
+        } while ((vertex != start || edge != slot) && walked <= oldCount + 2);
+      }
+    }
   }
 
   // Move the tail into each deleted slot.
@@ -2512,8 +2568,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   bool retry = false;
   // A long filled box closes its cells on a shorter first ball.
   // A caller radius stays as it was given.
-  if (cutoff == naturalSeed && orthoRows && vacuumMask == 0 &&
-      result.size() >= 2000 && longestEdge > 2.0 * shortestEdge) {
+  const double apiSeed = 2.3 * std::cbrt(frameBox.lx) * std::cbrt(frameBox.ly) *
+                         std::cbrt(frameBox.lz) /
+                         std::cbrt(static_cast<double>(result.size()));
+  if ((cutoff == naturalSeed || cutoff == apiSeed) && orthoRows &&
+      vacuumMask == 0 && result.size() >= 2000 &&
+      longestEdge > 2.0 * shortestEdge) {
     cutoff *= 0.85;
   }
   for (;;) {
