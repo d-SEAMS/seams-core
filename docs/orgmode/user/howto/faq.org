@@ -50,11 +50,10 @@ The dump stores bound spans plus optional ~xy~, ~xz~, and ~yz~.
 The edge lengths are recovered from the spans and those tilt factors.
 See [[file:sheared-cells.org][Sheared cells]].
 
-* Why is chemfiles disabled on ~nix build~?
+* Why does ~seams~ refuse a ~.pdb~, ~.gro~, or ~.dcd~ file?
 
-chemfiles is not in the flake closure. ~seams --features~ prints
-~chemfiles: disabled~, and ~.pdb~, ~.gro~, and ~.dcd~ fail with
-~chemfiles is not in this build~. The default pixi lock enables
+The message is ~chemfiles is not in this build~, and ~seams --features~
+prints ~chemfiles: disabled~. ~pixi run build~ and ~nix build~ link
 chemfiles.
 
 * How do I turn colors off?
