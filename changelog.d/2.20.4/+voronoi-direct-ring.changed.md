@@ -1,1 +1,1 @@
-Filled orthorhombic cells walk local grid bins on the first pass.
+Filled orthorhombic cells walk the neighbour list on the first pass.
