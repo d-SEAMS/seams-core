@@ -1814,6 +1814,11 @@ public:
   }
 
   void clip(const std::vector<Vec3> &displacements, std::size_t first = 0) {
+    if (useFallback) {
+      fallback.reset(half[0], half[1], half[2]);
+      fallback.clip(displacements);
+      return;
+    }
     if (edgeLive) {
       const int built = edge.clip(displacements, first);
       if (built == 0) {
@@ -2592,6 +2597,11 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   // On an orthorhombic box, an axis whose particles occupy a thin slice of
   // the periodic box is closed by periodic images along that axis.
   const bool orthoBox = frameBox.xy == 0.0 && frameBox.xz == 0.0 && frameBox.yz == 0.0;
+  // One subtraction wraps a pair only when both points lie in the box.
+  const bool inBox =
+      cloudMin[0] >= frameBox.ox && cloudMax[0] <= frameBox.ox + frameBox.lx &&
+      cloudMin[1] >= frameBox.oy && cloudMax[1] <= frameBox.oy + frameBox.ly &&
+      cloudMin[2] >= frameBox.oz && cloudMax[2] <= frameBox.oz + frameBox.lz;
   const double edge[3] = {frameBox.lx, frameBox.ly, frameBox.lz};
   double span[3];
   int vacuumMask = 0;
@@ -2681,7 +2691,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                                              static_cast<double>(result.size()));
   const double binEdge = naturalSeed / 2.3;
   OrthoGrid orthoGrid;
-  const bool orthoRows = orthoBox && wrapSafe;
+  const bool orthoRows = orthoBox && wrapSafe && inBox;
   if (orthoRows) {
     orthoGrid.build(xyz.data(), static_cast<int>(result.size()), frameBox.ox, frameBox.oy,
                     frameBox.oz, frameBox.lx, frameBox.ly, frameBox.lz, std::max(binEdge, 8.0));
@@ -2957,7 +2967,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               disp.reserve(disp.size() + static_cast<std::size_t>(rowEnd - rowBegin));
               who.reserve(disp.capacity());
             }
-            if (!frameBox.triclinic) {
+            if (!frameBox.triclinic && inBox) {
               const double lx = frameBox.lx;
               const double ly = frameBox.ly;
               const double lz = frameBox.lz;
@@ -3220,7 +3230,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               shifts.insert(shifts.end(), farShift.begin(), farShift.end());
             }
             vacuumReplay = !clipper.canContinue();
-            vacuumLimit = 2.0 * std::sqrt(std::max(0.0, clipper.radiusSquared()));
+            vacuumLimit = 2.0 * std::sqrt(std::max(0.0, clipper.radiusSquared())) *
+                          (1.0 + kPlaneComparisonUlps * std::numeric_limits<double>::epsilon());
+            double maxPrimary = fetched;
+            for (std::size_t t = nearEnd; t < baseCount; ++t) {
+              maxPrimary = std::max(maxPrimary, std::sqrt(dot(disp[t], disp[t])));
+            }
             if (!vacuumReplay) {
               for (int s0 = lo0; s0 <= hi0; ++s0) {
                 for (int s1 = lo1; s1 <= hi1; ++s1) {
@@ -3233,8 +3248,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                                        static_cast<double>(s2) * edge[2]};
                     const double length = std::sqrt(dot(lattice, lattice));
                     vacuumShift[s0 + 1][s1 + 1][s2 + 1] = length;
-                    // A fetched neighbour can shorten the image by the search radius.
-                    vacuumNear[s0 + 1][s1 + 1][s2 + 1] = length - fetched <= vacuumLimit;
+                    // A fetched neighbour can shorten the image by its own length.
+                    vacuumNear[s0 + 1][s1 + 1][s2 + 1] = length - maxPrimary <= vacuumLimit;
                   }
                 }
               }
