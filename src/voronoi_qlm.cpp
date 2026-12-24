@@ -777,7 +777,9 @@ public:
 
 private:
   static constexpr int kMaxV = 160;
-  static constexpr int kMaxDeg = 8;
+  // A generic Voronoi vertex meets three faces. One spare slot covers a
+  // single on-plane split; a higher degree hands the cell to the polygon mesh.
+  static constexpr int kMaxDeg = 4;
   static constexpr int kBoxFace = -1;
   struct Vertex {
     int to[kMaxDeg]{};
@@ -862,13 +864,25 @@ private:
     } else if (!buildCap(generator, oldCount)) {
       return -2;
     }
+    bool extreme = false;
     for (int i = 0; i < oldCount; ++i) {
-      if (side[i] > 0.0) {
-        v[i].deg = 0;
+      if (side[i] <= 0.0 || v[i].deg < 3) {
+        continue;
       }
+      const double reach = x[i] * x[i] + y[i] * y[i] + z[i] * z[i];
+      if (reach >= radiusSq || x[i] <= hull.lower[0] || x[i] >= hull.upper[0] ||
+          y[i] <= hull.lower[1] || y[i] >= hull.upper[1] || z[i] <= hull.lower[2] ||
+          z[i] >= hull.upper[2]) {
+        extreme = true;
+      }
+      v[i].deg = 0;
     }
     compact();
-    recomputeBounds();
+    // A new vertex lies on an edge. The squared radius is convex, and the
+    // box bounds are too, so both stay valid when no deleted vertex owned them.
+    if (extreme) {
+      recomputeBounds();
+    }
     return 1;
   }
 
@@ -882,29 +896,23 @@ private:
     if (count == nv) {
       return;
     }
-    Vertex packed[kMaxV];
-    double px[kMaxV];
-    double py[kMaxV];
-    double pz[kMaxV];
+    // Pack forward. A live vertex moves to an index at or below its own,
+    // so this does not overwrite a vertex that has not been packed yet.
     for (int i = 0; i < nv; ++i) {
       const int next = map[i];
-      if (next < 0) {
+      if (next < 0 || next == i) {
         continue;
       }
-      packed[next] = v[i];
-      px[next] = x[i];
-      py[next] = y[i];
-      pz[next] = z[i];
-      for (int slot = 0; slot < packed[next].deg; ++slot) {
-        const int other = packed[next].to[slot];
-        packed[next].to[slot] = other < 0 || other >= nv ? -1 : map[other];
-      }
+      v[next] = v[i];
+      x[next] = x[i];
+      y[next] = y[i];
+      z[next] = z[i];
     }
     for (int i = 0; i < count; ++i) {
-      v[i] = packed[i];
-      x[i] = px[i];
-      y[i] = py[i];
-      z[i] = pz[i];
+      for (int slot = 0; slot < v[i].deg; ++slot) {
+        const int other = v[i].to[slot];
+        v[i].to[slot] = other < 0 || other >= nv ? -1 : map[other];
+      }
     }
     nv = count;
   }
@@ -1096,22 +1104,9 @@ private:
     v[inV].to[closeSlot] = cp;
     v[inV].bk[closeSlot] = cs;
     v[inV].face[closeSlot] = generator;
-    return noRemainingOutsideLinks(oldCount) ? 1 : -1;
-  }
-
-  bool noRemainingOutsideLinks(int oldCount) const {
-    for (int i = 0; i < oldCount; ++i) {
-      if (v[i].deg < 3 || side[i] > 0.0) {
-        continue;
-      }
-      for (int slot = 0; slot < v[i].deg; ++slot) {
-        const int other = v[i].to[slot];
-        if (other < 0 || other >= nv || (other < oldCount && side[other] > 0.0)) {
-          return false;
-        }
-      }
-    }
-    return true;
+    // A convex cut meets the mesh in one cycle. The walk above returns
+    // false when that cycle does not collect every outside edge.
+    return 1;
   }
 
   bool buildCap(int generator, int oldCount) {
@@ -1212,7 +1207,9 @@ private:
     v[cp].bk[cs] = 0;
     v[first].to[0] = cp;
     v[first].bk[0] = cs;
-    return noRemainingOutsideLinks(oldCount);
+    // A convex cut meets the mesh in one cycle. The walk above returns
+    // false when that cycle does not collect every outside edge.
+    return true;
   }
 
   bool place(int index, int inside, int outside, int generator, int faceOut, int faceIn) {
@@ -1839,6 +1836,163 @@ private:
   SearchBounds hull;
 };
 
+// Periodic bins for an orthorhombic box. A retry walks only the new shell,
+// in this translation unit, instead of calling back once per neighbour.
+struct OrthoGrid {
+  double origin[3]{};
+  double length[3]{};
+  double invLen[3]{};
+  double binW[3]{};
+  int nbin[3]{};
+  std::vector<int> offsets;
+  std::vector<int> ids;
+
+  void build(const double *xyz, int nAtoms, double ox, double oy, double oz, double lx, double ly,
+             double lz, double edge) {
+    origin[0] = ox;
+    origin[1] = oy;
+    origin[2] = oz;
+    length[0] = lx;
+    length[1] = ly;
+    length[2] = lz;
+    const double len[3] = {lx, ly, lz};
+    for (int axis = 0; axis < 3; ++axis) {
+      invLen[axis] = 1.0 / len[axis];
+      nbin[axis] = std::max(1, static_cast<int>(std::floor(len[axis] / std::max(edge, 1.0))));
+      binW[axis] = len[axis] / static_cast<double>(nbin[axis]);
+    }
+    const int nCells = nbin[0] * nbin[1] * nbin[2];
+    std::vector<int> count(static_cast<std::size_t>(nCells), 0);
+    auto cellOf = [&](int atom) {
+      int bin[3];
+      for (int axis = 0; axis < 3; ++axis) {
+        const double frac = (xyz[3 * atom + axis] - origin[axis]) * invLen[axis];
+        int slot = static_cast<int>(std::floor(frac * static_cast<double>(nbin[axis])));
+        if (slot < 0) {
+          slot = 0;
+        }
+        if (slot >= nbin[axis]) {
+          slot = nbin[axis] - 1;
+        }
+        bin[axis] = slot;
+      }
+      return (bin[2] * nbin[1] + bin[1]) * nbin[0] + bin[0];
+    };
+    for (int atom = 0; atom < nAtoms; ++atom) {
+      ++count[static_cast<std::size_t>(cellOf(atom))];
+    }
+    offsets.resize(static_cast<std::size_t>(nCells) + 1);
+    offsets[0] = 0;
+    for (int cell = 0; cell < nCells; ++cell) {
+      offsets[static_cast<std::size_t>(cell) + 1] =
+          offsets[static_cast<std::size_t>(cell)] + count[static_cast<std::size_t>(cell)];
+    }
+    ids.resize(static_cast<std::size_t>(nAtoms));
+    auto cursor = offsets;
+    for (int atom = 0; atom < nAtoms; ++atom) {
+      const int cell = cellOf(atom);
+      ids[static_cast<std::size_t>(cursor[static_cast<std::size_t>(cell)]++)] = atom;
+    }
+  }
+
+  template <typename Visit>
+  void visit(int site, const double *xyz, double inner2, double outer2, Visit &&visit) const {
+    if (!(outer2 > 0.0) || !std::isfinite(outer2)) {
+      return;
+    }
+    const double px = xyz[3 * site];
+    const double py = xyz[3 * site + 1];
+    const double pz = xyz[3 * site + 2];
+    int home[3];
+    for (int axis = 0; axis < 3; ++axis) {
+      const double coord = xyz[3 * site + axis];
+      const double frac = (coord - origin[axis]) * invLen[axis];
+      int slot = static_cast<int>(std::floor(frac * static_cast<double>(nbin[axis])));
+      if (slot < 0) {
+        slot = 0;
+      }
+      if (slot >= nbin[axis]) {
+        slot = nbin[axis] - 1;
+      }
+      home[axis] = slot;
+    }
+    const double outer = std::sqrt(outer2);
+    int reach[3];
+    for (int axis = 0; axis < 3; ++axis) {
+      reach[axis] = static_cast<int>(std::ceil(outer / binW[axis])) + 1;
+    }
+    auto wrap = [](int unwrapped, int n, int &bin, int &shift) {
+      if (unwrapped >= 0) {
+        shift = unwrapped / n;
+        bin = unwrapped - shift * n;
+        return;
+      }
+      shift = -((-unwrapped + n - 1) / n);
+      bin = unwrapped - shift * n;
+    };
+    for (int dz = -reach[2]; dz <= reach[2]; ++dz) {
+      int bz = 0;
+      int sz = 0;
+      wrap(home[2] + dz, nbin[2], bz, sz);
+      const double z0 =
+          origin[2] + static_cast<double>(bz) * binW[2] + static_cast<double>(sz) * length[2];
+      const double z1 = z0 + binW[2];
+      const double dzNear = pz < z0 ? z0 - pz : (pz > z1 ? pz - z1 : 0.0);
+      if (dzNear * dzNear > outer2) {
+        continue;
+      }
+      for (int dy = -reach[1]; dy <= reach[1]; ++dy) {
+        int by = 0;
+        int sy = 0;
+        wrap(home[1] + dy, nbin[1], by, sy);
+        const double y0 =
+            origin[1] + static_cast<double>(by) * binW[1] + static_cast<double>(sy) * length[1];
+        const double y1 = y0 + binW[1];
+        const double dyNear = py < y0 ? y0 - py : (py > y1 ? py - y1 : 0.0);
+        const double yzNear = dyNear * dyNear + dzNear * dzNear;
+        if (yzNear > outer2) {
+          continue;
+        }
+        for (int dx = -reach[0]; dx <= reach[0]; ++dx) {
+          int bx = 0;
+          int sx = 0;
+          wrap(home[0] + dx, nbin[0], bx, sx);
+          const double x0 =
+              origin[0] + static_cast<double>(bx) * binW[0] + static_cast<double>(sx) * length[0];
+          const double x1 = x0 + binW[0];
+          const double dxNear = px < x0 ? x0 - px : (px > x1 ? px - x1 : 0.0);
+          if (dxNear * dxNear + yzNear > outer2) {
+            continue;
+          }
+          const double dxFar = std::abs(px - x0) > std::abs(px - x1) ? px - x0 : px - x1;
+          const double dyFar = std::abs(py - y0) > std::abs(py - y1) ? py - y0 : py - y1;
+          const double dzFar = std::abs(pz - z0) > std::abs(pz - z1) ? pz - z0 : pz - z1;
+          if (dxFar * dxFar + dyFar * dyFar + dzFar * dzFar <= inner2) {
+            continue;
+          }
+          const int cell = (bz * nbin[1] + by) * nbin[0] + bx;
+          const int first = offsets[static_cast<std::size_t>(cell)];
+          const int last = offsets[static_cast<std::size_t>(cell) + 1];
+          const double xShift = static_cast<double>(sx) * length[0];
+          const double yShift = static_cast<double>(sy) * length[1];
+          const double zShift = static_cast<double>(sz) * length[2];
+          for (int slot = first; slot < last; ++slot) {
+            const int neighbour = ids[static_cast<std::size_t>(slot)];
+            const double vx = px - (xyz[3 * neighbour] + xShift);
+            const double vy = py - (xyz[3 * neighbour + 1] + yShift);
+            const double vz = pz - (xyz[3 * neighbour + 2] + zShift);
+            const double squared = vx * vx + vy * vy + vz * vz;
+            if (squared <= inner2 || squared > outer2) {
+              continue;
+            }
+            visit(neighbour, vx, vy, vz, sx, sy, sz);
+          }
+        }
+      }
+    }
+  }
+};
+
 std::vector<chill::VoronoiWeights> voronoiFacets(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     double candidateCutoff, std::vector<chill::VoronoiCell> *geometry) {
@@ -1963,6 +2117,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   const double naturalSeed = 2.3 * std::cbrt(std::abs(frameBox.lx * frameBox.ly * frameBox.lz) /
                                              static_cast<double>(result.size()));
   const double binEdge = naturalSeed / 2.3;
+  OrthoGrid orthoGrid;
+  const bool orthoRows = orthoBox && wrapSafe;
+  if (orthoRows) {
+    orthoGrid.build(xyz.data(), static_cast<int>(result.size()), frameBox.ox, frameBox.oy,
+                    frameBox.oz, frameBox.lx, frameBox.ly, frameBox.lz, std::max(binEdge, 8.0));
+  }
   double cutoff = naturalSeed;
   if (candidateCutoff > cutoff && candidateCutoff <= cutoff * kRadiusGrowthFactor) {
     cutoff = candidateCutoff;
@@ -1977,7 +2137,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     // Inside this ball two images of one site cannot both qualify.
     const double rowRadius = searchRadius + imagePadding;
     const bool canQueryRows = wrapSafe && retry && searchRadius < frameBox.halfMin * kMaxImageIndex;
-    if (canQueryRows && retryGridRadius < rowRadius) {
+    const bool useOrthoRows = orthoRows && retry;
+    if (!useOrthoRows && canQueryRows && retryGridRadius < rowRadius) {
       linkcell::RowQuery query;
       // Each box length is divided by one edge, so a long axis gets more
       // bins. The edge is the larger of the mean spacing and half this
@@ -2010,7 +2171,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
         }
       }
     }
-    const bool queryRows = canQueryRows && retryGridRadius >= rowRadius;
+    const bool queryRows = useOrthoRows || (canQueryRows && retryGridRadius >= rowRadius);
     const bool singleImage = !queryRows && wrapSafe &&
                              searchRadius < frameBox.halfMin * kOneImageSafetyFraction;
     std::vector<linkcell::ShiftedPair> pairs;
@@ -2046,6 +2207,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
         std::vector<std::array<int, 3>> shifts;
         std::vector<std::vector<Vec3>> vertices;
         std::vector<double> areas;
+        std::vector<Vec3> farDisp;
+        std::vector<int> farWho;
+        std::vector<std::array<int, 3>> farShift;
       };
       thread_local Scratch scratchStore;
       TlsSlot<Scratch> scratchSlot(scratchStore);
@@ -2146,7 +2310,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
           double clipUpperBuf[3];
           const double *clipLower = nullptr;
           const double *clipUpper = nullptr;
-          if (cont && clipper.selectiveReject()) {
+          if (cont) {
             const SearchBounds &hull = clipper.bounds();
             for (int axis = 0; axis < 3; ++axis) {
               const double hullSpan = std::max(
@@ -2173,20 +2337,29 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             const double outer = rowSearch + imagePadding;
             const auto consider = [&](const linkcell::Row &row) {
               const int neighbour = static_cast<int>(row.j);
-              const auto &shift = row.shift;
-              const auto delta = shiftedDelta(neighbour, shift);
-              const auto squared = dot(delta, delta);
+              const Vec3 delta{-row.vector[0], -row.vector[1], -row.vector[2]};
+              const double squared = dot(delta, delta);
               if (squared > lowerSq && squared <= rowSearchSq &&
                   (hint.active.empty() || !hint.bounds.misses(delta, squared))) {
-                append(neighbour, delta, shift);
+                append(neighbour, delta, row.shift);
               }
             };
-            // The linked-cell grid folds coordinates before measuring
-            // distances. Round the interval outward before applying the
-            // exact shifted-coordinate filter in the visitor.
-            // The full row uses the stencil tabulated when the grid was
-            // built. A narrower query rebuilds that stencil per site.
-            if (outer + 1e-12 >= retryGridRadius) {
+            if (useOrthoRows) {
+              orthoGrid.visit(static_cast<int>(site), xyz.data(), lowerSq, rowSearchSq,
+                              [&](int neighbour, double vx, double vy, double vz, int sx, int sy,
+                                  int sz) {
+                                const Vec3 delta{vx, vy, vz};
+                                const double squared = vx * vx + vy * vy + vz * vz;
+                                if (hint.active.empty() || !hint.bounds.misses(delta, squared)) {
+                                  append(neighbour, delta, {sx, sy, sz});
+                                }
+                              });
+            } else if (outer + 1e-12 >= retryGridRadius) {
+              // The linked-cell grid folds coordinates before measuring
+              // distances. Round the interval outward before applying the
+              // exact shifted-coordinate filter in the visitor.
+              // The full row uses the stencil tabulated when the grid was
+              // built. A narrower query rebuilds that stencil per site.
               retryGrid->for_point(site, false, clipLower, clipUpper, consider);
             } else if (inner > 0.0) {
               retryGrid->for_point_shell(site, inner * inner, outer, false, clipLower, clipUpper,
@@ -2195,16 +2368,61 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               retryGrid->for_point_within(site, outer, false, clipLower, clipUpper, consider);
             }
           } else if (singleImage) {
-            for (int p = nearest.offsets[site]; p < nearest.offsets[site + 1]; ++p) {
-              const int neighbour = nearest.cols[static_cast<std::size_t>(p)];
-              const auto other = 3 * static_cast<std::size_t>(neighbour);
-              const auto delta = gen::fracDelta(frameBox, xyz[3 * site], xyz[3 * site + 1],
-                                               xyz[3 * site + 2], xyz[other], xyz[other + 1],
-                                               xyz[other + 2]);
-              if (cont && dot(delta, delta) <= hint.searchedSq) {
-                continue;
+            const double xi = xyz[3 * site];
+            const double yi = xyz[3 * site + 1];
+            const double zi = xyz[3 * site + 2];
+            const int rowBegin = nearest.offsets[site];
+            const int rowEnd = nearest.offsets[site + 1];
+            if (disp.capacity() < disp.size() + static_cast<std::size_t>(rowEnd - rowBegin)) {
+              disp.reserve(disp.size() + static_cast<std::size_t>(rowEnd - rowBegin));
+              who.reserve(disp.capacity());
+            }
+            if (!frameBox.triclinic) {
+              const double lx = frameBox.lx;
+              const double ly = frameBox.ly;
+              const double lz = frameBox.lz;
+              const double hxBox = 0.5 * lx;
+              const double hyBox = 0.5 * ly;
+              const double hzBox = 0.5 * lz;
+              for (int p = rowBegin; p < rowEnd; ++p) {
+                const int neighbour = nearest.cols[static_cast<std::size_t>(p)];
+                const auto other = 3 * static_cast<std::size_t>(neighbour);
+                double dx = xi - xyz[other];
+                double dy = yi - xyz[other + 1];
+                double dz = zi - xyz[other + 2];
+                // Coordinates lie in the box, so one subtraction is the
+                // same image as floor(d/L + 1/2), including at +/- L/2.
+                if (dx >= hxBox) {
+                  dx -= lx;
+                } else if (dx < -hxBox) {
+                  dx += lx;
+                }
+                if (dy >= hyBox) {
+                  dy -= ly;
+                } else if (dy < -hyBox) {
+                  dy += ly;
+                }
+                if (dz >= hzBox) {
+                  dz -= lz;
+                } else if (dz < -hzBox) {
+                  dz += lz;
+                }
+                if (cont && dx * dx + dy * dy + dz * dz <= hint.searchedSq) {
+                  continue;
+                }
+                append(neighbour, Vec3{dx, dy, dz}, {});
               }
-              append(neighbour, delta, {});
+            } else {
+              for (int p = rowBegin; p < rowEnd; ++p) {
+                const int neighbour = nearest.cols[static_cast<std::size_t>(p)];
+                const auto other = 3 * static_cast<std::size_t>(neighbour);
+                const auto delta = gen::fracDelta(frameBox, xi, yi, zi, xyz[other],
+                                                 xyz[other + 1], xyz[other + 2]);
+                if (cont && dot(delta, delta) <= hint.searchedSq) {
+                  continue;
+                }
+                append(neighbour, delta, {});
+              }
             }
           } else {
             const auto first = order.begin() + static_cast<std::ptrdiff_t>(offsets[site]);
@@ -2230,44 +2448,41 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             }
             return false;
           };
-          if (vacuumMask != 0) {
-            const double fetched = queryRows ? rowSearch : searchRadius;
-            const double fetchedSq = fetched * fetched;
-            const int lo0 = (vacuumMask & 1) != 0 ? -1 : 0;
-            const int hi0 = (vacuumMask & 1) != 0 ? 1 : 0;
-            const int lo1 = (vacuumMask & 2) != 0 ? -1 : 0;
-            const int hi1 = (vacuumMask & 2) != 0 ? 1 : 0;
-            const int lo2 = (vacuumMask & 4) != 0 ? -1 : 0;
-            const int hi2 = (vacuumMask & 4) != 0 ? 1 : 0;
-            const auto addVacuumImages = [&](int neighbour, const std::array<int, 3> &baseShift) {
-              if (hasVacuumShift(baseShift)) {
-                return;
-              }
-              for (int s0 = lo0; s0 <= hi0; ++s0) {
-                for (int s1 = lo1; s1 <= hi1; ++s1) {
-                  for (int s2 = lo2; s2 <= hi2; ++s2) {
-                    if (s0 == 0 && s1 == 0 && s2 == 0) {
-                      continue;
-                    }
+          const double fetched = queryRows ? rowSearch : searchRadius;
+          const double fetchedSq = fetched * fetched;
+          const int lo0 = (vacuumMask & 1) != 0 ? -1 : 0;
+          const int hi0 = (vacuumMask & 1) != 0 ? 1 : 0;
+          const int lo1 = (vacuumMask & 2) != 0 ? -1 : 0;
+          const int hi1 = (vacuumMask & 2) != 0 ? 1 : 0;
+          const int lo2 = (vacuumMask & 4) != 0 ? -1 : 0;
+          const int hi2 = (vacuumMask & 4) != 0 ? 1 : 0;
+          const auto addVacuumImages = [&](int neighbour, const Vec3 &local,
+                                           const std::array<int, 3> &baseShift) {
+            if (vacuumMask == 0 || hasVacuumShift(baseShift)) {
+              return;
+            }
+            for (int s0 = lo0; s0 <= hi0; ++s0) {
+              for (int s1 = lo1; s1 <= hi1; ++s1) {
+                for (int s2 = lo2; s2 <= hi2; ++s2) {
+                  if (s0 == 0 && s1 == 0 && s2 == 0) {
+                    continue;
+                  }
+                  // The stored plane is already the base image. Subtracting the
+                  // vacuum lattice vector is that plane's periodic copy.
+                  const Vec3 extra{local[0] - static_cast<double>(s0) * edge[0],
+                                   local[1] - static_cast<double>(s1) * edge[1],
+                                   local[2] - static_cast<double>(s2) * edge[2]};
+                  const double reach = dot(extra, extra);
+                  if (reach > fetchedSq) {
                     const std::array<int, 3> image{baseShift[0] + s0, baseShift[1] + s1,
                                                    baseShift[2] + s2};
-                    const auto extra = shiftedDelta(neighbour, image);
-                    if (dot(extra, extra) > fetchedSq) {
-                      append(neighbour, extra, image);
-                    }
+                    append(neighbour, extra, image);
                   }
                 }
               }
-            };
-            const std::size_t baseCount = disp.size();
-            if (!cont) {
-              addVacuumImages(i, {0, 0, 0});
             }
-            for (std::size_t t = firstNew; t < baseCount; ++t) {
-              addVacuumImages(who[t], latticeShift(t));
-            }
-          }
-          if (!cont) {
+          };
+          const auto resetCovering = [&]() {
             // A filled cell starts as a cube of this cutoff. A vacuum axis
             // starts beyond the periodic self-image plane, so a long empty
             // box is not a cube of the covering radius. A flat cell that
@@ -2287,12 +2502,20 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               hz = boxed[2];
             }
             clipper.reset(hx, hy, hz);
+          };
+          if (!cont) {
+            resetCovering();
           }
-          clipper.clip(disp, firstNew);
-          const double radiusSq = clipper.radiusSquared();
-          const bool hasBox = clipper.hasBoxFace();
-          bool bounded = !hasBox && radiusSq <= 0.25 * rowCutoffSq;
-          if (longVacuum && !bounded && !hasBox) {
+          const auto certifiedNow = [&]() {
+            if (clipper.hasBoxFace()) {
+              return false;
+            }
+            if (clipper.radiusSquared() <= 0.25 * rowCutoffSq) {
+              return true;
+            }
+            if (!longVacuum) {
+              return false;
+            }
             VacuumCert cert;
             cert.mask = vacuumMask;
             cert.radius = rowCutoff;
@@ -2308,8 +2531,87 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               }
             }
             cert.rF = std::sqrt(std::max(0.0, rowCutoffSq - cert.spanV2));
-            bounded = clipper.certifiedBy(cert);
+            return clipper.certifiedBy(cert);
+          };
+          // Every image sits past the search ball. Planes inside that ball are
+          // clipped first, and only then can an image be dropped: a later
+          // plane cannot meet a cell that the nearer ball already closed.
+          if (vacuumMask != 0) {
+            const std::size_t baseCount = disp.size();
+            const bool trackShift = shifts.size() == baseCount;
+            std::size_t nearEnd = firstNew;
+            for (std::size_t t = firstNew; t < baseCount; ++t) {
+              if (dot(disp[t], disp[t]) > fetchedSq) {
+                continue;
+              }
+              if (nearEnd != t) {
+                std::swap(disp[nearEnd], disp[t]);
+                std::swap(who[nearEnd], who[t]);
+                if (trackShift) {
+                  std::swap(shifts[nearEnd], shifts[t]);
+                }
+              }
+              ++nearEnd;
+            }
+            auto &farDisp = scratchSlot.get().farDisp;
+            auto &farWho = scratchSlot.get().farWho;
+            auto &farShift = scratchSlot.get().farShift;
+            farDisp.assign(disp.begin() + static_cast<std::ptrdiff_t>(nearEnd), disp.end());
+            farWho.assign(who.begin() + static_cast<std::ptrdiff_t>(nearEnd), who.end());
+            farShift.clear();
+            if (trackShift) {
+              farShift.assign(shifts.begin() + static_cast<std::ptrdiff_t>(nearEnd),
+                              shifts.end());
+            }
+            disp.resize(nearEnd);
+            who.resize(nearEnd);
+            if (trackShift) {
+              shifts.resize(nearEnd);
+            }
+            clipper.clip(disp, firstNew);
+            disp.insert(disp.end(), farDisp.begin(), farDisp.end());
+            who.insert(who.end(), farWho.begin(), farWho.end());
+            if (trackShift) {
+              shifts.insert(shifts.end(), farShift.begin(), farShift.end());
+            }
+            if (!cont) {
+              addVacuumImages(i, Vec3{}, {0, 0, 0});
+            }
+            for (std::size_t t = firstNew; t < baseCount; ++t) {
+              const auto base = singleImage ? std::array<int, 3>{} : latticeShift(t);
+              addVacuumImages(who[t], disp[t], base);
+            }
+            const double limit = 4.0 * clipper.radiusSquared();
+            const SearchBounds hullNow = clipper.bounds();
+            std::size_t kept = nearEnd;
+            for (std::size_t t = nearEnd; t < disp.size(); ++t) {
+              const double reach = dot(disp[t], disp[t]);
+              if (reach > limit || hullNow.misses(disp[t], reach)) {
+                continue;
+              }
+              if (kept != t) {
+                disp[kept] = std::move(disp[t]);
+                who[kept] = who[t];
+                if (trackShift) {
+                  shifts[kept] = shifts[t];
+                }
+              }
+              ++kept;
+            }
+            disp.resize(kept);
+            who.resize(kept);
+            if (trackShift) {
+              shifts.resize(kept);
+            }
+            if (kept > nearEnd) {
+              clipper.clip(disp, nearEnd);
+            }
+          } else {
+            clipper.clip(disp, firstNew);
           }
+          const double radiusSq = clipper.radiusSquared();
+          const bool hasBox = clipper.hasBoxFace();
+          const bool bounded = certifiedNow();
           // Only a closed outer cell (no surviving seeding-box faces) bounds
           // all remaining bisectors and can safely be kept across passes.
           const bool outerCell = !hasBox;
@@ -2317,10 +2619,10 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
           hint.priorCutoffSq = 0.0;
           hint.searchedSq = bounded ? 0.0 : rowSearchSq;
           hint.active.clear();
-          // Round cells rebuild on the cutoff cube, as before. A flat cell keeps
-          // its mesh once closed, or widens its seeding box if a box face remains.
+          // A closed cell keeps its mesh and the next pass adds the outer shell.
+          // A flat cell that still shows a seeding face widens that cube.
           const bool flat = clipper.selectiveReject();
-          const bool keepCell = !bounded && flat && outerCell;
+          const bool keepCell = !bounded && outerCell && clipper.canContinue();
           if (!bounded && flat && !keepCell) {
             hint.widen = true;
             hint.searchedSq = 0.0;
