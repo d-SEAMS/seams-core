@@ -1073,8 +1073,8 @@ std::vector<std::vector<int>> sixRings(const std::vector<std::vector<int>> &ring
   return six;
 }
 
-// Same cutoff as the primitive store.
-// Above it the carried updater keeps every ring size.
+// Same degree bound as the primitive store.
+// Above that bound a carried update would keep every ring size.
 // That list exhausted memory on a 3.5 A bcc frame.
 // A cage reads size 6.
 // The updater is dropped and the frame is searched at that size only.
