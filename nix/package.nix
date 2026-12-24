@@ -32,8 +32,11 @@
   krb5,
   xorg,
   fontconfig,
+  freetype,
   vulkanLoader,
   dbus,
+  zlib,
+  zstd,
   spglib,
   nauty,
   openbabel,
@@ -404,8 +407,11 @@ stdenv.mkDerivation (finalAttrs: {
       stdenv.cc.cc.lib
       xorg.libX11
       fontconfig
+      freetype
       vulkanLoader
       dbus
+      zlib
+      zstd
       ]}:$LD_LIBRARY_PATH
     ''}
     export QT_QPA_PLATFORM=offscreen
