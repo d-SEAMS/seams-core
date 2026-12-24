@@ -1073,6 +1073,30 @@ std::vector<std::vector<int>> sixRings(const std::vector<std::vector<int>> &ring
   return six;
 }
 
+// Same cutoff as the primitive store.
+// Above it the carried updater keeps every ring size.
+// That list exhausted memory on a 3.5 A bcc frame.
+// A cage reads size 6.
+// The updater is dropped and the frame is searched at that size only.
+constexpr int kDenseNeighbourDegree = 64;
+
+bool denseNeighbourhood(const std::vector<std::vector<int>> &idx) {
+  int maxDeg = 0;
+  const int n = static_cast<int>(idx.size());
+  for (int i = 0; i < n; ++i) {
+    int deg = 0;
+    for (const int w : idx[static_cast<std::size_t>(i)]) {
+      if (w >= 0 && w < n && w != i) {
+        ++deg;
+      }
+    }
+    if (deg > maxDeg) {
+      maxDeg = deg;
+    }
+  }
+  return maxDeg > kDenseNeighbourDegree;
+}
+
 //! The graphs one command builds on a frame, each with its own carried state
 enum class GraphSlot { single, strict, permissive };
 
@@ -1091,7 +1115,8 @@ public:
 
   const Rows &rings(GraphSlot slot, const Rows &idx, int depth) {
     const int key = static_cast<int>(slot);
-    if (!carry_) {
+    if (!carry_ || denseNeighbourhood(idx)) {
+      ringUpdaters_.erase({key, depth});
       return scratchRings_[key] = primitive::ringNetwork(idx, depth);
     }
     auto it = ringUpdaters_.find({key, depth});
@@ -1103,11 +1128,15 @@ public:
     return it->second.update(idx);
   }
 
-  // Six-membered rings only. A cold frame does not search for shorter rings.
-  // A carried frame still updates the full network and drops the other sizes.
+  // Six-membered rings only.
+  // A cold frame does not search for shorter rings.
+  // A carried sparse frame updates the full network.
+  // That update drops the other sizes.
+  // A dense frame never builds that network.
   const Rows &hexRings(GraphSlot slot, const Rows &idx) {
     const int key = static_cast<int>(slot) + 8;
-    if (!carry_) {
+    if (!carry_ || denseNeighbourhood(idx)) {
+      ringUpdaters_.erase({static_cast<int>(slot), 6});
       return scratchRings_[key] = primitive::ringNetworkMinSize(idx, 6, 6);
     }
     return scratchRings_[key] = sixRings(rings(slot, idx, 6));
@@ -1493,11 +1522,12 @@ int cmdRings(std::ostream &os, Cloud &cloud, double cutoff, int typeI, int maxSi
     maxSize = 6;
   }
   const int typ = typeOf(cloud, typeI);
-  std::vector<std::vector<int>> rings;
+  // The printed line is the size histogram.
+  // Storing one vector per ring does not scale on a dense cutoff cell.
+  std::vector<std::vector<int>> idx;
   if (!waterTypes.empty()) {
     const auto ids = cutoffWater(cloud, cutoff, typ, waterTypes);
-    const auto idx = nneigh::neighbourListByIndex(cloud, ids);
-    rings = primitive::ringNetwork(idx, maxSize);
+    idx = nneigh::neighbourListByIndex(cloud, ids);
   } else {
     std::vector<int> subset;
     const std::vector<int> *sub = nullptr;
@@ -1513,20 +1543,35 @@ int cmdRings(std::ostream &os, Cloud &cloud, double cutoff, int typeI, int maxSi
     std::vector<int> offsets;
     std::vector<int> cols;
     if (nneigh::orthoFullCsr(cloud, sub, cutoff, offsets, cols, false)) {
-      rings = primitive::ringNetwork(offsets, cols, maxSize);
+      const int n = static_cast<int>(offsets.size()) - 1;
+      idx.assign(static_cast<std::size_t>(std::max(n, 0)), {});
+      for (int i = 0; i < n; ++i) {
+        const int a = offsets[static_cast<std::size_t>(i)];
+        const int b = offsets[static_cast<std::size_t>(i + 1)];
+        auto &row = idx[static_cast<std::size_t>(i)];
+        row.reserve(static_cast<std::size_t>(std::max(b - a, 0) + 1));
+        row.push_back(i);
+        if (a >= 0 && b >= a && b <= static_cast<int>(cols.size())) {
+          row.insert(row.end(), cols.begin() + a, cols.begin() + b);
+        }
+      }
     } else {
       const auto ids = nneigh::neighListO(cutoff, cloud, typ);
-      const auto idx = nneigh::neighbourListByIndex(cloud, ids);
-      rings = primitive::ringNetwork(idx, maxSize);
+      idx = nneigh::neighbourListByIndex(cloud, ids);
     }
   }
-  std::map<int, int> hist;
-  for (const auto &ring : rings) {
-    hist[static_cast<int>(ring.size())] += 1;
+  const auto hist = primitive::ringCensusCounts(idx, maxSize);
+  std::size_t total = 0;
+  for (int count : hist) {
+    if (count > 0) {
+      total += static_cast<std::size_t>(count);
+    }
   }
-  os << "nop " << cloud.nop << " rings " << rings.size() << "\n";
-  for (const auto &kv : hist) {
-    os << kv.first << " " << kv.second << "\n";
+  os << "nop " << cloud.nop << " rings " << total << "\n";
+  for (int size = 0; size < static_cast<int>(hist.size()); ++size) {
+    if (hist[static_cast<std::size_t>(size)] > 0) {
+      os << size << " " << hist[static_cast<std::size_t>(size)] << "\n";
+    }
   }
   return 0;
 }

@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <new>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -867,6 +868,31 @@ int capForGraph(const Graph &adjacency) {
     }
   }
   return maxDeg > 16 ? kPathCap : 0;
+}
+
+// One vector per ring past the store-list limit exhausted memory.
+// That allocation happened on a compressed bcc cell.
+// Full-list callers keep a list of at most 60 million rings.
+// The 432-atom bcc cell at 2.75 A has 51332472 rings.
+// That list fits.
+// The 3.5 A count is 627824952.
+constexpr std::size_t kStoredListLimit = 60000000;
+
+int maxRowDegree(const PackedRows &adjacency) {
+  int maxDeg = 0;
+  const int nVertices = static_cast<int>(adjacency.size());
+  for (int i = 0; i < nVertices; i++) {
+    int deg = 0;
+    for (const int w : adjacency[static_cast<std::size_t>(i)]) {
+      if (w >= 0 && w < nVertices && w != i) {
+        ++deg;
+      }
+    }
+    if (deg > maxDeg) {
+      maxDeg = deg;
+    }
+  }
+  return maxDeg;
 }
 
 
@@ -2756,6 +2782,21 @@ primitive::ringNetwork(const std::vector<int> &offsets, const std::vector<int> &
 }
 
 std::vector<std::vector<int>>
+primitive::ringNetworkMinSize(const std::vector<int> &offsets,
+                              const std::vector<int> &cols, int maxDepth,
+                              int minDepth) {
+  const seams::PinSession placed;
+  seams::adoptThreads();
+  minDepth = std::max(minDepth, minimumRingSize);
+  if (offsets.size() < 2) {
+    return {};
+  }
+  PackedRows adjacency = csrRows(offsets, cols);
+  gRingSplit.adj_ms = 0;
+  return searchPacked(std::move(adjacency), maxDepth, {}, false, {}, minDepth);
+}
+
+std::vector<std::vector<int>>
 primitive::ringNetworkSymmetrized(const std::vector<int> &offsets,
                                   const std::vector<int> &cols, int maxDepth) {
   if (offsets.empty() || offsets.front() != 0) {
@@ -2930,6 +2971,39 @@ searchPacked(PackedRows adjacency, int maxDepth, const std::vector<char> &source
   const int nVertices = static_cast<int>(adjacency.size());
   if (maxDepth < 3 || nVertices == 0) {
     return rings;
+  }
+
+  // A size-6 search never takes this branch.
+  // The store path allows 60 million rings.
+  // The 2.75 A depth-6 list of 51332472 rings is kept.
+  if (hist == nullptr && perAtom == nullptr && sizes.counts == nullptr &&
+      !legacy && forcedCap < 0 && minSize <= 5 && maxDepth >= 5) {
+    bool full = sources.empty();
+    if (!full && static_cast<int>(sources.size()) >= nVertices) {
+      full = true;
+      for (int v = 0; full && v < nVertices; ++v) {
+        if (sources[static_cast<std::size_t>(v)] == 0) {
+          full = false;
+        }
+      }
+    }
+    if (full && maxRowDegree(adjacency) > 64) {
+      std::vector<int> counts(static_cast<std::size_t>(maxDepth) + 1, 0);
+      PackedRows copy = adjacency;
+      (void)searchPacked(std::move(copy), maxDepth, sources, false, {}, minSize,
+                         &counts, -1, nullptr, 0);
+      std::size_t total = 0;
+      for (int count : counts) {
+        if (count < 0 || static_cast<std::size_t>(count) >
+                             std::numeric_limits<std::size_t>::max() - total) {
+          throw std::bad_alloc();
+        }
+        total += static_cast<std::size_t>(count);
+      }
+      if (total > kStoredListLimit) {
+        throw std::bad_alloc();
+      }
+    }
   }
 
   // A thread wants about 80 vertices before the fork pays. Past that the

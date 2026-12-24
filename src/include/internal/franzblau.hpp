@@ -120,6 +120,13 @@ struct Graph {
 //! hydrogen-bonded neighbour list). Each ring starts at its lowest-indexed
 //! member and runs toward the lesser of that member's ring neighbours, and
 //! the rings are sorted lexicographically.
+//! Above 60 million rings the vector list is not built.
+//! The call then throws std::bad_alloc.
+//! The store-path list is separate from the C API census limit.
+//! The C API census limit stays 50 million.
+//! The 432-atom bcc cell at 2.75 A has 51332472 rings.
+//! That list is stored.
+//! forEachRing visits the same rings, one source at a time.
 std::vector<std::vector<int>> ringNetwork(const std::vector<std::vector<int>> &nList,
                                           int maxDepth);
 
@@ -157,6 +164,12 @@ std::vector<std::vector<int>> ringNetwork(const std::vector<std::vector<int>> &n
 std::vector<std::vector<int>> ringNetwork(const std::vector<int> &offsets,
                                           const std::vector<int> &cols, int maxDepth,
                                           const std::vector<char> &sources = {});
+
+//! Primitive rings of a CSR graph from @a minDepth to @a maxDepth.
+//! ringNetwork(offsets, cols, maxDepth) uses minDepth 3.
+std::vector<std::vector<int>>
+ringNetworkMinSize(const std::vector<int> &offsets,
+                   const std::vector<int> &cols, int maxDepth, int minDepth);
 
 //! Primitive rings of an explicit caller graph after converting every
 //! directed edge to one undirected edge. Self edges and duplicate columns are

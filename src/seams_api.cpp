@@ -3136,7 +3136,8 @@ seams_status seams_lsi(seams_system *sys, const int *centres,
 // use that list or the frame mixes types.
 bool cutoff_csr_graph(const Cloud &work, double cutoff, int typ,
                       std::vector<std::vector<int>> &idx,
-                      std::vector<std::vector<int>> &rings, int depth) {
+                      std::vector<std::vector<int>> &rings, int depth,
+                      int minSize = primitive::minimumRingSize) {
   if (work.nop <= 0) {
     idx.clear();
     rings.clear();
@@ -3175,8 +3176,17 @@ bool cutoff_csr_graph(const Cloud &work, double cutoff, int typ,
 #else
   const bool packed = true;
 #endif
-  rings = packed ? primitive::ringNetwork(offsets, cols, depth)
-                 : primitive::ringNetwork(idx, depth);
+  // A cage only reads six-membered rings.
+  // Shorter rings are not an input to that test.
+  // Storing those shorter rings exhausted memory.
+  if (minSize > primitive::minimumRingSize) {
+    rings = packed ? primitive::ringNetworkMinSize(offsets, cols, depth,
+                                                   minSize)
+                   : primitive::ringNetworkMinSize(idx, depth, minSize);
+  } else {
+    rings = packed ? primitive::ringNetwork(offsets, cols, depth)
+                   : primitive::ringNetwork(idx, depth);
+  }
   return true;
 }
 
@@ -3222,14 +3232,15 @@ seams_status seams_cages_find(seams_system *sys, double cutoff, int type, int gr
                                            seams::edgeSetOf(idx_union));
       ring::SeededAtomLabels aff;
       if (same) {
-        auto six = six_of(ring::contractibleRings(primitive::ringNetwork(idx_strict, 6), work));
+        auto six = six_of(ring::contractibleRings(
+            primitive::ringNetworkMinSize(idx_strict, 6, 6), work));
         const auto once = ring::cageAffiliation(six, idx_strict);
         aff = ring::seededCageAffiliation(six, once, six, once, idx_strict, complete != 0);
       } else {
-        auto six_strict =
-            six_of(ring::contractibleRings(primitive::ringNetwork(idx_strict, 6), work));
-        auto six_union =
-            six_of(ring::contractibleRings(primitive::ringNetwork(idx_union, 6), work));
+        auto six_strict = six_of(ring::contractibleRings(
+            primitive::ringNetworkMinSize(idx_strict, 6, 6), work));
+        auto six_union = six_of(ring::contractibleRings(
+            primitive::ringNetworkMinSize(idx_union, 6, 6), work));
         aff = ring::seededCageAffiliation(six_strict, idx_strict, six_union, idx_union,
                                           complete != 0);
       }
@@ -3242,7 +3253,7 @@ seams_status seams_cages_find(seams_system *sys, double cutoff, int type, int gr
       std::vector<std::vector<int>> idx;
       std::vector<std::vector<int>> found_rings;
       const bool csr = graph == SEAMS_GRAPH_CUTOFF &&
-                       cutoff_csr_graph(work, cutoff, typ, idx, found_rings, 6);
+                       cutoff_csr_graph(work, cutoff, typ, idx, found_rings, 6, 6);
       if (!csr) {
         auto rows = bond_rows(work, cutoff, typ, graph);
         idx = nneigh::neighbourListByIndex(work, rows);
@@ -3260,7 +3271,7 @@ seams_status seams_cages_find(seams_system *sys, double cutoff, int type, int gr
         }
       } else {
         if (!csr) {
-          found_rings = primitive::ringNetwork(idx, 6);
+          found_rings = primitive::ringNetworkMinSize(idx, 6, 6);
         }
         auto six = six_of(ring::contractibleRings(std::move(found_rings), work));
         auto aff = ring::cageAffiliation(six, idx);

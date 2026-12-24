@@ -422,3 +422,68 @@ TEST_CASE("body-centred cutoff rings are counted under a 512 MiB cap", "[bcc_rin
   seams_rings_destroy(rings);
   seams_system_destroy(sys);
 }
+
+TEST_CASE("dense cutoff cages stay inside the ring-storage budget", "[dense_store]") {
+  // Three mutual neighbours are one primitive triangle.
+  // The count and the stored ring are the same ring.
+  const std::vector<std::vector<int>> triangle = {{0, 1, 2}, {1, 0, 2}, {2, 0, 1}};
+  const auto triRings = primitive::ringNetwork(triangle, 6);
+  const auto triHist = primitive::ringCensusCounts(triangle, 6);
+  REQUIRE(triRings.size() == 1);
+  REQUIRE(triRings[0].size() == 3);
+  REQUIRE(triHist.size() > 3);
+  REQUIRE(triHist[3] == 1);
+  std::vector<int> triSorted = triRings[0];
+  std::sort(triSorted.begin(), triSorted.end());
+  REQUIRE(triSorted == std::vector<int>({0, 1, 2}));
+  REQUIRE(primitive::ringNetworkMinSize(triangle, 6, 6).empty());
+
+  // The 432-atom cell at 3.5 A is degree 168.
+  // Storing every primitive ring allocates one vector per ring.
+  // That allocation leaves the 512 MiB budget.
+  // Cage membership uses the six-membered rings of that search.
+  constexpr int cells = 6;
+  constexpr double origin = -0.31;
+  constexpr double length = 7.438;
+  constexpr double step = length / static_cast<double>(cells);
+  std::vector<double> xyz;
+  xyz.reserve(static_cast<std::size_t>(cells) * cells * cells * 2 * 3);
+  for (int iz = 0; iz < cells; ++iz) {
+    for (int iy = 0; iy < cells; ++iy) {
+      for (int ix = 0; ix < cells; ++ix) {
+        const double x = origin + ix * step;
+        const double y = origin + iy * step;
+        const double z = origin + iz * step;
+        xyz.insert(xyz.end(), {x, y, z, x + 0.5 * step, y + 0.5 * step, z + 0.5 * step});
+      }
+    }
+  }
+  const std::size_t n = xyz.size() / 3;
+  REQUIRE(n == 432);
+  const double box[9] = {origin, origin, origin, length, length, length, 0, 0, 0};
+
+  require_ok(seams_set_num_threads(1));
+  seams_system *sys = seams_system_create();
+  REQUIRE(sys != nullptr);
+  require_ok(seams_system_set_atoms(sys, xyz.data(), n, box, 9, nullptr, nullptr));
+  seams_cage_set *cages = nullptr;
+  require_ok(seams_cages_find(sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, 0, 0, &cages));
+  int nHex = 0;
+  int nCubic = 0;
+  int nWater = 0;
+  int nBoth = 0;
+  require_ok(seams_cages_counts(cages, &nHex, &nCubic, &nWater, &nBoth));
+  REQUIRE(nHex == 0);
+  REQUIRE(nCubic == 0);
+  REQUIRE(nBoth == 0);
+  REQUIRE(nWater == 432);
+  seams_cages_destroy(cages);
+  seams_system_destroy(sys);
+
+  const std::size_t tracked = peak_tracked_bytes();
+  std::fprintf(stderr, "dense_store peak_tracked_bytes %zu\n", tracked);
+  std::fflush(stderr);
+  REQUIRE(tracked > 0);
+  REQUIRE(tracked < kBudgetBytes);
+  REQUIRE(tracked < kTrackedCeilingBytes);
+}
