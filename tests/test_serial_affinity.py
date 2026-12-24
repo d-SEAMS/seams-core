@@ -20,7 +20,8 @@ import subprocess
 import sys
 
 CLEAR = ("OMP_NUM_THREADS", "OMP_PROC_BIND", "OMP_PLACES", "OMP_DYNAMIC",
-         "RAYON_NUM_THREADS", "SEAMS_FAIR_WIDTH", "GOMP_CPU_AFFINITY", "KMP_AFFINITY")
+         "RAYON_NUM_THREADS", "SEAMS_FAIR_WIDTH", "GOMP_CPU_AFFINITY", "KMP_AFFINITY",
+         "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "BLIS_NUM_THREADS")
 
 
 def cases(cpus: list[int]) -> list[dict]:
@@ -61,6 +62,9 @@ def main() -> int:
     for case in cases(cpus):
         env = {key: value for key, value in os.environ.items() if key not in CLEAR}
         env.update(case["env"])
+        env["OPENBLAS_NUM_THREADS"] = "1"
+        env["MKL_NUM_THREADS"] = "1"
+        env["BLIS_NUM_THREADS"] = "1"
         cmd = [taskset, "-c", case["taskset"], binary, "--cpus", case["cpus"],
                "--width", str(case["width"]), *case.get("args", [])]
         print(f"== {case['name']}: {' '.join(cmd)}", flush=True)
