@@ -444,7 +444,7 @@ def asv_main(args: argparse.Namespace) -> int:
                 "version": 1,
                 "project": "d-seams",
                 "repo": str(ROOT),
-                "branches": ["main"],
+                "branches": ["HEAD"],
                 "environment_type": "existing",
                 "env_dir": str(work / "env"),
                 "results_dir": str(results),
