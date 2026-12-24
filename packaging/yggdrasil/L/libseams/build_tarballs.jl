@@ -81,8 +81,8 @@ for license in third_party/argum/LICENSE \
 done
 """
 
-# C++20 headers (<concepts>, <numbers>, <span>) are missing from the default macOS SDK.
-sources, script = require_macos_sdk("14.5", sources, script; deployment_target="11.0")
+# The C++20 concepts and std::in_range are missing from the 11.3 SDK.
+sources, script = require_macos_sdk("12.3", sources, script; deployment_target="11.0")
 
 platforms = supported_platforms()
 filter!(p -> nbits(p) == 64, platforms) # __int128 in the CRT accumulator
