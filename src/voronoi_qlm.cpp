@@ -998,15 +998,12 @@ public:
           }
           return band;
         };
-        bandIdx.resize(static_cast<std::size_t>(norder));
         for (int i = 0; i < norder; ++i) {
           const double distance = order[static_cast<std::size_t>(i)].first;
           if (distance <= 0.0) {
             continue;
           }
           const int band = bandOfDistance(distance);
-          bandIdx[static_cast<std::size_t>(i)] =
-              static_cast<std::uint8_t>(band);
           ++tally[band];
           if (distance < bandMin[band]) {
             bandMin[band] = distance;
@@ -1026,7 +1023,7 @@ public:
           if (distance <= 0.0) {
             continue;
           }
-          const int band = bandIdx[static_cast<std::size_t>(i)];
+          const int band = bandOfDistance(distance);
           orderScratch[static_cast<std::size_t>(cursor[band]++)] =
               order[static_cast<std::size_t>(i)];
         }
@@ -2037,7 +2034,6 @@ private:
   SearchBounds hull;
   std::vector<std::pair<double, int>> order;
   std::vector<std::pair<double, int>> orderScratch;
-  std::vector<std::uint8_t> bandIdx;
 };
 
 // The indexed polygon mesh shares plane tests and intersections across faces.
