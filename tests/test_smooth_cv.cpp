@@ -2829,7 +2829,9 @@ std::vector<std::vector<int>> rowsWithin(const Frame &frame, double cutoff) {
 }
 
 int eitherWayPrisms(const std::vector<std::vector<int>> &rows, int size) {
-  const smooth::Topology topo = smooth::buildTopology(rows, 6);
+  // Rings larger than 6 are absent when the search stops at 6.
+  const int maxRing = std::max(6, size);
+  const smooth::Topology topo = smooth::buildTopology(rows, maxRing);
   const std::vector<double> ones(topo.edges.size(), 1.0);
   const std::vector<double> weight = smooth::ringWeights(topo, ones);
   std::vector<std::vector<int>> rings;
@@ -3446,6 +3448,50 @@ TEST_CASE("pentagonal prisms and mixed sizes match the either-direction test", "
   }
   REQUIRE(mixedApi.value(SEAMS_CV_PRISM_STACKS, 0) == mixedSum);
   REQUIRE(mixedSum > 2.0 - 1.0e-12);
+}
+
+TEST_CASE("prism stacks of ring sizes 7 through 10 match the either-direction test",
+          "[smooth_cv]") {
+  // prismOf uses side 2.4 and separates the layers by 2.4.
+  // Every prism edge is inside the 3.2 cutoff.
+  // max_ring follows the oracle.
+  constexpr double kCut = 3.2;
+  for (int k = 7; k <= 10; ++k) {
+    Frame frame = prismOf(k, 40.0, 40.0);
+    frame.box9[3] = 80.0;
+    frame.box9[4] = 80.0;
+    frame.box9[5] = 40.0;
+    const auto rows = rowsWithin(frame, kCut);
+    auto apart = [&](int a, int b) {
+      double r2 = 0.0;
+      for (int d = 0; d < 3; ++d) {
+        const double x = frame.xyz[3 * static_cast<std::size_t>(b) + static_cast<std::size_t>(d)] -
+                         frame.xyz[3 * static_cast<std::size_t>(a) + static_cast<std::size_t>(d)];
+        r2 += x * x;
+      }
+      return std::sqrt(r2);
+    };
+    auto linked = [&](int a, int b) {
+      const auto &row = rows[static_cast<std::size_t>(a)];
+      return std::find(row.begin(), row.end(), b) != row.end();
+    };
+    for (int i = 0; i < k; ++i) {
+      const int next = (i + 1) % k;
+      const int upper = k + i;
+      const int upperNext = k + next;
+      REQUIRE(apart(i, next) <= kCut);
+      REQUIRE(apart(upper, upperNext) <= kCut);
+      REQUIRE(apart(i, upper) <= kCut);
+      REQUIRE(linked(i, next));
+      REQUIRE(linked(upper, upperNext));
+      REQUIRE(linked(i, upper));
+    }
+    const int oracle = eitherWayPrisms(rows, k);
+    REQUIRE(oracle == 1);
+    Api api(frame, kR0, 2.6, kN, kM, 3.0, kCut, std::max(6, k));
+    api.rebuild(0.0);
+    REQUIRE(api.value(SEAMS_CV_PRISM_STACKS, k) == static_cast<double>(oracle));
+  }
 }
 
 TEST_CASE("equatorial census and the packed double-diamond count differ", "[smooth_cv]") {
