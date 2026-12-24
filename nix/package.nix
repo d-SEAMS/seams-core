@@ -285,7 +285,21 @@ stdenv.mkDerivation (finalAttrs: {
     chmod -R u+w subprojects/rgsafemath
     cp -R ${wraps.vesin.src} subprojects/vesin
     chmod -R u+w subprojects/minimage subprojects/linkcell subprojects/vesin
+    uvShebangs=docs/.cache/uv-shebangs
+    mkdir -p "$uvShebangs"
+    while IFS= read -r -d "" uvScript; do
+      IFS= read -r uvShebang < "$uvScript" || true
+      case "$uvShebang" in
+        '#!/usr/bin/env -S '*)
+          mkdir -p "$uvShebangs/$(dirname "$uvScript")"
+          cp "$uvScript" "$uvShebangs/$uvScript"
+          ;;
+      esac
+    done < <(find subprojects/minimage/scripts subprojects/linkcell/scripts \
+      subprojects/rgsafemath/scripts -type f -print0)
     patchShebangs --build subprojects/minimage/scripts subprojects/linkcell/scripts subprojects/rgsafemath/scripts
+    # patchShebangs drops the uv interpreter from an env -S shebang.
+    cp -R "$uvShebangs/." .
     cp -R subprojects/packagefiles/vesin/. subprojects/vesin/
     patch -d subprojects/vesin -p1 < subprojects/packagefiles/vesin-null-reset.patch
     mkdir -p docs/.cache/figshare-11448702
