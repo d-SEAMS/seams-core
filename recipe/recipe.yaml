@@ -51,6 +51,10 @@ requirements:
       then: llvm-openmp
   run_exports:
     - ${{ pin_subpackage('libseams', upper_bound='x.x') }}
+  ignore_run_exports:
+    from_package:
+      # The kernel is compiled from Highway's headers and calls no library function.
+      - libhwy
 tests:
   - package_contents:
       lib:
