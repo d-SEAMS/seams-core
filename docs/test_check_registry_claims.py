@@ -72,6 +72,22 @@ class RegistryClaimsSelfTest(unittest.TestCase):
             [("luarocks", "dseams", "*")],
         )
 
+    def test_luarocks_command_in_a_sentence_has_no_version(self):
+        for text in (
+            "with ~luarocks install dseams~ from",
+            "with luarocks install dseams from yodaStruct 2.20.1",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(list(claims(text)), [("luarocks", "dseams", "*")])
+
+    def test_luarocks_version_forms_are_read(self):
+        for version in ("2.20.1-1", "2.20.1", "scm-1", "v9.9.9"):
+            with self.subTest(version=version):
+                self.assertEqual(
+                    list(claims(f"`luarocks install dseams {version}` from")),
+                    [("luarocks", "dseams", version)],
+                )
+
     def test_link_to_a_registry_page_is_a_claim(self):
         for link, claim in (
             ("https://pypi.org/project/pydseamslib/", ("pip", "pydseamslib", "*")),

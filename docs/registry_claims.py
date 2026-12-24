@@ -176,8 +176,11 @@ def claims(line: str):
             package, sep, version = token.partition("=")
             yield "conda", package.rstrip(".,;:"), (version if sep else "*").rstrip(".,;:")
 
+    # A version has a digit; a word that follows the command in a sentence
+    # has none.
     for match in re.finditer(
-        r"\bluarocks\s+install\s+([A-Za-z0-9_.-]+)(?:\s+([A-Za-z0-9_.+-]+))?",
+        r"\bluarocks\s+install\s+([A-Za-z0-9_.-]+)"
+        r"(?:\s+((?=[A-Za-z_.+-]*\d)[A-Za-z0-9_.+-]+))?",
         plain,
     ):
         package = match.group(1).rstrip(".,;:")
