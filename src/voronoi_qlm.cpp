@@ -133,8 +133,10 @@ constexpr double kRadiusGrowthFactor = 1.5;
     const __m256d px = _mm256_load_pd(xs + i);
     const __m256d py = _mm256_load_pd(ys + i);
     const __m256d pz = _mm256_load_pd(zs + i);
-    const __m256d s = _mm256_fmadd_pd(
-        vnx, px, _mm256_fmadd_pd(vny, py, _mm256_fmsub_pd(vnz, pz, vrhs)));
+    const __m256d s = _mm256_sub_pd(
+        _mm256_add_pd(_mm256_add_pd(_mm256_mul_pd(vnx, px), _mm256_mul_pd(vny, py)),
+                      _mm256_mul_pd(vnz, pz)),
+        vrhs);
     _mm256_store_pd(sides + i, s);
     vmax = _mm256_max_pd(vmax, s);
     const __m256d inBand = _mm256_and_pd(_mm256_cmp_pd(s, vneg, _CMP_GE_OQ),
@@ -230,8 +232,9 @@ constexpr double kRadiusGrowthFactor = 1.5;
   __m256d maxY = minY;
   __m256d minZ = _mm256_load_pd(zs);
   __m256d maxZ = minZ;
-  __m256d maxR = _mm256_fmadd_pd(
-      minX, minX, _mm256_fmadd_pd(minY, minY, _mm256_mul_pd(minZ, minZ)));
+  __m256d maxR = _mm256_add_pd(
+      _mm256_add_pd(_mm256_mul_pd(minX, minX), _mm256_mul_pd(minY, minY)),
+      _mm256_mul_pd(minZ, minZ));
   for (int i = 4; i < count; i += 4) {
     const __m256d px = _mm256_load_pd(xs + i);
     const __m256d py = _mm256_load_pd(ys + i);
@@ -242,8 +245,9 @@ constexpr double kRadiusGrowthFactor = 1.5;
     maxY = _mm256_max_pd(maxY, py);
     minZ = _mm256_min_pd(minZ, pz);
     maxZ = _mm256_max_pd(maxZ, pz);
-    const __m256d r2 =
-        _mm256_fmadd_pd(px, px, _mm256_fmadd_pd(py, py, _mm256_mul_pd(pz, pz)));
+    const __m256d r2 = _mm256_add_pd(
+        _mm256_add_pd(_mm256_mul_pd(px, px), _mm256_mul_pd(py, py)),
+        _mm256_mul_pd(pz, pz));
     maxR = _mm256_max_pd(maxR, r2);
   }
   alignas(32) double buf[4];
