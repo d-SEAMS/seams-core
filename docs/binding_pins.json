@@ -1,0 +1,38 @@
+{
+  "PydSEAMSlib": {
+    "url": "https://github.com/d-SEAMS/PydSEAMSlib.git",
+    "tag": "v2.20.3",
+    "rev": "6ebde90bc16a7ed97de3dbb6b9b93818e6b74b26",
+    "narHash": "sha256-X+h8rcVnOO2LfXb0ILFmqwkh2K+gq3e/1WrgQW2yCag="
+  },
+  "Dseams.jl": {
+    "url": "https://github.com/d-SEAMS/Dseams.jl.git",
+    "tag": "v2.20.3",
+    "rev": "b4c8d20fbcacc32d87d28dfb764b386c19bb2134",
+    "narHash": "sha256-mpwdPjPWnwhRQ/Vba8CepkTot90IukYaPdQVrYiZysM="
+  },
+  "dseams-r": {
+    "url": "https://github.com/d-SEAMS/dseams-r.git",
+    "tag": "v2.20.1",
+    "rev": "bb200557e12a29837a0d0ffeb1aa37d9c414a2c3",
+    "narHash": "sha256-aPX0xhqN5AoGX10v73p2WG6+1Lw9mpL9Aa5w6VyL5/Y="
+  },
+  "dseams-rs": {
+    "url": "https://github.com/d-SEAMS/dseams-rs.git",
+    "tag": "v2.20.1",
+    "rev": "249524f72a608acf616d7d781be08ac8c7613c59",
+    "narHash": "sha256-uV63rievpjQD7BHgsJC4yv9j+pKfyprDCyR6L1RrEnw="
+  },
+  "dseams-fortran": {
+    "url": "https://github.com/d-SEAMS/dseams-fortran.git",
+    "tag": "v2.20.1",
+    "rev": "22c02c60ec500a4bbbbbc404d1fa403236d175d9",
+    "narHash": "sha256-RA6uFG0lIoBcN+cAAwapCOa+mjmPUdez4ooSjqD6Wys="
+  },
+  "yodaStruct": {
+    "url": "https://github.com/d-SEAMS/yodaStruct.git",
+    "tag": "v2.20.1",
+    "rev": "20b71e4b3d0e630e1585479051ac220d334bc798",
+    "narHash": "sha256-wvbt7Gmk+3CyepGea9GH6Mjmy0ctFjWQyt/JtWeJp1E="
+  }
+}
