@@ -1123,7 +1123,41 @@ private:
     return small > 0.0 && big > 2.5 * small;
   }
 
-  void markFlat() { elongated = hullIsLong(); }
+  void markFlat() {
+    bool any = false;
+    double lo0 = 0.0;
+    double lo1 = 0.0;
+    double lo2 = 0.0;
+    double hi0 = 0.0;
+    double hi1 = 0.0;
+    double hi2 = 0.0;
+    for (int i = 0; i < nv; ++i) {
+      if (v[i].deg < 3) {
+        continue;
+      }
+      const double px = x[i];
+      const double py = y[i];
+      const double pz = z[i];
+      if (!any) {
+        lo0 = hi0 = px;
+        lo1 = hi1 = py;
+        lo2 = hi2 = pz;
+        any = true;
+      } else {
+        lo0 = std::min(lo0, px);
+        lo1 = std::min(lo1, py);
+        lo2 = std::min(lo2, pz);
+        hi0 = std::max(hi0, px);
+        hi1 = std::max(hi1, py);
+        hi2 = std::max(hi2, pz);
+      }
+    }
+    if (any) {
+      hull.lower = {lo0, lo1, lo2};
+      hull.upper = {hi0, hi1, hi2};
+    }
+    elongated = hullIsLong();
+  }
 
   int cut(const Vec3 &normal, double rhs, int generator) {
     const double tolerance = kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() *
@@ -1249,37 +1283,19 @@ private:
   // Move the tail into each deleted slot.
   // The back pointer names the edge that still refers to the moved vertex.
   // The other vertices stay put.
-  // Bounds are taken from that same pass over the survivors.
+  // The radius is the farthest survivor of that same pass.
   void compact(int classified) {
     const auto gone = [&](int i) {
       return v[i].deg < 3 || (i < classified && side[i] > 0.0);
     };
-    double lo0 = 0.0;
-    double lo1 = 0.0;
-    double lo2 = 0.0;
-    double hi0 = 0.0;
-    double hi1 = 0.0;
-    double hi2 = 0.0;
     double nrad = 0.0;
     bool any = false;
     const auto keep = [&](int i) {
-      const double px = x[i];
-      const double py = y[i];
-      const double pz = z[i];
-      if (!any) {
-        lo0 = hi0 = px;
-        lo1 = hi1 = py;
-        lo2 = hi2 = pz;
-        any = true;
-      } else {
-        lo0 = std::min(lo0, px);
-        lo1 = std::min(lo1, py);
-        lo2 = std::min(lo2, pz);
-        hi0 = std::max(hi0, px);
-        hi1 = std::max(hi1, py);
-        hi2 = std::max(hi2, pz);
+      const double r2 = x[i] * x[i] + y[i] * y[i] + z[i] * z[i];
+      if (!any || r2 > nrad) {
+        nrad = r2;
       }
-      nrad = std::max(nrad, px * px + py * py + pz * pz);
+      any = true;
     };
     int hole = 0;
     while (hole < nv) {
@@ -1315,13 +1331,7 @@ private:
       keep(hole);
       ++hole;
     }
-    if (!any) {
-      radiusSq = 0.0;
-      return;
-    }
-    hull.lower = {lo0, lo1, lo2};
-    hull.upper = {hi0, hi1, hi2};
-    radiusSq = nrad;
+    radiusSq = any ? nrad : 0.0;
   }
 
   // True when the only vertex on the plane has a single outside neighbour.
