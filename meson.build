@@ -862,12 +862,16 @@ else
                     '-DSEAMS_CHEMFILES_FORCE_VENDORED=ON',
                     _chem_cmake_args,
                     check: true)
+        # Ninja is parallel by itself. An explicit --parallel would make
+        # CMake ignore CMAKE_BUILD_PARALLEL_LEVEL.
         run_command(cmake_bin, '--build',
                     meson.project_build_root() / 'chemfiles-fetch',
-                    '--parallel', check: true)
+                    _chem_ninja.found() ? [] : ['--parallel'], check: true)
+        # A toolchain file can set CMAKE_INSTALL_PREFIX, so the prefix is
+        # named again here.
         run_command(cmake_bin, '--install',
                     meson.project_build_root() / 'chemfiles-fetch',
-                    check: true)
+                    '--prefix', chem_prefix, check: true)
         run_command('sh', '-c', 'printf "%s\\n" "$1" > "$2"', 'sh', _chem_patch_text, _chem_stamp,
                     check: true)
       endif
