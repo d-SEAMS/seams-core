@@ -888,31 +888,33 @@ private:
   }
 
   // Drop deleted vertices and renumber so the next plane test is contiguous.
+  // A live vertex moves to an index at or below its own.
+  // The pack therefore leaves an unpacked vertex in place.
   void compact() {
     int map[kMaxV];
     int count = 0;
     for (int i = 0; i < nv; ++i) {
-      map[i] = v[i].deg >= 3 ? count++ : -1;
+      if (v[i].deg < 3) {
+        map[i] = -1;
+        continue;
+      }
+      map[i] = count;
+      if (count != i) {
+        v[count] = v[i];
+        x[count] = x[i];
+        y[count] = y[i];
+        z[count] = z[i];
+      }
+      ++count;
     }
     if (count == nv) {
       return;
     }
-    // Pack forward. A live vertex moves to an index at or below its own,
-    // so this does not overwrite a vertex that has not been packed yet.
-    for (int i = 0; i < nv; ++i) {
-      const int next = map[i];
-      if (next < 0 || next == i) {
-        continue;
-      }
-      v[next] = v[i];
-      x[next] = x[i];
-      y[next] = y[i];
-      z[next] = z[i];
-    }
+    const int oldCount = nv;
     for (int i = 0; i < count; ++i) {
       for (int slot = 0; slot < v[i].deg; ++slot) {
         const int other = v[i].to[slot];
-        v[i].to[slot] = other < 0 || other >= nv ? -1 : map[other];
+        v[i].to[slot] = other < 0 || other >= oldCount ? -1 : map[other];
       }
     }
     nv = count;
@@ -2072,8 +2074,6 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       std::numeric_limits<double>::infinity());
   const double imagePadding = kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() *
                               (maxCoordinate + maxCutoff);
-  const double maxRowRadius =
-      std::nextafter(maxCutoff, std::numeric_limits<double>::infinity()) + imagePadding;
   struct NeighSnap {
     std::vector<Vec3> disp;
     std::vector<int> who;
@@ -2147,28 +2147,22 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       // does not need.
       query.cell_hint = std::max(binEdge, 0.5 * cutoff);
       query.closed = true;
-      // Very thin boxes can exceed LinkCell's image limit at the covering
-      // radius. A grid bounded by the current pass still serves its rows.
-      const double preferredRadius = retryGridRadius > 0.0 ? rowRadius : maxRowRadius;
-      for (const double limit : {preferredRadius, rowRadius}) {
-        query.cutoff = limit;
-        try {
-          if (retryGrid && retryGrid->size() == result.size()) {
-            retryGrid->update(xyz.data(), result.size(), box, query);
-          } else {
-            retryGrid = std::make_unique<linkcell::RowGrid>(xyz.data(), result.size(), box, query);
-          }
-          retryGridRadius = limit;
-          break;
-        } catch (const linkcell::Error &error) {
-          if (error.status() != LC_STATUS_TOO_MANY_IMAGES &&
-              error.status() != LC_STATUS_TOO_MANY_CELLS &&
-              error.status() != LC_STATUS_OVERFLOW) {
-            throw;
-          }
-          if (limit == rowRadius) {
-            break;
-          }
+      // The pass queries out to its own radius.
+      // A covering-radius grid builds a stencil the pass does not walk.
+      // A thin box can exceed the image limit at that covering radius.
+      query.cutoff = rowRadius;
+      try {
+        if (retryGrid && retryGrid->size() == result.size()) {
+          retryGrid->update(xyz.data(), result.size(), box, query);
+        } else {
+          retryGrid = std::make_unique<linkcell::RowGrid>(xyz.data(), result.size(), box, query);
+        }
+        retryGridRadius = rowRadius;
+      } catch (const linkcell::Error &error) {
+        if (error.status() != LC_STATUS_TOO_MANY_IMAGES &&
+            error.status() != LC_STATUS_TOO_MANY_CELLS &&
+            error.status() != LC_STATUS_OVERFLOW) {
+          throw;
         }
       }
     }
@@ -2337,11 +2331,15 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             const double inner = std::sqrt(lowerSq) - imagePadding;
             const double outer = rowSearch + imagePadding;
             const auto consider = [&](const linkcell::Row &row) {
+              const double squared = row.dist2;
+              if (!(squared > lowerSq && squared <= rowSearchSq)) {
+                return;
+              }
+              // Row::vector points from this site to the neighbour image.
+              // Negating it gives the bisector direction.
               const int neighbour = static_cast<int>(row.j);
               const Vec3 delta{-row.vector[0], -row.vector[1], -row.vector[2]};
-              const double squared = dot(delta, delta);
-              if (squared > lowerSq && squared <= rowSearchSq &&
-                  (hint.active.empty() || !hint.bounds.misses(delta, squared))) {
+              if (hint.active.empty() || !hint.bounds.misses(delta, squared)) {
                 append(neighbour, delta, row.shift);
               }
             };
