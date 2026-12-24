@@ -344,6 +344,295 @@ constexpr double kRadiusGrowthFactor = 1.5;
   }
   return kept;
 }
+#if defined(__clang__)
+#define SEAMS_AVX512_NOFMA [[gnu::target("avx512f,avx512dq")]]
+#pragma clang fp contract(off)
+#else
+#define SEAMS_AVX512_NOFMA \
+  [[gnu::target("avx512f,avx512dq"), gnu::optimize("fp-contract=off")]]
+#endif
+
+// Eight distances at a time.
+// The products stay separate so each squared distance rounds as the
+// scalar form does.
+SEAMS_AVX512_NOFMA int orthoShell8(
+    const double *xs, const double *ys, const double *zs, const int *ids,
+    int span,
+    double siteX, double siteY, double siteZ, double xShift, double yShift,
+    double zShift, double inner2, double outer2, int *hitId, double *hitX,
+    double *hitY, double *hitZ, double *hitD2, int hitCap) {
+  const __m512d sx = _mm512_set1_pd(siteX - xShift);
+  const __m512d sy = _mm512_set1_pd(siteY - yShift);
+  const __m512d sz = _mm512_set1_pd(siteZ - zShift);
+  const __m512d lo = _mm512_set1_pd(inner2);
+  const __m512d hi = _mm512_set1_pd(outer2);
+  int kept = 0;
+  for (int i = 0; i + 8 <= span; i += 8) {
+    const __m512d vx = _mm512_sub_pd(sx, _mm512_loadu_pd(xs + i));
+    const __m512d vy = _mm512_sub_pd(sy, _mm512_loadu_pd(ys + i));
+    const __m512d vz = _mm512_sub_pd(sz, _mm512_loadu_pd(zs + i));
+    const __m512d d2 = _mm512_add_pd(
+        _mm512_add_pd(_mm512_mul_pd(vx, vx), _mm512_mul_pd(vy, vy)),
+        _mm512_mul_pd(vz, vz));
+    unsigned mask = static_cast<unsigned>(
+        _mm512_cmp_pd_mask(d2, lo, _CMP_GT_OQ) &
+        _mm512_cmp_pd_mask(d2, hi, _CMP_LE_OQ));
+    if (mask == 0) {
+      continue;
+    }
+    alignas(64) double lx[8], ly[8], lz[8], ld2[8];
+    _mm512_store_pd(lx, vx);
+    _mm512_store_pd(ly, vy);
+    _mm512_store_pd(lz, vz);
+    _mm512_store_pd(ld2, d2);
+    while (mask != 0) {
+      const int lane = __builtin_ctz(mask);
+      mask &= mask - 1;
+      if (kept >= hitCap) {
+        return kept;
+      }
+      hitId[kept] = ids[i + lane];
+      hitX[kept] = lx[lane];
+      hitY[kept] = ly[lane];
+      hitZ[kept] = lz[lane];
+      hitD2[kept] = ld2[lane];
+      ++kept;
+    }
+  }
+  return kept;
+}
+
+// Eight plane sides at a time, including the padded tail.
+// The products stay separate so each side rounds as the scalar form does.
+// Returns the first vertex past the given band, or -1 when none is past it.
+// A side inside the band stays as computed.
+SEAMS_AVX512_NOFMA int edgeSides8(
+    const double *xs, const double *ys, const double *zs, double *sides,
+    int count, double nx, double ny, double nz, double rhs, double tolerance,
+    bool &marginal) {
+  const __m512d vnx = _mm512_set1_pd(nx);
+  const __m512d vny = _mm512_set1_pd(ny);
+  const __m512d vnz = _mm512_set1_pd(nz);
+  const __m512d vrhs = _mm512_set1_pd(rhs);
+  const __m512d hi = _mm512_set1_pd(tolerance);
+  const __m512d lo = _mm512_set1_pd(-tolerance);
+  int seedOut = -1;
+  const int padded = (count + 7) & ~7;
+  for (int i = 0; i < padded; i += 8) {
+    const __m512d px = _mm512_mul_pd(vnx, _mm512_loadu_pd(xs + i));
+    const __m512d py = _mm512_mul_pd(vny, _mm512_loadu_pd(ys + i));
+    const __m512d pz = _mm512_mul_pd(vnz, _mm512_loadu_pd(zs + i));
+    const __m512d s =
+        _mm512_sub_pd(_mm512_add_pd(_mm512_add_pd(px, py), pz), vrhs);
+    const unsigned live =
+        count - i >= 8 ? 0xffu : ((1u << (count - i)) - 1u);
+    const unsigned out =
+        static_cast<unsigned>(_mm512_cmp_pd_mask(s, hi, _CMP_GT_OQ)) & live;
+    const unsigned mid =
+        static_cast<unsigned>(_mm512_cmp_pd_mask(s, lo, _CMP_GE_OQ) &
+                              _mm512_cmp_pd_mask(s, hi, _CMP_LE_OQ)) &
+        live;
+    if (mid != 0) {
+      marginal = true;
+    }
+    _mm512_storeu_pd(sides + i, s);
+    if (out != 0 && seedOut < 0) {
+      seedOut = i + __builtin_ctz(out);
+    }
+  }
+  return seedOut;
+}
+
+// Classify stored sides again with the exact plane tolerance, eight at a time.
+SEAMS_AVX512_NOFMA int edgeSidesAgain8(double *sides, int count,
+                                       double tolerance, bool &marginal) {
+  const __m512d hi = _mm512_set1_pd(tolerance);
+  const __m512d lo = _mm512_set1_pd(-tolerance);
+  const __m512d zero = _mm512_setzero_pd();
+  int seedOut = -1;
+  marginal = false;
+  const int padded = (count + 7) & ~7;
+  for (int i = 0; i < padded; i += 8) {
+    __m512d s = _mm512_loadu_pd(sides + i);
+    const unsigned live =
+        count - i >= 8 ? 0xffu : ((1u << (count - i)) - 1u);
+    const unsigned out =
+        static_cast<unsigned>(_mm512_cmp_pd_mask(s, hi, _CMP_GT_OQ)) & live;
+    const unsigned mid =
+        static_cast<unsigned>(_mm512_cmp_pd_mask(s, lo, _CMP_GE_OQ) &
+                              _mm512_cmp_pd_mask(s, hi, _CMP_LE_OQ)) &
+        live;
+    if (mid != 0) {
+      marginal = true;
+      s = _mm512_mask_mov_pd(s, static_cast<__mmask8>(mid), zero);
+    }
+    _mm512_storeu_pd(sides + i, s);
+    if (out != 0 && seedOut < 0) {
+      seedOut = i + __builtin_ctz(out);
+    }
+  }
+  return seedOut;
+}
+
+// Hull bounds and enclosing radius squared over padded vertex lanes.
+SEAMS_AVX512_NOFMA void edgeHull8(
+    const double *xs, const double *ys, const double *zs, int count,
+    double &lo0, double &lo1, double &lo2, double &hi0, double &hi1,
+    double &hi2, double &nrad) {
+  __m512d minX = _mm512_loadu_pd(xs);
+  __m512d maxX = minX;
+  __m512d minY = _mm512_loadu_pd(ys);
+  __m512d maxY = minY;
+  __m512d minZ = _mm512_loadu_pd(zs);
+  __m512d maxZ = minZ;
+  __m512d maxR = _mm512_add_pd(
+      _mm512_add_pd(_mm512_mul_pd(minX, minX), _mm512_mul_pd(minY, minY)),
+      _mm512_mul_pd(minZ, minZ));
+  const int padded = (count + 7) & ~7;
+  for (int i = 8; i < padded; i += 8) {
+    const __m512d px = _mm512_loadu_pd(xs + i);
+    const __m512d py = _mm512_loadu_pd(ys + i);
+    const __m512d pz = _mm512_loadu_pd(zs + i);
+    minX = _mm512_min_pd(minX, px);
+    maxX = _mm512_max_pd(maxX, px);
+    minY = _mm512_min_pd(minY, py);
+    maxY = _mm512_max_pd(maxY, py);
+    minZ = _mm512_min_pd(minZ, pz);
+    maxZ = _mm512_max_pd(maxZ, pz);
+    const __m512d r2 = _mm512_add_pd(
+        _mm512_add_pd(_mm512_mul_pd(px, px), _mm512_mul_pd(py, py)),
+        _mm512_mul_pd(pz, pz));
+    maxR = _mm512_max_pd(maxR, r2);
+  }
+  lo0 = _mm512_reduce_min_pd(minX);
+  hi0 = _mm512_reduce_max_pd(maxX);
+  lo1 = _mm512_reduce_min_pd(minY);
+  hi1 = _mm512_reduce_max_pd(maxY);
+  lo2 = _mm512_reduce_min_pd(minZ);
+  hi2 = _mm512_reduce_max_pd(maxZ);
+  nrad = _mm512_reduce_max_pd(maxR);
+}
+
+// List the slots a cut removed, eight lanes at a time.
+SEAMS_AVX512_NOFMA int edgeDead8(const double *sides, const std::uint8_t *deg,
+                                 int count, int *dead) {
+  const __m512d zero = _mm512_setzero_pd();
+  const __m128i three = _mm_set1_epi8(3);
+  int nDead = 0;
+  int i = 0;
+  for (; i + 8 <= count; i += 8) {
+    const __m512d s = _mm512_loadu_pd(sides + i);
+    const __m128i d8 =
+        _mm_loadl_epi64(reinterpret_cast<const __m128i *>(deg + i));
+    const unsigned degBits =
+        static_cast<unsigned>(_mm_movemask_epi8(_mm_cmplt_epi8(d8, three))) &
+        0xffu;
+    unsigned bits =
+        static_cast<unsigned>(_mm512_cmp_pd_mask(s, zero, _CMP_GT_OQ)) |
+        degBits;
+    while (bits != 0) {
+      const int lane = __builtin_ctz(bits);
+      dead[nDead++] = i + lane;
+      bits &= bits - 1;
+    }
+  }
+  for (; i < count; ++i) {
+    if (deg[i] < 3 || sides[i] > 0.0) {
+      dead[nDead++] = i;
+    }
+  }
+  return nDead;
+}
+
+// Eight shell distances at a time, then the kept-cell hull.
+// The squared distance is summed as the scalar caller sums it.
+// A plane the kept cell already misses is left out of the hits.
+SEAMS_AVX512_NOFMA int orthoShellHull8(
+    const double *xs, const double *ys, const double *zs, const int *ids,
+    int span,
+    double siteX, double siteY, double siteZ, double xShift, double yShift,
+    double zShift, double inner2, double outer2,
+    const double *lower, const double *upper, double ulp,
+    int *hitId, double *hitX, double *hitY, double *hitZ, double *hitD2,
+    int hitCap) {
+  const __m512d sx = _mm512_set1_pd(siteX - xShift);
+  const __m512d sy = _mm512_set1_pd(siteY - yShift);
+  const __m512d sz = _mm512_set1_pd(siteZ - zShift);
+  const __m512d lo = _mm512_set1_pd(inner2);
+  const __m512d hi = _mm512_set1_pd(outer2);
+  const __m512d zero = _mm512_setzero_pd();
+  const __m512d half = _mm512_set1_pd(0.5);
+  const __m512d absMask =
+      _mm512_castsi512_pd(_mm512_set1_epi64(0x7fffffffffffffffLL));
+  const __m512d lx0 = _mm512_set1_pd(lower[0]);
+  const __m512d ly0 = _mm512_set1_pd(lower[1]);
+  const __m512d lz0 = _mm512_set1_pd(lower[2]);
+  const __m512d ux0 = _mm512_set1_pd(upper[0]);
+  const __m512d uy0 = _mm512_set1_pd(upper[1]);
+  const __m512d uz0 = _mm512_set1_pd(upper[2]);
+  const __m512d eps = _mm512_set1_pd(ulp);
+  int kept = 0;
+  for (int i = 0; i + 8 <= span; i += 8) {
+    const __m512d vx = _mm512_sub_pd(sx, _mm512_loadu_pd(xs + i));
+    const __m512d vy = _mm512_sub_pd(sy, _mm512_loadu_pd(ys + i));
+    const __m512d vz = _mm512_sub_pd(sz, _mm512_loadu_pd(zs + i));
+    const __m512d d2 = _mm512_add_pd(
+        _mm512_add_pd(_mm512_mul_pd(vx, vx), _mm512_mul_pd(vy, vy)),
+        _mm512_mul_pd(vz, vz));
+    unsigned mask = static_cast<unsigned>(
+        _mm512_cmp_pd_mask(d2, lo, _CMP_GT_OQ) &
+        _mm512_cmp_pd_mask(d2, hi, _CMP_LE_OQ));
+    if (mask == 0) {
+      continue;
+    }
+    const __m512d supx =
+        _mm512_mask_blend_pd(_mm512_cmp_pd_mask(vx, zero, _CMP_GE_OQ), lx0, ux0);
+    const __m512d supy =
+        _mm512_mask_blend_pd(_mm512_cmp_pd_mask(vy, zero, _CMP_GE_OQ), ly0, uy0);
+    const __m512d supz =
+        _mm512_mask_blend_pd(_mm512_cmp_pd_mask(vz, zero, _CMP_GE_OQ), lz0, uz0);
+    const __m512d rhs = _mm512_mul_pd(half, d2);
+    const __m512d px = _mm512_mul_pd(vx, supx);
+    const __m512d py = _mm512_mul_pd(vy, supy);
+    const __m512d pz = _mm512_mul_pd(vz, supz);
+    const __m512d scale = _mm512_add_pd(
+        _mm512_add_pd(_mm512_add_pd(rhs, _mm512_and_pd(px, absMask)),
+                      _mm512_and_pd(py, absMask)),
+        _mm512_and_pd(pz, absMask));
+    const __m512d support = _mm512_add_pd(_mm512_add_pd(px, py), pz);
+    const __m512d limit = _mm512_sub_pd(rhs, _mm512_mul_pd(eps, scale));
+    mask &= ~static_cast<unsigned>(
+        _mm512_cmp_pd_mask(support, limit, _CMP_LT_OQ)) & 0xffu;
+    if (mask == 0) {
+      continue;
+    }
+    alignas(64) double lx[8], ly[8], lz[8], ld[8];
+    _mm512_store_pd(lx, vx);
+    _mm512_store_pd(ly, vy);
+    _mm512_store_pd(lz, vz);
+    _mm512_store_pd(ld, d2);
+    for (int lane = 0; lane < 8; ++lane) {
+      if ((mask & (1u << lane)) == 0) {
+        continue;
+      }
+      if (kept >= hitCap) {
+        return kept;
+      }
+      hitId[kept] = ids[i + lane];
+      hitX[kept] = lx[lane];
+      hitY[kept] = ly[lane];
+      hitZ[kept] = lz[lane];
+      hitD2[kept] = ld[lane];
+      ++kept;
+    }
+  }
+  return kept;
+}
+#if defined(__clang__)
+#pragma clang fp contract(on)
+#endif
+#undef SEAMS_AVX512_NOFMA
+
 #endif
 
 
@@ -828,9 +1117,12 @@ public:
   EdgeCell() {
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
     const seams::cpu::Features &cpu = seams::cpu::features();
-    useAvx2 = cpu.avx2 && cpu.fma && seams::cpu::simdKernelsAllowed();
+    const bool allowed = seams::cpu::simdKernelsAllowed();
+    useAvx2 = cpu.avx2 && cpu.fma && allowed;
+    useAvx512 = cpu.avx512f && cpu.avx512dq && allowed;
 #else
     useAvx2 = false;
+    useAvx512 = false;
 #endif
   }
 
@@ -1387,7 +1679,7 @@ private:
     if (nv <= 0) {
       return;
     }
-    const int padded = (nv + 3) & ~3;
+    const int padded = useAvx512 ? ((nv + 7) & ~7) : ((nv + 3) & ~3);
     const double x0 = x[0];
     const double y0 = y[0];
     const double z0 = z[0];
@@ -1494,7 +1786,10 @@ private:
     const int limit = std::min(classified, nv);
     int i = 0;
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-    if (useAvx2) {
+    if (useAvx512) {
+      nDead = edgeDead8(side, deg, limit, dead);
+      i = limit;
+    } else if (useAvx2) {
       nDead = edgeDead4(side, deg, limit, dead);
       i = limit;
     }
@@ -1576,7 +1871,15 @@ private:
       bool marginal = false;
       int seedOut = -1;
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-      if (useAvx2) {
+      if (useAvx512) {
+        seedOut = edgeSides8(x, y, z, side, oldCount, nx, ny, nz, rhs,
+                             loose, marginal);
+        if (marginal) {
+          const double tolerance =
+              kTolEps * (rhs + std::sqrt(2.0 * rhs * radiusSq));
+          seedOut = edgeSidesAgain8(side, oldCount, tolerance, marginal);
+        }
+      } else if (useAvx2) {
         seedOut = edgeSides4(x, y, z, side, oldCount, nx, ny, nz, rhs,
                              loose, marginal);
         if (marginal) {
@@ -1639,6 +1942,13 @@ private:
       if (nv <= 0) {
         radiusSq = 0.0;
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+      } else if (useAvx512) {
+        double lo0, lo1, lo2, hi0, hi1, hi2, nrad;
+        edgeHull8(x, y, z, nv, lo0, lo1, lo2, hi0, hi1, hi2, nrad);
+        hull.lower = {lo0, lo1, lo2};
+        hull.upper = {hi0, hi1, hi2};
+        radiusSq = nrad;
+        elongated = hullIsLong();
       } else if (useAvx2) {
         double lo0, lo1, lo2, hi0, hi1, hi2, nrad;
         edgeHull4(x, y, z, nv, lo0, lo1, lo2, hi0, hi1, hi2, nrad);
@@ -2018,10 +2328,10 @@ private:
   }
 
   Vertex v[kMaxV];
-  alignas(32) double x[kMaxV + 4]{};
-  alignas(32) double y[kMaxV + 4]{};
-  alignas(32) double z[kMaxV + 4]{};
-  alignas(32) double side[kMaxV + 4]{};
+  alignas(64) double x[kMaxV + 8]{};
+  alignas(64) double y[kMaxV + 8]{};
+  alignas(64) double z[kMaxV + 8]{};
+  alignas(64) double side[kMaxV + 8]{};
   std::uint8_t deg[kMaxV]{};
   mutable std::uint16_t seen[kMaxV][kMaxDeg]{};
   mutable std::uint8_t poly[kMaxV]{};
@@ -2029,6 +2339,7 @@ private:
   int nv = 0;
   double radiusSq = 0.0;
   bool useAvx2 = false;
+  bool useAvx512 = false;
   bool failed = false;
   bool elongated = false;
   mutable bool boxClosed = false;
@@ -2708,6 +3019,7 @@ struct OrthoGrid {
   int nbin[3]{};
   bool allInBox = true;
   bool useAvx2 = false;
+  bool useAvx512 = false;
   double ringMax2 = 0.0;
   std::vector<int> offsets;
   std::vector<int> ids;
@@ -2969,9 +3281,12 @@ struct OrthoGrid {
     }
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
     const seams::cpu::Features &cpu = seams::cpu::features();
-    useAvx2 = cpu.avx2 && cpu.fma && seams::cpu::simdKernelsAllowed();
+    const bool allowed = seams::cpu::simdKernelsAllowed();
+    useAvx2 = cpu.avx2 && cpu.fma && allowed;
+    useAvx512 = cpu.avx512f && cpu.avx512dq && allowed;
 #else
     useAvx2 = false;
+    useAvx512 = false;
 #endif
   }
 
@@ -3175,28 +3490,14 @@ struct OrthoGrid {
     const int span = bin.last - bin.first;
     int slot = 0;
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-    if (span >= 4 && useAvx2) {
+    if (span >= 4 && (useAvx512 || useAvx2)) {
       // A bin covers a few dozen sites.
       // One buffer collects the hits.
       int hitId[64];
       double hitX[64], hitY[64], hitZ[64], hitD2[64];
       const double ulp =
           kPlaneComparisonUlps * std::numeric_limits<double>::epsilon();
-      while (slot + 4 <= span) {
-        const int chunk = std::min(64, span - slot);
-        const int aligned = chunk - (chunk % 4);
-        const int kept =
-            keptHull != nullptr
-                ? orthoShellHull4(xs + slot, ys + slot, zs + slot, id + slot,
-                                  aligned, siteX, siteY, siteZ, xShift, yShift,
-                                  zShift, inner2, outer2,
-                                  keptHull->lower.data(),
-                                  keptHull->upper.data(), ulp, hitId, hitX,
-                                  hitY, hitZ, hitD2, 64)
-                : orthoShell4(xs + slot, ys + slot, zs + slot, id + slot,
-                              aligned, siteX, siteY, siteZ, xShift, yShift,
-                              zShift, inner2, outer2, hitId, hitX, hitY, hitZ,
-                              hitD2, 64);
+      const auto emitHits = [&](int kept) {
         if (allInBox) {
           for (int k = 0; k < kept; ++k) {
             accept(hitId[k], hitX[k], hitY[k], hitZ[k], hitD2[k], bin.sx,
@@ -3211,6 +3512,43 @@ struct OrthoGrid {
                    imgZ - atomImgZ[un] + bin.sz);
           }
         }
+      };
+      if (useAvx512) {
+        while (slot + 8 <= span) {
+          const int chunk = std::min(64, span - slot);
+          const int aligned = chunk - (chunk % 8);
+          const int kept =
+              keptHull != nullptr
+                  ? orthoShellHull8(xs + slot, ys + slot, zs + slot, id + slot,
+                                    aligned, siteX, siteY, siteZ, xShift,
+                                    yShift, zShift, inner2, outer2,
+                                    keptHull->lower.data(),
+                                    keptHull->upper.data(), ulp, hitId, hitX,
+                                    hitY, hitZ, hitD2, 64)
+                  : orthoShell8(xs + slot, ys + slot, zs + slot, id + slot,
+                                aligned, siteX, siteY, siteZ, xShift, yShift,
+                                zShift, inner2, outer2, hitId, hitX, hitY,
+                                hitZ, hitD2, 64);
+          emitHits(kept);
+          slot += aligned;
+        }
+      }
+      while (useAvx2 && slot + 4 <= span) {
+        const int chunk = std::min(64, span - slot);
+        const int aligned = chunk - (chunk % 4);
+        const int kept =
+            keptHull != nullptr
+                ? orthoShellHull4(xs + slot, ys + slot, zs + slot, id + slot,
+                                  aligned, siteX, siteY, siteZ, xShift, yShift,
+                                  zShift, inner2, outer2,
+                                  keptHull->lower.data(),
+                                  keptHull->upper.data(), ulp, hitId, hitX,
+                                  hitY, hitZ, hitD2, 64)
+                : orthoShell4(xs + slot, ys + slot, zs + slot, id + slot,
+                              aligned, siteX, siteY, siteZ, xShift, yShift,
+                              zShift, inner2, outer2, hitId, hitX, hitY, hitZ,
+                              hitD2, 64);
+        emitHits(kept);
         slot += aligned;
       }
     }
