@@ -11,6 +11,7 @@
 #include <cpu_features.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
+#include <omp.h>
 #include <region_errors.hpp>
 
 #include <algorithm>
@@ -2561,7 +2562,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     }
     int pending = 0;
     seams::RegionErrors errors;
-#pragma omp parallel if (yCloud.nop >= kMinParallelSites) reduction(+ : pending)
+    // One thread does not fork a team. The serial loop keeps that call.
+#pragma omp parallel if (yCloud.nop >= kMinParallelSites && omp_get_max_threads() > 1) reduction(+ : pending)
     {
       // Capacity stays with the worker. The live vectors are ordinary locals
       // for the site loop, and a short reserve keeps that loop from growing.
@@ -2847,39 +2849,44 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
           double vacuumLimit = 0.0;
           double vacuumShift[3][3][3] = {};
           bool vacuumNear[3][3][3] = {};
-          const auto addVacuumImages = [&](int neighbour, const Vec3 &local,
-                                           const std::array<int, 3> &baseShift) {
-            if (vacuumMask == 0 || hasVacuumShift(baseShift)) {
+          // Slots that can still meet the cell. Filled after the near clip.
+          struct VacSlot {
+            int s0;
+            int s1;
+            int s2;
+            double shiftLen;
+          };
+          VacSlot vacSlot[26];
+          int nVacSlot = 0;
+          // local is a copy. append() can reallocate disp, and a
+          // reference into that buffer would dangle.
+          const auto addVacuumImages = [&](int neighbour, Vec3 local,
+                                           const std::array<int, 3> &baseShift,
+                                           const SearchBounds &hull, double limitSq) {
+            if (vacuumMask == 0 || hasVacuumShift(baseShift) || nVacSlot == 0) {
               return;
             }
             const double primary = std::sqrt(dot(local, local));
-            for (int s0 = lo0; s0 <= hi0; ++s0) {
-              for (int s1 = lo1; s1 <= hi1; ++s1) {
-                for (int s2 = lo2; s2 <= hi2; ++s2) {
-                  if (s0 == 0 && s1 == 0 && s2 == 0) {
-                    continue;
-                  }
-                  if (!vacuumReplay && !vacuumNear[s0 + 1][s1 + 1][s2 + 1]) {
-                    continue;
-                  }
-                  // The base image can pull this copy toward the site
-                  // by at most its own length.
-                  if (!vacuumReplay &&
-                      vacuumShift[s0 + 1][s1 + 1][s2 + 1] - primary > vacuumLimit) {
-                    continue;
-                  }
-                  // The stored plane is the base image.
-                  // Subtracting the vacuum vector yields its periodic copy.
-                  const Vec3 extra{local[0] - static_cast<double>(s0) * edge[0],
-                                   local[1] - static_cast<double>(s1) * edge[1],
-                                   local[2] - static_cast<double>(s2) * edge[2]};
-                  const double reach = dot(extra, extra);
-                  if (reach > fetchedSq) {
-                    const std::array<int, 3> image{baseShift[0] + s0, baseShift[1] + s1,
-                                                   baseShift[2] + s2};
-                    append(neighbour, extra, image);
-                  }
-                }
+            for (int slot = 0; slot < nVacSlot; ++slot) {
+              const VacSlot imageSlot = vacSlot[slot];
+              // The base image can pull this copy toward the site
+              // by at most its own length.
+              if (!vacuumReplay && imageSlot.shiftLen - primary > vacuumLimit) {
+                continue;
+              }
+              // The stored plane is the base image.
+              // Subtracting the vacuum vector yields its periodic copy.
+              const Vec3 extra{local[0] - static_cast<double>(imageSlot.s0) * edge[0],
+                               local[1] - static_cast<double>(imageSlot.s1) * edge[1],
+                               local[2] - static_cast<double>(imageSlot.s2) * edge[2]};
+              const double reach = dot(extra, extra);
+              // The post-pass drops a plane past the closed cell.
+              // Leaving that plane out of the buffer keeps the same cell.
+              if (reach > fetchedSq && reach <= limitSq && !hull.misses(extra, reach)) {
+                const std::array<int, 3> image{baseShift[0] + imageSlot.s0,
+                                               baseShift[1] + imageSlot.s1,
+                                               baseShift[2] + imageSlot.s2};
+                append(neighbour, extra, image);
               }
             }
           };
@@ -3036,15 +3043,29 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 }
               }
             }
-            if (!cont) {
-              addVacuumImages(i, Vec3{}, {0, 0, 0});
-            }
-            for (std::size_t t = firstNew; t < baseCount; ++t) {
-              const auto base = singleImage ? std::array<int, 3>{} : latticeShift(t);
-              addVacuumImages(who[t], disp[t], base);
+            nVacSlot = 0;
+            for (int s0 = lo0; s0 <= hi0; ++s0) {
+              for (int s1 = lo1; s1 <= hi1; ++s1) {
+                for (int s2 = lo2; s2 <= hi2; ++s2) {
+                  if (s0 == 0 && s1 == 0 && s2 == 0) {
+                    continue;
+                  }
+                  if (!vacuumReplay && !vacuumNear[s0 + 1][s1 + 1][s2 + 1]) {
+                    continue;
+                  }
+                  vacSlot[nVacSlot++] = {s0, s1, s2, vacuumShift[s0 + 1][s1 + 1][s2 + 1]};
+                }
+              }
             }
             const double limit = 4.0 * clipper.radiusSquared();
             const SearchBounds hullNow = clipper.bounds();
+            if (!cont) {
+              addVacuumImages(i, Vec3{}, {0, 0, 0}, hullNow, limit);
+            }
+            for (std::size_t t = firstNew; t < baseCount; ++t) {
+              const auto base = singleImage ? std::array<int, 3>{} : latticeShift(t);
+              addVacuumImages(who[t], disp[t], base, hullNow, limit);
+            }
             std::size_t kept = nearEnd;
             for (std::size_t t = nearEnd; t < disp.size(); ++t) {
               const double reach = dot(disp[t], disp[t]);
