@@ -220,13 +220,20 @@ rule h2h_campaign:
 #
 #   pixi run -e repro snakemake --cores 1 voronoi_campaign
 #
-# Config: voronoi_stamp names the run and the record (default today),
-# voronoi_core the pinned CPU id (default 0), voronoi_rounds the rounds per
-# system (default 12), voronoi_asv_rounds the asv rounds (default 6),
-# voronoi_base the base revision, voronoi_arms more LABEL=BUILD seams arms
-# separated by commas, voronoi_traj_dir the directory of the fetched
-# trajectories (default input/traj), and voronoi_shell the command prefix
-# that runs a tool in the default pixi environment.
+# Each config key has a default.
+# voronoi_stamp names the run and the record.
+# An absent voronoi_stamp uses today's date.
+# voronoi_core is the pinned CPU id, and the default is 0.
+# voronoi_rounds is the round count per system, and the default is 12.
+# voronoi_asv_rounds is the asv round count, and the default is 6.
+# voronoi_base is the base revision.
+# voronoi_arms adds more seams arms as LABEL=BUILD pairs, separated by
+# commas.
+# voronoi_traj_dir is the directory of the fetched trajectories.
+# The default directory is input/traj.
+# voronoi_systems names a comma-separated subset of the eight systems.
+# The default subset is every system.
+# voronoi_shell is the command prefix for the default pixi environment.
 VORONOI_STAMP = str(config.get("voronoi_stamp", datetime.date.today().isoformat()))
 VORONOI_CORE = str(config.get("voronoi_core", "0"))
 VORONOI_ROUNDS = int(config.get("voronoi_rounds", 12))
@@ -252,6 +259,12 @@ VORONOI_SYSTEMS = {
     "nucleation": ("nucleation.lammpstrj", 1, 20, 1),
     "ice1h": ("ice1h.lammpstrj", 1, 1, 25),
 }
+_voronoi_only = [name for name in str(config.get("voronoi_systems", "")).split(",") if name]
+if _voronoi_only:
+    _unknown = [name for name in _voronoi_only if name not in VORONOI_SYSTEMS]
+    if _unknown:
+        raise ValueError("unknown Voronoi system " + ",".join(_unknown))
+    VORONOI_SYSTEMS = {name: VORONOI_SYSTEMS[name] for name in _voronoi_only}
 VORONOI_FETCHED = [
     "dump-240-square.lammpstrj",
     "dump-320.lammpstrj",
