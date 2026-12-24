@@ -4656,17 +4656,19 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             // The base list holds only the images inside the search ball.
             // A vacuum copy of a site outside that ball can still cut.
             const std::size_t sweepFrom = disp.size();
-            const double sweepLimit = 4.0 * clipper.radiusSquared() *
-                (1.0 + kPlaneComparisonUlps * std::numeric_limits<double>::epsilon());
-            const SearchBounds sweepHull = clipper.bounds();
-            const bool sweepOpen = clipper.hasBoxFace();
+            const double sweepPad =
+                1.0 + kPlaneComparisonUlps * std::numeric_limits<double>::epsilon();
+            const double sweepLimit = 4.0 * clipper.radiusSquared() * sweepPad;
+            double activeLimit = sweepLimit;
+            SearchBounds activeHull = clipper.bounds();
+            bool activeOpen = clipper.hasBoxFace();
             const auto sweepVacuum = [&](int neighbour, const Vec3 &extra,
                                          const std::array<int, 3> &image) {
               const double reach = dot(extra, extra);
-              if (!(reach > 0.0) || reach > sweepLimit) {
+              if (!(reach > 0.0) || reach > activeLimit) {
                 return;
               }
-              if (!sweepOpen && sweepHull.misses(extra, reach)) {
+              if (!activeOpen && activeHull.misses(extra, reach)) {
                 return;
               }
               for (std::size_t t = 0; t < disp.size(); ++t) {
@@ -4681,7 +4683,61 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               }
               append(neighbour, extra, image);
             };
-            if (orthoRows) {
+            // Near vacuum copies close a surface cell.
+            // A later copy sits outside the vertex ball and cannot cut it.
+            bool sweepClipped = false;
+            if (orthoRows && orthoGrid.allInBox) {
+              auto &bins = scratchSlot.get().bins;
+              bins.clear();
+              orthoGrid.forEachBin(
+                  static_cast<int>(site), xyz.data(), -1.0, sweepLimit,
+                  [&](const OrthoGrid::BinRef &bin) {
+                    if (hasVacuumShift({bin.sx, bin.sy, bin.sz})) {
+                      bins.push_back(bin);
+                    }
+                  });
+              std::sort(bins.begin(), bins.end(),
+                        [](const OrthoGrid::BinRef &a, const OrthoGrid::BinRef &b) {
+                          return a.near2 < b.near2;
+                        });
+              double siteX = 0.0;
+              double siteY = 0.0;
+              double siteZ = 0.0;
+              int imgX = 0;
+              int imgY = 0;
+              int imgZ = 0;
+              orthoGrid.wrappedSite(static_cast<int>(site), xyz.data(), siteX,
+                                    siteY, siteZ, imgX, imgY, imgZ);
+              std::size_t applied = disp.size();
+              for (const OrthoGrid::BinRef &bin : bins) {
+                activeOpen = clipper.hasBoxFace();
+                activeLimit = 4.0 * clipper.radiusSquared() * sweepPad;
+                if (!activeOpen) {
+                  activeHull = clipper.bounds();
+                }
+                if (bin.near2 > activeLimit) {
+                  break;
+                }
+                orthoGrid.emit(
+                    bin, siteX, siteY, siteZ, imgX, imgY, imgZ, -1.0, activeLimit,
+                    [&](int neighbour, double vx, double vy, double vz,
+                        double squared, int sx, int sy, int sz) {
+                      (void)squared;
+                      sweepVacuum(neighbour, Vec3{vx, vy, vz}, {sx, sy, sz});
+                    });
+                if (disp.size() <= applied) {
+                  continue;
+                }
+                if (!clipper.canContinue()) {
+                  clipper.reseed();
+                  clipper.clip(disp, 0);
+                } else {
+                  clipper.clip(disp, applied);
+                }
+                applied = disp.size();
+              }
+              sweepClipped = true;
+            } else if (orthoRows) {
               orthoGrid.visit(
                   static_cast<int>(site), xyz.data(), -1.0, sweepLimit,
                   [&](int neighbour, double vx, double vy, double vz,
@@ -4725,7 +4781,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 }
               }
             }
-            if (disp.size() > sweepFrom) {
+            if (!sweepClipped && disp.size() > sweepFrom) {
               if (!clipper.canContinue()) {
                 clipper.reseed();
                 clipper.clip(disp, 0);
