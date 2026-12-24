@@ -641,3 +641,33 @@ TEST_CASE("Multi-vertex degenerate cut and repeated calls keep exact cells", "[v
   REQUIRE(std::abs(firstRun[0].volume - expectedVol) <= 1e-11);
   REQUIRE(std::abs(secondRun[0].volume - expectedVol) <= 1e-11);
 }
+
+TEST_CASE("Unwrapped orthorhombic coordinates match wrapped Voronoi cells", "[voronoi]") {
+  const auto rel = [](double got, double expected) {
+    return std::abs(got - expected) / std::max(std::abs(expected), 1.0);
+  };
+  Cloud wrapped;
+  wrapped = sinp::readLammpsTrj("traj/ice1h.lammpstrj", 1, wrapped);
+  auto unwrapped = wrapped;
+  for (std::size_t i = 0; i < unwrapped.pts.size(); ++i) {
+    const int sx = static_cast<int>(i % 5) - 2;
+    const int sy = static_cast<int>((i / 5) % 3) - 1;
+    const int sz = static_cast<int>((i / 15) % 5) - 2;
+    unwrapped.pts[i].x += static_cast<double>(sx) * unwrapped.box[0];
+    unwrapped.pts[i].y += static_cast<double>(sy) * unwrapped.box[1];
+    unwrapped.pts[i].z += static_cast<double>(sz) * unwrapped.box[2];
+  }
+  const double natural = 2.3 * std::cbrt(wrapped.box[0] * wrapped.box[1] * wrapped.box[2] /
+                                         static_cast<double>(wrapped.nop));
+  for (const double seed : {natural, 2.0}) {
+    const auto ref = chill::voronoiCells(wrapped, seed);
+    const auto got = chill::voronoiCells(unwrapped, seed);
+    REQUIRE(got.size() == ref.size());
+    for (std::size_t i = 0; i < ref.size(); ++i) {
+      REQUIRE(got[i].certified);
+      REQUIRE(got[i].faces.size() == ref[i].faces.size());
+      REQUIRE(rel(got[i].volume, ref[i].volume) <= 1e-12);
+      REQUIRE(rel(got[i].surfaceArea, ref[i].surfaceArea) <= 1e-12);
+    }
+  }
+}
