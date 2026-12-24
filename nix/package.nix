@@ -51,6 +51,7 @@
   symlinkJoin,
   gnutar,
   gzip,
+  unixtools,
 }:
 
 let
@@ -305,6 +306,9 @@ stdenv.mkDerivation (finalAttrs: {
     cargo
   ] ++ lib.optional (available openmpi) openmpi ++ engineInputs;
 
+  # The test of the source tree looks up the test run that started it. It
+  # reads /proc, and asks ps on a system without that directory.
+  nativeCheckInputs = lib.optional stdenv.hostPlatform.isDarwin unixtools.ps;
 
   buildInputs = [
     eigen
