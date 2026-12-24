@@ -9,10 +9,9 @@ This repository is the C++ engine (`libyodaLib`), the C API `libseams`
 (`include/seams.h`), the C ABI `libseams_lang` (`bindings/cxx/seams_lang.h`),
 the `seams` command, and the LAMMPS, GROMACS, OpenMM, PLUMED, and in-situ
 drivers. Python, Lua, Fennel, R, Julia, Rust, and Fortran are separate
-repositories, released at this version.
+repositories, released in the same minor series.
 
 [![CI](https://github.com/d-SEAMS/seams-core/actions/workflows/ci_test.yml/badge.svg)](https://github.com/d-SEAMS/seams-core/actions/workflows/ci_test.yml)
-[![conda-forge](https://img.shields.io/conda/vn/conda-forge/libseams?label=conda-forge)](https://anaconda.org/conda-forge/libseams)
 [![pydseamslib](https://img.shields.io/pypi/v/pydseamslib?label=pydseamslib)](https://pypi.org/project/pydseamslib/)
 [![docs](https://img.shields.io/badge/docs-docs.dseams.info-0c5c56)](https://docs.dseams.info)
 [![DOI](https://img.shields.io/badge/DOI-10.1021%2Facs.jcim.0c00031-blue)](https://doi.org/10.1021/acs.jcim.0c00031)
@@ -47,7 +46,7 @@ orthorhombic boxes. A tilted box needs v0.5.6 or later.
 | Language | Repository | Package |
 |----------|------------|---------|
 | Python | [d-SEAMS/PydSEAMSlib](https://github.com/d-SEAMS/PydSEAMSlib) | `pydseamslib` on PyPI (`import pydseams`) |
-| Lua, Fennel | [d-SEAMS/yodaStruct](https://github.com/d-SEAMS/yodaStruct) | Git source (`require("dseams")`) |
+| Lua, Fennel | [d-SEAMS/yodaStruct](https://github.com/d-SEAMS/yodaStruct) | `dseams` on LuaRocks (`require("dseams")`) |
 | R | [d-SEAMS/dseams-r](https://github.com/d-SEAMS/dseams-r) | `dseams` |
 | Julia | [d-SEAMS/Dseams.jl](https://github.com/d-SEAMS/Dseams.jl) | `Dseams` |
 | Rust | [d-SEAMS/dseams-rs](https://github.com/d-SEAMS/dseams-rs) | crates `dseams-sys`, `dseams` |
