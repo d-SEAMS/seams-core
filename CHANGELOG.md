@@ -10,6 +10,29 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.20.4] - 2026-12-24
+
+### Fixed
+
+- A dry run of `scripts/h2h_campaign.py` accepts every CPU of the machine for
+  `--core`, also where the process may run on a few of them only. Recording
+  timed samples still needs a CPU of that set.
+- The reference pages of the Python, Julia, R, Rust, Fortran and Lua bindings
+  describe the current releases. They had stayed at 2.16.3. The pages, the source
+  archive and the Nix flake read the binding revisions from one list,
+  `docs/binding_pins.json`, and a daily check compares it with the releases.
+- `-Dwith_csm=enabled` compiles the shape program with the compiler of the
+  environment when OpenBabel comes from there, and its sources compile on macOS.
+- `gmx-seams` compiles with Clang against GROMACS 2023 and later. The headers that
+  `gromacs_legacy_include` names are a system include, so the conversion errors of
+  a Clang build apply to the code of this project only.
+- `nix build` passes the test suite on 64-bit x86 and Arm Linux and on macOS with
+  Apple silicon. The flake takes the revision, the overlay and the patches of each
+  subproject from its wrap, and compiles `pydseams` with the `meson.build` of the
+  released Python binding. On 64-bit Arm Linux it compiles OpenBabel with a signed
+  `char`, and on macOS it builds spglib without the Fortran interface.
+
+
 ## [2.20.3] - 2026-12-24
 
 ### Changed
