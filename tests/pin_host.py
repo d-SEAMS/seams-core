@@ -181,6 +181,20 @@ def quiet_cpus(cpus: list[int], width: int) -> list[int]:
     return sorted(ranked[:width])
 
 
+def other_runnable() -> int:
+    """Other runnable threads on the machine, the lowest of five looks.
+
+    /proc/stat also counts the threads a private process list hides.
+    """
+    counts = []
+    for _ in range(5):
+        time.sleep(0.02)
+        for line in Path("/proc/stat").read_text().splitlines():
+            if line.startswith("procs_running "):
+                counts.append(int(line.split()[1]) - 1)
+    return max(0, min(counts, default=0))
+
+
 def run_worker(code: str, env: dict[str, str], prefix: list[str] | None = None) -> str:
     cmd = (prefix or []) + [sys.executable, "-c", code]
     done = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
@@ -635,6 +649,22 @@ def main() -> int:
         raise SystemExit(f"solo run did not pin a team: {singles}")
     if not any("-" in item or "," in item for item in after):
         raise SystemExit(f"affinity was not restored: {after}")
+
+    # The default mask spans the machine.
+    # A lone team must fill it when nothing else runs.
+    # Load that is there before or after the call may leave it unplaced.
+    if len(mask_cpus()) >= online:
+        others = other_runnable()
+        singles, after, team, _cpus = (one if others else one_placed)(base, private_proc())
+        others = max(others, other_runnable())
+        print(
+            f"solo on every cpu beside {others} other threads "
+            f"singles={sorted(singles)} team={team} after={sorted(after)}",
+            flush=True)
+        if team < 2 and not others:
+            raise SystemExit(f"solo run did not pin a team on every cpu: {singles}")
+        if any(listed_cpus({item}) != set(mask_cpus()) for item in after):
+            raise SystemExit(f"affinity was not restored: {sorted(after)}")
 
     # Busy processes outside this pid namespace.
     # A mask that spans the machine still counts them.
