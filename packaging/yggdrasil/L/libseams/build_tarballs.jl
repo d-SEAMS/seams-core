@@ -73,6 +73,8 @@ meson setup build \
 meson compile -C build -j ${nproc}
 # The seams program compiles in backward-cpp's header and needs no library of it.
 meson install -C build --no-rebuild --skip-subprojects=backward-cpp
+# Nothing links the static Readcon libraries, two thirds of the installed size.
+rm -v ${prefix}/lib/libreadcon_{core,db}.a
 
 install_license LICENSE LICENSE.note scripts/licenses/backward-cpp.txt
 chemfiles=build/chemfiles-fetch/_deps/chemfiles
