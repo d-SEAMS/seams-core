@@ -2022,50 +2022,19 @@ seams_status seams_voronoi_find(seams_system *sys, double seed_radius,
   }
   try {
     const auto fair = use_threads();
-    const auto shapes = chill::voronoiCells(sys->cloud, seed_radius);
+    auto mesh = chill::voronoiPacked(sys->cloud, seed_radius);
+    if (!mesh.complete) {
+      return fail(SEAMS_ERR_RANGE, "Voronoi search could not certify every cell");
+    }
     auto result = std::make_unique<seams_voronoi>();
-    const auto nSites = shapes.size();
-    std::size_t nFaces = 0;
-    std::size_t nVerts = 0;
-    for (const auto &shape : shapes) {
-      if (!shape.certified) {
-        return fail(SEAMS_ERR_RANGE, "Voronoi search could not certify every cell");
-      }
-      nFaces += shape.faces.size();
-      for (const auto &face : shape.faces) {
-        nVerts += face.vertices.size();
-      }
-    }
-    result->volumes.resize(nSites);
-    result->surfaceAreas.resize(nSites);
-    result->siteOffsets.resize(nSites + 1);
-    result->faceAreas.resize(nFaces);
-    result->neighbours.resize(nFaces);
-    result->shifts.resize(nFaces * 3);
-    result->faceOffsets.resize(nFaces + 1);
-    result->vertexOffsets.resize(nVerts * 3);
-    std::size_t faceAt = 0;
-    std::size_t vertAt = 0;
-    for (std::size_t site = 0; site < nSites; ++site) {
-      const auto &shape = shapes[site];
-      result->volumes[site] = shape.volume;
-      result->surfaceAreas[site] = shape.surfaceArea;
-      for (const auto &face : shape.faces) {
-        result->faceAreas[faceAt] = face.area;
-        result->neighbours[faceAt] = face.neighbour;
-        result->shifts[3 * faceAt] = face.shift[0];
-        result->shifts[3 * faceAt + 1] = face.shift[1];
-        result->shifts[3 * faceAt + 2] = face.shift[2];
-        for (const auto &vertex : face.vertices) {
-          result->vertexOffsets[vertAt++] = vertex[0];
-          result->vertexOffsets[vertAt++] = vertex[1];
-          result->vertexOffsets[vertAt++] = vertex[2];
-        }
-        result->faceOffsets[faceAt + 1] = vertAt / 3;
-        ++faceAt;
-      }
-      result->siteOffsets[site + 1] = faceAt;
-    }
+    result->volumes = std::move(mesh.volumes);
+    result->surfaceAreas = std::move(mesh.surfaceAreas);
+    result->siteOffsets = std::move(mesh.siteOffsets);
+    result->faceAreas = std::move(mesh.faceAreas);
+    result->neighbours = std::move(mesh.neighbours);
+    result->shifts = std::move(mesh.shifts);
+    result->faceOffsets = std::move(mesh.faceOffsets);
+    result->vertexOffsets = std::move(mesh.vertices);
     *out = static_cast<seams_voronoi *>(track(result.release()));
     return SEAMS_OK;
   } catch (const std::bad_alloc &) {

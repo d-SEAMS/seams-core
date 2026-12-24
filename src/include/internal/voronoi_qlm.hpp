@@ -175,6 +175,25 @@ struct VoronoiCell {
   std::vector<VoronoiFace> faces;
 };
 
+/** Certified cells of one frame as flat columns.
+ *  faceOffsets counts vertices. shifts holds three integers per face. */
+struct VoronoiPacked {
+  bool complete = false;
+  std::vector<double> volumes;
+  std::vector<double> surfaceAreas;
+  std::vector<std::size_t> siteOffsets{0};
+  std::vector<double> faceAreas;
+  std::vector<int> neighbours;
+  std::vector<int> shifts;
+  std::vector<std::size_t> faceOffsets{0};
+  std::vector<double> vertices;
+};
+
+//! The same cells as voronoiCells, stored as one array per column.
+[[nodiscard]] VoronoiPacked voronoiPacked(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+    double candidateCutoff);
+
 //! Ordinary periodic cells with face vertices, image shifts, areas and volumes.
 [[nodiscard]] std::vector<VoronoiCell> voronoiCells(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
