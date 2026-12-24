@@ -67,7 +67,9 @@ Julia package against it. Submit the recipe to Yggdrasil. The matching
 ## 5. Language bindings
 
 Each binding moves its seams-core pin to `v${VERSION}`, sets its version
-to `${VERSION}`, and releases by the steps its own repository documents:
+to `${VERSION}`, and releases by the steps its own repository documents.
+A binding has the version of the engine it builds, so an engine release
+that changes neither results nor interfaces needs no binding release.
 
 | Repository | Package |
 |------------|---------|

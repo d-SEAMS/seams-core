@@ -2,7 +2,7 @@
 
 Install the package the paper uses::
 
-    pip install "pydseamslib==$(python3 scripts/project_version.py)"
+    pip install pydseamslib
 
 ``import pydseams`` is the module. ``import pydseamslib`` is the same
 package. ``seams chill-plus`` and ``Frame.chill_plus`` both use the
