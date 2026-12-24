@@ -3656,12 +3656,6 @@ TEST_CASE("a body-centred crystal stays inside the per-root degree budget", "[sm
   REQUIRE(topo.stepBudget == bound);
   REQUIRE(topo.maxRootSteps <= topo.stepBudget);
   REQUIRE(static_cast<std::int64_t>(topo.maxRootRings) <= topo.ringBudget);
-  std::fprintf(stderr,
-               "bcc steps %lld root %d budget %lld headroom %lld rings %d ring_root %d\n",
-               static_cast<long long>(topo.maxRootSteps), topo.maxRootStepAtom,
-               static_cast<long long>(topo.stepBudget),
-               static_cast<long long>(topo.stepBudget - topo.maxRootSteps), topo.maxRootRings,
-               topo.maxRootRingAtom);
 }
 
 TEST_CASE("the ice interface returns rings at neighbour skins 0, 0.5 and 1", "[smooth_cv]") {
@@ -3727,15 +3721,6 @@ TEST_CASE("the ice interface returns rings at neighbour skins 0, 0.5 and 1", "[s
       hard.insert(std::move(ring));
     }
     seams_rings_destroy(found);
-    std::fprintf(stderr,
-                 "interface skin %.1f steps %lld root %d budget %lld headroom %lld rings %d "
-                 "ring_root %d ring_budget %lld ring_headroom %lld soft %zu hard %zu\n",
-                 skin, static_cast<long long>(topo.maxRootSteps), topo.maxRootStepAtom,
-                 static_cast<long long>(topo.stepBudget),
-                 static_cast<long long>(topo.stepBudget - topo.maxRootSteps), topo.maxRootRings,
-                 topo.maxRootRingAtom, static_cast<long long>(topo.ringBudget),
-                 static_cast<long long>(topo.ringBudget - topo.maxRootRings), soft.size(),
-                 hard.size());
     REQUIRE(soft.size() == hard.size());
     REQUIRE(soft == hard);
   }

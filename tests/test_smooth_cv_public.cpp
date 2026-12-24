@@ -8,7 +8,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
-#include <cstdio>
 #include <cstddef>
 #include <vector>
 
@@ -24,13 +23,10 @@ TEST_CASE("interface skins keep the four public collective variables", "[smooth_
     seams_cv *cv = nullptr;
     REQUIRE(seams_cv_create(0.3, 2.6, 6, 12, 3.0, 3.5, 6, &cv) == SEAMS_OK);
     const int rebuilt = seams_cv_rebuild(cv, sys, 0, nullptr, 0, skin);
-    std::fprintf(stderr, "public skin %.1f rebuild %d\n", skin, rebuilt);
     REQUIRE(rebuilt == SEAMS_OK);
     for (int i = 0; i < 4; ++i) {
       double value = 0.0;
       const int status = seams_cv_value(cv, sys, kinds[i], args[i], &value, nullptr, 0);
-      std::fprintf(stderr, "public skin %.1f kind %d arg %d status %d value %.17g\n", skin,
-                   kinds[i], args[i], status, value);
       REQUIRE(status == SEAMS_OK);
       REQUIRE(std::isfinite(value));
       if (skin == 0.0) {
@@ -76,8 +72,6 @@ TEST_CASE("a move under half the skin keeps prism, cage-label and equator on the
     double rebuilt = 0.0;
     REQUIRE(seams_cv_value(held, sys, kinds[i], args[i], &kept, nullptr, 0) == SEAMS_OK);
     REQUIRE(seams_cv_value(fresh, sys, kinds[i], args[i], &rebuilt, nullptr, 0) == SEAMS_OK);
-    std::fprintf(stderr, "held kind %d arg %d kept %.17g rebuilt %.17g\n", kinds[i], args[i],
-                 kept, rebuilt);
     REQUIRE(std::isfinite(kept));
     REQUIRE(kept == rebuilt);
   }
@@ -117,7 +111,6 @@ TEST_CASE("prism, cage-label and equator clauses form a state with a matching gr
   std::vector<double> grad(dim);
   double chi = -1.0;
   REQUIRE(seams_cv_value(cv, sys, SEAMS_CV_STATE, 0, &chi, grad.data(), dim) == SEAMS_OK);
-  std::fprintf(stderr, "state clause chi %.17g product %.17g\n", chi, product);
   REQUIRE(chi > 0.0);
   REQUIRE(chi < 1.0);
   // Dropping any one clause leaves a product of two logistics.
@@ -142,7 +135,6 @@ TEST_CASE("prism, cage-label and equator clauses form a state with a matching gr
     double down = 0.0;
     REQUIRE(seams_cv_value(cv, sys, SEAMS_CV_STATE, 0, &down, nullptr, 0) == SEAMS_OK);
     const double fd = (up - down) / (2.0 * h);
-    std::fprintf(stderr, "state clause fd coord %zu grad %.10g fd %.10g\n", k, grad[k], fd);
     REQUIRE(std::abs(fd - grad[k]) < 1.0e-6 * (1.0 + std::abs(grad[k])));
   }
   seams_cv_destroy(cv);
