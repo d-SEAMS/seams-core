@@ -8,6 +8,7 @@
 
 #include <voronoi_qlm.hpp>
 
+#include <cpu_features.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
 #include <region_errors.hpp>
@@ -16,6 +17,10 @@
 #include <array>
 #include <cmath>
 #include <complex>
+
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#endif
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -54,6 +59,57 @@ constexpr double kMaxImageIndex = std::numeric_limits<int>::max() / 4.0;
 constexpr int kMinParallelSites = 128;
 // Growth amortizes the cost of rebuilding the candidate lists.
 constexpr double kRadiusGrowthFactor = 1.5;
+
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+// Four distances at a time.
+// The baseline build has no AVX2, so this function carries its own target.
+// The caller keeps a scalar tail.
+[[gnu::target("avx2,fma")]] int orthoShell4(
+    const double *xs, const double *ys, const double *zs, const int *ids,
+    int span,
+    double siteX, double siteY, double siteZ, double xShift, double yShift,
+    double zShift, double inner2, double outer2, int *hitId, double *hitX,
+    double *hitY, double *hitZ, int hitCap) {
+  const __m256d sx = _mm256_set1_pd(siteX - xShift);
+  const __m256d sy = _mm256_set1_pd(siteY - yShift);
+  const __m256d sz = _mm256_set1_pd(siteZ - zShift);
+  const __m256d lo = _mm256_set1_pd(inner2);
+  const __m256d hi = _mm256_set1_pd(outer2);
+  int kept = 0;
+  int i = 0;
+  for (; i + 4 <= span; i += 4) {
+    const __m256d vx = _mm256_sub_pd(sx, _mm256_loadu_pd(xs + i));
+    const __m256d vy = _mm256_sub_pd(sy, _mm256_loadu_pd(ys + i));
+    const __m256d vz = _mm256_sub_pd(sz, _mm256_loadu_pd(zs + i));
+    const __m256d d2 =
+        _mm256_fmadd_pd(vx, vx, _mm256_fmadd_pd(vy, vy, _mm256_mul_pd(vz, vz)));
+    const __m256d inside = _mm256_and_pd(_mm256_cmp_pd(d2, lo, _CMP_GT_OQ),
+                                         _mm256_cmp_pd(d2, hi, _CMP_LE_OQ));
+    const int mask = _mm256_movemask_pd(inside);
+    if (mask == 0) {
+      continue;
+    }
+    alignas(32) double lx[4], ly[4], lz[4];
+    _mm256_store_pd(lx, vx);
+    _mm256_store_pd(ly, vy);
+    _mm256_store_pd(lz, vz);
+    for (int lane = 0; lane < 4; ++lane) {
+      if ((mask & (1 << lane)) == 0) {
+        continue;
+      }
+      if (kept >= hitCap) {
+        return kept;
+      }
+      hitId[kept] = ids[i + lane];
+      hitX[kept] = lx[lane];
+      hitY[kept] = ly[lane];
+      hitZ[kept] = lz[lane];
+      ++kept;
+    }
+  }
+  return kept;
+}
+#endif
 
 using Vec3 = std::array<double, 3>;
 Vec3 subtract(const Vec3 &a, const Vec3 &b) {
@@ -549,29 +605,137 @@ public:
       order[i] = {dot(displacements[generator], displacements[generator]),
                   static_cast<int>(generator)};
     }
-    std::sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(count));
-    for (int i = 0; i < norder; ++i) {
-      const double distanceSq = order[static_cast<std::size_t>(i)].first;
-      if (distanceSq > 4.0 * radiusSq) {
-        break;
+    // A long shell is grouped into distance bands.
+    // Bands are ordered, and a band outside the vertex sphere is not applied.
+    // Inside a band the order is arbitrary.
+    // A marginal plane sorts the planes still waiting.
+    // The polygon mesh can then resume on a distance prefix.
+    constexpr int kBands = 64;
+    int bandOf[kBands + 1] = {};
+    double bandMin[kBands];
+    bool banded = false;
+    if (norder < kBands) {
+      std::sort(order.begin(),
+                order.begin() + static_cast<std::ptrdiff_t>(norder));
+    } else {
+      double lo = std::numeric_limits<double>::infinity();
+      double hi = 0.0;
+      for (int i = 0; i < norder; ++i) {
+        const double distance = order[static_cast<std::size_t>(i)].first;
+        if (distance > hi) {
+          hi = distance;
+        }
+        if (distance > 0.0 && distance < lo) {
+          lo = distance;
+        }
       }
-      if (distanceSq <= 0.0) {
-        continue;
+      if (!(hi > lo)) {
+        std::sort(order.begin(),
+                  order.begin() + static_cast<std::ptrdiff_t>(norder));
+      } else {
+        int tally[kBands] = {};
+        for (int band = 0; band < kBands; ++band) {
+          bandMin[band] = std::numeric_limits<double>::infinity();
+        }
+        const double scale = static_cast<double>(kBands - 1) / (hi - lo);
+        const auto bandOfDistance = [&](double distance) {
+          int band = static_cast<int>((distance - lo) * scale);
+          if (band < 0) {
+            band = 0;
+          }
+          if (band >= kBands) {
+            band = kBands - 1;
+          }
+          return band;
+        };
+        for (int i = 0; i < norder; ++i) {
+          const double distance = order[static_cast<std::size_t>(i)].first;
+          if (distance <= 0.0) {
+            continue;
+          }
+          const int band = bandOfDistance(distance);
+          ++tally[band];
+          if (distance < bandMin[band]) {
+            bandMin[band] = distance;
+          }
+        }
+        int cursor[kBands];
+        int sum = 0;
+        for (int band = 0; band < kBands; ++band) {
+          cursor[band] = sum;
+          bandOf[band] = sum;
+          sum += tally[band];
+        }
+        bandOf[kBands] = sum;
+        orderScratch.resize(static_cast<std::size_t>(sum));
+        for (int i = 0; i < norder; ++i) {
+          const double distance = order[static_cast<std::size_t>(i)].first;
+          if (distance <= 0.0) {
+            continue;
+          }
+          const int band = bandOfDistance(distance);
+          orderScratch[static_cast<std::size_t>(cursor[band]++)] =
+              order[static_cast<std::size_t>(i)];
+        }
+        std::copy_n(orderScratch.begin(), sum, order.begin());
+        norder = sum;
+        banded = true;
       }
-      const int generator = order[static_cast<std::size_t>(i)].second;
-      if (hull.misses(displacements[static_cast<std::size_t>(generator)], distanceSq)) {
-        continue;
+    }
+    const auto applyPlanes = [&](int begin, int end, bool monotonic) {
+      for (int i = begin; i < end; ++i) {
+        const double distanceSq = order[static_cast<std::size_t>(i)].first;
+        if (distanceSq > 4.0 * radiusSq) {
+          if (monotonic) {
+            return 0;
+          }
+          continue;
+        }
+        if (distanceSq <= 0.0) {
+          continue;
+        }
+        const int generator = order[static_cast<std::size_t>(i)].second;
+        if (hull.misses(displacements[static_cast<std::size_t>(generator)],
+                        distanceSq)) {
+          continue;
+        }
+        const int status =
+            cut(displacements[static_cast<std::size_t>(generator)],
+                0.5 * distanceSq, generator);
+        if (status == -1) {
+          if (!monotonic) {
+            std::sort(order.begin() + static_cast<std::ptrdiff_t>(i),
+                      order.begin() + static_cast<std::ptrdiff_t>(norder));
+          }
+          resumeAt = i;
+          return 1;
+        }
+        if (status < 0) {
+          failed = true;
+          return -1;
+        }
       }
-      const int status = cut(displacements[static_cast<std::size_t>(generator)],
-                             0.5 * distanceSq, generator);
-      if (status == -1) {
-        resumeAt = i;
+      return 0;
+    };
+    if (banded) {
+      for (int band = 0; band < kBands; ++band) {
+        if (bandOf[band] == bandOf[band + 1]) {
+          continue;
+        }
+        if (bandMin[band] > 4.0 * radiusSq) {
+          break;
+        }
+        const int status = applyPlanes(bandOf[band], bandOf[band + 1], false);
+        if (status != 0) {
+          markFlat();
+          return status;
+        }
+      }
+    } else {
+      const int status = applyPlanes(0, norder, true);
+      if (status != 0) {
         markFlat();
-        return 1;
-      }
-      if (status < 0) {
-        failed = true;
-        return -1;
+        return status;
       }
     }
     markFlat();
@@ -887,37 +1051,41 @@ private:
     return 1;
   }
 
-  // Drop deleted vertices and renumber so the next plane test is contiguous.
-  // A live vertex moves to an index at or below its own.
-  // The pack therefore leaves an unpacked vertex in place.
+  // Move the tail into each deleted slot.
+  // The back pointer names the edge that still refers to the moved vertex.
+  // The other vertices stay put.
   void compact() {
-    int map[kMaxV];
-    int count = 0;
-    for (int i = 0; i < nv; ++i) {
-      if (v[i].deg < 3) {
-        map[i] = -1;
+    int hole = 0;
+    while (hole < nv) {
+      if (v[hole].deg >= 3) {
+        ++hole;
         continue;
       }
-      map[i] = count;
-      if (count != i) {
-        v[count] = v[i];
-        x[count] = x[i];
-        y[count] = y[i];
-        z[count] = z[i];
+      while (nv > hole && v[nv - 1].deg < 3) {
+        --nv;
       }
-      ++count;
-    }
-    if (count == nv) {
-      return;
-    }
-    const int oldCount = nv;
-    for (int i = 0; i < count; ++i) {
-      for (int slot = 0; slot < v[i].deg; ++slot) {
-        const int other = v[i].to[slot];
-        v[i].to[slot] = other < 0 || other >= oldCount ? -1 : map[other];
+      if (hole == nv) {
+        break;
       }
+      const int last = nv - 1;
+      for (int slot = 0; slot < v[last].deg; ++slot) {
+        const int other = v[last].to[slot];
+        const int back = v[last].bk[slot];
+        if (other < 0 || other >= last || back < 0 || back >= kMaxDeg ||
+            v[other].deg < 3 || v[other].to[back] != last) {
+          v[last].to[slot] = -1;
+          continue;
+        }
+        v[other].to[back] = hole;
+      }
+      v[hole] = v[last];
+      x[hole] = x[last];
+      y[hole] = y[last];
+      z[hole] = z[last];
+      v[last].deg = 0;
+      --nv;
+      ++hole;
     }
-    nv = count;
   }
 
   // True when the only vertex on the plane has a single outside neighbour.
@@ -1252,6 +1420,7 @@ private:
   int resumeAt = -1;
   SearchBounds hull;
   std::vector<std::pair<double, int>> order;
+  std::vector<std::pair<double, int>> orderScratch;
 };
 
 // The indexed polygon mesh shares plane tests and intersections across faces.
@@ -1858,6 +2027,11 @@ struct OrthoGrid {
   int nbin[3]{};
   std::vector<int> offsets;
   std::vector<int> ids;
+  // Coordinates in bin order so a shell scan is sequential.
+  std::vector<double> px;
+  std::vector<double> py;
+  std::vector<double> pz;
+  bool useAvx2 = false;
 
   void build(const double *xyz, int nAtoms, double ox, double oy, double oz, double lx, double ly,
              double lz, double edge) {
@@ -1900,21 +2074,47 @@ struct OrthoGrid {
           offsets[static_cast<std::size_t>(cell)] + count[static_cast<std::size_t>(cell)];
     }
     ids.resize(static_cast<std::size_t>(nAtoms));
+    px.resize(static_cast<std::size_t>(nAtoms));
+    py.resize(static_cast<std::size_t>(nAtoms));
+    pz.resize(static_cast<std::size_t>(nAtoms));
     auto cursor = offsets;
     for (int atom = 0; atom < nAtoms; ++atom) {
       const int cell = cellOf(atom);
-      ids[static_cast<std::size_t>(cursor[static_cast<std::size_t>(cell)]++)] = atom;
+      const int slot = cursor[static_cast<std::size_t>(cell)]++;
+      ids[static_cast<std::size_t>(slot)] = atom;
+      px[static_cast<std::size_t>(slot)] = xyz[3 * atom];
+      py[static_cast<std::size_t>(slot)] = xyz[3 * atom + 1];
+      pz[static_cast<std::size_t>(slot)] = xyz[3 * atom + 2];
     }
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+    const seams::cpu::Features &cpu = seams::cpu::features();
+    useAvx2 = cpu.avx2 && cpu.fma;
+#else
+    useAvx2 = false;
+#endif
   }
 
-  template <typename Visit>
-  void visit(int site, const double *xyz, double inner2, double outer2, Visit &&visit) const {
+  // One periodic image of a bin.
+  // near2 is the squared distance to the closest point of that bin.
+  // Bins can be clipped from the inside outward.
+  struct BinRef {
+    double near2 = 0.0;
+    int first = 0;
+    int last = 0;
+    int sx = 0;
+    int sy = 0;
+    int sz = 0;
+  };
+
+  template <typename Fn>
+  void forEachBin(int site, const double *xyz, double inner2, double outer2,
+                  Fn &&fn) const {
     if (!(outer2 > 0.0) || !std::isfinite(outer2)) {
       return;
     }
-    const double px = xyz[3 * site];
-    const double py = xyz[3 * site + 1];
-    const double pz = xyz[3 * site + 2];
+    const double siteX = xyz[3 * site];
+    const double siteY = xyz[3 * site + 1];
+    const double siteZ = xyz[3 * site + 2];
     int home[3];
     for (int axis = 0; axis < 3; ++axis) {
       const double coord = xyz[3 * site + axis];
@@ -1949,7 +2149,8 @@ struct OrthoGrid {
       const double z0 =
           origin[2] + static_cast<double>(bz) * binW[2] + static_cast<double>(sz) * length[2];
       const double z1 = z0 + binW[2];
-      const double dzNear = pz < z0 ? z0 - pz : (pz > z1 ? pz - z1 : 0.0);
+      const double dzNear =
+          siteZ < z0 ? z0 - siteZ : (siteZ > z1 ? siteZ - z1 : 0.0);
       if (dzNear * dzNear > outer2) {
         continue;
       }
@@ -1960,7 +2161,8 @@ struct OrthoGrid {
         const double y0 =
             origin[1] + static_cast<double>(by) * binW[1] + static_cast<double>(sy) * length[1];
         const double y1 = y0 + binW[1];
-        const double dyNear = py < y0 ? y0 - py : (py > y1 ? py - y1 : 0.0);
+        const double dyNear =
+            siteY < y0 ? y0 - siteY : (siteY > y1 ? siteY - y1 : 0.0);
         const double yzNear = dyNear * dyNear + dzNear * dzNear;
         if (yzNear > outer2) {
           continue;
@@ -1972,36 +2174,89 @@ struct OrthoGrid {
           const double x0 =
               origin[0] + static_cast<double>(bx) * binW[0] + static_cast<double>(sx) * length[0];
           const double x1 = x0 + binW[0];
-          const double dxNear = px < x0 ? x0 - px : (px > x1 ? px - x1 : 0.0);
-          if (dxNear * dxNear + yzNear > outer2) {
+          const double dxNear =
+              siteX < x0 ? x0 - siteX : (siteX > x1 ? siteX - x1 : 0.0);
+          const double near2 = dxNear * dxNear + yzNear;
+          if (near2 > outer2) {
             continue;
           }
-          const double dxFar = std::abs(px - x0) > std::abs(px - x1) ? px - x0 : px - x1;
-          const double dyFar = std::abs(py - y0) > std::abs(py - y1) ? py - y0 : py - y1;
-          const double dzFar = std::abs(pz - z0) > std::abs(pz - z1) ? pz - z0 : pz - z1;
+          const double dxFar = std::abs(siteX - x0) > std::abs(siteX - x1)
+                                   ? siteX - x0
+                                   : siteX - x1;
+          const double dyFar = std::abs(siteY - y0) > std::abs(siteY - y1)
+                                   ? siteY - y0
+                                   : siteY - y1;
+          const double dzFar = std::abs(siteZ - z0) > std::abs(siteZ - z1)
+                                   ? siteZ - z0
+                                   : siteZ - z1;
           if (dxFar * dxFar + dyFar * dyFar + dzFar * dzFar <= inner2) {
             continue;
           }
           const int cell = (bz * nbin[1] + by) * nbin[0] + bx;
           const int first = offsets[static_cast<std::size_t>(cell)];
           const int last = offsets[static_cast<std::size_t>(cell) + 1];
-          const double xShift = static_cast<double>(sx) * length[0];
-          const double yShift = static_cast<double>(sy) * length[1];
-          const double zShift = static_cast<double>(sz) * length[2];
-          for (int slot = first; slot < last; ++slot) {
-            const int neighbour = ids[static_cast<std::size_t>(slot)];
-            const double vx = px - (xyz[3 * neighbour] + xShift);
-            const double vy = py - (xyz[3 * neighbour + 1] + yShift);
-            const double vz = pz - (xyz[3 * neighbour + 2] + zShift);
-            const double squared = vx * vx + vy * vy + vz * vz;
-            if (squared <= inner2 || squared > outer2) {
-              continue;
-            }
-            visit(neighbour, vx, vy, vz, sx, sy, sz);
+          if (first == last) {
+            continue;
           }
+          fn(BinRef{near2, first, last, sx, sy, sz});
         }
       }
     }
+  }
+
+  template <typename Visit>
+  void emit(const BinRef &bin, double siteX, double siteY, double siteZ,
+            double inner2, double outer2, Visit &&accept) const {
+    const double xShift = static_cast<double>(bin.sx) * length[0];
+    const double yShift = static_cast<double>(bin.sy) * length[1];
+    const double zShift = static_cast<double>(bin.sz) * length[2];
+    const double *xs = px.data() + bin.first;
+    const double *ys = py.data() + bin.first;
+    const double *zs = pz.data() + bin.first;
+    const int *id = ids.data() + bin.first;
+    const int span = bin.last - bin.first;
+    int slot = 0;
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+    if (span >= 4 && useAvx2) {
+      // A bin covers a few dozen sites.
+      // One buffer collects the hits.
+      int hitId[64];
+      double hitX[64], hitY[64], hitZ[64];
+      while (slot + 4 <= span) {
+        const int chunk = std::min(64, span - slot);
+        const int aligned = chunk - (chunk % 4);
+        const int kept =
+            orthoShell4(xs + slot, ys + slot, zs + slot, id + slot, aligned,
+                        siteX, siteY, siteZ, xShift, yShift, zShift, inner2,
+                        outer2, hitId, hitX, hitY, hitZ, 64);
+        for (int k = 0; k < kept; ++k) {
+          accept(hitId[k], hitX[k], hitY[k], hitZ[k], bin.sx, bin.sy, bin.sz);
+        }
+        slot += aligned;
+      }
+    }
+#endif
+    for (; slot < span; ++slot) {
+      const double vx = siteX - xs[slot] - xShift;
+      const double vy = siteY - ys[slot] - yShift;
+      const double vz = siteZ - zs[slot] - zShift;
+      const double squared = vx * vx + vy * vy + vz * vz;
+      if (squared <= inner2 || squared > outer2) {
+        continue;
+      }
+      accept(id[slot], vx, vy, vz, bin.sx, bin.sy, bin.sz);
+    }
+  }
+
+  template <typename Visit>
+  void visit(int site, const double *xyz, double inner2, double outer2,
+             Visit &&accept) const {
+    const double siteX = xyz[3 * site];
+    const double siteY = xyz[3 * site + 1];
+    const double siteZ = xyz[3 * site + 2];
+    forEachBin(site, xyz, inner2, outer2, [&](const BinRef &bin) {
+      emit(bin, siteX, siteY, siteZ, inner2, outer2, accept);
+    });
   }
 };
 
@@ -2214,6 +2469,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
         std::vector<Vec3> farDisp;
         std::vector<int> farWho;
         std::vector<std::array<int, 3>> farShift;
+        std::vector<OrthoGrid::BinRef> bins;
       };
       thread_local Scratch scratchStore;
       TlsSlot<Scratch> scratchSlot(scratchStore);
@@ -2254,6 +2510,11 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
           const bool cont = owned && clipper.canContinue() && hint.searchedSq > 0.0 &&
                             !snap.disp.empty();
           const std::size_t firstNew = cont ? snap.disp.size() : 0;
+          // A filled orthorhombic shell is clipped bin by bin.
+          // Once the next bin is outside the vertex sphere, later planes miss.
+          bool stageShell = false;
+          bool closedByShell = false;
+          double shellLowerSq = 0.0;
           if (cont) {
             disp.swap(snap.disp);
             who.swap(snap.who);
@@ -2353,15 +2614,27 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               }
             };
             if (useOrthoRows) {
-              orthoGrid.visit(static_cast<int>(site), xyz.data(), lowerSq, rowSearchSq,
-                              [&](int neighbour, double vx, double vy, double vz, int sx, int sy,
-                                  int sz) {
-                                const Vec3 delta{vx, vy, vz};
-                                const double squared = vx * vx + vy * vy + vz * vz;
-                                if (hint.active.empty() || !hint.bounds.misses(delta, squared)) {
-                                  append(neighbour, delta, {sx, sy, sz});
-                                }
-                              });
+              if (vacuumMask == 0 && retry) {
+                stageShell = true;
+                shellLowerSq = lowerSq;
+                auto &bins = scratchSlot.get().bins;
+                bins.clear();
+                orthoGrid.forEachBin(
+                    static_cast<int>(site), xyz.data(), lowerSq, rowSearchSq,
+                    [&](const OrthoGrid::BinRef &bin) { bins.push_back(bin); });
+              } else {
+                orthoGrid.visit(
+                    static_cast<int>(site), xyz.data(), lowerSq, rowSearchSq,
+                    [&](int neighbour, double vx, double vy, double vz, int sx,
+                        int sy, int sz) {
+                      const Vec3 delta{vx, vy, vz};
+                      const double squared = vx * vx + vy * vy + vz * vz;
+                      if (hint.active.empty() ||
+                          !hint.bounds.misses(delta, squared)) {
+                        append(neighbour, delta, {sx, sy, sz});
+                      }
+                    });
+              }
             } else if (outer + 1e-12 >= retryGridRadius) {
               // The linked-cell grid folds coordinates before measuring
               // distances. Round the interval outward before applying the
@@ -2528,6 +2801,47 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
           if (!cont) {
             resetCovering();
           }
+          if (stageShell) {
+            auto &bins = scratchSlot.get().bins;
+            std::sort(bins.begin(), bins.end(),
+                      [](const OrthoGrid::BinRef &a,
+                         const OrthoGrid::BinRef &b) {
+                        return a.near2 < b.near2;
+                      });
+            const double siteX = xyz[3 * site];
+            const double siteY = xyz[3 * site + 1];
+            const double siteZ = xyz[3 * site + 2];
+            std::size_t applied = firstNew;
+            for (const OrthoGrid::BinRef &bin : bins) {
+              const bool openBox = clipper.hasBoxFace();
+              const double limit =
+                  openBox ? rowSearchSq : 4.0 * clipper.radiusSquared();
+              if (bin.near2 > limit) {
+                // The closest point of this bin lies past the vertex ball.
+                // Every later bin is farther.
+                // The cell is closed when no seeding face remains.
+                // A seeding face still needs the rest of the shell.
+                closedByShell = !openBox;
+                break;
+              }
+              const double scanOuter = std::min(rowSearchSq, limit);
+              orthoGrid.emit(bin, siteX, siteY, siteZ, shellLowerSq, scanOuter,
+                             [&](int neighbour, double vx, double vy, double vz,
+                                 int sx, int sy, int sz) {
+                               const Vec3 delta{vx, vy, vz};
+                               const double squared =
+                                   vx * vx + vy * vy + vz * vz;
+                               if (hint.active.empty() ||
+                                   !hint.bounds.misses(delta, squared)) {
+                                 append(neighbour, delta, {sx, sy, sz});
+                               }
+                             });
+              if (disp.size() > applied) {
+                clipper.clip(disp, applied);
+                applied = disp.size();
+              }
+            }
+          }
           const auto certifiedNow = [&]() {
             if (clipper.hasBoxFace()) {
               return false;
@@ -2653,12 +2967,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 clipper.clip(disp, nearEnd);
               }
             }
-          } else {
+          } else if (!stageShell) {
             clipper.clip(disp, firstNew);
           }
           const double radiusSq = clipper.radiusSquared();
           const bool hasBox = clipper.hasBoxFace();
-          const bool bounded = certifiedNow();
+          const bool bounded = closedByShell || certifiedNow();
           // Only a closed outer cell (no surviving seeding-box faces) bounds
           // all remaining bisectors and can safely be kept across passes.
           const bool outerCell = !hasBox;
