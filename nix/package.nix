@@ -135,21 +135,25 @@ let
       patches = lib.filter (patch: patch != "") (lib.splitString ", " (field "diff_files"));
     };
   wraps = lib.mapAttrs wrapSource {
-    linkcell = "sha256-RSielJmiKy/0Cwv+wnzgRtSEE+YZqCa4QXru7ixn//8=";
+    linkcell = "sha256-PbE29gKSPFCef9B/1F34lL0GmHBv1gQkyn3ypdwVmGA=";
     minimage = "sha256-vr9AK4GIX1wqSxk3pUKpvJ8O6lO+/uA7guXsxvE1y6g=";
     rgsafemath = "sha256-VqfPZPhmEIroWrFsLAuFgjkP8GcwV7kQt0qQr643rZI=";
     vesin = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
   };
-  # The released revision of every binding. docs/binding_langs.py reads the
-  # same file for the reference pages.
-  bindingSources = lib.mapAttrs (name: pin: {
-    inherit (pin) rev;
-    src = sourceArchive {
-      inherit name;
-      inherit (pin) url rev;
-      hash = pin.narHash;
-    };
-  }) (lib.importJSON ../docs/binding_pins.json);
+  bindingSources = {
+    PydSEAMSlib = bindingSource "PydSEAMSlib" "23b5f1dced85a56de8fff7331936d3c1252ceb98"
+      "sha256-qNX9pI/eBacK3ejJGAA8T6DS1/JQBQ1WyyVHSwws6KA=";
+    "Dseams.jl" = bindingSource "Dseams.jl" "24bd4e4d28956fc69a0bf69a86e36145505e7ffe"
+      "sha256-ZbwL/Qd00IZ1PJ9PrC9vkwRzjg2PaSXPamd5TfbqgtY=";
+    dseams-r = bindingSource "dseams-r" "25dfa13e1b1542d88ac768ecd053ebcfe10c72da"
+      "sha256-3KF4IwNGnHCEfGOfCvyMTj2KvdRYk4k4V4ITZ1b7kRk=";
+    dseams-rs = bindingSource "dseams-rs" "c462541512940a3101485a0f731cd1b3e6883fcd"
+      "sha256-Iedu4qlFRDMX0roxTwBxoaX5cLotkIpkaVThLidee+o=";
+    dseams-fortran = bindingSource "dseams-fortran" "aafd4b85440c616338e2831ba3bdcdf64e16b2d2"
+      "sha256-RwV+wyDaKDcQYIXeG1YRUNomcU8LrjBFgvYNvvIm8v0=";
+    yodaStruct = bindingSource "yodaStruct" "79b6daa1ec74f37451765f537a0d0c37407380fe"
+      "sha256-TlC4TAI3LQB95G1+oZRdChp7L+hHWjRWi9mBonnqdg0=";
+  };
   # freud needs parsnip. The wheel's distribution name is parsnip_cif.
   py = python3.override {
     packageOverrides = self: super: {
@@ -162,6 +166,11 @@ let
         dontCheckPythonMetadata = true;
       });
     };
+  };
+  pydseamslibSrc = fetchgit {
+    url = "https://github.com/d-SEAMS/PydSEAMSlib.git";
+    rev = "23b5f1dced85a56de8fff7331936d3c1252ceb98";
+    hash = "sha256-qNX9pI/eBacK3ejJGAA8T6DS1/JQBQ1WyyVHSwws6KA=";
   };
   solvisWheel = fetchurl {
     url = "https://files.pythonhosted.org/packages/6c/b4/6664afb3c9aa2747fe2c491adc2b9efbe555d0824f86836711f8b3c9752c/solvis_tools-0.1.5-py3-none-any.whl";
@@ -422,22 +431,10 @@ stdenv.mkDerivation (finalAttrs: {
     # native file names the Python of the tests, because Meson would take the
     # interpreter it runs on.
     front=$PWD/pyfront
-    pydseamsBuild=$NIX_BUILD_TOP/pydseamslib-build
-    rm -rf "$front" "$pydseamsBuild"
-    mkdir -p "$front"
-    printf "[binaries]\npython = '%s'\n" "$(type -P python3)" > "$NIX_BUILD_TOP/python.ini"
-    (
-      export PKG_CONFIG_PATH="$PWD/meson-uninstalled''${PKG_CONFIG_PATH:+:}''${PKG_CONFIG_PATH-}"
-      for flag in $(pkg-config --libs-only-L seams-core seams seams-lang); do
-        LDFLAGS="''${LDFLAGS-} -Wl,-rpath,''${flag#-L}"
-      done
-      export LDFLAGS
-      meson setup "$pydseamsBuild" ${bindingSources.PydSEAMSlib.src} \
-        --native-file "$NIX_BUILD_TOP/python.ini" --wrap-mode=nodownload \
-        --buildtype=release -Dpython.platlibdir="$front" -Dpython.purelibdir="$front"
-      meson compile -C "$pydseamsBuild" -j "$NIX_BUILD_CORES"
-      meson install -C "$pydseamsBuild" --no-rebuild
-    )
+    rm -rf "$front"
+    mkdir -p "$front/pydseams"
+    cp -a ${pydseamslibSrc}/src/pydseams/. "$front/pydseams/"
+    chmod -R u+w "$front"
     unzip -q -o ${testWheels.ovito} -d "$front"
     unzip -q -o ${solvisWheel} -d "$front"
     unzip -q -o ${testWheels.pyside} -d "$front"
@@ -461,6 +458,38 @@ stdenv.mkDerivation (finalAttrs: {
       ]}:$LD_LIBRARY_PATH
     ''}
     export QT_QPA_PLATFORM=offscreen
+    "$CXX" -shared -fPIC -std=c++20 -O2 ${lib.optionalString stdenv.hostPlatform.isDarwin "-Wl,-undefined,dynamic_lookup"} \
+      -I${py}/include/python${py.pythonVersion} \
+      -I${nanobindRoot}/include \
+      -I${robinMap}/include \
+      -I../include -Isrc \
+      ${pydseamslibSrc}/src/pydseams/_native/_core.cpp \
+      ${nanobindRoot}/src/nb_combined.cpp \
+      -Lsrc -lseams -Wl,-rpath,"$PWD/src" \
+      -o "$front/pydseams/_native/_core.so"
+    "$CXX" -shared -fPIC -std=c++20 -O2 ${lib.optionalString stdenv.hostPlatform.isDarwin "-Wl,-undefined,dynamic_lookup"} \
+      -I${py}/include/python${py.pythonVersion} \
+      -I${nanobindRoot}/include \
+      -I${robinMap}/include \
+      -I../include -I../bindings/cxx -Isrc \
+      ${pydseamslibSrc}/src/pydseams/_native/_lang.cpp \
+      ${nanobindRoot}/src/nb_combined.cpp \
+      -Lsrc -Lbindings -lseams_lang -lseams -Wl,-rpath,"$PWD/src" -Wl,-rpath,"$PWD/bindings" \
+      -o "$front/pydseams/_native/_lang.so"
+    "$CXX" -shared -fPIC -std=c++20 -O2 -fopenmp ${lib.optionalString stdenv.hostPlatform.isDarwin "-Wl,-undefined,dynamic_lookup"} \
+      -DSEAMS_HAS_OPENMP=1 -DSEAMS_HAS_HWY=1 \
+      -I${py}/include/python${py.pythonVersion} \
+      -I${nanobindRoot}/include \
+      -I${robinMap}/include \
+      -I../include -I../src/include/internal -I../third_party/argum \
+      -I../subprojects/linkcell/include \
+      -I${libhwy}/include \
+      -isystem ${eigen}/include/eigen3 \
+      -Isrc \
+      ${pydseamslibSrc}/src/bindings.cpp \
+      ${nanobindRoot}/src/nb_combined.cpp \
+      -Lsrc -lyodaLib -lseams -Wl,-rpath,"$PWD/src" \
+      -o "$front/pydseams/_yoda.so"
     export PYTHONPATH="$front''${PYTHONPATH:+:}$PYTHONPATH"
   '';
 
