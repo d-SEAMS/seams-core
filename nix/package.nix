@@ -137,7 +137,7 @@ let
   wraps = lib.mapAttrs wrapSource {
     linkcell = "sha256-NGS0Zir9fmdsfBm4FV9UPIq8bgVDILJxV9fKtkI0Vas=";
     minimage = "sha256-W+Aps+ySNde9eVsyXTjDk55zF1geXpYf5ZlxVcw6jzY=";
-    rgsafemath = "sha256-i/MYLdFMgS4vn1N7NrMw1nTnXVr0AoJmIvm/A9aFxl4=";
+    rgsafemath = "sha256-LcC+SVH5jb+Qhso1/i7IxOIdOOY79uWZZQUmjPOnOZs=";
     vesin = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
   };
   # The released revision of every binding. docs/binding_langs.py reads the
@@ -198,9 +198,25 @@ let
     url = "https://github.com/chemfiles/chemfiles/archive/refs/tags/0.10.4.tar.gz";
     hash = "sha256-uCMt2q4pU1OCdJgoOKpsLfh9MA9+L4DpLBcVgeBjJbo=";
   };
+  minimageSrc = fetchzip {
+    url = "https://github.com/lode-org/minimage/archive/refs/tags/v0.3.7.tar.gz";
+    hash = "sha256-W+Aps+ySNde9eVsyXTjDk55zF1geXpYf5ZlxVcw6jzY=";
+  };
+  linkcellSrc = fetchzip {
+    url = "https://github.com/d-SEAMS/linkcell/archive/refs/tags/v0.8.10.tar.gz";
+    hash = "sha256-NGS0Zir9fmdsfBm4FV9UPIq8bgVDILJxV9fKtkI0Vas=";
+  };
+  vesinSrc = fetchzip {
+    url = "https://github.com/Luthaf/vesin/archive/refs/tags/v0.5.7.tar.gz";
+    hash = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
+  };
+  rgsafemathSrc = fetchzip {
+    url = "https://github.com/OmniPotentRPC/rgsafemath/archive/refs/tags/v0.13.0.tar.gz";
+    hash = "sha256-LcC+SVH5jb+Qhso1/i7IxOIdOOY79uWZZQUmjPOnOZs=";
+  };
   rgsafemathCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.rgsafemath.src;
-    hash = "sha256-gPZdOsMzJAOO1SckD0EsNDaJkhBfdLQJ5Qg/Nc3LkkE=";
+    hash = "sha256-0L/luWWcS2Ko+FD10yNNDp5FawkTXJIqjyXZ8Ycy4/k=";
   };
   linkcellCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.linkcell.src;
