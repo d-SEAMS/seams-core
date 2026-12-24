@@ -699,8 +699,18 @@ def main() -> int:
                 [sys.executable, "-c", "while True:\n    pass"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         time.sleep(0.2)
+        # The mask chosen before this load can now hold those processes.
+        # Choose the quietest cpus again after the load starts.
+        narrow = quiet_cpus(host, len(narrow))
         _singles, after, team, seen = one_placed(
             narrow_env, private_proc() + ["taskset", "-c", cpu_spec(narrow)])
+        for _k in range(7):
+            if team >= 2 and seen and seen <= set(narrow):
+                break
+            time.sleep(0.5)
+            narrow = quiet_cpus(host, len(narrow))
+            _singles, after, team, seen = one(
+                narrow_env, private_proc() + ["taskset", "-c", cpu_spec(narrow)])
         print(
             f"taskset beside load {cpu_spec(narrow)} cpus={sorted(seen)} "
             f"team={team} after={sorted(after)}",
