@@ -130,9 +130,15 @@ While no selected atom has moved more than \(\text{skin}/2\) since the
 rebuild, no pair distance has shrunk by more than the skin, so every
 pair now inside \(d_{max}\) is listed. The candidate rings, shortcut
 paths and hexagon pairs are fixed at the rebuild and cover every term
-with a nonzero weight on that list. Between rebuilds the variable is the
-same polynomial, so it is as smooth as \(s\); across a rebuild the value
-does not change, because both lists give the full polynomial. The
+with a nonzero weight on that list.
+Prism stacks (~SEAMS_CV_PRISM_STACKS~) read those same fixed candidates.
+Cage labels (~SEAMS_CV_CAGE_LABEL~) read those candidates.
+Equatorial counts (~SEAMS_CV_EQUATOR_COUNT~) read those candidates.
+Those three counts match a fresh rebuild inside half the skin.
+The cell and the atom types stay unchanged across that span.
+Between rebuilds the variable is
+the same polynomial, so it is as smooth as \(s\); across a rebuild the
+value does not change, because both lists give the full polynomial. The
 minimum-image distance is smooth while \(d_{max} + \text{skin}\) is
 below half the narrowest cell width, which ~seams_cv_rebuild()~ requires
 (~SEAMS_ERR_BOX~ otherwise).

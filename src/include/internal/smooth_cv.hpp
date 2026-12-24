@@ -146,7 +146,12 @@ RationalSwitch makeSwitch(double r0, double d0, int n, int m, double dOn,
                           double dMax);
 
 /** @brief Candidate rings, shortcut paths and hexagon pairs of one graph.
- *  @details Fixed between neighbour-list rebuilds. Edge e joins
+ *  @details Prism stacks (::SEAMS_CV_PRISM_STACKS), cage labels
+ *  (::SEAMS_CV_CAGE_LABEL) and equatorial counts
+ *  (::SEAMS_CV_EQUATOR_COUNT) read these same candidates.
+ *  The skin guarantee of seams_cv_rebuild() covers them.
+ *  Fixed between neighbour-list rebuilds.
+ *  Edge e joins
  *  edges[e][0] < edges[e][1]. Ring k lists its members in
  *  ringAtoms[ringOff[k] .. ringOff[k + 1]], in cycle order from its lowest
  *  index toward the lesser of that member's ring neighbours, and the edge

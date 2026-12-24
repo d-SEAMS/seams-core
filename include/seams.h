@@ -1613,13 +1613,19 @@ SEAMS_API void seams_cv_destroy(seams_cv *cv);
  *
  * Bonds are the selected pairs within d_max + skin, from linkcell. The
  * candidate rings, their shortcut paths and the hexagon pairs are fixed
- * until the next rebuild. A ring, ring-atom or hexagon-pair value computed
- * from this topology equals the value from a fresh rebuild while no
- * selected atom has moved more than skin / 2 from its position here, the
- * cell is unchanged, and every atom type is unchanged; so does a gyration
- * value of a compact selection (see seams_cv_value()). A type change marks
- * the selection stale. The ring and shortcut searches are bounded by the
- * ring size. Each cycle is grown once, from its lowest-index atom, as two
+ * until the next rebuild.
+ * While no selected atom has moved more than skin / 2 from its
+ * position here, the cell is unchanged and every atom type is
+ * unchanged, a ring, ring-atom or hexagon-pair value computed from
+ * this topology equals the value from a fresh rebuild.
+ * So do prism stacks (::SEAMS_CV_PRISM_STACKS), cage labels
+ * (::SEAMS_CV_CAGE_LABEL) and equatorial counts
+ * (::SEAMS_CV_EQUATOR_COUNT), read from the same fixed candidates.
+ * So does a gyration value of a compact selection.
+ * See seams_cv_value().
+ * A type change marks the selection stale.
+ * The ring and shortcut searches are bounded by the ring size.
+ * Each cycle is grown once, from its lowest-index atom, as two
  * vertex-disjoint paths no longer than half the ring. With D the largest
  * degree in the list and L = floor(max_ring / 2), one root may take
  * sum_{k=1}^{L} D^k path steps and at most the smaller of the square of
