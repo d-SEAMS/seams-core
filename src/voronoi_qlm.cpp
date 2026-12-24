@@ -115,10 +115,10 @@ constexpr double kRadiusGrowthFactor = 1.5;
   return kept;
 }
 
-// Four plane sides at a time.
+// Four plane sides at a time, including the padded tail.
 // The products stay separate so each side rounds as the scalar form does.
-// Returns the first outside vertex, or -1 when no vertex is outside.
-// A marginal side is stored as zero. Lanes past count stay on the scalar tail.
+// Returns the first vertex past the given band, or -1 when none is past it.
+// A side inside the band stays as computed.
 [[gnu::target("avx2")]] int edgeSides4(
     const double *xs, const double *ys, const double *zs, double *sides,
     int count, double nx, double ny, double nz, double rhs, double tolerance,
@@ -129,42 +129,104 @@ constexpr double kRadiusGrowthFactor = 1.5;
   const __m256d vrhs = _mm256_set1_pd(rhs);
   const __m256d hi = _mm256_set1_pd(tolerance);
   const __m256d lo = _mm256_set1_pd(-tolerance);
-  const __m256d zero = _mm256_setzero_pd();
   int seedOut = -1;
-  int i = 0;
-  for (; i + 4 <= count; i += 4) {
+  const int padded = (count + 3) & ~3;
+  for (int i = 0; i < padded; i += 4) {
     const __m256d px = _mm256_mul_pd(vnx, _mm256_load_pd(xs + i));
     const __m256d py = _mm256_mul_pd(vny, _mm256_load_pd(ys + i));
     const __m256d pz = _mm256_mul_pd(vnz, _mm256_load_pd(zs + i));
     __m256d s = _mm256_sub_pd(_mm256_add_pd(_mm256_add_pd(px, py), pz), vrhs);
-    const int out = _mm256_movemask_pd(_mm256_cmp_pd(s, hi, _CMP_GT_OQ));
+    const int live = count - i >= 4 ? 15 : ((1 << (count - i)) - 1);
+    const int out =
+        _mm256_movemask_pd(_mm256_cmp_pd(s, hi, _CMP_GT_OQ)) & live;
     const __m256d mid = _mm256_and_pd(_mm256_cmp_pd(s, lo, _CMP_GE_OQ),
                                       _mm256_cmp_pd(s, hi, _CMP_LE_OQ));
-    if (_mm256_movemask_pd(mid) != 0) {
+    const int midMask = _mm256_movemask_pd(mid) & live;
+    if (midMask != 0) {
+      marginal = true;
+    }
+    _mm256_store_pd(sides + i, s);
+    if (out != 0 && seedOut < 0) {
+      seedOut = i + __builtin_ctz(static_cast<unsigned>(out));
+    }
+  }
+  return seedOut;
+}
+
+// Classify stored sides again with the exact plane tolerance.
+[[gnu::target("avx2")]] int edgeSidesAgain4(double *sides, int count,
+                                            double tolerance, bool &marginal) {
+  const __m256d hi = _mm256_set1_pd(tolerance);
+  const __m256d lo = _mm256_set1_pd(-tolerance);
+  const __m256d zero = _mm256_setzero_pd();
+  int seedOut = -1;
+  marginal = false;
+  const int padded = (count + 3) & ~3;
+  for (int i = 0; i < padded; i += 4) {
+    __m256d s = _mm256_load_pd(sides + i);
+    const int live = count - i >= 4 ? 15 : ((1 << (count - i)) - 1);
+    const int out =
+        _mm256_movemask_pd(_mm256_cmp_pd(s, hi, _CMP_GT_OQ)) & live;
+    const __m256d mid = _mm256_and_pd(_mm256_cmp_pd(s, lo, _CMP_GE_OQ),
+                                      _mm256_cmp_pd(s, hi, _CMP_LE_OQ));
+    const int midMask = _mm256_movemask_pd(mid) & live;
+    if (midMask != 0) {
       marginal = true;
       s = _mm256_blendv_pd(s, zero, mid);
     }
     _mm256_store_pd(sides + i, s);
     if (out != 0 && seedOut < 0) {
-      const int idx = i + __builtin_ctz(static_cast<unsigned>(out));
-      if (idx < count) {
-        seedOut = idx;
-      }
+      seedOut = i + __builtin_ctz(static_cast<unsigned>(out));
     }
-  }
-  for (; i < count; ++i) {
-    double value = nx * xs[i] + ny * ys[i] + nz * zs[i] - rhs;
-    if (value > tolerance) {
-      if (seedOut < 0) {
-        seedOut = i;
-      }
-    } else if (value >= -tolerance) {
-      value = 0.0;
-      marginal = true;
-    }
-    sides[i] = value;
   }
   return seedOut;
+}
+
+// Hull bounds and enclosing radius squared over padded vertex lanes.
+[[gnu::target("avx2")]] void edgeHull4(
+    const double *xs, const double *ys, const double *zs, int count,
+    double &lo0, double &lo1, double &lo2, double &hi0, double &hi1,
+    double &hi2, double &nrad) {
+  __m256d minX = _mm256_load_pd(xs);
+  __m256d maxX = minX;
+  __m256d minY = _mm256_load_pd(ys);
+  __m256d maxY = minY;
+  __m256d minZ = _mm256_load_pd(zs);
+  __m256d maxZ = minZ;
+  __m256d maxR = _mm256_add_pd(
+      _mm256_add_pd(_mm256_mul_pd(minX, minX), _mm256_mul_pd(minY, minY)),
+      _mm256_mul_pd(minZ, minZ));
+  const int padded = (count + 3) & ~3;
+  for (int i = 4; i < padded; i += 4) {
+    const __m256d px = _mm256_load_pd(xs + i);
+    const __m256d py = _mm256_load_pd(ys + i);
+    const __m256d pz = _mm256_load_pd(zs + i);
+    minX = _mm256_min_pd(minX, px);
+    maxX = _mm256_max_pd(maxX, px);
+    minY = _mm256_min_pd(minY, py);
+    maxY = _mm256_max_pd(maxY, py);
+    minZ = _mm256_min_pd(minZ, pz);
+    maxZ = _mm256_max_pd(maxZ, pz);
+    const __m256d r2 = _mm256_add_pd(
+        _mm256_add_pd(_mm256_mul_pd(px, px), _mm256_mul_pd(py, py)),
+        _mm256_mul_pd(pz, pz));
+    maxR = _mm256_max_pd(maxR, r2);
+  }
+  alignas(32) double buf[4];
+  _mm256_store_pd(buf, minX);
+  lo0 = std::min(std::min(buf[0], buf[1]), std::min(buf[2], buf[3]));
+  _mm256_store_pd(buf, maxX);
+  hi0 = std::max(std::max(buf[0], buf[1]), std::max(buf[2], buf[3]));
+  _mm256_store_pd(buf, minY);
+  lo1 = std::min(std::min(buf[0], buf[1]), std::min(buf[2], buf[3]));
+  _mm256_store_pd(buf, maxY);
+  hi1 = std::max(std::max(buf[0], buf[1]), std::max(buf[2], buf[3]));
+  _mm256_store_pd(buf, minZ);
+  lo2 = std::min(std::min(buf[0], buf[1]), std::min(buf[2], buf[3]));
+  _mm256_store_pd(buf, maxZ);
+  hi2 = std::max(std::max(buf[0], buf[1]), std::max(buf[2], buf[3]));
+  _mm256_store_pd(buf, maxR);
+  nrad = std::max(std::max(buf[0], buf[1]), std::max(buf[2], buf[3]));
 }
 
 
@@ -824,6 +886,7 @@ public:
     if (failed || nv <= 0) {
       return -1;
     }
+    padTail();
     const std::size_t count = displacements.size() - first;
     if (count == 0) {
       return 0;
@@ -1464,28 +1527,50 @@ private:
       const double nx = normal[0];
       const double ny = normal[1];
       const double nz = normal[2];
-      const double tolerance =
-          kTolEps * (rhs + std::sqrt(2.0 * rhs * radiusSq));
+      // The loose band is wider than the plane tolerance.
+      // A side outside that band keeps the same classification.
+      const double loose = 2.0 * kTolEps * (2.0 * rhs + radiusSq);
       bool marginal = false;
       int seedOut = -1;
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
       if (useAvx2) {
         seedOut = edgeSides4(x, y, z, side, oldCount, nx, ny, nz, rhs,
-                             tolerance, marginal);
+                             loose, marginal);
+        if (marginal) {
+          const double tolerance =
+              kTolEps * (rhs + std::sqrt(2.0 * rhs * radiusSq));
+          seedOut = edgeSidesAgain4(side, oldCount, tolerance, marginal);
+        }
       } else
 #endif
       {
         for (int k = 0; k < oldCount; ++k) {
           double value = nx * x[k] + ny * y[k] + nz * z[k] - rhs;
-          if (value > tolerance) {
+          if (value > loose) {
             if (seedOut < 0) {
               seedOut = k;
             }
-          } else if (value >= -tolerance) {
-            value = 0.0;
+          } else if (value >= -loose) {
             marginal = true;
           }
           side[k] = value;
+        }
+        if (marginal) {
+          const double tolerance =
+              kTolEps * (rhs + std::sqrt(2.0 * rhs * radiusSq));
+          marginal = false;
+          seedOut = -1;
+          for (int k = 0; k < oldCount; ++k) {
+            double value = side[k];
+            if (value > tolerance) {
+              if (seedOut < 0) {
+                seedOut = k;
+              }
+            } else if (value >= -tolerance) {
+              side[k] = 0.0;
+              marginal = true;
+            }
+          }
         }
       }
       if (seedOut < 0) {
@@ -1510,6 +1595,15 @@ private:
       compactTopology(oldCount);
       if (nv <= 0) {
         radiusSq = 0.0;
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+      } else if (useAvx2) {
+        double lo0, lo1, lo2, hi0, hi1, hi2, nrad;
+        edgeHull4(x, y, z, nv, lo0, lo1, lo2, hi0, hi1, hi2, nrad);
+        hull.lower = {lo0, lo1, lo2};
+        hull.upper = {hi0, hi1, hi2};
+        radiusSq = nrad;
+        elongated = hullIsLong();
+#endif
       } else {
         double lo0 = x[0];
         double hi0 = lo0;
@@ -3670,9 +3764,11 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                                 std::min(1.25 * shortestEdge, 12.0 * binEdge)))
             : 0.0;
     const double gridEdge = std::max(binEdge, 8.0);
-    orthoGrid.build(xyz.data(), static_cast<int>(result.size()), frameBox.ox,
-                    frameBox.oy, frameBox.oz, frameBox.lx, frameBox.ly,
-                    frameBox.lz, gridEdge, ringRadius);
+    if (vacuumMask != 0) {
+      orthoGrid.build(xyz.data(), static_cast<int>(result.size()), frameBox.ox,
+                      frameBox.oy, frameBox.oz, frameBox.lx, frameBox.ly,
+                      frameBox.lz, gridEdge, ringRadius);
+    }
   }
   double cutoff = naturalSeed;
   if (candidateCutoff > cutoff && candidateCutoff <= cutoff * kRadiusGrowthFactor) {
@@ -4742,6 +4838,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     errors.rethrow();
     if (pending == 0 || cutoff >= maxCutoff) {
       break;
+    }
+    if (orthoRows && vacuumMask == 0 && !retry) {
+      const double gridEdge = std::max(binEdge, 8.0);
+      orthoGrid.build(xyz.data(), static_cast<int>(result.size()), frameBox.ox,
+                      frameBox.oy, frameBox.oz, frameBox.lx, frameBox.ly,
+                      frameBox.lz, gridEdge, 0.0);
     }
     retry = true;
     cutoff = std::min(maxCutoff, std::max(cutoff * kRadiusGrowthFactor, searchRadius));
