@@ -66,6 +66,18 @@ let
   engineInputs = lib.optional withLammps lammpsWithPlugin
     ++ lib.optional withGromacs gromacs
     ++ lib.optional withPlumed plumed;
+  # The InChI code in OpenBabel expects a signed char. Plain char has no sign
+  # on 64-bit Arm Linux, and some of its searches never end there. The test
+  # program of the engine links the C++ library, so the Python binding stays
+  # out of this build.
+  openbabelCxx =
+    if stdenv.hostPlatform.isLinux && stdenv.hostPlatform.isAarch64 then
+      openbabel.overrideAttrs (_: {
+        cmakeFlags = [ ];
+        env.NIX_CFLAGS_COMPILE = "-fsigned-char";
+      })
+    else
+      openbabel;
   # The engine calls the C library only. One test of the Fortran interface
   # fails at random on macOS, so the library is built without it there.
   spglibC =
@@ -291,7 +303,7 @@ stdenv.mkDerivation (finalAttrs: {
     mpfr
     spglibC
     nauty
-    openbabel
+    openbabelCxx
     fftwFloat
     cxxopts
     rang
