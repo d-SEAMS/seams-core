@@ -102,7 +102,17 @@ def main(argv):
     libname = libs[0].name
 
     pkg_config = help_mod.pkg_config_program()
-    flags = subprocess.check_output([pkg_config, "--cflags", "--libs", "seams"], env=env, text=True).split()
+    # Conda's pkg-config drops the staged include when a sysroot is set.
+    # The compile line then has no -I, and seams.h is not found.
+    # Name the staged prefix and do not set a sysroot.
+    # examples/c/check_installed.py does the same.
+    installed = stage / Path(help_mod.prefix_of(build)).relative_to("/")
+    pc_env = dict(env)
+    pc_env.pop("PKG_CONFIG_SYSROOT_DIR", None)
+    define = "--define-variable=prefix=" + str(installed)
+    flags = subprocess.check_output(
+        [pkg_config, define, "--cflags", "--libs", "seams"], env=pc_env, text=True
+    ).split()
     examples = source / "docs" / "examples" / "c"
     binaries = []
     for family in FAMILIES:
