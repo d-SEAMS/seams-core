@@ -570,14 +570,16 @@ int othersOnCpus(const cpu_set_t &cpus) {
   return others;
 }
 
-// othersOnCpus, the lower of two looks.
+// othersOnCpus, the lowest of three looks 2 ms apart.
+// Two looks back to back can both catch a thread that was runnable
+// for a moment.
 int othersOnCpusSteady(const cpu_set_t &cpus, int others) {
-  if (others <= 0) {
-    return others;
-  }
-  const int again = othersOnCpus(cpus);
-  if (again >= 0 && again < others) {
-    others = again;
+  for (int again = 0; again < 2 && others > 0; ++again) {
+    usleep(2000);
+    const int next = othersOnCpus(cpus);
+    if (next >= 0 && next < others) {
+      others = next;
+    }
   }
   return others;
 }
