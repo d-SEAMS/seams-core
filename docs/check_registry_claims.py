@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Validate documented install claims against live package registries."""
+"""Validate documented package claims against live package registries.
+
+The manual, the README, context7.json and the skill are read.
+An install command and a link to a registry page both claim that the
+package is published.
+"""
 
 from __future__ import annotations
 
@@ -12,6 +17,10 @@ if str(ROOT) not in sys.path:
 
 from check_reader_text import html_pages, source_pages
 from registry_claims import ClaimParseError, RegistryError, claims, live_versions
+
+
+# Install statements outside the manual and the README.
+INDEX_FILES = ("context7.json", "skills/d-seams/SKILL.md")
 
 
 def check_registry_pages(pages, resolve_versions=live_versions):
@@ -58,6 +67,9 @@ def check_registry_pages(pages, resolve_versions=live_versions):
 def scanned_registry_pages():
     for path, rel in source_pages():
         yield path, rel, path.read_text(encoding="utf-8", errors="replace")
+    for rel in INDEX_FILES:
+        path = ROOT.parent / rel
+        yield path, rel, path.read_text(encoding="utf-8")
     build = ROOT.parent / "docs" / "build"
     if build.is_dir():
         for path, rel, text in html_pages(build):

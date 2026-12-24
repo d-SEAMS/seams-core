@@ -5,12 +5,21 @@ libraries (`libyodaLib`, `libseams`, `libseams_lang`) and the `seams`
 CLI that the Julia package Dseams loads. It mirrors the Yggdrasil layout:
 submitting is copying `L/libseams` into a Yggdrasil checkout.
 
+## The copy in Yggdrasil
+
+The recipe needs no patches. Three things stay out of the copy, since
+Yggdrasil asks for recipes without them:
+
+- the copyright line,
+- the two generator comments around `version`,
+- the `cp` of `subprojects/packagefiles/backward-cpp`. The release archive
+  already contains the copied files.
+
 ## Building it here
 
-In a Yggdrasil checkout, copy the recipe and the two cross-build patches
-listed below into `L/libseams`. Omit the version generator comments.
 Use the BinaryBuilder environment pinned by Yggdrasil. The Julia package
-and its JLL require Julia 1.10 or later.
+and its JLL require Julia 1.10 or later. In a Yggdrasil checkout with the
+recipe in place:
 
 ```sh
 julia --project=. -e 'using Pkg; Pkg.instantiate()'
@@ -33,13 +42,7 @@ julia --project=. -e 'using Pkg; Pkg.test()'
 dependencies for rgsafemath, LinkCell, minimage and both readcon libraries. Register
 `libseams_jll` before Dseams so General can resolve the dependency.
 
-## The patches
-
-`cargo-cross-artifacts.patch` uses the target Rust artifacts during the
-cross-build. `musl-runtime.patch` handles musl linkage and affinity.
-
-For the 2.19.0 archive only, `coverage-dispatch.patch` applies the [streaming ring dispatch fix](https://github.com/d-SEAMS/seams-core/commit/f2fd8e5870a2c0435912af15e8892f4b4d56a5a0)
-included in 2.19.1. The engine checks whether the processor and operating system
-support AVX-512 without relying on the compiler runtime on Intel macOS.
-The numbered patches record engine changes that the archive already
-contains.
+The archive holds the Meson subprojects with their patches from
+`subprojects/packagefiles` applied. Five of these make a cross build work:
+minimage, both readcon libraries and rgsafemath take the Rust library from
+the target's directory, and LinkCell places its threads on musl too.

@@ -128,6 +128,7 @@ bool chemfilesSuffix(std::string_view ext) {
   return false;
 }
 
+#if defined(SEAMS_HAS_READCON) || defined(SEAMS_HAS_CHEMFILES)
 // readCon and readChemfiles print an open error and return an empty cloud.
 // A missing or unreadable PDB, GRO, DCD, or CON path has to fail the
 // command, or `seams read` exits 0 with nop 0. file_exists is not enough:
@@ -155,6 +156,7 @@ Cloud rejectEmpty(const std::string &path, Cloud cloud) {
   }
   return cloud;
 }
+#endif
 
 Cloud load(const std::string &path, int frame, int typeI,
            const sinp::ChemfilesLoadOptions &options = {}) {

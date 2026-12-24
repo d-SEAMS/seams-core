@@ -30,7 +30,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from shared_library import built_library  # noqa: E402
-from project_version import project_version  # noqa: E402
 DOCS = ROOT / "docs"
 FIXTURE = ROOT / "input" / "traj" / "genice_sI.lammpstrj"
 LANGS = {"python", "py", "c", "cpp", "c++", "cxx", "rust", "julia", "lua", "fortran", "f90", "r"}
@@ -63,9 +62,7 @@ BINDING = ("pydseams",)
 
 
 def install_hint():
-    return "install it with: pip install pydseamslib=={} (or sh scripts/install_pydseamslib.sh)".format(
-        project_version()
-    )
+    return "install it with: pip install pydseamslib (or sh scripts/install_pydseamslib.sh)"
 
 
 class Skip(Exception):

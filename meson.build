@@ -151,11 +151,6 @@ endif
 # Platform conditionals
 if host_system == 'darwin'
   _args += ['-DOSX=TRUE']
-  # The conda toolchain targets the macOS 11 SDK, whose availability
-  # annotations forbid libc++ features (std::to_chars for floating point,
-  # required by <format>) that the runtime libc++ we ship actually provides;
-  # conda-forge's documented remedy is to disable the availability guards
-  _args += ['-D_LIBCPP_DISABLE_AVAILABILITY']
 endif
 
 # Core dependencies
@@ -862,12 +857,16 @@ else
                     '-DSEAMS_CHEMFILES_FORCE_VENDORED=ON',
                     _chem_cmake_args,
                     check: true)
+        # Ninja is parallel by itself. An explicit --parallel would make
+        # CMake ignore CMAKE_BUILD_PARALLEL_LEVEL.
         run_command(cmake_bin, '--build',
                     meson.project_build_root() / 'chemfiles-fetch',
-                    '--parallel', check: true)
+                    _chem_ninja.found() ? [] : ['--parallel'], check: true)
+        # A toolchain file can set CMAKE_INSTALL_PREFIX, so the prefix is
+        # named again here.
         run_command(cmake_bin, '--install',
                     meson.project_build_root() / 'chemfiles-fetch',
-                    check: true)
+                    '--prefix', chem_prefix, check: true)
         run_command('sh', '-c', 'printf "%s\\n" "$1" > "$2"', 'sh', _chem_patch_text, _chem_stamp,
                     check: true)
       endif
@@ -2802,6 +2801,17 @@ if get_option('with_tests')
     ],
     depends: [seams_api_lib],
     timeout: 60)
+  if yds_hides_rust and get_option('default_library') != 'static'
+    test(
+      'rust_symbols',
+      find_program('python3', required: true),
+      args: [
+        meson.project_source_root() / 'tests' / 'rust_symbols.py',
+        ydslib.full_path(),
+      ],
+      depends: [ydslib],
+      timeout: 60)
+  endif
   test(
     'capi_symbols_selftest',
     find_program('python3', required: true),

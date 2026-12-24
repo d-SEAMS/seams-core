@@ -9,10 +9,10 @@ install commands.
 
 * From source
 
-You need a C++20 compiler, CMake, Python 3, Meson 1.3 or newer, Ninja,
-pkg-config, and cargo with rustc 1.89 or newer. Eigen 3.4 must be
-visible as the ~eigen3~ pkg-config module. conda-forge can supply
-Meson, Ninja, pkg-config, and that Eigen:
+You need a C++20 compiler (with GCC, version 11.3 or newer), CMake,
+Python 3, Meson 1.3 or newer, Ninja, pkg-config, and cargo with rustc
+1.89 or newer. Eigen 3.4 must be visible as the ~eigen3~ pkg-config
+module. conda-forge can supply Meson, Ninja, pkg-config, and that Eigen:
 
 #+begin_src bash
 conda install -c conda-forge meson ninja pkg-config 'eigen=3.4.0'

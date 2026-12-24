@@ -13,15 +13,12 @@ import os
 from pathlib import Path
 
 import numpy as np
-from project_version import project_version
 
 try:
     import pydseams
 except ImportError as err:
     raise SystemExit(
-        "pydseams is part of pydseamslib: pip install pydseamslib=={}".format(
-            project_version()
-        )
+        "pydseams is part of pydseamslib: pip install pydseamslib"
     ) from err
 
 

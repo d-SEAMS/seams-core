@@ -207,12 +207,31 @@ ring_fast = static_library(
   cpp_args: _ring_fast_args,
   include_directories: _incdirs)
 
+# libyodaLib.map keeps the symbols of the linked Rust archives private, and
+# the linker then drops the parts of Rust's standard library that nothing
+# uses. One of them names a function that musl 1.1 lacks
+# (https://github.com/rust-lang/rust/issues/141795). The lc_ and rgsafemath_
+# functions stay exported. An offload build keeps every section, since
+# nothing refers to the tables of its device code.
+_yds_link_args = _lib_link_args
+_yds_link_depends = []
+_yds_map_arg = '-Wl,--version-script=' + (meson.current_source_dir() / 'libyodaLib.map')
+yds_hides_rust = host_machine.system() not in ['darwin', 'windows'] and cppc.has_link_argument(_yds_map_arg)
+if yds_hides_rust
+  _yds_link_args += [_yds_map_arg]
+  _yds_link_depends += files('libyodaLib.map')
+  if not offload_enabled
+    _yds_link_args += ['-Wl,--gc-sections']
+  endif
+endif
+
 ydslib = library('yodaLib',
   ydslib_sources,
   dependencies: _deps + [linkcell_dep] + _rgsafemath_link_dep,
   cpp_args: _args + ['-DSEAMS_EH_EXPORT'],
   link_with: _shell_link + _ylm_link + [ring_fast],
-  link_args: _lib_link_args,
+  link_args: _yds_link_args,
+  link_depends: _yds_link_depends,
   include_directories: _incdirs,
   build_rpath: _yds_build_rpath,
   install_rpath: _lib_origin,
@@ -266,7 +285,7 @@ install_subdir(
 
 _public_defines = []
 foreach _arg : _args
-  if _arg.startswith('-DSEAMS_HAS') or _arg.startswith('-D_LIBCPP_DISABLE_AVAILABILITY')
+  if _arg.startswith('-DSEAMS_HAS')
     _public_defines += _arg
   endif
 endforeach

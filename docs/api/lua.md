@@ -3,10 +3,12 @@
 The Lua and Fennel library is [d-SEAMS/yodaStruct](https://github.com/d-SEAMS/yodaStruct). `require("dseams")` in Lua and `(require :dseams)` in Fennel call `libseams` (`include/seams.h`). `require("yoda")` resolves to the same module.
 
 ```bash
-git clone https://github.com/d-SEAMS/yodaStruct.git
-cd yodaStruct
-luarocks make
+luarocks install dseams
 ```
+
+LuaRocks compiles the engine together with the module. That needs Meson 1.3
+or later, Ninja, pkg-config, a C++20 compiler, and Cargo with Rust 1.89 or
+later.
 
 Option tables and return values are the [Lua reference](https://d-seams.github.io/yodaStruct/reference/lua.html).
 

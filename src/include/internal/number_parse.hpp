@@ -8,6 +8,11 @@
 #include <string>
 #include <string_view>
 
+#if defined(__APPLE__)
+// Darwin declares locale_t, newlocale and strtod_l here.
+#include <xlocale.h>
+#endif
+
 namespace seams {
 
 // libc++ from the conda macOS 11 toolchain deletes std::from_chars for

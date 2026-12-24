@@ -240,28 +240,31 @@ def skill_problems():
     return problems
 
 
-def agents_problems():
-    path = ROOT / "AGENTS.md"
-    if not path.is_file():
-        return ["AGENTS.md is missing"]
-    text = path.read_text(encoding="utf-8")
-    problems = []
-    for needle in (
-        "skills/d-seams/SKILL.md",
-        "llms.txt",
-        "context7.json",
-        "Do not weaken, skip, or",
-    ):
-        if needle not in text:
-            problems.append("AGENTS.md lacks " + needle)
-    return problems
+def guide_problems():
+    """The contributor guide names the machine-readable files.
+
+    The guide is the Markdown file at the root, the changelog aside, that
+    names the skill.
+    """
+    guides = {}
+    for path in sorted(ROOT.glob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        if path.name != "CHANGELOG.md" and "skills/d-seams/SKILL.md" in text:
+            guides[path.name] = text
+    if len(guides) != 1:
+        return ["{} Markdown files at the root name the skill, not one".format(len(guides))]
+    name, text = guides.popitem()
+    return [
+        "{} lacks {}".format(name, needle)
+        for needle in ("llms.txt", "context7.json", "Do not weaken, skip, or")
+        if needle not in text
+    ]
 
 
 def readme_problems():
     text = (ROOT / "README.md").read_text(encoding="utf-8")
     problems = []
     for needle in (
-        "https://anaconda.org/conda-forge/libseams",
         "https://pypi.org/project/pydseamslib/",
         "https://docs.dseams.info",
         "https://doi.org/" + DOI,
@@ -759,7 +762,7 @@ def source_problems():
     problems.extend(codemeta_problems())
     problems.extend(context7_problems())
     problems.extend(skill_problems())
-    problems.extend(agents_problems())
+    problems.extend(guide_problems())
     problems.extend(readme_problems())
     llms = ROOT / "llms.txt"
     if not llms.is_file():

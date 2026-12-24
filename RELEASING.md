@@ -60,14 +60,16 @@ package feedstock.
 Set the archive digest in
 `packaging/yggdrasil/L/libseams/build_tarballs.jl` to the same value.
 Follow the [BinaryBuilder instructions](packaging/yggdrasil/README.md)
-to copy the recipe and its two patches, build the JLL and check the
-Julia package against it. Submit the recipe to Yggdrasil. The matching
+to copy the recipe, build the JLL and check the Julia package against
+it. Submit the recipe to Yggdrasil. The matching
 `libseams_jll` version must appear in General before Dseams.jl can register.
 
 ## 5. Language bindings
 
 Each binding moves its seams-core pin to `v${VERSION}`, sets its version
-to `${VERSION}`, and releases by the steps its own repository documents:
+to `${VERSION}`, and releases by the steps its own repository documents.
+A binding has the version of the engine it builds, so an engine release
+that changes neither results nor interfaces needs no binding release.
 
 | Repository | Package |
 |------------|---------|

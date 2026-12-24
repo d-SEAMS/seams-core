@@ -71,3 +71,28 @@ jobs:
           path: libseams-prefix.tar.gz
           retention-days: 3
 
+  # The oldest GCC series the install page names, with the options of the Julia
+  # recipe, so an option the engine renames fails here as well.
+  oldest-gcc:
+    runs-on: ubuntu-24.04
+    env:
+      CC: gcc-11
+      CXX: g++-11
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-11 g++-11 \
+            meson ninja-build pkg-config libeigen3-dev libsqlite3-dev
+      - name: Build as the Julia recipe does
+        run: |
+          mapfile -t options < <(grep -oE -- '-D(with|use)_[a-z_]+=[a-z]+' packaging/yggdrasil/L/libseams/build_tarballs.jl)
+          test "${#options[@]}" -gt 10
+          meson setup build-gcc11 --buildtype=release "${options[@]}"
+          ninja -C build-gcc11
+      - name: Run it
+        run: |
+          python3 tests/rust_symbols.py build-gcc11/src/libyodaLib.so
+          test "$(build-gcc11/seams chill-plus input/traj/ice1h.lammpstrj --cutoff 3.5 --type 1)" = "nop 128 hexagonal 128"
+

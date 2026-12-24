@@ -121,8 +121,8 @@ and the library each one links.
 - Python: ~pydseamslib~ (~import pydseams~),
   with ~pip install pydseamslib~ from
   [[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]]
-- Lua and Fennel: ~require("dseams")~, clone
-  [[https://github.com/d-SEAMS/yodaStruct][yodaStruct]] and run ~luarocks make~ in the checkout
+- Lua and Fennel: ~require("dseams")~, with ~luarocks install dseams~ from
+  [[https://github.com/d-SEAMS/yodaStruct][yodaStruct]]
 - R: ~remotes::install_github("d-SEAMS/dseams-r")~ from [[https://github.com/d-SEAMS/dseams-r][dseams-r]]
 - Julia: ~Pkg.add(url="https://github.com/d-SEAMS/Dseams.jl")~ from
   [[https://github.com/d-SEAMS/Dseams.jl][Dseams.jl]]

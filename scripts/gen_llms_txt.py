@@ -54,7 +54,7 @@ BINDINGS = (
     ("PydSEAMSlib", "https://python.dseams.info/",
      "Python binding (https://github.com/d-SEAMS/PydSEAMSlib); install with pip install pydseamslib."),
     ("yodaStruct", "https://lua.dseams.info/",
-     "Lua and Fennel binding (https://github.com/d-SEAMS/yodaStruct); clone and run luarocks make."),
+     "Lua and Fennel binding (https://github.com/d-SEAMS/yodaStruct); install with luarocks install dseams."),
     ("dseams-r", "https://r.dseams.info/",
      "R binding (https://github.com/d-SEAMS/dseams-r); install with remotes::install_github(\"d-SEAMS/dseams-r\")."),
     ("Dseams.jl", "https://julia.dseams.info/",

@@ -2,6 +2,7 @@
 url = https://github.com/lode-org/readcon-db.git
 revision = v0.1.8
 depth = 1
+diff_files = readcon-db-cargo-target.patch
 
 [provide]
 readcon-db = readcon_dep

@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <locale>
 #include <sstream>
 #include <string>
 #include <unistd.h>
@@ -118,6 +119,35 @@ TEST_CASE("exportEnviron writes CLI values for getenv readers") {
   REQUIRE(std::string(std::getenv("LINKCELL_TPP")) == "8");
   REQUIRE(std::string(std::getenv("LINKCELL_BLOCK")) == "256");
   REQUIRE(std::atof(std::getenv("SEAMS_CELL")) == 3.0);
+}
+
+TEST_CASE("exported numbers keep every digit in any global locale") {
+  struct Comma : std::numpunct<char> {
+    char do_decimal_point() const override { return ','; }
+    char do_thousands_sep() const override { return '.'; }
+    std::string do_grouping() const override { return "\3"; }
+  };
+  struct GlobalLocale {
+    std::locale saved;
+    explicit GlobalLocale(const std::locale &next)
+        : saved(std::locale::global(next)) {}
+    ~GlobalLocale() { std::locale::global(saved); }
+  };
+  EnvGuard g;
+  auto cfg = seams::cfg::load();
+  cfg.cutoff = 0.1;
+  cfg.resident = 1.0 / 3.0;
+  cfg.cell = 12345.5;
+  {
+    const GlobalLocale comma(std::locale(std::locale::classic(), new Comma));
+    seams::cfg::exportEnviron(cfg);
+  }
+  REQUIRE(std::string(std::getenv("SEAMS_CUTOFF")) == "0.10000000000000001");
+  REQUIRE(std::string(std::getenv("SEAMS_CELL")) == "12345.5");
+  const auto back = seams::cfg::load();
+  REQUIRE(back.cutoff == cfg.cutoff);
+  REQUIRE(back.resident == cfg.resident);
+  REQUIRE(back.cell == cfg.cell);
 }
 
 TEST_CASE("dump lists resolved keys") {
