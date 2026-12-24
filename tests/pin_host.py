@@ -844,14 +844,23 @@ def main() -> int:
     if seen - {host_cpu}:
         raise SystemExit(f"spread off the host cpu: {seen}")
 
-    # Runtime placement is the host's. KMP_AFFINITY is not libgomp's, so
-    # the opt-out is "do not pin"; masks stay wider than one cpu.
+    # Runtime placement is the host's.
+    # libomp binds its workers when KMP_AFFINITY=scatter.
+    # libgomp leaves those masks wide.
+    # SEAMS_PIN=0 records the placement of that runtime alone.
+    runtime = child_env(KMP_AFFINITY="scatter", SEAMS_PIN="0")
+    runtime["SEAMS_ROOT"] = str(ROOT)
+    runtime_singles, runtime_after, runtime_team, _runtime_cpus = one(runtime)
+    print(
+        f"KMP_AFFINITY runtime team={runtime_team} after={sorted(runtime_after)}",
+        flush=True)
     kmp = child_env(KMP_AFFINITY="scatter")
     kmp["SEAMS_ROOT"] = str(ROOT)
     _singles, after, team, _cpus = one(kmp)
     print(f"KMP_AFFINITY team={team} after={sorted(after)}", flush=True)
-    if team >= 2:
-        raise SystemExit(f"pinned despite KMP_AFFINITY: {_singles}")
+    if team > runtime_team or after != runtime_after:
+        raise SystemExit(
+            f"pinned despite KMP_AFFINITY: {_singles} runtime={runtime_singles}")
 
     pair = place_pair(mask_cpus(), False)
     places = child_env(OMP_PROC_BIND="close", OMP_PLACES=cpu_spec(pair))
