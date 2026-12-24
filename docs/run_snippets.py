@@ -29,7 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from shared_library import built_library  # noqa: E402
+from shared_library import built_library, library_names  # noqa: E402
 DOCS = ROOT / "docs"
 FIXTURE = ROOT / "input" / "traj" / "genice_sI.lammpstrj"
 LANGS = {"python", "py", "c", "cpp", "c++", "cxx", "rust", "julia", "lua", "fortran", "f90", "r"}
@@ -317,21 +317,22 @@ def compiler_includes():
     return list(dict.fromkeys(folders))
 
 
-def library_file(name):
-    """The shared library the linker would take for ``name``, or None."""
+def library_file(stem):
+    """The shared library the linker would take for ``-l<stem>``, or None."""
     compiler = os.environ.get("CC", "").strip()
-    if compiler:
-        found = subprocess.run(
-            [*shlex.split(compiler), "-print-file-name=" + name],
-            text=True,
-            capture_output=True,
-        ).stdout.strip()
-        if os.path.isabs(found) and os.path.isfile(found):
-            return found
-    # clang links from LIBRARY_PATH but -print-file-name does not search it.
-    for part in os.environ.get("LIBRARY_PATH", "").split(os.pathsep):
-        if part and os.path.isfile(os.path.join(part, name)):
-            return os.path.join(part, name)
+    for name in library_names(stem):
+        if compiler:
+            found = subprocess.run(
+                [*shlex.split(compiler), "-print-file-name=" + name],
+                text=True,
+                capture_output=True,
+            ).stdout.strip()
+            if os.path.isabs(found) and os.path.isfile(found):
+                return found
+        # clang links from LIBRARY_PATH but -print-file-name does not search it.
+        for part in os.environ.get("LIBRARY_PATH", "").split(os.pathsep):
+            if part and os.path.isfile(os.path.join(part, name)):
+                return os.path.join(part, name)
     return None
 
 
@@ -375,11 +376,11 @@ def sdk_flags(text):
         include = prefix / "include"
         if "library.h" in text and not lammps_pc and (include / "lammps" / "library.h").is_file():
             flags.extend(["-I", str(include / "lammps"), "-llammps"])
-            if library_file("libmpi.so"):
+            if library_file("mpi"):
                 flags.append("-lmpi")
         if "OpenMM.h" in text and (include / "OpenMM.h").is_file():
             flags.append("-lOpenMM")
-        if "plumed/" in text and (prefix / "lib" / "libplumedKernel.so").is_file():
+        if "plumed/" in text and built_library(prefix / "lib", "plumedKernel"):
             flags.append("-lplumedKernel")
         for folder in (prefix / "lib", prefix / "lib.AVX2_256"):
             if folder.is_dir() and any(token in text for token in ("gromacs/", "plumed/", "OpenMM.h", "library.h")):
@@ -398,7 +399,7 @@ def sdk_flags(text):
             rpaths.append(str(openmm_root / "lib"))
     if "plumed/" in text and "-lplumedKernel" not in flags:
         # The kernel symbols, such as PLMD::OpenMP, are in libplumedKernel.
-        kernel = library_file("libplumedKernel.so")
+        kernel = library_file("plumedKernel")
         if kernel is None and shutil.which("pkg-config"):
             libdir = subprocess.run(
                 ["pkg-config", "--variable=libdir", "plumed"],
@@ -406,9 +407,8 @@ def sdk_flags(text):
                 capture_output=True,
                 env=pkgconfig_env(),
             ).stdout.strip()
-            candidate = os.path.join(libdir, "libplumedKernel.so")
-            if libdir and os.path.isfile(candidate):
-                kernel = candidate
+            if libdir:
+                kernel = built_library(libdir, "plumedKernel")
         if kernel:
             flags.extend(["-L" + os.path.dirname(kernel), "-lplumedKernel"])
     if "OpenMM.h" in text and "-lOpenMM" not in flags:
@@ -416,7 +416,7 @@ def sdk_flags(text):
         # engines/meson.build finds it, and leave LD_LIBRARY_PATH alone.
         for include in compiler_includes():
             lib = include.parent / "lib"
-            if (include / "OpenMM.h").is_file() and (lib / "libOpenMM.so").is_file():
+            if (include / "OpenMM.h").is_file() and built_library(lib, "OpenMM"):
                 flags.extend(["-L" + str(lib), "-lOpenMM"])
                 break
     seen = []
@@ -437,12 +437,12 @@ def sdk_flags(text):
     for flag in flags:
         if not flag.startswith("-l"):
             continue
-        found = library_file("lib{}.so".format(flag[2:]))
+        found = library_file(flag[2:])
         if found:
             rpaths.append(os.path.dirname(os.path.realpath(found)))
     if "-fopenmp" in flags:
         # clang's -fopenmp links libomp from its own folder, which the loader does not search.
-        for runtime in ("libomp.so", "libgomp.so"):
+        for runtime in ("omp", "gomp"):
             found = library_file(runtime)
             if found:
                 rpaths.append(os.path.dirname(os.path.realpath(found)))
