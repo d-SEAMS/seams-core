@@ -2405,7 +2405,22 @@ struct OrthoGrid {
       shift = -((-unwrapped + n - 1) / n);
       bin = unwrapped - shift * n;
     };
-    for (int dz = -reach[2]; dz <= reach[2]; ++dz) {
+    // A bin past the search ball is not visited.
+    // One extra index on each side keeps a bin the ball only grazes.
+    const auto axisSpan = [&](int axis, double siteCoord, double slack, int &begin,
+                              int &end) {
+      const double width = binW[axis];
+      const double u = (siteCoord - origin[axis]) / width;
+      const double rad = std::sqrt(std::max(0.0, slack)) / width;
+      const int low = static_cast<int>(std::floor(u - 1.0 - rad)) - 1;
+      const int high = static_cast<int>(std::ceil(u + rad)) + 1;
+      begin = std::max(-reach[axis], low - home[axis]);
+      end = std::min(reach[axis], high - home[axis]);
+    };
+    int zBegin = 0;
+    int zEnd = 0;
+    axisSpan(2, siteZ, outer2, zBegin, zEnd);
+    for (int dz = zBegin; dz <= zEnd; ++dz) {
       int bz = 0;
       int sz = 0;
       wrap(home[2] + dz, nbin[2], bz, sz);
@@ -2417,7 +2432,10 @@ struct OrthoGrid {
       if (dzNear * dzNear > outer2) {
         continue;
       }
-      for (int dy = -reach[1]; dy <= reach[1]; ++dy) {
+      int yBegin = 0;
+      int yEnd = 0;
+      axisSpan(1, siteY, outer2 - dzNear * dzNear, yBegin, yEnd);
+      for (int dy = yBegin; dy <= yEnd; ++dy) {
         int by = 0;
         int sy = 0;
         wrap(home[1] + dy, nbin[1], by, sy);
@@ -2430,7 +2448,10 @@ struct OrthoGrid {
         if (yzNear > outer2) {
           continue;
         }
-        for (int dx = -reach[0]; dx <= reach[0]; ++dx) {
+        int xBegin = 0;
+        int xEnd = 0;
+        axisSpan(0, siteX, outer2 - yzNear, xBegin, xEnd);
+        for (int dx = xBegin; dx <= xEnd; ++dx) {
           int bx = 0;
           int sx = 0;
           wrap(home[0] + dx, nbin[0], bx, sx);
