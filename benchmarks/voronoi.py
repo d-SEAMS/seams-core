@@ -1,10 +1,17 @@
 """Serial periodic Voronoi tessellation.
 
-Times seams_voronoi_find alone with a density seed (radius 0) on one thread.
+Times seams_voronoi_find alone with a density seed (radius 0) on one
+thread.
 Result handles are freed in teardown, outside the timed call.
-The nanotube dump is input/traj/exampleTraj.lammpstrj (750 atoms). The
-ice frame is input/traj/ice1h.lammpstrj (128 atoms). The mW frame is
-input/traj/mW_cubic.lammpstrj when that file is present.
+Ice is input/traj/ice1h.lammpstrj.
+The nanotube is input/traj/exampleTraj.lammpstrj.
+mW is input/traj/mW_cubic.lammpstrj when that file is present.
+Nucleation is input/traj/nucleation_f1.lammpstrj when present.
+Body-centered cubic is input/traj/dump-bcc.lammpstrj when present.
+The liquid frame is input/traj/dump-l.lammpstrj when present.
+Water of 9000 atoms is input/traj/dump-320.lammpstrj when present.
+The monolayer is input/traj/dump-6-320-310.lammpstrj when present.
+A missing file is skipped.
 """
 
 import os
@@ -34,6 +41,11 @@ class Voronoi:
         "traj/ice1h.lammpstrj",
         "traj/exampleTraj.lammpstrj",
         "traj/mW_cubic.lammpstrj",
+        "traj/nucleation_f1.lammpstrj",
+        "traj/dump-bcc.lammpstrj",
+        "traj/dump-l.lammpstrj",
+        "traj/dump-320.lammpstrj",
+        "traj/dump-6-320-310.lammpstrj",
     ]
 
     def setup(self, fixture):

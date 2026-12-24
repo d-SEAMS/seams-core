@@ -682,6 +682,9 @@ public:
         banded = true;
       }
     }
+    // A round hull barely rejects a plane the vertex test would miss.
+    // A long hull does, because its box is thin one way.
+    bool filterBox = hullIsLong();
     const auto applyPlanes = [&](int begin, int end, bool monotonic) {
       for (int i = begin; i < end; ++i) {
         const double distanceSq = order[static_cast<std::size_t>(i)].first;
@@ -695,13 +698,17 @@ public:
           continue;
         }
         const int generator = order[static_cast<std::size_t>(i)].second;
-        if (hull.misses(displacements[static_cast<std::size_t>(generator)],
+        if (filterBox &&
+            hull.misses(displacements[static_cast<std::size_t>(generator)],
                         distanceSq)) {
           continue;
         }
         const int status =
             cut(displacements[static_cast<std::size_t>(generator)],
                 0.5 * distanceSq, generator);
+        if (status > 0) {
+          filterBox = hullIsLong();
+        }
         if (status == -1) {
           if (!monotonic) {
             std::sort(order.begin() + static_cast<std::ptrdiff_t>(i),
@@ -955,38 +962,23 @@ private:
 
   static int cycle(int slot, int deg) { return slot + 1 == deg ? 0 : slot + 1; }
 
-  void markFlat() {
+  [[nodiscard]] bool hullIsLong() const {
     const double ex = hull.upper[0] - hull.lower[0];
     const double ey = hull.upper[1] - hull.lower[1];
     const double ez = hull.upper[2] - hull.lower[2];
     const double big = std::max(ex, std::max(ey, ez));
     const double small = std::min(ex, std::min(ey, ez));
-    elongated = small > 0.0 && big > 2.5 * small;
+    return small > 0.0 && big > 2.5 * small;
   }
 
-  void recomputeBounds() {
-    radiusSq = 0.0;
-    bool any = false;
-    for (int i = 0; i < nv; ++i) {
-      if (v[i].deg < 3) {
-        continue;
-      }
-      const Vec3 point{x[i], y[i], z[i]};
-      if (!any) {
-        hull.lower = hull.upper = point;
-        any = true;
-      } else {
-        hull.extend(point);
-      }
-      radiusSq = std::max(radiusSq, dot(point, point));
-    }
-  }
+  void markFlat() { elongated = hullIsLong(); }
 
   int cut(const Vec3 &normal, double rhs, int generator) {
     const double tolerance = kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() *
                              (rhs + std::sqrt(2.0 * rhs * radiusSq));
     bool outside = false;
     bool marginal = false;
+    int seedOut = -1;
     const int oldCount = nv;
     const double nx = normal[0];
     const double ny = normal[1];
@@ -1001,6 +993,9 @@ private:
       const double value = side[i];
       if (value > tolerance) {
         outside = true;
+        if (seedOut < 0) {
+          seedOut = i;
+        }
       } else if (value >= -tolerance) {
         side[i] = 0.0;
         marginal = true;
@@ -1014,7 +1009,7 @@ private:
     // Any other marginal plane is left untouched for the polygon mesh.
     if (marginal) {
       if (onPlaneCorner(oldCount)) {
-        if (!buildCap(generator, oldCount)) {
+        if (!buildCap(generator, oldCount, seedOut)) {
           return -2;
         }
       } else {
@@ -1026,42 +1021,58 @@ private:
           return -2;
         }
       }
-    } else if (!buildCap(generator, oldCount)) {
+    } else if (!buildCap(generator, oldCount, seedOut)) {
       return -2;
     }
-    bool extreme = false;
-    for (int i = 0; i < oldCount; ++i) {
-      if (side[i] <= 0.0 || v[i].deg < 3) {
-        continue;
-      }
-      const double reach = x[i] * x[i] + y[i] * y[i] + z[i] * z[i];
-      if (reach >= radiusSq || x[i] <= hull.lower[0] || x[i] >= hull.upper[0] ||
-          y[i] <= hull.lower[1] || y[i] >= hull.upper[1] || z[i] <= hull.lower[2] ||
-          z[i] >= hull.upper[2]) {
-        extreme = true;
-      }
-      v[i].deg = 0;
-    }
-    compact();
-    // A new vertex lies on an edge. The squared radius is convex, and the
-    // box bounds are too, so both stay valid when no deleted vertex owned them.
-    if (extreme) {
-      recomputeBounds();
-    }
+    // Outside vertices stay marked on side[].
+    // The pack drops them and refreshes the hull together.
+    compact(oldCount);
     return 1;
   }
 
   // Move the tail into each deleted slot.
   // The back pointer names the edge that still refers to the moved vertex.
   // The other vertices stay put.
-  void compact() {
+  // Bounds are taken from that same pass over the survivors.
+  void compact(int classified) {
+    const auto gone = [&](int i) {
+      return v[i].deg < 3 || (i < classified && side[i] > 0.0);
+    };
+    double lo0 = 0.0;
+    double lo1 = 0.0;
+    double lo2 = 0.0;
+    double hi0 = 0.0;
+    double hi1 = 0.0;
+    double hi2 = 0.0;
+    double nrad = 0.0;
+    bool any = false;
+    const auto keep = [&](int i) {
+      const double px = x[i];
+      const double py = y[i];
+      const double pz = z[i];
+      if (!any) {
+        lo0 = hi0 = px;
+        lo1 = hi1 = py;
+        lo2 = hi2 = pz;
+        any = true;
+      } else {
+        lo0 = std::min(lo0, px);
+        lo1 = std::min(lo1, py);
+        lo2 = std::min(lo2, pz);
+        hi0 = std::max(hi0, px);
+        hi1 = std::max(hi1, py);
+        hi2 = std::max(hi2, pz);
+      }
+      nrad = std::max(nrad, px * px + py * py + pz * pz);
+    };
     int hole = 0;
     while (hole < nv) {
-      if (v[hole].deg >= 3) {
+      if (!gone(hole)) {
+        keep(hole);
         ++hole;
         continue;
       }
-      while (nv > hole && v[nv - 1].deg < 3) {
+      while (nv > hole && gone(nv - 1)) {
         --nv;
       }
       if (hole == nv) {
@@ -1072,7 +1083,7 @@ private:
         const int other = v[last].to[slot];
         const int back = v[last].bk[slot];
         if (other < 0 || other >= last || back < 0 || back >= kMaxDeg ||
-            v[other].deg < 3 || v[other].to[back] != last) {
+            gone(other) || v[other].to[back] != last) {
           v[last].to[slot] = -1;
           continue;
         }
@@ -1082,10 +1093,19 @@ private:
       x[hole] = x[last];
       y[hole] = y[last];
       z[hole] = z[last];
+      side[hole] = last < classified ? side[last] : -1.0;
       v[last].deg = 0;
       --nv;
+      keep(hole);
       ++hole;
     }
+    if (!any) {
+      radiusSq = 0.0;
+      return;
+    }
+    hull.lower = {lo0, lo1, lo2};
+    hull.upper = {hi0, hi1, hi2};
+    radiusSq = nrad;
   }
 
   // True when the only vertex on the plane has a single outside neighbour.
@@ -1280,11 +1300,34 @@ private:
     return 1;
   }
 
-  bool buildCap(int generator, int oldCount) {
+  bool buildCap(int generator, int oldCount, int seedOutside) {
     int inV = -1;
     int inS = -1;
     int outV = -1;
     int outS = -1;
+    // One outside vertex is enough to find the cut.
+    // Its inside neighbour is an edge of the cap.
+    if (seedOutside >= 0 && seedOutside < oldCount &&
+        v[seedOutside].deg >= 3 && side[seedOutside] > 0.0) {
+      const Vertex &out = v[seedOutside];
+      for (int slot = 0; slot < out.deg; ++slot) {
+        const int other = out.to[slot];
+        if (other < 0 || other >= oldCount || v[other].deg < 3 ||
+            side[other] >= 0.0) {
+          continue;
+        }
+        const int back = out.bk[slot];
+        if (back < 0 || back >= v[other].deg ||
+            v[other].to[back] != seedOutside) {
+          continue;
+        }
+        inV = other;
+        inS = back;
+        outV = seedOutside;
+        outS = slot;
+        break;
+      }
+    }
     for (int i = 0; i < oldCount && inV < 0; ++i) {
       if (v[i].deg < 3 || side[i] >= 0.0) {
         continue;
