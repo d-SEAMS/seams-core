@@ -111,8 +111,8 @@ def masks() -> list[str]:
 def child_env(**extra: str) -> dict[str, str]:
     env = dict(os.environ)
     for key in ("OMP_PROC_BIND", "OMP_PLACES", "OMP_WAIT_POLICY", "GOMP_SPINCOUNT",
-                "OMP_DISPLAY_ENV", "SEAMS_PIN", "SEAMS_FAIR_WIDTH", "GOMP_CPU_AFFINITY",
-                "KMP_AFFINITY"):
+                "OMP_DISPLAY_ENV", "SEAMS_PIN", "SEAMS_FAIR_WIDTH", "SEAMS_PIN_COMM",
+                "GOMP_CPU_AFFINITY", "KMP_AFFINITY"):
         env.pop(key, None)
     # Placement pins a lone team only when it fills the mask.
     env["OMP_NUM_THREADS"] = str(max(8, len(os.sched_getaffinity(0))))
@@ -139,6 +139,15 @@ def run_worker(code: str, env: dict[str, str], prefix: list[str] | None = None) 
 
 _WORKER_HEAD = r"""
 import os, sys, threading, time
+# Placement counts every running process of this comm as a copy.
+# Each copy gets a slice.
+# A private comm keeps this worker alone on the mask taskset applied.
+_pin_comm = os.environ.get("SEAMS_PIN_COMM")
+if _pin_comm:
+    import ctypes as _pin_ctypes
+    _pin_libc = _pin_ctypes.CDLL(None)
+    if _pin_libc.prctl(15, _pin_comm.encode("ascii")[:15], 0, 0, 0) != 0:
+        raise SystemExit("could not set the placement comm")
 sys.path.insert(0, os.environ["SEAMS_ROOT"] + "/scripts")
 import h2h_protocol as proto
 import numpy as np, ctypes
@@ -478,17 +487,24 @@ def main() -> int:
     if not any("-" in item or "," in item for item in after):
         raise SystemExit(f"affinity was not restored: {after}")
 
-    # Two threads fill a two-cpu mask and must pin. On a wider mask they
-    # are narrower than the mask and must stay unpinned.
-    if ncpu <= 2:
-        singles, after, team, _cpus = one_placed(child_env(OMP_NUM_THREADS="2"))
-    else:
-        singles, after, team, _cpus = one(child_env(OMP_NUM_THREADS="2"))
-    print(f"2 threads singles={sorted(singles)} team={team} after={sorted(after)}", flush=True)
-    if ncpu > 2 and team >= 2:
+    # A lone team narrower than its mask stays unpinned.
+    # Two threads on eight cpus are that team.
+    # taskset applies those eight cpus.
+    # The worker uses the comm seams-pin-lone.
+    # Other python processes stay outside the copy set.
+    controlled = mask_cpus()[:8]
+    spec = cpu_spec(controlled)
+    lone = child_env(OMP_NUM_THREADS="2", SEAMS_PIN_COMM="seams-pin-lone")
+    singles, after, team, _cpus = one(lone, ["taskset", "-c", spec])
+    print(
+        f"2 threads mask={spec} singles={sorted(singles)} team={team} "
+        f"after={sorted(after)}",
+        flush=True)
+    if team >= 2:
         raise SystemExit(f"pinned a team narrower than the mask: {singles}")
-    if ncpu <= 2 and team < 2:
-        raise SystemExit(f"2 threads on a {ncpu}-cpu mask did not pin: {singles}")
+    want = set(controlled)
+    if not after or any(listed_cpus({item}) != want for item in after):
+        raise SystemExit(f"lone team kept a slice of the mask: {sorted(after)}")
 
     two = concurrent(2)
     assert_disjoint(two, "2 processes")
