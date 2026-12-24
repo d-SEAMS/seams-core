@@ -352,6 +352,18 @@ stdenv.mkDerivation (finalAttrs: {
     # Open MPI tests run within one sandbox, which has no host network
     # interfaces for UCX discovery.
     export OMPI_MCA_pml=ob1
+    ${lib.optionalString (stdenv.hostPlatform.isLinux && !stdenv.hostPlatform.isx86) ''
+      # The sandbox has no /sys. On x86 hwloc asks the processor for its
+      # layout. Elsewhere it finds no packages and no cores, and Open MPI and
+      # GROMACS refuse to start. So it gets a description: one core for every
+      # processor that this build may use.
+      HWLOC_SYNTHETIC=$(python3 -c '
+      import os
+      cpus = sorted(os.sched_getaffinity(0))
+      indexes = ",".join(map(str, cpus))
+      print(f"package:1 core:{len(cpus)} pu:1(indexes={indexes})")')
+      export HWLOC_SYNTHETIC HWLOC_THISSYSTEM=1
+    ''}
     # Scene tests need the absolute compiler wrappers for this platform.
     export CC=${stdenv.cc}/bin/cc
     export CXX=${stdenv.cc}/bin/c++
