@@ -7,6 +7,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iomanip>
+#include <locale>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 
@@ -71,13 +74,13 @@ std::string cutComment(std::string_view in) {
   return std::string(in);
 }
 
+// Seventeen digits in the C locale read back as the same double. The
+// double overloads of std::to_chars are absent before macOS 13.3.
 std::string fmtDouble(double v) {
-  char buf[64];
-  const auto wrote = std::to_chars(buf, buf + sizeof buf, v, std::chars_format::general, 17);
-  if (wrote.ec != std::errc{}) {
-    return "0";
-  }
-  return std::string(buf, wrote.ptr);
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << std::setprecision(17) << v;
+  return out.str();
 }
 
 std::string quoteVal(const std::string &val) {

@@ -285,7 +285,7 @@ install_subdir(
 
 _public_defines = []
 foreach _arg : _args
-  if _arg.startswith('-DSEAMS_HAS') or _arg.startswith('-D_LIBCPP_DISABLE_AVAILABILITY')
+  if _arg.startswith('-DSEAMS_HAS')
     _public_defines += _arg
   endif
 endforeach
