@@ -45,3 +45,12 @@ jobs:
             --remap "https://github.com/d-SEAMS/seams-core/blob/main file://${{ github.workspace }}"
             --files-from pages.txt
           token: ${{ secrets.GITHUB_TOKEN }}
+
+  # The book describes the bindings that docs/binding_pins.json lists.
+  bindings:
+    if: github.repository == 'd-SEAMS/seams-core'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The listed bindings are the newest releases
+        run: python3 docs/check_binding_pins.py

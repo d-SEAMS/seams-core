@@ -99,6 +99,13 @@ Dseams.jl (General, after ~libseams_jll~), dseams-fortran (fpm), then
 dseams-plumed when its plugin version changes. yodaStruct is the Lua
 binding and is not locked to this number.
 
+~docs/binding_pins.json~ lists the release, the commit and the content
+hash of every binding. The language reference, the source archive and
+the Nix flake take the bindings from it, so move an entry when its
+binding has a new release. ~nix build~ prints the content hash of a
+revision whose ~narHash~ does not match. The daily live check fails
+while the list names an older release.
+
 * A fix on top of a release
 
 Branch from the tag, add a ~fix:~ commit and a fragment, and

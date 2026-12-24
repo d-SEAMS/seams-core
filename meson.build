@@ -1628,6 +1628,12 @@ if get_option('with_cli') and get_option('with_tests')
     workdir: meson.project_source_root() / 'docs',
     suite: 'docs',
     timeout: 60)
+  test(
+    'docs_binding_pins_selftest',
+    python3,
+    args: ['-m', 'doctest', meson.project_source_root() / 'docs' / 'check_binding_pins.py'],
+    suite: 'docs',
+    timeout: 60)
   tutorial_env = environment()
   tutorial_env.prepend('LD_LIBRARY_PATH', meson.project_build_root() / 'src')
   tutorial_env.set('SEAMS_LIB', seams_api_lib.full_path())
