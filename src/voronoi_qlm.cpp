@@ -812,11 +812,11 @@ public:
     radiusSq = hx * hx + hy * hy + hz * hz;
     hull.lower = {-hx, -hy, -hz};
     hull.upper = {hx, hy, hz};
-    static constexpr std::int16_t kCubeTo[8][3] = {
+    static constexpr std::uint8_t kCubeTo[8][3] = {
         {1, 4, 2}, {3, 5, 0}, {0, 6, 3}, {2, 7, 1},
         {6, 0, 5}, {4, 1, 7}, {7, 2, 4}, {5, 3, 6},
     };
-    static constexpr std::int16_t kCubeBack[8][3] = {
+    static constexpr std::uint8_t kCubeBack[8][3] = {
         {2, 1, 0}, {2, 1, 0}, {2, 1, 0}, {2, 1, 0},
         {2, 1, 0}, {2, 1, 0}, {2, 1, 0}, {2, 1, 0},
     };
@@ -1055,7 +1055,7 @@ public:
         continue;
       }
       for (int slot = 0; slot < sdeg; ++slot) {
-        if (v[start].to[slot] < 0 || seen[start][slot] == gen) {
+        if (v[start].to[slot] >= nv || seen[start][slot] == gen) {
           continue;
         }
         int vertex = start;
@@ -1072,7 +1072,7 @@ public:
           poly[count++] = static_cast<std::uint8_t>(vertex);
           const int next = v[vertex].to[edge];
           const int back = v[vertex].bk[edge];
-          if (next < 0 || next >= nv || back < 0 || back >= deg[next]) {
+          if (next >= nv || back >= deg[next]) {
             broken = true;
             break;
           }
@@ -1116,7 +1116,7 @@ public:
         continue;
       }
       for (int slot = 0; slot < sdeg; ++slot) {
-        if (v[start].to[slot] < 0 || seen[start][slot] == gen) {
+        if (v[start].to[slot] >= nv || seen[start][slot] == gen) {
           continue;
         }
         const int label = v[start].face[slot];
@@ -1133,7 +1133,7 @@ public:
           poly[count++] = static_cast<std::uint8_t>(vertex);
           const int next = v[vertex].to[edge];
           const int back = v[vertex].bk[edge];
-          if (next < 0 || next >= nv || back < 0 || back >= deg[next]) {
+          if (next >= nv || back >= deg[next]) {
             count = -1;
             break;
           }
@@ -1196,7 +1196,7 @@ public:
         continue;
       }
       for (int slot = 0; slot < sdeg; ++slot) {
-        if (v[start].to[slot] < 0 || seen[start][slot] == gen) {
+        if (v[start].to[slot] >= nv || seen[start][slot] == gen) {
           continue;
         }
         const int label = v[start].face[slot];
@@ -1213,7 +1213,7 @@ public:
           poly[count++] = static_cast<std::uint8_t>(vertex);
           const int next = v[vertex].to[edge];
           const int back = v[vertex].bk[edge];
-          if (next < 0 || next >= nv || back < 0 || back >= deg[next]) {
+          if (next >= nv || back >= deg[next]) {
             count = -1;
             break;
           }
@@ -1266,7 +1266,7 @@ public:
         continue;
       }
       for (int slot = 0; slot < sdeg; ++slot) {
-        if (v[start].to[slot] < 0 || seen[start][slot] == gen) {
+        if (v[start].to[slot] >= nv || seen[start][slot] == gen) {
           continue;
         }
         const int label = v[start].face[slot];
@@ -1277,7 +1277,7 @@ public:
           seen[vertex][edge] = gen;
           const int next = v[vertex].to[edge];
           const int back = v[vertex].bk[edge];
-          if (next < 0 || next >= nv || back < 0 || back >= deg[next] || ++guard > nv + 2) {
+          if (next >= nv || back >= deg[next] || ++guard > nv + 2) {
             break;
           }
           edge = cycle(back, deg[next]);
@@ -1297,12 +1297,14 @@ private:
   // A higher degree hands the cell to the polygon mesh.
   static constexpr int kMaxDeg = 4;
   static constexpr int kBoxFace = -1;
-  struct alignas(32) Vertex {
-    std::int16_t to[kMaxDeg]{};
-    std::int16_t bk[kMaxDeg]{};
+  static constexpr std::uint8_t kNoVertex = 255;
+  struct Vertex {
+    std::uint8_t to[kMaxDeg]{};
+    std::uint8_t bk[kMaxDeg]{};
     int face[kMaxDeg]{};
   };
-  static_assert(sizeof(Vertex) == 32);
+  static_assert(sizeof(Vertex) == 24);
+  static_assert(kMaxV < kNoVertex);
 
   static int cycle(int slot, int degree) { return slot + 1 == degree ? 0 : slot + 1; }
 
@@ -1398,7 +1400,7 @@ private:
         continue;
       }
       for (int slot = 0; slot < deg[start]; ++slot) {
-        if (v[start].face[slot] != kBoxFace || v[start].to[slot] < 0) {
+        if (v[start].face[slot] != kBoxFace || v[start].to[slot] >= oldCount) {
           continue;
         }
         int vertex = start;
@@ -1416,8 +1418,7 @@ private:
           }
           const int next = v[vertex].to[edge];
           const int back = v[vertex].bk[edge];
-          if (next < 0 || next >= oldCount || back < 0 ||
-              back >= deg[next]) {
+          if (next >= oldCount || back >= deg[next]) {
             onPlane = false;
             break;
           }
@@ -1481,12 +1482,12 @@ private:
       for (int slot = 0; slot < d; ++slot) {
         const int other = v[last].to[slot];
         const int back = v[last].bk[slot];
-        if (other < 0 || other >= last || back < 0 || back >= kMaxDeg ||
+        if (other >= last || back >= kMaxDeg ||
             gone(other) || v[other].to[back] != last) {
-          v[last].to[slot] = -1;
+          v[last].to[slot] = kNoVertex;
           continue;
         }
-        v[other].to[back] = static_cast<std::int16_t>(hole);
+        v[other].to[back] = static_cast<std::uint8_t>(hole);
       }
       v[hole] = v[last];
       deg[hole] = static_cast<std::uint8_t>(d);
@@ -1655,7 +1656,7 @@ private:
     int nOut = 0;
     for (int slot = 0; slot < deg[found]; ++slot) {
       const int other = v[found].to[slot];
-      if (other < 0 || other >= oldCount || deg[other] < 3) {
+      if (other >= oldCount || deg[other] < 3) {
         return false;
       }
       if (side[other] > 0.0) {
@@ -1679,17 +1680,17 @@ private:
       vertex.bk[slot] = vertex.bk[slot - 1];
       vertex.face[slot] = vertex.face[slot - 1];
     }
-    vertex.to[at + 1] = -1;
-    vertex.bk[at + 1] = -1;
+    vertex.to[at + 1] = kNoVertex;
+    vertex.bk[at + 1] = kNoVertex;
     vertex.face[at + 1] = -1;
     deg[index] = static_cast<std::uint8_t>(curDeg + 1);
     for (int slot = at + 2; slot < deg[index]; ++slot) {
       const int other = vertex.to[slot];
       const int rev = vertex.bk[slot];
-      if (other < 0 || other >= kMaxV || rev < 0 || rev >= deg[other]) {
+      if (other >= kMaxV || rev >= deg[other]) {
         return false;
       }
-      v[other].bk[rev] = static_cast<std::int16_t>(slot);
+      v[other].bk[rev] = static_cast<std::uint8_t>(slot);
     }
     return true;
   }
@@ -1705,7 +1706,7 @@ private:
       int nOut = 0;
       for (int slot = 0; slot < deg[i]; ++slot) {
         const int other = v[i].to[slot];
-        if (other < 0 || other >= oldCount || deg[other] < 3) {
+        if (other >= oldCount || deg[other] < 3) {
           return 0;
         }
         if (side[other] > 0.0) {
@@ -1734,7 +1735,7 @@ private:
       }
       for (int slot = 0; slot < deg[i]; ++slot) {
         const int other = v[i].to[slot];
-        if (other >= 0 && other < oldCount && deg[other] >= 3 && side[other] > 0.0) {
+        if (other < oldCount && deg[other] >= 3 && side[other] > 0.0) {
           inV = i;
           inS = slot;
           outV = other;
@@ -1750,7 +1751,7 @@ private:
       return 0;
     }
     const int closeSlot = inS + 1;
-    v[outV].to[outS] = -1;
+    v[outV].to[outS] = kNoVertex;
     int cs = inS;
     int qs = cycle(outS, deg[outV]);
     int qp = outV;
@@ -1759,13 +1760,13 @@ private:
     int guard = 0;
     while ((qp != outV || qs != outS) && guard++ <= kMaxV) {
       const int next = v[qp].to[qs];
-      if (next < 0 || next >= oldCount) {
+      if (next >= oldCount) {
         return -1;
       }
       const double nextSide = side[next];
       if (nextSide > 0.0) {
         const int back = v[qp].bk[qs];
-        if (back < 0 || back >= deg[next]) {
+        if (back >= deg[next]) {
           return -1;
         }
         qs = cycle(back, deg[next]);
@@ -1777,16 +1778,16 @@ private:
           return -1;
         }
         const int back = v[qp].bk[qs];
-        if (back < 0 || back >= deg[next] || v[next].to[back] != qp ||
+        if (back >= deg[next] || v[next].to[back] != qp ||
             !insertSlotAfter(next, back)) {
           return -1;
         }
-        v[cp].to[cs] = static_cast<std::int16_t>(next);
-        v[cp].bk[cs] = static_cast<std::int16_t>(back + 1);
-        v[next].to[back + 1] = static_cast<std::int16_t>(cp);
-        v[next].bk[back + 1] = static_cast<std::int16_t>(cs);
+        v[cp].to[cs] = static_cast<std::uint8_t>(next);
+        v[cp].bk[cs] = static_cast<std::uint8_t>(back + 1);
+        v[next].to[back + 1] = static_cast<std::uint8_t>(cp);
+        v[next].bk[back + 1] = static_cast<std::uint8_t>(cs);
         v[next].face[back + 1] = generator;
-        v[qp].to[qs] = -1;
+        v[qp].to[qs] = kNoVertex;
         ++sealedOnPlane;
         cp = next;
         cs = back;
@@ -1798,19 +1799,19 @@ private:
       }
       const int neu = nv++;
       const int back = v[qp].bk[qs];
-      if (back < 0 || back >= deg[next] ||
+      if (back >= deg[next] ||
           !place(neu, next, qp, generator, v[qp].face[qs], v[next].face[back])) {
         return -1;
       }
-      v[neu].to[0] = static_cast<std::int16_t>(cp);
-      v[neu].bk[0] = static_cast<std::int16_t>(cs);
-      v[neu].to[1] = static_cast<std::int16_t>(next);
-      v[neu].bk[1] = static_cast<std::int16_t>(back);
-      v[next].to[back] = static_cast<std::int16_t>(neu);
+      v[neu].to[0] = static_cast<std::uint8_t>(cp);
+      v[neu].bk[0] = static_cast<std::uint8_t>(cs);
+      v[neu].to[1] = static_cast<std::uint8_t>(next);
+      v[neu].bk[1] = static_cast<std::uint8_t>(back);
+      v[next].to[back] = static_cast<std::uint8_t>(neu);
       v[next].bk[back] = 1;
-      v[cp].to[cs] = static_cast<std::int16_t>(neu);
+      v[cp].to[cs] = static_cast<std::uint8_t>(neu);
       v[cp].bk[cs] = 0;
-      v[qp].to[qs] = -1;
+      v[qp].to[qs] = kNoVertex;
       qs = cycle(qs, deg[qp]);
       cp = neu;
       cs = 2;
@@ -1818,10 +1819,10 @@ private:
     if (qp != outV || qs != outS || sealedOnPlane != onPlaneWithOut) {
       return -1;
     }
-    v[cp].to[cs] = static_cast<std::int16_t>(inV);
-    v[cp].bk[cs] = static_cast<std::int16_t>(closeSlot);
-    v[inV].to[closeSlot] = static_cast<std::int16_t>(cp);
-    v[inV].bk[closeSlot] = static_cast<std::int16_t>(cs);
+    v[cp].to[cs] = static_cast<std::uint8_t>(inV);
+    v[cp].bk[cs] = static_cast<std::uint8_t>(closeSlot);
+    v[inV].to[closeSlot] = static_cast<std::uint8_t>(cp);
+    v[inV].bk[closeSlot] = static_cast<std::uint8_t>(cs);
     v[inV].face[closeSlot] = generator;
     // A convex cut meets the mesh in one cycle.
     // Reaching this return means that cycle collected every outside edge.
@@ -1841,12 +1842,12 @@ private:
       const int outDeg = deg[seedOutside];
       for (int slot = 0; slot < outDeg; ++slot) {
         const int other = out.to[slot];
-        if (other < 0 || other >= oldCount || deg[other] < 3 ||
+        if (other >= oldCount || deg[other] < 3 ||
             side[other] >= 0.0) {
           continue;
         }
         const int back = out.bk[slot];
-        if (back < 0 || back >= deg[other] ||
+        if (back >= deg[other] ||
             v[other].to[back] != seedOutside) {
           continue;
         }
@@ -1864,7 +1865,7 @@ private:
       }
       for (int slot = 0; slot < d; ++slot) {
         const int other = v[i].to[slot];
-        if (other >= 0 && other < oldCount && side[other] > 0.0) {
+        if (other < oldCount && side[other] > 0.0) {
           inV = i;
           inS = slot;
           outV = other;
@@ -1880,11 +1881,11 @@ private:
     if (!place(first, inV, outV, generator, v[outV].face[outS], v[inV].face[inS])) {
       return false;
     }
-    v[outV].to[outS] = -1;
-    v[inV].to[inS] = static_cast<std::int16_t>(first);
+    v[outV].to[outS] = kNoVertex;
+    v[inV].to[inS] = static_cast<std::uint8_t>(first);
     v[inV].bk[inS] = 1;
-    v[first].to[1] = static_cast<std::int16_t>(inV);
-    v[first].bk[1] = static_cast<std::int16_t>(inS);
+    v[first].to[1] = static_cast<std::uint8_t>(inV);
+    v[first].bk[1] = static_cast<std::uint8_t>(inS);
     int cs = 2;
     int qs = cycle(outS, deg[outV]);
     int qp = outV;
@@ -1892,13 +1893,13 @@ private:
     int guard = 0;
     while ((qp != outV || qs != outS) && guard++ <= kMaxV) {
       const int next = v[qp].to[qs];
-      if (next < 0 || next >= oldCount) {
+      if (next >= oldCount) {
         return false;
       }
       const double nextSide = side[next];
       if (nextSide > 0.0) {
         const int back = v[qp].bk[qs];
-        if (back < 0 || back >= deg[next]) {
+        if (back >= deg[next]) {
           return false;
         }
         qs = cycle(back, deg[next]);
@@ -1907,16 +1908,16 @@ private:
       }
       if (nextSide == 0.0) {
         const int back = v[qp].bk[qs];
-        if (back < 0 || back >= deg[next] || v[next].to[back] != qp ||
+        if (back >= deg[next] || v[next].to[back] != qp ||
             !insertSlotAfter(next, back)) {
           return false;
         }
-        v[cp].to[cs] = static_cast<std::int16_t>(next);
-        v[cp].bk[cs] = static_cast<std::int16_t>(back + 1);
-        v[next].to[back + 1] = static_cast<std::int16_t>(cp);
-        v[next].bk[back + 1] = static_cast<std::int16_t>(cs);
+        v[cp].to[cs] = static_cast<std::uint8_t>(next);
+        v[cp].bk[cs] = static_cast<std::uint8_t>(back + 1);
+        v[next].to[back + 1] = static_cast<std::uint8_t>(cp);
+        v[next].bk[back + 1] = static_cast<std::uint8_t>(cs);
         v[next].face[back + 1] = generator;
-        v[qp].to[qs] = -1;
+        v[qp].to[qs] = kNoVertex;
         cp = next;
         cs = back;
         qs = cycle(qs, deg[qp]);
@@ -1927,19 +1928,19 @@ private:
       }
       const int neu = nv++;
       const int back = v[qp].bk[qs];
-      if (back < 0 || back >= deg[next] ||
+      if (back >= deg[next] ||
           !place(neu, next, qp, generator, v[qp].face[qs], v[next].face[back])) {
         return false;
       }
-      v[neu].to[0] = static_cast<std::int16_t>(cp);
-      v[neu].bk[0] = static_cast<std::int16_t>(cs);
-      v[neu].to[1] = static_cast<std::int16_t>(next);
-      v[neu].bk[1] = static_cast<std::int16_t>(back);
-      v[next].to[back] = static_cast<std::int16_t>(neu);
+      v[neu].to[0] = static_cast<std::uint8_t>(cp);
+      v[neu].bk[0] = static_cast<std::uint8_t>(cs);
+      v[neu].to[1] = static_cast<std::uint8_t>(next);
+      v[neu].bk[1] = static_cast<std::uint8_t>(back);
+      v[next].to[back] = static_cast<std::uint8_t>(neu);
       v[next].bk[back] = 1;
-      v[cp].to[cs] = static_cast<std::int16_t>(neu);
+      v[cp].to[cs] = static_cast<std::uint8_t>(neu);
       v[cp].bk[cs] = 0;
-      v[qp].to[qs] = -1;
+      v[qp].to[qs] = kNoVertex;
       qs = cycle(qs, deg[qp]);
       cp = neu;
       cs = 2;
@@ -1947,10 +1948,10 @@ private:
     if (qp != outV || qs != outS) {
       return false;
     }
-    v[cp].to[cs] = static_cast<std::int16_t>(first);
+    v[cp].to[cs] = static_cast<std::uint8_t>(first);
     v[cp].bk[cs] = 0;
-    v[first].to[0] = static_cast<std::int16_t>(cp);
-    v[first].bk[0] = static_cast<std::int16_t>(cs);
+    v[first].to[0] = static_cast<std::uint8_t>(cp);
+    v[first].bk[0] = static_cast<std::uint8_t>(cs);
     // A convex cut meets the mesh in one cycle.
     // Reaching this return means that cycle collected every outside edge.
     return true;
@@ -1972,8 +1973,8 @@ private:
     vertex.face[0] = generator;
     vertex.face[1] = faceOut;
     vertex.face[2] = faceIn;
-    vertex.to[0] = vertex.to[1] = vertex.to[2] = -1;
-    vertex.bk[0] = vertex.bk[1] = vertex.bk[2] = -1;
+    vertex.to[0] = vertex.to[1] = vertex.to[2] = kNoVertex;
+    vertex.bk[0] = vertex.bk[1] = vertex.bk[2] = kNoVertex;
     return true;
   }
 
