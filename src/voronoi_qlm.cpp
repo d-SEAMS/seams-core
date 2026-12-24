@@ -3367,40 +3367,62 @@ struct OrthoGrid {
     for (int axis = 0; axis < 3; ++axis) {
       reach[axis] = static_cast<int>(std::ceil(outer / binW[axis])) + 1;
     }
-    auto wrap = [](int unwrapped, int n, int &bin, int &shift) {
-      if (unwrapped >= 0) {
-        shift = unwrapped / n;
-        bin = unwrapped - shift * n;
-        return;
-      }
-      shift = -((-unwrapped + n - 1) / n);
-      bin = unwrapped - shift * n;
+    // Each axis wraps and measures its bins once for this site.
+    // The triple loop then adds the same terms in the same order.
+    struct AxisBin {
+      int bin = 0;
+      int shift = 0;
+      double lo = 0.0;
+      double hi = 0.0;
+      double near2 = 0.0;
+      double far2 = 0.0;
     };
+    thread_local std::vector<AxisBin> axisBins[3];
+    const double siteCoord[3] = {siteX, siteY, siteZ};
+    for (int axis = 0; axis < 3; ++axis) {
+      auto &lanes = axisBins[axis];
+      lanes.resize(static_cast<std::size_t>(2 * reach[axis] + 1));
+      for (int d = -reach[axis]; d <= reach[axis]; ++d) {
+        AxisBin &lane = lanes[static_cast<std::size_t>(d + reach[axis])];
+        wrapIndex(home[axis] + d, nbin[axis], lane.bin, lane.shift);
+        lane.lo = origin[axis] + static_cast<double>(lane.bin) * binW[axis] +
+                  static_cast<double>(lane.shift) * length[axis] - epsPad[axis];
+        lane.hi = lane.lo + binW[axis] + 2.0 * epsPad[axis];
+        const double at = siteCoord[axis];
+        const double nearGap =
+            at < lane.lo ? lane.lo - at : (at > lane.hi ? at - lane.hi : 0.0);
+        const double farGap = std::abs(at - lane.lo) > std::abs(at - lane.hi)
+                                  ? at - lane.lo
+                                  : at - lane.hi;
+        lane.near2 = nearGap * nearGap;
+        lane.far2 = farGap * farGap;
+      }
+    }
     // A bin past the search ball is not visited.
     // One extra index on each side keeps a bin the ball only grazes.
-    const auto axisSpan = [&](int axis, double siteCoord, double slack, int &begin,
-                              int &end) {
+    const auto axisSpan = [&](int axis, double siteAt, double slack,
+                              int &begin, int &end) {
       const double width = binW[axis];
-      const double u = (siteCoord - origin[axis]) / width;
+      const double u = (siteAt - origin[axis]) / width;
       const double rad = std::sqrt(std::max(0.0, slack)) / width;
       const int low = static_cast<int>(std::floor(u - 1.0 - rad)) - 1;
       const int high = static_cast<int>(std::ceil(u + rad)) + 1;
       begin = std::max(-reach[axis], low - home[axis]);
       end = std::min(reach[axis], high - home[axis]);
     };
+    const AxisBin *xLanes = axisBins[0].data() + reach[0];
+    const AxisBin *yLanes = axisBins[1].data() + reach[1];
+    const AxisBin *zLanes = axisBins[2].data() + reach[2];
     int zBegin = 0;
     int zEnd = 0;
     axisSpan(2, siteZ, outer2, zBegin, zEnd);
     for (int dz = zBegin; dz <= zEnd; ++dz) {
-      int bz = 0;
-      int sz = 0;
-      wrapIndex(home[2] + dz, nbin[2], bz, sz);
-      const double z0 = origin[2] + static_cast<double>(bz) * binW[2] +
-                        static_cast<double>(sz) * length[2] - epsPad[2];
-      const double z1 = z0 + binW[2] + 2.0 * epsPad[2];
-      const double dzNear =
-          siteZ < z0 ? z0 - siteZ : (siteZ > z1 ? siteZ - z1 : 0.0);
-      if (dzNear * dzNear > outer2) {
+      const AxisBin &lz = zLanes[dz];
+      const int bz = lz.bin;
+      const int sz = lz.shift;
+      const double z0 = lz.lo;
+      const double z1 = lz.hi;
+      if (lz.near2 > outer2) {
         continue;
       }
       if (keptHull != nullptr &&
@@ -3409,17 +3431,14 @@ struct OrthoGrid {
       }
       int yBegin = 0;
       int yEnd = 0;
-      axisSpan(1, siteY, outer2 - dzNear * dzNear, yBegin, yEnd);
+      axisSpan(1, siteY, outer2 - lz.near2, yBegin, yEnd);
       for (int dy = yBegin; dy <= yEnd; ++dy) {
-        int by = 0;
-        int sy = 0;
-        wrapIndex(home[1] + dy, nbin[1], by, sy);
-        const double y0 = origin[1] + static_cast<double>(by) * binW[1] +
-                          static_cast<double>(sy) * length[1] - epsPad[1];
-        const double y1 = y0 + binW[1] + 2.0 * epsPad[1];
-        const double dyNear =
-            siteY < y0 ? y0 - siteY : (siteY > y1 ? siteY - y1 : 0.0);
-        const double yzNear = dyNear * dyNear + dzNear * dzNear;
+        const AxisBin &ly = yLanes[dy];
+        const int by = ly.bin;
+        const int sy = ly.shift;
+        const double y0 = ly.lo;
+        const double y1 = ly.hi;
+        const double yzNear = ly.near2 + lz.near2;
         if (yzNear > outer2) {
           continue;
         }
@@ -3432,34 +3451,22 @@ struct OrthoGrid {
         int xEnd = 0;
         axisSpan(0, siteX, outer2 - yzNear, xBegin, xEnd);
         for (int dx = xBegin; dx <= xEnd; ++dx) {
-          int bx = 0;
-          int sx = 0;
-          wrapIndex(home[0] + dx, nbin[0], bx, sx);
+          const AxisBin &lx = xLanes[dx];
+          const int bx = lx.bin;
+          const int sx = lx.shift;
           const int cell = (bz * nbin[1] + by) * nbin[0] + bx;
           const int first = offsets[static_cast<std::size_t>(cell)];
           const int last = offsets[static_cast<std::size_t>(cell) + 1];
           if (first == last) {
             continue;
           }
-          const double x0 = origin[0] + static_cast<double>(bx) * binW[0] +
-                            static_cast<double>(sx) * length[0] - epsPad[0];
-          const double x1 = x0 + binW[0] + 2.0 * epsPad[0];
-          const double dxNear =
-              siteX < x0 ? x0 - siteX : (siteX > x1 ? siteX - x1 : 0.0);
-          const double near2 = dxNear * dxNear + yzNear;
+          const double x0 = lx.lo;
+          const double x1 = lx.hi;
+          const double near2 = lx.near2 + yzNear;
           if (near2 > outer2) {
             continue;
           }
-          const double dxFar = std::abs(siteX - x0) > std::abs(siteX - x1)
-                                   ? siteX - x0
-                                   : siteX - x1;
-          const double dyFar = std::abs(siteY - y0) > std::abs(siteY - y1)
-                                   ? siteY - y0
-                                   : siteY - y1;
-          const double dzFar = std::abs(siteZ - z0) > std::abs(siteZ - z1)
-                                   ? siteZ - z0
-                                   : siteZ - z1;
-          if (dxFar * dxFar + dyFar * dyFar + dzFar * dzFar <= inner2) {
+          if (lx.far2 + ly.far2 + lz.far2 <= inner2) {
             continue;
           }
           if (keptHull != nullptr &&
