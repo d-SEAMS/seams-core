@@ -3350,12 +3350,13 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 // Each pyramid has height half the site separation.
                 shape.volume += areas[t] * std::sqrt(dot(d, d)) / 6.0;
                 shape.surfaceArea += areas[t];
-                chill::VoronoiFace face;
+                shape.faces.emplace_back();
+                auto &face = shape.faces.back();
                 face.neighbour = who[t];
                 face.shift = latticeShift(t);
                 face.area = areas[t];
-                face.vertices.assign(vertices[t].begin(), vertices[t].end());
-                shape.faces.push_back(std::move(face));
+                const auto &ring = vertices[t];
+                face.vertices.assign_n(ring.data(), ring.size());
               }
             }
             return;
