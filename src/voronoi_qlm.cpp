@@ -1270,6 +1270,15 @@ public:
     loadCube();
   }
 
+  // The coordinate clipper restarts from this cube.
+  // A fallback that saw only the nearer planes can replay every plane.
+  void reseed() {
+    const double hx = half[0];
+    const double hy = half[1];
+    const double hz = half[2];
+    reset(hx, hy, hz);
+  }
+
   void loadCube() {
     const double hx = half[0];
     const double hy = half[1];
@@ -2455,15 +2464,29 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
           const int hi1 = (vacuumMask & 2) != 0 ? 1 : 0;
           const int lo2 = (vacuumMask & 4) != 0 ? -1 : 0;
           const int hi2 = (vacuumMask & 4) != 0 ? 1 : 0;
+          bool vacuumReplay = false;
+          double vacuumLimit = 0.0;
+          double vacuumShift[3][3][3] = {};
+          bool vacuumNear[3][3][3] = {};
           const auto addVacuumImages = [&](int neighbour, const Vec3 &local,
                                            const std::array<int, 3> &baseShift) {
             if (vacuumMask == 0 || hasVacuumShift(baseShift)) {
               return;
             }
+            const double primary = std::sqrt(dot(local, local));
             for (int s0 = lo0; s0 <= hi0; ++s0) {
               for (int s1 = lo1; s1 <= hi1; ++s1) {
                 for (int s2 = lo2; s2 <= hi2; ++s2) {
                   if (s0 == 0 && s1 == 0 && s2 == 0) {
+                    continue;
+                  }
+                  if (!vacuumReplay && !vacuumNear[s0 + 1][s1 + 1][s2 + 1]) {
+                    continue;
+                  }
+                  // The base image can pull this copy toward the site
+                  // by at most its own length.
+                  if (!vacuumReplay &&
+                      vacuumShift[s0 + 1][s1 + 1][s2 + 1] - primary > vacuumLimit) {
                     continue;
                   }
                   // The stored plane is the base image.
@@ -2573,6 +2596,26 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             if (trackShift) {
               shifts.insert(shifts.end(), farShift.begin(), farShift.end());
             }
+            vacuumReplay = !clipper.canContinue();
+            vacuumLimit = 2.0 * std::sqrt(std::max(0.0, clipper.radiusSquared()));
+            if (!vacuumReplay) {
+              for (int s0 = lo0; s0 <= hi0; ++s0) {
+                for (int s1 = lo1; s1 <= hi1; ++s1) {
+                  for (int s2 = lo2; s2 <= hi2; ++s2) {
+                    if (s0 == 0 && s1 == 0 && s2 == 0) {
+                      continue;
+                    }
+                    const Vec3 lattice{static_cast<double>(s0) * edge[0],
+                                       static_cast<double>(s1) * edge[1],
+                                       static_cast<double>(s2) * edge[2]};
+                    const double length = std::sqrt(dot(lattice, lattice));
+                    vacuumShift[s0 + 1][s1 + 1][s2 + 1] = length;
+                    // A fetched neighbour can shorten the image by the search radius.
+                    vacuumNear[s0 + 1][s1 + 1][s2 + 1] = length - fetched <= vacuumLimit;
+                  }
+                }
+              }
+            }
             if (!cont) {
               addVacuumImages(i, Vec3{}, {0, 0, 0});
             }
@@ -2603,7 +2646,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               shifts.resize(kept);
             }
             if (kept > nearEnd) {
-              clipper.clip(disp, nearEnd);
+              if (vacuumReplay) {
+                clipper.reseed();
+                clipper.clip(disp, 0);
+              } else {
+                clipper.clip(disp, nearEnd);
+              }
             }
           } else {
             clipper.clip(disp, firstNew);
