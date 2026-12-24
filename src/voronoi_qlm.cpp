@@ -111,6 +111,61 @@ constexpr double kRadiusGrowthFactor = 1.5;
 }
 #endif
 
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+// Four plane sides at a time.
+// The products stay separate so each side rounds as the scalar form does.
+// Returns the first outside vertex, or -1 when no vertex is outside.
+// A marginal side is stored as zero.
+[[gnu::target("avx2")]] int edgeSides4(
+    const double *x, const double *y, const double *z, double *side, int count,
+    double nx, double ny, double nz, double rhs, double tolerance,
+    bool &marginal) {
+  const __m256d vx = _mm256_set1_pd(nx);
+  const __m256d vy = _mm256_set1_pd(ny);
+  const __m256d vz = _mm256_set1_pd(nz);
+  const __m256d vr = _mm256_set1_pd(rhs);
+  const __m256d hi = _mm256_set1_pd(tolerance);
+  const __m256d lo = _mm256_set1_pd(-tolerance);
+  const __m256d zero = _mm256_setzero_pd();
+  int seedOut = -1;
+  int i = 0;
+  for (; i + 4 <= count; i += 4) {
+    const __m256d px = _mm256_mul_pd(vx, _mm256_loadu_pd(x + i));
+    const __m256d py = _mm256_mul_pd(vy, _mm256_loadu_pd(y + i));
+    const __m256d pz = _mm256_mul_pd(vz, _mm256_loadu_pd(z + i));
+    __m256d s = _mm256_sub_pd(_mm256_add_pd(_mm256_add_pd(px, py), pz), vr);
+    const int out = _mm256_movemask_pd(_mm256_cmp_pd(s, hi, _CMP_GT_OQ));
+    const __m256d mid = _mm256_and_pd(_mm256_cmp_pd(s, lo, _CMP_GE_OQ),
+                                      _mm256_cmp_pd(s, hi, _CMP_LE_OQ));
+    if (_mm256_movemask_pd(mid) != 0) {
+      marginal = true;
+      s = _mm256_blendv_pd(s, zero, mid);
+    }
+    _mm256_storeu_pd(side + i, s);
+    if (out != 0 && seedOut < 0) {
+      seedOut = i + __builtin_ctz(static_cast<unsigned>(out));
+    }
+  }
+  for (; i < count; ++i) {
+    double value = nx * x[i] + ny * y[i] + nz * z[i] - rhs;
+    if (value > tolerance) {
+      if (seedOut < 0) {
+        seedOut = i;
+      }
+    } else if (value >= -tolerance) {
+      value = 0.0;
+      marginal = true;
+    }
+    side[i] = value;
+  }
+  return seedOut;
+}
+
+bool edgeAvx2() {
+  return seams::cpu::features().avx2 && seams::cpu::simdKernelsAllowed();
+}
+#endif
+
 using Vec3 = std::array<double, 3>;
 Vec3 subtract(const Vec3 &a, const Vec3 &b) {
   return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
@@ -985,20 +1040,28 @@ private:
     const double nz = normal[2];
     // Live vertices occupy 0..nv after every successful cut, so this dot
     // product has no holes and no per-vertex call.
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+    if (edgeAvx2()) {
+      seedOut = edgeSides4(x, y, z, side, oldCount, nx, ny, nz, rhs, tolerance, marginal);
+      outside = seedOut >= 0;
+    } else
+#endif
+    {
 #pragma omp simd
-    for (int i = 0; i < oldCount; ++i) {
-      side[i] = nx * x[i] + ny * y[i] + nz * z[i] - rhs;
-    }
-    for (int i = 0; i < oldCount; ++i) {
-      const double value = side[i];
-      if (value > tolerance) {
-        outside = true;
-        if (seedOut < 0) {
-          seedOut = i;
+      for (int i = 0; i < oldCount; ++i) {
+        side[i] = nx * x[i] + ny * y[i] + nz * z[i] - rhs;
+      }
+      for (int i = 0; i < oldCount; ++i) {
+        const double value = side[i];
+        if (value > tolerance) {
+          outside = true;
+          if (seedOut < 0) {
+            seedOut = i;
+          }
+        } else if (value >= -tolerance) {
+          side[i] = 0.0;
+          marginal = true;
         }
-      } else if (value >= -tolerance) {
-        side[i] = 0.0;
-        marginal = true;
       }
     }
     if (!outside) {
