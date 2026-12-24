@@ -4924,30 +4924,36 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     }
     packed->complete = complete;
     if (complete) {
-      packed->volumes.resize(nSites);
-      packed->surfaceAreas.resize(nSites);
+      // Each column is appended, so a fresh buffer is not zeroed first.
+      packed->volumes.clear();
+      packed->surfaceAreas.clear();
+      packed->faceAreas.clear();
+      packed->neighbours.clear();
+      packed->shifts.clear();
+      packed->vertices.clear();
+      packed->volumes.reserve(nSites);
+      packed->surfaceAreas.reserve(nSites);
+      packed->faceAreas.reserve(nFaces);
+      packed->neighbours.reserve(nFaces);
+      packed->shifts.reserve(nFaces * 3);
+      packed->vertices.reserve(nVerts * 3);
       packed->siteOffsets.assign(nSites + 1, 0);
-      packed->faceAreas.resize(nFaces);
-      packed->neighbours.resize(nFaces);
-      packed->shifts.resize(nFaces * 3);
       packed->faceOffsets.assign(nFaces + 1, 0);
-      packed->vertices.resize(nVerts * 3);
       std::size_t faceAt = 0;
       std::size_t vertAt = 0;
       for (std::size_t site = 0; site < nSites; ++site) {
         const auto &mesh = siteMeshes[site];
-        packed->volumes[site] = mesh.volume;
-        packed->surfaceAreas[site] = mesh.surface;
-        const auto faceOff = static_cast<std::ptrdiff_t>(faceAt);
-        const auto vertOff = static_cast<std::ptrdiff_t>(vertAt * 3);
-        std::copy(mesh.faceAreas.begin(), mesh.faceAreas.end(),
-                  packed->faceAreas.begin() + faceOff);
-        std::copy(mesh.neighbours.begin(), mesh.neighbours.end(),
-                  packed->neighbours.begin() + faceOff);
-        std::copy(mesh.shifts.begin(), mesh.shifts.end(),
-                  packed->shifts.begin() + faceOff * 3);
-        std::copy(mesh.xyz.begin(), mesh.xyz.end(),
-                  packed->vertices.begin() + vertOff);
+        packed->volumes.push_back(mesh.volume);
+        packed->surfaceAreas.push_back(mesh.surface);
+        packed->faceAreas.insert(packed->faceAreas.end(),
+                                 mesh.faceAreas.begin(), mesh.faceAreas.end());
+        packed->neighbours.insert(packed->neighbours.end(),
+                                  mesh.neighbours.begin(),
+                                  mesh.neighbours.end());
+        packed->shifts.insert(packed->shifts.end(), mesh.shifts.begin(),
+                              mesh.shifts.end());
+        packed->vertices.insert(packed->vertices.end(), mesh.xyz.begin(),
+                                mesh.xyz.end());
         for (std::size_t face = 0; face < mesh.counts.size(); ++face) {
           vertAt += static_cast<std::size_t>(mesh.counts[face]);
           packed->faceOffsets[faceAt + face + 1] = vertAt;
