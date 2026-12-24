@@ -34,6 +34,7 @@
 #include <cstring>
 #include <limits>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -517,4 +518,11 @@ TEST_CASE("a ring list above 60 million rings is refused before storage", "[dens
   // Storing up to the 512 MiB budget also throws std::bad_alloc.
   // The peak then passes this ceiling.
   REQUIRE(peak_tracked_bytes() < kTrackedCeilingBytes);
+}
+
+TEST_CASE("a ring count past the int range is refused as a storage failure", "[dense_store]") {
+  // 46360^2 = 2149249600 rings of size 4 do not fit in an int.
+  const auto rows = complete_bipartite(305);
+  REQUIRE_THROWS_AS(primitive::ringCensusCounts(rows, 6), std::overflow_error);
+  REQUIRE_THROWS_AS(primitive::ringNetwork(rows, 6), std::bad_alloc);
 }

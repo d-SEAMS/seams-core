@@ -2990,14 +2990,16 @@ searchPacked(PackedRows adjacency, int maxDepth, const std::vector<char> &source
     if (full && maxRowDegree(adjacency) > 64) {
       std::vector<int> counts(static_cast<std::size_t>(maxDepth) + 1, 0);
       PackedRows copy = adjacency;
-      (void)searchPacked(std::move(copy), maxDepth, sources, false, {}, minSize,
-                         &counts, -1, nullptr, 0);
+      try {
+        (void)searchPacked(std::move(copy), maxDepth, sources, false, {}, minSize,
+                           &counts, -1, nullptr, 0);
+      } catch (const std::overflow_error &) {
+        // One ring size alone passed the int range.
+        // That count is above the store-path limit.
+        throw std::bad_alloc();
+      }
       std::size_t total = 0;
       for (int count : counts) {
-        if (count < 0 || static_cast<std::size_t>(count) >
-                             std::numeric_limits<std::size_t>::max() - total) {
-          throw std::bad_alloc();
-        }
         total += static_cast<std::size_t>(count);
       }
       if (total > kStoredListLimit) {
