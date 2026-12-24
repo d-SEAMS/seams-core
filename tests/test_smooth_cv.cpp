@@ -3494,6 +3494,73 @@ TEST_CASE("prism stacks of ring sizes 7 through 10 match the either-direction te
   }
 }
 
+
+TEST_CASE("prism stacks of ring sizes 7 through 10 cross the periodic boundary",
+          "[smooth_cv]") {
+  // A prism centred on the x = 0 face has edges across that face.
+  // The stored coordinates are wrapped into the cell.
+  // The raw separation of such an edge exceeds the cutoff.
+  // The minimum image of that edge stays inside the cutoff.
+  constexpr double kCut = 3.2;
+  constexpr double kLen = 80.0;
+  for (int k = 7; k <= 10; ++k) {
+    Frame frame = prismOf(k, 0.0, 40.0);
+    frame.box9[3] = kLen;
+    frame.box9[4] = kLen;
+    frame.box9[5] = 40.0;
+    for (std::size_t c = 0; c < frame.xyz.size(); c += 3) {
+      double &x = frame.xyz[c];
+      x -= std::floor(x / kLen) * kLen;
+    }
+    const auto rows = rowsWithin(frame, kCut);
+    auto raw = [&](int a, int b) {
+      double r2 = 0.0;
+      for (int d = 0; d < 3; ++d) {
+        const double x = frame.xyz[3 * static_cast<std::size_t>(b) + static_cast<std::size_t>(d)] -
+                         frame.xyz[3 * static_cast<std::size_t>(a) + static_cast<std::size_t>(d)];
+        r2 += x * x;
+      }
+      return std::sqrt(r2);
+    };
+    auto image = [&](int a, int b) {
+      double r2 = 0.0;
+      for (int d = 0; d < 3; ++d) {
+        double x = frame.xyz[3 * static_cast<std::size_t>(b) + static_cast<std::size_t>(d)] -
+                   frame.xyz[3 * static_cast<std::size_t>(a) + static_cast<std::size_t>(d)];
+        const double length = lengthOf(frame, d);
+        x -= std::round(x / length) * length;
+        r2 += x * x;
+      }
+      return std::sqrt(r2);
+    };
+    auto linked = [&](int a, int b) {
+      const auto &row = rows[static_cast<std::size_t>(a)];
+      return std::find(row.begin(), row.end(), b) != row.end();
+    };
+    int crossing = 0;
+    for (int i = 0; i < k; ++i) {
+      const int next = (i + 1) % k;
+      const int upper = k + i;
+      const int upperNext = k + next;
+      const int pairs[3][2] = {{i, next}, {upper, upperNext}, {i, upper}};
+      for (const auto &pair : pairs) {
+        const double near = image(pair[0], pair[1]);
+        REQUIRE(near <= kCut);
+        REQUIRE(linked(pair[0], pair[1]));
+        if (raw(pair[0], pair[1]) > kCut) {
+          ++crossing;
+        }
+      }
+    }
+    REQUIRE(crossing > 0);
+    const int oracle = eitherWayPrisms(rows, k);
+    REQUIRE(oracle == 1);
+    Api api(frame, kR0, 2.6, kN, kM, 3.0, kCut, std::max(6, k));
+    api.rebuild(0.0);
+    REQUIRE(api.value(SEAMS_CV_PRISM_STACKS, k) == static_cast<double>(oracle));
+  }
+}
+
 TEST_CASE("equatorial census and the packed double-diamond count differ", "[smooth_cv]") {
   const Frame frame = iceIcCell(2);
   double maxBond = 0.0;
