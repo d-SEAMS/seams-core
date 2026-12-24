@@ -45,6 +45,7 @@ bool &holdsPlacement() {
   return held;
 }
 
+#ifdef __linux__
 bool envSet(const char *name) {
   const char *value = std::getenv(name);
   return value != nullptr && value[0] != '\0';
@@ -80,7 +81,6 @@ bool hostOwnsAffinity() {
   return !startsWithToken(kmp, "none") && !startsWithToken(kmp, "disabled");
 }
 
-#ifdef __linux__
 constexpr int kMaxCpu = 256;
 
 int gAllowed[kMaxCpu];
