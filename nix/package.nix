@@ -66,6 +66,13 @@ let
   engineInputs = lib.optional withLammps lammpsWithPlugin
     ++ lib.optional withGromacs gromacs
     ++ lib.optional withPlumed plumed;
+  # The engine calls the C library only. One test of the Fortran interface
+  # fails at random on macOS, so the library is built without it there.
+  spglibC =
+    if stdenv.hostPlatform.isDarwin then
+      spglib.overrideAttrs (_: { cmakeFlags = [ "-DSPGLIB_WITH_Fortran=OFF" ]; })
+    else
+      spglib;
   testWheels = import ./test-wheels.nix {
     inherit fetchurl;
     system = stdenv.hostPlatform.system;
@@ -282,7 +289,7 @@ stdenv.mkDerivation (finalAttrs: {
     libhwy
     gmp
     mpfr
-    spglib
+    spglibC
     nauty
     openbabel
     fftwFloat
