@@ -618,7 +618,18 @@ def main() -> int:
     if not links_openmp():
         return serial_contract()
     base = child_env()
-    singles, after, team, _cpus = one_placed(base, private_proc())
+    # A mask that spans the machine counts load from other pid namespaces.
+    # The solo check uses a quiet narrower mask, so that load stays out.
+    solo = mask_cpus()
+    solo_prefix = private_proc()
+    solo_env = dict(base)
+    online = os.cpu_count() or 0
+    if len(solo) >= online and len(solo) > 2:
+        solo = quiet_cpus(solo, len(narrow_cpus(solo)))
+        solo_prefix = solo_prefix + ["taskset", "-c", cpu_spec(solo)]
+        solo_env["SEAMS_PIN_COMM"] = "seams-pin-lone"
+        solo_env["OMP_NUM_THREADS"] = str(len(solo))
+    singles, after, team, _cpus = one_placed(solo_env, solo_prefix)
     print(f"solo singles={sorted(singles)} team={team} after={sorted(after)}", flush=True)
     if team < 2:
         raise SystemExit(f"solo run did not pin a team: {singles}")
