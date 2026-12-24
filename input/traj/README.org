@@ -14,6 +14,17 @@ python3 input/fetch.py
 The helper verifies each SHA-256 digest before replacing any output.
 Pass one or more file names to fetch only selected trajectories.
 
+The Voronoi benchmarks also read four trajectories of the d-SEAMS figshare
+project 73545: the nanotube =dump-240-square.lammpstrj=, the water slab
+=dump-320.lammpstrj=, the monolayer =dump-6-320-310.lammpstrj= and
+=nucleation.lammpstrj=.
+They are fetched only by name, because the monolayer alone is 408 MB:
+
+#+begin_src bash
+python3 input/fetch.py dump-240-square.lammpstrj dump-320.lammpstrj \
+  dump-6-320-310.lammpstrj nucleation.lammpstrj
+#+end_src
+
 * Offline test fixtures
 
 The committed fixtures are byte-for-byte concatenations of complete frames

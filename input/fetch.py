@@ -24,6 +24,27 @@ TRAJECTORIES = {
     "dump-l.lammpstrj": "700b7ed79c78f94cbb9d923887e96845275ba4271514371fbe385540b04a5cfc",
     "mW_cubic.lammpstrj": "66d854880bb9431abc9eb25d68b0622d94a0160dd03e1ac7d636343d9830485d",
 }
+# Larger trajectories of the d-SEAMS figshare project 73545, by file id.
+# They are fetched only by name: the monolayer alone is 408 MB.
+FIGSHARE_URL = "https://ndownloader.figshare.com/files"
+FIGSHARE = {
+    "dump-240-square.lammpstrj": (
+        20418540,
+        "ed256843b474ce06e724f6bb1caeba8e2a9f78b9aa6b5430048fe191e8790d77",
+    ),
+    "dump-320.lammpstrj": (
+        20418318,
+        "c2ca252314ceb23553cf95efea0d7d699ba32adb185cc32843a43928e709657e",
+    ),
+    "dump-6-320-310.lammpstrj": (
+        20418408,
+        "61c982ee51f8fc57395a1c9827c56400d6dc4a0b1dd9ed51889b6ab65e911d2b",
+    ),
+    "nucleation.lammpstrj": (
+        20418309,
+        "c3c75050bb7762cf0d3417e2fbab326422f23ea04a64b6f69eaf33334e4d1403",
+    ),
+}
 
 
 def sha256(path: Path) -> str:
@@ -34,8 +55,16 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def locate(name: str) -> tuple[str, str]:
+    """The download URL and pinned SHA-256 digest of a trajectory."""
+    if name in FIGSHARE:
+        file_id, digest = FIGSHARE[name]
+        return f"{FIGSHARE_URL}/{file_id}", digest
+    return f"{BASE_URL}/{name}", TRAJECTORIES[name]
+
+
 def fetch(name: str, destination: Path) -> Path:
-    expected = TRAJECTORIES[name]
+    url, expected = locate(name)
     output = destination / name
     if output.is_file() and sha256(output) == expected:
         print(f"verified {output}")
@@ -44,7 +73,6 @@ def fetch(name: str, destination: Path) -> Path:
     destination.mkdir(parents=True, exist_ok=True)
     partial = output.with_name(output.name + ".partial")
     partial.unlink(missing_ok=True)
-    url = f"{BASE_URL}/{name}"
     try:
         request = urllib.request.Request(
             url, headers={"User-Agent": "seams-core-input-fetch/1"}
@@ -86,13 +114,14 @@ def ensure(name: str, override: str | None, destination: Path | None = None) -> 
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=(
-            f"fetch public trajectories from {DATASET} at revision {REVISION}"
+            f"fetch public trajectories from {DATASET} at revision {REVISION}; "
+            "the figshare trajectories only when named"
         )
     )
     parser.add_argument(
         "names",
         nargs="*",
-        choices=tuple(TRAJECTORIES),
+        choices=tuple(TRAJECTORIES) + tuple(FIGSHARE),
         metavar="TRAJECTORY",
     )
     parser.add_argument(

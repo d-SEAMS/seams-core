@@ -15,6 +15,19 @@ seams_bench = executable(
   install: false,
 )
 
+# seams_voronoi_find and voronoiFacetWeights per frame (bench/voronoi_frames.cpp).
+seams_voronoi_frames = executable(
+  'seams_voronoi_frames',
+  files('voronoi_frames.cpp'),
+  dependencies: [yds_dep],
+  link_with: seams_api_lib,
+  include_directories: [_incdirs, include_directories('../include')],
+  cpp_args: _args + ['-I' + meson.project_build_root() / 'src'],
+  link_args: bench_link,
+  build_rpath: meson.project_build_root() / 'src',
+  install: false,
+)
+
 # seams_rings_find per frame through the public C API (bench/ring_frames.cpp).
 seams_ring_frames = executable(
   'seams_ring_frames',

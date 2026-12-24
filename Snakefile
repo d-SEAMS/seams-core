@@ -203,3 +203,167 @@ rule h2h_summary:
 rule h2h_campaign:
     input:
         rules.h2h_summary.output,
+
+
+# Voronoi head-to-head: seams_voronoi_find volumes and voronoiFacetWeights
+# at 3.5 against the base revision, freud and OVITO on the same frames.
+# bench/voronoi_h2h.py runs every arm of one system round by round, each in
+# its own process on voronoi_core with one thread, the odd rounds reversed,
+# and keeps the per-frame times of every arm under bbdir-voronoi/<stamp>/raw.
+# The samples go to data/voronoi-h2h/<stamp>.jsonl, append-only like the
+# head-to-head record above, and a rule run again resumes from it. The asv
+# rule runs benchmarks/voronoi.py on the first frames of the same systems.
+# The base arm is a release build of voronoi_base in a worktree under
+# bbdir-voronoi/, with the bench driver of this tree added. The builds and
+# timings hold bbdir-voronoi/core.lock, so none of them overlap even when
+# Snakemake 9.15 starts two jobs on --cores 1 after a job that ends at once.
+#
+#   pixi run -e repro snakemake --cores 1 voronoi_campaign
+#
+# Config: voronoi_stamp names the run and the record (default today),
+# voronoi_core the pinned CPU id (default 0), voronoi_rounds the rounds per
+# system (default 12), voronoi_asv_rounds the asv rounds (default 6),
+# voronoi_base the base revision, voronoi_arms more LABEL=BUILD seams arms
+# separated by commas, voronoi_traj_dir the directory of the fetched
+# trajectories (default input/traj), and voronoi_shell the command prefix
+# that runs a tool in the default pixi environment.
+VORONOI_STAMP = str(config.get("voronoi_stamp", datetime.date.today().isoformat()))
+VORONOI_CORE = str(config.get("voronoi_core", "0"))
+VORONOI_ROUNDS = int(config.get("voronoi_rounds", 12))
+VORONOI_ASV_ROUNDS = int(config.get("voronoi_asv_rounds", 6))
+VORONOI_BASE = str(config.get("voronoi_base", "e38a9c46e72e1f1812efae1493265e03d9c62a6c"))
+VORONOI_ARMS = [arm for arm in str(config.get("voronoi_arms", "")).split(",") if arm]
+VORONOI_TRAJ = str(config.get("voronoi_traj_dir", "input/traj"))
+VORONOI_SHELL = str(config.get("voronoi_shell", "pixi run -e default"))
+VORONOI_DIR = f"bbdir-voronoi/{VORONOI_STAMP}"
+VORONOI_RECORD = f"data/voronoi-h2h/{VORONOI_STAMP}.jsonl"
+VORONOI_BASE_SRC = f"bbdir-voronoi/base-{VORONOI_BASE[:12]}"
+VORONOI_BASE_BUILD = f"{VORONOI_BASE_SRC}/bbdir-release"
+VORONOI_TARGETS = "src/libyodaLib.so src/libseams.so bench/seams_voronoi_frames"
+VORONOI_LOCK = "mkdir -p bbdir-voronoi\nexec 9>bbdir-voronoi/core.lock\nflock 9\n"
+# System: trajectory, frame stride, frames, passes per process.
+VORONOI_SYSTEMS = {
+    "nanotube_240": ("dump-240-square.lammpstrj", 1, 40, 1),
+    "water_320": ("dump-320.lammpstrj", 1, 8, 1),
+    "monolayer": ("dump-6-320-310.lammpstrj", 100, 8, 1),
+    "dump_bcc": ("dump-bcc.lammpstrj", 1, 60, 1),
+    "dump_l": ("dump-l.lammpstrj", 1, 60, 1),
+    "mW_cubic": ("mW_cubic.lammpstrj", 1, 10, 1),
+    "nucleation": ("nucleation.lammpstrj", 1, 20, 1),
+    "ice1h": ("ice1h.lammpstrj", 1, 1, 25),
+}
+VORONOI_FETCHED = [
+    "dump-240-square.lammpstrj",
+    "dump-320.lammpstrj",
+    "dump-6-320-310.lammpstrj",
+    "dump-bcc.lammpstrj",
+    "dump-l.lammpstrj",
+    "mW_cubic.lammpstrj",
+    "nucleation.lammpstrj",
+]
+
+
+def _voronoi_traj(name):
+    return f"{VORONOI_TRAJ}/{name}" if name in VORONOI_FETCHED else f"input/traj/{name}"
+
+
+rule voronoi_input:
+    output:
+        f"{VORONOI_TRAJ}/{{name}}",
+    wildcard_constraints:
+        name="|".join(VORONOI_FETCHED).replace(".", r"\."),
+    shell:
+        f"python3 input/fetch.py {{wildcards.name}} --output-dir {VORONOI_TRAJ}"
+
+
+rule voronoi_base_build:
+    output:
+        f"{VORONOI_BASE_SRC}/build.done",
+    threads: 1000
+    shell:
+        VORONOI_LOCK
+        + f"test -d {VORONOI_BASE_SRC}/src || "
+        f"git worktree add --detach {VORONOI_BASE_SRC}/src {VORONOI_BASE}\n"
+        f"cp bench/voronoi_frames.cpp bench/meson.build {VORONOI_BASE_SRC}/src/bench/\n"
+        f"test -d {VORONOI_BASE_BUILD}/meson-info || {VORONOI_SHELL} meson setup "
+        f"{VORONOI_BASE_BUILD} {VORONOI_BASE_SRC}/src -Dbuildtype=release -Doptimization=3\n"
+        f"{VORONOI_SHELL} ninja -C {VORONOI_BASE_BUILD} {VORONOI_TARGETS}\n"
+        f"{VORONOI_SHELL} python3 scripts/release_build.py "
+        f"--lib {VORONOI_BASE_BUILD}/src/libseams.so\n"
+        "touch {output}"
+
+
+rule voronoi_tip_build:
+    output:
+        f"{VORONOI_DIR}/tip-build.done",
+    threads: 1000
+    shell:
+        VORONOI_LOCK
+        + f"test -d bbdir-release/meson-info || {VORONOI_SHELL} meson setup "
+        "bbdir-release -Dbuildtype=release -Doptimization=3\n"
+        f"{VORONOI_SHELL} ninja -C bbdir-release {VORONOI_TARGETS}\n"
+        f"{VORONOI_SHELL} python3 scripts/release_build.py --lib bbdir-release/src/libseams.so\n"
+        "touch {output}"
+
+
+rule voronoi_h2h:
+    input:
+        rules.voronoi_base_build.output,
+        rules.voronoi_tip_build.output,
+        "bench/voronoi_h2h.py",
+        traj=lambda w: _voronoi_traj(VORONOI_SYSTEMS[w.system][0]),
+    output:
+        f"{VORONOI_DIR}/{{system}}.done",
+    wildcard_constraints:
+        system="|".join(VORONOI_SYSTEMS),
+    threads: 1000
+    params:
+        stride=lambda w: VORONOI_SYSTEMS[w.system][1],
+        frames=lambda w: VORONOI_SYSTEMS[w.system][2],
+        reps=lambda w: VORONOI_SYSTEMS[w.system][3],
+        arms=" ".join(
+            [f"--arm base={VORONOI_BASE_BUILD}", "--arm tip=bbdir-release"]
+            + [f"--arm {arm}" for arm in VORONOI_ARMS]
+            + ["--arm freud", "--arm ovito"]
+        ),
+    shell:
+        VORONOI_LOCK
+        + f"{VORONOI_SHELL} python3 bench/voronoi_h2h.py run --frame {{wildcards.system}} "
+        "--dump {input.traj} --stride {params.stride} --frames {params.frames} "
+        f"--reps {{params.reps}} --rounds {VORONOI_ROUNDS} --core {VORONOI_CORE} "
+        f"{{params.arms}} --raw {VORONOI_DIR}/raw --work {VORONOI_DIR}/work "
+        f"--record {VORONOI_RECORD} --resume --verbose\n"
+        "touch {output}"
+
+
+rule voronoi_asv:
+    input:
+        expand(f"{VORONOI_DIR}/{{system}}.done", system=VORONOI_SYSTEMS),
+        "benchmarks/voronoi.py",
+    output:
+        f"data/voronoi-h2h/{VORONOI_STAMP}-asv.txt",
+    threads: 1000
+    params:
+        arms=" ".join(
+            [f"--arm {VORONOI_BASE}={VORONOI_BASE_BUILD}", "--arm HEAD=bbdir-release"]
+        ),
+    shell:
+        VORONOI_LOCK
+        + f"{VORONOI_SHELL} python3 bench/voronoi_h2h.py asv {{params.arms}} "
+        f"--traj {VORONOI_TRAJ} --rounds {VORONOI_ASV_ROUNDS} --core {VORONOI_CORE} "
+        f"--raw {VORONOI_DIR}/raw/asv --work {VORONOI_DIR}/work/asv > {{output}}"
+
+
+rule voronoi_summary:
+    input:
+        expand(f"{VORONOI_DIR}/{{system}}.done", system=VORONOI_SYSTEMS),
+    output:
+        f"data/voronoi-h2h/{VORONOI_STAMP}.md",
+    shell:
+        f"python3 bench/voronoi_h2h.py summary --record {VORONOI_RECORD} > {{output}}"
+
+
+rule voronoi_campaign:
+    input:
+        rules.voronoi_summary.output,
+        rules.voronoi_asv.output,
