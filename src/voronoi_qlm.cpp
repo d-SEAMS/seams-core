@@ -3691,10 +3691,10 @@ struct OrthoGrid {
   }
 };
 
-// One site's certified faces, kept flat until the columns are joined.
-struct SiteMesh {
-  double volume = 0.0;
-  double surface = 0.0;
+// Faces of every site a worker certifies, in the order that worker
+// finished them.
+// One block per worker replaces a heap block per site.
+struct MeshPool {
   std::vector<double> faceAreas;
   std::vector<int> neighbours;
   std::vector<int> shifts;
@@ -3702,8 +3702,6 @@ struct SiteMesh {
   std::vector<double> xyz;
 
   void reset() {
-    volume = 0.0;
-    surface = 0.0;
     faceAreas.clear();
     neighbours.clear();
     shifts.clear();
@@ -3712,13 +3710,35 @@ struct SiteMesh {
   }
 };
 
+// One site's certified faces, as a span of its worker's pool.
+struct SiteMesh {
+  double volume = 0.0;
+  double surface = 0.0;
+  int pool = 0;
+  int faceBegin = 0;
+  int faceCount = 0;
+  int vertBegin = 0;
+  int vertCount = 0;
+
+  void reset() {
+    volume = 0.0;
+    surface = 0.0;
+    pool = 0;
+    faceBegin = 0;
+    faceCount = 0;
+    vertBegin = 0;
+    vertCount = 0;
+  }
+};
+
 std::vector<chill::VoronoiWeights> voronoiFacets(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     double candidateCutoff, std::vector<chill::VoronoiCell> *geometry,
     chill::VoronoiPacked *packed = nullptr) {
   std::vector<chill::VoronoiWeights> result(static_cast<std::size_t>(yCloud.nop));
-  // Capacity survives the call. clear() keeps each site's buffers.
+  // Capacity survives the call. clear() keeps each worker's buffers.
   thread_local std::vector<SiteMesh> siteMeshes;
+  thread_local std::vector<MeshPool> meshPools;
   if (packed != nullptr) {
     if (siteMeshes.size() != result.size()) {
       siteMeshes.assign(result.size(), SiteMesh{});
@@ -3727,8 +3747,24 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
         mesh.reset();
       }
     }
+    const int workers = std::max(1, omp_get_max_threads());
+    if (meshPools.size() != static_cast<std::size_t>(workers)) {
+      meshPools.assign(static_cast<std::size_t>(workers), MeshPool{});
+    }
+    const std::size_t guess =
+        result.size() * 16 / static_cast<std::size_t>(workers) + 16;
+    for (auto &pool : meshPools) {
+      pool.reset();
+      pool.faceAreas.reserve(guess);
+      pool.neighbours.reserve(guess);
+      pool.shifts.reserve(guess * 3);
+      pool.counts.reserve(guess);
+      pool.xyz.reserve(guess * 12);
+    }
   }
   SiteMesh *meshes = packed == nullptr ? nullptr : siteMeshes.data();
+  // Bind the pools here so each worker uses this call's blocks.
+  std::vector<MeshPool> &pools = meshPools;
   const bool asMesh = geometry != nullptr || meshes != nullptr;
   const auto frameBox = gen::makeFracBox(yCloud);
   if (result.empty() || !frameBox.ok ||
@@ -4828,12 +4864,14 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
 
           if (meshes != nullptr) {
             if (cell.certified) {
+              // Each worker writes only its own pool.
+              const int worker = omp_get_thread_num();
+              auto &pool = pools[static_cast<std::size_t>(worker)];
               auto &mesh = meshes[site];
-              mesh.faceAreas.reserve(retained.size());
-              mesh.neighbours.reserve(retained.size());
-              mesh.shifts.reserve(retained.size() * 3);
-              mesh.counts.reserve(retained.size());
-              mesh.xyz.reserve(retained.size() * 15);
+              mesh.pool = worker;
+              mesh.faceBegin = static_cast<int>(pool.faceAreas.size());
+              mesh.vertBegin = static_cast<int>(pool.xyz.size() / 3);
+              int verts = 0;
               for (const auto f : retained) {
                 const auto &mf = measuredFaces[f];
                 const auto t = static_cast<std::size_t>(mf.label);
@@ -4841,18 +4879,21 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 // Each pyramid has height half the site separation.
                 mesh.volume += mf.area * std::sqrt(dot(d, d)) / 6.0;
                 mesh.surface += mf.area;
-                mesh.faceAreas.push_back(mf.area);
-                mesh.neighbours.push_back(who[t]);
+                pool.faceAreas.push_back(mf.area);
+                pool.neighbours.push_back(who[t]);
                 const auto shift = latticeShift(t);
-                mesh.shifts.push_back(shift[0]);
-                mesh.shifts.push_back(shift[1]);
-                mesh.shifts.push_back(shift[2]);
-                mesh.counts.push_back(static_cast<int>(mf.vCount));
+                pool.shifts.push_back(shift[0]);
+                pool.shifts.push_back(shift[1]);
+                pool.shifts.push_back(shift[2]);
+                pool.counts.push_back(static_cast<int>(mf.vCount));
                 if (mf.vCount > 0) {
                   const double *raw = measuredVerts[mf.vBegin].data();
-                  mesh.xyz.insert(mesh.xyz.end(), raw, raw + mf.vCount * 3);
+                  pool.xyz.insert(pool.xyz.end(), raw, raw + mf.vCount * 3);
+                  verts += mf.vCount;
                 }
               }
+              mesh.faceCount = static_cast<int>(retained.size());
+              mesh.vertCount = verts;
             }
             return;
           }
@@ -4922,8 +4963,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
         complete = false;
         break;
       }
-      nFaces += siteMeshes[site].faceAreas.size();
-      nVerts += siteMeshes[site].xyz.size() / 3;
+      nFaces += static_cast<std::size_t>(siteMeshes[site].faceCount);
+      nVerts += static_cast<std::size_t>(siteMeshes[site].vertCount);
     }
     packed->complete = complete;
     if (complete) {
@@ -4950,22 +4991,33 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       std::size_t vertAt = 0;
       for (std::size_t site = 0; site < nSites; ++site) {
         const auto &mesh = siteMeshes[site];
+        const auto &pool = pools[static_cast<std::size_t>(mesh.pool)];
         packed->volumes.push_back(mesh.volume);
         packed->surfaceAreas.push_back(mesh.surface);
+        const auto faceBegin = static_cast<std::ptrdiff_t>(mesh.faceBegin);
+        const auto faceCount = static_cast<std::size_t>(mesh.faceCount);
+        const auto faceEnd = faceBegin + static_cast<std::ptrdiff_t>(faceCount);
+        const auto vertBegin = static_cast<std::ptrdiff_t>(mesh.vertBegin);
+        const auto vertEnd =
+            vertBegin + static_cast<std::ptrdiff_t>(mesh.vertCount);
         packed->faceAreas.insert(packed->faceAreas.end(),
-                                 mesh.faceAreas.begin(), mesh.faceAreas.end());
+                                 pool.faceAreas.begin() + faceBegin,
+                                 pool.faceAreas.begin() + faceEnd);
         packed->neighbours.insert(packed->neighbours.end(),
-                                  mesh.neighbours.begin(),
-                                  mesh.neighbours.end());
-        packed->shifts.insert(packed->shifts.end(), mesh.shifts.begin(),
-                              mesh.shifts.end());
-        packed->vertices.insert(packed->vertices.end(), mesh.xyz.begin(),
-                                mesh.xyz.end());
-        for (const auto count : mesh.counts) {
-          vertAt += static_cast<std::size_t>(count);
+                                  pool.neighbours.begin() + faceBegin,
+                                  pool.neighbours.begin() + faceEnd);
+        packed->shifts.insert(packed->shifts.end(),
+                              pool.shifts.begin() + faceBegin * 3,
+                              pool.shifts.begin() + faceEnd * 3);
+        packed->vertices.insert(packed->vertices.end(),
+                                pool.xyz.begin() + vertBegin * 3,
+                                pool.xyz.begin() + vertEnd * 3);
+        for (std::size_t face = 0; face < faceCount; ++face) {
+          const auto at = static_cast<std::size_t>(faceBegin) + face;
+          vertAt += static_cast<std::size_t>(pool.counts[at]);
           packed->faceOffsets.push_back(vertAt);
         }
-        faceAt += mesh.counts.size();
+        faceAt += faceCount;
         packed->siteOffsets.push_back(faceAt);
       }
     }
