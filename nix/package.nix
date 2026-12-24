@@ -48,6 +48,7 @@
   sqlite,
   fftwFloat,
   runCommand,
+  symlinkJoin,
   gnutar,
   gzip,
 }:
@@ -88,6 +89,15 @@ let
       spglib.overrideAttrs (_: { cmakeFlags = [ "-DSPGLIB_WITH_Fortran=OFF" ]; })
     else
       spglib;
+  # On macOS linkcell looks for omp.h and libomp under one prefix. nixpkgs
+  # keeps them in two outputs.
+  libompPrefix = symlinkJoin {
+    name = "libomp-prefix";
+    paths = [
+      (lib.getLib llvmPackages.openmp)
+      (lib.getDev llvmPackages.openmp)
+    ];
+  };
   testWheels = import ./test-wheels.nix {
     inherit fetchurl;
     system = stdenv.hostPlatform.system;
@@ -346,6 +356,7 @@ stdenv.mkDerivation (finalAttrs: {
   preConfigure = ''
     export CARGO_HOME=${cargoHome}
     export CARGO_NET_OFFLINE=true
+    ${lib.optionalString stdenv.hostPlatform.isDarwin "export LIBOMP_PREFIX=${libompPrefix}"}
   '';
 
   # Catch2, bindings, command-line examples and available engine backends.
