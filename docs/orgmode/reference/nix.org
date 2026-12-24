@@ -18,8 +18,10 @@ That suite includes the CLI tests ~seams_read~, ~seams_help~,
 runs the Python examples of this manual, for which the build compiles
 the released binding against the engine in its build tree.
 
-Every change to the engine passes ~nix flake check~ on ~x86_64-linux~
-and ~aarch64-linux~ before it is released.
+Every change to the engine passes ~nix flake check~ on ~x86_64-linux~,
+~aarch64-linux~, and ~aarch64-darwin~ before it is released.
+~x86_64-darwin~ is not part of that check: the binary cache of nixpkgs
+has no VTK for it, so a build on an Intel Mac compiles VTK first.
 
 * Flake outputs
 
