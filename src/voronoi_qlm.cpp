@@ -2684,6 +2684,11 @@ struct OrthoGrid {
   std::vector<double> px;
   std::vector<double> py;
   std::vector<double> pz;
+  // Tight coordinate bounds of the sites in each bin.
+  // Filled only when the vacuum sweep will test whole bins.
+  bool tightBins = false;
+  std::vector<double> binLo[3];
+  std::vector<double> binHi[3];
 
   struct alignas(16) RingStep {
     double blockMin2 = 0.0;
@@ -2720,7 +2725,8 @@ struct OrthoGrid {
 
   void build(const double *xyz, int nAtoms, double ox, double oy, double oz,
              double lx, double ly, double lz, double edge,
-             double ringRadius = 0.0) {
+             double ringRadius = 0.0, bool keepTightBins = false) {
+    tightBins = keepTightBins;
     origin[0] = ox;
     origin[1] = oy;
     origin[2] = oz;
@@ -2834,10 +2840,18 @@ struct OrthoGrid {
     py.resize(static_cast<std::size_t>(nAtoms));
     pz.resize(static_cast<std::size_t>(nAtoms));
     cursorScratch.assign(offsets.begin(), offsets.end());
+    if (tightBins) {
+      const double inf = std::numeric_limits<double>::infinity();
+      for (int axis = 0; axis < 3; ++axis) {
+        binLo[axis].assign(static_cast<std::size_t>(nCells), inf);
+        binHi[axis].assign(static_cast<std::size_t>(nCells), -inf);
+      }
+    }
     for (int atom = 0; atom < nAtoms; ++atom) {
       const auto ua = static_cast<std::size_t>(atom);
       const int cell = (homeZ[ua] * nbin[1] + homeY[ua]) * nbin[0] + homeX[ua];
-      const int slot = cursorScratch[static_cast<std::size_t>(cell)]++;
+      const auto uc = static_cast<std::size_t>(cell);
+      const int slot = cursorScratch[uc]++;
       const auto us = static_cast<std::size_t>(slot);
       ids[us] = atom;
       if (allInBox) {
@@ -2848,6 +2862,13 @@ struct OrthoGrid {
         px[us] = xyz[3 * atom] - static_cast<double>(atomImgX[ua]) * lx;
         py[us] = xyz[3 * atom + 1] - static_cast<double>(atomImgY[ua]) * ly;
         pz[us] = xyz[3 * atom + 2] - static_cast<double>(atomImgZ[ua]) * lz;
+      }
+      if (tightBins) {
+        const double at[3] = {px[us], py[us], pz[us]};
+        for (int axis = 0; axis < 3; ++axis) {
+          binLo[axis][uc] = std::min(binLo[axis][uc], at[axis]);
+          binHi[axis][uc] = std::max(binHi[axis][uc], at[axis]);
+        }
       }
     }
     ring.clear();
@@ -2959,12 +2980,22 @@ struct OrthoGrid {
     const double at[3] = {siteX, siteY, siteZ};
     double dLo[3];
     double dHi[3];
-    for (int axis = 0; axis < 3; ++axis) {
-      const double lo = origin[axis] + static_cast<double>(b[axis]) * binW[axis] +
-                        static_cast<double>(sh[axis]) * length[axis] - epsPad[axis];
-      const double hi = lo + binW[axis] + 2.0 * epsPad[axis];
-      dLo[axis] = at[axis] - hi;
-      dHi[axis] = at[axis] - lo;
+    if (tightBins) {
+      const auto cell = static_cast<std::size_t>(
+          (bin.bz * nbin[1] + bin.by) * nbin[0] + bin.bx);
+      for (int axis = 0; axis < 3; ++axis) {
+        const double shift = static_cast<double>(sh[axis]) * length[axis];
+        dLo[axis] = at[axis] - binHi[axis][cell] - shift - epsPad[axis];
+        dHi[axis] = at[axis] - binLo[axis][cell] - shift + epsPad[axis];
+      }
+    } else {
+      for (int axis = 0; axis < 3; ++axis) {
+        const double lo = origin[axis] + static_cast<double>(b[axis]) * binW[axis] +
+                          static_cast<double>(sh[axis]) * length[axis] - epsPad[axis];
+        const double hi = lo + binW[axis] + 2.0 * epsPad[axis];
+        dLo[axis] = at[axis] - hi;
+        dHi[axis] = at[axis] - lo;
+      }
     }
     return kept.binMisses(dLo[0], dHi[0], dLo[1], dHi[1], dLo[2], dHi[2], 0.0);
   }
@@ -3789,7 +3820,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     if (vacuumMask != 0) {
       orthoGrid.build(xyz.data(), static_cast<int>(result.size()), frameBox.ox,
                       frameBox.oy, frameBox.oz, frameBox.lx, frameBox.ly,
-                      frameBox.lz, gridEdge, ringRadius);
+                      frameBox.lz, gridEdge, ringRadius, true);
     }
   }
   double cutoff = naturalSeed;
@@ -4344,10 +4375,6 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               const double scanOuter = std::min(rowSearchSq, limit);
               const SearchBounds *keptHull =
                   hint.active.empty() ? nullptr : &hint.bounds;
-              if (keptHull != nullptr &&
-                  orthoGrid.binMissesKept(bin, siteX, siteY, siteZ, *keptHull)) {
-                continue;
-              }
               orthoGrid.emit(bin, siteX, siteY, siteZ, imgX, imgY, imgZ,
                              shellLowerSq, scanOuter,
                              [&](int neighbour, double vx, double vy, double vz,
