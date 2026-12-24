@@ -18,6 +18,8 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstdint>
+#include <cstring>
 
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #include <immintrin.h>
@@ -70,7 +72,7 @@ constexpr double kRadiusGrowthFactor = 1.5;
     int span,
     double siteX, double siteY, double siteZ, double xShift, double yShift,
     double zShift, double inner2, double outer2, int *hitId, double *hitX,
-    double *hitY, double *hitZ, int hitCap) {
+    double *hitY, double *hitZ, double *hitD2, int hitCap) {
   const __m256d sx = _mm256_set1_pd(siteX - xShift);
   const __m256d sy = _mm256_set1_pd(siteY - yShift);
   const __m256d sz = _mm256_set1_pd(siteZ - zShift);
@@ -86,18 +88,18 @@ constexpr double kRadiusGrowthFactor = 1.5;
         _mm256_fmadd_pd(vx, vx, _mm256_fmadd_pd(vy, vy, _mm256_mul_pd(vz, vz)));
     const __m256d inside = _mm256_and_pd(_mm256_cmp_pd(d2, lo, _CMP_GT_OQ),
                                          _mm256_cmp_pd(d2, hi, _CMP_LE_OQ));
-    const int mask = _mm256_movemask_pd(inside);
+    int mask = _mm256_movemask_pd(inside);
     if (mask == 0) {
       continue;
     }
-    alignas(32) double lx[4], ly[4], lz[4];
+    alignas(32) double lx[4], ly[4], lz[4], ld2[4];
     _mm256_store_pd(lx, vx);
     _mm256_store_pd(ly, vy);
     _mm256_store_pd(lz, vz);
-    for (int lane = 0; lane < 4; ++lane) {
-      if ((mask & (1 << lane)) == 0) {
-        continue;
-      }
+    _mm256_store_pd(ld2, d2);
+    while (mask != 0) {
+      const int lane = __builtin_ctz(mask);
+      mask &= mask - 1;
       if (kept >= hitCap) {
         return kept;
       }
@@ -105,12 +107,132 @@ constexpr double kRadiusGrowthFactor = 1.5;
       hitX[kept] = lx[lane];
       hitY[kept] = ly[lane];
       hitZ[kept] = lz[lane];
+      hitD2[kept] = ld2[lane];
       ++kept;
     }
   }
   return kept;
 }
 
+// Four vertex plane offsets at a time, tracking max offset and clear cuts.
+// Tail lanes mirror vertex zero to avoid a scalar tail.
+[[gnu::target("avx2,fma")]] double edgeDotClassify4(
+    const double *xs, const double *ys, const double *zs, double *sides,
+    int count, double nx, double ny, double nz, double rhs, double looseTol,
+    int &seedOut, bool &anyNear) {
+  const __m256d vnx = _mm256_set1_pd(nx);
+  const __m256d vny = _mm256_set1_pd(ny);
+  const __m256d vnz = _mm256_set1_pd(nz);
+  const __m256d vrhs = _mm256_set1_pd(rhs);
+  const __m256d vpos = _mm256_set1_pd(looseTol);
+  const __m256d vneg = _mm256_set1_pd(-looseTol);
+  __m256d vmax = _mm256_set1_pd(-std::numeric_limits<double>::infinity());
+  __m256d vnear = _mm256_setzero_pd();
+  seedOut = -1;
+  for (int i = 0; i < count; i += 4) {
+    const __m256d px = _mm256_load_pd(xs + i);
+    const __m256d py = _mm256_load_pd(ys + i);
+    const __m256d pz = _mm256_load_pd(zs + i);
+    const __m256d s = _mm256_fmadd_pd(
+        vnx, px, _mm256_fmadd_pd(vny, py, _mm256_fmsub_pd(vnz, pz, vrhs)));
+    _mm256_store_pd(sides + i, s);
+    vmax = _mm256_max_pd(vmax, s);
+    const __m256d inBand = _mm256_and_pd(_mm256_cmp_pd(s, vneg, _CMP_GE_OQ),
+                                         _mm256_cmp_pd(s, vpos, _CMP_LE_OQ));
+    vnear = _mm256_or_pd(vnear, inBand);
+    if (seedOut < 0) {
+      const int outMask = _mm256_movemask_pd(_mm256_cmp_pd(s, vpos, _CMP_GT_OQ));
+      if (outMask != 0) {
+        const int idx = i + __builtin_ctz(outMask);
+        if (idx < count) {
+          seedOut = idx;
+        }
+      }
+    }
+  }
+  anyNear = _mm256_movemask_pd(vnear) != 0;
+  const __m128d hi = _mm256_extractf128_pd(vmax, 1);
+  const __m128d lo = _mm256_castpd256_pd128(vmax);
+  const __m128d m2 = _mm_max_pd(lo, hi);
+  const __m128d m1 = _mm_max_sd(m2, _mm_unpackhi_pd(m2, m2));
+  return _mm_cvtsd_f64(m1);
+}
+
+// Find the first outside vertex and clamp any on-plane vertex to zero.
+[[gnu::target("avx2,fma")]] void edgeClassify4(
+    double *sides, int count, double tolerance, int &seedOut, bool &marginal) {
+  const __m256d vpos = _mm256_set1_pd(tolerance);
+  const __m256d vneg = _mm256_set1_pd(-tolerance);
+  seedOut = -1;
+  marginal = false;
+  for (int i = 0; i < count; i += 4) {
+    const __m256d s = _mm256_load_pd(sides + i);
+    if (seedOut < 0) {
+      const int outMask = _mm256_movemask_pd(_mm256_cmp_pd(s, vpos, _CMP_GT_OQ));
+      if (outMask != 0) {
+        const int idx = i + __builtin_ctz(outMask);
+        if (idx < count) {
+          seedOut = idx;
+        }
+      }
+    }
+    const __m256d inBand = _mm256_and_pd(_mm256_cmp_pd(s, vneg, _CMP_GE_OQ),
+                                         _mm256_cmp_pd(s, vpos, _CMP_LE_OQ));
+    int margMask = _mm256_movemask_pd(inBand);
+    while (margMask != 0) {
+      const int lane = __builtin_ctz(margMask);
+      margMask &= margMask - 1;
+      const int idx = i + lane;
+      if (idx < count) {
+        sides[idx] = 0.0;
+        marginal = true;
+      }
+    }
+  }
+}
+
+// Hull bounds and enclosing radius squared over padded vertex lanes.
+[[gnu::target("avx2,fma")]] void edgeBounds4(
+    const double *xs, const double *ys, const double *zs, int count,
+    double &lo0, double &lo1, double &lo2, double &hi0, double &hi1,
+    double &hi2, double &nrad) {
+  __m256d minX = _mm256_load_pd(xs);
+  __m256d maxX = minX;
+  __m256d minY = _mm256_load_pd(ys);
+  __m256d maxY = minY;
+  __m256d minZ = _mm256_load_pd(zs);
+  __m256d maxZ = minZ;
+  __m256d maxR = _mm256_fmadd_pd(
+      minX, minX, _mm256_fmadd_pd(minY, minY, _mm256_mul_pd(minZ, minZ)));
+  for (int i = 4; i < count; i += 4) {
+    const __m256d px = _mm256_load_pd(xs + i);
+    const __m256d py = _mm256_load_pd(ys + i);
+    const __m256d pz = _mm256_load_pd(zs + i);
+    minX = _mm256_min_pd(minX, px);
+    maxX = _mm256_max_pd(maxX, px);
+    minY = _mm256_min_pd(minY, py);
+    maxY = _mm256_max_pd(maxY, py);
+    minZ = _mm256_min_pd(minZ, pz);
+    maxZ = _mm256_max_pd(maxZ, pz);
+    const __m256d r2 =
+        _mm256_fmadd_pd(px, px, _mm256_fmadd_pd(py, py, _mm256_mul_pd(pz, pz)));
+    maxR = _mm256_max_pd(maxR, r2);
+  }
+  alignas(32) double buf[4];
+  _mm256_store_pd(buf, minX);
+  lo0 = std::min(std::min(buf[0], buf[1]), std::min(buf[2], buf[3]));
+  _mm256_store_pd(buf, maxX);
+  hi0 = std::max(std::max(buf[0], buf[1]), std::max(buf[2], buf[3]));
+  _mm256_store_pd(buf, minY);
+  lo1 = std::min(std::min(buf[0], buf[1]), std::min(buf[2], buf[3]));
+  _mm256_store_pd(buf, maxY);
+  hi1 = std::max(std::max(buf[0], buf[1]), std::max(buf[2], buf[3]));
+  _mm256_store_pd(buf, minZ);
+  lo2 = std::min(std::min(buf[0], buf[1]), std::min(buf[2], buf[3]));
+  _mm256_store_pd(buf, maxZ);
+  hi2 = std::max(std::max(buf[0], buf[1]), std::max(buf[2], buf[3]));
+  _mm256_store_pd(buf, maxR);
+  nrad = std::max(std::max(buf[0], buf[1]), std::max(buf[2], buf[3]));
 // Four shell distances at a time, then the kept-cell hull.
 // The squared distance is summed as the scalar caller sums it.
 // A plane the kept cell already misses is left out of the hits.
@@ -120,7 +242,8 @@ constexpr double kRadiusGrowthFactor = 1.5;
     double siteX, double siteY, double siteZ, double xShift, double yShift,
     double zShift, double inner2, double outer2,
     const double *lower, const double *upper, double ulp,
-    int *hitId, double *hitX, double *hitY, double *hitZ, int hitCap) {
+    int *hitId, double *hitX, double *hitY, double *hitZ, double *hitD2,
+    int hitCap) {
   const __m256d sx = _mm256_set1_pd(siteX - xShift);
   const __m256d sy = _mm256_set1_pd(siteY - yShift);
   const __m256d sz = _mm256_set1_pd(siteZ - zShift);
@@ -176,10 +299,11 @@ constexpr double kRadiusGrowthFactor = 1.5;
     if (mask == 0) {
       continue;
     }
-    alignas(32) double lx[4], ly[4], lz[4];
+    alignas(32) double lx[4], ly[4], lz[4], ld[4];
     _mm256_store_pd(lx, vx);
     _mm256_store_pd(ly, vy);
     _mm256_store_pd(lz, vz);
+    _mm256_store_pd(ld, d2);
     for (int lane = 0; lane < 4; ++lane) {
       if ((mask & (1 << lane)) == 0) {
         continue;
@@ -191,6 +315,7 @@ constexpr double kRadiusGrowthFactor = 1.5;
       hitX[kept] = lx[lane];
       hitY[kept] = ly[lane];
       hitZ[kept] = lz[lane];
+      hitD2[kept] = ld[lane];
       ++kept;
     }
   }
@@ -198,60 +323,14 @@ constexpr double kRadiusGrowthFactor = 1.5;
 }
 #endif
 
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-// Four plane sides at a time.
-// The products stay separate so each side rounds as the scalar form does.
-// Returns the first outside vertex, or -1 when no vertex is outside.
-// A marginal side is stored as zero.
-[[gnu::target("avx2")]] int edgeSides4(
-    const double *x, const double *y, const double *z, double *side, int count,
-    double nx, double ny, double nz, double rhs, double tolerance,
-    bool &marginal) {
-  const __m256d vx = _mm256_set1_pd(nx);
-  const __m256d vy = _mm256_set1_pd(ny);
-  const __m256d vz = _mm256_set1_pd(nz);
-  const __m256d vr = _mm256_set1_pd(rhs);
-  const __m256d hi = _mm256_set1_pd(tolerance);
-  const __m256d lo = _mm256_set1_pd(-tolerance);
-  const __m256d zero = _mm256_setzero_pd();
-  int seedOut = -1;
-  int i = 0;
-  for (; i + 4 <= count; i += 4) {
-    const __m256d px = _mm256_mul_pd(vx, _mm256_loadu_pd(x + i));
-    const __m256d py = _mm256_mul_pd(vy, _mm256_loadu_pd(y + i));
-    const __m256d pz = _mm256_mul_pd(vz, _mm256_loadu_pd(z + i));
-    __m256d s = _mm256_sub_pd(_mm256_add_pd(_mm256_add_pd(px, py), pz), vr);
-    const int out = _mm256_movemask_pd(_mm256_cmp_pd(s, hi, _CMP_GT_OQ));
-    const __m256d mid = _mm256_and_pd(_mm256_cmp_pd(s, lo, _CMP_GE_OQ),
-                                      _mm256_cmp_pd(s, hi, _CMP_LE_OQ));
-    if (_mm256_movemask_pd(mid) != 0) {
-      marginal = true;
-      s = _mm256_blendv_pd(s, zero, mid);
-    }
-    _mm256_storeu_pd(side + i, s);
-    if (out != 0 && seedOut < 0) {
-      seedOut = i + __builtin_ctz(static_cast<unsigned>(out));
-    }
-  }
-  for (; i < count; ++i) {
-    double value = nx * x[i] + ny * y[i] + nz * z[i] - rhs;
-    if (value > tolerance) {
-      if (seedOut < 0) {
-        seedOut = i;
-      }
-    } else if (value >= -tolerance) {
-      value = 0.0;
-      marginal = true;
-    }
-    side[i] = value;
-  }
-  return seedOut;
-}
 
-bool edgeAvx2() {
-  return seams::cpu::features().avx2 && seams::cpu::simdKernelsAllowed();
-}
-#endif
+struct MeasuredFace {
+  int label = 0;
+  double area = 0.0;
+  double vol6 = 0.0;
+  int vBegin = 0;
+  int vCount = 0;
+};
 
 using Vec3 = std::array<double, 3>;
 Vec3 subtract(const Vec3 &a, const Vec3 &b) {
@@ -287,6 +366,24 @@ struct SearchBounds {
                          std::abs(normal[1] * support[1]) + std::abs(normal[2] * support[2]);
     return dot(normal, support) < rhs -
         kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() * scale;
+  }
+
+  // Bound 2 * dot(d, v) - dot(d, d) above across bin displacements and hull.
+  // A negative upper bound rules out every plane in the bin.
+  bool binMisses(double dLo0, double dHi0, double dLo1, double dHi1,
+                 double dLo2, double dHi2, double radiusSq) const {
+    auto maxOne = [](double vLo, double vHi, double a, double b) {
+      const double d0 = std::clamp(vLo, a, b);
+      const double d1 = std::clamp(vHi, a, b);
+      return std::max(d0 * (2.0 * vLo - d0), d1 * (2.0 * vHi - d1));
+    };
+    const double sum = maxOne(lower[0], upper[0], dLo0, dHi0) +
+                       maxOne(lower[1], upper[1], dLo1, dHi1) +
+                       maxOne(lower[2], upper[2], dLo2, dHi2);
+    const double far2 = std::max(dLo0 * dLo0, dHi0 * dHi0) +
+                        std::max(dLo1 * dLo1, dHi1 * dHi1) +
+                        std::max(dLo2 * dLo2, dHi2 * dHi2);
+    return sum < -1e-9 * (far2 + radiusSq);
   }
 };
 
@@ -434,24 +531,26 @@ public:
     mergeToleranceSq = mergeTolerance * mergeTolerance;
   }
 
-  void clip(const std::vector<Vec3> &displacements) {
-    order.resize(displacements.size());
-    squaredDistances.resize(displacements.size());
-    for (std::size_t k = 0; k < displacements.size(); ++k) {
+  void clip(const std::vector<Vec3> &displacements, std::size_t first = 0) {
+    const std::size_t count = displacements.size() - first;
+    order.resize(count);
+    squaredDistances.resize(count);
+    for (std::size_t k = 0; k < count; ++k) {
       order[k] = k;
-      squaredDistances[k] = dot(displacements[k], displacements[k]);
+      squaredDistances[k] =
+          dot(displacements[first + k], displacements[first + k]);
     }
     std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
       return std::tie(squaredDistances[a], a) < std::tie(squaredDistances[b], b);
     });
-    for (const auto generator : order) {
-      const double distanceSq = squaredDistances[generator];
+    for (const auto idx : order) {
+      const double distanceSq = squaredDistances[idx];
       // All remaining bisectors lie outside the cell's enclosing sphere.
       if (distanceSq > 4.0 * radiusSq) {
         break;
       }
       if (distanceSq > 0.0) {
-        cut(displacements[generator], 0.5 * distanceSq, generator);
+        cut(displacements[first + idx], 0.5 * distanceSq, first + idx);
       }
     }
   }
@@ -664,7 +763,25 @@ private:
 // those vertices. Any other marginal plane leaves the table unchanged.
 class EdgeCell {
 public:
+  EdgeCell() {
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+    const seams::cpu::Features &cpu = seams::cpu::features();
+    useAvx2 = cpu.avx2 && cpu.fma && seams::cpu::simdKernelsAllowed();
+#else
+    useAvx2 = false;
+#endif
+  }
+
   void reset(double hx, double hy, double hz) {
+    initCube(hx, hy, hz, false);
+  }
+
+  // Seed directly from the six periodic self-image planes in the first six slots.
+  void resetPeriodic(double hx, double hy, double hz) {
+    initCube(hx, hy, hz, true);
+  }
+
+  void initCube(double hx, double hy, double hz, bool periodic) {
     failed = false;
     elongated = false;
     boxClosed = false;
@@ -672,24 +789,28 @@ public:
     radiusSq = hx * hx + hy * hy + hz * hz;
     hull.lower = {-hx, -hy, -hz};
     hull.upper = {hx, hy, hz};
-    static constexpr int kCubeTo[8][3] = {
+    static constexpr std::int16_t kCubeTo[8][3] = {
         {1, 4, 2}, {3, 5, 0}, {0, 6, 3}, {2, 7, 1},
         {6, 0, 5}, {4, 1, 7}, {7, 2, 4}, {5, 3, 6},
     };
-    static constexpr int kCubeBack[8][3] = {
+    static constexpr std::int16_t kCubeBack[8][3] = {
         {2, 1, 0}, {2, 1, 0}, {2, 1, 0}, {2, 1, 0},
         {2, 1, 0}, {2, 1, 0}, {2, 1, 0}, {2, 1, 0},
+    };
+    static constexpr int kCubeFace[8][3] = {
+        {4, 2, 0}, {4, 1, 2}, {4, 0, 3}, {4, 3, 1},
+        {5, 0, 2}, {5, 2, 1}, {5, 3, 0}, {5, 1, 3},
     };
     for (int i = 0; i < 8; ++i) {
       auto &vertex = v[i];
       x[i] = (i & 1) != 0 ? hx : -hx;
       y[i] = (i & 2) != 0 ? hy : -hy;
       z[i] = (i & 4) != 0 ? hz : -hz;
-      vertex.deg = 3;
+      deg[i] = 3;
       for (int slot = 0; slot < 3; ++slot) {
         vertex.to[slot] = kCubeTo[i][slot];
         vertex.bk[slot] = kCubeBack[i][slot];
-        vertex.face[slot] = kBoxFace;
+        vertex.face[slot] = periodic ? kCubeFace[i][slot] : kBoxFace;
         seen[i][slot] = 0;
       }
     }
@@ -702,10 +823,11 @@ public:
       return false;
     }
     for (int i = 0; i < nv; ++i) {
-      if (v[i].deg < 3) {
+      const int d = deg[i];
+      if (d < 3) {
         continue;
       }
-      for (int slot = 0; slot < v[i].deg; ++slot) {
+      for (int slot = 0; slot < d; ++slot) {
         if (v[i].face[slot] == kBoxFace) {
           return true;
         }
@@ -721,7 +843,7 @@ public:
     }
     bool any = false;
     for (int i = 0; i < nv; ++i) {
-      if (v[i].deg < 3) {
+      if (deg[i] < 3) {
         continue;
       }
       any = true;
@@ -738,13 +860,13 @@ public:
   int clip(const std::vector<Vec3> &displacements, std::size_t first) {
     resumeAt = -1;
     norder = 0;
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-    avx2Sides = edgeAvx2();
-#endif
     if (failed || nv <= 0) {
       return -1;
     }
     const std::size_t count = displacements.size() - first;
+    if (count == 0) {
+      return 0;
+    }
     if (count > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
       return -1;
     }
@@ -762,19 +884,26 @@ public:
     // Inside a band the order is arbitrary.
     // A marginal plane sorts the planes still waiting.
     // The polygon mesh can then resume on a distance prefix.
-    constexpr int kBands = 64;
+    constexpr int kBands = 32;
     int bandOf[kBands + 1] = {};
     double bandMin[kBands];
     bool banded = false;
-    if (norder < kBands) {
-      // Sixteen planes are ordered by insertion.
-      // A longer list uses std::sort.
-      if (norder <= 16) {
-        sortByDistance(order.data(), norder);
-      } else {
-        std::sort(order.begin(),
-                  order.begin() + static_cast<std::ptrdiff_t>(norder));
+    if (norder <= 1) {
+      // Single plane needs no ordering.
+    } else if (norder <= 16) {
+      for (int i = 1; i < norder; ++i) {
+        const auto key = order[static_cast<std::size_t>(i)];
+        int j = i - 1;
+        while (j >= 0 && order[static_cast<std::size_t>(j)] > key) {
+          order[static_cast<std::size_t>(j + 1)] =
+              order[static_cast<std::size_t>(j)];
+          --j;
+        }
+        order[static_cast<std::size_t>(j + 1)] = key;
       }
+    } else if (norder < kBands) {
+      std::sort(order.begin(),
+                order.begin() + static_cast<std::ptrdiff_t>(norder));
     } else {
       double lo = std::numeric_limits<double>::infinity();
       double hi = 0.0;
@@ -835,76 +964,45 @@ public:
           orderScratch[static_cast<std::size_t>(cursor[band]++)] =
               order[static_cast<std::size_t>(i)];
         }
-        std::copy_n(orderScratch.begin(), sum, order.begin());
+        order.swap(orderScratch);
         norder = sum;
         banded = true;
       }
     }
-    // A round hull barely rejects a plane the vertex test would miss.
-    // A long hull does, because its box is thin one way.
-    bool filterBox = hullIsLong();
-    const auto applyPlanes = [&](int begin, int end, bool monotonic) {
-      for (int i = begin; i < end; ++i) {
-        const double distanceSq = order[static_cast<std::size_t>(i)].first;
-        if (distanceSq > 4.0 * radiusSq) {
-          if (monotonic) {
-            return 0;
-          }
-          continue;
-        }
-        if (distanceSq <= 0.0) {
-          continue;
-        }
-        const int generator = order[static_cast<std::size_t>(i)].second;
-        if (filterBox &&
-            hull.misses(displacements[static_cast<std::size_t>(generator)],
-                        distanceSq)) {
-          continue;
-        }
-        const int status =
-            cut(displacements[static_cast<std::size_t>(generator)],
-                0.5 * distanceSq, generator);
-        if (status > 0) {
-          filterBox = hullIsLong();
-        }
-        if (status == -1) {
-          if (!monotonic) {
-            std::sort(order.begin() + static_cast<std::ptrdiff_t>(i),
-                      order.begin() + static_cast<std::ptrdiff_t>(norder));
-          }
-          resumeAt = i;
-          return 1;
-        }
-        if (status < 0) {
-          failed = true;
-          return -1;
-        }
-      }
-      return 0;
-    };
+    int status = 0;
     if (banded) {
-      for (int band = 0; band < kBands; ++band) {
-        if (bandOf[band] == bandOf[band + 1]) {
-          continue;
-        }
-        if (bandMin[band] > 4.0 * radiusSq) {
-          break;
-        }
-        const int status = applyPlanes(bandOf[band], bandOf[band + 1], false);
-        if (status != 0) {
-          markFlat();
-          return status;
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+      if (useAvx2) {
+        status = applyBandsAvx2(displacements, bandOf, bandMin, kBands);
+      } else
+#endif
+      {
+        for (int band = 0; band < kBands; ++band) {
+          if (bandOf[band] == bandOf[band + 1]) {
+            continue;
+          }
+          if (bandMin[band] > 4.0 * radiusSq) {
+            break;
+          }
+          status = applyPlanesScalar(displacements, bandOf[band],
+                                     bandOf[band + 1], false);
+          if (status != 0) {
+            break;
+          }
         }
       }
     } else {
-      const int status = applyPlanes(0, norder, true);
-      if (status != 0) {
-        markFlat();
-        return status;
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+      if (useAvx2) {
+        status = applyPlanesAvx2(displacements, 0, norder, true);
+      } else
+#endif
+      {
+        status = applyPlanesScalar(displacements, 0, norder, true);
       }
     }
     markFlat();
-    return 0;
+    return status;
   }
 
   [[nodiscard]] int resumePlane() const { return resumeAt; }
@@ -924,7 +1022,7 @@ public:
     std::vector<int> map(static_cast<std::size_t>(std::max(nv, 0)), -1);
     outPoints.reserve(static_cast<std::size_t>(std::max(nv, 0)));
     for (int i = 0; i < nv; ++i) {
-      if (v[i].deg < 3) {
+      if (deg[i] < 3) {
         continue;
       }
       map[static_cast<std::size_t>(i)] = static_cast<int>(outPoints.size());
@@ -934,19 +1032,16 @@ public:
       return false;
     }
     if (++seenGen == 0) {
-      for (int i = 0; i < kMaxV; ++i) {
-        for (int slot = 0; slot < kMaxDeg; ++slot) {
-          seen[i][slot] = 0;
-        }
-      }
+      std::memset(seen, 0, sizeof(seen));
       seenGen = 1;
     }
-    const unsigned gen = seenGen;
+    const std::uint16_t gen = seenGen;
     for (int start = 0; start < nv; ++start) {
-      if (v[start].deg < 3) {
+      const int sdeg = deg[start];
+      if (sdeg < 3) {
         continue;
       }
-      for (int slot = 0; slot < v[start].deg; ++slot) {
+      for (int slot = 0; slot < sdeg; ++slot) {
         if (v[start].to[slot] < 0 || seen[start][slot] == gen) {
           continue;
         }
@@ -956,19 +1051,19 @@ public:
         const int limit = nv + 2;
         bool broken = false;
         do {
-          if (count >= limit || v[vertex].deg < 3 || seen[vertex][edge] == gen) {
+          if (count >= limit || deg[vertex] < 3 || seen[vertex][edge] == gen) {
             broken = true;
             break;
           }
           seen[vertex][edge] = gen;
-          poly[count++] = vertex;
+          poly[count++] = static_cast<std::uint8_t>(vertex);
           const int next = v[vertex].to[edge];
           const int back = v[vertex].bk[edge];
-          if (next < 0 || next >= nv || back < 0 || back >= v[next].deg) {
+          if (next < 0 || next >= nv || back < 0 || back >= deg[next]) {
             broken = true;
             break;
           }
-          edge = cycle(back, v[next].deg);
+          edge = cycle(back, deg[next]);
           vertex = next;
         } while (vertex != start);
         if (broken || count < 3) {
@@ -990,23 +1085,24 @@ public:
     return rings.size() >= 4 && rings.size() == generators.size();
   }
 
-  double measure(std::vector<double> &areas, std::vector<std::vector<Vec3>> *vertices) const {
-    std::fill(areas.begin(), areas.end(), 0.0);
+  double measureFaces(std::vector<MeasuredFace> &outFaces,
+                      std::vector<Vec3> &outVerts, bool emitVertices) const {
+    outFaces.clear();
+    if (emitVertices) {
+      outVerts.clear();
+    }
     double total = 0.0;
     if (++seenGen == 0) {
-      for (int i = 0; i < kMaxV; ++i) {
-        for (int slot = 0; slot < kMaxDeg; ++slot) {
-          seen[i][slot] = 0;
-        }
-      }
+      std::memset(seen, 0, sizeof(seen));
       seenGen = 1;
     }
-    const unsigned gen = seenGen;
+    const std::uint16_t gen = seenGen;
     for (int start = 0; start < nv; ++start) {
-      if (v[start].deg < 3) {
+      const int sdeg = deg[start];
+      if (sdeg < 3) {
         continue;
       }
-      for (int slot = 0; slot < v[start].deg; ++slot) {
+      for (int slot = 0; slot < sdeg; ++slot) {
         if (v[start].to[slot] < 0 || seen[start][slot] == gen) {
           continue;
         }
@@ -1016,19 +1112,99 @@ public:
         int count = 0;
         const int limit = nv + 2;
         do {
-          if (count >= limit || v[vertex].deg < 3 || seen[vertex][edge] == gen) {
+          if (count >= limit || deg[vertex] < 3 || seen[vertex][edge] == gen) {
             count = -1;
             break;
           }
           seen[vertex][edge] = gen;
-          poly[count++] = vertex;
+          poly[count++] = static_cast<std::uint8_t>(vertex);
           const int next = v[vertex].to[edge];
           const int back = v[vertex].bk[edge];
-          if (next < 0 || next >= nv || back < 0 || back >= v[next].deg) {
+          if (next < 0 || next >= nv || back < 0 || back >= deg[next]) {
             count = -1;
             break;
           }
-          edge = cycle(back, v[next].deg);
+          edge = cycle(back, deg[next]);
+          vertex = next;
+        } while (vertex != start);
+        if (count < 3 || label < 0) {
+          continue;
+        }
+        const int origin = poly[0];
+        const double ox = x[origin];
+        const double oy = y[origin];
+        const double oz = z[origin];
+        double ax = 0.0;
+        double ay = 0.0;
+        double az = 0.0;
+        for (int k = 2; k < count; ++k) {
+          const int b = poly[k - 1];
+          const int c = poly[k];
+          const double abx = x[b] - ox;
+          const double aby = y[b] - oy;
+          const double abz = z[b] - oz;
+          const double acx = x[c] - ox;
+          const double acy = y[c] - oy;
+          const double acz = z[c] - oz;
+          ax += aby * acz - abz * acy;
+          ay += abz * acx - abx * acz;
+          az += abx * acy - aby * acx;
+        }
+        const double faceArea = 0.5 * std::sqrt(ax * ax + ay * ay + az * az);
+        const double vol6 = std::abs(ax * ox + ay * oy + az * oz);
+        total += faceArea;
+        int vBegin = 0;
+        if (emitVertices) {
+          vBegin = static_cast<int>(outVerts.size());
+          outVerts.resize(static_cast<std::size_t>(vBegin + count));
+          Vec3 *dst = outVerts.data() + vBegin;
+          for (int k = count - 1; k >= 0; --k) {
+            const int pt = poly[k];
+            *dst++ = {-x[pt], -y[pt], -z[pt]};
+          }
+        }
+        outFaces.push_back({label, faceArea, vol6, vBegin, emitVertices ? count : 0});
+      }
+    }
+    return total;
+  }
+
+  double measure(std::vector<double> &areas, std::vector<std::vector<Vec3>> *vertices) const {
+    std::fill(areas.begin(), areas.end(), 0.0);
+    double total = 0.0;
+    if (++seenGen == 0) {
+      std::memset(seen, 0, sizeof(seen));
+      seenGen = 1;
+    }
+    const std::uint16_t gen = seenGen;
+    for (int start = 0; start < nv; ++start) {
+      const int sdeg = deg[start];
+      if (sdeg < 3) {
+        continue;
+      }
+      for (int slot = 0; slot < sdeg; ++slot) {
+        if (v[start].to[slot] < 0 || seen[start][slot] == gen) {
+          continue;
+        }
+        const int label = v[start].face[slot];
+        int vertex = start;
+        int edge = slot;
+        int count = 0;
+        const int limit = nv + 2;
+        do {
+          if (count >= limit || deg[vertex] < 3 || seen[vertex][edge] == gen) {
+            count = -1;
+            break;
+          }
+          seen[vertex][edge] = gen;
+          poly[count++] = static_cast<std::uint8_t>(vertex);
+          const int next = v[vertex].to[edge];
+          const int back = v[vertex].bk[edge];
+          if (next < 0 || next >= nv || back < 0 || back >= deg[next]) {
+            count = -1;
+            break;
+          }
+          edge = cycle(back, deg[next]);
           vertex = next;
         } while (vertex != start);
         if (count < 3 || label < 0 ||
@@ -1067,19 +1243,16 @@ public:
   template <typename Visit>
   void generators(Visit visitor) const {
     if (++seenGen == 0) {
-      for (int i = 0; i < kMaxV; ++i) {
-        for (int slot = 0; slot < kMaxDeg; ++slot) {
-          seen[i][slot] = 0;
-        }
-      }
+      std::memset(seen, 0, sizeof(seen));
       seenGen = 1;
     }
-    const unsigned gen = seenGen;
+    const std::uint16_t gen = seenGen;
     for (int start = 0; start < nv; ++start) {
-      if (v[start].deg < 3) {
+      const int sdeg = deg[start];
+      if (sdeg < 3) {
         continue;
       }
-      for (int slot = 0; slot < v[start].deg; ++slot) {
+      for (int slot = 0; slot < sdeg; ++slot) {
         if (v[start].to[slot] < 0 || seen[start][slot] == gen) {
           continue;
         }
@@ -1091,10 +1264,10 @@ public:
           seen[vertex][edge] = gen;
           const int next = v[vertex].to[edge];
           const int back = v[vertex].bk[edge];
-          if (next < 0 || next >= nv || back < 0 || back >= v[next].deg || ++guard > nv + 2) {
+          if (next < 0 || next >= nv || back < 0 || back >= deg[next] || ++guard > nv + 2) {
             break;
           }
-          edge = cycle(back, v[next].deg);
+          edge = cycle(back, deg[next]);
           vertex = next;
         } while (vertex != start);
         if (label >= 0) {
@@ -1111,24 +1284,29 @@ private:
   // A higher degree hands the cell to the polygon mesh.
   static constexpr int kMaxDeg = 4;
   static constexpr int kBoxFace = -1;
-  struct Vertex {
-    int to[kMaxDeg]{};
-    int bk[kMaxDeg]{};
+  struct alignas(32) Vertex {
+    std::int16_t to[kMaxDeg]{};
+    std::int16_t bk[kMaxDeg]{};
     int face[kMaxDeg]{};
-    int deg = 0;
   };
+  static_assert(sizeof(Vertex) == 32);
 
-  static int cycle(int slot, int deg) { return slot + 1 == deg ? 0 : slot + 1; }
+  static int cycle(int slot, int degree) { return slot + 1 == degree ? 0 : slot + 1; }
 
-  // Distance is the first key and the plane index is the second.
-  static void sortByDistance(std::pair<double, int> *first, int count) {
-    for (int i = 1; i < count; ++i) {
-      const auto key = first[i];
-      int hole = i;
-      while (hole > 0 && key < first[hole - 1]) {
-        first[hole] = first[hole - 1];
-        --hole;
-      }
+  void padTail() {
+    if (nv <= 0) {
+      return;
+    }
+    const int padded = (nv + 3) & ~3;
+    const double x0 = x[0];
+    const double y0 = y[0];
+    const double z0 = z[0];
+    for (int i = nv; i < padded; ++i) {
+      x[i] = x0;
+      y[i] = y0;
+      z[i] = z0;
+    }
+  }
       first[hole] = key;
     }
   }
@@ -1151,7 +1329,7 @@ private:
     double hi1 = 0.0;
     double hi2 = 0.0;
     for (int i = 0; i < nv; ++i) {
-      if (v[i].deg < 3) {
+      if (deg[i] < 3) {
         continue;
       }
       const double px = x[i];
@@ -1178,48 +1356,7 @@ private:
     elongated = hullIsLong();
   }
 
-  int cut(const Vec3 &normal, double rhs, int generator) {
-    const double tolerance = kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() *
-                             (rhs + std::sqrt(2.0 * rhs * radiusSq));
-    bool outside = false;
-    bool marginal = false;
-    int seedOut = -1;
-    const int oldCount = nv;
-    const double nx = normal[0];
-    const double ny = normal[1];
-    const double nz = normal[2];
-    // Live vertices occupy 0..nv after every successful cut, so this dot
-    // product has no holes and no per-vertex call.
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-    if (avx2Sides) {
-      seedOut = edgeSides4(x, y, z, side, oldCount, nx, ny, nz, rhs, tolerance, marginal);
-      outside = seedOut >= 0;
-    } else
-#endif
-    {
-#pragma omp simd
-      for (int i = 0; i < oldCount; ++i) {
-        side[i] = nx * x[i] + ny * y[i] + nz * z[i] - rhs;
-      }
-      for (int i = 0; i < oldCount; ++i) {
-        const double value = side[i];
-        if (value > tolerance) {
-          outside = true;
-          if (seedOut < 0) {
-            seedOut = i;
-          }
-        } else if (value >= -tolerance) {
-          side[i] = 0.0;
-          marginal = true;
-        }
-      }
-    }
-    if (!outside) {
-      if (marginal && hasBoxFace()) {
-        claimSeedFaces(generator, oldCount);
-      }
-      return 0;
-    }
+  int applyCap(int generator, int oldCount, int seedOut, bool marginal) {
     // One vertex on the plane, with a single outside edge, stays in this
     // table. A plane through several vertices is sealed on those vertices.
     // Any other marginal plane is left untouched for the polygon mesh.
@@ -1240,9 +1377,6 @@ private:
     } else if (!buildCap(generator, oldCount, seedOut)) {
       return -2;
     }
-    // Outside vertices stay marked on side[].
-    // The pack drops them and refreshes the hull together.
-    compact(oldCount);
     return 1;
   }
 
@@ -1250,10 +1384,10 @@ private:
   // The seeding tag would otherwise keep the cell open.
   void claimSeedFaces(int generator, int oldCount) {
     for (int start = 0; start < oldCount; ++start) {
-      if (v[start].deg < 3) {
+      if (deg[start] < 3) {
         continue;
       }
-      for (int slot = 0; slot < v[start].deg; ++slot) {
+      for (int slot = 0; slot < deg[start]; ++slot) {
         if (v[start].face[slot] != kBoxFace || v[start].to[slot] < 0) {
           continue;
         }
@@ -1262,7 +1396,7 @@ private:
         bool onPlane = true;
         int count = 0;
         do {
-          if (count > oldCount + 2 || v[vertex].deg < 3) {
+          if (count > oldCount + 2 || deg[vertex] < 3) {
             onPlane = false;
             break;
           }
@@ -1273,11 +1407,11 @@ private:
           const int next = v[vertex].to[edge];
           const int back = v[vertex].bk[edge];
           if (next < 0 || next >= oldCount || back < 0 ||
-              back >= v[next].deg) {
+              back >= deg[next]) {
             onPlane = false;
             break;
           }
-          edge = cycle(back, v[next].deg);
+          edge = cycle(back, deg[next]);
           vertex = next;
           ++count;
         } while (vertex != start || edge != slot);
@@ -1291,7 +1425,7 @@ private:
           v[vertex].face[edge] = generator;
           const int next = v[vertex].to[edge];
           const int back = v[vertex].bk[edge];
-          edge = cycle(back, v[next].deg);
+          edge = cycle(back, deg[next]);
           vertex = next;
           ++walked;
         } while ((vertex != start || edge != slot) && walked <= oldCount + 2);
@@ -1299,38 +1433,27 @@ private:
     }
   }
 
-  // Move the tail into each deleted slot.
-  // The back pointer names the edge that still refers to the moved vertex.
-  // The other vertices stay put.
-  // The radius is the farthest survivor of that same pass.
-  void compact(int classified) {
+  // Move the tail into each deleted slot and pad tail lanes for vector loads.
+  void compactTopology(int classified) {
     const auto gone = [&](int i) {
-      return v[i].deg < 3 || (i < classified && side[i] > 0.0);
-    };
-    double nrad = 0.0;
-    bool any = false;
-    const auto keep = [&](int i) {
-      const double r2 = x[i] * x[i] + y[i] * y[i] + z[i] * z[i];
-      if (!any || r2 > nrad) {
-        nrad = r2;
-      }
-      any = true;
+      return deg[i] < 3 || (i < classified && side[i] > 0.0);
     };
     int hole = 0;
-    while (hole < nv) {
+    while (hole < classified && hole < nv) {
       if (!gone(hole)) {
-        keep(hole);
         ++hole;
         continue;
       }
       while (nv > hole && gone(nv - 1)) {
+        deg[nv - 1] = 0;
         --nv;
       }
       if (hole == nv) {
         break;
       }
       const int last = nv - 1;
-      for (int slot = 0; slot < v[last].deg; ++slot) {
+      const int d = deg[last];
+      for (int slot = 0; slot < d; ++slot) {
         const int other = v[last].to[slot];
         const int back = v[last].bk[slot];
         if (other < 0 || other >= last || back < 0 || back >= kMaxDeg ||
@@ -1338,19 +1461,270 @@ private:
           v[last].to[slot] = -1;
           continue;
         }
-        v[other].to[back] = hole;
+        v[other].to[back] = static_cast<std::int16_t>(hole);
       }
       v[hole] = v[last];
+      deg[hole] = static_cast<std::uint8_t>(d);
       x[hole] = x[last];
       y[hole] = y[last];
       z[hole] = z[last];
       side[hole] = last < classified ? side[last] : -1.0;
-      v[last].deg = 0;
+      deg[last] = 0;
       --nv;
-      keep(hole);
       ++hole;
     }
-    radiusSq = any ? nrad : 0.0;
+    if (nv > 0) {
+      padTail();
+    }
+  }
+
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+  [[gnu::target("avx2,fma")]] int applyBandsAvx2(
+      const std::vector<Vec3> &displacements, const int *bandOf,
+      const double *bandMin, int numBands) {
+    for (int band = 0; band < numBands; ++band) {
+      const int begin = bandOf[band];
+      const int end = bandOf[band + 1];
+      if (begin == end) {
+        continue;
+      }
+      if (bandMin[band] > 4.0 * radiusSq) {
+        break;
+      }
+      const int status =
+          applyPlanesAvx2(displacements, begin, end, false);
+      if (status != 0) {
+        return status;
+      }
+    }
+    return 0;
+  }
+
+  [[gnu::target("avx2,fma")]] int applyPlanesAvx2(
+      const std::vector<Vec3> &displacements, int begin, int end,
+      bool monotonic) {
+    constexpr double kTolEps =
+        kPlaneComparisonUlps * std::numeric_limits<double>::epsilon();
+    for (int i = begin; i < end; ++i) {
+      const double distanceSq = order[static_cast<std::size_t>(i)].first;
+      if (distanceSq > 4.0 * radiusSq) {
+        if (monotonic) {
+          return 0;
+        }
+        continue;
+      }
+      if (distanceSq <= 0.0) {
+        continue;
+      }
+      const int generator = order[static_cast<std::size_t>(i)].second;
+      const Vec3 &normal = displacements[static_cast<std::size_t>(generator)];
+      const double rhs = 0.5 * distanceSq;
+      const double sup =
+          normal[0] * (normal[0] >= 0.0 ? hull.upper[0] : hull.lower[0]) +
+          normal[1] * (normal[1] >= 0.0 ? hull.upper[1] : hull.lower[1]) +
+          normal[2] * (normal[2] >= 0.0 ? hull.upper[2] : hull.lower[2]);
+      if (sup < rhs - kTolEps * (3.0 * rhs + 2.0 * radiusSq)) {
+        continue;
+      }
+      const int oldCount = nv;
+      const double looseTol = kTolEps * (2.0 * rhs + radiusSq);
+      int seedOut = -1;
+      bool anyNear = false;
+      const double maxSide =
+          edgeDotClassify4(x, y, z, side, oldCount, normal[0], normal[1],
+                           normal[2], rhs, looseTol, seedOut, anyNear);
+      if (maxSide <= 0.0) {
+        if (anyNear && hasBoxFace()) {
+          const double tolerance =
+              kTolEps * (rhs + std::sqrt(2.0 * rhs * radiusSq));
+          bool marginal = false;
+          int unused = -1;
+          edgeClassify4(side, oldCount, tolerance, unused, marginal);
+          if (marginal) {
+            claimSeedFaces(generator, oldCount);
+          }
+        }
+        continue;
+      }
+      bool marginal = false;
+      if (anyNear || seedOut < 0 || maxSide <= looseTol) {
+        const double tolerance =
+            kTolEps * (rhs + std::sqrt(2.0 * rhs * radiusSq));
+        if (maxSide <= tolerance) {
+          edgeClassify4(side, oldCount, tolerance, seedOut, marginal);
+          if (marginal && hasBoxFace()) {
+            claimSeedFaces(generator, oldCount);
+          }
+          continue;
+        }
+        edgeClassify4(side, oldCount, tolerance, seedOut, marginal);
+        if (seedOut < 0) {
+          if (marginal && hasBoxFace()) {
+            claimSeedFaces(generator, oldCount);
+          }
+          continue;
+        }
+      }
+      const int status = applyCap(generator, oldCount, seedOut, marginal);
+      if (status == -1) {
+        if (!monotonic) {
+          std::sort(order.begin() + static_cast<std::ptrdiff_t>(i),
+                    order.begin() + static_cast<std::ptrdiff_t>(norder));
+        }
+        resumeAt = i;
+        return 1;
+      }
+      if (status < 0) {
+        failed = true;
+        return -1;
+      }
+      compactTopology(oldCount);
+      if (nv <= 0) {
+        radiusSq = 0.0;
+      } else {
+        double lo0, lo1, lo2, hi0, hi1, hi2, nrad;
+        edgeBounds4(x, y, z, nv, lo0, lo1, lo2, hi0, hi1, hi2, nrad);
+        hull.lower = {lo0, lo1, lo2};
+        hull.upper = {hi0, hi1, hi2};
+        radiusSq = nrad;
+      }
+    }
+    return 0;
+  }
+#endif
+
+  int applyPlanesScalar(const std::vector<Vec3> &displacements, int begin,
+                        int end, bool monotonic) {
+    constexpr double kTolEps =
+        kPlaneComparisonUlps * std::numeric_limits<double>::epsilon();
+    for (int i = begin; i < end; ++i) {
+      const double distanceSq = order[static_cast<std::size_t>(i)].first;
+      if (distanceSq > 4.0 * radiusSq) {
+        if (monotonic) {
+          return 0;
+        }
+        continue;
+      }
+      if (distanceSq <= 0.0) {
+        continue;
+      }
+      const int generator = order[static_cast<std::size_t>(i)].second;
+      const Vec3 &normal = displacements[static_cast<std::size_t>(generator)];
+      const double rhs = 0.5 * distanceSq;
+      const double sup =
+          normal[0] * (normal[0] >= 0.0 ? hull.upper[0] : hull.lower[0]) +
+          normal[1] * (normal[1] >= 0.0 ? hull.upper[1] : hull.lower[1]) +
+          normal[2] * (normal[2] >= 0.0 ? hull.upper[2] : hull.lower[2]);
+      if (sup < rhs - kTolEps * (3.0 * rhs + 2.0 * radiusSq)) {
+        continue;
+      }
+      const int oldCount = nv;
+      const double nx = normal[0];
+      const double ny = normal[1];
+      const double nz = normal[2];
+      double maxSide = -std::numeric_limits<double>::infinity();
+      for (int k = 0; k < oldCount; ++k) {
+        const double s = nx * x[k] + ny * y[k] + nz * z[k] - rhs;
+        side[k] = s;
+        if (s > maxSide) {
+          maxSide = s;
+        }
+      }
+      if (maxSide <= 0.0) {
+        if (hasBoxFace()) {
+          const double tolerance =
+              kTolEps * (rhs + std::sqrt(2.0 * rhs * radiusSq));
+          bool marginal = false;
+          for (int k = 0; k < oldCount; ++k) {
+            if (side[k] >= -tolerance) {
+              side[k] = 0.0;
+              marginal = true;
+            }
+          }
+          if (marginal) {
+            claimSeedFaces(generator, oldCount);
+          }
+        }
+        continue;
+      }
+      const double tolerance =
+          kTolEps * (rhs + std::sqrt(2.0 * rhs * radiusSq));
+      if (maxSide <= tolerance) {
+        if (hasBoxFace()) {
+          bool marginal = false;
+          for (int k = 0; k < oldCount; ++k) {
+            if (side[k] >= -tolerance) {
+              side[k] = 0.0;
+              marginal = true;
+            }
+          }
+          if (marginal) {
+            claimSeedFaces(generator, oldCount);
+          }
+        }
+        continue;
+      }
+      int seedOut = -1;
+      bool marginal = false;
+      for (int k = 0; k < oldCount; ++k) {
+        const double value = side[k];
+        if (value > tolerance) {
+          if (seedOut < 0) {
+            seedOut = k;
+          }
+        } else if (value >= -tolerance) {
+          side[k] = 0.0;
+          marginal = true;
+        }
+      }
+      if (seedOut < 0) {
+        if (marginal && hasBoxFace()) {
+          claimSeedFaces(generator, oldCount);
+        }
+        continue;
+      }
+      const int status = applyCap(generator, oldCount, seedOut, marginal);
+      if (status == -1) {
+        if (!monotonic) {
+          std::sort(order.begin() + static_cast<std::ptrdiff_t>(i),
+                    order.begin() + static_cast<std::ptrdiff_t>(norder));
+        }
+        resumeAt = i;
+        return 1;
+      }
+      if (status < 0) {
+        failed = true;
+        return -1;
+      }
+      compactTopology(oldCount);
+      if (nv <= 0) {
+        radiusSq = 0.0;
+      } else {
+        double lo0 = x[0];
+        double hi0 = lo0;
+        double lo1 = y[0];
+        double hi1 = lo1;
+        double lo2 = z[0];
+        double hi2 = lo2;
+        double nrad = lo0 * lo0 + lo1 * lo1 + lo2 * lo2;
+        for (int k = 1; k < nv; ++k) {
+          const double px = x[k];
+          const double py = y[k];
+          const double pz = z[k];
+          lo0 = std::min(lo0, px);
+          lo1 = std::min(lo1, py);
+          lo2 = std::min(lo2, pz);
+          hi0 = std::max(hi0, px);
+          hi1 = std::max(hi1, py);
+          hi2 = std::max(hi2, pz);
+          nrad = std::max(nrad, px * px + py * py + pz * pz);
+        }
+        hull.lower = {lo0, lo1, lo2};
+        hull.upper = {hi0, hi1, hi2};
+        radiusSq = nrad;
+      }
+    }
+    return 0;
   }
 
   // True when the only vertex on the plane has a single outside neighbour.
@@ -1358,10 +1732,10 @@ private:
   bool onPlaneCorner(int oldCount) const {
     int found = -1;
     for (int i = 0; i < oldCount; ++i) {
-      if (v[i].deg < 3 || side[i] != 0.0) {
+      if (deg[i] < 3 || side[i] != 0.0) {
         continue;
       }
-      if (found >= 0 || v[i].deg != 3) {
+      if (found >= 0 || deg[i] != 3) {
         return false;
       }
       found = i;
@@ -1370,9 +1744,9 @@ private:
       return false;
     }
     int nOut = 0;
-    for (int slot = 0; slot < v[found].deg; ++slot) {
+    for (int slot = 0; slot < deg[found]; ++slot) {
       const int other = v[found].to[slot];
-      if (other < 0 || other >= oldCount || v[other].deg < 3) {
+      if (other < 0 || other >= oldCount || deg[other] < 3) {
         return false;
       }
       if (side[other] > 0.0) {
@@ -1387,11 +1761,11 @@ private:
   // Insert a free slot immediately after `at` and keep neighbour back-slots.
   bool insertSlotAfter(int index, int at) {
     auto &vertex = v[index];
-    const int deg = vertex.deg;
-    if (at < 0 || at >= deg || deg + 1 > kMaxDeg) {
+    const int curDeg = deg[index];
+    if (at < 0 || at >= curDeg || curDeg + 1 > kMaxDeg) {
       return false;
     }
-    for (int slot = deg; slot > at + 1; --slot) {
+    for (int slot = curDeg; slot > at + 1; --slot) {
       vertex.to[slot] = vertex.to[slot - 1];
       vertex.bk[slot] = vertex.bk[slot - 1];
       vertex.face[slot] = vertex.face[slot - 1];
@@ -1399,14 +1773,14 @@ private:
     vertex.to[at + 1] = -1;
     vertex.bk[at + 1] = -1;
     vertex.face[at + 1] = -1;
-    vertex.deg = deg + 1;
-    for (int slot = at + 2; slot < vertex.deg; ++slot) {
+    deg[index] = static_cast<std::uint8_t>(curDeg + 1);
+    for (int slot = at + 2; slot < deg[index]; ++slot) {
       const int other = vertex.to[slot];
       const int rev = vertex.bk[slot];
-      if (other < 0 || other >= kMaxV || rev < 0 || rev >= v[other].deg) {
+      if (other < 0 || other >= kMaxV || rev < 0 || rev >= deg[other]) {
         return false;
       }
-      v[other].bk[rev] = slot;
+      v[other].bk[rev] = static_cast<std::int16_t>(slot);
     }
     return true;
   }
@@ -1416,13 +1790,13 @@ private:
   int sealOnPlane(int generator, int oldCount) {
     int onPlaneWithOut = 0;
     for (int i = 0; i < oldCount; ++i) {
-      if (v[i].deg < 3 || side[i] != 0.0) {
+      if (deg[i] < 3 || side[i] != 0.0) {
         continue;
       }
       int nOut = 0;
-      for (int slot = 0; slot < v[i].deg; ++slot) {
+      for (int slot = 0; slot < deg[i]; ++slot) {
         const int other = v[i].to[slot];
-        if (other < 0 || other >= oldCount || v[other].deg < 3) {
+        if (other < 0 || other >= oldCount || deg[other] < 3) {
           return 0;
         }
         if (side[other] > 0.0) {
@@ -1431,7 +1805,7 @@ private:
           return 0;
         }
       }
-      if (nOut > 1 || (nOut == 1 && v[i].deg + 1 > kMaxDeg)) {
+      if (nOut > 1 || (nOut == 1 && deg[i] + 1 > kMaxDeg)) {
         return 0;
       }
       if (nOut == 1) {
@@ -1446,12 +1820,12 @@ private:
     int outV = -1;
     int outS = -1;
     for (int i = 0; i < oldCount && inV < 0; ++i) {
-      if (v[i].deg < 3 || side[i] != 0.0) {
+      if (deg[i] < 3 || side[i] != 0.0) {
         continue;
       }
-      for (int slot = 0; slot < v[i].deg; ++slot) {
+      for (int slot = 0; slot < deg[i]; ++slot) {
         const int other = v[i].to[slot];
-        if (other >= 0 && other < oldCount && v[other].deg >= 3 && side[other] > 0.0) {
+        if (other >= 0 && other < oldCount && deg[other] >= 3 && side[other] > 0.0) {
           inV = i;
           inS = slot;
           outV = other;
@@ -1460,7 +1834,7 @@ private:
         }
       }
     }
-    if (inV < 0 || outS < 0 || outS >= v[outV].deg || v[outV].to[outS] != inV) {
+    if (inV < 0 || outS < 0 || outS >= deg[outV] || v[outV].to[outS] != inV) {
       return 0;
     }
     if (!insertSlotAfter(inV, inS)) {
@@ -1469,7 +1843,7 @@ private:
     const int closeSlot = inS + 1;
     v[outV].to[outS] = -1;
     int cs = inS;
-    int qs = cycle(outS, v[outV].deg);
+    int qs = cycle(outS, deg[outV]);
     int qp = outV;
     int cp = inV;
     int sealedOnPlane = 1;
@@ -1482,10 +1856,10 @@ private:
       const double nextSide = side[next];
       if (nextSide > 0.0) {
         const int back = v[qp].bk[qs];
-        if (back < 0 || back >= v[next].deg) {
+        if (back < 0 || back >= deg[next]) {
           return -1;
         }
-        qs = cycle(back, v[next].deg);
+        qs = cycle(back, deg[next]);
         qp = next;
         continue;
       }
@@ -1494,20 +1868,20 @@ private:
           return -1;
         }
         const int back = v[qp].bk[qs];
-        if (back < 0 || back >= v[next].deg || v[next].to[back] != qp ||
+        if (back < 0 || back >= deg[next] || v[next].to[back] != qp ||
             !insertSlotAfter(next, back)) {
           return -1;
         }
-        v[cp].to[cs] = next;
-        v[cp].bk[cs] = back + 1;
-        v[next].to[back + 1] = cp;
-        v[next].bk[back + 1] = cs;
+        v[cp].to[cs] = static_cast<std::int16_t>(next);
+        v[cp].bk[cs] = static_cast<std::int16_t>(back + 1);
+        v[next].to[back + 1] = static_cast<std::int16_t>(cp);
+        v[next].bk[back + 1] = static_cast<std::int16_t>(cs);
         v[next].face[back + 1] = generator;
         v[qp].to[qs] = -1;
         ++sealedOnPlane;
         cp = next;
         cs = back;
-        qs = cycle(qs, v[qp].deg);
+        qs = cycle(qs, deg[qp]);
         continue;
       }
       if (nv >= kMaxV) {
@@ -1515,30 +1889,30 @@ private:
       }
       const int neu = nv++;
       const int back = v[qp].bk[qs];
-      if (back < 0 || back >= v[next].deg ||
+      if (back < 0 || back >= deg[next] ||
           !place(neu, next, qp, generator, v[qp].face[qs], v[next].face[back])) {
         return -1;
       }
-      v[neu].to[0] = cp;
-      v[neu].bk[0] = cs;
-      v[neu].to[1] = next;
-      v[neu].bk[1] = back;
-      v[next].to[back] = neu;
+      v[neu].to[0] = static_cast<std::int16_t>(cp);
+      v[neu].bk[0] = static_cast<std::int16_t>(cs);
+      v[neu].to[1] = static_cast<std::int16_t>(next);
+      v[neu].bk[1] = static_cast<std::int16_t>(back);
+      v[next].to[back] = static_cast<std::int16_t>(neu);
       v[next].bk[back] = 1;
-      v[cp].to[cs] = neu;
+      v[cp].to[cs] = static_cast<std::int16_t>(neu);
       v[cp].bk[cs] = 0;
       v[qp].to[qs] = -1;
-      qs = cycle(qs, v[qp].deg);
+      qs = cycle(qs, deg[qp]);
       cp = neu;
       cs = 2;
     }
     if (qp != outV || qs != outS || sealedOnPlane != onPlaneWithOut) {
       return -1;
     }
-    v[cp].to[cs] = inV;
-    v[cp].bk[cs] = closeSlot;
-    v[inV].to[closeSlot] = cp;
-    v[inV].bk[closeSlot] = cs;
+    v[cp].to[cs] = static_cast<std::int16_t>(inV);
+    v[cp].bk[cs] = static_cast<std::int16_t>(closeSlot);
+    v[inV].to[closeSlot] = static_cast<std::int16_t>(cp);
+    v[inV].bk[closeSlot] = static_cast<std::int16_t>(cs);
     v[inV].face[closeSlot] = generator;
     // A convex cut meets the mesh in one cycle.
     // Reaching this return means that cycle collected every outside edge.
@@ -1553,16 +1927,17 @@ private:
     // One outside vertex is enough to find the cut.
     // Its inside neighbour is an edge of the cap.
     if (seedOutside >= 0 && seedOutside < oldCount &&
-        v[seedOutside].deg >= 3 && side[seedOutside] > 0.0) {
+        deg[seedOutside] >= 3 && side[seedOutside] > 0.0) {
       const Vertex &out = v[seedOutside];
-      for (int slot = 0; slot < out.deg; ++slot) {
+      const int outDeg = deg[seedOutside];
+      for (int slot = 0; slot < outDeg; ++slot) {
         const int other = out.to[slot];
-        if (other < 0 || other >= oldCount || v[other].deg < 3 ||
+        if (other < 0 || other >= oldCount || deg[other] < 3 ||
             side[other] >= 0.0) {
           continue;
         }
         const int back = out.bk[slot];
-        if (back < 0 || back >= v[other].deg ||
+        if (back < 0 || back >= deg[other] ||
             v[other].to[back] != seedOutside) {
           continue;
         }
@@ -1574,10 +1949,11 @@ private:
       }
     }
     for (int i = 0; i < oldCount && inV < 0; ++i) {
-      if (v[i].deg < 3 || side[i] >= 0.0) {
+      const int d = deg[i];
+      if (d < 3 || side[i] >= 0.0) {
         continue;
       }
-      for (int slot = 0; slot < v[i].deg; ++slot) {
+      for (int slot = 0; slot < d; ++slot) {
         const int other = v[i].to[slot];
         if (other >= 0 && other < oldCount && side[other] > 0.0) {
           inV = i;
@@ -1588,7 +1964,7 @@ private:
         }
       }
     }
-    if (inV < 0 || outS < 0 || outS >= v[outV].deg || nv >= kMaxV) {
+    if (inV < 0 || outS < 0 || outS >= deg[outV] || nv >= kMaxV) {
       return false;
     }
     const int first = nv++;
@@ -1596,12 +1972,12 @@ private:
       return false;
     }
     v[outV].to[outS] = -1;
-    v[inV].to[inS] = first;
+    v[inV].to[inS] = static_cast<std::int16_t>(first);
     v[inV].bk[inS] = 1;
-    v[first].to[1] = inV;
-    v[first].bk[1] = inS;
+    v[first].to[1] = static_cast<std::int16_t>(inV);
+    v[first].bk[1] = static_cast<std::int16_t>(inS);
     int cs = 2;
-    int qs = cycle(outS, v[outV].deg);
+    int qs = cycle(outS, deg[outV]);
     int qp = outV;
     int cp = first;
     int guard = 0;
@@ -1613,28 +1989,28 @@ private:
       const double nextSide = side[next];
       if (nextSide > 0.0) {
         const int back = v[qp].bk[qs];
-        if (back < 0 || back >= v[next].deg) {
+        if (back < 0 || back >= deg[next]) {
           return false;
         }
-        qs = cycle(back, v[next].deg);
+        qs = cycle(back, deg[next]);
         qp = next;
         continue;
       }
       if (nextSide == 0.0) {
         const int back = v[qp].bk[qs];
-        if (back < 0 || back >= v[next].deg || v[next].to[back] != qp ||
+        if (back < 0 || back >= deg[next] || v[next].to[back] != qp ||
             !insertSlotAfter(next, back)) {
           return false;
         }
-        v[cp].to[cs] = next;
-        v[cp].bk[cs] = back + 1;
-        v[next].to[back + 1] = cp;
-        v[next].bk[back + 1] = cs;
+        v[cp].to[cs] = static_cast<std::int16_t>(next);
+        v[cp].bk[cs] = static_cast<std::int16_t>(back + 1);
+        v[next].to[back + 1] = static_cast<std::int16_t>(cp);
+        v[next].bk[back + 1] = static_cast<std::int16_t>(cs);
         v[next].face[back + 1] = generator;
         v[qp].to[qs] = -1;
         cp = next;
         cs = back;
-        qs = cycle(qs, v[qp].deg);
+        qs = cycle(qs, deg[qp]);
         continue;
       }
       if (nv >= kMaxV) {
@@ -1642,30 +2018,30 @@ private:
       }
       const int neu = nv++;
       const int back = v[qp].bk[qs];
-      if (back < 0 || back >= v[next].deg ||
+      if (back < 0 || back >= deg[next] ||
           !place(neu, next, qp, generator, v[qp].face[qs], v[next].face[back])) {
         return false;
       }
-      v[neu].to[0] = cp;
-      v[neu].bk[0] = cs;
-      v[neu].to[1] = next;
-      v[neu].bk[1] = back;
-      v[next].to[back] = neu;
+      v[neu].to[0] = static_cast<std::int16_t>(cp);
+      v[neu].bk[0] = static_cast<std::int16_t>(cs);
+      v[neu].to[1] = static_cast<std::int16_t>(next);
+      v[neu].bk[1] = static_cast<std::int16_t>(back);
+      v[next].to[back] = static_cast<std::int16_t>(neu);
       v[next].bk[back] = 1;
-      v[cp].to[cs] = neu;
+      v[cp].to[cs] = static_cast<std::int16_t>(neu);
       v[cp].bk[cs] = 0;
       v[qp].to[qs] = -1;
-      qs = cycle(qs, v[qp].deg);
+      qs = cycle(qs, deg[qp]);
       cp = neu;
       cs = 2;
     }
     if (qp != outV || qs != outS) {
       return false;
     }
-    v[cp].to[cs] = first;
+    v[cp].to[cs] = static_cast<std::int16_t>(first);
     v[cp].bk[cs] = 0;
-    v[first].to[0] = cp;
-    v[first].bk[0] = cs;
+    v[first].to[0] = static_cast<std::int16_t>(cp);
+    v[first].bk[0] = static_cast<std::int16_t>(cs);
     // A convex cut meets the mesh in one cycle.
     // Reaching this return means that cycle collected every outside edge.
     return true;
@@ -1683,7 +2059,7 @@ private:
     x[index] = x[inside] + fraction * (x[outside] - x[inside]);
     y[index] = y[inside] + fraction * (y[outside] - y[inside]);
     z[index] = z[inside] + fraction * (z[outside] - z[inside]);
-    vertex.deg = 3;
+    deg[index] = 3;
     vertex.face[0] = generator;
     vertex.face[1] = faceOut;
     vertex.face[2] = faceIn;
@@ -1693,20 +2069,21 @@ private:
   }
 
   Vertex v[kMaxV];
-  alignas(32) double x[kMaxV]{};
-  alignas(32) double y[kMaxV]{};
-  alignas(32) double z[kMaxV]{};
-  alignas(32) double side[kMaxV]{};
-  mutable unsigned seen[kMaxV][kMaxDeg]{};
-  mutable int poly[kMaxV]{};
-  mutable unsigned seenGen = 1;
+  alignas(32) double x[kMaxV + 4]{};
+  alignas(32) double y[kMaxV + 4]{};
+  alignas(32) double z[kMaxV + 4]{};
+  alignas(32) double side[kMaxV + 4]{};
+  std::uint8_t deg[kMaxV]{};
+  mutable std::uint16_t seen[kMaxV][kMaxDeg]{};
+  mutable std::uint8_t poly[kMaxV]{};
+  mutable std::uint16_t seenGen = 1;
   int nv = 0;
   double radiusSq = 0.0;
+  bool useAvx2 = false;
   bool failed = false;
   bool elongated = false;
   mutable bool boxClosed = false;
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-  bool avx2Sides = false;
 #endif
   int norder = 0;
   int resumeAt = -1;
@@ -1723,11 +2100,24 @@ public:
     half[0] = hx;
     half[1] = hy;
     half[2] = hz;
+    periodicSeed = false;
     primed = true;
     useFallback = false;
     elongated = false;
     edgeLive = true;
     edge.reset(hx, hy, hz);
+  }
+
+  void resetPeriodic(double hx, double hy, double hz) {
+    half[0] = hx;
+    half[1] = hy;
+    half[2] = hz;
+    periodicSeed = true;
+    primed = true;
+    useFallback = false;
+    elongated = false;
+    edgeLive = true;
+    edge.resetPeriodic(hx, hy, hz);
     // The polygon mesh loads its cube when it takes the cell.
   }
 
@@ -1737,7 +2127,11 @@ public:
     const double hx = half[0];
     const double hy = half[1];
     const double hz = half[2];
-    reset(hx, hy, hz);
+    if (periodicSeed) {
+      resetPeriodic(hx, hy, hz);
+    } else {
+      reset(hx, hy, hz);
+    }
   }
 
   void loadCube() {
@@ -1774,9 +2168,9 @@ public:
       const std::size_t u = std::size_t{1} << ((axis + 1) % 3);
       const std::size_t v = std::size_t{1} << ((axis + 2) % 3);
       const std::size_t high = std::size_t{1} << axis;
-      faces[2 * axis].generator = noIndex;
+      faces[2 * axis].generator = periodicSeed ? (2 * axis) : noIndex;
       faces[2 * axis].vertices.assign({v, u | v, u, 0});
-      faces[2 * axis + 1].generator = noIndex;
+      faces[2 * axis + 1].generator = periodicSeed ? (2 * axis + 1) : noIndex;
       faces[2 * axis + 1].vertices.assign({high, high | u, high | u | v, high | v});
     }
   }
@@ -1832,8 +2226,9 @@ public:
     const int status = cut(displacements[generator], 0.5 * distanceSq, generator);
     if (status < 0) {
       useFallback = true;
-      fallback.reset(half[0], half[1], half[2]);
-      fallback.clip(displacements);
+      const double pad = periodicSeed ? 1.01 : 1.0;
+      fallback.reset(pad * half[0], pad * half[1], pad * half[2]);
+      fallback.clip(displacements, 0);
       return false;
     }
     if (status > 0) {
@@ -1844,7 +2239,8 @@ public:
 
   void clip(const std::vector<Vec3> &displacements, std::size_t first = 0) {
     if (useFallback) {
-      fallback.reset(half[0], half[1], half[2]);
+      const double pad = periodicSeed ? 1.01 : 1.0;
+      fallback.reset(pad * half[0], pad * half[1], pad * half[2]);
       fallback.clip(displacements);
       return;
     }
@@ -1879,7 +2275,7 @@ public:
       }
       edgeLive = false;
       loadCube();
-      first = 0;
+      first = periodicSeed ? 6 : 0;
     }
     order.clear();
     order.reserve(displacements.size() - first);
@@ -1950,6 +2346,44 @@ public:
       }
     }
     return true;
+  }
+
+  double measureFaces(const std::vector<Vec3> &disp,
+                      std::vector<MeasuredFace> &outFaces,
+                      std::vector<Vec3> &outVerts, bool emitVertices,
+                      std::vector<double> &areasScratch,
+                      std::vector<std::vector<Vec3>> &vertsScratch) const {
+    if (!useFallback && edgeLive) {
+      return edge.measureFaces(outFaces, outVerts, emitVertices);
+    }
+    areasScratch.resize(disp.size());
+    if (emitVertices && vertsScratch.size() < disp.size()) {
+      vertsScratch.resize(disp.size());
+    }
+    const double total =
+        measure(areasScratch, emitVertices ? &vertsScratch : nullptr);
+    outFaces.clear();
+    if (emitVertices) {
+      outVerts.clear();
+    }
+    for (std::size_t t = 0; t < areasScratch.size(); ++t) {
+      const double a = areasScratch[t];
+      if (!(a > 0.0)) {
+        continue;
+      }
+      int vBegin = 0;
+      int vCount = 0;
+      if (emitVertices) {
+        vBegin = static_cast<int>(outVerts.size());
+        const auto &src = vertsScratch[t];
+        vCount = static_cast<int>(src.size());
+        outVerts.insert(outVerts.end(), src.begin(), src.end());
+      }
+      outFaces.push_back(
+          {static_cast<int>(t), a, a * std::sqrt(dot(disp[t], disp[t])), vBegin,
+           vCount});
+    }
+    return total;
   }
 
   double measure(std::vector<double> &areas, std::vector<std::vector<Vec3>> *vertices) const {
@@ -2291,6 +2725,7 @@ private:
 
   CoordinateCellClipper fallback;
   EdgeCell edge;
+  bool periodicSeed = false;
   bool edgeLive = false;
   bool useFallback = false;
   bool primed = false;
@@ -2321,17 +2756,63 @@ struct OrthoGrid {
   double length[3]{};
   double invLen[3]{};
   double binW[3]{};
+  double invBinW[3]{};
+  double epsPad[3]{};
   int nbin[3]{};
+  bool allInBox = true;
+  bool useAvx2 = false;
+  double ringMax2 = 0.0;
   std::vector<int> offsets;
   std::vector<int> ids;
+  std::vector<int> homeX;
+  std::vector<int> homeY;
+  std::vector<int> homeZ;
+  std::vector<int> atomImgX;
+  std::vector<int> atomImgY;
+  std::vector<int> atomImgZ;
+  std::vector<int> countScratch;
+  std::vector<int> cursorScratch;
   // Coordinates in bin order so a shell scan is sequential.
   std::vector<double> px;
   std::vector<double> py;
   std::vector<double> pz;
-  bool useAvx2 = false;
 
-  void build(const double *xyz, int nAtoms, double ox, double oy, double oz, double lx, double ly,
-             double lz, double edge) {
+  struct alignas(16) RingStep {
+    double blockMin2 = 0.0;
+    std::int16_t dx = 0;
+    std::int16_t dy = 0;
+    std::int16_t dz = 0;
+  };
+  std::vector<RingStep> ring;
+
+  static void wrapIndex(int unwrapped, int n, int &bin, int &shift) {
+    if (unwrapped >= 0 && unwrapped < n) {
+      shift = 0;
+      bin = unwrapped;
+      return;
+    }
+    if (unwrapped >= n && unwrapped < 2 * n) {
+      shift = 1;
+      bin = unwrapped - n;
+      return;
+    }
+    if (unwrapped < 0 && unwrapped >= -n) {
+      shift = -1;
+      bin = unwrapped + n;
+      return;
+    }
+    if (unwrapped >= 0) {
+      shift = unwrapped / n;
+      bin = unwrapped - shift * n;
+      return;
+    }
+    shift = -((-unwrapped + n - 1) / n);
+    bin = unwrapped - shift * n;
+  }
+
+  void build(const double *xyz, int nAtoms, double ox, double oy, double oz,
+             double lx, double ly, double lz, double edge,
+             double ringRadius = 0.0) {
     origin[0] = ox;
     origin[1] = oy;
     origin[2] = oz;
@@ -2339,69 +2820,248 @@ struct OrthoGrid {
     length[1] = ly;
     length[2] = lz;
     const double len[3] = {lx, ly, lz};
+    double safeEdge = std::max(edge, 1e-6 * std::max({lx, ly, lz}));
+    const double maxCells = static_cast<double>(std::max(4 * nAtoms, 4096));
     for (int axis = 0; axis < 3; ++axis) {
       invLen[axis] = 1.0 / len[axis];
-      nbin[axis] = std::max(1, static_cast<int>(std::floor(len[axis] / std::max(edge, 1.0))));
+      epsPad[axis] = 1e-11 * len[axis];
+      nbin[axis] = std::max(1, static_cast<int>(std::floor(len[axis] / safeEdge)));
+    }
+    const double rawCells = static_cast<double>(nbin[0]) *
+                            static_cast<double>(nbin[1]) *
+                            static_cast<double>(nbin[2]);
+    if (rawCells > maxCells) {
+      safeEdge *= std::cbrt(rawCells / maxCells) * 1.01;
+      for (int axis = 0; axis < 3; ++axis) {
+        nbin[axis] = std::max(1, static_cast<int>(std::floor(len[axis] / safeEdge)));
+      }
+      while (static_cast<double>(nbin[0]) * static_cast<double>(nbin[1]) *
+                 static_cast<double>(nbin[2]) >
+             maxCells) {
+        int big = 0;
+        if (nbin[1] > nbin[big]) {
+          big = 1;
+        }
+        if (nbin[2] > nbin[big]) {
+          big = 2;
+        }
+        if (nbin[big] <= 1) {
+          break;
+        }
+        nbin[big] = std::max(1, nbin[big] / 2);
+      }
+    }
+    for (int axis = 0; axis < 3; ++axis) {
       binW[axis] = len[axis] / static_cast<double>(nbin[axis]);
+      invBinW[axis] = 1.0 / binW[axis];
     }
     const int nCells = nbin[0] * nbin[1] * nbin[2];
-    std::vector<int> count(static_cast<std::size_t>(nCells), 0);
-    auto cellOf = [&](int atom) {
-      int bin[3];
-      for (int axis = 0; axis < 3; ++axis) {
-        const double frac = (xyz[3 * atom + axis] - origin[axis]) * invLen[axis];
-        int slot = static_cast<int>(std::floor(frac * static_cast<double>(nbin[axis])));
-        if (slot < 0) {
-          slot = 0;
-        }
-        if (slot >= nbin[axis]) {
-          slot = nbin[axis] - 1;
-        }
-        bin[axis] = slot;
-      }
-      return (bin[2] * nbin[1] + bin[1]) * nbin[0] + bin[0];
+    countScratch.assign(static_cast<std::size_t>(nCells), 0);
+    homeX.resize(static_cast<std::size_t>(nAtoms));
+    homeY.resize(static_cast<std::size_t>(nAtoms));
+    homeZ.resize(static_cast<std::size_t>(nAtoms));
+    allInBox = true;
+    const double scale0 = invLen[0] * static_cast<double>(nbin[0]);
+    const double scale1 = invLen[1] * static_cast<double>(nbin[1]);
+    const double scale2 = invLen[2] * static_cast<double>(nbin[2]);
+    auto clampSlot = [](int slot, int limit) {
+      return slot < 0 ? 0 : (slot >= limit ? limit - 1 : slot);
     };
     for (int atom = 0; atom < nAtoms; ++atom) {
-      ++count[static_cast<std::size_t>(cellOf(atom))];
+      const double cx = xyz[3 * atom];
+      const double cy = xyz[3 * atom + 1];
+      const double cz = xyz[3 * atom + 2];
+      const double fx = (cx - ox) * invLen[0];
+      const double fy = (cy - oy) * invLen[1];
+      const double fz = (cz - oz) * invLen[2];
+      int bx = 0;
+      int by = 0;
+      int bz = 0;
+      if (fx >= 0.0 && fx < 1.0 && fy >= 0.0 && fy < 1.0 && fz >= 0.0 &&
+          fz < 1.0) {
+        bx = clampSlot(static_cast<int>(fx * static_cast<double>(nbin[0])),
+                       nbin[0]);
+        by = clampSlot(static_cast<int>(fy * static_cast<double>(nbin[1])),
+                       nbin[1]);
+        bz = clampSlot(static_cast<int>(fz * static_cast<double>(nbin[2])),
+                       nbin[2]);
+      } else {
+        if (allInBox) {
+          allInBox = false;
+          atomImgX.assign(static_cast<std::size_t>(nAtoms), 0);
+          atomImgY.assign(static_cast<std::size_t>(nAtoms), 0);
+          atomImgZ.assign(static_cast<std::size_t>(nAtoms), 0);
+        }
+        const int ix = static_cast<int>(std::floor(fx));
+        const int iy = static_cast<int>(std::floor(fy));
+        const int iz = static_cast<int>(std::floor(fz));
+        atomImgX[static_cast<std::size_t>(atom)] = ix;
+        atomImgY[static_cast<std::size_t>(atom)] = iy;
+        atomImgZ[static_cast<std::size_t>(atom)] = iz;
+        const double wx = cx - static_cast<double>(ix) * lx;
+        const double wy = cy - static_cast<double>(iy) * ly;
+        const double wz = cz - static_cast<double>(iz) * lz;
+        bx = clampSlot(static_cast<int>(std::floor((wx - ox) * scale0)),
+                       nbin[0]);
+        by = clampSlot(static_cast<int>(std::floor((wy - oy) * scale1)),
+                       nbin[1]);
+        bz = clampSlot(static_cast<int>(std::floor((wz - oz) * scale2)),
+                       nbin[2]);
+      }
+      homeX[static_cast<std::size_t>(atom)] = bx;
+      homeY[static_cast<std::size_t>(atom)] = by;
+      homeZ[static_cast<std::size_t>(atom)] = bz;
+      const int cell = (bz * nbin[1] + by) * nbin[0] + bx;
+      ++countScratch[static_cast<std::size_t>(cell)];
     }
     offsets.resize(static_cast<std::size_t>(nCells) + 1);
     offsets[0] = 0;
     for (int cell = 0; cell < nCells; ++cell) {
       offsets[static_cast<std::size_t>(cell) + 1] =
-          offsets[static_cast<std::size_t>(cell)] + count[static_cast<std::size_t>(cell)];
+          offsets[static_cast<std::size_t>(cell)] +
+          countScratch[static_cast<std::size_t>(cell)];
     }
     ids.resize(static_cast<std::size_t>(nAtoms));
     px.resize(static_cast<std::size_t>(nAtoms));
     py.resize(static_cast<std::size_t>(nAtoms));
     pz.resize(static_cast<std::size_t>(nAtoms));
-    auto cursor = offsets;
+    cursorScratch.assign(offsets.begin(), offsets.end());
     for (int atom = 0; atom < nAtoms; ++atom) {
-      const int cell = cellOf(atom);
-      const int slot = cursor[static_cast<std::size_t>(cell)]++;
-      ids[static_cast<std::size_t>(slot)] = atom;
-      px[static_cast<std::size_t>(slot)] = xyz[3 * atom];
-      py[static_cast<std::size_t>(slot)] = xyz[3 * atom + 1];
-      pz[static_cast<std::size_t>(slot)] = xyz[3 * atom + 2];
+      const auto ua = static_cast<std::size_t>(atom);
+      const int cell = (homeZ[ua] * nbin[1] + homeY[ua]) * nbin[0] + homeX[ua];
+      const int slot = cursorScratch[static_cast<std::size_t>(cell)]++;
+      const auto us = static_cast<std::size_t>(slot);
+      ids[us] = atom;
+      if (allInBox) {
+        px[us] = xyz[3 * atom];
+        py[us] = xyz[3 * atom + 1];
+        pz[us] = xyz[3 * atom + 2];
+      } else {
+        px[us] = xyz[3 * atom] - static_cast<double>(atomImgX[ua]) * lx;
+        py[us] = xyz[3 * atom + 1] - static_cast<double>(atomImgY[ua]) * ly;
+        pz[us] = xyz[3 * atom + 2] - static_cast<double>(atomImgZ[ua]) * lz;
+      }
+    }
+    ring.clear();
+    ringMax2 = 0.0;
+    if (ringRadius > 0.0) {
+      double rTarget = ringRadius;
+      int reach[3];
+      for (;;) {
+        for (int axis = 0; axis < 3; ++axis) {
+          reach[axis] =
+              static_cast<int>(std::ceil(rTarget / binW[axis])) + 1;
+        }
+        const double totalSteps =
+            (2.0 * reach[0] + 1.0) * (2.0 * reach[1] + 1.0) *
+            (2.0 * reach[2] + 1.0);
+        if (totalSteps <= 16384.0 || rTarget <= 0.0) {
+          break;
+        }
+        rTarget *= 0.85;
+      }
+      ringMax2 = rTarget * rTarget;
+      for (int dz = -reach[2]; dz <= reach[2]; ++dz) {
+        const double bz =
+            dz == 0
+                ? 0.0
+                : std::max(0.0,
+                           static_cast<double>(std::abs(dz) - 1) * binW[2] -
+                               epsPad[2]);
+        const double bz2 = bz * bz;
+        if (bz2 > ringMax2) {
+          continue;
+        }
+        for (int dy = -reach[1]; dy <= reach[1]; ++dy) {
+          const double by =
+              dy == 0
+                  ? 0.0
+                  : std::max(0.0,
+                             static_cast<double>(std::abs(dy) - 1) * binW[1] -
+                                 epsPad[1]);
+          const double byz2 = by * by + bz2;
+          if (byz2 > ringMax2) {
+            continue;
+          }
+          for (int dx = -reach[0]; dx <= reach[0]; ++dx) {
+            const double bx =
+                dx == 0
+                    ? 0.0
+                    : std::max(0.0,
+                               static_cast<double>(std::abs(dx) - 1) * binW[0] -
+                                   epsPad[0]);
+            const double bmin2 = bx * bx + byz2;
+            if (bmin2 > ringMax2) {
+              continue;
+            }
+            ring.push_back({bmin2, static_cast<std::int16_t>(dx),
+                            static_cast<std::int16_t>(dy),
+                            static_cast<std::int16_t>(dz)});
+          }
+        }
+      }
+      const double bw0 = binW[0];
+      const double bw1 = binW[1];
+      const double bw2 = binW[2];
+      // Order steps by exact lower bound first, then by bin-center distance.
+      // Face-adjacent bins then shrink the cell before edge or corner bins run.
+      std::sort(ring.begin(), ring.end(),
+                [bw0, bw1, bw2](const RingStep &a, const RingStep &b) {
+                  if (a.blockMin2 != b.blockMin2) {
+                    return a.blockMin2 < b.blockMin2;
+                  }
+                  const double ax = static_cast<double>(a.dx) * bw0;
+                  const double ay = static_cast<double>(a.dy) * bw1;
+                  const double az = static_cast<double>(a.dz) * bw2;
+                  const double bx = static_cast<double>(b.dx) * bw0;
+                  const double by = static_cast<double>(b.dy) * bw1;
+                  const double bz = static_cast<double>(b.dz) * bw2;
+                  return ax * ax + ay * ay + az * az <
+                         bx * bx + by * by + bz * bz;
+                });
     }
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
     const seams::cpu::Features &cpu = seams::cpu::features();
-    useAvx2 = cpu.avx2 && cpu.fma;
+    useAvx2 = cpu.avx2 && cpu.fma && seams::cpu::simdKernelsAllowed();
 #else
     useAvx2 = false;
 #endif
   }
 
   // One periodic image of a bin.
-  // near2 is the squared distance to the closest point of that bin.
+  // Store the squared distance to the closest point of that bin in near2.
   // Bins can be clipped from the inside outward.
   struct BinRef {
     double near2 = 0.0;
     int first = 0;
     int last = 0;
+    int bx = 0;
+    int by = 0;
+    int bz = 0;
     int sx = 0;
     int sy = 0;
     int sz = 0;
   };
+
+  void wrappedSite(int site, const double *xyz, double &siteX, double &siteY,
+                   double &siteZ, int &imgX, int &imgY, int &imgZ) const {
+    if (allInBox) {
+      siteX = xyz[3 * site];
+      siteY = xyz[3 * site + 1];
+      siteZ = xyz[3 * site + 2];
+      imgX = 0;
+      imgY = 0;
+      imgZ = 0;
+    } else {
+      const auto us = static_cast<std::size_t>(site);
+      imgX = atomImgX[us];
+      imgY = atomImgY[us];
+      imgZ = atomImgZ[us];
+      siteX = xyz[3 * site] - static_cast<double>(imgX) * length[0];
+      siteY = xyz[3 * site + 1] - static_cast<double>(imgY) * length[1];
+      siteZ = xyz[3 * site + 2] - static_cast<double>(imgZ) * length[2];
+    }
+  }
 
   template <typename Fn>
   void forEachBin(int site, const double *xyz, double inner2, double outer2,
@@ -2409,22 +3069,15 @@ struct OrthoGrid {
     if (!(outer2 > 0.0) || !std::isfinite(outer2)) {
       return;
     }
-    const double siteX = xyz[3 * site];
-    const double siteY = xyz[3 * site + 1];
-    const double siteZ = xyz[3 * site + 2];
-    int home[3];
-    for (int axis = 0; axis < 3; ++axis) {
-      const double coord = xyz[3 * site + axis];
-      const double frac = (coord - origin[axis]) * invLen[axis];
-      int slot = static_cast<int>(std::floor(frac * static_cast<double>(nbin[axis])));
-      if (slot < 0) {
-        slot = 0;
-      }
-      if (slot >= nbin[axis]) {
-        slot = nbin[axis] - 1;
-      }
-      home[axis] = slot;
-    }
+    double siteX = 0.0;
+    double siteY = 0.0;
+    double siteZ = 0.0;
+    int imgX = 0;
+    int imgY = 0;
+    int imgZ = 0;
+    wrappedSite(site, xyz, siteX, siteY, siteZ, imgX, imgY, imgZ);
+    const auto us = static_cast<std::size_t>(site);
+    const int home[3] = {homeX[us], homeY[us], homeZ[us]};
     const double outer = std::sqrt(outer2);
     int reach[3];
     for (int axis = 0; axis < 3; ++axis) {
@@ -2457,10 +3110,10 @@ struct OrthoGrid {
     for (int dz = zBegin; dz <= zEnd; ++dz) {
       int bz = 0;
       int sz = 0;
-      wrap(home[2] + dz, nbin[2], bz, sz);
-      const double z0 =
-          origin[2] + static_cast<double>(bz) * binW[2] + static_cast<double>(sz) * length[2];
-      const double z1 = z0 + binW[2];
+      wrapIndex(home[2] + dz, nbin[2], bz, sz);
+      const double z0 = origin[2] + static_cast<double>(bz) * binW[2] +
+                        static_cast<double>(sz) * length[2] - epsPad[2];
+      const double z1 = z0 + binW[2] + 2.0 * epsPad[2];
       const double dzNear =
           siteZ < z0 ? z0 - siteZ : (siteZ > z1 ? siteZ - z1 : 0.0);
       if (dzNear * dzNear > outer2) {
@@ -2472,10 +3125,10 @@ struct OrthoGrid {
       for (int dy = yBegin; dy <= yEnd; ++dy) {
         int by = 0;
         int sy = 0;
-        wrap(home[1] + dy, nbin[1], by, sy);
-        const double y0 =
-            origin[1] + static_cast<double>(by) * binW[1] + static_cast<double>(sy) * length[1];
-        const double y1 = y0 + binW[1];
+        wrapIndex(home[1] + dy, nbin[1], by, sy);
+        const double y0 = origin[1] + static_cast<double>(by) * binW[1] +
+                          static_cast<double>(sy) * length[1] - epsPad[1];
+        const double y1 = y0 + binW[1] + 2.0 * epsPad[1];
         const double dyNear =
             siteY < y0 ? y0 - siteY : (siteY > y1 ? siteY - y1 : 0.0);
         const double yzNear = dyNear * dyNear + dzNear * dzNear;
@@ -2488,10 +3141,16 @@ struct OrthoGrid {
         for (int dx = xBegin; dx <= xEnd; ++dx) {
           int bx = 0;
           int sx = 0;
-          wrap(home[0] + dx, nbin[0], bx, sx);
-          const double x0 =
-              origin[0] + static_cast<double>(bx) * binW[0] + static_cast<double>(sx) * length[0];
-          const double x1 = x0 + binW[0];
+          wrapIndex(home[0] + dx, nbin[0], bx, sx);
+          const int cell = (bz * nbin[1] + by) * nbin[0] + bx;
+          const int first = offsets[static_cast<std::size_t>(cell)];
+          const int last = offsets[static_cast<std::size_t>(cell) + 1];
+          if (first == last) {
+            continue;
+          }
+          const double x0 = origin[0] + static_cast<double>(bx) * binW[0] +
+                            static_cast<double>(sx) * length[0] - epsPad[0];
+          const double x1 = x0 + binW[0] + 2.0 * epsPad[0];
           const double dxNear =
               siteX < x0 ? x0 - siteX : (siteX > x1 ? siteX - x1 : 0.0);
           const double near2 = dxNear * dxNear + yzNear;
@@ -2510,13 +3169,7 @@ struct OrthoGrid {
           if (dxFar * dxFar + dyFar * dyFar + dzFar * dzFar <= inner2) {
             continue;
           }
-          const int cell = (bz * nbin[1] + by) * nbin[0] + bx;
-          const int first = offsets[static_cast<std::size_t>(cell)];
-          const int last = offsets[static_cast<std::size_t>(cell) + 1];
-          if (first == last) {
-            continue;
-          }
-          fn(BinRef{near2, first, last, sx, sy, sz});
+          fn(BinRef{near2, first, last, bx, by, bz, sx, sy, sz});
         }
       }
     }
@@ -2524,8 +3177,8 @@ struct OrthoGrid {
 
   template <typename Visit>
   void emit(const BinRef &bin, double siteX, double siteY, double siteZ,
-            double inner2, double outer2, Visit &&accept,
-            const SearchBounds *keptHull = nullptr) const {
+            int imgX, int imgY, int imgZ, double inner2, double outer2,
+            Visit &&accept, const SearchBounds *keptHull = nullptr) const {
 #if !(defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)))
     (void)keptHull;
 #endif
@@ -2543,7 +3196,7 @@ struct OrthoGrid {
       // A bin covers a few dozen sites.
       // One buffer collects the hits.
       int hitId[64];
-      double hitX[64], hitY[64], hitZ[64];
+      double hitX[64], hitY[64], hitZ[64], hitD2[64];
       const double ulp =
           kPlaneComparisonUlps * std::numeric_limits<double>::epsilon();
       while (slot + 4 <= span) {
@@ -2556,13 +3209,24 @@ struct OrthoGrid {
                                   zShift, inner2, outer2,
                                   keptHull->lower.data(),
                                   keptHull->upper.data(), ulp, hitId, hitX,
-                                  hitY, hitZ, 64)
+                                  hitY, hitZ, hitD2, 64)
                 : orthoShell4(xs + slot, ys + slot, zs + slot, id + slot,
                               aligned, siteX, siteY, siteZ, xShift, yShift,
                               zShift, inner2, outer2, hitId, hitX, hitY, hitZ,
-                              64);
-        for (int k = 0; k < kept; ++k) {
-          accept(hitId[k], hitX[k], hitY[k], hitZ[k], bin.sx, bin.sy, bin.sz);
+                              hitD2, 64);
+        if (allInBox) {
+          for (int k = 0; k < kept; ++k) {
+            accept(hitId[k], hitX[k], hitY[k], hitZ[k], hitD2[k], bin.sx,
+                   bin.sy, bin.sz);
+          }
+        } else {
+          for (int k = 0; k < kept; ++k) {
+            const int nb = hitId[k];
+            const auto un = static_cast<std::size_t>(nb);
+            accept(nb, hitX[k], hitY[k], hitZ[k], hitD2[k],
+                   imgX - atomImgX[un] + bin.sx, imgY - atomImgY[un] + bin.sy,
+                   imgZ - atomImgZ[un] + bin.sz);
+          }
         }
         slot += aligned;
       }
@@ -2576,19 +3240,410 @@ struct OrthoGrid {
       if (squared <= inner2 || squared > outer2) {
         continue;
       }
-      accept(id[slot], vx, vy, vz, bin.sx, bin.sy, bin.sz);
+      if (allInBox) {
+        accept(id[slot], vx, vy, vz, squared, bin.sx, bin.sy, bin.sz);
+      } else {
+        const int nb = id[slot];
+        const auto un = static_cast<std::size_t>(nb);
+        accept(nb, vx, vy, vz, squared, imgX - atomImgX[un] + bin.sx,
+               imgY - atomImgY[un] + bin.sy, imgZ - atomImgZ[un] + bin.sz);
+      }
     }
   }
 
   template <typename Visit>
   void visit(int site, const double *xyz, double inner2, double outer2,
              Visit &&accept) const {
-    const double siteX = xyz[3 * site];
-    const double siteY = xyz[3 * site + 1];
-    const double siteZ = xyz[3 * site + 2];
+    double siteX = 0.0;
+    double siteY = 0.0;
+    double siteZ = 0.0;
+    int imgX = 0;
+    int imgY = 0;
+    int imgZ = 0;
+    wrappedSite(site, xyz, siteX, siteY, siteZ, imgX, imgY, imgZ);
     forEachBin(site, xyz, inner2, outer2, [&](const BinRef &bin) {
-      emit(bin, siteX, siteY, siteZ, inner2, outer2, accept);
+      emit(bin, siteX, siteY, siteZ, imgX, imgY, imgZ, inner2, outer2, accept);
     });
+  }
+
+  // Gather a local seed ball first so the opening clip runs in distance order.
+  // Then walk only pre-sorted bins that overlap the hull until the cell closes.
+  template <typename LimitFn, typename BoundsFn, typename AcceptFn,
+            typename AfterBinFn>
+  bool walkRing(int site, const double *xyz, double seedRadiusSq,
+                LimitFn &&getLimit, BoundsFn &&getBounds, AcceptFn &&accept,
+                AfterBinFn &&afterBin) const {
+    double siteX = 0.0;
+    double siteY = 0.0;
+    double siteZ = 0.0;
+    int imgX = 0;
+    int imgY = 0;
+    int imgZ = 0;
+    wrappedSite(site, xyz, siteX, siteY, siteZ, imgX, imgY, imgZ);
+    const auto us = static_cast<std::size_t>(site);
+    const int hx = homeX[us];
+    const int hy = homeY[us];
+    const int hz = homeZ[us];
+    const double seed2 = std::min(seedRadiusSq, ringMax2);
+    const SearchBounds emptyHull{};
+    const double minSafeW =
+        std::min(binW[0] - epsPad[0],
+                 std::min(binW[1] - epsPad[1], binW[2] - epsPad[2]));
+    if (minSafeW > 0.0 && seed2 < minSafeW * minSafeW) {
+      int bx3[3], sx3[3], by3[3], sy3[3], bz3[3], sz3[3];
+      double dx2_3[3], dy2_3[3], dz2_3[3];
+      for (int k = 0; k < 3; ++k) {
+        const int d = k - 1;
+        wrapIndex(hx + d, nbin[0], bx3[k], sx3[k]);
+        const double x0 = origin[0] + static_cast<double>(bx3[k]) * binW[0] +
+                          static_cast<double>(sx3[k]) * length[0] - epsPad[0];
+        const double x1 = x0 + binW[0] + 2.0 * epsPad[0];
+        const double dn =
+            siteX < x0 ? x0 - siteX : (siteX > x1 ? siteX - x1 : 0.0);
+        dx2_3[k] = dn * dn;
+
+        wrapIndex(hy + d, nbin[1], by3[k], sy3[k]);
+        const double y0 = origin[1] + static_cast<double>(by3[k]) * binW[1] +
+                          static_cast<double>(sy3[k]) * length[1] - epsPad[1];
+        const double y1 = y0 + binW[1] + 2.0 * epsPad[1];
+        const double yn =
+            siteY < y0 ? y0 - siteY : (siteY > y1 ? siteY - y1 : 0.0);
+        dy2_3[k] = yn * yn;
+
+        wrapIndex(hz + d, nbin[2], bz3[k], sz3[k]);
+        const double z0 = origin[2] + static_cast<double>(bz3[k]) * binW[2] +
+                          static_cast<double>(sz3[k]) * length[2] - epsPad[2];
+        const double z1 = z0 + binW[2] + 2.0 * epsPad[2];
+        const double zn =
+            siteZ < z0 ? z0 - siteZ : (siteZ > z1 ? siteZ - z1 : 0.0);
+        dz2_3[k] = zn * zn;
+      }
+      for (int kz = 0; kz < 3; ++kz) {
+        if (dz2_3[kz] > seed2) {
+          continue;
+        }
+        const int bz = bz3[kz];
+        const int sz = sz3[kz];
+        const int zRow = bz * nbin[1];
+        for (int ky = 0; ky < 3; ++ky) {
+          const double dyz2 = dz2_3[kz] + dy2_3[ky];
+          if (dyz2 > seed2) {
+            continue;
+          }
+          const int by = by3[ky];
+          const int sy = sy3[ky];
+          const int yzRow = (zRow + by) * nbin[0];
+          for (int kx = 0; kx < 3; ++kx) {
+            const double near2 = dyz2 + dx2_3[kx];
+            if (near2 > seed2) {
+              continue;
+            }
+            const int bx = bx3[kx];
+            const int cell = yzRow + bx;
+            const int first = offsets[static_cast<std::size_t>(cell)];
+            const int last = offsets[static_cast<std::size_t>(cell) + 1];
+            if (first == last) {
+              continue;
+            }
+            emit(BinRef{near2, first, last, bx, by, bz, sx3[kx], sy, sz}, siteX,
+                 siteY, siteZ, imgX, imgY, imgZ, -1.0, seed2,
+                 [&](int nb, double vx, double vy, double vz, double d2,
+                     int rsx, int rsy, int rsz) {
+                   accept(nb, vx, vy, vz, d2, rsx, rsy, rsz, emptyHull, false);
+                 });
+          }
+        }
+      }
+    } else {
+      for (const RingStep &step : ring) {
+        if (step.blockMin2 > seed2) {
+          break;
+        }
+        int bx = 0;
+        int by = 0;
+        int bz = 0;
+        int sx = 0;
+        int sy = 0;
+        int sz = 0;
+        wrapIndex(hx + step.dx, nbin[0], bx, sx);
+        wrapIndex(hy + step.dy, nbin[1], by, sy);
+        wrapIndex(hz + step.dz, nbin[2], bz, sz);
+        const int cell = (bz * nbin[1] + by) * nbin[0] + bx;
+        const int first = offsets[static_cast<std::size_t>(cell)];
+        const int last = offsets[static_cast<std::size_t>(cell) + 1];
+        if (first == last) {
+          continue;
+        }
+        const double x0 = origin[0] + static_cast<double>(bx) * binW[0] +
+                          static_cast<double>(sx) * length[0] - epsPad[0];
+        const double x1 = x0 + binW[0] + 2.0 * epsPad[0];
+        const double dxNear =
+            siteX < x0 ? x0 - siteX : (siteX > x1 ? siteX - x1 : 0.0);
+        const double dx2 = dxNear * dxNear;
+        if (dx2 > seed2) {
+          continue;
+        }
+        const double y0 = origin[1] + static_cast<double>(by) * binW[1] +
+                          static_cast<double>(sy) * length[1] - epsPad[1];
+        const double y1 = y0 + binW[1] + 2.0 * epsPad[1];
+        const double dyNear =
+            siteY < y0 ? y0 - siteY : (siteY > y1 ? siteY - y1 : 0.0);
+        const double dxy2 = dx2 + dyNear * dyNear;
+        if (dxy2 > seed2) {
+          continue;
+        }
+        const double z0 = origin[2] + static_cast<double>(bz) * binW[2] +
+                          static_cast<double>(sz) * length[2] - epsPad[2];
+        const double z1 = z0 + binW[2] + 2.0 * epsPad[2];
+        const double dzNear =
+            siteZ < z0 ? z0 - siteZ : (siteZ > z1 ? siteZ - z1 : 0.0);
+        const double near2 = dxy2 + dzNear * dzNear;
+        if (near2 > seed2) {
+          continue;
+        }
+        emit(BinRef{near2, first, last, bx, by, bz, sx, sy, sz}, siteX, siteY,
+             siteZ, imgX, imgY, imgZ, -1.0, seed2,
+             [&](int nb, double vx, double vy, double vz, double d2, int rsx,
+                 int rsy, int rsz) {
+               accept(nb, vx, vy, vz, d2, rsx, rsy, rsz, emptyHull, false);
+             });
+      }
+    }
+    afterBin();
+    double limit = getLimit();
+    if (limit <= seed2) {
+      return true;
+    }
+    SearchBounds hull = getBounds();
+    int minDx = 0;
+    int maxDx = 0;
+    int minDy = 0;
+    int maxDy = 0;
+    int minDz = 0;
+    int maxDz = 0;
+    constexpr int kAxisMax = 33;
+    int baseDx = 0, baseDy = 0, baseDz = 0;
+    int lenDx = 0, lenDy = 0, lenDz = 0;
+    int axBin[kAxisMax], axSh[kAxisMax];
+    int ayBin[kAxisMax], aySh[kAxisMax];
+    int azBin[kAxisMax], azSh[kAxisMax];
+    double axDLo[kAxisMax], axDHi[kAxisMax], axNear2[kAxisMax], axFar2[kAxisMax], axHull[kAxisMax];
+    double ayDLo[kAxisMax], ayDHi[kAxisMax], ayNear2[kAxisMax], ayFar2[kAxisMax], ayHull[kAxisMax];
+    double azDLo[kAxisMax], azDHi[kAxisMax], azNear2[kAxisMax], azFar2[kAxisMax], azHull[kAxisMax];
+    bool useAxisTable = false;
+    auto maxOne1d = [](double vLo, double vHi, double a, double b) {
+      const double d0 = std::clamp(vLo, a, b);
+      const double d1 = std::clamp(vHi, a, b);
+      return std::max(d0 * (2.0 * vLo - d0), d1 * (2.0 * vHi - d1));
+    };
+    const auto fillAxisGeom = [&](int axis, int homeIdx, double sitePos,
+                                  int minD, int maxD, int *bOut, int *sOut,
+                                  double *dLoOut, double *dHiOut,
+                                  double *near2Out, double *far2Out,
+                                  double *hullOut) {
+      const double vLo = hull.lower[static_cast<std::size_t>(axis)];
+      const double vHi = hull.upper[static_cast<std::size_t>(axis)];
+      for (int d = minD; d <= maxD; ++d) {
+        const int idx = d - minD;
+        int b = 0;
+        int s = 0;
+        wrapIndex(homeIdx + d, nbin[axis], b, s);
+        bOut[idx] = b;
+        sOut[idx] = s;
+        const double p0 = origin[axis] + static_cast<double>(b) * binW[axis] +
+                          static_cast<double>(s) * length[axis] - epsPad[axis];
+        const double p1 = p0 + binW[axis] + 2.0 * epsPad[axis];
+        const double dn =
+            sitePos < p0 ? p0 - sitePos : (sitePos > p1 ? sitePos - p1 : 0.0);
+        near2Out[idx] = dn * dn;
+        const double d0 = sitePos - p1;
+        const double d1 = sitePos - p0;
+        dLoOut[idx] = d0;
+        dHiOut[idx] = d1;
+        far2Out[idx] = std::max(d0 * d0, d1 * d1);
+        hullOut[idx] = maxOne1d(vLo, vHi, d0, d1);
+      }
+    };
+    const auto refreshHullTerms = [&]() {
+      if (!useAxisTable) {
+        return;
+      }
+      for (int k = 0; k < lenDx; ++k) {
+        axHull[k] = maxOne1d(hull.lower[0], hull.upper[0], axDLo[k], axDHi[k]);
+      }
+      for (int k = 0; k < lenDy; ++k) {
+        ayHull[k] = maxOne1d(hull.lower[1], hull.upper[1], ayDLo[k], ayDHi[k]);
+      }
+      for (int k = 0; k < lenDz; ++k) {
+        azHull[k] = maxOne1d(hull.lower[2], hull.upper[2], azDLo[k], azDHi[k]);
+      }
+    };
+    const auto refreshBoxReach = [&]() {
+      // Every cutting plane d satisfies |d - v| <= R for some vertex v in hull.
+      const double rSafe = std::sqrt(0.25 * limit) * (1.0 + 1e-6);
+      const double qMin0 = siteX - hull.upper[0] - rSafe - epsPad[0];
+      const double qMax0 = siteX - hull.lower[0] + rSafe + epsPad[0];
+      minDx = static_cast<int>(std::floor((qMin0 - origin[0]) * invBinW[0])) - hx - 1;
+      maxDx = static_cast<int>(std::ceil((qMax0 - origin[0]) * invBinW[0])) - hx + 1;
+      const double qMin1 = siteY - hull.upper[1] - rSafe - epsPad[1];
+      const double qMax1 = siteY - hull.lower[1] + rSafe + epsPad[1];
+      minDy = static_cast<int>(std::floor((qMin1 - origin[1]) * invBinW[1])) - hy - 1;
+      maxDy = static_cast<int>(std::ceil((qMax1 - origin[1]) * invBinW[1])) - hy + 1;
+      const double qMin2 = siteZ - hull.upper[2] - rSafe - epsPad[2];
+      const double qMax2 = siteZ - hull.lower[2] + rSafe + epsPad[2];
+      minDz = static_cast<int>(std::floor((qMin2 - origin[2]) * invBinW[2])) - hz - 1;
+      maxDz = static_cast<int>(std::ceil((qMax2 - origin[2]) * invBinW[2])) - hz + 1;
+    };
+    refreshBoxReach();
+    if (maxDx - minDx < kAxisMax && maxDy - minDy < kAxisMax &&
+        maxDz - minDz < kAxisMax) {
+      baseDx = minDx;
+      baseDy = minDy;
+      baseDz = minDz;
+      lenDx = maxDx - minDx + 1;
+      lenDy = maxDy - minDy + 1;
+      lenDz = maxDz - minDz + 1;
+      fillAxisGeom(0, hx, siteX, minDx, maxDx, axBin, axSh, axDLo, axDHi,
+                   axNear2, axFar2, axHull);
+      fillAxisGeom(1, hy, siteY, minDy, maxDy, ayBin, aySh, ayDLo, ayDHi,
+                   ayNear2, ayFar2, ayHull);
+      fillAxisGeom(2, hz, siteZ, minDz, maxDz, azBin, azSh, azDLo, azDHi,
+                   azNear2, azFar2, azHull);
+      useAxisTable = true;
+    }
+    for (const RingStep &step : ring) {
+      if (step.blockMin2 > limit) {
+        return true;
+      }
+      if (step.dx < minDx || step.dx > maxDx ||
+          step.dy < minDy || step.dy > maxDy ||
+          step.dz < minDz || step.dz > maxDz) {
+        continue;
+      }
+      int bx = 0;
+      int by = 0;
+      int bz = 0;
+      int sx = 0;
+      int sy = 0;
+      int sz = 0;
+      double near2 = 0.0;
+      int first = 0;
+      int last = 0;
+      if (useAxisTable) {
+        const int ix = step.dx - baseDx;
+        const int iy = step.dy - baseDy;
+        const int iz = step.dz - baseDz;
+        near2 = axNear2[ix] + ayNear2[iy] + azNear2[iz];
+        if (near2 > limit) {
+          continue;
+        }
+        const double far2 = axFar2[ix] + ayFar2[iy] + azFar2[iz];
+        if (far2 <= seed2) {
+          continue;
+        }
+        if (axHull[ix] + ayHull[iy] + azHull[iz] <
+            -1e-9 * (far2 + 0.25 * limit)) {
+          continue;
+        }
+        bx = axBin[ix];
+        by = ayBin[iy];
+        bz = azBin[iz];
+        const int cell = (bz * nbin[1] + by) * nbin[0] + bx;
+        first = offsets[static_cast<std::size_t>(cell)];
+        last = offsets[static_cast<std::size_t>(cell) + 1];
+        if (first == last) {
+          continue;
+        }
+        sx = axSh[ix];
+        sy = aySh[iy];
+        sz = azSh[iz];
+      } else {
+        wrapIndex(hx + step.dx, nbin[0], bx, sx);
+        wrapIndex(hy + step.dy, nbin[1], by, sy);
+        wrapIndex(hz + step.dz, nbin[2], bz, sz);
+        const int cell = (bz * nbin[1] + by) * nbin[0] + bx;
+        first = offsets[static_cast<std::size_t>(cell)];
+        last = offsets[static_cast<std::size_t>(cell) + 1];
+        if (first == last) {
+          continue;
+        }
+        const double x0 = origin[0] + static_cast<double>(bx) * binW[0] +
+                          static_cast<double>(sx) * length[0] - epsPad[0];
+        const double x1 = x0 + binW[0] + 2.0 * epsPad[0];
+        const double dxNear =
+            siteX < x0 ? x0 - siteX : (siteX > x1 ? siteX - x1 : 0.0);
+        const double dx2 = dxNear * dxNear;
+        if (dx2 > limit) {
+          continue;
+        }
+        const double y0 = origin[1] + static_cast<double>(by) * binW[1] +
+                          static_cast<double>(sy) * length[1] - epsPad[1];
+        const double y1 = y0 + binW[1] + 2.0 * epsPad[1];
+        const double dyNear =
+            siteY < y0 ? y0 - siteY : (siteY > y1 ? siteY - y1 : 0.0);
+        const double dxy2 = dx2 + dyNear * dyNear;
+        if (dxy2 > limit) {
+          continue;
+        }
+        const double z0 = origin[2] + static_cast<double>(bz) * binW[2] +
+                          static_cast<double>(sz) * length[2] - epsPad[2];
+        const double z1 = z0 + binW[2] + 2.0 * epsPad[2];
+        const double dzNear =
+            siteZ < z0 ? z0 - siteZ : (siteZ > z1 ? siteZ - z1 : 0.0);
+        near2 = dxy2 + dzNear * dzNear;
+        if (near2 > limit) {
+          continue;
+        }
+        if (step.blockMin2 <= seed2) {
+          const double dxFar = std::abs(siteX - x0) > std::abs(siteX - x1)
+                                   ? siteX - x0
+                                   : siteX - x1;
+          const double dyFar = std::abs(siteY - y0) > std::abs(siteY - y1)
+                                   ? siteY - y0
+                                   : siteY - y1;
+          const double dzFar = std::abs(siteZ - z0) > std::abs(siteZ - z1)
+                                   ? siteZ - z0
+                                   : siteZ - z1;
+          if (dxFar * dxFar + dyFar * dyFar + dzFar * dzFar <= seed2) {
+            continue;
+          }
+        }
+        if (hull.binMisses(siteX - x1, siteX - x0, siteY - y1, siteY - y0,
+                           siteZ - z1, siteZ - z0, 0.25 * limit)) {
+          continue;
+        }
+      }
+      emit(BinRef{near2, first, last, bx, by, bz, sx, sy, sz}, siteX, siteY,
+           siteZ, imgX, imgY, imgZ, seed2, limit,
+           [&](int nb, double vx, double vy, double vz, double d2, int rsx,
+               int rsy, int rsz) {
+             accept(nb, vx, vy, vz, d2, rsx, rsy, rsz, hull, true);
+           });
+      if (afterBin()) {
+        const double newLimit = getLimit();
+        const SearchBounds newHull = getBounds();
+        if (newLimit < limit || newHull.lower != hull.lower ||
+            newHull.upper != hull.upper) {
+          limit = newLimit;
+          hull = newHull;
+          const int prevMinDx = minDx;
+          const int prevMaxDx = maxDx;
+          const int prevMinDy = minDy;
+          const int prevMaxDy = maxDy;
+          const int prevMinDz = minDz;
+          const int prevMaxDz = maxDz;
+          refreshBoxReach();
+          minDx = std::max(minDx, prevMinDx);
+          maxDx = std::min(maxDx, prevMaxDx);
+          minDy = std::max(minDy, prevMinDy);
+          maxDy = std::min(maxDy, prevMaxDy);
+          minDz = std::max(minDz, prevMinDz);
+          maxDz = std::min(maxDz, prevMaxDz);
+          refreshHullTerms();
+        }
+      }
+    }
+    return false;
   }
 };
 
@@ -2754,15 +3809,33 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   const double naturalSeed = 2.3 * std::cbrt(std::abs(frameBox.lx * frameBox.ly * frameBox.lz) /
                                              static_cast<double>(result.size()));
   const double binEdge = naturalSeed / 2.3;
-  OrthoGrid orthoGrid;
   const bool orthoRows = orthoBox && wrapSafe && inBox;
+  const bool directOrtho = orthoRows && vacuumMask == 0 &&
+                           shortestEdge > 0.0 &&
+                           longestEdge <= 200.0 * shortestEdge &&
+                           longestEdge <= 1000.0 * binEdge;
+  thread_local OrthoGrid orthoGridStore;
+  TlsSlot<OrthoGrid> orthoGridSlot(orthoGridStore);
+  auto &orthoGrid = orthoGridSlot.get();
   if (orthoRows) {
-    orthoGrid.build(xyz.data(), static_cast<int>(result.size()), frameBox.ox, frameBox.oy,
-                    frameBox.oz, frameBox.lx, frameBox.ly, frameBox.lz, std::max(binEdge, 8.0));
+    const double ringRadius =
+        directOrtho
+            ? std::min(maxCutoff,
+                       std::max(5.0 * binEdge,
+                                std::min(1.25 * shortestEdge, 12.0 * binEdge)))
+            : 0.0;
+    const double gridEdge =
+        directOrtho ? 1.98 * binEdge : std::max(1.8 * binEdge, 4.0);
+    orthoGrid.build(xyz.data(), static_cast<int>(result.size()), frameBox.ox,
+                    frameBox.oy, frameBox.oz, frameBox.lx, frameBox.ly,
+                    frameBox.lz, gridEdge, ringRadius);
   }
   double cutoff = naturalSeed;
   if (candidateCutoff > cutoff && candidateCutoff <= cutoff * kRadiusGrowthFactor) {
     cutoff = candidateCutoff;
+  }
+  if (directOrtho && orthoGrid.ringMax2 > 0.0) {
+    cutoff = std::max(cutoff, std::sqrt(orthoGrid.ringMax2));
   }
   cutoff = std::min(cutoff, maxCutoff);
   bool retry = false;
@@ -2773,8 +3846,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     }
     // Inside this ball two images of one site cannot both qualify.
     const double rowRadius = searchRadius + imagePadding;
+    const bool useDirectRing = directOrtho && !retry;
     const bool canQueryRows = wrapSafe && retry && searchRadius < frameBox.halfMin * kMaxImageIndex;
-    const bool useOrthoRows = orthoRows && retry;
+    const bool useOrthoRows = orthoRows && (retry || directOrtho);
     if (!useOrthoRows && canQueryRows && retryGridRadius < rowRadius) {
       linkcell::RowQuery query;
       // Each box length is divided by one edge, so a long axis gets more
@@ -2839,6 +3913,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
         std::vector<std::array<int, 3>> shifts;
         std::vector<std::vector<Vec3>> vertices;
         std::vector<double> areas;
+        std::vector<MeasuredFace> measuredFaces;
+        std::vector<Vec3> measuredVerts;
         std::vector<Vec3> farDisp;
         std::vector<int> farWho;
         std::vector<std::array<int, 3>> farShift;
@@ -2852,6 +3928,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       auto &shifts = scratchSlot.get().shifts;
       auto &vertices = scratchSlot.get().vertices;
       auto &areas = scratchSlot.get().areas;
+      auto &measuredFaces = scratchSlot.get().measuredFaces;
+      auto &measuredVerts = scratchSlot.get().measuredVerts;
       IndexedCellClipper localClip;
       if (disp.capacity() < 64) {
         disp.reserve(64);
@@ -2859,9 +3937,19 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
         shifts.reserve(64);
         areas.reserve(64);
       }
+      if (measuredFaces.capacity() < 32) {
+        measuredFaces.reserve(32);
+        measuredVerts.reserve(160);
+      }
       if (retained.capacity() < 64) {
         retained.reserve(64);
       }
+      const double invLx = 1.0 / frameBox.lx;
+      const double invLy = 1.0 / frameBox.ly;
+      const double invLz = 1.0 / frameBox.lz;
+      const double halfLx = 0.5 * frameBox.lx;
+      const double halfLy = 0.5 * frameBox.ly;
+      const double halfLz = 0.5 * frameBox.lz;
 #pragma omp for schedule(guided)
       for (int i = 0; i < yCloud.nop; ++i) {
         errors.run([&] {
@@ -2874,15 +3962,24 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
           auto &snap = snaps[site];
           const bool owned = static_cast<bool>(held[site]);
           auto &clipper = owned ? *held[site] : localClip;
-          const double rowCutoff = queryRows && cutoff < maxCutoff && hint.nextCutoff > 0.0
-                                       ? hint.nextCutoff
-                                       : cutoff;
-          const double rowCutoffSq = rowCutoff * rowCutoff;
-          const double rowSearch = std::nextafter(rowCutoff, std::numeric_limits<double>::infinity());
-          const double rowSearchSq = rowSearch * rowSearch;
+          const double rowCutoff =
+              useDirectRing
+                  ? std::sqrt(orthoGrid.ringMax2)
+                  : (queryRows && cutoff < maxCutoff && hint.nextCutoff > 0.0
+                         ? hint.nextCutoff
+                         : cutoff);
+          const double rowCutoffSq =
+              useDirectRing ? orthoGrid.ringMax2 : rowCutoff * rowCutoff;
+          const double rowSearch =
+              useDirectRing
+                  ? rowCutoff
+                  : std::nextafter(rowCutoff,
+                                   std::numeric_limits<double>::infinity());
+          const double rowSearchSq =
+              useDirectRing ? orthoGrid.ringMax2 : rowSearch * rowSearch;
           const bool cont = owned && clipper.canContinue() && hint.searchedSq > 0.0 &&
                             !snap.disp.empty();
-          const std::size_t firstNew = cont ? snap.disp.size() : 0;
+          std::size_t firstNew = cont ? snap.disp.size() : 0;
           // A filled orthorhombic shell is clipped bin by bin.
           // Once the next bin is outside the vertex sphere, later planes miss.
           bool stageShell = false;
@@ -2906,6 +4003,27 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             disp.clear();
             who.clear();
             shifts.clear();
+            if (directOrtho) {
+              disp.push_back({-frameBox.lx, 0.0, 0.0});
+              who.push_back(i);
+              shifts.push_back({1, 0, 0});
+              disp.push_back({frameBox.lx, 0.0, 0.0});
+              who.push_back(i);
+              shifts.push_back({-1, 0, 0});
+              disp.push_back({0.0, -frameBox.ly, 0.0});
+              who.push_back(i);
+              shifts.push_back({0, 1, 0});
+              disp.push_back({0.0, frameBox.ly, 0.0});
+              who.push_back(i);
+              shifts.push_back({0, -1, 0});
+              disp.push_back({0.0, 0.0, -frameBox.lz});
+              who.push_back(i);
+              shifts.push_back({0, 0, 1});
+              disp.push_back({0.0, 0.0, frameBox.lz});
+              who.push_back(i);
+              shifts.push_back({0, 0, -1});
+              firstNew = 6;
+            }
           }
           const auto append = [&](int neighbour, const Vec3 &delta, const std::array<int, 3> &shift) {
             if (delta == Vec3{}) {
@@ -2930,19 +4048,28 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             }
             return dr;
           };
-          const auto latticeShift = [&](std::size_t t) {
+          const auto latticeShift = [&](std::size_t t) -> std::array<int, 3> {
             if (!singleImage) {
               return shifts[t];
             }
             const auto j = 3 * static_cast<std::size_t>(who[t]);
             const auto i0 = 3 * site;
             const auto &d = disp[t];
-            const double z = std::round((xyz[i0 + 2] - xyz[j + 2] - d[2]) / frameBox.lz);
-            const double y = std::round((xyz[i0 + 1] - xyz[j + 1] - d[1] - z * frameBox.yz) /
-                                        frameBox.ly);
+            if (!frameBox.triclinic) {
+              const double dx = xyz[i0] - xyz[j] - d[0];
+              const double dy = xyz[i0 + 1] - xyz[j + 1] - d[1];
+              const double dz = xyz[i0 + 2] - xyz[j + 2] - d[2];
+              const int sx = dx > halfLx ? 1 : (dx < -halfLx ? -1 : 0);
+              const int sy = dy > halfLy ? 1 : (dy < -halfLy ? -1 : 0);
+              const int sz = dz > halfLz ? 1 : (dz < -halfLz ? -1 : 0);
+              return {sx, sy, sz};
+            }
+            const double z = std::round((xyz[i0 + 2] - xyz[j + 2] - d[2]) * invLz);
+            const double y = std::round((xyz[i0 + 1] - xyz[j + 1] - d[1] - z * frameBox.yz) *
+                                        invLy);
             const double x = std::round((xyz[i0] - xyz[j] - d[0] - z * frameBox.xz -
-                                        y * frameBox.xy) / frameBox.lx);
-            return std::array{static_cast<int>(x), static_cast<int>(y), static_cast<int>(z)};
+                                        y * frameBox.xy) * invLx);
+            return {static_cast<int>(x), static_cast<int>(y), static_cast<int>(z)};
           };
           double clipLowerBuf[3];
           double clipUpperBuf[3];
@@ -2962,16 +4089,22 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             clipUpper = clipUpperBuf;
           }
           if (queryRows) {
-            const double lowerSq = cont ? hint.searchedSq : hint.priorCutoffSq;
+            const double lowerSq =
+                cont ? hint.searchedSq
+                     : (directOrtho && hint.active.empty() ? -1.0
+                                                           : hint.priorCutoffSq);
             if (!cont) {
               for (const auto &plane : hint.active) {
+                if (directOrtho && plane.neighbour == i) {
+                  continue;
+                }
                 const double d2 = dot(plane.displacement, plane.displacement);
                 if (d2 <= lowerSq || d2 > rowSearchSq) {
                   append(plane.neighbour, plane.displacement, plane.shift);
                 }
               }
             }
-            const double inner = std::sqrt(lowerSq) - imagePadding;
+            const double inner = lowerSq > 0.0 ? std::sqrt(lowerSq) - imagePadding : 0.0;
             const double outer = rowSearch + imagePadding;
             const auto consider = [&](const linkcell::Row &row) {
               const double squared = row.dist2;
@@ -2987,7 +4120,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               }
             };
             if (useOrthoRows) {
-              if (vacuumMask == 0 && retry) {
+              if (useDirectRing) {
+                stageShell = true;
+              } else if (vacuumMask == 0 && retry) {
                 stageShell = true;
                 shellLowerSq = lowerSq;
                 auto &bins = scratchSlot.get().bins;
@@ -2998,10 +4133,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               } else {
                 orthoGrid.visit(
                     static_cast<int>(site), xyz.data(), lowerSq, rowSearchSq,
-                    [&](int neighbour, double vx, double vy, double vz, int sx,
-                        int sy, int sz) {
+                    [&](int neighbour, double vx, double vy, double vz,
+                        double squared, int sx, int sy, int sz) {
                       const Vec3 delta{vx, vy, vz};
-                      const double squared = vx * vx + vy * vy + vz * vz;
                       if (hint.active.empty() ||
                           !hint.bounds.misses(delta, squared)) {
                         append(neighbour, delta, {sx, sy, sz});
@@ -3177,19 +4311,61 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             clipper.reset(hx, hy, hz);
           };
           if (!cont) {
-            resetCovering();
+            if (directOrtho) {
+              clipper.resetPeriodic(halfLx, halfLy, halfLz);
+            } else {
+              resetCovering();
+            }
           }
-          if (stageShell) {
+          if (useDirectRing) {
+            std::size_t applied = firstNew;
+            const double seedRadius = 1.97 * binEdge;
+            closedByShell = orthoGrid.walkRing(
+                static_cast<int>(site), xyz.data(), seedRadius * seedRadius,
+                [&]() { return 4.0 * clipper.radiusSquared(); },
+                [&]() { return clipper.bounds(); },
+                [&](int neighbour, double vx, double vy, double vz, double d2,
+                    int sx, int sy, int sz, const SearchBounds &hullNow,
+                    bool filterHull) {
+                  if (neighbour == i) {
+                    return;
+                  }
+                  const Vec3 delta{vx, vy, vz};
+                  if (filterHull && hullNow.misses(delta, d2)) {
+                    return;
+                  }
+                  append(neighbour, delta, {sx, sy, sz});
+                },
+                [&]() {
+                  if (disp.size() > applied) {
+                    clipper.clip(disp, applied);
+                    applied = disp.size();
+                    return true;
+                  }
+                  return false;
+                });
+          } else if (stageShell) {
+            if (!cont && disp.size() > firstNew) {
+              clipper.clip(disp, firstNew);
+            }
             auto &bins = scratchSlot.get().bins;
             std::sort(bins.begin(), bins.end(),
                       [](const OrthoGrid::BinRef &a,
                          const OrthoGrid::BinRef &b) {
                         return a.near2 < b.near2;
                       });
-            const double siteX = xyz[3 * site];
-            const double siteY = xyz[3 * site + 1];
-            const double siteZ = xyz[3 * site + 2];
-            std::size_t applied = firstNew;
+            double siteX = 0.0;
+            double siteY = 0.0;
+            double siteZ = 0.0;
+            int imgX = 0;
+            int imgY = 0;
+            int imgZ = 0;
+            orthoGrid.wrappedSite(static_cast<int>(site), xyz.data(), siteX,
+                                  siteY, siteZ, imgX, imgY, imgZ);
+            std::size_t applied = disp.size();
+            bool openBox = clipper.hasBoxFace();
+            double limit = openBox ? rowSearchSq : 4.0 * clipper.radiusSquared();
+            SearchBounds hullNow = clipper.bounds();
             for (const OrthoGrid::BinRef &bin : bins) {
               const bool openBox = clipper.hasBoxFace();
               // A plane past the vertex ball cannot cut a live vertex.
@@ -3203,15 +4379,42 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 closedByShell = !openBox;
                 break;
               }
+              if (!openBox) {
+                const double x0 = orthoGrid.origin[0] +
+                                  static_cast<double>(bin.bx) * orthoGrid.binW[0] +
+                                  static_cast<double>(bin.sx) * orthoGrid.length[0] -
+                                  orthoGrid.epsPad[0];
+                const double x1 = x0 + orthoGrid.binW[0] + 2.0 * orthoGrid.epsPad[0];
+                const double y0 = orthoGrid.origin[1] +
+                                  static_cast<double>(bin.by) * orthoGrid.binW[1] +
+                                  static_cast<double>(bin.sy) * orthoGrid.length[1] -
+                                  orthoGrid.epsPad[1];
+                const double y1 = y0 + orthoGrid.binW[1] + 2.0 * orthoGrid.epsPad[1];
+                const double z0 = orthoGrid.origin[2] +
+                                  static_cast<double>(bin.bz) * orthoGrid.binW[2] +
+                                  static_cast<double>(bin.sz) * orthoGrid.length[2] -
+                                  orthoGrid.epsPad[2];
+                const double z1 = z0 + orthoGrid.binW[2] + 2.0 * orthoGrid.epsPad[2];
+                if (hullNow.binMisses(siteX - x1, siteX - x0, siteY - y1,
+                                      siteY - y0, siteZ - z1, siteZ - z0,
+                                      0.25 * limit)) {
+                  continue;
+                }
+              }
               const double scanOuter = std::min(rowSearchSq, limit);
               const SearchBounds *keptHull =
                   hint.active.empty() ? nullptr : &hint.bounds;
-              orthoGrid.emit(bin, siteX, siteY, siteZ, shellLowerSq, scanOuter,
+              orthoGrid.emit(bin, siteX, siteY, siteZ, imgX, imgY, imgZ,
+                             shellLowerSq, scanOuter,
                              [&](int neighbour, double vx, double vy, double vz,
-                                 int sx, int sy, int sz) {
+                                 double squared, int sx, int sy, int sz) {
+                               if (directOrtho && neighbour == i) {
+                                 return;
+                               }
                                const Vec3 delta{vx, vy, vz};
-                               const double squared =
-                                   vx * vx + vy * vy + vz * vz;
+                               if (!openBox && hullNow.misses(delta, squared)) {
+                                 return;
+                               }
                                if (hint.active.empty() ||
                                    !hint.bounds.misses(delta, squared)) {
                                  append(neighbour, delta, {sx, sy, sz});
@@ -3223,6 +4426,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               if (disp.size() > applied) {
                 clipper.clip(disp, applied);
                 applied = disp.size();
+                openBox = clipper.hasBoxFace();
+                limit = openBox ? rowSearchSq : 4.0 * clipper.radiusSquared();
+                hullNow = clipper.bounds();
               }
             }
           }
@@ -3437,12 +4643,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             ++pending;
             return;
           }
-          areas.resize(disp.size());
-          if (asMesh && vertices.size() < disp.size()) {
-            vertices.resize(disp.size());
-          }
-          const double total =
-              clipper.measure(areas, !asMesh ? nullptr : &vertices);
+          const double total = clipper.measureFaces(
+              disp, measuredFaces, measuredVerts, asMesh, areas,
+              vertices);
           cell.neighbours.clear();
           cell.weights.clear();
           cell.displacements.clear();
@@ -3453,16 +4656,53 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               ? kFaceAreaUlps * std::numeric_limits<double>::epsilon()
               : kMinWeightAreaFraction);
           retained.clear();
-          for (std::size_t t = 0; t < areas.size(); ++t) {
-            if (areas[t] > minimumArea) {
-              retained.push_back(t);
+          for (std::size_t f = 0; f < measuredFaces.size(); ++f) {
+            const auto &mf = measuredFaces[f];
+            if (mf.area > minimumArea &&
+                static_cast<std::size_t>(mf.label) < disp.size()) {
+              retained.push_back(f);
             }
           }
-          // Grid rows arrive in bin order. Order only the surviving faces.
+          // Order only the surviving faces.
           if (queryRows) {
-            std::sort(retained.begin(), retained.end(), [&](auto a, auto b) {
-              return std::tie(who[a], shifts[a]) < std::tie(who[b], shifts[b]);
-            });
+            const auto faceLess = [&](std::size_t a, std::size_t b) {
+              const auto ta = static_cast<std::size_t>(measuredFaces[a].label);
+              const auto tb = static_cast<std::size_t>(measuredFaces[b].label);
+              if (who[ta] != who[tb]) {
+                return who[ta] < who[tb];
+              }
+              return shifts[ta] < shifts[tb];
+            };
+            if (retained.size() <= 32) {
+              for (std::size_t k = 1; k < retained.size(); ++k) {
+                const auto key = retained[k];
+                std::size_t j = k;
+                while (j > 0 && faceLess(key, retained[j - 1])) {
+                  retained[j] = retained[j - 1];
+                  --j;
+                }
+                retained[j] = key;
+              }
+            } else {
+              std::sort(retained.begin(), retained.end(), faceLess);
+            }
+          } else {
+            if (retained.size() <= 32) {
+              for (std::size_t k = 1; k < retained.size(); ++k) {
+                const auto key = retained[k];
+                const int keyLabel = measuredFaces[key].label;
+                std::size_t j = k;
+                while (j > 0 && measuredFaces[retained[j - 1]].label > keyLabel) {
+                  retained[j] = retained[j - 1];
+                  --j;
+                }
+                retained[j] = key;
+              }
+            } else {
+              std::sort(retained.begin(), retained.end(), [&](auto a, auto b) {
+                return measuredFaces[a].label < measuredFaces[b].label;
+              });
+            }
           }
 
           if (meshes != nullptr) {
@@ -3473,24 +4713,25 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               mesh.shifts.reserve(retained.size() * 3);
               mesh.counts.reserve(retained.size());
               mesh.xyz.reserve(retained.size() * 15);
-              for (const auto t : retained) {
-                const auto &d = disp[t];
-                // Each pyramid has height half the site separation.
-                mesh.volume += areas[t] * std::sqrt(dot(d, d)) / 6.0;
-                mesh.surface += areas[t];
-                mesh.faceAreas.push_back(areas[t]);
+              double vol6Sum = 0.0;
+              for (const auto f : retained) {
+                const auto &mf = measuredFaces[f];
+                const auto t = static_cast<std::size_t>(mf.label);
+                vol6Sum += mf.vol6;
+                mesh.surface += mf.area;
+                mesh.faceAreas.push_back(mf.area);
                 mesh.neighbours.push_back(who[t]);
                 const auto shift = latticeShift(t);
                 mesh.shifts.push_back(shift[0]);
                 mesh.shifts.push_back(shift[1]);
                 mesh.shifts.push_back(shift[2]);
-                const auto &ring = vertices[t];
-                mesh.counts.push_back(static_cast<int>(ring.size()));
-                if (!ring.empty()) {
-                  const double *raw = ring.front().data();
-                  mesh.xyz.insert(mesh.xyz.end(), raw, raw + ring.size() * 3);
+                mesh.counts.push_back(static_cast<int>(mf.vCount));
+                if (mf.vCount > 0) {
+                  const double *raw = measuredVerts[mf.vBegin].data();
+                  mesh.xyz.insert(mesh.xyz.end(), raw, raw + mf.vCount * 3);
                 }
               }
+              mesh.volume += vol6Sum / 6.0;
             }
             return;
           }
@@ -3500,29 +4741,34 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               auto &shape = (*geometry)[site];
               shape.certified = true;
               shape.faces.reserve(retained.size());
-              for (const auto t : retained) {
-                const auto &d = disp[t];
-                // Each pyramid has height half the site separation.
-                shape.volume += areas[t] * std::sqrt(dot(d, d)) / 6.0;
-                shape.surfaceArea += areas[t];
-                shape.faces.emplace_back();
-                auto &face = shape.faces.back();
+              double vol6Sum = 0.0;
+              double areaSum = 0.0;
+              for (const auto f : retained) {
+                const auto &mf = measuredFaces[f];
+                const auto t = static_cast<std::size_t>(mf.label);
+                vol6Sum += mf.vol6;
+                areaSum += mf.area;
+                auto &face = shape.faces.emplace_back();
                 face.neighbour = who[t];
                 face.shift = latticeShift(t);
-                face.area = areas[t];
-                const auto &ring = vertices[t];
-                face.vertices.assign_n(ring.data(), ring.size());
+                face.area = mf.area;
+                const auto *vPtr = measuredVerts.data() + mf.vBegin;
+                face.vertices.assign(vPtr, vPtr + mf.vCount);
               }
+              shape.volume += vol6Sum / 6.0;
+              shape.surfaceArea += areaSum;
             }
             return;
           }
 
           double kept = 0.0;
-          for (const auto t : retained) {
+          for (const auto f : retained) {
+            const auto &mf = measuredFaces[f];
+            const auto t = static_cast<std::size_t>(mf.label);
             cell.neighbours.push_back(who[t]);
-            cell.weights.push_back(areas[t]);
+            cell.weights.push_back(mf.area);
             cell.displacements.push_back(disp[t]);
-            kept += areas[t];
+            kept += mf.area;
           }
           for (double &weight : cell.weights) {
             weight /= kept;
