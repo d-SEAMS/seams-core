@@ -487,3 +487,34 @@ TEST_CASE("dense cutoff cages stay inside the ring-storage budget", "[dense_stor
   REQUIRE(tracked < kBudgetBytes);
   REQUIRE(tracked < kTrackedCeilingBytes);
 }
+
+namespace {
+
+// Every vertex of one half is bonded to every vertex of the other.
+// Two vertices of each half close one ring of size 4.
+// Longer cycles have chords.
+// The graph then has (side * (side - 1) / 2)^2 primitive rings.
+std::vector<std::vector<int>> complete_bipartite(int side) {
+  std::vector<std::vector<int>> rows(static_cast<std::size_t>(2 * side));
+  for (int i = 0; i < 2 * side; ++i) {
+    auto &row = rows[static_cast<std::size_t>(i)];
+    row.push_back(i);
+    for (int j = 0; j < side; ++j) {
+      row.push_back(i < side ? side + j : j);
+    }
+  }
+  return rows;
+}
+
+} // namespace
+
+TEST_CASE("a ring list above 60 million rings is refused before storage", "[dense_store]") {
+  // 7750^2 = 60062500 rings, just above the limit.
+  const auto rows = complete_bipartite(125);
+  const auto hist = primitive::ringCensusCounts(rows, 6);
+  REQUIRE(hist[4] == 60062500);
+  REQUIRE_THROWS_AS(primitive::ringNetwork(rows, 6), std::bad_alloc);
+  // Storing up to the 512 MiB budget also throws std::bad_alloc.
+  // The peak then passes this ceiling.
+  REQUIRE(peak_tracked_bytes() < kTrackedCeilingBytes);
+}
