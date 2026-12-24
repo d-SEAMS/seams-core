@@ -338,26 +338,28 @@ The following tools are used in this project:
 - [Doxygen](https://www.doxygen.org) for the developer API
 - [clang-format](https://clang.llvm.org/docs/ClangFormat.html) for code formatting
   - [clang-format-hooks](https://github.com/barisione/clang-format-hooks) for `git` hooks to enforce formatting
-- [lua](https://www.lua.org) for the yodaStruct front end
 - environment variables and `seams.env` for runtime knobs
 
 ## Third Party Libraries
 
-The libraries used are:
+Every build uses:
 
-- [backward-cpp](https://github.com/bombela/backward-cpp) for better stacktraces without `gdb`
+- [Eigen](https://gitlab.com/libeigen/eigen) for matrices and eigensolvers
+- [LinkCell](https://linkcell.dseams.info) for neighbour lists
+- [rgsafemath](https://github.com/OmniPotentRPC/rgsafemath) for compensated and reproducible arithmetic
 - [Argum](https://github.com/gershnik/argum) for the `seams` CLI (same parser as eonclient; colors, `NO_COLOR`)
-- [cxxopts](https://github.com/jarro2783/cxxopts) for the Catch2 test harness
-- [rang](https://github.com/agauniyal/rang) for terminal styles (ANSI)
-- [sol2](https://github.com/ThePhD/sol2) for the yodaStruct Lua bindings
-- [Linear Algebra PACKage (LAPACK)](https://netlib.org/lapack/)
-- [Basic Linear Algebra Subprograms (BLAS)](https://netlib.org/blas/)
-- [Spectra](https://github.com/yixuan/spectra/)
-- [Boost Geometry](https://www.boost.org/doc/libs/1_68_0/libs/geometry/doc/html/index.html) for working with different coordinates
-- [Boost Math](https://www.boost.org/doc/libs/?view=category_math) for spherical harmonics
-- [Blaze](https://bitbucket.org/blaze-lib/blaze/) for very fast modern linear algebra
-- [nanoflann](https://github.com/jlblancoc/nanoflann) to calculate nearest neighbors
-- [icecream-cpp](https://github.com/renatoGarcia/icecream-cpp) for pretty-printing and debugging
+
+`meson_options.txt` switches these on and off:
+
+- [Chemfiles](https://github.com/chemfiles/chemfiles) for PDB, GRO, DCD, XTC and other trajectories
+- [readcon-core](https://github.com/lode-org/readcon-core) and [readcon-db](https://github.com/lode-org/readcon-db) for CON files
+- [minimage](https://github.com/lode-org/minimage) for minimum images in a triclinic cell
+- [Highway](https://github.com/google/highway) for SIMD distance kernels
+- [gpulite](https://github.com/rubber-duck-debug/gpu-lite) for CUDA at run time
+- [spglib](https://github.com/spglib/spglib), [nauty](https://pallini.di.uniroma1.it/), [IRA](https://github.com/mammasmias/IterativeRotationsAssignments) and [sphericart](https://github.com/lab-cosmo/sphericart) for symmetry and harmonics
+- [backward-cpp](https://github.com/bombela/backward-cpp) for better stacktraces without `gdb`
+
+The tests also use [Catch2](https://github.com/catchorg/Catch2), [cxxopts](https://github.com/jarro2783/cxxopts), [rang](https://github.com/agauniyal/rang) and [vesin](https://github.com/Luthaf/vesin).
 
 # docs/videos
 
