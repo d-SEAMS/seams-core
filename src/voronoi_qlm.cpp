@@ -408,6 +408,45 @@ struct SearchBounds {
                         std::max(dLo2 * dLo2, dHi2 * dHi2);
     return sum < -1e-9 * (far2 + radiusSq);
   }
+
+  // Upper bound of 2 * d * v - d * d on one axis.
+  double axisBound(int axis, double dLo, double dHi) const {
+    const double vLo = lower[static_cast<std::size_t>(axis)];
+    const double vHi = upper[static_cast<std::size_t>(axis)];
+    const double d0 = std::clamp(vLo, dLo, dHi);
+    const double d1 = std::clamp(vHi, dLo, dHi);
+    return std::max(d0 * (2.0 * vLo - d0), d1 * (2.0 * vHi - d1));
+  }
+
+  // Upper bound of 2 * d * v - d * d when d is free on one axis.
+  double freeBound(int axis) const {
+    const double vLo = lower[static_cast<std::size_t>(axis)];
+    const double vHi = upper[static_cast<std::size_t>(axis)];
+    const double m = std::max(std::abs(vLo), std::abs(vHi));
+    return m * m;
+  }
+
+  // True when every displacement of this z slice misses the kept hull.
+  bool sliceMisses(int axis, double dLo, double dHi, double outer2) const {
+    double sum = axisBound(axis, dLo, dHi);
+    for (int other = 0; other < 3; ++other) {
+      if (other != axis) {
+        sum += freeBound(other);
+      }
+    }
+    const double far2 = std::max(dLo * dLo, dHi * dHi) + outer2;
+    return sum < -1e-9 * (far2 + 1.0);
+  }
+
+  // True when every displacement of this y row misses the kept hull.
+  bool rowMisses(double yLo, double yHi, double zLo, double zHi,
+                 double outer2) const {
+    const double sum =
+        freeBound(0) + axisBound(1, yLo, yHi) + axisBound(2, zLo, zHi);
+    const double far2 = std::max(yLo * yLo, yHi * yHi) +
+                        std::max(zLo * zLo, zHi * zHi) + outer2;
+    return sum < -1e-9 * (far2 + 1.0);
+  }
 };
 
 struct ClipPlane {
@@ -2992,7 +3031,7 @@ struct OrthoGrid {
 
   template <typename Fn>
   void forEachBin(int site, const double *xyz, double inner2, double outer2,
-                  Fn &&fn) const {
+                  Fn &&fn, const SearchBounds *keptHull = nullptr) const {
     if (!(outer2 > 0.0) || !std::isfinite(outer2)) {
       return;
     }
@@ -3046,6 +3085,10 @@ struct OrthoGrid {
       if (dzNear * dzNear > outer2) {
         continue;
       }
+      if (keptHull != nullptr &&
+          keptHull->sliceMisses(2, siteZ - z1, siteZ - z0, outer2)) {
+        continue;
+      }
       int yBegin = 0;
       int yEnd = 0;
       axisSpan(1, siteY, outer2 - dzNear * dzNear, yBegin, yEnd);
@@ -3060,6 +3103,11 @@ struct OrthoGrid {
             siteY < y0 ? y0 - siteY : (siteY > y1 ? siteY - y1 : 0.0);
         const double yzNear = dyNear * dyNear + dzNear * dzNear;
         if (yzNear > outer2) {
+          continue;
+        }
+        if (keptHull != nullptr &&
+            keptHull->rowMisses(siteY - y1, siteY - y0, siteZ - z1, siteZ - z0,
+                                outer2)) {
           continue;
         }
         int xBegin = 0;
@@ -3094,6 +3142,11 @@ struct OrthoGrid {
                                    ? siteZ - z0
                                    : siteZ - z1;
           if (dxFar * dxFar + dyFar * dyFar + dzFar * dzFar <= inner2) {
+            continue;
+          }
+          if (keptHull != nullptr &&
+              keptHull->binMisses(siteX - x1, siteX - x0, siteY - y1,
+                                  siteY - y0, siteZ - z1, siteZ - z0, 0.0)) {
             continue;
           }
           fn(BinRef{near2, first, last, bx, by, bz, sx, sy, sz});
@@ -3183,7 +3236,7 @@ struct OrthoGrid {
 
   template <typename Visit>
   void visit(int site, const double *xyz, double inner2, double outer2,
-             Visit &&accept) const {
+             Visit &&accept, const SearchBounds *keptHull = nullptr) const {
     double siteX = 0.0;
     double siteY = 0.0;
     double siteZ = 0.0;
@@ -3191,9 +3244,13 @@ struct OrthoGrid {
     int imgY = 0;
     int imgZ = 0;
     wrappedSite(site, xyz, siteX, siteY, siteZ, imgX, imgY, imgZ);
-    forEachBin(site, xyz, inner2, outer2, [&](const BinRef &bin) {
-      emit(bin, siteX, siteY, siteZ, imgX, imgY, imgZ, inner2, outer2, accept);
-    });
+    forEachBin(
+        site, xyz, inner2, outer2,
+        [&](const BinRef &bin) {
+          emit(bin, siteX, siteY, siteZ, imgX, imgY, imgZ, inner2, outer2,
+               accept, keptHull);
+        },
+        keptHull);
   }
 
   // Gather a local seed ball first so the opening clip runs in distance order.
@@ -4093,14 +4150,19 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               if (useDirectRing) {
                 stageShell = true;
               } else if (vacuumMask == 0 && retry) {
+                const SearchBounds *keptHull =
+                    hint.active.empty() ? nullptr : &hint.bounds;
                 stageShell = true;
                 shellLowerSq = lowerSq;
                 auto &bins = scratchSlot.get().bins;
                 bins.clear();
                 orthoGrid.forEachBin(
                     static_cast<int>(site), xyz.data(), lowerSq, rowSearchSq,
-                    [&](const OrthoGrid::BinRef &bin) { bins.push_back(bin); });
+                    [&](const OrthoGrid::BinRef &bin) { bins.push_back(bin); },
+                    keptHull);
               } else {
+                const SearchBounds *keptHull =
+                    hint.active.empty() ? nullptr : &hint.bounds;
                 orthoGrid.visit(
                     static_cast<int>(site), xyz.data(), lowerSq, rowSearchSq,
                     [&](int neighbour, double vx, double vy, double vz,
@@ -4110,7 +4172,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                           !hint.bounds.misses(delta, squared)) {
                         append(neighbour, delta, {sx, sy, sz});
                       }
-                    });
+                    },
+                    keptHull);
               }
             } else if (outer + 1e-12 >= retryGridRadius) {
               // The linked-cell grid folds coordinates before measuring
@@ -4583,13 +4646,15 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             if (orthoRows && orthoGrid.allInBox) {
               auto &bins = scratchSlot.get().bins;
               bins.clear();
+              const SearchBounds *sweepHull = activeOpen ? nullptr : &activeHull;
               orthoGrid.forEachBin(
                   static_cast<int>(site), xyz.data(), -1.0, sweepLimit,
                   [&](const OrthoGrid::BinRef &bin) {
                     if (hasVacuumShift({bin.sx, bin.sy, bin.sz})) {
                       bins.push_back(bin);
                     }
-                  });
+                  },
+                  sweepHull);
               std::sort(bins.begin(), bins.end(),
                         [](const OrthoGrid::BinRef &a, const OrthoGrid::BinRef &b) {
                           return a.near2 < b.near2;
@@ -4638,6 +4703,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               }
               sweepClipped = true;
             } else if (orthoRows) {
+              const SearchBounds *sweepHull = activeOpen ? nullptr : &activeHull;
               orthoGrid.visit(
                   static_cast<int>(site), xyz.data(), -1.0, sweepLimit,
                   [&](int neighbour, double vx, double vy, double vz,
@@ -4648,7 +4714,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                     }
                     (void)squared;
                     sweepVacuum(neighbour, Vec3{vx, vy, vz}, image);
-                  });
+                  },
+                  sweepHull);
             } else {
               for (int neighbour = 0; neighbour < static_cast<int>(result.size());
                    ++neighbour) {
