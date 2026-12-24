@@ -959,12 +959,15 @@ public:
           }
           return band;
         };
+        bandIdx.resize(static_cast<std::size_t>(norder));
         for (int i = 0; i < norder; ++i) {
           const double distance = order[static_cast<std::size_t>(i)].first;
           if (distance <= 0.0) {
             continue;
           }
           const int band = bandOfDistance(distance);
+          bandIdx[static_cast<std::size_t>(i)] =
+              static_cast<std::uint8_t>(band);
           ++tally[band];
           if (distance < bandMin[band]) {
             bandMin[band] = distance;
@@ -984,7 +987,7 @@ public:
           if (distance <= 0.0) {
             continue;
           }
-          const int band = bandOfDistance(distance);
+          const int band = bandIdx[static_cast<std::size_t>(i)];
           orderScratch[static_cast<std::size_t>(cursor[band]++)] =
               order[static_cast<std::size_t>(i)];
         }
@@ -1994,6 +1997,7 @@ private:
   SearchBounds hull;
   std::vector<std::pair<double, int>> order;
   std::vector<std::pair<double, int>> orderScratch;
+  std::vector<std::uint8_t> bandIdx;
 };
 
 // The indexed polygon mesh shares plane tests and intersections across faces.
@@ -2947,6 +2951,24 @@ struct OrthoGrid {
     int sz = 0;
   };
 
+  // True when every displacement of this bin image misses the kept hull.
+  bool binMissesKept(const BinRef &bin, double siteX, double siteY,
+                     double siteZ, const SearchBounds &kept) const {
+    const int b[3] = {bin.bx, bin.by, bin.bz};
+    const int sh[3] = {bin.sx, bin.sy, bin.sz};
+    const double at[3] = {siteX, siteY, siteZ};
+    double dLo[3];
+    double dHi[3];
+    for (int axis = 0; axis < 3; ++axis) {
+      const double lo = origin[axis] + static_cast<double>(b[axis]) * binW[axis] +
+                        static_cast<double>(sh[axis]) * length[axis] - epsPad[axis];
+      const double hi = lo + binW[axis] + 2.0 * epsPad[axis];
+      dLo[axis] = at[axis] - hi;
+      dHi[axis] = at[axis] - lo;
+    }
+    return kept.binMisses(dLo[0], dHi[0], dLo[1], dHi[1], dLo[2], dHi[2], 0.0);
+  }
+
   void wrappedSite(int site, const double *xyz, double &siteX, double &siteY,
                    double &siteZ, int &imgX, int &imgY, int &imgZ) const {
     if (allInBox) {
@@ -3859,6 +3881,10 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
         std::vector<int> farWho;
         std::vector<std::array<int, 3>> farShift;
         std::vector<OrthoGrid::BinRef> bins;
+        std::vector<std::uint32_t> vacStamp;
+        std::vector<int> vacHead;
+        std::vector<int> vacNext;
+        std::uint32_t vacGen = 0;
       };
       thread_local Scratch scratchStore;
       TlsSlot<Scratch> scratchSlot(scratchStore);
@@ -4318,6 +4344,10 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               const double scanOuter = std::min(rowSearchSq, limit);
               const SearchBounds *keptHull =
                   hint.active.empty() ? nullptr : &hint.bounds;
+              if (keptHull != nullptr &&
+                  orthoGrid.binMissesKept(bin, siteX, siteY, siteZ, *keptHull)) {
+                continue;
+              }
               orthoGrid.emit(bin, siteX, siteY, siteZ, imgX, imgY, imgZ,
                              shellLowerSq, scanOuter,
                              [&](int neighbour, double vx, double vy, double vz,
@@ -4495,6 +4525,25 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             double activeLimit = sweepLimit;
             SearchBounds activeHull = clipper.bounds();
             bool activeOpen = clipper.hasBoxFace();
+            auto &vacStamp = scratchSlot.get().vacStamp;
+            auto &vacHead = scratchSlot.get().vacHead;
+            auto &vacNext = scratchSlot.get().vacNext;
+            auto &vacGen = scratchSlot.get().vacGen;
+            if (vacStamp.size() != result.size()) {
+              vacStamp.assign(result.size(), 0);
+              vacHead.assign(result.size(), -1);
+            }
+            if (++vacGen == 0) {
+              std::fill(vacStamp.begin(), vacStamp.end(), 0);
+              vacGen = 1;
+            }
+            vacNext.resize(disp.size());
+            for (std::size_t t = 0; t < disp.size(); ++t) {
+              const auto nb = static_cast<std::size_t>(who[t]);
+              vacNext[t] = (vacStamp[nb] == vacGen) ? vacHead[nb] : -1;
+              vacStamp[nb] = vacGen;
+              vacHead[nb] = static_cast<int>(t);
+            }
             const auto sweepVacuum = [&](int neighbour, const Vec3 &extra,
                                          const std::array<int, 3> &image) {
               const double reach = dot(extra, extra);
@@ -4504,17 +4553,25 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               if (!activeOpen && activeHull.misses(extra, reach)) {
                 return;
               }
-              for (std::size_t t = 0; t < disp.size(); ++t) {
-                if (who[t] != neighbour) {
-                  continue;
-                }
-                const Vec3 gap{disp[t][0] - extra[0], disp[t][1] - extra[1],
-                               disp[t][2] - extra[2]};
-                if (dot(gap, gap) <= 1e-18 * (reach + 1.0)) {
-                  return;
+              const auto nb = static_cast<std::size_t>(neighbour);
+              if (vacStamp[nb] == vacGen) {
+                for (int t = vacHead[nb]; t >= 0;
+                     t = vacNext[static_cast<std::size_t>(t)]) {
+                  const auto ut = static_cast<std::size_t>(t);
+                  const Vec3 gap{disp[ut][0] - extra[0], disp[ut][1] - extra[1],
+                                 disp[ut][2] - extra[2]};
+                  if (dot(gap, gap) <= 1e-18 * (reach + 1.0)) {
+                    return;
+                  }
                 }
               }
+              const std::size_t before = disp.size();
               append(neighbour, extra, image);
+              if (disp.size() > before) {
+                vacNext.push_back(vacStamp[nb] == vacGen ? vacHead[nb] : -1);
+                vacStamp[nb] = vacGen;
+                vacHead[nb] = static_cast<int>(before);
+              }
             };
             // Near vacuum copies close a surface cell.
             // A later copy sits outside the vertex ball and cannot cut it.
@@ -4550,6 +4607,11 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 }
                 if (bin.near2 > activeLimit) {
                   break;
+                }
+                if (!activeOpen &&
+                    orthoGrid.binMissesKept(bin, siteX, siteY, siteZ,
+                                            activeHull)) {
+                  continue;
                 }
                 orthoGrid.emit(
                     bin, siteX, siteY, siteZ, imgX, imgY, imgZ, -1.0, activeLimit,
@@ -4647,16 +4709,22 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
           if (shifts.size() != disp.size() && (keepCell || !singleImage)) {
             const auto known = shifts.size();
             shifts.resize(disp.size());
-            for (std::size_t t = known; t < disp.size(); ++t) {
-              const auto j = 3 * static_cast<std::size_t>(who[t]);
-              const auto i0 = 3 * site;
-              const auto &d = disp[t];
-              const double z = std::round((xyz[i0 + 2] - xyz[j + 2] - d[2]) / frameBox.lz);
-              const double y = std::round((xyz[i0 + 1] - xyz[j + 1] - d[1] - z * frameBox.yz) /
-                                          frameBox.ly);
-              const double x = std::round((xyz[i0] - xyz[j] - d[0] - z * frameBox.xz -
-                                          y * frameBox.xy) / frameBox.lx);
-              shifts[t] = {static_cast<int>(x), static_cast<int>(y), static_cast<int>(z)};
+            if (singleImage && !frameBox.triclinic) {
+              for (std::size_t t = known; t < disp.size(); ++t) {
+                shifts[t] = latticeShift(t);
+              }
+            } else {
+              for (std::size_t t = known; t < disp.size(); ++t) {
+                const auto j = 3 * static_cast<std::size_t>(who[t]);
+                const auto i0 = 3 * site;
+                const auto &d = disp[t];
+                const double z = std::round((xyz[i0 + 2] - xyz[j + 2] - d[2]) / frameBox.lz);
+                const double y = std::round((xyz[i0 + 1] - xyz[j + 1] - d[1] - z * frameBox.yz) /
+                                            frameBox.ly);
+                const double x = std::round((xyz[i0] - xyz[j] - d[0] - z * frameBox.xz -
+                                            y * frameBox.xy) / frameBox.lx);
+                shifts[t] = {static_cast<int>(x), static_cast<int>(y), static_cast<int>(z)};
+              }
             }
           }
           if (!bounded && outerCell) {
