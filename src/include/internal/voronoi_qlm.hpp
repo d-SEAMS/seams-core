@@ -105,10 +105,20 @@ class FaceVertices {
 
   template <typename It>
   void assign(It first, It last) {
-    clear();
-    for (; first != last; ++first) {
-      push_back(*first);
+    heap_.clear();
+    std::size_t count = 0;
+    for (; first != last && count < inlineCap; ++first, ++count) {
+      inline_[count] = *first;
     }
+    if (first == last) {
+      n_ = static_cast<std::uint8_t>(count);
+      return;
+    }
+    heap_.assign(inline_.begin(), inline_.begin() + static_cast<std::ptrdiff_t>(count));
+    for (; first != last; ++first) {
+      heap_.push_back(*first);
+    }
+    n_ = 0;
   }
 
   // Replace the polygon with n points stored in order.
