@@ -314,18 +314,22 @@ worker_code = sys.stdin.read()
 busy = []
 try:
     for cpu in spinner_cpus:
-        busy.append(subprocess.Popen(
+        proc = subprocess.Popen(
             ["taskset", "-c", cpu, sys.executable, "-c", "while True:\n    pass"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        busy.append((proc, cpu))
     deadline = time.time() + 2.0
     while time.time() < deadline:
         ready = 0
-        for proc in busy:
+        for proc, cpu in busy:
             try:
-                stat = open(f"/proc/{proc.pid}/stat", encoding="utf-8").read()
+                with open(f"/proc/{proc.pid}/stat", encoding="utf-8") as handle:
+                    stat = handle.read()
                 pos = stat.rfind(")")
-                if pos != -1 and pos + 2 < len(stat) and stat[pos + 2] == "R":
-                    ready += 1
+                if pos != -1:
+                    fields = stat[pos + 2:].split()
+                    if len(fields) > 36 and fields[0] == "R" and fields[36] == cpu:
+                        ready += 1
             except OSError:
                 pass
         if ready == len(busy):
@@ -354,9 +358,9 @@ try:
         time.sleep(0.5)
     print(last_line, flush=True)
 finally:
-    for proc in busy:
+    for proc, _cpu in busy:
         proc.kill()
-    for proc in busy:
+    for proc, _cpu in busy:
         proc.wait()
 """
 
@@ -743,6 +747,25 @@ def main() -> int:
             raise SystemExit(f"pinned lone team beside half-mask load: {seen}")
         if not after or any(listed_cpus({item}) != set(probe_narrow) for item in after):
             raise SystemExit(f"half-mask load left wrong affinity: {sorted(after)}")
+
+        # A child pid namespace that keeps its parent /proc sees a /proc/self
+        # pid that differs from getpid.
+        # The lone team must not count itself as a second copy.
+        priv = private_proc()
+        unshare = shutil.which("unshare")
+        if priv and unshare:
+            nested = priv + [unshare, "--pid", "--fork", "--",
+                             "taskset", "-c", cpu_spec(probe_narrow)]
+            _singles, after, team, seen = one_placed(narrow_env, nested)
+            print(
+                f"taskset nested pidns {cpu_spec(probe_narrow)} "
+                f"cpus={sorted(seen)} team={team} after={sorted(after)}",
+                flush=True)
+            if team < 2 or seen != set(probe_narrow):
+                raise SystemExit(
+                    f"nested pidns sliced lone team: team={team} seen={sorted(seen)}")
+            if not after or any(listed_cpus({item}) != set(probe_narrow) for item in after):
+                raise SystemExit(f"nested pidns left wrong affinity: {sorted(after)}")
 
     # Host already bound the caller to one cpu. Do not spread.
     bound = child_env()

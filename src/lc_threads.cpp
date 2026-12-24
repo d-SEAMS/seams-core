@@ -281,6 +281,32 @@ bool sameName(const char *text, const char *want) {
   return std::strncmp(name, want, n) == 0 && (name[n] == '\n' || name[n] == '\0');
 }
 
+int parsePositiveId(const char *name) {
+  if (name[0] < '1' || name[0] > '9') {
+    return -1;
+  }
+  char *end = nullptr;
+  const long value = std::strtol(name, &end, 10);
+  if (end == name || *end != '\0' || value <= 0 || value > INT_MAX) {
+    return -1;
+  }
+  return static_cast<int>(value);
+}
+
+// PID of this process in the namespace that mounted /proc.
+int procSelfPid() {
+  char link[64];
+  const ssize_t n = readlink("/proc/self", link, sizeof(link) - 1);
+  if (n > 0) {
+    link[n] = '\0';
+    const int pid = parsePositiveId(link);
+    if (pid > 0) {
+      return pid;
+    }
+  }
+  return static_cast<int>(getpid());
+}
+
 void scanOthers(int *owners, int *nowners) {
   *nowners = 0;
   int copies[64];
@@ -289,21 +315,18 @@ void scanOthers(int *owners, int *nowners) {
   if (proc == nullptr) {
     return;
   }
-  const int self = static_cast<int>(getpid());
+  const int self = procSelfPid();
   char mine[64];
   int parent = -1;
   ourIdentity(mine, sizeof(mine), &parent);
   char path[640];
   char buf[4096];
   while (const dirent *ent = readdir(proc)) {
-    if (ent->d_name[0] < '1' || ent->d_name[0] > '9') {
+    const int pid = parsePositiveId(ent->d_name);
+    if (pid <= 0 || pid == self) {
       continue;
     }
-    const int pid = std::atoi(ent->d_name);
-    if (pid == self || pid <= 0) {
-      continue;
-    }
-    std::snprintf(path, sizeof(path), "/proc/%s/status", ent->d_name);
+    std::snprintf(path, sizeof(path), "/proc/%d/status", pid);
     if (!readStatus(path, buf, sizeof(buf))) {
       continue;
     }
@@ -436,32 +459,6 @@ struct TaskStat {
   int cpu = -1;
 };
 
-int parsePositiveId(const char *name) {
-  if (name[0] < '1' || name[0] > '9') {
-    return -1;
-  }
-  char *end = nullptr;
-  const long value = std::strtol(name, &end, 10);
-  if (end == name || *end != '\0' || value <= 0 || value > INT_MAX) {
-    return -1;
-  }
-  return static_cast<int>(value);
-}
-
-// PID of this process in the namespace that mounted /proc.
-int procSelfPid() {
-  char link[64];
-  const ssize_t n = readlink("/proc/self", link, sizeof(link) - 1);
-  if (n > 0) {
-    link[n] = '\0';
-    const int pid = parsePositiveId(link);
-    if (pid > 0) {
-      return pid;
-    }
-  }
-  return static_cast<int>(getpid());
-}
-
 // Field 3 (state), field 20 (thread count) and field 39 (last cpu) from
 // a /proc stat line.
 bool parseTaskStat(const char *stat, TaskStat &out, bool needThreads) {
@@ -493,7 +490,7 @@ bool parseTaskStat(const char *stat, TaskStat &out, bool needThreads) {
         return false;
       }
       out.threads = static_cast<int>(parsed);
-      if (!needCpu) {
+      if (!needCpu || out.threads > 1) {
         return true;
       }
     } else if (index == 39) {
@@ -597,9 +594,10 @@ void choosePlan(int width) {
   // A lone process pays this once. Siblings share a parent, so they are
   // visible even while they sit between calls.
   scanOthers(owners, &nowners);
+  const int self = procSelfPid();
   int ids[68];
   int nids = 0;
-  ids[nids++] = static_cast<int>(getpid());
+  ids[nids++] = self;
   for (int i = 0; i < nowners; ++i) {
       bool seen = false;
       for (int j = 0; j < nids; ++j) {
@@ -679,9 +677,9 @@ void choosePlan(int width) {
   if (parts > gAllowedN) {
     parts = gAllowedN;
   }
-  int rank = static_cast<int>(static_cast<unsigned>(getpid()) % static_cast<unsigned>(parts));
+  int rank = static_cast<int>(static_cast<unsigned>(self) % static_cast<unsigned>(parts));
   for (int i = 0; i < nids; ++i) {
-    if (ids[i] == static_cast<int>(getpid())) {
+    if (ids[i] == self) {
       rank = i % parts;
       break;
     }
