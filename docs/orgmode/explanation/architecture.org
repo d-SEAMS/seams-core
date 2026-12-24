@@ -60,15 +60,18 @@ The 1.x executable was ~yodaStruct~. This repository builds ~seams~. Lua loads
 
 The cutoff list is every pair inside the distance cutoff.
 [[https://github.com/d-SEAMS/linkcell][linkcell]] builds it, and there
-is no other builder. ~lc_pairs_within_csr~ returns the rows as CSR,
-built on linkcell's threads and the same bytes at every width;
-seams-core maps them to atom IDs or cloud indices. That covers the
-full and half lists, orthorhombic and restricted triclinic boxes, and
-cutoffs past half the box. This repository asks for linkcell 0.7.0 or
-newer, and ~subprojects/linkcell.wrap~ pins ~d-SEAMS/linkcell~ at a
-verified revision (~v0.8.10~).
+is no other builder.
+~lc_pairs_within_csr~ returns the rows as CSR, built on linkcell's
+threads and the same bytes at every width; seams-core maps them to atom
+IDs or cloud indices.
+That covers the full and half lists, orthorhombic and restricted
+triclinic boxes, and cutoffs past half the box.
+This repository asks for linkcell 0.7.0 or newer, and
+~subprojects/linkcell.wrap~ pins ~d-SEAMS/linkcell~ at a verified
+revision (~v0.8.10~).
 linkcell's release number is its own, and a seams-core release tag does
-not name it. ~libyodaLib~ links one copy and exports the ~lc_~ symbols.
+not name it.
+~libyodaLib~ links one copy and exports the ~lc_~ symbols.
 
 A cutoff that is not finite and positive throws
 ~std::invalid_argument~, and a coordinate that is not finite throws

@@ -788,9 +788,18 @@ def git_commit(token: str) -> str:
 
 
 def git_reachable() -> set[str]:
+    # A partial clone can leave objects on the remote.
+    # --missing=print names those objects without fetching them.
     listed = subprocess.check_output(
-        ["git", "rev-list", "--objects", "HEAD"], cwd=ROOT, text=True)
-    return {line.split()[0] for line in listed.splitlines() if line}
+        ["git", "rev-list", "--objects", "--missing=print", "HEAD"],
+        cwd=ROOT, text=True)
+    found = set()
+    for line in listed.splitlines():
+        if not line:
+            continue
+        token = line.split()[0]
+        found.add(token[1:] if token.startswith("?") else token)
+    return found
 
 
 @functools.lru_cache(maxsize=None)
