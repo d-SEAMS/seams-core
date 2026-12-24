@@ -19,13 +19,11 @@
   cmake,
   util-linux,
   findutils,
-  fetchgit,
   fetchurl,
   fetchzip,
   rustPlatform,
   rustc,
   cargo,
-  robinMap,
   unzip,
   libglvnd,
   glib,
@@ -34,8 +32,11 @@
   krb5,
   xorg,
   fontconfig,
+  freetype,
   vulkanLoader,
   dbus,
+  zlib,
+  zstd,
   spglib,
   nauty,
   openbabel,
@@ -47,8 +48,10 @@
   sqlite,
   fftwFloat,
   runCommand,
+  symlinkJoin,
   gnutar,
   gzip,
+  unixtools,
 }:
 
 let
@@ -68,32 +71,85 @@ let
   engineInputs = lib.optional withLammps lammpsWithPlugin
     ++ lib.optional withGromacs gromacs
     ++ lib.optional withPlumed plumed;
+  # The InChI code in OpenBabel expects a signed char. Plain char has no sign
+  # on 64-bit Arm Linux, and some of its searches never end there. The test
+  # program of the engine links the C++ library, so the Python binding stays
+  # out of this build.
+  openbabelCxx =
+    if stdenv.hostPlatform.isLinux && stdenv.hostPlatform.isAarch64 then
+      openbabel.overrideAttrs (_: {
+        cmakeFlags = [ ];
+        env.NIX_CFLAGS_COMPILE = "-fsigned-char";
+      })
+    else
+      openbabel;
+  # The engine calls the C library only. One test of the Fortran interface
+  # fails at random on macOS, so the library is built without it there.
+  spglibC =
+    if stdenv.hostPlatform.isDarwin then
+      spglib.overrideAttrs (_: { cmakeFlags = [ "-DSPGLIB_WITH_Fortran=OFF" ]; })
+    else
+      spglib;
+  # On macOS linkcell looks for omp.h and libomp under one prefix. nixpkgs
+  # keeps them in two outputs.
+  libompPrefix = symlinkJoin {
+    name = "libomp-prefix";
+    paths = [
+      (lib.getLib llvmPackages.openmp)
+      (lib.getDev llvmPackages.openmp)
+    ];
+  };
   testWheels = import ./test-wheels.nix {
     inherit fetchurl;
     system = stdenv.hostPlatform.system;
   };
-  bindingSource = name: rev: hash: {
-    inherit rev;
-    src = fetchzip {
-      url = "https://codeload.github.com/d-SEAMS/${name}/tar.gz/${rev}";
-      extension = "tar.gz";
+  # The source archive of one revision. The store name carries the revision,
+  # so a stale hash fails the fetch. Under a fixed name it would resolve to
+  # the previous tree as long as the store holds one.
+  sourceArchive =
+    { name, url, rev, hash }:
+    fetchzip {
+      name = "${name}-${rev}";
+      url = "${lib.removeSuffix ".git" url}/archive/${rev}.tar.gz";
       inherit hash;
     };
+  # A subproject as its wrap describes it: address, revision, overlay and
+  # patches. Only the content hash is recorded here.
+  wrapSource =
+    name: hash:
+    let
+      lines = lib.splitString "\n" (builtins.readFile (../subprojects + "/${name}.wrap"));
+      field =
+        key:
+        builtins.head (
+          lib.findFirst (m: m != null) [ "" ] (map (builtins.match "${key} = (.+)") lines)
+        );
+    in
+    {
+      src = sourceArchive {
+        inherit name hash;
+        url = field "url";
+        rev = field "revision";
+      };
+      overlay = field "patch_directory";
+      patches = lib.filter (patch: patch != "") (lib.splitString ", " (field "diff_files"));
+    };
+  wraps = lib.mapAttrs wrapSource {
+    linkcell = "sha256-3OHwl/eVW/DyLMuracdiV8oN2DtnHIQlFMaESYcOuu4=";
+    minimage = "sha256-8Y9UFgj7hEiXcRNpUa0cHx6aT01QomJWCvvAuBfXya0=";
+    rgsafemath = "sha256-i/MYLdFMgS4vn1N7NrMw1nTnXVr0AoJmIvm/A9aFxl4=";
+    vesin = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
   };
-  bindingSources = {
-    PydSEAMSlib = bindingSource "PydSEAMSlib" "115f0ca9df37107c8ca824088b5d813fe41b2c3e"
-      "sha256-+flLctn4JkA/qNS999KGCf6SIYJ9vcEPdZcxNnKBJMY=";
-    "Dseams.jl" = bindingSource "Dseams.jl" "24bd4e4d28956fc69a0bf69a86e36145505e7ffe"
-      "sha256-ZbwL/Qd00IZ1PJ9PrC9vkwRzjg2PaSXPamd5TfbqgtY=";
-    dseams-r = bindingSource "dseams-r" "25dfa13e1b1542d88ac768ecd053ebcfe10c72da"
-      "sha256-3KF4IwNGnHCEfGOfCvyMTj2KvdRYk4k4V4ITZ1b7kRk=";
-    dseams-rs = bindingSource "dseams-rs" "c462541512940a3101485a0f731cd1b3e6883fcd"
-      "sha256-Iedu4qlFRDMX0roxTwBxoaX5cLotkIpkaVThLidee+o=";
-    dseams-fortran = bindingSource "dseams-fortran" "aafd4b85440c616338e2831ba3bdcdf64e16b2d2"
-      "sha256-RwV+wyDaKDcQYIXeG1YRUNomcU8LrjBFgvYNvvIm8v0=";
-    yodaStruct = bindingSource "yodaStruct" "79b6daa1ec74f37451765f537a0d0c37407380fe"
-      "sha256-TlC4TAI3LQB95G1+oZRdChp7L+hHWjRWi9mBonnqdg0=";
-  };
+  # The released revision of every binding. docs/binding_langs.py reads the
+  # same file for the reference pages.
+  bindingSources = lib.mapAttrs (name: pin: {
+    inherit (pin) rev;
+    src = sourceArchive {
+      inherit name;
+      inherit (pin) url rev;
+      hash = pin.narHash;
+    };
+  }) (lib.importJSON ../docs/binding_pins.json);
   # freud needs parsnip. The wheel's distribution name is parsnip_cif.
   py = python3.override {
     packageOverrides = self: super: {
@@ -106,11 +162,6 @@ let
         dontCheckPythonMetadata = true;
       });
     };
-  };
-  pydseamslibSrc = fetchgit {
-    url = "https://github.com/d-SEAMS/PydSEAMSlib.git";
-    rev = "e2bdf66e671b0cc527b5939cf1b3acfd01ebe727";
-    hash = "sha256-Too0mXaa+ISNcMA0k/+MdKwHE3i2Lhj5OrMjL4mCoUI=";
   };
   solvisWheel = fetchurl {
     url = "https://files.pythonhosted.org/packages/6c/b4/6664afb3c9aa2747fe2c491adc2b9efbe555d0824f86836711f8b3c9752c/solvis_tools-0.1.5-py3-none-any.whl";
@@ -147,32 +198,16 @@ let
     url = "https://github.com/chemfiles/chemfiles/archive/refs/tags/0.10.4.tar.gz";
     hash = "sha256-uCMt2q4pU1OCdJgoOKpsLfh9MA9+L4DpLBcVgeBjJbo=";
   };
-  minimageSrc = fetchzip {
-    url = "https://github.com/lode-org/minimage/archive/refs/tags/v0.1.4.tar.gz";
-    hash = "sha256-8Y9UFgj7hEiXcRNpUa0cHx6aT01QomJWCvvAuBfXya0=";
-  };
-  linkcellSrc = fetchzip {
-    url = "https://github.com/d-SEAMS/linkcell/archive/refs/tags/v0.8.8.tar.gz";
-    hash = "sha256-3OHwl/eVW/DyLMuracdiV8oN2DtnHIQlFMaESYcOuu4=";
-  };
-  vesinSrc = fetchzip {
-    url = "https://github.com/Luthaf/vesin/archive/refs/tags/v0.5.7.tar.gz";
-    hash = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
-  };
-  rgsafemathSrc = fetchzip {
-    url = "https://github.com/OmniPotentRPC/rgsafemath/archive/refs/tags/v0.9.0.tar.gz";
-    hash = "sha256-i/MYLdFMgS4vn1N7NrMw1nTnXVr0AoJmIvm/A9aFxl4=";
-  };
   rgsafemathCargoVendor = rustPlatform.fetchCargoVendor {
-    src = rgsafemathSrc;
+    src = wraps.rgsafemath.src;
     hash = "sha256-gPZdOsMzJAOO1SckD0EsNDaJkhBfdLQJ5Qg/Nc3LkkE=";
   };
   linkcellCargoVendor = rustPlatform.fetchCargoVendor {
-    src = linkcellSrc;
+    src = wraps.linkcell.src;
     hash = "sha256-iGrTF2pQWURLL0HNMqZnO+iP5suJy4Kf1vc7E3YgWlU=";
   };
   minimageCargoVendor = rustPlatform.fetchCargoVendor {
-    src = minimageSrc;
+    src = wraps.minimage.src;
     hash = "sha256-8NSCv17ACkQbkBnycIZ3K9mUUOWwYX4u7OMii2F2znk=";
   };
   cargoHome = runCommand "seams-cargo-home" { } ''
@@ -189,7 +224,6 @@ directory = "$out/source-registry-0"
 replace-with = "vendored-source-registry-0"
 EOF
   '';
-  nanobindRoot = "${py.pkgs.nanobind}/lib/python${py.pythonVersion}/site-packages/nanobind";
   backwardCppSrc = fetchurl {
     url = "https://github.com/bombela/backward-cpp/archive/refs/tags/v1.6.tar.gz";
     sha256 = "c654d0923d43f1cea23d086729673498e4741fb2457e806cfaeaea7b20c97c10";
@@ -229,14 +263,14 @@ stdenv.mkDerivation (finalAttrs: {
       cp -R ${source.src}/. docs/.cache/bindings/${name}/
       printf '%s\n' '${source.rev}' > docs/.cache/bindings/${name}/.seams-vendored-rev
     '') bindingSources)}
-    cp -R ${minimageSrc} subprojects/minimage
-    cp -R ${linkcellSrc} subprojects/linkcell
-    cp -R ${rgsafemathSrc} subprojects/rgsafemath
-    chmod -R u+w subprojects/rgsafemath
-    cp -R ${vesinSrc} subprojects/vesin
-    chmod -R u+w subprojects/minimage subprojects/linkcell subprojects/vesin
-    cp -R subprojects/packagefiles/vesin/. subprojects/vesin/
-    patch -d subprojects/vesin -p1 < subprojects/packagefiles/vesin-null-reset.patch
+    ${lib.concatStringsSep "\n" (lib.mapAttrsToList (name: wrap: ''
+      cp -R ${wrap.src} subprojects/${name}
+      chmod -R u+w subprojects/${name}
+      ${lib.optionalString (wrap.overlay != "")
+        "cp -R subprojects/packagefiles/${wrap.overlay}/. subprojects/${name}/"}
+      ${lib.concatMapStringsSep "\n" (patch:
+        "patch -d subprojects/${name} -p1 < subprojects/packagefiles/${patch}") wrap.patches}
+    '') wraps)}
     mkdir -p docs/.cache/figshare-11448702
     cp ${nucleationTrajectory} docs/.cache/figshare-11448702/nucleation.lammpstrj
     mkdir -p docs/.cache/brine-front-230K/4828e33ecf419c70643b2d466bfa4f283b4138dc
@@ -262,6 +296,7 @@ stdenv.mkDerivation (finalAttrs: {
       scipy
       ase
       pytest
+      nanobind
       freud
       pyvista
       traits
@@ -271,6 +306,9 @@ stdenv.mkDerivation (finalAttrs: {
     cargo
   ] ++ lib.optional (available openmpi) openmpi ++ engineInputs;
 
+  # The test of the source tree looks up the test run that started it. It
+  # reads /proc, and asks ps on a system without that directory.
+  nativeCheckInputs = lib.optional stdenv.hostPlatform.isDarwin unixtools.ps;
 
   buildInputs = [
     eigen
@@ -280,9 +318,9 @@ stdenv.mkDerivation (finalAttrs: {
     libhwy
     gmp
     mpfr
-    spglib
+    spglibC
     nauty
-    openbabel
+    openbabelCxx
     fftwFloat
     cxxopts
     rang
@@ -322,6 +360,7 @@ stdenv.mkDerivation (finalAttrs: {
   preConfigure = ''
     export CARGO_HOME=${cargoHome}
     export CARGO_NET_OFFLINE=true
+    ${lib.optionalString stdenv.hostPlatform.isDarwin "export LIBOMP_PREFIX=${libompPrefix}"}
   '';
 
   # Catch2, bindings, command-line examples and available engine backends.
@@ -331,16 +370,43 @@ stdenv.mkDerivation (finalAttrs: {
     # Open MPI tests run within one sandbox, which has no host network
     # interfaces for UCX discovery.
     export OMPI_MCA_pml=ob1
+    ${lib.optionalString (stdenv.hostPlatform.isLinux && !stdenv.hostPlatform.isx86) ''
+      # The sandbox has no /sys. On x86 hwloc asks the processor for its
+      # layout. Elsewhere it finds no packages and no cores, and Open MPI and
+      # GROMACS refuse to start. So it gets a description: one core for every
+      # processor that this build may use.
+      HWLOC_SYNTHETIC=$(python3 -c '
+      import os
+      cpus = sorted(os.sched_getaffinity(0))
+      indexes = ",".join(map(str, cpus))
+      print(f"package:1 core:{len(cpus)} pu:1(indexes={indexes})")')
+      export HWLOC_SYNTHETIC HWLOC_THISSYSTEM=1
+    ''}
     # Scene tests need the absolute compiler wrappers for this platform.
     export CC=${stdenv.cc}/bin/cc
     export CXX=${stdenv.cc}/bin/c++
     ${lib.optionalString withOpenmm "export OPENMM_DIR=${openmm}"}
+    # The documentation tests import pydseams. Its own meson.build compiles it
+    # against the engine in this build tree, through meson-uninstalled. The
+    # native file names the Python of the tests, because Meson would take the
+    # interpreter it runs on.
     front=$PWD/pyfront
-    rm -rf "$front"
-    mkdir -p "$front/dseams" "$front/pydseams"
-    cp -a ${pydseamslibSrc}/src/dseams/. "$front/dseams/"
-    cp -a ${pydseamslibSrc}/src/pydseams/. "$front/pydseams/"
-    chmod -R u+w "$front"
+    pydseamsBuild=$NIX_BUILD_TOP/pydseamslib-build
+    rm -rf "$front" "$pydseamsBuild"
+    mkdir -p "$front"
+    printf "[binaries]\npython = '%s'\n" "$(type -P python3)" > "$NIX_BUILD_TOP/python.ini"
+    (
+      export PKG_CONFIG_PATH="$PWD/meson-uninstalled''${PKG_CONFIG_PATH:+:}''${PKG_CONFIG_PATH-}"
+      for flag in $(pkg-config --libs-only-L seams-core seams seams-lang); do
+        LDFLAGS="''${LDFLAGS-} -Wl,-rpath,''${flag#-L}"
+      done
+      export LDFLAGS
+      meson setup "$pydseamsBuild" ${bindingSources.PydSEAMSlib.src} \
+        --native-file "$NIX_BUILD_TOP/python.ini" --wrap-mode=nodownload \
+        --buildtype=release -Dpython.platlibdir="$front" -Dpython.purelibdir="$front"
+      meson compile -C "$pydseamsBuild" -j "$NIX_BUILD_CORES"
+      meson install -C "$pydseamsBuild" --no-rebuild
+    )
     unzip -q -o ${testWheels.ovito} -d "$front"
     unzip -q -o ${solvisWheel} -d "$front"
     unzip -q -o ${testWheels.pyside} -d "$front"
@@ -356,41 +422,22 @@ stdenv.mkDerivation (finalAttrs: {
       stdenv.cc.cc.lib
       xorg.libX11
       fontconfig
+      freetype
       vulkanLoader
       dbus
+      zlib
+      zstd
       ]}:$LD_LIBRARY_PATH
     ''}
     export QT_QPA_PLATFORM=offscreen
-    "$CXX" -shared -fPIC -std=c++20 -O2 ${lib.optionalString stdenv.hostPlatform.isDarwin "-Wl,-undefined,dynamic_lookup"} \
-      -I${py}/include/python${py.pythonVersion} \
-      -I${nanobindRoot}/include \
-      -I${robinMap}/include \
-      -I../include -Isrc \
-      ${pydseamslibSrc}/src/dseams/_core.cpp \
-      ${nanobindRoot}/src/nb_combined.cpp \
-      -Lsrc -lseams -Wl,-rpath,"$PWD/src" \
-      -o "$front/dseams/_core.so"
-    "$CXX" -shared -fPIC -std=c++20 -O2 -fopenmp ${lib.optionalString stdenv.hostPlatform.isDarwin "-Wl,-undefined,dynamic_lookup"} \
-      -DSEAMS_HAS_OPENMP=1 -DSEAMS_HAS_HWY=1 \
-      -I${py}/include/python${py.pythonVersion} \
-      -I${nanobindRoot}/include \
-      -I${robinMap}/include \
-      -I../include -I../src/include/internal -I../third_party/argum \
-      -I../subprojects/linkcell/include \
-      -I${libhwy}/include \
-      -isystem ${eigen}/include/eigen3 \
-      -Isrc \
-      ${pydseamslibSrc}/src/bindings.cpp \
-      ${nanobindRoot}/src/nb_combined.cpp \
-      -Lsrc -lyodaLib -lseams -Wl,-rpath,"$PWD/src" \
-      -o "$front/pydseams/yoda.so"
     export PYTHONPATH="$front''${PYTHONPATH:+:}$PYTHONPATH"
   '';
 
   meta = {
     description = "d-SEAMS C++ engine and seams CLI";
     homepage = "https://dseams.info";
-    # The CLI links third_party/argum (BSD-3-Clause). csm is off here.
+    # The CLI links third_party/argum (BSD-3-Clause). The tests run csm_shape
+    # (GPL-2.0), which no library links and no output contains.
     license = with lib.licenses; [ mit bsd3 ];
     mainProgram = "seams";
     platforms = lib.platforms.linux ++ lib.platforms.darwin;

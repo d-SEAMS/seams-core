@@ -1506,22 +1506,22 @@ if get_option('with_cli') and get_option('with_tests')
     suite: ['docs', 'release'],
     timeout: 60)
   test(
-    'docs_llms_txt',
+    'docs_manual_map',
     python3,
-    args: [meson.project_source_root() / 'scripts' / 'gen_llms_txt.py', '--check'],
+    args: [meson.project_source_root() / 'scripts' / 'gen_manual_map.py', '--check'],
     suite: 'docs',
     timeout: 60)
   test(
-    'docs_llms_txt_selftest',
+    'docs_manual_map_selftest',
     python3,
-    args: ['-m', 'doctest', meson.project_source_root() / 'scripts' / 'gen_llms_txt.py'],
+    args: ['-m', 'doctest', meson.project_source_root() / 'scripts' / 'gen_manual_map.py'],
     workdir: meson.project_source_root() / 'scripts',
     suite: 'docs',
     timeout: 60)
   test(
-    'docs_llms_txt_mismatch_selftest',
+    'docs_manual_map_mismatch_selftest',
     python3,
-    args: [meson.project_source_root() / 'scripts' / 'gen_llms_txt.py', '--selftest'],
+    args: [meson.project_source_root() / 'scripts' / 'gen_manual_map.py', '--selftest'],
     suite: 'docs',
     timeout: 60)
   test(
@@ -1626,6 +1626,12 @@ if get_option('with_cli') and get_option('with_tests')
     python3,
     args: ['-m', 'doctest', meson.project_source_root() / 'docs' / 'binding_langs.py'],
     workdir: meson.project_source_root() / 'docs',
+    suite: 'docs',
+    timeout: 60)
+  test(
+    'docs_binding_pins_selftest',
+    python3,
+    args: ['-m', 'doctest', meson.project_source_root() / 'docs' / 'check_binding_pins.py'],
     suite: 'docs',
     timeout: 60)
   tutorial_env = environment()

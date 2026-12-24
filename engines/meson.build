@@ -232,9 +232,11 @@ if gromacs_opt.allowed()
       endif
     endif
   endif
+  # The option names GROMACS headers too, so they are a system include like
+  # the dependency.
   gromacs_args = []
   if gromacs_dep.found() and get_option('gromacs_legacy_include') != ''
-    gromacs_args += ['-I' + get_option('gromacs_legacy_include'),
+    gromacs_args += ['-isystem', get_option('gromacs_legacy_include'),
       '-I' + (meson.current_source_dir() / 'gromacs' / 'compat')]
   endif
   gromacs_header = gromacs_dep.found() and cppc.has_header(

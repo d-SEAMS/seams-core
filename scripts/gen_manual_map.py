@@ -340,12 +340,12 @@ def main(argv=None):
     if args.check or args.selftest:
         matches, current = output_matches(OUTPUT, text)
         if not matches:
-            print("llms.txt is out of date. Run: python3 scripts/gen_llms_txt.py", file=sys.stderr)
+            print("llms.txt is out of date. Run: python3 scripts/gen_manual_map.py", file=sys.stderr)
             return 1
         if args.selftest:
             marker = "- [API reference]("
             mutated = current.replace(marker, "- [Mutated API reference](", 1)
-            with tempfile.TemporaryDirectory(prefix="seams-llms-selftest-") as directory:
+            with tempfile.TemporaryDirectory(prefix="seams-manual-map-selftest-") as directory:
                 candidate = Path(directory) / OUTPUT.name
                 candidate.write_text(mutated, encoding="utf-8")
                 if mutated == current or output_matches(candidate, text)[0]:

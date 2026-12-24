@@ -1124,10 +1124,16 @@ def has_plan(path, run_id: str) -> bool:
 
 
 def available_cpus(*, dry_run: bool) -> list[int]:
-    if hasattr(os, "sched_getaffinity"):
-        return sorted(os.sched_getaffinity(0))
+    """CPU ids that --core may name.
+
+    A dry run pins nothing and its plan can be for another job, so every CPU
+    of the host will do. A recorded run pins its workers and takes the CPUs
+    this process may run on.
+    """
     if dry_run:
         return list(range(os.cpu_count() or 1))
+    if hasattr(os, "sched_getaffinity"):
+        return sorted(os.sched_getaffinity(0))
     raise SystemExit("recording campaign samples requires Linux CPU affinity; use --dry-run to plan")
 
 

@@ -143,31 +143,23 @@ Catch2). It does not install Lua or yaml-cpp.
 
 ### Nix
 
-The flake builds `libyodaLib` and the `seams` CLI with meson. Optional
-backends that meson would otherwise wrap-git (vesin, readcon-core,
-linkcell) or
-that nixpkgs does not ship (chemfiles) stay off unless a package is
-already in the closure.
+The flake builds `libyodaLib` and the `seams` CLI with meson. It links
+linkcell, minimage, vesin and chemfiles from pinned source archives and
+leaves readcon-core out. `docs/orgmode/reference/nix.org` lists what is on
+and what is off.
 
 ```bash
 nix build                  # ./result/bin/seams
 nix run . -- read input/traj/exampleTraj.lammpstrj
 nix develop                # compiler, Eigen, BLAS, Catch2, gdb
-nix flake update           # refresh the nixpkgs pin
+nix flake update           # refresh the nixpkgs pins
 nix fmt
 ```
 
-`nix build` runs the Catch2 suite. The Lua library is
+`nix build` runs the whole test suite. The Lua library is
 [yodaStruct](https://github.com/d-SEAMS/yodaStruct); Python is
 [PydSEAMSlib](https://github.com/d-SEAMS/PydSEAMSlib). Those
 repositories have matching flakes.
-
-The [dseams Cachix](https://dseams.cachix.org/) cache is optional:
-
-```bash
-nix-env -iA cachix -f https://cachix.org/api/v1/install
-cachix use dseams
-```
 
 ### Usage
 
@@ -242,16 +234,16 @@ ends.
 ## Tests
 
 ```bash
-nix build          # meson test is the install check
+nix build          # builds the engine and runs the whole suite
 nix develop --command meson test -C bbdir
 ```
 
 # Developer Documentation
 
-The flake pins nixpkgs. To move the pin:
+The flake pins two nixpkgs revisions. To move them:
 
 ```bash
-nix flake update nixpkgs
+nix flake update
 ```
 
 Then `nix build` from the project root. Outputs land in `./result`.

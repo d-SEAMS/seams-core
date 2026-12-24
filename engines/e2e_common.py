@@ -25,12 +25,22 @@ def skip(why):
 
 
 def find_build_file(build, name):
-    """The built file, not a copy under an install destdir."""
-    hits = sorted(
-        p for p in Path(build).rglob(name)
-        if p.is_file() and not any("destdir" in part for part in p.parts)
-    )
-    return hits[0] if hits else None
+    """The built file, not a copy under an install destdir.
+
+    A library goes by its Linux name. On macOS the same library ends in
+    .dylib, and that file is returned.
+    """
+    names = [name]
+    if name.endswith(".so"):
+        names.append(name[:-len(".so")] + ".dylib")
+    for candidate in names:
+        hits = sorted(
+            p for p in Path(build).rglob(candidate)
+            if p.is_file() and not any("destdir" in part for part in p.parts)
+        )
+        if hits:
+            return hits[0]
+    return None
 
 
 def _thread_runtime():
@@ -138,15 +148,18 @@ def which(name, env_var=None):
 
 
 def plumed_kernel():
-    """PLUMED_KERNEL, else the libplumedKernel.so beside plumed on PATH. None when absent."""
+    """PLUMED_KERNEL, else the kernel library beside plumed on PATH. None when absent."""
     kernel = os.environ.get("PLUMED_KERNEL", "")
     if kernel:
         return kernel if Path(kernel).is_file() else None
     plumed = shutil.which("plumed")
     if plumed is None:
         return None
-    lib = Path(plumed).resolve().parent.parent / "lib" / "libplumedKernel.so"
-    return str(lib) if lib.is_file() else None
+    libdir = Path(plumed).resolve().parent.parent / "lib"
+    for name in ("libplumedKernel.so", "libplumedKernel.dylib"):
+        if (libdir / name).is_file():
+            return str(libdir / name)
+    return None
 
 
 def read_dump(path, column):

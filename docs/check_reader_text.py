@@ -181,9 +181,9 @@ def source_pages(root: Path | None = None):
             if rel in SKIP_FILES or any(rel == part or rel.startswith(part + "/") for part in SKIP_PARTS):
                 continue
             yield path, rel
-    llms = root / "llms.txt"
-    if llms.is_file():
-        yield llms, "llms.txt"
+    manual_map = root / "llms.txt"
+    if manual_map.is_file():
+        yield manual_map, "llms.txt"
     readme = root / "README.md"
     if readme.is_file():
         yield readme, "README.md"

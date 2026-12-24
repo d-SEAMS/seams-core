@@ -276,7 +276,7 @@ def readme_problems():
     return problems
 
 
-def llms_problems(text, label="llms.txt"):
+def map_problems(text, label="llms.txt"):
     """The llms.txt section order. Returns a list of problems."""
     if text.startswith("\ufeff"):
         text = text[1:]
@@ -657,13 +657,13 @@ def build_problems():
     for desc, pages in descriptions.items():
         if len(pages) > 8:
             problems.append("one description is reused {} times".format(len(pages)))
-    llms_path = BUILD / "llms.txt"
-    if not llms_path.is_file():
+    map_path = BUILD / "llms.txt"
+    if not map_path.is_file():
         problems.append("built llms.txt is missing")
     else:
-        built = llms_path.read_text(encoding="utf-8")
-        problems.extend(llms_problems(built, "built llms.txt"))
-        fresh = pub._llms().render()
+        built = map_path.read_text(encoding="utf-8")
+        problems.extend(map_problems(built, "built llms.txt"))
+        fresh = pub._manual_map().render()
         if built != fresh:
             problems.append("built llms.txt is not the generator output")
         for match in re.finditer(r"\((https://docs\.dseams\.info/[^)\s]+)\)", built):
@@ -692,13 +692,13 @@ def fixture_problems():
         "## Optional\n\n"
         "- [Full](https://example.com/llms-full.txt): Everything\n"
     )
-    if llms_problems(good, "fixture"):
-        problems.append("valid llms.txt was rejected: " + "; ".join(llms_problems(good, "fixture")))
+    if map_problems(good, "fixture"):
+        problems.append("valid llms.txt was rejected: " + "; ".join(map_problems(good, "fixture")))
     bad = "# Example\n\n## Early\n\nNo quote.\n"
-    if not llms_problems(bad, "fixture"):
+    if not map_problems(bad, "fixture"):
         problems.append("llms.txt without a summary was accepted")
     stuffed = "# Example\n\n> Fine.\n\n## Docs\n\njust a sentence\n"
-    if not any("file list" in item for item in llms_problems(stuffed, "fixture")):
+    if not any("file list" in item for item in map_problems(stuffed, "fixture")):
         problems.append("a file list without a link was accepted")
     size = pub.png_size(pub.social_png())
     if size != (1200, 630):
@@ -764,11 +764,11 @@ def source_problems():
     problems.extend(skill_problems())
     problems.extend(guide_problems())
     problems.extend(readme_problems())
-    llms = ROOT / "llms.txt"
-    if not llms.is_file():
+    committed = ROOT / "llms.txt"
+    if not committed.is_file():
         problems.append("llms.txt is missing")
     else:
-        problems.extend(llms_problems(llms.read_text(encoding="utf-8"), "llms.txt"))
+        problems.extend(map_problems(committed.read_text(encoding="utf-8"), "llms.txt"))
     return problems
 
 

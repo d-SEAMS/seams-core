@@ -8,6 +8,7 @@ github.com/d-SEAMS when this module loads a language.
 import ast
 import ctypes
 import errno
+import json
 import os
 import re
 import shutil
@@ -17,23 +18,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "docs" / ".cache" / "bindings"
 
-REPOS = {
-    "PydSEAMSlib": "https://github.com/d-SEAMS/PydSEAMSlib.git",
-    "Dseams.jl": "https://github.com/d-SEAMS/Dseams.jl.git",
-    "dseams-r": "https://github.com/d-SEAMS/dseams-r.git",
-    "dseams-rs": "https://github.com/d-SEAMS/dseams-rs.git",
-    "dseams-fortran": "https://github.com/d-SEAMS/dseams-fortran.git",
-    "yodaStruct": "https://github.com/d-SEAMS/yodaStruct.git",
-}
-# Source revisions used by the reference and vendored in the source archive.
-PINS = {
-    "PydSEAMSlib": "8a9237e90eaae38dccc4319c389fb8804934cbff",
-    "Dseams.jl": "29f168ad664096bb78eb12d014f16525e7a78985",
-    "dseams-r": "51ee95363be438c8fd2eaf879919492b1c187ee8",
-    "dseams-rs": "57a7e1eced64501b29495047c2176cd2d08d992c",
-    "dseams-fortran": "d52874be2147bbfd7956123dc4b2bf7f2833d918",
-    "yodaStruct": "322ab91135e76af2817acbcd0e7f40a709c92f88",
-}
+# Repository and released revision of every binding. The reference, the source
+# archive and nix/package.nix read the same list. "narHash" is the content
+# hash that Nix checks: a flake build prints the new one after "rev" moves.
+_BINDINGS = json.loads((ROOT / "docs" / "binding_pins.json").read_text(encoding="utf-8"))
+REPOS = {name: binding["url"] for name, binding in _BINDINGS.items()}
+PINS = {name: binding["rev"] for name, binding in _BINDINGS.items()}
 VENDORED_REV = ".seams-vendored-rev"
 
 

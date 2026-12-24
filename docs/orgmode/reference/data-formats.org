@@ -251,8 +251,8 @@ A step past the last frame, a chemfiles error, or a bad selection
 returns an empty cloud. An XYZ trajectory that chemfiles opens with
 zero steps throws ~std::runtime_error("XYZ read failed: the file has no frames")~.
 
-A flake build leaves chemfiles off. The default pixi environment
-provides chemfiles. ~seams --features~ then prints ~chemfiles: enabled~.
+The default pixi environment and the Nix flake provide chemfiles.
+~seams --features~ then prints ~chemfiles: enabled~.
 
 * VMD molfile readers
 
@@ -444,7 +444,7 @@ of a missing record, or of a file that cannot be opened, throws
 frame stops at the next empty record. The CLI does not
 type-filter ~.con~.
 
-A flake build leaves readcon-core off: auto features are disabled
-and the wrap is not fetched. A Meson build that can see the wrap or
+The Nix flake turns readcon-core off, because its nixpkgs revision has
+no package for it. A Meson build that can see the wrap or
 a system package, with the feature left on auto or set to enabled,
 prints ~readcon-core: enabled~ from ~seams --features~.
