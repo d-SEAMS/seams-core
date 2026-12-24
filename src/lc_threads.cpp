@@ -413,6 +413,104 @@ double processSeconds() {
   return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1.0e-9;
 }
 
+// The cpu a /proc stat line last ran on, which is field 39.
+// The result is -1 when the line cannot be read.
+int statCpu(const char *stat) {
+  const char *close = std::strrchr(stat, ')');
+  if (close == nullptr) {
+    return -1;
+  }
+  const char *at = close + 1;
+  int index = 3;
+  while (*at != '\0') {
+    while (*at == ' ') {
+      ++at;
+    }
+    if (*at == '\0' || *at == '\n') {
+      return -1;
+    }
+    if (index == 39) {
+      return std::atoi(at);
+    }
+    while (*at != '\0' && *at != ' ' && *at != '\n') {
+      ++at;
+    }
+    ++index;
+  }
+  return -1;
+}
+
+bool allowedCpu(int cpu) {
+  for (int i = 0; i < gAllowedN; ++i) {
+    if (gAllowed[i] == cpu) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Runnable threads of other processes on the allowed cpus.
+// procs_running counts the whole machine.
+// A four-cpu taskset would then see load outside its mask.
+// The result is -1 when /proc cannot be listed.
+int othersOnAllowed() {
+  DIR *proc = opendir("/proc");
+  if (proc == nullptr) {
+    return -1;
+  }
+  const int self = static_cast<int>(getpid());
+  int others = 0;
+  char path[512];
+  char buf[1024];
+  while (const dirent *ent = readdir(proc)) {
+    if (ent->d_name[0] < '1' || ent->d_name[0] > '9') {
+      continue;
+    }
+    if (std::atoi(ent->d_name) == self) {
+      continue;
+    }
+    std::snprintf(path, sizeof(path), "/proc/%s/task", ent->d_name);
+    DIR *tasks = opendir(path);
+    if (tasks == nullptr) {
+      continue;
+    }
+    while (const dirent *tid = readdir(tasks)) {
+      if (tid->d_name[0] < '0' || tid->d_name[0] > '9') {
+        continue;
+      }
+      std::snprintf(path, sizeof(path), "/proc/%s/task/%s/stat", ent->d_name,
+                      tid->d_name);
+      if (!readStatus(path, buf, sizeof(buf))) {
+        continue;
+      }
+      const char *close = std::strrchr(buf, ')');
+      if (close == nullptr || close[1] != ' ' || close[2] != 'R') {
+        continue;
+      }
+      const int cpu = statCpu(buf);
+      if (cpu >= 0 && allowedCpu(cpu)) {
+        ++others;
+      }
+    }
+    closedir(tasks);
+  }
+  closedir(proc);
+  return others;
+}
+
+// othersOnAllowed, the lower of two looks.
+int othersOnAllowedSteady() {
+  int others = othersOnAllowed();
+  if (others <= 0) {
+    return others;
+  }
+  const int again = othersOnAllowed();
+  if (again >= 0 && again < others) {
+    others = again;
+  }
+  return others;
+}
+
 void choosePlan(int width) {
   (void)width;
   gPlanN = 0;
@@ -462,9 +560,15 @@ void choosePlan(int width) {
   if (nids < 2) {
     // Only a look that would narrow a full team is taken again, so a
     // crowded process does not sleep on the timed call that looks.
-    int others = othersRunning();
-    if (others > 0 && !gCrowded) {
-      others = othersSteady(others);
+    // The count is the other runnable threads on the allowed cpus.
+    int others = othersOnAllowed();
+    if (others < 0) {
+      others = othersRunning();
+      if (others > 0 && !gCrowded) {
+        others = othersSteady(others);
+      }
+    } else if (others > 0 && !gCrowded) {
+      others = othersOnAllowedSteady();
     }
     gCrowded = others > 0;
     // Other runnable threads hold half the mask or more. A worker tied to

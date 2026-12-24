@@ -126,6 +126,61 @@ def child_env(**extra: str) -> dict[str, str]:
     return env
 
 
+_PRIVATE_PROC: list[str] | None = None
+
+
+def private_proc() -> list[str]:
+    """Prefix that runs a worker where other processes are not listed.
+
+    Placement counts other runnable threads.
+    A private process list keeps unrelated load out of that count.
+    """
+    global _PRIVATE_PROC
+    if _PRIVATE_PROC is None:
+        unshare = shutil.which("unshare")
+        prefix: list[str] = []
+        if unshare:
+            candidate = [unshare, "--user", "--map-root-user", "--pid",
+                         "--fork", "--mount-proc", "--"]
+            probe = subprocess.run(
+                candidate + ["true"], capture_output=True, check=False)
+            if probe.returncode == 0:
+                prefix = candidate
+        _PRIVATE_PROC = prefix
+    return list(_PRIVATE_PROC)
+
+
+def cpu_busy() -> dict[int, int]:
+    """Busy ticks of each cpu, from the per-cpu lines of /proc/stat."""
+    busy: dict[int, int] = {}
+    try:
+        lines = Path("/proc/stat").read_text().splitlines()
+    except OSError:
+        return busy
+    for line in lines:
+        if not line.startswith("cpu"):
+            break
+        name, _, rest = line.partition(" ")
+        if not name[3:].isdigit():
+            continue
+        ticks = [int(part) for part in rest.split()[:8]]
+        if len(ticks) < 8:
+            continue
+        busy[int(name[3:])] = (
+            ticks[0] + ticks[1] + ticks[2] + ticks[5] + ticks[6] + ticks[7])
+    return busy
+
+
+def quiet_cpus(cpus: list[int], width: int) -> list[int]:
+    """The width least busy cpus of cpus over a short interval."""
+    before = cpu_busy()
+    time.sleep(0.05)
+    after = cpu_busy()
+    ranked = sorted(
+        cpus, key=lambda cpu: (after.get(cpu, 0) - before.get(cpu, 0), cpu))
+    return sorted(ranked[:width])
+
+
 def run_worker(code: str, env: dict[str, str], prefix: list[str] | None = None) -> str:
     cmd = (prefix or []) + [sys.executable, "-c", code]
     done = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
@@ -480,7 +535,7 @@ def main() -> int:
     if not links_openmp():
         return serial_contract()
     base = child_env()
-    singles, after, team, _cpus = one_placed(base)
+    singles, after, team, _cpus = one_placed(base, private_proc())
     print(f"solo singles={sorted(singles)} team={team} after={sorted(after)}", flush=True)
     if team < 2:
         raise SystemExit(f"solo run did not pin a team: {singles}")
@@ -545,14 +600,39 @@ def main() -> int:
     # Narrower process mask. The requested threads must stay inside it.
     # The worker uses seams-pin-lone.
     # Other python processes on the mask are not copies of this worker.
-    narrow = narrow_cpus(mask_cpus())
+    host = mask_cpus()
+    narrow = quiet_cpus(host, len(narrow_cpus(host)))
     narrow_env = child_env(SEAMS_PIN_COMM="seams-pin-lone")
     narrow_env["SEAMS_ROOT"] = str(ROOT)
     _singles, after, team, seen = one_placed(
-        narrow_env, ["taskset", "-c", cpu_spec(narrow)])
+        narrow_env, private_proc() + ["taskset", "-c", cpu_spec(narrow)])
     print(f"taskset {cpu_spec(narrow)} cpus={sorted(seen)} team={team} after={sorted(after)}", flush=True)
     if team < 2 or not seen or not seen <= set(narrow):
         raise SystemExit(f"left the taskset mask: {seen}")
+
+    # Three busy python processes sit beside the check.
+    # The private process list keeps those threads out of the count.
+    # The lone team on the narrow mask still has at least two threads.
+    busy = []
+    try:
+        for _k in range(3):
+            busy.append(subprocess.Popen(
+                [sys.executable, "-c", "while True:\n    pass"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        time.sleep(0.2)
+        _singles, after, team, seen = one_placed(
+            narrow_env, private_proc() + ["taskset", "-c", cpu_spec(narrow)])
+        print(
+            f"taskset beside load {cpu_spec(narrow)} cpus={sorted(seen)} "
+            f"team={team} after={sorted(after)}",
+            flush=True)
+        if team < 2 or not seen or not seen <= set(narrow):
+            raise SystemExit(f"left the taskset mask beside load: {seen}")
+    finally:
+        for proc in busy:
+            proc.kill()
+        for proc in busy:
+            proc.wait()
 
     # Host already bound the caller to one cpu. Do not spread.
     bound = child_env()
