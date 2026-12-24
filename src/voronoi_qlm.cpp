@@ -2510,6 +2510,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   }
   cutoff = std::min(cutoff, maxCutoff);
   bool retry = false;
+  // A long filled box closes its cells on a shorter first ball.
+  // A caller radius stays as it was given.
+  if (cutoff == naturalSeed && orthoRows && vacuumMask == 0 &&
+      result.size() >= 2000 && longestEdge > 2.0 * shortestEdge) {
+    cutoff *= 0.85;
+  }
   for (;;) {
     const double searchRadius = std::nextafter(cutoff, std::numeric_limits<double>::infinity());
     if (!std::isfinite(searchRadius * searchRadius)) {
@@ -2934,6 +2940,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             const double siteZ = xyz[3 * site + 2];
             std::size_t applied = firstNew;
             constexpr std::size_t kShellBatch = 12;
+            const bool flatBox = longestEdge > 2.0 * shortestEdge;
             for (const OrthoGrid::BinRef &bin : bins) {
               const bool openBox = clipper.hasBoxFace();
               const double limit =
@@ -2951,8 +2958,15 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                              [&](int neighbour, double vx, double vy, double vz,
                                  double squared, int sx, int sy, int sz) {
                                const Vec3 delta{vx, vy, vz};
-                               if (hint.active.empty() ||
-                                   !hint.bounds.misses(delta, squared)) {
+                               // A flat box shrinks the hull after each clip.
+                               // A plane outside that hull cannot cut.
+                               // A round cell keeps the previous hint.
+                               if (flatBox) {
+                                 if (!clipper.bounds().misses(delta, squared)) {
+                                   append(neighbour, delta, {sx, sy, sz});
+                                 }
+                               } else if (hint.active.empty() ||
+                                          !hint.bounds.misses(delta, squared)) {
                                  append(neighbour, delta, {sx, sy, sz});
                                }
                              });
