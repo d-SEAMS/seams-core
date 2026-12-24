@@ -41,11 +41,11 @@
     "NEWS.md"
   ],
   "rules": [
-    "Install the engine with conda install -c conda-forge libseams, or meson setup build && meson compile -C build.",
+    "Build the engine from source with meson setup build && meson compile -C build, or with nix build. The seams command is build/seams.",
     "seams reads a trajectory. TIP4P oxygen is --type 2. Monoatomic water such as mW is --type 1. The default cutoff is 3.5 angstrom.",
     "include/seams.h is ABI 1. Handles are opaque. Destroy each handle once. A NULL buffer with a length pointer queries the count.",
-    "Python is pydseamslib (import dseams). Lua, R, Julia, Rust, and Fortran bindings are separate repositories at the same version.",
+    "Python is pydseamslib (import pydseams). Lua, R, Julia, Rust, and Fortran bindings are separate repositories in the same minor series.",
     "Cite Goswami, Goswami, and Singh, J. Chem. Inf. Model. 2020, doi:10.1021/acs.jcim.0c00031.",
-    "Read AGENTS.md before editing seams-core. Do not weaken or delete a test to make the suite pass."
+    "Read https://docs.dseams.info/contributing/developer/ before editing seams-core. Do not weaken or delete a test to make the suite pass."
   ]
 }
