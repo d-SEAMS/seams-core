@@ -2576,10 +2576,28 @@ struct OrthoGrid {
   }
 };
 
+// One site's certified faces, kept flat until the columns are joined.
+struct SiteMesh {
+  double volume = 0.0;
+  double surface = 0.0;
+  std::vector<double> faceAreas;
+  std::vector<int> neighbours;
+  std::vector<int> shifts;
+  std::vector<int> counts;
+  std::vector<double> xyz;
+};
+
 std::vector<chill::VoronoiWeights> voronoiFacets(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-    double candidateCutoff, std::vector<chill::VoronoiCell> *geometry) {
+    double candidateCutoff, std::vector<chill::VoronoiCell> *geometry,
+    chill::VoronoiPacked *packed = nullptr) {
   std::vector<chill::VoronoiWeights> result(static_cast<std::size_t>(yCloud.nop));
+  std::vector<SiteMesh> siteMeshes;
+  if (packed != nullptr) {
+    siteMeshes.resize(result.size());
+  }
+  SiteMesh *meshes = packed == nullptr ? nullptr : siteMeshes.data();
+  const bool asMesh = geometry != nullptr || meshes != nullptr;
   const auto frameBox = gen::makeFracBox(yCloud);
   if (result.empty() || !frameBox.ok ||
       !std::isfinite(candidateCutoff) || candidateCutoff <= 0.0) {
@@ -2858,7 +2876,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
           }
           const auto append = [&](int neighbour, const Vec3 &delta, const std::array<int, 3> &shift) {
             if (delta == Vec3{}) {
-              if (geometry != nullptr) {
+              if (asMesh) {
                 throw std::invalid_argument("Voronoi sites coincide under periodic boundaries");
               }
               return;
@@ -3450,7 +3468,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               hint.priorCutoffSq = 0.0;
             }
           }
-          if (!bounded && geometry != nullptr) {
+          if (!bounded && asMesh) {
             if (keepCell) {
               if (!owned) {
                 held[site] = std::make_unique<IndexedCellClipper>(std::move(localClip));
@@ -3463,17 +3481,18 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             return;
           }
           areas.resize(disp.size());
-          if (geometry != nullptr && vertices.size() < disp.size()) {
+          if (asMesh && vertices.size() < disp.size()) {
             vertices.resize(disp.size());
           }
-          const double total = clipper.measure(areas, geometry == nullptr ? nullptr : &vertices);
+          const double total =
+              clipper.measure(areas, !asMesh ? nullptr : &vertices);
           cell.neighbours.clear();
           cell.weights.clear();
           cell.displacements.clear();
           // Outside the search radius no bisector can reach these vertices.
           cell.certified = total > 0.0 && bounded;
           pending += !cell.certified;
-          const double minimumArea = total * (geometry != nullptr
+          const double minimumArea = total * (asMesh
               ? kFaceAreaUlps * std::numeric_limits<double>::epsilon()
               : kMinWeightAreaFraction);
           retained.clear();
@@ -3489,7 +3508,38 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             });
           }
 
-          if (geometry != nullptr) {
+          if (meshes != nullptr) {
+            if (cell.certified) {
+              auto &mesh = meshes[site];
+              mesh.faceAreas.reserve(retained.size());
+              mesh.neighbours.reserve(retained.size());
+              mesh.shifts.reserve(retained.size() * 3);
+              mesh.counts.reserve(retained.size());
+              mesh.xyz.reserve(retained.size() * 15);
+              for (const auto t : retained) {
+                const auto &d = disp[t];
+                // Each pyramid has height half the site separation.
+                mesh.volume += areas[t] * std::sqrt(dot(d, d)) / 6.0;
+                mesh.surface += areas[t];
+                mesh.faceAreas.push_back(areas[t]);
+                mesh.neighbours.push_back(who[t]);
+                const auto shift = latticeShift(t);
+                mesh.shifts.push_back(shift[0]);
+                mesh.shifts.push_back(shift[1]);
+                mesh.shifts.push_back(shift[2]);
+                const auto &ring = vertices[t];
+                mesh.counts.push_back(static_cast<int>(ring.size()));
+                for (const auto &point : ring) {
+                  mesh.xyz.push_back(point[0]);
+                  mesh.xyz.push_back(point[1]);
+                  mesh.xyz.push_back(point[2]);
+                }
+              }
+            }
+            return;
+          }
+
+          if (asMesh) {
             if (cell.certified) {
               auto &shape = (*geometry)[site];
               shape.certified = true;
@@ -3538,6 +3588,54 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     }
     retry = true;
     cutoff = std::min(maxCutoff, std::max(cutoff * kRadiusGrowthFactor, searchRadius));
+  }
+  if (packed != nullptr) {
+    const std::size_t nSites = siteMeshes.size();
+    bool complete = true;
+    std::size_t nFaces = 0;
+    std::size_t nVerts = 0;
+    for (std::size_t site = 0; site < nSites; ++site) {
+      if (!result[site].certified) {
+        complete = false;
+        break;
+      }
+      nFaces += siteMeshes[site].faceAreas.size();
+      nVerts += siteMeshes[site].xyz.size() / 3;
+    }
+    packed->complete = complete;
+    if (complete) {
+      packed->volumes.resize(nSites);
+      packed->surfaceAreas.resize(nSites);
+      packed->siteOffsets.assign(nSites + 1, 0);
+      packed->faceAreas.resize(nFaces);
+      packed->neighbours.resize(nFaces);
+      packed->shifts.resize(nFaces * 3);
+      packed->faceOffsets.assign(nFaces + 1, 0);
+      packed->vertices.resize(nVerts * 3);
+      std::size_t faceAt = 0;
+      std::size_t vertAt = 0;
+      for (std::size_t site = 0; site < nSites; ++site) {
+        const auto &mesh = siteMeshes[site];
+        packed->volumes[site] = mesh.volume;
+        packed->surfaceAreas[site] = mesh.surface;
+        const auto faceOff = static_cast<std::ptrdiff_t>(faceAt);
+        const auto vertOff = static_cast<std::ptrdiff_t>(vertAt * 3);
+        std::copy(mesh.faceAreas.begin(), mesh.faceAreas.end(),
+                  packed->faceAreas.begin() + faceOff);
+        std::copy(mesh.neighbours.begin(), mesh.neighbours.end(),
+                  packed->neighbours.begin() + faceOff);
+        std::copy(mesh.shifts.begin(), mesh.shifts.end(),
+                  packed->shifts.begin() + faceOff * 3);
+        std::copy(mesh.xyz.begin(), mesh.xyz.end(),
+                  packed->vertices.begin() + vertOff);
+        for (std::size_t face = 0; face < mesh.counts.size(); ++face) {
+          vertAt += static_cast<std::size_t>(mesh.counts[face]);
+          packed->faceOffsets[faceAt + face + 1] = vertAt;
+        }
+        faceAt += mesh.counts.size();
+        packed->siteOffsets[site + 1] = faceAt;
+      }
+    }
   }
   return result;
 }
@@ -3616,6 +3714,14 @@ std::vector<chill::VoronoiCell> chill::voronoiCells(
   std::vector<VoronoiCell> geometry(static_cast<std::size_t>(yCloud.nop));
   voronoiFacets(yCloud, candidateCutoff, &geometry);
   return geometry;
+}
+
+chill::VoronoiPacked chill::voronoiPacked(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+    double candidateCutoff) {
+  VoronoiPacked packed;
+  voronoiFacets(yCloud, candidateCutoff, nullptr, &packed);
+  return packed;
 }
 
 chill::SteinhardtQl chill::steinhardtQlVoronoi(
