@@ -10,9 +10,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #ifdef __linux__
@@ -164,7 +166,7 @@ int ownRunning() {
     return 1;
   }
   int running = 0;
-  char path[512];
+  char path[640];
   char buf[1024];
   while (const dirent *ent = readdir(tasks)) {
     if (ent->d_name[0] < '0' || ent->d_name[0] > '9') {
@@ -291,7 +293,7 @@ void scanOthers(int *owners, int *nowners) {
   char mine[64];
   int parent = -1;
   ourIdentity(mine, sizeof(mine), &parent);
-  char path[512];
+  char path[640];
   char buf[4096];
   while (const dirent *ent = readdir(proc)) {
     if (ent->d_name[0] < '1' || ent->d_name[0] > '9') {
@@ -413,33 +415,6 @@ double processSeconds() {
   return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1.0e-9;
 }
 
-// The cpu a /proc stat line last ran on, which is field 39.
-// The result is -1 when the line cannot be read.
-int statCpu(const char *stat) {
-  const char *close = std::strrchr(stat, ')');
-  if (close == nullptr) {
-    return -1;
-  }
-  const char *at = close + 1;
-  int index = 3;
-  while (*at != '\0') {
-    while (*at == ' ') {
-      ++at;
-    }
-    if (*at == '\0' || *at == '\n') {
-      return -1;
-    }
-    if (index == 39) {
-      return std::atoi(at);
-    }
-    while (*at != '\0' && *at != ' ' && *at != '\n') {
-      ++at;
-    }
-    ++index;
-  }
-  return -1;
-}
-
 bool cpuIn(const cpu_set_t &cpus, int cpu) {
   return cpu >= 0 && cpu < CPU_SETSIZE && CPU_ISSET(cpu, &cpus);
 }
@@ -459,42 +434,133 @@ cpu_set_t allowedSet() {
 // procs_running counts the whole machine.
 // A four-cpu taskset would then see load outside its mask.
 // The result is -1 when /proc cannot be listed.
+struct TaskStat {
+  char state = '\0';
+  int threads = 1;
+  int cpu = -1;
+};
+
+int parsePositiveId(const char *name) {
+  if (name[0] < '1' || name[0] > '9') {
+    return -1;
+  }
+  char *end = nullptr;
+  const long value = std::strtol(name, &end, 10);
+  if (end == name || *end != '\0' || value <= 0 || value > INT_MAX) {
+    return -1;
+  }
+  return static_cast<int>(value);
+}
+
+// PID of this process in the namespace that mounted /proc.
+int procSelfPid() {
+  char link[64];
+  const ssize_t n = readlink("/proc/self", link, sizeof(link) - 1);
+  if (n > 0) {
+    link[n] = '\0';
+    const int pid = parsePositiveId(link);
+    if (pid > 0) {
+      return pid;
+    }
+  }
+  return static_cast<int>(getpid());
+}
+
+// Field 3 (state), field 20 (thread count) and field 39 (last cpu) from
+// a /proc stat line.
+bool parseTaskStat(const char *stat, TaskStat &out, bool needThreads) {
+  const char *close = std::strrchr(stat, ')');
+  if (close == nullptr || close[1] != ' ' || close[2] == '\0' ||
+      (close[3] != ' ' && close[3] != '\0')) {
+    return false;
+  }
+  out.state = close[2];
+  out.threads = 1;
+  out.cpu = -1;
+  const bool needCpu = out.state == 'R';
+  if (!needThreads && !needCpu) {
+    return true;
+  }
+  const char *at = close + 3;
+  for (int index = 4; *at != '\0'; ++index) {
+    while (*at == ' ') {
+      ++at;
+    }
+    if (*at == '\0' || *at == '\n') {
+      break;
+    }
+    if (index == 20 && needThreads) {
+      char *end = nullptr;
+      const long parsed = std::strtol(at, &end, 10);
+      if (end == at || (*end != ' ' && *end != '\n' && *end != '\0') ||
+          parsed < 0 || parsed > INT_MAX) {
+        return false;
+      }
+      out.threads = static_cast<int>(parsed);
+      if (!needCpu) {
+        return true;
+      }
+    } else if (index == 39) {
+      char *end = nullptr;
+      const long parsed = std::strtol(at, &end, 10);
+      if (end == at || (*end != ' ' && *end != '\n' && *end != '\0')) {
+        return false;
+      }
+      if (parsed >= 0 && parsed < CPU_SETSIZE) {
+        out.cpu = static_cast<int>(parsed);
+      }
+      return true;
+    }
+    while (*at != '\0' && *at != ' ' && *at != '\n') {
+      ++at;
+    }
+  }
+  return false;
+}
+
 int othersOnCpus(const cpu_set_t &cpus) {
   DIR *proc = opendir("/proc");
   if (proc == nullptr) {
     return -1;
   }
-  const int self = static_cast<int>(getpid());
+  const int self = procSelfPid();
   int others = 0;
-  char path[640];
+  char path[64];
   char buf[1024];
   while (const dirent *ent = readdir(proc)) {
-    if (ent->d_name[0] < '1' || ent->d_name[0] > '9') {
+    const int pid = parsePositiveId(ent->d_name);
+    if (pid <= 0 || pid == self) {
       continue;
     }
-    if (std::atoi(ent->d_name) == self) {
+    std::snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+    TaskStat info;
+    if (!readStatus(path, buf, sizeof(buf)) ||
+        !parseTaskStat(buf, info, true)) {
       continue;
     }
-    std::snprintf(path, sizeof(path), "/proc/%s/task", ent->d_name);
+    if (info.threads <= 1) {
+      if (info.state == 'R' && cpuIn(cpus, info.cpu)) {
+        ++others;
+      }
+      continue;
+    }
+    std::snprintf(path, sizeof(path), "/proc/%d/task", pid);
     DIR *tasks = opendir(path);
     if (tasks == nullptr) {
       continue;
     }
-    while (const dirent *tid = readdir(tasks)) {
-      if (tid->d_name[0] < '0' || tid->d_name[0] > '9') {
+    while (const dirent *tidEnt = readdir(tasks)) {
+      const int tid = parsePositiveId(tidEnt->d_name);
+      if (tid <= 0) {
         continue;
       }
-      std::snprintf(path, sizeof(path), "/proc/%s/task/%s/stat", ent->d_name,
-                      tid->d_name);
-      if (!readStatus(path, buf, sizeof(buf))) {
+      std::snprintf(path, sizeof(path), "/proc/%d/task/%d/stat", pid, tid);
+      TaskStat tinfo;
+      if (!readStatus(path, buf, sizeof(buf)) ||
+          !parseTaskStat(buf, tinfo, false)) {
         continue;
       }
-      const char *close = std::strrchr(buf, ')');
-      if (close == nullptr || close[1] != ' ' || close[2] != 'R') {
-        continue;
-      }
-      const int cpu = statCpu(buf);
-      if (cpuIn(cpus, cpu)) {
+      if (tinfo.state == 'R' && cpuIn(cpus, tinfo.cpu)) {
         ++others;
       }
     }

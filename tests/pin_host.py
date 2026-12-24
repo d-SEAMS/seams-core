@@ -305,6 +305,85 @@ def parse_pin(line: str) -> tuple[set[int], set[str], int, set[int]]:
     return singles, after, team, cpus
 
 
+_SPINNER_RUN = r"""
+import os, subprocess, sys, time
+worker_spec = os.environ.pop("SEAMS_TEST_WORKER_CPUS")
+spinner_cpus = [c for c in os.environ.pop("SEAMS_TEST_SPINNER_CPUS").split(",") if c]
+retries = int(os.environ.pop("SEAMS_TEST_RETRIES", "1"))
+worker_code = sys.stdin.read()
+busy = []
+try:
+    for cpu in spinner_cpus:
+        busy.append(subprocess.Popen(
+            ["taskset", "-c", cpu, sys.executable, "-c", "while True:\n    pass"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    deadline = time.time() + 2.0
+    while time.time() < deadline:
+        ready = 0
+        for proc in busy:
+            try:
+                stat = open(f"/proc/{proc.pid}/stat", encoding="utf-8").read()
+                pos = stat.rfind(")")
+                if pos != -1 and pos + 2 < len(stat) and stat[pos + 2] == "R":
+                    ready += 1
+            except OSError:
+                pass
+        if ready == len(busy):
+            break
+        time.sleep(0.01)
+    time.sleep(0.05)
+    last_line = ""
+    for _ in range(retries):
+        done = subprocess.run(
+            ["taskset", "-c", worker_spec, sys.executable, "-c", worker_code],
+            env=os.environ, capture_output=True, text=True, check=False)
+        if done.returncode != 0:
+            sys.stderr.write(done.stderr[-2000:] or done.stdout[-2000:])
+            raise SystemExit(done.returncode)
+        lines = [ln for ln in done.stdout.splitlines() if ln.startswith("PIN ")]
+        if not lines:
+            sys.stderr.write(f"no PIN line\n{done.stderr[-1000:]}")
+            raise SystemExit(1)
+        last_line = lines[-1]
+        team = 0
+        for part in last_line.split():
+            if part.startswith("team="):
+                team = int(part.split("=", 1)[1])
+        if team >= 2 or retries <= 1:
+            break
+        time.sleep(0.5)
+    print(last_line, flush=True)
+finally:
+    for proc in busy:
+        proc.kill()
+    for proc in busy:
+        proc.wait()
+"""
+
+
+def one_with_spinners(
+    env: dict[str, str],
+    worker_cpus: list[int],
+    spinner_cpus: list[int],
+    retries: int = 1,
+) -> tuple[set[int], set[str], int, set[int]]:
+    """Run one worker beside busy processes in the same process list."""
+    child = dict(env)
+    child["SEAMS_ROOT"] = str(ROOT)
+    child["SEAMS_TEST_WORKER_CPUS"] = cpu_spec(worker_cpus)
+    child["SEAMS_TEST_SPINNER_CPUS"] = cpu_spec(spinner_cpus)
+    child["SEAMS_TEST_RETRIES"] = str(retries)
+    cmd = private_proc() + [sys.executable, "-c", _SPINNER_RUN]
+    done = subprocess.run(
+        cmd, input=WORKER, env=child, capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise RuntimeError(done.stderr[-2000:] or done.stdout[-2000:])
+    lines = [line for line in done.stdout.splitlines() if line.startswith("PIN ")]
+    if not lines:
+        raise RuntimeError(f"no PIN line\n{done.stderr[-1000:]}")
+    return parse_pin(lines[-1])
+
+
 def one(env: dict[str, str], prefix: list[str] | None = None) -> tuple[set[int], set[str], int, set[int]]:
     env = dict(env)
     env["SEAMS_ROOT"] = str(ROOT)
@@ -633,6 +712,34 @@ def main() -> int:
             proc.kill()
         for proc in busy:
             proc.wait()
+
+    # Three busy processes outside a four-cpu mask sit in the same list.
+    # Those processes must leave the lone team on that mask placed.
+    probe_width = min(len(narrow), 4)
+    probe_narrow = quiet_cpus(host, probe_width)
+    other_half = [cpu for cpu in host if cpu not in probe_narrow]
+    if other_half and probe_width >= 2:
+        _singles, after, team, seen = one_with_spinners(
+            narrow_env, probe_narrow, other_half[:3], retries=8)
+        print(
+            f"taskset beside off-mask load {cpu_spec(probe_narrow)} "
+            f"cpus={sorted(seen)} team={team} after={sorted(after)}",
+            flush=True)
+        if team < 2 or not seen or not seen <= set(probe_narrow):
+            raise SystemExit(f"off-mask load unplaced the taskset team: {seen}")
+
+        # Busy processes on half of the allowed cpus keep the lone team unpinned.
+        half_load = (len(probe_narrow) + 1) // 2
+        _singles, after, team, seen = one_with_spinners(
+            narrow_env, probe_narrow, probe_narrow[:half_load], retries=1)
+        print(
+            f"taskset beside half-mask load {cpu_spec(probe_narrow)} "
+            f"cpus={sorted(seen)} team={team} after={sorted(after)}",
+            flush=True)
+        if team >= 2:
+            raise SystemExit(f"pinned lone team beside half-mask load: {seen}")
+        if not after or any(listed_cpus({item}) != set(probe_narrow) for item in after):
+            raise SystemExit(f"half-mask load left wrong affinity: {sorted(after)}")
 
     # Host already bound the caller to one cpu. Do not spread.
     bound = child_env()
