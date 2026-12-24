@@ -136,7 +136,7 @@ let
     };
   wraps = lib.mapAttrs wrapSource {
     linkcell = "sha256-3OHwl/eVW/DyLMuracdiV8oN2DtnHIQlFMaESYcOuu4=";
-    minimage = "sha256-8Y9UFgj7hEiXcRNpUa0cHx6aT01QomJWCvvAuBfXya0=";
+    minimage = "sha256-nfSBrFdH5tyk/Gk3EvNjOFNmFXkIF37jo+zdVtGp6Y4=";
     rgsafemath = "sha256-i/MYLdFMgS4vn1N7NrMw1nTnXVr0AoJmIvm/A9aFxl4=";
     vesin = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
   };
@@ -208,7 +208,7 @@ let
   };
   minimageCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.minimage.src;
-    hash = "sha256-8NSCv17ACkQbkBnycIZ3K9mUUOWwYX4u7OMii2F2znk=";
+    hash = "sha256-nBIHliFQKiz7vFR5M2CD3ooJW9PwzQ27eZ7dPYqMyJE=";
   };
   cargoHome = runCommand "seams-cargo-home" { } ''
     mkdir -p "$out/source-registry-0"

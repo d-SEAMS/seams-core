@@ -37,7 +37,7 @@ inline HWY_ATTR void BatchPeriodicDistSq(const double* HWY_RESTRICT dx,
                                 double bx, double by, double bz,
                                 double* HWY_RESTRICT out, size_t n) {
 #ifdef SEAMS_HAS_MINIMAGE
-  if (mi_dist2_ortho_diffs(dx, dy, dz, bx, by, bz, out, n) == 0) {
+  if (minimage_dist2_ortho_diffs(dx, dy, dz, bx, by, bz, out, n) == 0) {
     return;
   }
 #endif
@@ -103,7 +103,7 @@ inline void BatchPeriodicDistSq(const double* dx, const double* dy,
                                 const double* dz, double bx, double by,
                                 double bz, double* out, size_t n) {
 #ifdef SEAMS_HAS_MINIMAGE
-  if (mi_dist2_ortho_diffs(dx, dy, dz, bx, by, bz, out, n) == 0) {
+  if (minimage_dist2_ortho_diffs(dx, dy, dz, bx, by, bz, out, n) == 0) {
     return;
   }
 #endif

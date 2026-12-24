@@ -262,7 +262,7 @@ inline lc_cell lammpsBoxToLcCell(const std::vector<double> &box,
   const double ylo_b = boxLow.size() > 1 ? boxLow[1] : 0.0;
   const double zlo_b = boxLow.size() > 2 ? boxLow[2] : 0.0;
   mi_cell raw{};
-  if (mi_cell_from_lammps_bounds(xspan, yspan, zspan, xy, xz, yz, xlo_b, ylo_b,
+  if (minimage_cell_from_lammps_bounds(xspan, yspan, zspan, xy, xz, yz, xlo_b, ylo_b,
                                  zlo_b, &raw) == 0) {
     lc_cell c = lc_cell_ortho(raw.ax, raw.by, raw.cz);
     c.ax = raw.ax;

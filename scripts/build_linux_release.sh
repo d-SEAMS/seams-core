@@ -120,7 +120,7 @@ mkdir -p "$work/src"
 # the readcon checkout.
 tar --no-same-owner -C "$work/src" -xzf "$src_tar"
 src=$work/src/seams-core-${version}
-# readcon-core v0.16.2, readcon-db v0.1.8. nodownload will not clone them.
+# readcon-core v0.27.3, readcon-db v0.4.0. nodownload will not clone them.
 # The dist tree already has the wrap checkout, with no .git. Replace it.
 pin_repo() {
   local url=$1 sha=$2 dest=$3 got
@@ -136,10 +136,10 @@ pin_repo() {
   fi
 }
 pin_repo https://github.com/lode-org/readcon-core.git \
-  9e12ea9727d5f3c85d8eeb4d927beb634e1bdb59 \
+  e71b41b31d6e27cee09aeadf6d17ae1587a86ba9 \
   "$src/subprojects/readcon-core"
 pin_repo https://github.com/lode-org/readcon-db.git \
-  0001a2c5a931bdde6bc8fe9b308f666dc28f4fe5 \
+  d56de3d29787c3ad49357fd5feef4a14a8476a90 \
   "$src/subprojects/readcon-db"
 export CARGO_HOME=$work/cargo
 export RUSTUP_HOME=$work/rustup

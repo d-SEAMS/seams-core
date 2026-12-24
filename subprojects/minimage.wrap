@@ -1,8 +1,7 @@
 [wrap-git]
 url = https://github.com/lode-org/minimage.git
-revision = v0.1.4
+revision = v0.3.6
 depth = 1
-diff_files = minimage-cargo-target.patch
 
 [provide]
 minimage = minimage_dep

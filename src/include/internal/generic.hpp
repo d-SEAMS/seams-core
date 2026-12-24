@@ -109,7 +109,7 @@ inline bool pointCloudCell(
   const double ylo_b = boxLow.size() > 1 ? boxLow[1] : 0.0;
   const double zlo_b = boxLow.size() > 2 ? boxLow[2] : 0.0;
   if (box.size() >= 6) {
-    return mi_cell_from_lammps_bounds(box[0], box[1], box[2], box[3], box[4],
+    return minimage_cell_from_lammps_bounds(box[0], box[1], box[2], box[3], box[4],
                                       box[5], xlo_b, ylo_b, zlo_b, out) == 0;
   }
   if (box.size() >= 3 && box[0] > 0.0 && box[1] > 0.0 && box[2] > 0.0) {
@@ -322,7 +322,7 @@ inline bool euclideanDelta(
   }
   const double p[3] = {xj, yj, zj};
   const double q[3] = {xi, yi, zi};
-  return mi_displacement_euclidean(&cell, p, q, dr) == 0;
+  return minimage_displacement_euclidean(&cell, p, q, dr) == 0;
 }
 
 // One frame on minimage's cell, built once, with the positions packed for
@@ -355,7 +355,7 @@ makeCellFrame(const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
 // Squared Euclidean minimum image from j to i on the frame's cell, or -1.
 inline double euclideanDistSq(const CellFrame &f, int i, int j) {
   double dr[3];
-  if (mi_displacement_euclidean(&f.cell, &f.xyz[3 * static_cast<std::size_t>(j)],
+  if (minimage_displacement_euclidean(&f.cell, &f.xyz[3 * static_cast<std::size_t>(j)],
                                 &f.xyz[3 * static_cast<std::size_t>(i)],
                                 dr) != 0) {
     return -1.0;
