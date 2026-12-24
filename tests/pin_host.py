@@ -625,6 +625,32 @@ def main() -> int:
     if not any("-" in item or "," in item for item in after):
         raise SystemExit(f"affinity was not restored: {after}")
 
+    # Busy processes outside this pid namespace.
+    # A mask that spans the machine still counts them.
+    online = os.cpu_count() or 0
+    if private_proc() and len(mask_cpus()) >= online:
+        hidden = []
+        try:
+            for cpu in mask_cpus()[: (len(mask_cpus()) + 1) // 2]:
+                hidden.append(subprocess.Popen(
+                    ["taskset", "-c", str(cpu), sys.executable, "-c",
+                     "while True:\n    pass"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            time.sleep(0.2)
+            singles, after, team, _cpus = one(base, private_proc())
+            print(
+                f"solo beside hidden load singles={sorted(singles)} "
+                f"team={team} after={sorted(after)}",
+                flush=True)
+            if team >= 2:
+                raise SystemExit(
+                    f"pinned lone team beside hidden machine load: {singles}")
+        finally:
+            for proc in hidden:
+                proc.kill()
+            for proc in hidden:
+                proc.wait()
+
     # Two threads on an eight-cpu mask stay unpinned.
     # The command name seams-pin-lone keeps other python processes out.
     controlled = mask_cpus()[:8]

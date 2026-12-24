@@ -567,6 +567,14 @@ int othersOnCpus(const cpu_set_t &cpus) {
   return others;
 }
 
+// A mask that spans every online cpu keeps the machine-wide count.
+// /proc/stat counts threads in other pid namespaces.
+// A listing of /proc inside this namespace does not.
+bool spansMachine(const cpu_set_t &cpus) {
+  const long online = sysconf(_SC_NPROCESSORS_ONLN);
+  return online > 0 && CPU_COUNT(&cpus) >= std::min<long>(online, kMaxCpu);
+}
+
 // othersOnCpus, the lowest of three looks 2 ms apart.
 // Two looks back to back can both catch a thread that was runnable
 // for a moment.
@@ -632,9 +640,10 @@ void choosePlan(int width) {
     // Only a look that would narrow a full team is taken again, so a
     // crowded process does not sleep on the timed call that looks.
     // The count is the other runnable threads on the allowed cpus.
+    // A mask that spans the machine keeps the machine-wide thread count.
     // When /proc cannot be listed, it is the machine-wide thread count.
     const cpu_set_t allowed = allowedSet();
-    int others = othersOnCpus(allowed);
+    int others = spansMachine(allowed) ? -1 : othersOnCpus(allowed);
     if (others < 0) {
       others = othersRunning();
       if (others > 0 && !gCrowded) {
@@ -914,6 +923,7 @@ bool placementHeld() {
 // Load other processes put on teamCpus(), or -1 where it cannot be read
 // or the caller has a single cpu.
 // The first look counts their runnable threads on those cpus.
+// A mask that spans the machine keeps the machine-wide thread count.
 // When /proc cannot be listed, that look uses the machine-wide thread count.
 // Later looks average over at least 0.1 s.
 static double othersLoad(int &ncpu) {
@@ -940,7 +950,7 @@ static double othersLoad(int &ncpu) {
     if (looked) {
       others = std::max(0.0, (busy - lastBusy) - (own - lastOwn)) / (now - lastAt);
     } else {
-      int counted = othersOnCpus(cpus);
+      int counted = spansMachine(cpus) ? -1 : othersOnCpus(cpus);
       if (counted < 0) {
         counted = othersSteady(othersRunning());
       } else if (counted > 0) {
