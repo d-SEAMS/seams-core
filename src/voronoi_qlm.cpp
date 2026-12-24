@@ -917,7 +917,7 @@ public:
     // Inside a band the order is arbitrary.
     // A marginal plane sorts the planes still waiting.
     // The polygon mesh can then resume on a distance prefix.
-    constexpr int kBands = 32;
+    constexpr int kBands = 64;
     int bandOf[kBands + 1] = {};
     double bandMin[kBands];
     bool banded = false;
@@ -4834,11 +4834,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               mesh.shifts.reserve(retained.size() * 3);
               mesh.counts.reserve(retained.size());
               mesh.xyz.reserve(retained.size() * 15);
-              double vol6Sum = 0.0;
               for (const auto f : retained) {
                 const auto &mf = measuredFaces[f];
                 const auto t = static_cast<std::size_t>(mf.label);
-                vol6Sum += mf.vol6;
+                const auto &d = disp[t];
+                // Each pyramid has height half the site separation.
+                mesh.volume += mf.area * std::sqrt(dot(d, d)) / 6.0;
                 mesh.surface += mf.area;
                 mesh.faceAreas.push_back(mf.area);
                 mesh.neighbours.push_back(who[t]);
@@ -4852,7 +4853,6 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                   mesh.xyz.insert(mesh.xyz.end(), raw, raw + mf.vCount * 3);
                 }
               }
-              mesh.volume += vol6Sum / 6.0;
             }
             return;
           }
@@ -4862,12 +4862,13 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               auto &shape = (*geometry)[site];
               shape.certified = true;
               shape.faces.reserve(retained.size());
-              double vol6Sum = 0.0;
               double areaSum = 0.0;
               for (const auto f : retained) {
                 const auto &mf = measuredFaces[f];
                 const auto t = static_cast<std::size_t>(mf.label);
-                vol6Sum += mf.vol6;
+                const auto &d = disp[t];
+                // Each pyramid has height half the site separation.
+                shape.volume += mf.area * std::sqrt(dot(d, d)) / 6.0;
                 areaSum += mf.area;
                 auto &face = shape.faces.emplace_back();
                 face.neighbour = who[t];
@@ -4876,7 +4877,6 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 const auto *vPtr = measuredVerts.data() + mf.vBegin;
                 face.vertices.assign(vPtr, vPtr + mf.vCount);
               }
-              shape.volume += vol6Sum / 6.0;
               shape.surfaceArea += areaSum;
             }
             return;
