@@ -103,10 +103,16 @@ git clone --quiet --depth 1 --branch "$ref" https://github.com/d-SEAMS/PydSEAMSl
 ln -s "$root" "$work/PydSEAMSlib/subprojects/seams-core"
 # Meson takes a shared dependency from the top project's wrap, so the
 # binding's pins would override the versions this tree asks for.
+# A checkout already in this tree is linked beside that wrap.
+# Meson then uses the checkout and does not fetch its revision.
 for wrap in "$root"/subprojects/*.wrap; do
   name=${wrap##*/}
+  base=${name%.wrap}
   if [ -f "$work/PydSEAMSlib/subprojects/$name" ]; then
     cp "$wrap" "$work/PydSEAMSlib/subprojects/$name"
+    if [ -d "$root/subprojects/$base" ] && [ ! -e "$work/PydSEAMSlib/subprojects/$base" ]; then
+      ln -s "$root/subprojects/$base" "$work/PydSEAMSlib/subprojects/$base"
+    fi
   fi
 done
 cp -R "$root/subprojects/packagefiles/." "$work/PydSEAMSlib/subprojects/packagefiles/"
