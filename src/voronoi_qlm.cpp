@@ -2563,16 +2563,6 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   }
   cutoff = std::min(cutoff, maxCutoff);
   bool retry = false;
-  // A long filled box closes its cells on a shorter first ball.
-  // A caller radius stays as it was given.
-  const double apiSeed = 2.3 * std::cbrt(frameBox.lx) * std::cbrt(frameBox.ly) *
-                         std::cbrt(frameBox.lz) /
-                         std::cbrt(static_cast<double>(result.size()));
-  if ((cutoff == naturalSeed || cutoff == apiSeed) && orthoRows &&
-      vacuumMask == 0 && result.size() >= 2000 &&
-      longestEdge > 2.0 * shortestEdge) {
-    cutoff *= 0.85;
-  }
   for (;;) {
     const double searchRadius = std::nextafter(cutoff, std::numeric_limits<double>::infinity());
     if (!std::isfinite(searchRadius * searchRadius)) {
@@ -2997,7 +2987,6 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             const double siteY = xyz[3 * site + 1];
             const double siteZ = xyz[3 * site + 2];
             std::size_t applied = firstNew;
-            const bool flatBox = longestEdge > 2.0 * shortestEdge;
             for (const OrthoGrid::BinRef &bin : bins) {
               const bool openBox = clipper.hasBoxFace();
               const double limit =
@@ -3017,15 +3006,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                                const Vec3 delta{vx, vy, vz};
                                const double squared =
                                    vx * vx + vy * vy + vz * vz;
-                               // A flat box shrinks the hull after each clip.
-                               // A plane outside that hull cannot cut.
-                               // A round cell keeps the previous hint.
-                               if (flatBox) {
-                                 if (!clipper.bounds().misses(delta, squared)) {
-                                   append(neighbour, delta, {sx, sy, sz});
-                                 }
-                               } else if (hint.active.empty() ||
-                                          !hint.bounds.misses(delta, squared)) {
+                               if (hint.active.empty() ||
+                                   !hint.bounds.misses(delta, squared)) {
                                  append(neighbour, delta, {sx, sy, sz});
                                }
                              });
