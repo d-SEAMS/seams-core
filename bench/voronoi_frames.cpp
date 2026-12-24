@@ -71,27 +71,34 @@ bool readFrame(std::istream &in, Frame &f) {
   };
   const int cid = col("id"), ctype = col("type"), cx = col("x"), cy = col("y"), cz = col("z");
   if (cid < 0 || cx < 0 || cy < 0 || cz < 0) return false;
-  std::vector<long> ids(n);
-  std::vector<double> xyz(3 * static_cast<std::size_t>(n));
-  std::vector<int> types(n, 1);
+  if (n < 0) return false;
+  const auto count = static_cast<std::size_t>(n);
+  const auto idCol = static_cast<std::size_t>(cid);
+  const auto xCol = static_cast<std::size_t>(cx);
+  const auto yCol = static_cast<std::size_t>(cy);
+  const auto zCol = static_cast<std::size_t>(cz);
+  std::vector<long> ids(count);
+  std::vector<double> xyz(3 * count);
+  std::vector<int> types(count, 1);
   std::vector<std::string> parts(names.size());
-  for (int i = 0; i < n; ++i) {
+  for (std::size_t i = 0; i < count; ++i) {
     std::getline(in, line);
     std::istringstream row(line);
     for (auto &p : parts) row >> p;
-    ids[i] = std::atol(parts[cid].c_str());
-    if (ctype >= 0) types[i] = std::atoi(parts[ctype].c_str());
-    xyz[3 * i] = std::atof(parts[cx].c_str());
-    xyz[3 * i + 1] = std::atof(parts[cy].c_str());
-    xyz[3 * i + 2] = std::atof(parts[cz].c_str());
+    ids[i] = std::atol(parts[idCol].c_str());
+    if (ctype >= 0) types[i] = std::atoi(parts[static_cast<std::size_t>(ctype)].c_str());
+    xyz[3 * i] = std::atof(parts[xCol].c_str());
+    xyz[3 * i + 1] = std::atof(parts[yCol].c_str());
+    xyz[3 * i + 2] = std::atof(parts[zCol].c_str());
   }
-  std::vector<int> order(n);
-  std::iota(order.begin(), order.end(), 0);
-  std::sort(order.begin(), order.end(), [&](int a, int b) { return ids[a] < ids[b]; });
+  std::vector<std::size_t> order(count);
+  std::iota(order.begin(), order.end(), std::size_t{0});
+  std::sort(order.begin(), order.end(),
+            [&](std::size_t a, std::size_t b) { return ids[a] < ids[b]; });
   f.xyz.resize(xyz.size());
-  f.types.resize(n);
-  for (int k = 0; k < n; ++k) {
-    for (int d = 0; d < 3; ++d) f.xyz[3 * k + d] = xyz[3 * order[k] + d];
+  f.types.resize(count);
+  for (std::size_t k = 0; k < count; ++k) {
+    for (std::size_t d = 0; d < 3; ++d) f.xyz[3 * k + d] = xyz[3 * order[k] + d];
     f.types[k] = types[order[k]];
   }
   for (int d = 0; d < 3; ++d) {

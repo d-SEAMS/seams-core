@@ -99,7 +99,7 @@ constexpr double kRadiusGrowthFactor = 1.5;
     _mm256_store_pd(lz, vz);
     _mm256_store_pd(ld2, d2);
     while (mask != 0) {
-      const int lane = __builtin_ctz(mask);
+      const int lane = __builtin_ctz(static_cast<unsigned>(mask));
       mask &= mask - 1;
       if (kept >= hitCap) {
         return kept;
@@ -5265,7 +5265,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 pool.shifts.push_back(shift[2]);
                 pool.counts.push_back(static_cast<int>(mf.vCount));
                 if (mf.vCount > 0) {
-                  const double *raw = measuredVerts[mf.vBegin].data();
+                  const double *raw = measuredVerts[static_cast<std::size_t>(mf.vBegin)].data();
                   pool.xyz.insert(pool.xyz.end(), raw, raw + mf.vCount * 3);
                   verts += mf.vCount;
                 }
