@@ -135,9 +135,9 @@ let
       patches = lib.filter (patch: patch != "") (lib.splitString ", " (field "diff_files"));
     };
   wraps = lib.mapAttrs wrapSource {
-    linkcell = "sha256-BHkfmmSe0C3xr+vAx8MH4HhJxsLWK642JuxiJx+qfDo=";
-    minimage = "sha256-BxdvPm098z53We93p1E1ZuDJ6wrdBtuopprupSsz6/Y=";
-    rgsafemath = "sha256-LcC+SVH5jb+Qhso1/i7IxOIdOOY79uWZZQUmjPOnOZs=";
+    linkcell = "sha256-RSielJmiKy/0Cwv+wnzgRtSEE+YZqCa4QXru7ixn//8=";
+    minimage = "sha256-vr9AK4GIX1wqSxk3pUKpvJ8O6lO+/uA7guXsxvE1y6g=";
+    rgsafemath = "sha256-VqfPZPhmEIroWrFsLAuFgjkP8GcwV7kQt0qQr643rZI=";
     vesin = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
   };
   # The released revision of every binding. docs/binding_langs.py reads the
@@ -279,14 +279,15 @@ stdenv.mkDerivation (finalAttrs: {
       cp -R ${source.src}/. docs/.cache/bindings/${name}/
       printf '%s\n' '${source.rev}' > docs/.cache/bindings/${name}/.seams-vendored-rev
     '') bindingSources)}
-    ${lib.concatStringsSep "\n" (lib.mapAttrsToList (name: wrap: ''
-      cp -R ${wrap.src} subprojects/${name}
-      chmod -R u+w subprojects/${name}
-      ${lib.optionalString (wrap.overlay != "")
-        "cp -R subprojects/packagefiles/${wrap.overlay}/. subprojects/${name}/"}
-      ${lib.concatMapStringsSep "\n" (patch:
-        "patch -d subprojects/${name} -p1 < subprojects/packagefiles/${patch}") wrap.patches}
-    '') wraps)}
+    cp -R ${wraps.minimage.src} subprojects/minimage
+    cp -R ${wraps.linkcell.src} subprojects/linkcell
+    cp -R ${wraps.rgsafemath.src} subprojects/rgsafemath
+    chmod -R u+w subprojects/rgsafemath
+    cp -R ${wraps.vesin.src} subprojects/vesin
+    chmod -R u+w subprojects/minimage subprojects/linkcell subprojects/vesin
+    patchShebangs --build subprojects/minimage/scripts subprojects/linkcell/scripts subprojects/rgsafemath/scripts
+    cp -R subprojects/packagefiles/vesin/. subprojects/vesin/
+    patch -d subprojects/vesin -p1 < subprojects/packagefiles/vesin-null-reset.patch
     mkdir -p docs/.cache/figshare-11448702
     cp ${nucleationTrajectory} docs/.cache/figshare-11448702/nucleation.lammpstrj
     mkdir -p docs/.cache/brine-front-230K/4828e33ecf419c70643b2d466bfa4f283b4138dc
