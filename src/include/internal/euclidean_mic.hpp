@@ -1005,7 +1005,7 @@ inline Obtuse finish(Vec3 a, Vec3 b, Vec3 c, const Vec3 v[4], const double coef[
       }
     }
     const Vec3 cols[3] = {v[idx[0]], v[idx[1]], v[idx[2]]};
-    double inv[3][3];
+    double inv[3][3] = {}; // stays zero for a singular triple
     const double score = invertColumns(cols, inv);
     if (score > bestScore) {
       bestScore = score;
