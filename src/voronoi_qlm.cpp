@@ -581,6 +581,7 @@ public:
   void reset(double hx, double hy, double hz) {
     failed = false;
     elongated = false;
+    boxClosed = false;
     nv = 8;
     radiusSq = hx * hx + hy * hy + hz * hz;
     hull.lower = {-hx, -hy, -hz};
@@ -609,6 +610,11 @@ public:
   }
 
   [[nodiscard]] bool hasBoxFace() const {
+    // A closed seeding box stays closed.
+    // Later cuts only name neighbour generators.
+    if (boxClosed) {
+      return false;
+    }
     for (int i = 0; i < nv; ++i) {
       if (v[i].deg < 3) {
         continue;
@@ -619,6 +625,7 @@ public:
         }
       }
     }
+    boxClosed = true;
     return false;
   }
 
@@ -1069,7 +1076,7 @@ private:
       }
     }
     if (!outside) {
-      if (marginal) {
+      if (marginal && hasBoxFace()) {
         claimSeedFaces(generator, oldCount);
       }
       return 0;
@@ -1582,6 +1589,7 @@ private:
   double radiusSq = 0.0;
   bool failed = false;
   bool elongated = false;
+  mutable bool boxClosed = false;
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
   bool avx2Sides = false;
 #endif
