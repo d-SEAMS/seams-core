@@ -191,6 +191,34 @@ constexpr double kRadiusGrowthFactor = 1.5;
   }
 }
 
+// List the slots a cut removed, four lanes at a time.
+[[gnu::target("avx2")]] int edgeDead4(const double *sides, const std::uint8_t *deg,
+                                      int count, int *dead) {
+  const __m256d zero = _mm256_setzero_pd();
+  int nDead = 0;
+  int i = 0;
+  for (; i + 4 <= count; i += 4) {
+    const __m256d s = _mm256_loadu_pd(sides + i);
+    unsigned bits = static_cast<unsigned>(
+        _mm256_movemask_pd(_mm256_cmp_pd(s, zero, _CMP_GT_OQ)));
+    bits |= static_cast<unsigned>(deg[i] < 3);
+    bits |= static_cast<unsigned>(deg[i + 1] < 3) << 1;
+    bits |= static_cast<unsigned>(deg[i + 2] < 3) << 2;
+    bits |= static_cast<unsigned>(deg[i + 3] < 3) << 3;
+    while (bits != 0) {
+      const int lane = __builtin_ctz(bits);
+      dead[nDead++] = i + lane;
+      bits &= bits - 1;
+    }
+  }
+  for (; i < count; ++i) {
+    if (deg[i] < 3 || sides[i] > 0.0) {
+      dead[nDead++] = i;
+    }
+  }
+  return nDead;
+}
+
 // Hull bounds and enclosing radius squared over padded vertex lanes.
 [[gnu::target("avx2,fma")]] void edgeBounds4(
     const double *xs, const double *ys, const double *zs, int count,
@@ -1433,21 +1461,36 @@ private:
   }
 
   // Move the tail into each deleted slot and pad tail lanes for vector loads.
+  // The deleted slots are listed first, so the pack visits only those slots.
   void compactTopology(int classified) {
     const auto gone = [&](int i) {
       return deg[i] < 3 || (i < classified && side[i] > 0.0);
     };
-    int hole = 0;
-    while (hole < classified && hole < nv) {
-      if (!gone(hole)) {
-        ++hole;
-        continue;
+    int dead[kMaxV];
+    int nDead = 0;
+    const int limit = std::min(classified, nv);
+    int i = 0;
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+    if (useAvx2) {
+      nDead = edgeDead4(side, deg, limit, dead);
+      i = limit;
+    }
+#endif
+    for (; i < limit; ++i) {
+      if (gone(i)) {
+        dead[nDead++] = i;
+      }
+    }
+    for (int di = 0; di < nDead; ++di) {
+      const int hole = dead[di];
+      if (hole >= nv) {
+        break;
       }
       while (nv > hole && gone(nv - 1)) {
         deg[nv - 1] = 0;
         --nv;
       }
-      if (hole == nv) {
+      if (hole >= nv) {
         break;
       }
       const int last = nv - 1;
@@ -1470,7 +1513,6 @@ private:
       side[hole] = last < classified ? side[last] : -1.0;
       deg[last] = 0;
       --nv;
-      ++hole;
     }
     if (nv > 0) {
       padTail();
