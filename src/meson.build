@@ -354,7 +354,7 @@ if minimage_dep.found()
       _minimage_header_dir, get_option('includedir') / 'seams',
       'minimage.h', 'minimage.hpp', install_tag: 'devel')
   else
-    _core_requires += ['minimage >= 0.2.2']
+    _core_requires += ['minimage >= 0.3.6']
   endif
 endif
 pkgconfig.generate(

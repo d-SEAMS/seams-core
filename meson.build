@@ -560,7 +560,7 @@ endif
 # Always set: installed headers and consumers still test it.
 _args += ['-DSEAMS_HAS_LINKCELL=1']
 
-minimage_dep = dependency('minimage', version: '>=0.2.2', required: get_option('with_minimage'),
+minimage_dep = dependency('minimage', version: '>=0.3.6', required: get_option('with_minimage'),
                           fallback: ['minimage', 'minimage_dep'],
                           default_options: _sub_tests)
 if minimage_dep.found()
