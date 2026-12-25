@@ -45,7 +45,7 @@ jobs:
           pipx install meson
       - name: Configure without OpenMP or optional backends
         run: |
-          meson subprojects download linkcell rgsafemath
+          meson subprojects download linkcell minimage rgsafemath
           CC=clang-22 CXX=clang++-22 meson setup build-bindings-min --wrap-mode=nodownload \
             -Dauto_features=disabled -Dwerror=true -Dwith_tests=false -Dwith_cli=false
           grep -q -- '-DSEAMS_HAS_LINKCELL=1' build-bindings-min/compile_commands.json

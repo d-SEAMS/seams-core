@@ -44,6 +44,10 @@ fi
 if [ ! -f "$root/subprojects/rgsafemath/meson.build" ]; then
   meson subprojects download rgsafemath
 fi
+# The linkcell pin's Cargo.toml requires ../minimage.
+if [ ! -f "$root/subprojects/minimage/meson.build" ]; then
+  meson subprojects download minimage
+fi
 
 meson setup "$lc_build" "$lc_src" \
   --prefix="$prefix" --libdir=lib --buildtype=debug \
