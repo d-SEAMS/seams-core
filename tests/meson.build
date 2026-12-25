@@ -258,7 +258,7 @@ foreach name, src : test_sources
     # These cases total more than the per-test budget under coverage. Keep
     # every case and width, but give each independent group the same bound.
     test(name + '_core', _exe,
-      args: ['[thread_invariance]~[c_api]'],
+      args: ['[thread_invariance]~[c_api]~[thread_invariance_planes]'],
       workdir: meson.project_source_root() / 'input',
       env: _test_env, timeout: _timeout, is_parallel: true)
     test(name + '_c_api', _exe,
@@ -267,6 +267,10 @@ foreach name, src : test_sources
       env: _test_env, timeout: _timeout, is_parallel: true)
     test(name + '_rings', _exe,
       args: ['[thread_invariance_rings]'],
+      workdir: meson.project_source_root() / 'input',
+      env: _test_env, timeout: _timeout, is_parallel: true)
+    test(name + '_planes', _exe,
+      args: ['[thread_invariance_planes]'],
       workdir: meson.project_source_root() / 'input',
       env: _test_env, timeout: _timeout, is_parallel: true)
     test(name + '_cages', _exe,
@@ -287,14 +291,22 @@ foreach name, src : test_sources
   endif
 endforeach
 
-test('ring_oracle',
-  executable('test_ring_oracle', 'test_ring_oracle.cpp',
-    dependencies: [yds_dep, catch2_dep],
-    link_with: [seams_api_lib],
-    cpp_args: _args,
-    link_args: _test_link_args,
-    include_directories: _incdirs + _api_incdirs + [include_directories('.')],
-    build_rpath: _test_rpath),
+_ring_oracle = executable('test_ring_oracle', 'test_ring_oracle.cpp',
+  dependencies: [yds_dep, catch2_dep],
+  link_with: [seams_api_lib],
+  cpp_args: _args,
+  link_args: _test_link_args,
+  include_directories: _incdirs + _api_incdirs + [include_directories('.')],
+  build_rpath: _test_rpath)
+# The brute-force search on the ice lattices takes longer under coverage than
+# all other cases together. It runs as a test with a bound of its own.
+test('ring_oracle', _ring_oracle,
+  args: ['~[ring_oracle_ice]'],
+  workdir: meson.project_source_root() / 'input',
+  env: _test_env,
+  timeout: 600)
+test('ring_oracle_ice', _ring_oracle,
+  args: ['[ring_oracle_ice]'],
   workdir: meson.project_source_root() / 'input',
   env: _test_env,
   timeout: 600)
@@ -343,8 +355,15 @@ _smooth_cv = executable('test_smooth_cv', 'test_smooth_cv.cpp',
   link_args: _test_link_args,
   include_directories: _incdirs + _api_incdirs + [include_directories('.')],
   build_rpath: _test_rpath)
+# The tiled cubic ice frame has 110592 atoms and takes longer under coverage
+# than all other cases together. It runs as a test with a bound of its own.
 test('smooth_cv', _smooth_cv,
-  args: ['~[published_inputs]'],
+  args: ['~[published_inputs]~[large_frame]'],
+  workdir: meson.project_source_root() / 'input',
+  env: _test_env,
+  timeout: 120)
+test('smooth_cv_large_frame', _smooth_cv,
+  args: ['[large_frame]'],
   workdir: meson.project_source_root() / 'input',
   env: _test_env,
   timeout: 120)

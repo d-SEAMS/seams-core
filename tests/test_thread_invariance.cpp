@@ -645,7 +645,7 @@ TEST_CASE("the shell match keeps its labels at every width", "[thread_invariance
   }
 }
 
-TEST_CASE("rings, their symmetry codes and the cage planes are the same at every width",
+TEST_CASE("rings and their symmetry codes are the same at every width",
           "[thread_invariance][c_api][thread_invariance_rings]") {
   REQUIRE(kFixedWidth);
   const Cloud warm = jittered(iceIc(32768), 0.8, 23);
@@ -657,7 +657,20 @@ TEST_CASE("rings, their symmetry codes and the cage planes are the same at every
   }
   REQUIRE(serialSet.histogram[6] > 0);
   REQUIRE(distinctLabels(serialSet.symmetry) >= 2);
+  for (const int width : kWidths) {
+    if (width == 1) {
+      continue;
+    }
+    INFO("width " << width);
+    const Width team(width);
+    REQUIRE(ringsOf(sys.handle, 0) == serialSet);
+  }
+}
 
+TEST_CASE("the ring network and the cage planes are the same at every width",
+          "[thread_invariance][thread_invariance_planes]") {
+  REQUIRE(kFixedWidth);
+  const Cloud warm = jittered(iceIc(32768), 0.8, 23);
   const auto idx = indexRows(warm, 3.5);
   std::vector<std::vector<int>> serialRings;
   {
@@ -677,7 +690,6 @@ TEST_CASE("rings, their symmetry codes and the cage planes are the same at every
     }
     INFO("width " << width);
     const Width team(width);
-    REQUIRE(ringsOf(sys.handle, 0) == serialSet);
     REQUIRE(primitive::ringNetwork(idx, 6) == serialRings);
     const auto both = ring::cagePlanes(six, idx);
     REQUIRE(both.affiliation.hc == wantAff.hc);
