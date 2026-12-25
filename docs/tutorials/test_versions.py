@@ -96,6 +96,8 @@ def test_derived_files_read_meson(root: Path):
     assert "builtins.readFile ../meson.build" in nix_text
     assert "\\nproject(" in nix_text
     assert not re.search(r'^\s*version\s*=\s*"[^"]+";', nix_text, re.M)
+    # The wraps and docs/binding_pins.json name every source revision.
+    assert not re.search(r'\brev\s*=\s*"', nix_text)
 
     conf_text = (root / "docs/source/conf.py").read_text(encoding="utf-8")
     assert "version = discoverability.project_version()" in conf_text
