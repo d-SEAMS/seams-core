@@ -1,7 +1,7 @@
 [wrap-git]
 url = https://github.com/lode-org/minimage.git
-# develop, v0.3.6-29-g70e62d8. The crate says 0.3.7, which is not tagged.
-revision = 70e62d8eff4c10f13d9a8c990e35438686d27b23
+# develop acf6263e plus the Apple nm change. Not tagged.
+revision = 2c4ad795405dc49db43f5f8a6d741b0ce4674bd4
 depth = 1
 
 [provide]
