@@ -1428,7 +1428,7 @@ public:
         int vertex = start;
         int edge = slot;
         int count = 0;
-        const int limit = nv + 2;
+        const int limit = nv + 2 < kMaxV ? nv + 2 : kMaxV;
         bool broken = false;
         do {
           if (count >= limit || deg[vertex] < 3 || seen[vertex][edge] == gen) {
@@ -1490,7 +1490,7 @@ public:
         int vertex = start;
         int edge = slot;
         int count = 0;
-        const int limit = nv + 2;
+        const int limit = nv + 2 < kMaxV ? nv + 2 : kMaxV;
         do {
           if (count >= limit || deg[vertex] < 3 || seen[vertex][edge] == gen) {
             count = -1;
@@ -1570,7 +1570,7 @@ public:
         int vertex = start;
         int edge = slot;
         int count = 0;
-        const int limit = nv + 2;
+        const int limit = nv + 2 < kMaxV ? nv + 2 : kMaxV;
         do {
           if (count >= limit || deg[vertex] < 3 || seen[vertex][edge] == gen) {
             count = -1;
