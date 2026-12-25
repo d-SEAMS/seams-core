@@ -211,11 +211,11 @@ let
   };
   linkcellCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.linkcell.src;
-    hash = "sha256-JqtrPZZ3yCQQzZYfjRTklzzBh0SGTUfTzc29FbTcCF8=";
+    hash = "sha256-qOBkVXFglOfAfyeCaZXy5HoSCD0W1PG+dDf6LvqU8DM=";
   };
   minimageCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.minimage.src;
-    hash = "sha256-W3fRIY0uHafIuWX9xNTVVFHsm7MR+a7v7HNRWS4nZjI=";
+    hash = "sha256-3+m7HdiRs6sU1vra/KhHqp8VFZDpKhyC/LZKD5ksNyU=";
   };
   cargoHome = runCommand "seams-cargo-home" { } ''
     mkdir -p "$out/source-registry-0"
