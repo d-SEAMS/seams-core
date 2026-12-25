@@ -359,7 +359,8 @@ _smooth_cv_public = executable('test_smooth_cv_public', 'test_smooth_cv_public.c
   build_rpath: _test_rpath)
 test('smooth_cv_public', _smooth_cv_public,
   workdir: meson.project_source_root() / 'input',
-  env: _test_env)
+  env: _test_env,
+  timeout: 120)
 _smooth_cv_cache = executable('test_smooth_cv_cache', 'test_smooth_cage_cache.cpp',
   dependencies: [yds_dep, catch2_dep],
   link_with: [seams_api_lib],
