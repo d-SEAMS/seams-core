@@ -25,6 +25,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -1227,6 +1228,85 @@ TEST_CASE("rows by atom ID ascend whichever way they are found", "[exact_cutoff]
     REQUIRE(nneigh::blockWindowRows(cloud, 3.0, nullptr, rows, false) == (edge[0] == 10.0));
     CHECK(nneigh::reusedShellList(3.0, cloud, nullptr) ==
           Rows{{30, 10, 20}, {10, 20, 30}, {20, 10, 30}});
+  }
+}
+
+TEST_CASE("an ID on two atoms belongs to one of them in every list", "[exact_cutoff]") {
+  // A tetrahedron, so every point has the other three. Atoms 1 and 3 carry one
+  // ID and the map has it for atom 3, as after reading them in order. The
+  // points fill a corner of the first box, so their rows can come from a
+  // window. The second box is too small for one.
+  const double rc = 3.0;
+  for (const double edge : {20.0, 4.0}) {
+    INFO("edge " << edge);
+    Cloud cloud = cloudOf({{edge, edge, edge}},
+                          {{1.0, 1.0, 1.0}, {2.0, 1.0, 2.0}, {1.0, 2.0, 2.0}, {2.0, 2.0, 1.0}});
+    cloud.pts[1].atomID = idOf(3);
+    cloud.idIndexMap = {{idOf(0), 0}, {idOf(2), 2}, {idOf(3), 3}};
+    const Rows want = {{0, 2, 3}, {}, {2, 0, 3}, {3, 0, 2}};
+    const Rows own = {{0}, {}, {2}, {3}};
+    const auto ascending = [](Rows rows) {
+      rows = fromIds(std::move(rows));
+      for (auto &row : rows) {
+        std::sort(row.begin() + (row.empty() ? 0 : 1), row.end());
+      }
+      return rows;
+    };
+
+    Rows rows;
+    const bool window = nneigh::blockWindowRows(cloud, rc, nullptr, rows);
+    REQUIRE(window == (edge == 20.0));
+    if (window) {
+      CHECK(ascending(rows) == want);
+    }
+    CHECK(ascending(nneigh::reusedShellList(rc, cloud, nullptr)) == want);
+    // Atom 1 is a source and 2 is not.
+    const std::vector<char> source = {1, 1, 0, 1};
+    CHECK(ascending(nneigh::reusedShellList(rc, cloud, &source)) ==
+          Rows{{0, 2, 3}, {}, {2}, {3, 0, 2}});
+    CHECK(ascending(nneigh::neighListO(rc, cloud, 1)) == want);
+    CHECK(ascending(nneigh::neighListLinkcell(rc, cloud, 1)) == want);
+    CHECK(ascending(nneigh::halfNeighList(rc, cloud, 1)) == Rows{{0, 2, 3}, {}, {2, 3}, {3}});
+    REQUIRE(nneigh::refillNeighListO(rc, cloud, 1, rows));
+    CHECK(ascending(rows) == want);
+    for (const auto graph : {nneigh::BondGraph::Cutoff, nneigh::BondGraph::KnnMutual,
+                             nneigh::BondGraph::KnnUnion}) {
+      INFO(nneigh::bondGraphName(graph));
+      nneigh::SkinNeighborList skin(rc, 0.25, 1, graph, 3);
+      CHECK(ascending(skin.update(cloud)) == want);
+      CHECK(ascending(skin.update(cloud)) == want);
+    }
+    for (const bool mutual : {true, false}) {
+      INFO("mutual " << mutual);
+      CHECK(ascending(nneigh::kNearestNeighbourList(cloud, 3, 3.5, 1, mutual)) == want);
+      CHECK(ascending(nneigh::kNearestNeighbourList(cloud, 3, 3.5, std::vector<int>{1}, mutual)) ==
+            want);
+    }
+    for (const auto &[mutual, either] :
+         {nneigh::kNearestNeighbourPair(cloud, 3, 3.5, 1),
+          nneigh::kNearestNeighbourPair(cloud, 3, 3.5, std::vector<int>{1})}) {
+      CHECK(ascending(mutual) == want);
+      CHECK(ascending(either) == want);
+    }
+    // Unlike pairs: atoms 0 and 1 against 2 and 3.
+    Cloud mixed = cloud;
+    mixed.pts[2].type = 2;
+    mixed.pts[3].type = 2;
+    CHECK(ascending(nneigh::neighListPair(rc, mixed, 1, 2)) ==
+          Rows{{0, 2, 3}, {}, {2, 0}, {3, 0}});
+    CHECK(ascending(nneigh::neighListO(rc, mixed, 2)) == Rows{{0}, {}, {2, 3}, {3, 2}});
+    CHECK(ascending(nneigh::kNearestNeighbourList(mixed, 1, 3.5, 1, true)) == own);
+
+    // Rows by index have no use for the IDs.
+    const Rows all = {{0, 1, 2, 3}, {1, 0, 2, 3}, {2, 0, 1, 3}, {3, 0, 1, 2}};
+    CHECK(nneigh::getNewNeighbourListByIndex(cloud, rc) == all);
+    // Without a map every atom of a window goes by the ID it carries.
+    if (window) {
+      cloud.pts[1].atomID = idOf(1);
+      cloud.idIndexMap.clear();
+      REQUIRE(nneigh::blockWindowRows(cloud, rc, nullptr, rows));
+      CHECK(ascending(rows) == all);
+    }
   }
 }
 

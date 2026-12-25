@@ -114,6 +114,9 @@ In a tilted cell the edges of that decision are the ones recovered from the boun
 The limits of that decision in a tilted cell are on [[file:../user/howto/neighbour-lists.org][Cutoff neighbour lists]].
 The partners therefore do not depend on the box origin, the order of the atoms, the thread count or the instruction set.
 ~linkcellCutoffCsr~, ~cellListRowsThreaded~, ~blockWindowRows~, ~CutoffSkin~ and ~SkinNeighborList~ apply the same rule.
+Lists by atom ID give an ID to the atom that ~idIndexMap~ names.
+When a frame has an ID on two atoms, the readers warn and name the last one.
+The other atom then has an empty row and is in no other row.
 ~half~ keeps that pair only on the lower cloud index.
 A length-3 ~box~ is orthorhombic (~Lx, Ly, Lz~).
 A length of at least 6 is a LAMMPS dump: bound spans, then tilt factors ~xy, xz, yz~.
