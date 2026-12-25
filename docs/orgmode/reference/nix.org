@@ -20,8 +20,30 @@ the released binding against the engine in its build tree.
 
 Every change to the engine passes ~nix flake check~ on ~x86_64-linux~,
 ~aarch64-linux~, and ~aarch64-darwin~ before it is released.
-~x86_64-darwin~ is not part of that check: the binary cache of nixpkgs
-has no VTK for it, so a build on an Intel Mac compiles VTK first.
+
+On an Intel Mac (~x86_64-darwin~) the engine compiles, but ~nix build~
+stops in the test suite. The test ~ovito_ring_counts~ needs the
+~FindRingsModifier~ of OVITO, and the last OVITO for Intel macOS, 3.12.0,
+does not have it. The binary cache of nixpkgs has no VTK for these
+machines, so the build compiles VTK first. The ~pydseamslib~ wheels on
+PyPI cover Intel Macs.
+
+* Developer shell
+
+~nix develop~ gives the compiler, Meson, and the libraries of the
+package. The engine compiles there as a debug build:
+
+#+begin_src bash
+nix develop
+meson setup bbdir -Dwith_tests=true
+meson compile -C bbdir
+bbdir/seams read input/traj/exampleTraj.lammpstrj
+#+end_src
+
+The shell has neither ~pydseams~ nor OVITO. The tests that need them
+are in the Meson suites ~docs~ and ~python~, and ~nix build~ runs both.
+The README of the repository has the commands that build and run the
+other tests.
 
 * Flake outputs
 

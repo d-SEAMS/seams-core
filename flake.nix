@@ -68,6 +68,9 @@
           default = pkgs.mkShell {
             name = "seams-core-dev";
             inputsFrom = [ self.packages.${system}.default ];
+            # A Meson debug build compiles with -O0. The fortified headers of
+            # glibc warn without optimization, and the C tests stop at a warning.
+            hardeningDisable = [ "fortify" ];
             packages = with pkgs; [
               gdb
               ccache

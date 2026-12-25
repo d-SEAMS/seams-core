@@ -200,10 +200,15 @@ ln -s bbdir/compile_commands.json .
 
 ```bash
 nix develop
-meson setup bbdir -Dwith_tests=true
+meson setup bbdir -Dbuildtype=debugoptimized -Dwith_tests=true
 meson compile -C bbdir
-meson test -C bbdir
+meson test -C bbdir --no-suite docs --no-suite python
 ```
+
+Tests in these two suites import `pydseams` or OVITO, and the developer shell
+has neither. `nix build` and `pixi run test` run the whole suite. The build type
+is the one that `pixi run setup` configures: without optimization, some tests
+can reach their time limits.
 
 # Running
 
@@ -235,7 +240,7 @@ ends.
 
 ```bash
 nix build          # builds the engine and runs the whole suite
-nix develop --command meson test -C bbdir
+pixi run test      # runs it in the pixi environment
 ```
 
 # Developer Documentation
@@ -250,18 +255,14 @@ Then `nix build` from the project root. Outputs land in `./result`.
 
 ## Leaks and performance
 
-While testing for leaks, use `clang` (for
-[AddressSanitizer](https://github.com/google/sanitizers/wiki/AddressSanitizer)
-and
-[LeakSanitizer](https://github.com/google/sanitizers/wiki/AddressSanitizerLeakSanitizer))
-and the following:
+`scripts/sanitize_suite.sh` compiles the engine in `build-san` with
+[AddressSanitizer](https://github.com/google/sanitizers/wiki/AddressSanitizer),
+[LeakSanitizer](https://github.com/google/sanitizers/wiki/AddressSanitizerLeakSanitizer)
+and UndefinedBehaviorSanitizer, and runs the test suite:
 
 ```bash
-# From the developer shell
-export CXX=clang++ CC=clang
-meson setup bbdir -Dwith_tests=true -Db_sanitize=address
-meson compile -C bbdir
-meson test -C bbdir
+pixi run install-pydseamslib
+pixi run scripts/sanitize_suite.sh
 ```
 
 # Overview

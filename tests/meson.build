@@ -1060,6 +1060,10 @@ test('ovito_ring_counts', find_program('python3'),
   workdir: meson.project_source_root(),
   depends: [bench_ring_ic],
   timeout: 120)
+test('host_libraries_selftest', find_program('python3'),
+  args: [files('host_libraries_selftest.py')],
+  workdir: meson.project_source_root(),
+  timeout: 60)
 test('cli_surface', find_program('python3'),
   args: [files('cli_surface.py'), meson.project_build_root() / 'seams'],
   workdir: meson.project_source_root(),

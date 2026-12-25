@@ -101,6 +101,8 @@ let
       (lib.getDev llvmPackages.openmp)
     ];
   };
+  exportLibompPrefix = lib.optionalString stdenv.hostPlatform.isDarwin
+    "export LIBOMP_PREFIX=${libompPrefix}";
   testWheels = import ./test-wheels.nix {
     inherit fetchurl;
     system = stdenv.hostPlatform.system;
@@ -383,8 +385,12 @@ stdenv.mkDerivation (finalAttrs: {
   preConfigure = ''
     export CARGO_HOME=${cargoHome}
     export CARGO_NET_OFFLINE=true
-    ${lib.optionalString stdenv.hostPlatform.isDarwin "export LIBOMP_PREFIX=${libompPrefix}"}
+    ${exportLibompPrefix}
   '';
+
+  # A developer shell takes this hook from its inputsFrom. It runs no
+  # preConfigure.
+  shellHook = exportLibompPrefix;
 
   # Catch2, bindings, command-line examples and available engine backends.
   doCheck = true;
