@@ -4568,12 +4568,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             const auto i0 = 3 * site;
             const auto &d = disp[t];
             if (!frameBox.triclinic) {
-              const double dx = xyz[i0] - xyz[j] - d[0];
-              const double dy = xyz[i0 + 1] - xyz[j + 1] - d[1];
-              const double dz = xyz[i0 + 2] - xyz[j + 2] - d[2];
-              const int sx = dx > halfLx ? 1 : (dx < -halfLx ? -1 : 0);
-              const int sy = dy > halfLy ? 1 : (dy < -halfLy ? -1 : 0);
-              const int sz = dz > halfLz ? 1 : (dz < -halfLz ? -1 : 0);
+              const int sx = static_cast<int>(std::round((xyz[i0] - xyz[j] - d[0]) * invLx));
+              const int sy = static_cast<int>(std::round((xyz[i0 + 1] - xyz[j + 1] - d[1]) * invLy));
+              const int sz = static_cast<int>(std::round((xyz[i0 + 2] - xyz[j + 2] - d[2]) * invLz));
               return {sx, sy, sz};
             }
             const double z = std::round((xyz[i0 + 2] - xyz[j + 2] - d[2]) * invLz);

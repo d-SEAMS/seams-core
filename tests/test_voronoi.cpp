@@ -659,6 +659,11 @@ TEST_CASE("Unwrapped orthorhombic coordinates match wrapped Voronoi cells", "[vo
   }
   const double natural = 2.3 * std::cbrt(wrapped.box[0] * wrapped.box[1] * wrapped.box[2] /
                                          static_cast<double>(wrapped.nop));
+  const auto winding = [](std::size_t i) -> std::array<int, 3> {
+    return {static_cast<int>(i % 5) - 2, static_cast<int>((i / 5) % 3) - 1,
+            static_cast<int>((i / 15) % 5) - 2};
+  };
+  bool farPair = false;
   for (const double seed : {natural, 2.0}) {
     const auto ref = chill::voronoiCells(wrapped, seed);
     const auto got = chill::voronoiCells(unwrapped, seed);
@@ -668,6 +673,21 @@ TEST_CASE("Unwrapped orthorhombic coordinates match wrapped Voronoi cells", "[vo
       REQUIRE(got[i].faces.size() == ref[i].faces.size());
       REQUIRE(rel(got[i].volume, ref[i].volume) <= 1e-12);
       REQUIRE(rel(got[i].surfaceArea, ref[i].surfaceArea) <= 1e-12);
+      const auto here = winding(i);
+      for (const auto &face : ref[i].faces) {
+        const auto there = winding(static_cast<std::size_t>(face.neighbour));
+        auto shift = face.shift;
+        for (std::size_t axis = 0; axis < shift.size(); ++axis) {
+          shift[axis] += here[axis] - there[axis];
+          if (shift[axis] > 1 || shift[axis] < -1) {
+            farPair = true;
+          }
+        }
+        const auto partner = std::find_if(got[i].faces.begin(), got[i].faces.end(),
+            [&](const auto &f) { return f.neighbour == face.neighbour && f.shift == shift; });
+        REQUIRE(partner != got[i].faces.end());
+      }
     }
   }
+  REQUIRE(farPair);
 }
