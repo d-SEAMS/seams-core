@@ -594,7 +594,8 @@ TEST_CASE("RingUpdater follows the oracle across changing frames", "[ring_oracle
   }
 }
 
-TEST_CASE("RingUpdater follows the oracle on changing ice frames", "[ring_oracle]") {
+TEST_CASE("RingUpdater follows the oracle on changing ice frames",
+          "[ring_oracle][ring_oracle_ice]") {
   std::mt19937 rng(1234u);
   for (const Frame &f : {iceIh(4, 2, 2), iceIh(9, 8, 8)}) {
     const Adjacency lattice = oracle::cutoffGraph(f.xyz, f.box9.data(), 3.2);
@@ -631,7 +632,8 @@ TEST_CASE("RingUpdater follows the oracle on changing ice frames", "[ring_oracle
   }
 }
 
-TEST_CASE("ring entries on ice lattices match the oracle", "[ring_oracle]") {
+TEST_CASE("ring entries on ice lattices match the oracle",
+          "[ring_oracle][ring_oracle_ice]") {
   std::mt19937 rng(3u);
   SECTION("ice Ih and Ic graphs at every depth") {
     for (const Frame &f : {iceIh(2, 2, 2), iceIc(2)}) {
