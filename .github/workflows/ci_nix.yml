@@ -23,9 +23,23 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The test h2h_campaign reads the history.
+          fetch-depth: 0
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Build the flake and run its checks
         run: nix flake check --print-build-logs
+      # The flake check evaluates the developer shell and does not enter it.
+      # The next two steps follow the page on the flake and the README.
+      - name: Compile a debug build in the developer shell
+        run: |
+          nix develop --command meson setup bbdir-debug -Dwith_tests=true
+          nix develop --command meson compile -C bbdir-debug
+          nix develop --command bbdir-debug/seams read input/traj/exampleTraj.lammpstrj
+      - name: Compile and test in the developer shell
+        run: |
+          nix develop --command meson setup bbdir -Dbuildtype=debugoptimized -Dwith_tests=true
+          nix develop --command meson compile -C bbdir
+          nix develop --command meson test -C bbdir --no-suite docs --no-suite python --print-errorlogs
