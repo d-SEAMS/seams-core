@@ -3634,7 +3634,8 @@ Frame tileFrame(const Frame &cell, int nrep) {
   return tiled;
 }
 
-TEST_CASE("a cubic ice tile past the frame step budget keeps the cell value", "[smooth_cv]") {
+TEST_CASE("a cubic ice tile past the frame step budget keeps the cell value",
+          "[smooth_cv][large_frame]") {
   const Frame cell = cubicIceCell();
   REQUIRE(cell.n == 4096);
   const Frame tiled = tileFrame(cell, 3);

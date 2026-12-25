@@ -343,8 +343,15 @@ _smooth_cv = executable('test_smooth_cv', 'test_smooth_cv.cpp',
   link_args: _test_link_args,
   include_directories: _incdirs + _api_incdirs + [include_directories('.')],
   build_rpath: _test_rpath)
+# The tiled cubic ice frame has 110592 atoms and takes longer under coverage
+# than all other cases together. It runs as a test with a bound of its own.
 test('smooth_cv', _smooth_cv,
-  args: ['~[published_inputs]'],
+  args: ['~[published_inputs]~[large_frame]'],
+  workdir: meson.project_source_root() / 'input',
+  env: _test_env,
+  timeout: 120)
+test('smooth_cv_large_frame', _smooth_cv,
+  args: ['[large_frame]'],
   workdir: meson.project_source_root() / 'input',
   env: _test_env,
   timeout: 120)
