@@ -364,6 +364,8 @@ solvis-tools = ">=0.1.5, <0.2"
 # blank line under the version heading and the towncrier check fails.
 towncrier = "==23.11.0"
 chemparseplot = ">=1.8, <2"
+# The Voronoi asv rule imports asv 0.6.5 from this environment.
+asv = "==0.6.5"
 
 # cogapp regenerates and checks the version copies (ci/version/files.txt).
 # Its own environment, because the cogapp wheel installs a `cog` script that
