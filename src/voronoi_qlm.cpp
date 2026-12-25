@@ -64,10 +64,22 @@ constexpr int kMinParallelSites = 128;
 constexpr double kRadiusGrowthFactor = 1.5;
 
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#if defined(__clang__)
+#define SEAMS_AVX2_NOFMA [[gnu::target("avx2")]]
+#define SEAMS_AVX512_NOFMA [[gnu::target("avx512f,avx512dq")]]
+#pragma clang fp contract(off)
+#else
+#define SEAMS_AVX2_NOFMA \
+  [[gnu::target("avx2"), gnu::optimize("fp-contract=off")]]
+#define SEAMS_AVX512_NOFMA \
+  [[gnu::target("avx512f,avx512dq"), gnu::optimize("fp-contract=off")]]
+#endif
+
 // Four distances at a time.
 // The baseline build has no AVX2, so this function carries its own target.
-// The caller keeps a scalar tail.
-[[gnu::target("avx2,fma")]] int orthoShell4(
+// The products stay separate so each squared distance rounds as the
+// scalar form does. The caller keeps a scalar tail.
+SEAMS_AVX2_NOFMA int orthoShell4(
     const double *xs, const double *ys, const double *zs, const int *ids,
     int span,
     double siteX, double siteY, double siteZ, double xShift, double yShift,
@@ -119,7 +131,7 @@ constexpr double kRadiusGrowthFactor = 1.5;
 // The products stay separate so each side rounds as the scalar form does.
 // Returns the first vertex past the given band, or -1 when none is past it.
 // A side inside the band stays as computed.
-[[gnu::target("avx2")]] int edgeSides4(
+SEAMS_AVX2_NOFMA int edgeSides4(
     const double *xs, const double *ys, const double *zs, double *sides,
     int count, double nx, double ny, double nz, double rhs, double tolerance,
     bool &marginal) {
@@ -183,7 +195,7 @@ constexpr double kRadiusGrowthFactor = 1.5;
 }
 
 // Hull bounds and enclosing radius squared over padded vertex lanes.
-[[gnu::target("avx2")]] void edgeHull4(
+SEAMS_AVX2_NOFMA void edgeHull4(
     const double *xs, const double *ys, const double *zs, int count,
     double &lo0, double &lo1, double &lo2, double &hi0, double &hi1,
     double &hi2, double &nrad) {
@@ -261,7 +273,7 @@ constexpr double kRadiusGrowthFactor = 1.5;
 // Four shell distances at a time, then the kept-cell hull.
 // The squared distance is summed as the scalar caller sums it.
 // A plane the kept cell already misses is left out of the hits.
-[[gnu::target("avx2,fma")]] int orthoShellHull4(
+SEAMS_AVX2_NOFMA int orthoShellHull4(
     const double *xs, const double *ys, const double *zs, const int *ids,
     int span,
     double siteX, double siteY, double siteZ, double xShift, double yShift,
@@ -344,13 +356,6 @@ constexpr double kRadiusGrowthFactor = 1.5;
   }
   return kept;
 }
-#if defined(__clang__)
-#define SEAMS_AVX512_NOFMA [[gnu::target("avx512f,avx512dq")]]
-#pragma clang fp contract(off)
-#else
-#define SEAMS_AVX512_NOFMA \
-  [[gnu::target("avx512f,avx512dq"), gnu::optimize("fp-contract=off")]]
-#endif
 
 // Eight distances at a time.
 // The products stay separate so each squared distance rounds as the
@@ -631,6 +636,7 @@ SEAMS_AVX512_NOFMA int orthoShellHull8(
 #if defined(__clang__)
 #pragma clang fp contract(on)
 #endif
+#undef SEAMS_AVX2_NOFMA
 #undef SEAMS_AVX512_NOFMA
 
 #endif
@@ -1118,7 +1124,7 @@ public:
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
     const seams::cpu::Features &cpu = seams::cpu::features();
     const bool allowed = seams::cpu::simdKernelsAllowed();
-    useAvx2 = cpu.avx2 && cpu.fma && allowed;
+    useAvx2 = cpu.avx2 && allowed;
     useAvx512 = cpu.avx512f && cpu.avx512dq && allowed;
 #else
     useAvx2 = false;
@@ -3294,7 +3300,7 @@ struct OrthoGrid {
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
     const seams::cpu::Features &cpu = seams::cpu::features();
     const bool allowed = seams::cpu::simdKernelsAllowed();
-    useAvx2 = cpu.avx2 && cpu.fma && allowed;
+    useAvx2 = cpu.avx2 && allowed;
     useAvx512 = cpu.avx512f && cpu.avx512dq && allowed;
 #else
     useAvx2 = false;
