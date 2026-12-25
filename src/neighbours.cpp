@@ -352,6 +352,12 @@ CutoffTest linkcellTest(double peak, const Lattice &h, double rcutoff,
   return {rcutoff, h, span, pts};
 }
 
+//! Returns the nearest whole number of cell edges in one direction.
+//! A distance inside half an edge stays in the same image.
+double wholeImages(double x, double edge) {
+  return std::fabs(x) <= 0.5 * edge ? 0.0 : std::rint(x / edge);
+}
+
 //! Removes from @a csr the pairs that are not inside the cutoff of @a test.
 //! A pair is measured from the packed coordinates @a xyz, which costs less
 //! than having linkcell carry its distances along. Any image below the
@@ -364,9 +370,6 @@ void keepInside(const CutoffTest &test, const Lattice &h, const std::vector<doub
   const bool tilted = h.tilted();
   const double sure = test.lo2();
   const double *const r = xyz.data();
-  const auto whole = [&](double x, int axis) {
-    return std::fabs(x) <= 0.5 * edge[axis] ? 0.0 : std::rint(x / edge[axis]);
-  };
   const auto outside = [&](int i, int j) {
     const double *const p = r + 3 * static_cast<std::ptrdiff_t>(i);
     const double *const q = r + 3 * static_cast<std::ptrdiff_t>(j);
@@ -374,14 +377,14 @@ void keepInside(const CutoffTest &test, const Lattice &h, const std::vector<doub
     double y = p[1] - q[1];
     double z = p[2] - q[2];
     if (tilted) {
-      const double nc = whole(z, 2);
+      const double nc = wholeImages(z, edge[2]);
       x -= nc * h.xz;
       y -= nc * h.yz;
       z -= nc * h.lz;
-      const double nb = whole(y, 1);
+      const double nb = wholeImages(y, edge[1]);
       x -= nb * h.xy;
       y -= nb * h.ly;
-      x -= whole(x, 0) * h.lx;
+      x -= wholeImages(x, edge[0]) * h.lx;
     } else {
       x = seams::exact::nearZero(x, edge[0]);
       y = seams::exact::nearZero(y, edge[1]);
