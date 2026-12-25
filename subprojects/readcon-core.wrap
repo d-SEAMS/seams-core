@@ -1,7 +1,7 @@
 [wrap-git]
 url = https://github.com/lode-org/readcon-core.git
 # develop 67bbbc78 plus the mimalloc 3.7.3 bump. Not tagged.
-revision = 0c7a483ecc9e3e608a2b01aae3fd9e8e23162775
+revision = ebf3f630b728d562056c7c0304fb5ddacbeb9f01
 depth = 1
 
 [provide]
