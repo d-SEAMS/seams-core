@@ -2921,9 +2921,13 @@ if get_option('with_tests')
   # plus the capi_sanitize sanitizer, so libFuzzer gets coverage from the
   # harness; capi_fuzz_coverage instruments libseams as well. Other
   # compilers link a clang fuzzer runtime from the usual Debian path,
-  # without coverage, when one is installed.
+  # without coverage, when one is installed. A compiler of the Nix store
+  # has its own linker and C library, and does not link that runtime.
   _fuzz_cc = meson.get_compiler('c')
   _fuzz_args = []
+  _cc_path = find_program(_fuzz_cc.cmd_array()[0], required: false)
+  _cc_full = _cc_path.found() ? _cc_path.full_path() : ''
+  _cc_in_nix_store = _cc_full.startswith('/nix/store/')
   # b_sanitize=thread instruments libseams. This custom link does not
   # inherit that flag. Clang accepts -fsanitize=thread,fuzzer.
   _fuzz_thread = get_option('b_sanitize').contains('thread') or _capi_san.contains('thread')
@@ -2953,7 +2957,7 @@ if get_option('with_tests')
         _fuzz_args += ['-L' + _omp_dir, '-Wl,-rpath,' + _omp_dir]
       endif
     endif
-  elif _capi_san == 'none' and not _fuzz_thread
+  elif _capi_san == 'none' and not _fuzz_thread and not _cc_in_nix_store
     foreach _cand : [
       '/usr/lib/llvm-18/lib/clang/18/lib/linux/libclang_rt.fuzzer-x86_64.a',
       '/usr/lib/llvm-19/lib/clang/19/lib/linux/libclang_rt.fuzzer-x86_64.a',
@@ -2972,12 +2976,10 @@ if get_option('with_tests')
     # puts its sysroot ld there. That ld links the prefix's libpthread and
     # libdl, whose GLIBC_PRIVATE symbols are not in the host libc this
     # compiler was built against. -B names the host linker when the
-    # compiler itself is not the conda one.
+    # compiler comes from neither the conda prefix nor the Nix store.
     _fuzz_bindir = []
     _conda_prefix = run_command('sh', '-c', 'printf %s "${CONDA_PREFIX:-}"', check: false).stdout().strip()
-    _cc_path = find_program(_fuzz_cc.cmd_array()[0], required: false)
-    if _cc_path.found() and host_machine.system() == 'linux' and import('fs').exists('/usr/bin/ld')
-      _cc_full = _cc_path.full_path()
+    if _cc_path.found() and not _cc_in_nix_store and host_machine.system() == 'linux' and import('fs').exists('/usr/bin/ld')
       if _conda_prefix == '' or not _cc_full.startswith(_conda_prefix + '/')
         _fuzz_bindir = ['-B/usr/bin/']
       endif
