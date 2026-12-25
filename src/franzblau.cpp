@@ -1114,7 +1114,9 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
   int ring[7];
   ring[0] = src;
   int c5 = 0;
-  if (maxDepth >= 3) {
+  // Each ring size has a loop of its own, and the loop of a size below
+  // minSize is skipped: it would visit every pair of arms and keep none.
+  if (maxDepth >= 3 && minSize <= 3) {
     for (std::size_t i = 0; i < L1.size(); i++) {
       const int a = L1[i];
       for (std::size_t j = i + 1; j < L1.size(); j++) {
@@ -1125,20 +1127,17 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
         ring[1] = a;
         ring[2] = b;
         if (fast) {
-          if (minSize <= 3) {
-            record(ring, 3);
-          }
+          record(ring, 3);
         } else {
           keep(ring, 3, -1);
         }
       }
     }
   }
-  if (maxDepth >= 4 && !L2.empty()) {
+  if (maxDepth >= 4 && minSize <= 5 && !L2.empty()) {
     // The shell rows answer both censuses. count4 stays on only when those
     // rows will be built, so skipping the pair walk cannot drop a four-ring.
-    const bool countShell =
-        !PerAtom && hist != nullptr && fast && minSize <= 5 && !L1.empty();
+    const bool countShell = !PerAtom && hist != nullptr && fast && !L1.empty();
     const bool count4 = countShell && minSize <= 4;
     const bool count5 = countShell;
     std::vector<std::vector<int>> arms2(static_cast<std::size_t>(nVertices));
@@ -1149,17 +1148,15 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
           arms.push_back(a);
         }
       }
-      if (count4) {
+      if (count4 || minSize > 4) {
         continue;
       }
       for (std::size_t i = 0; i < arms.size(); i++) {
         for (std::size_t j = i + 1; j < arms.size(); j++) {
           const int a = arms[i];
           const int c = arms[j];
-          if (fast) {
-            if (adjacent(a, c) || minSize > 4) {
-              continue;
-            }
+          if (fast && adjacent(a, c)) {
+            continue;
           }
           if (a > c) {
             ring[1] = c;
@@ -1340,8 +1337,8 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
               if (a == c) {
                 continue;
               }
-              if (fast && (minSize > 5 || adjacent(a, c) || adjacent(a, q) ||
-                           adjacent(p, c))) {
+              if (fast &&
+                  (adjacent(a, c) || adjacent(a, q) || adjacent(p, c))) {
                 continue;
               }
               if (a < c) {
@@ -1384,7 +1381,7 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
         }
       }
     }
-    if (!PerAtom && hist != nullptr && fast) {
+    if (minSize <= 6 && !PerAtom && hist != nullptr && fast) {
       // A six-ring fails for every arm pair that leaves the same second-shell
       // vertex, or whose two second-shell vertices are adjacent. Group the
       // arms by that vertex and drop those pairs before walking them.
@@ -1433,7 +1430,7 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
       if (c6 != 0 && 6 < static_cast<int>(hist->size())) {
         primitive::addRingCount((*hist)[6], c6);
       }
-    } else {
+    } else if (minSize <= 6) {
       for (const int p : L3) {
         const auto &ap = arms3[static_cast<std::size_t>(p)];
         for (std::size_t i = 0; i < ap.size(); i++) {
