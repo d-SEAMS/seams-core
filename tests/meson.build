@@ -258,7 +258,7 @@ foreach name, src : test_sources
     # These cases total more than the per-test budget under coverage. Keep
     # every case and width, but give each independent group the same bound.
     test(name + '_core', _exe,
-      args: ['[thread_invariance]~[c_api]'],
+      args: ['[thread_invariance]~[c_api]~[thread_invariance_planes]'],
       workdir: meson.project_source_root() / 'input',
       env: _test_env, timeout: _timeout, is_parallel: true)
     test(name + '_c_api', _exe,
@@ -267,6 +267,10 @@ foreach name, src : test_sources
       env: _test_env, timeout: _timeout, is_parallel: true)
     test(name + '_rings', _exe,
       args: ['[thread_invariance_rings]'],
+      workdir: meson.project_source_root() / 'input',
+      env: _test_env, timeout: _timeout, is_parallel: true)
+    test(name + '_planes', _exe,
+      args: ['[thread_invariance_planes]'],
       workdir: meson.project_source_root() / 'input',
       env: _test_env, timeout: _timeout, is_parallel: true)
     test(name + '_cages', _exe,
