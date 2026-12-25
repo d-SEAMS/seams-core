@@ -282,11 +282,13 @@ bool conditionOneDDC(const std::vector<std::vector<int>> &rings,
 //! Equatorial test of a DDC. Holds when every atom of ring iring lies in at
 //! least three other rings and, for some starting atom and direction of
 //! iring, six distinct rings P_k through its consecutive triplets satisfy
-//! the even/odd common-atom and alternate-pair conditions. When
-//! @a peripheralUnion is given it receives every ring that serves as a P_k
-//! in some valid assignment, sorted. When @a chosen and @a rank are given,
-//! @a chosen receives the six rings of the valid assignment whose ranks,
-//! sorted, are lexicographically least, in ascending rank.
+//! the even/odd common-atom and alternate-pair conditions. Each P_k is a
+//! hexagon that shares no fourth atom with iring, and the seven rings span
+//! 14 molecules. When @a peripheralUnion is given it receives every ring
+//! that serves as a P_k in some valid assignment, sorted. When @a chosen and
+//! @a rank are given, @a chosen receives the six rings of the valid
+//! assignment whose ranks, sorted, are lexicographically least, in ascending
+//! rank.
 bool equatorialConditions(const std::vector<std::vector<int>> &rings,
                           int iring, const RingSearchIndex &index,
                           std::vector<int> *peripheralUnion,
