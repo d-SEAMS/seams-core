@@ -32,8 +32,8 @@ jobs:
           export RUSTUP_HOME="$RUNNER_TEMP/rustup"
           "$RUNNER_TEMP/rustup-init" -y --default-toolchain none --profile minimal
           . "$CARGO_HOME/env"
-          rustup toolchain install 1.89.0 --profile minimal
-          rustup default 1.89.0
+          rustup toolchain install 1.91.1 --profile minimal
+          rustup default 1.91.1
           meson subprojects download
           meson setup build-dist -Dwith_tests=false -Dwith_chemfiles=disabled
           meson dist -C build-dist --include-subprojects --formats gztar --no-tests
@@ -41,8 +41,8 @@ jobs:
         run: |
           set -euxo pipefail
           docker build -t seams-offline - <<'EOF'
-          # 1.89 stabilized the AVX-512 intrinsics linkcell's bw_roof example uses.
-          FROM rust:1.89.0-bookworm AS rust
+          # linkcell and minimage declare rust-version 1.91.1.
+          FROM rust:1.91.1-bookworm AS rust
           FROM ubuntu:24.04
           COPY --from=rust /usr/local/cargo /usr/local/cargo
           COPY --from=rust /usr/local/rustup /usr/local/rustup

@@ -150,7 +150,7 @@ curl --proto '=https' --tlsv1.2 -fsS \
   https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init
 echo "${rustup_sha256}  $work/rustup-init" | sha256sum -c -
 chmod +x "$work/rustup-init"
-"$work/rustup-init" -y --default-toolchain 1.89.0 --profile minimal
+"$work/rustup-init" -y --default-toolchain 1.91.1 --profile minimal
 # rustup writes this file.
 . "$CARGO_HOME/env"
 printf '%s\n' "rustc: $(rustc --version)"

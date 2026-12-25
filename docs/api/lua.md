@@ -7,7 +7,7 @@ luarocks install dseams
 ```
 
 LuaRocks compiles the engine together with the module. That needs Meson 1.3
-or later, Ninja, pkg-config, a C++20 compiler, and Cargo with Rust 1.89 or
+or later, Ninja, pkg-config, a C++20 compiler, and Cargo with Rust 1.91.1 or
 later.
 
 Option tables and return values are the [Lua reference](https://d-seams.github.io/yodaStruct/reference/lua.html).

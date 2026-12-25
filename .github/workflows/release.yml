@@ -105,8 +105,8 @@ jobs:
           export RUSTUP_HOME="$RUNNER_TEMP/rustup"
           "$RUNNER_TEMP/rustup-init" -y --default-toolchain none --profile minimal
           . "$CARGO_HOME/env"
-          rustup toolchain install 1.89.0 --profile minimal
-          rustup default 1.89.0
+          rustup toolchain install 1.91.1 --profile minimal
+          rustup default 1.91.1
           meson subprojects download
           # Pass an option only when this tag's meson_options.txt defines it.
           # v2.13.0 has with_tests and does not have with_chemfiles.
