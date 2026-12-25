@@ -862,21 +862,32 @@ def main() -> int:
         raise SystemExit(
             f"pinned despite KMP_AFFINITY: {_singles} runtime={runtime_singles}")
 
+    # libomp also parks a helper on one cpu outside the places.
+    # That cpu changes between runs, and SEAMS_PIN=0 shows it too.
+    # The team and the masks after the call are the placement.
     pair = place_pair(mask_cpus(), False)
     places = child_env(OMP_PROC_BIND="close", OMP_PLACES=cpu_spec(pair))
     places["SEAMS_ROOT"] = str(ROOT)
-    _singles, _after, _team, seen = one(places)
-    print(f"OMP_PLACES {cpu_spec(pair)} cpus={sorted(seen)}", flush=True)
-    if seen - set(pair):
-        raise SystemExit(f"left OMP_PLACES: {seen}")
+    singles, after, _team, _seen = one(places)
+    print(
+        f"OMP_PLACES {cpu_spec(pair)} team={sorted(singles)} "
+        f"after={sorted(after)}",
+        flush=True)
+    if singles - set(pair) or any(listed_cpus({item}) - set(pair) for item in after):
+        raise SystemExit(
+            f"left OMP_PLACES: team={sorted(singles)} after={sorted(after)}")
 
     odd = place_pair(mask_cpus(), True)
     gomp = child_env(GOMP_CPU_AFFINITY=cpu_spec(odd))
     gomp["SEAMS_ROOT"] = str(ROOT)
-    _singles, _after, _team, seen = one(gomp)
-    print(f"GOMP_CPU_AFFINITY {cpu_spec(odd)} cpus={sorted(seen)}", flush=True)
-    if seen - set(odd):
-        raise SystemExit(f"left GOMP_CPU_AFFINITY: {seen}")
+    singles, after, _team, _seen = one(gomp)
+    print(
+        f"GOMP_CPU_AFFINITY {cpu_spec(odd)} team={sorted(singles)} "
+        f"after={sorted(after)}",
+        flush=True)
+    if singles - set(odd) or any(listed_cpus({item}) - set(odd) for item in after):
+        raise SystemExit(
+            f"left GOMP_CPU_AFFINITY: team={sorted(singles)} after={sorted(after)}")
 
     off = child_env(SEAMS_PIN="0")
     off["SEAMS_ROOT"] = str(ROOT)
