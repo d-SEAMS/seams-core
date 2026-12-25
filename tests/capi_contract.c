@@ -2536,11 +2536,24 @@ static void voronoi_contract(void) {
     truth(fabs(view.volumes[0] - 27.0) < 1e-11, fn, "volume");
     truth(fabs(view.surface_areas[0] - 54.0) < 1e-11, fn, "surface area");
     truth(view.site_offsets[0] == 0 && view.site_offsets[1] == 6, fn, "site offsets");
+    truth(view.shifts != NULL, fn, "shifts pointer");
+    unsigned seen_dirs = 0;
     for (size_t face = 0; face < view.n_faces; ++face) {
       truth(view.neighbours[face] == 0, fn, "self-image");
       truth(fabs(view.face_areas[face] - 9.0) < 1e-11, fn, "face area");
       truth(view.face_offsets[face + 1] - view.face_offsets[face] == 4, fn, "four vertices");
+      const int sx = view.shifts[3 * face];
+      const int sy = view.shifts[3 * face + 1];
+      const int sz = view.shifts[3 * face + 2];
+      truth(abs(sx) + abs(sy) + abs(sz) == 1, fn, "unit lattice shift");
+      if (sx == -1) seen_dirs |= 1u << 0;
+      if (sx == 1) seen_dirs |= 1u << 1;
+      if (sy == -1) seen_dirs |= 1u << 2;
+      if (sy == 1) seen_dirs |= 1u << 3;
+      if (sz == -1) seen_dirs |= 1u << 4;
+      if (sz == 1) seen_dirs |= 1u << 5;
     }
+    truth(seen_dirs == 0x3fu, fn, "all six axis shifts present");
   } else {
     truth(0, fn, "one site, six faces and 24 face vertices");
   }
@@ -2562,6 +2575,86 @@ static void voronoi_contract(void) {
   }
   seams_voronoi_destroy(cells);
   seams_system_destroy(sys);
+
+  /* Unwrapped orthorhombic lattice: verify view.shifts keeps shifts beyond one box. */
+  const double sc_box[] = {0, 0, 0, 10, 10, 10, 0, 0, 0};
+  double wrapped_xyz[125 * 3];
+  double unwrapped_xyz[125 * 3];
+  int wind[125][3];
+  for (int ix = 0; ix < 5; ++ix) {
+    for (int iy = 0; iy < 5; ++iy) {
+      for (int iz = 0; iz < 5; ++iz) {
+        const size_t idx = (size_t)((ix * 5 + iy) * 5 + iz);
+        wind[idx][0] = (int)(idx % 5) - 2;
+        wind[idx][1] = (int)((idx / 5) % 3) - 1;
+        wind[idx][2] = (int)((idx / 15) % 5) - 2;
+        wrapped_xyz[3 * idx] = 1.0 + 2.0 * (double)ix;
+        wrapped_xyz[3 * idx + 1] = 1.0 + 2.0 * (double)iy;
+        wrapped_xyz[3 * idx + 2] = 1.0 + 2.0 * (double)iz;
+        unwrapped_xyz[3 * idx] = wrapped_xyz[3 * idx] + 10.0 * (double)wind[idx][0];
+        unwrapped_xyz[3 * idx + 1] = wrapped_xyz[3 * idx + 1] + 10.0 * (double)wind[idx][1];
+        unwrapped_xyz[3 * idx + 2] = wrapped_xyz[3 * idx + 2] + 10.0 * (double)wind[idx][2];
+      }
+    }
+  }
+  seams_system *sys_w = seams_system_create();
+  seams_system *sys_u = seams_system_create();
+  seams_voronoi *cells_w = NULL;
+  seams_voronoi *cells_u = NULL;
+  fn = "seams_voronoi_get_view";
+  expect(seams_system_set_atoms(sys_w, wrapped_xyz, 125, sc_box, 9, NULL, NULL),
+         SEAMS_OK, fn, "wrapped simple cubic");
+  expect(seams_system_set_atoms(sys_u, unwrapped_xyz, 125, sc_box, 9, NULL, NULL),
+         SEAMS_OK, fn, "unwrapped simple cubic");
+  expect(seams_voronoi_find(sys_w, 0.0, &cells_w), SEAMS_OK, fn, "wrapped voronoi");
+  expect(seams_voronoi_find(sys_u, 0.0, &cells_u), SEAMS_OK, fn, "unwrapped voronoi");
+  if (cells_w != NULL && cells_u != NULL) {
+    seams_voronoi_view vw;
+    seams_voronoi_view vu;
+    expect(seams_voronoi_get_view(cells_w, &vw), SEAMS_OK, fn, "wrapped view");
+    expect(seams_voronoi_get_view(cells_u, &vu), SEAMS_OK, fn, "unwrapped view");
+    truth(vw.n_sites == 125 && vu.n_sites == 125 && vw.n_faces == vu.n_faces,
+          fn, "unwrapped site and face counts match");
+    int saw_far_shift = 0;
+    int all_matched = 1;
+    for (size_t i = 0; i < vw.n_sites && all_matched; ++i) {
+      const size_t wb = vw.site_offsets[i];
+      const size_t we = vw.site_offsets[i + 1];
+      const size_t ub = vu.site_offsets[i];
+      const size_t ue = vu.site_offsets[i + 1];
+      if (we - wb != ue - ub) {
+        all_matched = 0;
+        break;
+      }
+      for (size_t f = wb; f < we; ++f) {
+        const int nb = vw.neighbours[f];
+        const int ex = vw.shifts[3 * f] + wind[i][0] - wind[nb][0];
+        const int ey = vw.shifts[3 * f + 1] + wind[i][1] - wind[nb][1];
+        const int ez = vw.shifts[3 * f + 2] + wind[i][2] - wind[nb][2];
+        if (ex > 1 || ex < -1 || ey > 1 || ey < -1 || ez > 1 || ez < -1) {
+          saw_far_shift = 1;
+        }
+        int found = 0;
+        for (size_t g = ub; g < ue; ++g) {
+          if (vu.neighbours[g] == nb && vu.shifts[3 * g] == ex &&
+              vu.shifts[3 * g + 1] == ey && vu.shifts[3 * g + 2] == ez) {
+            found = 1;
+            break;
+          }
+        }
+        if (!found) {
+          all_matched = 0;
+          break;
+        }
+      }
+    }
+    truth(saw_far_shift, fn, "unwrapped view exercised shifts beyond one box");
+    truth(all_matched, fn, "unwrapped view.shifts matches wrapped plus winding");
+  }
+  seams_voronoi_destroy(cells_w);
+  seams_voronoi_destroy(cells_u);
+  seams_system_destroy(sys_w);
+  seams_system_destroy(sys_u);
 }
 
 static void two_pass_cache_contract(void) {
