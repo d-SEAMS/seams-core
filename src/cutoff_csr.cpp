@@ -2238,9 +2238,16 @@ bool nneigh::CutoffSkin::update(
   if (!reused_) {
     // Nor does a build that fails leave candidates to use again.
     have_ = false;
-    if (!(cutoff_ > 0.0) ||
-        !orthoFullCsr(yCloud, subset, cutoff_ + skin_, wideOff_, wideCols_, half)) {
+    if (!(cutoff_ > 0.0)) {
       return false;
+    }
+    if (!orthoFullCsr(yCloud, subset, cutoff_ + skin_, wideOff_, wideCols_, half)) {
+      // The shell out to the skin can hold more pairs than an offset counts
+      // when the cutoff does not. The list is then built without candidates,
+      // so the next frame builds it again.
+      emptied.filled =
+          skin_ > 0.0 && orthoFullCsr(yCloud, subset, cutoff_, offsets_, cols_, half);
+      return emptied.filled;
     }
     x0_.resize(static_cast<std::size_t>(yCloud.nop));
     y0_.resize(static_cast<std::size_t>(yCloud.nop));

@@ -1498,6 +1498,74 @@ TEST_CASE("a skin list is built again after a frame that left none", "[exact_cut
   CHECK(rowsOf(thin.offsets(), thin.cols()) == bonded);
 }
 
+TEST_CASE("a skin with too many pairs leaves the list at the cutoff", "[exact_cutoff]") {
+  // Each point of the grid has six neighbours. The shell out to the skin holds
+  // every pair, which is more than a 32-bit offset counts.
+  constexpr int kSide = 41;
+  constexpr double kStep = 0.25;
+  constexpr double kEdge = kSide * kStep;
+  const double rc = 0.3;
+  const double skin = 9.0;
+  const auto at = [](int i, int j, int k) {
+    const auto wrapped = [](int n) { return (n + kSide) % kSide; };
+    return (wrapped(i) * kSide + wrapped(j)) * kSide + wrapped(k);
+  };
+  std::vector<Vec> grid;
+  Rows six;
+  for (int i = 0; i < kSide; ++i) {
+    for (int j = 0; j < kSide; ++j) {
+      for (int k = 0; k < kSide; ++k) {
+        grid.push_back({kStep * i, kStep * j, kStep * k});
+        std::vector<int> row = {at(i - 1, j, k), at(i + 1, j, k), at(i, j - 1, k),
+                                at(i, j + 1, k), at(i, j, k - 1), at(i, j, k + 1)};
+        std::sort(row.begin(), row.end());
+        six.push_back(row);
+      }
+    }
+  }
+  const Cloud crowded = cloudOf({{kEdge, kEdge, kEdge}}, grid);
+  const Cloud pair = cloudOf({{kEdge, kEdge, kEdge}}, {grid[0], grid[1]});
+  std::vector<int> most;
+  for (int i = 0; i < crowded.nop; ++i) {
+    if (i % 4 != 0) {
+      most.push_back(i);
+    }
+  }
+
+  const auto check = [&](const std::vector<int> *subset, bool half, const Rows &want) {
+    INFO("subset " << (subset != nullptr) << ", half " << half);
+    std::vector<int> offsets;
+    std::vector<int> cols;
+    REQUIRE_FALSE(nneigh::orthoFullCsr(crowded, subset, rc + skin, offsets, cols, half));
+    nneigh::CutoffSkin list(rc, skin);
+    for (int round = 0; round < 2; ++round) {
+      for (int frame = 0; frame < 2; ++frame) {
+        REQUIRE(list.update(crowded, subset, half));
+        CHECK_FALSE(list.lastReused());
+        CHECK(difference(rowsOf(list.offsets(), list.cols()), want) == "");
+      }
+      // A frame whose wide list fits keeps it again.
+      for (const bool again : {false, true}) {
+        REQUIRE(list.update(pair));
+        CHECK(list.lastReused() == again);
+        CHECK(rowsOf(list.offsets(), list.cols()) == Rows{{1}, {0}});
+      }
+    }
+  };
+  check(nullptr, false, six);
+  check(nullptr, true, upperOf(six));
+  check(&most, false, kept(six, [](int i, int j) { return i % 4 != 0 && j % 4 != 0; }));
+
+  // Too many pairs at the cutoff as well.
+  const Cloud heap = cloudOf({{4.0, 4.0, 4.0}}, std::vector<Vec>(46342, Vec{1.0, 1.0, 1.0}));
+  nneigh::CutoffSkin list(3.5, 1.0);
+  REQUIRE(list.update(pair));
+  CHECK_FALSE(list.update(heap));
+  CHECK((list.offsets().empty() && list.cols().empty()));
+  REQUIRE(list.update(pair));
+  CHECK(rowsOf(list.offsets(), list.cols()) == Rows{{1}, {0}});
+}
+
 TEST_CASE("a skin list holds the pairs of a new list at any scale", "[exact_cutoff]") {
   const Rows none(2);
   const Rows bonded = {{1}, {0}};

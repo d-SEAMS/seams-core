@@ -472,9 +472,10 @@ class CutoffSkin {
 public:
   CutoffSkin(double cutoff, double skin);
   /// False when the cutoff is not positive, and when orthoFullCsr cannot
-  /// build the list out to `cutoff + skin`. That list can have too many pairs
-  /// when the one out to `cutoff` has not. The list is empty after that and
-  /// after an exception.
+  /// build the list at `cutoff`. The list is empty after that and after an
+  /// exception. When only the list out to `cutoff + skin` has too many pairs,
+  /// the one at `cutoff` is built directly, in every frame until the wider one
+  /// fits.
   bool update(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
               const std::vector<int> *subset = nullptr, bool half = false);
   [[nodiscard]] bool lastReused() const { return reused_; }
