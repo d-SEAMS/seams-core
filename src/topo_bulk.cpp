@@ -29,6 +29,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -538,11 +539,15 @@ void partnersOf(const std::vector<std::vector<int>> &rings,
   }
 }
 
-unsigned ddcPartnerMask(unsigned middles) {
+// The triplets of the other parity beside a set of middles. Even middle 2t
+// sits next to 2t+1 and 2t-1, odd middle 2t+1 next to 2t and 2t+2. Bit t of
+// a mask is the t-th triplet of its parity.
+unsigned ddcPartnerMask(unsigned middles, int parity) {
+  const unsigned step = parity == 0 ? 2U : 1U;
   unsigned partners = 0U;
   for (unsigned t = 0; t < 3; ++t) {
     if ((middles >> t) & 1U) {
-      partners |= (1U << t) | (1U << ((t + 2U) % 3U));
+      partners |= (1U << t) | (1U << ((t + step) % 3U));
     }
   }
   return partners;
@@ -660,7 +665,9 @@ struct DdcMaskCount {
   }
 };
 
-void markDdcLive(const std::vector<DdcChain> &self,
+// Marks the chains of one parity that have a disjoint partner chain beside
+// them. parity is that of self.
+void markDdcLive(const std::vector<DdcChain> &self, int parity,
                  const std::vector<DdcChain> &other, int nRings,
                  std::vector<char> &live, DdcMaskCount &count) {
   count.prepare(nRings);
@@ -690,7 +697,7 @@ void markDdcLive(const std::vector<DdcChain> &self,
         continue;
       }
       const unsigned partners =
-          ddcPartnerMask(self[static_cast<size_t>(i)].middles);
+          ddcPartnerMask(self[static_cast<size_t>(i)].middles, parity);
       if ((partners & mask) == 0U) {
         continue;
       }
@@ -1031,7 +1038,7 @@ void ddcKeepRoom(const std::vector<std::vector<int>> &rings,
   std::vector<char> evenLive;
   std::vector<char> oddLive;
   const int nRings = static_cast<int>(rings.size());
-  markDdcLive(even, odd, nRings, evenLive, maskCount);
+  markDdcLive(even, 0, odd, nRings, evenLive, maskCount);
   bool any = false;
   for (const char flag : evenLive) {
     any = any || flag != 0;
@@ -1039,7 +1046,7 @@ void ddcKeepRoom(const std::vector<std::vector<int>> &rings,
   if (!any) {
     return false;
   }
-  markDdcLive(odd, even, nRings, oddLive, maskCount);
+  markDdcLive(odd, 1, even, nRings, oddLive, maskCount);
   any = false;
   for (const char flag : oddLive) {
     any = any || flag != 0;
@@ -1050,8 +1057,8 @@ void ddcKeepRoom(const std::vector<std::vector<int>> &rings,
   const bool wantBest =
       rank != nullptr && (chosen != nullptr || raw != nullptr);
   auto pairIsKept = [&](const DdcChain &e, const DdcChain &o) {
-    return (ddcPartnerMask(e.middles) & o.middles) != 0U && ddcDistinct(e, o) &&
-           ddcFourteen(rings, equatorial, e, o, nAtoms);
+    return (ddcPartnerMask(e.middles, 0) & o.middles) != 0U &&
+           ddcDistinct(e, o) && ddcFourteen(rings, equatorial, e, o, nAtoms);
   };
   if (!wantBest && peripheralUnion == nullptr) {
     for (size_t i = 0; i < even.size(); ++i) {
@@ -1091,40 +1098,16 @@ void ddcKeepRoom(const std::vector<std::vector<int>> &rings,
     peripheralUnion->erase(
         std::unique(peripheralUnion->begin(), peripheralUnion->end()),
         peripheralUnion->end());
-    if (peripheralUnion->empty() && !wantBest) {
+    if (peripheralUnion->empty()) {
       return false;
     }
   }
   if (wantBest) {
-    int bestRank = std::numeric_limits<int>::max();
-    int pivot = -1;
-    auto consider = [&](int ring) {
-      const int rk = (*rank)[static_cast<size_t>(ring)];
-      if (rk < bestRank) {
-        bestRank = rk;
-        pivot = ring;
-      }
-    };
-    for (size_t i = 0; i < even.size(); ++i) {
-      if (evenLive[static_cast<size_t>(i)] == 0) {
-        continue;
-      }
-      for (const int ring : even[static_cast<size_t>(i)].r) {
-        consider(ring);
-      }
-    }
-    for (size_t i = 0; i < odd.size(); ++i) {
-      if (oddLive[static_cast<size_t>(i)] == 0) {
-        continue;
-      }
-      for (const int ring : odd[static_cast<size_t>(i)].r) {
-        consider(ring);
-      }
-    }
     std::vector<int> bestKey;
     std::vector<int> bestRings;
     auto tryPair = [&](const DdcChain &e, const DdcChain &o) {
-      if ((ddcPartnerMask(e.middles) & o.middles) == 0U || !ddcDistinct(e, o)) {
+      if ((ddcPartnerMask(e.middles, 0) & o.middles) == 0U ||
+          !ddcDistinct(e, o)) {
         return;
       }
       int key[6];
@@ -1181,50 +1164,25 @@ void ddcKeepRoom(const std::vector<std::vector<int>> &rings,
       bestRings.insert(bestRings.end(), e.r.begin(), e.r.end());
       bestRings.insert(bestRings.end(), o.r.begin(), o.r.end());
     };
-    auto threeMin = [&](const DdcChain &chain) {
+    // The least and the second least rank in a chain
+    auto leastTwo = [rank](const DdcChain &chain) {
       const int a = (*rank)[static_cast<size_t>(chain.r[0])];
       const int b = (*rank)[static_cast<size_t>(chain.r[1])];
       const int c = (*rank)[static_cast<size_t>(chain.r[2])];
-      return std::min(a, std::min(b, c));
-    };
-    auto companionOf = [&](const DdcChain &chain) {
-      int m = std::numeric_limits<int>::max();
-      for (const int ring : chain.r) {
-        if (ring == pivot) {
-          continue;
-        }
-        m = std::min(m, (*rank)[static_cast<size_t>(ring)]);
-      }
-      return m;
+      const int low = std::min(a, b);
+      return std::pair{std::min(low, c),
+                       std::max(low, std::min(std::max(a, b), c))};
     };
     std::array<std::vector<int>, 8> evenBucket;
     std::array<std::vector<int>, 8> oddBucket;
-    std::vector<int> evenHit;
-    std::vector<int> oddHit;
-    evenHit.reserve(even.size() / 8 + 1);
-    oddHit.reserve(odd.size() / 8 + 1);
     for (int i = 0; i < static_cast<int>(even.size()); ++i) {
-      if (evenLive[static_cast<size_t>(i)] == 0) {
-        continue;
-      }
-      evenBucket[even[static_cast<size_t>(i)].middles & 7U].push_back(i);
-      for (const int ring : even[static_cast<size_t>(i)].r) {
-        if (ring == pivot) {
-          evenHit.push_back(i);
-          break;
-        }
+      if (evenLive[static_cast<size_t>(i)] != 0) {
+        evenBucket[even[static_cast<size_t>(i)].middles & 7U].push_back(i);
       }
     }
     for (int i = 0; i < static_cast<int>(odd.size()); ++i) {
-      if (oddLive[static_cast<size_t>(i)] == 0) {
-        continue;
-      }
-      oddBucket[odd[static_cast<size_t>(i)].middles & 7U].push_back(i);
-      for (const int ring : odd[static_cast<size_t>(i)].r) {
-        if (ring == pivot) {
-          oddHit.push_back(i);
-          break;
-        }
+      if (oddLive[static_cast<size_t>(i)] != 0) {
+        oddBucket[odd[static_cast<size_t>(i)].middles & 7U].push_back(i);
       }
     }
     std::vector<int> evenMin(even.size());
@@ -1233,11 +1191,14 @@ void ddcKeepRoom(const std::vector<std::vector<int>> &rings,
     std::vector<int> oddGate(odd.size());
     for (unsigned mask = 1; mask <= 7; ++mask) {
       for (const int i : evenBucket[mask]) {
-        evenMin[static_cast<size_t>(i)] =
-            threeMin(even[static_cast<size_t>(i)]);
+        std::tie(evenMin[static_cast<size_t>(i)],
+                 evenGate[static_cast<size_t>(i)]) =
+            leastTwo(even[static_cast<size_t>(i)]);
       }
       for (const int i : oddBucket[mask]) {
-        oddMin[static_cast<size_t>(i)] = threeMin(odd[static_cast<size_t>(i)]);
+        std::tie(oddMin[static_cast<size_t>(i)],
+                 oddGate[static_cast<size_t>(i)]) =
+            leastTwo(odd[static_cast<size_t>(i)]);
       }
       std::sort(evenBucket[mask].begin(), evenBucket[mask].end(),
                 [&](int a, int b) {
@@ -1250,57 +1211,91 @@ void ddcKeepRoom(const std::vector<std::vector<int>> &rings,
                          oddMin[static_cast<size_t>(b)];
                 });
     }
-    for (const int i : evenHit) {
-      evenGate[static_cast<size_t>(i)] =
-          companionOf(even[static_cast<size_t>(i)]);
-    }
-    for (const int i : oddHit) {
-      oddGate[static_cast<size_t>(i)] = companionOf(odd[static_cast<size_t>(i)]);
-    }
-    std::sort(evenHit.begin(), evenHit.end(), [&](int a, int b) {
-      return evenGate[static_cast<size_t>(a)] < evenGate[static_cast<size_t>(b)];
-    });
-    std::sort(oddHit.begin(), oddHit.end(), [&](int a, int b) {
-      return oddGate[static_cast<size_t>(a)] < oddGate[static_cast<size_t>(b)];
-    });
-    for (const int i : evenHit) {
-      const int gate = evenGate[static_cast<size_t>(i)];
-      const unsigned partners =
-          ddcPartnerMask(even[static_cast<size_t>(i)].middles);
-      for (unsigned mask = 1; mask <= 7; ++mask) {
-        if ((partners & mask) == 0U) {
-          continue;
-        }
-        for (const int j : oddBucket[mask]) {
-          if (!bestKey.empty() && gate > bestKey[1] &&
-              oddMin[static_cast<size_t>(j)] > bestKey[1]) {
-            break;
-          }
-          tryPair(even[static_cast<size_t>(i)], odd[static_cast<size_t>(j)]);
+    constexpr int kNoRank = std::numeric_limits<int>::max();
+    auto leastLive = [](const std::vector<char> &live,
+                        const std::vector<int> &least) {
+      int first = kNoRank;
+      for (size_t i = 0; i < live.size(); ++i) {
+        if (live[i] != 0) {
+          first = std::min(first, least[i]);
         }
       }
-    }
-    for (const int j : oddHit) {
-      const int gate = oddGate[static_cast<size_t>(j)];
-      const unsigned oddMiddles = odd[static_cast<size_t>(j)].middles;
-      for (unsigned mask = 1; mask <= 7; ++mask) {
-        // tryPair tests partner(even) & odd. The mask that reaches an even
-        // chain is the even middles, so the odd chain has to meet
-        // partner(that mask), not partner(odd) & mask.
-        if ((ddcPartnerMask(mask) & oddMiddles) == 0U) {
-          continue;
-        }
-        for (const int i : evenBucket[mask]) {
-          if (!bestKey.empty() && gate > bestKey[1] &&
-              evenMin[static_cast<size_t>(i)] > bestKey[1]) {
-            break;
-          }
-          tryPair(even[static_cast<size_t>(i)], odd[static_cast<size_t>(j)]);
+      return first;
+    };
+    // The live chains with the ring of rank first, by their second rank
+    auto holding = [](int first, const std::vector<char> &live,
+                      const std::vector<int> &least,
+                      const std::vector<int> &gate, std::vector<int> &hit) {
+      hit.clear();
+      for (int i = 0; i < static_cast<int>(live.size()); ++i) {
+        if (live[static_cast<size_t>(i)] != 0 &&
+            least[static_cast<size_t>(i)] == first) {
+          hit.push_back(i);
         }
       }
-    }
-    if (bestRings.empty()) {
-      return false;
+      std::sort(hit.begin(), hit.end(), [&gate](int a, int b) {
+        return gate[static_cast<size_t>(a)] < gate[static_cast<size_t>(b)];
+      });
+    };
+    std::vector<int> evenHit;
+    std::vector<int> oddHit;
+    while (bestRings.empty()) {
+      // The least assignment starts with the live ring of least rank. When no
+      // pair with that ring spans 14 molecules, its chains are done and the
+      // next ring takes its place.
+      const int first =
+          std::min(leastLive(evenLive, evenMin), leastLive(oddLive, oddMin));
+      if (first == kNoRank) {
+        return false;
+      }
+      holding(first, evenLive, evenMin, evenGate, evenHit);
+      holding(first, oddLive, oddMin, oddGate, oddHit);
+      for (const int i : evenHit) {
+        const int gate = evenGate[static_cast<size_t>(i)];
+        const unsigned partners =
+            ddcPartnerMask(even[static_cast<size_t>(i)].middles, 0);
+        for (unsigned mask = 1; mask <= 7; ++mask) {
+          if ((partners & mask) == 0U) {
+            continue;
+          }
+          for (const int j : oddBucket[mask]) {
+            if (oddLive[static_cast<size_t>(j)] == 0) {
+              continue;
+            }
+            if (!bestKey.empty() && gate > bestKey[1] &&
+                oddMin[static_cast<size_t>(j)] > bestKey[1]) {
+              break;
+            }
+            tryPair(even[static_cast<size_t>(i)], odd[static_cast<size_t>(j)]);
+          }
+        }
+      }
+      for (const int j : oddHit) {
+        const int gate = oddGate[static_cast<size_t>(j)];
+        const unsigned partners =
+            ddcPartnerMask(odd[static_cast<size_t>(j)].middles, 1);
+        for (unsigned mask = 1; mask <= 7; ++mask) {
+          if ((partners & mask) == 0U) {
+            continue;
+          }
+          for (const int i : evenBucket[mask]) {
+            if (evenLive[static_cast<size_t>(i)] == 0) {
+              continue;
+            }
+            if (!bestKey.empty() && gate > bestKey[1] &&
+                evenMin[static_cast<size_t>(i)] > bestKey[1]) {
+              break;
+            }
+            tryPair(even[static_cast<size_t>(i)], odd[static_cast<size_t>(j)]);
+          }
+        }
+      }
+      for (const int i : evenHit) {
+        evenLive[static_cast<size_t>(i)] = 0;
+      }
+      for (const int j : oddHit) {
+        oddLive[static_cast<size_t>(j)] = 0;
+      }
     }
     int ids[6];
     for (int t = 0; t < 6; ++t) {
