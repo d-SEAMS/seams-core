@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 #include <utility>
 
 using Catch::Approx;
@@ -294,4 +295,22 @@ TEST_CASE("tetrahedral neighbours have the same cutoff under all 24 assignments"
       REQUIRE(iface::studyCloud(std::move(cloud)).ptmPass == expected);
     } while (std::next_permutation(order.begin(), order.end()));
   }
+}
+
+TEST_CASE("a census whose candidates cannot be listed is an error", "[iface]") {
+  // 8 A reach past the longest image distance of this cube, so every pair is
+  // a candidate, and that is more of them than a 32-bit offset counts.
+  constexpr int n = 46342;
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  cloud.box.assign(3, 9.0);
+  cloud.boxLow.assign(3, 0.0);
+  cloud.nop = n;
+  for (int i = 0; i < n; ++i) {
+    auto &p = cloud.pts.emplace_back();
+    p.atomID = p.molID = i + 1;
+    p.type = 1;
+    p.x = p.y = p.z = 0.0;
+    cloud.idIndexMap[p.atomID] = i;
+  }
+  CHECK_THROWS_AS(iface::studyCloud(std::move(cloud)), std::runtime_error);
 }

@@ -15,6 +15,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <stdexcept>
 #include <vector>
 
 using Catch::Approx;
@@ -148,4 +149,33 @@ TEST_CASE("disordering one half lowers the solid fraction there", "[science]") {
   REQUIRE(lowN > 0);
   REQUIRE(highN > 0);
   REQUIRE(lowSolid / static_cast<double>(lowN) > highSolid / static_cast<double>(highN));
+}
+
+TEST_CASE("a frame whose neighbours cannot be listed is an error", "[science]") {
+  // The cutoff reaches past the longest image distance of this cube, so every
+  // pair is a neighbour, and that is more of them than a 32-bit offset counts.
+  constexpr int n = 46342;
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  cloud.pts.resize(static_cast<std::size_t>(n));
+  cloud.nop = n;
+  for (int i = 0; i < n; ++i) {
+    auto &point = cloud.pts[static_cast<std::size_t>(i)];
+    point.type = 1;
+    point.atomID = point.molID = i + 1;
+    point.x = point.y = point.z = 0.0;
+    cloud.idIndexMap[i + 1] = i;
+  }
+  cloud.box = {4.0, 4.0, 4.0};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  CHECK_THROWS_AS(science::nucleusOf(cloud, 1), std::runtime_error);
+  CHECK_THROWS_AS(science::labelAtoms(cloud), std::runtime_error);
+  CHECK_THROWS_AS(science::layersOf(cloud, 2, 1.0), std::runtime_error);
+
+  // Without a box there is no edge to bin along. The profile is undefined.
+  cloud.box.clear();
+  cloud.boxLow.clear();
+  const auto none = science::layersOf(cloud, 2, 1.0);
+  CHECK(none.n == n);
+  CHECK(none.rows.empty());
+  CHECK_FALSE(none.defined);
 }

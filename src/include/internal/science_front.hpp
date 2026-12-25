@@ -84,7 +84,8 @@ struct Layers {
                                       const std::vector<double> &mid, double span);
 
 //! CHILL+, the shell label and q6 binned along `axis` (0, 1 or 2).
-//! A negative axis uses the longest box edge.
+//! A negative axis uses the longest box edge. Undefined when the cloud has no
+//! box. Throws std::runtime_error when its cutoff list cannot be built.
 [[nodiscard]] Layers
 layersOf(const molSys::PointCloud<molSys::Point<double>, double> &cloud, int axis = -1,
          double binWidth = 1.0);
@@ -156,7 +157,8 @@ struct NucleusFrame {
   ClusterPart q6;
 };
 
-//! One frame. The published CHILL+ label is left on the cloud.
+//! One frame. The published CHILL+ label is left on the cloud. Throws
+//! std::runtime_error when the cutoff list cannot be built.
 [[nodiscard]] NucleusFrame
 nucleusOf(molSys::PointCloud<molSys::Point<double>, double> &cloud, int frame,
           double q6Cut = kQ6BarIceCut);
@@ -175,7 +177,8 @@ struct AtomRow {
 };
 
 //! Per-molecule labels. `inExtended` marks the largest CHILL+ cluster
-//! of cubic, hexagonal and interfacial molecules.
+//! of cubic, hexagonal and interfacial molecules. Throws std::runtime_error
+//! when the cutoff list cannot be built.
 [[nodiscard]] std::vector<AtomRow>
 labelAtoms(molSys::PointCloud<molSys::Point<double>, double> cloud,
            double q6Cut = kQ6BarIceCut);

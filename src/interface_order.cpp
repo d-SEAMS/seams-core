@@ -30,6 +30,7 @@
 #include <fstream>
 #include <numeric>
 #include <sstream>
+#include <stdexcept>
 #include <utility>
 
 namespace iface {
@@ -559,6 +560,13 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
   if (cloud.nop <= 0 || cloud.box.size() < 3) {
     return study;
   }
+  // The candidates of the adaptive CNA. They come first, so that a frame with
+  // too many of them is refused before the rest of the census runs.
+  std::vector<int> wideOff;
+  std::vector<int> wideCol;
+  if (census && !nneigh::orthoFullCsr(cloud, nullptr, 8.0, wideOff, wideCol, false)) {
+    throw std::runtime_error("cutoff neighbour list failed");
+  }
   const auto rows = nneigh::neighListO(cutoff, cloud, 1);
   const Cloud published = classified(cloud, rows, 4, true, true);
   const Cloud noTest = classified(cloud, rows, 4, true, false);
@@ -758,11 +766,6 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
     }
   }
 
-  std::vector<int> wideOff;
-  std::vector<int> wideCol;
-  if (!nneigh::orthoFullCsr(cloud, nullptr, 8.0, wideOff, wideCol, false)) {
-    wideOff.assign(static_cast<std::size_t>(cloud.nop) + 1, 0);
-  }
   const auto q6 = chill::steinhardtQl(cloud, rows, 6);
   double qDisagree = 0.0;
   double qAgree = 0.0;

@@ -114,7 +114,9 @@ struct Study {
 //! Both rules, the ring census, and the interface or nucleus profile.
 //! Cutoff and bond thresholds stay at the published values.
 //! census false skips rings, sheets, diamond, CNA, q6 and the template.
-//! The CHILL+ labels and the thickness profile are unchanged.
+//! The CHILL+ labels and the thickness profile are unchanged. The census
+//! throws std::runtime_error when the list of the neighbours within 8 A, which
+//! the CNA chooses from, cannot be built.
 [[nodiscard]] Study studyCloud(
     molSys::PointCloud<molSys::Point<double>, double> cloud, double cutoff = 3.5,
     double binWidth = 1.0, bool census = true);
