@@ -15,8 +15,14 @@
 #include <tum_offload.hpp>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <map>
+#include <numeric>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -986,6 +992,235 @@ TEST_CASE("DDC needs six distinct peripheral rings", "[cage_affiliation]") {
       REQUIRE(cages.empty());
     }
   }
+}
+
+namespace {
+
+// Ring 0 is {0..5}. A triplet of it carries the ring that a double-diamond
+// cage has there and extra rings that fill the triplet up with atoms drawn at
+// random, so several rings compete for each place of the cage. Some frames
+// lack one of the six cage rings, or repeat one of them or ring 0.
+struct CrowdedFrame {
+  std::vector<std::vector<int>> rings;
+  std::vector<int> rank;
+};
+
+constexpr int kCrowdedAtoms = 16;
+
+CrowdedFrame crowdedFrame(std::mt19937 &rng, int extra) {
+  // The remainder of the raw draw gives the same frames on every platform
+  auto draw = [&rng](int n) {
+    return static_cast<int>(rng() % static_cast<unsigned>(n));
+  };
+  // The triplet, the outer neighbours of its two ends and an apex
+  auto cageRing = [](int k) {
+    return std::vector<int>{
+        k, (k + 1) % 6, (k + 2) % 6, 6 + (k + 2) % 6, 12 + k % 2, 6 + k};
+  };
+  CrowdedFrame frame;
+  frame.rings.push_back({0, 1, 2, 3, 4, 5});
+  const int missing = draw(3) == 0 ? draw(6) : -1;
+  for (int k = 0; k < 6; ++k) {
+    if (k != missing) {
+      frame.rings.push_back(cageRing(k));
+    }
+    for (int e = 0; e < extra; ++e) {
+      std::vector<int> ring{k, (k + 1) % 6, (k + 2) % 6};
+      while (ring.size() < 6) {
+        const int atom = draw(kCrowdedAtoms);
+        if (std::find(ring.begin(), ring.end(), atom) == ring.end()) {
+          ring.push_back(atom);
+        }
+      }
+      frame.rings.push_back(ring);
+    }
+  }
+  if (draw(2) == 0) {
+    frame.rings.push_back({0, 1, 2, 3, 4, 5});
+  }
+  if (draw(2) == 0) {
+    frame.rings.push_back(cageRing(draw(6)));
+  }
+  frame.rank.resize(frame.rings.size());
+  std::iota(frame.rank.begin(), frame.rank.end(), 0);
+  for (int i = static_cast<int>(frame.rank.size()) - 1; i > 0; --i) {
+    std::swap(frame.rank[static_cast<std::size_t>(i)],
+              frame.rank[static_cast<std::size_t>(draw(i + 1))]);
+  }
+  return frame;
+}
+
+struct EquatorAnswer {
+  bool cage = false;
+  std::vector<int> members;    // rings of all cages on the equator, ascending
+  std::vector<int> leastRanks; // least of the sorted rank lists
+  int combinations = 0;        // ring triples of the busier parity
+};
+
+// Tries every choice of one ring per triplet. A ring that shares its triplet
+// and nothing else with the equator fits one triplet only, so the six rings of
+// a choice differ.
+EquatorAnswer everyChoice(const CrowdedFrame &frame, int equator) {
+  std::vector<std::uint64_t> atoms;
+  for (const auto &ring : frame.rings) {
+    std::uint64_t set = 0;
+    for (const int atom : ring) {
+      set |= std::uint64_t{1} << atom;
+    }
+    atoms.push_back(set);
+  }
+  auto atomsOf = [&atoms](int ring) {
+    return atoms[static_cast<std::size_t>(ring)];
+  };
+  const auto &around = frame.rings[static_cast<std::size_t>(equator)];
+  const std::uint64_t centre = atomsOf(equator);
+  struct Triple {
+    std::array<int, 3> ring;
+    std::array<bool, 3> middle; // shares three atoms with both others
+  };
+  EquatorAnswer answer;
+  std::array<std::vector<Triple>, 2> triples;
+  for (std::size_t parity = 0; parity < 2; ++parity) {
+    std::array<std::vector<int>, 3> fits;
+    int combinations = 1;
+    for (std::size_t t = 0; t < 3; ++t) {
+      std::uint64_t triplet = 0;
+      for (std::size_t m = 0; m < 3; ++m) {
+        triplet |= std::uint64_t{1} << around[(parity + 2 * t + m) % 6];
+      }
+      int through = 0;
+      for (int r = 0; r < static_cast<int>(atoms.size()); ++r) {
+        if (r == equator || (atomsOf(r) & triplet) != triplet) {
+          continue;
+        }
+        ++through;
+        if ((atomsOf(r) & centre) == triplet) {
+          fits[t].push_back(r);
+        }
+      }
+      combinations *= through;
+    }
+    answer.combinations = std::max(answer.combinations, combinations);
+    for (const int a : fits[0]) {
+      for (const int b : fits[1]) {
+        for (const int c : fits[2]) {
+          if ((atomsOf(a) & atomsOf(b) & atomsOf(c)) == 0) {
+            continue;
+          }
+          const bool ab = std::popcount(atomsOf(a) & atomsOf(b)) >= 3;
+          const bool bc = std::popcount(atomsOf(b) & atomsOf(c)) >= 3;
+          const bool ca = std::popcount(atomsOf(c) & atomsOf(a)) >= 3;
+          triples[parity].push_back(
+              {{a, b, c}, {ca && ab, ab && bc, bc && ca}});
+        }
+      }
+    }
+  }
+  for (const Triple &even : triples[0]) {
+    for (const Triple &odd : triples[1]) {
+      // Triplet 2t lies between the triplets 2t - 1 and 2t + 1
+      bool beside = false;
+      std::uint64_t span = centre;
+      for (std::size_t t = 0; t < 3; ++t) {
+        beside = beside ||
+                 (even.middle[t] && (odd.middle[t] || odd.middle[(t + 2) % 3]));
+        span |= atomsOf(even.ring[t]) | atomsOf(odd.ring[t]);
+      }
+      if (!beside || std::popcount(span) != 14) {
+        continue;
+      }
+      std::vector<int> six(even.ring.begin(), even.ring.end());
+      six.insert(six.end(), odd.ring.begin(), odd.ring.end());
+      answer.members.insert(answer.members.end(), six.begin(), six.end());
+      for (int &ring : six) {
+        ring = frame.rank[static_cast<std::size_t>(ring)];
+      }
+      std::sort(six.begin(), six.end());
+      if (!answer.cage || six < answer.leastRanks) {
+        answer.leastRanks = six;
+      }
+      answer.cage = true;
+    }
+  }
+  std::sort(answer.members.begin(), answer.members.end());
+  answer.members.erase(
+      std::unique(answer.members.begin(), answer.members.end()),
+      answer.members.end());
+  return answer;
+}
+
+} // namespace
+
+TEST_CASE("crowded equators have the cages that every choice of rings gives",
+          "[cage_affiliation]") {
+  std::vector<std::vector<int>> unbonded;
+  for (int a = 0; a < kCrowdedAtoms; ++a) {
+    unbonded.push_back({a});
+  }
+  std::mt19937 rng(7U);
+  int withCage = 0;
+  int withoutCage = 0;
+  int crowded = 0;
+  for (int extra = 0; extra <= 6; ++extra) {
+    for (int n = 0; n < 40; ++n) {
+      INFO("extra rings per triplet " << extra << ", frame " << n);
+      const CrowdedFrame frame = crowdedFrame(rng, extra);
+      const auto &rings = frame.rings;
+      const auto index = ring::buildRingSearchIndex(rings, kCrowdedAtoms);
+      const EquatorAnswer want = everyChoice(frame, 0);
+      ++(want.cage ? withCage : withoutCage);
+      crowded += want.combinations > 256 ? 1 : 0;
+      for (const bool all : {false, true}) {
+        for (const bool least : {false, true}) {
+          INFO("all rings " << all << ", least choice " << least);
+          std::vector<int> members;
+          std::vector<int> chosen;
+          ring::EquatorChoice stored;
+          REQUIRE(ring::equatorialConditions(
+                      rings, 0, index, all ? &members : nullptr,
+                      least ? &chosen : nullptr, least ? &frame.rank : nullptr,
+                      least ? &stored : nullptr) == want.cage);
+          if (all) {
+            REQUIRE(members == want.members);
+          }
+          if (least) {
+            std::vector<int> storedRings;
+            for (int k = 0; k < stored.n; ++k) {
+              storedRings.push_back(stored.idAt(k));
+            }
+            REQUIRE(storedRings == chosen);
+            for (int &ring : chosen) {
+              ring = frame.rank[static_cast<std::size_t>(ring)];
+            }
+            REQUIRE(chosen == want.leastRanks);
+          }
+        }
+      }
+
+      // Each ring in turn as the equator gives the flags of the frame
+      std::vector<bool> flags(rings.size(), false);
+      for (int i = 0; i < static_cast<int>(rings.size()); ++i) {
+        const EquatorAnswer answer = everyChoice(frame, i);
+        if (answer.cage) {
+          flags[static_cast<std::size_t>(i)] = true;
+        }
+        for (const int member : answer.members) {
+          flags[static_cast<std::size_t>(member)] = true;
+        }
+      }
+      const auto aff = ring::cageAffiliation(rings, unbonded);
+      REQUIRE(aff.ddc == flags);
+      std::vector<ring::strucType> types(rings.size(),
+                                         ring::strucType::unclassified);
+      std::vector<cage::Cage> cages;
+      (void)ring::findDDC(rings, types, {}, cages);
+      REQUIRE(cages.empty() ==
+              (std::find(flags.begin(), flags.end(), true) == flags.end()));
+    }
+  }
+  REQUIRE(withCage > 0);
+  REQUIRE(withoutCage > 0);
+  REQUIRE(crowded > 0);
 }
 
 TEST_CASE("AffiliationUpdater matches a forced HC/DDC edge flip with fallback off",
