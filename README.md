@@ -200,13 +200,15 @@ ln -s bbdir/compile_commands.json .
 
 ```bash
 nix develop
-meson setup bbdir -Dwith_tests=true
+meson setup bbdir -Dbuildtype=debugoptimized -Dwith_tests=true
 meson compile -C bbdir
 meson test -C bbdir --no-suite docs --no-suite python
 ```
 
 Tests in these two suites import `pydseams` or OVITO, and the developer shell
-has neither. `nix build` and `pixi run test` run the whole suite.
+has neither. `nix build` and `pixi run test` run the whole suite. The build type
+is the one that `pixi run setup` configures: without optimization, some tests
+can reach their time limits.
 
 # Running
 

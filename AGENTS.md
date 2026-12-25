@@ -51,7 +51,7 @@ recipe for `libseams_jll`.
 pixi gives the locked toolchain; Meson builds.
 
 ```bash
-pixi run setup        # meson setup bbdir -Dwith_tests=true
+pixi run setup        # meson setup bbdir -Dbuildtype=debugoptimized -Dwith_tests=true
 pixi run build        # ninja -C bbdir
 pixi run test         # meson test -C bbdir
 ```
@@ -59,7 +59,7 @@ pixi run test         # meson test -C bbdir
 Or by hand inside `pixi shell` or `nix develop`:
 
 ```bash
-meson setup bbdir -Dwith_tests=true
+meson setup bbdir -Dbuildtype=debugoptimized -Dwith_tests=true
 meson compile -C bbdir
 meson test -C bbdir --print-errorlogs
 meson test -C bbdir --suite docs          # documentation checks only
