@@ -139,7 +139,7 @@ let
   wraps = lib.mapAttrs wrapSource {
     linkcell = "sha256-pMHCI2pugTfkDO5HpvBXLsENOmSieHQ8aO+EJg9CtqY=";
     minimage = "sha256-55ZPYc00aMmBykztz+F2m11MpiCR9QT8hNglNh9cXBQ=";
-    rgsafemath = "sha256-WvpSFtPkKKteX8nMMuP2E6Y7qDW/WFy95ZKBXpx3JXU=";
+    rgsafemath = "sha256-WxkE67WY4JyP/x08UwXNGKN0npwJkKJ178IrrNNd5dA=";
     vesin = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
   };
   # The released revision of every binding. docs/binding_langs.py reads the
