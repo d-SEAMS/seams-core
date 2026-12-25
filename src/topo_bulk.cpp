@@ -31,6 +31,7 @@
 #include <string>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 
 #ifdef SEAMS_HAS_OPENMP
 #include <omp.h>
@@ -2480,6 +2481,22 @@ bool ring::equatorialConditions(const std::vector<std::vector<int>> &rings,
                            index.atomCount(),
                            peripheralUnion, chosen, rank, raw);
   }
+  // A peripheral is a hexagon that shares its triplet with the equator and no
+  // fourth atom. Any other ring here, such as a copy of the equator, is in no
+  // DDC, so it goes before the triplets are combined.
+  for (IntBuf &through : T) {
+    IntBuf faces;
+    for (int i = 0; i < through.size(); i++) {
+      const auto &cycle = rings[static_cast<std::size_t>(through[i])];
+      if (cycle.size() == 6 && sharedHex(cycle.data(), R.data()) == 3) {
+        faces.push_back(through[i]);
+      }
+    }
+    if (faces.empty()) {
+      return false;
+    }
+    through = std::move(faces);
+  }
   struct Chain {
     std::array<int, 3> r;
     unsigned middles; // bit t: the ring on triplet parity + 2t is a middle
@@ -2599,15 +2616,9 @@ bool ring::equatorialConditions(const std::vector<std::vector<int>> &rings,
       }
       // Seven hexagons of a DDC span 14 molecules: the equatorial ring,
       // three first neighbours and an apex on each staggered triplet.
-      // A peripheral that shares a fourth equatorial atom is not that cage.
       int atoms[42];
       int nAtomsHere = 0;
-      bool hexagons = true;
       auto take = [&](const std::vector<int> &cycle) {
-        if (cycle.size() != 6 || nAtomsHere + 6 > 42) {
-          hexagons = false;
-          return;
-        }
         for (const int a : cycle) {
           atoms[nAtomsHere++] = a;
         }
@@ -2619,18 +2630,7 @@ bool ring::equatorialConditions(const std::vector<std::vector<int>> &rings,
       for (const int ri : o.r) {
         take(rings[static_cast<std::size_t>(ri)]);
       }
-      if (!hexagons) {
-        continue;
-      }
-      const int nUnique = countDistinct(atoms, nAtomsHere);
-      bool folded = false;
-      for (const int ri : e.r) {
-        folded = folded || sharedAtoms(rings[static_cast<std::size_t>(ri)], R) != 3;
-      }
-      for (const int ri : o.r) {
-        folded = folded || sharedAtoms(rings[static_cast<std::size_t>(ri)], R) != 3;
-      }
-      if (folded || nUnique != 14) {
+      if (countDistinct(atoms, nAtomsHere) != 14) {
         continue;
       }
       pass = true;
