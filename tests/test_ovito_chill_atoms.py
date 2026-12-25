@@ -15,6 +15,8 @@ from pathlib import Path
 
 import numpy as np
 
+from host_libraries import restart_with
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -36,18 +38,9 @@ def prepare_ovito() -> bool:
         return True
     except ImportError:
         pass
-    extra = []
     gl = "/usr/lib/x86_64-linux-gnu"
     qt = os.path.join(site, "PySide6", "Qt", "lib")
-    for path in (gl, qt):
-        if os.path.isdir(path):
-            extra.append(path)
-    if extra and os.environ.get("SEAMS_OVITO_LIBS") != "1":
-        current = os.environ.get("LD_LIBRARY_PATH", "")
-        os.environ["LD_LIBRARY_PATH"] = ":".join(extra + ([current] if current else []))
-        os.environ["SEAMS_OVITO_LIBS"] = "1"
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        os.execv(sys.executable, [sys.executable, *sys.argv])
+    restart_with([path for path in (gl, qt) if os.path.isdir(path)])
     return False
 
 
