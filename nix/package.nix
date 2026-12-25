@@ -211,7 +211,7 @@ let
   };
   linkcellCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.linkcell.src;
-    hash = "sha256-eczeyAUM7lkUamVTpuZH7kJPgbmKQetTfS6JAtWYCAQ=";
+    hash = "sha256-JqtrPZZ3yCQQzZYfjRTklzzBh0SGTUfTzc29FbTcCF8=";
   };
   minimageCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.minimage.src;
