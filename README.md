@@ -202,8 +202,11 @@ ln -s bbdir/compile_commands.json .
 nix develop
 meson setup bbdir -Dwith_tests=true
 meson compile -C bbdir
-meson test -C bbdir
+meson test -C bbdir --no-suite docs --no-suite python
 ```
+
+Tests in these two suites import `pydseams` or OVITO, and the developer shell
+has neither. `nix build` and `pixi run test` run the whole suite.
 
 # Running
 
@@ -235,7 +238,7 @@ ends.
 
 ```bash
 nix build          # builds the engine and runs the whole suite
-nix develop --command meson test -C bbdir
+pixi run test      # runs it in the pixi environment
 ```
 
 # Developer Documentation

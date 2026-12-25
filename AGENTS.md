@@ -66,6 +66,9 @@ meson test -C bbdir --suite docs          # documentation checks only
 meson test -C bbdir capi_suite capi_abi   # one or more tests by name
 ```
 
+The suites `docs` and `python` need `pydseams` and OVITO. `nix develop` has
+neither: add `--no-suite docs --no-suite python` there.
+
 Tests to know by name:
 
 | Test | Checks |

@@ -2507,6 +2507,7 @@ if get_option('with_cli') and get_option('with_tests')
     ],
     env: binding_env,
     depends: [seams_api_lib, seams_lang],
+    suite: 'python',
     timeout: 300)
   test(
     'docs_snippet_harness',
@@ -2597,6 +2598,7 @@ if get_option('with_tests')
     ],
     env: _cross_env,
     depends: [seams_api_lib],
+    suite: 'python',
     timeout: 900,
     is_parallel: false)
   if get_option('capi_valgrind')
