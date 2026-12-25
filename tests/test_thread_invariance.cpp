@@ -9,6 +9,7 @@
 
 #include <bop.hpp>
 #include <cage_affiliation.hpp>
+#include <euclidean_mic.hpp>
 #include <franzblau.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
@@ -482,6 +483,35 @@ TEST_CASE("local q4 and q6 keep every bit at every width", "[thread_invariance]"
         requireSameBits(got.ql, serial.ql);
         requireSameBits(got.qlBar, serial.qlBar);
       }
+    }
+  }
+}
+
+TEST_CASE("a cutoff q_l whose list throws leaves the caller's width", "[thread_invariance]") {
+  // The cell is too thin for the image search, so the list reports a range error.
+  Cloud needle;
+  REQUIRE(nneigh::setBoxFromLammpsEdges(needle.box, needle.boxLow, 0.0, 0.0, 0.0, 10.0, 10.0,
+                                        1.0e-17, 1.0, 0.0, 0.0));
+  needle.currentFrame = 1;
+  needle.nop = 2;
+  needle.pts.resize(2);
+  for (int i = 0; i < 2; ++i) {
+    auto &p = needle.pts[static_cast<std::size_t>(i)];
+    p.x = 3.0 * i;
+    p.type = 1;
+    p.atomID = i + 1;
+    p.molID = i + 1;
+  }
+  for (const int width : kWidths) {
+    INFO("width " << width);
+    const Width team(width);
+    for (const int l : {4, 6}) {
+      INFO("l " << l);
+      REQUIRE_THROWS_AS(chill::steinhardtQlCutoff(needle, 2.0, l, 1, true),
+                        gen::mic::RangeError);
+#ifdef SEAMS_HAS_OPENMP
+      REQUIRE(omp_get_max_threads() == width);
+#endif
     }
   }
 }
