@@ -65,8 +65,11 @@ coverage-setup = """
 # a line hit with no evaluated arcs. Use the debug build for gcov.
 export CC=/usr/bin/gcc
 export CXX=/usr/bin/g++
-export CFLAGS="$CFLAGS -fno-inline -fprofile-update=atomic -fprofile-abs-path -fprofile-filter-files=../src/.*\\;../bindings/.*\\;../subprojects/vesin/.*\\;../subprojects/minimage/.*\\;../subprojects/readcon-core/.*\\;../subprojects/readcon-db/.*\\;../subprojects/gpulite/.*\\;../subprojects/linkcell/.* -fprofile-exclude-files=.*Catch2.*\\;../tests/.*"
-export CXXFLAGS="$CXXFLAGS -fno-inline -fno-default-inline -fprofile-update=atomic -fprofile-abs-path -fprofile-filter-files=../src/.*\\;../bindings/.*\\;../subprojects/vesin/.*\\;../subprojects/minimage/.*\\;../subprojects/readcon-core/.*\\;../subprojects/readcon-db/.*\\;../subprojects/gpulite/.*\\;../subprojects/linkcell/.* -fprofile-exclude-files=.*Catch2.*\\;../tests/.*"
+# Directory filters live in meson.build.
+# A semicolon in CFLAGS is split by CMake's Unix Makefiles recipe.
+# The zlib-ng probe then runs gcc with no input file.
+export CFLAGS="$CFLAGS -fno-inline -fprofile-update=atomic -fprofile-abs-path"
+export CXXFLAGS="$CXXFLAGS -fno-inline -fno-default-inline -fprofile-update=atomic -fprofile-abs-path"
 meson setup bbdir-cov --prefix=$CONDA_PREFIX -Dwith_tests=true -Db_coverage=true -Dbuildtype=debug --wipe 2>/dev/null
 meson setup bbdir-cov --prefix=$CONDA_PREFIX -Dwith_tests=true -Db_coverage=true -Dbuildtype=debug
 """

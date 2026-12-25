@@ -118,6 +118,22 @@ if get_option('b_coverage') and (cpp_id == 'gcc' or cpp_id == 'clang')
   endif
 endif
 
+# GCC limits gcov to the seams sources.
+# The patterns use a semicolon.
+# CMake's Unix Makefiles recipe leaves CFLAGS unquoted.
+# That semicolon splits the zlib-ng compiler probe.
+# Ninja quotes a global argument.
+# The cargo build reads c_args, which does not include it.
+if get_option('b_coverage') and cpp_id == 'gcc'
+  _cov_filter = '-fprofile-filter-files=../src/.*;../bindings/.*;../subprojects/vesin/.*;../subprojects/minimage/.*;../subprojects/readcon-core/.*;../subprojects/readcon-db/.*;../subprojects/gpulite/.*;../subprojects/linkcell/.*'
+  _cov_exclude = '-fprofile-exclude-files=.*Catch2.*;../tests/.*'
+  if meson.is_subproject()
+    add_project_arguments(_cov_filter, _cov_exclude, language: ['c', 'cpp'])
+  else
+    add_global_arguments(_cov_filter, _cov_exclude, language: ['c', 'cpp'])
+  endif
+endif
+
 # scripts/strip_compiler_opt_flags.sh drops -D_FORTIFY_SOURCE along with
 # the activation's -O flag, because a bare FORTIFY define without
 # optimization makes glibc warn and -Werror then stops the build. When
