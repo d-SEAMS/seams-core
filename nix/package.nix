@@ -19,13 +19,11 @@
   cmake,
   util-linux,
   findutils,
-  fetchgit,
   fetchurl,
   fetchzip,
   rustPlatform,
   rustc,
   cargo,
-  robinMap,
   unzip,
   libglvnd,
   glib,
@@ -167,11 +165,6 @@ let
       });
     };
   };
-  pydseamslibSrc = fetchgit {
-    url = "https://github.com/d-SEAMS/PydSEAMSlib.git";
-    rev = "23b5f1dced85a56de8fff7331936d3c1252ceb98";
-    hash = "sha256-qNX9pI/eBacK3ejJGAA8T6DS1/JQBQ1WyyVHSwws6KA=";
-  };
   solvisWheel = fetchurl {
     url = "https://files.pythonhosted.org/packages/6c/b4/6664afb3c9aa2747fe2c491adc2b9efbe555d0824f86836711f8b3c9752c/solvis_tools-0.1.5-py3-none-any.whl";
     sha256 = "1s80abs8pz9n9zz9yh04clmyfsnmcxva86q59i6zh2f0rji5cwyx";
@@ -233,7 +226,6 @@ directory = "$out/source-registry-0"
 replace-with = "vendored-source-registry-0"
 EOF
   '';
-  nanobindRoot = "${py.pkgs.nanobind}/lib/python${py.pythonVersion}/site-packages/nanobind";
   backwardCppSrc = fetchurl {
     url = "https://github.com/bombela/backward-cpp/archive/refs/tags/v1.6.tar.gz";
     sha256 = "c654d0923d43f1cea23d086729673498e4741fb2457e806cfaeaea7b20c97c10";
@@ -273,12 +265,14 @@ stdenv.mkDerivation (finalAttrs: {
       cp -R ${source.src}/. docs/.cache/bindings/${name}/
       printf '%s\n' '${source.rev}' > docs/.cache/bindings/${name}/.seams-vendored-rev
     '') bindingSources)}
-    cp -R ${wraps.minimage.src} subprojects/minimage
-    cp -R ${wraps.linkcell.src} subprojects/linkcell
-    cp -R ${wraps.rgsafemath.src} subprojects/rgsafemath
-    chmod -R u+w subprojects/rgsafemath
-    cp -R ${wraps.vesin.src} subprojects/vesin
-    chmod -R u+w subprojects/minimage subprojects/linkcell subprojects/vesin
+    ${lib.concatStringsSep "\n" (lib.mapAttrsToList (name: wrap: ''
+      cp -R ${wrap.src} subprojects/${name}
+      chmod -R u+w subprojects/${name}
+      ${lib.optionalString (wrap.overlay != "")
+        "cp -R subprojects/packagefiles/${wrap.overlay}/. subprojects/${name}/"}
+      ${lib.concatMapStringsSep "\n" (patch:
+        "patch -d subprojects/${name} -p1 < subprojects/packagefiles/${patch}") wrap.patches}
+    '') wraps)}
     uvShebangs=docs/.cache/uv-shebangs
     mkdir -p "$uvShebangs"
     while IFS= read -r -d "" uvScript; do
@@ -294,8 +288,6 @@ stdenv.mkDerivation (finalAttrs: {
     patchShebangs --build subprojects/minimage/scripts subprojects/linkcell/scripts subprojects/rgsafemath/scripts
     # patchShebangs drops the uv interpreter from an env -S shebang.
     cp -R "$uvShebangs/." .
-    cp -R subprojects/packagefiles/vesin/. subprojects/vesin/
-    patch -d subprojects/vesin -p1 < subprojects/packagefiles/vesin-null-reset.patch
     mkdir -p docs/.cache/figshare-11448702
     cp ${nucleationTrajectory} docs/.cache/figshare-11448702/nucleation.lammpstrj
     mkdir -p docs/.cache/brine-front-230K/4828e33ecf419c70643b2d466bfa4f283b4138dc
@@ -420,10 +412,22 @@ stdenv.mkDerivation (finalAttrs: {
     # native file names the Python of the tests, because Meson would take the
     # interpreter it runs on.
     front=$PWD/pyfront
-    rm -rf "$front"
-    mkdir -p "$front/pydseams"
-    cp -a ${pydseamslibSrc}/src/pydseams/. "$front/pydseams/"
-    chmod -R u+w "$front"
+    pydseamsBuild=$NIX_BUILD_TOP/pydseamslib-build
+    rm -rf "$front" "$pydseamsBuild"
+    mkdir -p "$front"
+    printf "[binaries]\npython = '%s'\n" "$(type -P python3)" > "$NIX_BUILD_TOP/python.ini"
+    (
+      export PKG_CONFIG_PATH="$PWD/meson-uninstalled''${PKG_CONFIG_PATH:+:}''${PKG_CONFIG_PATH-}"
+      for flag in $(pkg-config --libs-only-L seams-core seams seams-lang); do
+        LDFLAGS="''${LDFLAGS-} -Wl,-rpath,''${flag#-L}"
+      done
+      export LDFLAGS
+      meson setup "$pydseamsBuild" ${bindingSources.PydSEAMSlib.src} \
+        --native-file "$NIX_BUILD_TOP/python.ini" --wrap-mode=nodownload \
+        --buildtype=release -Dpython.platlibdir="$front" -Dpython.purelibdir="$front"
+      meson compile -C "$pydseamsBuild" -j "$NIX_BUILD_CORES"
+      meson install -C "$pydseamsBuild" --no-rebuild
+    )
     unzip -q -o ${testWheels.ovito} -d "$front"
     unzip -q -o ${solvisWheel} -d "$front"
     unzip -q -o ${testWheels.pyside} -d "$front"
@@ -447,38 +451,6 @@ stdenv.mkDerivation (finalAttrs: {
       ]}:$LD_LIBRARY_PATH
     ''}
     export QT_QPA_PLATFORM=offscreen
-    "$CXX" -shared -fPIC -std=c++20 -O2 ${lib.optionalString stdenv.hostPlatform.isDarwin "-Wl,-undefined,dynamic_lookup"} \
-      -I${py}/include/python${py.pythonVersion} \
-      -I${nanobindRoot}/include \
-      -I${robinMap}/include \
-      -I../include -Isrc \
-      ${pydseamslibSrc}/src/pydseams/_native/_core.cpp \
-      ${nanobindRoot}/src/nb_combined.cpp \
-      -Lsrc -lseams -Wl,-rpath,"$PWD/src" \
-      -o "$front/pydseams/_native/_core.so"
-    "$CXX" -shared -fPIC -std=c++20 -O2 ${lib.optionalString stdenv.hostPlatform.isDarwin "-Wl,-undefined,dynamic_lookup"} \
-      -I${py}/include/python${py.pythonVersion} \
-      -I${nanobindRoot}/include \
-      -I${robinMap}/include \
-      -I../include -I../bindings/cxx -Isrc \
-      ${pydseamslibSrc}/src/pydseams/_native/_lang.cpp \
-      ${nanobindRoot}/src/nb_combined.cpp \
-      -Lsrc -Lbindings -lseams_lang -lseams -Wl,-rpath,"$PWD/src" -Wl,-rpath,"$PWD/bindings" \
-      -o "$front/pydseams/_native/_lang.so"
-    "$CXX" -shared -fPIC -std=c++20 -O2 -fopenmp ${lib.optionalString stdenv.hostPlatform.isDarwin "-Wl,-undefined,dynamic_lookup"} \
-      -DSEAMS_HAS_OPENMP=1 -DSEAMS_HAS_HWY=1 \
-      -I${py}/include/python${py.pythonVersion} \
-      -I${nanobindRoot}/include \
-      -I${robinMap}/include \
-      -I../include -I../src/include/internal -I../third_party/argum \
-      -I../subprojects/linkcell/include \
-      -I${libhwy}/include \
-      -isystem ${eigen}/include/eigen3 \
-      -Isrc \
-      ${pydseamslibSrc}/src/bindings.cpp \
-      ${nanobindRoot}/src/nb_combined.cpp \
-      -Lsrc -lyodaLib -lseams -Wl,-rpath,"$PWD/src" \
-      -o "$front/pydseams/_yoda.so"
     export PYTHONPATH="$front''${PYTHONPATH:+:}$PYTHONPATH"
   '';
 
