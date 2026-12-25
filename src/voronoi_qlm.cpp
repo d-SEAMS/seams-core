@@ -4241,6 +4241,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
         retryGridRadius = rowRadius;
       } catch (const linkcell::Error &error) {
         if (error.status() != LC_STATUS_TOO_MANY_IMAGES &&
+            error.status() != LC_STATUS_OUT_OF_MEMORY &&
             error.status() != LC_STATUS_TOO_MANY_CELLS &&
             error.status() != LC_STATUS_OVERFLOW) {
           throw;
