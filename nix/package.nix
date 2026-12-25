@@ -19,11 +19,13 @@
   cmake,
   util-linux,
   findutils,
+  fetchgit,
   fetchurl,
   fetchzip,
   rustPlatform,
   rustc,
   cargo,
+  robinMap,
   unzip,
   libglvnd,
   glib,
@@ -140,20 +142,16 @@ let
     rgsafemath = "sha256-VqfPZPhmEIroWrFsLAuFgjkP8GcwV7kQt0qQr643rZI=";
     vesin = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
   };
-  bindingSources = {
-    PydSEAMSlib = bindingSource "PydSEAMSlib" "23b5f1dced85a56de8fff7331936d3c1252ceb98"
-      "sha256-qNX9pI/eBacK3ejJGAA8T6DS1/JQBQ1WyyVHSwws6KA=";
-    "Dseams.jl" = bindingSource "Dseams.jl" "29f168ad664096bb78eb12d014f16525e7a78985"
-      "sha256-LgKWWXBhdhz0XpzfGE5BWzLjZfwvyeS3AMNcaHIe+lY=";
-    dseams-r = bindingSource "dseams-r" "51ee95363be438c8fd2eaf879919492b1c187ee8"
-      "sha256-NbqOi/EAEXq70PsPNG/52kGdXMeBrKhsGNZVFYk6nNc=";
-    dseams-rs = bindingSource "dseams-rs" "57a7e1eced64501b29495047c2176cd2d08d992c"
-      "sha256-g+wMRJWUoj1VCJlzlic5+7hVkIZCbcSx9rSdyhnku1k=";
-    dseams-fortran = bindingSource "dseams-fortran" "d52874be2147bbfd7956123dc4b2bf7f2833d918"
-      "sha256-zotSvhJiotzHPCzltn5yxThC3XXrAXi1zkLk9VAhqck=";
-    yodaStruct = bindingSource "yodaStruct" "322ab91135e76af2817acbcd0e7f40a709c92f88"
-      "sha256-gCCto9dsYoM4a61ADNSfkBQ/yLKvEtmyANMmJtLwqEk=";
-  };
+  # The released revision of every binding. docs/binding_langs.py reads the
+  # same file for the reference pages.
+  bindingSources = lib.mapAttrs (name: pin: {
+    inherit (pin) rev;
+    src = sourceArchive {
+      inherit name;
+      inherit (pin) url rev;
+      hash = pin.narHash;
+    };
+  }) (lib.importJSON ../docs/binding_pins.json);
   # freud needs parsnip. The wheel's distribution name is parsnip_cif.
   py = python3.override {
     packageOverrides = self: super: {
@@ -233,6 +231,7 @@ directory = "$out/source-registry-0"
 replace-with = "vendored-source-registry-0"
 EOF
   '';
+  nanobindRoot = "${py.pkgs.nanobind}/lib/python${py.pythonVersion}/site-packages/nanobind";
   backwardCppSrc = fetchurl {
     url = "https://github.com/bombela/backward-cpp/archive/refs/tags/v1.6.tar.gz";
     sha256 = "c654d0923d43f1cea23d086729673498e4741fb2457e806cfaeaea7b20c97c10";

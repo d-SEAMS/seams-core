@@ -36,6 +36,7 @@
           seams = pkgs.callPackage ./nix/package.nix {
             inherit (rustTools) cargo rustc;
             python3 = if system == "x86_64-darwin" then pkgs.python313 else pkgs.python314;
+            robinMap = pkgs.robin-map;
             vulkanLoader = pkgs.vulkan-loader;
           };
         in
