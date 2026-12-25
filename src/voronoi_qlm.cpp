@@ -1868,6 +1868,18 @@ private:
       // The loose band is wider than the plane tolerance.
       // A side outside that band keeps the same classification.
       const double loose = 2.0 * kTolEps * (2.0 * rhs + radiusSq);
+      // The support of the vertex box is a point of that box.
+      // A support below the loose band puts every vertex below it.
+      // The side test then leaves the mesh unchanged.
+      if (!elongated) {
+        const double sx = nx >= 0.0 ? hull.upper[0] : hull.lower[0];
+        const double sy = ny >= 0.0 ? hull.upper[1] : hull.lower[1];
+        const double sz = nz >= 0.0 ? hull.upper[2] : hull.lower[2];
+        const double support = nx * sx + ny * sy + nz * sz;
+        if (support - rhs < -loose) {
+          continue;
+        }
+      }
       bool marginal = false;
       int seedOut = -1;
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
@@ -4022,6 +4034,129 @@ struct SiteMesh {
   }
 };
 
+// One subtraction is the orthorhombic image. Both points lie in the box.
+void wrapBox(double &d, double half, double length) {
+  if (d >= half) {
+    d -= length;
+  } else if (d < -half) {
+    d += length;
+  }
+}
+
+void keepBoxPlane(double dx, double dy, double dz, int neighbour, bool resume,
+                  double searchedSq, bool asMesh, std::vector<Vec3> &disp,
+                  std::vector<int> &who) {
+  if (resume && dx * dx + dy * dy + dz * dz <= searchedSq) {
+    return;
+  }
+  if (dx == 0.0 && dy == 0.0 && dz == 0.0) {
+    if (asMesh) {
+      throw std::invalid_argument("Voronoi sites coincide under periodic boundaries");
+    }
+    return;
+  }
+  disp.push_back({dx, dy, dz});
+  who.push_back(neighbour);
+}
+
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+// Eight images at a time. Each axis stays one subtraction, as in wrapBox.
+[[gnu::target("avx512f,avx512dq")]] int wrapBox8(const double *xyz, const int *cols,
+                                                 int count, double xi, double yi, double zi,
+                                                 double lx, double ly, double lz, double *dx,
+                                                 double *dy, double *dz) {
+  const __m512d vxi = _mm512_set1_pd(xi);
+  const __m512d vyi = _mm512_set1_pd(yi);
+  const __m512d vzi = _mm512_set1_pd(zi);
+  const __m512d vlx = _mm512_set1_pd(lx);
+  const __m512d vly = _mm512_set1_pd(ly);
+  const __m512d vlz = _mm512_set1_pd(lz);
+  const __m512d hx = _mm512_set1_pd(0.5 * lx);
+  const __m512d hy = _mm512_set1_pd(0.5 * ly);
+  const __m512d hz = _mm512_set1_pd(0.5 * lz);
+  const __m512d nhx = _mm512_sub_pd(_mm512_setzero_pd(), hx);
+  const __m512d nhy = _mm512_sub_pd(_mm512_setzero_pd(), hy);
+  const __m512d nhz = _mm512_sub_pd(_mm512_setzero_pd(), hz);
+  const __m512i three = _mm512_set1_epi64(3);
+  const __m512i one = _mm512_set1_epi64(1);
+  const __m512i two = _mm512_set1_epi64(2);
+  int done = 0;
+  for (; done + 8 <= count; done += 8) {
+    const __m256i id32 =
+        _mm256_loadu_si256(reinterpret_cast<const __m256i *>(cols + done));
+    const __m512i id = _mm512_cvtepi32_epi64(id32);
+    const __m512i base = _mm512_mullo_epi64(id, three);
+    const __m512d x = _mm512_i64gather_pd(base, xyz, 8);
+    const __m512d y = _mm512_i64gather_pd(_mm512_add_epi64(base, one), xyz, 8);
+    const __m512d z = _mm512_i64gather_pd(_mm512_add_epi64(base, two), xyz, 8);
+    __m512d vx = _mm512_sub_pd(vxi, x);
+    __m512d vy = _mm512_sub_pd(vyi, y);
+    __m512d vz = _mm512_sub_pd(vzi, z);
+    const __mmask8 xHi = _mm512_cmp_pd_mask(vx, hx, _CMP_GE_OQ);
+    const __mmask8 xLo = _mm512_cmp_pd_mask(vx, nhx, _CMP_LT_OQ);
+    const __mmask8 yHi = _mm512_cmp_pd_mask(vy, hy, _CMP_GE_OQ);
+    const __mmask8 yLo = _mm512_cmp_pd_mask(vy, nhy, _CMP_LT_OQ);
+    const __mmask8 zHi = _mm512_cmp_pd_mask(vz, hz, _CMP_GE_OQ);
+    const __mmask8 zLo = _mm512_cmp_pd_mask(vz, nhz, _CMP_LT_OQ);
+    vx = _mm512_mask_sub_pd(vx, xHi, vx, vlx);
+    vx = _mm512_mask_add_pd(vx, xLo, vx, vlx);
+    vy = _mm512_mask_sub_pd(vy, yHi, vy, vly);
+    vy = _mm512_mask_add_pd(vy, yLo, vy, vly);
+    vz = _mm512_mask_sub_pd(vz, zHi, vz, vlz);
+    vz = _mm512_mask_add_pd(vz, zLo, vz, vlz);
+    _mm512_store_pd(dx + done, vx);
+    _mm512_store_pd(dy + done, vy);
+    _mm512_store_pd(dz + done, vz);
+  }
+  return done;
+}
+#endif
+
+// One orthorhombic image of each neighbour whose coordinates lie in the box.
+// The row is compiled on its own so the site loop does not spill it.
+[[gnu::noinline]] void appendBoxRow(const double *xyz, const int *cols, int begin,
+                                    int end, double xi, double yi, double zi, double lx,
+                                    double ly, double lz, bool resume, double searchedSq,
+                                    bool asMesh, std::vector<Vec3> &disp, std::vector<int> &who) {
+  const double hx = 0.5 * lx;
+  const double hy = 0.5 * ly;
+  const double hz = 0.5 * lz;
+  const int count = end - begin;
+  int done = 0;
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+  const seams::cpu::Features &cpu = seams::cpu::features();
+  if (count >= 8 && cpu.avx512f && cpu.avx512dq && seams::cpu::simdKernelsAllowed()) {
+    // A neighbour row fits in this buffer. A longer row is wrapped in pieces.
+    constexpr int kChunk = 64;
+    alignas(64) double dxs[kChunk];
+    alignas(64) double dys[kChunk];
+    alignas(64) double dzs[kChunk];
+    while (done + 8 <= count) {
+      const int chunk = std::min(kChunk, count - done);
+      const int wrapped =
+          wrapBox8(xyz, cols + begin + done, chunk - (chunk % 8), xi, yi, zi, lx, ly, lz, dxs,
+                   dys, dzs);
+      for (int lane = 0; lane < wrapped; ++lane) {
+        keepBoxPlane(dxs[lane], dys[lane], dzs[lane], cols[begin + done + lane], resume,
+                     searchedSq, asMesh, disp, who);
+      }
+      done += wrapped;
+    }
+  }
+#endif
+  for (int p = begin + done; p < end; ++p) {
+    const int neighbour = cols[p];
+    const double *other = xyz + 3 * static_cast<std::size_t>(neighbour);
+    double dx = xi - other[0];
+    double dy = yi - other[1];
+    double dz = zi - other[2];
+    wrapBox(dx, hx, lx);
+    wrapBox(dy, hy, ly);
+    wrapBox(dz, hz, lz);
+    keepBoxPlane(dx, dy, dz, neighbour, resume, searchedSq, asMesh, disp, who);
+  }
+}
+
 std::vector<chill::VoronoiWeights> voronoiFacets(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     double candidateCutoff, std::vector<chill::VoronoiCell> *geometry,
@@ -4549,40 +4684,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               who.reserve(disp.capacity());
             }
             if (!frameBox.triclinic && inBox) {
-              const double lx = frameBox.lx;
-              const double ly = frameBox.ly;
-              const double lz = frameBox.lz;
-              const double hxBox = 0.5 * lx;
-              const double hyBox = 0.5 * ly;
-              const double hzBox = 0.5 * lz;
-              for (int p = rowBegin; p < rowEnd; ++p) {
-                const int neighbour = nearest.cols[static_cast<std::size_t>(p)];
-                const auto other = 3 * static_cast<std::size_t>(neighbour);
-                double dx = xi - xyz[other];
-                double dy = yi - xyz[other + 1];
-                double dz = zi - xyz[other + 2];
-                // Coordinates lie in the box, so one subtraction is the
-                // same image as floor(d/L + 1/2), including at +/- L/2.
-                if (dx >= hxBox) {
-                  dx -= lx;
-                } else if (dx < -hxBox) {
-                  dx += lx;
-                }
-                if (dy >= hyBox) {
-                  dy -= ly;
-                } else if (dy < -hyBox) {
-                  dy += ly;
-                }
-                if (dz >= hzBox) {
-                  dz -= lz;
-                } else if (dz < -hzBox) {
-                  dz += lz;
-                }
-                if (cont && dx * dx + dy * dy + dz * dz <= hint.searchedSq) {
-                  continue;
-                }
-                append(neighbour, Vec3{dx, dy, dz}, {});
-              }
+              appendBoxRow(xyz.data(), nearest.cols.data(), rowBegin, rowEnd, xi, yi, zi,
+                           frameBox.lx, frameBox.ly, frameBox.lz, cont, hint.searchedSq, asMesh,
+                           disp, who);
             } else {
               for (int p = rowBegin; p < rowEnd; ++p) {
                 const int neighbour = nearest.cols[static_cast<std::size_t>(p)];
