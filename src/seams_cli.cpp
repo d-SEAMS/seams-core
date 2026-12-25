@@ -2953,8 +2953,10 @@ int main(int argc, char *argv[]) {
             cloud = water::subsetCloud(cloud, selection);
             waterTypes.clear();
           }
-        } else if (typeI <= 0 && frameSource(file) == FrameSource::dump) {
-          cloud = water::keepHistoricalOxygen(cloud);
+        } else {
+          if (typeI <= 0 && frameSource(file) == FrameSource::dump) {
+            cloud = water::keepHistoricalOxygen(cloud);
+          }
         }
       } catch (...) {
         os << colorizer.error(exceptionText()) << "\n";

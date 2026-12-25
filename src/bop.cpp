@@ -1629,44 +1629,50 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
             sortNearest(best, 4);
           }
         }
-      } else if (live) {
-        const int ix = std::min(nx - 1, static_cast<int>(xi * invx));
-        const int iy = std::min(ny - 1, static_cast<int>(yi * invy));
-        const int iz = std::min(nz - 1, static_cast<int>(zi * invz));
-        for (int dz = -1; dz <= 1; dz++) {
-          for (int dy = -1; dy <= 1; dy++) {
-            for (int dx = -1; dx <= 1; dx++) {
-              int jx = ix + dx;
-              int jy = iy + dy;
-              int jz = iz + dz;
-              if (jx < 0) jx += nx; else if (jx >= nx) jx -= nx;
-              if (jy < 0) jy += ny; else if (jy >= ny) jy -= ny;
-              if (jz < 0) jz += nz; else if (jz >= nz) jz -= nz;
-              for (int j = scratch.head[static_cast<std::size_t>((jz * ny + jy) * nx + jx)]; j >= 0;
-                   j = scratch.next[static_cast<std::size_t>(j)]) {
-                if (j == i) {
-                  continue;
-                }
-                double rx = xi - scratch.xyz[static_cast<std::size_t>(3 * j)];
-                double ry = yi - scratch.xyz[static_cast<std::size_t>(3 * j) + 1];
-                double rz = zi - scratch.xyz[static_cast<std::size_t>(3 * j) + 2];
-                if (rx > hx) rx -= Lx; else if (rx < -hx) rx += Lx;
-                if (ry > hy) ry -= Ly; else if (ry < -hy) ry += Ly;
-                if (rz > hz) rz -= Lz; else if (rz < -hz) rz += Lz;
-                const double d2 = rx * rx + ry * ry + rz * rz;
-                if (!(d2 < cut2 && d2 > 0.0)) {
-                  continue;
-                }
-                Near item{d2, j, rx, ry, rz};
-                ++shell;
-                if (keep < 4) {
-                  best[keep++] = item;
-                  if (keep == 4) {
+      } else {
+        if (live) {
+          const int ix = std::min(nx - 1, static_cast<int>(xi * invx));
+          const int iy = std::min(ny - 1, static_cast<int>(yi * invy));
+          const int iz = std::min(nz - 1, static_cast<int>(zi * invz));
+          for (int dz = -1; dz <= 1; dz++) {
+            for (int dy = -1; dy <= 1; dy++) {
+              for (int dx = -1; dx <= 1; dx++) {
+                int jx = ix + dx;
+                int jy = iy + dy;
+                int jz = iz + dz;
+                if (jx < 0) jx += nx; else if (jx >= nx) jx -= nx;
+                if (jy < 0) jy += ny; else if (jy >= ny) jy -= ny;
+                if (jz < 0) jz += nz; else if (jz >= nz) jz -= nz;
+                const std::size_t cell =
+                    static_cast<std::size_t>((jz * ny + jy) * nx + jx);
+                for (int j = scratch.head[cell]; j >= 0;
+                     j = scratch.next[static_cast<std::size_t>(j)]) {
+                  if (j == i) {
+                    continue;
+                  }
+                  double rx = xi - scratch.xyz[static_cast<std::size_t>(3 * j)];
+                  double ry =
+                      yi - scratch.xyz[static_cast<std::size_t>(3 * j) + 1];
+                  double rz =
+                      zi - scratch.xyz[static_cast<std::size_t>(3 * j) + 2];
+                  if (rx > hx) rx -= Lx; else if (rx < -hx) rx += Lx;
+                  if (ry > hy) ry -= Ly; else if (ry < -hy) ry += Ly;
+                  if (rz > hz) rz -= Lz; else if (rz < -hz) rz += Lz;
+                  const double d2 = rx * rx + ry * ry + rz * rz;
+                  if (!(d2 < cut2 && d2 > 0.0)) {
+                    continue;
+                  }
+                  Near item{d2, j, rx, ry, rz};
+                  ++shell;
+                  if (keep < 4) {
+                    best[keep++] = item;
+                    if (keep == 4) {
+                      sortNearest(best, 4);
+                    }
+                  } else if (item < best[3]) {
+                    best[3] = item;
                     sortNearest(best, 4);
                   }
-                } else if (item < best[3]) {
-                  best[3] = item;
-                  sortNearest(best, 4);
                 }
               }
             }

@@ -5181,47 +5181,51 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 applied = disp.size();
               }
               sweepClipped = true;
-            } else if (orthoRows) {
-              const SearchBounds *sweepHull = activeOpen ? nullptr : &activeHull;
-              orthoGrid.visit(
-                  static_cast<int>(site), xyz.data(), -1.0, sweepLimit,
-                  [&](int neighbour, double vx, double vy, double vz,
-                      double squared, int sx, int sy, int sz) {
-                    const std::array<int, 3> image{sx, sy, sz};
-                    if (!hasVacuumShift(image)) {
-                      return;
-                    }
-                    (void)squared;
-                    sweepVacuum(neighbour, Vec3{vx, vy, vz}, image);
-                  },
-                  sweepHull);
             } else {
-              for (int neighbour = 0; neighbour < static_cast<int>(result.size());
-                   ++neighbour) {
-                const auto other = 3 * static_cast<std::size_t>(neighbour);
-                const auto here = 3 * site;
-                Vec3 base{xyz[here] - xyz[other], xyz[here + 1] - xyz[other + 1],
-                          xyz[here + 2] - xyz[other + 2]};
-                std::array<int, 3> baseShift{0, 0, 0};
-                for (int axis = 0; axis < 3; ++axis) {
-                  const auto a = static_cast<std::size_t>(axis);
-                  const double turns = std::round(base[a] / edge[axis]);
-                  baseShift[a] = static_cast<int>(turns);
-                  base[a] -= turns * edge[axis];
-                }
-                for (int s0 = lo0; s0 <= hi0; ++s0) {
-                  for (int s1 = lo1; s1 <= hi1; ++s1) {
-                    for (int s2 = lo2; s2 <= hi2; ++s2) {
-                      if (s0 == 0 && s1 == 0 && s2 == 0) {
-                        continue;
+              if (orthoRows) {
+                const SearchBounds *sweepHull =
+                    activeOpen ? nullptr : &activeHull;
+                orthoGrid.visit(
+                    static_cast<int>(site), xyz.data(), -1.0, sweepLimit,
+                    [&](int neighbour, double vx, double vy, double vz,
+                        double squared, int sx, int sy, int sz) {
+                      const std::array<int, 3> image{sx, sy, sz};
+                      if (!hasVacuumShift(image)) {
+                        return;
                       }
-                      const Vec3 extra{
-                          base[0] - static_cast<double>(s0) * edge[0],
-                          base[1] - static_cast<double>(s1) * edge[1],
-                          base[2] - static_cast<double>(s2) * edge[2]};
-                      sweepVacuum(neighbour, extra,
-                                  {baseShift[0] + s0, baseShift[1] + s1,
-                                   baseShift[2] + s2});
+                      (void)squared;
+                      sweepVacuum(neighbour, Vec3{vx, vy, vz}, image);
+                    },
+                    sweepHull);
+              } else {
+                for (int neighbour = 0;
+                     neighbour < static_cast<int>(result.size()); ++neighbour) {
+                  const auto other = 3 * static_cast<std::size_t>(neighbour);
+                  const auto here = 3 * site;
+                  Vec3 base{xyz[here] - xyz[other],
+                            xyz[here + 1] - xyz[other + 1],
+                            xyz[here + 2] - xyz[other + 2]};
+                  std::array<int, 3> baseShift{0, 0, 0};
+                  for (int axis = 0; axis < 3; ++axis) {
+                    const auto a = static_cast<std::size_t>(axis);
+                    const double turns = std::round(base[a] / edge[axis]);
+                    baseShift[a] = static_cast<int>(turns);
+                    base[a] -= turns * edge[axis];
+                  }
+                  for (int s0 = lo0; s0 <= hi0; ++s0) {
+                    for (int s1 = lo1; s1 <= hi1; ++s1) {
+                      for (int s2 = lo2; s2 <= hi2; ++s2) {
+                        if (s0 == 0 && s1 == 0 && s2 == 0) {
+                          continue;
+                        }
+                        const Vec3 extra{
+                            base[0] - static_cast<double>(s0) * edge[0],
+                            base[1] - static_cast<double>(s1) * edge[1],
+                            base[2] - static_cast<double>(s2) * edge[2]};
+                        sweepVacuum(neighbour, extra,
+                                    {baseShift[0] + s0, baseShift[1] + s1,
+                                     baseShift[2] + s2});
+                      }
                     }
                   }
                 }
