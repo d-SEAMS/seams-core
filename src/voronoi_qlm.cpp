@@ -11,7 +11,9 @@
 #include <cpu_features.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
+#ifdef SEAMS_HAS_OPENMP
 #include <omp.h>
+#endif
 #include <region_errors.hpp>
 
 #include <algorithm>
@@ -4179,7 +4181,11 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
         mesh.reset();
       }
     }
+#ifdef SEAMS_HAS_OPENMP
     const int workers = std::max(1, omp_get_max_threads());
+#else
+    const int workers = 1;
+#endif
     if (meshPools.size() != static_cast<std::size_t>(workers)) {
       meshPools.assign(static_cast<std::size_t>(workers), MeshPool{});
     }
@@ -4415,7 +4421,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     int pending = 0;
     seams::RegionErrors errors;
     // One thread does not fork a team. The serial loop keeps that call.
+#ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel if (yCloud.nop >= kMinParallelSites && omp_get_max_threads() > 1) reduction(+ : pending)
+#endif
     {
       // Capacity stays with the worker. The live vectors are ordinary locals
       // for the site loop, and a short reserve keeps that loop from growing.
@@ -4468,7 +4476,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       const double halfLx = 0.5 * frameBox.lx;
       const double halfLy = 0.5 * frameBox.ly;
       const double halfLz = 0.5 * frameBox.lz;
+#ifdef SEAMS_HAS_OPENMP
 #pragma omp for schedule(guided)
+#endif
       for (int i = 0; i < yCloud.nop; ++i) {
         errors.run([&] {
           const auto site = static_cast<std::size_t>(i);
@@ -5351,7 +5361,11 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
           if (meshes != nullptr) {
             if (cell.certified) {
               // Each worker writes only its own pool.
+#ifdef SEAMS_HAS_OPENMP
               const int worker = omp_get_thread_num();
+#else
+              const int worker = 0;
+#endif
               auto &pool = pools[static_cast<std::size_t>(worker)];
               auto &mesh = meshes[site];
               mesh.pool = worker;
