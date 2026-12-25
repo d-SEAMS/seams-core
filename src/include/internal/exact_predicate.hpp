@@ -510,6 +510,19 @@ public:
   // of the cutoff is too large or too small for a band.
   double wide() const noexcept { return wide_; }
 
+  // Cells along an edge of this length, each wider than wide() and no more
+  // than most. The ratio is cut back before it becomes an int: an edge many
+  // orders of magnitude longer than the cutoff would not fit one. One cell
+  // when the width is infinite.
+  int cellsAlong(double length, int most) const noexcept {
+    const double n = std::min(std::floor(length / wide_), static_cast<double>(most));
+    if (!(n >= 2.0)) {
+      return 1;
+    }
+    // The quotient may have rounded up to n.
+    return length > n * wide_ * (1.0 + 0x1p-49) ? static_cast<int>(n) : static_cast<int>(n) - 1;
+  }
+
   // 1 inside, 0 outside, from the stored coordinates. -1 when the sphere
   // reaches more than kRows rows of images in a tilted cell, or a point lies
   // too many edges out for bringAlong.

@@ -3,14 +3,17 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <bop.hpp>
+#include <cell_walk.hpp>
 #include <chill_plus_scheme.hpp>
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
 #include <ylm_cartesian.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <random>
 #include <vector>
 
@@ -276,6 +279,64 @@ TEST_CASE("published cutoff CHILL+ matches the neighbour-list rule", "[chill][so
     ++liquid.nop;
   }
   check(liquid);
+}
+
+TEST_CASE("CHILL+ reads rows one at a time as it reads a list", "[chill][solid]") {
+  const auto check = [](molSys::PointCloud<molSys::Point<double>, double> cloud, double cutoff) {
+    auto walked = cloud;
+    REQUIRE(chill::chillPlusPublishedCutoff(cloud, cutoff, 1));
+    REQUIRE(chill::chillPlusRowByRow(walked, cutoff, 1));
+    for (std::size_t i = 0; i < cloud.pts.size(); i++) {
+      INFO("atom " << i);
+      CHECK(walked.pts[i].iceType == cloud.pts[i].iceType);
+      const auto &got = walked.pts[i].c_ij;
+      const auto &want = cloud.pts[i].c_ij;
+      REQUIRE(got.size() == want.size());
+      for (std::size_t k = 0; k < want.size(); k++) {
+        CHECK(got[k].c_value == want[k].c_value);
+        CHECK(got[k].classifier == want[k].classifier);
+      }
+    }
+    return walked;
+  };
+  // One, three and five cells along an edge.
+  for (const int cells : {1, 2, 3}) {
+    INFO(cells << " lattice constants");
+    const auto ice = check(iceIc(cells), 3.5);
+    CHECK(std::all_of(ice.pts.begin(), ice.pts.end(), [](const auto &p) {
+      return p.iceType == molSys::atom_state_type::cubic;
+    }));
+  }
+  check(liquidBox(300, 91001), 3.5);
+  // Two, three and one cell, and molecules outside the box.
+  auto slab = liquidBox(60, 93003);
+  slab.box = {8.0, 12.0, 6.0};
+  check(slab, 3.5);
+  // Molecules of another type take no part.
+  auto mixed = iceIc(2);
+  for (std::size_t i = 0; i < mixed.pts.size(); i += 5) {
+    mixed.pts[i].type = 2;
+  }
+  check(mixed, 3.5);
+
+  // Three molecules at a bond length from the first and a fourth exactly at the
+  // cutoff, 2^2 + 3^2 + 6^2 = 7^2 in units of m. The squares round to less than
+  // that of the cutoff.
+  const double m = 0.5 + 0x1p-27;
+  const double b = 2.75 / std::sqrt(3.0);
+  const double from[5][3] = {
+      {0.0, 0.0, 0.0}, {b, b, b}, {b, -b, -b}, {-b, b, -b}, {-6.0 * m, -3.0 * m, 2.0 * m}};
+  auto tie = liquidBox(5, 91001);
+  tie.box = {8.0, 8.0, 8.0};
+  for (std::size_t i = 0; i < tie.pts.size(); i++) {
+    tie.pts[i].x = 4.0 + from[i][0];
+    tie.pts[i].y = 4.0 + from[i][1];
+    tie.pts[i].z = 4.0 + from[i][2];
+  }
+  CHECK(check(tie, 7.0 * m).pts[0].c_ij.size() == 3);
+
+  auto tilted = iceIhCell();
+  CHECK_FALSE(chill::chillPlusRowByRow(tilted, 3.5, 1));
 }
 
 TEST_CASE("Cartesian l=4 matches the trigonometric harmonic", "[ql][solid]") {

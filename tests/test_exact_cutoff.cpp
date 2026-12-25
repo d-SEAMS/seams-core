@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cell_walk.hpp>
 #include <cpu_features.hpp>
 #include <cutoff_frame.hpp>
 #include <exact_predicate.hpp>
@@ -34,6 +35,7 @@
 
 namespace {
 
+using seams::exact::CellWalk;
 using seams::exact::Cloud;
 using seams::exact::CutoffTest;
 using seams::exact::Expansion;
@@ -306,7 +308,28 @@ Rows evensOf(const Rows &rows) {
   return kept(rows, [](int i, int j) { return even(i) && even(j); });
 }
 
-// Compares orthoFullCsr's rows with want.
+// The rows of the atoms in subset, or of all, as a CellWalk reads them. They are
+// sorted here, so an atom that it reads twice shows as well.
+Rows walkedRows(const Cloud &cloud, const std::vector<int> *subset, double rc) {
+  const CellWalk walk(cloud, subset, rc);
+  Rows rows(static_cast<std::size_t>(cloud.nop));
+  const auto read = [&](int i) {
+    auto &row = rows[static_cast<std::size_t>(i)];
+    walk.row(i, row);
+    std::sort(row.begin(), row.end());
+  };
+  if (subset != nullptr) {
+    std::for_each(subset->begin(), subset->end(), read);
+  } else {
+    for (int i = 0; i < cloud.nop; ++i) {
+      read(i);
+    }
+  }
+  return rows;
+}
+
+// Compares the rows of orthoFullCsr with want, and those of CellWalk, which
+// takes no tilted cell.
 void checkWalks(const Cloud &cloud, double rc, const Rows &want) {
   std::vector<int> evens;
   for (int i = 0; i < cloud.nop; i += 2) {
@@ -324,6 +347,10 @@ void checkWalks(const Cloud &cloud, double rc, const Rows &want) {
     CHECK(difference(walk(nullptr, false), want) == "");
     CHECK(difference(walk(nullptr, true), upperOf(want)) == "");
     CHECK(difference(walk(&evens, false), evensOf(want)) == "");
+  }
+  if (cloud.box.size() == 3) {
+    CHECK(difference(walkedRows(cloud, nullptr, rc), want) == "");
+    CHECK(difference(walkedRows(cloud, &evens, rc), evensOf(want)) == "");
   }
 }
 
@@ -901,6 +928,9 @@ TEST_CASE("points far from the box have the rows of their images in it", "[exact
       linkcell::PairCsr csr;
       nneigh::linkcellCutoffCsr(cloud, cutoff, false, kPeriodic, {}, 1, csr);
       CHECK(rowsOf(csr.offsets, csr.cols) == want);
+      if (cloud.box.size() == 3) {
+        CHECK(walkedRows(cloud, nullptr, cutoff) == want);
+      }
     }
   }
 }
@@ -1489,6 +1519,10 @@ TEST_CASE("a point that is not finite is in no row", "[exact_cutoff]") {
       // An infinite cutoff takes every pair of finite points.
       REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, kInf, offsets, cols));
       CHECK(cols.size() == (points.size() - 3) * (points.size() - 4));
+    }
+    if (cloud.box.size() == 3) {
+      CHECK(difference(walkedRows(cloud, nullptr, rc), want) == "");
+      CHECK(walkedRows(cloud, nullptr, kInf) == rowsOf(offsets, cols));
     }
   }
 }

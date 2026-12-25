@@ -174,19 +174,6 @@ void publishProfile() {
                p.rows);
 }
 
-// Cells along one edge, each wider than wide (CutoffTest::wide). The ratio
-// is clamped before the cast: an edge many orders of magnitude longer than
-// the cutoff would not fit an int, and past kMaxCells the count is cut back
-// anyway. NaN and an infinite width give one cell.
-int chooseCount(double length, double wide) {
-  const double n = std::min(std::floor(length / wide), static_cast<double>(kMaxCells));
-  if (!(n >= 2.0)) {
-    return 1;
-  }
-  // The quotient may have rounded up to n.
-  return length > n * wide * (1.0 + 0x1p-49) ? static_cast<int>(n) : static_cast<int>(n) - 1;
-}
-
 // shx/shy/shz hold the cartesian image of fractional shift (ix,iy,iz),
 // indexed by (ix+1)*9 + (iy+1)*3 + (iz+1), ix,iy,iz in {-1,0,1}.
 void fillOrthoShift(double lx, double ly, double lz, double *shx, double *shy,
@@ -1471,7 +1458,7 @@ bool tiltFullCsr(const molSys::PointCloud<molSys::Point<double>, double> &yCloud
   const double width[3] = {box.wx, box.wy, box.wz};
   int ncell[3];
   for (int d = 0; d < 3; ++d) {
-    ncell[d] = width[d] > 0.0 ? chooseCount(width[d], test.wide()) : 1;
+    ncell[d] = width[d] > 0.0 ? test.cellsAlong(width[d], kMaxCells) : 1;
   }
   while (std::int64_t{ncell[0]} * ncell[1] * ncell[2] > kMaxCells) {
     int *which = &ncell[0];
@@ -1778,8 +1765,8 @@ bool orthoFullCsr(
   // coordinate however far out the stored one lies.
   const Lattice lattice{len[0], len[1], len[2]};
   const CutoffTest test(rcutoff, lattice, lattice.longest(), yCloud.pts.data());
-  int ncell[3] = {chooseCount(len[0], test.wide()), chooseCount(len[1], test.wide()),
-                  chooseCount(len[2], test.wide())};
+  int ncell[3] = {test.cellsAlong(len[0], kMaxCells), test.cellsAlong(len[1], kMaxCells),
+                  test.cellsAlong(len[2], kMaxCells)};
   while (std::int64_t{ncell[0]} * ncell[1] * ncell[2] > kMaxCells) {
     int *which = &ncell[0];
     if (ncell[1] > *which) {

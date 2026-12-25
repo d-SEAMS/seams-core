@@ -18,7 +18,7 @@
 #include <rgsafemath.hpp>
 
 #include <bop.hpp>
-#include <index_range.hpp>
+#include <cell_walk.hpp>
 #include <chill_plus_scheme.hpp>
 #include <domain.hpp>
 #include <harmonic_arithmetic.hpp>
@@ -1434,7 +1434,7 @@ chill::getIceType(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
 constexpr double kSymbolicCubicCut = 0.8528497963226561 + 1e-6;
 
 bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
-               int typeI, bool certify = false) {
+               int typeI, bool certify = false, bool listed = true) {
   const int n = yCloud.nop;
   const double ox = yCloud.boxLow.size() > 0 ? yCloud.boxLow[0] : 0.0;
   const double oy = yCloud.boxLow.size() > 1 ? yCloud.boxLow[1] : 0.0;
@@ -1459,36 +1459,19 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
   std::lock_guard<std::mutex> scratchGuard(scratchMu);
   struct Scratch {
     std::vector<double> xyz;
-    std::vector<int> head, next;
     std::vector<int> offsets, cols;
     std::vector<int> nkeep, chosen;
     std::vector<double> q, qn;
     int n = -1;
-    int ncell = -1;
   };
   static Scratch scratch;
-  int nx = std::max(1, static_cast<int>(std::floor(Lx / cutoff)));
-  int ny = std::max(1, static_cast<int>(std::floor(Ly / cutoff)));
-  int nz = std::max(1, static_cast<int>(std::floor(Lz / cutoff)));
-  seams::coarsenUntilFits(nx, ny, nz, 1);
-  int ncell = 0;
-  if (!seams::gridFits(nx, ny, nz, ncell)) {
-    return false;
-  }
   if (scratch.n != n) {
     scratch.xyz.resize(static_cast<std::size_t>(n) * 3);
-    scratch.next.assign(static_cast<std::size_t>(n), -1);
     scratch.nkeep.assign(static_cast<std::size_t>(n), 0);
     scratch.chosen.assign(static_cast<std::size_t>(n) * 4, -1);
     scratch.q.assign(static_cast<std::size_t>(n) * kRealL3, 0.0);
     scratch.qn.assign(static_cast<std::size_t>(n), 0.0);
     scratch.n = n;
-  }
-  if (scratch.ncell != ncell) {
-    scratch.head.assign(static_cast<std::size_t>(ncell), -1);
-    scratch.ncell = ncell;
-  } else {
-    std::fill(scratch.head.begin(), scratch.head.end(), -1);
   }
   bool uniform = true;
   for (int i = 0; i < n; i++) {
@@ -1539,29 +1522,17 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
   const bool timing = std::getenv("SEAMS_CHILL_TIME") != nullptr;
   const auto tCsr0 = std::chrono::steady_clock::now();
   const bool csrOk =
-      nneigh::orthoFullCsr(yCloud, which, cutoff, scratch.offsets, scratch.cols);
+      listed && nneigh::orthoFullCsr(yCloud, which, cutoff, scratch.offsets, scratch.cols);
   const auto tCsr1 = std::chrono::steady_clock::now();
   if (tiltBox && !csrOk) {
     return false;
   }
-  const double invx = static_cast<double>(nx) / Lx;
-  const double invy = static_cast<double>(ny) / Ly;
-  const double invz = static_cast<double>(nz) / Lz;
+  // A frame with more pairs than the offsets of a list can count is read one
+  // row at a time.
+  std::optional<seams::exact::CellWalk> walk;
   if (!csrOk) {
-  for (int i = 0; i < n; i++) {
-    if (!uniform && yCloud.pts[static_cast<std::size_t>(i)].type != typeI) {
-      scratch.next[static_cast<std::size_t>(i)] = -1;
-      continue;
-    }
-    const int ix = std::min(nx - 1, static_cast<int>(scratch.xyz[static_cast<std::size_t>(3 * i)] * invx));
-    const int iy = std::min(ny - 1, static_cast<int>(scratch.xyz[static_cast<std::size_t>(3 * i) + 1] * invy));
-    const int iz = std::min(nz - 1, static_cast<int>(scratch.xyz[static_cast<std::size_t>(3 * i) + 2] * invz));
-    const int c = (iz * ny + iy) * nx + ix;
-    scratch.next[static_cast<std::size_t>(i)] = scratch.head[static_cast<std::size_t>(c)];
-    scratch.head[static_cast<std::size_t>(c)] = i;
+    walk.emplace(yCloud, which, cutoff);
   }
-  }
-  const double cut2 = cutoff * cutoff;
   const double hx = 0.5 * Lx;
   const double hy = 0.5 * Ly;
   const double hz = 0.5 * Lz;
@@ -1587,11 +1558,21 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
       const double yi = scratch.xyz[static_cast<std::size_t>(3 * i) + 1];
       const double zi = scratch.xyz[static_cast<std::size_t>(3 * i) + 2];
       const bool live = uniform || yCloud.pts[static_cast<std::size_t>(i)].type == typeI;
-      if (csrOk && live) {
-        const int a = scratch.offsets[static_cast<std::size_t>(i)];
-        const int b = scratch.offsets[static_cast<std::size_t>(i) + 1];
-        for (int p = a; p < b; p++) {
-          const int j = scratch.cols[static_cast<std::size_t>(p)];
+      if (live) {
+        const int *row = nullptr;
+        int count = 0;
+        if (walk) {
+          thread_local std::vector<int> found;
+          walk->row(i, found);
+          row = found.data();
+          count = static_cast<int>(found.size());
+        } else {
+          const int a = scratch.offsets[static_cast<std::size_t>(i)];
+          row = scratch.cols.data() + a;
+          count = scratch.offsets[static_cast<std::size_t>(i) + 1] - a;
+        }
+        for (int p = 0; p < count; p++) {
+          const int j = row[p];
           if (j == i) {
             continue;
           }
@@ -1628,60 +1609,13 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
             sortNearest(best, 4);
           }
         }
-      } else {
-        if (live) {
-          const int ix = std::min(nx - 1, static_cast<int>(xi * invx));
-          const int iy = std::min(ny - 1, static_cast<int>(yi * invy));
-          const int iz = std::min(nz - 1, static_cast<int>(zi * invz));
-          for (int dz = -1; dz <= 1; dz++) {
-            for (int dy = -1; dy <= 1; dy++) {
-              for (int dx = -1; dx <= 1; dx++) {
-                int jx = ix + dx;
-                int jy = iy + dy;
-                int jz = iz + dz;
-                if (jx < 0) jx += nx; else if (jx >= nx) jx -= nx;
-                if (jy < 0) jy += ny; else if (jy >= ny) jy -= ny;
-                if (jz < 0) jz += nz; else if (jz >= nz) jz -= nz;
-                const std::size_t cell =
-                    static_cast<std::size_t>((jz * ny + jy) * nx + jx);
-                for (int j = scratch.head[cell]; j >= 0;
-                     j = scratch.next[static_cast<std::size_t>(j)]) {
-                  if (j == i) {
-                    continue;
-                  }
-                  double rx = xi - scratch.xyz[static_cast<std::size_t>(3 * j)];
-                  double ry =
-                      yi - scratch.xyz[static_cast<std::size_t>(3 * j) + 1];
-                  double rz =
-                      zi - scratch.xyz[static_cast<std::size_t>(3 * j) + 2];
-                  if (rx > hx) rx -= Lx; else if (rx < -hx) rx += Lx;
-                  if (ry > hy) ry -= Ly; else if (ry < -hy) ry += Ly;
-                  if (rz > hz) rz -= Lz; else if (rz < -hz) rz += Lz;
-                  const double d2 = rx * rx + ry * ry + rz * rz;
-                  if (!(d2 < cut2 && d2 > 0.0)) {
-                    continue;
-                  }
-                  Near item{d2, j, rx, ry, rz};
-                  ++shell;
-                  if (keep < 4) {
-                    best[keep++] = item;
-                    if (keep == 4) {
-                      sortNearest(best, 4);
-                    }
-                  } else if (item < best[3]) {
-                    best[3] = item;
-                    sortNearest(best, 4);
-                  }
-                }
-              }
-            }
-          }
-        }
       }
       if (keep > 1 && keep < 4) {
         sortNearest(best, keep);
       }
-      scratch.nkeep[static_cast<std::size_t>(i)] = keep + (shell << 8);
+      // Labels only ask whether the shell has four atoms, so a crowd counts as
+      // 255 and fits beside keep.
+      scratch.nkeep[static_cast<std::size_t>(i)] = keep + (std::min(shell, 255) << 8);
       for (int s = 0; s < keep; s++) {
         scratch.chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] = best[s].j;
       }
@@ -2142,7 +2076,14 @@ bool chill::chillPlusPublishedCutoff(
   if (!(yCloud.nop > 0 && cutoff > 0.0 && (boxSize == 3 || boxSize >= 6))) {
     return false;
   }
-  return orthoChill(yCloud, cutoff, typeI, false);
+  return orthoChill(yCloud, cutoff, typeI);
+}
+
+bool chill::chillPlusRowByRow(seams::exact::Cloud &yCloud, double cutoff, int typeI) {
+  if (!(yCloud.nop > 0 && cutoff > 0.0 && yCloud.box.size() == 3)) {
+    return false;
+  }
+  return orthoChill(yCloud, cutoff, typeI, false, false);
 }
 
 /**

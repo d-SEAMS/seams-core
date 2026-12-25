@@ -21,7 +21,9 @@ coordinate that is not finite throws.
 ~nneigh::preferSerialCutoff(true)~ runs the search on one thread.
 
 Published CHILL+ calls ~orthoFullCsr~ on those boxes
-(~chill::chillPlusPublishedCutoff~). Cutoff q4 and q6 do the same
+(~chill::chillPlusPublishedCutoff~). An orthorhombic frame with more
+than 2^31 - 1 pairs has no such list; CHILL+ then reads the same rows one
+at a time. Cutoff q4 and q6 use the list as well
 (~chill::steinhardtQlCutoff~). The ring census reads the atom-ID rows.
 The pair set does not depend on the thread count.
 
