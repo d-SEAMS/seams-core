@@ -19,6 +19,7 @@
 #pragma STDC FP_CONTRACT OFF
 #endif
 
+#include <compiler_compat.hpp>
 #include <ring_arithmetic.hpp>
 #include <ring_count.hpp>
 
@@ -242,7 +243,7 @@ double h1BilinearScalar(const double *M2, int n, const int *f0Idx, const double 
 }
 
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-__attribute__((always_inline, target("avx512f"))) inline double reduce512(__m512d v) {
+SEAMS_INLINE_ATTR __attribute__((target("avx512f"))) inline double reduce512(__m512d v) {
   const __m256d lo = _mm512_castpd512_pd256(v);
   const __m256d hi = _mm512_extractf64x4_pd(v, 1);
   const __m256d t = _mm256_add_pd(lo, hi);

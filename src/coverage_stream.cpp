@@ -12,6 +12,7 @@
 // If not, see <https://opensource.org/licenses/MIT>.
 //-----------------------------------------------------------------------------------
 
+#include <compiler_compat.hpp>
 #include <order_parameter.hpp>
 
 #include <cpu_features.hpp>
@@ -133,7 +134,7 @@ GroupSum pentagon_scalar(const int *lid, const double *lxy, const double *lxz, c
 }
 
 #ifdef SEAMS_COVERAGE_AVX512
-__attribute__((target("avx512f"), always_inline)) inline GroupSum
+SEAMS_INLINE_ATTR __attribute__((target("avx512f"))) inline GroupSum
 pentagon_avx(const int *lid, const double *lxy, const double *lxz, const double *lyz, int nl,
              const int *rid, const double *rxy, const double *rxz, const double *ryz, int nr,
              const std::uint64_t *bits, int words) {

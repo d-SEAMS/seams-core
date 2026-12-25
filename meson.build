@@ -105,6 +105,8 @@ endif
 # The counter goes negative, and the report then drops the line.
 if get_option('b_coverage') and (cpp_id == 'gcc' or cpp_id == 'clang')
   _args += ['-fprofile-update=atomic']
+  # Forced inlining defeats the coverage build's -fno-inline.
+  add_project_arguments('-DSEAMS_COVERAGE_BUILD', language: ['c', 'cpp'])
   # Subprojects also have threaded kernels, so their counters must not
   # use a read-modify-write update shared by several workers. A
   # top-level build passes the flag globally so those subprojects are

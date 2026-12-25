@@ -1717,9 +1717,7 @@ inline bool nearestInt(double x, double &n) {
   return true;
 }
 
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((always_inline))
-#endif
+SEAMS_INLINE_ATTR
 inline bool smithCandidate(const Obtuse &s, Vec3 w, double &nx, double &ny, double &nz) {
   const double z = w.z * s.invZ;
   if (!nearestInt(z, nz) || !(std::abs(z - nz) < kSmithTol)) {
@@ -1773,9 +1771,7 @@ inline bool unitCoeffImage(const Obtuse &s, Vec3 w, double nx, double ny, double
 // Accept the image of the coefficients from smithCandidate when a rigorous
 // upper bound on its length sits under smithLim2. The ball of radius λ1/2
 // is inside the Voronoi cell, so that image is the unique minimum image.
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((always_inline))
-#endif
+SEAMS_INLINE_ATTR
 inline bool smithFromN(const Obtuse &s, Vec3 w, double w2, double nx, double ny, double nz,
                        Vec3 &out) {
   if (!(s.smithLim2 > 0.0)) {
@@ -1817,9 +1813,7 @@ inline bool smithFromN(const Obtuse &s, Vec3 w, double w2, double nx, double ny,
 }
 
 // Non-cancelling plain wrap. No recertify or Babai symbol.
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((always_inline))
-#endif
+SEAMS_INLINE_ATTR
 inline bool hotPlain(const Obtuse &s, Vec3 w, double w2, Vec3 &out, int &steps) {
   Vec3 y = w;
   steps = descendFast(s, y, kFractionalSteps);
@@ -1987,9 +1981,7 @@ inline Vec3 recordDisplacement(const Obtuse &s, double wx, double wy, double wz,
 
 // Non-cancelling wrap. Names neither recertify nor Babai; the failure
 // edge is one separate call.
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((always_inline))
-#endif
+SEAMS_INLINE_ATTR
 inline Vec3 plainDisplacement(const Obtuse &s, const Vec3 &w, double w2) {
   Vec3 out;
   int steps = -1;
@@ -2013,9 +2005,7 @@ inline Vec3 plainDisplacement(const Obtuse &s, const Vec3 &w, double w2) {
 // when that image has not cancelled; otherwise it goes to Babai. Any vector
 // already inside the certified Smith ball (|w|^2 < smithLim2) is its own
 // unique minimum image and returns immediately.
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((always_inline))
-#endif
+SEAMS_INLINE_ATTR
 inline Vec3 closestDisplacement(const Obtuse &s, const Vec3 &w, double w2) {
   if (!s.ok) {
     throw RangeError(
@@ -2149,9 +2139,7 @@ inline const Cached &fillCachedBasis(Cached (&slots)[4], int &hand, const Cached
   return slot;
 }
 
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((always_inline))
-#endif
+SEAMS_INLINE_ATTR
 inline const Cached &cachedBasis(double lx, double ly, double lz, double xy, double xz,
                                  double yz) {
   thread_local Cached slots[4];
@@ -2284,9 +2272,7 @@ inline bool latticeImage(double lx, double ly, double lz, double xy, double xz, 
 // such as its fractional wrap or minimage's image. A candidate that is not
 // a lattice image of raw is replaced by the fractional wrap of raw before
 // the search, so the result is always the minimum image of raw.
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((always_inline))
-#endif
+SEAMS_INLINE_ATTR
 inline std::array<double, 3>
 euclideanIfShorter(double lx, double ly, double lz, double xy, double xz, double yz,
                    const std::array<double, 3> &raw, const std::array<double, 3> &wrapped) {

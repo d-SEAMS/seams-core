@@ -24,6 +24,7 @@
 // around it. Each parallel loop is therefore a lambda holding an orphaned
 // omp for, and the parallel region only calls it.
 
+#include <compiler_compat.hpp>
 #include <index_range.hpp>
 #include <shell_hot.hpp>
 #include <team_run.hpp>
@@ -852,7 +853,7 @@ namespace {
 // The fit uses the azimuthal cosine instead (ideal staggered 1/2, ideal
 // eclipsed 1). Staggered raw cosine is 1/3 and eclipsed raw cosine is 7/9,
 // so the projection is unnecessary.
-__attribute__((always_inline)) inline int idealKind(const double first[4][3], const double *sx,
+SEAMS_ALWAYS_INLINE int idealKind(const double first[4][3], const double *sx,
                                                             const double *sy, const double *sz) {
   // Squares of those raw cosines: eclipsed when the best square is at least
   // 0.36 (|cos| >= 0.6), staggered when it is at most 0.25 (|cos| <= 0.5).
@@ -1461,7 +1462,7 @@ void recoverHex(int n, const Bond *bonds, const int *nbon, const Packed *packed,
 // offsets, so no per-cell span is stored. Border cells keep fourteen ranges
 // on the stack. Bond vectors and the twelve-neighbour signature are filled
 // from these ids and the SoA coordinates, not from a second list.
-__attribute__((always_inline)) inline void keepNear(int *js, double *rd, int &nb, int j, double d2) {
+SEAMS_ALWAYS_INLINE void keepNear(int *js, double *rd, int &nb, int j, double d2) {
   if (nb < 4) {
     js[nb] = j;
     rd[nb] = d2;
@@ -1481,7 +1482,7 @@ __attribute__((always_inline)) inline void keepNear(int *js, double *rd, int &nb
   }
 }
 
-__attribute__((always_inline)) inline void keepVec(int *js, double *rd, double *vx, double *vy, double *vz, int &nb,
+SEAMS_ALWAYS_INLINE void keepVec(int *js, double *rd, double *vx, double *vy, double *vz, int &nb,
                                                    int j, double d2, double dx, double dy, double dz) {
   if (nb < 4) {
     js[nb] = j;
