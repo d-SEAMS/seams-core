@@ -250,18 +250,14 @@ Then `nix build` from the project root. Outputs land in `./result`.
 
 ## Leaks and performance
 
-While testing for leaks, use `clang` (for
-[AddressSanitizer](https://github.com/google/sanitizers/wiki/AddressSanitizer)
-and
-[LeakSanitizer](https://github.com/google/sanitizers/wiki/AddressSanitizerLeakSanitizer))
-and the following:
+`scripts/sanitize_suite.sh` compiles the engine in `build-san` with
+[AddressSanitizer](https://github.com/google/sanitizers/wiki/AddressSanitizer),
+[LeakSanitizer](https://github.com/google/sanitizers/wiki/AddressSanitizerLeakSanitizer)
+and UndefinedBehaviorSanitizer, and runs the test suite:
 
 ```bash
-# From the developer shell
-export CXX=clang++ CC=clang
-meson setup bbdir -Dwith_tests=true -Db_sanitize=address
-meson compile -C bbdir
-meson test -C bbdir
+pixi run install-pydseamslib
+pixi run scripts/sanitize_suite.sh
 ```
 
 # Overview
