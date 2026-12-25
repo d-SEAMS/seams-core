@@ -12,7 +12,7 @@ package:
 source:
   # The release asset contains the patched Meson wraps and vendored Rust crates.
   url: https://github.com/d-SEAMS/seams-core/releases/download/v${{ version }}/seams-core-${{ version }}.tar.gz
-  sha256: 563f0d0fe8dfe24da77526d3b3170b0045913266d80be103493ab58af1e01a6e
+  sha256: 81555129eee66001b763b76c43c4986a4a76a9c5a84d34f0aa68543c02e93233
 
 build:
   number: 0
