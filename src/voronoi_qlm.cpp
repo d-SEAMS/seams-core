@@ -4165,6 +4165,29 @@ void keepBoxPlane(double dx, double dy, double dz, int neighbour, bool resume,
   }
 }
 
+//! Keeps one retry row when it lies inside the search shell.
+template <typename Append>
+struct ConsiderRow {
+  double lowerSq;
+  double rowSearchSq;
+  const RetryHint &hint;
+  const Append &append;
+
+  void operator()(const linkcell::Row &row) const {
+    const double squared = row.dist2;
+    if (!(squared > lowerSq && squared <= rowSearchSq)) {
+      return;
+    }
+    // Row::vector points from this site to the neighbour image.
+    // Negating it gives the bisector direction.
+    const int neighbour = static_cast<int>(row.j);
+    const Vec3 delta{-row.vector[0], -row.vector[1], -row.vector[2]};
+    if (hint.active.empty() || !hint.bounds.misses(delta, squared)) {
+      append(neighbour, delta, row.shift);
+    }
+  }
+};
+
 std::vector<chill::VoronoiWeights> voronoiFacets(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     double candidateCutoff, std::vector<chill::VoronoiCell> *geometry,
@@ -4631,19 +4654,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             }
             const double inner = lowerSq > 0.0 ? std::sqrt(lowerSq) - imagePadding : 0.0;
             const double outer = rowSearch + imagePadding;
-            const auto consider = [&](const linkcell::Row &row) {
-              const double squared = row.dist2;
-              if (!(squared > lowerSq && squared <= rowSearchSq)) {
-                return;
-              }
-              // Row::vector points from this site to the neighbour image.
-              // Negating it gives the bisector direction.
-              const int neighbour = static_cast<int>(row.j);
-              const Vec3 delta{-row.vector[0], -row.vector[1], -row.vector[2]};
-              if (hint.active.empty() || !hint.bounds.misses(delta, squared)) {
-                append(neighbour, delta, row.shift);
-              }
-            };
+            const ConsiderRow<decltype(append)> consider{lowerSq, rowSearchSq,
+                                                           hint, append};
             if (useOrthoRows) {
               if (useDirectRing) {
                 stageShell = true;
