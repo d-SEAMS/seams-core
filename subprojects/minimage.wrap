@@ -1,7 +1,7 @@
 [wrap-git]
 url = https://github.com/lode-org/minimage.git
-# develop acf6263e plus the Apple nm change. Not tagged.
-revision = 2c4ad795405dc49db43f5f8a6d741b0ce4674bd4
+# develop acf6263e plus the Apple nm split. Not tagged.
+revision = 1871fb31c8e5b65a53dec89e1d71829e6b7746cb
 depth = 1
 
 [provide]
