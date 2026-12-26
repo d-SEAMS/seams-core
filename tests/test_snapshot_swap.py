@@ -33,8 +33,7 @@ def _kill_second_rename():
     return rename
 
 
-def _killed_swap(place):
-    root = Path(tempfile.mkdtemp(prefix="seams-swap-"))
+def _killed_swap(place, root):
     dest = root / "demo"
     _tree(dest, "old")
     staging = root / ".demo.partial"
@@ -65,8 +64,9 @@ def _killed_swap(place):
 
 
 def main():
-    _killed_swap(binding_langs.install_snapshot)
-    _killed_swap(dist_vendor.place_binding)
+    for place in (binding_langs.install_snapshot, dist_vendor.place_binding):
+        with tempfile.TemporaryDirectory(prefix="seams-swap-") as root:
+            _killed_swap(place, Path(root))
     print("snapshot swap ok")
     return 0
 

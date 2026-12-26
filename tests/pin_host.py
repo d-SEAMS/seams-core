@@ -426,27 +426,26 @@ def one_placed(env: dict[str, str], prefix: list[str] | None = None) -> tuple[se
 def concurrent(n: int, seconds: list[str] | None = None) -> list[set[int]]:
     env = child_env()
     env["SEAMS_ROOT"] = str(ROOT)
-    gate = tempfile.mkdtemp()
-    env["SEAMS_WAIT_DIR"] = gate
     env["SEAMS_WAIT_N"] = str(n)
     procs = []
-    for k in range(n):
-        child = dict(env)
-        if seconds is not None:
-            child["SEAMS_RUN_S"] = seconds[k]
-        procs.append(subprocess.Popen(
-            [sys.executable, "-c", WORKER], env=child,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
     sets = []
-    for proc in procs:
-        out, err = proc.communicate(timeout=120)
-        if proc.returncode != 0:
-            raise RuntimeError(err[-2000:] or out[-2000:])
-        line = [ln for ln in out.splitlines() if ln.startswith("PIN ")][-1]
-        singles, _after, _team, _cpus = parse_pin(line)
-        sets.append(singles)
-        print(line, flush=True)
-    shutil.rmtree(gate, ignore_errors=True)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as gate:
+        env["SEAMS_WAIT_DIR"] = gate
+        for k in range(n):
+            child = dict(env)
+            if seconds is not None:
+                child["SEAMS_RUN_S"] = seconds[k]
+            procs.append(subprocess.Popen(
+                [sys.executable, "-c", WORKER], env=child,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+        for proc in procs:
+            out, err = proc.communicate(timeout=120)
+            if proc.returncode != 0:
+                raise RuntimeError(err[-2000:] or out[-2000:])
+            line = [ln for ln in out.splitlines() if ln.startswith("PIN ")][-1]
+            singles, _after, _team, _cpus = parse_pin(line)
+            sets.append(singles)
+            print(line, flush=True)
     return sets
 
 
@@ -574,24 +573,23 @@ def serial_contract() -> int:
 
     env = child_env()
     env["SEAMS_ROOT"] = str(ROOT)
-    gate = tempfile.mkdtemp()
-    env["SEAMS_WAIT_DIR"] = gate
     env["SEAMS_WAIT_N"] = "2"
     procs = []
-    for _k in range(2):
-        procs.append(subprocess.Popen(
-            [sys.executable, "-c", WORKER], env=dict(env),
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
-    for proc in procs:
-        out, err = proc.communicate(timeout=120)
-        if proc.returncode != 0:
-            raise SystemExit(err[-2000:] or out[-2000:] or "concurrent serial worker failed")
-        line = [ln for ln in out.splitlines() if ln.startswith("PIN ")][-1]
-        _singles, _after, child_team, _cpus = parse_pin(line)
-        print(line, flush=True)
-        if child_team >= 2:
-            raise SystemExit(f"concurrent serial run invented a team: {line}")
-    shutil.rmtree(gate, ignore_errors=True)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as gate:
+        env["SEAMS_WAIT_DIR"] = gate
+        for _k in range(2):
+            procs.append(subprocess.Popen(
+                [sys.executable, "-c", WORKER], env=dict(env),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+        for proc in procs:
+            out, err = proc.communicate(timeout=120)
+            if proc.returncode != 0:
+                raise SystemExit(err[-2000:] or out[-2000:] or "concurrent serial worker failed")
+            line = [ln for ln in out.splitlines() if ln.startswith("PIN ")][-1]
+            _singles, _after, child_team, _cpus = parse_pin(line)
+            print(line, flush=True)
+            if child_team >= 2:
+                raise SystemExit(f"concurrent serial run invented a team: {line}")
 
     narrow = narrow_cpus(mask_cpus())
     narrow_env = child_env()
