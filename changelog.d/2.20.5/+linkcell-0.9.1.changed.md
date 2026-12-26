@@ -2,6 +2,7 @@ The pinned linkcell is 0.9.1.
 The k-nearest team reads the OpenMP runtime the process loaded first.
 The local musl affinity patch is gone.
 A retry grid whose rows do not fit in memory still falls back.
-A cutoff search on a skewed basis walks a reduced basis of the same lattice.
+A cutoff search of a slanted cell uses the short vectors of that lattice.
+Every shift is reported in the vectors the caller gave.
 A replica list measures its bead spread with the Euclidean nearest image.
-A reduced lattice whose image box is still large keeps the caller's refusal.
+A flat lattice that still needs many images keeps the caller's refusal.
