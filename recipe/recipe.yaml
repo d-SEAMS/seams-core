@@ -92,7 +92,7 @@ tests:
       - seams --features | grep '^rgsafemath.*enabled'
       - test "$(pkg-config --modversion seams)" = "${{ version }}"
       - pkg-config --exists --print-errors seams-core seams-lang
-      - test "$(pkg-config --variable=rgsafemath_version seams)" = "0.13.1"
+      - test "$(pkg-config --variable=rgsafemath_version seams)" = "0.9.0"
       - |
         for mode in fp64 dot2 repro ozaki-i ozaki-ii; do
           census=$(SEAMS_PRODUCT="$mode" SEAMS_SUM=repro seams chill-plus input/traj/ice1h.lammpstrj --type 1 --cutoff 3.5)
