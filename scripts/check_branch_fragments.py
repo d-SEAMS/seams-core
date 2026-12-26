@@ -127,6 +127,10 @@ def check_diff(repo: Path) -> int:
 
 
 def commit(repo: Path, message: str) -> None:
+    """Commit everything, with no maintenance left running in the background.
+
+    A repack there would write into .git while the directory is removed.
+    """
     env = fixture_env()
     git(repo, "add", ".", env=env)
     git(
@@ -135,6 +139,8 @@ def commit(repo: Path, message: str) -> None:
         "user.name=seams-test",
         "-c",
         "user.email=seams-test@invalid",
+        "-c",
+        "maintenance.auto=false",
         "commit",
         "-q",
         "-m",

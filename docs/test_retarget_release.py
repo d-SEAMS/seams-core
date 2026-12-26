@@ -28,7 +28,12 @@ def write(path: Path, text: str) -> None:
 
 
 def git(tree: Path, *args: str) -> None:
-    """Run git in the fixture with its own identity."""
+    """Run git in the fixture with its own identity.
+
+    A commit starts git's automatic maintenance in the background. A repack
+    there writes into .git while the directory of the fixture is removed, and
+    the removal fails.
+    """
     subprocess.run(
         [
             "git",
@@ -38,6 +43,8 @@ def git(tree: Path, *args: str) -> None:
             "user.name=seams-test",
             "-c",
             "user.email=seams-test@invalid",
+            "-c",
+            "maintenance.auto=false",
             *args,
         ],
         check=True,

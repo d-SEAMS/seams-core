@@ -235,12 +235,18 @@ def _stage_source_tree(root: Path) -> None:
     _write(root / "scripts" / SCRIPT.name, SCRIPT.read_text(encoding="utf-8"))
     _write(root / "subprojects" / "packagefiles" / "README", "staged packagefiles\n")
     env = without_asan_preload(extra={"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
-    ident = ["-c", "user.name=seams-test", "-c", "user.email=seams-test@invalid"]
+    # A commit starts git's maintenance in the background. A repack there would
+    # write into .git while the directory is removed.
+    settings = [
+        "-c", "user.name=seams-test",
+        "-c", "user.email=seams-test@invalid",
+        "-c", "maintenance.auto=false",
+    ]
     _run(["git", "init", "-q", str(root)], env=env)
     for label in ("parent", "head"):
         _write(root / "revision.txt", f"{label}\n")
         _run(["git", "-C", str(root), "add", "-A"], env=env)
-        _run(["git", "-C", str(root), *ident, "commit", "-q", "-m", label], env=env)
+        _run(["git", "-C", str(root), *settings, "commit", "-q", "-m", label], env=env)
 
 
 def _install_if_missing(root: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:

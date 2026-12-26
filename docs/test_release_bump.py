@@ -93,7 +93,9 @@ def main() -> int:
             "# Changelog\n\n<!-- towncrier release notes start -->\n\n"
             "## [2.14.4] - 2026-11-25\n\n### Fixed\n\n- {}\n".format(PATCH_BODY),
         )
-        git = ["git", "-C", str(tree)]
+        # A repack in the background would write into .git while the directory
+        # is removed.
+        git = ["git", "-C", str(tree), "-c", "maintenance.auto=false"]
         env = git_env()
         subprocess.run(git + ["init", "-q"], check=True, env=env)
         subprocess.run(git + ["add", "."], check=True, env=env)

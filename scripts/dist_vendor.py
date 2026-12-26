@@ -240,12 +240,15 @@ def fetch_pin(url, pin, dest):
     """Fetch ``pin`` and leave ``dest`` checked out at that commit.
 
     ``git rev-parse HEAD`` must equal ``pin``. Anything else is a failed dist.
+    The fetch starts no maintenance: ``.git`` is removed next, and a repack in
+    the background would write into it.
     """
     dest.mkdir(parents=True)
     subprocess.run(["git", "init", "--quiet", str(dest)], check=True)
     subprocess.run(["git", "-C", str(dest), "remote", "add", "origin", url], check=True)
     subprocess.run(
-        ["git", "-C", str(dest), "fetch", "--quiet", "--depth", "1", "origin", pin],
+        ["git", "-C", str(dest), "-c", "maintenance.auto=false",
+         "fetch", "--quiet", "--depth", "1", "origin", pin],
         check=True,
     )
     subprocess.run(
