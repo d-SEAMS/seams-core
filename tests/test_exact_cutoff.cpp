@@ -1336,13 +1336,21 @@ TEST_CASE("a pair at the cutoff across a tilted cell is in no row", "[exact_cuto
   }
 
   // Across either face that a tilt pads, with the next double as cutoff too.
+  // A tilt from -6 to 6 is a whole multiple of 2^-49, the last place of the
+  // edge, so a sum of 16 or more is rounded up in some trials and down in
+  // others. It is drawn as an integer: the values of a distribution of doubles
+  // depend on the standard library and on fused multiplication.
   std::mt19937_64 rng(30);
-  std::uniform_real_distribution<double> tilt(-6.0, 6.0);
+  constexpr std::int64_t kSix = std::int64_t{6} << 49;
+  const auto tilt = [&rng] {
+    const auto drawn = static_cast<std::int64_t>(rng() % static_cast<std::uint64_t>(2 * kSix));
+    return static_cast<double>(drawn - kSix) * 0x1p-49;
+  };
   int longer = 0;
   int shorter = 0;
   for (int trial = 0; trial < 48; ++trial) {
     const bool alongX = trial % 2 == 0;
-    const Cell cell{{12.0, 12.0, 12.0}, alongX ? Vec{tilt(rng), tilt(rng), 0.0} : Vec{0.0, 0.0, tilt(rng)}};
+    const Cell cell{{12.0, 12.0, 12.0}, alongX ? Vec{tilt(), tilt(), 0.0} : Vec{0.0, 0.0, tilt()}};
     const Vec origin = trial % 3 == 0 ? Vec{-1.0 / 3.0, 0.1, 7.0} : Vec{};
     const Cloud cloud = cloudOf(
         cell, {{0.5, 0.5, 3.0}, alongX ? Vec{9.0, 0.5, 3.0} : Vec{0.5, 9.0, 3.0}}, origin);

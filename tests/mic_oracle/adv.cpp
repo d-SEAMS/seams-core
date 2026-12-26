@@ -286,6 +286,17 @@ std::vector<Band> bands() {
                    return c;
                  },
                  Band::Mixed, Band::InRange});
+  // Three edges of nearly one length at 120 degrees. Their sum is 2^10 to 2^46
+  // times shorter, and no sum of two of them shortens either by more than that.
+  out.push_back({"flat-120-degrees",
+                 [](Rng &g) {
+                   const double a = g.in(1, 10);
+                   const double h = a * std::sqrt(0.75);
+                   const double rest = std::ldexp(a, -g.pick(10, 46));
+                   return Cell{a,         h, rest, -0.5 * a, -0.5 * a + g.in(-1, 1) * rest,
+                               -h + g.in(-1, 1) * rest};
+                 },
+                 Band::Mixed, Band::InRange});
   return out;
 }
 

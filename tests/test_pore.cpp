@@ -1514,6 +1514,47 @@ TEST_CASE("minimum image rejects a numerically degenerate tilted cell",
                     std::runtime_error);
 }
 
+TEST_CASE("minimum image refuses a cell with a vector too short to square", "[pore]") {
+  // A sum of a few edges is a lattice vector whose squared length is zero or
+  // subnormal in binary64. The others are up to 1e237 times as long.
+  const double cells[][6] = {
+      {2.25e-23, 2.67e-260, 2.25e-23, 2.25e-23, 2.25e-23, 2.25e-23},
+      {2.09e-110, 2.0e-319, 2.09e-110, 2.09e-110, 2.09e-110, 2.09e-110},
+      {4.77e-4, 4.77e-4, 2.67e-260, 2.65e-260, 2.65e-260, 2.65e-260},
+      {1.0, 1.0e-160, 1.0, 1.0, 0.25, 0.0},
+      {1.0, 1.0e-160, 1.0, 0.5, 0.25, 0.0},
+      {1.0, 1.0, 1.0e-155, 0.25, 0.25, 1.0},
+  };
+  for (const auto &c : cells) {
+    INFO("cell " << c[0] << " " << c[1] << " " << c[2] << " tilts " << c[3] << " " << c[4] << " "
+                 << c[5]);
+    const std::array<double, 3> w = {0.4 * c[0], 0.4 * c[1], 0.4 * c[2]};
+    CHECK_THROWS_AS(gen::mic::euclideanIfShorter(c[0], c[1], c[2], c[3], c[4], c[5], w, w),
+                    gen::mic::RangeError);
+  }
+}
+
+TEST_CASE("minimum image in a flat cell with edges at 120 degrees", "[pore]") {
+  // The edges are of length one and add up to a vector 2^-46 long. No sum of
+  // two of them is shorter than either by more than one part in 2^45, but
+  // about 2^45 of those short vectors have to come off an edge.
+  const double h = std::sqrt(0.75);
+  const std::array<double, 3> rest = {-0x3p-48, 0x1p-47, 0x1p-46};
+  const double xz = -0.5 + rest[0];
+  const double yz = -h + rest[1];
+  // A quarter of the short vector is its own nearest image. Every component
+  // below is a double without rounding.
+  const std::array<double, 3> quarter = {0.25 * rest[0], 0.25 * rest[1], 0.25 * rest[2]};
+  const int shifts[][3] = {{0, 0, 0}, {3, -2, 0}, {1, 1, 1}, {-2, 3, 5}, {4, 0, -1}};
+  for (const auto &n : shifts) {
+    INFO("lattice vector " << n[0] << " " << n[1] << " " << n[2]);
+    const std::array<double, 3> raw = {n[0] - 0.5 * (n[1] + n[2]) + n[2] * rest[0] + quarter[0],
+                                       (n[1] - n[2]) * h + n[2] * rest[1] + quarter[1],
+                                       n[2] * rest[2] + quarter[2]};
+    CHECK(gen::mic::euclideanIfShorter(1.0, h, rest[2], -0.5, xz, yz, raw, raw) == quarter);
+  }
+}
+
 TEST_CASE("minimum image is exact on a 1e8-aspect LAMMPS-legal cell", "[pore]") {
   // The first pair used to stop the slicer with "binary64 limits". Both pairs
   // must match the reference to within a few ulps of the wrapped length.

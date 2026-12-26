@@ -155,12 +155,45 @@ double projection(const LatticeVec &p, const LatticeVec &q) {
   return terms.value() / len2;
 }
 
-// Takes whole multiples of the shorter vectors off the longer ones until each
-// vector projects on every shorter one by at most half of that one. A step
-// starts only above that half by more than the projection can be off, so it
-// lowers the exact length. A quotient near 2^52 takes two rounds, because
-// the first is within 2^-47 of it.
-void reducePairs(const Vec3 (&cell)[3], LatticeVec (&v)[4]) {
+// 1 or -1 when x less that multiple of r is shorter than x, which is
+// 2 |x . r| > |r|^2, and 0 when neither is.
+double shortening(const ExactVec &x, const LatticeVec &r) {
+  for (const double f : {1.0, -1.0}) {
+    ProductTerms terms;
+    terms.add(2.0 * f, x, r);
+    terms.add(-1.0, r, r);
+    if (terms.sign() > 0) {
+      return f;
+    }
+  }
+  return 0.0;
+}
+
+// The multiple of q to take off p: the whole number nearest to the projection
+// of p on q, and zero only when neither p - q nor p + q is shorter than p.
+double wholeMultiple(const LatticeVec &p, const LatticeVec &q) {
+  const double t = projection(p, q);
+  if (std::abs(t) > 0.5 + 0x1p-40) {
+    return roundAway(t);
+  }
+  return std::abs(t) < 0.5 - 0x1p-40 ? 0.0 : shortening(p, q);
+}
+
+// Takes whole multiples of the three vectors off each other until no sum or
+// difference of two of them is shorter than either. Each step lowers the exact
+// length of a vector. A quotient near 2^52 takes two rounds, because the first
+// is within 2^-47 of it.
+//
+// That leaves Selling's reduction a few steps, which a tolerance here would
+// not: three vectors at 120 degrees can add up to one that is shorter than the
+// tolerance, and Selling's reduction takes it off the others one at a time.
+//
+// False when the squared length of a vector is no normal double. No multiple of
+// such a vector would come off the others here either.
+bool reducePairs(const Vec3 (&cell)[3], LatticeVec (&v)[4]) {
+  // The longer vector of a pair first. The other way round is for two lengths
+  // that rounding puts in the wrong order.
+  constexpr int kPairs[6][2] = {{1, 0}, {2, 1}, {2, 0}, {0, 1}, {1, 2}, {0, 2}};
   for (bool changed = true; changed;) {
     changed = false;
     for (int i = 1; i < 3; i++) {
@@ -168,13 +201,12 @@ void reducePairs(const Vec3 (&cell)[3], LatticeVec (&v)[4]) {
         std::swap(v[j], v[j - 1]);
       }
     }
-    for (int i = 1; i < 3; i++) {
-      for (int j = i - 1; j >= 0; j--) {
-        const double t = projection(v[i], v[j]);
-        if (!(std::abs(t) > 0.5 + 0x1p-40)) {
-          continue;
-        }
-        const double q = roundAway(t);
+    if (!(n2(v[0].v) >= std::numeric_limits<double>::min())) {
+      return false;
+    }
+    for (const auto &[i, j] : kPairs) {
+      const double q = wholeMultiple(v[i], v[j]);
+      if (q != 0.0) {
         // A product past 2^53 rounds, and the difference is then past 2^52,
         // which latticeVec refuses.
         v[i] = latticeVec(cell, {v[i].n[0] - q * v[j].n[0], v[i].n[1] - q * v[j].n[1],
@@ -183,6 +215,7 @@ void reducePairs(const Vec3 (&cell)[3], LatticeVec (&v)[4]) {
       }
     }
   }
+  return true;
 }
 
 int productSign(const LatticeVec &p, const LatticeVec &q, const Rough &d) {
@@ -406,8 +439,8 @@ void fillSmithBall(Obtuse &o) {
 // long while a sum of two of them is short.
 bool fillBabai(Obtuse &o) {
   // Classes modulo twice the lattice, one bit for each of b_0, b_1 and b_2.
-  constexpr unsigned kClass[7] = {1, 2, 4, 7, 3, 5, 6};
-  const auto shortest = [&o, &kClass](unsigned notA, unsigned notB, unsigned notC) {
+  static constexpr unsigned kClass[7] = {1, 2, 4, 7, 3, 5, 6};
+  const auto shortest = [&o](unsigned notA, unsigned notB, unsigned notC) {
     int at = -1;
     for (int k = 0; k < 7; k++) {
       const unsigned c = kClass[k];
@@ -427,9 +460,20 @@ bool fillBabai(Obtuse &o) {
     o.babaiVec[k] = {o.rel[0][at[k]], o.rel[1][at[k]], o.rel[2][at[k]]};
     o.babaiMax[k] = maxAbs(o.babaiVec[k]);
   }
-  const long double ax = o.babaiVec[0].x, ay = o.babaiVec[0].y, az = o.babaiVec[0].z;
-  const long double bx = o.babaiVec[1].x, by = o.babaiVec[1].y, bz = o.babaiVec[1].z;
-  const long double cx = o.babaiVec[2].x, cy = o.babaiVec[2].y, cz = o.babaiVec[2].z;
+  // The inverse is that of the vectors times a power of two each, which brings
+  // their largest component to between one and two. The products of three
+  // lengths would leave the range of a long double that is no wider than double.
+  double scale[3];
+  long double b[3][3];
+  for (int k = 0; k < 3; k++) {
+    scale[k] = std::ldexp(1.0, -std::ilogb(o.babaiMax[k]));
+    b[k][0] = static_cast<long double>(scale[k]) * o.babaiVec[k].x;
+    b[k][1] = static_cast<long double>(scale[k]) * o.babaiVec[k].y;
+    b[k][2] = static_cast<long double>(scale[k]) * o.babaiVec[k].z;
+  }
+  const long double ax = b[0][0], ay = b[0][1], az = b[0][2];
+  const long double bx = b[1][0], by = b[1][1], bz = b[1][2];
+  const long double cx = b[2][0], cy = b[2][1], cz = b[2][2];
   // Coefficient k of a vector y is sum_i inv[i][k] y_i.
   const long double cof[3][3] = {
       {by * cz - bz * cy, az * cy - ay * cz, ay * bz - az * by},
@@ -440,7 +484,7 @@ bool fillBabai(Obtuse &o) {
   for (int k = 0; k < 3; k++) {
     double rowN2 = 0.0;
     for (int i = 0; i < 3; i++) {
-      o.inv[i][k] = static_cast<double>(cof[i][k] / det);
+      o.inv[i][k] = static_cast<double>(cof[i][k] / det * scale[k]);
       rowN2 += o.inv[i][k] * o.inv[i][k];
     }
     if (!(std::isfinite(rowN2) && rowN2 > 0.0)) {
@@ -512,7 +556,7 @@ void choosePath(Obtuse &o, const Vec3 (&cell)[3]) {
 }
 
 // The search tables of a cell with this obtuse superbasis. ok stays false when
-// a length or the volume leaves the range of binary64.
+// the square of a length leaves the range of binary64.
 Obtuse finish(const Vec3 (&cell)[3], const LatticeVec (&v)[4]) {
   Obtuse o;
   for (int k = 0; k < 3; k++) {
@@ -536,21 +580,6 @@ Obtuse finish(const Vec3 (&cell)[3], const LatticeVec (&v)[4]) {
   o.ok = true;
   choosePath(o, cell);
   return o;
-}
-
-// 1 or -1 when x less that multiple of the relevant vector r is shorter than
-// x, which is 2 |x . r| > |r|^2, and 0 when neither is.
-double shortening(const Obtuse &s, const Vec3 (&cell)[3], const ExactVec &x, int k) {
-  const LatticeVec r = latticeVec(cell, {s.relCoef[0][k], s.relCoef[1][k], s.relCoef[2][k]});
-  for (const double f : {1.0, -1.0}) {
-    ProductTerms terms;
-    terms.add(2.0 * f, x, r);
-    terms.add(-1.0, r, r);
-    if (terms.sign() > 0) {
-      return f;
-    }
-  }
-  return 0.0;
 }
 
 } // namespace
@@ -585,7 +614,9 @@ Obtuse obtuseSuperbasis(Vec3 a, Vec3 b, Vec3 c) {
   int at = 0;
   int with = 0;
   if (acutePair(v, at, with)) {
-    reducePairs(cell, v);
+    if (!reducePairs(cell, v)) {
+      return {};
+    }
     v[3] = latticeVec(cell, {-(v[0].n[0] + v[1].n[0] + v[2].n[0]),
                              -(v[0].n[1] + v[1].n[1] + v[2].n[1]),
                              -(v[0].n[2] + v[1].n[2] + v[2].n[2])});
@@ -628,7 +659,10 @@ Vec3 refine(const Obtuse &s, Vec3 w, double n[3]) {
         continue;
       }
       // A gain above its error leaves no doubt about the sign of x . r.
-      const double f = gain > error ? (p.value > 0.0L ? 1.0 : -1.0) : shortening(s, cell, x, k);
+      const double f =
+          gain > error
+              ? (p.value > 0.0L ? 1.0 : -1.0)
+              : shortening(x, latticeVec(cell, {s.relCoef[0][k], s.relCoef[1][k], s.relCoef[2][k]}));
       if (f != 0.0) {
         most = gain;
         at = k;
