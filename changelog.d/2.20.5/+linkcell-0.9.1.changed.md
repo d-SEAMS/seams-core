@@ -2,3 +2,4 @@ The pinned linkcell is 0.9.1.
 The k-nearest team reads the OpenMP runtime the process loaded first.
 The local musl affinity patch is gone.
 A retry grid whose rows do not fit in memory still falls back.
+A cutoff search on a skewed basis walks a reduced basis of the same lattice.
