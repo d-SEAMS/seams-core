@@ -1,0 +1,28 @@
+.. index:: pair: enum; CiteKey
+.. _doxid-namespaceseams_1_1cite_1ad08d669513debcbc745f1ae09d2916c1:
+
+enum seams::cite::CiteKey
+=========================
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <citations_registry.hpp>
+
+	enum CiteKey {
+	    :target:`DseamsJcim2020<doxid-namespaceseams_1_1cite_1ad08d669513debcbc745f1ae09d2916c1a09e19f7fb3b4036251a8a005b1d43e11>`     = 0,
+	    :target:`DseamsConfined2020<doxid-namespaceseams_1_1cite_1ad08d669513debcbc745f1ae09d2916c1ae3dcdda66c91c8036884fd4e174aa174>` = 1,
+	    :target:`DseamsTum2021<doxid-namespaceseams_1_1cite_1ad08d669513debcbc745f1ae09d2916c1a8d45a48b767837063587009c496b6d40>`      = 2,
+	    :target:`ChillPlus<doxid-namespaceseams_1_1cite_1ad08d669513debcbc745f1ae09d2916c1a31a79b5a7733edbf767985db9b5e2151>`          = 3,
+	    :target:`FranzblauRings<doxid-namespaceseams_1_1cite_1ad08d669513debcbc745f1ae09d2916c1ac8db700e5ca38f9949763dff8cace558>`     = 4,
+	    :target:`LuzarChandler<doxid-namespaceseams_1_1cite_1ad08d669513debcbc745f1ae09d2916c1a0fd5315ee0c4cd6dfa09453e88b9420f>`      = 5,
+	    :target:`Voropp<doxid-namespaceseams_1_1cite_1ad08d669513debcbc745f1ae09d2916c1ae76d4bde95ec19a30e7d841ea7dec7e3>`             = 6,
+	    :target:`Rgsafemath<doxid-namespaceseams_1_1cite_1ad08d669513debcbc745f1ae09d2916c1af991c6dba7e527143561a317a1e0fcea>`         = 7,
+	    :target:`OgitaRumpOishi2005<doxid-namespaceseams_1_1cite_1ad08d669513debcbc745f1ae09d2916c1a1edf3a359fa11ba196b0c4789ac30928>` = 8,
+	    :target:`Ozaki2026Scheme2<doxid-namespaceseams_1_1cite_1ad08d669513debcbc745f1ae09d2916c1af9d982317e082554d525bde406d65e1b>`   = 9,
+	    :target:`DemmelNguyen2015<doxid-namespaceseams_1_1cite_1ad08d669513debcbc745f1ae09d2916c1a8befdcae205fe8d3eb5b28d23ee62f65>`   = 10,
+	    :target:`Count<doxid-namespaceseams_1_1cite_1ad08d669513debcbc745f1ae09d2916c1ae93f994f01c537c4e2f7d8528c3eb5e9>`              = 11,
+	};
+

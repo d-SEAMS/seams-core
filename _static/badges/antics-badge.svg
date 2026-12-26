@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="172" height="36" viewBox="0 0 172 36" role="img" aria-labelledby="badge-title">
+  <title id="badge-title">Stats by Antics</title>
+  <rect x=".6" y=".6" width="170.8" height="34.8" rx="17.4" fill="#29214b" stroke="#c8b7ff" stroke-width="1.2"/>
+  <g stroke="#ffc2a8" stroke-linecap="round" fill="none" stroke-width="1.6">
+    <path d="M13 21l-4 4m12-5-3 6m6-6 4 5m1-12-3-5m7 5 4-5"/>
+    <path d="M13 15v-4m5 5V7m5 10v-5" stroke="#bca9ff" stroke-width="2.6"/>
+  </g>
+  <g fill="#ffb6a4">
+    <ellipse cx="14" cy="19" rx="5.6" ry="4.3"/>
+    <ellipse cx="22" cy="19" rx="3.5" ry="3.6"/>
+    <circle cx="31" cy="17" r="6.1"/>
+  </g>
+  <circle cx="33" cy="15.5" r="1.15" fill="#29214b"/>
+  <path d="M31.8 19q1.5 1.6 3.5 0" fill="none" stroke="#29214b" stroke-linecap="round"/>
+  <text x="46" y="23" textLength="111" lengthAdjust="spacingAndGlyphs" font-family="system-ui, sans-serif" font-size="13" fill="#fffdf3">Stats by <tspan font-weight="700" fill="#ffb6a4">Antics</tspan></text>
+</svg>

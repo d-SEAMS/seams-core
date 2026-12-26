@@ -1,0 +1,34 @@
+.. index:: pair: struct; seams::exact::Lattice
+.. _doxid-structseams_1_1exact_1_1_lattice:
+
+struct seams::exact::Lattice
+============================
+
+.. toctree::
+	:hidden:
+
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/exact_predicate.hpp>
+	
+	struct Lattice {
+		// fields
+	
+		double :target:`lx<doxid-structseams_1_1exact_1_1_lattice_1a228d2dd8f52c19474d0beb77bad8be31>` = 0.0;
+		double :target:`ly<doxid-structseams_1_1exact_1_1_lattice_1a35d03a6a8421e1489784d071c8fba6a6>` = 0.0;
+		double :target:`lz<doxid-structseams_1_1exact_1_1_lattice_1ace32eea65e2352eb3cf246e50364646d>` = 0.0;
+		double :target:`xy<doxid-structseams_1_1exact_1_1_lattice_1a850e367a863847c206199b34e13cc13b>` = 0.0;
+		double :target:`xz<doxid-structseams_1_1exact_1_1_lattice_1ac94ce5d6899e0d42b8c72b6ad5695c15>` = 0.0;
+		double :target:`yz<doxid-structseams_1_1exact_1_1_lattice_1a9acacd8ae67416b18402ef272f40fe6f>` = 0.0;
+
+		// methods
+	
+		bool :target:`tilted<doxid-structseams_1_1exact_1_1_lattice_1abada99dba95ccc7e32da3bf87fe2d52c>`() const;
+		bool :target:`finite<doxid-structseams_1_1exact_1_1_lattice_1af1fa4a229146c0c6ac93a5fd651cf4f4>`() const;
+		double :target:`longest<doxid-structseams_1_1exact_1_1_lattice_1a8c5b0f9301733a251ad8f178d51e39f0>`() const;
+		double :target:`skew<doxid-structseams_1_1exact_1_1_lattice_1a059c19a2e1f8f6fdf785cb3ae0a62f80>`() const;
+	};

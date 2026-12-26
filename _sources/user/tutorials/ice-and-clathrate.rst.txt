@@ -1,0 +1,75 @@
+========================
+Ice and clathrate labels
+========================
+
+
+You label one frame two ways.
+CHILL+ reads a staggered or eclipsed star.
+A cage signature counts closed polyhedra of a given ring census.
+Install ``pydseamslib`` with ``pip install pydseamslib`` and import ``pydseams``.
+
+The mixed TIP4P frame
+---------------------
+
+``input/traj/exampleTraj.lammpstrj`` has 750 atoms and 250 oxygens (LAMMPS type 2).
+
+.. code:: python
+
+    import pydseams as ds
+
+    frame = ds.read("input/traj/exampleTraj.lammpstrj", atom_type=2)
+    print(frame.chill_plus())
+    print(frame.chill_plus(graph="mutual"))
+    print(frame.cages())
+    assert str(frame.chill_plus()) == "IceCounts(interClathrate=9, water=241)"
+    assert str(frame.chill_plus(graph="mutual")) == "IceCounts(clathrate=1, interClathrate=7, water=242)"
+    assert str(frame.cages()) == "CageScore(n_ih=0, n_ic=0, n_water=250)"
+
+``graph="cutoff"`` is the default, the same neighbour list as ``seams chill-plus``.
+``graph="mutual"`` is ``seams chill-plus --graph mutual``.
+The cage score is the seeded hexagonal and double-diamond membership: no cage is complete, so the water count is 250.
+The CLI lines are ``nop 250 interClathrate 9 water 241`` and ``nop 250 clathrate 1 interClathrate 7 water 242``.
+
+Cubic ice and an sI cage
+------------------------
+
+From the repository root, fetch the cubic mW trajectory.
+
+.. code:: bash
+
+    python3 input/fetch.py mW_cubic.lammpstrj
+
+``frame=1`` selects its first frame, which contains 4096 mW sites.
+Both the cutoff list and the mutual list label every site cubic, and every site sits in a double-diamond cage.
+
+.. code:: python
+
+    import pydseams as ds
+
+    ice = ds.read("input/traj/mW_cubic.lammpstrj", frame=1, atom_type=1)
+    assert ice.n_atoms == 4096
+    assert ice.chill_plus().cubic == 4096
+    assert ice.chill_plus(graph="mutual").cubic == 4096
+    assert ice.cages().n_ic == 4096
+    assert ice.cages().n_water == 0
+
+``input/traj/genice_sI.lammpstrj`` is 46 waters, type 1.
+``cages_by_signature("512")`` is the :math:`5^{12}` census: 2 cages and 40 vertices.
+``cages_by_signature("51262")`` is :math:`5^{12}6^{2}`: 6 cages and 46 vertices.
+
+By default the frame uses its bond graph. Pass ``edge="2.65,3.15"``
+to restrict face edges to that interval in Å, or ``edge="none"`` to
+run the cutoff-graph search without an edge window. On this sI
+cell both searches return the same two five-ring cages.
+
+.. code:: python
+
+    import pydseams as ds
+
+    frame = ds.read("input/traj/genice_sI.lammpstrj", atom_type=1)
+    found = frame.cages_by_signature("512")
+    assert len(found) == 2 and found.n_atoms == 40
+    found = frame.cages_by_signature("512", edge="none")
+    assert len(found) == 2 and found.n_atoms == 40
+    found = frame.cages_by_signature("51262")
+    assert len(found) == 6 and found.n_atoms == 46

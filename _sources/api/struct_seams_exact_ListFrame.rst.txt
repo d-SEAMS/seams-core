@@ -1,0 +1,26 @@
+.. index:: pair: struct; seams::exact::ListFrame
+.. _doxid-structseams_1_1exact_1_1_list_frame:
+
+struct seams::exact::ListFrame
+==============================
+
+.. toctree::
+	:hidden:
+
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/cutoff_frame.hpp>
+	
+	struct ListFrame {
+		// fields
+	
+		const std::vector<double>& :target:`x<doxid-structseams_1_1exact_1_1_list_frame_1a00aac85f121b203aa56fdad3b0356d7f>`;
+		const std::vector<double>& :target:`y<doxid-structseams_1_1exact_1_1_list_frame_1a3b0f3f351dc9b65faef9d6522270e411>`;
+		const std::vector<double>& :target:`z<doxid-structseams_1_1exact_1_1_list_frame_1a03829ffcd7901533f1b174248f65f40d>`;
+		const std::vector<double>& :target:`box<doxid-structseams_1_1exact_1_1_list_frame_1afdb05e58b64b1b01b88cec157613a318>`;
+		const std::vector<double>& :target:`boxLow<doxid-structseams_1_1exact_1_1_list_frame_1a50a3672d4751148393d5ca5e79bc46a5>`;
+	};

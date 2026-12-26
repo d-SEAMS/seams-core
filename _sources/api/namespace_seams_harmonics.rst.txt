@@ -1,0 +1,30 @@
+.. index:: pair: namespace; seams::harmonics
+.. _doxid-namespaceseams_1_1harmonics:
+
+namespace seams::harmonics
+==========================
+
+.. toctree::
+	:hidden:
+
+	struct_seams_harmonics_Arithmetic.rst
+	class_seams_harmonics_BondSum.rst
+
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	
+	namespace harmonics {
+
+	// structs
+
+	struct :ref:`Arithmetic<doxid-structseams_1_1harmonics_1_1_arithmetic>`;
+
+	// classes
+
+	class :ref:`BondSum<doxid-classseams_1_1harmonics_1_1_bond_sum>`;
+
+	} // namespace harmonics

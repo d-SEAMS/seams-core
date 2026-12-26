@@ -1,0 +1,37 @@
+============
+Cite d-SEAMS
+============
+
+
+
+Papers by the d-SEAMS authors
+-----------------------------
+
+Cite the original software paper :cite:p:`goswamiDSEAMSDeferredStructural2020`
+when using d-SEAMS. For the incremental ring and cage algorithms,
+also cite the v2 manuscript :cite:p:`goswamiDSEAMSIncremental`.
+Its archive contains the benchmark workflow and software sources
+:cite:p:`goswamiDSEAMSIncrementalArchive`.
+
+For monolayer rings and prism topology, cite the confined-ice method
+:cite:p:`goswamiConfinedTopology2020`. For the shape-matching extension,
+cite the Topological Unit Matching paper
+:cite:p:`goswamiTopologicalUnitMatching2021`. The study of silver iodide
+surface defects is :cite:t:`prernaSilverIodide2019`.
+
+Method references
+-----------------
+
+Cite the corresponding method for CHILL+, CHILL, or local bond order
+:cite:p:`Nguyen2015,Moore2010,tenWolde1996`. The primitive-ring census
+uses the shortest-path criterion :cite:p:`franzblauRings1991`.
+Hydrogen-bond correlations follow the analysis of
+:cite:t:`luzarChandler1996`. For periodic Voronoi construction and
+face-area-weighted order, see :cite:t:`rycroftVoro2009` and
+:cite:t:`mickelFaceArea2013`, respectively.
+
+Bibliography
+------------
+
+.. bibliography::
+   :all:

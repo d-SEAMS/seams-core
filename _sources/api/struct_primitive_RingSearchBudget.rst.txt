@@ -1,0 +1,23 @@
+.. index:: pair: struct; primitive::RingSearchBudget
+.. _doxid-structprimitive_1_1_ring_search_budget:
+
+struct primitive::RingSearchBudget
+==================================
+
+.. toctree::
+	:hidden:
+
+maxSteps == 0 and maxRings == 0 do not stop the search. A positive budget throws std::length_error once that many visits or rings are reached, and the message names the limit.
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/franzblau.hpp>
+	
+	struct RingSearchBudget {
+		// fields
+	
+		std::int64_t :target:`maxSteps<doxid-structprimitive_1_1_ring_search_budget_1a0504b5887e8d26d67538f1e467c46b08>` = 0;
+		int :target:`maxRings<doxid-structprimitive_1_1_ring_search_budget_1ad772261e5c9f8300ba522b4344895b7c>` = 0;
+	};

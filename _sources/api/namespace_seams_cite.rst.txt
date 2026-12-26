@@ -1,0 +1,48 @@
+.. index:: pair: namespace; seams::cite
+.. _doxid-namespaceseams_1_1cite:
+
+namespace seams::cite
+=====================
+
+.. toctree::
+	:hidden:
+
+	enum_seams_cite_CiteKey.rst
+	struct_seams_cite_CitationEntry.rst
+	class_seams_cite_Registry.rst
+
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	
+	namespace cite {
+
+	// enums
+
+	enum :ref:`CiteKey<doxid-namespaceseams_1_1cite_1ad08d669513debcbc745f1ae09d2916c1>`;
+
+	// structs
+
+	struct :ref:`CitationEntry<doxid-structseams_1_1cite_1_1_citation_entry>`;
+
+	// classes
+
+	class :ref:`Registry<doxid-classseams_1_1cite_1_1_registry>`;
+
+	// global variables
+
+	std::array<:ref:`CitationEntry<doxid-structseams_1_1cite_1_1_citation_entry>`, 11> :target:`kEntries<doxid-namespaceseams_1_1cite_1ac486a09586920995e03a500058fcb602>`;
+	std::string_view :target:`kSoftware<doxid-namespaceseams_1_1cite_1afb3057b0812515e2d6449919308b2f69>` = "d-SEAMS";
+	std::string_view :target:`kEnvDisable<doxid-namespaceseams_1_1cite_1a9ec3d3f8e7571897040e0d008b999974>` = "DSEAMS_NO_CITE";
+	std::string_view :target:`kBibtexFilename<doxid-namespaceseams_1_1cite_1aa203451d885b37b83df76ac21bd911b7>` = "dseams_citations.bib";
+	std::string_view :target:`kBannerHeader<doxid-namespaceseams_1_1cite_1ab28a694022f961a990693e1a1292cb4b>` = "Please cite the following works for the methods used in this d-SEAMS run:";
+
+	// global functions
+
+	void :target:`please_cite<doxid-namespaceseams_1_1cite_1afb48cc95e5a07c567352e2c3c2411ca6>`(:ref:`CiteKey<doxid-namespaceseams_1_1cite_1ad08d669513debcbc745f1ae09d2916c1>` key);
+	void :target:`emit_citations<doxid-namespaceseams_1_1cite_1a7a9fe6e2c40d37668e863875c9d76459>`(std::ostream& err = std::cerr, const std::filesystem::path& run_dir = {}, bool cli_no_cite = false);
+
+	} // namespace cite

@@ -1,0 +1,776 @@
+<!-- Copyright 2020–2026 Rohit Goswami <rog32@hi.is>
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+     http://www.apache.org/licenses/LICENSE-2.0
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License. -->
+<!-- HTML header for doxygen >= 1.17 (tested with 1.17.0 and 1.18.0) -->
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="generator" content="Doxygen 1.18.0"/>
+<title>seams-core: seams::exact::CutoffTest Class Reference</title>
+<link href="tabs.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="dynsections.js"></script>
+<script type="text/javascript" src="codefolding.js"></script>
+<link href="navtree.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="navtreedata.js"></script>
+<script type="text/javascript" src="navtree.js"></script>
+<script type="text/javascript" src="cookie.js"></script>
+<link href="search/search.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="search/searchdata.js"></script>
+<script type="text/javascript" src="search/search.js"></script>
+<script type="text/javascript">
+window.MathJax = {
+  options: {
+    ignoreHtmlClass: 'tex2jax_ignore',
+    processHtmlClass: 'tex2jax_process'
+  }
+};
+</script>
+<script type="text/javascript" id="MathJax-script" async="async" src="../_static/dseams/mathjax/es5/tex-chtml.js"></script>
+<script type="text/javascript" src="darkmode_toggle.js"></script>
+<!-- Antics analytics -->
+<script defer src="https://antics-api.turtletech.us/antics.js" data-token="6d5b9864e87d42bebc7049859f9515d0" data-errors="true"></script>
+<script defer src="https://snapper.turtletech.us/sembr.js" data-sembr-engine="wasm"></script>
+<style>
+  html:not([data-sembr]) .sembr-toggle { display: none; }
+  .api-reader {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: .5rem 1rem;
+    padding: 1rem;
+  }
+  .api-reader img { max-width: 100%; height: auto; }
+  .api-reader .sembr-toggle { min-height: 44px; max-width: 100%; }
+</style>
+<script>window.antics=window.antics||{event:function(){}};document.addEventListener("click",function(e){var a=e.target.closest("a");if(a&&a.hostname!==location.hostname)antics.event("Outbound Link",{url:a.href});});</script>
+<!-- doxyYoda owns presentation; stock doxygen.css is not linked (theme SCSS covers Doxygen classes). -->
+<link href="doxyYoda.min.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript">
+/* doxyYoda theme boot: apply stored or OS preference before first paint */
+(function () {
+  try {
+    var stored = localStorage.getItem("doxyYoda-theme");
+    var root = document.documentElement;
+    if (stored === "dark") {
+      root.classList.add("dark");
+      root.classList.add("dark-mode");
+    } else if (stored === "light") {
+      root.classList.add("light");
+    } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+      root.classList.add("dark");
+      root.classList.add("dark-mode");
+    }
+  } catch (e) { /* private mode */ }
+})();
+</script>
+<meta name="description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<link rel="canonical" href="https://docs.dseams.info/api-cpp/classseams_1_1exact_1_1cutofftest">
+<meta property="og:title" content="seams-core: seams::exact::CutoffTest Class Reference">
+<meta property="og:description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<meta property="og:image" content="https://dseams.info/images/og-card.png">
+<meta property="og:url" content="https://docs.dseams.info/api-cpp/classseams_1_1exact_1_1cutofftest">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="seams-core: seams::exact::CutoffTest Class Reference">
+<meta name="twitter:description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<meta name="twitter:image" content="https://dseams.info/images/og-card.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","@id":"https://docs.dseams.info/#application","name":"d-SEAMS","description":"Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.","applicationCategory":"ScientificApplication","operatingSystem":"Linux, macOS","url":"https://docs.dseams.info/","softwareVersion":"2.20.4","license":"https://spdx.org/licenses/GPL-3.0-or-later.html","citation":"https://doi.org/10.1021/acs.jcim.0c00031"},{"@type":"SoftwareSourceCode","@id":"https://github.com/d-SEAMS/seams-core#source","name":"seams-core","codeRepository":"https://github.com/d-SEAMS/seams-core","programmingLanguage":["C++","C","Python"],"license":"https://spdx.org/licenses/GPL-3.0-or-later.html","citation":"https://doi.org/10.1021/acs.jcim.0c00031"}]}</script>
+</head>
+<body>
+<div class="grid-contents">
+<div id="top"><!-- do not remove this div, it is closed by doxygen! -->
+<nav class="title_area" aria-label="Project">
+<div class="title_area__start"></div>
+<div class="title_area__center">
+<span class="project_info">seams-core v2.20.4</span>
+<span class="project_brief">libyodaLib, the C++ engine of d-SEAMS</span>
+</div>
+<div class="title_area__end">
+<button type="button" class="dark-mode-toggle" id="darkModeToggle" title="Toggle dark mode" aria-label="Toggle dark mode" aria-pressed="false">&#9790;</button>
+</div>
+</nav>
+<!-- end header part -->
+<script type="text/javascript">
+/* doxyYoda interactive: foldable fragments, copy buttons, dark-mode toggle */
+document.addEventListener("DOMContentLoaded", function () {
+  function prefersDark() {
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+  function isDarkMode() {
+    var root = document.documentElement;
+    if (root.classList.contains("dark") || root.classList.contains("dark-mode")) return true;
+    if (root.classList.contains("light")) return false;
+    return prefersDark();
+  }
+  // Optional folding: wrap .fragment in open <details class="code-details">.
+  // Skip fragments already inside details and native Doxygen .foldopen listings.
+  document.querySelectorAll(".fragment").forEach(function (frag) {
+    if (frag.closest("details.code-details")) return;
+    if (frag.querySelector(".foldopen")) return;
+    var details = document.createElement("details");
+    details.className = "code-details";
+    details.open = true;
+    var summary = document.createElement("summary");
+    summary.textContent = "Code";
+    frag.parentNode.insertBefore(details, frag);
+    details.appendChild(summary);
+    details.appendChild(frag);
+  });
+  // Copy-to-clipboard on div.fragment (themed .copy-btn only)
+  document.querySelectorAll("div.fragment").forEach(function (frag) {
+    if (frag.querySelector(".copy-btn")) return;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "copy-btn";
+    btn.textContent = "Copy";
+    btn.setAttribute("aria-label", "Copy code");
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      var clone = frag.cloneNode(true);
+      var extra = clone.querySelector(".copy-btn");
+      if (extra) extra.remove();
+      var lines = clone.querySelectorAll(".line");
+      var text = lines.length
+        ? Array.prototype.map.call(lines, function (l) { return l.textContent; }).join("\n")
+        : clone.textContent;
+      var done = function () {
+        btn.textContent = "Copied!";
+        setTimeout(function () { btn.textContent = "Copy"; }, 2000);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(function () {
+          /* ignore */
+        });
+      }
+    });
+    frag.appendChild(btn);
+  });
+  // Dark mode toggle
+  var toggle = document.getElementById("darkModeToggle");
+  if (toggle) {
+    function updateIcon() {
+      var dark = isDarkMode();
+      toggle.innerHTML = dark ? "&#9788;" : "&#9790;";
+      toggle.setAttribute("aria-pressed", dark ? "true" : "false");
+    }
+    updateIcon();
+    toggle.addEventListener("click", function () {
+      var root = document.documentElement;
+      var nextDark = !isDarkMode();
+      root.classList.toggle("dark", nextDark);
+      root.classList.toggle("dark-mode", nextDark);
+      root.classList.toggle("light", !nextDark);
+      try {
+        localStorage.setItem("doxyYoda-theme", nextDark ? "dark" : "light");
+      } catch (e) { /* private mode */ }
+      updateIcon();
+    });
+  }
+});
+</script>
+<!-- Generated by Doxygen 1.18.0 -->
+<script type="text/javascript">
+let searchBox = new SearchBox("searchBox", "search/",'.html');
+</script>
+<script type="text/javascript">
+document.addEventListener('DOMContentLoaded', codefold.init);
+</script>
+<script type="application/json" id="doxygen-config">
+{
+  "relPath": "",
+  "generateTreeView": true,
+  "searchEngine": true,
+  "serverBasedSearch": false,
+  "disableIndex": false,
+  "dynamicMenus": true,
+  "fullSidebar": false
+}
+</script>
+<script type="text/javascript" src="menudata.js"></script>
+<script type="text/javascript" src="menu.js"></script>
+<div id="main-nav-mobile">
+<div class="sm sm-dox"><input id="main-menu-state" type="checkbox"/>
+<label class="main-menu-btn" for="main-menu-state">
+<span class="main-menu-btn-icon"></span> Toggle main menu visibility</label>
+<span id="searchBoxPos1"></span>
+</div>
+</div><!-- main-nav-mobile -->
+<div id="main-nav">
+  <ul class="sm sm-dox" id="main-menu">
+    <li id="searchBoxPos2">
+        <div id="MSearchBox" class="MSearchBoxInactive">
+        <span class="left">
+          <span id="MSearchSelect" class="search-icon"><span class="search-icon-dropdown"></span></span>
+          <input type="text" id="MSearchField" value="" placeholder="Search" accesskey="S"/>
+          </span><span class="right">
+            <a id="MSearchClose" href="javascript:searchBox.CloseResultsWindow()"><div id="MSearchCloseImg" class="close-icon"></div></a>
+          </span>
+        </div>
+    </li>
+  </ul>
+</div><!-- main-nav -->
+</div><!-- top -->
+<div id="side-nav" class="ui-resizable side-nav-resizable">
+  <div id="nav-tree">
+    <div id="nav-tree-contents">
+      <div id="nav-sync" class="sync"></div>
+    </div>
+  </div>
+  <div id="splitbar" class="ui-resizable-handle">
+  </div>
+</div>
+<script type="text/javascript">
+document.addEventListener('DOMContentLoaded',() => { initNavTree('classseams_1_1exact_1_1CutoffTest.html','','classseams_1_1exact_1_1CutoffTest-members'); });
+</script>
+<div id="container">
+<div id="doc-content">
+<!-- window showing the filter options -->
+<div id="MSearchSelectWindow">
+</div>
+
+<!-- iframe showing the search results (closed by default) -->
+<div id="MSearchResultsWindow">
+<div id="MSearchResults">
+<div class="SRPage">
+<div id="SRIndex">
+<div id="SRResults"></div>
+<div class="SRStatus" id="Loading">Loading...</div>
+<div class="SRStatus" id="Searching">Searching...</div>
+<div class="SRStatus" id="NoMatches">No Matches</div>
+</div>
+</div>
+</div>
+</div>
+
+<div class="header">
+  <div class="headertitle"><div class="title">seams::exact::CutoffTest Class Reference</div></div>
+</div><!--header-->
+<div class="contents">
+
+<p><code>#include &lt;<a class="el" href="exact__predicate_8hpp_source.html">src/include/internal/exact_predicate.hpp</a>&gt;</code></p>
+<table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 id="header-pub-methods" class="groupheader"><a id="pub-methods" name="pub-methods"></a>
+Public Member Functions</h2></td></tr>
+<tr class="memitem:a7c0e72a55df238622bb50326174e7d58" id="r_a7c0e72a55df238622bb50326174e7d58"><td class="memItemLeft">&#160;</td><td class="memItemRight"><a class="el" href="#a7c0e72a55df238622bb50326174e7d58">CutoffTest</a> (double rcutoff, const <a class="el" href="structseams_1_1exact_1_1Lattice.html">Lattice</a> &amp;cell, double span, const <a class="el" href="structmolSys_1_1Point.html">molSys::Point</a>&lt; double &gt; *pts) noexcept</td></tr>
+<tr class="memitem:ab6d6d4a6a45036edc1d0eeef7793751d" id="r_ab6d6d4a6a45036edc1d0eeef7793751d"><td class="memItemLeft"><a class="el" href="compiler__compat_8hpp.html#a63c1f08ae33fe2fb32efd437f3f021b8">SEAMS_ALWAYS_INLINE</a> bool&#160;</td><td class="memItemRight"><a class="el" href="#ab6d6d4a6a45036edc1d0eeef7793751d">operator()</a> (double d2, int i, int j) const noexcept</td></tr>
+<tr class="memitem:a20de050eb1a4f9989ad5b1d0ea3e8930" id="r_a20de050eb1a4f9989ad5b1d0ea3e8930"><td class="memItemLeft"><a class="el" href="compiler__compat_8hpp.html#a63c1f08ae33fe2fb32efd437f3f021b8">SEAMS_ALWAYS_INLINE</a> bool&#160;</td><td class="memItemRight"><a class="el" href="#a20de050eb1a4f9989ad5b1d0ea3e8930">hit</a> (double d2, const int *ids, int i, int slot) const noexcept</td></tr>
+<tr class="memitem:a5ef50333d7962cea8f80487235177392" id="r_a5ef50333d7962cea8f80487235177392"><td class="memTemplParams" colspan="2">template&lt;typename Nearer&gt; </td></tr>
+<tr class="memitem:a5ef50333d7962cea8f80487235177392 template"><td class="memItemLeft">bool&#160;</td><td class="memItemRight"><a class="el" href="#a5ef50333d7962cea8f80487235177392">nearest</a> (double d2, int i, int j, Nearer &amp;&amp;nearer) const</td></tr>
+<tr class="memitem:a14d49b6192d623fd900bcf83fd082447" id="r_a14d49b6192d623fd900bcf83fd082447"><td class="memItemLeft"><a class="el" href="compiler__compat_8hpp.html#ae5d0f11cf93a39eee040de2265b3c427">SEAMS_NOINLINE</a> <a class="el" href="compiler__compat_8hpp.html#a97f6a4fac4c640c65372654751a38e0a">SEAMS_COLD</a> bool&#160;</td><td class="memItemRight"><a class="el" href="#a14d49b6192d623fd900bcf83fd082447">stored</a> (int i, int j) const</td></tr>
+<tr class="memitem:a04773a7e5c83e0d905407e25de7527d8" id="r_a04773a7e5c83e0d905407e25de7527d8"><td class="memItemLeft"><a class="el" href="compiler__compat_8hpp.html#ae5d0f11cf93a39eee040de2265b3c427">SEAMS_NOINLINE</a> <a class="el" href="compiler__compat_8hpp.html#a97f6a4fac4c640c65372654751a38e0a">SEAMS_COLD</a> <a class="el" href="compiler__compat_8hpp.html#a4c438485e17c15ed1935c8e159a7b0a7">SEAMS_PURE</a> bool&#160;</td><td class="memItemRight"><a class="el" href="#a04773a7e5c83e0d905407e25de7527d8">settle</a> (double d2, int i, int j) const noexcept</td></tr>
+<tr class="memitem:aee3d9888d916065ab49073283140cbfc" id="r_aee3d9888d916065ab49073283140cbfc"><td class="memItemLeft">double&#160;</td><td class="memItemRight"><a class="el" href="#aee3d9888d916065ab49073283140cbfc">lo2</a> () const noexcept</td></tr>
+<tr class="memitem:a3905202e3b03e02ebe0136bffffcd2bc" id="r_a3905202e3b03e02ebe0136bffffcd2bc"><td class="memItemLeft">double&#160;</td><td class="memItemRight"><a class="el" href="#a3905202e3b03e02ebe0136bffffcd2bc">hi2</a> () const noexcept</td></tr>
+<tr class="memitem:a7135f76279e473927a1222cdeae546b2" id="r_a7135f76279e473927a1222cdeae546b2"><td class="memItemLeft">double&#160;</td><td class="memItemRight"><a class="el" href="#a7135f76279e473927a1222cdeae546b2">reach</a> () const noexcept</td></tr>
+<tr class="memitem:a7642fb4767edd97dac02c2348d08444e" id="r_a7642fb4767edd97dac02c2348d08444e"><td class="memItemLeft">double&#160;</td><td class="memItemRight"><a class="el" href="#a7642fb4767edd97dac02c2348d08444e">wide</a> () const noexcept</td></tr>
+<tr class="memitem:a028c61c44872a344cc852f6e0df38ace" id="r_a028c61c44872a344cc852f6e0df38ace"><td class="memItemLeft">int&#160;</td><td class="memItemRight"><a class="el" href="#a028c61c44872a344cc852f6e0df38ace">decide</a> (int i, int j) const noexcept</td></tr>
+</table>
+<a name="details" id="details"></a><h2 id="header-details" class="groupheader">Detailed Description</h2>
+<div class="textblock">
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00420">420</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+</div><a name="doc-constructors" id="doc-constructors"></a><h2 id="header-doc-constructors" class="groupheader">Constructor &amp; Destructor Documentation</h2>
+<a id="a7c0e72a55df238622bb50326174e7d58" name="a7c0e72a55df238622bb50326174e7d58"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a7c0e72a55df238622bb50326174e7d58">&#9670;&#160;</a></span>CutoffTest()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">seams::exact::CutoffTest::CutoffTest </td>
+          <td>(</td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>rcutoff</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const <a class="el" href="structseams_1_1exact_1_1Lattice.html">Lattice</a> &amp;</td>          <td class="paramname"><span class="paramname"><em>cell</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>span</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const <a class="el" href="structmolSys_1_1Point.html">molSys::Point</a>&lt; double &gt; *</td>          <td class="paramname"><span class="paramname"><em>pts</em></span>&#160;)</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel noexcept">noexcept</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00425">425</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  427</span>      : rc_(rcutoff), rc2_(rcutoff * rcutoff), cell_(cell), pts_(pts) {</div>
+<div class="line"><span class="lineno">  428</span>    <span class="comment">// Folding, shifting and measuring a separation cost some tens of unit</span></div>
+<div class="line"><span class="lineno">  429</span>    <span class="comment">// roundoffs of the span, times the skew when the points pass through cell</span></div>
+<div class="line"><span class="lineno">  430</span>    <span class="comment">// coordinates. The pad allows 1024.</span></div>
+<div class="line"><span class="lineno">  431</span>    <span class="keyword">const</span> <span class="keywordtype">double</span> pad = 0x1p-43 * cell.skew() * (span + rcutoff);</div>
+<div class="line"><span class="lineno">  432</span>    reach_ = rcutoff + 2.0 * pad;</div>
+<div class="line"><span class="lineno">  433</span>    <span class="comment">// Squares keep their relative accuracy in this range.</span></div>
+<div class="line"><span class="lineno">  434</span>    plain_ = rc2_ &gt;= 0x1p-960 &amp;&amp; rc2_ &lt;= 0x1p960;</div>
+<div class="line"><span class="lineno">  435</span>    <span class="keywordflow">if</span> (!plain_ || !std::isfinite(pad)) {</div>
+<div class="line"><span class="lineno">  436</span>      <span class="keywordflow">return</span>;</div>
+<div class="line"><span class="lineno">  437</span>    }</div>
+<div class="line"><span class="lineno">  438</span>    wide_ = reach_;</div>
+<div class="line"><span class="lineno">  439</span>    <span class="keyword">const</span> <span class="keywordtype">double</span> in = rcutoff - pad;</div>
+<div class="line"><span class="lineno">  440</span>    <span class="keyword">const</span> <span class="keywordtype">double</span> out = rcutoff + pad;</div>
+<div class="line"><span class="lineno">  441</span>    lo2_ = in &gt; 0.0 ? in * in * (1.0 - 32.0 * <a class="code hl_variable" href="namespaceseams_1_1exact.html#ad68799c41105bf0b968a8c98e77cd077">kUnitRoundoff</a>) : 0.0;</div>
+<div class="line"><span class="lineno">  442</span>    hi2_ = out * out * (1.0 + 32.0 * <a class="code hl_variable" href="namespaceseams_1_1exact.html#ad68799c41105bf0b968a8c98e77cd077">kUnitRoundoff</a>);</div>
+<div class="line"><span class="lineno">  443</span>  }</div>
+<div class="ttc" id="anamespaceseams_1_1exact_html_ad68799c41105bf0b968a8c98e77cd077"><div class="ttname"><a href="namespaceseams_1_1exact.html#ad68799c41105bf0b968a8c98e77cd077">seams::exact::kUnitRoundoff</a></div><div class="ttdeci">constexpr double kUnitRoundoff</div><div class="ttdef"><b>Definition</b> <a href="exact__predicate_8hpp_source.html#l00043">exact_predicate.hpp:43</a></div></div>
+</div><!-- fragment -->
+</div>
+</div>
+<a name="doc-func-members" id="doc-func-members"></a><h2 id="header-doc-func-members" class="groupheader">Member Function Documentation</h2>
+<a id="a028c61c44872a344cc852f6e0df38ace" name="a028c61c44872a344cc852f6e0df38ace"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a028c61c44872a344cc852f6e0df38ace">&#9670;&#160;</a></span>decide()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">int seams::exact::CutoffTest::decide </td>
+          <td>(</td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>i</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>j</em></span>&#160;) const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel noexcept">noexcept</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00516">516</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  516</span>                                          {</div>
+<div class="line"><span class="lineno">  517</span>    Expansion e[3];</div>
+<div class="line"><span class="lineno">  518</span>    <span class="keywordflow">return</span> <a class="code hl_function" href="#a028c61c44872a344cc852f6e0df38ace">decide</a>(i, j, e);</div>
+<div class="line"><span class="lineno">  519</span>  }</div>
+<div class="ttc" id="aclassseams_1_1exact_1_1CutoffTest_html_a028c61c44872a344cc852f6e0df38ace"><div class="ttname"><a href="#a028c61c44872a344cc852f6e0df38ace">seams::exact::CutoffTest::decide</a></div><div class="ttdeci">int decide(int i, int j) const noexcept</div><div class="ttdef"><b>Definition</b> <a href="exact__predicate_8hpp_source.html#l00516">exact_predicate.hpp:516</a></div></div>
+</div><!-- fragment -->
+</div>
+</div>
+<a id="a3905202e3b03e02ebe0136bffffcd2bc" name="a3905202e3b03e02ebe0136bffffcd2bc"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a3905202e3b03e02ebe0136bffffcd2bc">&#9670;&#160;</a></span>hi2()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">double seams::exact::CutoffTest::hi2 </td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel noexcept">noexcept</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00501">501</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  501</span>{ <span class="keywordflow">return</span> hi2_; }</div>
+</div><!-- fragment -->
+</div>
+</div>
+<a id="a20de050eb1a4f9989ad5b1d0ea3e8930" name="a20de050eb1a4f9989ad5b1d0ea3e8930"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a20de050eb1a4f9989ad5b1d0ea3e8930">&#9670;&#160;</a></span>hit()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="compiler__compat_8hpp.html#a63c1f08ae33fe2fb32efd437f3f021b8">SEAMS_ALWAYS_INLINE</a> bool seams::exact::CutoffTest::hit </td>
+          <td>(</td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>d2</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">const int *</td>          <td class="paramname"><span class="paramname"><em>ids</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>i</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>slot</em></span>&#160;) const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel noexcept">noexcept</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00456">456</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  456</span>                                                                                          {</div>
+<div class="line"><span class="lineno">  457</span>    <span class="keyword">const</span> <span class="keywordtype">bool</span> sure = d2 &lt; lo2_;</div>
+<div class="line"><span class="lineno">  458</span>    <span class="keywordflow">if</span> (sure != !(d2 &gt; hi2_)) [[unlikely]] {</div>
+<div class="line"><span class="lineno">  459</span>      <span class="keywordflow">return</span> <a class="code hl_function" href="#a04773a7e5c83e0d905407e25de7527d8">settle</a>(d2, i, ids[slot]);</div>
+<div class="line"><span class="lineno">  460</span>    }</div>
+<div class="line"><span class="lineno">  461</span>    <span class="keywordflow">return</span> sure;</div>
+<div class="line"><span class="lineno">  462</span>  }</div>
+<div class="ttc" id="aclassseams_1_1exact_1_1CutoffTest_html_a04773a7e5c83e0d905407e25de7527d8"><div class="ttname"><a href="#a04773a7e5c83e0d905407e25de7527d8">seams::exact::CutoffTest::settle</a></div><div class="ttdeci">SEAMS_NOINLINE SEAMS_COLD SEAMS_PURE bool settle(double d2, int i, int j) const noexcept</div><div class="ttdef"><b>Definition</b> <a href="exact__predicate_8hpp_source.html#l00487">exact_predicate.hpp:487</a></div></div>
+</div><!-- fragment -->
+</div>
+</div>
+<a id="aee3d9888d916065ab49073283140cbfc" name="aee3d9888d916065ab49073283140cbfc"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#aee3d9888d916065ab49073283140cbfc">&#9670;&#160;</a></span>lo2()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">double seams::exact::CutoffTest::lo2 </td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel noexcept">noexcept</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00500">500</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  500</span>{ <span class="keywordflow">return</span> lo2_; }</div>
+</div><!-- fragment -->
+</div>
+</div>
+<a id="a5ef50333d7962cea8f80487235177392" name="a5ef50333d7962cea8f80487235177392"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a5ef50333d7962cea8f80487235177392">&#9670;&#160;</a></span>nearest()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<div class="memtemplate">
+template&lt;typename Nearer&gt; </div>
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool seams::exact::CutoffTest::nearest </td>
+          <td>(</td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>d2</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>i</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>j</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">Nearer &amp;&amp;</td>          <td class="paramname"><span class="paramname"><em>nearer</em></span>&#160;) const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00467">467</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  467</span>                                                               {</div>
+<div class="line"><span class="lineno">  468</span>    <span class="keywordflow">if</span> (d2 &lt; lo2_) {</div>
+<div class="line"><span class="lineno">  469</span>      <span class="keywordflow">return</span> <span class="keyword">true</span>;</div>
+<div class="line"><span class="lineno">  470</span>    }</div>
+<div class="line"><span class="lineno">  471</span>    <span class="keywordflow">if</span> (d2 &gt; hi2_) {</div>
+<div class="line"><span class="lineno">  472</span>      <span class="keywordflow">return</span> (*<span class="keyword">this</span>)(nearer(), i, j);</div>
+<div class="line"><span class="lineno">  473</span>    }</div>
+<div class="line"><span class="lineno">  474</span>    <span class="keywordflow">return</span> <a class="code hl_function" href="#a14d49b6192d623fd900bcf83fd082447">stored</a>(i, j);</div>
+<div class="line"><span class="lineno">  475</span>  }</div>
+<div class="ttc" id="aclassseams_1_1exact_1_1CutoffTest_html_a14d49b6192d623fd900bcf83fd082447"><div class="ttname"><a href="#a14d49b6192d623fd900bcf83fd082447">seams::exact::CutoffTest::stored</a></div><div class="ttdeci">SEAMS_NOINLINE SEAMS_COLD bool stored(int i, int j) const</div><div class="ttdef"><b>Definition</b> <a href="exact__predicate_8hpp_source.html#l00480">exact_predicate.hpp:480</a></div></div>
+</div><!-- fragment -->
+</div>
+</div>
+<a id="ab6d6d4a6a45036edc1d0eeef7793751d" name="ab6d6d4a6a45036edc1d0eeef7793751d"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ab6d6d4a6a45036edc1d0eeef7793751d">&#9670;&#160;</a></span>operator()()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="compiler__compat_8hpp.html#a63c1f08ae33fe2fb32efd437f3f021b8">SEAMS_ALWAYS_INLINE</a> bool seams::exact::CutoffTest::operator() </td>
+          <td>(</td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>d2</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>i</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>j</em></span>&#160;) const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel noexcept">noexcept</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00447">447</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  447</span>                                                                              {</div>
+<div class="line"><span class="lineno">  448</span>    <span class="keyword">const</span> <span class="keywordtype">bool</span> sure = d2 &lt; lo2_;</div>
+<div class="line"><span class="lineno">  449</span>    <span class="keywordflow">if</span> (sure != !(d2 &gt; hi2_)) [[unlikely]] {</div>
+<div class="line"><span class="lineno">  450</span>      <span class="keywordflow">return</span> <a class="code hl_function" href="#a04773a7e5c83e0d905407e25de7527d8">settle</a>(d2, i, j);</div>
+<div class="line"><span class="lineno">  451</span>    }</div>
+<div class="line"><span class="lineno">  452</span>    <span class="keywordflow">return</span> sure;</div>
+<div class="line"><span class="lineno">  453</span>  }</div>
+</div><!-- fragment -->
+</div>
+</div>
+<a id="a7135f76279e473927a1222cdeae546b2" name="a7135f76279e473927a1222cdeae546b2"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a7135f76279e473927a1222cdeae546b2">&#9670;&#160;</a></span>reach()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">double seams::exact::CutoffTest::reach </td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel noexcept">noexcept</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00505">505</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  505</span>{ <span class="keywordflow">return</span> reach_; }</div>
+</div><!-- fragment -->
+</div>
+</div>
+<a id="a04773a7e5c83e0d905407e25de7527d8" name="a04773a7e5c83e0d905407e25de7527d8"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a04773a7e5c83e0d905407e25de7527d8">&#9670;&#160;</a></span>settle()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="compiler__compat_8hpp.html#ae5d0f11cf93a39eee040de2265b3c427">SEAMS_NOINLINE</a> <a class="el" href="compiler__compat_8hpp.html#a97f6a4fac4c640c65372654751a38e0a">SEAMS_COLD</a> <a class="el" href="compiler__compat_8hpp.html#a4c438485e17c15ed1935c8e159a7b0a7">SEAMS_PURE</a> bool seams::exact::CutoffTest::settle </td>
+          <td>(</td>
+          <td class="paramtype">double</td>          <td class="paramname"><span class="paramname"><em>d2</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>i</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>j</em></span>&#160;) const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel noexcept">noexcept</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00487">487</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  487</span>                                                                                           {</div>
+<div class="line"><span class="lineno">  488</span>    Expansion e[3];</div>
+<div class="line"><span class="lineno">  489</span>    <span class="keyword">const</span> <span class="keywordtype">int</span> answer = <a class="code hl_function" href="#a028c61c44872a344cc852f6e0df38ace">decide</a>(i, j, e);</div>
+<div class="line"><span class="lineno">  490</span>    <span class="keywordflow">if</span> (answer &gt;= 0) {</div>
+<div class="line"><span class="lineno">  491</span>      <span class="keywordflow">return</span> answer != 0;</div>
+<div class="line"><span class="lineno">  492</span>    }</div>
+<div class="line"><span class="lineno">  493</span>    <span class="keywordflow">try</span> {</div>
+<div class="line"><span class="lineno">  494</span>      <span class="keywordflow">return</span> computed(e);</div>
+<div class="line"><span class="lineno">  495</span>    } <span class="keywordflow">catch</span> (<span class="keyword">const</span> gen::mic::RangeError &amp;) {</div>
+<div class="line"><span class="lineno">  496</span>      <span class="keywordflow">return</span> d2 &lt; rc2_;</div>
+<div class="line"><span class="lineno">  497</span>    }</div>
+<div class="line"><span class="lineno">  498</span>  }</div>
+</div><!-- fragment -->
+</div>
+</div>
+<a id="a14d49b6192d623fd900bcf83fd082447" name="a14d49b6192d623fd900bcf83fd082447"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a14d49b6192d623fd900bcf83fd082447">&#9670;&#160;</a></span>stored()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname"><a class="el" href="compiler__compat_8hpp.html#ae5d0f11cf93a39eee040de2265b3c427">SEAMS_NOINLINE</a> <a class="el" href="compiler__compat_8hpp.html#a97f6a4fac4c640c65372654751a38e0a">SEAMS_COLD</a> bool seams::exact::CutoffTest::stored </td>
+          <td>(</td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>i</em></span>, </td>
+        </tr>
+        <tr>
+          <td class="paramkey"></td>
+          <td></td>
+          <td class="paramtype">int</td>          <td class="paramname"><span class="paramname"><em>j</em></span>&#160;) const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00480">480</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  480</span>                                                            {</div>
+<div class="line"><span class="lineno">  481</span>    Expansion e[3];</div>
+<div class="line"><span class="lineno">  482</span>    <span class="keyword">const</span> <span class="keywordtype">int</span> answer = <a class="code hl_function" href="#a028c61c44872a344cc852f6e0df38ace">decide</a>(i, j, e);</div>
+<div class="line"><span class="lineno">  483</span>    <span class="keywordflow">return</span> answer &lt; 0 ? computed(e) : answer != 0;</div>
+<div class="line"><span class="lineno">  484</span>  }</div>
+</div><!-- fragment -->
+</div>
+</div>
+<a id="a7642fb4767edd97dac02c2348d08444e" name="a7642fb4767edd97dac02c2348d08444e"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a7642fb4767edd97dac02c2348d08444e">&#9670;&#160;</a></span>wide()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">double seams::exact::CutoffTest::wide </td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel noexcept">noexcept</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00511">511</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  511</span>{ <span class="keywordflow">return</span> wide_; }</div>
+</div><!-- fragment -->
+</div>
+</div>
+<hr/>The documentation for this class was generated from the following file:<ul>
+<li>src/include/internal/<a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a></li>
+</ul>
+</div><!-- contents -->
+<div class="api-reader" role="group" aria-label="Reading, statistics and citations">
+<a href="https://antics.turtletech.us/share/fa6f4f2e-c673-4eb2-9f53-989dc1b38352" style="display:inline-flex;align-items:center;min-height:44px"><img src="../_static/badges/antics-badge.svg" width="172" height="36" alt="Stats by Antics" loading="lazy"></a>
+<a href="https://scimap.rgoswami.me/reports/seams-core#adoption" style="display:inline-flex;align-items:center;min-height:44px"><img src="../_static/badges/meerkat-badge.svg" width="188" height="36" alt="Tracked with Meerkat" loading="lazy"></a>
+<a href="https://snapper.turtletech.us/community/" style="display:inline-flex;align-items:center;min-height:44px"><img src="../_static/badges/snapper-badge.svg" width="172" height="36" alt="Read with Snapper" loading="lazy"></a>
+<a href="https://scimap.rgoswami.me/reports/seams-core#citation" style="display:inline-flex;align-items:center;min-height:44px"><img src="../_static/badges/ookcite-badge.svg" width="172" height="36" alt="Cite with OokCite" loading="lazy"></a>
+<button type="button" class="sembr-toggle" aria-pressed="false" title="Toggle Snapper semantic line breaks (one sentence per line)">semantic line breaks: <span class="sembr-state">off</span></button>
+</div>
+</div><!-- doc-content -->
+<div id="page-nav" class="page-nav-panel">
+<div id="page-nav-resize-handle"></div>
+<div id="page-nav-tree">
+<div id="page-nav-contents">
+</div><!-- page-nav-contents -->
+</div><!-- page-nav-tree -->
+</div><!-- page-nav -->
+</div><!-- container -->
+<!-- Copyright 2020–2026 Rohit Goswami <rog32@hi.is>
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+     http://www.apache.org/licenses/LICENSE-2.0
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License. -->
+<!-- HTML footer for doxygen >= 1.17 (tested with 1.17.0 and 1.18.0) -->
+<!-- Doxygen already closed #doc-content and #container before this template. -->
+<!-- start footer part -->
+<div id="nav-path" class="navpath"><!-- id is needed for treeview function! -->
+  <ul>
+    <li class="navelem"><a href="namespaceseams.html">seams</a></li><li class="navelem"><a href="namespaceseams_1_1exact.html">exact</a></li><li class="navelem"><a href="classseams_1_1exact_1_1CutoffTest.html">CutoffTest</a></li>
+    <li class="footer">Generated by <a href="https://www.doxygen.org/index.html"><img class="footer" src="doxygen.svg" width="104" height="31" alt="doxygen"/></a> 1.18.0 </li>
+  </ul>
+</div>
+<div class="doxyyoda-attrib" role="contentinfo">
+  <span class="doxyyoda-attrib__item">
+    <span>Generated by <a href="https://www.doxygen.org/index.html">Doxygen 1.18.0</a></span>
+  </span>
+  <span class="doxyyoda-attrib__item">
+    <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7,20H4V4h3V20z M14,20h-3V12h3V20z M21,20h-3V8h3V20z"/></svg>
+    <span>Analytics by <a href="https://antics.turtletech.us/" target="_blank" rel="noopener noreferrer">Antics</a></span>
+  </span>
+  <span class="doxyyoda-attrib__item">
+    <span>provided by</span>
+    <span class="doxyyoda-attrib__brand">
+      <svg xmlns="http://www.w3.org/2000/svg" width="1.4em" height="1.4em" viewBox="0 0 64 64" aria-hidden="true"><g fill-rule="evenodd"><ellipse cx="32" cy="11" fill="#80D25B" rx="7" ry="9"/><path fill="#80D25B" d="M20.3,46c0,0-3.2,9.9.3,13.8c3.5,3.9 6.1,3.4 6.1-6C26.8,44.3 20.3,46 20.3,46Z"/><path fill="#80D25B" d="M38.3,46c0,0-3.2,9.9.4,13.8c3.5,3.9 6.1,3.4 6.1-6C44.8,44.3 38.3,46 38.3,46Z" transform="matrix(-1 0 0 1 81.8 0)"/><path fill="#80D25B" d="M20.6,21.2c0,0-6.7-5.8-10.5-5.2C6.2,16.7 6,22.2 6,24c0,1.8 1.8,13.3 3.8,12.5c2-0.8 4-8.5 4-8.5c1.9,2.3 4.8,2.5 4.8,2.5L20.6,21.2Z"/><path fill="#80D25B" d="M57.6,21.2c0,0-6.6-5.8-10.5-5.2C43.2,16.7 43,22.2 43,24c0,1.8 1.8,13.3 3.8,12.5c2-0.8 4-8.5 4-8.5c1.9,2.3 4.8,2.5 4.8,2.5L57.6,21.2Z" transform="matrix(-1 0 0 1 100.623 0)"/><path fill="#BD7575" stroke="#595959" stroke-linecap="round" stroke-width="2" d="M32,53C40.8,53 48,44.5 48,34C48,23.5 46.7,17 32,17C17.3,17 16,23.5 16,34C16,44.5 23.2,53 32,53Z"/><polygon fill="#BD7575" stroke="#595959" stroke-linecap="round" stroke-width="2" points="32 22 38.9 26 38.9 34 32 38 25.1 34 25.1 26"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M30,8C28.9,8 28,8.9 28,10"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M36,8C34.9,8 34,8.9 34,10" transform="matrix(-1 0 0 1 70 0)"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M32.1,38.2L32.1,52.4M32,21.7L32,17M25.2,26L17.7,23.1M25.1,34.2L16.8,38.9"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M46.2,26L38.7,23.1" transform="matrix(-1 0 0 1 84.951 0)"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M47.1,34.2L38.8,38.9" transform="matrix(-1 0 0 1 85.891 0)"/></g></svg>
+      <a href="https://turtletech.us/" target="_blank" rel="noopener noreferrer">TurtleTech ehf</a>
+    </span>
+  </span>
+</div>
+</div><!-- close .grid-contents (opened in header.html) -->
+</body>
+</html>

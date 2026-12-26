@@ -1,0 +1,564 @@
+<!-- Copyright 2020–2026 Rohit Goswami <rog32@hi.is>
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+     http://www.apache.org/licenses/LICENSE-2.0
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License. -->
+<!-- HTML header for doxygen >= 1.17 (tested with 1.17.0 and 1.18.0) -->
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="generator" content="Doxygen 1.18.0"/>
+<title>seams-core: seams::exact::Lattice Struct Reference</title>
+<link href="tabs.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="dynsections.js"></script>
+<script type="text/javascript" src="codefolding.js"></script>
+<link href="navtree.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="navtreedata.js"></script>
+<script type="text/javascript" src="navtree.js"></script>
+<script type="text/javascript" src="cookie.js"></script>
+<link href="search/search.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="search/searchdata.js"></script>
+<script type="text/javascript" src="search/search.js"></script>
+<script type="text/javascript">
+window.MathJax = {
+  options: {
+    ignoreHtmlClass: 'tex2jax_ignore',
+    processHtmlClass: 'tex2jax_process'
+  }
+};
+</script>
+<script type="text/javascript" id="MathJax-script" async="async" src="../_static/dseams/mathjax/es5/tex-chtml.js"></script>
+<script type="text/javascript" src="darkmode_toggle.js"></script>
+<!-- Antics analytics -->
+<script defer src="https://antics-api.turtletech.us/antics.js" data-token="6d5b9864e87d42bebc7049859f9515d0" data-errors="true"></script>
+<script defer src="https://snapper.turtletech.us/sembr.js" data-sembr-engine="wasm"></script>
+<style>
+  html:not([data-sembr]) .sembr-toggle { display: none; }
+  .api-reader {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: .5rem 1rem;
+    padding: 1rem;
+  }
+  .api-reader img { max-width: 100%; height: auto; }
+  .api-reader .sembr-toggle { min-height: 44px; max-width: 100%; }
+</style>
+<script>window.antics=window.antics||{event:function(){}};document.addEventListener("click",function(e){var a=e.target.closest("a");if(a&&a.hostname!==location.hostname)antics.event("Outbound Link",{url:a.href});});</script>
+<!-- doxyYoda owns presentation; stock doxygen.css is not linked (theme SCSS covers Doxygen classes). -->
+<link href="doxyYoda.min.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript">
+/* doxyYoda theme boot: apply stored or OS preference before first paint */
+(function () {
+  try {
+    var stored = localStorage.getItem("doxyYoda-theme");
+    var root = document.documentElement;
+    if (stored === "dark") {
+      root.classList.add("dark");
+      root.classList.add("dark-mode");
+    } else if (stored === "light") {
+      root.classList.add("light");
+    } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+      root.classList.add("dark");
+      root.classList.add("dark-mode");
+    }
+  } catch (e) { /* private mode */ }
+})();
+</script>
+<meta name="description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<link rel="canonical" href="https://docs.dseams.info/api-cpp/structseams_1_1exact_1_1lattice">
+<meta property="og:title" content="seams-core: seams::exact::Lattice Struct Reference">
+<meta property="og:description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<meta property="og:image" content="https://dseams.info/images/og-card.png">
+<meta property="og:url" content="https://docs.dseams.info/api-cpp/structseams_1_1exact_1_1lattice">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="seams-core: seams::exact::Lattice Struct Reference">
+<meta name="twitter:description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<meta name="twitter:image" content="https://dseams.info/images/og-card.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","@id":"https://docs.dseams.info/#application","name":"d-SEAMS","description":"Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.","applicationCategory":"ScientificApplication","operatingSystem":"Linux, macOS","url":"https://docs.dseams.info/","softwareVersion":"2.20.4","license":"https://spdx.org/licenses/GPL-3.0-or-later.html","citation":"https://doi.org/10.1021/acs.jcim.0c00031"},{"@type":"SoftwareSourceCode","@id":"https://github.com/d-SEAMS/seams-core#source","name":"seams-core","codeRepository":"https://github.com/d-SEAMS/seams-core","programmingLanguage":["C++","C","Python"],"license":"https://spdx.org/licenses/GPL-3.0-or-later.html","citation":"https://doi.org/10.1021/acs.jcim.0c00031"}]}</script>
+</head>
+<body>
+<div class="grid-contents">
+<div id="top"><!-- do not remove this div, it is closed by doxygen! -->
+<nav class="title_area" aria-label="Project">
+<div class="title_area__start"></div>
+<div class="title_area__center">
+<span class="project_info">seams-core v2.20.4</span>
+<span class="project_brief">libyodaLib, the C++ engine of d-SEAMS</span>
+</div>
+<div class="title_area__end">
+<button type="button" class="dark-mode-toggle" id="darkModeToggle" title="Toggle dark mode" aria-label="Toggle dark mode" aria-pressed="false">&#9790;</button>
+</div>
+</nav>
+<!-- end header part -->
+<script type="text/javascript">
+/* doxyYoda interactive: foldable fragments, copy buttons, dark-mode toggle */
+document.addEventListener("DOMContentLoaded", function () {
+  function prefersDark() {
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+  function isDarkMode() {
+    var root = document.documentElement;
+    if (root.classList.contains("dark") || root.classList.contains("dark-mode")) return true;
+    if (root.classList.contains("light")) return false;
+    return prefersDark();
+  }
+  // Optional folding: wrap .fragment in open <details class="code-details">.
+  // Skip fragments already inside details and native Doxygen .foldopen listings.
+  document.querySelectorAll(".fragment").forEach(function (frag) {
+    if (frag.closest("details.code-details")) return;
+    if (frag.querySelector(".foldopen")) return;
+    var details = document.createElement("details");
+    details.className = "code-details";
+    details.open = true;
+    var summary = document.createElement("summary");
+    summary.textContent = "Code";
+    frag.parentNode.insertBefore(details, frag);
+    details.appendChild(summary);
+    details.appendChild(frag);
+  });
+  // Copy-to-clipboard on div.fragment (themed .copy-btn only)
+  document.querySelectorAll("div.fragment").forEach(function (frag) {
+    if (frag.querySelector(".copy-btn")) return;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "copy-btn";
+    btn.textContent = "Copy";
+    btn.setAttribute("aria-label", "Copy code");
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      var clone = frag.cloneNode(true);
+      var extra = clone.querySelector(".copy-btn");
+      if (extra) extra.remove();
+      var lines = clone.querySelectorAll(".line");
+      var text = lines.length
+        ? Array.prototype.map.call(lines, function (l) { return l.textContent; }).join("\n")
+        : clone.textContent;
+      var done = function () {
+        btn.textContent = "Copied!";
+        setTimeout(function () { btn.textContent = "Copy"; }, 2000);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(function () {
+          /* ignore */
+        });
+      }
+    });
+    frag.appendChild(btn);
+  });
+  // Dark mode toggle
+  var toggle = document.getElementById("darkModeToggle");
+  if (toggle) {
+    function updateIcon() {
+      var dark = isDarkMode();
+      toggle.innerHTML = dark ? "&#9788;" : "&#9790;";
+      toggle.setAttribute("aria-pressed", dark ? "true" : "false");
+    }
+    updateIcon();
+    toggle.addEventListener("click", function () {
+      var root = document.documentElement;
+      var nextDark = !isDarkMode();
+      root.classList.toggle("dark", nextDark);
+      root.classList.toggle("dark-mode", nextDark);
+      root.classList.toggle("light", !nextDark);
+      try {
+        localStorage.setItem("doxyYoda-theme", nextDark ? "dark" : "light");
+      } catch (e) { /* private mode */ }
+      updateIcon();
+    });
+  }
+});
+</script>
+<!-- Generated by Doxygen 1.18.0 -->
+<script type="text/javascript">
+let searchBox = new SearchBox("searchBox", "search/",'.html');
+</script>
+<script type="text/javascript">
+document.addEventListener('DOMContentLoaded', codefold.init);
+</script>
+<script type="application/json" id="doxygen-config">
+{
+  "relPath": "",
+  "generateTreeView": true,
+  "searchEngine": true,
+  "serverBasedSearch": false,
+  "disableIndex": false,
+  "dynamicMenus": true,
+  "fullSidebar": false
+}
+</script>
+<script type="text/javascript" src="menudata.js"></script>
+<script type="text/javascript" src="menu.js"></script>
+<div id="main-nav-mobile">
+<div class="sm sm-dox"><input id="main-menu-state" type="checkbox"/>
+<label class="main-menu-btn" for="main-menu-state">
+<span class="main-menu-btn-icon"></span> Toggle main menu visibility</label>
+<span id="searchBoxPos1"></span>
+</div>
+</div><!-- main-nav-mobile -->
+<div id="main-nav">
+  <ul class="sm sm-dox" id="main-menu">
+    <li id="searchBoxPos2">
+        <div id="MSearchBox" class="MSearchBoxInactive">
+        <span class="left">
+          <span id="MSearchSelect" class="search-icon"><span class="search-icon-dropdown"></span></span>
+          <input type="text" id="MSearchField" value="" placeholder="Search" accesskey="S"/>
+          </span><span class="right">
+            <a id="MSearchClose" href="javascript:searchBox.CloseResultsWindow()"><div id="MSearchCloseImg" class="close-icon"></div></a>
+          </span>
+        </div>
+    </li>
+  </ul>
+</div><!-- main-nav -->
+</div><!-- top -->
+<div id="side-nav" class="ui-resizable side-nav-resizable">
+  <div id="nav-tree">
+    <div id="nav-tree-contents">
+      <div id="nav-sync" class="sync"></div>
+    </div>
+  </div>
+  <div id="splitbar" class="ui-resizable-handle">
+  </div>
+</div>
+<script type="text/javascript">
+document.addEventListener('DOMContentLoaded',() => { initNavTree('structseams_1_1exact_1_1Lattice.html','','structseams_1_1exact_1_1Lattice-members'); });
+</script>
+<div id="container">
+<div id="doc-content">
+<!-- window showing the filter options -->
+<div id="MSearchSelectWindow">
+</div>
+
+<!-- iframe showing the search results (closed by default) -->
+<div id="MSearchResultsWindow">
+<div id="MSearchResults">
+<div class="SRPage">
+<div id="SRIndex">
+<div id="SRResults"></div>
+<div class="SRStatus" id="Loading">Loading...</div>
+<div class="SRStatus" id="Searching">Searching...</div>
+<div class="SRStatus" id="NoMatches">No Matches</div>
+</div>
+</div>
+</div>
+</div>
+
+<div class="header">
+  <div class="headertitle"><div class="title">seams::exact::Lattice Struct Reference</div></div>
+</div><!--header-->
+<div class="contents">
+
+<p><code>#include &lt;<a class="el" href="exact__predicate_8hpp_source.html">src/include/internal/exact_predicate.hpp</a>&gt;</code></p>
+<table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 id="header-pub-methods" class="groupheader"><a id="pub-methods" name="pub-methods"></a>
+Public Member Functions</h2></td></tr>
+<tr class="memitem:abada99dba95ccc7e32da3bf87fe2d52c" id="r_abada99dba95ccc7e32da3bf87fe2d52c"><td class="memItemLeft">bool&#160;</td><td class="memItemRight"><a class="el" href="#abada99dba95ccc7e32da3bf87fe2d52c">tilted</a> () const noexcept</td></tr>
+<tr class="memitem:af1fa4a229146c0c6ac93a5fd651cf4f4" id="r_af1fa4a229146c0c6ac93a5fd651cf4f4"><td class="memItemLeft">bool&#160;</td><td class="memItemRight"><a class="el" href="#af1fa4a229146c0c6ac93a5fd651cf4f4">finite</a> () const noexcept</td></tr>
+<tr class="memitem:a8c5b0f9301733a251ad8f178d51e39f0" id="r_a8c5b0f9301733a251ad8f178d51e39f0"><td class="memItemLeft">double&#160;</td><td class="memItemRight"><a class="el" href="#a8c5b0f9301733a251ad8f178d51e39f0">longest</a> () const noexcept</td></tr>
+<tr class="memitem:a059c19a2e1f8f6fdf785cb3ae0a62f80" id="r_a059c19a2e1f8f6fdf785cb3ae0a62f80"><td class="memItemLeft">double&#160;</td><td class="memItemRight"><a class="el" href="#a059c19a2e1f8f6fdf785cb3ae0a62f80">skew</a> () const noexcept</td></tr>
+</table><table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 id="header-pub-attribs" class="groupheader"><a id="pub-attribs" name="pub-attribs"></a>
+Public Attributes</h2></td></tr>
+<tr class="memitem:a228d2dd8f52c19474d0beb77bad8be31" id="r_a228d2dd8f52c19474d0beb77bad8be31"><td class="memItemLeft">double&#160;</td><td class="memItemRight"><a class="el" href="#a228d2dd8f52c19474d0beb77bad8be31">lx</a> = 0.0</td></tr>
+<tr class="memitem:a35d03a6a8421e1489784d071c8fba6a6" id="r_a35d03a6a8421e1489784d071c8fba6a6"><td class="memItemLeft">double&#160;</td><td class="memItemRight"><a class="el" href="#a35d03a6a8421e1489784d071c8fba6a6">ly</a> = 0.0</td></tr>
+<tr class="memitem:ace32eea65e2352eb3cf246e50364646d" id="r_ace32eea65e2352eb3cf246e50364646d"><td class="memItemLeft">double&#160;</td><td class="memItemRight"><a class="el" href="#ace32eea65e2352eb3cf246e50364646d">lz</a> = 0.0</td></tr>
+<tr class="memitem:a850e367a863847c206199b34e13cc13b" id="r_a850e367a863847c206199b34e13cc13b"><td class="memItemLeft">double&#160;</td><td class="memItemRight"><a class="el" href="#a850e367a863847c206199b34e13cc13b">xy</a> = 0.0</td></tr>
+<tr class="memitem:ac94ce5d6899e0d42b8c72b6ad5695c15" id="r_ac94ce5d6899e0d42b8c72b6ad5695c15"><td class="memItemLeft">double&#160;</td><td class="memItemRight"><a class="el" href="#ac94ce5d6899e0d42b8c72b6ad5695c15">xz</a> = 0.0</td></tr>
+<tr class="memitem:a9acacd8ae67416b18402ef272f40fe6f" id="r_a9acacd8ae67416b18402ef272f40fe6f"><td class="memItemLeft">double&#160;</td><td class="memItemRight"><a class="el" href="#a9acacd8ae67416b18402ef272f40fe6f">yz</a> = 0.0</td></tr>
+</table>
+<a name="details" id="details"></a><h2 id="header-details" class="groupheader">Detailed Description</h2>
+<div class="textblock">
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00243">243</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+</div><a name="doc-func-members" id="doc-func-members"></a><h2 id="header-doc-func-members" class="groupheader">Member Function Documentation</h2>
+<a id="af1fa4a229146c0c6ac93a5fd651cf4f4" name="af1fa4a229146c0c6ac93a5fd651cf4f4"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#af1fa4a229146c0c6ac93a5fd651cf4f4">&#9670;&#160;</a></span>finite()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool seams::exact::Lattice::finite </td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel noexcept">noexcept</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00253">253</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  253</span>                               {</div>
+<div class="line"><span class="lineno">  254</span>    <span class="keywordflow">return</span> std::isfinite(<a class="code hl_variable" href="#a228d2dd8f52c19474d0beb77bad8be31">lx</a>) &amp;&amp; std::isfinite(<a class="code hl_variable" href="#a35d03a6a8421e1489784d071c8fba6a6">ly</a>) &amp;&amp; std::isfinite(<a class="code hl_variable" href="#ace32eea65e2352eb3cf246e50364646d">lz</a>) &amp;&amp;</div>
+<div class="line"><span class="lineno">  255</span>           std::isfinite(<a class="code hl_variable" href="#a850e367a863847c206199b34e13cc13b">xy</a>) &amp;&amp; std::isfinite(<a class="code hl_variable" href="#ac94ce5d6899e0d42b8c72b6ad5695c15">xz</a>) &amp;&amp; std::isfinite(<a class="code hl_variable" href="#a9acacd8ae67416b18402ef272f40fe6f">yz</a>);</div>
+<div class="line"><span class="lineno">  256</span>  }</div>
+<div class="ttc" id="astructseams_1_1exact_1_1Lattice_html_a228d2dd8f52c19474d0beb77bad8be31"><div class="ttname"><a href="#a228d2dd8f52c19474d0beb77bad8be31">seams::exact::Lattice::lx</a></div><div class="ttdeci">double lx</div><div class="ttdef"><b>Definition</b> <a href="exact__predicate_8hpp_source.html#l00244">exact_predicate.hpp:244</a></div></div>
+<div class="ttc" id="astructseams_1_1exact_1_1Lattice_html_a35d03a6a8421e1489784d071c8fba6a6"><div class="ttname"><a href="#a35d03a6a8421e1489784d071c8fba6a6">seams::exact::Lattice::ly</a></div><div class="ttdeci">double ly</div><div class="ttdef"><b>Definition</b> <a href="exact__predicate_8hpp_source.html#l00245">exact_predicate.hpp:245</a></div></div>
+<div class="ttc" id="astructseams_1_1exact_1_1Lattice_html_a850e367a863847c206199b34e13cc13b"><div class="ttname"><a href="#a850e367a863847c206199b34e13cc13b">seams::exact::Lattice::xy</a></div><div class="ttdeci">double xy</div><div class="ttdef"><b>Definition</b> <a href="exact__predicate_8hpp_source.html#l00247">exact_predicate.hpp:247</a></div></div>
+<div class="ttc" id="astructseams_1_1exact_1_1Lattice_html_a9acacd8ae67416b18402ef272f40fe6f"><div class="ttname"><a href="#a9acacd8ae67416b18402ef272f40fe6f">seams::exact::Lattice::yz</a></div><div class="ttdeci">double yz</div><div class="ttdef"><b>Definition</b> <a href="exact__predicate_8hpp_source.html#l00249">exact_predicate.hpp:249</a></div></div>
+<div class="ttc" id="astructseams_1_1exact_1_1Lattice_html_ac94ce5d6899e0d42b8c72b6ad5695c15"><div class="ttname"><a href="#ac94ce5d6899e0d42b8c72b6ad5695c15">seams::exact::Lattice::xz</a></div><div class="ttdeci">double xz</div><div class="ttdef"><b>Definition</b> <a href="exact__predicate_8hpp_source.html#l00248">exact_predicate.hpp:248</a></div></div>
+<div class="ttc" id="astructseams_1_1exact_1_1Lattice_html_ace32eea65e2352eb3cf246e50364646d"><div class="ttname"><a href="#ace32eea65e2352eb3cf246e50364646d">seams::exact::Lattice::lz</a></div><div class="ttdeci">double lz</div><div class="ttdef"><b>Definition</b> <a href="exact__predicate_8hpp_source.html#l00246">exact_predicate.hpp:246</a></div></div>
+</div><!-- fragment -->
+</div>
+</div>
+<a id="a8c5b0f9301733a251ad8f178d51e39f0" name="a8c5b0f9301733a251ad8f178d51e39f0"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a8c5b0f9301733a251ad8f178d51e39f0">&#9670;&#160;</a></span>longest()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">double seams::exact::Lattice::longest </td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel noexcept">noexcept</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00258">258</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  258</span>                                  {</div>
+<div class="line"><span class="lineno">  259</span>    <span class="keywordflow">return</span> std::max({<a class="code hl_variable" href="#a228d2dd8f52c19474d0beb77bad8be31">lx</a>, <a class="code hl_variable" href="#a35d03a6a8421e1489784d071c8fba6a6">ly</a>, <a class="code hl_variable" href="#ace32eea65e2352eb3cf246e50364646d">lz</a>, std::fabs(<a class="code hl_variable" href="#a850e367a863847c206199b34e13cc13b">xy</a>), std::fabs(<a class="code hl_variable" href="#ac94ce5d6899e0d42b8c72b6ad5695c15">xz</a>), std::fabs(<a class="code hl_variable" href="#a9acacd8ae67416b18402ef272f40fe6f">yz</a>)});</div>
+<div class="line"><span class="lineno">  260</span>  }</div>
+</div><!-- fragment -->
+</div>
+</div>
+<a id="a059c19a2e1f8f6fdf785cb3ae0a62f80" name="a059c19a2e1f8f6fdf785cb3ae0a62f80"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a059c19a2e1f8f6fdf785cb3ae0a62f80">&#9670;&#160;</a></span>skew()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">double seams::exact::Lattice::skew </td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel noexcept">noexcept</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00265">265</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  265</span>                               {</div>
+<div class="line"><span class="lineno">  266</span>    <span class="keyword">const</span> <span class="keywordtype">double</span> b = <a class="code hl_variable" href="#a35d03a6a8421e1489784d071c8fba6a6">ly</a> &gt; 0.0 ? std::fabs(<a class="code hl_variable" href="#a850e367a863847c206199b34e13cc13b">xy</a>) / <a class="code hl_variable" href="#a35d03a6a8421e1489784d071c8fba6a6">ly</a> : 0.0;</div>
+<div class="line"><span class="lineno">  267</span>    <span class="keyword">const</span> <span class="keywordtype">double</span> c = <a class="code hl_variable" href="#ace32eea65e2352eb3cf246e50364646d">lz</a> &gt; 0.0 ? (std::fabs(<a class="code hl_variable" href="#ac94ce5d6899e0d42b8c72b6ad5695c15">xz</a>) + std::fabs(<a class="code hl_variable" href="#a9acacd8ae67416b18402ef272f40fe6f">yz</a>)) / <a class="code hl_variable" href="#ace32eea65e2352eb3cf246e50364646d">lz</a> : 0.0;</div>
+<div class="line"><span class="lineno">  268</span>    <span class="keywordflow">return</span> (1.0 + b) * (1.0 + c);</div>
+<div class="line"><span class="lineno">  269</span>  }</div>
+</div><!-- fragment -->
+</div>
+</div>
+<a id="abada99dba95ccc7e32da3bf87fe2d52c" name="abada99dba95ccc7e32da3bf87fe2d52c"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#abada99dba95ccc7e32da3bf87fe2d52c">&#9670;&#160;</a></span>tilted()</h2>
+
+<div class="memitem">
+<div class="memproto">
+<table class="mlabels">
+  <tr>
+  <td class="mlabels-left">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool seams::exact::Lattice::tilted </td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td> const</td>
+        </tr>
+      </table>
+  </td>
+  <td class="mlabels-right">
+<span class="mlabels"><span class="mlabel inline">inline</span><span class="mlabel noexcept">noexcept</span></span>  </td>
+  </tr>
+</table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00251">251</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  251</span>{ <span class="keywordflow">return</span> <a class="code hl_variable" href="#a850e367a863847c206199b34e13cc13b">xy</a> != 0.0 || <a class="code hl_variable" href="#ac94ce5d6899e0d42b8c72b6ad5695c15">xz</a> != 0.0 || <a class="code hl_variable" href="#a9acacd8ae67416b18402ef272f40fe6f">yz</a> != 0.0; }</div>
+</div><!-- fragment -->
+</div>
+</div>
+<a name="doc-variable-members" id="doc-variable-members"></a><h2 id="header-doc-variable-members" class="groupheader">Member Data Documentation</h2>
+<a id="a228d2dd8f52c19474d0beb77bad8be31" name="a228d2dd8f52c19474d0beb77bad8be31"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a228d2dd8f52c19474d0beb77bad8be31">&#9670;&#160;</a></span>lx</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">double seams::exact::Lattice::lx = 0.0</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00244">244</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+
+</div>
+</div>
+<a id="a35d03a6a8421e1489784d071c8fba6a6" name="a35d03a6a8421e1489784d071c8fba6a6"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a35d03a6a8421e1489784d071c8fba6a6">&#9670;&#160;</a></span>ly</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">double seams::exact::Lattice::ly = 0.0</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00245">245</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+
+</div>
+</div>
+<a id="ace32eea65e2352eb3cf246e50364646d" name="ace32eea65e2352eb3cf246e50364646d"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ace32eea65e2352eb3cf246e50364646d">&#9670;&#160;</a></span>lz</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">double seams::exact::Lattice::lz = 0.0</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00246">246</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+
+</div>
+</div>
+<a id="a850e367a863847c206199b34e13cc13b" name="a850e367a863847c206199b34e13cc13b"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a850e367a863847c206199b34e13cc13b">&#9670;&#160;</a></span>xy</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">double seams::exact::Lattice::xy = 0.0</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00247">247</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+
+</div>
+</div>
+<a id="ac94ce5d6899e0d42b8c72b6ad5695c15" name="ac94ce5d6899e0d42b8c72b6ad5695c15"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ac94ce5d6899e0d42b8c72b6ad5695c15">&#9670;&#160;</a></span>xz</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">double seams::exact::Lattice::xz = 0.0</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00248">248</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+
+</div>
+</div>
+<a id="a9acacd8ae67416b18402ef272f40fe6f" name="a9acacd8ae67416b18402ef272f40fe6f"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a9acacd8ae67416b18402ef272f40fe6f">&#9670;&#160;</a></span>yz</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">double seams::exact::Lattice::yz = 0.0</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p class="definition">Definition at line <a class="el" href="exact__predicate_8hpp_source.html#l00249">249</a> of file <a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a>.</p>
+
+</div>
+</div>
+<hr/>The documentation for this struct was generated from the following file:<ul>
+<li>src/include/internal/<a class="el" href="exact__predicate_8hpp_source.html">exact_predicate.hpp</a></li>
+</ul>
+</div><!-- contents -->
+<div class="api-reader" role="group" aria-label="Reading, statistics and citations">
+<a href="https://antics.turtletech.us/share/fa6f4f2e-c673-4eb2-9f53-989dc1b38352" style="display:inline-flex;align-items:center;min-height:44px"><img src="../_static/badges/antics-badge.svg" width="172" height="36" alt="Stats by Antics" loading="lazy"></a>
+<a href="https://scimap.rgoswami.me/reports/seams-core#adoption" style="display:inline-flex;align-items:center;min-height:44px"><img src="../_static/badges/meerkat-badge.svg" width="188" height="36" alt="Tracked with Meerkat" loading="lazy"></a>
+<a href="https://snapper.turtletech.us/community/" style="display:inline-flex;align-items:center;min-height:44px"><img src="../_static/badges/snapper-badge.svg" width="172" height="36" alt="Read with Snapper" loading="lazy"></a>
+<a href="https://scimap.rgoswami.me/reports/seams-core#citation" style="display:inline-flex;align-items:center;min-height:44px"><img src="../_static/badges/ookcite-badge.svg" width="172" height="36" alt="Cite with OokCite" loading="lazy"></a>
+<button type="button" class="sembr-toggle" aria-pressed="false" title="Toggle Snapper semantic line breaks (one sentence per line)">semantic line breaks: <span class="sembr-state">off</span></button>
+</div>
+</div><!-- doc-content -->
+<div id="page-nav" class="page-nav-panel">
+<div id="page-nav-resize-handle"></div>
+<div id="page-nav-tree">
+<div id="page-nav-contents">
+</div><!-- page-nav-contents -->
+</div><!-- page-nav-tree -->
+</div><!-- page-nav -->
+</div><!-- container -->
+<!-- Copyright 2020–2026 Rohit Goswami <rog32@hi.is>
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+     http://www.apache.org/licenses/LICENSE-2.0
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License. -->
+<!-- HTML footer for doxygen >= 1.17 (tested with 1.17.0 and 1.18.0) -->
+<!-- Doxygen already closed #doc-content and #container before this template. -->
+<!-- start footer part -->
+<div id="nav-path" class="navpath"><!-- id is needed for treeview function! -->
+  <ul>
+    <li class="navelem"><a href="namespaceseams.html">seams</a></li><li class="navelem"><a href="namespaceseams_1_1exact.html">exact</a></li><li class="navelem"><a href="structseams_1_1exact_1_1Lattice.html">Lattice</a></li>
+    <li class="footer">Generated by <a href="https://www.doxygen.org/index.html"><img class="footer" src="doxygen.svg" width="104" height="31" alt="doxygen"/></a> 1.18.0 </li>
+  </ul>
+</div>
+<div class="doxyyoda-attrib" role="contentinfo">
+  <span class="doxyyoda-attrib__item">
+    <span>Generated by <a href="https://www.doxygen.org/index.html">Doxygen 1.18.0</a></span>
+  </span>
+  <span class="doxyyoda-attrib__item">
+    <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7,20H4V4h3V20z M14,20h-3V12h3V20z M21,20h-3V8h3V20z"/></svg>
+    <span>Analytics by <a href="https://antics.turtletech.us/" target="_blank" rel="noopener noreferrer">Antics</a></span>
+  </span>
+  <span class="doxyyoda-attrib__item">
+    <span>provided by</span>
+    <span class="doxyyoda-attrib__brand">
+      <svg xmlns="http://www.w3.org/2000/svg" width="1.4em" height="1.4em" viewBox="0 0 64 64" aria-hidden="true"><g fill-rule="evenodd"><ellipse cx="32" cy="11" fill="#80D25B" rx="7" ry="9"/><path fill="#80D25B" d="M20.3,46c0,0-3.2,9.9.3,13.8c3.5,3.9 6.1,3.4 6.1-6C26.8,44.3 20.3,46 20.3,46Z"/><path fill="#80D25B" d="M38.3,46c0,0-3.2,9.9.4,13.8c3.5,3.9 6.1,3.4 6.1-6C44.8,44.3 38.3,46 38.3,46Z" transform="matrix(-1 0 0 1 81.8 0)"/><path fill="#80D25B" d="M20.6,21.2c0,0-6.7-5.8-10.5-5.2C6.2,16.7 6,22.2 6,24c0,1.8 1.8,13.3 3.8,12.5c2-0.8 4-8.5 4-8.5c1.9,2.3 4.8,2.5 4.8,2.5L20.6,21.2Z"/><path fill="#80D25B" d="M57.6,21.2c0,0-6.6-5.8-10.5-5.2C43.2,16.7 43,22.2 43,24c0,1.8 1.8,13.3 3.8,12.5c2-0.8 4-8.5 4-8.5c1.9,2.3 4.8,2.5 4.8,2.5L57.6,21.2Z" transform="matrix(-1 0 0 1 100.623 0)"/><path fill="#BD7575" stroke="#595959" stroke-linecap="round" stroke-width="2" d="M32,53C40.8,53 48,44.5 48,34C48,23.5 46.7,17 32,17C17.3,17 16,23.5 16,34C16,44.5 23.2,53 32,53Z"/><polygon fill="#BD7575" stroke="#595959" stroke-linecap="round" stroke-width="2" points="32 22 38.9 26 38.9 34 32 38 25.1 34 25.1 26"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M30,8C28.9,8 28,8.9 28,10"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M36,8C34.9,8 34,8.9 34,10" transform="matrix(-1 0 0 1 70 0)"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M32.1,38.2L32.1,52.4M32,21.7L32,17M25.2,26L17.7,23.1M25.1,34.2L16.8,38.9"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M46.2,26L38.7,23.1" transform="matrix(-1 0 0 1 84.951 0)"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M47.1,34.2L38.8,38.9" transform="matrix(-1 0 0 1 85.891 0)"/></g></svg>
+      <a href="https://turtletech.us/" target="_blank" rel="noopener noreferrer">TurtleTech ehf</a>
+    </span>
+  </span>
+</div>
+</div><!-- close .grid-contents (opened in header.html) -->
+</body>
+</html>
