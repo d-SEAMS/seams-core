@@ -1214,6 +1214,12 @@ test('trajectory_python', find_program('python3'),
   depends: [seams_api_lib],
   timeout: 180)
 
+# What the tests write below the temporary directory goes with their process.
+# The program forks, which is POSIX.
+if host_machine.system() != 'windows'
+  test('fresh_temp', executable('test_fresh_temp', 'test_fresh_temp.cpp'))
+endif
+
 # shared_module is a Mach-O bundle on Darwin, and DYLD_INSERT_LIBRARIES
 # loads only a dylib. LD_PRELOAD takes the module as built.
 if host_machine.system() == 'darwin'
