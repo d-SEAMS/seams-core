@@ -538,6 +538,13 @@ executable('bench_ozaki', 'bench_ozaki.cpp',
   include_directories: _incdirs,
   build_rpath: '$ORIGIN/../src')
 
+executable('bench_bond_team', 'bench_bond_team.cpp',
+  dependencies: [yds_dep],
+  cpp_args: _args,
+  link_args: _test_link_args,
+  include_directories: _incdirs,
+  build_rpath: '$ORIGIN/../src')
+
 if mpi_found
   _mpiexec = find_program('mpiexec', required: false)
   if _mpiexec.found()
