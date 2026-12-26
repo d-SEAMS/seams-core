@@ -869,6 +869,51 @@ TEST_CASE("every list holds the pairs within rounding of the cutoff", "[exact_cu
   }
 }
 
+TEST_CASE("a frame has the same rows at any scale", "[exact_cutoff]") {
+  // A power of two scales a frame without rounding. The areas of the faces and
+  // the volume leave the range of a double where the lengths are well in it.
+  const double rc = 1.3;
+  constexpr int kPairs = 60;
+  std::mt19937_64 rng(34);
+  for (const Cell &cell : {Cell{{9.0, 8.0, 10.0}}, Cell{{9.0, 8.0, 10.0}, {3.1, -2.7, 4.4}}}) {
+    const auto points = pairsAtCutoff(cell, rc, kPairs, 3.0, rng);
+    const Cloud unit = cloudOf(cell, points);
+    const gen::FracBox box = gen::makeFracBox(unit);
+    const Rows want = exactRows(unit, rc);
+    CHECK(listedPairs(want) > 0);
+    CHECK(listedPairs(want) < kPairs);
+    std::vector<int> all(points.size());
+    std::iota(all.begin(), all.end(), 0);
+    for (const int k : {-480, -330, -272, -265, -100, 100, 256, 330, 479}) {
+      INFO("tilt " << cell.tilt[0] << ", scale 2^" << k);
+      const auto scaled = [k](Vec r) {
+        for (double &x : r) {
+          x = std::ldexp(x, k);
+        }
+        return r;
+      };
+      std::vector<Vec> there(points.size());
+      std::transform(points.begin(), points.end(), there.begin(), scaled);
+      const Cloud cloud = cloudOf({scaled(cell.edge), scaled(cell.tilt)}, there);
+      const gen::FracBox same = gen::makeFracBox(cloud);
+      const Vec width = scaled({box.wx, box.wy, box.wz});
+      CHECK(std::abs(same.wx / width[0] - 1.0) < 1e-15);
+      CHECK(std::abs(same.wy / width[1] - 1.0) < 1e-15);
+      CHECK(same.wz == width[2]);
+      const double cutoff = std::ldexp(rc, k);
+      for (const Run &run : kRuns) {
+        const Setting setting(run);
+        INFO("threads " << run.threads << ", vector kernels " << run.simd);
+        checkWalks(cloud, cutoff, want);
+      }
+      checkSkin(cloud, cutoff, want);
+      Rows rows;
+      REQUIRE(nneigh::cellListRowsThreaded(cloud, all, cutoff, rows));
+      CHECK(difference(rows, want) == "");
+    }
+  }
+}
+
 TEST_CASE("points far from the box have the rows of their images in it", "[exact_cutoff]") {
   // Multiples of 2^-10 in a cell of edge 8, so a shift by 2^38 cells is exact
   // and the far points hold the pairs of the near ones.

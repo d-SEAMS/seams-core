@@ -122,6 +122,21 @@ struct FracBox {
   friend bool operator==(const FracBox &, const FracBox &) = default;
 };
 
+// Separations of the faces across a = (lx, 0, 0), b = (xy, ly, 0) and
+// c = (xz, yz, lz): the volume over the area of a face. The ratios of lengths
+// stay in the range of a double where areas and volumes leave it. A tilt of
+// more than about 1e154 edges gives zero, which is no more than the separation.
+inline std::array<double, 3> faceSeparations(double lx, double ly, double lz, double xy,
+                                             double xz, double yz) {
+  const double b = xy / ly;
+  const double c = yz / lz;
+  const double d = b * c - xz / lz;
+  const double x = 1.0 + b * b + d * d;
+  const double y = 1.0 + c * c;
+  return {std::isfinite(x) ? lx / std::sqrt(x) : 0.0,
+          std::isfinite(y) ? ly / std::sqrt(y) : 0.0, lz};
+}
+
 // boxEdges is PointCloud::boxEdges. In a tilted cell lx, ly and the origin are
 // those numbers when box and boxLow are their bound spans. Otherwise they are
 // recovered from the spans by subtraction, which is an edge that the spans of
@@ -170,12 +185,14 @@ inline FracBox makeFracBox(const std::vector<double> &box,
   if (!(b.lx > 0.0 && b.ly > 0.0 && b.lz > 0.0)) {
     return b;
   }
-  const double bcz = b.xy * b.yz - b.ly * b.xz;
-  b.wx = b.lx * b.ly * b.lz /
-         std::sqrt(b.ly * b.lz * b.ly * b.lz + b.xy * b.lz * b.xy * b.lz +
-                   bcz * bcz);
-  b.wy = b.ly * b.lz / std::sqrt(b.lz * b.lz + b.yz * b.yz);
+  b.wx = b.lx;
+  b.wy = b.ly;
   b.wz = b.lz;
+  if (b.triclinic) {
+    const auto width = faceSeparations(b.lx, b.ly, b.lz, b.xy, b.xz, b.yz);
+    b.wx = width[0];
+    b.wy = width[1];
+  }
   b.halfMin = 0.5 * std::min(b.wx, std::min(b.wy, b.wz));
   b.ok = true;
   return b;

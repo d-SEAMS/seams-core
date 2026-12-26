@@ -581,29 +581,11 @@ bool nneigh::cellListRowsThreaded(
   if (rcutoff <= 0.0 || !hasPeriodicBox(yCloud)) {
     return false;
   }
-  double H[3][3];
-  double origin[3];
-  nneigh::dumpBoundsToH(yCloud, H, origin);
-  const double lx = H[0][0];
-  const double ly = H[1][1];
-  const double lz = H[2][2];
-  const double xy = H[1][0];
-  const double xz = H[2][0];
-  const double yz = H[2][1];
-  if (lx <= 0.0 || ly <= 0.0 || lz <= 0.0) {
+  const gen::FracBox frame = gen::makeFracBox(yCloud);
+  if (!frame.ok) {
     return false;
   }
-  // perpendicular widths of the cell along a, b and c: V / |b x c| etc.
-  const double volume = lx * ly * lz;
-  const auto norm3 = [](double x, double y, double z) {
-    return std::sqrt(x * x + y * y + z * z);
-  };
-  // a = (lx, 0, 0), b = (xy, ly, 0), c = (xz, yz, lz)
-  const double bxc = norm3(ly * lz, -xy * lz, xy * yz - ly * xz);
-  const double cxa = norm3(0.0, xz * 0.0 + lz * lx, -yz * lx);
-  const double axb = norm3(0.0, 0.0, lx * ly);
-  const double width[3] = {volume / bxc, volume / cxa, volume / axb};
-  const gen::FracBox frame = gen::makeFracBox(yCloud);
+  const double width[3] = {frame.wx, frame.wy, frame.wz};
   const CutoffTest test(rcutoff, latticeOf(frame), spanOf(yCloud, frame), yCloud.pts.data());
   int ncell[3];
   for (int k = 0; k < 3; k++) {
@@ -626,12 +608,9 @@ bool nneigh::cellListRowsThreaded(
     if (!hasPlace(p)) {
       continue;
     }
-    const double rx = p.x - origin[0];
-    const double ry = p.y - origin[1];
-    const double rz = p.z - origin[2];
-    const double fc = rz / lz;
-    const double fb = (ry - fc * yz) / ly;
-    const double fa = (rx - fb * xy - fc * xz) / lx;
+    const double fc = (p.z - frame.oz) / frame.lz;
+    const double fb = (p.y - frame.oy - fc * frame.yz) / frame.ly;
+    const double fa = (p.x - frame.ox - fb * frame.xy - fc * frame.xz) / frame.lx;
     const double f[3] = {wrap(fa), wrap(fb), wrap(fc)};
     int c[3];
     for (int d = 0; d < 3; d++) {
