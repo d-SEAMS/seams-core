@@ -13,15 +13,13 @@
 
 #include <compiler_compat.hpp>
 #include <euclidean_mic.hpp>
+#include <exact_sum.hpp>
 #include <mol_sys.hpp>
-#include <rgsafemath.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
-#include <cstring>
 #include <limits>
 #include <utility>
 
@@ -39,204 +37,6 @@
 // stored coordinates alone, so every builder gives the same answer.
 
 namespace seams::exact {
-
-inline constexpr double kUnitRoundoff = 0x1p-53;
-
-inline void mul64(std::uint64_t a, std::uint64_t b, std::uint64_t &hi,
-                  std::uint64_t &lo) noexcept {
-  const std::uint64_t a0 = a & 0xffffffffULL;
-  const std::uint64_t a1 = a >> 32;
-  const std::uint64_t b0 = b & 0xffffffffULL;
-  const std::uint64_t b1 = b >> 32;
-  const std::uint64_t p00 = a0 * b0;
-  const std::uint64_t p01 = a0 * b1;
-  const std::uint64_t p10 = a1 * b0;
-  const std::uint64_t p11 = a1 * b1;
-  const std::uint64_t mid1 =
-      (p00 >> 32) + (p01 & 0xffffffffULL) + (p10 & 0xffffffffULL);
-  lo = (p00 & 0xffffffffULL) | (mid1 << 32);
-  hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid1 >> 32);
-}
-
-inline void unpackFiniteDouble(double x, bool &neg, std::uint64_t &mant,
-                               int &exp) noexcept {
-  std::uint64_t bits = 0;
-  std::memcpy(&bits, &x, sizeof(bits));
-  neg = (bits >> 63) != 0ULL;
-  const int rawExp = static_cast<int>((bits >> 52) & 0x7ffULL);
-  const std::uint64_t frac = bits & ((std::uint64_t{1} << 52) - 1ULL);
-  if (rawExp == 0) {
-    mant = frac;
-    exp = -1074;
-  } else {
-    mant = (std::uint64_t{1} << 52) | frac;
-    exp = rawExp - 1075;
-  }
-}
-
-// Sum of products of finite doubles, held without rounding as a
-// two's-complement integer in units of 2^-2148. The largest product is below
-// 2^2048, so 4352 bits leave room for 2^155 terms.
-class ProductAccumulator {
-public:
-  void add(double x, double y) noexcept {
-    if (x == 0.0 || y == 0.0) {
-      return;
-    }
-    bool negX = false;
-    bool negY = false;
-    std::uint64_t mantX = 0;
-    std::uint64_t mantY = 0;
-    int expX = 0;
-    int expY = 0;
-    unpackFiniteDouble(x, negX, mantX, expX);
-    unpackFiniteDouble(y, negY, mantY, expY);
-    std::uint64_t hi = 0;
-    std::uint64_t lo = 0;
-    mul64(mantX, mantY, hi, lo);
-    const int bit = expX + expY + 2148;
-    const std::size_t first = static_cast<std::size_t>(bit >> 6);
-    const unsigned int shift = static_cast<unsigned int>(bit & 63);
-    std::uint64_t word[3] = {lo, hi, 0};
-    if (shift != 0U) {
-      word[0] = lo << shift;
-      word[1] = (lo >> (64U - shift)) | (hi << shift);
-      word[2] = hi >> (64U - shift);
-    }
-    const bool minus = negX != negY;
-    std::uint64_t carry = 0;
-    for (std::size_t k = first; k < kLimbs; ++k) {
-      const std::size_t at = k - first;
-      if (at >= 3 && carry == 0) {
-        break;
-      }
-      const std::uint64_t w = at < 3 ? word[at] : 0;
-      const std::uint64_t old = limb_[k];
-      if (minus) {
-        const std::uint64_t part = old - w;
-        limb_[k] = part - carry;
-        carry = static_cast<std::uint64_t>(old < w) + static_cast<std::uint64_t>(part < carry);
-      } else {
-        const std::uint64_t part = old + w;
-        limb_[k] = part + carry;
-        carry = static_cast<std::uint64_t>(part < old) +
-                static_cast<std::uint64_t>(limb_[k] < part);
-      }
-    }
-  }
-
-  int sign() const noexcept {
-    if ((limb_[kLimbs - 1] >> 63) != 0ULL) {
-      return -1;
-    }
-    for (const std::uint64_t w : limb_) {
-      if (w != 0ULL) {
-        return 1;
-      }
-    }
-    return 0;
-  }
-
-private:
-  static constexpr std::size_t kLimbs = 68;
-  std::uint64_t limb_[kLimbs] = {};
-};
-
-// Exact sign of sum_k a[k] * b[k] for finite doubles. rgsafemath returns the
-// sum rounded once, and a rounded sum that is not zero has the right sign. A
-// zero is a tie, or a sum too small for a double. When every factor is at
-// least 2^-480 the products are multiples of 2^-1064, so only a tie gives
-// zero. The integer accumulator takes the sums that leaves open.
-SEAMS_NOINLINE SEAMS_COLD inline int exactDotSign(const double *a, const double *b,
-                                                  std::size_t n) noexcept {
-  const double v = rgsafemath_repro_dot(a, b, n);
-  if (std::isfinite(v)) {
-    if (v != 0.0) {
-      return v < 0.0 ? -1 : 1;
-    }
-    bool tie = true;
-    for (std::size_t k = 0; k < n && tie; ++k) {
-      const double x = std::fabs(a[k]);
-      const double y = std::fabs(b[k]);
-      tie = x == 0.0 || y == 0.0 || (x >= 0x1p-480 && y >= 0x1p-480);
-    }
-    if (tie) {
-      return 0;
-    }
-  }
-  ProductAccumulator sum;
-  for (std::size_t k = 0; k < n; ++k) {
-    sum.add(a[k], b[k]);
-  }
-  return sum.sign();
-}
-
-// Exact sum of doubles as nonadjacent parts, smallest first (Shewchuk,
-// Discrete Comput. Geom. 18, 305, 1997, grow-expansion without zeros). The
-// largest part has the sign of the sum.
-class Expansion {
-public:
-  Expansion() noexcept = default;
-  Expansion(const Expansion &o) noexcept { *this = o; }
-  Expansion &operator=(const Expansion &o) noexcept {
-    n_ = o.n_;
-    for (int k = 0; k < n_; ++k) {
-      part_[k] = o.part_[k];
-    }
-    return *this;
-  }
-
-  void add(double b) noexcept {
-    int m = 0;
-    for (int k = 0; k < n_; ++k) {
-      const auto [s, e] = rgsafemath::two_sum_inline(b, part_[k]);
-      if (e != 0.0) {
-        part_[m++] = e;
-      }
-      b = s;
-    }
-    if (m == kParts) {
-      // No caller adds this many terms. NaN reads as "not settled".
-      part_[0] = std::numeric_limits<double>::quiet_NaN();
-      m = 1;
-    } else if (b != 0.0) {
-      part_[m++] = b;
-    }
-    n_ = m;
-  }
-
-  // Exact when a is an integer and the product does not overflow: the low
-  // part is then a multiple of the last bit of b.
-  void addProduct(double a, double b) noexcept {
-    const auto [p, e] = rgsafemath::two_prod_fma_inline(a, b);
-    add(e);
-    add(p);
-  }
-
-  void add(const Expansion &o) noexcept {
-    for (int k = 0; k < o.n_; ++k) {
-      add(o.part_[k]);
-    }
-  }
-
-  // Within 8 unit roundoffs of the sum, with its sign.
-  double value() const noexcept {
-    double s = 0.0;
-    for (int k = 0; k < n_; ++k) {
-      s += part_[k];
-    }
-    return s;
-  }
-
-  int size() const noexcept { return n_; }
-  double part(int k) const noexcept { return part_[k]; }
-
-private:
-  // decide() puts at most 55 terms in one sum, and takeNearer() adds two sums.
-  static constexpr int kParts = 128;
-  double part_[kParts];
-  int n_ = 0;
-};
 
 // Lattice vectors (lx,0,0), (xy,ly,0) and (xz,yz,lz). A zero edge is an open
 // axis, whose tilts are zero too.
@@ -497,6 +297,23 @@ public:
     }
   }
 
+  // Squared distance of the nearest images of a pair closer than the cutoff,
+  // which is finite, within 32 unit roundoffs. A pair further apart gets that
+  // of another image or infinity. Where the stored coordinates do not settle
+  // the pair this is the nearest image as computed, or gen::mic::RangeError.
+  SEAMS_NOINLINE SEAMS_COLD double distanceSq(int i, int j) const {
+    double least = std::numeric_limits<double>::infinity();
+    Expansion e[3];
+    const int answer = eachImage(i, j, e, [&least](const Expansion (&image)[3]) noexcept {
+      const double x = image[0].value();
+      const double y = image[1].value();
+      const double z = image[2].value();
+      least = std::min(least, x * x + y * y + z * z);
+      return false;
+    });
+    return answer < 0 ? nearestImage2(cell_, {e[0].value(), e[1].value(), e[2].value()}) : least;
+  }
+
   double lo2() const noexcept { return lo2_; }
   double hi2() const noexcept { return hi2_; }
 
@@ -537,6 +354,15 @@ private:
   // The same. e starts empty, and an answer of -1 leaves an image of the pair
   // in it.
   SEAMS_NOINLINE SEAMS_COLD int decide(int i, int j, Expansion (&e)[3]) const noexcept {
+    return eachImage(i, j, e,
+                     [this](const Expansion (&image)[3]) noexcept { return inside(image); });
+  }
+
+  // Gives take() the images of a pair until it returns true: one near the
+  // nearest, then every one that the cutoff sphere can reach. 1 when it did or
+  // the cutoff is infinite, 0 when no image is left, -1 as in decide().
+  template <typename Take>
+  int eachImage(int i, int j, Expansion (&e)[3], Take &&take) const noexcept {
     const auto &p = pts_[static_cast<std::size_t>(i)];
     const auto &q = pts_[static_cast<std::size_t>(j)];
     std::array<double, 3> a = {p.x, p.y, p.z};
@@ -562,7 +388,7 @@ private:
         e[d].add(a[d]);
         e[d].add(-b[d]);
       }
-      return insideTilted(e);
+      return eachTiltedImage(e, take);
     }
     // Right angles: the nearest image is nearest along every axis.
     const double edge[3] = {cell_.lx, cell_.ly, cell_.lz};
@@ -578,7 +404,7 @@ private:
         return 0; // further apart than any finite cutoff
       }
     }
-    return inside(e) ? 1 : 0;
+    return take(e) ? 1 : 0;
   }
 
   // Is the nearest image as computed from the image e inside?
@@ -636,15 +462,15 @@ private:
     return exactDotSign(u, v, n) < 0;
   }
 
-  // Is some image of e inside? 1 yes, 0 no, -1 not settled.
-  int insideTilted(Expansion (&e)[3]) const noexcept {
+  template <typename Take>
+  int eachTiltedImage(Expansion (&e)[3], Take &&take) const noexcept {
     const Lattice &h = cell_;
     if (!bringNear(h, e)) {
       return -1;
     }
     const double z = e[2].value();
     // This image need not be the nearest, but for most pairs it is.
-    if (inside(e)) {
+    if (take(e)) {
       return 1;
     }
     // Every image the sphere can reach: the layers along c, the rows of a layer
@@ -708,7 +534,7 @@ private:
         if (h.lx > 0.0) {
           takeNearer(image[0], h.lx);
         }
-        if (inside(image)) {
+        if (take(image)) {
           return 1;
         }
       }

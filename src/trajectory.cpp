@@ -212,19 +212,9 @@ BoxCell BoxCell::fromBox9(const double box9[9]) noexcept {
   }
   c.triclinic = (std::abs(c.xy) > 0.0 || std::abs(c.xz) > 0.0 ||
                  std::abs(c.yz) > 0.0);
-  const double bcz = c.xy * c.yz - c.ly * c.xz;
-  const double crossBc = std::sqrt((c.ly * c.lz) * (c.ly * c.lz) +
-                                   (c.xy * c.lz) * (c.xy * c.lz) + bcz * bcz);
-  const double crossAc = std::sqrt(c.lz * c.lz + c.yz * c.yz);
-  if (!(crossBc > 0.0 && crossAc > 0.0) || !std::isfinite(crossBc) ||
-      !std::isfinite(crossAc)) {
-    return c;
-  }
-  const double wx = vol / crossBc;
-  const double wy = (c.ly * c.lz) / crossAc;
-  const double wz = c.lz;
-  c.halfMin = 0.5 * std::min(wx, std::min(wy, wz));
-  if (!(c.halfMin > 0.0) || !std::isfinite(c.halfMin)) {
+  const auto width = gen::faceSeparations(c.lx, c.ly, c.lz, c.xy, c.xz, c.yz);
+  c.halfMin = 0.5 * std::min({width[0], width[1], width[2]});
+  if (!(c.halfMin > 0.0)) {
     return c;
   }
   c.ok = true;
@@ -254,28 +244,36 @@ void BoxCell::toBox9(double out[9]) const noexcept {
   out[8] = yz;
 }
 
-std::array<double, 3> BoxCell::micDelta(double dx, double dy,
-                                        double dz) const noexcept {
+std::array<double, 3> BoxCell::micDelta(double dx, double dy, double dz) const {
   if (!triclinic) {
     return {dx - lx * std::nearbyint(dx / lx),
             dy - ly * std::nearbyint(dy / ly),
             dz - lz * std::nearbyint(dz / lz)};
   }
-  const double sz = dz / lz;
-  const double sy = (dy - yz * sz) / ly;
-  const double sx = (dx - xy * sy - xz * sz) / lx;
-  const double dsx = sx - std::nearbyint(sx);
-  const double dsy = sy - std::nearbyint(sy);
-  const double dsz = sz - std::nearbyint(sz);
-  const double rx = lx * dsx + xy * dsy + xz * dsz;
-  const double ry = ly * dsy + yz * dsz;
-  const double rz = lz * dsz;
-  if (std::sqrt(rx * rx + ry * ry + rz * rz) + 1e-12 < halfMin) {
-    return {rx, ry, rz};
+  gen::FracBox frame;
+  frame.lx = lx;
+  frame.ly = ly;
+  frame.lz = lz;
+  frame.xy = xy;
+  frame.xz = xz;
+  frame.yz = yz;
+  frame.halfMin = halfMin;
+  frame.triclinic = true;
+  frame.ok = ok;
+  const std::array<double, 3> raw = {dx, dy, dz};
+  if (gen::smithInside(frame, dx * dx + dy * dy + dz * dz)) {
+    return raw;
   }
-  // Not minimage's Euclidean image: minimage 0.1.4 returns images off the
-  // lattice on needle cells, and checking one costs this search.
-  return micDeltaSearch(dx, dy, dz);
+  const auto wrapped = gen::fracDelta(frame, dx, dy, dz, 0.0, 0.0, 0.0);
+  const double r2 =
+      wrapped[0] * wrapped[0] + wrapped[1] * wrapped[1] + wrapped[2] * wrapped[2];
+  const double span = std::max({std::abs(dx), std::abs(dy), std::abs(dz)});
+  if (gen::smithInside(frame, r2) && gen::plainWrapCertifies(frame, span)) {
+    return wrapped;
+  }
+  // The search starts from raw, which has no rounding. In a cell with a tilt
+  // of many edges the wrap carries the rounding of those edges.
+  return gen::refineEuclidean(lx, ly, lz, xy, xz, yz, raw, raw);
 }
 
 std::array<double, 3> BoxCell::micDeltaSearch(double dx, double dy,
@@ -296,11 +294,9 @@ std::array<double, 3> BoxCell::micDeltaSearch(double dx, double dy,
   double rz = lz * dsz;
   double r2 = rx * rx + ry * ry + rz * rz;
   // The minimum image v = H t is no longer than the fractional image r, and
-  // |t_i| <= |v| * |row i of H^-1|, which bounds every lattice shift to try.
-  const double g0 = std::sqrt(1.0 / (lx * lx) + (xy * xy) / (lx * lx * ly * ly) +
-                              std::pow((xy * yz - xz * ly) / (lx * ly * lz), 2));
-  const double g1 = std::sqrt(1.0 / (ly * ly) + (yz * yz) / (ly * ly * lz * lz));
-  const double g2 = 1.0 / lz;
+  // |t_i| <= |v| / w_i with w_i the separation of the faces across edge i,
+  // which bounds every lattice shift to try.
+  const auto width = gen::faceSeparations(lx, ly, lz, xy, xz, yz);
   const double rmax = std::sqrt(r2) * (1.0 + 1e-12);
   const auto lo = [](double ds, double span) {
     return static_cast<long>(std::ceil(ds - span));
@@ -308,9 +304,9 @@ std::array<double, 3> BoxCell::micDeltaSearch(double dx, double dy,
   const auto hi = [](double ds, double span) {
     return static_cast<long>(std::floor(ds + span));
   };
-  const long ix0 = lo(dsx, rmax * g0), ix1 = hi(dsx, rmax * g0);
-  const long iy0 = lo(dsy, rmax * g1), iy1 = hi(dsy, rmax * g1);
-  const long iz0 = lo(dsz, rmax * g2), iz1 = hi(dsz, rmax * g2);
+  const long ix0 = lo(dsx, rmax / width[0]), ix1 = hi(dsx, rmax / width[0]);
+  const long iy0 = lo(dsy, rmax / width[1]), iy1 = hi(dsy, rmax / width[1]);
+  const long iz0 = lo(dsz, rmax / width[2]), iz1 = hi(dsz, rmax / width[2]);
   for (long ix = ix0; ix <= ix1; ++ix) {
     for (long iy = iy0; iy <= iy1; ++iy) {
       for (long iz = iz0; iz <= iz1; ++iz) {
@@ -366,16 +362,18 @@ bool TrajectoryUnwrapper::pushFrame(const double *xyz, std::size_t nParticles,
   if (framesSeen_ == 0) {
     std::copy_n(xyz, 3 * nParticles_, currentUnwrapped_.data());
   } else {
+    nextUnwrapped_.resize(3 * nParticles_);
     for (std::size_t i = 0; i < nParticles_; ++i) {
       const std::size_t base = 3 * i;
       const double dx = xyz[base] - currentUnwrapped_[base];
       const double dy = xyz[base + 1] - currentUnwrapped_[base + 1];
       const double dz = xyz[base + 2] - currentUnwrapped_[base + 2];
       const auto step = cell.micDelta(dx, dy, dz);
-      currentUnwrapped_[base] += step[0];
-      currentUnwrapped_[base + 1] += step[1];
-      currentUnwrapped_[base + 2] += step[2];
+      nextUnwrapped_[base] = currentUnwrapped_[base] + step[0];
+      nextUnwrapped_[base + 1] = currentUnwrapped_[base + 1] + step[1];
+      nextUnwrapped_[base + 2] = currentUnwrapped_[base + 2] + step[2];
     }
+    currentUnwrapped_.swap(nextUnwrapped_);
   }
   if (unwrappedOut != nullptr) {
     std::copy_n(currentUnwrapped_.data(), 3 * nParticles_, unwrappedOut);

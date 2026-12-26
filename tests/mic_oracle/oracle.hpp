@@ -5,8 +5,9 @@
 // src/include/internal/euclidean_mic.hpp: the cell is LLL-reduced over
 // integer coefficients in __float128, each reduced vector is evaluated from
 // its coefficients, and a Fincke-Pohst enumeration over the reduced basis
-// visits every lattice translate of the displacement inside the Babai bound,
-// so the shortest image is exact to binary128 rounding.
+// visits the nearest translate of the displacement on every line along the
+// first reduced vector that comes inside the Babai bound, so the shortest
+// image is exact to binary128 rounding.
 //
 // A size-reduction step whose integer would not fit __int128 (a needle such
 // as lx 1e160 against unit edges) updates that vector in binary128 and marks
@@ -132,9 +133,13 @@ struct Image {
 };
 
 // Calls visit(x0, x1, x2, |w - x . v|^2) for every translate of w by the
-// reduced basis with squared length at most bound (Fincke-Pohst).
+// reduced basis with squared length at most bound (Fincke-Pohst). With
+// nearestInRow only the translate of each row (x1, x2) that lies nearest along
+// v[0]: under two long basis vectors a row holds as many translates below the
+// bound as the longer one has lengths of v[0], and the shortest is one of
+// these.
 template <class Visit>
-inline void enumerate(const Basis &r, V w, Q bound, Visit &&visit) {
+inline void enumerate(const Basis &r, V w, Q bound, bool nearestInRow, Visit &&visit) {
   Q t[3];
   for (int k = 0; k < 3; k++) {
     t[k] = dot(w, r.gs[k]) / r.gn[k];
@@ -163,7 +168,9 @@ inline void enumerate(const Basis &r, V w, Q bound, Visit &&visit) {
       const Q p1 = p2 + r.gn[1] * (c1 - x1) * (c1 - x1);
       const Q c0 = centre(0);
       const Q s0 = span(0, p1);
-      for (Q x0 = ceilq(c0 - s0); x0 <= floorq(c0 + s0); x0 += 1) {
+      const Q first = nearestInRow ? qround(c0) : ceilq(c0 - s0);
+      const Q last = nearestInRow ? first : floorq(c0 + s0);
+      for (Q x0 = first; x0 <= last; x0 += 1) {
         V d = w;
         d = d - x0 * r.v[0];
         d = d - x1 * r.v[1];
@@ -192,7 +199,7 @@ inline Image closest(const Cell &cell, const Basis &r, V w) {
   const Q bound = dot(res, res) * (Q)(1 + 1e-30) + (Q)1e-300 * (Q)1e-300;
   Q best = bound;
   Q bestX[3] = {x[0], x[1], x[2]};
-  enumerate(r, w, bound, [&](Q x0, Q x1, Q x2, Q n2) {
+  enumerate(r, w, bound, true, [&](Q x0, Q x1, Q x2, Q n2) {
     if (n2 < best) {
       best = n2;
       bestX[0] = x0;
@@ -234,7 +241,7 @@ inline bool nearTie(const Basis &r, V w, const Image &best, Q margin) {
     return true;
   }
   bool tie = false;
-  enumerate(r, w, best.n2 + margin, [&](Q x0, Q x1, Q x2, Q) {
+  enumerate(r, w, best.n2 + margin, false, [&](Q x0, Q x1, Q x2, Q) {
     tie = tie || x0 != best.x[0] || x1 != best.x[1] || x2 != best.x[2];
   });
   return tie;

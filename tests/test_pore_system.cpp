@@ -464,7 +464,8 @@ TEST_CASE("System host_guest does not poison the basis cache after an error",
   }
 
   // xy = 5e15 with lx = 1 preserves lx = 1 exactly in binary64 bound spans
-  // while forcing Lagrange reduction to throw on coefficient >= 2^52.
+  // while the reduction of the cell needs a coefficient of 2^52 or more and
+  // throws.
   seams::System badSys;
   const std::array<double, 9> badBox = {0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 5.0e15, 0.0, 0.0};
   const std::vector<double> badXyz = {0.5, 0.5, 0.5, 0.0, 0.0, 0.0};

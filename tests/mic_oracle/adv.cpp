@@ -8,27 +8,24 @@
 // meson test draws 800 cells on each compact band and scores every
 // displacement shape on that cell. Needle and cliff bands draw 8 cells,
 // except the long-edge needle, which draws 48 cells and one displacement
-// each: that is the sample that still reaches a descent landing outside
-// the Voronoi cell and the basis swap in the coset search. The basis is
-// built once per cell. A coverage build compiles the minimum-image
-// headers at -O1 without inlining and with atomic arc counters, and that
-// first call is the runtime. Later shapes on the same cell reuse the
-// cached basis. A fresh cell per pair repeats edges this draw already
+// each: that is the sample that reaches a descent landing outside the
+// Voronoi cell. The basis is built once per cell, and later shapes on the
+// same cell reuse it. A fresh cell per pair repeats edges this draw already
 // took. `mic_oracle 100000` raises the compact-band cell count.
-// needle-1e10-selling-cap is not part of that draw. It is one fixed cell
-// with the origin at zero: lx 1e10, ly 0.94595037089926481,
-// lz 0.41367195128549233, xy 0.22894346172539071,
-// xz 0.18843458615172756, yz 0.27052973178254824. Selling reduction of
-// that cell keeps replacing an acute pair with a shorter one, so the
-// obtuse cleanup in snapToLattice runs out its iteration cap. The other
-// bands do not reach that exit. The band then scores four fixed
-// displacements, the first of them (1.3, 0.2, -0.1), through the same
-// binary128 closest and the same scoreOne limit as every other band.
+// needle-1e10-fixed is not part of that draw. It is one fixed cell with the
+// origin at zero: lx 1e10, ly 0.94595037089926481, lz 0.41367195128549233,
+// xy 0.22894346172539071, xz 0.18843458615172756, yz 0.27052973178254824.
+// The products of its vectors 1e10 long round by more than the short vectors
+// are long, so a reduction on rounded products keeps finding an acute pair.
+// The band scores four fixed displacements, the first of them
+// (1.3, 0.2, -0.1), through the same binary128 closest and the same scoreOne
+// limit as every other band.
 // A gate rebuilds the binary at other flags from the build's own
 // commands: the mic_oracle entry of build/compile_commands.json with, for
 // example, -O3 -march=native appended, linked as `ninja -t commands
-// tests/mic_oracle` links it. The minimum-image code is inline in the
-// headers, so it is compiled at those flags.
+// tests/mic_oracle` links it. The search for an image is inline in the
+// headers, so it is compiled at those flags; the reduction of a cell comes
+// from libyodaLib.
 //
 // Each pair scores gen::mic::euclideanIfShorter, gen::refineEuclidean and
 // gen::exactDelta. The unit is 2^-52 times the pair's evaluation scale: the
@@ -107,6 +104,9 @@ Cell needle(double lx, Rng &g, bool jitter) {
           0.3 + j * g.in(-0.05, 0.05), 0.3 + j * g.in(-0.05, 0.05),
           0.3 + j * g.in(-0.05, 0.05)};
 }
+
+// An edge of 1e3 to 1e9, or to 1e15 with `most` 14.
+double longEdge(Rng &g, int most) { return std::pow(10.0, g.pick(3, most)) * g.in(1, 10); }
 
 struct Band {
   const char *name;
@@ -217,9 +217,8 @@ std::vector<Band> bands() {
                    return needle(lx[g.pick(0, 2)], g, false);
                  },
                  Band::Window, Band::Cliff});
-  // Appended so the earlier bands keep their seeds. One cell, not a draw:
-  // a coverage-reachability case for the obtuse cleanup in snapToLattice.
-  out.push_back({"needle-1e10-selling-cap",
+  // Appended so the bands above keep their seeds. One cell, not a draw.
+  out.push_back({"needle-1e10-fixed",
                  [](Rng &) {
                    return Cell{1e10,
                                0.94595037089926481,
@@ -229,6 +228,64 @@ std::vector<Band> bands() {
                                0.27052973178254824};
                  },
                  Band::Mixed, Band::InRange});
+  // Edges many orders of magnitude longer than the others. A product of two
+  // long vectors rounds by more than the short one is long.
+  out.push_back({"two-long-edges",
+                 [](Rng &g) {
+                   Cell c{g.in(1, 10), longEdge(g, 14), longEdge(g, 14), 0, 0, 0};
+                   c.xy = g.in(-0.5, 0.5) * c.lx;
+                   c.xz = g.in(-0.5, 0.5) * c.lx;
+                   c.yz = g.in(-0.5, 0.5) * c.ly;
+                   return c;
+                 },
+                 Band::Mixed, Band::InRange});
+  // Tilts as long as the edges. An image takes about ly^2 / (lx lz) times a
+  // off, which passes 2^52 above edges of 1e9.
+  out.push_back({"two-long-sheared",
+                 [](Rng &g) {
+                   Cell c{g.in(1, 10), longEdge(g, 8), longEdge(g, 8), 0, 0, 0};
+                   c.xy = g.in(-0.5, 0.5) * c.ly;
+                   c.xz = g.in(-0.5, 0.5) * c.lz;
+                   c.yz = g.in(-0.5, 0.5) * c.ly;
+                   return c;
+                 },
+                 Band::Mixed, Band::InRange});
+  out.push_back({"short-b-across",
+                 [](Rng &g) {
+                   Cell c{longEdge(g, 14), g.in(1, 10), longEdge(g, 14), 0, 0, 0};
+                   c.xy = g.in(-10, 10);
+                   c.xz = g.in(-0.5, 0.5) * c.lx;
+                   c.yz = g.in(-0.5, 0.5) * c.ly;
+                   return c;
+                 },
+                 Band::Mixed, Band::InRange});
+  out.push_back({"short-c-across",
+                 [](Rng &g) {
+                   Cell c{longEdge(g, 14), longEdge(g, 14), g.in(1, 10), 0, 0, 0};
+                   c.xy = g.in(-0.5, 0.5) * c.lx;
+                   c.xz = g.in(-10, 10);
+                   c.yz = g.in(-10, 10);
+                   return c;
+                 },
+                 Band::Mixed, Band::InRange});
+  out.push_back({"one-long-b",
+                 [](Rng &g) {
+                   Cell c{g.in(1, 10), longEdge(g, 14), g.in(1, 10), 0, 0, 0};
+                   c.xy = g.in(-0.5, 0.5) * c.lx;
+                   c.xz = g.in(-0.5, 0.5) * c.lx;
+                   c.yz = g.in(-10, 10);
+                   return c;
+                 },
+                 Band::Mixed, Band::InRange});
+  out.push_back({"one-long-c",
+                 [](Rng &g) {
+                   Cell c{g.in(1, 10), g.in(1, 10), longEdge(g, 14), 0, 0, 0};
+                   c.xy = g.in(-0.5, 0.5) * c.lx;
+                   c.xz = g.in(-0.5, 0.5) * c.lx;
+                   c.yz = g.in(-0.5, 0.5) * c.ly;
+                   return c;
+                 },
+                 Band::Mixed, Band::InRange});
   return out;
 }
 
@@ -236,16 +293,15 @@ std::array<double, 3> cellTimes(const Cell &c, double s0, double s1, double s2) 
   return {c.lx * s0 + c.xy * s1 + c.xz * s2, c.ly * s1 + c.yz * s2, c.lz * s2};
 }
 
-// Displacements for needle-1e10-selling-cap. The cell is what exhausts the
-// obtuse cleanup; these four stay near the origin and are scored like any
-// other pair.
-const double kSellingCapRaw[][3] = {
+// Displacements for needle-1e10-fixed. These four stay near the origin and are
+// scored like any other pair.
+const double kFixedRaw[][3] = {
     {1.3, 0.2, -0.1},
     {0.7, -0.35, 0.2},
     {-1.1, 0.15, -0.45},
     {2.4, 0.55, 0.3},
 };
-constexpr int kSellingCapDisp = 4;
+constexpr int kFixedDisp = 4;
 
 // Four displacement shapes in turn: uniform in a few cells, at the wrap's
 // cell faces, a short image under a long lattice vector, and half a lattice
@@ -498,16 +554,16 @@ int main(int argc, char **argv) {
     Rng dispRng{seed + 0x8000 * bi + 17};
     Score score[3];
     const bool needle = std::string(band.name) == "needle-1e8..1e15";
-    const bool sellingCap = std::string(band.name) == "needle-1e10-selling-cap";
-    const bool heavy = !sellingCap && (band.sampler == Band::Window ||
-                                       std::string(band.name).find("needle") != std::string::npos);
+    const bool fixed = std::string(band.name) == "needle-1e10-fixed";
+    const bool heavy = !fixed && (band.sampler == Band::Window ||
+                                  std::string(band.name).find("needle") != std::string::npos);
     // The long-edge needle shares one generator between the cell and its
     // single displacement, matching the draw that leaves the Voronoi cell.
     Rng &disp = needle ? cells : dispRng;
-    const long nCells = sellingCap ? 1
-                                   : needle ? std::min(perBand, kNeedleCells)
-                                            : heavy ? std::min(perBand, kHeavyCells) : perBand;
-    const int nDisp = sellingCap ? kSellingCapDisp : needle ? 1 : heavy ? kHeavyDisp : kCompactDisp;
+    const long nCells = fixed ? 1
+                              : needle ? std::min(perBand, kNeedleCells)
+                                       : heavy ? std::min(perBand, kHeavyCells) : perBand;
+    const int nDisp = fixed ? kFixedDisp : needle ? 1 : heavy ? kHeavyDisp : kCompactDisp;
     for (long ci = 0; ci < nCells; ci++) {
       Pair held{};
       const Cell want = band.cell(cells);
@@ -529,10 +585,10 @@ int main(int argc, char **argv) {
         Pair p = held;
         // The long-edge needle draws one displacement per cell and cycles
         // the four shapes with the cell index, the same sequence as a
-        // pair-per-cell run. The selling-cap cell uses its fixed list.
+        // pair-per-cell run. The fixed cell uses its fixed list.
         const int which = needle ? static_cast<int>(ci) : shape;
-        if (sellingCap) {
-          p.raw = {kSellingCapRaw[shape][0], kSellingCapRaw[shape][1], kSellingCapRaw[shape][2]};
+        if (fixed) {
+          p.raw = {kFixedRaw[shape][0], kFixedRaw[shape][1], kFixedRaw[shape][2]};
         } else {
           p.raw = band.sampler == Band::Window ? window(p.cell, disp)
                                               : mixed(p.cell, p.shortest, disp, which);

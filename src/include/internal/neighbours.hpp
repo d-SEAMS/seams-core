@@ -428,6 +428,10 @@ void linkcellCutoffCsr(const molSys::PointCloud<molSys::Point<double>, double> &
 //! All these functions use atom IDs and not indices. An ID belongs to the atom
 //! that `idIndexMap` gives it to, which is the last one a reader found with it.
 //! Another atom with the same ID has an empty row and is in no other row.
+//!
+//! The rows are those of linkcellCutoffCsr. In a cell that it refuses, with an
+//! edge too long for its mesh or too short for its images, they are those of
+//! orthoFullCsr. A cutoff past half the diagonal of the edges takes every pair.
 
 //! Full neighbour list for pairs of type I and type J, from linkcell's
 //! cutoff rows. The neighbour list does not differentiate between the
@@ -734,10 +738,11 @@ const char *bondGraphName(BondGraph graph);
  *  the k nearest candidates of each atom, however far within cutoff+skin.
  *  The list is then rebuilt as well when an atom that is not a candidate
  *  could be nearer than one of the k, so every update gives the graph of a
- *  new list. An atom of any type without a finite coordinate makes every
- *  update throw, as it does for a new list, and so does a cutoff graph whose
- *  cutoff is not positive. bonds() is empty after an exception. A negative
- *  skin counts as none.
+ *  new list. The stored coordinates rank the k nearest where rounding would,
+ *  as for an atom far outside the cell. An atom of any type without a finite
+ *  coordinate makes every update throw, as it does for a new list, and so does
+ *  a cutoff graph whose cutoff is not positive. bonds() is empty after an
+ *  exception. A negative skin counts as none.
  */
 class SkinNeighborList {
 public:
