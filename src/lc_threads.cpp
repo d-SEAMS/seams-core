@@ -90,8 +90,6 @@ int gAllowedN = 0;
 bool gAllowedKnown = false;
 int gParts = 1;
 bool gDecided = false;
-bool gRescan = false;
-int gCalls = 0;
 bool gApplied = false;
 int gUse = 0;
 int gSavedOmp = 1;
@@ -106,7 +104,6 @@ double monoNow() {
   return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1.0e-9;
 }
 
-double gBegan = 0.0;
 double gBusyAt = -1.0e9;
 int gNarrow = 0;
 bool gCrowded = false;
@@ -121,6 +118,17 @@ int gHeldParts = 1;
 bool gPinned = false;
 bool gMarked = false;
 constexpr double kCalm = 1.0;
+// A look at the other processes reads a file for each of them, 9 ms on a
+// 48-core node. The calls run on the plan at hand until they have taken
+// gSpacing times as long as the last look did, or kCalm. The spacing grows
+// from 2 to kSpacing: a sibling that starts a little later is found soon,
+// and a long run spends a fiftieth of its time on looks.
+constexpr double kSpacing = 50.0;
+double gSpacing = 1.0;
+double gLookTook = 0.0;
+double gWorked = 0.0;
+double gBegan = 0.0;
+bool gTimed = false;
 
 void captureAllowed() {
   if (gAllowedKnown) {
@@ -599,8 +607,8 @@ void choosePlan(int width) {
   int owners[64];
   int nowners = 0;
   // One status file per process, and only when a plan is being built.
-  // A lone process pays this once. Siblings share a parent, so they are
-  // visible even while they sit between calls.
+  // Siblings share a parent, so they are visible even while they sit
+  // between calls.
   scanOthers(owners, &nowners);
   const int self = procSelfPid();
   int ids[68];
@@ -631,7 +639,6 @@ void choosePlan(int width) {
       gPlanN = gHeldPlanN;
       gParts = gHeldParts;
       gDecided = true;
-      gRescan = false;
       return;
     }
   }
@@ -664,7 +671,7 @@ void choosePlan(int width) {
     if (2 * others >= gAllowedN) {
       gBusyAt = monoNow();
       gParts = 1;
-      gRescan = true;
+      gDecided = false;
       return;
     }
     // A few busy threads. A full team then has more workers than free
@@ -676,7 +683,6 @@ void choosePlan(int width) {
       gNarrow = gAllowedN - others;
       gParts = 1;
       gDecided = true;
-      gRescan = false;
       return;
     }
   }
@@ -706,7 +712,6 @@ void choosePlan(int width) {
   if (nslice < 1) {
     gParts = parts;
     gDecided = true;
-    gRescan = false;
     return;
   }
   for (int i = 0; i < nslice; ++i) {
@@ -722,7 +727,6 @@ void choosePlan(int width) {
   }
   gHeldN = nids;
   gDecided = true;
-  gRescan = false;
 }
 
 // A host that bound the team (OMP_PROC_BIND, OMP_PLACES, ...) has pinned
@@ -787,17 +791,15 @@ void applyPin(bool team) {
   if (monoNow() - gBusyAt < kCalm) {
     return;
   }
-  ++gCalls;
-  // A lone process does not scan /proc on the timed calls. A shared
-  // machine is noticed on the first busy entry and again every few
-  // calls, which is what pulls two full-mask teams off the same cpus.
-  const bool refresh = !gDecided || gRescan || gParts > 1 || (gCalls % 8) == 0;
-  if (refresh) {
-    if ((gCalls % 8) == 0) {
-      gRescan = true;
-    }
+  if (!gDecided || gWorked >= std::min(kCalm, gSpacing * gLookTook)) {
+    const double from = monoNow();
     choosePlan(width);
+    gLookTook = monoNow() - from;
+    gWorked = 0.0;
+    gSpacing = std::min(kSpacing, 2.0 * gSpacing);
   }
+  gBegan = monoNow();
+  gTimed = true;
   if (gNarrow > 0) {
 #ifdef SEAMS_HAS_OPENMP
     gSavedOmp = width;
@@ -812,7 +814,6 @@ void applyPin(bool team) {
 #endif
     gPinned = false;
     gApplied = true;
-    gBegan = monoNow();
     return;
   }
   if (gPlanN < 1) {
@@ -855,16 +856,15 @@ void applyPin(bool team) {
   lc_set_places(gPlan, gPlanN);
   gPinned = team;
   gApplied = true;
-  gBegan = monoNow();
 }
 
 void restorePin() {
+  if (gTimed) {
+    gWorked += monoNow() - gBegan;
+    gTimed = false;
+  }
   if (!gApplied) {
     return;
-  }
-  const double elapsed = monoNow() - gBegan;
-  if (elapsed > 8.0e-3) {
-    gRescan = true;
   }
   if (gPinned) {
 #ifdef SEAMS_HAS_OPENMP
