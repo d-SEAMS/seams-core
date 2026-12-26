@@ -12,11 +12,10 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from e2e_common import external_library  # noqa: E402
+from e2e_common import external_library, temporary_root  # noqa: E402
 
 if shutil.which("plumed") is None:
     print("plumed is not installed")
@@ -214,8 +213,6 @@ PRINT ARG=seams.q6,seams.ice,seams.ring,seams.hexagonal,seams.six FILE={colvar} 
         sys.exit(f"{wrong} of the checks on the turned frames failed")
 
 
-scratch = build.resolve() / "plumed-driver"
-scratch.mkdir(parents=True, exist_ok=True)
-with tempfile.TemporaryDirectory(prefix=f"{os.getpid()}-", dir=scratch) as name:
+with temporary_root("seams-driver-") as name:
     documented_deck(Path(name))
     other_frames(Path(name))

@@ -10,11 +10,10 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from e2e_common import drop_thread_runtime, external_library  # noqa: E402
+from e2e_common import drop_thread_runtime, external_library, temporary_root  # noqa: E402
 
 if shutil.which("plumed") is None:
     print("plumed is not installed")
@@ -33,7 +32,7 @@ PRINT ARG=seams.q6,seams.ice,seams.ring FILE=colvar STRIDE=1 FMT=%.15g
 
 
 def run(units):
-    with tempfile.TemporaryDirectory(prefix="dseams-units-") as tmp:
+    with temporary_root("dseams-units-") as tmp:
         work = Path(tmp)
         (work / "plumed.dat").write_text(DECK.format(units=units, plugin=plugin))
         env = drop_thread_runtime(dict(os.environ, PLUMED_NUM_THREADS="1"))

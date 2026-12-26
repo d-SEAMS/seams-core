@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from tape_parse import parse_tape  # noqa: E402
 from shared_library import built_library  # noqa: E402
 from project_version import read_project_version  # noqa: E402
+from temporary_root import temporary_root  # noqa: E402
 
 NUMBER = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])")
 def leaked(text):
@@ -477,4 +478,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with temporary_root("seams-tapes-"):
+        main()
