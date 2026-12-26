@@ -19,6 +19,7 @@ import contextlib
 import errno
 import io
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -74,6 +75,15 @@ def main(argv: list[str]) -> int:
     gen = f"{ppid}-{LSTART.replace(' ', '_')}-{os.environ.get('MESON_TEST_ITERATION', '1')}"
     with tempfile.TemporaryDirectory(prefix="seams-untracked-self-") as tmp:
         tmp = Path(tmp)
+        # git may be a launcher that looks the real program up in PATH. The cases
+        # below narrow PATH to choose the ps, and git keeps the PATH of this process.
+        launcher = tmp / "git"
+        launcher.write_text(
+            f"#!/bin/sh\nPATH={shlex.quote(os.environ.get('PATH', os.defpath))}\nexport PATH\n"
+            f'exec {shlex.quote(git)} "$@"\n'
+        )
+        launcher.chmod(0o755)
+        git = str(launcher)
         repo = tmp / "repo"
         repo.mkdir()
         subprocess.run([git, "init", "-q", str(repo)], check=True, env=without_asan_preload())
