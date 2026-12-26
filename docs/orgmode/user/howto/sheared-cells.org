@@ -52,6 +52,14 @@ coordinates relative to that origin, wrap the fractional
 difference, map back through H. A length-3 ~box~ stays an
 independent-axis wrap of the three spans.
 
+The wrapped difference is the nearest image while it is shorter than
+half the narrowest separation of two faces. A longer one is moved along
+the lattice vectors that can shorten it until none does. The distance is
+then above that of the nearest image by less than 2^-45 of the wrapped
+difference, about 3e-14, whatever the cell. A cell that needs 2^52 or
+more of one edge in an image, for example a tilt of 5e15 edges, throws
+~gen::mic::RangeError~.
+
 * Neighbour lists
 
 Cutoff lists (~nneigh::neighListO~, ~neighList~, ~halfNeighList~,
