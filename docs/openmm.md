@@ -33,8 +33,8 @@ release library is built with OpenMP. One process runs the blocks one
 after another. Each block is six repeats from one minimized state.
 The OpenMP width is the OpenMM thread count, except the cutoff list
 itself stays on one thread: waking the team for that list, then again
-for the rings, cost more than the list. CHILL+ joins the team from
-16384 atoms up. An orthorhombic box with a team already asked for uses
+for the rings, cost more than the list. CHILL+ in FP64 joins the team
+from 16384 atoms up. An orthorhombic box with a team already asked for uses
 the persistent CSR builder, whose cell tables stay allocated.
 
 ```bash

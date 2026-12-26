@@ -11,8 +11,10 @@
 #include <cage_affiliation.hpp>
 #include <euclidean_mic.hpp>
 #include <franzblau.hpp>
+#include <harmonic_arithmetic.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <ozaki.hpp>
 #include <rdf2d.hpp>
 #include <seams.h>
 #include <seams_c_api.h>
@@ -643,6 +645,77 @@ TEST_CASE("CHILL and CHILL+ labels and counts are the same at every width",
         INFO("kind " << static_cast<int>(kind) << " type " << type << " width " << width);
         const Width team(width);
         REQUIRE(chillOf(sys, warm.nop, kind, type) == serial);
+      }
+    }
+  }
+}
+
+TEST_CASE("CHILL and CHILL+ bonds are the same on both sides of the size that starts a team",
+          "[thread_invariance]") {
+  using seams::product::Mode;
+  using seams::product::Reduction;
+  struct Frame {
+    Cloud cloud;
+    std::vector<std::vector<int>> rows;
+  };
+  std::vector<Frame> frames;
+  for (const int cells : {5, 6, 7, 10, 11, 12, 13}) {
+    Cloud cloud = jittered(iceIc(8 * cells * cells * cells), 0.8, 26);
+    auto rows = nneigh::neighListO(3.5, cloud, 1);
+    frames.push_back({std::move(cloud), std::move(rows)});
+  }
+  // Every bond with the bits of its correlation, then the ice type.
+  const auto bondsOf = [](const Frame &frame, int width, bool plus) {
+    const Width team(width);
+    Cloud cloud = frame.cloud;
+    if (plus) {
+      chill::getCorrelPlus(cloud, frame.rows, false);
+      chill::getIceTypePlusNoPrint(cloud, frame.rows, false);
+    } else {
+      chill::getCorrel(cloud, frame.rows, false);
+      chill::getIceTypeNoPrint(cloud, frame.rows, false);
+    }
+    std::vector<std::uint64_t> out;
+    for (const auto &p : cloud.pts) {
+      for (const auto &bond : p.c_ij) {
+        std::uint64_t bits = 0;
+        std::memcpy(&bits, &bond.c_value, sizeof bits);
+        out.push_back(bits);
+        out.push_back(static_cast<std::uint64_t>(bond.classifier));
+      }
+      out.push_back(static_cast<std::uint64_t>(p.iceType));
+    }
+    return out;
+  };
+  struct Restore {
+    Mode mode = seams::product::mode();
+    Reduction sum = seams::product::reduction();
+    ~Restore() {
+      seams::product::setMode(mode);
+      seams::product::setReduction(sum);
+    }
+  } const restore;
+  for (const Mode mode : {Mode::Fp64, Mode::Dot2, Mode::OzakiI, Mode::OzakiII, Mode::Repro}) {
+    for (const Reduction sum :
+         {Reduction::Left, Reduction::Pairwise, Reduction::Neumaier, Reduction::Repro}) {
+      seams::product::setMode(mode);
+      seams::product::setReduction(sum);
+      const int from = seams::harmonics::bondTeamAtoms(mode, sum);
+      const auto above = std::find_if(frames.begin(), frames.end(),
+                                      [from](const Frame &f) { return f.cloud.nop >= from; });
+      REQUIRE(above != frames.begin());
+      REQUIRE(above != frames.end());
+      for (const Frame *frame : {&*(above - 1), &*above}) {
+        for (const bool plus : {false, true}) {
+          const auto serial = bondsOf(*frame, 1, plus);
+          REQUIRE(serial.size() > static_cast<std::size_t>(5 * frame->cloud.nop));
+          for (const int width : kWidths) {
+            INFO(seams::product::modeName(mode)
+                 << " " << seams::product::reductionName(sum) << ", " << frame->cloud.nop
+                 << " atoms, width " << width << (plus ? ", CHILL+" : ", CHILL"));
+            REQUIRE(bondsOf(*frame, width, plus) == serial);
+          }
+        }
       }
     }
   }

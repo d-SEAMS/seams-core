@@ -10,6 +10,27 @@
 
 namespace seams::harmonics {
 
+// Smallest frame whose l = 3 bonds go to the thread team. One thread needs
+// about as long for it as for 16384 atoms in FP64 with the left sum, so the
+// team saves the same time in every arithmetic and a wait for a busy core
+// weighs the same. Per atom dot2 and repro take twice as long as FP64,
+// ozaki-ii six times and ozaki-i eleven times. Another sum than left takes
+// about 1.6 times as long in FP64.
+inline int bondTeamAtoms(product::Mode mode, product::Reduction sum) {
+  switch (mode) {
+  case product::Mode::OzakiI:
+    return 1024;
+  case product::Mode::OzakiII:
+    return 2048;
+  case product::Mode::Dot2:
+  case product::Mode::Repro:
+    return 8192;
+  case product::Mode::Fp64:
+    break;
+  }
+  return sum == product::Reduction::Left ? 16384 : 8192;
+}
+
 // Capture the arithmetic once per parallel pass. Harmonics are interleaved
 // real and imaginary components, with one row per bond or per atom.
 struct Arithmetic {

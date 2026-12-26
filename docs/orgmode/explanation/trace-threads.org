@@ -37,12 +37,23 @@ restores the previous width afterwards. Bond order, published CHILL+,
 the k-nearest list, the shell label and local \(q_l\) use ~TeamWidth~.
 Those calls do not start a Rayon pool.
 
-In [[https://github.com/d-SEAMS/seams-core/commit/6e480e891][builds with a common CHILL thread threshold]], the bond loops and
-the CHILL and CHILL+ label counts use an OpenMP team only for frames
-of at least 16,384 atoms. They also need a width above one and a
-caller outside a parallel region. A serial bond calculation leaves
-worker placement alone. The width reported by ~seams_get_num_threads~
-still applies to other kernels and to larger frames.
+The bond loops of CHILL and CHILL+ use an OpenMP team from the frame
+size at which one thread needs about as long as for 16,384 atoms in
+FP64. The size follows ~SEAMS_PRODUCT~ and ~SEAMS_SUM~:
+
+| Product | Sum | Smallest frame of a team |
+|---------+-----+--------------------------|
+| ~fp64~ | ~left~ | 16,384 atoms |
+| ~fp64~ | any other | 8,192 atoms |
+| ~dot2~, ~repro~ | any | 8,192 atoms |
+| ~ozaki-ii~ | any | 2,048 atoms |
+| ~ozaki-i~ | any | 1,024 atoms |
+
+The CHILL and CHILL+ label counts read finished bonds and use a team
+from 16,384 atoms. A team also needs a width above one and a caller
+outside a parallel region. A serial bond calculation leaves worker
+placement alone. The width reported by ~seams_get_num_threads~ still
+applies to other kernels and to larger frames.
 
 ~seams::adoptThreads~ calls ~prepareCompute~, then ~lc_set_threads~ with
 the OpenMP width. ~prepareCompute~ calls ~omp_set_dynamic(0)~ and leaves

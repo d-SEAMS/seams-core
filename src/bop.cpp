@@ -57,13 +57,18 @@
 
 namespace {
 
-// The bond loops are serial on small frames. Pinning and restoring a
-// worker team would cost two parallel regions even without a bond to visit.
-bool useBondTeam(int atoms) {
+// Smallest frame whose labels go to the thread team. They are read from
+// finished bonds, so they cost the same after every product.
+constexpr int kLabelTeamAtoms = 16384;
+
+// The loops over a small frame are serial. Pinning and restoring a worker
+// team would cost two parallel regions even without a bond to visit.
+bool useTeam(int atoms, int from) {
 #ifdef SEAMS_HAS_OPENMP
-  return atoms >= 16384 && omp_get_max_threads() > 1 && !omp_in_parallel();
+  return atoms >= from && omp_get_max_threads() > 1 && !omp_in_parallel();
 #else
   (void)atoms;
+  (void)from;
   return false;
 #endif
 }
@@ -563,6 +568,9 @@ struct L3Arithmetic {
   const seams::product::Mode product = seams::product::mode();
   const seams::product::Reduction reduction = seams::product::reduction();
 
+  // Smallest frame whose bonds go to the thread team.
+  int teamAtoms() const { return seams::harmonics::bondTeamAtoms(product, reduction); }
+
   double dot(const double *a, const double *b) const {
     if (product == seams::product::Mode::Fp64) {
       return simd ? realL3Dot(a, b) : realL3DotScalar(a, b);
@@ -982,8 +990,9 @@ static void classifyBondsReal(
     const std::vector<std::vector<int>> &nList, const chill::BondClassifier &rule,
     bool isSlice, const std::vector<int> *csrOff = nullptr,
     const std::vector<int> *csrCols = nullptr, bool closed = true) {
+  const L3Arithmetic arithmetic;
   std::optional<seams::PinSession> placed;
-  if (useBondTeam(yCloud.nop)) {
+  if (useTeam(yCloud.nop, arithmetic.teamAtoms())) {
     placed.emplace();
   }
   seams::prepareCompute();
@@ -995,7 +1004,7 @@ static void classifyBondsReal(
   const BondDisplacement displacement(yCloud);
 
 #ifdef SEAMS_HAS_OPENMP
-  const bool wide = useBondTeam(nop);
+  const bool wide = useTeam(nop, arithmetic.teamAtoms());
 #endif
   int maxId = 0;
   if (csrOff == nullptr) {
@@ -1076,7 +1085,6 @@ static void classifyBondsReal(
     flat.assign(static_cast<std::size_t>(flatAt[static_cast<std::size_t>(nop)]), -1);
   }
 
-  const L3Arithmetic arithmetic;
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel for schedule(static) if (wide)
@@ -1281,7 +1289,7 @@ void chill::getIceTypeNoPrint(
   // own iceType, so atoms are independent.
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (useBondTeam(yCloud.nop)) reduction(+ : ih, ic, water, interIce, total) private(num_staggrd, num_eclipsd, na, bondType, nnumNeighbours)
+#pragma omp parallel for schedule(static) if (useTeam(yCloud.nop, kLabelTeamAtoms)) reduction(+ : ih, ic, water, interIce, total) private(num_staggrd, num_eclipsd, na, bondType, nnumNeighbours)
 #endif
   for (int iatom = 0; iatom < yCloud.nop; iatom++) {
     errors.run([&] {
@@ -2600,7 +2608,7 @@ void assignIceTypePlus(
 
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (useBondTeam(yCloud.nop)) \
+#pragma omp parallel for schedule(static) if (useTeam(yCloud.nop, kLabelTeamAtoms)) \
     reduction(+ : ihSum, icSum, waterSum, interSum, totalSum, clathSum, interClathSum)
 #endif
   for (int iatom = 0; iatom < yCloud.nop; iatom++) {
@@ -3052,15 +3060,16 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
                       const std::vector<std::vector<int>> &nList,
                       const BondClassifier &rule, BondOrder &order,
                       const std::vector<char> *which, bool fresh) {
+  const L3Arithmetic arithmetic;
   std::optional<seams::PinSession> placed;
-  if (useBondTeam(yCloud.nop)) {
+  if (useTeam(yCloud.nop, arithmetic.teamAtoms())) {
     placed.emplace();
   }
   seams::prepareCompute();
   [[maybe_unused]] const seams::TeamWidth team(yCloud.nop);
   const int nop = yCloud.nop;
 #ifdef SEAMS_HAS_OPENMP
-  const bool wide = useBondTeam(nop);
+  const bool wide = useTeam(nop, arithmetic.teamAtoms());
 #endif
   const int keepMax = rule.coordinationNumber;
   order.keepMax = keepMax;
@@ -3145,7 +3154,6 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
     xyz[static_cast<std::size_t>(i)] = {p.x, p.y, p.z};
   }
   const gen::FracBox frame = gen::makeFracBox(yCloud);
-  const L3Arithmetic arithmetic;
   const bool fixedKeep = keepMax > 0;
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
@@ -3241,7 +3249,7 @@ void chill::correlFromOrder(molSys::PointCloud<molSys::Point<double>, double> &y
   };
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (useBondTeam(nop))
+#pragma omp parallel for schedule(static) if (useTeam(nop, arithmetic.teamAtoms()))
 #endif
   for (int iatom = 0; iatom < nop; iatom++) {
     errors.run([&] {
