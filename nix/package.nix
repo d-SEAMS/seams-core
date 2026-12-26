@@ -137,9 +137,9 @@ let
       patches = lib.filter (patch: patch != "") (lib.splitString ", " (field "diff_files"));
     };
   wraps = lib.mapAttrs wrapSource {
-    linkcell = "sha256-LTLnaP0GXBgOox2UPRFFhXsIWSS+vK8zf0QprF5jCI4=";
+    linkcell = "sha256-jNDioLUzgELAkht7HA7Ht+Rjy5tQc+547pNtsm/d/Cc=";
     minimage = "sha256-c17wSRK+MRxlYDkkyF/JcKCv3pii8J6Ydb97WPq6bOI=";
-    rgsafemath = "sha256-2RMeidKAXZq4RaM7BXgVrKpeTmuG9g7bTFITE3+hC3A=";
+    rgsafemath = "sha256-r1AUExcYu0q/VqIbalhmLwJNGBys4tLUqXPh9EdVcss=";
     vesin = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
   };
   # The released revision of every binding. docs/binding_langs.py reads the
