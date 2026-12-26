@@ -13,7 +13,8 @@
 //
 // The cell can have any orientation. When a does not point along x or b does
 // not lie in the xy plane, cell and atoms are turned together until they do,
-// and the derivatives of q6 are turned back.
+// and the derivatives of q6 are turned back. The virial of a bias on q6 is
+// taken from strains of the whole cell, so it counts the bonds across a face.
 
 // PLUMED is included from a distinct -I so it wins over CPATH. That also
 // puts its headers under this project's -Werror set. The diagnostics are
@@ -81,6 +82,7 @@ class SeamsCV : public Colvar {
   bool score(const std::vector<double> &xyz, const double box9[9], Score &out, bool keep);
   double lengthToAngstrom();
   void writeDump(const std::vector<double> &xyz, const double box9[9]);
+  Tensor q6Virial(const std::vector<double> &xyz, const double box9[9], const FrameAxes &axes);
 };
 
 void SeamsCV::registerKeywords(Keywords &keys) {
@@ -297,7 +299,59 @@ void SeamsCV::calculate() {
   for (unsigned i = 0; i < n; ++i) {
     setAtomsDerivatives(vq, static_cast<int>(i), dq[i]);
   }
-  setBoxDerivativesNoPbc(vq);
+  setBoxDerivatives(vq, q6Virial(xyz, box9, axes));
+}
+
+// The virial is minus the change of q6 when atoms and cell are strained
+// together, x_to growing by the strain times x_from. A sum over the atoms
+// alone, r_i dq/dr_i, holds only while no bond crosses a face of the cell.
+// The six strains with to <= from keep the cell lower-triangular. The other
+// three follow from them because q6 stays the same in a rotation.
+Tensor SeamsCV::q6Virial(const std::vector<double> &xyz, const double box9[9],
+                         const FrameAxes &axes) {
+  const double strain = 1.0e-5;
+  double turned[3][3];
+  for (int from = 0; from < 3; ++from) {
+    for (int to = 0; to <= from; ++to) {
+      double q6[2];
+      for (int side = 0; side < 2; ++side) {
+        const double grown = side == 0 ? strain : -strain;
+        double rows[3][3] = {{box9[3], 0.0, 0.0},
+                             {box9[6], box9[4], 0.0},
+                             {box9[7], box9[8], box9[5]}};
+        for (double (&row)[3] : rows) {
+          row[to] += grown * row[from];
+        }
+        const double cell[9] = {0.0,        0.0,        0.0,        rows[0][0], rows[1][1],
+                                rows[2][2], rows[1][0], rows[2][0], rows[2][1]};
+        std::vector<double> places = xyz;
+        for (std::size_t i = 0; i < places.size(); i += 3) {
+          places[i + static_cast<std::size_t>(to)] += grown * xyz[i + static_cast<std::size_t>(from)];
+        }
+        Score got;
+        if (!score(places, cell, got, false)) {
+          error("d-SEAMS rejected a strained frame");
+        }
+        q6[side] = got.q6;
+      }
+      turned[from][to] = turned[to][from] = -(q6[0] - q6[1]) / (2.0 * strain);
+    }
+  }
+  // Both indices go back to the axes of the host.
+  double half[3][3];
+  for (int k = 0; k < 3; ++k) {
+    axes.turnBack(turned[k], half[k]);
+  }
+  Tensor virial;
+  for (int k = 0; k < 3; ++k) {
+    const double column[3] = {half[0][k], half[1][k], half[2][k]};
+    double given[3];
+    axes.turnBack(column, given);
+    for (int m = 0; m < 3; ++m) {
+      virial(static_cast<unsigned>(m), static_cast<unsigned>(k)) = given[m];
+    }
+  }
+  return virial;
 }
 
 PLUMED_REGISTER_ACTION(SeamsCV, "SEAMS")

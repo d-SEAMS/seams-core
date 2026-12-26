@@ -17,7 +17,9 @@ needs v0.5.6 or later. The `SEAMS` action on this page is not affected.
 
 - `seams.q6` is the mean local q6. Its derivatives are a central difference, so
   `RESTRAINT` can bias it. A `PRINT` leaves that derivative array empty, and
-  the difference runs only after a `RESTRAINT` has allocated it.
+  the difference runs only after a `RESTRAINT` has allocated it. The virial of
+  such a bias comes from strains of the whole cell, so the bonds across a face
+  count in it.
 - `seams.ice` is the fraction of atoms published CHILL+ calls cubic. The label
   is discrete, so the component has no derivatives and is not biasable.
 - `seams.ring` is the fraction of atoms on a primitive six-ring. It is not

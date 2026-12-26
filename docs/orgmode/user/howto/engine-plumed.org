@@ -45,6 +45,8 @@ fraction), ~seams.ring~ (fraction of atoms on a primitive six-ring),
 A ~RESTRAINT~ can bias ~seams.q6~. The other four components have no
 derivatives. A ~PRINT~ of ~seams.q6~ leaves the derivative array empty,
 so the central difference runs only when a ~RESTRAINT~ has allocated it.
+The virial of such a bias comes from strains of the whole cell, so the
+bonds across a face count in it.
 
 The plugin converts positions and the box from PLUMED's length unit to
 angstroms. With the default unit, nanometers, the factor is 10.

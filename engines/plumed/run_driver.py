@@ -3,8 +3,8 @@
 
 The deck of the documentation has to find the ice. The same crystal in other
 periodic images, in another cell of its lattice, turned and mirrored then has
-to give the same values, and the bias on q6 the same forces along the turned
-axes.
+to give the same values, and the bias on q6 the same forces and virial along
+the turned axes.
 """
 
 import math
@@ -96,6 +96,10 @@ def product(left, right):
     return [[sum(row[k] * right[k][j] for k in range(3)) for j in range(3)] for row in left]
 
 
+def transposed(matrix):
+    return [list(column) for column in zip(*matrix)]
+
+
 def about(axis, degrees):
     """The rotation about the axis x (0), y (1) or z (2)."""
     angle = math.radians(degrees)
@@ -117,16 +121,17 @@ def crystal():
 
 
 def forces_of(path, count):
-    """The forces of each frame of a forces file, after its line of the virial."""
+    """Virial (three rows) and forces of each frame of a forces file."""
     lines = path.read_text().splitlines()
     frames = []
-    at = 0
-    while at < len(lines):
+    for at in range(0, len(lines), 2 + count):
         if int(lines[at]) != count:
             sys.exit(f"{path}: {lines[at]} atoms, expected {count}")
+        # --dump-full-virial puts all nine components on one line.
+        nine = [float(word) for word in lines[at + 1].split()]
         rows = [line.split()[1:] for line in lines[at + 2:at + 2 + count]]
-        frames.append([[float(word) for word in row] for row in rows])
-        at += 2 + count
+        frames.append(([nine[k:k + 3] for k in (0, 3, 6)],
+                       [[float(word) for word in row] for row in rows]))
     return frames
 
 
@@ -174,24 +179,33 @@ def other_frames(work_dir):
 seams: SEAMS ATOMS=1-{len(atoms)} CUTOFF=3.5
 RESTRAINT ARG=seams.q6 AT=0.5 KAPPA=10.0
 PRINT ARG=seams.q6,seams.ice,seams.ring,seams.hexagonal,seams.six FILE={colvar} FMT=%.15g
-""", frames, "--dump-forces", str(forces), "--dump-forces-fmt", "%.15g")
+""", frames, "--dump-forces", str(forces), "--dump-forces-fmt", "%.15g", "--dump-full-virial")
     values = colvar_rows(colvar, printed)
     pushed = forces_of(forces, len(atoms))
     if len(values) != len(cases) or len(pushed) != len(cases):
         sys.exit(f"{len(values)} rows and {len(pushed)} sets of forces for {len(cases)} frames")
-    force = pushed[0]
-    if values[0][1] != 1.0 or largest(force) < 1e-3:
-        sys.exit(f"the displaced crystal has ice {values[0][1]}, force {largest(force)}")
+    virial, force = pushed[0]
+    if values[0][1] != 1.0 or largest(force) < 1e-3 or largest(virial) < 1e-3:
+        sys.exit(f"the displaced crystal has ice {values[0][1]}, force {largest(force)}, "
+                 f"virial {largest(virial)}")
     wrong = 0
-    for (name, _, _, turn), row, vectors in zip(cases, values, pushed):
+    # q6 comes from angles alone, so a cell that grows evenly does no work.
+    trace = sum(virial[d][d] for d in range(3))
+    if abs(trace) > 1e-5 * largest(virial):
+        wrong += 1
+        print(f"the trace of the virial is {trace}, its largest component {largest(virial)}",
+              file=sys.stderr)
+    for (name, _, _, turn), row, (tensor, vectors) in zip(cases, values, pushed):
         gaps = {
             "q6": abs(row[0] - values[0][0]),
             "counts": max(abs(x - y) for x, y in zip(row[1:], values[0][1:])),
             "force": apart(vectors, [times(turn, f) for f in force]) / largest(force),
+            "virial": apart(tensor, product(turn, product(virial, transposed(turn))))
+                      / largest(virial),
         }
         print(f"{name}: q6 {row[0]:.12f} ice {row[1]:g} six {row[4]:g}, apart by "
               + ", ".join(f"{key} {gap:.1e}" for key, gap in gaps.items()))
-        limits = {"q6": 1e-10, "counts": 0.0, "force": 1e-7}
+        limits = {"q6": 1e-10, "counts": 0.0, "force": 1e-7, "virial": 1e-7}
         far = [key for key, gap in gaps.items() if not gap <= limits[key]]
         if far:
             wrong += 1
