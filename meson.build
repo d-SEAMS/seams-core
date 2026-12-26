@@ -3045,6 +3045,9 @@ if get_option('with_tests')
       # shell sets LD_PRELOAD for the exec and is not mapped itself.
       # libFuzzer exits with 77 on a finding unless told otherwise, and
       # Meson reads 77 as a skipped test.
+      # One process runs every input, so an input that takes 15 s or needs
+      # 4 GB fails the test as a crash does. The experimental -fork mode
+      # skips such inputs, and with Clang 23 its own parent process crashes.
       test(
         _fuzz[0],
         find_program('sh'),
@@ -3058,8 +3061,7 @@ if get_option('with_tests')
           'fuzz',
           _fuzz_exe.full_path(),
           '-max_total_time=' + get_option('capi_fuzz_seconds').to_string(),
-          '-timeout=15', '-rss_limit_mb=4096', '-fork=1', '-ignore_timeouts=1',
-          '-error_exitcode=1',
+          '-timeout=15', '-rss_limit_mb=4096', '-error_exitcode=1',
         ],
         timeout: get_option('capi_fuzz_seconds') + 180,
         is_parallel: false)
