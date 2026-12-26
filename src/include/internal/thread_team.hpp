@@ -205,7 +205,9 @@ bool placementHeld();
 
 // Team width for a request of `base` threads from the load other
 // processes put on the caller's cpus, or 0 where that load cannot be
-// read. The first look counts their runnable threads. Later looks
+// read. For a sibling that a PinSession placed on a slice of the mask,
+// those are the cpus of the slice.
+// The first look counts their runnable threads. Later looks
 // average the cpu time they took over at least 0.1 s, from /proc/stat
 // less this process's own cpu time, and reuse the width in between.
 // Half the cpus busy or more gives half of base; fewer busy cpus give
