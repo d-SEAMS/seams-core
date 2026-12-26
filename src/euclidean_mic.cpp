@@ -406,8 +406,8 @@ void fillSmithBall(Obtuse &o) {
 // long while a sum of two of them is short.
 bool fillBabai(Obtuse &o) {
   // Classes modulo twice the lattice, one bit for each of b_0, b_1 and b_2.
-  constexpr unsigned kClass[7] = {1, 2, 4, 7, 3, 5, 6};
-  const auto shortest = [&o, &kClass](unsigned notA, unsigned notB, unsigned notC) {
+  static constexpr unsigned kClass[7] = {1, 2, 4, 7, 3, 5, 6};
+  const auto shortest = [&o](unsigned notA, unsigned notB, unsigned notC) {
     int at = -1;
     for (int k = 0; k < 7; k++) {
       const unsigned c = kClass[k];
