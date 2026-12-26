@@ -87,6 +87,41 @@ jobs:
       - run: pixi run meson test -C bbdir -v
       - run: pixi run meson install -C bbdir
 
+  # Homebrew's clang reads the SDK of the Command Line Tools while Xcode is
+  # selected, and xcrun names the SDK of Xcode. The vendored chemfiles has to
+  # take SQLite3 from the SDK of the compiler. This job has no pixi
+  # environment, whose own SQLite3 would be found before both. llvm@20 comes
+  # without libomp, so the engine is built without OpenMP here. The suites
+  # docs, slow, release and python need the packages of the pixi environment
+  # and run in build-test.
+  homebrew-clang:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Install the compiler and the build tools
+        run: |
+          brew install llvm@20 meson ninja cmake eigen mpfr gmp
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/python" -m pip install numpy pytest
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+          echo "CC=$(brew --prefix llvm@20)/bin/clang" >> "$GITHUB_ENV"
+          echo "CXX=$(brew --prefix llvm@20)/bin/clang++" >> "$GITHUB_ENV"
+          echo "CPPFLAGS=-I$(brew --prefix)/include" >> "$GITHUB_ENV"
+          echo "LDFLAGS=-L$(brew --prefix)/lib" >> "$GITHUB_ENV"
+      - name: Check that the compiler and xcrun use different SDKs
+        run: |
+          selected=$(xcrun --show-sdk-path)
+          searched=$("$CXX" -v -E -x c++ /dev/null 2>&1 | sed -n '/search starts here/,/End of search/p')
+          printf 'xcrun names %s\n%s\n' "$selected" "$searched"
+          case $searched in
+            *"$selected/"*) exit 1 ;;
+          esac
+      - run: meson setup build-homebrew -Dbuildtype=debugoptimized -Dwith_tests=true -Dwith_chemfiles=enabled -Duse_vendored_chemfiles=enabled
+      - run: ninja -C build-homebrew
+      - run: meson test -C build-homebrew --print-errorlogs --no-suite heavy --no-suite docs --no-suite slow --no-suite release --no-suite python
+
   full-trajectories:
     runs-on: ubuntu-latest
     env:
