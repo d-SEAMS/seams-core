@@ -478,10 +478,8 @@ int main(int argc, char **argv) {
     kd("dens_sum", static_cast<double>(dens));
     Cloud heavy;
     Cloud hydro;
-    heavy.box = cloud.box;
-    heavy.boxLow = cloud.boxLow;
-    hydro.box = cloud.box;
-    hydro.boxLow = cloud.boxLow;
+    molSys::copyCell(cloud, heavy);
+    molSys::copyCell(cloud, hydro);
     for (int i = 0; i < cloud.nop; ++i) {
       const auto &point = cloud.pts[static_cast<std::size_t>(i)];
       if (point.type == 2) {
@@ -615,8 +613,7 @@ int main(int argc, char **argv) {
       Cloud oxygen;
       oxygen.nop = static_cast<int>(water.size());
       oxygen.currentFrame = 1;
-      oxygen.box = work.box;
-      oxygen.boxLow = work.boxLow;
+      molSys::copyCell(work, oxygen);
       oxygen.pts.resize(water.size());
       for (int k = 0; k < oxygen.nop; ++k) {
         oxygen.pts[static_cast<std::size_t>(k)] = work.pts[static_cast<std::size_t>(water[static_cast<std::size_t>(k)])];

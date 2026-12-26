@@ -271,10 +271,8 @@ std::vector<HbEdge> hbond_edges_lang(const Cloud &cloud, double cutoff, int oxyg
                                      bool with_h, bool with_geometry) {
   Cloud heavy;
   Cloud hydro;
-  heavy.box = cloud.box;
-  heavy.boxLow = cloud.boxLow;
-  hydro.box = cloud.box;
-  hydro.boxLow = cloud.boxLow;
+  molSys::copyCell(cloud, heavy);
+  molSys::copyCell(cloud, hydro);
   std::vector<int> heavy_to_frame;
   std::vector<int> hydro_to_frame;
   for (int i = 0; i < cloud.nop; ++i) {

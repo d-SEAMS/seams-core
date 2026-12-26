@@ -1,9 +1,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <generic.hpp>
 #include <mol_sys.hpp>
+#include <neighbours.hpp>
 #include <selection.hpp>
 #include <seams_output.hpp>
+#include <site.hpp>
+#include <water_select.hpp>
 
 #include <array>
 #include <filesystem>
@@ -84,6 +88,38 @@ TEST_CASE("getPointCloudOneAtomType preserves box dimensions", "[selection]") {
 
   REQUIRE(result.box.size() == 3);
   REQUIRE_THAT(result.box[0], Catch::Matchers::WithinAbs(10.0, 1e-10));
+}
+
+TEST_CASE("a cloud cut out of a frame has the cell of the frame", "[selection]") {
+  // In doubles 12 + 4.9 - 4.9 is less than 12 and 12 + 5.1 - 5.1 is more, so
+  // the bounds alone do not give this cell back.
+  auto cloud = makeSelectionCloud();
+  REQUIRE(nneigh::setBoxFromLammpsEdges(cloud, 0.1, -0.3, 0.7, 12.0, 12.0, 12.0, 4.9, 0.0, -5.1));
+  const gen::FracBox cell = gen::makeFracBox(cloud);
+  REQUIRE(cell.lx == 12.0);
+  REQUIRE(cell.ly == 12.0);
+  REQUIRE_FALSE(gen::makeFracBox(cloud.box, cloud.boxLow) == cell);
+
+  molSys::PointCloud<molSys::Point<double>, double> out;
+  const auto ofType = gen::getPointCloudOneAtomType(cloud, out, 2, false, {0, 0, 0}, {0, 0, 0});
+  REQUIRE(ofType.nop == 3);
+  CHECK(gen::makeFracBox(ofType) == cell);
+
+  const auto oxygens = water::keepHistoricalOxygen(cloud);
+  REQUIRE(oxygens.nop == 3);
+  CHECK(gen::makeFracBox(oxygens) == cell);
+
+  const auto ions = site::ionCloud(cloud, site::parseSiteSpec("1=cationHead"));
+  REQUIRE(ions.nop == 2);
+  CHECK(gen::makeFracBox(ions) == cell);
+
+  // No atom has a water oxygen's type. The cloud is empty and has the cell.
+  for (auto &point : cloud.pts) {
+    point.type = 9;
+  }
+  const auto none = water::keepHistoricalOxygen(cloud);
+  REQUIRE(none.nop == 0);
+  CHECK(gen::makeFracBox(none) == cell);
 }
 
 // -- atomsInSingleSlice tests --

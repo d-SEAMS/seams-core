@@ -1177,8 +1177,7 @@ sinp::openFrame(const std::string &filename, int frame, int typeI,
         molSys::PointCloud<molSys::Point<double>, double> native;
         native = readLammpsTrj(filename, frame, native);
         if (native.box.size() >= 3) {
-          cloud.box = std::move(native.box);
-          cloud.boxLow = std::move(native.boxLow);
+          molSys::swapCell(cloud, native);
         }
       } catch (const std::exception &) {
       }

@@ -355,8 +355,7 @@ typeOneCopy(const molSys::PointCloud<molSys::Point<double>, double> &cloud) {
   auto out = cloudFromXyz(nullptr, 0);
   out.nop = cloud.nop;
   out.currentFrame = 1;
-  out.box = cloud.box;
-  out.boxLow = cloud.boxLow;
+  molSys::copyCell(cloud, out);
   out.pts.resize(static_cast<std::size_t>(std::max(cloud.nop, 0)));
   for (int i = 0; i < cloud.nop; ++i) {
     auto &point = out.pts[static_cast<std::size_t>(i)];

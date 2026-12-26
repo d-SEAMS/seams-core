@@ -228,8 +228,7 @@ TEST_CASE("largestIceCluster identifies clusters and writes stats",
 
   // Build an "ice" PointCloud from ice atoms
   molSys::PointCloud<molSys::Point<double>, double> iceCloud;
-  iceCloud.box = cloud.box;
-  iceCloud.boxLow = cloud.boxLow;
+  molSys::copyCell(cloud, iceCloud);
   iceCloud.currentFrame = cloud.currentFrame;
   for (std::size_t i = 0; i < static_cast<std::size_t>(cloud.nop); i++) {
     if (isIce[i]) {
@@ -253,6 +252,21 @@ TEST_CASE("largestIceCluster identifies clusters and writes stats",
                                       linkedList, nClusters, indexNumber, 1);
 
   REQUIRE(ret == 0);
+  REQUIRE(iceCloud.nop == 4);
+  REQUIRE(gen::makeFracBox(iceCloud) == gen::makeFracBox(cloud));
+
+  // The bounds of this cell give back an edge that is a rounding below 12.
+  REQUIRE(nneigh::setBoxFromLammpsEdges(cloud, 0.0, 0.0, 0.0, 12.0, 12.0, 12.0, 4.9, 0.0, 0.0));
+  REQUIRE(gen::makeFracBox(cloud.box, cloud.boxLow).lx < 12.0);
+  for (const bool ice : {true, false}) {
+    INFO("ice " << ice);
+    isIce.assign(6, ice);
+    const auto rows = nneigh::neighListO(1.5, cloud, 1);
+    REQUIRE(clump::largestIceCluster(tmpPath, cloud, iceCloud, rows, isIce, linkedList, nClusters,
+                                     indexNumber, 1) == 0);
+    CHECK(iceCloud.nop == (ice ? 6 : 0));
+    CHECK(gen::makeFracBox(iceCloud) == gen::makeFracBox(cloud));
+  }
 
   std::error_code _ec_; std::filesystem::remove_all(tmpPath, _ec_);
 }

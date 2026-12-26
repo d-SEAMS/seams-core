@@ -529,8 +529,7 @@ Cloud &kernel_cloud(seams_system *sys, int type, int &typ) {
   } else {
     work.currentFrame = cloud.currentFrame;
     work.nop = cloud.nop;
-    work.box = cloud.box;
-    work.boxLow = cloud.boxLow;
+    molSys::copyCell(cloud, work);
     const int n = static_cast<int>(cloud.pts.size());
     seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
@@ -998,10 +997,8 @@ hbond_edges_detailed(const Cloud &cloud, double cutoff, int oxygen_type, int hyd
                      bool with_geometry) {
   Cloud heavy;
   Cloud hydro;
-  heavy.box = cloud.box;
-  heavy.boxLow = cloud.boxLow;
-  hydro.box = cloud.box;
-  hydro.boxLow = cloud.boxLow;
+  molSys::copyCell(cloud, heavy);
+  molSys::copyCell(cloud, hydro);
   std::vector<int> heavy_to_frame;
   std::vector<int> hydro_to_frame;
   for (int i = 0; i < cloud.nop; ++i) {
@@ -3854,10 +3851,8 @@ seams_status seams_hbonds(seams_system *sys, double cutoff, int oxygen_type,
     const auto fair = use_threads();
     Cloud heavy;
     Cloud hydro;
-    heavy.box = sys->cloud.box;
-    heavy.boxLow = sys->cloud.boxLow;
-    hydro.box = sys->cloud.box;
-    hydro.boxLow = sys->cloud.boxLow;
+    molSys::copyCell(sys->cloud, heavy);
+    molSys::copyCell(sys->cloud, hydro);
     for (int i = 0; i < sys->cloud.nop; ++i) {
       const auto &point = sys->cloud.pts[static_cast<std::size_t>(i)];
       if (point.type == hydrogen_type) {

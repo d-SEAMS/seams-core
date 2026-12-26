@@ -243,8 +243,7 @@ Selection selectOxygens(const Cloud &cloud, const Request &request) {
 
 Cloud subsetCloud(const Cloud &cloud, const Selection &selection) {
   Cloud out;
-  out.box = cloud.box;
-  out.boxLow = cloud.boxLow;
+  molSys::copyCell(cloud, out);
   out.currentFrame = cloud.currentFrame;
   out.nop = selection.n_oxygen;
   out.pts.reserve(selection.index.size());
@@ -266,8 +265,7 @@ Cloud keepHistoricalOxygen(const Cloud &cloud) {
   const int type = has2 ? 2 : 1;
   if (!has2 && !has1) {
     Cloud empty;
-    empty.box = cloud.box;
-    empty.boxLow = cloud.boxLow;
+    molSys::copyCell(cloud, empty);
     empty.currentFrame = cloud.currentFrame;
     return empty;
   }
