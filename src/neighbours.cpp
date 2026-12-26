@@ -2622,14 +2622,29 @@ bool nneigh::SkinNeighborList::refreshBonds(
   } else {
     // A pair has to measure the same wherever it stands among the candidates,
     // because the index ranks partners at equal distances.
+    const double wide = cutoff_ + skin_;
+    const CutoffTest test(wide, latticeOf(frame), spanOf(yCloud, frame), yCloud.pts.data());
+    // Atoms so far outside the cell, or an edge so long, that rounding could
+    // cost more than 2^-20 of the reach are measured from the stored
+    // coordinates.
+    const bool rough = !(test.reach() <= wide * (1.0 + 0x1p-20));
+    const auto distSq = [&](int i, int j) {
+      if (!rough) {
+        try {
+          const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
+          const auto &q = yCloud.pts[static_cast<std::size_t>(j)];
+          return frame.triclinic ? gen::periodicDistSq(frame, yCloud, i, j)
+                                 : gen::fracDistSq(frame, p.x, p.y, p.z, q.x, q.y, q.z);
+        } catch (const gen::mic::RangeError &) {
+          // Doubles do not reach the nearest image in this cell.
+        }
+      }
+      return test.distanceSq(i, j);
+    };
     std::vector<std::vector<std::pair<double, int>>> byDist(
         static_cast<std::size_t>(yCloud.nop));
     for (const auto &[i, j] : candidates_) {
-      const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
-      const auto &q = yCloud.pts[static_cast<std::size_t>(j)];
-      const double d2 = frame.triclinic
-                            ? gen::periodicDistSq(frame, yCloud, i, j)
-                            : gen::fracDistSq(frame, p.x, p.y, p.z, q.x, q.y, q.z);
+      const double d2 = distSq(i, j);
       byDist[static_cast<std::size_t>(i)].emplace_back(d2, j);
       byDist[static_cast<std::size_t>(j)].emplace_back(d2, i);
     }

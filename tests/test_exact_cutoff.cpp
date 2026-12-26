@@ -762,6 +762,66 @@ TEST_CASE("two points are settled by the stored coordinates alone", "[exact_cuto
   CHECK_THROWS_AS(distant.stored(0, 1), gen::mic::RangeError);
 }
 
+TEST_CASE("the distance of a stored pair is that of its nearest image", "[exact_cutoff]") {
+  std::array<molSys::Point<double>, 2> pts{};
+  const auto squared = [&pts](const Lattice &h, const Vec &p, const Vec &q, double rc) {
+    for (std::size_t k = 0; k < 2; ++k) {
+      const Vec &r = k == 0 ? p : q;
+      pts[k].x = r[0];
+      pts[k].y = r[1];
+      pts[k].z = r[2];
+    }
+    const CutoffTest test(rc, h, h.longest(), pts.data());
+    const double d2 = test.distanceSq(0, 1);
+    CHECK(test.distanceSq(1, 0) == d2);
+    return d2;
+  };
+  const Vec zero{};
+  const Lattice ten{10.0, 10.0, 10.0};
+  const Lattice leaning{10.0, 10.0, 10.0, 1.0};
+  const Lattice tilted{8.0, 8.0, 8.0, 4.0, 2.0, -2.0};
+
+  // 66.25 = 6 * 11 + 0.25 is a quarter past an edge. 2^60 is 4 short of one.
+  CHECK(squared({11.0, 13.0, 13.0}, zero, {66.25, 0.0, 0.0}, 1.0) == 0.0625);
+  CHECK(squared(ten, zero, {0x1p60, 0.0, 0.0}, 4.5) == 16.0);
+  CHECK(squared(leaning, zero, {0x1p60, 0.0, 0.0}, 4.5) == 16.0);
+  CHECK(squared(ten, {4.0, 0.0, 0.0}, {0x1p60, 0.0, 0.0}, 4.5) == 4.0);
+  CHECK(squared(leaning, {4.0, 0.0, 0.0}, {0x1p60, 0.0, 0.0}, 4.5) == 4.0);
+  // Whole vectors of the cell away from (1.5, 2, 0), and from zero.
+  const Vec image = moved({{8.0, 8.0, 8.0}, {4.0, 2.0, -2.0}}, {1.5, 2.0, 0.0}, {3.0, -2.0, 5.0});
+  CHECK(squared(tilted, zero, image, 3.0) == 6.25);
+  CHECK(squared(tilted, zero, {0x1p61, -0x1p61, 0x1p63}, 1.0) == 0.0);
+  // An open axis takes no image.
+  CHECK(squared({0.0, 10.0, 10.0}, {9.5, 0.0, 0.0}, {0.25, 0.0, 0.0}, 10.0) == 9.25 * 9.25);
+
+  // A pair that is not inside the cutoff does not look as if it were.
+  CHECK(squared(ten, zero, {3.0, 3.0, 3.0}, 1.0) >= 1.0);
+  CHECK(squared(tilted, zero, {3.0, 3.0, 3.0}, 1.0) >= 1.0);
+  CHECK(squared(tilted, zero, {kNaN, 0.0, 0.0}, 1.0) == kInf);
+
+  // Without an exact answer it is the nearest image as computed, (4.4, -5),
+  // or none.
+  CHECK(std::fabs(squared({10.0, 10.0, 1.0e-6, 1.0}, zero, {5.4, 5.0, 0.0}, 6.7) - 44.36) < 1e-12);
+  CHECK_THROWS_AS(squared(leaning, zero, {0x1p1000, 0.0, 0.0}, 1.0), gen::mic::RangeError);
+
+  // No image is nearer and one is as near, by the definition.
+  std::mt19937_64 rng(36);
+  std::uniform_real_distribution<double> at(-40.0, 40.0);
+  int wrong = 0;
+  for (const Lattice &h : {Lattice{9.0, 11.0, 13.0}, tilted, Lattice{6.0, 20.0, 15.0, -2.9, 9.0, -9.5},
+                           Lattice{2.0, 30.0, 30.0, 0.9, -0.7, 14.0}}) {
+    for (int t = 0; t < 500; ++t) {
+      const Vec p = {at(rng), at(rng), at(rng)};
+      const Vec q = {at(rng), at(rng), at(rng)};
+      const double d = std::sqrt(squared(h, p, q, 30.0));
+      const bool right = exactInside(h, p, q, d * (1.0 + 1e-14)) &&
+                         !exactInside(h, p, q, d * (1.0 - 1e-14));
+      wrong += right ? 0 : 1;
+    }
+  }
+  CHECK(wrong == 0);
+}
+
 TEST_CASE("a pair is settled at both ends of the range of a double", "[exact_cutoff]") {
   // Small multiples of the smallest double. The stored pair is outside, and
   // its image along c is one of them inside.
@@ -2020,6 +2080,46 @@ TEST_CASE("a k-nearest skin list ranks equal distances as a new list does", "[ex
   CHECK_FALSE(list.lastRebuilt());
   nneigh::SkinNeighborList fresh(1.2, 0.6, 1, nneigh::BondGraph::KnnMutual, 1);
   CHECK(fromIds(fresh.update(frame(0.01))) == want);
+}
+
+TEST_CASE("a k-nearest skin list ranks partners where rounding would", "[exact_cutoff]") {
+  using nneigh::BondGraph;
+  // The nearest partner of every atom, in a new list and when the frame comes
+  // again. mutual has the pairs that name each other, either all of them.
+  const auto check = [](const Cloud &cloud, double rc, const Rows &mutual, const Rows &either) {
+    for (const auto graph : {BondGraph::KnnMutual, BondGraph::KnnUnion}) {
+      INFO("graph " << nneigh::bondGraphName(graph));
+      const Rows want = withSelf(graph == BondGraph::KnnMutual ? mutual : either);
+      nneigh::SkinNeighborList list(rc, 1.0, 1, graph, 1);
+      CHECK(fromIds(list.update(cloud)) == want);
+      CHECK(fromIds(list.update(cloud)) == want);
+      CHECK_FALSE(list.lastRebuilt());
+    }
+  };
+  const Rows mutual = {{}, {2}, {1}};
+  const Rows either = {{2}, {2}, {0, 1}};
+  // 3.5 is 2.5 from 6 and 3.5 from 0, and 6 is 4 from the image of 0 at 10.
+  // Every other x is 6 and a whole number of edges.
+  for (const double tilt : {0.0, 1.0}) {
+    for (const double x : {6.0, 0x1p60, -0x1p62, 0x1p100, 0x1p196}) {
+      INFO("tilt " << tilt << ", x " << x);
+      check(cloudOf({{10.0, 10.0, 10.0}, {tilt, 0.0, 0.0}},
+                    {{0.0, 0.0, 0.0}, {x, 0.0, 0.0}, {3.5, 0.0, 0.0}}),
+            4.5, mutual, either);
+    }
+  }
+  // The same along b of a cell with an edge a too short for the reduction.
+  check(cloudOf({{0x1p-60, 10.0, 10.0}, {0x1p-62, 0.0, 0.0}},
+                {{0.0, 0.0, 0.0}, {0.0, 6.0, 0.0}, {0.0, 3.5, 0.0}}),
+        4.5, mutual, either);
+  // Along an edge on which doubles are 16 apart the first point is 18 from the
+  // second and 17 from the third.
+  for (const double tilt : {0.0, 1.0}) {
+    INFO("tilt " << tilt);
+    check(cloudOf({{1.0e17, 100.0, 100.0}, {tilt, 0.0, 0.0}},
+                  {{2.0, 0.0, 0.0}, {1.0e17 - 16.0, 0.0, 0.0}, {19.0, 0.0, 0.0}}),
+          40.0, {{2}, {}, {0}}, {{1, 2}, {0}, {0}});
+  }
 }
 
 TEST_CASE("a skin list follows an atom that changes its type", "[exact_cutoff]") {

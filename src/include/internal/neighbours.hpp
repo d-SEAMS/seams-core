@@ -738,10 +738,11 @@ const char *bondGraphName(BondGraph graph);
  *  the k nearest candidates of each atom, however far within cutoff+skin.
  *  The list is then rebuilt as well when an atom that is not a candidate
  *  could be nearer than one of the k, so every update gives the graph of a
- *  new list. An atom of any type without a finite coordinate makes every
- *  update throw, as it does for a new list, and so does a cutoff graph whose
- *  cutoff is not positive. bonds() is empty after an exception. A negative
- *  skin counts as none.
+ *  new list. The stored coordinates rank the k nearest where rounding would,
+ *  as for an atom far outside the cell. An atom of any type without a finite
+ *  coordinate makes every update throw, as it does for a new list, and so does
+ *  a cutoff graph whose cutoff is not positive. bonds() is empty after an
+ *  exception. A negative skin counts as none.
  */
 class SkinNeighborList {
 public:

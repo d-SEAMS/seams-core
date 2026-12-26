@@ -497,6 +497,23 @@ public:
     }
   }
 
+  // Squared distance of the nearest images of a pair closer than the cutoff,
+  // which is finite, within 32 unit roundoffs. A pair further apart gets that
+  // of another image or infinity. Where the stored coordinates do not settle
+  // the pair this is the nearest image as computed, or gen::mic::RangeError.
+  SEAMS_NOINLINE SEAMS_COLD double distanceSq(int i, int j) const {
+    double least = std::numeric_limits<double>::infinity();
+    Expansion e[3];
+    const int answer = eachImage(i, j, e, [&least](const Expansion (&image)[3]) noexcept {
+      const double x = image[0].value();
+      const double y = image[1].value();
+      const double z = image[2].value();
+      least = std::min(least, x * x + y * y + z * z);
+      return false;
+    });
+    return answer < 0 ? nearestImage2(cell_, {e[0].value(), e[1].value(), e[2].value()}) : least;
+  }
+
   double lo2() const noexcept { return lo2_; }
   double hi2() const noexcept { return hi2_; }
 
@@ -537,6 +554,15 @@ private:
   // The same. e starts empty, and an answer of -1 leaves an image of the pair
   // in it.
   SEAMS_NOINLINE SEAMS_COLD int decide(int i, int j, Expansion (&e)[3]) const noexcept {
+    return eachImage(i, j, e,
+                     [this](const Expansion (&image)[3]) noexcept { return inside(image); });
+  }
+
+  // Gives take() the images of a pair until it returns true: one near the
+  // nearest, then every one that the cutoff sphere can reach. 1 when it did or
+  // the cutoff is infinite, 0 when no image is left, -1 as in decide().
+  template <typename Take>
+  int eachImage(int i, int j, Expansion (&e)[3], Take &&take) const noexcept {
     const auto &p = pts_[static_cast<std::size_t>(i)];
     const auto &q = pts_[static_cast<std::size_t>(j)];
     std::array<double, 3> a = {p.x, p.y, p.z};
@@ -562,7 +588,7 @@ private:
         e[d].add(a[d]);
         e[d].add(-b[d]);
       }
-      return insideTilted(e);
+      return eachTiltedImage(e, take);
     }
     // Right angles: the nearest image is nearest along every axis.
     const double edge[3] = {cell_.lx, cell_.ly, cell_.lz};
@@ -578,7 +604,7 @@ private:
         return 0; // further apart than any finite cutoff
       }
     }
-    return inside(e) ? 1 : 0;
+    return take(e) ? 1 : 0;
   }
 
   // Is the nearest image as computed from the image e inside?
@@ -636,15 +662,15 @@ private:
     return exactDotSign(u, v, n) < 0;
   }
 
-  // Is some image of e inside? 1 yes, 0 no, -1 not settled.
-  int insideTilted(Expansion (&e)[3]) const noexcept {
+  template <typename Take>
+  int eachTiltedImage(Expansion (&e)[3], Take &&take) const noexcept {
     const Lattice &h = cell_;
     if (!bringNear(h, e)) {
       return -1;
     }
     const double z = e[2].value();
     // This image need not be the nearest, but for most pairs it is.
-    if (inside(e)) {
+    if (take(e)) {
       return 1;
     }
     // Every image the sphere can reach: the layers along c, the rows of a layer
@@ -708,7 +734,7 @@ private:
         if (h.lx > 0.0) {
           takeNearer(image[0], h.lx);
         }
-        if (inside(image)) {
+        if (take(image)) {
           return 1;
         }
       }
