@@ -195,6 +195,46 @@ def canonical_sitemap(tree):
     return len(routes)
 
 
+def api_readers(folder: Path) -> int:
+    """Use the manual's reader tools inside the scrolling Doxygen pane."""
+    from jinja2 import Environment, FileSystemLoader, StrictUndefined
+
+    templates = Path(__file__).parent / "source" / "_templates"
+    env = Environment(
+        loader=FileSystemLoader(templates), autoescape=True, undefined=StrictUndefined
+    )
+    head = env.get_template("partials/reader-head.html").render()
+    controls = env.get_template("partials/reader-controls.html")
+    tracker = '<script defer src="https://antics-api.turtletech.us/antics.js"></script>'
+    end = "</div><!-- doc-content -->"
+    count = 0
+    for page in folder.rglob("*.html"):
+        text = page.read_text(encoding="utf-8")
+        if '<div id="doc-content">' not in text:
+            continue
+        if 'class="api-reader"' in text:
+            continue
+        if text.count(tracker) != 1 or text.count(end) != 1:
+            raise ValueError(f"{page}: unexpected doxyYoda header or content boundary")
+
+        def pathto(target, resource, start=page.parent):
+            return os.path.relpath(folder.parent / target, start)
+
+        links = controls.render(pagename=None, pathto=pathto)
+        bar = (
+            '<div class="api-reader" role="group" '
+            'aria-label="Reading, statistics and citations">\n'
+            f"{links}\n</div>\n"
+        )
+        text = text.replace(tracker, head).replace(end, bar + end)
+        page.write_text(text, encoding="utf-8")
+        count += 1
+    index = folder / "index.html"
+    if index.is_file() and 'class="api-reader"' not in index.read_text(encoding="utf-8"):
+        raise ValueError(f"{index}: missing C++ reference controls")
+    return count
+
+
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if args[:1] == ["--sitemap"]:
@@ -202,6 +242,7 @@ def main(argv=None):
         sitemap = canonical_sitemap(target)
         print("canonical sitemap: {} routes".format(sitemap))
         return 0
+    print("C++ reader controls:", api_readers(BUILD / "api-cpp"))
     api = rewrite(BUILD / "api-cpp", "#index_~", "#index__7E")
     anchors = add_missing_index_ids(BUILD / "api-cpp")
     fortran = rewrite(BUILD / "fortran", "#moduleprocedure-", "#proc-")
