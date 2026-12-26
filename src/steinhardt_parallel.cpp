@@ -2067,7 +2067,6 @@ SteinhardtQl distributedSteinhardt(
   gQ6.ran = false;
   seams::domain::setHaloHook(duringQ6Halo, nullptr);
   auto &work = seams::domain::gatherWork(full, cutoff, comm, seams::domain::kWorkQ6);
-  seams::domain::setHaloHook(nullptr, nullptr);
   const int width = steinhardtQlmWidth(orderL);
   const std::vector<std::vector<int>> &rows =
       gQ6.ran ? gQ6.rows : qRows(work.cloud, cutoff, work.share.owned);
@@ -2121,16 +2120,15 @@ SteinhardtQl distributedSteinhardt(
   gQ6Phases.computeMs +=
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pass0)
           .count();
-  if (!rows.empty()) {
-    std::vector<double> effort(rows.size(), 0.0);
-    for (std::size_t k = 0; k < rows.size() && k < work.share.owned.size(); k++) {
-      if (work.share.owned[k]) {
-        effort[k] = static_cast<double>(rows[k].size());
-      }
+  std::vector<double> effort(rows.size(), 0.0);
+  for (std::size_t k = 0; k < rows.size() && k < work.share.owned.size(); k++) {
+    if (work.share.owned[k]) {
+      effort[k] = static_cast<double>(rows[k].size());
     }
-    seams::domain::captureLocalWork(seams::domain::kWorkQ6, effort.data(),
-                                    static_cast<int>(effort.size()), comm);
   }
+  // A sum over all ranks, so a rank without rows takes part too
+  seams::domain::captureLocalWork(seams::domain::kWorkQ6, effort.data(),
+                                  static_cast<int>(effort.size()), comm);
   const auto red0 = std::chrono::steady_clock::now();
   for (std::size_t k = 0; k < work.share.local.size(); k++) {
     if (!work.share.owned[k]) {

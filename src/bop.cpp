@@ -3400,7 +3400,6 @@ void chill::distributedChillPlus(molSys::PointCloud<molSys::Point<double>, doubl
   const double gatherT0 = omp_get_wtime();
 #endif
   auto &work = seams::domain::gatherWork(full, cutoff, comm, seams::domain::kWorkChill);
-  seams::domain::setHaloHook(nullptr, nullptr);
 #ifdef SEAMS_HAS_OPENMP
   const double gatherT1 = omp_get_wtime();
   if (const char *split = std::getenv("SEAMS_SPLIT")) {
@@ -3546,16 +3545,15 @@ void chill::distributedChillPlus(molSys::PointCloud<molSys::Point<double>, doubl
     }
   }
 #endif
-  if (!rows.empty()) {
-    std::vector<double> effort(rows.size(), 0.0);
-    for (std::size_t k = 0; k < rows.size() && k < work.share.owned.size(); k++) {
-      if (work.share.owned[k]) {
-        effort[k] = static_cast<double>(rows[k].size());
-      }
+  std::vector<double> effort(rows.size(), 0.0);
+  for (std::size_t k = 0; k < rows.size() && k < work.share.owned.size(); k++) {
+    if (work.share.owned[k]) {
+      effort[k] = static_cast<double>(rows[k].size());
     }
-    seams::domain::captureLocalWork(seams::domain::kWorkChill, effort.data(),
-                                    static_cast<int>(effort.size()), comm);
   }
+  // A sum over all ranks, so a rank without rows takes part too
+  seams::domain::captureLocalWork(seams::domain::kWorkChill, effort.data(),
+                                  static_cast<int>(effort.size()), comm);
   const auto red0 = std::chrono::steady_clock::now();
   for (std::size_t k = 0; k < work.share.local.size(); k++) {
     if (!work.share.owned[k]) {

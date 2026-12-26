@@ -15,13 +15,12 @@
  *
  *  An orthorhombic frame is cut by linkcell's recursive coordinate
  *  bisection of the periodic cell grid. The bound is the tightest a
- *  cell-aligned cut can promise. The first call of an analysis weights
- *  cells by how many points they hold. Later calls of that analysis
- *  weight them by the work measured on the first call. A painted cell
- *  only contributes a point that lies within the cutoff of an owned
- *  atom. The cut whose heaviest rank load plus thickest ghost fraction
- *  is smaller is the one that runs. A skewed frame keeps the slab,
- *  pencil, or block cut.
+ *  cell-aligned cut can promise. An analysis weights the cells by the
+ *  number of atoms in them until it has measured the work in the cells
+ *  of a grid, and from then on by that work. Beside its own cells a rank
+ *  holds every cell that the halo of one of them reaches. A skewed frame
+ *  is divided into slabs, pencils or blocks along the vectors of its
+ *  cell, and a rank holds the atoms within the halo of its block.
  */
 
 namespace seams::domain {
@@ -86,9 +85,8 @@ constexpr int kWorkChill = 2;
 constexpr int kWorkQ6 = 3;
 constexpr int kWorkRings = 4;
 
-//! Ranks that own a halo atom of @a share, sorted, without this rank.
-//! The relation is symmetric: a cell within @a halo of both sides is
-//! listed by each owner.
+//! Ranks that own a halo atom of @a share, sorted, without this rank. Such a
+//! rank need not have an atom of this one in its own halo.
 std::vector<int> haloRanks(const Share &share);
 
 //! One where a local atom is owned or lies within @a inner of the owned
@@ -123,25 +121,31 @@ ringsFromRows(const std::vector<int> &frame,
               const std::vector<int> &sources, int maxDepth);
 
 #ifdef SEAMS_HAS_MPI
-//! Owned atoms plus the halo received from the neighbouring blocks.
+//! The atoms of one frame that this rank owns, and their halo.
 struct Work {
-  Cloud cloud;          //!< share.local order: index k is share.local[k]
+  Cloud cloud;          //!< share.local order: index k is share.local[k]; no bonds
   Share share;
-  double commMs = 0;    //!< ghost exchange, after a barrier
+  double commMs = 0;    //!< time of the last gather in calls that wait for other ranks
   double haloFraction = 0; //!< halo atoms / local atoms, on this rank
 };
 
-//! Build @a rank's working cloud. Ghost coordinates arrive from the owners
-//! over the distributed graph; the owned coordinates stay local. The cloud
-//! and the exchange plan are kept and rewritten in place on the next call
-//! with the same frame size and halo. The cached rank blocks assume atoms
-//! stay in their block for an unchanged nop. @a workTag selects the measured
-//! cell weights of one analysis; zero keeps the point-count cut.
+//! The working cloud of this rank: the atoms it owns and their halo, copied
+//! from @a cloud, which is the whole frame and the same one on every rank.
+//! The ranks tell each other which atoms their halos hold, and
+//! postBoundaryValues() exchanges the values of those. A frame that equals the
+//! one before keeps its cut; any other is divided by its own atoms and cell.
+//! @a workTag selects the measured cell weights of one analysis; zero keeps
+//! the point-count cut. The cloud of kWorkRings has an empty map of IDs, since
+//! rings go by index. The next gather with the same tag overwrites the result.
+//! Collective over @a comm. Throws std::invalid_argument on every rank when
+//! the ranks differ in the frame, in @a halo or in @a workTag.
 Work &gatherWork(const Cloud &cloud, double halo, MPI_Comm comm, int workTag = 0);
 
-//! Bin @a perLocal, one value per atom of the latest share, into cells
-//! and keep the resulting cut for the next gather of @a workTag.
-//! Later calls with the same tag are ignored.
+//! Bin @a perLocal, one value per atom of the latest share, into cells and keep
+//! the cut that balances them for the next gathers of @a workTag on this grid.
+//! Ignored unless the latest gather has this tag and divided cells by the
+//! number of their atoms. Collective over @a comm: a rank without atoms calls
+//! it too, and there @a perLocal may be null.
 void captureLocalWork(int workTag, const double *perLocal, int nLocal, MPI_Comm comm);
 
 //! True when the measured cell weights for @a workTag have been stored.
@@ -149,13 +153,13 @@ void captureLocalWork(int workTag, const double *perLocal, int nLocal, MPI_Comm 
 //! recorded a cut yet.
 bool measuredCutReady(int workTag);
 
-//! 0 chooses the cheaper of the block and cell cuts, 1 forces the block cut, 2 the cell cut.
-//! The choice adds the thickest ghost fraction to the heaviest-rank load.
+//! 1 divides every frame into blocks. 0 and 2 divide the cells of linkcell, and
+//! only a frame without such cells into blocks.
 void setCutMode(int mode);
 
-//! Called from gatherWork after owned coordinates are in place and the ghost
-//! exchange has been posted, before those ghost coordinates are written.
-//! The hook reads owned atoms and must not touch the exchange.
+//! The next gatherWork calls @a fn once, while the ranks tell each other which
+//! atoms their halos hold. The cloud and the share of gatheredWork() are
+//! complete by then. The hook must not start an exchange of values.
 void setHaloHook(void (*fn)(void *), void *ctx);
 
 //! Owned atoms whose every neighbour within @a cutoff is also owned.
@@ -194,7 +198,9 @@ const std::vector<std::vector<int>> &distributedRings(const Cloud &cloud, double
 //! gatherWork. @a values is indexed by that cloud's local atom. post returns
 //! before ghost slots are valid; wait writes them from the owner and leaves
 //! owned slots alone. The blocking part of wait is added to the value-exchange
-//! time. One rank, and a rank with no neighbour, does nothing.
+//! time. One rank does nothing. A rank with no neighbour exchanges nothing, and
+//! one without atoms may pass null. The next post or gather ends an exchange
+//! that nobody waited for, and its values are lost.
 void postBoundaryValues(double *values, int stride, MPI_Comm comm);
 void waitBoundaryValues();
 
