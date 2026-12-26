@@ -187,10 +187,9 @@ std::vector<std::vector<int>> gatherRings(const Cloud &cloud, double cutoff,
 RingSummary reduceRings(const Cloud &cloud, double cutoff, int maxDepth,
                         MPI_Comm comm, int root = 0);
 
-//! Rings whose lowest member this rank owns. An orthorhombic cell uses a
-//! coordinate halo of ringHops() cutoffs, one hop inside the previous
-//! surface term. A skewed cell reads rows from the frame the rank holds.
-//! Members are frame indices. Collective over @a comm.
+//! Rings whose lowest member this rank owns, found among its atoms and a halo
+//! of ringHops() cutoffs. Members are frame indices. The next call from this
+//! thread overwrites the list. Collective over @a comm.
 const std::vector<std::vector<int>> &distributedRings(const Cloud &cloud, double cutoff,
                                                        int maxDepth, MPI_Comm comm);
 

@@ -1609,21 +1609,11 @@ bool measuredCutReady(int workTag) {
 
 const std::vector<std::vector<int>> &distributedRings(const Cloud &cloud, double cutoff,
                                                        int maxDepth, MPI_Comm comm) {
-  int rank = 0;
   int nRanks = 1;
-  MPI_Comm_rank(comm, &rank);
   MPI_Comm_size(comm, &nRanks);
   if (nRanks <= 1 || cloud.nop == 0) {
     std::vector<char> all(static_cast<std::size_t>(std::max(cloud.nop, 0)), 1);
     return ringsOf(cloud, cutoff, maxDepth, all);
-  }
-  const gen::FracBox cell = gen::makeFracBox(cloud);
-  if (std::fabs(cell.xy) + std::fabs(cell.xz) + std::fabs(cell.yz) > 1.0e-8) {
-    // A skewed shell does not fit in the block-distance halo. The rank
-    // already holds the frame, so it reads those rows directly.
-    static thread_local std::vector<std::vector<int>> skewed;
-    skewed = rings(cloud, cutoff, maxDepth, rank, nRanks);
-    return skewed;
   }
   // ringHops is ringHaloBonds, floor(maxDepth/2). The coordinate skin is
   // that many cutoffs: every primitive ring through an owned atom, and

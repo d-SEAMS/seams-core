@@ -413,9 +413,8 @@ void checkRings(const std::string &name, const Cloud &frame, const Serial &seria
   if (rank == 0 && got.atomType != serial.rings.atomType) {
     report(comm, name, step, "other ring sizes of the atoms", -1);
   }
-  // A tilted cell reads the rows of the whole frame and gathers nothing. The
-  // rings go by index, so their cloud needs no map of IDs.
-  if (nRanks > 1 && frame.box.size() == 3) {
+  // The rings go by index, so their cloud needs no map of IDs
+  if (nRanks > 1) {
     checkWork(name, step, frame, serial, false, comm);
     checkExchange(name, step, comm);
   }
