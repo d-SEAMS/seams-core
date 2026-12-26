@@ -496,7 +496,7 @@ std::vector<double> rdf2::getSystemLengths(
   if (yCloud.box.size() >= 6) {
     double H[3][3];
     double origin[3];
-    nneigh::dumpBoundsToH(yCloud.box, yCloud.boxLow, H, origin);
+    nneigh::dumpBoundsToH(yCloud, H, origin);
     return {H[0][0], H[1][1], H[2][2]};
   }
 

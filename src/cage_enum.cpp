@@ -7,7 +7,6 @@
 #include <cage_enum.hpp>
 #include <generic.hpp>
 #include <ira_sofi.hpp>
-#include <mol_sys.hpp>
 #include <number_parse.hpp>
 #include <omp_tsan.hpp>
 #include <region_errors.hpp>
@@ -51,37 +50,15 @@ inline int sliceOwner(int i, int n, int team) {
 
 namespace {
 
-// Lengths plus the tilt factors, with the same bound correction as
-// makeFracBox. The origin cancels in a difference, but the bound
-// lengths do not: a LAMMPS triclinic dump stores the padded spans in
-// box[0..2] and xy, xz, yz after them.
+// The cell of a frame from the vectors of its cloud, any of which may be
+// null. Without a box it is not ok.
 gen::FracBox faceMetric(const std::vector<double> *box,
-                        const std::vector<double> *boxLow) {
-  gen::FracBox b;
-  if (box == nullptr || box->size() < 6) {
-    return b;
-  }
-  b.ox = boxLow != nullptr && boxLow->size() > 0 ? (*boxLow)[0] : 0.0;
-  b.oy = boxLow != nullptr && boxLow->size() > 1 ? (*boxLow)[1] : 0.0;
-  b.oz = boxLow != nullptr && boxLow->size() > 2 ? (*boxLow)[2] : 0.0;
-  const double xy = (*box)[3];
-  const double xz = (*box)[4];
-  const double yz = (*box)[5];
-  const double xmin = std::min(std::min(0.0, xy), std::min(xz, xy + xz));
-  const double xmax = std::max(std::max(0.0, xy), std::max(xz, xy + xz));
-  const double ymin = std::min(0.0, yz);
-  const double ymax = std::max(0.0, yz);
-  b.lx = (*box)[0] - xmax + xmin;
-  b.ly = (*box)[1] - ymax + ymin;
-  b.lz = (*box)[2];
-  b.xy = xy;
-  b.xz = xz;
-  b.yz = yz;
-  b.ox -= xmin;
-  b.oy -= ymin;
-  b.triclinic = true;
-  b.ok = b.lx > 0.0 && b.ly > 0.0 && b.lz > 0.0;
-  return b;
+                        const std::vector<double> *boxLow,
+                        const std::vector<double> *boxEdges) {
+  const std::vector<double> none;
+  return gen::makeFracBox(box != nullptr ? *box : none,
+                          boxLow != nullptr ? *boxLow : none,
+                          boxEdges != nullptr ? *boxEdges : none);
 }
 
 // `lo` and `hi` are inclusive and use the coordinate units of `xyz`.
@@ -91,25 +68,13 @@ gen::FracBox faceMetric(const std::vector<double> *box,
 // A tilt dump stores the bound spans in box[0..2] and xy, xz, yz in
 // box[3..5]; those spans are not the edge lengths. The tilted image is
 // the lattice minimum image, because wrapping the padded bounds drops
-// faces whose contacts cross the tilt.
+// faces whose contacts cross the tilt. `metric` is the cell of `box`.
 bool waterFace(const std::vector<int> &ring,
                const std::vector<std::array<double, 3>> &xyz,
-               const std::vector<double> *box,
-               const std::vector<double> *boxLow, double lo, double hi) {
+               const std::vector<double> *box, const gen::FracBox &metric,
+               double lo, double hi) {
   const int n = static_cast<int>(ring.size());
-  const gen::FracBox tilted = faceMetric(box, boxLow);
-  double len[3] = {0, 0, 0};
-  const bool ortho = !tilted.ok && box != nullptr && box->size() >= 3;
-  if (ortho) {
-    len[0] = (*box)[0];
-    len[1] = (*box)[1];
-    len[2] = (*box)[2];
-  }
-  molSys::PointCloud<molSys::Point<double>, double> probe;
-  if (box != nullptr && !tilted.ok) {
-    probe.box = *box;
-  }
-  const gen::FracBox metric = gen::makeFracBox(probe);
+  const bool spans = box != nullptr && box->size() >= 3;
   const double lo2 = lo * lo;
   const double hi2 = hi * hi;
   for (int i = 0; i < n; ++i) {
@@ -122,17 +87,14 @@ bool waterFace(const std::vector<int> &ring,
     const auto &a = xyz[static_cast<size_t>(ia)];
     const auto &b = xyz[static_cast<size_t>(ib)];
     double r2 = 0.0;
-    if (tilted.ok) {
-      r2 = gen::fracDistSq(tilted, a[0], a[1], a[2], b[0], b[1], b[2]);
-    } else if (metric.ok) {
-      const auto d = gen::fracDelta(metric, a[0], a[1], a[2], b[0], b[1], b[2]);
-      r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    if (metric.ok) {
+      r2 = gen::fracDistSq(metric, a[0], a[1], a[2], b[0], b[1], b[2]);
     } else {
       double d[3];
-      for (int k = 0; k < 3; ++k) {
-        d[k] = a[static_cast<size_t>(k)] - b[static_cast<size_t>(k)];
-        if (ortho && len[k] > 0) {
-          d[k] -= len[k] * std::round(d[k] / len[k]);
+      for (size_t k = 0; k < 3; ++k) {
+        d[k] = a[k] - b[k];
+        if (spans && (*box)[k] > 0) {
+          d[k] -= (*box)[k] * std::round(d[k] / (*box)[k]);
         }
       }
       r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
@@ -716,7 +678,8 @@ struct ClosedSearch {
                const std::vector<std::array<double, 3>> *xyz = nullptr,
                const std::vector<double> *box = nullptr,
                const cage::EdgeWindow &window = {},
-               const std::vector<double> *boxLow = nullptr)
+               const std::vector<double> *boxLow = nullptr,
+               const std::vector<double> *boxEdges = nullptr)
       : spine(std::make_shared<Spine>()), rings(allRings), sigs(signatures),
         need(spine->need), facesOf(spine->facesOf), maxVerts(spine->maxVerts),
         maxEdges(spine->maxEdges), cand(spine->cand), ringSize(spine->ringSize),
@@ -767,6 +730,7 @@ struct ClosedSearch {
       indexTeam = std::max(1, omp_get_max_threads());
     }
 #endif
+    const gen::FracBox metric = faceMetric(box, boxLow, boxEdges);
     auto admitRing = [&](int i) {
       const auto &ring = rings[static_cast<size_t>(i)];
       const int sz = static_cast<int>(ring.size());
@@ -779,7 +743,7 @@ struct ClosedSearch {
         return;
       }
       if (window.enabled && xyz != nullptr &&
-          !waterFace(ring, *xyz, box, boxLow, window.lo, window.hi)) {
+          !waterFace(ring, *xyz, box, metric, window.lo, window.hi)) {
         return;
       }
       if (!distinctVertices(ring)) {
@@ -2264,7 +2228,8 @@ findBySignatures(const std::vector<std::vector<int>> &rings,
                  const std::vector<int> &atomRank,
                  const std::vector<std::array<double, 3>> *xyz,
                  const std::vector<double> *box, const EdgeWindow &window,
-                 const std::vector<double> *boxLow) {
+                 const std::vector<double> *boxLow,
+                 const std::vector<double> *boxEdges) {
   std::vector<std::vector<FoundCage>> out(signatures.size());
   std::vector<Signature> census;
   std::vector<std::vector<size_t>> askedAt;
@@ -2314,7 +2279,7 @@ findBySignatures(const std::vector<std::vector<int>> &rings,
     if (!any) {
       continue;
     }
-    ClosedSearch search(rings, chunk, nullptr, xyz, box, window, boxLow);
+    ClosedSearch search(rings, chunk, nullptr, xyz, box, window, boxLow, boxEdges);
     search.run();
     for (size_t j = 0; j < chunk.size(); ++j) {
       for (const size_t i : askedAt[from + j]) {

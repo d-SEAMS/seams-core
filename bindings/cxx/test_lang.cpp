@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -646,6 +647,16 @@ int main(int argc, char **argv) {
     return fail("shear");
   }
   seams_frame_free(typed);
+  // In doubles 12 + 4.9 - 4.9 is less than 12 and 12 + 5.1 - 5.1 is more. A
+  // tilted cell comes back as it was given, not as its bounds give it.
+  const double edges[9] = {0.1, -0.3, 0.7, 12.0, 12.0, 12.0, 4.9, 0.0, -5.1};
+  seams_frame *kept = seams_frame_from_arrays(xyz, 4, edges, types4, ids4);
+  double back[9] = {};
+  seams_frame_box(kept, back);
+  seams_frame_free(kept);
+  if (std::memcmp(back, edges, sizeof back) != 0) {
+    return fail("tilted cell round trip");
+  }
   seams_frame_free(nullptr);
   if (seams_frame_nop(nullptr) != 0) {
     return fail("null nop");

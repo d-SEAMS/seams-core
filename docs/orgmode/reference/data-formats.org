@@ -120,6 +120,8 @@ with the same mapping as ~nneigh::dumpBoundsToH~ /
 ~nneigh::lammpsBoxToLcCell~. An independent-axis wrap on the bound
 spans is the wrong image for a sheared cell; see
 [[file:../user/howto/sheared-cells.org][Sheared cells]].
+~PointCloud.boxEdges~ stays empty, because the bounds of a dump are the
+definition of its cell.
 ~gen::formatDumpBox~ prints the spans and, when present, the tilt.
 Dump writers emit ~ITEM: BOX BOUNDS xy xz yz pp pp pp~ and a third
 field on each bound line when the cloud carries tilt.
@@ -202,7 +204,8 @@ The first line is the atom count. The second line is a comment.
 box. An untilted cell stores the three lengths and an origin at
 zero. ~templates/hc.xyz~ is that case: ~seams read~ prints
 ~box 53.969 54.529 51.257~. A tilt stores the bound spans, then
-~xy xz yz~, and shifts ~boxLow~ when a tilt is negative. The cell
+~xy xz yz~, and shifts ~boxLow~ when a tilt is negative. The edges
+of the file are kept in ~boxEdges~. The cell
 must have positive ~ax~, ~by~, and ~cz~, and ~ay~, ~az~, and ~bz~
 must be zero within tolerance. A bad value throws
 ~std::runtime_error("XYZ Lattice is not a cell.")~ or

@@ -176,8 +176,7 @@ int lammpsTypeOfKind(const Table &table, Kind kind) {
 
 Cloud ionCloud(const Cloud &src, const Table &table) {
   Cloud out;
-  out.box = src.box;
-  out.boxLow = src.boxLow;
+  molSys::copyCell(src, out);
   out.currentFrame = src.currentFrame;
 
   auto &mutableSrc = const_cast<Cloud &>(src);

@@ -271,10 +271,8 @@ std::vector<HbEdge> hbond_edges_lang(const Cloud &cloud, double cutoff, int oxyg
                                      bool with_h, bool with_geometry) {
   Cloud heavy;
   Cloud hydro;
-  heavy.box = cloud.box;
-  heavy.boxLow = cloud.boxLow;
-  hydro.box = cloud.box;
-  hydro.boxLow = cloud.boxLow;
+  molSys::copyCell(cloud, heavy);
+  molSys::copyCell(cloud, hydro);
   std::vector<int> heavy_to_frame;
   std::vector<int> hydro_to_frame;
   for (int i = 0; i < cloud.nop; ++i) {
@@ -432,7 +430,7 @@ void fill_box(const Cloud &cloud, double box9[9]) {
   // xhi - xlo, not xhi_bound - xlo_bound.
   double cell[3][3];
   double origin[3];
-  nneigh::dumpBoundsToH(cloud.box, cloud.boxLow, cell, origin);
+  nneigh::dumpBoundsToH(cloud, cell, origin);
   box9[0] = origin[0];
   box9[1] = origin[1];
   box9[2] = origin[2];
@@ -445,9 +443,8 @@ void fill_box(const Cloud &cloud, double box9[9]) {
 }
 
 void apply_box(Cloud &cloud, const double *box9) {
-  if (!nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, box9[0], box9[1],
-                                    box9[2], box9[3], box9[4], box9[5], box9[6],
-                                    box9[7], box9[8])) {
+  if (!nneigh::setBoxFromLammpsEdges(cloud, box9[0], box9[1], box9[2], box9[3], box9[4],
+                                     box9[5], box9[6], box9[7], box9[8])) {
     cloud.box = {box9[3], box9[4], box9[5]};
     cloud.boxLow = {box9[0], box9[1], box9[2]};
   }
@@ -698,8 +695,8 @@ seams_frame *seams_frame_from_hydrogen_cloud(
     auto owned = std::make_unique<seams_frame>();
     seams_frame *out = owned.get();
     Cloud &cloud = out->cloud;
-    if (!nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, box9[0], box9[1], box9[2],
-                                      box9[3], box9[4], box9[5], box9[6], box9[7], box9[8])) {
+    if (!nneigh::setBoxFromLammpsEdges(cloud, box9[0], box9[1], box9[2], box9[3], box9[4],
+                                       box9[5], box9[6], box9[7], box9[8])) {
       set_error("box edge lengths must be positive");
       return nullptr;
     }
@@ -2367,7 +2364,7 @@ signature_vertex_lists(seams_frame *frame, double cutoff, int type,
   }
   const auto foundOf = cage::findBySignatures(
       rings, idx, std::vector<cage::Signature>{signature}, {}, xyzPtr, boxPtr,
-      window, &frame->cloud.boxLow);
+      window, &frame->cloud.boxLow, &frame->cloud.boxEdges);
   std::vector<std::vector<int>> lists;
   lists.reserve(foundOf.at(0).size());
   for (const auto &cage_i : foundOf.at(0)) {

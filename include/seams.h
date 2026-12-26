@@ -751,12 +751,12 @@ SEAMS_API int seams_system_count(const seams_system *sys);
  * box origin, the order of the atoms or the number of threads. Atoms
  * may lie any number of edges outside the box.
  *
- * In a tilted cell the edges are those seams_system_box() returns. They
- * can differ from the values passed in by a rounding. The exact test has
- * limits there. It gives up when the cutoff reaches 65536 or more rows
- * of images, or when two atoms are more than about 2^200 edges apart.
- * The nearest image found in binary64 then decides, and the call returns
- * ::SEAMS_ERR_RANGE when the cell is outside the range of that search.
+ * The edges and tilts are those seams_system_box() returns. The exact
+ * test has limits in a tilted cell. It gives up when the cutoff reaches
+ * 65536 or more rows of images, or when two atoms are more than about
+ * 2^200 edges apart. The nearest image found in binary64 then decides,
+ * and the call returns ::SEAMS_ERR_RANGE when the cell is outside the
+ * range of that search.
  *
  * The mutual graph ranks distances computed in binary64. It returns
  * ::SEAMS_ERR_RANGE when linkcell finds no grid for the cell, for
@@ -3438,8 +3438,9 @@ SEAMS_API seams_status seams_system_stage_positions(seams_system *sys, int enabl
 /**
  * @brief Copy the stored cell out as nine LAMMPS numbers.
  * @param sys Frame handle.
- * @param box9 Caller buffer: ox, oy, oz, lx, ly, lz, xy, xz, yz. The
- *        values match the cell that was stored, to rounding.
+ * @param box9 Caller buffer: ox, oy, oz, lx, ly, lz, xy, xz, yz. A cell
+ *        that was passed in comes back with the same values. For a LAMMPS
+ *        dump they are the origin and the edges that its bounds define.
  * @param box_len Must be 9.
  * @return ::SEAMS_OK; ::SEAMS_ERR_NULL; ::SEAMS_ERR_RANGE when
  *         box_len != 9; ::SEAMS_ERR_STATE when no frame is stored.

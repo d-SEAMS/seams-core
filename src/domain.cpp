@@ -494,8 +494,7 @@ std::vector<int> haloRanks(const Share &share) {
 Cloud subCloud(const Cloud &cloud, const std::vector<int> &atoms) {
   Cloud out;
   out.currentFrame = cloud.currentFrame;
-  out.box = cloud.box;
-  out.boxLow = cloud.boxLow;
+  molSys::copyCell(cloud, out);
   out.pts.reserve(atoms.size());
   for (const int i : atoms) {
     if (i < 0 || static_cast<std::size_t>(i) >= cloud.pts.size()) {
@@ -1455,8 +1454,7 @@ Work &gatherWork(const Cloud &cloud, double halo, MPI_Comm comm, int workTag) {
     if (fresh) {
       placedRings[slot] = work.share.local;
       work.cloud.currentFrame = cloud.currentFrame;
-      work.cloud.box = cloud.box;
-      work.cloud.boxLow = cloud.boxLow;
+      molSys::copyCell(cloud, work.cloud);
       work.cloud.pts.assign(work.share.local.size(), {});
       work.cloud.idIndexMap.clear();
     }
@@ -1546,8 +1544,7 @@ Work &gatherWork(const Cloud &cloud, double halo, MPI_Comm comm, int workTag) {
     residentCut = cutSlot;
   }
   work.cloud.currentFrame = cloud.currentFrame;
-  work.cloud.box = cloud.box;
-  work.cloud.boxLow = cloud.boxLow;
+  molSys::copyCell(cloud, work.cloud);
   if (work.cloud.pts.size() != work.share.local.size()) {
     work.cloud.pts.assign(work.share.local.size(), {});
     work.cloud.idIndexMap.clear();
@@ -1605,8 +1602,7 @@ Work &gatherWork(const Cloud &cloud, double halo, MPI_Comm comm, int workTag) {
   }
   if (fresh) {
     work.cloud.currentFrame = cloud.currentFrame;
-    work.cloud.box = cloud.box;
-    work.cloud.boxLow = cloud.boxLow;
+    molSys::copyCell(cloud, work.cloud);
     work.cloud.pts.assign(work.share.local.size(), {});
     work.cloud.idIndexMap.clear();
     work.cloud.idIndexMap.reserve(work.share.local.size());

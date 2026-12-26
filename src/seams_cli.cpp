@@ -1866,7 +1866,7 @@ int cmdCages(std::ostream &os, FrameCarry &carry, Cloud &cloud, double cutoff,
         boxPtr = &cloud.box;
       }
       const auto foundOf = cage::findBySignatures(
-          rings, idx, sigs, rank, xyzPtr, boxPtr, window, &cloud.boxLow);
+          rings, idx, sigs, rank, xyzPtr, boxPtr, window, &cloud.boxLow, &cloud.boxEdges);
       for (size_t si = 0; si < sigs.size(); ++si) {
         const auto &sig = sigs[si];
         const auto &found = foundOf[si];

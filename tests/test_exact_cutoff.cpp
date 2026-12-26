@@ -73,9 +73,13 @@ int idOf(int index) { return 2 * index + 5; }
 
 Cloud cloudOf(const Cell &cell, const std::vector<Vec> &points, const Vec &origin = {}) {
   Cloud cloud;
-  REQUIRE(nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, origin[0], origin[1], origin[2],
-                                        cell.edge[0], cell.edge[1], cell.edge[2], cell.tilt[0],
-                                        cell.tilt[1], cell.tilt[2]));
+  REQUIRE(nneigh::setBoxFromLammpsEdges(cloud, origin[0], origin[1], origin[2], cell.edge[0],
+                                        cell.edge[1], cell.edge[2], cell.tilt[0], cell.tilt[1],
+                                        cell.tilt[2]));
+  const gen::FracBox kept = gen::makeFracBox(cloud);
+  REQUIRE(Vec{kept.lx, kept.ly, kept.lz} == cell.edge);
+  REQUIRE(Vec{kept.xy, kept.xz, kept.yz} == cell.tilt);
+  REQUIRE(Vec{kept.ox, kept.oy, kept.oz} == origin);
   cloud.currentFrame = 1;
   cloud.nop = static_cast<int>(points.size());
   for (int i = 0; i < cloud.nop; ++i) {
@@ -1081,6 +1085,62 @@ TEST_CASE("pairs on a cell border, a box face and a multiple of the cutoff", "[e
         1.0);
 }
 
+TEST_CASE("a pair at the cutoff across a tilted cell is in no row", "[exact_cutoff]") {
+  const double rc = 3.5;
+  const Rows none(2);
+  const Rows both = {{1}, {0}};
+  // An edge added to the tilts and taken back out of the sum is up to a
+  // rounding longer or shorter. The bounds alone hold no more than that.
+  const auto byBounds = [](Cloud cloud) {
+    cloud.boxEdges.clear();
+    return cloud;
+  };
+
+  // The image of the second point is 3.5 from the first one in the cell as it
+  // was given, and a rounding less in the cell of its bounds.
+  const Cloud given = cloudOf({{12.0, 12.0, 12.0}, {4.9, 0.0, 0.0}}, {{0.5, 3.0, 3.0}, {9.0, 3.0, 3.0}});
+  const Cloud bounds = byBounds(given);
+  REQUIRE(gen::makeFracBox(bounds).lx == down(12.0));
+  REQUIRE(exactRows(given, rc) == none);
+  REQUIRE(exactRows(bounds, rc) == both);
+  checkEveryBuilder(given, rc, none);
+  checkEveryBuilder(bounds, rc, both);
+
+  // The two frames have the same box and are not the same frame.
+  nneigh::CutoffSkin csr(rc, 1.0);
+  nneigh::SkinNeighborList list(rc, 1.0, 1, nneigh::BondGraph::Cutoff);
+  for (int round = 0; round < 2; ++round) {
+    for (const Cloud *frame : {&given, &bounds}) {
+      const Rows &want = frame == &given ? none : both;
+      REQUIRE(csr.update(*frame));
+      CHECK(rowsOf(csr.offsets(), csr.cols()) == want);
+      CHECK(fromIds(list.update(*frame)) == withSelf(want));
+    }
+  }
+
+  // Across either face that a tilt pads, with the next double as cutoff too.
+  std::mt19937_64 rng(30);
+  std::uniform_real_distribution<double> tilt(-6.0, 6.0);
+  int longer = 0;
+  int shorter = 0;
+  for (int trial = 0; trial < 48; ++trial) {
+    const bool alongX = trial % 2 == 0;
+    const Cell cell{{12.0, 12.0, 12.0}, alongX ? Vec{tilt(rng), tilt(rng), 0.0} : Vec{0.0, 0.0, tilt(rng)}};
+    const Vec origin = trial % 3 == 0 ? Vec{-1.0 / 3.0, 0.1, 7.0} : Vec{};
+    const Cloud cloud = cloudOf(
+        cell, {{0.5, 0.5, 3.0}, alongX ? Vec{9.0, 0.5, 3.0} : Vec{0.5, 9.0, 3.0}}, origin);
+    const gen::FracBox back = gen::makeFracBox(byBounds(cloud));
+    const double edge = alongX ? back.lx : back.ly;
+    longer += edge > 12.0 ? 1 : 0;
+    shorter += edge < 12.0 ? 1 : 0;
+    INFO("trial " << trial << ", edge of the bounds off by " << edge - 12.0);
+    checkEveryBuilder(cloud, rc, none, kOneRun);
+    checkEveryBuilder(cloud, up(rc), both, kOneRun);
+  }
+  CHECK(longer > 0);
+  CHECK(shorter > 0);
+}
+
 TEST_CASE("a crystal has the shells that integer arithmetic gives", "[exact_cutoff]") {
   // The spacing is 11/4, so every image of a site is stored exactly.
   constexpr int kSide = 13;
@@ -1847,7 +1907,8 @@ bool reused(const Cloud &before, const Cloud &after, double rc, double skin) {
     y.push_back(p.y);
     z.push_back(p.z);
   }
-  return seams::exact::skinCovers({x, y, z, before.box, before.boxLow}, after, rc, skin,
+  const gen::FracBox cell = gen::makeFracBox(before);
+  return seams::exact::skinCovers({x, y, z, cell}, after, rc, skin,
                                   [](const auto &) { return true; });
 }
 

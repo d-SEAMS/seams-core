@@ -85,9 +85,9 @@ Cloud cloudOf(const Frame &frame) {
     point.molID = point.atomID;
     cloud.idIndexMap[point.atomID] = i;
   }
-  if (!nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, frame.box[0], frame.box[1],
-                                    frame.box[2], frame.box[3], frame.box[4], frame.box[5],
-                                    frame.box[6], frame.box[7], frame.box[8])) {
+  if (!nneigh::setBoxFromLammpsEdges(cloud, frame.box[0], frame.box[1], frame.box[2],
+                                     frame.box[3], frame.box[4], frame.box[5], frame.box[6],
+                                     frame.box[7], frame.box[8])) {
     std::fprintf(stderr, "bad box\n");
     std::exit(1);
   }
@@ -478,10 +478,8 @@ int main(int argc, char **argv) {
     kd("dens_sum", static_cast<double>(dens));
     Cloud heavy;
     Cloud hydro;
-    heavy.box = cloud.box;
-    heavy.boxLow = cloud.boxLow;
-    hydro.box = cloud.box;
-    hydro.boxLow = cloud.boxLow;
+    molSys::copyCell(cloud, heavy);
+    molSys::copyCell(cloud, hydro);
     for (int i = 0; i < cloud.nop; ++i) {
       const auto &point = cloud.pts[static_cast<std::size_t>(i)];
       if (point.type == 2) {
@@ -615,8 +613,7 @@ int main(int argc, char **argv) {
       Cloud oxygen;
       oxygen.nop = static_cast<int>(water.size());
       oxygen.currentFrame = 1;
-      oxygen.box = work.box;
-      oxygen.boxLow = work.boxLow;
+      molSys::copyCell(work, oxygen);
       oxygen.pts.resize(water.size());
       for (int k = 0; k < oxygen.nop; ++k) {
         oxygen.pts[static_cast<std::size_t>(k)] = work.pts[static_cast<std::size_t>(water[static_cast<std::size_t>(k)])];

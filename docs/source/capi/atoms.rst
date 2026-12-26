@@ -391,7 +391,7 @@ Copy the stored cell out as nine LAMMPS numbers.
     Frame handle.
 
 ``box9``
-    Caller buffer: ox, oy, oz, lx, ly, lz, xy, xz, yz. The values match the cell that was stored, to rounding.
+    Caller buffer: ox, oy, oz, lx, ly, lz, xy, xz, yz. A cell that was passed in comes back with the same values. For a LAMMPS dump they are the origin and the edges that its bounds define.
 
 ``box_len``
     Must be 9.

@@ -75,8 +75,7 @@ gen::getPointCloudOneAtomType(
   outCloud.nop = static_cast<int>(outCloud.pts.size());
 
   // Box and box lengths 
-  outCloud.box = yCloud.box;
-  outCloud.boxLow = yCloud.boxLow;
+  molSys::copyCell(yCloud, outCloud);
 
   // Update the frame number
   outCloud.currentFrame = yCloud.currentFrame; 

@@ -26,7 +26,7 @@ double axisCoord(const molSys::Point<double> &p, int axis) {
 // Face area conjugate to axis: |det H| / L_axis, i.e. ly*lz for x.
 double faceArea(const Cloud &yCloud, int axis) {
   double lengths[3] = {0.0, 0.0, 0.0};
-  nneigh::dumpCellLengths(yCloud.box, yCloud.boxLow, lengths);
+  nneigh::dumpCellLengths(yCloud, lengths);
   if (axis < 0 || axis > 2 || lengths[axis] == 0.0) {
     return 0.0;
   }

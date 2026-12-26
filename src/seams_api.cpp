@@ -485,8 +485,7 @@ struct seams_system : seams_object {
   // A load is built here first and swapped in only once it has passed
   // every check, so a failed load leaves the frame as it was.
   std::unordered_map<int, int> spare_ids;
-  std::vector<double> spare_box;
-  std::vector<double> spare_low;
+  Cloud spare_cell; // has a cell and no atoms
   // With stage set, set_positions writes the new coordinates here in the
   // same pass that checks them, and swaps this with cloud.pts only when
   // every value was finite. While staged_current is set, types and ids
@@ -529,8 +528,7 @@ Cloud &kernel_cloud(seams_system *sys, int type, int &typ) {
   } else {
     work.currentFrame = cloud.currentFrame;
     work.nop = cloud.nop;
-    work.box = cloud.box;
-    work.boxLow = cloud.boxLow;
+    molSys::copyCell(cloud, work);
     const int n = static_cast<int>(cloud.pts.size());
     seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
@@ -998,10 +996,8 @@ hbond_edges_detailed(const Cloud &cloud, double cutoff, int oxygen_type, int hyd
                      bool with_geometry) {
   Cloud heavy;
   Cloud hydro;
-  heavy.box = cloud.box;
-  heavy.boxLow = cloud.boxLow;
-  hydro.box = cloud.box;
-  hydro.boxLow = cloud.boxLow;
+  molSys::copyCell(cloud, heavy);
+  molSys::copyCell(cloud, hydro);
   std::vector<int> heavy_to_frame;
   std::vector<int> hydro_to_frame;
   for (int i = 0; i < cloud.nop; ++i) {
@@ -1137,9 +1133,8 @@ static seams_status load_frame(seams_system *sys, const double *xyz, size_t n,
     return fail(SEAMS_ERR_BOX, "box contains a non-finite number");
   }
   try {
-    if (!nneigh::setBoxFromLammpsEdges(sys->spare_box, sys->spare_low, box9[0], box9[1],
-                                      box9[2], box9[3], box9[4], box9[5], box9[6],
-                                      box9[7], box9[8])) {
+    if (!nneigh::setBoxFromLammpsEdges(sys->spare_cell, box9[0], box9[1], box9[2], box9[3],
+                                       box9[4], box9[5], box9[6], box9[7], box9[8])) {
       return fail(SEAMS_ERR_BOX, "box edge lengths must be positive");
     }
     if (!finite_coordinates(xyz, n)) {
@@ -1183,8 +1178,7 @@ static seams_status load_frame(seams_system *sys, const double *xyz, size_t n,
     if (rebuild) {
       cloud.idIndexMap.swap(sys->spare_ids);
     }
-    cloud.box.swap(sys->spare_box);
-    cloud.boxLow.swap(sys->spare_low);
+    molSys::swapCell(cloud, sys->spare_cell);
     cloud.nop = count;
     cloud.currentFrame = 1;
     sys->identity_ids = sequential ? n : 0;
@@ -3390,7 +3384,8 @@ static seams_status signature_with_edge(seams_system *sys, double cutoff, int ty
       xyz[static_cast<std::size_t>(i)] = {point.x, point.y, point.z};
     }
     const auto found_of = cage::findBySignatures(rings, idx, std::vector<cage::Signature>{signature},
-                                                 {}, &xyz, &work.box, window, &work.boxLow);
+                                                 {}, &xyz, &work.box, window, &work.boxLow,
+                                                 &work.boxEdges);
     const auto &found = found_of.at(0);
     std::set<int> atoms;
     for (const auto &cage_i : found) {
@@ -3854,10 +3849,8 @@ seams_status seams_hbonds(seams_system *sys, double cutoff, int oxygen_type,
     const auto fair = use_threads();
     Cloud heavy;
     Cloud hydro;
-    heavy.box = sys->cloud.box;
-    heavy.boxLow = sys->cloud.boxLow;
-    hydro.box = sys->cloud.box;
-    hydro.boxLow = sys->cloud.boxLow;
+    molSys::copyCell(sys->cloud, heavy);
+    molSys::copyCell(sys->cloud, hydro);
     for (int i = 0; i < sys->cloud.nop; ++i) {
       const auto &point = sys->cloud.pts[static_cast<std::size_t>(i)];
       if (point.type == hydrogen_type) {
@@ -4178,7 +4171,7 @@ seams_status seams_quenched_analysis(
     {
       double H[3][3];
       double origin[3];
-      nneigh::dumpBoundsToH(sys->cloud.box, sys->cloud.boxLow, H, origin);
+      nneigh::dumpBoundsToH(sys->cloud, H, origin);
       raw_box9[0] = origin[0];
       raw_box9[1] = origin[1];
       raw_box9[2] = origin[2];
@@ -4218,9 +4211,9 @@ seams_status seams_quenched_analysis(
     if (!finite_box(box_out)) {
       return fail(SEAMS_ERR_BOX, "quenched box contains a non-finite number");
     }
-    if (!nneigh::setBoxFromLammpsEdges(quenched_cloud.box, quenched_cloud.boxLow, box_out[0],
-                                       box_out[1], box_out[2], box_out[3], box_out[4], box_out[5],
-                                       box_out[6], box_out[7], box_out[8])) {
+    if (!nneigh::setBoxFromLammpsEdges(quenched_cloud, box_out[0], box_out[1], box_out[2],
+                                       box_out[3], box_out[4], box_out[5], box_out[6], box_out[7],
+                                       box_out[8])) {
       return fail(SEAMS_ERR_BOX, "box edge lengths must be positive");
     }
     std::vector<hbond_edge_internal> quenched_edges;
@@ -5124,9 +5117,8 @@ seams_status seams_system_set_positions(seams_system *sys, const double *xyz, si
   }
   try {
     if (box9 != nullptr &&
-        !nneigh::setBoxFromLammpsEdges(sys->spare_box, sys->spare_low, box9[0], box9[1],
-                                       box9[2], box9[3], box9[4], box9[5], box9[6],
-                                       box9[7], box9[8])) {
+        !nneigh::setBoxFromLammpsEdges(sys->spare_cell, box9[0], box9[1], box9[2], box9[3],
+                                       box9[4], box9[5], box9[6], box9[7], box9[8])) {
       return fail(SEAMS_ERR_BOX, "box edge lengths must be positive");
     }
     if (sys->stage) {
@@ -5170,8 +5162,7 @@ seams_status seams_system_set_positions(seams_system *sys, const double *xyz, si
       }
     }
     if (box9 != nullptr) {
-      sys->cloud.box.swap(sys->spare_box);
-      sys->cloud.boxLow.swap(sys->spare_low);
+      molSys::swapCell(sys->cloud, sys->spare_cell);
     }
     sys->clear_query_caches();
     return SEAMS_OK;
@@ -5210,7 +5201,7 @@ seams_status seams_system_box(const seams_system *sys, double *box9, size_t box_
   }
   double H[3][3];
   double origin[3];
-  nneigh::dumpBoundsToH(sys->cloud.box, sys->cloud.boxLow, H, origin);
+  nneigh::dumpBoundsToH(sys->cloud, H, origin);
   box9[0] = origin[0];
   box9[1] = origin[1];
   box9[2] = origin[2];
@@ -6506,7 +6497,7 @@ seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double
     auto plan = rgdesc::Plan::soap(cfg);
     double H[3][3] = {{0.0}};
     double origin[3] = {0.0};
-    nneigh::dumpBoundsToH(sys->cloud.box, sys->cloud.boxLow, H, origin);
+    nneigh::dumpBoundsToH(sys->cloud, H, origin);
     std::array<double, 9> cell9 = {
         H[0][0], H[0][1], H[0][2],
         H[1][0], H[1][1], H[1][2],

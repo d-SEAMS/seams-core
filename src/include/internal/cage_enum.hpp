@@ -121,7 +121,8 @@ std::string edgeWindowSpec(const EdgeWindow &window);
  *  and the cage bound is the face census. `box` is the cloud box
  *  (three lengths, or lengths plus xy, xz, yz). `boxLow` is the dump
  *  origin; a tilted cell uses it so a wrapped oxygen-oxygen contact is
- *  measured on the lattice, not on the orthorhombic bounds. */
+ *  measured on the lattice, not on the orthorhombic bounds. `boxEdges`
+ *  is the vector of that name in the cloud, the edges of such a cell. */
 std::vector<std::vector<FoundCage>>
 findBySignatures(const std::vector<std::vector<int>> &rings,
                  const std::vector<std::vector<int>> &nList,
@@ -130,7 +131,8 @@ findBySignatures(const std::vector<std::vector<int>> &rings,
                  const std::vector<std::array<double, 3>> *xyz = nullptr,
                  const std::vector<double> *box = nullptr,
                  const EdgeWindow &window = {},
-                 const std::vector<double> *boxLow = nullptr);
+                 const std::vector<double> *boxLow = nullptr,
+                 const std::vector<double> *boxEdges = nullptr);
 
 /** Connected face sets that stay inside the signature budget, have at
  *  least `minFaces` faces, and are not closed. Cups and incomplete

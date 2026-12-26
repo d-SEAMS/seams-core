@@ -199,13 +199,13 @@ void applyCell(molSys::PointCloud<molSys::Point<double>, double> &cloud,
   if (cell.shape() == chemfiles::UnitCell::INFINITE) {
     cloud.box.clear();
     cloud.boxLow.clear();
+    cloud.boxEdges.clear();
     return;
   }
   const auto lengths = cell.lengths();
   const auto angles = cell.angles();
-  nneigh::setBoxFromLengthsAngles(cloud.box, cloud.boxLow, lengths[0],
-                                 lengths[1], lengths[2], angles[0], angles[1],
-                                 angles[2]);
+  nneigh::setBoxFromLengthsAngles(cloud, lengths[0], lengths[1], lengths[2],
+                                 angles[0], angles[1], angles[2]);
 }
 
 std::string topologyFor(const std::string &filename) {
@@ -1177,8 +1177,7 @@ sinp::openFrame(const std::string &filename, int frame, int typeI,
         molSys::PointCloud<molSys::Point<double>, double> native;
         native = readLammpsTrj(filename, frame, native);
         if (native.box.size() >= 3) {
-          cloud.box = std::move(native.box);
-          cloud.boxLow = std::move(native.boxLow);
+          molSys::swapCell(cloud, native);
         }
       } catch (const std::exception &) {
       }

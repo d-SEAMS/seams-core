@@ -1595,8 +1595,7 @@ void Workspace::rebuild(const Cloud &cloud, std::vector<int> selected, double sk
   for (int i = 0; i < n; ++i) {
     types_[static_cast<std::size_t>(i)] = cloud.pts[static_cast<std::size_t>(i)].type;
   }
-  box_ = cloud.box;
-  boxLow_ = cloud.boxLow;
+  cell_ = box;
   skin_ = skin;
   built_ = true;
   sumsReady_ = false;
@@ -1608,7 +1607,8 @@ void Workspace::rebuild(const Cloud &cloud, std::vector<int> selected, double sk
 }
 
 bool Workspace::stale(const Cloud &cloud) const {
-  if (!built_ || cloud.nop != topo_.nAtoms || cloud.box != box_ || cloud.boxLow != boxLow_ ||
+  const gen::FracBox box = gen::makeFracBox(cloud);
+  if (!built_ || cloud.nop != topo_.nAtoms || !(box == cell_) ||
       types_.size() != static_cast<std::size_t>(cloud.nop)) {
     return true;
   }
@@ -1617,7 +1617,6 @@ bool Workspace::stale(const Cloud &cloud) const {
       return true;
     }
   }
-  const gen::FracBox box = gen::makeFracBox(cloud);
   const double limit = 0.25 * skin_ * skin_;
   for (const int i : selected_) {
     const auto &p = cloud.pts[static_cast<std::size_t>(i)];

@@ -5079,7 +5079,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: Build a cutoff or mutual neighbour list.
 
-On the cutoff graph two atoms are neighbours when some periodic image of one lies strictly closer than cutoff to the other. A pair at exactly the cutoff is not listed. The distance is that of the stored coordinates, edges and tilts: where rounding could change the answer, exact arithmetic decides. The list therefore does not depend on the box origin, the order of the atoms or the number of threads. Atoms may lie any number of edges outside the box. In a tilted cell the edges are those seams_system_box() returns. They can differ from the values passed in by a rounding. The exact test has limits there. It gives up when the cutoff reaches 65536 or more rows of images, or when two atoms are more than about 2^200 edges apart. The nearest image found in binary64 then decides, and the call returns SEAMS_ERR_RANGE when the cell is outside the range of that search. The mutual graph ranks distances computed in binary64. It returns SEAMS_ERR_RANGE when linkcell finds no grid for the cell, for example at an edge of 1e160, and when the nearest image is outside the range of the search in binary64. A type that no atom has gives an empty list on both graphs. A list holds at most 2^31 - 1 entries. A longer one returns SEAMS_ERR_RANGE.
+On the cutoff graph two atoms are neighbours when some periodic image of one lies strictly closer than cutoff to the other. A pair at exactly the cutoff is not listed. The distance is that of the stored coordinates, edges and tilts: where rounding could change the answer, exact arithmetic decides. The list therefore does not depend on the box origin, the order of the atoms or the number of threads. Atoms may lie any number of edges outside the box. The edges and tilts are those seams_system_box() returns. The exact test has limits in a tilted cell. It gives up when the cutoff reaches 65536 or more rows of images, or when two atoms are more than about 2^200 edges apart. The nearest image found in binary64 then decides, and the call returns SEAMS_ERR_RANGE when the cell is outside the range of that search. The mutual graph ranks distances computed in binary64. It returns SEAMS_ERR_RANGE when linkcell finds no grid for the cell, for example at an edge of 1e160, and when the nearest image is outside the range of the search in binary64. A type that no atom has gives an empty list on both graphs. A list holds at most 2^31 - 1 entries. A longer one returns SEAMS_ERR_RANGE.
 
 ```c
 seams_status seams_neighbours_build(seams_system *sys, double cutoff, int type, int graph, seams_neighbours **out);
@@ -7082,7 +7082,7 @@ seams_status seams_system_box(const seams_system *sys, double *box9, size_t box_
 Parameters: `sys`, `box9`, `box_len`.
 
 - `sys`: Frame handle.
-- `box9`: Caller buffer: ox, oy, oz, lx, ly, lz, xy, xz, yz. The values match the cell that was stored, to rounding.
+- `box9`: Caller buffer: ox, oy, oz, lx, ly, lz, xy, xz, yz. A cell that was passed in comes back with the same values. For a LAMMPS dump they are the origin and the edges that its bounds define.
 - `box_len`: Must be 9.
 
 Returns: SEAMS_OK; SEAMS_ERR_NULL; SEAMS_ERR_RANGE when box_len != 9; SEAMS_ERR_STATE when no frame is stored.

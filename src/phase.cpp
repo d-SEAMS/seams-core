@@ -202,7 +202,7 @@ phase::IceXXIHit phase::iceXXILibrary(
   if (yCloud.box.size() >= 3) {
     // box[0..2] are bound spans. Tilt makes those longer than a and c.
     double lengths[3] = {0.0, 0.0, 0.0};
-    nneigh::dumpCellLengths(yCloud.box, yCloud.boxLow, lengths);
+    nneigh::dumpCellLengths(yCloud, lengths);
     hit.a = 0.5 * (lengths[0] + lengths[1]);
     hit.c = lengths[2];
   }

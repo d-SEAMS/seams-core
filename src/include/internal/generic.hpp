@@ -98,35 +98,9 @@ inline double calcMedian(std::vector<double> *input) {
   return sortedMedian(sorted.data(), sorted.size());
 }
 
-#ifdef SEAMS_HAS_MINIMAGE
-// Dump bound spans plus optional tilt onto an mi_cell.
-inline bool pointCloudCell(
-    const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-    mi_cell *out) {
-  const auto &box = yCloud.box;
-  const auto &boxLow = yCloud.boxLow;
-  const double xlo_b = boxLow.size() > 0 ? boxLow[0] : 0.0;
-  const double ylo_b = boxLow.size() > 1 ? boxLow[1] : 0.0;
-  const double zlo_b = boxLow.size() > 2 ? boxLow[2] : 0.0;
-  if (box.size() >= 6) {
-    return minimage_cell_from_lammps_bounds(box[0], box[1], box[2], box[3],
-                                            box[4], box[5], xlo_b, ylo_b, zlo_b,
-                                            out) == 0;
-  }
-  if (box.size() >= 3 && box[0] > 0.0 && box[1] > 0.0 && box[2] > 0.0) {
-    *out = mi_cell_ortho(box[0], box[1], box[2]);
-    out->ox = xlo_b;
-    out->oy = ylo_b;
-    out->oz = zlo_b;
-    return true;
-  }
-  return false;
-}
-#endif
-
 // One dump box, recovered once per frame. Orthorhombic lengths are the
 // bound spans. A tilt dump stores those spans in box[0..2] and xy, xz, yz
-// in box[3..5]; lx, ly, lz are the recovered edge lengths, and wx, wy, wz
+// in box[3..5]; lx, ly, lz are the edge lengths, and wx, wy, wz
 // the separations of opposite faces, which tilt makes shorter.
 struct FracBox {
   double lx = 0.0;
@@ -144,10 +118,18 @@ struct FracBox {
   double halfMin = 0.0;
   bool triclinic = false;
   bool ok = false;
+
+  friend bool operator==(const FracBox &, const FracBox &) = default;
 };
 
+// boxEdges is PointCloud::boxEdges. In a tilted cell lx, ly and the origin are
+// those numbers when box and boxLow are their bound spans. Otherwise they are
+// recovered from the spans by subtraction, which is an edge that the spans of
+// a dump define, and up to a rounding away from an edge that was rounded into
+// a span.
 inline FracBox makeFracBox(const std::vector<double> &box,
-                           const std::vector<double> &boxLow) {
+                           const std::vector<double> &boxLow,
+                           const std::vector<double> &boxEdges = {}) {
   FracBox b;
   b.ox = boxLow.size() > 0 ? boxLow[0] : 0.0;
   b.oy = boxLow.size() > 1 ? boxLow[1] : 0.0;
@@ -160,14 +142,23 @@ inline FracBox makeFracBox(const std::vector<double> &box,
     const double xmax = std::max(std::max(0.0, xy), std::max(xz, xy + xz));
     const double ymin = std::min(0.0, yz);
     const double ymax = std::max(0.0, yz);
-    b.lx = box[0] - xmax + xmin;
-    b.ly = box[1] - ymax + ymin;
+    if (boxEdges.size() == 4 && boxEdges[0] + xmax - xmin == box[0] &&
+        boxEdges[1] + ymax - ymin == box[1] && boxEdges[2] + xmin == b.ox &&
+        boxEdges[3] + ymin == b.oy) {
+      b.lx = boxEdges[0];
+      b.ly = boxEdges[1];
+      b.ox = boxEdges[2];
+      b.oy = boxEdges[3];
+    } else {
+      b.lx = box[0] - xmax + xmin;
+      b.ly = box[1] - ymax + ymin;
+      b.ox -= xmin;
+      b.oy -= ymin;
+    }
     b.lz = box[2];
     b.xy = xy;
     b.xz = xz;
     b.yz = yz;
-    b.ox -= xmin;
-    b.oy -= ymin;
     b.triclinic = true;
   } else if (box.size() >= 3) {
     b.lx = box[0];
@@ -192,8 +183,30 @@ inline FracBox makeFracBox(const std::vector<double> &box,
 
 inline FracBox
 makeFracBox(const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
-  return makeFracBox(yCloud.box, yCloud.boxLow);
+  return makeFracBox(yCloud.box, yCloud.boxLow, yCloud.boxEdges);
 }
+
+#ifdef SEAMS_HAS_MINIMAGE
+// The cell of a frame as an mi_cell. False when it is not one.
+inline bool pointCloudCell(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+    mi_cell *out) {
+  const FracBox b = makeFracBox(yCloud);
+  if (b.triclinic) {
+    const double rows[3][3] = {{b.lx, 0.0, 0.0}, {b.xy, b.ly, 0.0}, {b.xz, b.yz, b.lz}};
+    const double origin[3] = {b.ox, b.oy, b.oz};
+    return minimage_cell_from_vectors(rows[0], rows[1], rows[2], origin, out) == 0;
+  }
+  if (!b.ok) {
+    return false;
+  }
+  *out = mi_cell_ortho(b.lx, b.ly, b.lz);
+  out->ox = b.ox;
+  out->oy = b.oy;
+  out->oz = b.oz;
+  return true;
+}
+#endif
 
 // Displacement from (xj, yj, zj) to (xi, yi, zi). Orthorhombic axes wrap
 // independently. A tilt box wraps the fractional difference and maps it
@@ -443,19 +456,17 @@ inline double euclideanDistSq(const CellFrame &f, int i, int j) {
 // 4 ulps of the wrapped length (4 * 2^-52 * |wrap|) and 1e-14 relative of the
 // exact minimum.
 //
-// Recover H (columns a, b, c) and origin from a LAMMPS dump box with the
-// same mapping as nneigh::lammpsBoxToLcCell: box[0..3] are bound spans,
-// box[3..6] are tilt factors xy, xz, yz, boxLow is the bound lo.
+// makeFracBox gives H (columns a, b, c) and the origin, as it does for
+// nneigh::lammpsBoxToLcCell: box[0..3] are bound spans, box[3..6] are tilt
+// factors xy, xz, yz, boxLow is the bound lo.
 inline std::array<double, 3> triclinicMinImage(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double xi,
     double yi, double zi, double xj, double yj, double zj) {
   const FracBox b = makeFracBox(yCloud);
-  // A three-length box is orthorhombic. makeFracBox already recovered the
-  // edge lengths, and the fractional wrap is the minimum image on every
-  // axis. The tilt recovery below reads box[3..5], which that box does not
-  // have.
   const double span = std::max({std::fabs(xi), std::fabs(yi), std::fabs(zi), std::fabs(xj),
                                 std::fabs(yj), std::fabs(zj)});
+  // A three-length box is orthorhombic, and the fractional wrap is the
+  // minimum image on every axis.
   if (b.ok && !b.triclinic) {
     const auto dr = fracDelta(b, xi, yi, zi, xj, yj, zj);
     if (plainWrapCertifies(b, span)) {
@@ -487,40 +498,8 @@ inline std::array<double, 3> triclinicMinImage(
     }
     return raw;
   }
-  const auto &box = yCloud.box;
-  const auto &boxLow = yCloud.boxLow;
-  const double xspan = box[0];
-  const double yspan = box[1];
-  const double zspan = box[2];
-  const double xlo_b = boxLow.size() > 0 ? boxLow[0] : 0.0;
-  const double ylo_b = boxLow.size() > 1 ? boxLow[1] : 0.0;
-  const double zlo_b = boxLow.size() > 2 ? boxLow[2] : 0.0;
-  const double xy = box[3];
-  const double xz = box[4];
-  const double yz = box[5];
-  const double xmin = std::min(std::min(0.0, xy), std::min(xz, xy + xz));
-  const double xmax = std::max(std::max(0.0, xy), std::max(xz, xy + xz));
-  const double ymin = std::min(0.0, yz);
-  const double ymax = std::max(0.0, yz);
-  const double lx = xspan - xmax + xmin;
-  const double ly = yspan - ymax + ymin;
-  const double lz = zspan;
-  const double ox = xlo_b - xmin;
-  const double oy = ylo_b - ymin;
-  const double oz = zlo_b;
-  const double sz_i = (zi - oz) / lz;
-  const double sy_i = (yi - oy - yz * sz_i) / ly;
-  const double sx_i = (xi - ox - xy * sy_i - xz * sz_i) / lx;
-  const double sz_j = (zj - oz) / lz;
-  const double sy_j = (yj - oy - yz * sz_j) / ly;
-  const double sx_j = (xj - ox - xy * sy_j - xz * sz_j) / lx;
-  double dsx = sx_i - sx_j;
-  double dsy = sy_i - sy_j;
-  double dsz = sz_i - sz_j;
-  dsx -= std::round(dsx);
-  dsy -= std::round(dsy);
-  dsz -= std::round(dsz);
-  return {lx * dsx + xy * dsy + xz * dsz, ly * dsy + yz * dsz, lz * dsz};
+  // A tilted box that is not a positive cell.
+  return fracDelta(b, xi, yi, zi, xj, yj, zj);
 }
 
 // Generic function for getting the unwrapped distance

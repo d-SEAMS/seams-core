@@ -58,6 +58,7 @@ TEST_CASE("PointCloud construction and field access", "[mol_sys]") {
 
 TEST_CASE("clearPointCloud empties all vectors", "[mol_sys]") {
   auto cloud = makeSmallCloud();
+  cloud.boxEdges = {10.0, 10.0, 0.0, 0.0};
   REQUIRE(cloud.nop == 4);
   REQUIRE_FALSE(cloud.pts.empty());
 
@@ -66,8 +67,37 @@ TEST_CASE("clearPointCloud empties all vectors", "[mol_sys]") {
   REQUIRE(cloud.pts.empty());
   REQUIRE(cloud.box.empty());
   REQUIRE(cloud.boxLow.empty());
+  REQUIRE(cloud.boxEdges.empty());
   REQUIRE(cloud.idIndexMap.empty());
   REQUIRE(cloud.nop == 0);
+}
+
+TEST_CASE("copyCell and swapCell move the whole cell and nothing else", "[mol_sys]") {
+  auto cloud = makeSmallCloud();
+  cloud.box = {17.0, 12.0, 12.0, 5.0, 0.0, 0.0};
+  cloud.boxLow = {1.0, 2.0, 3.0};
+  cloud.boxEdges = {12.0, 12.0, 1.0, 2.0};
+  const auto original = cloud;
+
+  molSys::PointCloud<molSys::Point<double>, double> other;
+  molSys::copyCell(cloud, other);
+  REQUIRE(other.box == original.box);
+  REQUIRE(other.boxLow == original.boxLow);
+  REQUIRE(other.boxEdges == original.boxEdges);
+  REQUIRE(other.pts.empty());
+  REQUIRE(other.nop == 0);
+
+  molSys::PointCloud<molSys::Point<double>, double> spare;
+  spare.box = {1.0, 1.0, 1.0};
+  molSys::swapCell(cloud, spare);
+  REQUIRE(cloud.box == std::vector<double>{1.0, 1.0, 1.0});
+  REQUIRE(cloud.boxLow.empty());
+  REQUIRE(cloud.boxEdges.empty());
+  REQUIRE(cloud.nop == original.nop);
+  REQUIRE(cloud.idIndexMap == original.idIndexMap);
+  REQUIRE(spare.box == original.box);
+  REQUIRE(spare.boxLow == original.boxLow);
+  REQUIRE(spare.boxEdges == original.boxEdges);
 }
 
 TEST_CASE("createIDMolIDmap maps atomID to molID", "[mol_sys]") {

@@ -490,8 +490,8 @@ TEST_CASE("local q4 and q6 keep every bit at every width", "[thread_invariance]"
 TEST_CASE("a cutoff q_l whose list throws leaves the caller's width", "[thread_invariance]") {
   // The cell is too thin for the image search, so the list reports a range error.
   Cloud needle;
-  REQUIRE(nneigh::setBoxFromLammpsEdges(needle.box, needle.boxLow, 0.0, 0.0, 0.0, 10.0, 10.0,
-                                        1.0e-17, 1.0, 0.0, 0.0));
+  REQUIRE(nneigh::setBoxFromLammpsEdges(needle, 0.0, 0.0, 0.0, 10.0, 10.0, 1.0e-17, 1.0, 0.0,
+                                        0.0));
   needle.currentFrame = 1;
   needle.nop = 2;
   needle.pts.resize(2);
@@ -999,8 +999,8 @@ TEST_CASE("triclinic C API CSR and tiltFullCsr match neighListO across thread wi
                                 double shiftCoord = 0.0, bool mixedTypes = false) {
     Cloud cloud;
     cloud.currentFrame = 1;
-    REQUIRE(nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, box9[0], box9[1], box9[2],
-                                          box9[3], box9[4], box9[5], box9[6], box9[7], box9[8]));
+    REQUIRE(nneigh::setBoxFromLammpsEdges(cloud, box9[0], box9[1], box9[2], box9[3], box9[4],
+                                          box9[5], box9[6], box9[7], box9[8]));
     std::uint64_t s = seed;
     const auto nextU = [&]() {
       s = s * 6364136223846793005ULL + 1442695040888963407ULL;

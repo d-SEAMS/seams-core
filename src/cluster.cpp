@@ -168,8 +168,7 @@ int clump::largestIceCluster(
   if (nClusters.empty()) {
     iceCloud.currentFrame = yCloud.currentFrame;
     iceCloud.nop = 0;
-    iceCloud.box = yCloud.box;
-    iceCloud.boxLow = yCloud.boxLow;
+    molSys::copyCell(yCloud, iceCloud);
     sout::writeClusterStats(path, yCloud.currentFrame, 0, 0, 0, 0.0,
                             firstFrame);
     return 0;
@@ -206,8 +205,7 @@ int clump::largestIceCluster(
 
   iceCloud.currentFrame = yCloud.currentFrame;
   iceCloud.nop = static_cast<int>(iceCloud.pts.size());
-  iceCloud.box = yCloud.box;
-  iceCloud.boxLow = yCloud.boxLow;
+  molSys::copyCell(yCloud, iceCloud);
 
   // Update idIndexMap
   for (int iatom = 0; iatom < iceCloud.nop; iatom++) {
@@ -445,7 +443,7 @@ int clump::recenterClusterCloud(
 
   double H[3][3];
   double origin[3];
-  nneigh::dumpBoundsToH(iceCloud.box, iceCloud.boxLow, H, origin);
+  nneigh::dumpBoundsToH(iceCloud, H, origin);
   const double xBoxCenter = origin[0] + 0.5 * (H[0][0] + H[1][0] + H[2][0]);
   const double yBoxCenter = origin[1] + 0.5 * (H[0][1] + H[1][1] + H[2][1]);
   const double zBoxCenter = origin[2] + 0.5 * (H[0][2] + H[1][2] + H[2][2]);
