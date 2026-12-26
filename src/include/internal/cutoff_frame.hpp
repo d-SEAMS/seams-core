@@ -92,8 +92,7 @@ struct ListFrame {
   const std::vector<double> &x;
   const std::vector<double> &y;
   const std::vector<double> &z;
-  const std::vector<double> &box;
-  const std::vector<double> &boxLow;
+  const gen::FracBox &cell;
 };
 
 // The list holds every pair closer than reach in the old frame. Out to which
@@ -111,13 +110,9 @@ template <typename Listed>
 double coveredRadius(const ListFrame &old, const Cloud &now, double reach, Listed &&listed) {
   constexpr double kNone = -std::numeric_limits<double>::infinity();
   const auto n = static_cast<std::size_t>(std::max(now.nop, 0));
-  if (old.x.size() != n || old.box.size() != now.box.size() ||
-      old.boxLow.size() != now.boxLow.size()) {
-    return kNone;
-  }
-  const gen::FracBox h0 = gen::makeFracBox(old.box, old.boxLow);
+  const gen::FracBox &h0 = old.cell;
   const gen::FracBox h = gen::makeFracBox(now);
-  if (!h0.ok || !h.ok) {
+  if (old.x.size() != n || !h0.ok || !h.ok || h0.triclinic != h.triclinic) {
     return kNone;
   }
   const double fxx = (h.lx - h0.lx) / h0.lx;
@@ -130,7 +125,7 @@ double coveredRadius(const ListFrame &old, const Cloud &now, double reach, Liste
                                   fxz * fxz);
   // A point that has not moved in a cell that has not changed costs nothing,
   // so the same frame again needs no skin.
-  const bool sameCell = old.box == now.box && old.boxLow == now.boxLow;
+  const bool sameCell = h0 == h;
   bool moved = false;
   double most2 = 0x1p-1000; // the square of a shorter move may underflow
   double peak = 0.0;

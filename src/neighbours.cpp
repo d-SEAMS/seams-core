@@ -2508,7 +2508,7 @@ double nneigh::SkinNeighborList::covered(
   if (!sameAtoms) {
     return -std::numeric_limits<double>::infinity();
   }
-  return seams::exact::coveredRadius({x0_, y0_, z0_, box0_, boxLow0_}, yCloud, cutoff_ + skin_,
+  return seams::exact::coveredRadius({x0_, y0_, z0_, cell0_}, yCloud, cutoff_ + skin_,
                                      [this](const auto &p) { return p.type == typeI_; });
 }
 
@@ -2541,8 +2541,7 @@ void nneigh::SkinNeighborList::rebuildCandidates(
     z0_[static_cast<std::size_t>(i)] = yCloud.pts[static_cast<std::size_t>(i)].z;
     kept0_[static_cast<std::size_t>(i)] = yCloud.pts[static_cast<std::size_t>(i)].type == typeI_;
   }
-  box0_ = yCloud.box;
-  boxLow0_ = yCloud.boxLow;
+  cell0_ = gen::makeFracBox(yCloud);
 }
 
 bool nneigh::SkinNeighborList::refreshBonds(

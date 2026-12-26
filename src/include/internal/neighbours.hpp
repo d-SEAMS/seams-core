@@ -572,8 +572,7 @@ private:
   std::vector<double> x0_;
   std::vector<double> y0_;
   std::vector<double> z0_;
-  std::vector<double> box0_;
-  std::vector<double> boxLow0_;
+  gen::FracBox cell0_;
   std::vector<int> wideOff_;
   std::vector<int> wideCols_;
   std::vector<int> offsets_;
@@ -773,8 +772,7 @@ private:
   std::vector<double> x0_;
   std::vector<double> y0_;
   std::vector<double> z0_;
-  std::vector<double> box0_;
-  std::vector<double> boxLow0_;
+  gen::FracBox cell0_;
   std::vector<char> kept0_;  // which atoms had the type at the last rebuild
   std::vector<std::pair<int, int>> candidates_;
   std::vector<std::pair<int, int>> bonded_;

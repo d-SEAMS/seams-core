@@ -2159,7 +2159,7 @@ nneigh::CutoffSkin::CutoffSkin(double cutoff, double skin)
 bool nneigh::CutoffSkin::moved(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud) const {
   // Atoms outside the subset count as well. update() compares subsets.
-  return !seams::exact::skinCovers({x0_, y0_, z0_, box0_, boxLow0_}, yCloud, cutoff_, skin_,
+  return !seams::exact::skinCovers({x0_, y0_, z0_, cell0_}, yCloud, cutoff_, skin_,
                                    [](const auto &) { return true; });
 }
 
@@ -2244,8 +2244,7 @@ bool nneigh::CutoffSkin::update(
       y0_[static_cast<std::size_t>(i)] = yCloud.pts[static_cast<std::size_t>(i)].y;
       z0_[static_cast<std::size_t>(i)] = yCloud.pts[static_cast<std::size_t>(i)].z;
     }
-    box0_ = yCloud.box;
-    boxLow0_ = yCloud.boxLow;
+    cell0_ = gen::makeFracBox(yCloud);
     half_ = half;
     every_ = subset == nullptr;
     subset_ = every_ ? std::vector<int>{} : *subset;

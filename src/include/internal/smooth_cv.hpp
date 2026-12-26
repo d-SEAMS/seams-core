@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include <generic.hpp>
 #include <mol_sys.hpp>
 
 /** @file smooth_cv.hpp
@@ -417,8 +418,7 @@ private:
   std::vector<int> selected_;
   std::vector<double> reference_;
   std::vector<int> types_;
-  std::vector<double> box_;
-  std::vector<double> boxLow_;
+  gen::FracBox cell_;
   double skin_ = 0.0;
   std::vector<std::vector<Clause>> states_;
   std::vector<double> s_;

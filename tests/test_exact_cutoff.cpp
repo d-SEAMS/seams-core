@@ -1847,7 +1847,8 @@ bool reused(const Cloud &before, const Cloud &after, double rc, double skin) {
     y.push_back(p.y);
     z.push_back(p.z);
   }
-  return seams::exact::skinCovers({x, y, z, before.box, before.boxLow}, after, rc, skin,
+  const gen::FracBox cell = gen::makeFracBox(before);
+  return seams::exact::skinCovers({x, y, z, cell}, after, rc, skin,
                                   [](const auto &) { return true; });
 }
 

@@ -977,7 +977,7 @@ SteinhardtQl cutoffSolid(
   struct Scratch {
     std::vector<int> offsets, cols;
     std::vector<double> xyz, qlm;
-    std::vector<double> box, boxLow;
+    gen::FracBox cell;
     int n = -1;
     int orderL = -1;
     int geomN = -1;
@@ -1060,8 +1060,7 @@ SteinhardtQl cutoffSolid(
   const bool timing = std::getenv("SEAMS_QL_TIME") != nullptr;
   const auto t0 = std::chrono::steady_clock::now();
   const bool sameGeom = !rebuild && scratch.geomN == n && scratch.geomType == typeI &&
-                        scratch.geomCut == cutoff && scratch.box == yCloud.box &&
-                        scratch.boxLow == yCloud.boxLow &&
+                        scratch.geomCut == cutoff && scratch.cell == frac &&
                         scratch.offsets.size() == static_cast<std::size_t>(n) + 1;
   bool have = true;
   if (!sameGeom) {
@@ -1115,8 +1114,7 @@ SteinhardtQl cutoffSolid(
       scratch.geomN = n;
       scratch.geomType = typeI;
       scratch.geomCut = cutoff;
-      scratch.box = yCloud.box;
-      scratch.boxLow = yCloud.boxLow;
+      scratch.cell = frac;
     }
   }
   if (!have) {
