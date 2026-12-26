@@ -1241,6 +1241,21 @@ if host_machine.system() == 'linux' and openmp_found
       include_directories: _incdirs,
       build_rpath: _test_rpath),
     env: _test_env)
+  # The runtime reads the binding when the program starts.
+  _bound_env = _test_env
+  _bound_env.set('OMP_NUM_THREADS', '2')
+  _bound_env.set('OMP_PROC_BIND', 'close')
+  _bound_env.set('OMP_PLACES', 'threads')
+  _unpinned_env = _bound_env
+  _unpinned_env.set('SEAMS_PIN', '0')
+  _bound_caller = executable('test_bound_caller', 'test_bound_caller.cpp',
+    dependencies: [yds_dep],
+    cpp_args: _args,
+    link_args: _test_link_args,
+    include_directories: _incdirs,
+    build_rpath: _test_rpath)
+  test('bound_caller', _bound_caller, env: _bound_env)
+  test('bound_caller_unpinned', _bound_caller, env: _unpinned_env)
 endif
 
 # shared_module is a Mach-O bundle on Darwin, and DYLD_INSERT_LIBRARIES

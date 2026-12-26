@@ -67,6 +67,16 @@ below one is stored as one thread, and one thread is a serial walk. A
 width keeps its pool, and a later search at the same width reuses it.
 A different width uses its own pool.
 
+With ~OMP_PROC_BIND~ or ~OMP_PLACES~ the OpenMP runtime binds the calling
+thread to the first place and each worker to a place of its own. The
+library gives the calling thread the cpus of all places, so that the
+threads a program starts afterwards may use every one of them. During a
+library call the calling thread is back on its own place, and it gets all
+places again when the call returns. On the cpu of one of its workers it
+would share that cpu with the worker while its own place is idle, and at
+each barrier one of the two would wait for the time slice of the other to
+end.
+
 The C calls ~seams_signature_cages~ and ~seams_signature_cages_edge~
 enter through ~seams::FairWidth~. When ~SEAMS_FAIR_WIDTH~ is unset, two
 forks in a row that each take more than a millisecond halve the team,
