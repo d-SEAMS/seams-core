@@ -162,10 +162,6 @@ void setCutMode(int mode);
 //! complete by then. The hook must not start an exchange of values.
 void setHaloHook(void (*fn)(void *), void *ctx);
 
-//! Owned atoms whose every neighbour within @a cutoff is also owned.
-//! A boundary atom is left clear. Indices are the latest share.
-void markInterior(const Work &work, double cutoff, std::vector<char> &interior);
-
 //! The cloud and timers from the latest gatherWork on this rank.
 Work &gatheredWork();
 
