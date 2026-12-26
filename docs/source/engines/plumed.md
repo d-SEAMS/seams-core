@@ -33,6 +33,11 @@ appends one LAMMPS dump frame per call with the coordinates handed to
 d-SEAMS, in angstroms, the per-atom q6 or q6-bar, and under `MODE=all` the
 CHILL+ label. `seams chill-plus` reads that dump back.
 
+The cell can have any orientation. When a does not point along x or b does
+not lie in the xy plane, `SEAMS` turns the cell and the atoms together until
+they do, and turns the derivatives of q6 back. A left-handed cell is mirrored
+as well, which changes no component. `DUMP=file` holds the turned frame.
+
 ```{literalinclude} ../../../engines/plumed/plumed.dat
 ```
 

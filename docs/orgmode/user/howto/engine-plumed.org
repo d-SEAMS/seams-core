@@ -48,9 +48,17 @@ so the central difference runs only when a ~RESTRAINT~ has allocated it.
 
 The plugin converts positions and the box from PLUMED's length unit to
 angstroms. With the default unit, nanometers, the factor is 10.
-~CUTOFF~ is always angstroms. Writing an xyz, in
-nanometers, from ~input/traj/ice1h.lammpstrj~ and running ~plumed driver~
-prints mean q6, the hexagonal count, and the six-ring count:
+~CUTOFF~ is always angstroms.
+
+The cell can have any orientation. When a does not point along x or b
+does not lie in the xy plane, ~SEAMS~ turns the cell and the atoms
+together until they do, and turns the derivatives of ~seams.q6~ back. A
+left-handed cell is mirrored as well, which changes no component. A
+~DUMP~ file holds the turned frame.
+
+Writing an xyz, in nanometers, from ~input/traj/ice1h.lammpstrj~ and
+running ~plumed driver~ prints mean q6, the hexagonal count, and the
+six-ring count:
 
 #+begin_src text
 plumed hexagonal 128 six-rings 256 q6 0.625855
