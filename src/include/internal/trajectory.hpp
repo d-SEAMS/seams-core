@@ -97,16 +97,18 @@ struct BoxCell {
    * @brief Euclidean minimum-image Cartesian displacement for raw delta
    * (dx, dy, dz).
    *
-   * The fractional image inside the Smith ball, otherwise micDeltaSearch.
-   * Independent rounding of fractional coordinates is not the minimum image
-   * on a tilted cell.
+   * Independent rounding of fractional coordinates is the minimum image of a
+   * tilted cell only inside the Smith ball. Past it the image comes from
+   * gen::refineEuclidean, which throws gen::mic::RangeError when it needs a
+   * lattice coefficient of 2^52 or more.
    */
   [[nodiscard]] std::array<double, 3> micDelta(double dx, double dy,
-                                               double dz) const noexcept;
+                                               double dz) const;
 
   /**
-   * @brief Euclidean minimum image by exhaustive search over the lattice
-   * shifts that can beat the fractional image.
+   * @brief The same image by exhaustive search over the lattice shifts that
+   * can beat the fractional image. A reference for micDelta: the number of
+   * shifts grows with the tilt in edges.
    */
   [[nodiscard]] std::array<double, 3> micDeltaSearch(double dx, double dy,
                                                      double dz) const noexcept;
@@ -126,6 +128,8 @@ public:
   [[nodiscard]] std::size_t numParticles() const noexcept { return nParticles_; }
   [[nodiscard]] std::size_t framesSeen() const noexcept { return framesSeen_; }
 
+  /// A frame that is refused, or whose step micDelta throws for, leaves the
+  /// unwrapper at the last frame.
   bool pushFrame(const double *xyz, std::size_t nParticles, const BoxCell &cell,
                  double *unwrappedOut);
 
@@ -133,6 +137,7 @@ private:
   std::size_t nParticles_ = 0;
   std::size_t framesSeen_ = 0;
   std::vector<double> currentUnwrapped_;
+  std::vector<double> nextUnwrapped_;
 };
 
 /**

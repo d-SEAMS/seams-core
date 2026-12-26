@@ -9,12 +9,15 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "seams.hpp"
+#include <generic.hpp>
 #include <trajectory.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <numbers>
 #include <random>
@@ -168,6 +171,18 @@ double norm3(const std::array<double, 3> &a) {
   return std::hypot(a[0], a[1], a[2]);
 }
 
+// Displacements on the grid of 2^-10, up to 32 along each axis.
+std::vector<std::array<double, 3>> gridDeltas(int count, std::uint64_t seed) {
+  std::mt19937_64 rng(seed);
+  std::vector<std::array<double, 3>> out(static_cast<std::size_t>(count));
+  for (auto &d : out) {
+    for (double &x : d) {
+      x = static_cast<double>(static_cast<int>(rng() % 65536) - 32768) / 1024.0;
+    }
+  }
+  return out;
+}
+
 } // namespace
 
 TEST_CASE("Unwrapping takes the Euclidean image on a skewed LAMMPS cell",
@@ -279,6 +294,121 @@ TEST_CASE("Minimum image matches brute force on random LAMMPS-legal cells",
   }
   // The sample must contain cells where rounding is not the minimum image.
   CHECK(roundedMisses > 100);
+}
+
+TEST_CASE("Minimum image of a tilted cell scales with the cell",
+          "[trajectory][unwrap][triclinic]") {
+  // A power of two scales the cell and the displacement without rounding,
+  // while the areas and the volume of the cell leave the range of a double.
+  const double unit9[9] = {0.0, 0.0, 0.0, 18.0, 10.5, 11.5, -8.75, 6.875, 2.875};
+  const auto unit = traj::BoxCell::fromBox9(unit9);
+  REQUIRE(unit.ok);
+  const auto deltas = gridDeltas(200, 20261225);
+  int roundedMisses = 0;
+  for (const auto &d : deltas) {
+    const double want = norm3(bruteForceImage(d, unit9, 6));
+    roundedMisses += norm3(roundedFractionalImage(d, unit9)) > want + 1e-9;
+    CHECK(norm3(unit.micDelta(d[0], d[1], d[2])) == Catch::Approx(want).epsilon(1e-12));
+  }
+  CHECK(roundedMisses > 20);
+  for (const int k : {-350, -272, -100, 100, 256, 330}) {
+    INFO("scale 2^" << k);
+    double box9[9];
+    std::transform(unit9, unit9 + 9, box9, [k](double x) { return std::ldexp(x, k); });
+    const auto cell = traj::BoxCell::fromBox9(box9);
+    REQUIRE(cell.ok);
+    CHECK(cell.halfMin == Catch::Approx(std::ldexp(unit.halfMin, k)).epsilon(1e-14));
+    for (const auto &d : deltas) {
+      const double want = std::ldexp(norm3(unit.micDelta(d[0], d[1], d[2])), k);
+      const std::array<double, 3> there = {std::ldexp(d[0], k), std::ldexp(d[1], k),
+                                           std::ldexp(d[2], k)};
+      CHECK(norm3(cell.micDelta(there[0], there[1], there[2])) ==
+            Catch::Approx(want).epsilon(1e-12));
+      CHECK(norm3(cell.micDeltaSearch(there[0], there[1], there[2])) ==
+            Catch::Approx(want).epsilon(1e-12));
+    }
+  }
+
+  // With a and b smaller than c only the area of their face leaves it.
+  const double flat9[9] = {0.0,
+                           0.0,
+                           0.0,
+                           std::ldexp(18.0, -272),
+                           std::ldexp(10.5, -272),
+                           std::ldexp(11.5, -232),
+                           std::ldexp(-8.75, -272),
+                           0.0,
+                           0.0};
+  const double plane9[9] = {0.0, 0.0, 0.0, 18.0, 10.5, 11.5, -8.75, 0.0, 0.0};
+  const auto flat = traj::BoxCell::fromBox9(flat9);
+  REQUIRE(flat.ok);
+  for (const auto &d : deltas) {
+    const double want = std::ldexp(norm3(bruteForceImage({d[0], d[1], 0.0}, plane9, 6)), -272);
+    const double x = std::ldexp(d[0], -272);
+    const double y = std::ldexp(d[1], -272);
+    CHECK(norm3(flat.micDelta(x, y, 0.0)) == Catch::Approx(want).epsilon(1e-12));
+    CHECK(norm3(flat.micDeltaSearch(x, y, 0.0)) == Catch::Approx(want).epsilon(1e-12));
+  }
+}
+
+TEST_CASE("Minimum image does not depend on the edges that span the lattice",
+          "[trajectory][unwrap][triclinic]") {
+  // b + 2^20 a and c + 2^10 b span the lattice of a, b and c. The numbers are
+  // multiples of 2^-10, so the sums are exact.
+  const double near9[9] = {0.0, 0.0, 0.0, 18.0, 10.5, 11.5, -8.75, 6.875, 2.875};
+  double far9[9];
+  std::copy_n(near9, 9, far9);
+  far9[6] = near9[6] + 1048576.0 * near9[3];
+  far9[7] = near9[7] + 1024.0 * far9[6];
+  far9[8] = near9[8] + 1024.0 * near9[4];
+  const auto near = traj::BoxCell::fromBox9(near9);
+  const auto far = traj::BoxCell::fromBox9(far9);
+  REQUIRE(near.ok);
+  REQUIRE(far.ok);
+  std::vector<double> wrapped;
+  for (const auto &d : gridDeltas(200, 20261226)) {
+    const auto want = near.micDelta(d[0], d[1], d[2]);
+    CHECK(dist3(far.micDelta(d[0], d[1], d[2]), want) < 1e-12);
+    wrapped.insert(wrapped.end(), d.begin(), d.end());
+  }
+  const std::size_t frames = wrapped.size() / 3;
+  std::vector<double> want(wrapped.size());
+  std::vector<double> got(wrapped.size());
+  REQUIRE(traj::unwrapPositions(wrapped.data(), frames, 1, near9, 1, want.data()));
+  REQUIRE(traj::unwrapPositions(wrapped.data(), frames, 1, far9, 1, got.data()));
+  for (std::size_t i = 0; i < want.size(); ++i) {
+    CHECK(got[i] == Catch::Approx(want[i]).margin(1e-9));
+  }
+}
+
+TEST_CASE("A step without a minimum image leaves the last frame in place",
+          "[trajectory][unwrap][triclinic]") {
+  // The first atom moves by 4 in the frame that fails, and by 4 again in the
+  // next one: 8 from the last good frame, which is -2 in a cell of edge 10.
+  const double box9[9] = {0.0, 0.0, 0.0, 10.0, 10.0, 10.0, 2.5, -1.0, 1.5};
+  const double axis[3] = {0.0, 0.0, 1.0};
+  const double first[6] = {1.0, 2.0, 3.0, 5.0, 5.0, 5.0};
+  const double lost[6] = {5.0, 2.0, 3.0, 1e300, 5.0, 5.0};
+  const double last[6] = {9.0, 2.0, 3.0, 5.0, 5.0, 5.0};
+  const auto cell = traj::BoxCell::fromBox9(box9);
+  traj::TrajectoryUnwrapper unwrapper(2);
+  traj::MsdAccumulator msd(2, 0, 1, 1.0, axis);
+  double out[6];
+  REQUIRE(unwrapper.pushFrame(first, 2, cell, out));
+  REQUIRE(msd.push(first, 2, box9));
+  CHECK_THROWS_AS(unwrapper.pushFrame(lost, 2, cell, out), gen::mic::RangeError);
+  CHECK_THROWS_AS(msd.push(lost, 2, box9), gen::mic::RangeError);
+  CHECK(unwrapper.framesSeen() == 1);
+  CHECK(msd.framesSeen() == 1);
+  REQUIRE(unwrapper.pushFrame(last, 2, cell, out));
+  REQUIRE(msd.push(last, 2, box9));
+  CHECK(out[0] == Catch::Approx(-1.0).margin(1e-12));
+  CHECK(out[3] == Catch::Approx(5.0).margin(1e-12));
+  std::vector<double> lag, total, axial, lateral;
+  std::vector<std::size_t> origins;
+  msd.curve(lag, total, axial, lateral, origins);
+  REQUIRE(total.size() == 2);
+  CHECK(total[1] == Catch::Approx(2.0).margin(1e-12));
 }
 
 TEST_CASE("Ballistic and anisotropic MSD with arbitrary axis and negative controls",
