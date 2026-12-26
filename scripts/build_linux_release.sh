@@ -139,14 +139,12 @@ pin_repo() {
 wrap_commit() {
   local wrap=$1 rev
   rev=$(sed -n 's/^revision[[:space:]]*=[[:space:]]*//p' "$wrap" | head -n 1)
-  rev=${rev%$''}
+  rev=${rev%$'\r'}
   if [[ ! $rev =~ ^[0-9a-f]{40}$ ]]; then
-    printf '%s
-' "$wrap does not name a commit" >&2
+    printf '%s\n' "$wrap does not name a commit" >&2
     exit 1
   fi
-  printf '%s
-' "$rev"
+  printf '%s\n' "$rev"
 }
 pin_repo https://github.com/lode-org/readcon-core.git \
   "$(wrap_commit "$src/subprojects/readcon-core.wrap")" \
