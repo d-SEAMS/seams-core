@@ -448,30 +448,18 @@ inline double euclideanDistSq(const CellFrame &f, int i, int j) {
 //
 // A positive three-length box is orthorhombic and wraps each axis. A box
 // with fewer than six values does not read tilt slots. Inside the Smith
-// ball the fractional wrap is the minimum image. Outside it, the linked
-// minimage result (when available, across scalar, batch, cached-frame, and
-// rdf2d paths), re-evaluated on the lattice by mic::euclideanFromImage, and
-// the fractional wrap are both refined by mic::euclideanIfShorter. It
-// reduces the cell with Lagrange and Selling,
-// re-evaluates the reduced vectors from their integer coordinates with an
-// error-free dot product, and descends from the fractional wrap when probes
-// along the cell edges and corners settle within the wrap step cap, or from
-// the Babai point otherwise, over the shortest member of each coset of L / 2L,
-// which contains every Voronoi-relevant vector. That descent stops in the Voronoi cell, so
-// the result is the minimum image on every legal cell. A cell-coordinate
-// residual inside the certified Smith ball is accepted from an error-bounded
-// evaluation without a second descent. A result that
-// cancelled heavily is evaluated without cancellation error from the recorded
-// steps or its integer coefficients and kept when it clears the Voronoi cell
-// by more than its rounding. A descent that uses the four-step budget is
-// continued two slicer steps and kept when that image has not cancelled.
-// Near ties
-// are refined in extended precision. Non-finite values, singular bases, and
-// coefficients at or above 2^52 throw without poisoning the per-thread basis
-// cache. On the cells tested in tests/test_pore.cpp, which reach edge aspect
-// 1e8 (the implementation has no aspect cap), the returned length is within
-// 4 ulps of the wrapped length (4 * 2^-52 * |wrap|) and 1e-14 relative of the
-// exact minimum.
+// ball the fractional wrap is the minimum image. Outside it the wrap, or the
+// image a linked minimage found for a batch, re-evaluated on the lattice by
+// mic::euclideanFromImage, is the start of mic::euclideanIfShorter. That
+// reduces the cell in exact arithmetic to seven vectors, one of which, taken
+// forward or back, shortens every image that is not a nearest one, and steps
+// along them until none does. The length it returns exceeds the least length
+// of an image by less than 2^-45 of the length it starts from, whatever the
+// cell; the proof is in euclidean_mic.hpp. On the cells tested in
+// tests/test_pore.cpp, which reach edge aspect 1e8, it is within 4 ulps of
+// the wrapped length (4 * 2^-52 * |wrap|) and 1e-14 relative of the exact
+// minimum. Non-finite values, singular bases, and coefficients at or above
+// 2^52 throw without poisoning the per-thread basis cache.
 //
 // makeFracBox gives H (columns a, b, c) and the origin, as it does for
 // nneigh::lammpsBoxToLcCell: box[0..3] are bound spans, box[3..6] are tilt

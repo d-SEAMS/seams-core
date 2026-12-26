@@ -35,6 +35,7 @@ ydslib_sources = files(
   'neighbours.cpp',
   'nucleation_pathway.cpp',
   'cutoff_csr.cpp',
+  'euclidean_mic.cpp',
   'diamond_cna.cpp',
   'order_parameter.cpp',
   'coverage_stream.cpp',

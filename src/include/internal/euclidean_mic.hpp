@@ -14,24 +14,23 @@
 // lattice point is found by the Sommer-Feder-Shalvi slicer over the
 // Voronoi-relevant vectors, started from the wrap itself when probes along
 // the cell edges and corners settle within the wrap step cap, and otherwise
-// from Babai rounding in a Selling superbasis.
+// from Babai rounding in a reduced basis.
 //
-// The relevant vectors are found once per cell. Every Voronoi-relevant vector
-// is, up to sign, the shortest member of one of the seven nonzero cosets of
-// L / 2L. A superbasis that is obtuse beyond rounding gives those as its
-// subset sums; otherwise LLL-reduced Fincke-Pohst enumeration finds each
-// coset's shortest member. A point that none of them shortens lies in the
-// Voronoi cell of the origin, so the slicer's stopping point is the minimum
-// image. The reduced and relevant vectors are re-evaluated from their integer
-// coordinates in the cell, so reduction rounding does not leave the lattice.
+// obtuseSuperbasis (euclidean_mic.cpp) finds the relevant vectors once per
+// cell. It names every vector by its integer coordinates in the cell and
+// takes the sign of every scalar product exactly, so the four vectors
+// b_0..b_3 it ends with add up to zero and no two of them have a positive
+// product. The relevant vectors are then among their seven subset sums b_S
+// (Conway and Sloane, Proc. R. Soc. Lond. A 436, 55, 1992), and a point that
+// none of those brings nearer to the origin is a minimum image.
 //
 // The slicer runs in binary64 and carries the integer coordinates of the
 // lattice translate it has applied. Its binary64 result is kept only when
-// little cancelled (see closestDisplacement); otherwise the image is
-// re-evaluated as wrap - n . (a, b, c) with error-free products and
-// compensated sums, and the slicer runs again on that vector with extended
-// precision norms. Rounding in Babai or in a long descent, which scales with
-// the superbasis and not with the wrap, therefore does not reach the result.
+// little cancelled (see closestDisplacement). Otherwise the image is
+// re-evaluated as wrap - n . (a, b, c) and either certified or handed to
+// refine, which takes every further step on the sign of its exact gain.
+// Rounding in Babai or in a long descent, which scales with the reduced
+// vectors and not with the wrap, therefore does not reach the result.
 //
 // A slicer started from the wrap falls back to Babai after four steps. A
 // cell-coordinate residual already inside the certified Smith ball (open
@@ -40,14 +39,41 @@
 // error-bounded evaluation, with no second descent and no certificate
 // replay. The non-cancelling wrap descent does not reference that test or
 // the Babai and recertify fallbacks; both sit in a separate call reached
-// after the keep check. No
-// other loop has an iteration cap. Every accepted Lagrange, Selling, or
-// slicer step strictly lowers a non-negative, finite squared norm, which
-// bounds the step count. A slicer step whose rounded norm does not fall is
-// skipped for the next candidate, and the loop stops when no candidate
-// lowers it. Non-finite values, singular bases, and lattice coefficients at
-// or above 2^52 throw mic::RangeError without poisoning the per-thread basis
-// cache.
+// after the keep check. No other loop has an iteration cap: every step of the
+// reduction and of refine lowers an exact squared length, and a lattice has
+// finitely many vectors below any length. Non-finite values, singular cells,
+// and lattice coefficients at or above 2^52 throw mic::RangeError without
+// poisoning the per-thread basis cache.
+//
+// How far from the minimum a result can be. The Smith ball, the certified
+// images and refine give the nearest image itself. The kept binary64
+// descents stop when no computed projection is longer than half of its
+// vector, and what rounding hides there is bounded for every cell. With
+// u = 2^-53, w the wrap and x the lattice image the descent stands at:
+//
+//   Only a vector b_S of at most 2 |x| can shorten x. A projection starts
+//   within 7 u |w| |b_S| of x . b_S at the wrap, within 22 u |w| |b_S| at a
+//   Babai point, and within 19 u |w| |b_S| where a descent of four steps is
+//   taken up again. Each step adds 14 u |w| |b_S| for the rounding of the
+//   Gram entry and of the subtraction, and the computed |b_S|^2 / 2 is off by
+//   6.5 u |w| |b_S|. A product that underflows counts with u |w| |b_S| in
+//   each of these, as |b_S|^2 is at least 2^-1021. A kept descent takes at
+//   most three steps from the wrap, two from a Babai point, and one when it
+//   is taken up again. So
+//       2 |x . b_S| - |b_S|^2 <= e |w| |b_S|  with e = 113 u.
+//   Let p be the lattice vector that takes x to its nearest image. It is a
+//   sum of at most three m_j b_{S_j} with positive integers m_j over nested
+//   sets S_j. Nested subset sums have no negative product, so |p|^2 is at
+//   least the sum of the m_j^2 |b_{S_j}|^2, and
+//       |x|^2 - |x - p|^2 = 2 x . p - |p|^2
+//                         <= sum_j m_j (2 x . b_{S_j} - |b_{S_j}|^2)
+//                         <= e |w| sum_j m_j |b_{S_j}| <= sqrt(3) e |w| |p|.
+//   As |p| <= |x| + |x - p|, the image is longer than the nearest one by at
+//   most sqrt(3) e |w|, below 196 u |w|. Rounding of its components adds
+//   less than 25 u |w|.
+//
+// The length of a result therefore exceeds the least length of an image of
+// the wrap by less than 2^-45 |w|, whatever the cell.
 
 #include <compiler_compat.hpp>
 
@@ -81,6 +107,94 @@ struct SEAMS_EH_API RangeError : std::runtime_error {
 #pragma warning(pop)
 #endif
 
+struct Vec3 {
+  double x = 0.0;
+  double y = 0.0;
+  double z = 0.0;
+};
+
+// a as hi + lo, each with at most 26 significant bits.
+struct Split {
+  double hi = 0.0;
+  double lo = 0.0;
+};
+
+// A reduced cell, as the search reads it for every pair.
+struct Obtuse {
+  // Hot wrap-path fields first so they stay contiguous in L1 cache.
+  // The seven subset sums of the superbasis, in columns 0 to 6: b_0..b_3,
+  // then b_0 + b_1, b_0 + b_2, b_0 + b_3. Column 7 is never chosen.
+  double rel[3][8]{};
+  double halfN2[8]{};
+  // dot(rel_i, rel_j), so a binary64 slicer step can update every
+  // projection with one subtraction instead of a fresh dot product.
+  double gram[8][8]{};
+  // Precomputed per-box Voronoi certificate bounds for the final slicer
+  // projections t[0..6] after at most three wrap steps.
+  double tCut[8]{};
+  double tSlope[8]{};
+  double maxRelLo1 = 0.0;
+  double tRes = 0.0;
+  // rel[m][k] is the component of the relevant vector rounded once, and
+  // rel[m][k] + relLo[m][k] is that component to about eps^2.
+  double relLo[3][8]{};
+  // Voronoi test with rounding margins (see voronoiRoom).
+  double cut[8]{};
+  double slope[8]{};
+  double invNorm[8]{};
+  // Largest squared row of inv: |Babai coefficient|^2 <= n2(y) * maxInvN2.
+  double maxInvN2 = 0.0;
+  bool fractional = false;
+  // Wrap images often cancel below |w| / 16, so the wrap descent records
+  // its steps on the way down.
+  bool recordWrap = false;
+  // Compact fractional cells try the Smith-ball accept before descending.
+  // Needle cells leave it on the cold side so the hot descent stays a leaf.
+  bool smithHot = false;
+  bool ok = false;
+  // Integer coordinates of each relevant vector in (a, b, c).
+  double relCoef[3][8]{};
+  // The basis Babai rounding works in: three relevant vectors as short as
+  // the successive minima of the lattice, their columns in rel, the largest
+  // |component| of each, and the inverse of the matrix they form.
+  Vec3 babaiVec[3]{};
+  int babaiAt[3] = {0, 1, 2};
+  double babaiMax[3]{};
+  double inv[3][3]{};
+  // Rows of the upper-triangular cell, a = (lx, 0, 0), b = (xy, ly, 0),
+  // c = (xz, yz, lz), by component, and the largest |component| of each.
+  double cellX[3]{};
+  double cellY[3]{};
+  double cellZ[3]{};
+  double cellMax[3]{};
+  Split splitX[3]{};
+  Split splitY[3]{};
+  Split splitZ[3]{};
+  double maxRelN2 = 0.0;
+  // Certified Smith ball. smithLim2 is a strict upper bound on the squared
+  // length of a lattice image that is still inside the open ball of radius
+  // λ1/2. inv* = 1/edge, for the fractional residual.
+  double smithLim2 = 0.0;
+  double smithZ0 = -1.0;
+  double smithZ1 = std::numeric_limits<double>::infinity();
+  double invX = 0.0;
+  double invY = 0.0;
+  double invZ = 0.0;
+};
+
+// Reduces the cell with the rows a = (lx, 0, 0), b = (xy, ly, 0) and
+// c = (xz, yz, lz). ok is false when the cell is singular in binary64.
+// Throws RangeError when a reduced vector needs a coordinate of 2^52 or more.
+Obtuse obtuseSuperbasis(Vec3 a, Vec3 b, Vec3 c);
+
+// w - n . (a, b, c) for integers n, from the exact sum.
+Vec3 exactImage(const Obtuse &s, Vec3 w, const double n[3]);
+
+// The nearest image of w, rounded once, found from the image
+// w - n . (a, b, c) by steps along relevant vectors, each taken on the sign
+// of its exact gain. n ends as the coordinates of the lattice vector taken off.
+Vec3 refine(const Obtuse &s, Vec3 w, double n[3]);
+
 namespace {
 
 constexpr double kIntegral = 4503599627370496.0;
@@ -89,43 +203,9 @@ constexpr double kIntegral = 4503599627370496.0;
 // fail the first axis. The length check, not this tolerance, is the certificate.
 constexpr double kSmithTol = 0.05;
 
-struct Vec3 {
-  double x = 0.0;
-  double y = 0.0;
-  double z = 0.0;
-};
-
 inline double n2(Vec3 v) { return v.x * v.x + v.y * v.y + v.z * v.z; }
 
-inline long double n2Long(Vec3 v) {
-  return static_cast<long double>(v.x) * v.x +
-         static_cast<long double>(v.y) * v.y +
-         static_cast<long double>(v.z) * v.z;
-}
-
-inline long double dotLong(Vec3 a, Vec3 b) {
-  return static_cast<long double>(a.x) * b.x +
-         static_cast<long double>(a.y) * b.y +
-         static_cast<long double>(a.z) * b.z;
-}
-
-// Evaluates |a|^2 < |b|^2 as (a - b) . (a + b) < 0 in extended precision so
-// steps along a short basis vector do not cancel against a large orthogonal
-// component.
-inline bool shorterLong(Vec3 a, Vec3 b) {
-  const long double dx = static_cast<long double>(a.x) - b.x;
-  const long double dy = static_cast<long double>(a.y) - b.y;
-  const long double dz = static_cast<long double>(a.z) - b.z;
-  return dx * (static_cast<long double>(a.x) + b.x) +
-         dy * (static_cast<long double>(a.y) + b.y) +
-         dz * (static_cast<long double>(a.z) + b.z) < 0.0L;
-}
-
-inline double dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-
 inline Vec3 add(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-
-inline Vec3 scale(double s, Vec3 v) { return {s * v.x, s * v.y, s * v.z}; }
 
 inline double maxAbs(Vec3 v) {
   return std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)});
@@ -141,12 +221,7 @@ inline double roundAway(double x) {
   return static_cast<double>(static_cast<long long>(t));
 }
 
-// Veltkamp split of a into hi + lo, each with at most 26 significant bits.
-struct Split {
-  double hi = 0.0;
-  double lo = 0.0;
-};
-
+// Veltkamp split of a, each part with at most 26 significant bits.
 inline Split split(double a) {
   constexpr double kSplit = 134217729.0;
   const double c = kSplit * a;
@@ -208,73 +283,17 @@ inline double integerDot(const double (&n)[N], const double (&x)[N]) {
   return sum + error;
 }
 
-struct Obtuse {
-  // Hot wrap-path fields first so they stay contiguous in L1 cache.
-  double rel[3][8]{};
-  double halfN2[8]{};
-  // dot(rel_i, rel_j), so a binary64 slicer step can update every
-  // projection with one subtraction instead of a fresh dot product.
-  double gram[8][8]{};
-  // Precomputed per-box Voronoi certificate bounds for the final slicer
-  // projections t[0..6] after at most three wrap steps.
-  double tCut[8]{};
-  double tSlope[8]{};
-  double maxRelLo1 = 0.0;
-  double tRes = 0.0;
-  // rel[m][k] + relLo[m][k] is the relevant vector to about eps^2.
-  double relLo[3][8]{};
-  // Voronoi test with rounding margins (see voronoiRoom).
-  double cut[8]{};
-  double slope[8]{};
-  double invNorm[8]{};
-  // Largest squared row of inv: |Babai coefficient|^2 <= n2(y) * maxInvN2.
-  double maxInvN2 = 0.0;
-  bool fractional = false;
-  // Wrap images often cancel below |w| / 16, so the wrap descent records
-  // its steps on the way down.
-  bool recordWrap = false;
-  // Compact fractional cells try the Smith-ball accept before descending.
-  // Needle cells leave it on the cold side so the hot descent stays a leaf.
-  bool smithHot = false;
-  bool ok = false;
-  Vec3 v[4]{};
-  // Integer coordinates of v[k] and of each relevant vector in (a, b, c).
-  double coef[4][3]{};
-  double relCoef[3][8]{};
-  double inv[3][3]{};
-  // Rows of the upper-triangular cell, a = (lx, 0, 0), b = (xy, ly, 0),
-  // c = (xz, yz, lz), by component.
-  double cellX[3]{};
-  double cellY[3]{};
-  double cellZ[3]{};
-  Split splitX[3]{};
-  Split splitY[3]{};
-  Split splitZ[3]{};
-  double maxRelN2 = 0.0;
-  // max |component| of each vector of the Babai triple.
-  double babaiMax[3]{};
-  int idx[3] = {0, 1, 2};
-  // Certified Smith ball. smithLim2 is a strict upper bound on the squared
-  // length of a lattice image that is still inside the open ball of radius
-  // λ1/2. inv* = 1/edge, for the fractional residual.
-  double smithLim2 = 0.0;
-  double smithZ0 = -1.0;
-  double smithZ1 = std::numeric_limits<double>::infinity();
-  double invX = 0.0;
-  double invY = 0.0;
-  double invZ = 0.0;
-};
-
 // a + b as sum + error, exactly (Knuth TwoSum).
 inline double sumError(double a, double b, double sum) {
   const double back = sum - a;
   return (a - (sum - back)) + (b - back);
 }
 
-// w - n . (a, b, c), each component within about one rounding of itself, and
-// in lo the rounding of that component, to about eps^2 of the summed terms.
-// The cell is upper triangular, so x has three products, y two, and z one.
-inline Vec3 latticeTranslate(const Obtuse &s, Vec3 w, const double n[3], Vec3 &lo) {
+// w - n . (a, b, c) for integers n. The products and partial sums are
+// error-free and their errors are added up in binary64, which leaves at most
+// 2^-101 of the summed terms besides the last rounding. The cell is upper
+// triangular, so x has three products, y two, and z one.
+inline Vec3 latticeTranslate(const Obtuse &s, Vec3 w, const double n[3]) {
   const double m0 = -n[0];
   const double m1 = -n[1];
   const double m2 = -n[2];
@@ -302,1040 +321,34 @@ inline Vec3 latticeTranslate(const Obtuse &s, Vec3 w, const double n[3], Vec3 &l
   const double cx = ex + sumError(px0, px1, x01) + sumError(w.x, px2, x2w) + sumError(x01, x2w, sx);
   const double cy = ey + sumError(w.y, py1, sy) + sumError(sy, py2, ty);
   const double cz = ez + sumError(w.z, pz2, sz);
-  const Vec3 hi = {sx + cx, ty + cy, sz + cz};
-  lo = {sumError(sx, cx, hi.x), sumError(ty, cy, hi.y), sumError(sz, cz, hi.z)};
-  return hi;
+  return {sx + cx, ty + cy, sz + cz};
 }
 
-inline Vec3 latticeTranslate(const Obtuse &s, Vec3 w, const double n[3]) {
-  Vec3 lo;
-  return latticeTranslate(s, w, n, lo);
-}
-
-inline Vec3 latticeVector(const Obtuse &s, const double n[3], Vec3 &lo) {
-  const double negated[3] = {-n[0], -n[1], -n[2]};
-  return latticeTranslate(s, Vec3{}, negated, lo);
-}
-
-inline Vec3 latticeVector(const Obtuse &s, const double n[3]) {
-  Vec3 lo;
-  return latticeVector(s, n, lo);
-}
-
-inline long long firstWithParity(long double low, int parity) {
-  long long n = static_cast<long long>(std::ceil(low));
-  if (((n % 2) + 2) % 2 != parity) {
-    n++;
-  }
-  return n;
-}
-
-inline long long nearestWithParity(long double c, int parity) {
-  const long double shifted = (c - static_cast<long double>(parity)) * 0.5L;
-  return 2LL * static_cast<long long>(std::llround(shifted)) + parity;
-}
-
-// Shortest member of each nonzero coset of L / 2L, the parity class of the
-// coordinates in `basis`. The basis is first 3D LLL-reduced in long double
-// with an exact integer unimodular transform (which preserves L / 2L), so
-// the Gram-Schmidt norms satisfy q0 <= (4/3) q1 and q1 <= (4/3) q2.
-// Enumeration then compares candidates by exact Gram-Schmidt norm
-// differences without adding and subtracting q2 * z2^2, and minimizes z0
-// directly, keeping the work O(1) independent of aspect ratio.
-inline bool cosetMinima(const Vec3 basis[3], const double basisCoef[3][3], long long out[7][3]) {
-  constexpr long double kWidth = kIntegral;
-  constexpr long double kEps = std::numeric_limits<long double>::epsilon();
-  long long U[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-  long double B[3][3]{};
-  long double Bs[3][3]{};
-  long double mu[3][3]{};
-  long double q[3]{};
-  const auto dot3 = [](const long double a[3], const long double b[3]) {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  };
-  const auto evalB = [&]() {
-    for (int i = 0; i < 3; i++) {
-      const long double u0 = static_cast<long double>(U[i][0]);
-      const long double u1 = static_cast<long double>(U[i][1]);
-      const long double u2 = static_cast<long double>(U[i][2]);
-      B[i][0] = u0 * basis[0].x + u1 * basis[1].x + u2 * basis[2].x;
-      B[i][1] = u0 * basis[0].y + u1 * basis[1].y + u2 * basis[2].y;
-      B[i][2] = u0 * basis[0].z + u1 * basis[1].z + u2 * basis[2].z;
-    }
-  };
-  const auto gso = [&]() -> bool {
-    for (int i = 0; i < 3; i++) {
-      for (int m = 0; m < 3; m++) {
-        Bs[i][m] = B[i][m];
-      }
-      for (int j = 0; j < i; j++) {
-        mu[i][j] = dot3(B[i], Bs[j]) / q[j];
-        if (!std::isfinite(mu[i][j])) {
-          return false;
-        }
-        for (int m = 0; m < 3; m++) {
-          Bs[i][m] -= mu[i][j] * Bs[j][m];
-        }
-      }
-      for (int j = 0; j < i; j++) {
-        const long double corr = dot3(Bs[i], Bs[j]) / q[j];
-        if (!std::isfinite(corr)) {
-          return false;
-        }
-        mu[i][j] += corr;
-        for (int m = 0; m < 3; m++) {
-          Bs[i][m] -= corr * Bs[j][m];
-        }
-      }
-      q[i] = dot3(Bs[i], Bs[i]);
-      if (!(std::isfinite(q[i]) && q[i] > 0.0L)) {
-        return false;
-      }
-    }
-    return true;
-  };
-
-  evalB();
-  if (!gso()) {
-    return false;
-  }
-  int k = 1;
-  int guard = 0;
-  while (k < 3 && guard++ < 1000) {
-    for (int j = k - 1; j >= 0; j--) {
-      if (std::abs(mu[k][j]) > 0.5001L) {
-        const long double rq = std::round(mu[k][j]);
-        if (!(std::abs(rq) < kWidth)) {
-          return false;
-        }
-        const long long qi = static_cast<long long>(rq);
-        if (qi != 0) {
-          for (int m = 0; m < 3; m++) {
-            const long double next =
-                static_cast<long double>(U[k][m]) - rq * static_cast<long double>(U[j][m]);
-            if (!(std::abs(next) < kWidth)) {
-              return false;
-            }
-            U[k][m] -= qi * U[j][m];
-          }
-          evalB();
-          if (!gso()) {
-            return false;
-          }
-        }
-      }
-    }
-    if (q[k] >= (0.99L - mu[k][k - 1] * mu[k][k - 1]) * q[k - 1]) {
-      k++;
-    } else {
-      for (int m = 0; m < 3; m++) {
-        std::swap(U[k][m], U[k - 1][m]);
-      }
-      evalB();
-      if (!gso()) {
-        return false;
-      }
-      k = k > 1 ? k - 1 : 1;
-    }
-  }
-  if (guard >= 1000) {
-    return false;
-  }
-
-  long double C[3][3];
-  for (int i = 0; i < 3; i++) {
-    for (int m = 0; m < 3; m++) {
-      C[i][m] = static_cast<long double>(U[i][0]) * basisCoef[0][m] +
-                static_cast<long double>(U[i][1]) * basisCoef[1][m] +
-                static_cast<long double>(U[i][2]) * basisCoef[2][m];
-    }
-  }
-  const auto cellL1 = [&](long long z0, long long z1, long long z2) -> long double {
-    long double s = 0.0L;
-    for (int m = 0; m < 3; m++) {
-      s += std::abs(static_cast<long double>(z0) * C[0][m] +
-                    static_cast<long double>(z1) * C[1][m] +
-                    static_cast<long double>(z2) * C[2][m]);
-    }
-    return s;
-  };
-
-  for (int coset = 1; coset < 8; coset++) {
-    const int p0 = coset & 1;
-    const int p1 = (coset >> 1) & 1;
-    const int p2 = (coset >> 2) & 1;
-
-    long long z2Best = p2;
-    const long double c1Seed = -mu[2][1] * static_cast<long double>(z2Best);
-    if (!(std::abs(c1Seed) < kWidth)) {
-      return false;
-    }
-    long long z1Best = nearestWithParity(c1Seed, p1);
-    long double e1Best = static_cast<long double>(z1Best) - c1Seed;
-    const long double c0Seed = -(mu[1][0] * static_cast<long double>(z1Best) +
-                                 mu[2][0] * static_cast<long double>(z2Best));
-    if (!(std::abs(c0Seed) < kWidth)) {
-      return false;
-    }
-    long long z0Best = nearestWithParity(c0Seed, p0);
-    long double e0Best = static_cast<long double>(z0Best) - c0Seed;
-    long double l1Best = cellL1(z0Best, z1Best, z2Best);
-
-    const auto remNorm2 = [&]() -> long double {
-      return q[1] * e1Best * e1Best + q[0] * e0Best * e0Best;
-    };
-    const auto z2Limit = [&]() -> long double {
-      const long double rem = remNorm2();
-      const long double z2b = static_cast<long double>(z2Best);
-      return std::sqrt(z2b * z2b + (rem / q[2]) * (1.0L + 1e-9L));
-    };
-    long double w2 = z2Limit();
-    if (!(std::isfinite(w2) && w2 < kWidth)) {
-      return false;
-    }
-    // z2 is below 2^52, so its square is formed in long double, not long long.
-    const auto square = [](long long z) {
-      const long double l = static_cast<long double>(z);
-      return l * l;
-    };
-    // Sign symmetry (-z0, -z1, -z2) preserves both parity and norm, so z2 >= 0 suffices.
-    for (long long z2 = p2; static_cast<long double>(z2) <= w2; z2 += 2) {
-      const long double rem = remNorm2();
-      const long double budget1 =
-          (z2 == z2Best ? 0.0L : -q[2] * (square(z2) - square(z2Best))) +
-          rem * (1.0L + 64.0L * kEps);
-      if (budget1 < 0.0L) {
-        continue;
-      }
-      const long double c1 = -mu[2][1] * static_cast<long double>(z2);
-      const long double w1 = std::sqrt((budget1 / q[1]) * (1.0L + 1e-9L));
-      if (!(std::isfinite(w1) && std::abs(c1) + w1 < kWidth)) {
-        return false;
-      }
-      for (long long z1 = firstWithParity(c1 - w1, p1);
-           static_cast<long double>(z1) <= c1 + w1; z1 += 2) {
-        const long double e1 = static_cast<long double>(z1) - c1;
-        const long double c0 = -(mu[1][0] * static_cast<long double>(z1) +
-                                 mu[2][0] * static_cast<long double>(z2));
-        if (!(std::abs(c0) < kWidth)) {
-          return false;
-        }
-        const long long z0Near = nearestWithParity(c0, p0);
-        for (long long off = -2; off <= 2; off += 2) {
-          const long long z0 = z0Near + off;
-          const long double e0 = static_cast<long double>(z0) - c0;
-          const long double diff =
-              (z2 == z2Best ? 0.0L : q[2] * (square(z2) - square(z2Best))) +
-              q[1] * (e1 * e1 - e1Best * e1Best) +
-              q[0] * (e0 * e0 - e0Best * e0Best);
-          const long double diffScale =
-              (z2 == z2Best ? 0.0L : q[2] * (square(z2) + square(z2Best))) +
-              q[1] * (e1 * e1 + e1Best * e1Best) +
-              q[0] * (e0 * e0 + e0Best * e0Best);
-          const long double curTol = 64.0L * kEps * diffScale;
-          bool better = diff < -curTol;
-          long double l1Cand = 0.0L;
-          if (better) {
-            l1Cand = cellL1(z0, z1, z2);
-          } else if (diff <= curTol) {
-            l1Cand = cellL1(z0, z1, z2);
-            better = l1Cand < l1Best - 0.5L;
-          }
-          if (better) {
-            z0Best = z0;
-            z1Best = z1;
-            z2Best = z2;
-            e1Best = e1;
-            e0Best = e0;
-            l1Best = l1Cand;
-            w2 = z2Limit();
-          }
-        }
-      }
-    }
-
-    // Each product and the sum stay far inside long long before the exact
-    // integer evaluation.
-    constexpr long double kTerm = 0x1p62L;
-    for (int m = 0; m < 3; m++) {
-      const long double t0 = static_cast<long double>(z0Best) * U[0][m];
-      const long double t1 = static_cast<long double>(z1Best) * U[1][m];
-      const long double t2 = static_cast<long double>(z2Best) * U[2][m];
-      if (!(std::abs(t0) < kTerm && std::abs(t1) < kTerm && std::abs(t2) < kTerm &&
-            std::abs(t0 + t1 + t2) < kWidth)) {
-        return false;
-      }
-      out[coset - 1][m] = z0Best * U[0][m] + z1Best * U[1][m] + z2Best * U[2][m];
-    }
-  }
-  return true;
-}
-
-inline double roundingSlack(Vec3 a, Vec3 b) {
-  return 16.0 * std::numeric_limits<double>::epsilon() * std::sqrt(n2(a) * n2(b));
-}
-
-// A superbasis whose dot products are all non-positive beyond rounding is
-// obtuse (including exact-zero orthogonal pairs), and its seven subset sums
-// are coset minima of L / 2L containing every Voronoi-relevant vector
-// (Conway and Sloane). Otherwise the coset minima are enumerated.
-// Each relevant vector is evaluated from its integer coordinates in the cell.
-inline bool relevantOf(Obtuse &o) {
-  const Vec3 *v = o.v;
-  bool obtuse = true;
-  for (int m = 0; m < 3; m++) {
-    if (o.coef[0][m] + o.coef[1][m] + o.coef[2][m] + o.coef[3][m] != 0.0) {
-      obtuse = false;
-      break;
-    }
-  }
-  for (int i = 0; i < 3 && obtuse; i++) {
-    for (int j = i + 1; j < 4; j++) {
-      const long double px = static_cast<long double>(v[i].x) * v[j].x;
-      const long double py = static_cast<long double>(v[i].y) * v[j].y;
-      const long double pz = static_cast<long double>(v[i].z) * v[j].z;
-      const long double d = px + py + pz;
-      const long double absSum = std::abs(px) + std::abs(py) + std::abs(pz);
-      if (!(d <= -16.0L * std::numeric_limits<long double>::epsilon() * absSum)) {
-        obtuse = false;
-        break;
-      }
-    }
-  }
-  double coef[7][3];
-  if (obtuse) {
-    const int pairs[3] = {1, 2, 3};
-    for (int k = 0; k < 4; k++) {
-      for (int m = 0; m < 3; m++) {
-        coef[k][m] = o.coef[k][m];
-      }
-    }
-    for (int k = 0; k < 3; k++) {
-      for (int m = 0; m < 3; m++) {
-        coef[4 + k][m] = o.coef[0][m] + o.coef[pairs[k]][m];
-      }
-    }
-  } else {
-    const Vec3 basis[3] = {v[o.idx[0]], v[o.idx[1]], v[o.idx[2]]};
-    double basisCoef[3][3];
-    for (int i = 0; i < 3; i++) {
-      for (int m = 0; m < 3; m++) {
-        basisCoef[i][m] = o.coef[o.idx[i]][m];
-      }
-    }
-    long long z[7][3];
-    if (!cosetMinima(basis, basisCoef, z)) {
-      return false;
-    }
-    for (int k = 0; k < 7; k++) {
-      for (int m = 0; m < 3; m++) {
-        coef[k][m] = static_cast<double>(z[k][0]) * o.coef[o.idx[0]][m] +
-                     static_cast<double>(z[k][1]) * o.coef[o.idx[1]][m] +
-                     static_cast<double>(z[k][2]) * o.coef[o.idx[2]][m];
-      }
-    }
-  }
-  o.maxRelN2 = 0.0;
-  for (int k = 0; k < 8; k++) {
-    Vec3 r{};
-    Vec3 lo{};
-    if (k < 7) {
-      for (int m = 0; m < 3; m++) {
-        if (!(std::abs(coef[k][m]) < kIntegral)) {
-          return false;
-        }
-      }
-      r = latticeVector(o, coef[k], lo);
-    }
-    o.rel[0][k] = r.x;
-    o.rel[1][k] = r.y;
-    o.rel[2][k] = r.z;
-    o.relLo[0][k] = lo.x;
-    o.relLo[1][k] = lo.y;
-    o.relLo[2][k] = lo.z;
-    for (int m = 0; m < 3; m++) {
-      o.relCoef[m][k] = (k < 7) ? coef[k][m] : 0.0;
-    }
-    o.halfN2[k] = (k < 7) ? 0.5 * n2(r) : std::numeric_limits<double>::infinity();
-    o.cut[k] = std::numeric_limits<double>::infinity();
-    o.slope[k] = 0.0;
-    o.invNorm[k] = 1.0;
-    if (k < 7) {
-      if (!(std::isfinite(o.halfN2[k]) &&
-            o.halfN2[k] >= std::numeric_limits<double>::min())) {
-        return false;
-      }
-      o.maxRelN2 = std::max(o.maxRelN2, n2(r));
-      constexpr double kMargin = 16.0 * std::numeric_limits<double>::epsilon();
-      o.cut[k] = o.halfN2[k] - kMargin * n2(r) - 0x1p-1000;
-      o.slope[k] = kMargin * std::sqrt(n2(r));
-      o.invNorm[k] = 1.0 / std::sqrt(n2(r));
-    }
-  }
-  if (!(o.maxRelN2 < std::numeric_limits<double>::max() / 64.0)) {
-    return false;
-  }
-  for (int i = 0; i < 8; i++) {
-    for (int j = 0; j < 8; j++) {
-      o.gram[i][j] =
-          o.rel[0][i] * o.rel[0][j] + o.rel[1][i] * o.rel[1][j] + o.rel[2][i] * o.rel[2][j];
-    }
-  }
-  // Precompute rigorous per-box margins so a short wrap descent (<= 3 steps)
-  // can certify Voronoi interior directly from its final projections t[0..6].
-  {
-    constexpr long double kEpsD = std::numeric_limits<double>::epsilon();
-    constexpr long double kEpsL = std::numeric_limits<long double>::epsilon();
-    long double relTail[7]{};
-    long double relErrInf[7]{};
-    long double relL1[7]{};
-    long double relInf[7]{};
-    long double maxLo1 = 0.0L;
-    long double maxTail = 0.0L;
-    for (int k = 0; k < 7; k++) {
-      const long double termSum =
-          std::abs(static_cast<long double>(coef[k][0])) *
-              std::abs(static_cast<long double>(o.cellX[0])) +
-          std::abs(static_cast<long double>(coef[k][1])) *
-              (std::abs(static_cast<long double>(o.cellX[1])) +
-               std::abs(static_cast<long double>(o.cellY[1]))) +
-          std::abs(static_cast<long double>(coef[k][2])) *
-              (std::abs(static_cast<long double>(o.cellX[2])) +
-               std::abs(static_cast<long double>(o.cellY[2])) +
-               std::abs(static_cast<long double>(o.cellZ[2])));
-      relTail[k] = 64.0L * kEpsD * kEpsD * termSum + 0x1p-1000L;
-      maxTail = std::max(maxTail, relTail[k]);
-      long double loInf = 0.0L;
-      long double loL1 = 0.0L;
-      long double rInf = 0.0L;
-      long double l1 = 0.0L;
-      for (int m = 0; m < 3; m++) {
-        const long double rm = std::abs(static_cast<long double>(o.rel[m][k]));
-        const long double lm = std::abs(static_cast<long double>(o.relLo[m][k]));
-        rInf = std::max(rInf, rm);
-        loInf = std::max(loInf, lm);
-        loL1 += lm;
-        l1 += rm + lm;
-      }
-      relInf[k] = rInf;
-      relL1[k] = l1;
-      relErrInf[k] = loInf + relTail[k];
-      maxLo1 = std::max(maxLo1, loL1 + 3.0L * relTail[k]);
-    }
-    o.maxRelLo1 = std::isfinite(static_cast<double>(maxLo1))
-                      ? static_cast<double>(maxLo1)
-                      : std::numeric_limits<double>::infinity();
-    const long double resScaled = 32.0L * maxLo1 + 0x1p55L * maxTail;
-    o.tRes = std::isfinite(static_cast<double>(resScaled))
-                 ? static_cast<double>(resScaled)
-                 : std::numeric_limits<double>::infinity();
-    for (int k = 0; k < 7; k++) {
-      long double maxG = 0.0L;
-      long double maxGErr = 0.0L;
-      long double exactSelf = 0.0L;
-      long double absSelf = 0.0L;
-      for (int a = 0; a < 7; a++) {
-        long double exactG = 0.0L;
-        long double absG = 0.0L;
-        for (int m = 0; m < 3; m++) {
-          const long double ra =
-              static_cast<long double>(o.rel[m][a]) + static_cast<long double>(o.relLo[m][a]);
-          const long double rk =
-              static_cast<long double>(o.rel[m][k]) + static_cast<long double>(o.relLo[m][k]);
-          exactG += ra * rk;
-          absG += std::abs(ra * rk);
-        }
-        if (a == k) {
-          exactSelf = exactG;
-          absSelf = absG;
-        }
-        const long double gErr =
-            std::abs(static_cast<long double>(o.gram[a][k]) - exactG) +
-            16.0L * kEpsL * absG + relL1[a] * relTail[k] + relL1[k] * relTail[a] +
-            relTail[a] * relTail[k];
-        maxGErr = std::max(maxGErr, gErr);
-        maxG = std::max(maxG, std::abs(static_cast<long double>(o.gram[a][k])));
-      }
-      const long double halfExact =
-          0.5L * exactSelf -
-          (relL1[k] * relTail[k] + 0.5L * relTail[k] * relTail[k] + 8.0L * kEpsL * absSelf);
-      const long double baseCut = std::min(static_cast<long double>(o.cut[k]), halfExact);
-      const long double slope = 2.0L * (8.0L * kEpsD * relInf[k] + relErrInf[k]);
-      const long double cst = 2.0L * (3.0L * maxGErr + 8.0L * kEpsD * maxG) + 0x1p-1000L;
-      const double tc = static_cast<double>(baseCut - cst);
-      const double ts = static_cast<double>(slope);
-      if (std::isfinite(tc) && std::isfinite(ts)) {
-        o.tCut[k] = tc;
-        o.tSlope[k] = ts;
-      } else {
-        o.tCut[k] = -1.0;
-        o.tSlope[k] = 0.0;
-      }
-    }
-    o.tCut[7] = std::numeric_limits<double>::infinity();
-    o.tSlope[7] = 0.0;
-  }
-  o.invX = 1.0 / o.cellX[0];
-  o.invY = 1.0 / o.cellY[1];
-  o.invZ = 1.0 / o.cellZ[2];
-  if (!(std::isfinite(o.invX) && std::isfinite(o.invY) && std::isfinite(o.invZ))) {
-    return true;
-  }
-  // λ1 is the shortest relevant vector: every nearest lattice vector is
-  // Voronoi-relevant, and those are the seven coset minima stored in rel.
-  // rel + relLo is that vector within about eps^2; the factors below sit
-  // far above that error and far below a geometric margin.
-  double minLower = std::numeric_limits<double>::infinity();
-  for (int k = 0; k < 7; k++) {
-    const double x = o.rel[0][k];
-    const double y = o.rel[1][k];
-    const double z = o.rel[2][k];
-    const double v2 = x * x + y * y + z * z;
-    if (!(v2 > 0.0) || !std::isfinite(v2)) {
-      minLower = 0.0;
-      break;
-    }
-    const double lo1 =
-        std::abs(o.relLo[0][k]) + std::abs(o.relLo[1][k]) + std::abs(o.relLo[2][k]);
-    const double scale = std::abs(x) + std::abs(y) + std::abs(z) + lo1;
-    const double lower = std::sqrt(v2) * (1.0 - 0x1p-40) - lo1 - scale * 0x1p-80 - 0x1p-900;
-    if (!(lower > 0.0)) {
-      minLower = 0.0;
-      break;
-    }
-    minLower = std::min(minLower, lower);
-  }
-  if (minLower > 0.0 && std::isfinite(minLower)) {
-    const double radius = 0.5 * minLower;
-    o.smithLim2 = radius * radius * (1.0 - 0x1p-40);
-    const double lzAbs = std::abs(o.cellZ[2]);
-    o.smithZ0 = kSmithTol * lzAbs;
-    o.smithZ1 = (1.0 - kSmithTol) * lzAbs;
-  }
-  return true;
-}
-
-inline bool alreadyObtuse(const Vec3 v[4]) {
-  for (int i = 0; i < 3; i++) {
-    for (int j = i + 1; j < 4; j++) {
-      if (dot(v[i], v[j]) > 0.0) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-inline void lagrangeReduce(Vec3 v[3]) {
-  for (;;) {
-    for (int i = 1; i < 3; i++) {
-      int j = i;
-      while (j > 0 && n2(v[j]) < n2(v[j - 1])) {
-        const Vec3 tmp = v[j];
-        v[j] = v[j - 1];
-        v[j - 1] = tmp;
-        j--;
-      }
-    }
-    bool changed = false;
-    for (int i = 1; i < 3; i++) {
-      for (int j = i - 1; j >= 0; j--) {
-        const double lj = n2(v[j]);
-        if (!(lj > 0.0)) {
-          continue;
-        }
-        const double q = roundAway(dot(v[i], v[j]) / lj);
-        if (q != 0.0) {
-          const Vec3 reduced = add(v[i], scale(-q, v[j]));
-          const double before = n2(v[i]);
-          const double after = n2(reduced);
-          if (!std::isfinite(after)) {
-            throw RangeError(
-                "minimum-image Lagrange reduction reached binary64 limits");
-          }
-          if (after < before) {
-            v[i] = reduced;
-            changed = true;
-          }
-        }
-      }
-    }
-    if (!changed) {
-      break;
-    }
+inline void requireIntegral(const double n[3]) {
+  if (!(std::abs(n[0]) < kIntegral && std::abs(n[1]) < kIntegral &&
+        std::abs(n[2]) < kIntegral)) {
+    throw RangeError(
+        "minimum-image lattice coefficient exceeds binary64 integer precision");
   }
 }
 
-inline void sellingSteps(Vec3 v[4]) {
-  for (;;) {
-    int si = -1;
-    int sj = -1;
-    double bestDot = 0.0;
-    for (int i = 0; i < 3; i++) {
-      for (int j = i + 1; j < 4; j++) {
-        const double d = dot(v[i], v[j]);
-        if (d > roundingSlack(v[i], v[j]) && d > bestDot) {
-          bestDot = d;
-          si = i;
-          sj = j;
-        }
-      }
-    }
-    if (si < 0) {
-      return;
-    }
-    long double before = 0.0L;
-    for (int i = 0; i < 4; i++) {
-      before += n2Long(v[i]);
-    }
-    const Vec3 taken = v[si];
-    Vec3 saved[4];
-    for (int k = 0; k < 4; k++) {
-      saved[k] = v[k];
-    }
-    for (int k = 0; k < 4; k++) {
-      if (k != si && k != sj) {
-        v[k] = add(v[k], taken);
-      }
-    }
-    v[si] = scale(-1.0, taken);
-    long double after = 0.0L;
-    for (int i = 0; i < 4; i++) {
-      after += n2Long(v[i]);
-    }
-    if (!std::isfinite(after)) {
-      throw RangeError(
-          "minimum-image Selling reduction reached binary64 limits");
-    }
-    if (!(after < before)) {
-      for (int k = 0; k < 4; k++) {
-        v[k] = saved[k];
-      }
-      return;
-    }
-  }
-}
-
-inline long double detLong(Vec3 a, Vec3 b, Vec3 c) {
-  const long double ax = a.x, ay = a.y, az = a.z;
-  const long double bx = b.x, by = b.y, bz = b.z;
-  const long double cx = c.x, cy = c.y, cz = c.z;
-  return ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) +
-         az * (bx * cy - by * cx);
-}
-
-// Inverse of the matrix with columns cols[0..2]. inv is stored so that
-// coeff k is sum_i inv[i][k] * y[i]. Returns the scale-invariant
-// orthogonality |det| / (|a| |b| |c|), or 0 when singular.
-inline double invertColumns(const Vec3 cols[3], double inv[3][3]) {
-  const Vec3 &a = cols[0];
-  const Vec3 &b = cols[1];
-  const Vec3 &c = cols[2];
-  const long double ax = a.x, ay = a.y, az = a.z;
-  const long double bx = b.x, by = b.y, bz = b.z;
-  const long double cx = c.x, cy = c.y, cz = c.z;
-  const long double det = ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) +
-                          az * (bx * cy - by * cx);
-  const long double normProd =
-      std::sqrt(n2Long(a)) * std::sqrt(n2Long(b)) * std::sqrt(n2Long(c));
-  if (!(std::isfinite(det) && std::isfinite(normProd) && normProd > 0.0L)) {
-    return 0.0;
-  }
-  const long double score = std::abs(det) / normProd;
-  if (!(std::isfinite(score) && score > 1e-18L)) {
-    return 0.0;
-  }
-  const long double cof[3][3] = {
-      {by * cz - bz * cy, az * cy - ay * cz, ay * bz - az * by},
-      {bz * cx - bx * cz, ax * cz - az * cx, az * bx - ax * bz},
-      {bx * cy - by * cx, ay * cx - ax * cy, ax * by - ay * bx}};
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      inv[i][j] = static_cast<double>(cof[i][j] / det);
-      if (!std::isfinite(inv[i][j])) {
-        return 0.0;
-      }
-    }
-  }
-  return static_cast<double>(score);
+// w - n . (a, b, c) for integers n, within about one rounding of its length.
+// An image that cancels so far that the terms of latticeTranslate show in it
+// is rounded from the exact sum.
+inline Vec3 imageAt(const Obtuse &s, Vec3 w, const double n[3]) {
+  const Vec3 x = latticeTranslate(s, w, n);
+  const double terms = maxAbs(w) + std::abs(n[0]) * s.cellMax[0] +
+                       std::abs(n[1]) * s.cellMax[1] + std::abs(n[2]) * s.cellMax[2];
+  return terms <= 0x1p44 * maxAbs(x) ? x : exactImage(s, w, n);
 }
 
 constexpr int kFractionalSteps = 4;
 // A binary64 descent from the Babai point that has not settled after this
-// many steps continues in extended precision.
+// many steps continues in refine.
 constexpr int kSlicerSteps = 16;
 
-template <bool Track = false, bool Record = false, bool OutT = false>
-inline int descendFast(const Obtuse &s, Vec3 &x, int cap, double *n = nullptr,
-                       unsigned long long *path = nullptr, double *tOut = nullptr);
-
-inline Obtuse finish(Vec3 a, Vec3 b, Vec3 c, const Vec3 v[4], const double coef[4][3]) {
-  Obtuse o;
-  const Vec3 cell[3] = {a, b, c};
-  double maxEdgeN2 = 0.0;
-  for (int k = 0; k < 3; k++) {
-    const double edge = n2(cell[k]);
-    if (!(std::isfinite(edge) && edge >= std::numeric_limits<double>::min())) {
-      return o;
-    }
-    maxEdgeN2 = std::max(maxEdgeN2, edge);
-    o.cellX[k] = cell[k].x;
-    o.cellY[k] = cell[k].y;
-    o.cellZ[k] = cell[k].z;
-    o.splitX[k] = split(cell[k].x);
-    o.splitY[k] = split(cell[k].y);
-    o.splitZ[k] = split(cell[k].z);
-  }
-  for (int i = 0; i < 4; i++) {
-    o.v[i] = v[i];
-    for (int m = 0; m < 3; m++) {
-      o.coef[i][m] = coef[i][m];
-    }
-  }
-  // Every triple of a superbasis spans the same cell volume, so Babai takes
-  // the most orthogonal one, |det| / (|b0| |b1| |b2|).
-  double bestScore = 0.0;
-  bool have = false;
-  for (int drop = 0; drop < 4; drop++) {
-    int idx[3];
-    int n = 0;
-    for (int t = 0; t < 4; t++) {
-      if (t != drop) {
-        idx[n++] = t;
-      }
-    }
-    const Vec3 cols[3] = {v[idx[0]], v[idx[1]], v[idx[2]]};
-    double inv[3][3] = {}; // stays zero for a singular triple
-    const double score = invertColumns(cols, inv);
-    if (score > bestScore) {
-      bestScore = score;
-      have = true;
-      for (int k = 0; k < 3; k++) {
-        o.idx[k] = idx[k];
-        for (int j = 0; j < 3; j++) {
-          o.inv[k][j] = inv[k][j];
-        }
-      }
-    }
-  }
-  if (!have || !(bestScore > 1e-18)) {
-    return o;
-  }
-  for (int k = 0; k < 3; k++) {
-    o.babaiMax[k] = maxAbs(v[o.idx[k]]);
-    o.maxInvN2 = std::max(o.maxInvN2, o.inv[0][k] * o.inv[0][k] + o.inv[1][k] * o.inv[1][k] +
-                                          o.inv[2][k] * o.inv[2][k]);
-  }
-  if (!(std::isfinite(o.maxInvN2) && o.maxInvN2 > 0.0)) {
-    return o;
-  }
-  o.ok = relevantOf(o);
-  // Scale-invariant wrap-path gate: directly probe 0.375 * each cell edge and
-  // 0.375 * the four antipodal cell corners with descendFast. Compact cells and
-  // arbitrarily long near-orthogonal slabs settle in 0-3 steps; skewed cells
-  // where wrap points routinely hit the step cap go straight to Babai.
-  constexpr double kRange = std::numeric_limits<double>::max() / 16.0;
-  if (o.ok && maxEdgeN2 < kRange) {
-    bool fits = true;
-    for (int j = 0; j < 3; j++) {
-      Vec3 probe = scale(0.375, cell[j]);
-      if (descendFast(o, probe, kFractionalSteps) >= kFractionalSteps) {
-        fits = false;
-        break;
-      }
-    }
-    if (fits) {
-      const Vec3 corners[4] = {
-          {0.375 * (a.x + b.x + c.x), 0.375 * (a.y + b.y + c.y), 0.375 * (a.z + b.z + c.z)},
-          {0.375 * (a.x + b.x - c.x), 0.375 * (a.y + b.y - c.y), 0.375 * (a.z + b.z - c.z)},
-          {0.375 * (a.x - b.x + c.x), 0.375 * (a.y - b.y + c.y), 0.375 * (a.z - b.z + c.z)},
-          {0.375 * (a.x - b.x - c.x), 0.375 * (a.y - b.y - c.y), 0.375 * (a.z - b.z - c.z)},
-      };
-      int cornerHits = 0;
-      for (int j = 0; j < 4; j++) {
-        Vec3 probe = corners[j];
-        if (descendFast(o, probe, kFractionalSteps) >= kFractionalSteps) {
-          cornerHits++;
-        }
-      }
-      fits = cornerHits <= 1;
-    }
-    o.fractional = fits;
-    // A fractional wrap is at most half the summed edge lengths long. When
-    // the shortest superbasis vector is below 1/16 of that, wrap images
-    // cancel below |w| / 16 often enough that the descent records its steps
-    // on the way down rather than running again.
-    double shortest = n2(v[0]);
-    for (int i = 1; i < 4; i++) {
-      shortest = std::min(shortest, n2(v[i]));
-    }
-    const double la = std::sqrt(n2(a));
-    const double lb = std::sqrt(n2(b));
-    const double lc = std::sqrt(n2(c));
-    const double edges = la + lb + lc;
-    // Only a fractional cell records. A cell that already failed the wrap
-    // probes (skew-both) stays on Babai; recordWrap must not steal that path.
-    o.recordWrap = o.fractional && 1024.0 * shortest < edges * edges;
-    const double mx = std::max(la, std::max(lb, lc));
-    const double mn = std::min(la, std::min(lb, lc));
-    // Aspect under 10: the inline residual test is paid back by the compact
-    // near-lattice pool. Needle cells (aspect-5 tilt, long skew) skip it.
-    // Aspect under 40. The residual test rejects a random wrap on the first
-    // axis, so the Smith call is not on that path, and the wider band covers
-    // the moderate skew cells whose near-lattice images otherwise descend first.
-    o.smithHot = o.fractional && !o.recordWrap && o.smithLim2 > 0.0 && mn > 0.0 &&
-                 mx < 40.0 * mn;
-  }
-  return o;
-}
-
-// Lagrange and Selling form v - q w in binary64, and with q near 1e7 that
-// rounding moves a reduced vector off the lattice by far more than one ulp of
-// its own length. Each vector is re-evaluated from its integer coordinates in
-// the upper-triangular cell (a, b, c), recovered by back-substitution and
-// returned in coef. The result must still span the cell volume.
-inline void snapToLattice(Vec3 a, Vec3 b, Vec3 c, Vec3 v[4], double coef[4][3]) {
-  const double xs[3] = {a.x, b.x, c.x};
-  const double ys[3] = {0.0, b.y, c.y};
-  const auto evalFromCoef = [&](const double (&n)[3]) -> Vec3 {
-    if (!(std::abs(n[0]) < kIntegral && std::abs(n[1]) < kIntegral &&
-          std::abs(n[2]) < kIntegral)) {
-      throw RangeError(
-          "minimum-image lattice coefficient exceeds binary64 integer precision");
-    }
-    return {integerDot(n, xs), integerDot(n, ys), n[2] * c.z};
-  };
-  for (int k = 0; k < 4; k++) {
-    const long double n2c = std::round(static_cast<long double>(v[k].z) / c.z);
-    const long double n1 =
-        std::round((static_cast<long double>(v[k].y) - n2c * c.y) / b.y);
-    const long double n0 =
-        std::round((static_cast<long double>(v[k].x) - n1 * b.x - n2c * c.x) / a.x);
-    if (!(std::abs(n0) < kIntegral && std::abs(n1) < kIntegral &&
-          std::abs(n2c) < kIntegral)) {
-      throw RangeError(
-          "minimum-image lattice coefficient exceeds binary64 integer precision");
-    }
-    const double n[3] = {static_cast<double>(n0), static_cast<double>(n1),
-                         static_cast<double>(n2c)};
-    v[k] = evalFromCoef(n);
-    for (int m = 0; m < 3; m++) {
-      coef[k][m] = n[m];
-    }
-  }
-  const long double volume =
-      std::abs(static_cast<long double>(a.x) * b.y * c.z);
-  const long double detV = std::abs(detLong(v[0], v[1], v[2]));
-  if (!(volume > 0.0L && std::isfinite(volume) && std::isfinite(detV) &&
-        std::abs(detV - volume) <= 1e-6L * volume)) {
-    throw RangeError("minimum-image reduction left the lattice in binary64");
-  }
-  // Exact-integer Lagrange size-reduction in extended precision: if binary64
-  // rounding in Lagrange/Selling shifted a long reduced vector by many short
-  // vectors during back-substitution, pull it back to mutual orthogonality
-  // without ever leaving the lattice.
-  for (int pass = 0; pass < 32; pass++) {
-    for (int i = 1; i < 3; i++) {
-      int j = i;
-      while (j > 0 && n2Long(v[j]) < n2Long(v[j - 1])) {
-        std::swap(v[j], v[j - 1]);
-        for (int m = 0; m < 3; m++) {
-          std::swap(coef[j][m], coef[j - 1][m]);
-        }
-        j--;
-      }
-    }
-    bool changed = false;
-    for (int i = 1; i < 3; i++) {
-      for (int j = i - 1; j >= 0; j--) {
-        const long double lj = n2Long(v[j]);
-        if (!(lj > 0.0L)) {
-          continue;
-        }
-        const long double qd = std::round(dotLong(v[i], v[j]) / lj);
-        if (!std::isfinite(qd) || qd == 0.0L) {
-          continue;
-        }
-        double nextCoef[3];
-        for (int m = 0; m < 3; m++) {
-          const long double nc =
-              static_cast<long double>(coef[i][m]) - qd * static_cast<long double>(coef[j][m]);
-          if (!(std::abs(nc) < kIntegral)) {
-            throw RangeError(
-                "minimum-image lattice coefficient exceeds binary64 integer precision");
-          }
-          nextCoef[m] = static_cast<double>(nc);
-        }
-        const Vec3 next = evalFromCoef(nextCoef);
-        if (shorterLong(next, v[i])) {
-          v[i] = next;
-          for (int m = 0; m < 3; m++) {
-            coef[i][m] = nextCoef[m];
-          }
-          changed = true;
-        }
-      }
-    }
-    if (!changed) {
-      break;
-    }
-  }
-  for (int m = 0; m < 3; m++) {
-    coef[3][m] = -(coef[0][m] + coef[1][m] + coef[2][m]);
-  }
-  v[3] = evalFromCoef(coef[3]);
-  // Keep the superbasis obtuse after any integer Lagrange cleanup.
-  for (int iter = 0; iter < 64; iter++) {
-    int pi = -1;
-    int pj = -1;
-    long double best = 0.0L;
-    for (int i = 0; i < 3; i++) {
-      for (int j = i + 1; j < 4; j++) {
-        const long double d = dotLong(v[i], v[j]);
-        if (d > best) {
-          best = d;
-          pi = i;
-          pj = j;
-        }
-      }
-    }
-    if (pi < 0) {
-      break;
-    }
-    double nextCoef[4][3];
-    Vec3 nextV[4];
-    for (int k = 0; k < 4; k++) {
-      for (int m = 0; m < 3; m++) {
-        if (k == pi) {
-          nextCoef[k][m] = -coef[pi][m];
-        } else if (k == pj) {
-          nextCoef[k][m] = coef[pj][m];
-        } else {
-          nextCoef[k][m] = coef[k][m] + coef[pi][m];
-        }
-      }
-      nextV[k] = evalFromCoef(nextCoef[k]);
-    }
-    long double before = 0.0L;
-    long double after = 0.0L;
-    for (int k = 0; k < 4; k++) {
-      before += n2Long(v[k]);
-      after += n2Long(nextV[k]);
-    }
-    if (!(after < before)) {
-      break;
-    }
-    for (int k = 0; k < 4; k++) {
-      v[k] = nextV[k];
-      for (int m = 0; m < 3; m++) {
-        coef[k][m] = nextCoef[k][m];
-      }
-    }
-  }
-}
-
-inline Obtuse obtuseSuperbasis(Vec3 a, Vec3 b, Vec3 c) {
-  const Vec3 original[4] = {a, b, c, scale(-1.0, add(add(a, b), c))};
-  // A needle whose long edge is 2^52 short edges cannot name that edge
-  // with a binary64 coefficient. Reject it before Selling reduction:
-  // the reduction repeats the same overflowing search for every pair.
-  double longest = 0.0;
-  double shortest = std::numeric_limits<double>::infinity();
-  for (const Vec3 &v : original) {
-    const double len2 = n2(v);
-    if (!std::isfinite(len2)) {
-      throw RangeError("minimum-image cell exceeds binary64 range");
-    }
-    const double len = std::sqrt(len2);
-    longest = std::max(longest, len);
-    if (len > 0.0 && len < shortest) {
-      shortest = len;
-    }
-  }
-  if (!(shortest < std::numeric_limits<double>::infinity()) ||
-      longest >= shortest * kIntegral) {
-    throw RangeError(
-        "minimum-image lattice coefficient exceeds binary64 integer precision");
-  }
-  if (alreadyObtuse(original)) {
-    const double identity[4][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {-1, -1, -1}};
-    return finish(a, b, c, original, identity);
-  }
-  Vec3 reduced[3] = {a, b, c};
-  lagrangeReduce(reduced);
-  Vec3 v[4] = {reduced[0], reduced[1], reduced[2],
-               scale(-1.0, add(add(reduced[0], reduced[1]), reduced[2]))};
-  sellingSteps(v);
-  double coef[4][3];
-  snapToLattice(a, b, c, v, coef);
-  return finish(a, b, c, v, coef);
-}
-
-// Slicer steps from x over the relevant vectors, adding the integer
-// coordinates of each step to n. The step with the largest gain is taken when
-// it lowers the norm, binary64 or, when Precise, long double; otherwise the
-// next largest gain is tried. Stops when no candidate is left, or after `cap`
-// steps, and returns the number of steps taken.
-template <bool Precise>
-inline int descend(const Obtuse &s, Vec3 &x, double n[3], int cap) {
-  // Norms only fall from here, so this bounds every projection and step.
-  constexpr double kRange = std::numeric_limits<double>::max() / 16.0;
-  if (!(n2(x) < kRange && s.maxRelN2 < kRange)) {
-    throw RangeError("minimum-image slicer projection exceeds binary64 range");
-  }
-  double proj[8];
-  const auto project = [&]() {
-    for (int k = 0; k < 8; k++) {
-      proj[k] = x.x * s.rel[0][k] + x.y * s.rel[1][k] + x.z * s.rel[2][k];
-    }
-  };
-  project();
-  int steps = 0;
-  unsigned rejected = 0;
-  while (steps < cap) {
-    double bestGain = 0.0;
-    int at = -1;
-    double sign = 0.0;
-    for (int k = 0; k < 8; k++) {
-      const double gain = std::abs(proj[k]) - s.halfN2[k];
-      if (gain > bestGain && !(rejected & (1u << k))) {
-        bestGain = gain;
-        at = k;
-        sign = proj[k] > 0.0 ? 1.0 : -1.0;
-      }
-    }
-    if (at < 0) {
-      break;
-    }
-    const Vec3 next = {x.x - sign * s.rel[0][at], x.y - sign * s.rel[1][at],
-                       x.z - sign * s.rel[2][at]};
-    const bool lower = shorterLong(next, x);
-    if (!lower) {
-      rejected |= 1u << at;
-      continue;
-    }
-    rejected = 0;
-    x = next;
-    n[0] += sign * s.relCoef[0][at];
-    n[1] += sign * s.relCoef[1][at];
-    n[2] += sign * s.relCoef[2][at];
-    steps++;
-    // A binary64 step moves x by exactly sign * rel[at], so the stored
-    // Gram row updates every projection. The extended-precision norm does
-    // not, and a rejected step leaves x where it was.
-    if constexpr (Precise) {
-      project();
-    } else {
-      for (int k = 0; k < 8; k++) {
-        proj[k] -= sign * s.gram[at][k];
-      }
-    }
-  }
-  return steps;
-}
-
-// Babai rounding of y in the chosen superbasis triple: returns y minus the
-// rounded lattice vector in binary64, its coordinates in the triple in z, and
+// Babai rounding of y in the reduced basis: returns y minus the rounded
+// lattice vector in binary64, its coordinates in that basis in z, and
 // `scale` = sum |z_i| max|b_i|, which bounds the cancellation.
 inline Vec3 babai(const Obtuse &s, Vec3 y, double z[3], double &scale) {
   double c[3];
@@ -1348,9 +361,9 @@ inline Vec3 babai(const Obtuse &s, Vec3 y, double z[3], double &scale) {
     }
     z[k] = roundAway(c[k]);
   }
-  const Vec3 b0 = s.v[s.idx[0]];
-  const Vec3 b1 = s.v[s.idx[1]];
-  const Vec3 b2 = s.v[s.idx[2]];
+  const Vec3 &b0 = s.babaiVec[0];
+  const Vec3 &b1 = s.babaiVec[1];
+  const Vec3 &b2 = s.babaiVec[2];
   scale = std::abs(z[0]) * s.babaiMax[0] + std::abs(z[1]) * s.babaiMax[1] +
           std::abs(z[2]) * s.babaiMax[2];
   return {y.x - (z[0] * b0.x + z[1] * b1.x + z[2] * b2.x),
@@ -1358,9 +371,9 @@ inline Vec3 babai(const Obtuse &s, Vec3 y, double z[3], double &scale) {
           y.z - (z[0] * b0.z + z[1] * b1.z + z[2] * b2.z)};
 }
 
-// Adds the cell coordinates of the Babai triple combination z to n.
-// Each stored coefficient is an integer, and z[k] multiplies only row
-// coef[idx[k]]. The product that has to be an exact binary64 integer is
+// Adds the cell coordinates of the combination z of the Babai basis to n.
+// Each stored coefficient is an integer, and z[k] multiplies only those of
+// its own vector. The product that has to be an exact binary64 integer is
 // that term, not max|z| times the largest coefficient of a different
 // vector. A term at or above 2^52 is rejected; requireIntegral then
 // rejects a sum that reaches the same line.
@@ -1368,7 +381,7 @@ inline void addBabai(const Obtuse &s, const double z[3], double n[3]) {
   for (int m = 0; m < 3; m++) {
     double sum = 0.0;
     for (int k = 0; k < 3; k++) {
-      const double term = z[k] * s.coef[s.idx[k]][m];
+      const double term = z[k] * s.relCoef[m][s.babaiAt[k]];
       if (!(std::abs(term) < kIntegral)) {
         throw RangeError(
             "minimum-image lattice coefficient exceeds binary64 integer precision");
@@ -1379,37 +392,6 @@ inline void addBabai(const Obtuse &s, const double z[3], double n[3]) {
   }
 }
 
-inline void requireIntegral(const double n[3]) {
-  if (!(std::abs(n[0]) < kIntegral && std::abs(n[1]) < kIntegral &&
-        std::abs(n[2]) < kIntegral)) {
-    throw RangeError(
-        "minimum-image lattice coefficient exceeds binary64 integer precision");
-  }
-}
-
-// The image w - n . (a, b, c) without cancellation error, and the slicer run
-// again on that vector until its exactly evaluated norm stops falling.
-inline Vec3 refine(const Obtuse &s, Vec3 w, double n[3]) {
-  requireIntegral(n);
-  Vec3 best = latticeTranslate(s, w, n);
-  for (;;) {
-    Vec3 x = best;
-    double m[3] = {n[0], n[1], n[2]};
-    if (descend<true>(s, x, m, std::numeric_limits<int>::max()) == 0) {
-      return best;
-    }
-    requireIntegral(m);
-    const Vec3 next = latticeTranslate(s, w, m);
-    if (!shorterLong(next, best)) {
-      return best;
-    }
-    best = next;
-    n[0] = m[0];
-    n[1] = m[1];
-    n[2] = m[2];
-  }
-}
-
 // Wrap-path slicer. Uses 8-element arrays so the compiler vectorizes the
 // initial projections, gain differences, and Gram updates, selects the best
 // gain with a branchless 7-way reduction tree, and exits immediately when
@@ -1417,12 +399,12 @@ inline Vec3 refine(const Obtuse &s, Vec3 w, double n[3]) {
 // With Track, the integer cell coordinates of each step are added to n.
 // With Record (cap at most 16), path gets 4 bits per step, the first step
 // highest: 2 * k + (sign < 0) for the relevant vector k taken.
-template <bool Track, bool Record, bool OutT>
+template <bool Track = false, bool Record = false, bool OutT = false>
 #if defined(__GNUC__) && !defined(__clang__)
 __attribute__((optimize("O3,tree-vectorize")))
 #endif
-inline int descendFast(const Obtuse &s, Vec3 &x, int cap, double *n, unsigned long long *path,
-                       double *tOut) {
+inline int descendFast(const Obtuse &s, Vec3 &x, int cap, double *n = nullptr,
+                       unsigned long long *path = nullptr, double *tOut = nullptr) {
   unsigned long long code = 0;
   double xx = x.x;
   double xy = x.y;
@@ -1555,13 +537,13 @@ inline Vec3 closestBabai(const Obtuse &s, const Vec3 &w, double w2) {
   }
   addBabai(s, z, n);
   requireIntegral(n);
-  Vec3 x = latticeTranslate(s, w, n);
+  Vec3 x = imageAt(s, w, n);
   Vec3 y = x;
   const int steps = descendFast<true>(s, y, kSlicerSteps, n);
   if (steps < kSlicerSteps) {
     requireIntegral(n);
     if (steps > 0) {
-      x = latticeTranslate(s, w, n);
+      x = imageAt(s, w, n);
     }
     if (insideVoronoi(s, x)) {
       return n2(x) < w2 ? x : w;
@@ -1572,7 +554,7 @@ inline Vec3 closestBabai(const Obtuse &s, const Vec3 &w, double w2) {
 }
 
 // Replay helper for the rare near-tie fallback: recover integer cell
-// coordinates n from the recorded path and run extended-precision refine.
+// coordinates n from the recorded path and run refine.
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noinline))
 #endif
@@ -1593,7 +575,7 @@ inline Vec3 refineFromPath(const Obtuse &s, Vec3 w, double w2, unsigned long lon
 
 // Slow fallback when the fast tFinal certificate does not clear its margin:
 // check voronoiRoom(y) > 2 |lo|_1 first, then recover integer coordinates n
-// from the recorded path and run extended-precision refine.
+// from the recorded path and run refine.
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noinline))
 #endif
@@ -1785,9 +767,7 @@ inline bool smithFromN(const Obtuse &s, Vec3 w, double w2, double nx, double ny,
     }
   } else {
     const double n[3] = {nx, ny, nz};
-    Vec3 lo;
-    const Vec3 hi = latticeTranslate(s, w, n, lo);
-    image = {hi.x + lo.x, hi.y + lo.y, hi.z + lo.z};
+    image = imageAt(s, w, n);
     if (!(std::isfinite(image.x) && std::isfinite(image.y) && std::isfinite(image.z))) {
       return false;
     }

@@ -1548,7 +1548,7 @@ TEST_CASE("minimum image basis cache is not poisoned by a throw", "[pore]") {
     REQUIRE(std::isfinite(res[0]));
   }
 
-  // Trigger a throw inside obtuseSuperbasis (lagrangeReduce coefficient >= 2^52)
+  // Trigger a throw inside obtuseSuperbasis (a tilt of 2^52 edges or more)
   // and verify that repeating the identical call throws again instead of
   // serving the evicted slot's previous superbasis.
   const std::array<double, 3> vec = {0.4, 0.4, 0.4};
