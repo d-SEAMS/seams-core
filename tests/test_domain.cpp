@@ -40,6 +40,29 @@ double minImageSq(const gen::FracBox &b, const Cloud &c, int i, int j) {
   return best;
 }
 
+// Pairs of an atom the rank owns and an atom within halo of it that the share
+// does not list
+int missingFromShare(const Cloud &frame, const seams::domain::Share &share, double halo) {
+  const gen::FracBox b = gen::makeFracBox(frame);
+  std::vector<char> local(frame.pts.size(), 0);
+  for (const int i : share.local) {
+    local[static_cast<std::size_t>(i)] = 1;
+  }
+  int missing = 0;
+  for (std::size_t k = 0; k < share.local.size(); k++) {
+    if (!share.owned[k]) {
+      continue;
+    }
+    for (int j = 0; j < frame.nop; j++) {
+      if (!local[static_cast<std::size_t>(j)] &&
+          minImageSq(b, frame, share.local[k], j) < halo * halo) {
+        missing++;
+      }
+    }
+  }
+  return missing;
+}
+
 } // namespace
 
 TEST_CASE("Hilbert keys walk every cell by face steps", "[domain]") {
@@ -106,6 +129,33 @@ TEST_CASE("Shares partition the frame and hold every atom near an owned one",
       }
       for (const int o : owners) {
         REQUIRE(o == 1);
+      }
+    }
+  }
+}
+
+TEST_CASE("A share follows atoms that only changed signs", "[domain]") {
+  const double halo = 4.0;
+  auto first = tiltedFrame(800, 32.0, 0.0, 0.0, 0.0, 8);
+  first.boxLow = {-16.0, -16.0, -16.0};
+  for (auto &p : first.pts) {
+    p.x -= 16.0;
+    p.y -= 16.0;
+    p.z -= 16.0;
+  }
+  // Every second atom goes to the opposite side. The other bits of the frame
+  // stay, and the number of changed signs is even.
+  auto second = first;
+  for (std::size_t i = 0; i < second.pts.size(); i += 2) {
+    second.pts[i].x = -second.pts[i].x;
+  }
+  for (const int nRanks : {2, 3, 8}) {
+    INFO("ranks " << nRanks);
+    for (int rank = 0; rank < nRanks; rank++) {
+      for (const auto *frame : {&first, &second}) {
+        const auto share = seams::domain::decompose(*frame, rank, nRanks, halo);
+        REQUIRE(share.local.size() < frame->pts.size());
+        REQUIRE(missingFromShare(*frame, share, halo) == 0);
       }
     }
   }

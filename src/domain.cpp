@@ -1,6 +1,7 @@
 #include <domain.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -75,34 +76,36 @@ struct MeasuredCut {
 
 MeasuredCut gMeasured[5];
 
-void fnvMix(std::uint64_t &h, double s) {
-  static_assert(sizeof(double) == sizeof(std::uint64_t), "double is 8 bytes");
-  std::uint64_t u = 0;
-  std::memcpy(&u, &s, sizeof u);
-  h ^= u;
-  h *= 0x100000001b3ull;
+//! Mixes one word into a hash. A product with an odd number moves a difference
+//! only to higher bits, and the sign of a number is the highest one. The shift
+//! brings it down again, where the next product spreads it.
+std::uint64_t mixed(std::uint64_t h, std::uint64_t word) {
+  h = (h ^ word) * 0x9e3779b97f4a7c15ull;
+  return h ^ (h >> 32);
 }
 
-std::uint64_t cloudCoord(const Cloud &cloud) {
-  std::uint64_t h = 1469598103934665603ull;
-  const bool nopOk =
-      cloud.nop >= 0 && static_cast<std::size_t>(cloud.nop) <= cloud.pts.size();
-  const int n = nopOk ? cloud.nop : 0;
-  if (!nopOk) {
-    h ^= 0x9e3779b97f4a7c15ull;
-    h *= 0x100000001b3ull;
+std::uint64_t mixedReal(std::uint64_t h, double value) {
+  return mixed(h, std::bit_cast<std::uint64_t>(value));
+}
+
+//! Hash of the positions and the cell of a frame
+std::uint64_t cloudKey(const Cloud &cloud) {
+  // One chain for each coordinate, since a product waits for the one before it
+  std::uint64_t x = 1;
+  std::uint64_t y = 2;
+  std::uint64_t z = 3;
+  for (const auto &p : cloud.pts) {
+    x = mixedReal(x, p.x);
+    y = mixedReal(y, p.y);
+    z = mixedReal(z, p.z);
   }
-  for (int i = 0; i < n; i++) {
-    const auto &p = cloud.pts[static_cast<std::size_t>(i)];
-    fnvMix(h, p.x);
-    fnvMix(h, p.y);
-    fnvMix(h, p.z);
-  }
-  for (const double s : cloud.box) {
-    fnvMix(h, s);
-  }
-  for (const double s : cloud.boxLow) {
-    fnvMix(h, s);
+  std::uint64_t h = mixed(mixed(mixed(cloud.pts.size(), x), y), z);
+  h = mixed(h, static_cast<std::uint64_t>(cloud.nop));
+  for (const auto *cell : {&cloud.box, &cloud.boxLow, &cloud.boxEdges}) {
+    h = mixed(h, cell->size());
+    for (const double v : *cell) {
+      h = mixedReal(h, v);
+    }
   }
   return h;
 }
@@ -120,7 +123,7 @@ bool sameBox(const CountCut &cut, const Cloud &cloud, double halo, int parts,
 }
 
 bool buildCountCut(const Cloud &cloud, double halo, int parts) {
-  const std::uint64_t coord = cloudCoord(cloud);
+  const std::uint64_t coord = cloudKey(cloud);
   if (sameBox(gCount, cloud, halo, parts, coord) &&
       gCount.pointCell.size() == cloud.pts.size() && !gCount.assign.empty()) {
     return true;
@@ -514,13 +517,6 @@ namespace {
 // Concurrent shares each keep the phases of the search they just ran.
 thread_local seams::domain::RingPhases gRingPhases;
 
-
-//! Bit mix of the coordinates. A later frame with the same atom ids still
-//! rebuilds its rows when a point has moved.
-std::uint64_t coordinateKey(const Cloud &local) {
-  return cloudCoord(local);
-}
-
 //! Rings on a cloud already limited to one share, by local index.
 const std::vector<std::vector<int>> &ringsOf(const Cloud &local, double cutoff,
                                                   int maxDepth, const std::vector<char> &owned) {
@@ -567,7 +563,7 @@ const std::vector<std::vector<int>> &ringsOf(const Cloud &local, double cutoff,
   // share these rows and tear each other's neighbour list.
   thread_local RowCache cache[2];
   thread_local unsigned clock = 1;
-  const std::uint64_t coord = coordinateKey(local);
+  const std::uint64_t coord = cloudKey(local);
   int hit = -1;
   for (int s = 0; s < 2; s++) {
     const RowCache &c = cache[s];
