@@ -2365,7 +2365,7 @@ signature_vertex_lists(seams_frame *frame, double cutoff, int type,
   }
   const auto foundOf = cage::findBySignatures(
       rings, idx, std::vector<cage::Signature>{signature}, {}, xyzPtr, boxPtr,
-      window, &frame->cloud.boxLow);
+      window, &frame->cloud.boxLow, &frame->cloud.boxEdges);
   std::vector<std::vector<int>> lists;
   lists.reserve(foundOf.at(0).size());
   for (const auto &cage_i : foundOf.at(0)) {

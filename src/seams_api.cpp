@@ -3387,7 +3387,8 @@ static seams_status signature_with_edge(seams_system *sys, double cutoff, int ty
       xyz[static_cast<std::size_t>(i)] = {point.x, point.y, point.z};
     }
     const auto found_of = cage::findBySignatures(rings, idx, std::vector<cage::Signature>{signature},
-                                                 {}, &xyz, &work.box, window, &work.boxLow);
+                                                 {}, &xyz, &work.box, window, &work.boxLow,
+                                                 &work.boxEdges);
     const auto &found = found_of.at(0);
     std::set<int> atoms;
     for (const auto &cage_i : found) {
