@@ -30,10 +30,12 @@ molSys::PointCloud<molSys::Point<double>, double> molSys::clearPointCloud(
   std::vector<double> tempBox;
   //
   std::vector<double> tempBox1;
+  std::vector<double> tempBox2;
 
   tempPts.swap(yCloud.pts);
   tempBox.swap(yCloud.box);
   tempBox1.swap(yCloud.boxLow);
+  tempBox2.swap(yCloud.boxEdges);
   yCloud.idIndexMap.clear();
   yCloud.nop = 0;
 
