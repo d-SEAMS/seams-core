@@ -1,7 +1,7 @@
 [wrap-git]
 url = https://github.com/d-SEAMS/linkcell.git
 # linkcell v0.9.1 release commit.
-revision = 6f09c00d4a92af780aed961e063e1039107246e6
+revision = 4511f0227dcd678578097c02afc7707774c254c5
 depth = 1
 
 [provide]
