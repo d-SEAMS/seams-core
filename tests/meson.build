@@ -1188,6 +1188,11 @@ test('install_pydseamslib_if_missing', find_program('python3'),
   workdir: meson.project_source_root(),
   timeout: 180)
 
+test('ci_pixi_suite_selftest', find_program('python3'),
+  args: [files('ci_pixi_suite_selftest.py')],
+  workdir: meson.project_source_root(),
+  timeout: 60)
+
 _traj_py_env = environment()
 _traj_py_env.prepend('PYTHONPATH', meson.current_source_dir() / 'fixtures')
 _traj_py_env.set('SEAMS_LIB', seams_api_lib.full_path())
