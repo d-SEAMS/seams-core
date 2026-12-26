@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -116,6 +117,8 @@ struct Prepared {
   std::vector<int> cols;
 };
 
+// The labels of one frame with the list they come from. A frame whose list
+// cannot be built is an error: without neighbours every molecule is a liquid.
 Prepared prepare(Cloud &cloud, double q6Cut) {
   Prepared out;
   out.mol.resize(static_cast<std::size_t>(std::max(cloud.nop, 0)));
@@ -123,7 +126,7 @@ Prepared prepare(Cloud &cloud, double q6Cut) {
     return out;
   }
   if (!nneigh::orthoFullCsr(cloud, nullptr, kCutoffA, out.offsets, out.cols, false)) {
-    out.offsets.assign(static_cast<std::size_t>(cloud.nop + 1), 0);
+    throw std::runtime_error("cutoff neighbour list failed");
   }
   std::vector<int> shell;
   symm::classifyIceCloud(cloud, shell);
@@ -346,8 +349,6 @@ Layers fitSolidFraction(const std::vector<double> &phi, const std::vector<double
 
 Layers layersOf(const Cloud &cloud, int axis, double binWidth) {
   Layers out;
-  Cloud work = cloud;
-  const Prepared prep = prepare(work, kQ6BarIceCut);
   out.n = cloud.nop;
   if (cloud.nop <= 0) {
     return out;
@@ -361,6 +362,8 @@ Layers layersOf(const Cloud &cloud, int axis, double binWidth) {
   if (!(span > 0.0)) {
     return out;
   }
+  Cloud work = cloud;
+  const Prepared prep = prepare(work, kQ6BarIceCut);
   const double dr = binWidth > 0.0 ? binWidth : 1.0;
   const int nb = std::max(8, static_cast<int>(std::lround(span / dr)));
   const double width = span / static_cast<double>(nb);
@@ -659,12 +662,8 @@ std::vector<AtomRow> labelAtoms(Cloud cloud, double q6Cut) {
   for (int i = 0; i < ovitoCloud.nop; ++i) {
     indexToID[static_cast<std::size_t>(i)] = ovitoCloud.pts[static_cast<std::size_t>(i)].atomID;
   }
-  std::vector<int> offsets;
-  std::vector<int> cols;
-  if (!nneigh::orthoFullCsr(ovitoCloud, nullptr, kCutoffA, offsets, cols, false)) {
-    offsets.assign(indexToID.size() + 1, 0);
-  }
-  const auto idRows = nneigh::idRowsFromCsr(ovitoCloud, indexToID, offsets, cols);
+  const auto idRows =
+      nneigh::idRowsFromCsr(ovitoCloud, indexToID, published.offsets, published.cols);
   chill::applyChillPlus(ovitoCloud, idRows, chill::ChillPlusRule::Ovito, false);
 
   const auto extendedMask =

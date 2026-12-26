@@ -1054,10 +1054,9 @@ SteinhardtQl cutoffSolid(
     }
     which = &subset;
   }
-#ifdef SEAMS_HAS_OPENMP
-  const int saved = std::max(1, omp_get_max_threads());
-  omp_set_num_threads(seams::teamFor(n));
-#endif
+  // A list that throws leaves through this scope too, and the caller keeps
+  // its width.
+  [[maybe_unused]] const seams::TeamWidth team(n);
   const bool timing = std::getenv("SEAMS_QL_TIME") != nullptr;
   const auto t0 = std::chrono::steady_clock::now();
   const bool sameGeom = !rebuild && scratch.geomN == n && scratch.geomType == typeI &&
@@ -1121,9 +1120,6 @@ SteinhardtQl cutoffSolid(
     }
   }
   if (!have) {
-#ifdef SEAMS_HAS_OPENMP
-    omp_set_num_threads(saved);
-#endif
     if (q6out != nullptr) {
       q6out->clear();
     }
@@ -1611,9 +1607,6 @@ SteinhardtQl cutoffSolid(
     }
     averageErrors.rethrow();
   }
-#ifdef SEAMS_HAS_OPENMP
-  omp_set_num_threads(saved);
-#endif
   if (q6out != nullptr && !wroteLocal) {
     q6out->clear();
   }

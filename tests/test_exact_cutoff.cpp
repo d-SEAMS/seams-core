@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cell_walk.hpp>
 #include <cpu_features.hpp>
 #include <cutoff_frame.hpp>
 #include <exact_predicate.hpp>
@@ -25,6 +26,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -33,6 +35,7 @@
 
 namespace {
 
+using seams::exact::CellWalk;
 using seams::exact::Cloud;
 using seams::exact::CutoffTest;
 using seams::exact::Expansion;
@@ -305,7 +308,28 @@ Rows evensOf(const Rows &rows) {
   return kept(rows, [](int i, int j) { return even(i) && even(j); });
 }
 
-// Compares orthoFullCsr's rows with want.
+// The rows of the atoms in subset, or of all, as a CellWalk reads them. They are
+// sorted here, so an atom that it reads twice shows as well.
+Rows walkedRows(const Cloud &cloud, const std::vector<int> *subset, double rc) {
+  const CellWalk walk(cloud, subset, rc);
+  Rows rows(static_cast<std::size_t>(cloud.nop));
+  const auto read = [&](int i) {
+    auto &row = rows[static_cast<std::size_t>(i)];
+    walk.row(i, row);
+    std::sort(row.begin(), row.end());
+  };
+  if (subset != nullptr) {
+    std::for_each(subset->begin(), subset->end(), read);
+  } else {
+    for (int i = 0; i < cloud.nop; ++i) {
+      read(i);
+    }
+  }
+  return rows;
+}
+
+// Compares the rows of orthoFullCsr with want, and those of CellWalk, which
+// takes no tilted cell.
 void checkWalks(const Cloud &cloud, double rc, const Rows &want) {
   std::vector<int> evens;
   for (int i = 0; i < cloud.nop; i += 2) {
@@ -323,6 +347,10 @@ void checkWalks(const Cloud &cloud, double rc, const Rows &want) {
     CHECK(difference(walk(nullptr, false), want) == "");
     CHECK(difference(walk(nullptr, true), upperOf(want)) == "");
     CHECK(difference(walk(&evens, false), evensOf(want)) == "");
+  }
+  if (cloud.box.size() == 3) {
+    CHECK(difference(walkedRows(cloud, nullptr, rc), want) == "");
+    CHECK(difference(walkedRows(cloud, &evens, rc), evensOf(want)) == "");
   }
 }
 
@@ -900,6 +928,9 @@ TEST_CASE("points far from the box have the rows of their images in it", "[exact
       linkcell::PairCsr csr;
       nneigh::linkcellCutoffCsr(cloud, cutoff, false, kPeriodic, {}, 1, csr);
       CHECK(rowsOf(csr.offsets, csr.cols) == want);
+      if (cloud.box.size() == 3) {
+        CHECK(walkedRows(cloud, nullptr, cutoff) == want);
+      }
     }
   }
 }
@@ -1230,6 +1261,85 @@ TEST_CASE("rows by atom ID ascend whichever way they are found", "[exact_cutoff]
   }
 }
 
+TEST_CASE("an ID on two atoms belongs to one of them in every list", "[exact_cutoff]") {
+  // A tetrahedron, so every point has the other three. Atoms 1 and 3 carry one
+  // ID and the map has it for atom 3, as after reading them in order. The
+  // points fill a corner of the first box, so their rows can come from a
+  // window. The second box is too small for one.
+  const double rc = 3.0;
+  for (const double edge : {20.0, 4.0}) {
+    INFO("edge " << edge);
+    Cloud cloud = cloudOf({{edge, edge, edge}},
+                          {{1.0, 1.0, 1.0}, {2.0, 1.0, 2.0}, {1.0, 2.0, 2.0}, {2.0, 2.0, 1.0}});
+    cloud.pts[1].atomID = idOf(3);
+    cloud.idIndexMap = {{idOf(0), 0}, {idOf(2), 2}, {idOf(3), 3}};
+    const Rows want = {{0, 2, 3}, {}, {2, 0, 3}, {3, 0, 2}};
+    const Rows own = {{0}, {}, {2}, {3}};
+    const auto ascending = [](Rows rows) {
+      rows = fromIds(std::move(rows));
+      for (auto &row : rows) {
+        std::sort(row.begin() + (row.empty() ? 0 : 1), row.end());
+      }
+      return rows;
+    };
+
+    Rows rows;
+    const bool window = nneigh::blockWindowRows(cloud, rc, nullptr, rows);
+    REQUIRE(window == (edge == 20.0));
+    if (window) {
+      CHECK(ascending(rows) == want);
+    }
+    CHECK(ascending(nneigh::reusedShellList(rc, cloud, nullptr)) == want);
+    // Atom 1 is a source and 2 is not.
+    const std::vector<char> source = {1, 1, 0, 1};
+    CHECK(ascending(nneigh::reusedShellList(rc, cloud, &source)) ==
+          Rows{{0, 2, 3}, {}, {2}, {3, 0, 2}});
+    CHECK(ascending(nneigh::neighListO(rc, cloud, 1)) == want);
+    CHECK(ascending(nneigh::neighListLinkcell(rc, cloud, 1)) == want);
+    CHECK(ascending(nneigh::halfNeighList(rc, cloud, 1)) == Rows{{0, 2, 3}, {}, {2, 3}, {3}});
+    REQUIRE(nneigh::refillNeighListO(rc, cloud, 1, rows));
+    CHECK(ascending(rows) == want);
+    for (const auto graph : {nneigh::BondGraph::Cutoff, nneigh::BondGraph::KnnMutual,
+                             nneigh::BondGraph::KnnUnion}) {
+      INFO(nneigh::bondGraphName(graph));
+      nneigh::SkinNeighborList skin(rc, 0.25, 1, graph, 3);
+      CHECK(ascending(skin.update(cloud)) == want);
+      CHECK(ascending(skin.update(cloud)) == want);
+    }
+    for (const bool mutual : {true, false}) {
+      INFO("mutual " << mutual);
+      CHECK(ascending(nneigh::kNearestNeighbourList(cloud, 3, 3.5, 1, mutual)) == want);
+      CHECK(ascending(nneigh::kNearestNeighbourList(cloud, 3, 3.5, std::vector<int>{1}, mutual)) ==
+            want);
+    }
+    for (const auto &[mutual, either] :
+         {nneigh::kNearestNeighbourPair(cloud, 3, 3.5, 1),
+          nneigh::kNearestNeighbourPair(cloud, 3, 3.5, std::vector<int>{1})}) {
+      CHECK(ascending(mutual) == want);
+      CHECK(ascending(either) == want);
+    }
+    // Unlike pairs: atoms 0 and 1 against 2 and 3.
+    Cloud mixed = cloud;
+    mixed.pts[2].type = 2;
+    mixed.pts[3].type = 2;
+    CHECK(ascending(nneigh::neighListPair(rc, mixed, 1, 2)) ==
+          Rows{{0, 2, 3}, {}, {2, 0}, {3, 0}});
+    CHECK(ascending(nneigh::neighListO(rc, mixed, 2)) == Rows{{0}, {}, {2, 3}, {3, 2}});
+    CHECK(ascending(nneigh::kNearestNeighbourList(mixed, 1, 3.5, 1, true)) == own);
+
+    // Rows by index have no use for the IDs.
+    const Rows all = {{0, 1, 2, 3}, {1, 0, 2, 3}, {2, 0, 1, 3}, {3, 0, 1, 2}};
+    CHECK(nneigh::getNewNeighbourListByIndex(cloud, rc) == all);
+    // Without a map every atom of a window goes by the ID it carries.
+    if (window) {
+      cloud.pts[1].atomID = idOf(1);
+      cloud.idIndexMap.clear();
+      REQUIRE(nneigh::blockWindowRows(cloud, rc, nullptr, rows));
+      CHECK(ascending(rows) == all);
+    }
+  }
+}
+
 TEST_CASE("a list on a few atoms of a large cloud holds their pairs", "[exact_cutoff]") {
   // The cutoff takes every pair. Those of the whole cloud are too many to
   // count in an int, those of three atoms are not.
@@ -1410,6 +1520,10 @@ TEST_CASE("a point that is not finite is in no row", "[exact_cutoff]") {
       REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, kInf, offsets, cols));
       CHECK(cols.size() == (points.size() - 3) * (points.size() - 4));
     }
+    if (cloud.box.size() == 3) {
+      CHECK(difference(walkedRows(cloud, nullptr, rc), want) == "");
+      CHECK(walkedRows(cloud, nullptr, kInf) == rowsOf(offsets, cols));
+    }
   }
 }
 
@@ -1496,6 +1610,74 @@ TEST_CASE("a skin list is built again after a frame that left none", "[exact_cut
   CHECK(empty(thin));
   REQUIRE(thin.update(tilted));
   CHECK(rowsOf(thin.offsets(), thin.cols()) == bonded);
+}
+
+TEST_CASE("a skin with too many pairs leaves the list at the cutoff", "[exact_cutoff]") {
+  // Each point of the grid has six neighbours. The shell out to the skin holds
+  // every pair, which is more than a 32-bit offset counts.
+  constexpr int kSide = 41;
+  constexpr double kStep = 0.25;
+  constexpr double kEdge = kSide * kStep;
+  const double rc = 0.3;
+  const double skin = 9.0;
+  const auto at = [](int i, int j, int k) {
+    const auto wrapped = [](int n) { return (n + kSide) % kSide; };
+    return (wrapped(i) * kSide + wrapped(j)) * kSide + wrapped(k);
+  };
+  std::vector<Vec> grid;
+  Rows six;
+  for (int i = 0; i < kSide; ++i) {
+    for (int j = 0; j < kSide; ++j) {
+      for (int k = 0; k < kSide; ++k) {
+        grid.push_back({kStep * i, kStep * j, kStep * k});
+        std::vector<int> row = {at(i - 1, j, k), at(i + 1, j, k), at(i, j - 1, k),
+                                at(i, j + 1, k), at(i, j, k - 1), at(i, j, k + 1)};
+        std::sort(row.begin(), row.end());
+        six.push_back(row);
+      }
+    }
+  }
+  const Cloud crowded = cloudOf({{kEdge, kEdge, kEdge}}, grid);
+  const Cloud pair = cloudOf({{kEdge, kEdge, kEdge}}, {grid[0], grid[1]});
+  std::vector<int> most;
+  for (int i = 0; i < crowded.nop; ++i) {
+    if (i % 4 != 0) {
+      most.push_back(i);
+    }
+  }
+
+  const auto check = [&](const std::vector<int> *subset, bool half, const Rows &want) {
+    INFO("subset " << (subset != nullptr) << ", half " << half);
+    std::vector<int> offsets;
+    std::vector<int> cols;
+    REQUIRE_FALSE(nneigh::orthoFullCsr(crowded, subset, rc + skin, offsets, cols, half));
+    nneigh::CutoffSkin list(rc, skin);
+    for (int round = 0; round < 2; ++round) {
+      for (int frame = 0; frame < 2; ++frame) {
+        REQUIRE(list.update(crowded, subset, half));
+        CHECK_FALSE(list.lastReused());
+        CHECK(difference(rowsOf(list.offsets(), list.cols()), want) == "");
+      }
+      // A frame whose wide list fits keeps it again.
+      for (const bool again : {false, true}) {
+        REQUIRE(list.update(pair));
+        CHECK(list.lastReused() == again);
+        CHECK(rowsOf(list.offsets(), list.cols()) == Rows{{1}, {0}});
+      }
+    }
+  };
+  check(nullptr, false, six);
+  check(nullptr, true, upperOf(six));
+  check(&most, false, kept(six, [](int i, int j) { return i % 4 != 0 && j % 4 != 0; }));
+
+  // Too many pairs at the cutoff as well.
+  const Cloud heap = cloudOf({{4.0, 4.0, 4.0}}, std::vector<Vec>(46342, Vec{1.0, 1.0, 1.0}));
+  nneigh::CutoffSkin list(3.5, 1.0);
+  REQUIRE(list.update(pair));
+  CHECK_FALSE(list.update(heap));
+  CHECK((list.offsets().empty() && list.cols().empty()));
+  REQUIRE(list.update(pair));
+  CHECK(rowsOf(list.offsets(), list.cols()) == Rows{{1}, {0}});
 }
 
 TEST_CASE("a skin list holds the pairs of a new list at any scale", "[exact_cutoff]") {

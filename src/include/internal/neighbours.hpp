@@ -348,7 +348,9 @@ void linkcellCutoffCsr(const molSys::PointCloud<molSys::Point<double>, double> &
                        double rcutoff, bool half, const std::array<bool, 3> &periodic,
                        const std::vector<int> &mask, int threads, linkcell::PairCsr &out);
 
-//! All these functions use atom IDs and not indices
+//! All these functions use atom IDs and not indices. An ID belongs to the atom
+//! that `idIndexMap` gives it to, which is the last one a reader found with it.
+//! Another atom with the same ID has an empty row and is in no other row.
 
 //! Full neighbour list for pairs of type I and type J, from linkcell's
 //! cutoff rows. The neighbour list does not differentiate between the
@@ -472,9 +474,10 @@ class CutoffSkin {
 public:
   CutoffSkin(double cutoff, double skin);
   /// False when the cutoff is not positive, and when orthoFullCsr cannot
-  /// build the list out to `cutoff + skin`. That list can have too many pairs
-  /// when the one out to `cutoff` has not. The list is empty after that and
-  /// after an exception.
+  /// build the list at `cutoff`. The list is empty after that and after an
+  /// exception. When only the list out to `cutoff + skin` has too many pairs,
+  /// the one at `cutoff` is built directly, in every frame until the wider one
+  /// fits.
   bool update(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
               const std::vector<int> *subset = nullptr, bool half = false);
   [[nodiscard]] bool lastReused() const { return reused_; }
@@ -559,7 +562,8 @@ std::vector<std::vector<int>> getNewNeighbourListByIndex(
  *  available atoms.
  *  On an undistorted tetrahedral lattice with k = 4 this graph equals
  *  the first-shell cutoff graph. Rows are by atom ID with the leading
- *  self entry, like neighListO.
+ *  self entry, like neighListO. An atom that shares its ID is taken out
+ *  after the search, so a row it was nominated for is shorter.
  */
 std::vector<std::vector<int>> kNearestNeighbourList(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int k,

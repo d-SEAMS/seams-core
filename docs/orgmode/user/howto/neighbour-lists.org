@@ -81,6 +81,10 @@ on the next call. Inside one, the call uses a local scratch.
 as atom ids.
 ~neighListO~, ~halfNeighList~, and ~getNewNeighbourListByIndex~ take
 their rows from linkcell's CSR instead.
+Two atoms cannot share an id. When a frame has one twice, the readers warn
+and ~idIndexMap~ names the last atom read with it. In every list by atom id
+the other atom has an empty row and is in no other row. A list by index
+keeps both.
 
 ~CutoffSkin~ builds candidates at ~cutoff + skin~.
 ~update~ builds them again when the atom count, the indices in the
@@ -93,7 +97,9 @@ within ~((cutoff + skin) (1 - e) - cutoff) / 2~ of its carried position.
 ~lastReused~ is true when the list was kept.
 ~filter~ then copies the wide CSR down to the pairs now within ~cutoff~.
 ~moved~ and ~filter~ are private. ~offsets~ and ~cols~ are the filtered
-list. When the list out to ~cutoff + skin~ cannot be built, ~update~
+list. When the list out to ~cutoff + skin~ has more pairs than a 32-bit
+offset counts, ~update~ builds the one at ~cutoff~ directly, and does so
+again in the next frame. When that one cannot be built either, ~update~
 returns false and leaves both empty.
 
 ~SkinNeighborList~ keeps its candidates by the same rule and gives rows

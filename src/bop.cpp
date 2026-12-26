@@ -18,7 +18,7 @@
 #include <rgsafemath.hpp>
 
 #include <bop.hpp>
-#include <index_range.hpp>
+#include <cell_walk.hpp>
 #include <chill_plus_scheme.hpp>
 #include <domain.hpp>
 #include <harmonic_arithmetic.hpp>
@@ -26,7 +26,6 @@
 #include <region_errors.hpp>
 #include <team_run.hpp>
 #include <thread_team.hpp>
-#include <linkcell.h>
 #include <ozaki.hpp>
 #include <ylm_batch.hpp>
 #include <algorithm>
@@ -1435,7 +1434,7 @@ chill::getIceType(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
 constexpr double kSymbolicCubicCut = 0.8528497963226561 + 1e-6;
 
 bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
-               int typeI, bool certify = false) {
+               int typeI, bool certify = false, bool listed = true) {
   const int n = yCloud.nop;
   const double ox = yCloud.boxLow.size() > 0 ? yCloud.boxLow[0] : 0.0;
   const double oy = yCloud.boxLow.size() > 1 ? yCloud.boxLow[1] : 0.0;
@@ -1460,36 +1459,19 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
   std::lock_guard<std::mutex> scratchGuard(scratchMu);
   struct Scratch {
     std::vector<double> xyz;
-    std::vector<int> head, next;
     std::vector<int> offsets, cols;
     std::vector<int> nkeep, chosen;
     std::vector<double> q, qn;
     int n = -1;
-    int ncell = -1;
   };
   static Scratch scratch;
-  int nx = std::max(1, static_cast<int>(std::floor(Lx / cutoff)));
-  int ny = std::max(1, static_cast<int>(std::floor(Ly / cutoff)));
-  int nz = std::max(1, static_cast<int>(std::floor(Lz / cutoff)));
-  seams::coarsenUntilFits(nx, ny, nz, 1);
-  int ncell = 0;
-  if (!seams::gridFits(nx, ny, nz, ncell)) {
-    return false;
-  }
   if (scratch.n != n) {
     scratch.xyz.resize(static_cast<std::size_t>(n) * 3);
-    scratch.next.assign(static_cast<std::size_t>(n), -1);
     scratch.nkeep.assign(static_cast<std::size_t>(n), 0);
     scratch.chosen.assign(static_cast<std::size_t>(n) * 4, -1);
     scratch.q.assign(static_cast<std::size_t>(n) * kRealL3, 0.0);
     scratch.qn.assign(static_cast<std::size_t>(n), 0.0);
     scratch.n = n;
-  }
-  if (scratch.ncell != ncell) {
-    scratch.head.assign(static_cast<std::size_t>(ncell), -1);
-    scratch.ncell = ncell;
-  } else {
-    std::fill(scratch.head.begin(), scratch.head.end(), -1);
   }
   bool uniform = true;
   for (int i = 0; i < n; i++) {
@@ -1540,29 +1522,17 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
   const bool timing = std::getenv("SEAMS_CHILL_TIME") != nullptr;
   const auto tCsr0 = std::chrono::steady_clock::now();
   const bool csrOk =
-      nneigh::orthoFullCsr(yCloud, which, cutoff, scratch.offsets, scratch.cols);
+      listed && nneigh::orthoFullCsr(yCloud, which, cutoff, scratch.offsets, scratch.cols);
   const auto tCsr1 = std::chrono::steady_clock::now();
   if (tiltBox && !csrOk) {
     return false;
   }
-  const double invx = static_cast<double>(nx) / Lx;
-  const double invy = static_cast<double>(ny) / Ly;
-  const double invz = static_cast<double>(nz) / Lz;
+  // A frame with more pairs than the offsets of a list can count is read one
+  // row at a time.
+  std::optional<seams::exact::CellWalk> walk;
   if (!csrOk) {
-  for (int i = 0; i < n; i++) {
-    if (!uniform && yCloud.pts[static_cast<std::size_t>(i)].type != typeI) {
-      scratch.next[static_cast<std::size_t>(i)] = -1;
-      continue;
-    }
-    const int ix = std::min(nx - 1, static_cast<int>(scratch.xyz[static_cast<std::size_t>(3 * i)] * invx));
-    const int iy = std::min(ny - 1, static_cast<int>(scratch.xyz[static_cast<std::size_t>(3 * i) + 1] * invy));
-    const int iz = std::min(nz - 1, static_cast<int>(scratch.xyz[static_cast<std::size_t>(3 * i) + 2] * invz));
-    const int c = (iz * ny + iy) * nx + ix;
-    scratch.next[static_cast<std::size_t>(i)] = scratch.head[static_cast<std::size_t>(c)];
-    scratch.head[static_cast<std::size_t>(c)] = i;
+    walk.emplace(yCloud, which, cutoff);
   }
-  }
-  const double cut2 = cutoff * cutoff;
   const double hx = 0.5 * Lx;
   const double hy = 0.5 * Ly;
   const double hz = 0.5 * Lz;
@@ -1588,11 +1558,21 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
       const double yi = scratch.xyz[static_cast<std::size_t>(3 * i) + 1];
       const double zi = scratch.xyz[static_cast<std::size_t>(3 * i) + 2];
       const bool live = uniform || yCloud.pts[static_cast<std::size_t>(i)].type == typeI;
-      if (csrOk && live) {
-        const int a = scratch.offsets[static_cast<std::size_t>(i)];
-        const int b = scratch.offsets[static_cast<std::size_t>(i) + 1];
-        for (int p = a; p < b; p++) {
-          const int j = scratch.cols[static_cast<std::size_t>(p)];
+      if (live) {
+        const int *row = nullptr;
+        int count = 0;
+        if (walk) {
+          thread_local std::vector<int> found;
+          walk->row(i, found);
+          row = found.data();
+          count = static_cast<int>(found.size());
+        } else {
+          const int a = scratch.offsets[static_cast<std::size_t>(i)];
+          row = scratch.cols.data() + a;
+          count = scratch.offsets[static_cast<std::size_t>(i) + 1] - a;
+        }
+        for (int p = 0; p < count; p++) {
+          const int j = row[p];
           if (j == i) {
             continue;
           }
@@ -1629,60 +1609,13 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
             sortNearest(best, 4);
           }
         }
-      } else {
-        if (live) {
-          const int ix = std::min(nx - 1, static_cast<int>(xi * invx));
-          const int iy = std::min(ny - 1, static_cast<int>(yi * invy));
-          const int iz = std::min(nz - 1, static_cast<int>(zi * invz));
-          for (int dz = -1; dz <= 1; dz++) {
-            for (int dy = -1; dy <= 1; dy++) {
-              for (int dx = -1; dx <= 1; dx++) {
-                int jx = ix + dx;
-                int jy = iy + dy;
-                int jz = iz + dz;
-                if (jx < 0) jx += nx; else if (jx >= nx) jx -= nx;
-                if (jy < 0) jy += ny; else if (jy >= ny) jy -= ny;
-                if (jz < 0) jz += nz; else if (jz >= nz) jz -= nz;
-                const std::size_t cell =
-                    static_cast<std::size_t>((jz * ny + jy) * nx + jx);
-                for (int j = scratch.head[cell]; j >= 0;
-                     j = scratch.next[static_cast<std::size_t>(j)]) {
-                  if (j == i) {
-                    continue;
-                  }
-                  double rx = xi - scratch.xyz[static_cast<std::size_t>(3 * j)];
-                  double ry =
-                      yi - scratch.xyz[static_cast<std::size_t>(3 * j) + 1];
-                  double rz =
-                      zi - scratch.xyz[static_cast<std::size_t>(3 * j) + 2];
-                  if (rx > hx) rx -= Lx; else if (rx < -hx) rx += Lx;
-                  if (ry > hy) ry -= Ly; else if (ry < -hy) ry += Ly;
-                  if (rz > hz) rz -= Lz; else if (rz < -hz) rz += Lz;
-                  const double d2 = rx * rx + ry * ry + rz * rz;
-                  if (!(d2 < cut2 && d2 > 0.0)) {
-                    continue;
-                  }
-                  Near item{d2, j, rx, ry, rz};
-                  ++shell;
-                  if (keep < 4) {
-                    best[keep++] = item;
-                    if (keep == 4) {
-                      sortNearest(best, 4);
-                    }
-                  } else if (item < best[3]) {
-                    best[3] = item;
-                    sortNearest(best, 4);
-                  }
-                }
-              }
-            }
-          }
-        }
       }
       if (keep > 1 && keep < 4) {
         sortNearest(best, keep);
       }
-      scratch.nkeep[static_cast<std::size_t>(i)] = keep + (shell << 8);
+      // Labels only ask whether the shell has four atoms, so a crowd counts as
+      // 255 and fits beside keep.
+      scratch.nkeep[static_cast<std::size_t>(i)] = keep + (std::min(shell, 255) << 8);
       for (int s = 0; s < keep; s++) {
         scratch.chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] = best[s].j;
       }
@@ -2130,8 +2063,7 @@ bool chill::q4q6ChillPlus(
 bool chill::chillPlusSymbolicPrefilter(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
     int typeI) {
-  if (!(yCloud.nop > 0 && cutoff > 0.0 && yCloud.box.size() >= 3 &&
-        yCloud.box.size() < 6)) {
+  if (!(yCloud.nop > 0 && cutoff > 0.0 && yCloud.box.size() == 3)) {
     return false;
   }
   return orthoChill(yCloud, cutoff, typeI, true);
@@ -2141,465 +2073,17 @@ bool chill::chillPlusPublishedCutoff(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
     int typeI) {
   const std::size_t boxSize = yCloud.box.size();
-  if (yCloud.nop > 0 && cutoff > 0.0 && (boxSize == 3 || boxSize >= 6)) {
-    return orthoChill(yCloud, cutoff, typeI, false);
-  }
-  const int n = yCloud.nop;
-  if (n <= 0 || !(cutoff > 0.0) || yCloud.box.size() < 3) {
+  if (!(yCloud.nop > 0 && cutoff > 0.0 && (boxSize == 3 || boxSize >= 6))) {
     return false;
   }
-  const seams::PinSession placed;
-  seams::prepareCompute();
-  [[maybe_unused]] const seams::TeamWidth team(n);
-  lc_set_threads(seams::poolFor(n));
-  const bool timing = std::getenv("SEAMS_CHILL_TIME") != nullptr;
-  const auto t0 = std::chrono::steady_clock::now();
-  struct Scratch {
-    std::vector<double> xyz;
-    std::vector<int> mask;
-    std::vector<int> ii, jj, shift;
-    std::vector<double> d2;
-    std::vector<int> degree, offsets, cols;
-    std::vector<int> shell, nkeep, chosen;
-    std::vector<double> q, qn;
-    int n = -1;
-  };
-  static Scratch scratch;
-  if (scratch.n != n) {
-    scratch.xyz.resize(static_cast<std::size_t>(n) * 3);
-    scratch.degree.assign(static_cast<std::size_t>(n), 0);
-    scratch.shell.assign(static_cast<std::size_t>(n), 0);
-    scratch.nkeep.assign(static_cast<std::size_t>(n), 0);
-    scratch.chosen.assign(static_cast<std::size_t>(n) * 4, -1);
-    scratch.q.assign(static_cast<std::size_t>(n) * kRealL3, 0.0);
-    scratch.qn.assign(static_cast<std::size_t>(n), 0.0);
-    scratch.n = n;
-  } else {
-    std::fill(scratch.degree.begin(), scratch.degree.end(), 0);
-  }
-  bool uniform = true;
-  for (int i = 0; i < n; i++) {
-    const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
-    scratch.xyz[static_cast<std::size_t>(3 * i)] = p.x;
-    scratch.xyz[static_cast<std::size_t>(3 * i) + 1] = p.y;
-    scratch.xyz[static_cast<std::size_t>(3 * i) + 2] = p.z;
-    if (p.type != typeI) {
-      uniform = false;
-    }
-    yCloud.pts[static_cast<std::size_t>(i)].c_ij.clear();
-  }
-  const int *maskPtr = nullptr;
-  if (!uniform) {
-    scratch.mask.assign(static_cast<std::size_t>(n), 0);
-    for (int i = 0; i < n; i++) {
-      if (yCloud.pts[static_cast<std::size_t>(i)].type == typeI) {
-        scratch.mask[static_cast<std::size_t>(i)] = 1;
-      }
-    }
-    maskPtr = scratch.mask.data();
-  }
-  const auto tPairs = std::chrono::steady_clock::now();
-  // The in-call cell list is slower than the existing pair search on this
-  // crystal. Tilted boxes and the ortho cutoff both use that search.
-  const bool ortho = false;
-  if (ortho) {
-    const double Lx = yCloud.box[0];
-    const double Ly = yCloud.box[1];
-    const double Lz = yCloud.box[2];
-    int nx = std::max(1, static_cast<int>(std::ceil(Lx / cutoff)));
-    int ny = std::max(1, static_cast<int>(std::ceil(Ly / cutoff)));
-    int nz = std::max(1, static_cast<int>(std::ceil(Lz / cutoff)));
-    seams::coarsenUntilFits(nx, ny, nz, 1);
-    int ncell = 0;
-    if (!seams::gridFits(nx, ny, nz, ncell)) {
-      return false;
-    }
-    std::vector<int> head(static_cast<std::size_t>(ncell), -1);
-    std::vector<int> next(static_cast<std::size_t>(n), -1);
-    const double invx = static_cast<double>(nx) / Lx;
-    const double invy = static_cast<double>(ny) / Ly;
-    const double invz = static_cast<double>(nz) / Lz;
-    auto wrapped = [](double v, double L) {
-      double t = v / L;
-      t -= std::floor(t);
-      return t * L;
-    };
-    for (int i = 0; i < n; i++) {
-      if (maskPtr != nullptr && maskPtr[i] == 0) {
-        continue;
-      }
-      const double x = wrapped(scratch.xyz[static_cast<std::size_t>(3 * i)], Lx);
-      const double y = wrapped(scratch.xyz[static_cast<std::size_t>(3 * i) + 1], Ly);
-      const double z = wrapped(scratch.xyz[static_cast<std::size_t>(3 * i) + 2], Lz);
-      const int ix = std::min(nx - 1, static_cast<int>(x * invx));
-      const int iy = std::min(ny - 1, static_cast<int>(y * invy));
-      const int iz = std::min(nz - 1, static_cast<int>(z * invz));
-      const int c = (iz * ny + iy) * nx + ix;
-      next[static_cast<std::size_t>(i)] = head[static_cast<std::size_t>(c)];
-      head[static_cast<std::size_t>(c)] = i;
-    }
-    const double cut2 = cutoff * cutoff;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (n >= 256)
-#endif
-    for (int i = 0; i < n; i++) {
-      if (maskPtr != nullptr && maskPtr[i] == 0) {
-        continue;
-      }
-      const double xi = scratch.xyz[static_cast<std::size_t>(3 * i)];
-      const double yi = scratch.xyz[static_cast<std::size_t>(3 * i) + 1];
-      const double zi = scratch.xyz[static_cast<std::size_t>(3 * i) + 2];
-      const double x = wrapped(xi, Lx);
-      const double y = wrapped(yi, Ly);
-      const double z = wrapped(zi, Lz);
-      const int ix = std::min(nx - 1, static_cast<int>(x * invx));
-      const int iy = std::min(ny - 1, static_cast<int>(y * invy));
-      const int iz = std::min(nz - 1, static_cast<int>(z * invz));
-      int count = 0;
-      for (int dz = -1; dz <= 1; dz++) {
-        for (int dy = -1; dy <= 1; dy++) {
-          for (int dx = -1; dx <= 1; dx++) {
-            int jx = ix + dx;
-            int jy = iy + dy;
-            int jz = iz + dz;
-            jx %= nx;
-            if (jx < 0) {
-              jx += nx;
-            }
-            jy %= ny;
-            if (jy < 0) {
-              jy += ny;
-            }
-            jz %= nz;
-            if (jz < 0) {
-              jz += nz;
-            }
-            for (int j = head[static_cast<std::size_t>((jz * ny + jy) * nx + jx)]; j >= 0;
-                 j = next[static_cast<std::size_t>(j)]) {
-              if (j == i) {
-                continue;
-              }
-              double rx = xi - scratch.xyz[static_cast<std::size_t>(3 * j)];
-              double ry = yi - scratch.xyz[static_cast<std::size_t>(3 * j) + 1];
-              double rz = zi - scratch.xyz[static_cast<std::size_t>(3 * j) + 2];
-              rx -= Lx * std::floor(rx / Lx + 0.5);
-              ry -= Ly * std::floor(ry / Ly + 0.5);
-              rz -= Lz * std::floor(rz / Lz + 0.5);
-              if (rx * rx + ry * ry + rz * rz < cut2) {
-                ++count;
-              }
-            }
-          }
-        }
-      }
-      scratch.degree[static_cast<std::size_t>(i)] = count;
-    }
-  } else {
-  const linkcell::Cell cell = nneigh::lammpsBoxToLinkcell(yCloud.box, yCloud.boxLow);
-  const lc_cell raw = cell.raw();
-  std::size_t count = 0;
-  std::size_t got = 0;
-  bool listed = false;
-  seams::withTeamAsleep(seams::teamWidth(), [&] {
-    if (lc_pairs_within(scratch.xyz.data(), static_cast<std::size_t>(n), &raw, cutoff,
-                        maskPtr, cutoff, 0, nullptr, nullptr, nullptr, nullptr, 0,
-                        &count) != 0) {
-      return;
-    }
-    scratch.ii.resize(count);
-    scratch.jj.resize(count);
-    scratch.shift.resize(count * 3);
-    scratch.d2.resize(count);
-    listed = lc_pairs_within(scratch.xyz.data(), static_cast<std::size_t>(n), &raw, cutoff,
-                             maskPtr, cutoff, 0, scratch.ii.data(), scratch.jj.data(),
-                             scratch.shift.data(), scratch.d2.data(), count, &got) == 0;
-  });
-  if (!listed) {
+  return orthoChill(yCloud, cutoff, typeI);
+}
+
+bool chill::chillPlusRowByRow(seams::exact::Cloud &yCloud, double cutoff, int typeI) {
+  if (!(yCloud.nop > 0 && cutoff > 0.0 && yCloud.box.size() == 3)) {
     return false;
   }
-  for (std::size_t t = 0; t < got; t++) {
-    const int i = scratch.ii[t];
-    const int j = scratch.jj[t];
-    if (i >= 0 && j >= 0 && i < n && j < n && i != j) {
-      scratch.degree[static_cast<std::size_t>(i)]++;
-    }
-  }
-  }
-  if (!seams::prefixCounts(scratch.degree.data(), n, scratch.offsets)) {
-    return false;
-  }
-  const int nnz = scratch.offsets[static_cast<std::size_t>(n)];
-  scratch.cols.resize(static_cast<std::size_t>(nnz));
-  if (ortho) {
-    const double Lx = yCloud.box[0];
-    const double Ly = yCloud.box[1];
-    const double Lz = yCloud.box[2];
-    int nx = std::max(1, static_cast<int>(std::ceil(Lx / cutoff)));
-    int ny = std::max(1, static_cast<int>(std::ceil(Ly / cutoff)));
-    int nz = std::max(1, static_cast<int>(std::ceil(Lz / cutoff)));
-    seams::coarsenUntilFits(nx, ny, nz, 1);
-    int ncell = 0;
-    if (!seams::gridFits(nx, ny, nz, ncell)) {
-      return false;
-    }
-    std::vector<int> head(static_cast<std::size_t>(ncell), -1);
-    std::vector<int> next(static_cast<std::size_t>(n), -1);
-    const double invx = static_cast<double>(nx) / Lx;
-    const double invy = static_cast<double>(ny) / Ly;
-    const double invz = static_cast<double>(nz) / Lz;
-    const double cut2 = cutoff * cutoff;
-    auto wrapped = [](double v, double L) {
-      double t = v / L;
-      t -= std::floor(t);
-      return t * L;
-    };
-    for (int i = 0; i < n; i++) {
-      if (maskPtr != nullptr && maskPtr[i] == 0) {
-        continue;
-      }
-      const double x = wrapped(scratch.xyz[static_cast<std::size_t>(3 * i)], Lx);
-      const double y = wrapped(scratch.xyz[static_cast<std::size_t>(3 * i) + 1], Ly);
-      const double z = wrapped(scratch.xyz[static_cast<std::size_t>(3 * i) + 2], Lz);
-      const int ix = std::min(nx - 1, static_cast<int>(x * invx));
-      const int iy = std::min(ny - 1, static_cast<int>(y * invy));
-      const int iz = std::min(nz - 1, static_cast<int>(z * invz));
-      const int c = (iz * ny + iy) * nx + ix;
-      next[static_cast<std::size_t>(i)] = head[static_cast<std::size_t>(c)];
-      head[static_cast<std::size_t>(c)] = i;
-    }
-    std::vector<int> cursor = scratch.offsets;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (n >= 256)
-#endif
-    for (int i = 0; i < n; i++) {
-      if (maskPtr != nullptr && maskPtr[i] == 0) {
-        continue;
-      }
-      const double xi = scratch.xyz[static_cast<std::size_t>(3 * i)];
-      const double yi = scratch.xyz[static_cast<std::size_t>(3 * i) + 1];
-      const double zi = scratch.xyz[static_cast<std::size_t>(3 * i) + 2];
-      const double x = wrapped(xi, Lx);
-      const double y = wrapped(yi, Ly);
-      const double z = wrapped(zi, Lz);
-      const int ix = std::min(nx - 1, static_cast<int>(x * invx));
-      const int iy = std::min(ny - 1, static_cast<int>(y * invy));
-      const int iz = std::min(nz - 1, static_cast<int>(z * invz));
-      int slot = cursor[static_cast<std::size_t>(i)];
-      for (int dz = -1; dz <= 1; dz++) {
-        for (int dy = -1; dy <= 1; dy++) {
-          for (int dx = -1; dx <= 1; dx++) {
-            int jx = ix + dx;
-            int jy = iy + dy;
-            int jz = iz + dz;
-            jx %= nx;
-            if (jx < 0) {
-              jx += nx;
-            }
-            jy %= ny;
-            if (jy < 0) {
-              jy += ny;
-            }
-            jz %= nz;
-            if (jz < 0) {
-              jz += nz;
-            }
-            for (int j = head[static_cast<std::size_t>((jz * ny + jy) * nx + jx)]; j >= 0;
-                 j = next[static_cast<std::size_t>(j)]) {
-              if (j == i) {
-                continue;
-              }
-              double rx = xi - scratch.xyz[static_cast<std::size_t>(3 * j)];
-              double ry = yi - scratch.xyz[static_cast<std::size_t>(3 * j) + 1];
-              double rz = zi - scratch.xyz[static_cast<std::size_t>(3 * j) + 2];
-              rx -= Lx * std::floor(rx / Lx + 0.5);
-              ry -= Ly * std::floor(ry / Ly + 0.5);
-              rz -= Lz * std::floor(rz / Lz + 0.5);
-              if (rx * rx + ry * ry + rz * rz < cut2) {
-                scratch.cols[static_cast<std::size_t>(slot++)] = j;
-              }
-            }
-          }
-        }
-      }
-    }
-  } else {
-  std::vector<int> cursor = scratch.offsets;
-  for (std::size_t t = 0; t < scratch.ii.size(); t++) {
-    const int i = scratch.ii[t];
-    const int j = scratch.jj[t];
-    if (i >= 0 && j >= 0 && i < n && j < n && i != j) {
-      scratch.cols[static_cast<std::size_t>(cursor[static_cast<std::size_t>(i)]++)] = j;
-    }
-  }
-  }
-  const auto tCsr = std::chrono::steady_clock::now();
-  const gen::FracBox frame = gen::makeFracBox(yCloud);
-  const L3Arithmetic arithmetic;
-  const chill::BondClassifier rule = chill::chillPlusRule();
-  seams::RegionErrors errors;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (n >= 256)
-#endif
-  for (int i = 0; i < n; i++) {
-    errors.run([&] {
-      const int begin = scratch.offsets[static_cast<std::size_t>(i)];
-      const int end = scratch.offsets[static_cast<std::size_t>(i) + 1];
-      struct Near {
-        double d2;
-        int j;
-        double x, y, z;
-        bool operator<(const Near &o) const {
-          return d2 < o.d2 || (d2 == o.d2 && j < o.j);
-        }
-      };
-      Near stackNear[32];
-      std::vector<Near> heapNear;
-      Near *near = stackNear;
-      int nNear = 0;
-      const double xi = scratch.xyz[static_cast<std::size_t>(3 * i)];
-      const double yi = scratch.xyz[static_cast<std::size_t>(3 * i) + 1];
-      const double zi = scratch.xyz[static_cast<std::size_t>(3 * i) + 2];
-      for (int t = begin; t < end; t++) {
-        const int j = scratch.cols[static_cast<std::size_t>(t)];
-        bool seen = false;
-        for (int s = 0; s < nNear; s++) {
-          if (near[s].j == j) {
-            seen = true;
-            break;
-          }
-        }
-        if (seen) {
-          continue;
-        }
-        const auto dr = gen::exactDelta(frame, xi, yi, zi,
-                                       scratch.xyz[static_cast<std::size_t>(3 * j)],
-                                       scratch.xyz[static_cast<std::size_t>(3 * j) + 1],
-                                       scratch.xyz[static_cast<std::size_t>(3 * j) + 2]);
-        if (nNear == 32 && near == stackNear) {
-          heapNear.assign(stackNear, stackNear + 32);
-          near = heapNear.data();
-        }
-        Near item{dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2], j, dr[0], dr[1], dr[2]};
-        if (near == stackNear) {
-          near[nNear] = item;
-        } else {
-          heapNear.push_back(item);
-          near = heapNear.data();
-        }
-        ++nNear;
-      }
-      const int shell = nNear;
-      scratch.shell[static_cast<std::size_t>(i)] = shell;
-      const int keep = std::min(4, shell);
-      if (keep > 0) {
-        selectNearest(near, keep, shell);
-      }
-      scratch.nkeep[static_cast<std::size_t>(i)] = keep;
-      for (int s = 0; s < keep; s++) {
-        scratch.chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] =
-            near[static_cast<std::size_t>(s)].j;
-      }
-      double *dst = scratch.q.data() + static_cast<std::size_t>(i) * kRealL3;
-      scratch.qn[static_cast<std::size_t>(i)] = arithmetic.evaluate(near, keep, dst);
-    });
-  }
-  errors.rethrow();
-  const auto tY = std::chrono::steady_clock::now();
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (n >= 256)
-#endif
-  for (int i = 0; i < n; i++) {
-    errors.run([&] {
-      const int keep = scratch.nkeep[static_cast<std::size_t>(i)];
-      auto &bonds = yCloud.pts[static_cast<std::size_t>(i)].c_ij;
-      bonds.clear();
-      bonds.reserve(static_cast<std::size_t>(keep));
-      const double *qi = scratch.q.data() + static_cast<std::size_t>(i) * kRealL3;
-      const double ni = scratch.qn[static_cast<std::size_t>(i)];
-      for (int s = 0; s < keep; s++) {
-        const int j =
-            scratch.chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)];
-        const double *qj = scratch.q.data() + static_cast<std::size_t>(j) * kRealL3;
-        const double dot = arithmetic.dot(qi, qj);
-        molSys::Result bond;
-        bond.c_value = correlationOf(dot, ni, scratch.qn[static_cast<std::size_t>(j)]);
-        bond.classifier = chill::classifyBond(bond.c_value, rule);
-        bonds.push_back(bond);
-      }
-    });
-  }
-  errors.rethrow();
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (n >= 256)
-#endif
-  for (int i = 0; i < n; i++) {
-    auto &point = yCloud.pts[static_cast<std::size_t>(i)];
-    const int keep = scratch.nkeep[static_cast<std::size_t>(i)];
-    const int shell = scratch.shell[static_cast<std::size_t>(i)];
-    int nstag = 0;
-    int neclip = 0;
-    for (const auto &bond : point.c_ij) {
-      if (bond.classifier == molSys::bond_type::staggered) {
-        ++nstag;
-      } else if (bond.classifier == molSys::bond_type::eclipsed) {
-        ++neclip;
-      }
-    }
-    const bool four = shell == 4 && keep == 4;
-    auto staggeredOf = [&](int j) {
-      int count = 0;
-      for (const auto &bond : yCloud.pts[static_cast<std::size_t>(j)].c_ij) {
-        if (bond.classifier == molSys::bond_type::staggered) {
-          ++count;
-        }
-      }
-      return count;
-    };
-    bool inter = false;
-    if (four && nstag == 2) {
-      for (int s = 0; s < 4; s++) {
-        const int j =
-            scratch.chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)];
-        if (staggeredOf(j) > 2) {
-          inter = true;
-        }
-      }
-    }
-    if (four && nstag == 3 && neclip == 0) {
-      for (int s = 0; s < 4; s++) {
-        const int j =
-            scratch.chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)];
-        if (staggeredOf(j) > 1) {
-          inter = true;
-        }
-      }
-    }
-    if (!four) {
-      point.iceType = molSys::atom_state_type::water;
-    } else if (neclip == 0 && nstag == 4) {
-      point.iceType = molSys::atom_state_type::cubic;
-    } else if (neclip == 1 && nstag == 3) {
-      point.iceType = molSys::atom_state_type::hexagonal;
-    } else if (inter) {
-      point.iceType = molSys::atom_state_type::interfacial;
-    } else if (neclip == 4 && nstag == 0) {
-      point.iceType = molSys::atom_state_type::clathrate;
-    } else if (neclip == 3) {
-      point.iceType = molSys::atom_state_type::interClathrate;
-    } else {
-      point.iceType = molSys::atom_state_type::water;
-    }
-  }
-  if (timing) {
-    const auto tEnd = std::chrono::steady_clock::now();
-    const auto ms = [](auto a, auto b) {
-      return std::chrono::duration<double, std::milli>(b - a).count();
-    };
-    std::cerr << "chill-stages n=" << n << " pairs_ms=" << ms(t0, tPairs)
-              << " csr_ms=" << ms(tPairs, tCsr) << " ylm_ms=" << ms(tCsr, tY)
-              << " label_ms=" << ms(tY, tEnd) << "\n";
-  }
-  return true;
+  return orthoChill(yCloud, cutoff, typeI, false, false);
 }
 
 /**

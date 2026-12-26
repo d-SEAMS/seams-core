@@ -102,6 +102,26 @@ std::vector<int> indexToIDTable(
   return indexToID;
 }
 
+//! One flag per atom, set where the map gives the atom's ID to another atom.
+//! Rows by atom ID leave such an atom out. Empty when the map has an entry for
+//! every atom, and for a cloud without a map.
+std::vector<char> atomsWithoutID(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
+  std::vector<char> without;
+  const std::size_t n = static_cast<std::size_t>(std::max(yCloud.nop, 0));
+  if (yCloud.idIndexMap.empty() || yCloud.idIndexMap.size() >= n) {
+    return without;
+  }
+  for (std::size_t i = 0; i < n; i++) {
+    const auto owner = yCloud.idIndexMap.find(yCloud.pts[i].atomID);
+    if (owner != yCloud.idIndexMap.end() && owner->second != static_cast<int>(i)) {
+      without.resize(n, 0);
+      without[i] = 1;
+    }
+  }
+  return without;
+}
+
 // Below this many atoms a row-by-row pass is cheaper than waking a team.
 constexpr int kParallelRowsMinAtoms = 4096;
 
@@ -1210,6 +1230,7 @@ bool nneigh::blockWindowRows(
     }
   }
   const std::vector<int> indexToID = byId ? indexToIDTable(yCloud) : std::vector<int>{};
+  const std::vector<char> without = byId ? atomsWithoutID(yCloud) : std::vector<char>{};
   const auto atoms = static_cast<std::size_t>(n);
   // How many partners each bag adds to a row, then where in the row they go.
   // The bags are shared out by index, so a team smaller than the one that
@@ -1271,13 +1292,18 @@ bool nneigh::blockWindowRows(
       row.clear();
     }
   }
+  // -1 for an atom without an ID of its own. An atom that the map lacks
+  // altogether goes by the ID it carries.
   auto idOf = [&](int i) {
     if (!byId) {
       return i;
     }
     const int mapped = indexToID[static_cast<std::size_t>(i)];
-    if (mapped >= 0) {
+    if (mapped != -1) {
       return mapped;
+    }
+    if (!without.empty() && without[static_cast<std::size_t>(i)] != 0) {
+      return -1;
     }
     return yCloud.pts[static_cast<std::size_t>(i)].atomID;
   };
@@ -1288,7 +1314,7 @@ bool nneigh::blockWindowRows(
   for (int i = 0; i < n; i++) {
     rowErrors.run([&] {
       const int idi = idOf(i);
-      if (idi < 0) {
+      if (idi == -1) {
         return;
       }
       auto &row = rows[static_cast<std::size_t>(i)];
@@ -1301,7 +1327,7 @@ bool nneigh::blockWindowRows(
       std::sort(begin, end);
       for (const int *j = begin; j != end; ++j) {
         const int idj = idOf(*j);
-        if (idj >= 0) {
+        if (idj != -1) {
           row.push_back(idj);
         }
       }
@@ -1744,6 +1770,34 @@ std::vector<int> nominatePacked(
   return nom;
 }
 
+// Nominations for rows by atom ID: nominatePacked without the atoms flagged in
+// without. They were in the search, so a row can be left with fewer than k.
+std::vector<int> nominateByID(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int k,
+    int typeI, double cellHint, const std::vector<char> &without,
+    const std::vector<int> *types = nullptr) {
+  std::vector<int> nom = nominatePacked(yCloud, k, typeI, cellHint, types);
+  if (!without.empty()) {
+    for (std::size_t slot = 0; slot < nom.size(); slot++) {
+      const int j = nom[slot];
+      if (j >= 0 && (without[slot / static_cast<std::size_t>(k)] != 0 ||
+                     without[static_cast<std::size_t>(j)] != 0)) {
+        nom[slot] = -1;
+      }
+    }
+  }
+  return nom;
+}
+
+// Empties the rows of the atoms flagged in without.
+void dropRows(const std::vector<char> &without, std::vector<std::vector<int>> &rows) {
+  for (std::size_t i = 0; i < without.size(); i++) {
+    if (without[i] != 0) {
+      rows[i].clear();
+    }
+  }
+}
+
 bool listsPacked(const std::vector<int> &nom, int n, int k, int i, int j) {
   if (i < 0 || i >= n) {
     return false;
@@ -2031,10 +2085,12 @@ nneigh::kNearestNeighbourList(
   const double hint = candidateCutoff > 0.0 ? 0.75 * candidateCutoff : 3.0;
   const bool timing = std::getenv("SEAMS_KNN_TIME") != nullptr;
   const auto t0 = std::chrono::steady_clock::now();
-  const auto nom = nominatePacked(yCloud, k, typeI, hint);
+  const std::vector<char> without = atomsWithoutID(yCloud);
+  const auto nom = nominateByID(yCloud, k, typeI, hint, without);
   const auto tNom = std::chrono::steady_clock::now();
   std::vector<std::vector<int>> out;
   fillGraphFromNom(yCloud, nom, k, mutual, out);
+  dropRows(without, out);
   if (timing) {
     const auto ms = [](auto a, auto b) {
       return std::chrono::duration<double, std::milli>(b - a).count();
@@ -2134,10 +2190,13 @@ nneigh::kNearestNeighbourPair(
   seams::prepareCompute();
   lc_set_threads(seams::poolFor(yCloud.nop));
   const double hint = candidateCutoff > 0.0 ? 0.75 * candidateCutoff : 3.0;
-  const auto nom = nominatePacked(yCloud, k, typeI, hint);
+  const std::vector<char> without = atomsWithoutID(yCloud);
+  const auto nom = nominateByID(yCloud, k, typeI, hint, without);
   std::vector<std::vector<int>> mutual;
   std::vector<std::vector<int>> uni;
   fillBothGraphsFromNom(yCloud, nom, k, mutual, uni);
+  dropRows(without, mutual);
+  dropRows(without, uni);
   return {std::move(mutual), std::move(uni)};
 }
 
@@ -2153,9 +2212,11 @@ nneigh::kNearestNeighbourList(
     return {};
   }
   const double hint = candidateCutoff > 0.0 ? 0.75 * candidateCutoff : 3.0;
-  const auto nom = nominatePacked(yCloud, k, types.front(), hint, &types);
+  const std::vector<char> without = atomsWithoutID(yCloud);
+  const auto nom = nominateByID(yCloud, k, types.front(), hint, without, &types);
   std::vector<std::vector<int>> out;
   fillGraphFromNom(yCloud, nom, k, mutual, out);
+  dropRows(without, out);
   return out;
 }
 
@@ -2170,10 +2231,13 @@ nneigh::kNearestNeighbourPair(
   seams::prepareCompute();
   lc_set_threads(seams::poolFor(yCloud.nop));
   const double hint = candidateCutoff > 0.0 ? 0.75 * candidateCutoff : 3.0;
-  const auto nom = nominatePacked(yCloud, k, types.front(), hint, &types);
+  const std::vector<char> without = atomsWithoutID(yCloud);
+  const auto nom = nominateByID(yCloud, k, types.front(), hint, without, &types);
   std::vector<std::vector<int>> mutual;
   std::vector<std::vector<int>> uni;
   fillBothGraphsFromNom(yCloud, nom, k, mutual, uni);
+  dropRows(without, mutual);
+  dropRows(without, uni);
   return {std::move(mutual), std::move(uni)};
 }
 
