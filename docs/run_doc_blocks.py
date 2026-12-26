@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "docs"))
 import run_snippets  # noqa: E402
 sys.path.insert(0, str(ROOT / "scripts"))
 import tracked_files  # noqa: E402
+from temporary_root import temporary_root  # noqa: E402
 
 PY_BLOCK = re.compile(
     r"```python\n(.*?)```|#\+begin_src python[^\n]*\n(.*?)#\+end_src|\.\.\s+doctest::\n((?:[ \t][^\n]*\n|\n)*)",
@@ -308,4 +309,6 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    with temporary_root("seams-doc-blocks-"):
+        code = main()
+    sys.exit(code)

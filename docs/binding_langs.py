@@ -153,7 +153,8 @@ def vendored_rev_errors(root=None, pins=None):
 
     >>> import tempfile
     >>> from pathlib import Path
-    >>> root = Path(tempfile.mkdtemp())
+    >>> kept = tempfile.TemporaryDirectory()
+    >>> root = Path(kept.name)
     >>> pin = "a" * 40
     >>> (root / "demo").mkdir()
     >>> vendored_rev_errors(root, {"demo": pin})
@@ -164,6 +165,7 @@ def vendored_rev_errors(root=None, pins=None):
     >>> _ = (root / "demo" / ".seams-vendored-rev").write_text("b" * 40, encoding="utf-8")
     >>> vendored_rev_errors(root, {"demo": pin})[0]
     'demo vendored bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb but the pin is aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    >>> kept.cleanup()
     """
     if root is None and pins is None and os.environ.get("SEAMS_NO_NETWORK") != "1":
         return []

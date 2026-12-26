@@ -2530,6 +2530,13 @@ if get_option('with_cli') and get_option('with_tests')
     workdir: meson.project_source_root() / 'docs',
     suite: 'docs',
     timeout: 60)
+  test(
+    'temporary_root_selftest',
+    python3,
+    args: ['-m', 'doctest', meson.project_source_root() / 'scripts' / 'temporary_root.py'],
+    workdir: meson.project_source_root() / 'scripts',
+    suite: 'docs',
+    timeout: 60)
 endif
 
 if get_option('with_tests')
