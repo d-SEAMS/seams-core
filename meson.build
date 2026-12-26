@@ -2672,7 +2672,7 @@ if get_option('with_tests')
     'capi_thread_scale',
     files('tests/capi_thread_scale.c'),
     link_with: ydslib,
-    dependencies: (openmp_dep.found() ? [dependency('openmp', language: 'c', required: false)] : [])
+    dependencies: (openmp_found ? [dependency('openmp', language: 'c', required: false)] : [])
       + _omp_rpath_dep,
     include_directories: include_directories('src/include/internal'),
     c_args: ['-std=c11'] + _capi_warn,
@@ -3021,11 +3021,13 @@ if get_option('with_tests')
           seams_api_lib.full_path(),
         ] + _fuzz_args + [
           '-Wl,-rpath,' + meson.current_build_dir() / 'src',
-        ] + (_omp_rpath != '' ? [_omp_rpath] : []) + [
+        ] + (_omp_rpath != '' ? [_omp_rpath] : []) + (
           # libseams is passed as a file, so the driver does not add the
           # OpenMP runtime it was built with. The harness needs it, and on
-          # Darwin that runtime is @rpath/libomp.dylib.
-          '-fopenmp',
+          # Darwin that runtime is @rpath/libomp.dylib. A build without
+          # OpenMP may have no such runtime to link.
+          openmp_found ? ['-fopenmp'] : []
+        ) + [
           '-lstdc++', '-lpthread', '-lm',
         ],
         depends: [seams_api_lib],
