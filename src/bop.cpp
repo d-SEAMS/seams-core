@@ -569,7 +569,7 @@ struct L3Arithmetic {
   const seams::product::Reduction reduction = seams::product::reduction();
 
   // Smallest frame whose bonds go to the thread team.
-  int teamAtoms() const { return 16384; }
+  int teamAtoms() const { return seams::harmonics::bondTeamAtoms(product, reduction); }
 
   double dot(const double *a, const double *b) const {
     if (product == seams::product::Mode::Fp64) {
