@@ -1356,6 +1356,7 @@ if get_option('with_tests')
     committor_env.set('PYTHONDONTWRITEBYTECODE', '1')
     test('committor_driver', _pytest,
       args: ['-q', '-rs', '-p', 'no:cacheprovider',
+             '--basetemp', meson.current_build_dir() / 'committor_driver.tmp',
              meson.project_source_root() / 'tests' / 'test_committor_driver.py'],
       env: committor_env,
       depends: nucleation_pathway_exe,

@@ -1207,8 +1207,12 @@ if chemfiles_libdir != ''
     _traj_py_env.prepend('DYLD_LIBRARY_PATH', chemfiles_libdir)
   endif
 endif
+# pytest keeps the files of its last runs. With --basetemp they stay in the
+# build tree and the next run takes their place.
 test('trajectory_python', find_program('python3'),
-  args: ['-m', 'pytest', '-v', files('test_trajectory_dynamics.py')],
+  args: ['-m', 'pytest', '-v',
+         '--basetemp', meson.current_build_dir() / 'trajectory_python.tmp',
+         files('test_trajectory_dynamics.py')],
   workdir: meson.project_build_root(),
   env: _traj_py_env,
   depends: [seams_api_lib],
