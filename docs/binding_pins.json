@@ -1,9 +1,9 @@
 {
   "PydSEAMSlib": {
     "url": "https://github.com/d-SEAMS/PydSEAMSlib.git",
-    "tag": "v2.20.3",
-    "rev": "6ebde90bc16a7ed97de3dbb6b9b93818e6b74b26",
-    "narHash": "sha256-X+h8rcVnOO2LfXb0ILFmqwkh2K+gq3e/1WrgQW2yCag="
+    "tag": "v2.20.4",
+    "rev": "566736805de579dbf45bc07287cd4984a519ca72",
+    "narHash": "sha256-gCx7+iAwHuS3UMd6JhiV8JrtCntoFDMOz8z70l/ljmw="
   },
   "Dseams.jl": {
     "url": "https://github.com/d-SEAMS/Dseams.jl.git",
