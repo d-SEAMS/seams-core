@@ -39,7 +39,7 @@
 diff -ruN cf-diff-a/CMakeLists.txt cf-diff-b/CMakeLists.txt
 --- cf-diff-a/CMakeLists.txt	2026-11-21 14:42:39.928338999 +0000
 +++ cf-diff-b/CMakeLists.txt	2026-11-21 15:05:54.721619565 +0000
-@@ -80,6 +80,20 @@
+@@ -80,6 +80,37 @@
  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${CHEMFILES_SANITIZERS}")
  set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${CHEMFILES_SANITIZERS}")
  
@@ -48,6 +48,23 @@ diff -ruN cf-diff-a/CMakeLists.txt cf-diff-b/CMakeLists.txt
 +# imported target visible to this directory and to the molfiles subdirectory.
 +# molfiles is an OBJECT library, and $<TARGET_OBJECTS:molfiles> does not
 +# carry link flags, so the chemfiles target links the same library below.
++# Every SDK of macOS has SQLite3, and find_package takes it from the SDK that
++# xcrun names. The compiler may use another one: with Xcode selected,
++# Homebrew's clang still uses the SDK of the Command Line Tools. CMake leaves
++# only directories that the compiler searches itself off the command line, so
++# the usr/include of the other SDK would come before libc++, whose <cmath>
++# then reads the <math.h> of that SDK and not its own, and does not compile.
++# The prefix of the compiler's own sqlite3.h therefore goes first among the
++# system prefixes. A prefix the caller names is searched before all of these.
++if(APPLE)
++    foreach(seams_dir ${CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES})
++        if(EXISTS "${seams_dir}/sqlite3.h")
++            get_filename_component(seams_prefix "${seams_dir}" PATH)
++            list(INSERT CMAKE_SYSTEM_PREFIX_PATH 0 "${seams_prefix}")
++            break()
++        endif()
++    endforeach()
++endif()
 +find_package(SQLite3 REQUIRED)
 +if(TARGET SQLite3::SQLite3)
 +    set(SEAMS_SQLITE3_TARGET SQLite3::SQLite3)
@@ -60,7 +77,7 @@ diff -ruN cf-diff-a/CMakeLists.txt cf-diff-b/CMakeLists.txt
  add_subdirectory(external)
  
  # We need to use a separated library for non-dll-exported classes that have an
-@@ -161,6 +175,7 @@
+@@ -161,6 +192,7 @@
      ${ZLIB_LIBRARIES}
      ${LIBLZMA_LIBRARY}
      ${BZIP2_LIBRARIES}
