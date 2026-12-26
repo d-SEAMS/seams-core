@@ -1,3 +1,5 @@
+#include "fresh_temp.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -341,15 +343,13 @@ TEST_CASE("getIceType writes output and classifies atoms", "[bop]") {
   auto cloud = makeTetraCloud();
   auto nList = nneigh::neighListO(3.0, cloud, 1);
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_icetype/").string();
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
 
   chill::getCorrel(cloud, nList, false);
   chill::getIceType(cloud, nList, tmpPath, 1, false);
 
   // Check output file was written (getIceType writes to path + "bop/chill.txt")
   REQUIRE(std::filesystem::exists(tmpPath + "bop/chill.txt"));
-
-  std::error_code _ec_; std::filesystem::remove_all(tmpPath, _ec_);
 }
 
 TEST_CASE("2.13 CHILL+ signatures still link", "[bop][abi]") {
@@ -369,13 +369,10 @@ TEST_CASE("2.13 CHILL+ signatures still link", "[bop][abi]") {
   silent(cloud, nList, false);
   REQUIRE(cloud.pts[0].iceType != molSys::atom_state_type::unclassified);
 
-  const auto dir = std::filesystem::temp_directory_path() / "dseams-abi-chill";
-  std::filesystem::create_directories(dir);
+  const auto dir = dseams_test::freshDir();
   const auto path = (dir / "").string();
   printed(cloud, nList, path, 1, false, "chillPlus.txt");
   REQUIRE(std::filesystem::exists(dir / "bop" / "chillPlus.txt"));
-  std::error_code ec;
-  std::filesystem::remove_all(dir, ec);
 }
 
 TEST_CASE("getCorrelPlus uses CHILL+ algorithm", "[bop]") {
@@ -416,11 +413,9 @@ TEST_CASE("printIceType writes super chill classification", "[bop]") {
   chill::getCorrel(cloud, nList, false);
   chill::getIceTypeNoPrint(cloud, nList, false);
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_printice/").string();
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
   int ret = chill::printIceType(cloud, tmpPath, 1, false);
   REQUIRE(ret == 0);
-
-  std::error_code _ec_; std::filesystem::remove_all(tmpPath, _ec_);
 }
 
 TEST_CASE("numStaggered counts staggered bonds for an atom", "[bop]") {
@@ -601,15 +596,13 @@ TEST_CASE("getIceTypePlus classifies with CHILL+ and writes output", "[bop]") {
   auto cloud = makeTetraCloud();
   auto nList = nneigh::neighListO(3.0, cloud, 1);
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_icetypeplus/").string();
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
 
   chill::getCorrelPlus(cloud, nList, false);
   chill::getIceTypePlus(cloud, nList, tmpPath, 1, false);
 
   // Check output file was written
   REQUIRE(std::filesystem::exists(tmpPath + "bop/chillPlus.txt"));
-
-  std::error_code _ec_; std::filesystem::remove_all(tmpPath, _ec_);
 }
 
 TEST_CASE("isInterfacial checks interfacial criteria", "[bop]") {

@@ -68,10 +68,13 @@ meson setup build --buildtype=release \
   ${SEAMS_MESON_ARGS:-}
 ninja -C build -j2
 
-set +e
-meson test -C build -j2 --print-errorlogs | tee build/suite.txt
-status=$?
-set -e
+# The status of a pipe is that of tee, so the status of Meson goes by a file.
+{
+  code=0
+  meson test -C build -j2 --print-errorlogs || code=$?
+  echo "$code" > build/suite.status
+} | tee build/suite.txt
+status=$(cat build/suite.status)
 
 python3 - <<'PY'
 import re
@@ -94,14 +97,14 @@ for line in text.splitlines():
     if match:
         name = match.group(1).rsplit(":", 1)[-1]
         (allowed if name in ALLOWED_SKIPS else skipped).append(name)
-failed = count("Fail")
+failed = sum(count(name) for name in ("Fail", "Unexpected Pass", "Timeout"))
 if failed or skipped:
     sys.exit(
         "suite failed={} skipped={}".format(failed, ", ".join(skipped))
     )
 print("suite failed=0 skipped=0 allowed={}".format(", ".join(allowed) or "none"))
 PY
-# Skips alone leave meson at status 0. A failed test or a crash does not.
+# A crash of Meson leaves no counts, only its status.
 if [ "$status" -ne 0 ]; then
   exit "$status"
 fi

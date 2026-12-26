@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from shared_library import built_library, require_library  # noqa: E402
+from temporary_root import temporary_root  # noqa: E402
 
 
 def _load_e2e():
@@ -392,4 +393,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with temporary_root("seams-howto-"):
+        main()

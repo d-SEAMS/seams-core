@@ -1,3 +1,5 @@
+#include "fresh_temp.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -209,11 +211,9 @@ TEST_CASE("prettyPrintYoda does not crash", "[generic]") {
   auto cloud = makeTwoAtomCloud(1.0, 0.0, 0.0, 4.0, 0.0, 0.0);
   cloud.boxLow = {0.0, 0.0, 0.0};
 
-  std::string outFile = std::filesystem::temp_directory_path().append("dseams_test_prettyprint.dat").string();
+  std::string outFile = dseams_test::freshFile("dseams_test_prettyprint.dat").string();
   int ret = gen::prettyPrintYoda(cloud, outFile);
   REQUIRE(ret == 0);
-
-  std::filesystem::remove(outFile);
 }
 
 TEST_CASE("compareByAtomID sorts points by atomID", "[generic]") {

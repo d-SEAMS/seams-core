@@ -1,3 +1,5 @@
+#include "fresh_temp.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -18,7 +20,6 @@
 #include <limits>
 #include <sstream>
 #include <string>
-#include <unistd.h>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -254,9 +255,7 @@ TEST_CASE("the monolayer writer keeps the ice Ih coverage files", "[coverage][dr
   auto ids = nneigh::neighListO(3.5, cloud, 1);
   auto idx = nneigh::neighbourListByIndex(cloud, ids);
   auto rings = primitive::ringNetwork(idx, 6);
-  const fs::path root =
-      fs::temp_directory_path() / ("seams-coverage-api-" + std::to_string(static_cast<long>(getpid())));
-  fs::remove_all(root);
+  const fs::path root = dseams_test::freshDir();
   const fs::path old_dir = root / "old";
   const fs::path neu_dir = root / "new";
   fs::create_directories(old_dir);
@@ -287,7 +286,6 @@ TEST_CASE("the monolayer writer keeps the ice Ih coverage files", "[coverage][dr
     REQUIRE(file_text(old_dir / name) == file_text(neu_dir / name));
   }
   seams_frame_free(frame);
-  fs::remove_all(root);
 }
 
 TEST_CASE("coverage streams dense frames past degree 64", "[coverage][capi]") {

@@ -121,7 +121,7 @@ def _write_ions(path):
         )
 
 
-def main():
+def surface(work):
     seams = sys.argv[1]
     ice = "input/traj/ice1h.lammpstrj"
     aliased = run(seams, ["rdf", ice, "--types", "1,1", "--cutoff", "3.5"])
@@ -173,7 +173,6 @@ def main():
     tip = "input/traj/exampleTraj.lammpstrj"
     cubic = "input/traj/cubic-real-7.fixture.lammpstrj"
     guest = "input/traj/genice_sI.lammpstrj"
-    work = tempfile.mkdtemp(prefix="dseams-cli-")
     three = os.path.join(work, "three.lammpstrj")
     _write_three_types(three)
     empty = os.path.join(work, "empty.lammpstrj")
@@ -776,6 +775,11 @@ def main():
         sys.stderr.write("bad site\n" + bad_site.stderr)
         return 1
     return 1 if failed else 0
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="dseams-cli-") as work:
+        return surface(work)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+# Copyright (c) d-SEAMS developers
+"""What scripts/ci_pixi_suite.sh makes of the ways a suite can end.
+
+The script runs in a tree of its own, with stand-ins for the programs that
+fetch, build and test. Meson's stand-in reports what a case asks for.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from host_tool_env import without_asan_preload  # noqa: E402
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+
+STAND_INS = {
+    "bin/pixi": 'case "$*" in "run -e cycles "*) echo python3 ;; esac\n',
+    "bin/ninja": "exit 0\n",
+    "bin/meson": (
+        "case $1 in\n"
+        "  setup) mkdir -p build ;;\n"
+        '  test) printf "%s" "$SUITE_REPORT"; exit "$SUITE_STATUS" ;;\n'
+        "esac\n"
+    ),
+    "scripts/fetch_lammps_headers.sh": 'mkdir -p "$1/src" && cd "$1/src" && pwd\n',
+    "scripts/install_pydseamslib.sh": "exit 0\n",
+}
+
+
+def report(*skipped: str, **counts: int) -> str:
+    """The lines Meson prints for skipped tests, and its counts."""
+    lines = [f" 1/9 seams-core:{name}      SKIP    0.03s   exit status 77\n" for name in skipped]
+    totals = {"Ok": 1, "Fail": 0, **counts}
+    lines += [f"{name.replace('_', ' ') + ':':<20}{count:<4}\n" for name, count in totals.items()]
+    return "".join(lines)
+
+
+# The suite, its report, the status of Meson, and the refusal of the script.
+CASES = [
+    ("passes", report(), 0, None),
+    ("skips pin_host", report("pin_host", Skipped=1), 0, None),
+    ("skips another test", report("pin_host", "capi_abi", Skipped=2), 0, "skipped=capi_abi"),
+    ("has a failed test", report(Fail=1), 1, "failed=1"),
+    ("has a test over its time limit", report(Timeout=1), 1, "failed=1"),
+    ("passes where a failure is expected", report(Unexpected_Pass=1), 1, "failed=1"),
+    ("ends with Meson", "", 139, ""),
+]
+
+
+def stage(tree: Path) -> None:
+    """The script and what it reads in TREE, and its programs in TREE/bin."""
+    for name in ("bin", "scripts", "prefix"):
+        (tree / name).mkdir()
+    for name in (
+        "ci_pixi_suite.sh",
+        "strip_compiler_opt_flags.sh",
+        "strip_compiler_opt_flags.py",
+    ):
+        shutil.copy(SCRIPTS / name, tree / "scripts" / name)
+    for name, body in STAND_INS.items():
+        (tree / name).write_text("#!/bin/sh\n" + body, encoding="utf-8")
+        (tree / name).chmod(0o755)
+
+
+def main() -> int:
+    wrong = 0
+    with tempfile.TemporaryDirectory(prefix="seams-ci-suite-") as tmp:
+        tree = Path(tmp)
+        stage(tree)
+        env = without_asan_preload()
+        env.pop("SEAMS_MESON_ARGS", None)
+        env["CONDA_PREFIX"] = str(tree / "prefix")
+        env["PATH"] = os.pathsep.join([str(tree / "bin"), env["PATH"]])
+        env["RUNNER_TEMP"] = tmp
+        for what, text, status, refusal in CASES:
+            run = subprocess.run(
+                ["sh", "scripts/ci_pixi_suite.sh"],
+                cwd=tree,
+                env={**env, "SUITE_REPORT": text, "SUITE_STATUS": str(status)},
+                text=True,
+                capture_output=True,
+            )
+            if refusal is None:
+                right = run.returncode == 0
+            else:
+                right = run.returncode != 0 and refusal in run.stderr
+            if not right:
+                wrong += 1
+                print(f"a suite that {what}: exit status {run.returncode}", file=sys.stderr)
+                print(run.stdout + run.stderr, file=sys.stderr)
+    return 1 if wrong else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

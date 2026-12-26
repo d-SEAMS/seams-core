@@ -1,3 +1,5 @@
+#include "fresh_temp.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -72,8 +74,7 @@ constexpr double kShearedLy = kShearedB * std::numbers::sqrt3 / 2.0;
 // The first frame of a CON file with two Cu and two H atoms in a sheared cell
 // whose edge a has the given length.
 molSys::PointCloud<molSys::Point<double>, double> readSheared(double a) {
-  const auto path =
-      std::filesystem::temp_directory_path() / "seams-sheared-cuh2.con";
+  const auto path = dseams_test::freshFile("seams-sheared-cuh2.con");
   {
     std::ofstream out(path);
     out << std::setprecision(17) << "Random Number Seed\n"
@@ -96,7 +97,6 @@ molSys::PointCloud<molSys::Point<double>, double> readSheared(double a) {
   }
   molSys::PointCloud<molSys::Point<double>, double> cloud;
   cloud = sinp::readCon(path.string(), 1, cloud);
-  std::filesystem::remove(path);
   return cloud;
 }
 
@@ -148,10 +148,7 @@ TEST_CASE("readCon keeps the edge of a sheared cell that its bounds round",
 #ifdef SEAMS_HAS_READCON_DB
 TEST_CASE("readConCorpus selects a campaign hit and decodes it with readcon",
           "[readcon]") {
-  const auto root =
-      std::filesystem::temp_directory_path() / "seams-readcon-corpus";
-  std::filesystem::remove_all(root);
-  std::filesystem::create_directories(root);
+  const auto root = dseams_test::freshDir();
   const int n = sinp::ingestConCorpus(root.string(), 1, "eon/tiny_multi_cuh2.con");
   REQUIRE(n == 2);
 
@@ -173,15 +170,11 @@ TEST_CASE("readConCorpus selects a campaign hit and decodes it with readcon",
   REQUIRE(fromDb.nop == 0);
   fromDb = sinp::readConCorpus(root.string(), "", "Cu:9", 1, fromDb);
   REQUIRE(fromDb.nop == 0);
-  std::filesystem::remove_all(root);
 }
 
 TEST_CASE("readConCorpus fans a sharded campaign root out by traj id",
           "[readcon]") {
-  const auto root =
-      std::filesystem::temp_directory_path() / "seams-readcon-shards";
-  std::filesystem::remove_all(root);
-  std::filesystem::create_directories(root);
+  const auto root = dseams_test::freshDir();
   {
     std::ofstream manifest(root / "shards.json");
     manifest << "{\"n_shards\":2,\"version\":1}\n";
@@ -196,6 +189,5 @@ TEST_CASE("readConCorpus fans a sharded campaign root out by traj id",
   REQUIRE(cloud.nop == 4);
   REQUIRE(cloud.pts[0].type == 29);
   REQUIRE_THAT(cloud.pts[0].x, Catch::Matchers::WithinAbs(0.6394, 1e-6));
-  std::filesystem::remove_all(root);
 }
 #endif

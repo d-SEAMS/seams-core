@@ -1,3 +1,5 @@
+#include "fresh_temp.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -10,10 +12,7 @@
 #include <water_select.hpp>
 
 #include <array>
-#include <filesystem>
 #include <vector>
-
-namespace fs = std::filesystem;
 
 // Helper: build a cloud with atoms at known positions and molecule IDs
 static molSys::PointCloud<molSys::Point<double>, double>
@@ -277,12 +276,9 @@ TEST_CASE("printSliceGetEdgeMoleculesInRings runs without crash",
   std::array<double, 3> lo = {0.0, 0.0, 0.0};
   std::array<double, 3> hi = {5.0, 5.0, 5.0};
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_printslice/").string();
-  fs::create_directories(tmpPath);
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
 
   // Should not crash; exercises the full pipeline
   ring::printSliceGetEdgeMoleculesInRings(tmpPath, rings, oCloud, yCloud, lo,
                                            hi, true);
-
-  std::error_code _ec_; fs::remove_all(tmpPath, _ec_);
 }

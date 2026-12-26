@@ -1,3 +1,5 @@
+#include "fresh_temp.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -10,16 +12,12 @@
 #include <Eigen/Geometry>
 
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <random>
-#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
-#include <system_error>
-#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -83,30 +81,6 @@ std::vector<int> chillLabels(const Eigen::MatrixXd &m) {
   REQUIRE(seams_chill_plus_flat(xyz.data(), n, box, labels.data()) == 0);
   return labels;
 }
-
-// One file per call. Parallel meson test must not share a name, and the
-// file is removed when the owner goes out of scope, including on failure.
-struct ScratchFile {
-  std::filesystem::path path;
-
-  explicit ScratchFile(const char *tag) {
-    static std::atomic<unsigned> seq{0};
-    const unsigned id = seq.fetch_add(1, std::memory_order_relaxed);
-    path = std::filesystem::temp_directory_path() /
-           ("csm-" + std::to_string(getpid()) + "-" + std::to_string(id) +
-            "-" + tag);
-  }
-
-  ScratchFile(const ScratchFile &) = delete;
-  ScratchFile &operator=(const ScratchFile &) = delete;
-
-  ~ScratchFile() {
-    std::error_code ec;
-    std::filesystem::remove(path, ec);
-  }
-
-  std::string str() const { return path.string(); }
-};
 
 } // namespace
 
@@ -552,10 +526,10 @@ void writeXyz(const std::string &path, const Eigen::MatrixXd &xyz) {
 
 double shapeProgram(const std::string &bin, const std::string &studied,
                     const std::string &reference) {
-  const ScratchFile out("shape-out.txt");
-  const std::string cmd = bin + " " + studied + " 0 " + reference + " 1 1 > " + out.str();
+  const auto out = dseams_test::freshFile("shape-out.txt");
+  const std::string cmd = bin + " " + studied + " 0 " + reference + " 1 1 > " + out.string();
   REQUIRE(std::system(cmd.c_str()) == 0);
-  std::ifstream in(out.path);
+  std::ifstream in(out);
   std::string line;
   double value = -1.0;
   while (std::getline(in, line)) {
@@ -602,11 +576,11 @@ TEST_CASE("the in-tree shape measure matches the shape program", "[symmetry]") {
   for (Eigen::Index i = 0; i < moved.rows(); i++) {
     paired.row(i) = moved.row(hit.permutation[static_cast<size_t>(i)]);
   }
-  const ScratchFile refPath("shell-ref.xyz");
-  const ScratchFile movedPath("shell-moved.xyz");
-  writeXyz(refPath.str(), ref);
-  writeXyz(movedPath.str(), paired);
-  const double theirs = shapeProgram(bin, movedPath.str(), refPath.str());
+  const auto refPath = dseams_test::freshFile("shell-ref.xyz").string();
+  const auto movedPath = dseams_test::freshFile("shell-moved.xyz").string();
+  writeXyz(refPath, ref);
+  writeXyz(movedPath, paired);
+  const double theirs = shapeProgram(bin, movedPath, refPath);
   const double ours = symm::shapeMeasure(moved);
   REQUIRE(std::abs(ours - theirs) < 0.05);
 }

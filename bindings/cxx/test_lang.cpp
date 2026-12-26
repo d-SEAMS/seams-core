@@ -1,4 +1,5 @@
 #include "seams_lang.h"
+#include "../../tests/fresh_temp.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -738,8 +739,7 @@ int main(int argc, char **argv) {
     return fail("rdf no volume");
   }
 
-  const auto out = std::filesystem::temp_directory_path() / "dseams-lang-out";
-  std::filesystem::create_directories(out);
+  const auto out = dseams_test::freshDir();
   const std::string outDir = out.string();
   if (seams_frame_rdf2d(tip, 3.5, 0.5, outDir.c_str(), r2.data(), g2.data()) != 0) {
     return fail("rdf2d file");
@@ -1342,7 +1342,6 @@ int main(int argc, char **argv) {
   }
   seams_frame_free(blank2);
   seams_frame_free(oxygen);
-  std::filesystem::remove_all(out);
 
   seams_frame_free(molten);
   seams_frame_free(tip);

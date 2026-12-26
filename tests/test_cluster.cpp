@@ -1,3 +1,5 @@
+#include "fresh_temp.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -246,7 +248,7 @@ TEST_CASE("largestIceCluster identifies clusters and writes stats",
   std::vector<int> nClusters;
   std::unordered_map<int, int> indexNumber;
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_largestcluster/").string();
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
 
   int ret = clump::largestIceCluster(tmpPath, cloud, iceCloud, iceNList, isIce,
                                       linkedList, nClusters, indexNumber, 1);
@@ -267,8 +269,6 @@ TEST_CASE("largestIceCluster identifies clusters and writes stats",
     CHECK(iceCloud.nop == (ice ? 6 : 0));
     CHECK(gen::makeFracBox(iceCloud) == gen::makeFracBox(cloud));
   }
-
-  std::error_code _ec_; std::filesystem::remove_all(tmpPath, _ec_);
 }
 
 TEST_CASE("singleClusterLinkedList with single atom", "[cluster]") {
@@ -299,15 +299,13 @@ TEST_CASE("clusterAnalysis with Q6 on mW cubic trajectory", "[cluster]") {
   // clusterAnalysis expects the full yCloud and returns the largest ice cluster
   molSys::PointCloud<molSys::Point<double>, double> iceCloud;
   std::vector<std::vector<int>> iceNeighbourList;
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_clusteranalysis/").string();
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
 
   int ret = clump::clusterAnalysis(tmpPath, iceCloud, yCloud, nList,
                                     iceNeighbourList, 3.5, 1, "q6");
   REQUIRE(ret == 0);
   // mW cubic ice should produce a non-trivial ice cluster
   REQUIRE(iceCloud.nop > 0);
-
-  std::error_code _ec_; std::filesystem::remove_all(tmpPath, _ec_);
 }
 
 namespace {
