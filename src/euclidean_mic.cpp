@@ -159,14 +159,19 @@ double projection(const LatticeVec &p, const LatticeVec &q) {
 // vector projects on every shorter one by at most half of that one. A step
 // starts only above that half by more than the projection can be off, so it
 // lowers the exact length. A quotient near 2^52 takes two rounds, because
-// the first is within 2^-47 of it.
-void reducePairs(const Vec3 (&cell)[3], LatticeVec (&v)[4]) {
+// the first is within 2^-47 of it. False when the squared length of a vector
+// is no normal double. No multiple of such a vector comes off the others here,
+// and Selling's reduction would take it off one at a time.
+bool reducePairs(const Vec3 (&cell)[3], LatticeVec (&v)[4]) {
   for (bool changed = true; changed;) {
     changed = false;
     for (int i = 1; i < 3; i++) {
       for (int j = i; j > 0 && n2(v[j].v) < n2(v[j - 1].v); j--) {
         std::swap(v[j], v[j - 1]);
       }
+    }
+    if (!(n2(v[0].v) >= std::numeric_limits<double>::min())) {
+      return false;
     }
     for (int i = 1; i < 3; i++) {
       for (int j = i - 1; j >= 0; j--) {
@@ -183,6 +188,7 @@ void reducePairs(const Vec3 (&cell)[3], LatticeVec (&v)[4]) {
       }
     }
   }
+  return true;
 }
 
 int productSign(const LatticeVec &p, const LatticeVec &q, const Rough &d) {
@@ -585,7 +591,9 @@ Obtuse obtuseSuperbasis(Vec3 a, Vec3 b, Vec3 c) {
   int at = 0;
   int with = 0;
   if (acutePair(v, at, with)) {
-    reducePairs(cell, v);
+    if (!reducePairs(cell, v)) {
+      return {};
+    }
     v[3] = latticeVec(cell, {-(v[0].n[0] + v[1].n[0] + v[2].n[0]),
                              -(v[0].n[1] + v[1].n[1] + v[2].n[1]),
                              -(v[0].n[2] + v[1].n[2] + v[2].n[2])});

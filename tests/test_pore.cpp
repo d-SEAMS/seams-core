@@ -1514,6 +1514,26 @@ TEST_CASE("minimum image rejects a numerically degenerate tilted cell",
                     std::runtime_error);
 }
 
+TEST_CASE("minimum image refuses a cell with a vector too short to square", "[pore]") {
+  // A sum of a few edges is a lattice vector whose squared length is zero or
+  // subnormal in binary64. The others are up to 1e237 times as long.
+  const double cells[][6] = {
+      {2.25e-23, 2.67e-260, 2.25e-23, 2.25e-23, 2.25e-23, 2.25e-23},
+      {2.09e-110, 2.0e-319, 2.09e-110, 2.09e-110, 2.09e-110, 2.09e-110},
+      {4.77e-4, 4.77e-4, 2.67e-260, 2.65e-260, 2.65e-260, 2.65e-260},
+      {1.0, 1.0e-160, 1.0, 1.0, 0.25, 0.0},
+      {1.0, 1.0e-160, 1.0, 0.5, 0.25, 0.0},
+      {1.0, 1.0, 1.0e-155, 0.25, 0.25, 1.0},
+  };
+  for (const auto &c : cells) {
+    INFO("cell " << c[0] << " " << c[1] << " " << c[2] << " tilts " << c[3] << " " << c[4] << " "
+                 << c[5]);
+    const std::array<double, 3> w = {0.4 * c[0], 0.4 * c[1], 0.4 * c[2]};
+    CHECK_THROWS_AS(gen::mic::euclideanIfShorter(c[0], c[1], c[2], c[3], c[4], c[5], w, w),
+                    gen::mic::RangeError);
+  }
+}
+
 TEST_CASE("minimum image is exact on a 1e8-aspect LAMMPS-legal cell", "[pore]") {
   // The first pair used to stop the slicer with "binary64 limits". Both pairs
   // must match the reference to within a few ulps of the wrapped length.

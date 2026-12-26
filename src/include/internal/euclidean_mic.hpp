@@ -183,7 +183,8 @@ struct Obtuse {
 };
 
 // Reduces the cell with the rows a = (lx, 0, 0), b = (xy, ly, 0) and
-// c = (xz, yz, lz). ok is false when the cell is singular in binary64.
+// c = (xz, yz, lz). ok is false when the cell is singular in binary64: an edge
+// is zero, or the squared length of a reduced vector is no normal double.
 // Throws RangeError when a reduced vector needs a coordinate of 2^52 or more.
 Obtuse obtuseSuperbasis(Vec3 a, Vec3 b, Vec3 c);
 
