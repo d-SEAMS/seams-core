@@ -1,7 +1,7 @@
 [wrap-git]
 url = https://github.com/lode-org/readcon-core.git
 # readcon-core v0.27.4 release commit.
-revision = addf447a4524b0795b51b03c527bd20f987bd052
+revision = e0b560bf312526013ca9d730a6d92b8f660f7ba7
 depth = 1
 
 [provide]
