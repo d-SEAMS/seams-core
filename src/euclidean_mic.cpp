@@ -460,9 +460,20 @@ bool fillBabai(Obtuse &o) {
     o.babaiVec[k] = {o.rel[0][at[k]], o.rel[1][at[k]], o.rel[2][at[k]]};
     o.babaiMax[k] = maxAbs(o.babaiVec[k]);
   }
-  const long double ax = o.babaiVec[0].x, ay = o.babaiVec[0].y, az = o.babaiVec[0].z;
-  const long double bx = o.babaiVec[1].x, by = o.babaiVec[1].y, bz = o.babaiVec[1].z;
-  const long double cx = o.babaiVec[2].x, cy = o.babaiVec[2].y, cz = o.babaiVec[2].z;
+  // The inverse is that of the vectors times a power of two each, which brings
+  // their largest component to between one and two. The products of three
+  // lengths would leave the range of a long double that is no wider than double.
+  double scale[3];
+  long double b[3][3];
+  for (int k = 0; k < 3; k++) {
+    scale[k] = std::ldexp(1.0, -std::ilogb(o.babaiMax[k]));
+    b[k][0] = static_cast<long double>(scale[k]) * o.babaiVec[k].x;
+    b[k][1] = static_cast<long double>(scale[k]) * o.babaiVec[k].y;
+    b[k][2] = static_cast<long double>(scale[k]) * o.babaiVec[k].z;
+  }
+  const long double ax = b[0][0], ay = b[0][1], az = b[0][2];
+  const long double bx = b[1][0], by = b[1][1], bz = b[1][2];
+  const long double cx = b[2][0], cy = b[2][1], cz = b[2][2];
   // Coefficient k of a vector y is sum_i inv[i][k] y_i.
   const long double cof[3][3] = {
       {by * cz - bz * cy, az * cy - ay * cz, ay * bz - az * by},
@@ -473,7 +484,7 @@ bool fillBabai(Obtuse &o) {
   for (int k = 0; k < 3; k++) {
     double rowN2 = 0.0;
     for (int i = 0; i < 3; i++) {
-      o.inv[i][k] = static_cast<double>(cof[i][k] / det);
+      o.inv[i][k] = static_cast<double>(cof[i][k] / det * scale[k]);
       rowN2 += o.inv[i][k] * o.inv[i][k];
     }
     if (!(std::isfinite(rowN2) && rowN2 > 0.0)) {
@@ -545,7 +556,7 @@ void choosePath(Obtuse &o, const Vec3 (&cell)[3]) {
 }
 
 // The search tables of a cell with this obtuse superbasis. ok stays false when
-// a length or the volume leaves the range of binary64.
+// the square of a length leaves the range of binary64.
 Obtuse finish(const Vec3 (&cell)[3], const LatticeVec (&v)[4]) {
   Obtuse o;
   for (int k = 0; k < 3; k++) {
