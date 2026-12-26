@@ -571,7 +571,7 @@ The report then has these lines, with the version of the linked library.
 
 #+begin_example
 rgsafemath: enabled
-rgsafemath version: 0.13.0
+rgsafemath version: 0.13.1
 SEAMS_PRODUCT: repro
 SEAMS_SUM: repro
 #+end_example

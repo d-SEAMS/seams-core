@@ -2,7 +2,7 @@
 # Copyright (c) d-SEAMS developers
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["numpy>=1.26", "pydseamslib==2.20.3", "rgsafemath==0.13.0"]
+# dependencies = ["numpy>=1.26", "pydseamslib==2.20.3", "rgsafemath==0.13.1"]
 # ///
 """Check how the nucleus report distinguishes measured and missing levels."""
 

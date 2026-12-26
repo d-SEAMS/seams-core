@@ -1,7 +1,7 @@
 [wrap-git]
 url = https://github.com/d-SEAMS/linkcell.git
-# develop, v0.9.0-22-gfed2b83. The crate says 0.9.1, which is not tagged.
-revision = fed2b83d0c2c286695678a3a200818c0195564c8
+# linkcell v0.9.1 release commit.
+revision = 148297311759043a4b0e23db2a49fc056b57fce4
 depth = 1
 
 [provide]
