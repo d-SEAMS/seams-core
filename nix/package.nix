@@ -137,8 +137,8 @@ let
       patches = lib.filter (patch: patch != "") (lib.splitString ", " (field "diff_files"));
     };
   wraps = lib.mapAttrs wrapSource {
-    linkcell = "sha256-WUvKqhKRQ/ihIpxZUEmJOC5hbZ4mgQVxrG8iBTzS6+Y=";
-    minimage = "sha256-WYk1WMwz5WFMayog2dSTSAkwEbmOwJsHat14XtX2Qx4=";
+    linkcell = "sha256-lhvhM3L846+/C43lYPpM2rCfg4HRt5nXHYynBxyO/m4=";
+    minimage = "sha256-OWnMHoQCfDNdkPTwCbOK+qQDnf1+4F6jZ0QAZ7v/cFY=";
     rgsafemath = "sha256-xYW++NHHWSoQM9Rm0Cp7koGoSwm5zlohKEbjmjbojpM=";
     vesin = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
   };
