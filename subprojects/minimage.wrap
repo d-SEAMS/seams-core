@@ -1,7 +1,7 @@
 [wrap-git]
 url = https://github.com/lode-org/minimage.git
 # minimage v0.3.7 release commit.
-revision = fd63cefd247fb3628e544507d3f4f5299e087340
+revision = 8dc47e25a021af7139f7f9ab8f8ee3d1850491fb
 depth = 1
 
 [provide]

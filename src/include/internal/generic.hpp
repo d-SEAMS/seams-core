@@ -314,6 +314,33 @@ inline std::array<double, 3> exactDelta(const FracBox &b, double xi, double yi,
 }
 
 #ifdef SEAMS_HAS_MINIMAGE
+inline bool finiteImage(const double dr[3]) {
+  return std::isfinite(dr[0]) && std::isfinite(dr[1]) && std::isfinite(dr[2]);
+}
+
+// minimage keeps the candidate of an undecided nearest image and reports
+// a nonzero status. That candidate is the distance. The reducer in this
+// header is used only when minimage wrote no finite image.
+inline bool recoveredImage(const FracBox &b, double xi, double yi, double zi,
+                           double xj, double yj, double zj, double dr[3]) {
+  if (!b.ok) {
+    return false;
+  }
+  try {
+    const auto got = exactDelta(b, xi, yi, zi, xj, yj, zj);
+    if (!std::isfinite(got[0]) || !std::isfinite(got[1]) ||
+        !std::isfinite(got[2])) {
+      return false;
+    }
+    dr[0] = got[0];
+    dr[1] = got[1];
+    dr[2] = got[2];
+    return true;
+  } catch (const mic::RangeError &) {
+    return false;
+  }
+}
+
 inline bool euclideanDelta(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double xi,
     double yi, double zi, double xj, double yj, double zj, double dr[3]) {
@@ -323,7 +350,12 @@ inline bool euclideanDelta(
   }
   const double p[3] = {xj, yj, zj};
   const double q[3] = {xi, yi, zi};
-  return minimage_displacement_euclidean(&cell, p, q, dr) == 0;
+  dr[0] = dr[1] = dr[2] = std::numeric_limits<double>::quiet_NaN();
+  minimage_displacement_euclidean(&cell, p, q, dr);
+  if (finiteImage(dr)) {
+    return true;
+  }
+  return recoveredImage(makeFracBox(yCloud), xi, yi, zi, xj, yj, zj, dr);
 }
 
 // One frame on minimage's cell, built once, with the positions packed for
@@ -353,16 +385,21 @@ makeCellFrame(const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
   return f;
 }
 
-// Squared Euclidean minimum image from j to i on the frame's cell, or -1.
+// Squared Euclidean minimum image from j to i on the frame's cell, or -1
+// when neither minimage nor the reducer can return a finite image.
 inline double euclideanDistSq(const CellFrame &f, int i, int j) {
-  double dr[3];
-  if (minimage_displacement_euclidean(
-          &f.cell, &f.xyz[3 * static_cast<std::size_t>(j)],
-          &f.xyz[3 * static_cast<std::size_t>(i)], dr) != 0) {
-    return -1.0;
-  }
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  double dr[3] = {nan, nan, nan};
   const std::size_t ii = 3 * static_cast<std::size_t>(i);
   const std::size_t jj = 3 * static_cast<std::size_t>(j);
+  minimage_displacement_euclidean(&f.cell, &f.xyz[jj], &f.xyz[ii], dr);
+  if (!finiteImage(dr)) {
+    if (!recoveredImage(f.box, f.xyz[ii], f.xyz[ii + 1], f.xyz[ii + 2],
+                        f.xyz[jj], f.xyz[jj + 1], f.xyz[jj + 2], dr)) {
+      return -1.0;
+    }
+    return dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
+  }
   const std::array<double, 3> raw = {f.xyz[ii] - f.xyz[jj],
                                      f.xyz[ii + 1] - f.xyz[jj + 1],
                                      f.xyz[ii + 2] - f.xyz[jj + 2]};

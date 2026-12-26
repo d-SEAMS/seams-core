@@ -511,6 +511,35 @@ TEST_CASE("x-elongated batches refine the linked minimum image", "[generic]") {
 #endif
 }
 
+TEST_CASE("an undecided nearest image keeps a usable distance", "[generic]") {
+  // b is 1e7 copies of a plus a vector of length 0.001. Half of that
+  // vector is a tie that minimage reports as undecided. minimage keeps
+  // its candidate, and the squared distance is 2.5e-7.
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  cloud.box = {1.0 + 1.0e7, 0.001, 1.0, 1.0e7, 0.0, 0.0};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  cloud.nop = 2;
+  molSys::Point<double> origin;
+  molSys::Point<double> half;
+  half.y = 5.0e-4;
+  cloud.pts = {origin, half};
+  const double want = 2.5e-7;
+  const double r2 = gen::periodicDistSq(cloud, 0, 1);
+  REQUIRE_THAT(r2, Catch::Matchers::WithinAbs(want, 1e-18));
+#ifdef SEAMS_HAS_MINIMAGE
+  const auto frame = gen::makeCellFrame(cloud);
+  REQUIRE(frame.ok);
+  REQUIRE_THAT(gen::euclideanDistSq(frame, 0, 1),
+               Catch::Matchers::WithinAbs(want, 1e-18));
+  double dr[3] = {std::numeric_limits<double>::quiet_NaN(),
+                  std::numeric_limits<double>::quiet_NaN(),
+                  std::numeric_limits<double>::quiet_NaN()};
+  REQUIRE(gen::euclideanDelta(cloud, 0.0, 5.0e-4, 0.0, 0.0, 0.0, 0.0, dr));
+  const double linked = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
+  REQUIRE_THAT(linked, Catch::Matchers::WithinAbs(want, 1e-18));
+#endif
+}
+
 TEST_CASE("hex-prism body diagonal is the Euclidean image", "[generic]") {
   molSys::PointCloud<molSys::Point<double>, double> cloud;
   cloud.box = {15.0, 8.660254037844386, 10.0, 5.0, 0.0, 0.0};

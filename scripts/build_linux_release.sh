@@ -136,7 +136,7 @@ pin_repo() {
   fi
 }
 pin_repo https://github.com/lode-org/readcon-core.git \
-  93484db74d1f9cb9deeed21ba3cec7ceed816437 \
+  b013678a292fe2eb6caa90db3ba573522e5ab40d \
   "$src/subprojects/readcon-core"
 pin_repo https://github.com/lode-org/readcon-db.git \
   d56de3d29787c3ad49357fd5feef4a14a8476a90 \
