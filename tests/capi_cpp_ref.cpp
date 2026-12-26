@@ -85,9 +85,9 @@ Cloud cloudOf(const Frame &frame) {
     point.molID = point.atomID;
     cloud.idIndexMap[point.atomID] = i;
   }
-  if (!nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, frame.box[0], frame.box[1],
-                                    frame.box[2], frame.box[3], frame.box[4], frame.box[5],
-                                    frame.box[6], frame.box[7], frame.box[8])) {
+  if (!nneigh::setBoxFromLammpsEdges(cloud, frame.box[0], frame.box[1], frame.box[2],
+                                     frame.box[3], frame.box[4], frame.box[5], frame.box[6],
+                                     frame.box[7], frame.box[8])) {
     std::fprintf(stderr, "bad box\n");
     std::exit(1);
   }

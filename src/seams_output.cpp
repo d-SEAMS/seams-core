@@ -88,7 +88,7 @@ DataBoxBounds dataBoxBounds(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
   double H[3][3];
   double origin[3];
-  nneigh::dumpBoundsToH(yCloud.box, yCloud.boxLow, H, origin);
+  nneigh::dumpBoundsToH(yCloud, H, origin);
   DataBoxBounds box;
   box.lo = {origin[0], origin[1], origin[2]};
   box.hi = {origin[0] + H[0][0], origin[1] + H[1][1], origin[2] + H[2][2]};

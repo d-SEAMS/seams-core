@@ -199,13 +199,13 @@ void applyCell(molSys::PointCloud<molSys::Point<double>, double> &cloud,
   if (cell.shape() == chemfiles::UnitCell::INFINITE) {
     cloud.box.clear();
     cloud.boxLow.clear();
+    cloud.boxEdges.clear();
     return;
   }
   const auto lengths = cell.lengths();
   const auto angles = cell.angles();
-  nneigh::setBoxFromLengthsAngles(cloud.box, cloud.boxLow, lengths[0],
-                                 lengths[1], lengths[2], angles[0], angles[1],
-                                 angles[2]);
+  nneigh::setBoxFromLengthsAngles(cloud, lengths[0], lengths[1], lengths[2],
+                                 angles[0], angles[1], angles[2]);
 }
 
 std::string topologyFor(const std::string &filename) {

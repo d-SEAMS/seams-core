@@ -182,8 +182,7 @@ void topoparam::localWaterOrder(std::span<const double> xyz,
   }
   molSys::PointCloud<molSys::Point<double>, double> geometry;
   const auto &[ox, oy, oz, lx, ly, lz, xy, xz, yz] = cell;
-  if (!nneigh::setBoxFromLammpsEdges(geometry.box, geometry.boxLow,
-                                     ox, oy, oz, lx, ly, lz, xy, xz, yz)) {
+  if (!nneigh::setBoxFromLammpsEdges(geometry, ox, oy, oz, lx, ly, lz, xy, xz, yz)) {
     throw std::invalid_argument("local water order requires a periodic cell");
   }
   std::fill(result.begin(), result.end(), std::numeric_limits<double>::quiet_NaN());
@@ -191,7 +190,7 @@ void topoparam::localWaterOrder(std::span<const double> xyz,
     return;
   }
   const auto box = gen::makeFracBox(geometry);
-  const auto lattice = nneigh::lammpsBoxToLinkcell(geometry.box, geometry.boxLow);
+  const auto lattice = nneigh::lammpsBoxToLinkcell(geometry);
   const auto displacement = [&](std::size_t i, std::size_t j) {
     return gen::exactDelta(box, xyz[3 * j], xyz[3 * j + 1], xyz[3 * j + 2],
                            xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]);
@@ -447,7 +446,7 @@ double topoparam::normHeightPercent(
   // Calculate the height of the SWCT
   // This is the longest recovered cell length
   double lengths[3];
-  nneigh::dumpCellLengths(yCloud.box, yCloud.boxLow, lengths);
+  nneigh::dumpCellLengths(yCloud, lengths);
   nanoTubeHeight = std::max(lengths[0], std::max(lengths[1], lengths[2]));
   // ---------------------------------------
   // Calculate the maximum possible height, given the average prism height

@@ -390,8 +390,8 @@ TEST_CASE("coverage matches the listed area on triclinic boxes", "[coverage][cap
     std::vector<double> xyz(static_cast<std::size_t>(n) * 3);
     molSys::PointCloud<molSys::Point<double>, double> cloud;
     cloud.nop = n;
-    REQUIRE(nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, box9[0], box9[1], box9[2],
-                                          box9[3], box9[4], box9[5], box9[6], box9[7], box9[8]));
+    REQUIRE(nneigh::setBoxFromLammpsEdges(cloud, box9[0], box9[1], box9[2], box9[3], box9[4],
+                                          box9[5], box9[6], box9[7], box9[8]));
     cloud.currentFrame = 1;
     cloud.pts.resize(static_cast<std::size_t>(n));
     for (int i = 0; i < n; ++i) {

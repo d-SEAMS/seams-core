@@ -68,7 +68,7 @@ bool hasPeriodicBox(
   if (yCloud.box.size() >= 3) {
     double H[3][3];
     double origin[3];
-    nneigh::dumpBoundsToH(yCloud.box, yCloud.boxLow, H, origin);
+    nneigh::dumpBoundsToH(yCloud, H, origin);
     if (H[0][0] > 0.0 && H[1][1] > 0.0 && H[2][2] > 0.0) {
       return true;
     }
@@ -583,7 +583,7 @@ bool nneigh::cellListRowsThreaded(
   }
   double H[3][3];
   double origin[3];
-  nneigh::dumpBoundsToH(yCloud.box, yCloud.boxLow, H, origin);
+  nneigh::dumpBoundsToH(yCloud, H, origin);
   const double lx = H[0][0];
   const double ly = H[1][1];
   const double lz = H[2][2];
@@ -1748,8 +1748,7 @@ void nominateByLinkcell(
   if (!stageLinkcell(yCloud, typeI, types, xyz, mask, maskPtr)) {
     return;
   }
-  const linkcell::Cell cell =
-      nneigh::lammpsBoxToLinkcell(yCloud.box, yCloud.boxLow);
+  const linkcell::Cell cell = nneigh::lammpsBoxToLinkcell(yCloud);
   cellHint = fourNeighbourEdge(yCloud, k, maskPtr, cellHint);
   seams::withTeamAsleep(seams::teamWidth(), [&] {
     linkcell::knearest_into(xyz.data(), static_cast<std::size_t>(n), cell,
@@ -2144,7 +2143,7 @@ void nneigh::kNearestCsr(const molSys::PointCloud<molSys::Point<double>, double>
     return;
   }
   linkcell::knearest_csr(xyz.data(), static_cast<std::size_t>(n),
-                         nneigh::lammpsBoxToLinkcell(yCloud.box, yCloud.boxLow),
+                         nneigh::lammpsBoxToLinkcell(yCloud),
                          static_cast<std::size_t>(k), mutual, offsets, cols, maskPtr,
                          fourNeighbourEdge(yCloud, k, maskPtr, hint));
 }

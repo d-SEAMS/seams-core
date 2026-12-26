@@ -244,9 +244,8 @@ cloudFromSpecies(const double *xyz, int n, const int *types, const int *mols) {
 
 bool applyLammpsBox(molSys::PointCloud<molSys::Point<double>, double> &cloud,
                     const double *box9) {
-  return nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, box9[0], box9[1],
-                                      box9[2], box9[3], box9[4], box9[5],
-                                      box9[6], box9[7], box9[8]);
+  return nneigh::setBoxFromLammpsEdges(cloud, box9[0], box9[1], box9[2], box9[3],
+                                       box9[4], box9[5], box9[6], box9[7], box9[8]);
 }
 
 water::Selection
@@ -391,9 +390,7 @@ Cloud cloudOf(const double *xyz, int n, const double *box9) {
     p.atomID = i + 1;
     p.molID = i + 1;
   }
-  if (!nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, box9[0], box9[1],
-                                    box9[2], box9[3], box9[4], box9[5], box9[6],
-                                    box9[7], box9[8])) {
+  if (!applyLammpsBox(cloud, box9)) {
     throw std::invalid_argument("box edges are not positive");
   }
   return cloud;
@@ -417,9 +414,7 @@ FrameScratch &frameScratch() {
 // only read it.
 const Cloud &frameCloud(const double *xyz, int n, const double *box9) {
   Cloud &cloud = frameScratch().cloud;
-  if (!nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, box9[0], box9[1],
-                                    box9[2], box9[3], box9[4], box9[5], box9[6],
-                                    box9[7], box9[8])) {
+  if (!applyLammpsBox(cloud, box9)) {
     throw std::invalid_argument("box edges are not positive");
   }
   cloud.nop = n;

@@ -4232,7 +4232,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       !std::isfinite(candidateCutoff) || candidateCutoff <= 0.0) {
     return result;
   }
-  const auto box = nneigh::lammpsBoxToLinkcell(yCloud.box, yCloud.boxLow);
+  const auto box = nneigh::lammpsBoxToLinkcell(yCloud);
   // The coordinate buffer outlives the frame. clear() keeps its capacity.
   // The slot is moved to the stack so the site loop does not reload it.
   thread_local std::vector<double> xyzStore;

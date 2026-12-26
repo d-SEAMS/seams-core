@@ -895,7 +895,7 @@ int ring::rmAxialTranslations(
   int atomIndex;
   double H[3][3];
   double origin[3];
-  nneigh::dumpBoundsToH(yCloud.box, yCloud.boxLow, H, origin);
+  nneigh::dumpBoundsToH(yCloud, H, origin);
   int axialDim = nneigh::dumpAxialDim(yCloud);
   if (axialDim < 0 || axialDim > 2) {
     axialDim = 2;

@@ -430,7 +430,7 @@ void fill_box(const Cloud &cloud, double box9[9]) {
   // xhi - xlo, not xhi_bound - xlo_bound.
   double cell[3][3];
   double origin[3];
-  nneigh::dumpBoundsToH(cloud.box, cloud.boxLow, cell, origin);
+  nneigh::dumpBoundsToH(cloud, cell, origin);
   box9[0] = origin[0];
   box9[1] = origin[1];
   box9[2] = origin[2];
@@ -443,9 +443,8 @@ void fill_box(const Cloud &cloud, double box9[9]) {
 }
 
 void apply_box(Cloud &cloud, const double *box9) {
-  if (!nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, box9[0], box9[1],
-                                    box9[2], box9[3], box9[4], box9[5], box9[6],
-                                    box9[7], box9[8])) {
+  if (!nneigh::setBoxFromLammpsEdges(cloud, box9[0], box9[1], box9[2], box9[3], box9[4],
+                                     box9[5], box9[6], box9[7], box9[8])) {
     cloud.box = {box9[3], box9[4], box9[5]};
     cloud.boxLow = {box9[0], box9[1], box9[2]};
   }
@@ -696,8 +695,8 @@ seams_frame *seams_frame_from_hydrogen_cloud(
     auto owned = std::make_unique<seams_frame>();
     seams_frame *out = owned.get();
     Cloud &cloud = out->cloud;
-    if (!nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, box9[0], box9[1], box9[2],
-                                      box9[3], box9[4], box9[5], box9[6], box9[7], box9[8])) {
+    if (!nneigh::setBoxFromLammpsEdges(cloud, box9[0], box9[1], box9[2], box9[3], box9[4],
+                                       box9[5], box9[6], box9[7], box9[8])) {
       set_error("box edge lengths must be positive");
       return nullptr;
     }

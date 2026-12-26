@@ -284,20 +284,31 @@ static void frame_io_contract(void) {
   expect(seams_system_box(sys, cell, 6), SEAMS_ERR_RANGE, fn, "short buffer");
   expect(seams_system_box(g_empty, cell, 9), SEAMS_ERR_STATE, fn, "no frame");
   expect(seams_system_box(sys, cell, 9), SEAMS_OK, fn, "frame");
-  int same = 1;
-  for (int k = 0; k < 9; ++k) {
-    same &= fabs(cell[k] - box[k]) <= 1e-12 * (1.0 + fabs(box[k]));
+  truth(memcmp(cell, box, sizeof cell) == 0, fn, "cell round trip");
+  /* The sum of an edge and its tilts, less the tilts, is another double than
+   * the edge in every one of these. */
+  const double tilted[4][9] = {{0.0, 0.0, 0.0, 12.0, 12.0, 12.0, 5.1, 0.0, 0.0},
+                               {-1.0, 0.5, 2.0, 12.0, 12.0, 12.0, -4.9, 0.0, 4.9},
+                               {0.1, -0.3, 0.7, 13.7, 9.1, 7.3, 3.3, -2.9, 1.7},
+                               {1.0e3, 1.0 / 3.0, 0.0, 12.0, 12.0, 12.0, 0.0, 0.1, -5.1}};
+  for (int k = 0; k < 4; ++k) {
+    expect(seams_system_set_positions(sys, xyz, n, tilted[k], 9), SEAMS_OK,
+           "seams_system_set_positions", "triclinic cell");
+    expect(seams_system_box(sys, cell, 9), SEAMS_OK, fn, "triclinic frame, new positions");
+    truth(memcmp(cell, tilted[k], sizeof cell) == 0, fn, "triclinic round trip, new positions");
+    expect(seams_system_set_positions(sys, xyz, n, NULL, 0), SEAMS_OK,
+           "seams_system_set_positions", "triclinic cell kept");
+    expect(seams_system_box(sys, cell, 9), SEAMS_OK, fn, "triclinic frame, cell kept");
+    truth(memcmp(cell, tilted[k], sizeof cell) == 0, fn, "triclinic round trip, cell kept");
+    expect(seams_system_set_atoms(sys, xyz, n, box, 9, g_types, ids), SEAMS_OK,
+           "seams_system_set_atoms", "orthorhombic cell after a triclinic one");
+    expect(seams_system_box(sys, cell, 9), SEAMS_OK, fn, "orthorhombic frame");
+    truth(memcmp(cell, box, sizeof cell) == 0, fn, "round trip after a triclinic cell");
+    expect(seams_system_set_atoms(sys, xyz, n, tilted[k], 9, g_types, ids), SEAMS_OK,
+           "seams_system_set_atoms", "triclinic cell");
+    expect(seams_system_box(sys, cell, 9), SEAMS_OK, fn, "triclinic frame, new atoms");
+    truth(memcmp(cell, tilted[k], sizeof cell) == 0, fn, "triclinic round trip, new atoms");
   }
-  truth(same, fn, "cell round trip");
-  const double tilted[9] = {-1.0, 0.5, 2.0, 9.0, 8.0, 7.0, 1.5, -0.75, 0.25};
-  expect(seams_system_set_positions(sys, xyz, n, tilted, 9), SEAMS_OK,
-         "seams_system_set_positions", "triclinic cell");
-  expect(seams_system_box(sys, cell, 9), SEAMS_OK, fn, "triclinic frame");
-  same = 1;
-  for (int k = 0; k < 9; ++k) {
-    same &= fabs(cell[k] - tilted[k]) <= 1e-12 * (1.0 + fabs(tilted[k]));
-  }
-  truth(same, fn, "triclinic round trip");
 
   fn = "seams_system_types";
   expect(seams_system_types(NULL, got, n), SEAMS_ERR_NULL, fn, "NULL sys");

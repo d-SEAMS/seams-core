@@ -39,6 +39,13 @@ formats]].
 - ~lz = zspan~
 - origin is ~boxLow~ minus the same lower clip
 
+That is the cell of a LAMMPS dump. A cell given by its edges keeps them
+and its origin in ~PointCloud.boxEdges~, because the subtraction can
+return an edge that differs in its last digit. The C API, an extended
+XYZ lattice, a CON file and a cell of lengths and angles are given that
+way. The calls that take the cloud read ~boxEdges~, for as long as
+~box~ and ~boxLow~ are the bounds of those edges.
+
 ~gen::periodicDistSq~ / ~gen::relDist~ call
 ~gen::triclinicMinImage~ when ~box.size() >= 6~: fractional
 coordinates relative to that origin, wrap the fractional

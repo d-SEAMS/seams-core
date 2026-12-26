@@ -820,7 +820,28 @@ TEST_CASE("a triclinic cell is stored with three tilt factors", "[chemfiles]") {
   Cloud cloud = sinp::openFrame(path.string(), 1, -1);
   REQUIRE(cloud.nop == 1);
   REQUIRE(cloud.box.size() == 6);
+  REQUIRE(gen::makeFracBox(cloud).lx == 10.0);
   fs::remove(path);
+
+  // The bounds of some of these cells round the edge along x.
+  int rounded = 0;
+  for (int gamma = 40; gamma <= 140; gamma += 5) {
+    INFO("gamma " << gamma);
+    chemfiles::Frame sheared;
+    sheared.set_cell(chemfiles::UnitCell(chemfiles::Vector3D(12, 12, 12),
+                                         chemfiles::Vector3D(90, 90, gamma)));
+    sheared.add_atom(chemfiles::Atom("O"), chemfiles::Vector3D(1, 1, 1));
+    const auto one = dseams_test::freshFile("dseams_chem_gamma.pdb");
+    chemfiles::Trajectory writer(one.string(), 'w', "PDB");
+    writer.write(sheared);
+    writer.close();
+    const Cloud back = sinp::openFrame(one.string(), 1, -1);
+    fs::remove(one);
+    REQUIRE(back.box.size() == (gamma == 90 ? 3 : 6));
+    REQUIRE(gen::makeFracBox(back).lx == 12.0);
+    rounded += gen::makeFracBox(back.box, back.boxLow).lx != 12.0 ? 1 : 0;
+  }
+  REQUIRE(rounded > 0);
 
   const auto pdb = dseams_test::freshFile("dseams_chem_res.pdb");
   {

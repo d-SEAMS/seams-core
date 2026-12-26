@@ -706,8 +706,8 @@ namespace {
 // Extended XYZ stores the cell as Lattice="ax ay az bx by bz cx cy cz".
 // A reduced cell becomes the LAMMPS box (lengths, then xy xz yz). The
 // coordinate span is not a cell.
-bool latticeCell(const std::string &comment, std::vector<double> &box,
-                 std::vector<double> &boxLow) {
+bool latticeCell(const std::string &comment,
+                 molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
   const auto key = comment.find("Lattice=");
   if (key == std::string::npos) {
     return false;
@@ -743,29 +743,13 @@ bool latticeCell(const std::string &comment, std::vector<double> &box,
       std::abs(az) > tol || std::abs(bz) > tol) {
     throw std::runtime_error("XYZ Lattice is not a reduced cell.");
   }
-  // Same reduced frame as setBoxFromLammpsEdges: a along x, b in the
-  // xy plane. The stored box is the bound span plus xy, xz, yz, and
-  // the origin shifts when a tilt is negative.
-  const double lx = ax;
-  const double ly = by;
-  const double lz = cz;
-  const double xy = bx;
-  const double xz = cx;
-  const double yz = cy;
-  const double xmin = std::min(std::min(0.0, xy), std::min(xz, xy + xz));
-  const double xmax = std::max(std::max(0.0, xy), std::max(xz, xy + xz));
-  const double ymin = std::min(0.0, yz);
-  const double ymax = std::max(0.0, yz);
+  // The reduced frame is the one of setBoxFromLammpsEdges: a along x, b in
+  // the xy plane. A cell with no tilt above the tolerance is orthorhombic.
   const bool tilt =
-      std::abs(xy) > tol || std::abs(xz) > tol || std::abs(yz) > tol;
-  if (!tilt) {
-    box = {lx, ly, lz};
-    boxLow = {0.0, 0.0, 0.0};
-    return true;
-  }
-  box = {lx + xmax - xmin, ly + ymax - ymin, lz, xy, xz, yz};
-  boxLow = {xmin, ymin, 0.0};
-  return true;
+      std::abs(bx) > tol || std::abs(cx) > tol || std::abs(cy) > tol;
+  return nneigh::setBoxFromLammpsEdges(yCloud, 0.0, 0.0, 0.0, ax, by, cz,
+                                       tilt ? bx : 0.0, tilt ? cx : 0.0,
+                                       tilt ? cy : 0.0);
 }
 
 } // namespace
@@ -829,7 +813,7 @@ molSys::PointCloud<molSys::Point<double>, double> sinp::readXYZ(std::string file
     std::string comment;
     std::getline((*xyzFile), comment);
     try {
-      haveLattice = latticeCell(comment, yCloud.box, yCloud.boxLow);
+      haveLattice = latticeCell(comment, yCloud);
     } catch (...) {
       xyzFile->close();
       throw;
@@ -1676,6 +1660,7 @@ void applyConCell(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
   const double bLen = cell[1];
   const double cLen = cell[2];
   yCloud.boxLow = {0.0, 0.0, 0.0};
+  yCloud.boxEdges.clear();
   if (!(aLen > 0.0 && bLen > 0.0 && cLen > 0.0)) {
     yCloud.box = {aLen, bLen, cLen};
     return;
@@ -1709,6 +1694,7 @@ void applyConCell(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
   const double ymax = std::max(0.0, yz);
   yCloud.box = {aLen + xmax - xmin, ly + ymax - ymin, lz, xy, xz, yz};
   yCloud.boxLow = {xmin, ymin, 0.0};
+  yCloud.boxEdges = {aLen, ly, 0.0, 0.0};
 }
 
 bool cloudFromHandle(

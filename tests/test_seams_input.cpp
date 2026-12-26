@@ -2329,6 +2329,64 @@ TEST_CASE("a triclinic lattice is bounds plus tilt", "[seams_input]") {
   fs::remove(path);
 }
 
+TEST_CASE("a triclinic lattice keeps the edges of the file", "[seams_input]") {
+  // In doubles 12 + 5.1 - 5.1 is more than 12 and 12 + 4.9 - 4.9 is less, so
+  // the bounds alone do not give this cell back.
+  const auto path = dseams_test::freshFile("dseams_edges.xyz");
+  {
+    std::ofstream out(path);
+    out << "1\nLattice=\"12 0 0 5.1 12 0 0 -4.9 12\"\nO 1 1 1\n";
+  }
+  auto cloud = sinp::readXYZ(path.string());
+  fs::remove(path);
+  const gen::FracBox bounds = gen::makeFracBox(cloud.box, cloud.boxLow);
+  REQUIRE(bounds.lx > 12.0);
+  REQUIRE(bounds.ly < 12.0);
+  const gen::FracBox cell = gen::makeFracBox(cloud);
+  REQUIRE(cell.lx == 12.0);
+  REQUIRE(cell.ly == 12.0);
+  REQUIRE(cell.lz == 12.0);
+  REQUIRE(cell.xy == 5.1);
+  REQUIRE(cell.xz == 0.0);
+  REQUIRE(cell.yz == -4.9);
+  REQUIRE(cell.ox == 0.0);
+  REQUIRE(cell.oy == 0.0);
+  REQUIRE(cell.oz == 0.0);
+
+  // A dump gives the bounds, and they define its edges. Nothing of the frame
+  // that the cloud held stays behind.
+  REQUIRE_FALSE(cloud.boxEdges.empty());
+  cloud = sinp::readLammpsTrj("traj/genice_sH.lammpstrj", 1, cloud);
+  REQUIRE(cloud.nop == 136);
+  REQUIRE(cloud.box.size() == 6);
+  REQUIRE(cloud.boxEdges.empty());
+}
+
+TEST_CASE("lengths and angles keep the edge along x", "[seams_input]") {
+  int rounded = 0;
+  for (int gamma = 40; gamma <= 140; gamma += 5) {
+    INFO("gamma " << gamma);
+    molSys::PointCloud<molSys::Point<double>, double> cloud;
+    REQUIRE(nneigh::setBoxFromLengthsAngles(cloud, 12, 12, 12, 90, 90, gamma));
+    std::vector<double> box;
+    std::vector<double> boxLow;
+    REQUIRE(nneigh::setBoxFromLengthsAngles(box, boxLow, 12, 12, 12, 90, 90, gamma));
+    REQUIRE(cloud.box == box);
+    REQUIRE(cloud.boxLow == boxLow);
+    REQUIRE(cloud.boxEdges.empty() == (gamma == 90));
+    REQUIRE(gen::makeFracBox(cloud).lx == 12.0);
+    rounded += gen::makeFracBox(box, boxLow).lx != 12.0 ? 1 : 0;
+  }
+  REQUIRE(rounded > 0);
+
+  molSys::PointCloud<molSys::Point<double>, double> flat;
+  REQUIRE(nneigh::setBoxFromLengthsAngles(flat, 12, 12, 12, 90, 90, 60));
+  REQUIRE_FALSE(nneigh::setBoxFromLengthsAngles(flat, 12, 12, 0, 90, 90, 60));
+  REQUIRE(flat.box.empty());
+  REQUIRE(flat.boxLow.empty());
+  REQUIRE(flat.boxEdges.empty());
+}
+
 TEST_CASE("genice sH recovers the cell edge and the tilts", "[seams_input]") {
   // BOX BOUNDS is the bounding box. xy = -6.2106057 pads x, so the
   // edge is 24.8424228 rather than the 31.053 span of the bounds.

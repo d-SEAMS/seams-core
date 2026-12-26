@@ -45,9 +45,8 @@ origin and in any order of the atoms.
 A perfect crystal with a shell of neighbours exactly at the cutoff has
 many such pairs, and its list takes several times longer to build. A
 cutoff between two shells avoids that.
-In a tilted cell the edges in that decision are the ones ~makeFracBox~
-recovers from the spans. They can differ from the edges a caller started
-from by a rounding.
+In a tilted cell the edges in that decision are the ones the caller
+gave, or for a LAMMPS dump the ones that its bounds define.
 
 The exact decision has limits in a tilted cell. It gives up when the
 cutoff reaches 65536 or more rows of images, or when two atoms are more
@@ -58,8 +57,10 @@ then decides, the same one in every builder. The call throws
 because the square of that distance overflows.
 
 ~nneigh::setBoxFromLammpsEdges~ stores edge lengths plus tilt as that
-dump box. A zero tilt stays three spans, so the orthorhombic loop is
-unchanged. ~seams read~ prints the three bound spans. When the box has
+dump box. Called with the cloud, it also keeps the edges and the origin
+of a tilted cell in ~boxEdges~, because a span is a rounded sum and does
+not give its edge back exactly. A zero tilt stays three spans, so the
+orthorhombic loop is unchanged. ~seams read~ prints the three bound spans. When the box has
 six entries it appends ~xy~, ~xz~, and ~yz~, each followed by its value.
 There is no tilt flag.
 
