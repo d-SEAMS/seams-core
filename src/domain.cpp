@@ -1674,7 +1674,7 @@ RingSummary reduceRings(const Cloud &cloud, double cutoff, int maxDepth,
   MPI_Comm_rank(comm, &rank);
   MPI_Comm_size(comm, &nRanks);
   const int nAtoms = static_cast<int>(cloud.pts.size());
-  const auto mine = distributedRings(cloud, cutoff, maxDepth, comm);
+  const auto &mine = distributedRings(cloud, cutoff, maxDepth, comm);
 
   RingSummary s;
   std::vector<long long> count(static_cast<std::size_t>(std::max(maxDepth, 0)) + 1, 0);
