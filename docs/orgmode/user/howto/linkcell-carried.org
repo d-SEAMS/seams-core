@@ -16,9 +16,14 @@ builds the CSR rows on its own threads, sorted and the same at every
 width, for an orthorhombic box (length 3) or a restricted triclinic
 dump (length at least 6); a cutoff past half the box still lists each
 partner once. seams-core maps the rows to atom IDs or indices on the
-OpenMP team. There is no other builder: an invalid cutoff or a
-coordinate that is not finite throws.
-~nneigh::preferSerialCutoff(true)~ runs the search on one thread.
+OpenMP team. An invalid cutoff or a coordinate that is not finite
+throws. ~nneigh::preferSerialCutoff(true)~ runs the search on one
+thread.
+
+linkcell refuses a cell that needs too fine a mesh, as one with an edge
+of 1e17, or more than 2^24 images, and one with a volume below 1e-18.
+~nneigh::orthoFullCsr~ then lists the pairs. A cutoff past half the
+diagonal of the three edges takes every pair without a search.
 
 Published CHILL+ calls ~orthoFullCsr~ on those boxes
 (~chill::chillPlusPublishedCutoff~). An orthorhombic frame with more

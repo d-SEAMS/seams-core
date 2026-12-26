@@ -527,6 +527,94 @@ void nneigh::linkcellCutoffCsr(
   keepInside(test, lattice, xyz, half, nop, width, out);
 }
 
+namespace {
+
+//! The rows of a list that holds every pair of the atoms @a mask keeps.
+void everyPair(const std::vector<int> &mask, bool half, int nop, int width,
+               linkcell::PairCsr &csr) {
+  std::vector<int> atoms;
+  for (int i = 0; i < nop; ++i) {
+    if (mask.empty() || mask[static_cast<std::size_t>(i)] != 0) {
+      atoms.push_back(i);
+    }
+  }
+  const auto n = static_cast<std::int64_t>(atoms.size());
+  if (n * (n - 1) / (half ? 2 : 1) > std::numeric_limits<int>::max()) {
+    throw linkcell::Error("n * k overflows");
+  }
+  csr.dist2.clear();
+  csr.offsets.assign(static_cast<std::size_t>(nop) + 1, 0);
+  for (std::int64_t k = 0; k < n; ++k) {
+    csr.offsets[static_cast<std::size_t>(atoms[static_cast<std::size_t>(k)]) + 1] =
+        static_cast<int>(half ? n - 1 - k : n - 1);
+  }
+  std::partial_sum(csr.offsets.begin(), csr.offsets.end(), csr.offsets.begin());
+  csr.cols.resize(static_cast<std::size_t>(csr.offsets.back()));
+  forEachRow(static_cast<int>(n), width, [&](int k) {
+    const int i = atoms[static_cast<std::size_t>(k)];
+    int *to = csr.cols.data() + csr.offsets[static_cast<std::size_t>(i)];
+    if (!half) {
+      to = std::copy(atoms.begin(), atoms.begin() + k, to);
+    }
+    std::copy(atoms.begin() + k + 1, atoms.end(), to);
+  });
+}
+
+//! Holds the caller's OpenMP team at @a width threads or fewer for the scope.
+struct TeamAtMost {
+#ifdef SEAMS_HAS_OPENMP
+  int saved = std::max(1, omp_get_max_threads());
+  explicit TeamAtMost(int width) { omp_set_num_threads(std::clamp(width, 1, saved)); }
+  ~TeamAtMost() { omp_set_num_threads(saved); }
+#else
+  explicit TeamAtMost(int) {}
+#endif
+  TeamAtMost(const TeamAtMost &) = delete;
+  TeamAtMost &operator=(const TeamAtMost &) = delete;
+};
+
+//! Cutoff rows of a frame that is periodic along every axis, for every list
+//! by atom ID or cloud index. linkcell refuses a cell that needs too many bins
+//! or images, or whose volume is out of its range. orthoFullCsr lists the same
+//! pairs there. A frame that neither takes throws what linkcell found.
+void periodicRows(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                  double rcutoff, bool half, const std::vector<int> &mask, int threads,
+                  linkcell::PairCsr &out) {
+  const int nop = std::max(yCloud.nop, 0);
+  const gen::FracBox box = gen::makeFracBox(yCloud);
+  const auto usable = [&] {
+    return box.ok && latticeOf(box).finite() &&
+           std::all_of(yCloud.pts.begin(), yCloud.pts.begin() + nop,
+                       [](const auto &p) { return hasPlace(p); });
+  };
+  // Some image of any pair lies within half an edge along z, then y, then x.
+  // Past half the diagonal of those three every pair is inside, and linkcell
+  // would go through all the images out to the cutoff to find that.
+  const double most = 0.5 * std::hypot(box.lx, box.ly, box.lz) * (1.0 + 0x1p-48);
+  if (rcutoff > most && std::isfinite(rcutoff) && usable()) {
+    everyPair(mask, half, nop, std::max(1, threads), out);
+    return;
+  }
+  try {
+    nneigh::linkcellCutoffCsr(yCloud, rcutoff, half, kPeriodic, mask, threads, out);
+  } catch (const linkcell::Error &) {
+    std::vector<int> subset;
+    for (std::size_t i = 0; i < mask.size(); ++i) {
+      if (mask[i] != 0) {
+        subset.push_back(static_cast<int>(i));
+      }
+    }
+    const TeamAtMost team(threads);
+    if (!usable() || !nneigh::orthoFullCsr(yCloud, mask.empty() ? nullptr : &subset, rcutoff,
+                                           out.offsets, out.cols, half)) {
+      throw;
+    }
+    out.dist2.clear();
+  }
+}
+
+} // namespace
+
 /**
  * @details Function for building neighbour lists for each
  *  particle, from linkcell's cutoff rows. This generates the full
@@ -1349,7 +1437,7 @@ const std::vector<std::vector<int>> &nneigh::reusedShellList(
     });
     return rows;
   }
-  linkcellCutoffCsr(yCloud, rcutoff, false, kPeriodic, {}, width, csr);
+  periodicRows(yCloud, rcutoff, false, {}, width, csr);
   const std::vector<int> indexToID = indexToIDTable(yCloud);
   rows.resize(static_cast<std::size_t>(n));
   forEachRow(n, width, [&](int i) {
@@ -1381,8 +1469,8 @@ bool nneigh::refillNeighListO(double rcutoff,
   const int width = cutoffWidth();
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
-  linkcellCutoffCsr(yCloud, rcutoff, false, kPeriodic,
-                    typeMask(yCloud, [typeI](int t) { return t == typeI; }), width, csr);
+  periodicRows(yCloud, rcutoff, false, typeMask(yCloud, [typeI](int t) { return t == typeI; }),
+               width, csr);
   const std::vector<int> indexToID = indexToIDTable(yCloud);
   rows.resize(static_cast<std::size_t>(yCloud.nop));
   forEachRow(yCloud.nop, width,
@@ -1398,7 +1486,7 @@ bool nneigh::refillIndexRows(const molSys::PointCloud<molSys::Point<double>, dou
   const int width = cutoffWidth();
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
-  linkcellCutoffCsr(yCloud, cutoff, false, kPeriodic, {}, width, csr);
+  periodicRows(yCloud, cutoff, false, {}, width, csr);
   rows.resize(static_cast<std::size_t>(yCloud.nop));
   forEachRow(yCloud.nop, width,
              [&](int i) { indexRow(csr, i, rows[static_cast<std::size_t>(i)]); });
@@ -1435,7 +1523,7 @@ nneigh::neighListLinkcell(
   }
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
-  linkcellCutoffCsr(yCloud, rcutoff, false, kPeriodic, mask, wide, csr);
+  periodicRows(yCloud, rcutoff, false, mask, wide, csr);
   return idRows(csr, indexToIDTable(yCloud), yCloud.nop, pool);
 }
 
@@ -1454,9 +1542,8 @@ nneigh::neighListO(double rcutoff,
   const int width = cutoffWidth();
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
-  linkcellCutoffCsr(yCloud, rcutoff, false, kPeriodic,
-                    typeMask(yCloud, [typeI](int t) { return t == typeI; }),
-                    seams::poolWidth(width), csr);
+  periodicRows(yCloud, rcutoff, false, typeMask(yCloud, [typeI](int t) { return t == typeI; }),
+               seams::poolWidth(width), csr);
   return idRows(csr, indexToIDTable(yCloud), yCloud.nop, width);
 }
 
@@ -1486,9 +1573,9 @@ nneigh::neighListPair(
   const int width = cutoffWidth();
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
-  linkcellCutoffCsr(yCloud, rcutoff, false, kPeriodic,
-                    typeMask(yCloud, [typeI, typeJ](int t) { return t == typeI || t == typeJ; }),
-                    seams::poolWidth(width), csr);
+  periodicRows(yCloud, rcutoff, false,
+               typeMask(yCloud, [typeI, typeJ](int t) { return t == typeI || t == typeJ; }),
+               seams::poolWidth(width), csr);
   const std::vector<int> indexToID = indexToIDTable(yCloud);
   std::vector<std::vector<int>> nList(static_cast<std::size_t>(yCloud.nop));
   forEachRow(yCloud.nop, width, [&](int i) {
@@ -1538,9 +1625,8 @@ nneigh::halfNeighList(double rcutoff,
   const int width = cutoffWidth();
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
-  linkcellCutoffCsr(yCloud, rcutoff, true, kPeriodic,
-                    typeMask(yCloud, [typeI](int t) { return t == typeI; }),
-                    seams::poolWidth(width), csr);
+  periodicRows(yCloud, rcutoff, true, typeMask(yCloud, [typeI](int t) { return t == typeI; }),
+               seams::poolWidth(width), csr);
   return idRows(csr, indexToIDTable(yCloud), yCloud.nop, width);
 }
 
@@ -1564,7 +1650,7 @@ std::vector<std::vector<int>> nneigh::getNewNeighbourListByIndex(
   const int width = cutoffWidth();
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
-  linkcellCutoffCsr(yCloud, cutoff, false, kPeriodic, {}, seams::poolWidth(width), csr);
+  periodicRows(yCloud, cutoff, false, {}, seams::poolWidth(width), csr);
   std::vector<std::vector<int>> nList(static_cast<std::size_t>(yCloud.nop));
   forEachRow(yCloud.nop, width,
              [&](int i) { indexRow(csr, i, nList[static_cast<std::size_t>(i)]); });
@@ -2498,9 +2584,8 @@ void nneigh::SkinNeighborList::rebuildCandidates(
   const double wide = cutoff_ + skin_;
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
-  linkcellCutoffCsr(yCloud, wide, true, kPeriodic,
-                    typeMask(yCloud, [this](int t) { return t == typeI_; }),
-                    seams::poolWidth(cutoffWidth()), csr);
+  periodicRows(yCloud, wide, true, typeMask(yCloud, [this](int t) { return t == typeI_; }),
+               seams::poolWidth(cutoffWidth()), csr);
   candidates_.clear();
   candidates_.reserve(csr.cols.size());
   for (int i = 0; i < yCloud.nop; i++) {

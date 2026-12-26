@@ -372,20 +372,49 @@ void checkSkin(const Cloud &cloud, double rc, const Rows &want) {
   }
 }
 
+// Compares the lists by atom ID and by index with want. Half of them see the odd
+// points as another type.
+void checkLists(const Cloud &cloud, double rc, const Rows &want) {
+  const Rows half = upperOf(want);
+  const Rows evenRows = kept(want, [](int i, int) { return even(i); });
+  std::vector<char> evenSource;
+  Cloud mixed = cloud;
+  for (int i = 0; i < cloud.nop; ++i) {
+    evenSource.push_back(even(i) ? 1 : 0);
+    mixed.pts[static_cast<std::size_t>(i)].type = even(i) ? 1 : 2;
+  }
+  CHECK(difference(fromIds(nneigh::neighListO(rc, cloud, 1)), withSelf(want)) == "");
+  CHECK(difference(fromIds(nneigh::halfNeighList(rc, cloud, 1)), withSelf(half)) == "");
+  CHECK(difference(nneigh::getNewNeighbourListByIndex(cloud, rc), withSelf(want)) == "");
+  CHECK(difference(fromIds(nneigh::reusedShellList(rc, cloud, nullptr)), withSelf(want)) == "");
+  CHECK(difference(fromIds(nneigh::reusedShellList(rc, cloud, &evenSource)),
+                   withSelf(evenRows)) == "");
+  Rows rows;
+  REQUIRE(nneigh::refillNeighListO(rc, cloud, 1, rows));
+  CHECK(difference(fromIds(rows), withSelf(want)) == "");
+  REQUIRE(nneigh::refillIndexRows(cloud, rc, rows));
+  CHECK(difference(rows, withSelf(want)) == "");
+  CHECK(difference(fromIds(nneigh::neighListO(rc, mixed, 1)), withSelf(evensOf(want))) == "");
+  CHECK(difference(fromIds(nneigh::halfNeighList(rc, mixed, 1)), withSelf(evensOf(half))) == "");
+  CHECK(difference(fromIds(nneigh::neighListPair(rc, mixed, 1, 2)),
+                   withSelf(kept(want, [](int i, int j) { return even(i) != even(j); }))) == "");
+  nneigh::SkinNeighborList skin(rc, 0.25 * rc, 1, nneigh::BondGraph::Cutoff);
+  for (const bool again : {false, true}) {
+    const Rows bonds = fromIds(skin.update(cloud));
+    CHECK(skin.lastRebuilt() == !again);
+    CHECK(difference(bonds, withSelf(want)) == "");
+  }
+}
+
 // Compares the rows of every builder for a periodic cell with want. Returns
 // whether cellListRowsThreaded took the cell; it needs three cells an edge.
 bool checkEveryBuilder(const Cloud &cloud, double rc, const Rows &want,
                        std::span<const Run> runs = kRuns) {
-  const Rows half = upperOf(want);
-  const Rows evens = evensOf(want);
-  const Rows evenRows = kept(want, [](int i, int) { return even(i); });
   std::vector<int> all(want.size());
   std::iota(all.begin(), all.end(), 0);
   std::vector<int> evenMask;
-  std::vector<char> evenSource;
   for (const int i : all) {
     evenMask.push_back(even(i) ? 1 : 0);
-    evenSource.push_back(even(i) ? 1 : 0);
   }
   bool cellList = false;
   for (const Run &run : runs) {
@@ -402,8 +431,8 @@ bool checkEveryBuilder(const Cloud &cloud, double rc, const Rows &want,
       return rowsOf(csr.offsets, csr.cols);
     };
     CHECK(difference(search(false, {}), want) == "");
-    CHECK(difference(search(true, {}), half) == "");
-    CHECK(difference(search(false, evenMask), evens) == "");
+    CHECK(difference(search(true, {}), upperOf(want)) == "");
+    CHECK(difference(search(false, evenMask), evensOf(want)) == "");
 
     Rows rows;
     if (nneigh::cellListRowsThreaded(cloud, all, rc, rows)) {
@@ -411,24 +440,8 @@ bool checkEveryBuilder(const Cloud &cloud, double rc, const Rows &want,
       CHECK(difference(rows, want) == "");
     }
 
-    CHECK(difference(fromIds(nneigh::neighListO(rc, cloud, 1)), withSelf(want)) == "");
-    CHECK(difference(fromIds(nneigh::halfNeighList(rc, cloud, 1)), withSelf(half)) == "");
-    CHECK(difference(nneigh::getNewNeighbourListByIndex(cloud, rc), withSelf(want)) == "");
-    CHECK(difference(fromIds(nneigh::reusedShellList(rc, cloud, nullptr)), withSelf(want)) == "");
-    CHECK(difference(fromIds(nneigh::reusedShellList(rc, cloud, &evenSource)),
-                     withSelf(evenRows)) == "");
-    REQUIRE(nneigh::refillNeighListO(rc, cloud, 1, rows));
-    CHECK(difference(fromIds(rows), withSelf(want)) == "");
-    REQUIRE(nneigh::refillIndexRows(cloud, rc, rows));
-    CHECK(difference(rows, withSelf(want)) == "");
-
+    checkLists(cloud, rc, want);
     checkSkin(cloud, rc, want);
-    nneigh::SkinNeighborList skin(rc, 0.25 * rc, 1, nneigh::BondGraph::Cutoff);
-    for (const bool again : {false, true}) {
-      const Rows bonds = fromIds(skin.update(cloud));
-      CHECK(skin.lastRebuilt() == !again);
-      CHECK(difference(bonds, withSelf(want)) == "");
-    }
   }
   return cellList;
 }
@@ -905,6 +918,9 @@ TEST_CASE("a frame has the same rows at any scale", "[exact_cutoff]") {
         const Setting setting(run);
         INFO("threads " << run.threads << ", vector kernels " << run.simd);
         checkWalks(cloud, cutoff, want);
+        if (run.simd) {
+          checkLists(cloud, cutoff, want);
+        }
       }
       checkSkin(cloud, cutoff, want);
       Rows rows;
@@ -985,7 +1001,7 @@ TEST_CASE("points far from the box have the rows of their images in it", "[exact
 }
 
 TEST_CASE("a cell too long for its own coordinates is walked on the points", "[exact_cutoff]") {
-  // linkcell takes no mesh this long, so this is orthoFullCsr alone.
+  // linkcell takes no mesh this long, so every list is orthoFullCsr's.
   const Cell cell{{6.0e7, 2.1, 2.2}, {1.0, 0.0, 0.0}};
   const double rc = 0.5;
   std::mt19937_64 rng(30);
@@ -994,6 +1010,7 @@ TEST_CASE("a cell too long for its own coordinates is walked on the points", "[e
   const Rows want = exactRows(cloud, rc);
   CHECK(listedPairs(want) > 0);
   CHECK(listedPairs(want) < 150);
+  CHECK_THROWS_AS(linkcellRows(cloud, rc, kPeriodic), linkcell::Error);
   std::vector<int> offsets;
   std::vector<int> cols;
   for (const Run &run : kRuns) {
@@ -1003,7 +1020,102 @@ TEST_CASE("a cell too long for its own coordinates is walked on the points", "[e
     CHECK(difference(rowsOf(offsets, cols), want) == "");
     REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, rc, offsets, cols, true));
     CHECK(difference(rowsOf(offsets, cols), kept(want, [](int i, int j) { return j > i; })) == "");
+    checkLists(cloud, rc, want);
   }
+}
+
+TEST_CASE("a cell that linkcell refuses has its pairs in every list", "[exact_cutoff]") {
+  // The first two points are at the cutoff of each other and the last two a
+  // rounding inside it. In a layer of 10 with no tilt the first and the last
+  // are 3 apart across the face. The edges ask for too fine a mesh or too many
+  // images, or the volume is not a double.
+  const double rc = 3.5;
+  const std::vector<Vec> points = {
+      {0.0, 0.0, 9.0}, {0.0, 0.0, 9.0 - rc}, {0.0, 0.0, 9.0 - rc - down(rc)}};
+  const Rows inside = {{}, {2}, {1}};
+  const Rows across = {{2}, {2}, {0, 1}};
+  const struct {
+    Cell cell;
+    Rows want;
+  } frames[] = {
+      {{{1.0e17, 10.0, 10.0}}, across},
+      {{{10.0, 1.0e17, 10.0}, {0.0, 0.0, 2.5}}, inside},
+      {{{1.0e8, 1.0e8, 20.0}}, inside},
+      {{{1.0e160, 1.0e160, 1.0e160}}, inside},
+      {{{0x1p-24, 10.0, 10.0}}, across},
+      {{{0x1p-24, 10.0, 10.0}, {0.0, 0x1p-26, 2.5}}, inside},
+  };
+  for (const auto &[cell, want] : frames) {
+    INFO("edges " << cell.edge[0] << ' ' << cell.edge[1] << ' ' << cell.edge[2] << ", tilt "
+                  << cell.tilt[2]);
+    const Cloud cloud = cloudOf(cell, points);
+    CHECK_THROWS_AS(linkcellRows(cloud, rc, kPeriodic), linkcell::Error);
+    for (const Run &run : kRuns) {
+      const Setting setting(run);
+      INFO("threads " << run.threads << ", vector kernels " << run.simd);
+      checkWalks(cloud, rc, want);
+      if (run.simd) {
+        checkLists(cloud, rc, want);
+      }
+    }
+    checkSkin(cloud, rc, want);
+  }
+}
+
+TEST_CASE("a cutoff past half the diagonal of a cell takes every pair", "[exact_cutoff]") {
+  constexpr int kPoints = 24;
+  std::mt19937_64 rng(35);
+  std::uniform_real_distribution<double> unit(-3.0, 3.0);
+  for (const Cell &cell : {Cell{{1.0, 1.0, 1.0}}, Cell{{1.0, 1.25, 0.75}, {0.5, -0.25, 0.375}},
+                           Cell{{1.0e17, 1.0, 1.0}}, Cell{{0x1p-40, 1.0, 1.0}, {0.0, 0.0, 0.5}}}) {
+    INFO("edge " << cell.edge[0] << ", tilt " << cell.tilt[2]);
+    // The first two are as far apart as two points at right angles can be.
+    std::vector<Vec> points = {
+        {0.0, 0.0, 0.0}, {0.5 * cell.edge[0], 0.5 * cell.edge[1], 0.5 * cell.edge[2]}};
+    while (points.size() < static_cast<std::size_t>(kPoints)) {
+      points.push_back(
+          {unit(rng) * cell.edge[0], unit(rng) * cell.edge[1], unit(rng) * cell.edge[2]});
+    }
+    const Cloud cloud = cloudOf(cell, points);
+    Rows every(points.size());
+    for (int i = 0; i < kPoints; ++i) {
+      for (int j = 0; j < kPoints; ++j) {
+        if (j != i) {
+          every[static_cast<std::size_t>(i)].push_back(j);
+        }
+      }
+    }
+    const double half = 0.5 * std::hypot(cell.edge[0], cell.edge[1], cell.edge[2]);
+    for (const double times : {1.0 + 0x1p-40, 2.0, 150.0, 1.0e6, 1.0e150}) {
+      const double rc = times * half;
+      INFO("cutoff " << rc);
+      for (const Run &run : kRuns) {
+        const Setting setting(run);
+        INFO("threads " << run.threads << ", vector kernels " << run.simd);
+        checkWalks(cloud, rc, every);
+        if (run.simd) {
+          checkLists(cloud, rc, every);
+        }
+      }
+      checkSkin(cloud, rc, every);
+    }
+  }
+
+  // Half the diagonal of a cube, rounded either way. Two points are that far
+  // apart, so the exact test decides.
+  const Cloud corner = cloudOf({{1.0, 1.0, 1.0}}, {{0.0, 0.0, 0.0}, {0.5, 0.5, 0.5}});
+  const double half = std::sqrt(0.75);
+  for (const double rc : {down(half), half, up(half)}) {
+    checkEveryBuilder(corner, rc, exactRows(corner, rc));
+  }
+  CHECK(exactRows(corner, down(half)) == Rows(2));
+  CHECK(exactRows(corner, up(half)) == Rows{{1}, {0}});
+
+  // More pairs than a list has room for.
+  std::vector<Vec> crowd(65537, Vec{0.25, 0.5, 0.75});
+  const Cloud many = cloudOf({{1.0, 1.0, 1.0}}, crowd);
+  CHECK_THROWS_AS(nneigh::neighListO(2.0, many, 1), linkcell::Error);
+  CHECK_THROWS_AS(nneigh::halfNeighList(2.0, many, 1), linkcell::Error);
 }
 
 TEST_CASE("a cutoff over many thin edges takes the nearest image as computed", "[exact_cutoff]") {
