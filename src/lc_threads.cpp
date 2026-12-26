@@ -851,7 +851,6 @@ void applyPin(bool team) {
       }
     }
 #endif
-    gPinned = false;
     gApplied = true;
     return;
   }
@@ -865,36 +864,56 @@ void applyPin(bool team) {
   if (gParts == 1 && width < gPlanN) {
     return;
   }
-  const int use = std::min(width, gPlanN);
 #ifdef SEAMS_HAS_OPENMP
-  gSavedOmp = std::max(1, omp_get_max_threads());
-  if (use != gSavedOmp) {
+  const int use = std::min(width, gPlanN);
+  gSavedOmp = width;
+  if (use != width) {
     omp_set_num_threads(use);
     gRestoreOmp = true;
   }
 #endif
-  gUse = use;
-  if (team) {
+  lc_set_places(gPlan, gPlanN);
+  gApplied = true;
+}
+
+// Puts one worker on each cpu of the plan. The team is as wide as the
+// regions of the call: a narrower region ends the workers it does not need,
+// and restorePin, which runs on the pinned caller, would start them again on
+// the caller's cpu in every call.
+void pinWorkers() {
+  if (!gApplied || gPinned || gNarrow > 0) {
+    return;
+  }
+#ifdef SEAMS_HAS_OPENMP
+  const int width = std::max(1, omp_get_max_threads());
+#else
+  const int width = 1;
+#endif
+  // The load took cpus from a team that filled the mask. Like one beside a
+  // few busy threads, it keeps off the busy cpus unplaced.
+  if (gParts == 1 && width < gPlanN) {
+    return;
+  }
+  // A region of one thread leaves the workers of the last one alive, so both
+  // cpus of a slice of two stay taken.
+  gUse = std::min(gPlanN, std::max(2, width));
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel num_threads(gUse)
 #endif
-    {
+  {
 #ifdef SEAMS_HAS_OPENMP
-      const int tid = omp_get_thread_num();
+    const int tid = omp_get_thread_num();
 #else
-      const int tid = 0;
+    const int tid = 0;
 #endif
-      if (tid < kMaxCpu && sched_getaffinity(0, sizeof(gSaved[tid]), &gSaved[tid]) == 0) {
-        cpu_set_t one;
-        CPU_ZERO(&one);
-        CPU_SET(gPlan[tid % gPlanN], &one);
-        sched_setaffinity(0, sizeof(one), &one);
-      }
+    if (tid < kMaxCpu && sched_getaffinity(0, sizeof(gSaved[tid]), &gSaved[tid]) == 0) {
+      cpu_set_t one;
+      CPU_ZERO(&one);
+      CPU_SET(gPlan[tid % gPlanN], &one);
+      sched_setaffinity(0, sizeof(one), &one);
     }
   }
-  lc_set_places(gPlan, gPlanN);
-  gPinned = team;
-  gApplied = true;
+  gPinned = true;
 }
 
 void restorePin() {
@@ -923,6 +942,7 @@ void restorePin() {
         sched_setaffinity(0, sizeof(gSaved[tid]), &gSaved[tid]);
       }
     }
+    gPinned = false;
   }
 #ifdef SEAMS_HAS_OPENMP
   if (gRestoreOmp) {
@@ -1070,7 +1090,13 @@ bool othersHoldHalf() {
   return others >= 0.0 && 2.0 * others >= static_cast<double>(ncpu);
 }
 
-PinSession::PinSession(bool team) : outer_(pinDepth()++ == 0) {
+PinSession::PinSession(bool team) : PinSession(team, Later{}) {
+  if (team) {
+    pin();
+  }
+}
+
+PinSession::PinSession(bool team, Later) : outer_(pinDepth()++ == 0) {
   if (outer_) {
     widenAffinity();
     bool idle = false;
@@ -1084,6 +1110,14 @@ PinSession::PinSession(bool team) : outer_(pinDepth()++ == 0) {
     (void)team;
 #endif
   }
+}
+
+void PinSession::pin() {
+#ifdef __linux__
+  if (outer_) {
+    pinWorkers();
+  }
+#endif
 }
 
 PinSession::~PinSession() {
