@@ -155,14 +155,45 @@ double projection(const LatticeVec &p, const LatticeVec &q) {
   return terms.value() / len2;
 }
 
-// Takes whole multiples of the shorter vectors off the longer ones until each
-// vector projects on every shorter one by at most half of that one. A step
-// starts only above that half by more than the projection can be off, so it
-// lowers the exact length. A quotient near 2^52 takes two rounds, because
-// the first is within 2^-47 of it. False when the squared length of a vector
-// is no normal double. No multiple of such a vector comes off the others here,
-// and Selling's reduction would take it off one at a time.
+// 1 or -1 when x less that multiple of r is shorter than x, which is
+// 2 |x . r| > |r|^2, and 0 when neither is.
+double shortening(const ExactVec &x, const LatticeVec &r) {
+  for (const double f : {1.0, -1.0}) {
+    ProductTerms terms;
+    terms.add(2.0 * f, x, r);
+    terms.add(-1.0, r, r);
+    if (terms.sign() > 0) {
+      return f;
+    }
+  }
+  return 0.0;
+}
+
+// The multiple of q to take off p: the whole number nearest to the projection
+// of p on q, and zero only when neither p - q nor p + q is shorter than p.
+double wholeMultiple(const LatticeVec &p, const LatticeVec &q) {
+  const double t = projection(p, q);
+  if (std::abs(t) > 0.5 + 0x1p-40) {
+    return roundAway(t);
+  }
+  return std::abs(t) < 0.5 - 0x1p-40 ? 0.0 : shortening(p, q);
+}
+
+// Takes whole multiples of the three vectors off each other until no sum or
+// difference of two of them is shorter than either. Each step lowers the exact
+// length of a vector. A quotient near 2^52 takes two rounds, because the first
+// is within 2^-47 of it.
+//
+// That leaves Selling's reduction a few steps, which a tolerance here would
+// not: three vectors at 120 degrees can add up to one that is shorter than the
+// tolerance, and Selling's reduction takes it off the others one at a time.
+//
+// False when the squared length of a vector is no normal double. No multiple of
+// such a vector would come off the others here either.
 bool reducePairs(const Vec3 (&cell)[3], LatticeVec (&v)[4]) {
+  // The longer vector of a pair first. The other way round is for two lengths
+  // that rounding puts in the wrong order.
+  constexpr int kPairs[6][2] = {{1, 0}, {2, 1}, {2, 0}, {0, 1}, {1, 2}, {0, 2}};
   for (bool changed = true; changed;) {
     changed = false;
     for (int i = 1; i < 3; i++) {
@@ -173,13 +204,9 @@ bool reducePairs(const Vec3 (&cell)[3], LatticeVec (&v)[4]) {
     if (!(n2(v[0].v) >= std::numeric_limits<double>::min())) {
       return false;
     }
-    for (int i = 1; i < 3; i++) {
-      for (int j = i - 1; j >= 0; j--) {
-        const double t = projection(v[i], v[j]);
-        if (!(std::abs(t) > 0.5 + 0x1p-40)) {
-          continue;
-        }
-        const double q = roundAway(t);
+    for (const auto &[i, j] : kPairs) {
+      const double q = wholeMultiple(v[i], v[j]);
+      if (q != 0.0) {
         // A product past 2^53 rounds, and the difference is then past 2^52,
         // which latticeVec refuses.
         v[i] = latticeVec(cell, {v[i].n[0] - q * v[j].n[0], v[i].n[1] - q * v[j].n[1],
@@ -544,21 +571,6 @@ Obtuse finish(const Vec3 (&cell)[3], const LatticeVec (&v)[4]) {
   return o;
 }
 
-// 1 or -1 when x less that multiple of the relevant vector r is shorter than
-// x, which is 2 |x . r| > |r|^2, and 0 when neither is.
-double shortening(const Obtuse &s, const Vec3 (&cell)[3], const ExactVec &x, int k) {
-  const LatticeVec r = latticeVec(cell, {s.relCoef[0][k], s.relCoef[1][k], s.relCoef[2][k]});
-  for (const double f : {1.0, -1.0}) {
-    ProductTerms terms;
-    terms.add(2.0 * f, x, r);
-    terms.add(-1.0, r, r);
-    if (terms.sign() > 0) {
-      return f;
-    }
-  }
-  return 0.0;
-}
-
 } // namespace
 
 Obtuse obtuseSuperbasis(Vec3 a, Vec3 b, Vec3 c) {
@@ -636,7 +648,10 @@ Vec3 refine(const Obtuse &s, Vec3 w, double n[3]) {
         continue;
       }
       // A gain above its error leaves no doubt about the sign of x . r.
-      const double f = gain > error ? (p.value > 0.0L ? 1.0 : -1.0) : shortening(s, cell, x, k);
+      const double f =
+          gain > error
+              ? (p.value > 0.0L ? 1.0 : -1.0)
+              : shortening(x, latticeVec(cell, {s.relCoef[0][k], s.relCoef[1][k], s.relCoef[2][k]}));
       if (f != 0.0) {
         most = gain;
         at = k;

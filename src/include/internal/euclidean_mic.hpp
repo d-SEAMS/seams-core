@@ -40,9 +40,10 @@
 // replay. The non-cancelling wrap descent does not reference that test or
 // the Babai and recertify fallbacks; both sit in a separate call reached
 // after the keep check. No other loop has an iteration cap: every step of the
-// reduction and of refine lowers an exact squared length, and a lattice has
-// finitely many vectors below any length. Non-finite values, singular cells,
-// and lattice coefficients at or above 2^52 throw mic::RangeError without
+// reduction and of refine lowers an exact squared length, and the reduction
+// takes whole multiples of a vector off in one step, so it has some tens of
+// steps where the edges are 2^52 apart. Non-finite values, singular cells, and
+// lattice coefficients at or above 2^52 throw mic::RangeError without
 // poisoning the per-thread basis cache.
 //
 // How far from the minimum a result can be. The Smith ball, the certified
