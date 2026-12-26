@@ -1,3 +1,5 @@
+#include "fresh_temp.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -529,8 +531,7 @@ TEST_CASE("rdf2Danalysis_AA runs without error for single frame", "[rdf2d]") {
   auto cloud = makeRdfCloud(8, 20.0);
   cloud.currentFrame = 1;
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_rdf2d/").string();
-  fs::create_directories(tmpPath);
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
 
   std::vector<double> rdfValues;
   double cutoff = 5.0;
@@ -545,9 +546,6 @@ TEST_CASE("rdf2Danalysis_AA runs without error for single frame", "[rdf2d]") {
 
   // Check that RDF file was written
   REQUIRE(fs::exists(tmpPath + "topoMonolayer/rdf.dat"));
-
-  // Cleanup
-  std::error_code _ec_; fs::remove_all(tmpPath, _ec_);
 }
 
 TEST_CASE("sampleRDF_AA refines x-elongated tilted pairs against brute force",

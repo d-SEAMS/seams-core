@@ -1,3 +1,5 @@
+#include "fresh_temp.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -21,10 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
-#include <filesystem>
 #include <vector>
-
-namespace fs = std::filesystem;
 
 // Read the mW cubic trajectory (single atom type, ideal for bulk ice analysis)
 static molSys::PointCloud<molSys::Point<double>, double>
@@ -58,15 +57,13 @@ TEST_CASE("topoBulkCriteria finds cages in mW cubic ice", "[bulkTUM]") {
   int numHC = 0, numDDC = 0;
   std::vector<ring::strucType> ringType;
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_topobulkcrit/").string();
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
 
   auto cageList = tum3::topoBulkCriteria(tmpPath, rings, nList, yCloud, 1,
                                           numHC, numDDC, ringType);
 
   // mW cubic ice should have DDC cages
   REQUIRE((numHC + numDDC) > 0);
-
-  std::error_code _ec_; fs::remove_all(tmpPath, _ec_);
 }
 
 TEST_CASE("topoUnitMatchingBulk runs full TUM pipeline on mW cubic",
@@ -78,13 +75,11 @@ TEST_CASE("topoUnitMatchingBulk runs full TUM pipeline on mW cubic",
   nList = nneigh::neighbourListByIndex(yCloud, nList);
   auto rings = primitive::ringNetwork(nList, 7);
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_tum_full/").string();
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
 
   int ret = tum3::topoUnitMatchingBulk(tmpPath, rings, nList, yCloud, 1, false,
                                          true, "../templates");
   REQUIRE(ret == 0);
-
-  std::error_code _ec_; fs::remove_all(tmpPath, _ec_);
 }
 
 TEST_CASE("topoUnitMatchingBulk with clustering enabled on mW cubic",
@@ -96,14 +91,12 @@ TEST_CASE("topoUnitMatchingBulk with clustering enabled on mW cubic",
   nList = nneigh::neighbourListByIndex(yCloud, nList);
   auto rings = primitive::ringNetwork(nList, 7);
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_tum_cluster/").string();
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
 
   // printClusters=true exercises clusterCages
   int ret = tum3::topoUnitMatchingBulk(tmpPath, rings, nList, yCloud, 1, true,
                                          true, "../templates");
   REQUIRE(ret == 0);
-
-  std::error_code _ec_; fs::remove_all(tmpPath, _ec_);
 }
 
 TEST_CASE("topoUnitMatchingBulk with onlyTetrahedral=false on mW cubic",
@@ -115,14 +108,12 @@ TEST_CASE("topoUnitMatchingBulk with onlyTetrahedral=false on mW cubic",
   nList = nneigh::neighbourListByIndex(yCloud, nList);
   auto rings = primitive::ringNetwork(nList, 7);
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_tum_nonttet/").string();
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
 
   // onlyTetrahedral=false exercises the 5-membered ring (PNC) path
   int ret = tum3::topoUnitMatchingBulk(tmpPath, rings, nList, yCloud, 1, false,
                                          false, "../templates");
   REQUIRE(ret == 0);
-
-  std::error_code _ec_; fs::remove_all(tmpPath, _ec_);
 }
 
 TEST_CASE("shapeMatchHC computes RMSD for a known HC cage", "[bulkTUM]") {
@@ -327,13 +318,10 @@ TEST_CASE("clusterCages accepts zero cages", "[bulkTUM]") {
   pt.type = 1;
   pt.atomID = 1;
   yCloud.pts.push_back(pt);
-  std::string tmpPath =
-      fs::temp_directory_path().append("dseams_test_tum_noring/").string();
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
   std::vector<std::vector<int>> rings;
   std::vector<cage::Cage> cageList;
   REQUIRE(tum3::clusterCages(yCloud, tmpPath, rings, cageList, 0, 0) == 0);
-  std::error_code ec;
-  fs::remove_all(tmpPath, ec);
 }
 
 TEST_CASE("updateRMSDatom ignores a failed Horn sentinel", "[bulkTUM]") {
