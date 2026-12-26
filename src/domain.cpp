@@ -1,6 +1,7 @@
 #include <domain.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -61,7 +62,6 @@ struct CountCut {
 };
 
 CountCut gCount;
-bool gForceBlock = false;
 // 0 chooses from the measured block loads, 1 is the block cut, 2 is the cell cut.
 int gCutMode = 0;
 
@@ -289,6 +289,8 @@ std::uint64_t hilbertKey(std::uint32_t x, std::uint32_t y, std::uint32_t z,
   return key;
 }
 
+namespace {
+
 // Factor nRanks into (nx, ny, nz). The product of owned/covered along each
 // axis is the owned fraction of a uniform box; the most compact block wins
 // a tie, which is the cut with the least surface.
@@ -360,67 +362,150 @@ double fracGap(double f, double a, double b) {
   return std::min(x - width, 1.0 - x);
 }
 
-double blockDist2(const double s[3], const int blk[3], const int n[3],
-                  const double w[3]) {
-  double sum = 0.0;
-  for (int k = 0; k < 3; k++) {
-    const double a = static_cast<double>(blk[k]) / n[k];
-    const double b = static_cast<double>(blk[k] + 1) / n[k];
-    const double gap = fracGap(s[k], a, b) * w[k];
-    sum += gap * gap;
+//! More than the rounding of a distance from a face of the cell. An atom can be
+//! stored many cells away from the origin, and the tilts add to its distance.
+double roundingReach(const Cloud &cloud, const gen::FracBox &box) {
+  double far = std::max({box.lx, box.ly, box.lz});
+  for (const auto &p : cloud.pts) {
+    far = std::max({far, std::fabs(p.x - box.ox), std::fabs(p.y - box.oy),
+                    std::fabs(p.z - box.oz)});
   }
-  return sum;
+  const double tilt = (1.0 + std::fabs(box.xy) / box.ly) *
+                      (1.0 + (std::fabs(box.xz) + std::fabs(box.yz)) / box.lz);
+  return 1.0e-14 * far * tilt;
 }
 
-Share decompose(const Cloud &cloud, int rank, int nRanks, double halo) {
+//! Largest sum of the squared distances from the three planes at a corner of
+//! the cell, over the squared length that they are parts of. The planes across
+//! a, b and c have the normals (1, -b, d), (0, 1, -c) and (0, 0, 1), and the
+//! number is at most the largest row sum of the cosines between them.
+double skewOf(const gen::FracBox &box) {
+  const double b = box.xy / box.ly;
+  const double c = box.yz / box.lz;
+  const double d = b * c - box.xz / box.lz;
+  const double first = box.wx / box.lx;
+  const double second = box.wy / box.ly;
+  const double ab = std::fabs(b + c * d) * first * second;
+  const double ac = std::fabs(d) * first;
+  const double bc = std::fabs(c) * second;
+  const double skew = 1.0 + std::max({ab + ac, ab + bc, ac + bc});
+  return skew <= 3.0 ? skew : 3.0;
+}
+
+// The cell in equal blocks along its three vectors, one block for each rank.
+//
+// A gap between fractions times the separation of two faces is a distance from
+// the plane of a face. An atom within the reach of a block is within the reach
+// of all three planes. Where they meet at right angles the squares of these
+// distances add up to the square of the distance from the block. At an obtuse
+// edge both planes are far from an atom that is close to the edge, and the sum
+// is larger by up to skewOf(). So the atoms within the reach are among those
+// that pass both tests, and at right angles they are exactly those.
+class Blocks {
+public:
+  struct Block {
+    double low[3];
+    double high[3];
+  };
+
+  //! Blocks that suit a halo of @a gridHalo. A negative @a reach holds no atom.
+  Blocks(const Cloud &cloud, int nRanks, double gridHalo, double reach)
+      : box_(gen::makeFracBox(cloud)), width_{box_.wx, box_.wy, box_.wz},
+        grid_(chooseGrid(nRanks, width_, gridHalo)) {
+    if (box_.ok && reach >= 0.0) {
+      reach_ = reach + roundingReach(cloud, box_);
+      sumBound_ = skewOf(box_) * reach_ * reach_;
+    }
+  }
+
+  //! False for a frame without a periodic cell, which has no blocks
+  bool ok() const { return box_.ok; }
+
+  Block block(int rank) const {
+    int at[3];
+    blockAt(rank, grid_.n, at);
+    Block out{};
+    for (int k = 0; k < 3; k++) {
+      out.low[k] = static_cast<double>(at[k]) / grid_.n[k];
+      out.high[k] = static_cast<double>(at[k] + 1) / grid_.n[k];
+    }
+    return out;
+  }
+
+  std::array<double, 3> fractions(const molSys::Point<double> &p) const {
+    const double c = (p.z - box_.oz) / box_.lz;
+    const double b = (p.y - box_.oy - box_.yz * c) / box_.ly;
+    const double a = (p.x - box_.ox - box_.xy * b - box_.xz * c) / box_.lx;
+    return {a, b, c};
+  }
+
+  int owner(const std::array<double, 3> &s) const {
+    return cellAlong(s[0], grid_.n[0]) +
+           grid_.n[0] * (cellAlong(s[1], grid_.n[1]) + grid_.n[1] * cellAlong(s[2], grid_.n[2]));
+  }
+
+  bool within(const Block &block, const std::array<double, 3> &s) const {
+    double sum = 0.0;
+    for (std::size_t k = 0; k < 3; k++) {
+      const double gap = fracGap(s[k], block.low[k], block.high[k]) * width_[k];
+      if (!(gap <= reach_)) {
+        return false;
+      }
+      sum += gap * gap;
+    }
+    return sum <= sumBound_;
+  }
+
+private:
+  gen::FracBox box_;
+  double width_[3];
+  BlockGrid grid_;
+  double reach_ = -1.0;
+  double sumBound_ = -1.0;
+};
+
+//! The atoms in the block of @a rank and those within @a reach of it. The blocks
+//! suit a halo of @a gridHalo. Rank 0 owns the whole of a frame that has no
+//! periodic cell to divide.
+Share shareWithin(const Cloud &cloud, int rank, int nRanks, double gridHalo, double reach) {
   Share share;
-  const int nAtoms = static_cast<int>(cloud.pts.size());
   if (rank < 0 || rank >= std::max(nRanks, 1)) {
     return share;
   }
-  const gen::FracBox b = gen::makeFracBox(cloud);
-  if (nRanks <= 1 || nAtoms == 0 || !b.ok) {
+  const Blocks blocks(cloud, nRanks, gridHalo, reach > 0.0 ? reach : -1.0);
+  if (nRanks <= 1 || !blocks.ok()) {
     if (rank == 0) {
-      share.local.resize(static_cast<std::size_t>(nAtoms));
+      share.local.resize(cloud.pts.size());
       std::iota(share.local.begin(), share.local.end(), 0);
-      share.owned.assign(static_cast<std::size_t>(nAtoms), 1);
-      share.owner.assign(static_cast<std::size_t>(nAtoms), 0);
+      share.owned.assign(cloud.pts.size(), 1);
+      share.owner.assign(cloud.pts.size(), 0);
     }
     return share;
   }
-
-  const bool ortho = b.xy == 0.0 && b.xz == 0.0 && b.yz == 0.0;
-  if (!gForceBlock && ortho && cloud.box.size() == 3 &&
-      buildCountCut(cloud, halo, nRanks)) {
-    Share cut;
-    if (shareFromAssign(cloud, rank, gCount.assign, cut)) {
-      return cut;
-    }
-  }
-  const double w[3] = {b.wx, b.wy, b.wz};
-  const BlockGrid grid = chooseGrid(nRanks, w, halo);
-  int mineBlk[3];
-  blockAt(rank, grid.n, mineBlk);
-  const double halo2 = halo > 0.0 ? halo * halo : -1.0;
-
+  const Blocks::Block mine = blocks.block(rank);
+  const int nAtoms = static_cast<int>(cloud.pts.size());
   for (int i = 0; i < nAtoms; i++) {
-    const auto &p = cloud.pts[static_cast<std::size_t>(i)];
-    const double sz = (p.z - b.oz) / b.lz;
-    const double sy = (p.y - b.oy - b.yz * sz) / b.ly;
-    const double sx = (p.x - b.ox - b.xy * sy - b.xz * sz) / b.lx;
-    const double s[3] = {sx, sy, sz};
-    const int ix = cellAlong(sx, grid.n[0]);
-    const int iy = cellAlong(sy, grid.n[1]);
-    const int iz = cellAlong(sz, grid.n[2]);
-    const int owner = ix + grid.n[0] * (iy + grid.n[1] * iz);
+    const auto s = blocks.fractions(cloud.pts[static_cast<std::size_t>(i)]);
+    const int owner = blocks.owner(s);
     const bool owns = owner == rank;
-    if (owns || (halo2 >= 0.0 && blockDist2(s, mineBlk, grid.n, w) <= halo2)) {
+    if (owns || blocks.within(mine, s)) {
       share.local.push_back(i);
       share.owned.push_back(owns ? 1 : 0);
       share.owner.push_back(owner);
     }
   }
   return share;
+}
+
+} // namespace
+
+Share decompose(const Cloud &cloud, int rank, int nRanks, double halo) {
+  Share share;
+  if (nRanks > 1 && rank >= 0 && rank < nRanks && buildCountCut(cloud, halo, nRanks) &&
+      shareFromAssign(cloud, rank, gCount.assign, share)) {
+    return share;
+  }
+  return shareWithin(cloud, rank, nRanks, halo, halo);
 }
 
 void markSources(const Cloud &cloud, const Share &share, double inner,
@@ -455,25 +540,11 @@ void markSources(const Cloud &cloud, const Share &share, double inner,
   if (!sawOwned) {
     return;
   }
-  const gen::FracBox box = gen::makeFracBox(cloud);
-  const double w[3] = {box.wx, box.wy, box.wz};
-  const BlockGrid grid = chooseGrid(nRanks, w, inner);
-  int blk[3];
-  blockAt(rank, grid.n, blk);
-  const double inner2 = inner * inner;
+  const Blocks blocks(cloud, nRanks, inner, inner);
+  const Blocks::Block mine = blocks.block(rank);
   for (std::size_t k = 0; k < share.local.size(); k++) {
-    if (share.owned[k]) {
-      source[k] = 1;
-      continue;
-    }
     const auto &p = cloud.pts[static_cast<std::size_t>(share.local[k])];
-    const double sz = (p.z - box.oz) / box.lz;
-    const double sy = (p.y - box.oy - box.yz * sz) / box.ly;
-    const double sx = (p.x - box.ox - box.xy * sy - box.xz * sz) / box.lx;
-    const double s[3] = {sx, sy, sz};
-    if (blockDist2(s, blk, grid.n, w) <= inner2) {
-      source[k] = 1;
-    }
+    source[k] = (share.owned[k] || blocks.within(mine, blocks.fractions(p))) ? 1 : 0;
   }
 }
 
@@ -738,42 +809,6 @@ const std::vector<std::vector<int>> &ringsOf(const Cloud &local, double cutoff,
 } // namespace
 
 RingPhases lastRingPhases() { return gRingPhases; }
-
-Share shareWithin(const Cloud &cloud, int rank, int nRanks, double gridHalo,
-                  double reach) {
-  Share share;
-  const int nAtoms = static_cast<int>(cloud.pts.size());
-  if (rank < 0 || rank >= std::max(nRanks, 1) || nAtoms == 0) {
-    return share;
-  }
-  const gen::FracBox b = gen::makeFracBox(cloud);
-  if (!b.ok) {
-    return share;
-  }
-  const double w[3] = {b.wx, b.wy, b.wz};
-  const BlockGrid grid = chooseGrid(nRanks, w, gridHalo);
-  int mineBlk[3];
-  blockAt(rank, grid.n, mineBlk);
-  const double reach2 = reach > 0.0 ? reach * reach : -1.0;
-  for (int i = 0; i < nAtoms; i++) {
-    const auto &p = cloud.pts[static_cast<std::size_t>(i)];
-    const double sz = (p.z - b.oz) / b.lz;
-    const double sy = (p.y - b.oy - b.yz * sz) / b.ly;
-    const double sx = (p.x - b.ox - b.xy * sy - b.xz * sz) / b.lx;
-    const double s[3] = {sx, sy, sz};
-    const int ix = cellAlong(sx, grid.n[0]);
-    const int iy = cellAlong(sy, grid.n[1]);
-    const int iz = cellAlong(sz, grid.n[2]);
-    const int owner = ix + grid.n[0] * (iy + grid.n[1] * iz);
-    const bool owns = owner == rank;
-    if (owns || (reach2 >= 0.0 && blockDist2(s, mineBlk, grid.n, w) <= reach2)) {
-      share.local.push_back(i);
-      share.owned.push_back(owns ? 1 : 0);
-      share.owner.push_back(owner);
-    }
-  }
-  return share;
-}
 
 namespace {
 //! Largest ring size through each local atom, 1 through none
@@ -1128,37 +1163,22 @@ double assignmentLoad(const std::vector<std::uint64_t> &weight, const std::vecto
 // ghosts/local on the rank with the thickest skin. The same count the
 // bench reports as the halo fraction.
 double blockGhostFraction(const Cloud &cloud, int nRanks, double halo) {
-  const gen::FracBox box = gen::makeFracBox(cloud);
-  if (!box.ok || nRanks <= 1 || !(halo > 0.0)) {
+  const Blocks blocks(cloud, nRanks, halo, halo);
+  if (!blocks.ok() || nRanks <= 1 || !(halo > 0.0)) {
     return 0.0;
   }
-  const double wlen[3] = {box.wx, box.wy, box.wz};
-  const BlockGrid grid = chooseGrid(nRanks, wlen, halo);
-  const double halo2 = halo * halo;
-  std::vector<int> blocks(static_cast<std::size_t>(nRanks) * 3, 0);
+  std::vector<Blocks::Block> block;
   for (int rank = 0; rank < nRanks; rank++) {
-    blockAt(rank, grid.n, blocks.data() + static_cast<std::ptrdiff_t>(rank * 3));
+    block.push_back(blocks.block(rank));
   }
   std::vector<int> owned(static_cast<std::size_t>(nRanks), 0);
   std::vector<int> ghost(static_cast<std::size_t>(nRanks), 0);
-  for (int i = 0; i < cloud.nop; i++) {
-    const auto &p = cloud.pts[static_cast<std::size_t>(i)];
-    const double sz = (p.z - box.oz) / box.lz;
-    const double sy = (p.y - box.oy - box.yz * sz) / box.ly;
-    const double sx = (p.x - box.ox - box.xy * sy - box.xz * sz) / box.lx;
-    const double s[3] = {sx, sy, sz};
-    const int owner = cellAlong(sx, grid.n[0]) +
-                      grid.n[0] * (cellAlong(sy, grid.n[1]) + grid.n[1] * cellAlong(sz, grid.n[2]));
-    if (owner < 0 || owner >= nRanks) {
-      continue;
-    }
+  for (const auto &p : cloud.pts) {
+    const auto s = blocks.fractions(p);
+    const int owner = blocks.owner(s);
     owned[static_cast<std::size_t>(owner)]++;
     for (int rank = 0; rank < nRanks; rank++) {
-      if (rank == owner) {
-        continue;
-      }
-      if (blockDist2(s, blocks.data() + static_cast<std::ptrdiff_t>(rank * 3), grid.n, wlen) <=
-          halo2) {
+      if (rank != owner && blocks.within(block[static_cast<std::size_t>(rank)], s)) {
         ghost[static_cast<std::size_t>(rank)]++;
       }
     }
@@ -1329,9 +1349,7 @@ Work &gatherWork(const Cloud &cloud, double halo, MPI_Comm comm, int workTag) {
       usedCut = shareFromAssign(cloud, rank, assign, work.share);
     }
     if (!usedCut) {
-      gForceBlock = true;
-      work.share = decompose(cloud, rank, nRanks, halo);
-      gForceBlock = false;
+      work.share = shareWithin(cloud, rank, nRanks, halo, halo);
     }
     int nOwned = 0;
     for (const char flag : work.share.owned) {
@@ -1362,30 +1380,18 @@ Work &gatherWork(const Cloud &cloud, double halo, MPI_Comm comm, int workTag) {
       const std::vector<int> &assign =
           weighted ? gMeasured[workTag].assign : gCount.assign;
       linkcellSends(cloud, work.share, assign, cache.nbrs, cache.sendAt);
-    } else
-    {
-    const gen::FracBox box = gen::makeFracBox(cloud);
-    const double w[3] = {box.wx, box.wy, box.wz};
-    const BlockGrid grid = chooseGrid(nRanks, w, halo);
-    const double halo2 = halo > 0.0 ? halo * halo : -1.0;
-    cache.sendAt.assign(static_cast<std::size_t>(cachedDegree), {});
-    for (std::size_t k = 0; k < work.share.local.size(); k++) {
-      if (!work.share.owned[k]) {
-        continue;
-      }
-      const auto &p = cloud.pts[static_cast<std::size_t>(work.share.local[k])];
-      const double sz = (p.z - box.oz) / box.lz;
-      const double sy = (p.y - box.oy - box.yz * sz) / box.ly;
-      const double sx = (p.x - box.ox - box.xy * sy - box.xz * sz) / box.lx;
-      const double s[3] = {sx, sy, sz};
+    } else {
+      const Blocks blocks(cloud, nRanks, halo, halo > 0.0 ? halo : -1.0);
+      cache.sendAt.assign(static_cast<std::size_t>(cachedDegree), {});
       for (int sidx = 0; sidx < cachedDegree; sidx++) {
-        int blk[3];
-        blockAt(cache.nbrs[static_cast<std::size_t>(sidx)], grid.n, blk);
-        if (halo2 >= 0.0 && blockDist2(s, blk, grid.n, w) <= halo2) {
-          cache.sendAt[static_cast<std::size_t>(sidx)].push_back(static_cast<int>(k));
+        const Blocks::Block theirs = blocks.block(cache.nbrs[static_cast<std::size_t>(sidx)]);
+        for (std::size_t k = 0; k < work.share.local.size(); k++) {
+          const auto &p = cloud.pts[static_cast<std::size_t>(work.share.local[k])];
+          if (work.share.owned[k] && blocks.within(theirs, blocks.fractions(p))) {
+            cache.sendAt[static_cast<std::size_t>(sidx)].push_back(static_cast<int>(k));
+          }
         }
       }
-    }
     }
     gPlan.nRanks = nRanks;
     gPlan.degree = cachedDegree;
@@ -1798,22 +1804,6 @@ double takeValueCommMs() {
   return ms;
 }
 
-namespace {
-
-int ownerOfFrame(const Cloud &cloud, int frame, const BlockGrid &grid) {
-  const gen::FracBox b = gen::makeFracBox(cloud);
-  const auto &p = cloud.pts[static_cast<std::size_t>(frame)];
-  const double sz = (p.z - b.oz) / b.lz;
-  const double sy = (p.y - b.oy - b.yz * sz) / b.ly;
-  const double sx = (p.x - b.ox - b.xy * sy - b.xz * sz) / b.lx;
-  const int ix = cellAlong(sx, grid.n[0]);
-  const int iy = cellAlong(sy, grid.n[1]);
-  const int iz = cellAlong(sz, grid.n[2]);
-  return ix + grid.n[0] * (iy + grid.n[1] * iz);
-}
-
-} // namespace
-
 void captureLocalWork(int workTag, const double *perLocal, int nLocal, MPI_Comm comm) {
   if (workTag <= 0 || workTag >= 5 || perLocal == nullptr || comm == MPI_COMM_NULL) {
     return;
@@ -1961,13 +1951,12 @@ RingSummary reduceRings(const Cloud &cloud, double cutoff, int maxDepth,
       }
     }
   }
-  const gen::FracBox box = gen::makeFracBox(cloud);
-  const double w[3] = {box.wx, box.wy, box.wz};
-  const BlockGrid grid = chooseGrid(nRanks, w, cutoff);
+  const Blocks blocks(cloud, nRanks, cutoff, -1.0);
   std::vector<int> owner(static_cast<std::size_t>(std::max(nAtoms, 0)), 0);
-  if (nRanks > 1 && box.ok) {
+  if (nRanks > 1 && blocks.ok()) {
     for (int i = 0; i < nAtoms; i++) {
-      owner[static_cast<std::size_t>(i)] = ownerOfFrame(cloud, i, grid);
+      const auto &p = cloud.pts[static_cast<std::size_t>(i)];
+      owner[static_cast<std::size_t>(i)] = blocks.owner(blocks.fractions(p));
     }
   }
   std::vector<int> sendCount(static_cast<std::size_t>(std::max(nRanks, 1)), 0);

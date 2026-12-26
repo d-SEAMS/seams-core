@@ -11,9 +11,11 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <random>
 #include <thread>
 #include <vector>
 
@@ -62,6 +64,16 @@ int missingFromShare(const Cloud &frame, const seams::domain::Share &share, doub
   }
   return missing;
 }
+
+// Numbers in [0, 1), the same ones with every standard library
+class Draw {
+public:
+  explicit Draw(unsigned seed) : rng_(seed) {}
+  double operator()() { return static_cast<double>(rng_()) * 0x1p-32; }
+
+private:
+  std::mt19937 rng_;
+};
 
 } // namespace
 
@@ -158,6 +170,71 @@ TEST_CASE("A share follows atoms that only changed signs", "[domain]") {
         REQUIRE(missingFromShare(*frame, share, halo) == 0);
       }
     }
+  }
+}
+
+TEST_CASE("Blocks of a tilted cell reach across their oblique edges", "[domain]") {
+  // Eight blocks meet at the halves of the edges. One atom of a pair stands
+  // next to a line where two faces of a block meet, the other one just within
+  // the halo in any direction. Two faces that meet at an obtuse angle are both
+  // far from an atom that is close to their common line.
+  const double edge = 32.0;
+  const double halo = 4.0;
+  const int nRanks = 8;
+  for (const auto &tilt : {std::array<double, 3>{16.0, 0.0, 0.0},
+                           std::array<double, 3>{-16.0, 0.0, 0.0},
+                           std::array<double, 3>{10.0, -12.0, 14.0}}) {
+    INFO("tilts " << tilt[0] << " " << tilt[1] << " " << tilt[2]);
+    auto frame = tiltedFrame(0, edge, tilt[0], tilt[1], tilt[2], 0);
+    Draw draw(9);
+    const auto add = [&](double x, double y, double z) {
+      molSys::Point<double> p;
+      p.x = x;
+      p.y = y;
+      p.z = z;
+      p.type = 1;
+      p.atomID = ++frame.nop;
+      p.molID = p.atomID;
+      frame.idIndexMap[p.atomID] = frame.nop - 1;
+      frame.pts.push_back(p);
+    };
+    for (int pair = 0; pair < 600; pair++) {
+      double s[3] = {0.0, 0.0, 0.0};
+      s[pair % 3] = draw();
+      s[(pair + 1) % 3] = 0.5 * (pair / 3 % 2) + 0.01 * (draw() - 0.5);
+      s[(pair + 2) % 3] = 0.5 * (pair / 6 % 2) + 0.01 * (draw() - 0.5);
+      const double x = edge * s[0] + tilt[0] * s[1] + tilt[1] * s[2];
+      const double y = edge * s[1] + tilt[2] * s[2];
+      const double z = edge * s[2];
+      double d[3] = {0.0, 0.0, 0.0};
+      double norm = 0.0;
+      while (norm < 0.1 || norm > 1.0) {
+        norm = 0.0;
+        for (double &v : d) {
+          v = 2.0 * draw() - 1.0;
+          norm += v * v;
+        }
+      }
+      const double scale = 0.97 * halo / std::sqrt(norm);
+      add(x, y, z);
+      add(x + scale * d[0], y + scale * d[1], z + scale * d[2]);
+    }
+    std::vector<int> owner(frame.pts.size(), -1);
+    for (int rank = 0; rank < nRanks; rank++) {
+      const auto share = seams::domain::decompose(frame, rank, nRanks, halo);
+      REQUIRE(missingFromShare(frame, share, halo) == 0);
+      REQUIRE(share.local.size() < frame.pts.size());
+      for (std::size_t k = 0; k < share.local.size(); k++) {
+        if (share.owned[k]) {
+          owner[static_cast<std::size_t>(share.local[k])] = rank;
+        }
+      }
+    }
+    int crossing = 0;
+    for (std::size_t i = 0; i < owner.size(); i += 2) {
+      crossing += owner[i] != owner[i + 1];
+    }
+    REQUIRE(crossing > 300);
   }
 }
 
