@@ -1231,16 +1231,20 @@ if host_machine.system() != 'windows'
   test('fresh_temp', executable('test_fresh_temp', 'test_fresh_temp.cpp'))
 endif
 
-# The program defines opendir for the library it links, and forks its cases.
+# The programs define opendir, and the second one fopen, for the library they
+# link, and fork their cases.
 if host_machine.system() == 'linux' and openmp_found
-  test('placement_looks',
-    executable('test_placement_looks', 'test_placement_looks.cpp',
-      dependencies: [yds_dep, dependency('dl', required: false)],
-      cpp_args: _args,
-      link_args: _test_link_args,
-      include_directories: _incdirs,
-      build_rpath: _test_rpath),
-    env: _test_env)
+  foreach _placed : ['placement_looks', 'sibling_width']
+    test(_placed,
+      executable('test_' + _placed, 'test_' + _placed + '.cpp',
+        dependencies: [yds_dep, dependency('dl', required: false)],
+        cpp_args: _args,
+        link_args: _test_link_args,
+        include_directories: _incdirs,
+        build_rpath: _test_rpath),
+      env: _test_env,
+      timeout: 120)
+  endforeach
   # The runtime reads the binding when the program starts.
   _bound_env = _test_env
   _bound_env.set('OMP_NUM_THREADS', '2')
