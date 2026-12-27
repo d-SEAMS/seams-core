@@ -35,8 +35,9 @@ rust = ">=1.91.1"
 # pins itself to the rust version it was cut from.
 rust-src = ">=1.91.1"
 pytest = ">=8.0"
-# coverage-run passes --branch-coverage, which lcov 1.x does not know.
-lcov = ">=2.0"
+# coverage-run passes --branch-coverage, which lcov 1.x does not know, and
+# the filters in .lcovrc answer the consistency checks of 2.5.
+lcov = ">=2.5"
 libhwy = ">=1.3.0"
 chemfiles = ">=0.10"
 # Ozaki tests link libgmp and libmpfr.
