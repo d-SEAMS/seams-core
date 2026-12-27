@@ -1,1 +1,2 @@
-The Linux release script fetches the readcon-core commit named by its wrap.
+The Linux release build uses the subproject sources in the source archive.
+Cargo works offline from the vendored crates in that archive.
