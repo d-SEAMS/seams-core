@@ -141,6 +141,15 @@ jobs:
                 exit 1
               fi
             done
+            if [ "$ENGINE" = lammps ]; then
+              # The deck of extras/lammps with the plugin in place of a style
+              # compiled into LAMMPS. The phase test then reads its dump.
+              plugin=$PWD/build-e2e/engines/dseamsplugin.so
+              (cd extras/lammps && lmp -in in.dseams -log none -var plugin "$plugin")
+              export SEAMS_LAMMPS_DUMP=$PWD/extras/lammps/dump.chill
+              test -s "$SEAMS_LAMMPS_DUMP"
+              meson test -C build-e2e --print-errorlogs phase
+            fi
           '
 
   docs-engine-howtos:
