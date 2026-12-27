@@ -28,7 +28,7 @@ is `external pf/callback`.
 ```
 
 ```{literalinclude} ../../../extras/lammps/in.dseams
-:lines: 11-13
+:lines: 12-14
 ```
 
 ```{literalinclude} ../../../engines/lammps/run_hook.cpp
