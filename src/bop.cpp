@@ -2280,13 +2280,15 @@ int chill::chillPlusOvitoFromCsr(molSys::PointCloud<molSys::Point<double>, doubl
   const L3Arithmetic arithmetic;
   const chill::BondClassifier rule = chill::chillPlusRule();
   // Reused across calls. Every slot a later loop reads is written below.
+  // Each calling thread has its own arrays, and its team reaches them
+  // through these references.
   struct Scratch {
     std::vector<double> q;
     std::vector<double> qn;
     std::vector<int> chosen;
     std::vector<int> nkeep;
   };
-  static Scratch scratch;
+  thread_local Scratch scratch;
   auto &q = scratch.q;
   auto &qn = scratch.qn;
   auto &chosen = scratch.chosen;

@@ -4,10 +4,10 @@
  * Each of eight threads owns a handle holding its own jittered ice frame,
  * so every thread's q values differ. All threads start together and run
  * seams_q4q6_n, seams_ql (cutoff and mutual graphs, with the average),
- * seams_q6bar, seams_steinhardt and seams_chill_plus_n in a loop. Every result must match the
- * values that thread's frame gave on one thread, so scratch shared
- * between calls shows up as a mismatch, and under -Db_sanitize=thread as
- * a race.
+ * seams_q6bar, seams_steinhardt and seams_chill_plus_n with both rules in a
+ * loop. Every result must match the values that thread's frame gave on one
+ * thread, so scratch shared between calls shows up as a mismatch, and under
+ * -Db_sanitize=thread as a race.
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -35,6 +35,7 @@ struct job {
   double mean;
   int n_ice;
   int labels[NATOMS];
+  int ovito[NATOMS];
   long bad;
 };
 
@@ -145,6 +146,8 @@ static int run(struct job *out) {
   ok &= seams_steinhardt(out->sys, 3.5, 0, 8, out->s8, n, out->s8bar, n) == SEAMS_OK;
   ok &= seams_chill_plus_n(out->sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, SEAMS_CHILL_PUBLISHED,
                            out->labels, n, NULL) == SEAMS_OK;
+  ok &= seams_chill_plus_n(out->sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, SEAMS_CHILL_OVITO,
+                           out->ovito, n, NULL) == SEAMS_OK;
   return ok;
 }
 
@@ -177,6 +180,7 @@ static void *worker(void *arg) {
     ref->bad += differ(mine->q6bar, ref->q6bar);
     ref->bad += differ(mine->s8, ref->s8) + differ(mine->s8bar, ref->s8bar);
     ref->bad += memcmp(mine->labels, ref->labels, sizeof mine->labels) != 0;
+    ref->bad += memcmp(mine->ovito, ref->ovito, sizeof mine->ovito) != 0;
     ref->bad += mine->n_ice != ref->n_ice || !(fabs(mine->mean - ref->mean) <= 1e-12);
   }
   free(mine);
