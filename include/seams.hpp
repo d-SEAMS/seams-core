@@ -248,6 +248,18 @@ struct Q6Bar {
 };
 
 /**
+ * @brief SOAP power spectra of the atoms, with their derivatives on request.
+ * @ingroup seams_cpp
+ *
+ * The entries of a row are in the order of `seams_soap_spectrum`.
+ */
+struct Soap {
+  std::size_t width = 0;        /**< Entries per atom. */
+  std::vector<double> values;   /**< One row of width entries per atom. */
+  std::vector<double> jacobian; /**< One row of 3 * count() per value. Empty if skipped. */
+};
+
+/**
  * @brief Partial radial distribution.
  * @ingroup seams_cpp
  */
@@ -513,6 +525,18 @@ struct Q6BarOptions {
   double cutoff = 3.5;   /**< Positive cutoff, Angstrom. */
   int species = 0;       /**< Species filter. */
   double ice_cut = 0.36; /**< Finite threshold. The nucleation census uses 0.36. */
+};
+
+/**
+ * @brief Knobs for SOAP power spectra.
+ * @ingroup seams_cpp
+ */
+struct SoapOptions {
+  int n_max = 4;         /**< Radial functions. At least 1. */
+  int l_max = 4;         /**< Largest harmonic degree. At least 0. */
+  double cutoff = 3.5;   /**< Positive cutoff, Angstrom. */
+  double sigma = 0.5;    /**< Positive Gaussian width, Angstrom. */
+  bool jacobian = false; /**< Also return the derivatives. Needs an engine with rgdesc. */
 };
 
 /**
@@ -1558,6 +1582,25 @@ class System : public detail::Handle<seams_system, seams_system_destroy> {
     out.values.resize(n);
     detail::check(seams_q6bar(get(), options.cutoff, options.species, options.ice_cut,
                               out.values.data(), n, &out.mean, &out.median, &out.n_ice),
+                  get());
+    return out;
+  }
+
+  /** @brief SOAP power spectrum of every atom, with its derivatives on request. */
+  [[nodiscard]] Soap soap(const SoapOptions &options) {
+    const auto n = static_cast<std::size_t>(count());
+    Soap out;
+    detail::check(seams_soap_spectrum(get(), options.n_max, options.l_max, options.cutoff,
+                                      options.sigma, nullptr, 0, nullptr, 0, &out.width),
+                  get());
+    out.values.resize(n * out.width);
+    if (options.jacobian) {
+      out.jacobian.resize(out.values.size() * 3 * n);
+    }
+    detail::check(seams_soap_spectrum(get(), options.n_max, options.l_max, options.cutoff,
+                                      options.sigma, out.values.data(), out.values.size(),
+                                      options.jacobian ? out.jacobian.data() : nullptr,
+                                      out.jacobian.size(), &out.width),
                   get());
     return out;
   }

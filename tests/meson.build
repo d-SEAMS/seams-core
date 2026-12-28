@@ -324,6 +324,20 @@ test('bcc_ring_memory',
   timeout: 90,
   is_parallel: false)
 
+# seams_soap_spectrum has the backend that with_rgdesc chooses. Each case
+# holds for both.
+test('soap_spectrum',
+  executable('test_soap_spectrum', 'test_soap_spectrum.cpp',
+    dependencies: [yds_dep, catch2_dep],
+    link_with: [seams_api_lib],
+    cpp_args: _args,
+    link_args: _test_link_args,
+    include_directories: _incdirs + _api_incdirs,
+    build_rpath: _test_rpath),
+  workdir: meson.project_source_root() / 'input',
+  env: _test_env,
+  timeout: 120)
+
 # The binary128 minimum-image oracle (mic_oracle/adv.cpp, mic_oracle/oracle.hpp)
 # needs __float128 and libquadmath. Its header says how to run it at full
 # scale and at other flags.

@@ -74,8 +74,8 @@ pairs. `Rings` is a range: `begin` and `end` walk the rings.
 `Graph`, `ChillRule`, `Label`, `CageLabel`, `SiteKind`, `RingSymmetry`,
 `Axis`, and `DomainSubset` are `enum class`. Analyses with several knobs
 take an options aggregate. `ChillOptions`, `SteinhardtOptions`,
-`CageOptions`, `DistributionOptions`, `BondOptions`, and the rest default
-to the published cutoff of 3.5 angstroms.
+`CageOptions`, `DistributionOptions`, `BondOptions`, `SoapOptions`, and
+the rest default to the published cutoff of 3.5 angstroms.
 
 Methods that return a value are `[[nodiscard]]`. A method that reads a
 frame takes a non-const `System` because the C call clears the handle
