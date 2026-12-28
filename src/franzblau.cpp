@@ -32,6 +32,7 @@
 #include <par_team.hpp>
 #include <region_errors.hpp>
 #include <ring_count.hpp>
+#include <team_sizes.hpp>
 #include <thread_team.hpp>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -61,10 +62,10 @@ int sourceTeam(int sources) {
     return 1;
   }
   const int team = std::max(1, omp_get_max_threads());
-  if (sources < team * 80) {
+  if (sources < team * seams::solo::ringShare) {
     return 1;
   }
-  const int fit = sources / 80;
+  const int fit = sources / seams::solo::ringShare;
   return fit < team ? fit : team;
 #else
   (void)sources;
@@ -867,7 +868,19 @@ int capForGraph(const Graph &adjacency) {
       maxDeg = deg;
     }
   }
-  return maxDeg > 16 ? kPathCap : 0;
+  return maxDeg > seams::solo::ringCrowd ? kPathCap : 0;
+}
+
+// Whether the calling thread searches this graph alone. A row has `self`
+// entries beside the neighbours.
+template <typename Graph> bool ringsAlone(const Graph &adjacency, std::ptrdiff_t self) {
+  constexpr int most = 2 * seams::solo::ringShare;
+  int atoms = 0;
+  for (std::size_t i = 0; i < adjacency.size() && atoms < most; ++i) {
+    const auto &row = adjacency[i];
+    atoms += row.end() - row.begin() > self ? 1 : 0;
+  }
+  return atoms < most && capForGraph(adjacency) == 0;
 }
 
 // One vector per ring past the store-list limit exhausted memory.
@@ -2656,6 +2669,7 @@ searchRings(const std::vector<std::vector<int>> &nList, int maxDepth,
             primitive::RingRows rows = primitive::RingRows::Auto, int minSize = primitive::minimumRingSize,
             std::vector<int> *hist = nullptr, int forcedCap = -1,
             int *perAtomCounts = nullptr, int perStride = 0) {
+  const seams::CallerOnly alone(ringsAlone(nList, 1));
   const auto adjStart = std::chrono::steady_clock::now();
   const int nVertices = static_cast<int>(nList.size());
   int use = 1;
@@ -2665,7 +2679,7 @@ searchRings(const std::vector<std::vector<int>> &nList, int maxDepth,
   }
 #endif
   if (use > 1) {
-    const int fit = nVertices / 80;
+    const int fit = nVertices / seams::solo::ringShare;
     if (fit < use) {
       use = std::max(fit, 1);
     }
@@ -2768,6 +2782,7 @@ static PackedRows csrRows(const std::vector<int> &offsets, const std::vector<int
 std::vector<std::vector<int>>
 primitive::ringNetwork(const std::vector<int> &offsets, const std::vector<int> &cols,
                        int maxDepth, const std::vector<char> &sources) {
+  const seams::CallerOnly alone(seams::solo::rings(offsets));
   const seams::PinSession placed;
   seams::adoptThreads();
   if (offsets.size() < 2) {
@@ -2782,6 +2797,7 @@ std::vector<std::vector<int>>
 primitive::ringNetworkMinSize(const std::vector<int> &offsets,
                               const std::vector<int> &cols, int maxDepth,
                               int minDepth) {
+  const seams::CallerOnly alone(seams::solo::rings(offsets));
   const seams::PinSession placed;
   seams::adoptThreads();
   minDepth = std::max(minDepth, minimumRingSize);
@@ -2857,6 +2873,7 @@ void primitive::ringSizeCounts(const std::vector<int> &offsets, const std::vecto
   for (int i = 0; i < countsLen; i++) {
     counts[i] = 0;
   }
+  const seams::CallerOnly alone(seams::solo::rings(offsets));
   const seams::PinSession placed;
   seams::adoptThreads();
   if (offsets.size() < 2 || countsLen <= 0) {
@@ -2871,6 +2888,7 @@ void primitive::ringSizeCounts(const std::vector<int> &offsets, const std::vecto
 void primitive::forEachRing(const std::vector<int> &offsets, const std::vector<int> &cols,
                             int maxDepth, void (*visitor)(const int *ring, int len, void *ctx),
                             void *ctx) {
+  const seams::CallerOnly alone(seams::solo::rings(offsets));
   const seams::PinSession placed;
   seams::adoptThreads();
   if (offsets.size() < 2 || maxDepth < minimumRingSize || visitor == nullptr) {
@@ -2952,6 +2970,7 @@ static std::vector<std::vector<int>>
 searchPacked(PackedRows adjacency, int maxDepth, const std::vector<char> &sources,
              bool legacy, SizeCounts sizes, int minSize, std::vector<int> *hist,
              int forcedCap, int *perAtom, int perStride) {
+  const seams::CallerOnly alone(ringsAlone(adjacency, 0));
   const seams::PinSession placed;
   seams::adoptThreads();
   gProfile = false;
@@ -3016,7 +3035,7 @@ searchPacked(PackedRows adjacency, int maxDepth, const std::vector<char> &source
 #endif
   int use = team;
   if (use > 1) {
-    const int fit = nVertices / 80;
+    const int fit = nVertices / seams::solo::ringShare;
     if (fit < use) {
       use = std::max(fit, 1);
     }
