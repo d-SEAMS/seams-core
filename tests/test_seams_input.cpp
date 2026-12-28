@@ -12,6 +12,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -24,6 +25,7 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <libproc.h>
@@ -702,6 +704,44 @@ void writeDumpLines(const fs::path &path, int declared, int lines) {
   }
 }
 
+// Every number of a frame follows from the frame's own: the edges of the
+// cell, x and z name the frame, y and the atom ID name the row. The columns
+// `id type x y z` are read a frame at a time, those with `mol` line by line.
+void writeNamedFrames(const fs::path &path, int frames, int atoms, bool mol) {
+  std::string text;
+  char line[128];
+  for (int frame = 1; frame <= frames; ++frame) {
+    text += "ITEM: TIMESTEP\n" + std::to_string(frame) + "\nITEM: NUMBER OF ATOMS\n" +
+            std::to_string(atoms) + "\nITEM: BOX BOUNDS pp pp pp\n";
+    for (int axis = 0; axis < 3; ++axis) {
+      text += "0 " + std::to_string(1000 + frame) + "\n";
+    }
+    text += mol ? "ITEM: ATOMS id mol type x y z\n" : "ITEM: ATOMS id type x y z\n";
+    for (int row = 0; row < atoms; ++row) {
+      std::snprintf(line, sizeof line, "%d %s1 %.6f %.6f %.6f\n", 3 * row + 1,
+                    mol ? "7 " : "", static_cast<double>(frame),
+                    static_cast<double>(row), 0.5 * frame);
+      text += line;
+    }
+  }
+  writeText(path, text);
+}
+
+bool isNamedFrame(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
+                  int frame, int atoms) {
+  if (cloud.nop != atoms || cloud.pts.size() != static_cast<std::size_t>(atoms) ||
+      cloud.box != std::vector<double>(3, 1000.0 + frame)) {
+    return false;
+  }
+  for (int row = 0; row < atoms; ++row) {
+    const auto &pt = cloud.pts[static_cast<std::size_t>(row)];
+    if (pt.atomID != 3 * row + 1 || pt.x != frame || pt.y != row || pt.z != 0.5 * frame) {
+      return false;
+    }
+  }
+  return true;
+}
+
 std::vector<int> fdsForPath(const std::string &path) {
   std::vector<int> ids;
 #if defined(__APPLE__)
@@ -1354,6 +1394,57 @@ TEST_CASE("a second reader closes a clone that is no longer a timestep",
   go.store(false);
   holder.join();
   sinp::dropLammpsDumpIndex(path);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("forked readers of one dump get the frames they ask for",
+          "[seams_input]") {
+  constexpr int kFrames = 60;
+  constexpr int kAtoms = 300;
+  constexpr int kReads = 400;
+  const auto dir = dseams_test::freshDir();
+  for (const bool mol : {false, true}) {
+    INFO((mol ? "id mol type x y z" : "id type x y z"));
+    const auto dump = dir / (mol ? "mol.lammpstrj" : "plain.lammpstrj");
+    writeNamedFrames(dump, kFrames, kAtoms, mol);
+    const auto path = dump.string();
+    const auto wrongReads = [&path](int first) {
+      molSys::PointCloud<molSys::Point<double>, double> own;
+      int wrong = 0;
+      for (int k = 0; k < kReads; ++k) {
+        const int frame = 1 + (first + 37 * k) % kFrames;
+        own = sinp::readLammpsTrj(path, frame, own);
+        wrong += isNamedFrame(own, frame, kAtoms) ? 0 : 1;
+      }
+      return wrong;
+    };
+    // The first read opens the dump, so every child inherits it open.
+    molSys::PointCloud<molSys::Point<double>, double> cloud;
+    cloud = sinp::readLammpsTrj(path, 1, cloud);
+    REQUIRE(isNamedFrame(cloud, 1, kAtoms));
+    std::vector<pid_t> children;
+    for (int child = 1; child <= 4; ++child) {
+      const pid_t pid = ::fork();
+      REQUIRE(pid >= 0);
+      if (pid == 0) {
+        int wrong = 255;
+        try {
+          wrong = std::min(wrongReads(11 * child), 100);
+        } catch (...) {
+        }
+        ::_exit(wrong);
+      }
+      children.push_back(pid);
+    }
+    CHECK(wrongReads(0) == 0);
+    for (const pid_t pid : children) {
+      int status = 0;
+      REQUIRE(::waitpid(pid, &status, 0) == pid);
+      REQUIRE(WIFEXITED(status));
+      CHECK(WEXITSTATUS(status) == 0);
+    }
+    sinp::dropLammpsDumpIndex(path);
+  }
   fs::remove_all(dir);
 }
 

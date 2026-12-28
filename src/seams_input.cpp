@@ -185,8 +185,9 @@ std::int64_t seekFd(int fd, std::int64_t off, int whence) {
 #endif
 }
 
-// pread where there is one. The Windows descriptors here are private to
-// the caller, so a seek and a read do the same.
+// pread where there is one. It leaves the position of the descriptor alone,
+// which a forked process shares. A Windows descriptor has one user at a
+// time here, so a seek and a read do the same.
 std::int64_t readAt(int fd, char *buf, std::size_t n, std::uint64_t off) {
 #ifdef _WIN32
   if (seekFd(fd, static_cast<std::int64_t>(off), SEEK_SET) < 0) {
@@ -200,10 +201,13 @@ std::int64_t readAt(int fd, char *buf, std::size_t n, std::uint64_t off) {
 #endif
 }
 
-// A buffered, seekable read of one descriptor, which it closes. It reads
-// no further than the end of the file at that moment, so a dump that is
-// still being written is followed, and a descriptor that cannot seek to
-// its end (a /proc file: size 0, endless content) reads as empty.
+// A buffered, seekable read of one descriptor, which it closes. The
+// position is a number of this object and every read names it: after a
+// fork, parent and child hold one descriptor with one position, and a read
+// from there would continue where the other process stopped. It reads no
+// further than the end of the file at that moment, so a dump that is still
+// being written is followed, and a descriptor that cannot seek to its end
+// (a /proc file: size 0, endless content) reads as empty.
 class FdReadBuf : public std::streambuf {
 public:
   explicit FdReadBuf(int fd) : fd_(fd), buf_(1 << 16) {
@@ -227,19 +231,11 @@ protected:
       return traits_type::to_int_type(*gptr());
     }
     const std::int64_t size = seekFd(fd_, 0, SEEK_END);
-    if (size <= end_ || seekFd(fd_, end_, SEEK_SET) != end_) {
+    if (size <= end_) {
       return traits_type::eof();
     }
-    const std::int64_t want =
-        std::min(static_cast<std::int64_t>(buf_.size()), size - end_);
-    std::int64_t n = -1;
-    do {
-#if defined(_WIN32) && !defined(__MINGW32__)
-      n = _read(fd_, buf_.data(), static_cast<unsigned int>(want));
-#else
-      n = ::read(fd_, buf_.data(), static_cast<unsigned int>(want));
-#endif
-    } while (n < 0 && errno == EINTR);
+    const std::int64_t n = fill(static_cast<std::size_t>(
+        std::min(static_cast<std::int64_t>(buf_.size()), size - end_)));
     if (n <= 0) {
       return traits_type::eof();
     }
@@ -271,11 +267,28 @@ protected:
     if (!(which & std::ios_base::in)) {
       return pos_type(off_type(-1));
     }
-    const std::int64_t r = seekFd(fd_, static_cast<std::int64_t>(sp), SEEK_SET);
-    return r < 0 ? pos_type(off_type(-1)) : reset(r);
+    const auto at = static_cast<std::int64_t>(sp);
+    return at < 0 ? pos_type(off_type(-1)) : reset(at);
   }
 
 private:
+  // The next bytes of the file, from this object's position. A descriptor
+  // that refuses pread is read through its own position.
+  std::int64_t fill(std::size_t want) {
+    std::int64_t n = -1;
+    do {
+      n = readAt(fd_, buf_.data(), want, static_cast<std::uint64_t>(end_));
+    } while (n < 0 && errno == EINTR);
+#ifndef _WIN32
+    if (n < 0 && seekFd(fd_, end_, SEEK_SET) == end_) {
+      do {
+        n = ::read(fd_, buf_.data(), want);
+      } while (n < 0 && errno == EINTR);
+    }
+#endif
+    return n;
+  }
+
   pos_type reset(std::int64_t at) {
     end_ = at;
     setg(buf_.data(), buf_.data(), buf_.data());
