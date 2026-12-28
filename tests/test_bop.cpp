@@ -1180,9 +1180,9 @@ TEST_CASE("steinhardtQl rejects unsupported degrees", "[bop]") {
 }
 
 TEST_CASE("steinhardtQl is independent of the OpenMP thread count", "[bop]") {
-  // steinhardtQl starts threads at 256 atoms. A chain of nearest neighbours
-  // is enough to exercise every parallel loop without building a physical
-  // lattice.
+  // The chain is far above the size at which steinhardtQl starts threads. A
+  // chain of nearest neighbours is enough to exercise every parallel loop
+  // without building a physical lattice.
   constexpr int nAtoms = 50000;
   molSys::PointCloud<molSys::Point<double>, double> cloud;
   cloud.nop = nAtoms;
