@@ -3,7 +3,9 @@
 
 #include <topo_bulk.hpp>
 
+#include <atomic>
 #include <cstdint>
+#include <thread>
 #include <vector>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -59,4 +61,36 @@ TEST_CASE("parallel equator rows count the same copies as one thread", "[ddc]") 
 #ifdef SEAMS_HAS_OPENMP
   omp_set_num_threads(saved);
 #endif
+}
+
+TEST_CASE("two host threads pack crowded conflict rows at the same time", "[ddc]") {
+  // A row of nine conflicts is longer than the inline part of a row.
+  const auto rows = cliques(40, 10);
+  std::vector<int> order(rows.size());
+  for (int i = 0; i < static_cast<int>(order.size()); ++i) {
+    order[static_cast<std::size_t>(i)] = i;
+  }
+  const auto alone = ring::maximumEquators(rows, order, nullptr);
+  REQUIRE(alone.size() == 40);
+  constexpr int kHosts = 2;
+  std::atomic<int> ready{0};
+  std::atomic<int> differing{0};
+  auto pack = [&] {
+#ifdef SEAMS_HAS_OPENMP
+    omp_set_num_threads(2);
+#endif
+    ++ready;
+    while (ready.load() < kHosts) {
+      std::this_thread::yield();
+    }
+    for (int trial = 0; trial < 200; ++trial) {
+      if (ring::maximumEquators(rows, order, nullptr) != alone) {
+        ++differing;
+      }
+    }
+  };
+  std::thread other(pack);
+  pack();
+  other.join();
+  REQUIRE(differing.load() == 0);
 }
