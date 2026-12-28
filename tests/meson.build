@@ -920,6 +920,11 @@ _device_host_cases = {
   'levi2': ['levi:2', '2'],
   'levi3': ['levi:3', '2'],
   'levi5': ['levi:5', '1'],
+  # Cubic ice after random bond switches. Its networks have candidate
+  # cages with a fourth shared atom or with fewer than 14 atoms.
+  'switched16': ['switched:2:16:14', '2'],
+  'switched48': ['switched:2:48:8', '2'],
+  'switched400': ['switched:2:400:17', '2'],
 }
 foreach name, args : _device_host_cases
   # levi:5 is PG(2, 5). Beside the dense-frame checks it finished in
