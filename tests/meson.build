@@ -1254,11 +1254,10 @@ if host_machine.system() == 'linux' and openmp_found
       env: _test_env,
       timeout: 120)
   endforeach
-  # The runtime reads the binding when the program starts.
+  # The program binds itself. A runtime that has bound it before leaves it one
+  # place.
   _bound_env = _test_env
-  _bound_env.set('OMP_NUM_THREADS', '2')
-  _bound_env.set('OMP_PROC_BIND', 'close')
-  _bound_env.set('OMP_PLACES', 'threads')
+  _bound_env.set('OMP_PROC_BIND', 'false')
   _unpinned_env = _bound_env
   _unpinned_env.set('SEAMS_PIN', '0')
   _bound_caller = executable('test_bound_caller', 'test_bound_caller.cpp',
