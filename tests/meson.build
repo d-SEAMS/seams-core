@@ -554,6 +554,12 @@ if mpi_found
       link_args: _test_link_args,
       include_directories: _incdirs,
       build_rpath: _test_rpath)
+    _domain_frames = executable('test_domain_frames', 'test_domain_frames.cpp',
+      dependencies: [yds_dep],
+      cpp_args: _args,
+      link_args: _test_link_args,
+      include_directories: _incdirs,
+      build_rpath: _test_rpath)
     executable('rank_bench', 'rank_bench.cpp',
       dependencies: [yds_dep],
       cpp_args: _args,
@@ -562,14 +568,17 @@ if mpi_found
       build_rpath: _test_rpath)
     _mpi_env = environment({'RAYON_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1'})
     _mpi_env.prepend('LD_LIBRARY_PATH', meson.project_build_root() / 'src')
-    # CI asks for domain_mpi. Meson treats that as a whole-name pattern, so
-    # domain_mpi_1 never matches. Repeat the name once per rank count.
-    foreach _np : ['1', '2', '4']
-      test('domain_mpi', _mpiexec,
-        args: ['--oversubscribe', '-n', _np, _domain_mpi],
-        env: _mpi_env,
-        is_parallel: false,
-        timeout: 300)
+    # CI asks for domain_mpi and domain_frames. Meson treats those as
+    # whole-name patterns, so domain_mpi_1 never matches. Repeat each name once
+    # per rank count.
+    foreach _name, _program : {'domain_mpi': _domain_mpi, 'domain_frames': _domain_frames}
+      foreach _np : ['1', '2', '4']
+        test(_name, _mpiexec,
+          args: ['--oversubscribe', '-n', _np, _program],
+          env: _mpi_env,
+          is_parallel: false,
+          timeout: 300)
+      endforeach
     endforeach
   endif
 endif
