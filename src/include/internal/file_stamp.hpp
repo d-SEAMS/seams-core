@@ -37,6 +37,8 @@ struct Stamp {
   std::int64_t size{0};
   std::int64_t modified{0};
   std::int64_t changed{0};
+
+  bool operator==(const Stamp &) const = default;
 };
 
 #ifndef _WIN32

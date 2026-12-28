@@ -111,7 +111,7 @@ if get_option('with_tests')
     'test_lang_frames',
     files('cxx/test_frames.cpp'),
     dependencies: [seams_lang_dep],
-    include_directories: include_directories('cxx'),
+    include_directories: [_incdirs, include_directories('cxx')],
   )
   test('seams_lang_frames', seams_frames_test, timeout: 60)
 

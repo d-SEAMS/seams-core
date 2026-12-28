@@ -1,5 +1,7 @@
 // Copyright (c) d-SEAMS developers
 #include "../../tests/fresh_temp.hpp"
+#include "../../tests/open_files.hpp"
+#include "../../tests/settled_files.hpp"
 #include "seams_lang.h"
 
 #include <algorithm>
@@ -472,25 +474,59 @@ int rdf2d_elongated_triclinic() {
 }
 
 #if defined(SEAMS_HAS_READCON) || defined(SEAMS_HAS_CHEMFILES)
+// The atoms of one frame of a file, or -1 when it cannot be read.
+int atoms_of(const std::string &path, int index) {
+  seams_frame *frame = seams_frame_read(path.c_str(), index, -1);
+  const int count = frame != nullptr ? seams_frame_nop(frame) : -1;
+  seams_frame_free(frame);
+  return count;
+}
+
 // The second of three frames has a coordinate that is no number. The frames
 // around it are read, and the message tells it from a frame past the end.
 int broken_second_frame(const std::string &path) {
-  const auto atoms = [&](int index) {
-    seams_frame *frame = seams_frame_read(path.c_str(), index, -1);
-    const int count = frame != nullptr ? seams_frame_nop(frame) : -1;
-    seams_frame_free(frame);
-    return count;
-  };
-  int bad = check(atoms(1) == 1, "the frame before a broken one");
-  bad += check(atoms(2) == -1, "a broken frame");
+  int bad = check(atoms_of(path, 1) == 1, "the frame before a broken one");
+  bad += check(atoms_of(path, 2) == -1, "a broken frame");
   const std::string broken = seams_last_error();
   bad += check(broken.starts_with("cannot read frame 2 of " + path + ": "),
                "the message names the broken frame");
-  bad += check(atoms(3) == 2, "the frame behind a broken one");
-  bad += check(atoms(4) == -1, "a frame past the end");
+  bad += check(atoms_of(path, 3) == 2, "the frame behind a broken one");
+  bad += check(atoms_of(path, 4) == -1, "a frame past the end");
   const std::string past = seams_last_error();
   bad += check(past.find(" is past the ") != std::string::npos, "the message names the end");
   bad += check(seams_path_nframes(path.c_str()) == 3, "a broken frame counts");
+  return bad;
+}
+#endif
+
+#ifdef SEAMS_HAS_CHEMFILES
+// Fifty frames by number, each after a count of the frames, read less than the
+// file has. Every frame has an atom more than the one before it.
+int frames_by_number(const std::filesystem::path &file) {
+  const int frames = 400;
+  {
+    std::ofstream out(file);
+    for (int index = 1; index <= frames; ++index) {
+      const int atoms = 500 + index;
+      out << atoms << "\nProperties=species:S:1:pos:R:3 Lattice=\"50 0 0 0 50 0 0 0 50\"\n";
+      for (int atom = 0; atom < atoms; ++atom) {
+        out << "O 10.000000 20.000000 30.000000\n";
+      }
+    }
+  }
+  const std::string path = file.string();
+  const auto whole = static_cast<long long>(std::filesystem::file_size(file));
+  int bad = check(whole > 8000000, "a trajectory of 8 MB");
+  dseams_test::settledFiles({path});
+  bad += check(atoms_of(path, 1) == 501, "the first frame");
+  const long long before = dseams_test::bytesRead();
+  for (int k = 0; k < 50; ++k) {
+    const int index = 1 + (97 + 173 * k) % frames;
+    bad += check(seams_path_nframes(path.c_str()) == frames, "the count before a frame");
+    bad += check(atoms_of(path, index) == 500 + index, "a frame by number");
+  }
+  bad += check(before < 0 || dseams_test::bytesRead() - before < whole,
+               "fifty frames cost less than the file");
   return bad;
 }
 #endif
@@ -530,6 +566,7 @@ int main() {
 #ifdef SEAMS_HAS_CHEMFILES
   bad += broken_second_frame(
       write("broken.xyz", "1\n\nO 0 0 0\n1\n\nO one 0 0\n2\n\nO 1 0 0\nO 2 0 0\n"));
+  bad += frames_by_number(root / "many.xyz");
 #endif
 #ifdef SEAMS_HAS_READCON
   const auto con = [](int n, const std::string &atoms) {

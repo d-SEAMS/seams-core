@@ -14,6 +14,8 @@
 
 #include <seams_input.hpp>
 
+#include "kept_files.hpp"
+
 #include <neighbours.hpp>
 
 #include <algorithm>
@@ -24,17 +26,16 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
-#include <filesystem>
 #include <fstream>
-#include <limits>
 #include <iostream>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
-
-#include <sys/stat.h>
 
 #ifdef SEAMS_HAS_CHEMFILES
 #include <chemfiles.hpp>
@@ -316,21 +317,18 @@ bool isBlankTextFile(const std::string &filename) {
 // the frame, and a selection list are created and destroyed there, so
 // their free uses the allocator that allocated them.
 namespace chemfiles {
-int seams_with_frame(const std::string &path, const std::string &format,
-                     std::size_t step, const std::string &topology,
-                     const std::string &selection, bool read, bool empty_xyz,
+int seams_open(const std::string &path, const std::string &format,
+               const std::string &topology, Trajectory *&trajectory, std::string &error);
+void seams_close(Trajectory *trajectory);
+int seams_with_frame(Trajectory &trajectory, std::size_t step, const std::string &selection,
                      int (*visit)(const Frame &frame, const std::size_t *ids,
                                   std::size_t nids, void *user),
-                     void *user, std::string &error, std::size_t &nsteps);
-int seams_each_frame(const std::string &path, const std::string &format,
-                     std::size_t first, std::size_t last, const std::string &topology,
-                     int (*visit)(const Frame &frame, std::size_t step, void *user),
                      void *user, std::string &error);
 }
 namespace framevisit = chemfiles;
 #else
-// An installed chemfiles has no seams_with_frame, so the same visit is
-// written here against the public API. cmake/patches/
+// An installed chemfiles has none of the three, so they are written here
+// against the public API. cmake/patches/
 // chemfiles-0.10.4-frame-visit.patch is the vendored twin; keep the two
 // in step. The return codes are the ones the callers switch on.
 namespace framevisit {
@@ -483,13 +481,9 @@ bool mol2CountsMissing(const std::string &path, const std::string &format) {
   return false;
 }
 
-int seams_with_frame(const std::string &path, const std::string &format,
-                     std::size_t step, const std::string &topology,
-                     const std::string &selection, bool read, bool empty_xyz,
-                     int (*visit)(const chemfiles::Frame &frame,
-                                  const std::size_t *ids, std::size_t nids,
-                                  void *user),
-                     void *user, std::string &error, std::size_t &nsteps) {
+int seams_open(const std::string &path, const std::string &format,
+               const std::string &topology, chemfiles::Trajectory *&trajectory,
+               std::string &error) {
   try {
     if (mol2CountsMissing(path, format)) {
       error = "missing the number of atoms for MOL2";
@@ -499,21 +493,32 @@ int seams_with_frame(const std::string &path, const std::string &format,
       error = mmcifSeqIdMessage;
       return 4;
     }
-    chemfiles::Trajectory trajectory(path, 'r', format);
-    nsteps = trajectory.nsteps();
-    if (!read) {
-      return 0;
-    }
-    if (empty_xyz && nsteps == 0) {
-      error = "XYZ read failed: the file has no frames";
-      return 6;
-    }
-    if (nsteps > 0 && step >= nsteps) {
-      return 2;
-    }
+    std::unique_ptr<chemfiles::Trajectory> opened(new chemfiles::Trajectory(path, 'r', format));
     if (!topology.empty()) {
-      trajectory.set_topology(topology);
+      opened->set_topology(topology);
     }
+    trajectory = opened.release();
+    return 0;
+  } catch (const chemfiles::Error &err) {
+    error = err.what();
+    return 4;
+  } catch (const std::exception &err) {
+    error = err.what();
+    return 5;
+  }
+}
+
+void seams_close(chemfiles::Trajectory *trajectory) {
+  delete trajectory;
+}
+
+int seams_with_frame(chemfiles::Trajectory &trajectory, std::size_t step,
+                     const std::string &selection,
+                     int (*visit)(const chemfiles::Frame &frame,
+                                  const std::size_t *ids, std::size_t nids,
+                                  void *user),
+                     void *user, std::string &error) {
+  try {
     chemfiles::Frame frame = trajectory.read_step(step);
     const std::size_t *ids = nullptr;
     std::size_t nids = static_cast<std::size_t>(-1);
@@ -540,69 +545,98 @@ int seams_with_frame(const std::string &path, const std::string &format,
   }
 }
 
-int seams_each_frame(const std::string &path, const std::string &format,
-                     std::size_t first, std::size_t last,
-                     const std::string &topology,
-                     int (*visit)(const chemfiles::Frame &frame,
-                                  std::size_t step, void *user),
-                     void *user, std::string &error) {
-  try {
-    if (mol2CountsMissing(path, format)) {
-      error = "missing the number of atoms for MOL2";
-      return 4;
-    }
-    if (mmcifSeqIdUnset(path, format)) {
-      error = mmcifSeqIdMessage;
-      return 4;
-    }
-    chemfiles::Trajectory trajectory(path, 'r', format);
-    if (!topology.empty()) {
-      trajectory.set_topology(topology);
-    }
-    const std::size_t nsteps = trajectory.nsteps();
-    for (std::size_t step = first; step < nsteps && step <= last; ++step) {
-      // read_step for every step: a format's own read position need not follow
-      // a read_step, so read() after it can return another step.
-      chemfiles::Frame frame = trajectory.read_step(step);
-      if (visit != nullptr && visit(frame, step, user) != 0) {
-        break;
-      }
-    }
-    return 0;
-  } catch (const chemfiles::Error &err) {
-    error = err.what();
-    return 4;
-  } catch (const std::exception &err) {
-    error = err.what();
-    return 5;
-  }
-}
-
 } // namespace framevisit
 #endif
+
+namespace {
+
+// One chemfiles trajectory for one caller. The opening walks the whole file to
+// find its steps, so a reader that has done its reads waits for the next caller
+// (kept_files.hpp).
+class ChemReader {
+public:
+  using Visit = int (*)(const chemfiles::Frame &, const std::size_t *, std::size_t, void *);
+
+  // The topology file may be "". With keep off the reader is a new one and
+  // closes at the end.
+  ChemReader(const std::string &path, const std::string &topology, bool keep = true) {
+    if (keep) {
+      std::vector<std::string> files{path};
+      if (!topology.empty()) {
+        files.push_back(topology);
+      }
+      sources_ = seams::files::settled(files);
+      if (std::optional<Open> waiting = Waiting::take(sources_)) {
+        open_ = std::move(*waiting);
+        return;
+      }
+    }
+    chemfiles::Trajectory *opened = nullptr;
+    code_ = framevisit::seams_open(path, forcedFormat(path), topology, opened, error_);
+    open_.reset(opened);
+    // One step leaves no second read to save, and a molfile reader holds
+    // the atoms of every step in memory.
+    if (code_ != 0 || steps() < 2 || isMolfileExtension(extensionOf(path))) {
+      sources_.reset();
+    }
+  }
+  ChemReader(const ChemReader &) = delete;
+  ChemReader &operator=(const ChemReader &) = delete;
+  ~ChemReader() { Waiting::give(std::move(sources_), std::move(open_)); }
+
+  // 0, or why the last call failed: 3 the selection, 4 chemfiles, 5 any other
+  // error. error() has the text.
+  int code() const { return code_; }
+  const std::string &error() const { return error_; }
+
+  std::size_t steps() const { return open_->nsteps(); }
+
+  // Hand one step, counted from 0, to a visitor. A trajectory that failed on a
+  // step is not used again.
+  int visit(std::size_t step, const std::string &selection, Visit visitor, void *user) {
+    code_ = framevisit::seams_with_frame(*open_, step, selection, visitor, user, error_);
+    if (code_ != 0 && code_ != 3) {
+      sources_.reset();
+    }
+    return code_;
+  }
+
+private:
+  struct Close {
+    void operator()(chemfiles::Trajectory *trajectory) const {
+      framevisit::seams_close(trajectory);
+    }
+  };
+  using Open = std::unique_ptr<chemfiles::Trajectory, Close>;
+  using Waiting = seams::files::Kept<Open>;
+
+  std::optional<std::vector<seams::files::Source>> sources_;
+  Open open_;
+  int code_ = 0;
+  std::string error_;
+};
+
+} // namespace
 
 int sinp::chemfilesSteps(const std::string &filename) {
   if (!mmcifHasData(filename)) {
     chemfilesError = "mmCIF file has no data_ block";
     return -1;
   }
-  std::string error;
-  std::size_t nsteps = 0;
-  const auto format = forcedFormat(filename);
   const auto ext = extensionOf(filename);
+  ChemReader reader(filename, "");
+  int rc = reader.code();
   // Single-frame topology formats can report a count from the header
   // even if the coordinate frame cannot be parsed.
-  const bool validateFrame = format == "LAMMPS Data" ||
-                             extensionFold(ext, "tpr") ||
-                             extensionFold(ext, "psf");
-  const int rc = framevisit::seams_with_frame(
-      filename, format, 0, "", "", validateFrame, false, nullptr,
-      nullptr, error, nsteps);
+  if (rc == 0 && (forcedFormat(filename) == "LAMMPS Data" ||
+                  extensionFold(ext, "tpr") || extensionFold(ext, "psf"))) {
+    rc = reader.visit(0, "", nullptr, nullptr);
+  }
   if (rc != 0) {
-    chemfilesError = error.empty() ? currentExceptionText() : error;
+    chemfilesError = reader.error();
     return -1;
   }
-  return static_cast<int>(nsteps);
+  return static_cast<int>(reader.steps());
 }
 
 molSys::PointCloud<molSys::Point<double>, double>
@@ -734,59 +768,35 @@ sinp::readChemfiles(std::string filename,
     chemfilesError = "mmCIF file has no data_ block";
     return yCloud;
   }
-  const std::string topology = topologyFor(filename);
-  ChemVisit ctx{&request, &yCloud};
-  std::string error;
-  std::size_t nsteps = 0;
-  const int rc = framevisit::seams_with_frame(
-      filename, forcedFormat(filename),
-      static_cast<std::size_t>(request.frame - 1), topology, request.selection,
-      true, extensionIs(filename, "xyz"), visitChemFrame, &ctx, error, nsteps);
-  if (rc == 6) {
-    throw std::runtime_error(error);
+  // A PDB reader carries the helices and sheets of one step into the next, and a
+  // selection can ask for them, so such a read gets a reader of its own.
+  const bool keep = request.selection.empty() || filename.find(".pdb") == std::string::npos;
+  ChemReader reader(filename, topologyFor(filename), keep);
+  int rc = reader.code();
+  if (rc == 0) {
+    const std::size_t step = static_cast<std::size_t>(request.frame - 1);
+    const std::size_t steps = reader.steps();
+    if (steps == 0 && extensionIs(filename, "xyz")) {
+      throw std::runtime_error("XYZ read failed: the file has no frames");
+    }
+    if (steps > 0 && step >= steps) {
+      framePastEnd = true;
+      return yCloud;
+    }
+    ChemVisit ctx{&request, &yCloud};
+    rc = reader.visit(step, request.selection, visitChemFrame, &ctx);
   }
-  if (rc == 2) {
-    framePastEnd = true;
-    yCloud = molSys::clearPointCloud(yCloud);
+  if (rc == 0) {
     return yCloud;
   }
   if (rc == 3) {
-    std::cerr << "chemfiles selection on " << filename << ": " << error << "\n";
-    yCloud = molSys::clearPointCloud(yCloud);
-    return yCloud;
-  }
-  if (rc != 0) {
+    std::cerr << "chemfiles selection on " << filename << ": " << reader.error() << "\n";
+  } else {
     chemfilesUnreadable = true;
-    chemfilesError = error;
-    yCloud = molSys::clearPointCloud(yCloud);
-    return yCloud;
+    chemfilesError = reader.error();
   }
+  yCloud = molSys::clearPointCloud(yCloud);
   return yCloud;
-}
-
-struct ChemRange {
-  sinp::ChemfilesRead request;
-  const std::function<void(int, molSys::PointCloud<molSys::Point<double>, double> &)> *fn;
-  int visited = 0;
-  std::exception_ptr thrown;
-};
-
-int visitChemRange(const chemfiles::Frame &frame, std::size_t step, void *user) {
-  auto *range = static_cast<ChemRange *>(user);
-  range->request.frame = static_cast<int>(step) + 1;
-  molSys::PointCloud<molSys::Point<double>, double> cloud;
-  ChemVisit ctx{&range->request, &cloud};
-  visitChemFrame(frame, nullptr, static_cast<std::size_t>(-1), &ctx);
-  range->visited += 1;
-  // The walk turns every exception into an error of its reader. One of the
-  // caller's own is kept here and goes on once the walk has ended.
-  try {
-    (*range->fn)(range->request.frame, cloud);
-  } catch (...) {
-    range->thrown = std::current_exception();
-    return 1;
-  }
-  return 0;
 }
 
 void sinp::forEachChemfilesStep(
@@ -794,36 +804,36 @@ void sinp::forEachChemfilesStep(
     const ChemfilesLoadOptions &options,
     const std::function<void(
         int, molSys::PointCloud<molSys::Point<double>, double> &)> &fn) {
-  const std::string topology = topologyFor(filename);
-  ChemRange range;
-  range.request.typeFilter = typeFilter;
-  range.request.load = options;
-  range.fn = &fn;
-  const std::size_t from = static_cast<std::size_t>(std::max(first, 1) - 1);
-  const std::size_t to = last > 0 ? static_cast<std::size_t>(last - 1)
-                                  : std::numeric_limits<std::size_t>::max();
-  std::string error;
-  int rc = 0;
+  const int begin = std::max(first, 1);
   if (mmcifHasData(filename)) {
-    rc = framevisit::seams_each_frame(filename, forcedFormat(filename), from,
-                                      to, topology, visitChemRange, &range,
-                                      error);
-  } else {
-    rc = 4;
+    ChemReader reader(filename, topologyFor(filename));
+    ChemfilesRead request;
+    request.typeFilter = typeFilter;
+    request.load = options;
+    int rc = reader.code();
+    const std::size_t steps = rc == 0 ? reader.steps() : 0;
+    const std::size_t end = last > 0 ? std::min(steps, static_cast<std::size_t>(last)) : steps;
+    std::size_t step = static_cast<std::size_t>(begin - 1);
+    while (rc == 0 && step < end) {
+      request.frame = static_cast<int>(step) + 1;
+      molSys::PointCloud<molSys::Point<double>, double> cloud;
+      ChemVisit ctx{&request, &cloud};
+      rc = reader.visit(step, "", visitChemFrame, &ctx);
+      if (rc == 0) {
+        fn(request.frame, cloud);
+        ++step;
+      }
+    }
+    if (rc == 0) {
+      return;
+    }
+    if (request.frame > begin) {
+      throw std::runtime_error(unreadFrame(request.frame, filename, reader.error()));
+    }
   }
-  if (range.thrown) {
-    std::rethrow_exception(range.thrown);
-  }
-  if (rc == 0) {
-    return;
-  }
-  if (range.visited > 0) {
-    throw std::runtime_error(unreadFrame(range.request.frame + 1, filename, error));
-  }
-  // An unreadable file gives the first frame as an empty cloud, as one
-  // readChemfiles call per frame did.
+  // An unreadable file or first step is one empty cloud.
   molSys::PointCloud<molSys::Point<double>, double> empty;
-  fn(std::max(first, 1), empty);
+  fn(begin, empty);
 }
 
 void sinp::forEachChemfilesStep(
@@ -904,8 +914,7 @@ bool startsWith(const char *line, const char *prefix) {
 }
 
 struct DumpIdIndex {
-  off_t bytes = -1;
-  std::filesystem::file_time_type mtime{};
+  std::optional<std::vector<seams::files::Source>> sources; // what the scan saw
   std::vector<char> oneToN;
 };
 
@@ -914,13 +923,7 @@ std::unordered_map<std::string, DumpIdIndex> gDumpIds;
 
 DumpIdIndex scanDumpIds(const std::string &path) {
   DumpIdIndex out;
-  struct stat st {};
-  if (stat(path.c_str(), &st) != 0) {
-    return out;
-  }
-  out.bytes = st.st_size;
-  std::error_code ec;
-  out.mtime = std::filesystem::last_write_time(path, ec);
+  out.sources = seams::files::settled({path});
   // getline and operator>> allocate inside libstdc++. A host that loads
   // this library after that runtime (Julia) then frees those buffers
   // with the sanitizer allocator. Read and split the line here instead.
@@ -1115,22 +1118,16 @@ bool dumpFrameIsOneToN(const std::string &path, int frame) {
   if (frame < 1) {
     return false;
   }
-  struct stat st {};
-  const bool exists = stat(path.c_str(), &st) == 0;
-  std::error_code ec;
-  const auto mtime = std::filesystem::last_write_time(path, ec);
+  const auto now = seams::files::settled({path});
   std::lock_guard<std::mutex> lock(gDumpIdMu);
-  auto it = gDumpIds.find(path);
-  const bool fresh = exists && it != gDumpIds.end() && it->second.bytes == st.st_size &&
-                     !ec && it->second.mtime == mtime;
-  if (!fresh) {
-    gDumpIds[path] = scanDumpIds(path);
-    it = gDumpIds.find(path);
+  DumpIdIndex &index = gDumpIds[path];
+  if (!now || index.sources != now) {
+    index = scanDumpIds(path);
   }
-  if (frame >= static_cast<int>(it->second.oneToN.size())) {
+  if (frame >= static_cast<int>(index.oneToN.size())) {
     return false;
   }
-  return it->second.oneToN[static_cast<std::size_t>(frame)] != 0;
+  return index.oneToN[static_cast<std::size_t>(frame)] != 0;
 }
 
 } // namespace

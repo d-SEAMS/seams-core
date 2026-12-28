@@ -859,7 +859,8 @@ else
       _chem_patch_text = '\n'.join(_chem_patch_ids)
       _chem_stamp = chem_prefix / 'seams-patches.txt'
       _chem_link = host_system == 'darwin' ? 'libseams-chemfiles.dylib' : 'libseams-chemfiles.so'
-      _chem_soname = host_system == 'darwin' ? 'libseams-chemfiles.0.10.dylib' : 'libseams-chemfiles.so.0.10'
+      # The number is SOVERSION in cmake/ChemfilesDep.cmake.
+      _chem_soname = host_system == 'darwin' ? 'libseams-chemfiles.1.dylib' : 'libseams-chemfiles.so.1'
       _chem_real_name = host_system == 'darwin' ? 'libseams-chemfiles.0.10.4.dylib' : 'libseams-chemfiles.so.0.10.4'
       _chem_current = fs.exists(chem_prefix / 'lib' / _chem_link) and fs.exists(_chem_stamp)
       if _chem_current
