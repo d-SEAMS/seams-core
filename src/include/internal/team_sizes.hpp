@@ -86,6 +86,10 @@ inline bool cutoffCsr(const Atoms &atoms) {
 // (nneigh::CutoffSkin), for so many of them.
 constexpr bool candidates(std::size_t pairs) { return pairs < 8192; }
 
+// Radical Voronoi cells of so many sites. One takes a thread about 10 us and
+// waits for no other.
+constexpr bool cells(std::size_t sites) { return sites < 16; }
+
 // Bonds whose q_l goes to a team in the arithmetic in use. A bond takes up to
 // twice as long in dot2 and repro as in FP64, and up to three times as long in
 // ozaki-i and ozaki-ii. The degree counts for less.
