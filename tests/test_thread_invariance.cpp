@@ -18,12 +18,14 @@
 #include <rdf2d.hpp>
 #include <seams.h>
 #include <seams_c_api.h>
+#include <team_sizes.hpp>
 #include <topo_bulk.hpp>
 #include <topo_one_dim.hpp>
 
 #include "ice_ic.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -714,6 +716,94 @@ TEST_CASE("CHILL and CHILL+ bonds are the same on both sides of the size that st
                  << " " << seams::product::reductionName(sum) << ", " << frame->cloud.nop
                  << " atoms, width " << width << (plus ? ", CHILL+" : ", CHILL"));
             REQUIRE(bondsOf(*frame, width, plus) == serial);
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("k-nearest rows and q_l are the same on both sides of the size that starts a team",
+          "[thread_invariance]") {
+  using seams::product::Mode;
+  using seams::product::Reduction;
+  REQUIRE(kFixedWidth);
+  struct Frame {
+    Cloud cloud;
+    std::vector<std::vector<int>> rows;
+  };
+  std::vector<Frame> frames;
+  const auto add = [&frames](Cloud cloud) {
+    cloud = jittered(std::move(cloud), 0.8, 27);
+    auto rows = nneigh::neighListO(3.5, cloud, 1);
+    frames.push_back({std::move(cloud), std::move(rows)});
+  };
+  // Half of the smallest crystal and five whole ones.
+  Cloud half = iceIc(64);
+  half.nop = 32;
+  half.pts.resize(32);
+  for (int id = 33; id <= 64; ++id) {
+    half.idIndexMap.erase(id);
+  }
+  add(std::move(half));
+  for (const int cells : {2, 3, 4, 5, 6}) {
+    add(iceIc(8 * cells * cells * cells));
+  }
+  // The largest frame that stays on the calling thread and the next one.
+  const auto aroundTheSize = [&frames](const auto &alone) {
+    const auto above = std::find_if(frames.begin(), frames.end(),
+                                    [&alone](const Frame &frame) { return !alone(frame); });
+    REQUIRE(above != frames.begin());
+    REQUIRE(above != frames.end());
+    return std::array<const Frame *, 2>{&*(above - 1), &*above};
+  };
+  for (const int k : {4, 12}) {
+    const auto alone = [k](const Frame &frame) {
+      return seams::solo::nearest({frame.cloud}, k);
+    };
+    for (const Frame *frame : aroundTheSize(alone)) {
+      const auto rowsAt = [&](int width) {
+        const Width team(width);
+        return nneigh::kNearestNeighbourList(frame->cloud, k, 5.0, 1, true);
+      };
+      const auto serial = rowsAt(1);
+      REQUIRE(serial.size() == frame->rows.size());
+      for (const int width : kWidths) {
+        INFO(k << " neighbours, " << frame->cloud.nop << " atoms, width " << width);
+        REQUIRE(rowsAt(width) == serial);
+      }
+    }
+  }
+  struct Restore {
+    Mode mode = seams::product::mode();
+    Reduction sum = seams::product::reduction();
+    ~Restore() {
+      seams::product::setMode(mode);
+      seams::product::setReduction(sum);
+    }
+  } const restore;
+  for (const Mode mode : {Mode::Fp64, Mode::Dot2, Mode::OzakiI, Mode::OzakiII, Mode::Repro}) {
+    for (const Reduction sum :
+         {Reduction::Left, Reduction::Pairwise, Reduction::Neumaier, Reduction::Repro}) {
+      seams::product::setMode(mode);
+      seams::product::setReduction(sum);
+      for (const int l : {3, 4, 6, 8, 12}) {
+        const auto alone = [](const Frame &frame) {
+          return seams::solo::orderRows(frame.rows);
+        };
+        for (const Frame *frame : aroundTheSize(alone)) {
+          const auto orderAt = [&](int width) {
+            const Width team(width);
+            return chill::steinhardtQl(frame->cloud, frame->rows, l);
+          };
+          const auto serial = orderAt(1);
+          for (const int width : kWidths) {
+            INFO(seams::product::modeName(mode)
+                 << " " << seams::product::reductionName(sum) << ", l " << l << ", "
+                 << frame->cloud.nop << " atoms, width " << width);
+            const auto order = orderAt(width);
+            requireSameBits(order.ql, serial.ql);
+            requireSameBits(order.qlBar, serial.qlBar);
           }
         }
       }
