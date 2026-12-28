@@ -488,7 +488,8 @@ gpulite_dep = dependency('gpulite', required: gpulite_opt.disabled() ? gpulite_o
 if gpulite_opt.enabled() and not gpulite_dep.found()
   error('with_gpulite=enabled but gpulite was not found')
 endif
-if gpulite_dep.found() and not gpulite_opt.disabled()
+_gpu_batches = gpulite_dep.found() and not gpulite_opt.disabled()
+if _gpu_batches
   _deps += [gpulite_dep]
   _args += ['-DSEAMS_HAS_GPULITE=1']
 endif
@@ -508,7 +509,7 @@ _linkcell_opts = _sub_tests + [
   'use_openmp=' + (openmp_found ? 'true' : 'false'),
   'eh_shared=true',
 ]
-if gpulite_dep.found() and not gpulite_opt.disabled()
+if _gpu_batches
   _linkcell_opts += ['with_gpulite=enabled']
 else
   _linkcell_opts += ['with_gpulite=disabled']
@@ -541,6 +542,17 @@ if not linkcell_dep.found() or not cppc.links(
     _linkcell_row_probe, dependencies: linkcell_dep, name: 'LinkCell per-point shell queries')
   _linkcell_wrap = subproject('linkcell', default_options: _linkcell_opts)
   linkcell_dep = _linkcell_wrap.get_variable('linkcell_dep')
+endif
+# The device batches search neighbours with linkcell's GPU library, which
+# linkcell builds only with gpulite. The wrapped linkcell_dep carries that
+# library; an installed linkcell names it in linkcell-gpu.pc. Its flags
+# define LINKCELL_HAS_GPULITE, and gpu_batch.cpp leaves the batches out
+# without that define.
+_linkcell_gpu_dep = dependency('', required: false)
+if _gpu_batches and linkcell_dep.type_name() != 'internal'
+  _linkcell_gpu_dep = dependency('linkcell-gpu', required: gpulite_opt.enabled(),
+                                 allow_fallback: false)
+  _gpu_batches = _linkcell_gpu_dep.found()
 endif
 # The Rust archive stays on libyodaLib. linkcell_eh is shared, so every
 # image that names linkcell::Error links that one library. A partial
@@ -1274,7 +1286,7 @@ summary({
   'Shared-memory parallelism (OpenMP)': openmp_found,
   'MPI atom split (Steinhardt)': mpi_found,
   'OpenMP target offload': offload_enabled,
-  'Device-resident batches (gpulite)': gpulite_dep.found() and not gpulite_opt.disabled(),
+  'Device-resident batches (gpulite)': _gpu_batches,
   'Minimum-image wrap (minimage)': minimage_dep.found(),
   'PDB/GRO/DCD readers (chemfiles)': _chem_report,
   '.con reader (readcon-core)': readcon_dep.found(),
@@ -2136,6 +2148,13 @@ if get_option('with_cli') and get_option('with_tests')
     timeout: 600)
   # ldd and LD_BIND_NOW are the ELF loader's.
   if host_machine.system() == 'linux'
+    # seams-lang.pc requires the packages that setup took from pkg-config.
+    # The pkg_config_path option names their directories to Meson alone, so
+    # the test hands them to its own pkg-config calls.
+    _lang_pc_env = _snippet_env
+    foreach _pc_dir : get_option('pkg_config_path')
+      _lang_pc_env.append('PKG_CONFIG_PATH', _pc_dir)
+    endforeach
     test(
       'seams_lang_pkgconfig',
       python3,
@@ -2144,7 +2163,7 @@ if get_option('with_cli') and get_option('with_tests')
         meson.project_build_root(),
         meson.project_source_root(),
       ],
-      env: _snippet_env,
+      env: _lang_pc_env,
       depends: _installed_targets,
       timeout: 600)
   endif

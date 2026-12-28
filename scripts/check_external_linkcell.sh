@@ -3,7 +3,9 @@
 # Install the pinned linkcell and build exception_typeinfo against that
 # prefix. The executable and the hidden-visibility probe must list
 # liblinkcell_eh in their own NEEDED entries, then the typeinfo test runs
-# with no loader path overriding the prefix.
+# with no loader path overriding the prefix. That linkcell has no GPU
+# library, while gpulite is found: libyodaLib has to build without the
+# device batches then.
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
@@ -41,6 +43,9 @@ fi
 if [ ! -f "$root/subprojects/Catch2-3.14.0/meson.build" ]; then
   meson subprojects download catch2
 fi
+if [ ! -f "$root/subprojects/gpulite/meson.build" ]; then
+  meson subprojects download gpulite
+fi
 if [ ! -f "$root/subprojects/rgsafemath/meson.build" ]; then
   meson subprojects download rgsafemath
 fi
@@ -71,7 +76,7 @@ meson setup "$seams_build" "$root" \
   -Dwith_tests=true -Dwith_cli=false \
   -Dwith_chemfiles=disabled -Dwith_lammps=disabled \
   -Dwith_gromacs=disabled -Dwith_openmm=disabled \
-  -Dwith_plumed=disabled -Dwith_gpulite=disabled \
+  -Dwith_plumed=disabled \
   -Dwith_readcon=disabled -Dwith_minimage=disabled \
   -Dwith_blas=disabled -Dwith_ira=disabled \
   -Dwith_spglib=disabled -Dwith_nauty=disabled \
@@ -89,6 +94,10 @@ if ! grep -q "Determining dependency 'linkcell' with pkg-config" "$log"; then
 fi
 if ! grep -q "Run-time dependency linkcell found: YES" "$log"; then
   echo "installed linkcell was not found" >&2
+  exit 1
+fi
+if ! grep -q "Run-time dependency linkcell-gpu found: NO" "$log"; then
+  echo "the setup did not look for the GPU library of the installed linkcell" >&2
   exit 1
 fi
 
