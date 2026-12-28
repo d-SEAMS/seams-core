@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <functional>
 #include <random>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -174,39 +175,40 @@ TEST_CASE("A share follows atoms that only changed signs", "[domain]") {
 }
 
 TEST_CASE("Blocks of a tilted cell reach across their oblique edges", "[domain]") {
-  // Eight blocks meet at the halves of the edges. One atom of a pair stands
-  // next to a line where two faces of a block meet, the other one just within
-  // the halo in any direction. Two faces that meet at an obtuse angle are both
-  // far from an atom that is close to their common line.
-  const double edge = 32.0;
+  // One atom of a pair stands next to a line where two faces of a block meet,
+  // the other one just within the halo in any direction. Two faces that meet at
+  // an obtuse angle are both far from an atom that is close to their common
+  // line. Fewer blocks can leave a direction of the cell whole, and then no two
+  // faces at an obtuse angle meet. 27 cut every edge into thirds here.
+  const double edge = 40.0;
   const double halo = 4.0;
-  const int nRanks = 8;
+  const int nRanks = 27;
+  const int pairs = 600;
   for (const auto &tilt : {std::array<double, 3>{16.0, 0.0, 0.0},
                            std::array<double, 3>{-16.0, 0.0, 0.0},
                            std::array<double, 3>{10.0, -12.0, 14.0}}) {
     INFO("tilts " << tilt[0] << " " << tilt[1] << " " << tilt[2]);
     auto frame = tiltedFrame(0, edge, tilt[0], tilt[1], tilt[2], 0);
     Draw draw(9);
-    const auto add = [&](double x, double y, double z) {
+    // An atom at the fractions s of the cell, moved by d
+    const auto add = [&](const std::array<double, 3> &s, const std::array<double, 3> &d) {
       molSys::Point<double> p;
-      p.x = x;
-      p.y = y;
-      p.z = z;
+      p.x = edge * s[0] + tilt[0] * s[1] + tilt[1] * s[2] + d[0];
+      p.y = edge * s[1] + tilt[2] * s[2] + d[1];
+      p.z = edge * s[2] + d[2];
       p.type = 1;
       p.atomID = ++frame.nop;
       p.molID = p.atomID;
       frame.idIndexMap[p.atomID] = frame.nop - 1;
       frame.pts.push_back(p);
     };
-    for (int pair = 0; pair < 600; pair++) {
-      double s[3] = {0.0, 0.0, 0.0};
-      s[pair % 3] = draw();
-      s[(pair + 1) % 3] = 0.5 * (pair / 3 % 2) + 0.01 * (draw() - 0.5);
-      s[(pair + 2) % 3] = 0.5 * (pair / 6 % 2) + 0.01 * (draw() - 0.5);
-      const double x = edge * s[0] + tilt[0] * s[1] + tilt[1] * s[2];
-      const double y = edge * s[1] + tilt[2] * s[2];
-      const double z = edge * s[2];
-      double d[3] = {0.0, 0.0, 0.0};
+    const auto third = [](int at) { return static_cast<double>(at % 3) / 3.0; };
+    for (int pair = 0; pair < pairs; pair++) {
+      std::array<double, 3> s{};
+      s[static_cast<std::size_t>(pair % 3)] = draw();
+      s[static_cast<std::size_t>((pair + 1) % 3)] = third(pair / 3) + 0.01 * (draw() - 0.5);
+      s[static_cast<std::size_t>((pair + 2) % 3)] = third(pair / 9) + 0.01 * (draw() - 0.5);
+      std::array<double, 3> d{};
       double norm = 0.0;
       while (norm < 0.1 || norm > 1.0) {
         norm = 0.0;
@@ -215,9 +217,14 @@ TEST_CASE("Blocks of a tilted cell reach across their oblique edges", "[domain]"
           norm += v * v;
         }
       }
+      add(s, {0.0, 0.0, 0.0});
       const double scale = 0.97 * halo / std::sqrt(norm);
-      add(x, y, z);
-      add(x + scale * d[0], y + scale * d[1], z + scale * d[2]);
+      add(s, {scale * d[0], scale * d[1], scale * d[2]});
+    }
+    // One atom in the middle of each block
+    for (int block = 0; block < nRanks; block++) {
+      add({third(block) + 0.5 / 3.0, third(block / 3) + 0.5 / 3.0, third(block / 9) + 0.5 / 3.0},
+          {0.0, 0.0, 0.0});
     }
     std::vector<int> owner(frame.pts.size(), -1);
     for (int rank = 0; rank < nRanks; rank++) {
@@ -230,11 +237,15 @@ TEST_CASE("Blocks of a tilted cell reach across their oblique edges", "[domain]"
         }
       }
     }
+    // The last atoms stand in blocks of their own only if every edge is cut
+    const std::set<int> middles(owner.end() - nRanks, owner.end());
+    REQUIRE(static_cast<int>(middles.size()) == nRanks);
     int crossing = 0;
-    for (std::size_t i = 0; i < owner.size(); i += 2) {
+    for (int pair = 0; pair < pairs; pair++) {
+      const auto i = static_cast<std::size_t>(2 * pair);
       crossing += owner[i] != owner[i + 1];
     }
-    REQUIRE(crossing > 300);
+    REQUIRE(crossing > pairs / 2);
   }
 }
 
