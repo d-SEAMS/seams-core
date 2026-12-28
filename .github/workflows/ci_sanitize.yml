@@ -67,7 +67,7 @@ jobs:
           rustup toolchain install nightly --profile minimal --component rust-src
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       # scripts/sanitize_thread.sh builds Archer's OpenMP runtime, rebuilds
-      # linkcell with -Zsanitizer=thread -Zbuild-std, and runs the five tests.
+      # linkcell with -Zsanitizer=thread -Zbuild-std, and runs the tests it names.
       # ThreadSanitizer's shadow map does not cover the high-entropy
       # mappings a 32-bit ASLR shift produces. 28 is the width it supports.
       - run: sudo sysctl vm.mmap_rnd_bits=28
