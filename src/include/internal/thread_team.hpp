@@ -21,10 +21,12 @@
 // Rayon pool among them, inherit that one cpu. widenAffinity gives the
 // caller back the cpus of every place, which the runtime took from the
 // launch mask (taskset, numactl, a cgroup cpuset) and OMP_PLACES. It adds
-// no cpu outside those places. A caller the runtime did not bind, and a
-// one-thread width, keep their mask. The pool is built once and its
-// workers sleep between searches. The OpenMP team is not paused: a pause
-// makes the next region pay a wake-up that moves by tens of milliseconds.
+// no cpu outside those places. For the time of a call PinSession puts the
+// caller on its own place again, away from its bound workers. A caller the
+// runtime did not bind, and a one-thread width, keep their mask. The pool
+// is built once and its workers sleep between searches. The OpenMP team is
+// not paused: a pause makes the next region pay a wake-up that moves by
+// tens of milliseconds.
 
 #ifdef SEAMS_HAS_OPENMP
 #include <omp.h>
@@ -217,14 +219,16 @@ int loadWidth(int base);
 bool othersHoldHalf();
 
 // Pins the OpenMP team for the enclosing call, then puts every worker's
-// affinity back. SEAMS_PIN=0 does nothing. A host that already chose
-// places (OMP_PROC_BIND, OMP_PLACES, GOMP_CPU_AFFINITY, KMP_AFFINITY), or
-// a caller whose mask is a single cpu, is left alone. A lone team
-// narrower than the mask is not pinned. When several processes share the
-// mask, each keeps a disjoint slice and the team is narrowed to that
-// slice. Beside a few busy threads the team narrows to
-// the free cpus and is not pinned; when other threads hold half the mask
-// it is left to the scheduler and FairWidth. The outermost session calls
+// affinity back. A host that already chose places (OMP_PROC_BIND,
+// OMP_PLACES, GOMP_CPU_AFFINITY, KMP_AFFINITY) keeps its team as bound:
+// linkcell's pool gets the cpus of that team, and the caller stays on the
+// place the runtime gave it until the call ends. SEAMS_PIN=0 turns every
+// other placement off. A caller whose mask is a single cpu is left alone. A
+// lone team narrower than the mask is not pinned. When several processes
+// share the mask, each keeps a disjoint slice and the team is narrowed to
+// that slice. Beside a few busy threads the team narrows to the free cpus
+// and is not pinned; when other threads hold half the mask it is left to
+// the scheduler and FairWidth. The outermost session calls
 // widenAffinity before a load-narrowed width can make it skip, so the
 // masks it saves and restores are the widened ones. Placement adds no cpu
 // outside the host mask. One host thread holds the placement at a time;

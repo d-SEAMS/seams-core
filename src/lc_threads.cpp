@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 #ifdef __linux__
 #include <dirent.h>
@@ -765,12 +766,50 @@ void shareHostPlaces() {
 #endif
 }
 
-void applyPin(bool team) {
-  if (pinOptOut()) {
+cpu_set_t gCallerMask;
+bool gCallerPlaced = false;
+
+// Under a host binding every worker of the team stays on its own place, and
+// widenAffinity has given the caller the cpus of all of them. The scheduler
+// then runs the caller on a worker's cpu while the caller's own place is
+// idle, and at every barrier one of the two waits for the other's time slice
+// to end: the k-nearest lists of 22 frames of up to 4352 atoms took 50 to
+// 115 ms on eight bound threads, 15 ms on one and 6 to 7 ms with the caller
+// on its place.
+// The caller stays there until restorePin. A mask that lacks part of the
+// place is the host's own choice, made after the runtime bound the caller,
+// and is kept.
+void placeCaller() {
+#ifdef SEAMS_HAS_OPENMP
+  if (omp_in_parallel() || omp_get_max_threads() < 2) {
     return;
   }
+  const int place = omp_get_place_num();
+  const int count = place < 0 ? 0 : omp_get_place_num_procs(place);
+  if (count < 1 || sched_getaffinity(0, sizeof(gCallerMask), &gCallerMask) != 0) {
+    return;
+  }
+  std::vector<int> ids(static_cast<std::size_t>(count));
+  omp_get_place_proc_ids(place, ids.data());
+  cpu_set_t own;
+  CPU_ZERO(&own);
+  for (const int cpu : ids) {
+    if (!cpuIn(gCallerMask, cpu)) {
+      return;
+    }
+    CPU_SET(static_cast<std::size_t>(cpu), &own);
+  }
+  gCallerPlaced = !CPU_EQUAL(&own, &gCallerMask) && sched_setaffinity(0, sizeof(own), &own) == 0;
+#endif
+}
+
+void applyPin(bool team) {
   if (hostOwnsAffinity()) {
     shareHostPlaces();
+    placeCaller();
+    return;
+  }
+  if (pinOptOut()) {
     return;
   }
   captureAllowed();
@@ -862,6 +901,10 @@ void restorePin() {
   if (gTimed) {
     gWorked += monoNow() - gBegan;
     gTimed = false;
+  }
+  if (gCallerPlaced) {
+    sched_setaffinity(0, sizeof(gCallerMask), &gCallerMask);
+    gCallerPlaced = false;
   }
   if (!gApplied) {
     return;
