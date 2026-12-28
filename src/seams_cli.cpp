@@ -156,6 +156,27 @@ Cloud rejectEmpty(const std::string &path, Cloud cloud) {
   }
   return cloud;
 }
+
+// A range of a reader that gives one frame after another ends at the first
+// frame without atoms. A reader gives an unreadable first frame as an empty
+// cloud, and one that accepts a file without a frame, such as an empty GRO,
+// gives none at all. Neither leaves a frame to report.
+template <typename Walk, typename Fn>
+void eachFrameWithAtoms(const std::string &path, Walk &&walk, Fn &&fn) {
+  bool ended = false;
+  bool sawFrame = false;
+  walk([&](int frame, Cloud &cloud) {
+    if (ended || cloud.nop <= 0) {
+      ended = true;
+      return;
+    }
+    sawFrame = true;
+    fn(frame, cloud);
+  });
+  if (!sawFrame) {
+    throw std::runtime_error("cannot read " + path);
+  }
+}
 #endif
 
 Cloud load(const std::string &path, int frame, int typeI,
@@ -306,37 +327,11 @@ bool forEachInputFrame(const std::string &path, int first, int last,
     if (last < std::max(1, first)) {
       return true;
     }
-    const int lastFrame = last;
     if (ext == "con") {
 #ifdef SEAMS_HAS_READCON
       requireReadable(path);
-      // forEachConFrame catches exceptions thrown from this callback, so
-      // an empty first frame is recorded here and thrown after it returns.
-      bool stopped = false;
-      bool emptyFirst = false;
-      bool sawFrame = false;
-      const int start = std::max(1, first);
-      sinp::forEachConFrame(path, first, lastFrame,
-                            [&](int frame, Cloud &cloud) {
-                              if (stopped) {
-                                return;
-                              }
-                              if (cloud.nop <= 0) {
-                                if (frame == start) {
-                                  emptyFirst = true;
-                                }
-                                stopped = true;
-                                return;
-                              }
-                              sawFrame = true;
-                              fn(frame, cloud);
-                            });
-      // A reader that accepts the file and yields no frame, such as an
-      // empty GRO, never calls this callback. That first requested frame
-      // is empty.
-      if (emptyFirst || !sawFrame) {
-        throw std::runtime_error("cannot read " + path);
-      }
+      eachFrameWithAtoms(
+          path, [&](const auto &visit) { sinp::forEachConFrame(path, first, last, visit); }, fn);
       return true;
 #else
       throw std::runtime_error("readcon-core is not in this build; CON input needs it");
@@ -346,31 +341,12 @@ bool forEachInputFrame(const std::string &path, int first, int last,
     {
       requireReadable(path);
       const int filter = typeFilter > 0 ? typeFilter : -1;
-      bool stopped = false;
-      bool emptyFirst = false;
-      bool sawFrame = false;
-      const int start = std::max(1, first);
-      sinp::forEachChemfilesStep(path, first, lastFrame, filter, options,
-                                 [&](int frame, Cloud &cloud) {
-                                   if (stopped) {
-                                     return;
-                                   }
-                                   if (cloud.nop <= 0) {
-                                     if (frame == start) {
-                                       emptyFirst = true;
-                                     }
-                                     stopped = true;
-                                     return;
-                                   }
-                                   sawFrame = true;
-                                   fn(frame, cloud);
-                                 });
-      // A reader that accepts the file and yields no frame, such as an
-      // empty GRO, never calls this callback. That first requested frame
-      // is empty.
-      if (emptyFirst || !sawFrame) {
-        throw std::runtime_error("cannot read " + path);
-      }
+      eachFrameWithAtoms(
+          path,
+          [&](const auto &visit) {
+            sinp::forEachChemfilesStep(path, first, last, filter, options, visit);
+          },
+          fn);
       return true;
     }
 #endif

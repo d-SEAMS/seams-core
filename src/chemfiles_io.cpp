@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -763,6 +764,7 @@ struct ChemRange {
   sinp::ChemfilesRead request;
   const std::function<void(int, molSys::PointCloud<molSys::Point<double>, double> &)> *fn;
   int visited = 0;
+  std::exception_ptr thrown;
 };
 
 int visitChemRange(const chemfiles::Frame &frame, std::size_t step, void *user) {
@@ -772,7 +774,14 @@ int visitChemRange(const chemfiles::Frame &frame, std::size_t step, void *user) 
   ChemVisit ctx{&range->request, &cloud};
   visitChemFrame(frame, nullptr, static_cast<std::size_t>(-1), &ctx);
   range->visited += 1;
-  (*range->fn)(range->request.frame, cloud);
+  // The walk turns every exception into an error of its reader. One of the
+  // caller's own is kept here and goes on once the walk has ended.
+  try {
+    (*range->fn)(range->request.frame, cloud);
+  } catch (...) {
+    range->thrown = std::current_exception();
+    return 1;
+  }
   return 0;
 }
 
@@ -798,12 +807,19 @@ void sinp::forEachChemfilesStep(
   } else {
     rc = 4;
   }
+  if (range.thrown) {
+    std::rethrow_exception(range.thrown);
+  }
+  if (rc == 0) {
+    return;
+  }
+  if (range.visited > 0) {
+    throw std::runtime_error(unreadFrame(range.request.frame + 1, filename, error));
+  }
   // An unreadable file gives the first frame as an empty cloud, as one
   // readChemfiles call per frame did.
-  if (rc != 0 && range.visited == 0) {
-    molSys::PointCloud<molSys::Point<double>, double> empty;
-    fn(std::max(first, 1), empty);
-  }
+  molSys::PointCloud<molSys::Point<double>, double> empty;
+  fn(std::max(first, 1), empty);
 }
 
 void sinp::forEachChemfilesStep(
@@ -865,6 +881,10 @@ std::string sinp::currentExceptionText() {
   } catch (...) {
     return "unhandled error";
   }
+}
+
+std::string sinp::unreadFrame(int frame, const std::string &filename, const std::string &why) {
+  return "cannot read frame " + std::to_string(frame) + " of " + filename + ": " + why;
 }
 
 #ifdef SEAMS_HAS_CHEMFILES

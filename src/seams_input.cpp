@@ -1772,6 +1772,50 @@ bool cloudFromHandle(
   return true;
 }
 
+// readcon's last error: the line of the file, where it knows one, and the reason.
+std::string readconReason() {
+  const readcon::rkr_error *last = readcon::rkr_last_error();
+  if (last == nullptr) {
+    return "no reason given";
+  }
+  const std::string where = last->line > 0 ? "line " + std::to_string(last->line) + ": " : "";
+  return where + last->message;
+}
+
+// Whether the last failure was the end of the file.
+bool readconEnded() {
+  const readcon::rkr_error *last = readcon::rkr_last_error();
+  return last == nullptr ||
+         last->code == static_cast<std::int32_t>(readcon::RKR_STATUS_INDEX_OUT_OF_BOUNDS);
+}
+
+// Reads the frame behind `skip` others into an empty cloud, with the number
+// frameNo, and opens the file at the first call. Returns false at the end of
+// the file. The iterator gives nothing there and nothing for a frame that does
+// not parse, so readcon's last error tells the two apart. A file or a frame it
+// cannot read throws std::runtime_error with the reason.
+bool takeConFrame(std::optional<readcon::ConFrameIterator> &frames, const std::string &filename,
+                  std::size_t skip, int frameNo,
+                  molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
+  try {
+    if (!frames) {
+      frames.emplace(filename);
+    }
+    const std::optional<readcon::ConFrame> frame = frames->nth(skip);
+    if (!frame && readconEnded()) {
+      return false;
+    }
+    if (!frame || !cloudFromHandle(frame->get_handle(), frameNo, yCloud)) {
+      throw std::runtime_error(readconReason());
+    }
+    return true;
+  } catch (const std::bad_alloc &) {
+    throw;
+  } catch (const std::exception &e) {
+    throw std::runtime_error(sinp::unreadFrame(frameNo, filename, e.what()));
+  }
+}
+
 #ifdef SEAMS_HAS_READCON_DB
 // shards.json is the manifest readcon-db's campaign commands write
 // (shard-init, drain, join). The C ABI opens one LMDB env, so a root
@@ -1840,23 +1884,13 @@ sinp::readCon(std::string filename, int targetFrame,
     return yCloud;
   }
   try {
-    readcon::ConFrameIterator frames(filename);
-    std::optional<readcon::ConFrame> frame =
-        frames.nth(static_cast<std::size_t>(targetFrame - 1));
-    if (!frame) {
-      std::cerr << "Frame " << targetFrame << " not found in " << filename
-                << "\n";
-      return yCloud;
+    std::optional<readcon::ConFrameIterator> frames;
+    if (!takeConFrame(frames, filename, static_cast<std::size_t>(targetFrame - 1), targetFrame,
+                      yCloud)) {
+      std::cerr << "Frame " << targetFrame << " not found in " << filename << "\n";
     }
-    if (!cloudFromHandle(frame->get_handle(), targetFrame, yCloud)) {
-      std::cerr << "Cannot extract frame " << targetFrame << " from "
-                << filename << "\n";
-      yCloud = molSys::clearPointCloud(yCloud);
-    }
-  } catch (const std::exception &e) {
-    std::cerr << "Cannot open .con file " << filename << ": " << e.what()
-              << "\n";
-    yCloud = molSys::clearPointCloud(yCloud);
+  } catch (const std::runtime_error &e) {
+    std::cerr << e.what() << "\n";
   }
   return yCloud;
 }
@@ -1866,26 +1900,31 @@ void sinp::forEachConFrame(
     const std::function<void(
         int, molSys::PointCloud<molSys::Point<double>, double> &)> &fn) {
   const int begin = std::max(first, 1);
-  int visited = 0;
-  try {
-    readcon::ConFrameIterator frames(filename);
-    // nth consumes the frames it skips, so nth(0) is the next frame.
-    std::optional<readcon::ConFrame> frame =
-        frames.nth(static_cast<std::size_t>(begin - 1));
-    for (int at = begin; frame && (last <= 0 || at <= last); ++at) {
-      molSys::PointCloud<molSys::Point<double>, double> cloud;
-      if (!cloudFromHandle(frame->get_handle(), at, cloud)) {
-        std::cerr << "Cannot extract frame " << at << " from " << filename << "\n";
-        cloud = molSys::clearPointCloud(cloud);
+  std::optional<readcon::ConFrameIterator> frames;
+  // The try block holds the reader alone, so an exception of fn goes to the
+  // caller and is not taken for an unreadable file.
+  const auto take = [&](int at, molSys::PointCloud<molSys::Point<double>, double> &cloud) {
+    try {
+      // The iterator moves past the frames it skips and the one it gives.
+      const std::size_t skip = at == begin ? static_cast<std::size_t>(begin - 1) : 0;
+      return takeConFrame(frames, filename, skip, at, cloud);
+    } catch (const std::runtime_error &e) {
+      if (at > begin) {
+        throw;
       }
-      visited += 1;
-      fn(at, cloud);
-      frame = frames.nth(0);
+      std::cerr << e.what() << "\n";
+      return false;
     }
-  } catch (const std::exception &e) {
-    std::cerr << "Cannot open .con file " << filename << ": " << e.what() << "\n";
+  };
+  int at = begin;
+  for (; last <= 0 || at <= last; ++at) {
+    molSys::PointCloud<molSys::Point<double>, double> cloud;
+    if (!take(at, cloud)) {
+      break;
+    }
+    fn(at, cloud);
   }
-  if (visited == 0) {
+  if (at == begin) {
     molSys::PointCloud<molSys::Point<double>, double> empty;
     fn(begin, empty);
   }

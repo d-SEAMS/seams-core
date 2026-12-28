@@ -2,6 +2,7 @@
 #include "fresh_temp.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <bop.hpp>
 #include <chemfiles.hpp>
@@ -17,7 +18,9 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -754,6 +757,67 @@ TEST_CASE("one open chemfiles trajectory gives the clouds of single reads",
                                REQUIRE(cloud.nop == 0);
                              });
   REQUIRE(missing == std::vector<int>{1});
+}
+
+TEST_CASE("an exception of the caller ends a chemfiles range", "[chemfiles]") {
+  const auto path = dseams_test::freshFile("dseams_chem_stop.xyz").string();
+  {
+    std::ofstream out(path);
+    out << "1\n\nO 0 0 0\n1\n\nO 1 0 0\n1\n\nO 2 0 0\n";
+  }
+  std::vector<int> seen;
+  const auto full = [&](int frame, Cloud &) {
+    seen.push_back(frame);
+    throw std::runtime_error("no space is left");
+  };
+  REQUIRE_THROWS_WITH(sinp::forEachChemfilesStep(path, 1, 0, -1, full), "no space is left");
+  REQUIRE(seen == std::vector<int>{1});
+
+  // One that is no std::exception goes the same way.
+  struct Stop {
+    int frame;
+  };
+  seen.clear();
+  int stopped = 0;
+  try {
+    sinp::forEachChemfilesStep(path, 1, 0, -1, [&](int frame, Cloud &) {
+      seen.push_back(frame);
+      if (frame == 2) {
+        throw Stop{frame};
+      }
+    });
+  } catch (const Stop &stop) {
+    stopped = stop.frame;
+  }
+  REQUIRE(stopped == 2);
+  REQUIRE(seen == std::vector<int>{1, 2});
+}
+
+TEST_CASE("a chemfiles range names the step it cannot read", "[chemfiles]") {
+  const auto path = dseams_test::freshFile("dseams_chem_torn.xyz").string();
+  {
+    std::ofstream out(path);
+    out << "1\n\nO 0 0 0\n1\n\nO one 0 0\n1\n\nO 2 0 0\n";
+  }
+  // A frame and the number of its atoms
+  using Seen = std::vector<std::pair<int, int>>;
+  Seen seen;
+  const auto walk = [&](int first, int last) {
+    seen.clear();
+    sinp::forEachChemfilesStep(path, first, last, -1, [&](int frame, Cloud &cloud) {
+      seen.emplace_back(frame, cloud.nop);
+    });
+  };
+  REQUIRE_THROWS_WITH(walk(1, 0), Catch::Matchers::StartsWith("cannot read frame 2 of " + path +
+                                                              ": "));
+  REQUIRE(seen == Seen{{1, 1}});
+  walk(1, 1);
+  REQUIRE(seen == Seen{{1, 1}});
+  walk(3, 3);
+  REQUIRE(seen == Seen{{3, 1}});
+  // The first step of a range that does not parse is one empty cloud.
+  walk(2, 3);
+  REQUIRE(seen == Seen{{2, 0}});
 }
 
 TEST_CASE("a range walks every chemfiles step and skips CON", "[chemfiles]") {

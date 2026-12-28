@@ -957,7 +957,9 @@ endif
 # static engine would point consumers at a build-directory path.
 _readcon_kind = get_option('default_library') == 'static' ? 'static' : 'shared'
 readcon_opt = get_option('with_readcon')
-readcon_dep = dependency('readcon-core', version: '>=0.16.2', required: readcon_opt,
+# 0.19.0 is the first version whose C layer says why a frame was not read. The
+# reader needs that to tell a frame that does not parse from the end of a file.
+readcon_dep = dependency('readcon-core', version: '>=0.19.0', required: readcon_opt,
                          fallback: ['readcon-core', 'readcon_dep'],
                          include_type: 'system',
                          default_options: ['default_library=' + _readcon_kind])

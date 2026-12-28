@@ -2,6 +2,7 @@
 #include "fresh_temp.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
@@ -16,8 +17,12 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <csignal>
@@ -858,6 +863,33 @@ std::string conText(const char *cell, const char *angles, const char *ids) {
          "\n0 0\n218 0 1\n1\n2\n63.546000\nCu\nCoordinates of Component 1\n" +
          ids;
 }
+
+// A file of three frames with two atoms each. One coordinate of the second
+// frame is no number.
+std::string tornCon() {
+  const std::string path = dseams_test::freshFile("torn.con").string();
+  const auto frame = [](const char *atoms) {
+    return conText("10.0\t10.0\t10.0", "90.0\t90.0\t90.0", atoms);
+  };
+  const auto whole = frame("   1.0    2.0    3.0 1    0\n   4.0    5.0    6.0 1    1\n");
+  const auto torn = frame("   1.0    two    3.0 1    0\n   4.0    5.0    6.0 1    1\n");
+  writeText(path, whole + torn + whole);
+  return path;
+}
+
+// What a call writes to standard error.
+std::string saidBy(const std::function<void()> &call) {
+  std::ostringstream said;
+  std::streambuf *const terminal = std::cerr.rdbuf(said.rdbuf());
+  try {
+    call();
+  } catch (...) {
+    std::cerr.rdbuf(terminal);
+    throw;
+  }
+  std::cerr.rdbuf(terminal);
+  return said.str();
+}
 #endif
 
 } // namespace
@@ -958,6 +990,74 @@ TEST_CASE("dump and bond readers take the rejected inputs", "[seams_input]") {
 }
 
 #ifdef SEAMS_HAS_READCON
+TEST_CASE("an exception of the caller ends a con range", "[seams_input]") {
+  using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
+  const std::string path = "eon/tiny_multi_cuh2.con";
+  std::vector<int> seen;
+  const auto full = [&](int frame, Cloud &) {
+    seen.push_back(frame);
+    throw std::runtime_error("no space is left");
+  };
+  REQUIRE_THROWS_WITH(sinp::forEachConFrame(path, 1, 0, full), "no space is left");
+  REQUIRE(seen == std::vector<int>{1});
+
+  // One that is no std::exception goes the same way.
+  struct Stop {
+    int frame;
+  };
+  seen.clear();
+  int stopped = 0;
+  try {
+    sinp::forEachConFrame(path, 1, 0, [&](int frame, Cloud &) {
+      seen.push_back(frame);
+      throw Stop{frame};
+    });
+  } catch (const Stop &stop) {
+    stopped = stop.frame;
+  }
+  REQUIRE(stopped == 1);
+  REQUIRE(seen == std::vector<int>{1});
+}
+
+TEST_CASE("a con reader names the frame it cannot read", "[seams_input]") {
+  using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
+  const std::string path = tornCon();
+  // A frame and the number of its atoms
+  using Seen = std::vector<std::pair<int, int>>;
+  Seen seen;
+  const auto walk = [&](int first, int last) {
+    seen.clear();
+    sinp::forEachConFrame(path, first, last, [&](int frame, Cloud &cloud) {
+      seen.emplace_back(frame, cloud.nop);
+    });
+  };
+  REQUIRE_THROWS_WITH(walk(1, 0), Catch::Matchers::StartsWith("cannot read frame 2 of " + path +
+                                                              ": line "));
+  REQUIRE(seen == Seen{{1, 2}});
+  walk(1, 1);
+  REQUIRE(seen == Seen{{1, 2}});
+  walk(3, 0);
+  REQUIRE(seen == Seen{{3, 2}});
+  // The first frame of a range that does not parse is one empty cloud.
+  const auto first = saidBy([&] { walk(2, 3); });
+  REQUIRE(seen == Seen{{2, 0}});
+  REQUIRE_THAT(first, Catch::Matchers::StartsWith("cannot read frame 2 of " + path + ": line "));
+
+  // A single read tells a frame that does not parse from one past the end,
+  // also when the frame before was refused.
+  Cloud cloud;
+  const auto refused = saidBy([&] { cloud = sinp::readCon(path, 2, cloud); });
+  REQUIRE(cloud.nop == 0);
+  REQUIRE_THAT(refused, Catch::Matchers::StartsWith("cannot read frame 2 of " + path +
+                                                    ": line "));
+  const auto past = saidBy([&] { cloud = sinp::readCon(path, 4, cloud); });
+  REQUIRE(cloud.nop == 0);
+  REQUIRE(past == "Frame 4 not found in " + path + "\n");
+  const auto quiet = saidBy([&] { cloud = sinp::readCon(path, 3, cloud); });
+  REQUIRE(cloud.nop == 2);
+  REQUIRE(quiet.empty());
+}
+
 TEST_CASE("con cells and the corpus errors", "[seams_input]") {
   const auto dir = dseams_test::freshDir();
   fs::remove_all(dir);
