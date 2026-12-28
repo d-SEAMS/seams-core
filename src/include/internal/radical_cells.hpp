@@ -13,6 +13,7 @@
 #include <voronoi_qlm.hpp>
 
 #include <span>
+#include <vector>
 
 /** @file radical_cells.hpp
  *  @brief Periodic cells of sites that have a radius each.
@@ -62,6 +63,17 @@ namespace chill {
 [[nodiscard]] VoronoiPacked radicalCells(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     std::span<const double> radii, double seedRadius = 0.0);
+
+/** Facet neighbours and area weights of the finished cells of a frame, ordinary
+ *  or radical, for chill::steinhardtQlVoronoi.
+ *
+ *  A weight is the area of the face over the surface of the cell, and a
+ *  displacement points from the image of the neighbour to the site. A site
+ *  without a cell has no facet. Throws std::invalid_argument when the cells are
+ *  incomplete or not one per site of the frame.
+ */
+[[nodiscard]] std::vector<VoronoiWeights> facetWeights(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud, const VoronoiPacked &cells);
 
 } // namespace chill
 

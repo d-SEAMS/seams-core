@@ -1421,3 +1421,28 @@ chill::VoronoiPacked chill::radicalCells(
   }
   return join(cells, pools, width > 1);
 }
+
+std::vector<chill::VoronoiWeights> chill::facetWeights(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud, const VoronoiPacked &cells) {
+  const auto box = gen::makeFracBox(yCloud);
+  if (!box.ok || !cells.complete ||
+      cells.volumes.size() != static_cast<std::size_t>(yCloud.nop)) {
+    throw std::invalid_argument("facet weights need the finished cells of a periodic frame");
+  }
+  std::vector<VoronoiWeights> weights(cells.volumes.size());
+  for (std::size_t site = 0; site < weights.size(); ++site) {
+    VoronoiWeights &row = weights[site];
+    row.certified = true;
+    const auto &here = yCloud.pts[site];
+    for (std::size_t f = cells.siteOffsets[site]; f < cells.siteOffsets[site + 1]; ++f) {
+      const int *shift = cells.shifts.data() + 3 * f;
+      const Vec3 moved = latticeVector(box, {shift[0], shift[1], shift[2]});
+      const auto &there = yCloud.pts[static_cast<std::size_t>(cells.neighbours[f])];
+      row.neighbours.push_back(cells.neighbours[f]);
+      row.weights.push_back(cells.faceAreas[f] / cells.surfaceAreas[site]);
+      row.displacements.push_back({here.x - (there.x + moved[0]), here.y - (there.y + moved[1]),
+                                   here.z - (there.z + moved[2])});
+    }
+  }
+  return weights;
+}

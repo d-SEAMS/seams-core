@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -463,6 +464,108 @@ TEST_CASE("Two radii move the hexagons of a caesium chloride lattice", "[radical
     }
     REQUIRE(squares == 6);
     REQUIRE(hexagons == 8);
+  }
+}
+
+TEST_CASE("Radical facets weight the bond order", "[radical]") {
+  SECTION("as the ordinary facets do when the radii are equal") {
+    for (const Box &box : {Box{12.0, 13.0, 11.0}, Box{12.0, 11.0, 13.0, 4.0, -3.0, 5.0}}) {
+      const Frame frame = randomFrame(box, 100, 0.0, 71);
+      const Cloud cloud = cloudOf(frame);
+      const auto weights = chill::facetWeights(cloud, chill::radicalCells(cloud, frame.radii));
+      REQUIRE(weights.size() == frame.sites.size());
+      for (const int degree : {3, 4, 6, 8}) {
+        const auto radical = chill::steinhardtQlVoronoi(cloud, weights, degree);
+        const auto ordinary = chill::steinhardtQlVoronoi(cloud, 6.0, degree);
+        double apart = 0.0;
+        for (std::size_t site = 0; site < weights.size(); ++site) {
+          apart = std::max(apart, std::fabs(radical.ql[site] - ordinary.ql[site]));
+          apart = std::max(apart, std::fabs(radical.qlBar[site] - ordinary.qlBar[site]));
+        }
+        REQUIRE(apart < 1e-9);
+      }
+    }
+  }
+  SECTION("by the area that each radius leaves") {
+    // Six neighbours along the axes add 1 and eight along the diagonals -2/3 to
+    // the cubic harmonic of degree four, 1 and 16/9 to that of degree six.
+    const double a = 4.0;
+    const double radii[2] = {1.5, 1.0};
+    const Frame frame{{a, a, a}, {{0.0, 0.0, 0.0}, {2.0, 2.0, 2.0}}, {radii[0], radii[1]}};
+    const Cloud cloud = cloudOf(frame);
+    const auto weights = chill::facetWeights(cloud, chill::radicalCells(cloud, frame.radii));
+    double four[2] = {};
+    double six[2] = {};
+    for (std::size_t site = 0; site < 2; ++site) {
+      const double t = 0.75 * a + (radii[site] - radii[1 - site]) * 2.5 / a;
+      const double h = t - 0.5 * a;
+      const double squares = 12.0 * h * h;
+      const double hexagons = 4.0 * std::sqrt(3.0) * (t * t - 3.0 * h * h);
+      four[site] = std::sqrt(7.0 / 12.0) * (squares - 2.0 / 3.0 * hexagons) / (squares + hexagons);
+      six[site] = std::sqrt(0.125) * (squares + 16.0 / 9.0 * hexagons) / (squares + hexagons);
+    }
+    const auto three = chill::steinhardtQlVoronoi(cloud, weights, 3);
+    const auto q4 = chill::steinhardtQlVoronoi(cloud, weights, 4);
+    const auto q6 = chill::steinhardtQlVoronoi(cloud, weights, 6);
+    for (std::size_t site = 0; site < 2; ++site) {
+      REQUIRE(weights[site].certified);
+      REQUIRE(weights[site].weights.size() == 14);
+      REQUIRE_THAT(std::accumulate(weights[site].weights.begin(), weights[site].weights.end(), 0.0),
+                   WithinAbs(1.0, 1e-14));
+      REQUIRE_THAT(three.ql[site], WithinAbs(0.0, 1e-12));
+      REQUIRE_THAT(q4.ql[site], WithinAbs(std::fabs(four[site]), 1e-12));
+      REQUIRE_THAT(q6.ql[site], WithinAbs(six[site], 1e-12));
+      // The site itself and its six equals, then the eight others.
+      REQUIRE_THAT(q4.qlBar[site],
+                   WithinAbs(std::fabs(7.0 * four[site] + 8.0 * four[1 - site]) / 15.0, 1e-12));
+      REQUIRE_THAT(q6.qlBar[site],
+                   WithinAbs((7.0 * six[site] + 8.0 * six[1 - site]) / 15.0, 1e-12));
+    }
+  }
+  SECTION("on the way from each neighbour image to the site") {
+    // The orders themselves are the same for neighbours turned or mirrored.
+    for (const auto &[name, frame] : mixedFrames()) {
+      CAPTURE(name);
+      const Cloud cloud = cloudOf(frame);
+      const auto cells = chill::radicalCells(cloud, frame.radii);
+      const auto weights = chill::facetWeights(cloud, cells);
+      double apart = 0.0;
+      for (std::size_t site = 0; site < frame.sites.size(); ++site) {
+        const std::size_t first = cells.siteOffsets[site];
+        const std::size_t last = cells.siteOffsets[site + 1];
+        REQUIRE(weights[site].neighbours.size() == last - first);
+        REQUIRE(weights[site].displacements.size() == last - first);
+        for (std::size_t f = first; f < last; ++f) {
+          REQUIRE(weights[site].neighbours[f - first] == cells.neighbours[f]);
+          const int *shift = cells.shifts.data() + 3 * f;
+          const Vec3 image = plus(frame.sites[static_cast<std::size_t>(cells.neighbours[f])],
+                                  frame.box.at(shift[0], shift[1], shift[2]));
+          const Vec3 off = minus(plus(image, weights[site].displacements[f - first]),
+                                 frame.sites[site]);
+          apart = std::max(apart, std::sqrt(dot(off, off)));
+        }
+      }
+      REQUIRE(apart < 1e-12);
+    }
+  }
+  SECTION("and a site without a cell has none") {
+    const Frame frame{{4.0, 4.0, 4.0}, {{0.0, 0.0, 0.0}, {2.0, 2.0, 2.0}}, {3.5, 0.1}};
+    const Cloud cloud = cloudOf(frame);
+    const auto weights = chill::facetWeights(cloud, chill::radicalCells(cloud, frame.radii));
+    REQUIRE(weights[0].neighbours == std::vector<int>(6, 0));
+    REQUIRE(weights[1].neighbours.empty());
+    const auto q6 = chill::steinhardtQlVoronoi(cloud, weights, 6);
+    REQUIRE_THAT(q6.ql[0], WithinAbs(std::sqrt(0.125), 1e-12));
+    REQUIRE(q6.ql[1] == 0.0);
+  }
+  SECTION("only from the finished cells of the frame") {
+    const Frame frame = randomFrame({12.0, 13.0, 11.0}, 20, 1.0, 72);
+    const Cloud cloud = cloudOf(frame);
+    const Cloud fewer = cloudOf(randomFrame({12.0, 13.0, 11.0}, 19, 1.0, 72));
+    auto cells = cellsOf(frame);
+    REQUIRE_THROWS_AS(chill::facetWeights(fewer, cells), std::invalid_argument);
+    cells.complete = false;
+    REQUIRE_THROWS_AS(chill::facetWeights(cloud, cells), std::invalid_argument);
   }
 }
 
