@@ -74,6 +74,7 @@
 #include <new>
 #include <numeric>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -6471,30 +6472,63 @@ seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double
   try {
     const size_t n = static_cast<size_t>(sys->cloud.nop);
 #ifdef SEAMS_HAS_RGDESC
+    std::vector<int> types(n);
+    std::transform(sys->cloud.pts.begin(), sys->cloud.pts.begin() + sys->cloud.nop,
+                   types.begin(), [](const auto &p) { return p.type; });
+    std::sort(types.begin(), types.end());
+    types.erase(std::unique(types.begin(), types.end()), types.end());
+    // Each type has its own n_max radial channels.
+    if (types.size() > static_cast<size_t>(std::numeric_limits<int>::max() / n_max)) {
+      return fail(SEAMS_ERR_RANGE, "SOAP channels exceed the index range");
+    }
+    const size_t per_atom_dim =
+        chill::packedSoapWidth(static_cast<int>(types.size()) * n_max, l_max);
+#else
+    if (jacobian != nullptr) {
+      return fail(SEAMS_ERR_ARG, "seams_soap_spectrum Jacobian requires SEAMS_HAS_RGDESC");
+    }
+    const size_t per_atom_dim = chill::packedSoapWidth(n_max, l_max);
+#endif
+    *dim_out = per_atom_dim;
+    if (n > std::numeric_limits<size_t>::max() / sizeof(double) / per_atom_dim) {
+      return fail(SEAMS_ERR_RANGE, "SOAP output size exceeds addressable memory");
+    }
+    if (values == nullptr) {
+      return SEAMS_OK;
+    }
+    const size_t total = n * per_atom_dim;
+    if (values_cap < total) {
+      return fail(SEAMS_ERR_RANGE, "values buffer too small for natoms * dim");
+    }
+#ifdef SEAMS_HAS_RGDESC
+    const size_t n_dof = 3 * n;
+    if (jacobian != nullptr && jacobian_cap / n_dof < total) {
+      return fail(SEAMS_ERR_RANGE, "jacobian buffer too small for natoms * dim * 3 * natoms");
+    }
+    // rgdesc has one channel per atomic number and only compares these
+    // numbers. The place of a type among the types of the frame is its
+    // number, so a type of zero or below has a channel as well.
+    std::vector<uint32_t> channels(types.size());
+    std::iota(channels.begin(), channels.end(), 1u);
     std::vector<double> pos(3 * n);
     std::vector<uint32_t> species(n);
-    std::vector<uint32_t> uniq;
     for (size_t i = 0; i < n; ++i) {
       const auto &p = sys->cloud.pts[i];
       pos[3 * i + 0] = p.x;
       pos[3 * i + 1] = p.y;
       pos[3 * i + 2] = p.z;
-      const uint32_t z = p.type > 0 ? static_cast<uint32_t>(p.type) : 1u;
-      species[i] = z;
-      if (std::find(uniq.begin(), uniq.end(), z) == uniq.end()) {
-        uniq.push_back(z);
-      }
+      const auto place = std::lower_bound(types.begin(), types.end(), p.type);
+      species[i] = static_cast<uint32_t>(place - types.begin()) + 1u;
     }
-    std::sort(uniq.begin(), uniq.end());
     rgdesc_soap_config_t cfg = rgdesc_soap_config_default();
     cfg.max_radial = static_cast<uint32_t>(n_max);
     cfg.max_angular = static_cast<uint32_t>(l_max);
     cfg.cutoff = cutoff;
     cfg.gaussian_width = sigma;
-    cfg.species_vocab = uniq.data();
-    cfg.n_species = uniq.size();
+    cfg.species_vocab = channels.data();
+    cfg.n_species = channels.size();
     cfg.aggregation = RGDESC_AGG_PER_ATOM;
-    auto plan = rgdesc::Plan::soap(cfg);
+    const auto plan = rgdesc::Plan::soap(cfg);
     double H[3][3] = {{0.0}};
     double origin[3] = {0.0};
     nneigh::dumpBoundsToH(sys->cloud, H, origin);
@@ -6508,46 +6542,23 @@ seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double
     const rgdesc::SystemView view =
         has_box ? rgdesc::SystemView::triclinic(pos, cell9, {true, true, true}, species)
                 : rgdesc::SystemView::free(pos, species);
-    const size_t total_dim = plan.dim(view);
-    const size_t per_atom_dim = n > 0 ? (total_dim / n) : 0;
-    *dim_out = per_atom_dim;
-    if (values == nullptr) {
+    // Both calls compare the length they are given with the length of the
+    // plan, and write into the arrays of the caller.
+    if (jacobian == nullptr) {
+      plan.eval_into(view, std::span<double>(values, total));
       return SEAMS_OK;
     }
-    if (values_cap < total_dim) {
-      return fail(SEAMS_ERR_RANGE, "values buffer too small for natoms * dim");
+    const rgdesc_system_t frame = view.to_c();
+    const rgdesc_status_t status =
+        rgdesc_eval_jacobian(plan.raw(), &frame, values, total, jacobian, total * n_dof);
+    if (status != RGDESC_OK) {
+      const char *text = rgdesc_last_error();
+      return fail(SEAMS_ERR_INTERNAL, text == nullptr ? "rgdesc_eval_jacobian failed" : text);
     }
-    if (jacobian != nullptr) {
-      const size_t n_dof = 3 * n;
-      if (jacobian_cap < total_dim * n_dof) {
-        return fail(SEAMS_ERR_RANGE, "jacobian buffer too small for natoms * dim * 3 * natoms");
-      }
-      auto res = plan.eval_with_jacobian(view);
-      std::memcpy(values, res.values.data(), res.values.size() * sizeof(double));
-      std::memcpy(jacobian, res.jacobian.data(), res.jacobian.size() * sizeof(double));
-    } else {
-      auto vals = plan.eval(view);
-      std::memcpy(values, vals.data(), vals.size() * sizeof(double));
-    }
-    return SEAMS_OK;
 #else
-    if (jacobian != nullptr) {
-      return fail(SEAMS_ERR_ARG, "seams_soap_spectrum Jacobian requires SEAMS_HAS_RGDESC");
-    }
-    const size_t per_atom_dim = chill::packedSoapWidth(n_max, l_max);
-    *dim_out = per_atom_dim;
-    if (n > std::numeric_limits<size_t>::max() / sizeof(double) / per_atom_dim) {
-      return fail(SEAMS_ERR_RANGE, "SOAP output size exceeds addressable memory");
-    }
-    if (values == nullptr) {
-      return SEAMS_OK;
-    }
-    if (values_cap < n * per_atom_dim) {
-      return fail(SEAMS_ERR_RANGE, "values buffer too small for natoms * dim");
-    }
     chill::writePackedSoap(sys->cloud, n_max, l_max, cutoff, sigma, values);
-    return SEAMS_OK;
 #endif
+    return SEAMS_OK;
   } catch (const std::length_error &e) {
     return fail(SEAMS_ERR_RANGE, e.what());
   } catch (const std::bad_alloc &) {

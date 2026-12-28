@@ -2413,7 +2413,7 @@ Evaluate Smooth Overlap of Atomic Positions (SOAP) power spectra (and optional a
     Capacity of \`values\` in doubles when \`values\` is non-NULL.
 
 ``jacobian``
-    Optional output buffer receiving \`natoms \* (\*dim_out) \* 3 \* natoms\` Cartesian derivatives when built with \`SEAMS_HAS_RGDESC\`, or NULL to skip.
+    Optional output buffer receiving \`natoms \* (\*dim_out) \* 3 \* natoms\` Cartesian derivatives when built with \`SEAMS_HAS_RGDESC\`, or NULL to skip. Entry \`v \* 3 \* natoms + 3 \* i + a\` is the derivative of \`values[v]\` with respect to coordinate \`a\` of atom \`i\`, per Angstrom.
 
 ``jacobian_cap``
     Capacity of \`jacobian\` in doubles when \`jacobian\` is non-NULL.
@@ -2423,7 +2423,13 @@ Evaluate Smooth Overlap of Atomic Positions (SOAP) power spectra (and optional a
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_ARG, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
-When built with \`SEAMS_HAS_RGDESC\`, delegates to the \`rgdesc\` C ABI so both per-atom SOAP vectors and exact analytic Jacobians are computed in Rust with full periodic minimum-image support. Without \`SEAMS_HAS_RGDESC\`, evaluates values using the built-in \`chill::soapSpectrumAll\` backend (\`jacobian\` must be NULL). Pass \`values == NULL\` to query \`dim_out\` (\`\*dim_out\` is the per-atom SOAP dimension) without computing descriptors.
+Each atom has K \* (K + 1) / 2 \* (l_max + 1) entries in order (k, k', l), with k <= k' and l varying fastest. The backend sets the number K of radial channels and the values, so spectra of the two do not compare.
+
+When built with \`SEAMS_HAS_RGDESC\`, the \`rgdesc\` library evaluates the spectra and their exact derivatives. Every periodic image within the cutoff counts, and a cell without a volume has no images. Each atom type of the frame has n_max channels of its own, in ascending order of the types, so K is n_max times the number of types. The radial functions are orthonormal Gaussian-type orbitals, the density holds the centre itself, and a cosine takes the weight of a neighbour to zero over the last 0.5 Angstrom of the cutoff. An entry has the factor 1 / sqrt(2 l + 1), and sqrt(2) in addition when k < k'.
+
+Without \`SEAMS_HAS_RGDESC\`, one set of K = n_max channels includes every atom type. Its radial Gaussians have centres (k + 0.5) \* cutoff / n_max and weights exp(-((r-centre)/sigma)^2). This built-in backend requires a periodic cell and a NULL Jacobian.
+
+Pass \`values == NULL\` to query \`dim_out\` (\`\*dim_out\` is the per-atom SOAP dimension) without computing descriptors.
 
 @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns \`values\`, \`jacobian\`, and \`dim_out\`. The library keeps no pointer. @par Thread safety Exclusive use of sys. @par Example @code size_t dim = 0; seams_soap_spectrum(sys, 4, 4, 3.5, 0.5, NULL, 0, NULL, 0, &dim); @endcode
 

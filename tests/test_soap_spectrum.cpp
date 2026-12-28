@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <cmath>
 #include <cstddef>
 #include <fstream>
@@ -109,6 +110,11 @@ bool alike(const std::vector<double> &got, const std::vector<double> &want,
                     });
 }
 
+// The entries of one atom for K channels.
+std::size_t entries(std::size_t channels, std::size_t degrees) {
+  return channels * (channels + 1) / 2 * degrees;
+}
+
 } // namespace
 
 TEST_CASE("SOAP spectra belong to the crystal and not to its cell", "[soap]") {
@@ -143,6 +149,37 @@ TEST_CASE("SOAP spectra belong to the crystal and not to its cell", "[soap]") {
     }
     REQUIRE(alike(spectra(moved, options).values, want.values, 1e-10));
   }
+}
+
+TEST_CASE("SOAP channels depend on the order of the atom types", "[soap]") {
+  Frame frame = tilted();
+  const std::vector<int> given = frame.types;
+  const seams::SoapOptions options{3, 2, 2.9, 0.5, false};
+  const auto want = spectra(frame, options);
+  REQUIRE(want.width == entries(kRgdesc ? 6 : 3, 3));
+  for (const auto &named : {std::array{3, 9}, std::array{0, 1}, std::array{-3, 0}}) {
+    CAPTURE(named);
+    std::transform(given.begin(), given.end(), frame.types.begin(),
+                   [&](int type) { return type == 1 ? named[0] : named[1]; });
+    const auto got = spectra(frame, options);
+    REQUIRE(got.width == want.width);
+    REQUIRE(alike(got.values, want.values, 1e-13));
+  }
+  std::fill(frame.types.begin(), frame.types.end(), 4);
+  REQUIRE(spectra(frame, options).width == entries(3, 3));
+}
+
+TEST_CASE("the width of SOAP spectra is known without a plan", "[soap]") {
+  const auto system = handleOf(tilted());
+  const auto width = [&](int nMax, std::size_t *out) {
+    return seams_soap_spectrum(system.get(), nMax, 1, 2.9, 0.5, nullptr, 0,
+                               nullptr, 0, out);
+  };
+  // The radial functions of a plan need a matrix of 40000 rows and columns.
+  std::size_t got = 0;
+  REQUIRE(width(40000, &got) == SEAMS_OK);
+  REQUIRE(got == entries(kRgdesc ? 80000 : 40000, 2));
+  REQUIRE(width(INT_MAX, &got) == SEAMS_ERR_RANGE);
 }
 
 TEST_CASE("SOAP arrays that are too short stay as they are", "[soap]") {
