@@ -63,6 +63,25 @@ TEST_CASE("parallel equator rows count the same copies as one thread", "[ddc]") 
 #endif
 }
 
+TEST_CASE("a cage search keeps the long conflict rows of another caller", "[ddc]") {
+  // Nine conflicts per choice, three of them past the inline part.
+  constexpr int kWidth = 10;
+  const auto rows = cliques(2, kWidth);
+  const std::vector<std::vector<int>> rings = {{0, 1, 2, 3, 4, 5}};
+  std::vector<ring::strucType> types(rings.size(), ring::strucType::unclassified);
+  std::vector<cage::Cage> cages;
+  REQUIRE(ring::findDDC(rings, types, {}, cages).empty());
+  for (int at = 0; at < static_cast<int>(rows.size()); ++at) {
+    const auto &row = rows[static_cast<std::size_t>(at)];
+    const int first = at - at % kWidth;
+    REQUIRE(row.n == kWidth - 1);
+    for (int slot = 0; slot < row.n; ++slot) {
+      INFO("choice " << at << ", slot " << slot);
+      REQUIRE(row.idAt(slot) == first + slot + static_cast<int>(slot >= at - first));
+    }
+  }
+}
+
 TEST_CASE("two host threads pack crowded conflict rows at the same time", "[ddc]") {
   // A row of nine conflicts is longer than the inline part of a row.
   const auto rows = cliques(40, 10);

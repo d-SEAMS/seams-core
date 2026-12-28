@@ -2273,7 +2273,6 @@ std::vector<int> ring::findDDC(const std::vector<std::vector<int>> &rings,
                     peripheralRings.end());
     cageList.push_back({cage::cageType::DoubleDiaC, DDCRings});
   }
-  ring::releaseEquatorOverflow();
   std::vector<ring::EquatorChoice>().swap(chosenPeriph);
   gDdcSplit.write_ms =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - td3).count();
