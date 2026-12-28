@@ -338,7 +338,7 @@ Perfect and imperfect prism counts by ring size.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
-Rings come from the mutual four-nearest graph inside cutoff + 1.5.
+Rings come from the mutual four-nearest graph. The search uses cutoff + 1.5 as a cell-size hint.
 
 @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns both buffers. @par Thread safety Exclusive use of sys. @par Example @code int perfect[7], imperfect[7]; seams_prisms(sys, 3.5, 0, perfect, imperfect, 7); @endcode
 

@@ -25,7 +25,7 @@ Build a cutoff or mutual neighbour list.
     Frame handle that already holds a frame.
 
 ``cutoff``
-    Positive finite cutoff, Angstrom. The mutual graph keeps the four nearest neighbours inside cutoff + 1.5.
+    Positive finite cutoff, Angstrom. The mutual graph uses cutoff + 1.5 as a search hint and keeps reciprocal nominations.
 
 ``type``
     Species to keep. Zero and negative keep every atom.
@@ -175,13 +175,13 @@ k-nearest neighbour list.
     Positive neighbour count.
 
 ``cutoff``
-    Nominal positive cutoff, Angstrom. Candidates are taken inside cutoff + 1.5.
+    Positive finite cutoff, Angstrom. The search uses cutoff + 1.5 as a cell-size hint and expands to find k neighbours.
 
 ``type``
     Species filter. Zero and negative keep every atom.
 
 ``mutual``
-    Non-zero keeps the mutual graph. Zero keeps the one-way k-nearest graph.
+    Non-zero requires both atoms to nominate each other. Zero keeps an undirected edge if either atom nominates the other.
 
 ``out``
     Receives a neighbour handle. On failure \*out is NULL.
