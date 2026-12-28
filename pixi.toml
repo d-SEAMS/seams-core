@@ -355,6 +355,8 @@ libabigail = "2.9.*"
 # MPI build string is part of the pin.
 lammps = { version = ">=2024.8.29,<2026", build = "*mpi_openmpi*" }
 gromacs = ">=2026.3,<2027"
+# voro_compare checks the Voronoi cells against Voro++. lammps links it too.
+voro = ">=0.4.6,<1"
 # 2.10 builds of lammps need glibc >= 2.38. The lock is glibc 2.28.
 plumed = ">=2.9.2,<2.10"
 packmol = ">=21.2.1,<22"
