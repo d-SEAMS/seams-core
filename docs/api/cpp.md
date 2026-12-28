@@ -81,10 +81,9 @@ Methods that return a value are `[[nodiscard]]`. A method that reads a
 frame takes a non-const `System` because the C call clears the handle
 error. `count` is const.
 
-A handle requires exclusive use. Two frames on two threads may run
-`steinhardt`, `ql`, `q4q6`, or `q6bar` at the same time; the Steinhardt
-scratch inside the library belongs to the calling thread. `set_num_threads`
-is process-global.
+A handle requires exclusive use. Two frames on two threads may run any
+analysis at the same time; the work arrays of every analysis belong to
+the calling thread. `set_num_threads` is process-global.
 
 Doxygen comments on `seams.hpp` and `seams.h` are the C++ reference at
 `api/index`.

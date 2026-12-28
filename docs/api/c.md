@@ -18,10 +18,8 @@ filter keeps that species. `seams_system_count` is the number of points, or 0 fo
 null handle. Neighbour, ring, cage, brine, and fingerprint handles are separate
 objects. Destroying the frame does not free them.
 
-One thread uses a handle. Another thread may use a different handle at the same time,
-including for `seams_ql`, `seams_q4q6`, `seams_q6bar`, and `seams_steinhardt`: their
-q_lm scratch belongs to the calling thread. Eight handles can run those calls, and
-CHILL+, at the same time.
+One thread uses a handle. Another thread may use a different handle at the same time
+for any analysis: the work arrays of every analysis belong to the calling thread.
 
 ## Status codes
 
