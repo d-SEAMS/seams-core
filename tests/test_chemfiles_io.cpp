@@ -820,6 +820,22 @@ TEST_CASE("a chemfiles range names the step it cannot read", "[chemfiles]") {
   REQUIRE(seen == Seen{{2, 0}});
 }
 
+TEST_CASE("a chemfiles frame opens or the reason goes to the caller", "[chemfiles]") {
+  const auto path = dseams_test::freshFile("dseams_chem_broken.xyz").string();
+  {
+    std::ofstream out(path);
+    out << "1\n\nO 0 0 0\n1\n\nO one 0 0\n1\n\nO 2 0 0\n";
+  }
+  REQUIRE(sinp::openFrame(path, 1, -1).nop == 1);
+  REQUIRE_THROWS_WITH(sinp::openFrame(path, 2, -1),
+                      Catch::Matchers::StartsWith("cannot read frame 2 of " + path + ": "));
+  REQUIRE(sinp::openFrame(path, 3, -1).nop == 1);
+  REQUIRE_THROWS_WITH(sinp::openFrame(path, 4, -1), "frame 4 is past the last frame in this file");
+  const auto absent = dseams_test::freshFile("dseams_chem_absent.gro").string();
+  REQUIRE_THROWS_WITH(sinp::openFrame(absent, 1, -1),
+                      Catch::Matchers::StartsWith("cannot read frame 1 of " + absent + ": "));
+}
+
 TEST_CASE("a range walks every chemfiles step and skips CON", "[chemfiles]") {
   const auto path = dseams_test::freshFile("dseams_chem_range.xyz");
   {

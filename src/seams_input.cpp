@@ -1789,6 +1789,18 @@ bool readconEnded() {
          last->code == static_cast<std::int32_t>(readcon::RKR_STATUS_INDEX_OUT_OF_BOUNDS);
 }
 
+// Whether a skip of so many frames from the start failed on the blank lines at
+// the end of the file. A skip takes them for a broken frame when the frame
+// before them names its sections. A parse takes them for the end.
+bool skippedIntoBlank(const std::string &filename, std::size_t skip) {
+  const auto failed = static_cast<std::size_t>(readcon::rkr_last_error()->frame_index);
+  if (failed >= skip) {
+    return false;
+  }
+  readcon::ConFrameIterator again(filename);
+  return !again.nth(failed) && readconEnded();
+}
+
 // Reads the frame behind `skip` others into an empty cloud, with the number
 // frameNo, and opens the file at the first call. Returns false at the end of
 // the file. The iterator gives nothing there and nothing for a frame that does
@@ -1802,10 +1814,14 @@ bool takeConFrame(std::optional<readcon::ConFrameIterator> &frames, const std::s
       frames.emplace(filename);
     }
     const std::optional<readcon::ConFrame> frame = frames->nth(skip);
-    if (!frame && readconEnded()) {
-      return false;
+    if (!frame) {
+      const std::string why = readconReason();
+      if (readconEnded() || skippedIntoBlank(filename, skip)) {
+        return false;
+      }
+      throw std::runtime_error(why);
     }
-    if (!frame || !cloudFromHandle(frame->get_handle(), frameNo, yCloud)) {
+    if (!cloudFromHandle(frame->get_handle(), frameNo, yCloud)) {
       throw std::runtime_error(readconReason());
     }
     return true;
@@ -1876,17 +1892,21 @@ std::vector<std::string> campaignEnvs(const std::string &corpus) {
 
 } // namespace
 
+bool sinp::loadConFrame(const std::string &filename, int frameNo,
+                        molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
+  yCloud = molSys::clearPointCloud(yCloud);
+  if (frameNo < 1) {
+    return false;
+  }
+  std::optional<readcon::ConFrameIterator> frames;
+  return takeConFrame(frames, filename, static_cast<std::size_t>(frameNo - 1), frameNo, yCloud);
+}
+
 molSys::PointCloud<molSys::Point<double>, double>
 sinp::readCon(std::string filename, int targetFrame,
               molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
-  yCloud = molSys::clearPointCloud(yCloud);
-  if (targetFrame < 1) {
-    return yCloud;
-  }
   try {
-    std::optional<readcon::ConFrameIterator> frames;
-    if (!takeConFrame(frames, filename, static_cast<std::size_t>(targetFrame - 1), targetFrame,
-                      yCloud)) {
+    if (!loadConFrame(filename, targetFrame, yCloud) && targetFrame > 0) {
       std::cerr << "Frame " << targetFrame << " not found in " << filename << "\n";
     }
   } catch (const std::runtime_error &e) {

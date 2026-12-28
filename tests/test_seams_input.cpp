@@ -877,6 +877,32 @@ std::string tornCon() {
   return path;
 }
 
+// A CON frame that isNamedFrame knows. Behind the atoms stand the named
+// sections, "Velocities" or "Forces", with the numbers of the atoms.
+std::string namedConFrame(int frame, int atoms, const std::vector<std::string> &sections = {}) {
+  std::string named;
+  for (const std::string &section : sections) {
+    named += named.empty() ? ",\"sections\":[" : ",";
+    named += section == "Forces" ? "\"forces\"" : "\"velocities\"";
+  }
+  named += named.empty() ? "" : "]";
+  std::string rows;
+  char line[80];
+  for (int row = 0; row < atoms; ++row) {
+    std::snprintf(line, sizeof line, "%10.4f %10.4f %10.4f 0 %5d\n", 1.0 * frame, 1.0 * row,
+                  0.5 * frame, 3 * row + 1);
+    rows += line;
+  }
+  const std::string edge = std::to_string(1000 + frame) + ".0";
+  std::string text = "Random Number Seed\n{\"con_spec_version\":2" + named + "}\n" + edge + " " +
+                     edge + " " + edge + "\n90.0 90.0 90.0\n0 0\n218 0 1\n1\n" +
+                     std::to_string(atoms) + "\n63.546000\nCu\nCoordinates of Component 1\n" + rows;
+  for (const std::string &section : sections) {
+    text += "\nCu\n" + section + " of Component 1\n" + rows;
+  }
+  return text;
+}
+
 // What a call writes to standard error.
 std::string saidBy(const std::function<void()> &call) {
   std::ostringstream said;
@@ -1056,6 +1082,37 @@ TEST_CASE("a con reader names the frame it cannot read", "[seams_input]") {
   const auto quiet = saidBy([&] { cloud = sinp::readCon(path, 3, cloud); });
   REQUIRE(cloud.nop == 2);
   REQUIRE(quiet.empty());
+}
+
+TEST_CASE("a con frame opens or the reason goes to the caller", "[seams_input]") {
+  const std::string path = tornCon();
+  REQUIRE(sinp::openFrame(path, 1, -1).nop == 2);
+  REQUIRE_THROWS_WITH(sinp::openFrame(path, 2, -1),
+                      Catch::Matchers::StartsWith("cannot read frame 2 of " + path + ": line "));
+  REQUIRE(sinp::openFrame(path, 3, -1).nop == 2);
+  REQUIRE_THROWS_WITH(sinp::openFrame(path, 4, -1), "frame 4 is past the last frame in this file");
+  const std::string absent = path + ".absent.con";
+  REQUIRE_THROWS_WITH(sinp::openFrame(absent, 1, -1),
+                      Catch::Matchers::StartsWith("cannot read frame 1 of " + absent + ": "));
+  // Frames count from 1, and a number below gives an empty cloud.
+  REQUIRE(sinp::openFrame(path, 0, -1).nop == 0);
+
+  // Blank lines behind the last frame are none, also behind one that names its
+  // sections.
+  const std::string blank = dseams_test::freshFile("blank.con").string();
+  for (const std::string tail : {"\n", "\n\n\n"}) {
+    writeText(blank, namedConFrame(1, 2) + namedConFrame(2, 2, {"Velocities", "Forces"}) + tail);
+    REQUIRE(isNamedFrame(sinp::openFrame(blank, 1, -1), 1, 2));
+    REQUIRE(isNamedFrame(sinp::openFrame(blank, 2, -1), 2, 2));
+    for (const int past : {3, 4, 7}) {
+      REQUIRE_THROWS_WITH(sinp::openFrame(blank, past, -1),
+                          "frame " + std::to_string(past) + " is past the last frame in this file");
+    }
+  }
+  // A frame that the end of the file cuts off is another matter.
+  writeText(blank, namedConFrame(1, 2) + namedConFrame(2, 2).substr(0, 60));
+  REQUIRE_THROWS_WITH(sinp::openFrame(blank, 4, -1),
+                      Catch::Matchers::StartsWith("cannot read frame 4 of " + blank + ": "));
 }
 
 TEST_CASE("con cells and the corpus errors", "[seams_input]") {

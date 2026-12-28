@@ -50,6 +50,10 @@ std::string extensionOf(const std::string &path) {
   return path.substr(dot + 1);
 }
 
+std::string pastLastFrame(int frame) {
+  return "frame " + std::to_string(frame) + " is past the last frame in this file";
+}
+
 #ifdef SEAMS_HAS_CHEMFILES
 
 bool extensionIs(const std::string &path, const char *ext) {
@@ -851,9 +855,7 @@ bool sinp::forEachChemfilesFrame(
     end = steps;
   }
   if (steps > 0 && last > 0 && begin > end) {
-    throw std::runtime_error(
-        "frame " + std::to_string(first) +
-        " is past the last frame in this file");
+    throw std::runtime_error(pastLastFrame(first));
   }
   if (parts < 1) {
     parts = 1;
@@ -1141,7 +1143,10 @@ sinp::openFrame(const std::string &filename, int frame, int typeI,
   molSys::PointCloud<molSys::Point<double>, double> cloud;
   if (extensionOf(filename) == "con") {
 #ifdef SEAMS_HAS_READCON
-    return readCon(filename, frame, cloud);
+    if (!loadConFrame(filename, frame, cloud) && frame > 0) {
+      throw std::runtime_error(pastLastFrame(frame));
+    }
+    return cloud;
 #else
     throw std::runtime_error(
         "readcon-core is not in this build; CON input needs it");
@@ -1182,9 +1187,7 @@ sinp::openFrame(const std::string &filename, int frame, int typeI,
   framePastEnd = false;
   cloud = readChemfiles(filename, cloud, request);
   if (framePastEnd) {
-    throw std::runtime_error(
-        "frame " + std::to_string(frame) +
-        " is past the last frame in this file");
+    throw std::runtime_error(pastLastFrame(frame));
   }
   if (!chemfilesUnreadable) {
     if (dumpFile) {
@@ -1209,9 +1212,7 @@ sinp::openFrame(const std::string &filename, int frame, int typeI,
     if (ext == "xyz") {
       // Chemfiles rejected the file. The native reader is one frame.
       if (frame > 1) {
-        throw std::runtime_error(
-            "frame " + std::to_string(frame) +
-            " is past the last frame in this file");
+        throw std::runtime_error(unreadFrame(frame, filename, chemfilesError));
       }
       return readXYZ(filename);
     }
@@ -1239,7 +1240,7 @@ sinp::openFrame(const std::string &filename, int frame, int typeI,
     if (chemfilesError.empty()) {
       throw std::runtime_error("chemfiles cannot read " + filename);
     }
-    throw std::runtime_error(chemfilesError);
+    throw std::runtime_error(unreadFrame(frame, filename, chemfilesError));
   }
 #else
   (void)selection;
@@ -1262,9 +1263,7 @@ sinp::openFrame(const std::string &filename, int frame, int typeI,
   }
   if (ext == "xyz") {
     if (frame > 1) {
-      throw std::runtime_error(
-          "frame " + std::to_string(frame) +
-          " is past the last frame in this file");
+      throw std::runtime_error(pastLastFrame(frame));
     }
     return readXYZ(filename);
   }

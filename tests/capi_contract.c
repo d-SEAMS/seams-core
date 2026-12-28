@@ -475,6 +475,39 @@ static void past_eof_contract(seams_system *sys, const char *root) {
   }
 }
 
+/* The second of three frames has a coordinate that is no number. The message
+ * says so, which tells it from a frame past the end, and the frames around it
+ * are read. A frame that is not read leaves the last one in place. */
+static void broken_frame_contract(seams_system *sys, const char *root) {
+  static const char *const files[] = {
+#ifdef SEAMS_HAS_READCON
+      "con_second_frame.con",
+#endif
+#ifdef SEAMS_HAS_CHEMFILES
+      "xyz_second_frame.xyz",
+#endif
+      NULL};
+  const char *fn = "seams_system_read";
+  for (size_t i = 0; files[i] != NULL; ++i) {
+    char path[4096];
+    char begins[4200];
+    snprintf(path, sizeof path, "%s/tests/fixtures/malformed/%s", root, files[i]);
+    snprintf(begins, sizeof begins, "cannot read frame 2 of %s: ", path);
+    expect(seams_system_read(sys, path, 1, -1), SEAMS_OK, fn, "the frame before a broken one");
+    truth(seams_system_count(sys) == 2, fn, "the frame before a broken one has its atoms");
+    expect(seams_system_read(sys, path, 2, -1), SEAMS_ERR_ARG, fn, "a broken frame");
+    truth(strncmp(seams_last_error_message(), begins, strlen(begins)) == 0, fn,
+          "the message names the broken frame");
+    truth(seams_system_count(sys) == 2, fn, "a broken frame keeps the last one");
+    expect(seams_system_read(sys, path, 3, -1), SEAMS_OK, fn, "the frame behind a broken one");
+    truth(seams_system_count(sys) == 3, fn, "the frame behind a broken one has its atoms");
+    expect(seams_system_read(sys, path, 4, -1), SEAMS_ERR_RANGE, fn, "past the last frame");
+    truth(strcmp(seams_last_error_message(), "frame 4 is past the last frame in this file") == 0,
+          fn, "the message names the frame past the end");
+    truth(seams_system_count(sys) == 3, fn, "a frame past the end keeps the last one");
+  }
+}
+
 static void read_contract(const char *root) {
   char path[4096];
   snprintf(path, sizeof path, "%s/input/traj/agi_water_tiny.lammpstrj", root);
@@ -510,6 +543,7 @@ static void read_contract(const char *root) {
   truth(seams_system_count(sys) == n, "seams_system_read",
         "a failed mmCIF read keeps the frame");
   past_eof_contract(sys, root);
+  broken_frame_contract(sys, root);
   seams_system_destroy(sys);
 }
 

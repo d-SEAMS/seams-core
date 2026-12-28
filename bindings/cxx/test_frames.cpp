@@ -471,6 +471,29 @@ int rdf2d_elongated_triclinic() {
   return bad;
 }
 
+#if defined(SEAMS_HAS_READCON) || defined(SEAMS_HAS_CHEMFILES)
+// The second of three frames has a coordinate that is no number. The frames
+// around it are read, and the message tells it from a frame past the end.
+int broken_second_frame(const std::string &path) {
+  const auto atoms = [&](int index) {
+    seams_frame *frame = seams_frame_read(path.c_str(), index, -1);
+    const int count = frame != nullptr ? seams_frame_nop(frame) : -1;
+    seams_frame_free(frame);
+    return count;
+  };
+  int bad = check(atoms(1) == 1, "the frame before a broken one");
+  bad += check(atoms(2) == -1, "a broken frame");
+  const std::string broken = seams_last_error();
+  bad += check(broken.starts_with("cannot read frame 2 of " + path + ": "),
+               "the message names the broken frame");
+  bad += check(atoms(3) == 2, "the frame behind a broken one");
+  bad += check(atoms(4) == -1, "a frame past the end");
+  const std::string past = seams_last_error();
+  bad += check(past.find(" is past the ") != std::string::npos, "the message names the end");
+  return bad;
+}
+#endif
+
 } // namespace
 
 int main() {
@@ -503,6 +526,19 @@ int main() {
     bad += check(seams_path_nframes(blank.c_str()) == 1, "blank xyz");
     bad += check(seams_path_nframes(half.c_str()) == -1, "half xyz");
   }
+#ifdef SEAMS_HAS_CHEMFILES
+  bad += broken_second_frame(
+      write("broken.xyz", "1\n\nO 0 0 0\n1\n\nO one 0 0\n2\n\nO 1 0 0\nO 2 0 0\n"));
+#endif
+#ifdef SEAMS_HAS_READCON
+  const auto con = [](int n, const std::string &atoms) {
+    return "seed\n{\"con_spec_version\":2}\n10.0 10.0 10.0\n90.0 90.0 90.0\n0 0\n218 0 1\n1\n" +
+           std::to_string(n) + "\n63.546\nCu\nCoordinates of Component 1\n" + atoms;
+  };
+  bad += broken_second_frame(write("broken.con", con(1, "1.0 2.0 3.0 1 0\n") +
+                                                     con(1, "1.0 two 3.0 1 0\n") +
+                                                     con(2, "1.0 2.0 3.0 1 0\n4.0 5.0 6.0 1 1\n")));
+#endif
   bad += chordless_selection();
   bad += skin_list_matches_fresh_list();
   bad += skin_list_hexagon();

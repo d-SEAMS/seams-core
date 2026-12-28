@@ -207,7 +207,8 @@ bool forEachChemfilesFrame(
 //! Postprocessing entry. CON stays on readcon. Every other file goes
 //! through chemfiles when that library is linked. typeI follows the
 //! CLI: negative keeps every atom, positive keeps one species, zero
-//! guesses oxygen.
+//! guesses oxygen. A CON frame that is not in the file, or that cannot be
+//! read, throws std::runtime_error with the reason.
 molSys::PointCloud<molSys::Point<double>, double>
 openFrame(const std::string &filename, int frame, int typeI,
           const std::string &selection = {},
@@ -216,10 +217,17 @@ openFrame(const std::string &filename, int frame, int typeI,
 #ifdef SEAMS_HAS_READCON
 //! Read a .con file through readcon-core. The cell lengths and angles
 //! become the minimage CON box, stored as the dump box the rest of the
-//! engine already hands to linkcell.
+//! engine already hands to linkcell. A frame that is not in the file, or that
+//! cannot be read, gives an empty cloud and a message on standard error.
 molSys::PointCloud<molSys::Point<double>, double>
 readCon(std::string filename, int targetFrame,
         molSys::PointCloud<molSys::Point<double>, double> &yCloud);
+
+//! Read frame frameNo (1-based) of a .con file into yCloud. Returns false,
+//! with yCloud empty, when the file ends before it. Throws std::runtime_error
+//! with the reason when the file or the frame cannot be read.
+bool loadConFrame(const std::string &filename, int frameNo,
+                  molSys::PointCloud<molSys::Point<double>, double> &yCloud);
 
 //! Frames [first, last] (1-based, inclusive; last <= 0 is the end) of one
 //! open readcon iterator, in order. Each cloud matches readCon for that

@@ -2680,13 +2680,21 @@ if get_option('with_tests')
         cpp_args: ['-include', _hdr[1]] + _capi_warn + _hdr[2]))
   endforeach
 
+  # The contract reads a CON and an XYZ file where the build has their readers.
+  _capi_reader_args = []
+  if readcon_dep.found()
+    _capi_reader_args += ['-DSEAMS_HAS_READCON=1']
+  endif
+  if chemfiles_dep.found()
+    _capi_reader_args += ['-DSEAMS_HAS_CHEMFILES=1']
+  endif
   capi_contract = executable(
     'capi_contract',
     files('tests/capi_contract.c'),
     link_with: seams_api_lib,
     include_directories: include_directories('include'),
     override_options: ['c_std=c11'],
-    c_args: _capi_warn + ['-I' + meson.current_build_dir() / 'src'],
+    c_args: _capi_warn + _capi_reader_args + ['-I' + meson.current_build_dir() / 'src'],
     link_args: _libm)
   test(
     'capi_contract',

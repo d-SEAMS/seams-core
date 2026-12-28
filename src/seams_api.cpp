@@ -2764,7 +2764,10 @@ seams_status seams_system_read(seams_system *sys, const char *path, int frame,
   } catch (const std::exception &ex) {
     const char *what = ex.what();
     const bool empty = what == nullptr || what[0] == '\0';
-    const bool past = !empty && std::strstr(what, "past the last") != nullptr;
+    // The readers say "frame N is past the last frame in this file". Their other
+    // texts can hold a path with the same words, so the beginning counts too.
+    const bool past = !empty && std::strncmp(what, "frame ", 6) == 0 &&
+                      std::strstr(what, "past the last") != nullptr;
     return fail(past ? SEAMS_ERR_RANGE : SEAMS_ERR_ARG, empty ? "cannot read frame" : what);
   } catch (...) {
     return caught();
