@@ -398,10 +398,11 @@ if host_machine.system() not in ['darwin', 'windows'] and \
 endif
 _seams_api_args = _args + ['-fvisibility=hidden', '-fvisibility-inlines-hidden',
                            '-DSEAMS_BUILDING', '-I' + meson.current_build_dir()]
+_seams_api_deps = [yds_dep, rgdesc_dep]
 seams_api_lib = shared_library(
   'seams',
   'seams_api.cpp',
-  dependencies: yds_dep,
+  dependencies: _seams_api_deps,
   include_directories: include_directories('../include'),
   cpp_args: _seams_api_args,
   link_args: _seams_api_link,

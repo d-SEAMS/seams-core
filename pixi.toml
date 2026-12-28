@@ -95,13 +95,15 @@ genhtml bbdir-cov/meson-logs/coverage.info --branch-coverage \
 # linux-64-glibc239 is the plumed210 feature's platform. Keeping it off
 # the default environment means a glibc 2.39 runner still installs the
 # glibc 2.28 baseline unless a job names plumed210.
-default = { platforms = ["linux-64", "osx-64", "osx-arm64"] }
+default = { platforms = ["linux-64", "osx-64", "osx-arm64"], solve-group = "default" }
 docs = { features = ["docs"] }
 formalanalysis = { features = ["formalanalysis"] }
 mpi = { features = ["mpi"] }
 ira = { features = ["ira"] }
 sphericart = { features = ["sphericart"] }
 nauty = { features = ["nauty"] }
+# The packages of the default environment in the same versions, and capnp.
+rgdesc = { features = ["rgdesc"], solve-group = "default" }
 repro = { features = ["repro"] }
 cycles = { features = ["cycles"], no-default-feature = true }
 # Renderer for the published stills. bpy stays in the cycles env (Python 3.13).
@@ -186,6 +188,14 @@ platforms = ["linux-64"]
 
 [feature.nauty.dependencies]
 nauty = ">=2.8"
+
+[feature.rgdesc]
+# Cargo builds rgdesc from its wrap, and a crate in that build compiles
+# Cap'n Proto schemas with the capnp executable.
+platforms = ["linux-64"]
+
+[feature.rgdesc.dependencies]
+capnproto = ">=1.0"
 
 [feature.mpi]
 platforms = ["linux-64"]

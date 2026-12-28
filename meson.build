@@ -594,10 +594,10 @@ if minimage_dep.found()
   _args += ['-DSEAMS_HAS_MINIMAGE=1']
 endif
 
-rgdesc_dep = dependency('rgdesc', version: '>=0.1.0', required: get_option('with_rgdesc'),
+# Only libseams calls rgdesc, so only libseams links it (src/meson.build).
+rgdesc_dep = dependency('rgdesc', version: '>=0.4.5', required: get_option('with_rgdesc'),
                         fallback: ['rgdesc', 'rgdesc_dep'])
 if rgdesc_dep.found()
-  _deps += [rgdesc_dep]
   _args += ['-DSEAMS_HAS_RGDESC=1']
 endif
 
