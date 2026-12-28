@@ -18,41 +18,41 @@ Machine-readable snapshot (including longitudinal history): [[https://docs.dseam
      - Value
      - Scope
    * - **Total Downloads**
-     - **9,402**
+     - **11,472**
      - PyPI + GitHub + Zenodo
    * - **GitHub Community**
      - **44 stars | 10 forks**
-     - 47 releases (v2.19.1)
+     - 52 releases (v2.20.4)
    * - **Scholarly Citations**
-     - **21**
+     - **22**
      - 3 tracked DOI(s)
    * - **Docs Traffic (30d)**
-     - **22,135 views**
-     - 1,555 visitor-days (Antics)
+     - **22,939 views**
+     - 1,452 visitor-days (Antics)
 
 .. figure:: /_static/adoption_summary.svg
    :alt: Bar chart of d-SEAMS (seams-core) cumulative downloads by distribution channel
    :align: center
    :width: 100%
 
-   Cumulative tracked downloads as of 2026-12-21 UTC (updated weekly via GitHub Actions).
+   Cumulative tracked downloads as of 2026-12-28 UTC (updated weekly via GitHub Actions).
 #+end_export
 
 * Package Registries & Releases
 
 | Channel | Package / Artifact | Latest | Total Downloads | Recent / Notes |
 |---------+--------------------+--------+-----------------+----------------|
-| [[https://pypi.org/project/pydseamslib/][PyPI]] | =pydseamslib= | =2.19.0= | 8,648 | 5,569 (30d), 24 releases |
-| [[https://github.com/d-SEAMS/seams-core/releases][GitHub Releases]] | =Release assets & installers= | =v2.19.1= | 222 | 47 tagged releases |
+| [[https://pypi.org/project/pydseamslib/][PyPI]] | =pydseamslib= | =2.20.4= | 10,499 | 6,523 (30d), 29 releases |
+| [[https://github.com/d-SEAMS/seams-core/releases][GitHub Releases]] | =Release assets & installers= | =v2.20.4= | 414 | 52 tagged releases |
 
 * Scholarly Impact & Reproducibility Archives
 
 | Source | Identifier | Citations / Downloads | Views / Notes |
 |--------+------------+-----------------------+---------------|
-| d-SEAMS (2020) | [[https://doi.org/10.1021/acs.jcim.0c00031][doi:10.1021/acs.jcim.0c00031]] | 9 (Crossref) / 12 (OpenAlex) | paper |
+| d-SEAMS (2020) | [[https://doi.org/10.1021/acs.jcim.0c00031][doi:10.1021/acs.jcim.0c00031]] | 9 (Crossref) / 13 (OpenAlex) | paper |
 | Confined Topology (2020) | [[https://doi.org/10.1039/C9CP04902A][doi:10.1039/C9CP04902A]] | 7 (Crossref) / 7 (OpenAlex) | paper |
 | Topological Unit Matching (2021) | [[https://doi.org/10.1063/5.0046419][doi:10.1063/5.0046419]] | 2 (Crossref) / 2 (OpenAlex) | paper |
-| d-SEAMS 2.0 Reproducibility Archive | [[https://doi.org/10.5281/zenodo.21967327][doi:10.5281/zenodo.21967327]] | 532 unique downloads | 3,349 unique views (2026) |
+| d-SEAMS 2.0 Reproducibility Archive | [[https://doi.org/10.5281/zenodo.21967327][doi:10.5281/zenodo.21967327]] | 559 unique downloads | 3,734 unique views (2026) |
 
 * Documentation Traffic
 
@@ -60,18 +60,18 @@ Documentation pages on =docs.dseams.info= use cookieless, privacy-respecting [[h
 
 | Metric (30d snapshot) | Count |
 |---+---|
-| Visitor-days | 1,555 |
-| Pageviews | 22,135 |
+| Visitor-days | 1,452 |
+| Pageviews | 22,939 |
 
 | Top Documentation Pages | Visitor-days | Pageviews |
 |---+---+---|
-| =/user/tutorials= | 315 | 4,695 |
-| =/= | 141 | 1,479 |
-| =/user/interfaces= | 61 | 1,330 |
-| =/user/howto= | 341 | 1,098 |
-| =Crawler= | 209 | 435 |
+| =/user/tutorials= | 290 | 4,582 |
+| =/= | 134 | 1,453 |
+| =/user/interfaces= | 61 | 1,328 |
+| =/user/howto= | 267 | 835 |
+| =/api-cpp/_private= | 8 | 358 |
 
 * Updating These Statistics
 
 This page and =docs/source/_static/stats.json= are regenerated automatically each week by =.github/workflows/update_stats.yml= using =TurtleTech-ehf/meerkat=.
-Last updated: *2026-12-21T13:47:07Z*.
+Last updated: *2026-12-28T14:58:54Z*.
