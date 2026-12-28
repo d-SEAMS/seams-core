@@ -1512,11 +1512,7 @@ nneigh::neighListLinkcell(
     pool = std::min(pool, 4);
     wide = std::min(wide, 4);
   }
-#ifdef SEAMS_HAS_OPENMP
-  if (!omp_in_parallel()) {
-    omp_set_num_threads(pool);
-  }
-#endif
+  const TeamAtMost team(pool);
   const auto mask = typeMask(yCloud, [typeI](int t) { return t == typeI; });
   if (!mask.empty() && std::find(mask.begin(), mask.end(), 1) == mask.end()) {
     return {};
