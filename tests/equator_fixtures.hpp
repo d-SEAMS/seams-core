@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <numeric>
 #include <random>
+#include <utility>
 #include <vector>
 
 // Peripherals on the triplets T_k = (k, k+1, k+2) of the equator. One of them
@@ -53,21 +54,43 @@ inline std::vector<DdcFixture> repeatedWitnessFixtures() {
 struct CrowdedFrame {
   std::vector<std::vector<int>> rings;
   std::vector<int> rank;
+  int atoms = 0;
 };
+
+// The remainder of the raw draw gives the same frames on every platform
+inline int drawBelow(std::mt19937 &rng, int n) {
+  return static_cast<int>(rng() % static_cast<unsigned>(n));
+}
+
+inline std::vector<int> drawRanks(std::mt19937 &rng, std::size_t rings) {
+  std::vector<int> rank(rings);
+  std::iota(rank.begin(), rank.end(), 0);
+  for (int i = static_cast<int>(rank.size()) - 1; i > 0; --i) {
+    std::swap(rank[static_cast<std::size_t>(i)],
+              rank[static_cast<std::size_t>(drawBelow(rng, i + 1))]);
+  }
+  return rank;
+}
+
+// The ring that a cage has on triplet k: the triplet, the outer neighbours of
+// its two ends and an apex. The atoms beside the equator start at base.
+inline std::vector<int> cageRing(int k, int base = 6) {
+  return {k,
+          (k + 1) % 6,
+          (k + 2) % 6,
+          base + (k + 2) % 6,
+          base + 6 + k % 2,
+          base + k};
+}
 
 constexpr int kCrowdedAtoms = 16;
 
-inline CrowdedFrame crowdedFrame(std::mt19937 &rng, int extra) {
-  // The remainder of the raw draw gives the same frames on every platform
-  auto draw = [&rng](int n) {
-    return static_cast<int>(rng() % static_cast<unsigned>(n));
-  };
-  // The triplet, the outer neighbours of its two ends and an apex
-  auto cageRing = [](int k) {
-    return std::vector<int>{
-        k, (k + 1) % 6, (k + 2) % 6, 6 + (k + 2) % 6, 12 + k % 2, 6 + k};
-  };
+// The extra rings draw from the atoms lowest to atoms - 1.
+inline CrowdedFrame crowdedFrame(std::mt19937 &rng, int extra, int lowest = 0,
+                                 int atoms = kCrowdedAtoms) {
+  auto draw = [&rng](int n) { return drawBelow(rng, n); };
   CrowdedFrame frame;
+  frame.atoms = atoms;
   frame.rings.push_back({0, 1, 2, 3, 4, 5});
   const int missing = draw(3) == 0 ? draw(6) : -1;
   for (int k = 0; k < 6; ++k) {
@@ -77,7 +100,7 @@ inline CrowdedFrame crowdedFrame(std::mt19937 &rng, int extra) {
     for (int e = 0; e < extra; ++e) {
       std::vector<int> ring{k, (k + 1) % 6, (k + 2) % 6};
       while (ring.size() < 6) {
-        const int atom = draw(kCrowdedAtoms);
+        const int atom = lowest + draw(atoms - lowest);
         if (std::find(ring.begin(), ring.end(), atom) == ring.end()) {
           ring.push_back(atom);
         }
@@ -91,11 +114,30 @@ inline CrowdedFrame crowdedFrame(std::mt19937 &rng, int extra) {
   if (draw(2) == 0) {
     frame.rings.push_back(cageRing(draw(6)));
   }
-  frame.rank.resize(frame.rings.size());
-  std::iota(frame.rank.begin(), frame.rank.end(), 0);
-  for (int i = static_cast<int>(frame.rank.size()) - 1; i > 0; --i) {
-    std::swap(frame.rank[static_cast<std::size_t>(i)],
-              frame.rank[static_cast<std::size_t>(draw(i + 1))]);
+  frame.rank = drawRanks(rng, frame.rings.size());
+  return frame;
+}
+
+// Half cages on ring 0: the three rings of a cage on the even triplets, or on
+// the odd ones, with four atoms of their own beside the equator. Every even
+// half makes a cage with every odd one. Each parity also has two halves that
+// lack a ring and make none.
+inline CrowdedFrame halfCages(std::mt19937 &rng, int even, int odd) {
+  CrowdedFrame frame;
+  frame.atoms = 6;
+  frame.rings.push_back({0, 1, 2, 3, 4, 5});
+  for (int parity = 0; parity < 2; ++parity) {
+    const int whole = parity == 0 ? even : odd;
+    for (int half = 0; half < whole + 2; ++half) {
+      const int missing = half < whole ? -1 : drawBelow(rng, 3);
+      for (int t = 0; t < 3; ++t) {
+        if (t != missing) {
+          frame.rings.push_back(cageRing(parity + 2 * t, frame.atoms));
+        }
+      }
+      frame.atoms += 8;
+    }
   }
+  frame.rank = drawRanks(rng, frame.rings.size());
   return frame;
 }
