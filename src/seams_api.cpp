@@ -44,9 +44,6 @@
 #include <voronoi_qlm.hpp>
 #include <seams_c_api.h>
 #include <seams_input.hpp>
-#ifdef SEAMS_HAS_READCON
-#include <readcon-core.hpp>
-#endif
 #include <region_errors.hpp>
 #include <ring_count.hpp>
 #include <site.hpp>
@@ -746,18 +743,6 @@ int count_xyz_frames(const std::string &path) {
   }
   return frames > 0 ? frames : -1;
 }
-
-#ifdef SEAMS_HAS_READCON
-int count_con_frames(const std::string &path) {
-  int frames = 0;
-  readcon::ConFrameIterator cursor(path);
-  for (auto &&frame : cursor) {
-    (void)frame;
-    frames += 1;
-  }
-  return frames;
-}
-#endif
 
 std::vector<std::vector<int>> six_of(std::vector<std::vector<int>> &&rings) {
   std::size_t w = 0;
@@ -2693,11 +2678,7 @@ seams_status seams_path_nframes(const char *path, size_t *nframes) {
     }
 #ifdef SEAMS_HAS_READCON
     if (ext == "con") {
-      const int frames = count_con_frames(file);
-      if (frames <= 0) {
-        return fail(SEAMS_ERR_ARG, "unreadable trajectory");
-      }
-      *nframes = static_cast<std::size_t>(frames);
+      *nframes = static_cast<std::size_t>(sinp::nConFrames(file));
       return SEAMS_OK;
     }
 #endif

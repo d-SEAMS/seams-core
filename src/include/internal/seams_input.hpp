@@ -229,6 +229,13 @@ readCon(std::string filename, int targetFrame,
 bool loadConFrame(const std::string &filename, int frameNo,
                   molSys::PointCloud<molSys::Point<double>, double> &yCloud);
 
+//! Number of frames in a .con file, found from the line counts in their
+//! headers: a frame counts whether or not its numbers can be read. A last frame
+//! that the end of the file cuts off does not count. Throws std::runtime_error
+//! with the reason for a file without a whole frame, and for a header that
+//! cannot be read when text is left behind it.
+int nConFrames(const std::string &filename);
+
 //! Frames [first, last] (1-based, inclusive; last <= 0 is the end) of one
 //! open readcon iterator, in order. Each cloud matches readCon for that
 //! frame. A file or a first frame readcon cannot read gives one empty cloud at

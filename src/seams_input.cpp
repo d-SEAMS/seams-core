@@ -1902,6 +1902,33 @@ bool sinp::loadConFrame(const std::string &filename, int frameNo,
   return takeConFrame(frames, filename, static_cast<std::size_t>(frameNo - 1), frameNo, yCloud);
 }
 
+int sinp::nConFrames(const std::string &filename) {
+  int frames = 0;
+  try {
+    readcon::ConFrameIterator cursor(filename);
+    while (cursor.forward()) {
+      frames += 1;
+    }
+    std::string why = "the file has no frames";
+    bool damaged = frames == 0;
+    if (!readconEnded()) {
+      why = readconReason();
+      // The end of the file cuts off a frame that is still being written, and
+      // blank lines can stand behind the last one. A parse takes both for the
+      // end. When it finds anything else, the frame that failed is damaged.
+      damaged = damaged || cursor.nth(0).has_value() || !readconEnded();
+    }
+    if (damaged) {
+      throw std::runtime_error(why);
+    }
+  } catch (const std::bad_alloc &) {
+    throw;
+  } catch (const std::exception &e) {
+    throw std::runtime_error(unreadFrame(frames + 1, filename, e.what()));
+  }
+  return frames;
+}
+
 molSys::PointCloud<molSys::Point<double>, double>
 sinp::readCon(std::string filename, int targetFrame,
               molSys::PointCloud<molSys::Point<double>, double> &yCloud) {

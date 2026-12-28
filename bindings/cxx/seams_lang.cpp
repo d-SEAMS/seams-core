@@ -462,6 +462,11 @@ int path_nframes_local(const char *path) {
       }
       return frames;
     }
+#ifdef SEAMS_HAS_READCON
+    if (ext == "con") {
+      return sinp::nConFrames(path);
+    }
+#endif
     // Chemfiles first. A miss falls through to the native counters.
     const int steps = sinp::chemfilesSteps(path);
     if (steps >= 0) {

@@ -1115,6 +1115,61 @@ TEST_CASE("a con frame opens or the reason goes to the caller", "[seams_input]")
                       Catch::Matchers::StartsWith("cannot read frame 4 of " + blank + ": "));
 }
 
+TEST_CASE("a con file has the whole frames that its headers count", "[seams_input]") {
+  const std::string path = dseams_test::freshFile("counted.con").string();
+  const auto count = [&](const std::string &text) {
+    writeText(path, text);
+    const int frames = sinp::nConFrames(path);
+    // Every frame that counts can be read, and none behind them.
+    for (int frame = 1; frame <= frames; ++frame) {
+      REQUIRE(sinp::openFrame(path, frame, -1).nop == 2);
+    }
+    REQUIRE_THROWS_AS(sinp::openFrame(path, frames + 1, -1), std::runtime_error);
+    return frames;
+  };
+  const auto plain = conText("10.0\t10.0\t10.0", "90.0\t90.0\t90.0",
+                             "   1.0    2.0    3.0 1    0\n   4.0    5.0    6.0 1    1\n");
+  auto pushed = plain;
+  pushed.insert(pushed.find("}"), ",\"sections\":[\"forces\"]");
+  pushed += "\nCu\nForces of Component 1\n"
+            "   0.1    0.2    0.3 1    0\n   0.4    0.5    0.6 1    1\n";
+  REQUIRE(count(plain) == 1);
+  REQUIRE(count(plain + pushed + plain) == 3);
+  // The last frame is still being written: the file ends in its header, in its
+  // atoms and in its forces.
+  REQUIRE(count(plain + plain.substr(0, plain.find("218"))) == 1);
+  REQUIRE(count(plain + plain.substr(0, plain.find("   4.0"))) == 1);
+  REQUIRE(count(plain + pushed + pushed.substr(0, pushed.find("Forces of"))) == 2);
+  // Blank lines behind the last frame.
+  REQUIRE(count(plain + plain + "\n\n\n") == 2);
+  REQUIRE(count(plain + pushed + "\n\n\n") == 2);
+  // Atoms that cannot be read stand in a frame that counts.
+  REQUIRE(sinp::nConFrames(tornCon()) == 3);
+}
+
+TEST_CASE("a con file that cannot be counted says why", "[seams_input]") {
+  const std::string path = dseams_test::freshFile("uncounted.con").string();
+  const auto whole = conText("10.0\t10.0\t10.0", "90.0\t90.0\t90.0",
+                             "   1.0    2.0    3.0 1    0\n   4.0    5.0    6.0 1    1\n");
+  auto damaged = whole;
+  damaged.replace(damaged.find("2\n63.546"), 1, "two");
+  writeText(path, whole + damaged + whole);
+  REQUIRE_THROWS_WITH(sinp::nConFrames(path),
+                      Catch::Matchers::StartsWith("cannot read frame 2 of " + path + ": line "));
+  writeText(path, whole + damaged);
+  REQUIRE_THROWS_WITH(sinp::nConFrames(path),
+                      Catch::Matchers::StartsWith("cannot read frame 2 of " + path + ": line "));
+  writeText(path, whole.substr(0, whole.find("   4.0")));
+  REQUIRE_THROWS_WITH(sinp::nConFrames(path),
+                      Catch::Matchers::StartsWith("cannot read frame 1 of " + path + ": "));
+  writeText(path, "");
+  REQUIRE_THROWS_WITH(sinp::nConFrames(path),
+                      "cannot read frame 1 of " + path + ": the file has no frames");
+  const std::string absent = path + ".absent.con";
+  REQUIRE_THROWS_WITH(sinp::nConFrames(absent),
+                      Catch::Matchers::StartsWith("cannot read frame 1 of " + absent + ": "));
+}
+
 TEST_CASE("con cells and the corpus errors", "[seams_input]") {
   const auto dir = dseams_test::freshDir();
   fs::remove_all(dir);

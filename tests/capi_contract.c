@@ -505,6 +505,9 @@ static void broken_frame_contract(seams_system *sys, const char *root) {
     truth(strcmp(seams_last_error_message(), "frame 4 is past the last frame in this file") == 0,
           fn, "the message names the frame past the end");
     truth(seams_system_count(sys) == 3, fn, "a frame past the end keeps the last one");
+    size_t nframes = 0;
+    expect(seams_path_nframes(path, &nframes), SEAMS_OK, "seams_path_nframes", "a broken frame");
+    truth(nframes == 3, "seams_path_nframes", "a broken frame counts");
   }
 }
 

@@ -490,6 +490,7 @@ int broken_second_frame(const std::string &path) {
   bad += check(atoms(4) == -1, "a frame past the end");
   const std::string past = seams_last_error();
   bad += check(past.find(" is past the ") != std::string::npos, "the message names the end");
+  bad += check(seams_path_nframes(path.c_str()) == 3, "a broken frame counts");
   return bad;
 }
 #endif
@@ -538,6 +539,12 @@ int main() {
   bad += broken_second_frame(write("broken.con", con(1, "1.0 2.0 3.0 1 0\n") +
                                                      con(1, "1.0 two 3.0 1 0\n") +
                                                      con(2, "1.0 2.0 3.0 1 0\n4.0 5.0 6.0 1 1\n")));
+  // A header that cannot be read hides where the next frame begins.
+  const std::string whole = con(1, "1.0 2.0 3.0 1 0\n");
+  const auto damaged = write("damaged.con", whole + con(-1, "") + whole);
+  bad += check(seams_path_nframes(damaged.c_str()) == -1, "a con that cannot be counted");
+  bad += check(std::string(seams_last_error()).starts_with("cannot read frame 2 of " + damaged),
+               "the message names the damaged frame");
 #endif
   bad += chordless_selection();
   bad += skin_list_matches_fresh_list();
