@@ -141,6 +141,7 @@
 ### seams_cv_states
 ### seams_cv_destroy
 ### seams_voronoi_find
+### seams_voronoi_find_radical
 ### seams_voronoi_get_view
 ### seams_voronoi_destroy
 ### seams_soap_spectrum
@@ -374,6 +375,7 @@
 ### seams_voronoi
 ### seams_voronoi_destroy
 ### seams_voronoi_find
+### seams_voronoi_find_radical
 ### seams_voronoi_get_view
 ### seams_voronoi_view
 ### seams_water_vectors

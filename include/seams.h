@@ -1190,6 +1190,33 @@ SEAMS_API seams_status seams_voronoi_find(seams_system *sys, double seed_radius,
                                           seams_voronoi **out);
 
 /**
+ * @brief Build the radical (power) tessellation of a fully periodic frame, one radius per site.
+ *
+ * A point belongs to the site, or the image of a site, for which the squared distance less
+ * the squared radius is least. The larger of two neighbours takes the larger part, and equal
+ * radii give the cells of seams_voronoi_find(). A site can own no point at all: its volume
+ * and surface area are zero and it has no face. Faces come in the order of their
+ * neighbour, then of its shift.
+ * @param sys Frame handle. Its selected sites are the generators.
+ * @param radii One finite, nonnegative radius in angstroms for each site, in frame order.
+ * @param n_radii Number of radii. It has to be seams_system_count().
+ * @param seed_radius Positive radius of the first search in angstroms, or zero to choose from the
+ *        site density. The cells do not depend on it.
+ * @param out Receives an owned result. On failure *out is NULL.
+ * @return ::SEAMS_OK, ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE for a radius or a
+ *         cell that cannot be certified, ::SEAMS_ERR_ARG for another number of radii, a frame
+ *         without a periodic box or two sites of one radius at one position, or
+ *         ::SEAMS_ERR_NOMEM.
+ * @par Ownership
+ * Free the result with seams_voronoi_destroy(). The frame may be freed independently.
+ * @par Thread safety
+ * Exclusive use of sys because the call writes the frame's error slot.
+ */
+SEAMS_API seams_status seams_voronoi_find_radical(seams_system *sys, const double *radii,
+                                                  size_t n_radii, double seed_radius,
+                                                  seams_voronoi **out);
+
+/**
  * @brief Borrow the arrays of a tessellation.
  * @param cells Result handle.
  * @param out Receives a view valid until cells is destroyed.

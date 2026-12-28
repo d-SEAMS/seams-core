@@ -39,6 +39,7 @@
 #endif
 #include <nucleation_pathway.hpp>
 #include <order_parameter.hpp>
+#include <radical_cells.hpp>
 #include <rdf.hpp>
 #include <topo_fingerprint.hpp>
 #include <voronoi_qlm.hpp>
@@ -1988,6 +1989,28 @@ seams_status seams_q4q6(seams_system *sys, double cutoff, int type, double *q4,
   }
 }
 
+namespace {
+
+// The columns of certified cells as one object of the caller.
+seams_status give_cells(chill::VoronoiPacked &&mesh, seams_voronoi **out) {
+  if (!mesh.complete) {
+    return fail(SEAMS_ERR_RANGE, "Voronoi search could not certify every cell");
+  }
+  auto result = std::make_unique<seams_voronoi>();
+  result->volumes = std::move(mesh.volumes);
+  result->surfaceAreas = std::move(mesh.surfaceAreas);
+  result->siteOffsets = std::move(mesh.siteOffsets);
+  result->faceAreas = std::move(mesh.faceAreas);
+  result->neighbours = std::move(mesh.neighbours);
+  result->shifts = std::move(mesh.shifts);
+  result->faceOffsets = std::move(mesh.faceOffsets);
+  result->vertexOffsets = std::move(mesh.vertices);
+  *out = static_cast<seams_voronoi *>(track(result.release()));
+  return SEAMS_OK;
+}
+
+} // namespace
+
 seams_status seams_voronoi_find(seams_system *sys, double seed_radius,
                                  seams_voronoi **out) {
   handle_guard guard(sys);
@@ -2019,21 +2042,51 @@ seams_status seams_voronoi_find(seams_system *sys, double seed_radius,
   }
   try {
     const auto fair = use_threads();
-    auto mesh = chill::voronoiPacked(sys->cloud, seed_radius);
-    if (!mesh.complete) {
-      return fail(SEAMS_ERR_RANGE, "Voronoi search could not certify every cell");
-    }
-    auto result = std::make_unique<seams_voronoi>();
-    result->volumes = std::move(mesh.volumes);
-    result->surfaceAreas = std::move(mesh.surfaceAreas);
-    result->siteOffsets = std::move(mesh.siteOffsets);
-    result->faceAreas = std::move(mesh.faceAreas);
-    result->neighbours = std::move(mesh.neighbours);
-    result->shifts = std::move(mesh.shifts);
-    result->faceOffsets = std::move(mesh.faceOffsets);
-    result->vertexOffsets = std::move(mesh.vertices);
-    *out = static_cast<seams_voronoi *>(track(result.release()));
-    return SEAMS_OK;
+    return give_cells(chill::voronoiPacked(sys->cloud, seed_radius), out);
+  } catch (const std::bad_alloc &) {
+    return fail(SEAMS_ERR_NOMEM, "out of memory");
+  } catch (const std::invalid_argument &ex) {
+    return fail(SEAMS_ERR_ARG, ex.what());
+  } catch (...) {
+    return caught();
+  }
+}
+
+seams_status seams_voronoi_find_radical(seams_system *sys, const double *radii, size_t n_radii,
+                                        double seed_radius, seams_voronoi **out) {
+  handle_guard guard(sys);
+  clear_error();
+  if (out == nullptr) {
+    return fail(SEAMS_ERR_NULL, "Voronoi result output is null");
+  }
+  *out = nullptr;
+  if (sys == nullptr) {
+    return fail(SEAMS_ERR_NULL, "system is null");
+  }
+  if (!sys->ready) {
+    return fail(SEAMS_ERR_STATE, "system has no frame");
+  }
+  if (radii == nullptr) {
+    return fail(SEAMS_ERR_NULL, "radii are null");
+  }
+  if (!(seed_radius >= 0.0) || !std::isfinite(seed_radius)) {
+    return fail(SEAMS_ERR_RANGE, "Voronoi seed radius must be finite and nonnegative");
+  }
+  if (!gen::makeFracBox(sys->cloud).ok || sys->cloud.nop <= 0) {
+    return fail(SEAMS_ERR_ARG, "Voronoi geometry needs a periodic frame with at least one site");
+  }
+  if (n_radii != static_cast<std::size_t>(sys->cloud.nop)) {
+    return fail(SEAMS_ERR_ARG, "radical cells need one radius for each site of the frame");
+  }
+  const std::span<const double> given(radii, n_radii);
+  if (!std::all_of(given.begin(), given.end(), [](double radius) {
+        return radius >= 0.0 && std::isfinite(radius * radius);
+      })) {
+    return fail(SEAMS_ERR_RANGE, "the radius of a site must be finite and nonnegative");
+  }
+  try {
+    const auto fair = use_threads(seams::solo::cells(n_radii));
+    return give_cells(chill::radicalCells(sys->cloud, given, seed_radius), out);
   } catch (const std::bad_alloc &) {
     return fail(SEAMS_ERR_NOMEM, "out of memory");
   } catch (const std::invalid_argument &ex) {
