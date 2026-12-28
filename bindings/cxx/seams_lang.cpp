@@ -18,6 +18,7 @@
 #include <seams_c_api.h>
 #include <seams_input.hpp>
 #include <seams_output.hpp>
+#include <team_sizes.hpp>
 #include <thread_team.hpp>
 #include <topo_bulk.hpp>
 #include <topo_one_dim.hpp>
@@ -41,6 +42,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -812,6 +814,28 @@ bool drops_atoms(const seams_frame *frame) {
          static_cast<int>(frame->oxygen_index.size()) < frame->cloud.nop;
 }
 
+// Whether a call for this type stays on the calling thread, by the rule for
+// its atoms (team_sizes.hpp). A null frame has none.
+template <class Rule>
+bool stays(const seams_frame *frame, int type, const Rule &rule) {
+  if (frame == nullptr) {
+    return true;
+  }
+  if (drops_atoms(frame)) {
+    return rule(seams::solo::Atoms{
+        frame->cloud, {}, static_cast<int>(frame->oxygen_index.size())});
+  }
+  const int typ = resolve_type(frame->cloud, type);
+  return rule(seams::solo::Atoms{frame->cloud, {&typ, 1}});
+}
+
+// Whether the graph is the cutoff list. A null or empty name is the graph a
+// call takes by itself.
+bool cutoff_graph(const char *graph, bool unnamed) {
+  return graph == nullptr || graph[0] == '\0' ? unnamed
+                                              : std::strcmp(graph, "cutoff") == 0;
+}
+
 seams_frame oxygen_subframe(const seams_frame *frame) {
   water::Selection selection;
   selection.index = frame->oxygen_index;
@@ -904,7 +928,17 @@ int selected_q4_q6(seams_frame *frame, double *q4, double *q6, double *q4bar,
 int classify_chill(seams_frame *frame, double cutoff, int type,
                    const char *graph, bool plus, const char *rule, int *labels,
                    int counts9[9]) {
-  const seams::FairWidth fair;
+  const std::string_view named = rule == nullptr ? "" : rule;
+  const bool published =
+      named.empty() || named == "chill+" || named == "published";
+  const seams::FairWidth fair(
+      false, stays(frame, type, [&](const seams::solo::Atoms &atoms) {
+        if (!cutoff_graph(graph, true)) {
+          return seams::solo::nearest(atoms, 4);
+        }
+        return plus && published ? seams::solo::chillCutoff(atoms)
+                                 : seams::solo::cutoffList(atoms, cutoff);
+      }));
   clear_error();
   if (frame == nullptr) {
     set_error("frame is null");
@@ -939,9 +973,6 @@ int classify_chill(seams_frame *frame, double cutoff, int type,
       throw std::invalid_argument("unknown CHILL graph '" + which +
                                   "' (use cutoff or mutual)");
     }
-    const std::string ruleText = rule == nullptr ? "" : rule;
-    const bool published =
-        ruleText.empty() || ruleText == "chill+" || ruleText == "published";
     // Published cutoff CHILL+ reads its own pair rows. The solid-harmonic
     // kernel handles an orthorhombic cell and a restricted triclinic cell.
     // The CSR route covers the same cells when that kernel declines, and
@@ -973,7 +1004,7 @@ int classify_chill(seams_frame *frame, double cutoff, int type,
     if (!publishedCutoff) {
       auto nList = bond_list(frame->cloud, cutoff, typ, which, 4);
       if (plus) {
-        chill::applyChillPlus(frame->cloud, nList, chill::chillPlusRule(ruleText),
+        chill::applyChillPlus(frame->cloud, nList, chill::chillPlusRule(named),
                               false);
       } else {
         chill::getCorrel(frame->cloud, nList, false);
@@ -1115,7 +1146,11 @@ int seams_frame_chill_rings(seams_frame *frame, double cutoff, int type,
                            const char *graph, int max_ring, double skin,
                            int *labels, int counts9[9], int *ring_counts,
                            int ring_counts_len, seams_phase_times *times) {
-  const seams::FairWidth fair;
+  const seams::FairWidth fair(
+      false, stays(frame, type, [&](const seams::solo::Atoms &atoms) {
+        return cutoff_graph(graph, true) ? seams::solo::ringCutoff(atoms, cutoff)
+                                         : seams::solo::ringNearest(atoms, 4);
+      }));
   clear_error();
   if (frame == nullptr || labels == nullptr || counts9 == nullptr ||
       ring_counts == nullptr || max_ring < 3 ||
@@ -1248,7 +1283,14 @@ int seams_frame_chill(seams_frame *frame, double cutoff, int type,
 int seams_frame_rings(seams_frame *frame, double cutoff, int type,
                       const char *graph, int max_depth, int *counts,
                       int counts_len) {
-  const seams::FairWidth fair;
+  // Hydrogen bonds are looked for among all atoms of the trajectory's frame.
+  const bool hydrogens = graph != nullptr && std::strcmp(graph, "hbond") == 0;
+  const seams::FairWidth fair(
+      false,
+      !hydrogens && stays(frame, type, [&](const seams::solo::Atoms &atoms) {
+        return cutoff_graph(graph, false) ? seams::solo::ringCutoff(atoms, cutoff)
+                                          : seams::solo::ringNearest(atoms, 4);
+      }));
   clear_error();
   if (frame == nullptr || counts == nullptr || max_depth < 3 ||
       counts_len < max_depth + 1) {
@@ -1582,7 +1624,11 @@ int seams_frame_chordless(seams_frame *frame, double cutoff, int type,
 
 int seams_frame_neighbours(seams_frame *frame, double cutoff, int type,
                             const char *graph) {
-  const seams::FairWidth fair;
+  const seams::FairWidth fair(
+      false, stays(frame, type, [&](const seams::solo::Atoms &atoms) {
+        return cutoff_graph(graph, true) ? seams::solo::cutoffList(atoms, cutoff)
+                                         : seams::solo::nearest(atoms, 4);
+      }));
   clear_error();
   if (frame == nullptr || !(cutoff > 0.0) || !std::isfinite(cutoff)) {
     set_error("neighbours need a frame and a finite positive cutoff");
@@ -1800,7 +1846,14 @@ int seams_frame_steinhardt(seams_frame *frame, double cutoff, int type,
 int seams_frame_steinhardt_graph(seams_frame *frame, double cutoff, int type,
                                  int order_l, const char *graph, double *ql,
                                  double *qlbar) {
-  const seams::FairWidth fair;
+  // The call for the selected atoms alone always takes the average.
+  const bool local = qlbar == nullptr && !drops_atoms(frame);
+  const seams::FairWidth fair(
+      false, stays(frame, type, [&](const seams::solo::Atoms &atoms) {
+        return cutoff_graph(graph, false)
+                   ? seams::solo::orderCutoff(atoms, cutoff, order_l, local)
+                   : seams::solo::orderNearest(atoms, 4);
+      }));
   clear_error();
   if (frame == nullptr) {
     set_error("frame is null");
@@ -1867,7 +1920,10 @@ int seams_frame_steinhardt_graph(seams_frame *frame, double cutoff, int type,
 
 int seams_frame_wl(seams_frame *frame, double cutoff, int type, int order_l,
                    double *wl) {
-  const seams::FairWidth fair;
+  const seams::FairWidth fair(
+      false, stays(frame, type, [&](const seams::solo::Atoms &atoms) {
+        return seams::solo::orderCutoff(atoms, cutoff, order_l, false);
+      }));
   clear_error();
   if (frame == nullptr || wl == nullptr) {
     set_error("wl needs a frame");
@@ -1911,7 +1967,11 @@ int seams_frame_wl(seams_frame *frame, double cutoff, int type, int order_l,
 
 int seams_frame_q4_q6(seams_frame *frame, double cutoff, int type, double *q4,
                       double *q6, double *q4bar, double *q6bar) {
-  const seams::FairWidth fair;
+  const seams::FairWidth fair(
+      false, stays(frame, type, [&](const seams::solo::Atoms &atoms) {
+        return seams::solo::orderCutoff(atoms, cutoff, 6,
+                                        q4bar == nullptr && q6bar == nullptr);
+      }));
   clear_error();
   if (frame == nullptr || q4 == nullptr || q6 == nullptr) {
     set_error("q4, q6 and a frame are required");
@@ -2037,7 +2097,10 @@ int seams_frame_lsi(seams_frame *frame, const int *centres, int n_centres,
 int seams_frame_q4_q6_chill(seams_frame *frame, double cutoff, int type,
                             double *q4, double *q6, double *q4bar,
                             double *q6bar, int *labels, int counts9[9]) {
-  const seams::FairWidth fair;
+  const seams::FairWidth fair(
+      false, stays(frame, type, [&](const seams::solo::Atoms &atoms) {
+        return seams::solo::orderChillCutoff(atoms, cutoff);
+      }));
   clear_error();
   if (frame == nullptr || q4 == nullptr || q6 == nullptr) {
     set_error("q4, q6 and a frame are required");
