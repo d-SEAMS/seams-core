@@ -1,30 +1,31 @@
 #!/usr/bin/env bash
 # Build a LAMMPS that contains compute dseams and run extras/lammps/in.dseams.
+# The style is the source of the plugin, engines/lammps/compute_dseams.cpp.
 # Usage: extras/lammps/build_compute.sh /path/to/seams-core-prefix [lammps-src]
+# BUILD_MPI=on links LAMMPS with MPI, and JOBS sets the number of compilers.
 set -euo pipefail
-PREFIX="${1:?prefix that contains include/internal/seams_c_api.h and lib/libyodaLib*}"
+PREFIX="${1:?prefix that contains include/seams.h and seams.pc}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+STYLE="$HERE/../../engines/lammps"
 SRC="${2:-$HERE/../../.lammps-src}"
+for dir in "$PREFIX/lib" "$PREFIX/lib64" "$PREFIX/lib/$(uname -m)-linux-gnu"; do
+  PKG_CONFIG_PATH="$dir/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+done
+export PKG_CONFIG_PATH
+LIBDIR=$(pkg-config --variable=libdir seams)
 if [[ ! -d "$SRC/.git" ]]; then
   git clone --depth 1 --branch stable_22Jul2025_update5 \
     https://github.com/lammps/lammps.git "$SRC"
 fi
-cp -f "$HERE/compute_dseams.cpp" "$HERE/compute_dseams.h" "$SRC/src/"
-SPH=${SPHERICART_LIB:-}
-CC=${CC:-gcc}
-CXX=${CXX:-g++}
+cp -f "$STYLE/compute_dseams.cpp" "$STYLE/compute_dseams.h" "$SRC/src/"
 cmake -S "$SRC/cmake" -B "$SRC/build-dseams" \
   -D CMAKE_BUILD_TYPE=Release \
-  -D BUILD_MPI=off \
+  -D BUILD_MPI="${BUILD_MPI:-off}" \
   -D BUILD_SHARED_LIBS=off \
-  -D PKG_MOLECULE=off \
-  -D CMAKE_C_COMPILER="$CC" \
-  -D CMAKE_CXX_COMPILER="$CXX" \
-  -D CMAKE_C_COMPILER_WORKS=TRUE \
-  -D CMAKE_CXX_COMPILER_WORKS=TRUE \
-  -D CMAKE_CXX_FLAGS="-I${PREFIX}/include/internal -I${PREFIX}/include" \
-  -D CMAKE_EXE_LINKER_FLAGS="-L${PREFIX}/lib -L${PREFIX}/lib64 ${SPH:+-L${SPH} -Wl,-rpath,${SPH} -lsphericart} -Wl,-rpath,${PREFIX}/lib -lyodaLib -lpthread -lm"
-cmake --build "$SRC/build-dseams" -j"$(nproc)" --target lmp
+  -D PKG_MOLECULE=on \
+  -D CMAKE_CXX_FLAGS="$(pkg-config --cflags seams)" \
+  -D CMAKE_CXX_STANDARD_LIBRARIES="$(pkg-config --libs seams) -Wl,-rpath,$LIBDIR"
+cmake --build "$SRC/build-dseams" -j"${JOBS:-$(nproc)}" --target lmp
 LMP="$SRC/build-dseams/lmp"
 test -x "$LMP"
 cd "$HERE"

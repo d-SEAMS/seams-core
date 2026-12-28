@@ -7,9 +7,11 @@ When `compute.h`, `atom.h`, and `lammpsplugin.h` are installed, Meson builds
 it as `dseamsplugin.so` for `plugin load`. conda-forge LAMMPS installs
 `library.h` only; `scripts/fetch_lammps_headers.sh DEST` checks out `src` of
 the release that `lmp` reports and prints its path, and `-Dlammps_src_include=`
-that path builds the plugin. Otherwise copy the file into a LAMMPS source tree. On several MPI ranks the compute gathers every
-atom to rank 0, classifies the whole cell once, and returns each rank its
-own labels, so the result does not depend on the domain decomposition.
+that path builds the plugin. Otherwise `extras/lammps/build_compute.sh` copies
+`compute_dseams.cpp` and `compute_dseams.h` into a LAMMPS source tree and
+builds it. On several MPI ranks the compute gathers every atom to rank 0,
+classifies the whole cell once, and returns each rank its own labels, so the
+result does not depend on the domain decomposition.
 
 `compute dseams` takes `cutoff` (angstrom), `graph` (`cutoff` or `mutual`),
 `rule` (`published` or `ovito`), `type I` and `mol water`. `type I` scores the
@@ -28,7 +30,7 @@ is `external pf/callback`.
 ```
 
 ```{literalinclude} ../../../extras/lammps/in.dseams
-:lines: 11-13
+:lines: 12-14
 ```
 
 ```{literalinclude} ../../../engines/lammps/run_hook.cpp
