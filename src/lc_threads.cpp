@@ -520,22 +520,22 @@ bool parseTaskStat(const char *stat, TaskStat &out, bool needThreads) {
   return false;
 }
 
-// Other runnable threads whose last cpu lies in cpus.
+// Runnable threads whose last cpu lies in cpus, without those of the
+// processes in ours, which are in ascending order.
 // procs_running counts the whole machine.
 // A four-cpu taskset would then count load outside its mask.
 // The result is -1 when /proc cannot be listed.
-int othersOnCpus(const cpu_set_t &cpus) {
+int othersOnCpus(const cpu_set_t &cpus, const int *ours, int nours) {
   DIR *proc = opendir("/proc");
   if (proc == nullptr) {
     return -1;
   }
-  const int self = procSelfPid();
   int others = 0;
   char path[64];
   char buf[1024];
   while (const dirent *ent = readdir(proc)) {
     const int pid = parsePositiveId(ent->d_name);
-    if (pid <= 0 || pid == self) {
+    if (pid <= 0 || std::binary_search(ours, ours + nours, pid)) {
       continue;
     }
     std::snprintf(path, sizeof(path), "/proc/%d/stat", pid);
@@ -587,10 +587,10 @@ bool spansMachine(const cpu_set_t &cpus) {
 // othersOnCpus, the lowest of three looks 2 ms apart.
 // Two looks back to back can both catch a thread that was runnable
 // for a moment.
-int othersOnCpusSteady(const cpu_set_t &cpus, int others) {
+int othersOnCpusSteady(const cpu_set_t &cpus, const int *ours, int nours, int others) {
   for (int again = 0; again < 2 && others > 0; ++again) {
     usleep(2000);
-    const int next = othersOnCpus(cpus);
+    const int next = othersOnCpus(cpus, ours, nours);
     if (next >= 0 && next < others) {
       others = next;
     }
@@ -651,14 +651,14 @@ void choosePlan(int width) {
     // A mask that spans the machine keeps the machine-wide thread count.
     // When /proc cannot be listed, it is the machine-wide thread count.
     const cpu_set_t allowed = allowedSet();
-    int others = spansMachine(allowed) ? -1 : othersOnCpus(allowed);
+    int others = spansMachine(allowed) ? -1 : othersOnCpus(allowed, &self, 1);
     if (others < 0) {
       others = othersRunning();
       if (others > 0 && !gCrowded) {
         others = othersSteady(others);
       }
     } else if (others > 0 && !gCrowded) {
-      others = othersOnCpusSteady(allowed, others);
+      others = othersOnCpusSteady(allowed, &self, 1, others);
     }
     gCrowded = others > 0;
     // Other runnable threads hold half the mask or more. A worker tied to
@@ -851,7 +851,6 @@ void applyPin(bool team) {
       }
     }
 #endif
-    gPinned = false;
     gApplied = true;
     return;
   }
@@ -865,36 +864,56 @@ void applyPin(bool team) {
   if (gParts == 1 && width < gPlanN) {
     return;
   }
-  const int use = std::min(width, gPlanN);
 #ifdef SEAMS_HAS_OPENMP
-  gSavedOmp = std::max(1, omp_get_max_threads());
-  if (use != gSavedOmp) {
+  const int use = std::min(width, gPlanN);
+  gSavedOmp = width;
+  if (use != width) {
     omp_set_num_threads(use);
     gRestoreOmp = true;
   }
 #endif
-  gUse = use;
-  if (team) {
+  lc_set_places(gPlan, gPlanN);
+  gApplied = true;
+}
+
+// Puts one worker on each cpu of the plan. The team is as wide as the
+// regions of the call: a narrower region ends the workers it does not need,
+// and restorePin, which runs on the pinned caller, would start them again on
+// the caller's cpu in every call.
+void pinWorkers() {
+  if (!gApplied || gPinned || gNarrow > 0) {
+    return;
+  }
+#ifdef SEAMS_HAS_OPENMP
+  const int width = std::max(1, omp_get_max_threads());
+#else
+  const int width = 1;
+#endif
+  // The load took cpus from a team that filled the mask. Like one beside a
+  // few busy threads, it keeps off the busy cpus unplaced.
+  if (gParts == 1 && width < gPlanN) {
+    return;
+  }
+  // A region of one thread leaves the workers of the last one alive, so both
+  // cpus of a slice of two stay taken.
+  gUse = std::min(gPlanN, std::max(2, width));
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel num_threads(gUse)
 #endif
-    {
+  {
 #ifdef SEAMS_HAS_OPENMP
-      const int tid = omp_get_thread_num();
+    const int tid = omp_get_thread_num();
 #else
-      const int tid = 0;
+    const int tid = 0;
 #endif
-      if (tid < kMaxCpu && sched_getaffinity(0, sizeof(gSaved[tid]), &gSaved[tid]) == 0) {
-        cpu_set_t one;
-        CPU_ZERO(&one);
-        CPU_SET(gPlan[tid % gPlanN], &one);
-        sched_setaffinity(0, sizeof(one), &one);
-      }
+    if (tid < kMaxCpu && sched_getaffinity(0, sizeof(gSaved[tid]), &gSaved[tid]) == 0) {
+      cpu_set_t one;
+      CPU_ZERO(&one);
+      CPU_SET(gPlan[tid % gPlanN], &one);
+      sched_setaffinity(0, sizeof(one), &one);
     }
   }
-  lc_set_places(gPlan, gPlanN);
-  gPinned = team;
-  gApplied = true;
+  gPinned = true;
 }
 
 void restorePin() {
@@ -923,6 +942,7 @@ void restorePin() {
         sched_setaffinity(0, sizeof(gSaved[tid]), &gSaved[tid]);
       }
     }
+    gPinned = false;
   }
 #ifdef SEAMS_HAS_OPENMP
   if (gRestoreOmp) {
@@ -963,50 +983,84 @@ bool placementHeld() {
 #endif
 }
 
+#ifdef __linux__
+namespace {
+
+// What othersLoad last saw on one set of cpus.
+struct Load {
+  cpu_set_t cpus{};
+  bool looked = false;
+  double at = 0.0;
+  double busy = 0.0;
+  double own = 0.0;
+  double others = 0.0;
+};
+
+} // namespace
+#endif
+
 // Load other processes put on teamCpus(), or -1 where it cannot be read
-// or the caller has a single cpu.
-// The first look counts their runnable threads on those cpus.
+// or the caller has a single cpu. A sibling placed on a slice of the mask
+// reads the load on that slice: the other siblings keep the rest busy, and
+// their work would halve a team that has its cpus to itself.
+// The first look counts the other runnable threads on those cpus.
 // A mask that spans the machine keeps the machine-wide thread count.
 // When /proc cannot be listed, that look uses the machine-wide thread count.
 // Later looks average over at least 0.1 s.
 static double othersLoad(int &ncpu) {
 #ifdef __linux__
   static std::mutex lock;
-  static bool looked = false;
-  static double lastAt = 0.0;
-  static double lastBusy = 0.0;
-  static double lastOwn = 0.0;
-  static double others = 0.0;
-  const cpu_set_t &cpus = teamCpus();
+  static Load onMask;
+  static Load onSlice;
+  const std::lock_guard<std::mutex> hold(lock);
+  // The plan belongs to the thread that holds the placement.
+  const bool sliced = holdsPlacement() && gApplied && gParts > 1 && gPlanN > 0;
+  Load &load = sliced ? onSlice : onMask;
+  cpu_set_t cpus;
+  CPU_ZERO(&cpus);
+  if (sliced) {
+    for (int i = 0; i < gPlanN; ++i) {
+      CPU_SET(static_cast<std::size_t>(gPlan[i]), &cpus);
+    }
+  } else {
+    cpus = teamCpus();
+  }
+  if (!CPU_EQUAL(&cpus, &load.cpus)) {
+    load = Load{};
+    load.cpus = cpus;
+  }
   ncpu = CPU_COUNT(&cpus);
   if (ncpu < 2) {
     return -1.0;
   }
-  const std::lock_guard<std::mutex> hold(lock);
   const double now = monoNow();
-  if (!looked || now - lastAt >= 0.1) {
+  if (!load.looked || now - load.at >= 0.1) {
     double busy = 0.0;
     if (!busySeconds(cpus, busy)) {
       return -1.0;
     }
     const double own = processSeconds();
-    if (looked) {
-      others = std::max(0.0, (busy - lastBusy) - (own - lastOwn)) / (now - lastAt);
+    if (load.looked) {
+      load.others = std::max(0.0, (busy - load.busy) - (own - load.own)) / (now - load.at);
     } else {
-      int counted = spansMachine(cpus) ? -1 : othersOnCpus(cpus);
+      // A sibling that is not on its slice yet is not counted on this one.
+      const int self = procSelfPid();
+      const int *ours = sliced ? gHeldIds : &self;
+      const int nours = sliced ? gHeldN : 1;
+      int counted = spansMachine(cpus) ? -1 : othersOnCpus(cpus, ours, nours);
       if (counted < 0) {
         counted = othersSteady(othersRunning());
       } else if (counted > 0) {
-        counted = othersOnCpusSteady(cpus, counted);
+        counted = othersOnCpusSteady(cpus, ours, nours, counted);
       }
-      others = static_cast<double>(std::max(0, counted));
-      looked = true;
+      load.others = static_cast<double>(std::max(0, counted));
+      load.looked = true;
     }
-    lastAt = now;
-    lastBusy = busy;
-    lastOwn = own;
+    load.at = now;
+    load.busy = busy;
+    load.own = own;
   }
-  return others;
+  return load.others;
 #else
   ncpu = 0;
   return -1.0;
@@ -1036,7 +1090,13 @@ bool othersHoldHalf() {
   return others >= 0.0 && 2.0 * others >= static_cast<double>(ncpu);
 }
 
-PinSession::PinSession(bool team) : outer_(pinDepth()++ == 0) {
+PinSession::PinSession(bool team) : PinSession(team, Later{}) {
+  if (team) {
+    pin();
+  }
+}
+
+PinSession::PinSession(bool team, Later) : outer_(pinDepth()++ == 0) {
   if (outer_) {
     widenAffinity();
     bool idle = false;
@@ -1050,6 +1110,14 @@ PinSession::PinSession(bool team) : outer_(pinDepth()++ == 0) {
     (void)team;
 #endif
   }
+}
+
+void PinSession::pin() {
+#ifdef __linux__
+  if (outer_) {
+    pinWorkers();
+  }
+#endif
 }
 
 PinSession::~PinSession() {

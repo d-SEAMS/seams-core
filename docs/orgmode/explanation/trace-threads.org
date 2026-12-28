@@ -78,12 +78,16 @@ each barrier one of the two would wait for the time slice of the other to
 end.
 
 The C calls ~seams_signature_cages~ and ~seams_signature_cages_edge~
-enter through ~seams::FairWidth~. When ~SEAMS_FAIR_WIDTH~ is unset, two
-forks in a row that each take more than a millisecond halve the team,
-down to a quarter of the requested width. A narrowed team tries twice
-its width again at most once a second. ~SEAMS_FAIR_WIDTH=0~ keeps the
-requested width. ~seams_frame_signature~ and ~seams cages --signature~
-do not enter through ~FairWidth~.
+enter through ~seams::FairWidth~. On Linux it reads from ~/proc/stat~ how
+many of the cpus of the team other processes keep busy. With half of the
+cpus busy or more the team is half as wide as requested, and with fewer it
+takes the free ones. Copies of a program that one process started split the
+cpus, and each copy reads the load on its own part. Where that load cannot
+be read, two forks in a row that each take more than a millisecond halve
+the team, down to a quarter of the requested width, and a narrowed team
+tries twice its width again at most once a second. ~SEAMS_FAIR_WIDTH=0~
+keeps the requested width. ~seams_frame_signature~ and
+~seams cages --signature~ do not enter through ~FairWidth~.
 
 #+begin_export rst
 :doc:`/stable/c` documents ``seams_set_num_threads`` and ``seams_get_num_threads``.

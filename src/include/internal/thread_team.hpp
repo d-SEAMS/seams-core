@@ -205,7 +205,9 @@ bool placementHeld();
 
 // Team width for a request of `base` threads from the load other
 // processes put on the caller's cpus, or 0 where that load cannot be
-// read. The first look counts their runnable threads. Later looks
+// read. For a sibling that a PinSession placed on a slice of the mask,
+// those are the cpus of the slice.
+// The first look counts their runnable threads. Later looks
 // average the cpu time they took over at least 0.1 s, from /proc/stat
 // less this process's own cpu time, and reuse the width in between.
 // Half the cpus busy or more gives half of base; fewer busy cpus give
@@ -231,7 +233,9 @@ bool othersHoldHalf();
 // the scheduler and FairWidth. The outermost session calls
 // widenAffinity before a load-narrowed width can make it skip, so the
 // masks it saves and restores are the widened ones. Placement adds no cpu
-// outside the host mask. One host thread holds the placement at a time;
+// outside the host mask. FairWidth reads the load before the team is
+// pinned, and then pins the workers that its regions use. One host thread
+// holds the placement at a time;
 // a call from another thread meanwhile runs unplaced. With team false only
 // linkcell's pool is placed: the plan and its width apply, and no OpenMP
 // region runs to pin or restore the workers, for a call that starts no
@@ -244,6 +248,12 @@ public:
   PinSession &operator=(const PinSession &) = delete;
 
 private:
+  friend class FairWidth;
+  // The plan and its width apply at once and the workers are pinned by pin(),
+  // for a team FairWidth narrows in between.
+  struct Later {};
+  PinSession(bool team, Later);
+  void pin();
   bool outer_ = false;
 };
 
@@ -422,13 +432,14 @@ inline bool fairEnabled() {
 class FairWidth {
 public:
   explicit FairWidth(bool adopt = false)
-      : placed_() {
+      : placed_(true, PinSession::Later{}) {
     tuneHeap();
 #ifdef SEAMS_HAS_OPENMP
     if (depth()++ == 0 && !omp_in_parallel() && fairEnabled()) {
       choose();
     }
 #endif
+    placed_.pin();
     if (adopt) {
       adoptThreads();
     }
@@ -448,7 +459,8 @@ public:
   FairWidth &operator=(const FairWidth &) = delete;
 
 private:
-  // Constructed before the constructor body, so the probe fork is placed.
+  // Constructed before the constructor body, so the load is read on the cpus
+  // of the plan and the workers are pinned at the width the load leaves.
   PinSession placed_;
 #ifdef SEAMS_HAS_OPENMP
   static constexpr double kSlowFork = 1.0e-3;
@@ -493,6 +505,8 @@ private:
     if (loaded > 0) {
       state.granted = loaded;
     } else {
+      // The probe times a fork of the placed team.
+      placed_.pin();
       probe(state);
     }
     if (state.granted != asked_) {
