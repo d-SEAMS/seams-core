@@ -742,6 +742,19 @@ bool isNamedFrame(const molSys::PointCloud<molSys::Point<double>, double> &cloud
   return true;
 }
 
+// The bytes this process has read so far, or -1 where the system keeps no
+// such count.
+long long bytesRead() {
+  std::ifstream io("/proc/self/io");
+  std::string key;
+  for (long long bytes = 0; io >> key >> bytes;) {
+    if (key == "rchar:") {
+      return bytes;
+    }
+  }
+  return -1;
+}
+
 std::vector<int> fdsForPath(const std::string &path) {
   std::vector<int> ids;
 #if defined(__APPLE__)
@@ -1444,6 +1457,164 @@ TEST_CASE("forked readers of one dump get the frames they ask for",
       CHECK(WEXITSTATUS(status) == 0);
     }
     sinp::dropLammpsDumpIndex(path);
+  }
+  fs::remove_all(dir);
+}
+
+TEST_CASE("a frame read by number costs its own bytes", "[seams_input]") {
+  constexpr int kFrames = 400;
+  constexpr int kAtoms = 600;
+  const auto dir = dseams_test::freshDir();
+  for (const bool mol : {false, true}) {
+    INFO((mol ? "id mol type x y z" : "id type x y z"));
+    const auto dump = dir / (mol ? "mol.lammpstrj" : "plain.lammpstrj");
+    writeNamedFrames(dump, kFrames, kAtoms, mol);
+    const auto path = dump.string();
+    const auto whole = static_cast<long long>(fs::file_size(dump));
+    REQUIRE(whole > 8000000);
+    // The count is one pass over the file and leaves the place of every
+    // frame. What follows seeks.
+    REQUIRE(sinp::nLammpsFrames(path) == kFrames);
+    molSys::PointCloud<molSys::Point<double>, double> cloud;
+    long long before = bytesRead();
+    for (int k = 0; k < 50; ++k) {
+      const int frame = 1 + (97 + 173 * k) % kFrames;
+      cloud = sinp::readLammpsTrj(path, frame, cloud);
+      REQUIRE(isNamedFrame(cloud, frame, kAtoms));
+    }
+    if (before >= 0) {
+      CHECK(bytesRead() - before < whole);
+    }
+    before = bytesRead();
+    for (int frame = 1; frame <= kFrames; ++frame) {
+      cloud = sinp::readLammpsTrj(path, frame, cloud);
+      REQUIRE(isNamedFrame(cloud, frame, kAtoms));
+    }
+    if (before >= 0) {
+      CHECK(bytesRead() - before < 2 * whole);
+    }
+    sinp::dropLammpsDumpIndex(path);
+  }
+  fs::remove_all(dir);
+}
+
+TEST_CASE("a frame is found wherever its first line falls in the file",
+          "[seams_input]") {
+  // The index looks at the file in windows of 2^20 bytes, and a first line
+  // can begin in one window and end in the next.
+  constexpr std::size_t kWindow = std::size_t{1} << 20;
+  const auto dir = dseams_test::freshDir();
+  const auto dump = dir / "border.lammpstrj";
+  const auto path = dump.string();
+  const std::string frame = oneDump("", 0);
+  for (std::size_t back = 0; back <= 16; ++back) {
+    INFO("the second frame begins " << back << " bytes before the border");
+    std::string text = frame;
+    text.append(kWindow - back - frame.size() - 1, 'x');
+    writeText(dump, text + "\n" + frame);
+    sinp::dropLammpsDumpIndex(path);
+    CHECK(sinp::nLammpsFrames(path) == 2);
+    // The same words inside a line are no frame.
+    writeText(dump, text + "x" + frame);
+    sinp::dropLammpsDumpIndex(path);
+    CHECK(sinp::nLammpsFrames(path) == 1);
+  }
+  sinp::dropLammpsDumpIndex(path);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("a frame of uneven lines is read whole and once", "[seams_input]") {
+  constexpr int kAtoms = 3000;
+  struct Shape {
+    const char *name;
+    std::function<std::size_t(std::size_t)> blanks; // before the last number
+    const char *newline;
+  };
+  const std::vector<Shape> shapes = {
+      {"even lines", [](std::size_t) { return 0; }, "\n"},
+      {"lines that grow", [](std::size_t row) { return row / 20; }, "\n"},
+      {"long lines first", [](std::size_t row) { return row < 50 ? 1500 : 0; }, "\n"},
+      {"one line longer than two pages",
+       [](std::size_t row) { return row == 1700 ? 9000 : 0; }, "\n"},
+      {"carriage returns", [](std::size_t row) { return row % 7; }, "\r\n"}};
+  const auto dir = dseams_test::freshDir();
+  const auto dump = dir / "uneven.lammpstrj";
+  const auto path = dump.string();
+  for (const Shape &shape : shapes) {
+    INFO(shape.name);
+    std::string frame = std::string("ITEM: TIMESTEP") + shape.newline + "0" + shape.newline +
+                        "ITEM: NUMBER OF ATOMS" + shape.newline + std::to_string(kAtoms) +
+                        shape.newline + "ITEM: BOX BOUNDS pp pp pp" + shape.newline;
+    for (int axis = 0; axis < 3; ++axis) {
+      frame += std::string("0 9000") + shape.newline;
+    }
+    frame += std::string("ITEM: ATOMS id type x y z") + shape.newline;
+    for (std::size_t row = 0; row < static_cast<std::size_t>(kAtoms); ++row) {
+      const auto at = std::to_string(row);
+      frame += at + " 1 " + at + ".25 " + at + ".5";
+      frame.append(shape.blanks(row), ' ');
+      frame += " " + at + ".75" + shape.newline;
+    }
+    // The last line of the file has no newline.
+    std::string text = frame + frame;
+    text.resize(text.size() - std::string(shape.newline).size());
+    writeText(dump, text);
+    sinp::dropLammpsDumpIndex(path);
+    for (int number = 1; number <= 2; ++number) {
+      INFO("frame " << number);
+      molSys::PointCloud<molSys::Point<double>, double> cloud;
+      const long long before = bytesRead();
+      cloud = sinp::readLammpsTrj(path, number, cloud);
+      // The file ends with the second frame, so nothing past the frame can
+      // have been read with it. A reader that gives up and leaves the frame
+      // to the next one reads it twice.
+      if (before >= 0 && number == 2) {
+        CHECK(2 * (bytesRead() - before) < 3 * static_cast<long long>(frame.size()));
+      }
+      REQUIRE(cloud.nop == kAtoms);
+      REQUIRE(cloud.pts.size() == static_cast<std::size_t>(kAtoms));
+      CHECK(cloud.box == std::vector<double>(3, 9000.0));
+      int wrong = 0;
+      for (int row = 0; row < kAtoms; ++row) {
+        const auto &pt = cloud.pts[static_cast<std::size_t>(row)];
+        wrong += pt.atomID == row && pt.type == 1 && pt.x == row + 0.25 && pt.y == row + 0.5 &&
+                         pt.z == row + 0.75
+                     ? 0
+                     : 1;
+      }
+      CHECK(wrong == 0);
+    }
+  }
+  sinp::dropLammpsDumpIndex(path);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("a dump replaced by one of the same size and time is read anew",
+          "[seams_input]") {
+  const auto dir = dseams_test::freshDir();
+  for (const bool mol : {false, true}) {
+    INFO((mol ? "id mol type x y z" : "id type x y z"));
+    const auto dump = dir / (mol ? "mol.lammpstrj" : "plain.lammpstrj");
+    const auto other = dir / "other.lammpstrj";
+    writeNamedFrames(dump, 2, 20, mol);
+    writeNamedFrames(other, 3, 20, mol);
+    // Frames 2 and 3 of the other file, which has the length of the first.
+    std::ifstream in(other);
+    std::string text((std::istreambuf_iterator<char>(in)), {});
+    in.close();
+    writeText(other, text.substr(text.find("ITEM: TIMESTEP", 1)));
+    REQUIRE(fs::file_size(other) == fs::file_size(dump));
+    fs::last_write_time(other, fs::last_write_time(dump));
+
+    molSys::PointCloud<molSys::Point<double>, double> cloud;
+    cloud = sinp::readLammpsTrj(dump.string(), 1, cloud);
+    REQUIRE(isNamedFrame(cloud, 1, 20));
+    fs::rename(other, dump);
+    cloud = sinp::readLammpsTrj(dump.string(), 1, cloud);
+    CHECK(isNamedFrame(cloud, 2, 20));
+    cloud = sinp::readLammpsTrj(dump.string(), 2, cloud);
+    CHECK(isNamedFrame(cloud, 3, 20));
+    sinp::dropLammpsDumpIndex(dump.string());
   }
   fs::remove_all(dir);
 }

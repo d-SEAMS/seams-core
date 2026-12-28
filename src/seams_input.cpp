@@ -25,6 +25,8 @@
 #include <cstring>
 #include <exception>
 #include <fcntl.h>
+#include <file_stamp.hpp>
+#include <optional>
 #include <vector>
 #include <filesystem>
 #include <fstream>
@@ -207,7 +209,9 @@ std::int64_t readAt(int fd, char *buf, std::size_t n, std::uint64_t off) {
 // from there would continue where the other process stopped. It reads no
 // further than the end of the file at that moment, so a dump that is still
 // being written is followed, and a descriptor that cannot seek to its end
-// (a /proc file: size 0, endless content) reads as empty.
+// (a /proc file: size 0, endless content) reads as empty. The first read at
+// a new place takes a page and each further one twice as much, up to the
+// buffer, so a look at one line does not cost the text behind it.
 class FdReadBuf : public std::streambuf {
 public:
   explicit FdReadBuf(int fd) : fd_(fd), buf_(1 << 16) {
@@ -215,11 +219,7 @@ public:
   }
   ~FdReadBuf() override {
     if (fd_ >= 0) {
-#if defined(_WIN32) && !defined(__MINGW32__)
-      _close(fd_);
-#else
-      ::close(fd_);
-#endif
+      closeFd(fd_);
     }
   }
   FdReadBuf(const FdReadBuf &) = delete;
@@ -235,10 +235,11 @@ protected:
       return traits_type::eof();
     }
     const std::int64_t n = fill(static_cast<std::size_t>(
-        std::min(static_cast<std::int64_t>(buf_.size()), size - end_)));
+        std::min(static_cast<std::int64_t>(ahead_), size - end_)));
     if (n <= 0) {
       return traits_type::eof();
     }
+    ahead_ = std::min(2 * ahead_, buf_.size());
     end_ += n;
     setg(buf_.data(), buf_.data(), buf_.data() + n);
     return traits_type::to_int_type(*gptr());
@@ -291,13 +292,17 @@ private:
 
   pos_type reset(std::int64_t at) {
     end_ = at;
+    ahead_ = kFirstRead;
     setg(buf_.data(), buf_.data(), buf_.data());
     return pos_type(at);
   }
 
+  static constexpr std::size_t kFirstRead = 4096;
+
   int fd_;
   std::vector<char> buf_;
   std::int64_t end_ = 0;
+  std::size_t ahead_ = kFirstRead;
 };
 
 // One descriptor. The stream reads that descriptor and nothing else.
@@ -326,23 +331,18 @@ struct LammpsDumpSession {
   std::vector<std::uint64_t> offsets;
   int lastFrame = 0;
   bool fullyIndexed = false;
-  std::filesystem::file_time_type mtime{};
-  std::uintmax_t size{0};
+  seams::files::Stamp stamp;
 
   int descriptor() const { return io ? io->descriptor() : -1; }
   std::istream &stream() { return io->stream(); }
 
   bool open(const std::string &filename) {
     path = filename;
-    std::error_code ec;
-    size = std::filesystem::file_size(filename, ec);
-    if (ec) {
+    const auto now = seams::files::stampOf(filename);
+    if (!now) {
       return false;
     }
-    mtime = std::filesystem::last_write_time(filename, ec);
-    if (ec) {
-      return false;
-    }
+    stamp = *now;
     const int raw = openForRead(filename);
     if (raw < 0) {
       return false;
@@ -355,67 +355,62 @@ struct LammpsDumpSession {
   }
 
   bool stale() const {
-    std::error_code ec;
-    const auto sz = std::filesystem::file_size(path, ec);
-    if (ec || sz != size) {
-      return true;
-    }
-    const auto mt = std::filesystem::last_write_time(path, ec);
-    return ec || mt != mtime;
+    const auto now = seams::files::stampOf(path);
+    return !now || !seams::files::sameText(*now, stamp);
   }
 
-  // A private copy, then a memchr walk of ITEM: TIMESTEP. An mmap of
-  // the file faults with SIGBUS when another writer truncates or
-  // replaces it before the pages are read. pread stops at the bytes
-  // that still belong to this descriptor.
-  bool mmapIndexAll() {
-    const int fd = openForRead(path);
-    if (fd < 0) {
+  // Every ITEM: TIMESTEP that begins a line, in one pass over the file. The
+  // text passes through one window, so the length of a trajectory costs no
+  // memory. An mmap of the file would fault with SIGBUS when another writer
+  // truncates it before the pages are read. pread stops at the bytes that
+  // still belong to this descriptor.
+  bool indexAll() {
+    const int fd = descriptor();
+    const std::int64_t size = seekFd(fd, 0, SEEK_END);
+    if (size <= 0) {
       return false;
     }
-    struct stat st {};
-    if (::fstat(fd, &st) != 0 || st.st_size <= 0) {
-      closeFd(fd);
-      return false;
-    }
-    const auto nbytes = static_cast<std::size_t>(st.st_size);
-    std::vector<char> bytes(nbytes);
-    std::size_t got = 0;
-    while (got < nbytes) {
-      const std::int64_t n = readAt(fd, bytes.data() + got, nbytes - got, got);
+    constexpr std::string_view kMark = "ITEM: TIMESTEP";
+    std::vector<char> window(
+        static_cast<std::size_t>(std::min<std::int64_t>(size, 1 << 20)));
+    std::vector<std::uint64_t> found;
+    std::uint64_t base = 0; // where the window begins in the file
+    std::size_t held = 0;   // the bytes in it
+    std::size_t next = 0;   // the first one where no mark was looked for
+    while (static_cast<std::int64_t>(base + held) < size) {
+      const auto left = static_cast<std::uint64_t>(size) - (base + held);
+      const std::int64_t n =
+          readAt(fd, window.data() + held,
+                 static_cast<std::size_t>(
+                     std::min<std::uint64_t>(window.size() - held, left)),
+                 base + held);
       if (n < 0) {
         if (errno == EINTR) {
           continue;
         }
-        closeFd(fd);
         return false;
       }
       if (n == 0) {
         break;
       }
-      got += static_cast<std::size_t>(n);
-    }
-    closeFd(fd);
-    offsets.clear();
-    const char *const begin = bytes.data();
-    const char *const end = begin + got;
-    constexpr char kNeedle[] = "ITEM: TIMESTEP";
-    constexpr std::size_t kN = 14;
-    const char *p = begin;
-    while (p + kN <= end) {
-      const void *hit = std::memchr(p, 'I', static_cast<std::size_t>(end - p));
-      if (hit == nullptr) {
-        break;
+      held += static_cast<std::size_t>(n);
+      const std::string_view text(window.data(), held);
+      for (auto at = text.find(kMark, next); at != std::string_view::npos;
+           at = text.find(kMark, at + kMark.size())) {
+        if (base + at == 0 || text[at - 1] == '\n') {
+          found.push_back(base + at);
+        }
       }
-      p = static_cast<const char *>(hit);
-      if (p + kN <= end && std::memcmp(p, kNeedle, kN) == 0 &&
-          (p == begin || p[-1] == '\n')) {
-        offsets.push_back(static_cast<std::uint64_t>(p - begin));
-        p += kN;
-      } else {
-        ++p;
+      // A mark can begin in the last bytes and end in the next window. The
+      // byte before it says whether it begins a line.
+      if (held >= kMark.size()) {
+        base += held - kMark.size();
+        std::memmove(window.data(), window.data() + held - kMark.size(), kMark.size());
+        held = kMark.size();
+        next = 1;
       }
     }
+    offsets = std::move(found);
     fullyIndexed = true;
     return !offsets.empty();
   }
@@ -482,7 +477,7 @@ struct LammpsDumpSession {
 
   int nframes() {
     if (!fullyIndexed) {
-      mmapIndexAll();
+      indexAll();
     }
     if (!fullyIndexed) {
       while (discoverNext()) {
@@ -497,7 +492,7 @@ struct LammpsDumpSession {
       return false;
     }
     if (!fullyIndexed && static_cast<int>(offsets.size()) < frame) {
-      mmapIndexAll();
+      indexAll();
     }
     while (static_cast<int>(offsets.size()) < frame) {
       if (!discoverNext()) {
@@ -1250,55 +1245,75 @@ bool parseLooseInt(const char *&p, const char *end, int &out) {
   return true;
 }
 
+// The text of a file from one place on, as far as it was asked for. pread,
+// not mmap: a writer that truncates the dump faults an mmap with SIGBUS.
+class TextFrom {
+public:
+  // `length` bounds the text: nothing that is appended later is read.
+  TextFrom(int fd, std::uint64_t place, std::uint64_t length)
+      : fd_(fd), place_(place), length_(length) {}
+  const char *begin() const { return bytes_.data(); }
+  const char *end() const { return bytes_.data() + bytes_.size(); }
+  std::size_t size() const { return bytes_.size(); }
+  std::uint64_t left() const { return length_ - bytes_.size(); }
+
+  // Up to `more` further bytes. The text ends where a read finds nothing.
+  // False when the descriptor cannot be read. The bytes may move.
+  bool extend(std::size_t more) {
+    const std::size_t held = bytes_.size();
+    const auto want = static_cast<std::size_t>(std::min<std::uint64_t>(more, left()));
+    bytes_.resize(held + want);
+    std::size_t got = 0;
+    while (got < want) {
+      const std::int64_t n =
+          readAt(fd_, bytes_.data() + held + got, want - got, place_ + held + got);
+      if (n < 0 && errno == EINTR) {
+        continue;
+      }
+      if (n < 0) {
+        return false;
+      }
+      if (n == 0) {
+        length_ = held + got;
+        break;
+      }
+      got += static_cast<std::size_t>(n);
+    }
+    bytes_.resize(held + got);
+    return true;
+  }
+
+private:
+  int fd_;
+  std::uint64_t place_;
+  std::uint64_t length_;
+  std::vector<char> bytes_;
+};
+
 // id type x y z on one orthorhombic frame. Anything else returns false and
 // the streaming parser reads the frame. The map is filled in one pass so a
 // 1e5-atom dump does not rehash and does not cross the iostream per line.
-bool parseMappedIdTypeXyz(const std::string &filename, std::uint64_t frameAt,
-                          molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-                          int typeFilter, LammpsKeep keep, std::uint64_t &nextAt,
-                          bool *sawType2 = nullptr) {
+// Only the text of the frame is read, and another set of columns is refused
+// after the first page.
+bool parseIdTypeXyz(int fd, const std::string &filename, std::uint64_t frameAt,
+                    molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                    int typeFilter, LammpsKeep keep, std::uint64_t &nextAt,
+                    bool *sawType2 = nullptr) {
   if (keep == LammpsKeep::TypeInSlice) {
     return false;
   }
-  const int fd = openForRead(filename);
-  if (fd < 0) {
-    return false;
-  }
   struct stat st {};
-  if (::stat(filename.c_str(), &st) != 0 || st.st_size <= 0) {
-    closeFd(fd);
+  if (::stat(filename.c_str(), &st) != 0 || st.st_size <= 0 ||
+      frameAt >= static_cast<std::uint64_t>(st.st_size)) {
     return false;
   }
-  const auto nbytes = static_cast<std::size_t>(st.st_size);
-  if (frameAt >= nbytes) {
-    closeFd(fd);
+  constexpr std::size_t kPage = 4096;
+  TextFrom text(fd, frameAt, static_cast<std::uint64_t>(st.st_size) - frameAt);
+  if (!text.extend(kPage) || text.size() == 0) {
     return false;
   }
-  // pread, not mmap: a writer that truncates the dump faults an mmap with SIGBUS.
-  std::vector<char> bytes(nbytes);
-  std::size_t got = 0;
-  while (got < nbytes) {
-    const std::int64_t nread = readAt(fd, bytes.data() + got, nbytes - got, got);
-    if (nread < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      closeFd(fd);
-      return false;
-    }
-    if (nread == 0) {
-      break;
-    }
-    got += static_cast<std::size_t>(nread);
-  }
-  closeFd(fd);
-  if (got <= frameAt) {
-    return false;
-  }
-  bytes.resize(got);
-  const char *const begin = bytes.data();
-  const char *const end = begin + bytes.size();
-  const char *p = begin + frameAt;
+  const char *p = text.begin();
+  const char *const end = text.end();
   auto nextLine = [&](const char *&s, const char *&e) {
     s = p;
     while (p < end && *p != '\n') {
@@ -1357,7 +1372,8 @@ bool parseMappedIdTypeXyz(const std::string &filename, std::uint64_t frameAt,
     --e;
   }
   if (std::string_view(s, static_cast<std::size_t>(e - s)) !=
-      "ITEM: ATOMS id type x y z") {
+          "ITEM: ATOMS id type x y z" ||
+      p[-1] != '\n') {
     return false;
   }
   yCloud.pts.clear();
@@ -1366,46 +1382,42 @@ bool parseMappedIdTypeXyz(const std::string &filename, std::uint64_t frameAt,
   yCloud.boxLow = {low[0], low[1], low[2]};
   const bool filter = keep != LammpsKeep::All;
   int kept = 0;
+  const auto atomsAt = static_cast<std::size_t>(p - text.begin());
   // "1 1 0 0 0" and its newline. A count the bytes cannot hold is a
-  // truncated frame, found here before the per-line arrays are sized.
-  bool failed = atomsThatFit(nop, end - p + 1, 10) < static_cast<std::size_t>(nop);
+  // truncated frame, found here before the table of the lines is sized.
+  const auto rest = static_cast<long long>(text.size() - atomsAt + text.left());
+  bool failed = atomsThatFit(nop, rest + 1, 10) < static_cast<std::size_t>(nop);
   if (failed) {
     nop = 0;
   }
   yCloud.idIndexMap.reserve(static_cast<std::size_t>(nop));
-  // One pointer per atom line, then the numbers are parsed with no
-  // per-line string. The lines are independent, so the team splits them.
-  std::vector<const char *> lineAt(static_cast<std::size_t>(nop));
-  std::vector<const char *> lineEnd(static_cast<std::size_t>(nop));
-  {
-    const char *scan = p;
-    for (int i = 0; i < nop; ++i) {
-      if (scan >= end) {
-        failed = true;
-        break;
-      }
-      const char *ls = scan;
-      while (scan < end && *scan != '\n') {
-        ++scan;
-      }
-      const char *le = scan;
-      if (le > ls && le[-1] == '\r') {
-        --le;
-      }
-      if (startsWith(ls, le, "ITEM:")) {
-        failed = true;
-        break;
-      }
-      lineAt[static_cast<std::size_t>(i)] = ls;
-      lineEnd[static_cast<std::size_t>(i)] = le;
-      if (scan < end && *scan == '\n') {
-        ++scan;
-      }
+  // Where each atom line begins, and where the text behind the last one
+  // does. The numbers are parsed with no per-line string, and the lines are
+  // independent, so the team splits them.
+  std::vector<std::size_t> lineAt(static_cast<std::size_t>(nop) + 1, atomsAt);
+  for (std::size_t lines = 0; !failed && lines + 1 < lineAt.size();) {
+    const std::size_t at = lineAt[lines];
+    const void *const newline =
+        at < text.size() ? std::memchr(text.begin() + at, '\n', text.size() - at) : nullptr;
+    if (newline == nullptr && text.left() > 0) {
+      // The lines of a frame have nearly one length. The digits an atom ID
+      // gains along the frame are what the two percent are for.
+      const std::size_t mean = lines > 0 ? (at - atomsAt) / lines + 1 : 64;
+      const std::size_t more = (lineAt.size() - 1 - lines) * mean;
+      failed = !text.extend(std::max(more + more / 50, kPage));
+      continue;
     }
-    if (!failed) {
-      p = scan;
+    if (at >= text.size() || startsWith(text.begin() + at, text.end(), "ITEM:")) {
+      failed = true;
+      continue;
     }
+    // The last line of a file may lack its newline.
+    lineAt[++lines] =
+        newline == nullptr
+            ? text.size() + 1
+            : static_cast<std::size_t>(static_cast<const char *>(newline) - text.begin()) + 1;
   }
+  const std::size_t behind = std::min(failed ? atomsAt : lineAt.back(), text.size());
   struct Parsed {
     int id = 0;
     int typ = 0;
@@ -1420,8 +1432,11 @@ bool parseMappedIdTypeXyz(const std::string &filename, std::uint64_t frameAt,
 #pragma omp parallel for schedule(static) if (nop >= 1024 && !omp_in_parallel())
 #endif
     for (int i = 0; i < nop; ++i) {
-      const char *ap = lineAt[static_cast<std::size_t>(i)];
-      const char *ae = lineEnd[static_cast<std::size_t>(i)];
+      const char *ap = text.begin() + lineAt[static_cast<std::size_t>(i)];
+      const char *ae = text.begin() + lineAt[static_cast<std::size_t>(i) + 1] - 1;
+      if (ae > ap && ae[-1] == '\r') {
+        --ae;
+      }
       Parsed row;
       row.ok = parseLooseInt(ap, ae, row.id) && parseLooseInt(ap, ae, row.typ) &&
                        parseLooseDouble(ap, ae, row.x) && parseLooseDouble(ap, ae, row.y) &&
@@ -1472,7 +1487,7 @@ bool parseMappedIdTypeXyz(const std::string &filename, std::uint64_t frameAt,
                        later.st_size != st.st_size || later.st_ino != st.st_ino;
     if (moved && kept > 0) {
       yCloud.nop = kept;
-      nextAt = static_cast<std::uint64_t>(p - begin);
+      nextAt = frameAt + behind;
       return true;
     }
     yCloud.pts.clear();
@@ -1485,7 +1500,7 @@ bool parseMappedIdTypeXyz(const std::string &filename, std::uint64_t frameAt,
     std::cerr << "Atoms didn't get filled in properly.\n";
   }
   yCloud.nop = kept;
-  nextAt = static_cast<std::uint64_t>(p - begin);
+  nextAt = frameAt + behind;
   return true;
 }
 
@@ -1517,9 +1532,9 @@ void loadLammpsFrame(
     std::uint64_t nextAt = 0;
     if (!isSlice && targetFrame >= 1 &&
         static_cast<std::size_t>(targetFrame) <= sess->offsets.size() &&
-        parseMappedIdTypeXyz(
-            filename, sess->offsets[static_cast<std::size_t>(targetFrame - 1)],
-            yCloud, typeFilter, keep, nextAt)) {
+        parseIdTypeXyz(sess->descriptor(), filename,
+                       sess->offsets[static_cast<std::size_t>(targetFrame - 1)],
+                       yCloud, typeFilter, keep, nextAt)) {
       sess->stream().clear();
       sess->stream().seekg(static_cast<std::streamoff>(nextAt));
       yCloud.currentFrame = targetFrame;
@@ -1569,7 +1584,8 @@ bool sinp::readDefaultOxygen(
   bool saw2 = false;
   std::uint64_t nextAt = 0;
   yCloud = molSys::clearPointCloud(yCloud);
-  if (!parseMappedIdTypeXyz(filename, frameAt, yCloud, 1, LammpsKeep::Type, nextAt, &saw2)) {
+  if (!parseIdTypeXyz(sess->descriptor(), filename, frameAt, yCloud, 1,
+                      LammpsKeep::Type, nextAt, &saw2)) {
     return false;
   }
   if (!saw2) {
@@ -1580,7 +1596,8 @@ bool sinp::readDefaultOxygen(
   }
   yCloud = molSys::clearPointCloud(yCloud);
   nextAt = 0;
-  if (!parseMappedIdTypeXyz(filename, frameAt, yCloud, 2, LammpsKeep::Type, nextAt, nullptr)) {
+  if (!parseIdTypeXyz(sess->descriptor(), filename, frameAt, yCloud, 2,
+                      LammpsKeep::Type, nextAt)) {
     return false;
   }
   sess->stream().clear();
