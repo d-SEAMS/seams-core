@@ -228,7 +228,7 @@ endif
 
 ydslib = library('yodaLib',
   ydslib_sources,
-  dependencies: _deps + [linkcell_dep] + _rgsafemath_link_dep,
+  dependencies: _deps + [linkcell_dep, _linkcell_gpu_dep] + _rgsafemath_link_dep,
   cpp_args: _args + ['-DSEAMS_EH_EXPORT'],
   link_with: _shell_link + _ylm_link + [ring_fast],
   link_args: _yds_link_args,

@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <vector>
 
-#ifdef SEAMS_HAS_GPULITE
+#if defined(SEAMS_HAS_GPULITE) && defined(LINKCELL_HAS_GPULITE)
 #include <linkcell_gpu.hpp>
 #include <gpulite/gpulite.hpp>
 #include <tum_offload.hpp>
@@ -22,7 +22,7 @@ using gpulite::NVRTC;
 namespace gpu {
 namespace {
 
-#ifdef SEAMS_HAS_GPULITE
+#if defined(SEAMS_HAS_GPULITE) && defined(LINKCELL_HAS_GPULITE)
 
 // kRowCap of the kernel source below
 constexpr int kRowCap = 32;
