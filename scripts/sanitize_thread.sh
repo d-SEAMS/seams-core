@@ -1,6 +1,6 @@
 #!/bin/sh
 # Copyright (c) d-SEAMS developers
-# ThreadSanitizer suite for the OpenMP tests.
+# ThreadSanitizer suite for the OpenMP tests and for host threads.
 #
 #   scripts/sanitize_thread.sh
 #
@@ -128,9 +128,11 @@ ninja -C "$build" \
   tests/test_bop \
   tests/test_chill_plus_rule \
   tests/test_cage_enum \
-  tests/test_rings_ih
+  tests/test_ddc_copies \
+  tests/test_rings_ih \
+  capi_q_threads
 if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
   sudo sysctl vm.mmap_rnd_bits=28 || true
 fi
 meson test -C "$build" --print-errorlogs \
-  neighbours bop chill_plus_rule cage_enum rings_ih
+  neighbours bop chill_plus_rule cage_enum ddc_copies rings_ih capi_q_threads

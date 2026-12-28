@@ -1382,10 +1382,9 @@ class Reorientation : public detail::Handle<seams_reorient, seams_reorient_destr
  * @ingroup seams_cpp
  *
  * Move-only. The destructor frees the C handle. Methods that read the
- * frame require exclusive use of this object. The Steinhardt scratch
- * inside the library is process-global, so two frames must not run
- * `steinhardt`, `ql`, `q4q6`, or `q6bar` at the same time.
- * `set_num_threads` is also process-global.
+ * frame require exclusive use of this object. Two frames on two threads
+ * may run their analyses at the same time: the work arrays of a call
+ * belong to the calling thread. `set_num_threads` is process-global.
  */
 class System : public detail::Handle<seams_system, seams_system_destroy> {
  public:

@@ -210,6 +210,9 @@ struct EquatorChoice {
   }
 };
 
+//! Drops what every choice holds past its sixth ring, those of other threads
+//! included. A caller that puts more than six rings into a choice calls it
+//! once no choice is in use any more. The choices of findDDC have six.
 void releaseEquatorOverflow();
 
 //! Lexicographically least maximum independent set of @a adj.
