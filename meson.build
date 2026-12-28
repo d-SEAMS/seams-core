@@ -2148,6 +2148,13 @@ if get_option('with_cli') and get_option('with_tests')
     timeout: 600)
   # ldd and LD_BIND_NOW are the ELF loader's.
   if host_machine.system() == 'linux'
+    # seams-lang.pc requires the packages that setup took from pkg-config.
+    # The pkg_config_path option names their directories to Meson alone, so
+    # the test hands them to its own pkg-config calls.
+    _lang_pc_env = _snippet_env
+    foreach _pc_dir : get_option('pkg_config_path')
+      _lang_pc_env.append('PKG_CONFIG_PATH', _pc_dir)
+    endforeach
     test(
       'seams_lang_pkgconfig',
       python3,
@@ -2156,7 +2163,7 @@ if get_option('with_cli') and get_option('with_tests')
         meson.project_build_root(),
         meson.project_source_root(),
       ],
-      env: _snippet_env,
+      env: _lang_pc_env,
       depends: _installed_targets,
       timeout: 600)
   endif
