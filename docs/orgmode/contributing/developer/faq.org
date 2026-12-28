@@ -6,25 +6,33 @@ The cut itself is [[file:release.org][release.org]].
 
 * Why the manylinux glibc 2.28 job exited 128
 
-seams-core Release run 44409982519 built the Linux archive inside the
-~manylinux_2_28~ container. ~scripts/build_linux_release.sh~ ran as root
-and extracted the source archive with ~tar -xzf~. Tar retained the uid
-stored in the archive, so the extracted ~subprojects/readcon-core~ was
-not owned by the user running Git. Git 2.35 and later reject such a work
-tree as dubious and the release stopped with exit 128.
+seams-core Release run 44409982519 built the Linux archive in the
+~manylinux_2_28~ container as root. ~scripts/build_linux_release.sh~
+extracted the source archive with ~tar -xzf~; as root, ~tar~ kept the
+uid stored in the archive, so ~subprojects/readcon-core~ was not owned
+by the user running Git. Git 2.35 and later refuse such a work tree,
+and the release stopped with exit 128.
 
-The build must assign extracted files to the container user and replace
-the dist copy before creating the pinned checkout:
+The script now extracts the archive so that every file belongs to the
+container user:
 
 #+begin_example
 tar --no-same-owner -C "$work/src" -xzf "$src_tar"
-rm -rf "$dest"
-git init "$dest"
 #+end_example
 
-The release builder now preserves the container user's ownership during
-extraction and recreates each pinned readcon checkout from an empty
-directory.
+It runs no Git at all. The source archive that ~meson dist~ writes
+already holds the subproject source trees and the crates of every Rust
+subproject (~scripts/dist_vendor.py~ puts the crates there), and the
+script builds them as they are.
+
+Before the build, the script checks each ~subprojects/*/Cargo.toml~ for
+a ~.cargo/config.toml~ that names the vendored sources, and stops with
+the name of the first subproject that has none. It sets
+~CARGO_NET_OFFLINE=true~, so Cargo resolves every crate from the
+archive. The script still downloads the Rust installer (~rustup-init~,
+checked against a SHA-256 written in the script) and with it the
+toolchain. Source archives carry the crates from ~v2.14.1~ on, and the
+script refuses an older one at that check.
 
 * Why a starved queue is rebuilt from the tag that already exists
 

@@ -116,42 +116,20 @@ export PKG_CONFIG_PATH=$eigen_prefix/share/pkgconfig
 pkg-config --exists --print-errors "eigen3 >= 3.4.0"
 
 mkdir -p "$work/src"
-# Root would keep the uid stored in the archive, and git would refuse
-# the readcon checkout.
+# Root would keep the uid stored in the archive.
 tar --no-same-owner -C "$work/src" -xzf "$src_tar"
 src=$work/src/seams-core-${version}
-# readcon-core v0.27.4, readcon-db v0.4.0. nodownload will not clone them.
-# The dist tree already has the wrap checkout, with no .git. Replace it.
-pin_repo() {
-  local url=$1 sha=$2 dest=$3 got
-  rm -rf "$dest"
-  git init "$dest"
-  git -C "$dest" remote add origin "$url"
-  git -C "$dest" fetch --depth 1 origin "$sha"
-  git -C "$dest" checkout --detach FETCH_HEAD
-  got=$(git -C "$dest" rev-parse HEAD)
-  if [[ $got != "$sha" ]]; then
-    printf '%s\n' "checkout $got is not $sha" >&2
+# The archive holds the source of every subproject and each crate it uses
+# (scripts/dist_vendor.py), so Cargo needs no network. The archives of
+# v2.14.0 and older have no crates.
+for manifest in "$src"/subprojects/*/Cargo.toml; do
+  crate=${manifest%/Cargo.toml}
+  if ! grep -qs vendored-sources "$crate/.cargo/config.toml"; then
+    printf '%s\n' "$src_tar has no vendored crates for ${crate##*/}" >&2
     exit 1
   fi
-}
-# The wrap names the readcon-core commit this archive was built from.
-wrap_commit() {
-  local wrap=$1 rev
-  rev=$(sed -n 's/^revision[[:space:]]*=[[:space:]]*//p' "$wrap" | head -n 1)
-  rev=${rev%$'\r'}
-  if [[ ! $rev =~ ^[0-9a-f]{40}$ ]]; then
-    printf '%s\n' "$wrap does not name a commit" >&2
-    exit 1
-  fi
-  printf '%s\n' "$rev"
-}
-pin_repo https://github.com/lode-org/readcon-core.git \
-  "$(wrap_commit "$src/subprojects/readcon-core.wrap")" \
-  "$src/subprojects/readcon-core"
-pin_repo https://github.com/lode-org/readcon-db.git \
-  d56de3d29787c3ad49357fd5feef4a14a8476a90 \
-  "$src/subprojects/readcon-db"
+done
+export CARGO_NET_OFFLINE=true
 export CARGO_HOME=$work/cargo
 export RUSTUP_HOME=$work/rustup
 # rustup 1.29.3

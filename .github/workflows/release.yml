@@ -127,8 +127,7 @@ jobs:
           OUT_DIR: ${{ github.workspace }}/dist
         run: |
           set -euo pipefail
-          # The tag's script still populates readcon and then checks it
-          # out. The workflow commit replaces that tree first.
+          # A rebuild of an older tag uses the script of the workflow commit.
           if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
             git fetch --depth 1 origin "$GITHUB_SHA"
             git checkout "$GITHUB_SHA" -- scripts/build_linux_release.sh

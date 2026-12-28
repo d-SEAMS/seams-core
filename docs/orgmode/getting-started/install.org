@@ -69,7 +69,7 @@ leaves Highway off. The pixi environment below provides it.
 
 ** Arithmetic backend
 
-~rgsafemath~ (0.7.0 or newer; the bundled wrap pins 0.13.1) is a
+~rgsafemath~ (0.9.0 or newer; the bundled wrap pins 0.13.1) is a
 required dependency.
 Meson looks for the ~rgsafemath~ pkg-config module and otherwise builds
 the pinned 0.13.1 source.

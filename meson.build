@@ -595,7 +595,7 @@ if get_option('with_rgsafemath').disabled()
 endif
 rgsafemath_dep = dependency(
   'rgsafemath',
-  version: '>=0.7.0',
+  version: '>=0.9.0',
   required: true,
   fallback: ['rgsafemath', 'rgsafemath_dep'],
   default_options: [
