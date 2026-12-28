@@ -126,18 +126,20 @@ host.
 * Threads
 
 ~orthoFullCsr~ sets ~omp_set_dynamic(0)~ and sizes its scratch for
-~omp_get_max_threads~.
-The thread count is ~OMP_NUM_THREADS~.
-~orthoFullCsr~, ~CutoffSkin~, and the row converters take no thread
+~omp_get_max_threads~. The thread count is ~OMP_NUM_THREADS~.
+~orthoFullCsr~, ~CutoffSkin~ and the row converters take no thread
 argument.
-Outside a parallel region, an orthorhombic list whose subset has fewer
-than 2048 atoms sets the team to one thread for that call and then
-restores the previous count. A triclinic list leaves
-~OMP_NUM_THREADS~ as it was.
-The parallel region starts at 256 atoms.
-A call that is already inside an OpenMP region uses one thread.
-The skin filter and the row converters use a parallel for from 256
-atoms. The row converters skip that team when already inside one.
+
+Outside a parallel region, ~orthoFullCsr~ builds a list on the calling
+thread when the subset has fewer than 2,048 atoms, or fewer than 1,024
+atoms in a tilted cell, and restores the caller's width afterwards. The
+~CutoffSkin~ filter uses a team from 8,192 candidate pairs. The row
+converters use a team from 256 atoms, and none inside a parallel region.
+Any call already inside an OpenMP region uses one thread.
+
+The linkcell lists and the nearest-neighbour lists also build small
+frames on the calling thread; their sizes are on
+[[file:../../explanation/trace-threads.org][Signature-search thread controls]].
 ~nneigh::preferSerialCutoff(true)~ keeps ~neighListO~ on the one-thread
 builder.
 The pinned session also sets ~OMP_PROC_BIND=close~, ~OMP_PLACES=cores~,

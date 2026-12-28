@@ -10,6 +10,6 @@ A frame whose box is not three orthorhombic lengths keeps the slab, pencil, or b
 
 ## Inside one process
 
-One thread builds the cutoff list with linkcell's fused kernel. From outside a running team, two or more threads build an orthorhombic list on one shared cell grid. Each thread takes a contiguous run of columns, and the runs split the atoms evenly. A pair whose columns both lie in one run is tested once and written into both rows. A pair that crosses a run is tested from each side, and each side writes its own row. The cell counts and the row storage stay allocated and are rewritten on the next call. Below 2048 atoms in the list, this builder runs on one thread.
+One thread builds the cutoff list with linkcell's fused kernel. From outside a running team, two or more threads build an orthorhombic list on one shared cell grid. Each thread takes a contiguous run of columns, and the runs split the atoms evenly. A pair whose columns both lie in one run is tested once and written into both rows. A pair that crosses a run is tested from each side, and each side writes its own row. The cell counts and the row storage stay allocated and are rewritten on the next call. Below 2048 atoms in an orthorhombic list, or below 1024 atoms in a tilted cell, this builder runs on one thread.
 
 With two or more threads, a restricted triclinic box uses the tilted cell list. CHILL+, Steinhardt q6, and the primitive-ring census read these rows. The pair set does not depend on the thread count.
