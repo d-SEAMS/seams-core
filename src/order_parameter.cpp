@@ -17,6 +17,7 @@
 #include <linkcell.hpp>
 #include <neighbours.hpp>
 #include <ozaki.hpp>
+#include <team_sizes.hpp>
 #include <thread_team.hpp>
 
 #include <citations_registry.hpp>
@@ -204,6 +205,8 @@ void topoparam::localWaterOrder(std::span<const double> xyz,
   }
   std::vector<int> indices(n * k);
   std::vector<double> squared(n * k);
+  const seams::CallerOnly alone(
+      n < static_cast<std::size_t>(seams::solo::nearestAtoms(static_cast<int>(k))));
   const seams::PinSession placed;
   seams::prepareCompute();
   lc_set_threads(seams::poolFor(static_cast<int>(n)));
