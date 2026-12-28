@@ -92,6 +92,27 @@ void buildHCCloud(molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
   yCloud.nop = 12;
 }
 
+// Oxygens at the corners of one cage, in a box that keeps its images away.
+molSys::PointCloud<molSys::Point<double>, double>
+cageCloud(const std::vector<std::array<double, 3>> &corners) {
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  cloud.box = {40.0, 40.0, 40.0};
+  cloud.boxLow = {-20.0, -20.0, -20.0};
+  cloud.currentFrame = 1;
+  for (const auto &corner : corners) {
+    molSys::Point<double> point;
+    point.type = 1;
+    point.atomID = cloud.nop + 1;
+    point.x = corner[0];
+    point.y = corner[1];
+    point.z = corner[2];
+    cloud.idIndexMap[point.atomID] = cloud.nop;
+    cloud.pts.push_back(point);
+    ++cloud.nop;
+  }
+  return cloud;
+}
+
 std::vector<std::vector<int>> sixOf(const std::vector<std::vector<int>> &rings) {
   std::vector<std::vector<int>> six;
   for (const auto &r : rings) {
@@ -235,6 +256,76 @@ TEST_CASE("a half-prism cup is found at the default minFaces floor",
   REQUIRE_FALSE(cups[0].closed);
   REQUIRE(cups[0].faces.size() >= 4);
   REQUIRE(cups[0].danglingEdges > 0);
+}
+
+TEST_CASE("a dodecahedron closes as 5:12 and is a cup without one face", "[cage_enum]") {
+  // Edges of 2.8 Angstrom
+  const double golden = 0.5 * (1.0 + std::sqrt(5.0));
+  const double inner = 1.4;
+  const double corner = inner * golden;
+  const double outer = corner * golden;
+  std::vector<std::array<double, 3>> corners;
+  for (const double u : {-1.0, 1.0}) {
+    for (const double v : {-1.0, 1.0}) {
+      corners.push_back({u * corner, v * corner, -corner});
+      corners.push_back({u * corner, v * corner, corner});
+      corners.push_back({0.0, u * inner, v * outer});
+      corners.push_back({u * inner, v * outer, 0.0});
+      corners.push_back({u * outer, 0.0, v * inner});
+    }
+  }
+  const auto cloud = cageCloud(corners);
+  const auto nList =
+      nneigh::neighbourListByIndex(cloud, nneigh::neighListO(3.5, cloud, 1));
+  auto rings = primitive::ringNetwork(nList, 6);
+  REQUIRE(rings.size() == 12);
+  const auto sig = cage::Signature::parse("5:12");
+  const auto closed = cage::findBySignature(rings, sig);
+  REQUIRE(closed.size() == 1);
+  REQUIRE(closed[0].closed);
+  REQUIRE(closed[0].vertices.size() == 20);
+  REQUIRE(cage::findIncompleteBySignature(rings, sig, 0).empty());
+
+  rings.pop_back();
+  REQUIRE(cage::findBySignature(rings, sig).empty());
+  const auto cups = cage::findIncompleteBySignature(rings, sig, 11);
+  REQUIRE(cups.size() == 1);
+  REQUIRE_FALSE(cups[0].closed);
+  REQUIRE(cups[0].faces.size() == 11);
+  REQUIRE(cups[0].danglingEdges == 5);
+}
+
+TEST_CASE("4:1,5:10,6:2 finds the cage with one square face", "[cage_enum]") {
+  // One polyhedron has this census with three edges at every corner. These are
+  // its corners with edges of 2.82 to 2.85 Angstrom and no other pair below 4.
+  const std::vector<std::array<double, 3>> corners = {
+      {2.81, 3.55, 0.78},    {2.83, 1.88, 3.09},    {4.27, 1.58, -0.66},
+      {4.29, -0.09, 1.65},   {0.38, 3.99, -0.58},   {0.42, 0.70, 3.97},
+      {-2.04, 1.44, 2.81},   {-2.06, 3.10, 0.52},   {2.71, 0.83, -2.89},
+      {0.63, 2.72, -3.08},   {2.76, -2.47, 1.66},   {1.49, -1.71, -3.00},
+      {1.51, -3.37, -0.71},  {0.69, -2.07, 3.54},   {-3.49, -0.90, 2.18},
+      {-1.72, -3.07, 2.47},  {-3.52, 1.76, -1.49},  {-4.31, -0.77, -0.52},
+      {-1.78, 1.37, -3.67},  {-1.20, -1.39, -3.79}, {-1.17, -4.04, -0.12},
+      {-2.87, -2.73, -1.95}};
+  const auto cloud = cageCloud(corners);
+  const auto nList =
+      nneigh::neighbourListByIndex(cloud, nneigh::neighListO(3.5, cloud, 1));
+  const auto rings = primitive::ringNetwork(nList, 6);
+  REQUIRE(rings.size() == 13);
+  const std::vector<cage::Signature> sigs = {cage::Signature::parse("4:1,5:10,6:2"),
+                                             cage::Signature::parse("5:12"),
+                                             cage::Signature::parse("5:12,6:2")};
+  REQUIRE(sigs[0].faceCount() == 13);
+  const auto found =
+      cage::findBySignatures(rings, nList, sigs, {}, &corners, &cloud.box);
+  REQUIRE(found[0].size() == 1);
+  REQUIRE(found[0][0].closed);
+  REQUIRE(found[0][0].vertices.size() == 22);
+  REQUIRE(found[0][0].faces.size() == 13);
+  REQUIRE(found[0][0].signature == sigs[0]);
+  REQUIRE(cage::isSpherePolyhedron(rings, found[0][0].faces));
+  REQUIRE(found[1].empty());
+  REQUIRE(found[2].empty());
 }
 
 TEST_CASE("findBySignature(hc) matches findHC vertices on the twelve-atom HC",
@@ -726,6 +817,15 @@ TEST_CASE("a cloud without a box keeps every ring", "[cage_enum]") {
   REQUIRE(ring::contractibleRings(rings, yCloud) == rings);
   yCloud.box.clear();
   REQUIRE(ring::contractibleRings(rings, yCloud) == rings);
+}
+
+TEST_CASE("the hydrate crystals have no cage with one square face", "[cage_enum]") {
+  for (const char *path : {"traj/genice_sI.lammpstrj", "traj/genice_sII.lammpstrj",
+                           "traj/genice_sH.lammpstrj"}) {
+    INFO(path);
+    REQUIRE_FALSE(contractibleCagesOnDump(path, "512").found.empty());
+    REQUIRE(contractibleCagesOnDump(path, "4:1,5:10,6:2").found.empty());
+  }
 }
 
 TEST_CASE("the triclinic sH cell gives its three cage kinds and no others",
