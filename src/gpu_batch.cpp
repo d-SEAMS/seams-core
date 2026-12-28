@@ -74,6 +74,24 @@ __device__ inline bool commonInThree(const int* a, const int* b, const int* c) {
   return false;
 }
 
+// Atoms that the six rings p hold beside those of the ring b, each counted
+// once. Nine stands for every number above eight.
+__device__ inline int countBeside(const int* b, const int* const* p) {
+  int seen[8];
+  int n = 0;
+  for (int k = 0; k < 6; ++k) {
+    for (int u = 0; u < 6; ++u) {
+      const int a = p[k][u];
+      bool known = inSix(b, a);
+      for (int s = 0; s < n && !known; ++s) known = seen[s] == a;
+      if (known) continue;
+      if (n == 8) return 9;
+      seen[n++] = a;
+    }
+  }
+  return n;
+}
+
 __device__ inline bool shareNeigh(const int* deg, const int* cols,
     int f, int nAtoms, int kMax, int a, int b) {
   const int da = deg[f * nAtoms + a];
@@ -392,10 +410,10 @@ extern "C" __global__ void apply_hc(const int* nPairs, const int* pairs,
 }
 
 // epsilon(i) for a ring that is not HC, as tum::device::ddcFrom: every atom
-// in 3 other rings, and pairwise distinct P_k in T_k with P_0, P_2, P_4
-// sharing an atom, P_1, P_3, P_5 sharing an atom and, for some starting atom
-// and direction of i, the alternate pairs sharing 3 atoms. On a pass marks i
-// and every P_k of every valid assignment.
+// in 3 other rings, and P_k in T_k with P_0, P_2, P_4 sharing an atom, P_1,
+// P_3, P_5 sharing an atom, the seven rings spanning 14 atoms and, for some
+// starting atom and direction of i, the alternate pairs sharing 3 atoms. On a
+// pass marks i and every P_k of every valid assignment.
 extern "C" __global__ void ddc_affil(const int* nRings, const int* ringAtoms,
     const int* throughCount, const int* through, const int* hc,
     int nAtoms, int nFrames, int maxRings, int maxPer, int* ddc) {
@@ -418,7 +436,8 @@ extern "C" __global__ void ddc_affil(const int* nRings, const int* ringAtoms,
     }
     if (common < 3) return;
   }
-  // T[k]: every ring but i through bi[k], bi[k+1], bi[k+2]
+  // T[k]: every ring but i through bi[k], bi[k+1], bi[k+2] and through no
+  // fourth atom of i. Such a ring is in one T[k] only, so the P_k differ.
   int T[6][kRowCap];
   int nT[6];
   for (int k = 0; k < 6; ++k) {
@@ -430,26 +449,26 @@ extern "C" __global__ void ddc_affil(const int* nRings, const int* ringAtoms,
     const int* A = through + (f * nAtoms + trip[0]) * maxPer;
     const int* B = through + (f * nAtoms + trip[1]) * maxPer;
     const int* C = through + (f * nAtoms + trip[2]) * maxPer;
-    nT[k] = ringsThrough(A, nA, B, nB, C, nC, i, -1, T[k], kRowCap);
+    const int found =
+        ringsThrough(A, nA, B, nB, C, nC, i, -1, T[k], kRowCap);
+    nT[k] = 0;
+    for (int t = 0; t < found; ++t) {
+      const int r = T[k][t];
+      if (commonCount(bi, frameRings + r * 6) == 3) T[k][nT[k]++] = r;
+    }
     if (nT[k] == 0) return;
   }
   // Bit t of used[k] marks T[k][t] as P_k of some valid assignment
   unsigned used[6] = {0u, 0u, 0u, 0u, 0u, 0u};
   bool any = false;
   for (int a = 0; a < nT[0]; ++a) {
-    const int r0 = T[0][a];
-    const int *p0 = frameRings + r0 * 6;
+    const int *p0 = frameRings + T[0][a] * 6;
     for (int c = 0; c < nT[2]; ++c) {
-      const int r2 = T[2][c];
-      const int *p2 = frameRings + r2 * 6;
-      if (r2 == r0) {
-        continue;
-      }
+      const int *p2 = frameRings + T[2][c] * 6;
       const bool e02 = commonCount(p0, p2) >= 3;
       for (int e = 0; e < nT[4]; ++e) {
-        const int r4 = T[4][e];
-        const int *p4 = frameRings + r4 * 6;
-        if (r4 == r0 || r4 == r2 || !commonInThree(p0, p2, p4)) {
+        const int *p4 = frameRings + T[4][e] * 6;
+        if (!commonInThree(p0, p2, p4)) {
           continue;
         }
         const bool e24 = commonCount(p2, p4) >= 3;
@@ -470,23 +489,19 @@ extern "C" __global__ void ddc_affil(const int* nRings, const int* ringAtoms,
           }
         }
         for (int b = 0; b < nT[1]; ++b) {
-          const int r1 = T[1][b];
-          const int *p1 = frameRings + r1 * 6;
-          if (r1 == r0 || r1 == r2 || r1 == r4) {
-            continue;
-          }
+          const int *p1 = frameRings + T[1][b] * 6;
           for (int d = 0; d < nT[3]; ++d) {
-            const int r3 = T[3][d];
-            const int *p3 = frameRings + r3 * 6;
-            if (r3 == r0 || r3 == r2 || r3 == r4 || r3 == r1) {
-              continue;
-            }
+            const int *p3 = frameRings + T[3][d] * 6;
             const bool o13 = commonCount(p1, p3) >= 3;
             for (int g = 0; g < nT[5]; ++g) {
-              const int r5 = T[5][g];
-              const int *p5 = frameRings + r5 * 6;
-              if (r5 == r0 || r5 == r2 || r5 == r4 || r5 == r1 || r5 == r3 ||
-                  !commonInThree(p1, p3, p5)) {
+              // Six rings that are all marked add nothing
+              if (((used[0] >> a) & (used[1] >> b) & (used[2] >> c) &
+                   (used[3] >> d) & (used[4] >> e) & (used[5] >> g) & 1u) !=
+                  0u) {
+                continue;
+              }
+              const int *p5 = frameRings + T[5][g] * 6;
+              if (!commonInThree(p1, p3, p5)) {
                 continue;
               }
               const bool o35 = commonCount(p3, p5) >= 3;
@@ -495,6 +510,11 @@ extern "C" __global__ void ddc_affil(const int* nRings, const int* ringAtoms,
                                   (o13 && o35 ? 2u : 0u) |
                                   (o35 && o51 ? 4u : 0u);
               if ((partners & mO) == 0u) {
+                continue;
+              }
+              // Seven hexagons of a cage span 14 atoms, 8 of them outside i
+              const int *const around[6] = {p0, p1, p2, p3, p4, p5};
+              if (countBeside(bi, around) != 8) {
                 continue;
               }
               any = true;
