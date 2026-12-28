@@ -220,6 +220,48 @@ int loadWidth(int base);
 // by the same look as loadWidth. False where the load cannot be read.
 bool othersHoldHalf();
 
+// Keeps a call on the calling thread while `small` holds: the OpenMP width
+// is one until the scope ends, so no PinSession, FairWidth or region inside
+// it starts, places or wakes a team, and poolFor gives linkcell's search one
+// thread. For a frame that one thread is done with before a team would be at
+// work. Its answer does not depend on the width; its time does: a worker that
+// shares a cpu with another process holds the call up for a time slice, 3 to
+// 45 ms. Goes before the PinSession or FairWidth of the call. The end of the
+// scope gives both runtimes the caller's width back, so a search that sets
+// none of its own does not inherit the one thread.
+class CallerOnly {
+public:
+  explicit CallerOnly(bool small) {
+#ifdef SEAMS_HAS_OPENMP
+    if (small && !omp_in_parallel() && omp_get_max_threads() > 1) {
+      width_ = omp_get_max_threads();
+      narrowed_ = askedWidth();
+      askedWidth() = 0;
+      omp_set_num_threads(1);
+    }
+#else
+    (void)small;
+#endif
+  }
+  ~CallerOnly() {
+#ifdef SEAMS_HAS_OPENMP
+    if (width_ > 1) {
+      omp_set_num_threads(width_);
+      askedWidth() = narrowed_;
+      lc_set_threads(poolWidth(width_));
+    }
+#endif
+  }
+  CallerOnly(const CallerOnly &) = delete;
+  CallerOnly &operator=(const CallerOnly &) = delete;
+
+private:
+#ifdef SEAMS_HAS_OPENMP
+  int width_ = 1;
+  int narrowed_ = 0;
+#endif
+};
+
 // Pins the OpenMP team for the enclosing call, then puts every worker's
 // affinity back. A host that already chose places (OMP_PROC_BIND,
 // OMP_PLACES, GOMP_CPU_AFFINITY, KMP_AFFINITY) keeps its team as bound:
@@ -406,7 +448,8 @@ struct TeamWidth {
 // one. Two slow entries in a row halve the team, down to a quarter of
 // the requested width; at most once a second a narrowed team tries
 // twice its width again. Results do not depend on the width.
-// SEAMS_FAIR_WIDTH=0 keeps the requested width.
+// SEAMS_FAIR_WIDTH=0 keeps the requested width. With `small` the call stays
+// on the calling thread (CallerOnly), whatever the load.
 struct FairState {
   std::mutex lock;
   int base = 0;
@@ -431,8 +474,8 @@ inline bool fairEnabled() {
 
 class FairWidth {
 public:
-  explicit FairWidth(bool adopt = false)
-      : placed_(true, PinSession::Later{}) {
+  explicit FairWidth(bool adopt = false, bool small = false)
+      : alone_(small), placed_(true, PinSession::Later{}) {
     tuneHeap();
 #ifdef SEAMS_HAS_OPENMP
     if (depth()++ == 0 && !omp_in_parallel() && fairEnabled()) {
@@ -459,6 +502,7 @@ public:
   FairWidth &operator=(const FairWidth &) = delete;
 
 private:
+  CallerOnly alone_;
   // Constructed before the constructor body, so the load is read on the cpus
   // of the plan and the workers are pinned at the width the load leaves.
   PinSession placed_;

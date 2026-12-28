@@ -18,6 +18,7 @@
 #include <omp_tsan.hpp>
 #include <region_errors.hpp>
 #include <team_run.hpp>
+#include <team_sizes.hpp>
 #include <thread_team.hpp>
 
 #include <algorithm>
@@ -1693,6 +1694,8 @@ bool orthoFullCsr(
   if (nop < 0 || !(rcutoff > 0.0)) {
     return false;
   }
+  const int nSubset = subset == nullptr ? nop : static_cast<int>(subset->size());
+  const seams::CallerOnly alone(seams::solo::cutoffCsr({yCloud, {}, nSubset}));
   if (yCloud.box.size() >= 6) {
     return tiltFullCsr(yCloud, subset, rcutoff, offsets, cols, half, branchy);
   }
@@ -1703,7 +1706,6 @@ bool orthoFullCsr(
   if (!(len[0] > 0.0 && len[1] > 0.0 && len[2] > 0.0)) {
     return false;
   }
-  const int nSubset = subset == nullptr ? nop : static_cast<int>(subset->size());
   // Every minimum image is strictly inside this cutoff, so the list is
   // the complete pair set. That set does not fit in a 32-bit offset.
   if (nSubset > 1) {
@@ -1717,32 +1719,6 @@ bool orthoFullCsr(
       }
     }
   }
-  // Eight threads lose to one thread below this size. A 1000-molecule
-  // ring census was slower with a team than without one.
-  struct SerialBelow {
-    int saved = 1;
-    bool on = false;
-    explicit SerialBelow(int n) {
-#ifdef SEAMS_HAS_OPENMP
-      if (n < 2048 && !omp_in_parallel()) {
-        saved = std::max(1, omp_get_max_threads());
-        if (saved > 1) {
-          omp_set_num_threads(1);
-          on = true;
-        }
-      }
-#else
-      (void)n;
-#endif
-    }
-    ~SerialBelow() {
-#ifdef SEAMS_HAS_OPENMP
-      if (on) {
-        omp_set_num_threads(saved);
-      }
-#endif
-    }
-  } serialBelow(nSubset);
   auto emptyRows = [&]() {
     offsets.assign(static_cast<std::size_t>(nop) + 1, 0);
     cols.clear();
@@ -2173,9 +2149,10 @@ void nneigh::CutoffSkin::filter(
   // cols_. The gaps are closed afterwards.
   offsets_.assign(static_cast<std::size_t>(nop) + 1, 0);
   cols_.resize(wideCols_.size());
+  [[maybe_unused]] const bool team = !seams::solo::candidates(wideCols_.size());
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (nop >= 256)
+#pragma omp parallel for schedule(static) if (team)
 #endif
   for (int i = 0; i < nop; ++i) {
     errors.run([&] {

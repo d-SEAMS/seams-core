@@ -32,6 +32,7 @@
 
 #include <neighbours.hpp>
 #include <region_errors.hpp>
+#include <team_sizes.hpp>
 #include <thread_team.hpp>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -1466,6 +1467,7 @@ bool nneigh::refillNeighListO(double rcutoff,
   if (!hasPeriodicBox(yCloud)) {
     return false;
   }
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, {&typeI, 1}}, rcutoff));
   const int width = cutoffWidth();
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
@@ -1483,6 +1485,7 @@ bool nneigh::refillIndexRows(const molSys::PointCloud<molSys::Point<double>, dou
   if (!hasPeriodicBox(yCloud)) {
     return false;
   }
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud}, cutoff));
   const int width = cutoffWidth();
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
@@ -1500,6 +1503,7 @@ nneigh::neighListLinkcell(
   if (!hasPeriodicBox(yCloud) || !(rcutoff > 0.0) || yCloud.nop <= 0) {
     return {};
   }
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, {&typeI, 1}}, rcutoff));
   const seams::PinSession placed;
   seams::prepareCompute();
   int pool = cutoffWidth();
@@ -1512,11 +1516,7 @@ nneigh::neighListLinkcell(
     pool = std::min(pool, 4);
     wide = std::min(wide, 4);
   }
-#ifdef SEAMS_HAS_OPENMP
-  if (!omp_in_parallel()) {
-    omp_set_num_threads(pool);
-  }
-#endif
+  const TeamAtMost team(pool);
   const auto mask = typeMask(yCloud, [typeI](int t) { return t == typeI; });
   if (!mask.empty() && std::find(mask.begin(), mask.end(), 1) == mask.end()) {
     return {};
@@ -1534,6 +1534,7 @@ nneigh::neighListO(double rcutoff,
   // The row fill is an OpenMP walk. Pausing that team here makes the
   // next region pay a wake-up, and an unsized Rayon pool would spin beside
   // it. Record the OpenMP width for linkcell and leave the team running.
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, {&typeI, 1}}, rcutoff));
   const seams::PinSession placed;
   seams::prepareCompute();
   if (!hasPeriodicBox(yCloud)) {
@@ -1565,6 +1566,8 @@ nneigh::neighListPair(
   if (typeI == typeJ) {
     return neighListO(rcutoff, yCloud, typeI);
   }
+  const std::array<int, 2> both{typeI, typeJ};
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, both}, rcutoff));
   const seams::PinSession placed;
   seams::prepareCompute();
   if (!hasPeriodicBox(yCloud)) {
@@ -1617,6 +1620,7 @@ std::vector<std::vector<int>>
 nneigh::halfNeighList(double rcutoff,
                       const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                       int typeI) {
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, {&typeI, 1}}, rcutoff));
   const seams::PinSession placed;
   seams::prepareCompute();
   if (!hasPeriodicBox(yCloud)) {
@@ -1642,6 +1646,7 @@ nneigh::halfNeighList(double rcutoff,
  */
 std::vector<std::vector<int>> nneigh::getNewNeighbourListByIndex(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff) {
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud}, cutoff));
   const seams::PinSession placed;
   seams::prepareCompute();
   if (!hasPeriodicBox(yCloud)) {
@@ -2106,8 +2111,11 @@ bool nneigh::directedKNearestCsr(
   if (n <= 0 || k <= 0 || yCloud.box.size() < 3) {
     return false;
   }
+  constexpr int typeI = 1;
+  const seams::CallerOnly alone(seams::solo::nearest({yCloud, {&typeI, 1}}, k));
+  lc_set_threads(seams::poolFor(n));
   const double hint = candidateCutoff > 0.0 ? 0.75 * candidateCutoff : 3.0;
-  const auto nom = nominatePacked(yCloud, k, 1, hint);
+  const auto nom = nominatePacked(yCloud, k, typeI, hint);
   std::vector<int> counts(static_cast<std::size_t>(n), 0);
   for (int i = 0; i < n; i++) {
     for (int t = 0; t < k; t++) {
@@ -2139,6 +2147,7 @@ std::vector<std::vector<int>>
 nneigh::kNearestNeighbourList(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int k,
     double candidateCutoff, int typeI, bool mutual) {
+  const seams::CallerOnly alone(seams::solo::nearest({yCloud, {&typeI, 1}}, k));
   const seams::PinSession placed;
   seams::prepareCompute();
   [[maybe_unused]] const seams::TeamWidth team(yCloud.nop);
@@ -2168,6 +2177,7 @@ nneigh::kNearestNeighbourList(
 void nneigh::kNearestCsr(const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int k,
                          double candidateCutoff, int typeI, bool mutual,
                          std::vector<int> &offsets, std::vector<int> &cols, bool park) {
+  const seams::CallerOnly alone(seams::solo::nearest({yCloud, {&typeI, 1}}, k));
   seams::prepareCompute();
   [[maybe_unused]] const seams::TeamWidth team(yCloud.nop);
   // The search and the graph build share one linkcell region. An OpenMP
@@ -2180,10 +2190,12 @@ void nneigh::kNearestCsr(const molSys::PointCloud<molSys::Point<double>, double>
   if (omp_in_parallel()) {
     lc_set_threads(1);
   } else {
-    if (park) {
+    const int width = seams::poolFor(yCloud.nop);
+    // A search on the caller alone needs none of those cores.
+    if (park && width > 1) {
       omp_pause_resource_all(omp_pause_soft);
     }
-    lc_set_threads(seams::poolFor(yCloud.nop));
+    lc_set_threads(width);
   }
 #else
   (void)park;
@@ -2220,6 +2232,7 @@ void nneigh::kNearestPacked(
   // The q path calls this and then an OpenMP harmonic. Pausing the team
   // here makes the next parallel region pay a wake-up, which is the
   // several-millisecond swing on a few thousand atoms.
+  const seams::CallerOnly alone(seams::solo::nearest({yCloud, {&typeI, 1}}, k));
   const seams::PinSession placed;
   seams::prepareCompute();
   lc_set_threads(seams::poolFor(yCloud.nop));
@@ -2250,6 +2263,7 @@ nneigh::kNearestNeighbourPair(
   if (yCloud.nop <= 0 || k <= 0) {
     return {{}, {}};
   }
+  const seams::CallerOnly alone(seams::solo::nearest({yCloud, {&typeI, 1}}, k));
   const seams::PinSession placed;
   seams::prepareCompute();
   lc_set_threads(seams::poolFor(yCloud.nop));
@@ -2268,6 +2282,7 @@ std::vector<std::vector<int>>
 nneigh::kNearestNeighbourList(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int k,
     double candidateCutoff, const std::vector<int> &types, bool mutual) {
+  const seams::CallerOnly alone(seams::solo::nearest({yCloud, types}, k));
   const seams::PinSession placed;
   seams::prepareCompute();
   [[maybe_unused]] const seams::TeamWidth team(yCloud.nop);
@@ -2291,6 +2306,7 @@ nneigh::kNearestNeighbourPair(
   if (yCloud.nop <= 0 || k <= 0 || types.empty()) {
     return {{}, {}};
   }
+  const seams::CallerOnly alone(seams::solo::nearest({yCloud, types}, k));
   const seams::PinSession placed;
   seams::prepareCompute();
   lc_set_threads(seams::poolFor(yCloud.nop));
@@ -2582,6 +2598,7 @@ void nneigh::SkinNeighborList::rebuildCandidates(
     throw std::invalid_argument("SkinNeighborList needs the cloud's box");
   }
   const double wide = cutoff_ + skin_;
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, {&typeI_, 1}}, wide));
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
   periodicRows(yCloud, wide, true, typeMask(yCloud, [this](int t) { return t == typeI_; }),

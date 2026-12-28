@@ -52,6 +52,7 @@
 #include <site.hpp>
 #include <smooth_cv.hpp>
 #include <team_run.hpp>
+#include <team_sizes.hpp>
 #include <thread_team.hpp>
 #include <topo_bulk.hpp>
 #include <topo_one_dim.hpp>
@@ -264,9 +265,16 @@ void set_threads() {
 #endif
 }
 
-seams::FairWidth use_threads() {
+// With `small` the call stays on the calling thread.
+seams::FairWidth use_threads(bool small = false) {
   set_threads();
-  return seams::FairWidth(true);
+  return seams::FairWidth(true, small);
+}
+
+// The atoms of a call for one type, which has to outlive the answer. Zero or
+// less names every atom.
+seams::solo::Atoms atoms_of(const Cloud &cloud, const int &type) {
+  return {cloud, {&type, type > 0 ? 1U : 0U}};
 }
 
 bool finite_box(const double *box9) {
@@ -1689,7 +1697,11 @@ seams_status seams_neighbours_build(seams_system *sys, double cutoff, int type,
     return fail(SEAMS_ERR_ARG, "graph is cutoff or mutual");
   }
   try {
-    const auto fair = use_threads();
+    const auto atoms = atoms_of(sys->cloud, type);
+    const auto fair =
+        use_threads(graph == SEAMS_GRAPH_CUTOFF
+                        ? seams::solo::cutoffCsr(atoms)
+                        : seams::solo::nearest(atoms, chill::chillPlusNeighbours));
     int typ = 1;
     if (graph == SEAMS_GRAPH_CUTOFF) {
       // The cutoff list only reads coordinates. Copying the frame first
@@ -1858,7 +1870,11 @@ seams_status seams_chill_plus(seams_system *sys, double cutoff, int type, int gr
     return fail(SEAMS_ERR_ARG, "rule is published or ovito");
   }
   try {
-    const auto fair = use_threads();
+    const auto atoms = atoms_of(sys->cloud, type);
+    const auto fair =
+        use_threads(graph == SEAMS_GRAPH_CUTOFF
+                        ? seams::solo::chillCutoff(atoms)
+                        : seams::solo::nearest(atoms, chill::chillPlusNeighbours));
     int typ = 1;
     if ((rule == SEAMS_CHILL_PUBLISHED || rule == SEAMS_CHILL_OVITO) &&
         (graph == SEAMS_GRAPH_CUTOFF ||
@@ -1958,7 +1974,8 @@ seams_status seams_q4q6(seams_system *sys, double cutoff, int type, double *q4,
     return fail(SEAMS_ERR_RANGE, "cutoff must be positive");
   }
   try {
-    const auto fair = use_threads();
+    const auto fair = use_threads(
+        seams::solo::orderCutoff(atoms_of(sys->cloud, type), cutoff, 6, true));
     int typ = 1;
     Cloud work = unified_copy(sys->cloud, type, typ);
     const int n = work.nop;
@@ -2082,7 +2099,11 @@ seams_status seams_rings_find(seams_system *sys, double cutoff, int type, int gr
     return fail(SEAMS_ERR_RANGE, "cutoff must be positive");
   }
   try {
-    const auto fair = use_threads();
+    const auto atoms = atoms_of(sys->cloud, type);
+    const auto fair =
+        use_threads(graph == SEAMS_GRAPH_CUTOFF
+                        ? seams::solo::ringCutoff(atoms, cutoff)
+                        : seams::solo::ringNearest(atoms, chill::chillPlusNeighbours));
     int typ = 1;
     Cloud work = unified_copy(sys->cloud, type, typ);
     std::vector<std::vector<int>> idx;
@@ -2195,7 +2216,7 @@ seams_status seams_rings_from_csr(
                                 : "geometry has no frame");
   }
   try {
-    const auto fair = use_threads();
+    const auto fair = use_threads(seams::solo::rings({offsets, offsets_len}));
     std::vector<int> off(offsets, offsets + offsets_len);
     std::vector<int> cols;
     if (columns_len != 0) {
@@ -2773,7 +2794,11 @@ seams_status seams_chill(seams_system *sys, double cutoff, int type, int graph, 
     return fail(SEAMS_ERR_ARG, "rule is published or ovito");
   }
   try {
-    const auto fair = use_threads();
+    const auto atoms = atoms_of(sys->cloud, type);
+    const auto fair =
+        use_threads(graph == SEAMS_GRAPH_CUTOFF
+                        ? seams::solo::chillCutoff(atoms)
+                        : seams::solo::nearest(atoms, chill::chillPlusNeighbours));
     int typ = 1;
     if (rule == SEAMS_CHILL_PUBLISHED &&
         (graph == SEAMS_GRAPH_CUTOFF ||
@@ -2891,7 +2916,11 @@ seams_status seams_ql(seams_system *sys, double cutoff, int type, int order_l, i
     return fail(SEAMS_ERR_RANGE, "qlbar buffer is short");
   }
   try {
-    const auto fair = use_threads();
+    const auto atoms = atoms_of(sys->cloud, type);
+    const auto fair = use_threads(
+        graph == SEAMS_GRAPH_CUTOFF
+            ? seams::solo::orderCutoff(atoms, cutoff, order_l, qlbar == nullptr)
+            : seams::solo::orderNearest(atoms, chill::chillPlusNeighbours));
     int typ = 1;
     // A positive type already names the atoms. Copying the cloud also
     // copies the atom-id map, which is the bulk of a q6 call at 1e5
@@ -2963,7 +2992,8 @@ seams_status seams_q6bar(seams_system *sys, double cutoff, int type, double ice_
     return fail(SEAMS_ERR_RANGE, "q6bar buffer is short");
   }
   try {
-    const auto fair = use_threads();
+    const auto fair = use_threads(
+        seams::solo::orderCutoff(atoms_of(sys->cloud, type), cutoff, 6, false));
     int typ = 1;
     Cloud work = unified_copy(sys->cloud, type, typ);
     const auto result = chill::steinhardtQlCutoff(work, cutoff, 6, typ, true);
@@ -3654,8 +3684,10 @@ seams_status seams_neighbours_knn(seams_system *sys, int k, double cutoff, int t
     // takes chunks as its workers get cpu time; no OpenMP team is
     // started, so there is no width probe. Only the pool is placed: a
     // host binding pins this thread to one cpu, and the pool would
-    // otherwise start every worker there.
+    // otherwise start every worker there. A small frame leaves the pool
+    // alone.
     set_threads();
+    const seams::CallerOnly alone(seams::solo::nearest(atoms_of(sys->cloud, type), k));
     const seams::PinSession placed(false);
     // A positive type only selects sources, and a frame of one positive
     // type is read as it is: neither needs the copy normalize_types

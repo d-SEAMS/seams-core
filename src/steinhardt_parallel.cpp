@@ -21,6 +21,7 @@
 #include <sphericart_ylm.hpp>
 #include <steinhardt_device.hpp>
 #include <team_run.hpp>
+#include <team_sizes.hpp>
 #include <thread_team.hpp>
 #include <wigner_wl.hpp>
 #include <ylm_batch.hpp>
@@ -46,7 +47,16 @@
 
 namespace {
 
-constexpr int kParallelThreshold = 256;
+// Whether a loop over atoms gets a team. The entry points below keep a sum
+// that one thread is done with first on the caller (seams::CallerOnly), so a
+// loop takes the width it finds.
+[[maybe_unused]] bool teamRuns() {
+#ifdef SEAMS_HAS_OPENMP
+  return omp_get_max_threads() > 1 && !omp_in_parallel();
+#else
+  return false;
+#endif
+}
 
 struct NeighbourCSR {
   std::vector<double> dr;
@@ -98,7 +108,7 @@ NeighbourCSR flatten(const molSys::PointCloud<molSys::Point<double>, double> &yC
   // The thread test is outside the pragma. An `if` clause on the pragma
   // is read again by each worker, which races with the master's stack.
 #if defined(SEAMS_HAS_OPENMP) && !defined(SEAMS_HAS_OFFLOAD)
-  const bool useThreads = g.nop >= kParallelThreshold;
+  const bool useThreads = teamRuns();
 #else
   const bool useThreads = false;
 #endif
@@ -289,7 +299,7 @@ void runPass1Host12(const NeighbourCSR &g, int begin, int end,
   const bool wide = seams::ylm::avx512Kernels();
 #endif
 #ifdef SEAMS_HAS_OPENMP
-  const bool useThreads = g.nop >= kParallelThreshold;
+  const bool useThreads = teamRuns();
 #pragma omp parallel for schedule(static) if (useThreads)
 #endif
   for (int i = begin; i < end; i++) {
@@ -512,7 +522,7 @@ void runPass1(const NeighbourCSR &g, int orderL, int begin, int end,
   }
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-  const bool useThreads = g.nop >= kParallelThreshold && omp_get_max_threads() > 1;
+  const bool useThreads = teamRuns();
 #pragma omp parallel for schedule(static) if (useThreads)
 #endif
   for (int i = begin; i < end; i++) {
@@ -547,7 +557,7 @@ void runPass2Host(const NeighbourCSR &g, int orderL, int begin, int end,
   constexpr double pi = 3.14159265358979323846;
   const double prefactor = 4.0 * pi / (2.0 * orderL + 1.0);
 #ifdef SEAMS_HAS_OPENMP
-  const bool useThreads = g.nop >= kParallelThreshold;
+  const bool useThreads = teamRuns();
 #pragma omp parallel for schedule(static) if (useThreads)
 #endif
   for (int i = begin; i < end; i++) {
@@ -608,7 +618,7 @@ void runPass2(const NeighbourCSR &g, int orderL, int begin, int end,
   const double prefactor = 4.0 * pi / (2.0 * orderL + 1.0);
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-  const bool useThreads = g.nop >= kParallelThreshold;
+  const bool useThreads = teamRuns();
 #pragma omp parallel for schedule(static) if (useThreads)
 #endif
   for (int i = begin; i < end; i++) {
@@ -827,6 +837,7 @@ void setSteinhardtAtomSplit([[maybe_unused]] bool split) {
 
 SteinhardtQl steinhardtQl(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                           const std::vector<std::vector<int>> &nList, int orderL) {
+  const seams::CallerOnly alone(seams::solo::orderRows(nList));
   // OpenMP only. adoptThreads would pause the team and start a Rayon
   // pool this harmonic never uses.
   const seams::PinSession placed;
@@ -905,7 +916,7 @@ void localQlOnly(const NeighbourCSR &g, int orderL, const std::vector<double> &q
   const seams::harmonics::Arithmetic math;
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-  const bool useThreads = g.nop >= kParallelThreshold && !omp_in_parallel();
+  const bool useThreads = teamRuns();
 #pragma omp parallel for schedule(static) if (useThreads)
 #endif
   for (int i = 0; i < g.nop; ++i) {
@@ -962,6 +973,8 @@ SteinhardtQl cutoffSolid(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
     int orderL, int typeI, bool average, bool invariants,
     std::vector<double> *q6out = nullptr, bool rebuild = true) {
+  const seams::CallerOnly alone(seams::solo::orderCutoff(
+      {yCloud, {&typeI, 1}}, cutoff, orderL, !average && !invariants));
   const seams::PinSession placed;
   const int n = yCloud.nop;
   const auto tIn = std::chrono::steady_clock::now();
@@ -1672,6 +1685,8 @@ SteinhardtQl steinhardtQlCutoff(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
     int orderL, int typeI, bool average, bool invariants) {
   lastQlCutoffStages() = {};
+  const seams::CallerOnly alone(seams::solo::orderCutoff(
+      {yCloud, {&typeI, 1}}, cutoff, orderL, !average && !invariants));
   // One session for the whole call: the regions after the neighbour
   // search run at the width it chose.
   const seams::PinSession placed;
@@ -1720,7 +1735,8 @@ SteinhardtQl steinhardtQlCutoff(
   const gen::FracBox frame = gen::makeFracBox(yCloud);
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (g.nop >= kParallelThreshold && !omp_in_parallel())
+  const bool useThreads = teamRuns();
+#pragma omp parallel for schedule(static) if (useThreads)
 #endif
   for (int i = 0; i < g.nop; ++i) {
     errors.run([&] {
@@ -1759,6 +1775,7 @@ SteinhardtQl steinhardtQlCutoff(
 SteinhardtQl steinhardtQlMutual(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int k,
     double candidateCutoff, int typeI, int orderL) {
+  const seams::CallerOnly alone(seams::solo::orderNearest({yCloud, {&typeI, 1}}, k));
   const seams::PinSession placed;
   const int n = yCloud.nop;
   if (n <= 0 || k <= 0 || k > 32 ||
@@ -1816,7 +1833,8 @@ SteinhardtQl steinhardtQlMutual(
   const bool ortho = frame.ok && !frame.triclinic;
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (n >= kParallelThreshold)
+  const bool useThreads = teamRuns();
+#pragma omp parallel for schedule(static) if (useThreads)
 #endif
   for (int i = 0; i < n; i++) {
     errors.run([&] {
@@ -1898,7 +1916,7 @@ SteinhardtQl steinhardtQlMutual(
   errors.rethrow();
   const auto tY = std::chrono::steady_clock::now();
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (n >= kParallelThreshold)
+#pragma omp parallel for schedule(static) if (useThreads)
 #endif
   for (int i = 0; i < n; i++) {
     const int count = nkeep[static_cast<std::size_t>(i)];
@@ -1935,6 +1953,7 @@ void writeSteinhardtQlm(const molSys::PointCloud<molSys::Point<double>, double> 
                           orderL != 12)) {
     return;
   }
+  const seams::CallerOnly alone(seams::solo::orderRows(nList));
   const NeighbourCSR graph = flatten(yCloud, nList);
   if (orderL == 12) {
     runPass1(graph, orderL, 0, graph.nop, qlm);
@@ -1963,6 +1982,7 @@ void readSteinhardtQl(const molSys::PointCloud<molSys::Point<double>, double> &y
                           orderL != 8 && orderL != 12)) {
     return;
   }
+  const seams::CallerOnly alone(seams::solo::orderRows(nList));
   const NeighbourCSR graph = flatten(yCloud, nList);
   runPass2Mask(graph, orderL, qlm, ql, qlBar, which);
 }
@@ -2025,6 +2045,7 @@ void duringQ6Halo(void *) {
   gQ6Phases.rebuildMs =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   const auto pass0 = std::chrono::steady_clock::now();
+  const seams::CallerOnly alone(seams::solo::orderRows(gQ6.rows));
   gQ6.graph = flatten(work.cloud, gQ6.rows);
   const int width = steinhardtQlmWidth(gQ6.orderL);
   gQ6.qlm.assign(static_cast<std::size_t>(gQ6.graph.nop) * static_cast<std::size_t>(width), 0.0);
@@ -2070,6 +2091,7 @@ SteinhardtQl distributedSteinhardt(
   const int width = steinhardtQlmWidth(orderL);
   const std::vector<std::vector<int>> &rows =
       gQ6.ran ? gQ6.rows : qRows(work.cloud, cutoff, work.share.owned);
+  const seams::CallerOnly alone(seams::solo::orderRows(rows));
   if (!gQ6.ran) {
     const auto t0 = std::chrono::steady_clock::now();
     gQ6.graph = flatten(work.cloud, rows);

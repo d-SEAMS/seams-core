@@ -130,6 +130,24 @@ if get_option('with_tests')
     workdir: meson.project_source_root() / 'input',
   )
 
+  # The program makes each call in a process of its own and counts the
+  # threads there in /proc. It links all three C interfaces.
+  if host_machine.system() == 'linux' and openmp_found
+    test(
+      'small_frames',
+      executable(
+        'test_small_frames',
+        files('../tests/test_small_frames.cpp'),
+        dependencies: [seams_lang_dep],
+        link_with: seams_api_lib,
+        include_directories: [_incdirs, include_directories('../include')],
+        cpp_args: ['-I' + meson.project_build_root() / 'src'],
+        build_rpath: meson.project_build_root() / 'src' + ':' + meson.current_build_dir(),
+      ),
+      timeout: 120,
+    )
+  endif
+
   if chemfiles_dep.found()
     test(
       'chemfiles_load_options_python',

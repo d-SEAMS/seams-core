@@ -25,6 +25,7 @@
 #include <neighbours.hpp>
 #include <region_errors.hpp>
 #include <team_run.hpp>
+#include <team_sizes.hpp>
 #include <thread_team.hpp>
 #include <ozaki.hpp>
 #include <ylm_batch.hpp>
@@ -1459,6 +1460,7 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
   // search can have the cores, and that pause is what split the
   // eight-thread samples into a fast group near 8 ms and a slow group
   // near 12 ms.
+  const seams::CallerOnly alone(seams::solo::chillCutoff({yCloud, {&typeI, 1}}));
   const seams::PinSession placed;
   seams::prepareCompute();
   // The scratch is shared with the OpenMP team. A second frame running
@@ -1762,6 +1764,7 @@ bool chill::q4q6ChillPlus(
   q6.assign(static_cast<std::size_t>(n), 0.0);
   q4bar.assign(static_cast<std::size_t>(n), 0.0);
   q6bar.assign(static_cast<std::size_t>(n), 0.0);
+  const seams::CallerOnly alone(seams::solo::orderChillCutoff({yCloud}, cutoff));
   const seams::PinSession placed;
   seams::prepareCompute();
   const bool tilt = yCloud.box.size() >= 6;

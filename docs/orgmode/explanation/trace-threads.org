@@ -35,7 +35,8 @@ linkcell width with it. Zero restores the width saved at first use.
 ~seams::TeamWidth~ applies the width for the rest of the call and
 restores the previous width afterwards. Bond order, published CHILL+,
 the k-nearest list, the shell label and local \(q_l\) use ~TeamWidth~.
-Those calls do not start a Rayon pool.
+It starts no Rayon pool. A call that searches with linkcell, such as
+the k-nearest list, gives that pool the requested width as well.
 
 The bond loops of CHILL and CHILL+ use an OpenMP team from the frame
 size at which one thread needs about as long as for 16,384 atoms in
@@ -54,6 +55,40 @@ from 16,384 atoms. A team also needs a width above one and a caller
 outside a parallel region. A serial bond calculation leaves worker
 placement alone. The width reported by ~seams_get_num_threads~ still
 applies to other kernels and to larger frames.
+
+That table covers the bond loops inside CHILL and CHILL+. Other searches
+and sums also run small frames on the calling thread alone, with no
+OpenMP team above one thread and no multi-thread linkcell search,
+because a team of two, four or eight threads gains nothing there. The
+count is the atoms a call works on, so with a type given only atoms of
+that type. Results do not depend on whether a team runs. Below the size
+in the table the calling thread works alone, and from it on a team runs:
+
+| Search or sum | Smallest frame with a team |
+|---------------+----------------------------|
+| \(k\) nearest neighbours, \(k\) up to 8 | 768 atoms |
+| \(k\) nearest neighbours, \(k\) above 8 | 64 atoms |
+| Rows of a cutoff list from linkcell | 20 per atom plus the pairs reach 16,000 (ice: 627 atoms at 3.5 Å, 444 at 5 Å, 250 at 7 Å, 141 at 9 Å) |
+| CSR of a cutoff list (~orthoFullCsr~) | 2,048 atoms; 1,024 in a tilted cell |
+| Filter of a list with a skin (~CutoffSkin~) | 8,192 candidate pairs |
+| Bond order over given rows | 1,024 bonds (~fp64~), 512 (~dot2~, ~repro~), 256 (~ozaki-i~, ~ozaki-ii~) |
+| Bond order over four nearest neighbours | 256 atoms (~fp64~), 128 (~dot2~, ~repro~), 64 (~ozaki-i~, ~ozaki-ii~) |
+| Bond order within a cutoff | 1,536 pairs (~fp64~; 279 ice atoms at 3.5 Å), 768 (~dot2~, ~repro~), 384 (~ozaki-i~, ~ozaki-ii~) |
+| \(q_4\) or \(q_6\) within a cutoff (one type, ~fp64~, unaveraged, no \(w_l\)) | 640 atoms |
+| \(q_4\), \(q_6\) and CHILL+ in one pass | 768 pairs (~fp64~; 140 ice atoms at 3.5 Å), 384 (~dot2~, ~repro~), 192 (~ozaki-i~, ~ozaki-ii~) |
+| Published CHILL and CHILL+ within a cutoff | 256 atoms in every arithmetic |
+| Primitive rings | 160 atoms with neighbours; any size when an atom has over 16 neighbours |
+
+The pairs of a cutoff are counted as if the atoms were spread evenly
+over the cell.
+
+A call of several steps stays on the calling thread when each of its
+searches and sums does; neighbour lists, bond orders, CHILL and CHILL+,
+and rings all follow these sizes. The width that ~seams_get_num_threads~
+reports does not change, so the next call has it again, and a call
+inside an OpenMP region runs on one thread. At these sizes one thread
+needs about 0.03 to 0.3 ms for the first shell of ice; each size comes
+from the least time of many calls at one, two, four and eight threads.
 
 ~seams::adoptThreads~ calls ~prepareCompute~, then ~lc_set_threads~ with
 the OpenMP width. ~prepareCompute~ calls ~omp_set_dynamic(0)~ and leaves
@@ -77,17 +112,18 @@ would share that cpu with the worker while its own place is idle, and at
 each barrier one of the two would wait for the time slice of the other to
 end.
 
-The C calls ~seams_signature_cages~ and ~seams_signature_cages_edge~
-enter through ~seams::FairWidth~. On Linux it reads from ~/proc/stat~ how
-many of the cpus of the team other processes keep busy. With half of the
-cpus busy or more the team is half as wide as requested, and with fewer it
-takes the free ones. Copies of a program that one process started split the
-cpus, and each copy reads the load on its own part. Where that load cannot
-be read, two forks in a row that each take more than a millisecond halve
-the team, down to a quarter of the requested width, and a narrowed team
-tries twice its width again at most once a second. ~SEAMS_FAIR_WIDTH=0~
-keeps the requested width. ~seams_frame_signature~ and
-~seams cages --signature~ do not enter through ~FairWidth~.
+The C calls ~seams_signature_cages~, ~seams_signature_cages_edge~,
+~seams_frame_signature~ and ~seams_frame_signature_edge~ enter through
+~seams::FairWidth~. On Linux it reads from ~/proc/stat~ how many of the
+cpus of the team other processes keep busy. With half of the cpus busy
+or more the team is half as wide as requested, and with fewer it takes
+the free ones. Copies of a program that one process started split the
+cpus, and each copy reads the load on its own part. Where that load
+cannot be read, two forks in a row that each take more than a
+millisecond halve the team, down to a quarter of the requested width,
+and a narrowed team tries twice its width again at most once a second.
+~SEAMS_FAIR_WIDTH=0~ keeps the requested width. ~seams cages --signature~
+does not enter through ~FairWidth~.
 
 #+begin_export rst
 :doc:`/stable/c` documents ``seams_set_num_threads`` and ``seams_get_num_threads``.
@@ -97,23 +133,29 @@ keeps the requested width. ~seams_frame_signature~ and
 
 The timed hydrate sample is one cutoff list from ~neighListLinkcell~,
 one depth-6 primitive-ring network, and one search of \(5^{12}\),
-\(5^{12}6^{2}\) and \(5^{12}6^{4}\) together. Below 4096 molecules that
-list caps the team at four and sets the OpenMP width to the cap. The
-cap is left in place, so the ring search that follows runs at four
-threads as well. A request for eight threads on sI \(2\times2\times2\)
-(368 molecules), sI \(4\times4\times4\) (2944) and sII \(2\times2\times2\)
-(1088) therefore has the same width as the four-thread row, and the
-medians sit together. At 4096 molecules and above the requested width
-is kept.
+\(5^{12}6^{2}\) and \(5^{12}6^{4}\) together. Below 4,096 molecules
+~neighListLinkcell~ uses at most four threads and restores the caller's
+width afterwards. The ring search that follows runs at the requested
+width as far as its own rule of at least 80 atoms per thread allows:
+with eight threads requested, four on 368 molecules and eight from 640.
+From 4,096 molecules on, the list uses the requested width as well.
 
-Several threads in that list build an orthorhombic or triclinic cutoff
-with the cell-list CSR. One thread uses linkcell's buffered walk. If the
-cell list cannot be built, the call uses that walk as well. Both builders
-write the same sorted cutoff set, so the ring search does not depend on
-which builder ran.
+The hydrate tables below were recorded in November 2026, while
+~neighListLinkcell~ left its cap of four in place for the calls after
+it. In those tables a request for eight threads on
+sI \(2\times2\times2\) (368 molecules), sI \(4\times4\times4\) (2944) and
+sII \(2\times2\times2\) (1088) had the four-thread width, and the medians
+sit together.
+
+Every width builds the cutoff rows with linkcell. A cell that linkcell
+refuses (too many bins or images, or a volume out of its range) is
+listed by ~orthoFullCsr~, which gives the same pairs. A cutoff past half
+the diagonal of the cell holds every pair, and the pairs are listed
+without a search. The rows are sorted, and the pair set does not depend
+on the width.
 
 ~seams cages --signature~ on a cutoff graph calls ~neighListO~, which
-does not apply the 4096 cap. The C API builds an orthorhombic cutoff
+does not apply the 4,096 cap. The C API builds an orthorhombic cutoff
 with the cell list when every atom has the requested type, and uses
 ~neighListO~ for a triclinic frame or a frame that mixes types.
 
@@ -121,12 +163,9 @@ with the cell list when every atom has the requested type, and uses
 depth, so ~512~ alone is a depth-5 network. The timed sample above
 searches all three censuses on one depth-6 network.
 
-When the pairs come from a linkcell pair list, the rows stay on the
-calling thread until the frame has at least 4096 atoms and the pair
-list has at least \(2^{20}\) pairs. Waking a team that slept through
-the search costs more than writing those rows on the caller until the
-list is that large. The several-thread cell-list path does not use
-that placement.
+The calling thread writes the rows below 4,096 atoms, and the team
+writes them from 4,096 atoms on. Waking a team that slept through the
+search costs more than writing the rows of a smaller frame.
 
 #+begin_export rst
 .. include:: trace-threads-tables.rst
@@ -185,12 +224,13 @@ back one z layer. An interior cell has no periodic image. Its thirteen
 forward neighbours are plain index steps and the shift is zero, so
 that cell skips the periodic-shift arithmetic. A boundary cell still
 applies the shift. One thread uses the same half stencil without a
-team. Below 2048 atoms the orthorhombic list runs on one thread and
-then restores the caller's width. Published CHILL+ and cutoff \(q_6\)
-read this list. The one-thread and several-thread pair lists match.
+team. Below 2048 atoms, or below 1024 in a tilted cell, the list runs
+on one thread and then restores the caller's width. Published CHILL+
+and cutoff \(q_6\) read this list. The one-thread and several-thread
+pair lists match.
 
-The 4096-molecule cap and the \(2^{20}\)-pair row placement belong to
-the signature search above. ~teamFor~ does not replace them.
+The cap of four threads below 4096 molecules belongs to the signature
+search above. ~teamFor~ does not replace it.
 
 #+begin_export rst
 .. include:: cutoff-rings-tables.rst
