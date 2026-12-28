@@ -5,7 +5,8 @@
 // of one of its workers the two wait for each other at every barrier. After
 // the call it has all places again, and linkcell's workers always do.
 //
-// OMP_PROC_BIND, OMP_PLACES and OMP_NUM_THREADS are set for the program.
+// The runtime reads the binding when a program starts, so the program sets it
+// and starts itself again.
 #include <neighbours.hpp>
 #include <thread_team.hpp>
 
@@ -116,9 +117,28 @@ int poolOn(const Cpus &all, const std::set<pid_t> &teamThreads, int full) {
   return count;
 }
 
+// Starts the program with a team of two and a place for every cpu it may run
+// on. A name such as "threads" for the places needs the topology below /sys,
+// which a build sandbox may not have.
+int startBound() {
+  std::string places;
+  for (const int cpu : maskOf(0)) {
+    places += (places.empty() ? "{" : ",{") + std::to_string(cpu) + "}";
+  }
+  ::setenv("OMP_NUM_THREADS", "2", 1);
+  ::setenv("OMP_PROC_BIND", "close", 1);
+  ::setenv("OMP_PLACES", places.c_str(), 1);
+  ::execl("/proc/self/exe", "test_bound_caller", "bound", static_cast<char *>(nullptr));
+  std::perror("the program does not start again");
+  return 1;
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char **) {
+  if (argc == 1) {
+    return startBound();
+  }
   const int place = omp_get_place_num();
   if (place < 0) {
     std::puts("the runtime has not bound this thread");
