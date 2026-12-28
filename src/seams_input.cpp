@@ -449,16 +449,17 @@ struct LammpsDumpSession {
       return false;
     }
     if (lastFrame + 1 == frame && lastFrame > 0) {
+      // The next frame begins where the last one was left, unless another
+      // line stands between them. Then it is looked for below.
       const auto here = stream().tellg();
-      if (here >= 0 && static_cast<int>(offsets.size()) < frame) {
-        offsets.push_back(static_cast<std::uint64_t>(here));
-      }
       std::string line;
-      if (!std::getline(stream(), line) || !isLammpsTimestep(line)) {
-        return false;
+      if (here >= 0 && std::getline(stream(), line) && isLammpsTimestep(line)) {
+        if (static_cast<int>(offsets.size()) < frame) {
+          offsets.push_back(static_cast<std::uint64_t>(here));
+        }
+        lastFrame = frame;
+        return true;
       }
-      lastFrame = frame;
-      return true;
     }
     while (static_cast<int>(offsets.size()) < frame) {
       if (!discoverNext()) {

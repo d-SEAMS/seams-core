@@ -1589,6 +1589,41 @@ TEST_CASE("a frame of uneven lines is read whole and once", "[seams_input]") {
   fs::remove_all(dir);
 }
 
+TEST_CASE("a line between two frames ends no trajectory", "[seams_input]") {
+  const auto dir = dseams_test::freshDir();
+  const auto dump = dir / "between.lammpstrj";
+  const auto path = dump.string();
+  for (const bool mol : {false, true}) {
+    for (const std::string between : {"\n", "\n\n", "# continued\n"}) {
+      INFO((mol ? "id mol type x y z" : "id type x y z") << ", between: " << between);
+      writeNamedFrames(dump, 3, 20, mol);
+      std::ifstream in(dump);
+      std::string text((std::istreambuf_iterator<char>(in)), {});
+      in.close();
+      for (auto at = text.find("ITEM: TIMESTEP", 1); at != std::string::npos;
+           at = text.find("ITEM: TIMESTEP", at + between.size() + 1)) {
+        text.insert(at, between);
+      }
+      writeText(dump, text + between);
+      sinp::dropLammpsDumpIndex(path);
+      molSys::PointCloud<molSys::Point<double>, double> cloud;
+      for (int frame = 1; frame <= 3; ++frame) {
+        INFO("frame " << frame);
+        cloud = sinp::readLammpsTrj(path, frame, cloud);
+        CHECK(isNamedFrame(cloud, frame, 20));
+      }
+      // There is no fourth one, and asking for it leaves the others in place.
+      cloud = sinp::readLammpsTrj(path, 4, cloud);
+      CHECK(cloud.nop == 0);
+      CHECK(sinp::nLammpsFrames(path) == 3);
+      cloud = sinp::readLammpsTrj(path, 3, cloud);
+      CHECK(isNamedFrame(cloud, 3, 20));
+    }
+  }
+  sinp::dropLammpsDumpIndex(path);
+  fs::remove_all(dir);
+}
+
 TEST_CASE("a dump replaced by one of the same size and time is read anew",
           "[seams_input]") {
   const auto dir = dseams_test::freshDir();
