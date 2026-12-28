@@ -276,31 +276,78 @@ Nucleation analysis reads ~q6bar~.
 
 * SOAP power spectra via rgdesc
 
-When built with ~-Dwith_rgdesc=enabled~ (~SEAMS_HAS_RGDESC=1~, resolved from
-pkg-config ~rgdesc~ or ~subprojects/rgdesc.wrap~), ~seams_soap_spectrum~ in
-=include/seams.h= evaluates periodic or open-boundary SOAP power spectra
-through ~rgdesc.hpp~ with species-resolved GTO radial channels and smooth
-cutoff windows. Query the output width by passing a null output buffer before
-filling the caller's contiguous ~double~ array.
+One C function, ~seams_soap_spectrum~ in =include/seams.h=, computes
+SOAP power spectra for both backends. Each atom has
+\((K(K + 1)/2)(l_{\max} + 1)\) entries in the order \((k, k', l)\) with
+\(k \le k'\) and \(l\) varying fastest. The backend sets \(K\) and the
+values, so spectra from the two backends do not compare. A call with
+~values == NULL~ writes the entries per atom to ~dim_out~; the second
+call fills a contiguous array of ~atoms * dim_out~ doubles, one row per
+atom. A shorter array is refused with ~SEAMS_ERR_RANGE~.
 
-The built-in C implementation uses one channel for all atom types and
-takes the radial Gaussian width from ~sigma~. It stores the upper
-triangle of the radial pairs, with harmonic degree varying fastest.
-For two radial functions and degree zero, the entries are ~(0,0)~,
-~(0,1)~ and ~(1,1)~. The C++ functions ~chill::soapSpectrum~ and
-~chill::soapSpectrumAll~ return the full square for compatibility
-with Python and Lua. Their radial width is the cutoff divided by the
-number of radial functions. The built-in engine applies ~SEAMS_SUM~
-separately to each real and imaginary coefficient across neighbours.
-~SEAMS_PRODUCT~ chooses the contraction over the magnetic components.
-The power spectrum only uses the real part of that product.
+In C++, ~System::soap(SoapOptions)~ in =seams.hpp= makes both calls and
+returns a ~Soap~ holding ~width~, ~values~, and ~jacobian~:
 
-For archived runs from the 2.19.0 tag, the built-in C function used
-the full square's first entries and a fixed radial width. With two
-radial functions it repeated ~(1,0)~ in place of ~(1,1)~. Recompute
-those C results with the corrected implementation. The Python and Lua
-interfaces expose the full square. The optional rgdesc backend has
-its own species channels and normalisation.
+#+begin_src cpp
+#include <array>
+#include <cstddef>
+#include <iostream>
+#include "seams.hpp"
+
+int main() {
+  const std::array<double, 9> xyz{1.0, 1.0, 1.0, 3.5, 1.0, 1.0, 1.0, 3.8, 1.0};
+  seams::System frame;
+  frame.set_ortho(xyz, 12.0, 12.0, 12.0);
+  const seams::Soap soap = frame.soap(
+      {.n_max = 6, .l_max = 4, .cutoff = 4.5, .sigma = 0.4});
+  // The first entry of each atom.
+  for (std::size_t row = 0; row < soap.values.size(); row += soap.width) {
+    std::cout << soap.values[row] << '\n';
+  }
+  return soap.width == 105 ? 0 : 1; // 6 * 7 / 2 pairs of channels, 5 degrees
+}
+#+end_src
+
+With ~-Dwith_rgdesc=enabled~ (~SEAMS_HAS_RGDESC=1~, off by default), the
+build links ~rgdesc~ 0.4.5 or later from pkg-config or
+=subprojects/rgdesc.wrap= and evaluates spectra through =rgdesc.hpp=.
+When the build takes ~rgdesc~ from =subprojects/rgdesc.wrap=, Cargo
+compiles it, which needs Rust 1.89 or later and the Cap'n Proto compiler
+(~capnp~). The repository's ~rgdesc~ pixi environment has both:
+~pixi run -e rgdesc meson setup build -Dwith_rgdesc=enabled~. Every atom
+type of the frame gets \(n_{\max}\) channels of its own, in ascending
+order of the types, so \(K\) is \(n_{\max}\) times the number of types.
+The radial functions are orthonormal Gaussian-type orbitals (GTO), and
+the density includes the centre itself. A cosine takes a neighbour's
+weight to zero over the last 0.5 Angstrom of the cutoff. Each entry
+carries the factor \(1/\sqrt{2l + 1}\), and an extra factor of
+\(\sqrt{2}\) when \(k < k'\). Every periodic image within the cutoff
+counts, including in a cell smaller than the cutoff and in a tilted
+cell; a frame whose cell has no volume is evaluated without images. The
+optional ~jacobian~ array holds ~atoms * dim_out * 3 * atoms~ doubles:
+entry ~v * 3 * atoms + 3 * i + a~ is the derivative of value ~v~ with
+respect to coordinate ~a~ of atom ~i~, per Angstrom.
+
+The default built-in backend uses \(K = n_{\max}\): one set of radial
+channels for all atom types. Its radial Gaussians have width ~sigma~,
+centres ~(k + 0.5) * cutoff / n_max~, and weights
+~exp(-((r - centre) / sigma)^2)~. For two radial functions and degree
+zero, the upper-triangle entries are ~(0,0)~, ~(0,1)~, and ~(1,1)~. The
+built-in backend needs a periodic cell and refuses a Jacobian request
+with ~SEAMS_ERR_ARG~. It applies ~SEAMS_SUM~ separately to each real and
+imaginary coefficient across neighbours, and ~SEAMS_PRODUCT~ selects the
+contraction over the magnetic components; the power spectrum uses only
+the real part of that product. The C++ functions ~chill::soapSpectrum~
+and ~chill::soapSpectrumAll~ return the full square for compatibility
+with Python and Lua, with radial width equal to the cutoff divided by
+the number of radial functions.
+
+For archived runs from the 2.19.0 tag, the built-in C function used the
+full square's first entries and a fixed radial width. With two radial
+functions it repeated ~(1,0)~ in place of ~(1,1)~. Recompute those C
+results with the corrected C function. The Python and Lua interfaces
+expose the full square. The optional rgdesc backend has its own species
+channels and normalisation.
 
 * Certified floating-point arithmetic via rgsafemath
 
