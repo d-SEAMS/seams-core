@@ -1425,6 +1425,17 @@ if get_option('with_cli') and get_option('with_tests')
     args: ['read', 'input/traj/exampleTraj.lammpstrj'],
     workdir: meson.project_source_root(),
     timeout: 60)
+  test(
+    'brine_front_program',
+    find_program('python3'),
+    args: [
+      files('tests/brine_front_program.py'),
+      brine_front_exe.full_path(),
+      seams_exe.full_path(),
+    ],
+    depends: [brine_front_exe, seams_exe],
+    workdir: meson.project_source_root(),
+    timeout: 120)
   test('seams_help', seams_exe, args: ['--help'])
   test('seams_version', seams_exe, args: ['--version'])
   test('seams_features', seams_exe, args: ['--features'])

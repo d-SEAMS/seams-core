@@ -92,15 +92,18 @@ void forEachLammpsFrame(
         int, molSys::PointCloud<molSys::Point<double>, double> &)> &fn,
     int nThreads = 0, int part = 0, int parts = 1);
 
-//! Function for reading in a specified frame (frame number and not timestep
-//! value)
 //! One id/type/x/y/z frame of the default oxygen selection: type 2 when
 //! any atom has that type, otherwise type 1. Returns false for any other
 //! column layout, leaving the cloud untouched by a successful read.
 bool readDefaultOxygen(const std::string &filename, int frame,
                        molSys::PointCloud<molSys::Point<double>, double> &yCloud);
 
-molSys::PointCloud<molSys::Point<double>, double>
+//! Frame targetFrame (1-based, a frame number and not a timestep) of a
+//! LAMMPS dump, every atom. The frame is built in the storage of yCloud and
+//! handed back as the result, so yCloud holds no atoms after the call:
+//! cloud = readLammpsTrj(path, frame, cloud) reuses the storage of cloud.
+//! The next two readers do the same.
+[[nodiscard]] molSys::PointCloud<molSys::Point<double>, double>
 readLammpsTrj(std::string filename, int targetFrame,
               molSys::PointCloud<molSys::Point<double>, double> &yCloud,
               bool isSlice = false,
@@ -111,7 +114,7 @@ readLammpsTrj(std::string filename, int targetFrame,
 //! LAMMPS type (the O in the name is historical). If isSlice is true,
 //! each kept point gets inSlice set; atoms outside the box stay in
 //! the cloud. nop is the type-filtered count.
-molSys::PointCloud<molSys::Point<double>, double> readLammpsTrjO(
+[[nodiscard]] molSys::PointCloud<molSys::Point<double>, double> readLammpsTrjO(
     std::string filename, int targetFrame,
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, int typeO,
     bool isSlice = false,
@@ -121,7 +124,7 @@ molSys::PointCloud<molSys::Point<double>, double> readLammpsTrjO(
 //! One LAMMPS dump frame, one atom type, dropping atoms outside the
 //! slice when isSlice is true. nop is the kept count. An axis with
 //! lo == hi is unconstrained.
-molSys::PointCloud<molSys::Point<double>, double> readLammpsTrjreduced(
+[[nodiscard]] molSys::PointCloud<molSys::Point<double>, double> readLammpsTrjreduced(
     std::string filename, int targetFrame,
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, int typeI,
     bool isSlice = false,
