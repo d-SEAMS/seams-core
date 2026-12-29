@@ -1676,8 +1676,10 @@ TEST_CASE("a signal during the index is retried and a short read stops",
   std::atomic<bool> go{true};
   std::thread shrinker([&] {
     while (go.load()) {
-      ::truncate(path.c_str(), 0);
-      writeDumpLines(dump, 40, 40);
+      // The alarm can interrupt the call; the next round empties the file then.
+      if (::truncate(path.c_str(), 0) == 0) {
+        writeDumpLines(dump, 40, 40);
+      }
     }
   });
   int frames = -1;
@@ -2527,7 +2529,7 @@ TEST_CASE("a short lammps dump names the missing atoms", "[seams_input]") {
   }
   try {
     molSys::PointCloud<molSys::Point<double>, double> cloud;
-    sinp::readLammpsTrj(path.string(), 1, cloud);
+    (void)sinp::readLammpsTrj(path.string(), 1, cloud);
     FAIL("a short dump must not come back as a frame");
   } catch (const std::runtime_error &err) {
     REQUIRE(std::string(err.what()) ==

@@ -158,8 +158,10 @@ int ring::prismAnalysis(
     ring::deformedPrismTypes(atomState, atomTypes, maxDepth);
   } // reassign prism block types for deformed prisms
 
-  // Get rid of translations along the axial dimension
-  ring::rmAxialTranslations(yCloud, atomID, firstFrame, currentFrame);
+  // Get rid of translations along the axial dimension. A frame that lacks the
+  // atom of the first frame is written where it stands; the function has
+  // reported it on standard error.
+  static_cast<void>(ring::rmAxialTranslations(yCloud, atomID, firstFrame, currentFrame));
 
   // Write out dump files with the RMSD per atom for the shape-matching
   // criterion

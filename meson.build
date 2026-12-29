@@ -97,8 +97,6 @@ if cpp_id == 'gcc' or cpp_id == 'clang'
               '-Werror=shorten-64-to-32', '-Werror=shadow',
               '-Werror=unknown-attributes']
   endif
-  # Suppress [[nodiscard]] warnings from legacy callers
-  _args += ['-Wno-unused-result']
 endif
 
 # A non-atomic arc update races when a test uses more than one thread.

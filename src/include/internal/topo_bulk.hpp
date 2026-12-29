@@ -356,12 +356,12 @@ bool notNeighboursOfRing(const std::vector<std::vector<int>> &nList,
                          const std::vector<int> &ring);
 
 //! Finds the prismatic rings from basal rings iring and jring
-[[nodiscard]] int findPrismatic(const std::vector<std::vector<int>> &rings, std::vector<int> &listHC,
+int findPrismatic(const std::vector<std::vector<int>> &rings, std::vector<int> &listHC,
                   std::vector<strucType> &ringType, int iring, int jring,
                   std::vector<int> &prismaticRings);
 
 //! As findPrismatic, drawing candidate rings from the inverted index
-[[nodiscard]] int findPrismatic(const std::vector<std::vector<int>> &rings,
+int findPrismatic(const std::vector<std::vector<int>> &rings,
                                 std::vector<int> &listHC,
                                 std::vector<strucType> &ringType, int iring,
                                 int jring, std::vector<int> &prismaticRings,
@@ -369,12 +369,12 @@ bool notNeighboursOfRing(const std::vector<std::vector<int>> &nList,
 
 //! Assigns a type of enum class iceType, to every atom, using information from
 //! ringType, which has the information of every ring
-[[nodiscard]] int getAtomTypesTopoBulk(const std::vector<std::vector<int>> &rings,
+int getAtomTypesTopoBulk(const std::vector<std::vector<int>> &rings,
                          const std::vector<ring::strucType> &ringType,
                          std::vector<cage::iceType> &atomTypes);
 
 //! Determines the number of HCs, DDCs, Mixed rings, prismatic and basal rings
-[[nodiscard]] int getStrucNumbers(const std::vector<ring::strucType> &ringType,
+int getStrucNumbers(const std::vector<ring::strucType> &ringType,
                     const std::vector<cage::Cage> &cageList, int &numHC, int &numDDC,
                     int &mixedRings, int &prismaticRings, int &basalRings);
 
@@ -415,7 +415,7 @@ struct PackParts {
 namespace prism3 {
 
 //! Find out which rings are prisms.
-[[nodiscard]] int findBulkPrisms(const std::vector<std::vector<int>> &rings,
+int findBulkPrisms(const std::vector<std::vector<int>> &rings,
                    std::vector<ring::strucType> &ringType,
                    const std::vector<std::vector<int>> &nList,
                    molSys::PointCloud<molSys::Point<double>, double> &yCloud,

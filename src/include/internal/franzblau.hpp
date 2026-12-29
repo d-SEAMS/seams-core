@@ -262,7 +262,7 @@ void removeNonSPrings(Graph &fullGraph);
               int depth, int root = -1);
 
 //! Calculates the shortest path
-[[nodiscard]] int shortestPath(Graph &fullGraph, int v, int goal, std::vector<int> &path,
+int shortestPath(Graph &fullGraph, int v, int goal, std::vector<int> &path,
                  std::vector<int> &visited, int maxDepth, int depth = 1);
 
 //! Function for clearing vectors in Graph after multiple usage

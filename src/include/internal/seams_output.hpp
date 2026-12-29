@@ -63,14 +63,14 @@ namespace sout {
 
 //! Function for printing out the number of prism blocks, with or without
 //! slices. Be careful when using slices!
-[[nodiscard]] int writePrismNum(std::string path, const std::vector<int> &nPrisms,
+int writePrismNum(std::string path, const std::vector<int> &nPrisms,
                   const std::vector<int> &nDefPrisms,
                   const std::vector<double> &heightPercent, int maxDepth,
                   int currentFrame, int firstFrame);
 
 //! Function for printing out the coverage area and the number of rings of each
 //! type
-[[nodiscard]] int writeRingNum(std::string path, int currentFrame, const std::vector<int> &nRings,
+int writeRingNum(std::string path, int currentFrame, const std::vector<int> &nRings,
                  const std::vector<double> &coverageAreaXY,
                  const std::vector<double> &coverageAreaXZ,
                  const std::vector<double> &coverageAreaYZ, int maxDepth,
@@ -78,16 +78,16 @@ namespace sout {
 
 //! Function for printing out the number of rings of each
 //! type in a bulk system
-[[nodiscard]] int writeRingNumBulk(std::string path, int currentFrame, const std::vector<int> &nRings, int maxDepth,
+int writeRingNumBulk(std::string path, int currentFrame, const std::vector<int> &nRings, int maxDepth,
                  int firstFrame);
 
 //! Function for printing out the RDF, given the filename
-[[nodiscard]] int printRDF(std::string fileName, std::vector<double> &rdfValues,
+int printRDF(std::string fileName, std::vector<double> &rdfValues,
              double binwidth, int nbin);
 
 //! Function for printing out the number of DDCs, HCs, mixed rings, basal and
 //! prismatic rings
-[[nodiscard]] int writeTopoBulkData(std::string path, int currentFrame, int numHC, int numDDC,
+int writeTopoBulkData(std::string path, int currentFrame, int numHC, int numDDC,
                       int mixedRings, int basalRings, int prismaticRings,
                       int firstFrame);
 
@@ -97,17 +97,17 @@ namespace sout {
                 const molSys::PointCloud<molSys::Point<double>, double> &yCloud);
 
 //! Function for writing out cluster statistics
-[[nodiscard]] int writeClusterStats(std::string path, int currentFrame, int largestCluster,
+int writeClusterStats(std::string path, int currentFrame, int largestCluster,
                       int numOfClusters, int smallestCluster,
                       double avgClusterSize, int firstFrame);
 
 //! Function for printing out the molecule IDs present in the slice (compatible with
 //! the LAMMPS group command
-[[nodiscard]] int writeMoleculeIDsInSlice(std::string path, const molSys::PointCloud<molSys::Point<double>, double> &yCloud);
+int writeMoleculeIDsInSlice(std::string path, const molSys::PointCloud<molSys::Point<double>, double> &yCloud);
 
 //! Function for printing out the molecule IDs present in the slice (compatible with
 //! the OVITO Expression Select command
-[[nodiscard]] int writeMoleculeIDsExpressionSelectOVITO(std::string path, const molSys::PointCloud<molSys::Point<double>, double> &yCloud);
+int writeMoleculeIDsExpressionSelectOVITO(std::string path, const molSys::PointCloud<molSys::Point<double>, double> &yCloud);
 
 //! Write a data file for rings
 [[nodiscard]] int writeLAMMPSdata(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
@@ -116,7 +116,7 @@ namespace sout {
                     std::string filename = "system-rings.data");
 
 //! Write out a LAMMPS dump file containing the RMSD per atom
-[[nodiscard]] int writeLAMMPSdumpINT(
+int writeLAMMPSdumpINT(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<double> &rmsdPerAtom, const std::vector<int> &atomTypes, int maxDepth,
     std::string path);
@@ -127,26 +127,26 @@ namespace sout {
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, std::string path);
 
 //! Write out a LAMMPS dump file containing the RMSD per atom for bulk ice
-[[nodiscard]] int writeLAMMPSdumpCages(
+int writeLAMMPSdumpCages(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<double> &rmsdPerAtom, const std::vector<int> &atomTypes,
     std::string path, int firstFrame);
 
 //! Write a data file for prisms of every type
-[[nodiscard]] int writeLAMMPSdataAllPrisms(
+int writeLAMMPSdataAllPrisms(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &nList, const std::vector<int> &atomTypes,
     int maxDepth, std::string path, bool doShapeMatching = false);
 
 //! Write a data file for rings of every type for a monolayer
-[[nodiscard]] int writeLAMMPSdataAllRings(
+int writeLAMMPSdataAllRings(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &nList, const std::vector<int> &atomTypes,
     int maxDepth, std::string path, bool isMonolayer = true);
 
 //! Write a data file for a particular frame, writing out topological bulk ice
 //! structures (DDCs/HCs)
-[[nodiscard]] int writeLAMMPSdataTopoBulk(
+int writeLAMMPSdataTopoBulk(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &nList, const std::vector<cage::iceType> &atomTypes,
     std::string path, bool bondsBetweenDummy = false);
@@ -207,7 +207,7 @@ namespace sout {
                  int largestIceCluster = 0);
 
 //! Function for writing out the XYZ files for each cluster
-[[nodiscard]] int writeXYZcluster(std::string path,
+int writeXYZcluster(std::string path,
                     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                     const std::vector<int> &atoms, int clusterID, cage::cageType type);
 } // namespace sout

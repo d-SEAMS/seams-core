@@ -402,8 +402,8 @@ TEST_CASE("changeHexCageOrder fills Eigen matrix for HC matching",
   auto basal2 = rings[static_cast<std::size_t>(cageList[0].rings[1])];
 
   std::vector<int> matchedBasal1, matchedBasal2;
-  pntToPnt::relOrderHC(cloud, basal1, basal2, nList, matchedBasal1,
-                        matchedBasal2);
+  REQUIRE(pntToPnt::relOrderHC(cloud, basal1, basal2, nList, matchedBasal1,
+                               matchedBasal2) == 0);
 
   auto pts = pntToPnt::changeHexCageOrder(cloud, matchedBasal1, matchedBasal2, 0);
   // HC has 12 atoms

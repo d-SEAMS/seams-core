@@ -713,7 +713,7 @@ std::vector<std::pair<int, int>> mutualNearestUnlike(
     int typeJ);
 
 //! Erases memory for a vector of vectors for the neighbour list
-[[nodiscard]] int clearNeighbourList(std::vector<std::vector<int>> &nList);
+int clearNeighbourList(std::vector<std::vector<int>> &nList);
 
 /** Bond graph for TUM. Chosen at runtime so the three published
  *  assignments can be compared on the same frames.
