@@ -66,7 +66,8 @@ seeded hexagonal 0 cubic 0 both 0 water 0~. ~--graph~ replaces
 seeded signature SPEC cages 0 atoms 0~.
 ~seams read~ on a missing LAMMPS dump or a LAMMPS type filter that
 selects zero atoms prints ~nop 0~ and returns 0. With ~--strict-input~,
-an empty frame exits with status 2.
+an empty frame exits with status 2, and so does a range with a frame that
+the file does not have.
 A missing, empty, or unreadable ~.pdb~, ~.gro~, ~.dcd~, or ~.con~
 path, including a directory, makes the CLI throw ~cannot read PATH~
 and exit 2. A type filter that keeps no atoms in these formats has the
@@ -76,11 +77,11 @@ build without chemfiles throws ~chemfiles is not in this build~.
 ~sinp::nLammpsFrames~ is ~0~ when the file cannot be read.
 ~sinp::forEachLammpsFrame~ is a no-op when that count is ~0~, or
 when ~first > last~. The CLI prints the frames it ran, in the
-requested order. XYZ is one frame: a range that starts after frame 1
-prints nothing. chemfiles and readcon walk in order on one open
-file. An empty first requested frame makes the CLI throw
-~cannot read PATH~. A later frame past the end, or one without atoms,
-stops the walk. A later frame that cannot be read makes the CLI exit 2
+requested order. XYZ is one frame: any other one is empty, and a range
+that starts after frame 1 prints nothing. chemfiles and readcon walk in
+order on one open file. An empty first requested frame makes the CLI
+throw ~cannot read PATH~. A later frame past the end, or one without
+atoms, stops the walk. A later frame that cannot be read makes the CLI exit 2
 with ~cannot read frame N of PATH: REASON~; the frames before it are
 printed. A LAMMPS dump range prints the frames behind a broken one as
 well, then the reason, and exits 2.
@@ -235,7 +236,7 @@ file can be selected, for example ~python3 input/fetch.py mW_cubic.lammpstrj~.
 The committed ~*.fixture.lammpstrj~ files are small offline test inputs,
 not substitutes for benchmark or tutorial results.
 
-On one frame, omitted ~--type~ (the value 0) guesses the oxygens
+Omitted ~--type~ (the value 0) guesses the oxygens of a frame
 (~sinp::readDefaultOxygen~). They are the atoms whose ~element~ column
 names an oxygen: ~O~, ~OW~, ~OH~, or a type of the Universal Force
 Field such as ~O_3~, in upper or lower case. When no atom has such a
@@ -321,7 +322,8 @@ cell should use a LAMMPS dump or a ~Lattice=~ line.
 
 Each data line is ~symbol x y z~, or three numbers and no symbol.
 ~atomID~ and ~molID~ are the 1-based line order. The reader stops at
-the declared count. A header that is not an atom count throws
+the declared count, so a file of several frames gives its first one. A
+header that is not an atom count throws
 ~std::runtime_error("XYZ header is not an atom count.")~. A short
 frame throws ~std::runtime_error~ naming the expected and actual
 counts. A coordinate that is not a number throws

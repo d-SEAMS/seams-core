@@ -50,7 +50,8 @@ per output frame, with the fields ~schema~ (=dseams.cli/v1=), ~command~,
 ~frame~, ~status~, and ~text~. The ~text~ field is the command's text
 output, with JSON escapes for characters that need them.
 ~--strict-input~ returns 2 when a requested
-frame has no atoms; without it, empty input retains the legacy text output.
+frame has no atoms or is not in the file; without it, empty input retains
+the legacy text output.
 An MPI build appends a sentence to the ~--last~ help: under ~mpiexec~ the
 ranks share a dump's frames, each with ~--jobs~ workers, and ~SEAMS_MPI=0~
 keeps MPI off.
@@ -73,7 +74,7 @@ pairs | density-z | domains~. ~chill_plus~ is an accepted alias of
 | ~symmetry~ | space group, one shell overlay, and the ice-label tally | ~symmetry backend NAME~, then ~space-group NUMBER SYMBOL~, ~space-group off~, or ~space-group none~. A matching whole cell adds the overlay and ~point-group SYMBOL N~. One shell overlay, then ~shells LABEL N ... unmatched U~. IRA, SOFI, and spglib run only when that build linked them. No atoms or no box prints ~symmetry needs a frame and a box~ and exits 2 |
 | ~rings~ | primitive rings on the cutoff list. ~--max-ring N~ is the largest size (default 6). A value below 3 is read as 6 | ~nop N rings R~ then one ~SIZE COUNT~ line for each size that occurs |
 | ~prisms~ | perfect and imperfect prisms of size 3 to 6 on the mutual four-nearest graph | ~nop N~, then ~size S perfect P imperfect I~ for each size, then ~perfect P imperfect I~ |
-| ~cluster~ | largest connected component of the loaded atoms | ~nop N largest L subset S percolation P~ |
+| ~cluster~ | largest connected component of the atoms of one type, ~--type~ or that of the first atom. ~subset~ counts the atoms of the type, ~P = L / S~ | ~nop N largest L subset S percolation P~ |
 | ~cages~ | ice score on six-membered rings. The four counts are disjoint and sum to the water atoms: hexagonal only, cubic only, both, water | ~nop N graph KIND hexagonal IH cubic IC both B water W~ |
 | ~cages --signature SPEC~ | closed polyhedra whose ring-size census matches ~SPEC~; each vertex lies on at least three faces that close around it, V - E + F = 2, and rings that wind the periodic cell are left out | one line per signature, ~nop N graph KIND signature S cages C atoms A~. ~--incomplete~ adds ~incomplete K~. ~--guest-types~ adds ~guests G occupied O multiple M free F~, ~inside 1~ with ~--inside~, and ~occ K:N~ when the histogram is not empty. ~--shape~ adds ~shape N:GROUP~ |
 | ~fingerprint~ | topology keys of the bonded graph | ~nop N graph KIND hops H method M key K classes C rings 3:a 4:b ... top key=count ...~ |
@@ -246,7 +247,7 @@ passes ~true~ as the fifth argument of ~seededCageAffiliation~.
 
 | value | single frame (~load~) | ~--last~ range (~forEachLammpsFrame~) |
 |-------+------------------------+---------------------------------------|
-| ~0~ | LAMMPS: the oxygens by the names of an ~element~ column, else type 2, else type 1. chemfiles, readcon and XYZ: keep every atom | LAMMPS: every atom (~sinp::readLammpsTrj~). Classification uses ~cloud.pts[0].type~ |
+| ~0~ | LAMMPS: the oxygens by the names of an ~element~ column, else type 2, else type 1. chemfiles, readcon and XYZ: keep every atom | LAMMPS: the same atoms, for each frame. ~seams read~ keeps every atom (~sinp::readLammpsTrj~) |
 | ~I > 0~ | LAMMPS ~readLammpsTrjO~ / chemfiles filter ~I~. readcon and XYZ: keep every atom | LAMMPS ~readLammpsTrjO~ with that type. The CLI does not pass a coordinate slice. |
 
 The types of an XYZ file number its element symbols from 1 in the order
@@ -507,7 +508,8 @@ A range (~--last~ > ~--frame~) dispatches by suffix. LAMMPS dumps use
 ~sinp::forEachLammpsFrame~, with one handle per OpenMP worker and
 deterministic output order. A dump frame that cannot be read is left
 out: the CLI prints the others, then the reason on standard error, and
-exits 2. XYZ is a single-frame input and emits frame 1 at most.
+exits 2. XYZ is a single-frame input and emits frame 1 at most. Any
+other ~--frame~ is empty, like a frame that a dump does not have.
 Chemfiles and readcon inputs are read serially until the requested
 range or the first missing frame. The first requested frame of a
 ~.pdb~, ~.gro~, ~.dcd~, or ~.con~ range is an error when it is empty,
@@ -517,6 +519,11 @@ cannot be read ends the range: the CLI has printed the frames before
 it, writes ~cannot read frame N of PATH: REASON~ on standard error, and
 exits 2. ~--jobs 1~ is serial; non-LAMMPS readers do not use OpenMP
 workers.
+
+A range that asks for more frames than the file has prints the frames
+that are there and exits 0. With ~--strict-input~ it exits 2, and the
+first missing number prints ~input frame N contains no atoms~ in its
+place.
 
 A serial range carries rings and cage affiliation from one frame to the
 next: ~primitive::RingUpdater~ and ~ring::AffiliationUpdater~ recompute only

@@ -67,6 +67,9 @@ struct Domain {
   double percolation = 0.0; // largest/subset
 };
 
+//! The domain of the atoms in the mask. A row of nList holds atom IDs, not
+//! indices, as neighListO gives them: the atom itself first, then its
+//! neighbours. The rows stand in the order of the atoms of the cloud.
 [[nodiscard]] Domain
 largestDomain(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
               const std::vector<std::vector<int>> &nList,

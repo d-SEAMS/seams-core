@@ -72,12 +72,17 @@ same(["--frame", "1", "--last", "20", "cages", dump], 7)
 # read prints the frame it loaded, so a rank reading the wrong frame shows;
 # frame 0 starts at the first
 same(["--frame", "0", "--last", "20", "read", dump], 7)
+same(["--frame", "0", "--last", "2147483647", "read", dump], 7)
 # The CON reader stops at its first missing frame and stays on rank 0
 same(["--frame", "1", "--last", "8", "read", con], 2)
+same(["--frame", "1", "--last", "2147483647", "read", con], 2)
 same(["--frame", "3", "steinhardt", dump], 1)
 # Every frame fails, and each status comes back through the gather
 same(["--strict-input", "--type", "99", "--frame", "1", "--last", "7", "read",
       dump], 7, rc=2)
+# The first frame that is missing has a record of its own
+same(["--strict-input", "--frame", "1", "--last", "9", "read", dump], 8, rc=2)
+same(["--strict-input", "--frame", "1", "--last", "8", "read", con], 3, rc=2)
 same(["--frame", "1", "--last", "4", "read", dump], 4, extra={"FORCE_COLOR": "1"})
 
 # The fixture is seven complete, distinct source frames of 4096 atoms.
@@ -96,6 +101,8 @@ with tempfile.TemporaryDirectory() as tmp:
     note = "LAMMPS dump frame is truncated:"
     check("short frame errors once", serial.stderr.count(note) == 1 and
           mpi.stderr.count(note) == 1)
+    # Its own reason names a broken frame. It is not a missing one.
+    same(["--strict-input", "--frame", "1", "--last", "20", "read", short], 6, rc=2)
 
 with tempfile.TemporaryDirectory() as tmp:
     out = os.path.join(tmp, "cages.dump")

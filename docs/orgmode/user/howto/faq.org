@@ -66,7 +66,8 @@ non-empty value to force color on.
 
 Yes. ~--frame N~ is the first frame and ~--last M~ is the last.
 Both are 1-based, and ~--last~ is inclusive. On a LAMMPS dump, a
-~--last~ past the end of the file stops at the last frame.
+~--last~ past the end of the file stops at the last frame, and
+~--strict-input~ makes that an error.
 ~--jobs J~ is the OpenMP worker count for that dump. ~--jobs 1~ is
 serial. ~.xyz~, ~.pdb~, ~.gro~, ~.dcd~, and ~.con~ are read one
 frame at a time. ~seams --features~ prints whether OpenMP is on.

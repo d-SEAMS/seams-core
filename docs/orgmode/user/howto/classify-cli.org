@@ -82,7 +82,8 @@ A triclinic dump uses the stored tilt. See
 * Frame range
 
 Frames are 1-based. ~--last~ is inclusive. On a LAMMPS dump, a
-~--last~ past the end of the file stops at the last frame.
+~--last~ past the end of the file stops at the last frame, and
+~--strict-input~ makes that an error.
 ~--jobs~ is the OpenMP worker count for that dump. ~--jobs 1~ is
 serial. ~mW_cubic.lammpstrj~ has 11 frames.
 
