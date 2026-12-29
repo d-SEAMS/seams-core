@@ -625,6 +625,14 @@ def surface(work):
         if result.returncode != 2:
             sys.stderr.write("bad exit " + " ".join(args) + " " + str(result.returncode) + "\n")
             failed = True
+    # A list of types is checked for every command, also for one that takes no
+    # types of this kind.
+    for option in ("--water-types", "--ion-types", "--guest-types"):
+        result = run(seams, [option, "1,x", "read", tip])
+        if result.returncode != 2 or "bad " + option + " '1,x'" not in _plain(result.stderr):
+            sys.stderr.write("took " + option + " 1,x: exit " + str(result.returncode) + "\n"
+                             + result.stderr)
+            failed = True
     for args in bad:
         result = run(seams, args)
         if result.returncode == 0:

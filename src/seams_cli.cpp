@@ -615,6 +615,27 @@ int typeOf(const Cloud &cloud, int requested) {
   return cloud.pts[0].type;
 }
 
+//! The atom types of an option such as `--ion-types 3,4`. An empty entry is
+//! left out. Throws std::invalid_argument, with the name of the option, for an
+//! entry that is no type.
+std::vector<int> typeList(const std::string &text, const char *option) {
+  std::vector<int> types;
+  std::string entry;
+  std::istringstream in(text);
+  while (std::getline(in, entry, ',')) {
+    if (entry.empty()) {
+      continue;
+    }
+    try {
+      types.push_back(parseIntegral<int>(entry));
+    } catch (const ParsingException &) {
+      throw std::invalid_argument("bad " + std::string(option) + " '" + text +
+                                  "' (want types such as 3,4)");
+    }
+  }
+  return types;
+}
+
 bool isWaterType(int type, const std::vector<int> &waterTypes) {
   if (waterTypes.empty()) {
     return true;
@@ -2851,14 +2872,15 @@ int main(int argc, char *argv[]) {
     return 2;
   }
   std::vector<int> waterTypes;
-  {
-    std::string tok;
-    std::istringstream in(waterTypesFlag);
-    while (std::getline(in, tok, ',')) {
-      if (!tok.empty()) {
-        waterTypes.push_back(parseIntegral<int>(tok));
-      }
-    }
+  std::vector<int> ionTypes;
+  std::vector<int> guestTypes;
+  try {
+    waterTypes = typeList(waterTypesFlag, "--water-types");
+    ionTypes = typeList(ionTypesFlag, "--ion-types");
+    guestTypes = typeList(guestTypesFlag, "--guest-types");
+  } catch (...) {
+    std::cerr << colorizer.error(exceptionText()) << "\n";
+    return 2;
   }
   if (!molFlag.empty()) {
     const auto spec = trimView(molFlag);
@@ -2872,20 +2894,6 @@ int main(int argc, char *argv[]) {
       return 2;
     } else {
       molSet = true;
-    }
-  }
-  std::vector<int> ionTypes;
-  {
-    std::string tok;
-    std::istringstream in(ionTypesFlag);
-    while (std::getline(in, tok, ',')) {
-      if (!tok.empty()) {
-        try {
-          ionTypes.push_back(parseIntegral<int>(tok));
-        } catch (const ParsingException &) {
-          break;
-        }
-      }
     }
   }
   site::Kind domainKind = site::Kind::polar;
@@ -3009,14 +3017,6 @@ int main(int argc, char *argv[]) {
     }
     if (cmd == "cages") {
       try {
-        std::vector<int> guestTypes;
-        std::string tok;
-        std::istringstream in(guestTypesFlag);
-        while (std::getline(in, tok, ',')) {
-          if (!tok.empty()) {
-            guestTypes.push_back(parseIntegral<int>(tok));
-          }
-        }
         return cmdCages(os, carry, cloud, cutoff, typeI, k, graph, completeFlag,
                         signatureSpec, guestTypes, guestRadius, perAtomPath,
                         insideFlag, incompleteFlag, waterTypes, shapeFlag,
@@ -3037,15 +3037,7 @@ int main(int argc, char *argv[]) {
       }
     }
     if (cmd == "ions") {
-      std::vector<int> parsedIons;
-      std::string tok;
-      std::istringstream in(ionTypesFlag);
-      while (std::getline(in, tok, ',')) {
-        if (!tok.empty()) {
-          parsedIons.push_back(parseIntegral<int>(tok));
-        }
-      }
-      return cmdIons(os, carry, cloud, cutoff, typeI, k, completeFlag, parsedIons,
+      return cmdIons(os, carry, cloud, cutoff, typeI, k, completeFlag, ionTypes,
                      ionCutoff > 0.0 ? ionCutoff : cutoff, perAtomPath,
                      waterTypes);
     }
