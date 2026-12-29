@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <franzblau.hpp>
 #include <mol_sys.hpp>
@@ -9,8 +10,35 @@
 
 #include <Eigen/Dense>
 #include <cmath>
+#include <limits>
+#include <numeric>
 #include <vector>
 
+namespace {
+// Two regular rings of SIZE nodes, one above the other along the long axis of
+// the box. Every edge is 2.75; the lower ring holds the atoms 0 to SIZE - 1.
+molSys::PointCloud<molSys::Point<double>, double> standingPrism(int size) {
+  constexpr double kEdge = 2.75;
+  const double turn = 2.0 * std::acos(-1.0) / size;
+  const double radius = kEdge / (2.0 * std::sin(turn / 2.0));
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  cloud.box = {20.0, 20.0, 50.0};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  cloud.currentFrame = 1;
+  molSys::Point<double> pt;
+  pt.type = 1;
+  for (int i = 0; i < 2 * size; i++) {
+    pt.atomID = i;
+    pt.x = 10.0 + radius * std::cos(turn * (i % size));
+    pt.y = 10.0 + radius * std::sin(turn * (i % size));
+    pt.z = i < size ? 10.0 : 10.0 + kEdge;
+    cloud.pts.push_back(pt);
+    cloud.idIndexMap[i] = i;
+  }
+  cloud.nop = 2 * size;
+  return cloud;
+}
+} // namespace
 
 // -- updateRMSDRing tests --
 
@@ -145,6 +173,52 @@ TEST_CASE("matchPrismBlock on ideal tetragonal prism", "[shapeMatch]") {
 
   // An ideal prism should match itself (RMSD should be small)
   REQUIRE(isMatch == true);
+}
+
+TEST_CASE("a prism block that cannot be aligned is no match", "[shapeMatch]") {
+  // Rings of four are aligned once, rings of five from each of their nodes.
+  for (const int size : {4, 5}) {
+    CAPTURE(size);
+    auto cloud = standingPrism(size);
+    const auto nList =
+        nneigh::neighbourListByIndex(cloud, nneigh::neighListO(3.5, cloud, 1));
+    const auto refPoints = pntToPnt::getPointSetRefRing(size, 2);
+    std::vector<int> lower(static_cast<std::size_t>(size));
+    std::vector<int> upper(static_cast<std::size_t>(size));
+    std::iota(lower.begin(), lower.end(), 0);
+    std::iota(upper.begin(), upper.end(), size);
+    const std::vector<double> unset(static_cast<std::size_t>(2 * size), -1.0);
+
+    int begin = -1;
+    REQUIRE(match::matchPrismBlock(cloud, nList, refPoints, lower, upper, begin));
+    auto rmsd = unset;
+    REQUIRE(match::matchPrism(cloud, nList, refPoints, lower, upper, rmsd, false));
+    for (const double value : rmsd) {
+      REQUIRE_THAT(value, Catch::Matchers::WithinAbs(0.0, 1e-6));
+    }
+
+    // No ring can be aligned with a reference that lacks a coordinate.
+    auto broken = refPoints;
+    broken(0, 0) = std::numeric_limits<double>::quiet_NaN();
+    begin = -1;
+    CHECK_FALSE(match::matchPrismBlock(cloud, nList, broken, lower, upper, begin));
+    CHECK(begin == 0);
+    rmsd = unset;
+    CHECK_FALSE(match::matchPrism(cloud, nList, broken, lower, upper, rmsd, false));
+    CHECK(rmsd == unset);
+    CHECK_FALSE(match::matchUntetheredPrism(cloud, nList, broken, lower, upper, rmsd));
+    CHECK(rmsd == unset);
+    // A pair that is known to be a prism stays one, without an RMSD.
+    CHECK(match::matchPrism(cloud, nList, broken, lower, upper, rmsd, true));
+    CHECK(rmsd == unset);
+
+    // An atom that lacks a coordinate is refused before any alignment.
+    cloud.pts[static_cast<std::size_t>(size)].x =
+        std::numeric_limits<double>::quiet_NaN();
+    CHECK_THROWS_WITH(
+        match::matchPrismBlock(cloud, nList, refPoints, lower, upper, begin),
+        Catch::Matchers::ContainsSubstring("not finite"));
+  }
 }
 
 TEST_CASE("matchPrism returns false when basal ordering fails",

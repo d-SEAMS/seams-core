@@ -12,6 +12,7 @@
 #include <water_select.hpp>
 
 #include <array>
+#include <filesystem>
 #include <vector>
 
 // Helper: build a cloud with atoms at known positions and molecule IDs
@@ -281,4 +282,21 @@ TEST_CASE("printSliceGetEdgeMoleculesInRings runs without crash",
   // Should not crash; exercises the full pipeline
   ring::printSliceGetEdgeMoleculesInRings(tmpPath, rings, oCloud, yCloud, lo,
                                            hi, true);
+}
+
+TEST_CASE("printSliceGetEdgeMoleculesInRings takes a region without a molecule",
+          "[selection]") {
+  auto oCloud = makeRingSelectionCloud();
+  auto yCloud = makeRingSelectionCloud();
+  const auto place = dseams_test::freshDir();
+
+  ring::printSliceGetEdgeMoleculesInRings(place.string() + "/", {{0, 1, 2}}, oCloud, yCloud,
+                                          {12.0, 12.0, 12.0}, {15.0, 15.0, 15.0}, true);
+
+  for (const auto &point : yCloud.pts) {
+    CHECK_FALSE(point.inSlice);
+  }
+  CHECK(std::filesystem::exists(place / "selection/IDtextFiles/molID-1.dat"));
+  CHECK(std::filesystem::exists(place / "selection/IDovitoFiles/ovito-molIDSelect-1.dat"));
+  CHECK(std::filesystem::exists(place / "selection/dumpFiles/dump-1.lammpstrj"));
 }

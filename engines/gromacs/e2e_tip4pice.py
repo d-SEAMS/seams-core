@@ -10,9 +10,11 @@ mdrun -plumed loads libSeamsPlumed.so and SEAMS classifies the oxygens
 inside the MD loop; gmx-seams then also classifies the same steps and the
 two in-situ paths must agree. Either way the labels are checked against
 the CLI on the dumped frames, and the dumped oxygens against the .trr.
+Without --plumed, gmx-seams also has to stop at a dump that it cannot write.
 """
 
 import argparse
+import errno
 import os
 import re
 import shutil
@@ -104,6 +106,20 @@ def dump_positions(path):
     return frames
 
 
+def lost_dumps(analysis, work, env):
+    """A dump without a place, and one on a full device where there is one."""
+    cases = [("absent/frames.lammpstrj", errno.ENOENT)]
+    if os.path.exists("/dev/full"):
+        cases.append(("/dev/full", errno.ENOSPC))
+    for place, why in cases:
+        done = subprocess.run([*analysis, place], cwd=work, env=env, capture_output=True,
+                              text=True)
+        said = f"cannot write {place}: {os.strerror(why)}"
+        if done.returncode == 0 or said not in done.stderr:
+            sys.stderr.write(done.stdout + done.stderr)
+            sys.exit(f"gmx-seams ended with {done.returncode}, expected an error and {said!r}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("build")
@@ -182,8 +198,11 @@ def main():
         version = re.search(r"GROMACS version:\s*(\S+)", (work / "md.log").read_text())
 
         hook_dump = "hook.lammpstrj" if plugin is not None else "insitu.lammpstrj"
-        out = run([str(hook), "-quiet", "-s", "md.tpr", "-f", "md.trr", "-select", "name OW",
-                   "-dump", hook_dump], work, env, "gmx-seams")
+        analysis = [str(hook), "-quiet", "-s", "md.tpr", "-f", "md.trr", "-select", "name OW",
+                    "-dump"]
+        out = run([*analysis, hook_dump], work, env, "gmx-seams")
+        if plugin is None:
+            lost_dumps(analysis, work, env)
         if plugin is not None:
             # The PLUMED patch logs into md.log; GROMACS 2025 and later, which
             # link PLUMED themselves, write PLUMED.OUT.

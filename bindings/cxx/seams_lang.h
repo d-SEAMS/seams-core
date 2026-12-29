@@ -335,7 +335,8 @@ int seams_frame_rdf(const seams_frame *frame, double rmax, int nbins,
  * binwidth, at least 1. A binwidth that is not positive stands for 0.05
  * angstrom in both functions. @ingroup lang_more */
 int seams_frame_rdf2d_nbin(double cutoff, double binwidth);
-/** output_dir NULL skips the topoMonolayer/rdf.dat writer. @ingroup lang_more */
+/** output_dir NULL skips the topoMonolayer/rdf.dat writer. The call fails when
+ * that file could not be written. @ingroup lang_more */
 int seams_frame_rdf2d(seams_frame *frame, double cutoff, double binwidth,
                       const char *output_dir, double *r, double *g);
 
@@ -346,12 +347,15 @@ typedef struct seams_prism_row {
   int imperfect;
 } seams_prism_row;
 
-/** rows NULL asks for the row count in *n_rows (max_depth - 2). @ingroup lang_more */
+/** rows NULL asks for the row count in *n_rows (max_depth - 2). output_dir NULL
+ * writes no files. The call fails when a file below output_dir could not be
+ * written. @ingroup lang_more */
 int seams_frame_prisms(seams_frame *frame, double cutoff, int type,
                        int max_depth, const char *output_dir,
                        seams_prism_row *rows, int *n_rows);
 
-/** @brief seams_frame_monolayer. @ingroup lang_more */
+/** @brief seams_frame_monolayer. output_dir NULL writes no files. The call fails
+ * when a file below output_dir could not be written. @ingroup lang_more */
 int seams_frame_monolayer(seams_frame *frame, double cutoff, int type,
                           int max_depth, double sheet_area,
                           const char *output_dir, int *counts, int counts_len);

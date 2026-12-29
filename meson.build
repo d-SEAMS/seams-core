@@ -97,8 +97,6 @@ if cpp_id == 'gcc' or cpp_id == 'clang'
               '-Werror=shorten-64-to-32', '-Werror=shadow',
               '-Werror=unknown-attributes']
   endif
-  # Suppress [[nodiscard]] warnings from legacy callers
-  _args += ['-Wno-unused-result']
 endif
 
 # A non-atomic arc update races when a test uses more than one thread.
@@ -1425,10 +1423,34 @@ if get_option('with_cli') and get_option('with_tests')
     args: ['read', 'input/traj/exampleTraj.lammpstrj'],
     workdir: meson.project_source_root(),
     timeout: 60)
+  test(
+    'brine_front_program',
+    find_program('python3'),
+    args: [
+      files('tests/brine_front_program.py'),
+      brine_front_exe.full_path(),
+      seams_exe.full_path(),
+    ],
+    depends: [brine_front_exe, seams_exe],
+    workdir: meson.project_source_root(),
+    timeout: 120)
   test('seams_help', seams_exe, args: ['--help'])
   test('seams_version', seams_exe, args: ['--version'])
   test('seams_features', seams_exe, args: ['--features'])
   test('seams_print_config', seams_exe, args: ['--print-config'])
+  test(
+    'program_output',
+    find_program('python3'),
+    args: [
+      files('tests/program_output.py'),
+      seams_exe.full_path(),
+      brine_front_exe.full_path(),
+      science_front_exe.full_path(),
+      nucleation_pathway_exe.full_path(),
+    ],
+    depends: [seams_exe, brine_front_exe, science_front_exe, nucleation_pathway_exe],
+    workdir: meson.project_source_root(),
+    timeout: 300)
   # In-situ engine runs checked frame by frame against this CLI.
   subdir('engines/e2e')
 

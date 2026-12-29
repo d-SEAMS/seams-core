@@ -464,7 +464,7 @@ Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_lang_last_error() holds the detail.
+Errors: A non-zero code, also when a file below output_dir could not be written. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom; sheet_area in square angstrom
 
@@ -544,7 +544,7 @@ Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_lang_last_error() holds the detail.
+Errors: A non-zero code, also when a file below output_dir could not be written. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom
 
@@ -608,7 +608,7 @@ Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_lang_last_error() holds the detail.
+Errors: A non-zero code, also when a file below output_dir could not be written. seams_lang_last_error() holds the detail.
 
 Units: cutoff, binwidth, and r in angstrom; g is dimensionless
 

@@ -21,6 +21,7 @@
 #include <density.hpp>
 #include <edge_set.hpp>
 #include <rdf.hpp>
+#include <result_file.hpp>
 #include <seams_config.hpp>
 #include <seams_input.hpp>
 #include <site.hpp>
@@ -558,6 +559,18 @@ void emitResult(std::ostream &os, std::string_view format,
      << jsonEscape(text) << "\"}\n";
 }
 
+//! The exit status of a run that has printed its results. Standard output
+//! buffers, so a full disk behind `seams ... > FILE` can show no sooner than
+//! here.
+int delivered(int status) {
+  const std::string lost = seams::unwritten(std::cout, "standard output");
+  if (lost.empty()) {
+    return status;
+  }
+  std::cerr << colorizer.error(lost) << "\n";
+  return 2;
+}
+
 std::string exceptionText() {
   try {
     throw;
@@ -600,6 +613,27 @@ int typeOf(const Cloud &cloud, int requested) {
     return 1;
   }
   return cloud.pts[0].type;
+}
+
+//! The atom types of an option such as `--ion-types 3,4`. An empty entry is
+//! left out. Throws std::invalid_argument, with the name of the option, for an
+//! entry that is no type.
+std::vector<int> typeList(const std::string &text, const char *option) {
+  std::vector<int> types;
+  std::string entry;
+  std::istringstream in(text);
+  while (std::getline(in, entry, ',')) {
+    if (entry.empty()) {
+      continue;
+    }
+    try {
+      types.push_back(parseIntegral<int>(entry));
+    } catch (const ParsingException &) {
+      throw std::invalid_argument("bad " + std::string(option) + " '" + text +
+                                  "' (want types such as 3,4)");
+    }
+  }
+  return types;
 }
 
 bool isWaterType(int type, const std::vector<int> &waterTypes) {
@@ -1146,10 +1180,8 @@ void writePerAtomDump(const std::string &path, const Cloud &cloud, const std::st
   // --jobs workers append to one file; a frame block must not interleave.
   static std::mutex appendMu;
   std::lock_guard<std::mutex> lock(appendMu);
-  std::ofstream out(path, std::ios::app);
-  if (!out) {
-    throw std::runtime_error("cannot write per-atom dump " + path);
-  }
+  seams::ResultFile out("per-atom dump ");
+  out.open(path, std::ios::app);
   out << "ITEM: TIMESTEP\n" << cloud.currentFrame << "\n";
   out << "ITEM: NUMBER OF ATOMS\n" << cloud.nop << "\n";
   gen::writeDumpBoxBounds(out, cloud);
@@ -1160,6 +1192,7 @@ void writePerAtomDump(const std::string &path, const Cloud &cloud, const std::st
     out << pt.atomID << ' ' << pt.type << ' ' << pt.x << ' ' << pt.y << ' ' << pt.z << ' ' << v
         << '\n';
   }
+  out.close();
 }
 
 int cmdFingerprint(std::ostream &os, FrameCarry &carry, Cloud &cloud,
@@ -2233,7 +2266,7 @@ int main(int argc, char *argv[]) {
                  .handler([&]() {
                    std::cout << colorizer.heading("d-SEAMS") << "\n\n";
                    std::cout << parser.formatHelp(progname, colorizer);
-                   std::exit(EXIT_SUCCESS);
+                   std::exit(delivered(EXIT_SUCCESS));
                  }));
 
   parser.add(Option("--version", "-v")
@@ -2245,14 +2278,14 @@ int main(int argc, char *argv[]) {
 #else
                    std::cout << colorizer.progName("seams") << "\n";
 #endif
-                   std::exit(EXIT_SUCCESS);
+                   std::exit(delivered(EXIT_SUCCESS));
                  }));
 
   parser.add(Option("--features")
                  .help("Print compile-time backends")
                  .handler([&]() {
                    printFeatures(std::cout);
-                   std::exit(EXIT_SUCCESS);
+                   std::exit(delivered(EXIT_SUCCESS));
                  }));
 
   parser.add(Option("--no-cite")
@@ -2686,9 +2719,12 @@ int main(int argc, char *argv[]) {
               << "\n";
     return 2;
   }
+  // One rank of a launch prints the results
+  bool prints = true;
 #ifdef SEAMS_HAS_MPI
   // After parsing: --help, --version and --features leave through std::exit
   const FrameRanks ranks(&argc, &argv);
+  prints = ranks.rank == 0;
   if (ranks.active && environmentColorStatus() != ColorStatus::required) {
     // Open MPI gives ranks a terminal even when mpiexec's output is a file
     colorizer = {};
@@ -2742,7 +2778,7 @@ int main(int argc, char *argv[]) {
 
   if (printConfig) {
     seams::cfg::dump(cfg, std::cout);
-    return 0;
+    return prints ? delivered(0) : 0;
   }
 
   if (!typesFlag.empty()) {
@@ -2835,15 +2871,16 @@ int main(int argc, char *argv[]) {
     std::cerr << colorizer.error("domains needs --site") << "\n";
     return 2;
   }
-  std::vector<int> waterTypes;
-  {
-    std::string tok;
-    std::istringstream in(waterTypesFlag);
-    while (std::getline(in, tok, ',')) {
-      if (!tok.empty()) {
-        waterTypes.push_back(parseIntegral<int>(tok));
-      }
-    }
+  std::vector<int> askedTypes;
+  std::vector<int> ionTypes;
+  std::vector<int> guestTypes;
+  try {
+    askedTypes = typeList(waterTypesFlag, "--water-types");
+    ionTypes = typeList(ionTypesFlag, "--ion-types");
+    guestTypes = typeList(guestTypesFlag, "--guest-types");
+  } catch (...) {
+    std::cerr << colorizer.error(exceptionText()) << "\n";
+    return 2;
   }
   if (!molFlag.empty()) {
     const auto spec = trimView(molFlag);
@@ -2857,20 +2894,6 @@ int main(int argc, char *argv[]) {
       return 2;
     } else {
       molSet = true;
-    }
-  }
-  std::vector<int> ionTypes;
-  {
-    std::string tok;
-    std::istringstream in(ionTypesFlag);
-    while (std::getline(in, tok, ',')) {
-      if (!tok.empty()) {
-        try {
-          ionTypes.push_back(parseIntegral<int>(tok));
-        } catch (const ParsingException &) {
-          break;
-        }
-      }
     }
   }
   site::Kind domainKind = site::Kind::polar;
@@ -2891,6 +2914,9 @@ int main(int argc, char *argv[]) {
       return 2;
     }
     const bool scoring = scoringCommand(cmd);
+    // The types that bond in this frame. A selection of molecules replaces
+    // them, and a range calls this function from several threads.
+    std::vector<int> waterTypes = askedTypes;
     std::vector<water::IonSite> brineIons;
     if (scoring && cloud.nop > 0 &&
         (molSet || !waterTypes.empty() ||
@@ -2994,14 +3020,6 @@ int main(int argc, char *argv[]) {
     }
     if (cmd == "cages") {
       try {
-        std::vector<int> guestTypes;
-        std::string tok;
-        std::istringstream in(guestTypesFlag);
-        while (std::getline(in, tok, ',')) {
-          if (!tok.empty()) {
-            guestTypes.push_back(parseIntegral<int>(tok));
-          }
-        }
         return cmdCages(os, carry, cloud, cutoff, typeI, k, graph, completeFlag,
                         signatureSpec, guestTypes, guestRadius, perAtomPath,
                         insideFlag, incompleteFlag, waterTypes, shapeFlag,
@@ -3022,15 +3040,7 @@ int main(int argc, char *argv[]) {
       }
     }
     if (cmd == "ions") {
-      std::vector<int> parsedIons;
-      std::string tok;
-      std::istringstream in(ionTypesFlag);
-      while (std::getline(in, tok, ',')) {
-        if (!tok.empty()) {
-          parsedIons.push_back(parseIntegral<int>(tok));
-        }
-      }
-      return cmdIons(os, carry, cloud, cutoff, typeI, k, completeFlag, parsedIons,
+      return cmdIons(os, carry, cloud, cutoff, typeI, k, completeFlag, ionTypes,
                      ionCutoff > 0.0 ? ionCutoff : cutoff, perAtomPath,
                      waterTypes);
     }
@@ -3088,7 +3098,7 @@ int main(int argc, char *argv[]) {
   };
 
   const bool scoreGuess =
-      scoringCommand(cmd) && typeI <= 0 && waterTypes.empty() && !molSet &&
+      scoringCommand(cmd) && typeI <= 0 && askedTypes.empty() && !molSet &&
       frameSource(file) == FrameSource::dump;
   const bool rdfPair = (cmd == "rdf" || cmd == "cn") && typesSet;
   const bool loadAll =
@@ -3096,7 +3106,7 @@ int main(int argc, char *argv[]) {
       (cmd == "cn" && ionsFlag) ||
       (rdfPair && rdfTypeI != rdfTypeJ) ||
       (cmd == "density-z" && typeI <= 0) || cmd == "domains" ||
-      !waterTypes.empty() || molSet || scoreGuess;
+      !askedTypes.empty() || molSet || scoreGuess;
   int loadType = typeI;
   if (loadAll) {
     loadType = -1;
@@ -3127,17 +3137,19 @@ int main(int argc, char *argv[]) {
     }
 #endif
     Cloud cloud;
+    std::ostringstream line;
+    FrameCarry frameCarry(false);
+    int rc = 0;
     try {
       cloud = load(file, frame, loadType, loadOptions);
+      rc = runOne(line, frameCarry, cloud);
     } catch (...) {
       std::cerr << colorizer.error(exceptionText()) << "\n";
       return 2;
     }
-    std::ostringstream line;
-    FrameCarry frameCarry(false);
-    const int rc = runOne(line, frameCarry, cloud);
     emitResult(std::cout, outputFormat, cmd, cloud.currentFrame, rc,
                line.str());
+    rc = delivered(rc);
     if (rc == 0) {
       recordCmdCitation(cmd);
       seams::cite::emit_citations(std::cerr, {}, noCite);
@@ -3222,6 +3234,9 @@ int main(int argc, char *argv[]) {
     if (rc == 0 && outputStatus[i] != 0) {
       rc = outputStatus[i];
     }
+  }
+  if (prints) {
+    rc = delivered(rc);
   }
   if (!frameError.empty()) {
     return 2;

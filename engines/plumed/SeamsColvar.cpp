@@ -43,11 +43,13 @@
 #include "../triclinic_box.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace PLMD {
@@ -199,7 +201,8 @@ void SeamsCV::writeDump(const std::vector<double> &xyz, const double box9[9]) {
   }
   FILE *fp = std::fopen(dump_.c_str(), calls_ == 1 ? "w" : "a");
   if (fp == nullptr) {
-    error("cannot write DUMP file " + dump_);
+    error("cannot write DUMP file " + dump_ + ": " +
+          std::generic_category().message(errno));
   }
   const unsigned n = getNumberOfAtoms();
   const bool tilted = box9[6] != 0.0 || box9[7] != 0.0 || box9[8] != 0.0;
@@ -230,7 +233,12 @@ void SeamsCV::writeDump(const std::vector<double> &xyz, const double box9[9]) {
     }
     std::fputc('\n', fp);
   }
-  std::fclose(fp);
+  // A full disk can show no sooner than in fclose, which writes the last part.
+  const bool lost = std::ferror(fp) != 0;
+  if (std::fclose(fp) != 0 || lost) {
+    error("cannot write DUMP file " + dump_ + ": " +
+          std::generic_category().message(errno));
+  }
 }
 
 void SeamsCV::calculate() {

@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <bulkTUM.hpp>
 #include <cage.hpp>
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <fstream>
 #include <vector>
 
 // Read the mW cubic trajectory (single atom type, ideal for bulk ice analysis)
@@ -44,6 +46,18 @@ TEST_CASE("buildRefDDC reads DDC template from XYZ file", "[bulkTUM]") {
   // DDC has 14 atoms, 3 dimensions
   REQUIRE(refPnts.rows() == 14);
   REQUIRE(refPnts.cols() == 3);
+}
+
+TEST_CASE("a template without its cage is refused", "[bulkTUM]") {
+  const std::string one = dseams_test::freshFile("one.xyz").string();
+  std::ofstream(one) << "1\none atom\nO 1 2 3\n";
+
+  REQUIRE_THROWS_WITH(tum3::buildRefHC("../templates/ddc.xyz"),
+                      "no hexagonal cage in ../templates/ddc.xyz");
+  REQUIRE_THROWS_WITH(tum3::buildRefHC(one), "no hexagonal cage in " + one);
+  REQUIRE_THROWS_WITH(tum3::buildRefDDC("../templates/hc.xyz"),
+                      "no double-diamond cage in ../templates/hc.xyz");
+  REQUIRE_THROWS_WITH(tum3::buildRefDDC(one), "no double-diamond cage in " + one);
 }
 
 TEST_CASE("topoBulkCriteria finds cages in mW cubic ice", "[bulkTUM]") {
@@ -163,6 +177,41 @@ TEST_CASE("shapeMatchHC computes RMSD for a known HC cage", "[bulkTUM]") {
   REQUIRE(rmsd >= 0.0);
   // Quaternion should have 4 elements
   REQUIRE(quat.size() == 4);
+}
+
+TEST_CASE("a cage whose basal rings have no order keeps the unset RMSD", "[bulkTUM]") {
+  auto yCloud = sinp::readXYZ("../templates/hc.xyz");
+  auto nList = nneigh::neighListO(3.5, yCloud, 1);
+  nList = nneigh::neighbourListByIndex(yCloud, nList);
+  const auto rings = primitive::ringNetwork(nList, 6);
+  std::vector<ring::strucType> ringType(rings.size());
+  std::vector<cage::Cage> cageList;
+  ring::findHC(rings, ringType, nList, cageList);
+  REQUIRE(cageList.size() == 1);
+
+  // Take the bonds between the two basal rings away
+  const auto &first = rings[static_cast<std::size_t>(cageList[0].rings[0])];
+  const auto inFirst = [&first](int atom) {
+    return std::find(first.begin(), first.end(), atom) != first.end();
+  };
+  std::size_t taken = 0;
+  for (std::size_t atom = 0; atom < nList.size(); ++atom) {
+    auto &row = nList[atom];
+    const std::size_t before = row.size();
+    const bool side = inFirst(static_cast<int>(atom));
+    row.erase(std::remove_if(row.begin() + 1, row.end(),
+                             [&](int other) { return inFirst(other) != side; }),
+              row.end());
+    taken += before - row.size();
+  }
+  REQUIRE(taken == 6);
+
+  std::vector<double> quat = {1.0, 0.0, 0.0, 0.0};
+  double rmsd = 0.25;
+  REQUIRE(tum3::shapeMatchHC(yCloud, tum3::buildRefHC("../templates/hc.xyz"), cageList[0], rings,
+                             nList, quat, rmsd) == 0);
+  CHECK(rmsd == -1.0);
+  CHECK(quat.empty());
 }
 
 TEST_CASE("SEAMS_OFFLOAD TUM cage counts match host on mW cubic",

@@ -24,6 +24,7 @@
 #include <harmonic_arithmetic.hpp>
 #include <neighbours.hpp>
 #include <region_errors.hpp>
+#include <result_file.hpp>
 #include <team_run.hpp>
 #include <team_sizes.hpp>
 #include <thread_team.hpp>
@@ -1414,13 +1415,13 @@ chill::getIceType(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
 
   // --------------------
   // Create the directories if needed
-  sout::makePath(path);
+  seams::makeResultDirectory(path);
   std::string outputDirName = path + "bop";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   // --------------------
 
   // Print to file
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   outputFile.open(path + "bop/" + outputFileName, std::ios_base::app);
   // --------------------
   // Write out the comment line for the first frame
@@ -2759,11 +2760,11 @@ chill::getIceTypePlus(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
   assignIceTypePlus(yCloud, nList, isSlice, neighbourTest, ih, ic, interIce,
                     water, clath, interClath, total);
 
-  sout::makePath(path);
+  seams::makeResultDirectory(path);
   std::string outputDirName = path + "bop";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
 
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   outputFile.open(path + "bop/" + outputFileName, std::ios_base::app);
   if (yCloud.currentFrame == firstFrame) {
     outputFile << "Frame Ic Ih Interfacial Clath InterClath Water Total\n";
@@ -2946,12 +2947,12 @@ int chill::printIceType(
 
   // --------------------
   // Create the directories if needed
-  sout::makePath(path);
+  seams::makeResultDirectory(path);
   std::string outputDirName = path + "bop";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   // --------------------
   // Print to file
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   outputFile.open(path + "bop/" + outputFileName, std::ios_base::app);
   // --------------------
   // Write out the comment line

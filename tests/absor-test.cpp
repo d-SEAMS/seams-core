@@ -271,9 +271,9 @@ SCENARIO("Test the shape-matching of a perfect HC rotated by 30 degrees",
     // Get the re-ordered matched basal rings, ordered with respect to each
     // other
 
-    pntToPnt::relOrderHC(targetCloud, rings[static_cast<std::size_t>(iring)],
-                         rings[static_cast<std::size_t>(jring)], nList,
-                         matchedBasal1, matchedBasal2);
+    REQUIRE(pntToPnt::relOrderHC(targetCloud, rings[static_cast<std::size_t>(iring)],
+                                 rings[static_cast<std::size_t>(jring)], nList,
+                                 matchedBasal1, matchedBasal2) == 0);
     //
     // --------------------------
     // Now get the absolute orientation of the left (candidate/target) system
@@ -300,8 +300,8 @@ SCENARIO("Test the shape-matching of a perfect HC rotated by 30 degrees",
       targetPointSet = pntToPnt::changeHexCageOrder(targetCloud, matchedBasal1,
                                                     matchedBasal2, i);
       // Shape-matching
-      absor::hornAbsOrientation(refPnts, targetPointSet, currentQuat,
-                                currentRmsd, currentRmsdList, currentScale);
+      REQUIRE(absor::hornAbsOrientation(refPnts, targetPointSet, currentQuat, currentRmsd,
+                                        currentRmsdList, currentScale) == 0);
       if (i == 0) {
         quaternionRot = currentQuat;
         rmsd1 = currentRmsd;
@@ -324,8 +324,8 @@ SCENARIO("Test the shape-matching of a perfect HC rotated by 30 degrees",
     double selfScale;  // Scale for the reference set and itself
 
     // Shape-matching
-    absor::hornAbsOrientation(refPnts, refPnts, selfQuatRot, rmsd2,
-                              rmsdList2, selfScale);
+    REQUIRE(absor::hornAbsOrientation(refPnts, refPnts, selfQuatRot, rmsd2, rmsdList2,
+                                      selfScale) == 0);
 
     //
     double angDist = gen::angDistDegQuaternions(selfQuatRot, quaternionRot);
@@ -507,8 +507,8 @@ SCENARIO("Test the shape-matching of a perfect DDC rotated by 30 degrees",
       //
       targetPointSet = pntToPnt::changeDiaCageOrder(targetCloud, ddcOrder, i);
       // Shape-matching
-      absor::hornAbsOrientation(refPnts, targetPointSet, currentQuat,
-                                currentRmsd, currentRmsdList, currentScale);
+      REQUIRE(absor::hornAbsOrientation(refPnts, targetPointSet, currentQuat, currentRmsd,
+                                        currentRmsdList, currentScale) == 0);
       if (i == 0) {
         quaternionRot = currentQuat;
         rmsd1 = currentRmsd;
@@ -531,8 +531,8 @@ SCENARIO("Test the shape-matching of a perfect DDC rotated by 30 degrees",
     double selfScale;  // Scale for the reference set and itself
 
     // Shape-matching
-    absor::hornAbsOrientation(refPnts, refPnts, selfQuatRot, rmsd2,
-                              rmsdList2, selfScale);
+    REQUIRE(absor::hornAbsOrientation(refPnts, refPnts, selfQuatRot, rmsd2, rmsdList2,
+                                      selfScale) == 0);
 
     //
     double angDist = gen::angDistDegQuaternions(selfQuatRot, quaternionRot);

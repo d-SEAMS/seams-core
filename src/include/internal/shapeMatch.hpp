@@ -52,20 +52,22 @@ bool matchUntetheredPrism(
     std::vector<double> &rmsdPerAtom);
 
 //! Shape-matching for a pair of polygon basal rings, comparing with a complete
-//! prism block. Returns true if the pair of basal rings form a prism block.
+//! prism block. Returns true if the pair of basal rings form a prism block. A
+//! pair that cannot be aligned with the block, for example because refPoints
+//! holds a coordinate that is not a number, is no match.
 bool matchPrismBlock(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                      const std::vector<std::vector<int>> &nList,
                      const Eigen::MatrixXd &refPoints, std::vector<int> &basal1,
                      std::vector<int> &basal2, int &beginIndex);
 
 //! Update the per-particle RMSD for a prism block basal ring.
-[[nodiscard]] int updatePerAtomRMSDRing(const std::vector<int> &basalRing, int startingIndex,
+int updatePerAtomRMSDRing(const std::vector<int> &basalRing, int startingIndex,
                           const std::vector<double> &rmsdFromMatch,
                           std::vector<double> &rmsdPerAtom);
 
 //! Update the RMSD of each particle in a prism block basal ring with the RMSD
 //! of the ring.
-[[nodiscard]] int updateRMSDRing(const std::vector<int> &basalRing, int startingIndex,
+int updateRMSDRing(const std::vector<int> &basalRing, int startingIndex,
                    double rmsdVal, std::vector<double> &rmsdPerAtom);
 
 } // namespace match

@@ -614,7 +614,8 @@ Eigen::MatrixXd pntToPnt::getPointSetCage(ring::strucType type) {
 /**
  * @details Matches the order of the basal rings of an HC
  * or a potential HC. The goal is to find which elements are bonded to which and
- * the relative order
+ * the relative order. Two rings that no order matches are no HC: the function
+ * returns 1 and leaves both output vectors empty
  */
 int pntToPnt::relOrderHC(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
@@ -729,9 +730,10 @@ int pntToPnt::relOrderHC(
       }                                      // end of filling up tempBasal2
 
     }
-    //
+    // Neither order of basal2 fits basal1
     else {
-      // std::cerr << "not an HC\n";
+      matchedBasal1.clear();
+      matchedBasal2.clear();
       return 1;
     }
     //

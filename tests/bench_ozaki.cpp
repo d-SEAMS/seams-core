@@ -256,19 +256,19 @@ int main(int argc, char **argv) {
     seams::product::setMode(seams::product::Mode::Fp64);
     seams::product::setReduction(seams::product::Reduction::Left);
     emitKernel(file, 1, "steinhardt_q3_q12_fp64", time11([&] {
-                 chill::steinhardtQl(base, nList, 3);
-                 chill::steinhardtQl(base, nList, 12);
+                 (void)chill::steinhardtQl(base, nList, 3);
+                 (void)chill::steinhardtQl(base, nList, 12);
                }));
     seams::product::setReduction(seams::product::Reduction::Pairwise);
     emitKernel(file, 1, "steinhardt_q3_q12_pairwise", time11([&] {
-                 chill::steinhardtQl(base, nList, 3);
-                 chill::steinhardtQl(base, nList, 12);
+                 (void)chill::steinhardtQl(base, nList, 3);
+                 (void)chill::steinhardtQl(base, nList, 12);
                }));
     seams::product::setReduction(seams::product::Reduction::Left);
     seams::product::setMode(seams::product::Mode::OzakiI);
     emitKernel(file, 1, "steinhardt_q3_q12_ozaki1", time11([&] {
-                 chill::steinhardtQl(base, nList, 3);
-                 chill::steinhardtQl(base, nList, 12);
+                 (void)chill::steinhardtQl(base, nList, 3);
+                 (void)chill::steinhardtQl(base, nList, 12);
                }));
     seams::product::setMode(seams::product::Mode::Fp64);
     emitKernel(file, 1, "rdf", time11([&] { (void)rdf::partialRdf(base, typ, typ, 8.0, 80); }));

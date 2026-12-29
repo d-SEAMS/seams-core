@@ -33,7 +33,8 @@ mean Lechner-Dellago q6-bar, which has no derivatives. Neither runs CHILL+
 or the ring search, and neither has the other four components. `DUMP=file`
 appends one LAMMPS dump frame per call with the coordinates handed to
 d-SEAMS, in angstroms, the per-atom q6 or q6-bar, and under `MODE=all` the
-CHILL+ label. `seams chill-plus` reads that dump back.
+CHILL+ label. `seams chill-plus` reads that dump back. A frame that the file
+does not take ends the run with the path and the reason.
 
 The cell can have any orientation. When a does not point along x or b does
 not lie in the xy plane, `SEAMS` turns the cell and the atoms together until

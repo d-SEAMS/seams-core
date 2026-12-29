@@ -302,7 +302,7 @@ TEST_CASE("System rejects a negative axis other than -1 and a repeated type", "[
   profiles.axis = -7;
   profiles.r_max = 1.0;
   try {
-    sys.pore_profiles(profiles);
+    (void)sys.pore_profiles(profiles);
     FAIL("axis -7 was accepted");
   } catch (const seams::Error &error) {
     REQUIRE(error.code() == SEAMS_ERR_RANGE);
@@ -317,7 +317,7 @@ TEST_CASE("System rejects a negative axis other than -1 and a repeated type", "[
   same.framework = 2;
   same.cutoff = 3.0;
   try {
-    sys.host_guest(same);
+    (void)sys.host_guest(same);
     FAIL("a repeated guest and framework type was accepted");
   } catch (const seams::Error &error) {
     REQUIRE(error.code() == SEAMS_ERR_ARG);
@@ -692,7 +692,7 @@ TEST_CASE("a cell past binary64 distance precision is a typed range error", "[po
     sys.set_frame(*xyz[k], *boxes[k], *types[k]);
     bool ranged = false;
     try {
-      sys.contact_pairs("1=cationHead,2=anion");
+      (void)sys.contact_pairs("1=cationHead,2=anion");
     } catch (const seams::Error &error) {
       REQUIRE(error.code() == SEAMS_ERR_RANGE);
       ranged = true;
@@ -704,7 +704,7 @@ TEST_CASE("a cell past binary64 distance precision is a typed range error", "[po
     options.framework = 2;
     options.cutoff = 5.0;
     try {
-      sys.host_guest(options);
+      (void)sys.host_guest(options);
     } catch (const seams::Error &error) {
       REQUIRE(error.code() == SEAMS_ERR_RANGE);
       ranged = true;

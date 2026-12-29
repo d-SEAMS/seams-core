@@ -97,7 +97,8 @@ Eigen::MatrixXd fillPointSetPrismBlock(
 //! number of nodes in the ring
 Eigen::MatrixXd getPointSetCage(ring::strucType type);
 
-//! Matches the order of the basal rings of an HC or a potential HC
+//! Matches the order of the basal rings of an HC or a potential HC. Returns 1
+//! with both outputs empty for two rings that no order matches
 [[nodiscard]] int relOrderHC(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                const std::vector<int> &basal1, const std::vector<int> &basal2,
                const std::vector<std::vector<int>> &nList,

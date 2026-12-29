@@ -110,6 +110,21 @@ def _write_two_water(path):
         handle.write("\n".join(rows) + "\n")
 
 
+def _write_four_site(path):
+    # Two equal frames of two waters. The oxygen (type 2) and the charge site
+    # (type 3) stand once in a molecule each, so only --water-types tells which
+    # of them bonds.
+    rows = []
+    for step in (0, 1):
+        rows += ["ITEM: TIMESTEP", str(step), "ITEM: NUMBER OF ATOMS", "8",
+                 "ITEM: BOX BOUNDS pp pp pp", "0 20", "0 20", "0 20",
+                 "ITEM: ATOMS id mol type x y z",
+                 "1 1 2 5.0 10.0 10", "2 1 1 5.8 10.6 10", "3 1 1 4.2 10.6 10", "4 1 3 5.0 10.2 10",
+                 "5 2 2 8.0 10.0 10", "6 2 1 8.8 10.6 10", "7 2 1 7.2 10.6 10", "8 2 3 8.0 10.2 10"]
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(rows) + "\n")
+
+
 def _write_ions(path):
     with open(path, "w", encoding="ascii") as handle:
         handle.write(
@@ -332,6 +347,12 @@ def surface(work):
         if result.returncode != 0:
             sys.stderr.write("fail " + " ".join(args) + "\n" + result.stderr)
             failed = True
+    absent = os.path.join(work, "absent.lammpstrj")
+    missing = run(seams, ["--format", "json", "read", absent])
+    if (missing.returncode != 0 or not missing.stdout.startswith("{")
+            or missing.stdout.count("\n") != 1 or absent not in missing.stderr):
+        sys.stderr.write("missing dump in json\n" + missing.stdout + missing.stderr)
+        return 1
     bad = [
         ["nope", tip],
         ["chill-plus", tip, "--rule", "nope"],
@@ -625,6 +646,14 @@ def surface(work):
         if result.returncode != 2:
             sys.stderr.write("bad exit " + " ".join(args) + " " + str(result.returncode) + "\n")
             failed = True
+    # A list of types is checked for every command, also for one that takes no
+    # types of this kind.
+    for option in ("--water-types", "--ion-types", "--guest-types"):
+        result = run(seams, [option, "1,x", "read", tip])
+        if result.returncode != 2 or "bad " + option + " '1,x'" not in _plain(result.stderr):
+            sys.stderr.write("took " + option + " 1,x: exit " + str(result.returncode) + "\n"
+                             + result.stderr)
+            failed = True
     for args in bad:
         result = run(seams, args)
         if result.returncode == 0:
@@ -743,6 +772,17 @@ def surface(work):
             _shell(both_types.stdout) != 4.0 or _shell(one_type.stdout) != 2.0):
         sys.stderr.write("two water types\n" + both_types.stdout + both_types.stderr +
                          one_type.stdout + one_type.stderr)
+        return 1
+    four_site = os.path.join(work, "four-site.lammpstrj")
+    _write_four_site(four_site)
+    asked = ["--mol", "water", "--water-types", "2", "chill", four_site]
+    single = [run(seams, ["--frame", str(frame), *asked]) for frame in (1, 2)]
+    walked = run(seams, ["--frame", "1", "--last", "2", *asked])
+    if (any(one.returncode != 0 or "nop 2" not in _plain(one.stdout) for one in single)
+            or walked.returncode != 0
+            or walked.stdout != single[0].stdout + single[1].stdout):
+        sys.stderr.write("water types of each frame\n" + single[0].stdout + single[1].stdout
+                         + walked.stdout + walked.stderr)
         return 1
     ranged = run(seams, ["--frame", "1", "--last", "2", "read", cubic])
     if ranged.returncode != 0:

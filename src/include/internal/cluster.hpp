@@ -73,7 +73,7 @@ largestDomain(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
               const std::vector<bool> &mask);
 
 //! Finds the largest ice cluster
-[[nodiscard]] int largestIceCluster(
+int largestIceCluster(
     std::string path, molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     molSys::PointCloud<molSys::Point<double>, double> &iceCloud,
     const std::vector<std::vector<int>> &nList, std::vector<bool> &isIce,
@@ -82,7 +82,7 @@ largestDomain(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
 
 //! Get the linked list of a cluster, given by iceCloud, for a single cluster.
 //! Required for cluster re-centering
-[[nodiscard]] int singleClusterLinkedList(
+int singleClusterLinkedList(
     molSys::PointCloud<molSys::Point<double>, double> &iceCloud,
     const std::vector<std::vector<int>> &nList, std::vector<int> &linkedList);
 

@@ -643,7 +643,7 @@ std::vector<std::vector<int>> sinp::readBonds(std::string filename) {
   std::vector<int> id;             // Vector for the IDs in the ring
 
   if (!(gen::file_exists(filename))) {
-    std::cout << "Fatal Error: The bond file does not exist or you gave the "
+    std::cerr << "Fatal Error: The bond file does not exist or you gave the "
                  "wrong path.\n";
     // Throw exception?
     return bonds;
@@ -781,7 +781,7 @@ molSys::PointCloud<molSys::Point<double>, double> sinp::readXYZ(std::string file
   bool haveLattice = false;
 
   if (!(gen::file_exists(filename))) {
-    std::cout
+    std::cerr
         << "Fatal Error: The file does not exist or you gave the wrong path.\n";
     // Throw exception?
         throw std::runtime_error("Wrong filepath");
@@ -1512,21 +1512,21 @@ void loadLammpsFrame(
     std::array<double, 3> coordHigh) {
   yCloud = molSys::clearPointCloud(yCloud);
   if (!gen::file_exists(filename)) {
-    std::cout << "Fatal Error: " << filename
+    std::cerr << "Fatal Error: " << filename
               << " does not exist or you gave the wrong path.\n";
     yCloud.currentFrame = targetFrame;
     return;
   }
   auto sess = sessionFor(filename);
   if (sess == nullptr) {
-    std::cout << "Fatal Error: could not open " << filename << ".\n";
+    std::cerr << "Fatal Error: could not open " << filename << ".\n";
     yCloud.currentFrame = targetFrame;
     return;
   }
   std::unique_lock<std::mutex> lock(sess->mu, std::try_to_lock);
   if (lock.owns_lock()) {
     if (!sess->positionAt(targetFrame)) {
-      std::cout << "You entered a frame that doesn't exist.\n";
+      std::cerr << "You entered a frame that doesn't exist.\n";
       yCloud.currentFrame = targetFrame;
       return;
     }
@@ -1548,7 +1548,7 @@ void loadLammpsFrame(
   }
   CloneRead clone;
   if (!openCloneAt(filename, targetFrame, clone)) {
-    std::cout << "You entered a frame that doesn't exist.\n";
+    std::cerr << "You entered a frame that doesn't exist.\n";
     yCloud.currentFrame = targetFrame;
     return;
   }
@@ -1558,18 +1558,6 @@ void loadLammpsFrame(
 }
 } // namespace
 
-/**
- * @details  Function for reading in a lammps file. Reads in a specified frame
- *  (frame number and not timestep value).
- * @param[in] filename The name of the lammps trajectory file to be read in
- * @param[in] targetFrame The frame number whose information will be read in
- * @param[out] yCloud The outputted PointCloud
- * @param[in] isSlice This decides whether a slice will be created or not
- * @param[in] coordLow Contains the lower limits of the slice, if a slice is to
- *  be created
- * @param[in] coordHigh Contains the upper limits of the slice, if a slice is to
- *  be created
- */
 bool sinp::readDefaultOxygen(
     const std::string &filename, int frame,
     molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
@@ -1607,6 +1595,21 @@ bool sinp::readDefaultOxygen(
   return true;
 }
 
+/**
+ * @details  Function for reading in a lammps file. Reads in a specified frame
+ *  (frame number and not timestep value).
+ * @param[in] filename The name of the lammps trajectory file to be read in
+ * @param[in] targetFrame The frame number whose information will be read in
+ * @param[in,out] yCloud Storage for the frame. The result takes it over, so
+ *  yCloud holds no atoms after the call.
+ * @param[in] isSlice This decides whether a slice will be created or not
+ * @param[in] coordLow Contains the lower limits of the slice, if a slice is to
+ *  be created
+ * @param[in] coordHigh Contains the upper limits of the slice, if a slice is to
+ *  be created
+ * @return The frame, or an empty cloud with a message on standard error when
+ *  the file has no such frame
+ */
 molSys::PointCloud<molSys::Point<double>, double>
 sinp::readLammpsTrj(std::string filename, int targetFrame,
                     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
@@ -1623,12 +1626,15 @@ sinp::readLammpsTrj(std::string filename, int targetFrame,
  *  inSlice and does not drop atoms. nop is the type-filtered count.
  * @param[in] filename The name of the lammps trajectory file to be read in
  * @param[in] targetFrame The frame number whose information will be read in
- * @param[out] yCloud The outputted PointCloud
+ * @param[in,out] yCloud Storage for the frame. The result takes it over, so
+ *  yCloud holds no atoms after the call.
  * @param[in] typeO The LAMMPS type ID to keep
  * @param[in] isSlice If true, set inSlice from the box; do not drop
  * @param[in] coordLow Lower limits of the slice. An axis with lo == hi
  *  is unconstrained.
  * @param[in] coordHigh Upper limits of the slice
+ * @return The frame, or an empty cloud with a message on standard error when
+ *  the file has no such frame
  */
 molSys::PointCloud<molSys::Point<double>, double>
 sinp::readLammpsTrjO(std::string filename, int targetFrame,
@@ -1645,12 +1651,15 @@ sinp::readLammpsTrjO(std::string filename, int targetFrame,
  *  outside the slice when isSlice is true. nop is the kept count.
  * @param[in] filename The name of the lammps trajectory file to be read in
  * @param[in] targetFrame The frame number whose information will be read in
- * @param[out] yCloud The outputted PointCloud
+ * @param[in,out] yCloud Storage for the frame. The result takes it over, so
+ *  yCloud holds no atoms after the call.
  * @param[in] typeI The LAMMPS type ID to keep
  * @param[in] isSlice If true, drop atoms outside the box
  * @param[in] coordLow Lower limits of the slice. An axis with lo == hi
  *  is unconstrained.
  * @param[in] coordHigh Upper limits of the slice
+ * @return The frame, or an empty cloud with a message on standard error when
+ *  the file has no such frame
  */
 molSys::PointCloud<molSys::Point<double>, double> sinp::readLammpsTrjreduced(
     std::string filename, int targetFrame,

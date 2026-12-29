@@ -11,6 +11,7 @@
 #include <seams_output.hpp>
 #include <topo_bulk.hpp>
 
+#include <algorithm>
 #include <filesystem>
 
 #include "fresh_temp.hpp"
@@ -273,6 +274,43 @@ TEST_CASE("writeMoleculeIDsExpressionSelectOVITO writes OVITO selection",
       fs::exists(tmpPath + "selection/IDovitoFiles/ovito-molIDSelect-1.dat"));
 
   std::error_code _ec_; fs::remove_all(tmpPath, _ec_);
+}
+
+TEST_CASE("The writers of molecule IDs name each molecule of a slice", "[seams_output]") {
+  auto cloud = makeTestCloud(8);
+  const std::string place = dseams_test::freshDir().string() + "/";
+  auto written = [&](const std::string &file) {
+    std::ifstream in(place + "selection/" + file);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+  };
+  auto write = [&](const std::vector<int> &molecules) {
+    for (auto &point : cloud.pts) {
+      point.inSlice =
+          std::find(molecules.begin(), molecules.end(), point.molID) != molecules.end();
+    }
+    REQUIRE(sout::writeMoleculeIDsInSlice(place, cloud) == 0);
+    REQUIRE(sout::writeMoleculeIDsExpressionSelectOVITO(place, cloud) == 0);
+  };
+  const std::string group =
+      "# Molecule IDs in slice\n# LAMMPS command : group groupName molecule 100:10000 \n";
+  const std::string select = "# Molecule IDs in slice\n# OVITO Expression select command \n";
+
+  write({});
+  CHECK(written("IDtextFiles/molID-1.dat") == group);
+  CHECK(written("IDovitoFiles/ovito-molIDSelect-1.dat") == select);
+
+  write({3});
+  CHECK(written("IDtextFiles/molID-1.dat") == group + "3");
+  CHECK(written("IDovitoFiles/ovito-molIDSelect-1.dat") == select + "MoleculeIdentifier == 3");
+
+  write({1, 2, 3, 4, 6, 7});
+  CHECK(written("IDtextFiles/molID-1.dat") == group + "1:4 6 7");
+  CHECK(written("IDovitoFiles/ovito-molIDSelect-1.dat") ==
+        select + "MoleculeIdentifier == 1 || MoleculeIdentifier == 2 || "
+                 "MoleculeIdentifier == 3 || MoleculeIdentifier == 4 || "
+                 "MoleculeIdentifier == 6 || MoleculeIdentifier == 7");
 }
 
 // -- writeLAMMPSdumpSlice tests --
