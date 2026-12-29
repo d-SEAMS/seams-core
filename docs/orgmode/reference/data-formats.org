@@ -162,12 +162,22 @@ it stands.
 Required ~ITEM: ATOMS~ columns: ~type~, and one coordinate triple.
 The coordinate names follow LAMMPS ~ReaderNative~: ~x~ / ~y~ / ~z~
 if present, otherwise the first of ~xu~ / ~xs~ / ~xsu~ (and the ~y~
-and ~z~ analogues ~yu~ / ~ys~ / ~ysu~, ~zu~ / ~zs~ / ~zsu~). Extra
-columns are ignored.
+and ~z~ analogues ~yu~ / ~ys~ / ~ysu~, ~zu~ / ~zs~ / ~zsu~). A frame
+with atoms whose header lacks one of them is refused with the name of
+that column. The other columns can hold any text, such as the names of
+~element~, and are passed over.
 
 Optional columns: ~id~, ~mol~. A missing ~mol~ column copies
 ~atomID~ into ~molID~. A missing ~id~ column assigns ~atomID~ from
 1 in file order. Column 0 is used only when the header names it.
+
+An atom line without a number in one of these columns is left out, and
+so is one whose type, ~id~ or ~mol~ is no whole number. The reader says
+so on standard error, with the first such text:
+
+#+begin_src text
+Warning: frame 2 of run.dump: expected 750 atoms, read 749. The first line left out holds "five" in column y.
+#+end_src
 
 ~PointCloud.box~ is ~hi - lo~ per axis (the LAMMPS bound spans, not
 the lattice edge lengths). ~PointCloud.boxLow~ is the lower bound.

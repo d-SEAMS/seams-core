@@ -102,7 +102,10 @@ bool readDefaultOxygen(const std::string &filename, int frame,
 //! LAMMPS dump, every atom. The frame is built in the storage of yCloud and
 //! handed back as the result, so yCloud holds no atoms after the call:
 //! cloud = readLammpsTrj(path, frame, cloud) reuses the storage of cloud.
-//! The next two readers do the same.
+//! An atom line without a number in a column that the reader uses is left
+//! out, with a message on standard error. A frame with too few atom lines,
+//! or whose header names no type or no coordinate column, throws a
+//! std::runtime_error. The next two readers do the same.
 [[nodiscard]] molSys::PointCloud<molSys::Point<double>, double>
 readLammpsTrj(std::string filename, int targetFrame,
               molSys::PointCloud<molSys::Point<double>, double> &yCloud,

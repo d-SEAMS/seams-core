@@ -2165,6 +2165,177 @@ TEST_CASE("the atoms of a dump frame end at the next item", "[seams_input]") {
   fs::remove_all(dir);
 }
 
+namespace {
+
+// What stands in a column of atom line `row`. The ID and the coordinates are
+// those of frame 1 of writeNamedFrames.
+std::string inColumn(const std::string &name, int row) {
+  if (name == "id") {
+    return std::to_string(3 * row + 1);
+  }
+  if (name == "type") {
+    return std::to_string(1 + row % 2);
+  }
+  if (name == "mol") {
+    return "7";
+  }
+  if (name == "element") {
+    return row % 2 == 0 ? "O" : "2H";
+  }
+  if (name == "x") {
+    return "1";
+  }
+  if (name == "y") {
+    return std::to_string(row);
+  }
+  return name == "z" ? "0.5" : "-0.82";
+}
+
+// A frame with these columns. `atomLines` replaces its atom lines.
+std::string columnFrame(const std::string &columns, int atoms,
+                        const std::string &atomLines = "") {
+  std::string text = "ITEM: TIMESTEP\n1\nITEM: NUMBER OF ATOMS\n" + std::to_string(atoms) +
+                     "\nITEM: BOX BOUNDS pp pp pp\n0 1001\n0 1001\n0 1001\nITEM: ATOMS " +
+                     columns + " \n";
+  for (int row = 0; atomLines.empty() && row < atoms; ++row) {
+    std::istringstream names(columns);
+    for (std::string name; names >> name;) {
+      text += inColumn(name, row) + " ";
+    }
+    text += "\n";
+  }
+  return text + atomLines;
+}
+
+} // namespace
+
+TEST_CASE("a dump column keeps its place whatever stands in front of it", "[seams_input]") {
+  const auto dir = dseams_test::freshDir();
+  const auto dump = dir / "columns.lammpstrj";
+  const auto path = dump.string();
+  const int atoms = 20;
+  std::string wide = "id type";
+  for (int i = 0; i < 40; ++i) {
+    wide += " q";
+  }
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  for (const std::string &columns :
+       {std::string("id type element x y z"), std::string("id type element x y z q"),
+        std::string("id element type x y z q"), std::string("element id type x y z q"),
+        std::string("id mol type element x y z"), std::string("id type x y z element"),
+        std::string("x y z element type id"), wide + " x y z"}) {
+    INFO(columns);
+    writeText(dump, columnFrame(columns, atoms));
+    sinp::dropLammpsDumpIndex(path);
+    const auto said = saidBy([&] { cloud = sinp::readLammpsTrj(path, 1, cloud); });
+    CHECK(said == "");
+    REQUIRE(isNamedFrame(cloud, 1, atoms));
+    const bool mol = columns.find("mol") != std::string::npos;
+    for (int row = 0; row < atoms; ++row) {
+      const auto &pt = cloud.pts[static_cast<std::size_t>(row)];
+      CHECK(pt.type == 1 + row % 2);
+      CHECK(pt.molID == (mol ? 7 : pt.atomID));
+    }
+    cloud = sinp::readLammpsTrjO(path, 1, cloud, 2);
+    REQUIRE(cloud.nop == atoms / 2);
+    CHECK(cloud.pts[1].atomID == 10);
+    CHECK(cloud.pts[1].y == 3.0);
+  }
+
+  // Other ways to write a number: with its sign, and a type with a point.
+  for (const std::string row : {"+1 +1 +1.0 +0 +.5\n", "1 1.0 1 0 0.5\n"}) {
+    INFO(row);
+    writeText(dump, columnFrame("id type x y z", 1, row));
+    sinp::dropLammpsDumpIndex(path);
+    const auto said = saidBy([&] { cloud = sinp::readLammpsTrj(path, 1, cloud); });
+    CHECK(said == "");
+    REQUIRE(isNamedFrame(cloud, 1, 1));
+    CHECK(cloud.pts[0].type == 1);
+  }
+  sinp::dropLammpsDumpIndex(path);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("an atom line that lacks a number is left out and named", "[seams_input]") {
+  const auto dir = dseams_test::freshDir();
+  const auto dump = dir / "lines.lammpstrj";
+  const auto path = dump.string();
+  const std::string about = "Warning: frame 2 of " + path + ": ";
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  for (const bool mol : {false, true}) {
+    const std::string columns = mol ? "id type x y z mol" : "id type x y z";
+    const std::string behind = mol ? " 7\n" : "\n";
+    const std::vector<std::pair<std::string, std::string>> bad = {
+        {"4 1 1 five 0.5", "holds \"five\" in column y"},
+        {"4 1 1 1 0.5abc", "holds \"0.5abc\" in column z"},
+        {"4 O 1 1 0.5", "holds \"O\" in column type"},
+        {"4.5 1 1 1 0.5", "holds \"4.5\" in column id"},
+        {"3000000000 1 1 1 0.5", "holds \"3000000000\" in column id"},
+        {"4 " + std::string(60, 'a') + " 1 1 0.5",
+         "holds \"" + std::string(40, 'a') + "\" in column type"}};
+    for (const auto &[line, reason] : bad) {
+      INFO(columns << ", " << line);
+      writeText(dump, columnFrame(columns, 4) +
+                          columnFrame(columns, 4,
+                                      "1 1 1 0 0.5" + behind + line + behind + "7 1 1 2 0.5" +
+                                          behind + "10 1 1 3 0.5" + behind));
+      sinp::dropLammpsDumpIndex(path);
+      const std::string wanted =
+          about + "expected 4 atoms, read 3. The first line left out " + reason + ".\n";
+      CHECK(saidBy([&] { cloud = sinp::readLammpsTrj(path, 1, cloud); }) == "");
+      CHECK(isNamedFrame(cloud, 1, 4));
+      CHECK(saidBy([&] { cloud = sinp::readLammpsTrj(path, 2, cloud); }) == wanted);
+      REQUIRE(cloud.nop == 3);
+      CHECK(cloud.pts[1].atomID == 7);
+      CHECK(cloud.pts[1].y == 2.0);
+      CHECK(saidBy([&] { cloud = sinp::readLammpsTrjO(path, 2, cloud, 1); }) == wanted);
+      CHECK(cloud.nop == 3);
+    }
+
+    INFO(columns << ", a line that ends early");
+    writeText(dump, columnFrame(columns, 2) +
+                        columnFrame(columns, 2, "1 1 1 0 0.5" + behind + "4 1 1 1\n"));
+    sinp::dropLammpsDumpIndex(path);
+    CHECK(saidBy([&] { cloud = sinp::readLammpsTrj(path, 2, cloud); }) ==
+          about + "expected 2 atoms, read 1. The first line left out ends before column z.\n");
+    CHECK(cloud.nop == 1);
+
+    // The count is there, so a line behind the atoms takes nothing away.
+    writeText(dump, columnFrame(columns, 2) + columnFrame(columns, 2) + "# the end\n");
+    sinp::dropLammpsDumpIndex(path);
+    CHECK(saidBy([&] { cloud = sinp::readLammpsTrj(path, 2, cloud); }) == "");
+    CHECK(isNamedFrame(cloud, 1, 2));
+  }
+  sinp::dropLammpsDumpIndex(path);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("a dump that lacks a column of its atoms is refused by its name", "[seams_input]") {
+  const auto dir = dseams_test::freshDir();
+  const auto dump = dir / "lacks.lammpstrj";
+  const auto path = dump.string();
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  const std::vector<std::pair<std::string, std::string>> lacking = {
+      {"id element x y z", "type"}, {"id type y z", "x"}, {"id type x z", "y"},
+      {"id type x y", "z"}};
+  for (const auto &[columns, name] : lacking) {
+    INFO(columns);
+    const std::string reason =
+        "cannot read frame 1 of " + path + ": its ITEM: ATOMS line names no " + name + " column";
+    writeText(dump, columnFrame(columns, 4));
+    sinp::dropLammpsDumpIndex(path);
+    CHECK_THROWS_WITH(sinp::readLammpsTrj(path, 1, cloud), reason);
+    CHECK_THROWS_WITH(sinp::readLammpsTrjO(path, 1, cloud, 1), reason);
+    // A frame without atoms has nothing to read from them.
+    writeText(dump, columnFrame(columns, 0));
+    sinp::dropLammpsDumpIndex(path);
+    CHECK(saidBy([&] { cloud = sinp::readLammpsTrj(path, 1, cloud); }) == "");
+    CHECK(cloud.nop == 0);
+  }
+  sinp::dropLammpsDumpIndex(path);
+  fs::remove_all(dir);
+}
+
 TEST_CASE("a dump replaced by one of the same size and time is read anew",
           "[seams_input]") {
   const auto dir = dseams_test::freshDir();

@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <fstream>
 #include <generic.hpp>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <neighbours.hpp>
@@ -101,52 +102,73 @@ bool isLammpsItem(const std::string &line) {
   return line.size() >= 5 && line.compare(0, 5, "ITEM:") == 0;
 }
 
-// Locale-independent field scan. istringstream >> double copies the line
-// and walks a facet; from_chars is the C++17 path Lemire measured at
-// gigabyte-per-second scale on the same decimal grammar LAMMPS writes.
-constexpr int kMaxDumpFields = 32;
+// The numbers of a dump are scanned with from_chars, which knows no locale:
+// istringstream >> double copies the line and walks a facet. Returns the place
+// behind the number at p, or a null pointer.
+const char *scanNumber(const char *p, const char *end, int &value) {
+  const auto parsed = std::from_chars(p, end, value);
+  return parsed.ec == std::errc{} ? parsed.ptr : nullptr;
+}
 
+const char *scanNumber(const char *p, const char *end, double &value) {
+  // libc++ on the macOS 11 conda SDK deletes from_chars for a double, and that
+  // build keeps strtod.
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+  const auto parsed = std::from_chars(p, end, value);
+  return parsed.ec == std::errc{} ? parsed.ptr : nullptr;
+#else
+  char buf[64];
+  const auto n =
+      std::min<std::size_t>(static_cast<std::size_t>(end - p), sizeof(buf) - 1);
+  std::memcpy(buf, p, n);
+  buf[n] = '\0';
+  char *last = nullptr;
+  value = std::strtod(buf, &last);
+  return last == buf ? nullptr : p + (last - buf);
+#endif
+}
+
+// Blanks part the fields of a line.
+bool isBlank(char c) { return c == ' ' || c == '\t' || c == '\r'; }
+
+const char *nextField(const char *p, const char *end) {
+  return std::find_if_not(p, end, isBlank);
+}
+
+const char *fieldEnd(const char *p, const char *end) {
+  return std::find_if(p, end, isBlank);
+}
+
+// Reads the next field of a line when all of it is one number, and moves p
+// behind it.
+template <class Number>
+bool readNumber(const char *&p, const char *end, Number &value) {
+  const char *first = nextField(p, end);
+  // from_chars takes no plus sign, which a format of dump_modify can ask for.
+  if (end - first > 1 && first[0] == '+' &&
+      (first[1] == '.' || (first[1] >= '0' && first[1] <= '9'))) {
+    ++first;
+  }
+  const char *const last = scanNumber(first, end, value);
+  if (last == nullptr || (last != end && !isBlank(*last))) {
+    return false;
+  }
+  p = last;
+  return true;
+}
+
+// Up to `cap` numbers of a line. Words between them are passed over.
 int parseDumpFields(std::string_view line, double *out, int cap) {
   const char *p = line.data();
   const char *const end = p + line.size();
   int n = 0;
-  while (p < end && n < cap) {
-    while (p < end && (*p == ' ' || *p == '\t' || *p == '\r')) {
-      ++p;
+  while (n < cap && (p = nextField(p, end)) != end) {
+    if (const char *const last = scanNumber(p, end, out[n])) {
+      p = last;
+      ++n;
+    } else {
+      p = fieldEnd(p, end);
     }
-    if (p >= end) {
-      break;
-    }
-    double value = 0;
-    // from_chars(double) is the fast C-locale scan. libc++ on the macOS 11
-    // conda SDK deletes it, and that build keeps strtod.
-#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
-    const auto parsed = std::from_chars(p, end, value);
-    if (parsed.ec != std::errc{}) {
-      while (p < end && *p != ' ' && *p != '\t') {
-        ++p;
-      }
-      continue;
-    }
-    out[n++] = value;
-    p = parsed.ptr;
-#else
-    char buf[64];
-    const auto ntok = std::min<std::size_t>(static_cast<std::size_t>(end - p),
-                                            sizeof(buf) - 1);
-    std::memcpy(buf, p, ntok);
-    buf[ntok] = '\0';
-    char *endp = nullptr;
-    value = std::strtod(buf, &endp);
-    if (endp == buf) {
-      while (p < end && *p != ' ' && *p != '\t') {
-        ++p;
-      }
-      continue;
-    }
-    out[n++] = value;
-    p += (endp - buf);
-#endif
   }
   return n;
 }
@@ -541,6 +563,90 @@ void noteCoordColumn(int col, const std::string &tok, int &x, int &y,
     z = col;
   }
 }
+
+// The columns that the reader uses, by the names on an ITEM: ATOMS line. The
+// other ones may hold any text, such as the name of an element.
+class DumpColumns {
+public:
+  enum Use : std::size_t { Type, X, Y, Z, Id, Mol };
+  using Row = std::array<double, 6>;
+
+  // `words` are the words of the line, with ITEM: and ATOMS in front.
+  explicit DumpColumns(std::vector<std::string> words)
+      : names_(std::move(words)) {
+    names_.erase(names_.begin(), names_.begin() + 2);
+    for (std::size_t i = 0; i < names_.size(); ++i) {
+      const int col = static_cast<int>(i);
+      if (names_[i] == "type") {
+        column_[Type] = col;
+      } else if (names_[i] == "mol") {
+        column_[Mol] = col;
+      } else if (names_[i] == "id") {
+        column_[Id] = col;
+      } else {
+        noteCoordColumn(col, names_[i], column_[X], column_[Y], column_[Z]);
+      }
+    }
+    const int last = *std::max_element(column_.begin(), column_.end());
+    use_.assign(static_cast<std::size_t>(last + 1), kNone);
+    for (std::size_t use = 0; use < column_.size(); ++use) {
+      if (column_[use] != kNone) {
+        use_[static_cast<std::size_t>(column_[use])] = static_cast<int>(use);
+      }
+    }
+  }
+
+  bool has(Use use) const { return column_[use] != kNone; }
+
+  // The first column that an atom needs and the line does not name, or null.
+  const char *missing() const {
+    constexpr std::array<const char *, 4> needed = {"type", "x", "y", "z"};
+    for (std::size_t use = 0; use < needed.size(); ++use) {
+      if (column_[use] == kNone) {
+        return needed[use];
+      }
+    }
+    return nullptr;
+  }
+
+  // Reads the numbers of an atom line. Returns an empty text, or what keeps
+  // the line from being an atom.
+  std::string read(const std::string &line, Row &row) const {
+    const char *p = line.data();
+    const char *const end = p + line.size();
+    for (std::size_t col = 0; col < use_.size(); ++col) {
+      const char *const first = nextField(p, end);
+      if (use_[col] == kNone) {
+        p = fieldEnd(first, end);
+        continue;
+      }
+      const auto use = static_cast<std::size_t>(use_[col]);
+      const bool place = use == X || use == Y || use == Z;
+      if (readNumber(p, end, row[use]) && (place || isInt(row[use]))) {
+        continue;
+      }
+      if (first == end) {
+        return "ends before column " + names_[col];
+      }
+      const auto shown = std::min<std::ptrdiff_t>(fieldEnd(first, end) - first, 40);
+      return "holds \"" + std::string(first, first + shown) + "\" in column " + names_[col];
+    }
+    return {};
+  }
+
+private:
+  static constexpr int kNone = -1;
+
+  // An ID, a type and a molecule are whole numbers that an int holds.
+  static bool isInt(double value) {
+    return value == std::trunc(value) && value >= std::numeric_limits<int>::min() &&
+           value <= std::numeric_limits<int>::max();
+  }
+
+  std::vector<std::string> names_;
+  std::array<int, 6> column_ = {kNone, kNone, kNone, kNone, kNone, kNone}; // by use
+  std::vector<int> use_; // by column, up to the last one that is used
+};
 
 } // namespace
 
@@ -978,7 +1084,7 @@ bool dumpStillGrowing(int fd, const std::string &path, const struct stat &opened
 // Stop at the next ITEM: TIMESTEP and seek back so the live position sits
 // on that line, matching LAMMPS ReaderNative::read_time.
 void parseLammpsFrameBody(
-    std::istream &file, int fd, const std::string &path,
+    std::istream &file, int fd, const std::string &path, int frame,
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, int typeFilter,
     LammpsKeep keep, bool isSlice, std::array<double, 3> coordLow,
     std::array<double, 3> coordHigh) {
@@ -990,18 +1096,12 @@ void parseLammpsFrameBody(
   int nop = -1;
   bool readNOP = false;
   bool readBox = false;
-  bool readAtoms = false;
-  int xIndex = -1;
-  int yIndex = -1;
-  int zIndex = -1;
-  int typeIndex = -1;
-  int molIndex = -1;
-  int atomIndex = -1;
-  bool sawId = false;
-  bool sawMol = false;
-  int nextSyntheticId = 1;
   bool isTriclinic = false;
-  int nLines = 0;
+  std::optional<DumpColumns> columns; // while the atoms are read
+  std::string noColumn;               // what the atom lines need and do not have
+  int lines = 0;                      // atom lines that have it
+  int atoms = 0;                      // those with all their numbers, of any type
+  std::string leftOut;                // what is wrong with the first other one
   molSys::Point<double> iPoint;
 
   while (true) {
@@ -1022,7 +1122,7 @@ void parseLammpsFrameBody(
       tokens = gen::tokenizer(line);
       // The atoms end at an item of any kind: the time and the units of the
       // next frame stand in front of its ITEM: TIMESTEP.
-      readAtoms = false;
+      columns.reset();
     } else {
       tokens.clear();
     }
@@ -1054,8 +1154,8 @@ void parseLammpsFrameBody(
           }
         }
       } else {
-        double fields[kMaxDumpFields];
-        const int n = parseDumpFields(line, fields, kMaxDumpFields);
+        double fields[3];
+        const int n = parseDumpFields(line, fields, 3);
         if (n >= 2) {
           yCloud.box.push_back(fields[1] - fields[0]);
           yCloud.boxLow.push_back(fields[0]);
@@ -1066,54 +1166,43 @@ void parseLammpsFrameBody(
         }
       }
     }
-    if (readAtoms && !itemLine && typeIndex >= 0 && xIndex >= 0 &&
-        yIndex >= 0 && zIndex >= 0) {
-      if (line.find_first_not_of(" \t\r") != std::string::npos) {
-        nLines += 1;
+    if (columns && line.find_first_not_of(" \t\r") != std::string::npos) {
+      if (const char *const name = columns->missing()) {
+        noColumn = name;
+        continue;
       }
-      double fields[kMaxDumpFields];
-      const int n = parseDumpFields(line, fields, kMaxDumpFields);
-      int need = std::max({typeIndex, xIndex, yIndex, zIndex});
-      if (sawId) {
-        need = std::max(need, atomIndex);
+      lines += 1;
+      DumpColumns::Row row{};
+      const std::string wrong = columns->read(line, row);
+      if (!wrong.empty()) {
+        if (leftOut.empty()) {
+          leftOut = wrong;
+        }
+        continue;
       }
-      if (sawMol) {
-        need = std::max(need, molIndex);
-      }
-      // n is the field count, and need is a 0-based column, so the line
-      // must hold at least need + 1 fields.
-      if (n > need) {
-        iPoint.type = static_cast<int>(fields[typeIndex]);
-        // A dump with no id column cannot reuse the type column: every
-        // oxygen would share one ID and the last atom would win the map.
-        if (sawId) {
-          iPoint.atomID = static_cast<int>(fields[atomIndex]);
-        } else {
-          iPoint.atomID = nextSyntheticId++;
-        }
-        // mol in column 0 is a real column. A missing mol column used to
-        // be detected by molIndex staying 0, which overwrote that column.
-        if (sawMol) {
-          iPoint.molID = static_cast<int>(fields[molIndex]);
-        } else {
-          iPoint.molID = iPoint.atomID;
-        }
-        iPoint.x = fields[xIndex];
-        iPoint.y = fields[yIndex];
-        iPoint.z = fields[zIndex];
-        if (isSlice) {
-          iPoint.inSlice = sinp::atomInSlice(iPoint.x, iPoint.y, iPoint.z,
-                                             coordLow, coordHigh);
-          if (keep == LammpsKeep::TypeInSlice && !iPoint.inSlice) {
-            continue;
-          }
-        }
-        if (keep != LammpsKeep::All && iPoint.type != typeFilter) {
+      atoms += 1;
+      iPoint.type = static_cast<int>(row[DumpColumns::Type]);
+      // A dump with no id column cannot reuse the type column: every
+      // oxygen would share one ID and the last atom would win the map.
+      iPoint.atomID =
+          columns->has(DumpColumns::Id) ? static_cast<int>(row[DumpColumns::Id]) : atoms;
+      iPoint.molID = columns->has(DumpColumns::Mol) ? static_cast<int>(row[DumpColumns::Mol])
+                                                    : iPoint.atomID;
+      iPoint.x = row[DumpColumns::X];
+      iPoint.y = row[DumpColumns::Y];
+      iPoint.z = row[DumpColumns::Z];
+      if (isSlice) {
+        iPoint.inSlice = sinp::atomInSlice(iPoint.x, iPoint.y, iPoint.z,
+                                           coordLow, coordHigh);
+        if (keep == LammpsKeep::TypeInSlice && !iPoint.inSlice) {
           continue;
         }
-        yCloud.pts.push_back(iPoint);
-        mapAtomIdToIndex(yCloud);
       }
+      if (keep != LammpsKeep::All && iPoint.type != typeFilter) {
+        continue;
+      }
+      yCloud.pts.push_back(iPoint);
+      mapAtomIdToIndex(yCloud);
     }
 
     if (itemLine && tokens.size() > 1) {
@@ -1122,28 +1211,14 @@ void parseLammpsFrameBody(
       } else if (tokens[1] == "BOX") {
         readBox = true;
       } else if (tokens[1] == "ATOMS") {
-        readAtoms = true;
-        xIndex = yIndex = zIndex = typeIndex = -1;
-        molIndex = -1;
-        atomIndex = -1;
-        sawId = false;
-        sawMol = false;
-        nextSyntheticId = 1;
-        for (int i = 2; i < static_cast<int>(tokens.size()); i++) {
-          if (tokens[static_cast<std::size_t>(i)] == "type") {
-            typeIndex = i - 2;
-          } else if (tokens[static_cast<std::size_t>(i)] == "mol") {
-            molIndex = i - 2;
-            sawMol = true;
-          } else if (tokens[static_cast<std::size_t>(i)] == "id") {
-            atomIndex = i - 2;
-            sawId = true;
-          } else {
-            noteCoordColumn(i - 2, tokens[static_cast<std::size_t>(i)], xIndex, yIndex, zIndex);
-          }
-        }
+        columns.emplace(tokens);
       }
     }
+  }
+
+  if (nop != 0 && lines == 0 && !noColumn.empty()) {
+    throw std::runtime_error(
+        sinp::unreadFrame(frame, path, "its ITEM: ATOMS line names no " + noColumn + " column"));
   }
 
   // Fewer atom lines than the declared count is not a frame when the
@@ -1152,24 +1227,23 @@ void parseLammpsFrameBody(
   // read; that snapshot keeps the atoms it has.
   // A read error is the stream state (errno on the owned descriptor),
   // not a finished short file. A stable size and inode is a finished file.
-  if (nop >= 0 && nLines < nop && !streamReadFailed(file) &&
+  if (nop >= 0 && lines < nop && !streamReadFailed(file) &&
       !(haveOpened && dumpStillGrowing(fd, path, opened))) {
     throw std::runtime_error(
         "LAMMPS dump frame is truncated: expected " + std::to_string(nop) +
-        " atoms, read " + std::to_string(nLines) + ".");
+        " atoms, read " + std::to_string(lines) + ".");
   }
 
-  // A frame cut short (a dump still being written) keeps the atoms it has;
-  // the warning goes to stderr, which every rank of a frame split keeps
-  if (keep != LammpsKeep::All) {
-    yCloud.nop = static_cast<int>(yCloud.pts.size());
-  } else if (yCloud.pts.size() !=
-             static_cast<std::size_t>(yCloud.nop < 0 ? 0 : yCloud.nop)) {
-    // Reaching this else-if means the stored count and the atom vector
-    // disagree. A missing count leaves the stored nop at 0, so an empty
-    // vector never enters, and the warning condition is always true here.
-    std::cerr << "Atoms didn't get filled in properly.\n";
-    yCloud.nop = static_cast<int>(yCloud.pts.size());
+  // A frame cut short (a dump still being written) and one with a line that is
+  // no atom keep the atoms they have. The warning goes to stderr, which every
+  // rank of a frame split keeps, as one text, because threads write there too.
+  yCloud.nop = static_cast<int>(yCloud.pts.size());
+  if (nop >= 0 ? atoms != nop : atoms > 0 || !leftOut.empty()) {
+    std::cerr << "Warning: frame " + std::to_string(frame) + " of " + path + ": " +
+                     (nop >= 0 ? "expected " + std::to_string(nop) + " atoms"
+                               : std::string("no count of atoms in the header")) +
+                     ", read " + std::to_string(atoms) + "." +
+                     (leftOut.empty() ? "" : " The first line left out " + leftOut + ".") + "\n";
   }
 }
 
@@ -1201,51 +1275,6 @@ bool openCloneAt(const std::string &filename, int frame, CloneRead &out) {
     out.io.reset();
     return false;
   }
-  return true;
-}
-
-bool parseLooseDouble(const char *&p, const char *end, double &out) {
-  while (p < end && (*p == ' ' || *p == '\t')) {
-    ++p;
-  }
-  if (p >= end) {
-    return false;
-  }
-#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
-  const auto parsed = std::from_chars(p, end, out);
-  if (parsed.ec != std::errc{}) {
-    return false;
-  }
-  p = parsed.ptr;
-  return true;
-#else
-  char buf[64];
-  const auto ntok =
-      std::min<std::size_t>(static_cast<std::size_t>(end - p), sizeof(buf) - 1);
-  std::memcpy(buf, p, ntok);
-  buf[ntok] = '\0';
-  char *endp = nullptr;
-  out = std::strtod(buf, &endp);
-  if (endp == buf) {
-    return false;
-  }
-  p += endp - buf;
-  return true;
-#endif
-}
-
-bool parseLooseInt(const char *&p, const char *end, int &out) {
-  while (p < end && (*p == ' ' || *p == '\t')) {
-    ++p;
-  }
-  if (p >= end) {
-    return false;
-  }
-  const auto parsed = std::from_chars(p, end, out);
-  if (parsed.ec != std::errc{}) {
-    return false;
-  }
-  p = parsed.ptr;
   return true;
 }
 
@@ -1349,7 +1378,7 @@ bool parseIdTypeXyz(int fd, const std::string &filename, std::uint64_t frameAt,
   nextLine(s, e);
   int nop = 0;
   const char *np = s;
-  if (!parseLooseInt(np, e, nop) || !declaredAtomsOk(nop)) {
+  if (!readNumber(np, e, nop) || !declaredAtomsOk(nop)) {
     return false;
   }
   nextLine(s, e);
@@ -1365,7 +1394,7 @@ bool parseIdTypeXyz(int fd, const std::string &filename, std::uint64_t frameAt,
     const char *bp = s;
     double lo = 0;
     double hi = 0;
-    if (!parseLooseDouble(bp, e, lo) || !parseLooseDouble(bp, e, hi)) {
+    if (!readNumber(bp, e, lo) || !readNumber(bp, e, hi)) {
       return false;
     }
     low[axis] = lo;
@@ -1442,9 +1471,9 @@ bool parseIdTypeXyz(int fd, const std::string &filename, std::uint64_t frameAt,
         --ae;
       }
       Parsed row;
-      row.ok = parseLooseInt(ap, ae, row.id) && parseLooseInt(ap, ae, row.typ) &&
-                       parseLooseDouble(ap, ae, row.x) && parseLooseDouble(ap, ae, row.y) &&
-                       parseLooseDouble(ap, ae, row.z)
+      row.ok = readNumber(ap, ae, row.id) && readNumber(ap, ae, row.typ) &&
+                       readNumber(ap, ae, row.x) && readNumber(ap, ae, row.y) &&
+                       readNumber(ap, ae, row.z)
                    ? 1
                    : 0;
       parsed[static_cast<std::size_t>(i)] = row;
@@ -1500,9 +1529,6 @@ bool parseIdTypeXyz(int fd, const std::string &filename, std::uint64_t frameAt,
     yCloud.boxLow.clear();
     return false;
   }
-  if (keep == LammpsKeep::All && kept != nop) {
-    std::cerr << "Atoms didn't get filled in properly.\n";
-  }
   yCloud.nop = kept;
   nextAt = frameAt + behind;
   return true;
@@ -1544,8 +1570,8 @@ void loadLammpsFrame(
       yCloud.currentFrame = targetFrame;
       return;
     }
-    parseLammpsFrameBody(sess->stream(), sess->descriptor(), filename, yCloud,
-                         typeFilter, keep, isSlice, coordLow, coordHigh);
+    parseLammpsFrameBody(sess->stream(), sess->descriptor(), filename, targetFrame,
+                         yCloud, typeFilter, keep, isSlice, coordLow, coordHigh);
     yCloud.currentFrame = targetFrame;
     return;
   }
@@ -1555,8 +1581,8 @@ void loadLammpsFrame(
     yCloud.currentFrame = targetFrame;
     return;
   }
-  parseLammpsFrameBody(clone.io->stream(), clone.io->descriptor(), filename, yCloud,
-                       typeFilter, keep, isSlice, coordLow, coordHigh);
+  parseLammpsFrameBody(clone.io->stream(), clone.io->descriptor(), filename, targetFrame,
+                       yCloud, typeFilter, keep, isSlice, coordLow, coordHigh);
   yCloud.currentFrame = targetFrame;
 }
 } // namespace
