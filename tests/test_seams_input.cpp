@@ -523,14 +523,14 @@ TEST_CASE("atomInSlice boundary check", "[seams_input]") {
 
 #ifdef SEAMS_HAS_CHEMFILES
 TEST_CASE("readChemfiles matches the hand-rolled LAMMPS reader", "[seams_input]") {
-  // Same IDs, types and coordinates on both repo dump fixtures, including
-  // the type filter. The chemfiles path loses the box origin (its cell has
-  // no origin concept), so boxLow is not compared.
+  // Same cell, IDs, types and coordinates on three repo dump fixtures,
+  // including the type filter. The last cell is tilted.
   struct Fixture {
     const char *path;
     int filter;
   } cases[] = {{"traj/cubic-real-7.fixture.lammpstrj", 1},
-               {"traj/exampleTraj.lammpstrj", 2}};
+               {"traj/exampleTraj.lammpstrj", 2},
+               {"traj/genice_sH.lammpstrj", 1}};
 
   for (const auto &fx : cases) {
     molSys::PointCloud<molSys::Point<double>, double> hand, chem;
@@ -539,7 +539,9 @@ TEST_CASE("readChemfiles matches the hand-rolled LAMMPS reader", "[seams_input]"
 
     REQUIRE(hand.nop > 0);
     REQUIRE(chem.nop == hand.nop);
-    for (std::size_t k = 0; k < 3; k++) {
+    REQUIRE(chem.box.size() == hand.box.size());
+    REQUIRE(chem.boxLow == hand.boxLow);
+    for (std::size_t k = 0; k < hand.box.size(); k++) {
       REQUIRE_THAT(chem.box[k],
                    Catch::Matchers::WithinAbs(hand.box[k], 1e-9));
     }
@@ -2630,6 +2632,7 @@ TEST_CASE("scaled coordinates of a dump are fractions of the cell", "[seams_inpu
             saidBy([&] { got = sinp::readLammpsTrj(scaled, 1, got, true, low, high); });
         CHECK(said == "");
         checkSameFrame(got, want, 1e-12);
+        CHECK(sameCloud(sinp::openFrame(scaled, 1, -1), got));
         // A reader that keeps only the atoms of a slice finds the same ones.
         gotOfTypeOne =
             sinp::readLammpsTrjreduced(scaled, 1, gotOfTypeOne, 1, true, low, high);
@@ -2654,26 +2657,190 @@ TEST_CASE("scaled coordinates without a cell are refused", "[seams_input]") {
   Cloud cloud;
   for (const auto &[what, box] : boxes) {
     INFO(what);
+    const std::vector<Triple> two = {{0.1, 0.2, 0.3}, {0.4, 0.5, 0.6}};
     for (const std::string columns : {"xs ys zs", "x y zsu"}) {
       INFO(columns);
-      writeText(dump, placedFrame(box, columns, {{0.1, 0.2, 0.3}}, 2));
-      sinp::dropLammpsDumpIndex(path);
-      CHECK_THROWS_WITH(sinp::readLammpsTrj(path, 1, cloud),
-                        "cannot read frame 1 of " + path +
-                            ": its coordinates are scaled and its header gives no cell");
+      const std::string reason = "cannot read frame 1 of " + path +
+                                 ": its coordinates are scaled and its header gives no cell";
+      for (const std::size_t idStep : {std::size_t{1}, std::size_t{2}}) {
+        INFO("IDs in steps of " << idStep);
+        writeText(dump, placedFrame(box, columns, two, idStep));
+        sinp::dropLammpsDumpIndex(path);
+        CHECK_THROWS_WITH(sinp::readLammpsTrj(path, 1, cloud), reason);
+        CHECK_THROWS_WITH(sinp::openFrame(path, 1, -1), reason);
+      }
       // A frame without atoms has none to place.
-      writeText(dump, placedFrame(box, columns, {}, 2));
+      writeText(dump, placedFrame(box, columns, {}, 1));
       sinp::dropLammpsDumpIndex(path);
       CHECK(saidBy([&] { cloud = sinp::readLammpsTrj(path, 1, cloud); }) == "");
       CHECK(cloud.nop == 0);
     }
     // Coordinates in Angstrom need no cell to be read.
-    writeText(dump, placedFrame(box, "x y z", {{0.1, 0.2, 0.3}}, 2));
-    sinp::dropLammpsDumpIndex(path);
-    cloud = sinp::readLammpsTrj(path, 1, cloud);
-    REQUIRE(cloud.nop == 1);
-    CHECK(cloud.pts[0].z == 0.3);
+    for (const std::size_t idStep : {std::size_t{1}, std::size_t{2}}) {
+      INFO("IDs in steps of " << idStep);
+      writeText(dump, placedFrame(box, "x y z", two, idStep));
+      sinp::dropLammpsDumpIndex(path);
+      cloud = sinp::readLammpsTrj(path, 1, cloud);
+      REQUIRE(cloud.nop == 2);
+      CHECK(cloud.pts[0].z == 0.3);
+      CHECK(sameCloud(sinp::openFrame(path, 1, -1), cloud));
+    }
   }
+  sinp::dropLammpsDumpIndex(path);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("the places of a dump do not depend on its atom IDs", "[seams_input]") {
+  using Catch::Matchers::WithinAbs;
+  // Where the atoms stand in the cell, and the edges they have crossed.
+  const std::vector<Triple> inside = {
+      {0.25, 0.5, 0.75}, {0.9, 0.1, 0.3}, {0.4, 0.7, 0.05}, {0.5, 0.125, 0.625}};
+  const std::vector<Triple> crossed = {{0, 0, 0}, {1, -2, 3}, {-1, 0, 2}, {0, 4, -1}};
+  const Triple edges = {20, 18, 16};
+  const std::string box = "ITEM: BOX BOUNDS pp pp pp\n-1 19\n2 20\n3 19\n";
+  // What the column of this name holds, and the place that it stands for.
+  const auto axisOf = [](const std::string &name) {
+    return std::string("xyz").find(name[name[0] == 'i' ? 1 : 0]);
+  };
+  const auto fraction = [&](const std::string &name, std::size_t atom) {
+    const std::size_t axis = axisOf(name);
+    const bool unwrapped = name.find('u') != std::string::npos;
+    return inside[atom][axis] + (unwrapped ? crossed[atom][axis] : 0);
+  };
+  const auto place = [&](const std::string &name, std::size_t atom) {
+    const std::size_t axis = axisOf(name);
+    return kOrigin[axis] + fraction(name, atom) * edges[axis];
+  };
+  const auto held = [&](const std::string &name, std::size_t atom) {
+    if (name[0] == 'i') {
+      return crossed[atom][axisOf(name)];
+    }
+    return name.find('s') == 1 ? fraction(name, atom) : place(name, atom);
+  };
+  const auto wordsOf = [](const std::string &text) {
+    std::istringstream in(text);
+    std::vector<std::string> words;
+    for (std::string word; in >> word;) {
+      words.push_back(word);
+    }
+    return words;
+  };
+  // The atoms stand from the last ID to the first.
+  const auto frame = [&](const std::string &columns, std::size_t idStep) {
+    std::ostringstream text;
+    text << std::setprecision(17) << "ITEM: TIMESTEP\n1\nITEM: NUMBER OF ATOMS\n"
+         << inside.size() << "\n" << box << "ITEM: ATOMS " << columns << "\n";
+    for (std::size_t atom = inside.size(); atom-- > 0;) {
+      for (const std::string &name : wordsOf(columns)) {
+        if (name == "id") {
+          text << idStep * atom + 1 << " ";
+        } else if (name == "type") {
+          text << 1 + atom % 2 << " ";
+        } else if (name == "element") {
+          text << (atom % 2 == 0 ? "O " : "H ");
+        } else {
+          text << held(name, atom) << " ";
+        }
+      }
+      text << "\n";
+    }
+    return text.str();
+  };
+
+  const auto dir = dseams_test::freshDir();
+  const auto dump = dir / "places.lammpstrj";
+  const auto path = dump.string();
+  // Every atom of `cloud` stands where these columns say.
+  const auto checkPlaces = [&](const Cloud &cloud, const std::string &used, std::size_t idStep) {
+    CHECK(cellOf(cloud) == std::vector<double>{20, 18, 16, 0, 0, 0, -1, 2, 3});
+    const auto names = wordsOf(used);
+    for (const auto &pt : cloud.pts) {
+      INFO("atom ID " << pt.atomID);
+      const std::size_t atom = static_cast<std::size_t>(pt.atomID - 1) / idStep;
+      REQUIRE(atom < inside.size());
+      CHECK(pt.type == 1 + static_cast<int>(atom % 2));
+      CHECK(&cloud.pts[static_cast<std::size_t>(cloud.idIndexMap.at(pt.atomID))] == &pt);
+      CHECK_THAT(pt.x, WithinAbs(place(names[0], atom), 1e-12));
+      CHECK_THAT(pt.y, WithinAbs(place(names[1], atom), 1e-12));
+      CHECK_THAT(pt.z, WithinAbs(place(names[2], atom), 1e-12));
+    }
+  };
+
+  // The columns of a dump and those that decide.
+  const std::vector<std::array<std::string, 2>> layouts = {
+      {"x y z ix iy iz", "x y z"},
+      {"ix iy iz x y z", "x y z"},
+      {"x y z xu yu zu", "x y z"},
+      {"xu yu zu x y z", "x y z"},
+      {"xs ys zs ix iy iz", "xs ys zs"},
+      {"xs ys zs xu yu zu", "xs ys zs"},
+      {"xs ys zs xsu ysu zsu", "xs ys zs"},
+      {"xsu ysu zsu xs ys zs", "xsu ysu zsu"},
+      {"xu yu zu", "xu yu zu"},
+      {"xu yu zu ix iy iz", "xu yu zu"},
+      {"xsu ysu zsu", "xsu ysu zsu"},
+      {"x ys zs", "x ys zs"},
+      {"x yu zs ix iy iz", "x yu zs"},
+      {"xu ys zsu", "xu ys zsu"}};
+  for (const auto &[columns, used] : layouts) {
+    for (const std::size_t idStep : {std::size_t{1}, std::size_t{2}}) {
+      INFO(columns << ", IDs in steps of " << idStep);
+      writeText(dump, frame("id type " + columns, idStep));
+      sinp::dropLammpsDumpIndex(path);
+      Cloud all, ones;
+      all = sinp::openFrame(path, 1, -1);
+      REQUIRE(all.nop == 4);
+      checkPlaces(all, used, idStep);
+      ones = sinp::openFrame(path, 1, 1);
+      REQUIRE(ones.nop == 2);
+      checkPlaces(ones, used, idStep);
+      all = sinp::readLammpsTrj(path, 1, all);
+      REQUIRE(all.nop == 4);
+      checkPlaces(all, used, idStep);
+    }
+  }
+
+  for (const std::size_t idStep : {std::size_t{1}, std::size_t{2}}) {
+    INFO("IDs in steps of " << idStep);
+    // A frame without a place for its atoms is refused.
+    writeText(dump, frame("id type ix iy iz", idStep));
+    sinp::dropLammpsDumpIndex(path);
+    CHECK_THROWS_WITH(sinp::openFrame(path, 1, -1),
+                      "cannot read frame 1 of " + path +
+                          ": its ITEM: ATOMS line names no x column");
+
+    // One atom without a place is left out and named.
+    std::string text = frame("id type x y z xu yu zu", idStep);
+    const std::string row = "\n" + std::to_string(idStep + 1) + " 2 ";
+    const auto at = text.find(row);
+    REQUIRE(at != std::string::npos);
+    const auto number = at + row.size();
+    text.replace(number, text.find(' ', number) - number, "lost");
+    writeText(dump, text);
+    sinp::dropLammpsDumpIndex(path);
+    Cloud rest;
+    CHECK(saidBy([&] { rest = sinp::openFrame(path, 1, -1); }) ==
+          "Warning: frame 1 of " + path +
+              ": expected 4 atoms, read 3. The first line left out holds \"lost\" in column x.\n");
+    REQUIRE(rest.nop == 3);
+    REQUIRE(rest.pts.size() == 3);
+    REQUIRE(rest.idIndexMap.size() == 3);
+    checkPlaces(rest, "x y z", idStep);
+  }
+#ifdef SEAMS_HAS_CHEMFILES
+  // The names of the elements take the place of the types there.
+  writeText(dump, frame("id element x y z ix iy iz", 1));
+  sinp::dropLammpsDumpIndex(path);
+  const Cloud named = sinp::openFrame(path, 1, -1);
+  REQUIRE(named.nop == 4);
+  CHECK(cellOf(named) == std::vector<double>{20, 18, 16, 0, 0, 0, -1, 2, 3});
+  for (std::size_t atom = 0; atom < inside.size(); ++atom) {
+    CHECK(named.pts[atom].type == (atom % 2 == 0 ? 8 : 1));
+    CHECK_THAT(named.pts[atom].x, WithinAbs(place("x", atom), 1e-12));
+    CHECK_THAT(named.pts[atom].y, WithinAbs(place("y", atom), 1e-12));
+    CHECK_THAT(named.pts[atom].z, WithinAbs(place("z", atom), 1e-12));
+  }
+#endif
   sinp::dropLammpsDumpIndex(path);
   fs::remove_all(dir);
 }

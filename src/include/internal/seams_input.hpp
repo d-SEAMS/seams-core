@@ -174,11 +174,17 @@ struct ChemfilesRead {
   ChemfilesLoadOptions load;
 };
 
+//! One step of a chemfiles trajectory. A file or a step that chemfiles cannot
+//! read gives an empty cloud. The cell and the places of a LAMMPS dump are
+//! those of readLammpsTrj, whatever columns chemfiles prefers, and a frame
+//! that has none for that reader throws its std::runtime_error. A selection by
+//! coordinates sees the ones that chemfiles reads.
 molSys::PointCloud<molSys::Point<double>, double>
 readChemfiles(std::string filename,
               molSys::PointCloud<molSys::Point<double>, double> &yCloud,
               const ChemfilesRead &request);
 
+//! The same step with every atom, or with one species.
 //! typeFilter -1 keeps every atom. Positive values keep that species.
 molSys::PointCloud<molSys::Point<double>, double>
 readChemfiles(std::string filename, int targetFrame,
@@ -216,7 +222,8 @@ bool forEachChemfilesFrame(
 //! Postprocessing entry. CON stays on readcon. Every other file goes
 //! through chemfiles when that library is linked. typeI follows the
 //! CLI: negative keeps every atom, positive keeps one species, zero
-//! guesses oxygen. A CON frame that is not in the file, or that cannot be
+//! guesses oxygen. The cell and the places of a LAMMPS dump are those of
+//! readLammpsTrj. A CON frame that is not in the file, or that cannot be
 //! read, throws std::runtime_error with the reason.
 molSys::PointCloud<molSys::Point<double>, double>
 openFrame(const std::string &filename, int frame, int typeI,

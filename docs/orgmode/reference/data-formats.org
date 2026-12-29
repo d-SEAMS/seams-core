@@ -167,6 +167,9 @@ with atoms whose header lacks one of them is refused with the name of
 that column. The other columns can hold any text, such as the names of
 ~element~, and are passed over.
 
+These names decide alone. The image flags ~ix iy iz~ move no atom, and
+the places of a frame do not depend on the IDs of its atoms.
+
 ~xs ys zs~, which ~dump atom~ writes by default, and ~xsu ysu zsu~ are
 fractions of the edges. The reader turns them into places in the cell of
 the frame, also when only one or two of the axes are scaled. A frame with

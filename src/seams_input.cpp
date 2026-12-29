@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dump_places.hpp>
 #include <exception>
 #include <fcntl.h>
 #include <file_stamp.hpp>
@@ -572,15 +573,16 @@ public:
   enum Use : std::size_t { Type, X, Y, Z, Id, Mol };
   using Row = std::array<double, 6>;
 
-  // `words` are the words of the line, with ITEM: and ATOMS in front.
-  explicit DumpColumns(std::vector<std::string> words)
-      : names_(std::move(words)) {
+  // `words` are the words of the line, with ITEM: and ATOMS in front. With
+  // `placesOnly` the type and the molecule are two of the other columns.
+  DumpColumns(std::vector<std::string> words, bool placesOnly)
+      : names_(std::move(words)), needed_(placesOnly ? X : Type) {
     names_.erase(names_.begin(), names_.begin() + 2);
     for (std::size_t i = 0; i < names_.size(); ++i) {
       const int col = static_cast<int>(i);
-      if (names_[i] == "type") {
+      if (names_[i] == "type" && !placesOnly) {
         column_[Type] = col;
-      } else if (names_[i] == "mol") {
+      } else if (names_[i] == "mol" && !placesOnly) {
         column_[Mol] = col;
       } else if (names_[i] == "id") {
         column_[Id] = col;
@@ -611,10 +613,10 @@ public:
 
   // The first column that an atom needs and the line does not name, or null.
   const char *missing() const {
-    constexpr std::array<const char *, 4> needed = {"type", "x", "y", "z"};
-    for (std::size_t use = 0; use < needed.size(); ++use) {
+    constexpr std::array<const char *, 4> names = {"type", "x", "y", "z"};
+    for (std::size_t use = needed_; use < names.size(); ++use) {
       if (column_[use] == kNone) {
-        return needed[use];
+        return names[use];
       }
     }
     return nullptr;
@@ -655,6 +657,7 @@ private:
   }
 
   std::vector<std::string> names_;
+  std::size_t needed_; // an atom needs the uses from this one to Z
   std::array<int, 6> column_ = {kNone, kNone, kNone, kNone, kNone, kNone}; // by use
   std::array<bool, 3> scaled_{};                                           // by axis
   std::vector<int> use_; // by column, up to the last one that is used
@@ -1135,7 +1138,13 @@ molSys::PointCloud<molSys::Point<double>, double> sinp::readXYZ(std::string file
 // External Libraries
 
 namespace {
-enum class LammpsKeep { All, Type, TypeInSlice };
+// Which atoms a read keeps. Places keeps all of them and reads neither their
+// types nor their molecules.
+enum class LammpsKeep { All, Places, Type, TypeInSlice };
+
+bool keepsOneType(LammpsKeep keep) {
+  return keep == LammpsKeep::Type || keep == LammpsKeep::TypeInSlice;
+}
 
 // The descriptor was opened with the stream, so it names the same inode.
 // fstat's result is checked. A failure is a change, and the stat is not used.
@@ -1235,7 +1244,7 @@ void parseLammpsFrameBody(
         const std::size_t hint = atomsThatFit(nop, left, 6);
         yCloud.pts.reserve(hint);
         yCloud.idIndexMap.reserve(hint);
-        if (keep == LammpsKeep::All) {
+        if (!keepsOneType(keep)) {
           yCloud.nop = nop;
         }
       }
@@ -1305,7 +1314,7 @@ void parseLammpsFrameBody(
           continue;
         }
       }
-      if (keep != LammpsKeep::All && iPoint.type != typeFilter) {
+      if (keepsOneType(keep) && iPoint.type != typeFilter) {
         continue;
       }
       yCloud.pts.push_back(iPoint);
@@ -1322,7 +1331,7 @@ void parseLammpsFrameBody(
           general.emplace();
         }
       } else if (tokens[1] == "ATOMS") {
-        columns.emplace(tokens);
+        columns.emplace(tokens, keep == LammpsKeep::Places);
         cell = gen::makeFracBox(yCloud);
         unusable = noPlaces(*columns, general.has_value(), cell);
       }
@@ -1525,7 +1534,7 @@ bool parseIdTypeXyz(int fd, const std::string &filename, std::uint64_t frameAt,
   yCloud.idIndexMap.clear();
   yCloud.box = {span[0], span[1], span[2]};
   yCloud.boxLow = {low[0], low[1], low[2]};
-  const bool filter = keep != LammpsKeep::All;
+  const bool filter = keepsOneType(keep);
   int kept = 0;
   const auto atomsAt = static_cast<std::size_t>(p - text.begin());
   // "1 1 0 0 0" and its newline. A count the bytes cannot hold is a
@@ -1698,6 +1707,13 @@ void loadLammpsFrame(
   yCloud.currentFrame = targetFrame;
 }
 } // namespace
+
+molSys::PointCloud<molSys::Point<double>, double>
+sinp::readDumpPlaces(const std::string &filename, int frame) {
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  loadLammpsFrame(filename, frame, cloud, -1, LammpsKeep::Places, false, {}, {});
+  return cloud;
+}
 
 bool sinp::readDefaultOxygen(
     const std::string &filename, int frame,

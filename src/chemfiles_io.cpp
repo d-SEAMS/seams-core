@@ -14,6 +14,7 @@
 
 #include <seams_input.hpp>
 
+#include "dump_places.hpp"
 #include "kept_files.hpp"
 
 #include <neighbours.hpp>
@@ -654,6 +655,36 @@ struct ChemVisit {
   molSys::PointCloud<molSys::Point<double>, double> *cloud;
 };
 
+// Gives a frame of a LAMMPS dump the cell and the places that readLammpsTrj
+// finds. Chemfiles prefers xu to x, moves x by the image flags and takes the
+// bounds of a tilted cell for its edges. An atom without a place in the dump is
+// left out here too, and that reader has named it on standard error.
+void takeDumpPlaces(const std::string &filename, int frame,
+                    molSys::PointCloud<molSys::Point<double>, double> &cloud) {
+  if (!extensionIs(filename, "lammpstrj")) {
+    return;
+  }
+  auto dump = sinp::readDumpPlaces(filename, frame);
+  molSys::swapCell(cloud, dump);
+  std::vector<molSys::Point<double>> atoms;
+  atoms.swap(cloud.pts);
+  cloud.pts.reserve(atoms.size());
+  cloud.idIndexMap.clear();
+  for (molSys::Point<double> &atom : atoms) {
+    const auto at = dump.idIndexMap.find(atom.atomID);
+    if (at == dump.idIndexMap.end()) {
+      continue;
+    }
+    const molSys::Point<double> &place = dump.pts[static_cast<std::size_t>(at->second)];
+    atom.x = place.x;
+    atom.y = place.y;
+    atom.z = place.z;
+    cloud.pts.push_back(atom);
+    rememberId(cloud);
+  }
+  cloud.nop = static_cast<int>(cloud.pts.size());
+}
+
 int visitChemFrame(const chemfiles::Frame &frame, const std::size_t *ids,
                    std::size_t nids, void *user) {
   auto *ctx = static_cast<ChemVisit *>(user);
@@ -787,6 +818,7 @@ sinp::readChemfiles(std::string filename,
     rc = reader.visit(step, request.selection, visitChemFrame, &ctx);
   }
   if (rc == 0) {
+    takeDumpPlaces(filename, request.frame, yCloud);
     return yCloud;
   }
   if (rc == 3) {
@@ -820,6 +852,7 @@ void sinp::forEachChemfilesStep(
       ChemVisit ctx{&request, &cloud};
       rc = reader.visit(step, "", visitChemFrame, &ctx);
       if (rc == 0) {
+        takeDumpPlaces(filename, request.frame, cloud);
         fn(request.frame, cloud);
         ++step;
       }
@@ -1187,21 +1220,6 @@ sinp::openFrame(const std::string &filename, int frame, int typeI,
     throw std::runtime_error(pastLastFrame(frame));
   }
   if (!chemfilesUnreadable) {
-    if (dumpFile) {
-      // Chemfiles reports the bound span as lattice length a and the
-      // tilt as the cell angle. setBoxFromLengthsAngles then treats
-      // that span as an edge and pads it again, so the recovered lx
-      // is the span (31.05 A on genice sH, not the 24.84 A edge).
-      // The native BOX BOUNDS parser stores the span and the tilt once.
-      try {
-        molSys::PointCloud<molSys::Point<double>, double> native;
-        native = readLammpsTrj(filename, frame, native);
-        if (native.box.size() >= 3) {
-          molSys::swapCell(cloud, native);
-        }
-      } catch (const std::exception &) {
-      }
-    }
     return cloud;
   }
   {
