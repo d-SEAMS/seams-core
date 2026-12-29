@@ -445,6 +445,11 @@ Analysis choice (which command) is not this table.
 A missing reader does not parse those suffixes as LAMMPS dumps.
 ~seams --features~ reports chemfiles, readcon-core, and readcon-db.
 
+The dump reader unpacks nothing. A file for it that holds gzip, bzip2, xz
+or zstd data, such as ~run.lammpstrj.gz~, ends the command with exit 2:
+~cannot read frame 1 of run.lammpstrj.gz: the file is compressed;
+decompress it~. The first bytes of the file decide, whatever its suffix.
+
 The molfile suffixes, compared exactly (case matters), with the plugin
 that reads each and the holder of that plugin's copyright and licence:
 

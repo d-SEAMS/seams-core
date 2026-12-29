@@ -14,6 +14,7 @@
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <generic.hpp>
+#include <kept_files.hpp>
 #include <neighbours.hpp>
 #include <order_parameter.hpp>
 #include <ozaki.hpp>
@@ -292,6 +293,13 @@ FrameSource frameSource(const std::string &path) {
     return FrameSource::serial;
   }
   return FrameSource::dump;
+}
+
+//! Whether a file holds compressed data. The dump reader takes regular files
+//! alone, and the open of a pipe would wait for its writer.
+bool isCompressed(const std::string &path) {
+  std::error_code ec;
+  return std::filesystem::is_regular_file(path, ec) && seams::files::packed(path);
 }
 
 template <typename Fn>
@@ -2897,6 +2905,14 @@ int main(int argc, char *argv[]) {
       std::cerr << colorizer.error("bad --subset (want polar|apolar)") << "\n";
       return 2;
     }
+  }
+  if (frameSource(file) == FrameSource::dump && isCompressed(file)) {
+    if (prints) {
+      std::cerr << colorizer.error(sinp::unreadFrame(
+                       frame, file, "the file is compressed; decompress it"))
+                << "\n";
+    }
+    return 2;
   }
 
   auto runOne = [&](std::ostream &os, FrameCarry &carry, Cloud &cloud) {

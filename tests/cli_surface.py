@@ -3,6 +3,7 @@
 usage: cli_surface.py SEAMS
 """
 
+import gzip
 import os
 import subprocess
 import sys
@@ -253,6 +254,35 @@ def surface(work):
                 "types of a bond " + " ".join(args) + " " + str(got.returncode) + "\n"
                 + got.stdout + got.stderr)
             return 1
+    # The dump reader unpacks nothing. The first bytes tell a compressed file,
+    # and a dump of plain text can have any name.
+    with open(ice, "rb") as handle:
+        text = handle.read()
+    for name, data in (
+        ("run.lammpstrj.gz", gzip.compress(text)),
+        ("gzipped.lammpstrj", gzip.compress(text)),
+        ("run.lammpstrj.bz2", b"BZh91AY&SY" + text),
+        ("run.lammpstrj.xz", b"\xfd7zXZ\x00" + text),
+        ("run.lammpstrj.zst", b"\x28\xb5\x2f\xfd" + text),
+        ("slice.xz", text),
+    ):
+        path = os.path.join(work, name)
+        with open(path, "wb") as handle:
+            handle.write(data)
+        reason = f"cannot read frame 1 of {path}: the file is compressed; decompress it"
+        for args in (["read", path], [*both, "read", path], ["--format", "json", "read", path],
+                     ["chill-plus", path, "--type", "1"]):
+            got = run(seams, args)
+            if data == text:
+                wrong = got.returncode != 0 or got.stdout != run(
+                    seams, [ice if arg == path else arg for arg in args]).stdout
+            else:
+                wrong = got.returncode != 2 or got.stdout or reason not in _plain(got.stderr)
+            if wrong:
+                sys.stderr.write(
+                    "compressed dump " + " ".join(args) + " " + str(got.returncode) + "\n"
+                    + got.stdout + got.stderr)
+                return 1
     if os.environ.get("SEAMS_HAS_CHEMFILES", "0") != "1":
         for args in (
             ["read", "missing-cli.pdb"],

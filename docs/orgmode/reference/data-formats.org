@@ -208,7 +208,8 @@ rules above. Its atom IDs must be 1 to N. The coordinates are ~xu~ /
 ~yu~ / ~zu~ if present, the image flags ~ix iy iz~ unwrap ~x y z~, and
 ~PointCloud.boxLow~ is zero. chemfiles takes the bound spans of a tilted
 cell for its edges, so a frame with such a cell is refused:
-~its cell is tilted; decompress the file~.
+~its cell is tilted; decompress the file~. The ~seams~ command reads no
+compressed dump and asks to decompress it.
 
 ~gen::formatDumpBox~ prints the spans and, when present, the tilt.
 Dump writers emit ~ITEM: BOX BOUNDS xy xz yz pp pp pp~ and a third
