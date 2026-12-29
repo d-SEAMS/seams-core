@@ -10,6 +10,7 @@
 #include <franzblau.hpp>
 #include <neighbours.hpp>
 #include <order_parameter.hpp>
+#include <radical_cells.hpp>
 #include <seams_c_api.h>
 #include <team_sizes.hpp>
 
@@ -705,6 +706,26 @@ std::vector<Call> ringCalls() {
   };
 }
 
+std::vector<Call> cellCalls() {
+  const Rule few = [](const Frame &f) { return solo::cells(f.size()); };
+  const auto found = [](Frame &f) {
+    return some(chill::radicalCells(f.cloud, std::vector<double>(f.size(), 1.4)).volumes);
+  };
+  return {
+      onFrame("radicalCells", wholeFrame, few, found),
+      onFrame("radicalCells, tilted cell", tiltedFrame, few, found),
+      onSystem("seams_voronoi_find_radical", wholeFrame, few,
+               [](seams_system *sys, std::size_t n) {
+                 const std::vector<double> radii(n, 1.4);
+                 seams_voronoi *cells = nullptr;
+                 const bool done =
+                     seams_voronoi_find_radical(sys, radii.data(), n, 0.0, &cells) == SEAMS_OK;
+                 seams_voronoi_destroy(cells);
+                 return done;
+               }),
+  };
+}
+
 // The number that a new process answers, or -1 when it ends without one.
 int inProcess(const std::function<int()> &body) {
   std::array<int, 2> ends{};
@@ -792,7 +813,8 @@ int main() {
   const Team whole{omp_get_num_procs(), true};
   const Team four{4, false};
   std::vector<Call> calls;
-  for (const auto &group : {nearestCalls(), listCalls(), orderCalls(), chillCalls(), ringCalls()}) {
+  for (const auto &group : {nearestCalls(), listCalls(), orderCalls(), chillCalls(), ringCalls(),
+                            cellCalls()}) {
     calls.insert(calls.end(), group.begin(), group.end());
   }
   int cases = 0;
