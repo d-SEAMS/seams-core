@@ -69,3 +69,53 @@ At 8 threads the cutoff-list build is the larger part of both calls
 only 2.2× over one thread. The q_l stage speeds up 5.4× and is under a
 fifth of the time. The point-cloud conversion is serial, so it stays
 near 0.8 ms at every width and becomes 15–18% of the 8-thread time.
+
+## Voronoi cells beside Voro++
+
+`bench/voro_compare.cpp` cuts ordinary and radical periodic Voronoi
+cells of the same sites through the public C API and through Voro++
+(Rycroft 2009). Meson builds `seams_voro_compare` when the compiler
+finds Voro++.
+
+Options precede one or more `FRAME RADII` pairs:
+
+```text
+seams_voro_compare [--check] [--rounds N] [--threads N] [--tile K] FRAME RADII [FRAME RADII ...]
+```
+
+`FRAME` is a trajectory path whose first frame `seams_system_read`
+opens, repeated `K` times along each box vector with `--tile K`, or a
+synthetic frame with one site per cubic angstrom: `random:N` fills a
+cube, and `layer:N` fills a 10 Å slab under 30 Å of vacuum. `RADII` is
+`R1,R2,...` with one radius per atom type from type 1 on for radical
+cells (random frames draw radii between 0 and `R1`), or `none` for
+ordinary cells. `--threads N` sets the thread count and `--rounds N`
+sets the number of timed rounds.
+
+With `--check`, the program compares every cell's volume and surface
+area and every face's area against Voro++ for the listed frames and for
+built-in random boxes of several shapes (cut both radical and
+ordinary), failing when any difference exceeds `1e-10` cubic or square
+angstroms. Check the brine frame with radii for types 1, 3, and 4 (type
+2 is absent and set to `0`):
+
+```bash
+./bbdir-rel/bench/seams_voro_compare --check \
+  input/traj/nacl_front.lammpstrj 1.40,0,1.81,1.02
+```
+
+Without `--check`, the two libraries alternate turns on each frame;
+within the timed region each builds its search grid and writes volumes,
+surfaces, neighbours, areas, and corners into flat arrays. Time the
+same frame for radical and ordinary cells over seven rounds:
+
+```bash
+./bbdir-rel/bench/seams_voro_compare --rounds 7 \
+  input/traj/nacl_front.lammpstrj 1.40,0,1.81,1.02 \
+  input/traj/nacl_front.lammpstrj none
+```
+
+The timing table prints eight columns: the frame name, site count, face
+count, least and median microseconds per site for this library, least
+and median microseconds per site for Voro++, and the ratio of Voro++'s
+least time to this library's least time.
