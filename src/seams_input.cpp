@@ -12,6 +12,7 @@
 // If not, see <https://opensource.org/licenses/MIT>.
 //-----------------------------------------------------------------------------------
 
+#include <Eigen/Geometry>
 #include <algorithm>
 #include <atomic>
 #include <charconv>
@@ -598,6 +599,11 @@ public:
 
   bool has(Use use) const { return column_[use] != kNone; }
 
+  // Whether a coordinate is a fraction of an edge: xs and xsu, not x and xu.
+  bool scaled(Use use) const {
+    return has(use) && names_[static_cast<std::size_t>(column_[use])].find('s', 1) == 1;
+  }
+
   // The first column that an atom needs and the line does not name, or null.
   const char *missing() const {
     constexpr std::array<const char *, 4> needed = {"type", "x", "y", "z"};
@@ -646,6 +652,58 @@ private:
   std::vector<std::string> names_;
   std::array<int, 6> column_ = {kNone, kNone, kNone, kNone, kNone, kNone}; // by use
   std::vector<int> use_; // by column, up to the last one that is used
+};
+
+// The cell of ITEM: BOX BOUNDS abc origin, which dump_modify triclinic/general
+// writes: on each line an edge along any direction, then a coordinate of the
+// origin. LAMMPS runs with the edge a along x and b in the xy plane and turns
+// that frame about the origin for the dump. The engine works in the frame of
+// the run, so place() turns an atom back.
+class GeneralCell {
+public:
+  void add(const std::string &line) {
+    double fields[4];
+    const int n = parseDumpFields(line, fields, 4);
+    numbers_.insert(numbers_.end(), fields, fields + n);
+  }
+
+  // Stores the cell in the cloud. False when the lines are no right-handed one.
+  bool store(molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
+    if (numbers_.size() != 12) {
+      return false;
+    }
+    const Eigen::Map<const Eigen::Matrix<double, 3, 4, Eigen::RowMajor>> lines(numbers_.data());
+    const Eigen::Matrix3d edges = lines.leftCols<3>().transpose();
+    origin_ = lines.col(3);
+    const Eigen::Vector3d x = edges.col(0).normalized();
+    const Eigen::Vector3d z = edges.col(0).cross(edges.col(1)).normalized();
+    turn_.row(0) = x;
+    turn_.row(1) = z.cross(x);
+    turn_.row(2) = z;
+    turned_ = turn_ * edges;
+    // A right angle that has gone through a rotation and the digits of a file
+    // is off by a rounding, and the cell stays an orthorhombic one.
+    const double least = 1e-10 * edges.colwise().norm().maxCoeff();
+    turned_ = (turned_.array().abs() < least).select(0.0, turned_);
+    return nneigh::setBoxFromLammpsEdges(yCloud, origin_[0], origin_[1], origin_[2],
+                                         turned_(0, 0), turned_(1, 1), turned_(2, 2),
+                                         turned_(0, 1), turned_(0, 2), turned_(1, 2));
+  }
+
+  // The place of an atom line, from its coordinates or from their fractions of
+  // the edges, which no turn changes.
+  void place(DumpColumns::Row &row, bool scaled) const {
+    Eigen::Map<Eigen::Vector3d> r(&row[DumpColumns::X]);
+    const Eigen::Vector3d from =
+        scaled ? Eigen::Vector3d(turned_ * r) : Eigen::Vector3d(turn_ * (r - origin_));
+    r = origin_ + from;
+  }
+
+private:
+  std::vector<double> numbers_;
+  Eigen::Vector3d origin_ = Eigen::Vector3d::Zero();
+  Eigen::Matrix3d turn_ = Eigen::Matrix3d::Identity(); // from the dump to the run
+  Eigen::Matrix3d turned_ = Eigen::Matrix3d::Zero();   // the edges as columns, turned
 };
 
 } // namespace
@@ -1097,9 +1155,10 @@ void parseLammpsFrameBody(
   bool readNOP = false;
   bool readBox = false;
   bool isTriclinic = false;
+  std::optional<GeneralCell> general; // the cell, when it has any direction
   std::optional<DumpColumns> columns; // while the atoms are read
-  std::string noColumn;               // what the atom lines need and do not have
-  int lines = 0;                      // atom lines that have it
+  std::string refused;                // why the columns give no atoms
+  int lines = 0;                      // atom lines with columns that do
   int atoms = 0;                      // those with all their numbers, of any type
   std::string leftOut;                // what is wrong with the first other one
   molSys::Point<double> iPoint;
@@ -1148,11 +1207,17 @@ void parseLammpsFrameBody(
     if (readBox) {
       if (itemLine) {
         readBox = false;
+        if (general && !general->store(yCloud)) {
+          throw std::runtime_error(
+              sinp::unreadFrame(frame, path, "the edges of its box are no right-handed cell"));
+        }
         if (isTriclinic) {
           for (std::size_t k = 0; k < tilt.size(); k++) {
             yCloud.box.push_back(tilt[k]);
           }
         }
+      } else if (general) {
+        general->add(line);
       } else {
         double fields[3];
         const int n = parseDumpFields(line, fields, 3);
@@ -1168,7 +1233,14 @@ void parseLammpsFrameBody(
     }
     if (columns && line.find_first_not_of(" \t\r") != std::string::npos) {
       if (const char *const name = columns->missing()) {
-        noColumn = name;
+        refused = std::string("its ITEM: ATOMS line names no ") + name + " column";
+        continue;
+      }
+      const bool scaled = columns->scaled(DumpColumns::X);
+      if (general && (columns->scaled(DumpColumns::Y) != scaled ||
+                      columns->scaled(DumpColumns::Z) != scaled)) {
+        refused = "its ITEM: ATOMS line mixes scaled and unscaled coordinates in a general "
+                  "triclinic box";
         continue;
       }
       lines += 1;
@@ -1179,6 +1251,9 @@ void parseLammpsFrameBody(
           leftOut = wrong;
         }
         continue;
+      }
+      if (general) {
+        general->place(row, scaled);
       }
       atoms += 1;
       iPoint.type = static_cast<int>(row[DumpColumns::Type]);
@@ -1210,15 +1285,18 @@ void parseLammpsFrameBody(
         readNOP = true;
       } else if (tokens[1] == "BOX") {
         readBox = true;
+        general.reset();
+        if (std::find(tokens.begin(), tokens.end(), "abc") != tokens.end()) {
+          general.emplace();
+        }
       } else if (tokens[1] == "ATOMS") {
         columns.emplace(tokens);
       }
     }
   }
 
-  if (nop != 0 && lines == 0 && !noColumn.empty()) {
-    throw std::runtime_error(
-        sinp::unreadFrame(frame, path, "its ITEM: ATOMS line names no " + noColumn + " column"));
+  if (nop != 0 && lines == 0 && !refused.empty()) {
+    throw std::runtime_error(sinp::unreadFrame(frame, path, refused));
   }
 
   // Fewer atom lines than the declared count is not a frame when the
@@ -1382,9 +1460,9 @@ bool parseIdTypeXyz(int fd, const std::string &filename, std::uint64_t frameAt,
     return false;
   }
   nextLine(s, e);
-  if (!startsWith(s, e, "ITEM: BOX") ||
-      std::string_view(s, static_cast<std::size_t>(e - s)).find("xy") !=
-          std::string_view::npos) {
+  const std::string_view bounds(s, static_cast<std::size_t>(e - s));
+  if (!startsWith(s, e, "ITEM: BOX") || bounds.find("xy") != std::string_view::npos ||
+      bounds.find("abc") != std::string_view::npos) {
     return false;
   }
   double span[3];
