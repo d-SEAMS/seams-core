@@ -236,7 +236,7 @@ file can be selected, for example ~python3 input/fetch.py mW_cubic.lammpstrj~.
 The committed ~*.fixture.lammpstrj~ files are small offline test inputs,
 not substitutes for benchmark or tutorial results.
 
-On one frame, omitted ~--type~ (the value 0) guesses the oxygens
+Omitted ~--type~ (the value 0) guesses the oxygens of a frame
 (~sinp::readDefaultOxygen~). They are the atoms whose ~element~ column
 names an oxygen: ~O~, ~OW~, ~OH~, or a type of the Universal Force
 Field such as ~O_3~, in upper or lower case. When no atom has such a

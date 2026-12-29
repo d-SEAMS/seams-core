@@ -183,6 +183,34 @@ def _write_chains(path, ids):
             handle.write(f"{number} 1 {place}\n")
 
 
+def _write_mixed_waters(path):
+    # Two waters with one hydrogen bond in frames that differ in the order of
+    # the atoms and in what tells the oxygens: type 2 for O and 1 for H, names
+    # of the elements, or nothing. Two types of named oxygens are refused.
+    waters = [("O", 1, "5.00 10.00 10"), ("H", 1, "5.96 10.00 10"), ("H", 1, "4.76 10.93 10"),
+              ("O", 2, "7.80 10.00 10"), ("H", 2, "8.40 10.76 10"), ("H", 2, "8.40 9.24 10")]
+    frames = (
+        ((0, 1, 2, 3, 4, 5), "2 1 1 2 1 1", ""),
+        ((1, 0, 2, 3, 4, 5), "2 1 1 2 1 1", ""),
+        ((4, 1, 0, 2, 3, 5), "3 2 2 3 2 2", " element"),
+        ((0, 1, 2, 3, 4, 5), "3 4 4 3 4 4", ""),
+        ((2, 1, 0, 5, 4, 3), "1 2 2 3 2 2", " element"),
+        ((5, 4, 3, 2, 1, 0), "2 1 1 2 1 1", " element"),
+    )
+    rows = []
+    for step, (order, kinds, names) in enumerate(frames):
+        rows += ["ITEM: TIMESTEP", str(step), "ITEM: NUMBER OF ATOMS", "6",
+                 "ITEM: BOX BOUNDS pp pp pp", "0 20", "0 20", "0 20",
+                 f"ITEM: ATOMS id mol type x y z{names}"]
+        for k in order:
+            name, molecule, place = waters[k]
+            rows.append(f"{k + 1} {molecule} {kinds.split()[k]} {place}"
+                        + (f" {name}" if names else ""))
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(rows) + "\n")
+    return len(frames)
+
+
 def _write_ions(path):
     with open(path, "w", encoding="ascii") as handle:
         handle.write(
@@ -305,6 +333,36 @@ def surface(work):
                 or joined.stdout != "nop 6 largest 2 subset 2 percolation 1\n"):
             sys.stderr.write("cluster of one type\n" + joined.stdout + joined.stderr)
             return 1
+    # Without a type each frame of a range gives what it gives alone, whatever
+    # atom comes first. seams read shows every atom of the frames of a range.
+    mixed = os.path.join(work, "mixed.lammpstrj")
+    count = _write_mixed_waters(mixed)
+    span = ["--frame", "1", "--last", str(count)]
+    for command, premise in (
+        (["cluster", mixed, "--cutoff", "3.5"], "nop 2 largest 2 "),
+        (["hbonds", mixed], "nop 2 hbonds 1\n"),
+        (["cn", mixed, "--cutoff", "3.5"], "types 2 2 "),
+        (["rdf", mixed, "--cutoff", "3.5", "--bins", "2"], "types 2 2 "),
+        (["prisms", mixed], "nop 2\n"),
+        (["symmetry", mixed], ""),
+        (["chill-plus", mixed], ""),
+    ):
+        asked = ["--format", "json", *command]
+        single = [run(seams, ["--frame", str(k), *asked]) for k in range(1, count + 1)]
+        for jobs in ("1", "2"):
+            got = run(seams, [*span, "--jobs", jobs, *asked])
+            if (premise not in json.loads(single[1].stdout)["text"]
+                    or got.returncode != max(one.returncode for one in single)
+                    or got.stdout != "".join(one.stdout for one in single)):
+                sys.stderr.write(
+                    f"range without a type, --jobs {jobs}, " + " ".join(command)
+                    + f" {got.returncode}\n" + got.stdout + got.stderr
+                    + "".join(one.stdout + one.stderr for one in single))
+                return 1
+    whole = run(seams, [*span, "read", mixed])
+    if whole.returncode != 0 or whole.stdout.count("nop 6 ") != count:
+        sys.stderr.write("every atom of a range\n" + whole.stdout + whole.stderr)
+        return 1
     # A range may end far behind the last frame, up to the largest number. What
     # it keeps follows the frames of the file.
     near = _peak(seams, ["--frame", "1", "--last", "2", "read", ice])

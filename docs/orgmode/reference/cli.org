@@ -247,7 +247,7 @@ passes ~true~ as the fifth argument of ~seededCageAffiliation~.
 
 | value | single frame (~load~) | ~--last~ range (~forEachLammpsFrame~) |
 |-------+------------------------+---------------------------------------|
-| ~0~ | LAMMPS: the oxygens by the names of an ~element~ column, else type 2, else type 1. chemfiles, readcon and XYZ: keep every atom | LAMMPS: every atom (~sinp::readLammpsTrj~). Classification uses ~cloud.pts[0].type~ |
+| ~0~ | LAMMPS: the oxygens by the names of an ~element~ column, else type 2, else type 1. chemfiles, readcon and XYZ: keep every atom | LAMMPS: the same atoms, for each frame. ~seams read~ keeps every atom (~sinp::readLammpsTrj~) |
 | ~I > 0~ | LAMMPS ~readLammpsTrjO~ / chemfiles filter ~I~. readcon and XYZ: keep every atom | LAMMPS ~readLammpsTrjO~ with that type. The CLI does not pass a coordinate slice. |
 
 The types of an XYZ file number its element symbols from 1 in the order

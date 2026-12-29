@@ -220,6 +220,17 @@ Cloud load(const std::string &path, int frame, int typeI,
   return cloud;
 }
 
+//! The oxygens among all atoms of a dump frame, as load guesses them. The
+//! guess goes by names first, and a cloud holds none.
+Cloud guessedOxygens(const std::string &path, const Cloud &cloud) {
+  if (!sinp::dumpNamesElements(path, cloud.currentFrame)) {
+    return water::keepHistoricalOxygen(cloud);
+  }
+  Cloud oxygens;
+  sinp::readDefaultOxygen(path, cloud.currentFrame, oxygens);
+  return oxygens;
+}
+
 std::string_view trimView(std::string_view s) {
   const auto first = s.find_first_not_of(" \t");
   if (first == std::string_view::npos) {
@@ -2993,14 +3004,7 @@ int main(int argc, char *argv[]) {
             waterTypes.clear();
           }
         } else if (typeI <= 0 && frameSource(file) == FrameSource::dump) {
-          // The guess goes by names first, and a cloud holds none.
-          if (sinp::dumpNamesElements(file, cloud.currentFrame)) {
-            Cloud oxygens;
-            sinp::readDefaultOxygen(file, cloud.currentFrame, oxygens);
-            cloud = std::move(oxygens);
-          } else {
-            cloud = water::keepHistoricalOxygen(cloud);
-          }
+          cloud = guessedOxygens(file, cloud);
         }
       } catch (...) {
         os << colorizer.error(exceptionText()) << "\n";
@@ -3211,9 +3215,14 @@ int main(int argc, char *argv[]) {
   const int typeFilter = std::max(0, loadType);
   // Set below, before the walk starts, once the frame split is known
   std::unique_ptr<FrameCarry> walkCarry;
+  // The walk of a dump guesses no type and reads every atom. A command then
+  // takes the oxygens of each frame, as it does of a single one, and seams
+  // read shows the whole frame.
+  const bool guess = loadType == 0 && cmd != "read" &&
+                     frameSource(file) == FrameSource::dump;
   auto processFrame = [&](int fr, Cloud &cloud) {
-        if (typeFilter <= 0 && cloud.nop == 0) {
-          cloud = load(file, cloud.currentFrame, loadType, loadOptions);
+        if (guess) {
+          cloud = guessedOxygens(file, cloud);
         }
         std::ostringstream line;
         FrameCarry fresh(false);
