@@ -115,6 +115,27 @@ if get_option('with_tests')
   )
   test('seams_lang_frames', seams_frames_test, timeout: 60)
 
+  # libseams comes first on the link line, because libseams_lang still
+  # exports two names of the C API.
+  test(
+    'both_c_interfaces',
+    executable(
+      'test_both_c_interfaces',
+      files('../tests/test_both_c_interfaces.c'),
+      link_with: [seams_api_lib, seams_lang],
+      include_directories: include_directories('../include', 'cxx'),
+      override_options: ['c_std=c11'],
+      c_args: ['-I' + meson.project_build_root() / 'src'],
+      link_args: ['-ldl'],
+      build_rpath: meson.project_build_root() / 'src' + ':' + meson.current_build_dir(),
+    ),
+    args: [
+      meson.project_source_root() / 'input' / 'traj' / 'nucleation_three.lammpstrj',
+      '3',
+      seams_lang.full_path(),
+    ],
+  )
+
   coverage_api_test = executable(
     'test_coverage_api',
     files('../tests/test_coverage_api.cpp'),

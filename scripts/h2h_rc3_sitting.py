@@ -120,7 +120,7 @@ class Seams:
         self.lib = ctypes.CDLL(str(LIB))
         lib = self.lib
         lib.seams_lang_version.restype = ctypes.c_char_p
-        lib.seams_last_error.restype = ctypes.c_char_p
+        lib.seams_lang_last_error.restype = ctypes.c_char_p
         lib.seams_frame_from_arrays.restype = ctypes.c_void_p
         lib.seams_frame_from_arrays.argtypes = [
             ctypes.POINTER(ctypes.c_double), ctypes.c_int,
@@ -159,7 +159,7 @@ class Seams:
             types.ctypes.data_as(ctypes.POINTER(ctypes.c_int)),
             ids.ctypes.data_as(ctypes.POINTER(ctypes.c_int)))
         if not handle:
-            raise RuntimeError(self.lib.seams_last_error().decode())
+            raise RuntimeError(self.lib.seams_lang_last_error().decode())
         return handle, n
 
     def neighbours(self, pos, side):
@@ -167,7 +167,7 @@ class Seams:
 
         def run():
             if self.lib.seams_frame_neighbours(handle, CUTOFF, 1, b"cutoff") != 0:
-                raise RuntimeError(self.lib.seams_last_error().decode())
+                raise RuntimeError(self.lib.seams_lang_last_error().decode())
             return int(self.lib.seams_frame_neighbour_pairs(handle))
 
         samples, last = time_calls(run)
@@ -185,7 +185,7 @@ class Seams:
                     handle, CUTOFF, 1, order,
                     ql.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
                     bar.ctypes.data_as(ctypes.POINTER(ctypes.c_double))) != 0:
-                raise RuntimeError(self.lib.seams_last_error().decode())
+                raise RuntimeError(self.lib.seams_lang_last_error().decode())
             return ql.copy()
 
         samples, last = time_calls(run)
@@ -202,7 +202,7 @@ class Seams:
             if self.lib.seams_frame_chill_plus(
                     handle, CUTOFF, 1, b"cutoff",
                     labels.ctypes.data_as(ctypes.POINTER(ctypes.c_int)), counts) != 0:
-                raise RuntimeError(self.lib.seams_last_error().decode())
+                raise RuntimeError(self.lib.seams_lang_last_error().decode())
             return int(np.sum(labels == 0))
 
         samples, last = time_calls(run)
@@ -216,7 +216,7 @@ class Seams:
         def run():
             if self.lib.seams_frame_rings(
                     handle, CUTOFF, 1, b"cutoff", 6, counts, 7) != 0:
-                raise RuntimeError(self.lib.seams_last_error().decode())
+                raise RuntimeError(self.lib.seams_lang_last_error().decode())
             return [int(counts[i]) for i in range(3, 7)]
 
         samples, last = time_calls(run)
@@ -231,7 +231,7 @@ class Seams:
         def run():
             if self.lib.seams_frame_symmetry(
                     handle, 0.12, labels.ctypes.data_as(ctypes.POINTER(ctypes.c_int))) != 0:
-                raise RuntimeError(self.lib.seams_last_error().decode())
+                raise RuntimeError(self.lib.seams_lang_last_error().decode())
             return int(np.sum(labels > 0))
 
         samples, last = time_calls(run)
@@ -247,7 +247,7 @@ class Seams:
             na = ctypes.c_int()
             if self.lib.seams_frame_signature(
                     handle, CUTOFF, 1, b"cutoff", spec, ctypes.byref(nc), ctypes.byref(na)) != 0:
-                raise RuntimeError(self.lib.seams_last_error().decode())
+                raise RuntimeError(self.lib.seams_lang_last_error().decode())
             return int(nc.value)
 
         def run():

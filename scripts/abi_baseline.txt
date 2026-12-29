@@ -184,6 +184,8 @@ T seams_frame_types
 T seams_frame_wl
 T seams_frames_jump_tau90
 T seams_graph_rings
+T seams_lang_last_error
+T seams_lang_path_nframes
 T seams_lang_version
 T seams_last_error
 T seams_path_nframes

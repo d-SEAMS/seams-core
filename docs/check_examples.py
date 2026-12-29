@@ -54,6 +54,8 @@ def c_symbols():
 
 def lang_symbols():
     text = (ROOT / "bindings" / "cxx" / "seams_lang.h").read_text()
+    # The examples show the present names, not the deprecated ones.
+    text = re.sub(r"SEAMS_LANG_DEPRECATED\(\"[^;]*;", "", text)
     found = re.findall(r"\b(seams_[a-z0-9_]+)\s*\(", text)
     seen = []
     for name in found:

@@ -153,7 +153,7 @@ def load_lang(core_path):
         ctypes.c_char_p, c_int_p, c_int_p,
     ]
     lib.seams_frame_signature.restype = ctypes.c_int
-    lib.seams_last_error.restype = ctypes.c_char_p
+    lib.seams_lang_last_error.restype = ctypes.c_char_p
     return lib
 
 
@@ -402,7 +402,7 @@ class Engine:
                 holder, CUTOFF, 1, graph_b, spec.encode(),
                 ctypes.byref(nc), ctypes.byref(na))
             if code != 0:
-                err = lang.seams_last_error()
+                err = lang.seams_lang_last_error()
                 text = err.decode() if err else f"signature returned {code}"
                 raise RuntimeError(text)
             return int(nc.value)

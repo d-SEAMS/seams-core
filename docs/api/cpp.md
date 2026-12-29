@@ -203,6 +203,17 @@ from `seams.hpp`.
 :lines: 32-43,59-79,104-123,142-161,183-209,321-480,645-651,692-699,709-711,1285-1288,1320-1466
 ```
 
+`seams_lang_last_error()` returns the reason of the last failed call on the
+calling thread, and an empty text after a success. `libseams` keeps its own
+text, `seams_last_error_message()`.
+
+`libseams_lang` still exports the former names of two functions,
+`seams_last_error` and `seams_path_nframes`. `libseams` has functions of these
+names too, and its `seams_path_nframes` takes other arguments. A file that
+includes both headers defines `SEAMS_LANG_DISABLE_DEPRECATED` before
+`seams_lang.h`. A program that links both libraries puts `-lseams` before
+`-lseams_lang`, and the two names are those of the C API.
+
 <!-- API_SYMBOLS_BEGIN -->
 
 ## Symbol reference
@@ -229,11 +240,11 @@ Purpose: Copy the nine LAMMPS cell numbers.
 
 Parameters: frame; box9
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Nothing.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: None.
 
 Units: lengths in angstrom
 
@@ -245,11 +256,11 @@ Purpose: Score hexagonal and double-diamond cage membership.
 
 Parameters: frame; cutoff; type; k; graph; complete; per_atom; n_hex; n_cubic; n_water; n_both
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom; k is a dimensionless neighbour count
 
@@ -261,11 +272,11 @@ Purpose: Write one original CHILL label per atom.
 
 Parameters: frame; cutoff; type; graph; labels; counts9
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom
 
@@ -277,11 +288,11 @@ Purpose: Write one CHILL+ label per atom.
 
 Parameters: frame; cutoff; type; graph; labels; counts9
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom
 
@@ -293,11 +304,11 @@ Purpose: Write CHILL+ labels for a named rule.
 
 Parameters: frame; cutoff; type; graph; rule; labels; counts9
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom; rule is text
 
@@ -309,11 +320,11 @@ Purpose: Run CHILL+ and primitive rings on one neighbour list.
 
 Parameters: frame; cutoff; type; graph; max_ring; skin; labels; counts9; ring_counts; ring_counts_len; times
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom; skin in angstrom; phase times in seconds
 
@@ -325,11 +336,11 @@ Purpose: Chordless cycles of one size on a frame.
 
 Parameters: frame; cutoff; type; graph; size; rings; rings_len; n_rings; per_atom
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; size and indices are dimensionless, indices 0-based
 
@@ -361,7 +372,7 @@ Returns: A new seams_frame, or NULL when the call cannot build one.
 
 Ownership: The caller owns the frame and frees it with seams_frame_free.
 
-Errors: NULL. seams_last_error() names the reason.
+Errors: NULL. seams_lang_last_error() names the reason.
 
 Units: coordinates and box lengths in angstrom
 
@@ -377,7 +388,7 @@ Returns: A new seams_frame, or NULL when the call cannot build one.
 
 Ownership: The caller owns the frame and frees it with seams_frame_free.
 
-Errors: NULL. seams_last_error() names the reason.
+Errors: NULL. seams_lang_last_error() names the reason.
 
 Units: coordinates and box lengths in angstrom
 
@@ -401,15 +412,15 @@ Example: `docs/examples/minimal_cpp.cpp`
 
 ### seams_frame_index
 
-Purpose: Return the frame index that was read.
+Purpose: Return the number of the frame that was read.
 
 Parameters: frame
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: The number of the frame in its file, counted from 1, or 0 for a null frame. A frame built from arrays has number 1.
 
-Ownership: The caller owns every buffer it passed. The frame stays with its owner.
+Ownership: No allocation.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: None.
 
 Units: dimensionless index, 1-based in the file
 
@@ -421,11 +432,11 @@ Purpose: Count rings in sheets of a given area.
 
 Parameters: frame; cutoff; type; max_depth; sheet_area; output_dir; counts; counts_len
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom; sheet_area in square angstrom
 
@@ -433,15 +444,15 @@ Example: `docs/examples/minimal_cpp.cpp`
 
 ### seams_frame_neighbour_pairs
 
-Purpose: Return the number of directed neighbour pairs.
+Purpose: Return the size of the last neighbour list.
 
 Parameters: frame
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: The number of directed pairs that the last seams_frame_neighbours call found, or -1 before any such call.
 
-Ownership: The caller owns every buffer it passed. The frame stays with its owner.
+Ownership: No allocation.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: None.
 
 Units: dimensionless count
 
@@ -453,11 +464,11 @@ Purpose: Build the neighbour list and discard the rows.
 
 Parameters: frame; cutoff; type; graph
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom
 
@@ -469,11 +480,11 @@ Purpose: Return the number of atoms in the frame.
 
 Parameters: frame
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: The number of atoms in the frame, 0 for a null frame.
 
-Ownership: The caller owns every buffer it passed. The frame stays with its owner.
+Ownership: No allocation.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: None.
 
 Units: dimensionless count
 
@@ -501,11 +512,11 @@ Purpose: Count perfect and imperfect prism stacks.
 
 Parameters: frame; cutoff; type; max_depth; output_dir; rows; n_rows
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom
 
@@ -517,11 +528,11 @@ Purpose: Write local and averaged q4 and q6.
 
 Parameters: frame; cutoff; type; q4; q6; q4bar; q6bar
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom; order parameters are dimensionless
 
@@ -533,11 +544,11 @@ Purpose: Write q4, q6, and CHILL+ from one cutoff list.
 
 Parameters: frame; cutoff; type; q4; q6; q4bar; q6bar; labels; counts9
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom; order parameters are dimensionless
 
@@ -549,11 +560,11 @@ Purpose: Radial distribution of one type pair.
 
 Parameters: frame; rmax; nbins; type_i; type_j; r; g; count; volume
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: rmax and r in angstrom; g is dimensionless; volume in cubic angstrom
 
@@ -565,11 +576,11 @@ Purpose: Two-dimensional radial distribution in a monolayer.
 
 Parameters: frame; cutoff; binwidth; output_dir; r; g
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff, binwidth, and r in angstrom; g is dimensionless
 
@@ -581,11 +592,11 @@ Purpose: Number of bins in the monolayer RDF.
 
 Parameters: cutoff; binwidth
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: The number of bins that seams_frame_rdf2d fills for the same cutoff and binwidth, at least 1. A binwidth that is not positive stands for 0.05 angstrom in both functions.
 
-Ownership: The caller owns every buffer it passed. The frame stays with its owner.
+Ownership: No allocation.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: None.
 
 Units: cutoff and binwidth in angstrom; result is a dimensionless count
 
@@ -597,11 +608,11 @@ Purpose: Number of bins in the bulk RDF.
 
 Parameters: rmax; nbins
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: The number of bins for seams_frame_rdf: nbins when it is positive, else one for each 0.1 angstrom of rmax, at least 1.
 
-Ownership: The caller owns every buffer it passed. The frame stays with its owner.
+Ownership: No allocation.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: None.
 
 Units: rmax in angstrom; nbins is a dimensionless count
 
@@ -617,7 +628,7 @@ Returns: A new seams_frame, or NULL when the call cannot build one.
 
 Ownership: The caller owns the frame and frees it with seams_frame_free.
 
-Errors: NULL. seams_last_error() names the reason.
+Errors: NULL. seams_lang_last_error() names the reason.
 
 Units: frame index is dimensionless; coordinates in the file are angstrom
 
@@ -629,11 +640,11 @@ Purpose: Histogram of primitive rings.
 
 Parameters: frame; cutoff; type; graph; max_depth; counts; counts_len
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom; counts[k] is a dimensionless ring count
 
@@ -645,11 +656,11 @@ Purpose: Keep selected oxygens for later classifiers.
 
 Parameters: frame; type; mols; nmol
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: type and molecule ids are dimensionless
 
@@ -661,11 +672,11 @@ Purpose: Replace coordinates on an array-built frame.
 
 Parameters: frame; xyz; n; box9
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: coordinates and box lengths in angstrom
 
@@ -677,11 +688,11 @@ Purpose: Count closed cages whose ring census matches a spec.
 
 Parameters: frame; cutoff; type; graph; spec; n_cages; n_atoms
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom; n_cages and n_atoms are dimensionless
 
@@ -693,11 +704,11 @@ Purpose: Same cage census with an explicit face-edge window.
 
 Parameters: frame; cutoff; type; graph; spec; edge; n_cages; n_atoms
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom; edge lengths in angstrom
 
@@ -709,11 +720,11 @@ Purpose: Atom indices of one matched cage, sorted.
 
 Parameters: frame; cutoff; type; graph; spec; cage_index; vertices; cap; n_vertices
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner. vertices may be null when the call only asks for the length.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; cage_index, cap, and n_vertices are dimensionless
 
@@ -725,11 +736,11 @@ Purpose: Atom indices of one matched cage on an explicit face-edge window.
 
 Parameters: frame; cutoff; type; graph; spec; edge; cage_index; vertices; cap; n_vertices
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner. vertices may be null when the call only asks for the length. edge is read during the call.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff and edge lengths in angstrom; cage_index, cap, and n_vertices are dimensionless
 
@@ -741,11 +752,11 @@ Purpose: Local Steinhardt q_l on the cutoff shell.
 
 Parameters: frame; cutoff; type; order_l; ql; qlbar
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom; ql is dimensionless
 
@@ -757,11 +768,11 @@ Purpose: Local Steinhardt q_l on a named graph.
 
 Parameters: frame; cutoff; type; order_l; graph; ql; qlbar
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom; ql is dimensionless
 
@@ -773,11 +784,11 @@ Purpose: Per-atom shell label for Ih, Ic, or stacking disorder.
 
 Parameters: frame; shell_rmsd; labels
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: shell_rmsd is a dimensionless residual; labels are dimensionless codes
 
@@ -805,11 +816,11 @@ Purpose: Normalized Steinhardt w_l for degree 4 or 6.
 
 Parameters: frame; cutoff; type; order_l; wl
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; coordinates in angstrom; wl is dimensionless
 
@@ -821,13 +832,45 @@ Purpose: Time for an H-H vector to rotate 90 degrees.
 
 Parameters: first; second; dt; oxygen_type; hydrogen_type; tau
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: dt and tau in the caller's time unit; types are dimensionless
+
+Example: `docs/examples/minimal_cpp.cpp`
+
+### seams_lang_last_error
+
+Purpose: Reason of the last failed call on this thread, or an empty text after a success.
+
+Parameters: none
+
+Returns: A pointer to library text.
+
+Ownership: The library owns the string. The caller does not free it.
+
+Errors: None.
+
+Units: text
+
+Example: `docs/examples/minimal_cpp.cpp`
+
+### seams_lang_path_nframes
+
+Purpose: Count frames in a trajectory path.
+
+Parameters: path
+
+Returns: The number of frames in a trajectory file, or -1 when it cannot be read.
+
+Ownership: No allocation.
+
+Errors: -1. seams_lang_last_error() names the reason.
+
+Units: dimensionless count
 
 Example: `docs/examples/minimal_cpp.cpp`
 
@@ -849,7 +892,7 @@ Example: `docs/examples/minimal_cpp.cpp`
 
 ### seams_last_error
 
-Purpose: Return the thread-local error detail.
+Purpose: Former name of seams_lang_last_error(), deprecated.
 
 Parameters: none
 
@@ -865,15 +908,15 @@ Example: `docs/examples/minimal_cpp.cpp`
 
 ### seams_path_nframes
 
-Purpose: Count frames in a trajectory path.
+Purpose: Former name of seams_lang_path_nframes(), deprecated. The function of this name in libseams takes other arguments.
 
 Parameters: path
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: The number of frames in a trajectory file, or -1 when it cannot be read.
 
-Ownership: The caller owns every buffer it passed. The frame stays with its owner.
+Ownership: No allocation.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: -1. seams_lang_last_error() names the reason.
 
 Units: dimensionless count
 
@@ -917,11 +960,11 @@ Purpose: Directed hydrogen-bond edges sorted by donor, hydrogen, and acceptor.
 
 Parameters: frame; pair_cutoff; dist_cutoff; angle_cutoff; donor_types; n_donor_types; acceptor_types; n_acceptor_types; hydrogen_type; exclude_same_mol; donor; hydrogen; acceptor; d_AH; d_DA; angle; cap; n_out
 
-Returns: Zero on success. A non-zero value reports the failure.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: donor, hydrogen, and acceptor are 0-based indices; distances in angstrom; angle in degrees
 
@@ -937,7 +980,7 @@ Returns: A new seams_frame, or NULL when the call cannot build one.
 
 Ownership: The caller owns the frame and frees it with seams_frame_free.
 
-Errors: NULL. seams_last_error() names the reason.
+Errors: NULL. seams_lang_last_error() names the reason.
 
 Units: coordinates and box lengths in angstrom
 
@@ -953,7 +996,7 @@ Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer. The frame stays with its owner.
 
-Errors: A non-zero code; seams_last_error() holds the detail.
+Errors: A non-zero code; seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; LSI in square angstrom
 
@@ -969,7 +1012,7 @@ Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer. The frame stays with its owner.
 
-Errors: A non-zero code; seams_last_error() holds the detail.
+Errors: A non-zero code; seams_lang_last_error() holds the detail.
 
 Units: dimensionless lattice winding and flags
 
@@ -985,7 +1028,7 @@ Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer. The frame stays with its owner.
 
-Errors: A non-zero code; seams_last_error() holds the detail.
+Errors: A non-zero code; seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom; q is dimensionless
 
@@ -1001,19 +1044,19 @@ Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every input and output buffer.
 
-Errors: A non-zero code; seams_last_error() holds the detail.
+Errors: A non-zero code; seams_lang_last_error() holds the detail.
 
 Units: dimensionless indices and counts
 
 Example: `docs/examples/minimal_cpp.cpp`
 
-### SEAMS_HBOND_EDGE_WITH_H
+### SEAMS_LANG_DEPRECATED
 
-Purpose: SEAMS_HBOND_EDGE_WITH_H
+Purpose: Mark a former name and name its replacement.
 
-Parameters: none
+Parameters: msg
 
-Returns: The constant value.
+Returns: The compiler's attribute, or nothing where it has none.
 
 Ownership: No allocation.
 
@@ -1021,7 +1064,23 @@ Errors: None.
 
 Units: as named by the parameters
 
-Example: `docs/examples/minimal_cpp.cpp`
+Example: `bindings/cxx/seams_lang.h`
+
+### SEAMS_LANG_DISABLE_DEPRECATED
+
+Purpose: Leave the former names out. A file that includes seams.h too defines it before this header.
+
+Parameters: none
+
+Returns: Nothing. The caller defines it.
+
+Ownership: No allocation.
+
+Errors: None.
+
+Units: as named by the parameters
+
+Example: `tests/test_both_c_interfaces.c`
 
 ### seams_chemfiles_load_options
 
@@ -1041,15 +1100,15 @@ Example: `docs/examples/minimal_cpp.cpp`
 
 ### seams_frame_hbond_edges
 
-Purpose: H-bond edge export. Declared in bindings/cxx/seams_lang.h.
+Purpose: Hydrogen-bond edges of a frame, sorted by donor, acceptor, and hydrogen. fields is the bitmask of seams_hbond_edges() in seams.h.
 
 Parameters: frame; cutoff; oxygen_type; hydrogen_type; dist_cutoff; angle_cutoff; fields; donor; acceptor; hydrogen; d_DA; angle; cap; n_out
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_last_error() holds the detail.
+Errors: A non-zero code. seams_lang_last_error() holds the detail.
 
 Units: cutoff in angstrom
 
@@ -1065,25 +1124,9 @@ Returns: A new seams_frame, or NULL when the call cannot build one.
 
 Ownership: The caller owns the frame and frees it with seams_frame_free.
 
-Errors: NULL. seams_last_error() names the reason.
+Errors: NULL. seams_lang_last_error() names the reason.
 
 Units: coordinates and box lengths in angstrom
-
-Example: `docs/examples/minimal_cpp.cpp`
-
-### seams_hbond_edges
-
-Purpose: Seams_hbond_edges
-
-Parameters: none
-
-Returns: Zero on success. A non-zero value is the seams_status code.
-
-Ownership: The caller owns every buffer it passed. The frame stays with its owner.
-
-Errors: A non-zero code. seams_last_error() holds the detail.
-
-Units: as named by the parameters
 
 Example: `docs/examples/minimal_cpp.cpp`
 <!-- API_SYMBOLS_END -->

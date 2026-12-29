@@ -14,11 +14,9 @@
 #include <team_sizes.hpp>
 
 #include <seams.h>
-// Both headers declare seams_path_nframes, each with arguments of its own.
-// Nothing here calls it.
-#define seams_path_nframes seams_lang_path_nframes
+// Two former names of the language interface are names of seams.h as well.
+#define SEAMS_LANG_DISABLE_DEPRECATED
 #include <seams_lang.h>
-#undef seams_path_nframes
 
 #include <omp.h>
 #include <sys/wait.h>

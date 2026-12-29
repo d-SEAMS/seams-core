@@ -17,7 +17,7 @@ struct Frame {
   explicit Frame(const std::string &path) : ptr(nullptr) {
     ptr = seams_frame_read(path.c_str(), 1, -1);
     if (ptr == nullptr) {
-      throw std::runtime_error(seams_last_error());
+      throw std::runtime_error(seams_lang_last_error());
     }
   }
 
@@ -28,7 +28,7 @@ struct Frame {
 
   int pairs() const {
     if (seams_frame_neighbours(ptr, 3.5, -1, "cutoff") != 0) {
-      throw std::runtime_error(seams_last_error());
+      throw std::runtime_error(seams_lang_last_error());
     }
     return seams_frame_neighbour_pairs(ptr);
   }
@@ -37,7 +37,7 @@ struct Frame {
     std::vector<int> counts(7, 0);
     if (seams_frame_rings(ptr, 3.5, -1, "cutoff", 6, counts.data(),
                           static_cast<int>(counts.size())) != 0) {
-      throw std::runtime_error(seams_last_error());
+      throw std::runtime_error(seams_lang_last_error());
     }
     return counts;
   }
@@ -48,7 +48,7 @@ struct Frame {
     std::vector<int> counts(9, 0);
     if (seams_frame_chill_plus(ptr, 3.5, -1, "cutoff", labels.data(),
                                counts.data()) != 0) {
-      throw std::runtime_error(seams_last_error());
+      throw std::runtime_error(seams_lang_last_error());
     }
     return counts;
   }

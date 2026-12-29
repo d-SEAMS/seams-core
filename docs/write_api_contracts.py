@@ -336,7 +336,7 @@ def _cxx_contract(name, ret, args, comment):
     elif ret in ("seams_frame *", "seams_frame*"):
         returns = "A new seams_frame, or NULL when the call cannot build one."
         ownership = "The caller owns the frame and frees it with seams_frame_free."
-        errors = "NULL. seams_last_error() names the reason."
+        errors = "NULL. seams_lang_last_error() names the reason."
         units = "coordinates and box lengths in angstrom"
     elif ret.startswith("const char"):
         returns = "A pointer to library text."
@@ -351,15 +351,20 @@ def _cxx_contract(name, ret, args, comment):
         )
         errors = "NULL when the frame is null."
         units = "as named by the parameters"
+    elif ret == "int" and comment.startswith("Number of "):
+        returns = "The " + comment[0].lower() + comment[1:]
+        ownership = "No allocation."
+        errors = "-1. seams_lang_last_error() names the reason." if "cannot" in comment else "None."
+        units = "dimensionless count"
     elif ret == "int" and "seams_frame" in args:
-        returns = "Zero on success. A non-zero value is the seams_status code."
+        returns = "Zero on success. A non-zero value reports failure."
         ownership = "The caller owns every buffer it passed. The frame stays with its owner."
-        errors = "A non-zero code. seams_last_error() holds the detail."
+        errors = "A non-zero code. seams_lang_last_error() holds the detail."
         units = "cutoff in angstrom" if "cutoff" in args else "as named by the parameters"
     elif ret == "int" and "*" in args:
         returns = "Zero on success. A non-zero value reports failure."
         ownership = "The caller owns every input and output buffer."
-        errors = "A non-zero code. seams_last_error() holds the detail."
+        errors = "A non-zero code. seams_lang_last_error() holds the detail."
         units = "dimensionless indices and counts"
     else:
         returns = "The integer result." if ret == "int" else _sentence(ret)
@@ -389,6 +394,8 @@ def cxx_records():
         text,
         flags=re.S,
     )
+    # The attribute of a former name stands between its comment and its declaration.
+    text = re.sub(r'SEAMS_LANG_DEPRECATED\("[^"]*"\)\s*', "", text)
     found = {}
     token = re.compile(
         r"(?P<doc>/\*\*(?:(?!\*/).)*?\*/)"
@@ -448,6 +455,10 @@ def cxx_records():
                 match.group("fargs"),
                 _cxx_comment(blocks, name),
             )
+    for record in found.values():
+        former = re.match(r"Former name of (seams_\w+)\(\)", record["purpose"])
+        if former:
+            record.update(found[former.group(1)], purpose=record["purpose"])
     return found
 
 
@@ -469,9 +480,9 @@ def semantics(lang, name, purpose, parameters):
         if name.isupper():
             return ("The constant value.", "No allocation.", "None.")
         return (
-            "Zero on success. A non-zero value is the seams_status code.",
+            "Zero on success. A non-zero value reports failure.",
             "The caller owns every buffer it passed. The frame stays with its owner.",
-            "A non-zero code. seams_last_error() holds the detail.",
+            "A non-zero code. seams_lang_last_error() holds the detail.",
         )
     return ("The value named in the purpose.", "The caller owns returned containers.", "A failing status becomes the language's error.")
 

@@ -10,6 +10,9 @@
 #include <seams.h>
 #include <seams.hpp>
 #include <seams_input.hpp>
+// Two former names of the language interface are names of seams.h as well.
+#define SEAMS_LANG_DISABLE_DEPRECATED
+#include <seams_lang.h>
 #include <topo_two_dim.hpp>
 
 #include <algorithm>
@@ -23,16 +26,6 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-
-struct seams_frame;
-
-extern "C" {
-seams_frame *seams_frame_read(const char *path, int frame, int type_filter);
-void seams_frame_free(seams_frame *frame);
-int seams_frame_index(const seams_frame *frame);
-int seams_frame_monolayer(seams_frame *frame, double cutoff, int type, int max_depth,
-                          double sheet_area, const char *output_dir, int *counts, int counts_len);
-}
 
 namespace {
 
