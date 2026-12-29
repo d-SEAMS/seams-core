@@ -289,7 +289,9 @@ struct CountClose {
 TEST_CASE("a fork beside threads that read leaves both sides free", "[kept_files]") {
   using Readers = Kept<std::unique_ptr<int, CountClose>>;
   const auto dir = dseams_test::freshDir();
-  const auto sources = settledFiles({file(dir / "steps", "1")});
+  // Of the type that take() asks for, so that a search copies nothing.
+  const std::optional<std::vector<Source>> sources = settledFiles({file(dir / "steps", "1")});
+  const std::optional<std::vector<Source>> nowhere(std::in_place);
   std::atomic<bool> stop{false};
   std::atomic<int> opened{0};
   const auto read = [&] {
@@ -299,6 +301,8 @@ TEST_CASE("a fork beside threads that read leaves both sides free", "[kept_files
     }
     Readers::give(sources, std::move(*found));
   };
+  // From here on the shelf has room for a reader, in a child too.
+  read();
   std::vector<std::thread> team;
   for (int k = 0; k < 4; ++k) {
     team.emplace_back([&] {
@@ -309,14 +313,19 @@ TEST_CASE("a fork beside threads that read leaves both sides free", "[kept_files
   }
   int failed = 0;
   for (int k = 0; k < 40 && failed == 0; ++k) {
+    // The heap can stay locked in the child by a thread that only the parent
+    // has: the address sanitizer of GCC 14 does nothing about it. So the child
+    // allocates nothing. Its reader is made here and stands on no file.
+    std::unique_ptr<int, CountClose> own(new int(++opened));
     const pid_t child = ::fork();
     if (child == 0) {
-      // The lock is free here, whichever thread held it before. A child that
-      // waits for it nevertheless ends by the signal.
+      // The lock of the readers is free here, whichever thread held it before.
+      // A child that waits for it nevertheless ends by the signal.
       ::alarm(30);
       const bool none = !Readers::take(sources).has_value();
-      read();
-      ::_exit(none && Readers::take(sources).has_value() ? 0 : 1);
+      Readers::give(nowhere, std::move(own));
+      const auto found = Readers::take(nowhere);
+      ::_exit(none && found.has_value() ? 0 : 1);
     }
     int status = 0;
     failed += child > 0 && ::waitpid(child, &status, 0) == child && WIFEXITED(status) &&
