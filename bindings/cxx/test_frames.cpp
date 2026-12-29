@@ -487,14 +487,14 @@ int atoms_of(const std::string &path, int index) {
 int broken_second_frame(const std::string &path) {
   int bad = check(atoms_of(path, 1) == 1, "the frame before a broken one");
   bad += check(atoms_of(path, 2) == -1, "a broken frame");
-  const std::string broken = seams_last_error();
+  const std::string broken = seams_lang_last_error();
   bad += check(broken.starts_with("cannot read frame 2 of " + path + ": "),
                "the message names the broken frame");
   bad += check(atoms_of(path, 3) == 2, "the frame behind a broken one");
   bad += check(atoms_of(path, 4) == -1, "a frame past the end");
-  const std::string past = seams_last_error();
+  const std::string past = seams_lang_last_error();
   bad += check(past.find(" is past the ") != std::string::npos, "the message names the end");
-  bad += check(seams_path_nframes(path.c_str()) == 3, "a broken frame counts");
+  bad += check(seams_lang_path_nframes(path.c_str()) == 3, "a broken frame counts");
   return bad;
 }
 #endif
@@ -522,7 +522,7 @@ int frames_by_number(const std::filesystem::path &file) {
   const long long before = dseams_test::bytesRead();
   for (int k = 0; k < 50; ++k) {
     const int index = 1 + (97 + 173 * k) % frames;
-    bad += check(seams_path_nframes(path.c_str()) == frames, "the count before a frame");
+    bad += check(seams_lang_path_nframes(path.c_str()) == frames, "the count before a frame");
     bad += check(atoms_of(path, index) == 500 + index, "a frame by number");
   }
   bad += check(before < 0 || dseams_test::bytesRead() - before < whole,
@@ -549,19 +549,19 @@ int main() {
   const auto one = write("one.xyz", "1\ncomment\nO 0 0 0\n");
   const auto pdb = write("one.pdb", "ATOM bare\nEND\n");
   int bad = 0;
-  bad += check(seams_path_nframes(badGro.c_str()) == -1, "bad gro");
-  bad += check(seams_path_nframes(shortGro.c_str()) == -1, "short gro");
-  bad += check(seams_path_nframes("missing-file.gro") == -1, "missing gro");
-  bad += check(seams_path_nframes(one.c_str()) == 1, "one xyz");
-  bad += check(seams_path_nframes(pdb.c_str()) >= 0, "one pdb");
-  const int noBoxFrames = seams_path_nframes(noBox.c_str());
+  bad += check(seams_lang_path_nframes(badGro.c_str()) == -1, "bad gro");
+  bad += check(seams_lang_path_nframes(shortGro.c_str()) == -1, "short gro");
+  bad += check(seams_lang_path_nframes("missing-file.gro") == -1, "missing gro");
+  bad += check(seams_lang_path_nframes(one.c_str()) == 1, "one xyz");
+  bad += check(seams_lang_path_nframes(pdb.c_str()) >= 0, "one pdb");
+  const int noBoxFrames = seams_lang_path_nframes(noBox.c_str());
   if (noBoxFrames == 1) {
-    bad += check(seams_path_nframes(blank.c_str()) == 0, "blank xyz");
-    bad += check(seams_path_nframes(half.c_str()) == 1, "half xyz");
+    bad += check(seams_lang_path_nframes(blank.c_str()) == 0, "blank xyz");
+    bad += check(seams_lang_path_nframes(half.c_str()) == 1, "half xyz");
   } else {
     bad += check(noBoxFrames == -1, "gro without a box");
-    bad += check(seams_path_nframes(blank.c_str()) == 1, "blank xyz");
-    bad += check(seams_path_nframes(half.c_str()) == -1, "half xyz");
+    bad += check(seams_lang_path_nframes(blank.c_str()) == 1, "blank xyz");
+    bad += check(seams_lang_path_nframes(half.c_str()) == -1, "half xyz");
   }
 #ifdef SEAMS_HAS_CHEMFILES
   bad += broken_second_frame(
@@ -579,9 +579,10 @@ int main() {
   // A header that cannot be read hides where the next frame begins.
   const std::string whole = con(1, "1.0 2.0 3.0 1 0\n");
   const auto damaged = write("damaged.con", whole + con(-1, "") + whole);
-  bad += check(seams_path_nframes(damaged.c_str()) == -1, "a con that cannot be counted");
-  bad += check(std::string(seams_last_error()).starts_with("cannot read frame 2 of " + damaged),
-               "the message names the damaged frame");
+  bad += check(seams_lang_path_nframes(damaged.c_str()) == -1, "a con that cannot be counted");
+  bad += check(
+      std::string(seams_lang_last_error()).starts_with("cannot read frame 2 of " + damaged),
+      "the message names the damaged frame");
 #endif
   bad += chordless_selection();
   bad += skin_list_matches_fresh_list();

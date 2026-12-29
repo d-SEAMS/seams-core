@@ -64,15 +64,38 @@ typedef struct seams_chemfiles_load_options {
 
 /** @brief seams_lang_version. @ingroup lang_errors */
 const char *seams_lang_version(void);
-/** @brief seams_last_error. @ingroup lang_errors */
-const char *seams_last_error(void);
+/** Why the last call on this thread failed, or an empty text when it
+ * succeeded. Calls that only hand out what a frame holds leave the text
+ * alone. The library owns it. @ingroup lang_errors */
+const char *seams_lang_last_error(void);
 
-/** @brief seams_path_nframes. @ingroup lang_frame */
+/** Number of frames in a trajectory file, or -1 when it cannot be read.
+ * seams_lang_last_error() then names the reason. @ingroup lang_frame */
+int seams_lang_path_nframes(const char *path);
+
+/* The former names of these two functions. libseams exports both names as
+ * well, and its seams_path_nframes takes other arguments. A file that
+ * includes seams.h too defines SEAMS_LANG_DISABLE_DEPRECATED before this
+ * header, and a program that links both libraries names libseams first. */
+#ifndef SEAMS_LANG_DISABLE_DEPRECATED
+#if defined(__GNUC__) || defined(__clang__)
+#define SEAMS_LANG_DEPRECATED(msg) __attribute__((deprecated(msg)))
+#elif defined(_MSC_VER)
+#define SEAMS_LANG_DEPRECATED(msg) __declspec(deprecated(msg))
+#else
+#define SEAMS_LANG_DEPRECATED(msg)
+#endif
+/** Former name of seams_lang_last_error(). @ingroup lang_errors */
+SEAMS_LANG_DEPRECATED("use seams_lang_last_error")
+const char *seams_last_error(void);
+/** Former name of seams_lang_path_nframes(). @ingroup lang_frame */
+SEAMS_LANG_DEPRECATED("use seams_lang_path_nframes")
 int seams_path_nframes(const char *path);
+#endif
 
 /* LANG_READ_BEGIN */
 /** Null when path is null or the file cannot be read.
- * seams_last_error() then names the reason. @ingroup lang_frame */
+ * seams_lang_last_error() then names the reason. @ingroup lang_frame */
 seams_frame *seams_frame_read(const char *path, int frame, int type_filter);
 /** Read with chemfiles name filters and type assignments. options may be
  * null, which is identical to seams_frame_read. @ingroup lang_frame */
@@ -333,9 +356,9 @@ int seams_frame_monolayer(seams_frame *frame, double cutoff, int type,
  * the frame. type > 0 is that LAMMPS type. nmol > 0 keeps those molecule
  * ids as well. type == 0 and nmol == 0 infers the oxygen of each
  * multi-atom molecule. A missing type or molecule, or a selection that
- * keeps nothing, returns 1 and sets seams_last_error. Atoms that are not
- * selected stay in the frame. They are left unclassified, and their order
- * parameters are 0. */
+ * keeps nothing, returns 1 and sets seams_lang_last_error. Atoms that are
+ * not selected stay in the frame. They are left unclassified, and their
+ * order parameters are 0. */
 /** @ingroup lang_frame */
 int seams_frame_select(seams_frame *frame, int type, const int *mols, int nmol);
 

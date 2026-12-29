@@ -10,7 +10,7 @@ int main(int argc, char **argv) {
   const char *path = argc > 1 ? argv[1] : "input/traj/genice_sI.lammpstrj";
   seams_frame *frame = seams_frame_read(path, 1, 0);
   if (frame == nullptr || seams_frame_nop(frame) != 46) {
-    std::fprintf(stderr, "%s\n", seams_last_error());
+    std::fprintf(stderr, "%s\n", seams_lang_last_error());
     return 1;
   }
   if (seams_frame_neighbours(frame, 3.5, 0, "cutoff") != 0) {

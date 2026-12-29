@@ -565,9 +565,14 @@ struct seams_frame {
 
 const char *seams_lang_version(void) { return SEAMS_LANG_VERSION; }
 
-const char *seams_last_error(void) { return g_error.c_str(); }
+const char *seams_lang_last_error(void) { return g_error.c_str(); }
 
-int seams_path_nframes(const char *path) { return path_nframes_local(path); }
+int seams_lang_path_nframes(const char *path) { return path_nframes_local(path); }
+
+// The former names. Programs and bindings built with them look them up here.
+const char *seams_last_error(void) { return seams_lang_last_error(); }
+
+int seams_path_nframes(const char *path) { return seams_lang_path_nframes(path); }
 
 seams_frame *seams_frame_read(const char *path, int frame, int type_filter) {
   return seams_frame_read_options(path, frame, type_filter, nullptr);
