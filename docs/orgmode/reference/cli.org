@@ -151,6 +151,8 @@ both 0 water 0~. A signature on an empty cloud prints
 
 ~hbonds~ loads the heavy-atom cloud with ~--type~ and the hydrogen
 cloud with ~--htype~, then builds a cutoff neighbour list. Without
+~--type~ the heavy atoms are the guessed oxygens. The command exits 2
+and asks for both types when these have the type of ~--htype~. Without
 ~--donors~ it uses the water two-hydrogen-per-molecule set
 (~hAtomMolList~). ~--donors~ passes every hydrogen index to
 ~populateHbondsFromDonors~. ~--hdist~ and ~--hangle~ are the acceptor-H
@@ -176,7 +178,7 @@ initializers (Argum does not write defaults into the help).
 | ~--rebuild~ | off | ~Recompute rings and cages on every frame. A one-worker frame range otherwise updates them from the previous frame; the output is the same~ |
 | ~--format KIND~ | ~text~ | ~Output format: text (default) or json~ |
 | ~--strict-input~ | off | ~Fail when a requested frame produces no atoms~ |
-| ~-t~, ~--type I~ | ~0~ | ~Atom type (0 guesses oxygen then type 1; density-z: 0 is every atom)~ |
+| ~-t~, ~--type I~ | ~0~ | ~Atom type (0 guesses the oxygens; density-z: 0 is every atom)~ |
 | ~--resname NAME[,NAME...]~ | unset | Keep chemfiles residues with these names |
 | ~--exclude-resname NAME[,NAME...]~ | unset | Exclude chemfiles residues with these names |
 | ~--atomname NAME[,NAME...]~ | unset | Keep chemfiles atoms with these names |
@@ -244,12 +246,14 @@ passes ~true~ as the fifth argument of ~seededCageAffiliation~.
 
 | value | single frame (~load~) | ~--last~ range (~forEachLammpsFrame~) |
 |-------+------------------------+---------------------------------------|
-| ~0~ | LAMMPS: type 2, then type 1 if that cloud is empty. chemfiles: keep every atom. XYZ: every atom is type 1 | LAMMPS: every atom (~sinp::readLammpsTrj~). Classification uses ~cloud.pts[0].type~ |
-| ~I > 0~ | LAMMPS ~readLammpsTrjO~ / chemfiles filter ~I~ | LAMMPS ~readLammpsTrjO~ with that type. The CLI does not pass a coordinate slice. |
+| ~0~ | LAMMPS: the oxygens by the names of an ~element~ column, else type 2, else type 1. chemfiles, readcon and XYZ: keep every atom | LAMMPS: every atom (~sinp::readLammpsTrj~). Classification uses ~cloud.pts[0].type~ |
+| ~I > 0~ | LAMMPS ~readLammpsTrjO~ / chemfiles filter ~I~. readcon and XYZ: keep every atom | LAMMPS ~readLammpsTrjO~ with that type. The CLI does not pass a coordinate slice. |
 
-XYZ always stores type 1. Classification still uses ~--type~ after
-the read (type 0 then becomes 1).
+The types of an XYZ file number its element symbols from 1 in the order
+of their first appearance. Classification uses ~--type~ after the read,
+and type 0 is then the type of the first atom.
 
+The oxygen guess of a dump is on [[file:data-formats.org][Data formats]].
 A mixed-type dump that is not the water guess needs ~--type I~.
 ~density-z~ treats ~0~ as every atom, not the oxygen guess.
 See [[file:../user/howto/ionic-liquid.org][Ionic-liquid dumps]].
@@ -440,6 +444,11 @@ Analysis choice (which command) is not this table.
 
 A missing reader does not parse those suffixes as LAMMPS dumps.
 ~seams --features~ reports chemfiles, readcon-core, and readcon-db.
+
+The dump reader unpacks nothing. A file for it that holds gzip, bzip2, xz
+or zstd data, such as ~run.lammpstrj.gz~, ends the command with exit 2:
+~cannot read frame 1 of run.lammpstrj.gz: the file is compressed;
+decompress it~. The first bytes of the file decide, whatever its suffix.
 
 The molfile suffixes, compared exactly (case matters), with the plugin
 that reads each and the holder of that plugin's copyright and licence:

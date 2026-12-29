@@ -20,8 +20,9 @@ and the command still exits 0.
 
 * Pick one type
 
-~--type~ / ~-t~ selects the loaded type. ~0~, the default, keeps type
-2 when that type is present, and type 1 when it is absent.
+~--type~ / ~-t~ selects the loaded type. ~0~, the default, keeps the
+atoms that an ~element~ column names as oxygen. Without such names it
+keeps type 2 when that type is present, and type 1 when it is absent.
 ~density-z~ is the exception: ~0~ keeps every atom.
 A dump whose species is not that guess needs the integer type.
 

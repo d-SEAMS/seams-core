@@ -14,6 +14,7 @@
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <generic.hpp>
+#include <kept_files.hpp>
 #include <neighbours.hpp>
 #include <order_parameter.hpp>
 #include <ozaki.hpp>
@@ -214,18 +215,9 @@ Cloud load(const std::string &path, int frame, int typeI,
   if (typeI > 0) {
     return sinp::readLammpsTrjO(path, frame, cloud, typeI);
   }
-  // Default oxygen is type 2 when that type is present, otherwise type 1.
-  // On id/type/x/y/z that choice is one pass. A type-1 crystal used to be
-  // parsed twice. Any other layout keeps the two reads.
-  if (sinp::readDefaultOxygen(path, frame, cloud)) {
-    return cloud;
-  }
-  cloud = sinp::readLammpsTrjO(path, frame, cloud, 2);
-  if (cloud.nop > 0) {
-    return cloud;
-  }
-  Cloud again;
-  return sinp::readLammpsTrjO(path, frame, again, 1);
+  // No type was asked for, so the oxygens by the guess.
+  sinp::readDefaultOxygen(path, frame, cloud);
+  return cloud;
 }
 
 std::string_view trimView(std::string_view s) {
@@ -301,6 +293,13 @@ FrameSource frameSource(const std::string &path) {
     return FrameSource::serial;
   }
   return FrameSource::dump;
+}
+
+//! Whether a file holds compressed data. The dump reader takes regular files
+//! alone, and the open of a pipe would wait for its writer.
+bool isCompressed(const std::string &path) {
+  std::error_code ec;
+  return std::filesystem::is_regular_file(path, ec) && seams::files::packed(path);
 }
 
 template <typename Fn>
@@ -2338,7 +2337,7 @@ int main(int argc, char *argv[]) {
 
   parser.add(Option("--type", "-t")
                  .argName("I")
-                 .help("Atom type (0 guesses oxygen then type 1; "
+                 .help("Atom type (0 guesses the oxygens; "
                        "density-z: 0 is every atom)")
                  .handler([&](std::string_view value) {
                    typeI = parseIntegral<int>(value);
@@ -2907,6 +2906,14 @@ int main(int argc, char *argv[]) {
       return 2;
     }
   }
+  if (frameSource(file) == FrameSource::dump && isCompressed(file)) {
+    if (prints) {
+      std::cerr << colorizer.error(sinp::unreadFrame(
+                       frame, file, "the file is compressed; decompress it"))
+                << "\n";
+    }
+    return 2;
+  }
 
   auto runOne = [&](std::ostream &os, FrameCarry &carry, Cloud &cloud) {
     if (strictInput && cloud.nop == 0) {
@@ -2955,8 +2962,13 @@ int main(int argc, char *argv[]) {
             cloud = water::subsetCloud(cloud, selection);
             waterTypes.clear();
           }
-        } else {
-          if (typeI <= 0 && frameSource(file) == FrameSource::dump) {
+        } else if (typeI <= 0 && frameSource(file) == FrameSource::dump) {
+          // The guess goes by names first, and a cloud holds none.
+          if (sinp::dumpNamesElements(file, cloud.currentFrame)) {
+            Cloud oxygens;
+            sinp::readDefaultOxygen(file, cloud.currentFrame, oxygens);
+            cloud = std::move(oxygens);
+          } else {
             cloud = water::keepHistoricalOxygen(cloud);
           }
         }
@@ -3076,6 +3088,13 @@ int main(int argc, char *argv[]) {
     if (cmd == "hbonds") {
       Cloud hCloud;
       try {
+        // One type is not both the oxygens and the hydrogens. A caller who
+        // names both types may name them equal.
+        if (typeI <= 0 && cloud.nop > 0 && typeOf(cloud, typeI) == htype) {
+          throw std::invalid_argument("oxygens and hydrogens both have type " +
+                                      std::to_string(htype) +
+                                      "; pass --type and --htype");
+        }
         hCloud = load(file, cloud.currentFrame, htype, loadOptions);
       } catch (...) {
         std::cerr << colorizer.error(exceptionText()) << "\n";

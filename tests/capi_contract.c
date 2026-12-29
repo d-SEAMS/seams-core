@@ -555,6 +555,64 @@ static void chemfiles_formats_contract(seams_system *sys, const char *root) {
   }
 }
 
+/* Four frames of a dump that names the elements of its atoms, read without a
+ * type. The atoms named oxygen stay, whether the IDs count from 1 (the odd
+ * frames) or have gaps. The oxygens of the last two frames have two types, which
+ * a guess cannot take as one species, so the read asks for one and keeps the
+ * frame it holds. */
+static void oxygen_names_contract(seams_system *sys, const char *root) {
+  const char *fn = "seams_system_read";
+  char path[4096];
+  snprintf(path, sizeof path, "%s/tests/fixtures/named_oxygens.lammpstrj", root);
+  for (int frame = 1; frame <= 2; ++frame) {
+    int types[2] = {0, 0};
+    double xyz[6] = {0};
+    expect(seams_system_read(sys, path, frame, 0), SEAMS_OK, fn, "a dump with names");
+    truth(seams_system_count(sys) == 2, fn, "both atoms named oxygen stay");
+    expect(seams_system_types(sys, types, 2), SEAMS_OK, "seams_system_types", "named oxygens");
+    truth(types[0] == 1 && types[1] == 1, fn, "a named oxygen keeps its type");
+    expect(seams_system_positions(sys, xyz, 6), SEAMS_OK, "seams_system_positions",
+           "named oxygens");
+    truth(xyz[0] == 1.0 && xyz[3] == 4.0, fn, "the oxygens are the first and the last atom");
+  }
+  for (int frame = 3; frame <= 4; ++frame) {
+    char wanted[4300];
+    snprintf(wanted, sizeof wanted,
+             "cannot read frame %d of %s: the atoms named oxygen have the types 1, 4; "
+             "ask for one type",
+             frame, path);
+    const int held = seams_system_count(sys);
+    expect(seams_system_read(sys, path, frame, 0), SEAMS_ERR_ARG, fn, "oxygens of two types");
+    truth(strcmp(seams_last_error_message(), wanted) == 0, fn, "the message names both types");
+    truth(seams_system_count(sys) == held, fn, "a refused guess keeps the frame");
+    expect(seams_system_read(sys, path, frame, 4), SEAMS_OK, fn, "one of the two types");
+    truth(seams_system_count(sys) == 1, fn, "the atom of the type that was asked for");
+  }
+}
+
+/* Three frames of a compressed dump. The cell of the third is tilted. */
+static void packed_dump_contract(seams_system *sys, const char *root) {
+#ifdef SEAMS_HAS_CHEMFILES
+  const char *fn = "seams_system_read";
+  char path[4096];
+  char wanted[4300];
+  snprintf(path, sizeof path, "%s/tests/fixtures/packed_cells.lammpstrj.gz", root);
+  snprintf(wanted, sizeof wanted,
+           "cannot read frame 3 of %s: its cell is tilted; decompress the file", path);
+  size_t nframes = 0;
+  expect(seams_path_nframes(path, &nframes), SEAMS_OK, "seams_path_nframes", "a compressed dump");
+  truth(nframes == 3, "seams_path_nframes", "the frames of a compressed dump");
+  expect(seams_system_read(sys, path, 2, -1), SEAMS_OK, fn, "a compressed dump");
+  truth(seams_system_count(sys) == 2, fn, "the atoms of a compressed dump");
+  expect(seams_system_read(sys, path, 3, -1), SEAMS_ERR_ARG, fn, "a tilted compressed dump");
+  truth(strcmp(seams_last_error_message(), wanted) == 0, fn, "the message asks for plain text");
+  truth(seams_system_count(sys) == 2, fn, "a refused frame keeps the last one");
+#else
+  (void)sys;
+  (void)root;
+#endif
+}
+
 static void read_contract(const char *root) {
   char path[4096];
   snprintf(path, sizeof path, "%s/input/traj/agi_water_tiny.lammpstrj", root);
@@ -592,6 +650,8 @@ static void read_contract(const char *root) {
   past_eof_contract(sys, root);
   broken_frame_contract(sys, root);
   chemfiles_formats_contract(sys, root);
+  oxygen_names_contract(sys, root);
+  packed_dump_contract(sys, root);
   seams_system_destroy(sys);
 }
 

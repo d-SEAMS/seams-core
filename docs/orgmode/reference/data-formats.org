@@ -24,7 +24,7 @@ Python frame is documented on [[file:python-frame.org][Python Frame]].
 
 | reader | ~Point::type~ | ~--type 0~ | ~--type I~ (~I > 0~) |
 |--------+---------------+------------+----------------------|
-| LAMMPS | ~ITEM: ATOMS~ ~type~ column | type 2 when any atom has that type, otherwise type 1. A multi-frame ~seams read~ keeps every atom | keep type ~I~ |
+| LAMMPS | ~ITEM: ATOMS~ ~type~ column | the atoms that an ~element~ column names as oxygen; without such a name type 2 when any atom has that type, otherwise type 1. A multi-frame ~seams read~ keeps every atom | keep type ~I~ |
 | XYZ | first appearance of each symbol, starting at 1 | ignored on the read | ignored on the read |
 | chemfiles | all-digit ~type~ string, else atomic number, else 8 for O/OW/OH and 1 for H/HW/HO, else 0 | keep every atom (~typeFilter = -1~) | keep that species number |
 | readcon | atomic number from the file | keep every atom | keep every atom (~--type~ is not applied) |
@@ -151,15 +151,33 @@ ITEM: ATOMS id mol type x y z c_peratom
 That block is the first snapshot of
 ~input/traj/exampleTraj.lammpstrj~ (750 atoms, 250 of type 2).
 
+The atoms of a frame end at the next ~ITEM:~ line, so ~ITEM: TIME~ and
+~ITEM: UNITS~ of ~dump_modify~ can stand between two frames. A frame with
+fewer atom lines than ~ITEM: NUMBER OF ATOMS~ says is refused:
+~LAMMPS dump frame is truncated: expected N atoms, read M.~ A file that
+is still being written gives the atoms that are there instead. When its
+last line ends in the middle of a number, that number is read as far as
+it stands.
+
 Required ~ITEM: ATOMS~ columns: ~type~, and one coordinate triple.
 The coordinate names follow LAMMPS ~ReaderNative~: ~x~ / ~y~ / ~z~
 if present, otherwise the first of ~xu~ / ~xs~ / ~xsu~ (and the ~y~
-and ~z~ analogues ~yu~ / ~ys~ / ~ysu~, ~zu~ / ~zs~ / ~zsu~). Extra
-columns are ignored.
+and ~z~ analogues ~yu~ / ~ys~ / ~ysu~, ~zu~ / ~zs~ / ~zsu~). A frame
+with atoms whose header lacks one of them is refused with the name of
+that column. The other columns can hold any text, such as the names of
+~element~, and are passed over.
 
 Optional columns: ~id~, ~mol~. A missing ~mol~ column copies
 ~atomID~ into ~molID~. A missing ~id~ column assigns ~atomID~ from
 1 in file order. Column 0 is used only when the header names it.
+
+An atom line without a number in one of these columns is left out, and
+so is one whose type, ~id~ or ~mol~ is no whole number. The reader says
+so on standard error, with the first such text:
+
+#+begin_src text
+Warning: frame 2 of run.dump: expected 750 atoms, read 749. The first line left out holds "five" in column y.
+#+end_src
 
 ~PointCloud.box~ is ~hi - lo~ per axis (the LAMMPS bound spans, not
 the lattice edge lengths). ~PointCloud.boxLow~ is the lower bound.
@@ -171,8 +189,28 @@ with the same mapping as ~nneigh::dumpBoundsToH~ /
 ~nneigh::lammpsBoxToLcCell~. An independent-axis wrap on the bound
 spans is the wrong image for a sheared cell; see
 [[file:../user/howto/sheared-cells.org][Sheared cells]].
-~PointCloud.boxEdges~ stays empty, because the bounds of a dump are the
-definition of its cell.
+~PointCloud.boxEdges~ stays empty, because these bounds are the
+definition of the cell.
+
+~dump_modify triclinic/general yes~ writes the header
+~ITEM: BOX BOUNDS abc origin~ instead. Each line below it holds an edge
+of the cell, which can have any direction, and one coordinate of the
+origin. The reader turns such a frame about its origin into the one that
+LAMMPS runs in, with ~a~ along x and ~b~ in the xy plane. The cell, the
+coordinates and a slice are then those of the same dump without that
+option, and ~PointCloud.boxEdges~ holds the edges of a tilted cell. A
+frame is refused when its edges are no right-handed cell, or when it
+gives scaled and unscaled coordinates in such a box.
+
+~sinp::openFrame~, the C API and the language interface read a compressed
+dump (~run.lammpstrj.gz~, ~.bz2~ or ~.xz~) through chemfiles, without the
+rules above. Its atom IDs must be 1 to N. The coordinates are ~xu~ /
+~yu~ / ~zu~ if present, the image flags ~ix iy iz~ unwrap ~x y z~, and
+~PointCloud.boxLow~ is zero. chemfiles takes the bound spans of a tilted
+cell for its edges, so a frame with such a cell is refused:
+~its cell is tilted; decompress the file~. The ~seams~ command reads no
+compressed dump and asks to decompress it.
+
 ~gen::formatDumpBox~ prints the spans and, when present, the tilt.
 Dump writers emit ~ITEM: BOX BOUNDS xy xz yz pp pp pp~ and a third
 field on each bound line when the cloud carries tilt.
@@ -197,15 +235,24 @@ file can be selected, for example ~python3 input/fetch.py mW_cubic.lammpstrj~.
 The committed ~*.fixture.lammpstrj~ files are small offline test inputs,
 not substitutes for benchmark or tutorial results.
 
-On one frame, omitted ~--type~ (the value 0) keeps type 2 when any
-atom has it, otherwise type 1. ~seams read~ does that in
-~readDefaultOxygen~ for an orthorhombic ~id type x y z~ frame, and
-otherwise in ~readLammpsTrjO~. ~seams chill~, ~seams chill-plus~,
-~seams cages~, ~seams fingerprint~, ~seams steinhardt~, and
-~seams rings~ load every atom and then apply the same keep
-(~water::keepHistoricalOxygen~). A frame with neither type 1 nor
-type 2 is empty after that keep. A multi-frame ~seams read~ with
-~--type~ omitted loads every atom (~readLammpsTrj~).
+On one frame, omitted ~--type~ (the value 0) guesses the oxygens
+(~sinp::readDefaultOxygen~). They are the atoms whose ~element~ column
+names an oxygen: ~O~, ~OW~, ~OH~, or a type of the Universal Force
+Field such as ~O_3~, in upper or lower case. When no atom has such a
+name they are the atoms of type 2, or those of type 1 when no atom has
+type 2. The number of a type says nothing else: a type 8 is no oxygen.
+A frame without such a name, a type 1 and a type 2 is empty. Oxygens
+of several types are several species, so such a frame is refused with
+the types in the text, and one of them can be asked for. The guess
+does not depend on the atom IDs or on the shape of the cell.
+~seams_system_read~ of the C API and ~seams_frame_read~ of the
+language interface guess in the same way.
+
+~seams chill~, ~seams chill-plus~, ~seams cages~, ~seams fingerprint~,
+~seams steinhardt~, and ~seams rings~ load every atom. They take the
+oxygen of each molecule when a molecule holds several atoms, and guess
+like this when none does. A multi-frame ~seams read~ with ~--type~
+omitted loads every atom (~readLammpsTrj~).
 
 ~--type I~ with ~I > 0~ keeps that LAMMPS type (~readLammpsTrjO~).
 ~seams rdf --pair-types I,J~ with ~I != J~ loads every atom
@@ -312,7 +359,8 @@ chemfiles opens with zero steps throws
 ~std::runtime_error("XYZ read failed: the file has no frames")~.
 ~sinp::forEachChemfilesStep~ hands the caller's function one empty
 cloud when the file or the first requested frame cannot be read, and
-throws ~cannot read frame N of PATH: REASON~ for a later one. An
+throws ~cannot read frame N of PATH: REASON~ for a later one. Both
+throw it for a tilted cell in a compressed LAMMPS dump. An
 exception of the caller's function ends the walk and reaches the
 caller.
 

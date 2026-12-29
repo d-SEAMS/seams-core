@@ -15,6 +15,7 @@
 #include <seams_input.hpp>
 
 #include "kept_files.hpp"
+#include "oxygen_names.hpp"
 
 #include <neighbours.hpp>
 
@@ -616,6 +617,20 @@ private:
   std::string error_;
 };
 
+// Whether a path names a compressed LAMMPS dump, such as run.lammpstrj.gz.
+bool isPackedDump(const std::string &filename) {
+  const bool packed = extensionIs(filename, "gz") || extensionIs(filename, "bz2") ||
+                      extensionIs(filename, "xz");
+  return packed && extensionIs(filename.substr(0, filename.find_last_of('.')), "lammpstrj");
+}
+
+// Whether chemfiles reads a file as one of LAMMPS, a dump or a data file. The
+// types of the atoms are free numbers there.
+bool isLammpsFile(const std::string &filename) {
+  return extensionIs(filename, "lammpstrj") || isPackedDump(filename) ||
+         forcedFormat(filename) == "LAMMPS Data";
+}
+
 } // namespace
 
 int sinp::chemfilesSteps(const std::string &filename) {
@@ -652,6 +667,9 @@ sinp::readChemfiles(std::string filename, int targetFrame,
 struct ChemVisit {
   const sinp::ChemfilesRead *request;
   molSys::PointCloud<molSys::Point<double>, double> *cloud;
+  bool lammps;         // isLammpsFile
+  bool packed;         // isPackedDump
+  std::string refused; // why the frame gives no cloud
 };
 
 int visitChemFrame(const chemfiles::Frame &frame, const std::size_t *ids,
@@ -659,78 +677,92 @@ int visitChemFrame(const chemfiles::Frame &frame, const std::size_t *ids,
   auto *ctx = static_cast<ChemVisit *>(user);
   const sinp::ChemfilesRead &request = *ctx->request;
   auto &yCloud = *ctx->cloud;
+  // chemfiles takes the bound spans of a tilted dump for the edges of its cell,
+  // and scaled coordinates for fractions of them. The dump reader takes the
+  // edges from the text, but only of a file that is not compressed.
+  if (ctx->packed && frame.cell().shape() == chemfiles::UnitCell::TRICLINIC) {
+    ctx->refused = "its cell is tilted; decompress the file";
+    return 0;
+  }
   applyCell(yCloud, frame.cell());
     const auto &topology = frame.topology();
     const auto positions = frame.positions();
     const std::size_t n = frame.size();
 
-    std::vector<char> wanted(n, 1);
-    if (nids != static_cast<std::size_t>(-1)) {
-      std::fill(wanted.begin(), wanted.end(), 0);
-      for (std::size_t k = 0; k < nids; ++k) {
-        if (ids[k] < n) {
-          wanted[ids[k]] = 1;
-        }
+    const bool selected = nids != static_cast<std::size_t>(-1);
+    std::vector<char> wanted(n, selected ? 0 : 1);
+    for (std::size_t k = 0; selected && k < nids; ++k) {
+      if (ids[k] < n) {
+        wanted[ids[k]] = 1;
       }
     }
 
-    bool anyOxygen = false;
+    // The atoms that the load options leave. A selection may leave out some of
+    // them, and the guess below sees these too.
+    std::vector<char> loaded(n, 0);
+    std::vector<int> species(n, 0);
+    std::vector<char> oxygen(n, 0);
     bool anyElement = false;
-    int numericTwos = 0;
+    bool numbered = ctx->lammps; // every type is the number of a LAMMPS type
     for (std::size_t i = 0; i < n; ++i) {
-      const int number = atomicNumberOf(topology[i]);
       if (!atomWanted(topology, i, request.load)) {
-        wanted[i] = 0;
         continue;
       }
-      const int species = speciesOf(topology[i], request.load);
-      const bool oxygenName = oxygenToken(topology[i].name());
-      const bool oxygenType = oxygenToken(topology[i].type());
-      const bool hydrogenName = hydrogenToken(topology[i].name());
-      const bool hydrogenType = hydrogenToken(topology[i].type());
-      const bool named = ((number > 0) | oxygenName | oxygenType | hydrogenName |
-                          hydrogenType) != 0;
-      if (named) {
-        anyElement = true;
+      const auto &atom = topology[i];
+      const int number = atomicNumberOf(atom);
+      loaded[i] = 1;
+      species[i] = speciesOf(atom, request.load);
+      oxygen[i] = number == 8 || species[i] == 8 ? 1 : 0;
+      anyElement = anyElement || number > 0 || oxygenToken(atom.name()) ||
+                   oxygenToken(atom.type()) || hydrogenToken(atom.name()) ||
+                   hydrogenToken(atom.type());
+      numbered = numbered && digitsOnly(atom.type());
+    }
+    // A file with no names and no elements is one species.
+    // A GROMACS TRR is that case, and the live module labels it type 1.
+    if (!anyElement) {
+      std::replace(species.begin(), species.end(), 0, 1);
+    }
+
+    sinp::OxygenGuess guess;
+    bool guessing = false;
+    if (request.guessOxygen) {
+      bool anyOxygen = false;
+      for (std::size_t i = 0; i < n; ++i) {
+        if (loaded[i] == 0) {
+          continue;
+        }
+        // The number of a LAMMPS type names no element: an 8 is a type like any
+        // other. An oxygen has its name there, or the 8 of a type map.
+        if (numbered) {
+          const auto &atom = topology[i];
+          oxygen[i] = mappedSpecies(atom, request.load) == 8 || sinp::namesOxygen(atom.name());
+        }
+        anyOxygen = anyOxygen || oxygen[i] != 0;
+        guess.see(species[i], oxygen[i] != 0);
       }
-      if (number == 8 || species == 8) {
-        anyOxygen = true;
+      // A file with elements and no oxygen among them keeps every atom.
+      guessing = anyOxygen || numbered || !anyElement;
+      if (numbered) {
+        ctx->refused = guess.refusal();
       }
-      if (!named && species == 2) {
-        numericTwos += 1;
+      if (!ctx->refused.empty()) {
+        return 0;
       }
     }
-    const bool keepOxygen = request.guessOxygen && anyOxygen;
-    const bool keepTwo =
-        request.guessOxygen && !anyElement && numericTwos > 0;
-    const bool keepOne =
-        request.guessOxygen && !anyElement && numericTwos == 0;
 
     for (std::size_t i = 0; i < n; ++i) {
-      if (!wanted[i]) {
+      if (loaded[i] == 0 || wanted[i] == 0) {
         continue;
       }
-      int species = speciesOf(topology[i], request.load);
-      const int number = atomicNumberOf(topology[i]);
-      // A file with no names and no elements is one species.
-      // A GROMACS TRR is that case, and the live module labels it type 1.
-      if (!anyElement && species == 0) {
-        species = 1;
-      }
-      if (keepOxygen && number != 8 && species != 8) {
+      if (guessing && !guess.keeps(species[i], oxygen[i] != 0)) {
         continue;
       }
-      if (keepTwo && species != 2) {
-        continue;
-      }
-      if (keepOne && species != 1) {
-        continue;
-      }
-      if (request.typeFilter > 0 && species != request.typeFilter) {
+      if (request.typeFilter > 0 && species[i] != request.typeFilter) {
         continue;
       }
       molSys::Point<double> point;
-      point.type = species;
+      point.type = species[i];
       point.atomID = static_cast<int>(i) + 1;
       point.molID = point.atomID;
       // LAMMPS writes mol as a custom column. Chemfiles keeps it on the atom.
@@ -783,8 +815,11 @@ sinp::readChemfiles(std::string filename,
       framePastEnd = true;
       return yCloud;
     }
-    ChemVisit ctx{&request, &yCloud};
+    ChemVisit ctx{&request, &yCloud, isLammpsFile(filename), isPackedDump(filename), {}};
     rc = reader.visit(step, request.selection, visitChemFrame, &ctx);
+    if (!ctx.refused.empty()) {
+      throw std::runtime_error(unreadFrame(request.frame, filename, ctx.refused));
+    }
   }
   if (rc == 0) {
     return yCloud;
@@ -817,8 +852,11 @@ void sinp::forEachChemfilesStep(
     while (rc == 0 && step < end) {
       request.frame = static_cast<int>(step) + 1;
       molSys::PointCloud<molSys::Point<double>, double> cloud;
-      ChemVisit ctx{&request, &cloud};
+      ChemVisit ctx{&request, &cloud, isLammpsFile(filename), isPackedDump(filename), {}};
       rc = reader.visit(step, "", visitChemFrame, &ctx);
+      if (!ctx.refused.empty()) {
+        throw std::runtime_error(unreadFrame(request.frame, filename, ctx.refused));
+      }
       if (rc == 0) {
         fn(request.frame, cloud);
         ++step;
@@ -1174,11 +1212,7 @@ sinp::openFrame(const std::string &filename, int frame, int typeI,
       if (typeI > 0) {
         return readLammpsTrjO(filename, frame, cloud, typeI);
       }
-      cloud = readLammpsTrjO(filename, frame, cloud, 2);
-      if (cloud.nop == 0) {
-        molSys::PointCloud<molSys::Point<double>, double> again;
-        cloud = readLammpsTrjO(filename, frame, again, 1);
-      }
+      readDefaultOxygen(filename, frame, cloud);
       return cloud;
   }
   framePastEnd = false;
@@ -1220,11 +1254,7 @@ sinp::openFrame(const std::string &filename, int frame, int typeI,
       if (typeI > 0) {
         return readLammpsTrjO(filename, frame, cloud, typeI);
       }
-      cloud = readLammpsTrjO(filename, frame, cloud, 2);
-      if (cloud.nop == 0) {
-        molSys::PointCloud<molSys::Point<double>, double> again;
-        cloud = readLammpsTrjO(filename, frame, again, 1);
-      }
+      readDefaultOxygen(filename, frame, cloud);
       return cloud;
     }
     // These formats can describe topology without a readable coordinate
@@ -1270,12 +1300,8 @@ sinp::openFrame(const std::string &filename, int frame, int typeI,
   if (typeI > 0) {
     return readLammpsTrjO(filename, frame, cloud, typeI);
   }
-  cloud = readLammpsTrjO(filename, frame, cloud, 2);
-  if (cloud.nop > 0) {
-    return cloud;
-  }
-  molSys::PointCloud<molSys::Point<double>, double> again;
-  return readLammpsTrjO(filename, frame, again, 1);
+  readDefaultOxygen(filename, frame, cloud);
+  return cloud;
 #endif
 }
 

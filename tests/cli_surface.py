@@ -3,6 +3,7 @@
 usage: cli_surface.py SEAMS
 """
 
+import gzip
 import os
 import subprocess
 import sys
@@ -125,6 +126,38 @@ def _write_four_site(path):
         handle.write("\n".join(rows) + "\n")
 
 
+def _write_named_ice(path, step=1, second=1):
+    # Two equal frames of the ice with two hydrogens behind each oxygen. The
+    # hydrogens are of type 2 and every second oxygen is of the type `second`,
+    # so the names alone tell the oxygens. The IDs are `step` apart.
+    with open("input/traj/ice1h.lammpstrj", encoding="ascii") as handle:
+        lines = handle.read().splitlines()
+    atoms = []
+    for k, line in enumerate(lines[9:]):
+        x, y, z = (float(word) for word in line.split()[2:5])
+        atoms += [(second if k % 2 else 1, "O", x, y, z),
+                  (2, "H", x + 0.6, y + 0.7, z), (2, "H", x - 0.6, y + 0.7, z)]
+    frame = [*lines[:3], str(len(atoms)), *lines[4:8], "ITEM: ATOMS id type element x y z"]
+    frame += [f"{step * k + 1} {kind} {name} {x:.8f} {y:.8f} {z:.8f}"
+              for k, (kind, name, x, y, z) in enumerate(atoms)]
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(frame + frame) + "\n")
+
+
+def _write_bonded_waters(path):
+    # Two equal frames of two waters with one hydrogen bond. The names tell that
+    # the oxygens are of type 1 and the hydrogens of type 2.
+    rows = []
+    for step in (0, 1):
+        rows += ["ITEM: TIMESTEP", str(step), "ITEM: NUMBER OF ATOMS", "6",
+                 "ITEM: BOX BOUNDS pp pp pp", "0 20", "0 20", "0 20",
+                 "ITEM: ATOMS id mol type element x y z",
+                 "1 1 1 O 5.00 10.00 10", "2 1 2 H 5.96 10.00 10", "3 1 2 H 4.76 10.93 10",
+                 "4 2 1 O 7.80 10.00 10", "5 2 2 H 8.40 10.76 10", "6 2 2 H 8.40 9.24 10"]
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(rows) + "\n")
+
+
 def _write_ions(path):
     with open(path, "w", encoding="ascii") as handle:
         handle.write(
@@ -169,6 +202,90 @@ def surface(work):
             "colour-types alias\n" + colored.stdout + british.stdout + plain.stdout
             + colored.stderr + british.stderr + plain.stderr)
         return 1
+    # Without a type the names of a dump give the oxygens, in one frame and in a
+    # range, and the command prints what it prints for the ice alone.
+    both = ["--frame", "1", "--last", "2", "--jobs", "2"]
+    for step in (1, 2):
+        named = os.path.join(work, f"named{step}.lammpstrj")
+        _write_named_ice(named, step)
+        for guess, asked in (
+            (["read", named], ["read", ice]),
+            (["chill-plus", named], ["chill-plus", ice, "--type", "1"]),
+            ([*both, "chill-plus", named], [*both, "chill-plus", named, "--type", "1"]),
+        ):
+            got = run(seams, guess)
+            want = run(seams, asked)
+            if (got.returncode != 0 or want.returncode != 0 or not want.stdout
+                    or got.stdout != want.stdout):
+                sys.stderr.write(
+                    "oxygens by name " + " ".join(guess) + "\n" + got.stdout + got.stderr
+                    + want.stdout + want.stderr)
+                return 1
+    several = os.path.join(work, "several.lammpstrj")
+    _write_named_ice(several, second=3)
+    reason = (f"cannot read frame 1 of {several}: the atoms named oxygen have the types 1, 3; "
+              "ask for one type")
+    refused = run(seams, ["read", several])
+    scored = run(seams, ["chill-plus", several])
+    single = run(seams, ["read", several, "--type", "1"])
+    if (refused.returncode != 2 or refused.stdout or reason not in _plain(refused.stderr)
+            or scored.returncode != 2 or reason not in _plain(scored.stdout)
+            or single.returncode != 0 or not _plain(single.stdout).startswith("nop 64 ")):
+        sys.stderr.write(
+            "oxygens of two types\n" + refused.stdout + refused.stderr + scored.stdout
+            + scored.stderr + single.stdout + single.stderr)
+        return 1
+    # --htype is 1 when it is not given, and one type is not both the oxygens
+    # and the hydrogens of a guess.
+    waters = os.path.join(work, "waters.lammpstrj")
+    _write_bonded_waters(waters)
+    vacant = os.path.join(work, "vacant.lammpstrj")
+    _write_gap(vacant)
+    equal = "oxygens and hydrogens both have type 1; pass --type and --htype"
+    for args, status, line, said in (
+        (["hbonds", waters, "--type", "1", "--htype", "2"], 0, "nop 2 hbonds 1\n", ""),
+        (["hbonds", waters, "--htype", "2"], 0, "nop 2 hbonds 1\n", ""),
+        (["hbonds", waters], 2, "", equal),
+        ([*both, "hbonds", waters], 2, "", equal),
+        (["hbonds", ice], 2, "", equal),
+        (["--frame", "2", "hbonds", vacant], 0, "nop 0 hbonds 0\n", ""),
+    ):
+        got = run(seams, args)
+        if (got.returncode != status or _plain(got.stdout) != line
+                or said not in _plain(got.stderr)):
+            sys.stderr.write(
+                "types of a bond " + " ".join(args) + " " + str(got.returncode) + "\n"
+                + got.stdout + got.stderr)
+            return 1
+    # The dump reader unpacks nothing. The first bytes tell a compressed file,
+    # and a dump of plain text can have any name.
+    with open(ice, "rb") as handle:
+        text = handle.read()
+    for name, data in (
+        ("run.lammpstrj.gz", gzip.compress(text)),
+        ("gzipped.lammpstrj", gzip.compress(text)),
+        ("run.lammpstrj.bz2", b"BZh91AY&SY" + text),
+        ("run.lammpstrj.xz", b"\xfd7zXZ\x00" + text),
+        ("run.lammpstrj.zst", b"\x28\xb5\x2f\xfd" + text),
+        ("slice.xz", text),
+    ):
+        path = os.path.join(work, name)
+        with open(path, "wb") as handle:
+            handle.write(data)
+        reason = f"cannot read frame 1 of {path}: the file is compressed; decompress it"
+        for args in (["read", path], [*both, "read", path], ["--format", "json", "read", path],
+                     ["chill-plus", path, "--type", "1"]):
+            got = run(seams, args)
+            if data == text:
+                wrong = got.returncode != 0 or got.stdout != run(
+                    seams, [ice if arg == path else arg for arg in args]).stdout
+            else:
+                wrong = got.returncode != 2 or got.stdout or reason not in _plain(got.stderr)
+            if wrong:
+                sys.stderr.write(
+                    "compressed dump " + " ".join(args) + " " + str(got.returncode) + "\n"
+                    + got.stdout + got.stderr)
+                return 1
     if os.environ.get("SEAMS_HAS_CHEMFILES", "0") != "1":
         for args in (
             ["read", "missing-cli.pdb"],

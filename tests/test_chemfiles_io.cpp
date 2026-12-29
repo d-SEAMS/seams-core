@@ -28,6 +28,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -367,6 +368,72 @@ TEST_CASE("a numeric dump guesses type 2 and then type 1", "[chemfiles]") {
                     std::runtime_error);
   REQUIRE(sinp::chemfilesSteps(path.string()) == 1);
   fs::remove(path);
+}
+
+TEST_CASE("the guess takes the names of a LAMMPS file before its types", "[chemfiles]") {
+  const auto dir = dseams_test::freshDir();
+  const std::string dump = "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n3\n"
+                           "ITEM: BOX BOUNDS pp pp pp\n0 10\n0 10\n0 10\n";
+  const std::string bare = dump + "ITEM: ATOMS id type x y z\n1 1 1 5 4\n2 2 2 5 4\n3 4 3 5 4\n";
+  const std::string named = dump + "ITEM: ATOMS id type element x y z\n"
+                                   "1 1 OW 1 5 4\n2 2 HW 2 5 4\n3 2 HW 3 5 4\n";
+  const std::string data = "three atoms\n\n3 atoms\n2 atom types\n\n"
+                           "0 10 xlo xhi\n0 10 ylo yhi\n0 10 zlo zhi\n\n"
+                           "Masses\n\n1 15.9994\n2 1.00794\n\nAtoms # full\n\n";
+  struct File {
+    std::string name;
+    std::string text; // chemfiles writes a file that has none here
+    std::unordered_map<std::string, int> typeMap;
+    std::string kept; // the place along x and the type of each atom that stays
+  };
+  const std::vector<File> files = {
+      {"bare.lammpstrj", bare, {}, "2:2 "},
+      // An atom that the type map makes an oxygen is one.
+      {"mapped.lammpstrj", bare, {{"4", 8}}, "3:8 "},
+      {"named.lammpstrj", named, {}, "1:1 "},
+      {"renamed.lammpstrj", named, {{"OW", 5}}, "1:5 "},
+      {"bare.lammpsdata", data + "1 1 1 0 1 5 4\n2 1 2 0 2 5 4\n3 1 2 0 3 5 4\n", {}, "2:2 3:2 "},
+      // The comment behind an atom line is the name and the type of that atom.
+      {"named.lammpsdata", data + "1 1 1 0 1 5 4 # O\n2 1 2 0 2 5 4 # H\n3 1 2 0 3 5 4 # H\n", {},
+       "1:8 "},
+      // An 8 is a type like any other there.
+      {"eight.lammpsdata",
+       "three atoms\n\n3 atoms\n8 atom types\n\n0 10 xlo xhi\n0 10 ylo yhi\n0 10 zlo zhi\n\n"
+       "Atoms # full\n\n1 1 1 0 1 5 4\n2 1 8 0 2 5 4\n3 1 8 0 3 5 4\n",
+       {}, "1:1 "},
+      // The names of an XYZ file may be atomic numbers.
+      {"numbers.xyz", "3\n\n8 1 5 4\n1 2 5 4\n1 3 5 4\n", {}, "1:8 "},
+      // Outside a LAMMPS file a type map can give the oxygens several types.
+      {"mapped.xyz", "3\n\nO 1 5 4\nOW 2 5 4\nH 3 5 4\n", {{"O", 5}}, "1:5 2:8 "},
+      // A file of elements without an oxygen keeps every atom.
+      {"argon.xyz", "3\n\nAr 1 5 4\nAr 2 5 4\nAr 3 5 4\n", {}, "1:18 2:18 3:18 "},
+      {"packed.lammpstrj.gz", "", {}, "1:1 "},
+      {"packed.lammpstrj.bz2", "", {}, "1:1 "},
+      {"packed.lammpstrj.xz", "", {}, "1:1 "}};
+  for (const auto &file : files) {
+    INFO(file.name);
+    const std::string path = (dir / file.name).string();
+    if (file.text.empty()) {
+      chemfiles::Frame frame;
+      frame.set_cell(chemfiles::UnitCell(chemfiles::Vector3D(10, 10, 10)));
+      frame.add_atom(chemfiles::Atom("O", "1"), chemfiles::Vector3D(1, 5, 4));
+      frame.add_atom(chemfiles::Atom("H", "2"), chemfiles::Vector3D(2, 5, 4));
+      frame.add_atom(chemfiles::Atom("H", "2"), chemfiles::Vector3D(3, 5, 4));
+      chemfiles::Trajectory(path, 'w').write(frame);
+    } else {
+      std::ofstream(path) << file.text;
+    }
+    sinp::ChemfilesLoadOptions options;
+    options.typeMap = file.typeMap;
+    CHECK(sinp::openFrame(path, 1, -1, "", options).nop == 3);
+    std::string kept;
+    for (const auto &pt : sinp::openFrame(path, 1, 0, "", options).pts) {
+      kept += std::to_string(std::lround(pt.x)) + ":" + std::to_string(pt.type) + " ";
+    }
+    CHECK(kept == file.kept);
+    sinp::dropLammpsDumpIndex(path);
+  }
+  fs::remove_all(dir);
 }
 
 TEST_CASE("an atom count after the ATOMS header stays inside the id scan",
@@ -967,6 +1034,80 @@ TEST_CASE("a tilted dump keeps the LAMMPS cell edge", "[chemfiles]") {
   REQUIRE_THAT(origin[0], Catch::Matchers::WithinAbs(0.0, 1e-6));
 }
 
+TEST_CASE("a compressed dump with a tilted cell is refused", "[chemfiles]") {
+  // The compressed file holds this text. The cells have the edges 20, 22 and 24:
+  // with right angles, with three tilts of zero, and with the tilts 6, -4 and 5
+  // inside the bounds that LAMMPS gives such a cell.
+  const std::string packed = "../tests/fixtures/packed_cells.lammpstrj.gz";
+  const auto dir = dseams_test::freshDir();
+  const std::string plain = (dir / "cells.lammpstrj").string();
+  {
+    std::ofstream out(plain);
+    int step = 0;
+    for (const char *const bounds :
+         {"pp pp pp\n0 20\n0 22\n0 24\n", "xy xz yz pp pp pp\n0 20 0\n0 22 0\n0 24 0\n",
+          "xy xz yz pp pp pp\n-4 26 6\n0 27 -4\n0 24 5\n"}) {
+      out << "ITEM: TIMESTEP\n" << step++ << "\nITEM: NUMBER OF ATOMS\n2\nITEM: BOX BOUNDS "
+          << bounds << "ITEM: ATOMS id type x y z\n1 1 1 2 3\n2 2 4 5 6\n";
+    }
+  }
+  REQUIRE(sinp::chemfilesSteps(packed) == 3);
+  const auto edgesOf = [](const Cloud &cloud) {
+    const gen::FracBox cell = gen::makeFracBox(cloud);
+    return std::array<double, 6>{cell.lx, cell.ly, cell.lz, cell.xy, cell.xz, cell.yz};
+  };
+  const std::array<double, 6> straight = {20, 22, 24, 0, 0, 0};
+  for (const int frame : {1, 2}) {
+    INFO("frame " << frame);
+    for (const std::string &path : {plain, packed}) {
+      INFO(path);
+      const Cloud cloud = sinp::openFrame(path, frame, -1);
+      REQUIRE(cloud.nop == 2);
+      CHECK(edgesOf(cloud) == straight);
+      CHECK(cloud.pts[1].x == 4.0);
+      CHECK(cloud.pts[1].y == 5.0);
+      CHECK(cloud.pts[1].z == 6.0);
+    }
+  }
+  CHECK(edgesOf(sinp::openFrame(plain, 3, -1)) == std::array<double, 6>{20, 22, 24, 6, -4, 5});
+
+  const auto refusal = [](const std::string &path, int frame) {
+    return "cannot read frame " + std::to_string(frame) + " of " + path +
+           ": its cell is tilted; decompress the file";
+  };
+  for (const int type : {-1, 0, 1}) {
+    INFO("type " << type);
+    REQUIRE_THROWS_WITH(sinp::openFrame(packed, 3, type), refusal(packed, 3));
+    CHECK(sinp::openFrame(packed, 1, type).nop == (type < 0 ? 2 : 1));
+  }
+
+  // A frame and the number of its atoms
+  std::vector<std::pair<int, int>> seen;
+  const auto walk = [&](int first, int last) {
+    seen.clear();
+    sinp::forEachChemfilesStep(packed, first, last, -1, [&](int frame, Cloud &cloud) {
+      seen.emplace_back(frame, cloud.nop);
+    });
+  };
+  REQUIRE_THROWS_WITH(walk(1, 0), refusal(packed, 3));
+  CHECK(seen == std::vector<std::pair<int, int>>{{1, 2}, {2, 2}});
+  REQUIRE_THROWS_WITH(walk(3, 3), refusal(packed, 3));
+  CHECK(seen.empty());
+
+  for (const char *const suffix : {"gz", "bz2", "xz"}) {
+    const std::string path = (dir / "run.lammpstrj.").string() + suffix;
+    INFO(path);
+    chemfiles::Frame frame;
+    frame.set_cell(
+        chemfiles::UnitCell(chemfiles::Vector3D(20, 22, 24), chemfiles::Vector3D(90, 90, 70)));
+    frame.add_atom(chemfiles::Atom("O", "1"), chemfiles::Vector3D(1, 2, 3));
+    chemfiles::Trajectory(path, 'w').write(frame);
+    REQUIRE_THROWS_WITH(sinp::openFrame(path, 1, -1), refusal(path, 1));
+  }
+  sinp::dropLammpsDumpIndex(plain);
+  fs::remove_all(dir);
+}
+
 TEST_CASE("a dcd uses the sibling pdb names", "[chemfiles]") {
   const auto root = dseams_test::freshDir();
   const auto dcd = root / "dseams_chem_names.dcd";
@@ -1192,8 +1333,8 @@ TEST_CASE("name checks and the dump fallback take both sides", "[chemfiles]") {
         << "ITEM: BOX BOUNDS pp pp pp\n0 10\n0 10\n0 10\n"
         << "ITEM: ATOMS id type x y z\n1 1 0 0 0\n";
   }
-  // type 0 is the guess path: chemfiles may read this, and if it cannot
-  // the native reader keeps the type 1 atom after an empty type 2 pass.
+  // Type 0 asks for a guess. No atom has a name of oxygen or the type 2, so the
+  // one of type 1 stays.
   Cloud guessed = sinp::openFrame(dump.string(), 1, 0);
   REQUIRE(guessed.nop == 1);
   fs::remove(dump);

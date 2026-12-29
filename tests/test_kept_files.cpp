@@ -355,11 +355,15 @@ TEST_CASE("a packed file is known by its first bytes", "[kept_files]") {
   };
   CHECK(packed("\x1f\x8b\x08 gzip"));
   CHECK(packed("\x1f\x8b"));
+  CHECK(packed("BZh91AY&SY bzip2"));
+  CHECK(packed("\xfd" "7zXZ xz"));
   CHECK(packed("\x28\xb5\x2f\xfd zstd"));
   // A zstd file can begin with a frame that its readers skip.
   CHECK(packed("\x5a\x2a\x4d\x18 zstd"));
   CHECK_FALSE(packed("Random Number Seed\n"));
+  CHECK_FALSE(packed("ITEM: TIMESTEP\n"));
   CHECK_FALSE(packed("\x1f"));
+  CHECK_FALSE(packed("BZ"));
   CHECK_FALSE(packed(""));
   CHECK_FALSE(seams::files::packed((dir / "absent").string()));
   fs::remove_all(dir);
