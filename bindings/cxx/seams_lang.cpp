@@ -2512,11 +2512,20 @@ int seams_frame_signature_vertices_edge(seams_frame *frame, double cutoff, int t
   }
 }
 
+namespace {
+
+// A number of bins as an int, or one when no int holds it.
+int bin_count(double bins) {
+  return bins >= 1.0 && bins <= INT_MAX ? static_cast<int>(bins) : 1;
+}
+
+// The width of the bins of a monolayer RDF, 0.05 when none is given.
+double rdf2d_width(double binwidth) { return binwidth > 0.0 ? binwidth : 0.05; }
+
+} // namespace
+
 int seams_frame_rdf_nbins(double rmax, int nbins) {
-  if (nbins > 0) {
-    return nbins;
-  }
-  return std::max(1, static_cast<int>(std::lround(rmax / 0.1)));
+  return nbins > 0 ? nbins : bin_count(std::round(rmax / 0.1));
 }
 
 int seams_frame_rdf(const seams_frame *frame, double rmax, int nbins,
@@ -2560,11 +2569,7 @@ int seams_frame_rdf(const seams_frame *frame, double rmax, int nbins,
 }
 
 int seams_frame_rdf2d_nbin(double cutoff, double binwidth) {
-  if (!(binwidth > 0.0)) {
-    binwidth = 0.05;
-  }
-  int nbin = static_cast<int>(cutoff / binwidth);
-  return nbin < 1 ? 1 : nbin;
+  return bin_count(cutoff / rdf2d_width(binwidth));
 }
 
 int seams_frame_rdf2d(seams_frame *frame, double cutoff, double binwidth,
@@ -2577,6 +2582,7 @@ int seams_frame_rdf2d(seams_frame *frame, double cutoff, double binwidth,
   }
   try {
     const int nbin = seams_frame_rdf2d_nbin(cutoff, binwidth);
+    const double width = rdf2d_width(binwidth);
     if (output_dir != nullptr && output_dir[0] != '\0') {
       std::string dir(output_dir);
       if (dir.back() != '/') {
@@ -2587,22 +2593,22 @@ int seams_frame_rdf2d(seams_frame *frame, double cutoff, double binwidth,
                                ? frame->cloud.currentFrame
                                : 1;
       frame->cloud.currentFrame = frame_no;
-      rdf2::rdf2Danalysis_AA(dir, values, frame->cloud, cutoff, binwidth,
+      rdf2::rdf2Danalysis_AA(dir, values, frame->cloud, cutoff, width,
                              frame_no, frame_no);
       for (int i = 0; i < nbin; ++i) {
-        r[i] = binwidth * (static_cast<double>(i) + 0.5);
+        r[i] = width * (static_cast<double>(i) + 0.5);
         g[i] = i < static_cast<int>(values.size()) ? values[static_cast<std::size_t>(i)]
                                                    : 0.0;
       }
       return 0;
     }
-    auto histogram = rdf2::sampleRDF_AA(frame->cloud, cutoff, binwidth, nbin);
+    auto histogram = rdf2::sampleRDF_AA(frame->cloud, cutoff, width, nbin);
     std::vector<double> values(static_cast<std::size_t>(nbin), 0.0);
     auto lengths = rdf2::getSystemLengths(frame->cloud);
-    rdf2::normalizeRDF(frame->cloud.nop, values, histogram, binwidth, nbin,
+    rdf2::normalizeRDF(frame->cloud.nop, values, histogram, width, nbin,
                        lengths, 1);
     for (int i = 0; i < nbin; ++i) {
-      r[i] = binwidth * (static_cast<double>(i) + 0.5);
+      r[i] = width * (static_cast<double>(i) + 0.5);
       g[i] = values[static_cast<std::size_t>(i)];
     }
     return 0;

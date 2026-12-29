@@ -473,6 +473,34 @@ int rdf2d_elongated_triclinic() {
   return bad;
 }
 
+// Without a bin width the bins are 0.05 wide in the count, in the distances
+// and in the values.
+int rdf2d_without_width(const std::string &folder) {
+  const TwoLattices lattice;
+  const double cutoff = 3.5;
+  int bad = 0;
+  auto sampled = [&](double width, const char *output) {
+    const auto bins = static_cast<std::size_t>(seams_frame_rdf2d_nbin(cutoff, width));
+    std::vector<double> r(bins);
+    std::vector<double> g(bins);
+    seams_frame *frame = lattice.frame();
+    bad += check(seams_frame_rdf2d(frame, cutoff, width, output, r.data(), g.data()) == 0,
+                 "seams_frame_rdf2d with and without a width");
+    seams_frame_free(frame);
+    return std::pair(r, g);
+  };
+  const auto [r, g] = sampled(0.05, nullptr);
+  bad += check(r.size() == 70 && std::abs(r.back() - 3.475) < 1e-12, "seventy bins to 3.5");
+  // The bonds of 2.75 stand on the edge of bin 55, the pairs of 0.6 sqrt(2) in bin 16.
+  bad += check(g[16] > 0.0 && g[54] + g[55] > 0.0 && g[0] == 0.0, "pairs in their bins");
+  for (const double width : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN()}) {
+    for (const char *output : {static_cast<const char *>(nullptr), folder.c_str()}) {
+      bad += check(sampled(width, output) == std::pair(r, g), "a width that is not positive");
+    }
+  }
+  return bad;
+}
+
 #if defined(SEAMS_HAS_READCON) || defined(SEAMS_HAS_CHEMFILES)
 // The atoms of one frame of a file, or -1 when it cannot be read.
 int atoms_of(const std::string &path, int index) {
@@ -590,6 +618,7 @@ int main() {
   bad += chill_rings_selection();
   bad += order_selection();
   bad += rdf2d_elongated_triclinic();
+  bad += rdf2d_without_width(root.string());
   std::filesystem::remove_all(root);
   return bad == 0 ? 0 : 1;
 }
