@@ -239,6 +239,8 @@ def surface(work):
     # and the hydrogens of a guess.
     waters = os.path.join(work, "waters.lammpstrj")
     _write_bonded_waters(waters)
+    vacant = os.path.join(work, "vacant.lammpstrj")
+    _write_gap(vacant)
     equal = "oxygens and hydrogens both have type 1; pass --type and --htype"
     for args, status, line, said in (
         (["hbonds", waters, "--type", "1", "--htype", "2"], 0, "nop 2 hbonds 1\n", ""),
@@ -246,6 +248,7 @@ def surface(work):
         (["hbonds", waters], 2, "", equal),
         ([*both, "hbonds", waters], 2, "", equal),
         (["hbonds", ice], 2, "", equal),
+        (["--frame", "2", "hbonds", vacant], 0, "nop 0 hbonds 0\n", ""),
     ):
         got = run(seams, args)
         if (got.returncode != status or _plain(got.stdout) != line

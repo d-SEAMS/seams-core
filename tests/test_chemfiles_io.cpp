@@ -396,9 +396,20 @@ TEST_CASE("the guess takes the names of a LAMMPS file before its types", "[chemf
       // The comment behind an atom line is the name and the type of that atom.
       {"named.lammpsdata", data + "1 1 1 0 1 5 4 # O\n2 1 2 0 2 5 4 # H\n3 1 2 0 3 5 4 # H\n", {},
        "1:8 "},
+      // An 8 is a type like any other there.
+      {"eight.lammpsdata",
+       "three atoms\n\n3 atoms\n8 atom types\n\n0 10 xlo xhi\n0 10 ylo yhi\n0 10 zlo zhi\n\n"
+       "Atoms # full\n\n1 1 1 0 1 5 4\n2 1 8 0 2 5 4\n3 1 8 0 3 5 4\n",
+       {}, "1:1 "},
       // The names of an XYZ file may be atomic numbers.
       {"numbers.xyz", "3\n\n8 1 5 4\n1 2 5 4\n1 3 5 4\n", {}, "1:8 "},
-      {"packed.lammpstrj.gz", "", {}, "1:1 "}};
+      // Outside a LAMMPS file a type map can give the oxygens several types.
+      {"mapped.xyz", "3\n\nO 1 5 4\nOW 2 5 4\nH 3 5 4\n", {{"O", 5}}, "1:5 2:8 "},
+      // A file of elements without an oxygen keeps every atom.
+      {"argon.xyz", "3\n\nAr 1 5 4\nAr 2 5 4\nAr 3 5 4\n", {}, "1:18 2:18 3:18 "},
+      {"packed.lammpstrj.gz", "", {}, "1:1 "},
+      {"packed.lammpstrj.bz2", "", {}, "1:1 "},
+      {"packed.lammpstrj.xz", "", {}, "1:1 "}};
   for (const auto &file : files) {
     INFO(file.name);
     const std::string path = (dir / file.name).string();
