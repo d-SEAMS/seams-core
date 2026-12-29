@@ -105,7 +105,9 @@ bool readDefaultOxygen(const std::string &filename, int frame,
 //! An atom line without a number in a column that the reader uses is left
 //! out, with a message on standard error. A frame with too few atom lines,
 //! or whose header names no type or no coordinate column, throws a
-//! std::runtime_error. The next two readers do the same.
+//! std::runtime_error. A frame with the box of dump_modify triclinic/general
+//! is turned into the one that LAMMPS runs in, a along x and b in the xy
+//! plane. The next two readers do the same.
 [[nodiscard]] molSys::PointCloud<molSys::Point<double>, double>
 readLammpsTrj(std::string filename, int targetFrame,
               molSys::PointCloud<molSys::Point<double>, double> &yCloud,

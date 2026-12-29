@@ -189,8 +189,19 @@ with the same mapping as ~nneigh::dumpBoundsToH~ /
 ~nneigh::lammpsBoxToLcCell~. An independent-axis wrap on the bound
 spans is the wrong image for a sheared cell; see
 [[file:../user/howto/sheared-cells.org][Sheared cells]].
-~PointCloud.boxEdges~ stays empty, because the bounds of a dump are the
-definition of its cell.
+~PointCloud.boxEdges~ stays empty, because these bounds are the
+definition of the cell.
+
+~dump_modify triclinic/general yes~ writes the header
+~ITEM: BOX BOUNDS abc origin~ instead. Each line below it holds an edge
+of the cell, which can have any direction, and one coordinate of the
+origin. The reader turns such a frame about its origin into the one that
+LAMMPS runs in, with ~a~ along x and ~b~ in the xy plane. The cell, the
+coordinates and a slice are then those of the same dump without that
+option, and ~PointCloud.boxEdges~ holds the edges of a tilted cell. A
+frame is refused when its edges are no right-handed cell, or when it
+gives scaled and unscaled coordinates in such a box.
+
 ~gen::formatDumpBox~ prints the spans and, when present, the tilt.
 Dump writers emit ~ITEM: BOX BOUNDS xy xz yz pp pp pp~ and a third
 field on each bound line when the cloud carries tilt.
