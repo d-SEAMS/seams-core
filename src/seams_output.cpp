@@ -634,8 +634,8 @@ int sout::writeBasalRingsHex(const std::vector<int> &currentCage, int cageNum,
       for (int i = 1; i < ringSize; i += 2) {
         iatom = startNeedle + i;
         jatom = startHayStack - i;
-        // Make sure the indices are not larger than 6
-        if (iatom > ringSize) {
+        // Make sure the indices are smaller than the ring size
+        if (iatom >= ringSize) {
           iatom -= ringSize;
         }
         if (jatom < 0) {
