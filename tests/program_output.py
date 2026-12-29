@@ -1,4 +1,4 @@
-"""The installed programs say so when their results are lost.
+"""The installed programs say so when their results are lost or there are none.
 
 usage: program_output.py SEAMS BRINE_FRONT SCIENCE_FRONT NUCLEATION_PATHWAY
 
@@ -6,7 +6,9 @@ Each output of a program in turn has no place to go: a file below a directory
 that does not exist, a directory below a plain file, and, where the system has
 /dev/full, a link to that device or standard output on it. The program has to
 exit with its error status and to name the output and the reason. The same
-commands with a usable place exit 0.
+commands with a usable place exit 0. A dump that is missing or holds no frame
+that was asked for, a frame without atoms, and a command line without a dump
+are errors too.
 """
 
 import errno
@@ -85,6 +87,52 @@ def without_a_place(seams, brine_front, science_front, pathway, tmp):
               "cannot make directory " + below)
 
 
+def without_a_frame(brine_front, science_front, pathway, tmp):
+    """Dumps and command lines that give the programs nothing to read."""
+    absent = os.path.join(tmp, "absent.lammpstrj")
+    empty = os.path.join(tmp, "empty.lammpstrj")
+    with open(empty, "w", encoding="ascii"):
+        pass
+    tables = os.path.join(tmp, "no-frame")
+    for command in (
+        [brine_front],
+        [brine_front, "--max-frames", "2"],
+        [pathway],
+        [science_front, "interface", "--out-dir", tables],
+        [science_front, "nucleation", "--out-dir", tables],
+    ):
+        check([*command, absent], 1, "cannot read " + absent + ": " + os.strerror(errno.ENOENT))
+        check([*command, empty], 1, "no frame to read in " + empty)
+    written = sorted(os.listdir(tables)) if os.path.isdir(tables) else []
+    if written:
+        failures.append("tables without a frame: " + repr(written))
+    check([pathway, THREE, "--frame", "4"], 1, "no frame to read in " + THREE)
+
+    # The second of three frames has no atoms, so the walk may not end there.
+    bare = os.path.join(tmp, "bare.lammpstrj")
+    with open(THREE, encoding="ascii") as handle:
+        frames = handle.read().split("ITEM: TIMESTEP\n")[1:]
+    head, columns, _ = frames[1].partition("ITEM: ATOMS id type x y z\n")
+    frames[1] = head.replace("\n4096\n", "\n0\n", 1) + columns
+    with open(bare, "w", encoding="ascii") as handle:
+        handle.write("".join("ITEM: TIMESTEP\n" + frame for frame in frames))
+    for options in ([], ["--max-frames", "3"]):
+        check([brine_front, bare, *options], 1,
+              "cannot read frame 2 of " + bare + ": it holds no atoms")
+    check([brine_front, bare, "--max-frames", "1"])
+
+    unmade = os.path.join(tmp, "unmade")
+    check([pathway, "--type", "1"], 2, "want one DUMP")
+    check([pathway, ONE, THREE], 2, "want one DUMP")
+    for words in (["interface"], ["interfaces", ONE]):
+        check([science_front, *words, "--out-dir", unmade], 2,
+              "want interface or nucleation, and one DUMP")
+    if os.path.exists(unmade):
+        failures.append("a wrong command line made " + unmade)
+    for program in (science_front, pathway):
+        check([program, "--help"], 0, "DUMP")
+
+
 def on_a_full_device(seams, brine_front, science_front, pathway, tmp):
     """Outputs that open and take nothing."""
     why = ": " + os.strerror(errno.ENOSPC)
@@ -142,6 +190,7 @@ def main():
     programs = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix="program-output-") as tmp:
         without_a_place(*programs, tmp)
+        without_a_frame(*programs[1:], tmp)
         if os.path.exists(FULL):
             on_a_full_device(*programs, tmp)
         else:

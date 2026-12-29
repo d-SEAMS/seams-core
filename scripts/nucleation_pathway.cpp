@@ -21,11 +21,13 @@
 #include <result_file.hpp>
 #include <seams_input.hpp>
 
+#include <cerrno>
 #include <cmath>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -95,7 +97,7 @@ bool parseArgs(int argc, char **argv, Args &args) {
   }
   if (pos.size() != 1) {
     usage();
-    return false;
+    throw std::runtime_error("want one DUMP");
   }
   args.dump = pos[0];
   return true;
@@ -103,6 +105,9 @@ bool parseArgs(int argc, char **argv, Args &args) {
 
 std::vector<long long> readTimesteps(const std::string &path) {
   std::ifstream in(path);
+  if (!in) {
+    throw std::system_error(errno, std::generic_category(), "cannot read " + path);
+  }
   std::vector<long long> steps;
   std::string line;
   while (std::getline(in, line)) {
@@ -340,6 +345,9 @@ void run(const Args &args) {
                   << '\n';
       },
       1);
+  if (rows.empty()) {
+    throw std::runtime_error("no frame to read in " + args.dump);
+  }
   seams::ResultFile file;
   std::ostream *os = &std::cout;
   if (args.out != "-") {
@@ -380,7 +388,7 @@ int main(int argc, char **argv) {
   Args args;
   try {
     if (!parseArgs(argc, argv, args)) {
-      return argc == 1 ? 2 : 0;
+      return 0;
     }
   } catch (const std::exception &err) {
     std::cerr << err.what() << '\n';

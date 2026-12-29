@@ -26,13 +26,16 @@
 #include <seams_input.hpp>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -125,6 +128,16 @@ bool isIonType(const Args &args, int type) {
   return std::find(args.ionTypes.begin(), args.ionTypes.end(), type) != args.ionTypes.end();
 }
 
+// The last frame to read: the one that --max-frames allows, else the last of
+// the dump. Only the second needs a pass over the whole file.
+int lastFrame(const Args &args) {
+  std::ifstream dump(args.path);
+  if (!dump) {
+    throw std::system_error(errno, std::generic_category(), "cannot read " + args.path);
+  }
+  return args.maxFrames > 0 ? args.maxFrames : sinp::nLammpsFrames(args.path);
+}
+
 struct Labeled {
   std::vector<bool> ice;
   std::vector<int> waters;
@@ -181,10 +194,14 @@ int main(int argc, char **argv) {
     int used = 0;
     Cloud timedCloud;
     bool haveTimed = false;
-    for (int frame = 1; args.maxFrames <= 0 || used < args.maxFrames; ++frame) {
+    const int last = lastFrame(args);
+    for (int frame = 1; frame <= last; ++frame) {
       Cloud cloud;
       cloud = sinp::readLammpsTrj(args.path, frame, cloud);
-      if (cloud.nop <= 0 || cloud.pts.empty()) {
+      if (cloud.pts.empty()) {
+        if (frame <= sinp::nLammpsFrames(args.path)) {
+          throw std::runtime_error(sinp::unreadFrame(frame, args.path, "it holds no atoms"));
+        }
         break;
       }
       if (!haveTimed) {
@@ -248,6 +265,9 @@ int main(int argc, char **argv) {
         std::cout << "\n";
       }
       ++used;
+    }
+    if (used == 0) {
+      throw std::runtime_error("no frame to read in " + args.path);
     }
     const auto fit = site::linearFit(timeNs, thickness);
     const double front = fit.slope / 2.0;
@@ -335,7 +355,7 @@ int main(int argc, char **argv) {
     if (const std::string lost = seams::unwritten(std::cout, "standard output"); !lost.empty()) {
       throw std::runtime_error(lost);
     }
-    return used > 0 ? 0 : 1;
+    return 0;
   } catch (const std::exception &error) {
     std::cerr << error.what() << "\n";
     return 1;
