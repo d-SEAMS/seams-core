@@ -2871,11 +2871,11 @@ int main(int argc, char *argv[]) {
     std::cerr << colorizer.error("domains needs --site") << "\n";
     return 2;
   }
-  std::vector<int> waterTypes;
+  std::vector<int> askedTypes;
   std::vector<int> ionTypes;
   std::vector<int> guestTypes;
   try {
-    waterTypes = typeList(waterTypesFlag, "--water-types");
+    askedTypes = typeList(waterTypesFlag, "--water-types");
     ionTypes = typeList(ionTypesFlag, "--ion-types");
     guestTypes = typeList(guestTypesFlag, "--guest-types");
   } catch (...) {
@@ -2914,6 +2914,9 @@ int main(int argc, char *argv[]) {
       return 2;
     }
     const bool scoring = scoringCommand(cmd);
+    // The types that bond in this frame. A selection of molecules replaces
+    // them, and a range calls this function from several threads.
+    std::vector<int> waterTypes = askedTypes;
     std::vector<water::IonSite> brineIons;
     if (scoring && cloud.nop > 0 &&
         (molSet || !waterTypes.empty() ||
@@ -3095,7 +3098,7 @@ int main(int argc, char *argv[]) {
   };
 
   const bool scoreGuess =
-      scoringCommand(cmd) && typeI <= 0 && waterTypes.empty() && !molSet &&
+      scoringCommand(cmd) && typeI <= 0 && askedTypes.empty() && !molSet &&
       frameSource(file) == FrameSource::dump;
   const bool rdfPair = (cmd == "rdf" || cmd == "cn") && typesSet;
   const bool loadAll =
@@ -3103,7 +3106,7 @@ int main(int argc, char *argv[]) {
       (cmd == "cn" && ionsFlag) ||
       (rdfPair && rdfTypeI != rdfTypeJ) ||
       (cmd == "density-z" && typeI <= 0) || cmd == "domains" ||
-      !waterTypes.empty() || molSet || scoreGuess;
+      !askedTypes.empty() || molSet || scoreGuess;
   int loadType = typeI;
   if (loadAll) {
     loadType = -1;
