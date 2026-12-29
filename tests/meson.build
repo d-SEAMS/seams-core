@@ -63,6 +63,7 @@ test_sources = {
   'seams_input': 'test_seams_input.cpp',
   'kept_files': 'test_kept_files.cpp',
   'seams_output': 'test_seams_output.cpp',
+  'unwritten_results': 'test_unwritten_results.cpp',
   'bulkTUM': 'test_bulkTUM.cpp',
   'pntCorrespondence': 'test_pntCorrespondence.cpp',
   'franzblau_extra': 'test_franzblau_extra.cpp',

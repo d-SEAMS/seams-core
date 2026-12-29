@@ -9,10 +9,12 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <numbers>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -501,6 +503,66 @@ int rdf2d_without_width(const std::string &folder) {
   return bad;
 }
 
+// A call that writes files returns 1 when one of them does not reach its
+// place, and the message names the place and the reason.
+int results_without_a_place(const std::string &plainFile) {
+  namespace fs = std::filesystem;
+  struct Call {
+    std::string firstFile;
+    std::function<int(seams_frame *, const char *)> write;
+  };
+  const std::vector<Call> calls = {
+      {"topoMonolayer/rdf.dat",
+       [](seams_frame *frame, const char *directory) {
+         std::vector<double> r(70);
+         std::vector<double> g(70);
+         return seams_frame_rdf2d(frame, 3.5, 0.05, directory, r.data(), g.data());
+       }},
+      {"topoINT/nPrisms.dat",
+       [](seams_frame *frame, const char *directory) {
+         std::array<seams_prism_row, 4> rows{};
+         int count = 4;
+         return seams_frame_prisms(frame, 3.5, 1, 6, directory, rows.data(), &count);
+       }},
+      {"topoMonolayer/coverageAreaXY.dat",
+       [](seams_frame *frame, const char *directory) {
+         std::array<int, 7> counts{};
+         return seams_frame_monolayer(frame, 3.5, 1, 6, 1.0, directory, counts.data(), 7);
+       }},
+  };
+  const TwoLattices lattice;
+  int bad = 0;
+  for (const Call &call : calls) {
+    auto outcome = [&](const fs::path &directory) {
+      seams_frame *frame = lattice.frame();
+      const int status = call.write(frame, directory.string().c_str());
+      const std::string said = seams_lang_last_error();
+      seams_frame_free(frame);
+      return std::pair(status, said);
+    };
+    const auto usable = dseams_test::freshDir();
+    bad += check(outcome(usable) == std::pair(0, std::string()) &&
+                     fs::exists(usable / call.firstFile),
+                 ("no " + call.firstFile).c_str());
+
+    const auto [unmade, why] = outcome(fs::path(plainFile) / "results");
+    bad += check(unmade == 1 && why.starts_with("cannot make directory " + plainFile + "/results") &&
+                     why.ends_with(std::make_error_code(std::errc::not_a_directory).message()),
+                 ("a directory that cannot be made for " + call.firstFile + ": " + why).c_str());
+
+    if (fs::exists("/dev/full")) {
+      const auto file = dseams_test::freshDir() / call.firstFile;
+      fs::create_directories(file.parent_path());
+      fs::create_symlink("/dev/full", file);
+      const auto [cut, reason] = outcome(file.parent_path().parent_path());
+      bad += check(cut == 1 && reason == "cannot write " + file.string() + ": " +
+                                             std::make_error_code(std::errc::no_space_on_device).message(),
+                   ("a full disk under " + call.firstFile + ": " + reason).c_str());
+    }
+  }
+  return bad;
+}
+
 #if defined(SEAMS_HAS_READCON) || defined(SEAMS_HAS_CHEMFILES)
 // The atoms of one frame of a file, or -1 when it cannot be read.
 int atoms_of(const std::string &path, int index) {
@@ -619,6 +681,7 @@ int main() {
   bad += order_selection();
   bad += rdf2d_elongated_triclinic();
   bad += rdf2d_without_width(root.string());
+  bad += results_without_a_place(one);
   std::filesystem::remove_all(root);
   return bad == 0 ? 0 : 1;
 }

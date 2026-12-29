@@ -28,6 +28,12 @@
 #include <filesystem>
 namespace fs = std::filesystem;
 
+/** @brief Writers of result files.
+ *  @details A writer returns 0 once its files are complete, and 1 when there is
+ *  nothing to write. It throws std::runtime_error, with the path and the reason,
+ *  when it cannot make its directory, when it cannot open a file, and when a part
+ *  of a file could not be written. makePath() reports by its return value alone.
+ */
 namespace sout {
 
 /**

@@ -16,6 +16,7 @@
 #include <neighbours.hpp>
 #include <rdf2d.hpp>
 #include <region_errors.hpp>
+#include <result_file.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -323,14 +324,14 @@ int rdf2::rdf2Danalysis_AA(
   // PRINT OUT
   if (currentFrame == finalFrame) {
     // Create folder if required
-    sout::makePath(path);
+    seams::makeResultDirectory(path);
     std::string outputDirName = path + "topoMonolayer";
-    sout::makePath(outputDirName);
+    seams::makeResultDirectory(outputDirName);
     //
     std::string fileName = path + "topoMonolayer/rdf.dat";
     //
     // Comment line
-    std::ofstream outputFile; // For the output file
+    seams::ResultFile outputFile; // For the output file
     outputFile.open(fileName, std::ios_base::app | std::ios_base::out);
     outputFile << "# r  g(r)\n";
     outputFile.close();

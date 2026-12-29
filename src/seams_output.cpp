@@ -15,6 +15,7 @@
 #include <seams_input.hpp>
 #include <seams_output.hpp>
 #include <neighbours.hpp>
+#include <result_file.hpp>
 
 #include <algorithm>
 #include <array>
@@ -198,7 +199,7 @@ int sout::writeLAMMPSdata(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     std::vector<std::vector<int>> rings, std::vector<std::vector<int>> bonds,
     std::string filename) {
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   std::vector<int> atoms; // Holds all atom IDs to print
   bool padAtoms = false;  // Add extra atoms if the atom IDs are skipped
   // ----------------
@@ -209,7 +210,7 @@ int sout::writeLAMMPSdata(
   int ringSize = static_cast<int>(rings[0].size()); // Ring size of each ring in rings
   // ----------------
   // Create the output dir if it doesn't exist already
-  sout::makePath("../output"); // relative to the build directory
+  seams::makeResultDirectory("../output"); // relative to the build directory
   // ----------------
   // Get all the unique atomIDs of the atoms in the rings of this type
   atoms.reserve(rings.size() * static_cast<std::size_t>(ringSize));
@@ -239,6 +240,7 @@ int sout::writeLAMMPSdata(
   writeDataAtomsPadded(outputFile, yCloud, atoms, false);
   writeDataBonds(outputFile, bonds);
 
+  outputFile.close();
   // Once the datafile has been printed, exit
   return 0;
 }
@@ -250,14 +252,10 @@ int sout::writeLAMMPSdata(
  */
 int sout::writeRings(const std::vector<std::vector<int>> &rings,
                      std::string filename) {
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   // ----------------
-  // Create output dir if it doesn't exist already
-  const char *path = "../output"; // relative to the build directory
-  fs::path dir(path);
-  // if (fs::create_directory(dir)) {
-  //   std::cerr << "Output directory created\n";
-  // }
+  // Create the output dir if it doesn't exist already
+  seams::makeResultDirectory("../output"); // relative to the build directory
   // ----------------
   // Write output to file inside the output directory
   outputFile.open("../output/" + filename);
@@ -285,7 +283,7 @@ int sout::writeRings(const std::vector<std::vector<int>> &rings,
 int sout::writePrisms(
     std::vector<int> &basal1, std::vector<int> &basal2, int prismNum,
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   std::string number = std::to_string(prismNum);
   std::string filename = "prism" + number + ".dat";
   int ringSize =
@@ -293,12 +291,8 @@ int sout::writePrisms(
   int iatomIndex;       // index of atom coordinate being written out
 
   // ----------------
-  // Create output dir if it doesn't exist already
-  const char *path = "../output/prisms"; // relative to the build directory
-  fs::path dir(path);
-  // if (fs::create_directory(dir)) {
-  //   std::cerr << "Output Prism directory created\n";
-  // }
+  // Create the output dir if it doesn't exist already
+  seams::makeResultDirectory("../output/prisms"); // relative to the build directory
   // ----------------
   // Write output to file inside the output directory
   outputFile.open("../output/prisms/" + filename);
@@ -418,22 +412,19 @@ int sout::writeEachCage(
     const std::vector<int> &currentCage, int cageNum, cage::cageType type,
     const std::vector<std::vector<int>> &rings,
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   std::string number = std::to_string(cageNum);
   std::string filename = "cage" + number + ".dat";
   int ringSize =
       static_cast<int>(rings[0].size());        // Size of the ring; each ring contains n elements
   int iatomIndex;             // index of atom coordinate being written out
-  std::string actualCageType; // is icage a DDC, HC or MC?
   std::string cageDir;        // output subdirectory for cage type
   int iring;                  // Ring index of the current ring
 
   if (type == cage::cageType::HexC) {
-    cageDir = "../output/cages/hexCages";
-    actualCageType = "hexCages";
+    cageDir = "../output/cages/hexCages"; // relative to the build directory
   } else if (type == cage::cageType::DoubleDiaC) {
     cageDir = "../output/cages/doubleDiaCages";
-    actualCageType = "doubleDiaCages";
   } else {
     // throw error
     std::cerr << "The cage is of the wrong type. Exit\n";
@@ -441,22 +432,11 @@ int sout::writeEachCage(
   } //
 
   // ----------------
-  // Create output dir if it doesn't exist already
-  const char *path = "../output/cages"; // relative to the build directory
-  fs::path dir(path);
-  // if (fs::create_directory(dir)) {
-  //   std::cerr << "Output Cage directory created\n";
-  // }
+  // Create the output dir if it doesn't exist already
+  seams::makeResultDirectory(cageDir);
   // ----------------
-  // Subdirectory
-
-  const fs::path path1(cageDir);
-  // fs::create_directories(path1);
-
   // Write output to file inside the output directory
-  std::string fileOutNameFull =
-      "../output/cages/" + actualCageType + "/" + filename;
-  outputFile.open(fileOutNameFull);
+  outputFile.open(cageDir + "/" + filename);
 
   // Format:
   // x y z coordinates of each node
@@ -510,7 +490,7 @@ int sout::writeEachCage(
 int sout::writeBasalRingsHex(const std::vector<int> &currentCage, int cageNum,
                              const std::vector<std::vector<int>> &nList,
                              const std::vector<std::vector<int>> &rings) {
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   std::string number = std::to_string(cageNum);
   std::string filename = "basalRings" + number + ".dat";
   int ringSize =
@@ -541,28 +521,6 @@ int sout::writeBasalRingsHex(const std::vector<int> &currentCage, int cageNum,
                      // non-zero element of basal2
   bool isClock;      // Original order of unOrderedBasal2
   int nextElement;   // Next element in unOrderedBasal2 after startHayStack
-
-  // ----------------
-  // Create output dir if it doesn't exist already
-  const char *path = "../output/cages"; // relative to the build directory
-  fs::path dir(path);
-  // if (fs::create_directory(dir)) {
-  //   std::cerr << "Output Cage directory created\n";
-  // }
-  // ----------------
-  // Subdirectory
-
-  const fs::path path1("../output/cages/hexBasalRings");
-  // fs::create_directories(path1);
-
-  // Write output to file inside the output directory
-  std::string fileOutNameFull = "../output/cages/hexBasalRings/" + filename;
-  outputFile.open(fileOutNameFull);
-
-  // Format:
-  // Coordinate IDs (starting from 1), ordered according to the input XYZ file
-  // The first line is a comment line
-  outputFile << "# Particle IDs in the two basal rings\n";
 
   // ---------------
   // Find the nearest neighbours of basal1 elements in basal2
@@ -694,6 +652,19 @@ int sout::writeBasalRingsHex(const std::vector<int> &currentCage, int cageNum,
   }   // End of check for anticlockwise stuff
 
   // ---------------------------------------------------
+  // Create the output dir if it doesn't exist already
+  const std::string outputDirName = "../output/cages/hexBasalRings"; // relative to the build directory
+  seams::makeResultDirectory(outputDirName);
+  // ----------------
+  // Write output to file inside the output directory
+  outputFile.open(outputDirName + "/" + filename);
+
+  // Format:
+  // Coordinate IDs (starting from 1), ordered according to the input XYZ file
+  // The first line is a comment line
+  outputFile << "# Particle IDs in the two basal rings\n";
+
+  // ---------------------------------------------------
   // Print out the ordered rings
   // For hexagonal cages:
   // Only print out basal1 and basal2
@@ -724,7 +695,7 @@ int sout::writeBasalRingsPrism(
     const std::vector<std::vector<int>> &nList,
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     bool isDeformed) {
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   std::string number = std::to_string(prismNum);
   std::string filename = "basalRings" + number + ".dat";
   int ringSize =
@@ -739,47 +710,6 @@ int sout::writeBasalRingsPrism(
   bool isClock;     // The order is in the original 'direction' of basal2
   bool isAntiClock; // The order must be reversed
   std::vector<int> matchedBasal1, matchedBasal2; // Vectors with revised order
-
-  // ----------------
-  // Path for deformed prisms
-  if (isDeformed) {
-    // Create output dir if it doesn't exist already
-    const char *path = "../output/deformed"; // relative to the build directory
-    fs::path dir(path);
-    // if (fs::create_directory(dir)) {
-    //   std::cerr << "Output Cage directory created\n";
-    // }
-    // ----------------
-    // Subdirectory
-
-    const fs::path path1("../output/deformed/basalRings");
-    // fs::create_directories(path1);
-
-    // Write output to file inside the output directory
-    std::string fileOutNameFull = "../output/deformed/basalRings/" + filename;
-    outputFile.open(fileOutNameFull);
-  } else {
-    // Create output dir if it doesn't exist already
-    const char *path = "../output/perfect"; // relative to the build directory
-    fs::path dir(path);
-    // if (fs::create_directory(dir)) {
-    //   std::cerr << "Output Cage directory created\n";
-    // }
-    // ----------------
-    // Subdirectory
-
-    const fs::path path1("../output/perfect/basalRings");
-    // fs::create_directories(path1);
-
-    // Write output to file inside the output directory
-    std::string fileOutNameFull = "../output/perfect/basalRings/" + filename;
-    outputFile.open(fileOutNameFull);
-  } // end of creating file paths
-
-  // Format:
-  // Coordinate IDs (starting from 1), ordered according to the input XYZ file
-  // The first line is a comment line
-  outputFile << "# Particle IDs in the two basal rings\n";
 
   // ---------------
   // Find the nearest neighbours of basal1 elements in basal2
@@ -885,6 +815,20 @@ int sout::writeBasalRingsPrism(
     matchedBasal2.push_back(basal2[static_cast<std::size_t>(currentJatom)]);
   }
   // ---------------------------------------------------
+  // Create the output dir if it doesn't exist already
+  const std::string outputDirName = // relative to the build directory
+      isDeformed ? "../output/deformed/basalRings" : "../output/perfect/basalRings";
+  seams::makeResultDirectory(outputDirName);
+  // ----------------
+  // Write output to file inside the output directory
+  outputFile.open(outputDirName + "/" + filename);
+
+  // Format:
+  // Coordinate IDs (starting from 1), ordered according to the input XYZ file
+  // The first line is a comment line
+  outputFile << "# Particle IDs in the two basal rings\n";
+
+  // ---------------------------------------------------
   // Print out the ordered rings
   // For hexagonal cages:
   // Only print out basal1 and basal2
@@ -913,10 +857,10 @@ int sout::writeClusterStats(std::string path, int currentFrame,
                             int largestCluster, int numOfClusters,
                             int smallestCluster, double avgClusterSize,
                             int firstFrame) {
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   // ----------------
   // Make the output directory if it doesn't exist
-  sout::makePath(path);
+  seams::makeResultDirectory(path);
   // ----------------
   // Write output to file inside the output directory
   outputFile.open(path + "clusterStats.dat",
@@ -948,7 +892,7 @@ int sout::writeClusterStats(std::string path, int currentFrame,
  */
 int sout::writeMoleculeIDsInSlice(std::string path,
                             const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   std::string filename =
       "molID-" + std::to_string(yCloud.currentFrame) + ".dat";
   std::vector<int> idVec; // Vector which will contain all molecule IDs present in the slice
@@ -957,9 +901,9 @@ int sout::writeMoleculeIDsInSlice(std::string path,
   int lastPrintedElemSeries; // Last element printed 
   // ----------------
   // Make the output directory if it doesn't exist
-  sout::makePath(path);
-  sout::makePath(path+"selection");
-  sout::makePath(path+"selection/IDtextFiles");
+  seams::makeResultDirectory(path);
+  seams::makeResultDirectory(path+"selection");
+  seams::makeResultDirectory(path+"selection/IDtextFiles");
   // ----------------
   // Write output to file inside the output directory
   outputFile.open(path + "selection/IDtextFiles/" + filename);
@@ -1035,7 +979,7 @@ int sout::writeMoleculeIDsInSlice(std::string path,
  */
 int sout::writeMoleculeIDsExpressionSelectOVITO(std::string path,
                             const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   std::string filename =
       "ovito-molIDSelect-" + std::to_string(yCloud.currentFrame) + ".dat";
   std::vector<int> idVec; // Vector which will contain all molecule IDs present in the slice
@@ -1044,9 +988,9 @@ int sout::writeMoleculeIDsExpressionSelectOVITO(std::string path,
   int lastPrintedElemSeries; // Last element printed 
   // ----------------
   // Make the output directory if it doesn't exist
-  sout::makePath(path);
-  sout::makePath(path+"selection");
-  sout::makePath(path+"selection/IDovitoFiles");
+  seams::makeResultDirectory(path);
+  seams::makeResultDirectory(path+"selection");
+  seams::makeResultDirectory(path+"selection/IDovitoFiles");
   // ----------------
   // Write output to file inside the output directory
   outputFile.open(path + "selection/IDovitoFiles/" + filename);
@@ -1104,13 +1048,13 @@ int sout::writePrismNum(std::string path, const std::vector<int> &nPrisms,
                         const std::vector<int> &nDefPrisms,
                         const std::vector<double> &heightPercent, int maxDepth,
                         int currentFrame, int firstFrame) {
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   int totalPrisms; // Number of total prisms
   // ----------------
   // Make the output directory if it doesn't exist
-  sout::makePath(path);
+  seams::makeResultDirectory(path);
   std::string outputDirName = path + "topoINT";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   // ----------------
   // Write output to file inside the output directory
   outputFile.open(path + "topoINT/nPrisms.dat",
@@ -1152,14 +1096,14 @@ int sout::writeRingNum(std::string path, int currentFrame,
                        const std::vector<double> &coverageAreaXZ,
                        const std::vector<double> &coverageAreaYZ, int maxDepth,
                        int firstFrame) {
-  std::ofstream outputFileXY;
-  std::ofstream outputFileXZ;
-  std::ofstream outputFileYZ;
+  seams::ResultFile outputFileXY;
+  seams::ResultFile outputFileXZ;
+  seams::ResultFile outputFileYZ;
   // ----------------
   // Make the output directory if it doesn't exist
-  sout::makePath(path);
+  seams::makeResultDirectory(path);
   std::string outputDirName = path + "topoMonolayer";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   // ----------------
   // Coverage Area of XY
   // Write output to file inside the output directory
@@ -1255,12 +1199,12 @@ int sout::writeRingNumBulk(std::string path, int currentFrame,
                        const std::vector<int> &nRings,
                        int maxDepth,
                        int firstFrame) {
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   // ----------------
   // Make the output directory if it doesn't exist
-  sout::makePath(path);
+  seams::makeResultDirectory(path);
   std::string outputDirName = path + "bulkTopo";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   // ----------------
   // Ring output file
   // Write output to file inside the output directory
@@ -1298,7 +1242,7 @@ int sout::writeRingNumBulk(std::string path, int currentFrame,
 int sout::printRDF(std::string fileName, std::vector<double> &rdfValues,
                    double binwidth, int nbin) {
   //
-  std::ofstream outputFile; // For the output file
+  seams::ResultFile outputFile; // For the output file
   double r;                 // Distance for the current bin
 
   // Append to the file
@@ -1324,12 +1268,12 @@ int sout::writeTopoBulkData(std::string path, int currentFrame, int numHC,
                             int numDDC, int mixedRings, int basalRings,
                             int prismaticRings, int firstFrame) {
   //
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   // ----------------
   // Make the output directory if it doesn't exist
-  sout::makePath(path);
+  seams::makeResultDirectory(path);
   std::string outputDirName = path + "bulkTopo";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   // ----------------
   // Write output to file inside the output directory
   outputFile.open(path + "bulkTopo/cageData.dat",
@@ -1361,14 +1305,14 @@ int sout::writeLAMMPSdumpCages(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<double> &rmsdPerAtom, const std::vector<int> &atomTypes,
     std::string path, int firstFrame) {
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   int iatom; // Index, not atom ID
   std::string filename =
       "dump-" + std::to_string(yCloud.currentFrame) + ".lammpstrj";
   // ----------------
   // Make the output directory if it doesn't exist
   std::string outputDirName = path + "bulkTopo/dumpFiles";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   // ----------------
   // Write out information about the data types
   if (yCloud.currentFrame == firstFrame) {
@@ -1435,14 +1379,14 @@ int sout::writeLAMMPSdumpINT(
     const std::vector<double> &rmsdPerAtom, const std::vector<int> &atomTypes, int maxDepth,
     std::string path) {
   //
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   int iatom; // Index, not atom ID
   std::string filename =
       "dump-" + std::to_string(yCloud.currentFrame) + ".lammpstrj";
   // ----------------
   // Make the output directory if it doesn't exist
   std::string outputDirName = path + "topoINT/dumpFiles";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   // ----------------
   // Write output to file inside the output directory
   outputFile.open(path + "topoINT/dumpFiles/" + filename);
@@ -1480,6 +1424,7 @@ int sout::writeLAMMPSdumpINT(
 
   } // end of loop through all atoms in pointCloud
   // -----------------------------------------------------
+  outputFile.close(); // Close the file
   return 0;
 } // end of function
 
@@ -1491,15 +1436,15 @@ int sout::writeLAMMPSdumpSlice(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     std::string path) {
   //
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   int iatom; // Index, not atom ID
   std::string filename =
       "dump-" + std::to_string(yCloud.currentFrame) + ".lammpstrj";
   // ----------------
   // Make the output directory if it doesn't exist
-  sout::makePath(path+"selection");
+  seams::makeResultDirectory(path+"selection");
   std::string outputDirName = path + "selection/dumpFiles";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   // ----------------
   // Write output to file inside the output directory
   outputFile.open(path + "selection/dumpFiles/" + filename);
@@ -1537,6 +1482,7 @@ int sout::writeLAMMPSdumpSlice(
 
   } // end of loop through all atoms in pointCloud
   // -----------------------------------------------------
+  outputFile.close(); // Close the file
   return 0;
 } // end of function
 
@@ -1550,7 +1496,7 @@ int sout::writeLAMMPSdataAllPrisms(
     const std::vector<std::vector<int>> &nList, const std::vector<int> &atomTypes,
     int maxDepth, std::string path, bool doShapeMatching) {
   //
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   int bondTypes = 1;
   // Bond stuff
   std::vector<std::vector<int>> bonds; // Vector of vector, with each row
@@ -1564,11 +1510,11 @@ int sout::writeLAMMPSdataAllPrisms(
   //
   // ----------------
   // Make the output directory if it doesn't exist
-  sout::makePath(path);
+  seams::makeResultDirectory(path);
   std::string outputDirName = path + "topoINT";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   outputDirName = path + "topoINT/dataFiles/";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   // ----------------
   // Write output to file inside the output directory
   outputFile.open(path + "topoINT/dataFiles/" + filename);
@@ -1614,7 +1560,7 @@ int sout::writeLAMMPSdataAllRings(
     const std::vector<std::vector<int>> &nList, const std::vector<int> &atomTypes,
     int maxDepth, std::string path, bool isMonolayer) {
   //
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   int bondTypes = 1;
   // Bond stuff
   std::vector<std::vector<int>> bonds; // Vector of vector, with each row
@@ -1638,11 +1584,11 @@ int sout::writeLAMMPSdataAllRings(
     pathName = "bulkTopo/dataFiles/";
   }
   
-  sout::makePath(path);
+  seams::makeResultDirectory(path);
   std::string outputDirName = path + pathFolder;
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   outputDirName = path + pathName;
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
 
   // Write output to file inside the output directory
   outputFile.open(path + pathName + filename);
@@ -1678,7 +1624,7 @@ int sout::writeLAMMPSdataPrisms(
     const std::vector<std::vector<int>> &rings, bool useBondFile, std::string bondFile,
     const std::vector<int> &listPrism, const std::vector<std::vector<int>> &nList,
     std::string filename) {
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   std::vector<int> atoms; // Holds all atom IDs to print
   bool padAtoms = false;  // Add extra atoms if the atom IDs are skipped
   int bondTypes = 1;
@@ -1704,7 +1650,7 @@ int sout::writeLAMMPSdataPrisms(
   //
   // ----------------
   // Create the output dir if it doesn't exist already
-  sout::makePath("../output"); // relative to the build directory
+  seams::makeResultDirectory("../output"); // relative to the build directory
   // ----------------
   // Get all the unique atomIDs of the atoms in the rings of this type
   atoms.reserve(listPrism.size() * static_cast<std::size_t>(ringSize));
@@ -1793,7 +1739,7 @@ int sout::writeLAMMPSdataCages(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &rings, std::vector<cage::Cage> &cageList,
     cage::cageType type, int numCages, std::string filename) {
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   std::vector<int> atoms;         // Holds all atom IDs to print
   int ringSize = static_cast<int>(rings[0].size()); // Ring size of each ring in rings
   bool padAtoms = false;          // Add extra atoms if the atom IDs are skipped
@@ -1821,7 +1767,7 @@ int sout::writeLAMMPSdataCages(
   //
   // ----------------
   // Create the output dir if it doesn't exist already
-  sout::makePath("../output"); // relative to the build directory
+  seams::makeResultDirectory("../output"); // relative to the build directory
   // ----------------
   // Get all the unique atomIDs of the atoms in the rings of this type
   atoms.reserve(static_cast<std::size_t>(nRings * ringSize));
@@ -1883,10 +1829,10 @@ int sout::writeLAMMPSdataCages(
  */
 int sout::writeDump(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                     std::string path, std::string outFile) {
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   // ----------------
   // Make the output directory if it doesn't exist
-  sout::makePath(path);
+  seams::makeResultDirectory(path);
   // ----------------
   // Create a new file in the output directory
   outputFile.open(path + outFile, std::ios_base::app);
@@ -1977,9 +1923,9 @@ int sout::writeDump(const molSys::PointCloud<molSys::Point<double>, double> &yCl
 int sout::writeHisto(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                      const std::vector<std::vector<int>> &nList,
                      const std::vector<double> &avgQ6) {
-  std::ofstream cijFile;
-  std::ofstream q3File;
-  std::ofstream q6File;
+  seams::ResultFile cijFile;
+  seams::ResultFile q3File;
+  seams::ResultFile q6File;
   // Create a new file in the output directory
   int nNumNeighbours;
   double avgQ3;
@@ -2018,7 +1964,7 @@ int sout::writeHisto(const molSys::PointCloud<molSys::Point<double>, double> &yC
 int sout::writeCluster(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     std::string fileName, bool isSlice, int largestIceCluster) {
-  std::ofstream clusterFile;
+  seams::ResultFile clusterFile;
   // Create a new file in the output directory
   clusterFile.open(fileName, std::ofstream::out | std::ofstream::app);
   clusterFile << yCloud.currentFrame << " " << largestIceCluster << "\n";
@@ -2037,7 +1983,7 @@ int sout::writeLAMMPSdataTopoBulk(
     const std::vector<std::vector<int>> &nList, const std::vector<cage::iceType> &atomTypes,
     std::string path, bool bondsBetweenDummy) {
   //
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   int numAtomTypes = 6; // DDC, HC, Mixed, dummy, mixed2 and pnc
   int bondTypes = 1;
   // Bond stuff
@@ -2057,11 +2003,11 @@ int sout::writeLAMMPSdataTopoBulk(
   //
   // ----------------
   // Make the output directory if it doesn't exist
-  sout::makePath(path);
+  seams::makeResultDirectory(path);
   std::string outputDirName = path + "bulkTopo";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   outputDirName = path + "bulkTopo/dataFiles/";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   // ----------------
   // Write output to file inside the output directory
   outputFile.open(path + "bulkTopo/dataFiles/" + filename);
@@ -2099,6 +2045,7 @@ int sout::writeLAMMPSdataTopoBulk(
   });
   writeDataBonds(outputFile, bonds);
 
+  outputFile.close();
   // Once the datafile has been printed, exit
   return 0;
 }
@@ -2111,20 +2058,20 @@ int sout::writeXYZcluster(
     std::string path, const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<int> &atoms, int clusterID, cage::cageType type) {
   //
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   std::string filename = "cluster-" + std::to_string(clusterID) + ".xyz";
   int nAtoms = static_cast<int>(atoms.size()); // Number of atoms
   int iatom;                 // Current atom
   // ----------------
   // Make the output directory if it doesn't exist
-  sout::makePath(path);
+  seams::makeResultDirectory(path);
   std::string outputDirName = path + "bulkTopo";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   outputDirName = path + "bulkTopo/clusterXYZ/";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   outputDirName = path + "bulkTopo/clusterXYZ/frame-" +
                   std::to_string(yCloud.currentFrame);
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   // ----------------
   // Write output to file inside the output directory
   outputFile.open(path + "bulkTopo/clusterXYZ/frame-" +

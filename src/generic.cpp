@@ -16,6 +16,7 @@
 #include <ozaki.hpp>
 
 #include <citations_registry.hpp>
+#include <result_file.hpp>
 #include <rgsafemath.hpp>
 #include <algorithm>
 #include <iostream>
@@ -31,24 +32,22 @@
 int gen::prettyPrintYoda(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     std::string outFile) {
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   // Create a new file in the output directory
   outputFile.open(outFile);
 
-  if (outputFile.is_open()) {
-    // First line
-    outputFile << "# Frame\tAtomID\tx\ty\tz\tcij\ticeType\n";
-    // Write out all the information out line by line
-    for (int i = 0; i < yCloud.nop; i++) {
-      outputFile << yCloud.currentFrame << "\t" << yCloud.pts[static_cast<std::size_t>(i)].atomID
-                 << "\t" << yCloud.pts[static_cast<std::size_t>(i)].x << "\t" << yCloud.pts[static_cast<std::size_t>(i)].y << "\t"
-                 << yCloud.pts[static_cast<std::size_t>(i)].z << "\t";
-      // Print out cij
-      // for(int c=0; c<yCloud.pts[i].c_ij.size(); c++){outputFile <<
-      // yCloud.pts[i].c_ij[c]<<"\t";} Print out the classifier
-      // TODO: Should print string representation
-      outputFile << static_cast<int>(yCloud.pts[static_cast<std::size_t>(i)].iceType) << "\n";
-    }
+  // First line
+  outputFile << "# Frame\tAtomID\tx\ty\tz\tcij\ticeType\n";
+  // Write out all the information out line by line
+  for (int i = 0; i < yCloud.nop; i++) {
+    outputFile << yCloud.currentFrame << "\t" << yCloud.pts[static_cast<std::size_t>(i)].atomID
+               << "\t" << yCloud.pts[static_cast<std::size_t>(i)].x << "\t" << yCloud.pts[static_cast<std::size_t>(i)].y << "\t"
+               << yCloud.pts[static_cast<std::size_t>(i)].z << "\t";
+    // Print out cij
+    // for(int c=0; c<yCloud.pts[i].c_ij.size(); c++){outputFile <<
+    // yCloud.pts[i].c_ij[c]<<"\t";} Print out the classifier
+    // TODO: Should print string representation
+    outputFile << static_cast<int>(yCloud.pts[static_cast<std::size_t>(i)].iceType) << "\n";
   }
   // Close the file
   outputFile.close();

@@ -15,6 +15,7 @@
 #include <bulkTUM.hpp>
 #include <ira_sofi.hpp>
 #include <region_errors.hpp>
+#include <result_file.hpp>
 
 #include <algorithm>
 
@@ -788,16 +789,16 @@ int tum3::clusterCages(
   // -----------------------------------------------------------
   // Write out the stuff for single cages
   // ----------------
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   // Make the output directory if it doesn't exist
-  sout::makePath(path);
+  seams::makeResultDirectory(path);
   std::string outputDirName = path + "bulkTopo";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   outputDirName = path + "bulkTopo/clusterXYZ/";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   outputDirName = path + "bulkTopo/clusterXYZ/frame-" +
                   std::to_string(yCloud.currentFrame);
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   // ----------------
   // Write output to file inside the output directory
   outputFile.open(path + "bulkTopo/clusterXYZ/frame-" +
