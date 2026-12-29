@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 WARN = ["-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror"]
-CHEMFILES = "libseams-chemfiles.so.0.10"
+CHEMFILES = "libseams-chemfiles.so.1"
 
 
 def helpers(source):

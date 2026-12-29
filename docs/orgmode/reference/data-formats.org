@@ -76,7 +76,55 @@ when ~first > last~. The CLI prints the frames it ran, in the
 requested order. XYZ is one frame: a range that starts after frame 1
 prints nothing. chemfiles and readcon walk in order on one open
 file. An empty first requested frame makes the CLI throw
-~cannot read PATH~. A later empty cloud stops the walk.
+~cannot read PATH~. A later frame past the end, or one without atoms,
+stops the walk. A later frame that cannot be read makes the CLI exit 2
+with ~cannot read frame N of PATH: REASON~; the frames before it are
+printed. A LAMMPS dump range prints the frames behind a broken one as
+well, then the reason, and exits 2.
+
+~sinp::openFrame~, which the C API and the language packages call,
+throws ~frame N is past the last frame in this file~ past the end of
+a chemfiles or CON file, and ~cannot read frame N of PATH: REASON~ for
+a frame there that cannot be read. It returns an empty cloud for a CON
+index below 1, and for formats that can hold a topology without
+coordinates.
+
+* Frames read by number
+
+~sinp::openFrame~, ~sinp::readLammpsTrj~, ~sinp::readChemfiles~,
+~sinp::readCon~ and the C function ~seams_system_read~ take one frame by
+its number. What one read has learned about the file stays for the
+next, so a program that jumps through a file does not read it from the
+start each time.
+
+- A LAMMPS dump keeps one open file and the places of its frames.
+- A chemfiles trajectory of two or more steps stays open, with the
+  topology that is read beside it (~.pdb~ for ~.dcd~; ~.gro~ for
+  ~.xtc~, ~.trr~ and ~.nc~).
+- A CON file gets a table of its frame places once the reads by number
+  have passed about as much text as the file holds.
+
+A read takes a waiting chemfiles or CON reader for itself and puts it
+back afterwards, so threads that read one file use separate readers. At
+most 16 readers of each kind wait, or one per processor where there are
+more; the one that has waited longest closes first. A waiting reader
+serves a read only while its files keep their device and inode numbers,
+size and times. The reader of a changed or removed file closes when a
+later read finds none for its own file, or when the process ends. Until
+then the space of a removed file is not free.
+
+All waiting readers close before the process forks, and a read of a
+dump names its position. Parent and child read one file side by side.
+
+These reads open the file anew each time:
+
+- files of one frame, the VMD molfile formats, a PDB file read with a
+  selection, and a file that changed less than 20 ms ago (2 s where the
+  file system keeps whole seconds);
+- a CON file that is compressed, that readcon refuses as a whole because
+  of a cut-off last frame or an unreadable header, or that a
+  readcon-core with a pool of threads reads
+  (~rkr_has_parallel_support()~).
 
 * LAMMPS dump
 
@@ -164,12 +212,16 @@ mixed-type dump that is not the water convention (ionic liquid,
 solvent plus solute) needs an explicit ~--type I~. See
 [[file:../user/howto/ionic-liquid.org][Ionic-liquid dumps]].
 
-A live dump session caches ~ITEM: TIMESTEP~ offsets. Sequential
-walks do not rescan prior snapshots. ~seams --frame N --last M
---jobs J~ walks that table. Each worker seeks the shared offsets
-and opens its own handle when the session lock is held.
-~sinp::dropLammpsDumpIndex~ drops the cached offsets for one path
-so the next read indexes the file again.
+A dump keeps one open file and the places of the frames found so far.
+A read by frame number takes the bytes of that frame alone and looks
+for its place once. The full table of places, which the frame count
+and ~seams --frame N --last M --jobs J~ use, is built in one pass
+through a window of 1 MiB, and the workers of a range share it. Lines
+between two frames, such as the blank lines of a file joined from two
+runs, are passed over. The places hold while the file keeps its device
+and inode numbers, its size and its modification time.
+~sinp::dropLammpsDumpIndex~ drops the kept file and places of one path,
+so the next read indexes it again.
 
 The two type-filtered C++ readers take the same slice arguments
 (~isSlice~, ~coordLow~, ~coordHigh~) and do not keep the same atoms.
@@ -250,9 +302,16 @@ with ~boxLow~ shifted for a negative tilt. An infinite cell clears
 ~box~ and ~boxLow~. ~atomID~ is the 1-based index in the file,
 including atoms the type filter dropped.
 
-A step past the last frame, a chemfiles error, or a bad selection
-returns an empty cloud. An XYZ trajectory that chemfiles opens with
-zero steps throws ~std::runtime_error("XYZ read failed: the file has no frames")~.
+In ~sinp::readChemfiles~ a step past the last frame, a chemfiles error
+or a bad selection returns an empty cloud. The reason of a bad
+selection is printed on standard error. An XYZ trajectory that
+chemfiles opens with zero steps throws
+~std::runtime_error("XYZ read failed: the file has no frames")~.
+~sinp::forEachChemfilesStep~ hands the caller's function one empty
+cloud when the file or the first requested frame cannot be read, and
+throws ~cannot read frame N of PATH: REASON~ for a later one. An
+exception of the caller's function ends the walk and reaches the
+caller.
 
 The default pixi environment and the Nix flake provide chemfiles.
 ~seams --features~ then prints ~chemfiles: enabled~.
@@ -439,12 +498,19 @@ Compiled when Meson finds readcon-core (~SEAMS_HAS_READCON~).
 ~molID~ is ~atomID~. Lengths and angles become the dump box.
 Orthorhombic angles (90 degrees) store three lengths and an origin
 at zero. A shear stores spans plus ~xy xz yz~, and ~boxLow~ shifts
-with a negative tilt. Frame ~N~ is the Nth record. An index below 1,
-a missing record, or a file readcon cannot open returns an empty
-cloud, with ~currentFrame~ left at 0. A single-frame ~seams read~
-of a missing record, or of a file that cannot be opened, throws
-~cannot read PATH~ and exits 2. A range that has already read a
-frame stops at the next empty record. The CLI does not
+with a negative tilt. Frame ~N~ is the Nth record. An installed
+readcon-core has to be 0.19.0 or newer.
+
+The frame count follows the line counts in the frame headers. A frame
+with an atom that does not parse counts, a cut-off last frame is left
+out, and an unreadable header with text behind it is an error.
+~sinp::readCon~ returns an empty cloud, with ~currentFrame~ left at 0,
+for an index below 1, a missing record, and a file or frame that cannot
+be read. It writes ~Frame N not found in PATH~ or
+~cannot read frame N of PATH: REASON~ on standard error.
+~sinp::forEachConFrame~ walks like ~sinp::forEachChemfilesStep~. A
+single-frame ~seams read~ of a missing record, or of a file that cannot
+be opened, throws ~cannot read PATH~ and exits 2. The CLI does not
 type-filter ~.con~.
 
 The Nix flake turns readcon-core off, because its nixpkgs revision has

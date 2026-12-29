@@ -174,16 +174,6 @@ std::string extension_of(const std::string &path) {
   return path.substr(dot + 1);
 }
 
-Cloud load_path(const std::string &path, int frame, int typeI,
-                const sinp::ChemfilesLoadOptions &options = {}) {
-  // A missing CON path is an error. readCon clears the cloud and returns
-  // it, which would look like an empty frame.
-  if (extension_of(path) == "con" && !gen::file_exists(path)) {
-    throw std::runtime_error("cannot read " + path);
-  }
-  return sinp::openFrame(path, frame, typeI, {}, options);
-}
-
 bool copy_names(const char *const *values, int count,
                 std::vector<std::string> &out) {
   if (count < 0 || (count > 0 && values == nullptr)) {
@@ -472,6 +462,11 @@ int path_nframes_local(const char *path) {
       }
       return frames;
     }
+#ifdef SEAMS_HAS_READCON
+    if (ext == "con") {
+      return sinp::nConFrames(path);
+    }
+#endif
     // Chemfiles first. A miss falls through to the native counters.
     const int steps = sinp::chemfilesSteps(path);
     if (steps >= 0) {
@@ -590,7 +585,9 @@ seams_frame *seams_frame_read_options(
     set_error("frame index must be positive");
     return nullptr;
   }
-  const int nframes = path_nframes_local(path);
+  // A CON file is not counted first: its reader tells a frame past the end from
+  // one it cannot read.
+  const int nframes = extension_of(path) == "con" ? 0 : path_nframes_local(path);
   if (nframes > 0 && frame > nframes) {
     set_error("frame index is past the end of the trajectory");
     return nullptr;
@@ -603,7 +600,7 @@ seams_frame *seams_frame_read_options(
     }
     auto owned = std::make_unique<seams_frame>();
     seams_frame *out = owned.get();
-    out->cloud = load_path(path, frame, type_filter, parsedOptions);
+    out->cloud = sinp::openFrame(path, frame, type_filter, {}, parsedOptions);
     if (out->cloud.currentFrame <= 0) {
       out->cloud.currentFrame = frame > 0 ? frame : 1;
     }

@@ -127,6 +127,11 @@ dl_dep = cppc.find_library('dl', required: false)
 if dl_dep.found()
   _deps += dl_dep
 endif
+# kept_files.hpp calls pthread_atfork, which a C library may hold in its
+# thread library (glibc before 2.34).
+if host_system != 'windows'
+  _deps += dependency('threads')
+endif
 
 _lib_link_args = _link_args
 # nvc++ records the output path (src/libyodaLib.so) as DT_NEEDED.
@@ -281,7 +286,7 @@ install_subdir(
   # Private implementation helpers are not part of the installed headers.
   exclude_files: ['ring_arithmetic.hpp', 'harmonic_arithmetic.hpp', 'team_sizes.hpp',
                   'exact_sum.hpp', 'exact_predicate.hpp', 'cutoff_frame.hpp',
-                  'cell_walk.hpp'],
+                  'cell_walk.hpp', 'file_stamp.hpp', 'kept_files.hpp'],
   install_dir: get_option('includedir') / 'seams',
   strip_directory: true)
 

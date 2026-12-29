@@ -72,6 +72,9 @@ void dropLammpsDumpIndex(const std::string &filename);
 //! clause. A std::exception yields what(); anything else is unnamed.
 std::string currentExceptionText();
 
+//! The text for a frame that cannot be read: its number, its file and why.
+std::string unreadFrame(int frame, const std::string &filename, const std::string &why);
+
 //! Call fn(frame, cloud) for each frame from max(first, 1) to last
 //! (1-based, inclusive) that falls to part of parts. last <= 0 means every
 //! ITEM: TIMESTEP. Frames are dealt in rounds of parts, in serpentine order
@@ -176,7 +179,10 @@ readChemfiles(std::string filename, int targetFrame,
 //! Steps [first, last] (1-based, inclusive; last <= 0 is the end) of one
 //! open chemfiles trajectory, in order. typeFilter -1 keeps every atom.
 //! Each cloud matches readChemfiles(filename, frame, cloud, typeFilter).
-//! A file chemfiles cannot read gives one empty cloud at frame first.
+//! A file or a first step chemfiles cannot read gives one empty cloud at frame
+//! first. A later step it cannot read ends the walk with a std::runtime_error
+//! that names the frame. An exception of fn ends the walk and goes to the
+//! caller.
 void forEachChemfilesStep(
     const std::string &filename, int first, int last, int typeFilter,
     const ChemfilesLoadOptions &options,
@@ -201,7 +207,8 @@ bool forEachChemfilesFrame(
 //! Postprocessing entry. CON stays on readcon. Every other file goes
 //! through chemfiles when that library is linked. typeI follows the
 //! CLI: negative keeps every atom, positive keeps one species, zero
-//! guesses oxygen.
+//! guesses oxygen. A CON frame that is not in the file, or that cannot be
+//! read, throws std::runtime_error with the reason.
 molSys::PointCloud<molSys::Point<double>, double>
 openFrame(const std::string &filename, int frame, int typeI,
           const std::string &selection = {},
@@ -210,14 +217,33 @@ openFrame(const std::string &filename, int frame, int typeI,
 #ifdef SEAMS_HAS_READCON
 //! Read a .con file through readcon-core. The cell lengths and angles
 //! become the minimage CON box, stored as the dump box the rest of the
-//! engine already hands to linkcell.
+//! engine already hands to linkcell. A frame that is not in the file, or that
+//! cannot be read, gives an empty cloud and a message on standard error.
 molSys::PointCloud<molSys::Point<double>, double>
 readCon(std::string filename, int targetFrame,
         molSys::PointCloud<molSys::Point<double>, double> &yCloud);
 
+//! Read frame frameNo (1-based) of a .con file into yCloud. Returns false,
+//! with yCloud empty, when the file ends before it. Throws std::runtime_error
+//! with the reason when the file or the frame cannot be read. A file that is
+//! read again and again stays mapped, with the places of its frames, until it
+//! changes.
+bool loadConFrame(const std::string &filename, int frameNo,
+                  molSys::PointCloud<molSys::Point<double>, double> &yCloud);
+
+//! Number of frames in a .con file, found from the line counts in their
+//! headers: a frame counts whether or not its numbers can be read. A last frame
+//! that the end of the file cuts off does not count. Throws std::runtime_error
+//! with the reason for a file without a whole frame, and for a header that
+//! cannot be read when text is left behind it.
+int nConFrames(const std::string &filename);
+
 //! Frames [first, last] (1-based, inclusive; last <= 0 is the end) of one
 //! open readcon iterator, in order. Each cloud matches readCon for that
-//! frame. A file readcon cannot open gives one empty cloud at frame first.
+//! frame. A file or a first frame readcon cannot read gives one empty cloud at
+//! frame first. A later frame it cannot read ends the walk with a
+//! std::runtime_error that names the frame. An exception of fn ends the walk
+//! and goes to the caller.
 void forEachConFrame(
     const std::string &filename, int first, int last,
     const std::function<void(

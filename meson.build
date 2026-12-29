@@ -859,7 +859,8 @@ else
       _chem_patch_text = '\n'.join(_chem_patch_ids)
       _chem_stamp = chem_prefix / 'seams-patches.txt'
       _chem_link = host_system == 'darwin' ? 'libseams-chemfiles.dylib' : 'libseams-chemfiles.so'
-      _chem_soname = host_system == 'darwin' ? 'libseams-chemfiles.0.10.dylib' : 'libseams-chemfiles.so.0.10'
+      # The number is SOVERSION in cmake/ChemfilesDep.cmake.
+      _chem_soname = host_system == 'darwin' ? 'libseams-chemfiles.1.dylib' : 'libseams-chemfiles.so.1'
       _chem_real_name = host_system == 'darwin' ? 'libseams-chemfiles.0.10.4.dylib' : 'libseams-chemfiles.so.0.10.4'
       _chem_current = fs.exists(chem_prefix / 'lib' / _chem_link) and fs.exists(_chem_stamp)
       if _chem_current
@@ -957,7 +958,9 @@ endif
 # static engine would point consumers at a build-directory path.
 _readcon_kind = get_option('default_library') == 'static' ? 'static' : 'shared'
 readcon_opt = get_option('with_readcon')
-readcon_dep = dependency('readcon-core', version: '>=0.16.2', required: readcon_opt,
+# 0.19.0 is the first version whose C layer says why a frame was not read. The
+# reader needs that to tell a frame that does not parse from the end of a file.
+readcon_dep = dependency('readcon-core', version: '>=0.19.0', required: readcon_opt,
                          fallback: ['readcon-core', 'readcon_dep'],
                          include_type: 'system',
                          default_options: ['default_library=' + _readcon_kind])
@@ -2678,13 +2681,21 @@ if get_option('with_tests')
         cpp_args: ['-include', _hdr[1]] + _capi_warn + _hdr[2]))
   endforeach
 
+  # The contract reads a CON and an XYZ file where the build has their readers.
+  _capi_reader_args = []
+  if readcon_dep.found()
+    _capi_reader_args += ['-DSEAMS_HAS_READCON=1']
+  endif
+  if chemfiles_dep.found()
+    _capi_reader_args += ['-DSEAMS_HAS_CHEMFILES=1']
+  endif
   capi_contract = executable(
     'capi_contract',
     files('tests/capi_contract.c'),
     link_with: seams_api_lib,
     include_directories: include_directories('include'),
     override_options: ['c_std=c11'],
-    c_args: _capi_warn + ['-I' + meson.current_build_dir() / 'src'],
+    c_args: _capi_warn + _capi_reader_args + ['-I' + meson.current_build_dir() / 'src'],
     link_args: _libm)
   test(
     'capi_contract',

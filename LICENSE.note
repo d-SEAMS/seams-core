@@ -5,7 +5,7 @@ seams-core itself is under the MIT licence; see LICENSE.
 With chemfiles on (-Dwith_chemfiles=auto, the default, or enabled) and no
 installed chemfiles that passes cmake/chemfiles_mmcif_probe.cpp, Meson and
 CMake fetch chemfiles 0.10.4, apply cmake/patches/, and build
-libseams-chemfiles. Meson installs it as libseams-chemfiles.so.0.10 beside
+libseams-chemfiles. Meson installs it as libseams-chemfiles.so.1 beside
 libyodaLib. That library holds compiled code from chemfiles and from the
 libraries chemfiles bundles, each under its own licence, listed below. The
 paths are inside the fetched chemfiles source; each archive in its

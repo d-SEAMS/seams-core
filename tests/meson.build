@@ -61,6 +61,7 @@ test_sources = {
   'shapeMatch': 'test_shapeMatch.cpp',
   'topo_two_dim': 'test_topo_two_dim.cpp',
   'seams_input': 'test_seams_input.cpp',
+  'kept_files': 'test_kept_files.cpp',
   'seams_output': 'test_seams_output.cpp',
   'bulkTUM': 'test_bulkTUM.cpp',
   'pntCorrespondence': 'test_pntCorrespondence.cpp',
@@ -1138,6 +1139,18 @@ if readcon_dep.found()
     workdir: meson.project_source_root(),
     timeout: 60)
 endif
+foreach _ext, _reads : {
+    'lammpstrj': true,
+    'gro': chemfiles_dep.found(),
+    'con': readcon_dep.found(),
+  }
+  if _reads
+    test('failed_frame_' + _ext, find_program('python3'),
+      args: [files('failed_frame.py'), meson.project_build_root() / 'seams', _ext],
+      workdir: meson.project_source_root(),
+      timeout: 60)
+  endif
+endforeach
 test('mw215_deck', find_program('python3'),
   args: [files('test_mw215_deck.py')],
   workdir: meson.project_source_root(),
