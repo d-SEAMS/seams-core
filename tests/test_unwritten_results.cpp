@@ -332,6 +332,46 @@ TEST_CASE("A write that fails before the end of a file keeps its reason", "[unwr
         "cannot write cut.lammpstrj" + because(std::errc::no_space_on_device));
 }
 
+TEST_CASE("writeAllCages tells that a cage was left out", "[unwritten]") {
+  const Cloud cloud = twoRings();
+  const Rows ids = {{1, 2, 3, 4, 5, 6}, {7, 8, 9, 10, 11, 12}};
+  Rows byID;
+  for (int i = 0; i < cloud.nop; ++i) {
+    byID.push_back({i + 1, (i + 6) % 12 + 1});
+  }
+  const cage::Cage whole{cage::cageType::HexC, {0, 1}};
+  const cage::Cage diamond{cage::cageType::DoubleDiaC, {0, 1}};
+  // No atom of the lower ring is bonded to another one of that ring.
+  const cage::Cage unordered{cage::cageType::HexC, {0, 0}};
+  const cage::Cage unknown{static_cast<cage::cageType>(7), {0, 1}};
+  const std::string hexagons = kOut + "cages/hexCages/cage";
+  const std::string rings = kOut + "cages/hexBasalRings/basalRings";
+  const std::string diamonds = kOut + "cages/doubleDiaCages/cage";
+  {
+    dseams_test::PrivateCwd cwd;
+    std::vector<cage::Cage> list = {unordered, whole, diamond};
+    CHECK(sout::writeAllCages(kOut, list, ids, byID, cloud, 1) == 1);
+    CHECK(fs::exists(hexagons + "1.dat"));
+    CHECK_FALSE(fs::exists(rings + "1.dat"));
+    CHECK(fs::exists(hexagons + "2.dat"));
+    CHECK(fs::exists(rings + "2.dat"));
+    CHECK(fs::exists(diamonds + "1.dat"));
+  }
+  {
+    dseams_test::PrivateCwd cwd;
+    std::vector<cage::Cage> list = {unknown, whole, diamond};
+    CHECK(sout::writeAllCages(kOut, list, ids, byID, cloud, 1) == 1);
+    CHECK(fs::exists(hexagons + "1.dat"));
+    CHECK(fs::exists(rings + "1.dat"));
+    CHECK(fs::exists(diamonds + "1.dat"));
+  }
+  {
+    dseams_test::PrivateCwd cwd;
+    std::vector<cage::Cage> list = {whole, diamond};
+    CHECK(sout::writeAllCages(kOut, list, ids, byID, cloud, 1) == 0);
+  }
+}
+
 TEST_CASE("Writers with nothing to write return 1 and leave no file", "[unwritten]") {
   const Cloud cloud = twoRings();
   const Rows ids = {{1, 2, 3, 4, 5, 6}, {7, 8, 9, 10, 11, 12}};
@@ -343,8 +383,8 @@ TEST_CASE("Writers with nothing to write return 1 and leave no file", "[unwritte
   }
   std::vector<cage::Cage> none;
   dseams_test::PrivateCwd cwd;
-  for (const char *directory :
-       {"../output/cages/hexBasalRings", "../output/perfect/basalRings", "../output/deformed/basalRings"}) {
+  for (const char *directory : {"../output/cages/hexBasalRings", "../output/perfect/basalRings",
+                                "../output/deformed/basalRings"}) {
     fs::create_directories(directory);
   }
   CHECK(sout::writeLAMMPSdata(cloud, {}, {}) == 1);

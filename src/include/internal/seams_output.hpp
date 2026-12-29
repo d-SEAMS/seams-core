@@ -167,7 +167,9 @@ namespace sout {
     std::string filename = "system-cages.data");
 
 //! Write out all cages of all types into a folder called cages inside the
-//! output directory
+//! output directory. Returns 1 when there is no cage, and when the basal rings
+//! of a hexagonal cage have no order or a cage has no known type; the other
+//! cages are written all the same
 [[nodiscard]] int writeAllCages(std::string path, std::vector<cage::Cage> &cageList,
                   const std::vector<std::vector<int>> &rings,
                   const std::vector<std::vector<int>> &nList,

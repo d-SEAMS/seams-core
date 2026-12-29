@@ -369,6 +369,7 @@ int sout::writeAllCages(
   numDDC = 0;
   numHC = 0;
   numMC = 0;
+  int status = 0; // 1 as soon as a cage is not written in full
 
   // Loop through every cage
   for (int icage = 0; icage < totalCages; icage++) {
@@ -378,14 +379,16 @@ int sout::writeAllCages(
     // Hexagonal Cages
     if (type == cage::cageType::HexC) {
       numHC++;
-      sout::writeEachCage(cageList[static_cast<std::size_t>(icage)].rings, numHC, type, rings, yCloud);
-      sout::writeBasalRingsHex(cageList[static_cast<std::size_t>(icage)].rings, numHC, nList, rings);
+      status |= sout::writeEachCage(cageList[static_cast<std::size_t>(icage)].rings, numHC, type,
+                                    rings, yCloud);
+      status |= sout::writeBasalRingsHex(cageList[static_cast<std::size_t>(icage)].rings, numHC,
+                                         nList, rings);
     } // end of write out of HCs
     // Double diamond Cages
     else if (type == cage::cageType::DoubleDiaC) {
       numDDC++;
-      sout::writeEachCage(cageList[static_cast<std::size_t>(icage)].rings, numDDC, type, rings,
-                          yCloud);
+      status |= sout::writeEachCage(cageList[static_cast<std::size_t>(icage)].rings, numDDC, type,
+                                    rings, yCloud);
     } // end of write out of DDCs
     // // Mixed Cages
     // else if (type == cage::Mixed) {
@@ -396,12 +399,13 @@ int sout::writeAllCages(
     // // Error
     else {
       std::cerr << "The cage is of the wrong type\n";
+      status = 1;
       continue;
     } // some error
     // ------
   } // end of loop through all cages
 
-  return 0;
+  return status;
 }
 
 /**
