@@ -180,6 +180,34 @@ coefficients for each face's neighbour. `face_offsets` delimits the
 Cartesian vertex offsets of each face. Keep the `seams::Voronoi` result
 alive while using its view.
 
+When sites differ in size, `sites.radical_voronoi(radii)` takes one
+finite, nonnegative radius per site in frame order and places the
+dividing plane at `(d^2 + r_i^2 - r_k^2) / (2 * d)` from site `i`
+toward an image of site `k` at distance `d`. In an 8 by 4 by 4 Å box,
+two sites 4 Å apart with radii 1.5 Å and 1.0 Å meet planes at
+`(16 + 2.25 - 1) / 8 = 2.15625` Å (`4.3125 / 2`) on both sides of the
+larger site.
+
+```cpp
+#include <array>
+#include <iostream>
+#include <seams.hpp>
+
+int main() {
+  seams::System sites;
+  const std::array xyz{0.0, 0.0, 0.0, 4.0, 0.0, 0.0};
+  sites.set_ortho(xyz, 8.0, 4.0, 4.0);
+  const std::array radii{1.5, 1.0};
+  const auto cells = sites.radical_voronoi(radii);
+  const auto data = cells.view();
+  std::cout << data.volumes[0] << ' ' << data.volumes[1] << '\n';
+}
+```
+
+The program prints `69 59` (69 and 59 cubic angstroms, where ordinary
+cells have 64 each), using the same `seams::Voronoi` handle and view as
+`voronoi()`.
+
 ## Errors and ownership
 
 ```cpp

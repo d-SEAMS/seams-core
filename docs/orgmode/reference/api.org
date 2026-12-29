@@ -90,6 +90,7 @@ SIMD distance, device batches, and Cartesian ~Y_lm~.
 | =generic.hpp= | ~gen~ | periodic distance, angles, medians |
 | =structure_desc.hpp= | ~chill~ | SOAP, template overlay, linear classifier |
 | =voronoi_qlm.hpp= | ~chill~ | Voronoi-weighted Steinhardt |
+| =radical_cells.hpp= | ~chill~ | radical Voronoi cells of sites with one radius each, facet weights of finished cells |
 | =diamond_cna.hpp= | ~symm~ | shell labels: 1 cubic, 0 hexagonal, 2 stacking-disordered, -1 otherwise |
 | =local_symmetry.hpp= | ~symm~ | IRA, SOFI, and spglib shell, point, and space groups |
 | =ira_sofi.hpp= | ~ira~ | IRA match and SOFI point groups |

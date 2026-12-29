@@ -646,6 +646,11 @@ int main(int argc, char **argv) {
   seams_voronoi *cells = NULL;
   need("Voronoi cells", seams_voronoi_find(sites, 0, &cells), sites);
   printf("capi seams_voronoi_find ok\n");
+  const double site_radius[] = {1.7};
+  seams_voronoi *radical = NULL;
+  need("radical cells", seams_voronoi_find_radical(sites, site_radius, 1, 0, &radical), sites);
+  printf("capi seams_voronoi_find_radical ok\n");
+  seams_voronoi_destroy(radical);
   seams_system_destroy(sites);
   seams_voronoi_view geometry;
   need("Voronoi view", seams_voronoi_get_view(cells, &geometry), cells);

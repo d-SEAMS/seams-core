@@ -302,6 +302,31 @@ int main(int argc, char **argv) {
       }
     }
 
+    {
+      // The planes across x lie (d^2 + r0^2 - r1^2) / (2 d) from the first site,
+      // for the neighbour at 4 and for its image at -6.
+      const double pair[] = {2, 1, 1, 6, 1, 1};
+      const double radii[] = {1.5, 1.0};
+      seams::System sites;
+      sites.set_ortho(pair, 10.0, 4.0, 4.0);
+      const auto ordinary = sites.voronoi();
+      close(ordinary.view().volumes[0], 80.0);
+      close(ordinary.view().volumes[1], 80.0);
+      const auto radical = sites.radical_voronoi(radii);
+      const double first = 16.0 * (17.25 / 8.0 + 37.25 / 12.0);
+      close(radical.view().volumes[0], first);
+      close(radical.view().volumes[1], 160.0 - first);
+      int refused = SEAMS_OK;
+      try {
+        static_cast<void>(sites.radical_voronoi(std::span<const double>(radii, 1)));
+      } catch (const seams::Error &err) {
+        refused = err.code();
+      }
+      if (refused != SEAMS_ERR_ARG) {
+        return 1;
+      }
+    }
+
     const double heavy[] = {0, 0, 0, 2.8, 0, 0};
     const double hydrogen[] = {1, 0, 0};
     const int heavy_types[] = {1, 1};

@@ -63,6 +63,7 @@ ydslib_sources = files(
   'cage_pack.cpp',
   'eq9_cover.cpp',
   'voronoi_qlm.cpp',
+  'radical_cells.cpp',
   'structure_desc.cpp',
   'topo_one_dim.cpp',
   'topo_two_dim.cpp',

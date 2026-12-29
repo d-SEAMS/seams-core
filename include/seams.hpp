@@ -1648,6 +1648,21 @@ class System : public detail::Handle<seams_system, seams_system_destroy> {
     return Voronoi(out);
   }
 
+  /**
+   * @brief Radical (power) cells of sites that have a radius each.
+   * @param radii One finite, nonnegative radius for each site, Angstrom, in frame order.
+   * @param seed_radius Radius of the first search, Angstrom. Zero chooses one. The cells do
+   *        not depend on it.
+   * @return The cells. A site that owns no point has zero volume and no face.
+   */
+  [[nodiscard]] Voronoi radical_voronoi(std::span<const double> radii,
+                                        double seed_radius = 0.0) {
+    seams_voronoi *out = nullptr;
+    detail::check(seams_voronoi_find_radical(get(), radii.data(), radii.size(), seed_radius, &out),
+                  get());
+    return Voronoi(out);
+  }
+
   /** @brief Primitive rings up to a maximum size. */
   [[nodiscard]] Rings rings(const RingOptions &options) {
     seams_rings *out = nullptr;

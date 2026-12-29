@@ -1,9 +1,10 @@
 // The cutoff neighbour list, local Steinhardt q_l, the ring census, CHILL
 // and CHILL+, the shell match, rings with their symmetry codes, cages,
-// prisms, the monolayer census, the 2D RDF and the k-nearest graph at one,
-// two, four and eight OpenMP threads. Every width must return the
-// one-thread arrays exactly: the same CSR entries in the same order, the
-// same labels, rings and counts, and the same floating-point bits.
+// prisms, the monolayer census, the 2D RDF, Voronoi and radical cells and
+// the k-nearest graph at one, two, four and eight OpenMP threads. Every
+// width must return the one-thread arrays exactly: the same CSR entries in
+// the same order, the same labels, rings and counts, and the same
+// floating-point bits.
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -1009,6 +1010,69 @@ TEST_CASE("the monolayer census, the 2D RDF and k-nearest rows are the same at e
     requireSameBits(lengths, serialLengths);
     REQUIRE(mutual == serialMutual);
     REQUIRE(all == serialAll);
+  }
+}
+
+// The cells of a frame: ordinary, or radical when radii are given.
+struct CellSet {
+  std::vector<double> reals; // volumes, surfaces, face areas and vertices
+  std::vector<std::size_t> offsets;
+  std::vector<int> faces; // neighbours and shifts
+};
+
+CellSet cellsOf(seams_system *handle, const std::vector<double> *radii) {
+  seams_voronoi *cells = nullptr;
+  if (radii == nullptr) {
+    REQUIRE(seams_voronoi_find(handle, 0.0, &cells) == SEAMS_OK);
+  } else {
+    REQUIRE(seams_voronoi_find_radical(handle, radii->data(), radii->size(), 0.0, &cells) ==
+            SEAMS_OK);
+  }
+  seams_voronoi_view view{};
+  REQUIRE(seams_voronoi_get_view(cells, &view) == SEAMS_OK);
+  CellSet out;
+  out.reals.assign(view.volumes, view.volumes + view.n_sites);
+  out.reals.insert(out.reals.end(), view.surface_areas, view.surface_areas + view.n_sites);
+  out.reals.insert(out.reals.end(), view.face_areas, view.face_areas + view.n_faces);
+  out.reals.insert(out.reals.end(), view.vertex_offsets, view.vertex_offsets + 3 * view.n_vertices);
+  out.offsets.assign(view.site_offsets, view.site_offsets + view.n_sites + 1);
+  out.offsets.insert(out.offsets.end(), view.face_offsets, view.face_offsets + view.n_faces + 1);
+  out.faces.assign(view.neighbours, view.neighbours + view.n_faces);
+  out.faces.insert(out.faces.end(), view.shifts, view.shifts + 3 * view.n_faces);
+  seams_voronoi_destroy(cells);
+  return out;
+}
+
+TEST_CASE("Voronoi and radical cells are the same at every width", "[thread_invariance][c_api]") {
+  REQUIRE(kFixedWidth);
+  // The cells at the faces of a layer under vacuum need more than one search.
+  const Cloud bulk = jittered(iceIc(4096), 0.5, 31);
+  Cloud layer = bulk;
+  layer.box[2] *= 3.0;
+  std::vector<double> radii;
+  Lcg rng(32);
+  for (int i = 0; i < bulk.nop; ++i) {
+    radii.push_back(1.0 + rng.next());
+  }
+  for (const Cloud *cloud : {&bulk, &std::as_const(layer)}) {
+    INFO("height " << cloud->box[2]);
+    System sys(*cloud);
+    for (const bool radical : {false, true}) {
+      INFO("radical " << radical);
+      CellSet serial;
+      for (const int width : kWidths) {
+        INFO("width " << width);
+        const Width team(width);
+        const CellSet cells = cellsOf(sys.handle, radical ? &radii : nullptr);
+        if (width == 1) {
+          serial = cells;
+          continue;
+        }
+        REQUIRE(cells.offsets == serial.offsets);
+        REQUIRE(cells.faces == serial.faces);
+        requireSameBits(cells.reals, serial.reals);
+      }
+    }
   }
 }
 

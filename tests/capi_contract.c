@@ -2750,6 +2750,94 @@ static void voronoi_contract(void) {
   seams_system_destroy(sys_u);
 }
 
+static void radical_voronoi_contract(void) {
+  /* Caesium chloride lattice of edge a. The planes to the eight unlike neighbours cut the
+   * octahedron |x| + |y| + |z| <= t, and the six images of a site cut off its corners. */
+  const double a = 4.0;
+  const double points[] = {0, 0, 0, 2, 2, 2};
+  const double box[] = {0, 0, 0, 4, 4, 4, 0, 0, 0};
+  const double radii[] = {1.5, 1.0};
+  const char *fn = "seams_voronoi_find_radical";
+  seams_system *sys = seams_system_create();
+  seams_voronoi *cells = NULL;
+  expect(seams_voronoi_find_radical(NULL, radii, 2, 0, &cells), SEAMS_ERR_NULL, fn, "null system");
+  expect(seams_voronoi_find_radical(sys, radii, 2, 0, &cells), SEAMS_ERR_STATE, fn, "empty system");
+  expect(seams_system_set_atoms(sys, points, 2, box, 9, NULL, NULL), SEAMS_OK, fn, "two sites");
+  expect(seams_voronoi_find_radical(sys, radii, 2, 0, NULL), SEAMS_ERR_NULL, fn, "null result");
+  expect(seams_voronoi_find_radical(sys, NULL, 2, 0, &cells), SEAMS_ERR_NULL, fn, "null radii");
+  expect(seams_voronoi_find_radical(sys, radii, 1, 0, &cells), SEAMS_ERR_ARG, fn, "one radius");
+  expect(seams_voronoi_find_radical(sys, radii, 3, 0, &cells), SEAMS_ERR_ARG, fn, "three radii");
+  expect(seams_voronoi_find_radical(sys, radii, 2, -1, &cells), SEAMS_ERR_RANGE, fn,
+         "negative seed radius");
+  const double refused[] = {-1.0, NAN, INFINITY, DBL_MAX};
+  for (size_t k = 0; k < sizeof refused / sizeof refused[0]; ++k) {
+    const double wrong[] = {1.5, refused[k]};
+    expect(seams_voronoi_find_radical(sys, wrong, 2, 0, &cells), SEAMS_ERR_RANGE, fn,
+           "a radius that is negative, not finite or has no square");
+  }
+  truth(cells == NULL, fn, "a refused call gives no result");
+
+  expect(seams_voronoi_find_radical(sys, radii, 2, 0, &cells), SEAMS_OK, fn, "mixed radii");
+  seams_voronoi_view view;
+  if (cells != NULL && seams_voronoi_get_view(cells, &view) == SEAMS_OK && view.n_sites == 2) {
+    for (int site = 0; site < 2; ++site) {
+      const double sign = site == 0 ? 1.0 : -1.0;
+      const double shift = sign * (radii[0] * radii[0] - radii[1] * radii[1]) / a;
+      const double t = 0.75 * a + shift;
+      const double h = t - 0.5 * a;
+      const double volume = 4.0 * t * t * t / 3.0 - 4.0 * h * h * h;
+      truth(fabs(view.volumes[site] - volume) < 1e-11, fn, "volume of a truncated octahedron");
+      truth(view.site_offsets[site + 1] - view.site_offsets[site] == 14, fn, "fourteen faces");
+      for (size_t face = view.site_offsets[site]; face < view.site_offsets[site + 1]; ++face) {
+        const double area = view.neighbours[face] == site
+                                ? 2.0 * h * h
+                                : 0.5 * sqrt(3.0) * (t * t - 3.0 * h * h);
+        truth(fabs(view.face_areas[face] - area) < 1e-11, fn, "area of a square or a hexagon");
+      }
+    }
+  } else {
+    truth(0, fn, "two cells");
+  }
+  seams_voronoi_destroy(cells);
+
+  /* The second site lies in the cell of every image of the first. */
+  const double swallowing[] = {3.5, 0.1};
+  expect(seams_voronoi_find_radical(sys, swallowing, 2, 0, &cells), SEAMS_OK, fn,
+         "a site without a cell");
+  if (cells != NULL && seams_voronoi_get_view(cells, &view) == SEAMS_OK && view.n_sites == 2) {
+    truth(fabs(view.volumes[0] - 64.0) < 1e-11 && view.volumes[1] == 0.0 &&
+              view.surface_areas[1] == 0.0,
+          fn, "the larger site owns the box");
+    truth(view.n_faces == 6 && view.site_offsets[1] == 6 && view.site_offsets[2] == 6, fn,
+          "a site without a cell has no face");
+  } else {
+    truth(0, fn, "one cell and one empty row");
+  }
+  seams_voronoi_destroy(cells);
+
+  /* Equal radii give the ordinary cells. */
+  const double equal[] = {1.3, 1.3};
+  seams_voronoi *ordinary = NULL;
+  expect(seams_voronoi_find_radical(sys, equal, 2, 0, &cells), SEAMS_OK, fn, "equal radii");
+  expect(seams_voronoi_find(sys, 0, &ordinary), SEAMS_OK, fn, "ordinary cells");
+  seams_voronoi_view plain;
+  if (cells != NULL && ordinary != NULL && seams_voronoi_get_view(cells, &view) == SEAMS_OK &&
+      seams_voronoi_get_view(ordinary, &plain) == SEAMS_OK) {
+    truth(view.n_faces == plain.n_faces && fabs(view.volumes[0] - plain.volumes[0]) < 1e-11 &&
+              fabs(view.volumes[1] - plain.volumes[1]) < 1e-11,
+          fn, "equal radii give the ordinary cells");
+  }
+  seams_voronoi_destroy(ordinary);
+  seams_voronoi_destroy(cells);
+
+  const double together[] = {1, 1, 1, 1, 1, 1};
+  expect(seams_system_set_atoms(sys, together, 2, box, 9, NULL, NULL), SEAMS_OK, fn,
+         "two sites at one position");
+  expect(seams_voronoi_find_radical(sys, equal, 2, 0, &cells), SEAMS_ERR_ARG, fn,
+         "equal radii at one position");
+  seams_system_destroy(sys);
+}
+
 static void two_pass_cache_contract(void) {
   /* Two waters forming one directed H-bond: O1(1) -> H1(2) ... O2(1). */
   const double box[9] = {0, 0, 0, 20.0, 20.0, 20.0, 0, 0, 0};
@@ -2891,6 +2979,7 @@ int main(int argc, char **argv) {
   pore_contract();
   cv_contract();
   voronoi_contract();
+  radical_voronoi_contract();
   two_pass_cache_contract();
   seams_system_destroy(g_good);
   seams_system_destroy(g_empty);

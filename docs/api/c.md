@@ -1265,6 +1265,14 @@ The call is in `docs/examples/c_api_tour.c`. The run prints:
 capi seams_voronoi_find ok
 ```
 
+### seams_voronoi_find_radical
+
+The call is in `docs/examples/c_api_tour.c`. The run prints:
+
+```
+capi seams_voronoi_find_radical ok
+```
+
 ### seams_voronoi_get_view
 
 The call is in `docs/examples/c_api_tour.c`. The run prints:
@@ -8010,9 +8018,9 @@ Example: `docs/examples/c_api_tour.c`
 
 ### seams_voronoi
 
-Purpose: Own the ordinary 3D Voronoi cells of a periodic frame.
+Purpose: Own the 3D Voronoi cells of a periodic frame, ordinary or radical.
 
-Parameters: Construct with `seams_voronoi_find`.
+Parameters: Construct with `seams_voronoi_find` or `seams_voronoi_find_radical`.
 
 Returns: The opaque type.
 
@@ -8075,6 +8083,38 @@ Units: as given for each parameter above.
 The tour call is in `docs/examples/c_api_tour.c`.
 
 Errors: Null arguments, invalid inputs, coincident sites, or a search that reaches its limit without certifying every cell.
+
+Example: `docs/examples/c_api_tour.c`
+
+### seams_voronoi_find_radical
+
+Purpose: Build the radical (power) tessellation of a fully periodic frame, one radius per site.
+
+A point belongs to the site, or the image of a site, for which the squared distance less the squared radius is least. The larger of two neighbours takes the larger part, and equal radii give the cells of seams_voronoi_find(). A site can own no point at all: its volume and surface area are zero and it has no face. Faces come in the order of their neighbour, then of its shift.
+
+```c
+seams_status seams_voronoi_find_radical(seams_system *sys, const double *radii, size_t n_radii, double seed_radius, seams_voronoi **out);
+```
+
+Parameters: `sys`, `radii`, `n_radii`, `seed_radius`, `out`.
+
+- `sys`: Frame handle. Its selected sites are the generators.
+- `radii`: One finite, nonnegative radius in angstroms for each site, in frame order.
+- `n_radii`: Number of radii. It has to be seams_system_count().
+- `seed_radius`: Positive radius of the first search in angstroms, or zero to choose from the site density. The cells do not depend on it.
+- `out`: Receives an owned result. On failure *out is NULL.
+
+Returns: SEAMS_OK, SEAMS_ERR_NULL, SEAMS_ERR_STATE, SEAMS_ERR_RANGE for a radius or a cell that cannot be certified, SEAMS_ERR_ARG for another number of radii, a frame without a periodic box or two sites of one radius at one position, or SEAMS_ERR_NOMEM.
+
+Ownership: Free the result with seams_voronoi_destroy(). The frame may be freed independently.
+
+Thread safety: Exclusive use of sys because the call writes the frame's error slot.
+
+Units: as given for each parameter above.
+
+The tour call is in `docs/examples/c_api_tour.c`.
+
+Errors: Null arguments, a frame without a periodic box, another number of radii than sites, a radius that is negative or not finite, two sites of one radius at one position, or a cell that rounding leaves open.
 
 Example: `docs/examples/c_api_tour.c`
 

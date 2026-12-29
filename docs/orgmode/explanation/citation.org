@@ -24,7 +24,8 @@ uses the shortest-path criterion [cite:@franzblauRings1991].
 Hydrogen-bond correlations follow the analysis of
 [cite/t:@luzarChandler1996]. For periodic Voronoi construction and
 face-area-weighted order, see [cite/t:@rycroftVoro2009] and
-[cite/t:@mickelFaceArea2013], respectively.
+[cite/t:@mickelFaceArea2013], respectively. Radical cells are those of
+[cite/t:@gellatlyRadicalPlanes1982].
 
 * Bibliography
 
