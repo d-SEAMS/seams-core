@@ -1639,9 +1639,8 @@ int cmdPrisms(std::ostream &os, Cloud &cloud, double cutoff, int typeI) {
 int cmdCluster(std::ostream &os, Cloud &cloud, double cutoff, int typeI) {
   const int typ = typeOf(cloud, typeI);
   const auto ids = nneigh::neighListO(cutoff, cloud, typ);
-  const auto idx = nneigh::neighbourListByIndex(cloud, ids);
   const std::vector<bool> mask(static_cast<std::size_t>(std::max(cloud.nop, 0)), true);
-  const auto domain = clump::largestDomain(cloud, idx, mask);
+  const auto domain = clump::largestDomain(cloud, ids, mask);
   os << "nop " << cloud.nop << " largest " << domain.largest << " subset "
      << domain.subset << " percolation " << domain.percolation << "\n";
   return 0;

@@ -169,6 +169,20 @@ def _write_bonded_waters(path):
         handle.write("\n".join(rows) + "\n")
 
 
+def _write_chains(path, ids):
+    # A chain of three atoms across the edge of the cell, a pair and a single
+    # atom. Neighbours are 3 Angstrom apart.
+    places = ("29 2 2", "2 2 2", "5 2 2", "2 15 2", "5 15 2", "20 20 20")
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write(
+            "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n6\n"
+            "ITEM: BOX BOUNDS pp pp pp\n0 30\n0 30\n0 30\n"
+            "ITEM: ATOMS id type x y z\n"
+        )
+        for number, place in zip(ids, places):
+            handle.write(f"{number} 1 {place}\n")
+
+
 def _write_ions(path):
     with open(path, "w", encoding="ascii") as handle:
         handle.write(
@@ -267,6 +281,15 @@ def surface(work):
             sys.stderr.write(
                 "types of a bond " + " ".join(args) + " " + str(got.returncode) + "\n"
                 + got.stdout + got.stderr)
+            return 1
+    # The largest cluster is the chain, whatever the IDs of its atoms are.
+    chains = os.path.join(work, "chains.lammpstrj")
+    for ids in ((1, 2, 3, 4, 5, 6), (4, 7, 10, 13, 16, 19), (6, 5, 4, 3, 2, 1)):
+        _write_chains(chains, ids)
+        joined = run(seams, ["cluster", chains, "--type", "1", "--cutoff", "3.5"])
+        if (joined.returncode != 0
+                or joined.stdout != "nop 6 largest 3 subset 6 percolation 0.5\n"):
+            sys.stderr.write(f"cluster of the IDs {ids}\n" + joined.stdout + joined.stderr)
             return 1
     # A range may end far behind the last frame, up to the largest number. What
     # it keeps follows the frames of the file.
