@@ -22,13 +22,13 @@
 #include <generic.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <result_file.hpp>
 #include <seams_input.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
-#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -214,10 +214,8 @@ int main(int argc, char **argv) {
       previous = snap.ions;
       havePrevious = true;
       if (!args.labels.empty() && used == 0) {
-        std::ofstream labels(args.labels);
-        if (!labels) {
-          throw std::runtime_error("cannot write " + args.labels);
-        }
+        seams::ResultFile labels;
+        labels.open(args.labels);
         labels << "# index atom x y z chill crystal\n";
         for (int water : labeled.waters) {
           const auto &point = cloud.pts[static_cast<std::size_t>(water)];
@@ -225,6 +223,7 @@ int main(int argc, char **argv) {
                  << " " << static_cast<int>(point.iceType) << " "
                  << (labeled.ice[static_cast<std::size_t>(water)] ? 1 : 0) << "\n";
         }
+        labels.close();
       }
       const int nCrystal = static_cast<int>(
           std::count(labeled.ice.begin(), labeled.ice.end(), true));
@@ -332,6 +331,9 @@ int main(int argc, char **argv) {
         std::cout << " " << sample;
       }
       std::cout << "\n";
+    }
+    if (const std::string lost = seams::unwritten(std::cout, "standard output"); !lost.empty()) {
+      throw std::runtime_error(lost);
     }
     return used > 0 ? 0 : 1;
   } catch (const std::exception &error) {

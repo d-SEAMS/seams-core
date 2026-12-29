@@ -615,7 +615,7 @@ Color roles on this binary:
 | code | when |
 |------+------|
 | ~0~ | success, including ~--help~ / ~--version~ / ~--features~ / ~--print-config~ |
-| ~2~ | parse error, missing command or file, unknown command, bad ~--format~, bad ~--cage-edge~, bad ~--axis~, bad ~--mol~, bad ~--subset~, bad ~--pair-types~, ~--bins < 0~, unknown ~--family~, ice score refused by ~--family~, ~ions~ without ~--ion-types~, ~pairs~ or ~domains~ without ~--site~, ~cn --ions~ without ~--site~, ~steinhardt --l~ outside 3, 4, 6, 8, 12, CHILL ~--graph~ other than ~cutoff~ or ~mutual~, ~symmetry~ with no atoms or no box, a missing input file, MPI ranks that differ, or ~--per-atom~ on more than one rank |
+| ~2~ | parse error, missing command or file, unknown command, bad ~--format~, bad ~--cage-edge~, bad ~--axis~, bad ~--mol~, bad ~--subset~, bad ~--pair-types~, ~--bins < 0~, unknown ~--family~, ice score refused by ~--family~, ~ions~ without ~--ion-types~, ~pairs~ or ~domains~ without ~--site~, ~cn --ions~ without ~--site~, ~steinhardt --l~ outside 3, 4, 6, 8, 12, CHILL ~--graph~ other than ~cutoff~ or ~mutual~, ~symmetry~ with no atoms or no box, a missing input file, MPI ranks that differ, ~--per-atom~ on more than one rank, or results that standard output or the ~--per-atom~ file did not take |
 
 * Examples
 

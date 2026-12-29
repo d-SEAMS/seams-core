@@ -13,6 +13,7 @@
 // `nucleation` writes the largest ice cluster and the critical-size estimate.
 
 #include <interface_order.hpp>
+#include <result_file.hpp>
 #include <science_front.hpp>
 #include <seams_input.hpp>
 
@@ -101,15 +102,15 @@ std::vector<long long> readTimesteps(const std::string &path) {
   return steps;
 }
 
-std::ofstream openOut(const std::string &path) {
-  std::ofstream out(path);
-  if (!out) {
-    throw std::runtime_error("cannot write " + path);
+//! A table below the output directory, with six decimals.
+class Table : public seams::ResultFile {
+public:
+  Table(const Args &args, const char *name) {
+    open((std::filesystem::path(args.outDir) / name).string());
+    setf(std::ios::fixed);
+    precision(6);
   }
-  out.setf(std::ios::fixed);
-  out.precision(6);
-  return out;
-}
+};
 
 void writeAtoms(std::ostream &os, const std::vector<science::AtomRow> &rows, int frame,
                 const std::vector<double> &box) {
@@ -140,10 +141,10 @@ int runInterface(const Args &args) {
                   << row.thickness << "\n";
       },
       1);
-  auto layers = openOut(args.outDir + "/interface-layers.csv");
+  Table layers(args, "interface-layers.csv");
   layers << "frame time_ps axis mid n cubic hexagonal interfacial liquid "
             "shell_cubic shell_hex shell_stack shell_other q6 q6bar\n";
-  auto fronts = openOut(args.outDir + "/interface-fronts.csv");
+  Table fronts(args, "interface-fronts.csv");
   fronts << "frame time_ps n axis length defined thickness pos0 width0 pos1 width1\n";
   std::vector<double> time;
   std::vector<double> pos0;
@@ -172,10 +173,12 @@ int runInterface(const Args &args) {
       thick.push_back(row.thickness);
     }
   }
+  layers.close();
+  fronts.close();
   const auto v0 = science::bootstrapSlope(time, pos0, 2000, 27011);
   const auto v1 = science::bootstrapSlope(time, pos1, 2000, 27012);
   const auto vt = science::bootstrapSlope(time, thick, 2000, 27013);
-  auto velocity = openOut(args.outDir + "/interface-velocity.csv");
+  Table velocity(args, "interface-velocity.csv");
   velocity << "quantity slope_A_per_ps lo hi n_frames\n";
   velocity << "front0 " << v0.slope << " " << v0.lo << " " << v0.hi << " " << v0.n << "\n";
   velocity << "front1 " << v1.slope << " " << v1.lo << " " << v1.hi << " " << v1.n << "\n";
@@ -184,20 +187,23 @@ int runInterface(const Args &args) {
   // the ice slab thickens from both sides.
   velocity << "mean_front " << (0.5 * vt.slope) << " " << (0.5 * vt.lo) << " " << (0.5 * vt.hi)
            << " " << vt.n << "\n";
+  velocity.close();
 
   if (!frames.empty()) {
     molSys::PointCloud<molSys::Point<double>, double> cloud;
     cloud = sinp::readLammpsTrjO(args.dump, 1, cloud, args.type);
-    auto atoms = openOut(args.outDir + "/interface-atoms.csv");
+    Table atoms(args, "interface-atoms.csv");
     writeAtoms(atoms, science::labelAtoms(cloud, science::kQ6BarIceCut), 1, cloud.box);
+    atoms.close();
     const auto study = iface::studyDump(args.dump, 1, science::kCutoffA, args.bin, false);
-    auto causes = openOut(args.outDir + "/interface-causes.csv");
+    Table causes(args, "interface-causes.csv");
     causes << "n disagree neighbour_test q3_shell open_edge mixed\n";
     causes << study.n << " " << study.nDisagree << " "
            << study.causeCount[static_cast<int>(iface::Cause::neighbour)] << " "
            << study.causeCount[static_cast<int>(iface::Cause::q3Shell)] << " "
            << study.causeCount[static_cast<int>(iface::Cause::openEdge)] << " "
            << study.causeCount[static_cast<int>(iface::Cause::mixed)] << "\n";
+    causes.close();
   }
   (void)steps;
   return frames.empty() ? 1 : 0;
@@ -229,7 +235,7 @@ int runNucleation(const Args &args) {
                   << "\n";
       },
       1);
-  auto clusters = openOut(args.outDir + "/nucleation-clusters.csv");
+  Table clusters(args, "nucleation-clusters.csv");
   clusters << "frame timestep nop chill_cubic chill_hex chill_inter chill_liquid "
               "shell_cubic shell_hex shell_stack shell_other q6_ice q6bar_mean "
               "stack_as_cubic stack_as_hex stack_as_inter stack_as_liquid "
@@ -264,11 +270,12 @@ int runNucleation(const Args &args) {
     shell.push_back(sizeOf(r.shell));
     q6.push_back(sizeOf(r.q6));
   }
+  clusters.close();
   const auto cExt = science::criticalSize(ext, 2000, 27021);
   const auto cCore = science::criticalSize(core, 2000, 27022);
   const auto cShell = science::criticalSize(shell, 2000, 27023);
   const auto cQ6 = science::criticalSize(q6, 2000, 27024);
-  auto summary = openOut(args.outDir + "/nucleation-summary.csv");
+  Table summary(args, "nucleation-summary.csv");
   summary << "definition n_star sigma lo hi onset window upper_bound defined frame "
              "size cubic hexagonal interfacial shell_stack cubicity stack_fraction\n";
   auto at = [&](const science::CriticalSize &size) -> const science::NucleusFrame & {
@@ -284,17 +291,20 @@ int runNucleation(const Args &args) {
     molSys::PointCloud<molSys::Point<double>, double> cloud;
     cloud = sinp::readLammpsTrjO(args.dump, onset, cloud, args.type);
     const std::vector<double> box = cloud.box;
-    auto atoms = openOut(args.outDir + "/nucleus-atoms.csv");
+    Table atoms(args, "nucleus-atoms.csv");
     writeAtoms(atoms, science::labelAtoms(std::move(cloud), science::kQ6BarIceCut), onset, box);
+    atoms.close();
     const auto study = iface::studyDump(args.dump, onset, science::kCutoffA, 1.0, false);
-    auto causes = openOut(args.outDir + "/nucleation-causes.csv");
+    Table causes(args, "nucleation-causes.csv");
     causes << "frame n disagree neighbour_test q3_shell open_edge mixed\n";
     causes << onset << " " << study.n << " " << study.nDisagree << " "
            << study.causeCount[static_cast<int>(iface::Cause::neighbour)] << " "
            << study.causeCount[static_cast<int>(iface::Cause::q3Shell)] << " "
            << study.causeCount[static_cast<int>(iface::Cause::openEdge)] << " "
            << study.causeCount[static_cast<int>(iface::Cause::mixed)] << "\n";
+    causes.close();
   }
+  summary.close();
   return rows.empty() ? 1 : 0;
 }
 
@@ -315,8 +325,8 @@ int main(int argc, char **argv) {
     omp_set_num_threads(args.threads);
   }
 #endif
-  std::filesystem::create_directories(args.outDir);
   try {
+    seams::makeResultDirectory(args.outDir);
     if (args.cmd == "interface") {
       return runInterface(args);
     }

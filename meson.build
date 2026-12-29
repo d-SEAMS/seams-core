@@ -1440,6 +1440,19 @@ if get_option('with_cli') and get_option('with_tests')
   test('seams_version', seams_exe, args: ['--version'])
   test('seams_features', seams_exe, args: ['--features'])
   test('seams_print_config', seams_exe, args: ['--print-config'])
+  test(
+    'program_output',
+    find_program('python3'),
+    args: [
+      files('tests/program_output.py'),
+      seams_exe.full_path(),
+      brine_front_exe.full_path(),
+      science_front_exe.full_path(),
+      nucleation_pathway_exe.full_path(),
+    ],
+    depends: [seams_exe, brine_front_exe, science_front_exe, nucleation_pathway_exe],
+    workdir: meson.project_source_root(),
+    timeout: 300)
   # In-situ engine runs checked frame by frame against this CLI.
   subdir('engines/e2e')
 

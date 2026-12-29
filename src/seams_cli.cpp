@@ -21,6 +21,7 @@
 #include <density.hpp>
 #include <edge_set.hpp>
 #include <rdf.hpp>
+#include <result_file.hpp>
 #include <seams_config.hpp>
 #include <seams_input.hpp>
 #include <site.hpp>
@@ -556,6 +557,18 @@ void emitResult(std::ostream &os, std::string_view format,
      << jsonEscape(command) << "\",\"frame\":" << frame
      << ",\"status\":" << status << ",\"text\":\""
      << jsonEscape(text) << "\"}\n";
+}
+
+//! The exit status of a run that has printed its results. Standard output
+//! buffers, so a full disk behind `seams ... > FILE` can show no sooner than
+//! here.
+int delivered(int status) {
+  const std::string lost = seams::unwritten(std::cout, "standard output");
+  if (lost.empty()) {
+    return status;
+  }
+  std::cerr << colorizer.error(lost) << "\n";
+  return 2;
 }
 
 std::string exceptionText() {
@@ -1146,10 +1159,8 @@ void writePerAtomDump(const std::string &path, const Cloud &cloud, const std::st
   // --jobs workers append to one file; a frame block must not interleave.
   static std::mutex appendMu;
   std::lock_guard<std::mutex> lock(appendMu);
-  std::ofstream out(path, std::ios::app);
-  if (!out) {
-    throw std::runtime_error("cannot write per-atom dump " + path);
-  }
+  seams::ResultFile out("per-atom dump ");
+  out.open(path, std::ios::app);
   out << "ITEM: TIMESTEP\n" << cloud.currentFrame << "\n";
   out << "ITEM: NUMBER OF ATOMS\n" << cloud.nop << "\n";
   gen::writeDumpBoxBounds(out, cloud);
@@ -1160,6 +1171,7 @@ void writePerAtomDump(const std::string &path, const Cloud &cloud, const std::st
     out << pt.atomID << ' ' << pt.type << ' ' << pt.x << ' ' << pt.y << ' ' << pt.z << ' ' << v
         << '\n';
   }
+  out.close();
 }
 
 int cmdFingerprint(std::ostream &os, FrameCarry &carry, Cloud &cloud,
@@ -2233,7 +2245,7 @@ int main(int argc, char *argv[]) {
                  .handler([&]() {
                    std::cout << colorizer.heading("d-SEAMS") << "\n\n";
                    std::cout << parser.formatHelp(progname, colorizer);
-                   std::exit(EXIT_SUCCESS);
+                   std::exit(delivered(EXIT_SUCCESS));
                  }));
 
   parser.add(Option("--version", "-v")
@@ -2245,14 +2257,14 @@ int main(int argc, char *argv[]) {
 #else
                    std::cout << colorizer.progName("seams") << "\n";
 #endif
-                   std::exit(EXIT_SUCCESS);
+                   std::exit(delivered(EXIT_SUCCESS));
                  }));
 
   parser.add(Option("--features")
                  .help("Print compile-time backends")
                  .handler([&]() {
                    printFeatures(std::cout);
-                   std::exit(EXIT_SUCCESS);
+                   std::exit(delivered(EXIT_SUCCESS));
                  }));
 
   parser.add(Option("--no-cite")
@@ -2686,9 +2698,12 @@ int main(int argc, char *argv[]) {
               << "\n";
     return 2;
   }
+  // One rank of a launch prints the results
+  bool prints = true;
 #ifdef SEAMS_HAS_MPI
   // After parsing: --help, --version and --features leave through std::exit
   const FrameRanks ranks(&argc, &argv);
+  prints = ranks.rank == 0;
   if (ranks.active && environmentColorStatus() != ColorStatus::required) {
     // Open MPI gives ranks a terminal even when mpiexec's output is a file
     colorizer = {};
@@ -2742,7 +2757,7 @@ int main(int argc, char *argv[]) {
 
   if (printConfig) {
     seams::cfg::dump(cfg, std::cout);
-    return 0;
+    return prints ? delivered(0) : 0;
   }
 
   if (!typesFlag.empty()) {
@@ -3127,17 +3142,19 @@ int main(int argc, char *argv[]) {
     }
 #endif
     Cloud cloud;
+    std::ostringstream line;
+    FrameCarry frameCarry(false);
+    int rc = 0;
     try {
       cloud = load(file, frame, loadType, loadOptions);
+      rc = runOne(line, frameCarry, cloud);
     } catch (...) {
       std::cerr << colorizer.error(exceptionText()) << "\n";
       return 2;
     }
-    std::ostringstream line;
-    FrameCarry frameCarry(false);
-    const int rc = runOne(line, frameCarry, cloud);
     emitResult(std::cout, outputFormat, cmd, cloud.currentFrame, rc,
                line.str());
+    rc = delivered(rc);
     if (rc == 0) {
       recordCmdCitation(cmd);
       seams::cite::emit_citations(std::cerr, {}, noCite);
@@ -3222,6 +3239,9 @@ int main(int argc, char *argv[]) {
     if (rc == 0 && outputStatus[i] != 0) {
       rc = outputStatus[i];
     }
+  }
+  if (prints) {
+    rc = delivered(rc);
   }
   if (!frameError.empty()) {
     return 2;
