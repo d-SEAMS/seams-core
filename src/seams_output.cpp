@@ -939,6 +939,12 @@ int sout::writeMoleculeIDsInSlice(std::string path,
   // In LAMMPS, groups can be assigned by ID using the following command 
   // group groupName molecule 100:10000 
   // ----------------
+  // A slice without a molecule has the comment lines alone
+  if (idVec.empty()) {
+    outputFile.close();
+    return 0;
+  }
+  // ----------------
   // First element 
   outputFile << idVec[0];
   prevElem = idVec[0];
@@ -1023,6 +1029,11 @@ int sout::writeMoleculeIDsExpressionSelectOVITO(std::string path,
   outputFile << "# Molecule IDs in slice\n";
   outputFile << "# OVITO Expression select command \n";
   // ----------------
+  // A slice without a molecule has the comment lines alone
+  if (idVec.empty()) {
+    outputFile.close();
+    return 0;
+  }
 
   // Print other molecule IDs to the file
   for (int i=0; i<idVec.size()-1; i++)
