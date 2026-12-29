@@ -1,0 +1,41 @@
+name: Lean proofs
+# Check the lemmas on rings, cages and labels again when one of them, a
+# locked package, the version of Lean or this file changes.
+on:
+  push:
+    branches: [main, develop]
+    paths: ["formal/**", "lean/**", ".github/workflows/ci_lean.yml"]
+  pull_request:
+    paths: ["formal/**", "lean/**", ".github/workflows/ci_lean.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci_lean-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  lake-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        library: [formal, lean]
+    runs-on: ubuntu-latest
+    # Mathlib comes compiled from its own cache. A build of it from source
+    # takes hours and means that this cache was not found.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Lean only warns of a proof with a hole, so a warning fails the build.
+      - name: Run lake build in ${{ matrix.library }}
+        uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
+        with:
+          lake-package-directory: ${{ matrix.library }}
+          build-args: --wfail
+          # An unpacked Mathlib is larger than the caches of all other
+          # workflows together, and would push them out.
+          use-github-cache: false
