@@ -35,8 +35,9 @@ extern "C" {
  * (n_hex, n_cubic, n_water, n_both); they sum to the number of kept atoms.
  * Inclusive totals are n_hex + n_both and n_cubic + n_both.
  * A box is nine doubles: ox, oy, oz, lx, ly, lz, xy, xz, yz.
- * type_filter: 0 guesses oxygen (LAMMPS type 2, else 1); >0 keeps that
- * type; <0 keeps every atom.
+ * type_filter: 0 guesses oxygen (in a LAMMPS dump the atoms that an element
+ * column names so, else type 2, else type 1); >0 keeps that type; <0 keeps
+ * every atom.
  * graph is "mutual" (also "knn"), "cutoff", "knn-union", or "seeded"
  * (cages only). CHILL and CHILL+ take "cutoff" (the default, used when
  * graph is NULL or "") or "mutual", the mutual four-nearest list. Mutual

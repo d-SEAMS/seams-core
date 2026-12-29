@@ -103,8 +103,9 @@ nop 250 frame 1 box 40 40 180.203
 
 ~nop~ is the number of atoms kept. ~box~ is the three bound spans, in
 the file's coordinate units. When ~--type~ is omitted, the reader keeps
-type 2 if the file contains it, and type 1 otherwise. ~--type 2~ names
-oxygen. On this file it prints the same line.
+the atoms that an ~element~ column names as oxygen. This file has no such
+column, so the reader keeps type 2 if the frame contains it, and type 1
+otherwise. ~--type 2~ names oxygen. On this file it prints the same line.
 
 * CHILL+ and cages
 

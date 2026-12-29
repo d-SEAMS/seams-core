@@ -38,6 +38,7 @@
 #include <neighbours.hpp>
 #include <memory>
 #include <mutex>
+#include <oxygen_names.hpp>
 #include <seams_input.hpp>
 #include <string_view>
 #include <thread>
@@ -565,15 +566,24 @@ void noteCoordColumn(int col, const std::string &tok, int &x, int &y,
   }
 }
 
+// Which atoms of a frame stay: all, the oxygens by the guess (OxygenGuess), those
+// of one type, or those of one type inside a slice.
+enum class LammpsKeep { All, Oxygen, Type, TypeInSlice };
+
+bool keepsOneType(LammpsKeep keep) {
+  return keep == LammpsKeep::Type || keep == LammpsKeep::TypeInSlice;
+}
+
 // The columns that the reader uses, by the names on an ITEM: ATOMS line. The
-// other ones may hold any text, such as the name of an element.
+// other ones may hold any text. The names of the elements are used by the guess
+// alone.
 class DumpColumns {
 public:
-  enum Use : std::size_t { Type, X, Y, Z, Id, Mol };
-  using Row = std::array<double, 6>;
+  enum Use : std::size_t { Type, X, Y, Z, Id, Mol, Element };
+  using Row = std::array<double, 7>;
 
   // `words` are the words of the line, with ITEM: and ATOMS in front.
-  explicit DumpColumns(std::vector<std::string> words)
+  DumpColumns(std::vector<std::string> words, LammpsKeep keep)
       : names_(std::move(words)) {
     names_.erase(names_.begin(), names_.begin() + 2);
     for (std::size_t i = 0; i < names_.size(); ++i) {
@@ -584,6 +594,8 @@ public:
         column_[Mol] = col;
       } else if (names_[i] == "id") {
         column_[Id] = col;
+      } else if (names_[i] == "element" && keep == LammpsKeep::Oxygen) {
+        column_[Element] = col;
       } else {
         noteCoordColumn(col, names_[i], column_[X], column_[Y], column_[Z]);
       }
@@ -615,8 +627,8 @@ public:
     return nullptr;
   }
 
-  // Reads the numbers of an atom line. Returns an empty text, or what keeps
-  // the line from being an atom.
+  // Reads the numbers of an atom line, and 1 for an element that is oxygen, else
+  // 0. Returns an empty text, or what keeps the line from being an atom.
   std::string read(const std::string &line, Row &row) const {
     const char *p = line.data();
     const char *const end = p + line.size();
@@ -627,6 +639,12 @@ public:
         continue;
       }
       const auto use = static_cast<std::size_t>(use_[col]);
+      if (use == Element) {
+        p = fieldEnd(first, end);
+        const std::string_view name(first, static_cast<std::size_t>(p - first));
+        row[Element] = sinp::namesOxygen(name) ? 1.0 : 0.0;
+        continue;
+      }
       const bool place = use == X || use == Y || use == Z;
       if (readNumber(p, end, row[use]) && (place || isInt(row[use]))) {
         continue;
@@ -650,7 +668,7 @@ private:
   }
 
   std::vector<std::string> names_;
-  std::array<int, 6> column_ = {kNone, kNone, kNone, kNone, kNone, kNone}; // by use
+  std::array<int, 7> column_ = {kNone, kNone, kNone, kNone, kNone, kNone, kNone}; // by use
   std::vector<int> use_; // by column, up to the last one that is used
 };
 
@@ -1100,8 +1118,6 @@ molSys::PointCloud<molSys::Point<double>, double> sinp::readXYZ(std::string file
 // External Libraries
 
 namespace {
-enum class LammpsKeep { All, Type, TypeInSlice };
-
 // The descriptor was opened with the stream, so it names the same inode.
 // fstat's result is checked. A failure is a change, and the stat is not used.
 bool dumpChangedDuringRead(int fd, const std::string &path,
@@ -1138,6 +1154,28 @@ bool dumpStillGrowing(int fd, const std::string &path, const struct stat &opened
   return false;
 }
 
+// Keeps the oxygens of a frame by the guess. `named` says for each atom whether
+// its name is one of oxygen.
+void keepOxygens(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                 const std::vector<char> &named, int frame, const std::string &path) {
+  const std::vector<molSys::Point<double>> atoms = std::move(yCloud.pts);
+  sinp::OxygenGuess guess;
+  for (std::size_t i = 0; i < atoms.size(); ++i) {
+    guess.see(atoms[i].type, named[i] != 0);
+  }
+  const std::string why = guess.refusal();
+  if (!why.empty()) {
+    throw std::runtime_error(sinp::unreadFrame(frame, path, why));
+  }
+  yCloud.pts.clear();
+  for (std::size_t i = 0; i < atoms.size(); ++i) {
+    if (guess.keeps(atoms[i].type, named[i] != 0)) {
+      yCloud.pts.push_back(atoms[i]);
+      mapAtomIdToIndex(yCloud);
+    }
+  }
+}
+
 // Parse one snapshot. The session has already consumed ITEM: TIMESTEP.
 // Stop at the next ITEM: TIMESTEP and seek back so the live position sits
 // on that line, matching LAMMPS ReaderNative::read_time.
@@ -1161,6 +1199,7 @@ void parseLammpsFrameBody(
   int lines = 0;                      // atom lines with columns that do
   int atoms = 0;                      // those with all their numbers, of any type
   std::string leftOut;                // what is wrong with the first other one
+  std::vector<char> named;            // for the guess, whether an atom is named oxygen
   molSys::Point<double> iPoint;
 
   while (true) {
@@ -1273,10 +1312,14 @@ void parseLammpsFrameBody(
           continue;
         }
       }
-      if (keep != LammpsKeep::All && iPoint.type != typeFilter) {
+      if (keepsOneType(keep) && iPoint.type != typeFilter) {
         continue;
       }
       yCloud.pts.push_back(iPoint);
+      if (keep == LammpsKeep::Oxygen) {
+        named.push_back(row[DumpColumns::Element] != 0.0 ? 1 : 0);
+        continue; // keepOxygens maps the atoms that stay
+      }
       mapAtomIdToIndex(yCloud);
     }
 
@@ -1290,7 +1333,7 @@ void parseLammpsFrameBody(
           general.emplace();
         }
       } else if (tokens[1] == "ATOMS") {
-        columns.emplace(tokens);
+        columns.emplace(tokens, keep);
       }
     }
   }
@@ -1310,6 +1353,10 @@ void parseLammpsFrameBody(
     throw std::runtime_error(
         "LAMMPS dump frame is truncated: expected " + std::to_string(nop) +
         " atoms, read " + std::to_string(lines) + ".");
+  }
+
+  if (keep == LammpsKeep::Oxygen) {
+    keepOxygens(yCloud, named, frame, path);
   }
 
   // A frame cut short (a dump still being written) and one with a line that is
@@ -1408,8 +1455,7 @@ private:
 // after the first page.
 bool parseIdTypeXyz(int fd, const std::string &filename, std::uint64_t frameAt,
                     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-                    int typeFilter, LammpsKeep keep, std::uint64_t &nextAt,
-                    bool *sawType2 = nullptr) {
+                    int typeFilter, LammpsKeep keep, std::uint64_t &nextAt) {
   if (keep == LammpsKeep::TypeInSlice) {
     return false;
   }
@@ -1491,7 +1537,6 @@ bool parseIdTypeXyz(int fd, const std::string &filename, std::uint64_t frameAt,
   yCloud.idIndexMap.clear();
   yCloud.box = {span[0], span[1], span[2]};
   yCloud.boxLow = {low[0], low[1], low[2]};
-  const bool filter = keep != LammpsKeep::All;
   int kept = 0;
   const auto atomsAt = static_cast<std::size_t>(p - text.begin());
   // "1 1 0 0 0" and its newline. A count the bytes cannot hold is a
@@ -1556,6 +1601,16 @@ bool parseIdTypeXyz(int fd, const std::string &filename, std::uint64_t frameAt,
                    : 0;
       parsed[static_cast<std::size_t>(i)] = row;
     }
+    // These columns name no element, so the guess goes by the types.
+    sinp::OxygenGuess guess;
+    if (keep == LammpsKeep::Oxygen) {
+      for (const Parsed &row : parsed) {
+        if (!row.ok) {
+          break;
+        }
+        guess.see(row.typ, false);
+      }
+    }
     yCloud.pts.reserve(static_cast<std::size_t>(nop));
     for (int i = 0; i < nop; ++i) {
       const Parsed &row = parsed[static_cast<std::size_t>(i)];
@@ -1563,12 +1618,10 @@ bool parseIdTypeXyz(int fd, const std::string &filename, std::uint64_t frameAt,
         failed = true;
         break;
       }
-      // The default oxygen choice is decided in this pass. A type-1
-      // crystal never parses the frame a second time.
-      if (sawType2 != nullptr && row.typ == 2) {
-        *sawType2 = true;
+      if (keepsOneType(keep) && row.typ != typeFilter) {
+        continue;
       }
-      if (filter && row.typ != typeFilter) {
+      if (keep == LammpsKeep::Oxygen && !guess.keeps(row.typ, false)) {
         continue;
       }
       molSys::Point<double> point;
@@ -1612,7 +1665,9 @@ bool parseIdTypeXyz(int fd, const std::string &filename, std::uint64_t frameAt,
   return true;
 }
 
-void loadLammpsFrame(
+// Reads a frame of a dump. Returns false, with an empty cloud and a message on
+// standard error, when the file has no such frame.
+bool loadLammpsFrame(
     const std::string &filename, int targetFrame,
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, int typeFilter,
     LammpsKeep keep, bool isSlice, std::array<double, 3> coordLow,
@@ -1622,20 +1677,20 @@ void loadLammpsFrame(
     std::cerr << "Fatal Error: " << filename
               << " does not exist or you gave the wrong path.\n";
     yCloud.currentFrame = targetFrame;
-    return;
+    return false;
   }
   auto sess = sessionFor(filename);
   if (sess == nullptr) {
     std::cerr << "Fatal Error: could not open " << filename << ".\n";
     yCloud.currentFrame = targetFrame;
-    return;
+    return false;
   }
   std::unique_lock<std::mutex> lock(sess->mu, std::try_to_lock);
   if (lock.owns_lock()) {
     if (!sess->positionAt(targetFrame)) {
       std::cerr << "You entered a frame that doesn't exist.\n";
       yCloud.currentFrame = targetFrame;
-      return;
+      return false;
     }
     std::uint64_t nextAt = 0;
     if (!isSlice && targetFrame >= 1 &&
@@ -1646,60 +1701,48 @@ void loadLammpsFrame(
       sess->stream().clear();
       sess->stream().seekg(static_cast<std::streamoff>(nextAt));
       yCloud.currentFrame = targetFrame;
-      return;
+      return true;
     }
     parseLammpsFrameBody(sess->stream(), sess->descriptor(), filename, targetFrame,
                          yCloud, typeFilter, keep, isSlice, coordLow, coordHigh);
     yCloud.currentFrame = targetFrame;
-    return;
+    return true;
   }
   CloneRead clone;
   if (!openCloneAt(filename, targetFrame, clone)) {
     std::cerr << "You entered a frame that doesn't exist.\n";
     yCloud.currentFrame = targetFrame;
-    return;
+    return false;
   }
   parseLammpsFrameBody(clone.io->stream(), clone.io->descriptor(), filename, targetFrame,
                        yCloud, typeFilter, keep, isSlice, coordLow, coordHigh);
   yCloud.currentFrame = targetFrame;
+  return true;
 }
 } // namespace
 
 bool sinp::readDefaultOxygen(
     const std::string &filename, int frame,
     molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
-  auto sess = sessionFor(filename);
-  if (sess == nullptr) {
+  return loadLammpsFrame(filename, frame, yCloud, -1, LammpsKeep::Oxygen, false, {}, {});
+}
+
+bool sinp::dumpNamesElements(const std::string &filename, int frame) {
+  CloneRead clone;
+  if (!openCloneAt(filename, frame, clone)) {
     return false;
   }
-  std::unique_lock<std::mutex> lock(sess->mu, std::try_to_lock);
-  if (!lock.owns_lock() || !sess->positionAt(frame)) {
-    return false;
+  std::string line;
+  while (std::getline(clone.io->stream(), line) && !isLammpsTimestep(line)) {
+    if (!isLammpsItem(line)) {
+      continue;
+    }
+    const auto words = gen::tokenizer(line);
+    if (words.size() > 1 && words[1] == "ATOMS") {
+      return std::find(words.begin(), words.end(), "element") != words.end();
+    }
   }
-  const std::uint64_t frameAt = sess->offsets[static_cast<std::size_t>(frame - 1)];
-  bool saw2 = false;
-  std::uint64_t nextAt = 0;
-  yCloud = molSys::clearPointCloud(yCloud);
-  if (!parseIdTypeXyz(sess->descriptor(), filename, frameAt, yCloud, 1,
-                      LammpsKeep::Type, nextAt, &saw2)) {
-    return false;
-  }
-  if (!saw2) {
-    sess->stream().clear();
-    sess->stream().seekg(static_cast<std::streamoff>(nextAt));
-    yCloud.currentFrame = frame;
-    return true;
-  }
-  yCloud = molSys::clearPointCloud(yCloud);
-  nextAt = 0;
-  if (!parseIdTypeXyz(sess->descriptor(), filename, frameAt, yCloud, 2,
-                      LammpsKeep::Type, nextAt)) {
-    return false;
-  }
-  sess->stream().clear();
-  sess->stream().seekg(static_cast<std::streamoff>(nextAt));
-  yCloud.currentFrame = frame;
-  return true;
+  return false;
 }
 
 /**

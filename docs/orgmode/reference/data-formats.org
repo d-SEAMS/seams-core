@@ -24,7 +24,7 @@ Python frame is documented on [[file:python-frame.org][Python Frame]].
 
 | reader | ~Point::type~ | ~--type 0~ | ~--type I~ (~I > 0~) |
 |--------+---------------+------------+----------------------|
-| LAMMPS | ~ITEM: ATOMS~ ~type~ column | type 2 when any atom has that type, otherwise type 1. A multi-frame ~seams read~ keeps every atom | keep type ~I~ |
+| LAMMPS | ~ITEM: ATOMS~ ~type~ column | the atoms that an ~element~ column names as oxygen; without such a name type 2 when any atom has that type, otherwise type 1. A multi-frame ~seams read~ keeps every atom | keep type ~I~ |
 | XYZ | first appearance of each symbol, starting at 1 | ignored on the read | ignored on the read |
 | chemfiles | all-digit ~type~ string, else atomic number, else 8 for O/OW/OH and 1 for H/HW/HO, else 0 | keep every atom (~typeFilter = -1~) | keep that species number |
 | readcon | atomic number from the file | keep every atom | keep every atom (~--type~ is not applied) |
@@ -226,15 +226,24 @@ file can be selected, for example ~python3 input/fetch.py mW_cubic.lammpstrj~.
 The committed ~*.fixture.lammpstrj~ files are small offline test inputs,
 not substitutes for benchmark or tutorial results.
 
-On one frame, omitted ~--type~ (the value 0) keeps type 2 when any
-atom has it, otherwise type 1. ~seams read~ does that in
-~readDefaultOxygen~ for an orthorhombic ~id type x y z~ frame, and
-otherwise in ~readLammpsTrjO~. ~seams chill~, ~seams chill-plus~,
-~seams cages~, ~seams fingerprint~, ~seams steinhardt~, and
-~seams rings~ load every atom and then apply the same keep
-(~water::keepHistoricalOxygen~). A frame with neither type 1 nor
-type 2 is empty after that keep. A multi-frame ~seams read~ with
-~--type~ omitted loads every atom (~readLammpsTrj~).
+On one frame, omitted ~--type~ (the value 0) guesses the oxygens
+(~sinp::readDefaultOxygen~). They are the atoms whose ~element~ column
+names an oxygen: ~O~, ~OW~, ~OH~, or a type of the Universal Force
+Field such as ~O_3~, in upper or lower case. When no atom has such a
+name they are the atoms of type 2, or those of type 1 when no atom has
+type 2. The number of a type says nothing else: a type 8 is no oxygen.
+A frame without such a name, a type 1 and a type 2 is empty. Oxygens
+of several types are several species, so such a frame is refused with
+the types in the text, and one of them can be asked for. The guess
+does not depend on the atom IDs or on the shape of the cell.
+~seams_system_read~ of the C API and ~seams_frame_read~ of the
+language interface guess in the same way.
+
+~seams chill~, ~seams chill-plus~, ~seams cages~, ~seams fingerprint~,
+~seams steinhardt~, and ~seams rings~ load every atom. They take the
+oxygen of each molecule when a molecule holds several atoms, and guess
+like this when none does. A multi-frame ~seams read~ with ~--type~
+omitted loads every atom (~readLammpsTrj~).
 
 ~--type I~ with ~I > 0~ keeps that LAMMPS type (~readLammpsTrjO~).
 ~seams rdf --pair-types I,J~ with ~I != J~ loads every atom

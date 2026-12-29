@@ -30,7 +30,7 @@ seams read input/traj/exampleTraj.lammpstrj
 nop 250 frame 1 box 40 40 180.203
 #+end_example
 
-With no ~--type~, a dump is read as oxygen: type 2 when that type is present, otherwise type 1.
+With no ~--type~, a dump is read as oxygen: the atoms that an ~element~ column names so, else type 2 when that type is present, otherwise type 1.
 Pass ~--type 2~ on the classifiers so the type is explicit.
 
 * Step 2: CHILL+ from the CLI

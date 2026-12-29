@@ -176,7 +176,7 @@ initializers (Argum does not write defaults into the help).
 | ~--rebuild~ | off | ~Recompute rings and cages on every frame. A one-worker frame range otherwise updates them from the previous frame; the output is the same~ |
 | ~--format KIND~ | ~text~ | ~Output format: text (default) or json~ |
 | ~--strict-input~ | off | ~Fail when a requested frame produces no atoms~ |
-| ~-t~, ~--type I~ | ~0~ | ~Atom type (0 guesses oxygen then type 1; density-z: 0 is every atom)~ |
+| ~-t~, ~--type I~ | ~0~ | ~Atom type (0 guesses the oxygens; density-z: 0 is every atom)~ |
 | ~--resname NAME[,NAME...]~ | unset | Keep chemfiles residues with these names |
 | ~--exclude-resname NAME[,NAME...]~ | unset | Exclude chemfiles residues with these names |
 | ~--atomname NAME[,NAME...]~ | unset | Keep chemfiles atoms with these names |
@@ -244,12 +244,13 @@ passes ~true~ as the fifth argument of ~seededCageAffiliation~.
 
 | value | single frame (~load~) | ~--last~ range (~forEachLammpsFrame~) |
 |-------+------------------------+---------------------------------------|
-| ~0~ | LAMMPS: type 2, then type 1 if that cloud is empty. chemfiles: keep every atom. XYZ: every atom is type 1 | LAMMPS: every atom (~sinp::readLammpsTrj~). Classification uses ~cloud.pts[0].type~ |
+| ~0~ | LAMMPS: the oxygens by the names of an ~element~ column, else type 2, else type 1. chemfiles: keep every atom. XYZ: every atom is type 1 | LAMMPS: every atom (~sinp::readLammpsTrj~). Classification uses ~cloud.pts[0].type~ |
 | ~I > 0~ | LAMMPS ~readLammpsTrjO~ / chemfiles filter ~I~ | LAMMPS ~readLammpsTrjO~ with that type. The CLI does not pass a coordinate slice. |
 
 XYZ always stores type 1. Classification still uses ~--type~ after
 the read (type 0 then becomes 1).
 
+The oxygen guess of a dump is on [[file:data-formats.org][Data formats]].
 A mixed-type dump that is not the water guess needs ~--type I~.
 ~density-z~ treats ~0~ as every atom, not the oxygen guess.
 See [[file:../user/howto/ionic-liquid.org][Ionic-liquid dumps]].

@@ -196,8 +196,9 @@ leaves the cage bound to the face census.
 file goes through chemfiles when that library is linked. XYZ and
 LAMMPS dump also have a native reader, and a tilted dump is stored
 as the nine-number cell above. A negative type filter keeps every
-atom. Zero guesses the oxygen species. A positive value keeps that
-species number.
+atom. Zero guesses the oxygen species, in a LAMMPS dump by the names of
+an =element= column and else by the types 2 and 1. A positive value
+keeps that species number.
 
 The bond rows of the 2015 CHILL+ rule and of the OVITO modifier are
 on [[file:chill-plus-rules.org][CHILL+: the published rule and the

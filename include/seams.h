@@ -673,10 +673,12 @@ SEAMS_API seams_status seams_system_set_ortho(seams_system *sys, const double *x
  *        linked readers accept.
  * @param frame Frame index, 1-based, matching the file order.
  * @param type_filter Negative keeps every atom. Zero guesses the oxygen
- *        species. A positive value keeps that species number.
+ *        species. In a LAMMPS dump these are the atoms that an element column
+ *        names as oxygen, else those of type 2, else those of type 1. A
+ *        positive value keeps that species number.
  * @return ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_RANGE (frame index
- *         or empty frame), ::SEAMS_ERR_ARG (unreadable file),
- *         ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
+ *         or empty frame), ::SEAMS_ERR_ARG (unreadable file, or named oxygens
+ *         of several types), ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
  * @par Handle access
  * Non-const: replaces the stored frame. On failure the old frame stays.
  * @par Ownership

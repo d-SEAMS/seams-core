@@ -60,8 +60,9 @@ molSys::PointCloud<molSys::Point<double>, double> subsetCloud(
     const molSys::PointCloud<molSys::Point<double>, double> &cloud,
     const Selection &selection);
 
-/** Historical dump guess: type 2 when any atom has it, otherwise type 1.
- *  A miss leaves an empty cloud and keeps the box. */
+/** The oxygens of a frame by its types alone: type 2 when any atom has it,
+ *  otherwise type 1. A cloud holds no names; sinp::readDefaultOxygen goes by those
+ *  of a dump first. A miss leaves an empty cloud and keeps the box. */
 molSys::PointCloud<molSys::Point<double>, double> keepHistoricalOxygen(
     const molSys::PointCloud<molSys::Point<double>, double> &cloud);
 

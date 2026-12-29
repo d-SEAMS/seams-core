@@ -51,8 +51,9 @@ cutoff list: every pair closer than ~--cutoff~.
 
 * Type
 
-~--type 0~, the default, keeps type 2 on a single LAMMPS frame when
-any atom has it, and type 1 otherwise.
+On a single LAMMPS frame ~--type 0~, the default, keeps the atoms that
+an ~element~ column names as oxygen. Without such names it keeps type 2
+when any atom has it, and type 1 otherwise.
 ~--type~ is that load filter.
 ~--water-types~ is the neighbour mask: the mixed frame is loaded,
 and ice is scored on the named LAMMPS types only. Substrate and ions

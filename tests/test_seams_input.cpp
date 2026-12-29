@@ -2576,6 +2576,179 @@ TEST_CASE("a general dump that gives no cell or no places is refused", "[seams_i
   fs::remove_all(dir);
 }
 
+namespace {
+
+// An atom by its type and by the name that an element column gives it.
+struct NamedAtom {
+  int type;
+  std::string name;
+};
+
+const std::string kSquareBox = "ITEM: BOX BOUNDS pp pp pp\n0 20\n0 20\n0 20\n";
+
+// A frame of these atoms with these columns. x tells the row of an atom, and
+// every place lies inside kSquareBox and inside runBox().
+std::string namedFrame(const std::string &box, const std::string &columns,
+                       const std::vector<NamedAtom> &atoms, std::size_t idStep) {
+  std::string text = "ITEM: TIMESTEP\n1\nITEM: NUMBER OF ATOMS\n" +
+                     std::to_string(atoms.size()) + "\n" + box + "ITEM: ATOMS " + columns + "\n";
+  for (std::size_t row = 0; row < atoms.size(); ++row) {
+    std::istringstream names(columns);
+    for (std::string name; names >> name;) {
+      if (name == "id") {
+        text += std::to_string(idStep * row + 1);
+      } else if (name == "type") {
+        text += std::to_string(atoms[row].type);
+      } else if (name == "element") {
+        text += atoms[row].name;
+      } else if (name == "x") {
+        text += std::to_string(row) + ".5";
+      } else {
+        text += name == "y" ? "5" : "4";
+      }
+      text += " ";
+    }
+    text += "\n";
+  }
+  return text;
+}
+
+// The rows of the atoms that a read kept.
+std::vector<int> rowsOf(const Cloud &cloud) {
+  std::vector<int> rows;
+  for (const auto &pt : cloud.pts) {
+    rows.push_back(static_cast<int>(pt.x));
+  }
+  return rows;
+}
+
+} // namespace
+
+TEST_CASE("the oxygens of a dump are the atoms with their names", "[seams_input]") {
+  const auto dir = dseams_test::freshDir();
+  const auto dump = dir / "named.lammpstrj";
+  const auto path = dump.string();
+  struct Frame {
+    std::vector<NamedAtom> atoms;
+    std::vector<int> byName; // the rows that stay with an element column
+    std::vector<int> byType; // and those without one
+  };
+  const std::vector<Frame> frames = {
+      {{{1, "O"}, {2, "H"}, {2, "H"}, {1, "O"}}, {0, 3}, {1, 2}},
+      {{{2, "OW"}, {1, "HW"}, {1, "HW"}, {2, "ow"}}, {0, 3}, {0, 3}},
+      {{{3, "O_3"}, {1, "H_"}, {2, "C_3"}, {3, "oh"}}, {0, 3}, {2}},
+      {{{8, "O"}, {1, "H"}, {2, "C"}, {8, "O"}}, {0, 3}, {2}},
+      // No name is one of oxygen, so the types decide.
+      {{{1, "H"}, {2, "Cu"}, {2, "Cu"}, {8, "Os"}}, {1, 2}, {1, 2}},
+      {{{1, "C"}, {8, "C"}, {8, "C"}, {1, "C"}}, {0, 3}, {0, 3}},
+      {{{3, "OM"}, {4, "C"}, {8, "C"}, {3, "C"}}, {}, {}}};
+  for (const bool tilted : {false, true}) {
+    for (const std::size_t idStep : {std::size_t{1}, std::size_t{2}}) {
+      for (const std::string columns :
+           {"id type element x y z", "element id x y z type", "id type x y z"}) {
+        const bool named = columns.find("element") != std::string::npos;
+        for (std::size_t k = 0; k < frames.size(); ++k) {
+          INFO(columns << ", IDs in steps of " << idStep << ", frame " << k
+                       << (tilted ? ", tilted" : ""));
+          const auto &atoms = frames[k].atoms;
+          writeText(dump, namedFrame(tilted ? runBox() : kSquareBox, columns, atoms, idStep));
+          sinp::dropLammpsDumpIndex(path);
+          Cloud cloud;
+          bool found = false;
+          CHECK(saidBy([&] { found = sinp::readDefaultOxygen(path, 1, cloud); }) == "");
+          CHECK(found);
+          const auto rows = rowsOf(cloud);
+          CHECK(rows == (named ? frames[k].byName : frames[k].byType));
+          CHECK(cloud.nop == static_cast<int>(rows.size()));
+          CHECK(cloud.idIndexMap.size() == rows.size());
+          for (std::size_t i = 0; i < rows.size(); ++i) {
+            const auto row = static_cast<std::size_t>(rows[i]);
+            const auto &pt = cloud.pts[i];
+            CHECK(pt.type == atoms[row].type);
+            CHECK(pt.atomID == static_cast<int>(idStep * row + 1));
+            CHECK(cloud.idIndexMap.at(pt.atomID) == static_cast<int>(i));
+          }
+          Cloud whole;
+          whole = sinp::readLammpsTrj(path, 1, whole);
+          CHECK(whole.nop == 4);
+          CHECK(cloud.box == whole.box);
+          CHECK(cloud.boxLow == whole.boxLow);
+          // The reader of any format gives the same oxygens.
+          CHECK(sameCloud(sinp::openFrame(path, 1, 0), cloud));
+        }
+      }
+    }
+  }
+  sinp::dropLammpsDumpIndex(path);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("named oxygens of several types are refused with their types", "[seams_input]") {
+  const auto dir = dseams_test::freshDir();
+  const auto dump = dir / "several.lammpstrj";
+  const auto path = dump.string();
+  const std::string reason = "cannot read frame 1 of " + path +
+                             ": the atoms named oxygen have the types 1, 4; ask for one type";
+  for (const bool tilted : {false, true}) {
+    for (const std::size_t idStep : {std::size_t{1}, std::size_t{2}}) {
+      INFO("IDs in steps of " << idStep << (tilted ? ", tilted" : ""));
+      writeText(dump, namedFrame(tilted ? runBox() : kSquareBox, "id type element x y z",
+                                 {{1, "O"}, {4, "O_3"}, {2, "H"}, {1, "O"}}, idStep));
+      sinp::dropLammpsDumpIndex(path);
+      Cloud cloud;
+      CHECK_THROWS_WITH(sinp::readDefaultOxygen(path, 1, cloud), reason);
+      CHECK_THROWS_WITH(sinp::openFrame(path, 1, 0), reason);
+      // A type that is asked for needs no guess.
+      CHECK(rowsOf(sinp::openFrame(path, 1, 1)) == std::vector<int>{0, 3});
+      CHECK(rowsOf(sinp::openFrame(path, 1, 4)) == std::vector<int>{1});
+      CHECK(sinp::openFrame(path, 1, -1).nop == 4);
+    }
+  }
+  sinp::dropLammpsDumpIndex(path);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("each frame of a dump tells whether it names its atoms", "[seams_input]") {
+  const auto dir = dseams_test::freshDir();
+  const auto dump = dir / "some.lammpstrj";
+  const auto path = dump.string();
+  const std::vector<NamedAtom> atoms = {{1, "O"}, {2, "H"}, {2, "H"}};
+  writeText(dump, namedFrame(kSquareBox, "id type element x y z", atoms, 1) +
+                      namedFrame(kSquareBox, "id type x y z", atoms, 1) +
+                      namedFrame(kSquareBox, "id type x y z element", atoms, 1));
+  sinp::dropLammpsDumpIndex(path);
+  Cloud cloud;
+  for (const int frame : {2, 1, 3, 2, 3, 1}) {
+    INFO("frame " << frame);
+    CHECK(sinp::dumpNamesElements(path, frame) == (frame != 2));
+    CHECK(sinp::readDefaultOxygen(path, frame, cloud));
+    CHECK(cloud.currentFrame == frame);
+    CHECK(rowsOf(cloud) == (frame == 2 ? std::vector<int>{1, 2} : std::vector<int>{0}));
+  }
+
+  // There is no such frame, and no such file.
+  bool found = true;
+  CHECK(saidBy([&] { found = sinp::readDefaultOxygen(path, 4, cloud); }) ==
+        "You entered a frame that doesn't exist.\n");
+  CHECK_FALSE(found);
+  CHECK(cloud.nop == 0);
+  CHECK(cloud.pts.empty());
+  CHECK_FALSE(sinp::dumpNamesElements(path, 0));
+  CHECK_FALSE(sinp::dumpNamesElements(path, 4));
+  CHECK_FALSE(sinp::dumpNamesElements((dir / "none.lammpstrj").string(), 1));
+
+  // A line that ends in front of its name is an atom without one.
+  writeText(dump, "ITEM: TIMESTEP\n1\nITEM: NUMBER OF ATOMS\n3\n" + kSquareBox +
+                      "ITEM: ATOMS id type x y z element\n"
+                      "1 1 0.5 5 4 O\n2 2 1.5 5 4\n3 2 2.5 5 4 H\n");
+  sinp::dropLammpsDumpIndex(path);
+  CHECK(saidBy([&] { found = sinp::readDefaultOxygen(path, 1, cloud); }) == "");
+  CHECK(found);
+  CHECK(rowsOf(cloud) == std::vector<int>{0});
+  sinp::dropLammpsDumpIndex(path);
+  fs::remove_all(dir);
+}
+
 TEST_CASE("a dump replaced by one of the same size and time is read anew",
           "[seams_input]") {
   const auto dir = dseams_test::freshDir();

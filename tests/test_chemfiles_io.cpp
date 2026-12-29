@@ -28,6 +28,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -367,6 +368,61 @@ TEST_CASE("a numeric dump guesses type 2 and then type 1", "[chemfiles]") {
                     std::runtime_error);
   REQUIRE(sinp::chemfilesSteps(path.string()) == 1);
   fs::remove(path);
+}
+
+TEST_CASE("the guess takes the names of a LAMMPS file before its types", "[chemfiles]") {
+  const auto dir = dseams_test::freshDir();
+  const std::string dump = "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n3\n"
+                           "ITEM: BOX BOUNDS pp pp pp\n0 10\n0 10\n0 10\n";
+  const std::string bare = dump + "ITEM: ATOMS id type x y z\n1 1 1 5 4\n2 2 2 5 4\n3 4 3 5 4\n";
+  const std::string named = dump + "ITEM: ATOMS id type element x y z\n"
+                                   "1 1 OW 1 5 4\n2 2 HW 2 5 4\n3 2 HW 3 5 4\n";
+  const std::string data = "three atoms\n\n3 atoms\n2 atom types\n\n"
+                           "0 10 xlo xhi\n0 10 ylo yhi\n0 10 zlo zhi\n\n"
+                           "Masses\n\n1 15.9994\n2 1.00794\n\nAtoms # full\n\n";
+  struct File {
+    std::string name;
+    std::string text; // chemfiles writes a file that has none here
+    std::unordered_map<std::string, int> typeMap;
+    std::string kept; // the place along x and the type of each atom that stays
+  };
+  const std::vector<File> files = {
+      {"bare.lammpstrj", bare, {}, "2:2 "},
+      // An atom that the type map makes an oxygen is one.
+      {"mapped.lammpstrj", bare, {{"4", 8}}, "3:8 "},
+      {"named.lammpstrj", named, {}, "1:1 "},
+      {"renamed.lammpstrj", named, {{"OW", 5}}, "1:5 "},
+      {"bare.lammpsdata", data + "1 1 1 0 1 5 4\n2 1 2 0 2 5 4\n3 1 2 0 3 5 4\n", {}, "2:2 3:2 "},
+      // The comment behind an atom line is the name and the type of that atom.
+      {"named.lammpsdata", data + "1 1 1 0 1 5 4 # O\n2 1 2 0 2 5 4 # H\n3 1 2 0 3 5 4 # H\n", {},
+       "1:8 "},
+      // The names of an XYZ file may be atomic numbers.
+      {"numbers.xyz", "3\n\n8 1 5 4\n1 2 5 4\n1 3 5 4\n", {}, "1:8 "},
+      {"packed.lammpstrj.gz", "", {}, "1:1 "}};
+  for (const auto &file : files) {
+    INFO(file.name);
+    const std::string path = (dir / file.name).string();
+    if (file.text.empty()) {
+      chemfiles::Frame frame;
+      frame.set_cell(chemfiles::UnitCell(chemfiles::Vector3D(10, 10, 10)));
+      frame.add_atom(chemfiles::Atom("O", "1"), chemfiles::Vector3D(1, 5, 4));
+      frame.add_atom(chemfiles::Atom("H", "2"), chemfiles::Vector3D(2, 5, 4));
+      frame.add_atom(chemfiles::Atom("H", "2"), chemfiles::Vector3D(3, 5, 4));
+      chemfiles::Trajectory(path, 'w').write(frame);
+    } else {
+      std::ofstream(path) << file.text;
+    }
+    sinp::ChemfilesLoadOptions options;
+    options.typeMap = file.typeMap;
+    CHECK(sinp::openFrame(path, 1, -1, "", options).nop == 3);
+    std::string kept;
+    for (const auto &pt : sinp::openFrame(path, 1, 0, "", options).pts) {
+      kept += std::to_string(std::lround(pt.x)) + ":" + std::to_string(pt.type) + " ";
+    }
+    CHECK(kept == file.kept);
+    sinp::dropLammpsDumpIndex(path);
+  }
+  fs::remove_all(dir);
 }
 
 TEST_CASE("an atom count after the ATOMS header stays inside the id scan",
@@ -1192,8 +1248,8 @@ TEST_CASE("name checks and the dump fallback take both sides", "[chemfiles]") {
         << "ITEM: BOX BOUNDS pp pp pp\n0 10\n0 10\n0 10\n"
         << "ITEM: ATOMS id type x y z\n1 1 0 0 0\n";
   }
-  // type 0 is the guess path: chemfiles may read this, and if it cannot
-  // the native reader keeps the type 1 atom after an empty type 2 pass.
+  // Type 0 asks for a guess. No atom has a name of oxygen or the type 2, so the
+  // one of type 1 stays.
   Cloud guessed = sinp::openFrame(dump.string(), 1, 0);
   REQUIRE(guessed.nop == 1);
   fs::remove(dump);

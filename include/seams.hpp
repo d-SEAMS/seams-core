@@ -1508,7 +1508,8 @@ class System : public detail::Handle<seams_system, seams_system_destroy> {
    * @brief Read one frame from a trajectory path.
    * @param path XYZ, CON, chemfiles, or a LAMMPS dump.
    * @param frame 1-based frame index.
-   * @param type_filter Species to keep. Negative keeps every atom.
+   * @param type_filter Species to keep. Negative keeps every atom, zero the
+   *        oxygens by the guess of seams_system_read().
    */
   void read(std::string_view path, int frame, int type_filter) {
     const std::string text(path);

@@ -92,11 +92,20 @@ void forEachLammpsFrame(
         int, molSys::PointCloud<molSys::Point<double>, double> &)> &fn,
     int nThreads = 0, int part = 0, int parts = 1);
 
-//! One id/type/x/y/z frame of the default oxygen selection: type 2 when
-//! any atom has that type, otherwise type 1. Returns false for any other
-//! column layout, leaving the cloud untouched by a successful read.
+//! The oxygens of frame `frame` (1-based) of a LAMMPS dump, for a caller that
+//! names no type. They are the atoms whose element column names an oxygen: O,
+//! OW, OH, or a type of the Universal Force Field such as O_3, in upper or lower
+//! case. When no atom has such a name they are the atoms of type 2, or those of
+//! type 1 when no atom has type 2. Returns false, with an empty cloud and a
+//! message on standard error, when the file has no such frame. Throws where
+//! readLammpsTrj does, and a std::runtime_error when the atoms named oxygen
+//! have several types, because an analysis takes this cloud as one species.
 bool readDefaultOxygen(const std::string &filename, int frame,
                        molSys::PointCloud<molSys::Point<double>, double> &yCloud);
+
+//! Whether frame `frame` (1-based) of a LAMMPS dump has an element column, whose
+//! names readDefaultOxygen goes by. False when the file has no such frame.
+bool dumpNamesElements(const std::string &filename, int frame);
 
 //! Frame targetFrame (1-based, a frame number and not a timestep) of a
 //! LAMMPS dump, every atom. The frame is built in the storage of yCloud and
@@ -161,10 +170,12 @@ struct ChemfilesLoadOptions {
 
 #ifdef SEAMS_HAS_CHEMFILES
 //! How one chemfiles step is turned into a cloud.
-//! typeFilter > 0 keeps that species number. guessOxygen keeps
-//! atomic number 8 when the frame has elements, and otherwise the
-//! LAMMPS oxygen guess (type 2, then type 1). selection is a chemfiles
-//! selection; it is applied before the type filter.
+//! typeFilter > 0 keeps that species number. guessOxygen keeps the atoms whose
+//! element or species is 8. A frame with elements and without an oxygen keeps
+//! every atom, and one without elements goes by the types, 2 and then 1. The
+//! types of a LAMMPS dump or data file are free numbers, so its atoms go by
+//! their names and then by these types, as readDefaultOxygen does. selection is
+//! a chemfiles selection; it is applied before the type filter.
 struct ChemfilesRead {
   int frame = 1;
   int typeFilter = -1;
@@ -215,8 +226,9 @@ bool forEachChemfilesFrame(
 //! Postprocessing entry. CON stays on readcon. Every other file goes
 //! through chemfiles when that library is linked. typeI follows the
 //! CLI: negative keeps every atom, positive keeps one species, zero
-//! guesses oxygen. A CON frame that is not in the file, or that cannot be
-//! read, throws std::runtime_error with the reason.
+//! guesses oxygen (readDefaultOxygen for a LAMMPS dump). A CON frame that is
+//! not in the file, or that cannot be read, throws std::runtime_error with the
+//! reason.
 molSys::PointCloud<molSys::Point<double>, double>
 openFrame(const std::string &filename, int frame, int typeI,
           const std::string &selection = {},

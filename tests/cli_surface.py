@@ -125,6 +125,24 @@ def _write_four_site(path):
         handle.write("\n".join(rows) + "\n")
 
 
+def _write_named_ice(path, step=1, second=1):
+    # Two equal frames of the ice with two hydrogens behind each oxygen. The
+    # hydrogens are of type 2 and every second oxygen is of the type `second`,
+    # so the names alone tell the oxygens. The IDs are `step` apart.
+    with open("input/traj/ice1h.lammpstrj", encoding="ascii") as handle:
+        lines = handle.read().splitlines()
+    atoms = []
+    for k, line in enumerate(lines[9:]):
+        x, y, z = (float(word) for word in line.split()[2:5])
+        atoms += [(second if k % 2 else 1, "O", x, y, z),
+                  (2, "H", x + 0.6, y + 0.7, z), (2, "H", x - 0.6, y + 0.7, z)]
+    frame = [*lines[:3], str(len(atoms)), *lines[4:8], "ITEM: ATOMS id type element x y z"]
+    frame += [f"{step * k + 1} {kind} {name} {x:.8f} {y:.8f} {z:.8f}"
+              for k, (kind, name, x, y, z) in enumerate(atoms)]
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(frame + frame) + "\n")
+
+
 def _write_ions(path):
     with open(path, "w", encoding="ascii") as handle:
         handle.write(
@@ -168,6 +186,39 @@ def surface(work):
         sys.stderr.write(
             "colour-types alias\n" + colored.stdout + british.stdout + plain.stdout
             + colored.stderr + british.stderr + plain.stderr)
+        return 1
+    # Without a type the names of a dump give the oxygens, in one frame and in a
+    # range, and the command prints what it prints for the ice alone.
+    both = ["--frame", "1", "--last", "2", "--jobs", "2"]
+    for step in (1, 2):
+        named = os.path.join(work, f"named{step}.lammpstrj")
+        _write_named_ice(named, step)
+        for guess, asked in (
+            (["read", named], ["read", ice]),
+            (["chill-plus", named], ["chill-plus", ice, "--type", "1"]),
+            ([*both, "chill-plus", named], [*both, "chill-plus", named, "--type", "1"]),
+        ):
+            got = run(seams, guess)
+            want = run(seams, asked)
+            if (got.returncode != 0 or want.returncode != 0 or not want.stdout
+                    or got.stdout != want.stdout):
+                sys.stderr.write(
+                    "oxygens by name " + " ".join(guess) + "\n" + got.stdout + got.stderr
+                    + want.stdout + want.stderr)
+                return 1
+    several = os.path.join(work, "several.lammpstrj")
+    _write_named_ice(several, second=3)
+    reason = (f"cannot read frame 1 of {several}: the atoms named oxygen have the types 1, 3; "
+              "ask for one type")
+    refused = run(seams, ["read", several])
+    scored = run(seams, ["chill-plus", several])
+    single = run(seams, ["read", several, "--type", "1"])
+    if (refused.returncode != 2 or refused.stdout or reason not in _plain(refused.stderr)
+            or scored.returncode != 2 or reason not in _plain(scored.stdout)
+            or single.returncode != 0 or not _plain(single.stdout).startswith("nop 64 ")):
+        sys.stderr.write(
+            "oxygens of two types\n" + refused.stdout + refused.stderr + scored.stdout
+            + scored.stderr + single.stdout + single.stderr)
         return 1
     if os.environ.get("SEAMS_HAS_CHEMFILES", "0") != "1":
         for args in (

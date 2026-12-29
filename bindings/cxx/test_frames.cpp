@@ -563,6 +563,45 @@ int results_without_a_place(const std::string &plainFile) {
   return bad;
 }
 
+// A dump read without a type gives the atoms named oxygen, whether its IDs count
+// from 1 or have gaps. The oxygens of its second frame have two types, which are
+// no one species.
+int oxygens_by_name(const std::filesystem::path &folder) {
+  int bad = 0;
+  for (const int step : {1, 2}) {
+    const std::string path = (folder / ("names" + std::to_string(step) + ".lammpstrj")).string();
+    {
+      std::ofstream out(path);
+      for (const int second : {1, 4}) {
+        out << "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n3\n"
+               "ITEM: BOX BOUNDS pp pp pp\n0 20\n0 20\n0 20\n"
+               "ITEM: ATOMS id type element x y z\n"
+            << "1 1 O 1 5 4\n"
+            << 1 + step << " 2 H 2 5 4\n"
+            << 1 + 2 * step << " " << second << " O 3 5 4\n";
+      }
+    }
+    seams_frame *frame = seams_frame_read(path.c_str(), 1, 0);
+    const bool both = frame != nullptr && seams_frame_nop(frame) == 2;
+    bad += check(both, "both atoms named oxygen stay");
+    if (both) {
+      const int *ids = seams_frame_ids(frame);
+      const int *types = seams_frame_types(frame);
+      bad += check(ids[0] == 1 && ids[1] == 1 + 2 * step, "the IDs of the named oxygens");
+      bad += check(types[0] == 1 && types[1] == 1, "the types of the named oxygens");
+    }
+    seams_frame_free(frame);
+    frame = seams_frame_read(path.c_str(), 2, 0);
+    bad += check(frame == nullptr, "named oxygens of two types");
+    bad += check(std::string(seams_lang_last_error()) ==
+                     "cannot read frame 2 of " + path +
+                         ": the atoms named oxygen have the types 1, 4; ask for one type",
+                 "the message names both types");
+    seams_frame_free(frame);
+  }
+  return bad;
+}
+
 #if defined(SEAMS_HAS_READCON) || defined(SEAMS_HAS_CHEMFILES)
 // The atoms of one frame of a file, or -1 when it cannot be read.
 int atoms_of(const std::string &path, int index) {
@@ -682,6 +721,7 @@ int main() {
   bad += rdf2d_elongated_triclinic();
   bad += rdf2d_without_width(root.string());
   bad += results_without_a_place(one);
+  bad += oxygens_by_name(root);
   std::filesystem::remove_all(root);
   return bad == 0 ? 0 : 1;
 }

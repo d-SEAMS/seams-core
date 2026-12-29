@@ -288,7 +288,7 @@ install_subdir(
   exclude_files: ['ring_arithmetic.hpp', 'harmonic_arithmetic.hpp', 'team_sizes.hpp',
                   'exact_sum.hpp', 'exact_predicate.hpp', 'cutoff_frame.hpp',
                   'cell_walk.hpp', 'file_stamp.hpp', 'kept_files.hpp',
-                  'result_file.hpp'],
+                  'oxygen_names.hpp', 'result_file.hpp'],
   install_dir: get_option('includedir') / 'seams',
   strip_directory: true)
 
