@@ -270,9 +270,9 @@ bond::populateHbonds(std::string filename,
  neighbour list (by ID) already constructed. The only difference between this
  function and the similar populateHbonds function is that this takes in the H
  atom PointCloud as input
- *  @param[in] yCloud The input molSys::PointCloud for the hydrogen atoms only,
+ *  @param[in] yCloud The input molSys::PointCloud for the oxygen atoms only
+ *  @param[in] hCloud The input molSys::PointCloud for the hydrogen atoms only,
  for the entire system (regardless of whether there is a slice or not)
- *  @param[in] hCloud The input molSys::PointCloud for the oxygen atoms only
  *  @param[in] nList Row-ordered neighbour list by atom ID
  ***********************************************/
 std::vector<std::vector<int>> bond::populateHbondsWithInputClouds(
