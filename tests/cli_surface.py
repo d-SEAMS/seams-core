@@ -143,6 +143,20 @@ def _write_named_ice(path, step=1, second=1):
         handle.write("\n".join(frame + frame) + "\n")
 
 
+def _write_bonded_waters(path):
+    # Two equal frames of two waters with one hydrogen bond. The names tell that
+    # the oxygens are of type 1 and the hydrogens of type 2.
+    rows = []
+    for step in (0, 1):
+        rows += ["ITEM: TIMESTEP", str(step), "ITEM: NUMBER OF ATOMS", "6",
+                 "ITEM: BOX BOUNDS pp pp pp", "0 20", "0 20", "0 20",
+                 "ITEM: ATOMS id mol type element x y z",
+                 "1 1 1 O 5.00 10.00 10", "2 1 2 H 5.96 10.00 10", "3 1 2 H 4.76 10.93 10",
+                 "4 2 1 O 7.80 10.00 10", "5 2 2 H 8.40 10.76 10", "6 2 2 H 8.40 9.24 10"]
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(rows) + "\n")
+
+
 def _write_ions(path):
     with open(path, "w", encoding="ascii") as handle:
         handle.write(
@@ -220,6 +234,25 @@ def surface(work):
             "oxygens of two types\n" + refused.stdout + refused.stderr + scored.stdout
             + scored.stderr + single.stdout + single.stderr)
         return 1
+    # --htype is 1 when it is not given, and one type is not both the oxygens
+    # and the hydrogens of a guess.
+    waters = os.path.join(work, "waters.lammpstrj")
+    _write_bonded_waters(waters)
+    equal = "oxygens and hydrogens both have type 1; pass --type and --htype"
+    for args, status, line, said in (
+        (["hbonds", waters, "--type", "1", "--htype", "2"], 0, "nop 2 hbonds 1\n", ""),
+        (["hbonds", waters, "--htype", "2"], 0, "nop 2 hbonds 1\n", ""),
+        (["hbonds", waters], 2, "", equal),
+        ([*both, "hbonds", waters], 2, "", equal),
+        (["hbonds", ice], 2, "", equal),
+    ):
+        got = run(seams, args)
+        if (got.returncode != status or _plain(got.stdout) != line
+                or said not in _plain(got.stderr)):
+            sys.stderr.write(
+                "types of a bond " + " ".join(args) + " " + str(got.returncode) + "\n"
+                + got.stdout + got.stderr)
+            return 1
     if os.environ.get("SEAMS_HAS_CHEMFILES", "0") != "1":
         for args in (
             ["read", "missing-cli.pdb"],

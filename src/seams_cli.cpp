@@ -3072,6 +3072,13 @@ int main(int argc, char *argv[]) {
     if (cmd == "hbonds") {
       Cloud hCloud;
       try {
+        // One type is not both the oxygens and the hydrogens. A caller who
+        // names both types may name them equal.
+        if (typeI <= 0 && cloud.nop > 0 && typeOf(cloud, typeI) == htype) {
+          throw std::invalid_argument("oxygens and hydrogens both have type " +
+                                      std::to_string(htype) +
+                                      "; pass --type and --htype");
+        }
         hCloud = load(file, cloud.currentFrame, htype, loadOptions);
       } catch (...) {
         std::cerr << colorizer.error(exceptionText()) << "\n";

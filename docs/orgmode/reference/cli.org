@@ -151,6 +151,8 @@ both 0 water 0~. A signature on an empty cloud prints
 
 ~hbonds~ loads the heavy-atom cloud with ~--type~ and the hydrogen
 cloud with ~--htype~, then builds a cutoff neighbour list. Without
+~--type~ the heavy atoms are the guessed oxygens. The command exits 2
+and asks for both types when these have the type of ~--htype~. Without
 ~--donors~ it uses the water two-hydrogen-per-molecule set
 (~hAtomMolList~). ~--donors~ passes every hydrogen index to
 ~populateHbondsFromDonors~. ~--hdist~ and ~--hangle~ are the acceptor-H
