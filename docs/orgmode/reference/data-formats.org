@@ -66,7 +66,8 @@ seeded hexagonal 0 cubic 0 both 0 water 0~. ~--graph~ replaces
 seeded signature SPEC cages 0 atoms 0~.
 ~seams read~ on a missing LAMMPS dump or a LAMMPS type filter that
 selects zero atoms prints ~nop 0~ and returns 0. With ~--strict-input~,
-an empty frame exits with status 2.
+an empty frame exits with status 2, and so does a range with a frame that
+the file does not have.
 A missing, empty, or unreadable ~.pdb~, ~.gro~, ~.dcd~, or ~.con~
 path, including a directory, makes the CLI throw ~cannot read PATH~
 and exit 2. A type filter that keeps no atoms in these formats has the

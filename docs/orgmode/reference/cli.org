@@ -50,7 +50,8 @@ per output frame, with the fields ~schema~ (=dseams.cli/v1=), ~command~,
 ~frame~, ~status~, and ~text~. The ~text~ field is the command's text
 output, with JSON escapes for characters that need them.
 ~--strict-input~ returns 2 when a requested
-frame has no atoms; without it, empty input retains the legacy text output.
+frame has no atoms or is not in the file; without it, empty input retains
+the legacy text output.
 An MPI build appends a sentence to the ~--last~ help: under ~mpiexec~ the
 ranks share a dump's frames, each with ~--jobs~ workers, and ~SEAMS_MPI=0~
 keeps MPI off.
@@ -517,6 +518,11 @@ cannot be read ends the range: the CLI has printed the frames before
 it, writes ~cannot read frame N of PATH: REASON~ on standard error, and
 exits 2. ~--jobs 1~ is serial; non-LAMMPS readers do not use OpenMP
 workers.
+
+A range that asks for more frames than the file has prints the frames
+that are there and exits 0. With ~--strict-input~ it exits 2, and the
+first missing number prints ~input frame N contains no atoms~ in its
+place.
 
 A serial range carries rings and cage affiliation from one frame to the
 next: ~primitive::RingUpdater~ and ~ring::AffiliationUpdater~ recompute only

@@ -379,6 +379,23 @@ struct FrameResult {
 //! frame of its file, so only a frame that was read has one.
 using FrameResults = std::map<int, FrameResult>;
 
+//! The first number from \p first on that has no result.
+long long firstWithoutResult(const FrameResults &results, int first) {
+  long long next = first;
+  for (const auto &entry : results) {
+    if (entry.first != next) {
+      break;
+    }
+    ++next;
+  }
+  return next;
+}
+
+//! What --strict-input says about a frame without atoms.
+std::string noAtoms(int frame) {
+  return "input frame " + std::to_string(frame) + " contains no atoms\n";
+}
+
 #ifdef SEAMS_HAS_MPI
 //! Ranks of an MPI launch, sharing a dump's frames in serpentine rounds.
 //! A bare run, or SEAMS_MPI=0, stays out of MPI: a singleton start costs
@@ -466,8 +483,14 @@ struct FrameRanks {
 
 //! Every rank's (frame, status, text) records, unpacked on rank 0. False on
 //! every rank when they would pass MPI's int counts, and on rank 0 when a
-//! record does not unpack.
-bool gatherFrameResults(const FrameRanks &ranks, FrameResults &results) {
+//! record does not unpack. \p whole says whether this rank read its part to the
+//! end, and then whether every rank did.
+bool gatherFrameResults(const FrameRanks &ranks, FrameResults &results,
+                        bool &whole) {
+  const int ended = whole ? 1 : 0;
+  int allEnded = 0;
+  MPI_Allreduce(&ended, &allEnded, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
+  whole = allEnded == 1;
   std::string pack;
   for (const auto &[frame, result] : results) {
     const int head[3] = {frame, result.status,
@@ -2919,7 +2942,7 @@ int main(int argc, char *argv[]) {
 
   auto runOne = [&](std::ostream &os, FrameCarry &carry, Cloud &cloud) {
     if (strictInput && cloud.nop == 0) {
-      os << "input frame " << cloud.currentFrame << " contains no atoms\n";
+      os << noAtoms(cloud.currentFrame);
       return 2;
     }
     const bool scoring = scoringCommand(cmd);
@@ -3224,8 +3247,9 @@ int main(int argc, char *argv[]) {
     frameError = exceptionText();
     std::cerr << colorizer.error(frameError) << "\n";
   }
+  bool whole = frameError.empty();
 #ifdef SEAMS_HAS_MPI
-  if (ranks.size > 1 && !gatherFrameResults(ranks, results)) {
+  if (ranks.size > 1 && !gatherFrameResults(ranks, results, whole)) {
     if (ranks.rank == 0) {
       std::cerr << colorizer.error("frame results did not gather: past 2 GiB, "
                                    "or a record that does not unpack")
@@ -3234,6 +3258,15 @@ int main(int argc, char *argv[]) {
     return 2;
   }
 #endif
+  // A frame that the file does not have gives no result. The first of them
+  // fails a strict range; a line for each would not end for a large --last.
+  if (strictInput && prints && whole) {
+    const long long missing = firstWithoutResult(results, frame);
+    if (missing <= last) {
+      const int number = static_cast<int>(missing);
+      results[number] = {2, noAtoms(number)};
+    }
+  }
   int rc = 0;
   for (const auto &[number, result] : results) {
     emitResult(std::cout, outputFormat, cmd, number, result.status,

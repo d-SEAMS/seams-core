@@ -4,6 +4,7 @@ usage: cli_surface.py SEAMS
 """
 
 import gzip
+import json
 import os
 import subprocess
 import sys
@@ -283,6 +284,49 @@ def surface(work):
                     f"range from {first} to the largest number: {got.returncode}\n"
                     + got.stdout + got.stderr)
                 return 1
+    # A strict range fails at each frame without atoms and at the first one that
+    # the file does not have. It prints the other frames as before.
+    three_frames = os.path.join(work, "three-frames.lammpstrj")
+    _write_run(three_frames)
+    nowhere = os.path.join(work, "nowhere.lammpstrj")
+    one_xyz = "input/xyz/configuration.xyz"
+    for path, first, last, lost in (
+        (ice, 1, 3, [2]),
+        (ice, 5, 6, [5]),
+        (ice, 0, 1, [0]),
+        (ice, 1, 2147483647, [2]),
+        (nowhere, 1, 2, [1]),
+        (one_xyz, 1, 2, [2]),
+        (one_xyz, 2, 3, [2]),
+        (three_frames, 1, 3, [2]),
+        (three_frames, 1, 9, [2, 4]),
+        (three_frames, 3, 4, [4]),
+        ("input/traj/cubic-real-7.fixture.lammpstrj", 6, 7, []),
+    ):
+        for jobs in ("1", "2"):
+            asked = ["--format", "json", "--jobs", jobs, "--frame", str(first), "--last", str(last)]
+            loose = run(seams, [*asked, "read", path])
+            strict = run(seams, ["--strict-input", *asked, "read", path])
+            want = {}
+            for line in loose.stdout.splitlines():
+                record = json.loads(line)
+                want[record["frame"]] = (record["status"], record["text"])
+            for frame in lost:
+                want[frame] = (2, f"input frame {frame} contains no atoms\n")
+            got = [json.loads(line) for line in strict.stdout.splitlines()]
+            if (loose.returncode != 0 or strict.returncode != (2 if lost else 0)
+                    or [(one["frame"], (one["status"], one["text"])) for one in got]
+                    != sorted(want.items())):
+                sys.stderr.write(
+                    f"strict range {first} to {last} of {path}, --jobs {jobs}: "
+                    f"{loose.returncode} {strict.returncode}\n" + loose.stdout + strict.stdout
+                    + strict.stderr)
+                return 1
+    short = run(seams, ["--strict-input", "--frame", "1", "--last", "3", "read", ice])
+    if (short.returncode != 2
+            or short.stdout != alone.stdout + "input frame 2 contains no atoms\n"):
+        sys.stderr.write("strict range in text\n" + short.stdout + short.stderr)
+        return 1
     # The dump reader unpacks nothing. The first bytes tell a compressed file,
     # and a dump of plain text can have any name.
     with open(ice, "rb") as handle:
@@ -774,6 +818,7 @@ def surface(work):
         ["cages", ice, "--type", "1", "--signature", "+"],
         ["--strict-input", "--frame", "1", "--last", "2", "read", gap],
         ["--strict-input", "--frame", "1", "--last", "3", "read", run_path],
+        ["--strict-input", "--frame", "1", "--last", "3", "read", gro],
         ["fingerprint", tip, "--type", "2", "--graph", "seedex"],
         ["fingerprint", tip, "--type", "2", "--graph", "seede"],
         ["fingerprint", tip, "--type", "2", "--graph", "seededX"],
