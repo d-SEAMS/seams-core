@@ -1023,6 +1023,80 @@ TEST_CASE("a tilted dump keeps the LAMMPS cell edge", "[chemfiles]") {
   REQUIRE_THAT(origin[0], Catch::Matchers::WithinAbs(0.0, 1e-6));
 }
 
+TEST_CASE("a compressed dump with a tilted cell is refused", "[chemfiles]") {
+  // The compressed file holds this text. The cells have the edges 20, 22 and 24:
+  // with right angles, with three tilts of zero, and with the tilts 6, -4 and 5
+  // inside the bounds that LAMMPS gives such a cell.
+  const std::string packed = "../tests/fixtures/packed_cells.lammpstrj.gz";
+  const auto dir = dseams_test::freshDir();
+  const std::string plain = (dir / "cells.lammpstrj").string();
+  {
+    std::ofstream out(plain);
+    int step = 0;
+    for (const char *const bounds :
+         {"pp pp pp\n0 20\n0 22\n0 24\n", "xy xz yz pp pp pp\n0 20 0\n0 22 0\n0 24 0\n",
+          "xy xz yz pp pp pp\n-4 26 6\n0 27 -4\n0 24 5\n"}) {
+      out << "ITEM: TIMESTEP\n" << step++ << "\nITEM: NUMBER OF ATOMS\n2\nITEM: BOX BOUNDS "
+          << bounds << "ITEM: ATOMS id type x y z\n1 1 1 2 3\n2 2 4 5 6\n";
+    }
+  }
+  REQUIRE(sinp::chemfilesSteps(packed) == 3);
+  const auto edgesOf = [](const Cloud &cloud) {
+    const gen::FracBox cell = gen::makeFracBox(cloud);
+    return std::array<double, 6>{cell.lx, cell.ly, cell.lz, cell.xy, cell.xz, cell.yz};
+  };
+  const std::array<double, 6> straight = {20, 22, 24, 0, 0, 0};
+  for (const int frame : {1, 2}) {
+    INFO("frame " << frame);
+    for (const std::string &path : {plain, packed}) {
+      INFO(path);
+      const Cloud cloud = sinp::openFrame(path, frame, -1);
+      REQUIRE(cloud.nop == 2);
+      CHECK(edgesOf(cloud) == straight);
+      CHECK(cloud.pts[1].x == 4.0);
+      CHECK(cloud.pts[1].y == 5.0);
+      CHECK(cloud.pts[1].z == 6.0);
+    }
+  }
+  CHECK(edgesOf(sinp::openFrame(plain, 3, -1)) == std::array<double, 6>{20, 22, 24, 6, -4, 5});
+
+  const auto refusal = [](const std::string &path, int frame) {
+    return "cannot read frame " + std::to_string(frame) + " of " + path +
+           ": its cell is tilted; decompress the file";
+  };
+  for (const int type : {-1, 0, 1}) {
+    INFO("type " << type);
+    REQUIRE_THROWS_WITH(sinp::openFrame(packed, 3, type), refusal(packed, 3));
+    CHECK(sinp::openFrame(packed, 1, type).nop == (type < 0 ? 2 : 1));
+  }
+
+  // A frame and the number of its atoms
+  std::vector<std::pair<int, int>> seen;
+  const auto walk = [&](int first, int last) {
+    seen.clear();
+    sinp::forEachChemfilesStep(packed, first, last, -1, [&](int frame, Cloud &cloud) {
+      seen.emplace_back(frame, cloud.nop);
+    });
+  };
+  REQUIRE_THROWS_WITH(walk(1, 0), refusal(packed, 3));
+  CHECK(seen == std::vector<std::pair<int, int>>{{1, 2}, {2, 2}});
+  REQUIRE_THROWS_WITH(walk(3, 3), refusal(packed, 3));
+  CHECK(seen.empty());
+
+  for (const char *const suffix : {"gz", "bz2", "xz"}) {
+    const std::string path = (dir / "run.lammpstrj.").string() + suffix;
+    INFO(path);
+    chemfiles::Frame frame;
+    frame.set_cell(
+        chemfiles::UnitCell(chemfiles::Vector3D(20, 22, 24), chemfiles::Vector3D(90, 90, 70)));
+    frame.add_atom(chemfiles::Atom("O", "1"), chemfiles::Vector3D(1, 2, 3));
+    chemfiles::Trajectory(path, 'w').write(frame);
+    REQUIRE_THROWS_WITH(sinp::openFrame(path, 1, -1), refusal(path, 1));
+  }
+  sinp::dropLammpsDumpIndex(plain);
+  fs::remove_all(dir);
+}
+
 TEST_CASE("a dcd uses the sibling pdb names", "[chemfiles]") {
   const auto root = dseams_test::freshDir();
   const auto dcd = root / "dseams_chem_names.dcd";

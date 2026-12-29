@@ -617,16 +617,18 @@ private:
   std::string error_;
 };
 
+// Whether a path names a compressed LAMMPS dump, such as run.lammpstrj.gz.
+bool isPackedDump(const std::string &filename) {
+  const bool packed = extensionIs(filename, "gz") || extensionIs(filename, "bz2") ||
+                      extensionIs(filename, "xz");
+  return packed && extensionIs(filename.substr(0, filename.find_last_of('.')), "lammpstrj");
+}
+
 // Whether chemfiles reads a file as one of LAMMPS, a dump or a data file. The
-// types of the atoms are free numbers there. A dump may be a compressed one.
+// types of the atoms are free numbers there.
 bool isLammpsFile(const std::string &filename) {
-  std::string name = filename;
-  for (const char *const packed : {"gz", "bz2", "xz"}) {
-    if (extensionIs(filename, packed)) {
-      name.resize(name.size() - std::char_traits<char>::length(packed) - 1);
-    }
-  }
-  return extensionIs(name, "lammpstrj") || forcedFormat(filename) == "LAMMPS Data";
+  return extensionIs(filename, "lammpstrj") || isPackedDump(filename) ||
+         forcedFormat(filename) == "LAMMPS Data";
 }
 
 } // namespace
@@ -666,7 +668,8 @@ struct ChemVisit {
   const sinp::ChemfilesRead *request;
   molSys::PointCloud<molSys::Point<double>, double> *cloud;
   bool lammps;         // isLammpsFile
-  std::string refused; // why the guess gives no one species
+  bool packed;         // isPackedDump
+  std::string refused; // why the frame gives no cloud
 };
 
 int visitChemFrame(const chemfiles::Frame &frame, const std::size_t *ids,
@@ -674,6 +677,13 @@ int visitChemFrame(const chemfiles::Frame &frame, const std::size_t *ids,
   auto *ctx = static_cast<ChemVisit *>(user);
   const sinp::ChemfilesRead &request = *ctx->request;
   auto &yCloud = *ctx->cloud;
+  // chemfiles takes the bound spans of a tilted dump for the edges of its cell,
+  // and scaled coordinates for fractions of them. The dump reader takes the
+  // edges from the text, but only of a file that is not compressed.
+  if (ctx->packed && frame.cell().shape() == chemfiles::UnitCell::TRICLINIC) {
+    ctx->refused = "its cell is tilted; decompress the file";
+    return 0;
+  }
   applyCell(yCloud, frame.cell());
     const auto &topology = frame.topology();
     const auto positions = frame.positions();
@@ -805,7 +815,7 @@ sinp::readChemfiles(std::string filename,
       framePastEnd = true;
       return yCloud;
     }
-    ChemVisit ctx{&request, &yCloud, isLammpsFile(filename), {}};
+    ChemVisit ctx{&request, &yCloud, isLammpsFile(filename), isPackedDump(filename), {}};
     rc = reader.visit(step, request.selection, visitChemFrame, &ctx);
     if (!ctx.refused.empty()) {
       throw std::runtime_error(unreadFrame(request.frame, filename, ctx.refused));
@@ -842,8 +852,11 @@ void sinp::forEachChemfilesStep(
     while (rc == 0 && step < end) {
       request.frame = static_cast<int>(step) + 1;
       molSys::PointCloud<molSys::Point<double>, double> cloud;
-      ChemVisit ctx{&request, &cloud, isLammpsFile(filename), {}};
+      ChemVisit ctx{&request, &cloud, isLammpsFile(filename), isPackedDump(filename), {}};
       rc = reader.visit(step, "", visitChemFrame, &ctx);
+      if (!ctx.refused.empty()) {
+        throw std::runtime_error(unreadFrame(request.frame, filename, ctx.refused));
+      }
       if (rc == 0) {
         fn(request.frame, cloud);
         ++step;

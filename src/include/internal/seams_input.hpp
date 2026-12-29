@@ -184,6 +184,11 @@ struct ChemfilesRead {
   ChemfilesLoadOptions load;
 };
 
+//! One step of a file that chemfiles can open. A step past the end or one that
+//! chemfiles cannot read gives an empty cloud. A step whose guessed oxygens have
+//! several types throws a std::runtime_error, and so does one of a compressed
+//! LAMMPS dump (run.lammpstrj.gz) with a tilted cell: chemfiles takes the bound
+//! spans for the edges of such a cell, and only the text of a dump can tell them.
 molSys::PointCloud<molSys::Point<double>, double>
 readChemfiles(std::string filename,
               molSys::PointCloud<molSys::Point<double>, double> &yCloud,
@@ -200,8 +205,8 @@ readChemfiles(std::string filename, int targetFrame,
 //! Each cloud matches readChemfiles(filename, frame, cloud, typeFilter).
 //! A file or a first step chemfiles cannot read gives one empty cloud at frame
 //! first. A later step it cannot read ends the walk with a std::runtime_error
-//! that names the frame. An exception of fn ends the walk and goes to the
-//! caller.
+//! that names the frame, and so does any step that readChemfiles throws for. An
+//! exception of fn ends the walk and goes to the caller.
 void forEachChemfilesStep(
     const std::string &filename, int first, int last, int typeFilter,
     const ChemfilesLoadOptions &options,
@@ -228,7 +233,7 @@ bool forEachChemfilesFrame(
 //! CLI: negative keeps every atom, positive keeps one species, zero
 //! guesses oxygen (readDefaultOxygen for a LAMMPS dump). A CON frame that is
 //! not in the file, or that cannot be read, throws std::runtime_error with the
-//! reason.
+//! reason, and so does a frame of a compressed LAMMPS dump with a tilted cell.
 molSys::PointCloud<molSys::Point<double>, double>
 openFrame(const std::string &filename, int frame, int typeI,
           const std::string &selection = {},

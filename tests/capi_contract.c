@@ -590,6 +590,29 @@ static void oxygen_names_contract(seams_system *sys, const char *root) {
   }
 }
 
+/* Three frames of a compressed dump. The cell of the third is tilted. */
+static void packed_dump_contract(seams_system *sys, const char *root) {
+#ifdef SEAMS_HAS_CHEMFILES
+  const char *fn = "seams_system_read";
+  char path[4096];
+  char wanted[4300];
+  snprintf(path, sizeof path, "%s/tests/fixtures/packed_cells.lammpstrj.gz", root);
+  snprintf(wanted, sizeof wanted,
+           "cannot read frame 3 of %s: its cell is tilted; decompress the file", path);
+  size_t nframes = 0;
+  expect(seams_path_nframes(path, &nframes), SEAMS_OK, "seams_path_nframes", "a compressed dump");
+  truth(nframes == 3, "seams_path_nframes", "the frames of a compressed dump");
+  expect(seams_system_read(sys, path, 2, -1), SEAMS_OK, fn, "a compressed dump");
+  truth(seams_system_count(sys) == 2, fn, "the atoms of a compressed dump");
+  expect(seams_system_read(sys, path, 3, -1), SEAMS_ERR_ARG, fn, "a tilted compressed dump");
+  truth(strcmp(seams_last_error_message(), wanted) == 0, fn, "the message asks for plain text");
+  truth(seams_system_count(sys) == 2, fn, "a refused frame keeps the last one");
+#else
+  (void)sys;
+  (void)root;
+#endif
+}
+
 static void read_contract(const char *root) {
   char path[4096];
   snprintf(path, sizeof path, "%s/input/traj/agi_water_tiny.lammpstrj", root);
@@ -628,6 +651,7 @@ static void read_contract(const char *root) {
   broken_frame_contract(sys, root);
   chemfiles_formats_contract(sys, root);
   oxygen_names_contract(sys, root);
+  packed_dump_contract(sys, root);
   seams_system_destroy(sys);
 }
 

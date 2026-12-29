@@ -202,6 +202,14 @@ option, and ~PointCloud.boxEdges~ holds the edges of a tilted cell. A
 frame is refused when its edges are no right-handed cell, or when it
 gives scaled and unscaled coordinates in such a box.
 
+~sinp::openFrame~, the C API and the language interface read a compressed
+dump (~run.lammpstrj.gz~, ~.bz2~ or ~.xz~) through chemfiles, without the
+rules above. Its atom IDs must be 1 to N. The coordinates are ~xu~ /
+~yu~ / ~zu~ if present, the image flags ~ix iy iz~ unwrap ~x y z~, and
+~PointCloud.boxLow~ is zero. chemfiles takes the bound spans of a tilted
+cell for its edges, so a frame with such a cell is refused:
+~its cell is tilted; decompress the file~.
+
 ~gen::formatDumpBox~ prints the spans and, when present, the tilt.
 Dump writers emit ~ITEM: BOX BOUNDS xy xz yz pp pp pp~ and a third
 field on each bound line when the cloud carries tilt.
@@ -350,7 +358,8 @@ chemfiles opens with zero steps throws
 ~std::runtime_error("XYZ read failed: the file has no frames")~.
 ~sinp::forEachChemfilesStep~ hands the caller's function one empty
 cloud when the file or the first requested frame cannot be read, and
-throws ~cannot read frame N of PATH: REASON~ for a later one. An
+throws ~cannot read frame N of PATH: REASON~ for a later one. Both
+throw it for a tilted cell in a compressed LAMMPS dump. An
 exception of the caller's function ends the walk and reaches the
 caller.
 
