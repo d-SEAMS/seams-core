@@ -186,7 +186,15 @@ Cloud load(const std::string &path, int frame, int typeI,
   Cloud cloud;
   const auto ext = path.substr(path.find_last_of('.') + 1);
   if (ext == "xyz") {
-    return sinp::readXYZ(path);
+    // The reader takes the first frame of a file and knows no other.
+    Cloud first = sinp::readXYZ(path);
+    if (frame == 1) {
+      return first;
+    }
+    std::cerr << "seams reads the first frame of an XYZ file, not frame " << frame
+              << " of " << path << "\n";
+    cloud.currentFrame = frame;
+    return cloud;
   }
   if (ext == "con") {
 #ifdef SEAMS_HAS_READCON

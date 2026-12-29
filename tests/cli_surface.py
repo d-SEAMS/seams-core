@@ -363,6 +363,30 @@ def surface(work):
     if whole.returncode != 0 or whole.stdout.count("nop 6 ") != count:
         sys.stderr.write("every atom of a range\n" + whole.stdout + whole.stderr)
         return 1
+    # seams reads the first frame of an XYZ file. Any other one is empty, like a
+    # frame that a dump does not have.
+    pair = os.path.join(work, "pair.xyz")
+    with open(pair, "w", encoding="ascii") as handle:
+        for edge in (9, 8):
+            handle.write(f'1\nLattice="{edge} 0 0 0 {edge} 0 0 0 {edge}"\nO 1 2 3\n')
+    for number in (1, 2, 3, 0):
+        there = number == 1
+        line = "nop 1 frame 1 box 9 9 9\n" if there else f"nop 0 frame {number} box \n"
+        lost = f"input frame {number} contains no atoms\n"
+        plain = run(seams, ["--frame", str(number), "read", pair])
+        strict = run(seams, ["--strict-input", "--frame", str(number), "read", pair])
+        if (plain.returncode != 0 or plain.stdout != line
+                or (f"not frame {number} of {pair}" in plain.stderr) == there
+                or strict.returncode != (0 if there else 2)
+                or strict.stdout != (line if there else lost)):
+            sys.stderr.write(
+                f"frame {number} of an XYZ file\n" + plain.stdout + plain.stderr
+                + strict.stdout + strict.stderr)
+            return 1
+    missing_xyz = run(seams, ["--frame", "2", "read", os.path.join(work, "nowhere.xyz")])
+    if missing_xyz.returncode != 2 or missing_xyz.stdout:
+        sys.stderr.write("missing XYZ file\n" + missing_xyz.stdout + missing_xyz.stderr)
+        return 1
     # A range may end far behind the last frame, up to the largest number. What
     # it keeps follows the frames of the file.
     near = _peak(seams, ["--frame", "1", "--last", "2", "read", ice])

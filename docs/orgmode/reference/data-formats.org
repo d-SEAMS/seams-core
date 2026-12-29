@@ -77,11 +77,11 @@ build without chemfiles throws ~chemfiles is not in this build~.
 ~sinp::nLammpsFrames~ is ~0~ when the file cannot be read.
 ~sinp::forEachLammpsFrame~ is a no-op when that count is ~0~, or
 when ~first > last~. The CLI prints the frames it ran, in the
-requested order. XYZ is one frame: a range that starts after frame 1
-prints nothing. chemfiles and readcon walk in order on one open
-file. An empty first requested frame makes the CLI throw
-~cannot read PATH~. A later frame past the end, or one without atoms,
-stops the walk. A later frame that cannot be read makes the CLI exit 2
+requested order. XYZ is one frame: any other one is empty, and a range
+that starts after frame 1 prints nothing. chemfiles and readcon walk in
+order on one open file. An empty first requested frame makes the CLI
+throw ~cannot read PATH~. A later frame past the end, or one without
+atoms, stops the walk. A later frame that cannot be read makes the CLI exit 2
 with ~cannot read frame N of PATH: REASON~; the frames before it are
 printed. A LAMMPS dump range prints the frames behind a broken one as
 well, then the reason, and exits 2.
@@ -322,7 +322,8 @@ cell should use a LAMMPS dump or a ~Lattice=~ line.
 
 Each data line is ~symbol x y z~, or three numbers and no symbol.
 ~atomID~ and ~molID~ are the 1-based line order. The reader stops at
-the declared count. A header that is not an atom count throws
+the declared count, so a file of several frames gives its first one. A
+header that is not an atom count throws
 ~std::runtime_error("XYZ header is not an atom count.")~. A short
 frame throws ~std::runtime_error~ naming the expected and actual
 counts. A coordinate that is not a number throws

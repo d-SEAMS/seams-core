@@ -508,7 +508,8 @@ A range (~--last~ > ~--frame~) dispatches by suffix. LAMMPS dumps use
 ~sinp::forEachLammpsFrame~, with one handle per OpenMP worker and
 deterministic output order. A dump frame that cannot be read is left
 out: the CLI prints the others, then the reason on standard error, and
-exits 2. XYZ is a single-frame input and emits frame 1 at most.
+exits 2. XYZ is a single-frame input and emits frame 1 at most. Any
+other ~--frame~ is empty, like a frame that a dump does not have.
 Chemfiles and readcon inputs are read serially until the requested
 range or the first missing frame. The first requested frame of a
 ~.pdb~, ~.gro~, ~.dcd~, or ~.con~ range is an error when it is empty,
