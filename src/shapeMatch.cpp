@@ -127,10 +127,11 @@ bool match::matchPrism(
   basal2Set =
       pntToPnt::fillPointSetPrismRing(yCloud, matchedBasal2, startingIndex);
   // Use Horn's algorithm to calculate the absolute orientation and RMSD etc.
-  absor::hornAbsOrientation(refPoints, basal1Set, quat1, rmsd1, rmsdList1,
-                            scale1); // basal1
-  absor::hornAbsOrientation(refPoints, basal2Set, quat2, rmsd2, rmsdList2,
-                            scale2); // basal2
+  // The atoms of a ring that it cannot align keep the RMSD they have.
+  const bool aligned1 = absor::hornAbsOrientation(refPoints, basal1Set, quat1, rmsd1,
+                                                  rmsdList1, scale1) == 0; // basal1
+  const bool aligned2 = absor::hornAbsOrientation(refPoints, basal2Set, quat2, rmsd2,
+                                                  rmsdList2, scale2) == 0; // basal2
   // // ------------
   // // Update the per-atom RMSD for each particle
   // // Basal1
@@ -143,9 +144,13 @@ bool match::matchPrism(
   // ------------
   // Update the RMSD (obtained for each ring) for each particle
   // Basal1
-  match::updateRMSDRing(matchedBasal1, startingIndex, rmsd1, rmsdPerAtom);
+  if (aligned1) {
+    match::updateRMSDRing(matchedBasal1, startingIndex, rmsd1, rmsdPerAtom);
+  }
   // Basal2
-  match::updateRMSDRing(matchedBasal2, startingIndex, rmsd2, rmsdPerAtom);
+  if (aligned2) {
+    match::updateRMSDRing(matchedBasal2, startingIndex, rmsd2, rmsdPerAtom);
+  }
   // ------------
 
   return true;
@@ -213,10 +218,11 @@ bool match::matchUntetheredPrism(
   basal2Set =
       pntToPnt::fillPointSetPrismRing(yCloud, matchedBasal2, startingIndex);
   // Use Horn's algorithm to calculate the absolute orientation and RMSD etc.
-  absor::hornAbsOrientation(refPoints, basal1Set, quat1, rmsd1, rmsdList1,
-                            scale1); // basal1
-  absor::hornAbsOrientation(refPoints, basal2Set, quat2, rmsd2, rmsdList2,
-                            scale2); // basal2
+  // The atoms of a ring that it cannot align keep the RMSD they have.
+  const bool aligned1 = absor::hornAbsOrientation(refPoints, basal1Set, quat1, rmsd1,
+                                                  rmsdList1, scale1) == 0; // basal1
+  const bool aligned2 = absor::hornAbsOrientation(refPoints, basal2Set, quat2, rmsd2,
+                                                  rmsdList2, scale2) == 0; // basal2
   // // Calculate the angular distance between basal1 and basal2
   // angDist = gen::angDistDegQuaternions(quat1, quat2);
   // // Check if the shapes are aligned
@@ -226,9 +232,13 @@ bool match::matchUntetheredPrism(
   // ------------
   // Update the RMSD (obtained for each ring) for each particle
   // Basal1
-  match::updateRMSDRing(matchedBasal1, startingIndex, rmsd1, rmsdPerAtom);
+  if (aligned1) {
+    match::updateRMSDRing(matchedBasal1, startingIndex, rmsd1, rmsdPerAtom);
+  }
   // Basal2
-  match::updateRMSDRing(matchedBasal2, startingIndex, rmsd2, rmsdPerAtom);
+  if (aligned2) {
+    match::updateRMSDRing(matchedBasal2, startingIndex, rmsd2, rmsdPerAtom);
+  }
   // ------------
 
   return true;
@@ -321,11 +331,11 @@ bool match::matchPrismBlock(
       nop, dim); // eigen matrix for the reference prism block
   Eigen::MatrixXd targetPrismBlock(
       nop, dim);     // eigen matrix for the target prism block
-  int startingIndex; // Index from which the basal rings will be ordered
-                     // (permutations)
+  int startingIndex = 0; // Index from which the basal rings will be ordered
+                         // (permutations)
   // variables for shape-matching
   std::vector<double> quat;     // Quaternion for the rotation
-  double rmsd;                  // RMSD value for the entire shape
+  double rmsd = 0.0;            // RMSD value for the entire shape
   std::vector<double> rmsdList; // RMSD value for each point
   double scale;                 // Scale factor
   // ----------------------------------------------------
@@ -347,11 +357,13 @@ bool match::matchPrismBlock(
     // Fill up the point set for the target prism block
     targetPrismBlock =
         pntToPnt::fillPointSetPrismBlock(yCloud, basal1, basal2, 0);
-    // Shape-matching
-    absor::hornAbsOrientation(refPrismBlock, targetPrismBlock, quat, rmsd,
-                              rmsdList,
-                              scale); // basal2
-  }                                    // even or if there are 3 nodes
+    // Shape-matching. A pair that Horn cannot align is no prism block; the
+    // negative RMSD it carries would pass the criterion below.
+    if (absor::hornAbsOrientation(refPrismBlock, targetPrismBlock, quat, rmsd,
+                                  rmsdList, scale) != 0) {
+      return false;
+    }
+  } // even or if there are 3 nodes
   else {
     // Define the vector, RMSD etc:
     std::vector<double> currentQuat; // quaternion rotation
@@ -359,6 +371,7 @@ bool match::matchPrismBlock(
     std::vector<double>
         currentRmsdList; // List of RMSD per atom in the order fed in
     double currentScale;
+    bool aligned = false; // Whether Horn has solved a permutation so far
     // Loop through all possible startingIndex
     for (int i = 0; i < ringSize; i++) {
       //
@@ -374,28 +387,20 @@ bool match::matchPrismBlock(
                                     currentScale) != 0) {
         continue;
       }
-      // Comparison to get the least RMSD for the correct mapping
-      if (i == 0) {
-        // Init
+      // The least RMSD belongs to the correct mapping
+      if (!aligned || currentRmsd < rmsd) {
         quat = currentQuat;
         rmsd = currentRmsd;
         rmsdList = currentRmsdList;
         scale = currentScale;
         startingIndex = i;
-      } // init
-      else {
-        // Check to see if the calculated RMSD is less than the RMSD already
-        // saved
-        if (currentRmsd < rmsd) {
-          quat = currentQuat;
-          rmsd = currentRmsd;
-          rmsdList = currentRmsdList;
-          scale = currentScale;
-          startingIndex = i;
-        } // end of check to see if the current RMSD is smaller
-      }   // end of comparison and filling
-    }     // end of loop through startingIndex
-  }       // ringSize is odd, so every point must be tried
+        aligned = true;
+      } // end of comparison and filling
+    }   // end of loop through startingIndex
+    if (!aligned) {
+      return false;
+    }
+  } // ringSize is odd, so every point must be tried
 
   // Update the index from which matching is started
   beginIndex = startingIndex;

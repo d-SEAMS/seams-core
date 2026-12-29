@@ -52,7 +52,9 @@ bool matchUntetheredPrism(
     std::vector<double> &rmsdPerAtom);
 
 //! Shape-matching for a pair of polygon basal rings, comparing with a complete
-//! prism block. Returns true if the pair of basal rings form a prism block.
+//! prism block. Returns true if the pair of basal rings form a prism block. A
+//! pair that cannot be aligned with the block, for example because refPoints
+//! holds a coordinate that is not a number, is no match.
 bool matchPrismBlock(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                      const std::vector<std::vector<int>> &nList,
                      const Eigen::MatrixXd &refPoints, std::vector<int> &basal1,
