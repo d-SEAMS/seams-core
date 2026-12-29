@@ -78,6 +78,7 @@ in the table the calling thread works alone, and from it on a team runs:
 | \(q_4\), \(q_6\) and CHILL+ in one pass | 768 pairs (~fp64~; 140 ice atoms at 3.5 Å), 384 (~dot2~, ~repro~), 192 (~ozaki-i~, ~ozaki-ii~) |
 | Published CHILL and CHILL+ within a cutoff | 256 atoms in every arithmetic |
 | Primitive rings | 160 atoms with neighbours; any size when an atom has over 16 neighbours |
+| Radical Voronoi cells | 16 sites |
 
 The pairs of a cutoff are counted as if the atoms were spread evenly
 over the cell.
