@@ -1,6 +1,8 @@
 // Copyright (c) d-SEAMS developers
 #include "fresh_temp.hpp"
 #include "open_files.hpp"
+#include "same_cloud.hpp"
+#include "settled_files.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -8,6 +10,9 @@
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
 #include <seams_input.hpp>
+#ifdef SEAMS_HAS_READCON
+#include <readcon-core.hpp>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -1096,6 +1101,354 @@ TEST_CASE("a con file that cannot be counted says why", "[seams_input]") {
   const std::string absent = path + ".absent.con";
   REQUIRE_THROWS_WITH(sinp::nConFrames(absent),
                       Catch::Matchers::StartsWith("cannot read frame 1 of " + absent + ": "));
+}
+
+namespace {
+
+using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
+using dseams_test::mapsOf;
+using dseams_test::sameCloud;
+using dseams_test::settledFiles;
+
+// A CON file with these frames, all of the same size. With 100 atoms in each it
+// takes 16 of them to 64 KiB, from where on readcon maps a file.
+std::string conFile(const fs::path &path, int first, int frames, int atoms) {
+  std::string text;
+  for (int frame = first; frame < first + frames; ++frame) {
+    text += namedConFrame(frame, atoms);
+  }
+  writeText(path, text);
+  return path.string();
+}
+
+// Whether this process has a CON file mapped so many times. A readcon with a pool
+// of threads leaves none, and not every system tells.
+bool mapped(const std::string &path, int times) {
+  const int maps = mapsOf(path);
+  return maps < 0 || maps == (readcon::rkr_has_parallel_support() == 0 ? times : 0);
+}
+
+// A frame, or the message without the name of the file.
+struct Opened {
+  Cloud cloud;
+  std::string message;
+};
+
+Opened opened(const std::string &path, int frame) {
+  Opened out;
+  try {
+    out.cloud = sinp::openFrame(path, frame, -1);
+  } catch (const std::runtime_error &e) {
+    out.message = e.what();
+    if (const auto at = out.message.find(path); at != std::string::npos) {
+      out.message.replace(at, path.size(), "FILE");
+    }
+  }
+  return out;
+}
+
+std::string swapped(std::string text, const std::string &from, const std::string &to) {
+  return text.replace(text.find(from), from.size(), to);
+}
+
+} // namespace
+
+TEST_CASE("a con frame is the same whichever way its file is read", "[seams_input]") {
+  constexpr int kFrames = 40;
+  constexpr int kAtoms = 100;
+  const std::string next = namedConFrame(41, kAtoms);
+  const std::string last = namedConFrame(42, kAtoms);
+  const std::string forces = namedConFrame(41, kAtoms, {"Forces"});
+  const std::string both = namedConFrame(41, kAtoms, {"Velocities", "Forces"});
+  std::string returns;
+  for (const char letter : next) {
+    returns += letter == '\n' ? "\r\n" : std::string(1, letter);
+  }
+  const auto persistent = [](const std::string &text) {
+    return swapped(text, "}", ",\"ids_persistent\":true}");
+  };
+  // What stands behind the first frames, and what the next three are: a frame
+  // (f), the end of the file (e) or damaged (r)
+  struct Tail {
+    const char *name;
+    std::string text;
+    const char *kinds;
+  };
+  const std::vector<Tail> tails = {
+      {"nothing", "", "eee"},
+      {"a blank line", "\n", "eee"},
+      {"two frames, the first with forces", forces + last, "ffe"},
+      {"two frames, the first with velocities and forces", both + last, "ffe"},
+      {"a last line that does not end", next.substr(0, next.size() - 1), "fee"},
+      {"blank lines behind a frame", next + "\n\n\n", "fee"},
+      {"a blank line behind forces", forces + "\n", "fee"},
+      {"blank lines behind forces", forces + "\n\n\n", "fee"},
+      {"a coordinate that is no number", swapped(next, "   50.0000", "       two") + last, "rfe"},
+      {"a frame that is still being written", next.substr(0, 2000), "rrr"},
+      {"a header without its count", swapped(next, "\n100\n", "\nmany\n") + last, "rrr"},
+      {"carriage returns", returns + last, "ffe"},
+      {"atom IDs that do not persist as they say",
+       persistent(next) + persistent(swapped(last, " 298\n", " 299\n")), "ffe"}};
+  std::size_t whole = 0;
+  for (const Tail &tail : tails) {
+    INFO(tail.name);
+    const auto dir = dseams_test::freshDir();
+    const std::string path = conFile(dir / "frames.con", 1, kFrames, kAtoms);
+    std::ofstream(path, std::ios::binary | std::ios::app) << tail.text;
+    settledFiles({path});
+    // An iterator passes more text here than the file holds, so readcon looks up
+    // the frames for the next read.
+    REQUIRE(isNamedFrame(sinp::openFrame(path, kFrames, -1), kFrames, kAtoms));
+    REQUIRE(mapped(path, 0));
+    std::string kinds;
+    for (const int frame : {1, 41, 42, 43, 44, 2, kFrames}) {
+      INFO("frame " << frame);
+      const Opened got = opened(path, frame);
+      // The first read of a file is that of an iterator.
+      const std::string copy = (dir / "copy.con").string();
+      fs::copy_file(path, copy);
+      const Opened want = opened(copy, frame);
+      fs::remove(copy);
+      CHECK(got.message == want.message);
+      CHECK(sameCloud(got.cloud, want.cloud));
+      if (frame <= kFrames) {
+        CHECK(isNamedFrame(got.cloud, frame, kAtoms));
+      } else if (frame <= kFrames + 3) {
+        const bool past = got.message.find("past the last frame") != std::string::npos;
+        kinds += got.cloud.nop == kAtoms ? 'f' : past ? 'e' : 'r';
+      }
+    }
+    CHECK(kinds == tail.kinds);
+    // readcon refuses some of them as a whole.
+    bool takes = true;
+    try {
+      const readcon::Trajectory frames(path, false);
+      takes = frames.size() >= static_cast<std::size_t>(kFrames);
+    } catch (const std::runtime_error &) {
+      takes = false;
+    }
+    CHECK(mapped(path, takes ? 1 : 0));
+    whole += takes ? 1 : 0;
+    fs::remove_all(dir);
+  }
+  REQUIRE(whole > 0);
+  REQUIRE(whole < tails.size());
+}
+
+TEST_CASE("a con frame read by number costs no pass over the file", "[seams_input]") {
+  const auto dir = dseams_test::freshDir();
+  // readcon reads a file of this size, and the bytes show.
+  const std::string small = conFile(dir / "small.con", 1, 40, 20);
+  const auto size = static_cast<long long>(fs::file_size(small));
+  REQUIRE(size < 65536);
+  settledFiles({small});
+  const long long before = bytesRead();
+  for (int k = 0; k < 50; ++k) {
+    const int frame = 1 + (7 + 17 * k) % 40;
+    REQUIRE(isNamedFrame(sinp::openFrame(small, frame, -1), frame, 20));
+  }
+  if (before >= 0 && readcon::rkr_has_parallel_support() == 0) {
+    CHECK(bytesRead() - before < 5 * size);
+  }
+
+  // Of a larger one the map shows. The first frames cost no pass over a long
+  // file, so none stays there.
+  const std::string large = conFile(dir / "large.con", 1, 400, 100);
+  settledFiles({large});
+  for (int frame = 1; frame <= 10; ++frame) {
+    REQUIRE(isNamedFrame(sinp::openFrame(large, frame, -1), frame, 100));
+    REQUIRE(mapped(large, 0));
+  }
+  REQUIRE(isNamedFrame(sinp::openFrame(large, 400, -1), 400, 100));
+  for (int k = 0; k < 50; ++k) {
+    const int frame = 1 + (97 + 173 * k) % 400;
+    REQUIRE(isNamedFrame(sinp::openFrame(large, frame, -1), frame, 100));
+    // A second opening would leave a second map.
+    REQUIRE(mapped(large, 1));
+  }
+  // readcon can write the places it found into a file beside the frames.
+  CHECK_FALSE(fs::exists(large + ".rcidx"));
+  CHECK_FALSE(fs::exists(small + ".rcidx"));
+
+  // A read behind the end passes every frame.
+  const std::string ended = conFile(dir / "ended.con", 1, 40, 100);
+  settledFiles({ended});
+  REQUIRE(opened(ended, 99).message == "frame 99 is past the last frame in this file");
+  REQUIRE(isNamedFrame(sinp::openFrame(ended, 3, -1), 3, 100));
+  REQUIRE(mapped(ended, 1));
+
+  // readcon refuses a file as a whole when its last frame is cut. That costs one
+  // pass, and each frame is found by its own.
+  const std::string cut = conFile(dir / "cut.con", 1, 40, 20);
+  fs::resize_file(cut, fs::file_size(cut) - 100);
+  settledFiles({cut});
+  const long long others = bytesRead();
+  for (int k = 0; k < 50; ++k) {
+    const int frame = 1 + (7 + 17 * k) % 39;
+    REQUIRE(isNamedFrame(sinp::openFrame(cut, frame, -1), frame, 20));
+  }
+  if (others >= 0) {
+    CHECK(bytesRead() - others < 55 * size);
+  }
+  fs::remove_all(dir);
+}
+
+TEST_CASE("a con file that changes on disk is opened anew", "[seams_input]") {
+  constexpr int kFrames = 20;
+  constexpr int kAtoms = 100;
+  const auto dir = dseams_test::freshDir();
+  const fs::path file = dir / "frames.con";
+  const std::string path = file.string();
+  const auto holds = [&](int first, int frames) {
+    bool right = true;
+    for (int k = 0; k < frames; ++k) {
+      right = isNamedFrame(opened(path, k + 1).cloud, first + k, kAtoms) && right;
+    }
+    const std::string past = std::to_string(frames + 1);
+    return opened(path, frames + 1).message ==
+               "frame " + past + " is past the last frame in this file" &&
+           right;
+  };
+  // The file has these frames, and one reader waits with it.
+  const auto waits = [&](int first) {
+    settledFiles({path});
+    return holds(first, kFrames) && mapped(path, 1);
+  };
+
+  conFile(file, 100, kFrames, kAtoms);
+  REQUIRE(waits(100));
+  const auto size = fs::file_size(file);
+  const auto time = fs::last_write_time(file);
+  conFile(file, 200, kFrames, kAtoms);
+  fs::last_write_time(file, time);
+  REQUIRE(fs::file_size(file) == size);
+  REQUIRE(holds(200, kFrames));
+
+  REQUIRE(waits(200));
+  conFile(dir / "next.con", 300, kFrames, kAtoms);
+  fs::last_write_time(dir / "next.con", time);
+  fs::rename(dir / "next.con", file);
+  REQUIRE(holds(300, kFrames));
+
+  REQUIRE(waits(300));
+  std::ofstream(file, std::ios::binary | std::ios::app) << namedConFrame(320, kAtoms);
+  REQUIRE(holds(300, kFrames + 1));
+
+  settledFiles({path});
+  REQUIRE(holds(300, kFrames + 1));
+  REQUIRE(mapped(path, 1));
+  fs::resize_file(file, namedConFrame(300, kAtoms).size());
+  REQUIRE(holds(300, 1));
+
+  conFile(file, 400, kFrames, kAtoms);
+  REQUIRE(waits(400));
+  fs::remove(file);
+  REQUIRE(opened(path, 1).message.starts_with("cannot read frame 1 of FILE: "));
+  REQUIRE(mapped(path, 0));
+
+  // Two versions that follow each other at once can have the same stamp.
+  int stale = 0;
+  for (int k = 0; k < 50; ++k) {
+    const int first = k % 2 == 0 ? 500 : 600;
+    conFile(file, first, kFrames, kAtoms);
+    stale += holds(first, kFrames) ? 0 : 1;
+  }
+  REQUIRE(stale == 0);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("forked readers of a con file get the frames they ask for", "[seams_input]") {
+  constexpr int kFrames = 60;
+  constexpr int kAtoms = 100;
+  const auto dir = dseams_test::freshDir();
+  const std::string path = conFile(dir / "frames.con", 1, kFrames, kAtoms);
+  settledFiles({path});
+  const auto wrongReads = [&](int first) {
+    int wrong = 0;
+    for (int k = 0; k < 200; ++k) {
+      const int frame = 1 + (first + 37 * k) % kFrames;
+      wrong += isNamedFrame(sinp::openFrame(path, frame, -1), frame, kAtoms) ? 0 : 1;
+    }
+    return wrong;
+  };
+  REQUIRE(wrongReads(0) == 0);
+  REQUIRE(mapped(path, 1));
+  std::vector<pid_t> children;
+  for (int child = 1; child <= 4; ++child) {
+    const pid_t pid = ::fork();
+    REQUIRE(pid >= 0);
+    if (pid == 0) {
+      // A child that waits for a thread or a lock of its parent ends by the signal.
+      ::alarm(60);
+      int wrong = 255;
+      try {
+        wrong = mapped(path, 0) ? 0 : 1;
+        wrong += wrongReads(11 * child);
+        wrong = std::min(wrong + (mapped(path, 1) ? 0 : 1), 100);
+      } catch (...) {
+      }
+      ::_exit(wrong);
+    }
+    children.push_back(pid);
+  }
+  // The parent closed its reader before the first of them.
+  CHECK(mapped(path, 0));
+  CHECK(wrongReads(5) == 0);
+  for (const pid_t pid : children) {
+    int status = 0;
+    REQUIRE(::waitpid(pid, &status, 0) == pid);
+    REQUIRE(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == 0);
+  }
+  fs::remove_all(dir);
+}
+
+TEST_CASE("threads read frames of one con file side by side", "[seams_input]") {
+  constexpr int kFrames = 60;
+  constexpr int kAtoms = 100;
+  const auto dir = dseams_test::freshDir();
+  const std::string path = conFile(dir / "frames.con", 1, kFrames, kAtoms);
+  settledFiles({path});
+  std::atomic<int> wrong{0};
+  std::vector<std::thread> team;
+  for (int t = 0; t < 4; ++t) {
+    team.emplace_back([&, t] {
+      for (int k = 0; k < 2 * kFrames; ++k) {
+        const int frame = 1 + (7 * t + 37 * k) % kFrames;
+        wrong += isNamedFrame(opened(path, frame).cloud, frame, kAtoms) ? 0 : 1;
+      }
+    });
+  }
+  for (std::thread &one : team) {
+    one.join();
+  }
+  CHECK(wrong.load() == 0);
+  CHECK(mapsOf(path) <= static_cast<int>(team.size()));
+  fs::remove_all(dir);
+}
+
+TEST_CASE("a packed con file does not stay unpacked", "[seams_input]") {
+  constexpr int kFrames = 40;
+  constexpr int kAtoms = 100;
+  const auto dir = dseams_test::freshDir();
+  const std::string path = (dir / "packed.con").string();
+  {
+    readcon::ConFrameWriter out(path, readcon::ConFrameWriter::Compression::Gzip);
+    out.extend(readcon::read_all_frames(conFile(dir / "plain.con", 1, kFrames, kAtoms)));
+  }
+  const auto size = static_cast<long long>(fs::file_size(path));
+  REQUIRE(size < static_cast<long long>(fs::file_size(dir / "plain.con")) / 2);
+  settledFiles({path});
+  const long long before = bytesRead();
+  for (int k = 0; k < 50; ++k) {
+    const int frame = 1 + (7 + 17 * k) % kFrames;
+    REQUIRE(isNamedFrame(sinp::openFrame(path, frame, -1), frame, kAtoms));
+  }
+  // Every read unpacks the file again.
+  if (before >= 0) {
+    CHECK(bytesRead() - before > 40 * size);
+  }
+  fs::remove_all(dir);
 }
 
 TEST_CASE("con cells and the corpus errors", "[seams_input]") {

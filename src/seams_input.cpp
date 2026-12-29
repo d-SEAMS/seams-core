@@ -1663,6 +1663,7 @@ molSys::PointCloud<molSys::Point<double>, double> sinp::readLammpsTrjreduced(
 }
 
 #ifdef SEAMS_HAS_READCON
+#include <kept_files.hpp>
 #include <readcon-core.hpp>
 #include <numbers>
 #ifdef SEAMS_HAS_READCON_DB
@@ -1832,6 +1833,88 @@ bool takeConFrame(std::optional<readcon::ConFrameIterator> &frames, const std::s
   }
 }
 
+// A CON file that is read by frame number. An iterator passes every frame before
+// the one asked for. Once the iterators have passed about as much text as the
+// file holds, readcon looks up where each frame begins. That is one more pass,
+// and from then on a read costs its own frame.
+struct ConFile {
+  std::optional<readcon::Trajectory> frames;
+  bool refused = false; // as a whole
+  double passed = 0.0;  // bytes
+};
+
+// One read of one frame. The file waits for the next one (kept_files.hpp).
+class ConReader {
+public:
+  explicit ConReader(const std::string &filename)
+      : filename_(filename), sources_(seams::files::settled({filename})),
+        size_(sources_ ? static_cast<double>(sources_->front().stamp.size) : 0.0) {
+    if (std::optional<ConFile> waiting = Waiting::take(sources_)) {
+      file_ = std::move(*waiting);
+    }
+  }
+  ConReader(const ConReader &) = delete;
+  ConReader &operator=(const ConReader &) = delete;
+  ~ConReader() {
+    if (file_.passed > 0.0) {
+      Waiting::give(std::move(sources_), std::move(file_));
+    }
+  }
+
+  // Returns false at the end of the file and throws like takeConFrame.
+  bool read(int frameNo, molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
+    const auto index = static_cast<std::size_t>(frameNo - 1);
+    if (opened()) {
+      if (index >= file_.frames->size()) {
+        return false;
+      }
+      const std::optional<readcon::ConFrame> frame = placed(index);
+      if (frame && cloudFromHandle(frame->get_handle(), frameNo, yCloud)) {
+        return true;
+      }
+      // An iterator reads the frame once more, because it names the line.
+    }
+    std::optional<readcon::ConFrameIterator> frames;
+    const bool found = takeConFrame(frames, filename_, index, frameNo, yCloud);
+    // About 256 bytes for the header of a frame and 64 for each atom.
+    file_.passed += found ? static_cast<double>(index) * (256.0 + 64.0 * yCloud.nop) : size_;
+    return found;
+  }
+
+private:
+  using Waiting = seams::files::Kept<ConFile>;
+
+  // A readcon with a pool of threads would wait for them in a forked child, which
+  // has none, and an unpacked text would stay in memory.
+  bool opened() {
+    if (sources_ && !file_.frames && !file_.refused && file_.passed >= size_) {
+      file_.refused = readcon::rkr_has_parallel_support() != 0 || seams::files::packed(filename_);
+      try {
+        if (!file_.refused) {
+          file_.frames.emplace(filename_, false); // writes no index beside the file
+        }
+      } catch (const std::exception &) {
+        // One frame is damaged. An iterator still gives those before it.
+        file_.refused = true;
+      }
+    }
+    return file_.frames.has_value();
+  }
+
+  std::optional<readcon::ConFrame> placed(std::size_t index) const {
+    try {
+      return file_.frames->at(index);
+    } catch (const std::exception &) {
+      return std::nullopt;
+    }
+  }
+
+  const std::string &filename_;
+  std::optional<std::vector<seams::files::Source>> sources_;
+  const double size_;
+  ConFile file_;
+};
+
 #ifdef SEAMS_HAS_READCON_DB
 // shards.json is the manifest readcon-db's campaign commands write
 // (shard-init, drain, join). The C ABI opens one LMDB env, so a root
@@ -1898,8 +1981,7 @@ bool sinp::loadConFrame(const std::string &filename, int frameNo,
   if (frameNo < 1) {
     return false;
   }
-  std::optional<readcon::ConFrameIterator> frames;
-  return takeConFrame(frames, filename, static_cast<std::size_t>(frameNo - 1), frameNo, yCloud);
+  return ConReader(filename).read(frameNo, yCloud);
 }
 
 int sinp::nConFrames(const std::string &filename) {

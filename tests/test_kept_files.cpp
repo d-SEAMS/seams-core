@@ -339,6 +339,23 @@ TEST_CASE("a fork beside threads that read leaves both sides free", "[kept_files
   fs::remove_all(dir);
 }
 
+TEST_CASE("a packed file is known by its first bytes", "[kept_files]") {
+  const auto dir = dseams_test::freshDir();
+  const auto packed = [&](const std::string &text) {
+    return seams::files::packed(file(dir / "steps", text));
+  };
+  CHECK(packed("\x1f\x8b\x08 gzip"));
+  CHECK(packed("\x1f\x8b"));
+  CHECK(packed("\x28\xb5\x2f\xfd zstd"));
+  // A zstd file can begin with a frame that its readers skip.
+  CHECK(packed("\x5a\x2a\x4d\x18 zstd"));
+  CHECK_FALSE(packed("Random Number Seed\n"));
+  CHECK_FALSE(packed("\x1f"));
+  CHECK_FALSE(packed(""));
+  CHECK_FALSE(seams::files::packed((dir / "absent").string()));
+  fs::remove_all(dir);
+}
+
 TEST_CASE("only a regular file has a stamp", "[kept_files]") {
   const auto dir = dseams_test::freshDir();
   const auto pipe = (dir / "pipe").string();

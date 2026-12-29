@@ -225,7 +225,9 @@ readCon(std::string filename, int targetFrame,
 
 //! Read frame frameNo (1-based) of a .con file into yCloud. Returns false,
 //! with yCloud empty, when the file ends before it. Throws std::runtime_error
-//! with the reason when the file or the frame cannot be read.
+//! with the reason when the file or the frame cannot be read. A file that is
+//! read again and again stays mapped, with the places of its frames, until it
+//! changes.
 bool loadConFrame(const std::string &filename, int frameNo,
                   molSys::PointCloud<molSys::Point<double>, double> &yCloud);
 

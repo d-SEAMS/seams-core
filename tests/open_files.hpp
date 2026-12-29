@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -29,6 +30,25 @@ inline long long bytesRead() {
     }
   }
   return -1;
+}
+
+// How many maps of a file this process has that begin at its first byte, or -1
+// where the system keeps no such list.
+inline int mapsOf(const std::string &path) {
+  std::ifstream maps("/proc/self/maps");
+  if (!maps) {
+    return -1;
+  }
+  const std::string name = " " + std::filesystem::weakly_canonical(path).string();
+  int count = 0;
+  for (std::string line; std::getline(maps, line);) {
+    // The addresses, the rights and the offset, then the device and the path
+    std::string skipped, offset;
+    std::istringstream(line) >> skipped >> skipped >> offset;
+    const bool begins = offset.find_first_not_of('0') == std::string::npos;
+    count += begins && line.find(name) != std::string::npos ? 1 : 0;
+  }
+  return count;
 }
 
 // The descriptors this process holds on a file.

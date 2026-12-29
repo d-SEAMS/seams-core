@@ -18,13 +18,17 @@
 #include "file_stamp.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -107,6 +111,18 @@ inline std::optional<std::vector<Source>> settled(const std::vector<std::string>
     sources.push_back({path, *at});
   }
   return sources;
+}
+
+/** @brief Whether a file holds gzip or zstd data, by its first bytes.
+ *  @details A reader that unpacks its file has the whole text in memory, so it
+ *  does not wait for another read.
+ */
+inline bool packed(const std::string &path) {
+  std::array<char, 4> head{};
+  std::ifstream(path, std::ios::binary).read(head.data(), std::ssize(head));
+  const std::string_view first(head.data(), head.size());
+  return first.starts_with("\x1f\x8b") || first == "\x28\xb5\x2f\xfd" ||
+         first.ends_with("\x2a\x4d\x18");
 }
 
 /** @brief Open readers that wait for the next read of the same files.
