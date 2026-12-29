@@ -1639,7 +1639,13 @@ int cmdPrisms(std::ostream &os, Cloud &cloud, double cutoff, int typeI) {
 int cmdCluster(std::ostream &os, Cloud &cloud, double cutoff, int typeI) {
   const int typ = typeOf(cloud, typeI);
   const auto ids = nneigh::neighListO(cutoff, cloud, typ);
-  const std::vector<bool> mask(static_cast<std::size_t>(std::max(cloud.nop, 0)), true);
+  // An XYZ, CON or chemfiles frame can hold every type of its file. The rows
+  // join atoms of one type, and the subset holds the same atoms.
+  std::vector<bool> mask;
+  mask.reserve(cloud.pts.size());
+  for (const auto &pt : cloud.pts) {
+    mask.push_back(pt.type == typ);
+  }
   const auto domain = clump::largestDomain(cloud, ids, mask);
   os << "nop " << cloud.nop << " largest " << domain.largest << " subset "
      << domain.subset << " percolation " << domain.percolation << "\n";

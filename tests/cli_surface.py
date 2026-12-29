@@ -291,6 +291,20 @@ def surface(work):
                 or joined.stdout != "nop 6 largest 3 subset 6 percolation 0.5\n"):
             sys.stderr.write(f"cluster of the IDs {ids}\n" + joined.stdout + joined.stderr)
             return 1
+    # A frame that holds every type gives the cluster of one of them, the asked
+    # one or that of the first atom.
+    molecules = os.path.join(work, "molecules.xyz")
+    oxygens = "O 5.0 10.0 10.0\nO 7.8 10.0 10.0\n"
+    hydrogens = ("H 5.96 10.0 10.0\nH 4.76 10.93 10.0\n"
+                 "H 8.4 10.76 10.0\nH 8.4 9.24 10.0\n")
+    for atoms, asked in ((oxygens + hydrogens, []), (hydrogens + oxygens, ["--type", "2"])):
+        with open(molecules, "w", encoding="ascii") as handle:
+            handle.write('6\nLattice="20 0 0 0 20 0 0 0 20"\n' + atoms)
+        joined = run(seams, ["cluster", molecules, "--cutoff", "3.5", *asked])
+        if (joined.returncode != 0
+                or joined.stdout != "nop 6 largest 2 subset 2 percolation 1\n"):
+            sys.stderr.write("cluster of one type\n" + joined.stdout + joined.stderr)
+            return 1
     # A range may end far behind the last frame, up to the largest number. What
     # it keeps follows the frames of the file.
     near = _peak(seams, ["--frame", "1", "--last", "2", "read", ice])
