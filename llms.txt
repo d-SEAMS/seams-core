@@ -49,7 +49,7 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 - [Confined ice](https://docs.dseams.info/user/howto/confined-ice.md): Classify ice in a nanotube or a monolayer.
 - [Pore profiles](https://docs.dseams.info/user/howto/pore-profiles.md): Water in a hexagonal COF pore sits in a triclinic cell.
 - [Sheared cells](https://docs.dseams.info/user/howto/sheared-cells.md): You have a triclinic LAMMPS dump and want the engine to use the real cell, not a diagonal of bound spans.
-- [Trajectories, dipoles, and time-correlation functions](https://docs.dseams.info/user/howto/trajectories-and-dynamics.md): Use the Python bindings to read a trajectory and track water hydrogen bonds.
+- [Trajectories, dipoles, and time-correlation functions](https://docs.dseams.info/user/howto/trajectories-and-dynamics.md): Use the Python bindings to read a trajectory, track water hydrogen bonds, and measure diffusion and reorientation.
 - [Engines](https://docs.dseams.info/user/engines.md): Read a trajectory from LAMMPS, GROMACS, OpenMM, or PLUMED, or label the frame inside the run.
 - [Run in situ](https://docs.dseams.info/user/tutorials/insitu-run.md): The recording scores the ice Ih cell: 128 hexagonal labels, 256 six-rings, and mean local q6 0.625855.
 - [LAMMPS](https://docs.dseams.info/user/howto/engine-lammps.md): Build run_hook against conda-forge LAMMPS from 2024.8.29 up through the 2025 releases.
