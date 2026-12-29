@@ -37,7 +37,7 @@ def grows (prev next : Finset ι) : Prop :=
 theorem grows_card (prev next : Finset ι) (h : grows prev next) :
     next.card = prev.card + 1 := by
   rcases h with ⟨f, hf, rfl⟩
-  simpa [card_insert_of_notMem hf]
+  simp [card_insert_of_notMem hf]
 
 /-- After at most `F` additions the face budget is spent. -/
 theorem growth_hits_budget (start steps F : ℕ) (h0 : start = 0) (hsteps : steps ≤ F) :
@@ -57,6 +57,7 @@ theorem canonical_parent_unique [LinearOrder ι] (s : Finset ι) (hs : s.Nonempt
       · rw [← hmax]
     simp [this]
 
+omit [DecidableEq ι] in
 /-- The first edge of a walk that starts in `S` and ends outside `S`. -/
 theorem walk_exit {G : SimpleGraph ι} {S : Finset ι} {u v : ι}
     (p : G.Walk u v) (hu : u ∈ S) (hv : v ∉ S) :
@@ -69,8 +70,9 @@ theorem walk_exit {G : SimpleGraph ι} {S : Finset ι} {u v : ι}
       · exact ih hb hv
       · exact ⟨a, hu, b, hb, hadj⟩
 
+omit [DecidableEq ι] in
 /-- A connected graph offers an edge out of every nonempty proper subset. -/
-theorem connected_has_exit {G : SimpleGraph ι} [Fintype ι]
+theorem connected_has_exit {G : SimpleGraph ι}
     (hconn : G.Connected) {S : Finset ι} (hS : S.Nonempty) (hproper : ∃ v, v ∉ S) :
     ∃ u ∈ S, ∃ v, v ∉ S ∧ G.Adj u v := by
   obtain ⟨v, hv⟩ := hproper

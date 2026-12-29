@@ -109,8 +109,8 @@ lemma ringDist_le_half (i j : Fin C.k) : C.ringDist i j ≤ C.k / 2 := by
       by_contra! hc
       omega
     rcases this with hle | hle
-    · exact le_trans (by simp [ringDist, min_le_left]) hle
-    · exact le_trans (by simp [ringDist, min_le_right]) hle
+    · exact le_trans (by simp [ringDist]) hle
+    · exact le_trans (by simp [ringDist]) hle
 
 lemma advance_succ (i : Fin C.k) (n : ℕ) :
     C.advance (C.advance i n) 1 = C.advance i (n + 1) := by
@@ -133,7 +133,7 @@ lemma arcWalk_length (n : ℕ) (i : Fin C.k) : (C.arcWalk n i).length = n := by
   induction n generalizing i with
   | zero => simp [arcWalk]
   | succ n ih =>
-      simp [arcWalk, ih, Walk.length_append, Adj.length_toWalk]
+      simp [arcWalk, ih, Walk.length_append]
 
 lemma add_forward (i j : Fin C.k) : C.advance i (C.forward i j) = j := by
   apply Fin.ext
@@ -193,7 +193,7 @@ theorem dist_lt_three_iff {u v : V} (hr : G.Reachable u v) :
     · obtain ⟨w, hw⟩ := h
       rw [mem_commonNeighbors] at hw
       have hwalk := dist_le ((hw.1).toWalk.append (hw.2.symm).toWalk)
-      simp [Adj.length_toWalk, Walk.length_append] at hwalk
+      simp at hwalk
       omega
 
 /-- The primitivity query on a cycle of length at most 7 never needs a
@@ -237,7 +237,7 @@ theorem prefix_of_shortest {u v : V} (p : G.Walk u v) (hp : p.length = G.dist u 
     G.dist u (p.getVert n) = n := by
   have hsub : (p.take n).IsSubwalk p := isSubwalk_take p n
   have hlen : (p.take n).length = n := by
-    simpa [hn, Nat.min_eq_left] using (take_length p n)
+    simp [hn]
   have h := length_eq_dist_of_subwalk hp hsub
   rw [hlen] at h
   exact h.symm
@@ -245,7 +245,7 @@ theorem prefix_of_shortest {u v : V} (p : G.Walk u v) (hp : p.length = G.dist u 
 /-- The tail of a shortest walk, measured from an intermediate vertex back
 to the end, is shortest. On an even ring the end is the antipode. -/
 theorem suffix_of_shortest {u v : V} (p : G.Walk u v) (hp : p.length = G.dist u v)
-    (n : ℕ) (hn : n ≤ p.length) :
+    (n : ℕ) :
     G.dist (p.getVert n) v = p.length - n := by
   have hsub : (p.drop n).IsSubwalk p := isSubwalk_drop p n
   have hlen : (p.drop n).length = p.length - n := drop_length p n
@@ -268,7 +268,7 @@ theorem dist_le_four_iff_meet {u v : V} (hr : G.Reachable u v) :
     · have hpre := prefix_of_shortest p hp n hn
       have : n ≤ 2 := Nat.min_le_left _ _
       omega
-    · have hsuf := suffix_of_shortest p hp n hn
+    · have hsuf := suffix_of_shortest p hp n
       have : p.length - n ≤ 2 := by
         by_cases h2 : p.length ≤ 2
         · have hnlen : n = p.length := by simp [n, Nat.min_eq_right h2]
@@ -478,7 +478,7 @@ theorem high_antipodes : HighOnly.dist 1 4 = 3 := by
     rcases (dist_lt_three_iff hreach).mp hlt with h | h | h
     · exact hne h
     · exact hnot1 h
-    · simpa [hnot2] using h
+    · simp [hnot2] at h
   omega
 
 theorem low_antipodes : LowSpur.dist 1 4 ≤ 2 := by
