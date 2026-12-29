@@ -511,6 +511,50 @@ static void broken_frame_contract(seams_system *sys, const char *root) {
   }
 }
 
+/* Two formats that only chemfiles reads. Every build counts the frames of these
+ * files. A build without chemfiles refuses to read one, names what is missing
+ * and keeps the frame it holds. */
+static void chemfiles_formats_contract(seams_system *sys, const char *root) {
+  static const struct {
+    const char *path;
+    const char *format;
+    size_t frames;
+    int atoms;
+    double first[3]; /* the first atom of the last frame */
+  } files[] = {
+      {"input/traj/confined_water_40.gro", "gro", 3, 1364, {3.57, 4.88, 14.12}},
+      {"tests/fixtures/two_models.pdb", "pdb", 2, 1, {4.0, 5.0, 6.0}},
+  };
+  const char *fn = "seams_system_read";
+  for (size_t i = 0; i < sizeof files / sizeof files[0]; ++i) {
+    char path[4096];
+    snprintf(path, sizeof path, "%s/%s", root, files[i].path);
+    size_t nframes = 0;
+    expect(seams_path_nframes(path, &nframes), SEAMS_OK, "seams_path_nframes", files[i].format);
+    truth(nframes == files[i].frames, "seams_path_nframes", "the frames of a GRO or PDB file");
+#ifdef SEAMS_HAS_CHEMFILES
+    expect(seams_system_read(sys, path, (int)files[i].frames, -1), SEAMS_OK, fn,
+           "the last frame of a GRO or PDB file");
+    double xyz[3 * 1364] = {0};
+    const size_t n = (size_t)files[i].atoms;
+    truth(seams_system_count(sys) == files[i].atoms, fn, "the atoms of the last frame");
+    expect(seams_system_positions(sys, xyz, 3 * n), SEAMS_OK, "seams_system_positions",
+           "the last frame of a GRO or PDB file");
+    for (int k = 0; k < 3; ++k) {
+      truth(fabs(xyz[k] - files[i].first[k]) < 1e-9, fn, "the last frame is the one asked for");
+    }
+#else
+    char wanted[128];
+    snprintf(wanted, sizeof wanted, "chemfiles is not in this build; %s input needs it",
+             files[i].format);
+    const int held = seams_system_count(sys);
+    expect(seams_system_read(sys, path, 1, -1), SEAMS_ERR_ARG, fn, "a format of chemfiles");
+    truth(strcmp(seams_last_error_message(), wanted) == 0, fn, "the message names chemfiles");
+    truth(seams_system_count(sys) == held, fn, "a refused file keeps the frame");
+#endif
+  }
+}
+
 static void read_contract(const char *root) {
   char path[4096];
   snprintf(path, sizeof path, "%s/input/traj/agi_water_tiny.lammpstrj", root);
@@ -547,6 +591,7 @@ static void read_contract(const char *root) {
         "a failed mmCIF read keeps the frame");
   past_eof_contract(sys, root);
   broken_frame_contract(sys, root);
+  chemfiles_formats_contract(sys, root);
   seams_system_destroy(sys);
 }
 

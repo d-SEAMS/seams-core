@@ -1241,31 +1241,6 @@ test('ci_pixi_suite_selftest', find_program('python3'),
   workdir: meson.project_source_root(),
   timeout: 60)
 
-_traj_py_env = environment()
-_traj_py_env.prepend('PYTHONPATH', meson.current_source_dir() / 'fixtures')
-_traj_py_env.set('SEAMS_LIB', seams_api_lib.full_path())
-_traj_py_env.set('SEAMS_HAS_CHEMFILES', chemfiles_dep.found() ? '1' : '0')
-_traj_py_env.prepend('LD_LIBRARY_PATH', meson.project_build_root() / 'src')
-if host_machine.system() == 'darwin'
-  _traj_py_env.prepend('DYLD_LIBRARY_PATH', meson.project_build_root() / 'src')
-endif
-if chemfiles_libdir != ''
-  _traj_py_env.prepend('LD_LIBRARY_PATH', chemfiles_libdir)
-  if host_machine.system() == 'darwin'
-    _traj_py_env.prepend('DYLD_LIBRARY_PATH', chemfiles_libdir)
-  endif
-endif
-# pytest keeps the files of its last runs. With --basetemp they stay in the
-# build tree and the next run takes their place.
-test('trajectory_python', find_program('python3'),
-  args: ['-m', 'pytest', '-v',
-         '--basetemp', meson.current_build_dir() / 'trajectory_python.tmp',
-         files('test_trajectory_dynamics.py')],
-  workdir: meson.project_build_root(),
-  env: _traj_py_env,
-  depends: [seams_api_lib],
-  timeout: 180)
-
 # What the tests write below the temporary directory goes with their process.
 # The program forks, which is POSIX.
 if host_machine.system() != 'windows'

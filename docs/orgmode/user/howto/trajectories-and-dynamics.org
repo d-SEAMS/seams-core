@@ -1,9 +1,9 @@
 #+TITLE: Trajectories, dipoles, and time-correlation functions
 #+OPTIONS: toc:nil num:nil
 
-Use the Python bindings to read a trajectory and track water hydrogen bonds.
-Use the C or C++ API to unwrap molecular centres, compute water orientations,
-or resolve diffusion along a pore axis.
+Use the Python bindings to read a trajectory, track water hydrogen bonds,
+and measure diffusion and reorientation. Use the C or C++ API for water
+bisectors and for a frame loop of your own.
 
 * Track hydrogen bonds in Python
 
@@ -44,6 +44,21 @@ print(lifetime.continuous.tolist())
 At 1 ps the pair contributes to the intermittent correlation because it is
 present at both endpoints. The continuous survival at 1 ps is zero because
 the pair breaks in between. Use ~max_lag~ in frames to bound the lag range.
+
+* Measure displacement and reorientation in Python
+
+~pydseams.read_trajectory~ reads the frames into arrays whose rows follow the
+atom IDs, with the cells and the molecule IDs beside them. ~unwrap_centres~
+assembles each molecule and follows its centre through the periodic faces.
+Pass these paths to ~mean_squared_displacement_fit~ for the diffusion
+coefficients and the growth exponent. An ~axis~ separates the motion along a
+pore from the motion across it.
+
+For relaxation times, pass one vector per molecule and frame to
+~reorientation_fit~, such as a dipole or a bond. Take a bond as the shortest
+periodic vector between its two atoms. The
+[[https://python.dseams.info][Python documentation]] has a tutorial on
+diffusion and reorientation with a complete program.
 
 * Choose a C or C++ routine
 
