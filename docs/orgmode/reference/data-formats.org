@@ -167,6 +167,12 @@ with atoms whose header lacks one of them is refused with the name of
 that column. The other columns can hold any text, such as the names of
 ~element~, and are passed over.
 
+~xs ys zs~, which ~dump atom~ writes by default, and ~xsu ysu zsu~ are
+fractions of the edges. The reader turns them into places in the cell of
+the frame, also when only one or two of the axes are scaled. A frame with
+such coordinates is refused when its header gives no box, or one with an
+edge that has no length.
+
 Optional columns: ~id~, ~mol~. A missing ~mol~ column copies
 ~atomID~ into ~molID~. A missing ~id~ column assigns ~atomID~ from
 1 in file order. Column 0 is used only when the header names it.

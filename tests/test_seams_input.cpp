@@ -2411,28 +2411,54 @@ std::vector<double> cellOf(const molSys::PointCloud<molSys::Point<double>, doubl
   return {cell.lx, cell.ly, cell.lz, cell.xy, cell.xz, cell.yz, cell.ox, cell.oy, cell.oz};
 }
 
+// Atoms by their fractions of the edges. The last three have left the cell.
+const std::vector<Triple> kFractions = {{0, 0, 0},           {0.25, 0.5, 0.75},
+                                        {0.9, 0.1, 0.3},     {0.4, 0.7, 0.05},
+                                        {1.25, -0.5, 0.625}, {-0.125, 2.5, 1.375},
+                                        {0.5, 0.5, -1.25}};
+
+// Their places in the cell with these edges.
+std::vector<Triple> placesIn(const Edges &edges) {
+  std::vector<Triple> places;
+  for (const auto &fractions : kFractions) {
+    places.push_back(along(edges, fractions));
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      places.back()[axis] += kOrigin[axis];
+    }
+  }
+  return places;
+}
+
+// Asks for the cell and the atoms of `want`, up to a rounding.
+void checkSameFrame(const Cloud &got, const Cloud &want, double rounding) {
+  using Catch::Matchers::WithinAbs;
+  REQUIRE(got.nop == want.nop);
+  REQUIRE(got.pts.size() == want.pts.size());
+  const auto cell = cellOf(want);
+  const auto found = cellOf(got);
+  for (std::size_t i = 0; i < cell.size(); ++i) {
+    INFO("number " << i << " of the cell");
+    CHECK_THAT(found[i], WithinAbs(cell[i], rounding));
+  }
+  for (std::size_t i = 0; i < got.pts.size(); ++i) {
+    INFO("atom " << i);
+    CHECK(got.pts[i].atomID == want.pts[i].atomID);
+    CHECK(got.pts[i].type == want.pts[i].type);
+    CHECK(got.pts[i].inSlice == want.pts[i].inSlice);
+    CHECK_THAT(got.pts[i].x, WithinAbs(want.pts[i].x, rounding));
+    CHECK_THAT(got.pts[i].y, WithinAbs(want.pts[i].y, rounding));
+    CHECK_THAT(got.pts[i].z, WithinAbs(want.pts[i].z, rounding));
+  }
+}
+
 } // namespace
 
 TEST_CASE("a dump with a general cell is the frame of the run", "[seams_input]") {
-  using Catch::Matchers::WithinAbs;
   const auto dir = dseams_test::freshDir();
   const auto run = dir / "run.lammpstrj";
   const auto general = dir / "general.lammpstrj";
-  // The last three atoms have left the cell.
-  const std::vector<Triple> fractions = {{0, 0, 0},           {0.25, 0.5, 0.75},
-                                         {0.9, 0.1, 0.3},     {0.4, 0.7, 0.05},
-                                         {1.25, -0.5, 0.625}, {-0.125, 2.5, 1.375},
-                                         {0.5, 0.5, -1.25}};
-  std::vector<Triple> runPlaces, generalPlaces;
   const Edges edges = turned(kRunCell);
-  for (const auto &f : fractions) {
-    runPlaces.push_back(along(kRunCell, f));
-    generalPlaces.push_back(along(edges, f));
-    for (std::size_t axis = 0; axis < 3; ++axis) {
-      runPlaces.back()[axis] += kOrigin[axis];
-      generalPlaces.back()[axis] += kOrigin[axis];
-    }
-  }
+  const std::vector<Triple> runPlaces = placesIn(kRunCell), generalPlaces = placesIn(edges);
   const std::array<double, 3> low = {-100, -100, 4};
   const std::array<double, 3> high = {100, 100, 14};
   for (const std::size_t idStep : {std::size_t{1}, std::size_t{3}}) {
@@ -2440,9 +2466,8 @@ TEST_CASE("a dump with a general cell is the frame of the run", "[seams_input]")
     sinp::dropLammpsDumpIndex(run.string());
     molSys::PointCloud<molSys::Point<double>, double> want;
     want = sinp::readLammpsTrj(run.string(), 1, want, true, low, high);
-    REQUIRE(want.nop == static_cast<int>(fractions.size()));
-    const auto cell = cellOf(want);
-    REQUIRE(cell == std::vector<double>{20, 18, 16, 3, -4, 5, -1, 2, 3});
+    REQUIRE(want.nop == static_cast<int>(kFractions.size()));
+    REQUIRE(cellOf(want) == std::vector<double>{20, 18, 16, 3, -4, 5, -1, 2, 3});
     const auto inside = std::count_if(want.pts.begin(), want.pts.end(),
                                       [](const auto &pt) { return pt.inSlice; });
     REQUIRE(inside > 0);
@@ -2452,27 +2477,14 @@ TEST_CASE("a dump with a general cell is the frame of the run", "[seams_input]")
       INFO(columns << ", IDs in steps of " << idStep);
       const bool scaled = columns[1] == 's';
       writeText(general, placedFrame(generalBox(edges, idStep == 1 ? "" : " pp pp pp"), columns,
-                                     scaled ? fractions : generalPlaces, idStep));
+                                     scaled ? kFractions : generalPlaces, idStep));
       const auto path = general.string();
       sinp::dropLammpsDumpIndex(path);
       molSys::PointCloud<molSys::Point<double>, double> got;
       const auto said =
           saidBy([&] { got = sinp::readLammpsTrj(path, 1, got, true, low, high); });
       CHECK(said == "");
-      REQUIRE(got.nop == want.nop);
-      const auto found = cellOf(got);
-      for (std::size_t i = 0; i < cell.size(); ++i) {
-        CHECK_THAT(found[i], WithinAbs(cell[i], 1e-10));
-      }
-      for (std::size_t i = 0; i < got.pts.size(); ++i) {
-        INFO("atom " << i);
-        CHECK(got.pts[i].atomID == want.pts[i].atomID);
-        CHECK(got.pts[i].type == want.pts[i].type);
-        CHECK(got.pts[i].inSlice == want.pts[i].inSlice);
-        CHECK_THAT(got.pts[i].x, WithinAbs(want.pts[i].x, 1e-10));
-        CHECK_THAT(got.pts[i].y, WithinAbs(want.pts[i].y, 1e-10));
-        CHECK_THAT(got.pts[i].z, WithinAbs(want.pts[i].z, 1e-10));
-      }
+      checkSameFrame(got, want, 1e-10);
       // The reader of any format gives the same frame.
       CHECK(sameCloud(sinp::openFrame(path, 1, -1), got));
     }
@@ -2566,6 +2578,101 @@ TEST_CASE("a general dump that gives no cell or no places is refused", "[seams_i
     sinp::dropLammpsDumpIndex(path);
     CHECK(saidBy([&] { cloud = sinp::readLammpsTrj(path, 1, cloud); }) == "");
     CHECK(cloud.nop == 0);
+  }
+  sinp::dropLammpsDumpIndex(path);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("scaled coordinates of a dump are fractions of the cell", "[seams_input]") {
+  struct Shape {
+    std::string what, box;
+    Edges edges;
+  };
+  const std::vector<Shape> shapes = {
+      {"a right-angled cell", "ITEM: BOX BOUNDS pp pp pp\n-1 19\n2 20\n3 19\n",
+       Edges{{{20, 0, 0}, {0, 18, 0}, {0, 0, 16}}}},
+      {"a tilted cell", runBox(), kRunCell}};
+  const std::array<double, 3> low = {-100, -100, 4};
+  const std::array<double, 3> high = {100, 100, 14};
+  const auto dir = dseams_test::freshDir();
+  const auto plain = (dir / "plain.lammpstrj").string();
+  const auto scaled = (dir / "scaled.lammpstrj").string();
+  for (const auto &shape : shapes) {
+    const std::vector<Triple> places = placesIn(shape.edges);
+    for (const std::size_t idStep : {std::size_t{1}, std::size_t{3}}) {
+      writeText(plain, placedFrame(shape.box, "x y z", places, idStep));
+      sinp::dropLammpsDumpIndex(plain);
+      Cloud want, wantOfTypeOne;
+      want = sinp::readLammpsTrj(plain, 1, want, true, low, high);
+      wantOfTypeOne = sinp::readLammpsTrjreduced(plain, 1, wantOfTypeOne, 1, true, low, high);
+      REQUIRE(want.nop == static_cast<int>(kFractions.size()));
+      REQUIRE(wantOfTypeOne.nop > 0);
+      REQUIRE(wantOfTypeOne.nop < want.nop);
+
+      // dump atom writes the first names, and any axis can be the scaled one.
+      for (const std::string columns :
+           {"xs ys zs", "xsu ysu zsu", "xs ysu zs", "x ys zs", "xs y zs", "xs ys z", "xsu yu z",
+            "x ysu zu", "xu y zs"}) {
+        INFO(columns << " in " << shape.what << ", IDs in steps of " << idStep);
+        std::vector<Triple> coordinates = places;
+        std::istringstream names(columns);
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+          std::string name;
+          names >> name;
+          for (std::size_t i = 0; name.find('s') == 1 && i < places.size(); ++i) {
+            coordinates[i][axis] = kFractions[i][axis];
+          }
+        }
+        writeText(scaled, placedFrame(shape.box, columns, coordinates, idStep));
+        sinp::dropLammpsDumpIndex(scaled);
+        Cloud got, gotOfTypeOne;
+        const auto said =
+            saidBy([&] { got = sinp::readLammpsTrj(scaled, 1, got, true, low, high); });
+        CHECK(said == "");
+        checkSameFrame(got, want, 1e-12);
+        // A reader that keeps only the atoms of a slice finds the same ones.
+        gotOfTypeOne =
+            sinp::readLammpsTrjreduced(scaled, 1, gotOfTypeOne, 1, true, low, high);
+        checkSameFrame(gotOfTypeOne, wantOfTypeOne, 1e-12);
+      }
+    }
+  }
+  sinp::dropLammpsDumpIndex(plain);
+  sinp::dropLammpsDumpIndex(scaled);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("scaled coordinates without a cell are refused", "[seams_input]") {
+  const auto dir = dseams_test::freshDir();
+  const auto dump = dir / "no-cell.lammpstrj";
+  const auto path = dump.string();
+  const std::vector<std::pair<std::string, std::string>> boxes = {
+      {"no box", ""},
+      {"two lines", "ITEM: BOX BOUNDS pp pp pp\n0 10\n0 10\n"},
+      {"an edge without a length", "ITEM: BOX BOUNDS pp pp pp\n0 10\n5 5\n0 10\n"},
+      {"an edge backwards", "ITEM: BOX BOUNDS pp pp pp\n0 10\n0 10\n10 0\n"}};
+  Cloud cloud;
+  for (const auto &[what, box] : boxes) {
+    INFO(what);
+    for (const std::string columns : {"xs ys zs", "x y zsu"}) {
+      INFO(columns);
+      writeText(dump, placedFrame(box, columns, {{0.1, 0.2, 0.3}}, 2));
+      sinp::dropLammpsDumpIndex(path);
+      CHECK_THROWS_WITH(sinp::readLammpsTrj(path, 1, cloud),
+                        "cannot read frame 1 of " + path +
+                            ": its coordinates are scaled and its header gives no cell");
+      // A frame without atoms has none to place.
+      writeText(dump, placedFrame(box, columns, {}, 2));
+      sinp::dropLammpsDumpIndex(path);
+      CHECK(saidBy([&] { cloud = sinp::readLammpsTrj(path, 1, cloud); }) == "");
+      CHECK(cloud.nop == 0);
+    }
+    // Coordinates in Angstrom need no cell to be read.
+    writeText(dump, placedFrame(box, "x y z", {{0.1, 0.2, 0.3}}, 2));
+    sinp::dropLammpsDumpIndex(path);
+    cloud = sinp::readLammpsTrj(path, 1, cloud);
+    REQUIRE(cloud.nop == 1);
+    CHECK(cloud.pts[0].z == 0.3);
   }
   sinp::dropLammpsDumpIndex(path);
   fs::remove_all(dir);
@@ -3051,7 +3158,7 @@ TEST_CASE("scaled dump columns and a parallel short frame", "[seams_input]") {
   }
   cloud = sinp::readLammpsTrj(only.string(), 1, cloud);
   REQUIRE(cloud.nop == 1);
-  REQUIRE_THAT(cloud.pts[0].x, Catch::Matchers::WithinAbs(4.0, 1e-9));
+  REQUIRE_THAT(cloud.pts[0].x, Catch::Matchers::WithinAbs(40.0, 1e-9));
   fs::remove(only);
   sinp::dropLammpsDumpIndex(only.string());
 }

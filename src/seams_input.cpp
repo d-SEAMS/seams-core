@@ -588,6 +588,10 @@ public:
         noteCoordColumn(col, names_[i], column_[X], column_[Y], column_[Z]);
       }
     }
+    for (const Use axis : {X, Y, Z}) {
+      scaled_[axis - X] =
+          has(axis) && names_[static_cast<std::size_t>(column_[axis])].find('s', 1) == 1;
+    }
     const int last = *std::max_element(column_.begin(), column_.end());
     use_.assign(static_cast<std::size_t>(last + 1), kNone);
     for (std::size_t use = 0; use < column_.size(); ++use) {
@@ -600,9 +604,10 @@ public:
   bool has(Use use) const { return column_[use] != kNone; }
 
   // Whether a coordinate is a fraction of an edge: xs and xsu, not x and xu.
-  bool scaled(Use use) const {
-    return has(use) && names_[static_cast<std::size_t>(column_[use])].find('s', 1) == 1;
-  }
+  bool scaled(Use axis) const { return scaled_[axis - X]; }
+
+  // How many of the three coordinates are.
+  int scaled() const { return int{scaled_[0]} + int{scaled_[1]} + int{scaled_[2]}; }
 
   // The first column that an atom needs and the line does not name, or null.
   const char *missing() const {
@@ -651,6 +656,7 @@ private:
 
   std::vector<std::string> names_;
   std::array<int, 6> column_ = {kNone, kNone, kNone, kNone, kNone, kNone}; // by use
+  std::array<bool, 3> scaled_{};                                           // by axis
   std::vector<int> use_; // by column, up to the last one that is used
 };
 
@@ -658,7 +664,7 @@ private:
 // writes: on each line an edge along any direction, then a coordinate of the
 // origin. LAMMPS runs with the edge a along x and b in the xy plane and turns
 // that frame about the origin for the dump. The engine works in the frame of
-// the run, so place() turns an atom back.
+// the run, so turn() turns an atom back.
 class GeneralCell {
 public:
   void add(const std::string &line) {
@@ -680,22 +686,20 @@ public:
     turn_.row(0) = x;
     turn_.row(1) = z.cross(x);
     turn_.row(2) = z;
-    turned_ = turn_ * edges;
+    Eigen::Matrix3d turned = turn_ * edges;
     // A right angle that has gone through a rotation and the digits of a file
     // is off by a rounding, and the cell stays an orthorhombic one.
     const double least = 1e-10 * edges.colwise().norm().maxCoeff();
-    turned_ = (turned_.array().abs() < least).select(0.0, turned_);
+    turned = (turned.array().abs() < least).select(0.0, turned);
     return nneigh::setBoxFromLammpsEdges(yCloud, origin_[0], origin_[1], origin_[2],
-                                         turned_(0, 0), turned_(1, 1), turned_(2, 2),
-                                         turned_(0, 1), turned_(0, 2), turned_(1, 2));
+                                         turned(0, 0), turned(1, 1), turned(2, 2),
+                                         turned(0, 1), turned(0, 2), turned(1, 2));
   }
 
-  // The place of an atom line, from its coordinates or from their fractions of
-  // the edges, which no turn changes.
-  void place(DumpColumns::Row &row, bool scaled) const {
+  // Turns the place of an atom. A fraction of an edge is the same in both.
+  void turn(DumpColumns::Row &row) const {
     Eigen::Map<Eigen::Vector3d> r(&row[DumpColumns::X]);
-    const Eigen::Vector3d from =
-        scaled ? Eigen::Vector3d(turned_ * r) : Eigen::Vector3d(turn_ * (r - origin_));
+    const Eigen::Vector3d from = turn_ * (r - origin_);
     r = origin_ + from;
   }
 
@@ -703,8 +707,39 @@ private:
   std::vector<double> numbers_;
   Eigen::Vector3d origin_ = Eigen::Vector3d::Zero();
   Eigen::Matrix3d turn_ = Eigen::Matrix3d::Identity(); // from the dump to the run
-  Eigen::Matrix3d turned_ = Eigen::Matrix3d::Zero();   // the edges as columns, turned
 };
+
+// What keeps these columns from giving a place in the cell, or an empty text.
+std::string noPlaces(const DumpColumns &columns, bool general, const gen::FracBox &cell) {
+  if (const char *const name = columns.missing()) {
+    return std::string("its ITEM: ATOMS line names no ") + name + " column";
+  }
+  if (general && columns.scaled() != 0 && columns.scaled() != 3) {
+    return "its ITEM: ATOMS line mixes scaled and unscaled coordinates in a general "
+           "triclinic box";
+  }
+  if (columns.scaled() != 0 && !cell.ok) {
+    return "its coordinates are scaled and its header gives no cell";
+  }
+  return {};
+}
+
+// Turns the coordinates that are fractions of the edges into places. The edge
+// c leans into x and y and b into x, so z comes first and then y.
+void unscale(const DumpColumns &columns, const gen::FracBox &cell, DumpColumns::Row &row) {
+  const auto along = [&](DumpColumns::Use axis, double from, double edge) {
+    double &r = row[axis];
+    if (!columns.scaled(axis)) {
+      return (r - from) / edge;
+    }
+    const double fraction = r;
+    r = from + fraction * edge;
+    return fraction;
+  };
+  const double c = along(DumpColumns::Z, cell.oz, cell.lz);
+  const double b = along(DumpColumns::Y, cell.oy + c * cell.yz, cell.ly);
+  along(DumpColumns::X, cell.ox + b * cell.xy + c * cell.xz, cell.lx);
+}
 
 } // namespace
 
@@ -1157,7 +1192,9 @@ void parseLammpsFrameBody(
   bool isTriclinic = false;
   std::optional<GeneralCell> general; // the cell, when it has any direction
   std::optional<DumpColumns> columns; // while the atoms are read
-  std::string refused;                // why the columns give no atoms
+  gen::FracBox cell;                  // for the scaled ones among them
+  std::string unusable;               // why they give no places
+  std::string refused;                // the same, once an atom line asks for them
   int lines = 0;                      // atom lines with columns that do
   int atoms = 0;                      // those with all their numbers, of any type
   std::string leftOut;                // what is wrong with the first other one
@@ -1232,15 +1269,8 @@ void parseLammpsFrameBody(
       }
     }
     if (columns && line.find_first_not_of(" \t\r") != std::string::npos) {
-      if (const char *const name = columns->missing()) {
-        refused = std::string("its ITEM: ATOMS line names no ") + name + " column";
-        continue;
-      }
-      const bool scaled = columns->scaled(DumpColumns::X);
-      if (general && (columns->scaled(DumpColumns::Y) != scaled ||
-                      columns->scaled(DumpColumns::Z) != scaled)) {
-        refused = "its ITEM: ATOMS line mixes scaled and unscaled coordinates in a general "
-                  "triclinic box";
+      if (!unusable.empty()) {
+        refused = unusable;
         continue;
       }
       lines += 1;
@@ -1252,8 +1282,10 @@ void parseLammpsFrameBody(
         }
         continue;
       }
-      if (general) {
-        general->place(row, scaled);
+      if (columns->scaled() != 0) {
+        unscale(*columns, cell, row);
+      } else if (general) {
+        general->turn(row);
       }
       atoms += 1;
       iPoint.type = static_cast<int>(row[DumpColumns::Type]);
@@ -1291,6 +1323,8 @@ void parseLammpsFrameBody(
         }
       } else if (tokens[1] == "ATOMS") {
         columns.emplace(tokens);
+        cell = gen::makeFracBox(yCloud);
+        unusable = noPlaces(*columns, general.has_value(), cell);
       }
     }
   }
