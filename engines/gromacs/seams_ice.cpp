@@ -18,10 +18,12 @@
 #include "../triclinic_box.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -114,8 +116,7 @@ class SeamsIce : public gmx::TrajectoryAnalysisModule {
                  const double box9[9], const std::vector<int> &labels) {
     FILE *fp = std::fopen(dump_.c_str(), frames_ == 1 ? "w" : "a");
     if (fp == nullptr) {
-      std::fprintf(stderr, "cannot write %s\n", dump_.c_str());
-      std::exit(1);
+      stopWithoutDump();
     }
     const int n = sel.posCount();
     const double xy = box9[6], xz = box9[7], yz = box9[8];
@@ -133,7 +134,17 @@ class SeamsIce : public gmx::TrajectoryAnalysisModule {
       std::fprintf(fp, "%d 1 %.17g %.17g %.17g %d\n", sel.position(i).atomIndices()[0] + 1,
                    xyz[base], xyz[base + 1u], xyz[base + 2u], labels[at]);
     }
-    std::fclose(fp);
+    // A full disk can show no sooner than in fclose, which writes the last part.
+    const bool lost = std::ferror(fp) != 0;
+    if (std::fclose(fp) != 0 || lost) {
+      stopWithoutDump();
+    }
+  }
+
+  [[noreturn]] void stopWithoutDump() const {
+    std::fprintf(stderr, "cannot write %s: %s\n", dump_.c_str(),
+                 std::generic_category().message(errno).c_str());
+    std::exit(1);
   }
 
   gmx::Selection sel_;

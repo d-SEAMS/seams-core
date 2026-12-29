@@ -4,9 +4,10 @@
 The deck of the documentation has to find the ice. The same crystal in other
 periodic images, in another cell of its lattice, turned and mirrored then has
 to give the same values, and the bias on q6 the same forces and virial along
-the turned axes.
+the turned axes. A DUMP file that cannot be written ends the run.
 """
 
+import errno
 import math
 import os
 import shutil
@@ -31,8 +32,8 @@ here = Path(__file__).resolve().parent
 XYZ = here / "ice.xyz"
 
 
-def driver(work_dir, deck, frames, *options):
-    """plumed driver on the frames of an xyz file. Returns what it printed."""
+def started(work_dir, deck, frames, *options):
+    """plumed driver on the frames of an xyz file, as a finished process."""
     work = work_dir / "plumed.driver.dat"
     work.write_text(deck)
     env = os.environ.copy()
@@ -45,7 +46,7 @@ def driver(work_dir, deck, frames, *options):
     asan = env.get("ASAN_OPTIONS", "")
     if "verify_asan_link_order" not in asan:
         env["ASAN_OPTIONS"] = "verify_asan_link_order=0" + ((":" + asan) if asan else "")
-    done = subprocess.run(
+    return subprocess.run(
         ["plumed", "driver", "--plumed", str(work), "--ixyz", str(frames), *options],
         check=False,
         capture_output=True,
@@ -53,6 +54,11 @@ def driver(work_dir, deck, frames, *options):
         cwd=work_dir,
         env=env,
     )
+
+
+def driver(work_dir, deck, frames, *options):
+    """plumed driver on the frames of an xyz file. Returns what it printed."""
+    done = started(work_dir, deck, frames, *options)
     if done.returncode != 0:
         sys.stderr.write(done.stdout)
         sys.stderr.write(done.stderr)
@@ -213,6 +219,24 @@ PRINT ARG=seams.q6,seams.ice,seams.ring,seams.hexagonal,seams.six FILE={colvar} 
         sys.exit(f"{wrong} of the checks on the turned frames failed")
 
 
+def lost_dumps(work_dir):
+    """A DUMP without a place, and one on a full device where there is one."""
+    cases = [(work_dir / "absent" / "frames.lammpstrj", errno.ENOENT)]
+    if os.path.exists("/dev/full"):
+        cases.append((Path("/dev/full"), errno.ENOSPC))
+    for place, why in cases:
+        done = started(work_dir, f"""LOAD FILE={plugin}
+seams: SEAMS ATOMS=1-64 CUTOFF=3.5 DUMP={place}
+PRINT ARG=seams.q6 FILE={work_dir / "colvar.lost"}
+""", XYZ)
+        said = f"cannot write DUMP file {place}: {os.strerror(why)}"
+        if done.returncode == 0 or said not in done.stdout + done.stderr:
+            sys.stderr.write(done.stdout + done.stderr)
+            sys.exit(f"plumed driver ended with {done.returncode}, expected an error and {said!r}")
+        print(said)
+
+
 with temporary_root("seams-driver-") as name:
     documented_deck(Path(name))
     other_frames(Path(name))
+    lost_dumps(Path(name))
