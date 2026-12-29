@@ -2,11 +2,14 @@ name = "formal"
 version = "0.1.0"
 keywords = ["math"]
 defaultTargets = ["Formal"]
+# The files import Mathlib as plain Lean files, not as modules.
+allowNonModules = true
 
 [leanOptions]
 pp.unicode.fun = true # pretty-prints `fun a ↦ b`
 relaxedAutoImplicit = false
 weak.linter.mathlibStandardSet = true
+weak.linter.style.header = false # asks for the licence header of Mathlib
 maxSynthPendingDepth = 3
 
 [[require]]
