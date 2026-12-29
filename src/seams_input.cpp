@@ -1020,6 +1020,9 @@ void parseLammpsFrameBody(
     const bool itemLine = isLammpsItem(line);
     if (itemLine) {
       tokens = gen::tokenizer(line);
+      // The atoms end at an item of any kind: the time and the units of the
+      // next frame stand in front of its ITEM: TIMESTEP.
+      readAtoms = false;
     } else {
       tokens.clear();
     }

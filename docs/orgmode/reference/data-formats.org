@@ -151,6 +151,14 @@ ITEM: ATOMS id mol type x y z c_peratom
 That block is the first snapshot of
 ~input/traj/exampleTraj.lammpstrj~ (750 atoms, 250 of type 2).
 
+The atoms of a frame end at the next ~ITEM:~ line, so ~ITEM: TIME~ and
+~ITEM: UNITS~ of ~dump_modify~ can stand between two frames. A frame with
+fewer atom lines than ~ITEM: NUMBER OF ATOMS~ says is refused:
+~LAMMPS dump frame is truncated: expected N atoms, read M.~ A file that
+is still being written gives the atoms that are there instead. When its
+last line ends in the middle of a number, that number is read as far as
+it stands.
+
 Required ~ITEM: ATOMS~ columns: ~type~, and one coordinate triple.
 The coordinate names follow LAMMPS ~ReaderNative~: ~x~ / ~y~ / ~z~
 if present, otherwise the first of ~xu~ / ~xs~ / ~xsu~ (and the ~y~

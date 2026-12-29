@@ -2125,6 +2125,46 @@ TEST_CASE("a line between two frames ends no trajectory", "[seams_input]") {
   fs::remove_all(dir);
 }
 
+TEST_CASE("the atoms of a dump frame end at the next item", "[seams_input]") {
+  const auto dir = dseams_test::freshDir();
+  const auto dump = dir / "items.lammpstrj";
+  const auto path = dump.string();
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  for (const bool mol : {false, true}) {
+    // What dump_modify writes in front of a frame.
+    for (const std::string item : {"ITEM: TIME\n0.5\n", "ITEM: UNITS\nmetal\n"}) {
+      INFO((mol ? "id mol type x y z" : "id type x y z") << ", then " << item);
+      writeNamedFrames(dump, 2, 20, mol);
+      std::ifstream in(dump);
+      std::string text((std::istreambuf_iterator<char>(in)), {});
+      in.close();
+      const auto second = text.find("ITEM: TIMESTEP", 1);
+      text.insert(second, item);
+      writeText(dump, text);
+      sinp::dropLammpsDumpIndex(path);
+      const auto said = saidBy([&] {
+        for (int frame = 1; frame <= 2; ++frame) {
+          cloud = sinp::readLammpsTrj(path, frame, cloud);
+          CHECK(isNamedFrame(cloud, frame, 20));
+        }
+      });
+      CHECK(said.empty());
+
+      // The same file without the last atom of its first frame.
+      const auto lastRow = text.rfind('\n', second - 2) + 1;
+      writeText(dump, text.substr(0, lastRow) + text.substr(second));
+      sinp::dropLammpsDumpIndex(path);
+      const std::string reason = "LAMMPS dump frame is truncated: expected 20 atoms, read 19.";
+      CHECK_THROWS_WITH(sinp::readLammpsTrj(path, 1, cloud), reason);
+      CHECK_THROWS_WITH(sinp::readLammpsTrjO(path, 1, cloud, 1), reason);
+      cloud = sinp::readLammpsTrj(path, 2, cloud);
+      CHECK(isNamedFrame(cloud, 2, 20));
+    }
+  }
+  sinp::dropLammpsDumpIndex(path);
+  fs::remove_all(dir);
+}
+
 TEST_CASE("a dump replaced by one of the same size and time is read anew",
           "[seams_input]") {
   const auto dir = dseams_test::freshDir();
