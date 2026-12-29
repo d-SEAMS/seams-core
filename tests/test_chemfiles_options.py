@@ -40,7 +40,7 @@ def main() -> int:
     lib.seams_frame_types.restype = ctypes.POINTER(ctypes.c_int)
     lib.seams_frame_types.argtypes = [ctypes.c_void_p]
     lib.seams_frame_free.argtypes = [ctypes.c_void_p]
-    lib.seams_last_error.restype = ctypes.c_char_p
+    lib.seams_lang_last_error.restype = ctypes.c_char_p
 
     excluded_resnames = strings([b"SOLX"])
     excluded_atomnames = strings([b"MW"])
@@ -62,7 +62,7 @@ def main() -> int:
     path = str(pathlib.Path(sys.argv[2])).encode()
     frame = lib.seams_frame_read_options(path, 1, -1, ctypes.byref(options))
     if not frame:
-        sys.stderr.write(lib.seams_last_error().decode() + "\n")
+        sys.stderr.write(lib.seams_lang_last_error().decode() + "\n")
         return 1
     try:
         count = lib.seams_frame_nop(frame)

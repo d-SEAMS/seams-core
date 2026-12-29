@@ -105,7 +105,7 @@ def load_lang(libdir, langdir):
     )
     lang = CDLL(str(require_library(langdir, "seams_lang", "SEAMS_LANG_LIB")))
     api = CDLL(str(require_library(libdir, "seams", "SEAMS_LIB")))
-    lang.seams_last_error.restype = c_char_p
+    lang.seams_lang_last_error.restype = c_char_p
     lang.seams_frame_read.restype = c_void_p
     lang.seams_frame_read.argtypes = [c_char_p, c_int, c_int]
     lang.seams_frame_free.argtypes = [c_void_p]
@@ -145,7 +145,7 @@ def cloud(lang, path, frame, type_filter):
 
     handle = lang.seams_frame_read(str(path).encode(), frame, type_filter)
     if not handle:
-        reason = lang.seams_last_error()
+        reason = lang.seams_lang_last_error()
         detail = reason.decode() if reason else "read failed"
         raise SystemExit("could not read {} frame {}: {}".format(path, frame, detail))
     count = lang.seams_frame_nop(handle)

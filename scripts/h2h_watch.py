@@ -42,7 +42,7 @@ class Seams:
     def __init__(self, path):
         lib = ctypes.CDLL(path)
         lib.seams_lang_version.restype = ctypes.c_char_p
-        lib.seams_last_error.restype = ctypes.c_char_p
+        lib.seams_lang_last_error.restype = ctypes.c_char_p
         lib.seams_frame_from_arrays.restype = ctypes.c_void_p
         lib.seams_frame_from_arrays.argtypes = [
             ctypes.POINTER(ctypes.c_double), ctypes.c_int,
@@ -77,7 +77,7 @@ class Seams:
             types.ctypes.data_as(ctypes.POINTER(ctypes.c_int)),
             ids.ctypes.data_as(ctypes.POINTER(ctypes.c_int)))
         if not handle:
-            raise RuntimeError(self.lib.seams_last_error().decode())
+            raise RuntimeError(self.lib.seams_lang_last_error().decode())
         # The library copies the arrays. Keep them alive until the call returns.
         del xyz, box, types, ids
         return handle
@@ -89,7 +89,7 @@ class Seams:
             handle, proto.CUTOFF_A, 1, b"cutoff",
             labels.ctypes.data_as(ctypes.POINTER(ctypes.c_int)), counts)
         if status != 0:
-            raise RuntimeError(self.lib.seams_last_error().decode())
+            raise RuntimeError(self.lib.seams_lang_last_error().decode())
         return labels
 
     def rings(self, handle):
@@ -98,14 +98,14 @@ class Seams:
             handle, proto.CUTOFF_A, 1, b"cutoff", proto.MAX_RING, counts,
             proto.MAX_RING + 1)
         if status != 0:
-            raise RuntimeError(self.lib.seams_last_error().decode())
+            raise RuntimeError(self.lib.seams_lang_last_error().decode())
         return [int(counts[i]) for i in range(3, proto.MAX_RING + 1)]
 
     def neighbours(self, handle):
         status = self.lib.seams_frame_neighbours(
             handle, proto.CUTOFF_A, 1, b"cutoff")
         if status != 0:
-            raise RuntimeError(self.lib.seams_last_error().decode())
+            raise RuntimeError(self.lib.seams_lang_last_error().decode())
         return int(self.lib.seams_frame_neighbour_pairs(handle))
 
     def q6(self, handle, n):
@@ -116,7 +116,7 @@ class Seams:
             ql.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
             qlbar.ctypes.data_as(ctypes.POINTER(ctypes.c_double)))
         if status != 0:
-            raise RuntimeError(self.lib.seams_last_error().decode())
+            raise RuntimeError(self.lib.seams_lang_last_error().decode())
         return ql
 
 
