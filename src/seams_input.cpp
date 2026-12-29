@@ -643,7 +643,7 @@ std::vector<std::vector<int>> sinp::readBonds(std::string filename) {
   std::vector<int> id;             // Vector for the IDs in the ring
 
   if (!(gen::file_exists(filename))) {
-    std::cout << "Fatal Error: The bond file does not exist or you gave the "
+    std::cerr << "Fatal Error: The bond file does not exist or you gave the "
                  "wrong path.\n";
     // Throw exception?
     return bonds;
@@ -781,7 +781,7 @@ molSys::PointCloud<molSys::Point<double>, double> sinp::readXYZ(std::string file
   bool haveLattice = false;
 
   if (!(gen::file_exists(filename))) {
-    std::cout
+    std::cerr
         << "Fatal Error: The file does not exist or you gave the wrong path.\n";
     // Throw exception?
         throw std::runtime_error("Wrong filepath");
@@ -1512,21 +1512,21 @@ void loadLammpsFrame(
     std::array<double, 3> coordHigh) {
   yCloud = molSys::clearPointCloud(yCloud);
   if (!gen::file_exists(filename)) {
-    std::cout << "Fatal Error: " << filename
+    std::cerr << "Fatal Error: " << filename
               << " does not exist or you gave the wrong path.\n";
     yCloud.currentFrame = targetFrame;
     return;
   }
   auto sess = sessionFor(filename);
   if (sess == nullptr) {
-    std::cout << "Fatal Error: could not open " << filename << ".\n";
+    std::cerr << "Fatal Error: could not open " << filename << ".\n";
     yCloud.currentFrame = targetFrame;
     return;
   }
   std::unique_lock<std::mutex> lock(sess->mu, std::try_to_lock);
   if (lock.owns_lock()) {
     if (!sess->positionAt(targetFrame)) {
-      std::cout << "You entered a frame that doesn't exist.\n";
+      std::cerr << "You entered a frame that doesn't exist.\n";
       yCloud.currentFrame = targetFrame;
       return;
     }
@@ -1548,7 +1548,7 @@ void loadLammpsFrame(
   }
   CloneRead clone;
   if (!openCloneAt(filename, targetFrame, clone)) {
-    std::cout << "You entered a frame that doesn't exist.\n";
+    std::cerr << "You entered a frame that doesn't exist.\n";
     yCloud.currentFrame = targetFrame;
     return;
   }
@@ -1607,7 +1607,7 @@ bool sinp::readDefaultOxygen(
  *  be created
  * @param[in] coordHigh Contains the upper limits of the slice, if a slice is to
  *  be created
- * @return The frame, or an empty cloud with a message on standard output when
+ * @return The frame, or an empty cloud with a message on standard error when
  *  the file has no such frame
  */
 molSys::PointCloud<molSys::Point<double>, double>
@@ -1633,7 +1633,7 @@ sinp::readLammpsTrj(std::string filename, int targetFrame,
  * @param[in] coordLow Lower limits of the slice. An axis with lo == hi
  *  is unconstrained.
  * @param[in] coordHigh Upper limits of the slice
- * @return The frame, or an empty cloud with a message on standard output when
+ * @return The frame, or an empty cloud with a message on standard error when
  *  the file has no such frame
  */
 molSys::PointCloud<molSys::Point<double>, double>
@@ -1658,7 +1658,7 @@ sinp::readLammpsTrjO(std::string filename, int targetFrame,
  * @param[in] coordLow Lower limits of the slice. An axis with lo == hi
  *  is unconstrained.
  * @param[in] coordHigh Upper limits of the slice
- * @return The frame, or an empty cloud with a message on standard output when
+ * @return The frame, or an empty cloud with a message on standard error when
  *  the file has no such frame
  */
 molSys::PointCloud<molSys::Point<double>, double> sinp::readLammpsTrjreduced(

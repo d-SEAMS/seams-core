@@ -693,6 +693,28 @@ TEST_CASE("readChemfiles reports unreadable files without terminating",
 
 namespace {
 
+// Keeps what is written to a stream until the end of the scope.
+class Heard {
+public:
+  explicit Heard(std::ostream &heard) : stream(heard), terminal(heard.rdbuf(kept.rdbuf())) {}
+  ~Heard() { stream.rdbuf(terminal); }
+  Heard(const Heard &) = delete;
+  Heard &operator=(const Heard &) = delete;
+  std::string text() const { return kept.str(); }
+
+private:
+  std::ostringstream kept;
+  std::ostream &stream;
+  std::streambuf *terminal;
+};
+
+// What a call writes to standard error.
+std::string saidBy(const std::function<void()> &call) {
+  const Heard said(std::cerr);
+  call();
+  return said.text();
+}
+
 std::string oneDump(const std::string &atoms, int declared, const std::string &tail = "") {
   return "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n" + std::to_string(declared) +
          "\nITEM: BOX BOUNDS pp pp pp\n0 10\n0 10\n0 10\nITEM: ATOMS id type x y z\n" +
@@ -834,20 +856,6 @@ std::string namedConFrame(int frame, int atoms, const std::vector<std::string> &
     text += "\nCu\n" + section + " of Component 1\n" + rows;
   }
   return text;
-}
-
-// What a call writes to standard error.
-std::string saidBy(const std::function<void()> &call) {
-  std::ostringstream said;
-  std::streambuf *const terminal = std::cerr.rdbuf(said.rdbuf());
-  try {
-    call();
-  } catch (...) {
-    std::cerr.rdbuf(terminal);
-    throw;
-  }
-  std::cerr.rdbuf(terminal);
-  return said.str();
 }
 #endif
 
@@ -2397,6 +2405,29 @@ TEST_CASE("a corpus that cannot be opened or holds a long frame",
 }
 #endif
 #endif
+
+TEST_CASE("readers say on standard error what they did not find", "[seams_input]") {
+  const auto dir = dseams_test::freshDir();
+  const std::string absent = (dir / "absent").string();
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  const Heard out(std::cout);
+  CHECK(saidBy([&] { cloud = sinp::readLammpsTrj(absent, 1, cloud); }) ==
+        "Fatal Error: " + absent + " does not exist or you gave the wrong path.\n");
+  CHECK(saidBy([&] {
+          cloud = sinp::readLammpsTrj("traj/nucleation_three.lammpstrj", 4, cloud);
+        }) == "You entered a frame that doesn't exist.\n");
+  CHECK(saidBy([&] { sinp::readBonds(absent); }) ==
+        "Fatal Error: The bond file does not exist or you gave the wrong path.\n");
+  CHECK(saidBy([&] {
+          try {
+            sinp::readXYZ(absent);
+          } catch (const std::runtime_error &) {
+            // The case at the top of this file asks for the exception.
+          }
+        }) == "Fatal Error: The file does not exist or you gave the wrong path.\n");
+  CHECK(out.text().empty());
+  fs::remove_all(dir);
+}
 
 TEST_CASE("a directory and a truncated timestep header", "[seams_input]") {
   const auto dir = dseams_test::freshDir();

@@ -347,6 +347,12 @@ def surface(work):
         if result.returncode != 0:
             sys.stderr.write("fail " + " ".join(args) + "\n" + result.stderr)
             failed = True
+    absent = os.path.join(work, "absent.lammpstrj")
+    missing = run(seams, ["--format", "json", "read", absent])
+    if (missing.returncode != 0 or not missing.stdout.startswith("{")
+            or missing.stdout.count("\n") != 1 or absent not in missing.stderr):
+        sys.stderr.write("missing dump in json\n" + missing.stdout + missing.stderr)
+        return 1
     bad = [
         ["nope", tip],
         ["chill-plus", tip, "--rule", "nope"],

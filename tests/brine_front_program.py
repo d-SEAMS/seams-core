@@ -44,6 +44,9 @@ def named(line):
 def walk(brine_front, dump, *options):
     """The frames that brine_front prints and the number its summary gives."""
     lines = run(brine_front, dump, *options).splitlines()
+    foreign = [line for line in lines
+               if not line.startswith(("frame ", "pocket_sizes ", "summary "))]
+    check(not foreign, "no line but rows on its standard output" + "".join(foreign[:1]))
     frames = [named(line) for line in lines if line.startswith("frame ")]
     summary = [line.split() for line in lines if line.startswith("summary frames ")]
     return frames, int(summary[0][2]) if len(summary) == 1 else -1
@@ -107,6 +110,8 @@ def main():
               for k, f in enumerate(frames)), "their times are 0, 0.05 and 0.1 ns")
     frames, count = walk(brine_front, THREE, "--max-frames", "2")
     check(len(frames) == 2 and count == 2, "--max-frames 2 stops after two")
+    frames, count = walk(brine_front, THREE, "--max-frames", "5")
+    check(len(frames) == 3 and count == 3, "--max-frames 5 stops after the last of three")
 
     for what in failures:
         print("wrong: " + what, file=sys.stderr)
