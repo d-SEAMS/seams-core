@@ -351,8 +351,13 @@ def _cxx_contract(name, ret, args, comment):
         )
         errors = "NULL when the frame is null."
         units = "as named by the parameters"
+    elif ret == "int" and comment.startswith("Number of "):
+        returns = "The " + comment[0].lower() + comment[1:]
+        ownership = "No allocation."
+        errors = "-1. seams_lang_last_error() names the reason." if "cannot" in comment else "None."
+        units = "dimensionless count"
     elif ret == "int" and "seams_frame" in args:
-        returns = "Zero on success. A non-zero value is the seams_status code."
+        returns = "Zero on success. A non-zero value reports failure."
         ownership = "The caller owns every buffer it passed. The frame stays with its owner."
         errors = "A non-zero code. seams_lang_last_error() holds the detail."
         units = "cutoff in angstrom" if "cutoff" in args else "as named by the parameters"
@@ -475,7 +480,7 @@ def semantics(lang, name, purpose, parameters):
         if name.isupper():
             return ("The constant value.", "No allocation.", "None.")
         return (
-            "Zero on success. A non-zero value is the seams_status code.",
+            "Zero on success. A non-zero value reports failure.",
             "The caller owns every buffer it passed. The frame stays with its owner.",
             "A non-zero code. seams_lang_last_error() holds the detail.",
         )

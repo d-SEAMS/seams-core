@@ -240,11 +240,11 @@ Purpose: Copy the nine LAMMPS cell numbers.
 
 Parameters: frame; box9
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Nothing.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
-Errors: A non-zero code. seams_lang_last_error() holds the detail.
+Errors: None.
 
 Units: lengths in angstrom
 
@@ -256,7 +256,7 @@ Purpose: Score hexagonal and double-diamond cage membership.
 
 Parameters: frame; cutoff; type; k; graph; complete; per_atom; n_hex; n_cubic; n_water; n_both
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -272,7 +272,7 @@ Purpose: Write one original CHILL label per atom.
 
 Parameters: frame; cutoff; type; graph; labels; counts9
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -288,7 +288,7 @@ Purpose: Write one CHILL+ label per atom.
 
 Parameters: frame; cutoff; type; graph; labels; counts9
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -304,7 +304,7 @@ Purpose: Write CHILL+ labels for a named rule.
 
 Parameters: frame; cutoff; type; graph; rule; labels; counts9
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -320,7 +320,7 @@ Purpose: Run CHILL+ and primitive rings on one neighbour list.
 
 Parameters: frame; cutoff; type; graph; max_ring; skin; labels; counts9; ring_counts; ring_counts_len; times
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -336,7 +336,7 @@ Purpose: Chordless cycles of one size on a frame.
 
 Parameters: frame; cutoff; type; graph; size; rings; rings_len; n_rings; per_atom
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -412,15 +412,15 @@ Example: `docs/examples/minimal_cpp.cpp`
 
 ### seams_frame_index
 
-Purpose: Return the frame index that was read.
+Purpose: Return the number of the frame that was read.
 
 Parameters: frame
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: The number of the frame in its file, counted from 1, or 0 for a null frame. A frame built from arrays has number 1.
 
-Ownership: The caller owns every buffer it passed. The frame stays with its owner.
+Ownership: No allocation.
 
-Errors: A non-zero code. seams_lang_last_error() holds the detail.
+Errors: None.
 
 Units: dimensionless index, 1-based in the file
 
@@ -432,7 +432,7 @@ Purpose: Count rings in sheets of a given area.
 
 Parameters: frame; cutoff; type; max_depth; sheet_area; output_dir; counts; counts_len
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -444,15 +444,15 @@ Example: `docs/examples/minimal_cpp.cpp`
 
 ### seams_frame_neighbour_pairs
 
-Purpose: Return the number of directed neighbour pairs.
+Purpose: Return the size of the last neighbour list.
 
 Parameters: frame
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: The number of directed pairs that the last seams_frame_neighbours call found, or -1 before any such call.
 
-Ownership: The caller owns every buffer it passed. The frame stays with its owner.
+Ownership: No allocation.
 
-Errors: A non-zero code. seams_lang_last_error() holds the detail.
+Errors: None.
 
 Units: dimensionless count
 
@@ -464,7 +464,7 @@ Purpose: Build the neighbour list and discard the rows.
 
 Parameters: frame; cutoff; type; graph
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -480,11 +480,11 @@ Purpose: Return the number of atoms in the frame.
 
 Parameters: frame
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: The number of atoms in the frame, 0 for a null frame.
 
-Ownership: The caller owns every buffer it passed. The frame stays with its owner.
+Ownership: No allocation.
 
-Errors: A non-zero code. seams_lang_last_error() holds the detail.
+Errors: None.
 
 Units: dimensionless count
 
@@ -512,7 +512,7 @@ Purpose: Count perfect and imperfect prism stacks.
 
 Parameters: frame; cutoff; type; max_depth; output_dir; rows; n_rows
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -528,7 +528,7 @@ Purpose: Write local and averaged q4 and q6.
 
 Parameters: frame; cutoff; type; q4; q6; q4bar; q6bar
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -544,7 +544,7 @@ Purpose: Write q4, q6, and CHILL+ from one cutoff list.
 
 Parameters: frame; cutoff; type; q4; q6; q4bar; q6bar; labels; counts9
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -560,7 +560,7 @@ Purpose: Radial distribution of one type pair.
 
 Parameters: frame; rmax; nbins; type_i; type_j; r; g; count; volume
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -576,7 +576,7 @@ Purpose: Two-dimensional radial distribution in a monolayer.
 
 Parameters: frame; cutoff; binwidth; output_dir; r; g
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -592,11 +592,11 @@ Purpose: Number of bins in the monolayer RDF.
 
 Parameters: cutoff; binwidth
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: The number of bins that seams_frame_rdf2d fills for the same cutoff and binwidth, at least 1. A binwidth that is not positive stands for 0.05 angstrom in both functions.
 
-Ownership: The caller owns every buffer it passed. The frame stays with its owner.
+Ownership: No allocation.
 
-Errors: A non-zero code. seams_lang_last_error() holds the detail.
+Errors: None.
 
 Units: cutoff and binwidth in angstrom; result is a dimensionless count
 
@@ -608,11 +608,11 @@ Purpose: Number of bins in the bulk RDF.
 
 Parameters: rmax; nbins
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: The number of bins for seams_frame_rdf: nbins when it is positive, else one for each 0.1 angstrom of rmax, at least 1.
 
-Ownership: The caller owns every buffer it passed. The frame stays with its owner.
+Ownership: No allocation.
 
-Errors: A non-zero code. seams_lang_last_error() holds the detail.
+Errors: None.
 
 Units: rmax in angstrom; nbins is a dimensionless count
 
@@ -640,7 +640,7 @@ Purpose: Histogram of primitive rings.
 
 Parameters: frame; cutoff; type; graph; max_depth; counts; counts_len
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -656,7 +656,7 @@ Purpose: Keep selected oxygens for later classifiers.
 
 Parameters: frame; type; mols; nmol
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -672,7 +672,7 @@ Purpose: Replace coordinates on an array-built frame.
 
 Parameters: frame; xyz; n; box9
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -688,7 +688,7 @@ Purpose: Count closed cages whose ring census matches a spec.
 
 Parameters: frame; cutoff; type; graph; spec; n_cages; n_atoms
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -704,7 +704,7 @@ Purpose: Same cage census with an explicit face-edge window.
 
 Parameters: frame; cutoff; type; graph; spec; edge; n_cages; n_atoms
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -720,7 +720,7 @@ Purpose: Atom indices of one matched cage, sorted.
 
 Parameters: frame; cutoff; type; graph; spec; cage_index; vertices; cap; n_vertices
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner. vertices may be null when the call only asks for the length.
 
@@ -736,7 +736,7 @@ Purpose: Atom indices of one matched cage on an explicit face-edge window.
 
 Parameters: frame; cutoff; type; graph; spec; edge; cage_index; vertices; cap; n_vertices
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner. vertices may be null when the call only asks for the length. edge is read during the call.
 
@@ -752,7 +752,7 @@ Purpose: Local Steinhardt q_l on the cutoff shell.
 
 Parameters: frame; cutoff; type; order_l; ql; qlbar
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -768,7 +768,7 @@ Purpose: Local Steinhardt q_l on a named graph.
 
 Parameters: frame; cutoff; type; order_l; graph; ql; qlbar
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -784,7 +784,7 @@ Purpose: Per-atom shell label for Ih, Ic, or stacking disorder.
 
 Parameters: frame; shell_rmsd; labels
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -816,7 +816,7 @@ Purpose: Normalized Steinhardt w_l for degree 4 or 6.
 
 Parameters: frame; cutoff; type; order_l; wl
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -832,7 +832,7 @@ Purpose: Time for an H-H vector to rotate 90 degrees.
 
 Parameters: first; second; dt; oxygen_type; hydrogen_type; tau
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -960,7 +960,7 @@ Purpose: Directed hydrogen-bond edges sorted by donor, hydrogen, and acceptor.
 
 Parameters: frame; pair_cutoff; dist_cutoff; angle_cutoff; donor_types; n_donor_types; acceptor_types; n_acceptor_types; hydrogen_type; exclude_same_mol; donor; hydrogen; acceptor; d_AH; d_DA; angle; cap; n_out
 
-Returns: Zero on success. A non-zero value reports the failure.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -1050,22 +1050,6 @@ Units: dimensionless indices and counts
 
 Example: `docs/examples/minimal_cpp.cpp`
 
-### SEAMS_HBOND_EDGE_WITH_H
-
-Purpose: SEAMS_HBOND_EDGE_WITH_H
-
-Parameters: none
-
-Returns: The constant value.
-
-Ownership: No allocation.
-
-Errors: None.
-
-Units: as named by the parameters
-
-Example: `docs/examples/minimal_cpp.cpp`
-
 ### SEAMS_LANG_DEPRECATED
 
 Purpose: Mark a former name and name its replacement.
@@ -1116,11 +1100,11 @@ Example: `docs/examples/minimal_cpp.cpp`
 
 ### seams_frame_hbond_edges
 
-Purpose: H-bond edge export. Declared in bindings/cxx/seams_lang.h.
+Purpose: Hydrogen-bond edges of a frame, sorted by donor, acceptor, and hydrogen. fields is the bitmask of seams_hbond_edges() in seams.h.
 
 Parameters: frame; cutoff; oxygen_type; hydrogen_type; dist_cutoff; angle_cutoff; fields; donor; acceptor; hydrogen; d_DA; angle; cap; n_out
 
-Returns: Zero on success. A non-zero value is the seams_status code.
+Returns: Zero on success. A non-zero value reports failure.
 
 Ownership: The caller owns every buffer it passed. The frame stays with its owner.
 
@@ -1143,22 +1127,6 @@ Ownership: The caller owns the frame and frees it with seams_frame_free.
 Errors: NULL. seams_lang_last_error() names the reason.
 
 Units: coordinates and box lengths in angstrom
-
-Example: `docs/examples/minimal_cpp.cpp`
-
-### seams_hbond_edges
-
-Purpose: Seams_hbond_edges
-
-Parameters: none
-
-Returns: Zero on success. A non-zero value is the seams_status code.
-
-Ownership: The caller owns every buffer it passed. The frame stays with its owner.
-
-Errors: A non-zero code. seams_lang_last_error() holds the detail.
-
-Units: as named by the parameters
 
 Example: `docs/examples/minimal_cpp.cpp`
 <!-- API_SYMBOLS_END -->

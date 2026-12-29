@@ -110,11 +110,13 @@ seams_frame *seams_frame_from_arrays(const double *xyz, int n,
 /** @brief seams_frame_free. @ingroup lang_frame */
 void seams_frame_free(seams_frame *frame);
 
-/** @brief seams_frame_nop. @ingroup lang_frame */
+/** Number of atoms in the frame, 0 for a null frame. @ingroup lang_frame */
 int seams_frame_nop(const seams_frame *frame);
-/** @brief seams_frame_index. @ingroup lang_frame */
+/** Number of the frame in its file, counted from 1, or 0 for a null frame.
+ * A frame built from arrays has number 1. @ingroup lang_frame */
 int seams_frame_index(const seams_frame *frame);
-/** @brief seams_frame_box. @ingroup lang_frame */
+/** The nine cell numbers of the frame. A null pointer leaves box9 as it is.
+ * @ingroup lang_frame */
 void seams_frame_box(const seams_frame *frame, double box9[9]);
 /** @brief seams_frame_positions. @ingroup lang_frame */
 const double *seams_frame_positions(const seams_frame *frame);
@@ -214,7 +216,8 @@ int seams_frame_chill_rings(seams_frame *frame, double cutoff, int type,
  * seams_frame_neighbour_pairs then returns the directed pairs of that list. @ingroup lang_order */
 int seams_frame_neighbours(seams_frame *frame, double cutoff, int type,
                            const char *graph);
-/** @brief seams_frame_neighbour_pairs. @ingroup lang_order */
+/** Number of directed pairs that the last seams_frame_neighbours call
+ * found, or -1 before any such call. @ingroup lang_order */
 int seams_frame_neighbour_pairs(const seams_frame *frame);
 
 /** H-bond edge export. Rows are sorted by (donor, acceptor, hydrogen).
@@ -320,14 +323,17 @@ int seams_frame_signature_vertices_edge(seams_frame *frame, double cutoff, int t
                                         const char *edge, int cage_index, int *vertices,
                                         int cap, int *n_vertices);
 
-/** @brief seams_frame_rdf_nbins. @ingroup lang_more */
+/** Number of bins for seams_frame_rdf: nbins when it is positive, else one
+ * for each 0.1 angstrom of rmax, at least 1. @ingroup lang_more */
 int seams_frame_rdf_nbins(double rmax, int nbins);
 /** @brief seams_frame_rdf. @ingroup lang_more */
 int seams_frame_rdf(const seams_frame *frame, double rmax, int nbins,
                     int type_i, int type_j, double *r, double *g, int *count,
                     double *volume);
 
-/** @brief seams_frame_rdf2d_nbin. @ingroup lang_more */
+/** Number of bins that seams_frame_rdf2d fills for the same cutoff and
+ * binwidth, at least 1. A binwidth that is not positive stands for 0.05
+ * angstrom in both functions. @ingroup lang_more */
 int seams_frame_rdf2d_nbin(double cutoff, double binwidth);
 /** output_dir NULL skips the topoMonolayer/rdf.dat writer. @ingroup lang_more */
 int seams_frame_rdf2d(seams_frame *frame, double cutoff, double binwidth,
