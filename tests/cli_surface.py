@@ -14,6 +14,16 @@ def run(seams, args, env=None):
     return subprocess.run([seams, *args], capture_output=True, text=True, env=env)
 
 
+def _peak(seams, args):
+    # The exit status of one run and its largest resident size, which every
+    # system counts in a unit of its own.
+    child = subprocess.Popen([seams, *args], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+    _, status, usage = os.wait4(child.pid, 0)
+    child.returncode = os.waitstatus_to_exitcode(status)
+    return child.returncode, usage.ru_maxrss
+
+
 def _write_interface(path):
     source = "input/traj/interface_f0.lammpstrj"
     with open(source, encoding="ascii") as src, open(path, "w", encoding="ascii") as dst:
@@ -257,6 +267,22 @@ def surface(work):
                 "types of a bond " + " ".join(args) + " " + str(got.returncode) + "\n"
                 + got.stdout + got.stderr)
             return 1
+    # A range may end far behind the last frame, up to the largest number. What
+    # it keeps follows the frames of the file.
+    near = _peak(seams, ["--frame", "1", "--last", "2", "read", ice])
+    far = _peak(seams, ["--frame", "1", "--last", "20000000", "read", ice])
+    if near[0] != 0 or far[0] != 0 or far[1] > 3 * near[1]:
+        sys.stderr.write(f"size of a long range: {near} {far}\n")
+        return 1
+    alone = run(seams, ["read", ice])
+    for first in ("1", "0", "-5"):
+        for source in ([ice], [ice, "--jobs", "2"]):
+            got = run(seams, ["--frame", first, "--last", "2147483647", "read", *source])
+            if got.returncode != 0 or got.stdout != alone.stdout:
+                sys.stderr.write(
+                    f"range from {first} to the largest number: {got.returncode}\n"
+                    + got.stdout + got.stderr)
+                return 1
     # The dump reader unpacks nothing. The first bytes tell a compressed file,
     # and a dump of plain text can have any name.
     with open(ice, "rb") as handle:

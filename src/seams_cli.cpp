@@ -323,7 +323,7 @@ bool forEachInputFrame(const std::string &path, int first, int last,
     // frame read every earlier frame again.
     const auto dot = path.find_last_of('.');
     const std::string ext = dot == std::string::npos ? "" : path.substr(dot + 1);
-    // An empty range reads nothing: an MPI rank other than 0 passes one.
+    // An empty range reads nothing.
     if (last < std::max(1, first)) {
       return true;
     }
@@ -368,6 +368,16 @@ bool forEachInputFrame(const std::string &path, int first, int last,
                            std::forward<Fn>(fn), nThreads, part, parts);
   return true;
 }
+
+//! What one frame of a range gave: the exit status and the text.
+struct FrameResult {
+  int status = 0;
+  std::string text;
+};
+
+//! The results of a range by frame number. A range may end far behind the last
+//! frame of its file, so only a frame that was read has one.
+using FrameResults = std::map<int, FrameResult>;
 
 #ifdef SEAMS_HAS_MPI
 //! Ranks of an MPI launch, sharing a dump's frames in serpentine rounds.
@@ -454,20 +464,16 @@ struct FrameRanks {
   FrameRanks &operator=(const FrameRanks &) = delete;
 };
 
-//! Every rank's (frame index, status, text) records, unpacked on rank 0.
-//! False on every rank when they would pass MPI's int counts, and on rank 0
-//! when a record does not unpack.
-bool gatherFrameResults(const FrameRanks &ranks,
-                        std::vector<std::string> &lines,
-                        std::vector<int> &status, std::vector<bool> &seen) {
+//! Every rank's (frame, status, text) records, unpacked on rank 0. False on
+//! every rank when they would pass MPI's int counts, and on rank 0 when a
+//! record does not unpack.
+bool gatherFrameResults(const FrameRanks &ranks, FrameResults &results) {
   std::string pack;
-  for (std::size_t i = 0; i < lines.size(); i++) {
-    if (seen[i]) {
-      const int head[3] = {static_cast<int>(i), status[i],
-                           static_cast<int>(lines[i].size())};
-      pack.append(reinterpret_cast<const char *>(head), sizeof head);
-      pack += lines[i];
-    }
+  for (const auto &[frame, result] : results) {
+    const int head[3] = {frame, result.status,
+                         static_cast<int>(result.text.size())};
+    pack.append(reinterpret_cast<const char *>(head), sizeof head);
+    pack += result.text;
   }
   const long long bytes = static_cast<long long>(pack.size());
   long long total = 0;
@@ -495,15 +501,11 @@ bool gatherFrameResults(const FrameRanks &ranks,
     }
     std::memcpy(head, all.data() + at, sizeof head);
     at += sizeof head;
-    const auto i = static_cast<std::size_t>(head[0]);
     const auto len = static_cast<std::size_t>(head[2]);
-    if (head[0] < 0 || head[2] < 0 || i >= lines.size() ||
-        len > all.size() - at) {
+    if (head[2] < 0 || len > all.size() - at) {
       return false;
     }
-    lines[i] = all.substr(at, len);
-    status[i] = head[1];
-    seen[i] = true;
+    results[head[0]] = {head[1], all.substr(at, len)};
     at += len;
   }
   return true;
@@ -3177,10 +3179,7 @@ int main(int argc, char *argv[]) {
   }
 
   std::mutex outMu;
-  const int outputCount = std::max(0, last - frame + 1);
-  std::vector<std::string> outputLines(static_cast<std::size_t>(outputCount));
-  std::vector<int> outputStatus(static_cast<std::size_t>(outputCount), 0);
-  std::vector<bool> outputSeen(static_cast<std::size_t>(outputCount), false);
+  FrameResults results;
   const int typeFilter = std::max(0, loadType);
   // Set below, before the walk starts, once the frame split is known
   std::unique_ptr<FrameCarry> walkCarry;
@@ -3191,18 +3190,10 @@ int main(int argc, char *argv[]) {
         std::ostringstream line;
         FrameCarry fresh(false);
         const int one = runOne(line, walkCarry ? *walkCarry : fresh, cloud);
-        {
-          std::lock_guard<std::mutex> lock(outMu);
-          const int index = fr - frame;
-          if (index >= 0 && index < outputCount) {
-            outputLines[static_cast<std::size_t>(index)] = line.str();
-            outputStatus[static_cast<std::size_t>(index)] = one;
-            outputSeen[static_cast<std::size_t>(index)] = true;
-          }
-        }
+        const std::lock_guard<std::mutex> lock(outMu);
+        results[fr] = {one, line.str()};
       };
-  int lo = frame;
-  int hi = last;
+  bool reads = true;
   int part = 0;
   int parts = 1;
 #ifdef SEAMS_HAS_MPI
@@ -3212,7 +3203,7 @@ int main(int argc, char *argv[]) {
   } else if (ranks.rank != 0) {
     // Other readers end a range at its first missing frame, so rank 0
     // reads them alone
-    lo = hi + 1;
+    reads = false;
   }
 #endif
   // One worker sees every frame of its range in order; RingUpdater state
@@ -3225,15 +3216,16 @@ int main(int argc, char *argv[]) {
   // before the gather leaves the other rank blocked in MPI_Gatherv.
   std::string frameError;
   try {
-    forEachInputFrame(file, lo, hi, typeFilter, jobs, loadOptions,
-                      processFrame, part, parts);
+    if (reads) {
+      forEachInputFrame(file, frame, last, typeFilter, jobs, loadOptions,
+                        processFrame, part, parts);
+    }
   } catch (...) {
     frameError = exceptionText();
     std::cerr << colorizer.error(frameError) << "\n";
   }
 #ifdef SEAMS_HAS_MPI
-  if (ranks.size > 1 &&
-      !gatherFrameResults(ranks, outputLines, outputStatus, outputSeen)) {
+  if (ranks.size > 1 && !gatherFrameResults(ranks, results)) {
     if (ranks.rank == 0) {
       std::cerr << colorizer.error("frame results did not gather: past 2 GiB, "
                                    "or a record that does not unpack")
@@ -3243,15 +3235,11 @@ int main(int argc, char *argv[]) {
   }
 #endif
   int rc = 0;
-  for (std::size_t i = 0; i < outputLines.size(); ++i) {
-    if (!outputSeen[i]) {
-      continue;
-    }
-    const int frameNumber = frame + static_cast<int>(i);
-    emitResult(std::cout, outputFormat, cmd, frameNumber, outputStatus[i],
-               outputLines[i]);
-    if (rc == 0 && outputStatus[i] != 0) {
-      rc = outputStatus[i];
+  for (const auto &[number, result] : results) {
+    emitResult(std::cout, outputFormat, cmd, number, result.status,
+               result.text);
+    if (rc == 0 && result.status != 0) {
+      rc = result.status;
     }
   }
   if (prints) {

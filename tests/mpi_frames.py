@@ -72,8 +72,10 @@ same(["--frame", "1", "--last", "20", "cages", dump], 7)
 # read prints the frame it loaded, so a rank reading the wrong frame shows;
 # frame 0 starts at the first
 same(["--frame", "0", "--last", "20", "read", dump], 7)
+same(["--frame", "0", "--last", "2147483647", "read", dump], 7)
 # The CON reader stops at its first missing frame and stays on rank 0
 same(["--frame", "1", "--last", "8", "read", con], 2)
+same(["--frame", "1", "--last", "2147483647", "read", con], 2)
 same(["--frame", "3", "steinhardt", dump], 1)
 # Every frame fails, and each status comes back through the gather
 same(["--strict-input", "--type", "99", "--frame", "1", "--last", "7", "read",
