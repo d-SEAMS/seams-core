@@ -1,0 +1,12 @@
+2
+Properties=id:I:1:species:S:1:charge:R:1:pos:R:3 Lattice="20 0 0 4 18 0 -3 2 16" Origin="-1 0.5 0"
+1 O -0.8 1 2 3
+2 H 0.4 1.5 2.5 3.5
+2
+Lattice="12 0 0 0 11 0 0 0 10" Properties=pos:R:3:species:S:1
+4 5 6 O
+4.5 5.5 6.5 H
+2
+Properties=species:S:1:velo:R:3 Lattice="12 0 0 0 11 0 0 0 10"
+O 4 5 6
+H 4.5 5.5 6.5

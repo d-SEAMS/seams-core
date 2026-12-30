@@ -16,6 +16,7 @@
 
 #include "kept_files.hpp"
 #include "oxygen_names.hpp"
+#include "xyz_text.hpp"
 
 #include <neighbours.hpp>
 
@@ -31,6 +32,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -213,6 +215,18 @@ void applyCell(molSys::PointCloud<molSys::Point<double>, double> &cloud,
   const auto angles = cell.angles();
   nneigh::setBoxFromLengthsAngles(cloud, lengths[0], lengths[1], lengths[2],
                                  angles[0], angles[1], angles[2]);
+}
+
+chemfiles::UnitCell unitCell(const seams::xyz::Cell &cell) {
+  const auto [lx, ly, lz] = cell.edges;
+  const auto [xy, xz, yz] = cell.tilts;
+  const double b = std::hypot(xy, ly);
+  const double c = std::hypot(xz, yz, lz);
+  const auto degrees = [](double cosine) {
+    return std::acos(cosine) * 180.0 / std::numbers::pi;
+  };
+  return {{lx, b, c},
+          {degrees((xy * xz + ly * yz) / (b * c)), degrees(xz / c), degrees(xy / b)}};
 }
 
 std::string topologyFor(const std::string &filename) {
@@ -551,9 +565,11 @@ int seams_with_frame(chemfiles::Trajectory &trajectory, std::size_t step,
 
 namespace {
 
-// One chemfiles trajectory for one caller. The opening walks the whole file to
-// find its steps, so a reader that has done its reads waits for the next caller
-// (kept_files.hpp).
+// One open file for one caller. The opening walks the whole file to find its
+// steps, so a reader that has done its reads waits for the next caller
+// (kept_files.hpp). chemfiles follows one order of columns in an XYZ file and
+// loses the exact edges of its cell, so it gets each step of such a file as a
+// text of its own.
 class ChemReader {
 public:
   using Visit = int (*)(const chemfiles::Frame &, const std::size_t *, std::size_t, void *);
@@ -572,9 +588,18 @@ public:
         return;
       }
     }
-    chemfiles::Trajectory *opened = nullptr;
-    code_ = framevisit::seams_open(path, forcedFormat(path), topology, opened, error_);
-    open_.reset(opened);
+    if (extensionIs(path, "xyz")) {
+      try {
+        open_.frames.emplace(path);
+      } catch (const std::exception &err) {
+        code_ = 5;
+        error_ = err.what();
+      }
+    } else {
+      chemfiles::Trajectory *opened = nullptr;
+      code_ = framevisit::seams_open(path, forcedFormat(path), topology, opened, error_);
+      open_.trajectory.reset(opened);
+    }
     // One step leaves no second read to save, and a molfile reader holds
     // the atoms of every step in memory.
     if (code_ != 0 || steps() < 2 || isMolfileExtension(extensionOf(path))) {
@@ -590,12 +615,21 @@ public:
   int code() const { return code_; }
   const std::string &error() const { return error_; }
 
-  std::size_t steps() const { return open_->nsteps(); }
+  std::size_t steps() const {
+    return open_.frames ? open_.frames->count() : open_.trajectory->nsteps();
+  }
+
+  // The cell of the last step of an XYZ file as the file has it. Lengths and
+  // angles, which chemfiles keeps, give its edges back only rounded.
+  const std::optional<seams::xyz::Cell> &cell() const { return cell_; }
 
   // Hand one step, counted from 0, to a visitor. A trajectory that failed on a
-  // step is not used again.
+  // step is not used again. A step of an XYZ file whose comment line names no
+  // cell or no columns that can be followed throws a seams::xyz::Refusal.
   int visit(std::size_t step, const std::string &selection, Visit visitor, void *user) {
-    code_ = framevisit::seams_with_frame(*open_, step, selection, visitor, user, error_);
+    code_ = open_.frames ? visitText(step, selection, visitor, user)
+                         : framevisit::seams_with_frame(*open_.trajectory, step, selection,
+                                                        visitor, user, error_);
     if (code_ != 0 && code_ != 3) {
       sources_.reset();
     }
@@ -603,16 +637,39 @@ public:
   }
 
 private:
+  int visitText(std::size_t step, const std::string &selection, Visit visitor, void *user) {
+    try {
+      // A selection can ask for any column.
+      const seams::xyz::PlainFrame plain = open_.frames->plain(step, !selection.empty());
+      cell_ = plain.cell;
+      chemfiles::Trajectory text =
+          chemfiles::Trajectory::memory_reader(plain.text.data(), plain.text.size(), "XYZ");
+      if (cell_) {
+        text.set_cell(unitCell(*cell_)); // for a selection by distance
+      }
+      return framevisit::seams_with_frame(text, 0, selection, visitor, user, error_);
+    } catch (const seams::xyz::Refusal &) {
+      throw;
+    } catch (const std::exception &err) {
+      error_ = err.what();
+      return 5;
+    }
+  }
+
   struct Close {
     void operator()(chemfiles::Trajectory *trajectory) const {
       framevisit::seams_close(trajectory);
     }
   };
-  using Open = std::unique_ptr<chemfiles::Trajectory, Close>;
+  struct Open {
+    std::optional<seams::xyz::Frames> frames; // of an XYZ file
+    std::unique_ptr<chemfiles::Trajectory, Close> trajectory; // of any other
+  };
   using Waiting = seams::files::Kept<Open>;
 
   std::optional<std::vector<seams::files::Source>> sources_;
   Open open_;
+  std::optional<seams::xyz::Cell> cell_;
   int code_ = 0;
   std::string error_;
 };
@@ -785,6 +842,31 @@ int visitChemFrame(const chemfiles::Frame &frame, const std::size_t *ids,
     return 0;
 }
 
+namespace {
+
+// Read the step of a request into an empty cloud, and give the code of the
+// reader. A step that is refused throws.
+int readStep(ChemReader &reader, const std::string &filename, const sinp::ChemfilesRead &request,
+             molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
+  ChemVisit ctx{&request, &yCloud, isLammpsFile(filename), isPackedDump(filename), {}};
+  int rc = 0;
+  try {
+    rc = reader.visit(static_cast<std::size_t>(request.frame - 1), request.selection,
+                      visitChemFrame, &ctx);
+  } catch (const seams::xyz::Refusal &err) {
+    ctx.refused = err.what();
+  }
+  if (!ctx.refused.empty()) {
+    throw std::runtime_error(sinp::unreadFrame(request.frame, filename, ctx.refused));
+  }
+  if (rc == 0 && reader.cell()) {
+    reader.cell()->giveTo(yCloud);
+  }
+  return rc;
+}
+
+} // namespace
+
 molSys::PointCloud<molSys::Point<double>, double>
 sinp::readChemfiles(std::string filename,
                     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
@@ -815,11 +897,7 @@ sinp::readChemfiles(std::string filename,
       framePastEnd = true;
       return yCloud;
     }
-    ChemVisit ctx{&request, &yCloud, isLammpsFile(filename), isPackedDump(filename), {}};
-    rc = reader.visit(step, request.selection, visitChemFrame, &ctx);
-    if (!ctx.refused.empty()) {
-      throw std::runtime_error(unreadFrame(request.frame, filename, ctx.refused));
-    }
+    rc = readStep(reader, filename, request, yCloud);
   }
   if (rc == 0) {
     return yCloud;
@@ -852,11 +930,7 @@ void sinp::forEachChemfilesStep(
     while (rc == 0 && step < end) {
       request.frame = static_cast<int>(step) + 1;
       molSys::PointCloud<molSys::Point<double>, double> cloud;
-      ChemVisit ctx{&request, &cloud, isLammpsFile(filename), isPackedDump(filename), {}};
-      rc = reader.visit(step, "", visitChemFrame, &ctx);
-      if (!ctx.refused.empty()) {
-        throw std::runtime_error(unreadFrame(request.frame, filename, ctx.refused));
-      }
+      rc = readStep(reader, filename, request, cloud);
       if (rc == 0) {
         fn(request.frame, cloud);
         ++step;

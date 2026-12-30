@@ -2022,3 +2022,143 @@ TEST_CASE("a chemfiles reader waits only when it can serve another read", "[chem
   CHECK(fdsForPath(torn).empty());
   REQUIRE(isStep(sinp::openFrame(torn, 3, -1), 3, 2));
 }
+
+TEST_CASE("an XYZ step has the columns and the cell that its comment names", "[chemfiles]") {
+  // One water, first in the usual order of columns.
+  const std::string cell = " Lattice=\"20 0 0 0.0001 18 0 -3 2 16\" Origin=\"-1 0.5 0\"\n";
+  const std::vector<std::string> steps = {
+      "3\nProperties=species:S:1:pos:R:3" + cell + "O 1 2 3\nH 1.5 2.5 3\nH 1 2 4\n",
+      "3\nProperties=species:S:1:id:I:1:pos:R:3" + cell +
+          "O 1 1 2 3\nH 2 1.5 2.5 3\nH 3 1 2 4\n",
+      "3\nProperties=species:S:1:forces:R:3:pos:R:3" + cell +
+          "O 9 9 9 1 2 3\nH 9 9 9 1.5 2.5 3\nH 9 9 9 1 2 4\n",
+      "3\nProperties=id:I:1:species:S:1:pos:R:3" + cell +
+          "1 O 1 2 3\n2 H 1.5 2.5 3\n3 H 1 2 4\n",
+      "3\nProperties=pos:R:3:species:S:1" + cell + "1 2 3 O\n1.5 2.5 3 H\n1 2 4 H\n",
+      "3\nProperties=species:S:1:pos:R:3:energy:R:1" + cell +
+          "O 1 2 3 nan\nH 1.5 2.5 3 0\nH 1 2 4 0\n",
+      "3\nwater" + cell + "O 1.0D+00 2 3.0d0\nH 1.5 2.5 3\nH 1 2 4\n",
+  };
+  const std::string path = dseams_test::freshFile("dseams_chem_columns.xyz").string();
+  Cloud wanted;
+  for (const std::string &step : steps) {
+    std::ofstream(path, std::ios::binary) << step;
+    const Cloud alone = sinp::readXYZ(path);
+    REQUIRE(alone.nop == 3);
+    if (wanted.nop == 0) {
+      wanted = alone;
+    }
+    INFO(step);
+    CHECK(sameCloud(alone, wanted));
+  }
+  REQUIRE(wanted.box == std::vector<double>{20.0 + 0.0001 + 3.0, 20.0, 16.0, 0.0001, -3.0, 2.0});
+  REQUIRE(wanted.boxLow == std::vector<double>{-4.0, 0.5, 0.0});
+  REQUIRE(wanted.boxEdges == std::vector<double>{20.0, 18.0, -1.0, 0.5});
+  // chemfiles knows the elements.
+  wanted.pts[0].type = 8;
+  wanted.pts[1].type = wanted.pts[2].type = 1;
+
+  {
+    std::ofstream out(path, std::ios::binary);
+    for (const std::string &step : steps) {
+      out << step;
+    }
+  }
+  settledFiles({path});
+  const int count = static_cast<int>(steps.size());
+  CHECK(sinp::chemfilesSteps(path) == count);
+  const auto check = [&](int frame, const Cloud &cloud) {
+    INFO(steps[static_cast<std::size_t>(frame - 1)]);
+    wanted.currentFrame = frame;
+    CHECK(sameCloud(cloud, wanted));
+  };
+  for (const int frame : {7, 1, 4, 2, 6, 3, 5, 5, 1}) {
+    check(frame, sinp::openFrame(path, frame, -1));
+  }
+  CHECK(fdsForPath(path).size() == 1);
+  int walked = 0;
+  sinp::forEachChemfilesStep(path, 1, 0, -1, [&](int frame, Cloud &cloud) {
+    CHECK(frame == ++walked);
+    check(frame, cloud);
+  });
+  CHECK(walked == count);
+  CHECK(sinp::openFrame(path, 5, 0).nop == 1);
+}
+
+TEST_CASE("an XYZ step whose comment cannot be followed is refused", "[chemfiles]") {
+  const std::string good = "1\nLattice=\"9 0 0 0 9 0 0 0 9\"\nO 1 2 3\n";
+  const std::vector<std::pair<std::string, std::string>> bad = {
+      // The atoms of a turned cell would stay where they are.
+      {"1\nLattice=\"9 1 0 0 9 0 0 0 9\"\nO 1 2 3\n", "XYZ Lattice is not a reduced cell."},
+      {"1\nLattice=\"9 0 0 0 9 0 0 0 0\"\nO 1 2 3\n", "XYZ Lattice is not a reduced cell."},
+      {"1\nLattice=\"9 9 9\"\nO 1 2 3\n", "XYZ Lattice is not a cell."},
+      {"1\nProperties=species:S:1:velo:R:3\nO 1 2 3\n",
+       "XYZ Properties=\"species:S:1:velo:R:3\" names no column pos:R:3."},
+  };
+  const std::string path = dseams_test::freshFile("dseams_chem_refused.xyz").string();
+  {
+    std::ofstream out(path, std::ios::binary);
+    out << good;
+    for (const auto &[step, reason] : bad) {
+      out << step;
+    }
+    out << good;
+  }
+  settledFiles({path});
+  const int count = static_cast<int>(bad.size()) + 2;
+  REQUIRE(sinp::chemfilesSteps(path) == count);
+  for (int frame = 2; frame < count; ++frame) {
+    const std::string wanted = "cannot read frame " + std::to_string(frame) + " of " + path + ": " +
+                               bad[static_cast<std::size_t>(frame - 2)].second;
+    CHECK_THROWS_WITH(sinp::openFrame(path, frame, -1), wanted);
+    int walked = 0;
+    CHECK_THROWS_WITH(
+        sinp::forEachChemfilesStep(path, frame, 0, -1, [&](int, Cloud &) { ++walked; }), wanted);
+    CHECK(walked == 0);
+  }
+  // The reader goes on behind such a step.
+  CHECK(fdsForPath(path).size() == 1);
+  CHECK(sinp::openFrame(path, 1, -1).nop == 1);
+  CHECK(sinp::openFrame(path, count, -1).nop == 1);
+  // A frame without a cell may have nine zeros for it.
+  std::ofstream(path, std::ios::binary) << "1\nLattice=\"0 0 0 0 0 0 0 0 0\"\nO 1 2 3\n";
+  const Cloud bare = sinp::openFrame(path, 1, -1);
+  CHECK(bare.nop == 1);
+  CHECK(bare.box.empty());
+}
+
+TEST_CASE("a selection finds the names, columns and cell of an XYZ step", "[chemfiles]") {
+  // The hydrogen is 0.6 A from the first oxygen, through a face of a cell whose
+  // three angles differ.
+  const std::string path = dseams_test::freshFile("dseams_chem_chosen.xyz").string();
+  std::ofstream(path, std::ios::binary)
+      << "3\nLattice=\"10 0 0 3 10 0 -2 -4 10\" "
+         "Properties=mol:I:1:charge:R:1:pos:R:3:species:S:1\n"
+         "4 -1.0 0.5 1 1 O\n5 -0.8D0 5 1 1 O\n4 0.5 -1.5 -3 10.4 H\n";
+  const auto chosen = [&](const std::string &selection) {
+    std::vector<int> ids;
+    for (const auto &point : sinp::openFrame(path, 1, -1, selection).pts) {
+      ids.push_back(point.atomID);
+    }
+    return ids;
+  };
+  CHECK(chosen("") == std::vector<int>{1, 2, 3});
+  CHECK(chosen("name O") == std::vector<int>{1, 2});
+  CHECK(chosen("[charge] < -0.9") == std::vector<int>{1});
+  CHECK(chosen("name O and distance(#1, name H) < 1") == std::vector<int>{1});
+  const Cloud all = sinp::openFrame(path, 1, -1);
+  REQUIRE(all.nop == 3);
+  CHECK((all.pts[0].molID == 4 && all.pts[1].molID == 5 && all.pts[2].molID == 4));
+}
+
+TEST_CASE("the end of an XYZ file cuts off its last step alone", "[chemfiles]") {
+  const std::string path = dseams_test::freshFile("dseams_chem_cut.xyz").string();
+  std::ofstream(path, std::ios::binary)
+      << stepText("xyz", 1, 2) << stepText("xyz", 2, 2) << "5\n\nO 1 2 3\nO 4 5 6\n";
+  CHECK(sinp::chemfilesSteps(path) == 3);
+  CHECK(isStep(sinp::openFrame(path, 1, -1), 1, 2));
+  CHECK(isStep(sinp::openFrame(path, 2, -1), 2, 2));
+  CHECK_THROWS_WITH(sinp::openFrame(path, 3, -1),
+                    "cannot read frame 3 of " + path +
+                        ": XYZ frame is truncated: expected 5 atoms, read 2.");
+}

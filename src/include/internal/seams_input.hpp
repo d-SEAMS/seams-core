@@ -196,6 +196,8 @@ struct ChemfilesRead {
 //! several types throws a std::runtime_error, and so does one of a compressed
 //! LAMMPS dump (run.lammpstrj.gz) with a tilted cell: chemfiles takes the bound
 //! spans for the edges of such a cell, and only the text of a dump can tell them.
+//! A step of an XYZ file has the cell and the columns that its comment line
+//! names, as in readXYZ, and throws when they cannot be followed.
 molSys::PointCloud<molSys::Point<double>, double>
 readChemfiles(std::string filename,
               molSys::PointCloud<molSys::Point<double>, double> &yCloud,
@@ -240,7 +242,9 @@ bool forEachChemfilesFrame(
 //! CLI: negative keeps every atom, positive keeps one species, zero
 //! guesses oxygen (readDefaultOxygen for a LAMMPS dump). A CON frame that is
 //! not in the file, or that cannot be read, throws std::runtime_error with the
-//! reason, and so does a frame of a compressed LAMMPS dump with a tilted cell.
+//! reason, and so do a frame of a compressed LAMMPS dump with a tilted cell and
+//! an XYZ frame whose comment line names a lattice or columns that cannot be
+//! followed.
 molSys::PointCloud<molSys::Point<double>, double>
 openFrame(const std::string &filename, int frame, int typeI,
           const std::string &selection = {},
