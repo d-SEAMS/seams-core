@@ -194,6 +194,8 @@ Read one frame from a trajectory file.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_RANGE (frame index or empty frame), ::SEAMS_ERR_ARG (unreadable file, or named oxygens of several types), ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
+The edge a of the stored cell lies along x, and b in the xy plane. A file can keep its cell turned against the axes, as a DCD file of CHARMM does. Such a frame is turned as a whole, the cell and the atoms.
+
 @par Handle access Non-const: replaces the stored frame. On failure the old frame stays. @par Ownership The library copies the frame out of the file. @par Thread safety Exclusive use of sys. Concurrent reads of distinct paths on distinct handles are safe. @par Example @code seams_status rc = seams_system_read(sys, "ice.lammpstrj", 1, -1); @endcode
 
 .. _capi-seams_path_nframes:

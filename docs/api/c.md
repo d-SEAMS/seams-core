@@ -7331,6 +7331,8 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: Read one frame from a trajectory file.
 
+The edge a of the stored cell lies along x, and b in the xy plane. A file can keep its cell turned against the axes, as a DCD file of CHARMM does. Such a frame is turned as a whole, the cell and the atoms.
+
 ```c
 seams_status seams_system_read(seams_system *sys, const char *path, int frame, int type_filter);
 ```

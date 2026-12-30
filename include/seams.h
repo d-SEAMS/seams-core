@@ -679,6 +679,11 @@ SEAMS_API seams_status seams_system_set_ortho(seams_system *sys, const double *x
 
 /**
  * @brief Read one frame from a trajectory file.
+ *
+ * The edge a of the stored cell lies along x, and b in the xy plane. A file
+ * can keep its cell turned against the axes, as a DCD file of CHARMM does.
+ * Such a frame is turned as a whole, the cell and the atoms.
+ *
  * @param sys Frame handle. On failure the previously stored frame is kept.
  * @param path Filesystem path. CON, LAMMPS dump, and the formats the
  *        linked readers accept.
