@@ -376,23 +376,31 @@ TEST_CASE("a nucleus keeps its radius in every cell of its lattice", "[iface]") 
 TEST_CASE("the sampled surface is the same in every cell that keeps the axes",
           "[iface][density]") {
   // The rays have fixed directions, so they cross a turned surface elsewhere.
-  molSys::PointCloud<molSys::Point<double>, double> cube;
-  cube = sinp::readLammpsTrjO("traj/nucleation_f1.lammpstrj", 1, cube, 1);
-  const auto expected = iface::willardChandler(cube, 2.4);
-  REQUIRE(expected.defined);
-  for (const auto &cell : dseams_test::kShearedCells) {
-    INFO(cell.name);
-    const auto surface = iface::willardChandler(dseams_test::rewrittenCell(cube, cell.rows), 2.4);
-    REQUIRE(surface.defined);
-    REQUIRE(surface.nRays == expected.nRays);
-    REQUIRE(surface.meanRadius == Approx(expected.meanRadius).epsilon(1e-9));
-    REQUIRE(surface.surfaceRms == Approx(expected.surfaceRms).epsilon(1e-9));
-    REQUIRE(surface.densityWidth == Approx(expected.densityWidth).epsilon(1e-9));
-  }
-  for (const auto &cell : dseams_test::kLeaningCells) {
-    INFO(cell.name);
-    const auto surface = iface::willardChandler(dseams_test::rewrittenCell(cube, cell.rows), 2.4);
-    REQUIRE(surface.defined);
+  // The slab is over twice as long along z as across it, so with three tilts
+  // each of its bound spans is longer than its shortest edge. One of the cube
+  // is always that edge.
+  for (const std::string leaf : {"nucleation_f1", "interface_f0"}) {
+    INFO(leaf);
+    molSys::PointCloud<molSys::Point<double>, double> frame;
+    frame = sinp::readLammpsTrjO("traj/" + leaf + ".lammpstrj", 1, frame, 1);
+    const auto expected = iface::willardChandler(frame, 2.4);
+    REQUIRE(expected.defined);
+    for (const auto &cell : dseams_test::kShearedCells) {
+      INFO(cell.name);
+      const auto surface =
+          iface::willardChandler(dseams_test::rewrittenCell(frame, cell.rows), 2.4);
+      REQUIRE(surface.defined);
+      REQUIRE(surface.nRays == expected.nRays);
+      REQUIRE(surface.meanRadius == Approx(expected.meanRadius).epsilon(1e-9));
+      REQUIRE(surface.surfaceRms == Approx(expected.surfaceRms).epsilon(1e-9));
+      REQUIRE(surface.densityWidth == Approx(expected.densityWidth).epsilon(1e-9));
+    }
+    for (const auto &cell : dseams_test::kLeaningCells) {
+      INFO(cell.name);
+      const auto surface =
+          iface::willardChandler(dseams_test::rewrittenCell(frame, cell.rows), 2.4);
+      REQUIRE(surface.defined);
+    }
   }
 }
 
