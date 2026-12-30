@@ -1,4 +1,7 @@
 #include "fresh_temp.hpp"
+#include "ice_ic.hpp"
+#include "ice_ih.hpp"
+#include "rewritten_cell.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -11,13 +14,16 @@
 
 #include <Eigen/Geometry>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <random>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -659,6 +665,136 @@ TEST_CASE("shell kernel matches diamondFromCsr on ideal cubic ice", "[symmetry]"
   std::vector<int> shell;
   symm::classifyIceCloud(cloud, shell);
   REQUIRE(shell == diamond);
+}
+
+namespace {
+
+using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
+
+void addOxygen(Cloud &cloud, double x, double y, double z) {
+  auto &p = cloud.pts.emplace_back();
+  p.x = x;
+  p.y = y;
+  p.z = z;
+  p.type = 1;
+  p.atomID = p.molID = ++cloud.nop;
+  cloud.idIndexMap[p.atomID] = cloud.nop - 1;
+}
+
+Cloud hexagonalIce(int nx, int ny, int nz) {
+  const IceIhCell ice = iceIhOrtho(nx, ny, nz);
+  Cloud cloud;
+  cloud.box = {ice.box9[3], ice.box9[4], ice.box9[5]};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  for (std::size_t at = 0; at < ice.xyz.size(); at += 3) {
+    addOxygen(cloud, ice.xyz[at], ice.xyz[at + 1], ice.xyz[at + 2]);
+  }
+  return cloud;
+}
+
+// A frame of tests/data: the count and the edges, then one oxygen in a line.
+Cloud heldOutFrame(const std::string &leaf) {
+  std::ifstream in;
+  for (const std::string &path : {"tests/data/" + leaf, "../tests/data/" + leaf}) {
+    in.open(path);
+    if (in) {
+      break;
+    }
+    in.clear();
+  }
+  int n = 0;
+  Cloud cloud;
+  cloud.box.assign(3, 0.0);
+  cloud.boxLow.assign(3, 0.0);
+  in >> n >> cloud.box[0] >> cloud.box[1] >> cloud.box[2];
+  double x = 0;
+  double y = 0;
+  double z = 0;
+  while (cloud.nop < n && in >> x >> y >> z) {
+    addOxygen(cloud, x, y, z);
+  }
+  REQUIRE(n > 0);
+  REQUIRE(cloud.nop == n);
+  return cloud;
+}
+
+std::vector<int> iceLabels(const Cloud &cloud) {
+  std::vector<int> kind;
+  symm::classifyIceCloud(cloud, kind);
+  return kind;
+}
+
+// The cells of tests/rewritten_cell.hpp that keep the axes, each with its name.
+std::vector<std::pair<std::string, dseams_test::CellRows>> uprightCells() {
+  std::vector<std::pair<std::string, dseams_test::CellRows>> cells;
+  for (const auto &cell : dseams_test::kShearedCells) {
+    cells.emplace_back(cell.name, cell.rows);
+  }
+  return cells;
+}
+
+// All cells of that header. In the added ones the crystal is turned.
+std::vector<std::pair<std::string, dseams_test::CellRows>> everyCell() {
+  auto cells = uprightCells();
+  for (const auto &cell : dseams_test::kLeaningCells) {
+    cells.emplace_back(cell.name, cell.rows);
+  }
+  return cells;
+}
+
+} // namespace
+
+TEST_CASE("ice keeps its labels in every cell of its lattice", "[symmetry]") {
+  struct Frame {
+    const char *name;
+    Cloud cloud;
+    int hexagonal;
+    int cubic;
+    bool turned;
+  };
+  // A vibrating crystal has atoms near the limits of a label, and a turn can
+  // carry them across. The slab stays in the cells that keep the axes.
+  const Frame frames[] = {
+      {"ice Ih", hexagonalIce(4, 3, 3), 288, 0, true},
+      {"ice Ic", iceIc(216), 0, 216, true},
+      {"a slab at 274 K", heldOutFrame("holdout-mw274-oxygens.txt"), 368, 1, false},
+  };
+  for (const Frame &frame : frames) {
+    INFO(frame.name);
+    const auto expected = iceLabels(frame.cloud);
+    REQUIRE(std::count(expected.begin(), expected.end(), 0) == frame.hexagonal);
+    REQUIRE(std::count(expected.begin(), expected.end(), 1) == frame.cubic);
+    for (const auto &[name, rows] : frame.turned ? everyCell() : uprightCells()) {
+      INFO(name);
+      const auto labels = iceLabels(dseams_test::rewrittenCell(frame.cloud, rows));
+      REQUIRE(std::count(labels.begin(), labels.end(), 0) == frame.hexagonal);
+      REQUIRE(std::count(labels.begin(), labels.end(), 1) == frame.cubic);
+      REQUIRE(labels == expected);
+    }
+  }
+}
+
+TEST_CASE("ice has no labels without a cell", "[symmetry]") {
+  auto cloud = iceIc(64);
+  REQUIRE(iceLabels(cloud) == std::vector<int>(64, 1));
+  cloud.box.clear();
+  cloud.boxLow.clear();
+  REQUIRE(iceLabels(cloud) == std::vector<int>(64, -1));
+
+  Eigen::MatrixXd xyz(cloud.nop, 3);
+  for (int i = 0; i < cloud.nop; i++) {
+    const auto &p = cloud.pts[static_cast<size_t>(i)];
+    xyz.row(i) << p.x, p.y, p.z;
+  }
+  const double endless = std::numeric_limits<double>::infinity();
+  for (const double edge : {0.0, endless}) {
+    CAPTURE(edge);
+    Eigen::Matrix3d cell = Eigen::Matrix3d::Zero();
+    cell.diagonal() << edge, edge, edge;
+    std::vector<int> kind;
+    symm::classifyIce(xyz, cell, kind);
+    REQUIRE(kind == std::vector<int>(64, -1));
+  }
 }
 
 TEST_CASE("the equilibrated TIP4P interface keeps its thermal ice counts", "[symmetry]") {

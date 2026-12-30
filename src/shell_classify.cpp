@@ -1895,6 +1895,14 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
   const double lc = length(lat[2]);
   const double skew = std::abs(lat[1][0]) + std::abs(lat[2][0]) + std::abs(lat[2][1]);
   const bool ortho = skew < 1e-8;
+  // The distances of opposite faces, which tilt makes shorter than the edges.
+  const double wa = ortho ? la : 1.0 / length(invT[0]);
+  const double wb = ortho ? lb : 1.0 / length(invT[1]);
+  const double wc = ortho ? lc : 1.0 / length(invT[2]);
+  if (!(wa > 0.0 && wb > 0.0 && wc > 0.0 && std::isfinite(wa + wb + wc))) {
+    std::fill(kind, kind + n, -1);
+    return;
+  }
   int nx = 0;
   int ny = 0;
   int nz = 0;
@@ -1912,9 +1920,9 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
     nz = std::max(3, static_cast<int>(std::ceil(lc / kBond)));
     fast = true;
   } else {
-    nx = std::max(1, static_cast<int>(la / kGrid));
-    ny = std::max(1, static_cast<int>(lb / kGrid));
-    nz = std::max(1, static_cast<int>(lc / kGrid));
+    nx = std::max(1, static_cast<int>(wa / kGrid));
+    ny = std::max(1, static_cast<int>(wb / kGrid));
+    nz = std::max(1, static_cast<int>(wc / kGrid));
   }
   // A box of a few thousand angstroms makes nx*ny*nz overflow a signed
   // int. Coarser cells stay at least one bond wide, so the same 27-cell
@@ -1922,9 +1930,16 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
   seams::coarsenUntilFits(nx, ny, nz, fast ? 3 : 1);
   int ncell = 0;
   if (!seams::gridFits(nx, ny, nz, ncell)) {
+    std::fill(kind, kind + n, -1);
     return;
   }
-  const int reach = fast ? 1 : (skew > 1.0 ? 4 : 2);
+  // Two bins on either side hold every candidate, more of them in a tilted
+  // cell that is thinner than a bin.
+  int reach = fast ? 1 : 2;
+  if (!ortho) {
+    const double thinnest = std::min({wa / nx, wb / ny, wc / nz});
+    reach = std::clamp(static_cast<int>(std::ceil(kWide / thinnest)), 2, 4);
+  }
   Workspace &mem = workspace();
   mem.fit(static_cast<size_t>(n), static_cast<size_t>(ncell));
   std::memset(mem.cellStart, 0, (static_cast<size_t>(ncell) + 1) * sizeof(int));

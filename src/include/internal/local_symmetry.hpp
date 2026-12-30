@@ -102,10 +102,13 @@ void classifyIceArrays(const double *x, const double *y, const double *z, int n,
                        int *kind, double shellRmsd = kShellRmsd, double thermalQ = kThermalQ,
                        double bondRatio = kThermalBondRatio, bool openFace = false);
 
-// Same labels as classifyIceArrays, packed from a point cloud. On ideal
-// cubic ice the codes match diamondFromCsr (0 hexagonal, 1 cubic, -1 other).
+// Same labels as classifyIceArrays, packed from a point cloud, whose cell is
+// the lattice. On ideal cubic ice the codes match diamondFromCsr (0 hexagonal,
+// 1 cubic, -1 other). In a frame without a cell every label is -1.
 void classifyIceCloud(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                       std::vector<int> &kind, bool openFace = false);
+void classifyIceCloud(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                      std::vector<int> &kind, double shellRmsd, bool openFace);
 
 // Azimuthal cosine of each tetrahedral bond, largest first. The value is
 // the best alignment of an outer neighbour with one of the other three

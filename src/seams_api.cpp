@@ -44,13 +44,11 @@
 #include <rdf.hpp>
 #include <topo_fingerprint.hpp>
 #include <voronoi_qlm.hpp>
-#include <seams_c_api.h>
 #include <seams_input.hpp>
 #include <region_errors.hpp>
 #include <ring_count.hpp>
 #include <site.hpp>
 #include <smooth_cv.hpp>
-#include <team_run.hpp>
 #include <team_sizes.hpp>
 #include <thread_team.hpp>
 #include <topo_bulk.hpp>
@@ -836,29 +834,6 @@ double median_of(std::vector<double> values) {
   std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(mid - 1),
                    values.end());
   return 0.5 * (values[mid - 1] + upper);
-}
-
-void lattice_from_cloud(const Cloud &cloud, double lattice[9]) {
-  lattice[0] = 1.0;
-  lattice[1] = 0.0;
-  lattice[2] = 0.0;
-  lattice[3] = 0.0;
-  lattice[4] = 1.0;
-  lattice[5] = 0.0;
-  lattice[6] = 0.0;
-  lattice[7] = 0.0;
-  lattice[8] = 1.0;
-  const auto &box = cloud.box;
-  if (box.size() >= 3) {
-    lattice[0] = box[0];
-    lattice[4] = box[1];
-    lattice[8] = box[2];
-  }
-  if (box.size() >= 6) {
-    lattice[3] = box[3];
-    lattice[6] = box[4];
-    lattice[7] = box[5];
-  }
 }
 
 void tally_cages(seams_cage_set *out, const Cloud &work, int type, const std::vector<char> &hc,
@@ -3471,26 +3446,9 @@ seams_status seams_system_symmetry(seams_system *sys, double shell_rmsd, int *la
   }
   try {
     const auto fair = use_threads();
-    std::vector<double> xyz(static_cast<std::size_t>(n) * 3);
-    seams::team::forRange(static_cast<std::size_t>(n), 8192,
-                          [&](std::size_t from, std::size_t to, int) {
-                            for (std::size_t i = from; i < to; ++i) {
-                              const auto &point = sys->cloud.pts[i];
-                              xyz[i * 3] = point.x;
-                              xyz[i * 3 + 1] = point.y;
-                              xyz[i * 3 + 2] = point.z;
-                            }
-                          });
-    double lattice[9];
-    lattice_from_cloud(sys->cloud, lattice);
-    const double ceiling =
-        shell_rmsd > 0.0 ? shell_rmsd : symm::kShellRmsd;
-    const int code = seams_symmetry_classify_tol(xyz.data(), n, lattice, ceiling, labels);
-    if (code != 0) {
-      const char *message = seams_c_error();
-      return fail(SEAMS_ERR_INTERNAL,
-                  message != nullptr && message[0] != '\0' ? message : "symmetry classify failed");
-    }
+    std::vector<int> kind;
+    symm::classifyIceCloud(sys->cloud, kind, shell_rmsd, false);
+    std::copy(kind.begin(), kind.end(), labels);
     return SEAMS_OK;
   } catch (const std::bad_alloc &) {
     return fail(SEAMS_ERR_NOMEM, "out of memory");

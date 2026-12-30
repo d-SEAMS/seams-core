@@ -727,6 +727,32 @@ int main(int argc, char **argv) {
   if (std::memcmp(back, edges, sizeof back) != 0) {
     return fail("tilted cell round trip");
   }
+  {
+    // Cubic ice of 64 waters in the cell of its cube and in one whose second and
+    // third edges lean by whole edges.
+    const double edge = 8.0 * 2.75 / std::sqrt(3.0);
+    const double quarters[8][3] = {{0, 0, 0}, {2, 2, 0}, {2, 0, 2}, {0, 2, 2},
+                                   {1, 1, 1}, {3, 3, 1}, {3, 1, 3}, {1, 3, 3}};
+    std::vector<double> waters;
+    for (int block = 0; block < 8; ++block) {
+      const int corner[3] = {block & 1, (block >> 1) & 1, block >> 2};
+      for (const auto &site : quarters) {
+        for (int d = 0; d < 3; ++d) {
+          waters.push_back((4.0 * corner[d] + site[d]) / 8.0 * edge);
+        }
+      }
+    }
+    for (const double lean : {0.0, edge}) {
+      const double cell[9] = {0, 0, 0, edge, edge, edge, lean, lean, lean};
+      seams_frame *cube = seams_frame_from_arrays(waters.data(), 64, cell, nullptr, nullptr);
+      std::vector<int> found(64, 7);
+      const int status = seams_frame_symmetry(cube, 0.12, found.data());
+      seams_frame_free(cube);
+      if (status != 0 || found != std::vector<int>(64, 1)) {
+        return fail("symmetry of leaning ice");
+      }
+    }
+  }
   seams_frame_free(nullptr);
   if (seams_frame_nop(nullptr) != 0) {
     return fail("null nop");
