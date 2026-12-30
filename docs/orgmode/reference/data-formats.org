@@ -32,7 +32,9 @@ Python frame is documented on [[file:python-frame.org][Python Frame]].
 ~Point::atomID~ is the file id when the format has one, else
 1-based file order. ~Point::molID~ is ~mol~ when present, else
 ~atomID~. chemfiles prefers a numeric ~mol~ property, then the
-residue id, then ~atomID~.
+residue id, then ~atomID~. An atom whose ~molID~ is its ~atomID~ names
+no molecule. [[file:../explanation/hydrogen-bonds.org][Hydrogen bonds]] then
+follow the places of the atoms.
 
 A symbol that parses as a number is XYZ type 1. Si then N is type 1
 then type 2. A frame with no element names and no atomic numbers

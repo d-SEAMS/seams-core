@@ -3774,7 +3774,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: Directed hydrogen-bond edges for selected donor and acceptor types.
 
-Each edge is one accepting hydrogen. Rows are sorted by donor, then hydrogen, then acceptor, as frame indices. The angle is acceptor-first. The donor-acceptor vector is the minimum image of acceptor minus donor. The acceptor-hydrogen vector is the minimum image of acceptor minus the hydrogen. A linear donor-hydrogen-acceptor geometry has angle 0 degrees. The acceptor-hydrogen distance is kept only when it is strictly below dist_cutoff. The angle is kept when it is less than or equal to angle_cutoff. The pair list keeps a donor and acceptor only when their minimum image is strictly below pair_cutoff, on an orthorhombic or triclinic cell. For a triclinic cell, every face separation must be at least twice pair_cutoff; a thinner cell can miss valid pairs. Each hydrogen is assigned to the nearest heavy atom that shares its molID, then kept only when that atom's type is in donor_types. The lower index wins a distance tie. A charge site takes no hydrogen, such as the massless site of a four-site water: an atom whose type is not in donor_types and that is less than half as far from the donor as from the hydrogen, or less than a quarter as far from the hydrogen as the donor is. Sites count while the donor is within dist_cutoff of the hydrogen. exclude_same_mol of 1 drops a pair that shares a molID. An empty donor set or acceptor set writes zero edges, and so does a frame without a cell. Atoms whose type equals hydrogen_type are hydrogens and are never donors or acceptors. Water-water and water-framework counts are two calls with different type sets. When edges is non-NULL, every element must start with size set to sizeof(seams_directed_hbond).
+Each edge is one accepting hydrogen. Rows are sorted by donor, then hydrogen, then acceptor, as frame indices. The angle is acceptor-first. The donor-acceptor vector is the minimum image of acceptor minus donor. The acceptor-hydrogen vector is the minimum image of acceptor minus the hydrogen. A linear donor-hydrogen-acceptor geometry has angle 0 degrees. The acceptor-hydrogen distance is kept only when it is strictly below dist_cutoff. The angle is kept when it is less than or equal to angle_cutoff. The pair list keeps a donor and acceptor only when their minimum image is strictly below pair_cutoff, on an orthorhombic or triclinic cell. For a triclinic cell, every face separation must be at least twice pair_cutoff; a thinner cell can miss valid pairs. Each hydrogen is assigned to the nearest heavy atom that shares its molID, then kept only when that atom's type is in donor_types. The lower index wins a distance tie. Where no hydrogen of the frame names a molecule, see seams_hbonds(), the nearest atom within 1.6 Angstrom takes that place. A charge site takes no hydrogen, such as the massless site of a four-site water: an atom whose type is not in donor_types and that is less than half as far from the donor as from the hydrogen, or less than a quarter as far from the hydrogen as the donor is. Sites count while the donor is within dist_cutoff of the hydrogen. exclude_same_mol of 1 drops a pair that shares a molID, and keeps every pair of a frame without molecules. An empty donor set or acceptor set writes zero edges, and so does a frame without a cell. Atoms whose type equals hydrogen_type are hydrogens and are never donors or acceptors. Water-water and water-framework counts are two calls with different type sets. When edges is non-NULL, every element must start with size set to sizeof(seams_directed_hbond).
 
 ```c
 seams_status seams_directed_hbonds( seams_system *sys, double pair_cutoff, double dist_cutoff, double angle_cutoff, const int *donor_types, size_t n_donor_types, const int *acceptor_types, size_t n_acceptor_types, int hydrogen_type, int exclude_same_mol, seams_directed_hbond *edges, size_t cap, size_t *n_out);
@@ -4151,7 +4151,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: Hydrogen-bond edges for one frame.
 
-The pair list is stable and deterministic: donor, then acceptor, then hydrogen index. donor and acceptor are frame indices over the stored atoms. When edges is non-NULL, every element must start with size set by the caller to sizeof(seams_hbond_edge); the library validates size and writes only up to that prefix per element.
+The pair list is stable and deterministic: donor, then acceptor, then hydrogen index. donor and acceptor are frame indices over the stored atoms. The hydrogens belong to the heavy atoms as in seams_hbonds(). When edges is non-NULL, every element must start with size set by the caller to sizeof(seams_hbond_edge); the library validates size and writes only up to that prefix per element.
 
 ```c
 seams_status seams_hbond_edges(seams_system *sys, double cutoff, int oxygen_type, int hydrogen_type, double dist_cutoff, double angle_cutoff, int fields, seams_hbond_edge *edges, size_t cap, size_t *n_out);
@@ -4408,6 +4408,8 @@ Example: `docs/examples/c_api_tour.c`
 ### seams_hbonds
 
 Purpose: Hydrogen-bond count on one frame.
+
+A heavy atom donates the first two hydrogens that share its molID, and none when fewer than two do. An atom whose molID is 0 or its own id names no molecule, as after reading a file without them. Where no hydrogen of the frame names one, a hydrogen belongs to the nearest atom within 1.6 Angstrom, which donates it when it is of oxygen_type. A charge site is no such atom, see seams_directed_hbonds().
 
 ```c
 seams_status seams_hbonds(seams_system *sys, double cutoff, int oxygen_type, int hydrogen_type, double dist_cutoff, double angle_cutoff, int *n_bonds);
@@ -7446,7 +7448,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: Store a heavy-atom cloud and a separate hydrogen cloud.
 
-Heavies occupy frame indices [0, n_heavy). Hydrogens follow, in the order given, so a hydrogen cloud index h is frame index n_heavy + h. A null id pointer numbers that cloud from 1 across the whole frame. A null mol pointer sets each molID to that atom's id, which pairs no hydrogen with a heavy atom. Pass molecule ids to attach each hydrogen to a heavy atom. A failed call leaves the previous frame in place.
+Heavies occupy frame indices [0, n_heavy). Hydrogens follow, in the order given, so a hydrogen cloud index h is frame index n_heavy + h. A null id pointer numbers that cloud from 1 across the whole frame. A null mol pointer sets each molID to that atom's id, which names no molecule. Hydrogens without molecule ids pair with the heavy atoms by their places, see seams_hbonds(). A failed call leaves the previous frame in place.
 
 ```c
 seams_status seams_system_set_hydrogen_frame( seams_system *sys, const double *heavy_xyz, size_t n_heavy, const int *heavy_types, const int *heavy_ids, const int *heavy_mols, const double *hydrogen_xyz, size_t n_hydrogen, const int *hydrogen_types, const int *hydrogen_ids, const int *hydrogen_mols, const double *box9, size_t box_len);

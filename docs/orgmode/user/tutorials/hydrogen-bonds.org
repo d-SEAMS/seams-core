@@ -12,7 +12,9 @@ Install the command-line program using the
 [[file:../../getting-started/install.org][installation instructions]]. The example
 uses the supplied TIP4P configuration, with 250 oxygen atoms (type 2)
 and 500 hydrogen atoms (type 1). It includes molecule IDs to associate
-hydrogens with their parent waters.
+hydrogens with their parent waters. A file without them gives the same
+count, because each hydrogen then
+[[file:../../explanation/hydrogen-bonds.org][belongs to the oxygen next to it]].
 
 From the source directory, run the command below. If you installed only
 the executable, first download the reference configuration into the same
