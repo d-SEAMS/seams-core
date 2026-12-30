@@ -1893,7 +1893,8 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
   const double la = length(lat[0]);
   const double lb = length(lat[1]);
   const double lc = length(lat[2]);
-  const double skew = std::abs(lat[1][0]) + std::abs(lat[2][0]) + std::abs(lat[2][1]);
+  const double skew = std::abs(lat[0][1]) + std::abs(lat[0][2]) + std::abs(lat[1][0]) +
+                      std::abs(lat[1][2]) + std::abs(lat[2][0]) + std::abs(lat[2][1]);
   const bool ortho = skew < 1e-8;
   // The distances of opposite faces, which tilt makes shorter than the edges.
   const double wa = ortho ? la : 1.0 / length(invT[0]);

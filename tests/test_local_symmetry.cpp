@@ -774,6 +774,39 @@ TEST_CASE("ice keeps its labels in every cell of its lattice", "[symmetry]") {
   }
 }
 
+TEST_CASE("ice keeps its labels when only entries above the diagonal lean", "[symmetry]") {
+  // The primitive cell of ice Ih with its second edge along y. Every entry
+  // below the diagonal of the lattice is zero. Three cells along the first edge
+  // shift the crystal by half a cell along y, so the diagonal alone is no
+  // period of it.
+  const double bond = 2.75;
+  const double a = bond * std::sqrt(8.0 / 3.0);
+  const double c = bond * 8.0 / 3.0;
+  Eigen::Matrix3d cell;
+  cell << std::sqrt(0.75) * a, 0.5 * a, 0.0, 0.0, a, 0.0, 0.0, 0.0, c;
+  Eigen::Matrix<double, 4, 3> sites;
+  sites << 1.0 / 3.0, 1.0 / 3.0, 0.0, 2.0 / 3.0, 2.0 / 3.0, 0.5, 1.0 / 3.0, 1.0 / 3.0, 0.375, 2.0 / 3.0, 2.0 / 3.0,
+      0.875;
+  const int times[3] = {3, 4, 3};
+  Eigen::MatrixXd xyz(3 * 4 * 3 * 4, 3);
+  Eigen::Index row = 0;
+  for (int i = 0; i < times[0]; i++) {
+    for (int j = 0; j < times[1]; j++) {
+      for (int k = 0; k < times[2]; k++) {
+        for (Eigen::Index s = 0; s < sites.rows(); s++) {
+          xyz.row(row++) = (sites.row(s) + Eigen::RowVector3d(i, j, k)) * cell;
+        }
+      }
+    }
+  }
+  for (Eigen::Index edge = 0; edge < 3; edge++) {
+    cell.row(edge) *= times[edge];
+  }
+  std::vector<int> kind;
+  symm::classifyIce(xyz, cell, kind);
+  REQUIRE(kind == std::vector<int>(static_cast<std::size_t>(row), 0));
+}
+
 TEST_CASE("ice has no labels without a cell", "[symmetry]") {
   auto cloud = iceIc(64);
   REQUIRE(iceLabels(cloud) == std::vector<int>(64, 1));
