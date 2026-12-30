@@ -674,6 +674,30 @@ int main(int argc, char **argv) {
     }
   }
 
+  // A water that turns by half a circle jumps. The same atoms listed in another
+  // order do not, and neither answer needs molecule ids.
+  {
+    const double water[9] = {5.0, 5.0, 5.0, 5.76, 5.59, 5.0, 4.24, 5.59, 5.0};
+    const double swapped[9] = {5.0, 5.0, 5.0, 4.24, 5.59, 5.0, 5.76, 5.59, 5.0};
+    const double cell[9] = {0.0, 0.0, 0.0, 20.0, 20.0, 20.0, 0.0, 0.0, 0.0};
+    const int kinds[3] = {1, 2, 2};
+    const int rising[3] = {1, 2, 3};
+    const int falling[3] = {1, 3, 2};
+    seams_frame *first = seams_frame_from_species(water, 3, cell, kinds, rising, nullptr);
+    seams_frame *turned = seams_frame_from_species(swapped, 3, cell, kinds, rising, nullptr);
+    seams_frame *listed = seams_frame_from_species(swapped, 3, cell, kinds, falling, nullptr);
+    double jumped = 0.0;
+    double still = 0.0;
+    const bool read = seams_frames_jump_tau90(first, turned, 2.0, 1, 2, &jumped) == 0 &&
+                      seams_frames_jump_tau90(first, listed, 2.0, 1, 2, &still) == 0;
+    seams_frame_free(first);
+    seams_frame_free(turned);
+    seams_frame_free(listed);
+    if (!read || jumped != 2.0 || !std::isnan(still)) {
+      return fail("jump of a water without molecules");
+    }
+  }
+
   int types4[4] = {2, 2, 1, 1};
   int ids4[4] = {10, 11, 12, 13};
   double sheared[9] = {0, 0, 0, 10, 10, 10, 1.5, 0, 0};

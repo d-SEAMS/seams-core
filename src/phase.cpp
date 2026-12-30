@@ -3,6 +3,7 @@
 #include <franzblau.hpp>
 #include <topo_bulk.hpp>
 #include <generic.hpp>
+#include <hydrogen_owner.hpp>
 #include <neighbours.hpp>
 #include <topo_fingerprint.hpp>
 
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <unordered_map>
 #include <unordered_set>
@@ -128,30 +130,30 @@ int phase::openChannelCount(
 std::uint64_t phase::protonKey(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     int oxygenType, int hydrogenType) {
-  std::unordered_map<int, std::vector<int>> hByMol;
-  std::unordered_map<int, int> oByMol;
+  const auto [molecule, hydrogens] =
+      bond::hydrogensByMolecule(yCloud, oxygenType, hydrogenType);
+  const auto id = [&](int i) { return yCloud.pts[static_cast<std::size_t>(i)].atomID; };
+  // The oxygen of every molecule, the one with the highest atom ID in a molecule
+  // of several.
+  std::map<int, int> oxygens;
   for (int i = 0; i < yCloud.nop; i++) {
-    const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
-    if (p.type == oxygenType) {
-      oByMol[p.molID] = i;
+    if (yCloud.pts[static_cast<std::size_t>(i)].type != oxygenType) {
+      continue;
     }
-    if (p.type == hydrogenType) {
-      hByMol[p.molID].push_back(i);
+    const auto [known, added] =
+        oxygens.try_emplace(molecule[static_cast<std::size_t>(i)], i);
+    if (!added && id(known->second) <= id(i)) {
+      known->second = i;
     }
   }
   std::uint64_t key = 1469598103934665603ULL;
-  std::vector<int> mols;
-  mols.reserve(oByMol.size());
-  for (const auto &kv : oByMol) {
-    mols.push_back(kv.first);
-  }
-  std::sort(mols.begin(), mols.end());
-  for (int mol : mols) {
-    const int oi = oByMol[mol];
-    auto hs = hByMol[mol];
-    std::sort(hs.begin(), hs.end());
-    for (int hi : hs) {
-      const auto dr = gen::relDist(yCloud, hi, oi);
+  for (const auto &[number, oxygen] : oxygens) {
+    const auto held = hydrogens.find(number);
+    if (held == hydrogens.end()) {
+      continue;
+    }
+    for (const int hydrogen : held->second) {
+      const auto dr = gen::relDist(yCloud, hydrogen, oxygen);
       const int bx = static_cast<int>(std::lround(dr[0] * 4.0));
       const int by = static_cast<int>(std::lround(dr[1] * 4.0));
       const int bz = static_cast<int>(std::lround(dr[2] * 4.0));

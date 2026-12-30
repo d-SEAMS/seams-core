@@ -413,7 +413,9 @@ int seams_frame_symmetry(seams_frame *frame, double shell_rmsd, int *labels);
 
 /** tau_90 of the H-H vectors between two frames. Writes quiet NaN when no
  * water rotates by 90 degrees. oxygen_type and hydrogen_type select the
- * molecule. Returns 1 when a frame is missing. */
+ * molecule. The atom ids tell which hydrogen is which, so each frame may
+ * list the atoms in its own order. Hydrogens without molecule ids belong to
+ * the oxygens next to them. Returns 1 when a frame is missing. */
 /** @ingroup lang_more */
 int seams_frames_jump_tau90(const seams_frame *first, const seams_frame *second,
                             double dt, int oxygen_type, int hydrogen_type,

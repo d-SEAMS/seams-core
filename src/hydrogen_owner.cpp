@@ -127,6 +127,31 @@ std::vector<int> bond::moleculesByPlace(const Cloud &cloud, int oxygenType,
   return moleculesByPlace(cloud, donor, hydrogens);
 }
 
+bond::HydrogensByMolecule bond::hydrogensByMolecule(const Cloud &cloud, int oxygenType,
+                                                    int hydrogenType) {
+  HydrogensByMolecule out;
+  out.number = moleculesByPlace(cloud, oxygenType, hydrogenType);
+  if (out.number.empty()) {
+    for (const auto &atom : cloud.pts) {
+      out.number.push_back(atom.molID);
+    }
+  }
+  for (int i = 0; i < cloud.nop; ++i) {
+    const auto at = static_cast<std::size_t>(i);
+    if (cloud.pts[at].type == hydrogenType) {
+      out.hydrogens[out.number[at]].push_back(i);
+    }
+  }
+  const auto byId = [&](int a, int b) {
+    return cloud.pts[static_cast<std::size_t>(a)].atomID <
+           cloud.pts[static_cast<std::size_t>(b)].atomID;
+  };
+  for (auto &group : out.hydrogens) {
+    std::stable_sort(group.second.begin(), group.second.end(), byId);
+  }
+  return out;
+}
+
 bond::HydrogenFrame bond::hydrogenFrame(const Cloud &cloud, int oxygenType,
                                         int hydrogenType) {
   const auto numbers = moleculesByPlace(cloud, oxygenType, hydrogenType);

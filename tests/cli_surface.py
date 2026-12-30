@@ -327,21 +327,23 @@ def surface(work):
                 "types of a bond " + " ".join(args) + " " + str(got.returncode) + "\n"
                 + got.stdout + got.stderr)
             return 1
-    # The atoms of a dump have the same bonds with and without a column of
-    # molecules, alone and in a range.
+    # The atoms of a dump have the same bonds and the same F4 with and without a
+    # column of molecules, alone and in a range.
     copies = [os.path.join(work, name) for name in ("labelled.lammpstrj", "bare.lammpstrj")]
     for path, column in zip(copies, (True, False)):
         _write_example(path, column)
+    asked = (["hbonds"], "nop 250 hbonds 460\n"), (["hbonds", "--donors"],
+             "nop 250 hbonds 460\n"), (["f4"], "nop 750 f4 ")
     for span in (["--frame", "2"], both):
-        for donors in ([], ["--donors"]):
+        for (command, *flags), wanted in asked:
             labelled, bare = (
-                run(seams, [*span, "hbonds", path, "--type", "2", "--htype", "1", *donors])
+                run(seams, [*span, command, path, "--type", "2", "--htype", "1", *flags])
                 for path in copies)
             if (labelled.returncode != 0 or bare.returncode != 0
-                    or "nop 250 hbonds 460\n" not in _plain(labelled.stdout)
+                    or wanted not in _plain(labelled.stdout) or "nan" in labelled.stdout
                     or bare.stdout != labelled.stdout):
                 sys.stderr.write(
-                    "bonds without molecules " + " ".join(span + donors) + "\n"
+                    "without molecules " + " ".join([*span, command, *flags]) + "\n"
                     + labelled.stdout + labelled.stderr + bare.stdout + bare.stderr)
                 return 1
     # The hydrogen is 1.06 from an atom of type 3 and 1.5 from an oxygen, which

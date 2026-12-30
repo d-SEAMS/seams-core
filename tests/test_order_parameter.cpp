@@ -42,6 +42,30 @@ makeCloud(const std::vector<std::array<double, 3>> &coords,
   return cloud;
 }
 
+// The frame without molecules. A reader then gives every atom its own ID as
+// molecule, and a caller can leave all of them at 0.
+static std::array<molSys::PointCloud<molSys::Point<double>, double>, 2>
+withoutMolecules(const molSys::PointCloud<molSys::Point<double>, double> &cloud) {
+  std::array<molSys::PointCloud<molSys::Point<double>, double>, 2> bare = {cloud, cloud};
+  for (auto &p : bare[0].pts) {
+    p.molID = p.atomID;
+  }
+  for (auto &p : bare[1].pts) {
+    p.molID = 0;
+  }
+  return bare;
+}
+
+// The same atoms, listed from the last to the first.
+static molSys::PointCloud<molSys::Point<double>, double>
+backwards(molSys::PointCloud<molSys::Point<double>, double> cloud) {
+  std::reverse(cloud.pts.begin(), cloud.pts.end());
+  for (int i = 0; i < cloud.nop; i++) {
+    cloud.idIndexMap[cloud.pts[static_cast<std::size_t>(i)].atomID] = i;
+  }
+  return cloud;
+}
+
 TEST_CASE("tetrahedral order has analytic neighbour conventions",
           "[order_parameter][tetrahedral]") {
   auto cloud = makeCloud({
@@ -723,6 +747,39 @@ TEST_CASE("rodgerF4 is finite on exampleTraj when hydrogens are kept",
   REQUIRE(std::isfinite(topoparam::meanFinite(f4)));
 }
 
+TEST_CASE("rodgerF4 of an atom needs neither molecules nor an order of the atoms",
+          "[order_parameter]") {
+  molSys::PointCloud<molSys::Point<double>, double> labelled;
+  labelled = sinp::readLammpsTrj("traj/exampleTraj.lammpstrj", 1, labelled);
+  const auto f4Of = [](molSys::PointCloud<molSys::Point<double>, double> cloud) {
+    const auto nList = nneigh::kNearestNeighbourList(cloud, 4, 3.5, 2, true);
+    return topoparam::rodgerF4(cloud, nList, 2, 1);
+  };
+  const auto expected = f4Of(labelled);
+  REQUIRE(expected.size() == labelled.pts.size());
+  for (const auto &frame : withoutMolecules(labelled)) {
+    INFO("molecule of the first atom " << frame.pts[0].molID);
+    const auto bare = f4Of(frame);
+    const auto turned = f4Of(backwards(frame));
+    REQUIRE(bare.size() == expected.size());
+    REQUIRE(turned.size() == expected.size());
+    int nFinite = 0;
+    for (std::size_t i = 0; i < expected.size(); i++) {
+      INFO("atom " << i);
+      const double back = turned[turned.size() - 1 - i];
+      REQUIRE(std::isfinite(bare[i]) == std::isfinite(expected[i]));
+      REQUIRE(std::isfinite(back) == std::isfinite(expected[i]));
+      if (std::isfinite(expected[i])) {
+        ++nFinite;
+        REQUIRE(bare[i] == expected[i]);
+        // The neighbours are added in another order.
+        REQUIRE_THAT(back, Catch::Matchers::WithinAbs(expected[i], 1e-12));
+      }
+    }
+    REQUIRE(nFinite > 200);
+  }
+}
+
 TEST_CASE("rodgerF4 is near 0.7 on filled sI when hydrogens exist",
           "[order_parameter]") {
   molSys::PointCloud<molSys::Point<double>, double> sI;
@@ -763,6 +820,39 @@ TEST_CASE("jumpRotorTau90 is NaN on a static ice Ih dump",
   addIceHydrogens(ih, owned);
   const double tau = topoparam::jumpRotorTau90(ih, ih, 1.0, 1, 2);
   REQUIRE_FALSE(std::isfinite(tau));
+  const auto [ownIds, zeros] = withoutMolecules(ih);
+  for (const auto &frame : {ih, ownIds, zeros}) {
+    // The next frame of a dump can list the same atoms in another order.
+    REQUIRE_FALSE(std::isfinite(
+        topoparam::jumpRotorTau90(frame, backwards(frame), 1.0, 1, 2)));
+    // One water turns by half a circle, so its hydrogens change places.
+    auto later = frame;
+    const auto first = static_cast<std::size_t>(iceIhOxygens().nop);
+    std::swap(later.pts[first].x, later.pts[first + 1].x);
+    std::swap(later.pts[first].y, later.pts[first + 1].y);
+    std::swap(later.pts[first].z, later.pts[first + 1].z);
+    REQUIRE(topoparam::jumpRotorTau90(frame, later, 2.5, 1, 2) == 2.5);
+    REQUIRE(topoparam::jumpRotorTau90(frame, backwards(later), 2.5, 1, 2) == 2.5);
+  }
+}
+
+TEST_CASE("jumpRotorTau90 compares only a water that keeps its hydrogens",
+          "[order_parameter]") {
+  // The hydrogen between two oxygens goes from the first to the second. Neither
+  // pair of hydrogens turns, and the axis of the second water would run from the
+  // hydrogen that came to one of its own.
+  auto before = makeCloud({{4.0, 5.0, 5.0}, {5.0, 5.0, 5.0}, {3.8, 5.9, 5.0},
+                           {6.6, 5.0, 5.0}, {6.8, 5.9, 5.0}, {6.8, 4.1, 5.0}},
+                          20.0);
+  for (int i = 0; i < before.nop; i++) {
+    auto &p = before.pts[static_cast<std::size_t>(i)];
+    p.type = i % 3 == 0 ? 1 : 2;
+    p.atomID = i + 1;
+    p.molID = p.atomID;
+  }
+  auto after = before;
+  after.pts[1].x = 5.6;
+  REQUIRE_FALSE(std::isfinite(topoparam::jumpRotorTau90(before, after, 1.0, 1, 2)));
 }
 
 TEST_CASE("CHILL+ layerCubicity reproduces the literature I_sd string",

@@ -18,6 +18,7 @@
 #include <generic.hpp>
 #include <mol_sys.hpp>
 
+#include <unordered_map>
 #include <vector>
 
 // Which atom a hydrogen belongs to in the hydrogen-bond searches. This header
@@ -63,6 +64,19 @@ moleculesByPlace(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
 std::vector<int>
 moleculesByPlace(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
                  int oxygenType, int hydrogenType);
+
+// The molecule number of every atom, and the positions of the hydrogens of each
+// number in the order of their atom IDs. A dump can list its atoms in another
+// order in every frame, and only the IDs follow an atom. The numbers are those of
+// moleculesByPlace, or the molecule IDs of a frame that has none.
+struct HydrogensByMolecule {
+  std::vector<int> number;
+  std::unordered_map<int, std::vector<int>> hydrogens;
+};
+
+HydrogensByMolecule
+hydrogensByMolecule(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
+                    int oxygenType, int hydrogenType);
 
 // The oxygens and the hydrogens of a frame as clouds of their own, with the
 // position that each atom has in the frame. An oxygenType of 0 or less takes
