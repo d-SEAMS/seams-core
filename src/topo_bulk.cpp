@@ -1468,6 +1468,24 @@ ring::RingSearchIndex ring::buildRingSearchIndex(
   return index;
 }
 
+namespace {
+
+// The image of a point inside a tilted cell. A step along c moves all three
+// coordinates and one along b two of them, so c is folded first and a last.
+std::array<double, 3> insideTiltedCell(const gen::FracBox &cell, std::array<double, 3> at) {
+  const double c = std::floor((at[2] - cell.oz) / cell.lz);
+  at = {at[0] - c * cell.xz, at[1] - c * cell.yz, at[2] - c * cell.lz};
+  const double w = (at[2] - cell.oz) / cell.lz;
+  const double b = std::floor((at[1] - cell.oy - cell.yz * w) / cell.ly);
+  at[0] -= b * cell.xy;
+  at[1] -= b * cell.ly;
+  const double v = (at[1] - cell.oy - cell.yz * w) / cell.ly;
+  at[0] -= cell.lx * std::floor((at[0] - cell.ox - cell.xy * v - cell.xz * w) / cell.lx);
+  return at;
+}
+
+} // namespace
+
 /**
  * @details Throws std::invalid_argument when two atoms share a wrapped
  *  position: no position order separates them.
@@ -1475,9 +1493,15 @@ ring::RingSearchIndex ring::buildRingSearchIndex(
 std::vector<int> ring::positionRank(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
   const int n = static_cast<int>(yCloud.pts.size());
+  const gen::FracBox cell = gen::makeFracBox(yCloud);
+  const bool leans = cell.ok && cell.triclinic;
   std::vector<std::array<double, 3>> wrapped(static_cast<std::size_t>(n));
   for (int i = 0; i < n; i++) {
     const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
+    if (leans) {
+      wrapped[static_cast<std::size_t>(i)] = insideTiltedCell(cell, {p.x, p.y, p.z});
+      continue;
+    }
     wrapped[static_cast<std::size_t>(i)] = {p.x, p.y, p.z};
     for (size_t d = 0; d < 3; d++) {
       if (d < yCloud.box.size() && yCloud.box[d] > 0) {
