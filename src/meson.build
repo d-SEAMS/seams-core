@@ -16,6 +16,7 @@ ydslib_sources = files(
   'gpu_residency.cpp',
   'gpu_batch.cpp',
   'generic.cpp',
+  'hydrogen_owner.cpp',
   'ira_sofi.cpp',
   'local_symmetry.cpp',
   'shell_kernel.cpp',
@@ -288,7 +289,7 @@ install_subdir(
   exclude_files: ['ring_arithmetic.hpp', 'harmonic_arithmetic.hpp', 'team_sizes.hpp',
                   'exact_sum.hpp', 'exact_predicate.hpp', 'cutoff_frame.hpp',
                   'cell_walk.hpp', 'file_stamp.hpp', 'kept_files.hpp',
-                  'oxygen_names.hpp', 'result_file.hpp'],
+                  'oxygen_names.hpp', 'result_file.hpp', 'hydrogen_owner.hpp'],
   install_dir: get_option('includedir') / 'seams',
   strip_directory: true)
 

@@ -15,6 +15,7 @@
 // Internal Libraries
 #include <bond.hpp>
 #include <generic.hpp>
+#include <hydrogen_owner.hpp>
 #include <index_cast.hpp>
 #include <neighbours.hpp>
 
@@ -376,9 +377,11 @@ std::vector<bond::DirectedHydrogenBond> bond::directedHydrogenBonds(
   if (neighbours.empty()) {
     return edges;
   }
+  const gen::FracBox cell = gen::makeFracBox(cloud);
   std::unordered_map<int, std::vector<int>> heaviesByMol;
   std::vector<int> hydrogens;
   hydrogens.reserve(static_cast<std::size_t>(std::max(cloud.nop, 0)));
+  std::vector<char> mayDonate(static_cast<std::size_t>(std::max(cloud.nop, 0)), 0);
   for (int i = 0; i < cloud.nop; ++i) {
     const auto &point = cloud.pts[static_cast<std::size_t>(i)];
     if (point.type == hydrogenType) {
@@ -386,6 +389,7 @@ std::vector<bond::DirectedHydrogenBond> bond::directedHydrogenBonds(
       continue;
     }
     heaviesByMol[point.molID].push_back(i);
+    mayDonate[static_cast<std::size_t>(i)] = donors.count(point.type) != 0 ? 1 : 0;
   }
   std::vector<std::vector<int>> hydrogensOnDonor(static_cast<std::size_t>(std::max(cloud.nop, 0)));
   for (const int hydrogen : hydrogens) {
@@ -394,19 +398,10 @@ std::vector<bond::DirectedHydrogenBond> bond::directedHydrogenBonds(
     if (found == heaviesByMol.end()) {
       continue;
     }
-    int best = -1;
-    double best2 = 0.0;
-    for (const int heavy : found->second) {
-      const auto dr = gen::relDist(cloud, heavy, hydrogen);
-      const double d2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
-      if (best < 0 || d2 < best2) {
-        best = heavy;
-        best2 = d2;
-      }
-    }
-    if (best >= 0 &&
-        donors.count(cloud.pts[static_cast<std::size_t>(best)].type) != 0) {
-      hydrogensOnDonor[static_cast<std::size_t>(best)].push_back(hydrogen);
+    const int owner =
+        hydrogenOwner(cell, cloud, hydrogen, found->second, mayDonate, distCutoff);
+    if (owner >= 0) {
+      hydrogensOnDonor[static_cast<std::size_t>(owner)].push_back(hydrogen);
     }
   }
   const double pair2 = pairCutoff * pairCutoff;

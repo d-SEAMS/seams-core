@@ -43,6 +43,16 @@ with no hydrogen is only an acceptor, and an N-H group with one hydrogen
 can donate. =exclude_same_mol= drops a pair that shares a molecule id.
 Passing 0 keeps that pair, which is the intramolecular chelate.
 
+Some water models put charge on a site that is no atom. The massless
+site of TIP4P/2005 is 0.1546 Å from the oxygen, and both hydrogens are
+nearer to it than to the oxygen. Such a site takes no hydrogen. An atom
+whose type is not a donor type counts as a site when it is less than
+half as far from the donor as from the hydrogen, or less than a quarter
+as far from the hydrogen as the donor is. No atom bonds at so short a
+distance, so the carbon of a C-H group beside an oxygen keeps its
+hydrogen. Sites count while the donor is within the acceptor-hydrogen
+cutoff of the hydrogen.
+
 =seams_system_set_hydrogen_frame= stores the heavy atoms first and the
 hydrogen cloud after them. Frame index =n_heavy + h= is hydrogen =h= of
 that cloud. Water-water and water-framework counts are two calls of

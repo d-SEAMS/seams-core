@@ -4,6 +4,7 @@
 #include <bond.hpp>
 #include <cage.hpp>
 #include <generic.hpp>
+#include <hydrogen_owner.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
 #include <seams_input.hpp>
@@ -887,6 +888,70 @@ TEST_CASE("nearest heavy atom owns hydrogen before donor filtering", "[bond]") {
   REQUIRE(fromN[0].donor == 1);
   REQUIRE(fromN[0].hydrogen == 4);
   REQUIRE(fromN[0].acceptor == 3);
+}
+
+TEST_CASE("a charge site takes no hydrogen from its oxygen", "[bond]") {
+  // Type 3 is the massless site of a four-site water, 0.1546 from the oxygen and
+  // nearer to both hydrogens than the oxygen. In the second cloud it is a charge
+  // on a spring, 0.1 from the hydrogen that donates.
+  const std::vector<HydrogenAtom> hydrogens = {{1, 0.9572, 0.0, 0.0},
+                                               {1, -0.24, 0.9266, 0.0},
+                                               {2, 3.3859, 0.7569, 0.0},
+                                               {2, 3.3859, -0.7569, 0.0}};
+  const auto besideOxygen = combinedCloud({20.0, 20.0, 20.0},
+                                          {{1, 1, 0.0, 0.0, 0.0},
+                                           {3, 1, 0.0946, 0.1223, 0.0},
+                                           {1, 2, 2.8, 0.0, 0.0},
+                                           {3, 2, 2.9546, 0.0, 0.0}},
+                                          hydrogens, 2);
+  const auto besideHydrogen = combinedCloud({20.0, 20.0, 20.0},
+                                            {{1, 1, 0.0, 0.0, 0.0},
+                                             {3, 1, 1.0572, 0.0, 0.0},
+                                             {1, 2, 2.8, 0.0, 0.0}},
+                                            hydrogens, 2);
+  for (const auto &cloud : {besideOxygen, besideHydrogen}) {
+    const auto edges = bond::directedHydrogenBonds(cloud, 3.5, 2.42, 30.0, {1}, {1}, 2, true);
+    REQUIRE(edges.size() == 1);
+    REQUIRE(edges[0].donor == 0);
+    REQUIRE(edges[0].acceptor == 2);
+    REQUIRE(cloud.pts[static_cast<std::size_t>(edges[0].hydrogen)].x == 0.9572);
+  }
+}
+
+TEST_CASE("the hydrogen of a C-H group is not given to an oxygen beside it", "[bond]") {
+  // 1.06 from the carbon, 1.82 from the oxygen of the same molecule.
+  const auto cloud = combinedCloud(
+      {20.0, 20.0, 20.0},
+      {{1, 1, 0.0, 0.0, 0.0}, {6, 1, 1.0, 1.0, 0.0}, {1, 2, 3.2, 0.0, 0.0}},
+      {{1, 1.8, 0.3, 0.0}}, 2);
+  REQUIRE(bond::directedHydrogenBonds(cloud, 3.5, 2.42, 30.0, {1}, {1}, 2, true).empty());
+  const auto fromCarbon =
+      bond::directedHydrogenBonds(cloud, 3.5, 2.42, 30.0, {6}, {1}, 2, true);
+  REQUIRE(fromCarbon.size() == 1);
+  REQUIRE(fromCarbon[0].donor == 1);
+  REQUIRE(fromCarbon[0].acceptor == 2);
+}
+
+TEST_CASE("the nearest donor holds a hydrogen unless another atom is bonded to it", "[bond]") {
+  // Atoms of type 1 may donate. The hydrogen lies at x and is the last atom.
+  const auto owner = [](const std::vector<HeavyAtom> &atoms, double x) {
+    const auto cloud = combinedCloud({20.0, 20.0, 20.0}, atoms, {{1, x, 0.0, 0.0}}, 2);
+    std::vector<int> near;
+    std::vector<char> donor(cloud.pts.size(), 0);
+    for (std::size_t i = 0; i < atoms.size(); ++i) {
+      near.push_back(static_cast<int>(i));
+      donor[i] = atoms[i].type == 1 ? 1 : 0;
+    }
+    return bond::hydrogenOwner(gen::makeFracBox(cloud), cloud, static_cast<int>(atoms.size()),
+                               near, donor, 2.42);
+  };
+  CHECK(owner({{1, 1, 0.0, 0.0, 0.0}, {1, 1, 1.5, 0.0, 0.0}}, 0.9) == 1);
+  CHECK(owner({{1, 1, 0.0, 0.0, 0.0}, {1, 1, 2.0, 0.0, 0.0}}, 1.0) == 0);
+  CHECK(owner({{1, 1, 0.0, 0.0, 0.0}, {6, 1, 2.0, 0.0, 0.0}}, 1.0) == 0);
+  CHECK(owner({{6, 1, 0.0, 0.0, 0.0}, {1, 1, 2.0, 0.0, 0.0}}, 1.0) == -1);
+  CHECK(owner({{6, 1, 0.0, 0.0, 0.0}}, 1.0) == -1);
+  // A donor 5 away is no bond partner, so the carbon at 1.09 is no site.
+  CHECK(owner({{1, 1, 0.0, 0.0, 0.0}, {6, 1, 6.09, 0.0, 0.0}}, 5.0) == -1);
 }
 
 TEST_CASE("symmetrised directed pairs match the two-H water list", "[bond]") {

@@ -132,9 +132,13 @@ struct DirectedHydrogenBond {
 //! Directed donor-hydrogen-acceptor edges on one cloud.
 //!
 //! Atoms whose type equals hydrogenType are hydrogens. Every other atom is
-//! a heavy atom. Each hydrogen is given to the nearest heavy atom of a
-//! donor type that shares its molID; the lower index wins an equal
-//! distance. A hydrogen with no such heavy atom donates nothing. An edge is
+//! a heavy atom. Each hydrogen belongs to the nearest heavy atom that
+//! shares its molID, the lower index at an equal distance, and donates only
+//! when that atom has a donor type. A charge site takes no hydrogen: an
+//! atom of another type that is less than half as far from the donor as
+//! from the hydrogen, like the massless site of a four-site water, or less
+//! than a quarter as far from the hydrogen as the donor is. Sites count
+//! while the donor is within distCutoff of the hydrogen. An edge is
 //! kept when the acceptor-hydrogen minimum image is strictly shorter than
 //! distCutoff and the acceptor-first angle is less than or equal to
 //! angleCutoff. The neighbour list keeps a donor-acceptor pair only when

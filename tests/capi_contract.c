@@ -2922,6 +2922,40 @@ static void radical_voronoi_contract(void) {
   seams_system_destroy(sys);
 }
 
+/* Two waters with the massless site of a four-site model (type 3), which is nearer
+ * to both hydrogens than the oxygen is. */
+static void charge_site_contract(void) {
+  const char *fn = "seams_directed_hbonds";
+  const double box[9] = {0, 0, 0, 20.0, 20.0, 20.0, 0, 0, 0};
+  const double xyz[8 * 3] = {
+      5.0, 5.0, 5.0,       /* O1 */
+      5.9572, 5.0, 5.0,    /* H11 pointing to O2 */
+      4.76, 5.9266, 5.0,   /* H12 */
+      5.0946, 5.1223, 5.0, /* M1 */
+      7.8, 5.0, 5.0,       /* O2 */
+      8.3859, 5.7569, 5.0, /* H21 */
+      8.3859, 4.2431, 5.0, /* H22 */
+      7.9546, 5.0, 5.0,    /* M2 */
+  };
+  const int types[8] = {1, 2, 2, 3, 1, 2, 2, 3};
+  const int ids[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  const int mols[8] = {1, 1, 1, 1, 2, 2, 2, 2};
+  const int oxygen = 1;
+  seams_directed_hbond edge;
+  memset(&edge, 0, sizeof edge);
+  edge.size = (uint32_t)sizeof edge;
+  size_t n = 0;
+  seams_system *sys = seams_system_create();
+  expect(seams_system_set_atoms(sys, xyz, 8, box, 9, types, ids), SEAMS_OK,
+         "seams_system_set_atoms", "two four-site waters");
+  expect(seams_set_mols(sys, mols, 8), SEAMS_OK, "seams_set_mols", "two four-site waters");
+  expect(seams_directed_hbonds(sys, 3.5, 2.42, 30.0, &oxygen, 1, &oxygen, 1, 2, 1, &edge, 1, &n),
+         SEAMS_OK, fn, "two four-site waters");
+  truth(n == 1 && edge.donor == 0 && edge.hydrogen == 1 && edge.acceptor == 4, fn,
+        "a charge site takes no hydrogen from its oxygen");
+  seams_system_destroy(sys);
+}
+
 static void two_pass_cache_contract(void) {
   /* Two waters forming one directed H-bond: O1(1) -> H1(2) ... O2(1). */
   const double box[9] = {0, 0, 0, 20.0, 20.0, 20.0, 0, 0, 0};
@@ -3064,6 +3098,7 @@ int main(int argc, char **argv) {
   cv_contract();
   voronoi_contract();
   radical_voronoi_contract();
+  charge_site_contract();
   two_pass_cache_contract();
   seams_system_destroy(g_good);
   seams_system_destroy(g_empty);

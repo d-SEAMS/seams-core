@@ -2715,7 +2715,11 @@ SEAMS_API seams_status seams_system_set_hydrogen_frame(
  * least twice pair_cutoff; a thinner cell can miss valid pairs. Each
  * hydrogen is assigned to the nearest heavy atom that shares its molID,
  * then kept only when that atom's type is in donor_types. The lower index
- * wins a distance tie.
+ * wins a distance tie. A charge site takes no hydrogen, such as the
+ * massless site of a four-site water: an atom whose type is not in
+ * donor_types and that is less than half as far from the donor as from the
+ * hydrogen, or less than a quarter as far from the hydrogen as the donor
+ * is. Sites count while the donor is within dist_cutoff of the hydrogen.
  * exclude_same_mol of 1 drops a pair that shares a molID. An empty donor
  * set or acceptor set writes zero edges, and so does a frame without a
  * cell. Atoms whose type equals hydrogen_type are hydrogens and are never
