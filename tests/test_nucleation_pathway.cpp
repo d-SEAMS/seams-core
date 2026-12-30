@@ -12,12 +12,15 @@
 // If not, see <https://opensource.org/licenses/MIT>.
 //-----------------------------------------------------------------------------------
 
+#include "rewritten_cell.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <neighbours.hpp>
 #include <nucleation_pathway.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <vector>
@@ -185,6 +188,44 @@ TEST_CASE("the q6 dot score of a perfect diamond is one", "[nucleation]") {
   const auto score = nucleation::q6DotScore(crystal, offsets, cols);
   for (double s : score) {
     REQUIRE_THAT(s, Catch::Matchers::WithinAbs(1.0, 1e-9));
+  }
+}
+
+TEST_CASE("the q6 dot score is the same in every cell of a lattice", "[nucleation]") {
+  // Atoms pushed off the sites of a diamond have scores below one, each its own.
+  auto crystal = diamond(2);
+  for (int i = 0; i < crystal.nop; ++i) {
+    auto &p = crystal.pts[static_cast<std::size_t>(i)];
+    p.x += 0.12 * std::sin(1.7 * i);
+    p.y += 0.12 * std::sin(2.3 * i + 1.0);
+    p.z += 0.12 * std::sin(3.1 * i + 2.0);
+  }
+  const auto scores = [](const Cloud &cloud) {
+    std::vector<int> offsets;
+    std::vector<int> cols;
+    REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, nucleation::kQ6SolidCutoffA, offsets, cols,
+                                 false));
+    REQUIRE(offsets.back() == 4 * 64);
+    return nucleation::q6DotScore(cloud, offsets, cols);
+  };
+  const auto expected = scores(crystal);
+  const auto [low, high] = std::minmax_element(expected.begin(), expected.end());
+  REQUIRE(*high < 0.999);
+  REQUIRE(*high - *low > 0.01);
+  const auto compare = [&](const char *name, const dseams_test::CellRows &rows) {
+    INFO(name);
+    const auto found = scores(dseams_test::rewrittenCell(crystal, rows));
+    REQUIRE(found.size() == expected.size());
+    for (std::size_t i = 0; i < found.size(); ++i) {
+      INFO("atom " << i);
+      REQUIRE_THAT(found[i], Catch::Matchers::WithinAbs(expected[i], 1e-9));
+    }
+  };
+  for (const auto &cell : dseams_test::kShearedCells) {
+    compare(cell.name, cell.rows);
+  }
+  for (const auto &cell : dseams_test::kLeaningCells) {
+    compare(cell.name, cell.rows);
   }
 }
 

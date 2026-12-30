@@ -18,6 +18,7 @@
 #include <chill_plus_scheme.hpp>
 #include <local_symmetry.hpp>
 #include <franzblau.hpp>
+#include <generic.hpp>
 #include <neighbours.hpp>
 
 #include <algorithm>
@@ -470,19 +471,29 @@ q6DotScore(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
   const double lx = cloud.box[0];
   const double ly = cloud.box[1];
   const double lz = cloud.box[2];
+  const bool tilted = cloud.box.size() >= 6;
+  const gen::FracBox cell = gen::makeFracBox(cloud);
   for (int i = 0; i < n; ++i) {
     const auto &pi = cloud.pts[static_cast<std::size_t>(i)];
     const int a = offsets[static_cast<std::size_t>(i)];
     const int b = offsets[static_cast<std::size_t>(i) + 1];
     std::complex<double> *q = &qlm[static_cast<std::size_t>(i) * (kL + 1)];
     for (int k = a; k < b; ++k) {
-      const auto &pj = cloud.pts[static_cast<std::size_t>(cols[static_cast<std::size_t>(k)])];
+      const int j = cols[static_cast<std::size_t>(k)];
+      const auto &pj = cloud.pts[static_cast<std::size_t>(j)];
       double dx = pj.x - pi.x;
       double dy = pj.y - pi.y;
       double dz = pj.z - pi.z;
-      dx -= lx * std::round(dx / lx);
-      dy -= ly * std::round(dy / ly);
-      dz -= lz * std::round(dz / lz);
+      if (tilted) {
+        const auto image = gen::relDistFromPoint(cell, cloud, j, pi.x, pi.y, pi.z);
+        dx = image[0];
+        dy = image[1];
+        dz = image[2];
+      } else {
+        dx -= lx * std::round(dx / lx);
+        dy -= ly * std::round(dy / ly);
+        dz -= lz * std::round(dz / lz);
+      }
       const double r = std::sqrt(dx * dx + dy * dy + dz * dz);
       if (r <= 0) {
         continue;
