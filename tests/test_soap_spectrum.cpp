@@ -258,7 +258,12 @@ TEST_CASE("a cell without a volume has no SOAP images", "[soap]") {
   plane.read(path.string(), 1, -1);
   REQUIRE(plane.count() == 3);
   if (!kRgdesc) {
-    REQUIRE_THROWS_AS(plane.soap(options), seams::Error);
+    try {
+      static_cast<void>(plane.soap(options));
+      FAIL("the built-in backend needs a cell");
+    } catch (const seams::Error &error) {
+      REQUIRE(error.code() == SEAMS_ERR_BOX);
+    }
     return;
   }
   Frame wide;

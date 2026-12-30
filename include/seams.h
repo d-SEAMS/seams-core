@@ -4559,7 +4559,7 @@ SEAMS_API seams_status seams_host_guest(seams_system *sys, int guest_type, int f
  * Without `SEAMS_HAS_RGDESC`, one set of K = n_max channels includes every
  * atom type. Its radial Gaussians have centres (k + 0.5) * cutoff / n_max
  * and weights exp(-((r-centre)/sigma)^2). This built-in backend requires a
- * periodic cell and a NULL Jacobian.
+ * NULL Jacobian and a periodic cell, and returns ::SEAMS_ERR_BOX without one.
  *
  * Pass `values == NULL` to query `dim_out`
  * (`*dim_out` is the per-atom SOAP dimension) without computing descriptors.
@@ -4579,8 +4579,8 @@ SEAMS_API seams_status seams_host_guest(seams_system *sys, int guest_type, int f
  * @param jacobian_cap Capacity of `jacobian` in doubles when `jacobian` is non-NULL.
  * @param dim_out Receives the per-atom SOAP spectrum length.
  * @return ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE,
- *         ::SEAMS_ERR_ARG, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_NOMEM,
- *         ::SEAMS_ERR_INTERNAL.
+ *         ::SEAMS_ERR_ARG, ::SEAMS_ERR_BOX, ::SEAMS_ERR_RANGE,
+ *         ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
  * @par Handle access
  * Non-const only because the call clears the handle's error slot on
  * entry, so seams_handle_error() reports this call. It reads the frame

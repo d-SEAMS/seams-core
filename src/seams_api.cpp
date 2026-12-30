@@ -6579,6 +6579,9 @@ seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double
       return fail(SEAMS_ERR_INTERNAL, text == nullptr ? "rgdesc_eval_jacobian failed" : text);
     }
 #else
+    if (!gen::makeFracBox(sys->cloud).ok) {
+      return fail(SEAMS_ERR_BOX, "SOAP requires a periodic cell");
+    }
     chill::writePackedSoap(sys->cloud, n_max, l_max, cutoff, sigma, values);
 #endif
     return SEAMS_OK;
