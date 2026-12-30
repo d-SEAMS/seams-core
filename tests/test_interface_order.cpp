@@ -396,6 +396,40 @@ TEST_CASE("the sampled surface is the same in every cell that keeps the axes",
   }
 }
 
+TEST_CASE("a sheet counts once wherever the cell cuts it", "[iface]") {
+  // Each layer is puckered by 0.1 A. The first lies on the lower face of the
+  // cell, inside of it, or one bond below the upper face, which cuts the second.
+  for (const int layers : {1, 2}) {
+    auto sheet = iface::honeycombSheet(4, 3, layers);
+    for (int i = 0; i < sheet.nop; ++i) {
+      sheet.pts[static_cast<std::size_t>(i)].z += i % 2 == 0 ? 0.1 : -0.1;
+    }
+    const auto expected = iface::studyCloud(sheet);
+    REQUIRE(expected.thinSheets == layers);
+    REQUIRE((layers == 1 ? expected.polygonAtoms : expected.bilayerAtoms) == expected.n);
+    for (const double height : {0.0, 5.0, 20.0 - 2.75}) {
+      CAPTURE(layers, height);
+      auto moved = sheet;
+      for (auto &p : moved.pts) {
+        p.z += height - 5.0;
+        p.z -= 20.0 * std::floor(p.z / 20.0);
+      }
+      const auto compare = [&](const iface::Study &study) {
+        REQUIRE(study.thinSheets == layers);
+        REQUIRE(study.polygonAtoms == expected.polygonAtoms);
+        REQUIRE(study.bilayerAtoms == expected.bilayerAtoms);
+        REQUIRE(study.prismBlocks == 0);
+        REQUIRE(study.cnaCrystal == 0);
+      };
+      compare(iface::studyCloud(moved));
+      for (const auto &cell : dseams_test::kLeaningCells) {
+        INFO(cell.name);
+        compare(iface::studyCloud(dseams_test::rewrittenCell(moved, cell.rows)));
+      }
+    }
+  }
+}
+
 TEST_CASE("the interface template counts the published slab environments", "[iface][tetra]") {
   const auto slab = iface::studyDump("traj/interface_f0.lammpstrj", 1);
   REQUIRE(slab.ptmPass == 346);

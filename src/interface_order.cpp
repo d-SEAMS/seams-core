@@ -27,6 +27,7 @@
 #include <topo_one_dim.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <numeric>
@@ -96,16 +97,35 @@ struct SheetSplit {
   int thick = 0;
 };
 
+// Sheets across an axis, parted by gaps of more than 1 A. The cell repeats, so
+// the walk starts behind the widest gap, and a sheet that the lower face cuts
+// counts once.
 SheetSplit splitSheets(const Cloud &cloud, const seams::CellAxis &across) {
   SheetSplit split;
   if (cloud.nop <= 0) {
     return split;
   }
+  const bool repeats = across.length > 0.0;
   std::vector<double> q(static_cast<std::size_t>(cloud.nop));
   for (int i = 0; i < cloud.nop; ++i) {
-    q[static_cast<std::size_t>(i)] = across.along(cloud.pts[static_cast<std::size_t>(i)]);
+    const auto &p = cloud.pts[static_cast<std::size_t>(i)];
+    q[static_cast<std::size_t>(i)] = repeats ? foldedPlace(across, p) : across.along(p);
   }
   std::sort(q.begin(), q.end());
+  if (repeats) {
+    std::size_t first = 0;
+    double widest = q.front() + across.length - q.back();
+    for (std::size_t k = 1; k < q.size(); ++k) {
+      if (q[k] - q[k - 1] > widest) {
+        widest = q[k] - q[k - 1];
+        first = k;
+      }
+    }
+    for (std::size_t k = 0; k < first; ++k) {
+      q[k] += across.length;
+    }
+    std::rotate(q.begin(), q.begin() + static_cast<std::ptrdiff_t>(first), q.end());
+  }
   int i = 0;
   while (i < cloud.nop) {
     int j = i;
@@ -676,6 +696,7 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
   study.thinSheets = sheetThin > 0 ? sheetThin : mostThin;
   std::vector<char> sheetAtom(static_cast<std::size_t>(cloud.nop), 0);
   if (sheetThin == 1 || sheetThin == 2) {
+    const gen::FracBox cell = gen::makeFracBox(cloud);
     for (const auto &ring : rings) {
       if (ring.size() != 6) {
         continue;
@@ -692,11 +713,15 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
       if (prismRing || members < 6) {
         continue;
       }
+      // The atoms around the first one, which a ring through a face has in
+      // another image.
       const auto &p0 = cloud.pts[static_cast<std::size_t>(ring[0])];
-      const auto &p1 = cloud.pts[static_cast<std::size_t>(ring[1])];
-      const auto &p2 = cloud.pts[static_cast<std::size_t>(ring[2])];
-      const double e1[3] = {p1.x - p0.x, p1.y - p0.y, p1.z - p0.z};
-      const double e2[3] = {p2.x - p0.x, p2.y - p0.y, p2.z - p0.z};
+      std::array<std::array<double, 3>, 6> at;
+      for (std::size_t k = 0; k < at.size(); ++k) {
+        at[k] = gen::relDistFromPoint(cell, cloud, ring[k], p0.x, p0.y, p0.z);
+      }
+      const auto &e1 = at[1];
+      const auto &e2 = at[2];
       const double nrm[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
                              e1[0] * e2[1] - e1[1] * e2[0]};
       const double nn = std::sqrt(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]);
@@ -707,21 +732,13 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
         continue;
       }
       double meanQ = 0.0;
-      for (int atom : ring) {
-        if (atom < 0 || atom >= cloud.nop) {
-          continue;
-        }
-        meanQ += acrossSheet.along(cloud.pts[static_cast<std::size_t>(atom)]);
+      for (const auto &d : at) {
+        meanQ += acrossSheet.along(d[0], d[1], d[2]);
       }
-      meanQ /= static_cast<double>(members);
+      meanQ /= static_cast<double>(at.size());
       double spread = 0.0;
-      for (int atom : ring) {
-        if (atom < 0 || atom >= cloud.nop) {
-          continue;
-        }
-        spread = std::max(
-            spread,
-            std::abs(acrossSheet.along(cloud.pts[static_cast<std::size_t>(atom)]) - meanQ));
+      for (const auto &d : at) {
+        spread = std::max(spread, std::abs(acrossSheet.along(d[0], d[1], d[2]) - meanQ));
       }
       if (spread > 0.6) {
         continue;
