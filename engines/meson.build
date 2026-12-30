@@ -453,14 +453,17 @@ if python3_engines.found() and get_option('with_tests')
     args: [meson.project_source_root() / 'engines/openmm/run_reporter.py'],
     env: openmm_env,
     timeout: 180)
-  test(
-    'plumed_driver',
-    python3_engines,
-    args: [
-      meson.project_source_root() / 'engines/plumed/run_driver.py',
-      meson.project_build_root(),
-    ],
-    timeout: 180)
+  # With PLUMED allowed, a missing plugin beside an installed plumed is a fault.
+  if plumed_opt.allowed()
+    test(
+      'plumed_driver',
+      python3_engines,
+      args: [
+        meson.project_source_root() / 'engines/plumed/run_driver.py',
+        meson.project_build_root(),
+      ],
+      timeout: 180)
+  endif
   test(
     'insitu_observe',
     python3_engines,
