@@ -1,3 +1,5 @@
+#include "rewritten_cell.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -912,6 +914,71 @@ TEST_CASE("TUM stacking uses ring planes and stays empty without basal rings",
   REQUIRE(mixed.phiC < 1.0);
   REQUIRE(mixed.sequence.find('C') != std::string::npos);
   REQUIRE(mixed.sequence.find('H') != std::string::npos);
+}
+
+TEST_CASE("layers of a tilted cell lie between its faces", "[order_parameter]") {
+  // Five layers of 3.7 A across z. The first two are cubic, the third is
+  // hexagonal, the fourth holds one of each and the last has no ice.
+  const double width = 3.7;
+  std::vector<std::array<double, 3>> coords;
+  for (int k = 0; k < 5; k++) {
+    coords.push_back({1.0, 1.0, (k + 0.5) * width});
+    coords.push_back({12.0, 7.0, (k + 0.3) * width});
+  }
+  auto cloud = makeCloud(coords, 5 * width);
+  const auto cubic = molSys::atom_state_type::cubic;
+  const auto hexagonal = molSys::atom_state_type::hexagonal;
+  const auto water = molSys::atom_state_type::water;
+  const molSys::atom_state_type state[10] = {cubic,     cubic, cubic,     cubic, hexagonal,
+                                             hexagonal, cubic, hexagonal, water, water};
+  for (int i = 0; i < 10; i++) {
+    cloud.pts[static_cast<std::size_t>(i)].iceType = state[i];
+  }
+  REQUIRE(topoparam::layerCubicity(cloud, 2, width).sequence == "CCHM.");
+  for (const auto &cell : dseams_test::kLeaningCells) {
+    INFO(cell.name);
+    const auto tilted = dseams_test::rewrittenCell(cloud, cell.rows);
+    const auto stack = topoparam::layerCubicity(tilted, cell.axis, width);
+    REQUIRE(stack.sequence == "CCHM.");
+    REQUIRE(stack.cubicPerLayer == std::vector<int>{2, 2, 0, 1, 0});
+    REQUIRE(stack.hexPerLayer == std::vector<int>{0, 0, 2, 1, 0});
+  }
+}
+
+TEST_CASE("ring planes of a tilted cell lie between its faces", "[order_parameter]") {
+  // Three hexagons across z. The lower face cuts the first: three of its atoms
+  // are below and three above, and their mean is above.
+  const double width = 3.7;
+  const double height = 5 * width;
+  const double corners[6][2] = {{0, 0}, {2, 0}, {3, 1.5}, {2, 3}, {0, 3}, {-1, 1.5}};
+  const double heights[3][2] = {{0.4, -0.1}, {2.5 * width, 2.5 * width}, {3.4 * width, 3.6 * width}};
+  std::vector<std::array<double, 3>> coords;
+  std::vector<std::vector<int>> rings;
+  for (const auto &z : heights) {
+    std::vector<int> ring;
+    for (int k = 0; k < 6; k++) {
+      ring.push_back(static_cast<int>(coords.size()));
+      coords.push_back({4.0 + corners[k][0], 6.0 + corners[k][1], z[k % 2]});
+    }
+    rings.push_back(ring);
+  }
+  auto cloud = makeCloud(coords, height);
+  for (auto &p : cloud.pts) {
+    p.z -= height * std::floor(p.z / height);
+  }
+  const std::vector<bool> basal = {true, false, true};
+  const std::vector<bool> equatorial = {false, true, false};
+  const auto upright = topoparam::tumLayerStack(cloud, rings, basal, equatorial, 2, width);
+  REQUIRE(upright.sequence == "H.CH.");
+  for (const auto &cell : dseams_test::kLeaningCells) {
+    INFO(cell.name);
+    const auto tilted = dseams_test::rewrittenCell(cloud, cell.rows);
+    const auto stack =
+        topoparam::tumLayerStack(tilted, rings, basal, equatorial, cell.axis, width);
+    REQUIRE(stack.sequence == "H.CH.");
+    REQUIRE(stack.cubicPerLayer == upright.cubicPerLayer);
+    REQUIRE(stack.hexPerLayer == upright.hexPerLayer);
+  }
 }
 
 TEST_CASE("ions stay off the type-filtered oxygen neighbour graph",
