@@ -140,7 +140,8 @@ struct DirectedHydrogenBond {
 //! angleCutoff. The neighbour list keeps a donor-acceptor pair only when
 //! its minimum image is strictly shorter than pairCutoff. excludeSameMol
 //! drops a pair that shares a molID. An empty donor or acceptor type list
-//! returns no edges. Results are sorted by donor, hydrogen, acceptor.
+//! and a cloud without a cell return no edges. Results are sorted by donor,
+//! hydrogen, acceptor.
 std::vector<DirectedHydrogenBond> directedHydrogenBonds(
     const molSys::PointCloud<molSys::Point<double>, double> &cloud,
     double pairCutoff, double distCutoff, double angleCutoff,

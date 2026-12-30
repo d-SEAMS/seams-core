@@ -613,6 +613,29 @@ static void packed_dump_contract(seams_system *sys, const char *root) {
 #endif
 }
 
+/* Two waters in two frames, of which the first alone has a cell. The bond of the
+ * first frame is no bond in the second, where no atom has a neighbour. */
+static void no_cell_contract(seams_system *sys, const char *root) {
+#ifdef SEAMS_HAS_CHEMFILES
+  const char *fn = "seams_directed_hbonds";
+  const int oxygen = 8;
+  char path[4096];
+  snprintf(path, sizeof path, "%s/tests/fixtures/cell_in_first_model.pdb", root);
+  for (int frame = 1; frame <= 2; ++frame) {
+    size_t n = 77;
+    expect(seams_system_read(sys, path, frame, -1), SEAMS_OK, "seams_system_read",
+           "two waters of a PDB file");
+    truth(seams_system_count(sys) == 6, "seams_system_read", "the atoms of two waters");
+    expect(seams_directed_hbonds(sys, 3.5, 2.42, 30.0, &oxygen, 1, &oxygen, 1, 1, 1, NULL, 0, &n),
+           SEAMS_OK, fn, "a frame with a cell and one without");
+    truth(n == (frame == 1 ? 1u : 0u), fn, "a frame without a cell has no bond");
+  }
+#else
+  (void)sys;
+  (void)root;
+#endif
+}
+
 static void read_contract(const char *root) {
   char path[4096];
   snprintf(path, sizeof path, "%s/input/traj/agi_water_tiny.lammpstrj", root);
@@ -652,6 +675,7 @@ static void read_contract(const char *root) {
   chemfiles_formats_contract(sys, root);
   oxygen_names_contract(sys, root);
   packed_dump_contract(sys, root);
+  no_cell_contract(sys, root);
   seams_system_destroy(sys);
 }
 

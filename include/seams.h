@@ -2717,8 +2717,9 @@ SEAMS_API seams_status seams_system_set_hydrogen_frame(
  * then kept only when that atom's type is in donor_types. The lower index
  * wins a distance tie.
  * exclude_same_mol of 1 drops a pair that shares a molID. An empty donor
- * set or acceptor set writes zero edges. Atoms whose type equals
- * hydrogen_type are hydrogens and are never donors or acceptors.
+ * set or acceptor set writes zero edges, and so does a frame without a
+ * cell. Atoms whose type equals hydrogen_type are hydrogens and are never
+ * donors or acceptors.
  * Water-water and water-framework counts are two calls with different
  * type sets. When edges is non-NULL, every element must start with size
  * set to sizeof(seams_directed_hbond).

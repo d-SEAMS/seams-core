@@ -371,6 +371,11 @@ std::vector<bond::DirectedHydrogenBond> bond::directedHydrogenBonds(
   if (donors.count(hydrogenType) != 0 || acceptors.count(hydrogenType) != 0) {
     return edges;
   }
+  // A cloud without a cell has no neighbours and no distances to compare.
+  const auto neighbours = nneigh::getNewNeighbourListByIndex(cloud, pairCutoff);
+  if (neighbours.empty()) {
+    return edges;
+  }
   std::unordered_map<int, std::vector<int>> heaviesByMol;
   std::vector<int> hydrogens;
   hydrogens.reserve(static_cast<std::size_t>(std::max(cloud.nop, 0)));
@@ -404,7 +409,6 @@ std::vector<bond::DirectedHydrogenBond> bond::directedHydrogenBonds(
       hydrogensOnDonor[static_cast<std::size_t>(best)].push_back(hydrogen);
     }
   }
-  const auto neighbours = nneigh::getNewNeighbourListByIndex(cloud, pairCutoff);
   const double pair2 = pairCutoff * pairCutoff;
   const double dist2 = distCutoff * distCutoff;
   for (int donor = 0; donor < cloud.nop; ++donor) {

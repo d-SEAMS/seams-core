@@ -830,6 +830,12 @@ TEST_CASE("directed hydrogen bonds reject the negative geometric controls", "[bo
   REQUIRE(bond::directedHydrogenBonds(same, 3.5, 2.42, 30.0, {1}, {1}, 2, false).size() == 1);
 }
 
+TEST_CASE("a cloud without a cell has no directed hydrogen bond", "[bond]") {
+  const auto cloud = combinedCloud({}, {{1, 1, 0.0, 0.0, 0.0}, {1, 2, 2.8, 0.0, 0.0}},
+                                   {{1, 1.0, 0.0, 0.0}}, 2);
+  REQUIRE(bond::directedHydrogenBonds(cloud, 3.5, 2.42, 30.0, {1}, {1}, 2, true).empty());
+}
+
 TEST_CASE("a one-hydrogen donor is directed and absent from the two-H list", "[bond]") {
   molSys::PointCloud<molSys::Point<double>, double> heavy;
   molSys::PointCloud<molSys::Point<double>, double> hydro;

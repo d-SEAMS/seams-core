@@ -47,7 +47,7 @@ Passing 0 keeps that pair, which is the intramolecular chelate.
 hydrogen cloud after them. Frame index =n_heavy + h= is hydrogen =h= of
 that cloud. Water-water and water-framework counts are two calls of
 =seams_directed_hbonds= with different donor and acceptor type sets.
-An empty type set writes zero edges.
+An empty type set writes zero edges, and so does a frame without a cell.
 
 The two-hydrogen water list from =populateHbondsWithInputClouds= is
 unchanged. On a pure two-hydrogen water set, the unordered pairs of the
