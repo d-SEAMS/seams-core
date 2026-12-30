@@ -16,6 +16,7 @@
 
 #include "kept_files.hpp"
 #include "oxygen_names.hpp"
+#include "turned_cell.hpp"
 #include "xyz_text.hpp"
 
 #include <neighbours.hpp>
@@ -203,18 +204,34 @@ bool atomWanted(const chemfiles::Topology &topology, std::size_t index,
   return true;
 }
 
-void applyCell(molSys::PointCloud<molSys::Point<double>, double> &cloud,
-               const chemfiles::UnitCell &cell) {
+// Stores the cell of a frame, and gives the rotation that its atoms need when the
+// file keeps the cell turned against the axes. A DCD file of CHARMM holds a
+// symmetric matrix of edges, and TRR and XTC files hold whatever their program
+// wrote. Lengths and angles alone lose that turn.
+std::optional<Eigen::Matrix3d>
+applyCell(molSys::PointCloud<molSys::Point<double>, double> &cloud,
+          const chemfiles::UnitCell &cell) {
   if (cell.shape() == chemfiles::UnitCell::INFINITE) {
     cloud.box.clear();
     cloud.boxLow.clear();
     cloud.boxEdges.clear();
-    return;
+    return std::nullopt;
+  }
+  const chemfiles::Matrix3D m = cell.matrix();
+  Eigen::Matrix3d edges;
+  edges << m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2];
+  if (!edges.isUpperTriangular(0.0) || !(edges.diagonal().minCoeff() > 0.0)) {
+    const seams::TurnedCell turned(edges);
+    if (turned.giveTo(cloud, Eigen::Vector3d::Zero())) {
+      return turned.turn();
+    }
+    return std::nullopt;
   }
   const auto lengths = cell.lengths();
   const auto angles = cell.angles();
   nneigh::setBoxFromLengthsAngles(cloud, lengths[0], lengths[1], lengths[2],
                                  angles[0], angles[1], angles[2]);
+  return std::nullopt;
 }
 
 chemfiles::UnitCell unitCell(const seams::xyz::Cell &cell) {
@@ -741,7 +758,7 @@ int visitChemFrame(const chemfiles::Frame &frame, const std::size_t *ids,
     ctx->refused = "its cell is tilted; decompress the file";
     return 0;
   }
-  applyCell(yCloud, frame.cell());
+  const std::optional<Eigen::Matrix3d> turn = applyCell(yCloud, frame.cell());
     const auto &topology = frame.topology();
     const auto positions = frame.positions();
     const std::size_t n = frame.size();
@@ -830,9 +847,13 @@ int visitChemFrame(const chemfiles::Frame &frame, const std::size_t *ids,
           point.molID = static_cast<int>(*residueId);
         }
       }
-      point.x = positions[i][0];
-      point.y = positions[i][1];
-      point.z = positions[i][2];
+      Eigen::Vector3d place(positions[i][0], positions[i][1], positions[i][2]);
+      if (turn) {
+        place = *turn * place;
+      }
+      point.x = place.x();
+      point.y = place.y();
+      point.z = place.z();
       point.inSlice = true;
       yCloud.pts.push_back(point);
       rememberId(yCloud);

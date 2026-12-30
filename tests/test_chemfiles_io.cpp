@@ -7,6 +7,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <Eigen/Dense>
 #include <bop.hpp>
 #include <chemfiles.hpp>
 #include <franzblau.hpp>
@@ -20,6 +21,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -1016,6 +1018,197 @@ TEST_CASE("a triclinic cell is stored with three tilt factors", "[chemfiles]") {
   REQUIRE(residue.nop == 1);
   REQUIRE(residue.pts[0].molID == 7);
   fs::remove(pdb);
+}
+
+namespace {
+
+// Twelve atoms in a cell with three tilts, a along x and b in the xy plane. A
+// matrix of edges has them as its columns.
+struct Leaning {
+  Eigen::Matrix3d edges;
+  Eigen::Matrix3Xd atoms;
+
+  Leaning() : atoms(3, 12) {
+    edges << 20, 4, -3, 0, 18, 2, 0, 0, 16;
+    for (Eigen::Index i = 0; i < atoms.cols(); ++i) {
+      const double k = static_cast<double>(i + 1);
+      atoms.col(i) = edges * Eigen::Vector3d(std::fmod(0.37 * k, 1.0), std::fmod(0.61 * k, 1.0),
+                                             std::fmod(0.83 * k, 1.0));
+    }
+  }
+
+  // The rotation that makes the matrix of edges a symmetric one, as CHARMM does.
+  Eigen::Matrix3d symmetric() const {
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> metric(edges.transpose() * edges);
+    return metric.operatorSqrt() * edges.inverse();
+  }
+};
+
+Eigen::Matrix3d diagonal(double x, double y, double z) {
+  return Eigen::Vector3d(x, y, z).asDiagonal();
+}
+
+// One step for each rotation of the cell and its atoms, in the format that the
+// name of the file tells.
+void writeTurned(const fs::path &path, const Eigen::Matrix3d &edges,
+                 const Eigen::Matrix3Xd &atoms, const std::vector<Eigen::Matrix3d> &turns) {
+  chemfiles::Trajectory out(path.string(), 'w');
+  for (const Eigen::Matrix3d &turn : turns) {
+    const Eigen::Matrix3d e = turn * edges;
+    const Eigen::Matrix3Xd places = turn * atoms;
+    chemfiles::Frame frame;
+    frame.set("xtc_precision", 1000000.0);
+    frame.set_cell(chemfiles::UnitCell(chemfiles::Matrix3D(
+        e(0, 0), e(0, 1), e(0, 2), e(1, 0), e(1, 1), e(1, 2), e(2, 0), e(2, 1), e(2, 2))));
+    for (Eigen::Index i = 0; i < places.cols(); ++i) {
+      frame.add_atom(chemfiles::Atom("O"),
+                     chemfiles::Vector3D(places(0, i), places(1, i), places(2, i)));
+    }
+    out.write(frame);
+  }
+}
+
+// A DCD file as CHARMM writes it since version 26, one step for each matrix of
+// edges, which is a symmetric one there. No writer of chemfiles gives this cell.
+void writeCharmm(const fs::path &path, const std::vector<Eigen::Matrix3d> &cells,
+                 const std::vector<Eigen::Matrix3Xd> &steps) {
+  std::ofstream out(path, std::ios::binary);
+  const auto raw = [&out](const auto &value) {
+    out.write(reinterpret_cast<const char *>(&value), sizeof value);
+  };
+  // The length of a record stands in front of it and behind it.
+  const auto record = [&](const auto &values) {
+    const auto bytes = static_cast<std::int32_t>(values.size() * sizeof values[0]);
+    raw(bytes);
+    for (const auto &value : values) {
+      raw(value);
+    }
+    raw(bytes);
+  };
+  std::array<std::int32_t, 21> control{};
+  std::memcpy(control.data(), "CORD", 4);
+  control[1] = static_cast<std::int32_t>(steps.size());
+  control[2] = control[3] = 1;
+  control[4] = static_cast<std::int32_t>(steps.size());
+  control[11] = 1;  // every step has a cell
+  control[20] = 40; // the version of CHARMM
+  record(control);
+  std::vector<char> title(84, ' ');
+  title[0] = 1; // one line of 80 characters behind a count of four bytes
+  title[1] = title[2] = title[3] = 0;
+  record(title);
+  record(std::array<std::int32_t, 1>{static_cast<std::int32_t>(steps.front().cols())});
+  for (std::size_t step = 0; step < steps.size(); ++step) {
+    const Eigen::Matrix3d &s = cells[step];
+    record(std::array<double, 6>{s(0, 0), s(0, 1), s(1, 1), s(0, 2), s(1, 2), s(2, 2)});
+    for (Eigen::Index axis = 0; axis < 3; ++axis) {
+      std::vector<float> places;
+      for (Eigen::Index i = 0; i < steps[step].cols(); ++i) {
+        places.push_back(static_cast<float>(steps[step](axis, i)));
+      }
+      record(places);
+    }
+  }
+}
+
+// The largest difference of an edge, a tilt or a place from the given ones.
+double farthest(const Cloud &cloud, const Eigen::Matrix3d &edges,
+                const Eigen::Matrix3Xd &atoms) {
+  const gen::FracBox cell = gen::makeFracBox(cloud);
+  REQUIRE(cell.ok);
+  REQUIRE(cloud.nop == static_cast<int>(atoms.cols()));
+  Eigen::Matrix3d got;
+  got << cell.lx, cell.xy, cell.xz, 0, cell.ly, cell.yz, 0, 0, cell.lz;
+  double most = std::max({(got - edges).cwiseAbs().maxCoeff(), std::abs(cell.ox),
+                          std::abs(cell.oy), std::abs(cell.oz)});
+  for (Eigen::Index i = 0; i < atoms.cols(); ++i) {
+    const auto &point = cloud.pts[static_cast<std::size_t>(i)];
+    most = std::max(
+        most, (Eigen::Vector3d(point.x, point.y, point.z) - atoms.col(i)).cwiseAbs().maxCoeff());
+  }
+  return most;
+}
+
+} // namespace
+
+TEST_CASE("a cell that lies turned in its file is turned with its atoms", "[chemfiles]") {
+  const auto dir = dseams_test::freshDir();
+  const Leaning crystal;
+  const Eigen::Matrix3d any =
+      Eigen::AngleAxisd(0.7, Eigen::Vector3d(1, -2, 3).normalized()).toRotationMatrix();
+  const std::vector<Eigen::Matrix3d> turns = {crystal.symmetric(), any, diagonal(1, -1, -1),
+                                              diagonal(1, 1, 1)};
+  // The files hold six digits, or seven as floating-point numbers.
+  constexpr double kDigits = 2e-4;
+
+  for (const char *const suffix : {"trr", "xtc", "xyz.gz"}) {
+    const fs::path path = dir / (std::string("turned.") + suffix);
+    INFO(path.string());
+    writeTurned(path, crystal.edges, crystal.atoms, turns);
+    REQUIRE(sinp::chemfilesSteps(path.string()) == 4);
+    for (int frame = 1; frame <= 4; ++frame) {
+      INFO("frame " << frame);
+      CHECK(farthest(sinp::openFrame(path.string(), frame, -1), crystal.edges, crystal.atoms) <
+            kDigits);
+    }
+    int walked = 0;
+    sinp::forEachChemfilesStep(path.string(), 1, 0, -1, [&](int frame, Cloud &cloud) {
+      INFO("step " << frame);
+      CHECK(farthest(cloud, crystal.edges, crystal.atoms) < kDigits);
+      ++walked;
+    });
+    CHECK(walked == 4);
+    // chemfiles selects in the frame of the file, where every atom of the third
+    // step lies below z = 0.
+    CHECK(sinp::openFrame(path.string(), 3, -1, "z < 0").nop == 12);
+    CHECK(sinp::openFrame(path.string(), 3, -1, "z > 0").nop == 0);
+  }
+
+  // The turn of one step does not reach the next one, whose edges lie along the
+  // axes.
+  const fs::path charmm = dir / "charmm.dcd";
+  const Eigen::Matrix3d turn = crystal.symmetric();
+  const Eigen::Matrix3d straight = diagonal(20, 18, 16);
+  writeCharmm(charmm, {turn * crystal.edges, straight}, {turn * crystal.atoms, crystal.atoms});
+  REQUIRE(sinp::chemfilesSteps(charmm.string()) == 2);
+  CHECK(farthest(sinp::openFrame(charmm.string(), 1, -1), crystal.edges, crystal.atoms) < kDigits);
+  const Cloud second = sinp::openFrame(charmm.string(), 2, -1);
+  CHECK(second.box == std::vector<double>{20, 18, 16});
+  CHECK(farthest(second, straight, crystal.atoms.cast<float>().cast<double>()) == 0.0);
+
+  // Right angles, with a and b against their axes
+  const fs::path against = dir / "against.trr";
+  writeTurned(against, straight, crystal.atoms, {diagonal(-1, -1, 1)});
+  CHECK(farthest(sinp::openFrame(against.string(), 1, -1), straight, crystal.atoms) < kDigits);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("a cell with a along x and b in the xy plane is stored as it is", "[chemfiles]") {
+  const auto dir = dseams_test::freshDir();
+  const Leaning crystal;
+  for (const char *const suffix : {"trr", "xtc", "xyz.gz", "pdb"}) {
+    const std::string path = (dir / (std::string("upright.") + suffix)).string();
+    INFO(path);
+    writeTurned(path, crystal.edges, crystal.atoms, {diagonal(1, 1, 1)});
+    const chemfiles::Frame frame = chemfiles::Trajectory(path).read();
+    const auto lengths = frame.cell().lengths();
+    const auto angles = frame.cell().angles();
+    Cloud want;
+    REQUIRE(nneigh::setBoxFromLengthsAngles(want, lengths[0], lengths[1], lengths[2], angles[0],
+                                            angles[1], angles[2]));
+    const Cloud got = sinp::openFrame(path, 1, -1);
+    CHECK(got.box == want.box);
+    CHECK(got.boxLow == want.boxLow);
+    CHECK(got.boxEdges == want.boxEdges);
+    const auto places = frame.positions();
+    REQUIRE(got.pts.size() == places.size());
+    for (std::size_t i = 0; i < places.size(); ++i) {
+      INFO("atom " << i);
+      CHECK(std::array<double, 3>{got.pts[i].x, got.pts[i].y, got.pts[i].z} ==
+            std::array<double, 3>{places[i][0], places[i][1], places[i][2]});
+    }
+  }
+  fs::remove_all(dir);
 }
 
 TEST_CASE("a tilted dump keeps the LAMMPS cell edge", "[chemfiles]") {
