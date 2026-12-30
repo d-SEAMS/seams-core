@@ -108,6 +108,13 @@ load filter and is not that mask. Ice names are the
 ~water~, ~interfacial~, ~clathrate~, ~interClathrate~, ~reCubic~,
 ~reHex~, ~unclassified~.
 
+~--layers~ and ~--tum-layers~ cut the cell across ~--axis~ (default
+~z~) into layers of equal width. The number of layers is the distance
+between the two faces across that axis divided by 3.7 Å, rounded, and
+at least one. With right angles that distance is the edge length. In a
+sheared cell the layers are parallel to those faces; see
+[[file:../user/howto/sheared-cells.org][Sheared cells]].
+
 ~cages~ reports cage membership, not CHILL labels. Hexagonal is
 HC only (Ih), cubic is DDC only (Ic), both is an atom on both,
 and water is neither. The bond graph is ~--graph~.
@@ -132,7 +139,11 @@ every atom; ~--type I~ keeps that LAMMPS type. ~--axis~ is ~x~,
 ~y~, or ~z~ (default ~z~). ~--bins~ defaults to the bound span
 over \(0.1\). Each slab volume is \(A_\perp \times dz\), with
 \(A_\perp\) from dump H (recovered ~lx, ly, lz~, not bound
-spans). This is not an ice score.
+spans). The bins hold the coordinate itself. Where the faces across
+\(x\) or \(y\) lean, a bin at either end is only partly inside the
+cell, and the density falls off there; see
+[[file:../user/howto/sheared-cells.org][Sheared cells]]. This is not an
+ice score.
 
 ~chill~, ~chill-plus~, and ~cages~ call ~site::iceScoreAllowed~.
 When ~--family~ is not ~waterIce~ they print ~site::refuseIceScore~
