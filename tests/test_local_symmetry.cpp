@@ -797,6 +797,52 @@ TEST_CASE("ice has no labels without a cell", "[symmetry]") {
   }
 }
 
+TEST_CASE("the first shell is the same in every cell of a crystal", "[symmetry]") {
+  // Distances from the atom, which is the first row, to its sixteen neighbours.
+  const auto reach = [](const Eigen::MatrixXd &shell) {
+    std::vector<double> out;
+    for (Eigen::Index k = 1; k < shell.rows(); k++) {
+      out.push_back((shell.row(k) - shell.row(0)).norm());
+    }
+    return out;
+  };
+  for (const auto which : {symm::Crystal::iceIh, symm::Crystal::iceIc}) {
+    const symm::Lattice crystal = symm::crystal(which);
+    // Every atom some edges away from where the crystal has it.
+    Eigen::MatrixXd apart = crystal.cartesian;
+    for (Eigen::Index i = 0; i < apart.rows(); i++) {
+      const Eigen::RowVector3d steps(static_cast<double>(i % 5 - 2), static_cast<double>(7 - i % 9),
+                                     static_cast<double>(3 * (i % 4) - 5));
+      apart.row(i) += steps * crystal.vectors;
+    }
+    for (int atom = 0; atom < static_cast<int>(apart.rows()); atom++) {
+      CAPTURE(static_cast<int>(which), atom);
+      const auto expected = reach(symm::iceShell(crystal.cartesian, crystal.vectors, atom));
+      REQUIRE(expected.size() == 16);
+      REQUIRE_THAT(expected[3], Catch::Matchers::WithinAbs(2.75, 1e-9));
+      REQUIRE_THAT(expected[15], Catch::Matchers::WithinAbs(2.75 * std::sqrt(8.0 / 3.0), 1e-9));
+      for (const auto &[name, rows] : everyCell()) {
+        INFO(name);
+        Eigen::Matrix3d turn;
+        for (std::size_t r = 0; r < 3; r++) {
+          turn.row(static_cast<Eigen::Index>(r)) << rows[r][0], rows[r][1], rows[r][2];
+        }
+        const auto found = reach(symm::iceShell(apart, turn * crystal.vectors, atom));
+        REQUIRE(found.size() == expected.size());
+        for (std::size_t k = 0; k < found.size(); k++) {
+          REQUIRE_THAT(found[k], Catch::Matchers::WithinAbs(expected[k], 1e-9));
+        }
+      }
+    }
+  }
+  // Nine steps of the short edge would reach 5 A. Such a cell has no shell.
+  Eigen::MatrixXd single(1, 3);
+  single.setZero();
+  Eigen::Matrix3d thin = Eigen::Matrix3d::Zero();
+  thin.diagonal() << 0.55, 3.0, 3.0;
+  REQUIRE(symm::iceShell(single, thin, 0).rows() == 0);
+}
+
 TEST_CASE("the equilibrated TIP4P interface keeps its thermal ice counts", "[symmetry]") {
   // 4096 oxygens from the TIP4P/2005 ice/water slab after the hop
   // equilibration (target 252 K). A minimisation of that restart and a

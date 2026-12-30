@@ -252,6 +252,30 @@ def _write_sheets(path, heights):
         handle.write("\n".join(rows) + "\n")
 
 
+def _write_leaning_ice(path, tilts):
+    # Cubic ice of 64 waters. The second and the third edge of the cell lean by
+    # these multiples of the edge: xy, xz and yz. Without them the cell is upright.
+    edge = 8 * 2.75 / 3 ** 0.5
+    sites = ((0, 0, 0), (2, 2, 0), (2, 0, 2), (0, 2, 2), (1, 1, 1), (3, 3, 1), (3, 1, 3), (1, 3, 3))
+    rows = ["ITEM: TIMESTEP", "0", "ITEM: NUMBER OF ATOMS", "64"]
+    if tilts is None:
+        rows += ["ITEM: BOX BOUNDS pp pp pp", *[f"0 {edge!r}"] * 3]
+    else:
+        xy, xz, yz = (edge * tilt for tilt in tilts)
+        corners = (0.0, xy, xz, xy + xz)
+        rows += ["ITEM: BOX BOUNDS xy xz yz pp pp pp",
+                 f"{min(corners)!r} {edge + max(corners)!r} {xy!r}",
+                 f"{min(0.0, yz)!r} {edge + max(0.0, yz)!r} {xz!r}", f"0 {edge!r} {yz!r}"]
+    rows.append("ITEM: ATOMS id type x y z")
+    for number in range(64):
+        block, site = divmod(number, 8)
+        corner = (block & 1, block >> 1 & 1, block >> 2)
+        place = ((4 * c + s) / 8 * edge for c, s in zip(corner, sites[site]))
+        rows.append(f"{number + 1} 1 " + " ".join(map(repr, place)))
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(rows) + "\n")
+
+
 def _write_ions(path):
     with open(path, "w", encoding="ascii") as handle:
         handle.write(
@@ -511,6 +535,22 @@ def surface(work):
                 or sorted(line for line in _plain(got.stderr).splitlines() if sheets in line)
                 != [flat.format(number, sheets) for number in (2, 3)]):
             sys.stderr.write(f"cells of a range, --jobs {jobs}\n" + got.stdout + got.stderr)
+            return 1
+    # A crystal has one space group, first shell and set of labels, whatever cell
+    # of its lattice the frame has.
+    leaning = os.path.join(work, "leaning.lammpstrj")
+    upright = None
+    for tilts in (None, (0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (-1, 1, 1), (5, 0, 0)):
+        _write_leaning_ice(leaning, tilts)
+        got = run(seams, ["symmetry", leaning, "--type", "1"])
+        lines = [line for line in _plain(got.stdout).splitlines()
+                 if line.startswith(("space-group", "shells"))]
+        lines += [line.split()[:2] for line in got.stdout.splitlines() if line.startswith("shell ")]
+        upright = upright or lines
+        if (got.returncode != 0 or lines != upright or len(lines) != 3
+                or "shells ice-Ic 64 unmatched 0" not in lines):
+            sys.stderr.write(f"symmetry of a cell with the tilts {tilts}\n" + got.stdout
+                             + got.stderr)
             return 1
     missing_xyz = run(seams, ["--frame", "2", "read", os.path.join(work, "nowhere.xyz")])
     if missing_xyz.returncode != 2 or missing_xyz.stdout:
