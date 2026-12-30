@@ -2355,7 +2355,7 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
         }
         // -3: worth a fit, but only once a crystal neighbour is known.
         // The neighbour test, not a quenched-crystal q, keeps bulk liquid
-        // out of Kabsch. Thermal ice sits below 0.95.
+        // out of the fit. Thermal ice sits below 0.95.
         if (qNow >= thermalQ && tightBonds && sMax <= sMin * (1.6 * 1.6)) {
           kind[i] = -3;
           continue;
@@ -2367,52 +2367,79 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
   });
   const auto tLabel = std::chrono::steady_clock::now();
   // The fit is only for a shell that already touches a labeled crystal.
-  // Bulk liquid has a high q and would otherwise all enter Kabsch.
-  // A round that relabels nothing leaves the next round the same input, so
-  // the later rounds would relabel nothing either.
-  bool changed = true;
-  for (int round = 0; round < 4 && changed; round++) {
-    changed = false;
-    for (int i = 0; i < n; i++) {
-      if (kind[i] != -3) {
-        continue;
+  // Bulk liquid has a high q and would otherwise all be fitted. A round fits
+  // every shell that touches a crystal in the labels as they stand when the
+  // round begins, so the labels do not depend on the order of the atoms.
+  const auto crystalBonds = [&](int i) {
+    const Bond *mine = &bonds[static_cast<size_t>(i) * static_cast<size_t>(kMaxBond)];
+    int count = 0;
+    for (int k = 0; k < 4; k++) {
+      if (kind[mine[k].j] >= 0) {
+        count++;
       }
-      const Bond *mine = &bonds[static_cast<size_t>(i) * static_cast<size_t>(kMaxBond)];
-      int nCrystal = 0;
-      for (int k = 0; k < 4; k++) {
-        if (kind[mine[k].j] >= 0) {
-          nCrystal++;
-        }
-      }
-      if (nCrystal < 1) {
-        continue;
-      }
-      double fx[12];
-      double fy[12];
-      double fz[12];
-      changed = true;
-      if (!gatherTwelve(i, mine, bonds.get(), nbon.data(), oneImage, openFace, fx, fy, fz)) {
-        kind[i] = -1;
-        continue;
-      }
-      double nbFit[16][3];
-      const double c0 = px[static_cast<size_t>(i)];
-      const double c1 = py[static_cast<size_t>(i)];
-      const double c2 = pz[static_cast<size_t>(i)];
-      for (int k = 0; k < 4; k++) {
-        nbFit[k][0] = c0 + mine[k].dx;
-        nbFit[k][1] = c1 + mine[k].dy;
-        nbFit[k][2] = c2 + mine[k].dz;
-      }
-      for (int s = 0; s < 12; s++) {
-        nbFit[4 + s][0] = c0 + fx[s];
-        nbFit[4 + s][1] = c1 + fy[s];
-        nbFit[4 + s][2] = c2 + fz[s];
-      }
-      const double center[3] = {c0, c1, c2};
-      const int fit = shellFit(center, nbFit, 16, canon, gate, false, true, nCrystal < 2);
-      kind[i] = fit >= 0 ? fit : -1;
     }
+    return count;
+  };
+  const auto fittedKind = [&](int i) {
+    const Bond *mine = &bonds[static_cast<size_t>(i) * static_cast<size_t>(kMaxBond)];
+    double fx[12];
+    double fy[12];
+    double fz[12];
+    if (!gatherTwelve(i, mine, bonds.get(), nbon.data(), oneImage, openFace, fx, fy, fz)) {
+      return -1;
+    }
+    double nbFit[16][3];
+    const double c0 = px[static_cast<size_t>(i)];
+    const double c1 = py[static_cast<size_t>(i)];
+    const double c2 = pz[static_cast<size_t>(i)];
+    for (int k = 0; k < 4; k++) {
+      nbFit[k][0] = c0 + mine[k].dx;
+      nbFit[k][1] = c1 + mine[k].dy;
+      nbFit[k][2] = c2 + mine[k].dz;
+    }
+    for (int s = 0; s < 12; s++) {
+      nbFit[4 + s][0] = c0 + fx[s];
+      nbFit[4 + s][1] = c1 + fy[s];
+      nbFit[4 + s][2] = c2 + fz[s];
+    }
+    const double center[3] = {c0, c1, c2};
+    const int fit = shellFit(center, nbFit, 16, canon, gate, false, true, crystalBonds(i) < 2);
+    return fit >= 0 ? fit : -1;
+  };
+  int *waiting = mem.js;
+  int *found = mem.rawK;
+  int left = 0;
+  for (int i = 0; i < n; i++) {
+    if (kind[i] == -3) {
+      waiting[left++] = i;
+    }
+  }
+  while (left > 0) {
+    // The shells of this round go behind those that touch no crystal yet.
+    int apart = 0;
+    int touching = left;
+    while (apart < touching) {
+      if (crystalBonds(waiting[apart]) == 0) {
+        apart++;
+      } else {
+        touching--;
+        std::swap(waiting[apart], waiting[touching]);
+      }
+    }
+    if (apart == left) {
+      break;
+    }
+    const int *batch = waiting + apart;
+    const auto size = static_cast<std::size_t>(left - apart);
+    seams::team::forRange(size, 32, [&](std::size_t from, std::size_t to, int) {
+      for (std::size_t w = from; w < to; w++) {
+        found[w] = fittedKind(batch[w]);
+      }
+    });
+    for (std::size_t w = 0; w < size; w++) {
+      kind[batch[w]] = found[w];
+    }
+    left = apart;
   }
   const auto tFit = std::chrono::steady_clock::now();
   for (int i = 0; i < n; i++) {

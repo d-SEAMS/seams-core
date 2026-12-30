@@ -870,6 +870,41 @@ TEST_CASE("a vibrating crystal keeps its labels when it is turned", "[symmetry]"
   }
 }
 
+TEST_CASE("a frame keeps its labels when its atoms come in another order", "[symmetry]") {
+  // Whether a shell near a limit is a crystal's depends on how many labeled
+  // atoms it touches, and those can wait for the same step of the search.
+  std::mt19937_64 rng(78);
+  for (const char *leaf : kWarmFrames) {
+    const Rows frame = rowsOf(heldOutFrame(leaf));
+    std::vector<int> expected;
+    symm::classifyIce(frame.xyz, frame.cell, expected);
+    // The row that each atom moves to: the reverse order first, then others.
+    const std::size_t n = expected.size();
+    std::vector<std::size_t> to(n);
+    for (std::size_t i = 0; i < n; i++) {
+      to[i] = n - 1 - i;
+    }
+    for (int k = 0; k < 10; k++) {
+      CAPTURE(leaf, k);
+      Eigen::MatrixXd moved(frame.xyz.rows(), 3);
+      for (std::size_t i = 0; i < n; i++) {
+        moved.row(static_cast<Eigen::Index>(to[i])) = frame.xyz.row(static_cast<Eigen::Index>(i));
+      }
+      std::vector<int> there;
+      symm::classifyIce(moved, frame.cell, there);
+      REQUIRE(there.size() == n);
+      std::vector<int> kind(n);
+      for (std::size_t i = 0; i < n; i++) {
+        kind[i] = there[to[i]];
+      }
+      REQUIRE(unlike(kind, expected) == 0);
+      for (std::size_t i = n - 1; i > 0; i--) {
+        std::swap(to[i], to[rng() % (i + 1)]);
+      }
+    }
+  }
+}
+
 TEST_CASE("cubic ice keeps its labels wherever it lies along a short edge", "[symmetry]") {
   // The edge is 11.0 or 11.2 A. Four search cells along it would be no wider
   // than a bond, and a bond along that edge could end two cells away.
@@ -1134,7 +1169,7 @@ TEST_CASE("held-out thermal frames keep their ice counts", "[symmetry]") {
   const Expect rows[] = {
       {"holdout-mw274-oxygens.txt", 864, 374, 1, 0, 489, 227, 0, 0, 637},
       {"holdout-tip4p240-oxygens.txt", 4096, 1695, 0, 0, 2401, 1299, 0, 0, 2797},
-      {"holdout-tip4p260-oxygens.txt", 4096, 1678, 0, 1, 2417, 1167, 0, 0, 2929},
+      {"holdout-tip4p260-oxygens.txt", 4096, 1678, 0, 1, 2417, 1169, 0, 0, 2927},
       {"holdout-brine230-oxygens.txt", 576, 144, 0, 0, 432, 144, 0, 0, 432},
       {"holdout-tip4p-liquid240-oxygens.txt", 512, 0, 0, 0, 512, 0, 0, 0, 512},
   };
