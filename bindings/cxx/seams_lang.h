@@ -408,7 +408,10 @@ int seams_frame_directed_hbonds(seams_frame *frame, double pair_cutoff,
 
 /** Per-atom ice label from the shell kernel. labels[i] is 0 ice-Ih,
  * 1 ice-Ic, 2 stacking-disordered, or -1. shell_rmsd is the scale-free
- * residual ceiling (0.12 is the production default). @ingroup lang_more */
+ * residual ceiling. A value that is not positive selects the library's,
+ * 0.15. An atom has the same label in every cell of its lattice, whichever
+ * way the crystal is turned, and in every order of the atoms.
+ * @ingroup lang_more */
 int seams_frame_symmetry(seams_frame *frame, double shell_rmsd, int *labels);
 
 /** tau_90 of the H-H vectors between two frames. Writes quiet NaN when no

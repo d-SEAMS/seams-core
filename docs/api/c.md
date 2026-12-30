@@ -7639,7 +7639,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: Per-atom ice shell label.
 
-labels[i] is 0 for ice Ih, 1 for ice Ic, 2 for stacking disorder, or -1 when the shell does not match. A non-positive shell_rmsd selects the library ceiling (the scale-free second-shell residual, 0.15). The labels do not depend on which cell of a lattice the frame has, as long as the crystal is not turned. In a frame without a cell every label is -1.
+labels[i] is 0 for ice Ih, 1 for ice Ic, 2 for stacking disorder, or -1 when the shell does not match. A non-positive shell_rmsd selects the library ceiling (the scale-free second-shell residual, 0.15). An atom has the same label in every cell of its lattice, whichever way the crystal is turned, and in every order of the atoms. In a frame without a cell every label is -1.
 
 ```c
 seams_status seams_system_symmetry(seams_system *sys, double shell_rmsd, int *labels, size_t labels_len);

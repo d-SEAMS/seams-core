@@ -54,15 +54,16 @@ int seams_symmetry_crystal(int which, double *lattice9, double *xyz, int cap,
 int seams_symmetry_backend(char *name, int name_len);
 /* Per-atom ice label. lattice9 is three row vectors. labels[i] is
  * 0 ice-Ih, 1 ice-Ic, 2 ice-Isd, or -1. The second-shell RMSD ceiling
- * is the scale-free ceiling kShellRmsd (0.12). */
+ * is the scale-free ceiling kShellRmsd (0.15). */
 int seams_symmetry_classify(const double *xyz, int n, const double *lattice9,
                             int *labels);
 /* Same labels with an explicit scale-free residual ceiling. */
 int seams_symmetry_classify_tol(const double *xyz, int n, const double *lattice9,
                                 double shell_rmsd, int *labels);
 /* thermal_q is the tetrahedral-order prefilter and bond_ratio is the
- * longest/shortest of the four nearest bonds. The shipped gates are
- * 0.85 and 1.20. The previous gates were 0.94 and 1.15 with shell_rmsd 0.12. */
+ * longest/shortest of the four nearest bonds. The other calls take 0.85 and
+ * 1.20. 0.94 and 1.15 with a shell_rmsd of 0.12 suit quenched ice: near the
+ * melting point they leave out sites whose shell vibrates. */
 int seams_symmetry_classify_gates(const double *xyz, int n, const double *lattice9,
                                   double shell_rmsd, double thermal_q, double bond_ratio,
                                   int *labels);

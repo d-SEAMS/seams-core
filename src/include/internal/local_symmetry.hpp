@@ -91,6 +91,8 @@ inline constexpr double kShellRmsd = 0.15;
 // Per-atom ice label. kind[i] is iceIh, iceIc, iceIsd, or -1. shellRmsd is
 // the scale-free residual ceiling. The label is the template with the lowest
 // residual after the bond-graph permutation of the tetrahedron.
+// An atom has the same label in every cell of its lattice, whichever way the
+// crystal is turned, and in every order of the atoms.
 // openFace is the second-shell completion for an under-coordinated neighbour.
 void classifyIce(const Eigen::MatrixXd &cartesian, const Eigen::Matrix3d &vectors,
                  std::vector<int> &kind, double shellRmsd = kShellRmsd,
