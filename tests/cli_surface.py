@@ -228,6 +228,19 @@ def _write_mixed_waters(path):
     return len(frames)
 
 
+def _write_pdb_ion(path):
+    # A potassium ion with two of three waters beside it. The file has no cell.
+    places = (("K", 5.0, 5.0, 5.0), ("O", 7.4, 5.0, 5.0), ("O", 5.0, 2.6, 5.0),
+              ("O", 5.0, 5.0, 14.0))
+    with open(path, "w", encoding="ascii") as handle:
+        for number, (element, *place) in enumerate(places, start=1):
+            x, y, z = place
+            handle.write(
+                f"ATOM  {number:5d} {element:<4s} SOL  {number:4d}    {x:8.3f}{y:8.3f}{z:8.3f}"
+                f"  1.00  0.00          {element:>2s}\n")
+        handle.write("END\n")
+
+
 def _write_ions(path):
     with open(path, "w", encoding="ascii") as handle:
         handle.write(
@@ -359,6 +372,14 @@ def surface(work):
     held = run(seams, ["hbonds", beside, "--type", "1", "--htype", "2", "--donors"])
     if held.returncode != 0 or _plain(held.stdout) != "nop 2 hbonds 0\n":
         sys.stderr.write("hydrogen of another type\n" + held.stdout + held.stderr)
+        return 1
+    # The shell of an ion takes no cell.
+    loose = os.path.join(work, "loose.pdb")
+    _write_pdb_ion(loose)
+    shell = run(seams, ["ions", loose, "--type", "8", "--ion-types", "19"])
+    if shell.returncode != 0 or _shell(shell.stdout) != 2.0:
+        sys.stderr.write(f"ions without a cell, exit {shell.returncode}\n" + shell.stdout
+                         + shell.stderr)
         return 1
     # The largest cluster is the chain, whatever the IDs of its atoms are.
     chains = os.path.join(work, "chains.lammpstrj")

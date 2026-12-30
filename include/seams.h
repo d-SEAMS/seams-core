@@ -2129,7 +2129,9 @@ SEAMS_API seams_status seams_system_symmetry(seams_system *sys, double shell_rms
  * ice[i] is non-zero when atom i is ice. water_type 0 keeps every atom
  * whose type is not ion_type. ion_type 0 means the frame has no ions.
  * n_bins 0 selects 20 bins. axis is 0, 1, or 2. The ice fraction cut
- * is 0.5, and the bulk ice and liquid cuts are 0.85 and 0.15.
+ * is 0.5, and the bulk ice and liquid cuts are 0.85 and 0.15. A frame
+ * without a cell has no front: found is 0, the first bin of the profile
+ * holds every atom, and waters join a pocket by their plain distance.
  *
  * @param sys Frame handle.
  * @param ice Per-atom ice flags, length n_ice.

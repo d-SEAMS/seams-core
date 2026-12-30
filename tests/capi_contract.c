@@ -614,11 +614,13 @@ static void packed_dump_contract(seams_system *sys, const char *root) {
 }
 
 /* Two waters in two frames, of which the first alone has a cell. The bond of the
- * first frame is no bond in the second, where no atom has a neighbour. */
+ * first frame is no bond in the second, where no atom has a neighbour. Of the
+ * waters the first is ice, and the hydrogens stand in for ions. */
 static void no_cell_contract(seams_system *sys, const char *root) {
 #ifdef SEAMS_HAS_CHEMFILES
   const char *fn = "seams_directed_hbonds";
   const int oxygen = 8;
+  const int ice[6] = {1, 1, 1, 0, 0, 0};
   char path[4096];
   snprintf(path, sizeof path, "%s/tests/fixtures/cell_in_first_model.pdb", root);
   for (int frame = 1; frame <= 2; ++frame) {
@@ -629,6 +631,14 @@ static void no_cell_contract(seams_system *sys, const char *root) {
     expect(seams_directed_hbonds(sys, 3.5, 2.42, 30.0, &oxygen, 1, &oxygen, 1, 1, 1, NULL, 0, &n),
            SEAMS_OK, fn, "a frame with a cell and one without");
     truth(n == (frame == 1 ? 1u : 0u), fn, "a frame without a cell has no bond");
+    seams_brine *front = NULL;
+    int found = 77;
+    expect(seams_brine_analyse(sys, ice, 6, oxygen, 1, 0, 0, &front), SEAMS_OK,
+           "seams_brine_analyse", "a frame with a cell and one without");
+    expect(seams_brine_fronts(front, NULL, NULL, NULL, &found), SEAMS_OK, "seams_brine_fronts",
+           "a frame with a cell and one without");
+    truth(found == (frame == 1), "seams_brine_analyse", "a frame without a cell has no front");
+    seams_brine_destroy(front);
   }
 #else
   (void)sys;
