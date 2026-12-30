@@ -2956,6 +2956,51 @@ static void charge_site_contract(void) {
   seams_system_destroy(sys);
 }
 
+/* Two waters stored without molecule IDs. The oxygens and the hydrogens pair by
+ * their places when every atom has its own ID as molecule and when it has 0. */
+static void without_molecules_contract(void) {
+  const double box[9] = {0, 0, 0, 20.0, 20.0, 20.0, 0, 0, 0};
+  const double oxygens[2 * 3] = {5.0, 5.0, 5.0, 7.8, 5.0, 5.0};
+  const double hydrogens[4 * 3] = {
+      5.9572, 5.0, 5.0,    /* H11 pointing to O2 */
+      4.76, 5.9266, 5.0,   /* H12 */
+      8.3859, 5.7569, 5.0, /* H21 */
+      8.3859, 4.2431, 5.0, /* H22 */
+  };
+  const int types[2] = {1, 1};
+  const int htypes[4] = {2, 2, 2, 2};
+  const int zeros[6] = {0};
+  const int oxygen = 1;
+  seams_system *sys = seams_system_create();
+  expect(seams_system_set_hydrogen_frame(sys, oxygens, 2, types, NULL, NULL, hydrogens, 4, htypes,
+                                         NULL, NULL, box, 9),
+         SEAMS_OK, "seams_system_set_hydrogen_frame", "two waters without molecules");
+  for (int pass = 0; pass < 2; ++pass) {
+    int bonds = 0;
+    size_t n = 0;
+    seams_hbond_edge edge;
+    seams_directed_hbond directed;
+    memset(&edge, 0, sizeof edge);
+    memset(&directed, 0, sizeof directed);
+    edge.size = (uint32_t)sizeof edge;
+    directed.size = (uint32_t)sizeof directed;
+    expect(seams_hbonds(sys, 3.5, 1, 2, 2.42, 30.0, &bonds), SEAMS_OK, "seams_hbonds",
+           "two waters without molecules");
+    truth(bonds == 1, "seams_hbonds", "the bond of two waters without molecules");
+    expect(seams_hbond_edges(sys, 3.5, 1, 2, 2.42, 30.0, SEAMS_HBOND_EDGE_WITH_H, &edge, 1, &n),
+           SEAMS_OK, "seams_hbond_edges", "two waters without molecules");
+    truth(n == 1 && edge.donor == 0 && edge.hydrogen == 2 && edge.acceptor == 1,
+          "seams_hbond_edges", "the bond of two waters without molecules");
+    expect(seams_directed_hbonds(sys, 3.5, 2.42, 30.0, &oxygen, 1, &oxygen, 1, 2, 1, &directed, 1,
+                                 &n),
+           SEAMS_OK, "seams_directed_hbonds", "two waters without molecules");
+    truth(n == 1 && directed.donor == 0 && directed.hydrogen == 2 && directed.acceptor == 1,
+          "seams_directed_hbonds", "the bond of two waters without molecules");
+    expect(seams_set_mols(sys, zeros, 6), SEAMS_OK, "seams_set_mols", "molecule 0 for every atom");
+  }
+  seams_system_destroy(sys);
+}
+
 static void two_pass_cache_contract(void) {
   /* Two waters forming one directed H-bond: O1(1) -> H1(2) ... O2(1). */
   const double box[9] = {0, 0, 0, 20.0, 20.0, 20.0, 0, 0, 0};
@@ -3099,6 +3144,7 @@ int main(int argc, char **argv) {
   voronoi_contract();
   radical_voronoi_contract();
   charge_site_contract();
+  without_molecules_contract();
   two_pass_cache_contract();
   seams_system_destroy(g_good);
   seams_system_destroy(g_empty);

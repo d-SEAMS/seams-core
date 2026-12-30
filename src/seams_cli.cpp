@@ -14,6 +14,7 @@
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <generic.hpp>
+#include <hydrogen_owner.hpp>
 #include <kept_files.hpp>
 #include <neighbours.hpp>
 #include <order_parameter.hpp>
@@ -237,6 +238,28 @@ Cloud guessedOxygens(const std::string &path, const Cloud &cloud) {
   Cloud oxygens;
   sinp::readDefaultOxygen(path, cloud.currentFrame, oxygens);
   return oxygens;
+}
+
+//! The hydrogens of the frame that the oxygens are from. Where they name no
+//! molecule, both clouds take the numbers of bond::moleculesByPlace. Those need
+//! every atom of the frame, as a hydrogen beside an oxygen can lie on an atom
+//! of another type.
+Cloud hydrogensOf(const std::string &path, Cloud &oxygens, int oxygenType,
+                  int hydrogenType, const sinp::ChemfilesLoadOptions &options) {
+  Cloud hydrogens = load(path, oxygens.currentFrame, hydrogenType, options);
+  if (hydrogens.nop == 0 || oxygenType == hydrogenType ||
+      std::any_of(hydrogens.pts.begin(), hydrogens.pts.end(), bond::namesMolecule)) {
+    return hydrogens;
+  }
+  auto frame = bond::hydrogenFrame(load(path, oxygens.currentFrame, -1, options),
+                                   oxygenType, hydrogenType);
+  for (auto &atom : oxygens.pts) {
+    const auto found = frame.oxygens.idIndexMap.find(atom.atomID);
+    if (found != frame.oxygens.idIndexMap.end()) {
+      atom.molID = frame.oxygens.pts[static_cast<std::size_t>(found->second)].molID;
+    }
+  }
+  return std::move(frame.hydrogens);
 }
 
 std::string_view trimView(std::string_view s) {
@@ -3137,7 +3160,7 @@ int main(int argc, char *argv[]) {
                                       std::to_string(htype) +
                                       "; pass --type and --htype");
         }
-        hCloud = load(file, cloud.currentFrame, htype, loadOptions);
+        hCloud = hydrogensOf(file, cloud, typeOf(cloud, typeI), htype, loadOptions);
       } catch (...) {
         std::cerr << colorizer.error(exceptionText()) << "\n";
         return 2;

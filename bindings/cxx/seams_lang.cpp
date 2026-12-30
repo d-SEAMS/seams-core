@@ -9,6 +9,7 @@
 #include <cage_enum.hpp>
 #include <cutoff_frame.hpp>
 #include <franzblau.hpp>
+#include <hydrogen_owner.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
 #include <order_parameter.hpp>
@@ -261,33 +262,8 @@ struct HbEdge {
 std::vector<HbEdge> hbond_edges_lang(const Cloud &cloud, double cutoff, int oxygen_type,
                                      int hydrogen_type, double dist_cutoff, double angle_cutoff,
                                      bool with_h, bool with_geometry) {
-  Cloud heavy;
-  Cloud hydro;
-  molSys::copyCell(cloud, heavy);
-  molSys::copyCell(cloud, hydro);
-  std::vector<int> heavy_to_frame;
-  std::vector<int> hydro_to_frame;
-  for (int i = 0; i < cloud.nop; ++i) {
-    const auto &point = cloud.pts[static_cast<std::size_t>(i)];
-    if (point.type == hydrogen_type) {
-      hydro.pts.push_back(point);
-      hydro_to_frame.push_back(i);
-    } else if (oxygen_type <= 0 || point.type == oxygen_type) {
-      heavy.pts.push_back(point);
-      if (oxygen_type <= 0) {
-        heavy.pts.back().type = 1;
-      }
-      heavy_to_frame.push_back(i);
-    }
-  }
-  heavy.nop = static_cast<int>(heavy.pts.size());
-  hydro.nop = static_cast<int>(hydro.pts.size());
-  for (int i = 0; i < heavy.nop; ++i) {
-    heavy.idIndexMap[heavy.pts[static_cast<std::size_t>(i)].atomID] = i;
-  }
-  for (int i = 0; i < hydro.nop; ++i) {
-    hydro.idIndexMap[hydro.pts[static_cast<std::size_t>(i)].atomID] = i;
-  }
+  auto [heavy, hydro, heavy_to_frame, hydro_to_frame] =
+      bond::hydrogenFrame(cloud, oxygen_type, hydrogen_type);
   std::vector<HbEdge> out;
   if (heavy.nop == 0 || hydro.nop == 0) {
     return out;

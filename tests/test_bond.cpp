@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cmath>
+#include <numeric>
 #include <set>
 #include <utility>
 #include <vector>
@@ -692,6 +693,30 @@ std::set<std::pair<int, int>> undirectedNet(const std::vector<std::vector<int>> 
   return pairs;
 }
 
+using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
+
+// The atoms of one type as a cloud of their own.
+Cloud ofType(const Cloud &frame, int type) {
+  Cloud part;
+  molSys::copyCell(frame, part);
+  for (const auto &point : frame.pts) {
+    if (point.type != type) continue;
+    part.idIndexMap[point.atomID] = part.nop;
+    part.pts.push_back(point);
+    part.nop += 1;
+  }
+  return part;
+}
+
+// The frame without its molecules. A reader then gives every atom its own ID as
+// the molecule number, a caller may give 0.
+Cloud withoutMolecules(Cloud frame, bool zeros) {
+  for (auto &point : frame.pts) {
+    point.molID = zeros ? 0 : point.atomID;
+  }
+  return frame;
+}
+
 } // namespace
 
 TEST_CASE("directed hydrogen bonds keep the acceptor-first linear geometry", "[bond]") {
@@ -909,7 +934,8 @@ TEST_CASE("a charge site takes no hydrogen from its oxygen", "[bond]") {
                                              {3, 1, 1.0572, 0.0, 0.0},
                                              {1, 2, 2.8, 0.0, 0.0}},
                                             hydrogens, 2);
-  for (const auto &cloud : {besideOxygen, besideHydrogen}) {
+  for (const auto &cloud : {besideOxygen, besideHydrogen, withoutMolecules(besideOxygen, true),
+                            withoutMolecules(besideHydrogen, false)}) {
     const auto edges = bond::directedHydrogenBonds(cloud, 3.5, 2.42, 30.0, {1}, {1}, 2, true);
     REQUIRE(edges.size() == 1);
     REQUIRE(edges[0].donor == 0);
@@ -952,6 +978,114 @@ TEST_CASE("the nearest donor holds a hydrogen unless another atom is bonded to i
   CHECK(owner({{6, 1, 0.0, 0.0, 0.0}}, 1.0) == -1);
   // A donor 5 away is no bond partner, so the carbon at 1.09 is no site.
   CHECK(owner({{1, 1, 0.0, 0.0, 0.0}, {6, 1, 6.09, 0.0, 0.0}}, 5.0) == -1);
+}
+
+TEST_CASE("a frame without molecules has the bonds of the frame with them", "[bond]") {
+  // The oxygens of the trajectory are of type 2 and its hydrogens of type 1.
+  Cloud labelled;
+  labelled = sinp::readLammpsTrj("traj/exampleTraj.lammpstrj", 1, labelled);
+  const auto counted = [](Cloud heavy, Cloud hydrogens,
+                          const std::vector<std::vector<int>> &rows) {
+    return undirectedNet(bond::populateHbondsWithInputClouds(heavy, hydrogens, rows));
+  };
+  const auto expected = counted(ofType(labelled, 2), ofType(labelled, 1),
+                                nneigh::neighListO(3.5, ofType(labelled, 2), 2));
+  REQUIRE(expected.size() == 460);
+  for (const bool zeros : {false, true}) {
+    const auto frame = withoutMolecules(labelled, zeros);
+    auto oxygens = ofType(frame, 2);
+    auto hydrogens = ofType(frame, 1);
+    const auto rows = nneigh::neighListO(3.5, oxygens, 2);
+    CHECK(counted(oxygens, hydrogens, rows) == expected);
+    CHECK(counted(oxygens, hydrogens, nneigh::halfNeighList(3.5, oxygens, 2)) == expected);
+    CHECK(counted(frame, hydrogens, nneigh::neighListO(3.5, frame, 2)) == expected);
+    std::vector<int> every(hydrogens.pts.size());
+    std::iota(every.begin(), every.end(), 0);
+    CHECK(undirectedNet(bond::populateHbondsFromDonors(oxygens, hydrogens, rows, every)) ==
+          expected);
+    CHECK(undirectedIds(frame, bond::directedHydrogenBonds(frame, 3.5, 2.42, 30.0, {2}, {2}, 1,
+                                                           true)) == expected);
+  }
+}
+
+TEST_CASE("a hydrogen without a molecule belongs to the atom it is bonded to", "[bond]") {
+  const auto donors = [](const std::vector<HeavyAtom> &heavy,
+                         const std::vector<HydrogenAtom> &hydrogen, int donorType) {
+    std::vector<int> found;
+    for (const auto &edge :
+         bond::directedHydrogenBonds(combinedCloud({20.0, 20.0, 20.0}, heavy, hydrogen, 2), 3.5,
+                                     2.42, 30.0, {donorType}, {1}, 2, true)) {
+      found.push_back(edge.donor);
+    }
+    return found;
+  };
+  const std::vector<int> none;
+  CHECK(donors({{1, 0, 0.0, 0.0, 0.0}, {1, 0, 2.8, 0.0, 0.0}}, {{0, 1.0, 0.0, 0.0}}, 1) ==
+        std::vector<int>{0});
+  // Two oxygens that name one molecule have no bond with each other.
+  CHECK(donors({{1, 7, 0.0, 0.0, 0.0}, {1, 7, 2.8, 0.0, 0.0}}, {{0, 1.0, 0.0, 0.0}}, 1) == none);
+  // 1.06 from a carbon and 1.5 from an oxygen.
+  const std::vector<HeavyAtom> carbon = {
+      {1, 0, 0.0, 0.0, 0.0}, {6, 0, 1.5, 1.06, 0.0}, {1, 0, 3.4, 0.0, 0.0}};
+  CHECK(donors(carbon, {{0, 1.5, 0.0, 0.0}}, 1) == none);
+  CHECK(donors(carbon, {{0, 1.5, 0.0, 0.0}}, 6) == std::vector<int>{1});
+  // No atom of the cloud is as near as a bonded one.
+  CHECK(donors({{1, 0, 0.0, 0.0, 0.0}, {1, 0, 3.45, 0.0, 0.0}}, {{0, 1.725, 0.0, 0.0}}, 1) ==
+        none);
+}
+
+TEST_CASE("clouds with IDs of their own share no molecule by them", "[bond]") {
+  // Both clouds begin with the ID 1, and every atom has its own ID as molecule.
+  auto oxygens = ofType(combinedCloud({20.0, 20.0, 20.0},
+                                      {{1, 1, 0.0, 0.0, 0.0}, {1, 2, 2.8, 0.0, 0.0}}, {}, 2),
+                        1);
+  auto hydrogens = ofType(combinedCloud({20.0, 20.0, 20.0}, {},
+                                        {{1, 0.96, 0.0, 0.0},
+                                         {2, -0.24, 0.93, 0.0},
+                                         {3, 3.4, 0.76, 0.0},
+                                         {4, 3.4, -0.76, 0.0}},
+                                        2),
+                          2);
+  const auto net = bond::populateHbondsWithInputClouds(oxygens, hydrogens, {{1, 2}, {2, 1}});
+  CHECK(net == std::vector<std::vector<int>>{{1, 2}, {2, 1}});
+}
+
+TEST_CASE("only a frame that names no molecule is numbered by its places", "[bond]") {
+  // An oxygen and a carbon with a hydrogen each, and a hydrogen alone.
+  const std::vector<double> box = {20.0, 20.0, 20.0};
+  const std::vector<HeavyAtom> heavy = {{1, 0, 5.0, 5.0, 5.0}, {6, 0, 10.0, 10.0, 10.0}};
+  const std::vector<HydrogenAtom> hydrogen = {
+      {0, 5.96, 5.0, 5.0}, {0, 10.0, 11.09, 10.0}, {0, 15.0, 15.0, 15.0}};
+  const auto cloud = combinedCloud(box, heavy, hydrogen, 2);
+  const auto ofOxygen = bond::moleculesByPlace(cloud, 1, 2);
+  REQUIRE(ofOxygen.size() == 5);
+  CHECK(ofOxygen[0] == 1);
+  CHECK(ofOxygen[2] == 1);
+  CHECK(std::set<int>(ofOxygen.begin(), ofOxygen.end()).size() == 4);
+  const auto ofBoth = bond::moleculesByPlace(cloud, 0, 2);
+  REQUIRE(ofBoth.size() == 5);
+  CHECK(ofBoth[1] == 2);
+  CHECK(ofBoth[3] == 2);
+  CHECK(std::set<int>(ofBoth.begin(), ofBoth.end()).size() == 3);
+
+  const auto frame = bond::hydrogenFrame(cloud, 0, 2);
+  CHECK(frame.oxygenAt == std::vector<int>{0, 1});
+  CHECK(frame.hydrogenAt == std::vector<int>{2, 3, 4});
+  CHECK(frame.oxygens.pts[1].type == 1);
+  CHECK(frame.oxygens.idIndexMap.at(2) == 1);
+  CHECK(frame.oxygens.pts[1].molID == 2);
+  CHECK(frame.hydrogens.pts[1].molID == 2);
+
+  CHECK(bond::moleculesByPlace(combinedCloud(box, heavy, {}, 2), 1, 2).empty());
+  CHECK(bond::moleculesByPlace(combinedCloud({}, heavy, hydrogen, 2), 1, 2).empty());
+  // The first hydrogen has the ID 3 and is in molecule 1.
+  auto named = hydrogen;
+  named[0].mol = 1;
+  CHECK(bond::moleculesByPlace(combinedCloud(box, heavy, named, 2), 1, 2).empty());
+  // Hydrogen fluoride whose molecules have the IDs of the hydrogens.
+  const auto fluoride = combinedCloud(box, {{1, 3, 5.0, 5.0, 5.0}, {1, 4, 10.0, 10.0, 10.0}},
+                                      {{3, 5.92, 5.0, 5.0}, {4, 10.0, 10.92, 10.0}}, 2);
+  CHECK(bond::moleculesByPlace(fluoride, 1, 2).empty());
 }
 
 TEST_CASE("symmetrised directed pairs match the two-H water list", "[bond]") {

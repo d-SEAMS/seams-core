@@ -169,6 +169,23 @@ def _write_bonded_waters(path):
         handle.write("\n".join(rows) + "\n")
 
 
+def _write_example(path, molecules):
+    # Two equal frames of the example trajectory, with or without its column of
+    # molecules.
+    with open("input/traj/exampleTraj.lammpstrj", encoding="ascii") as handle:
+        lines = handle.read().splitlines()
+    column = lines[8].split().index("mol") - 2
+    rows = lines[:8]
+    rows.append(lines[8] if molecules else lines[8].replace(" mol", ""))
+    for line in lines[9:]:
+        words = line.split()
+        if not molecules:
+            del words[column]
+        rows.append(" ".join(words))
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(rows + rows) + "\n")
+
+
 def _write_chains(path, ids):
     # A chain of three atoms across the edge of the cell, a pair and a single
     # atom. Neighbours are 3 Angstrom apart.
@@ -310,6 +327,37 @@ def surface(work):
                 "types of a bond " + " ".join(args) + " " + str(got.returncode) + "\n"
                 + got.stdout + got.stderr)
             return 1
+    # The atoms of a dump have the same bonds with and without a column of
+    # molecules, alone and in a range.
+    copies = [os.path.join(work, name) for name in ("labelled.lammpstrj", "bare.lammpstrj")]
+    for path, column in zip(copies, (True, False)):
+        _write_example(path, column)
+    for span in (["--frame", "2"], both):
+        for donors in ([], ["--donors"]):
+            labelled, bare = (
+                run(seams, [*span, "hbonds", path, "--type", "2", "--htype", "1", *donors])
+                for path in copies)
+            if (labelled.returncode != 0 or bare.returncode != 0
+                    or "nop 250 hbonds 460\n" not in _plain(labelled.stdout)
+                    or bare.stdout != labelled.stdout):
+                sys.stderr.write(
+                    "bonds without molecules " + " ".join(span + donors) + "\n"
+                    + labelled.stdout + labelled.stderr + bare.stdout + bare.stderr)
+                return 1
+    # The hydrogen is 1.06 from an atom of type 3 and 1.5 from an oxygen, which
+    # does not hold it.
+    beside = os.path.join(work, "beside.lammpstrj")
+    with open(beside, "w", encoding="ascii") as handle:
+        handle.write(
+            "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n4\n"
+            "ITEM: BOX BOUNDS pp pp pp\n0 20\n0 20\n0 20\n"
+            "ITEM: ATOMS id type x y z\n"
+            "1 1 5.0 5.0 5.0\n2 3 6.5 6.06 5.0\n3 1 8.4 5.0 5.0\n4 2 6.5 5.0 5.0\n"
+        )
+    held = run(seams, ["hbonds", beside, "--type", "1", "--htype", "2", "--donors"])
+    if held.returncode != 0 or _plain(held.stdout) != "nop 2 hbonds 0\n":
+        sys.stderr.write("hydrogen of another type\n" + held.stdout + held.stderr)
+        return 1
     # The largest cluster is the chain, whatever the IDs of its atoms are.
     chains = os.path.join(work, "chains.lammpstrj")
     for ids in ((1, 2, 3, 4, 5, 6), (4, 7, 10, 13, 16, 19), (6, 5, 4, 3, 2, 1)):
@@ -320,7 +368,8 @@ def surface(work):
             sys.stderr.write(f"cluster of the IDs {ids}\n" + joined.stdout + joined.stderr)
             return 1
     # A frame that holds every type gives the cluster of one of them, the asked
-    # one or that of the first atom.
+    # one or that of the first atom. An XYZ file names no molecules, and the
+    # hydrogens bond by their places.
     molecules = os.path.join(work, "molecules.xyz")
     oxygens = "O 5.0 10.0 10.0\nO 7.8 10.0 10.0\n"
     hydrogens = ("H 5.96 10.0 10.0\nH 4.76 10.93 10.0\n"
@@ -332,6 +381,11 @@ def surface(work):
         if (joined.returncode != 0
                 or joined.stdout != "nop 6 largest 2 subset 2 percolation 1\n"):
             sys.stderr.write("cluster of one type\n" + joined.stdout + joined.stderr)
+            return 1
+        types = ("2", "1") if asked else ("1", "2")
+        bonded = run(seams, ["hbonds", molecules, "--type", types[0], "--htype", types[1]])
+        if bonded.returncode != 0 or _plain(bonded.stdout) != "nop 6 hbonds 1\n":
+            sys.stderr.write("bonds of an XYZ file\n" + bonded.stdout + bonded.stderr)
             return 1
     # Without a type each frame of a range gives what it gives alone, whatever
     # atom comes first. seams read shows every atom of the frames of a range.

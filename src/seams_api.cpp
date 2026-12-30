@@ -29,6 +29,7 @@
 #include <edge_set.hpp>
 #include <franzblau.hpp>
 #include <generic.hpp>
+#include <hydrogen_owner.hpp>
 #include <index_range.hpp>
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
@@ -989,33 +990,8 @@ std::vector<hbond_edge_internal>
 hbond_edges_detailed(const Cloud &cloud, double cutoff, int oxygen_type, int hydrogen_type,
                      double dist_cutoff, double angle_cutoff, bool with_h,
                      bool with_geometry) {
-  Cloud heavy;
-  Cloud hydro;
-  molSys::copyCell(cloud, heavy);
-  molSys::copyCell(cloud, hydro);
-  std::vector<int> heavy_to_frame;
-  std::vector<int> hydro_to_frame;
-  for (int i = 0; i < cloud.nop; ++i) {
-    const auto &point = cloud.pts[static_cast<std::size_t>(i)];
-    if (point.type == hydrogen_type) {
-      hydro.pts.push_back(point);
-      hydro_to_frame.push_back(i);
-    } else if (oxygen_type <= 0 || point.type == oxygen_type) {
-      heavy.pts.push_back(point);
-      if (oxygen_type <= 0) {
-        heavy.pts.back().type = 1;
-      }
-      heavy_to_frame.push_back(i);
-    }
-  }
-  heavy.nop = static_cast<int>(heavy.pts.size());
-  hydro.nop = static_cast<int>(hydro.pts.size());
-  for (int i = 0; i < heavy.nop; ++i) {
-    heavy.idIndexMap[heavy.pts[static_cast<std::size_t>(i)].atomID] = i;
-  }
-  for (int i = 0; i < hydro.nop; ++i) {
-    hydro.idIndexMap[hydro.pts[static_cast<std::size_t>(i)].atomID] = i;
-  }
+  auto [heavy, hydro, heavy_to_frame, hydro_to_frame] =
+      bond::hydrogenFrame(cloud, oxygen_type, hydrogen_type);
   std::vector<hbond_edge_internal> out;
   if (heavy.nop == 0 || hydro.nop == 0) {
     return out;
@@ -3917,37 +3893,15 @@ seams_status seams_hbonds(seams_system *sys, double cutoff, int oxygen_type,
   }
   try {
     const auto fair = use_threads();
-    Cloud heavy;
-    Cloud hydro;
-    molSys::copyCell(sys->cloud, heavy);
-    molSys::copyCell(sys->cloud, hydro);
-    for (int i = 0; i < sys->cloud.nop; ++i) {
-      const auto &point = sys->cloud.pts[static_cast<std::size_t>(i)];
-      if (point.type == hydrogen_type) {
-        hydro.pts.push_back(point);
-      } else if (oxygen_type <= 0 || point.type == oxygen_type) {
-        heavy.pts.push_back(point);
-        if (oxygen_type <= 0) {
-          heavy.pts.back().type = 1;
-        }
-      }
-    }
-    heavy.nop = static_cast<int>(heavy.pts.size());
-    hydro.nop = static_cast<int>(hydro.pts.size());
-    for (int i = 0; i < heavy.nop; ++i) {
-      heavy.idIndexMap[heavy.pts[static_cast<std::size_t>(i)].atomID] = i;
-    }
-    for (int i = 0; i < hydro.nop; ++i) {
-      hydro.idIndexMap[hydro.pts[static_cast<std::size_t>(i)].atomID] = i;
-    }
-    if (heavy.nop == 0 || hydro.nop == 0) {
+    auto frame = bond::hydrogenFrame(sys->cloud, oxygen_type, hydrogen_type);
+    if (frame.oxygens.nop == 0 || frame.hydrogens.nop == 0) {
       *n_bonds = 0;
       return SEAMS_OK;
     }
     const int typ = oxygen_type > 0 ? oxygen_type : 1;
-    auto rows = nneigh::neighListO(cutoff, heavy, typ);
-    auto net = bond::populateHbondsWithInputClouds(heavy, hydro, rows, dist_cutoff,
-                                                   angle_cutoff);
+    auto rows = nneigh::neighListO(cutoff, frame.oxygens, typ);
+    auto net = bond::populateHbondsWithInputClouds(frame.oxygens, frame.hydrogens, rows,
+                                                   dist_cutoff, angle_cutoff);
     int edges = 0;
     for (const auto &row : net) {
       if (row.size() > 1) {

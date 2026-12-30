@@ -42,6 +42,43 @@ int hydrogenOwner(const gen::FracBox &cell,
                   int hydrogen, const std::vector<int> &near,
                   const std::vector<char> &donor, double distCutoff);
 
+// Whether an atom names its molecule. A reader of a file without molecules
+// gives every atom its own ID, and a caller without them may give 0.
+inline bool namesMolecule(const molSys::Point<double> &atom) {
+  return atom.molID != 0 && atom.molID != atom.atomID;
+}
+
+// A molecule number for every atom of a frame whose hydrogens name no molecule:
+// a hydrogen has the atom ID of the donor that it is bonded to, a donor its own
+// atom ID, and every atom that is neither a number that no other atom has.
+// Empty for a frame whose hydrogens name their molecules, and for one without a
+// cell. Such a frame keeps its molecule IDs. donor marks the atoms of the cloud
+// that may donate, and hydrogens lists its hydrogens.
+std::vector<int>
+moleculesByPlace(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
+                 const std::vector<char> &donor, const std::vector<int> &hydrogens);
+
+// The same for the atoms of one type as donors. An oxygenType of 0 or less
+// takes every atom that is no hydrogen.
+std::vector<int>
+moleculesByPlace(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
+                 int oxygenType, int hydrogenType);
+
+// The oxygens and the hydrogens of a frame as clouds of their own, with the
+// position that each atom has in the frame. An oxygenType of 0 or less takes
+// every atom that is no hydrogen as an oxygen of type 1. The numbers of
+// moleculesByPlace replace the molecule IDs of a frame that has such numbers.
+struct HydrogenFrame {
+  molSys::PointCloud<molSys::Point<double>, double> oxygens;
+  molSys::PointCloud<molSys::Point<double>, double> hydrogens;
+  std::vector<int> oxygenAt;
+  std::vector<int> hydrogenAt;
+};
+
+HydrogenFrame
+hydrogenFrame(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
+              int oxygenType, int hydrogenType);
+
 } // namespace bond
 
 #endif // DSEAMS_HYDROGEN_OWNER_HPP
