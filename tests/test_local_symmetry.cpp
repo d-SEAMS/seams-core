@@ -725,6 +725,45 @@ std::vector<int> iceLabels(const Cloud &cloud) {
   return kind;
 }
 
+// Three cubic bilayers with a bond along z, so the cell is four bonds high. Each
+// coordinate is moved by at most @p most.
+Cloud cubicStack(double bond, double most, std::mt19937_64 &rng) {
+  const auto shake = [&] { return most * (std::ldexp(static_cast<double>(rng() >> 11), -52) - 1.0); };
+  const double a = bond * std::sqrt(8.0 / 3.0);
+  const double b = a * std::sqrt(3.0);
+  const double bilayer = 4.0 / 3.0 * bond;
+  Cloud cloud;
+  cloud.box = {4.0 * a, 3.0 * b, 3.0 * bilayer};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  for (int k = 0; k < 3; k++) {
+    for (int i = 0; i < 4; i++) {
+      for (int j = 0; j < 3; j++) {
+        for (const double half : {0.0, 0.5}) {
+          for (int upper = 0; upper < 2; upper++) {
+            const double site = ((k + upper) % 3) / 3.0;
+            const std::array<double, 3> at{(i + half) * a + shake(), (j + half + site) * b + shake(),
+                                           k * bilayer + upper * bond / 3.0 + shake()};
+            addOxygen(cloud, at[0], at[1], at[2]);
+          }
+        }
+      }
+    }
+  }
+  return cloud;
+}
+
+// @p cloud turned so that its axes x, y and z become y, z and x.
+Cloud cycled(Cloud cloud) {
+  cloud.box = {cloud.box[2], cloud.box[0], cloud.box[1]};
+  for (auto &p : cloud.pts) {
+    const double x = p.x;
+    p.x = p.z;
+    p.z = p.y;
+    p.y = x;
+  }
+  return cloud;
+}
+
 // The cells of tests/rewritten_cell.hpp that keep the axes, each with its name.
 std::vector<std::pair<std::string, dseams_test::CellRows>> uprightCells() {
   std::vector<std::pair<std::string, dseams_test::CellRows>> cells;
@@ -771,6 +810,57 @@ TEST_CASE("ice keeps its labels in every cell of its lattice", "[symmetry]") {
       REQUIRE(std::count(labels.begin(), labels.end(), 0) == frame.hexagonal);
       REQUIRE(std::count(labels.begin(), labels.end(), 1) == frame.cubic);
       REQUIRE(labels == expected);
+    }
+  }
+}
+
+TEST_CASE("cubic ice keeps its labels wherever it lies along a short edge", "[symmetry]") {
+  // The edge is 11.0 or 11.2 A. Four search cells along it would be no wider
+  // than a bond, and a bond along that edge could end two cells away.
+  std::mt19937_64 rng(41);
+  for (const double bond : {2.75, 2.8}) {
+    for (const double most : {0.0, 0.08}) {
+      Cloud cloud = cubicStack(bond, most, rng);
+      const std::vector<int> cubic(static_cast<std::size_t>(cloud.nop), 1);
+      for (int turn = 0; turn < 3; turn++) {
+        for (int step = 0; step < 9; step++) {
+          CAPTURE(bond, most, turn, step);
+          REQUIRE(iceLabels(cloud) == cubic);
+          for (auto &p : cloud.pts) {
+            p.x += 0.41;
+            p.y += 0.41;
+            p.z += 0.41;
+          }
+        }
+        cloud = cycled(cloud);
+      }
+    }
+  }
+}
+
+TEST_CASE("the atoms beside a long bond keep their labels wherever the crystal lies", "[symmetry]") {
+  // One bond along z is 3.74 A long in a cell of 10.56 A. The search cells along
+  // z are 3.52 A wide, so the two ends can lie two cells apart.
+  std::mt19937_64 rng(41);
+  Cloud cloud = cubicStack(2.64, 0.0, rng);
+  const double height = cloud.box[2];
+  REQUIRE_THAT(height, Catch::Matchers::WithinAbs(10.56, 1e-9));
+  // The atom that moves and the four that it is bonded to have no label.
+  constexpr int moved = 1;
+  const auto cell = gen::makeFracBox(cloud);
+  std::vector<int> expected(static_cast<std::size_t>(cloud.nop), 1);
+  for (int i = 0; i < cloud.nop; i++) {
+    if (gen::periodicDistSq(cell, cloud, i, moved) < 9.0) {
+      expected[static_cast<std::size_t>(i)] = -1;
+    }
+  }
+  REQUIRE(std::count(expected.begin(), expected.end(), -1) == 5);
+  cloud.pts[static_cast<std::size_t>(moved)].z -= 1.1;
+  for (int step = 0; step * 0.1 < height; step++) {
+    CAPTURE(step);
+    REQUIRE(iceLabels(cloud) == expected);
+    for (auto &p : cloud.pts) {
+      p.z += 0.1;
     }
   }
 }
