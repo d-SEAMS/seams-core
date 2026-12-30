@@ -34,7 +34,6 @@
 #include <generic.hpp>
 #include <limits>
 #include <map>
-#include <sstream>
 #include <neighbours.hpp>
 #include <memory>
 #include <mutex>
@@ -43,6 +42,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <xyz_text.hpp>
 #include <sys/stat.h>
 
 // Larger than the 884736-molecule cell. A header past this is not a frame
@@ -853,58 +853,6 @@ std::vector<std::vector<int>> sinp::readBonds(std::string filename) {
 
   return bonds;
 }
-namespace {
-
-// Extended XYZ stores the cell as Lattice="ax ay az bx by bz cx cy cz".
-// A reduced cell becomes the LAMMPS box (lengths, then xy xz yz). The
-// coordinate span is not a cell.
-bool latticeCell(const std::string &comment,
-                 molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
-  const auto key = comment.find("Lattice=");
-  if (key == std::string::npos) {
-    return false;
-  }
-  const auto open = comment.find_first_of("\"'", key + 8);
-  if (open == std::string::npos) {
-    throw std::runtime_error("XYZ Lattice is not a cell.");
-  }
-  const char quote = comment[open];
-  const auto close = comment.find(quote, open + 1);
-  if (close == std::string::npos) {
-    throw std::runtime_error("XYZ Lattice is not a cell.");
-  }
-  std::istringstream in(comment.substr(open + 1, close - open - 1));
-  double cell[9];
-  for (double &value : cell) {
-    if (!(in >> value)) {
-      throw std::runtime_error("XYZ Lattice is not a cell.");
-    }
-  }
-  const double ax = cell[0];
-  const double ay = cell[1];
-  const double az = cell[2];
-  const double bx = cell[3];
-  const double by = cell[4];
-  const double bz = cell[5];
-  const double cx = cell[6];
-  const double cy = cell[7];
-  const double cz = cell[8];
-  const double scale = std::max(std::abs(ax), std::max(std::abs(by), std::abs(cz)));
-  const double tol = 1e-8 * (scale > 1.0 ? scale : 1.0);
-  if (!(ax > 0.0 && by > 0.0 && cz > 0.0) || std::abs(ay) > tol ||
-      std::abs(az) > tol || std::abs(bz) > tol) {
-    throw std::runtime_error("XYZ Lattice is not a reduced cell.");
-  }
-  // The reduced frame is the one of setBoxFromLammpsEdges: a along x, b in
-  // the xy plane. A cell with no tilt above the tolerance is orthorhombic.
-  const bool tilt =
-      std::abs(bx) > tol || std::abs(cx) > tol || std::abs(cy) > tol;
-  return nneigh::setBoxFromLammpsEdges(yCloud, 0.0, 0.0, 0.0, ax, by, cz,
-                                       tilt ? bx : 0.0, tilt ? cx : 0.0,
-                                       tilt ? cy : 0.0);
-}
-
-} // namespace
 
 /**
  * @details Function for reading in an XYZ file
@@ -914,10 +862,8 @@ molSys::PointCloud<molSys::Point<double>, double> sinp::readXYZ(std::string file
   xyzFile = std::make_unique<std::ifstream>(filename);
   molSys::PointCloud<molSys::Point<double>, double>
       yCloud;
-  std::string line;                // Current line being read in
-  std::vector<std::string> tokens; // Vector containing word tokens
-  std::vector<double> numbers;     // Vector containing type double numbers
-  int nop = -1;                    // Number of atoms in targetFrame
+  std::string line; // Current line being read in
+  int nop = -1;     // Number of atoms in targetFrame
   int iatom = 0;
   molSys::Point<double> iPoint; // Current point being read in from the file
   double xLo = 0.0, xHi = 0.0, yLo = 0.0, yHi = 0.0, zLo = 0.0, zHi = 0.0;
@@ -961,14 +907,13 @@ molSys::PointCloud<molSys::Point<double>, double> sinp::readXYZ(std::string file
       xyzFile->close();
       throw std::runtime_error("XYZ header is not an atom count.");
     }
-    // The comment may carry an extended-XYZ Lattice.
-    std::string comment;
-    std::getline((*xyzFile), comment);
-    try {
-      haveLattice = latticeCell(comment, yCloud);
-    } catch (...) {
-      xyzFile->close();
-      throw;
+    // The comment may name a cell, and the columns of the atom lines.
+    std::string commentLine;
+    std::getline((*xyzFile), commentLine);
+    const seams::xyz::Comment comment = seams::xyz::readComment(commentLine);
+    if (comment.cell) {
+      comment.cell->giveTo(yCloud);
+      haveLattice = true;
     }
     struct stat st {};
     const auto at = static_cast<long long>(xyzFile->tellg());
@@ -981,52 +926,56 @@ molSys::PointCloud<molSys::Point<double>, double> sinp::readXYZ(std::string file
     yCloud.nop = nop;
     // Run this until EOF or you reach the next timestep
     std::map<std::string, int> elementType;
+    std::vector<std::string_view> words;
+    // A box can stand on three lines of one number each: the comment line and
+    // the two behind it. They hold no atom.
+    const auto isOneNumber = [&words](std::string_view text) {
+      double number = 0.0;
+      seams::xyz::splitWords(text, 2, words);
+      return words.size() == 1 && seams::xyz::readNumber(words[0], number);
+    };
+    int boxLines = isOneNumber(commentLine) ? 2 : 0;
+    // How many words of an atom line are read.
+    const std::size_t most =
+        std::max(comment.place + 3, comment.species ? *comment.species + 1 : 0);
     // Stop at the declared count. A later frame is the next record,
     // not extra atoms of this one.
     while (static_cast<int>(yCloud.pts.size()) < nop &&
            std::getline((*xyzFile), line)) {
-
-      // Read in lines and tokenize them into std::string words and <double>
-      // numbers
-      tokens = gen::tokenizer(line);
-      numbers = gen::tokenizerDouble(line);
+      if (boxLines > 0 && yCloud.pts.empty() && isOneNumber(line)) {
+        --boxLines;
+        continue;
+      }
+      seams::xyz::splitWords(line, most, words);
 
       // Skip whitespace
-      if (tokens.size() == 0) {
+      if (words.empty()) {
         continue;
       }
 
-      const std::size_t coordinateOffset = tokens.size() >= 4 ? 1 : 0;
-      if (tokens.size() < coordinateOffset + 3) {
-        continue;
+      // Without a list of columns, three words are a place without a name.
+      const bool unnamed = !comment.listed && words.size() == 3;
+      if (words.size() < most && !unnamed) {
+        break; // The frame ends here. The lines behind it are not its atoms.
       }
 
       // One element stays type 1. A second element takes the next type,
       // in order of first appearance, so Si then N is 1 then 2.
-      if (coordinateOffset == 1) {
-        const std::string &symbol = tokens[0];
+      iPoint.type = 1;
+      if (comment.species && !unnamed) {
+        const std::string symbol(words[*comment.species]);
         char *end = nullptr;
         std::strtod(symbol.c_str(), &end);
         const bool numeric = end != symbol.c_str() && *end == '\0';
-        if (numeric) {
-          iPoint.type = 1;
-        } else {
-          auto found = elementType.find(symbol);
-          if (found == elementType.end()) {
-            const int id = static_cast<int>(elementType.size()) + 1;
-            found = elementType.emplace(symbol, id).first;
-          }
-          iPoint.type = found->second;
+        if (!numeric) {
+          const int next = static_cast<int>(elementType.size()) + 1;
+          iPoint.type = elementType.emplace(symbol, next).first->second;
         }
-      } else {
-        iPoint.type = 1;
       }
-      try {
-        iPoint.x = std::stod(tokens[coordinateOffset]);
-        iPoint.y = std::stod(tokens[coordinateOffset + 1]);
-        iPoint.z = std::stod(tokens[coordinateOffset + 2]);
-      } catch (...) {
-        xyzFile->close();
+      const std::size_t place = unnamed ? 0 : comment.place;
+      if (!seams::xyz::readNumber(words[place], iPoint.x) ||
+          !seams::xyz::readNumber(words[place + 1], iPoint.y) ||
+          !seams::xyz::readNumber(words[place + 2], iPoint.z)) {
         throw std::runtime_error("XYZ coordinate is not a number.");
       }
       if (yCloud.pts.empty()) {
@@ -1065,12 +1014,9 @@ molSys::PointCloud<molSys::Point<double>, double> sinp::readXYZ(std::string file
   yCloud.currentFrame = 1;
 
   if (yCloud.pts.size() != static_cast<std::size_t>(yCloud.nop)) {
-    // A short or over-long frame is not a structure. Callers that kept
-    // the header count used to index past pts, and callers that rewrote
-    // nop used to report the fragment as one frame.
-    throw std::runtime_error(
-        "XYZ frame is truncated: expected " + std::to_string(yCloud.nop) +
-        " atoms, read " + std::to_string(yCloud.pts.size()) + ".");
+    // A short frame is not a structure.
+    throw std::runtime_error(seams::xyz::truncated(
+        static_cast<std::uint64_t>(yCloud.nop), yCloud.pts.size()));
   }
 
   return yCloud;

@@ -446,6 +446,22 @@ def surface(work):
         if bonded.returncode != 0 or _plain(bonded.stdout) != "nop 6 hbonds 1\n":
             sys.stderr.write("bonds of an XYZ file\n" + bonded.stdout + bonded.stderr)
             return 1
+    # The comment line of an XYZ file names the columns. A list without a place is
+    # refused.
+    numbered = "".join(
+        f"{k} {line}\n" for k, line in enumerate((oxygens + hydrogens).splitlines(), 1))
+    for place, status, said in (
+        ("pos", 0, "nop 6 largest 2 subset 2 percolation 1\n"),
+        ("velo", 2, 'XYZ Properties="id:I:1:species:S:1:velo:R:3" names no column pos:R:3.\n'),
+    ):
+        with open(molecules, "w", encoding="ascii") as handle:
+            handle.write(f'6\nProperties="id:I:1:species:S:1:{place}:R:3" '
+                         'Lattice="20 0 0 0 20 0 0 0 20"\n' + numbered)
+        joined = run(seams, ["cluster", molecules, "--cutoff", "3.5"])
+        told = _plain(joined.stderr if status else joined.stdout)
+        if joined.returncode != status or told != said:
+            sys.stderr.write("columns of an XYZ file\n" + joined.stdout + joined.stderr)
+            return 1
     # Without a type each frame of a range gives what it gives alone, whatever
     # atom comes first. seams read shows every atom of the frames of a range.
     mixed = os.path.join(work, "mixed.lammpstrj")

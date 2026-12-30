@@ -145,7 +145,14 @@ readLammpsTrj(std::string filename, int targetFrame,
     std::array<double, 3> coordLow = std::array<double, 3>{0, 0, 0},
     std::array<double, 3> coordHigh = std::array<double, 3>{0, 0, 0});
 
-//! Function for reading in atom coordinates from an XYZ file
+//! The first frame of an XYZ file. Its comment line can name the cell with
+//! Lattice= and Origin=, and the columns of the atom lines with Properties=.
+//! Without such a list an atom line is a name and a place. The types number the
+//! names in the order of their first appearance, and a name that is a number has
+//! type 1. A frame without a cell gets the extent of its atoms as its box.
+//! Throws a std::runtime_error for a file that is no XYZ file, for a lattice
+//! that is not a cell with a along x and b in the xy plane, and for a list of
+//! columns without a place.
 molSys::PointCloud<molSys::Point<double>, double> readXYZ(std::string filename);
 
 //! Reads bonds into a vector of vectors from a file with a specific format
