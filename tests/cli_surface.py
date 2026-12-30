@@ -241,6 +241,17 @@ def _write_pdb_ion(path):
         handle.write("END\n")
 
 
+def _write_sheets(path, heights):
+    # One frame of two atoms for each height of the cell. Zero is no cell.
+    rows = []
+    for step, height in enumerate(heights):
+        rows += ["ITEM: TIMESTEP", str(step), "ITEM: NUMBER OF ATOMS", "2",
+                 "ITEM: BOX BOUNDS pp pp pp", "0 20", "0 20", f"0 {height}",
+                 "ITEM: ATOMS id type x y z", "1 1 5 5 0", "2 1 8 5 0"]
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(rows) + "\n")
+
+
 def _write_ions(path):
     with open(path, "w", encoding="ascii") as handle:
         handle.write(
@@ -250,6 +261,15 @@ def _write_ions(path):
             "1 1 0.0 0.0 0.0\n"
             "2 2 2.0 0.0 0.0\n"
         )
+
+
+# Every command that analyses a frame, with the options that it cannot do without.
+_ANALYSES = (
+    ["chill"], ["chill-plus"], ["ovito-chill+"], ["symmetry"], ["cages"], ["rings"], ["prisms"],
+    ["cluster"], ["fingerprint"], ["steinhardt"], ["rdf"], ["cn"], ["density-z"],
+    ["ions", "--ion-types", "2"], ["f4", "--htype", "2"], ["hbonds", "--htype", "2"],
+    ["pairs", "--site", "1=cationHead,2=anion"], ["domains", "--site", "1=polar,2=apolar"],
+)
 
 
 def surface(work):
@@ -373,14 +393,6 @@ def surface(work):
     if held.returncode != 0 or _plain(held.stdout) != "nop 2 hbonds 0\n":
         sys.stderr.write("hydrogen of another type\n" + held.stdout + held.stderr)
         return 1
-    # The shell of an ion takes no cell.
-    loose = os.path.join(work, "loose.pdb")
-    _write_pdb_ion(loose)
-    shell = run(seams, ["ions", loose, "--type", "8", "--ion-types", "19"])
-    if shell.returncode != 0 or _shell(shell.stdout) != 2.0:
-        sys.stderr.write(f"ions without a cell, exit {shell.returncode}\n" + shell.stdout
-                         + shell.stderr)
-        return 1
     # The largest cluster is the chain, whatever the IDs of its atoms are.
     chains = os.path.join(work, "chains.lammpstrj")
     for ids in ((1, 2, 3, 4, 5, 6), (4, 7, 10, 13, 16, 19), (6, 5, 4, 3, 2, 1)):
@@ -459,6 +471,46 @@ def surface(work):
             sys.stderr.write(
                 f"frame {number} of an XYZ file\n" + plain.stdout + plain.stderr
                 + strict.stdout + strict.stderr)
+            return 1
+    # An analysis names a frame without a periodic cell, which gives zeros, and
+    # an XYZ frame whose box is the extent of its atoms. seams read does not.
+    flat = "frame {} of {} has no periodic cell, which neighbour lists and densities need"
+    extent = ("the box of frame {} of {} is the extent of its atoms, and the analysis takes it"
+              " for a periodic cell")
+    for name, comment, heights, said in (
+        ("celled.xyz", 'Lattice="20 0 0 0 20 0 0 0 20"', (1.0, 1.5, 4.3), None),
+        ("spanned.xyz", "", (1.0, 1.5, 4.3), extent),
+        ("flat.xyz", "", (1.0, 1.0, 1.0), flat),
+    ):
+        path = os.path.join(work, name)
+        first, second, third = heights
+        with open(path, "w", encoding="ascii") as handle:
+            handle.write(f"4\n{comment}\nO 1.0 1.0 {first}\nO 3.8 1.0 {first}\n"
+                         f"H 1.0 3.8 {second}\nH 3.8 3.8 {third}\n")
+        for command in _ANALYSES:
+            got = run(seams, [*command, path, "--type", "1", "--cutoff", "3.5"])
+            lines = [line for line in _plain(got.stderr).splitlines() if path in line]
+            if (got.returncode not in (0, 2)
+                    or lines != ([] if said is None else [said.format(1, path)])):
+                sys.stderr.write(f"cell of {name} in {' '.join(command)}, exit "
+                                 f"{got.returncode}\n" + got.stdout + got.stderr)
+                return 1
+        shown = run(seams, ["read", path])
+        if shown.returncode != 0 or path in shown.stderr:
+            sys.stderr.write(f"cell of {name} in read\n" + shown.stdout + shown.stderr)
+            return 1
+    # A range names each frame without a cell, here the second and the third.
+    sheets = os.path.join(work, "sheets.lammpstrj")
+    _write_sheets(sheets, (20, 0, 0, 20))
+    for jobs in ("1", "2"):
+        got = run(seams, ["--frame", "1", "--last", "4", "--jobs", jobs, "cluster", sheets,
+                          "--type", "1", "--cutoff", "3.5"])
+        if (got.returncode != 0 or got.stdout.splitlines() != [
+                f"nop 2 largest {size} subset 2 percolation {part}"
+                for size, part in ((2, "1"), (1, "0.5"), (1, "0.5"), (2, "1"))]
+                or sorted(line for line in _plain(got.stderr).splitlines() if sheets in line)
+                != [flat.format(number, sheets) for number in (2, 3)]):
+            sys.stderr.write(f"cells of a range, --jobs {jobs}\n" + got.stdout + got.stderr)
             return 1
     missing_xyz = run(seams, ["--frame", "2", "read", os.path.join(work, "nowhere.xyz")])
     if missing_xyz.returncode != 2 or missing_xyz.stdout:
@@ -568,6 +620,15 @@ def surface(work):
                 return 1
         # The rest of this surface reads pdb, gro, and dcd.
         return 77
+    # The shell of an ion takes no cell.
+    loose = os.path.join(work, "loose.pdb")
+    _write_pdb_ion(loose)
+    shell = run(seams, ["ions", loose, "--type", "8", "--ion-types", "19"])
+    if (shell.returncode != 0 or _shell(shell.stdout) != 2.0
+            or flat.format(1, loose) not in _plain(shell.stderr)):
+        sys.stderr.write(f"ions without a cell, exit {shell.returncode}\n" + shell.stdout
+                         + shell.stderr)
+        return 1
     tip = "input/traj/exampleTraj.lammpstrj"
     cubic = "input/traj/cubic-real-7.fixture.lammpstrj"
     guest = "input/traj/genice_sI.lammpstrj"

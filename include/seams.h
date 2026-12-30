@@ -19,6 +19,17 @@
  * metadata queries (version, names), the destroy functions, and the
  * legacy int count queries kept for ABI 1 callers.
  *
+ * @par Frames without a cell
+ * seams_system_set_atoms() refuses a cell without a volume. A file that
+ * seams_system_read() takes can give no cell, or one with an edge of
+ * zero, and seams_system_box() then writes a zero for that edge. No atom
+ * of such a frame has a neighbour. Calls that count neighbours, bonds,
+ * rings or cages return ::SEAMS_OK with the counts of atoms that stand
+ * alone, and CHILL and CHILL+ label every selected atom water. The
+ * coordination number, g(r) and the profile of seams_density_axis() are
+ * zero. Calls that have no answer without a cell return ::SEAMS_ERR_BOX
+ * or ::SEAMS_ERR_ARG.
+ *
  * @par Handles and ownership
  * Every handle comes from a create, build, find, or analyse call and is
  * released by the matching destroy function. Each destroy function

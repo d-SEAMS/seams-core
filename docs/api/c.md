@@ -18,6 +18,11 @@ filter keeps that species. `seams_system_count` is the number of points, or 0 fo
 null handle. Neighbour, ring, cage, brine, and fingerprint handles are separate
 objects. Destroying the frame does not free them.
 
+A file can give no cell, or one with an edge of zero. `seams_system_box` then writes a
+zero for that edge, and no atom of the frame has a neighbour: counts of bonds, rings and
+cages are zero, and CHILL and CHILL+ label every selected atom water. Calls that have no
+answer without a cell return `SEAMS_ERR_BOX` or `SEAMS_ERR_ARG`.
+
 One thread uses a handle. Another thread may use a different handle at the same time
 for any analysis: the work arrays of every analysis belong to the calling thread.
 

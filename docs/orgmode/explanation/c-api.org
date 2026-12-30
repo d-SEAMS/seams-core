@@ -128,6 +128,14 @@ Coordinates and cutoffs are Angstrom. The cell is nine doubles:
 origin =ox, oy, oz=, edge lengths =lx, ly, lz=, then the tilts
 =xy, xz, yz=. A zero tilt is orthorhombic.
 
+A frame that =seams_system_read= takes from a file can have no cell, or
+one with an edge of zero. =seams_system_box= then writes a zero for that
+edge, and no atom of the frame has a neighbour. Counts of bonds, rings
+and cages are zero, =g(r)= is zero, and CHILL and CHILL+ label every
+selected atom water. Calls that have no answer without a cell return
+=SEAMS_ERR_BOX= or =SEAMS_ERR_ARG=. Read the edges first when a file may
+lack them.
+
 A cutoff neighbour is kept when its nearest image is strictly closer
 than the cutoff. Where rounding could change the answer, the stored
 coordinates and the cell decide it exactly. =seams_neighbours_build= with

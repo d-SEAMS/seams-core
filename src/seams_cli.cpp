@@ -34,6 +34,7 @@
 #include <tum_offload.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -436,6 +437,42 @@ long long firstWithoutResult(const FrameResults &results, int first) {
 //! What --strict-input says about a frame without atoms.
 std::string noAtoms(int frame) {
   return "input frame " + std::to_string(frame) + " contains no atoms\n";
+}
+
+//! Whether the box of a frame is the extent of its atoms.
+bool boxIsExtent(const Cloud &cloud) {
+  auto low = std::array{cloud.pts.front().x, cloud.pts.front().y, cloud.pts.front().z};
+  auto high = low;
+  for (const auto &atom : cloud.pts) {
+    const auto place = std::array{atom.x, atom.y, atom.z};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      low[axis] = std::min(low[axis], place[axis]);
+      high[axis] = std::max(high[axis], place[axis]);
+    }
+  }
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    if (cloud.boxLow[axis] != low[axis] || cloud.box[axis] != high[axis] - low[axis]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+//! What a command says about the cell of a frame that it analyses: nothing for
+//! a frame with a cell. Without one no atom has a neighbour, and the zeros that
+//! follow read like a result. readXYZ takes the extent of the atoms where a file
+//! names no lattice, so atoms at opposite ends of the frame are neighbours.
+std::string cellRemark(const std::string &path, const Cloud &cloud) {
+  const std::string frame =
+      "frame " + std::to_string(cloud.currentFrame) + " of " + path;
+  if (!gen::makeFracBox(cloud).ok) {
+    return frame + " has no periodic cell, which neighbour lists and densities need";
+  }
+  if (frameSource(path) == FrameSource::xyz && boxIsExtent(cloud)) {
+    return "the box of " + frame +
+           " is the extent of its atoms, and the analysis takes it for a periodic cell";
+  }
+  return {};
 }
 
 #ifdef SEAMS_HAS_MPI
@@ -2991,6 +3028,13 @@ int main(int argc, char *argv[]) {
     if (strictInput && cloud.nop == 0) {
       os << noAtoms(cloud.currentFrame);
       return 2;
+    }
+    if (cmd != "read" && cloud.nop > 0) {
+      const std::string remark = cellRemark(file, cloud);
+      if (!remark.empty()) {
+        // One write, as a range runs frames in several threads.
+        std::cerr << colorizer.warning(remark) + "\n";
+      }
     }
     const bool scoring = scoringCommand(cmd);
     // The types that bond in this frame. A selection of molecules replaces

@@ -345,6 +345,30 @@ lz~ for \(A_\perp\), not bound spans. The in-plane sampler remains
 ~rdf2::sampleRDF_AA~; see
 [[file:../user/howto/sheared-cells.org][Sheared cells]].
 
+* Frames without a cell
+
+No atom has a neighbour in a frame without a periodic cell, or with an
+edge of zero. Bonds, rings and cages are then zero, and CHILL and CHILL+
+print ice as ~water~. Every command but ~read~ names such a frame on
+standard error and keeps its exit status:
+
+#+begin_src text
+frame 1 of ice.pdb has no periodic cell, which neighbour lists and densities need
+#+end_src
+
+~ions~ finds the waters around an ion by plain distances there.
+
+An XYZ file without ~Lattice=~ is analysed in a box as large as the
+extent of its atoms. Atoms at opposite ends of the frame become
+neighbours, and the line reads:
+
+#+begin_src text
+the box of frame 1 of ice.xyz is the extent of its atoms, and the analysis takes it for a periodic cell
+#+end_src
+
+Give the cell in a ~Lattice=~ line; see
+[[file:data-formats.org][Data Formats]].
+
 * ~--graph~
 
 ~chill~ and ~chill-plus~ take ~cutoff~ or ~mutual~.
