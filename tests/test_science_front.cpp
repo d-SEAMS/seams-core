@@ -8,6 +8,8 @@
 // the Open Source Initiative.
 //-----------------------------------------------------------------------------------
 
+#include "rewritten_cell.hpp"
+
 #include <science_front.hpp>
 #include <seams_input.hpp>
 
@@ -149,6 +151,45 @@ TEST_CASE("disordering one half lowers the solid fraction there", "[science]") {
   REQUIRE(lowN > 0);
   REQUIRE(highN > 0);
   REQUIRE(lowSolid / static_cast<double>(lowN) > highSolid / static_cast<double>(highN));
+}
+
+TEST_CASE("a slab keeps its layers in every cell of its lattice", "[science]") {
+  molSys::PointCloud<molSys::Point<double>, double> slab;
+  slab = sinp::readLammpsTrjO("traj/interface_f0.lammpstrj", 1, slab, 1);
+  const auto expected = science::layersOf(slab, -1, 2.0);
+  REQUIRE(expected.n == 864);
+  REQUIRE(expected.axis == 2);
+  REQUIRE(expected.defined);
+  const auto compare = [&](const char *name, const dseams_test::CellRows &rows, int axis) {
+    INFO(name);
+    const auto layers = science::layersOf(dseams_test::rewrittenCell(slab, rows), -1, 2.0);
+    REQUIRE(layers.axis == axis);
+    REQUIRE(layers.length == Approx(expected.length).epsilon(1e-12));
+    REQUIRE(layers.rows.size() == expected.rows.size());
+    for (std::size_t b = 0; b < layers.rows.size(); ++b) {
+      INFO("layer " << b);
+      const auto &row = layers.rows[b];
+      const auto &want = expected.rows[b];
+      REQUIRE(row.mid == Approx(want.mid).epsilon(1e-12));
+      REQUIRE(row.n == want.n);
+      REQUIRE(row.cubic == want.cubic);
+      REQUIRE(row.hexagonal == want.hexagonal);
+      REQUIRE(row.interfacial == want.interfacial);
+      // A turn of the slab can carry an atom across the limits of a shell label.
+      if (axis == expected.axis) {
+        REQUIRE(row.shellHex == want.shellHex);
+      }
+      REQUIRE(row.q6bar == Approx(want.q6bar).margin(1e-9));
+    }
+    REQUIRE(layers.defined);
+    REQUIRE(layers.thickness == Approx(expected.thickness).epsilon(1e-9));
+  };
+  for (const auto &cell : dseams_test::kShearedCells) {
+    compare(cell.name, cell.rows, expected.axis);
+  }
+  for (const auto &cell : dseams_test::kLeaningCells) {
+    compare(cell.name, cell.rows, cell.axis);
+  }
 }
 
 TEST_CASE("a frame whose neighbours cannot be listed is an error", "[science]") {

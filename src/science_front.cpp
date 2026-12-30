@@ -11,6 +11,7 @@
 #include <science_front.hpp>
 
 #include <bop.hpp>
+#include <cell_axis.hpp>
 #include <chill_plus_scheme.hpp>
 #include <interface_order.hpp>
 #include <local_symmetry.hpp>
@@ -40,40 +41,6 @@ bool isInter(int code) { return code == chillCode(molSys::atom_state_type::inter
 bool isCrystal(int code) { return isCubic(code) || isHex(code); }
 
 bool isExtended(int code) { return isCrystal(code) || isInter(code); }
-
-double axisOf(const molSys::Point<double> &p, int axis) {
-  if (axis == 0) {
-    return p.x;
-  }
-  if (axis == 1) {
-    return p.y;
-  }
-  return p.z;
-}
-
-double lengthOf(const Cloud &cloud, int axis) {
-  if (axis < 0 || static_cast<std::size_t>(axis) >= cloud.box.size()) {
-    return 0.0;
-  }
-  return cloud.box[static_cast<std::size_t>(axis)];
-}
-
-double originOf(const Cloud &cloud, int axis) {
-  if (axis < 0 || static_cast<std::size_t>(axis) >= cloud.boxLow.size()) {
-    return 0.0;
-  }
-  return cloud.boxLow[static_cast<std::size_t>(axis)];
-}
-
-int longAxis(const Cloud &cloud) {
-  int axis = 0;
-  for (int i = 1; i < 3; ++i) {
-    if (lengthOf(cloud, i) > lengthOf(cloud, axis)) {
-      axis = i;
-    }
-  }
-  return axis;
-}
 
 std::uint64_t xorshift(std::uint64_t &state) {
   state ^= state << 7;
@@ -354,10 +321,11 @@ Layers layersOf(const Cloud &cloud, int axis, double binWidth) {
     return out;
   }
   if (axis < 0 || axis > 2) {
-    axis = longAxis(cloud);
+    axis = seams::widestAxis(cloud);
   }
   out.axis = axis;
-  const double span = lengthOf(cloud, axis);
+  const seams::CellAxis across = seams::cellAxis(cloud, axis);
+  const double span = across.length;
   out.length = span;
   if (!(span > 0.0)) {
     return out;
@@ -371,12 +339,11 @@ Layers layersOf(const Cloud &cloud, int axis, double binWidth) {
   std::vector<double> q6Sum(static_cast<std::size_t>(nb), 0.0);
   std::vector<double> barSum(static_cast<std::size_t>(nb), 0.0);
   std::vector<int> q6N(static_cast<std::size_t>(nb), 0);
-  const double origin = originOf(cloud, axis);
   for (int b = 0; b < nb; ++b) {
     out.rows[static_cast<std::size_t>(b)].mid = (static_cast<double>(b) + 0.5) * width;
   }
   for (int i = 0; i < cloud.nop; ++i) {
-    double q = axisOf(cloud.pts[static_cast<std::size_t>(i)], axis) - origin;
+    double q = across.along(cloud.pts[static_cast<std::size_t>(i)]) - across.origin;
     q = std::fmod(q, span);
     if (q < 0.0) {
       q += span;
