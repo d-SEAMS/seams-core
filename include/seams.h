@@ -2102,6 +2102,8 @@ SEAMS_API seams_status seams_cages_signature(seams_system *sys, double cutoff,
  * labels[i] is 0 for ice Ih, 1 for ice Ic, 2 for stacking disorder, or
  * -1 when the shell does not match. A non-positive shell_rmsd selects
  * the library ceiling (the scale-free second-shell residual, 0.15).
+ * The labels do not depend on which cell of a lattice the frame has, as long
+ * as the crystal is not turned. In a frame without a cell every label is -1.
  *
  * @param sys Frame handle.
  * @param shell_rmsd Positive scale-free residual ceiling, or a
@@ -2140,9 +2142,16 @@ SEAMS_API seams_status seams_system_symmetry(seams_system *sys, double shell_rms
  * ice[i] is non-zero when atom i is ice. water_type 0 keeps every atom
  * whose type is not ion_type. ion_type 0 means the frame has no ions.
  * n_bins 0 selects 20 bins. axis is 0, 1, or 2. The ice fraction cut
- * is 0.5, and the bulk ice and liquid cuts are 0.85 and 0.15. A frame
- * without a cell has no front: found is 0, the first bin of the profile
- * holds every atom, and waters join a pocket by their plain distance.
+ * is 0.5, and the bulk ice and liquid cuts are 0.85 and 0.15.
+ *
+ * The bins are parallel to the faces that the other two edges of the cell
+ * span. Places count from the lower face along its normal, and the bins
+ * fill the distance of the two faces. With right angles that is the
+ * coordinate along axis. In a tilted cell the faces across x or y are
+ * closer together than the bounds of the cell. Waters join a pocket by
+ * their nearest images. A frame without a cell has no front: found is 0,
+ * the first bin of the profile holds every atom, and waters join a pocket
+ * by their plain distance.
  *
  * @param sys Frame handle.
  * @param ice Per-atom ice flags, length n_ice.
@@ -2192,13 +2201,14 @@ SEAMS_API void seams_brine_destroy(seams_brine *front);
 /**
  * @brief The two planar crossings of the ice slab.
  *
- * Lengths are Angstrom, in the frame's cell.
+ * Lengths are Angstrom, along the normal of the faces across the axis of
+ * seams_brine_analyse().
  *
  * @param front Brine handle.
  * @param z_enter Where the ice fraction crosses the cut on entering
- *        the ice along the positive axis, or NULL.
+ *        the ice from the lower side, or NULL.
  * @param z_exit The crossing on leaving the ice, or NULL.
- * @param thickness Ice run along the axis, or NULL.
+ * @param thickness Ice run between the two, or NULL.
  * @param found Receives 1 when both crossings exist, otherwise 0, or NULL.
  * @return ::SEAMS_OK, or ::SEAMS_ERR_NULL when front is NULL or every
  *         output pointer is NULL.
@@ -2252,7 +2262,9 @@ SEAMS_API seams_status seams_brine_rejection(const seams_brine *front, double *c
 /**
  * @brief Concentration profile along the front axis.
  *
- * z_mid is Angstrom. molality is mol/kg. ice_fraction is dimensionless.
+ * z_mid is Angstrom, along the normal of the faces across the axis of
+ * seams_brine_analyse(). molality is mol/kg. ice_fraction is
+ * dimensionless.
  *
  * @param front Brine handle.
  * @param z_mid Bin centers, or NULL to skip the column.
@@ -2848,6 +2860,10 @@ SEAMS_API seams_status seams_quenched_analysis(
  * @brief Number density along one cell axis.
  *
  * z is Angstrom. rho is number density, atoms per cubic Angstrom.
+ * z is the coordinate itself, also in a tilted cell. The bins along x or y
+ * then reach over the bounds of the cell, and rho falls off towards both
+ * ends, where only a part of a bin is inside the cell. The periodic
+ * profile across the faces is that of seams_density_fractional().
  *
  * @param sys Frame handle.
  * @param type Species filter. Zero keeps every atom.
