@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <thread>
 #include <utility>
@@ -1043,37 +1044,66 @@ CellSet cellsOf(seams_system *handle, const std::vector<double> *radii) {
   return out;
 }
 
-TEST_CASE("Voronoi and radical cells are the same at every width", "[thread_invariance][c_api]") {
+// The cells of a frame have the same bits at these widths as on one thread. The
+// kinds, ordinary or radical, take turns on one handle.
+void requireSameCells(const Cloud &cloud, std::initializer_list<bool> kinds,
+                      std::initializer_list<int> widths) {
   REQUIRE(kFixedWidth);
-  // The cells at the faces of a layer under vacuum need more than one search.
-  const Cloud bulk = jittered(iceIc(4096), 0.5, 31);
-  Cloud layer = bulk;
-  layer.box[2] *= 3.0;
   std::vector<double> radii;
   Lcg rng(32);
-  for (int i = 0; i < bulk.nop; ++i) {
+  for (int i = 0; i < cloud.nop; ++i) {
     radii.push_back(1.0 + rng.next());
   }
-  for (const Cloud *cloud : {&bulk, &std::as_const(layer)}) {
-    INFO("height " << cloud->box[2]);
-    System sys(*cloud);
-    for (const bool radical : {false, true}) {
-      INFO("radical " << radical);
-      CellSet serial;
-      for (const int width : kWidths) {
-        INFO("width " << width);
-        const Width team(width);
-        const CellSet cells = cellsOf(sys.handle, radical ? &radii : nullptr);
-        if (width == 1) {
-          serial = cells;
-          continue;
-        }
-        REQUIRE(cells.offsets == serial.offsets);
-        REQUIRE(cells.faces == serial.faces);
-        requireSameBits(cells.reals, serial.reals);
-      }
+  System sys(cloud);
+  for (const bool radical : kinds) {
+    INFO("radical " << radical);
+    const auto cellsAt = [&](int width) {
+      const Width team(width);
+      return cellsOf(sys.handle, radical ? &radii : nullptr);
+    };
+    const CellSet serial = cellsAt(1);
+    for (const int width : widths) {
+      INFO("width " << width);
+      const CellSet cells = cellsAt(width);
+      REQUIRE(cells.offsets == serial.offsets);
+      REQUIRE(cells.faces == serial.faces);
+      requireSameBits(cells.reals, serial.reals);
     }
   }
+}
+
+// The cells at the faces of a layer under vacuum need more than one search.
+Cloud layerUnderVacuum() {
+  Cloud layer = jittered(iceIc(4096), 0.5, 31);
+  layer.box[2] *= 3.0;
+  return layer;
+}
+
+TEST_CASE("Voronoi and radical cells are the same at every width",
+          "[thread_invariance][c_api][thread_invariance_cells]") {
+  requireSameCells(jittered(iceIc(4096), 0.5, 31), {false, true}, {2, 4, 8});
+}
+
+TEST_CASE("radical cells of a layer are the same at every width",
+          "[thread_invariance][c_api][thread_invariance_cells]") {
+  requireSameCells(layerUnderVacuum(), {true}, {2, 4, 8});
+}
+
+// The ordinary cells of the layer take most of the time of all cells in a build
+// without optimization, so each width is a test of its own.
+TEST_CASE("Voronoi cells of a layer are the same on two threads as on one",
+          "[thread_invariance][c_api][thread_invariance_layer][two_threads]") {
+  requireSameCells(layerUnderVacuum(), {false}, {2});
+}
+
+TEST_CASE("Voronoi cells of a layer are the same on four threads as on one",
+          "[thread_invariance][c_api][thread_invariance_layer][four_threads]") {
+  requireSameCells(layerUnderVacuum(), {false}, {4});
+}
+
+TEST_CASE("Voronoi cells of a layer are the same on eight threads as on one",
+          "[thread_invariance][c_api][thread_invariance_layer][eight_threads]") {
+  requireSameCells(layerUnderVacuum(), {false}, {8});
 }
 
 struct KnnGraph {
