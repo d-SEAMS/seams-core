@@ -7,6 +7,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <diamond_cna.hpp>
+#include <generic.hpp>
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
@@ -805,6 +806,27 @@ TEST_CASE("ice keeps its labels when only entries above the diagonal lean", "[sy
   std::vector<int> kind;
   symm::classifyIce(xyz, cell, kind);
   REQUIRE(kind == std::vector<int>(static_cast<std::size_t>(row), 0));
+}
+
+TEST_CASE("a crystal one cell thick keeps its labels when every edge is long", "[symmetry]") {
+  // The crystal repeats after 4.49 A, so the second shell of an atom holds
+  // images of the atom itself.
+  const Cloud thin = hexagonalIce(1, 2, 2);
+  const std::pair<dseams_test::CellRows, double> cells[] = {
+      {{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}, 4.0},
+      {{{{1, 1, 0}, {0, 1, 0}, {0, 0, 1}}}, 14.0},
+      {{{{1, 1, 1}, {0, 1, 0}, {0, 0, 1}}}, 14.0},
+  };
+  for (const auto &[rows, shortest] : cells) {
+    const Cloud cloud = dseams_test::rewrittenCell(thin, rows);
+    const auto cell = gen::makeFracBox(cloud);
+    CAPTURE(cell.lx, cell.xy, cell.xz);
+    REQUIRE(cell.ok);
+    REQUIRE(cell.lx > shortest);
+    REQUIRE(std::hypot(cell.xy, cell.ly) > shortest);
+    REQUIRE(std::hypot(cell.xz, cell.yz, cell.lz) > shortest);
+    REQUIRE(iceLabels(cloud) == std::vector<int>(32, 0));
+  }
 }
 
 TEST_CASE("ice has no labels without a cell", "[symmetry]") {

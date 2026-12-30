@@ -1941,6 +1941,9 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
     const double thinnest = std::min({wa / nx, wb / ny, wc / nz});
     reach = std::clamp(static_cast<int>(std::ceil(kWide / thinnest)), 2, 4);
   }
+  // In a wide cell with right angles an atom has one image near another, so its
+  // index tells whether it is in the first shell already.
+  const bool oneImage = ortho && la > 12.0 && lb > 12.0 && lc > 12.0;
   Workspace &mem = workspace();
   mem.fit(static_cast<size_t>(n), static_cast<size_t>(ncell));
   std::memset(mem.cellStart, 0, (static_cast<size_t>(ncell) + 1) * sizeof(int));
@@ -2371,8 +2374,7 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
         double fx[12];
         double fy[12];
         double fz[12];
-        const bool wide = la > 12.0 && lb > 12.0 && lc > 12.0;
-        if (!gatherTwelve(i, mine, bonds.get(), nbon.data(), wide, openFace, fx, fy, fz)) {
+        if (!gatherTwelve(i, mine, bonds.get(), nbon.data(), oneImage, openFace, fx, fy, fz)) {
           kind[i] = -1;
           continue;
         }
@@ -2462,7 +2464,6 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
   const auto tLabel = std::chrono::steady_clock::now();
   // The fit is only for a shell that already touches a labeled crystal.
   // Bulk liquid has a high q and would otherwise all enter Kabsch.
-  const bool wideBox = la > 12.0 && lb > 12.0 && lc > 12.0;
   // A round that relabels nothing leaves the next round the same input, so
   // the later rounds would relabel nothing either.
   bool changed = true;
@@ -2486,7 +2487,7 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
       double fy[12];
       double fz[12];
       changed = true;
-      if (!gatherTwelve(i, mine, bonds.get(), nbon.data(), wideBox, openFace, fx, fy, fz)) {
+      if (!gatherTwelve(i, mine, bonds.get(), nbon.data(), oneImage, openFace, fx, fy, fz)) {
         kind[i] = -1;
         continue;
       }
