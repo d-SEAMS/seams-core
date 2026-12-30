@@ -103,7 +103,7 @@ struct Study {
   int depthDisagreeN = 0;
   int depthAgreeN = 0;
   Kind kind = Kind::nucleus;
-  int axis = 2;
+  int axis = 2; //! long axis of a slab, -1 for a nucleus
   Profile solidPub;    //! cubic + hexagonal + interfacial
   Profile crystalPub;  //! cubic + hexagonal
   Profile solidOvi;
@@ -117,6 +117,13 @@ struct Study {
 //! The CHILL+ labels and the thickness profile are unchanged. The census
 //! throws std::runtime_error when the list of the neighbours within 8 A, which
 //! the CNA chooses from, cannot be built.
+//!
+//! The long axis is the one with the largest distance between its two faces,
+//! which with right angles is the longest edge. The frame is a slab when that
+//! distance is more than 1.3 times the longer one of the two shortest repeats
+//! in those faces. Its places count from the lower face along the normal. Any
+//! other frame is a nucleus, whose shells reach half the shortest repeat of the
+//! lattice; the last one also holds what is further away.
 [[nodiscard]] Study studyCloud(
     molSys::PointCloud<molSys::Point<double>, double> cloud, double cutoff = 3.5,
     double binWidth = 1.0, bool census = true);
@@ -200,7 +207,9 @@ struct WillardChandler {
 //! Instantaneous interface of Willard and Chandler, J. Phys. Chem. B 114,
 //! 1954 (2010). xi is their Gaussian width. The surface is the set of
 //! rays from the crystal center of mass on which the coarse density
-//! crosses the midpoint of the core and the outer liquid.
+//! crosses the midpoint of the core and the outer liquid. The rays have fixed
+//! directions, so a turned frame is sampled at other places. They reach half
+//! the shortest repeat of the lattice.
 [[nodiscard]] WillardChandler willardChandler(
     molSys::PointCloud<molSys::Point<double>, double> cloud, double xi = 2.4);
 

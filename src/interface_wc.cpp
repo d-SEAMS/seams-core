@@ -11,6 +11,7 @@
 #include <interface_order.hpp>
 
 #include <bop.hpp>
+#include <cell_axis.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
 #include <ozaki.hpp>
@@ -277,8 +278,7 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
   const double cx = origin.x - meanOf(offsets[0]);
   const double cy = origin.y - meanOf(offsets[1]);
   const double cz = origin.z - meanOf(offsets[2]);
-  const double rMax =
-      0.5 * std::min(cloud.box[0], std::min(cloud.box[1], cloud.box[2]));
+  const double rMax = 0.5 * seams::shortestRepeat(cloud);
   const double cut2 = (3.0 * xi) * (3.0 * xi);
   const int nTheta = 12;
   const int nPhi = 24;

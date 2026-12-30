@@ -19,11 +19,15 @@
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
+#include <utility>
 
 /** @file cell_axis.hpp
- *  @brief The way across a cell, for layers and planar fronts.
+ *  @brief The way across a cell, for layers and planar fronts, and the
+ *  shortest repeats of its lattice.
  *
  *  Of the planes across an axis only those that the other two edges span
  *  repeat with the cell. Layers are cut parallel to them, and a place along
@@ -31,6 +35,10 @@
  *  coordinate itself. In a tilted cell the normal of x or y leans, and the two
  *  faces are closer together than the bounds of the cell; z is always normal
  *  to its faces.
+ *
+ *  One lattice has many cells, and their edges differ. A size that decides
+ *  something is therefore taken from the shortest repeats, which are the same
+ *  in all of them.
  */
 
 namespace seams {
@@ -102,6 +110,65 @@ inline int widestAxis(const molSys::PointCloud<molSys::Point<double>, double> &c
   const double lengths[3] = {cellAxis(cloud, 0).length, cellAxis(cloud, 1).length,
                              cellAxis(cloud, 2).length};
   return nneigh::longestAxis(lengths);
+}
+
+/// How far the faces across @a axis reach: the longer one of their two shortest
+/// repeats. With right angles, and in a frame without a cell, that is the
+/// longer one of the other two edges.
+inline double faceRepeat(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
+                         int axis) {
+  const int across = axis == 0 || axis == 1 ? axis : 2;
+  const gen::FracBox cell = gen::makeFracBox(cloud);
+  if (!cell.triclinic || !cell.ok) {
+    double longest = 0.0;
+    for (int k = 0; k < 3; ++k) {
+      if (k != across && cloud.box.size() > static_cast<std::size_t>(k)) {
+        longest = std::max(longest, cloud.box[static_cast<std::size_t>(k)]);
+      }
+    }
+    return longest;
+  }
+  using Vector = std::array<double, 3>;
+  const auto dot = [](const Vector &p, const Vector &q) {
+    return p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+  };
+  const Vector rows[3] = {
+      {cell.lx, 0.0, 0.0}, {cell.xy, cell.ly, 0.0}, {cell.xz, cell.yz, cell.lz}};
+  Vector shorter = rows[across == 0 ? 1 : 0];
+  Vector longer = rows[across == 2 ? 1 : 2];
+  // Lagrange's reduction: the longer vector loses whole multiples of the
+  // shorter one until that makes it no shorter.
+  for (;;) {
+    if (dot(shorter, shorter) > dot(longer, longer)) {
+      std::swap(shorter, longer);
+    }
+    const double steps = std::round(dot(shorter, longer) / dot(shorter, shorter));
+    const Vector less = {longer[0] - steps * shorter[0], longer[1] - steps * shorter[1],
+                         longer[2] - steps * shorter[2]};
+    if (!(dot(less, less) < dot(longer, longer))) {
+      return std::sqrt(dot(longer, longer));
+    }
+    longer = less;
+  }
+}
+
+/// The shortest repeat of the lattice. With right angles, and in a frame
+/// without a cell, that is the shortest edge. A sphere of this diameter around
+/// an atom holds none of its images. Throws gen::mic::RangeError for a tilted
+/// cell that cannot be reduced.
+inline double
+shortestRepeat(const molSys::PointCloud<molSys::Point<double>, double> &cloud) {
+  const gen::FracBox cell = gen::makeFracBox(cloud);
+  if (!cell.triclinic || !cell.ok) {
+    return cloud.box.size() < 3 ? 0.0 : std::min(cloud.box[0], std::min(cloud.box[1], cloud.box[2]));
+  }
+  // The shortest vector of a lattice is one of the seven sums.
+  const auto reduced = gen::mic::obtuseSuperbasis({cell.lx, 0.0, 0.0}, {cell.xy, cell.ly, 0.0},
+                                                  {cell.xz, cell.yz, cell.lz});
+  if (!reduced.ok) {
+    return 2.0 * cell.halfMin;
+  }
+  return std::sqrt(2.0 * *std::min_element(reduced.halfN2, reduced.halfN2 + 7));
 }
 
 } // namespace seams
