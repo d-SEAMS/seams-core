@@ -190,6 +190,41 @@ TEST_CASE("the front layer keeps its hexagon and counts the missing neighbours",
   REQUIRE(layer.ringCensus[6] == 1);
 }
 
+TEST_CASE("without a cell pockets and front waters have no periodic image", "[brine]") {
+  auto cloud = emptyCloud(10, 10, 10);
+  std::vector<int> waters;
+  for (const double x : {0.5, 9.5}) {
+    waters.push_back(addPoint(cloud, x, 1, 1, 1));
+  }
+  for (const double x : {4.0, 5.0, 6.0}) {
+    waters.push_back(addPoint(cloud, x, 5, 5, 1));
+  }
+  waters.push_back(addPoint(cloud, 5, 8, 8, 1));
+  const int ion = addPoint(cloud, 9.5, 2, 1, 3);
+  const std::vector<bool> ice = {false, false, false, false, false, true, false};
+  site::FrontPair fronts;
+  fronts.found = true;
+  fronts.zEnter = fronts.zExit = 5;
+  // The first two waters are one apart through the boundary along x.
+  const std::vector<std::vector<double>> boxes = {{10, 10, 10}, {10, 10, 0}, {0, 10, 10}, {}};
+  for (std::size_t b = 0; b < boxes.size(); ++b) {
+    INFO("box " << b);
+    cloud.box = boxes[b];
+    cloud.boxLow.assign(cloud.box.size(), 0.0);
+    const auto census = site::brinePockets(cloud, ice, waters, {ion}, 1.5);
+    CHECK(census.reservoirWaters == 3);
+    CHECK(census.sizes == (b < 2 ? std::vector<int>{2} : std::vector<int>{1, 1}));
+    int held = 0;
+    for (const auto &pocket : census.pockets) {
+      held += pocket.nIons;
+    }
+    CHECK(held == 1);
+    const auto layer = site::frontLayer(cloud, waters, fronts, 1.0, 1.2, 6, 2);
+    CHECK(layer.waters == std::vector<int>{2, 3, 4});
+    CHECK(layer.coordination == std::vector<int>{0, 2, 1, 0, 0, 0, 0});
+  }
+}
+
 TEST_CASE("moving into ice is a trapping event", "[brine]") {
   site::IonEnvironment before;
   site::IonEnvironment after;

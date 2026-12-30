@@ -225,7 +225,8 @@ int seams_frame_neighbour_pairs(const seams_frame *frame);
  * donor and acceptor are frame indices. hydrogen is UINT32_MAX when
  * SEAMS_HBOND_EDGE_WITH_H is not requested. fields is the same bitmask as
  * seams_hbond_edges in seams.h. Any non-null output column needs cap rows.
- * n_out receives the edge count. */
+ * n_out receives the edge count. Hydrogens without molecule ids belong to
+ * the heavy atoms next to them, as in seams_hbonds of seams.h. */
 int seams_frame_hbond_edges(seams_frame *frame, double cutoff, int oxygen_type,
                             int hydrogen_type, double dist_cutoff,
                             double angle_cutoff, int fields, uint32_t *donor,
@@ -381,8 +382,8 @@ seams_frame *seams_frame_from_species(const double *xyz, int n,
 /** Heavy atoms, then a separate hydrogen cloud. Heavies occupy
  * [0, n_heavy). Hydrogens follow in the given order. A null id pointer
  * numbers that cloud from 1 across the frame. A null mol pointer copies
- * the atom id into molID. n_hydrogen may be 0. Returns NULL on failure.
- * @ingroup lang_frame */
+ * the atom id into molID, which names no molecule. n_hydrogen may be 0.
+ * Returns NULL on failure. @ingroup lang_frame */
 seams_frame *seams_frame_from_hydrogen_cloud(
     const double *heavy_xyz, int n_heavy, const int *heavy_types,
     const int *heavy_ids, const int *heavy_mols, const double *hydrogen_xyz,
@@ -412,7 +413,9 @@ int seams_frame_symmetry(seams_frame *frame, double shell_rmsd, int *labels);
 
 /** tau_90 of the H-H vectors between two frames. Writes quiet NaN when no
  * water rotates by 90 degrees. oxygen_type and hydrogen_type select the
- * molecule. Returns 1 when a frame is missing. */
+ * molecule. The atom ids tell which hydrogen is which, so each frame may
+ * list the atoms in its own order. Hydrogens without molecule ids belong to
+ * the oxygens next to them. Returns 1 when a frame is missing. */
 /** @ingroup lang_more */
 int seams_frames_jump_tau90(const seams_frame *first, const seams_frame *second,
                             double dt, int oxygen_type, int hydrogen_type,

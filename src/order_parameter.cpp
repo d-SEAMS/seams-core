@@ -14,6 +14,7 @@
 
 #include <order_parameter.hpp>
 #include <generic.hpp>
+#include <hydrogen_owner.hpp>
 #include <linkcell.hpp>
 #include <neighbours.hpp>
 #include <ozaki.hpp>
@@ -624,19 +625,15 @@ topoparam::rodgerF4(const molSys::PointCloud<molSys::Point<double>, double> &yCl
   if (yCloud.nop <= 0) {
     return out;
   }
-  std::unordered_map<int, std::vector<int>> hydrogens;
-  for (int i = 0; i < yCloud.nop; i++) {
-    if (yCloud.pts[static_cast<std::size_t>(i)].type == hydrogenType) {
-      hydrogens[yCloud.pts[static_cast<std::size_t>(i)].molID].push_back(i);
-    }
-  }
+  const auto [molecule, hydrogens] =
+      bond::hydrogensByMolecule(yCloud, oxygenType, hydrogenType);
   for (int i = 0; i < yCloud.nop; i++) {
     const auto &pi = yCloud.pts[static_cast<std::size_t>(i)];
     if (pi.type != oxygenType) {
       continue;
     }
-    const auto hit = hydrogens.find(pi.molID);
-    if (hit == hydrogens.end() || hit->second.empty()) {
+    const auto hit = hydrogens.find(molecule[static_cast<std::size_t>(i)]);
+    if (hit == hydrogens.end()) {
       continue;
     }
     if (static_cast<std::size_t>(i) >= nList.size() ||
@@ -662,8 +659,8 @@ topoparam::rodgerF4(const molSys::PointCloud<molSys::Point<double>, double> &yCl
       if (pj.type != oxygenType) {
         continue;
       }
-      const auto hjt = hydrogens.find(pj.molID);
-      if (hjt == hydrogens.end() || hjt->second.empty()) {
+      const auto hjt = hydrogens.find(molecule[static_cast<std::size_t>(j)]);
+      if (hjt == hydrogens.end()) {
         continue;
       }
       const int h1 = outerHydrogen(yCloud, hit->second, j);
@@ -716,33 +713,37 @@ double topoparam::meanFinite(const std::vector<double> &values) {
 
 namespace {
 
-std::unordered_map<int, std::array<double, 3>>
+// The unit vector between two hydrogens of a water, and the atom IDs of these
+// two, the lower one first.
+struct HydrogenAxis {
+  std::array<int, 2> atoms;
+  std::array<double, 3> along;
+};
+
+std::unordered_map<int, HydrogenAxis>
 hhAxes(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
        int oxygenType, int hydrogenType) {
-  std::unordered_map<int, std::vector<int>> hs;
-  std::unordered_map<int, std::array<double, 3>> out;
+  const auto [molecule, hydrogens] =
+      bond::hydrogensByMolecule(cloud, oxygenType, hydrogenType);
+  const auto id = [&](int i) { return cloud.pts[static_cast<std::size_t>(i)].atomID; };
+  std::unordered_map<int, HydrogenAxis> out;
   for (int i = 0; i < cloud.nop; i++) {
-    if (cloud.pts[static_cast<std::size_t>(i)].type != hydrogenType) {
+    if (cloud.pts[static_cast<std::size_t>(i)].type != oxygenType) {
       continue;
     }
-    hs[cloud.pts[static_cast<std::size_t>(i)].molID].push_back(i);
-  }
-  for (const auto &p : cloud.pts) {
-    if (p.type != oxygenType) {
+    const int number = molecule[static_cast<std::size_t>(i)];
+    const auto it = hydrogens.find(number);
+    if (it == hydrogens.end() || it->second.size() < 2) {
       continue;
     }
-    const auto it = hs.find(p.molID);
-    if (it == hs.end() || it->second.size() < 2) {
-      continue;
-    }
-    const auto dr = gen::relDist(cloud, it->second[0], it->second[1]);
-    std::array<double, 3> v = {dr[0], dr[1], dr[2]};
-    const double n =
-        std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    const int first = it->second[0];
+    const int second = it->second[1];
+    const auto dr = gen::relDist(cloud, first, second);
+    const double n = std::sqrt(norm2(dr));
     if (n <= 0.0) {
       continue;
     }
-    out[p.molID] = {v[0] / n, v[1] / n, v[2] / n};
+    out[number] = {{id(first), id(second)}, {dr[0] / n, dr[1] / n, dr[2] / n}};
   }
   return out;
 }
@@ -760,13 +761,11 @@ double topoparam::jumpRotorTau90(
   const auto a1 = hhAxes(frame1, oxygenType, hydrogenType);
   for (const auto &kv : a0) {
     const auto it = a1.find(kv.first);
-    if (it == a1.end()) {
+    // A water that took another hydrogen has a different pair, and no angle.
+    if (it == a1.end() || it->second.atoms != kv.second.atoms) {
       continue;
     }
-    const double dot = kv.second[0] * it->second[0] +
-                       kv.second[1] * it->second[1] +
-                       kv.second[2] * it->second[2];
-    if (dot <= 0.0) {
+    if (dot3(kv.second.along, it->second.along) <= 0.0) {
       return dt;
     }
   }

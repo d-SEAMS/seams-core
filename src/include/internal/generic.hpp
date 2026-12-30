@@ -446,6 +446,10 @@ inline double euclideanDistSq(const CellFrame &f, int i, int j) {
 // seams_frame_rdf2d), and, for a box that is not a positive cell,
 // periodicDistSq and relDistFromPoint.
 //
+// A box without three positive edges is no lattice. An untilted one still
+// repeats along each edge that it has, a tilted one along none, and the
+// displacement along an axis that does not repeat is the plain difference.
+//
 // A positive three-length box is orthorhombic and wraps each axis. A box
 // with fewer than six values does not read tilt slots. Inside the Smith
 // ball the fractional wrap is the minimum image. Outside it the wrap, or the
@@ -489,22 +493,16 @@ inline std::array<double, 3> triclinicMinImage(
     const std::array<double, 3> raw = {xi - xj, yi - yj, zi - zj};
     return refineEuclidean(b.lx, b.ly, b.lz, b.xy, b.xz, b.yz, raw, dr);
   }
+  std::array<double, 3> plain = {xi - xj, yi - yj, zi - zj};
   if (yCloud.box.size() < 6) {
-    std::array<double, 3> raw = {xi - xj, yi - yj, zi - zj};
-    const double len[3] = {yCloud.box.size() > 0 ? yCloud.box[0] : 0.0,
-                           yCloud.box.size() > 1 ? yCloud.box[1] : 0.0,
-                           yCloud.box.size() > 2 ? yCloud.box[2] : 0.0};
-    for (int k = 0; k < 3; ++k) {
-      if (!(len[k] > 0.0)) {
-        continue;
+    for (std::size_t k = 0; k < plain.size() && k < yCloud.box.size(); ++k) {
+      const double len = yCloud.box[k];
+      if (len > 0.0) {
+        plain[k] -= len * std::floor(plain[k] / len + 0.5);
       }
-      raw[static_cast<std::size_t>(k)] -=
-          len[k] * std::floor(raw[static_cast<std::size_t>(k)] / len[k] + 0.5);
     }
-    return raw;
   }
-  // A tilted box that is not a positive cell.
-  return fracDelta(b, xi, yi, zi, xj, yj, zj);
+  return plain;
 }
 
 // Generic function for getting the unwrapped distance
@@ -536,24 +534,8 @@ periodicDistSq(const FracBox &b,
     const auto euc = refineEuclidean(b.lx, b.ly, b.lz, b.xy, b.xz, b.yz, raw, wrapped);
     return euc[0] * euc[0] + euc[1] * euc[1] + euc[2] * euc[2];
   }
-  if (yCloud.box.size() >= 6) {
-    const auto dr =
-        triclinicMinImage(yCloud, atom.x, atom.y, atom.z, pj.x, pj.y, pj.z);
-    return dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
-  }
-  std::array<double, 3> dr;
-  double r2 = 0.0;
-  dr[0] = std::fabs(atom.x - pj.x);
-  dr[1] = std::fabs(atom.y - pj.y);
-  dr[2] = std::fabs(atom.z - pj.z);
-  for (int k = 0; k < 3; k++) {
-    dr[static_cast<std::size_t>(k)] -=
-        yCloud.box[static_cast<std::size_t>(k)] *
-        std::round(dr[static_cast<std::size_t>(k)] /
-                   yCloud.box[static_cast<std::size_t>(k)]);
-    r2 += dr[static_cast<std::size_t>(k)] * dr[static_cast<std::size_t>(k)];
-  }
-  return r2;
+  const auto dr = triclinicMinImage(yCloud, atom.x, atom.y, atom.z, pj.x, pj.y, pj.z);
+  return dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
 }
 
 inline double
@@ -641,8 +623,8 @@ inline std::array<double, 3> relDistFromPoint(
     const FracBox &b,
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int iatom,
     double xj, double yj, double zj) {
+  const auto &atom = yCloud.pts[static_cast<std::size_t>(iatom)];
   if (b.ok) {
-    const auto &atom = yCloud.pts[static_cast<std::size_t>(iatom)];
     const auto dr = fracDelta(b, atom.x, atom.y, atom.z, xj, yj, zj);
     const double r2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
     const double span = std::max({std::fabs(atom.x), std::fabs(atom.y), std::fabs(atom.z),
@@ -653,22 +635,7 @@ inline std::array<double, 3> relDistFromPoint(
     const std::array<double, 3> raw = {atom.x - xj, atom.y - yj, atom.z - zj};
     return refineEuclidean(b.lx, b.ly, b.lz, b.xy, b.xz, b.yz, raw, dr);
   }
-  if (yCloud.box.size() >= 6) {
-    return triclinicMinImage(yCloud, yCloud.pts[static_cast<std::size_t>(iatom)].x, yCloud.pts[static_cast<std::size_t>(iatom)].y,
-                             yCloud.pts[static_cast<std::size_t>(iatom)].z, xj, yj, zj);
-  }
-
-  std::array<double, 3> dr = {yCloud.pts[static_cast<std::size_t>(iatom)].x - xj, yCloud.pts[static_cast<std::size_t>(iatom)].y - yj,
-                              yCloud.pts[static_cast<std::size_t>(iatom)].z - zj};
-  for (int k = 0; k < 3; k++) {
-    if (dr[static_cast<std::size_t>(k)] < -yCloud.box[static_cast<std::size_t>(k)] * 0.5) {
-      dr[static_cast<std::size_t>(k)] += yCloud.box[static_cast<std::size_t>(k)];
-    }
-    if (dr[static_cast<std::size_t>(k)] >= yCloud.box[static_cast<std::size_t>(k)] * 0.5) {
-      dr[static_cast<std::size_t>(k)] -= yCloud.box[static_cast<std::size_t>(k)];
-    }
-  }
-  return dr;
+  return triclinicMinImage(yCloud, atom.x, atom.y, atom.z, xj, yj, zj);
 }
 
 inline std::array<double, 3> relDistFromPoint(

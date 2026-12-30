@@ -603,30 +603,99 @@ int main(int argc, char **argv) {
     const int mix_types[6] = {2, 1, 1, 3, 1, 1};
     const int mix_mols[6] = {1, 1, 1, 2, 2, 2};
     const int mix_ids[6] = {1, 2, 3, 4, 5, 6};
-    seams_frame *mix_heavy =
-        seams_frame_from_species(mix_xyz, 6, mix_box, mix_types, mix_ids, mix_mols);
-    if (mix_heavy == nullptr) {
-      return fail("mixed heavy frame");
-    }
-    int mix_n = -1;
-    if (seams_frame_hbond_edges(mix_heavy, 3.5, 0, 1, 2.42, 30.0, 3, nullptr, nullptr, nullptr,
-                                nullptr, nullptr, 0, &mix_n) != 0) {
+    const int *const with_mols = mix_mols;
+    const int *const without_mols = nullptr;
+    for (const int *mols : {with_mols, without_mols}) {
+      seams_frame *mix_heavy =
+          seams_frame_from_species(mix_xyz, 6, mix_box, mix_types, mix_ids, mols);
+      if (mix_heavy == nullptr) {
+        return fail("mixed heavy frame");
+      }
+      int mix_n = -1;
+      if (seams_frame_hbond_edges(mix_heavy, 3.5, 0, 1, 2.42, 30.0, 3, nullptr, nullptr, nullptr,
+                                  nullptr, nullptr, 0, &mix_n) != 0) {
+        seams_frame_free(mix_heavy);
+        return fail("mixed heavy hbond query");
+      }
+      if (mix_n != 1) {
+        seams_frame_free(mix_heavy);
+        return fail("mixed heavy hbond count");
+      }
+      uint32_t md = 0, ma = 0, mh_idx = 0;
+      double mda = 0.0, mang = 0.0;
+      if (seams_frame_hbond_edges(mix_heavy, 3.5, 0, 1, 2.42, 30.0, 3, &md, &ma, &mh_idx, &mda,
+                                  &mang, 1, &mix_n) != 0 ||
+          md != 0 || ma != 3 || mh_idx != 1) {
+        seams_frame_free(mix_heavy);
+        return fail("mixed heavy hbond edge indices");
+      }
       seams_frame_free(mix_heavy);
-      return fail("mixed heavy hbond query");
     }
-    if (mix_n != 1) {
-      seams_frame_free(mix_heavy);
-      return fail("mixed heavy hbond count");
+  }
+
+  // The same trajectory without its column of molecules has the same bonds.
+  {
+    const auto bare = dseams_test::freshDir() / "bare.lammpstrj";
+    {
+      std::ifstream whole(tip4p);
+      std::ofstream copy(bare);
+      bool atoms = false;
+      for (std::string line; std::getline(whole, line);) {
+        if (atoms) {
+          const auto first = line.find(' ');
+          line.erase(first, line.find(' ', first + 1) - first);
+        } else if (line.rfind("ITEM: ATOMS", 0) == 0) {
+          line.erase(line.find("mol "), 4);
+          atoms = true;
+        }
+        copy << line << "\n";
+      }
     }
-    uint32_t md = 0, ma = 0, mh_idx = 0;
-    double mda = 0.0, mang = 0.0;
-    if (seams_frame_hbond_edges(mix_heavy, 3.5, 0, 1, 2.42, 30.0, 3, &md, &ma, &mh_idx, &mda,
-                                &mang, 1, &mix_n) != 0 ||
-        md != 0 || ma != 3 || mh_idx != 1) {
-      seams_frame_free(mix_heavy);
-      return fail("mixed heavy hbond edge indices");
+    seams_frame *every = seams_frame_read(bare.string().c_str(), 1, -1);
+    int edges = -1;
+    const bool counted =
+        every != nullptr && seams_frame_hbond_edges(every, 3.5, 2, 1, 2.42, 30.0, 0, nullptr,
+                                                    nullptr, nullptr, nullptr, nullptr, 0,
+                                                    &edges) == 0;
+    seams_frame_free(every);
+    if (!counted || edges != hb_n || edges != 460) {
+      return fail("hbond edges without molecules");
     }
-    seams_frame_free(mix_heavy);
+    seams_frame *oxygens = seams_frame_read(bare.string().c_str(), 1, 2);
+    int with_mol[9] = {};
+    int without_mol[9] = {};
+    const bool ringed = oxygens != nullptr &&
+                        seams_frame_rings(tip, 3.5, 2, "hbond", 8, with_mol, 9) == 0 &&
+                        seams_frame_rings(oxygens, 3.5, 2, "hbond", 8, without_mol, 9) == 0;
+    seams_frame_free(oxygens);
+    if (!ringed || with_mol[6] == 0 ||
+        std::memcmp(with_mol, without_mol, sizeof with_mol) != 0) {
+      return fail("hbond rings without molecules");
+    }
+  }
+
+  // A water that turns by half a circle jumps. The same atoms listed in another
+  // order do not, and neither answer needs molecule ids.
+  {
+    const double water[9] = {5.0, 5.0, 5.0, 5.76, 5.59, 5.0, 4.24, 5.59, 5.0};
+    const double swapped[9] = {5.0, 5.0, 5.0, 4.24, 5.59, 5.0, 5.76, 5.59, 5.0};
+    const double cell[9] = {0.0, 0.0, 0.0, 20.0, 20.0, 20.0, 0.0, 0.0, 0.0};
+    const int kinds[3] = {1, 2, 2};
+    const int rising[3] = {1, 2, 3};
+    const int falling[3] = {1, 3, 2};
+    seams_frame *first = seams_frame_from_species(water, 3, cell, kinds, rising, nullptr);
+    seams_frame *turned = seams_frame_from_species(swapped, 3, cell, kinds, rising, nullptr);
+    seams_frame *listed = seams_frame_from_species(swapped, 3, cell, kinds, falling, nullptr);
+    double jumped = 0.0;
+    double still = 0.0;
+    const bool read = seams_frames_jump_tau90(first, turned, 2.0, 1, 2, &jumped) == 0 &&
+                      seams_frames_jump_tau90(first, listed, 2.0, 1, 2, &still) == 0;
+    seams_frame_free(first);
+    seams_frame_free(turned);
+    seams_frame_free(listed);
+    if (!read || jumped != 2.0 || !std::isnan(still)) {
+      return fail("jump of a water without molecules");
+    }
   }
 
   int types4[4] = {2, 2, 1, 1};

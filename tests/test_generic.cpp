@@ -80,6 +80,44 @@ TEST_CASE("periodicDist wraps unfolded coordinates more than a box apart",
   REQUIRE_THAT(dr[1], Catch::Matchers::WithinAbs(0.0, 1e-12));
 }
 
+TEST_CASE("an axis without a positive edge has no periodic image", "[generic]") {
+  // Twelve apart along x, three along y and four along z.
+  auto cloud = makeTwoAtomCloud(1.0, 1.0, 1.0, 13.0, 4.0, 5.0);
+  struct Cell {
+    std::vector<double> box;
+    std::array<double, 3> want;
+  };
+  const std::vector<Cell> cells = {
+      {{}, {-12.0, -3.0, -4.0}},
+      {{10.0, 10.0, 0.0}, {-2.0, -3.0, -4.0}},
+      {{0.0, 10.0, 6.0}, {-12.0, -3.0, 2.0}},
+      // A lattice needs three edges, so a tilted box with one missing has none.
+      {{15.0, 10.0, 0.0, 5.0, 0.0, 0.0}, {-12.0, -3.0, -4.0}},
+      {{15.0, 0.0, 10.0, 5.0, 0.0, 0.0}, {-12.0, -3.0, -4.0}},
+  };
+  for (std::size_t c = 0; c < cells.size(); ++c) {
+    INFO("cell " << c);
+    const auto &want = cells[c].want;
+    cloud.box = cells[c].box;
+    cloud.boxLow = cloud.box.empty() ? std::vector<double>{} : std::vector<double>{0.0, 0.0, 0.0};
+    const auto &second = cloud.pts[1];
+    const auto image =
+        gen::triclinicMinImage(cloud, 1.0, 1.0, 1.0, second.x, second.y, second.z);
+    const auto fromPoint = gen::relDistFromPoint(cloud, 0, second.x, second.y, second.z);
+    for (std::size_t k = 0; k < 3; ++k) {
+      INFO("axis " << k);
+      CHECK_THAT(image[k], Catch::Matchers::WithinAbs(want[k], 1e-12));
+      CHECK_THAT(fromPoint[k], Catch::Matchers::WithinAbs(want[k], 1e-12));
+    }
+    const double wantSq = want[0] * want[0] + want[1] * want[1] + want[2] * want[2];
+    CHECK_THAT(gen::periodicDistSq(cloud, 0, 1), Catch::Matchers::WithinAbs(wantSq, 1e-12));
+    const int other = 1;
+    double batch = -1.0;
+    gen::batchPeriodicDistSq(cloud, 0, &other, 1, &batch);
+    CHECK_THAT(batch, Catch::Matchers::WithinAbs(wantSq, 1e-12));
+  }
+}
+
 // -- distance tests (no PBC) --
 
 TEST_CASE("distance without PBC", "[generic]") {

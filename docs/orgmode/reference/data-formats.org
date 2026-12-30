@@ -32,7 +32,9 @@ Python frame is documented on [[file:python-frame.org][Python Frame]].
 ~Point::atomID~ is the file id when the format has one, else
 1-based file order. ~Point::molID~ is ~mol~ when present, else
 ~atomID~. chemfiles prefers a numeric ~mol~ property, then the
-residue id, then ~atomID~.
+residue id, then ~atomID~. An atom whose ~molID~ is its ~atomID~ names
+no molecule. [[file:../explanation/hydrogen-bonds.org][Hydrogen bonds]] and F4
+then follow the places of the atoms.
 
 A symbol that parses as a number is XYZ type 1. Si then N is type 1
 then type 2. A frame with no element names and no atomic numbers
@@ -317,8 +319,11 @@ must be zero within tolerance. A bad value throws
 Without ~Lattice=~, the comment contributes no cell. The box is the
 axis-aligned span of the coordinates and ~boxLow~ is the minimum.
 One atom and no lattice is stored as a 10 Å cube from that point.
-That span is not a periodic cell. Analyses that need the simulation
-cell should use a LAMMPS dump or a ~Lattice=~ line.
+An analysis takes that span for a periodic cell, which it is not: atoms
+at opposite ends of the frame become neighbours. ~seams~ says so on
+standard error. Give the simulation cell in a ~Lattice=~ line, or use
+a LAMMPS dump. The span of atoms in one plane has an edge of zero, and no
+atom of such a frame has a neighbour.
 
 Each data line is ~symbol x y z~, or three numbers and no symbol.
 ~atomID~ and ~molID~ are the 1-based line order. The reader stops at
@@ -350,8 +355,9 @@ in place of 0.
 
 An orthogonal cell is stored as its three lengths with ~boxLow~ at
 the origin. A tilted cell is the dump box (spans, then ~xy xz yz~)
-with ~boxLow~ shifted for a negative tilt. An infinite cell clears
-~box~ and ~boxLow~. ~atomID~ is the 1-based index in the file,
+with ~boxLow~ shifted for a negative tilt. An infinite cell, such as that
+of a PDB file without ~CRYST1~, clears ~box~ and ~boxLow~, and no atom of
+the frame has a neighbour. ~atomID~ is the 1-based index in the file,
 including atoms the type filter dropped.
 
 In ~sinp::readChemfiles~ a step past the last frame, a chemfiles error

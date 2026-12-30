@@ -117,6 +117,30 @@ TEST_CASE("ions do not count in each other's shells and the periodic image is se
   REQUIRE(env.state[0] == site::IonState::ice);
 }
 
+TEST_CASE("without a cell an ion has the waters around it and no periodic image", "[ions]") {
+  // The corner ion has three waters beside it and three more through the
+  // boundary, one of them the ice atom 18. The ion in the middle has six
+  // waters in either case, one of them the ice atom 4.
+  auto cloud = lattice({0, 13});
+  std::vector<bool> ice(static_cast<std::size_t>(cloud.nop), false);
+  ice[4] = true;
+  ice[18] = true;
+  const std::vector<std::vector<int>> rows(static_cast<std::size_t>(cloud.nop));
+  const auto shells = [&] { return site::ionEnvironment(cloud, ice, {0, 13}, 1, 3.5).shell; };
+  const auto clusters = [&] {
+    return site::iceClusterIonCensus(cloud, ice, rows, {0, 13}, 3.5).clusterOfIon;
+  };
+  REQUIRE(shells() == std::vector<int>{6, 6});
+  REQUIRE(clusters() == std::vector<int>{1, 0});
+  cloud.box = {9.0, 9.0, 0.0};
+  CHECK(shells() == std::vector<int>{5, 6});
+  CHECK(clusters() == std::vector<int>{1, 0});
+  cloud.box.clear();
+  cloud.boxLow.clear();
+  CHECK(shells() == std::vector<int>{3, 6});
+  CHECK(clusters() == std::vector<int>{-1, 0});
+}
+
 TEST_CASE("waterType zero accepts every non-ion atom", "[ions]") {
   auto cloud = lattice({13});
   cloud.pts[4].type = 2;  // a second water species in the shell

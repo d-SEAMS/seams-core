@@ -64,6 +64,11 @@
  * defaults so a water donor-H set stays comparable; other chemistries pass
  * their own cutoffs. They are not an ionic-liquid default.
  *
+ * A hydrogen belongs to the heavy atom that shares its molID. An atom whose
+ * molID is 0 or its own atomID names no molecule, as after reading a file
+ * without them. Where no hydrogen names one, each belongs to the nearest atom
+ * within 1.6 Angstrom that is no charge site.
+ *
  * ### Changelog ###
  *
  * - Amrita Goswami [amrita16thaug646@gmail.com]; date modified: Nov 13, 2019
@@ -106,7 +111,8 @@ bool donatedHydrogenBond(
     double distCutoff = 2.42, double angleCutoff = 30.0);
 
 //! Hydrogen-bond network from an explicit donor-H set. donorHs are hCloud
-//! indices; each is paired with the heavy atom that shares its molID.
+//! indices; each is paired with the heavy atom that shares its molID, or by
+//! its place when none of the set names a molecule.
 //! Water callers build donorHs from hAtomMolList (two H per molecule).
 std::vector<std::vector<int>> populateHbondsFromDonors(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
@@ -132,15 +138,21 @@ struct DirectedHydrogenBond {
 //! Directed donor-hydrogen-acceptor edges on one cloud.
 //!
 //! Atoms whose type equals hydrogenType are hydrogens. Every other atom is
-//! a heavy atom. Each hydrogen is given to the nearest heavy atom of a
-//! donor type that shares its molID; the lower index wins an equal
-//! distance. A hydrogen with no such heavy atom donates nothing. An edge is
+//! a heavy atom. Each hydrogen belongs to the nearest heavy atom that
+//! shares its molID, the lower index at an equal distance, and donates only
+//! when that atom has a donor type. Where no hydrogen names a molecule, the
+//! nearest atom within 1.6 Angstrom takes that place. A charge site takes no
+//! hydrogen: an atom of another type that is less than half as far from the
+//! donor as from the hydrogen, like the massless site of a four-site water,
+//! or less than a quarter as far from the hydrogen as the donor is. Sites
+//! count while the donor is within distCutoff of the hydrogen. An edge is
 //! kept when the acceptor-hydrogen minimum image is strictly shorter than
 //! distCutoff and the acceptor-first angle is less than or equal to
 //! angleCutoff. The neighbour list keeps a donor-acceptor pair only when
 //! its minimum image is strictly shorter than pairCutoff. excludeSameMol
 //! drops a pair that shares a molID. An empty donor or acceptor type list
-//! returns no edges. Results are sorted by donor, hydrogen, acceptor.
+//! and a cloud without a cell return no edges. Results are sorted by donor,
+//! hydrogen, acceptor.
 std::vector<DirectedHydrogenBond> directedHydrogenBonds(
     const molSys::PointCloud<molSys::Point<double>, double> &cloud,
     double pairCutoff, double distCutoff, double angleCutoff,

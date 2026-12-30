@@ -14,6 +14,7 @@
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <generic.hpp>
+#include <hydrogen_owner.hpp>
 #include <kept_files.hpp>
 #include <neighbours.hpp>
 #include <order_parameter.hpp>
@@ -33,6 +34,7 @@
 #include <tum_offload.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -239,6 +241,28 @@ Cloud guessedOxygens(const std::string &path, const Cloud &cloud) {
   return oxygens;
 }
 
+//! The hydrogens of the frame that the oxygens are from. Where they name no
+//! molecule, both clouds take the numbers of bond::moleculesByPlace. Those need
+//! every atom of the frame, as a hydrogen beside an oxygen can lie on an atom
+//! of another type.
+Cloud hydrogensOf(const std::string &path, Cloud &oxygens, int oxygenType,
+                  int hydrogenType, const sinp::ChemfilesLoadOptions &options) {
+  Cloud hydrogens = load(path, oxygens.currentFrame, hydrogenType, options);
+  if (hydrogens.nop == 0 || oxygenType == hydrogenType ||
+      std::any_of(hydrogens.pts.begin(), hydrogens.pts.end(), bond::namesMolecule)) {
+    return hydrogens;
+  }
+  auto frame = bond::hydrogenFrame(load(path, oxygens.currentFrame, -1, options),
+                                   oxygenType, hydrogenType);
+  for (auto &atom : oxygens.pts) {
+    const auto found = frame.oxygens.idIndexMap.find(atom.atomID);
+    if (found != frame.oxygens.idIndexMap.end()) {
+      atom.molID = frame.oxygens.pts[static_cast<std::size_t>(found->second)].molID;
+    }
+  }
+  return std::move(frame.hydrogens);
+}
+
 std::string_view trimView(std::string_view s) {
   const auto first = s.find_first_not_of(" \t");
   if (first == std::string_view::npos) {
@@ -413,6 +437,42 @@ long long firstWithoutResult(const FrameResults &results, int first) {
 //! What --strict-input says about a frame without atoms.
 std::string noAtoms(int frame) {
   return "input frame " + std::to_string(frame) + " contains no atoms\n";
+}
+
+//! Whether the box of a frame is the extent of its atoms.
+bool boxIsExtent(const Cloud &cloud) {
+  auto low = std::array{cloud.pts.front().x, cloud.pts.front().y, cloud.pts.front().z};
+  auto high = low;
+  for (const auto &atom : cloud.pts) {
+    const auto place = std::array{atom.x, atom.y, atom.z};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      low[axis] = std::min(low[axis], place[axis]);
+      high[axis] = std::max(high[axis], place[axis]);
+    }
+  }
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    if (cloud.boxLow[axis] != low[axis] || cloud.box[axis] != high[axis] - low[axis]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+//! What a command says about the cell of a frame that it analyses: nothing for
+//! a frame with a cell. Without one no atom has a neighbour, and the zeros that
+//! follow read like a result. readXYZ takes the extent of the atoms where a file
+//! names no lattice, so atoms at opposite ends of the frame are neighbours.
+std::string cellRemark(const std::string &path, const Cloud &cloud) {
+  const std::string frame =
+      "frame " + std::to_string(cloud.currentFrame) + " of " + path;
+  if (!gen::makeFracBox(cloud).ok) {
+    return frame + " has no periodic cell, which neighbour lists and densities need";
+  }
+  if (frameSource(path) == FrameSource::xyz && boxIsExtent(cloud)) {
+    return "the box of " + frame +
+           " is the extent of its atoms, and the analysis takes it for a periodic cell";
+  }
+  return {};
 }
 
 #ifdef SEAMS_HAS_MPI
@@ -2969,6 +3029,13 @@ int main(int argc, char *argv[]) {
       os << noAtoms(cloud.currentFrame);
       return 2;
     }
+    if (cmd != "read" && cloud.nop > 0) {
+      const std::string remark = cellRemark(file, cloud);
+      if (!remark.empty()) {
+        // One write, as a range runs frames in several threads.
+        std::cerr << colorizer.warning(remark) + "\n";
+      }
+    }
     const bool scoring = scoringCommand(cmd);
     // The types that bond in this frame. A selection of molecules replaces
     // them, and a range calls this function from several threads.
@@ -3137,7 +3204,7 @@ int main(int argc, char *argv[]) {
                                       std::to_string(htype) +
                                       "; pass --type and --htype");
         }
-        hCloud = load(file, cloud.currentFrame, htype, loadOptions);
+        hCloud = hydrogensOf(file, cloud, typeOf(cloud, typeI), htype, loadOptions);
       } catch (...) {
         std::cerr << colorizer.error(exceptionText()) << "\n";
         return 2;

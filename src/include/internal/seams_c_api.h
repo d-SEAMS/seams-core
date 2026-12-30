@@ -74,6 +74,10 @@ int seams_symmetry_classify_gates(const double *xyz, int n, const double *lattic
  * with mol_mode 0 and oxygen_type 0 is an error. Labels of atoms that
  * are not water oxygens are unclassified (6). ion_ice, ion_liquid and
  * ion_front may be NULL. ion_front is the nearest ice oxygen, or -1.
+ * ion_ice and ion_liquid count the atoms outside the molecules of these
+ * oxygens, by the label of the nearest oxygen. With mols NULL every atom
+ * is a molecule of its own and a hydrogen counts as an ion, so pass mols
+ * for water with hydrogens.
  * seams_c_error() is the message after a non-zero return.
  * On a single-species cloud the labels match seams_chill_plus_graph_lammps. */
 int seams_chill_plus_species(const double *xyz, int n, const double *box9,

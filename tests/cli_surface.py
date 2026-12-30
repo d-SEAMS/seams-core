@@ -169,6 +169,23 @@ def _write_bonded_waters(path):
         handle.write("\n".join(rows) + "\n")
 
 
+def _write_example(path, molecules):
+    # Two equal frames of the example trajectory, with or without its column of
+    # molecules.
+    with open("input/traj/exampleTraj.lammpstrj", encoding="ascii") as handle:
+        lines = handle.read().splitlines()
+    column = lines[8].split().index("mol") - 2
+    rows = lines[:8]
+    rows.append(lines[8] if molecules else lines[8].replace(" mol", ""))
+    for line in lines[9:]:
+        words = line.split()
+        if not molecules:
+            del words[column]
+        rows.append(" ".join(words))
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(rows + rows) + "\n")
+
+
 def _write_chains(path, ids):
     # A chain of three atoms across the edge of the cell, a pair and a single
     # atom. Neighbours are 3 Angstrom apart.
@@ -211,6 +228,30 @@ def _write_mixed_waters(path):
     return len(frames)
 
 
+def _write_pdb_ion(path):
+    # A potassium ion with two of three waters beside it. The file has no cell.
+    places = (("K", 5.0, 5.0, 5.0), ("O", 7.4, 5.0, 5.0), ("O", 5.0, 2.6, 5.0),
+              ("O", 5.0, 5.0, 14.0))
+    with open(path, "w", encoding="ascii") as handle:
+        for number, (element, *place) in enumerate(places, start=1):
+            x, y, z = place
+            handle.write(
+                f"ATOM  {number:5d} {element:<4s} SOL  {number:4d}    {x:8.3f}{y:8.3f}{z:8.3f}"
+                f"  1.00  0.00          {element:>2s}\n")
+        handle.write("END\n")
+
+
+def _write_sheets(path, heights):
+    # One frame of two atoms for each height of the cell. Zero is no cell.
+    rows = []
+    for step, height in enumerate(heights):
+        rows += ["ITEM: TIMESTEP", str(step), "ITEM: NUMBER OF ATOMS", "2",
+                 "ITEM: BOX BOUNDS pp pp pp", "0 20", "0 20", f"0 {height}",
+                 "ITEM: ATOMS id type x y z", "1 1 5 5 0", "2 1 8 5 0"]
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(rows) + "\n")
+
+
 def _write_ions(path):
     with open(path, "w", encoding="ascii") as handle:
         handle.write(
@@ -220,6 +261,15 @@ def _write_ions(path):
             "1 1 0.0 0.0 0.0\n"
             "2 2 2.0 0.0 0.0\n"
         )
+
+
+# Every command that analyses a frame, with the options that it cannot do without.
+_ANALYSES = (
+    ["chill"], ["chill-plus"], ["ovito-chill+"], ["symmetry"], ["cages"], ["rings"], ["prisms"],
+    ["cluster"], ["fingerprint"], ["steinhardt"], ["rdf"], ["cn"], ["density-z"],
+    ["ions", "--ion-types", "2"], ["f4", "--htype", "2"], ["hbonds", "--htype", "2"],
+    ["pairs", "--site", "1=cationHead,2=anion"], ["domains", "--site", "1=polar,2=apolar"],
+)
 
 
 def surface(work):
@@ -310,6 +360,39 @@ def surface(work):
                 "types of a bond " + " ".join(args) + " " + str(got.returncode) + "\n"
                 + got.stdout + got.stderr)
             return 1
+    # The atoms of a dump have the same bonds and the same F4 with and without a
+    # column of molecules, alone and in a range.
+    copies = [os.path.join(work, name) for name in ("labelled.lammpstrj", "bare.lammpstrj")]
+    for path, column in zip(copies, (True, False)):
+        _write_example(path, column)
+    asked = (["hbonds"], "nop 250 hbonds 460\n"), (["hbonds", "--donors"],
+             "nop 250 hbonds 460\n"), (["f4"], "nop 750 f4 ")
+    for span in (["--frame", "2"], both):
+        for (command, *flags), wanted in asked:
+            labelled, bare = (
+                run(seams, [*span, command, path, "--type", "2", "--htype", "1", *flags])
+                for path in copies)
+            if (labelled.returncode != 0 or bare.returncode != 0
+                    or wanted not in _plain(labelled.stdout) or "nan" in labelled.stdout
+                    or bare.stdout != labelled.stdout):
+                sys.stderr.write(
+                    "without molecules " + " ".join([*span, command, *flags]) + "\n"
+                    + labelled.stdout + labelled.stderr + bare.stdout + bare.stderr)
+                return 1
+    # The hydrogen is 1.06 from an atom of type 3 and 1.5 from an oxygen, which
+    # does not hold it.
+    beside = os.path.join(work, "beside.lammpstrj")
+    with open(beside, "w", encoding="ascii") as handle:
+        handle.write(
+            "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n4\n"
+            "ITEM: BOX BOUNDS pp pp pp\n0 20\n0 20\n0 20\n"
+            "ITEM: ATOMS id type x y z\n"
+            "1 1 5.0 5.0 5.0\n2 3 6.5 6.06 5.0\n3 1 8.4 5.0 5.0\n4 2 6.5 5.0 5.0\n"
+        )
+    held = run(seams, ["hbonds", beside, "--type", "1", "--htype", "2", "--donors"])
+    if held.returncode != 0 or _plain(held.stdout) != "nop 2 hbonds 0\n":
+        sys.stderr.write("hydrogen of another type\n" + held.stdout + held.stderr)
+        return 1
     # The largest cluster is the chain, whatever the IDs of its atoms are.
     chains = os.path.join(work, "chains.lammpstrj")
     for ids in ((1, 2, 3, 4, 5, 6), (4, 7, 10, 13, 16, 19), (6, 5, 4, 3, 2, 1)):
@@ -320,7 +403,8 @@ def surface(work):
             sys.stderr.write(f"cluster of the IDs {ids}\n" + joined.stdout + joined.stderr)
             return 1
     # A frame that holds every type gives the cluster of one of them, the asked
-    # one or that of the first atom.
+    # one or that of the first atom. An XYZ file names no molecules, and the
+    # hydrogens bond by their places.
     molecules = os.path.join(work, "molecules.xyz")
     oxygens = "O 5.0 10.0 10.0\nO 7.8 10.0 10.0\n"
     hydrogens = ("H 5.96 10.0 10.0\nH 4.76 10.93 10.0\n"
@@ -332,6 +416,11 @@ def surface(work):
         if (joined.returncode != 0
                 or joined.stdout != "nop 6 largest 2 subset 2 percolation 1\n"):
             sys.stderr.write("cluster of one type\n" + joined.stdout + joined.stderr)
+            return 1
+        types = ("2", "1") if asked else ("1", "2")
+        bonded = run(seams, ["hbonds", molecules, "--type", types[0], "--htype", types[1]])
+        if bonded.returncode != 0 or _plain(bonded.stdout) != "nop 6 hbonds 1\n":
+            sys.stderr.write("bonds of an XYZ file\n" + bonded.stdout + bonded.stderr)
             return 1
     # Without a type each frame of a range gives what it gives alone, whatever
     # atom comes first. seams read shows every atom of the frames of a range.
@@ -382,6 +471,46 @@ def surface(work):
             sys.stderr.write(
                 f"frame {number} of an XYZ file\n" + plain.stdout + plain.stderr
                 + strict.stdout + strict.stderr)
+            return 1
+    # An analysis names a frame without a periodic cell, which gives zeros, and
+    # an XYZ frame whose box is the extent of its atoms. seams read does not.
+    flat = "frame {} of {} has no periodic cell, which neighbour lists and densities need"
+    extent = ("the box of frame {} of {} is the extent of its atoms, and the analysis takes it"
+              " for a periodic cell")
+    for name, comment, heights, said in (
+        ("celled.xyz", 'Lattice="20 0 0 0 20 0 0 0 20"', (1.0, 1.5, 4.3), None),
+        ("spanned.xyz", "", (1.0, 1.5, 4.3), extent),
+        ("flat.xyz", "", (1.0, 1.0, 1.0), flat),
+    ):
+        path = os.path.join(work, name)
+        first, second, third = heights
+        with open(path, "w", encoding="ascii") as handle:
+            handle.write(f"4\n{comment}\nO 1.0 1.0 {first}\nO 3.8 1.0 {first}\n"
+                         f"H 1.0 3.8 {second}\nH 3.8 3.8 {third}\n")
+        for command in _ANALYSES:
+            got = run(seams, [*command, path, "--type", "1", "--cutoff", "3.5"])
+            lines = [line for line in _plain(got.stderr).splitlines() if path in line]
+            if (got.returncode not in (0, 2)
+                    or lines != ([] if said is None else [said.format(1, path)])):
+                sys.stderr.write(f"cell of {name} in {' '.join(command)}, exit "
+                                 f"{got.returncode}\n" + got.stdout + got.stderr)
+                return 1
+        shown = run(seams, ["read", path])
+        if shown.returncode != 0 or path in shown.stderr:
+            sys.stderr.write(f"cell of {name} in read\n" + shown.stdout + shown.stderr)
+            return 1
+    # A range names each frame without a cell, here the second and the third.
+    sheets = os.path.join(work, "sheets.lammpstrj")
+    _write_sheets(sheets, (20, 0, 0, 20))
+    for jobs in ("1", "2"):
+        got = run(seams, ["--frame", "1", "--last", "4", "--jobs", jobs, "cluster", sheets,
+                          "--type", "1", "--cutoff", "3.5"])
+        if (got.returncode != 0 or got.stdout.splitlines() != [
+                f"nop 2 largest {size} subset 2 percolation {part}"
+                for size, part in ((2, "1"), (1, "0.5"), (1, "0.5"), (2, "1"))]
+                or sorted(line for line in _plain(got.stderr).splitlines() if sheets in line)
+                != [flat.format(number, sheets) for number in (2, 3)]):
+            sys.stderr.write(f"cells of a range, --jobs {jobs}\n" + got.stdout + got.stderr)
             return 1
     missing_xyz = run(seams, ["--frame", "2", "read", os.path.join(work, "nowhere.xyz")])
     if missing_xyz.returncode != 2 or missing_xyz.stdout:
@@ -491,6 +620,15 @@ def surface(work):
                 return 1
         # The rest of this surface reads pdb, gro, and dcd.
         return 77
+    # The shell of an ion takes no cell.
+    loose = os.path.join(work, "loose.pdb")
+    _write_pdb_ion(loose)
+    shell = run(seams, ["ions", loose, "--type", "8", "--ion-types", "19"])
+    if (shell.returncode != 0 or _shell(shell.stdout) != 2.0
+            or flat.format(1, loose) not in _plain(shell.stderr)):
+        sys.stderr.write(f"ions without a cell, exit {shell.returncode}\n" + shell.stdout
+                         + shell.stderr)
+        return 1
     tip = "input/traj/exampleTraj.lammpstrj"
     cubic = "input/traj/cubic-real-7.fixture.lammpstrj"
     guest = "input/traj/genice_sI.lammpstrj"

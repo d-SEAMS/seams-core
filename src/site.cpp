@@ -526,10 +526,10 @@ minImage(const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double
     return gen::triclinicMinImage(yCloud, rx, ry, rz, px, py, pz);
   }
   std::array<double, 3> dr = {rx - px, ry - py, rz - pz};
-  for (int k = 0; k < 3; k++) {
-    const double L = yCloud.box[static_cast<std::size_t>(k)];
+  for (std::size_t k = 0; k < dr.size() && k < yCloud.box.size(); k++) {
+    const double L = yCloud.box[k];
     if (L > 0.0) {
-      dr[static_cast<std::size_t>(k)] -= L * std::round(dr[static_cast<std::size_t>(k)] / L);
+      dr[k] -= L * std::round(dr[k] / L);
     }
   }
   return dr;
