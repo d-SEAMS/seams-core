@@ -206,7 +206,7 @@ initializers (Argum does not write defaults into the help).
 | ~--l LIST~ | ~4,6~ | ~Steinhardt degrees, comma-separated. Default 4,6, the solid-harmonic pair. 3, 8 and 12 are computed only when named~ |
 | ~--cage-edge SPEC~ | ~2.65,3.15~ | ~cages --signature: keep a face only when every edge lies in LO,HI (coordinate units of the file; default 2.65,3.15). none uses the face census alone (SEAMS_CAGE_EDGE)~ |
 | ~--bins N~ | ~rmax / 0.1~ or ~box[axis] / 0.1~ | ~Histogram bins (rdf: rmax/0.1; density-z: L/0.1)~ |
-| ~--axis XYZ~ | ~z~ | ~Histogram axis for density-z (x\vert{}y\vert{}z, default z)~. ~0~, ~1~, and ~2~ are accepted |
+| ~--axis XYZ~ | ~z~ | ~Axis of density-z, --layers and --tum-layers (x\vert{}y\vert{}z, default z)~. ~0~, ~1~, and ~2~ are accepted |
 | ~-k N~ | ~4~ | ~k for knn / seeded cages~ |
 | ~--graph KIND~ | ~seeded~ | ~Bond graph. cages: cutoff \vert{} knn \vert{} knn-union \vert{} seeded. chill and chill-plus: cutoff \vert{} mutual.~ Help then appends the stored name, ~seeded~ unless the runtime table changed it |
 | ~--complete~ | off | Seeded cages: fill the last vertex of six-rings whose other vertices carry a label (ring completion) |

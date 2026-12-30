@@ -2575,7 +2575,7 @@ int main(int argc, char *argv[]) {
 
   parser.add(Option("--axis")
                  .argName("XYZ")
-                 .help("Histogram axis for density-z (x|y|z, default z)")
+                 .help("Axis of density-z, --layers and --tum-layers (x|y|z, default z)")
                  .handler([&](std::string_view value) {
                    axisFlag = std::string(value);
                  }));
