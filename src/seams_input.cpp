@@ -41,6 +41,7 @@
 #include <seams_input.hpp>
 #include <string_view>
 #include <thread>
+#include <turned_cell.hpp>
 #include <utility>
 #include <xyz_text.hpp>
 #include <sys/stat.h>
@@ -652,37 +653,24 @@ public:
       return false;
     }
     const Eigen::Map<const Eigen::Matrix<double, 3, 4, Eigen::RowMajor>> lines(numbers_.data());
-    const Eigen::Matrix3d edges = lines.leftCols<3>().transpose();
     origin_ = lines.col(3);
-    const Eigen::Vector3d x = edges.col(0).normalized();
-    const Eigen::Vector3d z = edges.col(0).cross(edges.col(1)).normalized();
-    turn_.row(0) = x;
-    turn_.row(1) = z.cross(x);
-    turn_.row(2) = z;
-    turned_ = turn_ * edges;
-    // A right angle that has gone through a rotation and the digits of a file
-    // is off by a rounding, and the cell stays an orthorhombic one.
-    const double least = 1e-10 * edges.colwise().norm().maxCoeff();
-    turned_ = (turned_.array().abs() < least).select(0.0, turned_);
-    return nneigh::setBoxFromLammpsEdges(yCloud, origin_[0], origin_[1], origin_[2],
-                                         turned_(0, 0), turned_(1, 1), turned_(2, 2),
-                                         turned_(0, 1), turned_(0, 2), turned_(1, 2));
+    cell_.emplace(lines.leftCols<3>().transpose());
+    return cell_->giveTo(yCloud, origin_);
   }
 
   // The place of an atom line, from its coordinates or from their fractions of
-  // the edges, which no turn changes.
+  // the edges, which no turn changes. The cell has been stored by then.
   void place(DumpColumns::Row &row, bool scaled) const {
     Eigen::Map<Eigen::Vector3d> r(&row[DumpColumns::X]);
-    const Eigen::Vector3d from =
-        scaled ? Eigen::Vector3d(turned_ * r) : Eigen::Vector3d(turn_ * (r - origin_));
+    const Eigen::Vector3d from = scaled ? Eigen::Vector3d(cell_->edges() * r)
+                                        : Eigen::Vector3d(cell_->turn() * (r - origin_));
     r = origin_ + from;
   }
 
 private:
   std::vector<double> numbers_;
   Eigen::Vector3d origin_ = Eigen::Vector3d::Zero();
-  Eigen::Matrix3d turn_ = Eigen::Matrix3d::Identity(); // from the dump to the run
-  Eigen::Matrix3d turned_ = Eigen::Matrix3d::Zero();   // the edges as columns, turned
+  std::optional<seams::TurnedCell> cell_;
 };
 
 } // namespace

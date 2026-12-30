@@ -291,7 +291,8 @@ install_subdir(
                   'exact_sum.hpp', 'exact_predicate.hpp', 'cutoff_frame.hpp',
                   'cell_walk.hpp', 'file_stamp.hpp', 'kept_files.hpp',
                   'oxygen_names.hpp', 'result_file.hpp', 'hydrogen_owner.hpp',
-                  'cell_axis.hpp', 'descriptor.hpp', 'xyz_text.hpp'],
+                  'cell_axis.hpp', 'descriptor.hpp', 'xyz_text.hpp',
+                  'turned_cell.hpp'],
   install_dir: get_option('includedir') / 'seams',
   strip_directory: true)
 
