@@ -5,7 +5,8 @@
 Prints, per page, how many blocks were found, how many ran, and how many
 passed. A doctest checks the printed value. A code block with an assert
 checks that assert. A seams line whose following text quotes an output
-fragment must reproduce that fragment.
+fragment must reproduce that fragment. A build without chemfiles leaves out
+the examples on files that only chemfiles reads, and names them.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ BASH_BLOCK = re.compile(
 )
 QUOTE = re.compile(r"~([^~\n]+)~|`([^`\n]+)`")
 SKIP_LINE = re.compile(r"\b(pip|conda|meson|pixi|nix|mpiexec|EB=|cc |g\+\+|cargo|R CMD)\b")
+CHEMFILES_INPUT = re.compile(r"\.(?:dcd|gro|nc|pdb|trr|xtc)\b")
 
 
 def pages():
@@ -123,6 +125,13 @@ def runnable_seams(body, env):
     return "\n".join(kept) if kept else None
 
 
+def without_reader(script, env):
+    """The first command on a file that this build has no reader for."""
+    if env.get("SEAMS_HAS_CHEMFILES", "1") == "1":
+        return None
+    return next((line for line in script.splitlines() if CHEMFILES_INPUT.search(line)), None)
+
+
 def expected_phrases(text, start):
     window = text[start:start + 900]
     stop = len(window)
@@ -209,6 +218,7 @@ def main():
         return 1
     env = run_snippets.base_env(build)
     failures = []
+    left_out = []
     print(f"{'page':<48} {'found':>6} {'ran':>6} {'pass':>6}")
     for path in pages():
         text = path.read_text(encoding="utf-8")
@@ -239,6 +249,10 @@ def main():
                 continue
             if script is None:
                 continue
+            refused = without_reader(script, env)
+            if refused is not None:
+                left_out.append(rel + ": " + refused)
+                continue
             ran += 1
             start = text.find(body)
             try:
@@ -253,6 +267,8 @@ def main():
             else:
                 passed += 1
         print(f"{rel:<48} {found:6d} {ran:6d} {passed:6d}")
+    for item in left_out:
+        print("left out, this build has no chemfiles: " + item)
     created = ROOT / "seams.env"
     listed = set(tracked_files.list_tracked(ROOT, "seams.env"))
     if created.is_file() and "seams.env" not in listed:
