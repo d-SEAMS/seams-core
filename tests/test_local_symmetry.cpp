@@ -764,23 +764,64 @@ Cloud cycled(Cloud cloud) {
   return cloud;
 }
 
-// The cells of tests/rewritten_cell.hpp that keep the axes, each with its name.
-std::vector<std::pair<std::string, dseams_test::CellRows>> uprightCells() {
+// The cells of tests/rewritten_cell.hpp, each with its name. The crystal keeps
+// its axes in the first ones and is turned in the others.
+std::vector<std::pair<std::string, dseams_test::CellRows>> everyCell() {
   std::vector<std::pair<std::string, dseams_test::CellRows>> cells;
   for (const auto &cell : dseams_test::kShearedCells) {
     cells.emplace_back(cell.name, cell.rows);
   }
-  return cells;
-}
-
-// All cells of that header. In the added ones the crystal is turned.
-std::vector<std::pair<std::string, dseams_test::CellRows>> everyCell() {
-  auto cells = uprightCells();
   for (const auto &cell : dseams_test::kLeaningCells) {
     cells.emplace_back(cell.name, cell.rows);
   }
   return cells;
 }
+
+// The coordinates of @p cloud, one atom in a row, and its edges, one in a row.
+// The cell has right angles.
+struct Rows {
+  Eigen::MatrixXd xyz;
+  Eigen::Matrix3d cell;
+};
+
+Rows rowsOf(const Cloud &cloud) {
+  Rows out;
+  out.xyz.resize(cloud.nop, 3);
+  for (int i = 0; i < cloud.nop; i++) {
+    const auto &p = cloud.pts[static_cast<std::size_t>(i)];
+    out.xyz.row(i) << p.x, p.y, p.z;
+  }
+  out.cell = Eigen::Vector3d(cloud.box[0], cloud.box[1], cloud.box[2]).asDiagonal();
+  return out;
+}
+
+// A turn drawn from @p rng, each as likely as any other: four numbers of a
+// cube, taken when they lie in the ball inside it. The distributions of the
+// standard library give other numbers with another library.
+Eigen::Matrix3d randomTurn(std::mt19937_64 &rng) {
+  Eigen::Vector4d part;
+  do {
+    for (Eigen::Index k = 0; k < 4; k++) {
+      part[k] = std::ldexp(static_cast<double>(rng() >> 11), -52) - 1.0;
+    }
+  } while (part.norm() > 1.0 || part.norm() < 0.1);
+  part.normalize();
+  return Eigen::Quaterniond(part[0], part[1], part[2], part[3]).toRotationMatrix();
+}
+
+int unlike(const std::vector<int> &a, const std::vector<int> &b) {
+  REQUIRE(a.size() == b.size());
+  int out = 0;
+  for (std::size_t i = 0; i < a.size(); i++) {
+    out += a[i] != b[i] ? 1 : 0;
+  }
+  return out;
+}
+
+// Frames of a vibrating crystal beside its melt. Some shells of each lie close
+// to a limit of a label.
+constexpr const char *kWarmFrames[] = {"holdout-mw274-oxygens.txt", "holdout-tip4p240-oxygens.txt",
+                                       "holdout-tip4p260-oxygens.txt", "tip4p252-oxygens.txt"};
 
 } // namespace
 
@@ -790,26 +831,41 @@ TEST_CASE("ice keeps its labels in every cell of its lattice", "[symmetry]") {
     Cloud cloud;
     int hexagonal;
     int cubic;
-    bool turned;
   };
-  // A vibrating crystal has atoms near the limits of a label, and a turn can
-  // carry them across. The slab stays in the cells that keep the axes.
   const Frame frames[] = {
-      {"ice Ih", hexagonalIce(4, 3, 3), 288, 0, true},
-      {"ice Ic", iceIc(216), 0, 216, true},
-      {"a slab at 274 K", heldOutFrame("holdout-mw274-oxygens.txt"), 368, 1, false},
+      {"ice Ih", hexagonalIce(4, 3, 3), 288, 0},
+      {"ice Ic", iceIc(216), 0, 216},
+      {"a slab at 274 K", heldOutFrame("holdout-mw274-oxygens.txt"), 374, 1},
   };
   for (const Frame &frame : frames) {
     INFO(frame.name);
     const auto expected = iceLabels(frame.cloud);
     REQUIRE(std::count(expected.begin(), expected.end(), 0) == frame.hexagonal);
     REQUIRE(std::count(expected.begin(), expected.end(), 1) == frame.cubic);
-    for (const auto &[name, rows] : frame.turned ? everyCell() : uprightCells()) {
+    for (const auto &[name, rows] : everyCell()) {
       INFO(name);
       const auto labels = iceLabels(dseams_test::rewrittenCell(frame.cloud, rows));
       REQUIRE(std::count(labels.begin(), labels.end(), 0) == frame.hexagonal);
       REQUIRE(std::count(labels.begin(), labels.end(), 1) == frame.cubic);
       REQUIRE(labels == expected);
+    }
+  }
+}
+
+TEST_CASE("a vibrating crystal keeps its labels when it is turned", "[symmetry]") {
+  // The limits of a label are set on distances, angles and shapes, and a turn
+  // changes none of them.
+  std::mt19937_64 rng(78);
+  for (const char *leaf : kWarmFrames) {
+    const Rows frame = rowsOf(heldOutFrame(leaf));
+    std::vector<int> expected;
+    symm::classifyIce(frame.xyz, frame.cell, expected);
+    for (int k = 0; k < 6; k++) {
+      CAPTURE(leaf, k);
+      const Eigen::Matrix3d turn = randomTurn(rng);
+      std::vector<int> kind;
+      symm::classifyIce(frame.xyz * turn, frame.cell * turn, kind);
+      REQUIRE(unlike(kind, expected) == 0);
     }
   }
 }
@@ -1034,10 +1090,10 @@ TEST_CASE("the equilibrated TIP4P interface keeps its thermal ice counts", "[sym
       ++other;
     }
   }
-  REQUIRE(ih == 1772);
+  REQUIRE(ih == 1794);
   REQUIRE(ic == 0);
-  REQUIRE(isd == 1);
-  REQUIRE(other == 2323);
+  REQUIRE(isd == 2);
+  REQUIRE(other == 2300);
 }
 
 namespace {
@@ -1076,9 +1132,9 @@ TEST_CASE("held-out thermal frames keep their ice counts", "[symmetry]") {
     int oldIh, oldIc, oldIsd, oldOther;
   };
   const Expect rows[] = {
-      {"holdout-mw274-oxygens.txt", 864, 368, 1, 0, 495, 226, 0, 0, 638},
-      {"holdout-tip4p240-oxygens.txt", 4096, 1676, 0, 0, 2420, 1288, 0, 0, 2808},
-      {"holdout-tip4p260-oxygens.txt", 4096, 1641, 0, 1, 2454, 1159, 0, 0, 2937},
+      {"holdout-mw274-oxygens.txt", 864, 374, 1, 0, 489, 227, 0, 0, 637},
+      {"holdout-tip4p240-oxygens.txt", 4096, 1695, 0, 0, 2401, 1299, 0, 0, 2797},
+      {"holdout-tip4p260-oxygens.txt", 4096, 1678, 0, 1, 2417, 1167, 0, 0, 2929},
       {"holdout-brine230-oxygens.txt", 576, 144, 0, 0, 432, 144, 0, 0, 432},
       {"holdout-tip4p-liquid240-oxygens.txt", 512, 0, 0, 0, 512, 0, 0, 0, 512},
   };

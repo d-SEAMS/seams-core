@@ -8,7 +8,8 @@
 // Per-atom ice label. The neighbour list is the orthorhombic cutoff CSR:
 // cells at least as wide as the 3.5 A bond, and the 27 cells around each atom.
 // One thread walks each pair once. A skewed or tiny box keeps the finer
-// 2.8 A grid. The fit is a 4-point Horn quaternion on the ambiguous shell.
+// 2.8 A grid. An ambiguous shell is fitted twice: its four bonds give the
+// rotation, all seventeen atoms the residual. Both fits are exact.
 // Eigen is not included in this file.
 //
 // The file is compiled twice. The plain build is symm::generic and runs on
@@ -255,50 +256,175 @@ void invert3(const double M[3][3], double inv[3][3]) {
   inv[2][2] = s * (a * e - b * d);
 }
 
-// Largest eigenvector of a 4x4 symmetric matrix. One Jacobi sweep is a
-// closed rotation; a handful of sweeps is the quaternion form of Kabsch
-// (Coutsias, Seok, Dill 2004; Theobald 2005) without a 3x3 SVD.
-void jacobi4(double A[4][4], double Q[4][4], int sweeps) {
+// What a least-squares fit needs of two sets of points that belong together
+// one by one: the sums H = sum fixed mobile^T about the two centres, and the
+// spread of each set, the sum of its squared distances from its centre.
+struct PointSums {
+  double H[3][3];
+  double fixed2;
+  double mobile2;
+};
+
+PointSums pointSums(const double fixed[][3], const double mobile[][3], int n) {
+  double cf[3] = {0, 0, 0};
+  double cm[3] = {0, 0, 0};
+  for (int i = 0; i < n; i++) {
+    for (int k = 0; k < 3; k++) {
+      cf[k] += fixed[i][k];
+      cm[k] += mobile[i][k];
+    }
+  }
+  const double inv = 1.0 / static_cast<double>(n);
+  for (int k = 0; k < 3; k++) {
+    cf[k] *= inv;
+    cm[k] *= inv;
+  }
+  PointSums sums = {};
+  for (int i = 0; i < n; i++) {
+    const double p[3] = {fixed[i][0] - cf[0], fixed[i][1] - cf[1], fixed[i][2] - cf[2]};
+    const double q[3] = {mobile[i][0] - cm[0], mobile[i][1] - cm[1], mobile[i][2] - cm[2]};
+    for (int a = 0; a < 3; a++) {
+      for (int b = 0; b < 3; b++) {
+        sums.H[a][b] += p[a] * q[b];
+      }
+      sums.fixed2 += p[a] * p[a];
+      sums.mobile2 += q[a] * q[a];
+    }
+  }
+  return sums;
+}
+
+// The symmetric matrix whose largest eigenvalue is the largest sum of
+// products that a rotation of one set can reach, and whose eigenvector there
+// is the quaternion of that rotation (Horn 1987; Coutsias, Seok, Dill 2004).
+// Its trace is zero.
+void quaternionMatrix(const double H[3][3], double K[4][4]) {
+  K[0][0] = H[0][0] + H[1][1] + H[2][2];
+  K[0][1] = H[1][2] - H[2][1];
+  K[0][2] = H[2][0] - H[0][2];
+  K[0][3] = H[0][1] - H[1][0];
+  K[1][1] = H[0][0] - H[1][1] - H[2][2];
+  K[1][2] = H[0][1] + H[1][0];
+  K[1][3] = H[2][0] + H[0][2];
+  K[2][2] = -H[0][0] + H[1][1] - H[2][2];
+  K[2][3] = H[1][2] + H[2][1];
+  K[3][3] = -H[0][0] - H[1][1] + H[2][2];
+  K[1][0] = K[0][1];
+  K[2][0] = K[0][2];
+  K[2][1] = K[1][2];
+  K[3][0] = K[0][3];
+  K[3][1] = K[1][3];
+  K[3][2] = K[2][3];
+}
+
+// The 2x2 minors of a symmetric 4x4 matrix: `up` of its rows 0 and 1, `low`
+// of its rows 2 and 3. Its determinant and its cofactors are sums of them.
+struct Minors {
+  double up[6];
+  double low[6];
+};
+
+Minors minorsOf(const double m[4][4]) {
+  Minors o;
+  o.up[0] = m[0][0] * m[1][1] - m[0][1] * m[0][1];
+  o.up[1] = m[0][0] * m[1][2] - m[0][2] * m[0][1];
+  o.up[2] = m[0][0] * m[1][3] - m[0][3] * m[0][1];
+  o.up[3] = m[0][1] * m[1][2] - m[0][2] * m[1][1];
+  o.up[4] = m[0][1] * m[1][3] - m[0][3] * m[1][1];
+  o.up[5] = m[0][2] * m[1][3] - m[0][3] * m[1][2];
+  o.low[0] = m[0][2] * m[1][3] - m[1][2] * m[0][3];
+  o.low[1] = m[0][2] * m[2][3] - m[2][2] * m[0][3];
+  o.low[2] = m[0][2] * m[3][3] - m[2][3] * m[0][3];
+  o.low[3] = m[1][2] * m[2][3] - m[2][2] * m[1][3];
+  o.low[4] = m[1][2] * m[3][3] - m[2][3] * m[1][3];
+  o.low[5] = m[2][2] * m[3][3] - m[2][3] * m[2][3];
+  return o;
+}
+
+// Largest eigenvalue of K, the largest root of x^4 + c2 x^2 + c1 x + c0
+// (Theobald 2005; Liu, Agrafiotis, Theobald 2010). All four roots are real
+// and none is above the root of the product of the two spreads. Newton's
+// method from there falls to the largest root and never passes it, so it has
+// arrived when the value no longer falls. That makes the root exact to
+// rounding, whichever way the crystal is turned: an error left here would
+// give one shell two labels. A simple root takes about five steps. A double
+// root takes one for each bit, and the limit is for that.
+double largestEigenvalue(const PointSums &sums, const double K[4][4]) {
+  const auto &H = sums.H;
+  double square = 0.0;
+  for (int a = 0; a < 3; a++) {
+    for (int b = 0; b < 3; b++) {
+      square += H[a][b] * H[a][b];
+    }
+  }
+  const double c2 = -2.0 * square;
+  const double c1 = -8.0 * (H[0][0] * (H[1][1] * H[2][2] - H[1][2] * H[2][1]) -
+                            H[0][1] * (H[1][0] * H[2][2] - H[1][2] * H[2][0]) +
+                            H[0][2] * (H[1][0] * H[2][1] - H[1][1] * H[2][0]));
+  const Minors o = minorsOf(K);
+  const double c0 = o.up[0] * o.low[5] - o.up[1] * o.low[4] + o.up[2] * o.low[3] +
+                    o.up[3] * o.low[2] - o.up[4] * o.low[1] + o.up[5] * o.low[0];
+  double x = std::sqrt(sums.fixed2 * sums.mobile2);
+  for (int step = 0; step < 60; step++) {
+    const double x2 = x * x;
+    const double b = (x2 + c2) * x;
+    const double a = b + c1;
+    const double slope = 2.0 * x2 * x + b + a;
+    if (!(slope > 0.0)) {
+      break;
+    }
+    const double next = x - (a * x + c0) / slope;
+    if (!(next < x)) {
+      break;
+    }
+    x = next;
+  }
+  return x;
+}
+
+// Eigenvector of K for its largest eigenvalue x. The cofactors of K - x I are
+// a multiple of the products of its elements, and the column with the longest
+// one is taken. False when x is a multiple root, where no rotation is best.
+bool largestEigenvector(const double K[4][4], double x, double v[4]) {
+  double m[4][4];
   for (int i = 0; i < 4; i++) {
     for (int j = 0; j < 4; j++) {
-      Q[i][j] = i == j ? 1.0 : 0.0;
+      m[i][j] = i == j ? K[i][j] - x : K[i][j];
     }
   }
-  for (int sweep = 0; sweep < sweeps; sweep++) {
-    for (int p = 0; p < 3; p++) {
-      for (int q = p + 1; q < 4; q++) {
-        const double apq = A[p][q];
-        if (std::abs(apq) < 1e-14) {
-          continue;
-        }
-        const double app = A[p][p];
-        const double aqq = A[q][q];
-        const double tau = (aqq - app) / (2.0 * apq);
-        const double t = std::copysign(1.0, tau) / (std::abs(tau) + std::sqrt(1.0 + tau * tau));
-        const double c = 1.0 / std::sqrt(1.0 + t * t);
-        const double s = t * c;
-        A[p][p] = app - t * apq;
-        A[q][q] = aqq + t * apq;
-        A[p][q] = 0.0;
-        A[q][p] = 0.0;
-        for (int r = 0; r < 4; r++) {
-          if (r == p || r == q) {
-            continue;
-          }
-          const double arp = A[r][p];
-          const double arq = A[r][q];
-          A[r][p] = A[p][r] = c * arp - s * arq;
-          A[r][q] = A[q][r] = s * arp + c * arq;
-        }
-        for (int r = 0; r < 4; r++) {
-          const double qp = Q[r][p];
-          const double qq = Q[r][q];
-          Q[r][p] = c * qp - s * qq;
-          Q[r][q] = s * qp + c * qq;
-        }
-      }
+  const Minors o = minorsOf(m);
+  double C[4][4];
+  C[0][0] = m[1][1] * o.low[5] - m[1][2] * o.low[4] + m[1][3] * o.low[3];
+  C[0][1] = -m[0][1] * o.low[5] + m[1][2] * o.low[2] - m[1][3] * o.low[1];
+  C[0][2] = m[0][1] * o.low[4] - m[1][1] * o.low[2] + m[1][3] * o.low[0];
+  C[0][3] = -m[0][1] * o.low[3] + m[1][1] * o.low[1] - m[1][2] * o.low[0];
+  C[1][1] = m[0][0] * o.low[5] - m[0][2] * o.low[2] + m[0][3] * o.low[1];
+  C[1][2] = -m[0][0] * o.low[4] + m[0][1] * o.low[2] - m[0][3] * o.low[0];
+  C[1][3] = m[0][0] * o.low[3] - m[0][1] * o.low[1] + m[0][2] * o.low[0];
+  C[2][2] = m[0][3] * o.up[4] - m[1][3] * o.up[2] + m[3][3] * o.up[0];
+  C[2][3] = -m[0][3] * o.up[3] + m[1][3] * o.up[1] - m[2][3] * o.up[0];
+  C[3][3] = m[0][2] * o.up[3] - m[1][2] * o.up[1] + m[2][2] * o.up[0];
+  C[1][0] = C[0][1];
+  C[2][0] = C[0][2];
+  C[2][1] = C[1][2];
+  C[3][0] = C[0][3];
+  C[3][1] = C[1][3];
+  C[3][2] = C[2][3];
+  int best = 0;
+  for (int i = 1; i < 4; i++) {
+    if (std::abs(C[i][i]) > std::abs(C[best][best])) {
+      best = i;
     }
   }
+  if (!(std::abs(C[best][best]) > 1e-6 * x * x * x)) {
+    return false;
+  }
+  const double *c = C[best];
+  const double inv = 1.0 / std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2] + c[3] * c[3]);
+  for (int i = 0; i < 4; i++) {
+    v[i] = c[i] * inv;
+  }
+  return true;
 }
 
 void quatToR(const double q[4], double R[3][3]) {
@@ -317,99 +443,32 @@ void quatToR(const double q[4], double R[3][3]) {
   R[2][2] = 1.0 - 2.0 * (x * x + y * y);
 }
 
-void kabsch17(const Shell17 &fixed, const Shell17 &mobile, int n, double R[3][3], double &rmsd,
-              double *scaleFree) {
-  double cf[3] = {0, 0, 0};
-  double cm[3] = {0, 0, 0};
-  for (int i = 0; i < n; i++) {
-    for (int k = 0; k < 3; k++) {
-      cf[k] += fixed.p[i][k];
-      cm[k] += mobile.p[i][k];
-    }
-  }
-  const double inv = 1.0 / static_cast<double>(std::max(n, 1));
-  for (int k = 0; k < 3; k++) {
-    cf[k] *= inv;
-    cm[k] *= inv;
-  }
-  double H[3][3] = {};
-  for (int i = 0; i < n; i++) {
-    const double p[3] = {fixed.p[i][0] - cf[0], fixed.p[i][1] - cf[1], fixed.p[i][2] - cf[2]};
-    const double q[3] = {mobile.p[i][0] - cm[0], mobile.p[i][1] - cm[1], mobile.p[i][2] - cm[2]};
-    for (int a = 0; a < 3; a++) {
-      for (int b = 0; b < 3; b++) {
-        H[a][b] += p[a] * q[b];
-      }
-    }
-  }
+// Rotation R that carries the four mobile points onto the four fixed ones,
+// and the root mean square distance that is left. Points without one best
+// rotation, such as four on a line, get a distance that no shell passes.
+void fitFour(const double fixed[4][3], const double mobile[4][3], double R[3][3], double &rmsd) {
+  const PointSums sums = pointSums(fixed, mobile, 4);
   double K[4][4];
-  K[0][0] = H[0][0] + H[1][1] + H[2][2];
-  K[0][1] = H[1][2] - H[2][1];
-  K[0][2] = H[2][0] - H[0][2];
-  K[0][3] = H[0][1] - H[1][0];
-  K[1][1] = H[0][0] - H[1][1] - H[2][2];
-  K[1][2] = H[0][1] + H[1][0];
-  K[1][3] = H[2][0] + H[0][2];
-  K[2][2] = -H[0][0] + H[1][1] - H[2][2];
-  K[2][3] = H[1][2] + H[2][1];
-  K[3][3] = -H[0][0] - H[1][1] + H[2][2];
-  K[1][0] = K[0][1];
-  K[2][0] = K[0][2];
-  K[2][1] = K[1][2];
-  K[3][0] = K[0][3];
-  K[3][1] = K[1][3];
-  K[3][2] = K[2][3];
-  double Q[4][4];
-  // Two sweeps name the same held-out shells as three. The 4-point fit stays at one.
-  jacobi4(K, Q, n <= 4 ? 1 : 2);
-  int best = 0;
-  for (int i = 1; i < 4; i++) {
-    if (K[i][i] > K[best][best]) {
-      best = i;
-    }
-  }
-  double q[4] = {Q[0][best], -Q[1][best], -Q[2][best], -Q[3][best]};
-  const double qn = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-  if (qn > 1e-15) {
-    for (int i = 0; i < 4; i++) {
-      q[i] /= qn;
-    }
-  }
-  quatToR(q, R);
-  double gp = 0.0;
-  double gq = 0.0;
-  for (int i = 0; i < n; i++) {
-    for (int k = 0; k < 3; k++) {
-      const double dp = fixed.p[i][k] - cf[k];
-      const double dq = mobile.p[i][k] - cm[k];
-      gp += dp * dp;
-      gq += dq * dq;
-    }
-  }
-  const double lam = K[best][best];
-  const double acc = gp + gq - 2.0 * lam;
-  rmsd = std::sqrt(std::max(0.0, acc) / static_cast<double>(n));
-  if (scaleFree != nullptr) {
-    double frac = 1.0;
-    if (gp > 1e-18 && gq > 1e-18) {
-      frac = std::sqrt(std::max(0.0, 1.0 - (lam * lam) / (gp * gq)));
-    }
-    *scaleFree = frac;
-  }
+  quaternionMatrix(sums.H, K);
+  const double x = largestEigenvalue(sums, K);
+  double q[4] = {1.0, 0.0, 0.0, 0.0};
+  const bool single = largestEigenvector(K, x, q);
+  const double back[4] = {q[0], -q[1], -q[2], -q[3]};
+  quatToR(back, R);
+  rmsd = single ? std::sqrt(std::max(0.0, sums.fixed2 + sums.mobile2 - 2.0 * x) / 4.0) : 1e300;
 }
 
-void kabsch4(const double fixed[][3], const double mobile[][3], double R[3][3], double &rmsd) {
-  // Only the four points are read. Zeroing the other thirteen used to sit on
-  // every correspondence.
-  Shell17 a;
-  Shell17 b;
-  for (int i = 0; i < 4; i++) {
-    for (int k = 0; k < 3; k++) {
-      a.p[i][k] = fixed[i][k];
-      b.p[i][k] = mobile[i][k];
-    }
+// The part of a mobile shell of seventeen that no rotation and no change of
+// size of the fixed one explains, from 0 to 1.
+double shapeResidual(const Shell17 &fixed, const Shell17 &mobile) {
+  const PointSums sums = pointSums(fixed.p, mobile.p, 17);
+  if (!(sums.fixed2 > 1e-18) || !(sums.mobile2 > 1e-18)) {
+    return 1.0;
   }
-  kabsch17(a, b, 4, R, rmsd, nullptr);
+  double K[4][4];
+  quaternionMatrix(sums.H, K);
+  const double x = largestEigenvalue(sums, K);
+  return std::sqrt(std::max(0.0, 1.0 - x * x / (sums.fixed2 * sums.mobile2)));
 }
 
 double tetraChirality(const double v[4][3]) {
@@ -1077,7 +1136,7 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
       }
       double R[3][3];
       double rms = 0.0;
-      kabsch4(fixed, mobile, R, rms);
+      fitFour(fixed, mobile, R, rms);
       if (rms > 0.8) {
         continue;
       }
@@ -1246,11 +1305,7 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
         bestK = kind;
         break;
       }
-      double R17[3][3];
-      double rms17 = 0.0;
-      double frac = 1.0;
-      kabsch17(fixed17, mobile17, 17, R17, rms17, &frac);
-      (void)rms17;
+      const double frac = shapeResidual(fixed17, mobile17);
       if (frac < best) {
         best = frac;
         bestK = kind;
