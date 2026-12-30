@@ -98,55 +98,6 @@ struct Bond {
   double dz;
 };
 
-double bondLength2(const Bond &b) {
-  return b.dx * b.dx + b.dy * b.dy + b.dz * b.dz;
-}
-
-// Keep the closest bonds. Used when one atom records a pair for both ends.
-void keepClosest(Bond *dest, int &nb, const Bond *extra, int nExtra) {
-  Bond tmp[32];
-  int nt = 0;
-  for (int a = 0; a < nb && nt < 32; a++) {
-    tmp[nt++] = dest[a];
-  }
-  for (int a = 0; a < nExtra && nt < 32; a++) {
-    tmp[nt++] = extra[a];
-  }
-  for (int a = 1; a < nt; a++) {
-    const Bond b = tmp[a];
-    const double d2 = bondLength2(b);
-    int at = a;
-    while (at > 0 && d2 < bondLength2(tmp[at - 1])) {
-      tmp[at] = tmp[at - 1];
-      at--;
-    }
-    tmp[at] = b;
-  }
-  nb = nt < kMaxBond ? nt : kMaxBond;
-  for (int a = 0; a < nb; a++) {
-    dest[a] = tmp[a];
-  }
-}
-
-void pushClosest(Bond *row, int &nb, int other, double dx, double dy, double dz, double d2) {
-  if (nb < kMaxBond) {
-    row[nb++] = Bond{other, dx, dy, dz};
-    return;
-  }
-  int worst = 0;
-  double wd = bondLength2(row[0]);
-  for (int c = 1; c < kMaxBond; c++) {
-    const double d = bondLength2(row[c]);
-    if (d > wd) {
-      wd = d;
-      worst = c;
-    }
-  }
-  if (d2 < wd) {
-    row[worst] = Bond{other, dx, dy, dz};
-  }
-}
-
 // Uninitialized storage. new T[] value-initializes and the serial zero of the
 // bond table is larger than the parallel fill that overwrites it.
 template <class T>
@@ -2091,10 +2042,8 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
                                                  pz[static_cast<size_t>(i)], i};
     }
   }
-  const int nImage = (2 * reach[0] + 1) * (2 * reach[1] + 1) * (2 * reach[2] + 1);
   View<Bond> bonds{mem.bonds};
   View<int> nbon{mem.nbon};
-  const bool halfPairs = false;
   if (fast) {
     double *cx = mem.cx;
     double *cy = mem.cy;
@@ -2117,17 +2066,54 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
       fillFastBonds(ncell, nx, ny, nz, lat[0][0], lat[1][1], lat[2][2], cellStart.data(), cx, cy, cz, cid,
                     bonds.data(), nbon.data());
     }
-  }
-  const int cellWalk = fast ? 0 : ncell;
-  seams::team::forRange(static_cast<std::size_t>(cellWalk), 256, [&](std::size_t from, std::size_t to, int) {
-    std::vector<Image> local(static_cast<std::size_t>(nImage));
-    for (int cell = static_cast<int>(from); cell < static_cast<int>(to); cell++) {
-      const int ix0 = cell % nx;
-      const int iy0 = (cell / nx) % ny;
-      const int iz0 = cell / (nx * ny);
-      const bool interior = fast && ix0 > 0 && iy0 > 0 && iz0 > 0 && ix0 + 1 < nx && iy0 + 1 < ny &&
-                            iz0 + 1 < nz;
-      if (interior) {
+  } else {
+    // The images within reach are the same for every atom of a search cell,
+    // and each atom writes its own row.
+    const int nImage = (2 * reach[0] + 1) * (2 * reach[1] + 1) * (2 * reach[2] + 1);
+    seams::team::forRange(static_cast<std::size_t>(ncell), 256, [&](std::size_t from, std::size_t to, int) {
+      std::vector<Image> local(static_cast<std::size_t>(nImage));
+      for (int cell = static_cast<int>(from); cell < static_cast<int>(to); cell++) {
+        const int ix0 = cell % nx;
+        const int iy0 = (cell / nx) % ny;
+        const int iz0 = cell / (nx * ny);
+        std::size_t slot = 0;
+        for (int dz = -reach[2]; dz <= reach[2]; dz++) {
+          int iz = iz0 + dz;
+          int sz = 0;
+          while (iz < 0) {
+            iz += nz;
+            sz--;
+          }
+          while (iz >= nz) {
+            iz -= nz;
+            sz++;
+          }
+          for (int dy = -reach[1]; dy <= reach[1]; dy++) {
+            int iy = iy0 + dy;
+            int sy = 0;
+            while (iy < 0) {
+              iy += ny;
+              sy--;
+            }
+            while (iy >= ny) {
+              iy -= ny;
+              sy++;
+            }
+            for (int dx = -reach[0]; dx <= reach[0]; dx++) {
+              int ix = ix0 + dx;
+              int sx = 0;
+              while (ix < 0) {
+                ix += nx;
+                sx--;
+              }
+              while (ix >= nx) {
+                ix -= nx;
+                sx++;
+              }
+              local[slot++] = Image{(iz * ny + iy) * nx + ix, sx, sy, sz};
+            }
+          }
+        }
         const int here0 = cellStart[static_cast<size_t>(cell)];
         const int here1 = cellStart[static_cast<size_t>(cell) + 1];
         for (int mine = here0; mine < here1; mine++) {
@@ -2138,51 +2124,38 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
           Bond row[kMaxBond];
           double rd[kMaxBond];
           int nb = 0;
-          for (int dz = -1; dz <= 1; dz++) {
-            const int iz = iz0 + dz;
-            for (int dy = -1; dy <= 1; dy++) {
-              const int iy = iy0 + dy;
-              const int row0 = (iz * ny + iy) * nx + ix0;
-              for (int dx = -1; dx <= 1; dx++) {
-                const int nbcell = row0 + dx;
-                const int begin = cellStart[static_cast<size_t>(nbcell)];
-                const int end = cellStart[static_cast<size_t>(nbcell) + 1];
-                for (int m = begin; m < end; m++) {
-                  const Packed &nbr = packed[static_cast<size_t>(m)];
-                  if (nbr.id == i && dx == 0 && dy == 0 && dz == 0) {
-                    continue;
+          for (const Image &im : local) {
+            const int sx = im.sx;
+            const int sy = im.sy;
+            const int sz = im.sz;
+            const int begin = cellStart[static_cast<size_t>(im.cell)];
+            const int end = cellStart[static_cast<size_t>(im.cell) + 1];
+            for (int m = begin; m < end; m++) {
+              const Packed &nbr = packed[static_cast<size_t>(m)];
+              if (nbr.id == i && sx == 0 && sy == 0 && sz == 0) {
+                continue;
+              }
+              const double dx = nbr.x + sx * lat[0][0] + sy * lat[1][0] + sz * lat[2][0] - ci0;
+              const double dy = nbr.y + sx * lat[0][1] + sy * lat[1][1] + sz * lat[2][1] - ci1;
+              const double dz = nbr.z + sx * lat[0][2] + sy * lat[1][2] + sz * lat[2][2] - ci2;
+              const double d2 = dx * dx + dy * dy + dz * dz;
+              if (d2 > kBond * kBond || d2 < 2.15 * 2.15) {
+                continue;
+              }
+              if (nb < kMaxBond) {
+                row[nb] = Bond{nbr.id, dx, dy, dz};
+                rd[nb] = d2;
+                nb++;
+              } else {
+                int worst = 0;
+                for (int c = 1; c < kMaxBond; c++) {
+                  if (rd[c] > rd[worst]) {
+                    worst = c;
                   }
-                  if (halfPairs && nbr.id < i) {
-                    continue;
-                  }
-                  const double ddx = nbr.x - ci0;
-                  const double ddy = nbr.y - ci1;
-                  const double ddz = nbr.z - ci2;
-                  const double d2 = ddx * ddx + ddy * ddy + ddz * ddz;
-                  if (d2 > kBond * kBond || d2 < 2.15 * 2.15) {
-                    continue;
-                  }
-                  if (nb < kMaxBond) {
-                    row[nb] = Bond{nbr.id, ddx, ddy, ddz};
-                    rd[nb] = d2;
-                    nb++;
-                  } else {
-                    int worst = 0;
-                    for (int c = 1; c < kMaxBond; c++) {
-                      if (rd[c] > rd[worst]) {
-                        worst = c;
-                      }
-                    }
-                    if (d2 < rd[worst]) {
-                      row[worst] = Bond{nbr.id, ddx, ddy, ddz};
-                      rd[worst] = d2;
-                    }
-                  }
-                  if (halfPairs && nbr.id != i) {
-                    int &onb = nbon[static_cast<size_t>(nbr.id)];
-                    pushClosest(&bonds[static_cast<size_t>(nbr.id) * static_cast<size_t>(kMaxBond)], onb, i,
-                                -ddx, -ddy, -ddz, d2);
-                  }
+                }
+                if (d2 < rd[worst]) {
+                  row[worst] = Bond{nbr.id, dx, dy, dz};
+                  rd[worst] = d2;
                 }
               }
             }
@@ -2199,139 +2172,12 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
             row[at] = b;
             rd[at] = d2;
           }
-          Bond *dest = &bonds[static_cast<size_t>(i) * static_cast<size_t>(kMaxBond)];
-          if (halfPairs) {
-            int kept = nbon[static_cast<size_t>(i)];
-            keepClosest(dest, kept, row, nb);
-            nbon[static_cast<size_t>(i)] = kept;
-          } else {
-            nbon[static_cast<size_t>(i)] = nb;
-            for (int a = 0; a < nb; a++) {
-              dest[a] = row[a];
-            }
-          }
-        }
-        continue;
-      }
-      std::size_t slot = 0;
-      for (int dz = -reach[2]; dz <= reach[2]; dz++) {
-        int iz = iz0 + dz;
-        int sz = 0;
-        while (iz < 0) {
-          iz += nz;
-          sz--;
-        }
-        while (iz >= nz) {
-          iz -= nz;
-          sz++;
-        }
-        for (int dy = -reach[1]; dy <= reach[1]; dy++) {
-          int iy = iy0 + dy;
-          int sy = 0;
-          while (iy < 0) {
-            iy += ny;
-            sy--;
-          }
-          while (iy >= ny) {
-            iy -= ny;
-            sy++;
-          }
-          for (int dx = -reach[0]; dx <= reach[0]; dx++) {
-            int ix = ix0 + dx;
-            int sx = 0;
-            while (ix < 0) {
-              ix += nx;
-              sx--;
-            }
-            while (ix >= nx) {
-              ix -= nx;
-              sx++;
-            }
-            local[slot++] = Image{(iz * ny + iy) * nx + ix, sx, sy, sz};
-          }
+          nbon[static_cast<size_t>(i)] = nb;
+          std::copy_n(row, nb, &bonds[static_cast<size_t>(i) * static_cast<size_t>(kMaxBond)]);
         }
       }
-      const Image *im = local.data();
-      const int here0 = cellStart[static_cast<size_t>(cell)];
-      const int here1 = cellStart[static_cast<size_t>(cell) + 1];
-      for (int mine = here0; mine < here1; mine++) {
-      const int i = packed[static_cast<size_t>(mine)].id;
-      const double ci0 = packed[static_cast<size_t>(mine)].x;
-      const double ci1 = packed[static_cast<size_t>(mine)].y;
-      const double ci2 = packed[static_cast<size_t>(mine)].z;
-      Bond row[kMaxBond];
-      double rd[kMaxBond];
-      int nb = 0;
-      for (int t = 0; t < nImage; t++) {
-        const int sx = im[t].sx;
-        const int sy = im[t].sy;
-        const int sz = im[t].sz;
-        const int begin = cellStart[static_cast<size_t>(im[t].cell)];
-        const int end = cellStart[static_cast<size_t>(im[t].cell) + 1];
-        for (int m = begin; m < end; m++) {
-          const Packed &nbr = packed[static_cast<size_t>(m)];
-          if (nbr.id == i && sx == 0 && sy == 0 && sz == 0) {
-            continue;
-          }
-          if (halfPairs && nbr.id < i) {
-            continue;
-          }
-          const double dx = nbr.x + sx * lat[0][0] + sy * lat[1][0] + sz * lat[2][0] - ci0;
-          const double dy = nbr.y + sx * lat[0][1] + sy * lat[1][1] + sz * lat[2][1] - ci1;
-          const double dz = nbr.z + sx * lat[0][2] + sy * lat[1][2] + sz * lat[2][2] - ci2;
-          const double d2 = dx * dx + dy * dy + dz * dz;
-          if (d2 > kBond * kBond || d2 < 2.15 * 2.15) {
-            continue;
-          }
-          if (nb < kMaxBond) {
-            row[nb] = Bond{nbr.id, dx, dy, dz};
-            rd[nb] = d2;
-            nb++;
-          } else {
-            int worst = 0;
-            for (int c = 1; c < kMaxBond; c++) {
-              if (rd[c] > rd[worst]) {
-                worst = c;
-              }
-            }
-            if (d2 < rd[worst]) {
-              row[worst] = Bond{nbr.id, dx, dy, dz};
-              rd[worst] = d2;
-            }
-          }
-          if (halfPairs && nbr.id != i) {
-            int &onb = nbon[static_cast<size_t>(nbr.id)];
-            pushClosest(&bonds[static_cast<size_t>(nbr.id) * static_cast<size_t>(kMaxBond)], onb, i, -dx, -dy,
-                        -dz, d2);
-          }
-        }
-      }
-      for (int a = 1; a < nb; a++) {
-        const Bond b = row[a];
-        const double d2 = rd[a];
-        int at = a;
-        while (at > 0 && d2 < rd[at - 1]) {
-          row[at] = row[at - 1];
-          rd[at] = rd[at - 1];
-          at--;
-        }
-        row[at] = b;
-        rd[at] = d2;
-      }
-      Bond *dest = &bonds[static_cast<size_t>(i) * static_cast<size_t>(kMaxBond)];
-      if (halfPairs) {
-        int kept = nbon[static_cast<size_t>(i)];
-        keepClosest(dest, kept, row, nb);
-        nbon[static_cast<size_t>(i)] = kept;
-      } else {
-        nbon[static_cast<size_t>(i)] = nb;
-        for (int a = 0; a < nb; a++) {
-          dest[a] = row[a];
-        }
-      }
-      }
-    }
-  });
+    });
+  }
   const auto tBonds = std::chrono::steady_clock::now();
   seams::team::forRange(static_cast<std::size_t>(n), 2048, [&](std::size_t from, std::size_t to, int) {
     for (int i = static_cast<int>(from); i < static_cast<int>(to); i++) {
