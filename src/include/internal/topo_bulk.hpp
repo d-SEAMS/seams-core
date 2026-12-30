@@ -109,8 +109,9 @@ buildRingSearchIndex(const std::vector<std::vector<int>> &rings, int numAtoms,
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud);
 
 //! Rank of every atom of @a yCloud when the atoms are sorted by position
-//! wrapped into the box, compared by x, then y, then z. Throws
-//! std::invalid_argument when two atoms share a wrapped position
+//! wrapped into the cell, a tilted one along its own edges, compared by x,
+//! then y, then z. Throws std::invalid_argument when two atoms share a
+//! wrapped position
 [[nodiscard]] std::vector<int>
 positionRank(const molSys::PointCloud<molSys::Point<double>, double> &yCloud);
 

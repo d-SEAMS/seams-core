@@ -43,6 +43,12 @@ struct ConcentrationBin {
   double molality = 0; ///< formula units per kg of water in the bin
 };
 
+/// Slices of a frame across one axis of its cell. They are parallel to the
+/// faces that the other two edges span, and places count along the normal of
+/// those faces, from the lower face at `zOrigin` to the upper one, `length`
+/// above it. With right angles that is the coordinate itself. In a tilted cell
+/// the faces across x or y are closer together than the bounds of the cell.
+/// Without a cell the length is zero and the first bin holds everything.
 struct ConcentrationProfile {
   std::vector<ConcentrationBin> bins;
   double binWidth = 0;
@@ -50,9 +56,10 @@ struct ConcentrationProfile {
   double length = 0;
 };
 
-/// Two planar fronts of one ice slab in a periodic box. `zEnter` is where
-/// the ice fraction crosses `cut` on entering the ice along +z, and `zExit`
-/// is the crossing on leaving it. `thickness` is the ice run along z.
+/// Two planar fronts of one ice slab in a periodic cell. `zEnter` is the place
+/// at which the ice fraction crosses `cut` on entering the ice along the axis
+/// of the profile, and `zExit` the one at which it leaves the ice.
+/// `thickness` is the run of ice between them.
 struct FrontPair {
   double zEnter = 0;
   double zExit = 0;
@@ -155,11 +162,17 @@ RejectionCoefficient rejectionCoefficient(const ConcentrationProfile &profile,
 LinearFit linearFit(const std::vector<double> &time,
                     const std::vector<double> &value);
 
+/// The groups of liquid waters in a frame that has ice. The largest group is
+/// the reservoir, every other one a pocket. Two liquid waters are in one group
+/// when their nearest images are at most `cutoff` apart, or when a chain of such
+/// pairs connects them. An ion belongs to the group of the nearest liquid water
+/// within `cutoff`, and of equally near ones to that of the last in the cloud.
 PocketCensus brinePockets(
     const molSys::PointCloud<molSys::Point<double>, double> &cloud,
     const std::vector<bool> &iceFlag, const std::vector<int> &waterIndices,
     const std::vector<int> &ionIndices, double cutoff);
 
+/// `axis` is the one of the profile that `fronts` was located on.
 FrontLayerReport frontLayer(
     const molSys::PointCloud<molSys::Point<double>, double> &cloud,
     const std::vector<int> &waterIndices, const FrontPair &fronts, double halfWidth,

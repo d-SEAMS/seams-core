@@ -35,11 +35,20 @@ The 4096-molecule cubic mW cell tallies ~shells ice-Ic 4096 unmatched 0~.
 The matching shell on that file is ice-Ic with rmsd 0.0119309, and the
 overlay names its backend ~kernel~.
 
+The labels need a periodic cell; for a frame without one,
+~seams symmetry~ prints ~symmetry needs a frame and a box~ and exits 2.
+Another choice of cell for the same lattice, with the atoms where they
+are, keeps the labels. The rotation of the fit comes from a fixed number
+of sweeps, so when the whole frame is turned against the axes, atoms
+close to a limit can get another label. Over 60 turns of the thermal ice
+frames in this repository, that affects up to 3 in 100 atoms.
+
 * The library
 
 ~seams_frame_symmetry~ writes the same integer labels. The second
 argument is the residual ceiling. Pass 0.15 to match the command.
-The declaration is:
+For a frame without a cell the call writes -1 for every atom and
+returns 0. The declaration is:
 
 #+begin_src c
 // excerpt: bindings/cxx/seams_lang.h

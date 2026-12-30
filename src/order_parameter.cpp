@@ -13,6 +13,7 @@
 //-----------------------------------------------------------------------------------
 
 #include <order_parameter.hpp>
+#include <cell_axis.hpp>
 #include <generic.hpp>
 #include <hydrogen_owner.hpp>
 #include <linkcell.hpp>
@@ -780,7 +781,8 @@ topoparam::layerCubicity(
   if (yCloud.nop <= 0 || axis < 0 || axis > 2 || yCloud.box.size() < 3) {
     return out;
   }
-  const double L = yCloud.box[static_cast<std::size_t>(axis)];
+  const seams::CellAxis across = seams::cellAxis(yCloud, axis);
+  const double L = across.length;
   if (!(L > 0.0) || !(layerWidth > 0.0)) {
     return out;
   }
@@ -790,9 +792,6 @@ topoparam::layerCubicity(
   out.hexPerLayer.assign(static_cast<std::size_t>(nLayers), 0);
   int nC = 0;
   int nH = 0;
-  const double lo = yCloud.boxLow.size() > static_cast<std::size_t>(axis)
-                        ? yCloud.boxLow[static_cast<std::size_t>(axis)]
-                        : 0.0;
   for (int i = 0; i < yCloud.nop; i++) {
     const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
     const bool cubic = p.iceType == molSys::atom_state_type::cubic ||
@@ -802,8 +801,7 @@ topoparam::layerCubicity(
     if (!cubic && !hex) {
       continue;
     }
-    const double coord = axis == 0 ? p.x : (axis == 1 ? p.y : p.z);
-    double u = coord - lo;
+    double u = across.along(p) - across.origin;
     u -= L * std::floor(u / L);
     if (u < 0.0) {
       u += L;
@@ -855,7 +853,8 @@ topoparam::tumLayerStack(
   if (yCloud.nop <= 0 || axis < 0 || axis > 2 || yCloud.box.size() < 3) {
     return out;
   }
-  const double L = yCloud.box[static_cast<std::size_t>(axis)];
+  const seams::CellAxis across = seams::cellAxis(yCloud, axis);
+  const double L = across.length;
   if (!(L > 0.0) || !(layerWidth > 0.0)) {
     return out;
   }
@@ -863,9 +862,6 @@ topoparam::tumLayerStack(
   const double w = L / static_cast<double>(nLayers);
   out.cubicPerLayer.assign(static_cast<std::size_t>(nLayers), 0);
   out.hexPerLayer.assign(static_cast<std::size_t>(nLayers), 0);
-  const double lo = yCloud.boxLow.size() > static_cast<std::size_t>(axis)
-                        ? yCloud.boxLow[static_cast<std::size_t>(axis)]
-                        : 0.0;
   int nBasal = 0;
   int nEq = 0;
   const std::size_t nR = rings.size();
@@ -884,9 +880,7 @@ topoparam::tumLayerStack(
     }
     // Centroid is z0 + mean MIC displacement. Averaging unwrapped
     // z0+dr values does not preserve a planar ring at k * w.
-    const double z0 = axis == 0 ? yCloud.pts[static_cast<std::size_t>(a0)].x
-                                : (axis == 1 ? yCloud.pts[static_cast<std::size_t>(a0)].y
-                                             : yCloud.pts[static_cast<std::size_t>(a0)].z);
+    const double z0 = across.along(yCloud.pts[static_cast<std::size_t>(a0)]);
     double disp = 0.0;
     for (std::size_t k = 1; k < rings[r].size(); k++) {
       const int a = rings[r][k];
@@ -894,11 +888,11 @@ topoparam::tumLayerStack(
         continue;
       }
       const auto dr = gen::relDist(yCloud, a, a0);
-      disp += axis == 0 ? dr[0] : (axis == 1 ? dr[1] : dr[2]);
+      disp += across.along(dr[0], dr[1], dr[2]);
     }
     const double acc =
         z0 + disp / static_cast<double>(rings[r].size());
-    double u = acc - lo;
+    double u = acc - across.origin;
     u -= L * std::floor(u / L);
     if (u < 0.0) {
       u += L;

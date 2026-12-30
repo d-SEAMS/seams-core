@@ -37,6 +37,13 @@ nop 864 clathrate 3 cubic 1 hexagonal 352 interClathrate 25 interfacial 49 water
 phi-c 0.00283286 stack HHHHHHHH....C.
 #+end_example
 
+~stack~ has one character for each layer across the axis, counted from
+the lower face of the cell: ~H~ where hexagonal water outnumbers cubic
+water, ~C~ the reverse, ~M~ a tie, and a full stop where neither
+occurs. The cell is 52.5093 Å high, which gives 14 layers of 3.75 Å.
+Across \(x\) or \(y\) of a sheared cell the layers are parallel to its
+faces; see [[file:../howto/sheared-cells.org][Sheared cells]].
+
 * Which side of the front
 
 Slabs are 3.7 Å along \(z\), measured from the box origin. A water is

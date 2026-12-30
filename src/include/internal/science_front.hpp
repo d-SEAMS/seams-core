@@ -83,8 +83,11 @@ struct Layers {
 [[nodiscard]] Layers fitSolidFraction(const std::vector<double> &phi,
                                       const std::vector<double> &mid, double span);
 
-//! CHILL+, the shell label and q6 binned along `axis` (0, 1 or 2).
-//! A negative axis uses the longest box edge. Undefined when the cloud has no
+//! CHILL+, the shell label and q6 binned along `axis` (0, 1 or 2). The layers
+//! are parallel to the faces that the other two edges of the cell span. Places
+//! count from the lower face along its normal, and `length` is the distance of
+//! the two faces. A negative axis selects the one with the largest distance,
+//! which with right angles is the longest edge. Undefined when the cloud has no
 //! box. Throws std::runtime_error when its cutoff list cannot be built.
 [[nodiscard]] Layers
 layersOf(const molSys::PointCloud<molSys::Point<double>, double> &cloud, int axis = -1,

@@ -900,6 +900,59 @@ TEST_CASE("positionRank rejects two atoms at one wrapped position",
   REQUIRE_THROWS_AS(ring::positionRank(cloud), std::invalid_argument);
 }
 
+TEST_CASE("positionRank wraps along the edges of a tilted cell", "[topo_bulk]") {
+  // The edges (10, 0, 0), (4, 8, 0) and (3, 2, 9) from the corner (-1, 2, 5).
+  // The bounds along x are 17 apart. All numbers are whole, so an atom comes
+  // back to its place exactly.
+  const double corner[3] = {-1.0, 2.0, 5.0};
+  const double edges[3][3] = {{10.0, 0.0, 0.0}, {4.0, 8.0, 0.0}, {3.0, 2.0, 9.0}};
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  cloud.box = {17.0, 10.0, 9.0, 4.0, 3.0, 2.0};
+  cloud.boxLow = {corner[0], corner[1], corner[2]};
+  // Places above the corner, by x, then y, then z.
+  const double places[5][3] = {
+      {2.0, 1.0, 1.0}, {4.0, 5.0, 3.0}, {4.0, 5.0, 4.0}, {9.0, 7.0, 6.0}, {13.0, 7.0, 4.0}};
+  const int listed[5] = {3, 0, 4, 2, 1};
+  cloud.nop = 5;
+  cloud.pts.resize(5);
+  for (std::size_t i = 0; i < 5; i++) {
+    const double *at = places[listed[i]];
+    cloud.pts[i].x = corner[0] + at[0];
+    cloud.pts[i].y = corner[1] + at[1];
+    cloud.pts[i].z = corner[2] + at[2];
+  }
+  const std::vector<int> rank(listed, listed + 5);
+  REQUIRE(ring::positionRank(cloud) == rank);
+
+  const auto move = [&](std::size_t atom, int a, int b, int c) {
+    auto &p = cloud.pts[atom];
+    p.x += a * edges[0][0] + b * edges[1][0] + c * edges[2][0];
+    p.y += b * edges[1][1] + c * edges[2][1];
+    p.z += c * edges[2][2];
+  };
+  for (std::size_t i = 0; i < 5; i++) {
+    for (int a = -2; a <= 2; a++) {
+      for (int b = -2; b <= 2; b++) {
+        for (int c = -2; c <= 2; c++) {
+          CAPTURE(i, a, b, c);
+          move(i, a, b, c);
+          REQUIRE(ring::positionRank(cloud) == rank);
+          move(i, -a, -b, -c);
+        }
+      }
+    }
+  }
+
+  // The width of the bounds is no repeat of this cell.
+  cloud.pts[0].x = cloud.pts[1].x + 17.0;
+  cloud.pts[0].y = cloud.pts[1].y;
+  cloud.pts[0].z = cloud.pts[1].z;
+  REQUIRE_NOTHROW((void)ring::positionRank(cloud));
+  cloud.pts[0].x = cloud.pts[1].x;
+  move(0, 1, -1, 2);
+  REQUIRE_THROWS_AS((void)ring::positionRank(cloud), std::invalid_argument);
+}
+
 namespace {
 
 std::vector<ring::EquatorChoice>

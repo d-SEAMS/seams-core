@@ -15,6 +15,7 @@
 #include <interface_order.hpp>
 
 #include <bop.hpp>
+#include <cell_axis.hpp>
 #include <chill_plus_scheme.hpp>
 #include <local_symmetry.hpp>
 #include <franzblau.hpp>
@@ -26,6 +27,7 @@
 #include <topo_one_dim.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <numeric>
@@ -83,25 +85,11 @@ Cause causeOf(int published, int noTest, int shellClosed, int ovito) {
   return Cause::mixed;
 }
 
-double axisCoord(const molSys::Point<double> &p, int axis) {
-  if (axis == 0) {
-    return p.x;
-  }
-  if (axis == 1) {
-    return p.y;
-  }
-  return p.z;
-}
-
-double lengthOf(const Cloud &cloud, int axis) {
-  return cloud.box.size() > static_cast<std::size_t>(axis) ? cloud.box[static_cast<std::size_t>(axis)]
-                                                           : 0.0;
-}
-
-double originOf(const Cloud &cloud, int axis) {
-  return cloud.boxLow.size() > static_cast<std::size_t>(axis)
-             ? cloud.boxLow[static_cast<std::size_t>(axis)]
-             : 0.0;
+// Place of an atom above the lower face, inside the cell.
+double foldedPlace(const seams::CellAxis &across, const molSys::Point<double> &p) {
+  double q = across.along(p) - across.origin;
+  q = std::fmod(q, across.length);
+  return q < 0.0 ? q + across.length : q;
 }
 
 struct SheetSplit {
@@ -109,16 +97,35 @@ struct SheetSplit {
   int thick = 0;
 };
 
-SheetSplit splitSheets(const Cloud &cloud, int axis) {
+// Sheets across an axis, parted by gaps of more than 1 A. The cell repeats, so
+// the walk starts behind the widest gap, and a sheet that the lower face cuts
+// counts once.
+SheetSplit splitSheets(const Cloud &cloud, const seams::CellAxis &across) {
   SheetSplit split;
   if (cloud.nop <= 0) {
     return split;
   }
+  const bool repeats = across.length > 0.0;
   std::vector<double> q(static_cast<std::size_t>(cloud.nop));
   for (int i = 0; i < cloud.nop; ++i) {
-    q[static_cast<std::size_t>(i)] = axisCoord(cloud.pts[static_cast<std::size_t>(i)], axis);
+    const auto &p = cloud.pts[static_cast<std::size_t>(i)];
+    q[static_cast<std::size_t>(i)] = repeats ? foldedPlace(across, p) : across.along(p);
   }
   std::sort(q.begin(), q.end());
+  if (repeats) {
+    std::size_t first = 0;
+    double widest = q.front() + across.length - q.back();
+    for (std::size_t k = 1; k < q.size(); ++k) {
+      if (q[k] - q[k - 1] > widest) {
+        widest = q[k] - q[k - 1];
+        first = k;
+      }
+    }
+    for (std::size_t k = 0; k < first; ++k) {
+      q[k] += across.length;
+    }
+    std::rotate(q.begin(), q.begin() + static_cast<std::ptrdiff_t>(first), q.end());
+  }
   int i = 0;
   while (i < cloud.nop) {
     int j = i;
@@ -669,11 +676,12 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
     study.prismAtoms += prismAtom[static_cast<std::size_t>(i)] ? 1 : 0;
   }
 
-  int sheetAxis = 2;
+  seams::CellAxis acrossSheet;
   int sheetThin = 0;
   int mostThin = 0;
   for (int axis = 0; axis < 3; ++axis) {
-    const SheetSplit split = splitSheets(cloud, axis);
+    const seams::CellAxis across = seams::cellAxis(cloud, axis);
+    const SheetSplit split = splitSheets(cloud, across);
     if (split.thin > mostThin) {
       mostThin = split.thin;
     }
@@ -682,12 +690,13 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
     // not either of those.
     if (split.thick == 0 && (split.thin == 1 || split.thin == 2) && split.thin > sheetThin) {
       sheetThin = split.thin;
-      sheetAxis = axis;
+      acrossSheet = across;
     }
   }
   study.thinSheets = sheetThin > 0 ? sheetThin : mostThin;
   std::vector<char> sheetAtom(static_cast<std::size_t>(cloud.nop), 0);
   if (sheetThin == 1 || sheetThin == 2) {
+    const gen::FracBox cell = gen::makeFracBox(cloud);
     for (const auto &ring : rings) {
       if (ring.size() != 6) {
         continue;
@@ -704,36 +713,32 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
       if (prismRing || members < 6) {
         continue;
       }
+      // The atoms around the first one, which a ring through a face has in
+      // another image.
       const auto &p0 = cloud.pts[static_cast<std::size_t>(ring[0])];
-      const auto &p1 = cloud.pts[static_cast<std::size_t>(ring[1])];
-      const auto &p2 = cloud.pts[static_cast<std::size_t>(ring[2])];
-      const double e1[3] = {p1.x - p0.x, p1.y - p0.y, p1.z - p0.z};
-      const double e2[3] = {p2.x - p0.x, p2.y - p0.y, p2.z - p0.z};
+      std::array<std::array<double, 3>, 6> at;
+      for (std::size_t k = 0; k < at.size(); ++k) {
+        at[k] = gen::relDistFromPoint(cell, cloud, ring[k], p0.x, p0.y, p0.z);
+      }
+      const auto &e1 = at[1];
+      const auto &e2 = at[2];
       const double nrm[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
                              e1[0] * e2[1] - e1[1] * e2[0]};
       const double nn = std::sqrt(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]);
       if (!(nn > 1.0e-8)) {
         continue;
       }
-      if (std::abs(nrm[sheetAxis] / nn) < 0.85) {
+      if (std::abs(acrossSheet.along(nrm[0], nrm[1], nrm[2]) / nn) < 0.85) {
         continue;
       }
       double meanQ = 0.0;
-      for (int atom : ring) {
-        if (atom < 0 || atom >= cloud.nop) {
-          continue;
-        }
-        meanQ += axisCoord(cloud.pts[static_cast<std::size_t>(atom)], sheetAxis);
+      for (const auto &d : at) {
+        meanQ += acrossSheet.along(d[0], d[1], d[2]);
       }
-      meanQ /= static_cast<double>(members);
+      meanQ /= static_cast<double>(at.size());
       double spread = 0.0;
-      for (int atom : ring) {
-        if (atom < 0 || atom >= cloud.nop) {
-          continue;
-        }
-        spread = std::max(
-            spread,
-            std::abs(axisCoord(cloud.pts[static_cast<std::size_t>(atom)], sheetAxis) - meanQ));
+      for (const auto &d : at) {
+        spread = std::max(spread, std::abs(acrossSheet.along(d[0], d[1], d[2]) - meanQ));
       }
       if (spread > 0.6) {
         continue;
@@ -800,20 +805,10 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
   }
   }
 
-  const double lx = lengthOf(cloud, 0);
-  const double ly = lengthOf(cloud, 1);
-  const double lz = lengthOf(cloud, 2);
-  int longAxis = 0;
-  if (ly > lengthOf(cloud, longAxis)) {
-    longAxis = 1;
-  }
-  if (lz > lengthOf(cloud, longAxis)) {
-    longAxis = 2;
-  }
-  const double longL = lengthOf(cloud, longAxis);
-  const double midL = longAxis == 0 ? std::max(ly, lz) : longAxis == 1 ? std::max(lx, lz)
-                                                                       : std::max(lx, ly);
-  study.kind = (longL > 1.3 * midL) ? Kind::slab : Kind::nucleus;
+  const int longAxis = seams::widestAxis(cloud);
+  const seams::CellAxis across = seams::cellAxis(cloud, longAxis);
+  const double longL = across.length;
+  study.kind = longL > 1.3 * seams::faceRepeat(cloud, longAxis) ? Kind::slab : Kind::nucleus;
   study.axis = study.kind == Kind::slab ? longAxis : -1;
 
   const double dr = binWidth > 0.0 ? binWidth : 1.0;
@@ -887,13 +882,8 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
     for (int b = 0; b < nb; ++b) {
       mid[static_cast<std::size_t>(b)] = (static_cast<double>(b) + 0.5) * width;
     }
-    const double origin = originOf(cloud, longAxis);
     for (int i = 0; i < cloud.nop; ++i) {
-      double q = axisCoord(cloud.pts[static_cast<std::size_t>(i)], longAxis) - origin;
-      q = std::fmod(q, longL);
-      if (q < 0.0) {
-        q += longL;
-      }
+      const double q = foldedPlace(across, cloud.pts[static_cast<std::size_t>(i)]);
       int bin = static_cast<int>(q / width);
       if (bin >= nb) {
         bin = nb - 1;
@@ -901,7 +891,7 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
       pushAtom(bin, i, labelOf(published, i), labelOf(ovito, i));
     }
   } else {
-    const double rMax = 0.5 * std::min(lx, std::min(ly, lz));
+    const double rMax = 0.5 * seams::shortestRepeat(cloud);
     const int nb = std::max(4, static_cast<int>(std::ceil(rMax / dr)));
     den.assign(static_cast<std::size_t>(nb), 0);
     cPub.assign(den.size(), 0);
@@ -962,12 +952,7 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
       return std::abs(r - profile.fronts[0].position);
     }
     double best = -1.0;
-    const double origin = originOf(cloud, longAxis);
-    double q = axisCoord(cloud.pts[static_cast<std::size_t>(i)], longAxis) - origin;
-    q = std::fmod(q, longL);
-    if (q < 0.0) {
-      q += longL;
-    }
+    const double q = foldedPlace(across, cloud.pts[static_cast<std::size_t>(i)]);
     for (const auto &front : profile.fronts) {
       if (!front.defined) {
         continue;
@@ -1260,16 +1245,9 @@ std::string formatQ6Growth(const std::string &path, double dumpEveryPs, double c
       break;
     }
     const auto q6 = chill::steinhardtQlCutoff(cloud, cutoff, 6, 1, true);
-    int axis = 0;
-    double length = lengthOf(cloud, 0);
-    for (int a = 1; a < 3; ++a) {
-      const double edge = lengthOf(cloud, a);
-      if (edge > length) {
-        length = edge;
-        axis = a;
-      }
-    }
-    const double origin = originOf(cloud, axis);
+    const int axis = seams::widestAxis(cloud);
+    const seams::CellAxis across = seams::cellAxis(cloud, axis);
+    const double length = across.length;
     std::vector<int> iceHist(static_cast<std::size_t>(nBins), 0);
     std::vector<int> liqHist(static_cast<std::size_t>(nBins), 0);
     int nIce = 0;
@@ -1277,12 +1255,8 @@ std::string formatQ6Growth(const std::string &path, double dumpEveryPs, double c
     std::vector<int> barCount(thresholds.size(), 0);
     std::vector<int> localCount(thresholds.size(), 0);
     for (int i = 0; i < cloud.nop; ++i) {
-      double q = axisCoord(cloud.pts[static_cast<std::size_t>(i)], axis) - origin;
-      q = std::fmod(q, length);
-      if (q < 0.0) {
-        q += length;
-      }
-      const double frac = length > 0.0 ? q / length : 0.0;
+      const double frac =
+          length > 0.0 ? foldedPlace(across, cloud.pts[static_cast<std::size_t>(i)]) / length : 0.0;
       const bool ice = frac >= 0.40 && frac < 0.60;
       const bool liq = frac < 0.10 || frac >= 0.90;
       const double bar = i < static_cast<int>(q6.qlBar.size()) ? q6.qlBar[static_cast<std::size_t>(i)] : 0.0;

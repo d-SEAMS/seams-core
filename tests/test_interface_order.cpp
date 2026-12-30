@@ -8,6 +8,9 @@
 // the Open Source Initiative.
 //-----------------------------------------------------------------------------------
 
+#include "fresh_temp.hpp"
+#include "rewritten_cell.hpp"
+
 #include <interface_order.hpp>
 #include <ozaki.hpp>
 #include <seams_input.hpp>
@@ -19,8 +22,11 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 using Catch::Approx;
@@ -254,6 +260,182 @@ TEST_CASE("prism blocks and sheet rings name confined ice that CHILL+ CNA and PT
   REQUIRE(bilayer.cnaCrystal == 0);
   REQUIRE(bilayer.diamondCubic + bilayer.diamondHex == 0);
   REQUIRE(bilayer.countPub[0] + bilayer.countPub[1] < bilayer.n);
+}
+
+TEST_CASE("a slab keeps its fronts in every cell of its lattice", "[iface]") {
+  molSys::PointCloud<molSys::Point<double>, double> slab;
+  slab = sinp::readLammpsTrjO("traj/interface_f0.lammpstrj", 1, slab, 1);
+  const auto expected = iface::studyCloud(slab);
+  REQUIRE(expected.kind == iface::Kind::slab);
+  REQUIRE(expected.axis == 2);
+  REQUIRE(expected.solidPub.defined);
+  const auto compare = [&](const char *name, const dseams_test::CellRows &rows, int axis) {
+    INFO(name);
+    const auto study = iface::studyCloud(dseams_test::rewrittenCell(slab, rows));
+    REQUIRE(study.kind == iface::Kind::slab);
+    REQUIRE(study.axis == axis);
+    REQUIRE(study.nDisagree == expected.nDisagree);
+    // A turn of the slab can carry an atom across the limits of a shell label.
+    if (axis == expected.axis) {
+      REQUIRE(study.diamondHex == expected.diamondHex);
+      REQUIRE(study.diamondCubic == expected.diamondCubic);
+    }
+    REQUIRE(study.cnaCrystal == expected.cnaCrystal);
+    REQUIRE(study.ptmPass == expected.ptmPass);
+    REQUIRE(study.prismBlocks == expected.prismBlocks);
+    REQUIRE(study.bins.size() == expected.bins.size());
+    for (std::size_t b = 0; b < study.bins.size(); ++b) {
+      INFO("bin " << b);
+      REQUIRE(study.bins[b].mid == Approx(expected.bins[b].mid).epsilon(1e-12));
+      REQUIRE(study.bins[b].n == expected.bins[b].n);
+      REQUIRE(study.bins[b].disagree == expected.bins[b].disagree);
+      REQUIRE(study.bins[b].solidPub == expected.bins[b].solidPub);
+    }
+    REQUIRE(study.solidPub.defined);
+    REQUIRE(study.solidPub.thickness == Approx(expected.solidPub.thickness).epsilon(1e-9));
+    REQUIRE(study.depthAgree == Approx(expected.depthAgree).epsilon(1e-9));
+    REQUIRE(study.depthDisagree == Approx(expected.depthDisagree).epsilon(1e-9));
+  };
+  for (const auto &cell : dseams_test::kShearedCells) {
+    compare(cell.name, cell.rows, expected.axis);
+  }
+  for (const auto &cell : dseams_test::kLeaningCells) {
+    compare(cell.name, cell.rows, cell.axis);
+  }
+}
+
+TEST_CASE("the q6 report is the same in every cell of a lattice", "[iface]") {
+  molSys::PointCloud<molSys::Point<double>, double> slab;
+  slab = sinp::readLammpsTrjO("traj/interface_f0.lammpstrj", 1, slab, 1);
+  // The report on a dump of one frame, without the number of its long axis.
+  const auto report = [](const molSys::PointCloud<molSys::Point<double>, double> &cloud, int axis) {
+    const auto path = dseams_test::freshFile("q6.lammpstrj");
+    {
+      std::ofstream dump(path);
+      dump.precision(17);
+      const bool leans = cloud.box.size() >= 6;
+      dump << "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n"
+           << cloud.nop << "\nITEM: BOX BOUNDS " << (leans ? "xy xz yz " : "") << "pp pp pp\n";
+      for (std::size_t d = 0; d < 3; ++d) {
+        dump << cloud.boxLow[d] << ' ' << cloud.boxLow[d] + cloud.box[d];
+        if (leans) {
+          dump << ' ' << cloud.box[3 + d];
+        }
+        dump << '\n';
+      }
+      dump << "ITEM: ATOMS id type x y z\n";
+      for (const auto &p : cloud.pts) {
+        dump << p.atomID << " 1 " << p.x << ' ' << p.y << ' ' << p.z << '\n';
+      }
+    }
+    std::string text = iface::formatQ6Growth(path.string(), 1.0);
+    std::filesystem::remove_all(path.parent_path());
+    const std::string found = " 864 " + std::to_string(axis) + " ";
+    const auto at = text.find(found);
+    REQUIRE(at != std::string::npos);
+    return text.replace(at, found.size(), " 864 axis ");
+  };
+  const std::string expected = report(slab, 2);
+  for (const auto &cell : dseams_test::kLeaningCells) {
+    INFO(cell.name);
+    REQUIRE(report(dseams_test::rewrittenCell(slab, cell.rows), cell.axis) == expected);
+  }
+}
+
+TEST_CASE("a nucleus keeps its radius in every cell of its lattice", "[iface]") {
+  molSys::PointCloud<molSys::Point<double>, double> cube;
+  cube = sinp::readLammpsTrjO("traj/nucleation_f1.lammpstrj", 1, cube, 1);
+  const auto expected = iface::studyCloud(cube, 3.5, 1.0, false);
+  REQUIRE(expected.kind == iface::Kind::nucleus);
+  REQUIRE(expected.solidPub.fronts.size() == 1);
+  const auto compare = [&](const char *name, const dseams_test::CellRows &rows) {
+    INFO(name);
+    const auto study = iface::studyCloud(dseams_test::rewrittenCell(cube, rows), 3.5, 1.0, false);
+    REQUIRE(study.kind == iface::Kind::nucleus);
+    REQUIRE(study.axis == -1);
+    REQUIRE(study.bins.size() == expected.bins.size());
+    for (std::size_t b = 0; b < study.bins.size(); ++b) {
+      INFO("bin " << b);
+      REQUIRE(study.bins[b].n == expected.bins[b].n);
+      REQUIRE(study.bins[b].solidPub == expected.bins[b].solidPub);
+    }
+    REQUIRE(study.solidPub.fronts.size() == 1);
+    REQUIRE(study.solidPub.fronts[0].position ==
+            Approx(expected.solidPub.fronts[0].position).epsilon(1e-9));
+    REQUIRE(study.solidPub.fronts[0].width ==
+            Approx(expected.solidPub.fronts[0].width).epsilon(1e-9));
+  };
+  for (const auto &cell : dseams_test::kShearedCells) {
+    compare(cell.name, cell.rows);
+  }
+  for (const auto &cell : dseams_test::kLeaningCells) {
+    compare(cell.name, cell.rows);
+  }
+}
+
+TEST_CASE("the sampled surface is the same in every cell that keeps the axes",
+          "[iface][density]") {
+  // The rays have fixed directions, so they cross a turned surface elsewhere.
+  // The slab is over twice as long along z as across it, so with three tilts
+  // each of its bound spans is longer than its shortest edge. One of the cube
+  // is always that edge.
+  for (const std::string leaf : {"nucleation_f1", "interface_f0"}) {
+    INFO(leaf);
+    molSys::PointCloud<molSys::Point<double>, double> frame;
+    frame = sinp::readLammpsTrjO("traj/" + leaf + ".lammpstrj", 1, frame, 1);
+    const auto expected = iface::willardChandler(frame, 2.4);
+    REQUIRE(expected.defined);
+    for (const auto &cell : dseams_test::kShearedCells) {
+      INFO(cell.name);
+      const auto surface =
+          iface::willardChandler(dseams_test::rewrittenCell(frame, cell.rows), 2.4);
+      REQUIRE(surface.defined);
+      REQUIRE(surface.nRays == expected.nRays);
+      REQUIRE(surface.meanRadius == Approx(expected.meanRadius).epsilon(1e-9));
+      REQUIRE(surface.surfaceRms == Approx(expected.surfaceRms).epsilon(1e-9));
+      REQUIRE(surface.densityWidth == Approx(expected.densityWidth).epsilon(1e-9));
+    }
+    for (const auto &cell : dseams_test::kLeaningCells) {
+      INFO(cell.name);
+      const auto surface =
+          iface::willardChandler(dseams_test::rewrittenCell(frame, cell.rows), 2.4);
+      REQUIRE(surface.defined);
+    }
+  }
+}
+
+TEST_CASE("a sheet counts once wherever the cell cuts it", "[iface]") {
+  // Each layer is puckered by 0.1 A. The first lies on the lower face of the
+  // cell, inside of it, or one bond below the upper face, which cuts the second.
+  for (const int layers : {1, 2}) {
+    auto sheet = iface::honeycombSheet(4, 3, layers);
+    for (int i = 0; i < sheet.nop; ++i) {
+      sheet.pts[static_cast<std::size_t>(i)].z += i % 2 == 0 ? 0.1 : -0.1;
+    }
+    const auto expected = iface::studyCloud(sheet);
+    REQUIRE(expected.thinSheets == layers);
+    REQUIRE((layers == 1 ? expected.polygonAtoms : expected.bilayerAtoms) == expected.n);
+    for (const double height : {0.0, 5.0, 20.0 - 2.75}) {
+      CAPTURE(layers, height);
+      auto moved = sheet;
+      for (auto &p : moved.pts) {
+        p.z += height - 5.0;
+        p.z -= 20.0 * std::floor(p.z / 20.0);
+      }
+      const auto compare = [&](const iface::Study &study) {
+        REQUIRE(study.thinSheets == layers);
+        REQUIRE(study.polygonAtoms == expected.polygonAtoms);
+        REQUIRE(study.bilayerAtoms == expected.bilayerAtoms);
+        REQUIRE(study.prismBlocks == 0);
+        REQUIRE(study.cnaCrystal == 0);
+      };
+      compare(iface::studyCloud(moved));
+      for (const auto &cell : dseams_test::kLeaningCells) {
+        INFO(cell.name);
+        compare(iface::studyCloud(dseams_test::rewrittenCell(moved, cell.rows)));
+      }
+    }
+  }
 }
 
 TEST_CASE("the interface template counts the published slab environments", "[iface][tetra]") {

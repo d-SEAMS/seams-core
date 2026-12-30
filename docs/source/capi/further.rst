@@ -524,7 +524,9 @@ Planar ice/brine front from an ice assignment.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_ARG, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
-ice[i] is non-zero when atom i is ice. water_type 0 keeps every atom whose type is not ion_type. ion_type 0 means the frame has no ions. n_bins 0 selects 20 bins. axis is 0, 1, or 2. The ice fraction cut is 0.5, and the bulk ice and liquid cuts are 0.85 and 0.15. A frame without a cell has no front: found is 0, the first bin of the profile holds every atom, and waters join a pocket by their plain distance.
+ice[i] is non-zero when atom i is ice. water_type 0 keeps every atom whose type is not ion_type. ion_type 0 means the frame has no ions. n_bins 0 selects 20 bins. axis is 0, 1, or 2. The ice fraction cut is 0.5, and the bulk ice and liquid cuts are 0.85 and 0.15.
+
+The bins are parallel to the faces that the other two edges of the cell span. Places count from the lower face along its normal, and the bins fill the distance of the two faces. With right angles that is the coordinate along axis. In a tilted cell the faces across x or y are closer together than the bounds of the cell. Waters join a pocket by their nearest images. A frame without a cell has no front: found is 0, the first bin of the profile holds every atom, and waters join a pocket by their plain distance.
 
 @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller frees \*out with seams_brine_destroy(). @par Thread safety Exclusive use of sys. @par Example @code seams_brine \*front = NULL; if (seams_brine_analyse(sys, ice, n, 1, 2, 0, 2, &front) == SEAMS_OK) { seams_brine_destroy(front); } @endcode
 
@@ -561,20 +563,20 @@ The two planar crossings of the ice slab.
     Brine handle.
 
 ``z_enter``
-    Where the ice fraction crosses the cut on entering the ice along the positive axis, or NULL.
+    Where the ice fraction crosses the cut on entering the ice from the lower side, or NULL.
 
 ``z_exit``
     The crossing on leaving the ice, or NULL.
 
 ``thickness``
-    Ice run along the axis, or NULL.
+    Ice run between the two, or NULL.
 
 ``found``
     Receives 1 when both crossings exist, otherwise 0, or NULL.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL when front is NULL or every output pointer is NULL.
 
-Lengths are Angstrom, in the frame's cell.
+Lengths are Angstrom, along the normal of the faces across the axis of seams_brine_analyse().
 
 @par Ownership The caller owns front; the call borrows it. z_enter, z_exit, thickness and found are caller storage that the call fills. The library keeps no pointer to any argument. @par Thread safety Read-only: may run alongside other const calls on front, and not alongside a non-const call on front. @par Example @code double thick = 0; int found = 0; seams_brine_fronts(front, NULL, NULL, &thick, &found); @endcode
 
@@ -643,7 +645,7 @@ Concentration profile along the front axis.
 
 Returns: ::SEAMS_OK when every non-NULL column was filled, or when every column pointer was NULL and n_out was written. ::SEAMS_ERR_RANGE when a non-NULL column is short. ::SEAMS_ERR_NULL when front or n_out is NULL.
 
-z_mid is Angstrom. molality is mol/kg. ice_fraction is dimensionless.
+z_mid is Angstrom, along the normal of the faces across the axis of seams_brine_analyse(). molality is mol/kg. ice_fraction is dimensionless.
 
 @par Ownership The caller owns the columns. @par Thread safety Read-only: may run alongside other const calls on front, and not alongside a non-const call on front. @par Example @code size_t bins = 0; seams_brine_profile(front, NULL, NULL, NULL, 0, &bins); @endcode
 
@@ -1069,7 +1071,7 @@ Number density along one cell axis.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
-z is Angstrom. rho is number density, atoms per cubic Angstrom.
+z is Angstrom. rho is number density, atoms per cubic Angstrom. z is the coordinate itself, also in a tilted cell. The bins along x or y then reach over the bounds of the cell, and rho falls off towards both ends, where only a part of a bin is inside the cell. The periodic profile across the faces is that of seams_density_fractional().
 
 @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns the columns. @par Thread safety Exclusive use of sys. @par Example @code double z[50], rho[50]; size_t bins = 0; seams_density_axis(sys, 0, 50, 2, z, rho, 50, &bins); @endcode
 

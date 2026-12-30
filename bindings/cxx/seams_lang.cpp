@@ -10,13 +10,13 @@
 #include <cutoff_frame.hpp>
 #include <franzblau.hpp>
 #include <hydrogen_owner.hpp>
+#include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
 #include <order_parameter.hpp>
 #include <rdf.hpp>
 #include <rdf2d.hpp>
 #include <ring.hpp>
-#include <seams_c_api.h>
 #include <seams_input.hpp>
 #include <seams_output.hpp>
 #include <team_sizes.hpp>
@@ -2789,35 +2789,15 @@ int seams_frame_symmetry(seams_frame *frame, double shell_rmsd, int *labels) {
     set_error("symmetry needs a frame and a label buffer");
     return 1;
   }
-  const int n = frame->cloud.nop;
-  if (n <= 0) {
+  try {
+    std::vector<int> kind;
+    symm::classifyIceCloud(frame->cloud, kind, shell_rmsd, false);
+    std::copy(kind.begin(), kind.end(), labels);
     return 0;
+  } catch (...) {
+    remember_exception();
+    return 1;
   }
-  std::vector<double> xyz(static_cast<std::size_t>(n) * 3);
-  for (int i = 0; i < n; ++i) {
-    const auto &point = frame->cloud.pts[static_cast<std::size_t>(i)];
-    xyz[static_cast<std::size_t>(3 * i)] = point.x;
-    xyz[static_cast<std::size_t>(3 * i + 1)] = point.y;
-    xyz[static_cast<std::size_t>(3 * i + 2)] = point.z;
-  }
-  double lattice[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-  const auto &box = frame->cloud.box;
-  if (box.size() >= 3) {
-    lattice[0] = box[0];
-    lattice[4] = box[1];
-    lattice[8] = box[2];
-  }
-  if (box.size() >= 6) {
-    lattice[3] = box[3];
-    lattice[6] = box[4];
-    lattice[7] = box[5];
-  }
-  const int code =
-      seams_symmetry_classify_tol(xyz.data(), n, lattice, shell_rmsd, labels);
-  if (code != 0) {
-    set_error("symmetry classify failed");
-  }
-  return code;
 }
 
 int seams_frames_jump_tau90(const seams_frame *first, const seams_frame *second,

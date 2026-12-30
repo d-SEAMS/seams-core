@@ -902,26 +902,43 @@ Eigen::MatrixXd iceShell(const Eigen::MatrixXd &cartesian, const Eigen::Matrix3d
   if (n >= 64 && skew < 1e-8 && Lx > 12.0 && Ly > 12.0 && Lz > 12.0) {
     return iceShellOrtho(cartesian, Lx, Ly, Lz, atom);
   }
+  // An atom may lie any number of cells away, and in a tilted cell a near image
+  // can be several cells off, so the images are counted from the one with the
+  // nearest lattice coordinates. A distance of 5 A is 5 A over the distance of
+  // the faces in such a coordinate, which is the length of a column of the
+  // inverse.
+  constexpr double kReach = 5.0;
+  constexpr double kMostCells = 8.0;
+  const Eigen::Matrix3d inverse = vectors.inverse();
+  Eigen::Vector3i cells;
+  for (int k = 0; k < 3; k++) {
+    const double span = kReach * inverse.col(k).norm() + 0.5 + 1e-9;
+    if (!(span < kMostCells + 1.0)) {
+      return {};
+    }
+    cells[k] = static_cast<int>(span);
+  }
   const Eigen::Vector3d origin = cartesian.row(atom).transpose();
   struct Neigh {
     double dist;
     Eigen::Vector3d at;
   };
   std::vector<Neigh> neigh;
-  neigh.reserve(static_cast<size_t>(n) * 125);
+  neigh.reserve(64);
   for (int j = 0; j < n; j++) {
-    for (int s0 = -2; s0 <= 2; s0++) {
-      for (int s1 = -2; s1 <= 2; s1++) {
-        for (int s2 = -2; s2 <= 2; s2++) {
-          if (j == atom && s0 == 0 && s1 == 0 && s2 == 0) {
-            continue;
-          }
-          const Eigen::Vector3d shift = static_cast<double>(s0) * vectors.row(0).transpose() +
-                                        static_cast<double>(s1) * vectors.row(1).transpose() +
-                                        static_cast<double>(s2) * vectors.row(2).transpose();
+    const Eigen::RowVector3d fraction = (cartesian.row(j) - origin.transpose()) * inverse;
+    const double near0 = -std::round(fraction[0]);
+    const double near1 = -std::round(fraction[1]);
+    const double near2 = -std::round(fraction[2]);
+    for (int s0 = -cells[0]; s0 <= cells[0]; s0++) {
+      for (int s1 = -cells[1]; s1 <= cells[1]; s1++) {
+        for (int s2 = -cells[2]; s2 <= cells[2]; s2++) {
+          const Eigen::Vector3d shift = (near0 + s0) * vectors.row(0).transpose() +
+                                        (near1 + s1) * vectors.row(1).transpose() +
+                                        (near2 + s2) * vectors.row(2).transpose();
           const Eigen::Vector3d at = cartesian.row(j).transpose() + shift;
           const double dist = (at - origin).norm();
-          if (dist > 1e-8) {
+          if (dist > 1e-8 && dist <= kReach) {
             neigh.push_back({dist, at});
           }
         }
@@ -931,13 +948,8 @@ Eigen::MatrixXd iceShell(const Eigen::MatrixXd &cartesian, const Eigen::Matrix3d
   if (static_cast<int>(neigh.size()) < 16) {
     return {};
   }
-  std::nth_element(neigh.begin(), neigh.begin() + 16, neigh.end(),
+  std::stable_sort(neigh.begin(), neigh.end(),
                    [](const Neigh &a, const Neigh &b) { return a.dist < b.dist; });
-  std::sort(neigh.begin(), neigh.begin() + 16,
-            [](const Neigh &a, const Neigh &b) { return a.dist < b.dist; });
-  if (neigh[15].dist > 5.0) {
-    return {};
-  }
   Eigen::MatrixXd shell(17, 3);
   shell.row(0) = origin.transpose();
   for (int k = 0; k < 16; k++) {

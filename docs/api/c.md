@@ -2524,7 +2524,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: Planar ice/brine front from an ice assignment.
 
-ice[i] is non-zero when atom i is ice. water_type 0 keeps every atom whose type is not ion_type. ion_type 0 means the frame has no ions. n_bins 0 selects 20 bins. axis is 0, 1, or 2. The ice fraction cut is 0.5, and the bulk ice and liquid cuts are 0.85 and 0.15. A frame without a cell has no front: found is 0, the first bin of the profile holds every atom, and waters join a pocket by their plain distance.
+ice[i] is non-zero when atom i is ice. water_type 0 keeps every atom whose type is not ion_type. ion_type 0 means the frame has no ions. n_bins 0 selects 20 bins. axis is 0, 1, or 2. The ice fraction cut is 0.5, and the bulk ice and liquid cuts are 0.85 and 0.15. The bins are parallel to the faces that the other two edges of the cell span. Places count from the lower face along its normal, and the bins fill the distance of the two faces. With right angles that is the coordinate along axis. In a tilted cell the faces across x or y are closer together than the bounds of the cell. Waters join a pocket by their nearest images. A frame without a cell has no front: found is 0, the first bin of the profile holds every atom, and waters join a pocket by their plain distance.
 
 ```c
 seams_status seams_brine_analyse(seams_system *sys, const int *ice, size_t n_ice, int water_type, int ion_type, int n_bins, int axis, seams_brine **out);
@@ -2602,7 +2602,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: The two planar crossings of the ice slab.
 
-Lengths are Angstrom, in the frame's cell.
+Lengths are Angstrom, along the normal of the faces across the axis of seams_brine_analyse().
 
 ```c
 seams_status seams_brine_fronts(const seams_brine *front, double *z_enter, double *z_exit, double *thickness, int *found);
@@ -2611,9 +2611,9 @@ seams_status seams_brine_fronts(const seams_brine *front, double *z_enter, doubl
 Parameters: `front`, `z_enter`, `z_exit`, `thickness`, `found`.
 
 - `front`: Brine handle.
-- `z_enter`: Where the ice fraction crosses the cut on entering the ice along the positive axis, or NULL.
+- `z_enter`: Where the ice fraction crosses the cut on entering the ice from the lower side, or NULL.
 - `z_exit`: The crossing on leaving the ice, or NULL.
-- `thickness`: Ice run along the axis, or NULL.
+- `thickness`: Ice run between the two, or NULL.
 - `found`: Receives 1 when both crossings exist, otherwise 0, or NULL.
 
 Returns: SEAMS_OK, or SEAMS_ERR_NULL when front is NULL or every output pointer is NULL.
@@ -2677,7 +2677,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: Concentration profile along the front axis.
 
-z_mid is Angstrom. molality is mol/kg. ice_fraction is dimensionless.
+z_mid is Angstrom, along the normal of the faces across the axis of seams_brine_analyse(). molality is mol/kg. ice_fraction is dimensionless.
 
 ```c
 seams_status seams_brine_profile(const seams_brine *front, double *z_mid, double *molality, double *ice_fraction, size_t cap, size_t *n_out);
@@ -3666,7 +3666,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: Number density along one cell axis.
 
-z is Angstrom. rho is number density, atoms per cubic Angstrom.
+z is Angstrom. rho is number density, atoms per cubic Angstrom. z is the coordinate itself, also in a tilted cell. The bins along x or y then reach over the bounds of the cell, and rho falls off towards both ends, where only a part of a bin is inside the cell. The periodic profile across the faces is that of seams_density_fractional().
 
 ```c
 seams_status seams_density_axis(seams_system *sys, int type, int bins, int axis, double *z, double *rho, size_t cap, size_t *n_out);
@@ -7639,7 +7639,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: Per-atom ice shell label.
 
-labels[i] is 0 for ice Ih, 1 for ice Ic, 2 for stacking disorder, or -1 when the shell does not match. A non-positive shell_rmsd selects the library ceiling (the scale-free second-shell residual, 0.15).
+labels[i] is 0 for ice Ih, 1 for ice Ic, 2 for stacking disorder, or -1 when the shell does not match. A non-positive shell_rmsd selects the library ceiling (the scale-free second-shell residual, 0.15). The labels do not depend on which cell of a lattice the frame has, as long as the crystal is not turned. In a frame without a cell every label is -1.
 
 ```c
 seams_status seams_system_symmetry(seams_system *sys, double shell_rmsd, int *labels, size_t labels_len);

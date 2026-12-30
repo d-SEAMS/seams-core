@@ -937,10 +937,15 @@ int cmdSymmetry(std::ostream &os, Cloud &cloud) {
     xyz(i, 1) = p.y;
     xyz(i, 2) = p.z;
   }
-  Eigen::Matrix3d vectors = Eigen::Matrix3d::Zero();
-  vectors(0, 0) = cloud.box[0];
-  vectors(1, 1) = cloud.box[1];
-  vectors(2, 2) = cloud.box[2];
+  double rows[3][3];
+  double corner[3];
+  nneigh::dumpBoundsToH(cloud, rows, corner);
+  Eigen::Matrix3d vectors;
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      vectors(i, j) = rows[i][j];
+    }
+  }
   os << "symmetry backend " << symm::matcher() << "\n";
   // Labels first. A perfect cubic supercell then asks spglib for one
   // conventional cell, which is the same international symbol as the
@@ -2570,7 +2575,7 @@ int main(int argc, char *argv[]) {
 
   parser.add(Option("--axis")
                  .argName("XYZ")
-                 .help("Histogram axis for density-z (x|y|z, default z)")
+                 .help("Axis of density-z, --layers and --tum-layers (x|y|z, default z)")
                  .handler([&](std::string_view value) {
                    axisFlag = std::string(value);
                  }));

@@ -639,6 +639,14 @@ static void no_cell_contract(seams_system *sys, const char *root) {
            "a frame with a cell and one without");
     truth(found == (frame == 1), "seams_brine_analyse", "a frame without a cell has no front");
     seams_brine_destroy(front);
+    int labels[6] = {7, 7, 7, 7, 7, 7};
+    int bare = 0;
+    expect(seams_system_symmetry(sys, 0.0, labels, 6), SEAMS_OK, "seams_system_symmetry",
+           "a frame with a cell and one without");
+    for (int i = 0; i < 6; ++i) {
+      bare += labels[i] == -1;
+    }
+    truth(bare == 6, "seams_system_symmetry", "two waters have no ice label");
   }
 #else
   (void)sys;
@@ -2009,6 +2017,31 @@ static void brine_contract(void) {
   truth(seams_last_error_message()[0] != '\0', fn, "double destroy is reported");
 }
 
+/* The ice of g_good with other cells of its lattice. The nine numbers are the
+ * corner, the edges and the tilts xy, xz and yz, which are whole edges here. */
+static void leaning_ice_contract(void) {
+  const char *fn = "seams_system_symmetry";
+  const double tilts[5][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {5, 1, 1}};
+  seams_system *sys = seams_system_create();
+  for (int t = 0; t < 5; ++t) {
+    double box[9];
+    memcpy(box, g_box, sizeof box);
+    for (int k = 0; k < 3; ++k) {
+      box[6 + k] = tilts[t][k] * g_box[3];
+    }
+    expect(seams_system_set_atoms(sys, g_xyz, (size_t)g_n, box, 9, g_types, NULL), SEAMS_OK,
+           "seams_system_set_atoms", "leaning ice");
+    int labels[N_MAX];
+    int cubic = 0;
+    expect(seams_system_symmetry(sys, 0.0, labels, (size_t)g_n), SEAMS_OK, fn, "leaning ice");
+    for (int i = 0; i < g_n; ++i) {
+      cubic += labels[i] == 1;
+    }
+    truth(cubic == g_n, fn, "every site of cubic ice has its label in a leaning cell");
+  }
+  seams_system_destroy(sys);
+}
+
 static void fingerprint_contract(void) {
   seams_topo *fp = NULL;
   expect(seams_fingerprint(g_good, 3.5, 0, 4, SEAMS_GRAPH_CUTOFF, 2, 0, &fp), SEAMS_OK,
@@ -3147,6 +3180,7 @@ int main(int argc, char **argv) {
   rings_contract();
   cages_contract();
   brine_contract();
+  leaning_ice_contract();
   fingerprint_contract();
   trajectory_contract();
   pore_contract();

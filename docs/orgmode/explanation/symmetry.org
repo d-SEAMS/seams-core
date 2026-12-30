@@ -19,13 +19,23 @@ DOI 10.1088/0965-0393/24/5/055007,
 * Neighbours
 
 The bond cutoff is 3.5 Å. A neighbour closer than 2.15 Å is dropped.
-The four nearest bonds are kept. One thread walks each pair once, using
-half of the 27-cell stencil, and writes both ends of the bond. Several
-threads scan the full stencil and write one end. When the cell is
-orthorhombic and every edge is at least three bond lengths, the atoms
-are wrapped into the box and histogrammed into cells of that cutoff.
-A skewed cell uses a wider stencil. The coordinate columns are reused
-on the next frame of the same size.
+The four nearest bonds are kept. When the cell is orthorhombic and
+every edge is at least 10.5 Å, the atoms are sorted into search cells
+at least 3.5 Å wide, so the 27 cells around an atom hold all of its
+bonds. One thread walks each pair once, using half of this 27-cell
+stencil, and writes both ends of the bond. Several threads scan the
+full stencil and write one end.
+
+Any other cell is divided by the distance between its faces into search
+cells at least 2.8 Å wide where it has the room. That search takes as
+many steps on each axis as 4.05 Å need, and each atom writes its own
+end of a bond.
+
+The recovery of a hexagonal atom beside a stretched bond looks for
+neighbours between 3.5 and 4.05 Å. In every cell it takes as many steps
+as 4.05 Å need. A cell whose faces are less than about 0.5 Å apart has
+no labels. The coordinate columns are reused on the next frame of the
+same size.
 
 A center whose four bonds do not all lie between 2.30 Å and 3.35 Å is
 left unmatched, and the second shell is not read.

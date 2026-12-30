@@ -6,7 +6,7 @@
 //-----------------------------------------------------------------------------------
 
 // Per-atom ice label. The neighbour list is the orthorhombic cutoff CSR:
-// cells no wider than the 3.5 A bond, and the 27 cells around each atom.
+// cells at least as wide as the 3.5 A bond, and the 27 cells around each atom.
 // One thread walks each pair once. A skewed or tiny box keeps the finer
 // 2.8 A grid. The fit is a 4-point Horn quaternion on the ambiguous shell.
 // Eigen is not included in this file.
@@ -85,6 +85,9 @@ constexpr double kWide = 4.05;
 constexpr double kCentre = 5.6;
 constexpr double kCentreHex = 6.2;
 constexpr double kGrid = 2.8;
+// A cell whose faces are so close together that the widest search takes more
+// steps than this holds no ice.
+constexpr double kMostSteps = 8.0;
 constexpr int kMaxBond = 4;
 constexpr int kMaxWide = 4;
 
@@ -1449,14 +1452,14 @@ bool gatherTwelve(int self, const Bond *mine, const Bond *bonds, const int *nbon
 
 } // namespace
 
-int bondsBeyond(int atom, const Packed *packed, const int *cellStart, int nx, int ny, int nz, int reach,
-               const int *bin, const double lat[3][3], const double *px, const double *py, const double *pz,
-               Bond *out);
+int bondsBeyond(int atom, const Packed *packed, const int *cellStart, int nx, int ny, int nz,
+               const int reach[3], const int *bin, const double lat[3][3], const double *px,
+               const double *py, const double *pz, Bond *out);
 
 void recoverHex(int n, const Bond *bonds, const int *nbon, const Packed *packed, const int *cellStart,
-                int nx, int ny, int nz, int reach, const int *bin, const double lat[3][3], const double *px,
-                const double *py, const double *pz, int *kind, const CanonShell &canon, double gate, char *crystal,
-                char *tried);
+                int nx, int ny, int nz, const int reach[3], const int *bin, const double lat[3][3],
+                const double *px, const double *py, const double *pz, int *kind, const CanonShell &canon,
+                double gate, char *crystal, char *tried);
 
 // Neighbour ids from one half of the cutoff CSR. Interior cells use fixed
 // offsets, so no per-cell span is stored. Border cells keep fourteen ranges
@@ -1893,28 +1896,34 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
   const double la = length(lat[0]);
   const double lb = length(lat[1]);
   const double lc = length(lat[2]);
-  const double skew = std::abs(lat[1][0]) + std::abs(lat[2][0]) + std::abs(lat[2][1]);
+  const double skew = std::abs(lat[0][1]) + std::abs(lat[0][2]) + std::abs(lat[1][0]) +
+                      std::abs(lat[1][2]) + std::abs(lat[2][0]) + std::abs(lat[2][1]);
   const bool ortho = skew < 1e-8;
+  // The distances of opposite faces, which tilt makes shorter than the edges.
+  const double wa = ortho ? la : 1.0 / length(invT[0]);
+  const double wb = ortho ? lb : 1.0 / length(invT[1]);
+  const double wc = ortho ? lc : 1.0 / length(invT[2]);
+  if (!(wa > 0.0 && wb > 0.0 && wc > 0.0 && std::isfinite(wa + wb + wc))) {
+    std::fill(kind, kind + n, -1);
+    return;
+  }
   int nx = 0;
   int ny = 0;
   int nz = 0;
   bool fast = false;
   if (ortho && la >= 3.0 * kBond && lb >= 3.0 * kBond && lc >= 3.0 * kBond) {
-    // The 3.5 A bond list. Cells are at most one bond wide, so the 27-cell
-    // stencil holds every bonded neighbour. The second shell is read from
-    // those neighbours' own rows, not from a 5.6 A search.
-    // One cell is at most one 3.5 A bond wide, the same 27-cell cutoff
-    // stencil as the shared orthorhombic CSR. The four nearest inside that
-    // cutoff are the shell; a second search out to the bond length is not
-    // required.
-    nx = std::max(3, static_cast<int>(std::ceil(la / kBond)));
-    ny = std::max(3, static_cast<int>(std::ceil(lb / kBond)));
-    nz = std::max(3, static_cast<int>(std::ceil(lc / kBond)));
+    // The 3.5 A bond list. A cell is at least one bond wide, so the 27 cells
+    // around an atom hold every bonded neighbour. The four nearest are the
+    // shell. The second shell is read from those neighbours' own rows, not
+    // from a 5.6 A search.
+    nx = static_cast<int>(la / kBond);
+    ny = static_cast<int>(lb / kBond);
+    nz = static_cast<int>(lc / kBond);
     fast = true;
   } else {
-    nx = std::max(1, static_cast<int>(la / kGrid));
-    ny = std::max(1, static_cast<int>(lb / kGrid));
-    nz = std::max(1, static_cast<int>(lc / kGrid));
+    nx = std::max(1, static_cast<int>(wa / kGrid));
+    ny = std::max(1, static_cast<int>(wb / kGrid));
+    nz = std::max(1, static_cast<int>(wc / kGrid));
   }
   // A box of a few thousand angstroms makes nx*ny*nz overflow a signed
   // int. Coarser cells stay at least one bond wide, so the same 27-cell
@@ -1922,9 +1931,23 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
   seams::coarsenUntilFits(nx, ny, nz, fast ? 3 : 1);
   int ncell = 0;
   if (!seams::gridFits(nx, ny, nz, ncell)) {
+    std::fill(kind, kind + n, -1);
     return;
   }
-  const int reach = fast ? 1 : (skew > 1.0 ? 4 : 2);
+  // How many cells on either side hold everything within the widest search.
+  const double widths[3] = {wa / nx, wb / ny, wc / nz};
+  int reach[3];
+  for (int a = 0; a < 3; a++) {
+    const double steps = std::ceil(kWide / widths[a]);
+    if (!(steps <= kMostSteps)) {
+      std::fill(kind, kind + n, -1);
+      return;
+    }
+    reach[a] = static_cast<int>(steps);
+  }
+  // In a wide cell with right angles an atom has one image near another, so its
+  // index tells whether it is in the first shell already.
+  const bool oneImage = ortho && la > 12.0 && lb > 12.0 && lc > 12.0;
   Workspace &mem = workspace();
   mem.fit(static_cast<size_t>(n), static_cast<size_t>(ncell));
   std::memset(mem.cellStart, 0, (static_cast<size_t>(ncell) + 1) * sizeof(int));
@@ -2068,8 +2091,7 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
                                                  pz[static_cast<size_t>(i)], i};
     }
   }
-  const int span = 2 * reach + 1;
-  const int nImage = span * span * span;
+  const int nImage = (2 * reach[0] + 1) * (2 * reach[1] + 1) * (2 * reach[2] + 1);
   View<Bond> bonds{mem.bonds};
   View<int> nbon{mem.nbon};
   const bool halfPairs = false;
@@ -2098,6 +2120,7 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
   }
   const int cellWalk = fast ? 0 : ncell;
   seams::team::forRange(static_cast<std::size_t>(cellWalk), 256, [&](std::size_t from, std::size_t to, int) {
+    std::vector<Image> local(static_cast<std::size_t>(nImage));
     for (int cell = static_cast<int>(from); cell < static_cast<int>(to); cell++) {
       const int ix0 = cell % nx;
       const int iy0 = (cell / nx) % ny;
@@ -2190,9 +2213,8 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
         }
         continue;
       }
-      Image local[729];
-      int slot = 0;
-      for (int dz = -reach; dz <= reach; dz++) {
+      std::size_t slot = 0;
+      for (int dz = -reach[2]; dz <= reach[2]; dz++) {
         int iz = iz0 + dz;
         int sz = 0;
         while (iz < 0) {
@@ -2203,7 +2225,7 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
           iz -= nz;
           sz++;
         }
-        for (int dy = -reach; dy <= reach; dy++) {
+        for (int dy = -reach[1]; dy <= reach[1]; dy++) {
           int iy = iy0 + dy;
           int sy = 0;
           while (iy < 0) {
@@ -2214,7 +2236,7 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
             iy -= ny;
             sy++;
           }
-          for (int dx = -reach; dx <= reach; dx++) {
+          for (int dx = -reach[0]; dx <= reach[0]; dx++) {
             int ix = ix0 + dx;
             int sx = 0;
             while (ix < 0) {
@@ -2229,7 +2251,7 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
           }
         }
       }
-      const Image *im = local;
+      const Image *im = local.data();
       const int here0 = cellStart[static_cast<size_t>(cell)];
       const int here1 = cellStart[static_cast<size_t>(cell) + 1];
       for (int mine = here0; mine < here1; mine++) {
@@ -2355,8 +2377,7 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
         double fx[12];
         double fy[12];
         double fz[12];
-        const bool wide = la > 12.0 && lb > 12.0 && lc > 12.0;
-        if (!gatherTwelve(i, mine, bonds.get(), nbon.data(), wide, openFace, fx, fy, fz)) {
+        if (!gatherTwelve(i, mine, bonds.get(), nbon.data(), oneImage, openFace, fx, fy, fz)) {
           kind[i] = -1;
           continue;
         }
@@ -2446,7 +2467,6 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
   const auto tLabel = std::chrono::steady_clock::now();
   // The fit is only for a shell that already touches a labeled crystal.
   // Bulk liquid has a high q and would otherwise all enter Kabsch.
-  const bool wideBox = la > 12.0 && lb > 12.0 && lc > 12.0;
   // A round that relabels nothing leaves the next round the same input, so
   // the later rounds would relabel nothing either.
   bool changed = true;
@@ -2470,7 +2490,7 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
       double fy[12];
       double fz[12];
       changed = true;
-      if (!gatherTwelve(i, mine, bonds.get(), nbon.data(), wideBox, openFace, fx, fy, fz)) {
+      if (!gatherTwelve(i, mine, bonds.get(), nbon.data(), oneImage, openFace, fx, fy, fz)) {
         kind[i] = -1;
         continue;
       }
@@ -2535,9 +2555,9 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
   }
 }
 
-int bondsBeyond(int atom, const Packed *packed, const int *cellStart, int nx, int ny, int nz, int reach,
-               const int *bin, const double lat[3][3], const double *px, const double *py, const double *pz,
-               Bond *out) {
+int bondsBeyond(int atom, const Packed *packed, const int *cellStart, int nx, int ny, int nz,
+               const int reach[3], const int *bin, const double lat[3][3], const double *px,
+               const double *py, const double *pz, Bond *out) {
   Bond row[kMaxWide];
   double rd[kMaxWide];
   int nw = 0;
@@ -2548,7 +2568,7 @@ int bondsBeyond(int atom, const Packed *packed, const int *cellStart, int nx, in
   const double ci0 = px[atom];
   const double ci1 = py[atom];
   const double ci2 = pz[atom];
-  for (int dz = -reach; dz <= reach; dz++) {
+  for (int dz = -reach[2]; dz <= reach[2]; dz++) {
     int iz = iz0 + dz;
     int sz = 0;
     while (iz < 0) {
@@ -2559,7 +2579,7 @@ int bondsBeyond(int atom, const Packed *packed, const int *cellStart, int nx, in
       iz -= nz;
       sz++;
     }
-    for (int dy = -reach; dy <= reach; dy++) {
+    for (int dy = -reach[1]; dy <= reach[1]; dy++) {
       int iy = iy0 + dy;
       int sy = 0;
       while (iy < 0) {
@@ -2570,7 +2590,7 @@ int bondsBeyond(int atom, const Packed *packed, const int *cellStart, int nx, in
         iy -= ny;
         sy++;
       }
-      for (int dxs = -reach; dxs <= reach; dxs++) {
+      for (int dxs = -reach[0]; dxs <= reach[0]; dxs++) {
         int ix = ix0 + dxs;
         int sx = 0;
         while (ix < 0) {
@@ -2635,9 +2655,9 @@ int bondsBeyond(int atom, const Packed *packed, const int *cellStart, int nx, in
 }
 
 void recoverHex(int n, const Bond *bonds, const int *nbon, const Packed *packed, const int *cellStart,
-                int nx, int ny, int nz, int reach, const int *bin, const double lat[3][3], const double *px,
-                const double *py, const double *pz, int *kind, const CanonShell &canon, double gate, char *crystal,
-                char *tried) {
+                int nx, int ny, int nz, const int reach[3], const int *bin, const double lat[3][3],
+                const double *px, const double *py, const double *pz, int *kind, const CanonShell &canon,
+                double gate, char *crystal, char *tried) {
   int unlabeled = 0;
   for (int i = 0; i < n; i++) {
     if (kind[i] < 0) {

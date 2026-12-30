@@ -17,7 +17,12 @@
 
 #include <brine_front.hpp>
 
+#include "rewritten_cell.hpp"
+
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <random>
 #include <vector>
 
 namespace {
@@ -154,6 +159,29 @@ TEST_CASE("a liquid cluster inside the ice is a brine pocket and holds its ion",
   REQUIRE(census.pockets[0].nIons == 1);
 }
 
+TEST_CASE("an atom listed twice or as water and ion keeps its pocket", "[brine]") {
+  auto cloud = emptyCloud(20, 10, 20);
+  std::vector<int> waters;
+  for (int i = 0; i < 5; ++i) {
+    waters.push_back(addPoint(cloud, i, 0, 0, 1));
+  }
+  // A pair of liquid waters, the second one listed twice, and a single one.
+  for (const double x : {0.0, 1.0, 12.0}) {
+    waters.push_back(addPoint(cloud, x, 0, 8, 1));
+  }
+  waters.insert(waters.begin() + 6, waters[6]);
+  const int single = waters.back();
+  waters.push_back(addPoint(cloud, 10, 0, 15, 1));
+  std::vector<bool> ice(cloud.pts.size(), false);
+  ice.back() = true;
+  const auto census = site::brinePockets(cloud, ice, waters, {single}, 1.5);
+  REQUIRE(census.reservoirWaters == 5);
+  REQUIRE(census.sizes == std::vector<int>{1, 3});
+  REQUIRE(census.pockets[0].nIons == 0);
+  REQUIRE(census.pockets[1].waters == std::vector<int>{single});
+  REQUIRE(census.pockets[1].nIons == 1);
+}
+
 TEST_CASE("an all-liquid frame has no brine pockets", "[brine]") {
   auto cloud = emptyCloud(30, 30, 30);
   std::vector<int> waters;
@@ -222,6 +250,90 @@ TEST_CASE("without a cell pockets and front waters have no periodic image", "[br
     const auto layer = site::frontLayer(cloud, waters, fronts, 1.0, 1.2, 6, 2);
     CHECK(layer.waters == std::vector<int>{2, 3, 4});
     CHECK(layer.coordination == std::vector<int>{0, 2, 1, 0, 0, 0, 0});
+  }
+}
+
+TEST_CASE("two waters near each other through a leaning edge are one pocket", "[brine]") {
+  // Three edges of 10, y leaning by a whole one: the bounds are 20 apart in x.
+  auto cloud = emptyCloud(20, 10, 10);
+  cloud.box = {20, 10, 10, 10, 0, 0};
+  std::vector<int> waters;
+  for (const double x : {0.5, 9.5}) {
+    waters.push_back(addPoint(cloud, x, 1, 1, 1));
+  }
+  for (const double x : {6.0, 7.0, 8.0}) {
+    waters.push_back(addPoint(cloud, x, 5, 5, 1));
+  }
+  waters.push_back(addPoint(cloud, 8, 8, 8, 1));
+  const int ion = addPoint(cloud, 10.2, 1, 1, 3);
+  const auto census = site::brinePockets(cloud, {false, false, false, false, false, true, false},
+                                         waters, {ion}, 1.5);
+  CHECK(census.reservoirWaters == 3);
+  REQUIRE(census.sizes == std::vector<int>{2});
+  CHECK(census.pockets[0].waters == std::vector<int>{0, 1});
+  CHECK(census.pockets[0].nIons == 1);
+}
+
+TEST_CASE("the front of a frame is the same in every cell it is written in", "[brine]") {
+  // Waters and ions at random places, four of five waters frozen between two
+  // planes across z.
+  auto upright = emptyCloud(12, 14, 40);
+  std::mt19937 engine(2026);
+  const auto unit = [&engine] { return engine() * 0x1p-32; };
+  std::vector<bool> ice;
+  std::vector<int> waters;
+  std::vector<int> ions;
+  for (int i = 0; i < 270; ++i) {
+    const double x = 12 * unit();
+    const double y = 14 * unit();
+    const double z = 40 * unit();
+    const bool salt = i % 27 == 0;
+    (salt ? ions : waters).push_back(addPoint(upright, x, y, z, salt ? 3 : 1));
+    ice.push_back(!salt && z > 11 && z < 25 && i % 5 != 0);
+  }
+  site::FrontOptions options;
+  options.axis = 2;
+  options.shellCutoff = 2.2;
+  options.layerHalfWidth = 2;
+  const auto expected = site::analyseFront(upright, ice, waters, ions, options);
+  REQUIRE(expected.fronts.found);
+  REQUIRE(expected.fronts.thickness > 10);
+  REQUIRE(expected.pockets.nPockets > 5);
+  REQUIRE(expected.pockets.sizes.back() > 1);
+  REQUIRE(expected.layer.waters.size() > 20);
+  REQUIRE(expected.layer.coordination[3] > 0);
+
+  for (const auto &cell : dseams_test::kLeaningCells) {
+    INFO(cell.name);
+    const auto cloud = dseams_test::rewrittenCell(upright, cell.rows);
+    options.axis = cell.axis;
+    const auto found = site::analyseFront(cloud, ice, waters, ions, options);
+    CHECK_THAT(found.profile.zOrigin, WithinAbs(0, 1e-9));
+    CHECK_THAT(found.profile.length, WithinAbs(40, 1e-9));
+    REQUIRE(found.profile.bins.size() == expected.profile.bins.size());
+    for (std::size_t b = 0; b < expected.profile.bins.size(); ++b) {
+      INFO("bin " << b);
+      CHECK_THAT(found.profile.bins[b].zMid, WithinAbs(expected.profile.bins[b].zMid, 1e-9));
+      CHECK(found.profile.bins[b].nWater == expected.profile.bins[b].nWater);
+      CHECK(found.profile.bins[b].nIceWater == expected.profile.bins[b].nIceWater);
+      CHECK(found.profile.bins[b].nIon == expected.profile.bins[b].nIon);
+    }
+    CHECK(found.fronts.found);
+    CHECK_THAT(found.fronts.zEnter, WithinAbs(expected.fronts.zEnter, 1e-9));
+    CHECK_THAT(found.fronts.zExit, WithinAbs(expected.fronts.zExit, 1e-9));
+    CHECK_THAT(found.fronts.thickness, WithinAbs(expected.fronts.thickness, 1e-9));
+
+    CHECK(found.pockets.reservoirWaters == expected.pockets.reservoirWaters);
+    CHECK(found.pockets.sizes == expected.pockets.sizes);
+    REQUIRE(found.pockets.pockets.size() == expected.pockets.pockets.size());
+    for (std::size_t p = 0; p < expected.pockets.pockets.size(); ++p) {
+      INFO("pocket " << p);
+      CHECK(found.pockets.pockets[p].waters == expected.pockets.pockets[p].waters);
+      CHECK(found.pockets.pockets[p].nIons == expected.pockets.pockets[p].nIons);
+    }
+    CHECK(found.layer.waters == expected.layer.waters);
+    CHECK(found.layer.coordination == expected.layer.coordination);
+    CHECK(found.layer.ringCensus == expected.layer.ringCensus);
   }
 }
 

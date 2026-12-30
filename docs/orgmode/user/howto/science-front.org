@@ -20,10 +20,12 @@ It is not the probability that the cluster will grow.
 
 * Basal slab
 
-The frame in this repository is
-~input/traj/interface_f0.lammpstrj~, 864 type-1 molecules, with
-the long edge along z (52.509 Å). One frame writes the layer
-profile:
+The frame in this repository is ~input/traj/interface_f0.lammpstrj~,
+864 type-1 molecules, with the long edge along \(z\) (52.509 Å). The
+profile runs across the axis whose faces are farthest apart, which
+here is \(z\). In a sheared cell the bins are parallel to the faces;
+see [[file:sheared-cells.org][Sheared cells]]. One frame writes the
+layer profile:
 
 #+begin_src bash
 science-front interface input/traj/interface_f0.lammpstrj --bin 1 --out-dir science-out

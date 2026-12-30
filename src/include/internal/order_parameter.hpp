@@ -150,7 +150,10 @@ double jumpRotorTau90(
 //! CHILL+ cubic/hexagonal molecules binned into basal layers along
 //! `axis` (0=x, 1=y, 2=z). phiC is N_Ic / (N_Ic + N_Ih). sequence is
 //! one character per layer: C cubic-majority, H hexagonal-majority,
-//! M a tie with ice present, . empty.
+//! M a tie with ice present, . empty. The layers are parallel to the faces
+//! that the other two edges of the cell span, and are counted from the lower
+//! face. layerWidth is measured along the normal of the faces, which with
+//! right angles is the axis itself.
 struct LayerStack {
   double phiC = 0.0;
   std::string sequence;
