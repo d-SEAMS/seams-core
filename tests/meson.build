@@ -265,9 +265,20 @@ foreach name, src : test_sources
       workdir: meson.project_source_root() / 'input',
       env: _test_env, timeout: _timeout, is_parallel: true)
     test(name + '_c_api', _exe,
-      args: ['[thread_invariance][c_api]~[thread_invariance_rings]~[thread_invariance_cages]~[thread_invariance_reuse]'],
+      args: ['[thread_invariance][c_api]~[thread_invariance_rings]~[thread_invariance_cages]' +
+        '~[thread_invariance_reuse]~[thread_invariance_cells]~[thread_invariance_layer]'],
       workdir: meson.project_source_root() / 'input',
       env: _test_env, timeout: _timeout, is_parallel: true)
+    test(name + '_cells', _exe,
+      args: ['[thread_invariance_cells]'],
+      workdir: meson.project_source_root() / 'input',
+      env: _test_env, timeout: _timeout, is_parallel: true)
+    foreach _width : ['two', 'four', 'eight']
+      test(name + '_layer_' + _width, _exe,
+        args: ['[thread_invariance_layer][' + _width + '_threads]'],
+        workdir: meson.project_source_root() / 'input',
+        env: _test_env, timeout: _timeout, is_parallel: true)
+    endforeach
     test(name + '_rings', _exe,
       args: ['[thread_invariance_rings]'],
       workdir: meson.project_source_root() / 'input',
