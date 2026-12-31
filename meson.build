@@ -2317,6 +2317,7 @@ if get_option('with_cli') and get_option('with_tests')
     'SEAMS_CUBIC_TRAJ',
     meson.project_source_root() / 'input' / 'traj' / 'cubic-real-7.fixture.lammpstrj',
   )
+  binding_env.set('SEAMS_HAS_CHEMFILES', chemfiles_dep.found() ? '1' : '0')
   binding_env.set('CC', _snippet_cc)
   binding_env.set('CXX', _snippet_cxx)
   if _asan_wrap
