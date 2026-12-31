@@ -425,6 +425,7 @@ private:
   std::vector<char> hexZero_;
   std::vector<double> ds_;
   std::vector<std::array<double, 3>> unit_;
+  std::vector<double> edgeRow_; // work space of edgeWeights
   bool sumsReady_ = false;
   std::vector<double> sumBy_;
   std::vector<double> sumAt_;

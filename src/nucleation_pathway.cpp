@@ -20,11 +20,16 @@
 #include <franzblau.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
+#include <ylm_cartesian.hpp>
+
+#include <citations_registry.hpp>
+#include <centred.hpp>
+#include <rgsafemath.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <complex>
 #include <limits>
+#include <numbers>
 #include <numeric>
 #include <stdexcept>
 #include <vector>
@@ -225,28 +230,15 @@ double pearson(const std::vector<double> &x, const std::vector<double> &y) {
   if (n < 5 || static_cast<int>(y.size()) != n) {
     return std::numeric_limits<double>::quiet_NaN();
   }
-  double mx = 0;
-  double my = 0;
-  for (int i = 0; i < n; ++i) {
-    mx += x[static_cast<std::size_t>(i)];
-    my += y[static_cast<std::size_t>(i)];
-  }
-  mx /= n;
-  my /= n;
-  double num = 0;
-  double dx = 0;
-  double dy = 0;
-  for (int i = 0; i < n; ++i) {
-    const double a = x[static_cast<std::size_t>(i)] - mx;
-    const double b = y[static_cast<std::size_t>(i)] - my;
-    num += a * b;
-    dx += a * a;
-    dy += b * b;
-  }
+  const auto a = seams::rows::centred(x).first;
+  const auto b = seams::rows::centred(y).first;
+  const double num = rgsafemath::dot_plain(a.data(), b.data(), a.size());
+  const double dx = rgsafemath::dot_plain(a.data(), a.data(), a.size());
+  const double dy = rgsafemath::dot_plain(b.data(), b.data(), b.size());
   if (!(dx > 0) || !(dy > 0)) {
     return std::numeric_limits<double>::quiet_NaN();
   }
-  return num / std::sqrt(dx * dy);
+  return num / rgsafemath::sqrt_inline(dx * dy);
 }
 
 std::vector<double> firstDifference(const std::vector<double> &series) {
@@ -259,30 +251,6 @@ std::vector<double> firstDifference(const std::vector<double> &series) {
     out[i] = series[i + 1] - series[i];
   }
   return out;
-}
-
-// (-1)^m sqrt((2l+1)/(4 pi) (l-m)!/(l+m)!) P_l^m(cos theta) from the
-// normalized three-term recurrence in l. The caller passes the sine too. One
-// rebuilt from the cosine is zero within about 1e-8 rad of the z axis, and
-// std::sph_legendre in libstdc++ rebuilds it.
-double sphLegendre(int l, int m, double cosTheta, double sinTheta) {
-  double pmm = 0.28209479177387814; // 1 / sqrt(4 pi)
-  for (int k = 1; k <= m; ++k) {
-    pmm *= -std::sqrt((2.0 * k + 1.0) / (2.0 * k)) * sinTheta;
-  }
-  if (l == m) {
-    return pmm;
-  }
-  double pmm1 = cosTheta * std::sqrt(2.0 * m + 3.0) * pmm;
-  for (int ll = m + 2; ll <= l; ++ll) {
-    const double a = std::sqrt((4.0 * ll * ll - 1.0) / (static_cast<double>(ll) * ll - m * m));
-    const double b = std::sqrt((static_cast<double>(ll - 1) * (ll - 1) - m * m) /
-                               (4.0 * (ll - 1) * (ll - 1) - 1.0));
-    const double pll = a * (cosTheta * pmm1 - b * pmm);
-    pmm = pmm1;
-    pmm1 = pll;
-  }
-  return pmm1;
 }
 
 } // namespace
@@ -462,80 +430,73 @@ Shift definitionShift(int sizeA, int frameA, int sizeB, int frameB) {
 std::vector<double>
 q6DotScore(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
            const std::vector<int> &offsets, const std::vector<int> &cols) {
-  constexpr int kL = 6;
-  const int n = cloud.nop;
-  // m = 0..6 only. Y_6^{-m} = (-1)^m conj(Y_6^m), so the negative orders
-  // double the real part of each positive-order product.
-  std::vector<std::complex<double>> qlm(static_cast<std::size_t>(n) * (kL + 1));
-  std::vector<double> norm(static_cast<std::size_t>(n), 0);
+  constexpr std::size_t kL = 6;
+  constexpr std::size_t kWidth = 2 * kL + 1;
+  const auto n = static_cast<std::size_t>(cloud.nop);
+  // One real row per molecule: Y_6^0, then the real and imaginary parts of
+  // each positive order times sqrt(2). Y_6^{-m} = (-1)^m conj(Y_6^m), so the
+  // real dot product of two rows is the sum over all thirteen orders.
+  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
+  std::vector<double> rows(n * kWidth, 0.0);
+  std::vector<double> norm(n, 0.0);
   const double lx = cloud.box[0];
   const double ly = cloud.box[1];
   const double lz = cloud.box[2];
-  const bool tilted = cloud.box.size() >= 6;
   const gen::FracBox cell = gen::makeFracBox(cloud);
-  for (int i = 0; i < n; ++i) {
-    const auto &pi = cloud.pts[static_cast<std::size_t>(i)];
-    const int a = offsets[static_cast<std::size_t>(i)];
-    const int b = offsets[static_cast<std::size_t>(i) + 1];
-    std::complex<double> *q = &qlm[static_cast<std::size_t>(i) * (kL + 1)];
-    for (int k = a; k < b; ++k) {
-      const int j = cols[static_cast<std::size_t>(k)];
-      const auto &pj = cloud.pts[static_cast<std::size_t>(j)];
+  const bool tilted = cloud.box.size() >= 6;
+  for (std::size_t i = 0; i < n; ++i) {
+    const auto &pi = cloud.pts[i];
+    double re[kWidth] = {};
+    double im[kWidth] = {};
+    for (int k = offsets[i]; k < offsets[i + 1]; ++k) {
+      const auto &pj = cloud.pts[static_cast<std::size_t>(cols[static_cast<std::size_t>(k)])];
       double dx = pj.x - pi.x;
       double dy = pj.y - pi.y;
       double dz = pj.z - pi.z;
       if (tilted) {
-        const auto image = gen::relDistFromPoint(cell, cloud, j, pi.x, pi.y, pi.z);
+        const auto image =
+            gen::relDistFromPoint(cell, cloud, cols[static_cast<std::size_t>(k)], pi.x, pi.y, pi.z);
         dx = image[0];
         dy = image[1];
         dz = image[2];
       } else {
-        dx -= lx * std::round(dx / lx);
-        dy -= ly * std::round(dy / ly);
-        dz -= lz * std::round(dz / lz);
+        dx -= lx * rgsafemath::round_inline(dx / lx);
+        dy -= ly * rgsafemath::round_inline(dy / ly);
+        dz -= lz * rgsafemath::round_inline(dz / lz);
       }
-      const double r = std::sqrt(dx * dx + dy * dy + dz * dz);
-      if (r <= 0) {
-        continue;
-      }
-      const double cosTheta = dz / r;
-      const double sinTheta = std::sqrt(dx * dx + dy * dy) / r;
-      const double phi = std::atan2(dy, dx);
-      for (int m = 0; m <= kL; ++m) {
-        const double y = sphLegendre(kL, m, cosTheta, sinTheta);
-        q[m] += std::complex<double>(y * std::cos(m * phi), y * std::sin(m * phi));
+      double bondRe[kWidth];
+      double bondIm[kWidth];
+      seams::ylm::ylmReal(static_cast<int>(kL), dx, dy, dz, bondRe, bondIm);
+      for (std::size_t m = kL; m < kWidth; ++m) {
+        re[m] += bondRe[m];
+        im[m] += bondIm[m];
       }
     }
-    double s = std::norm(q[0]);
-    for (int m = 1; m <= kL; ++m) {
-      s += 2.0 * std::norm(q[m]);
+    double *row = &rows[i * kWidth];
+    row[0] = re[kL];
+    for (std::size_t m = 1; m <= kL; ++m) {
+      row[2 * m - 1] = std::numbers::sqrt2 * re[kL + m];
+      row[2 * m] = std::numbers::sqrt2 * im[kL + m];
     }
-    norm[static_cast<std::size_t>(i)] = std::sqrt(s);
+    norm[i] = rgsafemath::norm2_plain(row, kWidth);
   }
-  std::vector<double> score(static_cast<std::size_t>(n), 0);
-  for (int i = 0; i < n; ++i) {
-    const double ni = norm[static_cast<std::size_t>(i)];
-    const int a = offsets[static_cast<std::size_t>(i)];
-    const int b = offsets[static_cast<std::size_t>(i) + 1];
-    if (ni <= 0 || b <= a) {
+  std::vector<double> score(n, 0.0);
+  for (std::size_t i = 0; i < n; ++i) {
+    const int a = offsets[i];
+    const int b = offsets[i + 1];
+    if (norm[i] <= 0 || b <= a) {
       continue;
     }
-    const std::complex<double> *qi = &qlm[static_cast<std::size_t>(i) * (kL + 1)];
     double sum = 0;
     for (int k = a; k < b; ++k) {
-      const int j = cols[static_cast<std::size_t>(k)];
-      const double nj = norm[static_cast<std::size_t>(j)];
-      if (nj <= 0) {
+      const auto j = static_cast<std::size_t>(cols[static_cast<std::size_t>(k)]);
+      if (norm[j] <= 0) {
         continue;
       }
-      const std::complex<double> *qj = &qlm[static_cast<std::size_t>(j) * (kL + 1)];
-      double dot = (qi[0] * std::conj(qj[0])).real();
-      for (int m = 1; m <= kL; ++m) {
-        dot += 2.0 * (qi[m] * std::conj(qj[m])).real();
-      }
-      sum += dot / (ni * nj);
+      sum += rgsafemath::dot_plain_simd(&rows[i * kWidth], &rows[j * kWidth], kWidth) /
+             (norm[i] * norm[j]);
     }
-    score[static_cast<std::size_t>(i)] = sum / static_cast<double>(b - a);
+    score[i] = sum / static_cast<double>(b - a);
   }
   return score;
 }
