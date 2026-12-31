@@ -272,6 +272,19 @@ seen.clear()
 end = time.time() + float(os.environ.get("SEAMS_RUN_S", "0.3"))
 while time.time() < end:
     call()
+# The first search for nearest neighbours starts the pool of linkcell. Its
+# workers stay afterwards, each with the cpus it may run on.
+if os.environ.get("SEAMS_TEST_POOL"):
+    threads = len(os.listdir("/proc/self/task"))
+    lib.seams_chill_plus_graph.argtypes = [
+        dp, ctypes.c_int, dp, ctypes.c_double, ctypes.c_char_p, ip]
+    labels = np.empty(n, np.int32)
+    rc = lib.seams_chill_plus_graph(xyz.ctypes.data_as(dp), n, box.ctypes.data_as(dp), 3.5,
+        b"mutual", labels.ctypes.data_as(ip))
+    if rc != 0:
+        raise SystemExit(f"rc {rc}")
+    if len(os.listdir("/proc/self/task")) < threads + 2:
+        raise SystemExit("the pool of linkcell did not start")
 stop = True
 time.sleep(0.02)
 after=set()
@@ -857,9 +870,12 @@ def main() -> int:
             f"pinned despite KMP_AFFINITY: {_singles} runtime={runtime_singles}")
 
     # The runtime has started before the first sample, so a single-cpu mask in
-    # any sample is where that thread was put. All of them stay in the places.
+    # any sample is where that thread was put. All of them stay in the places,
+    # and so do the workers of linkcell's pool. Beside foreign load a search runs on
+    # fewer threads, down to the calling one; SEAMS_FAIR_WIDTH=0 keeps the pool.
+    pool = {"SEAMS_TEST_POOL": "1", "SEAMS_FAIR_WIDTH": "0"}
     pair = place_pair(mask_cpus(), False)
-    places = child_env(OMP_PROC_BIND="close", OMP_PLACES=cpu_spec(pair))
+    places = child_env(OMP_PROC_BIND="close", OMP_PLACES=cpu_spec(pair), **pool)
     places["SEAMS_ROOT"] = str(ROOT)
     _singles, after, _team, seen = one(places)
     print(
@@ -871,7 +887,7 @@ def main() -> int:
             f"left OMP_PLACES: cpus={sorted(seen)} after={sorted(after)}")
 
     odd = place_pair(mask_cpus(), True)
-    gomp = child_env(GOMP_CPU_AFFINITY=cpu_spec(odd))
+    gomp = child_env(GOMP_CPU_AFFINITY=cpu_spec(odd), **pool)
     gomp["SEAMS_ROOT"] = str(ROOT)
     _singles, after, _team, seen = one(gomp)
     print(
