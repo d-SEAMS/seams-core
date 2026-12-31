@@ -1401,7 +1401,9 @@ public:
   [[nodiscard]] bool flat() const { return elongated; }
   [[nodiscard]] const SearchBounds &bounds() const { return hull; }
 
-  // Rings use compact vertex ids. A negative generator is a remaining box face.
+  // Rings use compact vertex ids. The walk along the edges turns inwards and
+  // the faces of the polygons outwards, so a ring is the walk in reverse. A
+  // negative generator is a remaining box face.
   bool exportMesh(std::vector<Vec3> &outPoints, std::vector<std::vector<int>> &rings,
                   std::vector<int> &generators) const {
     outPoints.clear();
@@ -1460,7 +1462,7 @@ public:
         rings.emplace_back();
         auto &ring = rings.back();
         ring.reserve(static_cast<std::size_t>(count));
-        for (int k = 0; k < count; ++k) {
+        for (int k = count - 1; k >= 0; --k) {
           const int id = map[static_cast<std::size_t>(poly[k])];
           if (id < 0) {
             return false;
@@ -1546,7 +1548,9 @@ public:
           vBegin = static_cast<int>(outVerts.size());
           outVerts.resize(static_cast<std::size_t>(vBegin + count));
           Vec3 *dst = outVerts.data() + vBegin;
-          for (int k = count - 1; k >= 0; --k) {
+          // The offsets are the mirror image of the corners. The walk turns
+          // inwards here, so its order turns outwards there.
+          for (int k = 0; k < count; ++k) {
             const int pt = poly[k];
             *dst++ = {-x[pt], -y[pt], -z[pt]};
           }
@@ -1618,7 +1622,7 @@ public:
           auto &output = (*vertices)[static_cast<std::size_t>(label)];
           output.clear();
           output.reserve(static_cast<std::size_t>(count));
-          for (int k = count - 1; k >= 0; --k) {
+          for (int k = 0; k < count; ++k) {
             const int point = poly[k];
             output.push_back({-x[point], -y[point], -z[point]});
           }
