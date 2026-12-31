@@ -1853,8 +1853,8 @@ TEST_CASE("one walk needs two cells along every edge", "[exact_cutoff]") {
 }
 
 TEST_CASE("a list begins with the search that suits the frame", "[exact_cutoff]") {
-  // The engine's walk up to nine neighbours when the atoms are spread evenly, with two cells of
-  // the cutoff along every edge and not many more cells than atoms.
+  // The engine's walk where an atom has few neighbours when they are spread evenly, with two
+  // cells of the cutoff along every edge and not many more cells than atoms.
   const auto first = [](const Cell &cell, int atoms, double rc, int threads) {
     const Cloud cloud = cloudOf(cell, std::vector<Vec>(static_cast<std::size_t>(atoms)));
     return seams::solo::walkFirst({cloud}, rc, threads);
@@ -1878,18 +1878,29 @@ TEST_CASE("a list begins with the search that suits the frame", "[exact_cutoff]"
     const Cloud many = cloudOf(cube, std::vector<Vec>(1000));
     CHECK_FALSE(seams::solo::walkFirst({many}, 7.0, threads));
     CHECK(seams::solo::walkFirst({many, {}, 100}, 7.0, threads));
-    // Ten atoms in 4096 cells, then in 4913. A walk holds at most 262144 cells, which are not
-    // too many for 16128 atoms.
-    CHECK(first({{16.5, 16.5, 16.5}}, 10, 1.0, threads));
-    CHECK_FALSE(first({{17.5, 17.5, 17.5}}, 10, 1.0, threads));
-    CHECK(first({{1.0e3, 1.0e3, 1.0e3}}, 16128, 1.0, threads));
-    CHECK_FALSE(first({{1.0e3, 1.0e3, 1.0e3}}, 16127, 1.0, threads));
+    // Ten atoms in 3375 cells, then in 4096. A walk holds at most 262144 cells, which are not
+    // too many for 4048 atoms.
+    CHECK(first({{15.5, 15.5, 15.5}}, 10, 1.0, threads));
+    CHECK_FALSE(first({{16.5, 16.5, 16.5}}, 10, 1.0, threads));
+    CHECK(first({{1.0e3, 1.0e3, 1.0e3}}, 4048, 1.0, threads));
+    CHECK_FALSE(first({{1.0e3, 1.0e3, 1.0e3}}, 4047, 1.0, threads));
   }
-  // As many atoms as a team takes have up to four neighbours on one thread.
-  CHECK(first(cube, 1000, 3.04, 1));       // 3.95
-  CHECK_FALSE(first(cube, 1000, 3.07, 1)); // 4.07
-  CHECK(first(cube, 1000, 3.99, 2));       // 8.93
-  CHECK_FALSE(first(cube, 1000, 4.01, 2)); // 9.07
+  // Up to how many neighbours: nine in a small frame, four in a larger one on one thread, and
+  // the more the wider the team, as far as one pass of the walk holds the rows of a liquid.
+  struct Border {
+    int atoms;
+    int threads;
+    double row;
+  };
+  for (const Border &at :
+       {Border{999, 1, 9.0}, Border{1499, 1, 9.0}, Border{1500, 1, 4.0}, Border{9000, 1, 4.0},
+        Border{999, 2, 9.0}, Border{1000, 2, 8.0}, Border{1000, 3, 10.0}, Border{9000, 8, 20.0},
+        Border{999, 16, 9.0}, Border{1000, 16, 36.0}, Border{9000, 64, 36.0}}) {
+    INFO(at.atoms << " atoms, " << at.threads << " threads, " << at.row << " neighbours");
+    const double rc = std::cbrt(at.row * 31.0 * 31.0 * 31.0 / (4.18879 * at.atoms));
+    CHECK(first(cube, at.atoms, 0.999 * rc, at.threads));
+    CHECK_FALSE(first(cube, at.atoms, 1.001 * rc, at.threads));
+  }
 }
 
 TEST_CASE("the bins of a wide search follow the points", "[exact_cutoff]") {
