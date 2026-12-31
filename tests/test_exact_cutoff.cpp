@@ -1065,6 +1065,39 @@ TEST_CASE("points far from the box have the rows of their images in it", "[exact
   }
 }
 
+TEST_CASE("one far point among many has the row of its image in the box", "[exact_cutoff]") {
+  // So many points that a team shares the search for the largest coordinate, and
+  // only the last one lies far out. Its place is exact, but at this distance
+  // doubles hold the share of an edge only to 1/32.
+  const double rc = 3.5;
+  const Cell cell{{60.0, 60.0, 60.0}, {16.0, -12.0, 20.0}};
+  const Vec last = {31.0, 17.0, 44.0};
+  std::mt19937_64 rng(37);
+  const auto draw = [&rng] { return std::ldexp(static_cast<double>(rng() >> 11), -53); };
+  std::vector<Vec> home;
+  while (home.size() < 8998) {
+    home.push_back(moved(cell, {}, {draw(), draw(), draw()}));
+  }
+  const int above = static_cast<int>(home.size());
+  home.push_back({last[0], last[1], last[2] + 3.25});
+  const int below = static_cast<int>(home.size());
+  home.push_back({last[0], last[1], last[2] - 3.25});
+  home.push_back(last);
+  std::vector<Vec> away = home;
+  away.back() = moved(cell, last, {0x1p47, -0x1p47, 0x1p47});
+  REQUIRE(moved(cell, away.back(), {-0x1p47, 0x1p47, -0x1p47}) == last);
+
+  const Rows want = linkcellRows(cloudOf(cell, home), rc, kPeriodic);
+  CHECK(std::binary_search(want.back().begin(), want.back().end(), above));
+  CHECK(std::binary_search(want.back().begin(), want.back().end(), below));
+  const Cloud cloud = cloudOf(cell, away);
+  for (const int threads : kTeams) {
+    const Team team(threads);
+    INFO("threads " << threads);
+    CHECK(checkSearches(cloud, rc, want));
+  }
+}
+
 TEST_CASE("a cell too long for its own coordinates is walked on the points", "[exact_cutoff]") {
   // linkcell takes no mesh this long, so every list comes from the engine's own
   // walk.
