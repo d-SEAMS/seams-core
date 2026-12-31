@@ -77,9 +77,9 @@ inline bool cutoffList(const Atoms &atoms, double cutoff) {
 }
 
 // The same rows from the engine's own walk (seams::rows::walked). One thread
-// finds each pair once, a team finds it from both ends.
+// finds each pair once, a team finds those between two shares from both sides.
 inline bool cutoffWalk(const Atoms &atoms) {
-  const int most = atoms.cloud.box.size() >= 6 ? 1024 : 2048;
+  constexpr int most = 2048;
   return atoms.upTo(most) < most;
 }
 
