@@ -748,10 +748,12 @@ def main() -> int:
 
     # A private process list hides the busy processes beside the check. A mask
     # that spans the machine counts them all the same, so on a machine of two
-    # cpus none are started.
+    # cpus none are started. Without a private list the library counts those that
+    # run on the cpus of the mask, so each of them needs a cpu beside the mask.
+    load = 3 if private_proc() else min(3, len(host) - len(narrow))
     busy = []
     try:
-        for _k in range(3 if len(narrow) < online else 0):
+        for _k in range(load if len(narrow) < online else 0):
             busy.append(subprocess.Popen(
                 [sys.executable, "-c", "while True:\n    pass"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
