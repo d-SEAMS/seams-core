@@ -638,8 +638,10 @@ bool seams::rows::searched(const Cloud &yCloud, const std::vector<int> *subset,
       if (atom < 0 || at >= nop) {
         return false;
       }
-      named += mask[at] == 0 ? 1 : 0;
-      mask[at] = 1;
+      if (mask[at] == 0) {
+        mask[at] = 1;
+        ++named;
+      }
     }
     if (named == nop) {
       mask.clear();
