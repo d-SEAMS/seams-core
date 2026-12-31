@@ -54,8 +54,8 @@ def report(*skipped: str, **counts: int) -> str:
 # temporary directory, and the refusal of the script.
 CASES = [
     ("passes", report(), 0, "", None),
-    ("skips pin_host", report("pin_host", Skipped=1), 0, "", None),
-    ("skips another test", report("pin_host", "capi_abi", Skipped=2), 0, "", "skipped=capi_abi"),
+    ("skips a test", report("capi_abi", Skipped=1), 0, "", "skipped=capi_abi"),
+    ("skips two tests", report("pin_host", "capi_abi", Skipped=2), 0, "", "skipped=pin_host, capi_abi"),
     ("has a failed test", report(Fail=1), 1, "", "failed=1"),
     ("has a test over its time limit", report(Timeout=1), 1, "", "failed=1"),
     ("passes where a failure is expected", report(Unexpected_Pass=1), 1, "", "failed=1"),
