@@ -6,6 +6,7 @@
 #endif
 
 #include <bop.hpp>
+#include <cutoff_rows.hpp>
 #include <generic.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
@@ -1630,6 +1631,8 @@ TEST_CASE("a skin rebuild matches a fresh cutoff list", "[neighbours]") {
 
 namespace {
 
+using seams::rows::Outcome;
+
 molSys::PointCloud<molSys::Point<double>, double> shearedIce(int cells) {
   molSys::PointCloud<molSys::Point<double>, double> cloud;
   const double bond = 2.75;
@@ -1780,34 +1783,43 @@ std::uint64_t csrDigest(const std::vector<int> &offsets, const std::vector<int> 
 
 } // namespace
 
-TEST_CASE("the half-stencil stash gives the pair list at one and eight threads",
+TEST_CASE("a walk gives the pair list in one pass or two, at one and eight threads",
           "[neighbours]") {
-  // Hexagonal ice has four neighbours at 3.5 A and stays in the eight
-  // stash slots; at 6.0 A every shell overflows them and the list is
-  // recounted. Both have to be the brute-force pair set, and eight
-  // threads have to write the bytes one thread writes.
+  // An atom of hexagonal ice has 4 neighbours within 3.5 A, 26 within 6.0 A
+  // and 49 within 7.5 A. Up to 47 fit beside it, so one pass lists the first
+  // three frames and the last one takes two. Every list has to be the
+  // brute-force pair set, and eight threads have to write the bytes one
+  // thread writes.
   const struct {
     int cells;
     double cutoff;
-  } cases[] = {{8, 3.5}, {4, 6.0}, {2, 3.5}};
+    bool onePass;
+  } cases[] = {{8, 3.5, true}, {4, 6.0, true}, {2, 3.5, true}, {8, 7.5, false}};
 #ifdef SEAMS_HAS_OPENMP
   const int saved = omp_get_max_threads();
 #endif
   for (const auto &row : cases) {
     INFO("cells " << row.cells << " cutoff " << row.cutoff);
-    auto cloud = hexIce(row.cells);
-    std::vector<int> serialOff, serialCols;
+    const auto cloud = hexIce(row.cells);
+    std::vector<int> serialOff, serialCols, off, cols;
+    const auto walked = [&](bool again) {
+      return seams::rows::walked(cloud, nullptr, row.cutoff, off, cols, false, false, again);
+    };
+    const auto unchanged = [&] { return off == serialOff && cols == serialCols; };
 #ifdef SEAMS_HAS_OPENMP
     omp_set_num_threads(1);
 #endif
     REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, row.cutoff, serialOff, serialCols, false));
     REQUIRE(csrPairs(serialOff, serialCols, true) == bruteOrthoPairs(cloud, row.cutoff));
+    REQUIRE(walked(false) == (row.onePass ? Outcome::Listed : Outcome::Unfinished));
+    REQUIRE(walked(true) == Outcome::Listed);
+    REQUIRE(unchanged());
 #ifdef SEAMS_HAS_OPENMP
     omp_set_num_threads(8);
-    std::vector<int> wideOff, wideCols;
-    REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, row.cutoff, wideOff, wideCols, false));
-    REQUIRE(wideOff == serialOff);
-    REQUIRE(wideCols == serialCols);
+    REQUIRE(walked(true) == Outcome::Listed);
+    REQUIRE(unchanged());
+    REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, row.cutoff, off, cols, false));
+    REQUIRE(unchanged());
 #endif
   }
 #ifdef SEAMS_HAS_OPENMP
@@ -1815,12 +1827,16 @@ TEST_CASE("the half-stencil stash gives the pair list at one and eight threads",
 #endif
 }
 
-TEST_CASE("sheared ice keeps the shared shift-table pairs", "[neighbours][triclinic]") {
+TEST_CASE("sheared ice keeps its pairs in every search", "[neighbours][triclinic]") {
   std::vector<int> offsets, cols;
   auto small = shearedIce(24);
   REQUIRE(nneigh::orthoFullCsr(small, nullptr, 3.5, offsets, cols));
   REQUIRE(small.nop == 110592);
   REQUIRE(cols.size() == 442368);
+  REQUIRE(csrDigest(offsets, cols) == 0x647177f805d1e1c6ull);
+  REQUIRE(seams::rows::walked(small, nullptr, 3.5, offsets, cols, false) == Outcome::Listed);
+  REQUIRE(csrDigest(offsets, cols) == 0x647177f805d1e1c6ull);
+  REQUIRE(seams::rows::searched(small, nullptr, 3.5, offsets, cols, false) == Outcome::Listed);
   REQUIRE(csrDigest(offsets, cols) == 0x647177f805d1e1c6ull);
   auto large = shearedIce(48);
   REQUIRE(nneigh::orthoFullCsr(large, nullptr, 3.5, offsets, cols));
@@ -1829,7 +1845,7 @@ TEST_CASE("sheared ice keeps the shared shift-table pairs", "[neighbours][tricli
   REQUIRE(csrDigest(offsets, cols) == 0xba88eb7da3372fc6ull);
 }
 
-TEST_CASE("a shell longer than the stash matches the brute-force cutoff", "[neighbours]") {
+TEST_CASE("rows of more than 48 neighbours match the brute-force cutoff", "[neighbours]") {
 #ifdef SEAMS_HAS_OPENMP
   const int saved = omp_get_max_threads();
   omp_set_num_threads(saved < 8 ? saved : 8);
@@ -1882,6 +1898,11 @@ TEST_CASE("a shell longer than the stash matches the brute-force cutoff", "[neig
     REQUIRE(brute > 48);
     REQUIRE(offsets[static_cast<std::size_t>(i + 1)] - offsets[static_cast<std::size_t>(i)] == brute);
   }
+  std::vector<int> walkOffsets;
+  std::vector<int> walkCols;
+  REQUIRE(seams::rows::walked(cloud, nullptr, cutoff, walkOffsets, walkCols, false) ==
+          Outcome::Listed);
+  REQUIRE((walkOffsets == offsets && walkCols == cols));
 #ifdef SEAMS_HAS_OPENMP
   omp_set_num_threads(saved);
 #endif
