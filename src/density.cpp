@@ -5,8 +5,12 @@
 
 #include <density.hpp>
 
+#include <generic.hpp>
 #include <neighbours.hpp>
+#include <rgsafemath.hpp>
+#include <rgsafemath_lanes.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -71,16 +75,24 @@ site::DensityZ fillHistogram(const Cloud &yCloud,
     return out;
   }
 
-  std::vector<int> count(static_cast<std::size_t>(nbin), 0);
-  for (double c : coords) {
-    int ibin = static_cast<int>(std::floor((c - lo) / dz));
-    if (ibin == nbin && c <= lo + span) {
-      ibin = nbin - 1;
+  // One bin before the first and one past the last take what lies outside.
+  std::vector<int> count(static_cast<std::size_t>(nbin) + 2, 0);
+  constexpr int kBatch = 512;
+  int bins[kBatch];
+  for (std::size_t first = 0; first < coords.size(); first += kBatch) {
+    const int n = static_cast<int>(std::min<std::size_t>(kBatch, coords.size() - first));
+    rgsafemath::lanes::line_bins(coords.data() + first, n, lo, dz, nbin, bins);
+    for (int k = 0; k < n; ++k) {
+      ++count[static_cast<std::size_t>(bins[k] + 1)];
     }
-    if (ibin < 0 || ibin >= nbin) {
-      continue;
-    }
-    count[static_cast<std::size_t>(ibin)] += 1;
+  }
+  if (count.back() > 0) {
+    // The quotient of a coordinate on the upper face can round up to nbin.
+    const double top = lo + span;
+    count[static_cast<std::size_t>(nbin)] +=
+        static_cast<int>(std::count_if(coords.begin(), coords.end(), [&](double c) {
+          return c <= top && rgsafemath::floor_inline((c - lo) / dz) >= nbin;
+        }));
   }
 
   if (slab <= 0.0) {
@@ -88,7 +100,7 @@ site::DensityZ fillHistogram(const Cloud &yCloud,
   }
   for (int ibin = 0; ibin < nbin; ++ibin) {
     out.rho[static_cast<std::size_t>(ibin)] =
-        static_cast<double>(count[static_cast<std::size_t>(ibin)]) / slab;
+        static_cast<double>(count[static_cast<std::size_t>(ibin) + 1]) / slab;
   }
   return out;
 }
