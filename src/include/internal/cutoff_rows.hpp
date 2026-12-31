@@ -44,13 +44,31 @@ inline bool usable(const Cloud &cloud, const gen::FracBox &box,
          (box.triclinic || cloud.box.size() == 3);
 }
 
+//! The most cells of a walk.
+inline constexpr int kMostCells = 262144;
+
+//! The number of atoms from which a walk goes to a team.
+inline constexpr int kTeamAtoms = 2048;
+
 //! Is the engine's own walk the search to begin with? It takes less to set up
-//! than linkcell and more for each pair, which comes out even at about nine
-//! neighbours for each atom. @a row is their number when the atoms are spread
-//! evenly over the cell. Where an edge holds less than two cells the walk would
-//! have to be done twice.
-inline bool walkFirst(const gen::FracBox &box, double rcutoff, double row) {
-  return box.halfMin > rcutoff && row <= 9.0;
+//! than linkcell and more for each pair. @a row is the number of neighbours of
+//! an atom when the @a atoms are spread evenly over the cell. The walk is the
+//! quicker one up to nine of them, and up to four where one thread has as many
+//! atoms as a team would take. Where an edge holds less than two cells it would
+//! have to be done twice, and in a nearly empty box it goes through all the
+//! empty cells.
+inline bool walkFirst(const gen::FracBox &box, double rcutoff, int atoms,
+                      double row, int threads) {
+  if (!(box.halfMin > rcutoff)) {
+    return false;
+  }
+  double cells = 1.0;
+  for (const double width : {box.wx, box.wy, box.wz}) {
+    cells *= std::floor(width / rcutoff);
+  }
+  const double longest = threads < 2 && atoms >= kTeamAtoms ? 4.0 : 9.0;
+  return row <= longest &&
+         std::min<double>(cells, kMostCells) <= 4096.0 + 16.0 * atoms;
 }
 
 //! What a search came to. Listed: the rows. Refused: no search lists the frame,

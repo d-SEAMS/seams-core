@@ -1820,29 +1820,45 @@ TEST_CASE("one walk needs two cells along every edge", "[exact_cutoff]") {
 }
 
 TEST_CASE("a list begins with the search that suits the frame", "[exact_cutoff]") {
-  // Up to nine neighbours when the atoms are spread evenly, and two cells of
-  // the cutoff along every edge.
-  const auto first = [](const Cell &cell, int atoms, double rc) {
+  // The engine's walk up to nine neighbours when the atoms are spread evenly, with two cells of
+  // the cutoff along every edge and not many more cells than atoms.
+  const auto first = [](const Cell &cell, int atoms, double rc, int threads) {
     const Cloud cloud = cloudOf(cell, std::vector<Vec>(static_cast<std::size_t>(atoms)));
-    return seams::solo::walkFirst({cloud}, rc);
+    return seams::solo::walkFirst({cloud}, rc, threads);
   };
   const Cell cube{{31.0, 31.0, 31.0}};
-  CHECK(first(cube, 1000, 3.5));
-  CHECK(first(cube, 1000, 3.99));       // 8.93
-  CHECK_FALSE(first(cube, 1000, 4.01)); // 9.07
-  CHECK_FALSE(first(cube, 1000, 15.0));
-  CHECK(first(cube, 1, 15.0));
-  CHECK(first({{31.0, 31.0, 7.1}}, 100, 3.5));
-  CHECK_FALSE(first({{31.0, 31.0, 6.9}}, 100, 3.5));
-  // The faces of the first edge are 7.9 apart, then 5.7.
-  CHECK(first({{8.0, 31.0, 31.0}, {5.0, 0.0, 0.0}}, 100, 3.5));
-  CHECK_FALSE(first({{8.0, 31.0, 31.0}, {31.0, 0.0, 0.0}}, 100, 3.5));
-  CHECK_FALSE(first(cube, 1000, kNaN));
-  CHECK_FALSE(first(cube, 1000, kInf));
-  // The atoms of a part count, not those of the cloud.
-  const Cloud many = cloudOf(cube, std::vector<Vec>(1000));
-  CHECK_FALSE(seams::solo::walkFirst({many}, 7.0));
-  CHECK(seams::solo::walkFirst({many, {}, 100}, 7.0));
+  for (const int threads : {1, 2, 8}) {
+    INFO("threads " << threads);
+    CHECK(first(cube, 1000, 3.5, threads));
+    CHECK(first(cube, 1000, 3.99, threads));       // 8.93
+    CHECK_FALSE(first(cube, 1000, 4.01, threads)); // 9.07
+    CHECK_FALSE(first(cube, 1000, 15.0, threads));
+    CHECK(first(cube, 1, 15.0, threads));
+    CHECK(first({{31.0, 31.0, 7.1}}, 100, 3.5, threads));
+    CHECK_FALSE(first({{31.0, 31.0, 6.9}}, 100, 3.5, threads));
+    // The faces of the first edge are 7.9 apart, then 5.7.
+    CHECK(first({{8.0, 31.0, 31.0}, {5.0, 0.0, 0.0}}, 100, 3.5, threads));
+    CHECK_FALSE(first({{8.0, 31.0, 31.0}, {31.0, 0.0, 0.0}}, 100, 3.5, threads));
+    CHECK_FALSE(first(cube, 1000, kNaN, threads));
+    CHECK_FALSE(first(cube, 1000, kInf, threads));
+    // The atoms of a part count, not those of the cloud.
+    const Cloud many = cloudOf(cube, std::vector<Vec>(1000));
+    CHECK_FALSE(seams::solo::walkFirst({many}, 7.0, threads));
+    CHECK(seams::solo::walkFirst({many, {}, 100}, 7.0, threads));
+    // Ten atoms in 4096 cells, then in 4913. A walk holds at most 262144 cells, which are not
+    // too many for 16128 atoms.
+    CHECK(first({{16.5, 16.5, 16.5}}, 10, 1.0, threads));
+    CHECK_FALSE(first({{17.5, 17.5, 17.5}}, 10, 1.0, threads));
+    CHECK(first({{1.0e3, 1.0e3, 1.0e3}}, 16128, 1.0, threads));
+    CHECK_FALSE(first({{1.0e3, 1.0e3, 1.0e3}}, 16127, 1.0, threads));
+  }
+  // As many atoms as a team takes have up to four neighbours on one thread.
+  const Cell wide{{40.0, 40.0, 40.0}};
+  CHECK(first(wide, 2047, 4.0, 1));        // 8.57
+  CHECK(first(wide, 2048, 3.1, 1));        // 3.99
+  CHECK_FALSE(first(wide, 2048, 3.12, 1)); // 4.07
+  CHECK(first(wide, 2048, 4.0, 2));        // 8.58
+  CHECK_FALSE(first(wide, 2048, 4.1, 2));  // 9.24
 }
 
 TEST_CASE("the bins of a wide search follow the points", "[exact_cutoff]") {

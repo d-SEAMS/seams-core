@@ -79,24 +79,25 @@ inline bool cutoffList(const Atoms &atoms, double cutoff) {
 // The same rows from the engine's own walk (seams::rows::walked). One thread
 // finds each pair once, a team finds those between two shares from both sides.
 inline bool cutoffWalk(const Atoms &atoms) {
-  constexpr int most = 2048;
+  constexpr int most = seams::rows::kTeamAtoms;
   return atoms.upTo(most) < most;
 }
 
 // Whether the CSR of a cutoff list (nneigh::orthoFullCsr) starts with that
-// walk.
-inline bool walkFirst(const Atoms &atoms, double cutoff) {
+// walk, for a call that may use so many threads.
+inline bool walkFirst(const Atoms &atoms, double cutoff, int threads) {
   const int found = atoms.upTo(atoms.cloud.nop);
-  return seams::rows::walkFirst(gen::makeFracBox(atoms.cloud), cutoff,
-                                atoms.pairs(found, cutoff) /
-                                    std::max(found, 1));
+  return seams::rows::walkFirst(gen::makeFracBox(atoms.cloud), cutoff, found,
+                                atoms.pairs(found, cutoff) / std::max(found, 1),
+                                threads);
 }
 
 // That CSR, by the search it starts with. The size at which linkcell's rows
-// take a team lies below that of the walk.
+// take a team lies below that of the walk, and below that size the number of
+// threads does not matter for the choice.
 inline bool cutoffCsr(const Atoms &atoms, double cutoff) {
   return cutoffWalk(atoms) &&
-         (walkFirst(atoms, cutoff) || cutoffList(atoms, cutoff));
+         (walkFirst(atoms, cutoff, 1) || cutoffList(atoms, cutoff));
 }
 
 // Filter of the candidates that a list with a skin keeps from frame to frame

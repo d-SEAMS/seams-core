@@ -44,9 +44,8 @@ namespace {
 using seams::exact::CutoffTest;
 using seams::exact::Lattice;
 using seams::rows::Cloud;
+using seams::rows::kMostCells;
 using seams::rows::Outcome;
-
-constexpr int kMaxCells = 262144;
 
 // Stride of the slots beside each atom. A row holds at most kLongest ids; the
 // last entry takes the stores of candidates that missed, so the walk does not
@@ -658,9 +657,9 @@ Outcome seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
   Grid grid{};
   const double width[3] = {box.wx, box.wy, box.wz};
   for (int d = 0; d < 3; ++d) {
-    grid.n[d] = width[d] > 0.0 ? test.cellsAlong(width[d], kMaxCells) : 1;
+    grid.n[d] = width[d] > 0.0 ? test.cellsAlong(width[d], kMostCells) : 1;
   }
-  while (std::int64_t{grid.n[0]} * grid.n[1] * grid.n[2] > kMaxCells) {
+  while (std::int64_t{grid.n[0]} * grid.n[1] * grid.n[2] > kMostCells) {
     --*std::max_element(grid.n, grid.n + 3);
   }
   // Two cells along an edge are enough for the images of the cells to be those
@@ -1051,7 +1050,7 @@ bool orthoFullCsr(const Cloud &yCloud, const std::vector<int> *subset,
         yCloud,
         {},
         subset == nullptr ? yCloud.nop : static_cast<int>(subset->size())};
-    if (seams::solo::walkFirst(atoms, rcutoff)) {
+    if (seams::solo::walkFirst(atoms, rcutoff, seams::team::width())) {
       found = walk(false);
     }
     if (found == Outcome::Unfinished) {
