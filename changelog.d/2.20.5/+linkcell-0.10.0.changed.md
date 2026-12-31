@@ -4,7 +4,6 @@ A search whose threads cannot start gives an error and the process goes on.
 Neighbour lists of small frames and of long cutoffs take less time.
 The k-nearest team reads the OpenMP runtime the process loaded first.
 The local musl affinity patch is gone.
-A retry grid whose rows do not fit in memory still falls back.
 A cutoff search of a slanted cell uses the short vectors of that lattice.
 Every shift is reported in the vectors the caller gave.
 A replica list measures its bead spread with the Euclidean nearest image.
