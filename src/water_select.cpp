@@ -4,14 +4,19 @@
 #include <water_select.hpp>
 
 #include <generic.hpp>
+#include <image_row.hpp>
+#include <vec3.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
+
+#include <rgsafemath.hpp>
 
 namespace water {
 
@@ -121,24 +126,20 @@ std::vector<int> inferOxygenTypes(const Cloud &cloud,
   throw std::invalid_argument("mixed species need a water type or molecule");
 }
 
-double micDistance(const Cloud &cloud, double x, double y, double z, int j) {
+double micDistanceSq(const Cloud &cloud, double x, double y, double z, int j) {
   const auto &point = cloud.pts[static_cast<std::size_t>(j)];
   if (cloud.box.size() >= 6) {
-    const auto dr =
-        gen::triclinicMinImage(cloud, x, y, z, point.x, point.y, point.z);
-    return std::sqrt(dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2]);
+    return seams::vec3::squared(gen::triclinicMinImage(cloud, x, y, z, point.x, point.y, point.z));
   }
   double delta[3] = {std::fabs(x - point.x), std::fabs(y - point.y),
                      std::fabs(z - point.z)};
-  double r2 = 0.0;
   for (int k = 0; k < 3; ++k) {
     const double length = cloud.box[static_cast<std::size_t>(k)];
     if (length != 0.0) {
-      delta[k] -= length * std::round(delta[k] / length);
+      delta[k] -= length * rgsafemath::round_inline(delta[k] / length);
     }
-    r2 += delta[k] * delta[k];
   }
-  return std::sqrt(r2);
+  return seams::vec3::squared(delta);
 }
 
 } // namespace
@@ -301,28 +302,42 @@ IonReport ionFront(const Cloud &oxygen, const std::vector<IonSite> &ions) {
     return report;
   }
   report.any = true;
-  double front = -1.0;
-  bool sawIce = false;
+  const gen::ImageRow images(oxygen);
+  const std::vector<double> xyz = gen::ImageRow::pack(oxygen);
+  std::vector<double> row(static_cast<std::size_t>(oxygen.nop));
+  std::vector<std::size_t> ice;
+  for (std::size_t i = 0; i < row.size(); ++i) {
+    if (iceLabel(oxygen.pts[i].iceType)) {
+      ice.push_back(i);
+    }
+  }
+  double front = std::numeric_limits<double>::infinity();
+  const bool sawIce = !ice.empty();
   for (const IonSite &ion : ions) {
-    int nearest = -1;
-    double nearestDist = 0.0;
-    for (int i = 0; i < oxygen.nop; ++i) {
-      const double dist = micDistance(oxygen, ion.x, ion.y, ion.z, i);
-      if (nearest < 0 || dist < nearestDist) {
-        nearest = i;
-        nearestDist = dist;
-      }
-      if (iceLabel(oxygen.pts[static_cast<std::size_t>(i)].iceType)) {
-        if (!sawIce || dist < front) {
-          front = dist;
-          sawIce = true;
-        }
+    const double at[3] = {ion.x, ion.y, ion.z};
+    if (!images.squared(at, xyz.data(), row.size(), row.data(), 0.0)) {
+      for (std::size_t i = 0; i < row.size(); ++i) {
+        row[i] = micDistanceSq(oxygen, ion.x, ion.y, ion.z, static_cast<int>(i));
       }
     }
-    if (nearest < 0) {
-      continue;
+    const auto nearestIce = [&] {
+      double least = std::numeric_limits<double>::infinity();
+      for (const std::size_t i : ice) {
+        least = std::min(least, row[i]);
+      }
+      return least;
+    };
+    auto nearest = std::min_element(row.begin(), row.end());
+    double least = nearestIce();
+    // The ice site is never nearer than the nearest site, so its distance
+    // decides whether the row has to be exact past the Smith ball.
+    if (images.box().ok && !gen::smithInside(images.box(), sawIce ? least : *nearest)) {
+      images.tighten(at, xyz.data(), row.size(), row.data());
+      nearest = std::min_element(row.begin(), row.end());
+      least = nearestIce();
     }
-    const auto label = oxygen.pts[static_cast<std::size_t>(nearest)].iceType;
+    front = std::min(front, least);
+    const auto label = oxygen.pts[static_cast<std::size_t>(nearest - row.begin())].iceType;
     if (iceLabel(label)) {
       report.ice += 1;
     } else if (label == molSys::atom_state_type::water) {
@@ -330,7 +345,7 @@ IonReport ionFront(const Cloud &oxygen, const std::vector<IonSite> &ions) {
     }
   }
   if (sawIce) {
-    report.front = front;
+    report.front = rgsafemath::sqrt_inline(front);
   }
   return report;
 }

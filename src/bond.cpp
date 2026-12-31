@@ -18,6 +18,8 @@
 #include <hydrogen_owner.hpp>
 #include <index_cast.hpp>
 #include <neighbours.hpp>
+#include <rgsafemath.hpp>
+#include <vec3.hpp>
 
 #include <algorithm>
 #include <array>
@@ -52,7 +54,7 @@ struct DonorTest {
   const double degrees;
   const gen::FracBox cell = gen::makeFracBox(oxygen);
   const double dist2 = distance * distance;
-  const double cosine = std::cos(degrees * (gen::pi / 180.0));
+  const double cosine = rgsafemath::cospi_certified(degrees / 180.0);
 
   bool operator()(int acceptor, int donor, const std::vector<int> &donorHs) const {
     if (acceptor < 0 || donor < 0 || acceptor >= oxygen.nop || donor >= oxygen.nop ||
@@ -61,12 +63,12 @@ struct DonorTest {
     }
     const auto &p = oxygen.pts[static_cast<std::size_t>(donor)];
     const auto oo = gen::relDistFromPoint(cell, oxygen, acceptor, p.x, p.y, p.z);
-    const double oo2 = oo[0] * oo[0] + oo[1] * oo[1] + oo[2] * oo[2];
+    const double oo2 = seams::vec3::squared(oo);
     for (int index : donorHs) {
       if (index < 0 || index >= hydrogen.nop) continue;
       const auto &h = hydrogen.pts[static_cast<std::size_t>(index)];
       const auto oh = gen::relDistFromPoint(cell, oxygen, acceptor, h.x, h.y, h.z);
-      const double oh2 = oh[0] * oh[0] + oh[1] * oh[1] + oh[2] * oh[2];
+      const double oh2 = seams::vec3::squared(oh);
       if (oh2 >= dist2) continue;
 
       // A three-term dot and two squared lengths each incur a few ulps.
@@ -74,8 +76,8 @@ struct DonorTest {
       const double product = oo2 * oh2;
       if (std::isnormal(product) && std::isnormal(oo2) && std::isnormal(oh2)) {
         if (degrees >= 180.0) return true;
-        const double dot = oo[0] * oh[0] + oo[1] * oh[1] + oo[2] * oh[2];
-        const double length = std::sqrt(product);
+        const double dot = seams::vec3::dot(oo, oh);
+        const double length = rgsafemath::sqrt_inline(product);
         constexpr double guard = 32.0 * std::numeric_limits<double>::epsilon();
         if (dot > (cosine + guard) * length) return true;
         if (dot < (cosine - guard) * length) continue;
@@ -407,14 +409,6 @@ std::vector<std::vector<int>> bond::populateHbondsFromDonors(
                 : hbondNetwork(yCloud, hCloud, nList, donorHs, distCutoff, angleCutoff);
 }
 
-namespace {
-
-double length3(const std::array<double, 3> &v) {
-  return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-}
-
-} // namespace
-
 std::vector<bond::DirectedHydrogenBond> bond::directedHydrogenBonds(
     const molSys::PointCloud<molSys::Point<double>, double> &cloud,
     double pairCutoff, double distCutoff, double angleCutoff,
@@ -498,15 +492,15 @@ std::vector<bond::DirectedHydrogenBond> bond::directedHydrogenBonds(
           (placed.empty() || dpoint.molID != 0)) {
         continue;
       }
-      const auto oo = gen::relDist(cloud, acceptor, donor);
-      const double oo2 = oo[0] * oo[0] + oo[1] * oo[1] + oo[2] * oo[2];
+      const auto oo = gen::relDist(cell, cloud, acceptor, donor);
+      const double oo2 = seams::vec3::squared(oo);
       if (!(oo2 > 0.0) || oo2 >= pair2 || !std::isfinite(oo2)) {
         continue;
       }
       for (const int hydrogen : owned) {
         const auto &hpoint = cloud.pts[static_cast<std::size_t>(hydrogen)];
-        const auto oh = gen::relDistFromPoint(cloud, acceptor, hpoint.x, hpoint.y, hpoint.z);
-        const double oh2 = oh[0] * oh[0] + oh[1] * oh[1] + oh[2] * oh[2];
+        const auto oh = gen::relDistFromPoint(cell, cloud, acceptor, hpoint.x, hpoint.y, hpoint.z);
+        const double oh2 = seams::vec3::squared(oh);
         if (!(oh2 > 0.0) || oh2 >= dist2 || !std::isfinite(oh2)) {
           continue;
         }
@@ -518,8 +512,8 @@ std::vector<bond::DirectedHydrogenBond> bond::directedHydrogenBonds(
         edge.donor = donor;
         edge.hydrogen = hydrogen;
         edge.acceptor = acceptor;
-        edge.d_AH = length3(oh);
-        edge.d_DA = length3(oo);
+        edge.d_AH = rgsafemath::sqrt_inline(oh2);
+        edge.d_DA = rgsafemath::sqrt_inline(oo2);
         edge.angle = angle;
         edges.push_back(edge);
       }

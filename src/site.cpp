@@ -8,8 +8,11 @@
 #include <cutoff_frame.hpp>
 #include <franzblau.hpp>
 #include <generic.hpp>
+#include <image_row.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <rgsafemath.hpp>
+#include <vec3.hpp>
 
 #include <algorithm>
 #include <array>
@@ -226,8 +229,9 @@ Cloud ionCloud(const Cloud &src, const Table &table) {
       double sx = src.pts[static_cast<std::size_t>(ref)].x;
       double sy = src.pts[static_cast<std::size_t>(ref)].y;
       double sz = src.pts[static_cast<std::size_t>(ref)].z;
+      const gen::FracBox box = gen::makeFracBox(src);
       for (std::size_t k = 1; k < ions.size(); ++k) {
-        const auto dr = gen::relDist(src, ions[k], ref);
+        const auto dr = gen::relDist(box, src, ions[k], ref);
         sx += src.pts[static_cast<std::size_t>(ref)].x + dr[0];
         sy += src.pts[static_cast<std::size_t>(ref)].y + dr[1];
         sz += src.pts[static_cast<std::size_t>(ref)].z + dr[2];
@@ -529,7 +533,7 @@ minImage(const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double
   for (std::size_t k = 0; k < dr.size() && k < yCloud.box.size(); k++) {
     const double L = yCloud.box[k];
     if (L > 0.0) {
-      dr[k] -= L * std::round(dr[k] / L);
+      dr[k] -= L * rgsafemath::round_inline(dr[k] / L);
     }
   }
   return dr;
@@ -570,6 +574,12 @@ guestOccupancy(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     centers.push_back(periodicCentroid(yCloud, cage));
   }
   const double r2max = radius * radius;
+  const gen::ImageRow images(yCloud);
+  std::vector<double> xyz;
+  for (const auto &c : centers) {
+    xyz.insert(xyz.end(), c.begin(), c.end());
+  }
+  std::vector<double> row(centers.size());
   for (int g : guestIndices) {
     if (g < 0 || g >= yCloud.nop) {
       continue;
@@ -577,16 +587,21 @@ guestOccupancy(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const auto &p = yCloud.pts[static_cast<std::size_t>(g)];
     int best = -1;
     double bestSq = r2max;
-    for (std::size_t c = 0; c < centers.size(); c++) {
-      const auto dr = minImage(yCloud, p.x, p.y, p.z, centers[c][0], centers[c][1], centers[c][2]);
-      const double d2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
-      if (d2 <= bestSq) {
-        bestSq = d2;
+    const double at[3] = {p.x, p.y, p.z};
+    if (!images.squared(at, xyz.data(), row.size(), row.data(), r2max)) {
+      for (std::size_t c = 0; c < row.size(); c++) {
+        row[c] = seams::vec3::squared(
+            minImage(yCloud, p.x, p.y, p.z, centers[c][0], centers[c][1], centers[c][2]));
+      }
+    }
+    for (std::size_t c = 0; c < row.size(); c++) {
+      if (row[c] <= bestSq) {
+        bestSq = row[c];
         best = static_cast<int>(c);
       }
     }
     out.cageOfGuest.push_back(best);
-    out.centreDistance.push_back(best < 0 ? -1.0 : std::sqrt(bestSq));
+    out.centreDistance.push_back(best < 0 ? -1.0 : rgsafemath::sqrt_inline(bestSq));
     if (best < 0) {
       ++out.free;
     } else {
@@ -621,17 +636,14 @@ Vec3 sub3(const Vec3 &a, const Vec3 &b) {
 }
 
 Vec3 addScaled(const Vec3 &a, const Vec3 &d, double s) {
-  return {a[0] + s * d[0], a[1] + s * d[1], a[2] + s * d[2]};
+  Vec3 out;
+  rgsafemath::geometry::move_along3(a.data(), s, d.data(), out.data());
+  return out;
 }
 
-Vec3 crossP(const Vec3 &a, const Vec3 &b) {
-  return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
-          a[0] * b[1] - a[1] * b[0]};
-}
+Vec3 crossP(const Vec3 &a, const Vec3 &b) { return seams::vec3::cross(a, b); }
 
-double dotP(const Vec3 &a, const Vec3 &b) {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
+double dotP(const Vec3 &a, const Vec3 &b) { return seams::vec3::dot(a, b); }
 
 double distSq(const Vec3 &a, const Vec3 &b) {
   const auto d = sub3(a, b);
@@ -734,7 +746,7 @@ bool rayHitsTriangle(const Vec3 &orig, const Vec3 &dir, const Vec3 &a,
   const auto pvec = crossP(dir, e2);
   const double det = dotP(e1, pvec);
   const auto n = crossP(e1, e2);
-  if (std::fabs(det) <= 1e-12 * std::sqrt(dotP(n, n))) {
+  if (std::fabs(det) <= 1e-12 * rgsafemath::sqrt_inline(dotP(n, n))) {
     return false;
   }
   const double inv = 1.0 / det;
@@ -769,7 +781,7 @@ const std::vector<std::array<double, 3>> &insideRayDirections() {
         {-0.29237170, 0.53582679, -0.79209936},
         {-0.41614684, -0.75470958, -0.50731958}};
     for (auto &d : raw) {
-      const double inv = 1.0 / std::sqrt(dotP(d, d));
+      const double inv = 1.0 / rgsafemath::sqrt_inline(dotP(d, d));
       d = {d[0] * inv, d[1] * inv, d[2] * inv};
     }
     return raw;
@@ -822,7 +834,7 @@ pointInFacesTrace(const molSys::PointCloud<molSys::Point<double>, double> &yClou
       for (int k = 0; k < 3; k++) {
         m[static_cast<std::size_t>(k)] += poly.back()[static_cast<std::size_t>(k)];
       }
-      radius = std::max(radius, std::sqrt(distSq(poly.back(), center)));
+      radius = std::max(radius, rgsafemath::sqrt_inline(distSq(poly.back(), center)));
     }
     const double inv = 1.0 / static_cast<double>(poly.size());
     m = {m[0] * inv, m[1] * inv, m[2] * inv};
@@ -837,7 +849,7 @@ pointInFacesTrace(const molSys::PointCloud<molSys::Point<double>, double> &yClou
   const Vec3 g = unwrap(guest[0], guest[1], guest[2]);
   const double tol = kInsideRelTol * radius;
   const double tolSq = tol * tol;
-  const double gc = std::sqrt(distSq(g, center));
+  const double gc = rgsafemath::sqrt_inline(distSq(g, center));
   // Every triangle lies in the ball of radius `radius` about c_F.
   if (gc > radius + tol) {
     return out;
@@ -942,14 +954,14 @@ guestOccupancyInside(const molSys::PointCloud<molSys::Point<double>, double> &yC
       }
       const auto dr = minImage(yCloud, p.x, p.y, p.z, centers[c][0],
                                centers[c][1], centers[c][2]);
-      const double d2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
+      const double d2 = seams::vec3::squared(dr);
       if (d2 <= bestSq) {
         bestSq = d2;
         best = static_cast<int>(c);
       }
     }
     out.cageOfGuest.push_back(best);
-    out.centreDistance.push_back(best < 0 ? -1.0 : std::sqrt(bestSq));
+    out.centreDistance.push_back(best < 0 ? -1.0 : rgsafemath::sqrt_inline(bestSq));
     if (best < 0) {
       ++out.free;
     } else {
@@ -1048,19 +1060,27 @@ iceClusterIonCensus(const molSys::PointCloud<molSys::Point<double>, double> &yCl
       iceAtoms.push_back(a);
     }
   }
+  const gen::ImageRow images(yCloud);
+  const std::vector<double> xyz = gen::ImageRow::pack(yCloud, iceAtoms);
+  std::vector<double> row(iceAtoms.size());
   for (std::size_t k = 0; k < ionIndices.size(); k++) {
     const int g = ionIndices[k];
     if (g < 0 || g >= n) {
       continue;
     }
+    const auto &ion = yCloud.pts[static_cast<std::size_t>(g)];
+    const double at[3] = {ion.x, ion.y, ion.z};
+    if (!images.squared(at, xyz.data(), row.size(), row.data(), r2max)) {
+      for (std::size_t a = 0; a < row.size(); a++) {
+        row[a] = seams::vec3::squared(gen::relDist(yCloud, g, iceAtoms[a]));
+      }
+    }
     int best = -1;
     double bestSq = r2max;
-    for (const int a : iceAtoms) {
-      const auto dr = gen::relDist(yCloud, g, a);
-      const double d2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
-      if (d2 <= bestSq) {
-        bestSq = d2;
-        best = a;
+    for (std::size_t a = 0; a < row.size(); a++) {
+      if (row[a] <= bestSq) {
+        bestSq = row[a];
+        best = iceAtoms[a];
       }
     }
     if (best >= 0) {

@@ -20,6 +20,7 @@
 
 #include <franzblau.hpp>
 #include <generic.hpp>
+#include <vec3.hpp>
 #include <neighbours.hpp>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -37,7 +38,7 @@ int cellAlong(double s, int n) {
   if (n <= 0) {
     return 0;
   }
-  double f = s - std::floor(s);
+  double f = s - rgsafemath::floor_inline(s);
   if (!(f >= 0.0)) {
     f = 0.0;
   }
@@ -313,7 +314,7 @@ double fracGap(double f, double a, double b) {
     return 0.0;
   }
   double x = f - a;
-  x -= std::floor(x);
+  x -= rgsafemath::floor_inline(x);
   if (x <= width) {
     return 0.0;
   }
@@ -379,10 +380,7 @@ public:
   }
 
   std::array<double, 3> fractions(const molSys::Point<double> &p) const {
-    const double c = (p.z - box_.oz) / box_.lz;
-    const double b = (p.y - box_.oy - box_.yz * c) / box_.ly;
-    const double a = (p.x - box_.ox - box_.xy * b - box_.xz * c) / box_.lx;
-    return {a, b, c};
+    return seams::vec3::fractionsOf(box_, p.x, p.y, p.z);
   }
 
   int owner(const std::array<double, 3> &s) const {
@@ -391,15 +389,14 @@ public:
   }
 
   bool within(const Block &block, const std::array<double, 3> &s) const {
-    double sum = 0.0;
+    std::array<double, 3> gap;
     for (std::size_t k = 0; k < 3; k++) {
-      const double gap = fracGap(s[k], block.low[k], block.high[k]) * width_[k];
-      if (!(gap <= reach_)) {
+      gap[k] = fracGap(s[k], block.low[k], block.high[k]) * width_[k];
+      if (!(gap[k] <= reach_)) {
         return false;
       }
-      sum += gap * gap;
     }
-    return sum <= sumBound_;
+    return seams::vec3::squared(gap) <= sumBound_;
   }
 
   //! Whether the block of one rank has room for atoms within the reach of the
@@ -409,17 +406,16 @@ public:
     int b[3];
     blockAt(rank, grid_.n, a);
     blockAt(other, grid_.n, b);
-    double sum = 0.0;
+    double gap[3];
     for (int k = 0; k < 3; k++) {
       const int step = std::abs(a[k] - b[k]);
       const int between = std::min(step, grid_.n[k] - step) - 1;
-      const double gap = std::max(between * width_[k] / grid_.n[k] - rounding_, 0.0);
-      if (!(gap <= reach_)) {
+      gap[k] = std::max(between * width_[k] / grid_.n[k] - rounding_, 0.0);
+      if (!(gap[k] <= reach_)) {
         return false;
       }
-      sum += gap * gap;
     }
-    return sum <= sumBound_;
+    return seams::vec3::squared(gap) <= sumBound_;
   }
 
 private:
@@ -1246,7 +1242,7 @@ void place(const Cloud &from, const std::vector<int> &atoms, bool withIds, Cloud
 
 //! The largest load over the mean
 double heaviest(const std::vector<double> &load) {
-  const double total = std::accumulate(load.begin(), load.end(), 0.0);
+  const double total = rgsafemath::sum_plain(load.data(), load.size());
   return total > 0.0 ? *std::max_element(load.begin(), load.end()) *
                            static_cast<double>(load.size()) / total
                      : 1.0;

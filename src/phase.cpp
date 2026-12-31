@@ -1,11 +1,14 @@
 #include <phase.hpp>
 #include <cage_enum.hpp>
 #include <franzblau.hpp>
+#include <rgsafemath.hpp>
 #include <topo_bulk.hpp>
 #include <generic.hpp>
 #include <hydrogen_owner.hpp>
+#include <image_row.hpp>
 #include <neighbours.hpp>
 #include <topo_fingerprint.hpp>
+#include <vec3.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -146,6 +149,7 @@ std::uint64_t phase::protonKey(
       known->second = i;
     }
   }
+  const gen::FracBox box = gen::makeFracBox(yCloud);
   std::uint64_t key = 1469598103934665603ULL;
   for (const auto &[number, oxygen] : oxygens) {
     const auto held = hydrogens.find(number);
@@ -153,10 +157,10 @@ std::uint64_t phase::protonKey(
       continue;
     }
     for (const int hydrogen : held->second) {
-      const auto dr = gen::relDist(yCloud, hydrogen, oxygen);
-      const int bx = static_cast<int>(std::lround(dr[0] * 4.0));
-      const int by = static_cast<int>(std::lround(dr[1] * 4.0));
-      const int bz = static_cast<int>(std::lround(dr[2] * 4.0));
+      const auto dr = gen::relDist(box, yCloud, hydrogen, oxygen);
+      const int bx = static_cast<int>(rgsafemath::round_inline(dr[0] * 4.0));
+      const int by = static_cast<int>(rgsafemath::round_inline(dr[1] * 4.0));
+      const int bz = static_cast<int>(rgsafemath::round_inline(dr[2] * 4.0));
       const std::uint64_t word =
           (static_cast<std::uint64_t>(static_cast<uint32_t>(bx)) << 32) ^
           (static_cast<std::uint64_t>(static_cast<uint32_t>(by)) << 16) ^
@@ -179,6 +183,7 @@ double phase::hydrogenMSD(
       idx0[p.atomID] = i;
     }
   }
+  const gen::FracBox box = gen::makeFracBox(frame0);
   double acc = 0.0;
   int n = 0;
   for (const auto &p : frame1.pts) {
@@ -189,8 +194,8 @@ double phase::hydrogenMSD(
     if (it == idx0.end()) {
       continue;
     }
-    const auto dr = gen::relDistFromPoint(frame0, it->second, p.x, p.y, p.z);
-    acc += dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
+    const auto dr = gen::relDistFromPoint(box, frame0, it->second, p.x, p.y, p.z);
+    acc += seams::vec3::squared(dr);
     ++n;
   }
   return n > 0 ? acc / static_cast<double>(n)
@@ -244,18 +249,23 @@ std::vector<double> phase::localDensity(
   std::vector<double> rho(static_cast<std::size_t>(yCloud.nop), 0.0);
   const double r2 = rcut * rcut;
   const double vol = (4.0 / 3.0) * 3.14159265358979323846 * rcut * rcut * rcut;
-  for (int i = 0; i < yCloud.nop; i++) {
-    int n = 0;
-    for (int j = 0; j < yCloud.nop; j++) {
-      if (i == j) {
-        continue;
-      }
-      const auto dr = gen::relDist(yCloud, j, i);
-      if (dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2] < r2) {
-        ++n;
+  const gen::ImageRow images(yCloud);
+  const std::vector<double> xyz = gen::ImageRow::pack(yCloud);
+  const auto nop = static_cast<std::size_t>(std::max(yCloud.nop, 0));
+  std::vector<double> row(nop);
+  for (std::size_t i = 0; i < nop; i++) {
+    if (!images.squared(&xyz[3 * i], xyz.data(), nop, row.data(), r2)) {
+      for (std::size_t j = 0; j < nop; j++) {
+        row[j] =
+            seams::vec3::squared(gen::relDist(yCloud, static_cast<int>(j), static_cast<int>(i)));
       }
     }
-    rho[static_cast<std::size_t>(i)] = static_cast<double>(n) / vol;
+    row[i] = r2;
+    int n = 0;
+    for (const double d2 : row) {
+      n += d2 < r2 ? 1 : 0;
+    }
+    rho[i] = static_cast<double>(n) / vol;
   }
   return rho;
 }

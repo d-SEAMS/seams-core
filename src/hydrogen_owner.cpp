@@ -15,6 +15,7 @@
 #include <hydrogen_owner.hpp>
 
 #include <neighbours.hpp>
+#include <vec3.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -34,7 +35,7 @@ constexpr double kLongestBond = 1.6;
 double apart2(const gen::FracBox &cell, const Cloud &cloud, int atom, int other) {
   const auto &to = cloud.pts[static_cast<std::size_t>(other)];
   const auto dr = gen::relDistFromPoint(cell, cloud, atom, to.x, to.y, to.z);
-  return dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
+  return seams::vec3::squared(dr);
 }
 
 } // namespace

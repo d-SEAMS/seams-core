@@ -24,6 +24,9 @@
 #include <cstddef>
 #include <utility>
 
+#include <centred.hpp>
+#include <rgsafemath.hpp>
+
 namespace site {
 namespace {
 
@@ -34,7 +37,9 @@ double fold(double z, double origin, double length) {
     return z;
   }
   double u = (z - origin) / length;
-  u -= std::floor(u);
+  if (!(u >= 0 && u < 1)) {
+    u -= rgsafemath::floor_inline(u);
+  }
   if (u < 0) {
     u += 1;
   }
@@ -121,7 +126,7 @@ ConcentrationProfile concentrationProfile(const Cloud &cloud, const std::vector<
       return 0;
     }
     const double z = fold(across.along(cloud.pts[static_cast<std::size_t>(index)]), origin, length);
-    int bin = static_cast<int>(std::floor((z - origin) / profile.binWidth));
+    int bin = static_cast<int>(rgsafemath::floor_inline((z - origin) / profile.binWidth));
     if (bin < 0) {
       bin = 0;
     }
@@ -286,21 +291,10 @@ LinearFit linearFit(const std::vector<double> &time, const std::vector<double> &
     fit.n = 0;
     return fit;
   }
-  double sumT = 0;
-  double sumY = 0;
-  for (int i = 0; i < n; ++i) {
-    sumT += time[static_cast<std::size_t>(i)];
-    sumY += value[static_cast<std::size_t>(i)];
-  }
-  const double meanT = sumT / static_cast<double>(n);
-  const double meanY = sumY / static_cast<double>(n);
-  double ssxx = 0;
-  double ssxy = 0;
-  for (int i = 0; i < n; ++i) {
-    const double dt = time[static_cast<std::size_t>(i)] - meanT;
-    ssxx += dt * dt;
-    ssxy += dt * (value[static_cast<std::size_t>(i)] - meanY);
-  }
+  const auto [dt, meanT] = seams::rows::centred(time);
+  const auto [dy, meanY] = seams::rows::centred(value);
+  const double ssxx = rgsafemath::dot_plain(dt.data(), dt.data(), dt.size());
+  const double ssxy = rgsafemath::dot_plain(dt.data(), dy.data(), dt.size());
   if (ssxx <= 0) {
     fit.intercept = meanY;
     return fit;
@@ -310,14 +304,13 @@ LinearFit linearFit(const std::vector<double> &time, const std::vector<double> &
   if (n < 3) {
     return fit;
   }
-  double sse = 0;
-  for (int i = 0; i < n; ++i) {
-    const double residual =
-        value[static_cast<std::size_t>(i)] - (fit.intercept + fit.slope * time[static_cast<std::size_t>(i)]);
-    sse += residual * residual;
+  std::vector<double> residual(time.size());
+  for (std::size_t i = 0; i < residual.size(); ++i) {
+    residual[i] = value[i] - (fit.intercept + fit.slope * time[i]);
   }
+  const double sse = rgsafemath::dot_plain(residual.data(), residual.data(), residual.size());
   const double variance = sse / static_cast<double>(n - 2);
-  fit.slopeStdErr = std::sqrt(variance / ssxx);
+  fit.slopeStdErr = rgsafemath::sqrt_inline(variance / ssxx);
   return fit;
 }
 
@@ -481,7 +474,7 @@ FrontLayerReport frontLayer(const Cloud &cloud, const std::vector<int> &waterInd
     auto gap = [&](double plane) {
       double d = z - plane;
       if (length > 0) {
-        d -= length * std::round(d / length);
+        d -= length * rgsafemath::round_inline(d / length);
       }
       return std::abs(d);
     };
