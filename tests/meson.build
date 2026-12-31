@@ -51,6 +51,8 @@ test_sources = {
   'domain': 'test_domain.cpp',
   'generic': 'test_generic.cpp',
   'order_parameter': 'test_order_parameter.cpp',
+  'rgsafemath_operations': 'test_rgsafemath_operations.cpp',
+  'rgsafemath_lanes': 'test_rgsafemath_lanes.cpp',
   'bcc_coverage': 'test_bcc_coverage.cpp',
   'phase': 'test_phase.cpp',
   'rdf': 'test_rdf.cpp',

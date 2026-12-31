@@ -1,0 +1,910 @@
+// Copyright (c) d-SEAMS developers
+// SPDX-License-Identifier: MIT
+//
+// The batched kernels on rgsafemath against long double sums, closed forms and
+// the operation on one pair at a time.
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <bop.hpp>
+#include <delta_row.hpp>
+#include <frame_fit.hpp>
+#include <generic.hpp>
+#include <neighbours.hpp>
+#include <smooth_cv.hpp>
+#include <ylm_batch.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cfenv>
+#include <cmath>
+#include <complex>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <numbers>
+#include <utility>
+#include <vector>
+
+#define RGSAFEMATH_LANES_EACH "octupole_lanes.hpp"
+#include <rgsafemath_lanes_each.hpp>
+#define RGSAFEMATH_LANES_EACH "switch_lanes.hpp"
+#include <rgsafemath_lanes_each.hpp>
+#define RGSAFEMATH_LANES_EACH "coverage_lanes.hpp"
+#include <rgsafemath_lanes_each.hpp>
+#define RGSAFEMATH_LANES_EACH "voronoi_lanes.hpp"
+#include <rgsafemath_lanes_each.hpp>
+#define RGSAFEMATH_LANES_EACH "radical_lanes.hpp"
+#include <rgsafemath_lanes_each.hpp>
+#define RGSAFEMATH_LANES_EACH "cosine_lanes.hpp"
+#include <rgsafemath_lanes_each.hpp>
+
+using Catch::Matchers::WithinAbs;
+using Catch::Matchers::WithinRel;
+
+namespace {
+
+using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
+using Long = long double;
+using Complex = std::complex<Long>;
+
+constexpr double kUlp = std::numeric_limits<double>::epsilon();
+
+class Draw {
+public:
+  double operator()(double low, double high) {
+    state_ = state_ * 6364136223846793005ULL + 1442695040888963407ULL;
+    return low + (high - low) * (static_cast<double>(state_ >> 11) * 0x1p-53);
+  }
+
+private:
+  std::uint64_t state_ = 11;
+};
+
+// Y_lm for m = -l..l from the recurrence of the associated Legendre functions.
+// The azimuth counts from the y axis, as in sph::radialCoord.
+std::vector<Complex> harmonics(int l, Long x, Long y, Long z) {
+  const Long r = std::sqrt(x * x + y * y + z * z);
+  const Long c = z / r;
+  const Complex turn(y / r, x / r); // sin(theta) exp(i phi)
+  std::vector<Complex> out(static_cast<std::size_t>(2 * l + 1));
+  Complex power(1.0L, 0.0L);
+  Long diagonal = 1.0L; // (-1)^m (2 m - 1)!!
+  for (int m = 0; m <= l; ++m) {
+    Long before = 0.0L;
+    Long here = diagonal;
+    for (int k = m + 1; k <= l; ++k) {
+      const Long next =
+          (static_cast<Long>(2 * k - 1) * c * here - static_cast<Long>(k + m - 1) * before) /
+          static_cast<Long>(k - m);
+      before = here;
+      here = next;
+    }
+    Long ratio = 1.0L; // (l - m)! / (l + m)!
+    for (int k = l - m + 1; k <= l + m; ++k) {
+      ratio /= static_cast<Long>(k);
+    }
+    const Long norm =
+        std::sqrt(static_cast<Long>(2 * l + 1) / (4.0L * std::numbers::pi_v<Long>)*ratio);
+    const Complex value = norm * here * power;
+    out[static_cast<std::size_t>(l + m)] = value;
+    out[static_cast<std::size_t>(l - m)] = (m % 2 == 0 ? 1.0L : -1.0L) * std::conj(value);
+    power *= turn;
+    diagonal *= -static_cast<Long>(2 * m + 1);
+  }
+  return out;
+}
+
+// How far rounding may move the harmonics of ylmBatch, for m = 0..l. The terms
+// of a Legendre polynomial alternate in sign, so the recurrence with a plus
+// gives the sum of their sizes, 42 for l = 6 and m = 0 along the z axis. Up to
+// 3 l + 1.5 m + 7 roundings act on that sum to first order: 1.5 l for the
+// length of the bond, 1.5 (l - m) for the polynomial, 3 m for the power of
+// y + i x and 7 for the scale.
+std::vector<double> roundingOf(int l, Long x, Long y, Long z) {
+  const Long r = std::sqrt(x * x + y * y + z * z);
+  const Long c = std::fabs(z) / r;
+  const Long s = std::hypot(x, y) / r;
+  std::vector<double> out;
+  Long diagonal = 1.0L; // (2 m - 1)!! s^m
+  Long ratio = 1.0L;    // (l - m)! / (l + m)!
+  for (int m = 0; m <= l; ++m) {
+    Long before = 0.0L;
+    Long here = diagonal;
+    for (int k = m + 1; k <= l; ++k) {
+      const Long next =
+          (static_cast<Long>(2 * k - 1) * c * here + static_cast<Long>(k + m - 1) * before) /
+          static_cast<Long>(k - m);
+      before = here;
+      here = next;
+    }
+    const Long norm =
+        std::sqrt(static_cast<Long>(2 * l + 1) / (4.0L * std::numbers::pi_v<Long>)*ratio);
+    out.push_back(static_cast<double>(norm * here * (3.0L * l + 1.5L * m + 7.0L)) * 0.5 * kUlp);
+    diagonal *= static_cast<Long>(2 * m + 1) * s;
+    ratio /= static_cast<Long>(l - m) * static_cast<Long>(l + m + 1);
+  }
+  return out;
+}
+
+Cloud cell(std::vector<double> box, int n) {
+  Cloud cloud;
+  cloud.box = std::move(box);
+  cloud.boxLow = {0.5, -1.0, 2.0};
+  cloud.nop = n;
+  Draw draw;
+  for (int i = 0; i < n; ++i) {
+    molSys::Point<double> p{};
+    // Some sites lie outside of the cell.
+    p.x = draw(-12.0, 40.0);
+    p.y = draw(-15.0, 30.0);
+    p.z = draw(-9.0, 35.0);
+    p.type = 1 + i % 3;
+    p.atomID = 10 + 3 * i;
+    p.molID = i + 1;
+    p.inSlice = true;
+    cloud.pts.push_back(p);
+    cloud.idIndexMap[p.atomID] = i;
+  }
+  return cloud;
+}
+
+// Keeps each operation of a reference value apart from the next.
+double apart(double x) {
+  volatile double v = x;
+  return v;
+}
+double dot3(double ax, double ay, double az, double bx, double by, double bz) {
+  return apart(apart(apart(ax * bx) + apart(ay * by)) + apart(az * bz));
+}
+
+// Points in a cube, padded with the first one to a multiple of eight.
+std::array<std::vector<double>, 3> points(std::size_t n, double half, Draw &draw) {
+  std::array<std::vector<double>, 3> at;
+  for (auto &axis : at) {
+    for (std::size_t i = 0; i < n; ++i) {
+      axis.push_back(draw(-half, half));
+    }
+    axis.resize((n + 7) / 8 * 8, axis.empty() ? 0.0 : axis[0]);
+  }
+  return at;
+}
+
+// A straight cell, a sheared one and one with a tilt of nearly half an edge.
+std::vector<double> anyBox() {
+  return GENERATE(std::vector<double>{17.0, 19.0, 23.0},
+                  std::vector<double>{27.0, 26.0, 23.0, 6.0, 4.0, 7.0},
+                  std::vector<double>{33.8, 28.4, 23.0, 8.4, -8.4, 9.4});
+}
+
+Long determinant(const double m[3][3]) {
+  Long sum = 0.0L;
+  for (int i = 0; i < 3; ++i) {
+    const int j = (i + 1) % 3;
+    const int k = (i + 2) % 3;
+    sum += static_cast<Long>(m[0][i]) *
+           (static_cast<Long>(m[1][j]) * m[2][k] - static_cast<Long>(m[1][k]) * m[2][j]);
+  }
+  return sum;
+}
+
+// The call for every set of lanes that this processor has.
+#ifdef RGSAFEMATH_LANES_X86
+#define ON_EVERY_WIDTH(space, call)                                                                \
+  {                                                                                                \
+    space::sse2::call;                                                                             \
+    if (rgsafemath::lanes::width() >= 4) {                                                         \
+      space::avx2::call;                                                                           \
+    }                                                                                              \
+    if (rgsafemath::lanes::width() >= 8) {                                                         \
+      space::avx512::call;                                                                         \
+    }                                                                                              \
+  }
+// The same with what comes before each call and after it.
+#define RESULT_ON_EVERY_WIDTH(start, space, call, end)                                             \
+  {                                                                                                \
+    start space::sse2::call;                                                                       \
+    end;                                                                                           \
+    if (rgsafemath::lanes::width() >= 4) {                                                         \
+      start space::avx2::call;                                                                     \
+      end;                                                                                         \
+    }                                                                                              \
+    if (rgsafemath::lanes::width() >= 8) {                                                         \
+      start space::avx512::call;                                                                   \
+      end;                                                                                         \
+    }                                                                                              \
+  }
+#else
+#define ON_EVERY_WIDTH(space, call) space::scalar::call;
+#define RESULT_ON_EVERY_WIDTH(start, space, call, end)                                             \
+  {                                                                                                \
+    start space::scalar::call;                                                                     \
+    end;                                                                                           \
+  }
+#endif
+
+} // namespace
+
+TEST_CASE("bond harmonics agree with the Legendre recurrence", "[rgsafemath][ylm]") {
+  const int l = GENERATE(3, 4, 6);
+  Draw draw;
+  constexpr int kBonds = 37;
+  std::array<std::vector<double>, 3> bond;
+  for (auto &axis : bond) {
+    for (int b = 0; b < kBonds; ++b) {
+      axis.push_back(draw(-3.0, 3.0));
+    }
+  }
+  // Bonds along the axes have components that are zero.
+  bond[0][0] = bond[1][0] = bond[0][1] = bond[2][1] = 0.0;
+  const auto width = static_cast<std::size_t>(2 * l + 1);
+  std::vector<double> re(width * kBonds);
+  std::vector<double> im(width * kBonds);
+  seams::ylm::ylmBatch(l, bond[0].data(), bond[1].data(), bond[2].data(), kBonds, re.data(),
+                       im.data());
+  for (std::size_t b = 0; b < kBonds; ++b) {
+    const auto want = harmonics(l, bond[0][b], bond[1][b], bond[2][b]);
+    const auto limit = roundingOf(l, bond[0][b], bond[1][b], bond[2][b]);
+    for (std::size_t m = 0; m < width; ++m) {
+      const double near = limit[static_cast<std::size_t>(std::abs(static_cast<int>(m) - l))];
+      CAPTURE(l, b, m, near);
+      REQUIRE_THAT(re[b * width + m], WithinAbs(static_cast<double>(want[m].real()), near));
+      REQUIRE_THAT(im[b * width + m], WithinAbs(static_cast<double>(want[m].imag()), near));
+    }
+  }
+}
+
+TEST_CASE("sums of l = 12 bonds agree with the Legendre recurrence", "[rgsafemath][ylm]") {
+  const bool pairwise = GENERATE(false, true);
+  Draw draw;
+  for (int n = 1; n <= 8; ++n) {
+    std::array<std::array<double, 8>, 3> bond{};
+    std::array<Complex, 25> want{};
+    for (int b = 0; b < n; ++b) {
+      for (auto &axis : bond) {
+        axis[static_cast<std::size_t>(b)] = draw(-3.0, 3.0);
+      }
+      const auto at = static_cast<std::size_t>(b);
+      const auto one = harmonics(12, bond[0][at], bond[1][at], bond[2][at]);
+      // These rows have the opposite sign for odd m.
+      for (std::size_t m = 0; m < one.size(); ++m) {
+        want[m] += (m % 2 == 0 ? 1.0L : -1.0L) * one[m];
+      }
+    }
+    std::array<double, 50> sum{};
+    seams::ylm::ylm12AddBonds(bond[0].data(), bond[1].data(), bond[2].data(), n, sum.data(),
+                              pairwise);
+    for (std::size_t m = 0; m < want.size(); ++m) {
+      CAPTURE(n, m);
+      const double near = 8.0 * kUlp * n;
+      REQUIRE_THAT(sum[2 * m], WithinAbs(static_cast<double>(want[m].real()), near));
+      REQUIRE_THAT(sum[2 * m + 1], WithinAbs(static_cast<double>(want[m].imag()), near));
+    }
+  }
+}
+
+TEST_CASE("angles of a bond agree with long double", "[rgsafemath]") {
+  Draw draw;
+  for (int k = 0; k < 4000; ++k) {
+    const double size = std::exp2(draw(-300.0, 300.0));
+    const std::array<double, 3> bond = {size * draw(-1.0, 1.0), size * draw(-1.0, 1.0),
+                                        size * draw(-1.0, 1.0)};
+    const auto angles = sph::radialCoord(bond);
+    const Long x = bond[0];
+    const Long y = bond[1];
+    const Long z = bond[2];
+    CAPTURE(bond[0], bond[1], bond[2]);
+    REQUIRE_THAT(angles[0], WithinAbs(static_cast<double>(std::atan2(x, y)), 4.0 * kUlp));
+    const Long polar = std::atan2(std::sqrt(x * x + y * y), z);
+    REQUIRE_THAT(angles[1], WithinAbs(static_cast<double>(polar), 4.0 * kUlp));
+  }
+}
+
+TEST_CASE("a row of displacements has the bits of the single ones", "[rgsafemath]") {
+  const Cloud cloud = cell(anyBox(), 101);
+  const gen::FracBox box = gen::makeFracBox(cloud);
+  std::array<std::vector<double>, 3> at;
+  for (const auto &p : cloud.pts) {
+    at[0].push_back(p.x);
+    at[1].push_back(p.y);
+    at[2].push_back(p.z);
+  }
+  const gen::DeltaRow row(box, gen::coordinateSpan(cloud));
+  const std::size_t n = at[0].size();
+  std::array<std::vector<double>, 4> out;
+  for (auto &v : out) {
+    v.resize(n);
+  }
+  for (int i = 0; i < cloud.nop; i += 7) {
+    const auto &p = cloud.pts[static_cast<std::size_t>(i)];
+    row(p.x, p.y, p.z, at[0].data(), at[1].data(), at[2].data(), n, out[0].data(), out[1].data(),
+        out[2].data(), out[3].data());
+    for (std::size_t j = 0; j < n; ++j) {
+      const auto one = gen::exactDelta(box, p.x, p.y, p.z, at[0][j], at[1][j], at[2][j]);
+      CAPTURE(i, j);
+      REQUIRE(std::array{out[0][j], out[1][j], out[2][j]} == one);
+      REQUIRE(out[3][j] == gen::periodicDistSq(cloud, i, static_cast<int>(j)));
+      // Against every lattice shift that can win.
+      Long best = std::numeric_limits<Long>::infinity();
+      for (int a = -6; a <= 6; ++a) {
+        for (int b = -5; b <= 5; ++b) {
+          for (int c = -4; c <= 4; ++c) {
+            const Long x = static_cast<Long>(p.x) - at[0][j] + a * static_cast<Long>(box.lx) +
+                           b * static_cast<Long>(box.xy) + c * static_cast<Long>(box.xz);
+            const Long y = static_cast<Long>(p.y) - at[1][j] + b * static_cast<Long>(box.ly) +
+                           c * static_cast<Long>(box.yz);
+            const Long z = static_cast<Long>(p.z) - at[2][j] + c * static_cast<Long>(box.lz);
+            best = std::min(best, x * x + y * y + z * z);
+          }
+        }
+      }
+      const auto exact = static_cast<double>(best);
+      REQUIRE_THAT(out[3][j], WithinAbs(exact, 1e-12 * (1.0 + exact)));
+    }
+  }
+}
+
+TEST_CASE("a row of displacements without a cell is the plain difference", "[rgsafemath]") {
+  const auto edges =
+      GENERATE(std::vector<double>{}, std::vector<double>{0.0, 0.0, 0.0},
+               std::vector<double>{17.0, 19.0, 0.0}, std::vector<double>{0.0, 19.0, 23.0},
+               std::vector<double>{17.0}, std::vector<double>{17.0, 19.0, 0.0, 2.0, 0.0, 0.0},
+               std::vector<double>{17.0, 19.0, 0.0, 0.0, 0.0, 0.0},
+               std::vector<double>{0.0, 19.0, 23.0, 0.0, 0.0, 1.5});
+  const Cloud cloud = cell(edges, 41);
+  const gen::FracBox box = gen::makeFracBox(cloud);
+  REQUIRE_FALSE(box.ok);
+  std::array<std::vector<double>, 3> at;
+  for (const auto &p : cloud.pts) {
+    at[0].push_back(p.x);
+    at[1].push_back(p.y);
+    at[2].push_back(p.z);
+  }
+  const std::size_t n = at[0].size();
+  std::array<std::vector<double>, 4> out;
+  for (auto &v : out) {
+    v.resize(n);
+  }
+  const gen::DeltaRow row(box, gen::coordinateSpan(cloud));
+  for (std::size_t i = 0; i < n; ++i) {
+    const std::array<double, 3> from = {at[0][i], at[1][i], at[2][i]};
+    row(from[0], from[1], from[2], at[0].data(), at[1].data(), at[2].data(), n, out[0].data(),
+        out[1].data(), out[2].data(), out[3].data());
+    for (std::size_t j = 0; j < n; ++j) {
+      CAPTURE(edges, i, j);
+      REQUIRE(std::array{out[0][j], out[1][j], out[2][j]} ==
+              gen::exactDelta(box, from[0], from[1], from[2], at[0][j], at[1][j], at[2][j]));
+      REQUIRE(out[3][j] ==
+              gen::periodicDistSq(cloud, static_cast<int>(i), static_cast<int>(j)));
+      for (std::size_t k = 0; k < 3; ++k) {
+        // An axis with an edge still repeats. A box with tilt slots that is no
+        // cell repeats along no axis.
+        const Long edge = k < edges.size() ? edges[k] : 0.0;
+        Long want = static_cast<Long>(from[k]) - at[k][j];
+        if (!box.triclinic && edge > 0.0L) {
+          want = std::remainder(want, edge);
+        }
+        REQUIRE_THAT(out[k][j], WithinAbs(static_cast<double>(want), 64.0 * kUlp * 40.0));
+      }
+    }
+  }
+}
+
+TEST_CASE("every pair within the cutoff is there once", "[rgsafemath][neighbours]") {
+  const Cloud cloud = cell(anyBox(), 160);
+  const auto [typeI, typeJ] = GENERATE(std::pair{1, 1}, std::pair{1, 2});
+  const double rcut = 6.5;
+  linkcell::PairCsr rows;
+  nneigh::halfPairs(rcut, cloud, typeI, typeJ, rows);
+  std::vector<std::pair<int, int>> got;
+  for (std::size_t i = 0; i + 1 < rows.offsets.size(); ++i) {
+    for (auto k = rows.offsets[i]; k < rows.offsets[i + 1]; ++k) {
+      const int a = static_cast<int>(i);
+      const int b = static_cast<int>(rows.cols[static_cast<std::size_t>(k)]);
+      const int first = cloud.pts[static_cast<std::size_t>(a)].type;
+      const int second = cloud.pts[static_cast<std::size_t>(b)].type;
+      if ((first == typeI && second == typeJ) || (first == typeJ && second == typeI)) {
+        got.emplace_back(std::min(a, b), std::max(a, b));
+      }
+    }
+  }
+  std::vector<std::pair<int, int>> want;
+  for (int a = 0; a < cloud.nop; ++a) {
+    for (int b = a + 1; b < cloud.nop; ++b) {
+      const int first = cloud.pts[static_cast<std::size_t>(a)].type;
+      const int second = cloud.pts[static_cast<std::size_t>(b)].type;
+      if (((first == typeI && second == typeJ) || (first == typeJ && second == typeI)) &&
+          gen::periodicDistSq(cloud, a, b) < rcut * rcut) {
+        want.emplace_back(a, b);
+      }
+    }
+  }
+  std::sort(got.begin(), got.end());
+  REQUIRE(got == want);
+}
+
+TEST_CASE("a frame fit gives the rotation back", "[rgsafemath]") {
+  Draw draw;
+  for (int k = 0; k < 500; ++k) {
+    std::array<double, 4> q{};
+    double size = 0.0;
+    for (double &v : q) {
+      v = draw(-1.0, 1.0);
+      size += v * v;
+    }
+    for (double &v : q) {
+      v /= std::sqrt(size);
+    }
+    double turn[3][3];
+    rgsafemath::geometry::quaternion_matrix(q.data(), turn);
+    const double mirror = k % 2 == 0 ? 1.0 : -1.0;
+    double h[3][3] = {};
+    double squares = 0.0;
+    for (int p = 0; p < 9; ++p) {
+      const double mobile[3] = {draw(-2.0, 2.0), draw(-2.0, 2.0), draw(-2.0, 2.0)};
+      double fixed[3];
+      rgsafemath::geometry::apply3(turn, mobile, fixed);
+      for (int i = 0; i < 3; ++i) {
+        squares += mobile[i] * mobile[i];
+        for (int j = 0; j < 3; ++j) {
+          h[i][j] += mirror * fixed[i] * mobile[j];
+        }
+      }
+    }
+    double found[3][3];
+    const double trace = seams::fit::rotation(h, found);
+    REQUIRE_THAT(static_cast<double>(determinant(found)), WithinAbs(1.0, 1e-14));
+    if (mirror > 0.0) {
+      REQUIRE_THAT(trace, WithinRel(squares, 1e-13));
+      for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          REQUIRE_THAT(found[i][j], WithinAbs(turn[i][j], 1e-13));
+        }
+      }
+    } else {
+      REQUIRE(trace < squares);
+    }
+    // One sweep stays a rotation and leaves no more than the best trace.
+    double first[3][3];
+    seams::fit::firstRotation(h, first);
+    REQUIRE_THAT(static_cast<double>(determinant(first)), WithinAbs(1.0, 1e-14));
+    double reached = 0.0;
+    for (int i = 0; i < 3; ++i) {
+      for (int j = 0; j < 3; ++j) {
+        reached += h[i][j] * first[i][j];
+      }
+    }
+    REQUIRE(reached <= trace + 1e-12 * squares);
+  }
+}
+
+TEST_CASE("Steinhardt parameters skip unknown and repeated neighbours", "[rgsafemath][bop]") {
+  const Cloud cloud = cell(anyBox(), 60);
+  const int l = GENERATE(3, 4, 6);
+  std::vector<std::vector<int>> clean;
+  std::vector<std::vector<int>> listed;
+  for (int i = 0; i < cloud.nop; ++i) {
+    std::vector<int> row = {cloud.pts[static_cast<std::size_t>(i)].atomID};
+    for (int j = 0; j < cloud.nop; ++j) {
+      if (j != i && gen::periodicDistSq(cloud, i, j) < 49.0) {
+        row.push_back(cloud.pts[static_cast<std::size_t>(j)].atomID);
+      }
+    }
+    clean.push_back(row);
+    if (row.size() > 2) {
+      row.insert(row.begin() + 2, {row[1], 11, -4, 1000000});
+      row.push_back(row[1]);
+    }
+    listed.push_back(row);
+  }
+  const auto want = chill::steinhardtQl(cloud, clean, l);
+  const auto got = chill::steinhardtQl(cloud, listed, l);
+  REQUIRE(got.ql == want.ql);
+  REQUIRE(got.qlBar == want.qlBar);
+
+  const gen::FracBox box = gen::makeFracBox(cloud);
+  for (std::size_t i = 0; i < clean.size(); ++i) {
+    std::vector<Complex> sum(static_cast<std::size_t>(2 * l + 1));
+    for (std::size_t k = 1; k < clean[i].size(); ++k) {
+      const auto &p = cloud.pts[i];
+      const auto &q = cloud.pts[static_cast<std::size_t>(cloud.idIndexMap.at(clean[i][k]))];
+      const auto d = gen::exactDelta(box, p.x, p.y, p.z, q.x, q.y, q.z);
+      const auto one = harmonics(l, d[0], d[1], d[2]);
+      for (std::size_t m = 0; m < one.size(); ++m) {
+        sum[m] += one[m];
+      }
+    }
+    Long square = 0.0L;
+    for (const auto &value : sum) {
+      square += std::norm(value);
+    }
+    const auto bonds = static_cast<Long>(clean[i].size() - 1);
+    const Long q =
+        bonds > 0.0L
+            ? std::sqrt(4.0L * std::numbers::pi_v<Long> / static_cast<Long>(2 * l + 1) * square) /
+                  bonds
+            : 0.0L;
+    REQUIRE_THAT(got.ql[i], WithinAbs(static_cast<double>(q), 32.0 * kUlp));
+  }
+}
+
+TEST_CASE("shell sums of degree three agree with the Legendre recurrence", "[rgsafemath][ylm]") {
+  Draw draw;
+  constexpr std::size_t kStride = 24;
+  for (int count = 1; count <= 24; ++count) {
+    std::array<std::array<double, kStride>, 3> bond{};
+    for (auto &axis : bond) {
+      for (int b = 0; b < count; ++b) {
+        axis[static_cast<std::size_t>(b)] = draw(-3.0, 3.0);
+      }
+    }
+    if (count > 5) {
+      bond[0][5] = bond[1][5] = bond[2][5] = 0.0;
+    }
+    // The harmonics of the kernel without their norms, over the same powers.
+    const std::array<double, 4> norm = {1.0, 1.0, 1.0, 1.0};
+    std::array<Long, 7> want{};
+    for (int b = 0; b < count; ++b) {
+      const auto at = static_cast<std::size_t>(b);
+      const bool apart = bond[0][at] != 0.0 || bond[1][at] != 0.0 || bond[2][at] != 0.0;
+      const auto y = harmonics(3, bond[0][at], bond[1][at], apart ? bond[2][at] : 1.0L);
+      constexpr Long pi = std::numbers::pi_v<Long>;
+      want[0] += y[3].real() / (0.25L * std::sqrt(7.0L / pi));
+      const std::array<Long, 3> scale = {0.125L * std::sqrt(21.0L / pi),
+                                         0.25L * std::sqrt(105.0L / (2.0L * pi)),
+                                         0.125L * std::sqrt(35.0L / pi)};
+      for (std::size_t m = 1; m <= 3; ++m) {
+        const Complex value = y[3 - m] / scale[m - 1];
+        want[2 * m - 1] += value.real();
+        want[2 * m] += value.imag();
+      }
+    }
+    std::vector<std::array<double, 7>> sums;
+    std::vector<std::vector<double>> terms;
+    const auto run = [&](auto kernel) {
+      std::array<double, 7> sum{};
+      kernel(sum.data(), static_cast<double *>(nullptr));
+      std::vector<double> each(7 * kStride);
+      kernel(static_cast<double *>(nullptr), each.data());
+      for (std::size_t c = 0; c < 7; ++c) {
+        double total = 0.0;
+        for (std::size_t b = 0; b < static_cast<std::size_t>(count); ++b) {
+          total += each[c * kStride + b];
+        }
+        REQUIRE(total == sum[c]);
+      }
+      sums.push_back(sum);
+      terms.push_back(each);
+    };
+#define ONE_SET(set)                                                                               \
+  run([&](double *sum, double *each) {                                                             \
+    seams::harmonics::set::octupole(bond[0].data(), bond[1].data(), bond[2].data(), count,         \
+                                    norm.data(), sum, each, kStride);                              \
+  })
+#ifdef RGSAFEMATH_LANES_X86
+    ONE_SET(sse2);
+    if (rgsafemath::lanes::width() >= 4) {
+      ONE_SET(avx2);
+    }
+    if (rgsafemath::lanes::width() >= 8) {
+      ONE_SET(avx512);
+    }
+#else
+    ONE_SET(scalar);
+#endif
+#undef ONE_SET
+    for (std::size_t k = 0; k < sums.size(); ++k) {
+      REQUIRE(sums[k] == sums[0]);
+      REQUIRE(terms[k] == terms[0]);
+    }
+    for (std::size_t c = 0; c < 7; ++c) {
+      CAPTURE(count, c);
+      REQUIRE_THAT(std::fabs(sums[0][c]),
+                   WithinAbs(static_cast<double>(std::fabs(want[c])), 16.0 * kUlp * count));
+    }
+  }
+}
+
+TEST_CASE("a bond of length zero divides by nothing", "[rgsafemath][ylm]") {
+  const std::array<double, 8> x = {0.0, 1.0, 0.0, -2.0, 0.0, 0.0, 0.0, 0.0};
+  const std::array<double, 8> y = {0.0, 0.0, 3.0, 1.0, 0.0, 0.0, 0.0, 0.0};
+  const std::array<double, 8> z = {0.0, 0.0, 0.0, 0.5, 2.0, 0.0, 0.0, 0.0};
+  const std::array<double, 4> norm = {1.0, 1.0, 1.0, 1.0};
+  std::array<double, 7 * 8> each{};
+  std::array<double, 7> sum{};
+  std::feclearexcept(FE_ALL_EXCEPT);
+  ON_EVERY_WIDTH(seams::harmonics, octupole(x.data(), y.data(), z.data(), 8, norm.data(),
+                                            sum.data(), each.data(), 8);
+                 CHECK(std::fetestexcept(FE_DIVBYZERO | FE_INVALID) == 0);
+                 // The same as the bond along z.
+                 for (std::size_t c = 0; c < 7; ++c) { CHECK(each[8 * c] == each[8 * c + 4]); })
+}
+
+TEST_CASE("a row of switches is the switch of every distance", "[rgsafemath][smooth_cv]") {
+  const auto sw = GENERATE(smooth::makeSwitch(2.9, 0.0, 12, 24, 5.0, 6.0),
+                           smooth::makeSwitch(0.5, 2.7, 6, 13, 4.0, 4.1),
+                           smooth::makeSwitch(2.9, 0.0, 100, 1100, 5.0, 6.0));
+  Draw draw;
+  for (std::size_t n = 0; n <= 19; ++n) {
+    std::vector<double> at(n);
+    for (double &r : at) {
+      r = draw(0.0, 6.5);
+    }
+    if (n > 4) {
+      at[0] = 0.0;
+      at[1] = sw.d0;
+      at[2] = sw.d0 + sw.r0;
+      at[3] = sw.dOn;
+      at[4] = sw.dMax;
+    }
+    std::vector<double> value(n);
+    std::vector<double> slope(n);
+    std::vector<std::vector<double>> seen;
+    ON_EVERY_WIDTH(smooth, switchRow(sw, at.data(), n, value.data(), slope.data());
+                   seen.push_back(value); seen.push_back(slope))
+    for (std::size_t k = 2; k < seen.size(); ++k) {
+      REQUIRE(seen[k] == seen[k - 2]);
+    }
+    for (std::size_t k = 0; k < n; ++k) {
+      double one = 0.0;
+      const double single = sw(at[k], one);
+      CAPTURE(n, k, at[k]);
+      REQUIRE_THAT(value[k], WithinRel(single, 1e-11) || WithinAbs(single, 1e-300));
+      REQUIRE_THAT(slope[k], WithinRel(one, 1e-11) || WithinAbs(one, 1e-300));
+    }
+  }
+}
+
+TEST_CASE("areas of five-membered rings add up on every width", "[rgsafemath][coverage]") {
+  Draw draw;
+  for (int nl = 1; nl <= 5; ++nl) {
+    for (const int stride : {8, 16, 24}) {
+      std::vector<double> left(static_cast<std::size_t>(3 * nl));
+      std::vector<double> right(static_cast<std::size_t>(3 * stride));
+      std::vector<double> weight(static_cast<std::size_t>(nl * stride));
+      for (auto *v : {&left, &right}) {
+        for (double &a : *v) {
+          a = draw(-9.0, 9.0);
+        }
+      }
+      for (double &w : weight) {
+        w = draw(-1.0, 1.0) > 0.0 ? 0.5 : 0.0;
+      }
+      std::array<Long, 3> want{};
+      for (int plane = 0; plane < 3; ++plane) {
+        for (int i = 0; i < nl; ++i) {
+          for (int j = 0; j < stride; ++j) {
+            want[static_cast<std::size_t>(plane)] +=
+                std::fabs(static_cast<Long>(left[static_cast<std::size_t>(plane * nl + i)]) +
+                          right[static_cast<std::size_t>(plane * stride + j)]) *
+                weight[static_cast<std::size_t>(i * stride + j)];
+          }
+        }
+      }
+      std::array<double, 3> sum{};
+      std::vector<std::array<double, 3>> seen;
+      ON_EVERY_WIDTH(seams::coverage,
+                     pairAreas(left.data(), nl, right.data(), stride, weight.data(), sum.data());
+                     seen.push_back(sum))
+      for (const auto &got : seen) {
+        REQUIRE(got == seen[0]);
+      }
+      for (std::size_t plane = 0; plane < 3; ++plane) {
+        REQUIRE_THAT(sum[plane], WithinRel(static_cast<double>(want[plane]), 32.0 * kUlp));
+      }
+    }
+  }
+}
+
+TEST_CASE("sides of the vertices of a Voronoi cell", "[rgsafemath][voronoi]") {
+  Draw draw;
+  constexpr double band = 0.05;
+  for (std::size_t n = 1; n < 40; ++n) {
+    const auto at = points(n, 1.0, draw);
+    const std::array<double, 3> normal = {draw(-1.0, 1.0), draw(-1.0, 1.0), draw(-1.0, 1.0)};
+    const double offset = draw(-0.8, 0.8);
+    const int count = static_cast<int>(n);
+    std::vector<double> want(n);
+    int first = -1;
+    int snappedFirst = -1;
+    bool close = false;
+    bool snappedClose = false;
+    for (std::size_t i = 0; i < n; ++i) {
+      want[i] = apart(dot3(normal[0], normal[1], normal[2], at[0][i], at[1][i], at[2][i]) - offset);
+      first = first < 0 && want[i] > band ? static_cast<int>(i) : first;
+      snappedFirst = snappedFirst < 0 && want[i] > 0.5 * band ? static_cast<int>(i) : snappedFirst;
+      close = close || std::fabs(want[i]) <= band;
+      snappedClose = snappedClose || std::fabs(want[i]) <= 0.5 * band;
+    }
+    std::vector<double> side(at[0].size());
+    bool near = false;
+    int found = -2;
+    const auto check = [&] {
+      REQUIRE(found == first);
+      REQUIRE(near == close);
+      REQUIRE(std::equal(want.begin(), want.end(), side.begin()));
+      near = false;
+    };
+    const auto again = [&] { std::copy(want.begin(), want.end(), side.begin()); };
+    const auto snapped = [&] {
+      REQUIRE(found == snappedFirst);
+      REQUIRE(near == snappedClose);
+      for (std::size_t i = 0; i < n; ++i) {
+        REQUIRE(side[i] == (std::fabs(want[i]) <= 0.5 * band ? 0.0 : want[i]));
+      }
+      near = false;
+      again();
+    };
+    RESULT_ON_EVERY_WIDTH(found =, seams::voronoi,
+                          vertexSides(at[0].data(), at[1].data(), at[2].data(), count, normal[0],
+                                      normal[1], normal[2], offset, band, side.data(), near),
+                          check());
+    again();
+    RESULT_ON_EVERY_WIDTH(found =, seams::voronoi, snapSides(side.data(), count, 0.5 * band, near),
+                          snapped())
+
+    // Degrees over the whole range of a byte, and limits at both ends of it.
+    std::vector<std::uint8_t> degree(n);
+    for (std::size_t i = 0; i < n; ++i) {
+      degree[i] = static_cast<std::uint8_t>(i * 37 % 256);
+    }
+    for (const int least : {-1, 0, 3, 127, 128, 200, 255, 256}) {
+      std::vector<int> gone;
+      for (std::size_t i = 0; i < n; ++i) {
+        if (want[i] > 0.0 || degree[i] < least) {
+          gone.push_back(static_cast<int>(i));
+        }
+      }
+      std::vector<int> list(n);
+      RESULT_ON_EVERY_WIDTH(found =, seams::voronoi,
+                            goneVertices(want.data(), degree.data(), least, count, list.data()),
+                            REQUIRE(std::vector<int>(list.begin(), list.begin() + found) == gone))
+    }
+  }
+}
+
+TEST_CASE("neighbours whose plane reaches the hull of a cell", "[rgsafemath][voronoi]") {
+  Draw draw;
+  const std::array<double, 3> lower = {-0.4, -0.5, -0.3};
+  const std::array<double, 3> upper = {0.5, 0.4, 0.6};
+  const std::array<double, 3> p = {0.1, 0.2, -0.3};
+  std::size_t kept = 0;
+  std::size_t missed = 0;
+  for (std::size_t n = 0; n < 60; ++n) {
+    const auto at = points(n, 2.0, draw);
+    for (const std::size_t room : {n + 1, std::size_t{3}}) {
+      std::vector<int> want;
+      std::array<std::vector<double>, 4> values;
+      for (std::size_t i = 0; i < n && want.size() < room; ++i) {
+        const std::array<double, 3> d = {p[0] - at[0][i], p[1] - at[1][i], p[2] - at[2][i]};
+        const double square = dot3(d[0], d[1], d[2], d[0], d[1], d[2]);
+        if (!(square > 0.5 && square <= 3.0)) {
+          continue;
+        }
+        double support = 0.0;
+        for (std::size_t k = 0; k < 3; ++k) {
+          support += d[k] * (d[k] >= 0.0 ? upper[k] : lower[k]);
+        }
+        // The draw puts no plane within the margin of the hull.
+        if (support < 0.5 * square) {
+          ++missed;
+          continue;
+        }
+        ++kept;
+        want.push_back(static_cast<int>(i));
+        for (std::size_t k = 0; k < 3; ++k) {
+          values[k].push_back(d[k]);
+        }
+        values[3].push_back(square);
+      }
+      std::vector<int> index(room);
+      std::array<std::vector<double>, 4> out;
+      for (auto &v : out) {
+        v.resize(room);
+      }
+      const rgsafemath::lanes::Kept hits{index.data(),  out[0].data(), out[1].data(),
+                                         out[2].data(), out[3].data(), static_cast<int>(room)};
+      int found = 0;
+      const auto check = [&] {
+        REQUIRE(std::vector<int>(index.begin(), index.begin() + found) == want);
+        for (std::size_t k = 0; k < 4; ++k) {
+          REQUIRE(std::equal(values[k].begin(), values[k].end(), out[k].begin()));
+        }
+      };
+      RESULT_ON_EVERY_WIDTH(found =, seams::voronoi,
+                            withinHull(p[0], p[1], p[2], at[0].data(), at[1].data(), at[2].data(),
+                                       static_cast<int>(n), 0.5, 3.0, lower.data(), upper.data(),
+                                       1e-14, hits),
+                            check())
+    }
+  }
+  REQUIRE(kept > 100);
+  REQUIRE(missed > 100);
+}
+
+TEST_CASE("corners of a radical cell on either side of a plane", "[rgsafemath][radical]") {
+  Draw draw;
+  constexpr double band = 0.5;
+  for (std::size_t n = 0; n < 40; ++n) {
+    auto at = points(n, 1.0, draw);
+    for (std::size_t i = 1; i < n; i += 3) {
+      at[1][i] = std::numeric_limits<double>::quiet_NaN();
+    }
+    std::vector<int> want;
+    std::vector<double> sides;
+    int under = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+      sides.push_back(apart(dot3(0.48, -0.6, 0.64, at[0][i], at[1][i], at[2][i]) - 0.25));
+      if (sides[i] > band) {
+        want.push_back(static_cast<int>(i));
+      }
+      under += sides[i] < -band ? 1 : 0;
+    }
+    std::vector<double> side(at[0].size() + 1, 7.0);
+    std::vector<int> above(at[0].size() + 1, -7);
+    std::pair<int, int> found;
+    const auto check = [&] {
+      REQUIRE(std::vector<int>(above.begin(), above.begin() + found.first) == want);
+      REQUIRE(found.second == under);
+      for (std::size_t i = 0; i < n; ++i) {
+        const bool same = side[i] == sides[i] || (std::isnan(side[i]) && std::isnan(sides[i]));
+        REQUIRE(same);
+      }
+      REQUIRE(side.back() == 7.0);
+      REQUIRE(above.back() == -7);
+    };
+    RESULT_ON_EVERY_WIDTH(found =, seams::radical,
+                          splitCorners(at[0].data(), at[1].data(), at[2].data(),
+                                       static_cast<int>(n), 0.48, -0.6, 0.64, 0.25, band,
+                                       side.data(), above.data()),
+                          check())
+  }
+}
+
+TEST_CASE("cosines between unit vectors add up on every width", "[rgsafemath][trajectory]") {
+  Draw draw;
+  for (std::size_t n = 0; n < 40; ++n) {
+    const std::size_t row = (n + 7) / 8 * 8;
+    std::vector<double> a(3 * row, 0.0);
+    std::vector<double> b(3 * row, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+      for (auto *v : {&a, &b}) {
+        // The first pair has a cosine that rounds to more than one.
+        std::array<double, 3> p = {1.0 + kUlp, 0.0, 0.0};
+        if (i > 0) {
+          p = {draw(-1.0, 1.0), draw(-1.0, 1.0), draw(-1.0, 1.0)};
+          const double size = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+          for (double &x : p) {
+            x /= size;
+          }
+        }
+        for (std::size_t k = 0; k < 3; ++k) {
+          (*v)[k * row + i] = p[k];
+        }
+      }
+    }
+    std::array<double, 8> first{};
+    std::array<double, 8> second{};
+    for (std::size_t i = 0; i < row; ++i) {
+      const double cosine = std::clamp(
+          dot3(a[i], a[row + i], a[2 * row + i], b[i], b[row + i], b[2 * row + i]), -1.0, 1.0);
+      first[i % 8] = apart(first[i % 8] + cosine);
+      second[i % 8] = apart(second[i % 8] + apart(cosine * cosine));
+    }
+    const auto total = [](const std::array<double, 8> &v) {
+      return apart(apart(apart(v[0] + v[4]) + apart(v[2] + v[6])) +
+                   apart(apart(v[1] + v[5]) + apart(v[3] + v[7])));
+    };
+    double sum = 0.25;
+    double square = 0.5;
+    const auto check = [&] {
+      REQUIRE(sum == apart(0.25 + total(first)));
+      REQUIRE(square == apart(0.5 + total(second)));
+      sum = 0.25;
+      square = 0.5;
+    };
+    RESULT_ON_EVERY_WIDTH(, traj, addCosines(a.data(), b.data(), n, row, sum, square), check())
+  }
+}
