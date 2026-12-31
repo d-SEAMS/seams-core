@@ -2808,6 +2808,14 @@ static void voronoi_contract(void) {
       const int sy = view.shifts[3 * face + 1];
       const int sz = view.shifts[3 * face + 2];
       truth(abs(sx) + abs(sy) + abs(sz) == 1, fn, "unit lattice shift");
+      /* Three corners in turn span a positive volume with the site when they
+         go round the face outwards. */
+      const double *corner = view.vertex_offsets + 3 * view.face_offsets[face];
+      const double turn =
+          corner[0] * (corner[4] * corner[8] - corner[5] * corner[7]) +
+          corner[1] * (corner[5] * corner[6] - corner[3] * corner[8]) +
+          corner[2] * (corner[3] * corner[7] - corner[4] * corner[6]);
+      truth(turn > 0.0, fn, "outward-wound vertices");
       if (sx == -1) seen_dirs |= 1u << 0;
       if (sx == 1) seen_dirs |= 1u << 1;
       if (sy == -1) seen_dirs |= 1u << 2;

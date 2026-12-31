@@ -10,6 +10,8 @@
 #include <cmath>
 #include <map>
 #include <random>
+#include <string>
+#include <utility>
 #include <vector>
 
 // Voronoi facet weights on the reference lattices have known geometry: the
@@ -192,6 +194,78 @@ TEST_CASE("Indexed Voronoi cuts share oriented edges", "[voronoi]") {
       REQUIRE(reverse != edges.end());
       REQUIRE(reverse->second == 1);
     }
+  }
+}
+
+// Sites in no order are cut by planes past their corners. In a crystal planes
+// run through corners. A plane that also takes two edges of such a corner hands
+// the cell from one clipper to another.
+TEST_CASE("The corners of a face go round it outwards", "[voronoi]") {
+  std::vector<std::pair<std::string, Cloud>> frames;
+  Cloud shaken = lattice({{0.5, 0.5, 0.5}}, 4, 3.0);
+  std::mt19937 rng(20261231);
+  const auto jitter = [&] {
+    return 1.5 * (static_cast<double>(rng()) * 0x1p-32 - 0.5);
+  };
+  for (auto &point : shaken.pts) {
+    point.x += jitter();
+    point.y += jitter();
+    point.z += jitter();
+  }
+  frames.emplace_back("no order", shaken);
+  Cloud sheared =
+      lattice({{0.0, 0.0, 0.0}, {0.3, 0.6, 0.4}, {0.8, 0.2, 0.7}}, 1, 4.0);
+  sheared.box = {6.0, 5.5, 4.0, 1.5, -0.5, 1.5};
+  frames.emplace_back("sheared cell", sheared);
+  frames.emplace_back("simple cubic", lattice({{0.0, 0.0, 0.0}}, 4, 2.0));
+  frames.emplace_back("body-centred",
+                      lattice({{0.0, 0.0, 0.0}, {0.5, 0.5, 0.5}}, 3, 3.0));
+  const std::vector<std::array<double, 3>> faceCentred{
+      {0.0, 0.0, 0.0}, {0.5, 0.5, 0.0}, {0.5, 0.0, 0.5}, {0.0, 0.5, 0.5}};
+  frames.emplace_back("face-centred", lattice(faceCentred, 3, 4.0));
+  auto diamond = faceCentred;
+  for (const auto &site : faceCentred) {
+    diamond.push_back({site[0] + 0.25, site[1] + 0.25, site[2] + 0.25});
+  }
+  frames.emplace_back("diamond", lattice(diamond, 2, 6.0));
+  // Five sites on steps of 0.75, where more than four cells meet at many
+  // corners. In the cell of each site a plane takes two edges of such a corner.
+  Cloud steps = lattice({{0.0, 2.25, 2.25},
+                         {0.75, 0.75, 3.0},
+                         {1.5, 0.75, 0.75},
+                         {3.75, 3.75, 3.0},
+                         {4.5, 2.25, 2.25}},
+                        1, 1.0);
+  steps.box = {5.25, 5.25, 5.25};
+  frames.emplace_back("steps", steps);
+
+  for (const auto &sample : frames) {
+    CAPTURE(sample.first);
+    double most = 0.0;
+    int inwards = 0;
+    for (const auto &cell : chill::voronoiCells(sample.second, 6.0)) {
+      REQUIRE(cell.certified);
+      double volume = 0.0;
+      for (const auto &face : cell.faces) {
+        // The volume between the site and the face, from its corners. It is
+        // negative for corners that go round the face inwards.
+        double cone = 0.0;
+        const auto &a = face.vertices[0];
+        for (std::size_t k = 2; k < face.vertices.size(); ++k) {
+          const auto &b = face.vertices[k - 1];
+          const auto &c = face.vertices[k];
+          cone += (a[0] * (b[1] * c[2] - b[2] * c[1]) +
+                   a[1] * (b[2] * c[0] - b[0] * c[2]) +
+                   a[2] * (b[0] * c[1] - b[1] * c[0])) /
+                  6.0;
+        }
+        inwards += cone > 0.0 ? 0 : 1;
+        volume += cone;
+      }
+      most = std::max(most, std::abs(volume - cell.volume) / cell.volume);
+    }
+    REQUIRE(inwards == 0);
+    REQUIRE(most < 1e-12);
   }
 }
 
