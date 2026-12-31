@@ -240,18 +240,21 @@ count = ctypes.c_int()
 lib.seams_cutoff_csr.argtypes = [dp, ctypes.c_int, dp, ctypes.c_double, ip, ip, ctypes.c_int, ip]
 seen = []
 stop = False
+# The cpus that each thread may run on, by thread number.
+def allowed():
+    cpus = {}
+    for tid in os.listdir("/proc/self/task"):
+        try:
+            text=open(f"/proc/self/task/{tid}/status").read()
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if line.startswith("Cpus_allowed_list:"):
+                cpus[int(tid)] = line.split(":",1)[1].strip()
+    return cpus
 def sample():
     while not stop:
-        cpus=set()
-        for tid in os.listdir("/proc/self/task"):
-            try:
-                text=open(f"/proc/self/task/{tid}/status").read()
-            except OSError:
-                continue
-            for line in text.splitlines():
-                if line.startswith("Cpus_allowed_list:"):
-                    cpus.add(line.split(":",1)[1].strip())
-        seen.append(tuple(sorted(cpus)))
+        seen.append(tuple(sorted(set(allowed().values()))))
         time.sleep(0.00005)
 def call():
     rc = lib.seams_cutoff_csr(xyz.ctypes.data_as(dp), n, box.ctypes.data_as(dp), 3.5,
@@ -266,16 +269,17 @@ if gate:
     deadline = time.time() + 30
     while time.time() < deadline and len(os.listdir(gate)) < need:
         time.sleep(0.01)
-threading.Thread(target=sample, daemon=True).start()
+sampler = threading.Thread(target=sample, daemon=True)
+sampler.start()
 time.sleep(0.02)
 seen.clear()
 end = time.time() + float(os.environ.get("SEAMS_RUN_S", "0.3"))
 while time.time() < end:
     call()
-# The first search for nearest neighbours starts the pool of linkcell. Its
-# workers stay afterwards, each with the cpus it may run on.
+# The search for nearest neighbours runs on the pool of linkcell, whose workers
+# stay afterwards. Each of them may run on every cpu of the places, where a thread
+# of OpenMP has one place of one cpu.
 if os.environ.get("SEAMS_TEST_POOL"):
-    threads = len(os.listdir("/proc/self/task"))
     lib.seams_chill_plus_graph.argtypes = [
         dp, ctypes.c_int, dp, ctypes.c_double, ctypes.c_char_p, ip]
     labels = np.empty(n, np.int32)
@@ -283,16 +287,13 @@ if os.environ.get("SEAMS_TEST_POOL"):
         b"mutual", labels.ctypes.data_as(ip))
     if rc != 0:
         raise SystemExit(f"rc {rc}")
-    if len(os.listdir("/proc/self/task")) < threads + 2:
-        raise SystemExit("the pool of linkcell did not start")
+    workers = [cpus for tid, cpus in allowed().items()
+               if tid not in (os.getpid(), sampler.native_id) and ("," in cpus or "-" in cpus)]
+    if len(workers) < 2:
+        raise SystemExit(f"the pool of linkcell did not start: {allowed()}")
 stop = True
 time.sleep(0.02)
-after=set()
-for tid in os.listdir("/proc/self/task"):
-    text=open(f"/proc/self/task/{tid}/status").read()
-    for line in text.splitlines():
-        if line.startswith("Cpus_allowed_list:"):
-            after.add(line.split(":",1)[1].strip())
+after = set(allowed().values())
 """
 
 _WORKER_TAIL = r"""
