@@ -147,6 +147,72 @@ def _vendor_must_hold_every_lock_crate() -> None:
         dist_vendor.require_lock_vendored(project)
 
 
+PATH_LOCK = """\
+version = 4
+
+[[package]]
+name = "cfg-if"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa"
+
+[[package]]
+name = "linkcell"
+version = "0.6.0"
+dependencies = [
+ "cfg-if",
+ "rgsafemath-core 0.20.5",
+]
+
+[[package]]
+name = "rgsafemath-core"
+version = "0.20.5"
+
+[[package]]
+name = "rgsafemath-core"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb"
+dependencies = [
+ "cfg-if",
+]
+"""
+
+
+def _only_path_versions_may_differ() -> None:
+    def plain(text):
+        return dist_vendor.lock_without_path_versions(text)
+
+    def changed(*pairs):
+        text = PATH_LOCK
+        for old, new in pairs:
+            _assert(old in text, "{!r} is not in the fixture".format(old))
+            text = text.replace(old, new)
+        return plain(text)
+
+    want = plain(PATH_LOCK)
+    _assert(changed(("0.20.5", "0.26.0")) == want, "a path version was compared")
+    _assert(changed(("0.20.5", "0.26.0"), ("0.6.0", "0.7.0")) == want, "two were compared")
+    path_crate = '\n[[package]]\nname = "extra"\nversion = "0.1.0"\n'
+    for what, pairs in {
+        "a sourced version": [('"1.0.5"', '"1.0.6"')],
+        "a sourced version of the same name": [('"0.7.0"', '"0.7.1"')],
+        "a checksum": [('"aa"', '"ab"')],
+        "a source": [('index"\nchecksum = "bb"', 'mirror"\nchecksum = "bb"')],
+        "a source that is gone": [
+            ('source = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "bb"\n', "")
+        ],
+        "a dependency that is gone": [(' "cfg-if",\n "rg', ' "rg')],
+        "a new dependency": [(' "cfg-if",\n "rg', ' "cfg-if",\n "libc",\n "rg')],
+        "a reference to the sourced crate": [('core 0.20.5"', 'core 0.7.0"')],
+        "a reference to no crate": [('core 0.20.5"', 'core 0.26.0"')],
+        "a new path crate": [('\n[[package]]\nname = "linkcell"', path_crate + '\n[[package]]\nname = "linkcell"')],
+        "a new name": [('name = "linkcell"', 'name = "linkcells"')],
+        "the format": [("version = 4", "version = 3")],
+    }.items():
+        _assert(changed(*pairs) != want, "{} was not compared".format(what))
+
+
 DUP_LOCK = LOCK_FIXTURE + """
 [[package]]
 name = "cfg-if"
@@ -190,6 +256,10 @@ def _install_copies_the_vendored_tree() -> None:
         dist_vendor.install_vendored_cargo(dist, dest)
         _assert((target / "vendor" / "cfg-if").is_dir(), "cfg-if was not installed")
         _assert((target / ".cargo" / "config.toml").is_file(), "cargo config was not installed")
+        newer = LOCK_FIXTURE.replace('"0.6.0"', '"0.7.0"')
+        (target / "Cargo.lock").write_text(newer, encoding="utf-8")
+        dist_vendor.install_vendored_cargo(dist, dest)
+        _assert((target / "Cargo.lock").read_text(encoding="utf-8") == newer, "lock was replaced")
         (target / "Cargo.lock").write_text(LOCK_FIXTURE + "\n", encoding="utf-8")
         _assert_raises(
             "Cargo.lock does not match",
@@ -211,6 +281,7 @@ def _install_rejects_an_empty_dist() -> None:
 def main() -> int:
     _foreign_git_dir_and_index_are_ignored()
     _lock_names_come_from_the_lock()
+    _only_path_versions_may_differ()
     _vendor_must_hold_every_lock_crate()
     _unversioned_dir_does_not_satisfy_another_version()
     _install_copies_the_vendored_tree()

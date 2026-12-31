@@ -4,6 +4,7 @@
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -98,6 +99,31 @@ def lock_sourced_crates(lock_text):
     return crates
 
 
+def lock_without_path_versions(lock_text):
+    """A Cargo.lock with each version of a path crate replaced by "*".
+
+    A path crate has no source line. Its version is that of the subproject
+    beside it, and cargo writes that version into the lock whenever it reads
+    the crate. Everything else in the file is a choice of the lock.
+    """
+    head, *blocks = re.split(r"(?m)^(?=\[)", lock_text)
+    own = set()
+    for i, block in enumerate(blocks):
+        name = re.search(r'(?m)^name = "(.*)"$', block)
+        version = re.search(r'(?m)^version = "(.*)"$', block)
+        if not block.startswith("[[package]]") or re.search(r"(?m)^source = ", block):
+            continue
+        if name and version:
+            own.add('"{} {}"'.format(name[1], version[1]))
+            blocks[i] = block.replace(version[0], 'version = "*"', 1)
+
+    def reference(match):
+        return '"{} *"'.format(match[1]) if match[0] in own else match[0]
+
+    return head + "".join(re.sub(r'(?<=^ )"(\S+) \S+"(?=,$)', reference, block, flags=re.M)
+                          for block in blocks)
+
+
 def cargo_package_identity(crate_dir):
     """Name and version from a vendored crate's [package] table.
 
@@ -169,7 +195,13 @@ def vendor_cargo(project):
     cargo = shutil.which("cargo")
     if cargo is None:
         raise SystemExit("cargo is required to vendor Rust subprojects")
+    lock = project / "Cargo.lock"
+    before = lock.read_text(encoding="utf-8") if lock.is_file() else None
     subprocess.run([cargo, "vendor", "vendor"], cwd=project, check=True)
+    if before is not None and lock_without_path_versions(before) != lock_without_path_versions(
+        lock.read_text(encoding="utf-8")
+    ):
+        raise SystemExit("{} cargo vendor changed Cargo.lock".format(project))
     cargo_dir = project / ".cargo"
     cargo_dir.mkdir(exist_ok=True)
     config = cargo_dir / "config.toml"
@@ -208,7 +240,13 @@ def install_vendored_cargo(dist_root, dest_root):
         dst_lock = target / "Cargo.lock"
         if not src_lock.is_file() or not dst_lock.is_file():
             raise SystemExit("{} is missing Cargo.lock".format(name))
-        if src_lock.read_bytes() != dst_lock.read_bytes():
+        # cargo vendor wrote the versions of the sibling subprojects into the
+        # first lock, and the checkout still has those of its commit.
+        vendored, checked_out = (
+            lock_without_path_versions(lock.read_text(encoding="utf-8"))
+            for lock in (src_lock, dst_lock)
+        )
+        if vendored != checked_out:
             raise SystemExit("{} Cargo.lock does not match the vendored tree".format(name))
         for child_name in ("vendor", ".cargo"):
             child = target / child_name

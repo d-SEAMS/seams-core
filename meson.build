@@ -603,18 +603,48 @@ endif
 if get_option('with_rgsafemath').disabled()
   error('with_rgsafemath=disabled is no longer supported: rgsafemath is a required dependency')
 endif
-rgsafemath_dep = dependency(
-  'rgsafemath',
-  version: '>=0.9.0',
-  required: true,
-  fallback: ['rgsafemath', 'rgsafemath_dep'],
-  default_options: [
-    'build_tests=false',
-    'build_fortran=false',
-    'with_highway=disabled',
-    'with_par=false',
-  ],
-)
+_rgsafemath_options = [
+  'build_tests=false',
+  'build_fortran=false',
+  'with_highway=disabled',
+  'with_par=false',
+]
+# An installed copy has to pass this program. No release up to 0.26.0 does.
+# geometry::rounded came with the cell steps that no compiler fuses.
+_rgsafemath_probe = '''
+#include <rgsafemath.h>
+#include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
+#include <rgsafemath_lanes.hpp>
+int main() {
+  double r[9] = {};
+  const rgsafemath::geometry::LowerCell cell{1.0, 1.0, 1.0, 0.0, 0.0, 0.0};
+  const auto gap = cell.fraction_gap(1.0, 1.0, 1.0, 0.0, 0.0, 0.0);
+  rgsafemath_gemm_plain(0, 0, 1, 1, 1, 1.0, r, 1, r, 1, 0.0, r + 1, 1);
+  rgsafemath_frame_kabsch_rotation(r, r, r);
+  return rgsafemath::geometry::rounded(gap.x) + rgsafemath::nearest_period_inline(1.0, 2.0) > rgsafemath::lanes::width();
+}
+'''
+# With the methods named, Meson does not record an installed copy under the
+# name alone. The wrap then can still provide rgsafemath when the copy fails.
+rgsafemath_dep = dependency('', required: false)
+_rgsafemath_wrap = get_option('wrap_mode') == 'forcefallback' or 'rgsafemath' in get_option('force_fallback_for')
+foreach _method : ['pkg-config', 'cmake']
+  if not rgsafemath_dep.found() and not _rgsafemath_wrap
+    _installed = dependency('rgsafemath', version: '>=0.20.6', method: _method,
+                            required: false, allow_fallback: false)
+    if _installed.found() and cppc.links(_rgsafemath_probe, dependencies: _installed,
+                                         name: 'rgsafemath (' + _method + ') has the kernels')
+      rgsafemath_dep = _installed
+    endif
+  endif
+endforeach
+if not rgsafemath_dep.found()
+  if get_option('wrap_mode') == 'nofallback'
+    error('no installed rgsafemath has the kernels of the wrap, and wrap_mode=nofallback forbids the wrap')
+  endif
+  rgsafemath_dep = subproject('rgsafemath', default_options: _rgsafemath_options).get_variable('rgsafemath_dep')
+endif
 _deps += [rgsafemath_dep.partial_dependency(compile_args: true, includes: true, sources: true)]
 _rgsafemath_link_dep = [rgsafemath_dep]
 # Always set, for consumers that test it: the pkg-config files pass it on.
