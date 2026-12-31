@@ -283,7 +283,8 @@ install_subdir(
                   'real_harmonics.hpp', 'real_rows_lanes.hpp', 'weighted_rows_lanes.hpp',
                   'delta_row.hpp', 'eigen_products.hpp', 'frame_fit.hpp', 'ylm_lanes.hpp',
                   'ring_count_dense_lanes.hpp', 'octupole_lanes.hpp', 'switch_lanes.hpp',
-                  'coverage_lanes.hpp'],
+                  'coverage_lanes.hpp', 'voronoi_lanes.hpp', 'radical_lanes.hpp',
+                  'cosine_lanes.hpp'],
   install_dir: get_option('includedir') / 'seams',
   strip_directory: true)
 

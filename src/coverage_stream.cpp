@@ -15,7 +15,6 @@
 #include <compiler_compat.hpp>
 #include <order_parameter.hpp>
 
-#include <cpu_features.hpp>
 #include <franzblau.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
@@ -27,10 +26,12 @@
 #include <utility>
 #include <vector>
 
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-#include <immintrin.h>
-#define SEAMS_COVERAGE_AVX512 1
-#endif
+#include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
+#include <rgsafemath_lanes.hpp>
+
+#define RGSAFEMATH_LANES_EACH <coverage_lanes.hpp>
+#include <rgsafemath_lanes_each.hpp>
 
 namespace {
 
@@ -59,9 +60,16 @@ struct Acc {
   std::int64_t n6 = 0;
 };
 
+// The cross product as the areas on the xy, xz and yz planes.
 Plane cross(V3 a, V3 b) {
-  return {a.x * b.y - a.y * b.x, a.x * b.z - a.z * b.x, a.y * b.z - a.z * b.y};
+  const auto c = rgsafemath::geometry::cross3(a.x, a.y, a.z, b.x, b.y, b.z);
+  return {c.z, -c.y, c.x};
 }
+
+// Half |left + right| over the pairs that are not bonded, by weight.
+void pairAreas(const double *left, int nl, const double *right, int stride, const double *weight,
+               double *sum){
+    RGSAFEMATH_LANES_PICK(seams::coverage, pairAreas(left, nl, right, stride, weight, sum))}
 
 Plane addp(Plane a, Plane b) {
   return {a.xy + b.xy, a.xz + b.xz, a.yz + b.yz};
@@ -101,118 +109,19 @@ void add_ring(Acc &a, const V3 *r, int k, const V3 &origin) {
   }
 }
 
-struct GroupSum {
-  double xy;
-  double xz;
-  double yz;
-  std::int64_t n;
-};
-
-GroupSum pentagon_scalar(const int *lid, const double *lxy, const double *lxz, const double *lyz,
-                         int nl, const int *rid, const double *rxy, const double *rxz,
-                         const double *ryz, int nr, const std::uint64_t *bits, int words) {
-  auto has = [&](int i, int j) {
-    return (bits[static_cast<std::size_t>(i) * static_cast<std::size_t>(words) +
-                 (static_cast<unsigned>(j) >> 6)] >>
-            (static_cast<unsigned>(j) & 63u)) &
-           1ull;
-  };
-  GroupSum s{0.0, 0.0, 0.0, 0};
-  for (int i = 0; i < nl; ++i) {
-    const int a = lid[i];
-    for (int c = 0; c < nr; ++c) {
-      if (has(a, rid[c])) {
-        continue;
-      }
-      s.xy += std::fabs(lxy[i] + rxy[c]) * 0.5;
-      s.xz += std::fabs(lxz[i] + rxz[c]) * 0.5;
-      s.yz += std::fabs(lyz[i] + ryz[c]) * 0.5;
-      ++s.n;
-    }
-  }
-  return s;
-}
-
-#ifdef SEAMS_COVERAGE_AVX512
-SEAMS_INLINE_ATTR __attribute__((target("avx512f"))) inline GroupSum
-pentagon_avx(const int *lid, const double *lxy, const double *lxz, const double *lyz, int nl,
-             const int *rid, const double *rxy, const double *rxz, const double *ryz, int nr,
-             const std::uint64_t *bits, int words) {
-  auto has = [&](int i, int j) {
-    return (bits[static_cast<std::size_t>(i) * static_cast<std::size_t>(words) +
-                 (static_cast<unsigned>(j) >> 6)] >>
-            (static_cast<unsigned>(j) & 63u)) &
-           1ull;
-  };
-  const __m512i keep = _mm512_set1_epi64(0x7fffffffffffffffLL);
-  GroupSum s{0.0, 0.0, 0.0, 0};
-  for (int i = 0; i < nl; ++i) {
-    const __m512d fx = _mm512_set1_pd(lxy[i]);
-    const __m512d fy = _mm512_set1_pd(lxz[i]);
-    const __m512d fz = _mm512_set1_pd(lyz[i]);
-    __m512d sx = _mm512_setzero_pd();
-    __m512d sy = _mm512_setzero_pd();
-    __m512d sz = _mm512_setzero_pd();
-    const int a = lid[i];
-    const std::uint64_t *row =
-        bits + static_cast<std::size_t>(a) * static_cast<std::size_t>(words);
-    int c = 0;
-    alignas(64) std::int64_t widx[8];
-    alignas(64) std::int64_t sh[8];
-    for (; c + 8 <= nr; c += 8) {
-      for (int k = 0; k < 8; ++k) {
-        const unsigned id = static_cast<unsigned>(rid[c + k]);
-        widx[k] = static_cast<std::int64_t>(id >> 6);
-        sh[k] = static_cast<std::int64_t>(id & 63u);
-      }
-      const __m512i gathered = _mm512_i64gather_epi64(_mm512_load_si512(widx), row, 8);
-      const __m512i bitv = _mm512_sllv_epi64(_mm512_set1_epi64(1), _mm512_load_si512(sh));
-      const __mmask8 adj = _mm512_test_epi64_mask(gathered, bitv);
-      const __mmask8 m = static_cast<__mmask8>(adj ^ 0xff);
-      const __m512d half = _mm512_set1_pd(0.5);
-      const __m512d vx = _mm512_mul_pd(
-          half, _mm512_castsi512_pd(_mm512_and_si512(
-                    _mm512_castpd_si512(_mm512_add_pd(fx, _mm512_loadu_pd(rxy + c))), keep)));
-      const __m512d vy = _mm512_mul_pd(
-          half, _mm512_castsi512_pd(_mm512_and_si512(
-                    _mm512_castpd_si512(_mm512_add_pd(fy, _mm512_loadu_pd(rxz + c))), keep)));
-      const __m512d vz = _mm512_mul_pd(
-          half, _mm512_castsi512_pd(_mm512_and_si512(
-                    _mm512_castpd_si512(_mm512_add_pd(fz, _mm512_loadu_pd(ryz + c))), keep)));
-      sx = _mm512_mask_add_pd(sx, m, sx, vx);
-      sy = _mm512_mask_add_pd(sy, m, sy, vy);
-      sz = _mm512_mask_add_pd(sz, m, sz, vz);
-      s.n += __builtin_popcount(static_cast<unsigned>(m));
-    }
-    s.xy += _mm512_reduce_add_pd(sx);
-    s.xz += _mm512_reduce_add_pd(sy);
-    s.yz += _mm512_reduce_add_pd(sz);
-    for (; c < nr; ++c) {
-      if (has(a, rid[c])) {
-        continue;
-      }
-      s.xy += std::fabs(lxy[i] + rxy[c]) * 0.5;
-      s.xz += std::fabs(lxz[i] + rxz[c]) * 0.5;
-      s.yz += std::fabs(lyz[i] + ryz[c]) * 0.5;
-      ++s.n;
-    }
-  }
-  return s;
-}
-#endif
-
-template <typename Sum>
+// The five-membered rings of a source atom: two bonded atoms p and q of its
+// second shell, and one further neighbour of each that are not bonded.
 void add_source_pentagons(Acc &acc, const std::vector<int> &L2,
                           const std::vector<std::vector<int>> &arms, const std::vector<V3> &image,
-                          const std::uint64_t *bits, int words, Sum &&sum_pairs) {
+                          const std::uint64_t *bits, int words) {
   auto has = [&](int i, int j) {
     return (bits[static_cast<std::size_t>(i) * static_cast<std::size_t>(words) +
                  (static_cast<unsigned>(j) >> 6)] >>
             (static_cast<unsigned>(j) & 63u)) &
            1ull;
   };
-  std::vector<int> left, right, lid, rid;
-  std::vector<double> lxy, lxz, lyz, rxy, rxz, ryz;
+  std::vector<int> left, right;
+  std::vector<double> ownAreas, otherAreas, weight;
   for (std::size_t pi = 0; pi < L2.size(); ++pi) {
     const int p = L2[pi];
     const auto &ap = arms[static_cast<std::size_t>(p)];
@@ -225,9 +134,6 @@ void add_source_pentagons(Acc &acc, const std::vector<int> &L2,
       if (!has(p, q)) {
         continue;
       }
-      const auto &aq = arms[static_cast<std::size_t>(q)];
-      const V3 Q = image[static_cast<std::size_t>(q)];
-      const Plane K = cross(P, Q);
       left.clear();
       right.clear();
       for (int a : ap) {
@@ -235,7 +141,7 @@ void add_source_pentagons(Acc &acc, const std::vector<int> &L2,
           left.push_back(a);
         }
       }
-      for (int c : aq) {
+      for (int c : arms[static_cast<std::size_t>(q)]) {
         if (!has(p, c)) {
           right.push_back(c);
         }
@@ -243,130 +149,43 @@ void add_source_pentagons(Acc &acc, const std::vector<int> &L2,
       if (left.empty() || right.empty()) {
         continue;
       }
-      lid.clear();
-      rid.clear();
-      lxy.clear();
-      lxz.clear();
-      lyz.clear();
-      rxy.clear();
-      rxz.clear();
-      ryz.clear();
-      for (int a : left) {
-        const Plane fa = cross(image[static_cast<std::size_t>(a)], P);
-        lid.push_back(a);
-        lxy.push_back(fa.xy);
-        lxz.push_back(fa.xz);
-        lyz.push_back(fa.yz);
+      const std::size_t nl = left.size();
+      const std::size_t stride = (right.size() + 7) / 8 * 8;
+      ownAreas.resize(3 * nl);
+      otherAreas.assign(3 * stride, 0.0);
+      weight.assign(nl * stride, 0.0);
+      std::int64_t rings = 0;
+      for (std::size_t i = 0; i < nl; ++i) {
+        const Plane own = cross(image[static_cast<std::size_t>(left[i])], P);
+        ownAreas[i] = own.xy;
+        ownAreas[nl + i] = own.xz;
+        ownAreas[2 * nl + i] = own.yz;
+        for (std::size_t c = 0; c < right.size(); ++c) {
+          const bool open = !has(left[i], right[c]);
+          weight[i * stride + c] = open ? 0.5 : 0.0;
+          rings += open;
+        }
       }
-      for (int c : right) {
-        const Plane gc = addp(cross(Q, image[static_cast<std::size_t>(c)]), K);
-        rid.push_back(c);
-        rxy.push_back(gc.xy);
-        rxz.push_back(gc.xz);
-        ryz.push_back(gc.yz);
-      }
-      const GroupSum g = sum_pairs(lid.data(), lxy.data(), lxz.data(), lyz.data(),
-                                   static_cast<int>(lid.size()), rid.data(), rxy.data(), rxz.data(),
-                                   ryz.data(), static_cast<int>(rid.size()), bits, words);
-      acc.xy += g.xy;
-      acc.xz += g.xz;
-      acc.yz += g.yz;
-      acc.sxy[2] += g.xy;
-      acc.sxz[2] += g.xz;
-      acc.syz[2] += g.yz;
-      acc.n5 += g.n;
-    }
-  }
-}
-
-#ifdef SEAMS_COVERAGE_AVX512
-__attribute__((target("avx512f"))) void add_source_pentagons_avx(
-    Acc &acc, const std::vector<int> &L2, const std::vector<std::vector<int>> &arms,
-    const std::vector<V3> &image, const std::uint64_t *bits, int words) {
-  auto has = [&](int i, int j) {
-    return (bits[static_cast<std::size_t>(i) * static_cast<std::size_t>(words) +
-                 (static_cast<unsigned>(j) >> 6)] >>
-            (static_cast<unsigned>(j) & 63u)) &
-           1ull;
-  };
-  std::vector<int> left, right, lid, rid;
-  std::vector<double> lxy, lxz, lyz, rxy, rxz, ryz;
-  for (std::size_t pi = 0; pi < L2.size(); ++pi) {
-    const int p = L2[pi];
-    const auto &ap = arms[static_cast<std::size_t>(p)];
-    if (ap.empty()) {
-      continue;
-    }
-    const V3 P = image[static_cast<std::size_t>(p)];
-    for (std::size_t qi = pi + 1; qi < L2.size(); ++qi) {
-      const int q = L2[qi];
-      if (!has(p, q)) {
-        continue;
-      }
-      const auto &aq = arms[static_cast<std::size_t>(q)];
       const V3 Q = image[static_cast<std::size_t>(q)];
       const Plane K = cross(P, Q);
-      left.clear();
-      right.clear();
-      for (int a : ap) {
-        if (!has(a, q)) {
-          left.push_back(a);
-        }
+      for (std::size_t c = 0; c < right.size(); ++c) {
+        const Plane other = addp(cross(Q, image[static_cast<std::size_t>(right[c])]), K);
+        otherAreas[c] = other.xy;
+        otherAreas[stride + c] = other.xz;
+        otherAreas[2 * stride + c] = other.yz;
       }
-      for (int c : aq) {
-        if (!has(p, c)) {
-          right.push_back(c);
-        }
-      }
-      if (left.empty() || right.empty()) {
-        continue;
-      }
-      lid.clear();
-      rid.clear();
-      lxy.clear();
-      lxz.clear();
-      lyz.clear();
-      rxy.clear();
-      rxz.clear();
-      ryz.clear();
-      for (int a : left) {
-        const Plane fa = cross(image[static_cast<std::size_t>(a)], P);
-        lid.push_back(a);
-        lxy.push_back(fa.xy);
-        lxz.push_back(fa.xz);
-        lyz.push_back(fa.yz);
-      }
-      for (int c : right) {
-        const Plane gc = addp(cross(Q, image[static_cast<std::size_t>(c)]), K);
-        rid.push_back(c);
-        rxy.push_back(gc.xy);
-        rxz.push_back(gc.xz);
-        ryz.push_back(gc.yz);
-      }
-      const GroupSum g = pentagon_avx(lid.data(), lxy.data(), lxz.data(), lyz.data(),
-                                      static_cast<int>(lid.size()), rid.data(), rxy.data(),
-                                      rxz.data(), ryz.data(), static_cast<int>(rid.size()), bits, words);
-      acc.xy += g.xy;
-      acc.xz += g.xz;
-      acc.yz += g.yz;
-      acc.sxy[2] += g.xy;
-      acc.sxz[2] += g.xz;
-      acc.syz[2] += g.yz;
-      acc.n5 += g.n;
+      double sum[3];
+      pairAreas(ownAreas.data(), static_cast<int>(nl), otherAreas.data(), static_cast<int>(stride),
+                weight.data(), sum);
+      acc.xy += sum[0];
+      acc.xz += sum[1];
+      acc.yz += sum[2];
+      acc.sxy[2] += sum[0];
+      acc.sxz[2] += sum[1];
+      acc.syz[2] += sum[2];
+      acc.n5 += rings;
     }
   }
-}
-#endif
-
-void add_source_pentagons_scalar(Acc &acc, const std::vector<int> &L2,
-                                 const std::vector<std::vector<int>> &arms,
-                                 const std::vector<V3> &image, const std::uint64_t *bits, int words) {
-  add_source_pentagons(acc, L2, arms, image, bits, words,
-                       [](const int *lid, const double *lxy, const double *lxz, const double *lyz,
-                          int nl, const int *rid, const double *rxy, const double *rxz,
-                          const double *ryz, int nr, const std::uint64_t *row, int w) {
-                         return pentagon_scalar(lid, lxy, lxz, lyz, nl, rid, rxy, rxz, ryz, nr, row, w);
-                       });
 }
 
 int max_degree(const std::vector<int> &offsets) {
@@ -546,9 +365,6 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
   std::vector<std::vector<int>> by(static_cast<std::size_t>(n));
   std::vector<int> used;
   Acc acc;
-#ifdef SEAMS_COVERAGE_AVX512
-  const bool use_avx = seams::cpu::simdKernelsAllowed() && seams::cpu::features().avx512f;
-#endif
 
   auto at = [&](int src, int v) -> V3 {
     if (!have[static_cast<std::size_t>(v)]) {
@@ -658,14 +474,7 @@ topoparam::PrimitiveRingCoverage topoparam::primitiveRingCoverage(
       for (int b : L2) {
         (void)at(src, b);
       }
-#ifdef SEAMS_COVERAGE_AVX512
-      if (use_avx) {
-        add_source_pentagons_avx(acc, L2, arms, image, bits.data(), words);
-      } else
-#endif
-      {
-        add_source_pentagons_scalar(acc, L2, arms, image, bits.data(), words);
-      }
+      add_source_pentagons(acc, L2, arms, image, bits.data(), words);
     }
     if (maxDepth >= 6 && !L3.empty()) {
       for (int p : L3) {
