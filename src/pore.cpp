@@ -5,9 +5,16 @@
 
 #include <pore.hpp>
 
+#include <citations_registry.hpp>
 #include <generic.hpp>
+#include <image_row.hpp>
+#include <vec3.hpp>
+
+#include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -35,7 +42,7 @@ struct P2 {
 };
 
 double wrap01(double s) {
-  double w = s - std::floor(s);
+  double w = s - rgsafemath::floor_inline(s);
   if (w >= 1.0) {
     w = 0.0;
   }
@@ -53,17 +60,13 @@ double wrapHalf(double s) {
   return w;
 }
 
-double dot3(const double a[3], const double b[3]) {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
+double dot3(const double a[3], const double b[3]) { return seams::vec3::dot(a, b); }
 
 void cross3(const double a[3], const double b[3], double out[3]) {
-  out[0] = a[1] * b[2] - a[2] * b[1];
-  out[1] = a[2] * b[0] - a[0] * b[2];
-  out[2] = a[0] * b[1] - a[1] * b[0];
+  rgsafemath::geometry::cross3(a, b, out);
 }
 
-double norm3(const double a[3]) { return std::sqrt(dot3(a, a)); }
+double norm3(const double a[3]) { return seams::vec3::norm(a); }
 
 Cell cellOf(const Cloud &cloud) {
   const gen::FracBox box = gen::makeFracBox(cloud);
@@ -88,8 +91,8 @@ Cell cellOf(const Cloud &cloud) {
   cell.lattice[2][1] = box.yz;
   cell.lattice[2][2] = box.lz;
   cell.length[0] = box.lx;
-  cell.length[1] = std::hypot(box.xy, box.ly);
-  cell.length[2] = std::hypot(std::hypot(box.xz, box.yz), box.lz);
+  cell.length[1] = rgsafemath::hypot_certified(box.xy, box.ly);
+  cell.length[2] = rgsafemath::hypot_certified(rgsafemath::hypot_certified(box.xz, box.yz), box.lz);
   cell.ok = cell.volume > 0.0 && cell.length[0] > 0.0 && cell.length[1] > 0.0 &&
             cell.length[2] > 0.0;
   return cell;
@@ -102,9 +105,10 @@ void requireCell(const Cell &cell) {
 }
 
 void toFrac(const Cell &cell, double x, double y, double z, double s[3]) {
-  s[2] = (z - cell.oz) / cell.lz;
-  s[1] = (y - cell.oy - cell.yz * s[2]) / cell.ly;
-  s[0] = (x - cell.ox - cell.xy * s[1] - cell.xz * s[2]) / cell.lx;
+  s[0] = x - cell.ox;
+  s[1] = y - cell.oy;
+  s[2] = z - cell.oz;
+  seams::vec3::lowerCell(cell).to_fractions(s);
 }
 
 void fromFrac(const Cell &cell, const double s[3], double r[3]) {
@@ -181,7 +185,7 @@ void finish(Profile &out, const std::vector<double> &count, const std::vector<do
 }
 
 int binOf(double u, int bins) {
-  int bin = static_cast<int>(std::floor(u * static_cast<double>(bins)));
+  int bin = static_cast<int>(rgsafemath::floor_inline(u * static_cast<double>(bins)));
   if (bin >= bins) {
     bin = bins - 1;
   }
@@ -348,10 +352,7 @@ struct Plane {
 std::vector<P2> voronoiCell(const Plane &plane);
 
 int parallelAxis(const Cell &cell, const double direction[3]) {
-  const double dw = direction[2] / cell.lz;
-  const double dv = (direction[1] - cell.yz * dw) / cell.ly;
-  const double du = (direction[0] - cell.xy * dv - cell.xz * dw) / cell.lx;
-  const double frac[3] = {du, dv, dw};
+  const auto frac = seams::vec3::fractions(cell, direction[0], direction[1], direction[2]);
   const double scale =
       std::max(std::abs(frac[0]), std::max(std::abs(frac[1]), std::abs(frac[2])));
   if (!(scale > 0.0) || !std::isfinite(scale)) {
@@ -360,7 +361,7 @@ int parallelAxis(const Cell &cell, const double direction[3]) {
   int nonzero = -1;
   int count = 0;
   for (int i = 0; i < 3; ++i) {
-    if (std::abs(frac[i]) > 1e-12 * scale) {
+    if (std::abs(frac[static_cast<std::size_t>(i)]) > 1e-12 * scale) {
       nonzero = i;
       count += 1;
     }
@@ -378,7 +379,7 @@ Plane planeOf(const Cell &cell, int axis) {
   plane.iv = (axis + 2) % 3;
   const double *along = cell.lattice[axis];
   const double axial2 = dot3(along, along);
-  plane.axial = std::sqrt(axial2);
+  plane.axial = rgsafemath::sqrt_inline(axial2);
   for (int k = 0; k < 3; ++k) {
     plane.eaxis[k] = along[k] / plane.axial;
   }
@@ -424,12 +425,12 @@ Plane planeOf(const Cell &cell, int axis) {
   }
   plane.far = 0.0;
   for (const P2 &p : plane.polygon) {
-    plane.far = std::max(plane.far, std::hypot(p.x, p.y));
+    plane.far = std::max(plane.far, rgsafemath::hypot_certified(p.x, p.y));
   }
   plane.voronoi = voronoiCell(plane);
   plane.cover = 0.0;
   for (const P2 &p : plane.voronoi) {
-    plane.cover = std::max(plane.cover, std::hypot(p.x, p.y));
+    plane.cover = std::max(plane.cover, rgsafemath::hypot_certified(p.x, p.y));
   }
   if (!(plane.cover > 0.0)) {
     throw BoxError("box is not a positive cell");
@@ -437,9 +438,10 @@ Plane planeOf(const Cell &cell, int axis) {
   return plane;
 }
 
-double cross2(P2 a, P2 b) { return a.x * b.y - a.y * b.x; }
+double cross2(P2 a, P2 b) { return rgsafemath::geometry::cross2(a.x, a.y, b.x, b.y); }
 
-double dot2(P2 a, P2 b) { return a.x * b.x + a.y * b.y; }
+// The cross product with b turned back by a right angle.
+double dot2(P2 a, P2 b) { return rgsafemath::geometry::cross2(a.x, a.y, -b.y, b.x); }
 
 double shoelace(const std::vector<P2> &poly) {
   double acc = 0.0;
@@ -464,6 +466,12 @@ double diskArea(const std::vector<P2> &poly, double radius, double far, double f
   const double r2 = radius * radius;
   const int n = static_cast<int>(poly.size());
   double area = 0.0;
+  // The sectors wait for one arctangent call at the end. An edge has at most
+  // two.
+  std::vector<double> across;
+  std::vector<double> along_edge;
+  across.reserve(2 * poly.size());
+  along_edge.reserve(2 * poly.size());
   for (int i = 0; i < n; ++i) {
     const P2 a = poly[static_cast<std::size_t>(i)];
     const P2 b = poly[static_cast<std::size_t>((i + 1) % n)];
@@ -476,7 +484,7 @@ double diskArea(const std::vector<P2> &poly, double radius, double far, double f
     std::vector<P2> hits;
     const double disc = bb * bb - 4.0 * aa * cc;
     if (aa > 0.0 && disc >= 0.0) {
-      const double root = std::sqrt(disc);
+      const double root = rgsafemath::sqrt_inline(disc);
       const double q = -0.5 * (bb + std::copysign(root, bb));
       double roots[2];
       int nroot = 0;
@@ -516,7 +524,8 @@ double diskArea(const std::vector<P2> &poly, double radius, double far, double f
     }
     auto tri = [](P2 u, P2 v) { return 0.5 * cross2(u, v); };
     auto sector = [&](P2 u, P2 v) {
-      return 0.5 * r2 * std::atan2(cross2(u, v), dot2(u, v));
+      across.push_back(cross2(u, v));
+      along_edge.push_back(dot2(u, v));
     };
     if (ain && bin) {
       area += tri(a, b);
@@ -525,17 +534,26 @@ double diskArea(const std::vector<P2> &poly, double radius, double far, double f
       // can be a itself once an endpoint root is kept, and using it would
       // throw the exit away.
       const P2 h = hits.empty() ? b : hits.back();
-      area += tri(a, h) + sector(h, b);
+      area += tri(a, h);
+      sector(h, b);
     } else if (bin) {
       const P2 h = hits.empty() ? a : hits.front();
-      area += sector(a, h) + tri(h, b);
+      area += tri(h, b);
+      sector(a, h);
     } else if (hits.size() >= 2) {
-      area += sector(a, hits.front()) + tri(hits.front(), hits.back()) + sector(hits.back(), b);
+      area += tri(hits.front(), hits.back());
+      sector(a, hits.front());
+      sector(hits.back(), b);
     } else {
       // The edge misses the disk, or it touches at one interior point.
       // Either way the chord has no area.
-      area += sector(a, b);
+      sector(a, b);
     }
+  }
+  std::vector<double> angles(across.size());
+  rgsafemath::atan2_certified_slice(across.data(), along_edge.data(), angles.data(), angles.size());
+  for (const double angle : angles) {
+    area += 0.5 * r2 * angle;
   }
   return area;
 }
@@ -574,7 +592,8 @@ std::vector<P2> clipConvex(std::vector<P2> subject, const std::vector<P2> &clip)
       const double sx = b.x - a.x;
       const double sy = b.y - a.y;
       const double den = rx * sy - ry * sx;
-      const double scale = std::hypot(rx, ry) * std::hypot(sx, sy);
+      const double scale = rgsafemath::sqrt_inline(rgsafemath::geometry::squared2(rx, ry)) *
+                           rgsafemath::sqrt_inline(rgsafemath::geometry::squared2(sx, sy));
       const bool crosses = std::abs(den) > 1e-14 * std::max(scale, 1.0);
       if (cin && pin) {
         next.push_back(cur);
@@ -600,11 +619,11 @@ std::vector<P2> voronoiCell(const Plane &plane) {
   const double box = plane.far * 4.0 + 1.0;
   std::vector<P2> poly = {{-box, -box}, {box, -box}, {box, box}, {-box, box}};
   const double limit = 2.0 * plane.far + 1.0;
-  const double lu = std::hypot(plane.eu.x, plane.eu.y);
-  const double lv = std::hypot(plane.ev.x, plane.ev.y);
+  const double lu = rgsafemath::hypot_certified(plane.eu.x, plane.eu.y);
+  const double lv = rgsafemath::hypot_certified(plane.ev.x, plane.ev.y);
   const double span = std::max(plane.face, 1e-30);
-  const int ni = static_cast<int>(std::ceil(limit * lv / span)) + 2;
-  const int nj = static_cast<int>(std::ceil(limit * lu / span)) + 2;
+  const int ni = static_cast<int>(rgsafemath::ceil_inline(limit * lv / span)) + 2;
+  const int nj = static_cast<int>(rgsafemath::ceil_inline(limit * lu / span)) + 2;
   struct Site {
     double r2;
     int i;
@@ -639,7 +658,7 @@ std::vector<P2> voronoiCell(const Plane &plane) {
     const P2 mid{0.5 * w.x, 0.5 * w.y};
     // rot90ccw(w) = (-wy, wx). The interior (the origin side) is to the left.
     P2 dir{-w.y, w.x};
-    const double dir_n = std::hypot(dir.x, dir.y);
+    const double dir_n = rgsafemath::hypot_certified(dir.x, dir.y);
     if (!(dir_n > 0.0)) {
       continue;
     }
@@ -669,10 +688,14 @@ double wedgeArea(const Plane &plane, double theta0, double theta1) {
   }
   auto piece = [&](double a0, double a1) {
     const double reach = plane.far * 4.0 + 1.0;
+    const double ends[2] = {a0, a1};
+    double sines[2];
+    double cosines[2];
+    rgsafemath::sincos_certified_slice(ends, 2, sines, cosines);
     std::vector<P2> wedge = {
         {0.0, 0.0},
-        {reach * std::cos(a0), reach * std::sin(a0)},
-        {reach * std::cos(a1), reach * std::sin(a1)},
+        {reach * cosines[0], reach * sines[0]},
+        {reach * cosines[1], reach * sines[1]},
     };
     return std::abs(shoelace(clipConvex(plane.polygon, wedge)));
   };
@@ -685,7 +708,7 @@ double wedgeArea(const Plane &plane, double theta0, double theta1) {
   if (span <= kPiece) {
     return piece(theta0, theta1);
   }
-  const int pieces = static_cast<int>(std::ceil(span / kPiece - 1e-15));
+  const int pieces = static_cast<int>(rgsafemath::ceil_inline(span / kPiece - 1e-15));
   double area = 0.0;
   for (int i = 0; i < pieces; ++i) {
     const double a0 = theta0 + span * (static_cast<double>(i) / static_cast<double>(pieces));
@@ -708,38 +731,46 @@ void perpOf(const Plane &plane, const double s[3], double cu, double cv, double 
 
 void imageSearch(const Plane &plane, int &ni, int &nj) {
   const double limit = 2.0 * plane.far + 1.0;
-  const double lu = std::hypot(plane.eu.x, plane.eu.y);
-  const double lv = std::hypot(plane.ev.x, plane.ev.y);
+  const double lu = rgsafemath::hypot_certified(plane.eu.x, plane.eu.y);
+  const double lv = rgsafemath::hypot_certified(plane.ev.x, plane.ev.y);
   const double span = std::max(plane.face, 1e-30);
-  ni = static_cast<int>(std::ceil(limit * lv / span)) + 2;
-  nj = static_cast<int>(std::ceil(limit * lu / span)) + 2;
+  ni = static_cast<int>(rgsafemath::ceil_inline(limit * lv / span)) + 2;
+  nj = static_cast<int>(rgsafemath::ceil_inline(limit * lu / span)) + 2;
 }
 
-// Displacement from the nearest periodic image of the pore axis.
-// (du, dv) are the centred fractional coordinates, already in [-1/2, 1/2).
-void nearestAxis(const Plane &plane, double du, double dv, double &x, double &y) {
+// The images of the pore axis that can be nearest to a point of the centred
+// face. Such a point is within far of the origin, so an image past twice that
+// is farther away than the axis itself.
+std::vector<std::array<double, 2>> axisImages(const Plane &plane) {
   int ni = 0;
   int nj = 0;
   imageSearch(plane, ni, nj);
-  double best = std::numeric_limits<double>::infinity();
-  double bx = 0.0;
-  double by = 0.0;
+  const double reach = 2.0 * plane.far * (1.0 + 1e-9);
+  std::vector<std::array<double, 2>> images;
   for (int i = -ni; i <= ni; ++i) {
     for (int j = -nj; j <= nj; ++j) {
-      const double px = (du + static_cast<double>(i)) * plane.eu.x +
-                        (dv + static_cast<double>(j)) * plane.ev.x;
-      const double py = (du + static_cast<double>(i)) * plane.eu.y +
-                        (dv + static_cast<double>(j)) * plane.ev.y;
-      const double r2 = px * px + py * py;
-      if (r2 < best) {
-        best = r2;
-        bx = px;
-        by = py;
+      const P2 w{static_cast<double>(i) * plane.eu.x + static_cast<double>(j) * plane.ev.x,
+                 static_cast<double>(i) * plane.eu.y + static_cast<double>(j) * plane.ev.y};
+      if (dot2(w, w) <= reach * reach) {
+        images.push_back({static_cast<double>(i), static_cast<double>(j)});
       }
     }
   }
-  x = bx;
-  y = by;
+  return images;
+}
+
+// Squared distance to the nearest periodic image of the pore axis.
+// (du, dv) are the centred fractional coordinates, already in [-1/2, 1/2).
+double nearestAxisSq(const Plane &plane, const std::vector<std::array<double, 2>> &images,
+                     double du, double dv) {
+  double best = std::numeric_limits<double>::infinity();
+  for (const auto &image : images) {
+    const double u = du + image[0];
+    const double v = dv + image[1];
+    const P2 p{u * plane.eu.x + v * plane.ev.x, u * plane.eu.y + v * plane.ev.y};
+    best = std::min(best, dot2(p, p));
+  }
+  return best;
 }
 
 struct Centre2 {
@@ -753,7 +784,7 @@ double meanRadius2(const std::vector<Sample> &walls, const Plane &plane, double 
     double x = 0.0;
     double y = 0.0;
     perpOf(plane, wall.s, u, v, x, y);
-    acc += x * x + y * y;
+    acc += rgsafemath::geometry::squared2(x, y);
   }
   return walls.empty() ? 0.0 : acc / static_cast<double>(walls.size());
 }
@@ -777,7 +808,7 @@ Centre2 iterateCentre(const std::vector<Sample> &walls, const Plane &plane, doub
     const double dv = (plane.eu.x * my - plane.eu.y * mx) / det;
     u = wrap01(u + du);
     v = wrap01(v + dv);
-    if (mx * mx + my * my <= 1e-24 * plane.far * plane.far) {
+    if (rgsafemath::geometry::squared2(mx, my) <= 1e-24 * plane.far * plane.far) {
       break;
     }
   }
@@ -787,13 +818,21 @@ Centre2 iterateCentre(const std::vector<Sample> &walls, const Plane &plane, doub
 double circularMean(const std::vector<Sample> &walls, int axis) {
   double sx = 0.0;
   double sy = 0.0;
+  std::vector<double> turns;
+  turns.reserve(walls.size());
   for (const Sample &wall : walls) {
-    const double ang = 2.0 * kPi * wall.s[axis];
-    sx += std::cos(ang);
-    sy += std::sin(ang);
+    turns.push_back(2.0 * wall.s[axis]);
   }
-  const double inv = 1.0 / static_cast<double>(walls.size());
-  return wrap01(std::atan2(sy * inv, sx * inv) / (2.0 * kPi));
+  std::vector<double> sines(turns.size());
+  std::vector<double> cosines(turns.size());
+  rgsafemath::sincospi_certified_slice(turns.data(), turns.size(), sines.data(), cosines.data());
+  for (std::size_t k = 0; k < turns.size(); ++k) {
+    sx += cosines[k];
+    sy += sines[k];
+  }
+  double angle = 0.0;
+  rgsafemath::atan2_certified_slice(&sy, &sx, &angle, 1);
+  return wrap01(angle / (2.0 * kPi));
 }
 
 Centre2 autoCentre(const std::vector<Sample> &walls, const Plane &plane) {
@@ -863,12 +902,16 @@ void writeCentre(const Cell &cell, const Plane &plane, double u, double v, doubl
   frame.axis_index = plane.axis;
 }
 
-double angleOf(double y, double x) {
-  double theta = std::atan2(y, x);
-  if (theta >= kPi) {
-    theta = -kPi;
+// The azimuth of each point, in [-pi, pi).
+void anglesOf(const std::vector<double> &y, const std::vector<double> &x,
+              std::vector<double> &theta) {
+  theta.resize(y.size());
+  rgsafemath::atan2_certified_slice(y.data(), x.data(), theta.data(), theta.size());
+  for (double &angle : theta) {
+    if (angle >= kPi) {
+      angle = -kPi;
+    }
   }
-  return theta;
 }
 
 } // namespace
@@ -923,6 +966,7 @@ Profile alongDirection(const Cloud &cloud, int type, int bins, const double dire
 
 Frame poreFrame(const Cloud &cloud, int framework_type, int axis, const double *direction,
                 const double *centre_frac) {
+  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   const Cell cell = cellOf(cloud);
   requireCell(cell);
   const int resolved = resolveAxis(cell, axis, direction);
@@ -992,14 +1036,16 @@ Profiles poreProfiles(const Cloud &cloud, int type, int radial_bins, int azimuth
   std::vector<double> rmass(static_cast<std::size_t>(radial_bins), 0.0);
   std::vector<double> tcount(static_cast<std::size_t>(azimuthal_bins), 0.0);
   std::vector<double> tmass(static_cast<std::size_t>(azimuthal_bins), 0.0);
+  double enclosed = 0.0;
   for (int i = 0; i < radial_bins; ++i) {
     const double inner = dr * static_cast<double>(i);
     const double outer = dr * static_cast<double>(i + 1);
     // plane.far is the centred-face vertex radius, which is at least the
     // Voronoi covering radius. The early return then hands back the exact
     // face area once the disk covers the centred face.
-    double area = diskArea(plane.voronoi, outer, plane.far, plane.face) -
-                  diskArea(plane.voronoi, inner, plane.far, plane.face);
+    const double disk = diskArea(plane.voronoi, outer, plane.far, plane.face);
+    double area = disk - enclosed;
+    enclosed = disk;
     if (area < 0.0) {
       area = 0.0;
     }
@@ -1012,18 +1058,22 @@ Profiles poreProfiles(const Cloud &cloud, int type, int radial_bins, int azimuth
     out.azimuthal.volume[static_cast<std::size_t>(i)] = wedgeArea(plane, a0, a1) * plane.axial;
     out.azimuthal.coordinate[static_cast<std::size_t>(i)] = 0.5 * (a0 + a1);
   }
-  for (const Sample &sample : select(cloud, cell, type, masses)) {
-    double x = 0.0;
-    double y = 0.0;
-    perpOf(plane, sample.s, cu, cv, x, y);
+  const std::vector<Sample> samples = select(cloud, cell, type, masses);
+  std::vector<double> x(samples.size());
+  std::vector<double> y(samples.size());
+  std::vector<double> theta;
+  for (std::size_t k = 0; k < samples.size(); ++k) {
+    perpOf(plane, samples[k].s, cu, cv, x[k], y[k]);
+  }
+  anglesOf(y, x, theta);
+  const auto images = axisImages(plane);
+  for (std::size_t k = 0; k < samples.size(); ++k) {
+    const Sample &sample = samples[k];
     const double du = wrapHalf(sample.s[plane.iu] - cu);
     const double dv = wrapHalf(sample.s[plane.iv] - cv);
-    double xr = 0.0;
-    double yr = 0.0;
-    nearestAxis(plane, du, dv, xr, yr);
-    const double radius = std::hypot(xr, yr);
+    const double radius = rgsafemath::sqrt_inline(nearestAxisSq(plane, images, du, dv));
     if (radius <= reach) {
-      int bin = static_cast<int>(std::floor(radius / dr));
+      int bin = static_cast<int>(rgsafemath::floor_inline(radius / dr));
       if (bin >= radial_bins) {
         bin = radial_bins - 1;
       }
@@ -1033,8 +1083,7 @@ Profiles poreProfiles(const Cloud &cloud, int type, int radial_bins, int azimuth
       rcount[static_cast<std::size_t>(bin)] += 1.0;
       rmass[static_cast<std::size_t>(bin)] += sample.mass;
     }
-    const double theta = angleOf(y, x);
-    const int abin = binOf((theta + kPi) / (2.0 * kPi), azimuthal_bins);
+    const int abin = binOf((theta[k] + kPi) / (2.0 * kPi), azimuthal_bins);
     tcount[static_cast<std::size_t>(abin)] += 1.0;
     tmass[static_cast<std::size_t>(abin)] += sample.mass;
   }
@@ -1081,30 +1130,42 @@ HostGuest hostGuest(const Cloud &cloud, int guest_type, int framework_type, doub
   out.distance.assign(nguest, -1.0);
   out.contacts.assign(nguest * ntype, 0);
   const double cut2 = cutoff * cutoff;
+  const gen::ImageRow images(cloud);
+  const std::vector<double> xyz = gen::ImageRow::pack(cloud, frames);
+  std::vector<std::size_t> columns;
+  columns.reserve(frames.size());
+  for (int index : frames) {
+    const int type = cloud.pts[static_cast<std::size_t>(index)].type;
+    columns.push_back(static_cast<std::size_t>(std::lower_bound(types.begin(), types.end(), type) -
+                                               types.begin()));
+  }
+  std::vector<double> row(frames.size());
   for (std::size_t g = 0; g < nguest; ++g) {
     const auto &guest = cloud.pts[static_cast<std::size_t>(guests[g])];
-    double best = 0.0;
-    bool have = false;
-    for (int index : frames) {
-      const auto &site = cloud.pts[static_cast<std::size_t>(index)];
-      const auto delta =
-          gen::triclinicMinImage(cloud, guest.x, guest.y, guest.z, site.x, site.y, site.z);
-      const double r2 = delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
-      if (!have || r2 < best) {
-        have = true;
-        best = r2;
-        out.nearest[g] = index;
-        out.nearest_type[g] = site.type;
-        out.distance[g] = std::sqrt(r2);
-      }
-      if (r2 <= cut2) {
-        const auto found = std::find(types.begin(), types.end(), site.type);
-        if (found != types.end()) {
-          const std::size_t column = static_cast<std::size_t>(found - types.begin());
-          out.contacts[g * ntype + column] += 1;
-        }
+    const double at[3] = {guest.x, guest.y, guest.z};
+    if (!images.squared(at, xyz.data(), row.size(), row.data(), cut2)) {
+      for (std::size_t k = 0; k < row.size(); ++k) {
+        row[k] = seams::vec3::squared(gen::triclinicMinImage(cloud, at[0], at[1], at[2], xyz[3 * k],
+                                                             xyz[3 * k + 1], xyz[3 * k + 2]));
       }
     }
+    if (row.empty()) {
+      continue;
+    }
+    for (std::size_t k = 0; k < row.size(); ++k) {
+      if (row[k] <= cut2) {
+        out.contacts[g * ntype + columns[k]] += 1;
+      }
+    }
+    auto nearest = std::min_element(row.begin(), row.end());
+    if (images.box().ok && !gen::smithInside(images.box(), *nearest)) {
+      images.tighten(at, xyz.data(), row.size(), row.data());
+      nearest = std::min_element(row.begin(), row.end());
+    }
+    const auto k = static_cast<std::size_t>(nearest - row.begin());
+    out.nearest[g] = frames[k];
+    out.nearest_type[g] = types[columns[k]];
+    out.distance[g] = rgsafemath::sqrt_inline(*nearest);
   }
   return out;
 }
