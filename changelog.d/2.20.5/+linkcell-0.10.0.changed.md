@@ -1,4 +1,7 @@
-The pinned linkcell is 0.9.1.
+The pinned linkcell is 0.10.0.
+It builds with minimage 0.4.0 and rgsafemath 0.20.
+A search whose threads cannot start gives an error and the process goes on.
+Neighbour lists of small frames and of long cutoffs take less time.
 The k-nearest team reads the OpenMP runtime the process loaded first.
 The local musl affinity patch is gone.
 A retry grid whose rows do not fit in memory still falls back.
