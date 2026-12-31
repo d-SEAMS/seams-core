@@ -579,11 +579,9 @@ bool takesEveryPair(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const gen::FracBox &box, double rcutoff, bool half,
     const std::vector<int> &mask, int threads, linkcell::PairCsr &out) {
-  // Some image of any pair lies within half an edge along z, then y, then x.
-  // Past half the diagonal of those three every pair is inside, and linkcell
-  // would go through all the images out to the cutoff to find that.
-  const double most = 0.5 * std::hypot(box.lx, box.ly, box.lz) * (1.0 + 0x1p-48);
-  if (!(rcutoff > most) || !std::isfinite(rcutoff) || !usable(yCloud, box)) {
+  // linkcell would go through all the images out to the cutoff to find that.
+  if (!seams::rows::takesAll(box, rcutoff) || !std::isfinite(rcutoff) ||
+      !usable(yCloud, box)) {
     return false;
   }
   everyPair(mask, half, std::max(yCloud.nop, 0), std::max(1, threads), out);
@@ -627,18 +625,23 @@ void periodicRows(
 bool seams::rows::searched(const Cloud &yCloud, const std::vector<int> *subset,
                            double rcutoff, std::vector<int> &offsets,
                            std::vector<int> &cols, bool half) {
+  if (!std::isfinite(rcutoff)) {
+    return false;
+  }
   const auto nop = static_cast<std::size_t>(std::max(yCloud.nop, 0));
   std::vector<int> mask;
   if (subset != nullptr) {
     mask.assign(nop, 0);
+    std::size_t named = 0;
     for (const int atom : *subset) {
       const auto at = static_cast<std::size_t>(atom);
-      if (atom < 0 || at >= nop || mask[at] != 0) {
+      if (atom < 0 || at >= nop) {
         return false;
       }
+      named += mask[at] == 0 ? 1 : 0;
       mask[at] = 1;
     }
-    if (subset->size() == nop) {
+    if (named == nop) {
       mask.clear();
     }
   }

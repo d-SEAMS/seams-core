@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <generic.hpp>
 #include <mol_sys.hpp>
 
 #include <algorithm>
@@ -28,21 +29,28 @@ inline double binEdge(double volume, std::size_t points, double reach) {
   return std::isfinite(edge) && edge > reach ? edge : 0.0;
 }
 
-//! What a walk came to: no list, the rows, or a row too long for the slots that
-//! one walk keeps beside each atom.
-enum class Walk { Refused, Listed, LongRow };
+//! Does the cutoff take every pair of points in the cell? Some image of any
+//! pair lies within half an edge along c, then b, then a.
+inline bool takesAll(const gen::FracBox &box, double rcutoff) {
+  return rcutoff > 0.5 * std::hypot(box.lx, box.ly, box.lz) * (1.0 + 0x1p-48);
+}
+
+//! What a walk came to: no list, the rows, or neither because the rows take a
+//! second walk.
+enum class Walk { Refused, Listed, Unfinished };
 
 //! The rows from the engine's own walk over a grid of cells one cutoff wide,
-//! as nneigh::orthoFullCsr describes them. One walk finds rows that fit the
-//! slots beside each atom. For a longer row it has to walk again, or it stops
-//! there when @a again is false, without a list.
+//! as nneigh::orthoFullCsr describes them. One walk finds them where every edge
+//! holds two cells or more and no atom has more than 47 neighbours. Any other
+//! frame takes a second one, unless @a again is false: the walk then ends as
+//! soon as it meets such a frame or such an atom.
 Walk walked(const Cloud &yCloud, const std::vector<int> *subset, double rcutoff,
             std::vector<int> &offsets, std::vector<int> &cols, bool half, bool branchy = false,
             bool again = true);
 
 //! The same rows from linkcell, or from no search at all where the cutoff takes
-//! every pair. False where linkcell refuses the frame, and for a subset that
-//! names an atom twice or one that is not in the cloud.
+//! every pair. False where linkcell refuses the frame, for a cutoff that is not
+//! finite, and for a subset that names an atom outside the cloud.
 bool searched(const Cloud &yCloud, const std::vector<int> *subset, double rcutoff,
               std::vector<int> &offsets, std::vector<int> &cols, bool half);
 
