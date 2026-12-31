@@ -85,6 +85,16 @@ enum class ChillRule : int {
 };
 
 /**
+ * @brief How the built-in SOAP spectra take the harmonics of a neighbour.
+ * @ingroup seams_cpp
+ */
+enum class SoapRoute : int {
+  Process = SEAMS_SOAP_PROCESS,     /**< The route SEAMS_SOAP names, or Component. */
+  Component = SEAMS_SOAP_COMPONENT, /**< From bond components. The faster route. */
+  Angle = SEAMS_SOAP_ANGLE          /**< From bond angles, bit for bit. */
+};
+
+/**
  * @brief CHILL and CHILL+ atom label.
  * @ingroup seams_cpp
  *
@@ -537,6 +547,7 @@ struct SoapOptions {
   double cutoff = 3.5;   /**< Positive cutoff, Angstrom. */
   double sigma = 0.5;    /**< Positive Gaussian width, Angstrom. */
   bool jacobian = false; /**< Also return the derivatives. Needs an engine with rgdesc. */
+  SoapRoute route = SoapRoute::Process; /**< A named route needs the built-in backend. */
 };
 
 /**
@@ -1590,17 +1601,20 @@ class System : public detail::Handle<seams_system, seams_system_destroy> {
   [[nodiscard]] Soap soap(const SoapOptions &options) {
     const auto n = static_cast<std::size_t>(count());
     Soap out;
-    detail::check(seams_soap_spectrum(get(), options.n_max, options.l_max, options.cutoff,
-                                      options.sigma, nullptr, 0, nullptr, 0, &out.width),
+    const int route = static_cast<int>(options.route);
+    detail::check(seams_soap_spectrum_route(get(), options.n_max, options.l_max, options.cutoff,
+                                            options.sigma, route, nullptr, 0, nullptr, 0,
+                                            &out.width),
                   get());
     out.values.resize(n * out.width);
     if (options.jacobian) {
       out.jacobian.resize(out.values.size() * 3 * n);
     }
-    detail::check(seams_soap_spectrum(get(), options.n_max, options.l_max, options.cutoff,
-                                      options.sigma, out.values.data(), out.values.size(),
-                                      options.jacobian ? out.jacobian.data() : nullptr,
-                                      out.jacobian.size(), &out.width),
+    detail::check(seams_soap_spectrum_route(get(), options.n_max, options.l_max, options.cutoff,
+                                            options.sigma, route, out.values.data(),
+                                            out.values.size(),
+                                            options.jacobian ? out.jacobian.data() : nullptr,
+                                            out.jacobian.size(), &out.width),
                   get());
     return out;
   }

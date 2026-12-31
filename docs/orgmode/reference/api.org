@@ -343,6 +343,31 @@ and ~chill::soapSpectrumAll~ return the full square for compatibility
 with Python and Lua, with radial width equal to the cutoff divided by
 the number of radial functions.
 
+The built-in backend has two routes to the harmonics of a neighbour.
+
+| ~SEAMS_SOAP~ | C | C++ | harmonics |
+|--------------+---+-----+-----------|
+| ~component~ | ~SEAMS_SOAP_COMPONENT~ | ~SoapRoute::Component~ | from the components of each bond, several bonds at a time |
+| ~angle~ | ~SEAMS_SOAP_ANGLE~ | ~SoapRoute::Angle~ | from the two angles of each bond |
+
+~component~ is the default and the faster route. ~angle~ is the
+route of earlier releases, and returns the bits of a sum over
+~sph::spheriHarmo~. The two agree to rounding: with \(N\)
+neighbours, an entry of degree \(l\) differs by at most
+\((N + 8l + 16)\,\varepsilon\,\frac{2l + 1}{4\pi} W_k W_{k'}\), where
+\(W_k\) is the sum of the neighbours' weights in channel \(k\) and
+\(\varepsilon = 2^{-52}\).
+
+The environment variable ~SEAMS_SOAP~ names the route of a process, and
+any other value means ~component~. ~seams_soap_spectrum_route~ takes the
+route as an argument, and so does ~SoapOptions::route~ in C++. Their
+value ~SEAMS_SOAP_PROCESS~ or ~SoapRoute::Process~ follows the
+environment, as ~seams_soap_spectrum~ does. In the engine,
+~chill::soapSpectrumBy~ and ~chill::soapSpectrumAllBy~ take a
+~chill::SoapRoute~, and ~chill::setSoapRoute~ sets the route of the
+process. The rgdesc backend has its own route: it ignores ~SEAMS_SOAP~ and
+refuses a named route with ~SEAMS_ERR_ARG~.
+
 For archived runs from the 2.19.0 tag, the built-in C function used the
 full square's first entries and a fixed radial width. With two radial
 functions it repeated ~(1,0)~ in place of ~(1,1)~. Recompute those C

@@ -133,3 +133,4 @@ seams_pore_frame
 seams_pore_profiles
 seams_host_guest
 seams_soap_spectrum
+seams_soap_spectrum_route

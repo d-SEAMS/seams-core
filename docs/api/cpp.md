@@ -72,7 +72,7 @@ enter as `std::string_view`. Results come back as values, `std::vector`,
 pairs. `Rings` is a range: `begin` and `end` walk the rings.
 
 `Graph`, `ChillRule`, `Label`, `CageLabel`, `SiteKind`, `RingSymmetry`,
-`Axis`, and `DomainSubset` are `enum class`. Analyses with several knobs
+`Axis`, `DomainSubset`, and `SoapRoute` are `enum class`. Analyses with several knobs
 take an options aggregate. `ChillOptions`, `SteinhardtOptions`,
 `CageOptions`, `DistributionOptions`, `BondOptions`, `SoapOptions`, and
 the rest default to the published cutoff of 3.5 angstroms.

@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <bop.hpp>
@@ -7,16 +8,21 @@
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
 #include <ozaki.hpp>
+#include <real_harmonics.hpp>
+#include <rgsafemath.hpp>
 #include <structure_desc.hpp>
+#include <vec3.hpp>
 #include <voronoi_qlm.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstdlib>
 #include <limits>
 #include <numbers>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -298,7 +304,8 @@ Cloud xorshiftFrame(int n, double tilt) {
 }
 
 // The power spectrum term by term: every Y_lm evaluated afresh for each
-// neighbour, radial function and degree
+// neighbour, radial function and degree. Each product is rounded before it
+// enters a sum, as in the engine, whatever the compiler may fuse.
 std::vector<double> soapByTerms(const Cloud &cloud,
                                 const std::vector<std::vector<int>> &nList,
                                 int iatom, int nMax, int lMax, double rcut) {
@@ -309,7 +316,7 @@ std::vector<double> soapByTerms(const Cloud &cloud,
   for (size_t j = 1; j < nList[static_cast<size_t>(iatom)].size(); j++) {
     const int jatom = cloud.idIndexMap.at(nList[static_cast<size_t>(iatom)][j]);
     const auto d = gen::relDist(cloud, iatom, jatom);
-    const double r = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    const double r = seams::vec3::norm(d);
     if (r <= 0.0 || r >= rcut) {
       continue;
     }
@@ -320,13 +327,15 @@ std::vector<double> soapByTerms(const Cloud &cloud,
       for (int l = 0; l <= lMax; l++) {
         if (l == 0) {
           coeff[static_cast<size_t>(n) * nComp] +=
-              g * (0.5 / std::sqrt(std::numbers::pi));
+              rgsafemath::rounded_inline(g * (0.5 / std::sqrt(std::numbers::pi)));
           continue;
         }
         const auto yl = sph::spheriHarmo(l, angles);
         for (int m = 0; m < 2 * l + 1; m++) {
+          const auto y = yl[static_cast<size_t>(m)];
           coeff[static_cast<size_t>(n) * nComp + static_cast<size_t>(l * l + m)] +=
-              g * yl[static_cast<size_t>(m)];
+              std::complex<double>(rgsafemath::rounded_inline(g * y.real()),
+                                   rgsafemath::rounded_inline(g * y.imag()));
         }
       }
     }
@@ -335,13 +344,15 @@ std::vector<double> soapByTerms(const Cloud &cloud,
   for (int n = 0; n < nMax; n++) {
     for (int np = 0; np < nMax; np++) {
       for (int l = 0; l <= lMax; l++) {
-        std::complex<double> acc = 0.0;
+        double acc = 0.0;
         for (int m = 0; m < 2 * l + 1; m++) {
           const auto lm = static_cast<size_t>(l * l + m);
-          acc += coeff[static_cast<size_t>(n) * nComp + lm] *
-                 std::conj(coeff[static_cast<size_t>(np) * nComp + lm]);
+          const auto a = coeff[static_cast<size_t>(n) * nComp + lm];
+          const auto b = coeff[static_cast<size_t>(np) * nComp + lm];
+          acc += rgsafemath::rounded_inline(a.real() * b.real()) +
+                 rgsafemath::rounded_inline(a.imag() * b.imag());
         }
-        spec.push_back(acc.real());
+        spec.push_back(acc);
       }
     }
   }
@@ -361,6 +372,7 @@ TEST_CASE("SOAP reduces neighbour coefficients and contracts radial pairs in the
       setReduction(sum);
     }
   } restore;
+  const auto angle = chill::SoapRoute::angle;
   const auto cloud = xorshiftFrame(96, 1.0);
   const auto rows = nneigh::neighListO(5.0, cloud, 1);
   const std::vector<Mode> modes{Mode::Fp64, Mode::Dot2, Mode::OzakiI,
@@ -368,7 +380,7 @@ TEST_CASE("SOAP reduces neighbour coefficients and contracts radial pairs in the
   std::array<std::array<std::vector<double>, 6>, 2> terms;
   for (std::size_t j = 1; j < rows[0].size(); ++j) {
     const auto d = gen::relDist(cloud, 0, cloud.idIndexMap.at(rows[0][j]));
-    const double r = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    const double r = seams::vec3::norm(d);
     const auto yl = sph::spheriHarmo(1, sph::radialCoord(d));
     for (std::size_t n = 0; n < 2; ++n) {
       const double delta = (r - (n == 0 ? 1.25 : 3.75)) / 2.5;
@@ -396,7 +408,7 @@ TEST_CASE("SOAP reduces neighbour coefficients and contracts radial pairs in the
     for (const auto product : modes) {
       CAPTURE(reductionName(sum), modeName(product));
       setMode(product);
-      const auto spec = chill::soapSpectrum(cloud, 0, rows, 2, 1, 5.0);
+      const auto spec = chill::soapSpectrumBy(angle, cloud, 0, rows, 2, 1, 5.0);
       const auto *a = coeff[0].data();
       const auto *b = coeff[1].data();
       double reference;
@@ -418,20 +430,179 @@ TEST_CASE("SOAP reduces neighbour coefficients and contracts radial pairs in the
   }
 }
 
-TEST_CASE("SOAP equals its term-by-term expansion on disordered frames",
-          "[structure_desc]") {
+TEST_CASE("harmonics from the angles of a bond have the bits of spheriHarmo",
+          "[structure_desc][ylm]") {
+  constexpr int kMost = 10;
+  const seams::harmonics::AngleRows rows(kMost);
+  std::vector<double> row((kMost + 1) * (kMost + 1));
+  const auto cloud = xorshiftFrame(200, 0.0);
+  for (const auto &p : cloud.pts) {
+    const std::array<double, 3> d = {p.x - 9.0, p.y - 8.0, p.z - 7.0};
+    CAPTURE(d[0], d[1], d[2]);
+    rows(d, row.data());
+    for (int l = 1; l <= kMost; ++l) {
+      const auto want = sph::spheriHarmo(l, sph::radialCoord(d));
+      const double *const degree = row.data() + l * l;
+      const auto at = static_cast<std::size_t>(l);
+      REQUIRE(degree[0] == want[at].real());
+      for (std::size_t m = 1; m <= at; ++m) {
+        CAPTURE(l, m);
+        REQUIRE(degree[2 * m - 1] == want[at + m].real());
+        REQUIRE(degree[2 * m] == want[at + m].imag());
+      }
+    }
+  }
+}
+
+TEST_CASE("a batch of real harmonics has the bits of the single rows",
+          "[structure_desc][ylm]") {
+  const auto cloud = xorshiftFrame(61, 0.0);
+  std::array<std::vector<double>, 3> unit;
+  for (const auto &p : cloud.pts) {
+    const std::array<double, 3> d = {p.x - 9.0, p.y - 8.0, p.z - 7.0};
+    for (std::size_t k = 0; k < 3; ++k) {
+      unit[k].push_back(d[k] / seams::vec3::norm(d));
+    }
+  }
+  const auto n = unit[0].size();
+  for (int lMax = 0; lMax <= 12; ++lMax) {
+    const seams::harmonics::RealRows harmonics(lMax);
+    const auto width = static_cast<std::size_t>((lMax + 1) * (lMax + 1));
+    std::vector<double> scratch, rows(n * width), one(width);
+    harmonics(unit[0].data(), unit[1].data(), unit[2].data(), n, scratch, rows.data());
+    for (std::size_t i = 0; i < n; ++i) {
+      CAPTURE(lMax, i);
+      harmonics(unit[0][i], unit[1][i], unit[2][i], one.data());
+      REQUIRE(std::equal(one.begin(), one.end(), rows.data() + i * width));
+    }
+  }
+}
+
+TEST_CASE("SOAP on the angle route equals its term-by-term expansion on disordered frames",
+          "[structure_desc][soap]") {
+  const auto angle = chill::SoapRoute::angle;
   for (const double tilt : {0.0, 3.0}) {
     INFO("tilt " << tilt);
     const auto cloud = xorshiftFrame(400, tilt);
     const auto nList = nneigh::neighListO(5.0, cloud, 1);
-    const auto all = chill::soapSpectrumAll(cloud, nList, 4, 6, 5.0);
+    const auto all = chill::soapSpectrumAllBy(angle, cloud, nList, 4, 6, 5.0);
     REQUIRE(all.size() == 400);
     for (int i = 0; i < cloud.nop; i++) {
       REQUIRE(all[static_cast<size_t>(i)] ==
               soapByTerms(cloud, nList, i, 4, 6, 5.0));
     }
-    REQUIRE(chill::soapSpectrum(cloud, 7, nList, 4, 6, 5.0) == all[7]);
+    REQUIRE(chill::soapSpectrumBy(angle, cloud, 7, nList, 4, 6, 5.0) == all[7]);
   }
+}
+
+TEST_CASE("the two SOAP routes agree within a bound on their rounding", "[structure_desc][soap]") {
+  // The addition theorem writes an entry (n, n', l) as a sum over pairs of
+  // neighbours, (2 l + 1) / (4 pi) * g_n g_n' P_l(cos), without a harmonic. In
+  // long double it stands for the exact value. A harmonic of degree l carries
+  // the rounding of its direction about l times, and each neighbour adds one
+  // more rounding, so an entry is off by at most this many units of
+  // (2 l + 1) / (4 pi) times the two sums of weights.
+  const auto bound = [](std::size_t neighbours, int l) {
+    return static_cast<double>(neighbours) + 8.0 * l + 16.0;
+  };
+  constexpr double eps = std::numeric_limits<double>::epsilon();
+  constexpr int nMax = 4;
+  constexpr int lMax = 8;
+  constexpr double rcut = 5.0;
+  double worst = 0.0;
+  for (const double tilt : {0.0, 3.0}) {
+    const auto cloud = xorshiftFrame(200, tilt);
+    const auto nList = nneigh::neighListO(rcut, cloud, 1);
+    const auto fast =
+        chill::soapSpectrumAllBy(chill::SoapRoute::component, cloud, nList, nMax, lMax, rcut);
+    const auto exact =
+        chill::soapSpectrumAllBy(chill::SoapRoute::angle, cloud, nList, nMax, lMax, rcut);
+    REQUIRE(chill::soapSpectrumBy(chill::SoapRoute::component, cloud, 7, nList, nMax, lMax, rcut) ==
+            fast[7]);
+    for (int i = 0; i < cloud.nop; ++i) {
+      const auto at = static_cast<std::size_t>(i);
+      std::vector<std::array<long double, 3>> unit;
+      std::vector<std::array<long double, nMax>> weight;
+      std::array<long double, nMax> total{};
+      for (std::size_t j = 1; j < nList[at].size(); ++j) {
+        const auto d = gen::relDist(cloud, i, cloud.idIndexMap.at(nList[at][j]));
+        const long double r = std::sqrt(static_cast<long double>(d[0]) * d[0] +
+                                        static_cast<long double>(d[1]) * d[1] +
+                                        static_cast<long double>(d[2]) * d[2]);
+        if (!(r > 0.0L) || r >= rcut)
+          continue;
+        unit.push_back({d[0] / r, d[1] / r, d[2] / r});
+        weight.emplace_back();
+        for (int n = 0; n < nMax; ++n) {
+          const long double t =
+              (r - (n + 0.5L) * rcut / nMax) / (static_cast<long double>(rcut) / nMax);
+          weight.back()[static_cast<std::size_t>(n)] = std::exp(-t * t);
+          total[static_cast<std::size_t>(n)] += weight.back()[static_cast<std::size_t>(n)];
+        }
+      }
+      std::vector<long double> want(nMax * nMax * (lMax + 1), 0.0L);
+      for (std::size_t a = 0; a < unit.size(); ++a) {
+        for (std::size_t b = 0; b < unit.size(); ++b) {
+          const long double c =
+              unit[a][0] * unit[b][0] + unit[a][1] * unit[b][1] + unit[a][2] * unit[b][2];
+          long double low = 0.0L;
+          long double p = 1.0L;
+          for (int l = 0; l <= lMax; ++l) {
+            const long double part = (2 * l + 1) / (4.0L * std::numbers::pi_v<long double>)*p;
+            for (std::size_t n = 0; n < nMax; ++n) {
+              for (std::size_t np = 0; np < nMax; ++np) {
+                want[(n * nMax + np) * (lMax + 1) + static_cast<std::size_t>(l)] +=
+                    part * weight[a][n] * weight[b][np];
+              }
+            }
+            const long double next = ((2 * l + 1) * c * p - l * low) / (l + 1);
+            low = p;
+            p = next;
+          }
+        }
+      }
+      for (std::size_t n = 0; n < nMax; ++n) {
+        for (std::size_t np = 0; np < nMax; ++np) {
+          for (int l = 0; l <= lMax; ++l) {
+            const auto slot = (n * nMax + np) * (lMax + 1) + static_cast<std::size_t>(l);
+            const double unitOf = static_cast<double>(
+                eps * (2 * l + 1) / (4.0L * std::numbers::pi_v<long double>)*total[n] * total[np]);
+            const double limit = bound(unit.size(), l) * unitOf;
+            CAPTURE(tilt, i, n, np, l);
+            REQUIRE(std::abs(static_cast<double>(fast[at][slot] - want[slot])) <= limit);
+            REQUIRE(std::abs(static_cast<double>(exact[at][slot] - want[slot])) <= limit);
+            REQUIRE(std::abs(fast[at][slot] - exact[at][slot]) <= limit);
+            worst = std::max(worst, std::abs(fast[at][slot] - exact[at][slot]) / unitOf);
+          }
+        }
+      }
+    }
+  }
+  INFO("largest difference of the routes: " << worst << " units");
+  REQUIRE(worst > 0.0);
+}
+
+TEST_CASE("the SOAP route of the process is the component route until it is set",
+          "[structure_desc][soap]") {
+  struct Restore {
+    chill::SoapRoute route = chill::soapRoute();
+    ~Restore() { chill::setSoapRoute(route); }
+  } restore;
+  if (std::getenv("SEAMS_SOAP") == nullptr) {
+    REQUIRE(chill::soapRoute() == chill::SoapRoute::component);
+  }
+  const auto cloud = xorshiftFrame(96, 1.0);
+  const auto nList = nneigh::neighListO(5.0, cloud, 1);
+  for (const auto route : {chill::SoapRoute::component, chill::SoapRoute::angle}) {
+    chill::setSoapRoute(route);
+    REQUIRE(chill::soapRoute() == route);
+    REQUIRE(chill::soapSpectrumAll(cloud, nList, 3, 4, 5.0) ==
+            chill::soapSpectrumAllBy(route, cloud, nList, 3, 4, 5.0));
+    REQUIRE(chill::soapSpectrum(cloud, 5, nList, 3, 4, 5.0) ==
+            chill::soapSpectrumBy(route, cloud, 5, nList, 3, 4, 5.0));
+  }
+  REQUIRE(std::string(chill::soapRouteName(chill::SoapRoute::component)) == "component");
+  REQUIRE(std::string(chill::soapRouteName(chill::SoapRoute::angle)) == "angle");
 }
 
 TEST_CASE("voronoiFeatures matches voronoiFeature for atom 0",
@@ -460,9 +631,11 @@ TEST_CASE("spheriHarmo l=6 matches the Q6 lookup table", "[structure_desc]") {
 }
 
 TEST_CASE("soapSpectrum includes l=1 and l=2", "[structure_desc]") {
+  // The l = 1 terms of this crystal cancel, and the angle route leaves their
+  // rounding.
   auto cloud = fcc();
   auto nList = nneigh::neighListO(3.2, cloud, 1);
-  auto spec = chill::soapSpectrum(cloud, 0, nList, 2, 2, 3.2);
+  auto spec = chill::soapSpectrumBy(chill::SoapRoute::angle, cloud, 0, nList, 2, 2, 3.2);
   REQUIRE(spec.size() == 2 * 2 * 3);
   double l1 = 0.0;
   double l2 = 0.0;
@@ -513,9 +686,11 @@ TEST_CASE("the SOAP power spectrum of a bond next to the z axis is the same in a
   };
   const auto pole = frame(0);
   const auto turned = frame(2);
-  const auto atPole = chill::soapSpectrum(pole, 0, nneigh::neighListO(3.5, pole, 1), 2, 6, 3.5);
+  const auto route = GENERATE(chill::SoapRoute::component, chill::SoapRoute::angle);
+  const auto atPole =
+      chill::soapSpectrumBy(route, pole, 0, nneigh::neighListO(3.5, pole, 1), 2, 6, 3.5);
   const auto offPole =
-      chill::soapSpectrum(turned, 0, nneigh::neighListO(3.5, turned, 1), 2, 6, 3.5);
+      chill::soapSpectrumBy(route, turned, 0, nneigh::neighListO(3.5, turned, 1), 2, 6, 3.5);
   REQUIRE(atPole.size() == 2 * 2 * 7);
   REQUIRE(offPole.size() == atPole.size());
   const double scale = *std::max_element(offPole.begin(), offPole.end());

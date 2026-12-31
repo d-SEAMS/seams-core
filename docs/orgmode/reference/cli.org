@@ -617,7 +617,7 @@ line is ~NAME: enabled~ or ~NAME: disabled~.
 
 linkcell and rgsafemath are required, so those two lines are always
 ~enabled~. The report also has the version of the linked rgsafemath. The
-product and sum lines describe the current process. For example, to check
+product, sum and SOAP lines describe the current process. For example, to check
 that a binary is configured for reproducible products and sums, run
 
 #+begin_src bash
@@ -631,6 +631,7 @@ rgsafemath: enabled
 rgsafemath version: 0.26.0
 SEAMS_PRODUCT: repro
 SEAMS_SUM: repro
+SEAMS_SOAP: component
 #+end_example
 
 * Colors

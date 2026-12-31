@@ -169,6 +169,36 @@ TEST_CASE("SOAP channels depend on the order of the atom types", "[soap]") {
   REQUIRE(spectra(frame, options).width == entries(3, 3));
 }
 
+TEST_CASE("the SOAP route is an option of the C and C++ calls", "[soap]") {
+  const Frame frame = tilted();
+  seams::SoapOptions options{3, 4, 2.9, 0.5, false};
+  const auto usual = spectra(frame, options);
+  const auto system = handleOf(frame);
+  std::size_t width = 0;
+  if (kRgdesc) {
+    for (const int route : {SEAMS_SOAP_COMPONENT, SEAMS_SOAP_ANGLE}) {
+      REQUIRE(seams_soap_spectrum_route(system.get(), 3, 4, 2.9, 0.5, route, nullptr, 0, nullptr, 0,
+                                        &width) == SEAMS_ERR_ARG);
+    }
+    return;
+  }
+  for (const auto route : {seams::SoapRoute::Component, seams::SoapRoute::Angle}) {
+    options.route = route;
+    const auto got = spectra(frame, options);
+    REQUIRE(alike(got.values, usual.values, 1e-13));
+    std::vector<double> values(got.values.size());
+    REQUIRE(seams_soap_spectrum_route(system.get(), 3, 4, 2.9, 0.5, static_cast<int>(route),
+                                      values.data(), values.size(), nullptr, 0,
+                                      &width) == SEAMS_OK);
+    REQUIRE(width == got.width);
+    REQUIRE(values == got.values);
+  }
+  for (const int route : {-1, 3}) {
+    REQUIRE(seams_soap_spectrum_route(system.get(), 3, 4, 2.9, 0.5, route, nullptr, 0, nullptr, 0,
+                                      &width) == SEAMS_ERR_ARG);
+  }
+}
+
 TEST_CASE("the width of SOAP spectra is known without a plan", "[soap]") {
   const auto system = handleOf(tilted());
   const auto width = [&](int nMax, std::size_t *out) {

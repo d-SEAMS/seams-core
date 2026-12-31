@@ -2563,6 +2563,18 @@ static void pore_contract(void) {
          SEAMS_ERR_ARG, fn, "infinite SOAP cutoff");
   expect(seams_soap_spectrum(g_good, 2, 2, 3.5, NAN, NULL, 0, NULL, 0, &soap_dim),
          SEAMS_ERR_ARG, fn, "nonfinite Gaussian width");
+
+  fn = "seams_soap_spectrum_route";
+  size_t route_dim = 0;
+  expect(seams_soap_spectrum_route(NULL, 2, 2, 3.5, 0.5, SEAMS_SOAP_PROCESS, NULL, 0, NULL, 0,
+                                   &route_dim),
+         SEAMS_ERR_NULL, fn, "NULL frame");
+  expect(seams_soap_spectrum_route(g_good, 2, 2, 3.5, 0.5, 3, NULL, 0, NULL, 0, &route_dim),
+         SEAMS_ERR_ARG, fn, "unknown route");
+  expect(seams_soap_spectrum_route(g_good, 2, 2, 3.5, 0.5, SEAMS_SOAP_PROCESS, NULL, 0, NULL, 0,
+                                   &route_dim),
+         SEAMS_OK, fn, "query");
+  truth(route_dim == soap_dim, fn, "the dimension of seams_soap_spectrum");
 }
 
 /* ------------------------------------------------------------------ */

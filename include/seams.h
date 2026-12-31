@@ -222,6 +222,18 @@ typedef enum seams_graph {
   SEAMS_GRAPH_SEEDED = 2  /**< Mutual seeds with union completions, for cages only. */
 } seams_graph;
 
+/**
+ * @brief How the built-in SOAP spectra take the harmonics of a neighbour.
+ *
+ * The two routes agree to rounding. COMPONENT is the faster one. ANGLE keeps
+ * the bits of the library's spherical harmonics of the two angles.
+ */
+typedef enum seams_soap_route {
+  SEAMS_SOAP_PROCESS = 0,   /**< The route the environment names, or COMPONENT. */
+  SEAMS_SOAP_COMPONENT = 1, /**< From the components of each bond, several bonds at a time. */
+  SEAMS_SOAP_ANGLE = 2      /**< From the angles of each bond, bit for bit. */
+} seams_soap_route;
+
 /** @brief Neighbour convention for tetrahedral order. */
 typedef enum seams_tetrahedral_neighbours {
   SEAMS_TETRAHEDRAL_NEAREST_FOUR = 0, /**< Four nearest selected partners; cutoff is ignored. */
@@ -4592,6 +4604,8 @@ SEAMS_API seams_status seams_host_guest(seams_system *sys, int guest_type, int f
  * atom type. Its radial Gaussians have centres (k + 0.5) * cutoff / n_max
  * and weights exp(-((r-centre)/sigma)^2). This built-in backend requires a
  * NULL Jacobian and a periodic cell, and returns ::SEAMS_ERR_BOX without one.
+ * Its route is SEAMS_SOAP_COMPONENT unless the environment names the other,
+ * and seams_soap_spectrum_route() takes the route as an argument.
  *
  * Pass `values == NULL` to query `dim_out`
  * (`*dim_out` is the per-atom SOAP dimension) without computing descriptors.
@@ -4631,6 +4645,50 @@ SEAMS_API seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_m
                                            double sigma, double *values, size_t values_cap,
                                            double *jacobian, size_t jacobian_cap,
                                            size_t *dim_out);
+
+/**
+ * @brief Evaluate the SOAP power spectra of seams_soap_spectrum() on a named
+ *        route.
+ *
+ * The routes belong to the built-in backend. They agree to rounding, and
+ * COMPONENT is the faster one. ANGLE returns the bits of a sum over the
+ * library's spherical harmonics of the two angles of each bond. A build
+ * with `SEAMS_HAS_RGDESC` has its own route: it accepts only
+ * SEAMS_SOAP_PROCESS and refuses the other two with ::SEAMS_ERR_ARG.
+ *
+ * @param sys Frame handle.
+ * @param n_max Maximum radial basis order. Must be at least 1.
+ * @param l_max Maximum spherical harmonic degree. Must be non-negative.
+ * @param cutoff Neighbour cutoff distance in Angstrom. Must be positive.
+ * @param sigma Gaussian smearing width in Angstrom. Must be positive.
+ * @param route A ::seams_soap_route value.
+ * @param values Output buffer as for seams_soap_spectrum(), or NULL to query
+ *        `*dim_out` only.
+ * @param values_cap Capacity of `values` in doubles when `values` is non-NULL.
+ * @param jacobian Derivatives as for seams_soap_spectrum(), or NULL to skip.
+ * @param jacobian_cap Capacity of `jacobian` in doubles when `jacobian` is non-NULL.
+ * @param dim_out Receives the per-atom SOAP spectrum length.
+ * @return ::SEAMS_OK, or the codes of seams_soap_spectrum(). A route outside
+ *         the enumeration is ::SEAMS_ERR_ARG.
+ * @par Handle access
+ * Non-const only because the call clears the handle's error slot on
+ * entry, so seams_handle_error() reports this call. It reads the frame
+ * and keeps no scratch on the handle.
+ * @par Ownership
+ * The caller owns `values`, `jacobian`, and `dim_out`. The library keeps no pointer.
+ * @par Thread safety
+ * Exclusive use of sys.
+ * @par Example
+ * @code
+ * size_t dim = 0;
+ * seams_soap_spectrum_route(sys, 4, 4, 3.5, 0.5, SEAMS_SOAP_ANGLE, NULL, 0, NULL, 0, &dim);
+ * @endcode
+ */
+SEAMS_API seams_status seams_soap_spectrum_route(seams_system *sys, int n_max, int l_max,
+                                                 double cutoff, double sigma, int route,
+                                                 double *values, size_t values_cap,
+                                                 double *jacobian, size_t jacobian_cap,
+                                                 size_t *dim_out);
 
 /** @} */
 

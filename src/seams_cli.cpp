@@ -27,6 +27,7 @@
 #include <seams_config.hpp>
 #include <seams_input.hpp>
 #include <site.hpp>
+#include <structure_desc.hpp>
 #include <topo_bulk.hpp>
 #include <topo_one_dim.hpp>
 #include <water_select.hpp>
@@ -897,7 +898,8 @@ void printFeatures(std::ostream &os) {
   line("rgdesc", false);
 #endif
   os << "SEAMS_PRODUCT: " << seams::product::modeName(seams::product::mode()) << '\n'
-     << "SEAMS_SUM: " << seams::product::reductionName(seams::product::reduction()) << '\n';
+     << "SEAMS_SUM: " << seams::product::reductionName(seams::product::reduction()) << '\n'
+     << "SEAMS_SOAP: " << chill::soapRouteName(chill::soapRoute()) << '\n';
 }
 
 int cmdRead(std::ostream &os, Cloud &cloud) {

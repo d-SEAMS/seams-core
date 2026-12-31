@@ -6438,6 +6438,13 @@ seams_status seams_cv_states(seams_cv *cv, const seams_system *sys, double *chi,
 seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double cutoff,
                                  double sigma, double *values, size_t values_cap,
                                  double *jacobian, size_t jacobian_cap, size_t *dim_out) {
+  return seams_soap_spectrum_route(sys, n_max, l_max, cutoff, sigma, SEAMS_SOAP_PROCESS, values,
+                                   values_cap, jacobian, jacobian_cap, dim_out);
+}
+
+seams_status seams_soap_spectrum_route(seams_system *sys, int n_max, int l_max, double cutoff,
+                                       double sigma, int route, double *values, size_t values_cap,
+                                       double *jacobian, size_t jacobian_cap, size_t *dim_out) {
   handle_guard guard(sys);
   clear_error();
   if (sys == nullptr || dim_out == nullptr) {
@@ -6450,6 +6457,14 @@ seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double
       !std::isfinite(sigma) || sigma <= 0.0) {
     return fail(SEAMS_ERR_ARG, "n_max >= 1, l_max >= 0, cutoff > 0, sigma > 0 required");
   }
+  if (route != SEAMS_SOAP_PROCESS && route != SEAMS_SOAP_COMPONENT && route != SEAMS_SOAP_ANGLE) {
+    return fail(SEAMS_ERR_ARG, "route must be a seams_soap_route value");
+  }
+#ifdef SEAMS_HAS_RGDESC
+  if (route != SEAMS_SOAP_PROCESS) {
+    return fail(SEAMS_ERR_ARG, "a SOAP route belongs to the built-in backend, not to rgdesc");
+  }
+#endif
   try {
     const size_t n = static_cast<size_t>(sys->cloud.nop);
 #ifdef SEAMS_HAS_RGDESC
@@ -6540,7 +6555,10 @@ seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double
     if (!gen::makeFracBox(sys->cloud).ok) {
       return fail(SEAMS_ERR_BOX, "SOAP requires a periodic cell");
     }
-    chill::writePackedSoap(sys->cloud, n_max, l_max, cutoff, sigma, values);
+    static_assert(static_cast<int>(chill::SoapRoute::component) == SEAMS_SOAP_COMPONENT &&
+                  static_cast<int>(chill::SoapRoute::angle) == SEAMS_SOAP_ANGLE);
+    chill::writePackedSoap(sys->cloud, n_max, l_max, cutoff, sigma, values,
+                           static_cast<chill::SoapRoute>(route));
 #endif
     return SEAMS_OK;
   } catch (const std::length_error &e) {

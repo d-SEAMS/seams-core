@@ -280,7 +280,7 @@ install_subdir(
                   'oxygen_names.hpp', 'result_file.hpp', 'hydrogen_owner.hpp',
                   'cell_axis.hpp', 'descriptor.hpp', 'xyz_text.hpp',
                   'turned_cell.hpp', 'centred.hpp', 'image_row.hpp',
-                  'real_harmonics.hpp', 'real_rows_lanes.hpp',
+                  'real_harmonics.hpp', 'real_rows_lanes.hpp', 'weighted_rows_lanes.hpp',
                   'delta_row.hpp', 'eigen_products.hpp', 'frame_fit.hpp', 'ylm_lanes.hpp',
                   'ring_count_dense_lanes.hpp', 'octupole_lanes.hpp', 'switch_lanes.hpp',
                   'coverage_lanes.hpp'],

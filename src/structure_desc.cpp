@@ -8,20 +8,31 @@
 
 #include <absOrientation.hpp>
 #include <bop.hpp>
+#include <delta_row.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
+#include <real_harmonics.hpp>
 #include <region_errors.hpp>
 #include <ira_sofi.hpp>
 #include <voronoi_qlm.hpp>
+
+#include <citations_registry.hpp>
+#include <rgsafemath.hpp>
+#include <rgsafemath_lanes.hpp>
+#include <vec3.hpp>
 
 #include <Eigen/Dense>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <complex>
-#include <numbers>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
+#include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -29,49 +40,85 @@
 #include <omp.h>
 #endif
 
+#define RGSAFEMATH_LANES_EACH "weighted_rows_lanes.hpp"
+#include <rgsafemath_lanes_each.hpp>
+
 namespace {
 
-using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
-using Vec3 = std::array<double, 3>;
-
-Eigen::MatrixXd shellOf(const Cloud &yCloud,
-                        const std::vector<std::vector<int>> &nList, int iatom,
-                        int kNeigh) {
-  std::vector<std::pair<double, Vec3>> cand;
-  if (iatom < 0 || iatom >= static_cast<int>(nList.size())) {
-    return {};
-  }
-  for (size_t j = 1; j < nList[static_cast<std::size_t>(iatom)].size(); j++) {
-    const int id = nList[static_cast<std::size_t>(iatom)][j];
-    const auto it = yCloud.idIndexMap.find(id);
-    if (it == yCloud.idIndexMap.end()) {
-      continue;
-    }
-    const auto d = gen::relDist(yCloud, iatom, it->second);
-    const double r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-    if (r2 > 0.0) {
-      cand.push_back({r2, {d[0], d[1], d[2]}});
-    }
-  }
-  const int keep = std::min(kNeigh, static_cast<int>(cand.size()));
-  if (keep == 0) {
-    return {};
-  }
-  std::partial_sort(cand.begin(), cand.begin() + keep, cand.end(),
-                    [](const auto &a, const auto &b) { return a.first < b.first; });
-  Eigen::MatrixXd m(keep, 3);
-  for (int k = 0; k < keep; k++) {
-    m(k, 0) = cand[static_cast<size_t>(k)].second[0];
-    m(k, 1) = cand[static_cast<size_t>(k)].second[1];
-    m(k, 2) = cand[static_cast<size_t>(k)].second[2];
-  }
-  return m;
+void addWeightedRows(std::size_t count, std::size_t sums, std::size_t length,
+                     const double *weights, const double *rows, double *out) {
+  RGSAFEMATH_LANES_PICK(chill, addWeightedRows(count, sums, length, weights, rows, out))
 }
+
+using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
+
+// The neighbours of one atom with the nearest first.
+struct Shell {
+  std::vector<int> partner;
+  std::vector<double> xyz;   // site rows x, y and z
+  std::vector<double> delta; // displacement rows x, y and z
+  std::vector<double> square;
+  std::vector<int> order;
+  std::size_t kept = 0;
+
+  void gather(const Cloud &yCloud, const std::vector<int> &row, int iatom,
+              const gen::DeltaRow &images, std::size_t most) {
+    partner.clear();
+    kept = 0;
+    for (std::size_t j = 1; j < row.size(); ++j) {
+      const auto it = yCloud.idIndexMap.find(row[j]);
+      if (it != yCloud.idIndexMap.end()) {
+        partner.push_back(it->second);
+      }
+    }
+    const std::size_t n = partner.size();
+    xyz.resize(3 * n);
+    delta.resize(3 * n);
+    square.resize(n);
+    for (std::size_t j = 0; j < n; ++j) {
+      const auto &p = yCloud.pts[static_cast<std::size_t>(partner[j])];
+      xyz[j] = p.x;
+      xyz[n + j] = p.y;
+      xyz[2 * n + j] = p.z;
+    }
+    const auto &p = yCloud.pts[static_cast<std::size_t>(iatom)];
+    images(p.x, p.y, p.z, xyz.data(), xyz.data() + n, xyz.data() + 2 * n, n, delta.data(),
+           delta.data() + n, delta.data() + 2 * n, square.data());
+    order.clear();
+    for (std::size_t j = 0; j < n; ++j) {
+      if (square[j] > 0.0) {
+        order.push_back(static_cast<int>(j));
+      }
+    }
+    kept = std::min(most, order.size());
+  }
+
+  void sort() {
+    std::partial_sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(kept), order.end(),
+                      [&](int a, int b) {
+                        const double p = square[static_cast<std::size_t>(a)];
+                        const double q = square[static_cast<std::size_t>(b)];
+                        return p < q || (p == q && a < b);
+                      });
+  }
+
+  [[nodiscard]] Eigen::MatrixXd nearest(int k) const {
+    const std::size_t n = partner.size();
+    Eigen::MatrixXd m(k, 3);
+    for (int r = 0; r < k; ++r) {
+      const auto j = static_cast<std::size_t>(order[static_cast<std::size_t>(r)]);
+      m(r, 0) = delta[j];
+      m(r, 1) = delta[n + j];
+      m(r, 2) = delta[2 * n + j];
+    }
+    return m;
+  }
+};
 
 void scaleToUnit(Eigen::MatrixXd &m) {
   double mean = 0.0;
   for (int i = 0; i < m.rows(); i++) {
-    mean += m.row(i).norm();
+    mean += rgsafemath::geometry::norm3(m(i, 0), m(i, 1), m(i, 2));
   }
   mean /= static_cast<double>(m.rows());
   if (mean > 0.0) {
@@ -102,7 +149,7 @@ void sortRows(Eigen::MatrixXd &m) {
 
 Eigen::MatrixXd fcc12() {
   Eigen::MatrixXd m(12, 3);
-  const double s = 1.0 / std::sqrt(2.0);
+  const double s = 1.0 / rgsafemath::sqrt_inline(2.0);
   int r = 0;
   for (int a = -1; a <= 1; a += 2) {
     for (int b = -1; b <= 1; b += 2) {
@@ -118,18 +165,17 @@ Eigen::MatrixXd fcc12() {
 Eigen::MatrixXd hcp12() {
   Eigen::MatrixXd m(12, 3);
   const double a = 1.0;
-  const double c = std::sqrt(8.0 / 3.0);
+  const double c = rgsafemath::sqrt_inline(8.0 / 3.0);
   int r = 0;
   for (int k = 0; k < 6; k++) {
-    const double t = k * std::numbers::pi / 3.0;
-    m.row(r++) << a * std::cos(t), a * std::sin(t), 0.0;
+    const auto [st, ct] = rgsafemath::sincospi_certified(k / 3.0);
+    m.row(r++) << a * ct, a * st, 0.0;
   }
   for (int sign : { -1, 1 }) {
     for (int k = 0; k < 3; k++) {
-      const double t =
-          k * 2.0 * std::numbers::pi / 3.0 + std::numbers::pi / 6.0;
-      m.row(r++) << (a / std::sqrt(3.0)) * std::cos(t),
-          (a / std::sqrt(3.0)) * std::sin(t), sign * 0.5 * c;
+      const auto [st, ct] = rgsafemath::sincospi_certified((4.0 * k + 1.0) / 6.0);
+      m.row(r++) << (a / rgsafemath::sqrt_inline(3.0)) * ct,
+          (a / rgsafemath::sqrt_inline(3.0)) * st, sign * 0.5 * c;
     }
   }
   scaleToUnit(m);
@@ -156,44 +202,60 @@ Eigen::MatrixXd sc6() {
   return m;
 }
 
-double overlayRmsd(const Eigen::MatrixXd &refIn, const Eigen::MatrixXd &tgtIn) {
-  if (refIn.rows() != tgtIn.rows() || refIn.rows() == 0) {
-    return 1e300;
+// One ideal shell at unit mean radius, also with its rows in sorted order.
+struct Template {
+  chill::CrystalKind kind;
+  const char *name;
+  int k;
+  Eigen::MatrixXd ref;
+  Eigen::MatrixXd sorted;
+
+  Template(chill::CrystalKind kind, const char *name, Eigen::MatrixXd shell)
+      : kind(kind), name(name), k(static_cast<int>(shell.rows())), ref(std::move(shell)) {
+    scaleToUnit(ref);
+    sorted = ref;
+    sortRows(sorted);
   }
-  Eigen::MatrixXd ref = refIn;
-  Eigen::MatrixXd tgt = tgtIn;
-  scaleToUnit(ref);
+};
+
+const std::array<Template, 4> &crystalTemplates() {
+  using chill::CrystalKind;
+  static const std::array<Template, 4> all{
+      Template{CrystalKind::fcc, "fcc", fcc12()}, Template{CrystalKind::hcp, "hcp", hcp12()},
+      Template{CrystalKind::bcc, "bcc", bcc8()}, Template{CrystalKind::sc, "sc", sc6()}};
+  return all;
+}
+
+double overlayRmsd(const Template &tmpl, Eigen::MatrixXd tgt) {
   scaleToUnit(tgt);
   double best = 1e300;
   if (ira::available()) {
     ira::Match hit;
-    if (ira::match(ref, tgt, hit) == 0) {
+    if (ira::match(tmpl.ref, tgt, hit) == 0) {
       best = hit.rmsd;
     }
   }
   // HCP A and B sites differ by a 60-degree turn. The sorted-row
   // correspondence only hits one orientation, so try the six in-plane
   // rotations. Keep whichever of IRA and Horn is tighter.
+  std::vector<double> quat;
+  std::vector<double> perAtom;
+  Eigen::MatrixXd rot = tgt;
   for (int k = 0; k < 6; k++) {
-    const double t = k * std::numbers::pi / 3.0;
-    const double ct = std::cos(t);
-    const double st = std::sin(t);
-    Eigen::MatrixXd rot = tgt;
+    const auto [st, ct] = rgsafemath::sincospi_certified(k / 3.0);
     for (int i = 0; i < rot.rows(); i++) {
       const double x = tgt(i, 0);
       const double y = tgt(i, 1);
-      rot(i, 0) = ct * x - st * y;
-      rot(i, 1) = st * x + ct * y;
+      rot(i, 0) = rgsafemath::geometry::cross2(ct, st, y, x);
+      rot(i, 1) = rgsafemath::geometry::inner2(st, ct, x, y);
+      rot(i, 2) = tgt(i, 2);
     }
-    Eigen::MatrixXd r = ref;
-    sortRows(r);
     sortRows(rot);
-    std::vector<double> quat;
-    std::vector<double> perAtom;
-    quat.reserve(4);
+    quat.clear();
+    perAtom.clear();
     double rmsd = 0.0;
     double scale = 1.0;
-    if (absor::hornAbsOrientation(r, rot, quat, rmsd, perAtom, scale) == 0) {
+    if (absor::hornAbsOrientation(tmpl.sorted, rot, quat, rmsd, perAtom, scale) == 0) {
       best = std::min(best, rmsd);
     }
   }
@@ -215,12 +277,142 @@ std::size_t soapWidth(int nMax, int lMax, SoapLayout layout) {
   return pairs * l;
 }
 
-void soapOne(const Cloud &yCloud, const gen::FracBox &frame, int iatom,
-             const std::vector<std::vector<int>> &nList,
-             int nMax, int lMax, double rcut, double sigma, SoapLayout layout,
-             double *spec) {
-  if (iatom < 0 || iatom >= static_cast<int>(nList.size()) || nMax < 1 ||
-      lMax < 0 || rcut <= 0.0) {
+// The Hermitian product of two rows of one degree of AngleRows over every order
+// from -l to l, in that order. Orders m and -m hold the same term.
+double orderedProduct(const double *a, const double *b, std::size_t l) {
+  double sum = 0.0;
+  for (std::size_t m = l; m > 0; --m) {
+    sum += rgsafemath::dot_fixed<2>(a + 2 * m - 1, b + 2 * m - 1);
+  }
+  sum += rgsafemath::dot_fixed<1>(a, b);
+  for (std::size_t m = 1; m <= l; ++m) {
+    sum += rgsafemath::dot_fixed<2>(a + 2 * m - 1, b + 2 * m - 1);
+  }
+  return sum;
+}
+
+double orderedProduct(const double *a, const double *b, std::size_t l, seams::product::Mode mode) {
+  const auto orders = [l](const double *half) {
+    std::vector<std::complex<double>> out(2 * l + 1);
+    out[l] = half[0];
+    for (std::size_t m = 1; m <= l; ++m) {
+      const std::complex<double> value(half[2 * m - 1], half[2 * m]);
+      out[l + m] = value;
+      out[l - m] = m % 2 == 0 ? std::conj(value) : -std::conj(value);
+    }
+    return out;
+  };
+  return seams::product::hermitianRealValue(orders(a).data(), orders(b).data(),
+                                            static_cast<int>(2 * l + 1), mode);
+}
+
+struct SoapScratch {
+  std::vector<double> coeff, angular, weights, terms, lane, block;
+  std::vector<int> partner;
+};
+
+// Settings that every particle of a frame shares.
+struct SoapPlan {
+  SoapPlan(const Cloud &cloud, int nMaxIn, int lMaxIn, double cutoffIn, double sigmaIn,
+           SoapLayout layoutIn, chill::SoapRoute route)
+      : nMax(nMaxIn), lMax(lMaxIn), cutoff(cutoffIn), sigma(sigmaIn), layout(layoutIn),
+        frame(gen::makeFracBox(cloud)), displacements(frame, gen::coordinateSpan(cloud)) {
+    if ((route == chill::SoapRoute::process ? chill::soapRoute() : route) ==
+        chill::SoapRoute::angle) {
+      angles.emplace(std::max(lMax, 0));
+    } else {
+      components.emplace(std::max(lMax, 0));
+    }
+  }
+
+  int nMax, lMax;
+  double cutoff, sigma;
+  SoapLayout layout;
+  gen::FracBox frame;
+  gen::DeltaRow displacements;
+  std::optional<seams::harmonics::AngleRows> angles;
+  std::optional<seams::harmonics::RealRows> components;
+
+  double centre(std::size_t n) const { return (static_cast<double>(n) + 0.5) * cutoff / nMax; }
+};
+
+// The harmonics and radial weights of the neighbours inside the cutoff, one row
+// for each, from the components of their displacements.
+void soapComponents(const SoapPlan &plan, const Cloud &cloud, int iatom, SoapScratch &scratch) {
+  const auto listed = scratch.partner.size();
+  const auto radial = static_cast<std::size_t>(plan.nMax);
+  const auto stride = static_cast<std::size_t>((plan.lMax + 1) * (plan.lMax + 1));
+  scratch.lane.resize(7 * listed);
+  double *const x = scratch.lane.data();
+  double *const y = x + listed;
+  double *const z = y + listed;
+  double *const dx = z + listed;
+  double *const dy = dx + listed;
+  double *const dz = dy + listed;
+  double *const r = dz + listed;
+  for (std::size_t j = 0; j < listed; ++j) {
+    const auto &p = cloud.pts[static_cast<std::size_t>(scratch.partner[j])];
+    x[j] = p.x;
+    y[j] = p.y;
+    z[j] = p.z;
+  }
+  const auto &centre = cloud.pts[static_cast<std::size_t>(iatom)];
+  plan.displacements(centre.x, centre.y, centre.z, x, y, z, listed, dx, dy, dz, r);
+  std::size_t count = 0;
+  for (std::size_t j = 0; j < listed; ++j) {
+    const double length = rgsafemath::sqrt_inline(r[j]);
+    if (length > 0.0 && length < plan.cutoff) {
+      x[count] = dx[j] / length;
+      y[count] = dy[j] / length;
+      z[count] = dz[j] / length;
+      r[count++] = length;
+    }
+  }
+  scratch.angular.resize(count * stride);
+  (*plan.components)(x, y, z, count, scratch.block, scratch.angular.data());
+  scratch.terms.resize(count * radial);
+  scratch.weights.resize(count * radial);
+  for (std::size_t n = 0; n < radial; ++n) {
+    const double middle = plan.centre(n);
+    for (std::size_t j = 0; j < count; ++j) {
+      const double t = (r[j] - middle) / plan.sigma;
+      scratch.terms[j * radial + n] = -t * t;
+    }
+  }
+  rgsafemath::exp_certified_slice(scratch.terms.data(), scratch.weights.data(), count * radial);
+}
+
+// The same rows from the angles of each displacement. This route keeps std::exp
+// and the angles, which fix its bits.
+void soapAngles(const SoapPlan &plan, const Cloud &cloud, int iatom, SoapScratch &scratch) {
+  const auto radial = static_cast<std::size_t>(plan.nMax);
+  const auto stride = static_cast<std::size_t>((plan.lMax + 1) * (plan.lMax + 1));
+  scratch.angular.clear();
+  scratch.weights.clear();
+  for (const int index : scratch.partner) {
+    const auto &pj = cloud.pts[static_cast<std::size_t>(index)];
+    const auto d = gen::relDistFromPoint(plan.frame, cloud, iatom, pj.x, pj.y, pj.z);
+    const double r = rgsafemath::norm2_plain_unguarded3(d.data());
+    if (r <= 0.0 || r >= plan.cutoff) {
+      continue;
+    }
+    const auto from = scratch.angular.size();
+    scratch.angular.resize(from + stride);
+    (*plan.angles)({d[0], d[1], d[2]}, scratch.angular.data() + from);
+    for (std::size_t n = 0; n < radial; ++n) {
+      const double t = (r - plan.centre(n)) / plan.sigma;
+      scratch.weights.push_back(std::exp(-t * t));
+    }
+  }
+}
+
+void soapOne(const SoapPlan &plan, const Cloud &yCloud, int iatom,
+             const std::vector<std::vector<int>> &nList, SoapScratch &scratch, double *spec) {
+  const int nMax = plan.nMax;
+  const int lMax = plan.lMax;
+  const auto layout = plan.layout;
+  if (iatom < 0 || iatom >= static_cast<int>(nList.size()) || nMax < 1 || lMax < 0 ||
+      plan.cutoff <= 0.0) {
     return;
   }
   const auto stride = static_cast<std::size_t>((lMax + 1) * (lMax + 1));
@@ -231,65 +423,47 @@ void soapOne(const Cloud &yCloud, const gen::FracBox &frame, int iatom,
   // the reduction consumes rounded coefficients, independent of FMA support.
   const bool direct = productMode == seams::product::Mode::Fp64 &&
                       sum == seams::product::Reduction::Left;
-  std::vector<std::complex<double>> coeff(radial * stride);
-  std::vector<std::complex<double>> angular(stride), ylm;
-  angular[0] = 0.5 / std::sqrt(std::numbers::pi);
-  ylm.reserve(static_cast<std::size_t>(2 * lMax + 1));
-  // Store two factors per neighbour without materialising their outer product.
-  std::vector<std::complex<double>> fields;
-  std::vector<double> weights;
-  auto addNeighbour = [&](const Vec3 &d) {
-    const double r = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-    if (r <= 0.0 || r >= rcut) {
-      return;
-    }
-    const std::array<double, 2> angles = sph::radialCoord(d);
-    for (int l = 1; l <= lMax; ++l) {
-      sph::spheriHarmoInto(l, angles, ylm);
-      std::copy(ylm.begin(), ylm.end(), angular.data() + l * l);
-    }
-    if (!direct) fields.insert(fields.end(), angular.begin(), angular.end());
-    for (std::size_t n = 0; n < radial; ++n) {
-      const double rn = (static_cast<double>(n) + 0.5) * rcut / nMax;
-      const double z = (r - rn) / sigma;
-      const double g = std::exp(-z * z);
-      if (direct) {
-        auto *dst = coeff.data() + n * stride;
-        for (std::size_t k = 0; k < stride; ++k) dst[k] += g * angular[k];
-      } else {
-        weights.push_back(g);
-      }
-    }
-  };
-  for (size_t j = 1; j < nList[static_cast<std::size_t>(iatom)].size(); j++) {
-    int index = nList[static_cast<std::size_t>(iatom)][j];
+  auto &partner = scratch.partner;
+  partner.clear();
+  const auto &row = nList[static_cast<std::size_t>(iatom)];
+  for (std::size_t j = 1; j < row.size(); j++) {
+    int index = row[j];
     if (layout == SoapLayout::FullById) {
       const auto it = yCloud.idIndexMap.find(index);
       if (it == yCloud.idIndexMap.end()) continue;
       index = it->second;
     }
-    const auto &pj = yCloud.pts[static_cast<size_t>(index)];
-    const auto d =
-        gen::relDistFromPoint(frame, yCloud, iatom, pj.x, pj.y, pj.z);
-    addNeighbour({d[0], d[1], d[2]});
+    partner.push_back(index);
   }
-
-  if (!direct && !weights.empty()) {
-    const auto count = weights.size() / radial;
-    if (count > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-      throw std::length_error("SOAP neighbour count exceeds the reduction range");
-    }
-    const auto length = static_cast<int>(count);
-    std::vector<double> re(count), im(count);
+  if (plan.angles) {
+    soapAngles(plan, yCloud, iatom, scratch);
+  } else {
+    soapComponents(plan, yCloud, iatom, scratch);
+  }
+  // Two factors per neighbour, without their outer product.
+  auto &coeff = scratch.coeff;
+  auto &terms = scratch.terms;
+  const auto &angular = scratch.angular;
+  const auto &weights = scratch.weights;
+  coeff.assign(radial * stride, 0.0);
+  const auto count = angular.size() / stride;
+  if (count > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+    throw std::length_error("SOAP neighbour count exceeds the reduction range");
+  }
+  if (direct && plan.angles) {
+    // A fused product would change the bits of this route.
+    addWeightedRows(count, radial, stride, weights.data(), angular.data(), coeff.data());
+  } else if (direct) {
+    rgsafemath::gemm_plain(false, true, stride, radial, count, 1.0, angular.data(), stride,
+                           weights.data(), radial, 0.0, coeff.data(), stride);
+  } else if (count > 0) {
+    terms.resize(count);
     for (std::size_t n = 0; n < radial; ++n) {
       for (std::size_t k = 0; k < stride; ++k) {
         for (std::size_t j = 0; j < count; ++j) {
-          const auto term = weights[j * radial + n] * fields[j * stride + k];
-          re[j] = term.real();
-          im[j] = term.imag();
+          terms[j] = weights[j * radial + n] * angular[j * stride + k];
         }
-        coeff[n * stride + k] = {seams::product::reduce(re.data(), length, sum),
-                                 seams::product::reduce(im.data(), length, sum)};
+        coeff[n * stride + k] = seams::product::reduce(terms.data(), static_cast<int>(count), sum);
       }
     }
   }
@@ -298,25 +472,19 @@ void soapOne(const Cloud &yCloud, const gen::FracBox &frame, int iatom,
   const auto levels = static_cast<std::size_t>(lMax) + 1;
   for (std::size_t n = 0; n < radial; ++n) {
     for (std::size_t np = n; np < radial; ++np) {
-      for (int l = 0; l <= lMax; ++l) {
-        const auto base = static_cast<std::size_t>(l * l);
-        const auto *a = coeff.data() + n * stride + base;
-        const auto *b = coeff.data() + np * stride + base;
-        const int width = 2 * l + 1;
-        double value;
-        if (productMode == seams::product::Mode::Fp64) {
-          std::complex<double> acc = 0.0;
-          for (int m = 0; m < width; ++m) acc += a[m] * std::conj(b[m]);
-          value = acc.real();
-        } else {
-          value = seams::product::hermitianRealValue(a, b, width, productMode);
-        }
+      for (std::size_t l = 0; l < levels; ++l) {
+        const double *a = coeff.data() + n * stride + l * l;
+        const double *b = coeff.data() + np * stride + l * l;
+        const double value =
+            plan.components
+                ? seams::product::realDotValue(a, b, static_cast<int>(2 * l + 1), productMode)
+            : productMode == seams::product::Mode::Fp64 ? orderedProduct(a, b, l)
+                                                        : orderedProduct(a, b, l, productMode);
         if (layout == SoapLayout::PackedByIndex) {
           spec[slot++] = value;
         } else {
-          const auto degree = static_cast<std::size_t>(l);
-          spec[(n * radial + np) * levels + degree] = value;
-          spec[(np * radial + n) * levels + degree] = value;
+          spec[(n * radial + np) * levels + l] = value;
+          spec[(np * radial + n) * levels + l] = value;
         }
       }
     }
@@ -324,21 +492,31 @@ void soapOne(const Cloud &yCloud, const gen::FracBox &frame, int iatom,
 }
 
 template <class Row>
-void soapMany(const Cloud &cloud, const std::vector<std::vector<int>> &rows,
-              int nMax, int lMax, double cutoff, double sigma,
-              SoapLayout layout, Row row) {
-  const auto frame = gen::makeFracBox(cloud);
+void soapMany(const Cloud &cloud, const std::vector<std::vector<int>> &rows, const SoapPlan &plan,
+              Row row) {
+  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (cloud.nop >= 64)
+#pragma omp parallel if (cloud.nop >= 64)
 #endif
-  for (int i = 0; i < cloud.nop; ++i) {
-    errors.run([&] {
-      soapOne(cloud, frame, i, rows, nMax, lMax, cutoff, sigma, layout,
-              row(static_cast<std::size_t>(i)));
-    });
+  {
+    SoapScratch scratch;
+#ifdef SEAMS_HAS_OPENMP
+#pragma omp for schedule(static)
+#endif
+    for (int i = 0; i < cloud.nop; ++i) {
+      errors.run([&] { soapOne(plan, cloud, i, rows, scratch, row(static_cast<std::size_t>(i))); });
+    }
   }
   errors.rethrow();
+}
+
+std::atomic<int> processRoute{0};
+
+chill::SoapRoute routeFromEnvironment() {
+  const char *name = std::getenv("SEAMS_SOAP");
+  return name != nullptr && std::strcmp(name, "angle") == 0 ? chill::SoapRoute::angle
+                                                            : chill::SoapRoute::component;
 }
 
 } // namespace
@@ -366,63 +544,102 @@ std::vector<chill::TemplateHit> chill::classifyTemplates(
     const Cloud &yCloud, const std::vector<std::vector<int>> &nList,
     int kNeigh) {
   std::vector<TemplateHit> out(static_cast<std::size_t>(yCloud.nop));
-  const struct {
-    CrystalKind kind;
-    const char *name;
-    Eigen::MatrixXd (*make)();
-    int k;
-  } templates[] = {{CrystalKind::fcc, "fcc", fcc12, 12},
-                   {CrystalKind::hcp, "hcp", hcp12, 12},
-                   {CrystalKind::bcc, "bcc", bcc8, 8},
-                   {CrystalKind::sc, "sc", sc6, 6}};
-  const Eigen::MatrixXd refMats[] = {fcc12(), hcp12(), bcc8(), sc6()};
+  const auto &templates = crystalTemplates();
+  int fewest = std::numeric_limits<int>::max();
+  int most = 0;
+  for (const auto &tmpl : templates) {
+    if (kNeigh <= 0 || kNeigh >= tmpl.k) {
+      fewest = std::min(fewest, tmpl.k);
+      most = std::max(most, tmpl.k);
+    }
+  }
+  const gen::DeltaRow images(gen::makeFracBox(yCloud), gen::coordinateSpan(yCloud));
 
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (yCloud.nop >= 64)
+#pragma omp parallel if (yCloud.nop >= 64)
 #endif
-  for (int i = 0; i < yCloud.nop; i++) {
-    errors.run([&] {
-      TemplateHit best;
-      for (int t = 0; t < 4; t++) {
-        const auto &tmpl = templates[t];
-        if (kNeigh > 0 && kNeigh < tmpl.k) {
-          continue;
+  {
+    Shell shell;
+#ifdef SEAMS_HAS_OPENMP
+#pragma omp for schedule(static)
+#endif
+    for (int i = 0; i < yCloud.nop; i++) {
+      errors.run([&] {
+        TemplateHit best;
+        const auto row = static_cast<std::size_t>(i);
+        // A shell smaller than every template needs no distances.
+        if (row < nList.size() && nList[row].size() > static_cast<std::size_t>(fewest)) {
+          shell.gather(yCloud, nList[row], i, images, static_cast<std::size_t>(most));
+          shell.sort();
+          for (const auto &tmpl : templates) {
+            if (tmpl.k > most || shell.kept < static_cast<std::size_t>(tmpl.k)) {
+              continue;
+            }
+            const double rmsd = overlayRmsd(tmpl, shell.nearest(tmpl.k));
+            if (rmsd < best.rmsd) {
+              best.kind = tmpl.kind;
+              best.name = tmpl.name;
+              best.rmsd = rmsd;
+            }
+          }
         }
-        auto shell = shellOf(yCloud, nList, i, tmpl.k);
-        if (shell.rows() < tmpl.k) {
-          continue;
+        // A first-neighbour-unit RMSD above 0.35 is not a lattice shell
+        if (best.rmsd > 0.35) {
+          best.kind = CrystalKind::other;
+          best.name = "other";
         }
-        if (shell.rows() > tmpl.k) {
-          shell.conservativeResize(tmpl.k, 3);
-        }
-        const double rmsd = overlayRmsd(refMats[t], shell);
-        if (rmsd < best.rmsd) {
-          best.kind = tmpl.kind;
-          best.name = tmpl.name;
-          best.rmsd = rmsd;
-        }
-      }
-      // A first-neighbour-unit RMSD above 0.35 is not a lattice shell
-      if (best.rmsd > 0.35) {
-        best.kind = CrystalKind::other;
-        best.name = "other";
-      }
-      out[static_cast<size_t>(i)] = best;
-    });
+        out[row] = best;
+      });
+    }
   }
   errors.rethrow();
   return out;
 }
 
+chill::SoapRoute chill::soapRoute() {
+  int route = processRoute.load(std::memory_order_relaxed);
+  if (route == static_cast<int>(SoapRoute::process)) {
+    const int named = static_cast<int>(routeFromEnvironment());
+    if (processRoute.compare_exchange_strong(route, named)) {
+      route = named;
+    }
+  }
+  return static_cast<SoapRoute>(route);
+}
+
+void chill::setSoapRoute(SoapRoute route) {
+  processRoute.store(static_cast<int>(route), std::memory_order_relaxed);
+}
+
+const char *chill::soapRouteName(SoapRoute route) {
+  switch (route) {
+  case SoapRoute::process:
+    return "process";
+  case SoapRoute::component:
+    return "component";
+  case SoapRoute::angle:
+    return "angle";
+  }
+  return "component";
+}
+
 std::vector<double> chill::soapSpectrum(
     const Cloud &yCloud, int iatom, const std::vector<std::vector<int>> &nList,
     int nMax, int lMax, double rcut) {
+  return soapSpectrumBy(SoapRoute::process, yCloud, iatom, nList, nMax, lMax, rcut);
+}
+
+std::vector<double> chill::soapSpectrumBy(SoapRoute route, const Cloud &yCloud, int iatom,
+                                          const std::vector<std::vector<int>> &nList, int nMax,
+                                          int lMax, double rcut) {
   constexpr auto layout = SoapLayout::FullById;
   std::vector<double> spec(soapWidth(nMax, lMax, layout));
   if (!spec.empty()) {
-    soapOne(yCloud, gen::makeFracBox(yCloud), iatom, nList, nMax, lMax, rcut,
-            rcut / nMax, layout, spec.data());
+    SoapScratch scratch;
+    seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
+    soapOne(SoapPlan(yCloud, nMax, lMax, rcut, rcut / nMax, layout, route), yCloud, iatom, nList,
+            scratch, spec.data());
   }
   return spec;
 }
@@ -430,11 +647,18 @@ std::vector<double> chill::soapSpectrum(
 std::vector<std::vector<double>> chill::soapSpectrumAll(
     const Cloud &yCloud, const std::vector<std::vector<int>> &nList, int nMax,
     int lMax, double rcut) {
+  return soapSpectrumAllBy(SoapRoute::process, yCloud, nList, nMax, lMax, rcut);
+}
+
+std::vector<std::vector<double>>
+chill::soapSpectrumAllBy(SoapRoute route, const Cloud &yCloud,
+                         const std::vector<std::vector<int>> &nList, int nMax, int lMax,
+                         double rcut) {
   constexpr auto layout = SoapLayout::FullById;
   const auto width = soapWidth(nMax, lMax, layout);
-  std::vector<std::vector<double>> out(static_cast<size_t>(yCloud.nop));
-  if (width) {
-    soapMany(yCloud, nList, nMax, lMax, rcut, rcut / nMax, layout,
+  std::vector<std::vector<double>> out(static_cast<std::size_t>(yCloud.nop));
+  if (width > 0) {
+    soapMany(yCloud, nList, SoapPlan(yCloud, nMax, lMax, rcut, rcut / nMax, layout, route),
              [&](std::size_t i) {
                out[i].resize(width);
                return out[i].data();
@@ -447,14 +671,15 @@ std::size_t chill::packedSoapWidth(int nMax, int lMax) {
   return soapWidth(nMax, lMax, SoapLayout::PackedByIndex);
 }
 
-void chill::writePackedSoap(const Cloud &cloud, int nMax, int lMax,
-                            double cutoff, double sigma, double *values) {
+void chill::writePackedSoap(const Cloud &cloud, int nMax, int lMax, double cutoff, double sigma,
+                            double *values, SoapRoute route) {
   const auto width = packedSoapWidth(nMax, lMax);
   const auto rows = nneigh::getNewNeighbourListByIndex(cloud, cutoff);
   if (rows.size() != static_cast<std::size_t>(cloud.nop)) {
     throw std::invalid_argument("SOAP requires a periodic cell");
   }
-  soapMany(cloud, rows, nMax, lMax, cutoff, sigma, SoapLayout::PackedByIndex,
+  soapMany(cloud, rows,
+           SoapPlan(cloud, nMax, lMax, cutoff, sigma, SoapLayout::PackedByIndex, route),
            [=](std::size_t i) { return values + i * width; });
 }
 
@@ -469,27 +694,37 @@ void chill::LinearClassifier::fit(const std::vector<std::vector<double>> &X,
   if (nFeat == 0 || nClasses == 0 || X.size() != y.size()) {
     return;
   }
-  const int n = static_cast<int>(X.size());
-  Eigen::MatrixXd A(n, nFeat);
-  for (int i = 0; i < n; i++) {
-    for (int j = 0; j < nFeat; j++) {
-      A(i, j) = X[static_cast<size_t>(i)][static_cast<size_t>(j)];
+  const std::size_t rows = X.size();
+  const auto cols = static_cast<std::size_t>(nFeat);
+  const auto classes = static_cast<std::size_t>(nClasses);
+  std::vector<double> features(rows * cols);
+  std::vector<double> transposed(cols * rows);
+  std::vector<double> member(rows * classes, 0.0);
+  for (std::size_t i = 0; i < rows; ++i) {
+    for (std::size_t j = 0; j < cols; ++j) {
+      features[j * rows + i] = transposed[i * cols + j] = X[i][j];
+    }
+    if (y[i] >= 0) {
+      member[static_cast<std::size_t>(y[i]) * rows + i] = 1.0;
     }
   }
-  const Eigen::MatrixXd gram =
-      A.transpose() * A +
-      ridge * Eigen::MatrixXd::Identity(nFeat, nFeat);
-  const Eigen::LDLT<Eigen::MatrixXd> dec(gram);
-  for (int c = 0; c < nClasses; c++) {
-    Eigen::VectorXd t(n);
-    for (int i = 0; i < n; i++) {
-      t(i) = (y[static_cast<size_t>(i)] == c) ? 1.0 : 0.0;
-    }
-    const Eigen::VectorXd w = dec.solve(A.transpose() * t);
-    for (int j = 0; j < nFeat; j++) {
-      weights[static_cast<size_t>(c * nFeat + j)] = w(j);
-    }
+  std::vector<double> gram(cols * cols);
+  std::vector<double> right(cols * classes);
+  rgsafemath::gemm_dot2_cm(transposed.data(), features.data(), cols, rows, cols, gram.data());
+  rgsafemath::gemm_dot2_cm(transposed.data(), member.data(), cols, rows, classes, right.data());
+  double trace = 0.0;
+  for (std::size_t j = 0; j < cols; ++j) {
+    trace += gram[j * cols + j];
   }
+  if (!(trace > 0.0)) {
+    return;
+  }
+  // Without a ridge, features that depend on one another leave a singular
+  // matrix. The second shift is then the smallest one that shows in its sums.
+  const double shifts[] = {ridge, ridge + 0x1p-50 * trace};
+  using Factor = rgsafemath::SpdFactor;
+  const Factor factor(gram.data(), cols, Factor::col_major, shifts, 2);
+  factor.solve(right.data(), weights.data(), classes);
 }
 
 int chill::LinearClassifier::predict(const std::vector<double> &x) const {
@@ -499,11 +734,8 @@ int chill::LinearClassifier::predict(const std::vector<double> &x) const {
   int best = 0;
   double bestScore = -1e300;
   for (int c = 0; c < nClasses; c++) {
-    double s = 0.0;
-    for (int j = 0; j < nFeat; j++) {
-      s += weights[static_cast<size_t>(c * nFeat + j)] *
-           x[static_cast<size_t>(j)];
-    }
+    const double s = rgsafemath::dot_plain(weights.data() + c * static_cast<std::ptrdiff_t>(nFeat),
+                                           x.data(), static_cast<std::size_t>(nFeat));
     if (s > bestScore) {
       bestScore = s;
       best = c;

@@ -106,6 +106,7 @@ T seams_signature_cages
 T seams_signature_cages_edge
 T seams_site_table
 T seams_soap_spectrum
+T seams_soap_spectrum_route
 T seams_status_string
 T seams_steinhardt
 T seams_switch_rational

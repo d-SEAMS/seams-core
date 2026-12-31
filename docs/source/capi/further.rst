@@ -4,7 +4,7 @@ Further analyses
 
 Brine fronts, topology, and the remaining exports.
 
-The stable C interface provides 135 exported functions through ``include/seams.h``.
+The stable C interface provides 136 exported functions through ``include/seams.h``.
 
 .. _capi-seams_tetrahedral_order:
 
@@ -2460,9 +2460,60 @@ Each atom has K \* (K + 1) / 2 \* (l_max + 1) entries in order (k, k', l), with 
 
 When built with \`SEAMS_HAS_RGDESC\`, the \`rgdesc\` library evaluates the spectra and their exact derivatives. Every periodic image within the cutoff counts, and a cell without a volume has no images. Each atom type of the frame has n_max channels of its own, in ascending order of the types, so K is n_max times the number of types. The radial functions are orthonormal Gaussian-type orbitals, the density holds the centre itself, and a cosine takes the weight of a neighbour to zero over the last 0.5 Angstrom of the cutoff. An entry has the factor 1 / sqrt(2 l + 1), and sqrt(2) in addition when k < k'.
 
-Without \`SEAMS_HAS_RGDESC\`, one set of K = n_max channels includes every atom type. Its radial Gaussians have centres (k + 0.5) \* cutoff / n_max and weights exp(-((r-centre)/sigma)^2). This built-in backend requires a NULL Jacobian and a periodic cell, and returns ::SEAMS_ERR_BOX without one.
+Without \`SEAMS_HAS_RGDESC\`, one set of K = n_max channels includes every atom type. Its radial Gaussians have centres (k + 0.5) \* cutoff / n_max and weights exp(-((r-centre)/sigma)^2). This built-in backend requires a NULL Jacobian and a periodic cell, and returns ::SEAMS_ERR_BOX without one. Its route is SEAMS_SOAP_COMPONENT unless the environment names the other, and seams_soap_spectrum_route() takes the route as an argument.
 
 Pass \`values == NULL\` to query \`dim_out\` (\`\*dim_out\` is the per-atom SOAP dimension) without computing descriptors.
 
 @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns \`values\`, \`jacobian\`, and \`dim_out\`. The library keeps no pointer. @par Thread safety Exclusive use of sys. @par Example @code size_t dim = 0; seams_soap_spectrum(sys, 4, 4, 3.5, 0.5, NULL, 0, NULL, 0, &dim); @endcode
+
+.. _capi-seams_soap_spectrum_route:
+
+seams_soap_spectrum_route
+-------------------------
+
+
+.. code-block:: c
+
+   seams_status seams_soap_spectrum_route(seams_system *sys, int n_max, int l_max, double cutoff, double sigma, int route, double *values, size_t values_cap, double *jacobian, size_t jacobian_cap, size_t *dim_out)
+
+Evaluate the SOAP power spectra of seams_soap_spectrum() on a named route.
+
+``sys``
+    Frame handle.
+
+``n_max``
+    Maximum radial basis order. Must be at least 1.
+
+``l_max``
+    Maximum spherical harmonic degree. Must be non-negative.
+
+``cutoff``
+    Neighbour cutoff distance in Angstrom. Must be positive.
+
+``sigma``
+    Gaussian smearing width in Angstrom. Must be positive.
+
+``route``
+    A ::seams_soap_route value.
+
+``values``
+    Output buffer as for seams_soap_spectrum(), or NULL to query \`\*dim_out\` only.
+
+``values_cap``
+    Capacity of \`values\` in doubles when \`values\` is non-NULL.
+
+``jacobian``
+    Derivatives as for seams_soap_spectrum(), or NULL to skip.
+
+``jacobian_cap``
+    Capacity of \`jacobian\` in doubles when \`jacobian\` is non-NULL.
+
+``dim_out``
+    Receives the per-atom SOAP spectrum length.
+
+Returns: ::SEAMS_OK, or the codes of seams_soap_spectrum(). A route outside the enumeration is ::SEAMS_ERR_ARG.
+
+The routes belong to the built-in backend. They agree to rounding, and COMPONENT is the faster one. ANGLE returns the bits of a sum over the library's spherical harmonics of the two angles of each bond. A build with \`SEAMS_HAS_RGDESC\` has its own route: it accepts only SEAMS_SOAP_PROCESS and refuses the other two with ::SEAMS_ERR_ARG.
+
+@par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns \`values\`, \`jacobian\`, and \`dim_out\`. The library keeps no pointer. @par Thread safety Exclusive use of sys. @par Example @code size_t dim = 0; seams_soap_spectrum_route(sys, 4, 4, 3.5, 0.5, SEAMS_SOAP_ANGLE, NULL, 0, NULL, 0, &dim); @endcode
 

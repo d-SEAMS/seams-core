@@ -39,6 +39,23 @@ struct TemplateHit {
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<int> &offsets, const std::vector<int> &cols, int kNeigh = 12);
 
+//! How a SOAP spectrum evaluates its harmonics and radial weights.
+enum class SoapRoute {
+  process = 0, //!< The route of soapRoute().
+  component,   //!< From the components of each bond, several bonds at a time.
+  angle        //!< From the angles of each bond, with the bits of sph::spheriHarmo.
+};
+
+//! The route of the process. SEAMS_SOAP names it, component or angle, and an
+//! unset or unknown value is component. It is read on first use.
+[[nodiscard]] SoapRoute soapRoute();
+
+//! Set the route of the process. SoapRoute::process reads SEAMS_SOAP again.
+void setSoapRoute(SoapRoute route);
+
+//! The name of a route as SEAMS_SOAP spells it.
+[[nodiscard]] const char *soapRouteName(SoapRoute route);
+
 //! Bartok SOAP power spectrum for one particle (nMax radial Gaussians,
 //! spherical harmonics through lMax). Length is nMax*nMax*(lMax+1).
 [[nodiscard]] std::vector<double> soapSpectrum(
@@ -53,14 +70,23 @@ struct TemplateHit {
     const std::vector<std::vector<int>> &nList, int nMax, int lMax,
     double rcut);
 
+//! soapSpectrum and soapSpectrumAll on a named route.
+[[nodiscard]] std::vector<double>
+soapSpectrumBy(SoapRoute route, const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+               int iatom, const std::vector<std::vector<int>> &nList, int nMax, int lMax,
+               double rcut);
+[[nodiscard]] std::vector<std::vector<double>>
+soapSpectrumAllBy(SoapRoute route, const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                  const std::vector<std::vector<int>> &nList, int nMax, int lMax, double rcut);
+
 //! Number of distinct (n, n', l) entries per atom for n <= n'.
 [[nodiscard]] std::size_t packedSoapWidth(int nMax, int lMax);
 
 //! One species channel over all atoms. The caller supplies nop * packedSoapWidth
 //! doubles. Each atom's row enumerates n, then n' >= n, then l.
-void writePackedSoap(
-    const molSys::PointCloud<molSys::Point<double>, double> &cloud,
-    int nMax, int lMax, double cutoff, double sigma, double *values);
+void writePackedSoap(const molSys::PointCloud<molSys::Point<double>, double> &cloud, int nMax,
+                     int lMax, double cutoff, double sigma, double *values,
+                     SoapRoute route = SoapRoute::process);
 
 //! One-versus-rest ridge classifier on a dense feature matrix.
 struct LinearClassifier {
