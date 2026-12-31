@@ -613,7 +613,7 @@ void periodicRows(
     if (!usable(yCloud, box) ||
         seams::rows::walked(yCloud, mask.empty() ? nullptr : &subset, rcutoff,
                             out.offsets, out.cols,
-                            half) != seams::rows::Walk::Listed) {
+                            half) != seams::rows::Outcome::Listed) {
       throw;
     }
     out.dist2.clear();
@@ -622,13 +622,19 @@ void periodicRows(
 
 } // namespace
 
-bool seams::rows::searched(const Cloud &yCloud, const std::vector<int> *subset,
-                           double rcutoff, std::vector<int> &offsets,
-                           std::vector<int> &cols, bool half) {
-  if (!std::isfinite(rcutoff)) {
-    return false;
+seams::rows::Outcome seams::rows::searched(const Cloud &yCloud,
+                                           const std::vector<int> *subset,
+                                           double rcutoff,
+                                           std::vector<int> &offsets,
+                                           std::vector<int> &cols, bool half) {
+  const gen::FracBox box = gen::makeFracBox(yCloud);
+  if (!usable(yCloud, box, rcutoff)) {
+    return Outcome::Refused;
   }
-  const auto nop = static_cast<std::size_t>(std::max(yCloud.nop, 0));
+  if (!std::isfinite(rcutoff)) {
+    return Outcome::Unfinished;
+  }
+  const auto nop = static_cast<std::size_t>(yCloud.nop);
   std::vector<int> mask;
   if (subset != nullptr) {
     mask.assign(nop, 0);
@@ -636,7 +642,7 @@ bool seams::rows::searched(const Cloud &yCloud, const std::vector<int> *subset,
     for (const int atom : *subset) {
       const auto at = static_cast<std::size_t>(atom);
       if (atom < 0 || at >= nop) {
-        return false;
+        return Outcome::Refused;
       }
       if (mask[at] == 0) {
         mask[at] = 1;
@@ -666,15 +672,14 @@ bool seams::rows::searched(const Cloud &yCloud, const std::vector<int> *subset,
   } lent(offsets, cols);
   const int width = seams::poolWidth(cutoffWidth());
   try {
-    if (!takesEveryPair(yCloud, gen::makeFracBox(yCloud), rcutoff, half, mask,
-                        width, lent.rows)) {
+    if (!takesEveryPair(yCloud, box, rcutoff, half, mask, width, lent.rows)) {
       nneigh::linkcellCutoffCsr(yCloud, rcutoff, half, kPeriodic, mask, width,
                                 lent.rows);
     }
   } catch (const linkcell::Error &) {
-    return false;
+    return Outcome::Unfinished;
   }
-  return true;
+  return Outcome::Listed;
 }
 
 /**

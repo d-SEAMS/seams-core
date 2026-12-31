@@ -35,23 +35,44 @@ inline bool takesAll(const gen::FracBox &box, double rcutoff) {
   return rcutoff > 0.5 * std::hypot(box.lx, box.ly, box.lz) * (1.0 + 0x1p-48);
 }
 
-//! What a walk came to: no list, the rows, or neither because the rows take a
-//! second walk.
-enum class Walk { Refused, Listed, Unfinished };
+//! Can the frame have a cutoff list? It takes three edges or a tilted cell,
+//! every edge positive, and a positive cutoff.
+inline bool usable(const Cloud &cloud, const gen::FracBox &box,
+                   double rcutoff) {
+  return cloud.nop >= 0 && rcutoff > 0.0 && box.ok &&
+         (box.triclinic || cloud.box.size() == 3);
+}
+
+//! Is the engine's own walk the search to begin with? It takes less to set up
+//! than linkcell and more for each pair, which comes out even at about nine
+//! neighbours for each atom. @a row is their number when the atoms are spread
+//! evenly over the cell. Where an edge holds less than two cells the walk would
+//! have to be done twice.
+inline bool walkFirst(const gen::FracBox &box, double rcutoff, double row) {
+  return box.halfMin > rcutoff && row <= 9.0;
+}
+
+//! What a search came to. Listed: the rows. Refused: no search lists the frame,
+//! because of its box, the cutoff, an atom that is not in the cloud, or more
+//! pairs than a 32-bit offset counts. Unfinished: this one does not.
+enum class Outcome { Listed, Refused, Unfinished };
 
 //! The rows from the engine's own walk over a grid of cells one cutoff wide,
 //! as nneigh::orthoFullCsr describes them. One walk finds them where every edge
 //! holds two cells or more and no atom has more than 47 neighbours. Any other
-//! frame takes a second one, unless @a again is false: the walk then ends as
-//! soon as it meets such a frame or such an atom.
-Walk walked(const Cloud &yCloud, const std::vector<int> *subset, double rcutoff,
-            std::vector<int> &offsets, std::vector<int> &cols, bool half, bool branchy = false,
-            bool again = true);
+//! frame takes a second one, unless @a again is false: the walk is then left
+//! Unfinished as soon as it meets such a frame or such an atom.
+Outcome walked(const Cloud &yCloud, const std::vector<int> *subset,
+               double rcutoff, std::vector<int> &offsets,
+               std::vector<int> &cols, bool half, bool branchy = false,
+               bool again = true);
 
 //! The same rows from linkcell, or from no search at all where the cutoff takes
-//! every pair. False where linkcell refuses the frame, for a cutoff that is not
-//! finite, and for a subset that names an atom outside the cloud.
-bool searched(const Cloud &yCloud, const std::vector<int> *subset, double rcutoff,
-              std::vector<int> &offsets, std::vector<int> &cols, bool half);
+//! every pair. Unfinished for a cutoff that is not finite and for a frame that
+//! linkcell refuses. It also refuses too many pairs, but it counts them out to
+//! the far edge of the rounding band, so that is not the last word on them.
+Outcome searched(const Cloud &yCloud, const std::vector<int> *subset,
+                 double rcutoff, std::vector<int> &offsets,
+                 std::vector<int> &cols, bool half);
 
 } // namespace seams::rows

@@ -43,7 +43,7 @@ namespace {
 using seams::exact::CutoffTest;
 using seams::exact::Lattice;
 using seams::rows::Cloud;
-using seams::rows::Walk;
+using seams::rows::Outcome;
 
 constexpr int kMaxCells = 262144;
 
@@ -305,8 +305,8 @@ void raise(std::atomic<int> &most, int value) {
 // writes only its own row. The two sides may round the separation differently;
 // outside the band that cannot change the answer, and inside it CutoffTest
 // settles both from the same stored points. The longest row of all ranges goes
-// to longest. Unless the walk may be done `again` it ends in every range once
-// that no longer fits the slots.
+// to longest. Unless the walk may be done `again` it ends at the first row that
+// does not fit the slots, and in the other ranges after their column.
 template <bool Half>
 void pairedRows(const Grid &grid, const CutoffTest &test, int k0, int k1,
                 bool branchy, bool again, int *slotCount, int *stash,
@@ -325,7 +325,6 @@ void pairedRows(const Grid &grid, const CutoffTest &test, int k0, int k1,
     slotCount[s] = 0;
   }
   constexpr int kLast = kLongest;
-  int most = 0;
   for (int col = k0; col < k1; ++col) {
     const int cx = col / ncy;
     const int cy = col - cx * ncy;
@@ -437,17 +436,19 @@ void pairedRows(const Grid &grid, const CutoffTest &test, int k0, int k1,
           }
         }
         slotCount[i] = n;
-        most = n > most ? n : most;
+        if (!again && n > kLongest) {
+          raise(longest, n);
+          return;
+        }
       }
     }
-    if (!again &&
-        std::max(most, longest.load(std::memory_order_relaxed)) > kLongest) {
-      raise(longest, most);
+    if (!again && longest.load(std::memory_order_relaxed) > kLongest) {
       return;
     }
   }
-  // The cell above the last one of a column is its first, so a row can grow
-  // after its own turn.
+  // Read at the end, because the first cell of a column lies above its last
+  // one: a row can grow after its own turn.
+  int most = 0;
   for (int s = s0; s < s1; ++s) {
     most = slotCount[s] > most ? slotCount[s] : most;
   }
@@ -499,15 +500,14 @@ void cellRows(const Grid &grid, bool images, bool half, int from, int to,
 
 } // namespace
 
-Walk seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
-                         double rcutoff, std::vector<int> &offsets,
-                         std::vector<int> &cols, bool half, bool branchy,
-                         bool again) {
+Outcome seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
+                            double rcutoff, std::vector<int> &offsets,
+                            std::vector<int> &cols, bool half, bool branchy,
+                            bool again) {
   const int nop = yCloud.nop;
   const gen::FracBox box = gen::makeFracBox(yCloud);
-  if (nop < 0 || !(rcutoff > 0.0) || !box.ok ||
-      (!box.triclinic && yCloud.box.size() != 3)) {
-    return Walk::Refused;
+  if (!usable(yCloud, box, rcutoff)) {
+    return Outcome::Refused;
   }
   // The rows go by atom: neither the order of the names nor a name that comes
   // twice makes a difference.
@@ -521,21 +521,21 @@ Walk seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
       subset = &named;
     }
     if (!subset->empty() && (subset->front() < 0 || subset->back() >= nop)) {
-      return Walk::Refused;
+      return Outcome::Refused;
     }
   }
   const int listed = subset == nullptr ? nop : static_cast<int>(subset->size());
   if (listed == 0) {
     offsets.assign(static_cast<std::size_t>(nop) + 1, 0);
     cols.clear();
-    return Walk::Listed;
+    return Outcome::Listed;
   }
   // Every pair there is can be more than a 32-bit offset counts. No walk is
   // needed to tell when the cutoff takes them all.
   const std::int64_t pairs =
       std::int64_t{listed} * (listed - 1) / (half ? 2 : 1);
   if (pairs > std::numeric_limits<int>::max() && takesAll(box, rcutoff)) {
-    return Walk::Refused;
+    return Outcome::Refused;
   }
 
   const Lattice h = seams::exact::latticeOf(box);
@@ -593,11 +593,11 @@ Walk seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
   // once. One cell would list several images of the same atom.
   const bool paired = certain && *std::min_element(grid.n, grid.n + 3) >= 2;
   if (!paired && !again) {
-    return Walk::Unfinished;
+    return Outcome::Unfinished;
   }
   grid.setImages(h);
 
-  const seams::CallerOnly alone(seams::solo::cutoffCsr({yCloud, {}, listed}));
+  const seams::CallerOnly alone(seams::solo::cutoffWalk({yCloud, {}, listed}));
 #ifdef SEAMS_HAS_OPENMP
   omp_set_dynamic(0);
   const int maxThreads = std::max(1, omp_get_max_threads());
@@ -929,10 +929,10 @@ Walk seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
         }
       });
   if (!again && overlong()) {
-    return Walk::Unfinished;
+    return Outcome::Unfinished;
   }
   if (tooMany) {
-    return Walk::Refused;
+    return Outcome::Refused;
   }
   if (nnz > 0 && (!paired || overlong())) {
     const int rewalkParts = std::clamp(spread, 1, listed);
@@ -953,7 +953,7 @@ Walk seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
   spent.n = listed;
   spent.pairs = nnz;
   publishProfile();
-  return Walk::Listed;
+  return Outcome::Listed;
 }
 
 namespace nneigh {
@@ -964,8 +964,31 @@ bool orthoFullCsr(const Cloud &yCloud, const std::vector<int> *subset,
                   std::vector<std::vector<int>> * /*directRows*/,
                   const int * /*indexToID*/, bool * /*wroteRows*/,
                   bool branchy) {
-  return seams::rows::walked(yCloud, subset, rcutoff, offsets, cols, half,
-                             branchy) == Walk::Listed;
+  const auto walk = [&](bool again) {
+    return seams::rows::walked(yCloud, subset, rcutoff, offsets, cols, half,
+                               branchy, again);
+  };
+  // The quicker search goes first. The walk has the last word, because linkcell
+  // refuses some frames that have a list.
+  Outcome found = Outcome::Unfinished;
+  if (!branchy) {
+    const seams::solo::Atoms atoms{
+        yCloud,
+        {},
+        subset == nullptr ? yCloud.nop : static_cast<int>(subset->size())};
+    if (seams::solo::walkFirst(atoms, rcutoff)) {
+      found = walk(false);
+    }
+    if (found == Outcome::Unfinished) {
+      const seams::CallerOnly alone(seams::solo::cutoffList(atoms, rcutoff));
+      found =
+          seams::rows::searched(yCloud, subset, rcutoff, offsets, cols, half);
+    }
+  }
+  if (found == Outcome::Unfinished) {
+    found = walk(true);
+  }
+  return found == Outcome::Listed;
 }
 
 std::vector<std::vector<int>> idRowsFromCsr(

@@ -641,7 +641,7 @@ int seams_cutoff_csr(const double *xyz, int n, const double *box9, double cutoff
   }
   try {
     Cloud &frame = frameCell(n, box9);
-    const seams::FairWidth fair(false, seams::solo::cutoffCsr({frame}));
+    const seams::FairWidth fair(false, seams::solo::cutoffCsr({frame}, cutoff));
     const auto t0 = StageClock::now();
     const Cloud &cloud = frameCloud(xyz, frame);
     const auto t1 = StageClock::now();
@@ -738,8 +738,9 @@ int seams_diamond_cna(const double *xyz, int n, const double *box9, double cutof
                            (4.1887902047863905 * cutoff * cutoff * cutoff)
                      : 0.0;
     const bool crowded = shell > 12.0;
-    const seams::FairWidth fair(false, crowded ? seams::solo::nearest({cloud}, 4)
-                                               : seams::solo::cutoffCsr({cloud}));
+    const seams::FairWidth fair(
+        false, crowded ? seams::solo::nearest({cloud}, 4)
+                       : seams::solo::cutoffCsr({cloud}, cutoff));
     const bool listed =
         crowded ? nneigh::directedKNearestCsr(cloud, 4, cutoff, off, col)
                 : nneigh::orthoFullCsr(cloud, nullptr, cutoff, off, col, false);

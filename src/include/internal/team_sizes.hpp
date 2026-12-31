@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <cutoff_rows.hpp>
 #include <generic.hpp>
 #include <harmonic_arithmetic.hpp>
 #include <mol_sys.hpp>
@@ -75,11 +76,27 @@ inline bool cutoffList(const Atoms &atoms, double cutoff) {
   return found < most && 20.0 * found + atoms.pairs(found, cutoff) < work;
 }
 
-// CSR of a cutoff list (orthoFullCsr). One thread finds each pair once, a team
-// finds it from both ends. Tilted cells have a walk of their own.
-inline bool cutoffCsr(const Atoms &atoms) {
+// The same rows from the engine's own walk (seams::rows::walked). One thread
+// finds each pair once, a team finds it from both ends.
+inline bool cutoffWalk(const Atoms &atoms) {
   const int most = atoms.cloud.box.size() >= 6 ? 1024 : 2048;
   return atoms.upTo(most) < most;
+}
+
+// Whether the CSR of a cutoff list (nneigh::orthoFullCsr) starts with that
+// walk.
+inline bool walkFirst(const Atoms &atoms, double cutoff) {
+  const int found = atoms.upTo(atoms.cloud.nop);
+  return seams::rows::walkFirst(gen::makeFracBox(atoms.cloud), cutoff,
+                                atoms.pairs(found, cutoff) /
+                                    std::max(found, 1));
+}
+
+// That CSR, by the search it starts with. The size at which linkcell's rows
+// take a team lies below that of the walk.
+inline bool cutoffCsr(const Atoms &atoms, double cutoff) {
+  return cutoffWalk(atoms) &&
+         (walkFirst(atoms, cutoff) || cutoffList(atoms, cutoff));
 }
 
 // Filter of the candidates that a list with a skin keeps from frame to frame

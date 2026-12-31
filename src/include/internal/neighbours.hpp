@@ -500,16 +500,17 @@ void preferSerialCutoff(bool on);
 /// Full cutoff list as CSR of cloud indices. Orthorhombic, or a
 /// restricted triclinic cell stored as bound spans plus xy, xz, yz.
 ///
-/// Orthorhombic boxes (`box.size() == 3`) and restricted triclinic dump
-/// boxes (`box.size() >= 6`) both use the parallel cell sort. A null
-/// @a subset is every atom. `cols[offsets[i] .. offsets[i + 1]]` is
-/// sorted and has no self entry. A neighbour is kept when its nearest
-/// image is strictly within the cutoff. A pair whose computed distance is
-/// within rounding of the cutoff is decided exactly from the stored
-/// coordinates and the cell, so the pair set does not depend on the walker,
-/// the thread count, the box origin or the order of the atoms. @a half keeps
-/// the pair only on the lower cloud index. Scratch buffers stay allocated and
-/// are refilled on the next call.
+/// The engine's own walk over a grid of cells finds the short rows of an
+/// orthorhombic box (`box.size() == 3`) or a restricted triclinic dump box
+/// (`box.size() >= 6`), and linkcell the long ones. A null @a subset is every
+/// atom, and an index that it holds twice counts once.
+/// `cols[offsets[i] .. offsets[i + 1]]` is sorted and has no self entry. A
+/// neighbour is kept when its nearest image is strictly within the cutoff. A
+/// pair whose computed distance is within rounding of the cutoff is decided
+/// exactly from the stored coordinates and the cell, so the pair set does not
+/// depend on the search, the thread count, the box origin or the order of the
+/// atoms. @a half keeps the pair only on the lower cloud index. Scratch buffers
+/// stay allocated and are refilled on the next call.
 ///
 /// In a tilted cell the exact decision gives up when the cutoff reaches 65536
 /// or more rows of images, and for atoms more than about 2^200 edges apart.
@@ -519,6 +520,7 @@ void preferSerialCutoff(bool on);
 /// Returns false when the box or the cutoff is not usable, when @a subset
 /// holds an index that is not in the cloud, and when there are more pairs
 /// than a 32-bit offset counts. @a offsets and @a cols are then not a list.
+/// @a branchy leaves every list to the walk, one cell after the other.
 /// @a directRows, @a indexToID and @a wroteRows are not used.
 bool orthoFullCsr(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
