@@ -613,6 +613,47 @@ static void packed_dump_contract(seams_system *sys, const char *root) {
 #endif
 }
 
+/* Three frames of an XYZ file. The comment line of the first names columns in
+ * front of the place, and a tilted cell away from the origin. The second one has
+ * the place first and a straight cell. The third names no place, so no words of
+ * its lines are taken for one. */
+static void xyz_columns_contract(seams_system *sys, const char *root) {
+  static const double cells[2][9] = {{-1.0, 0.5, 0.0, 20.0, 18.0, 16.0, 4.0, -3.0, 2.0},
+                                     {0.0, 0.0, 0.0, 12.0, 11.0, 10.0, 0.0, 0.0, 0.0}};
+  static const double places[2][6] = {{1.0, 2.0, 3.0, 1.5, 2.5, 3.5},
+                                      {4.0, 5.0, 6.0, 4.5, 5.5, 6.5}};
+  const char *fn = "seams_system_read";
+  int frames = 1; /* that a build without chemfiles reads */
+  char path[4096];
+  snprintf(path, sizeof path, "%s/tests/fixtures/named_columns.xyz", root);
+#ifdef SEAMS_HAS_CHEMFILES
+  frames = 2;
+#endif
+  for (int frame = 1; frame <= frames; ++frame) {
+    double box[9] = {0};
+    double xyz[6] = {0};
+    expect(seams_system_read(sys, path, frame, -1), SEAMS_OK, fn, "named columns");
+    truth(seams_system_count(sys) == 2, fn, "the atoms of an XYZ file with named columns");
+    expect(seams_system_box(sys, box, 9), SEAMS_OK, "seams_system_box", "named columns");
+    truth(memcmp(box, cells[frame - 1], sizeof box) == 0, "seams_system_box",
+          "the comment line of an XYZ file names the cell");
+    expect(seams_system_positions(sys, xyz, 6), SEAMS_OK, "seams_system_positions",
+           "named columns");
+    truth(memcmp(xyz, places[frame - 1], sizeof xyz) == 0, "seams_system_positions",
+          "the comment line of an XYZ file names the columns of the place");
+  }
+#ifdef SEAMS_HAS_CHEMFILES
+  char wanted[4300];
+  snprintf(wanted, sizeof wanted,
+           "cannot read frame 3 of %s: XYZ Properties=\"species:S:1:velo:R:3\" names no column "
+           "pos:R:3.",
+           path);
+  expect(seams_system_read(sys, path, 3, -1), SEAMS_ERR_ARG, fn, "columns without a place");
+  truth(strcmp(seams_last_error_message(), wanted) == 0, fn, "the message has the list");
+  truth(seams_system_count(sys) == 2, fn, "a refused frame keeps the last one");
+#endif
+}
+
 /* Two waters in two frames, of which the first alone has a cell. The bond of the
  * first frame is no bond in the second, where no atom has a neighbour. Of the
  * waters the first is ice, and the hydrogens stand in for ions. */
@@ -693,6 +734,7 @@ static void read_contract(const char *root) {
   chemfiles_formats_contract(sys, root);
   oxygen_names_contract(sys, root);
   packed_dump_contract(sys, root);
+  xyz_columns_contract(sys, root);
   no_cell_contract(sys, root);
   seams_system_destroy(sys);
 }

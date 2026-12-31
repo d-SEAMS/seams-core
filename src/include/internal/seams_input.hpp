@@ -145,7 +145,14 @@ readLammpsTrj(std::string filename, int targetFrame,
     std::array<double, 3> coordLow = std::array<double, 3>{0, 0, 0},
     std::array<double, 3> coordHigh = std::array<double, 3>{0, 0, 0});
 
-//! Function for reading in atom coordinates from an XYZ file
+//! The first frame of an XYZ file. Its comment line can name the cell with
+//! Lattice= and Origin=, and the columns of the atom lines with Properties=.
+//! Without such a list an atom line is a name and a place. The types number the
+//! names in the order of their first appearance, and a name that is a number has
+//! type 1. A frame without a cell gets the extent of its atoms as its box.
+//! Throws a std::runtime_error for a file that is no XYZ file, for a lattice
+//! that is not a cell with a along x and b in the xy plane, and for a list of
+//! columns without a place.
 molSys::PointCloud<molSys::Point<double>, double> readXYZ(std::string filename);
 
 //! Reads bonds into a vector of vectors from a file with a specific format
@@ -175,7 +182,8 @@ struct ChemfilesLoadOptions {
 //! every atom, and one without elements goes by the types, 2 and then 1. The
 //! types of a LAMMPS dump or data file are free numbers, so its atoms go by
 //! their names and then by these types, as readDefaultOxygen does. selection is
-//! a chemfiles selection; it is applied before the type filter.
+//! a chemfiles selection; it is applied to the frame as the file has it, before
+//! the type filter.
 struct ChemfilesRead {
   int frame = 1;
   int typeFilter = -1;
@@ -189,6 +197,11 @@ struct ChemfilesRead {
 //! several types throws a std::runtime_error, and so does one of a compressed
 //! LAMMPS dump (run.lammpstrj.gz) with a tilted cell: chemfiles takes the bound
 //! spans for the edges of such a cell, and only the text of a dump can tell them.
+//! A step of an XYZ file has the cell and the columns that its comment line
+//! names, as in readXYZ, and throws when they cannot be followed. A step of any
+//! other file can keep its cell turned against the axes, as in a DCD file of
+//! CHARMM. The cell is turned to have a along x and b in the xy plane, and the
+//! atoms with it.
 molSys::PointCloud<molSys::Point<double>, double>
 readChemfiles(std::string filename,
               molSys::PointCloud<molSys::Point<double>, double> &yCloud,
@@ -233,7 +246,10 @@ bool forEachChemfilesFrame(
 //! CLI: negative keeps every atom, positive keeps one species, zero
 //! guesses oxygen (readDefaultOxygen for a LAMMPS dump). A CON frame that is
 //! not in the file, or that cannot be read, throws std::runtime_error with the
-//! reason, and so does a frame of a compressed LAMMPS dump with a tilted cell.
+//! reason, and so do a frame of a compressed LAMMPS dump with a tilted cell and
+//! an XYZ frame whose comment line names a lattice or columns that cannot be
+//! followed. The cell has a along x and b in the xy plane: where a file keeps it
+//! otherwise, the cell and the atoms are turned there.
 molSys::PointCloud<molSys::Point<double>, double>
 openFrame(const std::string &filename, int frame, int typeI,
           const std::string &selection = {},

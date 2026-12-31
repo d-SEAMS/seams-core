@@ -70,6 +70,7 @@ ydslib_sources = files(
   'topo_two_dim.cpp',
   'trajectory.cpp',
   'exception_typeinfo.cpp',
+  'xyz_text.cpp',
 )
 
 # backward-cpp's crash handler symbolizes with backtrace_symbols, which
@@ -290,7 +291,8 @@ install_subdir(
                   'exact_sum.hpp', 'exact_predicate.hpp', 'cutoff_frame.hpp',
                   'cell_walk.hpp', 'file_stamp.hpp', 'kept_files.hpp',
                   'oxygen_names.hpp', 'result_file.hpp', 'hydrogen_owner.hpp',
-                  'cell_axis.hpp'],
+                  'cell_axis.hpp', 'descriptor.hpp', 'xyz_text.hpp',
+                  'turned_cell.hpp'],
   install_dir: get_option('includedir') / 'seams',
   strip_directory: true)
 

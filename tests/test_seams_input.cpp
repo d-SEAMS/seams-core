@@ -3878,3 +3878,89 @@ TEST_CASE("a second xyz frame is past the one native frame", "[seams_input]") {
   REQUIRE_THROWS_AS(sinp::openFrame(path.string(), 2, -1), std::runtime_error);
   fs::remove(path);
 }
+
+namespace {
+
+Cloud xyzOf(const std::string &text) {
+  const auto path = dseams_test::freshFile("columns.xyz").string();
+  std::ofstream(path, std::ios::binary) << text;
+  return sinp::readXYZ(path);
+}
+
+} // namespace
+
+TEST_CASE("readXYZ takes name and place from the columns of the comment", "[seams_input]") {
+  const Cloud usual = xyzOf("3\nProperties=species:S:1:pos:R:3\nO 1 2 3\nH 4.5 5 6\nO 7 8 9\n");
+  REQUIRE(usual.nop == 3);
+  REQUIRE(usual.pts[1].x == 4.5);
+  REQUIRE(usual.pts[1].type == 2);
+  REQUIRE(usual.pts[2].type == 1);
+  for (const char *text : {
+           "3\nProperties=species:S:1:id:I:1:pos:R:3\nO 7 1 2 3\nH 8 4.5 5 6\nO 9 7 8 9\n",
+           "3\nProperties=species:S:1:forces:R:3:pos:R:3\nO 0 0 0 1 2 3\nH 0 0 0 4.5 5 6\n"
+           "O 0 0 0 7 8 9\n",
+           "3\nProperties=\"id:I:1:species:S:1:pos:R:3\"\n7 O 1 2 3\n8 H 4.5 5 6\n9 O 7 8 9\n",
+           "3\nProperties=pos:R:3:species:S:1\n1 2 3 O\n4.5 5 6 H\n7 8 9 O\n",
+           "3\nProperties=id:I:1:name:S:1:tag:I:1:pos:R:3\n7 O 0 1 2 3\n8 H 0 4.5 5 6\n"
+           "9 O 0 7 8 9\n",
+       }) {
+    INFO(text);
+    CHECK(sameCloud(xyzOf(text), usual));
+  }
+  // A number that counts the atoms names no element, and neither does nothing.
+  for (const char *text : {"2\nProperties=id:I:1:pos:R:3\n7 1 2 3\n8 4 5 6\n",
+                           "2\nProperties=pos:R:3\n1 2 3\n4 5 6\n"}) {
+    INFO(text);
+    const Cloud cloud = xyzOf(text);
+    REQUIRE(cloud.nop == 2);
+    CHECK((cloud.pts[0].type == 1 && cloud.pts[1].type == 1));
+    CHECK((cloud.pts[1].x == 4.0 && cloud.pts[1].y == 5.0 && cloud.pts[1].z == 6.0));
+  }
+  CHECK_THROWS_WITH(xyzOf("1\nProperties=species:S:1:velo:R:3\nO 1 2 3\n"),
+                    "XYZ Properties=\"species:S:1:velo:R:3\" names no column pos:R:3.");
+  CHECK_THROWS_WITH(xyzOf("1\nProperties=species:S:1:pos\nO 1 2 3\n"),
+                    "XYZ Properties=\"species:S:1:pos\" is not a list of name:type:count.");
+}
+
+TEST_CASE("readXYZ takes the cell of the comment with its corner", "[seams_input]") {
+  const Cloud straight = xyzOf("1\nOrigin=\"-1 2 0.5\" Lattice = '20 0 0 0 18 0 0 0 16'\nO 1 2 3\n");
+  CHECK(straight.box == std::vector<double>{20.0, 18.0, 16.0});
+  CHECK(straight.boxLow == std::vector<double>{-1.0, 2.0, 0.5});
+  const Cloud tilted = xyzOf("1\nLattice=\"20 0 0 4 18 0 0 0 16\" origin=\"-1 2 0.5\"\nO 1 2 3\n");
+  CHECK(tilted.box == std::vector<double>{24.0, 18.0, 16.0, 4.0, 0.0, 0.0});
+  CHECK(tilted.boxLow == std::vector<double>{-1.0, 2.0, 0.5});
+  CHECK(tilted.boxEdges == std::vector<double>{20.0, 18.0, -1.0, 2.0});
+  // Nine zeros are how some programs write a frame without a cell.
+  const std::string atoms = "O 1 2 3\nO 4 6 8\n";
+  CHECK(sameCloud(xyzOf("2\nLattice=\"0 0 0 0 0 0 0 0 0\"\n" + atoms), xyzOf("2\n\n" + atoms)));
+}
+
+TEST_CASE("readXYZ reads whole numbers", "[seams_input]") {
+  const Cloud cloud =
+      xyzOf("1\nLattice=\"2.0D+01 0 0 0 1.8d1 0 0 0 +16\"\nO 1.0D+01 -2.5d-1 +3\n");
+  CHECK(cloud.box == std::vector<double>{20.0, 18.0, 16.0});
+  REQUIRE(cloud.nop == 1);
+  CHECK((cloud.pts[0].x == 10.0 && cloud.pts[0].y == -0.25 && cloud.pts[0].z == 3.0));
+  CHECK_THROWS_WITH(xyzOf("1\n\nO 1.5abc 0 0\n"), "XYZ coordinate is not a number.");
+}
+
+TEST_CASE("readXYZ ends a frame at a line without a whole place", "[seams_input]") {
+  // The atoms behind it belong to the next frame.
+  CHECK_THROWS_WITH(xyzOf("2\n\nO 0 0 0\nO 1\n2\n\nO 5 5 5\nO 6 6 6\n"),
+                    "XYZ frame is truncated: expected 2 atoms, read 1.");
+  CHECK_THROWS_WITH(xyzOf("2\nProperties=species:S:1:pos:R:3\nO 0 0 0\n1 1 1\nO 2 2 2\n"),
+                    "XYZ frame is truncated: expected 2 atoms, read 1.");
+}
+
+TEST_CASE("readXYZ passes over a box of three lines", "[seams_input]") {
+  const auto boxed = xyzOf("2\n20\n30\n40\nO 1 2 3\nH 4 5 6\n");
+  REQUIRE(boxed.nop == 2);
+  CHECK(boxed.pts[0].z == 3.0);
+  CHECK(boxed.pts[1].x == 4.0);
+  CHECK(boxed.pts[1].type == 2);
+  // A third line of one number and one behind another comment are no box.
+  CHECK_THROWS_WITH(xyzOf("1\n20\n30\n40\n1\nO 5 5 5\n"),
+                    "XYZ frame is truncated: expected 1 atoms, read 0.");
+  CHECK_THROWS_WITH(xyzOf("1\nstep 1\n1\n\nO 5 5 5\n"),
+                    "XYZ frame is truncated: expected 1 atoms, read 0.");
+}

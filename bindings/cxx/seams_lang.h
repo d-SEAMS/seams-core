@@ -96,7 +96,9 @@ int seams_path_nframes(const char *path);
 
 /* LANG_READ_BEGIN */
 /** Null when path is null or the file cannot be read.
- * seams_lang_last_error() then names the reason. @ingroup lang_frame */
+ * seams_lang_last_error() then names the reason. The edge a of the cell lies
+ * along x, and b in the xy plane. A frame that the file keeps turned against
+ * the axes is turned as a whole, the cell and the atoms. @ingroup lang_frame */
 seams_frame *seams_frame_read(const char *path, int frame, int type_filter);
 /** Read with chemfiles name filters and type assignments. options may be
  * null, which is identical to seams_frame_read. @ingroup lang_frame */

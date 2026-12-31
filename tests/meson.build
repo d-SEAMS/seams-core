@@ -62,6 +62,7 @@ test_sources = {
   'topo_two_dim': 'test_topo_two_dim.cpp',
   'seams_input': 'test_seams_input.cpp',
   'kept_files': 'test_kept_files.cpp',
+  'xyz_text': 'test_xyz_text.cpp',
   'seams_output': 'test_seams_output.cpp',
   'unwritten_results': 'test_unwritten_results.cpp',
   'bulkTUM': 'test_bulkTUM.cpp',
