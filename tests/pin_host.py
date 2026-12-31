@@ -225,6 +225,13 @@ xyz = np.ascontiguousarray(xyz, np.float64)
 box = np.array([0,0,0,side,side,side,0,0,0], np.float64)
 n = len(xyz)
 lib = ctypes.CDLL(os.environ["SEAMS_LIB"])
+# When libomp starts, it ties the calling thread to every cpu of its mask in
+# turn to read the topology. A sample taken then shows cpus that no call chose,
+# so the runtime starts before the first sample.
+try:
+    lib.omp_get_max_threads()
+except AttributeError:
+    pass
 dp = ctypes.POINTER(ctypes.c_double)
 ip = ctypes.POINTER(ctypes.c_int)
 off = np.empty(n+1, np.int32)
@@ -233,18 +240,21 @@ count = ctypes.c_int()
 lib.seams_cutoff_csr.argtypes = [dp, ctypes.c_int, dp, ctypes.c_double, ip, ip, ctypes.c_int, ip]
 seen = []
 stop = False
+# The cpus that each thread may run on, by thread number.
+def allowed():
+    cpus = {}
+    for tid in os.listdir("/proc/self/task"):
+        try:
+            text=open(f"/proc/self/task/{tid}/status").read()
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if line.startswith("Cpus_allowed_list:"):
+                cpus[int(tid)] = line.split(":",1)[1].strip()
+    return cpus
 def sample():
     while not stop:
-        cpus=set()
-        for tid in os.listdir("/proc/self/task"):
-            try:
-                text=open(f"/proc/self/task/{tid}/status").read()
-            except OSError:
-                continue
-            for line in text.splitlines():
-                if line.startswith("Cpus_allowed_list:"):
-                    cpus.add(line.split(":",1)[1].strip())
-        seen.append(tuple(sorted(cpus)))
+        seen.append(tuple(sorted(set(allowed().values()))))
         time.sleep(0.00005)
 def call():
     rc = lib.seams_cutoff_csr(xyz.ctypes.data_as(dp), n, box.ctypes.data_as(dp), 3.5,
@@ -259,20 +269,31 @@ if gate:
     deadline = time.time() + 30
     while time.time() < deadline and len(os.listdir(gate)) < need:
         time.sleep(0.01)
-threading.Thread(target=sample, daemon=True).start()
+sampler = threading.Thread(target=sample, daemon=True)
+sampler.start()
 time.sleep(0.02)
 seen.clear()
 end = time.time() + float(os.environ.get("SEAMS_RUN_S", "0.3"))
 while time.time() < end:
     call()
+# The search for nearest neighbours runs on the pool of linkcell, whose workers
+# stay afterwards. Each of them may run on every cpu of the places, where a thread
+# of OpenMP has one place of one cpu.
+if os.environ.get("SEAMS_TEST_POOL"):
+    lib.seams_chill_plus_graph.argtypes = [
+        dp, ctypes.c_int, dp, ctypes.c_double, ctypes.c_char_p, ip]
+    labels = np.empty(n, np.int32)
+    rc = lib.seams_chill_plus_graph(xyz.ctypes.data_as(dp), n, box.ctypes.data_as(dp), 3.5,
+        b"mutual", labels.ctypes.data_as(ip))
+    if rc != 0:
+        raise SystemExit(f"rc {rc}")
+    workers = [cpus for tid, cpus in allowed().items()
+               if tid not in (os.getpid(), sampler.native_id) and ("," in cpus or "-" in cpus)]
+    if len(workers) < 2:
+        raise SystemExit(f"the pool of linkcell did not start: {allowed()}")
 stop = True
 time.sleep(0.02)
-after=set()
-for tid in os.listdir("/proc/self/task"):
-    text=open(f"/proc/self/task/{tid}/status").read()
-    for line in text.splitlines():
-        if line.startswith("Cpus_allowed_list:"):
-            after.add(line.split(":",1)[1].strip())
+after = set(allowed().values())
 """
 
 _WORKER_TAIL = r"""
@@ -619,14 +640,6 @@ def main() -> int:
     if not LIB.is_file():
         raise SystemExit(f"library missing: {LIB}")
     ncpu = len(mask_cpus())
-    # On the four-cpu CI runners three placement checks fail that a 32-cpu
-    # workstation, idle, loaded or confined to four cpus, never reproduced:
-    # four processes meeting on one cpu, and a thread outside
-    # GOMP_CPU_AFFINITY. Until the cause is found the placement checks run
-    # with eight cpus or more; the self-test above runs everywhere.
-    if ncpu < 8:
-        print(f"placement checks not run: {ncpu} cpus in the mask", flush=True)
-        return 77
     if not links_openmp():
         return serial_contract()
     base = child_env()
@@ -690,17 +703,20 @@ def main() -> int:
             for proc in hidden:
                 proc.wait()
 
-    # Two threads on an eight-cpu mask stay unpinned.
-    # The command name seams-pin-lone keeps other python processes out.
+    # Two threads on a mask of more cpus stay unpinned. On two cpus they fill the
+    # mask, and a team that fills its mask is placed.
+    # The command name seams-pin-lone keeps other python processes out. Foreign
+    # load leaves a team unplaced too, so the private process list hides it from
+    # this check and from the others that expect no placement.
     controlled = mask_cpus()[:8]
     spec = cpu_spec(controlled)
     lone = child_env(OMP_NUM_THREADS="2", SEAMS_PIN_COMM="seams-pin-lone")
-    singles, after, team, _cpus = one(lone, ["taskset", "-c", spec])
+    singles, after, team, _cpus = one(lone, private_proc() + ["taskset", "-c", spec])
     print(
         f"2 threads mask={spec} singles={sorted(singles)} team={team} "
         f"after={sorted(after)}",
         flush=True)
-    if team >= 2:
+    if team >= 2 and len(controlled) > 2:
         raise SystemExit(f"pinned a team narrower than the mask: {singles}")
     want = set(controlled)
     if not after or any(listed_cpus({item}) != want for item in after):
@@ -708,39 +724,31 @@ def main() -> int:
 
     two = concurrent(2)
     assert_disjoint(two, "2 processes")
-    # On the four-cpu CI runners two of four processes met on one cpu with
-    # no sibling leaving, which a 32-cpu workstation never reproduced; the
-    # cause is not found. The group checks run with eight cpus or more.
-    if ncpu >= 8:
-        # Four processes on four cpus take one cpu each. A smaller mask cannot
-        # give four processes disjoint cpus, so the same check uses one
-        # process per cpu there.
-        group = 4 if ncpu >= 4 else ncpu
-        if group < 2:
-            raise SystemExit(f"mask has {ncpu} cpus")
-        pinned = concurrent(group)
-        print(f"{group} processes on {ncpu} cpus", flush=True)
-        assert_disjoint(pinned, f"{group} processes")
+    # Four processes on four cpus take one cpu each. A smaller mask cannot give
+    # four processes disjoint cpus, so the same check uses one process per cpu
+    # there.
+    group = min(4, ncpu)
+    pinned = concurrent(group)
+    print(f"{group} processes on {ncpu} cpus", flush=True)
+    assert_disjoint(pinned, f"{group} processes")
 
-        # The same group beside a copy of the interpreter that is not their
-        # sibling and runs about half the time. Its comings and goings must
-        # not shift the siblings' slices onto each other.
-        flapper = part_time_copy()
-        try:
-            beside = concurrent(group)
-        finally:
-            stop_copy(flapper)
-        print(f"{group} processes beside a part-time copy", flush=True)
-        assert_disjoint(beside, f"{group} processes beside a part-time copy")
+    # The same group beside a copy of the interpreter that is not their sibling
+    # and runs about half the time. Its comings and goings must not shift the
+    # siblings' slices onto each other.
+    flapper = part_time_copy()
+    try:
+        beside = concurrent(group)
+    finally:
+        stop_copy(flapper)
+    print(f"{group} processes beside a part-time copy", flush=True)
+    assert_disjoint(beside, f"{group} processes beside a part-time copy")
 
-        # One process of the group finishes first while the others still run.
-        # The others keep the slices they were given; a finished sibling's cpu
-        # is not handed to one of them while another still uses its own.
-        staggered = concurrent(group, ["0.1"] + ["0.6"] * (group - 1))
-        print(f"{group} processes, one finishing first", flush=True)
-        assert_disjoint(staggered, f"{group} processes, one finishing first")
-    else:
-        print(f"4 processes: not run, {ncpu} cpus in the mask", flush=True)
+    # One process of the group finishes first while the others still run. The
+    # others keep the slices they were given; a finished sibling's cpu is not
+    # handed to one of them while another still uses its own.
+    staggered = concurrent(group, ["0.1"] + ["0.6"] * (group - 1))
+    print(f"{group} processes, one finishing first", flush=True)
+    assert_disjoint(staggered, f"{group} processes, one finishing first")
 
     # Narrower process mask. The requested threads must stay inside it.
     # The same private command name keeps other python processes out.
@@ -754,10 +762,14 @@ def main() -> int:
     if team < 2 or not seen or not seen <= set(narrow):
         raise SystemExit(f"left the taskset mask: {seen}")
 
-    # A private process list hides the busy processes beside the check.
+    # A private process list hides the busy processes beside the check. A mask
+    # that spans the machine counts them all the same, so on a machine of two
+    # cpus none are started. Without a private list the library counts those that
+    # run on the cpus of the mask, so each of them needs a cpu beside the mask.
+    load = 3 if private_proc() else min(3, len(host) - len(narrow))
     busy = []
     try:
-        for _k in range(3):
+        for _k in range(load if len(narrow) < online else 0):
             busy.append(subprocess.Popen(
                 [sys.executable, "-c", "while True:\n    pass"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
@@ -848,48 +860,50 @@ def main() -> int:
     # SEAMS_PIN=0 records the placement of that runtime alone.
     runtime = child_env(KMP_AFFINITY="scatter", SEAMS_PIN="0")
     runtime["SEAMS_ROOT"] = str(ROOT)
-    runtime_singles, runtime_after, runtime_team, _runtime_cpus = one(runtime)
+    runtime_singles, runtime_after, runtime_team, _runtime_cpus = one(runtime, private_proc())
     print(
         f"KMP_AFFINITY runtime team={runtime_team} after={sorted(runtime_after)}",
         flush=True)
     kmp = child_env(KMP_AFFINITY="scatter")
     kmp["SEAMS_ROOT"] = str(ROOT)
-    _singles, after, team, _cpus = one(kmp)
+    _singles, after, team, _cpus = one(kmp, private_proc())
     print(f"KMP_AFFINITY team={team} after={sorted(after)}", flush=True)
     if team > runtime_team or after != runtime_after:
         raise SystemExit(
             f"pinned despite KMP_AFFINITY: {_singles} runtime={runtime_singles}")
 
-    # libomp also parks a helper on one cpu outside the places.
-    # That cpu changes between runs, and SEAMS_PIN=0 shows it too.
-    # The team and the masks after the call are the placement.
+    # The runtime has started before the first sample, so a single-cpu mask in
+    # any sample is where that thread was put. All of them stay in the places,
+    # and so do the workers of linkcell's pool. Beside foreign load a search runs on
+    # fewer threads, down to the calling one; SEAMS_FAIR_WIDTH=0 keeps the pool.
+    pool = {"SEAMS_TEST_POOL": "1", "SEAMS_FAIR_WIDTH": "0"}
     pair = place_pair(mask_cpus(), False)
-    places = child_env(OMP_PROC_BIND="close", OMP_PLACES=cpu_spec(pair))
+    places = child_env(OMP_PROC_BIND="close", OMP_PLACES=cpu_spec(pair), **pool)
     places["SEAMS_ROOT"] = str(ROOT)
-    singles, after, _team, _seen = one(places)
+    _singles, after, _team, seen = one(places)
     print(
-        f"OMP_PLACES {cpu_spec(pair)} team={sorted(singles)} "
+        f"OMP_PLACES {cpu_spec(pair)} cpus={sorted(seen)} "
         f"after={sorted(after)}",
         flush=True)
-    if singles - set(pair) or any(listed_cpus({item}) - set(pair) for item in after):
+    if seen - set(pair) or any(listed_cpus({item}) - set(pair) for item in after):
         raise SystemExit(
-            f"left OMP_PLACES: team={sorted(singles)} after={sorted(after)}")
+            f"left OMP_PLACES: cpus={sorted(seen)} after={sorted(after)}")
 
     odd = place_pair(mask_cpus(), True)
-    gomp = child_env(GOMP_CPU_AFFINITY=cpu_spec(odd))
+    gomp = child_env(GOMP_CPU_AFFINITY=cpu_spec(odd), **pool)
     gomp["SEAMS_ROOT"] = str(ROOT)
-    singles, after, _team, _seen = one(gomp)
+    _singles, after, _team, seen = one(gomp)
     print(
-        f"GOMP_CPU_AFFINITY {cpu_spec(odd)} team={sorted(singles)} "
+        f"GOMP_CPU_AFFINITY {cpu_spec(odd)} cpus={sorted(seen)} "
         f"after={sorted(after)}",
         flush=True)
-    if singles - set(odd) or any(listed_cpus({item}) - set(odd) for item in after):
+    if seen - set(odd) or any(listed_cpus({item}) - set(odd) for item in after):
         raise SystemExit(
-            f"left GOMP_CPU_AFFINITY: team={sorted(singles)} after={sorted(after)}")
+            f"left GOMP_CPU_AFFINITY: cpus={sorted(seen)} after={sorted(after)}")
 
     off = child_env(SEAMS_PIN="0")
     off["SEAMS_ROOT"] = str(ROOT)
-    _singles, after, team, _cpus = one(off)
+    _singles, after, team, _cpus = one(off, private_proc())
     print(f"SEAMS_PIN=0 team={team} after={sorted(after)}", flush=True)
     if team >= 2:
         raise SystemExit(f"SEAMS_PIN=0 still pinned: {_singles}")
@@ -948,10 +962,9 @@ def mpi_check() -> None:
         (path / "pin_mpi.c").write_text(src)
         exe = path / "pin_mpi"
         # mpicc calls gcc by its real path, so a cc wrapper on PATH never
-        # sees it. mpirun and mpicc stay unmapped. Linking this file with
-        # the sanitizer makes Open MPI's memory patcher hit an illegal
-        # instruction inside ASan's mprotect, so the helper stays plain
-        # and the runtime is exported only to the ranks.
+        # sees it. mpirun and mpicc stay unmapped. The helper itself is not
+        # linked with the sanitizer; its runtime is exported to the ranks
+        # alone.
         compile_env = os.environ.copy()
         compile_env.pop("LD_PRELOAD", None)
         cmd = ["mpicc", "-O2", str(path / "pin_mpi.c"), "-o", str(exe), "-ldl"]
@@ -963,16 +976,29 @@ def mpi_check() -> None:
         env = child_env()
         env.pop("LD_PRELOAD", None)
         env["SEAMS_ROOT"] = str(ROOT)
+        # Both ranks run on this host. Inside a Slurm job mpirun counts one slot
+        # for each task of the job and refuses two ranks in a job of one task.
+        for key in [key for key in env if key.startswith("SLURM_")]:
+            del env[key]
         forward: list[str] = []
         preload = os.environ.get("ASAN_TEST_PRELOAD", "")
         if preload:
-            # The patcher rewrites bytes with mprotect. ASan rejects that
-            # call and the rank dies before seams_cutoff_csr. The component
-            # is unused here. Leak checks stay off for these two ranks:
-            # Open MPI and PMIx hold allocations until the process exits,
-            # and those frames are not added to the suite suppression list.
-            # Every other test still runs LeakSanitizer.
+            # In the sanitizer's runtime mmap, munmap and mprotect are jumps
+            # of five bytes that stand side by side. The memory hooks of Open
+            # MPI and of libfabric write thirteen bytes over the start of
+            # mmap. That destroys the two after it, and the next mprotect of
+            # the rank is an illegal instruction. Whether libfabric sets its
+            # hooks depends on the network adapter of the host, so the ranks
+            # would end on some hosts and run on others. Both ranks are on
+            # this host and shared memory is all they need, so no network
+            # library starts.
             env["OMPI_MCA_memory"] = "^patcher"
+            env["OMPI_MCA_pml"] = "ob1"
+            env["OMPI_MCA_btl"] = "self,sm"
+            # Leak checks stay off for these two ranks: Open MPI and PMIx hold
+            # allocations until the process exits, and those frames are not
+            # added to the suite suppression list. Every other test still
+            # runs LeakSanitizer.
             forward = [
                 "-x", "LD_PRELOAD=" + preload,
                 "-x", "LSAN_OPTIONS=detect_leaks=0",
