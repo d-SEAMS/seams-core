@@ -221,9 +221,9 @@ struct VoronoiPacked {
  *  the nearest one cuts the cell, and the new vertices are looked up in turn.
  *  The cell is certified when no image is nearer to any of its vertices than i.
  *
- *  Throws std::invalid_argument for a site too many periods away from the box
- *  and for a box so thin that the search about a vertex meets more than 2^24
- *  periods of it.
+ *  Throws std::invalid_argument for a coordinate that is not finite, for a site
+ *  too many periods away from the box, and for a box so thin that the search
+ *  about a vertex meets more than 2^24 periods of it.
  */
 [[nodiscard]] std::vector<VoronoiWeights> voronoiFacetWeights(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,

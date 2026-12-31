@@ -460,6 +460,27 @@ TEST_CASE("A search that cannot give the cells says so", "[voronoi]") {
       }
     }
   }
+  SECTION("a coordinate that is not finite") {
+    // The first box is filled and the second one half empty.
+    for (Frame frame :
+         {randomFrame({12.0, 13.0, 14.0}, 200, 0.0, 84),
+          randomFrame({12.0, 13.0, 50.0}, 200, 0.0, 85, 0.2, 0.6)}) {
+      REQUIRE(ordinaryCells(frame).complete);
+      for (const double missing : {std::numeric_limits<double>::quiet_NaN(),
+                                   std::numeric_limits<double>::infinity(),
+                                   -std::numeric_limits<double>::infinity()}) {
+        CAPTURE(frame.box.lz, missing);
+        frame.sites[100][1] = missing;
+        const auto cloud = cloudOf(frame);
+        REQUIRE_THROWS_AS(chill::voronoiPacked(cloud, 0.0),
+                          std::invalid_argument);
+        REQUIRE_THROWS_AS(chill::voronoiCells(cloud, 0.0),
+                          std::invalid_argument);
+        REQUIRE_THROWS_AS(chill::voronoiFacetWeights(cloud, 0.0),
+                          std::invalid_argument);
+      }
+    }
+  }
   SECTION("a box too thin for the cells of two sites") {
     const Box thin{1.0, 1.0, 1e5};
     REQUIRE_THROWS_AS(ordinaryCells(randomFrame(thin, 2, 0.0, 82)),

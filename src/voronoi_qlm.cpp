@@ -2849,6 +2849,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   Vec3 low{xyz[0], xyz[1], xyz[2]};
   Vec3 high = low;
   for (std::size_t i = 0; i < xyz.size(); ++i) {
+    if (!std::isfinite(xyz[i])) {
+      throw std::invalid_argument("a coordinate is not finite");
+    }
     maxCoordinate = std::max(maxCoordinate, std::abs(xyz[i]));
     low[i % 3] = std::min(low[i % 3], xyz[i]);
     high[i % 3] = std::max(high[i % 3], xyz[i]);
