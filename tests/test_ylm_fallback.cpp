@@ -40,9 +40,8 @@ struct ScalarOnly {
   ScalarOnly &operator=(const ScalarOnly &) = delete;
 };
 
-Cloud iceIc(int cells) {
+Cloud iceIc(int cells, double bond = 2.75) {
   Cloud cloud;
-  const double bond = 2.75;
   const double lattice = 4.0 * bond / std::sqrt(3.0);
   const double side = cells * lattice;
   cloud.box = {side, side, side};
@@ -344,6 +343,29 @@ TEST_CASE("ice labels match on the generic shell path", "[symmetry][avx2]") {
     }
     REQUIRE(kernel == generic);
   }
+}
+
+TEST_CASE("ice labels match where the bonds have the length of a gate", "[symmetry][avx2]") {
+  // The gate takes four bonds between 2.30 A and 3.35 A. At these lengths the
+  // last bit of a squared bond decides.
+  int mixed = 0;
+  for (double gate : {2.30, 3.35}) {
+    for (int step = -16; step <= 16; step++) {
+      const Cloud cloud = iceIc(3, gate * (1.0 + step * 0x1p-52));
+      std::vector<int> kernel;
+      std::vector<int> generic;
+      symm::classifyIceCloud(cloud, kernel, false);
+      {
+        ScalarOnly off;
+        symm::classifyIceCloud(cloud, generic, false);
+      }
+      CAPTURE(gate, step);
+      REQUIRE(kernel == generic);
+      mixed += *std::min_element(generic.begin(), generic.end()) !=
+               *std::max_element(generic.begin(), generic.end());
+    }
+  }
+  REQUIRE(mixed > 0);
 }
 
 TEST_CASE("diamond signatures match on the generic shell path", "[symmetry][avx2]") {

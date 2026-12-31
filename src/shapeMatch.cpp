@@ -15,6 +15,7 @@
 #include <ira_sofi.hpp>
 #include <generic.hpp>
 #include <shapeMatch.hpp>
+#include <vec3.hpp>
 
 namespace {
 
@@ -28,10 +29,11 @@ double basalStackHeight(
     return 0.0;
   }
   const int origin = basal1[0];
+  const gen::FracBox box = gen::makeFracBox(yCloud);
   auto centroid = [&](const std::vector<int> &ring) {
     std::array<double, 3> c{0.0, 0.0, 0.0};
     for (int idx : ring) {
-      const auto d = gen::relDist(yCloud, origin, idx);
+      const auto d = gen::relDist(box, yCloud, origin, idx);
       c[0] += d[0];
       c[1] += d[1];
       c[2] += d[2];
@@ -42,14 +44,13 @@ double basalStackHeight(
     c[2] /= n;
     return c;
   };
-  const auto u = gen::relDist(yCloud, origin, basal1[1]);
-  double nx = 0.0, ny = 0.0, nz = 0.0, nlen = 0.0;
+  const auto u = gen::relDist(box, yCloud, origin, basal1[1]);
+  std::array<double, 3> normal{0.0, 0.0, 0.0};
+  double nlen = 0.0;
   for (std::size_t k = 2; k < basal1.size(); ++k) {
-    const auto v = gen::relDist(yCloud, origin, basal1[k]);
-    nx = u[1] * v[2] - u[2] * v[1];
-    ny = u[2] * v[0] - u[0] * v[2];
-    nz = u[0] * v[1] - u[1] * v[0];
-    nlen = std::sqrt(nx * nx + ny * ny + nz * nz);
+    const auto v = gen::relDist(box, yCloud, origin, basal1[k]);
+    normal = seams::vec3::cross(u, v);
+    nlen = seams::vec3::norm(normal);
     if (nlen > 1e-12) {
       break;
     }
@@ -59,10 +60,8 @@ double basalStackHeight(
   }
   const auto c1 = centroid(basal1);
   const auto c2 = centroid(basal2);
-  const double dx = c2[0] - c1[0];
-  const double dy = c2[1] - c1[1];
-  const double dz = c2[2] - c1[2];
-  return std::fabs(dx * nx + dy * ny + dz * nz) / nlen;
+  const std::array<double, 3> rise = {c2[0] - c1[0], c2[1] - c1[1], c2[2] - c1[2]};
+  return std::fabs(seams::vec3::dot(rise, normal)) / nlen;
 }
 
 } // namespace

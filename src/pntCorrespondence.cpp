@@ -15,6 +15,7 @@
 #include <pntCorrespondence.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
+#include <rgsafemath.hpp>
 #include <utility>
 
 /**
@@ -42,8 +43,9 @@ Eigen::MatrixXd pntToPnt::getPointSetRefRing(int n, int axialDim) {
 
   // Loop through every particle
   for (int i = 0; i < n; i++) {
-    pointSet(i, dims[0]) = cos((2.0 * gen::pi * i) / n); // x
-    pointSet(i, dims[1]) = sin((2.0 * gen::pi * i) / n); // y
+    const auto [sine, cosine] = rgsafemath::sincospi_certified((2.0 * i) / n);
+    pointSet(i, dims[0]) = cosine; // x
+    pointSet(i, dims[1]) = sine;   // y
     // Set the axial dimension to zero
     pointSet(i, axialDim) = 0.0;
   } // end of loop through all the points
@@ -772,7 +774,8 @@ Eigen::MatrixXd pntToPnt::changeHexCageOrder(
   // basal2
   jatomIndex = basalAt(basal2, 0);
   // Get the distance from basal1
-  dr = gen::relDist(yCloud, iatomOne, jatomIndex);
+  const gen::FracBox box = gen::makeFracBox(yCloud);
+  dr = gen::relDist(box, yCloud, iatomOne, jatomIndex);
 
   // basal2
   pointSet(6, 0) = yCloud.pts[static_cast<std::size_t>(iatomOne)].x - dr[0];
@@ -786,14 +789,14 @@ Eigen::MatrixXd pntToPnt::changeHexCageOrder(
     jatomIndex = basalAt(basal2, i);
     //
     // Get the distance from the first atom
-    dr = gen::relDist(yCloud, iatomOne, iatomIndex);
+    dr = gen::relDist(box, yCloud, iatomOne, iatomIndex);
     //
     pointSet(i, 0) = yCloud.pts[static_cast<std::size_t>(iatomOne)].x - dr[0];
     pointSet(i, 1) = yCloud.pts[static_cast<std::size_t>(iatomOne)].y - dr[1];
     pointSet(i, 2) = yCloud.pts[static_cast<std::size_t>(iatomOne)].z - dr[2];
     //
     // Get the distance from the first atom
-    dr = gen::relDist(yCloud, iatomOne, jatomIndex);
+    dr = gen::relDist(box, yCloud, iatomOne, jatomIndex);
     // basal2
     pointSet(i + 6, 0) = yCloud.pts[static_cast<std::size_t>(iatomOne)].x - dr[0];
     pointSet(i + 6, 1) = yCloud.pts[static_cast<std::size_t>(iatomOne)].y - dr[1];
@@ -1132,12 +1135,13 @@ Eigen::MatrixXd pntToPnt::changeDiaCageOrder(
   pointSet(0, 0) = yCloud.pts[static_cast<std::size_t>(iatomIndex)].x;
   pointSet(0, 1) = yCloud.pts[static_cast<std::size_t>(iatomIndex)].y;
   pointSet(0, 2) = yCloud.pts[static_cast<std::size_t>(iatomIndex)].z;
+  const gen::FracBox box = gen::makeFracBox(yCloud);
   // Loop through the rest of the equatorial ring points
   for (int i = 1; i < 14; i++) {
     //
     jatomIndex = wrappedDDC[static_cast<std::size_t>(i)]; // Atom index to be filled
     // Get the distance from iatomIndex
-    dr = gen::relDist(yCloud, iatomIndex, jatomIndex);
+    dr = gen::relDist(box, yCloud, iatomIndex, jatomIndex);
 
     // basal2
     pointSet(i, 0) = yCloud.pts[static_cast<std::size_t>(iatomIndex)].x + dr[0];

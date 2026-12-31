@@ -14,12 +14,17 @@
 // after that alignment (Pinsky and Avnir 1998).
 
 #include <cpu_features.hpp>
+#include <eigen_products.hpp>
+#include <frame_fit.hpp>
 #include <generic.hpp>
 #include <local_symmetry.hpp>
 #include <ozaki.hpp>
 #include <region_errors.hpp>
+#include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
 #include <shell_hot.hpp>
 #include <team_run.hpp>
+#include <vec3.hpp>
 
 #include <Eigen/Dense>
 
@@ -28,6 +33,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -43,110 +49,9 @@ constexpr double kShell = 5.6;
 constexpr double kGrid = 2.8;
 constexpr double kEclipsed = 0.90;
 
-// Largest eigenvector of a 4x4 symmetric matrix. One Jacobi sweep is a
-// closed rotation; a handful of sweeps is the quaternion form of Kabsch
-// (Coutsias, Seok, Dill 2004; Theobald 2005) without a 3x3 SVD.
-void jacobi4(double A[4][4], double Q[4][4]) {
-  for (int i = 0; i < 4; i++) {
-    for (int j = 0; j < 4; j++) {
-      Q[i][j] = i == j ? 1.0 : 0.0;
-    }
-  }
-  for (int sweep = 0; sweep < 4; sweep++) {
-    for (int p = 0; p < 3; p++) {
-      for (int q = p + 1; q < 4; q++) {
-        const double apq = A[p][q];
-        if (std::abs(apq) < 1e-14) {
-          continue;
-        }
-        const double app = A[p][p];
-        const double aqq = A[q][q];
-        const double tau = (aqq - app) / (2.0 * apq);
-        const double t = std::copysign(1.0, tau) / (std::abs(tau) + std::sqrt(1.0 + tau * tau));
-        const double c = 1.0 / std::sqrt(1.0 + t * t);
-        const double s = t * c;
-        A[p][p] = app - t * apq;
-        A[q][q] = aqq + t * apq;
-        A[p][q] = 0.0;
-        A[q][p] = 0.0;
-        for (int r = 0; r < 4; r++) {
-          if (r == p || r == q) {
-            continue;
-          }
-          const double arp = A[r][p];
-          const double arq = A[r][q];
-          A[r][p] = A[p][r] = c * arp - s * arq;
-          A[r][q] = A[q][r] = s * arp + c * arq;
-        }
-        for (int r = 0; r < 4; r++) {
-          const double qp = Q[r][p];
-          const double qq = Q[r][q];
-          Q[r][p] = c * qp - s * qq;
-          Q[r][q] = s * qp + c * qq;
-        }
-      }
-    }
-  }
-}
-
-void quatToR(const double q[4], double R[3][3]) {
-  const double w = q[0];
-  const double x = q[1];
-  const double y = q[2];
-  const double z = q[3];
-  R[0][0] = 1.0 - 2.0 * (y * y + z * z);
-  R[0][1] = 2.0 * (x * y - z * w);
-  R[0][2] = 2.0 * (x * z + y * w);
-  R[1][0] = 2.0 * (x * y + z * w);
-  R[1][1] = 1.0 - 2.0 * (x * x + z * z);
-  R[1][2] = 2.0 * (y * z - x * w);
-  R[2][0] = 2.0 * (x * z - y * w);
-  R[2][1] = 2.0 * (y * z + x * w);
-  R[2][2] = 1.0 - 2.0 * (x * x + y * y);
-}
-
-void rotationFromCovariance(const double H[3][3], double R[3][3]) {
-  // K such that its largest eigenvector is the quaternion taking q onto p.
-  double K[4][4];
-  K[0][0] = H[0][0] + H[1][1] + H[2][2];
-  K[0][1] = H[1][2] - H[2][1];
-  K[0][2] = H[2][0] - H[0][2];
-  K[0][3] = H[0][1] - H[1][0];
-  K[1][1] = H[0][0] - H[1][1] - H[2][2];
-  K[1][2] = H[0][1] + H[1][0];
-  K[1][3] = H[2][0] + H[0][2];
-  K[2][2] = -H[0][0] + H[1][1] - H[2][2];
-  K[2][3] = H[1][2] + H[2][1];
-  K[3][3] = -H[0][0] - H[1][1] + H[2][2];
-  K[1][0] = K[0][1];
-  K[2][0] = K[0][2];
-  K[2][1] = K[1][2];
-  K[3][0] = K[0][3];
-  K[3][1] = K[1][3];
-  K[3][2] = K[2][3];
-  double Q[4][4];
-  jacobi4(K, Q);
-  int best = 0;
-  for (int i = 1; i < 4; i++) {
-    if (K[i][i] > K[best][best]) {
-      best = i;
-    }
-  }
-  // The eigenvector is the quaternion of the inverse map. Conjugating it
-  // takes the mobile point onto the fixed point.
-  double q[4] = {Q[0][best], -Q[1][best], -Q[2][best], -Q[3][best]};
-  const double qn = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-  if (qn > 1e-15) {
-    for (int i = 0; i < 4; i++) {
-      q[i] /= qn;
-    }
-  }
-  quatToR(q, R);
-}
-
 void applyR(const double R[3][3], const double v[3], double out[3]) {
   for (int i = 0; i < 3; i++) {
-    out[i] = R[i][0] * v[0] + R[i][1] * v[1] + R[i][2] * v[2];
+    out[i] = seams::vec3::dot(R[i], v);
   }
 }
 
@@ -176,11 +81,7 @@ bool kabschEither(const double fixed[][3], const double mobile[][3], int n, doub
       p[i][k] = fixed[i][k] - cf[k];
       q[i][k] = mobile[i][k] - cm[k];
     }
-    for (int a = 0; a < 3; ++a) {
-      for (int b = 0; b < 3; ++b) {
-        H[a][b] += p[i][a] * q[i][b];
-      }
-    }
+    rgsafemath::geometry::add_outer3(H, p[i], q[i]);
   }
 
   double best = 1e300;
@@ -194,7 +95,7 @@ bool kabschEither(const double fixed[][3], const double mobile[][3], int n, doub
       }
     }
     double trial[3][3];
-    rotationFromCovariance(H, trial);
+    seams::fit::rotation(H, trial);
     if (mirror) {
       for (auto &row : trial) {
         row[2] = -row[2];
@@ -207,9 +108,9 @@ bool kabschEither(const double fixed[][3], const double mobile[][3], int n, doub
       const double dx = p[i][0] - fitted[0];
       const double dy = p[i][1] - fitted[1];
       const double dz = p[i][2] - fitted[2];
-      sum += dx * dx + dy * dy + dz * dz;
+      sum += seams::vec3::squared(dx, dy, dz);
     }
-    const double measured = std::sqrt(sum / static_cast<double>(n));
+    const double measured = rgsafemath::sqrt_inline(sum / static_cast<double>(n));
     if (measured < best) {
       best = measured;
       ok = true;
@@ -248,7 +149,7 @@ double dist2(const double a[3], const double b[3]) {
   const double dx = a[0] - b[0];
   const double dy = a[1] - b[1];
   const double dz = a[2] - b[2];
-  return dx * dx + dy * dy + dz * dz;
+  return seams::vec3::squared(dx, dy, dz);
 }
 
 int hubOf(const double p[][3], int n) {
@@ -257,7 +158,7 @@ int hubOf(const double p[][3], int n) {
   for (int i = 0; i < n; i++) {
     double sum = 0.0;
     for (int j = 0; j < n; j++) {
-      sum += std::sqrt(dist2(p[i], p[j]));
+      sum += rgsafemath::sqrt_inline(dist2(p[i], p[j]));
     }
     if (sum < best) {
       best = sum;
@@ -298,7 +199,7 @@ int eclipsedCountPts(const double p[][3], int n, int hub, const int first[4],
   for (int a = 0; a < 4; a++) {
     const int ia = first[a];
     double u[3] = {p[ia][0] - p[hub][0], p[ia][1] - p[hub][1], p[ia][2] - p[hub][2]};
-    const double un = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+    const double un = seams::vec3::norm(u);
     if (!(un > 1e-8)) {
       continue;
     }
@@ -313,11 +214,8 @@ int eclipsedCountPts(const double p[][3], int n, int hub, const int first[4],
       }
       const int ib = first[b];
       double v[3] = {p[ib][0] - p[hub][0], p[ib][1] - p[hub][1], p[ib][2] - p[hub][2]};
-      const double dot = v[0] * u[0] + v[1] * u[1] + v[2] * u[2];
-      v[0] -= dot * u[0];
-      v[1] -= dot * u[1];
-      v[2] -= dot * u[2];
-      const double vn = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+      rgsafemath::geometry::reject3(v, u, v);
+      const double vn = seams::vec3::norm(v);
       if (vn < 1e-8) {
         continue;
       }
@@ -337,11 +235,8 @@ int eclipsedCountPts(const double p[][3], int n, int hub, const int first[4],
         continue;
       }
       double v[3] = {p[j][0] - p[ia][0], p[j][1] - p[ia][1], p[j][2] - p[ia][2]};
-      const double dot = v[0] * u[0] + v[1] * u[1] + v[2] * u[2];
-      v[0] -= dot * u[0];
-      v[1] -= dot * u[1];
-      v[2] -= dot * u[2];
-      const double vn = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+      rgsafemath::geometry::reject3(v, u, v);
+      const double vn = seams::vec3::norm(v);
       if (vn < 1e-8) {
         continue;
       }
@@ -353,8 +248,7 @@ int eclipsedCountPts(const double p[][3], int n, int hub, const int first[4],
     double mx = -1.0;
     for (int i = 0; i < nw; i++) {
       for (int j = 0; j < no; j++) {
-        const double c =
-            w[i][0] * outer[j][0] + w[i][1] * outer[j][1] + w[i][2] * outer[j][2];
+        const double c = seams::vec3::dot(w[i], outer[j]);
         if (c > mx) {
           mx = c;
         }
@@ -436,11 +330,7 @@ bool matchRing(const double env[][3], int n, const double templ[][3], int perm[k
   double cov[3][3] = {};
   for (int i = 0; i < n; i++) {
     const double d[3] = {env[i][0] - cf[0], env[i][1] - cf[1], env[i][2] - cf[2]};
-    for (int a = 0; a < 3; a++) {
-      for (int b = 0; b < 3; b++) {
-        cov[a][b] += d[a] * d[b];
-      }
-    }
+    rgsafemath::geometry::add_outer3(cov, d, d);
   }
   // Smallest eigenvector of cov is the plane normal. Power-iterate on the
   // adjugate (cofactors) which points along the smallest axis for a planar set.
@@ -469,10 +359,9 @@ bool matchRing(const double env[][3], int n, const double templ[][3], int perm[k
     for (int j = i + 1; j < n; j++) {
       const double ai[3] = {env[i][0] - cf[0], env[i][1] - cf[1], env[i][2] - cf[2]};
       const double bj[3] = {env[j][0] - cf[0], env[j][1] - cf[1], env[j][2] - cf[2]};
-      const double cx = ai[1] * bj[2] - ai[2] * bj[1];
-      const double cy = ai[2] * bj[0] - ai[0] * bj[2];
-      const double cz = ai[0] * bj[1] - ai[1] * bj[0];
-      const double area = cx * cx + cy * cy + cz * cz;
+      double across[3];
+      rgsafemath::geometry::cross3(ai, bj, across);
+      const double area = seams::vec3::squared(across);
       if (area > bestArea) {
         bestArea = area;
         a[0] = ai[0];
@@ -481,15 +370,13 @@ bool matchRing(const double env[][3], int n, const double templ[][3], int perm[k
         b[0] = bj[0];
         b[1] = bj[1];
         b[2] = bj[2];
-        normal[0] = cx;
-        normal[1] = cy;
-        normal[2] = cz;
+        std::copy_n(across, 3, normal);
       }
     }
   }
   (void)a;
   (void)b;
-  const double nn = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+  const double nn = seams::vec3::norm(normal);
   if (!(nn > 1e-12)) {
     return false;
   }
@@ -501,25 +388,29 @@ bool matchRing(const double env[][3], int n, const double templ[][3], int perm[k
     axis[0] = 0;
     axis[1] = 1;
   }
-  double e1[3] = {axis[1] * normal[2] - axis[2] * normal[1],
-                  axis[2] * normal[0] - axis[0] * normal[2],
-                  axis[0] * normal[1] - axis[1] * normal[0]};
-  const double e1n = std::sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
+  double e1[3];
+  rgsafemath::geometry::cross3(axis, normal, e1);
+  const double e1n = seams::vec3::norm(e1);
   e1[0] /= e1n;
   e1[1] /= e1n;
   e1[2] /= e1n;
-  double e2[3] = {normal[1] * e1[2] - normal[2] * e1[1], normal[2] * e1[0] - normal[0] * e1[2],
-                  normal[0] * e1[1] - normal[1] * e1[0]};
+  double e2[3];
+  rgsafemath::geometry::cross3(normal, e1, e2);
   struct Ang {
     double a;
     int i;
   } order[kMaxN];
+  double along[kMaxN];
+  double across[kMaxN];
+  double angles[kMaxN];
   for (int i = 0; i < n; i++) {
     const double d[3] = {env[i][0] - cf[0], env[i][1] - cf[1], env[i][2] - cf[2]};
-    const double x = d[0] * e1[0] + d[1] * e1[1] + d[2] * e1[2];
-    const double y = d[0] * e2[0] + d[1] * e2[1] + d[2] * e2[2];
-    order[i].a = std::atan2(y, x);
-    order[i].i = i;
+    along[i] = seams::vec3::dot(d, e1);
+    across[i] = seams::vec3::dot(d, e2);
+  }
+  rgsafemath::atan2_certified_slice(across, along, angles, static_cast<std::size_t>(n));
+  for (int i = 0; i < n; i++) {
+    order[i] = {angles[i], i};
   }
   std::sort(order, order + n, [](const Ang &p, const Ang &q) { return p.a < q.a; });
   double best = 1e300;
@@ -663,9 +554,8 @@ bool matchIce(const double env[][3], int n, const double templ[][3], int perm[kM
       double q[3] = {templ[ti][0] - cf[0], templ[ti][1] - cf[1], templ[ti][2] - cf[2]};
       // Invert R: since R may be improper, solve by applying R^T if proper.
       // Compare in the mobile frame: R^T * q + cm.
-      double rtq[3] = {R5[0][0] * q[0] + R5[1][0] * q[1] + R5[2][0] * q[2],
-                       R5[0][1] * q[0] + R5[1][1] * q[1] + R5[2][1] * q[2],
-                       R5[0][2] * q[0] + R5[1][2] * q[1] + R5[2][2] * q[2]};
+      double rtq[3];
+      rgsafemath::geometry::apply_transposed3(R5, q, rtq);
       rtq[0] += cm[0];
       rtq[1] += cm[1];
       rtq[2] += cm[2];
@@ -1087,7 +977,7 @@ Overlay matchKernel(const Eigen::MatrixXd &environment) {
     const double dx = templ[i][0] - (ry[0] + t[0]);
     const double dy = templ[i][1] - (ry[1] + t[1]);
     const double dz = templ[i][2] - (ry[2] + t[2]);
-    haus = std::max(haus, std::sqrt(dx * dx + dy * dy + dz * dz));
+    haus = std::max(haus, seams::vec3::norm({dx, dy, dz}));
   }
   out.hausdorff = haus;
   return out;
@@ -1163,7 +1053,9 @@ double shapeMeasure(const Eigen::MatrixXd &environment) {
     mobile.col(k).array() -= seams::product::reduce(mobile.col(k).data(), n, sum) / n;
   }
   Shell rotated(n, 3);
-  rotated.noalias() = mobile * hit.rotation.transpose();
+  for (int i = 0; i < n; ++i) {
+    rotated.row(i) = seams::eigen3::times(hit.rotation, mobile.row(i)).transpose();
+  }
   const auto dot = [n, product](const Shell &a, const Shell &b) {
     return seams::product::realDotValue(a.data(), b.data(), 3 * n, product);
   };
@@ -1175,8 +1067,12 @@ double shapeMeasure(const Eigen::MatrixXd &environment) {
   const double scale = dot(fixed, rotated) / gq;
   // Subtract the fitted coordinates before squaring. Differences of
   // whole-shell powers erase small departures from an ideal template.
+  const rgsafemath::SplitParts factor = rgsafemath::split_inline(scale);
   for (int i = 0; i < 3 * n; ++i) {
-    rotated.data()[i] = std::fma(-scale, rotated.data()[i], fixed.data()[i]);
+    double &value = rotated.data()[i];
+    const auto [hi, lo] =
+        rgsafemath::two_prod_split_inline(scale, factor, value, rgsafemath::split_inline(value));
+    value = (fixed.data()[i] - hi) - lo;
   }
   return 100.0 * dot(rotated, rotated) / gp;
 }
@@ -1214,7 +1110,7 @@ void loadOneShell(symm::Kind kind, double first[4][3], double second[12][3], int
       const double dx = second[ns][0] - first[k][0];
       const double dy = second[ns][1] - first[k][1];
       const double dz = second[ns][2] - first[k][2];
-      const double d2 = dx * dx + dy * dy + dz * dz;
+      const double d2 = seams::vec3::squared(dx, dy, dz);
       if (d2 < od) {
         od = d2;
         owner = k;
@@ -1226,36 +1122,23 @@ void loadOneShell(symm::Kind kind, double first[4][3], double second[12][3], int
 }
 
 void bondFrame(const double axis[3], const double ref[3], double e1[3], double e2[3]) {
-  double an = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+  double an = seams::vec3::norm(axis);
   double u[3] = {axis[0] / an, axis[1] / an, axis[2] / an};
-  const double dot = ref[0] * u[0] + ref[1] * u[1] + ref[2] * u[2];
-  e1[0] = ref[0] - dot * u[0];
-  e1[1] = ref[1] - dot * u[1];
-  e1[2] = ref[2] - dot * u[2];
-  const double e1n = std::sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
+  rgsafemath::geometry::reject3(ref, u, e1);
+  const double e1n = seams::vec3::norm(e1);
   if (e1n > 1e-8) {
     e1[0] /= e1n;
     e1[1] /= e1n;
     e1[2] /= e1n;
   }
-  e2[0] = u[1] * e1[2] - u[2] * e1[1];
-  e2[1] = u[2] * e1[0] - u[0] * e1[2];
-  e2[2] = u[0] * e1[1] - u[1] * e1[0];
+  rgsafemath::geometry::cross3(u, e1, e2);
 }
 
 double tetraChirality(const double v[4][3]) {
   const double a[3] = {v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]};
   const double b[3] = {v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]};
   const double c[3] = {v[3][0] - v[0][0], v[3][1] - v[0][1], v[3][2] - v[0][2]};
-  const double cx = b[1] * c[2] - b[2] * c[1];
-  const double cy = b[2] * c[0] - b[0] * c[2];
-  const double cz = b[0] * c[1] - b[1] * c[0];
-  return a[0] * cx + a[1] * cy + a[2] * cz;
-}
-
-double bondAngle(const double v[3], const double e1[3], const double e2[3]) {
-  return std::atan2(v[0] * e2[0] + v[1] * e2[1] + v[2] * e2[2],
-                    v[0] * e1[0] + v[1] * e1[1] + v[2] * e1[2]);
+  return rgsafemath::geometry::triple3(a, b, c);
 }
 
 void prepareCanon(CanonShell &out) {
@@ -1283,21 +1166,23 @@ void prepareCanon(CanonShell &out) {
       double e2[3];
       bondFrame(out.first[k][a], out.first[k][(a + 1) % 4], e1, e2);
       const int nA = out.nArm[k][a];
+      double along[3];
+      double across[3];
+      double angle[3];
+      for (int i = 0; i < nA; i++) {
+        const int s = out.arm[k][a][i];
+        const double v[3] = {out.second[k][s][0] - out.first[k][a][0],
+                             out.second[k][s][1] - out.first[k][a][1],
+                             out.second[k][s][2] - out.first[k][a][2]};
+        along[i] = seams::vec3::dot(v, e1);
+        across[i] = seams::vec3::dot(v, e2);
+      }
+      rgsafemath::atan2_certified_slice(across, along, angle, static_cast<std::size_t>(nA));
       for (int i = 0; i < nA; i++) {
         for (int j = i + 1; j < nA; j++) {
-          const int si = out.arm[k][a][i];
-          const int sj = out.arm[k][a][j];
-          const double vi[3] = {out.second[k][si][0] - out.first[k][a][0],
-                                out.second[k][si][1] - out.first[k][a][1],
-                                out.second[k][si][2] - out.first[k][a][2]};
-          const double vj[3] = {out.second[k][sj][0] - out.first[k][a][0],
-                                out.second[k][sj][1] - out.first[k][a][1],
-                                out.second[k][sj][2] - out.first[k][a][2]};
-          const double ai = bondAngle(vi, e1, e2);
-          const double aj = bondAngle(vj, e1, e2);
-          if (aj < ai) {
-            out.arm[k][a][i] = sj;
-            out.arm[k][a][j] = si;
+          if (angle[j] < angle[i]) {
+            std::swap(angle[i], angle[j]);
+            std::swap(out.arm[k][a][i], out.arm[k][a][j]);
           }
         }
       }
@@ -1324,7 +1209,7 @@ double shellGate(double shellRmsd) {
 bool avx2Kernels() {
 #if defined(SEAMS_SHELL_AVX2)
   const seams::cpu::Features &cpu = seams::cpu::features();
-  return cpu.avx2 && cpu.fma && seams::cpu::simdKernelsAllowed();
+  return cpu.avx2 && cpu.fma && cpu.popcnt && seams::cpu::simdKernelsAllowed();
 #else
   return false;
 #endif

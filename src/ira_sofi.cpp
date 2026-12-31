@@ -7,12 +7,15 @@
 
 #include <ira_sofi.hpp>
 
-#include <Eigen/Geometry>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <vector>
+
+#include <eigen_products.hpp>
+#include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
 
 #ifdef SEAMS_HAS_IRA
 #include <iralib_interf.h>
@@ -45,8 +48,15 @@ Eigen::Matrix3d rotationFromC(const double *rmat) {
 }
 
 void fillQuat(const Eigen::Matrix3d &R, std::vector<double> &quat) {
-  const Eigen::Quaterniond q(R);
-  quat = {q.w(), q.x(), q.y(), q.z()};
+  double rows[3][3];
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      rows[i][j] = R(i, j);
+    }
+  }
+  double q[4];
+  rgsafemath::geometry::matrix_quaternion(rows, q);
+  quat.assign(q, q + 4);
 }
 
 } // namespace
@@ -135,11 +145,11 @@ int match(const Eigen::MatrixXd &ref, const Eigen::MatrixXd &target, Match &out,
     const Eigen::Vector3d a(ref(i, 0), ref(i, 1), ref(i, 2));
     const Eigen::Vector3d b(target(j, 0), target(j, 1), target(j, 2));
     // libira overlay: R * target + t ≈ ref (structure 2 onto structure 1).
-    const Eigen::Vector3d d = a - (out.rotation * b + out.translation);
-    sum += d.squaredNorm();
+    const Eigen::Vector3d d = a - (seams::eigen3::times(out.rotation, b) + out.translation);
+    sum += seams::eigen3::squared(d);
     used++;
   }
-  out.rmsd = used > 0 ? std::sqrt(sum / static_cast<double>(used)) : 0.0;
+  out.rmsd = used > 0 ? rgsafemath::sqrt_inline(sum / static_cast<double>(used)) : 0.0;
   return 0;
 #endif
 }

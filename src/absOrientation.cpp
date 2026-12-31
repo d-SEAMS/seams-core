@@ -13,10 +13,12 @@
 //-----------------------------------------------------------------------------------
 
 #include <absOrientation.hpp>
+#include <eigen_products.hpp>
 #include <ozaki.hpp>
 
 #include <citations_registry.hpp>
 #include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
 
 #include <cmath>
 #include <limits>
@@ -100,18 +102,26 @@ int absor::hornAbsOrientation(const Eigen::MatrixXd &refPoints,
   N = absor::calcMatrixN(S);
   // --------
   // Calculate the eigenvector corresponding to the largest eigenvalue
-  // using Eigen's built-in solver (replaces Spectra for this 4x4 case)
-  Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eigensolver(N);
-  if (eigensolver.info() != Eigen::Success) {
+  double matrix[4][4];
+  double values[4];
+  double vectors[4][4];
+  for (int i = 0; i < 4; ++i) {
+    for (int j = 0; j < 4; ++j) {
+      matrix[i][j] = N(i, j);
+    }
+  }
+  rgsafemath::geometry::symmetric_eigen(matrix, values, vectors);
+  const int best = rgsafemath::geometry::largest_of(values);
+  if (!std::isfinite(values[best])) {
     std::cerr << "Eigenvalue decomposition failed.\n";
     return 1;
   }
-  // Eigenvalues sorted ascending; column 3 has the largest
-  calcEigenVec = eigensolver.eigenvectors().col(3);
+  calcEigenVec = Eigen::Map<const Eigen::Vector4d>(vectors[best]);
   //
   // --------
   // Normalize the eigenvector calculated
-  double qNorm = std::sqrt(calcEigenVec.dot(calcEigenVec));
+  double qNorm =
+      rgsafemath::sqrt_inline(rgsafemath::dot_fixed<4>(calcEigenVec.data(), calcEigenVec.data()));
   calcEigenVec /= qNorm; // Divide by the square root of the sum
   // Update the quaternion with the normalized eigenvector
   quat.resize(4); // Output quaternion update
@@ -152,8 +162,8 @@ Eigen::MatrixXd absor::calcMatrixS(const Eigen::MatrixXd &centeredRefPnts,
   // The default layout exposes each input column as a contiguous dot
   // operand. A row-major build packs each matrix once through Eigen::Ref.
   const auto productMode = seams::product::mode();
-  if (productMode == seams::product::Mode::Fp64 || nop <= 0 || dim <= 0) {
-    return centeredTargetPnts.transpose() * centeredRefPnts;
+  if (nop <= 0 || dim <= 0) {
+    return Eigen::MatrixXd::Zero(centeredTargetPnts.cols(), centeredRefPnts.cols());
   }
   const Columns left(centeredTargetPnts), right(centeredRefPnts);
   Eigen::MatrixXd S(dim, dim);
@@ -241,9 +251,8 @@ Eigen::MatrixXd absor::calcMatrixN(const Eigen::MatrixXd &S) {
  */
 Eigen::MatrixXd absor::centerWRTcentroid(const Eigen::MatrixXd &pointSet) {
   const auto sum = seams::product::reduction();
-  if (sum == seams::product::Reduction::Left || pointSet.rows() == 0) {
-    const Eigen::RowVectorXd centroid = pointSet.colwise().mean();
-    return pointSet.rowwise() - centroid;
+  if (pointSet.rows() == 0) {
+    return pointSet;
   }
   const Columns points(pointSet);
   const int n = static_cast<int>(points.rows());
@@ -282,33 +291,15 @@ double absor::calcScaleFactor(const Eigen::MatrixXd &rightSys,
  */
 Eigen::MatrixXd absor::quat2RotMatrix(const Eigen::VectorXd &quat) {
   //
-  Eigen::MatrixXd R(3, 3); // Rotation matrix
-  // Components of the quaternion
-  double q0 = quat(0);
-  double qx = quat(1);
-  double qy = quat(2);
-  double qz = quat(3);
-
-  // Quaternion derived rotation matrix, when q (q=q0+qx*i+qy*j+qz*k)
-  // is a unit quaternion:
-  // R=[(q0^2+qx^2-qy^2-qz^2)      2(qx*qy-q0*qz)        2(qx*qz+q0*qy);...
-  //    2(qx*qy+q0*qz)            (q0^2-qx^2+qy^2-qz^2)  2(qy*qz-q0*qx);...
-  //    2(qx*qz-q0*qy)            2(qy*qz+q0*qx)         (q0^2-qx^2-qy^2+qz^2)];
-
-  // Fill up the rotation matrix R according to the above formula
-  //
-  // First row
-  R(0, 0) = q0 * q0 + qx * qx - qy * qy - qz * qz;
-  R(0, 1) = 2 * (qx * qy - q0 * qz);
-  R(0, 2) = 2 * (qx * qz + q0 * qy);
-  // Second row
-  R(1, 0) = 2 * (qx * qy + q0 * qz);
-  R(1, 1) = q0 * q0 - qx * qx + qy * qy - qz * qz;
-  R(1, 2) = 2 * (qy * qz - q0 * qx);
-  // Third row
-  R(2, 0) = 2 * (qx * qz - q0 * qy);
-  R(2, 1) = 2 * (qy * qz + q0 * qx);
-  R(2, 2) = q0 * q0 - qx * qx - qy * qy + qz * qz;
+  const double unit[4] = {quat(0), quat(1), quat(2), quat(3)};
+  double rows[3][3];
+  rgsafemath::geometry::quaternion_matrix(unit, rows);
+  Eigen::MatrixXd R(3, 3);
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      R(i, j) = rows[i][j];
+    }
+  }
 
   // return the rotation matrix
   return R;
@@ -339,15 +330,14 @@ double absor::getRMSD(const Eigen::MatrixXd &centeredRefPnts,
   rmsdList.resize(static_cast<std::size_t>(nop));
   for (int i = 0; i < nop; ++i) {
     const Eigen::Vector3d target = centeredTargetPnts.row(i).transpose();
-    const Eigen::Vector3d error = centeredRefPnts.row(i).transpose() -
-                                  scale * (rotation * target);
+    const Eigen::Vector3d error =
+        centeredRefPnts.row(i).transpose() - scale * seams::eigen3::times(rotation, target);
     const double sq = product == seams::product::Mode::Fp64
-                          ? error.squaredNorm()
+                          ? seams::eigen3::squared(error)
                           : seams::product::realDotValue(error.data(), error.data(), 3, product);
     rmsdList[static_cast<std::size_t>(i)] =
-        sq >= std::numeric_limits<double>::min() && std::isfinite(sq)
-            ? std::sqrt(sq)
-            : scaledNorm(error.data(), 3);
+        sq >= std::numeric_limits<double>::min() && std::isfinite(sq) ? rgsafemath::sqrt_inline(sq)
+                                                                      : scaledNorm(error.data(), 3);
   }
-  return scaledNorm(rmsdList.data(), nop) / std::sqrt(static_cast<double>(nop));
+  return scaledNorm(rmsdList.data(), nop) / rgsafemath::sqrt_inline(static_cast<double>(nop));
 } // end of function
