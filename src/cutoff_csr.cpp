@@ -47,6 +47,10 @@ using seams::rows::Cloud;
 using seams::rows::kMostCells;
 using seams::rows::Outcome;
 
+// The fewest atoms and the fewest cells that are worth a chunk of their own.
+constexpr int kAtomGrain = 256;
+constexpr int kCellGrain = 512;
+
 // Stride of the slots beside each atom. A row holds at most kLongest ids; the
 // last entry takes the stores of candidates that missed, so the walk does not
 // branch on the distance test.
@@ -196,6 +200,38 @@ int wrapCell(int c, int n, int &image) {
   return c - image * n;
 }
 
+// Cells next to each other along an edge, and the box that they lie in.
+struct Stretch {
+  int first;
+  int cells;
+  int image;
+};
+
+// The cell at place c along an edge of two cells or more, with the one below
+// and the one above it: one stretch, or two at an end of the edge. With
+// single they come one by one.
+int stretchesAbout(int c, int n, bool single, Stretch (&out)[3]) {
+  if (single) {
+    for (int d = 0; d < 3; ++d) {
+      out[d].first = wrapCell(c + d - 1, n, out[d].image);
+      out[d].cells = 1;
+    }
+    return 3;
+  }
+  if (c == 0) {
+    out[0] = {n - 1, 1, -1};
+    out[1] = {0, 2, 0};
+    return 2;
+  }
+  if (c + 1 == n) {
+    out[0] = {n - 2, 2, 0};
+    out[1] = {0, 1, 1};
+    return 2;
+  }
+  out[0] = {c - 1, 3, 0};
+  return 1;
+}
+
 // The cells of a walk, those along c next to each other, the atoms sorted into
 // them, and the 27 images of the box in and about it.
 struct Grid {
@@ -330,9 +366,36 @@ void pairedRows(const Grid &grid, const CutoffTest &test, int k0, int k1,
     slotCount[s] = 0;
   }
   constexpr int kLast = kLongest;
+  // A column about another one: its lowest cell, and the image of the box in
+  // which it lies there.
+  struct Beside {
+    int cell;
+    int image;
+  };
   for (int col = k0; col < k1; ++col) {
     const int cx = col / ncy;
     const int cy = col - cx * ncy;
+    // The columns of the range that come after this one, and those outside the
+    // range.
+    Beside later[8];
+    Beside outside[8];
+    int nLater = 0;
+    int nOutside = 0;
+    for (int ox = -1; ox <= 1; ++ox) {
+      int ix = 0;
+      const int nx = wrapCell(cx + ox, ncx, ix);
+      for (int oy = -1; oy <= 1; ++oy) {
+        int iy = 0;
+        const int ny = wrapCell(cy + oy, ncy, iy);
+        const int other = nx * ncy + ny;
+        const Beside next{other * ncz, Grid::imageAt(ix, iy, 0)};
+        if (other < k0 || other >= k1) {
+          outside[nOutside++] = next;
+        } else if (other > col) {
+          later[nLater++] = next;
+        }
+      }
+    }
     for (int cz = 0; cz < ncz; ++cz) {
       const int c = col * ncz + cz;
       const int b = cellStart[c];
@@ -340,51 +403,32 @@ void pairedRows(const Grid &grid, const CutoffTest &test, int k0, int k1,
       if (b == e) {
         continue;
       }
-      const bool zInside = !branchy && cz > 0 && cz + 1 < ncz;
-      Run own[27];
-      Run both[27];
-      int nOwn = 0;
-      int nBoth = 0;
-      const auto addColumn = [&](Run *runs, int &nr, int column, int ix,
-                                 int iy) {
-        if (zInside) {
-          const Run r = grid.run(column + cz - 1, 3, Grid::imageAt(ix, iy, 0));
-          if (r.begin != r.end) {
-            runs[nr++] = r;
-          }
-          return;
-        }
-        for (int oz = -1; oz <= 1; ++oz) {
-          int iz = 0;
-          const int nz = wrapCell(cz + oz, ncz, iz);
-          const Run r = grid.run(column + nz, 1, Grid::imageAt(ix, iy, iz));
-          if (r.begin != r.end) {
-            runs[nr++] = r;
+      // The slots about the cell: first those whose pairs land in both rows.
+      Run runs[27];
+      int nRuns = 0;
+      const auto add = [&](int cell, int cells, int image) {
+        const Run r = grid.run(cell, cells, image);
+        runs[nRuns] = r;
+        nRuns += static_cast<int>(r.begin != r.end);
+      };
+      Stretch levels[3];
+      const int nLevels = stretchesAbout(cz, ncz, branchy, levels);
+      const auto addColumns = [&](const Beside *columns, int count) {
+        for (int k = 0; k < count; ++k) {
+          for (int t = 0; t < nLevels; ++t) {
+            add(columns[k].cell + levels[t].first, levels[t].cells,
+                columns[k].image + levels[t].image);
           }
         }
       };
-      for (int ox = -1; ox <= 1; ++ox) {
-        int ix = 0;
-        const int nx = wrapCell(cx + ox, ncx, ix);
-        for (int oy = -1; oy <= 1; ++oy) {
-          int iy = 0;
-          const int ny = wrapCell(cy + oy, ncy, iy);
-          const int other = nx * ncy + ny;
-          if (ox == 0 && oy == 0) {
-            // Own column: the cell above, then the cell itself below.
-            int iz = 0;
-            const int nz = wrapCell(cz + 1, ncz, iz);
-            const Run r = grid.run(col * ncz + nz, 1, Grid::imageAt(0, 0, iz));
-            if (r.begin != r.end) {
-              both[nBoth++] = r;
-            }
-          } else if (other < k0 || other >= k1) {
-            addColumn(own, nOwn, other * ncz, ix, iy);
-          } else if (other > col) {
-            addColumn(both, nBoth, other * ncz, ix, iy);
-          }
-        }
-      }
+      // Of its own column only the cell above. The one below it has taken the
+      // pairs between the two.
+      int iz = 0;
+      const int above = wrapCell(cz + 1, ncz, iz);
+      add(col * ncz + above, 1, Grid::imageAt(0, 0, iz));
+      addColumns(later, nLater);
+      const int nBoth = nRuns;
+      addColumns(outside, nOutside);
       for (int i = b; i < e; ++i) {
         const int ii = ids[i];
         const double xi = xs[i];
@@ -408,11 +452,15 @@ void pairedRows(const Grid &grid, const CutoffTest &test, int k0, int k1,
           slotCount[j] = m + hitJ;
         }
         for (int t = 0; t < nBoth; ++t) {
-          const Run r = both[t];
+          const Run r = runs[t];
+          // The point of i as seen from the box of the run.
+          const double px = xi - r.sx;
+          const double py = yi - r.sy;
+          const double pz = zi - r.sz;
           for (int j = r.begin; j < r.end; ++j) {
-            const double dx = xi - xs[j] - r.sx;
-            const double dy = yi - ys[j] - r.sy;
-            const double dz = zi - zs[j] - r.sz;
+            const double dx = px - xs[j];
+            const double dy = py - ys[j];
+            const double dz = pz - zs[j];
             const int jj = ids[j];
             const int hit = static_cast<int>(test(dx * dx + dy * dy + dz * dz, ii, jj));
             const int hitI = Half ? hit & static_cast<int>(jj > ii) : hit;
@@ -425,12 +473,15 @@ void pairedRows(const Grid &grid, const CutoffTest &test, int k0, int k1,
             slotCount[j] = m + hitJ;
           }
         }
-        for (int t = 0; t < nOwn; ++t) {
-          const Run r = own[t];
+        for (int t = nBoth; t < nRuns; ++t) {
+          const Run r = runs[t];
+          const double px = xi - r.sx;
+          const double py = yi - r.sy;
+          const double pz = zi - r.sz;
           for (int j = r.begin; j < r.end; ++j) {
-            const double dx = xi - xs[j] - r.sx;
-            const double dy = yi - ys[j] - r.sy;
-            const double dz = zi - zs[j] - r.sz;
+            const double dx = px - xs[j];
+            const double dy = py - ys[j];
+            const double dz = pz - zs[j];
             const int jj = ids[j];
             int hit = static_cast<int>(test(dx * dx + dy * dy + dz * dz, ii, jj));
             if (Half) {
@@ -613,6 +664,20 @@ Outcome seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
     return Outcome::Refused;
   }
 
+  const seams::CallerOnly alone(seams::solo::cutoffWalk({yCloud, {}, listed}));
+#ifdef SEAMS_HAS_OPENMP
+  omp_set_dynamic(0);
+  const int maxThreads = std::max(1, omp_get_max_threads());
+  const bool nested = omp_in_parallel();
+#else
+  const int maxThreads = 1;
+  const bool nested = false;
+#endif
+  // An unsized Rayon pool keeps a worker on every cpu. Size it to this
+  // OpenMP width before the stencil so those workers are not a second team.
+  // Inside a live team the pool stays at one: the team already owns the cpus.
+  lc_set_threads(nested ? 1 : seams::poolWidth(maxThreads));
+
   const Lattice h = seams::exact::latticeOf(box);
   const bool tilted = h.tilted();
   const auto atomAt = [&](int k) {
@@ -631,16 +696,22 @@ Outcome seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
     }
   };
   const auto largest = [&] {
-    double peak = 0.0;
-    for (int k = 0; k < listed; ++k) {
-      double r[3];
-      pointOf(atomAt(k), r);
-      const double size = sizeOf(r);
-      if (std::isfinite(size)) {
-        peak = std::max(peak, size);
+    std::vector<double> peaks(static_cast<std::size_t>(seams::team::width()));
+    const auto scan = [&](std::size_t from, std::size_t to, int worker) {
+      double found = 0.0;
+      for (std::size_t k = from; k < to; ++k) {
+        double r[3];
+        pointOf(atomAt(static_cast<int>(k)), r);
+        const double size = sizeOf(r);
+        if (std::isfinite(size)) {
+          found = std::max(found, size);
+        }
       }
-    }
-    return peak;
+      double &mine = peaks[static_cast<std::size_t>(worker)];
+      mine = std::max(mine, found);
+    };
+    seams::team::forRange(static_cast<std::size_t>(listed), 8192, scan);
+    return *std::max_element(peaks.begin(), peaks.end());
   };
   // At right angles the points are folded into the box below, so its edges
   // bound every working coordinate however far out the stored one lies.
@@ -672,19 +743,6 @@ Outcome seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
   }
   grid.setImages(h);
 
-  const seams::CallerOnly alone(seams::solo::cutoffWalk({yCloud, {}, listed}));
-#ifdef SEAMS_HAS_OPENMP
-  omp_set_dynamic(0);
-  const int maxThreads = std::max(1, omp_get_max_threads());
-  const bool nested = omp_in_parallel();
-#else
-  const int maxThreads = 1;
-  const bool nested = false;
-#endif
-  // An unsized Rayon pool keeps a worker on every cpu. Size it to this
-  // OpenMP width before the stencil so those workers are not a second team.
-  // Inside a live team the pool stays at one: the team already owns the cpus.
-  lc_set_threads(nested ? 1 : seams::poolWidth(maxThreads));
   Scratch local;
   Scratch &sc = nested ? local : scratch();
   const auto grow = [](auto &v, std::size_t n) {
@@ -702,9 +760,9 @@ Outcome seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
   const int nCells = grid.n[0] * grid.n[1] * grid.n[2];
   const int workers = seams::team::width();
   const int spread = seams::team::parts(workers);
-  const int binChunks = parts(listed, 4096, spread);
-  const int cellRanges = parts(nCells, 2048, spread);
-  const int rowRanges = parts(nop, 4096, spread);
+  const int binChunks = parts(listed, kAtomGrain, spread);
+  const int cellRanges = parts(nCells, kCellGrain, spread);
+  const int rowRanges = parts(nop, kAtomGrain, spread);
   // A pair across the edge of a part is tested from both sides.
   const int walkParts =
       std::clamp(spread, 1, paired ? grid.n[0] * grid.n[1] : listed);
@@ -744,16 +802,17 @@ Outcome seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
   // works on, its place, or in a tilted cell whose images are taken pair by
   // pair the shares themselves. The box origin does not change who is a
   // neighbour, so it is left out rather than rounded in.
-  const auto locate = [&](int id, double (&at)[3], double (&share)[3]) {
+  const auto locateUpright = [&](int id, double (&at)[3], double (&share)[3]) {
+    const auto &p = yCloud.pts[static_cast<std::size_t>(id)];
+    const double r[3] = {p.x, p.y, p.z};
+    for (int d = 0; d < 3; ++d) {
+      at[d] = seams::exact::fold(r[d], edge[d]);
+      share[d] = at[d] * perEdge[d];
+    }
+  };
+  const auto locateTilted = [&](int id, double (&at)[3], double (&share)[3]) {
     double r[3];
     pointOf(id, r);
-    if (!tilted) {
-      for (int d = 0; d < 3; ++d) {
-        at[d] = seams::exact::fold(r[d], edge[d]);
-        share[d] = at[d] * perEdge[d];
-      }
-      return;
-    }
     sharesOf(h, r, share);
     const std::array<double, 3> place =
         paired ? alongEdges(h, share[0], share[1], share[2])
@@ -839,26 +898,33 @@ Outcome seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
             }
           }
           span(listed, c, binChunks, lo, hi);
-          for (int k = lo; k < hi; ++k) {
-            double at[3];
-            double share[3];
-            locate(atomAt(k), at, share);
-            int cell[3];
-            for (int d = 0; d < 3; ++d) {
-              // The far boundary stays in the last cell, and NaN goes to the
-              // first.
-              const double place =
-                  std::min(share[d] * static_cast<double>(grid.n[d]),
-                           static_cast<double>(grid.n[d] - 1));
-              cell[d] = place > 0.0 ? static_cast<int>(place) : 0;
+          const auto bin = [&](const auto &locate) {
+            for (int k = lo; k < hi; ++k) {
+              double at[3];
+              double share[3];
+              locate(atomAt(k), at, share);
+              int cell[3];
+              for (int d = 0; d < 3; ++d) {
+                // The far boundary stays in the last cell, and NaN goes to the
+                // first.
+                const double place =
+                    std::min(share[d] * static_cast<double>(grid.n[d]),
+                             static_cast<double>(grid.n[d] - 1));
+                cell[d] = place > 0.0 ? static_cast<int>(place) : 0;
+              }
+              const int cid =
+                  (cell[0] * grid.n[1] + cell[1]) * grid.n[2] + cell[2];
+              sc.cellOf[static_cast<std::size_t>(k)] = cid;
+              sc.px[static_cast<std::size_t>(k)].v = at[0];
+              sc.py[static_cast<std::size_t>(k)].v = at[1];
+              sc.pz[static_cast<std::size_t>(k)].v = at[2];
+              ++hist[cid];
             }
-            const int cid =
-                (cell[0] * grid.n[1] + cell[1]) * grid.n[2] + cell[2];
-            sc.cellOf[static_cast<std::size_t>(k)] = cid;
-            sc.px[static_cast<std::size_t>(k)].v = at[0];
-            sc.py[static_cast<std::size_t>(k)].v = at[1];
-            sc.pz[static_cast<std::size_t>(k)].v = at[2];
-            ++hist[cid];
+          };
+          if (tilted) {
+            bin(locateTilted);
+          } else {
+            bin(locateUpright);
           }
           break;
         }

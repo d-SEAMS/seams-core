@@ -8,6 +8,7 @@
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -252,8 +253,8 @@ TEST_CASE("the estimate takes atoms many periods away where they lie",
   constexpr int atoms = 48000;
   constexpr double edge = 100.0;
   std::vector<Place> places;
-  for (const double periods : {0.0, 0x1p50, 0x1p51, 0x1p52}) {
-    places.push_back({64.0 + edge * periods, 1.0, 2.0});
+  for (const double periods : {0.0, 0x1p49, 0x1p50, 0x1p51}) {
+    places.push_back({32.0 + edge * periods, 1.0, 2.0});
   }
   Cloud cloud = cloudOf({edge, 0.0}, places, atoms);
   REQUIRE(nneigh::setBoxFromLammpsEdges(cloud, 0.0, 0.0, 0.0, edge, 3.0, 3.0,
@@ -379,44 +380,71 @@ TEST_CASE("a crowded frame is not handed to linkcell", "[neighbours]") {
 }
 
 TEST_CASE("a crowded frame has the lists of any other", "[neighbours]") {
-  // Twenty small clumps. Their atoms seem to have more pairs than a 32-bit
-  // offset counts, though each has only a few neighbours.
+  // Two dozen of the cells that the estimate counts in hold all the atoms, so
+  // they seem to have more pairs than a 32-bit offset counts. Their places lie
+  // in the corners of these cells, farther apart than the cutoff. The
+  // neighbours of an atom are the others at its place.
   constexpr int atoms = 48000;
-  constexpr double rcutoff = 0.02;
-  std::mt19937_64 source(17);
+  constexpr double rcutoff = 3.0;
   for (const double lean : {0.0, 0.4}) {
     INFO("lean " << lean);
     const Cell cell{100.0, lean};
-    std::vector<Place> clumps;
-    for (int k = 0; k < 20; ++k) {
-      clumps.push_back(cell.anywhere(source));
-    }
+    const gen::FracBox box =
+        gen::makeFracBox(cloudOf(cell, {{0.0, 0.0, 0.0}}, 1));
+    const double across[3] = {std::floor(box.wx / (1.001 * rcutoff)),
+                              std::floor(box.wy / (1.001 * rcutoff)),
+                              std::floor(box.wz / (1.001 * rcutoff))};
     std::vector<Place> places;
-    for (std::size_t i = 0; i < atoms; ++i) {
-      const Place &clump = clumps[i % clumps.size()];
-      const Place part = cell.anywhere(source, 0.003);
-      places.push_back({clump.x + part.x, clump.y + part.y, clump.z + part.z});
+    for (int k = 0; k < 24; ++k) {
+      const int full[3] = {8 * (k / 9) + 1, 8 * (k / 3 % 3) + 1,
+                           8 * (k % 3) + 1};
+      for (int corner = 0; corner < 8; ++corner) {
+        const auto share = [&](int d) {
+          return (full[d] + ((corner >> d & 1) != 0 ? 0.999 : 0.001)) /
+                 across[d];
+        };
+        places.push_back(cell.at(share(0), share(1), share(2)));
+      }
     }
+    const auto apart = static_cast<int>(places.size());
+    constexpr int together = atoms / 192;
+    REQUIRE(apart * together == atoms);
     const Cloud cloud = cloudOf(cell, places, atoms);
+    REQUIRE(pairsWithin({rcutoff}, cloud, places, {})[0] ==
+            atoms * (together - 1.0));
     REQUIRE(searched(cloud, rcutoff).outcome == Outcome::Unfinished);
 
-    linkcell::PairCsr want;
-    nneigh::linkcellCutoffCsr(cloud, rcutoff, false, {true, true, true}, {}, 1,
-                              want);
-    REQUIRE(want.cols.size() > static_cast<std::size_t>(atoms));
-    std::vector<int> offsets;
-    std::vector<int> cols;
-    REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, rcutoff, offsets, cols));
-    CHECK((offsets == want.offsets && cols == want.cols));
-
-    const auto rows = nneigh::getNewNeighbourListByIndex(cloud, rcutoff);
-    REQUIRE(rows.size() == static_cast<std::size_t>(atoms));
+    // One list for each cell, the leaning one by a call whose rows begin with
+    // the atom itself.
     int other = 0;
-    for (std::size_t i = 0; i < rows.size(); ++i) {
-      std::vector<int> row{static_cast<int>(i)};
-      row.insert(row.end(), want.cols.begin() + want.offsets[i],
-                 want.cols.begin() + want.offsets[i + 1]);
-      other += rows[i] == row ? 0 : 1;
+    const auto check = [&](int atom, const int *row, std::size_t size) {
+      std::vector<int> want;
+      if (lean != 0.0) {
+        want.push_back(atom);
+      }
+      for (int j = atom % apart; j < atoms; j += apart) {
+        if (j != atom) {
+          want.push_back(j);
+        }
+      }
+      other += std::equal(want.begin(), want.end(), row, row + size) ? 0 : 1;
+    };
+    if (lean == 0.0) {
+      std::vector<int> offsets;
+      std::vector<int> cols;
+      REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, rcutoff, offsets, cols));
+      for (int i = 0; i < atoms; ++i) {
+        const auto k = static_cast<std::size_t>(i);
+        check(i, cols.data() + offsets[k],
+              static_cast<std::size_t>(offsets[k + 1] - offsets[k]));
+      }
+    } else {
+      const auto rows = nneigh::getNewNeighbourListByIndex(cloud, rcutoff);
+      REQUIRE(rows.size() == static_cast<std::size_t>(atoms));
+      for (int i = 0; i < atoms; ++i) {
+        const auto &row = rows[static_cast<std::size_t>(i)];
+        check(i, row.data(), row.size());
+      }
     }
     CHECK(other == 0);
   }

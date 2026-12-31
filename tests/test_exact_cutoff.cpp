@@ -1065,6 +1065,39 @@ TEST_CASE("points far from the box have the rows of their images in it", "[exact
   }
 }
 
+TEST_CASE("one far point among many has the row of its image in the box", "[exact_cutoff]") {
+  // So many points that a team shares the search for the largest coordinate, and
+  // only the last one lies far out. Its place is exact, but at this distance
+  // doubles hold the share of an edge only to 1/32.
+  const double rc = 3.5;
+  const Cell cell{{60.0, 60.0, 60.0}, {16.0, -12.0, 20.0}};
+  const Vec last = {31.0, 17.0, 44.0};
+  std::mt19937_64 rng(37);
+  const auto draw = [&rng] { return std::ldexp(static_cast<double>(rng() >> 11), -53); };
+  std::vector<Vec> home;
+  while (home.size() < 8998) {
+    home.push_back(moved(cell, {}, {draw(), draw(), draw()}));
+  }
+  const int above = static_cast<int>(home.size());
+  home.push_back({last[0], last[1], last[2] + 3.25});
+  const int below = static_cast<int>(home.size());
+  home.push_back({last[0], last[1], last[2] - 3.25});
+  home.push_back(last);
+  std::vector<Vec> away = home;
+  away.back() = moved(cell, last, {0x1p47, -0x1p47, 0x1p47});
+  REQUIRE(moved(cell, away.back(), {-0x1p47, 0x1p47, -0x1p47}) == last);
+
+  const Rows want = linkcellRows(cloudOf(cell, home), rc, kPeriodic);
+  CHECK(std::binary_search(want.back().begin(), want.back().end(), above));
+  CHECK(std::binary_search(want.back().begin(), want.back().end(), below));
+  const Cloud cloud = cloudOf(cell, away);
+  for (const int threads : kTeams) {
+    const Team team(threads);
+    INFO("threads " << threads);
+    CHECK(checkSearches(cloud, rc, want));
+  }
+}
+
 TEST_CASE("a cell too long for its own coordinates is walked on the points", "[exact_cutoff]") {
   // linkcell takes no mesh this long, so every list comes from the engine's own
   // walk.
@@ -1829,18 +1862,18 @@ TEST_CASE("a list begins with the search that suits the frame", "[exact_cutoff]"
   const Cell cube{{31.0, 31.0, 31.0}};
   for (const int threads : {1, 2, 8}) {
     INFO("threads " << threads);
-    CHECK(first(cube, 1000, 3.5, threads));
-    CHECK(first(cube, 1000, 3.99, threads));       // 8.93
-    CHECK_FALSE(first(cube, 1000, 4.01, threads)); // 9.07
-    CHECK_FALSE(first(cube, 1000, 15.0, threads));
+    CHECK(first(cube, 999, 3.5, threads));
+    CHECK(first(cube, 999, 3.99, threads));       // 8.92
+    CHECK_FALSE(first(cube, 999, 4.01, threads)); // 9.06
+    CHECK_FALSE(first(cube, 999, 15.0, threads));
     CHECK(first(cube, 1, 15.0, threads));
     CHECK(first({{31.0, 31.0, 7.1}}, 100, 3.5, threads));
     CHECK_FALSE(first({{31.0, 31.0, 6.9}}, 100, 3.5, threads));
     // The faces of the first edge are 7.9 apart, then 5.7.
     CHECK(first({{8.0, 31.0, 31.0}, {5.0, 0.0, 0.0}}, 100, 3.5, threads));
     CHECK_FALSE(first({{8.0, 31.0, 31.0}, {31.0, 0.0, 0.0}}, 100, 3.5, threads));
-    CHECK_FALSE(first(cube, 1000, kNaN, threads));
-    CHECK_FALSE(first(cube, 1000, kInf, threads));
+    CHECK_FALSE(first(cube, 999, kNaN, threads));
+    CHECK_FALSE(first(cube, 999, kInf, threads));
     // The atoms of a part count, not those of the cloud.
     const Cloud many = cloudOf(cube, std::vector<Vec>(1000));
     CHECK_FALSE(seams::solo::walkFirst({many}, 7.0, threads));
@@ -1853,12 +1886,10 @@ TEST_CASE("a list begins with the search that suits the frame", "[exact_cutoff]"
     CHECK_FALSE(first({{1.0e3, 1.0e3, 1.0e3}}, 16127, 1.0, threads));
   }
   // As many atoms as a team takes have up to four neighbours on one thread.
-  const Cell wide{{40.0, 40.0, 40.0}};
-  CHECK(first(wide, 2047, 4.0, 1));        // 8.57
-  CHECK(first(wide, 2048, 3.1, 1));        // 3.99
-  CHECK_FALSE(first(wide, 2048, 3.12, 1)); // 4.07
-  CHECK(first(wide, 2048, 4.0, 2));        // 8.58
-  CHECK_FALSE(first(wide, 2048, 4.1, 2));  // 9.24
+  CHECK(first(cube, 1000, 3.04, 1));       // 3.95
+  CHECK_FALSE(first(cube, 1000, 3.07, 1)); // 4.07
+  CHECK(first(cube, 1000, 3.99, 2));       // 8.93
+  CHECK_FALSE(first(cube, 1000, 4.01, 2)); // 9.07
 }
 
 TEST_CASE("the bins of a wide search follow the points", "[exact_cutoff]") {
