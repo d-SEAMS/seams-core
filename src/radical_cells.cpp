@@ -10,8 +10,11 @@
 
 #include <generic.hpp>
 #include <region_errors.hpp>
+#include <rgsafemath.hpp>
+#include <rgsafemath_lanes.hpp>
 #include <team_sizes.hpp>
 #include <thread_team.hpp>
+#include <vec3.hpp>
 
 #ifdef SEAMS_HAS_OPENMP
 #include <omp.h>
@@ -25,13 +28,24 @@
 #include <cstdint>
 #include <limits>
 #include <numeric>
+#include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
+#define RGSAFEMATH_LANES_EACH "radical_lanes.hpp"
+#include <rgsafemath_lanes_each.hpp>
+
 namespace {
 
 using Vec3 = std::array<double, 3>;
+
+std::pair<int, int> splitCorners(const double *x, const double *y, const double *z, int n,
+                                 const Vec3 &normal, double offset, double band, double *side,
+                                 int *above) {
+  RGSAFEMATH_LANES_PICK(seams::radical, splitCorners(x, y, z, n, normal[0], normal[1], normal[2],
+                                                     offset, band, side, above))
+}
 
 constexpr double kEpsilon = std::numeric_limits<double>::epsilon();
 // A corner lies on a plane when it is this near, in roundings of the longest
@@ -46,9 +60,8 @@ constexpr double kSlackGrowth = 64.0;
 constexpr int kSlackSteps = 3;
 // Distance of the corners that the first search allows for, in mean spacings.
 constexpr double kFirstReach = 1.15;
-// Up to this many candidates are spread over buckets before they are sorted.
-constexpr std::size_t kFewCandidates = 96;
-constexpr std::size_t kBuckets = 64;
+// Up to this many candidates are ranked by comparing each with all others.
+constexpr std::ptrdiff_t kFewCandidates = 128;
 // Edge of the bins of the sites, in mean spacings.
 constexpr double kBinSpacings = 1.7;
 // A frame has at most this many bins for each site beside a few.
@@ -68,18 +81,17 @@ constexpr double kShorter = 1.0 - 1e-12;
 constexpr int kOwnImage = -1; // the neighbour is an image of the site itself
 constexpr int kCube = -2;     // a face of the cube the lattice's cell is cut from
 
-double dot(const Vec3 &a, const Vec3 &b) {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
+double dot(const Vec3 &a, const Vec3 &b) { return rgsafemath::geometry::dot3(a.data(), b.data()); }
 
 Vec3 minus(const Vec3 &a, const Vec3 &b) {
   return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
 }
 
 void addCross(Vec3 &sum, const Vec3 &a, const Vec3 &b) {
-  sum[0] += a[1] * b[2] - a[2] * b[1];
-  sum[1] += a[2] * b[0] - a[0] * b[2];
-  sum[2] += a[0] * b[1] - a[1] * b[0];
+  const auto n = rgsafemath::geometry::cross3(a[0], a[1], a[2], b[0], b[1], b[2]);
+  sum[0] += n.x;
+  sum[1] += n.y;
+  sum[2] += n.z;
 }
 
 // Points x with x.normal <= offset stay.
@@ -121,21 +133,8 @@ struct CellShape {
   }
   // Distance of the farthest corner.
   [[nodiscard]] double reach() const {
-    const std::size_t corners = x.size();
-    const auto squared = [&](std::size_t v) { return x[v] * x[v] + y[v] * y[v] + z[v] * z[v]; };
-    std::array<double, 4> most{};
-    std::size_t v = 0;
-    for (; v + most.size() <= corners; v += most.size()) {
-      for (std::size_t k = 0; k < most.size(); ++k) {
-        const double value = squared(v + k);
-        most[k] = value > most[k] ? value : most[k];
-      }
-    }
-    double farthest = std::max({most[0], most[1], most[2], most[3]});
-    for (; v < corners; ++v) {
-      farthest = std::max(farthest, squared(v));
-    }
-    return std::sqrt(farthest);
+    return rgsafemath::sqrt_inline(
+        rgsafemath::lanes::farthest(x.data(), y.data(), z.data(), static_cast<int>(x.size())));
   }
 };
 
@@ -192,29 +191,21 @@ public:
 
   Cut cut(const Plane &plane, double slack) {
     const std::size_t corners = cell_.x.size();
-    side_.resize(corners);
-    std::size_t outside = 0;
-    std::size_t inside = 0;
-    for (std::size_t v = 0; v < corners; ++v) {
-      const double height = plane.normal[0] * cell_.x[v] + plane.normal[1] * cell_.y[v] +
-                            plane.normal[2] * cell_.z[v] - plane.offset;
-      side_[v] = height;
-      outside += static_cast<std::size_t>(height > slack);
-      inside += static_cast<std::size_t>(height < -slack);
+    const std::size_t room = (corners + 7) / 8 * 8;
+    if (side_.size() < room) {
+      side_.resize(room);
+      above_.resize(room);
     }
+    const auto [outside, inside] =
+        splitCorners(cell_.x.data(), cell_.y.data(), cell_.z.data(), static_cast<int>(corners),
+                     plane.normal, plane.offset, slack, side_.data(), above_.data());
     if (outside == 0) {
       return Cut::none;
     }
     if (inside == 0) {
       return Cut::empty;
     }
-    gone_.resize(corners);
-    std::size_t found = 0;
-    for (std::size_t v = 0; v < corners; ++v) {
-      gone_[found] = static_cast<int>(v);
-      found += static_cast<std::size_t>(side_[v] > slack);
-    }
-    gone_.resize(found);
+    gone_ = {above_.data(), static_cast<std::size_t>(outside)};
     std::uint64_t bits = 0;
     for (const int corner : gone_) {
       bits |= cornerBit(corner);
@@ -432,7 +423,8 @@ private:
   // The cut in hand.
   double slack_ = 0.0;
   std::vector<double> side_; // of each corner, positive outside
-  std::vector<int> gone_;    // the corners outside
+  std::vector<int> above_;   // the corners outside, and room behind them
+  std::span<const int> gone_;
   std::vector<int> rings_;
   std::vector<Trimmed> trimmed_;
   std::vector<Crossing> crossings_;
@@ -460,7 +452,7 @@ Vec3 latticeVector(const gen::FracBox &box, const Multiples &times) {
   const auto a = static_cast<double>(times[0]);
   const auto b = static_cast<double>(times[1]);
   const auto c = static_cast<double>(times[2]);
-  return {a * box.lx + b * box.xy + c * box.xz, b * box.ly + c * box.yz, c * box.lz};
+  return seams::vec3::fromFractions(box, a, b, c);
 }
 
 double squaredLength(const gen::FracBox &box, const Multiples &times) {
@@ -494,7 +486,7 @@ std::array<Multiples, 4> obtuseVectors(const gen::FracBox &box) {
         }
         const Vec3 along = latticeVector(box, base[i]);
         const Vec3 other = latticeVector(box, base[j]);
-        const double times = std::round(dot(along, other) / dot(along, along));
+        const double times = rgsafemath::round_inline(dot(along, other) / dot(along, along));
         if (times == 0.0) {
           continue;
         }
@@ -553,7 +545,7 @@ CellShape latticeCell(const gen::FracBox &box, const std::array<Multiples, 4> &b
                       double slack) {
   double half = 0.0;
   for (std::size_t i = 0; i < 3; ++i) {
-    half += std::sqrt(squaredLength(box, base[i]));
+    half += rgsafemath::sqrt_inline(squaredLength(box, base[i]));
   }
   // Half the sum of the lengths of a basis bounds the cell.
   half *= 0.75;
@@ -586,7 +578,7 @@ CellShape latticeCell(const gen::FracBox &box, const std::array<Multiples, 4> &b
     for (const double sign : {1.0, -1.0}) {
       const Multiples times = plusTimes({}, sign, sum);
       const Vec3 v = latticeVector(box, times);
-      const double length = std::sqrt(dot(v, v));
+      const double length = rgsafemath::sqrt_inline(dot(v, v));
       Plane plane;
       plane.normal = {v[0] / length, v[1] / length, v[2] / length};
       plane.offset = 0.5 * length;
@@ -678,7 +670,8 @@ public:
       Vec3 across{};
       addCross(across, axes_[(k + 1) % 3].vector, axes_[(k + 2) % 3].vector);
       const double volume = dot(across, axes_[k].vector);
-      const double periods = covering * std::sqrt(dot(across, across)) / std::fabs(volume);
+      const double periods =
+          covering * rgsafemath::sqrt_inline(dot(across, across)) / std::fabs(volume);
       axes_[k].most = std::fmin(kMostLayers, std::fmax(kMostReached / (periods + 1.0), 1.0));
       for (std::size_t site = 0; site < sites; ++site) {
         const Vec3 at = minus({xyz[3 * site], xyz[3 * site + 1], xyz[3 * site + 2]},
@@ -691,8 +684,9 @@ public:
         axes_[k].part[site] = times - axes_[k].turns[site];
       }
     }
-    divide(std::cbrt(box.lx) * std::cbrt(box.ly) * std::cbrt(box.lz) /
-           std::cbrt(static_cast<double>(sites)));
+    divide(rgsafemath::cbrt_certified(box.lx) * rgsafemath::cbrt_certified(box.ly) *
+           rgsafemath::cbrt_certified(box.lz) /
+           rgsafemath::cbrt_certified(static_cast<double>(sites)));
     // The walk leaves out an empty slab at the least cost, an empty row at the next.
     std::stable_sort(axes_.begin(), axes_.end(), [](const Axis &a, const Axis &b) {
       return static_cast<double>(a.used.back()) * static_cast<double>(b.layers()) >
@@ -750,12 +744,20 @@ public:
     around(own, [&](double) { return most; },
            [&](std::size_t first, std::size_t last, const std::array<int, 3> &times) {
              const Vec3 moved = period(times);
-             for (std::size_t k = first; k < last; ++k) {
-               const Vec3 vector = {x_[k] - own[0] + moved[0], y_[k] - own[1] + moved[1],
-                                    z_[k] - own[2] + moved[2]};
-               const double squared = dot(vector, vector);
-               if (squared <= most && k != place) {
-                 take(Image{vector, k, times}, squared);
+             constexpr std::size_t block = 64;
+             std::array<int, block> at;
+             std::array<double, block> x, y, z, squared;
+             for (; first < last; first += block) {
+               const int found = rgsafemath::lanes::within(
+                   own[0] - moved[0], own[1] - moved[1], own[2] - moved[2], x_.data() + first,
+                   y_.data() + first, z_.data() + first,
+                   static_cast<int>(std::min(block, last - first)), -1.0, most,
+                   {at.data(), x.data(), y.data(), z.data(), squared.data(), block});
+               for (std::size_t k = 0; k < static_cast<std::size_t>(found); ++k) {
+                 const std::size_t other = first + static_cast<std::size_t>(at[k]);
+                 if (other != place) {
+                   take(Image{{-x[k], -y[k], -z[k]}, other, times}, squared[k]);
+                 }
                }
              }
            });
@@ -773,7 +775,7 @@ public:
     const double radius = radius_[place];
     const Vec3 at{own[0] + corner[0], own[1] + corner[1], own[2] + corner[2]};
     const double level = dot(corner, corner) + below_[place];
-    const double farthest = std::min(std::sqrt(level), covering);
+    const double farthest = std::min(rgsafemath::sqrt_inline(level), covering);
     const double margin = 4.0 * slack * (farthest + slack) + 8.0 * kEpsilon * level;
     const double most = covering * covering + margin;
     double bound = level + margin;
@@ -786,7 +788,8 @@ public:
                const double dx = x_[k] - from[0];
                const double dy = y_[k] - from[1];
                const double dz = z_[k] - from[2];
-               if (!(dx * dx + dy * dy + dz * dz + below_[k] < bound) || k == place) {
+               if (!(rgsafemath::geometry::squared3(dx, dy, dz) + below_[k] < bound) ||
+                   k == place) {
                  continue;
                }
                const Image image{{x_[k] - own[0] + moved[0], y_[k] - own[1] + moved[1],
@@ -885,7 +888,7 @@ private:
       std::array<std::size_t, 3> layers{};
       double bins = 1.0;
       for (std::size_t k = 0; k < 3; ++k) {
-        const double length = std::sqrt(dot(axes_[k].vector, axes_[k].vector));
+        const double length = rgsafemath::sqrt_inline(dot(axes_[k].vector, axes_[k].vector));
         layers[k] = static_cast<std::size_t>(
             std::fmin(std::fmax(length / (kBinSpacings * spacing_), 1.0), axes_[k].most));
         axes_[k].divide(layers[k]);
@@ -912,7 +915,7 @@ private:
       last = layers;
       const double mean = sites / bins;
       const double crowd = count() / sites; // sites in the bin of a site
-      const double nearer = whole * std::cbrt(mean / std::max(mean, crowd - 0.5));
+      const double nearer = whole * rgsafemath::cbrt_certified(mean / std::max(mean, crowd - 0.5));
       const bool finer = nearer < 0.8 * spacing_;
       spacing_ = std::min(spacing_, nearer);
       if (!finer) {
@@ -927,11 +930,10 @@ private:
       Vec3 rest = axes_[k].vector;
       for (std::size_t m = 0; m < k; ++m) {
         lean_[k][m] = dot(turned_[m], rest);
-        for (std::size_t n = 0; n < 3; ++n) {
-          rest[n] -= lean_[k][m] * turned_[m][n];
-        }
+        rgsafemath::geometry::move_along3(rest.data(), -lean_[k][m], turned_[m].data(),
+                                          rest.data());
       }
-      lean_[k][k] = std::sqrt(dot(rest, rest));
+      lean_[k][k] = rgsafemath::sqrt_inline(dot(rest, rest));
       for (std::size_t n = 0; n < 3; ++n) {
         turned_[k][n] = rest[n] / lean_[k][k];
       }
@@ -941,9 +943,7 @@ private:
   [[nodiscard]] Vec3 period(const std::array<int, 3> &times) const {
     Vec3 sum{};
     for (std::size_t k = 0; k < 3; ++k) {
-      for (std::size_t n = 0; n < 3; ++n) {
-        sum[n] += times[k] * axes_[k].vector[n];
-      }
+      rgsafemath::geometry::move_along3(sum.data(), times[k], axes_[k].vector.data(), sum.data());
     }
     return sum;
   }
@@ -1002,7 +1002,7 @@ private:
                    return;
                  }
                  const std::uint32_t *begin = begin_.data() + used * cellsUsed;
-                 const double half = std::sqrt(rest);
+                 const double half = rgsafemath::sqrt_inline(rest);
                  const double from = to[0] - start - row * rowLean;
                  const int last = floorInt((from + half) / along);
                  for (int number = floorInt((from - half - wider) / along); number <= last;) {
@@ -1059,8 +1059,8 @@ struct Finished {
 struct Scratch {
   Clipper clipper;
   std::vector<Image> images;
-  std::vector<std::pair<double, std::size_t>> order; // offset and image of a plane
-  std::vector<std::pair<double, std::size_t>> spread;
+  std::vector<double> offsets; // of the plane of each image
+  std::vector<int> order;
   std::vector<double> areas;
   std::vector<std::size_t> faces;
 };
@@ -1068,47 +1068,30 @@ struct Scratch {
 // Puts the planes in the order of their offsets, and those of one offset in the
 // order of place and periods.
 void sortPlanes(Scratch &scratch) {
+  const auto &offsets = scratch.offsets;
+  const auto count = static_cast<std::ptrdiff_t>(offsets.size());
   auto &order = scratch.order;
-  const auto first = [&](const auto &a, const auto &b) {
-    if (a.first != b.first) {
-      return a.first < b.first;
+  order.resize(offsets.size());
+  const auto offset = [&](int at) { return offsets[static_cast<std::size_t>(at)]; };
+  if (count <= kFewCandidates) {
+    rgsafemath::lanes::ascending(offsets.data(), static_cast<int>(count), order.data());
+  } else {
+    std::iota(order.begin(), order.end(), 0);
+    std::sort(order.begin(), order.end(), [&](int a, int b) { return offset(a) < offset(b); });
+  }
+  for (auto same = order.begin(); same != order.end();) {
+    auto end = same + 1;
+    while (end != order.end() && offset(*end) == offset(*same)) {
+      ++end;
     }
-    const Image &p = scratch.images[a.second];
-    const Image &q = scratch.images[b.second];
-    return std::pair(p.place, p.times) < std::pair(q.place, q.times);
-  };
-  double low = std::numeric_limits<double>::infinity();
-  double high = -low;
-  for (const auto &entry : order) {
-    low = std::min(low, entry.first);
-    high = std::max(high, entry.first);
-  }
-  const double scale = static_cast<double>(kBuckets - 1) / (high - low);
-  if (order.size() > kFewCandidates || !std::isnormal(scale)) {
-    std::sort(order.begin(), order.end(), first);
-    return;
-  }
-  // Buckets of equal width leave few entries out of place.
-  const auto bucketOf = [&](double offset) {
-    return static_cast<std::size_t>((offset - low) * scale);
-  };
-  std::array<std::size_t, kBuckets + 1> begin{};
-  for (const auto &entry : order) {
-    ++begin[bucketOf(entry.first) + 1];
-  }
-  std::partial_sum(begin.begin(), begin.end(), begin.begin());
-  scratch.spread.resize(order.size());
-  for (const auto &entry : order) {
-    scratch.spread[begin[bucketOf(entry.first)]++] = entry;
-  }
-  order.swap(scratch.spread);
-  for (std::size_t k = 1; k < order.size(); ++k) {
-    const auto entry = order[k];
-    std::size_t to = k;
-    for (; to > 0 && first(entry, order[to - 1]); --to) {
-      order[to] = order[to - 1];
+    if (end - same > 1) {
+      std::sort(same, end, [&](int a, int b) {
+        const Image &p = scratch.images[static_cast<std::size_t>(a)];
+        const Image &q = scratch.images[static_cast<std::size_t>(b)];
+        return std::pair(p.place, p.times) < std::pair(q.place, q.times);
+      });
     }
-    order[to] = entry;
+    same = end;
   }
 }
 
@@ -1142,7 +1125,7 @@ Finished store(const CellShape &shape, int site, std::size_t poolNumber, Pool &p
       last = next;
     }
     volume += dot(minus(origin, centre), twice) / 6.0;
-    scratch.areas.push_back(0.5 * std::sqrt(dot(twice, twice)));
+    scratch.areas.push_back(0.5 * rgsafemath::sqrt_inline(dot(twice, twice)));
     surface += scratch.areas.back();
   }
   if (!(volume > 0.0)) {
@@ -1161,11 +1144,20 @@ Finished store(const CellShape &shape, int site, std::size_t poolNumber, Pool &p
     const int neighbour = planeOf(f).neighbour;
     return neighbour == kOwnImage ? site : neighbour;
   };
-  std::sort(scratch.faces.begin(), scratch.faces.end(), [&](std::size_t a, std::size_t b) {
+  // A cell has few faces, so each goes into place among those before it.
+  const auto before = [&](std::size_t a, std::size_t b) {
     const int first = neighbourOf(a);
     const int second = neighbourOf(b);
     return first != second ? first < second : planeOf(a).shift < planeOf(b).shift;
-  });
+  };
+  for (std::size_t k = 1; k < scratch.faces.size(); ++k) {
+    const std::size_t face = scratch.faces[k];
+    std::size_t to = k;
+    for (; to > 0 && before(face, scratch.faces[to - 1]); --to) {
+      scratch.faces[to] = scratch.faces[to - 1];
+    }
+    scratch.faces[to] = face;
+  }
   cell.volume = volume;
   cell.pool = poolNumber;
   cell.firstFace = pool.areas.size();
@@ -1282,8 +1274,8 @@ chill::VoronoiPacked chill::radicalCells(
   const seams::PinSession placed;
   seams::prepareCompute();
   const double slack = kPlaneUlps * kEpsilon *
-                       (farthest + box.lx + std::hypot(box.xy, box.ly) +
-                        std::hypot(box.xz, box.yz, box.lz));
+                       (farthest + box.lx + rgsafemath::hypot_certified(box.xy, box.ly) +
+                        seams::vec3::safeNorm({box.xz, box.yz, box.lz}));
   const auto obtuse = obtuseVectors(box);
   const CellShape start = latticeCell(box, obtuse, slack);
   const double covering = start.reach();
@@ -1311,7 +1303,7 @@ chill::VoronoiPacked chill::radicalCells(
       return 0.5 * (length + (own - other) * (own + other) / length);
     };
     const auto cut = [&](const Image &image, double offset) {
-      const double length = std::sqrt(dot(image.vector, image.vector));
+      const double length = rgsafemath::sqrt_inline(dot(image.vector, image.vector));
       const Plane plane{{image.vector[0] / length, image.vector[1] / length, image.vector[2] / length},
                         offset,
                         bins.site(image.place),
@@ -1321,10 +1313,10 @@ chill::VoronoiPacked chill::radicalCells(
 
     // The images near the site, the nearest planes first.
     scratch.images.clear();
-    scratch.order.clear();
+    scratch.offsets.clear();
     const double reach = clipper.reach() + slack;
     bins.near(place, radius + 4.0 * slack, [&](const Image &image, double squared) {
-      const double length = std::sqrt(squared);
+      const double length = rgsafemath::sqrt_inline(squared);
       if (length <= slack) {
         const double other = bins.radius(image.place);
         if (own == other) {
@@ -1335,15 +1327,17 @@ chill::VoronoiPacked chill::radicalCells(
       }
       const double offset = offsetOf(image, length);
       if (offset < reach) {
-        scratch.order.emplace_back(offset, scratch.images.size());
+        scratch.offsets.push_back(offset);
         scratch.images.push_back(image);
       }
     });
     if (!empty) {
       sortPlanes(scratch);
     }
-    for (const auto &[offset, at] : scratch.order) {
-      if (empty || offset >= clipper.reach() + slack) {
+    for (std::size_t k = 0; !empty && k < scratch.offsets.size(); ++k) {
+      const auto at = static_cast<std::size_t>(scratch.order[k]);
+      const double offset = scratch.offsets[at];
+      if (offset >= clipper.reach() + slack) {
         break;
       }
       const auto made = cut(scratch.images[at], offset);
@@ -1379,7 +1373,8 @@ chill::VoronoiPacked chill::radicalCells(
           clipper.settle(corner);
           continue;
         }
-        const auto made = cut(image, offsetOf(image, std::sqrt(dot(image.vector, image.vector))));
+        const auto made =
+            cut(image, offsetOf(image, rgsafemath::sqrt_inline(dot(image.vector, image.vector))));
         if (made == Clipper::Cut::torn) {
           torn.store(true, std::memory_order_relaxed);
           return;

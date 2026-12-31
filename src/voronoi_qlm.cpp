@@ -8,13 +8,19 @@
 
 #include <voronoi_qlm.hpp>
 
-#include <cpu_features.hpp>
+#include <citations_registry.hpp>
+#include <delta_row.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
+#include <real_harmonics.hpp>
 #ifdef SEAMS_HAS_OPENMP
 #include <omp.h>
 #endif
 #include <region_errors.hpp>
+#include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
+#include <rgsafemath_lanes.hpp>
+#include <vec3.hpp>
 
 #include <algorithm>
 #include <array>
@@ -23,9 +29,6 @@
 #include <cstdint>
 #include <cstring>
 
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-#include <immintrin.h>
-#endif
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -34,7 +37,31 @@
 #include <tuple>
 #include <vector>
 
+#define RGSAFEMATH_LANES_EACH "voronoi_lanes.hpp"
+#include <rgsafemath_lanes_each.hpp>
+
 namespace {
+
+int vertexSides(const double *x, const double *y, const double *z, int n, double nx, double ny,
+                double nz, double offset, double band, double *side, bool &near) {
+  RGSAFEMATH_LANES_PICK(seams::voronoi,
+                        vertexSides(x, y, z, n, nx, ny, nz, offset, band, side, near))
+}
+
+int snapSides(double *side, int n, double band, bool &near) {
+  RGSAFEMATH_LANES_PICK(seams::voronoi, snapSides(side, n, band, near))
+}
+
+int goneVertices(const double *side, const std::uint8_t *degree, int least, int n, int *list) {
+  RGSAFEMATH_LANES_PICK(seams::voronoi, goneVertices(side, degree, least, n, list))
+}
+
+int withinHull(double px, double py, double pz, const double *x, const double *y, const double *z,
+               int n, double inner2, double outer2, const double *lower, const double *upper,
+               double slack, const rgsafemath::lanes::Kept &kept) {
+  RGSAFEMATH_LANES_PICK(
+      seams::voronoi, withinHull(px, py, pz, x, y, z, n, inner2, outer2, lower, upper, slack, kept))
+}
 
 // A buffer that lives with the thread, moved onto the stack for the call so
 // the site loop addresses it like any other local.
@@ -65,585 +92,6 @@ constexpr int kMinParallelSites = 128;
 // Growth amortizes the cost of rebuilding the candidate lists.
 constexpr double kRadiusGrowthFactor = 1.5;
 
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-#if defined(__clang__)
-#define SEAMS_AVX2_NOFMA [[gnu::target("avx2")]]
-#define SEAMS_AVX512_NOFMA [[gnu::target("avx512f,avx512dq")]]
-#pragma clang fp contract(off)
-#else
-#define SEAMS_AVX2_NOFMA \
-  [[gnu::target("avx2"), gnu::optimize("fp-contract=off")]]
-#define SEAMS_AVX512_NOFMA \
-  [[gnu::target("avx512f,avx512dq"), gnu::optimize("fp-contract=off")]]
-#endif
-
-// Four distances at a time.
-// The baseline build has no AVX2, so this function carries its own target.
-// The products stay separate so each squared distance rounds as the
-// scalar form does. The caller keeps a scalar tail.
-SEAMS_AVX2_NOFMA int orthoShell4(
-    const double *xs, const double *ys, const double *zs, const int *ids,
-    int span,
-    double siteX, double siteY, double siteZ, double xShift, double yShift,
-    double zShift, double inner2, double outer2, int *hitId, double *hitX,
-    double *hitY, double *hitZ, double *hitD2, int hitCap) {
-  const __m256d sx = _mm256_set1_pd(siteX - xShift);
-  const __m256d sy = _mm256_set1_pd(siteY - yShift);
-  const __m256d sz = _mm256_set1_pd(siteZ - zShift);
-  const __m256d lo = _mm256_set1_pd(inner2);
-  const __m256d hi = _mm256_set1_pd(outer2);
-  int kept = 0;
-  int i = 0;
-  for (; i + 4 <= span; i += 4) {
-    const __m256d vx = _mm256_sub_pd(sx, _mm256_loadu_pd(xs + i));
-    const __m256d vy = _mm256_sub_pd(sy, _mm256_loadu_pd(ys + i));
-    const __m256d vz = _mm256_sub_pd(sz, _mm256_loadu_pd(zs + i));
-    const __m256d d2 = _mm256_add_pd(
-        _mm256_add_pd(_mm256_mul_pd(vx, vx), _mm256_mul_pd(vy, vy)),
-        _mm256_mul_pd(vz, vz));
-    const __m256d inside = _mm256_and_pd(_mm256_cmp_pd(d2, lo, _CMP_GT_OQ),
-                                         _mm256_cmp_pd(d2, hi, _CMP_LE_OQ));
-    int mask = _mm256_movemask_pd(inside);
-    if (mask == 0) {
-      continue;
-    }
-    alignas(32) double lx[4], ly[4], lz[4], ld2[4];
-    _mm256_store_pd(lx, vx);
-    _mm256_store_pd(ly, vy);
-    _mm256_store_pd(lz, vz);
-    _mm256_store_pd(ld2, d2);
-    while (mask != 0) {
-      const int lane = __builtin_ctz(static_cast<unsigned>(mask));
-      mask &= mask - 1;
-      if (kept >= hitCap) {
-        return kept;
-      }
-      hitId[kept] = ids[i + lane];
-      hitX[kept] = lx[lane];
-      hitY[kept] = ly[lane];
-      hitZ[kept] = lz[lane];
-      hitD2[kept] = ld2[lane];
-      ++kept;
-    }
-  }
-  return kept;
-}
-
-// Four plane sides at a time, including the padded tail.
-// The products stay separate so each side rounds as the scalar form does.
-// Returns the first vertex past the given band, or -1 when none is past it.
-// A side inside the band stays as computed.
-SEAMS_AVX2_NOFMA int edgeSides4(
-    const double *xs, const double *ys, const double *zs, double *sides,
-    int count, double nx, double ny, double nz, double rhs, double tolerance,
-    bool &marginal) {
-  const __m256d vnx = _mm256_set1_pd(nx);
-  const __m256d vny = _mm256_set1_pd(ny);
-  const __m256d vnz = _mm256_set1_pd(nz);
-  const __m256d vrhs = _mm256_set1_pd(rhs);
-  const __m256d hi = _mm256_set1_pd(tolerance);
-  const __m256d lo = _mm256_set1_pd(-tolerance);
-  int seedOut = -1;
-  const int padded = (count + 3) & ~3;
-  for (int i = 0; i < padded; i += 4) {
-    const __m256d px = _mm256_mul_pd(vnx, _mm256_load_pd(xs + i));
-    const __m256d py = _mm256_mul_pd(vny, _mm256_load_pd(ys + i));
-    const __m256d pz = _mm256_mul_pd(vnz, _mm256_load_pd(zs + i));
-    __m256d s = _mm256_sub_pd(_mm256_add_pd(_mm256_add_pd(px, py), pz), vrhs);
-    const int live = count - i >= 4 ? 15 : ((1 << (count - i)) - 1);
-    const int out =
-        _mm256_movemask_pd(_mm256_cmp_pd(s, hi, _CMP_GT_OQ)) & live;
-    const __m256d mid = _mm256_and_pd(_mm256_cmp_pd(s, lo, _CMP_GE_OQ),
-                                      _mm256_cmp_pd(s, hi, _CMP_LE_OQ));
-    const int midMask = _mm256_movemask_pd(mid) & live;
-    if (midMask != 0) {
-      marginal = true;
-    }
-    _mm256_store_pd(sides + i, s);
-    if (out != 0 && seedOut < 0) {
-      seedOut = i + __builtin_ctz(static_cast<unsigned>(out));
-    }
-  }
-  return seedOut;
-}
-
-// Classify stored sides again with the exact plane tolerance.
-[[gnu::target("avx2")]] int edgeSidesAgain4(double *sides, int count,
-                                            double tolerance, bool &marginal) {
-  const __m256d hi = _mm256_set1_pd(tolerance);
-  const __m256d lo = _mm256_set1_pd(-tolerance);
-  const __m256d zero = _mm256_setzero_pd();
-  int seedOut = -1;
-  marginal = false;
-  const int padded = (count + 3) & ~3;
-  for (int i = 0; i < padded; i += 4) {
-    __m256d s = _mm256_load_pd(sides + i);
-    const int live = count - i >= 4 ? 15 : ((1 << (count - i)) - 1);
-    const int out =
-        _mm256_movemask_pd(_mm256_cmp_pd(s, hi, _CMP_GT_OQ)) & live;
-    const __m256d mid = _mm256_and_pd(_mm256_cmp_pd(s, lo, _CMP_GE_OQ),
-                                      _mm256_cmp_pd(s, hi, _CMP_LE_OQ));
-    const int midMask = _mm256_movemask_pd(mid) & live;
-    if (midMask != 0) {
-      marginal = true;
-      s = _mm256_blendv_pd(s, zero, mid);
-    }
-    _mm256_store_pd(sides + i, s);
-    if (out != 0 && seedOut < 0) {
-      seedOut = i + __builtin_ctz(static_cast<unsigned>(out));
-    }
-  }
-  return seedOut;
-}
-
-// Hull bounds and enclosing radius squared over padded vertex lanes.
-SEAMS_AVX2_NOFMA void edgeHull4(
-    const double *xs, const double *ys, const double *zs, int count,
-    double &lo0, double &lo1, double &lo2, double &hi0, double &hi1,
-    double &hi2, double &nrad) {
-  __m256d minX = _mm256_load_pd(xs);
-  __m256d maxX = minX;
-  __m256d minY = _mm256_load_pd(ys);
-  __m256d maxY = minY;
-  __m256d minZ = _mm256_load_pd(zs);
-  __m256d maxZ = minZ;
-  __m256d maxR = _mm256_add_pd(
-      _mm256_add_pd(_mm256_mul_pd(minX, minX), _mm256_mul_pd(minY, minY)),
-      _mm256_mul_pd(minZ, minZ));
-  const int padded = (count + 3) & ~3;
-  for (int i = 4; i < padded; i += 4) {
-    const __m256d px = _mm256_load_pd(xs + i);
-    const __m256d py = _mm256_load_pd(ys + i);
-    const __m256d pz = _mm256_load_pd(zs + i);
-    minX = _mm256_min_pd(minX, px);
-    maxX = _mm256_max_pd(maxX, px);
-    minY = _mm256_min_pd(minY, py);
-    maxY = _mm256_max_pd(maxY, py);
-    minZ = _mm256_min_pd(minZ, pz);
-    maxZ = _mm256_max_pd(maxZ, pz);
-    const __m256d r2 = _mm256_add_pd(
-        _mm256_add_pd(_mm256_mul_pd(px, px), _mm256_mul_pd(py, py)),
-        _mm256_mul_pd(pz, pz));
-    maxR = _mm256_max_pd(maxR, r2);
-  }
-  alignas(32) double buf[4];
-  _mm256_store_pd(buf, minX);
-  lo0 = std::min(std::min(buf[0], buf[1]), std::min(buf[2], buf[3]));
-  _mm256_store_pd(buf, maxX);
-  hi0 = std::max(std::max(buf[0], buf[1]), std::max(buf[2], buf[3]));
-  _mm256_store_pd(buf, minY);
-  lo1 = std::min(std::min(buf[0], buf[1]), std::min(buf[2], buf[3]));
-  _mm256_store_pd(buf, maxY);
-  hi1 = std::max(std::max(buf[0], buf[1]), std::max(buf[2], buf[3]));
-  _mm256_store_pd(buf, minZ);
-  lo2 = std::min(std::min(buf[0], buf[1]), std::min(buf[2], buf[3]));
-  _mm256_store_pd(buf, maxZ);
-  hi2 = std::max(std::max(buf[0], buf[1]), std::max(buf[2], buf[3]));
-  _mm256_store_pd(buf, maxR);
-  nrad = std::max(std::max(buf[0], buf[1]), std::max(buf[2], buf[3]));
-}
-
-
-// List the slots a cut removed, four lanes at a time.
-[[gnu::target("avx2")]] int edgeDead4(const double *sides, const std::uint8_t *deg,
-                                      int count, int *dead) {
-  const __m256d zero = _mm256_setzero_pd();
-  int nDead = 0;
-  int i = 0;
-  for (; i + 4 <= count; i += 4) {
-    const __m256d s = _mm256_loadu_pd(sides + i);
-    unsigned bits = static_cast<unsigned>(
-        _mm256_movemask_pd(_mm256_cmp_pd(s, zero, _CMP_GT_OQ)));
-    bits |= static_cast<unsigned>(deg[i] < 3);
-    bits |= static_cast<unsigned>(deg[i + 1] < 3) << 1;
-    bits |= static_cast<unsigned>(deg[i + 2] < 3) << 2;
-    bits |= static_cast<unsigned>(deg[i + 3] < 3) << 3;
-    while (bits != 0) {
-      const int lane = __builtin_ctz(bits);
-      dead[nDead++] = i + lane;
-      bits &= bits - 1;
-    }
-  }
-  for (; i < count; ++i) {
-    if (deg[i] < 3 || sides[i] > 0.0) {
-      dead[nDead++] = i;
-    }
-  }
-  return nDead;
-}
-
-// Four shell distances at a time, then the kept-cell hull.
-// The squared distance is summed as the scalar caller sums it.
-// A plane the kept cell already misses is left out of the hits.
-SEAMS_AVX2_NOFMA int orthoShellHull4(
-    const double *xs, const double *ys, const double *zs, const int *ids,
-    int span,
-    double siteX, double siteY, double siteZ, double xShift, double yShift,
-    double zShift, double inner2, double outer2,
-    const double *lower, const double *upper, double ulp,
-    int *hitId, double *hitX, double *hitY, double *hitZ, double *hitD2,
-    int hitCap) {
-  const __m256d sx = _mm256_set1_pd(siteX - xShift);
-  const __m256d sy = _mm256_set1_pd(siteY - yShift);
-  const __m256d sz = _mm256_set1_pd(siteZ - zShift);
-  const __m256d lo = _mm256_set1_pd(inner2);
-  const __m256d hi = _mm256_set1_pd(outer2);
-  const __m256d zero = _mm256_setzero_pd();
-  const __m256d half = _mm256_set1_pd(0.5);
-  const __m256d absMask =
-      _mm256_castsi256_pd(_mm256_set1_epi64x(0x7fffffffffffffffLL));
-  const __m256d lx0 = _mm256_set1_pd(lower[0]);
-  const __m256d ly0 = _mm256_set1_pd(lower[1]);
-  const __m256d lz0 = _mm256_set1_pd(lower[2]);
-  const __m256d ux0 = _mm256_set1_pd(upper[0]);
-  const __m256d uy0 = _mm256_set1_pd(upper[1]);
-  const __m256d uz0 = _mm256_set1_pd(upper[2]);
-  const __m256d eps = _mm256_set1_pd(ulp);
-  int kept = 0;
-  int i = 0;
-  for (; i + 4 <= span; i += 4) {
-    const __m256d vx = _mm256_sub_pd(sx, _mm256_loadu_pd(xs + i));
-    const __m256d vy = _mm256_sub_pd(sy, _mm256_loadu_pd(ys + i));
-    const __m256d vz = _mm256_sub_pd(sz, _mm256_loadu_pd(zs + i));
-    const __m256d d2 = _mm256_add_pd(
-        _mm256_add_pd(_mm256_mul_pd(vx, vx), _mm256_mul_pd(vy, vy)),
-        _mm256_mul_pd(vz, vz));
-    const __m256d inside = _mm256_and_pd(_mm256_cmp_pd(d2, lo, _CMP_GT_OQ),
-                                         _mm256_cmp_pd(d2, hi, _CMP_LE_OQ));
-    int mask = _mm256_movemask_pd(inside);
-    if (mask == 0) {
-      continue;
-    }
-    const __m256d squared = d2;
-    const __m256d supx =
-        _mm256_blendv_pd(lx0, ux0, _mm256_cmp_pd(vx, zero, _CMP_GE_OQ));
-    const __m256d supy =
-        _mm256_blendv_pd(ly0, uy0, _mm256_cmp_pd(vy, zero, _CMP_GE_OQ));
-    const __m256d supz =
-        _mm256_blendv_pd(lz0, uz0, _mm256_cmp_pd(vz, zero, _CMP_GE_OQ));
-    const __m256d rhs = _mm256_mul_pd(half, squared);
-    const __m256d px = _mm256_mul_pd(vx, supx);
-    const __m256d py = _mm256_mul_pd(vy, supy);
-    const __m256d pz = _mm256_mul_pd(vz, supz);
-    const __m256d scale = _mm256_add_pd(
-        _mm256_add_pd(_mm256_add_pd(rhs, _mm256_and_pd(px, absMask)),
-                      _mm256_and_pd(py, absMask)),
-        _mm256_and_pd(pz, absMask));
-    const __m256d support = _mm256_add_pd(_mm256_add_pd(px, py), pz);
-    const __m256d limit = _mm256_sub_pd(rhs, _mm256_mul_pd(eps, scale));
-    const __m256d miss = _mm256_cmp_pd(support, limit, _CMP_LT_OQ);
-    mask &= ~_mm256_movemask_pd(miss) & 0xf;
-    if (mask == 0) {
-      continue;
-    }
-    alignas(32) double lx[4], ly[4], lz[4], ld[4];
-    _mm256_store_pd(lx, vx);
-    _mm256_store_pd(ly, vy);
-    _mm256_store_pd(lz, vz);
-    _mm256_store_pd(ld, d2);
-    for (int lane = 0; lane < 4; ++lane) {
-      if ((mask & (1 << lane)) == 0) {
-        continue;
-      }
-      if (kept >= hitCap) {
-        return kept;
-      }
-      hitId[kept] = ids[i + lane];
-      hitX[kept] = lx[lane];
-      hitY[kept] = ly[lane];
-      hitZ[kept] = lz[lane];
-      hitD2[kept] = ld[lane];
-      ++kept;
-    }
-  }
-  return kept;
-}
-
-// Eight distances at a time.
-// The products stay separate so each squared distance rounds as the
-// scalar form does.
-SEAMS_AVX512_NOFMA int orthoShell8(
-    const double *xs, const double *ys, const double *zs, const int *ids,
-    int span,
-    double siteX, double siteY, double siteZ, double xShift, double yShift,
-    double zShift, double inner2, double outer2, int *hitId, double *hitX,
-    double *hitY, double *hitZ, double *hitD2, int hitCap) {
-  const __m512d sx = _mm512_set1_pd(siteX - xShift);
-  const __m512d sy = _mm512_set1_pd(siteY - yShift);
-  const __m512d sz = _mm512_set1_pd(siteZ - zShift);
-  const __m512d lo = _mm512_set1_pd(inner2);
-  const __m512d hi = _mm512_set1_pd(outer2);
-  int kept = 0;
-  for (int i = 0; i + 8 <= span; i += 8) {
-    const __m512d vx = _mm512_sub_pd(sx, _mm512_loadu_pd(xs + i));
-    const __m512d vy = _mm512_sub_pd(sy, _mm512_loadu_pd(ys + i));
-    const __m512d vz = _mm512_sub_pd(sz, _mm512_loadu_pd(zs + i));
-    const __m512d d2 = _mm512_add_pd(
-        _mm512_add_pd(_mm512_mul_pd(vx, vx), _mm512_mul_pd(vy, vy)),
-        _mm512_mul_pd(vz, vz));
-    unsigned mask = static_cast<unsigned>(
-        _mm512_cmp_pd_mask(d2, lo, _CMP_GT_OQ) &
-        _mm512_cmp_pd_mask(d2, hi, _CMP_LE_OQ));
-    if (mask == 0) {
-      continue;
-    }
-    alignas(64) double lx[8], ly[8], lz[8], ld2[8];
-    _mm512_store_pd(lx, vx);
-    _mm512_store_pd(ly, vy);
-    _mm512_store_pd(lz, vz);
-    _mm512_store_pd(ld2, d2);
-    while (mask != 0) {
-      const int lane = __builtin_ctz(mask);
-      mask &= mask - 1;
-      if (kept >= hitCap) {
-        return kept;
-      }
-      hitId[kept] = ids[i + lane];
-      hitX[kept] = lx[lane];
-      hitY[kept] = ly[lane];
-      hitZ[kept] = lz[lane];
-      hitD2[kept] = ld2[lane];
-      ++kept;
-    }
-  }
-  return kept;
-}
-
-// Eight plane sides at a time, including the padded tail.
-// The products stay separate so each side rounds as the scalar form does.
-// Returns the first vertex past the given band, or -1 when none is past it.
-// A side inside the band stays as computed.
-SEAMS_AVX512_NOFMA int edgeSides8(
-    const double *xs, const double *ys, const double *zs, double *sides,
-    int count, double nx, double ny, double nz, double rhs, double tolerance,
-    bool &marginal) {
-  const __m512d vnx = _mm512_set1_pd(nx);
-  const __m512d vny = _mm512_set1_pd(ny);
-  const __m512d vnz = _mm512_set1_pd(nz);
-  const __m512d vrhs = _mm512_set1_pd(rhs);
-  const __m512d hi = _mm512_set1_pd(tolerance);
-  const __m512d lo = _mm512_set1_pd(-tolerance);
-  int seedOut = -1;
-  const int padded = (count + 7) & ~7;
-  for (int i = 0; i < padded; i += 8) {
-    const __m512d px = _mm512_mul_pd(vnx, _mm512_loadu_pd(xs + i));
-    const __m512d py = _mm512_mul_pd(vny, _mm512_loadu_pd(ys + i));
-    const __m512d pz = _mm512_mul_pd(vnz, _mm512_loadu_pd(zs + i));
-    const __m512d s =
-        _mm512_sub_pd(_mm512_add_pd(_mm512_add_pd(px, py), pz), vrhs);
-    const unsigned live =
-        count - i >= 8 ? 0xffu : ((1u << (count - i)) - 1u);
-    const unsigned out =
-        static_cast<unsigned>(_mm512_cmp_pd_mask(s, hi, _CMP_GT_OQ)) & live;
-    const unsigned mid =
-        static_cast<unsigned>(_mm512_cmp_pd_mask(s, lo, _CMP_GE_OQ) &
-                              _mm512_cmp_pd_mask(s, hi, _CMP_LE_OQ)) &
-        live;
-    if (mid != 0) {
-      marginal = true;
-    }
-    _mm512_storeu_pd(sides + i, s);
-    if (out != 0 && seedOut < 0) {
-      seedOut = i + __builtin_ctz(out);
-    }
-  }
-  return seedOut;
-}
-
-// Classify stored sides again with the exact plane tolerance, eight at a time.
-SEAMS_AVX512_NOFMA int edgeSidesAgain8(double *sides, int count,
-                                       double tolerance, bool &marginal) {
-  const __m512d hi = _mm512_set1_pd(tolerance);
-  const __m512d lo = _mm512_set1_pd(-tolerance);
-  const __m512d zero = _mm512_setzero_pd();
-  int seedOut = -1;
-  marginal = false;
-  const int padded = (count + 7) & ~7;
-  for (int i = 0; i < padded; i += 8) {
-    __m512d s = _mm512_loadu_pd(sides + i);
-    const unsigned live =
-        count - i >= 8 ? 0xffu : ((1u << (count - i)) - 1u);
-    const unsigned out =
-        static_cast<unsigned>(_mm512_cmp_pd_mask(s, hi, _CMP_GT_OQ)) & live;
-    const unsigned mid =
-        static_cast<unsigned>(_mm512_cmp_pd_mask(s, lo, _CMP_GE_OQ) &
-                              _mm512_cmp_pd_mask(s, hi, _CMP_LE_OQ)) &
-        live;
-    if (mid != 0) {
-      marginal = true;
-      s = _mm512_mask_mov_pd(s, static_cast<__mmask8>(mid), zero);
-    }
-    _mm512_storeu_pd(sides + i, s);
-    if (out != 0 && seedOut < 0) {
-      seedOut = i + __builtin_ctz(out);
-    }
-  }
-  return seedOut;
-}
-
-// Hull bounds and enclosing radius squared over padded vertex lanes.
-SEAMS_AVX512_NOFMA void edgeHull8(
-    const double *xs, const double *ys, const double *zs, int count,
-    double &lo0, double &lo1, double &lo2, double &hi0, double &hi1,
-    double &hi2, double &nrad) {
-  __m512d minX = _mm512_loadu_pd(xs);
-  __m512d maxX = minX;
-  __m512d minY = _mm512_loadu_pd(ys);
-  __m512d maxY = minY;
-  __m512d minZ = _mm512_loadu_pd(zs);
-  __m512d maxZ = minZ;
-  __m512d maxR = _mm512_add_pd(
-      _mm512_add_pd(_mm512_mul_pd(minX, minX), _mm512_mul_pd(minY, minY)),
-      _mm512_mul_pd(minZ, minZ));
-  const int padded = (count + 7) & ~7;
-  for (int i = 8; i < padded; i += 8) {
-    const __m512d px = _mm512_loadu_pd(xs + i);
-    const __m512d py = _mm512_loadu_pd(ys + i);
-    const __m512d pz = _mm512_loadu_pd(zs + i);
-    minX = _mm512_min_pd(minX, px);
-    maxX = _mm512_max_pd(maxX, px);
-    minY = _mm512_min_pd(minY, py);
-    maxY = _mm512_max_pd(maxY, py);
-    minZ = _mm512_min_pd(minZ, pz);
-    maxZ = _mm512_max_pd(maxZ, pz);
-    const __m512d r2 = _mm512_add_pd(
-        _mm512_add_pd(_mm512_mul_pd(px, px), _mm512_mul_pd(py, py)),
-        _mm512_mul_pd(pz, pz));
-    maxR = _mm512_max_pd(maxR, r2);
-  }
-  lo0 = _mm512_reduce_min_pd(minX);
-  hi0 = _mm512_reduce_max_pd(maxX);
-  lo1 = _mm512_reduce_min_pd(minY);
-  hi1 = _mm512_reduce_max_pd(maxY);
-  lo2 = _mm512_reduce_min_pd(minZ);
-  hi2 = _mm512_reduce_max_pd(maxZ);
-  nrad = _mm512_reduce_max_pd(maxR);
-}
-
-// List the slots a cut removed, eight lanes at a time.
-SEAMS_AVX512_NOFMA int edgeDead8(const double *sides, const std::uint8_t *deg,
-                                 int count, int *dead) {
-  const __m512d zero = _mm512_setzero_pd();
-  const __m128i three = _mm_set1_epi8(3);
-  int nDead = 0;
-  int i = 0;
-  for (; i + 8 <= count; i += 8) {
-    const __m512d s = _mm512_loadu_pd(sides + i);
-    const __m128i d8 =
-        _mm_loadl_epi64(reinterpret_cast<const __m128i *>(deg + i));
-    const unsigned degBits =
-        static_cast<unsigned>(_mm_movemask_epi8(_mm_cmplt_epi8(d8, three))) &
-        0xffu;
-    unsigned bits =
-        static_cast<unsigned>(_mm512_cmp_pd_mask(s, zero, _CMP_GT_OQ)) |
-        degBits;
-    while (bits != 0) {
-      const int lane = __builtin_ctz(bits);
-      dead[nDead++] = i + lane;
-      bits &= bits - 1;
-    }
-  }
-  for (; i < count; ++i) {
-    if (deg[i] < 3 || sides[i] > 0.0) {
-      dead[nDead++] = i;
-    }
-  }
-  return nDead;
-}
-
-// Eight shell distances at a time, then the kept-cell hull.
-// The squared distance is summed as the scalar caller sums it.
-// A plane the kept cell already misses is left out of the hits.
-SEAMS_AVX512_NOFMA int orthoShellHull8(
-    const double *xs, const double *ys, const double *zs, const int *ids,
-    int span,
-    double siteX, double siteY, double siteZ, double xShift, double yShift,
-    double zShift, double inner2, double outer2,
-    const double *lower, const double *upper, double ulp,
-    int *hitId, double *hitX, double *hitY, double *hitZ, double *hitD2,
-    int hitCap) {
-  const __m512d sx = _mm512_set1_pd(siteX - xShift);
-  const __m512d sy = _mm512_set1_pd(siteY - yShift);
-  const __m512d sz = _mm512_set1_pd(siteZ - zShift);
-  const __m512d lo = _mm512_set1_pd(inner2);
-  const __m512d hi = _mm512_set1_pd(outer2);
-  const __m512d zero = _mm512_setzero_pd();
-  const __m512d half = _mm512_set1_pd(0.5);
-  const __m512d absMask =
-      _mm512_castsi512_pd(_mm512_set1_epi64(0x7fffffffffffffffLL));
-  const __m512d lx0 = _mm512_set1_pd(lower[0]);
-  const __m512d ly0 = _mm512_set1_pd(lower[1]);
-  const __m512d lz0 = _mm512_set1_pd(lower[2]);
-  const __m512d ux0 = _mm512_set1_pd(upper[0]);
-  const __m512d uy0 = _mm512_set1_pd(upper[1]);
-  const __m512d uz0 = _mm512_set1_pd(upper[2]);
-  const __m512d eps = _mm512_set1_pd(ulp);
-  int kept = 0;
-  for (int i = 0; i + 8 <= span; i += 8) {
-    const __m512d vx = _mm512_sub_pd(sx, _mm512_loadu_pd(xs + i));
-    const __m512d vy = _mm512_sub_pd(sy, _mm512_loadu_pd(ys + i));
-    const __m512d vz = _mm512_sub_pd(sz, _mm512_loadu_pd(zs + i));
-    const __m512d d2 = _mm512_add_pd(
-        _mm512_add_pd(_mm512_mul_pd(vx, vx), _mm512_mul_pd(vy, vy)),
-        _mm512_mul_pd(vz, vz));
-    unsigned mask = static_cast<unsigned>(
-        _mm512_cmp_pd_mask(d2, lo, _CMP_GT_OQ) &
-        _mm512_cmp_pd_mask(d2, hi, _CMP_LE_OQ));
-    if (mask == 0) {
-      continue;
-    }
-    const __m512d supx =
-        _mm512_mask_blend_pd(_mm512_cmp_pd_mask(vx, zero, _CMP_GE_OQ), lx0, ux0);
-    const __m512d supy =
-        _mm512_mask_blend_pd(_mm512_cmp_pd_mask(vy, zero, _CMP_GE_OQ), ly0, uy0);
-    const __m512d supz =
-        _mm512_mask_blend_pd(_mm512_cmp_pd_mask(vz, zero, _CMP_GE_OQ), lz0, uz0);
-    const __m512d rhs = _mm512_mul_pd(half, d2);
-    const __m512d px = _mm512_mul_pd(vx, supx);
-    const __m512d py = _mm512_mul_pd(vy, supy);
-    const __m512d pz = _mm512_mul_pd(vz, supz);
-    const __m512d scale = _mm512_add_pd(
-        _mm512_add_pd(_mm512_add_pd(rhs, _mm512_and_pd(px, absMask)),
-                      _mm512_and_pd(py, absMask)),
-        _mm512_and_pd(pz, absMask));
-    const __m512d support = _mm512_add_pd(_mm512_add_pd(px, py), pz);
-    const __m512d limit = _mm512_sub_pd(rhs, _mm512_mul_pd(eps, scale));
-    mask &= ~static_cast<unsigned>(
-        _mm512_cmp_pd_mask(support, limit, _CMP_LT_OQ)) & 0xffu;
-    if (mask == 0) {
-      continue;
-    }
-    alignas(64) double lx[8], ly[8], lz[8], ld[8];
-    _mm512_store_pd(lx, vx);
-    _mm512_store_pd(ly, vy);
-    _mm512_store_pd(lz, vz);
-    _mm512_store_pd(ld, d2);
-    for (int lane = 0; lane < 8; ++lane) {
-      if ((mask & (1u << lane)) == 0) {
-        continue;
-      }
-      if (kept >= hitCap) {
-        return kept;
-      }
-      hitId[kept] = ids[i + lane];
-      hitX[kept] = lx[lane];
-      hitY[kept] = ly[lane];
-      hitZ[kept] = lz[lane];
-      hitD2[kept] = ld[lane];
-      ++kept;
-    }
-  }
-  return kept;
-}
-#if defined(__clang__)
-#pragma clang fp contract(on)
-#endif
-#undef SEAMS_AVX2_NOFMA
-#undef SEAMS_AVX512_NOFMA
-
-#endif
-
-
 struct MeasuredFace {
   int label = 0;
   double area = 0.0;
@@ -657,13 +105,16 @@ Vec3 subtract(const Vec3 &a, const Vec3 &b) {
   return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
 }
 
-Vec3 cross(const Vec3 &a, const Vec3 &b) {
-  return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
-          a[0] * b[1] - a[1] * b[0]};
-}
+Vec3 cross(const Vec3 &a, const Vec3 &b) { return seams::vec3::cross(a, b); }
 
-double dot(const Vec3 &a, const Vec3 &b) {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+double dot(const Vec3 &a, const Vec3 &b) { return seams::vec3::dot(a, b); }
+
+// The point at the fraction t of the way from p to q.
+Vec3 between(const Vec3 &p, const Vec3 &q, double t) {
+  const Vec3 step = subtract(q, p);
+  Vec3 out;
+  rgsafemath::geometry::move_along3(p.data(), t, step.data(), out.data());
+  return out;
 }
 
 struct SearchBounds {
@@ -782,7 +233,7 @@ struct VacuumCert {
     const double tol = kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() *
                            (radius * radius + v2 + 1.0) +
                        1e-12 * (radius * radius + 1.0);
-    double vF2 = 0.0;
+    Vec3 flat{};
     double sV = 0.0;
     for (int axis = 0; axis < 3; ++axis) {
       const double va = vertex[static_cast<std::size_t>(axis)];
@@ -792,13 +243,14 @@ struct VacuumCert {
         }
         sV += std::max(lo[axis] * va, hi[axis] * va);
       } else {
-        vF2 += va * va;
+        flat[static_cast<std::size_t>(axis)] = va;
       }
     }
     if (mask == 7 && radius * radius > spanV2) {
       return true;
     }
-    const double vF = std::sqrt(vF2);
+    const double vF2 = dot(flat, flat);
+    const double vF = rgsafemath::sqrt_inline(vF2);
     if (!(radius > vF) || 2.0 * radius * vF + 2.0 * sV - radius * radius >= -tol) {
       return false;
     }
@@ -855,7 +307,7 @@ double measureFace(const Vertices &face, GetPoint point, std::vector<Vec3> *outp
       output->push_back({-p[0], -p[1], -p[2]});
     }
   }
-  return 0.5 * std::sqrt(dot(areaVector, areaVector));
+  return 0.5 * rgsafemath::sqrt_inline(dot(areaVector, areaVector));
 }
 
 class CoordinateCellClipper {
@@ -863,7 +315,7 @@ public:
   void reset(double hx, double hy, double hz) {
     active = 6;
     boxHalf = {hx, hy, hz};
-    radiusSq = hx * hx + hy * hy + hz * hz;
+    radiusSq = seams::vec3::squared(hx, hy, hz);
     if (faces.size() < active) {
       faces.resize(active);
     }
@@ -1003,7 +455,7 @@ private:
     cap.clear();
     bool changed = false;
     const double tolerance = kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() *
-                             (rhs + std::sqrt(2.0 * rhs * radiusSq));
+                             (rhs + rgsafemath::sqrt_inline(2.0 * rhs * radiusSq));
     for (std::size_t f = 0; f < active;) {
       auto &face = faces[f];
       auto &vertices = face.vertices;
@@ -1034,8 +486,7 @@ private:
         if ((a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0)) {
           const double t = a / (a - b);
           const auto &q = vertices[next];
-          const Vec3 intersection = {p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]),
-                                     p[2] + t * (q[2] - p[2])};
+          const Vec3 intersection = between(p, q, t);
           clipped.push_back(intersection);
           addCapVertex(intersection);
         }
@@ -1122,18 +573,6 @@ private:
 // those vertices. Any other marginal plane leaves the table unchanged.
 class EdgeCell {
 public:
-  EdgeCell() {
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-    const seams::cpu::Features &cpu = seams::cpu::features();
-    const bool allowed = seams::cpu::simdKernelsAllowed();
-    useAvx2 = cpu.avx2 && allowed;
-    useAvx512 = cpu.avx512f && cpu.avx512dq && allowed;
-#else
-    useAvx2 = false;
-    useAvx512 = false;
-#endif
-  }
-
   void reset(double hx, double hy, double hz) {
     initCube(hx, hy, hz, false);
   }
@@ -1146,9 +585,10 @@ public:
   void initCube(double hx, double hy, double hz, bool periodic) {
     failed = false;
     elongated = false;
+    shrunk = false;
     boxClosed = false;
     nv = 8;
-    radiusSq = hx * hx + hy * hy + hz * hz;
+    radiusSq = seams::vec3::squared(hx, hy, hz);
     hull.lower = {-hx, -hy, -hz};
     hull.upper = {hx, hy, hz};
     static constexpr std::uint8_t kCubeTo[8][3] = {
@@ -1248,36 +688,21 @@ public:
     // A marginal plane sorts the planes still waiting.
     // The polygon mesh can then resume on a distance prefix.
     constexpr int kBands = 64;
-    constexpr int kSmallBatch = 24;
     int bandOf[kBands + 1] = {};
     double bandMin[kBands];
     bool banded = false;
-    bool partialBatch = false;
     if (norder <= 1) {
       // Single plane needs no ordering.
-    } else if (norder <= 16) {
-      for (int i = 1; i < norder; ++i) {
-        const auto key = order[static_cast<std::size_t>(i)];
-        int j = i - 1;
-        while (j >= 0 && order[static_cast<std::size_t>(j)] > key) {
-          order[static_cast<std::size_t>(j + 1)] =
-              order[static_cast<std::size_t>(j)];
-          --j;
-        }
-        order[static_cast<std::size_t>(j + 1)] = key;
-      }
-    } else if (norder <= kSmallBatch) {
-      std::sort(order.begin(),
-                order.begin() + static_cast<std::ptrdiff_t>(norder));
     } else if (norder < kBands) {
-      // The nearest 24 planes are a complete distance prefix.
-      // Sorting that prefix and the in-ball tail matches a full sort.
-      std::nth_element(order.begin(),
-                       order.begin() + static_cast<std::ptrdiff_t>(kSmallBatch),
-                       order.begin() + static_cast<std::ptrdiff_t>(norder));
-      std::sort(order.begin(),
-                order.begin() + static_cast<std::ptrdiff_t>(kSmallBatch));
-      partialBatch = true;
+      double key[kBands];
+      int at[kBands];
+      for (int i = 0; i < norder; ++i) {
+        key[i] = order[static_cast<std::size_t>(i)].first;
+      }
+      rgsafemath::lanes::ascending(key, norder, at);
+      for (int i = 0; i < norder; ++i) {
+        order[static_cast<std::size_t>(i)] = {key[at[i]], static_cast<int>(first) + at[i]};
+      }
     } else {
       double lo = std::numeric_limits<double>::infinity();
       double hi = 0.0;
@@ -1358,38 +783,13 @@ public:
           break;
         }
       }
-    } else if (partialBatch) {
-      status = applyPlanesScalar(displacements, 0, kSmallBatch, true);
-      if (status == 1) {
-        std::sort(order.begin() + static_cast<std::ptrdiff_t>(kSmallBatch),
-                  order.begin() + static_cast<std::ptrdiff_t>(norder));
-      } else if (status == 0) {
-        const double limitSq = 4.0 * radiusSq;
-        auto *ord = order.data();
-        if (ord[kSmallBatch - 1].first <= limitSq &&
-            ord[kSmallBatch].first <= limitSq) {
-          int tail = kSmallBatch;
-          for (int i = kSmallBatch; i < norder; ++i) {
-            if (ord[i].first <= limitSq) {
-              if (i != tail) {
-                std::swap(ord[i], ord[tail]);
-              }
-              ++tail;
-            }
-          }
-          std::sort(order.begin() + static_cast<std::ptrdiff_t>(kSmallBatch),
-                    order.begin() + static_cast<std::ptrdiff_t>(tail));
-          status = applyPlanesScalar(displacements, kSmallBatch, tail, true);
-          if (status == 1 && tail < norder) {
-            std::sort(order.begin() + static_cast<std::ptrdiff_t>(tail),
-                      order.begin() + static_cast<std::ptrdiff_t>(norder));
-          }
-        }
-      }
     } else {
       status = applyPlanesScalar(displacements, 0, norder, true);
     }
-    // Each cut refreshes the hull, so the trailing vertex scan is idle.
+    if (shrunk && nv > 0) {
+      measureHull();
+      elongated = hullIsLong();
+    }
     return status;
   }
 
@@ -1536,12 +936,13 @@ public:
           const double acx = x[c] - ox;
           const double acy = y[c] - oy;
           const double acz = z[c] - oz;
-          ax += aby * acz - abz * acy;
-          ay += abz * acx - abx * acz;
-          az += abx * acy - aby * acx;
+          const auto turn = rgsafemath::geometry::cross3(abx, aby, abz, acx, acy, acz);
+          ax += turn.x;
+          ay += turn.y;
+          az += turn.z;
         }
-        const double faceArea = 0.5 * std::sqrt(ax * ax + ay * ay + az * az);
-        const double vol6 = std::abs(ax * ox + ay * oy + az * oz);
+        const double faceArea = 0.5 * seams::vec3::norm({ax, ay, az});
+        const double vol6 = std::abs(dot({ax, ay, az}, {ox, oy, oz}));
         total += faceArea;
         int vBegin = 0;
         if (emitVertices) {
@@ -1615,7 +1016,7 @@ public:
           area[1] += triangle[1];
           area[2] += triangle[2];
         }
-        const double faceArea = 0.5 * std::sqrt(dot(area, area));
+        const double faceArea = 0.5 * rgsafemath::sqrt_inline(dot(area, area));
         areas[static_cast<std::size_t>(label)] = faceArea;
         total += faceArea;
         if (vertices != nullptr) {
@@ -1691,7 +1092,8 @@ private:
     if (nv <= 0) {
       return;
     }
-    const int padded = useAvx512 ? ((nv + 7) & ~7) : ((nv + 3) & ~3);
+    constexpr int wide = rgsafemath::lanes::widest;
+    const int padded = (nv + wide - 1) / wide * wide;
     const double x0 = x[0];
     const double y0 = y[0];
     const double z0 = z[0];
@@ -1700,6 +1102,13 @@ private:
       y[i] = y0;
       z[i] = z0;
     }
+  }
+
+  void measureHull() {
+    const auto box = rgsafemath::lanes::extent(x, y, z, nv);
+    std::copy_n(box.low, 3, hull.lower.begin());
+    std::copy_n(box.high, 3, hull.upper.begin());
+    shrunk = false;
   }
 
   [[nodiscard]] bool hullIsLong() const {
@@ -1794,23 +1203,7 @@ private:
       return deg[i] < 3 || (i < classified && side[i] > 0.0);
     };
     int dead[kMaxV];
-    int nDead = 0;
-    const int limit = std::min(classified, nv);
-    int i = 0;
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-    if (useAvx512) {
-      nDead = edgeDead8(side, deg, limit, dead);
-      i = limit;
-    } else if (useAvx2) {
-      nDead = edgeDead4(side, deg, limit, dead);
-      i = limit;
-    }
-#endif
-    for (; i < limit; ++i) {
-      if (gone(i)) {
-        dead[nDead++] = i;
-      }
-    }
+    const int nDead = goneVertices(side, deg, 3, std::min(classified, nv), dead);
     for (int di = 0; di < nDead; ++di) {
       const int hole = dead[di];
       if (hole >= nv) {
@@ -1854,6 +1247,9 @@ private:
                         int end, bool monotonic) {
     constexpr double kTolEps =
         kPlaneComparisonUlps * std::numeric_limits<double>::epsilon();
+    if (shrunk) {
+      measureHull();
+    }
     elongated = hullIsLong();
     for (int i = begin; i < end; ++i) {
       const double distanceSq = order[static_cast<std::size_t>(i)].first;
@@ -1880,68 +1276,11 @@ private:
       // The loose band is wider than the plane tolerance.
       // A side outside that band keeps the same classification.
       const double loose = 2.0 * kTolEps * (2.0 * rhs + radiusSq);
-      // The support of the vertex box is a point of that box.
-      // A support below the loose band puts every vertex below it.
-      // The side test then leaves the mesh unchanged.
-      if (!elongated) {
-        const double sx = nx >= 0.0 ? hull.upper[0] : hull.lower[0];
-        const double sy = ny >= 0.0 ? hull.upper[1] : hull.lower[1];
-        const double sz = nz >= 0.0 ? hull.upper[2] : hull.lower[2];
-        const double support = nx * sx + ny * sy + nz * sz;
-        if (support - rhs < -loose) {
-          continue;
-        }
-      }
       bool marginal = false;
-      int seedOut = -1;
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-      if (useAvx512) {
-        seedOut = edgeSides8(x, y, z, side, oldCount, nx, ny, nz, rhs,
-                             loose, marginal);
-        if (marginal) {
-          const double tolerance =
-              kTolEps * (rhs + std::sqrt(2.0 * rhs * radiusSq));
-          seedOut = edgeSidesAgain8(side, oldCount, tolerance, marginal);
-        }
-      } else if (useAvx2) {
-        seedOut = edgeSides4(x, y, z, side, oldCount, nx, ny, nz, rhs,
-                             loose, marginal);
-        if (marginal) {
-          const double tolerance =
-              kTolEps * (rhs + std::sqrt(2.0 * rhs * radiusSq));
-          seedOut = edgeSidesAgain4(side, oldCount, tolerance, marginal);
-        }
-      } else
-#endif
-      {
-        for (int k = 0; k < oldCount; ++k) {
-          double value = nx * x[k] + ny * y[k] + nz * z[k] - rhs;
-          if (value > loose) {
-            if (seedOut < 0) {
-              seedOut = k;
-            }
-          } else if (value >= -loose) {
-            marginal = true;
-          }
-          side[k] = value;
-        }
-        if (marginal) {
-          const double tolerance =
-              kTolEps * (rhs + std::sqrt(2.0 * rhs * radiusSq));
-          marginal = false;
-          seedOut = -1;
-          for (int k = 0; k < oldCount; ++k) {
-            double value = side[k];
-            if (value > tolerance) {
-              if (seedOut < 0) {
-                seedOut = k;
-              }
-            } else if (value >= -tolerance) {
-              side[k] = 0.0;
-              marginal = true;
-            }
-          }
-        }
+      int seedOut = vertexSides(x, y, z, oldCount, nx, ny, nz, rhs, loose, side, marginal);
+      if (marginal) {
+        const double tolerance = kTolEps * (rhs + rgsafemath::sqrt_inline(2.0 * rhs * radiusSq));
+        seedOut = snapSides(side, oldCount, tolerance, marginal);
       }
       if (seedOut < 0) {
         if (marginal && hasBoxFace()) {
@@ -1965,46 +1304,15 @@ private:
       compactTopology(oldCount);
       if (nv <= 0) {
         radiusSq = 0.0;
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-      } else if (useAvx512) {
-        double lo0, lo1, lo2, hi0, hi1, hi2, nrad;
-        edgeHull8(x, y, z, nv, lo0, lo1, lo2, hi0, hi1, hi2, nrad);
-        hull.lower = {lo0, lo1, lo2};
-        hull.upper = {hi0, hi1, hi2};
-        radiusSq = nrad;
-        elongated = hullIsLong();
-      } else if (useAvx2) {
-        double lo0, lo1, lo2, hi0, hi1, hi2, nrad;
-        edgeHull4(x, y, z, nv, lo0, lo1, lo2, hi0, hi1, hi2, nrad);
-        hull.lower = {lo0, lo1, lo2};
-        hull.upper = {hi0, hi1, hi2};
-        radiusSq = nrad;
-        elongated = hullIsLong();
-#endif
       } else {
-        double lo0 = x[0];
-        double hi0 = lo0;
-        double lo1 = y[0];
-        double hi1 = lo1;
-        double lo2 = z[0];
-        double hi2 = lo2;
-        double nrad = lo0 * lo0 + lo1 * lo1 + lo2 * lo2;
-        for (int k = 1; k < nv; ++k) {
-          const double px = x[k];
-          const double py = y[k];
-          const double pz = z[k];
-          lo0 = std::min(lo0, px);
-          lo1 = std::min(lo1, py);
-          lo2 = std::min(lo2, pz);
-          hi0 = std::max(hi0, px);
-          hi1 = std::max(hi1, py);
-          hi2 = std::max(hi2, pz);
-          nrad = std::max(nrad, px * px + py * py + pz * pz);
+        radiusSq = rgsafemath::lanes::farthest(x, y, z, nv);
+        // A cut only shrinks the cell, so the older box still holds it.
+        if (elongated) {
+          measureHull();
+          elongated = hullIsLong();
+        } else {
+          shrunk = true;
         }
-        hull.lower = {lo0, lo1, lo2};
-        hull.upper = {hi0, hi1, hi2};
-        radiusSq = nrad;
-        elongated = hullIsLong();
       }
     }
     return 0;
@@ -2362,10 +1670,9 @@ private:
   mutable std::uint16_t seenGen = 1;
   int nv = 0;
   double radiusSq = 0.0;
-  bool useAvx2 = false;
-  bool useAvx512 = false;
   bool failed = false;
   bool elongated = false;
+  bool shrunk = false;
   mutable bool boxClosed = false;
   int norder = 0;
   int resumeAt = -1;
@@ -2420,7 +1727,7 @@ public:
     const double hx = half[0];
     const double hy = half[1];
     const double hz = half[2];
-    radiusSq = hx * hx + hy * hy + hz * hz;
+    radiusSq = seams::vec3::squared(hx, hy, hz);
     cutsSinceHull = 0;
     hull.lower = {-hx, -hy, -hz};
     hull.upper = {hx, hy, hz};
@@ -2661,9 +1968,8 @@ public:
         vCount = static_cast<int>(src.size());
         outVerts.insert(outVerts.end(), src.begin(), src.end());
       }
-      outFaces.push_back(
-          {static_cast<int>(t), a, a * std::sqrt(dot(disp[t], disp[t])), vBegin,
-           vCount});
+      outFaces.push_back({static_cast<int>(t), a,
+                          a * rgsafemath::sqrt_inline(dot(disp[t], disp[t])), vBegin, vCount});
     }
     return total;
   }
@@ -2755,8 +2061,7 @@ private:
     const auto &q = points[outside];
     const double fraction = sides[inside] / (sides[inside] - sides[outside]);
     const auto vertex = points.size();
-    points.push_back({p[0] + fraction * (q[0] - p[0]), p[1] + fraction * (q[1] - p[1]),
-                      p[2] + fraction * (q[2] - p[2])});
+    points.push_back(between(p, q, fraction));
     sides.push_back(0.0);
     live.push_back(vertex);
     capSuccessor.push_back(noIndex);
@@ -2863,7 +2168,7 @@ private:
   int cut(const Vec3 &normal, double rhs, std::size_t generator) {
     sides.resize(points.size());
     const double tolerance = kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() *
-                             (rhs + std::sqrt(2.0 * rhs * radiusSq));
+                             (rhs + rgsafemath::sqrt_inline(2.0 * rhs * radiusSq));
     bool outside = false;
     bool marginal = false;
     for (const auto i : live) {
@@ -3042,8 +2347,6 @@ struct OrthoGrid {
   double epsPad[3]{};
   int nbin[3]{};
   bool allInBox = true;
-  bool useAvx2 = false;
-  bool useAvx512 = false;
   double ringMax2 = 0.0;
   std::vector<int> offsets;
   std::vector<int> ids;
@@ -3108,15 +2411,15 @@ struct OrthoGrid {
     for (int axis = 0; axis < 3; ++axis) {
       invLen[axis] = 1.0 / len[axis];
       epsPad[axis] = 1e-11 * len[axis];
-      nbin[axis] = std::max(1, static_cast<int>(std::floor(len[axis] / safeEdge)));
+      nbin[axis] = std::max(1, static_cast<int>(rgsafemath::floor_inline(len[axis] / safeEdge)));
     }
     const double rawCells = static_cast<double>(nbin[0]) *
                             static_cast<double>(nbin[1]) *
                             static_cast<double>(nbin[2]);
     if (rawCells > maxCells) {
-      safeEdge *= std::cbrt(rawCells / maxCells) * 1.01;
+      safeEdge *= rgsafemath::cbrt_certified(rawCells / maxCells) * 1.01;
       for (int axis = 0; axis < 3; ++axis) {
-        nbin[axis] = std::max(1, static_cast<int>(std::floor(len[axis] / safeEdge)));
+        nbin[axis] = std::max(1, static_cast<int>(rgsafemath::floor_inline(len[axis] / safeEdge)));
       }
       while (static_cast<double>(nbin[0]) * static_cast<double>(nbin[1]) *
                  static_cast<double>(nbin[2]) >
@@ -3175,21 +2478,18 @@ struct OrthoGrid {
           atomImgY.assign(static_cast<std::size_t>(nAtoms), 0);
           atomImgZ.assign(static_cast<std::size_t>(nAtoms), 0);
         }
-        const int ix = static_cast<int>(std::floor(fx));
-        const int iy = static_cast<int>(std::floor(fy));
-        const int iz = static_cast<int>(std::floor(fz));
+        const int ix = static_cast<int>(rgsafemath::floor_inline(fx));
+        const int iy = static_cast<int>(rgsafemath::floor_inline(fy));
+        const int iz = static_cast<int>(rgsafemath::floor_inline(fz));
         atomImgX[static_cast<std::size_t>(atom)] = ix;
         atomImgY[static_cast<std::size_t>(atom)] = iy;
         atomImgZ[static_cast<std::size_t>(atom)] = iz;
         const double wx = cx - static_cast<double>(ix) * lx;
         const double wy = cy - static_cast<double>(iy) * ly;
         const double wz = cz - static_cast<double>(iz) * lz;
-        bx = clampSlot(static_cast<int>(std::floor((wx - ox) * scale0)),
-                       nbin[0]);
-        by = clampSlot(static_cast<int>(std::floor((wy - oy) * scale1)),
-                       nbin[1]);
-        bz = clampSlot(static_cast<int>(std::floor((wz - oz) * scale2)),
-                       nbin[2]);
+        bx = clampSlot(static_cast<int>(rgsafemath::floor_inline((wx - ox) * scale0)), nbin[0]);
+        by = clampSlot(static_cast<int>(rgsafemath::floor_inline((wy - oy) * scale1)), nbin[1]);
+        bz = clampSlot(static_cast<int>(rgsafemath::floor_inline((wz - oz) * scale2)), nbin[2]);
       }
       homeX[static_cast<std::size_t>(atom)] = bx;
       homeY[static_cast<std::size_t>(atom)] = by;
@@ -3232,8 +2532,7 @@ struct OrthoGrid {
       int reach[3];
       for (;;) {
         for (int axis = 0; axis < 3; ++axis) {
-          reach[axis] =
-              static_cast<int>(std::ceil(rTarget / binW[axis])) + 1;
+          reach[axis] = static_cast<int>(rgsafemath::ceil_inline(rTarget / binW[axis])) + 1;
         }
         const double totalSteps =
             (2.0 * reach[0] + 1.0) * (2.0 * reach[1] + 1.0) *
@@ -3299,19 +2598,9 @@ struct OrthoGrid {
                   const double bx = static_cast<double>(b.dx) * bw0;
                   const double by = static_cast<double>(b.dy) * bw1;
                   const double bz = static_cast<double>(b.dz) * bw2;
-                  return ax * ax + ay * ay + az * az <
-                         bx * bx + by * by + bz * bz;
+                  return seams::vec3::squared(ax, ay, az) < seams::vec3::squared(bx, by, bz);
                 });
     }
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-    const seams::cpu::Features &cpu = seams::cpu::features();
-    const bool allowed = seams::cpu::simdKernelsAllowed();
-    useAvx2 = cpu.avx2 && allowed;
-    useAvx512 = cpu.avx512f && cpu.avx512dq && allowed;
-#else
-    useAvx2 = false;
-    useAvx512 = false;
-#endif
   }
 
   // One periodic image of a bin.
@@ -3386,10 +2675,10 @@ struct OrthoGrid {
     wrappedSite(site, xyz, siteX, siteY, siteZ, imgX, imgY, imgZ);
     const auto us = static_cast<std::size_t>(site);
     const int home[3] = {homeX[us], homeY[us], homeZ[us]};
-    const double outer = std::sqrt(outer2);
+    const double outer = rgsafemath::sqrt_inline(outer2);
     int reach[3];
     for (int axis = 0; axis < 3; ++axis) {
-      reach[axis] = static_cast<int>(std::ceil(outer / binW[axis])) + 1;
+      reach[axis] = static_cast<int>(rgsafemath::ceil_inline(outer / binW[axis])) + 1;
     }
     // Each axis wraps and measures its bins once for this site.
     // The triple loop then adds the same terms in the same order.
@@ -3428,9 +2717,9 @@ struct OrthoGrid {
                               int &begin, int &end) {
       const double width = binW[axis];
       const double u = (siteAt - origin[axis]) / width;
-      const double rad = std::sqrt(std::max(0.0, slack)) / width;
-      const int low = static_cast<int>(std::floor(u - 1.0 - rad)) - 1;
-      const int high = static_cast<int>(std::ceil(u + rad)) + 1;
+      const double rad = rgsafemath::sqrt_inline(std::max(0.0, slack)) / width;
+      const int low = static_cast<int>(rgsafemath::floor_inline(u - 1.0 - rad)) - 1;
+      const int high = static_cast<int>(rgsafemath::ceil_inline(u + rad)) + 1;
       begin = std::max(-reach[axis], low - home[axis]);
       end = std::min(reach[axis], high - home[axis]);
     };
@@ -3508,9 +2797,6 @@ struct OrthoGrid {
   void emit(const BinRef &bin, double siteX, double siteY, double siteZ,
             int imgX, int imgY, int imgZ, double inner2, double outer2,
             Visit &&accept, const SearchBounds *keptHull = nullptr) const {
-#if !(defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)))
-    (void)keptHull;
-#endif
     const double xShift = static_cast<double>(bin.sx) * length[0];
     const double yShift = static_cast<double>(bin.sy) * length[1];
     const double zShift = static_cast<double>(bin.sz) * length[2];
@@ -3519,89 +2805,35 @@ struct OrthoGrid {
     const double *zs = pz.data() + bin.first;
     const int *id = ids.data() + bin.first;
     const int span = bin.last - bin.first;
-    int slot = 0;
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-    if (span >= 4 && (useAvx512 || useAvx2)) {
-      // A bin covers a few dozen sites.
-      // One buffer collects the hits.
-      int hitId[64];
-      double hitX[64], hitY[64], hitZ[64], hitD2[64];
-      const double ulp =
-          kPlaneComparisonUlps * std::numeric_limits<double>::epsilon();
-      const auto emitHits = [&](int kept) {
-        if (allInBox) {
-          for (int k = 0; k < kept; ++k) {
-            accept(hitId[k], hitX[k], hitY[k], hitZ[k], hitD2[k], bin.sx,
-                   bin.sy, bin.sz);
-          }
-        } else {
-          for (int k = 0; k < kept; ++k) {
-            const int nb = hitId[k];
-            const auto un = static_cast<std::size_t>(nb);
-            accept(nb, hitX[k], hitY[k], hitZ[k], hitD2[k],
-                   imgX - atomImgX[un] + bin.sx, imgY - atomImgY[un] + bin.sy,
-                   imgZ - atomImgZ[un] + bin.sz);
-          }
+    // A bin covers a few dozen sites. One buffer collects the hits.
+    constexpr int kChunk = 64;
+    int at[kChunk];
+    double hitX[kChunk], hitY[kChunk], hitZ[kChunk], hitSq[kChunk];
+    const rgsafemath::lanes::Kept hits{at, hitX, hitY, hitZ, hitSq, kChunk};
+    constexpr double slack = kPlaneComparisonUlps * std::numeric_limits<double>::epsilon();
+    const double x = siteX - xShift;
+    const double y = siteY - yShift;
+    const double z = siteZ - zShift;
+    for (int slot = 0; slot < span; slot += kChunk) {
+      const int many = std::min(kChunk, span - slot);
+      const int kept =
+          keptHull != nullptr
+              ? withinHull(x, y, z, xs + slot, ys + slot, zs + slot, many, inner2, outer2,
+                           keptHull->lower.data(), keptHull->upper.data(), slack, hits)
+              : rgsafemath::lanes::within(x, y, z, xs + slot, ys + slot, zs + slot, many, inner2,
+                                          outer2, hits);
+      for (int k = 0; k < kept; ++k) {
+        const int nb = id[slot + at[k]];
+        int sx = bin.sx;
+        int sy = bin.sy;
+        int sz = bin.sz;
+        if (!allInBox) {
+          const auto un = static_cast<std::size_t>(nb);
+          sx += imgX - atomImgX[un];
+          sy += imgY - atomImgY[un];
+          sz += imgZ - atomImgZ[un];
         }
-      };
-      if (useAvx512) {
-        while (slot + 8 <= span) {
-          const int chunk = std::min(64, span - slot);
-          const int aligned = chunk - (chunk % 8);
-          const int kept =
-              keptHull != nullptr
-                  ? orthoShellHull8(xs + slot, ys + slot, zs + slot, id + slot,
-                                    aligned, siteX, siteY, siteZ, xShift,
-                                    yShift, zShift, inner2, outer2,
-                                    keptHull->lower.data(),
-                                    keptHull->upper.data(), ulp, hitId, hitX,
-                                    hitY, hitZ, hitD2, 64)
-                  : orthoShell8(xs + slot, ys + slot, zs + slot, id + slot,
-                                aligned, siteX, siteY, siteZ, xShift, yShift,
-                                zShift, inner2, outer2, hitId, hitX, hitY,
-                                hitZ, hitD2, 64);
-          emitHits(kept);
-          slot += aligned;
-        }
-      }
-      while (useAvx2 && slot + 4 <= span) {
-        const int chunk = std::min(64, span - slot);
-        const int aligned = chunk - (chunk % 4);
-        const int kept =
-            keptHull != nullptr
-                ? orthoShellHull4(xs + slot, ys + slot, zs + slot, id + slot,
-                                  aligned, siteX, siteY, siteZ, xShift, yShift,
-                                  zShift, inner2, outer2,
-                                  keptHull->lower.data(),
-                                  keptHull->upper.data(), ulp, hitId, hitX,
-                                  hitY, hitZ, hitD2, 64)
-                : orthoShell4(xs + slot, ys + slot, zs + slot, id + slot,
-                              aligned, siteX, siteY, siteZ, xShift, yShift,
-                              zShift, inner2, outer2, hitId, hitX, hitY, hitZ,
-                              hitD2, 64);
-        emitHits(kept);
-        slot += aligned;
-      }
-    }
-#endif
-    for (; slot < span; ++slot) {
-      const double vx = siteX - xs[slot] - xShift;
-      const double vy = siteY - ys[slot] - yShift;
-      const double vz = siteZ - zs[slot] - zShift;
-      const double squared = vx * vx + vy * vy + vz * vz;
-      if (squared <= inner2 || squared > outer2) {
-        continue;
-      }
-      if (keptHull != nullptr && keptHull->misses(Vec3{vx, vy, vz}, squared)) {
-        continue;
-      }
-      if (allInBox) {
-        accept(id[slot], vx, vy, vz, squared, bin.sx, bin.sy, bin.sz);
-      } else {
-        const int nb = id[slot];
-        const auto un = static_cast<std::size_t>(nb);
-        accept(nb, vx, vy, vz, squared, imgX - atomImgX[un] + bin.sx,
-               imgY - atomImgY[un] + bin.sy, imgZ - atomImgZ[un] + bin.sz);
+        accept(nb, hitX[k], hitY[k], hitZ[k], hitSq[k], sx, sy, sz);
       }
     }
   }
@@ -3839,19 +3071,19 @@ struct OrthoGrid {
     };
     const auto refreshBoxReach = [&]() {
       // Every cutting plane d satisfies |d - v| <= R for some vertex v in hull.
-      const double rSafe = std::sqrt(0.25 * limit) * (1.0 + 1e-6);
+      const double rSafe = rgsafemath::sqrt_inline(0.25 * limit) * (1.0 + 1e-6);
       const double qMin0 = siteX - hull.upper[0] - rSafe - epsPad[0];
       const double qMax0 = siteX - hull.lower[0] + rSafe + epsPad[0];
-      minDx = static_cast<int>(std::floor((qMin0 - origin[0]) * invBinW[0])) - hx - 1;
-      maxDx = static_cast<int>(std::ceil((qMax0 - origin[0]) * invBinW[0])) - hx + 1;
+      minDx = static_cast<int>(rgsafemath::floor_inline((qMin0 - origin[0]) * invBinW[0])) - hx - 1;
+      maxDx = static_cast<int>(rgsafemath::ceil_inline((qMax0 - origin[0]) * invBinW[0])) - hx + 1;
       const double qMin1 = siteY - hull.upper[1] - rSafe - epsPad[1];
       const double qMax1 = siteY - hull.lower[1] + rSafe + epsPad[1];
-      minDy = static_cast<int>(std::floor((qMin1 - origin[1]) * invBinW[1])) - hy - 1;
-      maxDy = static_cast<int>(std::ceil((qMax1 - origin[1]) * invBinW[1])) - hy + 1;
+      minDy = static_cast<int>(rgsafemath::floor_inline((qMin1 - origin[1]) * invBinW[1])) - hy - 1;
+      maxDy = static_cast<int>(rgsafemath::ceil_inline((qMax1 - origin[1]) * invBinW[1])) - hy + 1;
       const double qMin2 = siteZ - hull.upper[2] - rSafe - epsPad[2];
       const double qMax2 = siteZ - hull.lower[2] + rSafe + epsPad[2];
-      minDz = static_cast<int>(std::floor((qMin2 - origin[2]) * invBinW[2])) - hz - 1;
-      maxDz = static_cast<int>(std::ceil((qMax2 - origin[2]) * invBinW[2])) - hz + 1;
+      minDz = static_cast<int>(rgsafemath::floor_inline((qMin2 - origin[2]) * invBinW[2])) - hz - 1;
+      maxDz = static_cast<int>(rgsafemath::ceil_inline((qMax2 - origin[2]) * invBinW[2])) - hz + 1;
     };
     refreshBoxReach();
     if (maxDx - minDx < kAxisMax && maxDy - minDy < kAxisMax &&
@@ -3963,7 +3195,7 @@ struct OrthoGrid {
           const double dzFar = std::abs(siteZ - z0) > std::abs(siteZ - z1)
                                    ? siteZ - z0
                                    : siteZ - z1;
-          if (dxFar * dxFar + dyFar * dyFar + dzFar * dzFar <= seed2) {
+          if (seams::vec3::squared(dxFar, dyFar, dzFar) <= seed2) {
             continue;
           }
         }
@@ -4046,127 +3278,44 @@ struct SiteMesh {
   }
 };
 
-// One subtraction is the orthorhombic image. Both points lie in the box.
-void wrapBox(double &d, double half, double length) {
-  if (d >= half) {
-    d -= length;
-  } else if (d < -half) {
-    d += length;
-  }
-}
-
-void keepBoxPlane(double dx, double dy, double dz, int neighbour, bool resume,
-                  double searchedSq, bool asMesh, std::vector<Vec3> &disp,
-                  std::vector<int> &who) {
-  if (resume && dx * dx + dy * dy + dz * dz <= searchedSq) {
-    return;
-  }
-  if (dx == 0.0 && dy == 0.0 && dz == 0.0) {
-    if (asMesh) {
-      throw std::invalid_argument("Voronoi sites coincide under periodic boundaries");
+// The nearest image of each neighbour of a row, one block at a time.
+[[gnu::noinline]] void appendRow(const rgsafemath::lanes::Cell &cell, const double *xyz,
+                                 const int *cols, int count, const double *site, bool resume,
+                                 double searchedSq, bool asMesh, std::vector<Vec3> &disp,
+                                 std::vector<int> &who) {
+  constexpr int kChunk = 64;
+  double x[kChunk], y[kChunk], z[kChunk];
+  double dx[kChunk], dy[kChunk], dz[kChunk], square[kChunk];
+  std::size_t kept = disp.size();
+  disp.resize(kept + static_cast<std::size_t>(count));
+  who.resize(kept + static_cast<std::size_t>(count));
+  for (int done = 0; done < count; done += kChunk) {
+    const int n = std::min(kChunk, count - done);
+    for (int k = 0; k < n; ++k) {
+      const double *other = xyz + 3 * static_cast<std::size_t>(cols[done + k]);
+      x[k] = other[0];
+      y[k] = other[1];
+      z[k] = other[2];
     }
-    return;
-  }
-  disp.push_back({dx, dy, dz});
-  who.push_back(neighbour);
-}
-
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-// Eight images at a time. Each axis stays one subtraction, as in wrapBox.
-[[gnu::target("avx512f,avx512dq")]] int wrapBox8(const double *xyz, const int *cols,
-                                                 int count, double xi, double yi, double zi,
-                                                 double lx, double ly, double lz, double *dx,
-                                                 double *dy, double *dz) {
-  const __m512d vxi = _mm512_set1_pd(xi);
-  const __m512d vyi = _mm512_set1_pd(yi);
-  const __m512d vzi = _mm512_set1_pd(zi);
-  const __m512d vlx = _mm512_set1_pd(lx);
-  const __m512d vly = _mm512_set1_pd(ly);
-  const __m512d vlz = _mm512_set1_pd(lz);
-  const __m512d hx = _mm512_set1_pd(0.5 * lx);
-  const __m512d hy = _mm512_set1_pd(0.5 * ly);
-  const __m512d hz = _mm512_set1_pd(0.5 * lz);
-  const __m512d nhx = _mm512_sub_pd(_mm512_setzero_pd(), hx);
-  const __m512d nhy = _mm512_sub_pd(_mm512_setzero_pd(), hy);
-  const __m512d nhz = _mm512_sub_pd(_mm512_setzero_pd(), hz);
-  const __m512i three = _mm512_set1_epi64(3);
-  const __m512i one = _mm512_set1_epi64(1);
-  const __m512i two = _mm512_set1_epi64(2);
-  int done = 0;
-  for (; done + 8 <= count; done += 8) {
-    const __m256i id32 =
-        _mm256_loadu_si256(reinterpret_cast<const __m256i *>(cols + done));
-    const __m512i id = _mm512_cvtepi32_epi64(id32);
-    const __m512i base = _mm512_mullo_epi64(id, three);
-    const __m512d x = _mm512_i64gather_pd(base, xyz, 8);
-    const __m512d y = _mm512_i64gather_pd(_mm512_add_epi64(base, one), xyz, 8);
-    const __m512d z = _mm512_i64gather_pd(_mm512_add_epi64(base, two), xyz, 8);
-    __m512d vx = _mm512_sub_pd(vxi, x);
-    __m512d vy = _mm512_sub_pd(vyi, y);
-    __m512d vz = _mm512_sub_pd(vzi, z);
-    const __mmask8 xHi = _mm512_cmp_pd_mask(vx, hx, _CMP_GE_OQ);
-    const __mmask8 xLo = _mm512_cmp_pd_mask(vx, nhx, _CMP_LT_OQ);
-    const __mmask8 yHi = _mm512_cmp_pd_mask(vy, hy, _CMP_GE_OQ);
-    const __mmask8 yLo = _mm512_cmp_pd_mask(vy, nhy, _CMP_LT_OQ);
-    const __mmask8 zHi = _mm512_cmp_pd_mask(vz, hz, _CMP_GE_OQ);
-    const __mmask8 zLo = _mm512_cmp_pd_mask(vz, nhz, _CMP_LT_OQ);
-    vx = _mm512_mask_sub_pd(vx, xHi, vx, vlx);
-    vx = _mm512_mask_add_pd(vx, xLo, vx, vlx);
-    vy = _mm512_mask_sub_pd(vy, yHi, vy, vly);
-    vy = _mm512_mask_add_pd(vy, yLo, vy, vly);
-    vz = _mm512_mask_sub_pd(vz, zHi, vz, vlz);
-    vz = _mm512_mask_add_pd(vz, zLo, vz, vlz);
-    _mm512_store_pd(dx + done, vx);
-    _mm512_store_pd(dy + done, vy);
-    _mm512_store_pd(dz + done, vz);
-  }
-  return done;
-}
-#endif
-
-// One orthorhombic image of each neighbour whose coordinates lie in the box.
-// The row is compiled on its own so the site loop does not spill it.
-[[gnu::noinline]] void appendBoxRow(const double *xyz, const int *cols, int begin,
-                                    int end, double xi, double yi, double zi, double lx,
-                                    double ly, double lz, bool resume, double searchedSq,
-                                    bool asMesh, std::vector<Vec3> &disp, std::vector<int> &who) {
-  const double hx = 0.5 * lx;
-  const double hy = 0.5 * ly;
-  const double hz = 0.5 * lz;
-  const int count = end - begin;
-  int done = 0;
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-  const seams::cpu::Features &cpu = seams::cpu::features();
-  if (count >= 8 && cpu.avx512f && cpu.avx512dq && seams::cpu::simdKernelsAllowed()) {
-    // A neighbour row fits in this buffer. A longer row is wrapped in pieces.
-    constexpr int kChunk = 64;
-    alignas(64) double dxs[kChunk];
-    alignas(64) double dys[kChunk];
-    alignas(64) double dzs[kChunk];
-    while (done + 8 <= count) {
-      const int chunk = std::min(kChunk, count - done);
-      const int wrapped =
-          wrapBox8(xyz, cols + begin + done, chunk - (chunk % 8), xi, yi, zi, lx, ly, lz, dxs,
-                   dys, dzs);
-      for (int lane = 0; lane < wrapped; ++lane) {
-        keepBoxPlane(dxs[lane], dys[lane], dzs[lane], cols[begin + done + lane], resume,
-                     searchedSq, asMesh, disp, who);
+    rgsafemath::lanes::wrap(cell, site[0], site[1], site[2], x, y, z, static_cast<std::size_t>(n),
+                            dx, dy, dz, square);
+    for (int k = 0; k < n; ++k) {
+      if (resume && square[k] <= searchedSq) {
+        continue;
       }
-      done += wrapped;
+      const Vec3 delta{dx[k], dy[k], dz[k]};
+      if (square[k] == 0.0 && delta == Vec3{}) {
+        if (asMesh) {
+          throw std::invalid_argument("Voronoi sites coincide under periodic boundaries");
+        }
+        continue;
+      }
+      disp[kept] = delta;
+      who[kept++] = cols[done + k];
     }
   }
-#endif
-  for (int p = begin + done; p < end; ++p) {
-    const int neighbour = cols[p];
-    const double *other = xyz + 3 * static_cast<std::size_t>(neighbour);
-    double dx = xi - other[0];
-    double dy = yi - other[1];
-    double dz = zi - other[2];
-    wrapBox(dx, hx, lx);
-    wrapBox(dy, hy, ly);
-    wrapBox(dz, hz, lz);
-    keepBoxPlane(dx, dy, dz, neighbour, resume, searchedSq, asMesh, disp, who);
-  }
+  disp.resize(kept);
+  who.resize(kept);
 }
 
 //! Keeps one retry row when it lies inside the search shell.
@@ -4236,6 +3385,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
       !std::isfinite(candidateCutoff) || candidateCutoff <= 0.0) {
     return result;
   }
+  const auto laneCell = gen::laneCell(frameBox);
   const auto box = nneigh::lammpsBoxToLinkcell(yCloud);
   // The coordinate buffer outlives the frame. clear() keeps its capacity.
   // The slot is moved to the stack so the site loop does not reload it.
@@ -4304,10 +3454,10 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   // A point wrapped into the centred fundamental cell lies within half
   // the sum of the basis lengths of the site's nearest periodic image.
   // A bisector farther than twice that bound cannot cut the cell.
-  const double maxCutoff = std::nextafter(
-      frameBox.lx + std::hypot(frameBox.xy, frameBox.ly) +
-          std::hypot(frameBox.xz, frameBox.yz, frameBox.lz),
-      std::numeric_limits<double>::infinity());
+  const double maxCutoff =
+      std::nextafter(frameBox.lx + rgsafemath::hypot_certified(frameBox.xy, frameBox.ly) +
+                         seams::vec3::safeNorm({frameBox.xz, frameBox.yz, frameBox.lz}),
+                     std::numeric_limits<double>::infinity());
   const double imagePadding = kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() *
                               (maxCoordinate + maxCutoff);
   struct NeighSnap {
@@ -4351,8 +3501,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   // still the first pass. A much wider radius waits until a cell is open.
   // The bin edge is the mean spacing. Each box length is divided by it, so
   // a long axis receives more bins than a short one.
-  const double naturalSeed = 2.3 * std::cbrt(std::abs(frameBox.lx * frameBox.ly * frameBox.lz) /
-                                             static_cast<double>(result.size()));
+  const double naturalSeed =
+      2.3 * rgsafemath::cbrt_certified(std::abs(frameBox.lx * frameBox.ly * frameBox.lz) /
+                                       static_cast<double>(result.size()));
   const double binEdge = naturalSeed / 2.3;
   const bool orthoRows = orthoBox && wrapSafe && inBox;
   // The first-pass orthorhombic ring moves the filled-box cell hashes.
@@ -4380,7 +3531,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
     cutoff = candidateCutoff;
   }
   if (directOrtho && orthoGrid.ringMax2 > 0.0) {
-    cutoff = std::max(cutoff, std::sqrt(orthoGrid.ringMax2));
+    cutoff = std::max(cutoff, rgsafemath::sqrt_inline(orthoGrid.ringMax2));
   }
   cutoff = std::min(cutoff, maxCutoff);
   bool retry = false;
@@ -4519,10 +3670,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
           auto &clipper = owned ? *held[site] : localClip;
           const double rowCutoff =
               useDirectRing
-                  ? std::sqrt(orthoGrid.ringMax2)
-                  : (queryRows && cutoff < maxCutoff && hint.nextCutoff > 0.0
-                         ? hint.nextCutoff
-                         : cutoff);
+                  ? rgsafemath::sqrt_inline(orthoGrid.ringMax2)
+                  : (queryRows && cutoff < maxCutoff && hint.nextCutoff > 0.0 ? hint.nextCutoff
+                                                                              : cutoff);
           const double rowCutoffSq =
               useDirectRing ? orthoGrid.ringMax2 : rowCutoff * rowCutoff;
           const double rowSearch =
@@ -4611,16 +3761,19 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             const auto i0 = 3 * site;
             const auto &d = disp[t];
             if (!frameBox.triclinic) {
-              const int sx = static_cast<int>(std::round((xyz[i0] - xyz[j] - d[0]) * invLx));
-              const int sy = static_cast<int>(std::round((xyz[i0 + 1] - xyz[j + 1] - d[1]) * invLy));
-              const int sz = static_cast<int>(std::round((xyz[i0 + 2] - xyz[j + 2] - d[2]) * invLz));
+              const int sx =
+                  static_cast<int>(rgsafemath::round_inline((xyz[i0] - xyz[j] - d[0]) * invLx));
+              const int sy = static_cast<int>(
+                  rgsafemath::round_inline((xyz[i0 + 1] - xyz[j + 1] - d[1]) * invLy));
+              const int sz = static_cast<int>(
+                  rgsafemath::round_inline((xyz[i0 + 2] - xyz[j + 2] - d[2]) * invLz));
               return {sx, sy, sz};
             }
-            const double z = std::round((xyz[i0 + 2] - xyz[j + 2] - d[2]) * invLz);
-            const double y = std::round((xyz[i0 + 1] - xyz[j + 1] - d[1] - z * frameBox.yz) *
-                                        invLy);
-            const double x = std::round((xyz[i0] - xyz[j] - d[0] - z * frameBox.xz -
-                                        y * frameBox.xy) * invLx);
+            const double z = rgsafemath::round_inline((xyz[i0 + 2] - xyz[j + 2] - d[2]) * invLz);
+            const double y = rgsafemath::round_inline(
+                (xyz[i0 + 1] - xyz[j + 1] - d[1] - z * frameBox.yz) * invLy);
+            const double x = rgsafemath::round_inline(
+                (xyz[i0] - xyz[j] - d[0] - z * frameBox.xz - y * frameBox.xy) * invLx);
             return {static_cast<int>(x), static_cast<int>(y), static_cast<int>(z)};
           };
           double clipLowerBuf[3];
@@ -4656,7 +3809,8 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 }
               }
             }
-            const double inner = lowerSq > 0.0 ? std::sqrt(lowerSq) - imagePadding : 0.0;
+            const double inner =
+                lowerSq > 0.0 ? rgsafemath::sqrt_inline(lowerSq) - imagePadding : 0.0;
             const double outer = rowSearch + imagePadding;
             const ConsiderRow<decltype(append)> consider{lowerSq, rowSearchSq,
                                                            hint, append};
@@ -4703,31 +3857,10 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               retryGrid->for_point_within(site, outer, false, clipLower, clipUpper, consider);
             }
           } else if (singleImage) {
-            const double xi = xyz[3 * site];
-            const double yi = xyz[3 * site + 1];
-            const double zi = xyz[3 * site + 2];
             const int rowBegin = nearest.offsets[site];
-            const int rowEnd = nearest.offsets[site + 1];
-            if (disp.capacity() < disp.size() + static_cast<std::size_t>(rowEnd - rowBegin)) {
-              disp.reserve(disp.size() + static_cast<std::size_t>(rowEnd - rowBegin));
-              who.reserve(disp.capacity());
-            }
-            if (!frameBox.triclinic && inBox) {
-              appendBoxRow(xyz.data(), nearest.cols.data(), rowBegin, rowEnd, xi, yi, zi,
-                           frameBox.lx, frameBox.ly, frameBox.lz, cont, hint.searchedSq, asMesh,
-                           disp, who);
-            } else {
-              for (int p = rowBegin; p < rowEnd; ++p) {
-                const int neighbour = nearest.cols[static_cast<std::size_t>(p)];
-                const auto other = 3 * static_cast<std::size_t>(neighbour);
-                const auto delta = gen::fracDelta(frameBox, xi, yi, zi, xyz[other],
-                                                 xyz[other + 1], xyz[other + 2]);
-                if (cont && dot(delta, delta) <= hint.searchedSq) {
-                  continue;
-                }
-                append(neighbour, delta, {});
-              }
-            }
+            appendRow(laneCell, xyz.data(), nearest.cols.data() + rowBegin,
+                      nearest.offsets[site + 1] - rowBegin, xyz.data() + 3 * site, cont,
+                      hint.searchedSq, asMesh, disp, who);
           } else {
             const auto first = order.begin() + static_cast<std::ptrdiff_t>(offsets[site]);
             const auto last = order.begin() + static_cast<std::ptrdiff_t>(offsets[site + 1]);
@@ -4781,7 +3914,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             if (vacuumMask == 0 || hasVacuumShift(baseShift) || nVacSlot == 0) {
               return;
             }
-            const double primary = std::sqrt(dot(local, local));
+            const double primary = rgsafemath::sqrt_inline(dot(local, local));
             for (int slot = 0; slot < nVacSlot; ++slot) {
               const VacSlot imageSlot = vacSlot[slot];
               // The base image can pull this copy toward the site
@@ -4935,18 +4068,19 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
             VacuumCert cert;
             cert.mask = vacuumMask;
             cert.radius = rowCutoff;
-            cert.spanV2 = 0.0;
+            Vec3 bound{};
             for (int axis = 0; axis < 3; ++axis) {
               cert.edge[axis] = edge[axis];
               const double pos = xyz[3 * site + static_cast<std::size_t>(axis)];
               cert.lo[axis] = pos - cloudMax[axis];
               cert.hi[axis] = pos - cloudMin[axis];
               if ((vacuumMask & (1 << axis)) != 0) {
-                const double bound = std::max(std::abs(cert.lo[axis]), std::abs(cert.hi[axis]));
-                cert.spanV2 += bound * bound;
+                bound[static_cast<std::size_t>(axis)] =
+                    std::max(std::abs(cert.lo[axis]), std::abs(cert.hi[axis]));
               }
             }
-            cert.rF = std::sqrt(std::max(0.0, rowCutoffSq - cert.spanV2));
+            cert.spanV2 = dot(bound, bound);
+            cert.rF = rgsafemath::sqrt_inline(std::max(0.0, rowCutoffSq - cert.spanV2));
             return clipper.certifiedBy(cert);
           };
           // Every image sits past the search ball. Planes inside that ball are
@@ -4991,11 +4125,11 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
               shifts.insert(shifts.end(), farShift.begin(), farShift.end());
             }
             vacuumReplay = !clipper.canContinue();
-            vacuumLimit = 2.0 * std::sqrt(std::max(0.0, clipper.radiusSquared())) *
+            vacuumLimit = 2.0 * rgsafemath::sqrt_inline(std::max(0.0, clipper.radiusSquared())) *
                           (1.0 + kPlaneComparisonUlps * std::numeric_limits<double>::epsilon());
             double maxPrimary = fetched;
             for (std::size_t t = nearEnd; t < baseCount; ++t) {
-              maxPrimary = std::max(maxPrimary, std::sqrt(dot(disp[t], disp[t])));
+              maxPrimary = std::max(maxPrimary, rgsafemath::sqrt_inline(dot(disp[t], disp[t])));
             }
             if (!vacuumReplay) {
               for (int s0 = lo0; s0 <= hi0; ++s0) {
@@ -5007,7 +4141,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                     const Vec3 lattice{static_cast<double>(s0) * edge[0],
                                        static_cast<double>(s1) * edge[1],
                                        static_cast<double>(s2) * edge[2]};
-                    const double length = std::sqrt(dot(lattice, lattice));
+                    const double length = rgsafemath::sqrt_inline(dot(lattice, lattice));
                     vacuumShift[s0 + 1][s1 + 1][s2 + 1] = length;
                     // A fetched neighbour can shorten the image by its own length.
                     vacuumNear[s0 + 1][s1 + 1][s2 + 1] = length - maxPrimary <= vacuumLimit;
@@ -5212,7 +4346,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                   std::array<int, 3> baseShift{0, 0, 0};
                   for (int axis = 0; axis < 3; ++axis) {
                     const auto a = static_cast<std::size_t>(axis);
-                    const double turns = std::round(base[a] / edge[axis]);
+                    const double turns = rgsafemath::round_inline(base[a] / edge[axis]);
                     baseShift[a] = static_cast<int>(turns);
                     base[a] -= turns * edge[axis];
                   }
@@ -5277,18 +4411,19 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 const auto j = 3 * static_cast<std::size_t>(who[t]);
                 const auto i0 = 3 * site;
                 const auto &d = disp[t];
-                const double z = std::round((xyz[i0 + 2] - xyz[j + 2] - d[2]) / frameBox.lz);
-                const double y = std::round((xyz[i0 + 1] - xyz[j + 1] - d[1] - z * frameBox.yz) /
-                                            frameBox.ly);
-                const double x = std::round((xyz[i0] - xyz[j] - d[0] - z * frameBox.xz -
-                                            y * frameBox.xy) / frameBox.lx);
+                const double z =
+                    rgsafemath::round_inline((xyz[i0 + 2] - xyz[j + 2] - d[2]) / frameBox.lz);
+                const double y = rgsafemath::round_inline(
+                    (xyz[i0 + 1] - xyz[j + 1] - d[1] - z * frameBox.yz) / frameBox.ly);
+                const double x = rgsafemath::round_inline(
+                    (xyz[i0] - xyz[j] - d[0] - z * frameBox.xz - y * frameBox.xy) / frameBox.lx);
                 shifts[t] = {static_cast<int>(x), static_cast<int>(y), static_cast<int>(z)};
               }
             }
           }
           if (!bounded && outerCell) {
-            const double sufficient = std::nextafter(2.0 * std::sqrt(radiusSq),
-                                                    std::numeric_limits<double>::infinity());
+            const double sufficient = std::nextafter(2.0 * rgsafemath::sqrt_inline(radiusSq),
+                                                     std::numeric_limits<double>::infinity());
             hint.nextCutoff = std::max(rowSearch, std::min(hint.nextCutoff, sufficient));
             hint.priorCutoffSq = rowCutoffSq *
                 (1.0 - kPlaneComparisonUlps * std::numeric_limits<double>::epsilon());
@@ -5397,7 +4532,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 const auto t = static_cast<std::size_t>(mf.label);
                 const auto &d = disp[t];
                 // Each pyramid has height half the site separation.
-                mesh.volume += mf.area * std::sqrt(dot(d, d)) / 6.0;
+                mesh.volume += mf.area * rgsafemath::sqrt_inline(dot(d, d)) / 6.0;
                 mesh.surface += mf.area;
                 pool.faceAreas.push_back(mf.area);
                 pool.neighbours.push_back(who[t]);
@@ -5429,7 +4564,7 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
                 const auto t = static_cast<std::size_t>(mf.label);
                 const auto &d = disp[t];
                 // Each pyramid has height half the site separation.
-                shape.volume += mf.area * std::sqrt(dot(d, d)) / 6.0;
+                shape.volume += mf.area * rgsafemath::sqrt_inline(dot(d, d)) / 6.0;
                 areaSum += mf.area;
                 auto &face = shape.faces.emplace_back();
                 face.neighbour = who[t];
@@ -5564,49 +4699,48 @@ chill::SteinhardtQl steinhardtQlFromCells(
   const double prefactor = 4.0 * std::numbers::pi / (2.0 * orderL + 1.0);
 
   // Weighted q_lm(i) = sum_j w_ij Y_lm(u_ij), the facet weights replacing the
-  // 1/N_b of the unweighted parameter
-  std::vector<std::complex<double>> qlm(
-      static_cast<size_t>(yCloud.nop) * static_cast<std::size_t>(nComp), {0.0, 0.0});
+  // 1/N_b of the unweighted parameter. The weights are real, so the 2 l + 1
+  // real harmonics carry the sum over all orders of |q_lm|^2.
+  const auto width = static_cast<std::size_t>(nComp);
+  seams::harmonics::RealRow harmonics(orderL);
+  std::vector<double> bond(width);
+  const gen::FracBox box = gen::makeFracBox(yCloud);
+  std::vector<double> qlm(static_cast<size_t>(yCloud.nop) * width, 0.0);
   for (int i = 0; i < yCloud.nop; i++) {
     const auto &cell = cells[static_cast<std::size_t>(i)];
     for (size_t k = 0; k < cell.neighbours.size(); k++) {
-      const auto d = cell.displacements.empty() ? gen::relDist(yCloud, i, cell.neighbours[k])
-                                               : cell.displacements[k];
-      // radialCoord carries the r > 0 guard
-      const std::array<double, 2> angles = sph::radialCoord(d);
-      const auto ylm = sph::spheriHarmo(orderL, angles);
-      for (int m = 0; m < nComp; m++) {
-        qlm[static_cast<size_t>(i) * static_cast<std::size_t>(nComp) + static_cast<std::size_t>(m)] += cell.weights[k] * ylm[static_cast<std::size_t>(m)];
+      const auto d = cell.displacements.empty() ? gen::relDist(box, yCloud, i, cell.neighbours[k])
+                                                : cell.displacements[k];
+      if (!harmonics(d, bond.data())) {
+        continue;
+      }
+      double *row = &qlm[static_cast<size_t>(i) * width];
+      for (std::size_t m = 0; m < width; m++) {
+        row[m] += cell.weights[k] * bond[m];
       }
     }
   }
 
+  std::vector<double> bar(width);
   for (int i = 0; i < yCloud.nop; i++) {
-    const size_t row = static_cast<size_t>(i) * static_cast<std::size_t>(nComp);
-    double sumLocal = 0.0;
-    for (int m = 0; m < nComp; m++) {
-      sumLocal += std::norm(qlm[row + static_cast<std::size_t>(m)]);
-    }
-    result.ql[static_cast<std::size_t>(i)] = std::sqrt(prefactor * sumLocal);
+    const double *row = &qlm[static_cast<size_t>(i) * width];
+    const double sumLocal = rgsafemath::dot_plain_simd(row, row, width);
+    result.ql[static_cast<std::size_t>(i)] = rgsafemath::sqrt_inline(prefactor * sumLocal);
 
     // Lechner-Dellago average of the weighted q_lm over the particle and its
     // facet neighbours
-    std::vector<std::complex<double>> bar(qlm.begin() + static_cast<std::ptrdiff_t>(row),
-                                          qlm.begin() + static_cast<std::ptrdiff_t>(row) + nComp);
+    std::copy_n(row, width, bar.begin());
     int contributing = 1;
     for (const int j : cells[static_cast<std::size_t>(i)].neighbours) {
-      const size_t jRow = static_cast<size_t>(j) * static_cast<std::size_t>(nComp);
-      for (int m = 0; m < nComp; m++) {
-        bar[static_cast<std::size_t>(m)] += qlm[jRow + static_cast<std::size_t>(m)];
+      const double *other = &qlm[static_cast<size_t>(j) * width];
+      for (std::size_t m = 0; m < width; m++) {
+        bar[m] += other[m];
       }
       contributing++;
     }
-    double sumBar = 0.0;
-    for (int m = 0; m < nComp; m++) {
-      bar[static_cast<std::size_t>(m)] /= static_cast<double>(contributing);
-      sumBar += std::norm(bar[static_cast<std::size_t>(m)]);
-    }
-    result.qlBar[static_cast<std::size_t>(i)] = std::sqrt(prefactor * sumBar);
+    const double sumBar = rgsafemath::dot_plain_simd(bar.data(), bar.data(), width) /
+                          (static_cast<double>(contributing) * contributing);
+    result.qlBar[static_cast<std::size_t>(i)] = rgsafemath::sqrt_inline(prefactor * sumBar);
   }
   return result;
 }
@@ -5645,5 +4779,6 @@ chill::SteinhardtQl chill::steinhardtQlVoronoi(
 chill::SteinhardtQl chill::steinhardtQlVoronoi(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<chill::VoronoiWeights> &cells, int orderL) {
+  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   return steinhardtQlFromCells(yCloud, cells, orderL);
 }
