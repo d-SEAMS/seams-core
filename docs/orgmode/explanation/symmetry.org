@@ -16,6 +16,18 @@ Science and Engineering/ 24, 055007, 2016,
 DOI 10.1088/0965-0393/24/5/055007,
 [[https://arxiv.org/abs/1603.05143][arXiv:1603.05143]]).
 
+Water ice is a stack of puckered hexagonal bilayers. An oxygen has four
+bonds: three inside its bilayer and one along the stacking axis to the
+next. A bond is staggered or eclipsed by how the other bonds at its two
+ends lie. In every stack the three bonds inside a bilayer are staggered.
+Only the bond along the stacking axis can be either, staggered in cubic
+order or eclipsed in hexagonal order. An oxygen of a perfect stack has
+no eclipsed bond (ice Ic) or one (ice Ih), never two. A stacking fault
+shows as a change of label: ice Ih in ice Ic, or ice Ic in ice Ih.
+Code 2, the label stacking-disordered ice, is printed as ~ice-Isd~. It
+is the shell with two eclipsed bonds, and no oxygen of a perfect stack
+has it. Code 2 does not mark a fault.
+
 * Neighbours
 
 The bond cutoff is 3.5 Å. A neighbour closer than 2.15 Å is dropped.

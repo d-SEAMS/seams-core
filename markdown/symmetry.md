@@ -63,7 +63,7 @@ Oxygen–oxygen nearest-neighbour distance 2.75 Å.
 
 - ice Ic: the central oxygen, its four tetrahedral neighbours, and the twelve second neighbours of the cubic diamond net.
 - ice Ih: the same seventeen-atom shell with one bond eclipsed, the geometry of hexagonal ice.
-- ice Isd: the same shell with two eclipsed bonds, the local geometry of a stacking fault. CHILL+ has no label for that shell. It can call the oxygen cubic, hexagonal, interfacial or water, and it does not name the fault.
+- ice Isd: the same shell with two eclipsed bonds. No oxygen of a perfect stack of bilayers has this shell, because the three bonds inside a bilayer are staggered in every stack. CHILL+ has no label for that shell and can call the oxygen cubic, hexagonal, interfacial or water.
 - 5^12: regular dodecahedron, the small cage of both sI and sII.
 - 5^12 6^2: the D6d tetrakaidecahedron, the large cage of sI.
 - 5^12 6^4: the Td hexakaidecahedron, the large cage of sII. Three orbit seeds are expanded by the tetrahedral group.
@@ -133,7 +133,7 @@ On one thread the hexagon is 3.80 µs a shell and the dodecahedron is 4.82 µs, 
 
 ## What PTM does not name
 
-On the stacking-fault cell, PTM returns OTHER for all 8 oxygens. The IRA shell match returns ice Ic for 4 and ice Isd for 4. CHILL+ on those 8 oxygens taken out of the periodic cell, so the crystal neighbours are missing, returns water for all 8. It has no stacking-fault label.
+The stacking-fault cell of the library is the stack of bilayers A B A B C: ice Ic with one bilayer of five in the other order. It has ten oxygens, each with four bonds of 2.75 Å. Its space group is P-3m1. The IRA shell match gives ice Ic for six of the ten and ice Ih for four. In an orthorhombic cell of the same stack with 160 oxygens, the kernel gives 96 ice Ic and 64 ice Ih. PTM and the CHILL+ rule, both in OVITO 3.18.1, give the same split: 96 cubic and 64 hexagonal. So does the CHILL+ rule of d-SEAMS. None of these methods has a label for the fault itself. The fault shows as hexagonal oxygens in cubic ice.
 
 On the sI oxygen lattice (46 waters, cell 12.239 Å) PTM returns OTHER for every water and CHILL+ returns clathrate for every water. The ring census finds 48 five-rings and 54 six-rings, and the closed cages are 2 of 5^12 and 6 of 5^12 6^2. On the sII lattice (136 waters, nearest neighbour scaled to 2.80 Å) PTM is again OTHER throughout and CHILL+ is again clathrate throughout. The cages are 16 of 5^12 and 8 of 5^12 6^4. Neither PTM nor CHILL+ separates those cage types.
 

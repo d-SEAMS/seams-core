@@ -50,7 +50,7 @@ int seams_symmetry_space_group(const double *lattice9, const double *cartesian,
 int seams_symmetry_template(int id, double *points, int cap, int *n_out);
 /* which: 0 ice Ih (4 oxygens), 1 ice Ic (8), 2 the bilayers A B A B C (10),
  * which are ice Ic with a stacking fault: one bilayer of five is in the
- * other order. */
+ * other order. Its oxygens have the labels 0 and 1. */
 int seams_symmetry_crystal(int which, double *lattice9, double *xyz, int cap,
                            int *n_out);
 int seams_symmetry_backend(char *name, int name_len);
