@@ -962,10 +962,9 @@ def mpi_check() -> None:
         (path / "pin_mpi.c").write_text(src)
         exe = path / "pin_mpi"
         # mpicc calls gcc by its real path, so a cc wrapper on PATH never
-        # sees it. mpirun and mpicc stay unmapped. Linking this file with
-        # the sanitizer makes Open MPI's memory patcher hit an illegal
-        # instruction inside ASan's mprotect, so the helper stays plain
-        # and the runtime is exported only to the ranks.
+        # sees it. mpirun and mpicc stay unmapped. The helper itself is not
+        # linked with the sanitizer; its runtime is exported to the ranks
+        # alone.
         compile_env = os.environ.copy()
         compile_env.pop("LD_PRELOAD", None)
         cmd = ["mpicc", "-O2", str(path / "pin_mpi.c"), "-o", str(exe), "-ldl"]
@@ -984,13 +983,22 @@ def mpi_check() -> None:
         forward: list[str] = []
         preload = os.environ.get("ASAN_TEST_PRELOAD", "")
         if preload:
-            # The patcher rewrites bytes with mprotect. ASan rejects that
-            # call and the rank dies before seams_cutoff_csr. The component
-            # is unused here. Leak checks stay off for these two ranks:
-            # Open MPI and PMIx hold allocations until the process exits,
-            # and those frames are not added to the suite suppression list.
-            # Every other test still runs LeakSanitizer.
+            # In the sanitizer's runtime mmap, munmap and mprotect are jumps
+            # of five bytes that stand side by side. The memory hooks of Open
+            # MPI and of libfabric write thirteen bytes over the start of
+            # mmap. That destroys the two after it, and the next mprotect of
+            # the rank is an illegal instruction. Whether libfabric sets its
+            # hooks depends on the network adapter of the host, so the ranks
+            # would end on some hosts and run on others. Both ranks are on
+            # this host and shared memory is all they need, so no network
+            # library starts.
             env["OMPI_MCA_memory"] = "^patcher"
+            env["OMPI_MCA_pml"] = "ob1"
+            env["OMPI_MCA_btl"] = "self,sm"
+            # Leak checks stay off for these two ranks: Open MPI and PMIx hold
+            # allocations until the process exits, and those frames are not
+            # added to the suite suppression list. Every other test still
+            # runs LeakSanitizer.
             forward = [
                 "-x", "LD_PRELOAD=" + preload,
                 "-x", "LSAN_OPTIONS=detect_leaks=0",
