@@ -22,6 +22,7 @@
 
 #include <euclidean_mic.hpp>
 #include <exact_sum.hpp>
+#include <rgsafemath.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -295,16 +296,17 @@ bool fillRelevant(Obtuse &o, const Vec3 (&cell)[3], const LatticeVec (&v)[4]) {
     o.maxRelN2 = std::max(o.maxRelN2, len2);
     constexpr double kMargin = 16.0 * kEps;
     o.cut[k] = o.halfN2[k] - kMargin * len2 - 0x1p-1000;
-    o.slope[k] = kMargin * std::sqrt(len2);
-    o.invNorm[k] = 1.0 / std::sqrt(len2);
+    o.slope[k] = kMargin * rgsafemath::sqrt_inline(len2);
+    o.invNorm[k] = 1.0 / rgsafemath::sqrt_inline(len2);
   }
   if (!(o.maxRelN2 < std::numeric_limits<double>::max() / 64.0)) {
     return false;
   }
   for (int i = 0; i < 8; i++) {
     for (int j = 0; j < 8; j++) {
-      o.gram[i][j] =
-          o.rel[0][i] * o.rel[0][j] + o.rel[1][i] * o.rel[1][j] + o.rel[2][i] * o.rel[2][j];
+      const double left[3] = {o.rel[0][i], o.rel[1][i], o.rel[2][i]};
+      const double right[3] = {o.rel[0][j], o.rel[1][j], o.rel[2][j]};
+      o.gram[i][j] = rgsafemath::geometry::dot3(left, right);
     }
   }
   return true;
@@ -416,7 +418,7 @@ void fillSmithBall(Obtuse &o) {
         std::abs(o.relLo[0][k]) + std::abs(o.relLo[1][k]) + std::abs(o.relLo[2][k]);
     const double scale = std::abs(x) + std::abs(y) + std::abs(z) + lo1;
     const double lower =
-        std::sqrt(n2({x, y, z})) * (1.0 - 0x1p-40) - lo1 - scale * 0x1p-80 - 0x1p-900;
+        rgsafemath::sqrt_inline(n2({x, y, z})) * (1.0 - 0x1p-40) - lo1 - scale * 0x1p-80 - 0x1p-900;
     minLower = std::min(minLower, lower);
   }
   if (!(minLower > 0.0)) {
@@ -466,7 +468,7 @@ bool fillBabai(Obtuse &o) {
   double scale[3];
   long double b[3][3];
   for (int k = 0; k < 3; k++) {
-    scale[k] = std::ldexp(1.0, -std::ilogb(o.babaiMax[k]));
+    scale[k] = rgsafemath::ldexp_inline(1.0, 1 - rgsafemath::frexp_exponent_inline(o.babaiMax[k]));
     b[k][0] = static_cast<long double>(scale[k]) * o.babaiVec[k].x;
     b[k][1] = static_cast<long double>(scale[k]) * o.babaiVec[k].y;
     b[k][2] = static_cast<long double>(scale[k]) * o.babaiVec[k].z;
@@ -482,11 +484,10 @@ bool fillBabai(Obtuse &o) {
   const long double det = ax * cof[0][0] + ay * cof[1][0] + az * cof[2][0];
   o.maxInvN2 = 0.0;
   for (int k = 0; k < 3; k++) {
-    double rowN2 = 0.0;
     for (int i = 0; i < 3; i++) {
       o.inv[i][k] = static_cast<double>(cof[i][k] / det * scale[k]);
-      rowN2 += o.inv[i][k] * o.inv[i][k];
     }
+    const double rowN2 = n2({o.inv[0][k], o.inv[1][k], o.inv[2][k]});
     if (!(std::isfinite(rowN2) && rowN2 > 0.0)) {
       return false;
     }
@@ -537,9 +538,9 @@ void choosePath(Obtuse &o, const Vec3 (&cell)[3]) {
   for (int k = 1; k < 4; k++) {
     shortest = std::min(shortest, 2.0 * o.halfN2[k]);
   }
-  const double la = std::sqrt(n2(a));
-  const double lb = std::sqrt(n2(b));
-  const double lc = std::sqrt(n2(c));
+  const double la = rgsafemath::sqrt_inline(n2(a));
+  const double lb = rgsafemath::sqrt_inline(n2(b));
+  const double lc = rgsafemath::sqrt_inline(n2(c));
   const double edges = la + lb + lc;
   // Only a fractional cell records. A cell that already failed the wrap
   // probes (skew-both) stays on Babai; recordWrap must not steal that path.
@@ -568,9 +569,9 @@ Obtuse finish(const Vec3 (&cell)[3], const LatticeVec (&v)[4]) {
     o.cellY[k] = cell[k].y;
     o.cellZ[k] = cell[k].z;
     o.cellMax[k] = maxAbs(cell[k]);
-    o.splitX[k] = split(cell[k].x);
-    o.splitY[k] = split(cell[k].y);
-    o.splitZ[k] = split(cell[k].z);
+    o.splitX[k] = rgsafemath::split_inline(cell[k].x);
+    o.splitY[k] = rgsafemath::split_inline(cell[k].y);
+    o.splitZ[k] = rgsafemath::split_inline(cell[k].z);
   }
   if (!fillRelevant(o, cell, v) || !fillBabai(o)) {
     return o;
@@ -597,7 +598,7 @@ Obtuse obtuseSuperbasis(Vec3 a, Vec3 b, Vec3 c) {
     if (!std::isfinite(len2)) {
       throw RangeError("minimum-image cell exceeds binary64 range");
     }
-    const double len = std::sqrt(len2);
+    const double len = rgsafemath::sqrt_inline(len2);
     longest = std::max(longest, len);
     if (len > 0.0 && len < shortest) {
       shortest = len;

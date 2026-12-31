@@ -171,14 +171,14 @@ double gen::getAverageWithoutOutliers(std::vector<double> values) {
   const double span = std::max(std::abs(*first), std::abs(*(last - 1)));
   int shift = 0;
   if (span > limit / count) {
-    std::frexp(static_cast<double>(count), &shift);
+    shift = rgsafemath::frexp_exponent_inline(static_cast<double>(count));
     for (auto it = first; it != last; ++it) {
-      *it = std::ldexp(*it, -shift);
+      *it = rgsafemath::ldexp_inline(*it, -shift);
     }
   }
   const double sum = seams::product::reduce(&*first, count, seams::product::reduction());
   const double mean = std::clamp(sum / count, *first, *(last - 1));
-  return shift == 0 ? mean : std::ldexp(mean, shift);
+  return rgsafemath::ldexp_inline(mean, shift);
 }
 
 /**
@@ -237,6 +237,9 @@ double gen::angDistDegQuaternions(std::vector<double> quat1,
   const double diff = norm(quat1);
   const double sum = norm(quat2);
   const double chord = std::min(diff, sum);
-  const double angle = chord < 0x1p-500 ? chord : 2.0 * std::atan2(chord, std::max(diff, sum));
+  const double other = std::max(diff, sum);
+  double half = 0.0;
+  rgsafemath::atan2_certified_slice(&chord, &other, &half, 1);
+  const double angle = chord < 0x1p-500 ? chord : 2.0 * half;
   return angle * (360.0 / gen::pi);
 }

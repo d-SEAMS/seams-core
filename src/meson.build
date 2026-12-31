@@ -370,6 +370,23 @@ if minimage_dep.found()
     _core_requires += ['minimage >= 0.2.2']
   endif
 endif
+# vec3.hpp takes its products and lengths from the inline kernels.
+if rgsafemath_dep.type_name() == 'internal'
+  _rgsafemath_header_dir = meson.project_source_root() / 'subprojects' / 'rgsafemath' / 'include'
+  _core_variables += ['rgsafemath_includedir=${includedir}/seams']
+  _core_uninstalled_variables += [
+    'rgsafemath_includedir=' + _rgsafemath_header_dir,
+  ]
+  _core_cflags += ['-I${rgsafemath_includedir}']
+  meson.add_install_script(
+    _carry_python, files('../scripts/install_dependency_headers.py'),
+    _rgsafemath_header_dir, get_option('includedir') / 'seams',
+    'rgsafemath.h', 'rgsafemath.hpp', 'rgsafemath_geometry.hpp', 'rgsafemath_lanes.hpp',
+    'rgsafemath_lanes_body.hpp', 'rgsafemath_lanes_each.hpp', 'rgsafemath_log.hpp',
+    'rgsafemath_scalar.hpp', 'rgsafemath_version.h', install_tag: 'devel')
+else
+  _core_requires += ['rgsafemath >= 0.20.6']
+endif
 pkgconfig.generate(
   name: 'seams-core',
   filebase: 'seams-core',

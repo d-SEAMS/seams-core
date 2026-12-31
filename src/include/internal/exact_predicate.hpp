@@ -15,6 +15,8 @@
 #include <euclidean_mic.hpp>
 #include <exact_sum.hpp>
 #include <mol_sys.hpp>
+#include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
 
 #include <algorithm>
 #include <array>
@@ -78,7 +80,7 @@ inline double fold(double x, double L) noexcept {
   // One edge brings in a point just outside. remainder() is exact.
   double w = x < 0.0 ? x + L : x - L;
   if (!(w >= 0.0 && w <= L)) {
-    w = std::remainder(x, L);
+    w = rgsafemath::remainder_inline(x, L);
     if (w < 0.0) {
       w += L;
     }
@@ -97,7 +99,7 @@ inline double nearZero(double x, double L) noexcept {
   if (a < 1.5 * L) {
     return x - std::copysign(L, x);
   }
-  return std::remainder(x, L);
+  return rgsafemath::remainder_inline(x, L);
 }
 
 // Replace e by e -/+ L when that is nearer zero. |e| is at most 1.5 L.
@@ -137,7 +139,7 @@ bool bringAlong(const Expansion &along, double edge, Move &&move) noexcept {
     if (pass == kPasses || !std::isfinite(q)) {
       return false;
     }
-    move(-std::rint(q));
+    move(-rgsafemath::rint_inline(q));
   }
 }
 
@@ -213,7 +215,7 @@ inline double nearestImage2(const Lattice &h, const std::array<double, 3> &raw) 
   const auto d = gen::mic::closestDisplacement(
       gen::mic::obtuseSuperbasis({a, 0.0, 0.0}, {h.xy, b, 0.0}, {h.xz, h.yz, c}),
       {w[0], w[1], w[2]});
-  return d.x * d.x + d.y * d.y + d.z * d.z;
+  return rgsafemath::geometry::squared3(d.x, d.y, d.z);
 }
 
 // The cutoff test shared by the list builders.
@@ -308,7 +310,7 @@ public:
       const double x = image[0].value();
       const double y = image[1].value();
       const double z = image[2].value();
-      least = std::min(least, x * x + y * y + z * z);
+      least = std::min(least, rgsafemath::geometry::squared3(x, y, z));
       return false;
     });
     return answer < 0 ? nearestImage2(cell_, {e[0].value(), e[1].value(), e[2].value()}) : least;
@@ -332,7 +334,7 @@ public:
   // orders of magnitude longer than the cutoff would not fit one. One cell
   // when the width is infinite.
   int cellsAlong(double length, int most) const noexcept {
-    const double n = std::min(std::floor(length / wide_), static_cast<double>(most));
+    const double n = std::min(rgsafemath::floor_inline(length / wide_), static_cast<double>(most));
     if (!(n >= 2.0)) {
       return 1;
     }
@@ -418,7 +420,7 @@ private:
     const double y = e[1].value();
     const double z = e[2].value();
     if (plain_) {
-      const double s = x * x + y * y + z * z;
+      const double s = rgsafemath::geometry::squared3(x, y, z);
       if (s < rc2_ * (1.0 - 32.0 * kUnitRoundoff)) {
         return true;
       }
@@ -484,8 +486,8 @@ private:
     constexpr double kGrain = 0x1p-44;
     const double zTol = kGrain * (std::fabs(z) + rc_);
     const double zReach = rc_ + zTol;
-    const double cLo = h.lz > 0.0 ? std::ceil((z - zReach) / h.lz) : 0.0;
-    const double cHi = h.lz > 0.0 ? std::floor((z + zReach) / h.lz) : 0.0;
+    const double cLo = h.lz > 0.0 ? rgsafemath::ceil_inline((z - zReach) / h.lz) : 0.0;
+    const double cHi = h.lz > 0.0 ? rgsafemath::floor_inline((z + zReach) / h.lz) : 0.0;
     if (!(cHi - cLo < kRows)) {
       return -1;
     }
@@ -506,9 +508,9 @@ private:
       const double x = layer[0].value();
       const double y = layer[1].value();
       const double yTol = kGrain * (std::fabs(y) + rc_);
-      const double yReach = rc_ * std::sqrt(disc) + yTol;
-      const double bLo = h.ly > 0.0 ? std::ceil((y - yReach) / h.ly) : 0.0;
-      const double bHi = h.ly > 0.0 ? std::floor((y + yReach) / h.ly) : 0.0;
+      const double yReach = rc_ * rgsafemath::sqrt_inline(disc) + yTol;
+      const double bLo = h.ly > 0.0 ? rgsafemath::ceil_inline((y - yReach) / h.ly) : 0.0;
+      const double bHi = h.ly > 0.0 ? rgsafemath::floor_inline((y + yReach) / h.ly) : 0.0;
       rows += bHi - bLo + 1.0;
       if (!(rows < kRows)) {
         return -1;
@@ -521,8 +523,8 @@ private:
         }
         const double shift = nb * h.xy;
         const double xTol = kGrain * (std::fabs(x) + std::fabs(shift) + rc_);
-        const double dx = h.lx > 0.0 ? std::remainder(x - shift, h.lx) : x - shift;
-        if (std::fabs(dx) > rc_ * std::sqrt(chord) + xTol) {
+        const double dx = h.lx > 0.0 ? rgsafemath::remainder_inline(x - shift, h.lx) : x - shift;
+        if (std::fabs(dx) > rc_ * rgsafemath::sqrt_inline(chord) + xTol) {
           continue;
         }
         Expansion image[3] = {layer[0], layer[1], layer[2]};

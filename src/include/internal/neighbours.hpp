@@ -30,6 +30,7 @@
 #ifdef SEAMS_HAS_MINIMAGE
 #include <minimage.h>
 #endif
+#include <rgsafemath.hpp>
 
 /** @file neighbours.hpp
  *  @brief Header file for neighbour list generation.
@@ -174,17 +175,21 @@ inline void dumpToFrac(const double H[3][3], const double origin[3], double x,
   const double xy = H[1][0];
   const double xz = H[2][0];
   const double yz = H[2][1];
-  s[2] = (z - origin[2]) / lz;
-  s[1] = (y - origin[1] - yz * s[2]) / ly;
-  s[0] = (x - origin[0] - xy * s[1] - xz * s[2]) / lx;
+  s[0] = x - origin[0];
+  s[1] = y - origin[1];
+  s[2] = z - origin[2];
+  rgsafemath::geometry::LowerCell{lx, ly, lz, xy, xz, yz}.to_fractions(s);
 }
 
 /// Fractional to cartesian coordinates via dump H.
 inline void dumpFromFrac(const double H[3][3], const double origin[3],
                          const double s[3], double r[3]) {
-  r[0] = origin[0] + H[0][0] * s[0] + H[1][0] * s[1] + H[2][0] * s[2];
-  r[1] = origin[1] + H[1][1] * s[1] + H[2][1] * s[2];
-  r[2] = origin[2] + H[2][2] * s[2];
+  const auto at =
+      rgsafemath::geometry::LowerCell{H[0][0], H[1][1], H[2][2], H[1][0], H[2][0], H[2][1]}
+          .cartesian(s[0], s[1], s[2]);
+  r[0] = origin[0] + at.x;
+  r[1] = origin[1] + at.y;
+  r[2] = origin[2] + at.z;
 }
 
 /// Triclinic dump-cell volume, the absolute value of det(H), from dumpBoundsToH.
@@ -259,14 +264,10 @@ inline bool edgesFromLengthsAngles(double a, double b, double c,
                                    double alphaDeg, double betaDeg,
                                    double gammaDeg,
                                    std::array<double, 6> &edges) {
-  constexpr double kDeg = 3.14159265358979323846 / 180.0;
-  const double alpha = alphaDeg * kDeg;
-  const double beta = betaDeg * kDeg;
-  const double gamma = gammaDeg * kDeg;
-  const double cosA = std::cos(alpha);
-  const double cosB = std::cos(beta);
-  const double cosG = std::cos(gamma);
-  const double sinG = std::sin(gamma);
+  const double cosA = rgsafemath::cospi_certified(alphaDeg / 180.0);
+  const double cosB = rgsafemath::cospi_certified(betaDeg / 180.0);
+  const double cosG = rgsafemath::cospi_certified(gammaDeg / 180.0);
+  const double sinG = rgsafemath::sinpi_certified(gammaDeg / 180.0);
   if (!(a > 0.0 && b > 0.0 && c > 0.0) || std::abs(sinG) < 1e-18) {
     return false;
   }
@@ -274,8 +275,8 @@ inline bool edgesFromLengthsAngles(double a, double b, double c,
   const double ly = b * sinG;
   double xz = c * cosB;
   double yz = c * (cosA - cosB * cosG) / sinG;
-  // cos(90 deg) is a few ulps, not zero. A right angle must stay
-  // orthorhombic, or the pair loop takes the triclinic path.
+  // An angle read from text can miss 90 by its last digits. A right angle
+  // must stay orthorhombic, or the pair loop takes the triclinic path.
   const double tol = 1e-10 * std::max(a, std::max(b, c));
   if (std::abs(xy) < tol) {
     xy = 0.0;
@@ -290,7 +291,7 @@ inline bool edgesFromLengthsAngles(double a, double b, double c,
   if (!(ly > 0.0) || !(lz2 > 0.0)) {
     return false;
   }
-  edges = {a, ly, std::sqrt(lz2), xy, xz, yz};
+  edges = {a, ly, rgsafemath::sqrt_inline(lz2), xy, xz, yz};
   return true;
 }
 
@@ -445,6 +446,13 @@ std::vector<std::vector<int>> neighList(
 std::vector<std::vector<int>> neighListPair(
     double rcutoff, const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     int typeI, int typeJ);
+
+//! Every pair of an atom of type I and one of type J strictly within the cutoff,
+//! once, by cloud index. The pairs are those of neighListPair, and the lower
+//! index of a pair owns it. A row can also hold pairs of two atoms of one of the
+//! types when the types differ. Without a periodic box there are no rows.
+void halfPairs(double rcutoff, const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+               int typeI, int typeJ, linkcell::PairCsr &out);
 
 //! Cutoff rows by atom ID, self first, for every atom or only the atoms
 //! marked in @a source; an unmarked atom's row is its own ID. Partners

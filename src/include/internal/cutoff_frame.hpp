@@ -13,6 +13,8 @@
 
 #include <exact_predicate.hpp>
 #include <generic.hpp>
+#include <rgsafemath.hpp>
+#include <vec3.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -121,8 +123,8 @@ double coveredRadius(const ListFrame &old, const Cloud &now, double reach, Liste
   const double fxy = (h.xy - h0.xy - fxx * h0.xy) / h0.ly;
   const double fyz = (h.yz - h0.yz - fyy * h0.yz) / h0.lz;
   const double fxz = (h.xz - h0.xz - fxx * h0.xz - fxy * h0.yz) / h0.lz;
-  const double strain = std::sqrt(fxx * fxx + fyy * fyy + fzz * fzz + fxy * fxy + fyz * fyz +
-                                  fxz * fxz);
+  const double strain = rgsafemath::sqrt_inline(seams::vec3::squared(fxx, fyy, fzz) +
+                                                seams::vec3::squared(fxy, fyz, fxz));
   // A point that has not moved in a cell that has not changed costs nothing,
   // so the same frame again needs no skin.
   const bool sameCell = h0 == h;
@@ -157,7 +159,7 @@ double coveredRadius(const ListFrame &old, const Cloud &now, double reach, Liste
                                    x + (fxx * cx + fxy * cy + fxz * cz + (h.ox - h0.ox)),
                                    y + (fyy * cy + fyz * cz + (h.oy - h0.oy)),
                                    z + (fzz * cz + (h.oz - h0.oz)));
-    const double d2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
+    const double d2 = seams::vec3::squared(dr);
     if (!(d2 <= std::numeric_limits<double>::max())) {
       return kNone;
     }
@@ -174,7 +176,7 @@ double coveredRadius(const ListFrame &old, const Cloud &now, double reach, Liste
   const double fixed = std::max({std::fabs(h0.ox), std::fabs(h0.oy), std::fabs(h0.oz),
                                  std::fabs(h.ox), std::fabs(h.oy), std::fabs(h.oz)}) +
                        std::max(latticeOf(h0).longest(), latticeOf(h).longest());
-  return covered - 2.0 * (std::sqrt(most2) + grain * (reach + fixed + peak));
+  return covered - 2.0 * (rgsafemath::sqrt_inline(most2) + grain * (reach + fixed + peak));
 }
 
 // Does a list of every pair closer than rcutoff + skin in the old frame hold

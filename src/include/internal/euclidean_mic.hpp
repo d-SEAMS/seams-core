@@ -77,6 +77,8 @@
 // the wrap by less than 2^-45 |w|, whatever the cell.
 
 #include <compiler_compat.hpp>
+#include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
 
 #include <algorithm>
 #include <array>
@@ -112,12 +114,6 @@ struct Vec3 {
   double x = 0.0;
   double y = 0.0;
   double z = 0.0;
-};
-
-// a as hi + lo, each with at most 26 significant bits.
-struct Split {
-  double hi = 0.0;
-  double lo = 0.0;
 };
 
 // A reduced cell, as the search reads it for every pair.
@@ -168,9 +164,9 @@ struct Obtuse {
   double cellY[3]{};
   double cellZ[3]{};
   double cellMax[3]{};
-  Split splitX[3]{};
-  Split splitY[3]{};
-  Split splitZ[3]{};
+  rgsafemath::SplitParts splitX[3]{};
+  rgsafemath::SplitParts splitY[3]{};
+  rgsafemath::SplitParts splitZ[3]{};
   double maxRelN2 = 0.0;
   // Certified Smith ball. smithLim2 is a strict upper bound on the squared
   // length of a lattice image that is still inside the open ball of radius
@@ -205,7 +201,7 @@ constexpr double kIntegral = 4503599627370496.0;
 // fail the first axis. The length check, not this tolerance, is the certificate.
 constexpr double kSmithTol = 0.05;
 
-inline double n2(Vec3 v) { return v.x * v.x + v.y * v.y + v.z * v.z; }
+inline double n2(Vec3 v) { return rgsafemath::geometry::squared3(v.x, v.y, v.z); }
 
 inline Vec3 add(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 
@@ -219,53 +215,7 @@ inline double roundAway(double x) {
     throw RangeError(
         "minimum-image lattice coefficient exceeds binary64 integer precision");
   }
-  const double t = x + std::copysign(0.49999999999999994, x);
-  return static_cast<double>(static_cast<long long>(t));
-}
-
-// Veltkamp split of a, each part with at most 26 significant bits.
-inline Split split(double a) {
-  constexpr double kSplit = 134217729.0;
-  const double c = kSplit * a;
-  const double hi = c - (c - a);
-  return {hi, a - hi};
-}
-
-// v as rounded on its own. With FMA hardware the compiler may fuse the
-// product that produced v into the sum that consumes it, and the error
-// terms computed for the separately rounded product and sum would then no
-// longer add up to the exact result.
-inline double rounded(double v) {
-#if (defined(__GNUC__) || defined(__clang__)) && defined(__SSE2__)
-  __asm__("" : "+x"(v));
-#elif (defined(__GNUC__) || defined(__clang__)) && defined(__aarch64__)
-  __asm__("" : "+w"(v));
-#elif defined(__GNUC__) || defined(__clang__)
-  __asm__("" : "+m"(v));
-#else
-  volatile double kept = v;
-  v = kept;
-#endif
-  return v;
-}
-
-// The rounding error of product = a * b, exactly. Without a hardware FMA,
-// std::fma is a library call, so the product is split instead (Dekker); a
-// target without FMA cannot contract that split into one.
-inline double productError(double a, Split as, double b, Split bs, double product) {
-#if defined(FP_FAST_FMA) || defined(__FMA__) || defined(__aarch64__)
-  (void)as;
-  (void)bs;
-  return std::fma(a, b, -product);
-#else
-  (void)a;
-  (void)b;
-  return ((as.hi * bs.hi - product) + as.hi * bs.lo + as.lo * bs.hi) + as.lo * bs.lo;
-#endif
-}
-
-inline double productError(double a, double b, double product) {
-  return productError(a, split(a), b, split(b), product);
+  return rgsafemath::round_below_2p52_inline(x);
 }
 
 // sum n[i] * x[i] for integers n[i] below 2^52, with the products and partial
@@ -276,19 +226,13 @@ inline double integerDot(const double (&n)[N], const double (&x)[N]) {
   double sum = 0.0;
   double error = 0.0;
   for (std::size_t i = 0; i < N; i++) {
-    const double product = rounded(n[i] * x[i]);
-    const double next = sum + product;
-    const double back = next - sum;
-    error += productError(n[i], x[i], product) + ((sum - (next - back)) + (product - back));
-    sum = next;
+    const auto product = rgsafemath::two_prod_split_inline(n[i], rgsafemath::split_inline(n[i]),
+                                                           x[i], rgsafemath::split_inline(x[i]));
+    const auto next = rgsafemath::two_sum_rounded(sum, product.hi);
+    error += product.lo + next.lo;
+    sum = next.hi;
   }
   return sum + error;
-}
-
-// a + b as sum + error, exactly (Knuth TwoSum).
-inline double sumError(double a, double b, double sum) {
-  const double back = sum - a;
-  return (a - (sum - back)) + (b - back);
 }
 
 // w - n . (a, b, c) for integers n. The products and partial sums are
@@ -299,31 +243,27 @@ inline Vec3 latticeTranslate(const Obtuse &s, Vec3 w, const double n[3]) {
   const double m0 = -n[0];
   const double m1 = -n[1];
   const double m2 = -n[2];
-  const Split s0 = split(m0);
-  const Split s1 = split(m1);
-  const Split s2 = split(m2);
-  const double px0 = rounded(m0 * s.cellX[0]);
-  const double px1 = rounded(m1 * s.cellX[1]);
-  const double px2 = rounded(m2 * s.cellX[2]);
-  const double py1 = rounded(m1 * s.cellY[1]);
-  const double py2 = rounded(m2 * s.cellY[2]);
-  const double pz2 = rounded(m2 * s.cellZ[2]);
-  const double ex = productError(m0, s0, s.cellX[0], s.splitX[0], px0) +
-                    productError(m1, s1, s.cellX[1], s.splitX[1], px1) +
-                    productError(m2, s2, s.cellX[2], s.splitX[2], px2);
-  const double ey = productError(m1, s1, s.cellY[1], s.splitY[1], py1) +
-                    productError(m2, s2, s.cellY[2], s.splitY[2], py2);
-  const double ez = productError(m2, s2, s.cellZ[2], s.splitZ[2], pz2);
-  const double x01 = px0 + px1;
-  const double x2w = w.x + px2;
-  const double sx = x01 + x2w;
-  const double sy = w.y + py1;
-  const double ty = sy + py2;
-  const double sz = w.z + pz2;
-  const double cx = ex + sumError(px0, px1, x01) + sumError(w.x, px2, x2w) + sumError(x01, x2w, sx);
-  const double cy = ey + sumError(w.y, py1, sy) + sumError(sy, py2, ty);
-  const double cz = ez + sumError(w.z, pz2, sz);
-  return {sx + cx, ty + cy, sz + cz};
+  const auto s0 = rgsafemath::split_inline(m0);
+  const auto s1 = rgsafemath::split_inline(m1);
+  const auto s2 = rgsafemath::split_inline(m2);
+  using rgsafemath::two_prod_split_inline;
+  using rgsafemath::two_sum_rounded;
+  const auto px0 = two_prod_split_inline(m0, s0, s.cellX[0], s.splitX[0]);
+  const auto px1 = two_prod_split_inline(m1, s1, s.cellX[1], s.splitX[1]);
+  const auto px2 = two_prod_split_inline(m2, s2, s.cellX[2], s.splitX[2]);
+  const auto py1 = two_prod_split_inline(m1, s1, s.cellY[1], s.splitY[1]);
+  const auto py2 = two_prod_split_inline(m2, s2, s.cellY[2], s.splitY[2]);
+  const auto pz2 = two_prod_split_inline(m2, s2, s.cellZ[2], s.splitZ[2]);
+  const auto x01 = two_sum_rounded(px0.hi, px1.hi);
+  const auto x2w = two_sum_rounded(w.x, px2.hi);
+  const auto sx = two_sum_rounded(x01.hi, x2w.hi);
+  const auto sy = two_sum_rounded(w.y, py1.hi);
+  const auto ty = two_sum_rounded(sy.hi, py2.hi);
+  const auto sz = two_sum_rounded(w.z, pz2.hi);
+  const double cx = (px0.lo + px1.lo + px2.lo) + x01.lo + x2w.lo + sx.lo;
+  const double cy = (py1.lo + py2.lo) + sy.lo + ty.lo;
+  const double cz = pz2.lo + sz.lo;
+  return {sx.hi + cx, ty.hi + cy, sz.hi + cz};
 }
 
 inline void requireIntegral(const double n[3]) {
@@ -634,15 +574,15 @@ inline Vec3 certifyWrapT(const Obtuse &s, double wx, double wy, double wz, doubl
     const double rx = -f * s.rel[0][at];
     const double ry = -f * s.rel[1][at];
     const double rz = -f * s.rel[2][at];
-    const double nx = xx + rx;
-    const double ny = xy + ry;
-    const double nz = xz + rz;
-    lox += sumError(xx, rx, nx) - f * s.relLo[0][at];
-    loy += sumError(xy, ry, ny) - f * s.relLo[1][at];
-    loz += sumError(xz, rz, nz) - f * s.relLo[2][at];
-    xx = nx;
-    xy = ny;
-    xz = nz;
+    const auto nx = rgsafemath::two_sum_rounded(xx, rx);
+    const auto ny = rgsafemath::two_sum_rounded(xy, ry);
+    const auto nz = rgsafemath::two_sum_rounded(xz, rz);
+    lox += nx.lo - f * s.relLo[0][at];
+    loy += ny.lo - f * s.relLo[1][at];
+    loz += nz.lo - f * s.relLo[2][at];
+    xx = nx.hi;
+    xy = ny.hi;
+    xz = nz.hi;
   };
   if (steps == 2) {
     replayStep(static_cast<unsigned>(path >> 4) & 15u);
@@ -691,13 +631,12 @@ inline Vec3 recertifyWrap(const Obtuse &s, const Vec3 &w, double w2) {
 }
 
 // Nearest integer, half away from zero, or false when x is not a safe
-// binary64 integer coefficient.
+// binary64 integer coefficient. A product in x is rounded before the sum.
 inline bool nearestInt(double x, double &n) {
   if (!(std::abs(x) < kIntegral)) {
     return false;
   }
-  const double t = x + std::copysign(0.49999999999999994, x);
-  n = static_cast<double>(static_cast<long long>(t));
+  n = rgsafemath::round_below_2p52_inline(rgsafemath::rounded_inline(x));
   return true;
 }
 
@@ -721,27 +660,23 @@ inline bool smithCandidate(const Obtuse &s, Vec3 w, double &nx, double &ny, doub
 // component (far above the residual, far below a geometric margin).
 inline bool unitCoeffImage(const Obtuse &s, Vec3 w, double nx, double ny, double nz, Vec3 &out,
                            double &radBound) {
-  const double p0 = rounded(nx * s.cellX[0]);
-  const double p1 = rounded(ny * s.cellX[1]);
-  const double p2 = rounded(nz * s.cellX[2]);
-  const double q1 = rounded(ny * s.cellY[1]);
-  const double q2 = rounded(nz * s.cellY[2]);
-  const double r2 = rounded(nz * s.cellZ[2]);
-  const double s01 = p0 + p1;
-  const double e01 = sumError(p0, p1, s01);
-  const double px = s01 + p2;
-  const double epx = sumError(s01, p2, px);
-  const double ix = w.x - px;
-  const double eix = sumError(w.x, -px, ix);
-  const double xx = rounded(ix + ((eix - epx) - e01));
-  const double py = q1 + q2;
-  const double epy = sumError(q1, q2, py);
-  const double iy = w.y - py;
-  const double eiy = sumError(w.y, -py, iy);
-  const double yy = rounded(iy + (eiy - epy));
-  const double iz = w.z - r2;
-  const double eiz = sumError(w.z, -r2, iz);
-  const double zz = rounded(iz + eiz);
+  using rgsafemath::rounded_inline;
+  using rgsafemath::two_sum_rounded;
+  const double p0 = rounded_inline(nx * s.cellX[0]);
+  const double p1 = rounded_inline(ny * s.cellX[1]);
+  const double p2 = rounded_inline(nz * s.cellX[2]);
+  const double q1 = rounded_inline(ny * s.cellY[1]);
+  const double q2 = rounded_inline(nz * s.cellY[2]);
+  const double r2 = rounded_inline(nz * s.cellZ[2]);
+  const auto s01 = two_sum_rounded(p0, p1);
+  const auto px = two_sum_rounded(s01.hi, p2);
+  const auto ix = two_sum_rounded(w.x, -px.hi);
+  const double xx = rounded_inline(ix.hi + ((ix.lo - px.lo) - s01.lo));
+  const auto py = two_sum_rounded(q1, q2);
+  const auto iy = two_sum_rounded(w.y, -py.hi);
+  const double yy = rounded_inline(iy.hi + (iy.lo - py.lo));
+  const auto iz = two_sum_rounded(w.z, -r2);
+  const double zz = rounded_inline(iz.hi + iz.lo);
   if (!(std::isfinite(xx) && std::isfinite(yy) && std::isfinite(zz))) {
     return false;
   }
@@ -783,7 +718,7 @@ inline bool smithFromN(const Obtuse &s, Vec3 w, double w2, double nx, double ny,
   const double bx = std::abs(image.x) + radBound;
   const double by = std::abs(image.y) + radBound;
   const double bz = std::abs(image.z) + radBound;
-  const double upper = (bx * bx + by * by) + bz * bz;
+  const double upper = rgsafemath::geometry::squared3(bx, by, bz);
   if (!(upper < s.smithLim2 && upper * (1.0 + 0x1p-40) < s.smithLim2)) {
     return false;
   }
@@ -948,7 +883,7 @@ inline Vec3 recordDisplacement(const Obtuse &s, double wx, double wy, double wz,
     }
   }
   if (steps < kFractionalSteps) {
-    const double y2 = xx * xx + xy * xy + xz * xz;
+    const double y2 = rgsafemath::geometry::squared3(xx, xy, xz);
 #if defined(__GNUC__) || defined(__clang__)
     if (__builtin_expect(y2 >= (1.0 / 256.0) * w2, 1)) {
 #else
@@ -1206,16 +1141,17 @@ inline bool latticeCoefficients(double lx, double ly, double lz, double xy, doub
   double d[3];
   double e[3];
   for (int k = 0; k < 3; k++) {
-    d[k] = raw[static_cast<std::size_t>(k)] - candidate[static_cast<std::size_t>(k)];
-    e[k] = sumError(raw[static_cast<std::size_t>(k)], -candidate[static_cast<std::size_t>(k)],
-                    d[k]);
+    const auto gap = rgsafemath::two_sum_rounded(raw[static_cast<std::size_t>(k)],
+                                                 -candidate[static_cast<std::size_t>(k)]);
+    d[k] = gap.hi;
+    e[k] = gap.lo;
     if (!std::isfinite(d[k])) {
       return false;
     }
   }
-  n[2] = std::nearbyint(d[2] / lz);
-  n[1] = std::nearbyint((d[1] - n[2] * yz) / ly);
-  n[0] = std::nearbyint((d[0] - n[1] * xy - n[2] * xz) / lx);
+  n[2] = rgsafemath::rint_inline(d[2] / lz);
+  n[1] = rgsafemath::rint_inline((d[1] - n[2] * yz) / ly);
+  n[0] = rgsafemath::rint_inline((d[0] - n[1] * xy - n[2] * xz) / lx);
   for (double v : n) {
     if (!(std::abs(v) < kIntegral)) {
       return false;
@@ -1249,6 +1185,21 @@ inline bool latticeImage(double lx, double ly, double lz, double xy, double xz, 
   return latticeCoefficients(lx, ly, lz, xy, xz, yz, raw, candidate, n);
 }
 
+// The minimum image of a displacement from start, one of its lattice images.
+SEAMS_INLINE_ATTR
+inline std::array<double, 3> shortestImage(double lx, double ly, double lz, double xy, double xz,
+                                           double yz, const std::array<double, 3> &start) {
+  const Vec3 w{start[0], start[1], start[2]};
+  const double f2 = n2(w);
+  constexpr double kRange = std::numeric_limits<double>::max() / 16.0;
+  if (!(f2 < kRange)) {
+    throw RangeError("minimum-image squared norm exceeds binary64 range");
+  }
+  const Cached &slot = cachedBasis(lx, ly, lz, xy, xz, yz);
+  const Vec3 euc = closestDisplacement(slot.s, w, f2);
+  return {euc.x, euc.y, euc.z};
+}
+
 // Cartesian displacement from (xj, yj, zj) to (xi, yi, zi) on the
 // recovered dump cell: raw is xi - xj and `wrapped` a lattice image of it,
 // such as its fractional wrap or minimage's image. A candidate that is not
@@ -1271,16 +1222,7 @@ euclideanIfShorter(double lx, double ly, double lz, double xy, double xz, double
           "minimum-image wrap is not a lattice image of the displacement in binary64");
     }
   }
-  const Vec3 w{start[0], start[1], start[2]};
-  const double f2 = n2(w);
-  constexpr double kRange = std::numeric_limits<double>::max() / 16.0;
-  if (!(f2 < kRange)) {
-    throw RangeError(
-        "minimum-image squared norm exceeds binary64 range");
-  }
-  const Cached &slot = cachedBasis(lx, ly, lz, xy, xz, yz);
-  const Vec3 euc = closestDisplacement(slot.s, w, f2);
-  return {euc.x, euc.y, euc.z};
+  return shortestImage(lx, ly, lz, xy, xz, yz, start);
 }
 
 // euclideanIfShorter from an image of raw computed outside this header,

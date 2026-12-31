@@ -22,6 +22,8 @@
 #include <numeric>
 #include <vector>
 
+#include <rgsafemath_geometry.hpp>
+
 // The neighbours of one atom at a time, for a frame with more pairs than the
 // 32-bit offsets of a list can count.
 
@@ -95,12 +97,12 @@ public:
           const std::size_t c = cellAt(near[0][x], near[1][y], near[2][z]);
           for (int slot = begin_[c]; slot < begin_[c + 1]; ++slot) {
             const Vec &s = xyz_[static_cast<std::size_t>(slot)];
-            double d2 = 0.0;
+            double nearest[3];
             for (std::size_t d = 0; d < 3; ++d) {
               const double apart = std::fabs(r[d] - s[d]);
-              const double nearest = std::min(apart, edge_[d] - apart);
-              d2 += nearest * nearest;
+              nearest[d] = std::min(apart, edge_[d] - apart);
             }
+            const double d2 = rgsafemath::geometry::dot3(nearest, nearest);
             if (test_.hit(d2, ids_.data(), i, slot)) {
               const int j = ids_[static_cast<std::size_t>(slot)];
               if (j != i) {
