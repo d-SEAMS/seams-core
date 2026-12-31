@@ -15,6 +15,18 @@ seams_bench = executable(
   install: false,
 )
 
+# One line for each analysis (bench/operations.cpp), for bench/operations.py.
+seams_operations = executable(
+  'seams_operations',
+  files('operations.cpp'),
+  dependencies: [yds_dep],
+  include_directories: _incdirs,
+  cpp_args: _args,
+  link_args: bench_link,
+  build_rpath: meson.project_build_root() / 'src',
+  install: false,
+)
+
 # seams_voronoi_find and voronoiFacetWeights per frame (bench/voronoi_frames.cpp).
 seams_voronoi_frames = executable(
   'seams_voronoi_frames',

@@ -50,6 +50,27 @@ was copied out of the build tree and still needs the build's
 shared libraries. The timed region is one full analysis after one
 warmup, on one thread.
 
+## Every analysis beside another build
+
+`seams_operations` times each analysis on a straight and a sheared box.
+Its source also compiles against an older checkout, so two versions can be
+compared.
+`operations.py` runs the two builds in turn on one core and flips their order
+each round.
+
+```bash
+python3 bench/operations.py \
+  --old bbdir-base/bench/seams_operations \
+  --new bbdir-rel/bench/seams_operations \
+  --rounds 8 --raw bench/local/operations.tsv
+```
+
+`--case NAME` keeps the operations whose name contains `NAME`.
+The table has the medians, the type 7 interquartile ranges and the relative
+change.
+The last column is the largest relative difference between the values of the two
+builds.
+
 ## C API thread scaling
 
 `capi_thread_scale` calls `seams_cutoff_csr` and `seams_ql_cutoff` on
