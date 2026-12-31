@@ -81,6 +81,7 @@ test_sources = {
   'shell_rings': 'test_shell_rings.cpp',
   'ring_hop': 'test_ring_hop.cpp',
   'voronoi': 'test_voronoi.cpp',
+  'voronoi_sparse': 'test_voronoi_sparse.cpp',
   'radical_cells': 'test_radical_cells.cpp',
   'site_tree': 'test_site_tree.cpp',
   'structure_desc': 'test_structure_desc.cpp',

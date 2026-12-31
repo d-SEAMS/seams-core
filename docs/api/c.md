@@ -8091,7 +8091,7 @@ Units: as given for each parameter above.
 
 The tour call is in `docs/examples/c_api_tour.c`.
 
-Errors: Null arguments, invalid inputs, coincident sites, or a search that reaches its limit without certifying every cell.
+Errors: Null arguments, invalid inputs, coincident sites, a box so thin that one search meets more than 2^24 images of it, or a cell that rounding leaves open.
 
 Example: `docs/examples/c_api_tour.c`
 
