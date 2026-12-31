@@ -145,7 +145,7 @@ Build the radical (power) tessellation of a fully periodic frame, one radius per
 ``out``
     Receives an owned result. On failure \*out is NULL.
 
-Returns: ::SEAMS_OK, ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE for a radius or a cell that cannot be certified, ::SEAMS_ERR_ARG for another number of radii, a frame without a periodic box or two sites of one radius at one position, or ::SEAMS_ERR_NOMEM.
+Returns: ::SEAMS_OK, ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE for a radius or a cell that cannot be certified, ::SEAMS_ERR_ARG for another number of radii, a frame without a periodic box, a box so thin that one search meets more than 2^24 images of it or two sites of one radius at one position, or ::SEAMS_ERR_NOMEM.
 
 A point belongs to the site, or the image of a site, for which the squared distance less the squared radius is least. The larger of two neighbours takes the larger part, and equal radii give the cells of seams_voronoi_find(). A site can own no point at all: its volume and surface area are zero and it has no face. Faces come in the order of their neighbour, then of its shift. @par Ownership Free the result with seams_voronoi_destroy(). The frame may be freed independently. @par Thread safety Exclusive use of sys because the call writes the frame's error slot.
 

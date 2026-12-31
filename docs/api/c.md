@@ -8113,7 +8113,7 @@ Parameters: `sys`, `radii`, `n_radii`, `seed_radius`, `out`.
 - `seed_radius`: Positive radius of the first search in angstroms, or zero to choose from the site density. The cells do not depend on it.
 - `out`: Receives an owned result. On failure *out is NULL.
 
-Returns: SEAMS_OK, SEAMS_ERR_NULL, SEAMS_ERR_STATE, SEAMS_ERR_RANGE for a radius or a cell that cannot be certified, SEAMS_ERR_ARG for another number of radii, a frame without a periodic box or two sites of one radius at one position, or SEAMS_ERR_NOMEM.
+Returns: SEAMS_OK, SEAMS_ERR_NULL, SEAMS_ERR_STATE, SEAMS_ERR_RANGE for a radius or a cell that cannot be certified, SEAMS_ERR_ARG for another number of radii, a frame without a periodic box, a box so thin that one search meets more than 2^24 images of it or two sites of one radius at one position, or SEAMS_ERR_NOMEM.
 
 Ownership: Free the result with seams_voronoi_destroy(). The frame may be freed independently.
 
@@ -8123,7 +8123,7 @@ Units: as given for each parameter above.
 
 The tour call is in `docs/examples/c_api_tour.c`.
 
-Errors: Null arguments, a frame without a periodic box, another number of radii than sites, a radius that is negative or not finite, two sites of one radius at one position, or a cell that rounding leaves open.
+Errors: Null arguments, a frame without a periodic box, a box so thin that one search meets more than 2^24 images of it, another number of radii than sites, a radius that is negative or not finite, two sites of one radius at one position, or a cell that rounding leaves open.
 
 Example: `docs/examples/c_api_tour.c`
 

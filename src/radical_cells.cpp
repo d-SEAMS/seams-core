@@ -10,6 +10,7 @@
 
 #include <generic.hpp>
 #include <region_errors.hpp>
+#include <site_tree.hpp>
 #include <team_sizes.hpp>
 #include <thread_team.hpp>
 
@@ -31,7 +32,15 @@
 
 namespace {
 
-using Vec3 = std::array<double, 3>;
+using seams::sites::addCross;
+using seams::sites::dot;
+using seams::sites::Gathered;
+using seams::sites::Image;
+using seams::sites::Lattice;
+using seams::sites::latticeVector;
+using seams::sites::minus;
+using seams::sites::SiteTree;
+using seams::sites::Vec3;
 
 constexpr double kEpsilon = std::numeric_limits<double>::epsilon();
 // A corner lies on a plane when it is this near, in roundings of the longest
@@ -44,43 +53,17 @@ constexpr double kFaceAreaUlps = 32.0;
 // times as large, this many times.
 constexpr double kSlackGrowth = 64.0;
 constexpr int kSlackSteps = 3;
-// Distance of the corners that the first search allows for, in mean spacings.
+// Distance of the corners that the first search allows for, in spacings of the
+// sites about its own.
 constexpr double kFirstReach = 1.15;
+// A caller's radius is taken up to this many times that of the search.
+constexpr double kWidestReach = 2.0;
 // Up to this many candidates are spread over buckets before they are sorted.
 constexpr std::size_t kFewCandidates = 96;
 constexpr std::size_t kBuckets = 64;
-// Edge of the bins of the sites, in mean spacings.
-constexpr double kBinSpacings = 1.7;
-// A frame has at most this many bins for each site beside a few.
-constexpr std::size_t kSiteBins = 8;
-constexpr std::size_t kFewBins = 4096;
-// A box vector has at most this many layers of bins, and at most this many lie
-// within reach of a cell, so that an int numbers all that a walk meets.
-constexpr double kMostLayers = 65536.0;
-constexpr double kMostReached = 134217728.0;
-// More images of a site than this within reach of its cell are refused.
-constexpr double kMostImages = 16777216.0;
-// A reduced box vector has at most this many times each box vector.
-constexpr double kMostMultiples = 1073741824.0;
-// A step of the reduction has to shorten the vectors by more than rounding.
-constexpr double kShorter = 1.0 - 1e-12;
 
 constexpr int kOwnImage = -1; // the neighbour is an image of the site itself
 constexpr int kCube = -2;     // a face of the cube the lattice's cell is cut from
-
-double dot(const Vec3 &a, const Vec3 &b) {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-Vec3 minus(const Vec3 &a, const Vec3 &b) {
-  return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
-}
-
-void addCross(Vec3 &sum, const Vec3 &a, const Vec3 &b) {
-  sum[0] += a[1] * b[2] - a[2] * b[1];
-  sum[1] += a[2] * b[0] - a[0] * b[2];
-  sum[2] += a[0] * b[1] - a[1] * b[0];
-}
 
 // Points x with x.normal <= offset stay.
 struct Plane {
@@ -452,111 +435,9 @@ Clipper::Cut cutClosed(Clipper &clipper, const Plane &plane, double slack) {
   return made;
 }
 
-// A lattice vector as whole multiples of the box vectors a = (lx, 0, 0),
-// b = (xy, ly, 0) and c = (xz, yz, lz).
-using Multiples = std::array<std::int64_t, 3>;
-
-Vec3 latticeVector(const gen::FracBox &box, const Multiples &times) {
-  const auto a = static_cast<double>(times[0]);
-  const auto b = static_cast<double>(times[1]);
-  const auto c = static_cast<double>(times[2]);
-  return {a * box.lx + b * box.xy + c * box.xz, b * box.ly + c * box.yz, c * box.lz};
-}
-
-double squaredLength(const gen::FracBox &box, const Multiples &times) {
-  const Vec3 v = latticeVector(box, times);
-  return dot(v, v);
-}
-
-Multiples plusTimes(const Multiples &a, double factor, const Multiples &b) {
-  Multiples sum{};
-  for (std::size_t k = 0; k < 3; ++k) {
-    const double value = static_cast<double>(a[k]) + factor * static_cast<double>(b[k]);
-    if (!(std::fabs(value) <= kMostMultiples)) {
-      throw std::invalid_argument("Voronoi cells need a box whose vectors can be reduced");
-    }
-    sum[k] = static_cast<std::int64_t>(value);
-  }
-  return sum;
-}
-
-// Four vectors that sum to zero, three of them a basis of the lattice, no two at
-// an acute angle: whole multiples shorten the box vectors, then Selling's steps
-// open the acute angles. The squared lengths fall with every step.
-std::array<Multiples, 4> obtuseVectors(const gen::FracBox &box) {
-  std::array<Multiples, 4> base{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {}}};
-  for (bool shorter = true; shorter;) {
-    shorter = false;
-    for (std::size_t i = 0; i < 3; ++i) {
-      for (std::size_t j = 0; j < 3; ++j) {
-        if (i == j) {
-          continue;
-        }
-        const Vec3 along = latticeVector(box, base[i]);
-        const Vec3 other = latticeVector(box, base[j]);
-        const double times = std::round(dot(along, other) / dot(along, along));
-        if (times == 0.0) {
-          continue;
-        }
-        const Multiples moved = plusTimes(base[j], -times, base[i]);
-        if (squaredLength(box, moved) < kShorter * dot(other, other)) {
-          base[j] = moved;
-          shorter = true;
-        }
-      }
-    }
-  }
-  base[3] = plusTimes(plusTimes(plusTimes({}, -1.0, base[0]), -1.0, base[1]), -1.0, base[2]);
-  const auto total = [&](const std::array<Multiples, 4> &vectors) {
-    double sum = 0.0;
-    for (const Multiples &times : vectors) {
-      sum += squaredLength(box, times);
-    }
-    return sum;
-  };
-  for (;;) {
-    double most = 0.0;
-    std::size_t turned = 0;
-    std::size_t fixed = 0;
-    for (std::size_t i = 0; i < 4; ++i) {
-      for (std::size_t j = i + 1; j < 4; ++j) {
-        const double product = dot(latticeVector(box, base[i]), latticeVector(box, base[j]));
-        if (product > most) {
-          most = product;
-          turned = i;
-          fixed = j;
-        }
-      }
-    }
-    if (most == 0.0) {
-      return base;
-    }
-    std::array<Multiples, 4> opened = base;
-    for (std::size_t k = 0; k < 4; ++k) {
-      if (k == turned) {
-        opened[k] = plusTimes({}, -1.0, base[turned]);
-      } else if (k != fixed) {
-        opened[k] = plusTimes(base[k], 1.0, base[turned]);
-      }
-    }
-    if (!(total(opened) < kShorter * total(base))) {
-      return base;
-    }
-    base = opened;
-  }
-}
-
-// The Voronoi cell of the lattice itself. Its faces lie halfway to the sums of
-// one or two of the obtuse vectors and to their negatives (Conway and Sloane,
-// Proc. R. Soc. Lond. A 436, 55, 1992).
-CellShape latticeCell(const gen::FracBox &box, const std::array<Multiples, 4> &base,
-                      double slack) {
-  double half = 0.0;
-  for (std::size_t i = 0; i < 3; ++i) {
-    half += std::sqrt(squaredLength(box, base[i]));
-  }
-  // Half the sum of the lengths of a basis bounds the cell.
-  half *= 0.75;
+// The Voronoi cell of the lattice itself.
+CellShape latticeCell(const Lattice &lattice, double slack) {
+  const double half = 1.5 * lattice.covering;
   CellShape cube;
   for (int corner = 0; corner < 8; ++corner) {
     cube.x.push_back((corner & 1) != 0 ? half : -half);
@@ -578,20 +459,15 @@ CellShape latticeCell(const gen::FracBox &box, const std::array<Multiples, 4> &b
   }
   Clipper clipper;
   clipper.load(cube);
-  std::array<Multiples, 7> sums{base[0], base[1], base[2], base[3]};
-  for (std::size_t i = 1; i < 4; ++i) {
-    sums[3 + i] = plusTimes(base[0], 1.0, base[i]);
-  }
-  for (const Multiples &sum : sums) {
-    for (const double sign : {1.0, -1.0}) {
-      const Multiples times = plusTimes({}, sign, sum);
-      const Vec3 v = latticeVector(box, times);
-      const double length = std::sqrt(dot(v, v));
+  for (const auto &face : lattice.faces) {
+    const double length = std::sqrt(dot(face.vector, face.vector));
+    for (const int sign : {1, -1}) {
       Plane plane;
-      plane.normal = {v[0] / length, v[1] / length, v[2] / length};
       plane.offset = 0.5 * length;
-      plane.shift = {static_cast<int>(times[0]), static_cast<int>(times[1]),
-                     static_cast<int>(times[2])};
+      for (std::size_t k = 0; k < 3; ++k) {
+        plane.normal[k] = sign * face.vector[k] / length;
+        plane.shift[k] = sign * static_cast<int>(face.times[k]);
+      }
       const auto made = cutClosed(clipper, plane, slack);
       if (made == Clipper::Cut::empty || made == Clipper::Cut::torn) {
         throw std::invalid_argument("the box has no Voronoi cell that can be closed");
@@ -606,435 +482,6 @@ CellShape latticeCell(const gen::FracBox &box, const std::array<Multiples, 4> &b
   }
   return shape;
 }
-
-// floor() of a number that an int holds; the library's function is a call.
-int floorInt(double value) {
-  const int towards = static_cast<int>(value);
-  return towards - (static_cast<double>(towards) > value ? 1 : 0);
-}
-
-// Visits the layers of a stack from the nearest one on, as long as their squared
-// distance is within left(), which may fall on the way. Layer n fills
-// [n * thick, (n + 1) * thick + more].
-template <typename Left, typename Visit>
-void outwards(double at, double thick, double more, const Left &left, const Visit &visit) {
-  int down = floorInt(at / thick);
-  int up = down + 1;
-  double below = std::max(0.0, at - up * thick - more);
-  double above = up * thick - at;
-  for (;;) {
-    if (below <= above) {
-      if (!(below * below <= left())) {
-        return;
-      }
-      visit(down, below * below);
-      below = std::max(0.0, at - down * thick - more);
-      --down;
-    } else {
-      if (!(above * above <= left())) {
-        return;
-      }
-      visit(up, above * above);
-      ++up;
-      above = up * thick - at;
-    }
-  }
-}
-
-// An image of a site as the place of the site in the bins and the periods from
-// there, with its vector from the site whose cell it may cut.
-struct Image {
-  Vec3 vector{};
-  std::size_t place = 0;
-  std::array<int, 3> times{};
-};
-
-// The sites of a frame in the order of bins, with their coordinates in one period
-// of the lattice. The bins divide the three shortest of its obtuse vectors, and a
-// row of them runs along the first, so the images within a ball are a few spans of
-// sites, each moved by whole periods. Layers of bins without a site take no room.
-class SiteBins {
-public:
-  // `largest` is the largest of the radii, `covering` the reach of the lattice's cell.
-  SiteBins(const gen::FracBox &box, const std::array<Multiples, 4> &obtuse,
-           const std::vector<double> &xyz, std::span<const double> radii, double largest,
-           double covering)
-      : x_(radii.size()), y_(radii.size()), z_(radii.size()), below_(radii.size()),
-        radius_(radii.size()), site_(radii.size()), turns_(radii.size()) {
-    const std::size_t sites = radii.size();
-    // Any three of the four vectors are a basis.
-    const auto longer = [&](const Multiples &a, const Multiples &b) {
-      return squaredLength(box, a) < squaredLength(box, b);
-    };
-    const auto longest = std::max_element(obtuse.begin(), obtuse.end(), longer);
-    for (auto from = obtuse.begin(); auto &axis : axes_) {
-      from += from == longest ? 1 : 0;
-      axis.multiples = *from++;
-      axis.vector = latticeVector(box, axis.multiples);
-      axis.part.resize(sites);
-      axis.turns.resize(sites);
-    }
-    for (std::size_t k = 0; k < 3; ++k) {
-      Vec3 across{};
-      addCross(across, axes_[(k + 1) % 3].vector, axes_[(k + 2) % 3].vector);
-      const double volume = dot(across, axes_[k].vector);
-      const double periods = covering * std::sqrt(dot(across, across)) / std::fabs(volume);
-      axes_[k].most = std::fmin(kMostLayers, std::fmax(kMostReached / (periods + 1.0), 1.0));
-      for (std::size_t site = 0; site < sites; ++site) {
-        const Vec3 at = minus({xyz[3 * site], xyz[3 * site + 1], xyz[3 * site + 2]},
-                              {box.ox, box.oy, box.oz});
-        const double times = dot(across, at) / volume;
-        if (!(std::fabs(times) <= kMostMultiples)) {
-          throw std::invalid_argument("a site is too many periods away from the box");
-        }
-        axes_[k].turns[site] = floorInt(times);
-        axes_[k].part[site] = times - axes_[k].turns[site];
-      }
-    }
-    divide(std::cbrt(box.lx) * std::cbrt(box.ly) * std::cbrt(box.lz) /
-           std::cbrt(static_cast<double>(sites)));
-    // The walk leaves out an empty slab at the least cost, an empty row at the next.
-    std::stable_sort(axes_.begin(), axes_.end(), [](const Axis &a, const Axis &b) {
-      return static_cast<double>(a.used.back()) * static_cast<double>(b.layers()) >
-             static_cast<double>(b.used.back()) * static_cast<double>(a.layers());
-    });
-    turn();
-    count();
-    std::exclusive_scan(begin_.begin(), begin_.end(), begin_.begin(), std::uint32_t{0});
-    const std::size_t cellsUsed = axes_[0].used.back();
-    least_.assign((begin_.size() - 1) / cellsUsed, std::numeric_limits<double>::infinity());
-    for (std::size_t site = 0; site < sites; ++site) {
-      const std::size_t bin = binOf(site);
-      const std::size_t place = begin_[bin]++;
-      turns_[place] = {axes_[0].turns[site], axes_[1].turns[site], axes_[2].turns[site]};
-      const Vec3 moved = period(turns_[place]);
-      x_[place] = xyz[3 * site] - box.ox - moved[0];
-      y_[place] = xyz[3 * site + 1] - box.oy - moved[1];
-      z_[place] = xyz[3 * site + 2] - box.oz - moved[2];
-      radius_[place] = radii[site];
-      below_[place] = (largest - radii[site]) * (largest + radii[site]);
-      least_[bin / cellsUsed] = std::min(least_[bin / cellsUsed], below_[place]);
-      site_[place] = static_cast<int>(site);
-    }
-    // Each entry has moved on to the start of the next bin.
-    std::copy_backward(begin_.begin(), begin_.end() - 1, begin_.end());
-    begin_.front() = 0;
-    for (Axis &axis : axes_) {
-      axis.part = {};
-      axis.turns = {};
-    }
-  }
-
-  // Edge of the cube that a site has for itself where the sites are.
-  [[nodiscard]] double spacing() const { return spacing_; }
-  [[nodiscard]] int site(std::size_t place) const { return site_[place]; }
-  [[nodiscard]] double radius(std::size_t place) const { return radius_[place]; }
-  // By how much the squared radius lies under the largest one.
-  [[nodiscard]] double below(std::size_t place) const { return below_[place]; }
-
-  // Images of each site that a ball of this radius can reach.
-  [[nodiscard]] double images(double radius) const {
-    double count = 1.0;
-    for (std::size_t k = 0; k < 3; ++k) {
-      count *= 2.0 * radius / lean_[k][k] + 1.0;
-    }
-    return count;
-  }
-
-  // Calls take(image, squared length) for every image of another site within the
-  // radius about a site.
-  template <typename Take>
-  void near(std::size_t place, double radius, const Take &take) const {
-    const Vec3 own{x_[place], y_[place], z_[place]};
-    const double most = radius * radius;
-    around(own, [&](double) { return most; },
-           [&](std::size_t first, std::size_t last, const std::array<int, 3> &times) {
-             const Vec3 moved = period(times);
-             for (std::size_t k = first; k < last; ++k) {
-               const Vec3 vector = {x_[k] - own[0] + moved[0], y_[k] - own[1] + moved[1],
-                                    z_[k] - own[2] + moved[2]};
-               const double squared = dot(vector, vector);
-               if (squared <= most && k != place) {
-                 take(Image{vector, k, times}, squared);
-               }
-             }
-           });
-  }
-
-  // The image that cuts a corner of the cell of a site deepest, of those that
-  // known(image) is false for. The power of the corner is |corner|^2 - r^2 for the
-  // site, and an image with less of it, whose plane the corner then lies beyond,
-  // is nearer to the corner than sqrt(|corner|^2 + r_max^2 - r^2). Of the images of
-  // one site the nearest has the least power, and it is no farther than `covering`.
-  template <typename Known>
-  bool cutting(std::size_t place, const Vec3 &corner, double covering, double slack,
-               const Known &known, Image &found) const {
-    const Vec3 own{x_[place], y_[place], z_[place]};
-    const double radius = radius_[place];
-    const Vec3 at{own[0] + corner[0], own[1] + corner[1], own[2] + corner[2]};
-    const double level = dot(corner, corner) + below_[place];
-    const double farthest = std::min(std::sqrt(level), covering);
-    const double margin = 4.0 * slack * (farthest + slack) + 8.0 * kEpsilon * level;
-    const double most = covering * covering + margin;
-    double bound = level + margin;
-    double deepest = 0.0;
-    around(at, [&](double least) { return std::min(bound - least, most); },
-           [&](std::size_t first, std::size_t last, const std::array<int, 3> &times) {
-             const Vec3 moved = period(times);
-             const Vec3 from = minus(at, moved);
-             for (std::size_t k = first; k < last; ++k) {
-               const double dx = x_[k] - from[0];
-               const double dy = y_[k] - from[1];
-               const double dz = z_[k] - from[2];
-               if (!(dx * dx + dy * dy + dz * dz + below_[k] < bound) || k == place) {
-                 continue;
-               }
-               const Image image{{x_[k] - own[0] + moved[0], y_[k] - own[1] + moved[1],
-                                  z_[k] - own[2] + moved[2]},
-                                 k,
-                                 times};
-               const double squared = dot(image.vector, image.vector);
-               const double depth =
-                   dot(image.vector, corner) -
-                   0.5 * (squared + (radius - radius_[k]) * (radius + radius_[k]));
-               if (depth > deepest && depth * depth > slack * slack * squared && !known(image)) {
-                 deepest = depth;
-                 found = image;
-                 bound = level - 2.0 * depth + margin;
-               }
-             }
-           });
-    return deepest > 0.0;
-  }
-
-  // The shift of an image in box vectors, from the site at `place` as it was given.
-  [[nodiscard]] std::array<int, 3> shift(std::size_t place, const Image &image) const {
-    std::array<std::int64_t, 3> sum{};
-    for (std::size_t k = 0; k < 3; ++k) {
-      const std::int64_t times =
-          std::int64_t{image.times[k]} - turns_[image.place][k] + turns_[place][k];
-      for (std::size_t m = 0; m < 3; ++m) {
-        sum[m] += times * axes_[k].multiples[m];
-      }
-    }
-    std::array<int, 3> shift{};
-    for (std::size_t m = 0; m < 3; ++m) {
-      shift[m] = static_cast<int>(sum[m]);
-      if (shift[m] != sum[m]) {
-        throw std::invalid_argument("a site is too many periods away from the box");
-      }
-    }
-    return shift;
-  }
-
-private:
-  // One of the vectors that the bins divide into layers.
-  struct Axis {
-    Multiples multiples{};
-    Vec3 vector{};
-    std::vector<double> part; // of each site along the vector, from 0 to 1
-    std::vector<int> turns;   // whole vectors that each site as given is away
-    double most = 1.0;        // layers that it may have
-    // Number of layers with a site before each one, and at the end of all.
-    std::vector<std::uint32_t> used;
-
-    [[nodiscard]] std::size_t layers() const { return used.size() - 1; }
-    [[nodiscard]] std::size_t layerOf(std::size_t site) const {
-      const auto at = static_cast<std::size_t>(part[site] * static_cast<double>(layers()));
-      return std::min(at, layers() - 1);
-    }
-    void divide(std::size_t into) {
-      used.assign(into + 1, 0);
-      for (std::size_t site = 0; site < part.size(); ++site) {
-        used[layerOf(site) + 1] = 1;
-      }
-      std::partial_sum(used.begin(), used.end(), used.begin());
-    }
-  };
-
-  [[nodiscard]] std::size_t binOf(std::size_t site) const {
-    std::size_t bin = 0;
-    for (std::size_t k = 3; k-- > 0;) {
-      bin = bin * axes_[k].used.back() + axes_[k].used[axes_[k].layerOf(site)];
-    }
-    return bin;
-  }
-
-  // Counts the sites of each bin. Returns the sum of the squared numbers.
-  double count() {
-    std::size_t bins = 1;
-    for (const Axis &axis : axes_) {
-      bins *= axis.used.back();
-    }
-    begin_.assign(bins + 1, 0);
-    double squares = 0.0;
-    for (std::size_t site = 0; site < site_.size(); ++site) {
-      squares += 2.0 * begin_[binOf(site)]++ + 1.0;
-    }
-    return squares;
-  }
-
-  // Divides the vectors into layers. Those that suit the volume of the box, which
-  // leaves a site a cube with the edge `whole`, are too wide where vacuum takes a
-  // part of it, so they are made thinner until the bins with sites hold as many as
-  // they should.
-  void divide(double whole) {
-    const auto sites = static_cast<double>(site_.size());
-    spacing_ = whole;
-    for (std::array<std::size_t, 3> last{};;) {
-      std::array<std::size_t, 3> layers{};
-      double bins = 1.0;
-      for (std::size_t k = 0; k < 3; ++k) {
-        const double length = std::sqrt(dot(axes_[k].vector, axes_[k].vector));
-        layers[k] = static_cast<std::size_t>(
-            std::fmin(std::fmax(length / (kBinSpacings * spacing_), 1.0), axes_[k].most));
-        axes_[k].divide(layers[k]);
-        bins *= static_cast<double>(layers[k]);
-      }
-      const auto room = [&] {
-        return axes_[0].used.back() * std::size_t{axes_[1].used.back()} * axes_[2].used.back();
-      };
-      while (room() > kSiteBins * site_.size() + kFewBins) {
-        const auto most = static_cast<std::size_t>(
-            std::max_element(axes_.begin(), axes_.end(),
-                             [](const Axis &a, const Axis &b) {
-                               return a.used.back() < b.used.back();
-                             }) -
-            axes_.begin());
-        bins /= static_cast<double>(layers[most]);
-        layers[most] = (layers[most] + 1) / 2;
-        axes_[most].divide(layers[most]);
-        bins *= static_cast<double>(layers[most]);
-      }
-      if (layers == last) {
-        return;
-      }
-      last = layers;
-      const double mean = sites / bins;
-      const double crowd = count() / sites; // sites in the bin of a site
-      const double nearer = whole * std::cbrt(mean / std::max(mean, crowd - 0.5));
-      const bool finer = nearer < 0.8 * spacing_;
-      spacing_ = std::min(spacing_, nearer);
-      if (!finer) {
-        return;
-      }
-    }
-  }
-
-  // Axes in which the vectors are the rows of a lower triangle.
-  void turn() {
-    for (std::size_t k = 0; k < 3; ++k) {
-      Vec3 rest = axes_[k].vector;
-      for (std::size_t m = 0; m < k; ++m) {
-        lean_[k][m] = dot(turned_[m], rest);
-        for (std::size_t n = 0; n < 3; ++n) {
-          rest[n] -= lean_[k][m] * turned_[m][n];
-        }
-      }
-      lean_[k][k] = std::sqrt(dot(rest, rest));
-      for (std::size_t n = 0; n < 3; ++n) {
-        turned_[k][n] = rest[n] / lean_[k][k];
-      }
-    }
-  }
-
-  [[nodiscard]] Vec3 period(const std::array<int, 3> &times) const {
-    Vec3 sum{};
-    for (std::size_t k = 0; k < 3; ++k) {
-      for (std::size_t n = 0; n < 3; ++n) {
-        sum[n] += times[k] * axes_[k].vector[n];
-      }
-    }
-    return sum;
-  }
-
-  // A layer within its period, and the period.
-  struct Layer {
-    std::size_t at = 0;
-    int times = 0;
-  };
-  static Layer wrapped(int number, std::size_t layers) {
-    const int size = static_cast<int>(layers);
-    if (number >= 0 && number < size) {
-      return {static_cast<std::size_t>(number), 0};
-    }
-    const int times = number / size - (number % size < 0 ? 1 : 0);
-    return {static_cast<std::size_t>(number - times * size), times};
-  }
-
-  // Calls visit(first, last, periods) for spans of sites that hold every image within
-  // sqrt(left(b)) of a point, the nearer slabs and rows of bins first. No site of the
-  // span has less than b in below_.
-  template <typename Left, typename Visit>
-  void around(const Vec3 &at, const Left &left, const Visit &visit) const {
-    const Vec3 to{dot(turned_[0], at), dot(turned_[1], at), dot(turned_[2], at)};
-    const auto share = [&](std::size_t k, std::size_t m) {
-      return lean_[k][m] / static_cast<double>(axes_[k].layers());
-    };
-    const double along = share(0, 0);
-    const double rowLean = share(1, 0);
-    const double slabLean = share(2, 0);
-    const double slabRise = share(2, 1);
-    const double wider = std::fabs(rowLean) + std::fabs(slabLean);
-    const std::uint32_t *slabs = axes_[2].used.data();
-    const std::uint32_t *rows = axes_[1].used.data();
-    const std::uint32_t *cells = axes_[0].used.data();
-    const std::size_t rowsUsed = axes_[1].used.back();
-    const std::size_t cellsUsed = axes_[0].used.back();
-    const auto any = [&] { return left(0.0); };
-    outwards(to[2], share(2, 2), 0.0, any, [&](int slab, double high) {
-      const Layer layer = wrapped(slab, axes_[2].layers());
-      if (slabs[layer.at] == slabs[layer.at + 1]) {
-        return;
-      }
-      const std::size_t before = slabs[layer.at] * rowsUsed;
-      const double rise = slab * slabRise + std::min(slabRise, 0.0);
-      const double start = slab * slabLean + std::min(slabLean, 0.0) + std::min(rowLean, 0.0);
-      outwards(to[1] - rise, share(1, 1), std::fabs(slabRise), [&] { return any() - high; },
-               [&](int row, double aside) {
-                 const Layer line = wrapped(row, axes_[1].layers());
-                 if (rows[line.at] == rows[line.at + 1]) {
-                   return;
-                 }
-                 const std::size_t used = before + rows[line.at];
-                 const double rest = left(least_[used]) - high - aside;
-                 if (!(rest >= 0.0)) {
-                   return;
-                 }
-                 const std::uint32_t *begin = begin_.data() + used * cellsUsed;
-                 const double half = std::sqrt(rest);
-                 const double from = to[0] - start - row * rowLean;
-                 const int last = floorInt((from + half) / along);
-                 for (int number = floorInt((from - half - wider) / along); number <= last;) {
-                   const Layer cell = wrapped(number, axes_[0].layers());
-                   const std::size_t end =
-                       std::min(cell.at + static_cast<std::size_t>(last - number) + 1,
-                                axes_[0].layers());
-                   const std::uint32_t first = begin[cells[cell.at]];
-                   if (first != begin[cells[end]]) {
-                     visit(std::size_t{first}, std::size_t{begin[cells[end]]},
-                           std::array<int, 3>{cell.times, line.times, layer.times});
-                   }
-                   number += static_cast<int>(end - cell.at);
-                 }
-               });
-    });
-  }
-
-  std::array<Axis, 3> axes_;
-  std::array<Vec3, 3> turned_{};
-  std::array<Vec3, 3> lean_{}; // of vector k along turned axis m
-  double spacing_ = 0.0;
-  std::vector<std::uint32_t> begin_; // first place of each bin
-  std::vector<double> least_;        // of below_ in each row of bins, infinite without a site
-  std::vector<double> x_;            // of each place
-  std::vector<double> y_;
-  std::vector<double> z_;
-  std::vector<double> below_;
-  std::vector<double> radius_;
-  std::vector<int> site_;
-  std::vector<std::array<int, 3>> turns_; // periods that the site as given is away
-};
 
 // Finished cells of one thread, in the order in which it finished them.
 struct alignas(64) Pool {
@@ -1058,6 +505,7 @@ struct Finished {
 
 struct Scratch {
   Clipper clipper;
+  Gathered gathered;
   std::vector<Image> images;
   std::vector<std::pair<double, std::size_t>> order; // offset and image of a plane
   std::vector<std::pair<double, std::size_t>> spread;
@@ -1284,38 +732,45 @@ chill::VoronoiPacked chill::radicalCells(
   const double slack = kPlaneUlps * kEpsilon *
                        (farthest + box.lx + std::hypot(box.xy, box.ly) +
                         std::hypot(box.xz, box.yz, box.lz));
-  const auto obtuse = obtuseVectors(box);
-  const CellShape start = latticeCell(box, obtuse, slack);
+  const Lattice lattice = seams::sites::latticeOf(box);
+  const CellShape start = latticeCell(lattice, slack);
   const double covering = start.reach();
-  const SiteBins bins(box, obtuse, xyz, radii, largest, covering);
-  if (sites > 1 && !(bins.images(covering) <= kMostImages)) {
-    throw std::invalid_argument("the box is too thin for the cells of its sites");
-  }
-  const double radius =
-      2.0 * std::min(seedRadius > 0.0 ? 0.5 * seedRadius : kFirstReach * bins.spacing(), covering);
+  const SiteTree tree(box, lattice, xyz, radii, largest);
 
   std::vector<Finished> cells(sites);
   const int width = std::max(1, seams::teamWidth());
   std::vector<Pool> pools(static_cast<std::size_t>(width));
   std::atomic<bool> torn{false};
-  const auto cutCell = [&](std::size_t place, std::size_t poolNumber, Scratch &scratch) {
-    const double own = bins.radius(place);
-    const double below = bins.below(place);
+  // Cuts the cell of a site from the images gathered with the radius about its box.
+  const auto cutCell = [&](std::size_t place, double radius, std::size_t poolNumber,
+                           Scratch &scratch) {
+    const double own = tree.radius(place);
+    const double below = tree.below(place);
+    const double *here = xyz.data() + 3 * static_cast<std::size_t>(tree.site(place));
     auto &clipper = scratch.clipper;
     clipper.load(start);
     // The nearest image of the largest site takes every point when it reaches as
     // far as the points of a cell can be from it.
     bool empty = below > covering * covering;
     const auto offsetOf = [&](const Image &image, double length) {
-      const double other = bins.radius(image.place);
+      const double other = tree.radius(image.place);
       return 0.5 * (length + (own - other) * (own + other) / length);
     };
-    const auto cut = [&](const Image &image, double offset) {
-      const double length = std::sqrt(dot(image.vector, image.vector));
-      const Plane plane{{image.vector[0] / length, image.vector[1] / length, image.vector[2] / length},
-                        offset,
-                        bins.site(image.place),
-                        bins.shift(place, image)};
+    // The plane comes from the coordinates as given. The vector of an image holds
+    // the rounding of the sites that the tree has moved.
+    const auto cut = [&](const Image &image) {
+      const int neighbour = tree.site(image.place);
+      const auto shift = tree.shift(place, image);
+      const double *there = xyz.data() + 3 * static_cast<std::size_t>(neighbour);
+      Vec3 to = latticeVector(box, {shift[0], shift[1], shift[2]});
+      for (std::size_t k = 0; k < 3; ++k) {
+        to[k] += there[k] - here[k];
+      }
+      const double length = std::sqrt(dot(to, to));
+      const Plane plane{{to[0] / length, to[1] / length, to[2] / length},
+                        offsetOf(image, length),
+                        neighbour,
+                        shift};
       return cutClosed(clipper, plane, slack);
     };
 
@@ -1323,10 +778,15 @@ chill::VoronoiPacked chill::radicalCells(
     scratch.images.clear();
     scratch.order.clear();
     const double reach = clipper.reach() + slack;
-    bins.near(place, radius + 4.0 * slack, [&](const Image &image, double squared) {
+    const auto take = [&](const Image &image, double squared) {
+      // The cell starts as that of the lattice, which every image of the site
+      // itself has cut.
+      if (image.place == place) {
+        return;
+      }
       const double length = std::sqrt(squared);
       if (length <= slack) {
-        const double other = bins.radius(image.place);
+        const double other = tree.radius(image.place);
         if (own == other) {
           throw std::invalid_argument("Voronoi sites coincide under periodic boundaries");
         }
@@ -1338,7 +798,8 @@ chill::VoronoiPacked chill::radicalCells(
         scratch.order.emplace_back(offset, scratch.images.size());
         scratch.images.push_back(image);
       }
-    });
+    };
+    tree.near(place, radius + 4.0 * slack, scratch.gathered, take);
     if (!empty) {
       sortPlanes(scratch);
     }
@@ -1346,7 +807,7 @@ chill::VoronoiPacked chill::radicalCells(
       if (empty || offset >= clipper.reach() + slack) {
         break;
       }
-      const auto made = cut(scratch.images[at], offset);
+      const auto made = cut(scratch.images[at]);
       if (made == Clipper::Cut::torn) {
         torn.store(true, std::memory_order_relaxed);
         return;
@@ -1359,8 +820,11 @@ chill::VoronoiPacked chill::radicalCells(
         std::max((radius * radius - below) / (2.0 * radius), radius - covering);
     const double near = certain > 0.0 ? certain * certain : -1.0;
     const auto known = [&](const Image &image) {
-      const int neighbour = bins.site(image.place);
-      const auto shift = bins.shift(place, image);
+      if (image.place == place) {
+        return true;
+      }
+      const int neighbour = tree.site(image.place);
+      const auto shift = tree.shift(place, image);
       const auto &planes = clipper.shape().planes;
       return std::any_of(planes.begin(), planes.end(), [&](const Plane &plane) {
         return plane.neighbour == neighbour && plane.shift == shift;
@@ -1375,11 +839,11 @@ chill::VoronoiPacked chill::radicalCells(
           continue;
         }
         Image image;
-        if (!bins.cutting(place, at, covering, slack, known, image)) {
+        if (!tree.cutting(place, at, covering, slack, known, image)) {
           clipper.settle(corner);
           continue;
         }
-        const auto made = cut(image, offsetOf(image, std::sqrt(dot(image.vector, image.vector))));
+        const auto made = cut(image);
         if (made == Clipper::Cut::torn) {
           torn.store(true, std::memory_order_relaxed);
           return;
@@ -1393,13 +857,28 @@ chill::VoronoiPacked chill::radicalCells(
       }
     }
     if (!empty) {
-      const int site = bins.site(place);
+      const int site = tree.site(place);
       cells[static_cast<std::size_t>(site)] =
           store(clipper.shape(), site, poolNumber, pools[poolNumber], scratch);
     }
   };
+  const auto cutBox = [&](std::size_t leaf, std::size_t poolNumber, Scratch &scratch) {
+    if (sites == 1) {
+      cells[0] = store(start, 0, poolNumber, pools[poolNumber], scratch);
+      return;
+    }
+    const double own = kFirstReach * tree.spacing(leaf);
+    const double corners =
+        seedRadius > 0.0 ? std::min(0.5 * seedRadius, kWidestReach * own) : own;
+    const double radius = 2.0 * std::min(corners, covering);
+    tree.gather(leaf, radius + 4.0 * slack, scratch.gathered);
+    const auto [first, last] = tree.places(leaf);
+    for (std::size_t place = first; place < last; ++place) {
+      cutCell(place, radius, poolNumber, scratch);
+    }
+  };
   seams::RegionErrors errors;
-  const auto rows = static_cast<std::ptrdiff_t>(sites);
+  const auto rows = static_cast<std::ptrdiff_t>(tree.leaves());
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel if (!seams::solo::cells(sites) && width > 1)
 #endif
@@ -1412,7 +891,7 @@ chill::VoronoiPacked chill::radicalCells(
     const std::size_t poolNumber = 0;
 #endif
     for (std::ptrdiff_t row = 0; row < rows; ++row) {
-      errors.run([&] { cutCell(static_cast<std::size_t>(row), poolNumber, scratch); });
+      errors.run([&] { cutBox(static_cast<std::size_t>(row), poolNumber, scratch); });
     }
   }
   errors.rethrow();

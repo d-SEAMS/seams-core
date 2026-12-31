@@ -82,6 +82,7 @@ test_sources = {
   'ring_hop': 'test_ring_hop.cpp',
   'voronoi': 'test_voronoi.cpp',
   'radical_cells': 'test_radical_cells.cpp',
+  'site_tree': 'test_site_tree.cpp',
   'structure_desc': 'test_structure_desc.cpp',
   'cage_affiliation': 'test_cage_affiliation.cpp',
   'cage_enum': 'test_cage_enum.cpp',

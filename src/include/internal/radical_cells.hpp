@@ -47,17 +47,18 @@ namespace chill {
  *  the corner its plane cuts the cell, and the new corners are looked up in turn.
  *  The cell is complete when it keeps every corner.
  *
- *  seedRadius is the radius S of the first search; zero takes one from the
- *  density of the sites in the part of the box that they fill. The cells do not
- *  depend on it.
+ *  seedRadius is the radius S of the first search. Zero takes one from the
+ *  spacing of the sites near each site, and a radius of more than twice that is
+ *  cut to it. The cells do not depend on it.
  *
  *  Faces come in the order of the neighbour, then of the lattice shift. Two
  *  sites share a position when they, or an image of one, are no farther apart
  *  than the rounding of the coordinates. The smaller of them has no cell. When
  *  their radii are equal there is no plane between them, and the call throws
- *  std::invalid_argument, as it does for an open box, for one so thin that more
- *  than 2^24 images of a site lie within reach of a cell, for a coordinate that
- *  is not finite and for radii that are negative, not finite or not one per site.
+ *  std::invalid_argument, as it does for an open box, for one so thin that the
+ *  search about a corner meets more than 2^24 periods of it, for a coordinate
+ *  that is not finite and for radii that are negative, not finite or not one per
+ *  site.
  *  `complete` is false when rounding left a cell that cannot be closed.
  */
 [[nodiscard]] VoronoiPacked radicalCells(
