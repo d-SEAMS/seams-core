@@ -16,6 +16,7 @@
 #endif
 #include <region_errors.hpp>
 #include <site_tree.hpp>
+#include <thread_team.hpp>
 
 #include <algorithm>
 #include <array>
@@ -2907,8 +2908,12 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   TlsSlot<linkcell::PairCsr> nearestSlot(nearestStore);
   auto &nearest = nearestSlot.get();
   if (rows) {
-    linkcell::pairs_within_csr(xyz.data(), result.size(), frame.cell,
-                               searchRadius, nearest);
+    // The threads of the call before may still spin on the cpus that linkcell's
+    // pool needs.
+    seams::withTeamAsleep(team ? seams::teamWidth() : 1, [&] {
+      linkcell::pairs_within_csr(xyz.data(), result.size(), frame.cell,
+                                 searchRadius, nearest);
+    });
   }
   const FarSites *listed = rows ? nullptr : farSites.get(makeFar);
 
