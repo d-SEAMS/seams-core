@@ -429,9 +429,11 @@ void linkcellCutoffCsr(const molSys::PointCloud<molSys::Point<double>, double> &
 //! that `idIndexMap` gives it to, which is the last one a reader found with it.
 //! Another atom with the same ID has an empty row and is in no other row.
 //!
-//! The rows are those of linkcellCutoffCsr. In a cell that it refuses, with an
-//! edge too long for its mesh or too short for its images, they are those of
-//! orthoFullCsr. A cutoff past half the diagonal of the edges takes every pair.
+//! The rows are those of linkcellCutoffCsr. orthoFullCsr finds them in a cell
+//! that linkcell refuses, with an edge too long for its mesh or too short for
+//! its images, and in a frame so crowded that it may hold more pairs than a
+//! 32-bit offset counts. A cutoff past half the diagonal of the edges takes
+//! every pair.
 
 //! Full neighbour list for pairs of type I and type J, from linkcell's
 //! cutoff rows. The neighbour list does not differentiate between the

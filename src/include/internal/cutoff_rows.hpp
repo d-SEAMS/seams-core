@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 // The two searches behind the rows of a cutoff list (nneigh::orthoFullCsr and
@@ -61,16 +62,24 @@ enum class Outcome { Listed, Refused, Unfinished };
 //! as nneigh::orthoFullCsr describes them. One walk finds them where every edge
 //! holds two cells or more and no atom has more than 47 neighbours. Any other
 //! frame takes a second one, unless @a again is false: the walk is then left
-//! Unfinished as soon as it meets such a frame or such an atom.
+//! Unfinished as soon as it meets such a frame or such an atom. More than
+//! @a most pairs are refused, after they have been counted.
 Outcome walked(const Cloud &yCloud, const std::vector<int> *subset,
                double rcutoff, std::vector<int> &offsets,
                std::vector<int> &cols, bool half, bool branchy = false,
-               bool again = true);
+               bool again = true, int most = std::numeric_limits<int>::max());
+
+//! A number that the pairs within the cutoff do not exceed, from the number of
+//! atoms in the cells of a coarse grid. @a mask marks the atoms of the list. An
+//! empty one takes them all.
+double mostPairs(const Cloud &yCloud, const gen::FracBox &box, double rcutoff,
+                 const std::vector<int> &mask, bool half);
 
 //! The same rows from linkcell, or from no search at all where the cutoff takes
-//! every pair. Unfinished for a cutoff that is not finite and for a frame that
-//! linkcell refuses. It also refuses too many pairs, but it counts them out to
-//! the far edge of the rounding band, so that is not the last word on them.
+//! every pair. Unfinished for a cutoff that is not finite, for a frame that
+//! linkcell refuses, and for one that may hold more pairs than a 32-bit offset
+//! counts: linkcell would keep them all in memory before it adds them up, and
+//! it counts out to the far edge of the rounding band.
 Outcome searched(const Cloud &yCloud, const std::vector<int> *subset,
                  double rcutoff, std::vector<int> &offsets,
                  std::vector<int> &cols, bool half);
