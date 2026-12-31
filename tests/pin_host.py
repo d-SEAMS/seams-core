@@ -956,6 +956,10 @@ def mpi_check() -> None:
         env = child_env()
         env.pop("LD_PRELOAD", None)
         env["SEAMS_ROOT"] = str(ROOT)
+        # Both ranks run on this host. Inside a Slurm job mpirun counts one slot
+        # for each task of the job and refuses two ranks in a job of one task.
+        for key in [key for key in env if key.startswith("SLURM_")]:
+            del env[key]
         forward: list[str] = []
         preload = os.environ.get("ASAN_TEST_PRELOAD", "")
         if preload:
