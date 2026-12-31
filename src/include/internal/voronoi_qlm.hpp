@@ -190,33 +190,40 @@ struct VoronoiPacked {
 };
 
 //! The same cells as voronoiCells, stored as one array per column.
+//! complete is false unless every cell is certified.
 [[nodiscard]] VoronoiPacked voronoiPacked(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     double candidateCutoff);
 
 //! Ordinary periodic cells with face vertices, image shifts, areas and volumes.
+//! The first search, the certificate and the errors are those of
+//! voronoiFacetWeights. Two sites at one position throw std::invalid_argument.
 [[nodiscard]] std::vector<VoronoiCell> voronoiCells(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     double candidateCutoff);
 
 /** Facet neighbours and area weights for every particle, with an a
- *  posteriori exactness certificate. candidateCutoff seeds the bisector
- *  search; the cutoff is enlarged automatically until the certificate holds
- *  or the periodic covering bound is reached. Each periodic image has its own facet,
- *  so the same cloud index can occur more than once, including the site itself.
+ *  posteriori exactness certificate. candidateCutoff is the radius of the first
+ *  search about a site, in angstroms. Zero takes one from the spacing of the
+ *  sites, which also replaces a shorter radius and one more than one and a half
+ *  times as long. The cells do not depend on it. A negative radius and one that
+ *  is not finite leave every cell uncertified. Each periodic image has its own
+ *  facet, so the same cloud index can occur more than once, including the site
+ *  itself. Sites at one position get the same cell.
  *
  *  Certificate. The cell of particle i clipped against every candidate
  *  within cutoff c is the true Voronoi cell whenever every vertex of the
  *  clipped cell lies within c/2 of i: a particle k beyond the cutoff has
  *  abs(d_k) > c, its bisector plane sits at distance abs(d_k)/2 > c/2 from i, and
  *  a half-space whose boundary is farther than c/2 cannot cut a region
- *  contained in the ball of radius c/2. On an orthorhombic box whose
- *  particles occupy a thin slice along one or more axes, the periodic images
- *  of the site and its neighbours close those axes; a cell with no surviving
- *  seeding face is certified when every vertex is ruled out from any
- *  unsearched in-slice or periodic-image bisector beyond c. An open or
- *  under-clipped cell keeps a seeding face and fails the certificate, which
- *  is exactly the failure the enlargement retries.
+ *  contained in the ball of radius c/2. A vertex farther out is looked up in a
+ *  tree of the sites. When some image of a site is nearer to the vertex than i,
+ *  the nearest one cuts the cell, and the new vertices are looked up in turn.
+ *  The cell is certified when no image is nearer to any of its vertices than i.
+ *
+ *  Throws std::invalid_argument for a coordinate that is not finite, for a site
+ *  too many periods away from the box, and for a box so thin that the search
+ *  about a vertex meets more than 2^24 periods of it.
  */
 [[nodiscard]] std::vector<VoronoiWeights> voronoiFacetWeights(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,

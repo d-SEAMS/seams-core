@@ -1223,8 +1223,8 @@ SEAMS_API seams_status seams_voronoi_find(seams_system *sys, double seed_radius,
  * @param out Receives an owned result. On failure *out is NULL.
  * @return ::SEAMS_OK, ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE for a radius or a
  *         cell that cannot be certified, ::SEAMS_ERR_ARG for another number of radii, a frame
- *         without a periodic box or two sites of one radius at one position, or
- *         ::SEAMS_ERR_NOMEM.
+ *         without a periodic box, a box so thin that one search meets more than 2^24 images of
+ *         it or two sites of one radius at one position, or ::SEAMS_ERR_NOMEM.
  * @par Ownership
  * Free the result with seams_voronoi_destroy(). The frame may be freed independently.
  * @par Thread safety

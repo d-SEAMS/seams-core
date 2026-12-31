@@ -269,7 +269,7 @@ TEST_CASE("The corners of a face go round it outwards", "[voronoi]") {
   }
 }
 
-TEST_CASE("Voronoi retry images retain the original lattice shifts", "[voronoi]") {
+TEST_CASE("Images far from a site keep their lattice shifts", "[voronoi]") {
   auto cloud = lattice({{0.0, 0.0, 0.0}, {0.3, 0.6, 0.4}, {0.8, 0.2, 0.7}}, 1, 4.0);
   cloud.box = {6.0, 5.5, 4.0, 1.5, -0.5, 1.5};
   const auto reference = chill::voronoiCells(cloud, 4.0);
@@ -370,10 +370,10 @@ TEST_CASE("Voronoi cell of simple cubic is a cube", "[voronoi]") {
 
 TEST_CASE("the exactness certificate repairs an undersized cutoff",
           "[voronoi]") {
-  // At 1.05a only the six face neighbours are candidates, but the cube
-  // cell's corner vertices sit at (sqrt(3)/2)a > cutoff/2, so the
-  // certificate fails and the cutoff grows until the cell is provably
-  // closed; the result matches the comfortably-cut reference exactly
+  // At 1.05a only the six face neighbours are within the cutoff, but the cube
+  // cell's corner vertices sit at (sqrt(3)/2)a > cutoff/2, so such a list
+  // cannot certify the cell. The search takes its own cutoff in place of a
+  // shorter one, and the result matches the comfortably-cut reference exactly.
   const double a = 3.0;
   auto cloud = lattice({{0.0, 0.0, 0.0}}, 4, a);
   auto tight = chill::voronoiFacetWeights(cloud, 1.05 * a);
@@ -626,7 +626,7 @@ TEST_CASE("Elongated vacuum slabs and single-site boxes match the full covering 
   }
 
   // Thick vacuum slab: a site recessed from the top surface has its vacuum
-  // cap cut by a higher neighbour farther away than pass 1's cutoff.
+  // cap cut by a higher neighbour that the first search does not reach.
   {
     std::vector<std::array<double, 3>> coords;
     for (int iy = 0; iy < 4; ++iy) {
@@ -766,12 +766,11 @@ TEST_CASE("Unwrapped orthorhombic coordinates match wrapped Voronoi cells", "[vo
   REQUIRE(farPair);
 }
 
-// A cell next to a gap is not certified at the first radius and is searched
-// again. A wrapped orthorhombic box takes that search through its own bins, a
-// tilted box or unwrapped coordinates through the linked-cell grid. A box with
-// half tilts holds the crystal of an orthorhombic box with twice the sites, so
-// both searches give the same cells.
-TEST_CASE("Retried cells of tilted and unwrapped slabs match wrapped boxes",
+// A cell next to a gap reaches past the first search and is finished vertex by
+// vertex. The box, the tilts and the unwrapped coordinates change which image of
+// a site the search meets first. A box with half tilts holds the crystal of an
+// orthorhombic box with twice the sites, so both give the same cells.
+TEST_CASE("Cells beside a gap in tilted and unwrapped slabs match wrapped boxes",
           "[voronoi]") {
   using Vec = std::array<double, 3>;
   using Lattice = std::array<Vec, 3>;

@@ -15,11 +15,15 @@
 #include <omp.h>
 #endif
 #include <region_errors.hpp>
+#include <site_tree.hpp>
+#include <thread_team.hpp>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 
@@ -32,9 +36,16 @@
 #include <numeric>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace {
+
+using seams::sites::dot;
+using seams::sites::floorInt;
+using seams::sites::minus;
+using seams::sites::SiteTree;
+using seams::sites::Vec3;
 
 // A buffer that lives with the thread, moved onto the stack for the call so
 // the site loop addresses it like any other local.
@@ -42,7 +53,7 @@ template <typename T>
 struct TlsSlot {
   T &slot;
   T buf;
-  explicit TlsSlot(T &slot) : slot(slot), buf(std::move(slot)) {}
+  explicit TlsSlot(T &from) : slot(from), buf(std::move(from)) {}
   ~TlsSlot() { slot = std::move(buf); }
   T &get() { return buf; }
   TlsSlot(const TlsSlot &) = delete;
@@ -62,8 +73,17 @@ constexpr double kOneImageSafetyFraction = 1.0 - 1e-12;
 // Reserve room for signed differences and sums of lattice indices.
 constexpr double kMaxImageIndex = std::numeric_limits<int>::max() / 4.0;
 constexpr int kMinParallelSites = 128;
-// Growth amortizes the cost of rebuilding the candidate lists.
-constexpr double kRadiusGrowthFactor = 1.5;
+// The list of neighbours reaches this many spacings of the sites, which
+// closes nearly every cell away from a surface.
+constexpr double kSeedSpacings = 2.3;
+// A caller's radius is taken up to this many times that one.
+constexpr double kWidestSeed = 1.5;
+// A box counts as filled when at least this share of its bins, cut for this
+// many sites each, holds a site.
+constexpr double kFilledShare = 0.9;
+constexpr double kSitesPerBin = 5.0;
+// Sites farther from the box, in periods, are in no bin. The tree refuses them.
+constexpr double kMostPeriods = 1e9;
 
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #if defined(__clang__)
@@ -76,58 +96,6 @@ constexpr double kRadiusGrowthFactor = 1.5;
 #define SEAMS_AVX512_NOFMA \
   [[gnu::target("avx512f,avx512dq"), gnu::optimize("fp-contract=off")]]
 #endif
-
-// Four distances at a time.
-// The baseline build has no AVX2, so this function carries its own target.
-// The products stay separate so each squared distance rounds as the
-// scalar form does. The caller keeps a scalar tail.
-SEAMS_AVX2_NOFMA int orthoShell4(
-    const double *xs, const double *ys, const double *zs, const int *ids,
-    int span,
-    double siteX, double siteY, double siteZ, double xShift, double yShift,
-    double zShift, double inner2, double outer2, int *hitId, double *hitX,
-    double *hitY, double *hitZ, double *hitD2, int hitCap) {
-  const __m256d sx = _mm256_set1_pd(siteX - xShift);
-  const __m256d sy = _mm256_set1_pd(siteY - yShift);
-  const __m256d sz = _mm256_set1_pd(siteZ - zShift);
-  const __m256d lo = _mm256_set1_pd(inner2);
-  const __m256d hi = _mm256_set1_pd(outer2);
-  int kept = 0;
-  int i = 0;
-  for (; i + 4 <= span; i += 4) {
-    const __m256d vx = _mm256_sub_pd(sx, _mm256_loadu_pd(xs + i));
-    const __m256d vy = _mm256_sub_pd(sy, _mm256_loadu_pd(ys + i));
-    const __m256d vz = _mm256_sub_pd(sz, _mm256_loadu_pd(zs + i));
-    const __m256d d2 = _mm256_add_pd(
-        _mm256_add_pd(_mm256_mul_pd(vx, vx), _mm256_mul_pd(vy, vy)),
-        _mm256_mul_pd(vz, vz));
-    const __m256d inside = _mm256_and_pd(_mm256_cmp_pd(d2, lo, _CMP_GT_OQ),
-                                         _mm256_cmp_pd(d2, hi, _CMP_LE_OQ));
-    int mask = _mm256_movemask_pd(inside);
-    if (mask == 0) {
-      continue;
-    }
-    alignas(32) double lx[4], ly[4], lz[4], ld2[4];
-    _mm256_store_pd(lx, vx);
-    _mm256_store_pd(ly, vy);
-    _mm256_store_pd(lz, vz);
-    _mm256_store_pd(ld2, d2);
-    while (mask != 0) {
-      const int lane = __builtin_ctz(static_cast<unsigned>(mask));
-      mask &= mask - 1;
-      if (kept >= hitCap) {
-        return kept;
-      }
-      hitId[kept] = ids[i + lane];
-      hitX[kept] = lx[lane];
-      hitY[kept] = ly[lane];
-      hitZ[kept] = lz[lane];
-      hitD2[kept] = ld2[lane];
-      ++kept;
-    }
-  }
-  return kept;
-}
 
 // Four plane sides at a time, including the padded tail.
 // The products stay separate so each side rounds as the scalar form does.
@@ -272,143 +240,6 @@ SEAMS_AVX2_NOFMA void edgeHull4(
   return nDead;
 }
 
-// Four shell distances at a time, then the kept-cell hull.
-// The squared distance is summed as the scalar caller sums it.
-// A plane the kept cell already misses is left out of the hits.
-SEAMS_AVX2_NOFMA int orthoShellHull4(
-    const double *xs, const double *ys, const double *zs, const int *ids,
-    int span,
-    double siteX, double siteY, double siteZ, double xShift, double yShift,
-    double zShift, double inner2, double outer2,
-    const double *lower, const double *upper, double ulp,
-    int *hitId, double *hitX, double *hitY, double *hitZ, double *hitD2,
-    int hitCap) {
-  const __m256d sx = _mm256_set1_pd(siteX - xShift);
-  const __m256d sy = _mm256_set1_pd(siteY - yShift);
-  const __m256d sz = _mm256_set1_pd(siteZ - zShift);
-  const __m256d lo = _mm256_set1_pd(inner2);
-  const __m256d hi = _mm256_set1_pd(outer2);
-  const __m256d zero = _mm256_setzero_pd();
-  const __m256d half = _mm256_set1_pd(0.5);
-  const __m256d absMask =
-      _mm256_castsi256_pd(_mm256_set1_epi64x(0x7fffffffffffffffLL));
-  const __m256d lx0 = _mm256_set1_pd(lower[0]);
-  const __m256d ly0 = _mm256_set1_pd(lower[1]);
-  const __m256d lz0 = _mm256_set1_pd(lower[2]);
-  const __m256d ux0 = _mm256_set1_pd(upper[0]);
-  const __m256d uy0 = _mm256_set1_pd(upper[1]);
-  const __m256d uz0 = _mm256_set1_pd(upper[2]);
-  const __m256d eps = _mm256_set1_pd(ulp);
-  int kept = 0;
-  int i = 0;
-  for (; i + 4 <= span; i += 4) {
-    const __m256d vx = _mm256_sub_pd(sx, _mm256_loadu_pd(xs + i));
-    const __m256d vy = _mm256_sub_pd(sy, _mm256_loadu_pd(ys + i));
-    const __m256d vz = _mm256_sub_pd(sz, _mm256_loadu_pd(zs + i));
-    const __m256d d2 = _mm256_add_pd(
-        _mm256_add_pd(_mm256_mul_pd(vx, vx), _mm256_mul_pd(vy, vy)),
-        _mm256_mul_pd(vz, vz));
-    const __m256d inside = _mm256_and_pd(_mm256_cmp_pd(d2, lo, _CMP_GT_OQ),
-                                         _mm256_cmp_pd(d2, hi, _CMP_LE_OQ));
-    int mask = _mm256_movemask_pd(inside);
-    if (mask == 0) {
-      continue;
-    }
-    const __m256d squared = d2;
-    const __m256d supx =
-        _mm256_blendv_pd(lx0, ux0, _mm256_cmp_pd(vx, zero, _CMP_GE_OQ));
-    const __m256d supy =
-        _mm256_blendv_pd(ly0, uy0, _mm256_cmp_pd(vy, zero, _CMP_GE_OQ));
-    const __m256d supz =
-        _mm256_blendv_pd(lz0, uz0, _mm256_cmp_pd(vz, zero, _CMP_GE_OQ));
-    const __m256d rhs = _mm256_mul_pd(half, squared);
-    const __m256d px = _mm256_mul_pd(vx, supx);
-    const __m256d py = _mm256_mul_pd(vy, supy);
-    const __m256d pz = _mm256_mul_pd(vz, supz);
-    const __m256d scale = _mm256_add_pd(
-        _mm256_add_pd(_mm256_add_pd(rhs, _mm256_and_pd(px, absMask)),
-                      _mm256_and_pd(py, absMask)),
-        _mm256_and_pd(pz, absMask));
-    const __m256d support = _mm256_add_pd(_mm256_add_pd(px, py), pz);
-    const __m256d limit = _mm256_sub_pd(rhs, _mm256_mul_pd(eps, scale));
-    const __m256d miss = _mm256_cmp_pd(support, limit, _CMP_LT_OQ);
-    mask &= ~_mm256_movemask_pd(miss) & 0xf;
-    if (mask == 0) {
-      continue;
-    }
-    alignas(32) double lx[4], ly[4], lz[4], ld[4];
-    _mm256_store_pd(lx, vx);
-    _mm256_store_pd(ly, vy);
-    _mm256_store_pd(lz, vz);
-    _mm256_store_pd(ld, d2);
-    for (int lane = 0; lane < 4; ++lane) {
-      if ((mask & (1 << lane)) == 0) {
-        continue;
-      }
-      if (kept >= hitCap) {
-        return kept;
-      }
-      hitId[kept] = ids[i + lane];
-      hitX[kept] = lx[lane];
-      hitY[kept] = ly[lane];
-      hitZ[kept] = lz[lane];
-      hitD2[kept] = ld[lane];
-      ++kept;
-    }
-  }
-  return kept;
-}
-
-// Eight distances at a time.
-// The products stay separate so each squared distance rounds as the
-// scalar form does.
-SEAMS_AVX512_NOFMA int orthoShell8(
-    const double *xs, const double *ys, const double *zs, const int *ids,
-    int span,
-    double siteX, double siteY, double siteZ, double xShift, double yShift,
-    double zShift, double inner2, double outer2, int *hitId, double *hitX,
-    double *hitY, double *hitZ, double *hitD2, int hitCap) {
-  const __m512d sx = _mm512_set1_pd(siteX - xShift);
-  const __m512d sy = _mm512_set1_pd(siteY - yShift);
-  const __m512d sz = _mm512_set1_pd(siteZ - zShift);
-  const __m512d lo = _mm512_set1_pd(inner2);
-  const __m512d hi = _mm512_set1_pd(outer2);
-  int kept = 0;
-  for (int i = 0; i + 8 <= span; i += 8) {
-    const __m512d vx = _mm512_sub_pd(sx, _mm512_loadu_pd(xs + i));
-    const __m512d vy = _mm512_sub_pd(sy, _mm512_loadu_pd(ys + i));
-    const __m512d vz = _mm512_sub_pd(sz, _mm512_loadu_pd(zs + i));
-    const __m512d d2 = _mm512_add_pd(
-        _mm512_add_pd(_mm512_mul_pd(vx, vx), _mm512_mul_pd(vy, vy)),
-        _mm512_mul_pd(vz, vz));
-    unsigned mask = static_cast<unsigned>(
-        _mm512_cmp_pd_mask(d2, lo, _CMP_GT_OQ) &
-        _mm512_cmp_pd_mask(d2, hi, _CMP_LE_OQ));
-    if (mask == 0) {
-      continue;
-    }
-    alignas(64) double lx[8], ly[8], lz[8], ld2[8];
-    _mm512_store_pd(lx, vx);
-    _mm512_store_pd(ly, vy);
-    _mm512_store_pd(lz, vz);
-    _mm512_store_pd(ld2, d2);
-    while (mask != 0) {
-      const int lane = __builtin_ctz(mask);
-      mask &= mask - 1;
-      if (kept >= hitCap) {
-        return kept;
-      }
-      hitId[kept] = ids[i + lane];
-      hitX[kept] = lx[lane];
-      hitY[kept] = ly[lane];
-      hitZ[kept] = lz[lane];
-      hitD2[kept] = ld2[lane];
-      ++kept;
-    }
-  }
-  return kept;
-}
-
 // Eight plane sides at a time, including the padded tail.
 // The products stay separate so each side rounds as the scalar form does.
 // Returns the first vertex past the given band, or -1 when none is past it.
@@ -551,90 +382,6 @@ SEAMS_AVX512_NOFMA int edgeDead8(const double *sides, const std::uint8_t *deg,
   return nDead;
 }
 
-// Eight shell distances at a time, then the kept-cell hull.
-// The squared distance is summed as the scalar caller sums it.
-// A plane the kept cell already misses is left out of the hits.
-SEAMS_AVX512_NOFMA int orthoShellHull8(
-    const double *xs, const double *ys, const double *zs, const int *ids,
-    int span,
-    double siteX, double siteY, double siteZ, double xShift, double yShift,
-    double zShift, double inner2, double outer2,
-    const double *lower, const double *upper, double ulp,
-    int *hitId, double *hitX, double *hitY, double *hitZ, double *hitD2,
-    int hitCap) {
-  const __m512d sx = _mm512_set1_pd(siteX - xShift);
-  const __m512d sy = _mm512_set1_pd(siteY - yShift);
-  const __m512d sz = _mm512_set1_pd(siteZ - zShift);
-  const __m512d lo = _mm512_set1_pd(inner2);
-  const __m512d hi = _mm512_set1_pd(outer2);
-  const __m512d zero = _mm512_setzero_pd();
-  const __m512d half = _mm512_set1_pd(0.5);
-  const __m512d absMask =
-      _mm512_castsi512_pd(_mm512_set1_epi64(0x7fffffffffffffffLL));
-  const __m512d lx0 = _mm512_set1_pd(lower[0]);
-  const __m512d ly0 = _mm512_set1_pd(lower[1]);
-  const __m512d lz0 = _mm512_set1_pd(lower[2]);
-  const __m512d ux0 = _mm512_set1_pd(upper[0]);
-  const __m512d uy0 = _mm512_set1_pd(upper[1]);
-  const __m512d uz0 = _mm512_set1_pd(upper[2]);
-  const __m512d eps = _mm512_set1_pd(ulp);
-  int kept = 0;
-  for (int i = 0; i + 8 <= span; i += 8) {
-    const __m512d vx = _mm512_sub_pd(sx, _mm512_loadu_pd(xs + i));
-    const __m512d vy = _mm512_sub_pd(sy, _mm512_loadu_pd(ys + i));
-    const __m512d vz = _mm512_sub_pd(sz, _mm512_loadu_pd(zs + i));
-    const __m512d d2 = _mm512_add_pd(
-        _mm512_add_pd(_mm512_mul_pd(vx, vx), _mm512_mul_pd(vy, vy)),
-        _mm512_mul_pd(vz, vz));
-    unsigned mask = static_cast<unsigned>(
-        _mm512_cmp_pd_mask(d2, lo, _CMP_GT_OQ) &
-        _mm512_cmp_pd_mask(d2, hi, _CMP_LE_OQ));
-    if (mask == 0) {
-      continue;
-    }
-    const __m512d supx =
-        _mm512_mask_blend_pd(_mm512_cmp_pd_mask(vx, zero, _CMP_GE_OQ), lx0, ux0);
-    const __m512d supy =
-        _mm512_mask_blend_pd(_mm512_cmp_pd_mask(vy, zero, _CMP_GE_OQ), ly0, uy0);
-    const __m512d supz =
-        _mm512_mask_blend_pd(_mm512_cmp_pd_mask(vz, zero, _CMP_GE_OQ), lz0, uz0);
-    const __m512d rhs = _mm512_mul_pd(half, d2);
-    const __m512d px = _mm512_mul_pd(vx, supx);
-    const __m512d py = _mm512_mul_pd(vy, supy);
-    const __m512d pz = _mm512_mul_pd(vz, supz);
-    const __m512d scale = _mm512_add_pd(
-        _mm512_add_pd(_mm512_add_pd(rhs, _mm512_and_pd(px, absMask)),
-                      _mm512_and_pd(py, absMask)),
-        _mm512_and_pd(pz, absMask));
-    const __m512d support = _mm512_add_pd(_mm512_add_pd(px, py), pz);
-    const __m512d limit = _mm512_sub_pd(rhs, _mm512_mul_pd(eps, scale));
-    mask &= ~static_cast<unsigned>(
-        _mm512_cmp_pd_mask(support, limit, _CMP_LT_OQ)) & 0xffu;
-    if (mask == 0) {
-      continue;
-    }
-    alignas(64) double lx[8], ly[8], lz[8], ld[8];
-    _mm512_store_pd(lx, vx);
-    _mm512_store_pd(ly, vy);
-    _mm512_store_pd(lz, vz);
-    _mm512_store_pd(ld, d2);
-    for (int lane = 0; lane < 8; ++lane) {
-      if ((mask & (1u << lane)) == 0) {
-        continue;
-      }
-      if (kept >= hitCap) {
-        return kept;
-      }
-      hitId[kept] = ids[i + lane];
-      hitX[kept] = lx[lane];
-      hitY[kept] = ly[lane];
-      hitZ[kept] = lz[lane];
-      hitD2[kept] = ld[lane];
-      ++kept;
-    }
-  }
-  return kept;
-}
 #if defined(__clang__)
 #pragma clang fp contract(on)
 #endif
@@ -652,18 +399,9 @@ struct MeasuredFace {
   int vCount = 0;
 };
 
-using Vec3 = std::array<double, 3>;
-Vec3 subtract(const Vec3 &a, const Vec3 &b) {
-  return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
-}
-
 Vec3 cross(const Vec3 &a, const Vec3 &b) {
   return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
           a[0] * b[1] - a[1] * b[0]};
-}
-
-double dot(const Vec3 &a, const Vec3 &b) {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
 struct SearchBounds {
@@ -687,151 +425,6 @@ struct SearchBounds {
     return dot(normal, support) < rhs -
         kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() * scale;
   }
-
-  // Bound 2 * dot(d, v) - dot(d, d) above across bin displacements and hull.
-  // A negative upper bound rules out every plane in the bin.
-  bool binMisses(double dLo0, double dHi0, double dLo1, double dHi1,
-                 double dLo2, double dHi2, double radiusSq) const {
-    auto maxOne = [](double vLo, double vHi, double a, double b) {
-      const double d0 = std::clamp(vLo, a, b);
-      const double d1 = std::clamp(vHi, a, b);
-      return std::max(d0 * (2.0 * vLo - d0), d1 * (2.0 * vHi - d1));
-    };
-    const double sum = maxOne(lower[0], upper[0], dLo0, dHi0) +
-                       maxOne(lower[1], upper[1], dLo1, dHi1) +
-                       maxOne(lower[2], upper[2], dLo2, dHi2);
-    const double far2 = std::max(dLo0 * dLo0, dHi0 * dHi0) +
-                        std::max(dLo1 * dLo1, dHi1 * dHi1) +
-                        std::max(dLo2 * dLo2, dHi2 * dHi2);
-    return sum < -1e-9 * (far2 + radiusSq);
-  }
-
-  // Upper bound of 2 * d * v - d * d on one axis.
-  double axisBound(int axis, double dLo, double dHi) const {
-    const double vLo = lower[static_cast<std::size_t>(axis)];
-    const double vHi = upper[static_cast<std::size_t>(axis)];
-    const double d0 = std::clamp(vLo, dLo, dHi);
-    const double d1 = std::clamp(vHi, dLo, dHi);
-    return std::max(d0 * (2.0 * vLo - d0), d1 * (2.0 * vHi - d1));
-  }
-
-  // Upper bound of 2 * d * v - d * d when d is free on one axis.
-  double freeBound(int axis) const {
-    const double vLo = lower[static_cast<std::size_t>(axis)];
-    const double vHi = upper[static_cast<std::size_t>(axis)];
-    const double m = std::max(std::abs(vLo), std::abs(vHi));
-    return m * m;
-  }
-
-  // True when every displacement of this z slice misses the kept hull.
-  bool sliceMisses(int axis, double dLo, double dHi, double outer2) const {
-    double sum = axisBound(axis, dLo, dHi);
-    for (int other = 0; other < 3; ++other) {
-      if (other != axis) {
-        sum += freeBound(other);
-      }
-    }
-    const double far2 = std::max(dLo * dLo, dHi * dHi) + outer2;
-    return sum < -1e-9 * (far2 + 1.0);
-  }
-
-  // True when every displacement of this y row misses the kept hull.
-  bool rowMisses(double yLo, double yHi, double zLo, double zHi,
-                 double outer2) const {
-    const double sum =
-        freeBound(0) + axisBound(1, yLo, yHi) + axisBound(2, zLo, zHi);
-    const double far2 = std::max(yLo * yLo, yHi * yHi) +
-                        std::max(zLo * zLo, zHi * zHi) + outer2;
-    return sum < -1e-9 * (far2 + 1.0);
-  }
-};
-
-struct ClipPlane {
-  Vec3 displacement;
-  int neighbour;
-  std::array<int, 3> shift;
-};
-
-struct RetryHint {
-  std::vector<ClipPlane> active;
-  double nextCutoff = 0.0;
-  double priorCutoffSq = 0.0;
-  double searchedSq = 0.0;
-  bool widen = false;
-  SearchBounds bounds;
-};
-
-// Exactness certificate for an orthorhombic box where one or more axes
-// occupy a thin slice closed by periodic images along those axes.
-struct VacuumCert {
-  int mask = 0;
-  double radius = 0.0;
-  double edge[3]{};
-  double lo[3]{};
-  double hi[3]{};
-  double spanV2 = 0.0;
-  double rF = 0.0;
-
-  static double maxQuadOnInterval(double v, double a, double b) {
-    const double d = std::clamp(v, a, b);
-    return d * (2.0 * v - d);
-  }
-
-  [[nodiscard]] bool holdsForVertex(const Vec3 &vertex) const {
-    const double v2 = dot(vertex, vertex);
-    const double tol = kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() *
-                           (radius * radius + v2 + 1.0) +
-                       1e-12 * (radius * radius + 1.0);
-    double vF2 = 0.0;
-    double sV = 0.0;
-    for (int axis = 0; axis < 3; ++axis) {
-      const double va = vertex[static_cast<std::size_t>(axis)];
-      if ((mask & (1 << axis)) != 0) {
-        if (std::abs(va) > 0.5 * edge[axis] * (1.0 + 1e-11) + 1e-11) {
-          return false;
-        }
-        sV += std::max(lo[axis] * va, hi[axis] * va);
-      } else {
-        vF2 += va * va;
-      }
-    }
-    if (mask == 7 && radius * radius > spanV2) {
-      return true;
-    }
-    const double vF = std::sqrt(vF2);
-    if (!(radius > vF) || 2.0 * radius * vF + 2.0 * sV - radius * radius >= -tol) {
-      return false;
-    }
-    const double mF = (mask == 7) ? 0.0 : (rF >= vF ? (2.0 * rF * vF - rF * rF) : vF2);
-    const int lo0 = (mask & 1) != 0 ? -1 : 0;
-    const int hi0 = (mask & 1) != 0 ? 1 : 0;
-    const int lo1 = (mask & 2) != 0 ? -1 : 0;
-    const int hi1 = (mask & 2) != 0 ? 1 : 0;
-    const int lo2 = (mask & 4) != 0 ? -1 : 0;
-    const int hi2 = (mask & 4) != 0 ? 1 : 0;
-    for (int s0 = lo0; s0 <= hi0; ++s0) {
-      for (int s1 = lo1; s1 <= hi1; ++s1) {
-        for (int s2 = lo2; s2 <= hi2; ++s2) {
-          if (s0 == 0 && s1 == 0 && s2 == 0) {
-            continue;
-          }
-          const int s[3] = {s0, s1, s2};
-          double sumV = 0.0;
-          for (int axis = 0; axis < 3; ++axis) {
-            if ((mask & (1 << axis)) != 0) {
-              const double shift = static_cast<double>(s[axis]) * edge[axis];
-              sumV += maxQuadOnInterval(vertex[static_cast<std::size_t>(axis)],
-                                        lo[axis] - shift, hi[axis] - shift);
-            }
-          }
-          if (mF + sumV >= -tol) {
-            return false;
-          }
-        }
-      }
-    }
-    return true;
-  }
 };
 
 template <typename Vertices, typename GetPoint>
@@ -840,7 +433,7 @@ double measureFace(const Vertices &face, GetPoint point, std::vector<Vec3> *outp
   Vec3 areaVector{};
   for (std::size_t k = 2; k < face.size(); ++k) {
     const auto triangle =
-        cross(subtract(point(face[k - 1]), origin), subtract(point(face[k]), origin));
+        cross(minus(point(face[k - 1]), origin), minus(point(face[k]), origin));
     for (std::size_t axis = 0; axis < 3; ++axis) {
       areaVector[axis] += triangle[axis];
     }
@@ -942,39 +535,13 @@ public:
     return false;
   }
 
-  [[nodiscard]] bool certifiedBy(const VacuumCert &cert) const {
-    if (hasBoxFace()) {
-      return false;
-    }
-    bool any = false;
+  // Visits the corners, each once for every face that meets there.
+  template <typename Visit> void corners(const Visit &visit) const {
     for (std::size_t f = 0; f < active; ++f) {
-      for (const auto &vertex : faces[f].vertices) {
-        any = true;
-        if (!cert.holdsForVertex(vertex)) {
-          return false;
-        }
+      for (const Vec3 &corner : faces[f].vertices) {
+        visit(corner);
       }
     }
-    return any;
-  }
-
-  template <typename Visit>
-  void generators(Visit visitor) const {
-    for (std::size_t i = 0; i < active; ++i) {
-      if (faces[i].generator != noGenerator) {
-        visitor(faces[i].generator);
-      }
-    }
-  }
-
-  SearchBounds bounds() const {
-    SearchBounds result;
-    for (std::size_t f = 0; f < active; ++f) {
-      for (const auto &vertex : faces[f].vertices) {
-        result.extend(vertex);
-      }
-    }
-    return result;
   }
 
 private:
@@ -991,7 +558,7 @@ private:
 
   void addCapVertex(const Vec3 &point) {
     for (const auto &other : cap) {
-      const auto delta = subtract(point, other.xyz);
+      const auto delta = minus(point, other.xyz);
       if (dot(delta, delta) <= mergeToleranceSq) {
         return;
       }
@@ -1063,10 +630,10 @@ private:
       for (auto &value : centre) {
         value *= inverseCount;
       }
-      const auto u = subtract(cap.front().xyz, centre);
+      const auto u = minus(cap.front().xyz, centre);
       const auto v = cross(normal, u);
       for (auto &corner : cap) {
-        const auto delta = subtract(corner.xyz, centre);
+        const auto delta = minus(corner.xyz, centre);
         corner.plane = {dot(u, delta), dot(v, delta)};
       }
       std::sort(cap.begin(), cap.end(), [](const auto &a, const auto &b) {
@@ -1135,15 +702,6 @@ public:
   }
 
   void reset(double hx, double hy, double hz) {
-    initCube(hx, hy, hz, false);
-  }
-
-  // Seed directly from the six periodic self-image planes in the first six slots.
-  void resetPeriodic(double hx, double hy, double hz) {
-    initCube(hx, hy, hz, true);
-  }
-
-  void initCube(double hx, double hy, double hz, bool periodic) {
     failed = false;
     elongated = false;
     boxClosed = false;
@@ -1159,10 +717,6 @@ public:
         {2, 1, 0}, {2, 1, 0}, {2, 1, 0}, {2, 1, 0},
         {2, 1, 0}, {2, 1, 0}, {2, 1, 0}, {2, 1, 0},
     };
-    static constexpr int kCubeFace[8][3] = {
-        {4, 2, 0}, {4, 1, 2}, {4, 0, 3}, {4, 3, 1},
-        {5, 0, 2}, {5, 2, 1}, {5, 3, 0}, {5, 1, 3},
-    };
     for (int i = 0; i < 8; ++i) {
       auto &vertex = v[i];
       x[i] = (i & 1) != 0 ? hx : -hx;
@@ -1172,7 +726,7 @@ public:
       for (int slot = 0; slot < 3; ++slot) {
         vertex.to[slot] = kCubeTo[i][slot];
         vertex.bk[slot] = kCubeBack[i][slot];
-        vertex.face[slot] = periodic ? kCubeFace[i][slot] : kBoxFace;
+        vertex.face[slot] = kBoxFace;
         seen[i][slot] = 0;
       }
     }
@@ -1197,23 +751,6 @@ public:
     }
     boxClosed = true;
     return false;
-  }
-
-  [[nodiscard]] bool certifiedBy(const VacuumCert &cert) const {
-    if (hasBoxFace()) {
-      return false;
-    }
-    bool any = false;
-    for (int i = 0; i < nv; ++i) {
-      if (deg[i] < 3) {
-        continue;
-      }
-      any = true;
-      if (!cert.holdsForVertex({x[i], y[i], z[i]})) {
-        return false;
-      }
-    }
-    return any;
   }
 
   // 0 when every strict plane was applied. 1 when a marginal plane left the
@@ -1398,7 +935,6 @@ public:
   [[nodiscard]] const std::vector<std::pair<double, int>> &planeOrder() const { return order; }
 
   [[nodiscard]] double radiusSquared() const { return radiusSq; }
-  [[nodiscard]] bool flat() const { return elongated; }
   [[nodiscard]] const SearchBounds &bounds() const { return hull; }
 
   // Rings use compact vertex ids. The walk along the edges turns inwards and
@@ -1561,110 +1097,11 @@ public:
     return total;
   }
 
-  double measure(std::vector<double> &areas, std::vector<std::vector<Vec3>> *vertices) const {
-    std::fill(areas.begin(), areas.end(), 0.0);
-    double total = 0.0;
-    if (++seenGen == 0) {
-      std::memset(seen, 0, sizeof(seen));
-      seenGen = 1;
-    }
-    const std::uint16_t gen = seenGen;
-    for (int start = 0; start < nv; ++start) {
-      const int sdeg = deg[start];
-      if (sdeg < 3) {
-        continue;
-      }
-      for (int slot = 0; slot < sdeg; ++slot) {
-        if (v[start].to[slot] >= nv || seen[start][slot] == gen) {
-          continue;
-        }
-        const int label = v[start].face[slot];
-        int vertex = start;
-        int edge = slot;
-        int count = 0;
-        const int limit = nv + 2 < kMaxV ? nv + 2 : kMaxV;
-        do {
-          if (count >= limit || deg[vertex] < 3 || seen[vertex][edge] == gen) {
-            count = -1;
-            break;
-          }
-          seen[vertex][edge] = gen;
-          poly[count++] = static_cast<std::uint8_t>(vertex);
-          const int next = v[vertex].to[edge];
-          const int back = v[vertex].bk[edge];
-          if (next >= nv || back >= deg[next]) {
-            count = -1;
-            break;
-          }
-          edge = cycle(back, deg[next]);
-          vertex = next;
-        } while (vertex != start);
-        if (count < 3 || label < 0 ||
-            static_cast<std::size_t>(label) >= areas.size()) {
-          continue;
-        }
-        const int origin = poly[0];
-        Vec3 area{};
-        for (int k = 2; k < count; ++k) {
-          const int b = poly[k - 1];
-          const int c = poly[k];
-          const Vec3 ab{x[b] - x[origin], y[b] - y[origin], z[b] - z[origin]};
-          const Vec3 ac{x[c] - x[origin], y[c] - y[origin], z[c] - z[origin]};
-          const Vec3 triangle = cross(ab, ac);
-          area[0] += triangle[0];
-          area[1] += triangle[1];
-          area[2] += triangle[2];
-        }
-        const double faceArea = 0.5 * std::sqrt(dot(area, area));
-        areas[static_cast<std::size_t>(label)] = faceArea;
-        total += faceArea;
-        if (vertices != nullptr) {
-          auto &output = (*vertices)[static_cast<std::size_t>(label)];
-          output.clear();
-          output.reserve(static_cast<std::size_t>(count));
-          for (int k = 0; k < count; ++k) {
-            const int point = poly[k];
-            output.push_back({-x[point], -y[point], -z[point]});
-          }
-        }
-      }
-    }
-    return total;
-  }
-
-  template <typename Visit>
-  void generators(Visit visitor) const {
-    if (++seenGen == 0) {
-      std::memset(seen, 0, sizeof(seen));
-      seenGen = 1;
-    }
-    const std::uint16_t gen = seenGen;
-    for (int start = 0; start < nv; ++start) {
-      const int sdeg = deg[start];
-      if (sdeg < 3) {
-        continue;
-      }
-      for (int slot = 0; slot < sdeg; ++slot) {
-        if (v[start].to[slot] >= nv || seen[start][slot] == gen) {
-          continue;
-        }
-        const int label = v[start].face[slot];
-        int vertex = start;
-        int edge = slot;
-        int guard = 0;
-        do {
-          seen[vertex][edge] = gen;
-          const int next = v[vertex].to[edge];
-          const int back = v[vertex].bk[edge];
-          if (next >= nv || back >= deg[next] || ++guard > nv + 2) {
-            break;
-          }
-          edge = cycle(back, deg[next]);
-          vertex = next;
-        } while (vertex != start);
-        if (label >= 0) {
-          visitor(static_cast<std::size_t>(label));
-        }
+  // Visits the corners.
+  template <typename Visit> void corners(const Visit &visit) const {
+    for (int i = 0; i < nv; ++i) {
+      if (deg[i] >= 3) {
+        visit(Vec3{x[i], y[i], z[i]});
       }
     }
   }
@@ -2382,38 +1819,9 @@ public:
     half[0] = hx;
     half[1] = hy;
     half[2] = hz;
-    periodicSeed = false;
-    primed = true;
     useFallback = false;
-    elongated = false;
     edgeLive = true;
     edge.reset(hx, hy, hz);
-  }
-
-  void resetPeriodic(double hx, double hy, double hz) {
-    half[0] = hx;
-    half[1] = hy;
-    half[2] = hz;
-    periodicSeed = true;
-    primed = true;
-    useFallback = false;
-    elongated = false;
-    edgeLive = true;
-    edge.resetPeriodic(hx, hy, hz);
-    // The polygon mesh loads its cube when it takes the cell.
-  }
-
-  // The coordinate clipper restarts from this cube.
-  // A fallback that saw only the nearer planes can replay every plane.
-  void reseed() {
-    const double hx = half[0];
-    const double hy = half[1];
-    const double hz = half[2];
-    if (periodicSeed) {
-      resetPeriodic(hx, hy, hz);
-    } else {
-      reset(hx, hy, hz);
-    }
   }
 
   void loadCube() {
@@ -2421,7 +1829,6 @@ public:
     const double hy = half[1];
     const double hz = half[2];
     radiusSq = hx * hx + hy * hy + hz * hz;
-    cutsSinceHull = 0;
     hull.lower = {-hx, -hy, -hz};
     hull.upper = {hx, hy, hz};
     if (points.capacity() < 64) {
@@ -2450,9 +1857,9 @@ public:
       const std::size_t u = std::size_t{1} << ((axis + 1) % 3);
       const std::size_t v = std::size_t{1} << ((axis + 2) % 3);
       const std::size_t high = std::size_t{1} << axis;
-      faces[2 * axis].generator = periodicSeed ? (2 * axis) : noIndex;
+      faces[2 * axis].generator = noIndex;
       faces[2 * axis].vertices.assign({v, u | v, u, 0});
-      faces[2 * axis + 1].generator = periodicSeed ? (2 * axis + 1) : noIndex;
+      faces[2 * axis + 1].generator = noIndex;
       faces[2 * axis + 1].vertices.assign({high, high | u, high | u | v, high | v});
     }
   }
@@ -2486,19 +1893,6 @@ public:
     return true;
   }
 
-  void noteCut() {
-    refreshHull();
-    if (elongated || ++cutsSinceHull == 8) {
-      cutsSinceHull = 0;
-      const double ex = hull.upper[0] - hull.lower[0];
-      const double ey = hull.upper[1] - hull.lower[1];
-      const double ez = hull.upper[2] - hull.lower[2];
-      const double big = std::max(ex, std::max(ey, ez));
-      const double small = std::min(ex, std::min(ey, ez));
-      elongated = small > 0.0 && big > 2.5 * small;
-    }
-  }
-
   // False once the coordinate clipper owns the cell.
   bool applyOne(const std::vector<Vec3> &displacements, double distanceSq,
                 std::size_t generator) {
@@ -2508,36 +1902,29 @@ public:
     const int status = cut(displacements[generator], 0.5 * distanceSq, generator);
     if (status < 0) {
       useFallback = true;
-      const double pad = periodicSeed ? 1.01 : 1.0;
-      fallback.reset(pad * half[0], pad * half[1], pad * half[2]);
+      fallback.reset(half[0], half[1], half[2]);
       fallback.clip(displacements, 0);
       return false;
     }
     if (status > 0) {
-      noteCut();
+      refreshHull();
     }
     return true;
   }
 
   void clip(const std::vector<Vec3> &displacements, std::size_t first = 0) {
     if (useFallback) {
-      const double pad = periodicSeed ? 1.01 : 1.0;
-      fallback.reset(pad * half[0], pad * half[1], pad * half[2]);
+      fallback.reset(half[0], half[1], half[2]);
       fallback.clip(displacements);
       return;
     }
     if (edgeLive) {
       const int built = edge.clip(displacements, first);
       if (built == 0) {
-        radiusSq = edge.radiusSquared();
-        hull = edge.bounds();
-        elongated = edge.flat();
         return;
       }
       if (built > 0 && adopt(edge)) {
         edgeLive = false;
-        elongated = edge.flat();
-        cutsSinceHull = 0;
         const auto &seq = edge.planeOrder();
         const int end = edge.planeCount();
         for (int i = edge.resumePlane(); i < end; ++i) {
@@ -2557,7 +1944,7 @@ public:
       }
       edgeLive = false;
       loadCube();
-      first = periodicSeed ? 6 : 0;
+      first = 0;
     }
     order.clear();
     order.reserve(displacements.size() - first);
@@ -2565,10 +1952,6 @@ public:
       order.emplace_back(dot(displacements[i], displacements[i]), i);
     }
     std::sort(order.begin(), order.end());
-    if (first == 0) {
-      elongated = false;
-      cutsSinceHull = 0;
-    }
     for (const auto &[distanceSq, generator] : order) {
       if (distanceSq > 4.0 * radiusSq) {
         break;
@@ -2580,14 +1963,6 @@ public:
         return;
       }
     }
-  }
-
-  [[nodiscard]] bool canContinue() const { return primed && !useFallback; }
-
-  // A flat cell can reject whole neighbour bins. The hull is the last
-  // refresh, which contains the current vertices.
-  [[nodiscard]] bool selectiveReject() const {
-    return primed && !useFallback && elongated;
   }
 
   [[nodiscard]] double radiusSquared() const {
@@ -2612,22 +1987,18 @@ public:
     return false;
   }
 
-  [[nodiscard]] bool certifiedBy(const VacuumCert &cert) const {
+  // Visits the corners, a corner more than once where the coordinate clipper
+  // holds the cell.
+  template <typename Visit> void corners(const Visit &visit) const {
     if (useFallback) {
-      return fallback.certifiedBy(cert);
-    }
-    if (edgeLive) {
-      return edge.certifiedBy(cert);
-    }
-    if (hasBoxFace() || live.empty()) {
-      return false;
-    }
-    for (const std::size_t vertex : live) {
-      if (!cert.holdsForVertex(points[vertex])) {
-        return false;
+      fallback.corners(visit);
+    } else if (edgeLive) {
+      edge.corners(visit);
+    } else {
+      for (const std::size_t vertex : live) {
+        visit(points[vertex]);
       }
     }
-    return true;
   }
 
   double measureFaces(const std::vector<Vec3> &disp,
@@ -2672,9 +2043,6 @@ public:
     if (useFallback) {
       return fallback.measure(areas, vertices);
     }
-    if (edgeLive) {
-      return edge.measure(areas, vertices);
-    }
     std::fill(areas.begin(), areas.end(), 0.0);
     double total = 0.0;
     for (std::size_t f = 0; f < active; ++f) {
@@ -2689,37 +2057,6 @@ public:
       total += area;
     }
     return total;
-  }
-
-  template <typename Visit>
-  void generators(Visit visitor) const {
-    if (useFallback) {
-      fallback.generators(visitor);
-      return;
-    }
-    if (edgeLive) {
-      edge.generators(visitor);
-      return;
-    }
-    for (std::size_t i = 0; i < active; ++i) {
-      if (faces[i].generator != noIndex) {
-        visitor(faces[i].generator);
-      }
-    }
-  }
-
-  SearchBounds bounds() const {
-    if (useFallback) {
-      return fallback.bounds();
-    }
-    if (edgeLive) {
-      return edge.bounds();
-    }
-    SearchBounds result;
-    for (const std::size_t vertex : live) {
-      result.extend(points[vertex]);
-    }
-    return result;
   }
 
 private:
@@ -3007,12 +2344,8 @@ private:
 
   CoordinateCellClipper fallback;
   EdgeCell edge;
-  bool periodicSeed = false;
   bool edgeLive = false;
   bool useFallback = false;
-  bool primed = false;
-  bool elongated = false;
-  int cutsSinceHull = 0;
   double half[3]{};
   double radiusSq = 0.0;
   std::size_t active = 0;
@@ -3029,981 +2362,6 @@ private:
   std::vector<std::size_t> capVerts;
   std::vector<std::pair<double, std::size_t>> order;
   SearchBounds hull;
-};
-
-// Periodic bins for an orthorhombic box. A retry walks only the new shell,
-// in this translation unit, instead of calling back once per neighbour.
-struct OrthoGrid {
-  double origin[3]{};
-  double length[3]{};
-  double invLen[3]{};
-  double binW[3]{};
-  double invBinW[3]{};
-  double epsPad[3]{};
-  int nbin[3]{};
-  bool allInBox = true;
-  bool useAvx2 = false;
-  bool useAvx512 = false;
-  double ringMax2 = 0.0;
-  std::vector<int> offsets;
-  std::vector<int> ids;
-  std::vector<int> homeX;
-  std::vector<int> homeY;
-  std::vector<int> homeZ;
-  std::vector<int> atomImgX;
-  std::vector<int> atomImgY;
-  std::vector<int> atomImgZ;
-  std::vector<int> countScratch;
-  std::vector<int> cursorScratch;
-  // Coordinates in bin order so a shell scan is sequential.
-  std::vector<double> px;
-  std::vector<double> py;
-  std::vector<double> pz;
-
-  struct alignas(16) RingStep {
-    double blockMin2 = 0.0;
-    std::int16_t dx = 0;
-    std::int16_t dy = 0;
-    std::int16_t dz = 0;
-  };
-  std::vector<RingStep> ring;
-
-  static void wrapIndex(int unwrapped, int n, int &bin, int &shift) {
-    if (unwrapped >= 0 && unwrapped < n) {
-      shift = 0;
-      bin = unwrapped;
-      return;
-    }
-    if (unwrapped >= n && unwrapped < 2 * n) {
-      shift = 1;
-      bin = unwrapped - n;
-      return;
-    }
-    if (unwrapped < 0 && unwrapped >= -n) {
-      shift = -1;
-      bin = unwrapped + n;
-      return;
-    }
-    if (unwrapped >= 0) {
-      shift = unwrapped / n;
-      bin = unwrapped - shift * n;
-      return;
-    }
-    shift = -((-unwrapped + n - 1) / n);
-    bin = unwrapped - shift * n;
-  }
-
-  void build(const double *xyz, int nAtoms, double ox, double oy, double oz,
-             double lx, double ly, double lz, double edge,
-             double ringRadius = 0.0) {
-    origin[0] = ox;
-    origin[1] = oy;
-    origin[2] = oz;
-    length[0] = lx;
-    length[1] = ly;
-    length[2] = lz;
-    const double len[3] = {lx, ly, lz};
-    double safeEdge = std::max(edge, 1e-6 * std::max({lx, ly, lz}));
-    const double maxCells = static_cast<double>(std::max(4 * nAtoms, 4096));
-    for (int axis = 0; axis < 3; ++axis) {
-      invLen[axis] = 1.0 / len[axis];
-      epsPad[axis] = 1e-11 * len[axis];
-      nbin[axis] = std::max(1, static_cast<int>(std::floor(len[axis] / safeEdge)));
-    }
-    const double rawCells = static_cast<double>(nbin[0]) *
-                            static_cast<double>(nbin[1]) *
-                            static_cast<double>(nbin[2]);
-    if (rawCells > maxCells) {
-      safeEdge *= std::cbrt(rawCells / maxCells) * 1.01;
-      for (int axis = 0; axis < 3; ++axis) {
-        nbin[axis] = std::max(1, static_cast<int>(std::floor(len[axis] / safeEdge)));
-      }
-      while (static_cast<double>(nbin[0]) * static_cast<double>(nbin[1]) *
-                 static_cast<double>(nbin[2]) >
-             maxCells) {
-        int big = 0;
-        if (nbin[1] > nbin[big]) {
-          big = 1;
-        }
-        if (nbin[2] > nbin[big]) {
-          big = 2;
-        }
-        if (nbin[big] <= 1) {
-          break;
-        }
-        nbin[big] = std::max(1, nbin[big] / 2);
-      }
-    }
-    for (int axis = 0; axis < 3; ++axis) {
-      binW[axis] = len[axis] / static_cast<double>(nbin[axis]);
-      invBinW[axis] = 1.0 / binW[axis];
-    }
-    const int nCells = nbin[0] * nbin[1] * nbin[2];
-    countScratch.assign(static_cast<std::size_t>(nCells), 0);
-    homeX.resize(static_cast<std::size_t>(nAtoms));
-    homeY.resize(static_cast<std::size_t>(nAtoms));
-    homeZ.resize(static_cast<std::size_t>(nAtoms));
-    allInBox = true;
-    const double scale0 = invLen[0] * static_cast<double>(nbin[0]);
-    const double scale1 = invLen[1] * static_cast<double>(nbin[1]);
-    const double scale2 = invLen[2] * static_cast<double>(nbin[2]);
-    auto clampSlot = [](int slot, int limit) {
-      return slot < 0 ? 0 : (slot >= limit ? limit - 1 : slot);
-    };
-    for (int atom = 0; atom < nAtoms; ++atom) {
-      const double cx = xyz[3 * atom];
-      const double cy = xyz[3 * atom + 1];
-      const double cz = xyz[3 * atom + 2];
-      const double fx = (cx - ox) * invLen[0];
-      const double fy = (cy - oy) * invLen[1];
-      const double fz = (cz - oz) * invLen[2];
-      int bx = 0;
-      int by = 0;
-      int bz = 0;
-      if (fx >= 0.0 && fx < 1.0 && fy >= 0.0 && fy < 1.0 && fz >= 0.0 &&
-          fz < 1.0) {
-        bx = clampSlot(static_cast<int>(fx * static_cast<double>(nbin[0])),
-                       nbin[0]);
-        by = clampSlot(static_cast<int>(fy * static_cast<double>(nbin[1])),
-                       nbin[1]);
-        bz = clampSlot(static_cast<int>(fz * static_cast<double>(nbin[2])),
-                       nbin[2]);
-      } else {
-        if (allInBox) {
-          allInBox = false;
-          atomImgX.assign(static_cast<std::size_t>(nAtoms), 0);
-          atomImgY.assign(static_cast<std::size_t>(nAtoms), 0);
-          atomImgZ.assign(static_cast<std::size_t>(nAtoms), 0);
-        }
-        const int ix = static_cast<int>(std::floor(fx));
-        const int iy = static_cast<int>(std::floor(fy));
-        const int iz = static_cast<int>(std::floor(fz));
-        atomImgX[static_cast<std::size_t>(atom)] = ix;
-        atomImgY[static_cast<std::size_t>(atom)] = iy;
-        atomImgZ[static_cast<std::size_t>(atom)] = iz;
-        const double wx = cx - static_cast<double>(ix) * lx;
-        const double wy = cy - static_cast<double>(iy) * ly;
-        const double wz = cz - static_cast<double>(iz) * lz;
-        bx = clampSlot(static_cast<int>(std::floor((wx - ox) * scale0)),
-                       nbin[0]);
-        by = clampSlot(static_cast<int>(std::floor((wy - oy) * scale1)),
-                       nbin[1]);
-        bz = clampSlot(static_cast<int>(std::floor((wz - oz) * scale2)),
-                       nbin[2]);
-      }
-      homeX[static_cast<std::size_t>(atom)] = bx;
-      homeY[static_cast<std::size_t>(atom)] = by;
-      homeZ[static_cast<std::size_t>(atom)] = bz;
-      const int cell = (bz * nbin[1] + by) * nbin[0] + bx;
-      ++countScratch[static_cast<std::size_t>(cell)];
-    }
-    offsets.resize(static_cast<std::size_t>(nCells) + 1);
-    offsets[0] = 0;
-    for (int cell = 0; cell < nCells; ++cell) {
-      offsets[static_cast<std::size_t>(cell) + 1] =
-          offsets[static_cast<std::size_t>(cell)] +
-          countScratch[static_cast<std::size_t>(cell)];
-    }
-    ids.resize(static_cast<std::size_t>(nAtoms));
-    px.resize(static_cast<std::size_t>(nAtoms));
-    py.resize(static_cast<std::size_t>(nAtoms));
-    pz.resize(static_cast<std::size_t>(nAtoms));
-    cursorScratch.assign(offsets.begin(), offsets.end());
-    for (int atom = 0; atom < nAtoms; ++atom) {
-      const auto ua = static_cast<std::size_t>(atom);
-      const int cell = (homeZ[ua] * nbin[1] + homeY[ua]) * nbin[0] + homeX[ua];
-      const int slot = cursorScratch[static_cast<std::size_t>(cell)]++;
-      const auto us = static_cast<std::size_t>(slot);
-      ids[us] = atom;
-      if (allInBox) {
-        px[us] = xyz[3 * atom];
-        py[us] = xyz[3 * atom + 1];
-        pz[us] = xyz[3 * atom + 2];
-      } else {
-        px[us] = xyz[3 * atom] - static_cast<double>(atomImgX[ua]) * lx;
-        py[us] = xyz[3 * atom + 1] - static_cast<double>(atomImgY[ua]) * ly;
-        pz[us] = xyz[3 * atom + 2] - static_cast<double>(atomImgZ[ua]) * lz;
-      }
-    }
-    ring.clear();
-    ringMax2 = 0.0;
-    if (ringRadius > 0.0) {
-      double rTarget = ringRadius;
-      int reach[3];
-      for (;;) {
-        for (int axis = 0; axis < 3; ++axis) {
-          reach[axis] =
-              static_cast<int>(std::ceil(rTarget / binW[axis])) + 1;
-        }
-        const double totalSteps =
-            (2.0 * reach[0] + 1.0) * (2.0 * reach[1] + 1.0) *
-            (2.0 * reach[2] + 1.0);
-        if (totalSteps <= 16384.0 || rTarget <= 0.0) {
-          break;
-        }
-        rTarget *= 0.85;
-      }
-      ringMax2 = rTarget * rTarget;
-      for (int dz = -reach[2]; dz <= reach[2]; ++dz) {
-        const double bz =
-            dz == 0
-                ? 0.0
-                : std::max(0.0,
-                           static_cast<double>(std::abs(dz) - 1) * binW[2] -
-                               epsPad[2]);
-        const double bz2 = bz * bz;
-        if (bz2 > ringMax2) {
-          continue;
-        }
-        for (int dy = -reach[1]; dy <= reach[1]; ++dy) {
-          const double by =
-              dy == 0
-                  ? 0.0
-                  : std::max(0.0,
-                             static_cast<double>(std::abs(dy) - 1) * binW[1] -
-                                 epsPad[1]);
-          const double byz2 = by * by + bz2;
-          if (byz2 > ringMax2) {
-            continue;
-          }
-          for (int dx = -reach[0]; dx <= reach[0]; ++dx) {
-            const double bx =
-                dx == 0
-                    ? 0.0
-                    : std::max(0.0,
-                               static_cast<double>(std::abs(dx) - 1) * binW[0] -
-                                   epsPad[0]);
-            const double bmin2 = bx * bx + byz2;
-            if (bmin2 > ringMax2) {
-              continue;
-            }
-            ring.push_back({bmin2, static_cast<std::int16_t>(dx),
-                            static_cast<std::int16_t>(dy),
-                            static_cast<std::int16_t>(dz)});
-          }
-        }
-      }
-      const double bw0 = binW[0];
-      const double bw1 = binW[1];
-      const double bw2 = binW[2];
-      // Order steps by exact lower bound first, then by bin-center distance.
-      // Face-adjacent bins then shrink the cell before edge or corner bins run.
-      std::sort(ring.begin(), ring.end(),
-                [bw0, bw1, bw2](const RingStep &a, const RingStep &b) {
-                  if (a.blockMin2 != b.blockMin2) {
-                    return a.blockMin2 < b.blockMin2;
-                  }
-                  const double ax = static_cast<double>(a.dx) * bw0;
-                  const double ay = static_cast<double>(a.dy) * bw1;
-                  const double az = static_cast<double>(a.dz) * bw2;
-                  const double bx = static_cast<double>(b.dx) * bw0;
-                  const double by = static_cast<double>(b.dy) * bw1;
-                  const double bz = static_cast<double>(b.dz) * bw2;
-                  return ax * ax + ay * ay + az * az <
-                         bx * bx + by * by + bz * bz;
-                });
-    }
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-    const seams::cpu::Features &cpu = seams::cpu::features();
-    const bool allowed = seams::cpu::simdKernelsAllowed();
-    useAvx2 = cpu.avx2 && allowed;
-    useAvx512 = cpu.avx512f && cpu.avx512dq && allowed;
-#else
-    useAvx2 = false;
-    useAvx512 = false;
-#endif
-  }
-
-  // One periodic image of a bin.
-  // Store the squared distance to the closest point of that bin in near2.
-  // Bins can be clipped from the inside outward.
-  struct BinRef {
-    double near2 = 0.0;
-    int first = 0;
-    int last = 0;
-    int bx = 0;
-    int by = 0;
-    int bz = 0;
-    int sx = 0;
-    int sy = 0;
-    int sz = 0;
-  };
-
-  // True when every displacement of this bin image misses the kept hull.
-  bool binMissesKept(const BinRef &bin, double siteX, double siteY,
-                     double siteZ, const SearchBounds &kept) const {
-    const int b[3] = {bin.bx, bin.by, bin.bz};
-    const int sh[3] = {bin.sx, bin.sy, bin.sz};
-    const double at[3] = {siteX, siteY, siteZ};
-    double dLo[3];
-    double dHi[3];
-    for (int axis = 0; axis < 3; ++axis) {
-      const double lo = origin[axis] + static_cast<double>(b[axis]) * binW[axis] +
-                        static_cast<double>(sh[axis]) * length[axis] - epsPad[axis];
-      const double hi = lo + binW[axis] + 2.0 * epsPad[axis];
-      dLo[axis] = at[axis] - hi;
-      dHi[axis] = at[axis] - lo;
-    }
-    return kept.binMisses(dLo[0], dHi[0], dLo[1], dHi[1], dLo[2], dHi[2], 0.0);
-  }
-
-  void wrappedSite(int site, const double *xyz, double &siteX, double &siteY,
-                   double &siteZ, int &imgX, int &imgY, int &imgZ) const {
-    if (allInBox) {
-      siteX = xyz[3 * site];
-      siteY = xyz[3 * site + 1];
-      siteZ = xyz[3 * site + 2];
-      imgX = 0;
-      imgY = 0;
-      imgZ = 0;
-    } else {
-      const auto us = static_cast<std::size_t>(site);
-      imgX = atomImgX[us];
-      imgY = atomImgY[us];
-      imgZ = atomImgZ[us];
-      siteX = xyz[3 * site] - static_cast<double>(imgX) * length[0];
-      siteY = xyz[3 * site + 1] - static_cast<double>(imgY) * length[1];
-      siteZ = xyz[3 * site + 2] - static_cast<double>(imgZ) * length[2];
-    }
-  }
-
-  // The slice tests make this walk too large for the bulk clip.
-  // That clip is slower with the walk inlined.
-  // The walk is a separate call.
-  template <typename Fn>
-  [[gnu::noinline]]
-  void forEachBin(int site, const double *xyz, double inner2, double outer2,
-                  Fn &&fn, const SearchBounds *keptHull = nullptr) const {
-    if (!(outer2 > 0.0) || !std::isfinite(outer2)) {
-      return;
-    }
-    double siteX = 0.0;
-    double siteY = 0.0;
-    double siteZ = 0.0;
-    int imgX = 0;
-    int imgY = 0;
-    int imgZ = 0;
-    wrappedSite(site, xyz, siteX, siteY, siteZ, imgX, imgY, imgZ);
-    const auto us = static_cast<std::size_t>(site);
-    const int home[3] = {homeX[us], homeY[us], homeZ[us]};
-    const double outer = std::sqrt(outer2);
-    int reach[3];
-    for (int axis = 0; axis < 3; ++axis) {
-      reach[axis] = static_cast<int>(std::ceil(outer / binW[axis])) + 1;
-    }
-    // Each axis wraps and measures its bins once for this site.
-    // The triple loop then adds the same terms in the same order.
-    struct AxisBin {
-      int bin = 0;
-      int shift = 0;
-      double lo = 0.0;
-      double hi = 0.0;
-      double near2 = 0.0;
-      double far2 = 0.0;
-    };
-    thread_local std::vector<AxisBin> axisBins[3];
-    const double siteCoord[3] = {siteX, siteY, siteZ};
-    for (int axis = 0; axis < 3; ++axis) {
-      auto &lanes = axisBins[axis];
-      lanes.resize(static_cast<std::size_t>(2 * reach[axis] + 1));
-      for (int d = -reach[axis]; d <= reach[axis]; ++d) {
-        AxisBin &lane = lanes[static_cast<std::size_t>(d + reach[axis])];
-        wrapIndex(home[axis] + d, nbin[axis], lane.bin, lane.shift);
-        lane.lo = origin[axis] + static_cast<double>(lane.bin) * binW[axis] +
-                  static_cast<double>(lane.shift) * length[axis] - epsPad[axis];
-        lane.hi = lane.lo + binW[axis] + 2.0 * epsPad[axis];
-        const double at = siteCoord[axis];
-        const double nearGap =
-            at < lane.lo ? lane.lo - at : (at > lane.hi ? at - lane.hi : 0.0);
-        const double farGap = std::abs(at - lane.lo) > std::abs(at - lane.hi)
-                                  ? at - lane.lo
-                                  : at - lane.hi;
-        lane.near2 = nearGap * nearGap;
-        lane.far2 = farGap * farGap;
-      }
-    }
-    // A bin past the search ball is not visited.
-    // One extra index on each side keeps a bin the ball only grazes.
-    const auto axisSpan = [&](int axis, double siteAt, double slack,
-                              int &begin, int &end) {
-      const double width = binW[axis];
-      const double u = (siteAt - origin[axis]) / width;
-      const double rad = std::sqrt(std::max(0.0, slack)) / width;
-      const int low = static_cast<int>(std::floor(u - 1.0 - rad)) - 1;
-      const int high = static_cast<int>(std::ceil(u + rad)) + 1;
-      begin = std::max(-reach[axis], low - home[axis]);
-      end = std::min(reach[axis], high - home[axis]);
-    };
-    const AxisBin *xLanes = axisBins[0].data() + reach[0];
-    const AxisBin *yLanes = axisBins[1].data() + reach[1];
-    const AxisBin *zLanes = axisBins[2].data() + reach[2];
-    int zBegin = 0;
-    int zEnd = 0;
-    axisSpan(2, siteZ, outer2, zBegin, zEnd);
-    for (int dz = zBegin; dz <= zEnd; ++dz) {
-      const AxisBin &lz = zLanes[dz];
-      const int bz = lz.bin;
-      const int sz = lz.shift;
-      const double z0 = lz.lo;
-      const double z1 = lz.hi;
-      if (lz.near2 > outer2) {
-        continue;
-      }
-      if (keptHull != nullptr &&
-          keptHull->sliceMisses(2, siteZ - z1, siteZ - z0, outer2)) {
-        continue;
-      }
-      int yBegin = 0;
-      int yEnd = 0;
-      axisSpan(1, siteY, outer2 - lz.near2, yBegin, yEnd);
-      for (int dy = yBegin; dy <= yEnd; ++dy) {
-        const AxisBin &ly = yLanes[dy];
-        const int by = ly.bin;
-        const int sy = ly.shift;
-        const double y0 = ly.lo;
-        const double y1 = ly.hi;
-        const double yzNear = ly.near2 + lz.near2;
-        if (yzNear > outer2) {
-          continue;
-        }
-        if (keptHull != nullptr &&
-            keptHull->rowMisses(siteY - y1, siteY - y0, siteZ - z1, siteZ - z0,
-                                outer2)) {
-          continue;
-        }
-        int xBegin = 0;
-        int xEnd = 0;
-        axisSpan(0, siteX, outer2 - yzNear, xBegin, xEnd);
-        for (int dx = xBegin; dx <= xEnd; ++dx) {
-          const AxisBin &lx = xLanes[dx];
-          const int bx = lx.bin;
-          const int sx = lx.shift;
-          const int cell = (bz * nbin[1] + by) * nbin[0] + bx;
-          const int first = offsets[static_cast<std::size_t>(cell)];
-          const int last = offsets[static_cast<std::size_t>(cell) + 1];
-          if (first == last) {
-            continue;
-          }
-          const double x0 = lx.lo;
-          const double x1 = lx.hi;
-          const double near2 = lx.near2 + yzNear;
-          if (near2 > outer2) {
-            continue;
-          }
-          if (lx.far2 + ly.far2 + lz.far2 <= inner2) {
-            continue;
-          }
-          if (keptHull != nullptr &&
-              keptHull->binMisses(siteX - x1, siteX - x0, siteY - y1,
-                                  siteY - y0, siteZ - z1, siteZ - z0, 0.0)) {
-            continue;
-          }
-          fn(BinRef{near2, first, last, bx, by, bz, sx, sy, sz});
-        }
-      }
-    }
-  }
-
-  template <typename Visit>
-  void emit(const BinRef &bin, double siteX, double siteY, double siteZ,
-            int imgX, int imgY, int imgZ, double inner2, double outer2,
-            Visit &&accept, const SearchBounds *keptHull = nullptr) const {
-#if !(defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)))
-    (void)keptHull;
-#endif
-    const double xShift = static_cast<double>(bin.sx) * length[0];
-    const double yShift = static_cast<double>(bin.sy) * length[1];
-    const double zShift = static_cast<double>(bin.sz) * length[2];
-    const double *xs = px.data() + bin.first;
-    const double *ys = py.data() + bin.first;
-    const double *zs = pz.data() + bin.first;
-    const int *id = ids.data() + bin.first;
-    const int span = bin.last - bin.first;
-    int slot = 0;
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-    if (span >= 4 && (useAvx512 || useAvx2)) {
-      // A bin covers a few dozen sites.
-      // One buffer collects the hits.
-      int hitId[64];
-      double hitX[64], hitY[64], hitZ[64], hitD2[64];
-      const double ulp =
-          kPlaneComparisonUlps * std::numeric_limits<double>::epsilon();
-      const auto emitHits = [&](int kept) {
-        if (allInBox) {
-          for (int k = 0; k < kept; ++k) {
-            accept(hitId[k], hitX[k], hitY[k], hitZ[k], hitD2[k], bin.sx,
-                   bin.sy, bin.sz);
-          }
-        } else {
-          for (int k = 0; k < kept; ++k) {
-            const int nb = hitId[k];
-            const auto un = static_cast<std::size_t>(nb);
-            accept(nb, hitX[k], hitY[k], hitZ[k], hitD2[k],
-                   imgX - atomImgX[un] + bin.sx, imgY - atomImgY[un] + bin.sy,
-                   imgZ - atomImgZ[un] + bin.sz);
-          }
-        }
-      };
-      if (useAvx512) {
-        while (slot + 8 <= span) {
-          const int chunk = std::min(64, span - slot);
-          const int aligned = chunk - (chunk % 8);
-          const int kept =
-              keptHull != nullptr
-                  ? orthoShellHull8(xs + slot, ys + slot, zs + slot, id + slot,
-                                    aligned, siteX, siteY, siteZ, xShift,
-                                    yShift, zShift, inner2, outer2,
-                                    keptHull->lower.data(),
-                                    keptHull->upper.data(), ulp, hitId, hitX,
-                                    hitY, hitZ, hitD2, 64)
-                  : orthoShell8(xs + slot, ys + slot, zs + slot, id + slot,
-                                aligned, siteX, siteY, siteZ, xShift, yShift,
-                                zShift, inner2, outer2, hitId, hitX, hitY,
-                                hitZ, hitD2, 64);
-          emitHits(kept);
-          slot += aligned;
-        }
-      }
-      while (useAvx2 && slot + 4 <= span) {
-        const int chunk = std::min(64, span - slot);
-        const int aligned = chunk - (chunk % 4);
-        const int kept =
-            keptHull != nullptr
-                ? orthoShellHull4(xs + slot, ys + slot, zs + slot, id + slot,
-                                  aligned, siteX, siteY, siteZ, xShift, yShift,
-                                  zShift, inner2, outer2,
-                                  keptHull->lower.data(),
-                                  keptHull->upper.data(), ulp, hitId, hitX,
-                                  hitY, hitZ, hitD2, 64)
-                : orthoShell4(xs + slot, ys + slot, zs + slot, id + slot,
-                              aligned, siteX, siteY, siteZ, xShift, yShift,
-                              zShift, inner2, outer2, hitId, hitX, hitY, hitZ,
-                              hitD2, 64);
-        emitHits(kept);
-        slot += aligned;
-      }
-    }
-#endif
-    for (; slot < span; ++slot) {
-      const double vx = siteX - xs[slot] - xShift;
-      const double vy = siteY - ys[slot] - yShift;
-      const double vz = siteZ - zs[slot] - zShift;
-      const double squared = vx * vx + vy * vy + vz * vz;
-      if (squared <= inner2 || squared > outer2) {
-        continue;
-      }
-      if (keptHull != nullptr && keptHull->misses(Vec3{vx, vy, vz}, squared)) {
-        continue;
-      }
-      if (allInBox) {
-        accept(id[slot], vx, vy, vz, squared, bin.sx, bin.sy, bin.sz);
-      } else {
-        const int nb = id[slot];
-        const auto un = static_cast<std::size_t>(nb);
-        accept(nb, vx, vy, vz, squared, imgX - atomImgX[un] + bin.sx,
-               imgY - atomImgY[un] + bin.sy, imgZ - atomImgZ[un] + bin.sz);
-      }
-    }
-  }
-
-  template <typename Visit>
-  void visit(int site, const double *xyz, double inner2, double outer2,
-             Visit &&accept, const SearchBounds *keptHull = nullptr) const {
-    double siteX = 0.0;
-    double siteY = 0.0;
-    double siteZ = 0.0;
-    int imgX = 0;
-    int imgY = 0;
-    int imgZ = 0;
-    wrappedSite(site, xyz, siteX, siteY, siteZ, imgX, imgY, imgZ);
-    forEachBin(
-        site, xyz, inner2, outer2,
-        [&](const BinRef &bin) {
-          emit(bin, siteX, siteY, siteZ, imgX, imgY, imgZ, inner2, outer2,
-               accept, keptHull);
-        },
-        keptHull);
-  }
-
-  // Gather a local seed ball first so the opening clip runs in distance order.
-  // Then walk only pre-sorted bins that overlap the hull until the cell closes.
-  template <typename LimitFn, typename BoundsFn, typename AcceptFn,
-            typename AfterBinFn>
-  bool walkRing(int site, const double *xyz, double seedRadiusSq,
-                LimitFn &&getLimit, BoundsFn &&getBounds, AcceptFn &&accept,
-                AfterBinFn &&afterBin) const {
-    double siteX = 0.0;
-    double siteY = 0.0;
-    double siteZ = 0.0;
-    int imgX = 0;
-    int imgY = 0;
-    int imgZ = 0;
-    wrappedSite(site, xyz, siteX, siteY, siteZ, imgX, imgY, imgZ);
-    const auto us = static_cast<std::size_t>(site);
-    const int hx = homeX[us];
-    const int hy = homeY[us];
-    const int hz = homeZ[us];
-    const double seed2 = std::min(seedRadiusSq, ringMax2);
-    const SearchBounds emptyHull{};
-    const double minSafeW =
-        std::min(binW[0] - epsPad[0],
-                 std::min(binW[1] - epsPad[1], binW[2] - epsPad[2]));
-    if (minSafeW > 0.0 && seed2 < minSafeW * minSafeW) {
-      int bx3[3], sx3[3], by3[3], sy3[3], bz3[3], sz3[3];
-      double dx2_3[3], dy2_3[3], dz2_3[3];
-      for (int k = 0; k < 3; ++k) {
-        const int d = k - 1;
-        wrapIndex(hx + d, nbin[0], bx3[k], sx3[k]);
-        const double x0 = origin[0] + static_cast<double>(bx3[k]) * binW[0] +
-                          static_cast<double>(sx3[k]) * length[0] - epsPad[0];
-        const double x1 = x0 + binW[0] + 2.0 * epsPad[0];
-        const double dn =
-            siteX < x0 ? x0 - siteX : (siteX > x1 ? siteX - x1 : 0.0);
-        dx2_3[k] = dn * dn;
-
-        wrapIndex(hy + d, nbin[1], by3[k], sy3[k]);
-        const double y0 = origin[1] + static_cast<double>(by3[k]) * binW[1] +
-                          static_cast<double>(sy3[k]) * length[1] - epsPad[1];
-        const double y1 = y0 + binW[1] + 2.0 * epsPad[1];
-        const double yn =
-            siteY < y0 ? y0 - siteY : (siteY > y1 ? siteY - y1 : 0.0);
-        dy2_3[k] = yn * yn;
-
-        wrapIndex(hz + d, nbin[2], bz3[k], sz3[k]);
-        const double z0 = origin[2] + static_cast<double>(bz3[k]) * binW[2] +
-                          static_cast<double>(sz3[k]) * length[2] - epsPad[2];
-        const double z1 = z0 + binW[2] + 2.0 * epsPad[2];
-        const double zn =
-            siteZ < z0 ? z0 - siteZ : (siteZ > z1 ? siteZ - z1 : 0.0);
-        dz2_3[k] = zn * zn;
-      }
-      for (int kz = 0; kz < 3; ++kz) {
-        if (dz2_3[kz] > seed2) {
-          continue;
-        }
-        const int bz = bz3[kz];
-        const int sz = sz3[kz];
-        const int zRow = bz * nbin[1];
-        for (int ky = 0; ky < 3; ++ky) {
-          const double dyz2 = dz2_3[kz] + dy2_3[ky];
-          if (dyz2 > seed2) {
-            continue;
-          }
-          const int by = by3[ky];
-          const int sy = sy3[ky];
-          const int yzRow = (zRow + by) * nbin[0];
-          for (int kx = 0; kx < 3; ++kx) {
-            const double near2 = dyz2 + dx2_3[kx];
-            if (near2 > seed2) {
-              continue;
-            }
-            const int bx = bx3[kx];
-            const int cell = yzRow + bx;
-            const int first = offsets[static_cast<std::size_t>(cell)];
-            const int last = offsets[static_cast<std::size_t>(cell) + 1];
-            if (first == last) {
-              continue;
-            }
-            emit(BinRef{near2, first, last, bx, by, bz, sx3[kx], sy, sz}, siteX,
-                 siteY, siteZ, imgX, imgY, imgZ, -1.0, seed2,
-                 [&](int nb, double vx, double vy, double vz, double d2,
-                     int rsx, int rsy, int rsz) {
-                   accept(nb, vx, vy, vz, d2, rsx, rsy, rsz, emptyHull, false);
-                 });
-          }
-        }
-      }
-    } else {
-      for (const RingStep &step : ring) {
-        if (step.blockMin2 > seed2) {
-          break;
-        }
-        int bx = 0;
-        int by = 0;
-        int bz = 0;
-        int sx = 0;
-        int sy = 0;
-        int sz = 0;
-        wrapIndex(hx + step.dx, nbin[0], bx, sx);
-        wrapIndex(hy + step.dy, nbin[1], by, sy);
-        wrapIndex(hz + step.dz, nbin[2], bz, sz);
-        const int cell = (bz * nbin[1] + by) * nbin[0] + bx;
-        const int first = offsets[static_cast<std::size_t>(cell)];
-        const int last = offsets[static_cast<std::size_t>(cell) + 1];
-        if (first == last) {
-          continue;
-        }
-        const double x0 = origin[0] + static_cast<double>(bx) * binW[0] +
-                          static_cast<double>(sx) * length[0] - epsPad[0];
-        const double x1 = x0 + binW[0] + 2.0 * epsPad[0];
-        const double dxNear =
-            siteX < x0 ? x0 - siteX : (siteX > x1 ? siteX - x1 : 0.0);
-        const double dx2 = dxNear * dxNear;
-        if (dx2 > seed2) {
-          continue;
-        }
-        const double y0 = origin[1] + static_cast<double>(by) * binW[1] +
-                          static_cast<double>(sy) * length[1] - epsPad[1];
-        const double y1 = y0 + binW[1] + 2.0 * epsPad[1];
-        const double dyNear =
-            siteY < y0 ? y0 - siteY : (siteY > y1 ? siteY - y1 : 0.0);
-        const double dxy2 = dx2 + dyNear * dyNear;
-        if (dxy2 > seed2) {
-          continue;
-        }
-        const double z0 = origin[2] + static_cast<double>(bz) * binW[2] +
-                          static_cast<double>(sz) * length[2] - epsPad[2];
-        const double z1 = z0 + binW[2] + 2.0 * epsPad[2];
-        const double dzNear =
-            siteZ < z0 ? z0 - siteZ : (siteZ > z1 ? siteZ - z1 : 0.0);
-        const double near2 = dxy2 + dzNear * dzNear;
-        if (near2 > seed2) {
-          continue;
-        }
-        emit(BinRef{near2, first, last, bx, by, bz, sx, sy, sz}, siteX, siteY,
-             siteZ, imgX, imgY, imgZ, -1.0, seed2,
-             [&](int nb, double vx, double vy, double vz, double d2, int rsx,
-                 int rsy, int rsz) {
-               accept(nb, vx, vy, vz, d2, rsx, rsy, rsz, emptyHull, false);
-             });
-      }
-    }
-    afterBin();
-    double limit = getLimit();
-    if (limit <= seed2) {
-      return true;
-    }
-    SearchBounds hull = getBounds();
-    int minDx = 0;
-    int maxDx = 0;
-    int minDy = 0;
-    int maxDy = 0;
-    int minDz = 0;
-    int maxDz = 0;
-    constexpr int kAxisMax = 33;
-    int baseDx = 0, baseDy = 0, baseDz = 0;
-    int lenDx = 0, lenDy = 0, lenDz = 0;
-    int axBin[kAxisMax], axSh[kAxisMax];
-    int ayBin[kAxisMax], aySh[kAxisMax];
-    int azBin[kAxisMax], azSh[kAxisMax];
-    double axDLo[kAxisMax], axDHi[kAxisMax], axNear2[kAxisMax], axFar2[kAxisMax], axHull[kAxisMax];
-    double ayDLo[kAxisMax], ayDHi[kAxisMax], ayNear2[kAxisMax], ayFar2[kAxisMax], ayHull[kAxisMax];
-    double azDLo[kAxisMax], azDHi[kAxisMax], azNear2[kAxisMax], azFar2[kAxisMax], azHull[kAxisMax];
-    bool useAxisTable = false;
-    auto maxOne1d = [](double vLo, double vHi, double a, double b) {
-      const double d0 = std::clamp(vLo, a, b);
-      const double d1 = std::clamp(vHi, a, b);
-      return std::max(d0 * (2.0 * vLo - d0), d1 * (2.0 * vHi - d1));
-    };
-    const auto fillAxisGeom = [&](int axis, int homeIdx, double sitePos,
-                                  int minD, int maxD, int *bOut, int *sOut,
-                                  double *dLoOut, double *dHiOut,
-                                  double *near2Out, double *far2Out,
-                                  double *hullOut) {
-      const double vLo = hull.lower[static_cast<std::size_t>(axis)];
-      const double vHi = hull.upper[static_cast<std::size_t>(axis)];
-      for (int d = minD; d <= maxD; ++d) {
-        const int idx = d - minD;
-        int b = 0;
-        int s = 0;
-        wrapIndex(homeIdx + d, nbin[axis], b, s);
-        bOut[idx] = b;
-        sOut[idx] = s;
-        const double p0 = origin[axis] + static_cast<double>(b) * binW[axis] +
-                          static_cast<double>(s) * length[axis] - epsPad[axis];
-        const double p1 = p0 + binW[axis] + 2.0 * epsPad[axis];
-        const double dn =
-            sitePos < p0 ? p0 - sitePos : (sitePos > p1 ? sitePos - p1 : 0.0);
-        near2Out[idx] = dn * dn;
-        const double d0 = sitePos - p1;
-        const double d1 = sitePos - p0;
-        dLoOut[idx] = d0;
-        dHiOut[idx] = d1;
-        far2Out[idx] = std::max(d0 * d0, d1 * d1);
-        hullOut[idx] = maxOne1d(vLo, vHi, d0, d1);
-      }
-    };
-    const auto refreshHullTerms = [&]() {
-      if (!useAxisTable) {
-        return;
-      }
-      for (int k = 0; k < lenDx; ++k) {
-        axHull[k] = maxOne1d(hull.lower[0], hull.upper[0], axDLo[k], axDHi[k]);
-      }
-      for (int k = 0; k < lenDy; ++k) {
-        ayHull[k] = maxOne1d(hull.lower[1], hull.upper[1], ayDLo[k], ayDHi[k]);
-      }
-      for (int k = 0; k < lenDz; ++k) {
-        azHull[k] = maxOne1d(hull.lower[2], hull.upper[2], azDLo[k], azDHi[k]);
-      }
-    };
-    const auto refreshBoxReach = [&]() {
-      // Every cutting plane d satisfies |d - v| <= R for some vertex v in hull.
-      const double rSafe = std::sqrt(0.25 * limit) * (1.0 + 1e-6);
-      const double qMin0 = siteX - hull.upper[0] - rSafe - epsPad[0];
-      const double qMax0 = siteX - hull.lower[0] + rSafe + epsPad[0];
-      minDx = static_cast<int>(std::floor((qMin0 - origin[0]) * invBinW[0])) - hx - 1;
-      maxDx = static_cast<int>(std::ceil((qMax0 - origin[0]) * invBinW[0])) - hx + 1;
-      const double qMin1 = siteY - hull.upper[1] - rSafe - epsPad[1];
-      const double qMax1 = siteY - hull.lower[1] + rSafe + epsPad[1];
-      minDy = static_cast<int>(std::floor((qMin1 - origin[1]) * invBinW[1])) - hy - 1;
-      maxDy = static_cast<int>(std::ceil((qMax1 - origin[1]) * invBinW[1])) - hy + 1;
-      const double qMin2 = siteZ - hull.upper[2] - rSafe - epsPad[2];
-      const double qMax2 = siteZ - hull.lower[2] + rSafe + epsPad[2];
-      minDz = static_cast<int>(std::floor((qMin2 - origin[2]) * invBinW[2])) - hz - 1;
-      maxDz = static_cast<int>(std::ceil((qMax2 - origin[2]) * invBinW[2])) - hz + 1;
-    };
-    refreshBoxReach();
-    if (maxDx - minDx < kAxisMax && maxDy - minDy < kAxisMax &&
-        maxDz - minDz < kAxisMax) {
-      baseDx = minDx;
-      baseDy = minDy;
-      baseDz = minDz;
-      lenDx = maxDx - minDx + 1;
-      lenDy = maxDy - minDy + 1;
-      lenDz = maxDz - minDz + 1;
-      fillAxisGeom(0, hx, siteX, minDx, maxDx, axBin, axSh, axDLo, axDHi,
-                   axNear2, axFar2, axHull);
-      fillAxisGeom(1, hy, siteY, minDy, maxDy, ayBin, aySh, ayDLo, ayDHi,
-                   ayNear2, ayFar2, ayHull);
-      fillAxisGeom(2, hz, siteZ, minDz, maxDz, azBin, azSh, azDLo, azDHi,
-                   azNear2, azFar2, azHull);
-      useAxisTable = true;
-    }
-    for (const RingStep &step : ring) {
-      if (step.blockMin2 > limit) {
-        return true;
-      }
-      if (step.dx < minDx || step.dx > maxDx ||
-          step.dy < minDy || step.dy > maxDy ||
-          step.dz < minDz || step.dz > maxDz) {
-        continue;
-      }
-      int bx = 0;
-      int by = 0;
-      int bz = 0;
-      int sx = 0;
-      int sy = 0;
-      int sz = 0;
-      double near2 = 0.0;
-      int first = 0;
-      int last = 0;
-      if (useAxisTable) {
-        const int ix = step.dx - baseDx;
-        const int iy = step.dy - baseDy;
-        const int iz = step.dz - baseDz;
-        near2 = axNear2[ix] + ayNear2[iy] + azNear2[iz];
-        if (near2 > limit) {
-          continue;
-        }
-        const double far2 = axFar2[ix] + ayFar2[iy] + azFar2[iz];
-        if (far2 <= seed2) {
-          continue;
-        }
-        if (axHull[ix] + ayHull[iy] + azHull[iz] <
-            -1e-9 * (far2 + 0.25 * limit)) {
-          continue;
-        }
-        bx = axBin[ix];
-        by = ayBin[iy];
-        bz = azBin[iz];
-        const int cell = (bz * nbin[1] + by) * nbin[0] + bx;
-        first = offsets[static_cast<std::size_t>(cell)];
-        last = offsets[static_cast<std::size_t>(cell) + 1];
-        if (first == last) {
-          continue;
-        }
-        sx = axSh[ix];
-        sy = aySh[iy];
-        sz = azSh[iz];
-      } else {
-        wrapIndex(hx + step.dx, nbin[0], bx, sx);
-        wrapIndex(hy + step.dy, nbin[1], by, sy);
-        wrapIndex(hz + step.dz, nbin[2], bz, sz);
-        const int cell = (bz * nbin[1] + by) * nbin[0] + bx;
-        first = offsets[static_cast<std::size_t>(cell)];
-        last = offsets[static_cast<std::size_t>(cell) + 1];
-        if (first == last) {
-          continue;
-        }
-        const double x0 = origin[0] + static_cast<double>(bx) * binW[0] +
-                          static_cast<double>(sx) * length[0] - epsPad[0];
-        const double x1 = x0 + binW[0] + 2.0 * epsPad[0];
-        const double dxNear =
-            siteX < x0 ? x0 - siteX : (siteX > x1 ? siteX - x1 : 0.0);
-        const double dx2 = dxNear * dxNear;
-        if (dx2 > limit) {
-          continue;
-        }
-        const double y0 = origin[1] + static_cast<double>(by) * binW[1] +
-                          static_cast<double>(sy) * length[1] - epsPad[1];
-        const double y1 = y0 + binW[1] + 2.0 * epsPad[1];
-        const double dyNear =
-            siteY < y0 ? y0 - siteY : (siteY > y1 ? siteY - y1 : 0.0);
-        const double dxy2 = dx2 + dyNear * dyNear;
-        if (dxy2 > limit) {
-          continue;
-        }
-        const double z0 = origin[2] + static_cast<double>(bz) * binW[2] +
-                          static_cast<double>(sz) * length[2] - epsPad[2];
-        const double z1 = z0 + binW[2] + 2.0 * epsPad[2];
-        const double dzNear =
-            siteZ < z0 ? z0 - siteZ : (siteZ > z1 ? siteZ - z1 : 0.0);
-        near2 = dxy2 + dzNear * dzNear;
-        if (near2 > limit) {
-          continue;
-        }
-        if (step.blockMin2 <= seed2) {
-          const double dxFar = std::abs(siteX - x0) > std::abs(siteX - x1)
-                                   ? siteX - x0
-                                   : siteX - x1;
-          const double dyFar = std::abs(siteY - y0) > std::abs(siteY - y1)
-                                   ? siteY - y0
-                                   : siteY - y1;
-          const double dzFar = std::abs(siteZ - z0) > std::abs(siteZ - z1)
-                                   ? siteZ - z0
-                                   : siteZ - z1;
-          if (dxFar * dxFar + dyFar * dyFar + dzFar * dzFar <= seed2) {
-            continue;
-          }
-        }
-        if (hull.binMisses(siteX - x1, siteX - x0, siteY - y1, siteY - y0,
-                           siteZ - z1, siteZ - z0, 0.25 * limit)) {
-          continue;
-        }
-      }
-      emit(BinRef{near2, first, last, bx, by, bz, sx, sy, sz}, siteX, siteY,
-           siteZ, imgX, imgY, imgZ, seed2, limit,
-           [&](int nb, double vx, double vy, double vz, double d2, int rsx,
-               int rsy, int rsz) {
-             accept(nb, vx, vy, vz, d2, rsx, rsy, rsz, hull, true);
-           });
-      if (afterBin()) {
-        const double newLimit = getLimit();
-        const SearchBounds newHull = getBounds();
-        if (newLimit < limit || newHull.lower != hull.lower ||
-            newHull.upper != hull.upper) {
-          limit = newLimit;
-          hull = newHull;
-          const int prevMinDx = minDx;
-          const int prevMaxDx = maxDx;
-          const int prevMinDy = minDy;
-          const int prevMaxDy = maxDy;
-          const int prevMinDz = minDz;
-          const int prevMaxDz = maxDz;
-          refreshBoxReach();
-          minDx = std::max(minDx, prevMinDx);
-          maxDx = std::min(maxDx, prevMaxDx);
-          minDy = std::max(minDy, prevMinDy);
-          maxDy = std::min(maxDy, prevMaxDy);
-          minDz = std::max(minDz, prevMinDz);
-          maxDz = std::min(maxDz, prevMaxDz);
-          refreshHullTerms();
-        }
-      }
-    }
-    return false;
-  }
 };
 
 // Faces of every site a worker certifies, in the order that worker
@@ -4055,21 +2413,107 @@ void wrapBox(double &d, double half, double length) {
   }
 }
 
-void keepBoxPlane(double dx, double dy, double dz, int neighbour, bool resume,
-                  double searchedSq, bool asMesh, std::vector<Vec3> &disp,
-                  std::vector<int> &who) {
-  if (resume && dx * dx + dy * dy + dz * dz <= searchedSq) {
-    return;
-  }
-  if (dx == 0.0 && dy == 0.0 && dz == 0.0) {
-    if (asMesh) {
-      throw std::invalid_argument("Voronoi sites coincide under periodic boundaries");
+// A periodic frame and the rounding of the displacements in it.
+struct Frame {
+  gen::FracBox box;
+  linkcell::Cell cell; // the vectors of the box
+  const std::vector<double> &xyz;
+  Vec3 inverse; // of the edges lx, ly and lz
+  double slack; // rounding of a displacement
+
+  [[nodiscard]] std::size_t sites() const { return xyz.size() / 3; }
+
+  // From the image of a neighbour that a shift names to a site.
+  [[nodiscard]] Vec3 apart(std::size_t site, int neighbour,
+                           const std::array<int, 3> &shift) const {
+    const std::size_t other = 3 * static_cast<std::size_t>(neighbour);
+    Vec3 delta{};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      delta[axis] = xyz[3 * site + axis] - xyz[other + axis] -
+                    shift[0] * cell.a[axis] - shift[1] * cell.b[axis] -
+                    shift[2] * cell.c[axis];
     }
-    return;
+    return delta;
   }
-  disp.push_back({dx, dy, dz});
-  who.push_back(neighbour);
-}
+
+  // The shift that names the image with this displacement to a site.
+  [[nodiscard]] std::array<int, 3> shiftOf(std::size_t site, int neighbour,
+                                           const Vec3 &delta) const {
+    const double *here = xyz.data() + 3 * site;
+    const double *there = xyz.data() + 3 * static_cast<std::size_t>(neighbour);
+    const int third =
+        floorInt((here[2] - there[2] - delta[2]) * inverse[2] + 0.5);
+    const int second = floorInt(
+        (here[1] - there[1] - delta[1] - third * box.yz) * inverse[1] + 0.5);
+    const int first = floorInt(
+        (here[0] - there[0] - delta[0] - third * box.xz - second * box.xy) *
+            inverse[0] +
+        0.5);
+    return {first, second, third};
+  }
+};
+
+// The planes halfway between a site and images of its neighbours, each as the
+// displacement from the image to the site.
+struct Planes {
+  std::vector<Vec3> disp;
+  std::vector<int> who;
+  // The first `bare` planes come from a list with one image of each neighbour,
+  // which leaves out the shifts.
+  std::vector<std::array<int, 3>> shifts;
+  std::size_t bare = 0;
+  bool strict = false; // refuses a neighbour in the place of the site
+
+  void clear() {
+    disp.clear();
+    who.clear();
+    shifts.clear();
+    bare = 0;
+  }
+
+  // Leaves out a neighbour in the place of the site.
+  void add(int neighbour, const Vec3 &apart) {
+    if (!coincide(apart)) {
+      disp.push_back(apart);
+      who.push_back(neighbour);
+    }
+  }
+  void add(int neighbour, const Vec3 &apart, const std::array<int, 3> &shift) {
+    if (!coincide(apart)) {
+      disp.push_back(apart);
+      who.push_back(neighbour);
+      shifts.push_back(shift);
+    }
+  }
+
+  [[nodiscard]] std::array<int, 3> shiftOf(const Frame &frame, std::size_t site,
+                                           std::size_t plane) const {
+    return plane < bare ? frame.shiftOf(site, who[plane], disp[plane])
+                        : shifts[plane - bare];
+  }
+
+  [[nodiscard]] bool hold(const Frame &frame, std::size_t site, int neighbour,
+                          const std::array<int, 3> &shift) const {
+    for (std::size_t plane = 0; plane < who.size(); ++plane) {
+      if (who[plane] == neighbour && shiftOf(frame, site, plane) == shift) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+private:
+  [[nodiscard]] bool coincide(const Vec3 &apart) const {
+    if (apart[0] != 0.0 || apart[1] != 0.0 || apart[2] != 0.0) {
+      return false;
+    }
+    if (strict) {
+      throw std::invalid_argument(
+          "Voronoi sites coincide under periodic boundaries");
+    }
+    return true;
+  }
+};
 
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 // Eight images at a time. Each axis stays one subtraction, as in wrapBox.
@@ -4126,10 +2570,16 @@ void keepBoxPlane(double dx, double dy, double dz, int neighbour, bool resume,
 
 // One orthorhombic image of each neighbour whose coordinates lie in the box.
 // The row is compiled on its own so the site loop does not spill it.
-[[gnu::noinline]] void appendBoxRow(const double *xyz, const int *cols, int begin,
-                                    int end, double xi, double yi, double zi, double lx,
-                                    double ly, double lz, bool resume, double searchedSq,
-                                    bool asMesh, std::vector<Vec3> &disp, std::vector<int> &who) {
+[[gnu::noinline]] void appendBoxRow(const Frame &frame, const int *cols,
+                                    int begin, int end, std::size_t site,
+                                    Planes &planes) {
+  const double *xyz = frame.xyz.data();
+  const double xi = xyz[3 * site];
+  const double yi = xyz[3 * site + 1];
+  const double zi = xyz[3 * site + 2];
+  const double lx = frame.box.lx;
+  const double ly = frame.box.ly;
+  const double lz = frame.box.lz;
   const double hx = 0.5 * lx;
   const double hy = 0.5 * ly;
   const double hz = 0.5 * lz;
@@ -4137,7 +2587,8 @@ void keepBoxPlane(double dx, double dy, double dz, int neighbour, bool resume,
   int done = 0;
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
   const seams::cpu::Features &cpu = seams::cpu::features();
-  if (count >= 8 && cpu.avx512f && cpu.avx512dq && seams::cpu::simdKernelsAllowed()) {
+  if (count >= 8 && cpu.avx512f && cpu.avx512dq &&
+      seams::cpu::simdKernelsAllowed()) {
     // A neighbour row fits in this buffer. A longer row is wrapped in pieces.
     constexpr int kChunk = 64;
     alignas(64) double dxs[kChunk];
@@ -4146,11 +2597,11 @@ void keepBoxPlane(double dx, double dy, double dz, int neighbour, bool resume,
     while (done + 8 <= count) {
       const int chunk = std::min(kChunk, count - done);
       const int wrapped =
-          wrapBox8(xyz, cols + begin + done, chunk - (chunk % 8), xi, yi, zi, lx, ly, lz, dxs,
-                   dys, dzs);
+          wrapBox8(xyz, cols + begin + done, chunk - (chunk % 8), xi, yi, zi,
+                   lx, ly, lz, dxs, dys, dzs);
       for (int lane = 0; lane < wrapped; ++lane) {
-        keepBoxPlane(dxs[lane], dys[lane], dzs[lane], cols[begin + done + lane], resume,
-                     searchedSq, asMesh, disp, who);
+        planes.add(cols[begin + done + lane],
+                   {dxs[lane], dys[lane], dzs[lane]});
       }
       done += wrapped;
     }
@@ -4165,31 +2616,176 @@ void keepBoxPlane(double dx, double dy, double dz, int neighbour, bool resume,
     wrapBox(dx, hx, lx);
     wrapBox(dy, hy, ly);
     wrapBox(dz, hz, lz);
-    keepBoxPlane(dx, dy, dz, neighbour, resume, searchedSq, asMesh, disp, who);
+    planes.add(neighbour, {dx, dy, dz});
   }
 }
 
-//! Keeps one retry row when it lies inside the search shell.
-template <typename Append>
-struct ConsiderRow {
-  double lowerSq;
-  double rowSearchSq;
-  const RetryHint &hint;
-  const Append &append;
-
-  void operator()(const linkcell::Row &row) const {
-    const double squared = row.dist2;
-    if (!(squared > lowerSq && squared <= rowSearchSq)) {
-      return;
+// A value that the first thread to ask for it makes while the others go on.
+template <typename T> class MadeOnce {
+public:
+  // The value, or nullptr while another thread makes it.
+  template <typename Make> const T *get(const Make &make) {
+    const T *ready = ready_.load(std::memory_order_acquire);
+    if (ready != nullptr ||
+        claimed_.exchange(true, std::memory_order_relaxed)) {
+      return ready;
     }
-    // Row::vector points from this site to the neighbour image.
-    // Negating it gives the bisector direction.
-    const int neighbour = static_cast<int>(row.j);
-    const Vec3 delta{-row.vector[0], -row.vector[1], -row.vector[2]};
-    if (hint.active.empty() || !hint.bounds.misses(delta, squared)) {
-      append(neighbour, delta, row.shift);
+    value_ = std::make_unique<const T>(make());
+    ready_.store(value_.get(), std::memory_order_release);
+    return value_.get();
+  }
+
+private:
+  std::atomic<const T *> ready_{nullptr};
+  std::atomic<bool> claimed_{false};
+  std::unique_ptr<const T> value_;
+};
+
+// The sites in their tree, and what cuts a cell whatever its neighbours are.
+struct FarSites {
+  SiteTree tree;
+  double covering; // no point is farther from an image of a site
+  // The images of a site itself between which the lattice's own cell lies.
+  std::array<std::array<int, 3>, 14> own{};
+};
+
+FarSites farSitesOf(const Frame &frame) {
+  const auto lattice = seams::sites::latticeOf(frame.box);
+  FarSites far{SiteTree(frame.box, lattice, frame.xyz), lattice.covering, {}};
+  for (std::size_t n = 0; n < far.own.size(); ++n) {
+    for (std::size_t k = 0; k < 3; ++k) {
+      const auto times = static_cast<int>(lattice.faces[n / 2].times[k]);
+      far.own[n][k] = n % 2 == 0 ? times : -times;
     }
   }
+  return far;
+}
+
+// The share of filled bins in a box cut into about one bin for every five
+// sites. A liquid or a crystal fills nearly all of them.
+double filledShare(const Frame &frame) {
+  const gen::FracBox &box = frame.box;
+  const std::array<double, 3> widths{box.wx, box.wy, box.wz};
+  std::array<std::size_t, 3> axes{0, 1, 2};
+  std::sort(axes.begin(), axes.end(), [&](std::size_t a, std::size_t b) {
+    return widths[a] < widths[b];
+  });
+  // The narrowest axis comes first, because it may have to stay whole.
+  double left =
+      std::max(1.0, static_cast<double>(frame.sites()) / kSitesPerBin);
+  std::array<int, 3> bins{};
+  const auto divide = [&](std::size_t axis, double edge) {
+    bins[axis] =
+        static_cast<int>(std::min(std::max(1.0, widths[axis] / edge), left));
+    left /= bins[axis];
+  };
+  const auto [thin, middle, wide] = axes;
+  divide(thin, std::cbrt(widths[thin] * widths[middle] * widths[wide] / left));
+  divide(middle, std::sqrt(widths[middle] * widths[wide] / left));
+  divide(wide, widths[wide] / left);
+
+  std::vector<char> filled(static_cast<std::size_t>(bins[0]) *
+                           static_cast<std::size_t>(bins[1]) *
+                           static_cast<std::size_t>(bins[2]));
+  for (std::size_t site = 0; site < frame.sites(); ++site) {
+    const double *at = frame.xyz.data() + 3 * site;
+    Vec3 share{};
+    share[2] = (at[2] - box.oz) * frame.inverse[2];
+    share[1] = (at[1] - box.oy - share[2] * box.yz) * frame.inverse[1];
+    share[0] = (at[0] - box.ox - share[1] * box.xy - share[2] * box.xz) *
+               frame.inverse[0];
+    std::size_t bin = 0;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      if (!(std::abs(share[axis]) < kMostPeriods)) {
+        return 1.0;
+      }
+      const double within = share[axis] - floorInt(share[axis]);
+      const int number = static_cast<int>(within * bins[axis]);
+      bin = bin * static_cast<std::size_t>(bins[axis]) +
+            static_cast<std::size_t>(std::min(number, bins[axis] - 1));
+    }
+    filled[bin] = 1;
+  }
+  return static_cast<double>(std::count(filled.begin(), filled.end(), 1)) /
+         static_cast<double>(filled.size());
+}
+
+// Cuts a cell that reaches past the list of its neighbours until no image of
+// any site cuts it. The list holds every image that cuts a corner within
+// sqrt(certain).
+[[gnu::noinline]] void closeCell(const Frame &frame, const FarSites &far,
+                                 std::size_t site, double half, double certain,
+                                 IndexedCellClipper &clipper, Planes &planes,
+                                 std::vector<Vec3> &looked) {
+  const int self = static_cast<int>(site);
+  if (clipper.hasBoxFace() || frame.sites() == 1) {
+    if (half < far.covering) {
+      // The cell may reach past the cube that it was cut from.
+      clipper.reset(far.covering, far.covering, far.covering);
+      clipper.clip(planes.disp);
+    }
+    const std::size_t listed = planes.disp.size();
+    for (const auto &shift : far.own) {
+      if (!planes.hold(frame, site, self, shift)) {
+        planes.add(self, frame.apart(site, self, shift), shift);
+      }
+    }
+    clipper.clip(planes.disp, listed);
+  }
+  if (frame.sites() == 1) {
+    return;
+  }
+
+  const SiteTree &tree = far.tree;
+  const std::size_t place = tree.place(site);
+  const auto known = [&](const seams::sites::Image &image) {
+    return planes.hold(frame, site, tree.site(image.place),
+                       tree.shift(place, image));
+  };
+  looked.clear();
+  for (;;) {
+    // The farthest corner that has not been looked up.
+    Vec3 farthest{};
+    double most = certain;
+    clipper.corners([&](const Vec3 &corner) {
+      const double squared = dot(corner, corner);
+      if (squared > most &&
+          std::find(looked.begin(), looked.end(), corner) == looked.end()) {
+        most = squared;
+        farthest = corner;
+      }
+    });
+    if (!(most > certain)) {
+      return;
+    }
+    looked.push_back(farthest);
+    // The clipper holds the mirror image of the cell.
+    seams::sites::Image image;
+    if (tree.cutting(place, {-farthest[0], -farthest[1], -farthest[2]},
+                     far.covering, frame.slack, known, image)) {
+      const int neighbour = tree.site(image.place);
+      const auto shift = tree.shift(place, image);
+      const std::size_t first = planes.disp.size();
+      planes.add(neighbour, frame.apart(site, neighbour, shift), shift);
+      clipper.clip(planes.disp, first);
+    }
+  }
+}
+
+// What one thread needs to cut cells.
+struct Scratch {
+  IndexedCellClipper clipper;
+  Planes planes;
+  std::vector<Vec3> looked;
+  std::vector<MeasuredFace> faces;
+  std::vector<Vec3> corners;
+  std::vector<std::size_t> retained;
+  std::vector<double> areas;
+  std::vector<std::vector<Vec3>> vertices;
+  std::vector<int> later; // sites whose cells wait for the tree
+  // The images about the sites of one last box of the tree.
+  seams::sites::Gathered gathered;
+  std::size_t leaf = 0;
 };
 
 std::vector<chill::VoronoiWeights> voronoiFacets(
@@ -4233,10 +2829,9 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   const bool asMesh = geometry != nullptr || meshes != nullptr;
   const auto frameBox = gen::makeFracBox(yCloud);
   if (result.empty() || !frameBox.ok ||
-      !std::isfinite(candidateCutoff) || candidateCutoff <= 0.0) {
+      !std::isfinite(candidateCutoff) || candidateCutoff < 0.0) {
     return result;
   }
-  const auto box = nneigh::lammpsBoxToLinkcell(yCloud);
   // The coordinate buffer outlives the frame. clear() keeps its capacity.
   // The slot is moved to the stack so the site loop does not reload it.
   thread_local std::vector<double> xyzStore;
@@ -4249,1236 +2844,286 @@ std::vector<chill::VoronoiWeights> voronoiFacets(
   for (const auto &site : yCloud.pts) {
     xyz.insert(xyz.end(), {site.x, site.y, site.z});
   }
-  double maxCoordinate = std::max({std::abs(frameBox.ox), std::abs(frameBox.oy), std::abs(frameBox.oz)});
-  double cloudMin[3] = {xyz[0], xyz[1], xyz[2]};
-  double cloudMax[3] = {xyz[0], xyz[1], xyz[2]};
+  double maxCoordinate = std::max(
+      {std::abs(frameBox.ox), std::abs(frameBox.oy), std::abs(frameBox.oz)});
+  Vec3 low{xyz[0], xyz[1], xyz[2]};
+  Vec3 high = low;
   for (std::size_t i = 0; i < xyz.size(); ++i) {
+    if (!std::isfinite(xyz[i])) {
+      throw std::invalid_argument("a coordinate is not finite");
+    }
     maxCoordinate = std::max(maxCoordinate, std::abs(xyz[i]));
-    const int axis = static_cast<int>(i % 3);
-    cloudMin[axis] = std::min(cloudMin[axis], xyz[i]);
-    cloudMax[axis] = std::max(cloudMax[axis], xyz[i]);
+    low[i % 3] = std::min(low[i % 3], xyz[i]);
+    high[i % 3] = std::max(high[i % 3], xyz[i]);
   }
-  // On an orthorhombic box, an axis whose particles occupy a thin slice of
-  // the periodic box is closed by periodic images along that axis.
-  const bool orthoBox = frameBox.xy == 0.0 && frameBox.xz == 0.0 && frameBox.yz == 0.0;
   // One subtraction wraps a pair only when both points lie in the box.
   const bool inBox =
-      cloudMin[0] >= frameBox.ox && cloudMax[0] <= frameBox.ox + frameBox.lx &&
-      cloudMin[1] >= frameBox.oy && cloudMax[1] <= frameBox.oy + frameBox.ly &&
-      cloudMin[2] >= frameBox.oz && cloudMax[2] <= frameBox.oz + frameBox.lz;
-  const double edge[3] = {frameBox.lx, frameBox.ly, frameBox.lz};
-  double span[3];
-  int vacuumMask = 0;
-  for (int axis = 0; axis < 3; ++axis) {
-    span[axis] = cloudMax[axis] - cloudMin[axis];
-    if (orthoBox && edge[axis] > 0.0 && span[axis] + 2.0 < 0.5 * edge[axis]) {
-      vacuumMask |= 1 << axis;
-    }
-  }
-  const double longestEdge = std::max(edge[0], std::max(edge[1], edge[2]));
-  const double shortestEdge = std::min(edge[0], std::min(edge[1], edge[2]));
-  // A long box with a thin occupied axis is the case the cubic seed over-searches.
-  // A cube that merely shares a coordinate keeps the ordinary ball.
-  const bool longVacuum =
-      vacuumMask != 0 && shortestEdge > 0.0 && longestEdge > 2.0 * shortestEdge;
-  const bool wrapSafe = gen::plainWrapCertifies(frameBox, maxCoordinate) &&
-                        maxCoordinate < frameBox.halfMin * kMaxImageIndex;
-  thread_local linkcell::PairCsr nearestStore;
-  TlsSlot<linkcell::PairCsr> nearestSlot(nearestStore);
-  auto &nearest = nearestSlot.get();
-  // The row grid is rebuilt only when the count or the radius changes. A
-  // later frame of the same size calls update() on the stored mesh.
-  thread_local std::unique_ptr<linkcell::RowGrid> retryGridStore;
-  auto &retryGrid = retryGridStore;
-  double retryGridRadius = 0.0;
-  thread_local std::vector<std::size_t> offsetStore;
-  thread_local std::vector<std::size_t> orderStore;
-  TlsSlot<std::vector<std::size_t>> offsetSlot(offsetStore);
-  TlsSlot<std::vector<std::size_t>> orderSlot(orderStore);
-  auto &offsets = offsetSlot.get();
-  auto &order = orderSlot.get();
-  if (offsets.size() != result.size() + 1) {
-    offsets.resize(result.size() + 1);
-  }
-
+      !frameBox.triclinic && low[0] >= frameBox.ox &&
+      high[0] <= frameBox.ox + frameBox.lx && low[1] >= frameBox.oy &&
+      high[1] <= frameBox.oy + frameBox.ly && low[2] >= frameBox.oz &&
+      high[2] <= frameBox.oz + frameBox.lz;
   // A point wrapped into the centred fundamental cell lies within half
   // the sum of the basis lengths of the site's nearest periodic image.
   // A bisector farther than twice that bound cannot cut the cell.
-  const double maxCutoff = std::nextafter(
-      frameBox.lx + std::hypot(frameBox.xy, frameBox.ly) +
-          std::hypot(frameBox.xz, frameBox.yz, frameBox.lz),
-      std::numeric_limits<double>::infinity());
-  const double imagePadding = kPlaneComparisonUlps * std::numeric_limits<double>::epsilon() *
-                              (maxCoordinate + maxCutoff);
-  struct NeighSnap {
-    std::vector<Vec3> disp;
-    std::vector<int> who;
-    std::vector<std::array<int, 3>> shifts;
+  const double maxCutoff =
+      std::nextafter(frameBox.lx + std::hypot(frameBox.xy, frameBox.ly) +
+                         std::hypot(frameBox.xz, frameBox.yz, frameBox.lz),
+                     std::numeric_limits<double>::infinity());
+  const Frame frame{frameBox,
+                    nneigh::lammpsBoxToLinkcell(yCloud),
+                    xyz,
+                    {1.0 / frameBox.lx, 1.0 / frameBox.ly, 1.0 / frameBox.lz},
+                    kPlaneComparisonUlps *
+                        std::numeric_limits<double>::epsilon() *
+                        (maxCoordinate + maxCutoff)};
+
+  MadeOnce<FarSites> farSites;
+  const auto makeFar = [&] { return farSitesOf(frame); };
+  const double volume = std::abs(frameBox.lx * frameBox.ly * frameBox.lz);
+  const double sites = static_cast<double>(result.size());
+  const bool sparse = filledShare(frame) < kFilledShare;
+  // How far a list reaches about sites with this spacing. A caller's radius is
+  // taken unless it is shorter than that or much longer.
+  const auto reachFor = [&](double spacing) {
+    const double own = kSeedSpacings * spacing;
+    const bool given =
+        candidateCutoff > own && candidateCutoff <= kWidestSeed * own;
+    return std::min(given ? candidateCutoff : own, maxCutoff);
   };
-  thread_local std::vector<std::unique_ptr<IndexedCellClipper>> heldStore;
-  thread_local std::vector<NeighSnap> snapStore;
-  thread_local std::vector<RetryHint> hintStore;
-  TlsSlot<std::vector<std::unique_ptr<IndexedCellClipper>>> heldSlot(heldStore);
-  TlsSlot<std::vector<NeighSnap>> snapSlot(snapStore);
-  TlsSlot<std::vector<RetryHint>> hintSlot(hintStore);
-  auto &held = heldSlot.get();
-  auto &snaps = snapSlot.get();
-  auto &hints = hintSlot.get();
-  if (held.size() != result.size()) {
-    held.clear();
-    snaps.clear();
-    hints.clear();
-    held.resize(result.size());
-    snaps.resize(result.size());
-    hints.resize(result.size());
-  } else {
-    for (auto &snap : snaps) {
-      snap.disp.clear();
-      snap.who.clear();
-      snap.shifts.clear();
-    }
-    for (auto &hint : hints) {
-      hint.active.clear();
-      hint.nextCutoff = 0.0;
-      hint.priorCutoffSq = 0.0;
-      hint.searchedSq = 0.0;
-      hint.widen = false;
-      hint.bounds = {};
-    }
+  const double cutoff = reachFor(std::cbrt(volume / sites));
+  const double searchRadius =
+      std::nextafter(cutoff, std::numeric_limits<double>::infinity());
+  if (!std::isfinite(searchRadius * searchRadius)) {
+    return result;
   }
-  // A certified cell does not depend on which ball first held its cutting
-  // planes. A caller radius within one growth step of a neighbour shell is
-  // still the first pass. A much wider radius waits until a cell is open.
-  // The bin edge is the mean spacing. Each box length is divided by it, so
-  // a long axis receives more bins than a short one.
-  const double naturalSeed = 2.3 * std::cbrt(std::abs(frameBox.lx * frameBox.ly * frameBox.lz) /
-                                             static_cast<double>(result.size()));
-  const double binEdge = naturalSeed / 2.3;
-  const bool orthoRows = orthoBox && wrapSafe && inBox;
-  // The first-pass orthorhombic ring moves the filled-box cell hashes.
-  // This pass keeps the neighbour list.
-  const bool directOrtho = false;
-  thread_local OrthoGrid orthoGridStore;
-  TlsSlot<OrthoGrid> orthoGridSlot(orthoGridStore);
-  auto &orthoGrid = orthoGridSlot.get();
-  if (orthoRows) {
-    const double ringRadius =
-        directOrtho
-            ? std::min(maxCutoff,
-                       std::max(5.0 * binEdge,
-                                std::min(1.25 * shortestEdge, 12.0 * binEdge)))
-            : 0.0;
-    const double gridEdge = std::max(binEdge, 8.0);
-    if (vacuumMask != 0) {
-      orthoGrid.build(xyz.data(), static_cast<int>(result.size()), frameBox.ox,
-                      frameBox.oy, frameBox.oz, frameBox.lx, frameBox.ly,
-                      frameBox.lz, gridEdge, ringRadius);
-    }
+  // Within this radius two images of one site cannot both qualify.
+  const bool singleImage =
+      gen::plainWrapCertifies(frameBox, maxCoordinate) &&
+      maxCoordinate < frameBox.halfMin * kMaxImageIndex &&
+      searchRadius < frameBox.halfMin * kOneImageSafetyFraction;
+  // linkcell lists the neighbours in a filled box with one image of each in
+  // reach. Few cells reach past such a list, and the first of them makes the
+  // tree. In any other box the tree lists the images. Where much of the box is
+  // empty, the spacing of the sites in each of its last boxes says how far.
+  const bool rows = singleImage && !sparse;
+  const bool team = yCloud.nop >= kMinParallelSites;
+  thread_local linkcell::PairCsr nearestStore;
+  TlsSlot<linkcell::PairCsr> nearestSlot(nearestStore);
+  auto &nearest = nearestSlot.get();
+  if (rows) {
+    // The threads of the call before may still spin on the cpus that linkcell's
+    // pool needs.
+    seams::withTeamAsleep(team ? seams::teamWidth() : 1, [&] {
+      linkcell::pairs_within_csr(xyz.data(), result.size(), frame.cell,
+                                 searchRadius, nearest);
+    });
   }
-  double cutoff = naturalSeed;
-  if (candidateCutoff > cutoff && candidateCutoff <= cutoff * kRadiusGrowthFactor) {
-    cutoff = candidateCutoff;
-  }
-  if (directOrtho && orthoGrid.ringMax2 > 0.0) {
-    cutoff = std::max(cutoff, std::sqrt(orthoGrid.ringMax2));
-  }
-  cutoff = std::min(cutoff, maxCutoff);
-  bool retry = false;
-  for (;;) {
-    const double searchRadius = std::nextafter(cutoff, std::numeric_limits<double>::infinity());
-    if (!std::isfinite(searchRadius * searchRadius)) {
-      break;
-    }
-    // Inside this ball two images of one site cannot both qualify.
-    const double rowRadius = searchRadius + imagePadding;
-    const bool useDirectRing = directOrtho && !retry;
-    const bool canQueryRows = wrapSafe && retry && searchRadius < frameBox.halfMin * kMaxImageIndex;
-    const bool useOrthoRows = orthoRows && (retry || directOrtho);
-    if (!useOrthoRows && canQueryRows && retryGridRadius < rowRadius) {
-      linkcell::RowQuery query;
-      // Each box length is divided by one edge, so a long axis gets more
-      // bins. The edge is the larger of the mean spacing and half this
-      // pass: a density edge on a wide search walks cells the cutoff
-      // does not need.
-      query.cell_hint = std::max(binEdge, 0.5 * cutoff);
-      query.closed = true;
-      // The pass queries out to its own radius.
-      // A covering-radius grid builds a stencil the pass does not walk.
-      // A thin box can exceed the image limit at that covering radius.
-      query.cutoff = rowRadius;
-      try {
-        if (retryGrid && retryGrid->size() == result.size()) {
-          retryGrid->update(xyz.data(), result.size(), box, query);
-        } else {
-          retryGrid = std::make_unique<linkcell::RowGrid>(xyz.data(), result.size(), box, query);
-        }
-        retryGridRadius = rowRadius;
-      } catch (const linkcell::Error &error) {
-        if (error.status() != LC_STATUS_TOO_MANY_IMAGES &&
-            error.status() != LC_STATUS_OUT_OF_MEMORY &&
-            error.status() != LC_STATUS_TOO_MANY_CELLS &&
-            error.status() != LC_STATUS_OVERFLOW) {
-          throw;
+  const FarSites *listed = rows ? nullptr : farSites.get(makeFar);
+
+  // Cuts the cell of a site. False when the cell needs the tree that another
+  // thread makes.
+  const auto cutCell = [&](std::size_t site, std::size_t worker, Scratch &own) {
+    auto &planes = own.planes;
+    auto &clipper = own.clipper;
+    planes.clear();
+    double reach = cutoff;
+    if (rows) {
+      const int begin = nearest.offsets[site];
+      const int end = nearest.offsets[site + 1];
+      if (inBox) {
+        appendBoxRow(frame, nearest.cols.data(), begin, end, site, planes);
+      } else {
+        const double *here = xyz.data() + 3 * site;
+        for (int p = begin; p < end; ++p) {
+          const int neighbour = nearest.cols[static_cast<std::size_t>(p)];
+          const double *there =
+              xyz.data() + 3 * static_cast<std::size_t>(neighbour);
+          planes.add(neighbour,
+                     gen::fracDelta(frameBox, here[0], here[1], here[2],
+                                    there[0], there[1], there[2]));
         }
       }
-    }
-    const bool queryRows = useOrthoRows || (canQueryRows && retryGridRadius >= rowRadius);
-    const bool singleImage = !queryRows && wrapSafe &&
-                             searchRadius < frameBox.halfMin * kOneImageSafetyFraction;
-    std::vector<linkcell::ShiftedPair> pairs;
-    // A long vacuum box is binned at the mean spacing. A filled box keeps
-    // LinkCell's cutoff edge, which already divides each length.
-    const double pairHint = longVacuum ? binEdge : 0.0;
-    if (singleImage) {
-      linkcell::pairs_within_csr(xyz.data(), result.size(), box, searchRadius, nearest, false,
-                                 {true, true, true}, nullptr, pairHint);
-    } else if (!queryRows) {
-      pairs = linkcell::pairs_within(xyz.data(), result.size(), box, searchRadius, nullptr, pairHint);
-      std::fill(offsets.begin(), offsets.end(), 0);
-      for (const auto &pair : pairs) {
-        ++offsets[static_cast<std::size_t>(pair.i) + 1];
+      planes.bare = planes.disp.size();
+    } else if (frame.sites() > 1) {
+      const SiteTree &tree = listed->tree;
+      const std::size_t place = tree.place(site);
+      const std::size_t leaf = tree.leaf(place);
+      if (sparse) {
+        reach = reachFor(tree.spacing(leaf));
       }
-      std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
-      auto cursor = offsets;
-      order.resize(pairs.size());
-      for (std::size_t p = 0; p < pairs.size(); ++p) {
-        order[cursor[static_cast<std::size_t>(pairs[p].i)]++] = p;
+      const double radius = reach + 4.0 * frame.slack;
+      if (own.leaf != leaf) {
+        tree.gather(leaf, radius, own.gathered);
+        own.leaf = leaf;
       }
-    }
-    int pending = 0;
-    seams::RegionErrors errors;
-    // One thread does not fork a team. The serial loop keeps that call.
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel if (yCloud.nop >= kMinParallelSites && omp_get_max_threads() > 1) reduction(+ : pending)
-#endif
-    {
-      // Capacity stays with the worker. The live vectors are ordinary locals
-      // for the site loop, and a short reserve keeps that loop from growing.
-      struct Scratch {
-        std::vector<Vec3> disp;
-        std::vector<std::size_t> retained;
-        std::vector<int> who;
-        std::vector<std::array<int, 3>> shifts;
-        std::vector<std::vector<Vec3>> vertices;
-        std::vector<double> areas;
-        std::vector<MeasuredFace> measuredFaces;
-        std::vector<Vec3> measuredVerts;
-        std::vector<Vec3> farDisp;
-        std::vector<int> farWho;
-        std::vector<std::array<int, 3>> farShift;
-        std::vector<OrthoGrid::BinRef> bins;
-        std::vector<std::uint32_t> vacStamp;
-        std::vector<int> vacHead;
-        std::vector<int> vacNext;
-        std::uint32_t vacGen = 0;
-        IndexedCellClipper localClip;
-      };
-      thread_local Scratch scratchStore;
-      TlsSlot<Scratch> scratchSlot(scratchStore);
-      auto &disp = scratchSlot.get().disp;
-      auto &retained = scratchSlot.get().retained;
-      auto &who = scratchSlot.get().who;
-      auto &shifts = scratchSlot.get().shifts;
-      auto &vertices = scratchSlot.get().vertices;
-      auto &areas = scratchSlot.get().areas;
-      auto &measuredFaces = scratchSlot.get().measuredFaces;
-      auto &measuredVerts = scratchSlot.get().measuredVerts;
-      auto &localClip = scratchSlot.get().localClip;
-      if (disp.capacity() < 64) {
-        disp.reserve(64);
-        who.reserve(64);
-        shifts.reserve(64);
-        areas.reserve(64);
-      }
-      if (measuredFaces.capacity() < 32) {
-        measuredFaces.reserve(32);
-        measuredVerts.reserve(160);
-      }
-      if (retained.capacity() < 64) {
-        retained.reserve(64);
-      }
-      const double invLx = 1.0 / frameBox.lx;
-      const double invLy = 1.0 / frameBox.ly;
-      const double invLz = 1.0 / frameBox.lz;
-      const double halfLx = 0.5 * frameBox.lx;
-      const double halfLy = 0.5 * frameBox.ly;
-      const double halfLz = 0.5 * frameBox.lz;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp for schedule(guided)
-#endif
-      for (int i = 0; i < yCloud.nop; ++i) {
-        errors.run([&] {
-          const auto site = static_cast<std::size_t>(i);
-          auto &cell = result[site];
-          if (cell.certified) {
-            return;
-          }
-          auto &hint = hints[site];
-          auto &snap = snaps[site];
-          const bool owned = static_cast<bool>(held[site]);
-          auto &clipper = owned ? *held[site] : localClip;
-          const double rowCutoff =
-              useDirectRing
-                  ? std::sqrt(orthoGrid.ringMax2)
-                  : (queryRows && cutoff < maxCutoff && hint.nextCutoff > 0.0
-                         ? hint.nextCutoff
-                         : cutoff);
-          const double rowCutoffSq =
-              useDirectRing ? orthoGrid.ringMax2 : rowCutoff * rowCutoff;
-          const double rowSearch =
-              useDirectRing
-                  ? rowCutoff
-                  : std::nextafter(rowCutoff,
-                                   std::numeric_limits<double>::infinity());
-          const double rowSearchSq =
-              useDirectRing ? orthoGrid.ringMax2 : rowSearch * rowSearch;
-          const bool cont = owned && clipper.canContinue() && hint.searchedSq > 0.0 &&
-                            !snap.disp.empty();
-          std::size_t firstNew = cont ? snap.disp.size() : 0;
-          // A filled orthorhombic shell is clipped bin by bin.
-          // Once the next bin is outside the vertex sphere, later planes miss.
-          bool stageShell = false;
-          bool closedByShell = false;
-          double shellLowerSq = 0.0;
-          if (cont) {
-            disp.swap(snap.disp);
-            who.swap(snap.who);
-            shifts.swap(snap.shifts);
-            // The swap leaves the previous site's buffer in the snap. Drop it
-            // so a cell that is not kept cannot resume on that buffer.
-            snap.disp.clear();
-            snap.who.clear();
-            snap.shifts.clear();
-            if (disp.capacity() < 64) {
-              disp.reserve(64);
-              who.reserve(64);
-              shifts.reserve(64);
-            }
-          } else {
-            disp.clear();
-            who.clear();
-            shifts.clear();
-            if (directOrtho) {
-              disp.push_back({-frameBox.lx, 0.0, 0.0});
-              who.push_back(i);
-              shifts.push_back({1, 0, 0});
-              disp.push_back({frameBox.lx, 0.0, 0.0});
-              who.push_back(i);
-              shifts.push_back({-1, 0, 0});
-              disp.push_back({0.0, -frameBox.ly, 0.0});
-              who.push_back(i);
-              shifts.push_back({0, 1, 0});
-              disp.push_back({0.0, frameBox.ly, 0.0});
-              who.push_back(i);
-              shifts.push_back({0, -1, 0});
-              disp.push_back({0.0, 0.0, -frameBox.lz});
-              who.push_back(i);
-              shifts.push_back({0, 0, 1});
-              disp.push_back({0.0, 0.0, frameBox.lz});
-              who.push_back(i);
-              shifts.push_back({0, 0, -1});
-              firstNew = 6;
-            }
-          }
-          const auto append = [&](int neighbour, const Vec3 &delta, const std::array<int, 3> &shift) {
-            if (delta == Vec3{}) {
-              if (asMesh) {
-                throw std::invalid_argument("Voronoi sites coincide under periodic boundaries");
-              }
-              return;
-            }
-            disp.push_back(delta);
-            who.push_back(neighbour);
-            if (!singleImage) {
-              shifts.push_back(shift);
-            }
-          };
-          const auto shiftedDelta = [&](int neighbour, const std::array<int, 3> &shift) {
-            Vec3 dr{};
-            const auto other = static_cast<std::size_t>(neighbour);
-            for (std::size_t axis = 0; axis < dr.size(); ++axis) {
-              dr[axis] = xyz[3 * site + axis] - xyz[3 * other + axis] -
-                         shift[0] * box.a[axis] - shift[1] * box.b[axis] -
-                         shift[2] * box.c[axis];
-            }
-            return dr;
-          };
-          const auto latticeShift = [&](std::size_t t) -> std::array<int, 3> {
-            if (!singleImage) {
-              return shifts[t];
-            }
-            const auto j = 3 * static_cast<std::size_t>(who[t]);
-            const auto i0 = 3 * site;
-            const auto &d = disp[t];
-            if (!frameBox.triclinic) {
-              const int sx = static_cast<int>(std::round((xyz[i0] - xyz[j] - d[0]) * invLx));
-              const int sy = static_cast<int>(std::round((xyz[i0 + 1] - xyz[j + 1] - d[1]) * invLy));
-              const int sz = static_cast<int>(std::round((xyz[i0 + 2] - xyz[j + 2] - d[2]) * invLz));
-              return {sx, sy, sz};
-            }
-            const double z = std::round((xyz[i0 + 2] - xyz[j + 2] - d[2]) * invLz);
-            const double y = std::round((xyz[i0 + 1] - xyz[j + 1] - d[1] - z * frameBox.yz) *
-                                        invLy);
-            const double x = std::round((xyz[i0] - xyz[j] - d[0] - z * frameBox.xz -
-                                        y * frameBox.xy) * invLx);
-            return {static_cast<int>(x), static_cast<int>(y), static_cast<int>(z)};
-          };
-          double clipLowerBuf[3];
-          double clipUpperBuf[3];
-          const double *clipLower = nullptr;
-          const double *clipUpper = nullptr;
-          if (cont) {
-            const SearchBounds &hull = clipper.bounds();
-            for (int axis = 0; axis < 3; ++axis) {
-              const double hullSpan = std::max(
-                  1.0, std::abs(hull.upper[static_cast<std::size_t>(axis)]) +
-                           std::abs(hull.lower[static_cast<std::size_t>(axis)]));
-              const double pad = 0.05 + 1e-6 * hullSpan;
-              clipLowerBuf[axis] = hull.lower[static_cast<std::size_t>(axis)] - pad;
-              clipUpperBuf[axis] = hull.upper[static_cast<std::size_t>(axis)] + pad;
-            }
-            clipLower = clipLowerBuf;
-            clipUpper = clipUpperBuf;
-          }
-          if (queryRows) {
-            const double lowerSq =
-                cont ? hint.searchedSq
-                     : (directOrtho && hint.active.empty() ? -1.0
-                                                           : hint.priorCutoffSq);
-            if (!cont) {
-              for (const auto &plane : hint.active) {
-                if (directOrtho && plane.neighbour == i) {
-                  continue;
-                }
-                const double d2 = dot(plane.displacement, plane.displacement);
-                if (d2 <= lowerSq || d2 > rowSearchSq) {
-                  append(plane.neighbour, plane.displacement, plane.shift);
-                }
-              }
-            }
-            const double inner = lowerSq > 0.0 ? std::sqrt(lowerSq) - imagePadding : 0.0;
-            const double outer = rowSearch + imagePadding;
-            const ConsiderRow<decltype(append)> consider{lowerSq, rowSearchSq,
-                                                           hint, append};
-            if (useOrthoRows) {
-              if (useDirectRing) {
-                stageShell = true;
-              } else if (vacuumMask == 0 && retry) {
-                const SearchBounds *keptHull =
-                    hint.active.empty() ? nullptr : &hint.bounds;
-                stageShell = true;
-                shellLowerSq = lowerSq;
-                auto &bins = scratchSlot.get().bins;
-                bins.clear();
-                orthoGrid.forEachBin(
-                    static_cast<int>(site), xyz.data(), lowerSq, rowSearchSq,
-                    [&](const OrthoGrid::BinRef &bin) { bins.push_back(bin); },
-                    keptHull);
-              } else {
-                const SearchBounds *keptHull =
-                    hint.active.empty() ? nullptr : &hint.bounds;
-                orthoGrid.visit(
-                    static_cast<int>(site), xyz.data(), lowerSq, rowSearchSq,
-                    [&](int neighbour, double vx, double vy, double vz,
-                        double squared, int sx, int sy, int sz) {
-                      const Vec3 delta{vx, vy, vz};
-                      if (hint.active.empty() ||
-                          !hint.bounds.misses(delta, squared)) {
-                        append(neighbour, delta, {sx, sy, sz});
-                      }
-                    },
-                    keptHull);
-              }
-            } else if (outer + 1e-12 >= retryGridRadius) {
-              // The linked-cell grid folds coordinates before measuring
-              // distances. Round the interval outward before applying the
-              // exact shifted-coordinate filter in the visitor.
-              // The full row uses the stencil tabulated when the grid was
-              // built. A narrower query rebuilds that stencil per site.
-              retryGrid->for_point(site, false, clipLower, clipUpper, consider);
-            } else if (inner > 0.0) {
-              retryGrid->for_point_shell(site, inner * inner, outer, false, clipLower, clipUpper,
-                                         consider);
-            } else {
-              retryGrid->for_point_within(site, outer, false, clipLower, clipUpper, consider);
-            }
-          } else if (singleImage) {
-            const double xi = xyz[3 * site];
-            const double yi = xyz[3 * site + 1];
-            const double zi = xyz[3 * site + 2];
-            const int rowBegin = nearest.offsets[site];
-            const int rowEnd = nearest.offsets[site + 1];
-            if (disp.capacity() < disp.size() + static_cast<std::size_t>(rowEnd - rowBegin)) {
-              disp.reserve(disp.size() + static_cast<std::size_t>(rowEnd - rowBegin));
-              who.reserve(disp.capacity());
-            }
-            if (!frameBox.triclinic && inBox) {
-              appendBoxRow(xyz.data(), nearest.cols.data(), rowBegin, rowEnd, xi, yi, zi,
-                           frameBox.lx, frameBox.ly, frameBox.lz, cont, hint.searchedSq, asMesh,
-                           disp, who);
-            } else {
-              for (int p = rowBegin; p < rowEnd; ++p) {
-                const int neighbour = nearest.cols[static_cast<std::size_t>(p)];
-                const auto other = 3 * static_cast<std::size_t>(neighbour);
-                const auto delta = gen::fracDelta(frameBox, xi, yi, zi, xyz[other],
-                                                 xyz[other + 1], xyz[other + 2]);
-                if (cont && dot(delta, delta) <= hint.searchedSq) {
-                  continue;
-                }
-                append(neighbour, delta, {});
-              }
-            }
-          } else {
-            const auto first = order.begin() + static_cast<std::ptrdiff_t>(offsets[site]);
-            const auto last = order.begin() + static_cast<std::ptrdiff_t>(offsets[site + 1]);
-            std::sort(first, last, [&](std::size_t a, std::size_t b) {
-              return std::tie(pairs[a].j, pairs[a].shift) < std::tie(pairs[b].j, pairs[b].shift);
-            });
-            for (std::size_t p = offsets[site]; p < offsets[site + 1]; ++p) {
-              const auto &pair = pairs[order[p]];
-              const auto delta = shiftedDelta(pair.j, pair.shift);
-              if (cont && dot(delta, delta) <= hint.searchedSq) {
-                continue;
-              }
-              append(pair.j, delta, pair.shift);
-            }
-          }
-          const auto hasVacuumShift = [&](const std::array<int, 3> &shift) {
-            for (int axis = 0; axis < 3; ++axis) {
-              if ((vacuumMask & (1 << axis)) != 0 &&
-                  shift[static_cast<std::size_t>(axis)] != 0) {
-                return true;
-              }
-            }
-            return false;
-          };
-          const double fetched = queryRows ? rowSearch : searchRadius;
-          const double fetchedSq = fetched * fetched;
-          const int lo0 = (vacuumMask & 1) != 0 ? -1 : 0;
-          const int hi0 = (vacuumMask & 1) != 0 ? 1 : 0;
-          const int lo1 = (vacuumMask & 2) != 0 ? -1 : 0;
-          const int hi1 = (vacuumMask & 2) != 0 ? 1 : 0;
-          const int lo2 = (vacuumMask & 4) != 0 ? -1 : 0;
-          const int hi2 = (vacuumMask & 4) != 0 ? 1 : 0;
-          bool vacuumReplay = false;
-          double vacuumLimit = 0.0;
-          double vacuumShift[3][3][3] = {};
-          bool vacuumNear[3][3][3] = {};
-          // Slots that can still meet the cell. Filled after the near clip.
-          struct VacSlot {
-            int s0;
-            int s1;
-            int s2;
-            double shiftLen;
-          };
-          VacSlot vacSlot[26];
-          int nVacSlot = 0;
-          // local is a copy. append() can reallocate disp, and a
-          // reference into that buffer would dangle.
-          const auto addVacuumImages = [&](int neighbour, Vec3 local,
-                                           const std::array<int, 3> &baseShift,
-                                           const SearchBounds &hull, double limitSq) {
-            if (vacuumMask == 0 || hasVacuumShift(baseShift) || nVacSlot == 0) {
-              return;
-            }
-            const double primary = std::sqrt(dot(local, local));
-            for (int slot = 0; slot < nVacSlot; ++slot) {
-              const VacSlot imageSlot = vacSlot[slot];
-              // The base image can pull this copy toward the site
-              // by at most its own length.
-              if (!vacuumReplay && imageSlot.shiftLen - primary > vacuumLimit) {
-                continue;
-              }
-              // The stored plane is the base image.
-              // Subtracting the vacuum vector yields its periodic copy.
-              const Vec3 extra{local[0] - static_cast<double>(imageSlot.s0) * edge[0],
-                               local[1] - static_cast<double>(imageSlot.s1) * edge[1],
-                               local[2] - static_cast<double>(imageSlot.s2) * edge[2]};
-              const double reach = dot(extra, extra);
-              // The post-pass drops a plane past the closed cell.
-              // Leaving that plane out of the buffer keeps the same cell.
-              if (reach > fetchedSq && reach <= limitSq && !hull.misses(extra, reach)) {
-                const std::array<int, 3> image{baseShift[0] + imageSlot.s0,
-                                               baseShift[1] + imageSlot.s1,
-                                               baseShift[2] + imageSlot.s2};
-                append(neighbour, extra, image);
-              }
-            }
-          };
-          const auto resetCovering = [&]() {
-            // A filled cell starts as a cube of this cutoff. A vacuum axis
-            // starts beyond the periodic self-image plane, so a long empty
-            // box is not a cube of the covering radius. A flat cell that
-            // still shows a seeding face is rebuilt on a cube that can hold it.
-            double hx = hint.widen ? maxCutoff : rowCutoff;
-            double hy = hx;
-            double hz = hx;
-            if (vacuumMask != 0) {
-              double boxed[3] = {hx, hy, hz};
-              for (int axis = 0; axis < 3; ++axis) {
-                if ((vacuumMask & (1 << axis)) != 0) {
-                  boxed[axis] = 0.5 * (edge[axis] + span[axis]) + 1.0;
-                }
-              }
-              hx = boxed[0];
-              hy = boxed[1];
-              hz = boxed[2];
-            }
-            clipper.reset(hx, hy, hz);
-          };
-          if (!cont) {
-            if (directOrtho) {
-              clipper.resetPeriodic(halfLx, halfLy, halfLz);
-            } else {
-              resetCovering();
-            }
-          }
-          if (useDirectRing) {
-            std::size_t applied = firstNew;
-            const double seedRadius = 1.97 * binEdge;
-            closedByShell = orthoGrid.walkRing(
-                static_cast<int>(site), xyz.data(), seedRadius * seedRadius,
-                [&]() { return 4.0 * clipper.radiusSquared(); },
-                [&]() { return clipper.bounds(); },
-                [&](int neighbour, double vx, double vy, double vz, double d2,
-                    int sx, int sy, int sz, const SearchBounds &hullNow,
-                    bool filterHull) {
-                  if (neighbour == i) {
-                    return;
-                  }
-                  const Vec3 delta{vx, vy, vz};
-                  if (filterHull && hullNow.misses(delta, d2)) {
-                    return;
-                  }
-                  append(neighbour, delta, {sx, sy, sz});
-                },
-                [&]() {
-                  if (disp.size() > applied) {
-                    clipper.clip(disp, applied);
-                    applied = disp.size();
-                    return true;
-                  }
-                  return false;
+      tree.near(place, radius, own.gathered,
+                [&](const seams::sites::Image &image, double) {
+                  const int neighbour = tree.site(image.place);
+                  const auto shift = tree.shift(place, image);
+                  planes.add(neighbour, frame.apart(site, neighbour, shift),
+                             shift);
                 });
-          } else if (stageShell) {
-            if (!cont && disp.size() > firstNew) {
-              clipper.clip(disp, firstNew);
-            }
-            auto &bins = scratchSlot.get().bins;
-            std::sort(bins.begin(), bins.end(),
-                      [](const OrthoGrid::BinRef &a,
-                         const OrthoGrid::BinRef &b) {
-                        return a.near2 < b.near2;
-                      });
-            double siteX = 0.0;
-            double siteY = 0.0;
-            double siteZ = 0.0;
-            int imgX = 0;
-            int imgY = 0;
-            int imgZ = 0;
-            orthoGrid.wrappedSite(static_cast<int>(site), xyz.data(), siteX,
-                                  siteY, siteZ, imgX, imgY, imgZ);
-            std::size_t applied = disp.size();
-            bool openBox = clipper.hasBoxFace();
-            // A plane past the vertex ball cannot cut a live vertex.
-            // That includes a vertex that still lies on the seeding cube.
-            double limit = std::min(rowSearchSq, 4.0 * clipper.radiusSquared());
-            for (const OrthoGrid::BinRef &bin : bins) {
-              if (bin.near2 > limit) {
-                // The closest point of this bin lies past the vertex ball.
-                // Every later bin is farther.
-                // The cell is closed when no seeding face remains.
-                closedByShell = !openBox;
-                break;
-              }
-              const double scanOuter = std::min(rowSearchSq, limit);
-              const SearchBounds *keptHull =
-                  hint.active.empty() ? nullptr : &hint.bounds;
-              if (keptHull != nullptr &&
-                  orthoGrid.binMissesKept(bin, siteX, siteY, siteZ, *keptHull)) {
-                continue;
-              }
-              orthoGrid.emit(bin, siteX, siteY, siteZ, imgX, imgY, imgZ,
-                             shellLowerSq, scanOuter,
-                             [&](int neighbour, double vx, double vy, double vz,
-                                 double squared, int sx, int sy, int sz) {
-                               if (directOrtho && neighbour == i) {
-                                 return;
-                               }
-                               const Vec3 delta{vx, vy, vz};
-                               if (hint.active.empty() ||
-                                   !hint.bounds.misses(delta, squared)) {
-                                 append(neighbour, delta, {sx, sy, sz});
-                               }
-                             },
-                             keptHull);
-              // Clip each bin before the next bin is admitted.
-              // The next bin then sees the shrunk cell.
-              if (disp.size() > applied) {
-                clipper.clip(disp, applied);
-                applied = disp.size();
-                openBox = clipper.hasBoxFace();
-                limit = std::min(rowSearchSq, 4.0 * clipper.radiusSquared());
-              }
-            }
-          }
-          const auto certifiedNow = [&]() {
-            if (clipper.hasBoxFace()) {
-              return false;
-            }
-            if (clipper.radiusSquared() <= 0.25 * rowCutoffSq) {
-              return true;
-            }
-            if (!longVacuum) {
-              return false;
-            }
-            VacuumCert cert;
-            cert.mask = vacuumMask;
-            cert.radius = rowCutoff;
-            cert.spanV2 = 0.0;
-            for (int axis = 0; axis < 3; ++axis) {
-              cert.edge[axis] = edge[axis];
-              const double pos = xyz[3 * site + static_cast<std::size_t>(axis)];
-              cert.lo[axis] = pos - cloudMax[axis];
-              cert.hi[axis] = pos - cloudMin[axis];
-              if ((vacuumMask & (1 << axis)) != 0) {
-                const double bound = std::max(std::abs(cert.lo[axis]), std::abs(cert.hi[axis]));
-                cert.spanV2 += bound * bound;
-              }
-            }
-            cert.rF = std::sqrt(std::max(0.0, rowCutoffSq - cert.spanV2));
-            return clipper.certifiedBy(cert);
-          };
-          // Every image sits past the search ball. Planes inside that ball are
-          // clipped first, and only then can an image be dropped: a later
-          // plane cannot meet a cell that the nearer ball already closed.
-          if (vacuumMask != 0) {
-            const std::size_t baseCount = disp.size();
-            const bool trackShift = shifts.size() == baseCount;
-            std::size_t nearEnd = firstNew;
-            for (std::size_t t = firstNew; t < baseCount; ++t) {
-              if (dot(disp[t], disp[t]) > fetchedSq) {
-                continue;
-              }
-              if (nearEnd != t) {
-                std::swap(disp[nearEnd], disp[t]);
-                std::swap(who[nearEnd], who[t]);
-                if (trackShift) {
-                  std::swap(shifts[nearEnd], shifts[t]);
-                }
-              }
-              ++nearEnd;
-            }
-            auto &farDisp = scratchSlot.get().farDisp;
-            auto &farWho = scratchSlot.get().farWho;
-            auto &farShift = scratchSlot.get().farShift;
-            farDisp.assign(disp.begin() + static_cast<std::ptrdiff_t>(nearEnd), disp.end());
-            farWho.assign(who.begin() + static_cast<std::ptrdiff_t>(nearEnd), who.end());
-            farShift.clear();
-            if (trackShift) {
-              farShift.assign(shifts.begin() + static_cast<std::ptrdiff_t>(nearEnd),
-                              shifts.end());
-            }
-            disp.resize(nearEnd);
-            who.resize(nearEnd);
-            if (trackShift) {
-              shifts.resize(nearEnd);
-            }
-            clipper.clip(disp, firstNew);
-            disp.insert(disp.end(), farDisp.begin(), farDisp.end());
-            who.insert(who.end(), farWho.begin(), farWho.end());
-            if (trackShift) {
-              shifts.insert(shifts.end(), farShift.begin(), farShift.end());
-            }
-            vacuumReplay = !clipper.canContinue();
-            vacuumLimit = 2.0 * std::sqrt(std::max(0.0, clipper.radiusSquared())) *
-                          (1.0 + kPlaneComparisonUlps * std::numeric_limits<double>::epsilon());
-            double maxPrimary = fetched;
-            for (std::size_t t = nearEnd; t < baseCount; ++t) {
-              maxPrimary = std::max(maxPrimary, std::sqrt(dot(disp[t], disp[t])));
-            }
-            if (!vacuumReplay) {
-              for (int s0 = lo0; s0 <= hi0; ++s0) {
-                for (int s1 = lo1; s1 <= hi1; ++s1) {
-                  for (int s2 = lo2; s2 <= hi2; ++s2) {
-                    if (s0 == 0 && s1 == 0 && s2 == 0) {
-                      continue;
-                    }
-                    const Vec3 lattice{static_cast<double>(s0) * edge[0],
-                                       static_cast<double>(s1) * edge[1],
-                                       static_cast<double>(s2) * edge[2]};
-                    const double length = std::sqrt(dot(lattice, lattice));
-                    vacuumShift[s0 + 1][s1 + 1][s2 + 1] = length;
-                    // A fetched neighbour can shorten the image by its own length.
-                    vacuumNear[s0 + 1][s1 + 1][s2 + 1] = length - maxPrimary <= vacuumLimit;
-                  }
-                }
-              }
-            }
-            nVacSlot = 0;
-            for (int s0 = lo0; s0 <= hi0; ++s0) {
-              for (int s1 = lo1; s1 <= hi1; ++s1) {
-                for (int s2 = lo2; s2 <= hi2; ++s2) {
-                  if (s0 == 0 && s1 == 0 && s2 == 0) {
-                    continue;
-                  }
-                  if (!vacuumReplay && !vacuumNear[s0 + 1][s1 + 1][s2 + 1]) {
-                    continue;
-                  }
-                  vacSlot[nVacSlot++] = {s0, s1, s2, vacuumShift[s0 + 1][s1 + 1][s2 + 1]};
-                }
-              }
-            }
-            const double limit = 4.0 * clipper.radiusSquared();
-            const SearchBounds hullNow = clipper.bounds();
-            if (!cont) {
-              addVacuumImages(i, Vec3{}, {0, 0, 0}, hullNow, limit);
-            }
-            for (std::size_t t = firstNew; t < baseCount; ++t) {
-              const auto base = singleImage ? std::array<int, 3>{} : latticeShift(t);
-              addVacuumImages(who[t], disp[t], base, hullNow, limit);
-            }
-            std::size_t kept = nearEnd;
-            for (std::size_t t = nearEnd; t < disp.size(); ++t) {
-              const double reach = dot(disp[t], disp[t]);
-              if (reach > limit || hullNow.misses(disp[t], reach)) {
-                continue;
-              }
-              if (kept != t) {
-                disp[kept] = std::move(disp[t]);
-                who[kept] = who[t];
-                if (trackShift) {
-                  shifts[kept] = shifts[t];
-                }
-              }
-              ++kept;
-            }
-            disp.resize(kept);
-            who.resize(kept);
-            if (trackShift) {
-              shifts.resize(kept);
-            }
-            if (kept > nearEnd) {
-              if (vacuumReplay) {
-                clipper.reseed();
-                clipper.clip(disp, 0);
-              } else {
-                clipper.clip(disp, nearEnd);
-              }
-            }
-            // The base list holds only the images inside the search ball.
-            // A vacuum copy of a site outside that ball can still cut.
-            const std::size_t sweepFrom = disp.size();
-            const double sweepPad =
-                1.0 + kPlaneComparisonUlps * std::numeric_limits<double>::epsilon();
-            const double sweepLimit = 4.0 * clipper.radiusSquared() * sweepPad;
-            double activeLimit = sweepLimit;
-            SearchBounds activeHull = clipper.bounds();
-            bool activeOpen = clipper.hasBoxFace();
-            auto &vacStamp = scratchSlot.get().vacStamp;
-            auto &vacHead = scratchSlot.get().vacHead;
-            auto &vacNext = scratchSlot.get().vacNext;
-            auto &vacGen = scratchSlot.get().vacGen;
-            if (vacStamp.size() != result.size()) {
-              vacStamp.assign(result.size(), 0);
-              vacHead.assign(result.size(), -1);
-            }
-            if (++vacGen == 0) {
-              std::fill(vacStamp.begin(), vacStamp.end(), 0);
-              vacGen = 1;
-            }
-            vacNext.resize(disp.size());
-            for (std::size_t t = 0; t < disp.size(); ++t) {
-              const auto nb = static_cast<std::size_t>(who[t]);
-              vacNext[t] = (vacStamp[nb] == vacGen) ? vacHead[nb] : -1;
-              vacStamp[nb] = vacGen;
-              vacHead[nb] = static_cast<int>(t);
-            }
-            const auto sweepVacuum = [&](int neighbour, const Vec3 &extra,
-                                         const std::array<int, 3> &image) {
-              const double reach = dot(extra, extra);
-              if (!(reach > 0.0) || reach > activeLimit) {
-                return;
-              }
-              if (!activeOpen && activeHull.misses(extra, reach)) {
-                return;
-              }
-              const auto nb = static_cast<std::size_t>(neighbour);
-              if (vacStamp[nb] == vacGen) {
-                for (int t = vacHead[nb]; t >= 0;
-                     t = vacNext[static_cast<std::size_t>(t)]) {
-                  const auto ut = static_cast<std::size_t>(t);
-                  const Vec3 gap{disp[ut][0] - extra[0], disp[ut][1] - extra[1],
-                                 disp[ut][2] - extra[2]};
-                  if (dot(gap, gap) <= 1e-18 * (reach + 1.0)) {
-                    return;
-                  }
-                }
-              }
-              const std::size_t before = disp.size();
-              append(neighbour, extra, image);
-              if (disp.size() > before) {
-                vacNext.push_back(vacStamp[nb] == vacGen ? vacHead[nb] : -1);
-                vacStamp[nb] = vacGen;
-                vacHead[nb] = static_cast<int>(before);
-              }
-            };
-            // Near vacuum copies close a surface cell.
-            // A later copy sits outside the vertex ball and cannot cut it.
-            bool sweepClipped = false;
-            if (orthoRows && orthoGrid.allInBox) {
-              auto &bins = scratchSlot.get().bins;
-              bins.clear();
-              const SearchBounds *sweepHull = activeOpen ? nullptr : &activeHull;
-              orthoGrid.forEachBin(
-                  static_cast<int>(site), xyz.data(), -1.0, sweepLimit,
-                  [&](const OrthoGrid::BinRef &bin) {
-                    if (hasVacuumShift({bin.sx, bin.sy, bin.sz})) {
-                      bins.push_back(bin);
-                    }
-                  },
-                  sweepHull);
-              std::sort(bins.begin(), bins.end(),
-                        [](const OrthoGrid::BinRef &a, const OrthoGrid::BinRef &b) {
-                          return a.near2 < b.near2;
-                        });
-              double siteX = 0.0;
-              double siteY = 0.0;
-              double siteZ = 0.0;
-              int imgX = 0;
-              int imgY = 0;
-              int imgZ = 0;
-              orthoGrid.wrappedSite(static_cast<int>(site), xyz.data(), siteX,
-                                    siteY, siteZ, imgX, imgY, imgZ);
-              std::size_t applied = disp.size();
-              for (const OrthoGrid::BinRef &bin : bins) {
-                activeOpen = clipper.hasBoxFace();
-                activeLimit = 4.0 * clipper.radiusSquared() * sweepPad;
-                if (!activeOpen) {
-                  activeHull = clipper.bounds();
-                }
-                if (bin.near2 > activeLimit) {
-                  break;
-                }
-                if (!activeOpen &&
-                    orthoGrid.binMissesKept(bin, siteX, siteY, siteZ,
-                                            activeHull)) {
-                  continue;
-                }
-                orthoGrid.emit(
-                    bin, siteX, siteY, siteZ, imgX, imgY, imgZ, -1.0, activeLimit,
-                    [&](int neighbour, double vx, double vy, double vz,
-                        double squared, int sx, int sy, int sz) {
-                      (void)squared;
-                      sweepVacuum(neighbour, Vec3{vx, vy, vz}, {sx, sy, sz});
-                    },
-                    activeOpen ? nullptr : &activeHull);
-                if (disp.size() <= applied) {
-                  continue;
-                }
-                if (!clipper.canContinue()) {
-                  clipper.reseed();
-                  clipper.clip(disp, 0);
-                } else {
-                  clipper.clip(disp, applied);
-                }
-                applied = disp.size();
-              }
-              sweepClipped = true;
-            } else {
-              if (orthoRows) {
-                const SearchBounds *sweepHull =
-                    activeOpen ? nullptr : &activeHull;
-                orthoGrid.visit(
-                    static_cast<int>(site), xyz.data(), -1.0, sweepLimit,
-                    [&](int neighbour, double vx, double vy, double vz,
-                        double squared, int sx, int sy, int sz) {
-                      const std::array<int, 3> image{sx, sy, sz};
-                      if (!hasVacuumShift(image)) {
-                        return;
-                      }
-                      (void)squared;
-                      sweepVacuum(neighbour, Vec3{vx, vy, vz}, image);
-                    },
-                    sweepHull);
-              } else {
-                for (int neighbour = 0;
-                     neighbour < static_cast<int>(result.size()); ++neighbour) {
-                  const auto other = 3 * static_cast<std::size_t>(neighbour);
-                  const auto here = 3 * site;
-                  Vec3 base{xyz[here] - xyz[other],
-                            xyz[here + 1] - xyz[other + 1],
-                            xyz[here + 2] - xyz[other + 2]};
-                  std::array<int, 3> baseShift{0, 0, 0};
-                  for (int axis = 0; axis < 3; ++axis) {
-                    const auto a = static_cast<std::size_t>(axis);
-                    const double turns = std::round(base[a] / edge[axis]);
-                    baseShift[a] = static_cast<int>(turns);
-                    base[a] -= turns * edge[axis];
-                  }
-                  for (int s0 = lo0; s0 <= hi0; ++s0) {
-                    for (int s1 = lo1; s1 <= hi1; ++s1) {
-                      for (int s2 = lo2; s2 <= hi2; ++s2) {
-                        if (s0 == 0 && s1 == 0 && s2 == 0) {
-                          continue;
-                        }
-                        const Vec3 extra{
-                            base[0] - static_cast<double>(s0) * edge[0],
-                            base[1] - static_cast<double>(s1) * edge[1],
-                            base[2] - static_cast<double>(s2) * edge[2]};
-                        sweepVacuum(neighbour, extra,
-                                    {baseShift[0] + s0, baseShift[1] + s1,
-                                     baseShift[2] + s2});
-                      }
-                    }
-                  }
-                }
-              }
-            }
-            if (!sweepClipped && disp.size() > sweepFrom) {
-              if (!clipper.canContinue()) {
-                clipper.reseed();
-                clipper.clip(disp, 0);
-              } else {
-                clipper.clip(disp, sweepFrom);
-              }
-            }
-          } else if (!stageShell) {
-            clipper.clip(disp, firstNew);
-          }
-          const double radiusSq = clipper.radiusSquared();
-          const bool hasBox = clipper.hasBoxFace();
-          const bool bounded = closedByShell || certifiedNow();
-          // Only a closed outer cell (no surviving seeding-box faces) bounds
-          // all remaining bisectors and can safely be kept across passes.
-          const bool outerCell = !hasBox;
-          hint.nextCutoff = std::max(rowSearch, rowCutoff * kRadiusGrowthFactor);
-          hint.priorCutoffSq = 0.0;
-          hint.searchedSq = bounded ? 0.0 : rowSearchSq;
-          hint.active.clear();
-          // A closed cell keeps its mesh.
-          // The next pass adds the outer shell.
-          // A flat cell that still shows a seeding face widens that cube.
-          const bool flat = clipper.selectiveReject();
-          const bool keepCell = !bounded && outerCell && clipper.canContinue();
-          if (!bounded && flat && !keepCell) {
-            hint.widen = true;
-            hint.searchedSq = 0.0;
-          }
-          if (shifts.size() != disp.size() && (keepCell || !singleImage)) {
-            const auto known = shifts.size();
-            shifts.resize(disp.size());
-            if (singleImage && !frameBox.triclinic) {
-              for (std::size_t t = known; t < disp.size(); ++t) {
-                shifts[t] = latticeShift(t);
-              }
-            } else {
-              for (std::size_t t = known; t < disp.size(); ++t) {
-                const auto j = 3 * static_cast<std::size_t>(who[t]);
-                const auto i0 = 3 * site;
-                const auto &d = disp[t];
-                const double z = std::round((xyz[i0 + 2] - xyz[j + 2] - d[2]) / frameBox.lz);
-                const double y = std::round((xyz[i0 + 1] - xyz[j + 1] - d[1] - z * frameBox.yz) /
-                                            frameBox.ly);
-                const double x = std::round((xyz[i0] - xyz[j] - d[0] - z * frameBox.xz -
-                                            y * frameBox.xy) / frameBox.lx);
-                shifts[t] = {static_cast<int>(x), static_cast<int>(y), static_cast<int>(z)};
-              }
-            }
-          }
-          if (!bounded && outerCell) {
-            const double sufficient = std::nextafter(2.0 * std::sqrt(radiusSq),
-                                                    std::numeric_limits<double>::infinity());
-            hint.nextCutoff = std::max(rowSearch, std::min(hint.nextCutoff, sufficient));
-            hint.priorCutoffSq = rowCutoffSq *
-                (1.0 - kPlaneComparisonUlps * std::numeric_limits<double>::epsilon());
-            hint.bounds = clipper.bounds();
-            clipper.generators([&](std::size_t t) {
-              const auto shift = latticeShift(t);
-              if (dot(disp[t], disp[t]) <= hint.priorCutoffSq ||
-                  (vacuumMask != 0 && hasVacuumShift(shift))) {
-                hint.active.push_back({disp[t], who[t], shift});
-              }
-            });
-            if (hint.active.empty()) {
-              hint.priorCutoffSq = 0.0;
-            }
-          }
-          if (!bounded && asMesh) {
-            if (keepCell) {
-              if (!owned) {
-                held[site] = std::make_unique<IndexedCellClipper>(std::move(localClip));
-              }
-              snap.disp.swap(disp);
-              snap.who.swap(who);
-              snap.shifts.swap(shifts);
-            }
-            ++pending;
-            return;
-          }
-          const double total = clipper.measureFaces(
-              disp, measuredFaces, measuredVerts, asMesh, areas,
-              vertices);
-          cell.neighbours.clear();
-          cell.weights.clear();
-          cell.displacements.clear();
-          // Outside the search radius no bisector can reach these vertices.
-          cell.certified = total > 0.0 && bounded;
-          pending += !cell.certified;
-          const double minimumArea = total * (asMesh
-              ? kFaceAreaUlps * std::numeric_limits<double>::epsilon()
-              : kMinWeightAreaFraction);
-          retained.clear();
-          for (std::size_t f = 0; f < measuredFaces.size(); ++f) {
-            const auto &mf = measuredFaces[f];
-            if (mf.area > minimumArea &&
-                static_cast<std::size_t>(mf.label) < disp.size()) {
-              retained.push_back(f);
-            }
-          }
-          // Order only the surviving faces.
-          if (queryRows) {
-            const auto faceLess = [&](std::size_t a, std::size_t b) {
-              const auto ta = static_cast<std::size_t>(measuredFaces[a].label);
-              const auto tb = static_cast<std::size_t>(measuredFaces[b].label);
-              if (who[ta] != who[tb]) {
-                return who[ta] < who[tb];
-              }
-              return shifts[ta] < shifts[tb];
-            };
-            if (retained.size() <= 32) {
-              for (std::size_t k = 1; k < retained.size(); ++k) {
-                const auto key = retained[k];
-                std::size_t j = k;
-                while (j > 0 && faceLess(key, retained[j - 1])) {
-                  retained[j] = retained[j - 1];
-                  --j;
-                }
-                retained[j] = key;
-              }
-            } else {
-              std::sort(retained.begin(), retained.end(), faceLess);
-            }
-          } else {
-            if (retained.size() <= 32) {
-              for (std::size_t k = 1; k < retained.size(); ++k) {
-                const auto key = retained[k];
-                const int keyLabel = measuredFaces[key].label;
-                std::size_t j = k;
-                while (j > 0 && measuredFaces[retained[j - 1]].label > keyLabel) {
-                  retained[j] = retained[j - 1];
-                  --j;
-                }
-                retained[j] = key;
-              }
-            } else {
-              std::sort(retained.begin(), retained.end(), [&](auto a, auto b) {
-                return measuredFaces[a].label < measuredFaces[b].label;
-              });
-            }
-          }
+    }
+    // The list holds every image that can cut a corner this near.
+    const double certain = 0.25 * reach * reach;
+    const double half = sparse ? listed->covering : reach;
+    clipper.reset(half, half, half);
+    clipper.clip(planes.disp);
+    const bool closed =
+        !clipper.hasBoxFace() && clipper.radiusSquared() <= certain;
+    if (!closed) {
+      const FarSites *far = farSites.get(makeFar);
+      if (far == nullptr) {
+        return false;
+      }
+      closeCell(frame, *far, site, half, certain, clipper, planes, own.looked);
+    }
 
-          if (meshes != nullptr) {
-            if (cell.certified) {
-              // Each worker writes only its own pool.
-#ifdef SEAMS_HAS_OPENMP
-              const int worker = omp_get_thread_num();
-#else
-              const int worker = 0;
-#endif
-              auto &pool = pools[static_cast<std::size_t>(worker)];
-              auto &mesh = meshes[site];
-              mesh.pool = worker;
-              mesh.faceBegin = static_cast<int>(pool.faceAreas.size());
-              mesh.vertBegin = static_cast<int>(pool.xyz.size() / 3);
-              int verts = 0;
-              for (const auto f : retained) {
-                const auto &mf = measuredFaces[f];
-                const auto t = static_cast<std::size_t>(mf.label);
-                const auto &d = disp[t];
-                // Each pyramid has height half the site separation.
-                mesh.volume += mf.area * std::sqrt(dot(d, d)) / 6.0;
-                mesh.surface += mf.area;
-                pool.faceAreas.push_back(mf.area);
-                pool.neighbours.push_back(who[t]);
-                const auto shift = latticeShift(t);
-                pool.shifts.push_back(shift[0]);
-                pool.shifts.push_back(shift[1]);
-                pool.shifts.push_back(shift[2]);
-                pool.counts.push_back(static_cast<int>(mf.vCount));
-                if (mf.vCount > 0) {
-                  const double *raw = measuredVerts[static_cast<std::size_t>(mf.vBegin)].data();
-                  pool.xyz.insert(pool.xyz.end(), raw, raw + mf.vCount * 3);
-                  verts += mf.vCount;
-                }
-              }
-              mesh.faceCount = static_cast<int>(retained.size());
-              mesh.vertCount = verts;
-            }
-            return;
-          }
-
-          if (asMesh) {
-            if (cell.certified) {
-              auto &shape = (*geometry)[site];
-              shape.certified = true;
-              shape.faces.reserve(retained.size());
-              double areaSum = 0.0;
-              for (const auto f : retained) {
-                const auto &mf = measuredFaces[f];
-                const auto t = static_cast<std::size_t>(mf.label);
-                const auto &d = disp[t];
-                // Each pyramid has height half the site separation.
-                shape.volume += mf.area * std::sqrt(dot(d, d)) / 6.0;
-                areaSum += mf.area;
-                auto &face = shape.faces.emplace_back();
-                face.neighbour = who[t];
-                face.shift = latticeShift(t);
-                face.area = mf.area;
-                const auto *vPtr = measuredVerts.data() + mf.vBegin;
-                face.vertices.assign(vPtr, vPtr + mf.vCount);
-              }
-              shape.surfaceArea += areaSum;
-            }
-            return;
-          }
-
-          double kept = 0.0;
-          for (const auto f : retained) {
-            const auto &mf = measuredFaces[f];
-            const auto t = static_cast<std::size_t>(mf.label);
-            cell.neighbours.push_back(who[t]);
-            cell.weights.push_back(mf.area);
-            cell.displacements.push_back(disp[t]);
-            kept += mf.area;
-          }
-          for (double &weight : cell.weights) {
-            weight /= kept;
-          }
-          if (!cell.certified && keepCell) {
-            if (!owned) {
-              held[site] = std::make_unique<IndexedCellClipper>(std::move(localClip));
-            }
-            snap.disp.swap(disp);
-            snap.who.swap(who);
-            snap.shifts.swap(shifts);
-          }
-        });
+    auto &cell = result[site];
+    const auto &faces = own.faces;
+    const double total = clipper.measureFaces(
+        planes.disp, own.faces, own.corners, asMesh, own.areas, own.vertices);
+    cell.certified = total > 0.0 && (closed || !clipper.hasBoxFace());
+    if (asMesh && !cell.certified) {
+      return true;
+    }
+    const double minimumArea =
+        total * (asMesh ? kFaceAreaUlps * std::numeric_limits<double>::epsilon()
+                        : kMinWeightAreaFraction);
+    auto &retained = own.retained;
+    retained.clear();
+    for (std::size_t f = 0; f < faces.size(); ++f) {
+      if (faces[f].area > minimumArea) {
+        retained.push_back(f);
       }
     }
-    errors.rethrow();
-    if (pending == 0 || cutoff >= maxCutoff) {
-      break;
+    const auto planeOf = [&](std::size_t f) {
+      return static_cast<std::size_t>(faces[f].label);
+    };
+    if (closed && rows) {
+      // linkcell's rows are in the order of the neighbours.
+      std::sort(retained.begin(), retained.end(),
+                [&](std::size_t a, std::size_t b) {
+                  return faces[a].label < faces[b].label;
+                });
+    } else {
+      std::sort(retained.begin(), retained.end(),
+                [&](std::size_t a, std::size_t b) {
+                  const std::size_t first = planeOf(a);
+                  const std::size_t second = planeOf(b);
+                  return planes.who[first] != planes.who[second]
+                             ? planes.who[first] < planes.who[second]
+                             : planes.shiftOf(frame, site, first) <
+                                   planes.shiftOf(frame, site, second);
+                });
     }
-    if (orthoRows && vacuumMask == 0 && !retry) {
-      const double gridEdge = std::max(binEdge, 8.0);
-      orthoGrid.build(xyz.data(), static_cast<int>(result.size()), frameBox.ox,
-                      frameBox.oy, frameBox.oz, frameBox.lx, frameBox.ly,
-                      frameBox.lz, gridEdge, 0.0);
+
+    if (meshes != nullptr) {
+      // Each worker writes only its own pool.
+      auto &pool = pools[worker];
+      auto &mesh = meshes[site];
+      mesh.pool = static_cast<int>(worker);
+      mesh.faceBegin = static_cast<int>(pool.faceAreas.size());
+      mesh.vertBegin = static_cast<int>(pool.xyz.size() / 3);
+      int verts = 0;
+      for (const auto f : retained) {
+        const auto &mf = faces[f];
+        const auto t = planeOf(f);
+        const auto &d = planes.disp[t];
+        // Each pyramid has height half the site separation.
+        mesh.volume += mf.area * std::sqrt(dot(d, d)) / 6.0;
+        mesh.surface += mf.area;
+        pool.faceAreas.push_back(mf.area);
+        pool.neighbours.push_back(planes.who[t]);
+        const auto shift = planes.shiftOf(frame, site, t);
+        pool.shifts.push_back(shift[0]);
+        pool.shifts.push_back(shift[1]);
+        pool.shifts.push_back(shift[2]);
+        pool.counts.push_back(static_cast<int>(mf.vCount));
+        if (mf.vCount > 0) {
+          const double *raw =
+              own.corners[static_cast<std::size_t>(mf.vBegin)].data();
+          pool.xyz.insert(pool.xyz.end(), raw, raw + mf.vCount * 3);
+          verts += mf.vCount;
+        }
+      }
+      mesh.faceCount = static_cast<int>(retained.size());
+      mesh.vertCount = verts;
+      return true;
     }
-    retry = true;
-    cutoff = std::min(maxCutoff, std::max(cutoff * kRadiusGrowthFactor, searchRadius));
+
+    if (asMesh) {
+      auto &shape = (*geometry)[site];
+      shape.certified = true;
+      shape.faces.reserve(retained.size());
+      double areaSum = 0.0;
+      for (const auto f : retained) {
+        const auto &mf = faces[f];
+        const auto t = planeOf(f);
+        const auto &d = planes.disp[t];
+        // Each pyramid has height half the site separation.
+        shape.volume += mf.area * std::sqrt(dot(d, d)) / 6.0;
+        areaSum += mf.area;
+        auto &face = shape.faces.emplace_back();
+        face.neighbour = planes.who[t];
+        face.shift = planes.shiftOf(frame, site, t);
+        face.area = mf.area;
+        const auto *vPtr = own.corners.data() + mf.vBegin;
+        face.vertices.assign(vPtr, vPtr + mf.vCount);
+      }
+      shape.surfaceArea += areaSum;
+      return true;
+    }
+
+    double kept = 0.0;
+    for (const auto f : retained) {
+      const auto t = planeOf(f);
+      cell.neighbours.push_back(planes.who[t]);
+      cell.weights.push_back(faces[f].area);
+      cell.displacements.push_back(planes.disp[t]);
+      kept += faces[f].area;
+    }
+    for (double &weight : cell.weights) {
+      weight /= kept;
+    }
+    return true;
+  };
+
+  seams::RegionErrors errors;
+  // One thread does not fork a team. The serial loop keeps that call.
+#ifdef SEAMS_HAS_OPENMP
+#pragma omp parallel if (team && omp_get_max_threads() > 1)
+#endif
+  {
+    // Capacity stays with the thread.
+    thread_local Scratch scratchStore;
+    TlsSlot<Scratch> scratchSlot(scratchStore);
+    Scratch &own = scratchSlot.get();
+    own.planes.strict = asMesh;
+    own.later.clear();
+    own.leaf = std::numeric_limits<std::size_t>::max();
+#ifdef SEAMS_HAS_OPENMP
+    const auto worker = static_cast<std::size_t>(omp_get_thread_num());
+#pragma omp for schedule(guided)
+#else
+    const std::size_t worker = 0;
+#endif
+    for (int i = 0; i < yCloud.nop; ++i) {
+      errors.run([&] {
+        // Sites in the order of the tree share what is gathered for their box.
+        const auto at = static_cast<std::size_t>(i);
+        const int site = listed != nullptr ? listed->tree.site(at) : i;
+        if (!cutCell(static_cast<std::size_t>(site), worker, own)) {
+          own.later.push_back(site);
+        }
+      });
+    }
+    // The tree is there once every thread has left the loop.
+    for (const int i : own.later) {
+      errors.run([&] { cutCell(static_cast<std::size_t>(i), worker, own); });
+    }
   }
+  errors.rethrow();
   if (packed != nullptr) {
     const std::size_t nSites = siteMeshes.size();
     bool complete = true;
