@@ -1930,6 +1930,63 @@ int cmdSteinhardt(std::ostream &os, Cloud &cloud, double cutoff, int typeI,
   return 0;
 }
 
+//! The options of the soap command.
+struct SoapFlags {
+  int radial = 4;
+  int degree = 4;
+  double sigma = 0.5;
+  std::string route;
+};
+
+chill::SoapRoute soapRouteOf(const std::string &name) {
+  if (name.empty()) {
+    return chill::SoapRoute::process;
+  }
+  for (const auto route : {chill::SoapRoute::component, chill::SoapRoute::angle}) {
+    if (name == chill::soapRouteName(route)) {
+      return route;
+    }
+  }
+  throw std::invalid_argument("bad --soap-route '" + name + "' (want component|angle)");
+}
+
+//! Prints the spectrum of the frame, the mean of the spectra of its atoms.
+int cmdSoap(std::ostream &os, const Cloud &cloud, double cutoff, const SoapFlags &flags) {
+  const auto route = soapRouteOf(flags.route);
+  const bool finite = std::isfinite(flags.sigma) && std::isfinite(cutoff);
+  if (flags.radial < 1 || flags.degree < 0 || !(flags.sigma > 0.0) || !(cutoff > 0.0) || !finite) {
+    throw std::invalid_argument(
+        "soap needs --soap-n >= 1, --soap-l >= 0, --soap-sigma > 0 and --cutoff > 0");
+  }
+  const std::size_t width = chill::packedSoapWidth(flags.radial, flags.degree);
+  const auto atoms = static_cast<std::size_t>(cloud.nop);
+  std::vector<double> spectra(atoms * width);
+  if (atoms > 0) {
+    chill::writePackedSoap(cloud, flags.radial, flags.degree, cutoff, flags.sigma, spectra.data(),
+                           route);
+  }
+  os << colorizer.heading("nop") << " " << cloud.nop << " " << colorizer.longOption("width") << " "
+     << width << "\n";
+  if (atoms == 0) {
+    return 0;
+  }
+  std::vector<double> entry(atoms);
+  std::size_t slot = 0;
+  for (int n = 0; n < flags.radial; ++n) {
+    for (int other = n; other < flags.radial; ++other) {
+      os << n << " " << other;
+      for (int l = 0; l <= flags.degree; ++l, ++slot) {
+        for (std::size_t i = 0; i < atoms; ++i) {
+          entry[i] = spectra[i * width + slot];
+        }
+        os << " " << rgsafemath::sum2(entry.data(), entry.size()) / cloud.nop;
+      }
+      os << "\n";
+    }
+  }
+  return 0;
+}
+
 // Several signatures joined with '+' share one ring network and one search.
 std::vector<cage::Signature> parseSignatures(const std::string &spec) {
   std::vector<cage::Signature> sigs;
@@ -2336,6 +2393,7 @@ int main(int argc, char *argv[]) {
   std::string cmd;
   std::string file;
   std::string orderSpec;
+  SoapFlags soapFlags;
   std::string typesFlag;
   std::string siteSpec;
   bool ionsFlag = false;
@@ -2503,6 +2561,31 @@ int main(int argc, char *argv[]) {
                  .handler([&](std::string_view value) {
                    orderSpec = std::string(value);
                  }));
+
+  parser.add(
+      Option("--soap-n")
+          .argName("N")
+          .help("soap: radial functions (default 4)")
+          .handler([&](std::string_view value) { soapFlags.radial = parseIntegral<int>(value); }));
+
+  parser.add(
+      Option("--soap-l")
+          .argName("N")
+          .help("soap: largest degree of the harmonics (default 4)")
+          .handler([&](std::string_view value) { soapFlags.degree = parseIntegral<int>(value); }));
+
+  parser.add(Option("--soap-sigma")
+                 .argName("ANGSTROM")
+                 .help("soap: width of the radial functions (default 0.5)")
+                 .handler([&](std::string_view value) {
+                   soapFlags.sigma = parseFloatingPoint<double>(value);
+                 }));
+
+  parser.add(Option("--soap-route")
+                 .argName("NAME")
+                 .help("soap: component (default, faster) or angle, "
+                       "the route of earlier releases (SEAMS_SOAP)")
+                 .handler([&](std::string_view value) { soapFlags.route = std::string(value); }));
 
   parser.add(Option("--cutoff", "-c")
                  .argName("ANGSTROM")
@@ -2817,7 +2900,8 @@ int main(int argc, char *argv[]) {
   parser.add(Positional("command")
                  .help("read | chill | chill-plus | ovito-chill+ | cages | symmetry | "
                        "rings | prisms | cluster | fingerprint | ions | "
-                       "f4 | steinhardt | rdf | cn | hbonds | pairs | density-z | "
+                       "f4 | steinhardt | soap | rdf | cn | hbonds | pairs | "
+                       "density-z | "
                        "domains")
                  .occurs(zeroOrOneTime)
                  .handler([&](std::string_view value) { cmd = value; }));
@@ -3179,6 +3263,14 @@ int main(int argc, char *argv[]) {
     if (cmd == "steinhardt") {
       try {
         return cmdSteinhardt(os, cloud, cutoff, typeI, orderSpec);
+      } catch (...) {
+        os << colorizer.error(exceptionText()) << "\n";
+        return 2;
+      }
+    }
+    if (cmd == "soap") {
+      try {
+        return cmdSoap(os, cloud, cutoff, soapFlags);
       } catch (...) {
         os << colorizer.error(exceptionText()) << "\n";
         return 2;

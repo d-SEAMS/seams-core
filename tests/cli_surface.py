@@ -319,6 +319,16 @@ def surface(work):
             or "--colour-types" in help_text):
         sys.stderr.write("colour-types help\n" + help_text + help_run.stderr)
         return 1
+    # Six digits hide the rounding by which the two SOAP routes differ. A
+    # name that is no route fails, so a passing run did read the option.
+    spectra = [run(seams, ["soap", ice, "--type", "1"] + route)
+               for route in ([], ["--soap-route", "component"], ["--soap-route", "angle"])]
+    first = [line.split() for line in _plain(spectra[0].stdout).splitlines()]
+    if (any(r.returncode != 0 or r.stdout != spectra[0].stdout for r in spectra)
+            or first[0] != ["nop", "128", "width", "50"] or len(first) != 11
+            or any(len(row) != 7 for row in first[1:]) or float(first[1][2]) <= 0.0):
+        sys.stderr.write("soap routes\n" + "".join(r.stdout + r.stderr for r in spectra))
+        return 1
     colored = run(seams, ["fingerprint", ice, "--type", "1", "--hops", "1", "--color-types"])
     british = run(seams, ["fingerprint", ice, "--type", "1", "--hops", "1", "--colour-types"])
     plain = run(seams, ["fingerprint", ice, "--type", "1", "--hops", "1"])
@@ -685,6 +695,13 @@ def surface(work):
         sys.stderr.write(f"ions without a cell, exit {shell.returncode}\n" + shell.stdout
                          + shell.stderr)
         return 1
+    # A refused spectrum prints none of its result.
+    for route in ("component", "angle"):
+        refused = run(seams, ["soap", loose, "--type", "8", "--soap-route", route])
+        if refused.returncode != 2 or "width" in _plain(refused.stdout):
+            sys.stderr.write(f"soap without a cell, exit {refused.returncode}\n"
+                             + refused.stdout + refused.stderr)
+            return 1
     tip = "input/traj/exampleTraj.lammpstrj"
     cubic = "input/traj/cubic-real-7.fixture.lammpstrj"
     guest = "input/traj/genice_sI.lammpstrj"
@@ -737,6 +754,8 @@ def surface(work):
         ["fingerprint", tip, "--type", "2", "--by-atom"],
         ["f4", tip, "--type", "2", "--htype", "1"],
         ["steinhardt", tip, "--type", "2", "--cutoff", "3.5"],
+        ["soap", tip, "--type", "2"],
+        ["soap", tip, "--type", "2", "--soap-route", "angle", "--soap-n", "2"],
         ["rdf", tip, "--type", "2", "--cutoff", "6", "--bins", "8"],
         ["cn", tip, "--pair-types", "2,2", "--cutoff", "3.5"],
         ["hbonds", tip, "--type", "2", "--htype", "1"],
@@ -770,6 +789,7 @@ def surface(work):
         ["cn", tip, "--ions", "--site", "1=cationHead,2=anion", "--cutoff", "3.5"],
         ["f4", empty, "--type", "1"],
         ["steinhardt", empty, "--type", "1"],
+        ["soap", empty, "--type", "1"],
         ["cages", empty, "--type", "1"],
         ["cages", empty, "--signature", "512", "--type", "1"],
         ["fingerprint", empty, "--type", "1"],
@@ -859,6 +879,9 @@ def surface(work):
         ["chill", tip, "--graph", "banana"],
         ["--format", "yaml", "read", tip],
         ["rdf", tip, "--bins", "-1"],
+        ["soap", tip, "--type", "2", "--soap-route", "banana"],
+        ["soap", tip, "--type", "2", "--soap-n", "0"],
+        ["soap", tip, "--type", "2", "--soap-sigma", "0"],
         ["rdf", tip, "--pair-types", "2,x"],
         ["density-z", tip, "--axis", "q"],
         ["domains", tip, "--subset", "nope", "--site", "1=tail"],

@@ -60,7 +60,7 @@ keeps MPI off.
 
 The ~command~ positional help string is ~read | chill | chill-plus |
 ovito-chill+ | cages | symmetry | rings | prisms | cluster |
-fingerprint | ions | f4 | steinhardt | rdf | cn | hbonds |
+fingerprint | ions | f4 | steinhardt | soap | rdf | cn | hbonds |
 pairs | density-z | domains~. ~chill_plus~ is an accepted alias of
 ~chill-plus~, and ~ovito_chill_plus~ is an accepted alias of
 ~ovito-chill+~ (neither alias is listed in that help string).
@@ -84,6 +84,7 @@ pairs | density-z | domains~. ~chill_plus~ is an accepted alias of
 | ~ions~ | ions classed by their first water shell against the seeded cages. An empty cloud prints ~nop 0~ | ~nop N ice A ions I in-ice X front Y liquid Z shell S shell-ice F clusters C ions-in-ice J capped K broken B~ |
 | ~f4~ | Rodger F4 on H-O...O-H pairs | ~nop N f4 MEAN n M~ |
 | ~steinhardt~ | cutoff-shell Steinhardt parameters for the degrees named by ~--l~ (default ~4,6~) and their Lechner-Dellago averages. Degrees 4 and 6 use the solid-harmonic kernel. ~--l 3,4,6,12~ is the former four-degree line | ~nop N~ then ~qL A qLbar B~ for each requested degree, in the order given |
+| ~soap~ | SOAP power spectrum of the frame, the mean over its atoms. ~--soap-n~, ~--soap-l~, ~--soap-sigma~ and ~--cutoff~ set its size, and ~--soap-route~ its method | ~nop N width W~, then one ~n n' p0 p1 ...~ line for each pair of radial functions with one entry per degree |
 | ~rdf~ | partial site-site \(g_{IJ}(r)\) | ~# r g count~ then ~# types I J rmax R bins N volume V~ then one ~r g count~ row per bin |
 | ~cn~ | site-site coordination number | ~# site-site~ then ~# types I J cutoff R cn X nI N nJ M volume V~ |
 | ~cn --ions --site~ | cage degree on ~ionCloud~ | ~cage ionCloud types 1 2 cutoff R degree D nCation N nAnion M~ |
@@ -215,6 +216,10 @@ initializers (Argum does not write defaults into the help).
 | ~--ions~ | | ~cn~ on ~ionCloud~ cage degree (needs ~--site~) |
 | ~-c~, ~--cutoff ANGSTROM~ | ~3.5~ | ~Neighbour cutoff (rdf/cn rmax; hbonds heavy-atom nList)~ |
 | ~--l LIST~ | ~4,6~ | ~Steinhardt degrees, comma-separated. Default 4,6, the solid-harmonic pair. 3, 8 and 12 are computed only when named~ |
+| ~--soap-n N~ | ~4~ | ~soap: radial functions (default 4)~ |
+| ~--soap-l N~ | ~4~ | ~soap: largest degree of the harmonics (default 4)~ |
+| ~--soap-sigma ANGSTROM~ | ~0.5~ | ~soap: width of the radial functions (default 0.5)~ |
+| ~--soap-route NAME~ | ~component~ | ~soap: component (default, faster) or angle, the route of earlier releases (SEAMS_SOAP)~ |
 | ~--cage-edge SPEC~ | ~2.65,3.15~ | ~cages --signature: keep a face only when every edge lies in LO,HI (coordinate units of the file; default 2.65,3.15). none uses the face census alone (SEAMS_CAGE_EDGE)~ |
 | ~--bins N~ | ~rmax / 0.1~ or ~box[axis] / 0.1~ | ~Histogram bins (rdf: rmax/0.1; density-z: L/0.1)~ |
 | ~--axis XYZ~ | ~z~ | ~Axis of density-z, --layers and --tum-layers (x\vert{}y\vert{}z, default z)~. ~0~, ~1~, and ~2~ are accepted |
@@ -634,6 +639,10 @@ SEAMS_SUM: repro
 SEAMS_SOAP: component
 #+end_example
 
+The ~soap~ command takes its route from ~--soap-route~, or from ~SEAMS_SOAP~
+without that option. The [[file:api.org][API reference]] describes the two values,
+~component~ and ~angle~.
+
 * Colors
 
 ~colorizerForFile(environmentColorStatus(), stdout)~. Argum's
@@ -668,7 +677,7 @@ Color roles on this binary:
 | code | when |
 |------+------|
 | ~0~ | success, including ~--help~ / ~--version~ / ~--features~ / ~--print-config~ |
-| ~2~ | parse error, missing command or file, unknown command, bad ~--format~, bad ~--cage-edge~, bad ~--axis~, bad ~--mol~, bad ~--subset~, bad ~--pair-types~, an entry of ~--water-types~, ~--ion-types~ or ~--guest-types~ that is no type, ~--bins < 0~, unknown ~--family~, ice score refused by ~--family~, ~ions~ without ~--ion-types~, ~pairs~ or ~domains~ without ~--site~, ~cn --ions~ without ~--site~, ~steinhardt --l~ outside 3, 4, 6, 8, 12, CHILL ~--graph~ other than ~cutoff~ or ~mutual~, ~symmetry~ with no atoms or no box, a missing input file, MPI ranks that differ, ~--per-atom~ on more than one rank, or results that standard output or the ~--per-atom~ file did not take |
+| ~2~ | parse error, missing command or file, unknown command, bad ~--format~, bad ~--cage-edge~, bad ~--axis~, bad ~--mol~, bad ~--subset~, bad ~--pair-types~, an entry of ~--water-types~, ~--ion-types~ or ~--guest-types~ that is no type, ~--bins < 0~, unknown ~--family~, ice score refused by ~--family~, ~ions~ without ~--ion-types~, ~pairs~ or ~domains~ without ~--site~, ~cn --ions~ without ~--site~, ~steinhardt --l~ outside 3, 4, 6, 8, 12, ~--soap-route~ other than ~component~ or ~angle~, a ~soap~ size or width out of range, CHILL ~--graph~ other than ~cutoff~ or ~mutual~, ~symmetry~ with no atoms or no box, a missing input file, MPI ranks that differ, ~--per-atom~ on more than one rank, or results that standard output or the ~--per-atom~ file did not take |
 
 * Examples
 
