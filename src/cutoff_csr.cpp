@@ -13,6 +13,7 @@
 #include <cpu_features.hpp>
 #include <cutoff_frame.hpp>
 #include <exact_predicate.hpp>
+#include <generic.hpp>
 #include <index_range.hpp>
 #include <neighbours.hpp>
 #include <omp_tsan.hpp>
@@ -20,6 +21,9 @@
 #include <team_run.hpp>
 #include <team_sizes.hpp>
 #include <thread_team.hpp>
+#include <vec3.hpp>
+
+#include <rgsafemath_lanes.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -31,11 +35,6 @@
 #include <cstring>
 #include <limits>
 #include <vector>
-
-#if defined(__x86_64__) || defined(__i386__)
-#include <immintrin.h>
-#define SEAMS_CUTOFF_X86 1
-#endif
 
 #ifdef SEAMS_HAS_OPENMP
 #include <omp.h>
@@ -82,10 +81,9 @@ int teamSize() {
 
 double minImage2(double dx, double dy, double dz, double lx, double ly,
                  double lz) {
-  dx -= lx * std::floor(dx / lx + 0.5);
-  dy -= ly * std::floor(dy / ly + 0.5);
-  dz -= lz * std::floor(dz / lz + 0.5);
-  return dx * dx + dy * dy + dz * dz;
+  using rgsafemath::nearest_period_inline;
+  return seams::vec3::squared(nearest_period_inline(dx, lx), nearest_period_inline(dy, ly),
+                              nearest_period_inline(dz, lz));
 }
 
 void sortRow(int *a, int n) {
@@ -252,7 +250,7 @@ void passFast(const double *xs, const double *ys, const double *zs,
             const double dx = xi - xs[j];
             const double dy = yi - ys[j];
             const double dz = zi - zs[j];
-            if (test.hit(dx * dx + dy * dy + dz * dz, ids, ii, j)) {
+            if (test.hit(seams::vec3::squared(dx, dy, dz), ids, ii, j)) {
               if (Write) {
                 cols[base + n] = ids[j];
               }
@@ -336,7 +334,7 @@ void passFast(const double *xs, const double *ys, const double *zs,
           const double dx = xi - xs[j] - nb.sx;
           const double dy = yi - ys[j] - nb.sy;
           const double dz = zi - zs[j] - nb.sz;
-          if (test.hit(dx * dx + dy * dy + dz * dz, ids, ii, j)) {
+          if (test.hit(seams::vec3::squared(dx, dy, dz), ids, ii, j)) {
             if (Write) {
               cols[base + n] = ids[j];
             }
@@ -507,7 +505,7 @@ int pairedRows(const double *xs, const double *ys, const double *zs, const int *
           const double dy = yi - ys[j];
           const double dz = zi - zs[j];
           const int jj = ids[j];
-          const int hit = static_cast<int>(test(dx * dx + dy * dy + dz * dz, ii, jj));
+          const int hit = static_cast<int>(test(seams::vec3::squared(dx, dy, dz), ii, jj));
           const int hitI = Half ? hit & static_cast<int>(jj > ii) : hit;
           const int hitJ = Half ? hit & static_cast<int>(ii > jj) : hit;
           int *rowJ = stash + static_cast<std::size_t>(j) * static_cast<std::size_t>(kSlotRow);
@@ -524,7 +522,7 @@ int pairedRows(const double *xs, const double *ys, const double *zs, const int *
             const double dy = yi - ys[j] - r.sy;
             const double dz = zi - zs[j] - r.sz;
             const int jj = ids[j];
-            const int hit = static_cast<int>(test(dx * dx + dy * dy + dz * dz, ii, jj));
+            const int hit = static_cast<int>(test(seams::vec3::squared(dx, dy, dz), ii, jj));
             const int hitI = Half ? hit & static_cast<int>(jj > ii) : hit;
             const int hitJ = Half ? hit & static_cast<int>(ii > jj) : hit;
             int *rowJ = stash + static_cast<std::size_t>(j) * static_cast<std::size_t>(kSlotRow);
@@ -542,7 +540,7 @@ int pairedRows(const double *xs, const double *ys, const double *zs, const int *
             const double dy = yi - ys[j] - r.sy;
             const double dz = zi - zs[j] - r.sz;
             const int jj = ids[j];
-            int hit = static_cast<int>(test(dx * dx + dy * dy + dz * dz, ii, jj));
+            int hit = static_cast<int>(test(seams::vec3::squared(dx, dy, dz), ii, jj));
             if (Half) {
               hit &= static_cast<int>(jj > ii);
             }
@@ -613,7 +611,7 @@ void halfZLayer(int cz, const double *xs, const double *ys, const double *zs,
               const double dx = xi - xs[j];
               const double dy = yi - ys[j];
               const double dz = zi - zs[j];
-              if (!test.hit(dx * dx + dy * dy + dz * dz, ids, ii, j)) {
+              if (!test.hit(seams::vec3::squared(dx, dy, dz), ids, ii, j)) {
                 continue;
               }
               const int jj = ids[j];
@@ -695,7 +693,7 @@ void halfZLayer(int cz, const double *xs, const double *ys, const double *zs,
             const double dx = xi - xs[j] - nb.sx;
             const double dy = yi - ys[j] - nb.sy;
             const double dz = zi - zs[j] - nb.sz;
-            if (!test.hit(dx * dx + dy * dy + dz * dz, ids, ii, j)) {
+            if (!test.hit(seams::vec3::squared(dx, dy, dz), ids, ii, j)) {
               continue;
             }
             const int jj = ids[j];
@@ -781,33 +779,30 @@ void passFastStash(const double *xs, const double *ys, const double *zs,
                     stash, overflowed);
 }
 
-#ifdef SEAMS_CUTOFF_X86
-inline __attribute__((target("avx2,fma"))) void stashScanAvx(
-    double xi, double yi, double zi, const double *xs, const double *ys, const double *zs,
-    const int *ids, const int *begin, const int *endn, int nn, const CutoffTest &test, int ii,
-    int *rowI, int *counts, int *stash, int *overflowed) {
-  const __m256d xi4 = _mm256_set1_pd(xi);
-  const __m256d yi4 = _mm256_set1_pd(yi);
-  const __m256d zi4 = _mm256_set1_pd(zi);
-  const __m256d lo = _mm256_set1_pd(test.lo2());
-  const __m256d hi = _mm256_set1_pd(test.hi2());
+#ifdef RGSAFEMATH_LANES_X86
+inline __attribute__((target("avx2,fma,popcnt"))) void
+stashScanAvx(double xi, double yi, double zi, const double *xs, const double *ys, const double *zs,
+             const int *ids, const int *begin, const int *endn, int nn, const CutoffTest &test,
+             int ii, int *rowI, int *counts, int *stash, int *overflowed) {
+  using rgsafemath::lanes::avx2::bits;
+  using rgsafemath::lanes::avx2::length2;
+  using rgsafemath::lanes::avx2::Pack;
+  const Pack xi4(xi), yi4(yi), zi4(zi), lo(test.lo2()), hi(test.hi2());
   for (int t = 0; t < nn; ++t) {
     int j = begin[t];
     const int j1 = endn[t];
     for (; j + 4 <= j1; j += 4) {
-      const __m256d dx = _mm256_sub_pd(xi4, _mm256_loadu_pd(xs + j));
-      const __m256d dy = _mm256_sub_pd(yi4, _mm256_loadu_pd(ys + j));
-      const __m256d dz = _mm256_sub_pd(zi4, _mm256_loadu_pd(zs + j));
-      const __m256d d2 = _mm256_fmadd_pd(dz, dz, _mm256_fmadd_pd(dy, dy, _mm256_mul_pd(dx, dx)));
-      // Lanes at or below the far edge of the band, NaN included.
-      int mask = _mm256_movemask_pd(_mm256_cmp_pd(d2, hi, _CMP_NGT_UQ));
+      const Pack d2 =
+          length2(xi4 - Pack::load(xs + j), yi4 - Pack::load(ys + j), zi4 - Pack::load(zs + j));
+      // Lanes at or below the far edge of the band, not-a-number included.
+      int mask = static_cast<int>(bits(d2 > hi) ^ 0xfu);
       if (mask == 0) {
         continue;
       }
-      const int sure = _mm256_movemask_pd(_mm256_cmp_pd(d2, lo, _CMP_LT_OQ));
+      const int sure = static_cast<int>(bits(d2 < lo));
       if (mask != sure) [[unlikely]] {
-        alignas(32) double lanes[4];
-        _mm256_store_pd(lanes, d2);
+        double lanes[4];
+        d2.store(lanes);
         for (int lane = 0; lane < 4; ++lane) {
           const int bit = 1 << lane;
           if ((mask & ~sure & bit) != 0 && !test.settle(lanes[lane], ii, ids[j + lane])) {
@@ -847,7 +842,7 @@ inline __attribute__((target("avx2,fma"))) void stashScanAvx(
       const double dx = xi - xs[j];
       const double dy = yi - ys[j];
       const double dz = zi - zs[j];
-      if (!test.hit(dx * dx + dy * dy + dz * dz, ids, ii, j)) {
+      if (!test.hit(seams::vec3::squared(dx, dy, dz), ids, ii, j)) {
         continue;
       }
       const int jj = ids[j];
@@ -929,7 +924,7 @@ SEAMS_ALWAYS_INLINE void stashHalf(const double *xs, const double *ys, const dou
         const double zi = zs[i];
         int *rowI = stash + static_cast<std::size_t>(ii) * static_cast<std::size_t>(kStashCap);
         begin[0] = i + 1;
-#ifdef SEAMS_CUTOFF_X86
+#ifdef RGSAFEMATH_LANES_X86
         if constexpr (Avx) {
           stashScanAvx(xi, yi, zi, xs, ys, zs, ids, begin, end, nn, test, ii, rowI, counts, stash,
                        overflowed);
@@ -941,7 +936,7 @@ SEAMS_ALWAYS_INLINE void stashHalf(const double *xs, const double *ys, const dou
             const double dx = xi - xs[j];
             const double dy = yi - ys[j];
             const double dz = zi - zs[j];
-            if (!test.hit(dx * dx + dy * dy + dz * dz, ids, ii, j)) {
+            if (!test.hit(seams::vec3::squared(dx, dy, dz), ids, ii, j)) {
               continue;
             }
             const int jj = ids[j];
@@ -1032,7 +1027,7 @@ SEAMS_ALWAYS_INLINE void stashHalf(const double *xs, const double *ys, const dou
           const double dx = xi - xs[j] - nb.sx;
           const double dy = yi - ys[j] - nb.sy;
           const double dz = zi - zs[j] - nb.sz;
-          if (!test.hit(dx * dx + dy * dy + dz * dz, ids, ii, j)) {
+          if (!test.hit(seams::vec3::squared(dx, dy, dz), ids, ii, j)) {
             continue;
           }
           const int jj = ids[j];
@@ -1057,8 +1052,8 @@ SEAMS_ALWAYS_INLINE void stashHalf(const double *xs, const double *ys, const dou
   }
 }
 
-#ifdef SEAMS_CUTOFF_X86
-__attribute__((target("avx2,fma"))) void
+#ifdef RGSAFEMATH_LANES_X86
+__attribute__((target("avx2,fma,popcnt"))) void
 passFastStashHalfAvx(const double *xs, const double *ys, const double *zs, const int *ids,
                      const int *cellStart, int ncx, int ncy, int ncz, const double *shx,
                      const double *shy, const double *shz, const CutoffTest &test, int *counts,
@@ -1072,9 +1067,9 @@ void passFastStashHalf(const double *xs, const double *ys, const double *zs, con
                        const int *cellStart, int ncx, int ncy, int ncz, const double *shx,
                        const double *shy, const double *shz, const CutoffTest &test, int *counts,
                        int *stash, int *overflowed, bool branchy) {
-#ifdef SEAMS_CUTOFF_X86
+#ifdef RGSAFEMATH_LANES_X86
   const seams::cpu::Features &cpu = seams::cpu::features();
-  if (cpu.avx2 && cpu.fma && seams::cpu::simdKernelsAllowed()) {
+  if (cpu.avx2 && cpu.fma && cpu.popcnt && seams::cpu::simdKernelsAllowed()) {
     passFastStashHalfAvx(xs, ys, zs, ids, cellStart, ncx, ncy, ncz, shx, shy, shz, test, counts,
                          stash, overflowed, branchy);
     return;
@@ -1219,20 +1214,18 @@ void passSafe(const double *xs, const double *ys, const double *zs,
 }
 
 double tilt2(double dsx, double dsy, double dsz, const Lattice &h) {
-  const double dx = h.lx * dsx + h.xy * dsy + h.xz * dsz;
-  const double dy = h.ly * dsy + h.yz * dsz;
-  const double dz = h.lz * dsz;
-  return dx * dx + dy * dy + dz * dz;
+  return seams::vec3::squared(seams::vec3::fromFractions(h, dsx, dsy, dsz));
 }
 
 // Cell coordinates in [0, 1). NaN when the point is not finite, so that it
 // is in no pair.
 void fracOf(const Lattice &h, double x, double y, double z, double s[3]) {
-  s[2] = z / h.lz;
-  s[1] = (y - h.yz * s[2]) / h.ly;
-  s[0] = (x - h.xy * s[1] - h.xz * s[2]) / h.lx;
+  s[0] = x;
+  s[1] = y;
+  s[2] = z;
+  seams::vec3::lowerCell(h).to_fractions(s);
   for (int d = 0; d < 3; ++d) {
-    s[d] -= std::floor(s[d]);
+    s[d] -= rgsafemath::floor_inline(s[d]);
     if (s[d] >= 1.0) {
       s[d] = 0.0;
     }
@@ -1249,9 +1242,7 @@ void passTilt(const double *xs, const double *ys, const double *zs, const int *i
   const auto finite = [&](int slot) {
     return std::isfinite(xs[slot]) && std::isfinite(ys[slot]) && std::isfinite(zs[slot]);
   };
-  const auto norm2 = [](const std::array<double, 3> &d) {
-    return d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-  };
+  const auto norm2 = [](const std::array<double, 3> &d) { return seams::vec3::squared(d); };
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel if (nCells >= 8)
@@ -1353,25 +1344,17 @@ void passTilt(const double *xs, const double *ys, const double *zs, const int *i
                     double dsx = xs[i] - xs[j];
                     double dsy = ys[i] - ys[j];
                     double dsz = zs[i] - zs[j];
-                    dsx -= std::floor(dsx + 0.5);
-                    dsy -= std::floor(dsy + 0.5);
-                    dsz -= std::floor(dsz + 0.5);
+                    dsx -= rgsafemath::floor_inline(dsx + 0.5);
+                    dsy -= rgsafemath::floor_inline(dsy + 0.5);
+                    dsz -= rgsafemath::floor_inline(dsz + 0.5);
                     in = test.nearest(tilt2(dsx, dsy, dsz, h), ii, jj, [&] {
                       // Outside the Smith ball a non-zero integer shift can yield
                       // a shorter Euclidean image than fractional rounding.
                       // raw is the true displacement, not the already-wrapped
                       // vector: the reducer has to start from the points.
-                      const std::array<double, 3> raw = {
-                          h.lx * (xs[i] - xs[j]) + h.xy * (ys[i] - ys[j]) +
-                              h.xz * (zs[i] - zs[j]),
-                          h.ly * (ys[i] - ys[j]) + h.yz * (zs[i] - zs[j]),
-                          h.lz * (zs[i] - zs[j]),
-                      };
-                      const std::array<double, 3> w = {
-                          h.lx * dsx + h.xy * dsy + h.xz * dsz,
-                          h.ly * dsy + h.yz * dsz,
-                          h.lz * dsz,
-                      };
+                      const std::array<double, 3> raw = seams::vec3::fromFractions(
+                          h, xs[i] - xs[j], ys[i] - ys[j], zs[i] - zs[j]);
+                      const std::array<double, 3> w = seams::vec3::fromFractions(h, dsx, dsy, dsz);
                       return norm2(gen::refineEuclidean(h.lx, h.ly, h.lz, h.xy, h.xz, h.yz,
                                                         raw, w));
                     });
@@ -1599,10 +1582,10 @@ bool tiltFullCsr(const molSys::PointCloud<molSys::Point<double>, double> &yCloud
     for (int iy = -1; iy <= 1; ++iy) {
       for (int iz = -1; iz <= 1; ++iz) {
         const int k = (ix + 1) * 9 + (iy + 1) * 3 + (iz + 1);
-        shx[k] = h.lx * static_cast<double>(ix) + h.xy * static_cast<double>(iy) +
-                 h.xz * static_cast<double>(iz);
-        shy[k] = h.ly * static_cast<double>(iy) + h.yz * static_cast<double>(iz);
-        shz[k] = h.lz * static_cast<double>(iz);
+        const auto shift = seams::vec3::fromFractions(h, ix, iy, iz);
+        shx[k] = shift[0];
+        shy[k] = shift[1];
+        shz[k] = shift[2];
       }
     }
   }
@@ -1709,8 +1692,7 @@ bool orthoFullCsr(
   // Every minimum image is strictly inside this cutoff, so the list is
   // the complete pair set. That set does not fit in a 32-bit offset.
   if (nSubset > 1) {
-    const double maxImage =
-        0.5 * std::sqrt(len[0] * len[0] + len[1] * len[1] + len[2] * len[2]);
+    const double maxImage = 0.5 * seams::vec3::safeNorm({len[0], len[1], len[2]});
     if (rcutoff > maxImage) {
       const std::int64_t pairs = half ? std::int64_t{nSubset} * (nSubset - 1) / 2
                                       : std::int64_t{nSubset} * (nSubset - 1);

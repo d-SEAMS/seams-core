@@ -32,6 +32,7 @@ namespace seams::cpu {
 struct Features {
   bool avx2 = false;
   bool fma = false;
+  bool popcnt = false;
   bool avx512f = false;
   bool avx512dq = false;
   bool avx512vnni = false;
@@ -58,6 +59,7 @@ inline Features detectFeatures() {
   const bool osxsave = (c & (1u << 27)) != 0;
   const bool avx = (c & (1u << 28)) != 0;
   const bool fma = (c & (1u << 12)) != 0;
+  out.popcnt = (c & (1u << 23)) != 0;
   if (!osxsave || !avx) {
     return out;
   }

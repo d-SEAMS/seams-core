@@ -13,6 +13,8 @@
 //-----------------------------------------------------------------------------------
 
 #include <cutoff_frame.hpp>
+#include <generic.hpp>
+#include <image_row.hpp>
 #include <index_range.hpp>
 
 #include <algorithm>
@@ -32,6 +34,7 @@
 
 #include <neighbours.hpp>
 #include <region_errors.hpp>
+#include <rgsafemath.hpp>
 #include <team_sizes.hpp>
 #include <thread_team.hpp>
 
@@ -43,6 +46,7 @@
 #include <minimage.h>
 #endif
 #include <linkcell.hpp>
+#include <vec3.hpp>
 
 namespace {
 
@@ -126,9 +130,19 @@ std::vector<char> atomsWithoutID(
 // Below this many atoms a row-by-row pass is cheaper than waking a team.
 constexpr int kParallelRowsMinAtoms = 4096;
 
-// Cells of about this many atoms keep a tiny cutoff in a large box under
-// linkcell's mesh limit instead of one cell per cutoff width.
-constexpr double kAtomsPerLinkcellCell = 20.0;
+// linkcell counts the visit of a cell as this many candidate checks when it
+// splits a cutoff into cells, and it refuses a mesh of more cells than this.
+constexpr double kLinkcellVisitCost = 8.0;
+constexpr double kLinkcellMaxCells = 0x1p24;
+
+//! Atoms in a linkcell cell when a cell as wide as the cutoff would be nearly
+//! empty. A search reads the same 27 cells around each cell whatever they
+//! hold. With c atoms in a cell, one atom pays for 27 / c visits and 27 c
+//! checks. For a visit of v checks the sum v / c + c is least at c = sqrt(v),
+//! at every density, cutoff and frame size.
+double atomsPerLinkcellCell(double kept) {
+  return std::max(rgsafemath::sqrt_inline(kLinkcellVisitCost), kept / kLinkcellMaxCells);
+}
 
 //! Volume of the Cartesian extent linkcell bins on a cell with an open
 //! axis: the kept atoms, folded into the cell along the periodic axes of
@@ -150,12 +164,13 @@ double binnedVolume(const Lattice &h, const std::vector<double> &xyz,
     const double sc = h.lz > 0.0 ? r[2] / h.lz : 0.0;
     const double sb = h.ly > 0.0 ? (r[1] - sc * h.yz) / h.ly : 0.0;
     const double sa = h.lx > 0.0 ? (r[0] - sb * h.xy - sc * h.xz) / h.lx : 0.0;
-    const double na = std::floor(sa);
-    const double nb = std::floor(sb);
-    const double nc = std::floor(sc);
-    r[0] -= na * h.lx + nb * h.xy + nc * h.xz;
-    r[1] -= nb * h.ly + nc * h.yz;
-    r[2] -= nc * h.lz;
+    const double na = rgsafemath::floor_inline(sa);
+    const double nb = rgsafemath::floor_inline(sb);
+    const double nc = rgsafemath::floor_inline(sc);
+    const auto whole = seams::vec3::fromFractions(h, na, nb, nc);
+    r[0] -= whole[0];
+    r[1] -= whole[1];
+    r[2] -= whole[2];
     for (std::size_t axis = 0; axis < 3; ++axis) {
       lo[axis] = std::min(lo[axis], r[axis]);
       hi[axis] = std::max(hi[axis], r[axis]);
@@ -369,14 +384,15 @@ CutoffTest linkcellTest(double peak, const Lattice &h, double rcutoff,
   // linkcell keeps its table of partner cells while the cell and the reach stay
   // the same. The next power of two keeps the reach from following the largest
   // coordinate of every frame.
-  span = std::exp2(std::ceil(std::log2(span)));
+  const double half = rgsafemath::ldexp_inline(0.5, rgsafemath::frexp_exponent_inline(span));
+  span = span > half ? 2.0 * half : half;
   return {rcutoff, h, span, pts};
 }
 
 //! Returns the nearest whole number of cell edges in one direction.
 //! A distance inside half an edge stays in the same image.
 double wholeImages(double x, double edge) {
-  return std::fabs(x) <= 0.5 * edge ? 0.0 : std::rint(x / edge);
+  return std::fabs(x) <= 0.5 * edge ? 0.0 : rgsafemath::rint_inline(x / edge);
 }
 
 //! Removes from @a csr the pairs that are not inside the cutoff of @a test.
@@ -411,7 +427,7 @@ void keepInside(const CutoffTest &test, const Lattice &h, const std::vector<doub
       y = seams::exact::nearZero(y, edge[1]);
       z = seams::exact::nearZero(z, edge[2]);
     }
-    return !(x * x + y * y + z * z < sure) && !test.stored(i, j);
+    return !(seams::vec3::squared(x, y, z) < sure) && !test.stored(i, j);
   };
   int *const offsets = csr.offsets.data();
   int *const cols = csr.cols.data();
@@ -513,8 +529,9 @@ void nneigh::linkcellCutoffCsr(
     const double volume = allPeriodic ? lattice.lx * lattice.ly * lattice.lz
                                       : binnedVolume(lattice, xyz, mask, reach);
     if (std::isfinite(volume) && volume > 0.0) {
-      hint = std::max(reach,
-                      std::cbrt(kAtomsPerLinkcellCell * volume / static_cast<double>(kept)));
+      const double atoms = static_cast<double>(kept);
+      hint =
+          std::max(reach, rgsafemath::cbrt_certified(atomsPerLinkcellCell(atoms) * volume / atoms));
     }
   }
   const double none = 0.0;
@@ -591,7 +608,7 @@ void periodicRows(const molSys::PointCloud<molSys::Point<double>, double> &yClou
   // Some image of any pair lies within half an edge along z, then y, then x.
   // Past half the diagonal of those three every pair is inside, and linkcell
   // would go through all the images out to the cutoff to find that.
-  const double most = 0.5 * std::hypot(box.lx, box.ly, box.lz) * (1.0 + 0x1p-48);
+  const double most = 0.5 * seams::vec3::safeNorm({box.lx, box.ly, box.lz}) * (1.0 + 0x1p-48);
   if (rcutoff > most && std::isfinite(rcutoff) && usable()) {
     everyPair(mask, half, nop, std::max(1, threads), out);
     return;
@@ -678,7 +695,7 @@ bool nneigh::cellListRowsThreaded(
   const CutoffTest test(rcutoff, latticeOf(frame), spanOf(yCloud, frame), yCloud.pts.data());
   int ncell[3];
   for (int k = 0; k < 3; k++) {
-    const double fit = std::min(std::floor(width[k] / test.wide()), kMaxAxisCells);
+    const double fit = std::min(rgsafemath::floor_inline(width[k] / test.wide()), kMaxAxisCells);
     if (!(fit >= 3.0)) {
       return false;
     }
@@ -689,7 +706,7 @@ bool nneigh::cellListRowsThreaded(
   // a place is in no cell and keeps an empty row.
   std::vector<int> cellOf(n, -1);
   const auto wrap = [](double f) {
-    f -= std::floor(f);
+    f -= rgsafemath::floor_inline(f);
     return f >= 1.0 ? 0.0 : f;
   };
   for (std::size_t k = 0; k < n; k++) {
@@ -697,10 +714,8 @@ bool nneigh::cellListRowsThreaded(
     if (!hasPlace(p)) {
       continue;
     }
-    const double fc = (p.z - frame.oz) / frame.lz;
-    const double fb = (p.y - frame.oy - fc * frame.yz) / frame.ly;
-    const double fa = (p.x - frame.ox - fb * frame.xy - fc * frame.xz) / frame.lx;
-    const double f[3] = {wrap(fa), wrap(fb), wrap(fc)};
+    const auto raw = seams::vec3::fractionsOf(frame, p.x, p.y, p.z);
+    const double f[3] = {wrap(raw[0]), wrap(raw[1]), wrap(raw[2])};
     int c[3];
     for (int d = 0; d < 3; d++) {
       c[d] = std::min(ncell[d] - 1, static_cast<int>(f[d] * ncell[d]));
@@ -903,7 +918,7 @@ void searchSlots(const double *cx, const double *cy, const double *cz, const int
                   dzv += ez;
                 }
               }
-              if (test(dxv * dxv + dyv * dyv + dzv * dzv, i, j)) {
+              if (test(seams::vec3::squared(dxv, dyv, dzv), i, j)) {
                 mine.emplace_back(i, j);
               }
             }
@@ -1040,7 +1055,7 @@ bool nneigh::blockWindowRows(
         }
         const double xyz[3] = {p.x, p.y, p.z};
         double f = xyz[axis] / edge;
-        f -= std::floor(f);
+        f -= rgsafemath::floor_inline(f);
         int b = static_cast<int>(f * kBins);
         if (b < 0) {
           b = 0;
@@ -1189,7 +1204,7 @@ bool nneigh::blockWindowRows(
   // one-rank time. Threads of one rank share this loop.
   int nc[3];
   for (int d = 0; d < 3; d++) {
-    const double fit = std::min(std::floor(edge[d] / wide), kMaxAxisCells);
+    const double fit = std::min(rgsafemath::floor_inline(edge[d] / wide), kMaxAxisCells);
     nc[d] = fit >= 1.0 ? static_cast<int>(fit) : 1;
   }
   seams::coarsenUntilFits(nc[0], nc[1], nc[2], 1);
@@ -1605,6 +1620,30 @@ nneigh::neighListPair(
   return nList;
 }
 
+void nneigh::halfPairs(double rcutoff,
+                       const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int typeI,
+                       int typeJ, linkcell::PairCsr &out) {
+  const std::array<int, 2> both{typeI, typeJ};
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, both}, rcutoff));
+  const seams::PinSession placed;
+  seams::prepareCompute();
+  out.offsets.clear();
+  out.cols.clear();
+  if (!hasPeriodicBox(yCloud)) {
+    return;
+  }
+  const std::vector<int> indexToID = indexToIDTable(yCloud);
+  std::vector<int> mask(static_cast<std::size_t>(yCloud.nop));
+  for (std::size_t i = 0; i < mask.size(); ++i) {
+    const int type = yCloud.pts[i].type;
+    mask[i] = (type == typeI || type == typeJ) && indexToID[i] != -1 ? 1 : 0;
+  }
+  if (std::find(mask.begin(), mask.end(), 0) == mask.end()) {
+    mask.clear();
+  }
+  periodicRows(yCloud, rcutoff, true, mask, seams::poolWidth(cutoffWidth()), out);
+}
+
 /**
  * @details Function for building neighbour lists for each
  *  particle of only one type, from linkcell's half CSR rows. This
@@ -1795,7 +1834,7 @@ double fourNeighbourEdge(const molSys::PointCloud<molSys::Point<double>, double>
     return hint;
   }
   const double longest = std::max({cloud.box[0], cloud.box[1], cloud.box[2]});
-  const double bins = std::min(256.0, std::cbrt(0.5 * cloud.nop));
+  const double bins = std::min(256.0, rgsafemath::cbrt_certified(0.5 * cloud.nop));
   const double edge = longest / bins;
   return edge > 0.0 ? std::min(hint, edge) : hint;
 }
@@ -1867,7 +1906,7 @@ void dropRows(const std::vector<char> &without, std::vector<std::vector<int>> &r
   }
 }
 
-bool listsPacked(const std::vector<int> &nom, int n, int k, int i, int j) {
+[[maybe_unused]] bool listsPacked(const std::vector<int> &nom, int n, int k, int i, int j) {
   if (i < 0 || i >= n) {
     return false;
   }
@@ -1881,7 +1920,7 @@ bool listsPacked(const std::vector<int> &nom, int n, int k, int i, int j) {
   return false;
 }
 
-void addUndirectedIDs(
+[[maybe_unused]] void addUndirectedIDs(
     std::vector<std::vector<int>> &out,
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int i,
     int j) {
@@ -1975,53 +2014,44 @@ void fillGraphFromNom(
     return;
   }
 #endif
-  std::vector<int> deg(static_cast<std::size_t>(n), 0);
+  // Whether j lists i back is a coin toss, so the accepted edges are packed
+  // without a branch, and both passes over them read one list.
+  const auto rows = static_cast<std::size_t>(n);
+  const auto width = static_cast<std::size_t>(std::max(k, 0));
+  const auto edge = std::make_unique_for_overwrite<int[]>(2 * rows * width);
+  const auto degree = std::make_unique<int[]>(rows);
+  std::size_t edges = 0;
   for (int i = 0; i < n; i++) {
-    for (int t = 0; t < k; t++) {
-      const int j =
-          nom[static_cast<std::size_t>(i) * static_cast<std::size_t>(k) +
-              static_cast<std::size_t>(t)];
-      if (j < 0 || j >= n || j == i) {
-        continue;
+    const int *mine = nom.data() + static_cast<std::size_t>(i) * width;
+    for (std::size_t t = 0; t < width; t++) {
+      const int j = mine[t];
+      const bool named = j >= 0 && j < n && j != i;
+      const int *theirs = nom.data() + static_cast<std::size_t>(named ? j : i) * width;
+      bool listed = false;
+      for (std::size_t u = 0; u < width; u++) {
+        listed |= theirs[u] == i;
       }
-      const bool listed = listsPacked(nom, n, k, j, i);
-      if (mutual) {
-        if (i < j && listed) {
-          deg[static_cast<std::size_t>(i)]++;
-          deg[static_cast<std::size_t>(j)]++;
-        }
-      } else if (i < j || !listed) {
-        deg[static_cast<std::size_t>(i)]++;
-        deg[static_cast<std::size_t>(j)]++;
-      }
+      const bool taken = named & (mutual ? (i < j) & listed : (i < j) | !listed);
+      edge[2 * edges] = i;
+      edge[2 * edges + 1] = j;
+      edges += taken;
     }
   }
-  out.assign(static_cast<std::size_t>(n), {});
-  for (int i = 0; i < n; i++) {
-    out[static_cast<std::size_t>(i)].reserve(
-        static_cast<std::size_t>(1 + deg[static_cast<std::size_t>(i)]));
-    out[static_cast<std::size_t>(i)].push_back(
-        yCloud.pts[static_cast<std::size_t>(i)].atomID);
+  for (std::size_t e = 0; e < 2 * edges; e++) {
+    ++degree[static_cast<std::size_t>(edge[e])];
   }
-  for (int i = 0; i < n; i++) {
-    for (int t = 0; t < k; t++) {
-      const int j =
-          nom[static_cast<std::size_t>(i) * static_cast<std::size_t>(k) +
-              static_cast<std::size_t>(t)];
-      if (j < 0 || j >= n || j == i) {
-        continue;
-      }
-      const bool listed = listsPacked(nom, n, k, j, i);
-      if (mutual) {
-        if (i < j && listed) {
-          addUndirectedIDs(out, yCloud, i, j);
-        }
-      } else if (i < j) {
-        addUndirectedIDs(out, yCloud, i, j);
-      } else if (!listed) {
-        addUndirectedIDs(out, yCloud, i, j);
-      }
-    }
+  const auto id = std::make_unique_for_overwrite<int[]>(rows);
+  out.assign(rows, {});
+  for (std::size_t i = 0; i < rows; i++) {
+    id[i] = yCloud.pts[i].atomID;
+    out[i].reserve(1 + static_cast<std::size_t>(degree[i]));
+    out[i].push_back(id[i]);
+  }
+  for (std::size_t e = 0; e < edges; e++) {
+    const auto i = static_cast<std::size_t>(edge[2 * e]);
+    const auto j = static_cast<std::size_t>(edge[2 * e + 1]);
+    out[i].push_back(id[j]);
+    out[j].push_back(id[i]);
   }
 }
 
@@ -2348,7 +2378,9 @@ std::vector<std::tuple<int, int, double>> nneigh::nearestUnlike(
     return out;
   }
 
-  const gen::FracBox frame = gen::makeFracBox(yCloud);
+  const gen::ImageRow images(yCloud);
+  const gen::FracBox &frame = images.box();
+  const std::vector<double> xyz = gen::ImageRow::pack(yCloud, jIdx);
   std::vector<int> iIdx;
   iIdx.reserve(static_cast<std::size_t>(yCloud.nop));
   for (int i = 0; i < yCloud.nop; i++) {
@@ -2359,14 +2391,6 @@ std::vector<std::tuple<int, int, double>> nneigh::nearestUnlike(
   out.resize(iIdx.size());
   const int nI = static_cast<int>(iIdx.size());
   const std::size_t nJ = jIdx.size();
-  double span = 0.0;
-  for (const auto &p : yCloud.pts) {
-    span = std::max(span, std::max(std::fabs(p.x), std::max(std::fabs(p.y), std::fabs(p.z))));
-  }
-  // An uncertified wrap can sit inside the Smith ball and still be the
-  // wrong image. Every pair then takes the reducer, not the fractional
-  // distance.
-  const bool trustPlain = frame.ok && gen::plainWrapCertifies(frame, span);
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel if (nI >= 256)
@@ -2381,50 +2405,32 @@ std::vector<std::tuple<int, int, double>> nneigh::nearestUnlike(
       errors.run([&] {
         const int i = iIdx[static_cast<std::size_t>(t)];
         const auto &pi = yCloud.pts[static_cast<std::size_t>(i)];
-        for (std::size_t k = 0; k < nJ; k++) {
-          const int j = jIdx[k];
-          const auto &pj = yCloud.pts[static_cast<std::size_t>(j)];
-          if (frame.ok && trustPlain) {
-            row[k] = gen::fracDistSq(frame, pi.x, pi.y, pi.z, pj.x, pj.y, pj.z);
-          } else if (frame.ok) {
-            const auto dr = gen::exactDelta(frame, pi.x, pi.y, pi.z, pj.x, pj.y, pj.z);
-            row[k] = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
-          } else {
-            row[k] = gen::periodicDistSq(frame, yCloud, i, j);
+        const double at[3] = {pi.x, pi.y, pi.z};
+        if (!images.squared(at, xyz.data(), nJ, row.data(), 0.0)) {
+          for (std::size_t k = 0; k < nJ; k++) {
+            row[k] = gen::periodicDistSq(frame, yCloud, i, jIdx[k]);
           }
         }
         int bestJ = -1;
-        double bestD2 = std::numeric_limits<double>::infinity();
-        for (std::size_t k = 0; k < nJ; k++) {
-          if (jIdx[k] != i && row[k] < bestD2) {
-            bestD2 = row[k];
-            bestJ = jIdx[k];
-          }
-        }
-        // Past the Smith ball the fractional image is not the shortest.
-        // Recompute those pairs. An uncertified cell already used exactDelta.
-        if (bestJ >= 0 && trustPlain && !gen::smithInside(frame, bestD2)) {
+        double bestD2 = 0.0;
+        const auto scan = [&] {
           bestJ = -1;
           bestD2 = std::numeric_limits<double>::infinity();
           for (std::size_t k = 0; k < nJ; k++) {
-            const int j = jIdx[k];
-            if (j == i) {
-              continue;
-            }
-            double d2 = row[k];
-            if (!gen::smithInside(frame, d2)) {
-              const auto &pj = yCloud.pts[static_cast<std::size_t>(j)];
-              const auto dr = gen::exactDelta(frame, pi.x, pi.y, pi.z, pj.x, pj.y, pj.z);
-              d2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
-            }
-            if (d2 < bestD2) {
-              bestD2 = d2;
-              bestJ = j;
+            if (jIdx[k] != i && row[k] < bestD2) {
+              bestD2 = row[k];
+              bestJ = jIdx[k];
             }
           }
+        };
+        scan();
+        // Past the Smith ball the fractional image is not the shortest.
+        if (bestJ >= 0 && frame.triclinic && !gen::smithInside(frame, bestD2)) {
+          images.tighten(at, xyz.data(), nJ, row.data());
+          scan();
         }
         if (bestJ >= 0) {
-          out[static_cast<std::size_t>(t)] = {i, bestJ, std::sqrt(bestD2)};
+          out[static_cast<std::size_t>(t)] = {i, bestJ, rgsafemath::sqrt_inline(bestD2)};
         } else {
           out[static_cast<std::size_t>(t)] = {-1, -1, 0.0};
         }
@@ -2487,28 +2493,28 @@ std::pair<double, double> nneigh::shellSeparation(
   double maxKth = 0.0;
   double minNext = 0.0;
   bool haveNext = false;
-  const gen::FracBox frame = gen::makeFracBox(yCloud);
-  double span = 0.0;
-  for (const auto &p : yCloud.pts) {
-    span = std::max(span, std::max(std::fabs(p.x), std::max(std::fabs(p.y), std::fabs(p.z))));
-  }
-  const bool trustPlain = frame.ok && gen::plainWrapCertifies(frame, span);
-  std::vector<double> dists;
+  std::vector<int> sites;
   for (int i = 0; i < yCloud.nop; i++) {
-    if (yCloud.pts[static_cast<std::size_t>(i)].type != typeI) {
-      continue;
+    if (yCloud.pts[static_cast<std::size_t>(i)].type == typeI) {
+      sites.push_back(i);
     }
-    const auto &pi = yCloud.pts[static_cast<std::size_t>(i)];
-    dists.clear();
-    for (int j = 0; j < yCloud.nop; j++) {
-      if (j == i || yCloud.pts[static_cast<std::size_t>(j)].type != typeI) {
-        continue;
+  }
+  const gen::ImageRow images(yCloud);
+  const std::vector<double> xyz = gen::ImageRow::pack(yCloud, sites);
+  std::vector<double> row(sites.size());
+  std::vector<double> dists;
+  for (std::size_t s = 0; s < sites.size(); s++) {
+    const double *at = &xyz[3 * s];
+    if (!images.squared(at, xyz.data(), row.size(), row.data(), 0.0)) {
+      for (std::size_t t = 0; t < row.size(); t++) {
+        row[t] = gen::periodicDistSq(images.box(), yCloud, sites[s], sites[t]);
       }
-      const auto &pj = yCloud.pts[static_cast<std::size_t>(j)];
-      dists.push_back(frame.ok ? gen::fracDistSq(frame, pi.x, pi.y, pi.z, pj.x,
-                                                 pj.y, pj.z)
-                               : gen::periodicDistSq(frame, yCloud, i, j));
     }
+    const auto others = [&] {
+      dists.assign(row.begin(), row.end());
+      dists.erase(dists.begin() + static_cast<std::ptrdiff_t>(s));
+    };
+    others();
     // A site with fewer than k others has no k-th neighbour, so no cutoff
     // reproduces its k-nearest row. The certificate fails rather than
     // skipping that site.
@@ -2520,23 +2526,18 @@ std::pair<double, double> nneigh::shellSeparation(
     // below; there is no (k+1)-th distance to bound it from above.
     const int want = nOther < k + 1 ? k : k + 1;
     std::partial_sort(dists.begin(), dists.begin() + want, dists.end());
-    if (frame.ok &&
-        (!trustPlain || !gen::smithInside(frame, dists[static_cast<std::size_t>(want - 1)]))) {
-      dists.clear();
-      for (int j = 0; j < yCloud.nop; j++) {
-        if (j == i || yCloud.pts[static_cast<std::size_t>(j)].type != typeI) {
-          continue;
-        }
-        dists.push_back(gen::periodicDistSq(frame, yCloud, i, j));
-      }
+    if (images.box().ok && images.box().triclinic &&
+        !gen::smithInside(images.box(), dists[static_cast<std::size_t>(want - 1)])) {
+      images.tighten(at, xyz.data(), row.size(), row.data());
+      others();
       std::partial_sort(dists.begin(), dists.begin() + want, dists.end());
     }
     if (want == k) {
-      maxKth = std::max(maxKth, std::sqrt(dists[static_cast<std::size_t>(k - 1)]));
+      maxKth = std::max(maxKth, rgsafemath::sqrt_inline(dists[static_cast<std::size_t>(k - 1)]));
       continue;
     }
-    maxKth = std::max(maxKth, std::sqrt(dists[static_cast<std::size_t>(k - 1)]));
-    const double next = std::sqrt(dists[static_cast<std::size_t>(k)]);
+    maxKth = std::max(maxKth, rgsafemath::sqrt_inline(dists[static_cast<std::size_t>(k - 1)]));
+    const double next = rgsafemath::sqrt_inline(dists[static_cast<std::size_t>(k)]);
     minNext = haveNext ? std::min(minNext, next) : next;
     haveNext = true;
   }
