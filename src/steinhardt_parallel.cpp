@@ -12,6 +12,7 @@
 
 #include <bop.hpp>
 #include <domain.hpp>
+#include <delta_row.hpp>
 #include <generic.hpp>
 #include <harmonic_arithmetic.hpp>
 #include <index_cast.hpp>
@@ -23,6 +24,7 @@
 #include <team_run.hpp>
 #include <team_sizes.hpp>
 #include <thread_team.hpp>
+#include <vec3.hpp>
 #include <wigner_wl.hpp>
 #include <ylm_batch.hpp>
 
@@ -102,8 +104,6 @@ NeighbourCSR flatten(const molSys::PointCloud<molSys::Point<double>, double> &yC
   };
   const int nRows = std::min(g.nop, static_cast<int>(nList.size()));
 
-  // A row keeps the same neighbours in both passes and writes only its own
-  // run of cols and dr, so the rows are independent.
   // nvc++ -mp=gpu SIGSEGVs host parallel-fors in libnvomp.
   // The thread test is outside the pragma. An `if` clause on the pragma
   // is read again by each worker, which races with the master's stack.
@@ -112,78 +112,92 @@ NeighbourCSR flatten(const molSys::PointCloud<molSys::Point<double>, double> &yC
 #else
   const bool useThreads = false;
 #endif
-  auto countRow = [&](int i) {
-    int kept = 0;
-    std::vector<int> seen;
-    seen.reserve(8);
-    for (size_t j = 1; j < nList[static_cast<size_t>(i)].size(); j++) {
-      const int jidx = indexOf(nList[static_cast<size_t>(i)][j]);
-      if (jidx < 0) {
-        continue;
-      }
-      if (std::find(seen.begin(), seen.end(), jidx) != seen.end()) {
-        continue;
-      }
-      seen.push_back(jidx);
-      kept++;
-    }
-    g.offsets[static_cast<size_t>(i) + 1] = kept;
-  };
+  const auto forBlocks = [&](int count, const auto &body) {
+    constexpr int kBlock = 64;
+    const int blocks = (count + kBlock - 1) / kBlock;
+    const auto run = [&](int block) {
+      body(block * kBlock, std::min(count, (block + 1) * kBlock));
+    };
 #if defined(SEAMS_HAS_OPENMP) && !defined(SEAMS_HAS_OFFLOAD)
-  if (useThreads) {
-    seams::RegionErrors errors;
+    if (useThreads) {
+      seams::RegionErrors errors;
 #pragma omp parallel for schedule(static)
-    for (int i = 0; i < nRows; i++) {
-      errors.run([&] { countRow(i); });
+      for (int block = 0; block < blocks; block++) {
+        errors.run([&] { run(block); });
+      }
+      errors.rethrow();
+      return;
     }
-    errors.rethrow();
-  } else
 #endif
+    for (int block = 0; block < blocks; block++) {
+      run(block);
+    }
+  };
+
+  // Each row first gets room for every entry it lists. An entry that is
+  // unknown or repeated leaves a gap, and the rows then close up.
   for (int i = 0; i < nRows; i++) {
-    countRow(i);
+    const auto listed = nList[static_cast<size_t>(i)].size();
+    g.offsets[static_cast<size_t>(i) + 1] =
+        g.offsets[static_cast<size_t>(i)] + (listed > 1 ? static_cast<int>(listed) - 1 : 0);
   }
-  std::partial_sum(g.offsets.begin(), g.offsets.end(), g.offsets.begin());
-  const int nnz = g.offsets[static_cast<size_t>(g.nop)];
+  std::fill(g.offsets.begin() + nRows + 1, g.offsets.end(), g.offsets[static_cast<size_t>(nRows)]);
+  g.cols.resize(static_cast<size_t>(g.offsets[static_cast<size_t>(g.nop)]));
+  std::vector<int> kept(static_cast<size_t>(nRows), 0);
+  forBlocks(nRows, [&](int begin, int end) {
+    for (int i = begin; i < end; i++) {
+      const auto &row = nList[static_cast<size_t>(i)];
+      int *const first = g.cols.data() + g.offsets[static_cast<size_t>(i)];
+      int *last = first;
+      for (size_t j = 1; j < row.size(); j++) {
+        const int jidx = indexOf(row[j]);
+        if (jidx >= 0 && std::find(first, last, jidx) == last) {
+          *last++ = jidx;
+        }
+      }
+      kept[static_cast<size_t>(i)] = static_cast<int>(last - first);
+    }
+  });
+  int nnz = 0;
+  for (int i = 0; i < nRows; i++) {
+    const int from = g.offsets[static_cast<size_t>(i)];
+    const int count = kept[static_cast<size_t>(i)];
+    if (from != nnz) {
+      std::copy_n(g.cols.begin() + from, count, g.cols.begin() + nnz);
+    }
+    g.offsets[static_cast<size_t>(i)] = nnz;
+    nnz += count;
+  }
+  std::fill(g.offsets.begin() + nRows, g.offsets.end(), nnz);
   g.cols.resize(static_cast<size_t>(nnz));
   g.dr.resize(static_cast<size_t>(nnz) * 3);
 
-  const gen::FracBox frame = gen::makeFracBox(yCloud);
-  auto fillRow = [&](int i) {
-    int k = g.offsets[static_cast<size_t>(i)];
-    std::vector<int> seen;
-    seen.reserve(8);
-    for (size_t j = 1; j < nList[static_cast<size_t>(i)].size(); j++) {
-      const int jidx = indexOf(nList[static_cast<size_t>(i)][j]);
-      if (jidx < 0) {
-        continue;
+  const gen::DeltaRow wraps(gen::makeFracBox(yCloud), gen::coordinateSpan(yCloud));
+  forBlocks(nRows, [&](int begin, int end) {
+    const auto first = static_cast<size_t>(g.offsets[static_cast<size_t>(begin)]);
+    const auto count = static_cast<size_t>(g.offsets[static_cast<size_t>(end)]) - first;
+    thread_local std::vector<double> work;
+    work.resize(7 * count);
+    double *const back = work.data();
+    double *const d = back + 3 * count;
+    for (int i = begin; i < end; i++) {
+      const auto &pi = yCloud.pts[static_cast<size_t>(i)];
+      for (auto k = static_cast<size_t>(g.offsets[static_cast<size_t>(i)]);
+           k < static_cast<size_t>(g.offsets[static_cast<size_t>(i) + 1]); k++) {
+        const auto &pj = yCloud.pts[static_cast<size_t>(g.cols[k])];
+        back[k - first] = pj.x - pi.x;
+        back[k - first + count] = pj.y - pi.y;
+        back[k - first + 2 * count] = pj.z - pi.z;
       }
-      if (std::find(seen.begin(), seen.end(), jidx) != seen.end()) {
-        continue;
+    }
+    wraps(0.0, 0.0, 0.0, back, back + count, back + 2 * count, count, d, d + count, d + 2 * count,
+          d + 3 * count);
+    for (size_t k = 0; k < count; k++) {
+      for (size_t c = 0; c < 3; c++) {
+        g.dr[3 * (first + k) + c] = d[c * count + k];
       }
-      seen.push_back(jidx);
-      const auto &pj = yCloud.pts[static_cast<size_t>(jidx)];
-      const auto d = gen::relDistFromPoint(frame, yCloud, i, pj.x, pj.y, pj.z);
-      g.cols[static_cast<size_t>(k)] = jidx;
-      g.dr[3 * static_cast<size_t>(k)] = d[0];
-      g.dr[3 * static_cast<size_t>(k) + 1] = d[1];
-      g.dr[3 * static_cast<size_t>(k) + 2] = d[2];
-      k++;
     }
-  };
-#if defined(SEAMS_HAS_OPENMP) && !defined(SEAMS_HAS_OFFLOAD)
-  if (useThreads) {
-    const int rowCount = nRows;
-    seams::RegionErrors errors;
-#pragma omp parallel for schedule(static) firstprivate(rowCount)
-    for (int i = 0; i < rowCount; i++) {
-      errors.run([&] { fillRow(i); });
-    }
-    errors.rethrow();
-  } else
-#endif
-  for (int i = 0; i < nRows; i++) {
-    fillRow(i);
-  }
+  });
   return g;
 }
 
@@ -194,110 +208,17 @@ void atomRange(int n, int rank, int nranks, int &begin, int &end) {
   end = begin + base + (rank < rem ? 1 : 0);
 }
 
-
-static const int kInvPow[13] = {0,1,1,2,2,3,3,4,4,5,5,6,6};
-static const int kOdd[13] = {0,1,0,1,0,1,0,1,0,1,0,1,0};
-inline double poly12(int m, double u) {
-  switch (m) {
-  case 0: return (((((((((((((676039.0/1024.0))*u + (-969969.0/512.0)))*u + (2078505.0/1024.0)))*u + (-255255.0/256.0)))*u + (225225.0/1024.0)))*u + (-9009.0/512.0)))*u + (231.0/1024.0));
-  case 1: return (((((((((((-2028117.0/256.0))*u + (4849845.0/256.0)))*u + (-2078505.0/128.0)))*u + (765765.0/128.0)))*u + (-225225.0/256.0)))*u + (9009.0/256.0));
-  case 2: return (((((((((((22309287.0/256.0))*u + (-43648605.0/256.0)))*u + (14549535.0/128.0)))*u + (-3828825.0/128.0)))*u + (675675.0/256.0)))*u + (-9009.0/256.0));
-  case 3: return (((((((((-111546435.0/128.0))*u + (43648605.0/32.0)))*u + (-43648605.0/64.0)))*u + (3828825.0/32.0)))*u + (-675675.0/128.0));
-  case 4: return (((((((((1003917915.0/128.0))*u + (-305540235.0/32.0)))*u + (218243025.0/64.0)))*u + (-11486475.0/32.0)))*u + (675675.0/128.0));
-  case 5: return (((((((-1003917915.0/16.0))*u + (916620705.0/16.0)))*u + (-218243025.0/16.0)))*u + (11486475.0/16.0));
-  case 6: return (((((((7027425405.0/16.0))*u + (-4583103525.0/16.0)))*u + (654729075.0/16.0)))*u + (-11486475.0/16.0));
-  case 7: return (((((-21082276215.0/8.0))*u + (4583103525.0/4.0)))*u + (-654729075.0/8.0));
-  case 8: return (((((105411381075.0/8.0))*u + (-13749310575.0/4.0)))*u + (654729075.0/8.0));
-  case 9: return (((-105411381075.0/2.0))*u + (13749310575.0/2.0));
-  case 10: return (((316234143225.0/2.0))*u + (-13749310575.0/2.0));
-  case 11: return (-316234143225.0/1.0);
-  case 12: return (316234143225.0/1.0);
-  }
-  return 0;
-}
-static const double N12[13] = {
-0x1.6914d24534248p+0,
-0x1.ce8de68045152p-4,
-0x1.2a30831ccebacp-7,
-0x1.858d9a150a366p-11,
-0x1.03b3bc0e06ceep-14,
-0x1.644eee6c0a626p-18,
-0x1.fbe126adfea51p-22,
-0x1.7c89c672387b3p-25,
-0x1.306e385b6062ap-28,
-0x1.09ba907bc0717p-31,
-0x1.05abee0d89849p-34,
-0x1.34a6a6c0c27bfp-37,
-0x1.f80662a8c8b52p-40
-};
-
-
-
-// l = 12 solid harmonic. q_m(z^2/r^2) / r^{12-m} times (y + i x)^m is the
-// same Condon-Shortley Y_12,m as the associated-Legendre form, with
-// phi = atan2(x, y). Even degree: one reciprocal of r^2, no square root.
-void ylm12Cartesian(double x, double y, double z, double *out) {
-  constexpr int orderL = 12;
-  const double r2 = x * x + y * y + z * z;
-  for (int k = 0; k < 50; ++k) {
-    out[k] = 0.0;
-  }
-  if (!(r2 > 0.0)) {
+void qlmAddBond12(double dx, double dy, double dz, double *row, int &nUsed) {
+  if (seams::vec3::squared(dx, dy, dz) == 0.0) {
     return;
   }
-  const double u = (z * z) / r2;
-  const double invR2 = 1.0 / r2;
-  double invPow = 1.0;
-  int cur = 0;
-  double pr = 1.0;
-  double pi = 0.0;
-  for (int m = 0; m <= orderL; ++m) {
-    const int need = kInvPow[m];
-    while (cur < need) {
-      invPow *= invR2;
-      ++cur;
-    }
-    double amp = N12[m] * poly12(m, u) * invPow;
-    if (kOdd[m]) {
-      amp *= z;
-    }
-    const int ineg = orderL - m;
-    const int ipos = orderL + m;
-    out[2 * ineg] = amp * pr;
-    out[2 * ineg + 1] = -amp * pi;
-    const double sign = (m & 1) ? -1.0 : 1.0;
-    out[2 * ipos] = sign * amp * pr;
-    out[2 * ipos + 1] = sign * amp * pi;
-    const double npr = pr * y - pi * x;
-    const double npi = pr * x + pi * y;
-    pr = npr;
-    pi = npi;
-  }
-}
-
-
-void qlmAddBond12(double dx, double dy, double dz, double *qlmInterleaved,
-                  int row, int &nUsed) {
-  const double r2 = dx * dx + dy * dy + dz * dz;
-  if (r2 == 0.0) {
-    return;
-  }
-  double ylm[50];
-  ylm12Cartesian(dx, dy, dz, ylm);
-  constexpr int nComp = 25;
-  for (int m = 0; m < nComp; m++) {
-    qlmInterleaved[2 * (row + m)] += ylm[2 * m];
-    qlmInterleaved[2 * (row + m) + 1] += ylm[2 * m + 1];
-  }
+  seams::ylm::ylm12AddBonds(&dx, &dy, &dz, 1, row);
   nUsed++;
 }
 
 void runPass1Host12(const NeighbourCSR &g, int begin, int end,
                     std::vector<double> &qlm) {
   constexpr int nComp = 25;
-#ifdef SEAMS_YLM_AVX512
-  const bool wide = seams::ylm::avx512Kernels();
-#endif
 #ifdef SEAMS_HAS_OPENMP
   const bool useThreads = teamRuns();
 #pragma omp parallel for schedule(static) if (useThreads)
@@ -311,19 +232,12 @@ void runPass1Host12(const NeighbourCSR &g, int begin, int end,
     const int j0 = g.offsets[static_cast<size_t>(i)];
     const int j1 = g.offsets[static_cast<size_t>(i) + 1];
     int nUsed = 0;
-#ifdef SEAMS_YLM_AVX512
-    // The eight-bond kernel is AVX-512. A CPU without it, or a valgrind
-    // that cannot decode it, takes the one-bond loop.
-    if (wide) {
     double xs[8];
     double ys[8];
     double zs[8];
     int filled = 0;
     double *rowQ = qlm.data() + static_cast<std::size_t>(2 * row);
     auto flush = [&]() {
-      if (filled == 0) {
-        return;
-      }
       seams::ylm::ylm12AddBonds(xs, ys, zs, filled, rowQ);
       filled = 0;
     };
@@ -331,7 +245,7 @@ void runPass1Host12(const NeighbourCSR &g, int begin, int end,
       const double dx = g.dr[static_cast<size_t>(3 * p)];
       const double dy = g.dr[static_cast<size_t>(3 * p + 1)];
       const double dz = g.dr[static_cast<size_t>(3 * p + 2)];
-      if (dx * dx + dy * dy + dz * dz == 0.0) {
+      if (seams::vec3::squared(dx, dy, dz) == 0.0) {
         continue;
       }
       xs[filled] = dx;
@@ -344,16 +258,6 @@ void runPass1Host12(const NeighbourCSR &g, int begin, int end,
       }
     }
     flush();
-    } else
-#endif
-    {
-      for (int p = j0; p < j1; p++) {
-        qlmAddBond12(g.dr[static_cast<size_t>(3 * p)],
-                     g.dr[static_cast<size_t>(3 * p + 1)],
-                     g.dr[static_cast<size_t>(3 * p + 2)], qlm.data(), row,
-                     nUsed);
-      }
-    }
     if (nUsed == 0) {
       continue;
     }
@@ -382,11 +286,11 @@ bool runPass1Sphericart(const NeighbourCSR &g, int orderL, int begin, int end,
       const double dx = g.dr[static_cast<size_t>(3 * p)];
       const double dy = g.dr[static_cast<size_t>(3 * p + 1)];
       const double dz = g.dr[static_cast<size_t>(3 * p + 2)];
-      const double r2 = dx * dx + dy * dy + dz * dz;
+      const double r2 = seams::vec3::squared(dx, dy, dz);
       if (r2 == 0.0) {
         continue;
       }
-      const double inv = 1.0 / std::sqrt(r2);
+      const double inv = 1.0 / rgsafemath::sqrt_inline(r2);
       cart[static_cast<size_t>(3 * b)] = dx * inv;
       cart[static_cast<size_t>(3 * b + 1)] = dy * inv;
       cart[static_cast<size_t>(3 * b + 2)] = dz * inv;
@@ -415,14 +319,13 @@ void qlmOneAtomReduced(int iatom, int orderL, const double *dr, const int *offse
   const int nComp = 2 * orderL + 1;
   const int width = 2 * nComp;
   const int begin = offsets[iatom], end = offsets[iatom + 1];
-#ifdef SEAMS_YLM_AVX512
-  if (orderL == 12 && math.sum == seams::product::Reduction::Pairwise &&
-      end - begin <= 8 && seams::ylm::avx512Kernels()) {
+  if (orderL == 12 && math.sum == seams::product::Reduction::Pairwise && end - begin <= 8) {
     double xs[8], ys[8], zs[8];
     int count = 0;
     for (int p = begin; p < end; ++p) {
       const double x = dr[3 * p], y = dr[3 * p + 1], z = dr[3 * p + 2];
-      if (x * x + y * y + z * z == 0.0) continue;
+      if (seams::vec3::squared(x, y, z) == 0.0)
+        continue;
       xs[count] = x;
       ys[count] = y;
       zs[count++] = z;
@@ -436,7 +339,6 @@ void qlmOneAtomReduced(int iatom, int orderL, const double *dr, const int *offse
     }
     return;
   }
-#endif
   const auto size = static_cast<std::size_t>(end - begin) * static_cast<std::size_t>(width);
   double local[16 * 50];
   std::unique_ptr<double[]> overflow;
@@ -447,7 +349,7 @@ void qlmOneAtomReduced(int iatom, int orderL, const double *dr, const int *offse
     double *dst = rows + static_cast<std::ptrdiff_t>(count) * width;
     std::fill_n(dst, width, 0.0);
     if (orderL == 12) {
-      qlmAddBond12(dr[3 * p], dr[3 * p + 1], dr[3 * p + 2], dst, 0, count);
+      qlmAddBond12(dr[3 * p], dr[3 * p + 1], dr[3 * p + 2], dst, count);
     } else {
       seams::steinhardt::qlmAddBond(orderL, dr[3 * p], dr[3 * p + 1], dr[3 * p + 2],
                                     dst, 0, nComp, count);
@@ -492,7 +394,7 @@ void qlmOneAtomBatch(int iatom, int orderL, const double *dr, const int *offsets
     const double dx = dr[3 * p];
     const double dy = dr[3 * p + 1];
     const double dz = dr[3 * p + 2];
-    if (dx * dx + dy * dy + dz * dz == 0.0) {
+    if (seams::vec3::squared(dx, dy, dz) == 0.0) {
       continue;
     }
     xs[filled] = dx;
@@ -568,9 +470,9 @@ void runPass2Host(const NeighbourCSR &g, int orderL, int begin, int end,
     for (int m = 0; m < nComp; m++) {
       const double re = qlm[static_cast<size_t>(2 * (row + m))];
       const double im = qlm[static_cast<size_t>(2 * (row + m) + 1)];
-      sumLocal += re * re + im * im;
+      sumLocal += rgsafemath::geometry::squared2(re, im);
     }
-    ql[static_cast<size_t>(i)] = std::sqrt(prefactor * sumLocal);
+    ql[static_cast<size_t>(i)] = rgsafemath::sqrt_inline(prefactor * sumLocal);
     const int j0 = g.offsets[static_cast<size_t>(i)];
     const int j1 = g.offsets[static_cast<size_t>(i) + 1];
     if (j0 == j1) {
@@ -599,9 +501,9 @@ void runPass2Host(const NeighbourCSR &g, int orderL, int begin, int end,
     for (int m = 0; m < nComp; m++) {
       const double re = barRe[m] * inv;
       const double im = barIm[m] * inv;
-      sumBar += re * re + im * im;
+      sumBar += rgsafemath::geometry::squared2(re, im);
     }
-    qlBar[static_cast<size_t>(i)] = std::sqrt(prefactor * sumBar);
+    qlBar[static_cast<size_t>(i)] = rgsafemath::sqrt_inline(prefactor * sumBar);
   }
 }
 
@@ -633,7 +535,7 @@ void runPass2(const NeighbourCSR &g, int orderL, int begin, int end,
         return;
       }
       const auto *row = qlm.data() + static_cast<std::ptrdiff_t>(i) * width;
-      ql[static_cast<std::size_t>(i)] = std::sqrt(prefactor * math.power(row, width));
+      ql[static_cast<std::size_t>(i)] = rgsafemath::sqrt_inline(prefactor * math.power(row, width));
       const int j0 = g.offsets[static_cast<size_t>(i)];
       const int j1 = g.offsets[static_cast<size_t>(i) + 1];
       if (j0 == j1) {
@@ -642,7 +544,8 @@ void runPass2(const NeighbourCSR &g, int orderL, int begin, int end,
       }
       double bar[50];
       math.neighbourMean(bar, width, qlm.data(), i, g.cols.data(), j0, j1);
-      qlBar[static_cast<std::size_t>(i)] = std::sqrt(prefactor * math.power(bar, width));
+      qlBar[static_cast<std::size_t>(i)] =
+          rgsafemath::sqrt_inline(prefactor * math.power(bar, width));
     });
   }
   errors.rethrow();
@@ -922,7 +825,8 @@ void localQlOnly(const NeighbourCSR &g, int orderL, const std::vector<double> &q
   for (int i = 0; i < g.nop; ++i) {
     errors.run([&] {
       const auto *row = qlm.data() + static_cast<std::ptrdiff_t>(i) * 2 * nComp;
-      ql[static_cast<std::size_t>(i)] = std::sqrt(prefactor * math.complexPower(row, 2 * nComp));
+      ql[static_cast<std::size_t>(i)] =
+          rgsafemath::sqrt_inline(prefactor * math.complexPower(row, 2 * nComp));
     });
   }
   errors.rethrow();
@@ -933,16 +837,11 @@ void localQlOnly(const NeighbourCSR &g, int orderL, const std::vector<double> &q
 // the same order as a full -l..l row.
 double rowPower(const double *row, int nComplex, bool mirror) {
   if (!mirror) {
-    double sum = 0.0;
-    const int n = nComplex * 2;
-    for (int c = 0; c < n; ++c) {
-      sum += row[c] * row[c];
-    }
-    return sum;
+    return rgsafemath::dot_plain(row, row, 2 * static_cast<std::size_t>(nComplex));
   }
   double mag[8];
   for (int s = 0; s < nComplex; ++s) {
-    mag[s] = row[2 * s] * row[2 * s] + row[2 * s + 1] * row[2 * s + 1];
+    mag[s] = rgsafemath::geometry::squared2(row[2 * s], row[2 * s + 1]);
   }
   double sum = 0.0;
   for (int s = 0; s < nComplex; ++s) {
@@ -1096,14 +995,12 @@ SteinhardtQl cutoffSolid(
     } else if (tilt) {
       // Reduced coordinates. Solve the upper-triangular system before wrapping
       // so integer image shifts in y and z cancel the tilt coupling terms.
-      double sz = (p.z - frac.oz) / frac.lz;
-      double sy = (p.y - frac.oy - frac.yz * sz) / frac.ly;
-      double sx = (p.x - frac.ox - frac.xy * sy - frac.xz * sz) / frac.lx;
-      sz -= std::floor(sz);
+      auto [sx, sy, sz] = seams::vec3::fractionsOf(frac, p.x, p.y, p.z);
+      sz -= rgsafemath::floor_inline(sz);
       if (!(sz < 1.0)) sz = 0.0;
-      sy -= std::floor(sy);
+      sy -= rgsafemath::floor_inline(sy);
       if (!(sy < 1.0)) sy = 0.0;
-      sx -= std::floor(sx);
+      sx -= rgsafemath::floor_inline(sx);
       if (!(sx < 1.0)) sx = 0.0;
       scratch.xyz[static_cast<std::size_t>(3 * i)] = sx * frac.lx;
       scratch.xyz[static_cast<std::size_t>(3 * i) + 1] = sy * frac.ly;
@@ -1111,7 +1008,7 @@ SteinhardtQl cutoffSolid(
     } else {
       auto wrap = [](double v, double origin, double L) {
         double t = (v - origin) / L;
-        t -= std::floor(t);
+        t -= rgsafemath::floor_inline(t);
         if (!(t < 1.0)) {
           t = 0.0;
         }
@@ -1151,8 +1048,7 @@ SteinhardtQl cutoffSolid(
     if (!trustFold) {
       const auto wrapped = gen::mic::fractionalWrap(
           frac.lx, frac.ly, frac.lz, frac.xy, frac.xz, frac.yz, raw);
-      const double r2 =
-          wrapped[0] * wrapped[0] + wrapped[1] * wrapped[1] + wrapped[2] * wrapped[2];
+      const double r2 = seams::vec3::squared(wrapped);
       if (checkSmith && !gen::smithInside(frac, r2)) {
         const auto euc = gen::refineEuclidean(
             frac.lx, frac.ly, frac.lz, frac.xy, frac.xz, frac.yz, raw, wrapped);
@@ -1169,20 +1065,21 @@ SteinhardtQl cutoffSolid(
     double dX = raw[0];
     double dY = raw[1];
     double dZ = raw[2];
-    dX -= frac.lx * std::round(dX / frac.lx);
-    dY -= frac.ly * std::round(dY / frac.ly);
-    dZ -= frac.lz * std::round(dZ / frac.lz);
-    dx = dX + axy * dY + axz * dZ;
-    dy = dY + ayz * dZ;
-    dz = dZ;
+    dX -= rgsafemath::rounded_inline(frac.lx * rgsafemath::round_inline(dX / frac.lx));
+    dY -= rgsafemath::rounded_inline(frac.ly * rgsafemath::round_inline(dY / frac.ly));
+    dZ -= rgsafemath::rounded_inline(frac.lz * rgsafemath::round_inline(dZ / frac.lz));
+    const rgsafemath::geometry::LowerCell shear{1.0, 1.0, 1.0, axy, axz, ayz};
+    const auto apart = shear.cartesian(dX, dY, dZ);
+    dx = apart.x;
+    dy = apart.y;
+    dz = apart.z;
     if (checkSmith) {
-      const double r2 = dx * dx + dy * dy + dz * dz;
+      const double r2 = seams::vec3::squared(dx, dy, dz);
       if (!gen::smithInside(frac, r2)) {
         // w is the fractional image. Searching from it is the minimum
         // image of the true displacement, because the fold was certified.
         const std::array<double, 3> w = {dx, dy, dz};
-        const auto euc = gen::refineEuclidean(
-            frac.lx, frac.ly, frac.lz, frac.xy, frac.xz, frac.yz, w, w);
+        const auto euc = gen::refineCertified(frac, w);
         dx = euc[0];
         dy = euc[1];
         dz = euc[2];
@@ -1248,7 +1145,7 @@ SteinhardtQl cutoffSolid(
             if (dz > hz) dz -= Lz;
             else if (dz < -hz) dz += Lz;
           }
-          if (!(dx * dx + dy * dy + dz * dz > 0.0)) {
+          if (!(seams::vec3::squared(dx, dy, dz) > 0.0)) {
             continue;
           }
           dxs[static_cast<std::size_t>(filled * 8 + a)] = dx;
@@ -1293,158 +1190,9 @@ SteinhardtQl cutoffSolid(
     }
                           });
   }
-  // Pairing two atoms into one AVX-512 reduction was slower than the
-  // four-bond kernel. The horizontal sum cost more than the idle lanes.
-  bool quad = false && uniform && (orderL == 4 || orderL == 6);
-  for (int i = 0; quad && i < n; ++i) {
-    if (scratch.offsets[static_cast<std::size_t>(i) + 1] -
-            scratch.offsets[static_cast<std::size_t>(i)] !=
-        4) {
-      quad = false;
-    }
-  }
-#if defined(SEAMS_YLM_AVX512)
-  const bool simd8 = quad && seams::ylm::avx512Kernels();
-#else
-  const bool simd8 = false;
-  (void)quad;
-#endif
-  // ylmAdd8 lives in ylm_cartesian_avx512.cpp, which meson builds only on
-  // x86-64. simd8 is constant false otherwise, but Apple clang at -O0
-  // still emits the call, and a debug arm64 link then misses the symbol.
-#if defined(SEAMS_YLM_AVX512)
-  if (!wroteLocal && simd8) {
-    auto oneAtom = [&](int atom) {
-      const int a = scratch.offsets[static_cast<std::size_t>(atom)];
-      const double xi = scratch.xyz[static_cast<std::size_t>(3 * atom)];
-      const double yi = scratch.xyz[static_cast<std::size_t>(3 * atom) + 1];
-      const double zi = scratch.xyz[static_cast<std::size_t>(3 * atom) + 2];
-      double xs[4], ys[4], zs[4], re[4 * 13], im[4 * 13];
-      int nUsed = 0;
-      for (int p = 0; p < 4; ++p) {
-        const int j = scratch.cols[static_cast<std::size_t>(a + p)];
-        double dx, dy, dz;
-        if (tilt) {
-          tiltDelta(xi, yi, zi, j, dx, dy, dz);
-        } else {
-          dx = xi - scratch.xyz[static_cast<std::size_t>(3 * j)];
-          dy = yi - scratch.xyz[static_cast<std::size_t>(3 * j) + 1];
-          dz = zi - scratch.xyz[static_cast<std::size_t>(3 * j) + 2];
-          if (dx > hx) dx -= Lx;
-          else if (dx < -hx) dx += Lx;
-          if (dy > hy) dy -= Ly;
-          else if (dy < -hy) dy += Ly;
-          if (dz > hz) dz -= Lz;
-          else if (dz < -hz) dz += Lz;
-        }
-        if (!(dx * dx + dy * dy + dz * dz > 0.0)) {
-          continue;
-        }
-        xs[nUsed] = dx;
-        ys[nUsed] = dy;
-        zs[nUsed] = dz;
-        ++nUsed;
-      }
-      double *dst = scratch.qlm.data() +
-                    static_cast<std::size_t>(atom) * static_cast<std::size_t>(width);
-      std::fill_n(dst, width, 0.0);
-      if (nUsed == 0) {
-        return;
-      }
-      seams::ylm::ylmBatch(orderL, xs, ys, zs, nUsed, re, im);
-      for (int bond = 0; bond < nUsed; ++bond) {
-        for (int m = 0; m < nComp; ++m) {
-          dst[2 * m] += re[bond * nComp + m];
-          dst[2 * m + 1] += im[bond * nComp + m];
-        }
-      }
-      const double inv = 1.0 / static_cast<double>(nUsed);
-      double sum = 0.0;
-      for (int m = 0; m < nComp; ++m) {
-        dst[2 * m] *= inv;
-        dst[2 * m + 1] *= inv;
-        sum += dst[2 * m] * dst[2 * m] + dst[2 * m + 1] * dst[2 * m + 1];
-      }
-      result.ql[static_cast<std::size_t>(atom)] = std::sqrt(prefactor * sum);
-    };
-    auto pairRange = [&](int begin, int end) {
-      for (int i = begin; i + 1 < end; i += 2) {
-        double xs[8], ys[8], zs[8];
-        int slot = 0;
-        for (int atom = i; atom < i + 2; ++atom) {
-          const int a = scratch.offsets[static_cast<std::size_t>(atom)];
-          const double xi = scratch.xyz[static_cast<std::size_t>(3 * atom)];
-          const double yi = scratch.xyz[static_cast<std::size_t>(3 * atom) + 1];
-          const double zi = scratch.xyz[static_cast<std::size_t>(3 * atom) + 2];
-          for (int p = 0; p < 4; ++p) {
-            const int j = scratch.cols[static_cast<std::size_t>(a + p)];
-            double dx, dy, dz;
-            if (tilt) {
-              tiltDelta(xi, yi, zi, j, dx, dy, dz);
-            } else {
-              dx = xi - scratch.xyz[static_cast<std::size_t>(3 * j)];
-              dy = yi - scratch.xyz[static_cast<std::size_t>(3 * j) + 1];
-              dz = zi - scratch.xyz[static_cast<std::size_t>(3 * j) + 2];
-              if (dx > hx) dx -= Lx;
-              else if (dx < -hx) dx += Lx;
-              if (dy > hy) dy -= Ly;
-              else if (dy < -hy) dy += Ly;
-              if (dz > hz) dz -= Lz;
-              else if (dz < -hz) dz += Lz;
-            }
-            xs[slot] = dx;
-            ys[slot] = dy;
-            zs[slot] = dz;
-            ++slot;
-          }
-        }
-        double accA[26] = {};
-        double accB[26] = {};
-        seams::ylm::ylmAdd8(orderL, xs, ys, zs, accA, accB);
-        auto commit = [&](int atom, const double *acc) {
-          double *dst = scratch.qlm.data() +
-                        static_cast<std::size_t>(atom) * static_cast<std::size_t>(width);
-          constexpr double inv = 0.25;
-          double sum = 0.0;
-          for (int m = 0; m < nComp; ++m) {
-            dst[2 * m] = acc[2 * m] * inv;
-            dst[2 * m + 1] = acc[2 * m + 1] * inv;
-            sum += dst[2 * m] * dst[2 * m] + dst[2 * m + 1] * dst[2 * m + 1];
-          }
-          result.ql[static_cast<std::size_t>(atom)] = std::sqrt(prefactor * sum);
-        };
-        commit(i, accA);
-        commit(i + 1, accB);
-      }
-    };
-#ifdef SEAMS_HAS_OPENMP
-    if (parallel) {
-#pragma omp parallel
-      {
-        const int nt = std::max(1, omp_get_num_threads());
-        const int tid = omp_get_thread_num();
-        const int begin = static_cast<int>((static_cast<long long>(n) * tid) / nt);
-        const int end = static_cast<int>((static_cast<long long>(n) * (tid + 1)) / nt);
-        const int endEven = begin + ((end - begin) & ~1);
-        pairRange(begin, endEven);
-        if (endEven < end) {
-          oneAtom(endEven);
-        }
-      }
-    } else
-#endif
-    {
-      const int endEven = n & ~1;
-      pairRange(0, endEven);
-      if (endEven < n) {
-        oneAtom(endEven);
-      }
-    }
-  }
-#endif
-  if (!wroteLocal && !simd8) {
-  const int nTiles = (n + 7) / 8;
-  seams::RegionErrors errors;
+  if (!wroteLocal) {
+    const int nTiles = (n + 7) / 8;
+    seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel for schedule(static) if (parallel)
 #endif
@@ -1456,9 +1204,6 @@ SteinhardtQl cutoffSolid(
       // blocked transpose writes each atom row. A per-bond lane
       // transpose was the cost this replaces.
       bool rows = math.plain() && end - begin == 8 && (orderL == 4 || orderL == 6);
-#if !defined(SEAMS_YLM_AVX512)
-      rows = false;
-#endif
       alignas(64) double dxs[32];
       alignas(64) double dys[32];
       alignas(64) double dzs[32];
@@ -1493,7 +1238,7 @@ SteinhardtQl cutoffSolid(
             if (dz > hz) dz -= Lz;
             else if (dz < -hz) dz += Lz;
           }
-          if (!(dx * dx + dy * dy + dz * dz > 0.0)) {
+          if (!(seams::vec3::squared(dx, dy, dz) > 0.0)) {
             rows = false;
             break;
           }
@@ -1501,10 +1246,6 @@ SteinhardtQl cutoffSolid(
           dys[p * 8 + a] = dy;
           dzs[p * 8 + a] = dz;
         }
-      }
-#if defined(SEAMS_YLM_AVX512)
-      if (rows && !seams::ylm::avx512Kernels()) {
-        rows = false;
       }
       if (rows) {
         double *row = scratch.qlm.data() +
@@ -1519,11 +1260,10 @@ SteinhardtQl cutoffSolid(
               dst[2 * m + 1] *= inv;
             }
             result.ql[static_cast<std::size_t>(begin + a)] =
-                std::sqrt(prefactor * rowPower(dst, nKeep, mirror));
+                rgsafemath::sqrt_inline(prefactor * rowPower(dst, nKeep, mirror));
           }
         }
       }
-#endif
       if (rows) {
         return;
       }
@@ -1570,7 +1310,7 @@ SteinhardtQl cutoffSolid(
           if (dz > hz) dz -= Lz;
           else if (dz < -hz) dz += Lz;
         }
-        if (!(dx * dx + dy * dy + dz * dz > 0.0)) {
+        if (!(seams::vec3::squared(dx, dy, dz) > 0.0)) {
           continue;
         }
         xs[filled] = dx;
@@ -1583,7 +1323,7 @@ SteinhardtQl cutoffSolid(
       flush();
       bonds.finish();
       const double power = math.plain() ? rowPower(dst, nKeep, mirror) : math.power(dst, width);
-      result.ql[static_cast<std::size_t>(i)] = std::sqrt(prefactor * power);
+      result.ql[static_cast<std::size_t>(i)] = rgsafemath::sqrt_inline(prefactor * power);
       }
     });
   }
@@ -1613,7 +1353,7 @@ SteinhardtQl cutoffSolid(
         double acc[26];
         math.neighbourMean(acc, width, scratch.qlm.data(), i, scratch.cols.data(), a, b);
         const double power = math.plain() ? rowPower(acc, nKeep, mirror) : math.power(acc, width);
-        result.qlBar[static_cast<std::size_t>(i)] = std::sqrt(prefactor * power);
+        result.qlBar[static_cast<std::size_t>(i)] = rgsafemath::sqrt_inline(prefactor * power);
       });
     }
     averageErrors.rethrow();
@@ -1867,19 +1607,16 @@ SteinhardtQl steinhardtQlMutual(
         const double zj = xyz[static_cast<std::size_t>(3 * j) + 2];
         double dx, dy, dz;
         if (ortho) {
-          dx = xi - xj;
-          dy = yi - yj;
-          dz = zi - zj;
-          dx -= frame.lx * std::floor(dx / frame.lx + 0.5);
-          dy -= frame.ly * std::floor(dy / frame.ly + 0.5);
-          dz -= frame.lz * std::floor(dz / frame.lz + 0.5);
+          dx = rgsafemath::nearest_period_inline(xi - xj, frame.lx);
+          dy = rgsafemath::nearest_period_inline(yi - yj, frame.ly);
+          dz = rgsafemath::nearest_period_inline(zi - zj, frame.lz);
         } else {
           const auto image = gen::exactDelta(frame, xi, yi, zi, xj, yj, zj);
           dx = image[0];
           dy = image[1];
           dz = image[2];
         }
-        if (!(dx * dx + dy * dy + dz * dz > 0.0)) {
+        if (!(seams::vec3::squared(dx, dy, dz) > 0.0)) {
           continue;
         }
         seen[count] = j;
@@ -1910,7 +1647,8 @@ SteinhardtQl steinhardtQlMutual(
         bonds.add(yr, imag);
       }
       bonds.finish();
-      result.ql[static_cast<std::size_t>(i)] = std::sqrt(prefactor * math.complexPower(dst, width));
+      result.ql[static_cast<std::size_t>(i)] =
+          rgsafemath::sqrt_inline(prefactor * math.complexPower(dst, width));
     });
   }
   errors.rethrow();
@@ -1928,7 +1666,8 @@ SteinhardtQl steinhardtQlMutual(
       const int *nb = neigh.data() + static_cast<std::size_t>(i) * static_cast<std::size_t>(k);
       double bar[26];
       math.neighbourMean(bar, width, qlm.data(), i, nb, 0, count);
-      result.qlBar[static_cast<std::size_t>(i)] = std::sqrt(prefactor * math.complexPower(bar, width));
+      result.qlBar[static_cast<std::size_t>(i)] =
+          rgsafemath::sqrt_inline(prefactor * math.complexPower(bar, width));
     });
   }
   errors.rethrow();

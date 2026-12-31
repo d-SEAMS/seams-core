@@ -8,6 +8,8 @@
 #include <limits>
 #include <memory>
 
+#include <rgsafemath_geometry.hpp>
+
 namespace seams::harmonics {
 
 // Smallest frame whose l = 3 bonds go to the thread team. One thread needs
@@ -49,7 +51,7 @@ struct Arithmetic {
     if (!plain()) return power(row, width);
     double total = 0.0;
     for (int c = 0; c < width; c += 2) {
-      total += row[c] * row[c] + row[c + 1] * row[c + 1];
+      total += rgsafemath::geometry::squared2(row[c], row[c + 1]);
     }
     return total;
   }

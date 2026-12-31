@@ -9,6 +9,12 @@
 #include <atomic>
 #include <cstddef>
 
+#include <rgsafemath.hpp>
+#include <rgsafemath_lanes.hpp>
+
+#define RGSAFEMATH_LANES_EACH <ylm_lanes.hpp>
+#include <rgsafemath_lanes_each.hpp>
+
 namespace seams {
 
 namespace cpu {
@@ -28,22 +34,8 @@ bool simdKernelsAllowed() { return gSimdAllowed.load(std::memory_order_relaxed);
 
 namespace ylm {
 
-namespace {
-
-void ylmBatchScalar(int orderL, const double *dx, const double *dy,
-                    const double *dz, int n, double *re, double *im) {
-  const int nComp = 2 * orderL + 1;
-  for (int b = 0; b < n; ++b) {
-    ylmReal(orderL, dx[b], dy[b], dz[b],
-            re + static_cast<std::size_t>(b) * static_cast<std::size_t>(nComp),
-            im + static_cast<std::size_t>(b) * static_cast<std::size_t>(nComp));
-  }
-}
-
-} // namespace
-
 bool avx512Kernels() {
-#if defined(SEAMS_YLM_AVX512)
+#ifdef RGSAFEMATH_LANES_X86
   const seams::cpu::Features &cpu = seams::cpu::features();
   return cpu.avx512f && cpu.avx512dq && cpu.fma && seams::cpu::simdKernelsAllowed();
 #else
@@ -51,71 +43,86 @@ bool avx512Kernels() {
 #endif
 }
 
-#if defined(SEAMS_YLM_AVX512)
-void ylmBatchAvx512(int orderL, const double *dx, const double *dy,
-                    const double *dz, int n, double *re, double *im);
+namespace {
+
+// Calls one kernel of ylm_lanes.hpp on the widest lanes the CPU has, or on the
+// narrowest when seams::cpu::allowSimdKernels has turned the wide ones off.
+template <class Avx512, class Avx2, class Narrow>
+auto dispatch(const Avx512 &avx512, const Avx2 &avx2, const Narrow &narrow) {
+#ifdef RGSAFEMATH_LANES_X86
+  if (avx512Kernels()) {
+    return avx512();
+  }
+  const seams::cpu::Features &cpu = seams::cpu::features();
+  if (cpu.avx2 && cpu.fma && cpu.popcnt && seams::cpu::simdKernelsAllowed()) {
+    return avx2();
+  }
+#else
+  (void)avx512;
+  (void)avx2;
+#endif
+  return narrow();
+}
+
+} // namespace
+
+#ifdef RGSAFEMATH_LANES_X86
+#define SEAMS_YLM_PICK(call)                                                                       \
+  dispatch([&] { return avx512::call; }, [&] { return avx2::call; }, [&] { return sse2::call; })
+#else
+#define SEAMS_YLM_PICK(call) dispatch(0, 0, [&] { return scalar::call; })
 #endif
 
-#if defined(SEAMS_YLM_AVX512)
-bool ylmLocalQlAvx(int orderL, const double *dx, const double *dy, const double *dz,
-                   int nbonds, const int *nUsed, double prefactor, double *ql);
-#endif
+void ylm12AddBonds(const double *dx, const double *dy, const double *dz, int n,
+                   double *qlmInterleaved, bool pairwise) noexcept {
+  if (n > 0) {
+    SEAMS_YLM_PICK(addBonds12(dx, dy, dz, n < 8 ? n : 8, qlmInterleaved, pairwise));
+  }
+}
 
-bool ylmLocalQl(int orderL, const double *dx, const double *dy, const double *dz,
-                int nbonds, const int *nUsed, double prefactor, double *ql) {
+bool ylmSumRows4(int orderL, const double *dx, const double *dy, const double *dz, double *rows,
+                 int stride, int nKeep) {
+  if (nKeep < 1 || nKeep > 2 * orderL + 1 || stride < 2 * nKeep) {
+    return false;
+  }
+  switch (orderL) {
+  case 4:
+    return SEAMS_YLM_PICK(sumRows4<4>(dx, dy, dz, rows, stride, nKeep));
+  case 6:
+    return SEAMS_YLM_PICK(sumRows4<6>(dx, dy, dz, rows, stride, nKeep));
+  default:
+    return false;
+  }
+}
+
+bool ylmLocalQl(int orderL, const double *dx, const double *dy, const double *dz, int nbonds,
+                const int *nUsed, double prefactor, double *ql) {
   if ((orderL != 4 && orderL != 6) || nbonds < 0 || nUsed == nullptr || ql == nullptr) {
     return false;
   }
-#if defined(SEAMS_YLM_AVX512)
-  if (avx512Kernels()) {
-    return ylmLocalQlAvx(orderL, dx, dy, dz, nbonds, nUsed, prefactor, ql);
-  }
-#endif
-  const int nComp = 2 * orderL + 1;
-  for (int a = 0; a < 8; ++a) {
-    double accRe[13] = {};
-    double accIm[13] = {};
-    double re[13], im[13];
-    const int used = nUsed[a];
-    for (int bond = 0; bond < used && bond < nbonds; ++bond) {
-      const std::size_t at = static_cast<std::size_t>(bond) * 8u + static_cast<std::size_t>(a);
-      if (!ylmReal(orderL, dx[at], dy[at], dz[at], re, im)) {
-        continue;
-      }
-      for (int m = 0; m < nComp; ++m) {
-        accRe[m] += re[m];
-        accIm[m] += im[m];
-      }
-    }
-    if (used <= 0) {
-      ql[a] = 0.0;
-      continue;
-    }
-    const double inv = 1.0 / static_cast<double>(used);
-    double sum = 0.0;
-    for (int m = 0; m < nComp; ++m) {
-      const double r = accRe[m] * inv;
-      const double i = accIm[m] * inv;
-      sum += r * r + i * i;
-    }
-    ql[a] = std::sqrt(prefactor * sum);
+  if (orderL == 4) {
+    SEAMS_YLM_PICK(localQl<4>(dx, dy, dz, nbonds, nUsed, prefactor, ql));
+  } else {
+    SEAMS_YLM_PICK(localQl<6>(dx, dy, dz, nbonds, nUsed, prefactor, ql));
   }
   return true;
 }
 
-void ylmBatch(int orderL, const double *dx, const double *dy, const double *dz,
-              int n, double *re, double *im) {
-  if (n <= 0 || (orderL != 3 && orderL != 4 && orderL != 6)) {
+void ylmBatch(int orderL, const double *dx, const double *dy, const double *dz, int n, double *re,
+              double *im) {
+  switch (orderL) {
+  case 3:
+    return SEAMS_YLM_PICK(batch<3>(dx, dy, dz, n, re, im));
+  case 4:
+    return SEAMS_YLM_PICK(batch<4>(dx, dy, dz, n, re, im));
+  case 6:
+    return SEAMS_YLM_PICK(batch<6>(dx, dy, dz, n, re, im));
+  default:
     return;
   }
-#if defined(SEAMS_YLM_AVX512)
-  if (avx512Kernels()) {
-    ylmBatchAvx512(orderL, dx, dy, dz, n, re, im);
-    return;
-  }
-#endif
-  ylmBatchScalar(orderL, dx, dy, dz, n, re, im);
 }
+
+#undef SEAMS_YLM_PICK
 
 } // namespace ylm
 } // namespace seams

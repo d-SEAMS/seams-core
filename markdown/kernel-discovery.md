@@ -31,7 +31,7 @@ Even l needs no square root. With phi = atan2(x, y),
 
 and S_lm is a polynomial. For l = 4 and l = 6, r^l is a power of
 r^2 = x^2 + y^2 + z^2. l = 3 still divides by r^2 * sqrt(r^2). The
-polynomials are in `solid_ylm.hpp`. Bonds are not normalized first.
+polynomials are in `ylm_terms.hpp`. Bonds are not normalized first.
 
 The frame path keeps the nomination in one n by k index array and the
 coordinates in one n by 3 buffer. Each atom's mutual neighbours, the

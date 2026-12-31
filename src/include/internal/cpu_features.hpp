@@ -101,7 +101,7 @@ inline const Features &features() {
   return cached;
 }
 
-// false holds the kernels behind seams::ylm::avx512Kernels,
+// false holds the harmonic lanes behind seams::ylm::avx512Kernels,
 // symm::avx2Kernels and the AVX2 cutoff stash scan on their generic path;
 // true leaves the choice to the CPU again. For tests.
 void allowSimdKernels(bool allow);

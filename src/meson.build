@@ -65,6 +65,7 @@ ydslib_sources = files(
   'eq9_cover.cpp',
   'voronoi_qlm.cpp',
   'radical_cells.cpp',
+  'real_harmonics.cpp',
   'structure_desc.cpp',
   'topo_one_dim.cpp',
   'topo_two_dim.cpp',
@@ -151,19 +152,13 @@ endif
 # elsewhere in the library. symm::avx2Kernels picks the copy per call.
 ydslib_sources += files('shell_classify.cpp')
 _shell_link = []
-_ylm_link = []
 if (cpp_id == 'gcc' or cpp_id == 'clang') and host_machine.cpu_family() == 'x86_64'
   _shell_avx = static_library('shell_avx', 'shell_classify.cpp',
     cpp_args: _args + ['-DSEAMS_SHELL_AVX2_VARIANT=1'],
     include_directories: _incdirs,
     dependencies: _deps)
   _shell_link += _shell_avx
-  _ylm_avx = static_library('ylm_avx512', 'ylm_cartesian_avx512.cpp',
-    cpp_args: _args + ['-mavx512f', '-mavx512dq', '-mfma'],
-    include_directories: _incdirs,
-    dependencies: _deps)
-  _ylm_link += _ylm_avx
-  _args += ['-DSEAMS_YLM_AVX512=1', '-DSEAMS_SHELL_AVX2=1']
+  _args += ['-DSEAMS_SHELL_AVX2=1']
 endif
 
 # libyodaLib holds the process's one copy of the linkcell Rust archive and
@@ -172,25 +167,17 @@ endif
 # the width never reached the searches libyodaLib runs. yds_dep therefore
 # passes the linkcell headers and the shared linkcell_eh library, not the
 # archive. linkcell::Error's typeinfo lives in linkcell_eh.
-# cutoffSolid calls ylmAdd8 only on x86-64. At -O0 a compiler keeps that
-# call even when the flag in front of it is constant false, and the
-# arm64 link then misses the symbol. This archive is the same file
-# without SEAMS_YLM_AVX512, at -O0, so the check does not need an arm64
-# machine.
+# At -O0 a compiler keeps a call behind a flag that is constant false, and a
+# debug link then misses a kernel that only some machines build. This archive
+# is steinhardt_parallel.cpp at -O0, whose kernels the library must define.
 if get_option('with_tests')
-  _ylm_probe_args = []
-  foreach _ylm_arg : _args
-    if _ylm_arg != '-DSEAMS_YLM_AVX512=1'
-      _ylm_probe_args += _ylm_arg
-    endif
-  endforeach
   ylm_o0_probe = static_library(
     'ylm_o0_probe',
     'steinhardt_parallel.cpp',
     # The archive is a link probe, so the hardening define this project
     # adds for optimized builds has to come off: glibc warns about
     # -D_FORTIFY_SOURCE at -O0 and the warning is an error under -Werror.
-    cpp_args: _ylm_probe_args + ['-U_FORTIFY_SOURCE'],
+    cpp_args: _args + ['-U_FORTIFY_SOURCE'],
     override_options: ['optimization=0'],
     include_directories: _incdirs,
     dependencies: _deps,
@@ -238,7 +225,7 @@ ydslib = library('yodaLib',
   ydslib_sources,
   dependencies: _deps + [linkcell_dep, _linkcell_gpu_dep] + _rgsafemath_link_dep,
   cpp_args: _args + ['-DSEAMS_EH_EXPORT'],
-  link_with: _shell_link + _ylm_link + [ring_fast],
+  link_with: _shell_link + [ring_fast],
   link_args: _yds_link_args,
   link_depends: _yds_link_depends,
   include_directories: _incdirs,
@@ -292,7 +279,11 @@ install_subdir(
                   'cell_walk.hpp', 'file_stamp.hpp', 'kept_files.hpp',
                   'oxygen_names.hpp', 'result_file.hpp', 'hydrogen_owner.hpp',
                   'cell_axis.hpp', 'descriptor.hpp', 'xyz_text.hpp',
-                  'turned_cell.hpp'],
+                  'turned_cell.hpp', 'centred.hpp', 'image_row.hpp',
+                  'real_harmonics.hpp', 'real_rows_lanes.hpp',
+                  'delta_row.hpp', 'eigen_products.hpp', 'frame_fit.hpp', 'ylm_lanes.hpp',
+                  'ring_count_dense_lanes.hpp', 'octupole_lanes.hpp', 'switch_lanes.hpp',
+                  'coverage_lanes.hpp'],
   install_dir: get_option('includedir') / 'seams',
   strip_directory: true)
 

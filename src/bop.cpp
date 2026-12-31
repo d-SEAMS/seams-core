@@ -13,8 +13,9 @@
 //-----------------------------------------------------------------------------------
 
 #include <compiler_compat.hpp>
-#include <cpu_features.hpp>
 #include <citations_registry.hpp>
+#include <delta_row.hpp>
+#include <generic.hpp>
 #include <rgsafemath.hpp>
 
 #include <bop.hpp>
@@ -23,12 +24,14 @@
 #include <domain.hpp>
 #include <harmonic_arithmetic.hpp>
 #include <neighbours.hpp>
+#include <real_harmonics.hpp>
 #include <region_errors.hpp>
 #include <result_file.hpp>
 #include <team_run.hpp>
 #include <team_sizes.hpp>
 #include <thread_team.hpp>
 #include <ozaki.hpp>
+#include <vec3.hpp>
 #include <ylm_batch.hpp>
 #include <algorithm>
 #include <atomic>
@@ -37,16 +40,6 @@
 #include <cmath>
 #include <complex>
 #include <cstdlib>
-#if defined(SEAMS_HOST_X86) && defined(SEAMS_GNU_TARGET)
-#include <immintrin.h>
-#define SEAMS_BOP_X86 1
-#elif defined(SEAMS_HOST_X86) && defined(_MSC_VER) && (defined(_M_X64) || defined(_M_AMD64))
-// cl.exe has no target attribute, so the AVX kernel stays on GCC and Clang
-// (including clang-cl). x64 Windows always has SSE2, which is the vector
-// kernel for that compiler.
-#include <emmintrin.h>
-#define SEAMS_BOP_SSE2 1
-#endif
 #include <iostream>
 #include <mutex>
 #include <numbers>
@@ -56,6 +49,9 @@
 #ifdef SEAMS_HAS_OPENMP
 #include <omp.h>
 #endif
+
+#define RGSAFEMATH_LANES_EACH "octupole_lanes.hpp"
+#include <rgsafemath_lanes_each.hpp>
 
 namespace {
 
@@ -114,13 +110,33 @@ void selectNearest(Near *items, int keep, int count) {
   }
 }
 
+// The sine and cosine of an angle in radians. The kernel in turns needs no
+// reduction by pi, and the quotient adds half a unit in the last place of the
+// angle, which the angle itself already lacks.
+inline std::pair<double, double> sincosOf(double angle) {
+  return rgsafemath::sincospi_certified(angle * std::numbers::inv_pi);
+}
+
+// A product as one rounded number. AngleRows and sph::spheriHarmo take the same
+// harmonics in different loops and promise the same bits, so no compiler may
+// fuse one of these products into a sum.
+inline double times(double a, double b) { return rgsafemath::rounded_inline(a * b); }
+
+inline std::complex<double> times(const std::complex<double> &a, const std::complex<double> &b) {
+  const double from[2] = {a.real(), a.imag()};
+  const double re[2] = {b.real(), -b.imag()};
+  const double im[2] = {b.imag(), b.real()};
+  return {rgsafemath::dot_fixed<2>(from, re), rgsafemath::dot_fixed<2>(from, im)};
+}
+
 /**
  * @brief Powers of @f$\sin\theta@f$ and @f$\cos\theta@f$ together with the
  *  unit-modulus phases @f$e^{im\phi}@f$, evaluated once per direction.
  * @details The closed forms for @f{3m}@f$, @f{4m}@f$ and @f{6m}@f$ need
  *  @f$\sin^k\theta@f$ and @f$\cos^k\theta@f$ up to @f$k=6@f$ and the phases for
- *  @f$|m| \leq 6@f$. Building them by recurrence costs two calls to the
- *  trigonometric library per direction, shared across every @f$m@f$.
+ *  @f$|m| \leq 6@f$. Building them by products costs two calls to the
+ *  trigonometric kernels per direction, shared across every @f$m@f$. A power
+ *  k is the product of its two halves, a chain of three products at k = 8.
  */
 struct AngularTerms {
   std::array<double, 9> sinPow;             //! sinPow[k] = sin(theta)^k
@@ -131,21 +147,22 @@ struct AngularTerms {
   // reads 6, l = 8 reads 8. Stopping there leaves the lower powers
   // identical to filling the whole table.
   AngularTerms(double theta, double phi, int maxPow = 8) {
-    const double sinTheta = std::sin(theta);
-    const double cosTheta = std::cos(theta);
-    const std::complex<double> unitPhase(std::cos(phi), std::sin(phi));
+    const auto [sinTheta, cosTheta] = sincosOf(theta);
+    const auto [sinPhi, cosPhi] = sincosOf(phi);
 
     sinPow[0] = 1.0;
     cosPow[0] = 1.0;
     phase[0] = {1.0, 0.0};
-    const int last = std::min(maxPow, static_cast<int>(sinPow.size()) - 1);
-    for (int k = 1; k <= last; k++) {
-      sinPow[static_cast<std::size_t>(k)] =
-          sinPow[static_cast<std::size_t>(k - 1)] * sinTheta;
-      cosPow[static_cast<std::size_t>(k)] =
-          cosPow[static_cast<std::size_t>(k - 1)] * cosTheta;
-      phase[static_cast<std::size_t>(k)] =
-          phase[static_cast<std::size_t>(k - 1)] * unitPhase;
+    sinPow[1] = sinTheta;
+    cosPow[1] = cosTheta;
+    phase[1] = {cosPhi, sinPhi};
+    const auto last = static_cast<std::size_t>(std::min(maxPow, 8));
+    for (std::size_t k = 2; k <= last; k++) {
+      const std::size_t half = k / 2;
+      const std::size_t rest = k - half;
+      sinPow[k] = sinPow[half] * sinPow[rest];
+      cosPow[k] = cosPow[half] * cosPow[rest];
+      phase[k] = times(phase[half], phase[rest]);
     }
   }
 };
@@ -158,46 +175,46 @@ struct AngularTerms {
  */
 const std::array<double, 4> &normQ3() {
   static const std::array<double, 4> values = {
-      0.25 * std::sqrt(7.0 / std::numbers::pi),           // m = 0
-      0.125 * std::sqrt(21.0 / std::numbers::pi),         // |m| = 1
-      0.25 * std::sqrt(105.0 / (2.0 * std::numbers::pi)), // |m| = 2
-      0.125 * std::sqrt(35.0 / std::numbers::pi)};        // |m| = 3
+      0.25 * rgsafemath::sqrt_inline(7.0 / std::numbers::pi),           // m = 0
+      0.125 * rgsafemath::sqrt_inline(21.0 / std::numbers::pi),         // |m| = 1
+      0.25 * rgsafemath::sqrt_inline(105.0 / (2.0 * std::numbers::pi)), // |m| = 2
+      0.125 * rgsafemath::sqrt_inline(35.0 / std::numbers::pi)};        // |m| = 3
   return values;
 }
 
 const std::array<double, 5> &normQ4() {
   static const std::array<double, 5> values = {
-      0.1875 * std::sqrt(1.0 / std::numbers::pi),          // m = 0
-      0.375 * std::sqrt(5.0 / std::numbers::pi),           // |m| = 1
-      0.375 * std::sqrt(5.0 / (2.0 * std::numbers::pi)),   // |m| = 2
-      0.375 * std::sqrt(35.0 / std::numbers::pi),          // |m| = 3
-      0.1875 * std::sqrt(35.0 / (2.0 * std::numbers::pi))}; // |m| = 4
+      0.1875 * rgsafemath::sqrt_inline(1.0 / std::numbers::pi),           // m = 0
+      0.375 * rgsafemath::sqrt_inline(5.0 / std::numbers::pi),            // |m| = 1
+      0.375 * rgsafemath::sqrt_inline(5.0 / (2.0 * std::numbers::pi)),    // |m| = 2
+      0.375 * rgsafemath::sqrt_inline(35.0 / std::numbers::pi),           // |m| = 3
+      0.1875 * rgsafemath::sqrt_inline(35.0 / (2.0 * std::numbers::pi))}; // |m| = 4
   return values;
 }
 
 const std::array<double, 9> &normQ8() {
   static const std::array<double, 9> values = {
-      std::sqrt(17.0 / (4.0 * std::numbers::pi)),              // m = 0
-      std::sqrt(17.0 / (288.0 * std::numbers::pi)),            // |m| = 1
-      std::sqrt(17.0 / (20160.0 * std::numbers::pi)),          // |m| = 2
-      std::sqrt(17.0 / (1330560.0 * std::numbers::pi)),        // |m| = 3
-      std::sqrt(17.0 / (79833600.0 * std::numbers::pi)),       // |m| = 4
-      std::sqrt(17.0 / (4151347200.0 * std::numbers::pi)),     // |m| = 5
-      std::sqrt(17.0 / (174356582400.0 * std::numbers::pi)),   // |m| = 6
-      std::sqrt(17.0 / (5230697472000.0 * std::numbers::pi)),  // |m| = 7
-      std::sqrt(17.0 / (83691159552000.0 * std::numbers::pi))}; // |m| = 8
+      rgsafemath::sqrt_inline(17.0 / (4.0 * std::numbers::pi)),               // m = 0
+      rgsafemath::sqrt_inline(17.0 / (288.0 * std::numbers::pi)),             // |m| = 1
+      rgsafemath::sqrt_inline(17.0 / (20160.0 * std::numbers::pi)),           // |m| = 2
+      rgsafemath::sqrt_inline(17.0 / (1330560.0 * std::numbers::pi)),         // |m| = 3
+      rgsafemath::sqrt_inline(17.0 / (79833600.0 * std::numbers::pi)),        // |m| = 4
+      rgsafemath::sqrt_inline(17.0 / (4151347200.0 * std::numbers::pi)),      // |m| = 5
+      rgsafemath::sqrt_inline(17.0 / (174356582400.0 * std::numbers::pi)),    // |m| = 6
+      rgsafemath::sqrt_inline(17.0 / (5230697472000.0 * std::numbers::pi)),   // |m| = 7
+      rgsafemath::sqrt_inline(17.0 / (83691159552000.0 * std::numbers::pi))}; // |m| = 8
   return values;
 }
 
 const std::array<double, 7> &normQ6() {
   static const std::array<double, 7> values = {
-      0.03125 * std::sqrt(13.0 / std::numbers::pi),         // m = 0
-      0.0625 * std::sqrt(273.0 / (2.0 * std::numbers::pi)), // |m| = 1
-      0.015625 * std::sqrt(1365.0 / std::numbers::pi),      // |m| = 2
-      0.03125 * std::sqrt(1365.0 / std::numbers::pi),       // |m| = 3
-      0.09375 * std::sqrt(91.0 / (2.0 * std::numbers::pi)), // |m| = 4
-      0.09375 * std::sqrt(1001.0 / std::numbers::pi),       // |m| = 5
-      0.015625 * std::sqrt(3003.0 / std::numbers::pi)};     // |m| = 6
+      0.03125 * rgsafemath::sqrt_inline(13.0 / std::numbers::pi),         // m = 0
+      0.0625 * rgsafemath::sqrt_inline(273.0 / (2.0 * std::numbers::pi)), // |m| = 1
+      0.015625 * rgsafemath::sqrt_inline(1365.0 / std::numbers::pi),      // |m| = 2
+      0.03125 * rgsafemath::sqrt_inline(1365.0 / std::numbers::pi),       // |m| = 3
+      0.09375 * rgsafemath::sqrt_inline(91.0 / (2.0 * std::numbers::pi)), // |m| = 4
+      0.09375 * rgsafemath::sqrt_inline(1001.0 / std::numbers::pi),       // |m| = 5
+      0.015625 * rgsafemath::sqrt_inline(3003.0 / std::numbers::pi)};     // |m| = 6
   return values;
 }
 
@@ -210,16 +227,16 @@ const std::array<double, 7> &normQ6() {
  * @return The real amplitude @f$P_{l|m|}(\cos\theta)@f$ in the convention used
  *  by the hard-coded tables.
  */
-double legendreAmplitude(int orderL, int absM, const AngularTerms &terms) {
+inline double legendreAmplitude(int orderL, int absM, const AngularTerms &terms) {
   const auto &s = terms.sinPow;
   const auto &c = terms.cosPow;
 
   if (orderL == 3) {
     if (absM <= 0) {
-      return 5.0 * c[3] - 3.0 * c[1];
+      return times(5.0, c[3]) - times(3.0, c[1]);
     }
     if (absM == 1) {
-      return s[1] * (5.0 * c[2] - 1.0);
+      return s[1] * (times(5.0, c[2]) - 1.0);
     }
     if (absM == 2) {
       return s[2] * c[1];
@@ -230,13 +247,13 @@ double legendreAmplitude(int orderL, int absM, const AngularTerms &terms) {
 
   if (orderL == 4) {
     if (absM <= 0) {
-      return 35.0 * c[4] - 30.0 * c[2] + 3.0;
+      return times(35.0, c[4]) - times(30.0, c[2]) + 3.0;
     }
     if (absM == 1) {
-      return s[1] * (7.0 * c[3] - 3.0 * c[1]);
+      return s[1] * (times(7.0, c[3]) - times(3.0, c[1]));
     }
     if (absM == 2) {
-      return s[2] * (7.0 * c[2] - 1.0);
+      return s[2] * (times(7.0, c[2]) - 1.0);
     }
     if (absM == 3) {
       return s[3] * c[1];
@@ -246,19 +263,19 @@ double legendreAmplitude(int orderL, int absM, const AngularTerms &terms) {
 
   if (orderL == 6) {
     if (absM <= 0) {
-      return 231.0 * c[6] - 315.0 * c[4] + 105.0 * c[2] - 5.0;
+      return times(231.0, c[6]) - times(315.0, c[4]) + times(105.0, c[2]) - 5.0;
     }
     if (absM == 1) {
-      return s[1] * (33.0 * c[5] - 30.0 * c[3] + 5.0 * c[1]);
+      return s[1] * (times(33.0, c[5]) - times(30.0, c[3]) + times(5.0, c[1]));
     }
     if (absM == 2) {
-      return s[2] * (33.0 * c[4] - 18.0 * c[2] + 1.0);
+      return s[2] * (times(33.0, c[4]) - times(18.0, c[2]) + 1.0);
     }
     if (absM == 3) {
-      return s[3] * (11.0 * c[3] - 3.0 * c[1]);
+      return s[3] * (times(11.0, c[3]) - times(3.0, c[1]));
     }
     if (absM == 4) {
-      return s[4] * (11.0 * c[2] - 1.0);
+      return s[4] * (times(11.0, c[2]) - 1.0);
     }
     if (absM == 5) {
       return s[5] * c[1];
@@ -266,26 +283,27 @@ double legendreAmplitude(int orderL, int absM, const AngularTerms &terms) {
     return s[6];
   }
 
+  const auto next = [&c](double constant, double rest) { return constant + times(c[2], rest); };
   if (absM <= 0) {
-    return (35.0 + c[2] * (-1260.0 + c[2] * (6930.0 + c[2] * (-12012.0 + c[2] * 6435.0)))) / 128.0;
+    return next(35.0, next(-1260.0, next(6930.0, next(-12012.0, 6435.0)))) / 128.0;
   }
   if (absM == 1) {
-    return s[1] * c[1] * (-315.0 + c[2] * (3465.0 + c[2] * (-9009.0 + c[2] * 6435.0))) / 16.0;
+    return s[1] * c[1] * next(-315.0, next(3465.0, next(-9009.0, 6435.0))) / 16.0;
   }
   if (absM == 2) {
-    return s[2] * (-315.0 + c[2] * (10395.0 + c[2] * (-45045.0 + c[2] * 45045.0))) / 16.0;
+    return s[2] * next(-315.0, next(10395.0, next(-45045.0, 45045.0))) / 16.0;
   }
   if (absM == 3) {
-    return s[3] * c[1] * (10395.0 + c[2] * (-90090.0 + c[2] * 135135.0)) / 8.0;
+    return s[3] * c[1] * next(10395.0, next(-90090.0, 135135.0)) / 8.0;
   }
   if (absM == 4) {
-    return s[4] * (10395.0 + c[2] * (-270270.0 + c[2] * 675675.0)) / 8.0;
+    return s[4] * next(10395.0, next(-270270.0, 675675.0)) / 8.0;
   }
   if (absM == 5) {
-    return s[5] * c[1] * (-135135.0 + c[2] * 675675.0) / 2.0;
+    return s[5] * c[1] * next(-135135.0, 675675.0) / 2.0;
   }
   if (absM == 6) {
-    return s[6] * (-135135.0 + c[2] * 2027025.0) / 2.0;
+    return s[6] * next(-135135.0, 2027025.0) / 2.0;
   }
   if (absM == 7) {
     return s[7] * c[1] * 2027025.0;
@@ -370,203 +388,25 @@ double correlationOf(double dot, double normI, double normJ) {
   if (!(normI > kCancelledShell && normJ > kCancelledShell)) {
     return 0.0;
   }
-  const double denom = std::sqrt(normI * normJ);
+  const double denom = rgsafemath::sqrt_inline(normI * normJ);
   return denom > 0.0 ? dot / denom : 0.0;
 }
 
-void addRealYlm3Scalar(double x, double y, double z, const std::array<double, 4> &norm, double *acc) {
-  // Unnormalised solid harmonic. A zero bond is the north pole, which is
-  // what the trigonometric form produced when r == 0.
-  const double x2 = x * x;
-  const double y2 = y * y;
-  const double z2 = z * z;
-  const double r2 = x2 + y2 + z2;
-  if (!(r2 > 0.0)) {
-    acc[0] += norm[0] * 2.0;
-    return;
+// Four bonds fill the four lanes of AVX2, and every set of lanes gives the same bits.
+void addRealYlm3(const double *x, const double *y, const double *z, int count, double *sum,
+                 double *terms, std::size_t stride) {
+  const double *norm = normQ3().data();
+#ifdef RGSAFEMATH_LANES_X86
+  if (count <= 4 && rgsafemath::lanes::width() >= 4) {
+    return seams::harmonics::avx2::octupole(x, y, z, count, norm, sum, terms, stride);
   }
-  const double inv = 1.0 / (r2 * std::sqrt(r2));
-  const double t1 = 5.0 * z2 - r2;
-  acc[0] += norm[0] * (z * (5.0 * z2 - 3.0 * r2)) * inv;
-  acc[1] += norm[1] * (y * t1) * inv;
-  acc[2] += norm[1] * (x * t1) * inv;
-  acc[3] += norm[2] * (z * (y2 - x2)) * inv;
-  acc[4] += norm[2] * (2.0 * x * y * z) * inv;
-  acc[5] += norm[3] * (y * (y2 - 3.0 * x2)) * inv;
-  acc[6] += norm[3] * (x * (3.0 * y2 - x2)) * inv;
-}
-
-// Each reduction sees individual harmonics, including the scalar SIMD tail.
-void addOrStoreYlm3(double x, double y, double z, const std::array<double, 4> &norm,
-                    double *acc, double *terms, std::size_t stride, int bond) {
-  if (terms == nullptr) {
-    addRealYlm3Scalar(x, y, z, norm, acc);
-    return;
-  }
-  double v[kRealL3] = {};
-  addRealYlm3Scalar(x, y, z, norm, v);
-  for (std::size_t k = 0; k < kRealL3; ++k) {
-    terms[k * stride + static_cast<std::size_t>(bond)] = v[k];
-  }
-}
-
-#ifdef SEAMS_BOP_X86
-// Four bonds side by side. Hardware fma is a per-lane instruction; the
-// channels are then added in bond order so the sum matches the scalar loop.
-SEAMS_TARGET("avx2,fma") void realYlm3Accumulate(
-    const double *x, const double *y, const double *z, int nBond, double *acc,
-    double *terms, std::size_t stride) {
-  const auto &norm = normQ3();
-  int bond = 0;
-  const __m256d zero = _mm256_setzero_pd();
-  const __m256d one = _mm256_set1_pd(1.0);
-  const __m256d five = _mm256_set1_pd(5.0);
-  const __m256d n0 = _mm256_set1_pd(norm[0]);
-  const __m256d n1 = _mm256_set1_pd(norm[1]);
-  const __m256d n2 = _mm256_set1_pd(norm[2]);
-  const __m256d n3 = _mm256_set1_pd(norm[3]);
-  const __m256d three = _mm256_set1_pd(3.0);
-  const __m256d two = _mm256_set1_pd(2.0);
-  for (; bond + 4 <= nBond; bond += 4) {
-    const __m256d X = _mm256_loadu_pd(x + bond);
-    const __m256d Y = _mm256_loadu_pd(y + bond);
-    const __m256d Z = _mm256_loadu_pd(z + bond);
-    const __m256d x2 = _mm256_mul_pd(X, X);
-    const __m256d y2 = _mm256_mul_pd(Y, Y);
-    const __m256d z2 = _mm256_mul_pd(Z, Z);
-    const __m256d r2 = _mm256_add_pd(x2, _mm256_add_pd(y2, z2));
-    const __m256d live = _mm256_cmp_pd(r2, zero, _CMP_GT_OQ);
-    const __m256d inv = _mm256_blendv_pd(
-        zero, _mm256_div_pd(one, _mm256_mul_pd(r2, _mm256_sqrt_pd(r2))), live);
-    const __m256d t1 = _mm256_fmsub_pd(five, z2, r2);
-    const __m256d q0 = _mm256_mul_pd(
-        n0, _mm256_mul_pd(Z, _mm256_fmsub_pd(five, z2, _mm256_mul_pd(three, r2))));
-    const __m256d channel[kRealL3] = {
-        _mm256_blendv_pd(_mm256_mul_pd(two, n0), _mm256_mul_pd(q0, inv), live),
-        _mm256_blendv_pd(zero, _mm256_mul_pd(n1, _mm256_mul_pd(Y, _mm256_mul_pd(t1, inv))), live),
-        _mm256_blendv_pd(zero, _mm256_mul_pd(n1, _mm256_mul_pd(X, _mm256_mul_pd(t1, inv))), live),
-        _mm256_blendv_pd(zero, _mm256_mul_pd(n2, _mm256_mul_pd(Z, _mm256_mul_pd(_mm256_sub_pd(y2, x2), inv))), live),
-        _mm256_blendv_pd(zero, _mm256_mul_pd(n2, _mm256_mul_pd(two, _mm256_mul_pd(X, _mm256_mul_pd(Y, _mm256_mul_pd(Z, inv))))), live),
-        _mm256_blendv_pd(zero, _mm256_mul_pd(n3, _mm256_mul_pd(Y, _mm256_mul_pd(_mm256_fmsub_pd(y2, one, _mm256_mul_pd(three, x2)), inv))), live),
-        _mm256_blendv_pd(zero, _mm256_mul_pd(n3, _mm256_mul_pd(X, _mm256_mul_pd(_mm256_fmsub_pd(_mm256_mul_pd(three, y2), one, x2), inv))), live)};
-    for (std::size_t k = 0; k < kRealL3; ++k) {
-      if (terms != nullptr) {
-        _mm256_storeu_pd(terms + k * stride + bond, channel[k]);
-        continue;
-      }
-      alignas(32) double lane[4];
-      _mm256_store_pd(lane, channel[k]);
-      acc[k] += lane[0];
-      acc[k] += lane[1];
-      acc[k] += lane[2];
-      acc[k] += lane[3];
-    }
-  }
-  for (; bond < nBond; ++bond) {
-    addOrStoreYlm3(x[bond], y[bond], z[bond], norm, acc, terms, stride, bond);
-  }
-}
-
-SEAMS_TARGET("fma") double realL3Dot(const double *a, const double *b) {
-  double dot = a[0] * b[0];
-  for (int channel = 1; channel < kRealL3; ++channel) {
-    dot = __builtin_fma(2.0 * a[channel], b[channel], dot);
-  }
-  return dot;
-}
-
-bool hostHasAvx2Fma() {
-  return seams::cpu::features().avx2 && seams::cpu::features().fma;
-}
-#elif defined(SEAMS_BOP_SSE2)
-// Two bonds per step. SSE2 is the x64 baseline, so this kernel does not
-// need a runtime CPU check and does not require /arch:AVX2.
-double realL3DotScalar(const double *a, const double *b);
-
-void realYlm3Accumulate(const double *x, const double *y, const double *z, int nBond,
-                         double *acc, double *terms, std::size_t stride) {
-  const auto &norm = normQ3();
-  int bond = 0;
-  const __m128d zero = _mm_setzero_pd();
-  const __m128d one = _mm_set1_pd(1.0);
-  const __m128d five = _mm_set1_pd(5.0);
-  const __m128d three = _mm_set1_pd(3.0);
-  const __m128d two = _mm_set1_pd(2.0);
-  const __m128d n0 = _mm_set1_pd(norm[0]);
-  const __m128d n1 = _mm_set1_pd(norm[1]);
-  const __m128d n2 = _mm_set1_pd(norm[2]);
-  const __m128d n3 = _mm_set1_pd(norm[3]);
-  for (; bond + 2 <= nBond; bond += 2) {
-    const __m128d X = _mm_loadu_pd(x + bond);
-    const __m128d Y = _mm_loadu_pd(y + bond);
-    const __m128d Z = _mm_loadu_pd(z + bond);
-    const __m128d x2 = _mm_mul_pd(X, X);
-    const __m128d y2 = _mm_mul_pd(Y, Y);
-    const __m128d z2 = _mm_mul_pd(Z, Z);
-    const __m128d r2 = _mm_add_pd(x2, _mm_add_pd(y2, z2));
-    const __m128d live = _mm_cmpgt_pd(r2, zero);
-    const __m128d inv =
-        _mm_and_pd(live, _mm_div_pd(one, _mm_mul_pd(r2, _mm_sqrt_pd(r2))));
-    const __m128d t1 = _mm_sub_pd(_mm_mul_pd(five, z2), r2);
-    const __m128d q0 = _mm_mul_pd(
-        n0, _mm_mul_pd(Z, _mm_sub_pd(_mm_mul_pd(five, z2), _mm_mul_pd(three, r2))));
-    const __m128d channel[kRealL3] = {
-        _mm_or_pd(_mm_and_pd(live, _mm_mul_pd(q0, inv)), _mm_andnot_pd(live, _mm_mul_pd(two, n0))),
-        _mm_and_pd(live, _mm_mul_pd(n1, _mm_mul_pd(Y, _mm_mul_pd(t1, inv)))),
-        _mm_and_pd(live, _mm_mul_pd(n1, _mm_mul_pd(X, _mm_mul_pd(t1, inv)))),
-        _mm_and_pd(live, _mm_mul_pd(n2, _mm_mul_pd(Z, _mm_mul_pd(_mm_sub_pd(y2, x2), inv)))),
-        _mm_and_pd(live, _mm_mul_pd(n2, _mm_mul_pd(two, _mm_mul_pd(X, _mm_mul_pd(Y, _mm_mul_pd(Z, inv)))))),
-        _mm_and_pd(live, _mm_mul_pd(n3, _mm_mul_pd(Y, _mm_mul_pd(_mm_sub_pd(y2, _mm_mul_pd(three, x2)), inv)))),
-        _mm_and_pd(live, _mm_mul_pd(n3, _mm_mul_pd(X, _mm_mul_pd(_mm_sub_pd(_mm_mul_pd(three, y2), x2), inv))))};
-    for (std::size_t k = 0; k < kRealL3; ++k) {
-      if (terms != nullptr) {
-        _mm_storeu_pd(terms + k * stride + bond, channel[k]);
-        continue;
-      }
-      alignas(16) double lane[2];
-      _mm_store_pd(lane, channel[k]);
-      acc[k] += lane[0];
-      acc[k] += lane[1];
-    }
-  }
-  for (; bond < nBond; ++bond) {
-    addOrStoreYlm3(x[bond], y[bond], z[bond], norm, acc, terms, stride, bond);
-  }
-}
-
-double realL3Dot(const double *a, const double *b) { return realL3DotScalar(a, b); }
-
-bool hostHasAvx2Fma() { return true; }
-#else
-// Without x86 SIMD the dispatch below always takes the scalar branch;
-// these keep the call sites well-formed.
-double realL3DotScalar(const double *a, const double *b);
-
-void realYlm3Accumulate(const double *x, const double *y, const double *z, int nBond,
-                         double *acc, double *terms, std::size_t stride) {
-  const auto &norm = normQ3();
-  for (int bond = 0; bond < nBond; ++bond) {
-    addOrStoreYlm3(x[bond], y[bond], z[bond], norm, acc, terms, stride, bond);
-  }
-}
-
-double realL3Dot(const double *a, const double *b) { return realL3DotScalar(a, b); }
-
-bool hostHasAvx2Fma() { return false; }
 #endif
-
-double realL3DotScalar(const double *a, const double *b) {
-  double dot = a[0] * b[0];
-  for (int channel = 1; channel < kRealL3; ++channel) {
-    dot += (2.0 * a[channel]) * b[channel];
-  }
-  return dot;
+  RGSAFEMATH_LANES_PICK(seams::harmonics, octupole(x, y, z, count, norm, sum, terms, stride))
 }
 
 // One selection per pass. The real basis stores m = 0 once and one member
 // of each conjugate pair, so the six nonzero-m components have weight two.
 struct L3Arithmetic {
-  const bool simd = hostHasAvx2Fma();
   const seams::product::Mode product = seams::product::mode();
   const seams::product::Reduction reduction = seams::product::reduction();
 
@@ -575,7 +415,8 @@ struct L3Arithmetic {
 
   double dot(const double *a, const double *b) const {
     if (product == seams::product::Mode::Fp64) {
-      return simd ? realL3Dot(a, b) : realL3DotScalar(a, b);
+      return rgsafemath::dot_fixed<1>(a, b) +
+             2.0 * rgsafemath::dot_fixed<kRealL3 - 1>(a + 1, b + 1);
     }
     double weighted[kRealL3];
     weighted[0] = a[0];
@@ -591,14 +432,7 @@ struct L3Arithmetic {
       std::fill_n(dst, kRealL3, 0.0);
       return 0.0;
     }
-    if (count == 4 && simd && reduction == seams::product::Reduction::Left) {
-      const double xs[] = {neighbours[0].x, neighbours[1].x, neighbours[2].x, neighbours[3].x};
-      const double ys[] = {neighbours[0].y, neighbours[1].y, neighbours[2].y, neighbours[3].y};
-      const double zs[] = {neighbours[0].z, neighbours[1].z, neighbours[2].z, neighbours[3].z};
-      std::fill_n(dst, kRealL3, 0.0);
-      realYlm3Accumulate(xs, ys, zs, 4, dst, nullptr, 4);
-      return dot(dst, dst);
-    }
+    constexpr int kBatch = 8;
     const auto stride = static_cast<std::size_t>(count);
     double acc[kRealL3] = {};
     double local[kRealL3 * 16];
@@ -610,24 +444,16 @@ struct L3Arithmetic {
       }
       terms = overflow ? overflow.get() : local;
     }
-    if (simd) {
-      for (int j = 0; j < count;) {
-        double xs[4], ys[4], zs[4];
-        const int batch = std::min(4, count - j);
-        for (int k = 0; k < batch; ++k) {
-          xs[k] = neighbours[j + k].x;
-          ys[k] = neighbours[j + k].y;
-          zs[k] = neighbours[j + k].z;
-        }
-        realYlm3Accumulate(xs, ys, zs, batch, acc, terms ? terms + j : nullptr, stride);
-        j += batch;
+    for (int first = 0; first < count; first += kBatch) {
+      const int batch = std::min(kBatch, count - first);
+      alignas(64) double x[kBatch], y[kBatch], z[kBatch];
+      for (int k = 0; k < kBatch; ++k) {
+        const Near &near = neighbours[first + std::min(k, batch - 1)];
+        x[k] = near.x;
+        y[k] = near.y;
+        z[k] = near.z;
       }
-    } else {
-      const auto &norm = normQ3();
-      for (int j = 0; j < count; ++j) {
-        const auto &p = neighbours[j];
-        addOrStoreYlm3(p.x, p.y, p.z, norm, acc, terms, stride, j);
-      }
+      addRealYlm3(x, y, z, batch, acc, terms ? terms + first : nullptr, stride);
     }
     if (terms != nullptr) {
       for (std::size_t k = 0; k < kRealL3; ++k) {
@@ -661,13 +487,12 @@ struct L3Arithmetic {
  *  keeps every neighbour in the row.
  * @return Cloud indices of the nearest neighbours, nearest first.
  */
-std::vector<int> nearestNeighbourIndices(
-    const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-    const std::vector<std::vector<int>> &nList, int iatomIndex,
-    int coordination) {
+std::vector<int>
+nearestNeighbourIndices(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                        const std::vector<std::vector<int>> &nList, const gen::FracBox &frame,
+                        int iatomIndex, int coordination) {
   std::vector<std::pair<double, int>> candidates;
   candidates.reserve(nList[static_cast<std::size_t>(iatomIndex)].size());
-  const gen::FracBox frame = gen::makeFracBox(yCloud);
   for (size_t j = 1; j < nList[static_cast<std::size_t>(iatomIndex)].size(); j++) {
     const auto it = yCloud.idIndexMap.find(nList[static_cast<std::size_t>(iatomIndex)][j]);
     if (it == yCloud.idIndexMap.end()) {
@@ -716,7 +541,7 @@ void associatedP(int L, double x, double s, std::vector<double> &p) {
     }
     double pll = 0.0;
     for (int ll = m + 2; ll <= L; ll++) {
-      pll = (x * (2.0 * ll - 1.0) * pll1 - (ll + m - 1.0) * pll2) /
+      pll = (times(x * (2.0 * ll - 1.0), pll1) - times(ll + m - 1.0, pll2)) /
             static_cast<double>(ll - m);
       pll2 = pll1;
       pll1 = pll;
@@ -732,19 +557,22 @@ double nlmNorm(int l, int m) {
   for (int k = 1; k <= 2 * m; k++) {
     f /= static_cast<double>(l - m + k);
   }
-  return std::sqrt(f);
+  return rgsafemath::sqrt_inline(f);
 }
 
 void spheriHarmoGeneral(int orderL, std::array<double, 2> angles,
                         std::vector<std::complex<double>> &out) {
   out.assign(static_cast<std::size_t>(2 * orderL + 1), {0.0, 0.0});
   std::vector<double> p;
-  associatedP(orderL, std::cos(angles[1]), std::sin(angles[1]), p);
-  const double phi = angles[0];
+  const auto [sinPhi, cosPhi] = sincosOf(angles[0]);
+  const auto [sinTheta, cosTheta] = sincosOf(angles[1]);
+  associatedP(orderL, cosTheta, sinTheta, p);
+  const std::complex<double> unitPhase(cosPhi, sinPhi);
+  std::complex<double> phase(1.0, 0.0);
   for (int m = 0; m <= orderL; m++) {
     const double amp = nlmNorm(orderL, m) * p[static_cast<std::size_t>(m)];
-    const std::complex<double> yp =
-        amp * std::polar(1.0, static_cast<double>(m) * phi);
+    const std::complex<double> yp = amp * phase;
+    phase = times(phase, unitPhase);
     out[static_cast<std::size_t>(orderL + m)] = yp;
     if (m == 0) {
       continue;
@@ -754,18 +582,92 @@ void spheriHarmoGeneral(int orderL, std::array<double, 2> angles,
   }
 }
 
+// Y_lm for every order of one degree of 3, 4, 6 or 8. The degree is a constant
+// here, so the amplitude of each order is straight-line code.
+template <int L>
+void harmonicsInto(const std::array<double, 2> &angles, const double *norm,
+                   std::complex<double> *out) {
+  const AngularTerms terms(angles[1], angles[0], L);
+  const auto order = [&](int m) {
+    const double amplitude = norm[m] * legendreAmplitude(L, m, terms);
+    const auto &phase = terms.phase[static_cast<std::size_t>(m)];
+    const double re = amplitude * phase.real();
+    const double im = amplitude * phase.imag();
+    const double sign = m % 2 == 0 ? 1.0 : -1.0;
+    out[L - m] = {re, -im};
+    out[L + m] = {sign * re, sign * im};
+  };
+  [&]<int... M>(std::integer_sequence<int, M...>) {
+    (order(M), ...);
+  }(std::make_integer_sequence<int, L + 1>{});
+}
+
 void harmonicPairInto(int orderL, std::array<double, 2> angles,
                       std::vector<std::complex<double>> &out) {
-  const AngularTerms terms(angles[1], angles[0]);
   out.resize(static_cast<std::size_t>(2 * orderL + 1));
-  for (int m = 0; m <= orderL; m++) {
-    const auto [negative, positive] = harmonicPair(orderL, m, terms);
-    out[static_cast<std::size_t>(orderL - m)] = negative;
-    out[static_cast<std::size_t>(orderL + m)] = positive;
+  switch (orderL) {
+  case 3:
+    return harmonicsInto<3>(angles, normQ3().data(), out.data());
+  case 4:
+    return harmonicsInto<4>(angles, normQ4().data(), out.data());
+  case 6:
+    return harmonicsInto<6>(angles, normQ6().data(), out.data());
+  default:
+    return harmonicsInto<8>(angles, normQ8().data(), out.data());
   }
 }
 
 } // namespace
+
+seams::harmonics::AngleRows::AngleRows(int lMax) : lMax_(lMax) {
+  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
+  for (int l = 0; l <= lMax; ++l) {
+    for (int m = 0; m <= l; ++m) {
+      norm_.push_back(nlmNorm(l, m));
+    }
+  }
+}
+
+void seams::harmonics::AngleRows::operator()(const std::array<double, 3> &d, double *row) const {
+  const auto [azimuth, polar] = sph::radialCoord(d);
+  const AngularTerms terms(polar, azimuth, std::clamp(lMax_, 1, 8));
+  const double x = terms.cosPow[1];
+  const auto put = [row](int l, int m, std::complex<double> value) {
+    double *degree = row + l * l;
+    if (m == 0) {
+      degree[0] = value.real();
+    } else {
+      degree[2 * m - 1] = value.real();
+      degree[2 * m] = value.imag();
+    }
+  };
+  std::complex<double> phase(1.0, 0.0);
+  double sector = 1.0;
+  for (int m = 0; m <= lMax_; ++m) {
+    if (m > 0) {
+      phase = times(phase, terms.phase[1]);
+      sector *= -(2.0 * m - 1.0) * terms.sinPow[1];
+    }
+    double low = 0.0;
+    double mid = sector;
+    for (int l = m; l <= lMax_; ++l) {
+      if (l == m + 1) {
+        low = mid;
+        mid = x * (2.0 * m + 1.0) * low;
+      } else if (l > m) {
+        const double top = (times(x * (2.0 * l - 1.0), mid) - times(l + m - 1.0, low)) /
+                           static_cast<double>(l - m);
+        low = mid;
+        mid = top;
+      }
+      if (l == 3 || l == 4 || l == 6 || l == 8) {
+        put(l, m, harmonicPair(l, m, terms).second);
+      } else {
+        put(l, m, norm_[static_cast<std::size_t>(l * (l + 1) / 2 + m)] * mid * phase);
+      }
+    }
+  }
+}
 
 void sph::spheriHarmoInto(int orderL, std::array<double, 2> radialCoord,
                           std::vector<std::complex<double>> &out) {
@@ -829,23 +731,30 @@ std::complex<double> sph::lookupTableQ8(int m, std::array<double, 2> angles) {
  *  @return a double array, holding the azimuth and polar angles
  */
 std::array<double, 2> sph::radialCoord(std::array<double, 3> cartCoord) {
-  const auto [x, y, z] = cartCoord;
-  const double phi = std::atan2(x, y);
-  if (x == 0.0 && y == 0.0)
-    return {phi, z < 0.0 ? std::numbers::pi : 0.0};
-
+  auto [x, y, z] = cartCoord;
   // The transverse component resolves angles even when z / |r| rounds to one.
+  double across = 0.0;
+  double along = z;
   // Bound the squares before forming them so the sum cannot raise overflow.
   const double span = std::max(std::abs(x), std::abs(y));
-  if (span >= 0x1p-511 && span < 0x1p511)
-    return {phi, std::atan2(std::sqrt(x * x + y * y), z)};
-
-  // Scale the whole direction so even a transverse norm above DBL_MAX fits.
-  const double scale = std::max(span, std::abs(z));
-  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
-  const double transverse[] = {x / scale, y / scale};
-  const double rho = rgsafemath_blue_norm2(transverse, 2);
-  return {phi, std::atan2(rho, z / scale)};
+  if (span >= 0x1p-511 && span < 0x1p511) {
+    across = rgsafemath::sqrt_inline(rgsafemath::geometry::squared2(x, y));
+  } else if (span > 0.0) {
+    // Scale the whole direction so even a transverse norm above DBL_MAX fits.
+    const double scale = std::max(span, std::abs(z));
+    seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
+    const double transverse[] = {x / scale, y / scale};
+    across = rgsafemath_blue_norm2(transverse, 2);
+    along = z / scale;
+    if (span >= 0x1p511) {
+      // On aarch64 the arctangent of components above 2^900 raises overflow.
+      x *= 0x1p-600;
+      y *= 0x1p-600;
+    }
+  } else {
+    along = z < 0.0 ? -1.0 : 1.0;
+  }
+  return {rgsafemath::atan2_certified(x, y), rgsafemath::atan2_certified(across, along)};
 }
 
 /**
@@ -858,7 +767,7 @@ std::array<double, 2> sph::radialCoord(std::array<double, 3> cartCoord) {
  */
 std::vector<std::complex<double>>
 sph::lookupTableQ3Vec(std::array<double, 2> angles) {
-  const AngularTerms terms(angles[1], angles[0]);
+  const AngularTerms terms(angles[1], angles[0], 3);
   std::vector<std::complex<double>> result(7);
 
   for (int m = 0; m <= 3; m++) {
@@ -886,7 +795,7 @@ std::complex<double> sph::lookupTableQ3(int m, std::array<double, 2> angles) {
     return {0.0, 0.0};
   }
 
-  const AngularTerms terms(angles[1], angles[0]);
+  const AngularTerms terms(angles[1], angles[0], 3);
   const int order = m - 3; // table index 0..6 maps to m = -3..3
   const auto [negative, positive] = harmonicPair(3, std::abs(order), terms);
 
@@ -902,7 +811,7 @@ std::complex<double> sph::lookupTableQ3(int m, std::array<double, 2> angles) {
  */
 std::vector<std::complex<double>>
 sph::lookupTableQ4Vec(std::array<double, 2> angles) {
-  const AngularTerms terms(angles[1], angles[0]);
+  const AngularTerms terms(angles[1], angles[0], 4);
   std::vector<std::complex<double>> result(9);
 
   for (int m = 0; m <= 4; m++) {
@@ -925,7 +834,7 @@ std::complex<double> sph::lookupTableQ4(int m, std::array<double, 2> angles) {
     return {0.0, 0.0};
   }
 
-  const AngularTerms terms(angles[1], angles[0]);
+  const AngularTerms terms(angles[1], angles[0], 4);
   const int order = m - 4; // table index 0..8 maps to m = -4..4
   const auto [negative, positive] = harmonicPair(4, std::abs(order), terms);
 
@@ -944,7 +853,7 @@ std::complex<double> sph::lookupTableQ4(int m, std::array<double, 2> angles) {
  */
 std::vector<std::complex<double>>
 sph::lookupTableQ6Vec(std::array<double, 2> angles) {
-  const AngularTerms terms(angles[1], angles[0]);
+  const AngularTerms terms(angles[1], angles[0], 6);
   std::vector<std::complex<double>> result(13);
 
   for (int m = 0; m <= 6; m++) {
@@ -972,7 +881,7 @@ std::complex<double> sph::lookupTableQ6(int m, std::array<double, 2> angles) {
     return {0.0, 0.0};
   }
 
-  const AngularTerms terms(angles[1], angles[0]);
+  const AngularTerms terms(angles[1], angles[0], 6);
   const int order = m - 6; // table index 0..12 maps to m = -6..6
   const auto [negative, positive] = harmonicPair(6, std::abs(order), terms);
 
@@ -1003,7 +912,7 @@ static void classifyBondsReal(
   static_assert(l == 3, "the closed form below is the l = 3 polynomial");
   const int nop = yCloud.nop;
   const int keepMax = rule.coordinationNumber;
-  const BondDisplacement displacement(yCloud);
+  const gen::DeltaRow displacements(gen::makeFracBox(yCloud), gen::coordinateSpan(yCloud));
 
 #ifdef SEAMS_HAS_OPENMP
   const bool wide = useTeam(nop, arithmetic.teamAtoms());
@@ -1093,7 +1002,9 @@ static void classifyBondsReal(
 #endif
   for (int iatom = 0; iatom < nop; iatom++) {
     errors.run([&] {
-      if (csrOff == nullptr && static_cast<std::size_t>(iatom) >= nList.size()) {
+      const bool rowOf =
+          csrOff == nullptr || csrCols == nullptr || static_cast<int>(csrOff->size()) <= iatom + 1;
+      if (rowOf && static_cast<std::size_t>(iatom) >= nList.size()) {
         return;
       }
       // The distance and the minimum-image delta are one evaluation. A short
@@ -1106,43 +1017,62 @@ static void classifyBondsReal(
           return d2 < o.d2 || (d2 == o.d2 && jatom < o.jatom);
         }
       };
-      Near stackNear[32];
+      constexpr int kShort = 32;
+      const int listed = rowOf ? static_cast<int>(nList[static_cast<std::size_t>(iatom)].size())
+                               : (*csrOff)[static_cast<std::size_t>(iatom) + 1] -
+                                     (*csrOff)[static_cast<std::size_t>(iatom)];
+      int stackId[kShort];
+      double stackSite[7 * kShort];
+      Near stackNear[kShort];
+      std::vector<int> heapId;
+      std::vector<double> heapSite;
       std::vector<Near> heapNear;
+      int *site = stackId;
+      double *lane = stackSite;
       Near *candidates = stackNear;
+      std::size_t room = kShort;
+      if (listed > kShort) {
+        room = static_cast<std::size_t>(listed);
+        heapId.resize(room);
+        heapSite.resize(7 * room);
+        heapNear.resize(room);
+        site = heapId.data();
+        lane = heapSite.data();
+        candidates = heapNear.data();
+      }
       int nCand = 0;
       const Xyz pi = xyz[static_cast<std::size_t>(iatom)];
       const auto consider = [&](int jatom) {
         if (jatom < 0 || jatom >= nop || jatom == iatom) {
           return;
         }
-        const Xyz pj = xyz[static_cast<std::size_t>(jatom)];
-        const auto dr = displacement(pi, pj);
-        if (nCand == 32 && candidates == stackNear) {
-          heapNear.assign(stackNear, stackNear + 32);
-          candidates = heapNear.data();
-        }
-        if (candidates == stackNear) {
-          candidates[nCand] = {dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2], jatom, dr[0],
-                               dr[1], dr[2]};
-        } else {
-          heapNear.push_back(
-              {dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2], jatom, dr[0], dr[1], dr[2]});
-          candidates = heapNear.data();
-        }
-        ++nCand;
+        const Xyz &pj = xyz[static_cast<std::size_t>(jatom)];
+        const auto at = static_cast<std::size_t>(nCand++);
+        site[at] = jatom;
+        lane[at] = pj.x;
+        lane[room + at] = pj.y;
+        lane[2 * room + at] = pj.z;
       };
-      if (csrOff != nullptr && csrCols != nullptr &&
-          static_cast<int>(csrOff->size()) > iatom + 1) {
-        const int a = (*csrOff)[static_cast<std::size_t>(iatom)];
-        const int b = (*csrOff)[static_cast<std::size_t>(iatom) + 1];
-        for (int k = a; k < b; ++k) {
-          consider((*csrCols)[static_cast<std::size_t>(k)]);
-        }
-      } else if (static_cast<std::size_t>(iatom) < nList.size()) {
+      if (rowOf) {
         const auto &row = nList[static_cast<std::size_t>(iatom)];
         for (std::size_t j = 1; j < row.size(); ++j) {
           consider(resolve(static_cast<int>(row[j])));
         }
+      } else {
+        const int a = (*csrOff)[static_cast<std::size_t>(iatom)];
+        for (int k = a; k < a + listed; ++k) {
+          consider((*csrCols)[static_cast<std::size_t>(k)]);
+        }
+      }
+      const double *dx = lane + 3 * room;
+      const double *dy = lane + 4 * room;
+      const double *dz = lane + 5 * room;
+      const double *d2 = lane + 6 * room;
+      displacements(pi.x, pi.y, pi.z, lane, lane + room, lane + 2 * room,
+                    static_cast<std::size_t>(nCand), lane + 3 * room, lane + 4 * room,
+                    lane + 5 * room, lane + 6 * room);
+      for (int k = 0; k < nCand; ++k) {
+        candidates[k] = {d2[k], site[k], dx[k], dy[k], dz[k]};
       }
       const int keep =
           (keepMax > 0) ? std::min(keepMax, nCand) : nCand;
@@ -1489,7 +1419,7 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
     const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
     auto wrap = [](double v, double origin, double L) {
       double t = (v - origin) / L;
-      t -= std::floor(t);
+      t -= rgsafemath::floor_inline(t);
       if (!(t < 1.0)) {
         t = 0.0;
       }
@@ -1604,7 +1534,7 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
             if (ry > hy) ry -= Ly; else if (ry < -hy) ry += Ly;
             if (rz > hz) rz -= Lz; else if (rz < -hz) rz += Lz;
           }
-          const double d2 = rx * rx + ry * ry + rz * rz;
+          const double d2 = seams::vec3::squared(rx, ry, rz);
           if (!(d2 > 0.0)) {
             continue;
           }
@@ -1815,14 +1745,12 @@ bool chill::q4q6ChillPlus(
       xyz[static_cast<std::size_t>(3 * i) + 1] = p.y;
       xyz[static_cast<std::size_t>(3 * i) + 2] = p.z;
     } else if (tilt) {
-      double sz = (p.z - frac.oz) / frac.lz;
-      double sy = (p.y - frac.oy - frac.yz * sz) / frac.ly;
-      double sx = (p.x - frac.ox - frac.xy * sy - frac.xz * sz) / frac.lx;
-      sz -= std::floor(sz);
+      auto [sx, sy, sz] = seams::vec3::fractionsOf(frac, p.x, p.y, p.z);
+      sz -= rgsafemath::floor_inline(sz);
       if (!(sz < 1.0)) sz = 0.0;
-      sy -= std::floor(sy);
+      sy -= rgsafemath::floor_inline(sy);
       if (!(sy < 1.0)) sy = 0.0;
-      sx -= std::floor(sx);
+      sx -= rgsafemath::floor_inline(sx);
       if (!(sx < 1.0)) sx = 0.0;
       xyz[static_cast<std::size_t>(3 * i)] = sx * frac.lx;
       xyz[static_cast<std::size_t>(3 * i) + 1] = sy * frac.ly;
@@ -1830,7 +1758,7 @@ bool chill::q4q6ChillPlus(
     } else {
       auto wrap = [](double v, double origin, double L) {
         double t = (v - origin) / L;
-        t -= std::floor(t);
+        t -= rgsafemath::floor_inline(t);
         if (!(t < 1.0)) t = 0.0;
         return t * L;
       };
@@ -1905,8 +1833,7 @@ bool chill::q4q6ChillPlus(
           if (!trustFold) {
             const auto wrapped = gen::mic::fractionalWrap(
                 frac.lx, frac.ly, frac.lz, frac.xy, frac.xz, frac.yz, raw);
-            const double r2 = wrapped[0] * wrapped[0] + wrapped[1] * wrapped[1] +
-                              wrapped[2] * wrapped[2];
+            const double r2 = seams::vec3::squared(wrapped);
             if (checkSmith && !gen::smithInside(frac, r2)) {
               const auto euc = gen::refineEuclidean(
                   frac.lx, frac.ly, frac.lz, frac.xy, frac.xz, frac.yz, raw, wrapped);
@@ -1922,18 +1849,19 @@ bool chill::q4q6ChillPlus(
             double dX = raw[0];
             double dY = raw[1];
             double dZ = raw[2];
-            dX -= Lx * std::round(dX / Lx);
-            dY -= Ly * std::round(dY / Ly);
-            dZ -= Lz * std::round(dZ / Lz);
-            dx = dX + axy * dY + axz * dZ;
-            dy = dY + ayz * dZ;
-            dz = dZ;
+            dX -= rgsafemath::rounded_inline(Lx * rgsafemath::round_inline(dX / Lx));
+            dY -= rgsafemath::rounded_inline(Ly * rgsafemath::round_inline(dY / Ly));
+            dZ -= rgsafemath::rounded_inline(Lz * rgsafemath::round_inline(dZ / Lz));
+            const rgsafemath::geometry::LowerCell shear{1.0, 1.0, 1.0, axy, axz, ayz};
+            const auto apart = shear.cartesian(dX, dY, dZ);
+            dx = apart.x;
+            dy = apart.y;
+            dz = apart.z;
             if (checkSmith) {
-              const double r2 = dx * dx + dy * dy + dz * dz;
+              const double r2 = seams::vec3::squared(dx, dy, dz);
               if (!gen::smithInside(frac, r2)) {
                 const std::array<double, 3> w = {dx, dy, dz};
-                const auto euc = gen::refineEuclidean(
-                    frac.lx, frac.ly, frac.lz, frac.xy, frac.xz, frac.yz, w, w);
+                const auto euc = gen::refineCertified(frac, w);
                 dx = euc[0];
                 dy = euc[1];
                 dz = euc[2];
@@ -1951,7 +1879,7 @@ bool chill::q4q6ChillPlus(
           if (dz > hz) dz -= Lz;
           else if (dz < -hz) dz += Lz;
         }
-        const double d2 = dx * dx + dy * dy + dz * dz;
+        const double d2 = seams::vec3::squared(dx, dy, dz);
         if (!(d2 > 0.0)) continue;
         xs[filled] = dx;
         ys[filled] = dy;
@@ -1974,8 +1902,10 @@ bool chill::q4q6ChillPlus(
       if (shell > 0) {
         bonds4.finish();
         bonds6.finish();
-        q4[static_cast<std::size_t>(i)] = std::sqrt(pre4 * math.complexPower(acc4, 18));
-        q6[static_cast<std::size_t>(i)] = std::sqrt(pre6 * math.complexPower(acc6, 26));
+        q4[static_cast<std::size_t>(i)] =
+            rgsafemath::sqrt_inline(pre4 * math.complexPower(acc4, 18));
+        q6[static_cast<std::size_t>(i)] =
+            rgsafemath::sqrt_inline(pre6 * math.complexPower(acc6, 26));
         std::copy_n(acc4, 18, qlm4.data() + static_cast<std::size_t>(i) * 18);
         std::copy_n(acc6, 26, qlm6.data() + static_cast<std::size_t>(i) * 26);
       }
@@ -1998,7 +1928,7 @@ bool chill::q4q6ChillPlus(
                          std::vector<double> &out) {
         double acc[26];
         math.neighbourMean(acc, width, qlm.data(), i, cols.data(), a, b);
-        out[static_cast<std::size_t>(i)] = std::sqrt(pre * math.power(acc, width));
+        out[static_cast<std::size_t>(i)] = rgsafemath::sqrt_inline(pre * math.power(acc, width));
       };
       average(qlm4, 18, pre4, q4bar);
       average(qlm6, 26, pre6, q6bar);
@@ -2167,7 +2097,7 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
           }
           const auto &pj = yCloud.pts[static_cast<std::size_t>(j)];
           const auto dr = displacement(pi, pj);
-          const double d2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
+          const double d2 = seams::vec3::squared(dr);
           if (!(d2 > 0.0)) {
             continue;
           }
@@ -2327,7 +2257,7 @@ int chill::chillPlusOvitoFromCsr(molSys::PointCloud<molSys::Point<double>, doubl
         }
         const auto &pj = yCloud.pts[static_cast<std::size_t>(j)];
         const auto dr = displacement(pi, pj);
-        const double d2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
+        const double d2 = seams::vec3::squared(dr);
         if (nCand == 32 && candidates == stackNear) {
           heapNear.assign(stackNear, stackNear + 32);
           candidates = heapNear.data();
@@ -2450,7 +2380,7 @@ int chill::chillFromCsr(molSys::PointCloud<molSys::Point<double>, double> &yClou
         }
         const auto &pj = yCloud.pts[static_cast<std::size_t>(j)];
         const auto dr = displacement(pi, pj);
-        const double d2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
+        const double d2 = seams::vec3::squared(dr);
         if (nCand == 32 && candidates == stackNear) {
           heapNear.assign(stackNear, stackNear + 32);
           candidates = heapNear.data();
@@ -2800,10 +2730,7 @@ chill::getq6(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
   const auto inner = [&](const Row &a, const Row &b) {
     if (math.mode != seams::product::Mode::Fp64)
       return seams::product::realDotValue(a.data(), b.data(), width, math.mode);
-    double total = 0.0;
-    for (std::size_t m = 0; m < width; m += 2)
-      total += a[m] * b[m] + a[m + 1] * b[m + 1];
-    return total;
+    return rgsafemath::dot_plain_simd(a.data(), b.data(), width);
   };
 
   // Q6 is defined for every particle, including neighbours outside a slice.
@@ -2811,21 +2738,24 @@ chill::getq6(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
   // carry no direction but still contribute to the number of neighbours.
   const auto size = static_cast<std::size_t>(yCloud.nop);
   std::vector<Shell> shells(size);
-  std::vector<std::complex<double>> yl;
+  const gen::FracBox frame = gen::makeFracBox(yCloud);
   for (std::size_t i = 0; i < std::min(size, nList.size()); ++i) {
     auto &shell = shells[i];
-    const auto nearest = nearestNeighbourIndices(yCloud, nList, static_cast<int>(i), coordination);
+    const auto nearest =
+        nearestNeighbourIndices(yCloud, nList, frame, static_cast<int>(i), coordination);
     Row terms[coordination];
     int used = 0;
     for (const int j : nearest) {
       shell.neighbours[static_cast<std::size_t>(shell.count++)] = j;
-      const auto delta = gen::relDist(yCloud, static_cast<int>(i), j);
-      if (delta[0] == 0.0 && delta[1] == 0.0 && delta[2] == 0.0) continue;
-      sph::spheriHarmoInto(l, sph::radialCoord(delta), yl);
+      const auto delta = gen::relDist(frame, yCloud, static_cast<int>(i), j);
+      double re[2 * l + 1];
+      double im[2 * l + 1];
+      if (!seams::ylm::ylmReal(l, delta[0], delta[1], delta[2], re, im))
+        continue;
       auto &term = terms[used++];
       for (std::size_t m = 0; m < 2 * l + 1; ++m) {
-        term[2 * m] = yl[m].real();
-        term[2 * m + 1] = yl[m].imag();
+        term[2 * m] = re[m];
+        term[2 * m + 1] = im[m];
       }
     }
     math.mean<coordination>(shell.q.data(), width, used,
@@ -2840,7 +2770,7 @@ chill::getq6(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     double correlations[coordination];
     for (int k = 0; k < a.count; ++k) {
       const auto &b = shells[static_cast<std::size_t>(a.neighbours[static_cast<std::size_t>(k)])];
-      const double denom = std::sqrt(a.norm * b.norm);
+      const double denom = rgsafemath::sqrt_inline(a.norm * b.norm);
       correlations[k] = denom > 0.0 ? inner(a.q, b.q) / denom : 0.0;
     }
     resultQ[i] = seams::product::reduce(correlations, a.count, math.sum) / a.count;
@@ -2984,8 +2914,11 @@ bool chill::isInterfacial(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &nList, int iatom, int num_staggrd,
     int num_eclipsd, bool chillPlus) {
+  if (num_staggrd != 2 && !(num_staggrd == 3 && num_eclipsd == 0)) {
+    return false;
+  }
   const std::vector<int> nearest =
-      nearestNeighbourIndices(yCloud, nList, iatom, 4);
+      nearestNeighbourIndices(yCloud, nList, gen::makeFracBox(yCloud), iatom, 4);
   int neighStaggered =
       0; // number of staggered bonds in the neighbours of iatom
 
@@ -3201,8 +3134,7 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
           heapNear.assign(stackNear, stackNear + 32);
           candidates = heapNear.data();
         }
-        const Near item{dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2], jatom, dr[0], dr[1],
-                        dr[2]};
+        const Near item{seams::vec3::squared(dr), jatom, dr[0], dr[1], dr[2]};
         if (candidates == stackNear) {
           candidates[nCand] = item;
         } else {
@@ -3532,7 +3464,8 @@ void chill::distributedChillPlus(molSys::PointCloud<molSys::Point<double>, doubl
       if (work.share.owned[static_cast<std::size_t>(i)]) {
         continue;
       }
-      writeStaggered(work.cloud, i, static_cast<int>(std::lround(stag[static_cast<std::size_t>(i)])));
+      writeStaggered(work.cloud, i,
+                     static_cast<int>(rgsafemath::round_inline(stag[static_cast<std::size_t>(i)])));
     }
   }
 #ifdef SEAMS_HAS_OPENMP

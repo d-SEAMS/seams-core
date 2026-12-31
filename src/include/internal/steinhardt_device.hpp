@@ -9,7 +9,8 @@
 //  the averaged qlBar is Lechner and Dellago, J. Chem. Phys. 129,
 //  114707 (2008)).
 
-#include <cmath>
+#include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
 
 #ifdef SEAMS_HAS_OFFLOAD
 #pragma omp declare target
@@ -43,82 +44,21 @@ inline void minImage(double &dx, double &dy, double &dz, double bx, double by,
 }
 
 inline double normLM(int orderL, int absM) {
-  constexpr double pi = 3.14159265358979323846;
-  if (orderL == 3) {
-    switch (absM) {
-    case 0:
-      return 0.25 * std::sqrt(7.0 / pi);
-    case 1:
-      return 0.125 * std::sqrt(21.0 / pi);
-    case 2:
-      return 0.25 * std::sqrt(105.0 / (2.0 * pi));
-    case 3:
-      return 0.125 * std::sqrt(35.0 / pi);
-    default:
-      return 0.0;
-    }
+  if (absM < 0 || absM > orderL) {
+    return 0.0;
   }
-  if (orderL == 4) {
-    switch (absM) {
-    case 0:
-      return 0.1875 * std::sqrt(1.0 / pi);
-    case 1:
-      return 0.375 * std::sqrt(5.0 / pi);
-    case 2:
-      return 0.375 * std::sqrt(5.0 / (2.0 * pi));
-    case 3:
-      return 0.375 * std::sqrt(35.0 / pi);
-    case 4:
-      return 0.1875 * std::sqrt(35.0 / (2.0 * pi));
-    default:
-      return 0.0;
-    }
+  switch (orderL) {
+  case 3:
+    return seams::ylm::N3[absM];
+  case 4:
+    return seams::ylm::N4[absM];
+  case 6:
+    return seams::ylm::N6[absM];
+  case 8:
+    return seams::ylm::N8[absM];
+  default:
+    return 0.0;
   }
-  if (orderL == 6) {
-    switch (absM) {
-    case 0:
-      return 0.03125 * std::sqrt(13.0 / pi);
-    case 1:
-      return 0.0625 * std::sqrt(273.0 / (2.0 * pi));
-    case 2:
-      return 0.015625 * std::sqrt(1365.0 / pi);
-    case 3:
-      return 0.03125 * std::sqrt(1365.0 / pi);
-    case 4:
-      return 0.09375 * std::sqrt(91.0 / (2.0 * pi));
-    case 5:
-      return 0.09375 * std::sqrt(1001.0 / pi);
-    case 6:
-      return 0.015625 * std::sqrt(3003.0 / pi);
-    default:
-      return 0.0;
-    }
-  }
-  if (orderL == 8) {
-    switch (absM) {
-    case 0:
-      return std::sqrt(17.0 / (4.0 * pi));
-    case 1:
-      return std::sqrt(17.0 / (288.0 * pi));
-    case 2:
-      return std::sqrt(17.0 / (20160.0 * pi));
-    case 3:
-      return std::sqrt(17.0 / (1330560.0 * pi));
-    case 4:
-      return std::sqrt(17.0 / (79833600.0 * pi));
-    case 5:
-      return std::sqrt(17.0 / (4151347200.0 * pi));
-    case 6:
-      return std::sqrt(17.0 / (174356582400.0 * pi));
-    case 7:
-      return std::sqrt(17.0 / (5230697472000.0 * pi));
-    case 8:
-      return std::sqrt(17.0 / (83691159552000.0 * pi));
-    default:
-      return 0.0;
-    }
-  }
-  return 0.0;
 }
 
 inline double legendreAmp(int orderL, int absM, const double *s,
@@ -243,11 +183,6 @@ inline void ylmAllTrig(int orderL, double sinT, double cosT, double cphi,
   }
 }
 
-inline void ylmAll(int orderL, double theta, double phi, double *out) {
-  ylmAllTrig(orderL, std::sin(theta), std::cos(theta), std::cos(phi),
-             std::sin(phi), out);
-}
-
 // Accumulate one packed displacement into the interleaved qlm row.
 // phi in this tree is atan2(dx, dy), so cos(phi)=dy/rho and
 // sin(phi)=dx/rho.
@@ -267,11 +202,11 @@ inline void qlmAddBond(int orderL, double dx, double dy, double dz,
     nUsed++;
     return;
   }
-  const double r2 = dx * dx + dy * dy + dz * dz;
+  const double r2 = rgsafemath::geometry::squared3(dx, dy, dz);
   if (r2 == 0.0) {
     return;
   }
-  const double r = std::sqrt(r2);
+  const double r = rgsafemath::geometry::root(r2);
   const double invr = 1.0 / r;
   double cosT = dz * invr;
   if (cosT > 1.0) {
@@ -279,12 +214,12 @@ inline void qlmAddBond(int orderL, double dx, double dy, double dz,
   } else if (cosT < -1.0) {
     cosT = -1.0;
   }
-  const double rho2 = dx * dx + dy * dy;
+  const double rho2 = rgsafemath::geometry::squared2(dx, dy);
   double sinT = 0.0;
   double cphi = 1.0;
   double sphi = 0.0;
   if (rho2 != 0.0) {
-    const double rho = std::sqrt(rho2);
+    const double rho = rgsafemath::geometry::root(rho2);
     sinT = rho * invr;
     const double invrho = 1.0 / rho;
     cphi = dy * invrho;
@@ -373,9 +308,9 @@ inline void qlOneAtom(int iatom, int orderL, const double *qlmInterleaved,
   for (int m = 0; m < nComp; m++) {
     const double re = qlmInterleaved[2 * (row + m)];
     const double im = qlmInterleaved[2 * (row + m) + 1];
-    sumLocal += re * re + im * im;
+    sumLocal += rgsafemath::geometry::squared2(re, im);
   }
-  ql[iatom] = std::sqrt(prefactor * sumLocal);
+  ql[iatom] = rgsafemath::geometry::root(prefactor * sumLocal);
 
   const int j0 = offsets[iatom];
   const int j1 = offsets[iatom + 1];
@@ -404,9 +339,9 @@ inline void qlOneAtom(int iatom, int orderL, const double *qlmInterleaved,
   for (int m = 0; m < nComp; m++) {
     const double re = barRe[m] * inv;
     const double im = barIm[m] * inv;
-    sumBar += re * re + im * im;
+    sumBar += rgsafemath::geometry::squared2(re, im);
   }
-  qlBar[iatom] = std::sqrt(prefactor * sumBar);
+  qlBar[iatom] = rgsafemath::geometry::root(prefactor * sumBar);
 }
 
 } // namespace steinhardt
@@ -415,5 +350,18 @@ inline void qlOneAtom(int iatom, int orderL, const double *qlmInterleaved,
 #ifdef SEAMS_HAS_OFFLOAD
 #pragma omp end declare target
 #endif
+
+namespace seams {
+namespace steinhardt {
+
+// The same harmonics from the angles of the bond. Host only.
+inline void ylmAll(int orderL, double theta, double phi, double *out) {
+  const auto [sinT, cosT] = rgsafemath::sincos_certified(theta);
+  const auto [sinP, cosP] = rgsafemath::sincos_certified(phi);
+  ylmAllTrig(orderL, sinT, cosT, cosP, sinP, out);
+}
+
+} // namespace steinhardt
+} // namespace seams
 
 #endif

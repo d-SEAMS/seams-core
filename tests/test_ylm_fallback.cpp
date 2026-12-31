@@ -9,6 +9,8 @@
 #include <shell_hot.hpp>
 #include <ylm_batch.hpp>
 
+#include <rgsafemath_lanes.hpp>
+
 #include <Eigen/Dense>
 
 #include <algorithm>
@@ -21,12 +23,11 @@
 #include <omp.h>
 #endif
 
-// Every call into the AVX-512 kernel archive goes through
-// seams::ylm::avx512Kernels, every call into the AVX2 shell archive through
-// symm::avx2Kernels, and the AVX2 cutoff stash scan checks the same CPU
-// bits. With the kernels turned off the generic path runs on any CPU. Its
-// values must match the kernel's, and its labels and neighbour lists must
-// be the same.
+// The harmonic kernels run on the lanes of rgsafemath: AVX-512 ones where
+// seams::ylm::avx512Kernels allows them, and narrower ones elsewhere. Every call into the AVX2
+// shell archive through symm::avx2Kernels, and the AVX2 cutoff stash scan checks the same CPU bits.
+// With the kernels turned off the generic path runs on any CPU. Its values must match the kernel's,
+// and its labels and neighbour lists must be the same.
 
 namespace {
 
@@ -168,11 +169,12 @@ void requireCloseQl(const chill::SteinhardtQl &kernel, const chill::SteinhardtQl
 
 TEST_CASE("the AVX-512 kernels need F, DQ and FMA together", "[ylm][avx512]") {
   const auto &cpu = seams::cpu::features();
-#if defined(SEAMS_YLM_AVX512)
+#if defined(RGSAFEMATH_LANES_X86)
   const bool all = cpu.avx512f && cpu.avx512dq && cpu.fma;
   REQUIRE(seams::ylm::avx512Kernels() == all);
   if (!all) {
-    WARN("this CPU lacks AVX-512F, AVX-512DQ or FMA; both sides of the comparisons are scalar");
+    WARN("this CPU lacks AVX-512F, AVX-512DQ or FMA; both sides of the comparisons use narrow "
+         "lanes");
   }
 #else
   (void)cpu;
@@ -182,12 +184,12 @@ TEST_CASE("the AVX-512 kernels need F, DQ and FMA together", "[ylm][avx512]") {
     ScalarOnly scalar;
     REQUIRE_FALSE(seams::ylm::avx512Kernels());
   }
-#if defined(SEAMS_YLM_AVX512)
+#if defined(RGSAFEMATH_LANES_X86)
   REQUIRE(seams::ylm::avx512Kernels() == all);
 #endif
 }
 
-TEST_CASE("ylmBatch and ylmLocalQl match on the scalar path", "[ylm][avx512]") {
+TEST_CASE("ylmBatch and ylmLocalQl give the same bits on every width", "[ylm][avx512]") {
   std::mt19937 rng(41017);
   std::uniform_real_distribution<double> u(-3.0, 3.0);
   constexpr int n = 37;
@@ -206,8 +208,8 @@ TEST_CASE("ylmBatch and ylmLocalQl match on the scalar path", "[ylm][avx512]") {
       seams::ylm::ylmBatch(orderL, dx.data(), dy.data(), dz.data(), n, reScalar.data(),
                            imScalar.data());
     }
-    requireClose(re, reScalar);
-    requireClose(im, imScalar);
+    REQUIRE(re == reScalar);
+    REQUIRE(im == imScalar);
   }
   const int nUsed[8] = {0, 1, 4, 7, 12, 25, 36, 37};
   for (int orderL : {4, 6}) {
@@ -220,7 +222,7 @@ TEST_CASE("ylmBatch and ylmLocalQl match on the scalar path", "[ylm][avx512]") {
       REQUIRE(seams::ylm::ylmLocalQl(orderL, dx.data(), dy.data(), dz.data(), n, nUsed,
                                      prefactor, qlScalar.data()));
     }
-    requireClose(ql, qlScalar);
+    REQUIRE(ql == qlScalar);
   }
 }
 

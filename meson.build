@@ -447,7 +447,7 @@ if not offload_opt.disabled()
       endif
     endforeach
     if offload_enabled
-      _args += ['-DSEAMS_HAS_OFFLOAD=1']
+      _args += ['-DSEAMS_HAS_OFFLOAD=1', '-DRGSAFEMATH_OFFLOAD=1']
       _args += offload_flags
       _link_args += offload_flags
       if cpp_id == 'nvidia' or cpp_id == 'nvidia_hpc' or cpp_id == 'pgi'
@@ -1491,8 +1491,9 @@ if get_option('with_cli') and get_option('with_tests')
     args: [
       meson.project_source_root() / 'tests' / 'check_ylm_add8.py',
       ylm_o0_probe.full_path(),
+      ydslib.full_path(),
     ],
-    depends: ylm_o0_probe,
+    depends: [ylm_o0_probe, ydslib],
     timeout: 60)
   test(
     'docs_language_examples',
