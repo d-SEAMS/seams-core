@@ -22,11 +22,10 @@
 #endif
 
 // Every call into the AVX-512 kernel archive goes through
-// seams::ylm::avx512Kernels, every call into the AVX2 shell archive through
-// symm::avx2Kernels, and the AVX2 cutoff stash scan checks the same CPU
-// bits. With the kernels turned off the generic path runs on any CPU. Its
-// values must match the kernel's, and its labels and neighbour lists must
-// be the same.
+// seams::ylm::avx512Kernels and every call into the AVX2 shell archive through
+// symm::avx2Kernels. With the kernels turned off the generic path runs on any
+// CPU. Its values must match the kernel's, and its labels must be the same. A
+// cutoff list has no such kernel, and it must not change either.
 
 namespace {
 
@@ -109,8 +108,7 @@ Cloud liquid(int n, double side, unsigned seed) {
   return cloud;
 }
 
-// Cartesian points from fractional ones in a cell with every tilt set, so
-// the full cutoff list takes the triclinic stash scan.
+// Cartesian points from fractional ones in a cell with every tilt set.
 Cloud tiltedLiquid(int n, double side, unsigned seed) {
   const double xy = 1.5;
   const double xz = 0.8;
@@ -391,7 +389,8 @@ TEST_CASE("diamond signatures match on the generic shell path", "[symmetry][avx2
   }
 }
 
-TEST_CASE("triclinic cutoff lists match on the generic stash scan", "[neighbours][avx2]") {
+TEST_CASE("cutoff lists of a tilted cell do not depend on the vector kernels",
+          "[neighbours][avx2]") {
   OneThread one;
   for (unsigned seed : {17011u, 17013u}) {
     for (int nAtoms : {240, 900}) {

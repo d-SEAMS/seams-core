@@ -6,6 +6,7 @@
 ** Packed rows and per-atom vectors hash to the same rings at 1, 2, 4
 ** and 8 threads. The cells are small.
 */
+#include <cutoff_rows.hpp>
 #include <franzblau.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
@@ -124,24 +125,23 @@ std::uint64_t hashRings(const std::vector<std::vector<int>> &rings) {
 
 } // namespace
 
-TEST_CASE("interior stencil matches the branchy walk and brute force", "[stencil]") {
+TEST_CASE("interior stencil and branchy walk match brute force", "[stencil]") {
   setThreads(1);
   for (const bool tilt : {false, true}) {
     const Cloud cloud = facesAndCorners(tilt);
-    std::vector<int> fastOff;
-    std::vector<int> fastCol;
-    std::vector<int> branchOff;
-    std::vector<int> branchCol;
-    REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, 3.5, fastOff, fastCol, false, nullptr, nullptr,
-                                 nullptr, false));
-    REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, 3.5, branchOff, branchCol, false, nullptr,
-                                 nullptr, nullptr, true));
-    const auto fast = pairsOf(fastOff, fastCol);
-    const auto branchy = pairsOf(branchOff, branchCol);
     const auto brute = brutePairs(cloud, 3.5);
-    REQUIRE(fast == branchy);
-    REQUIRE(fast == brute);
-    REQUIRE(fast.size() > 8);
+    REQUIRE(brute.size() > 8);
+    for (const bool branchy : {false, true}) {
+      INFO("tilt " << tilt << " branchy " << branchy);
+      std::vector<int> offsets;
+      std::vector<int> cols;
+      REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, 3.5, offsets, cols, false, nullptr, nullptr,
+                                   nullptr, branchy));
+      REQUIRE(pairsOf(offsets, cols) == brute);
+      REQUIRE(seams::rows::walked(cloud, nullptr, 3.5, offsets, cols, false, branchy) ==
+              seams::rows::Outcome::Listed);
+      REQUIRE(pairsOf(offsets, cols) == brute);
+    }
   }
 }
 

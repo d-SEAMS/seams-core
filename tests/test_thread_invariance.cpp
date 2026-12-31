@@ -10,6 +10,7 @@
 
 #include <bop.hpp>
 #include <cage_affiliation.hpp>
+#include <cutoff_rows.hpp>
 #include <euclidean_mic.hpp>
 #include <franzblau.hpp>
 #include <harmonic_arithmetic.hpp>
@@ -123,12 +124,29 @@ struct Csr {
   std::vector<int> cols;
 };
 
+// Which search makes a list: the one that orthoFullCsr begins with, the
+// engine's walk, the same walk cell by cell, or linkcell.
+enum class By { Choice, Walk, Cells, Linkcell };
+constexpr By kSearches[] = {By::Choice, By::Walk, By::Cells, By::Linkcell};
+
 Csr csrAt(int width, const Cloud &cloud, const std::vector<int> *subset, double rc,
-          bool half = false, bool branchy = false) {
+          bool half = false, By by = By::Choice) {
   const Width team(width);
   Csr out;
-  out.ok = nneigh::orthoFullCsr(cloud, subset, rc, out.offsets, out.cols, half, nullptr,
-                                nullptr, nullptr, branchy);
+  switch (by) {
+  case By::Choice:
+    out.ok = nneigh::orthoFullCsr(cloud, subset, rc, out.offsets, out.cols, half);
+    break;
+  case By::Linkcell:
+    out.ok = seams::rows::searched(cloud, subset, rc, out.offsets, out.cols, half) ==
+             seams::rows::Outcome::Listed;
+    break;
+  case By::Walk:
+  case By::Cells:
+    out.ok = seams::rows::walked(cloud, subset, rc, out.offsets, out.cols, half, by == By::Cells) ==
+             seams::rows::Outcome::Listed;
+    break;
+  }
   return out;
 }
 
@@ -184,20 +202,22 @@ void requireSameCsr(const Csr &got, const Csr &want) {
   REQUIRE(got.cols == want.cols);
 }
 
-// Every width against one thread, full and half, with and without the
-// merged z runs.
+// The rows that every search has to give at this width.
+void requireEverySearch(int width, const Cloud &cloud, const std::vector<int> *subset, double rc,
+                        bool half, const Csr &want) {
+  for (const By by : kSearches) {
+    INFO("width " << width << " half " << half << " search " << static_cast<int>(by));
+    requireSameCsr(csrAt(width, cloud, subset, rc, half, by), want);
+  }
+}
+
+// One list for every width and every search, full and half.
 void requireWidthInvariant(const Cloud &cloud, const std::vector<int> *subset, double rc) {
   for (const bool half : {false, true}) {
-    for (const bool branchy : {false, true}) {
-      const Csr serial = csrAt(1, cloud, subset, rc, half, branchy);
-      REQUIRE(serial.ok);
-      for (const int width : kWidths) {
-        if (width == 1) {
-          continue;
-        }
-        INFO("width " << width << " half " << half << " branchy " << branchy);
-        requireSameCsr(csrAt(width, cloud, subset, rc, half, branchy), serial);
-      }
+    const Csr want = csrAt(1, cloud, subset, rc, half);
+    REQUIRE(want.ok);
+    for (const int width : kWidths) {
+      requireEverySearch(width, cloud, subset, rc, half, want);
     }
   }
 }
@@ -445,7 +465,7 @@ TEST_CASE("two cells along one axis give the same CSR at every width", "[thread_
   }
 }
 
-TEST_CASE("rows longer than the slot stash give the same CSR at every width",
+TEST_CASE("rows that one walk does not hold give the same CSR at every width",
           "[thread_invariance]") {
   // About 64 neighbours inside 7.9 A of ice Ic.
   const Cloud ice = jittered(iceIc(13824), 0.4, 5);
@@ -462,15 +482,7 @@ TEST_CASE("a small frame and a tilted box give the same CSR at every width",
   requireSameCsr(csrAt(4, small, nullptr, 3.5), bruteCsr(small, nullptr, 3.5, false));
   Cloud tilted = jittered(iceIc(4096), 0.3, 9);
   tilted.box = {tilted.box[0], tilted.box[1], tilted.box[2], 1.5, 0.0, 0.0};
-  const Csr serial = csrAt(1, tilted, nullptr, 3.5);
-  REQUIRE(serial.ok);
-  for (const int width : kWidths) {
-    if (width == 1) {
-      continue;
-    }
-    INFO("width " << width);
-    requireSameCsr(csrAt(width, tilted, nullptr, 3.5), serial);
-  }
+  requireWidthInvariant(tilted, nullptr, 3.5);
 }
 
 TEST_CASE("local q4 and q6 keep every bit at every width", "[thread_invariance]") {
@@ -1249,7 +1261,7 @@ TEST_CASE("one frame handle gives each kernel the frame a fresh handle would",
           cagesOf(fresh(small, smallTypes)->handle, small.nop, 1));
 }
 
-TEST_CASE("triclinic C API CSR and tiltFullCsr match neighListO across thread widths",
+TEST_CASE("the C API and every cutoff search match neighListO in a tilted cell at every width",
           "[thread_invariance][c_api][triclinic]") {
   REQUIRE(kFixedWidth);
   const auto makeTriclinic = [](int n, const double box9[9], std::uint64_t seed,
@@ -1321,7 +1333,7 @@ TEST_CASE("triclinic C API CSR and tiltFullCsr match neighListO across thread wi
     return out;
   };
 
-  // Case 1: skewed triclinic box in the shifted fast-path regime, all atoms and filtered species.
+  // Case 1: a skewed cell more than two cutoffs wide in every direction, all atoms and one type.
   const double boxShifted[9] = {0.5, -1.0, 0.25, 16.0, 15.0, 14.5, 4.2, -3.1, 2.8};
   const Cloud cloudShifted = makeTriclinic(400, boxShifted, 0x9e3779b97f4a7c15ULL, 0.0, true);
   const auto xyzShifted = flatXyz(cloudShifted);
@@ -1349,10 +1361,8 @@ TEST_CASE("triclinic C API CSR and tiltFullCsr match neighListO across thread wi
   for (const int width : {1, 2, 4}) {
     INFO("shifted triclinic width " << width);
     const Width team(width);
-    const Csr directAll = csrAt(width, cloudAll, nullptr, 3.5);
-    requireSameCsr(directAll, wantAll);
-    const Csr directSub = csrAt(width, cloudShifted, &subsetType1, 3.5);
-    requireSameCsr(directSub, wantType1);
+    requireEverySearch(width, cloudAll, nullptr, 3.5, false, wantAll);
+    requireEverySearch(width, cloudShifted, &subsetType1, 3.5, false, wantType1);
     const Csr handleAll = csrFromHandle(sys, 3.5, 0);
     requireSameCsr(handleAll, wantAll);
     const Csr handleSub = csrFromHandle(sys, 3.5, 1);
@@ -1368,7 +1378,8 @@ TEST_CASE("triclinic C API CSR and tiltFullCsr match neighListO across thread wi
     REQUIRE(cols == wantAll.cols);
   }
 
-  // Case 2: narrow skewed triclinic box (width < 2*rc -> non-shifted Euclidean MIC path).
+  // Case 2: a skewed cell thinner than two cutoffs, where another image than the wrapped one can be
+  // the nearest.
   const double boxNarrow[9] = {0.0, 0.0, 0.0, 6.4, 6.2, 6.3, 2.8, -2.2, 2.1};
   const Cloud cloudNarrow = makeTriclinic(96, boxNarrow, 0xbf58476d1ce4e5b9ULL);
   const auto xyzNarrow = flatXyz(cloudNarrow);
@@ -1379,12 +1390,12 @@ TEST_CASE("triclinic C API CSR and tiltFullCsr match neighListO across thread wi
   for (const int width : {1, 2, 4}) {
     INFO("narrow triclinic width " << width);
     const Width team(width);
-    requireSameCsr(csrAt(width, cloudNarrow, nullptr, 3.4), wantNarrow);
+    requireEverySearch(width, cloudNarrow, nullptr, 3.4, false, wantNarrow);
     requireSameCsr(csrFromHandle(sys, 3.4, 0), wantNarrow);
   }
 
-  // Case 3: dense shifted triclinic call that overflows the per-atom stash, followed immediately
-  // by a large-coordinate triclinic call taking the cartesian path (sc.overflowed must not leak).
+  // Case 3: a dense cell whose rows do not fit one walk, then at once a cell with points far
+  // outside it. Nothing of the first call may reach the second.
   const double boxDense[9] = {0.0, 0.0, 0.0, 10.0, 10.0, 10.0, 2.5, 1.5, 1.0};
   const Cloud cloudDense = makeTriclinic(320, boxDense, 0x94d049bb133111ebULL);
   const Csr wantDense = csrFromNeighListO(cloudDense, 3.8, 1);
@@ -1394,10 +1405,10 @@ TEST_CASE("triclinic C API CSR and tiltFullCsr match neighListO across thread wi
   const Cloud cloudHuge = makeTriclinic(180, boxHuge, 0x2545f4914f6cdd1dULL, 1.0e12);
   const Csr wantHuge = csrFromNeighListO(cloudHuge, 3.5, 1);
   REQUIRE(wantHuge.cols.size() > 0);
-  {
-    const Width team(1);
-    requireSameCsr(csrAt(1, cloudDense, nullptr, 3.8), wantDense);
-    requireSameCsr(csrAt(1, cloudHuge, nullptr, 3.5), wantHuge);
+  for (const By by : kSearches) {
+    INFO("search " << static_cast<int>(by));
+    requireSameCsr(csrAt(1, cloudDense, nullptr, 3.8, false, by), wantDense);
+    requireSameCsr(csrAt(1, cloudHuge, nullptr, 3.5, false, by), wantHuge);
   }
   seams_system_destroy(sys);
 }

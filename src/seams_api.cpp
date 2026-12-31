@@ -1635,10 +1635,10 @@ seams_status seams_neighbours_build(seams_system *sys, double cutoff, int type,
   }
   try {
     const auto atoms = atoms_of(sys->cloud, type);
-    const auto fair =
-        use_threads(graph == SEAMS_GRAPH_CUTOFF
-                        ? seams::solo::cutoffCsr(atoms)
-                        : seams::solo::nearest(atoms, chill::chillPlusNeighbours));
+    const auto fair = use_threads(
+        graph == SEAMS_GRAPH_CUTOFF
+            ? seams::solo::cutoffCsr(atoms, cutoff)
+            : seams::solo::nearest(atoms, chill::chillPlusNeighbours));
     int typ = 1;
     if (graph == SEAMS_GRAPH_CUTOFF) {
       // The cutoff list only reads coordinates. Copying the frame first

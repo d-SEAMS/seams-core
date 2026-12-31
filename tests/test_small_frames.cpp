@@ -286,13 +286,13 @@ std::vector<Call> nearestCalls() {
 std::vector<Call> listCalls() {
   const Rule rowsOfOne = [](const Frame &f) { return solo::cutoffList(ones(f), kCutoff); };
   const Rule rowsOfAll = [](const Frame &f) { return solo::cutoffList(all(f), kCutoff); };
-  const Rule csrOfOne = [](const Frame &f) { return solo::cutoffCsr(ones(f)); };
-  const Rule csrOfAll = [](const Frame &f) { return solo::cutoffCsr(all(f)); };
+  const Rule csrOfOne = [](const Frame &f) { return solo::cutoffCsr(ones(f), kCutoff); };
+  const Rule csrOfAll = [](const Frame &f) { return solo::cutoffCsr(all(f), kCutoff); };
   // The candidates out to the skin are built and then filtered.
   const Rule filtered = [](const Frame &f) {
     Graph wide;
     nneigh::orthoFullCsr(f.cloud, nullptr, kCutoff + kSkin, wide.offsets, wide.cols);
-    return solo::cutoffCsr(all(f)) && solo::candidates(wide.cols.size());
+    return solo::cutoffCsr(all(f), kCutoff + kSkin) && solo::candidates(wide.cols.size());
   };
   const auto everyAtom = [](Frame &f) {
     Graph graph;

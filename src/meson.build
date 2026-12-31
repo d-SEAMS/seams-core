@@ -293,7 +293,7 @@ install_subdir(
                   'cell_walk.hpp', 'file_stamp.hpp', 'kept_files.hpp',
                   'oxygen_names.hpp', 'result_file.hpp', 'hydrogen_owner.hpp',
                   'cell_axis.hpp', 'descriptor.hpp', 'xyz_text.hpp',
-                  'turned_cell.hpp', 'site_tree.hpp'],
+                  'turned_cell.hpp', 'cutoff_rows.hpp', 'site_tree.hpp'],
   install_dir: get_option('includedir') / 'seams',
   strip_directory: true)
 

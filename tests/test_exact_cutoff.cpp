@@ -5,12 +5,13 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cell_walk.hpp>
-#include <cpu_features.hpp>
 #include <cutoff_frame.hpp>
+#include <cutoff_rows.hpp>
 #include <exact_predicate.hpp>
 #include <generic.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <team_sizes.hpp>
 
 #include <algorithm>
 #include <array>
@@ -41,6 +42,7 @@ using seams::exact::CutoffTest;
 using seams::exact::Expansion;
 using seams::exact::Lattice;
 using seams::exact::ProductAccumulator;
+using seams::rows::Outcome;
 
 using Vec = std::array<double, 3>;
 using Axes = std::array<bool, 3>;
@@ -259,31 +261,24 @@ std::string difference(const Rows &got, const Rows &want) {
   return {};
 }
 
-// How the lists are run: the team width and the vector kernels. Of the lists
-// here only orthoFullCsr has one, for a tilted cell on one thread.
-struct Run {
-  int threads;
-  bool simd;
-};
-constexpr std::array<Run, 3> kRuns = {{{1, true}, {4, true}, {1, false}}};
-constexpr std::span<const Run> kOneRun{kRuns.data(), 1};
+// The team widths that the lists are built with.
+constexpr std::array<int, 2> kTeams = {1, 4};
+constexpr std::span<const int> kOneThread{kTeams.data(), 1};
 
-class Setting {
+class Team {
 public:
-  explicit Setting(const Run &run) {
+  explicit Team([[maybe_unused]] int threads) {
 #ifdef SEAMS_HAS_OPENMP
-    omp_set_num_threads(run.threads);
+    omp_set_num_threads(threads);
 #endif
-    seams::cpu::allowSimdKernels(run.simd);
   }
-  ~Setting() {
+  ~Team() {
 #ifdef SEAMS_HAS_OPENMP
     omp_set_num_threads(before_);
 #endif
-    seams::cpu::allowSimdKernels(true);
   }
-  Setting(const Setting &) = delete;
-  Setting &operator=(const Setting &) = delete;
+  Team(const Team &) = delete;
+  Team &operator=(const Team &) = delete;
 
 private:
 #ifdef SEAMS_HAS_OPENMP
@@ -332,30 +327,53 @@ Rows walkedRows(const Cloud &cloud, const std::vector<int> *subset, double rc) {
   return rows;
 }
 
-// Compares the rows of orthoFullCsr with want, and those of CellWalk, which
-// takes no tilted cell.
-void checkWalks(const Cloud &cloud, double rc, const Rows &want) {
+// Compares with want the rows of orthoFullCsr, those of the two searches that it
+// chooses from, and those of CellWalk, which takes no tilted cell. Returns
+// whether the search other than the engine's own walk listed the frame.
+bool checkSearches(const Cloud &cloud, double rc, const Rows &want) {
   std::vector<int> evens;
   for (int i = 0; i < cloud.nop; i += 2) {
     evens.push_back(i);
   }
   std::vector<int> offsets;
   std::vector<int> cols;
-  for (const bool branchy : {false, true}) {
-    INFO("branchy " << branchy);
-    const auto walk = [&](const std::vector<int> *subset, bool upper) {
-      REQUIRE(nneigh::orthoFullCsr(cloud, subset, rc, offsets, cols, upper, nullptr, nullptr,
-                                   nullptr, branchy));
-      return rowsOf(offsets, cols);
-    };
-    CHECK(difference(walk(nullptr, false), want) == "");
-    CHECK(difference(walk(nullptr, true), upperOf(want)) == "");
-    CHECK(difference(walk(&evens, false), evensOf(want)) == "");
-  }
+  bool taken = true;
+  const auto check = [&](const std::vector<int> *subset, bool half, const Rows &rows) {
+    INFO("subset " << (subset != nullptr) << ", half " << half);
+    REQUIRE(nneigh::orthoFullCsr(cloud, subset, rc, offsets, cols, half));
+    CHECK(difference(rowsOf(offsets, cols), rows) == "");
+    const Outcome found = seams::rows::searched(cloud, subset, rc, offsets, cols, half);
+    REQUIRE(found != Outcome::Refused);
+    if (found == Outcome::Listed) {
+      CHECK(difference(rowsOf(offsets, cols), rows) == "");
+    } else {
+      taken = false;
+    }
+    for (const bool branchy : {false, true}) {
+      INFO("branchy " << branchy);
+      REQUIRE(seams::rows::walked(cloud, subset, rc, offsets, cols, half, branchy) ==
+              Outcome::Listed);
+      CHECK(difference(rowsOf(offsets, cols), rows) == "");
+      const Outcome once =
+          seams::rows::walked(cloud, subset, rc, offsets, cols, half, branchy, false);
+      REQUIRE(once != Outcome::Refused);
+      if (once == Outcome::Listed) {
+        CHECK(difference(rowsOf(offsets, cols), rows) == "");
+      }
+    }
+  };
+  check(nullptr, false, want);
+  check(nullptr, true, upperOf(want));
+  check(&evens, false, evensOf(want));
+  check(&evens, true, upperOf(evensOf(want)));
+  REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, rc, offsets, cols, false, nullptr, nullptr, nullptr,
+                               true));
+  CHECK(difference(rowsOf(offsets, cols), want) == "");
   if (cloud.box.size() == 3) {
     CHECK(difference(walkedRows(cloud, nullptr, rc), want) == "");
     CHECK(difference(walkedRows(cloud, &evens, rc), evensOf(want)) == "");
   }
+  return taken;
 }
 
 // Compares CutoffSkin's rows with want. The second update sees the same frame,
@@ -409,7 +427,7 @@ void checkLists(const Cloud &cloud, double rc, const Rows &want) {
 // Compares the rows of every builder for a periodic cell with want. Returns
 // whether cellListRowsThreaded took the cell; it needs three cells an edge.
 bool checkEveryBuilder(const Cloud &cloud, double rc, const Rows &want,
-                       std::span<const Run> runs = kRuns) {
+                       std::span<const int> teams = kTeams) {
   std::vector<int> all(want.size());
   std::iota(all.begin(), all.end(), 0);
   std::vector<int> evenMask;
@@ -417,17 +435,14 @@ bool checkEveryBuilder(const Cloud &cloud, double rc, const Rows &want,
     evenMask.push_back(even(i) ? 1 : 0);
   }
   bool cellList = false;
-  for (const Run &run : runs) {
-    const Setting setting(run);
-    INFO("threads " << run.threads << ", vector kernels " << run.simd);
-    checkWalks(cloud, rc, want);
-    if (!run.simd) {
-      continue; // the other lists have no vector kernel to turn off
-    }
+  for (const int threads : teams) {
+    const Team team(threads);
+    INFO("threads " << threads);
+    CHECK(checkSearches(cloud, rc, want));
 
     linkcell::PairCsr csr;
     const auto search = [&](bool upper, const std::vector<int> &mask) {
-      nneigh::linkcellCutoffCsr(cloud, rc, upper, kPeriodic, mask, run.threads, csr);
+      nneigh::linkcellCutoffCsr(cloud, rc, upper, kPeriodic, mask, threads, csr);
       return rowsOf(csr.offsets, csr.cols);
     };
     CHECK(difference(search(false, {}), want) == "");
@@ -938,7 +953,7 @@ TEST_CASE("every list holds the pairs within rounding of the cutoff", "[exact_cu
     }
     CHECK((checkEveryBuilder(cloudOf(frame.cell, points), frame.rc, want) || !frame.wide));
     // Where the box starts makes no difference.
-    checkEveryBuilder(cloudOf(frame.cell, points, {-3.7, 101.3, 0.01}), frame.rc, want, kOneRun);
+    checkEveryBuilder(cloudOf(frame.cell, points, {-3.7, 101.3, 0.01}), frame.rc, want, kOneThread);
   }
 }
 
@@ -974,13 +989,11 @@ TEST_CASE("a frame has the same rows at any scale", "[exact_cutoff]") {
       CHECK(std::abs(same.wy / width[1] - 1.0) < 1e-15);
       CHECK(same.wz == width[2]);
       const double cutoff = std::ldexp(rc, k);
-      for (const Run &run : kRuns) {
-        const Setting setting(run);
-        INFO("threads " << run.threads << ", vector kernels " << run.simd);
-        checkWalks(cloud, cutoff, want);
-        if (run.simd) {
-          checkLists(cloud, cutoff, want);
-        }
+      for (const int threads : kTeams) {
+        const Team team(threads);
+        INFO("threads " << threads);
+        checkSearches(cloud, cutoff, want);
+        checkLists(cloud, cutoff, want);
       }
       checkSkin(cloud, cutoff, want);
       Rows rows;
@@ -1021,7 +1034,7 @@ TEST_CASE("points far from the box have the rows of their images in it", "[exact
       }
       INFO("up to " << cells << " cells away");
       checkEveryBuilder(cloudOf(cell, away), rc, want);
-      checkEveryBuilder(cloudOf(cell, away, {0x1p40, -0x1p39, 3.0}), rc, want, kOneRun);
+      checkEveryBuilder(cloudOf(cell, away, {0x1p40, -0x1p39, 3.0}), rc, want, kOneThread);
     }
   }
 
@@ -1046,22 +1059,15 @@ TEST_CASE("points far from the box have the rows of their images in it", "[exact
     for (const double cutoff : {4.0, up(4.0), 4.5, 5.0, 6.0}) {
       INFO("tilt " << frame.cell.tilt[0] << ", cutoff " << cutoff);
       const Rows want = exactRows(cloudOf(frame.cell, frame.home), cutoff);
-      std::vector<int> offsets;
-      std::vector<int> cols;
-      REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, cutoff, offsets, cols));
-      CHECK(rowsOf(offsets, cols) == want);
-      linkcell::PairCsr csr;
-      nneigh::linkcellCutoffCsr(cloud, cutoff, false, kPeriodic, {}, 1, csr);
-      CHECK(rowsOf(csr.offsets, csr.cols) == want);
-      if (cloud.box.size() == 3) {
-        CHECK(walkedRows(cloud, nullptr, cutoff) == want);
-      }
+      CHECK(checkSearches(cloud, cutoff, want));
+      CHECK(linkcellRows(cloud, cutoff, kPeriodic) == want);
     }
   }
 }
 
 TEST_CASE("a cell too long for its own coordinates is walked on the points", "[exact_cutoff]") {
-  // linkcell takes no mesh this long, so every list is orthoFullCsr's.
+  // linkcell takes no mesh this long, so every list comes from the engine's own
+  // walk.
   const Cell cell{{6.0e7, 2.1, 2.2}, {1.0, 0.0, 0.0}};
   const double rc = 0.5;
   std::mt19937_64 rng(30);
@@ -1071,15 +1077,10 @@ TEST_CASE("a cell too long for its own coordinates is walked on the points", "[e
   CHECK(listedPairs(want) > 0);
   CHECK(listedPairs(want) < 150);
   CHECK_THROWS_AS(linkcellRows(cloud, rc, kPeriodic), linkcell::Error);
-  std::vector<int> offsets;
-  std::vector<int> cols;
-  for (const Run &run : kRuns) {
-    const Setting setting(run);
-    INFO("threads " << run.threads);
-    REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, rc, offsets, cols));
-    CHECK(difference(rowsOf(offsets, cols), want) == "");
-    REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, rc, offsets, cols, true));
-    CHECK(difference(rowsOf(offsets, cols), kept(want, [](int i, int j) { return j > i; })) == "");
+  for (const int threads : kTeams) {
+    const Team team(threads);
+    INFO("threads " << threads);
+    CHECK_FALSE(checkSearches(cloud, rc, want));
     checkLists(cloud, rc, want);
   }
 }
@@ -1110,13 +1111,11 @@ TEST_CASE("a cell that linkcell refuses has its pairs in every list", "[exact_cu
                   << cell.tilt[2]);
     const Cloud cloud = cloudOf(cell, points);
     CHECK_THROWS_AS(linkcellRows(cloud, rc, kPeriodic), linkcell::Error);
-    for (const Run &run : kRuns) {
-      const Setting setting(run);
-      INFO("threads " << run.threads << ", vector kernels " << run.simd);
-      checkWalks(cloud, rc, want);
-      if (run.simd) {
-        checkLists(cloud, rc, want);
-      }
+    for (const int threads : kTeams) {
+      const Team team(threads);
+      INFO("threads " << threads);
+      CHECK_FALSE(checkSearches(cloud, rc, want));
+      checkLists(cloud, rc, want);
     }
     checkSkin(cloud, rc, want);
   }
@@ -1149,13 +1148,11 @@ TEST_CASE("a cutoff past half the diagonal of a cell takes every pair", "[exact_
     for (const double times : {1.0 + 0x1p-40, 2.0, 150.0, 1.0e6, 1.0e150}) {
       const double rc = times * half;
       INFO("cutoff " << rc);
-      for (const Run &run : kRuns) {
-        const Setting setting(run);
-        INFO("threads " << run.threads << ", vector kernels " << run.simd);
-        checkWalks(cloud, rc, every);
-        if (run.simd) {
-          checkLists(cloud, rc, every);
-        }
+      for (const int threads : kTeams) {
+        const Team team(threads);
+        INFO("threads " << threads);
+        CHECK(checkSearches(cloud, rc, every));
+        checkLists(cloud, rc, every);
       }
       checkSkin(cloud, rc, every);
     }
@@ -1179,14 +1176,14 @@ TEST_CASE("a cutoff past half the diagonal of a cell takes every pair", "[exact_
 }
 
 TEST_CASE("a cutoff over many thin edges takes the nearest image as computed", "[exact_cutoff]") {
-  // linkcell steps through every thin edge within the cutoff, so it takes only
-  // two pairs here.
+  // linkcell steps through every thin edge within the cutoff, so the frames
+  // have few points.
   const auto check = [](const Cloud &cloud, double cutoff, const Rows &want) {
     REQUIRE(exactRows(cloud, cutoff) == want);
-    for (const Run &run : kRuns) {
-      const Setting setting(run);
-      INFO("threads " << run.threads << ", vector kernels " << run.simd);
-      checkWalks(cloud, cutoff, want);
+    for (const int threads : kTeams) {
+      const Team team(threads);
+      INFO("threads " << threads);
+      CHECK(checkSearches(cloud, cutoff, want));
     }
     checkSkin(cloud, cutoff, want);
   };
@@ -1274,13 +1271,10 @@ TEST_CASE("an edge past 2^52 keeps the pairs along its whole length", "[exact_cu
   CHECK(listed > 0);
   CHECK(listed < static_cast<std::size_t>(kGroups) * kEach * (kEach - 1));
   const Cloud cloud = cloudOf(cell, along);
-  std::vector<int> offsets;
-  std::vector<int> cols;
-  for (const Run &run : kRuns) {
-    const Setting setting(run);
-    INFO("threads " << run.threads);
-    REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, rc, offsets, cols));
-    CHECK(difference(rowsOf(offsets, cols), want) == "");
+  for (const int threads : kTeams) {
+    const Team team(threads);
+    INFO("threads " << threads);
+    CHECK_FALSE(checkSearches(cloud, rc, want));
   }
 }
 
@@ -1359,8 +1353,8 @@ TEST_CASE("a pair at the cutoff across a tilted cell is in no row", "[exact_cuto
     longer += edge > 12.0 ? 1 : 0;
     shorter += edge < 12.0 ? 1 : 0;
     INFO("trial " << trial << ", edge of the bounds off by " << edge - 12.0);
-    checkEveryBuilder(cloud, rc, none, kOneRun);
-    checkEveryBuilder(cloud, up(rc), both, kOneRun);
+    checkEveryBuilder(cloud, rc, none, kOneThread);
+    checkEveryBuilder(cloud, up(rc), both, kOneThread);
   }
   CHECK(longer > 0);
   CHECK(shorter > 0);
@@ -1483,7 +1477,7 @@ TEST_CASE("a window keeps the pairs across the axes it leaves periodic", "[exact
       CHECK(listedPairs(want) > 0);
       CHECK(listedPairs(want) < 150);
       for (const int threads : {1, 4}) {
-        const Setting setting({threads, true});
+        const Team team(threads);
         INFO("threads " << threads);
         Rows rows;
         REQUIRE(nneigh::blockWindowRows(cloud, rc, nullptr, rows, false));
@@ -1518,7 +1512,7 @@ TEST_CASE("a window keeps the pairs across an axis of one to three cells", "[exa
     const Cloud cloud = cloudOf(cell, pairsAtCutoff(block, rc, 60, 0.0, rng, corner));
     const Rows want = exactRows(cloud, rc);
     for (const int threads : {1, 4}) {
-      const Setting setting({threads, true});
+      const Team team(threads);
       INFO("threads " << threads);
       Rows rows;
       REQUIRE(nneigh::blockWindowRows(cloud, rc, nullptr, rows, false));
@@ -1638,13 +1632,260 @@ TEST_CASE("a list on a few atoms of a large cloud holds their pairs", "[exact_cu
   std::vector<int> offsets;
   std::vector<int> cols;
   CHECK_FALSE(nneigh::orthoFullCsr(cloud, nullptr, 9.0, offsets, cols));
+  CHECK(seams::rows::walked(cloud, nullptr, 9.0, offsets, cols, false) == Outcome::Refused);
+  CHECK(seams::rows::searched(cloud, nullptr, 9.0, offsets, cols, false) == Outcome::Unfinished);
   const std::vector<int> some = {7, 11, 49999};
-  REQUIRE(nneigh::orthoFullCsr(cloud, &some, 9.0, offsets, cols));
   Rows want(points.size());
   want[7] = {11, 49999};
   want[11] = {7, 49999};
   want[49999] = {7, 11};
+  REQUIRE(nneigh::orthoFullCsr(cloud, &some, 9.0, offsets, cols));
   CHECK(difference(rowsOf(offsets, cols), want) == "");
+  REQUIRE(seams::rows::walked(cloud, &some, 9.0, offsets, cols, false) == Outcome::Listed);
+  CHECK(difference(rowsOf(offsets, cols), want) == "");
+  REQUIRE(seams::rows::searched(cloud, &some, 9.0, offsets, cols, false) == Outcome::Listed);
+  CHECK(difference(rowsOf(offsets, cols), want) == "");
+}
+
+TEST_CASE("a part of the atoms counts each of them once", "[exact_cutoff]") {
+  const double rc = 3.0;
+  std::mt19937_64 rng(36);
+  for (const Cell &cell : {Cell{{8.0, 9.0, 10.0}}, Cell{{8.0, 9.0, 10.0}, {2.0, -1.0, 1.5}}}) {
+    INFO("tilt " << cell.tilt[0]);
+    const Cloud cloud = cloudOf(cell, pairsAtCutoff(cell, rc, 12, 1.0, rng));
+    const Rows every = exactRows(cloud, rc);
+    std::vector<int> all(every.size());
+    std::iota(all.begin(), all.end(), 0);
+    all.push_back(4);
+    std::vector<int> offsets;
+    std::vector<int> cols;
+    for (const std::vector<int> &part :
+         {std::vector<int>{5, 3, 5, 9, 3}, std::vector<int>{3, 5, 5, 9}, std::vector<int>{}, all}) {
+      const auto in = [&part](int i) {
+        return std::find(part.begin(), part.end(), i) != part.end();
+      };
+      const Rows want = kept(every, [&in](int i, int j) { return in(i) && in(j); });
+      for (const bool half : {false, true}) {
+        INFO(part.size() << " names, half " << half);
+        const Rows rows = half ? upperOf(want) : want;
+        REQUIRE(nneigh::orthoFullCsr(cloud, &part, rc, offsets, cols, half));
+        CHECK(difference(rowsOf(offsets, cols), rows) == "");
+        REQUIRE(seams::rows::walked(cloud, &part, rc, offsets, cols, half) == Outcome::Listed);
+        CHECK(difference(rowsOf(offsets, cols), rows) == "");
+        REQUIRE(seams::rows::searched(cloud, &part, rc, offsets, cols, half) == Outcome::Listed);
+        CHECK(difference(rowsOf(offsets, cols), rows) == "");
+      }
+    }
+    // An atom that the cloud does not have.
+    for (const int stranger : {-1, cloud.nop}) {
+      INFO("atom " << stranger);
+      const std::vector<int> part = {0, stranger};
+      CHECK_FALSE(nneigh::orthoFullCsr(cloud, &part, rc, offsets, cols));
+      CHECK(seams::rows::walked(cloud, &part, rc, offsets, cols, false) == Outcome::Refused);
+      CHECK(seams::rows::searched(cloud, &part, rc, offsets, cols, false) == Outcome::Refused);
+    }
+    // No atoms at all.
+    const Cloud empty = cloudOf(cell, {});
+    REQUIRE(nneigh::orthoFullCsr(empty, nullptr, rc, offsets, cols));
+    CHECK((offsets == std::vector<int>{0} && cols.empty()));
+    REQUIRE(seams::rows::walked(empty, nullptr, rc, offsets, cols, false) == Outcome::Listed);
+    CHECK((offsets == std::vector<int>{0} && cols.empty()));
+    REQUIRE(seams::rows::searched(empty, nullptr, rc, offsets, cols, false) == Outcome::Listed);
+    CHECK((offsets == std::vector<int>{0} && cols.empty()));
+  }
+}
+
+TEST_CASE("a cutoff list needs three edges or a tilted cell", "[exact_cutoff]") {
+  const double rc = 2.5;
+  std::mt19937_64 rng(37);
+  const Cell cell{{6.0, 7.0, 8.0}};
+  const Cloud upright = cloudOf(cell, pairsAtCutoff(cell, rc, 20, 1.0, rng));
+  const Rows want = exactRows(upright, rc);
+  REQUIRE(upright.box.size() == 3);
+  CHECK(listedPairs(want) > 0);
+  CHECK(listedPairs(want) < 20);
+  CHECK(checkSearches(upright, rc, want));
+  // Six numbers without a tilt are the same cell.
+  Cloud other = upright;
+  other.box = {6.0, 7.0, 8.0, 0.0, 0.0, 0.0};
+  CHECK(checkSearches(other, rc, want));
+
+  std::vector<int> offsets;
+  std::vector<int> cols;
+  const auto refused = [&](const Cloud &cloud, double cutoff) {
+    CHECK_FALSE(nneigh::orthoFullCsr(cloud, nullptr, cutoff, offsets, cols));
+    CHECK(seams::rows::walked(cloud, nullptr, cutoff, offsets, cols, false) == Outcome::Refused);
+    CHECK(seams::rows::searched(cloud, nullptr, cutoff, offsets, cols, false) == Outcome::Refused);
+  };
+  for (const std::vector<double> &box :
+       {std::vector<double>{}, std::vector<double>{6.0, 7.0}, std::vector<double>{6.0, 7.0, 0.0},
+        std::vector<double>{6.0, 7.0, -8.0}, std::vector<double>{6.0, 7.0, 8.0, 0.0}}) {
+    INFO(box.size() << " numbers, the last " << (box.empty() ? 0.0 : box.back()));
+    other.box = box;
+    refused(other, rc);
+  }
+  for (const double cutoff : {0.0, -1.0, kNaN}) {
+    INFO("cutoff " << cutoff);
+    refused(upright, cutoff);
+  }
+}
+
+TEST_CASE("one walk holds rows of up to 47 neighbours", "[exact_cutoff]") {
+  // A grid whose points have no neighbour, and a group about the middle of
+  // eight of them, more than 1.02 from each. All of its members are neighbours
+  // of each other. They come between the others in the cloud, and there are
+  // enough atoms for a team.
+  constexpr int kSide = 13;
+  constexpr double kEdge = kSide * 1.6;
+  const double rc = 1.0;
+  std::mt19937_64 rng(38);
+  const auto off = [&rng] { return 0.2 * std::ldexp(static_cast<double>(rng() >> 11), -53) - 0.1; };
+  for (const Cell &cell :
+       {Cell{{kEdge, kEdge, kEdge}}, Cell{{kEdge, kEdge, kEdge}, {4.0, -2.0, 3.0}}}) {
+    for (const double middle : {0.0, 6.0 / kSide}) {
+      for (const int size : {48, 49}) {
+        INFO("tilt " << cell.tilt[0] << ", group of " << size << " at " << middle);
+        std::vector<Vec> points;
+        std::vector<int> group;
+        for (int site = 0; site < kSide * kSide * kSide; ++site) {
+          if (site % 41 == 3 && static_cast<int>(group.size()) < size) {
+            group.push_back(static_cast<int>(points.size()));
+            points.push_back(moved(cell, {off(), off(), off()}, {middle, middle, middle}));
+          }
+          points.push_back(
+              moved(cell, {},
+                    {(site / (kSide * kSide) + 0.5) / kSide, (site / kSide % kSide + 0.5) / kSide,
+                     (site % kSide + 0.5) / kSide}));
+        }
+        REQUIRE(static_cast<int>(group.size()) == size);
+        const Cloud cloud = cloudOf(cell, points);
+        REQUIRE_FALSE(seams::solo::cutoffWalk({cloud}));
+        Rows want(points.size());
+        for (const int i : group) {
+          for (const int j : group) {
+            if (j != i) {
+              want[static_cast<std::size_t>(i)].push_back(j);
+            }
+          }
+        }
+        std::vector<int> offsets;
+        std::vector<int> cols;
+        for (const int threads : kTeams) {
+          const Team team(threads);
+          INFO("threads " << threads);
+          CHECK(checkSearches(cloud, rc, want));
+          for (const bool half : {false, true}) {
+            for (const bool branchy : {false, true}) {
+              INFO("half " << half << ", branchy " << branchy);
+              CHECK((seams::rows::walked(cloud, nullptr, rc, offsets, cols, half, branchy, false) ==
+                     Outcome::Listed) == (size == 48));
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("one walk needs two cells along every edge", "[exact_cutoff]") {
+  // A face separation of less than twice the cutoff has one cell. Two images
+  // of a pair can both lie within the cutoff there.
+  const double rc = 1.3;
+  struct Frame {
+    Cell cell;
+    bool one;
+  };
+  std::vector<Frame> frames = {{{{3.0, 11.5, 17.3}, {1.0, 0.0, 0.0}}, true},
+                               {{{3.0, 11.5, 17.3}, {9.0, 0.0, 0.0}}, false}};
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    for (const bool one : {true, false}) {
+      Cell cell{{13.0, 11.5, 17.3}};
+      cell.edge[axis] = (one ? 2.1 : 1.9) * rc;
+      frames.push_back({cell, one});
+    }
+  }
+  std::mt19937_64 rng(39);
+  std::vector<int> offsets;
+  std::vector<int> cols;
+  for (const Frame &frame : frames) {
+    INFO("edges " << frame.cell.edge[0] << ' ' << frame.cell.edge[1] << ' ' << frame.cell.edge[2]
+                  << ", tilt " << frame.cell.tilt[0]);
+    const Cloud cloud = cloudOf(frame.cell, pairsAtCutoff(frame.cell, rc, 40, 0.0, rng));
+    checkEveryBuilder(cloud, rc, exactRows(cloud, rc), kOneThread);
+    for (const bool half : {false, true}) {
+      CHECK(seams::rows::walked(cloud, nullptr, rc, offsets, cols, half, false, false) ==
+            (frame.one ? Outcome::Listed : Outcome::Unfinished));
+    }
+  }
+}
+
+TEST_CASE("a list begins with the search that suits the frame", "[exact_cutoff]") {
+  // The engine's walk up to nine neighbours when the atoms are spread evenly, with two cells of
+  // the cutoff along every edge and not many more cells than atoms.
+  const auto first = [](const Cell &cell, int atoms, double rc, int threads) {
+    const Cloud cloud = cloudOf(cell, std::vector<Vec>(static_cast<std::size_t>(atoms)));
+    return seams::solo::walkFirst({cloud}, rc, threads);
+  };
+  const Cell cube{{31.0, 31.0, 31.0}};
+  for (const int threads : {1, 2, 8}) {
+    INFO("threads " << threads);
+    CHECK(first(cube, 1000, 3.5, threads));
+    CHECK(first(cube, 1000, 3.99, threads));       // 8.93
+    CHECK_FALSE(first(cube, 1000, 4.01, threads)); // 9.07
+    CHECK_FALSE(first(cube, 1000, 15.0, threads));
+    CHECK(first(cube, 1, 15.0, threads));
+    CHECK(first({{31.0, 31.0, 7.1}}, 100, 3.5, threads));
+    CHECK_FALSE(first({{31.0, 31.0, 6.9}}, 100, 3.5, threads));
+    // The faces of the first edge are 7.9 apart, then 5.7.
+    CHECK(first({{8.0, 31.0, 31.0}, {5.0, 0.0, 0.0}}, 100, 3.5, threads));
+    CHECK_FALSE(first({{8.0, 31.0, 31.0}, {31.0, 0.0, 0.0}}, 100, 3.5, threads));
+    CHECK_FALSE(first(cube, 1000, kNaN, threads));
+    CHECK_FALSE(first(cube, 1000, kInf, threads));
+    // The atoms of a part count, not those of the cloud.
+    const Cloud many = cloudOf(cube, std::vector<Vec>(1000));
+    CHECK_FALSE(seams::solo::walkFirst({many}, 7.0, threads));
+    CHECK(seams::solo::walkFirst({many, {}, 100}, 7.0, threads));
+    // Ten atoms in 4096 cells, then in 4913. A walk holds at most 262144 cells, which are not
+    // too many for 16128 atoms.
+    CHECK(first({{16.5, 16.5, 16.5}}, 10, 1.0, threads));
+    CHECK_FALSE(first({{17.5, 17.5, 17.5}}, 10, 1.0, threads));
+    CHECK(first({{1.0e3, 1.0e3, 1.0e3}}, 16128, 1.0, threads));
+    CHECK_FALSE(first({{1.0e3, 1.0e3, 1.0e3}}, 16127, 1.0, threads));
+  }
+  // As many atoms as a team takes have up to four neighbours on one thread.
+  const Cell wide{{40.0, 40.0, 40.0}};
+  CHECK(first(wide, 2047, 4.0, 1));        // 8.57
+  CHECK(first(wide, 2048, 3.1, 1));        // 3.99
+  CHECK_FALSE(first(wide, 2048, 3.12, 1)); // 4.07
+  CHECK(first(wide, 2048, 4.0, 2));        // 8.58
+  CHECK_FALSE(first(wide, 2048, 4.1, 2));  // 9.24
+}
+
+TEST_CASE("the bins of a wide search follow the points", "[exact_cutoff]") {
+  // How many bins linkcell is asked for. Zero leaves the choice to it, which is
+  // right where bins as wide as the cutoff are no more than four for each point.
+  const auto asked = [](double volume, std::size_t points, double reach) {
+    const double edge = seams::rows::binEdge(volume, points, reach);
+    return edge == 0.0 ? 0.0 : volume / (edge * edge * edge);
+  };
+  const auto near = [](double got, double want) { return std::abs(got / want - 1.0) < 1e-12; };
+  CHECK(asked(3900.0 * 27.0, 1000, 3.0) == 0.0);
+  CHECK(near(asked(4100.0 * 27.0, 1000, 3.0), 4000.0));
+  CHECK(near(asked(1.0e9, 10, 3.0), 40.0));
+  // One bin without points, and never more than 2^23.
+  CHECK(near(asked(1.0e9, 0, 3.0), 1.0));
+  CHECK(near(asked(1.0e12, 10000000, 1.0), 0x1p23));
+  CHECK(asked(kInf, 10, 3.0) == 0.0);
+  CHECK(asked(kNaN, 10, 3.0) == 0.0);
+
+  // Without a hint linkcell would refuse the 1e12 bins of this cutoff.
+  const Cell cell{{1.0e4, 1.0e4, 1.0e4}};
+  std::mt19937_64 rng(40);
+  const Cloud cloud = cloudOf(cell, pairsAtCutoff(cell, 1.0, 50, 2.0, rng));
+  const Rows want = exactRows(cloud, 1.0);
+  CHECK(listedPairs(want) > 0);
+  CHECK(listedPairs(want) < 50);
+  checkEveryBuilder(cloud, 1.0, want);
 }
 
 TEST_CASE("a block across the box faces meets its ghosts on either side", "[exact_cutoff]") {
@@ -1671,7 +1912,7 @@ TEST_CASE("a block across the box faces meets its ghosts on either side", "[exac
   const Rows want = exactRows(cloud, rc);
   const auto isOwned = [&](int i, int) { return owned[static_cast<std::size_t>(i)] != 0; };
   for (const int threads : {1, 4}) {
-    const Setting setting({threads, true});
+    const Team team(threads);
     INFO("threads " << threads);
     Rows rows;
     REQUIRE(nneigh::blockWindowRows(cloud, rc, &owned, rows, false));
@@ -1789,24 +2030,17 @@ TEST_CASE("a point that is not finite is in no row", "[exact_cutoff]") {
 
     std::vector<int> offsets;
     std::vector<int> cols;
-    for (const Run &run : kRuns) {
-      const Setting setting(run);
-      INFO("threads " << run.threads << ", vector kernels " << run.simd);
-      for (const bool branchy : {false, true}) {
-        REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, rc, offsets, cols, false, nullptr, nullptr,
-                                     nullptr, branchy));
-        CHECK(difference(rowsOf(offsets, cols), want) == "");
-        REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, rc, offsets, cols, true, nullptr, nullptr,
-                                     nullptr, branchy));
-        CHECK(difference(rowsOf(offsets, cols),
-                         kept(want, [](int i, int j) { return j > i; })) == "");
-      }
+    for (const int threads : kTeams) {
+      const Team team(threads);
+      INFO("threads " << threads);
+      CHECK_FALSE(checkSearches(cloud, rc, want));
+      CHECK(seams::rows::searched(cloud, nullptr, kInf, offsets, cols, false) ==
+            Outcome::Unfinished);
       // An infinite cutoff takes every pair of finite points.
       REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, kInf, offsets, cols));
       CHECK(cols.size() == (points.size() - 3) * (points.size() - 4));
     }
     if (cloud.box.size() == 3) {
-      CHECK(difference(walkedRows(cloud, nullptr, rc), want) == "");
       CHECK(walkedRows(cloud, nullptr, kInf) == rowsOf(offsets, cols));
     }
   }
