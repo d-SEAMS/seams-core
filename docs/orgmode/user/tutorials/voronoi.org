@@ -282,20 +282,28 @@ read through the same ~view()~.
 
 * How the engine handles sparse regions
 
-LinkCell builds the initial list of nearby sites. The search radius
-starts from the site density. For a cell entirely contained within
-half that radius, every distant bisector misses the cell. The engine
-grows the search for other cells and asks LinkCell for the new shell of
-periodic images. A partial cell without artificial faces
-can reuse its supporting planes on a retry. All subsequent cuts can
-only shrink it.
+The planes between a site and the periodic images near it cut its
+cell out of a start shape. In filled boxes, LinkCell lists the images
+within a radius that comes from the spacing of the sites. With gaps,
+or in a box narrower than about twice that radius, a tree of tight
+boxes holds the sites. Boxes over sixteen sites split across their
+longest edge into halves with equally many. Gaps stay outside; the
+first search radius comes from the spacing of the sites within each
+small box.
 
-A radical cell is finished corner by corner. For each corner that the
-first search leaves open, the engine finds the site or image with the
-least squared distance minus squared radius at that point. If it beats
-the site of the cell, its plane cuts the corner off. The cell is
-complete when every corner stays. A cell that reaches across a gap
-needs no search sphere as wide as the gap.
+When every corner lies within half that radius, the plane of any
+image beyond the full radius misses the cell. Otherwise the engine
+looks up the farthest open corner. If an image lies nearer to it than
+the site does, the plane of the nearest such image cuts the corner
+off. The corners this makes are looked up in turn; the cell is
+complete when every corner stays. For radical cells, the image with
+the least squared distance minus squared radius at the corner
+decides.
+
+The box may be far longer than wide, for example 3 by 3 by 10,000
+angstroms. A box is refused when one look-up meets over 2^24 (about
+17 million) images of the box. The C call returns ~SEAMS_ERR_ARG~ and
+C++ functions throw ~std::invalid_argument~.
 
 * Facet weights and freud
 
