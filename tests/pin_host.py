@@ -704,11 +704,13 @@ def main() -> int:
 
     # Two threads on a mask of more cpus stay unpinned. On two cpus they fill the
     # mask, and a team that fills its mask is placed.
-    # The command name seams-pin-lone keeps other python processes out.
+    # The command name seams-pin-lone keeps other python processes out. Foreign
+    # load leaves a team unplaced too, so the private process list hides it from
+    # this check and from the others that expect no placement.
     controlled = mask_cpus()[:8]
     spec = cpu_spec(controlled)
     lone = child_env(OMP_NUM_THREADS="2", SEAMS_PIN_COMM="seams-pin-lone")
-    singles, after, team, _cpus = one(lone, ["taskset", "-c", spec])
+    singles, after, team, _cpus = one(lone, private_proc() + ["taskset", "-c", spec])
     print(
         f"2 threads mask={spec} singles={sorted(singles)} team={team} "
         f"after={sorted(after)}",
@@ -857,13 +859,13 @@ def main() -> int:
     # SEAMS_PIN=0 records the placement of that runtime alone.
     runtime = child_env(KMP_AFFINITY="scatter", SEAMS_PIN="0")
     runtime["SEAMS_ROOT"] = str(ROOT)
-    runtime_singles, runtime_after, runtime_team, _runtime_cpus = one(runtime)
+    runtime_singles, runtime_after, runtime_team, _runtime_cpus = one(runtime, private_proc())
     print(
         f"KMP_AFFINITY runtime team={runtime_team} after={sorted(runtime_after)}",
         flush=True)
     kmp = child_env(KMP_AFFINITY="scatter")
     kmp["SEAMS_ROOT"] = str(ROOT)
-    _singles, after, team, _cpus = one(kmp)
+    _singles, after, team, _cpus = one(kmp, private_proc())
     print(f"KMP_AFFINITY team={team} after={sorted(after)}", flush=True)
     if team > runtime_team or after != runtime_after:
         raise SystemExit(
@@ -900,7 +902,7 @@ def main() -> int:
 
     off = child_env(SEAMS_PIN="0")
     off["SEAMS_ROOT"] = str(ROOT)
-    _singles, after, team, _cpus = one(off)
+    _singles, after, team, _cpus = one(off, private_proc())
     print(f"SEAMS_PIN=0 team={team} after={sorted(after)}", flush=True)
     if team >= 2:
         raise SystemExit(f"SEAMS_PIN=0 still pinned: {_singles}")

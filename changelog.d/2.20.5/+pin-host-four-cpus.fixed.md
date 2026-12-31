@@ -4,4 +4,6 @@ cpus for the placement. It now checks groups of processes and `OMP_PLACES` with
 two cpus or more, where it needed eight, and every mask has to lie in the
 places, those of linkcell's own threads included. Where the machine allows no
 private process list, it starts no more busy processes than there are cpus
-beside the mask. Its two MPI ranks also start inside a Slurm job of one task.
+beside the mask. The checks that expect an unplaced team hide foreign load where
+they can, since such load leaves a team unplaced too. Its two MPI ranks also
+start inside a Slurm job of one task.
