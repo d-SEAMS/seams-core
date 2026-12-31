@@ -872,34 +872,43 @@ TEST_CASE("a vibrating crystal keeps its labels when it is turned", "[symmetry]"
 
 TEST_CASE("a frame keeps its labels when its atoms come in another order", "[symmetry]") {
   // Whether a shell near a limit is a crystal's depends on how many labeled
-  // atoms it touches, and those can wait for the same step of the search.
+  // atoms it touches, and those can wait for the same step of the search. Shifts
+  // of up to 0.15 A bring more shells close to a limit than a frame has as it is.
   std::mt19937_64 rng(78);
   for (const char *leaf : kWarmFrames) {
-    const Rows frame = rowsOf(heldOutFrame(leaf));
-    std::vector<int> expected;
-    symm::classifyIce(frame.xyz, frame.cell, expected);
-    // The row that each atom moves to: the reverse order first, then others.
-    const std::size_t n = expected.size();
-    std::vector<std::size_t> to(n);
-    for (std::size_t i = 0; i < n; i++) {
-      to[i] = n - 1 - i;
-    }
-    for (int k = 0; k < 10; k++) {
-      CAPTURE(leaf, k);
-      Eigen::MatrixXd moved(frame.xyz.rows(), 3);
-      for (std::size_t i = 0; i < n; i++) {
-        moved.row(static_cast<Eigen::Index>(to[i])) = frame.xyz.row(static_cast<Eigen::Index>(i));
+    Rows frame = rowsOf(heldOutFrame(leaf));
+    const Eigen::MatrixXd still = frame.xyz;
+    for (int shaken = 0; shaken < 4; shaken++) {
+      for (Eigen::Index i = 0; shaken > 0 && i < still.rows(); i++) {
+        for (Eigen::Index k = 0; k < 3; k++) {
+          frame.xyz(i, k) = still(i, k) + 0.15 * (std::ldexp(static_cast<double>(rng() >> 11), -52) - 1.0);
+        }
       }
-      std::vector<int> there;
-      symm::classifyIce(moved, frame.cell, there);
-      REQUIRE(there.size() == n);
-      std::vector<int> kind(n);
+      std::vector<int> expected;
+      symm::classifyIce(frame.xyz, frame.cell, expected);
+      // The row that each atom moves to: the reverse order first, then others.
+      const std::size_t n = expected.size();
+      std::vector<std::size_t> to(n);
       for (std::size_t i = 0; i < n; i++) {
-        kind[i] = there[to[i]];
+        to[i] = n - 1 - i;
       }
-      REQUIRE(unlike(kind, expected) == 0);
-      for (std::size_t i = n - 1; i > 0; i--) {
-        std::swap(to[i], to[rng() % (i + 1)]);
+      for (int order = 0; order < 4; order++) {
+        CAPTURE(leaf, shaken, order);
+        Eigen::MatrixXd moved(frame.xyz.rows(), 3);
+        for (std::size_t i = 0; i < n; i++) {
+          moved.row(static_cast<Eigen::Index>(to[i])) = frame.xyz.row(static_cast<Eigen::Index>(i));
+        }
+        std::vector<int> there;
+        symm::classifyIce(moved, frame.cell, there);
+        REQUIRE(there.size() == n);
+        std::vector<int> kind(n);
+        for (std::size_t i = 0; i < n; i++) {
+          kind[i] = there[to[i]];
+        }
+        REQUIRE(unlike(kind, expected) == 0);
+        for (std::size_t i = n - 1; i > 0; i--) {
+          std::swap(to[i], to[rng() % (i + 1)]);
+        }
       }
     }
   }
