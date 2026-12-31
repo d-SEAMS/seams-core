@@ -731,15 +731,22 @@ Lattice crystal(Crystal which) {
   frac << 1.0 / 3.0, 2.0 / 3.0, z, 2.0 / 3.0, 1.0 / 3.0, 0.5 + z, 2.0 / 3.0, 1.0 / 3.0,
       1.0 - z, 1.0 / 3.0, 2.0 / 3.0, 0.5 - z;
   if (which == Crystal::fault) {
-    cell.vectors.row(2) *= 2.0;
-    Eigen::MatrixXd stacked(8, 3);
-    for (int i = 0; i < 4; i++) {
-      stacked(i, 0) = frac(i, 0);
-      stacked(i, 1) = frac(i, 1);
-      stacked(i, 2) = frac(i, 2) * 0.5;
-      stacked(i + 4, 0) = frac(i, 0) + 1.0 / 3.0;
-      stacked(i + 4, 1) = frac(i, 1);
-      stacked(i + 4, 2) = frac(i, 2) * 0.5 + 0.5;
+    // A bilayer has its lower oxygens on one of the lateral sites A, B and C
+    // and its upper ones on the site where the next bilayer begins. The step
+    // between the two sites has the same sign throughout ice Ic and changes
+    // its sign at every bilayer of ice Ih. In A B A B C one step of five goes
+    // the other way.
+    constexpr int kBilayers = 5;
+    constexpr int kSite[kBilayers] = {0, 1, 0, 1, 2};
+    cell.vectors.row(2) *= 0.5 * kBilayers;
+    Eigen::MatrixXd stacked(2 * kBilayers, 3);
+    for (int i = 0; i < kBilayers; i++) {
+      for (int side = 0; side < 2; side++) {
+        const int site = kSite[(i + side) % kBilayers];
+        stacked(2 * i + side, 0) = site / 3.0;
+        stacked(2 * i + side, 1) = (2 * site % 3) / 3.0;
+        stacked(2 * i + side, 2) = (i + (side == 0 ? 0.125 : 0.375)) / kBilayers;
+      }
     }
     writeFracCrystal(cell, stacked);
     return cell;

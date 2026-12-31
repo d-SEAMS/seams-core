@@ -171,6 +171,40 @@ TEST_CASE("IRA recovers a rotated cage and reports its point group", "[symmetry]
   REQUIRE(symm::pointGroup(symm::points(symm::Kind::iceIsd), 0.08).symbol == "C2v");
 }
 
+TEST_CASE("every oxygen of the ideal crystals has four bonds of one length", "[symmetry]") {
+  const std::pair<symm::Crystal, int> crystals[] = {
+      {symm::Crystal::iceIh, 4}, {symm::Crystal::iceIc, 8}, {symm::Crystal::fault, 10}};
+  for (const auto &[which, count] : crystals) {
+    const symm::Lattice cell = symm::crystal(which);
+    INFO(count << " oxygens");
+    REQUIRE(cell.cartesian.rows() == count);
+    for (int i = 0; i < count; i++) {
+      int bonds = 0;
+      double nearest = std::numeric_limits<double>::infinity();
+      double farthest = 0.0;
+      for (int j = 0; j < count; j++) {
+        for (int image = 0; image < 125; image++) {
+          const Eigen::RowVector3d steps(image % 5 - 2, image / 5 % 5 - 2, image / 25 - 2);
+          if (j == i && image == 62) {
+            continue;
+          }
+          const double r =
+              (cell.cartesian.row(j) + steps * cell.vectors - cell.cartesian.row(i)).norm();
+          nearest = std::min(nearest, r);
+          if (r < 3.5) {
+            farthest = std::max(farthest, r);
+            bonds++;
+          }
+        }
+      }
+      INFO("oxygen " << i);
+      REQUIRE(bonds == 4);
+      REQUIRE_THAT(nearest, Catch::Matchers::WithinAbs(2.75, 1e-9));
+      REQUIRE_THAT(farthest, Catch::Matchers::WithinAbs(2.75, 1e-9));
+    }
+  }
+}
+
 TEST_CASE("space groups separate ice Ih, ice Ic and a stacking fault", "[symmetry]") {
   if (!symm::spglibLinked()) {
     SKIP("spglib is not linked");
@@ -185,9 +219,8 @@ TEST_CASE("space groups separate ice Ih, ice Ic and a stacking fault", "[symmetr
   REQUIRE(gIh.symbol.find("P6_3/mmc") != std::string::npos);
   REQUIRE(gIc.number == 227);
   REQUIRE(gIc.symbol.find("Fd-3m") != std::string::npos);
-  REQUIRE(gFault.number != 194);
-  REQUIRE(gFault.number != 227);
-  REQUIRE(gFault.number == 15);
+  REQUIRE(gFault.number == 164);
+  REQUIRE(gFault.symbol.find("P-3m1") != std::string::npos);
 }
 
 TEST_CASE("a cubic ice Ic supercell has the conventional space group", "[symmetry]") {
@@ -252,7 +285,7 @@ TEST_CASE("template names add what CHILL+ does not say", "[symmetry]") {
   REQUIRE(symm::best(ih).name == "ice-Ih");
   REQUIRE(symm::best(isd).name == "ice-Isd");
   // CHILL+ has cubic, hexagonal, water, interfacial, clathrate. It has no
-  // stacking-fault id. The fault shell is not labeled hexagonal.
+  // name for a shell with two eclipsed bonds and does not call it hexagonal.
   REQUIRE(centreIh == 1);
   REQUIRE(centreIsd != 1);
   REQUIRE(centreIsd != 0);
@@ -263,7 +296,8 @@ TEST_CASE("the cell list labels every crystal oxygen the way the shell match doe
   if (!symm::iraLinked()) {
     SKIP("libira is not linked");
   }
-  const symm::Crystal cells[] = {symm::Crystal::iceIh, symm::Crystal::iceIc};
+  const symm::Crystal cells[] = {symm::Crystal::iceIh, symm::Crystal::iceIc,
+                                 symm::Crystal::fault};
   for (symm::Crystal which : cells) {
     const auto cell = symm::crystal(which);
     std::vector<int> kind;
@@ -271,9 +305,7 @@ TEST_CASE("the cell list labels every crystal oxygen the way the shell match doe
     REQUIRE(static_cast<int>(kind.size()) == cell.cartesian.rows());
     for (int i = 0; i < cell.cartesian.rows(); i++) {
       const auto shell = symm::iceShell(cell.cartesian, cell.vectors, i);
-      INFO(symm::name(which == symm::Crystal::fault ? symm::Kind::iceIsd
-                                                     : symm::Kind::iceIh)
-           << " atom " << i);
+      INFO("a crystal of " << cell.cartesian.rows() << " oxygens, oxygen " << i);
       if (shell.rows() != 17) {
         REQUIRE(kind[static_cast<size_t>(i)] == -1);
         continue;
@@ -285,27 +317,27 @@ TEST_CASE("the cell list labels every crystal oxygen the way the shell match doe
   }
 }
 
-TEST_CASE("the stacking-fault cell is ice Ic and ice Isd under the reference match",
-          "[symmetry]") {
+TEST_CASE("a stacking fault is made of ice Ih and ice Ic shells", "[symmetry]") {
+  // The three bonds inside a bilayer are staggered. The bond between two
+  // bilayers is eclipsed only where the order changes, which is on both sides
+  // of the second bilayer of A B A B C, so the four oxygens of those two bonds
+  // are ice Ih and the other six ice Ic. No oxygen has two eclipsed bonds.
+  const auto cell = symm::crystal(symm::Crystal::fault);
+  constexpr int kIh = static_cast<int>(symm::Kind::iceIh);
+  constexpr int kIc = static_cast<int>(symm::Kind::iceIc);
+  const std::vector<int> stack = {kIc, kIh, kIh, kIh, kIh, kIc, kIc, kIc, kIc, kIc};
+  std::vector<int> kind;
+  symm::classifyIce(cell.cartesian, cell.vectors, kind);
+  REQUIRE(kind == stack);
   if (!symm::iraLinked()) {
     SKIP("libira is not linked");
   }
-  const auto cell = symm::crystal(symm::Crystal::fault);
-  int nIc = 0;
-  int nIsd = 0;
   for (int i = 0; i < cell.cartesian.rows(); i++) {
     const auto shell = symm::iceShell(cell.cartesian, cell.vectors, i);
+    INFO("oxygen " << i);
     REQUIRE(shell.rows() == 17);
-    const auto ref = symm::best(shell, "ira");
-    if (ref.kind == symm::Kind::iceIc) {
-      nIc++;
-    }
-    if (ref.kind == symm::Kind::iceIsd) {
-      nIsd++;
-    }
+    REQUIRE(static_cast<int>(symm::best(shell, "ira").kind) == stack[static_cast<size_t>(i)]);
   }
-  REQUIRE(nIc == 4);
-  REQUIRE(nIsd == 4);
 }
 
 TEST_CASE("an ice Ic supercell is cubic at every oxygen", "[symmetry]") {

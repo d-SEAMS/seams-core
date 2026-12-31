@@ -5,8 +5,9 @@
 // SPDX-License-Identifier: MIT
 //-----------------------------------------------------------------------------------
 
-// Counts for the cells PTM does not name: the stacking fault, and the
-// sI and sII oxygen lattices. Cage totals use the primitive rings.
+// Counts for a stacking fault, for the sI and sII oxygen lattices, which PTM
+// does not name, and for a small crystallite. Cage totals use the primitive
+// rings.
 
 #include <cage_enum.hpp>
 #include <franzblau.hpp>
@@ -48,7 +49,10 @@ std::vector<std::vector<int>> bonds(const Eigen::MatrixXd &xyz, double box, doub
   return list;
 }
 
-void chillHist(const Eigen::MatrixXd &xyz, double box, const char *tag) {
+// The edges of a cube.
+Eigen::Vector3d cube(double edge) { return Eigen::Vector3d::Constant(edge); }
+
+void chillHist(const Eigen::MatrixXd &xyz, const Eigen::Vector3d &box, const char *tag) {
   const int n = static_cast<int>(xyz.rows());
   std::vector<double> raw(static_cast<size_t>(3 * n));
   for (int i = 0; i < n; i++) {
@@ -56,7 +60,7 @@ void chillHist(const Eigen::MatrixXd &xyz, double box, const char *tag) {
     raw[static_cast<size_t>(3 * i + 1)] = xyz(i, 1);
     raw[static_cast<size_t>(3 * i + 2)] = xyz(i, 2);
   }
-  const double cell[6] = {0, 0, 0, box, box, box};
+  const double cell[6] = {0, 0, 0, box[0], box[1], box[2]};
   std::vector<int> labels(static_cast<size_t>(n), -1);
   const char *names[] = {"cubic", "hexagonal", "water", "interfacial", "clathrate",
                          "interClathrate", "unclassified", "reCubic", "reHex"};
@@ -76,8 +80,8 @@ void chillHist(const Eigen::MatrixXd &xyz, double box, const char *tag) {
   std::cout << "\n";
 }
 
-void iceHist(const Eigen::MatrixXd &xyz, double box, const char *tag) {
-  Eigen::Matrix3d vectors = Eigen::Matrix3d::Identity() * box;
+void iceHist(const Eigen::MatrixXd &xyz, const Eigen::Vector3d &box, const char *tag) {
+  const Eigen::Matrix3d vectors = box.asDiagonal();
   std::vector<int> kind;
   symm::classifyIce(xyz, vectors, kind);
   int nIc = 0;
@@ -178,28 +182,47 @@ Eigen::MatrixXd fromTable(const double table[][3], int n) {
   return xyz;
 }
 
+// A straight cell of a hexagonal crystal, nx by ny of its cells of twice the
+// oxygens. Those have the edges a and a + 2 b, which stand at right angles.
+Eigen::MatrixXd straightCell(const symm::Lattice &cell, int nx, int ny, Eigen::Vector3d &box) {
+  const int base = static_cast<int>(cell.cartesian.rows());
+  const Eigen::RowVector3d a = cell.vectors.row(0);
+  const Eigen::RowVector3d b = cell.vectors.row(1);
+  Eigen::MatrixXd xyz(2 * base * nx * ny, 3);
+  int row = 0;
+  for (int ix = 0; ix < nx; ix++) {
+    for (int iy = 0; iy < ny; iy++) {
+      for (int half = 0; half < 2; half++) {
+        const Eigen::RowVector3d shift = ix * a + iy * (a + 2.0 * b) + half * (a + b);
+        for (int i = 0; i < base; i++) {
+          xyz.row(row++) = cell.cartesian.row(i) + shift;
+        }
+      }
+    }
+  }
+  box = Eigen::Vector3d(nx * a.norm(), ny * (a + 2.0 * b).norm(), cell.vectors.row(2).norm());
+  return xyz;
+}
+
 } // namespace
 
 int main() {
   const auto fault = symm::crystal(symm::Crystal::fault);
   std::cout << "fault atoms " << fault.cartesian.rows() << "\n";
   referenceShells(fault.cartesian, fault.vectors, "fault");
-  // The fault cell is not orthorhombic. CHILL+ below uses the bounding cube
-  // only as a large box around a shifted copy, so the periodic images do not
-  // re-enter the first shell.
-  Eigen::MatrixXd shifted = fault.cartesian;
-  for (int i = 0; i < shifted.rows(); i++) {
-    shifted.row(i) += Eigen::RowVector3d(30, 30, 30);
-  }
-  chillHist(shifted, 80.0, "fault-cluster");
+  Eigen::Vector3d edges;
+  const auto stack = straightCell(fault, 4, 2, edges);
+  std::cout << "fault-stack atoms " << stack.rows() << "\n";
+  iceHist(stack, edges, "fault-stack");
+  chillHist(stack, edges, "fault-stack");
 
   const auto sI = fromTable(kSIxyz, kSI);
   const auto sII = fromTable(kSIIxyz, kSII);
-  iceHist(sI, kSIcell, "sI");
-  chillHist(sI, kSIcell, "sI");
+  iceHist(sI, cube(kSIcell), "sI");
+  chillHist(sI, cube(kSIcell), "sI");
   cagesOf(sI, kSIcell, "sI");
-  iceHist(sII, kSIIcell, "sII");
-  chillHist(sII, kSIIcell, "sII");
+  iceHist(sII, cube(kSIIcell), "sII");
+  chillHist(sII, cube(kSIIcell), "sII");
   cagesOf(sII, kSIIcell, "sII");
 
   // A small ice Ic crystallite in a box of uncorrelated points.
@@ -246,6 +269,6 @@ int main() {
   }
   std::cout << "nucleus crystal_atoms=" << nCrystal << " labelled_ice_Ic=" << coreIc
             << " liquid_atoms=" << nLiquid << " labelled_other=" << tail << "\n";
-  chillHist(mix, 80.0, "nucleus");
+  chillHist(mix, cube(80.0), "nucleus");
   return 0;
 }

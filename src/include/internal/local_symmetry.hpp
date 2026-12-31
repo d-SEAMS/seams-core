@@ -163,8 +163,9 @@ struct Lattice {
   Eigen::MatrixXd cartesian;
 };
 
-// Ideal ice Ih (P6_3/mmc), ice Ic (Fd-3m), and an Ih cell with one
-// bilayer shifted onto the cubic stacking site.
+// Ideal ice Ih (P6_3/mmc), ice Ic (Fd-3m), and a stacking fault: the bilayers
+// A B A B C (P-3m1), which is ice Ic with one bilayer of five in the other
+// order. Its ten oxygens are four of ice Ih and six of ice Ic.
 Lattice crystal(Crystal which);
 
 // Central oxygen plus its 16 nearest periodic neighbours, when the 16th
