@@ -10,9 +10,11 @@ export LIBRARY_PATH="$prefix/lib:$prefix/lib.AVX2_256${LIBRARY_PATH:+:$LIBRARY_P
 export CPATH="$prefix/include${CPATH:+:$CPATH}"
 export LD_LIBRARY_PATH="$prefix/lib:$prefix/lib.AVX2_256${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
+# What the build reads again when it configures anew stays with the build.
+scratch=${RUNNER_TEMP:-$PWD/build}
+mkdir -p "$scratch"
 # conda-forge LAMMPS installs library.h only; compute dseams needs the class
 # headers of the same release.
-scratch=${RUNNER_TEMP:-$(mktemp -d)}
 lammps_src=$(sh scripts/fetch_lammps_headers.sh "$scratch/lammps-src")
 # docs_render_molecules executes from the default environment and needs a
 # Python that imports bpy. Resolve it from the cycles environment explicitly.
@@ -68,10 +70,18 @@ meson setup build --buildtype=release \
   ${SEAMS_MESON_ARGS:-}
 ninja -C build -j2
 
+# Each test gets a temporary directory of its own, outside the checkout, and
+# leaves it empty. build/suite.left names the tests that do not.
+suite_tmp=$(mktemp -d)
+trap 'rm -rf "$suite_tmp"' EXIT
+left=$PWD/build/suite.left
+: > "$left"
+
 # The status of a pipe is that of tee, so the status of Meson goes by a file.
 {
   code=0
-  meson test -C build -j2 --print-errorlogs || code=$?
+  TMPDIR=$suite_tmp meson test -C build -j2 --print-errorlogs \
+    --wrapper "python3 '$PWD/scripts/own_tmpdir.py' '$left'" || code=$?
   echo "$code" > build/suite.status
 } | tee build/suite.txt
 status=$(cat build/suite.status)
@@ -86,25 +96,24 @@ def count(name):
     match = re.search(rf"^{name}:\s+(\d+)\s*$", text, re.M)
     return int(match.group(1)) if match else 0
 
-# pin_host runs its placement checks only with eight cpus or more
-# (tests/pin_host.py says why); on the four-cpu runners it reports a skip.
-ALLOWED_SKIPS = {"pin_host"}
-
 skipped = []
-allowed = []
 for line in text.splitlines():
     match = re.match(r"^\s*\d+/\d+\s+(.*?)\s+SKIP\b", line)
     if match:
-        name = match.group(1).rsplit(":", 1)[-1]
-        (allowed if name in ALLOWED_SKIPS else skipped).append(name)
+        skipped.append(match.group(1).rsplit(":", 1)[-1])
 failed = sum(count(name) for name in ("Fail", "Unexpected Pass", "Timeout"))
 if failed or skipped:
     sys.exit(
         "suite failed={} skipped={}".format(failed, ", ".join(skipped))
     )
-print("suite failed=0 skipped=0 allowed={}".format(", ".join(allowed) or "none"))
+print("suite failed=0 skipped=0")
 PY
 # A crash of Meson leaves no counts, only its status.
 if [ "$status" -ne 0 ]; then
   exit "$status"
+fi
+if [ -s "$left" ]; then
+  echo "left in the temporary directory of a test:" >&2
+  cat "$left" >&2
+  exit 1
 fi

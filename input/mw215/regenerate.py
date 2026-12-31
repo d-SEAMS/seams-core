@@ -47,6 +47,9 @@ def generate(cells: int) -> Path:
     env = os.environ.copy()
     env["OMP_NUM_THREADS"] = "1"
     with tempfile.TemporaryDirectory(prefix="mw215-") as work:
+        # Open MPI leaves its session directory in TMPDIR when a program
+        # starts without mpirun. Here it goes with the directory of the run.
+        env["TMPDIR"] = work
         shutil.copy(DECK / "mW.sw", work)
         shutil.copy(DECK / "in.equilibrate", work)
         subprocess.run(
