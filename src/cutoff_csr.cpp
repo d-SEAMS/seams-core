@@ -453,10 +453,14 @@ void pairedRows(const Grid &grid, const CutoffTest &test, int k0, int k1,
         }
         for (int t = 0; t < nBoth; ++t) {
           const Run r = runs[t];
+          // The point of i as seen from the box of the run.
+          const double px = xi - r.sx;
+          const double py = yi - r.sy;
+          const double pz = zi - r.sz;
           for (int j = r.begin; j < r.end; ++j) {
-            const double dx = xi - xs[j] - r.sx;
-            const double dy = yi - ys[j] - r.sy;
-            const double dz = zi - zs[j] - r.sz;
+            const double dx = px - xs[j];
+            const double dy = py - ys[j];
+            const double dz = pz - zs[j];
             const int jj = ids[j];
             const int hit = static_cast<int>(test(dx * dx + dy * dy + dz * dz, ii, jj));
             const int hitI = Half ? hit & static_cast<int>(jj > ii) : hit;
@@ -471,10 +475,13 @@ void pairedRows(const Grid &grid, const CutoffTest &test, int k0, int k1,
         }
         for (int t = nBoth; t < nRuns; ++t) {
           const Run r = runs[t];
+          const double px = xi - r.sx;
+          const double py = yi - r.sy;
+          const double pz = zi - r.sz;
           for (int j = r.begin; j < r.end; ++j) {
-            const double dx = xi - xs[j] - r.sx;
-            const double dy = yi - ys[j] - r.sy;
-            const double dz = zi - zs[j] - r.sz;
+            const double dx = px - xs[j];
+            const double dy = py - ys[j];
+            const double dz = pz - zs[j];
             const int jj = ids[j];
             int hit = static_cast<int>(test(dx * dx + dy * dy + dz * dz, ii, jj));
             if (Half) {
