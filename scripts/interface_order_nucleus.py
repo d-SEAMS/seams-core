@@ -6,7 +6,7 @@
 #     "numpy>=1.26",
 #     "ovito==3.17.2",
 #     "pydseamslib==2.20.3",
-#     "rgsafemath==0.14.1",
+#     "rgsafemath==0.26.0",
 # ]
 # ///
 """Measure the nucleus in input/traj/nucleation_f1.lammpstrj.
