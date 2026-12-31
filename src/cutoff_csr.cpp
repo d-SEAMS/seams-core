@@ -657,6 +657,20 @@ Outcome seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
     return Outcome::Refused;
   }
 
+  const seams::CallerOnly alone(seams::solo::cutoffWalk({yCloud, {}, listed}));
+#ifdef SEAMS_HAS_OPENMP
+  omp_set_dynamic(0);
+  const int maxThreads = std::max(1, omp_get_max_threads());
+  const bool nested = omp_in_parallel();
+#else
+  const int maxThreads = 1;
+  const bool nested = false;
+#endif
+  // An unsized Rayon pool keeps a worker on every cpu. Size it to this
+  // OpenMP width before the stencil so those workers are not a second team.
+  // Inside a live team the pool stays at one: the team already owns the cpus.
+  lc_set_threads(nested ? 1 : seams::poolWidth(maxThreads));
+
   const Lattice h = seams::exact::latticeOf(box);
   const bool tilted = h.tilted();
   const auto atomAt = [&](int k) {
@@ -675,16 +689,22 @@ Outcome seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
     }
   };
   const auto largest = [&] {
-    double peak = 0.0;
-    for (int k = 0; k < listed; ++k) {
-      double r[3];
-      pointOf(atomAt(k), r);
-      const double size = sizeOf(r);
-      if (std::isfinite(size)) {
-        peak = std::max(peak, size);
+    std::vector<double> peaks(static_cast<std::size_t>(seams::team::width()));
+    const auto scan = [&](std::size_t from, std::size_t to, int worker) {
+      double found = 0.0;
+      for (std::size_t k = from; k < to; ++k) {
+        double r[3];
+        pointOf(atomAt(static_cast<int>(k)), r);
+        const double size = sizeOf(r);
+        if (std::isfinite(size)) {
+          found = std::max(found, size);
+        }
       }
-    }
-    return peak;
+      double &mine = peaks[static_cast<std::size_t>(worker)];
+      mine = std::max(mine, found);
+    };
+    seams::team::forRange(static_cast<std::size_t>(listed), 8192, scan);
+    return *std::max_element(peaks.begin(), peaks.end());
   };
   // At right angles the points are folded into the box below, so its edges
   // bound every working coordinate however far out the stored one lies.
@@ -716,19 +736,6 @@ Outcome seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
   }
   grid.setImages(h);
 
-  const seams::CallerOnly alone(seams::solo::cutoffWalk({yCloud, {}, listed}));
-#ifdef SEAMS_HAS_OPENMP
-  omp_set_dynamic(0);
-  const int maxThreads = std::max(1, omp_get_max_threads());
-  const bool nested = omp_in_parallel();
-#else
-  const int maxThreads = 1;
-  const bool nested = false;
-#endif
-  // An unsized Rayon pool keeps a worker on every cpu. Size it to this
-  // OpenMP width before the stencil so those workers are not a second team.
-  // Inside a live team the pool stays at one: the team already owns the cpus.
-  lc_set_threads(nested ? 1 : seams::poolWidth(maxThreads));
   Scratch local;
   Scratch &sc = nested ? local : scratch();
   const auto grow = [](auto &v, std::size_t n) {
