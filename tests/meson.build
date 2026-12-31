@@ -613,19 +613,11 @@ if mpi_found
 endif
 
 # SIMD verification test (header-only, does not need libyodaLib)
-_simd_deps = [catch2_dep]
-_simd_args = _args
-if hwy_dep.found() and not hwy_opt.disabled()
-  _simd_deps += [hwy_dep]
-  _simd_args += ['-DSEAMS_HAS_HWY=1']
-endif
-if minimage_dep.found()
-  _simd_deps += [minimage_dep]
-endif
+_simd_deps = [catch2_dep, rgsafemath_dep]
 test('simd',
   executable('test_simd', 'test_simd.cpp',
     dependencies: _simd_deps,
-    cpp_args: _simd_args,
+    cpp_args: _args,
     link_args: _test_link_args,
     include_directories: _incdirs,
     build_rpath: '$ORIGIN/../src'),

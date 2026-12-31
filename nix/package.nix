@@ -8,7 +8,6 @@
   blas,
   lapack,
   catch2_3,
-  libhwy,
   gmp,
   mpfr,
   cxxopts,
@@ -332,7 +331,6 @@ stdenv.mkDerivation (finalAttrs: {
     blas
     lapack
     catch2_3
-    libhwy
     gmp
     mpfr
     spglibC

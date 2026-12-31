@@ -850,11 +850,6 @@ void printFeatures(std::ostream &os) {
 #else
   line("MPI", false);
 #endif
-#ifdef SEAMS_HAS_HWY
-  line("Highway SIMD", true);
-#else
-  line("Highway SIMD", false);
-#endif
   line("linkcell pairs_within", true);
 #ifdef SEAMS_HAS_CHEMFILES
   line("chemfiles", true);

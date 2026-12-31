@@ -159,7 +159,7 @@ from the ~d-SEAMS/seams-core-inputs~ dataset and verifies its SHA-256 digest.
 #+end_src
 
 The command prints ~Compile-time features:~ and one line per backend.
-The names are OpenMP, MPI, Highway SIMD, linkcell pairs_within,
+The names are OpenMP, MPI, linkcell pairs_within,
 chemfiles, readcon-core, readcon-db, IRA/SOFI, spglib, sphericart, nauty,
 rgsafemath, and rgdesc. Each of these lines ends with ~enabled~ or
 ~disabled~. Which ones are enabled depends on the build; linkcell and

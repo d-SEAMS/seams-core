@@ -459,19 +459,6 @@ if not offload_opt.disabled()
   endif
 endif
 
-hwy_opt = get_option('with_highway')
-hwy_dep = dependency('hwy', version: '>=1.3.0', required: hwy_opt.disabled() ? hwy_opt : false)
-if not hwy_dep.found() and not hwy_opt.disabled()
-  # Distro packages publish the same library as libhwy.pc.
-  hwy_dep = dependency('libhwy', version: '>=1.3.0', required: false)
-endif
-if hwy_opt.enabled() and not hwy_dep.found()
-  error('with_highway=enabled but Highway (hwy / libhwy >= 1.3.0) was not found')
-endif
-if hwy_dep.found() and not hwy_opt.disabled()
-  _deps += [hwy_dep]
-  _args += ['-DSEAMS_HAS_HWY=1']
-endif
 
 gpulite_opt = get_option('with_gpulite')
 gpulite_dep = dependency('gpulite', required: gpulite_opt.disabled() ? gpulite_opt : false,
@@ -1307,7 +1294,6 @@ seams_has_structure_readers = chemfiles_dep.found() and readcon_dep.found()
 # simply absent from the library, with nothing at run time to say so.
 summary({
   'BLAS/LAPACK': blas_backend,
-  'SIMD distance kernel (hwy)': hwy_dep.found() and not hwy_opt.disabled(),
   'Shared-memory parallelism (OpenMP)': openmp_found,
   'MPI atom split (Steinhardt)': mpi_found,
   'OpenMP target offload': offload_enabled,

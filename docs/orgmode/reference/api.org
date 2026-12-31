@@ -102,7 +102,7 @@ SIMD distance, device batches, and Cartesian ~Y_lm~.
 | =sphericart_ylm.hpp= | ~seams::sphericart_ylm~ | batched Cartesian ~Y_lm~ |
 | =steinhardt_device.hpp= | ~seams::steinhardt~ | host / MPI / offload Steinhardt kernel |
 | =wigner_wl.hpp= | ~seams::wigner~ | normalized \(\hat{w}_l\) for \(l = 4\) and \(6\) |
-| =simd_distance.hpp= | ~seams~ | Highway periodic distance |
+| =simd_distance.hpp= | ~seams~ | periodic distances in lanes |
 
 * Cutoff CSR
 

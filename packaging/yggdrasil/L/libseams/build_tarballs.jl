@@ -62,7 +62,6 @@ meson setup build \
     -Dwith_blas=disabled \
     -Dwith_gpulite=disabled \
     -Dwith_gromacs=disabled \
-    -Dwith_highway=disabled \
     -Dwith_ira=disabled \
     -Dwith_lammps=disabled \
     -Dwith_nauty=disabled \

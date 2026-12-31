@@ -347,7 +347,6 @@ Every build uses:
 - [Chemfiles](https://github.com/chemfiles/chemfiles) for PDB, GRO, DCD, XTC and other trajectories
 - [readcon-core](https://github.com/lode-org/readcon-core) and [readcon-db](https://github.com/lode-org/readcon-db) for CON files
 - [minimage](https://github.com/lode-org/minimage) for minimum images in a triclinic cell
-- [Highway](https://github.com/google/highway) for SIMD distance kernels
 - [gpulite](https://github.com/rubber-duck-debug/gpu-lite) for CUDA at run time
 - [spglib](https://github.com/spglib/spglib), [nauty](https://pallini.di.uniroma1.it/), [IRA](https://github.com/mammasmias/IterativeRotationsAssignments) and [sphericart](https://github.com/lab-cosmo/sphericart) for symmetry and harmonics
 - [backward-cpp](https://github.com/bombela/backward-cpp) for better stacktraces without `gdb`

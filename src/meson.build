@@ -298,7 +298,7 @@ endforeach
 # Naming the library object here would make meson walk the dependency
 # graph into Libs.private, and that graph holds absolute paths: the
 # build directory of any static subproject, and whichever environment
-# supplied chemfiles and highway on the build machine. Those paths do
+# supplied chemfiles on the build machine. Those paths do
 # not survive the install, let alone reach another machine. yodaLib is
 # shared and carries its own dependencies, so the consumer needs the
 # link line and nothing more.

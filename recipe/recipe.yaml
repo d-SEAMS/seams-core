@@ -36,9 +36,6 @@ requirements:
   host:
     # The engine is tested with Eigen 3.4 only.
     - eigen >=3.4.0,<5
-    # meson.build links Highway whenever pkg-config finds it, so the
-    # SIMD distance kernel is declared rather than taken from the host.
-    - libhwy >=1.3.0
     - if: linux
       then: libgomp
     - if: osx
@@ -52,10 +49,6 @@ requirements:
       then: llvm-openmp
   run_exports:
     - ${{ pin_subpackage('libseams', upper_bound='x.x') }}
-  ignore_run_exports:
-    from_package:
-      # The kernel is compiled from Highway's headers and calls no library function.
-      - libhwy
 tests:
   - package_contents:
       lib:
