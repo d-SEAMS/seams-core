@@ -34,6 +34,7 @@
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <rgsafemath.hpp>
 #include <structure_desc.hpp>
 #ifdef SEAMS_HAS_RGDESC
 #include <rgdesc.hpp>
@@ -43,6 +44,7 @@
 #include <radical_cells.hpp>
 #include <rdf.hpp>
 #include <topo_fingerprint.hpp>
+#include <vec3.hpp>
 #include <voronoi_qlm.hpp>
 #include <seams_input.hpp>
 #include <region_errors.hpp>
@@ -935,7 +937,7 @@ int rdf_bins_used(double rmax, int bins) {
   if (bins > 0) {
     return bins;
   }
-  return std::max(1, static_cast<int>(std::lround(rmax / 0.1)));
+  return std::max(1, static_cast<int>(rgsafemath::round_inline(rmax / 0.1)));
 }
 
 rdf::PartialRdf partial_of(const Cloud &cloud, double rmax, int bins, int type_i, int type_j) {
@@ -1011,7 +1013,7 @@ hbond_edges_detailed(const Cloud &cloud, double cutoff, int oxygen_type, int hyd
           continue;
         }
         const auto oo = gen::relDist(heavy, acceptor, donor);
-        const double oo_len = std::sqrt(oo[0] * oo[0] + oo[1] * oo[1] + oo[2] * oo[2]);
+        const double oo_len = seams::vec3::norm(oo);
         const double dist2 = dist_cutoff * dist_cutoff;
         for (const int hindex : donor_it->second) {
           if (hindex < 0 || hindex >= hydro.nop) {
@@ -1021,7 +1023,7 @@ hbond_edges_detailed(const Cloud &cloud, double cutoff, int oxygen_type, int hyd
               heavy, acceptor, hydro.pts[static_cast<std::size_t>(hindex)].x,
               hydro.pts[static_cast<std::size_t>(hindex)].y,
               hydro.pts[static_cast<std::size_t>(hindex)].z);
-          const double oh2 = oh[0] * oh[0] + oh[1] * oh[1] + oh[2] * oh[2];
+          const double oh2 = seams::vec3::squared(oh);
           if (oh2 >= dist2) {
             continue;
           }
@@ -1988,8 +1990,9 @@ seams_status seams_voronoi_find(seams_system *sys, double seed_radius,
     // jittered, Poisson and layered inputs. The radius certificate is
     // independent of this starting estimate.
     constexpr double seedSpacings = 2.3;
-    seed_radius = seedSpacings * std::cbrt(box.lx) * std::cbrt(box.ly) * std::cbrt(box.lz) /
-                  std::cbrt(static_cast<double>(sys->cloud.nop));
+    seed_radius = seedSpacings * rgsafemath::cbrt_certified(box.lx) *
+                  rgsafemath::cbrt_certified(box.ly) * rgsafemath::cbrt_certified(box.lz) /
+                  rgsafemath::cbrt_certified(static_cast<double>(sys->cloud.nop));
   }
   try {
     const auto fair = use_threads();
@@ -4270,7 +4273,7 @@ seams_status seams_density_axis(seams_system *sys, int type, int bins, int axis,
       const double span = static_cast<int>(sys->cloud.box.size()) > axis
                               ? sys->cloud.box[static_cast<std::size_t>(axis)]
                               : 0.0;
-      bins_used = std::max(1, static_cast<int>(std::lround(span / 0.1)));
+      bins_used = std::max(1, static_cast<int>(rgsafemath::round_inline(span / 0.1)));
     }
     const auto n_bins = static_cast<std::size_t>(std::max(1, bins_used));
     *n_out = n_bins;
@@ -5623,8 +5626,7 @@ seams_status seams_orientation_order(const double *vectors, size_t n_vectors,
       !std::isfinite(axis[2])) {
     return fail(SEAMS_ERR_ARG, "axis contains a non-finite number");
   }
-  const double anorm =
-      std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+  const double anorm = seams::vec3::norm(axis);
   if (!(anorm > 0.0) || !std::isfinite(anorm)) {
     return fail(SEAMS_ERR_ARG, "axis must be non-zero");
   }
@@ -5682,8 +5684,7 @@ seams_status seams_msd_create(size_t natoms, size_t max_lag,
       !std::isfinite(axis[2])) {
     return fail(SEAMS_ERR_ARG, "axis contains a non-finite number");
   }
-  const double anorm =
-      std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+  const double anorm = seams::vec3::norm(axis);
   if (!(anorm > 0.0) || !std::isfinite(anorm)) {
     return fail(SEAMS_ERR_ARG, "axis must be non-zero");
   }

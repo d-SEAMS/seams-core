@@ -12,7 +12,6 @@
 // If not, see <https://opensource.org/licenses/MIT>.
 //-----------------------------------------------------------------------------------
 
-#include <Eigen/Geometry>
 #include <algorithm>
 #include <atomic>
 #include <charconv>
@@ -38,6 +37,8 @@
 #include <memory>
 #include <mutex>
 #include <oxygen_names.hpp>
+#include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
 #include <seams_input.hpp>
 #include <string_view>
 #include <thread>
@@ -625,7 +626,7 @@ private:
 
   // An ID, a type and a molecule are whole numbers that an int holds.
   static bool isInt(double value) {
-    return value == std::trunc(value) && value >= std::numeric_limits<int>::min() &&
+    return value == rgsafemath::trunc_inline(value) && value >= std::numeric_limits<int>::min() &&
            value <= std::numeric_limits<int>::max();
   }
 
@@ -633,6 +634,8 @@ private:
   std::array<int, 7> column_ = {kNone, kNone, kNone, kNone, kNone, kNone, kNone}; // by use
   std::vector<int> use_; // by column, up to the last one that is used
 };
+
+namespace geom = rgsafemath::geometry;
 
 // The cell of ITEM: BOX BOUNDS abc origin, which dump_modify triclinic/general
 // writes: on each line an edge along any direction, then a coordinate of the
@@ -652,24 +655,35 @@ public:
     if (numbers_.size() != 12) {
       return false;
     }
-    const Eigen::Map<const Eigen::Matrix<double, 3, 4, Eigen::RowMajor>> lines(numbers_.data());
-    origin_ = lines.col(3);
-    cell_.emplace(lines.leftCols<3>().transpose());
+    double edges[3][3];
+    for (int k = 0; k < 3; ++k) {
+      const double *line = numbers_.data() + 4 * k;
+      std::copy_n(line, 3, edges[k]);
+      origin_[k] = line[3];
+    }
+    cell_.emplace(edges);
     return cell_->giveTo(yCloud, origin_);
   }
 
   // The place of an atom line, from its coordinates or from their fractions of
   // the edges, which no turn changes. The cell has been stored by then.
   void place(DumpColumns::Row &row, bool scaled) const {
-    Eigen::Map<Eigen::Vector3d> r(&row[DumpColumns::X]);
-    const Eigen::Vector3d from = scaled ? Eigen::Vector3d(cell_->edges() * r)
-                                        : Eigen::Vector3d(cell_->turn() * (r - origin_));
-    r = origin_ + from;
+    double *r = &row[DumpColumns::X];
+    double from[3];
+    if (scaled) {
+      geom::apply3(cell_->edges(), r, from);
+    } else {
+      const double apart[3] = {r[0] - origin_[0], r[1] - origin_[1], r[2] - origin_[2]};
+      geom::apply3(cell_->turn(), apart, from);
+    }
+    for (int k = 0; k < 3; ++k) {
+      r[k] = origin_[k] + from[k];
+    }
   }
 
 private:
   std::vector<double> numbers_;
-  Eigen::Vector3d origin_ = Eigen::Vector3d::Zero();
+  double origin_[3] = {};
   std::optional<seams::TurnedCell> cell_;
 };
 
@@ -1751,11 +1765,10 @@ void applyConCell(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     yCloud.box = {aLen, bLen, cLen};
     return;
   }
-  constexpr double deg = std::numbers::pi / 180.0;
-  const double cosA = std::cos(angles[0] * deg);
-  const double cosB = std::cos(angles[1] * deg);
-  const double cosG = std::cos(angles[2] * deg);
-  const double sinG = std::sin(angles[2] * deg);
+  const double cosA = rgsafemath::cospi_certified(angles[0] / 180.0);
+  const double cosB = rgsafemath::cospi_certified(angles[1] / 180.0);
+  const double cosG = rgsafemath::cospi_certified(angles[2] / 180.0);
+  const double sinG = rgsafemath::sinpi_certified(angles[2] / 180.0);
   if (std::abs(sinG) < 1e-18) {
     yCloud.box = {aLen, bLen, cLen};
     return;
@@ -1769,7 +1782,7 @@ void applyConCell(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     yCloud.box = {aLen, bLen, cLen};
     return;
   }
-  const double lz = std::sqrt(cz2);
+  const double lz = rgsafemath::sqrt_inline(cz2);
   if (conAnglesOrtho(angles)) {
     yCloud.box = {aLen, ly, lz};
     return;

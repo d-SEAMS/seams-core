@@ -13,6 +13,8 @@
 //-----------------------------------------------------------------------------------
 
 #include <seams_input.hpp>
+#include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
 
 #include "kept_files.hpp"
 #include "oxygen_names.hpp"
@@ -208,7 +210,7 @@ bool atomWanted(const chemfiles::Topology &topology, std::size_t index,
 // file keeps the cell turned against the axes. A DCD file of CHARMM holds a
 // symmetric matrix of edges, and TRR and XTC files hold whatever their program
 // wrote. Lengths and angles alone lose that turn.
-std::optional<Eigen::Matrix3d>
+std::optional<seams::TurnedCell>
 applyCell(molSys::PointCloud<molSys::Point<double>, double> &cloud,
           const chemfiles::UnitCell &cell) {
   if (cell.shape() == chemfiles::UnitCell::INFINITE) {
@@ -218,12 +220,15 @@ applyCell(molSys::PointCloud<molSys::Point<double>, double> &cloud,
     return std::nullopt;
   }
   const chemfiles::Matrix3D m = cell.matrix();
-  Eigen::Matrix3d edges;
-  edges << m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2];
-  if (!edges.isUpperTriangular(0.0) || !(edges.diagonal().minCoeff() > 0.0)) {
+  const bool upright = m[1][0] == 0.0 && m[2][0] == 0.0 && m[2][1] == 0.0 && m[0][0] > 0.0 &&
+                       m[1][1] > 0.0 && m[2][2] > 0.0;
+  if (!upright) {
+    const double edges[3][3] = {
+        {m[0][0], m[1][0], m[2][0]}, {m[0][1], m[1][1], m[2][1]}, {m[0][2], m[1][2], m[2][2]}};
+    constexpr double corner[3] = {};
     const seams::TurnedCell turned(edges);
-    if (turned.giveTo(cloud, Eigen::Vector3d::Zero())) {
-      return turned.turn();
+    if (turned.giveTo(cloud, corner)) {
+      return turned;
     }
     return std::nullopt;
   }
@@ -237,13 +242,15 @@ applyCell(molSys::PointCloud<molSys::Point<double>, double> &cloud,
 chemfiles::UnitCell unitCell(const seams::xyz::Cell &cell) {
   const auto [lx, ly, lz] = cell.edges;
   const auto [xy, xz, yz] = cell.tilts;
-  const double b = std::hypot(xy, ly);
-  const double c = std::hypot(xz, yz, lz);
-  const auto degrees = [](double cosine) {
-    return std::acos(cosine) * 180.0 / std::numbers::pi;
-  };
-  return {{lx, b, c},
-          {degrees((xy * xz + ly * yz) / (b * c)), degrees(xz / c), degrees(xy / b)}};
+  const double alongB[2] = {xy, ly};
+  const double alongC[3] = {xz, yz, lz};
+  const double b = rgsafemath::blue_norm2(alongB, 2);
+  const double c = rgsafemath::blue_norm2(alongC, 3);
+  const double cosines[3] = {(xy / b) * (xz / c) + (ly / b) * (yz / c), xz / c, xy / b};
+  double angles[3];
+  rgsafemath::acos_certified_slice(cosines, angles, 3);
+  const auto degrees = [](double radians) { return radians * 180.0 / std::numbers::pi; };
+  return {{lx, b, c}, {degrees(angles[0]), degrees(angles[1]), degrees(angles[2])}};
 }
 
 std::string topologyFor(const std::string &filename) {
@@ -758,7 +765,7 @@ int visitChemFrame(const chemfiles::Frame &frame, const std::size_t *ids,
     ctx->refused = "its cell is tilted; decompress the file";
     return 0;
   }
-  const std::optional<Eigen::Matrix3d> turn = applyCell(yCloud, frame.cell());
+  const std::optional<seams::TurnedCell> turned = applyCell(yCloud, frame.cell());
     const auto &topology = frame.topology();
     const auto positions = frame.positions();
     const std::size_t n = frame.size();
@@ -841,19 +848,20 @@ int visitChemFrame(const chemfiles::Frame &frame, const std::size_t *ids,
       point.molID = point.atomID;
       // LAMMPS writes mol as a custom column. Chemfiles keeps it on the atom.
       if (auto mol = topology[i].get<chemfiles::Property::DOUBLE>("mol")) {
-        point.molID = static_cast<int>(std::lround(*mol));
+        point.molID = static_cast<int>(rgsafemath::round_inline(*mol));
       } else if (const auto residue = topology.residue_for_atom(i)) {
         if (const auto residueId = residue->id()) {
           point.molID = static_cast<int>(*residueId);
         }
       }
-      Eigen::Vector3d place(positions[i][0], positions[i][1], positions[i][2]);
-      if (turn) {
-        place = *turn * place;
+      const double read[3] = {positions[i][0], positions[i][1], positions[i][2]};
+      double place[3] = {read[0], read[1], read[2]};
+      if (turned) {
+        rgsafemath::geometry::apply3(turned->turn(), read, place);
       }
-      point.x = place.x();
-      point.y = place.y();
-      point.z = place.z();
+      point.x = place[0];
+      point.y = place[1];
+      point.z = place[2];
       point.inSlice = true;
       yCloud.pts.push_back(point);
       rememberId(yCloud);

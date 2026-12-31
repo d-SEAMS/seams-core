@@ -13,6 +13,7 @@
 //-----------------------------------------------------------------------------------
 
 #include <topo_one_dim.hpp>
+#include <generic.hpp>
 #include <neighbours.hpp>
 #include <region_errors.hpp>
 #include <topo_bulk.hpp>
@@ -925,7 +926,7 @@ int ring::rmAxialTranslations(
     nneigh::dumpToFrac(H, origin, yCloud.pts[static_cast<std::size_t>(iatom)].x, yCloud.pts[static_cast<std::size_t>(iatom)].y,
                        yCloud.pts[static_cast<std::size_t>(iatom)].z, s);
     s[axialDim] += shift;
-    s[axialDim] -= std::floor(s[axialDim]);
+    s[axialDim] -= rgsafemath::floor_inline(s[axialDim]);
     nneigh::dumpFromFrac(H, origin, s, r);
     yCloud.pts[static_cast<std::size_t>(iatom)].x = r[0];
     yCloud.pts[static_cast<std::size_t>(iatom)].y = r[1];

@@ -9,6 +9,8 @@
 //-----------------------------------------------------------------------------------
 
 #include <science_front.hpp>
+#include <centred.hpp>
+#include <rgsafemath.hpp>
 
 #include <bop.hpp>
 #include <cell_axis.hpp>
@@ -289,7 +291,7 @@ Layers fitSolidFraction(const std::vector<double> &phi, const std::vector<double
     }
     Front front;
     double z = mid[static_cast<std::size_t>(imax)] + static_cast<double>(dir) * s50;
-    z = std::fmod(z, span);
+    z = rgsafemath::fmod_inline(z, span);
     if (z < 0.0) {
       z += span;
     }
@@ -333,7 +335,7 @@ Layers layersOf(const Cloud &cloud, int axis, double binWidth) {
   Cloud work = cloud;
   const Prepared prep = prepare(work, kQ6BarIceCut);
   const double dr = binWidth > 0.0 ? binWidth : 1.0;
-  const int nb = std::max(8, static_cast<int>(std::lround(span / dr)));
+  const int nb = std::max(8, static_cast<int>(rgsafemath::round_inline(span / dr)));
   const double width = span / static_cast<double>(nb);
   out.rows.assign(static_cast<std::size_t>(nb), LayerRow{});
   std::vector<double> q6Sum(static_cast<std::size_t>(nb), 0.0);
@@ -344,7 +346,7 @@ Layers layersOf(const Cloud &cloud, int axis, double binWidth) {
   }
   for (int i = 0; i < cloud.nop; ++i) {
     double q = across.along(cloud.pts[static_cast<std::size_t>(i)]) - across.origin;
-    q = std::fmod(q, span);
+    q = rgsafemath::fmod_inline(q, span);
     if (q < 0.0) {
       q += span;
     }
@@ -433,22 +435,10 @@ SlopeInterval bootstrapSlope(const std::vector<double> &x, const std::vector<dou
     return out;
   }
   auto slopeOf = [](const std::vector<double> &xs, const std::vector<double> &ys) {
-    const int m = static_cast<int>(xs.size());
-    double mx = 0.0;
-    double my = 0.0;
-    for (int i = 0; i < m; ++i) {
-      mx += xs[static_cast<std::size_t>(i)];
-      my += ys[static_cast<std::size_t>(i)];
-    }
-    mx /= static_cast<double>(m);
-    my /= static_cast<double>(m);
-    double num = 0.0;
-    double den = 0.0;
-    for (int i = 0; i < m; ++i) {
-      const double dx = xs[static_cast<std::size_t>(i)] - mx;
-      num += dx * (ys[static_cast<std::size_t>(i)] - my);
-      den += dx * dx;
-    }
+    const auto [dx, mx] = seams::rows::centred(xs);
+    const auto [dy, my] = seams::rows::centred(ys);
+    const double num = rgsafemath::dot_plain(dx.data(), dy.data(), dx.size());
+    const double den = rgsafemath::dot_plain(dx.data(), dx.data(), dx.size());
     if (!(den > 0.0)) {
       return std::pair<double, bool>{0.0, false};
     }
@@ -524,18 +514,11 @@ CriticalSize criticalSize(const std::vector<double> &series, int nDraw, std::uin
   out.defined = true;
   out.onset = imin;
   out.window = static_cast<int>(window.size());
-  double sum = 0.0;
-  for (double v : window) {
-    sum += v;
-  }
-  out.nStar = sum / static_cast<double>(window.size());
-  double var = 0.0;
-  for (double v : window) {
-    const double d = v - out.nStar;
-    var += d * d;
-  }
+  const auto [apart, mean] = seams::rows::centred(window);
+  out.nStar = mean;
+  const double var = rgsafemath::dot_plain(apart.data(), apart.data(), apart.size());
   if (window.size() > 1) {
-    out.sigma = std::sqrt(var / static_cast<double>(window.size() - 1));
+    out.sigma = rgsafemath::sqrt_inline(var / static_cast<double>(window.size() - 1));
   }
   const double later = *std::max_element(series.begin(), series.end());
   out.upperBound = imin <= 1 && later > out.nStar + out.sigma;

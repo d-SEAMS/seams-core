@@ -18,6 +18,8 @@
 #include <generic.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <rgsafemath.hpp>
+#include <vec3.hpp>
 
 #include <algorithm>
 #include <array>
@@ -57,7 +59,7 @@ struct CellAxis {
   /// along it.
   [[nodiscard]] double along(double x, double y, double z) const {
     if (leans) {
-      return normal[0] * x + normal[1] * y + normal[2] * z;
+      return seams::vec3::dot(normal, {x, y, z});
     }
     return axis == 0 ? x : axis == 1 ? y : z;
   }
@@ -129,9 +131,8 @@ inline double faceRepeat(const molSys::PointCloud<molSys::Point<double>, double>
     return longest;
   }
   using Vector = std::array<double, 3>;
-  const auto dot = [](const Vector &p, const Vector &q) {
-    return p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
-  };
+  using seams::vec3::dot;
+  using seams::vec3::squared;
   const Vector rows[3] = {
       {cell.lx, 0.0, 0.0}, {cell.xy, cell.ly, 0.0}, {cell.xz, cell.yz, cell.lz}};
   Vector shorter = rows[across == 0 ? 1 : 0];
@@ -139,14 +140,14 @@ inline double faceRepeat(const molSys::PointCloud<molSys::Point<double>, double>
   // Lagrange's reduction: the longer vector loses whole multiples of the
   // shorter one until that makes it no shorter.
   for (;;) {
-    if (dot(shorter, shorter) > dot(longer, longer)) {
+    if (squared(shorter) > squared(longer)) {
       std::swap(shorter, longer);
     }
-    const double steps = std::round(dot(shorter, longer) / dot(shorter, shorter));
+    const double steps = rgsafemath::round_inline(dot(shorter, longer) / squared(shorter));
     const Vector less = {longer[0] - steps * shorter[0], longer[1] - steps * shorter[1],
                          longer[2] - steps * shorter[2]};
-    if (!(dot(less, less) < dot(longer, longer))) {
-      return std::sqrt(dot(longer, longer));
+    if (!(squared(less) < squared(longer))) {
+      return seams::vec3::norm(longer);
     }
     longer = less;
   }
@@ -168,7 +169,7 @@ shortestRepeat(const molSys::PointCloud<molSys::Point<double>, double> &cloud) {
   if (!reduced.ok) {
     return 2.0 * cell.halfMin;
   }
-  return std::sqrt(2.0 * *std::min_element(reduced.halfN2, reduced.halfN2 + 7));
+  return rgsafemath::sqrt_inline(2.0 * *std::min_element(reduced.halfN2, reduced.halfN2 + 7));
 }
 
 } // namespace seams

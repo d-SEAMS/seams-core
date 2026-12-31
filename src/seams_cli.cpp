@@ -24,6 +24,7 @@
 #include <edge_set.hpp>
 #include <rdf.hpp>
 #include <result_file.hpp>
+#include <rgsafemath.hpp>
 #include <seams_config.hpp>
 #include <seams_input.hpp>
 #include <site.hpp>
@@ -1172,7 +1173,7 @@ int cmdDensityZ(std::ostream &os, Cloud &cloud, int typeI, int bins, int axis) {
         (static_cast<int>(cloud.box.size()) > a)
             ? cloud.box[static_cast<std::size_t>(a)]
             : 0.0;
-    bins = std::max(1, static_cast<int>(std::lround(span / 0.1)));
+    bins = std::max(1, static_cast<int>(rgsafemath::round_inline(span / 0.1)));
   }
   const auto d = site::densityZ(cloud, typeI, bins, axis);
   os << "# z rho\n";
@@ -1603,7 +1604,7 @@ int cmdIons(std::ostream &os, FrameCarry &carry, Cloud &cloud, double cutoff,
 int cmdRdf(std::ostream &os, Cloud &cloud, double rmax, int bins, int typeI,
            int typeJ) {
   if (bins <= 0) {
-    bins = std::max(1, static_cast<int>(std::lround(rmax / 0.1)));
+    bins = std::max(1, static_cast<int>(rgsafemath::round_inline(rmax / 0.1)));
   }
   const int typI = typeOf(cloud, typeI);
   const int typJ = typeJ > 0 ? typeJ : typI;
@@ -1620,7 +1621,7 @@ int cmdRdf(std::ostream &os, Cloud &cloud, double rmax, int bins, int typeI,
 int cmdCn(std::ostream &os, Cloud &cloud, double rmax, int bins, int typeI,
           int typeJ) {
   if (bins <= 0) {
-    bins = std::max(1, static_cast<int>(std::lround(rmax / 0.1)));
+    bins = std::max(1, static_cast<int>(rgsafemath::round_inline(rmax / 0.1)));
   }
   const int typI = typeOf(cloud, typeI);
   const int typJ = typeJ > 0 ? typeJ : typI;

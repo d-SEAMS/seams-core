@@ -25,6 +25,7 @@
 #include <topo_one_dim.hpp>
 #include <topo_two_dim.hpp>
 #include <tum_offload.hpp>
+#include <vec3.hpp>
 #include <water_select.hpp>
 
 #include <edge_set.hpp>
@@ -39,6 +40,7 @@
 #include <exception>
 #include <fstream>
 #include <generic.hpp>
+#include <rgsafemath.hpp>
 #include <memory>
 #include <optional>
 #include <set>
@@ -309,7 +311,7 @@ std::vector<HbEdge> hbond_edges_lang(const Cloud &cloud, double cutoff, int oxyg
         }
         const auto oo = gen::relDist(heavy, acceptor, donor);
         const std::vector<double> oo_vec{oo[0], oo[1], oo[2]};
-        const double oo_len = std::sqrt(oo[0] * oo[0] + oo[1] * oo[1] + oo[2] * oo[2]);
+        const double oo_len = seams::vec3::norm(oo);
         const double dist2 = dist_cutoff * dist_cutoff;
         for (const int hindex : donor_it->second) {
           if (hindex < 0 || hindex >= hydro.nop) {
@@ -319,7 +321,7 @@ std::vector<HbEdge> hbond_edges_lang(const Cloud &cloud, double cutoff, int oxyg
               heavy, acceptor, hydro.pts[static_cast<std::size_t>(hindex)].x,
               hydro.pts[static_cast<std::size_t>(hindex)].y,
               hydro.pts[static_cast<std::size_t>(hindex)].z);
-          const double oh2 = oh[0] * oh[0] + oh[1] * oh[1] + oh[2] * oh[2];
+          const double oh2 = seams::vec3::squared(oh);
           if (oh2 >= dist2) {
             continue;
           }
@@ -2501,7 +2503,7 @@ double rdf2d_width(double binwidth) { return binwidth > 0.0 ? binwidth : 0.05; }
 } // namespace
 
 int seams_frame_rdf_nbins(double rmax, int nbins) {
-  return nbins > 0 ? nbins : bin_count(std::round(rmax / 0.1));
+  return nbins > 0 ? nbins : bin_count(rgsafemath::round_inline(rmax / 0.1));
 }
 
 int seams_frame_rdf(const seams_frame *frame, double rmax, int nbins,

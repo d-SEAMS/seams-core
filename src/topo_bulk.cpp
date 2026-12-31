@@ -1473,14 +1473,14 @@ namespace {
 // The image of a point inside a tilted cell. A step along c moves all three
 // coordinates and one along b two of them, so c is folded first and a last.
 std::array<double, 3> insideTiltedCell(const gen::FracBox &cell, std::array<double, 3> at) {
-  const double c = std::floor((at[2] - cell.oz) / cell.lz);
+  const double c = rgsafemath::floor_inline((at[2] - cell.oz) / cell.lz);
   at = {at[0] - c * cell.xz, at[1] - c * cell.yz, at[2] - c * cell.lz};
   const double w = (at[2] - cell.oz) / cell.lz;
-  const double b = std::floor((at[1] - cell.oy - cell.yz * w) / cell.ly);
+  const double b = rgsafemath::floor_inline((at[1] - cell.oy - cell.yz * w) / cell.ly);
   at[0] -= b * cell.xy;
   at[1] -= b * cell.ly;
   const double v = (at[1] - cell.oy - cell.yz * w) / cell.ly;
-  at[0] -= cell.lx * std::floor((at[0] - cell.ox - cell.xy * v - cell.xz * w) / cell.lx);
+  at[0] -= cell.lx * rgsafemath::floor_inline((at[0] - cell.ox - cell.xy * v - cell.xz * w) / cell.lx);
   return at;
 }
 
@@ -1507,7 +1507,8 @@ std::vector<int> ring::positionRank(
       if (d < yCloud.box.size() && yCloud.box[d] > 0) {
         const double lo = d < yCloud.boxLow.size() ? yCloud.boxLow[d] : 0.0;
         wrapped[static_cast<std::size_t>(i)][d] -=
-            yCloud.box[d] * std::floor((wrapped[static_cast<std::size_t>(i)][d] - lo) / yCloud.box[d]);
+            yCloud.box[d] * rgsafemath::floor_inline(
+                                (wrapped[static_cast<std::size_t>(i)][d] - lo) / yCloud.box[d]);
       }
     }
   }
@@ -1544,20 +1545,16 @@ std::array<int, 3> bondImage(const gen::FracBox &box, double ax, double ay,
                              double az, double bx, double by, double bz) {
   if (!box.triclinic) {
     auto shift = [](double d, double len) {
-      return static_cast<int>(std::floor(d / len + 0.5));
+      return static_cast<int>(rgsafemath::floor_inline(d / len + 0.5));
     };
     return {shift(bx - ax, box.lx), shift(by - ay, box.ly),
             shift(bz - az, box.lz)};
   }
-  const double szA = (az - box.oz) / box.lz;
-  const double syA = (ay - box.oy - box.yz * szA) / box.ly;
-  const double sxA = (ax - box.ox - box.xy * syA - box.xz * szA) / box.lx;
-  const double szB = (bz - box.oz) / box.lz;
-  const double syB = (by - box.oy - box.yz * szB) / box.ly;
-  const double sxB = (bx - box.ox - box.xy * syB - box.xz * szB) / box.lx;
-  return {static_cast<int>(std::round(sxB - sxA)),
-          static_cast<int>(std::round(syB - syA)),
-          static_cast<int>(std::round(szB - szA))};
+  const auto [sxA, syA, szA] = seams::vec3::fractionsOf(box, ax, ay, az);
+  const auto [sxB, syB, szB] = seams::vec3::fractionsOf(box, bx, by, bz);
+  return {static_cast<int>(rgsafemath::round_inline(sxB - sxA)),
+          static_cast<int>(rgsafemath::round_inline(syB - syA)),
+          static_cast<int>(rgsafemath::round_inline(szB - szA))};
 }
 
 } // namespace

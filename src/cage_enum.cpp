@@ -11,6 +11,7 @@
 #include <omp_tsan.hpp>
 #include <region_errors.hpp>
 #include <topo_bulk.hpp>
+#include <vec3.hpp>
 
 #include <algorithm>
 #include <array>
@@ -94,10 +95,10 @@ bool waterFace(const std::vector<int> &ring,
       for (size_t k = 0; k < 3; ++k) {
         d[k] = a[k] - b[k];
         if (spans && (*box)[k] > 0) {
-          d[k] -= (*box)[k] * std::round(d[k] / (*box)[k]);
+          d[k] -= (*box)[k] * rgsafemath::round_inline(d[k] / (*box)[k]);
         }
       }
-      r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+      r2 = seams::vec3::squared(d);
     }
     if (r2 < lo2 || r2 > hi2) {
       return false;
