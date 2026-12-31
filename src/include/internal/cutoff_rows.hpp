@@ -50,13 +50,22 @@ inline constexpr int kMostCells = 262144;
 //! The number of atoms from which a walk goes to a team.
 inline constexpr int kTeamAtoms = 1000;
 
-//! Is the engine's own walk the search to begin with? It takes less to set up
-//! than linkcell and more for each pair. @a row is the number of neighbours of
-//! an atom when the @a atoms are spread evenly over the cell. The walk is the
-//! quicker one up to nine of them, and up to four where one thread has as many
-//! atoms as a team would take. Where an edge holds less than two cells it would
-//! have to be done twice, and in a nearly empty box it goes through all the
-//! empty cells.
+//! The neighbours of an atom up to which the engine's own walk is quicker than
+//! linkcell, for so many atoms and threads. The walk takes less to set up and
+//! more for each pair. Its cells keep every thread of a wide team busy, while
+//! linkcell's rows gain little beyond eight. One pass holds 47 neighbours, and
+//! the longest row of a liquid has up to ten more than the even one.
+inline double longestWalked(int atoms, int threads) {
+  if (atoms < (threads < 2 ? 1500 : kTeamAtoms)) {
+    return 9.0;
+  }
+  return threads < 2 ? 4.0 : std::min(36.0, 4.0 + 2.0 * threads);
+}
+
+//! Is the engine's own walk the search to begin with? @a row is the number of
+//! neighbours of an atom when the @a atoms are spread evenly over the cell.
+//! Where an edge holds less than two cells the walk would have to be done
+//! twice, and in a nearly empty box it goes through all the empty cells.
 inline bool walkFirst(const gen::FracBox &box, double rcutoff, int atoms,
                       double row, int threads) {
   if (!(box.halfMin > rcutoff)) {
@@ -66,9 +75,8 @@ inline bool walkFirst(const gen::FracBox &box, double rcutoff, int atoms,
   for (const double width : {box.wx, box.wy, box.wz}) {
     cells *= std::floor(width / rcutoff);
   }
-  const double longest = threads < 2 && atoms >= kTeamAtoms ? 4.0 : 9.0;
-  return row <= longest &&
-         std::min<double>(cells, kMostCells) <= 4096.0 + 16.0 * atoms;
+  return row <= longestWalked(atoms, threads) &&
+         std::min<double>(cells, kMostCells) <= 3072.0 + 64.0 * atoms;
 }
 
 //! What a search came to. Listed: the rows. Refused: no search lists the frame,
