@@ -48,7 +48,7 @@ inline bool usable(const Cloud &cloud, const gen::FracBox &box,
 inline constexpr int kMostCells = 262144;
 
 //! The number of atoms from which a walk goes to a team.
-inline constexpr int kTeamAtoms = 2048;
+inline constexpr int kTeamAtoms = 1000;
 
 //! Is the engine's own walk the search to begin with? It takes less to set up
 //! than linkcell and more for each pair. @a row is the number of neighbours of

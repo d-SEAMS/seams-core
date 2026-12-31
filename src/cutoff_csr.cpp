@@ -48,8 +48,8 @@ using seams::rows::kMostCells;
 using seams::rows::Outcome;
 
 // The fewest atoms and the fewest cells that are worth a chunk of their own.
-constexpr int kAtomGrain = 512;
-constexpr int kCellGrain = 1024;
+constexpr int kAtomGrain = 256;
+constexpr int kCellGrain = 512;
 
 // Stride of the slots beside each atom. A row holds at most kLongest ids; the
 // last entry takes the stores of candidates that missed, so the walk does not
