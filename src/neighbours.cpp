@@ -588,20 +588,20 @@ bool takesEveryPair(
   return true;
 }
 
-//! May the list hold more pairs than a 32-bit offset counts? linkcell keeps all
-//! rows in memory before it adds up their lengths, so the engine's own walk,
-//! which only counts them, has to look at such a frame first.
+//! Does the list seem to hold more pairs than a 32-bit offset counts? linkcell
+//! keeps all rows in memory before it adds up their lengths, so the engine's
+//! own walk, which only counts them, has to look at such a frame first.
 bool crowded(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
              const gen::FracBox &box, double rcutoff, bool half,
-             const std::vector<int> &mask, int threads) {
+             const std::vector<int> &mask) {
   // So many atoms have fewer pairs than that, wherever they lie.
   constexpr int few = 46341;
   if (yCloud.nop <= few || !std::isfinite(rcutoff) || !(rcutoff > 0.0)) {
     return false;
   }
-  const seams::CallerOnly alone(threads < 2);
-  return seams::rows::mostPairs(yCloud, box, rcutoff, mask, half) >
-         std::numeric_limits<int>::max();
+  // The estimate may be a tenth too low.
+  return seams::rows::pairEstimate(yCloud, box, rcutoff, mask, half) >
+         0.9 * std::numeric_limits<int>::max();
 }
 
 //! Cutoff rows of a frame that is periodic along every axis, for every list
@@ -629,8 +629,7 @@ void periodicRows(
                                rcutoff, out.offsets, out.cols,
                                half) == seams::rows::Outcome::Listed;
   };
-  if (crowded(yCloud, box, rcutoff, half, mask, threads) &&
-      usable(yCloud, box)) {
+  if (crowded(yCloud, box, rcutoff, half, mask) && usable(yCloud, box)) {
     if (!walk()) {
       throw linkcell::Error("n * k overflows");
     }
@@ -701,7 +700,7 @@ seams::rows::Outcome seams::rows::searched(const Cloud &yCloud,
     if (takesEveryPair(yCloud, box, rcutoff, half, mask, width, lent.rows)) {
       return Outcome::Listed;
     }
-    if (crowded(yCloud, box, rcutoff, half, mask, width)) {
+    if (crowded(yCloud, box, rcutoff, half, mask)) {
       return Outcome::Unfinished;
     }
     nneigh::linkcellCutoffCsr(yCloud, rcutoff, half, kPeriodic, mask, width,

@@ -69,17 +69,21 @@ Outcome walked(const Cloud &yCloud, const std::vector<int> *subset,
                std::vector<int> &cols, bool half, bool branchy = false,
                bool again = true, int most = std::numeric_limits<int>::max());
 
-//! A number that the pairs within the cutoff do not exceed, from the number of
-//! atoms in the cells of a coarse grid. @a mask marks the atoms of the list. An
+//! An estimate of the pairs within the cutoff, which tells whether they may be
+//! too many for a 32-bit offset. It takes every pair of atoms in one cell or in
+//! two that touch, and so comes out several times too high for atoms spread
+//! evenly over the box. It looks at one atom in 500, the same ones in every
+//! call. Near that limit they give the number within about a tenth. Far below
+//! it they may hold no pair at all. @a mask marks the atoms of the list. An
 //! empty one takes them all.
-double mostPairs(const Cloud &yCloud, const gen::FracBox &box, double rcutoff,
-                 const std::vector<int> &mask, bool half);
+double pairEstimate(const Cloud &yCloud, const gen::FracBox &box,
+                    double rcutoff, const std::vector<int> &mask, bool half);
 
 //! The same rows from linkcell, or from no search at all where the cutoff takes
 //! every pair. Unfinished for a cutoff that is not finite, for a frame that
-//! linkcell refuses, and for one that may hold more pairs than a 32-bit offset
-//! counts: linkcell would keep them all in memory before it adds them up, and
-//! it counts out to the far edge of the rounding band.
+//! linkcell refuses, and for one that seems to hold more pairs than a 32-bit
+//! offset counts: linkcell would keep them all in memory before it adds them
+//! up, and it counts out to the far edge of the rounding band.
 Outcome searched(const Cloud &yCloud, const std::vector<int> *subset,
                  double rcutoff, std::vector<int> &offsets,
                  std::vector<int> &cols, bool half);

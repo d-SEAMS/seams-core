@@ -103,6 +103,15 @@ std::vector<double> pairsWithin(const std::vector<double> &cutoffs,
   return pairs;
 }
 
+// All pairs of so many atoms, both ways round.
+constexpr double allOf(double atoms) { return atoms * (atoms - 1.0); }
+
+double estimate(const Cloud &cloud, double rcutoff,
+                const std::vector<int> &mask = {}, bool half = false) {
+  return seams::rows::pairEstimate(cloud, gen::makeFracBox(cloud), rcutoff,
+                                   mask, half);
+}
+
 struct Csr {
   Outcome outcome = Outcome::Unfinished;
   std::vector<int> offsets;
@@ -181,11 +190,11 @@ TEST_CASE("a walk refuses more pairs than it may list", "[neighbours]") {
   }
 }
 
-TEST_CASE("the atoms in a coarse grid bound the pairs of a cutoff list",
+TEST_CASE("the estimate of the pairs is not far below their number",
           "[neighbours]") {
   constexpr int atoms = 80000;
   constexpr double inf = std::numeric_limits<double>::infinity();
-  const std::vector<double> cutoffs{1e-300, 0.5, 3.0, 8.0, 14.0, 60.0};
+  const std::vector<double> cutoffs{1e-300, 0.5, 3.0, 8.0, 14.0, 35.0, 60.0};
   std::vector<int> some(atoms, 1);
   for (std::size_t i = 0; i < some.size(); i += 7) {
     some[i] = 0;
@@ -214,18 +223,20 @@ TEST_CASE("the atoms in a coarse grid bound the pairs of a cutoff list",
           places.push_back(place);
         }
         const Cloud cloud = cloudOf(cell, places, atoms);
-        const gen::FracBox box = gen::makeFracBox(cloud);
         for (const auto &mask : {std::vector<int>{}, some}) {
           const auto pairs = pairsWithin(cutoffs, cloud, places, mask);
           for (std::size_t k = 0; k < cutoffs.size(); ++k) {
             INFO("lean " << lean << " share " << share << " places " << many
                          << " mask " << !mask.empty() << " cutoff "
                          << cutoffs[k]);
-            const auto most = [&](bool half) {
-              return seams::rows::mostPairs(cloud, box, cutoffs[k], mask, half);
-            };
-            CHECK(most(false) >= pairs[k]);
-            CHECK(most(true) >= 0.5 * pairs[k]);
+            const double full = estimate(cloud, cutoffs[k], mask);
+            const double half = estimate(cloud, cutoffs[k], mask, true);
+            CHECK(full >= 0.9 * pairs[k]);
+            CHECK(half >= 0.45 * pairs[k]);
+            if (many == 1) {
+              CHECK(full == pairs[k]);
+              CHECK(half == 0.5 * pairs[k]);
+            }
           }
         }
       }
@@ -233,7 +244,7 @@ TEST_CASE("the atoms in a coarse grid bound the pairs of a cutoff list",
   }
 }
 
-TEST_CASE("the bound counts atoms many periods away where they lie",
+TEST_CASE("the estimate takes atoms many periods away where they lie",
           "[neighbours]") {
   // One place, and three of its images so far out that a share of the edge
   // loses its last digits. All the atoms are neighbours of each other. Only one
@@ -251,8 +262,88 @@ TEST_CASE("the bound counts atoms many periods away where they lie",
   for (int i = 1; i < 4; ++i) {
     REQUIRE(gen::periodicDistSq(box, cloud, 0, i) == 0.0);
   }
-  CHECK(seams::rows::mostPairs(cloud, box, 3.5, {}, false) >=
-        atoms * (atoms - 1.0));
+  CHECK(estimate(cloud, 3.5) == allOf(atoms));
+}
+
+TEST_CASE("the estimate finds neighbours that stand together in a file",
+          "[neighbours]") {
+  // Programs write their atoms cell by cell. Here a hundred at one place come
+  // one after the other, so atoms at equal steps of 500 share no place.
+  constexpr int atoms = 100000;
+  constexpr int together = 100;
+  for (const double lean : {0.0, 0.4}) {
+    INFO("lean " << lean);
+    const Cell cell{100.0, lean};
+    std::vector<Place> places;
+    for (int i = 0; i < atoms; ++i) {
+      const int site = i / together;
+      places.push_back(cell.at((site / 100 + 0.5) / 10.0,
+                               (site / 10 % 10 + 0.5) / 10.0,
+                               (site % 10 + 0.5) / 10.0));
+    }
+    const double most = estimate(cloudOf(cell, places, atoms), 3.5);
+    CHECK(most >= atoms * (together - 1.0));
+    CHECK(most < 0.1 * allOf(atoms));
+  }
+}
+
+TEST_CASE("the estimate counts each atom of the list once", "[neighbours]") {
+  // Sites with a cell of its own for each. Every second atom may lie at one
+  // place instead.
+  constexpr int side = 48;
+  const auto frame = [](const Cell &cell, int atoms, bool crowd) {
+    std::vector<Place> places;
+    for (int i = 0; i < atoms; ++i) {
+      const int site = crowd && i % 2 == 1 ? 0 : i;
+      places.push_back(cell.at((site / (side * side) + 0.5) / side,
+                               (site / side % side + 0.5) / side,
+                               (site % side + 0.5) / side));
+    }
+    return cloudOf(cell, places, atoms);
+  };
+  for (const double lean : {0.0, 0.4}) {
+    INFO("lean " << lean);
+    const Cell cell{100.0, lean};
+    // The sample of so many atoms draws one of them twice.
+    CHECK(estimate(frame(cell, 56000, false), 1.0) == 0.0);
+
+    constexpr int atoms = 100000;
+    const Cloud cloud = frame(cell, atoms, true);
+    std::vector<int> crowd(atoms);
+    std::vector<int> others(atoms);
+    for (std::size_t i = 0; i < crowd.size(); ++i) {
+      crowd[i] = i % 2 == 1 ? 1 : 0;
+      others[i] = 1 - crowd[i];
+    }
+    CHECK(estimate(cloud, 1.0, crowd) == allOf(atoms / 2));
+    CHECK(estimate(cloud, 1.0, others) == 0.0);
+  }
+}
+
+TEST_CASE("evenly spread atoms have several times fewer pairs than estimated",
+          "[neighbours]") {
+  constexpr int atoms = 200000;
+  constexpr double edge = 100.0;
+  constexpr double pi = 3.14159265358979323846;
+  std::mt19937_64 source(13);
+  for (const double lean : {0.0, 0.4}) {
+    const Cell cell{edge, lean};
+    std::vector<Place> places;
+    for (int i = 0; i < atoms; ++i) {
+      places.push_back(cell.anywhere(source));
+    }
+    const Cloud cloud = cloudOf(cell, places, atoms);
+    // The estimates go from a third of the number that a 32-bit offset counts
+    // to nearly twenty times as many.
+    for (const double rcutoff : {9.0, 12.4, 16.0, 30.0}) {
+      INFO("lean " << lean << " cutoff " << rcutoff);
+      const double pairs =
+          4.0 / 3.0 * pi * std::pow(rcutoff / edge, 3) * allOf(atoms);
+      const double times = estimate(cloud, rcutoff) / pairs;
+      CHECK(times > 4.0);
+      CHECK(times < 14.0);
+    }
+  }
 }
 
 TEST_CASE("a large frame of even density stays with linkcell", "[neighbours]") {
@@ -270,12 +361,6 @@ TEST_CASE("a large frame of even density stays with linkcell", "[neighbours]") {
   const Csr got = searched(cloud, rcutoff);
   CHECK(got.outcome == Outcome::Listed);
   CHECK((got.offsets == want.offsets && got.cols == want.cols));
-
-  const double pairs = want.offsets.back();
-  const double most = seams::rows::mostPairs(cloud, gen::makeFracBox(cloud),
-                                             rcutoff, {}, false);
-  CHECK(most >= pairs);
-  CHECK(most < 20.0 * pairs);
 }
 
 TEST_CASE("a crowded frame is not handed to linkcell", "[neighbours]") {
@@ -294,8 +379,8 @@ TEST_CASE("a crowded frame is not handed to linkcell", "[neighbours]") {
 }
 
 TEST_CASE("a crowded frame has the lists of any other", "[neighbours]") {
-  // Twenty small clumps. The coarse grid allows their atoms more pairs than a
-  // 32-bit offset counts, though each has only a few neighbours.
+  // Twenty small clumps. Their atoms seem to have more pairs than a 32-bit
+  // offset counts, though each has only a few neighbours.
   constexpr int atoms = 48000;
   constexpr double rcutoff = 0.02;
   std::mt19937_64 source(17);

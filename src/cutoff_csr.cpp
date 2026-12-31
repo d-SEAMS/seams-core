@@ -30,6 +30,7 @@
 #include <cstdlib>
 #include <functional>
 #include <limits>
+#include <utility>
 #include <vector>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -505,66 +506,74 @@ void cellRows(const Grid &grid, bool images, bool half, int from, int to,
 
 } // namespace
 
-double seams::rows::mostPairs(const Cloud &yCloud, const gen::FracBox &box,
-                              double rcutoff, const std::vector<int> &mask,
-                              bool half) {
-  const auto nop = static_cast<std::size_t>(std::max(yCloud.nop, 0));
+double seams::rows::pairEstimate(const Cloud &yCloud, const gen::FracBox &box,
+                                 double rcutoff, const std::vector<int> &mask,
+                                 bool half) {
+  const auto nop = static_cast<std::uint64_t>(std::max(yCloud.nop, 0));
   const auto listed = static_cast<double>(
       mask.empty() ? nop
-                   : nop - static_cast<std::size_t>(
+                   : nop - static_cast<std::uint64_t>(
                                std::count(mask.begin(), mask.end(), 0)));
-  const double sides = half ? 0.5 : 1.0;
-  const double all = sides * listed * (listed - 1.0);
+  const double all = (half ? 0.5 : 1.0) * listed * (listed - 1.0);
   if (all <= std::numeric_limits<int>::max()) {
     return all;
   }
-  // No more cells than atoms, each wider than the cutoff by more than the
-  // rounding of a share.
+  // Cells wider than the cutoff by more than the rounding of a share. Both
+  // atoms of a pair lie in one of them or in two that touch. Between cells of p
+  // and q atoms there are p q pairs, at most half of p^2 + q^2, so the pairs
+  // within each cell, times the number of cells about it, bound them all.
   const double width[3] = {box.wx, box.wy, box.wz};
   double n[3];
+  double about = 1.0;
   for (int d = 0; d < 3; ++d) {
     const double fit = width[d] / (rcutoff * (1.0 + 0x1p-10));
-    n[d] = fit > 1.0 ? std::floor(std::min(fit, listed)) : 1.0;
+    n[d] = fit > 1.0 ? std::floor(std::min(fit, 0x1p20)) : 1.0;
+    about *= std::min(n[d], 3.0);
   }
-  while (n[0] * n[1] * n[2] > listed) {
-    double &longest = *std::max_element(n, n + 3);
-    longest = std::floor(0.5 * (longest + 1.0));
-  }
+  // The cells of atoms picked by a congruential generator. Programs write
+  // neighbours one after the other, so atoms at equal steps through the cloud
+  // would seldom share a cell.
   const Lattice h = seams::exact::latticeOf(box);
-  std::vector<std::atomic<int>> atoms(
-      static_cast<std::size_t>(n[0] * n[1] * n[2]));
-  seams::team::forRange(nop, 4096, [&](std::size_t from, std::size_t to, int) {
-    for (std::size_t i = from; i < to; ++i) {
-      if (!mask.empty() && mask[i] == 0) {
-        continue;
-      }
-      double r[3] = {yCloud.pts[i].x, yCloud.pts[i].y, yCloud.pts[i].z};
-      if (seams::exact::farOut(sizeOf(r), h)) {
-        seams::exact::bringNear(h, r);
-      }
-      double share[3];
-      sharesOf(h, r, share);
-      double cell = 0.0;
-      for (int d = 0; d < 3; ++d) {
-        // A point that is not finite is in no pair, so any cell will do.
-        const double place = std::min(share[d] * n[d], n[d] - 1.0);
-        cell = cell * n[d] + (place > 0.0 ? std::floor(place) : 0.0);
-      }
-      atoms[static_cast<std::size_t>(cell)].fetch_add(
-          1, std::memory_order_relaxed);
+  std::vector<std::pair<std::uint64_t, std::uint64_t>> sample;
+  std::uint64_t state = 0;
+  for (std::uint64_t k = 0; k < nop / 500; ++k) {
+    state = state * 0x5851f42d4c957f2dU + 0x14057b7ef767814fU;
+    const std::uint64_t i = ((state >> 32) * nop) >> 32;
+    if (!mask.empty() && mask[i] == 0) {
+      continue;
     }
-  });
-  // Both atoms of a pair lie in one cell or in two that touch. Between cells of
-  // p and q atoms there are p q pairs, at most half of p^2 + q^2.
-  double squares = 0.0;
-  for (const auto &cell : atoms) {
-    const auto count =
-        static_cast<double>(cell.load(std::memory_order_relaxed));
-    squares += count * count;
+    const auto &point = yCloud.pts[i];
+    double r[3] = {point.x, point.y, point.z};
+    if (seams::exact::farOut(sizeOf(r), h)) {
+      seams::exact::bringNear(h, r);
+    }
+    double share[3];
+    sharesOf(h, r, share);
+    std::uint64_t cell = 0;
+    for (int d = 0; d < 3; ++d) {
+      // A point that is not finite is in no pair, so any cell will do.
+      const double place = std::min(share[d] * n[d], n[d] - 1.0);
+      cell = cell * static_cast<std::uint64_t>(n[d]) +
+             (place > 0.0 ? static_cast<std::uint64_t>(place) : 0);
+    }
+    sample.emplace_back(cell, i);
   }
-  const double about =
-      std::min(n[0], 3.0) * std::min(n[1], 3.0) * std::min(n[2], 3.0);
-  return std::min(all, sides * (about * squares - listed));
+  std::sort(sample.begin(), sample.end());
+  sample.erase(std::unique(sample.begin(), sample.end()), sample.end());
+  if (sample.size() < 2) {
+    return all;
+  }
+  double together = 0.0;
+  for (auto first = sample.begin(); first != sample.end();) {
+    const auto next = std::find_if(
+        first, sample.end(),
+        [cell = first->first](const auto &atom) { return atom.first != cell; });
+    const auto count = static_cast<double>(next - first);
+    together += count * (count - 1.0);
+    first = next;
+  }
+  const auto seen = static_cast<double>(sample.size());
+  return all * std::min(1.0, about * together / (seen * (seen - 1.0)));
 }
 
 Outcome seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
