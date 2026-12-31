@@ -95,9 +95,11 @@ template <class C> void ompRun(const std::vector<std::size_t> &sizes, C &call) {
     most = std::max(most, n);
   }
 #ifdef SEAMS_HAS_OPENMP
-  const int threads =
-      omp_in_parallel() ? 1 : static_cast<int>(std::min<std::size_t>(
-                                      static_cast<std::size_t>(omp_get_max_threads()), most));
+  // The whole team, also for a stage with fewer chunks than it has threads:
+  // GNU's runtime ends the workers that a narrower region does not need, and
+  // the next region starts them again with the affinity of the caller, which
+  // is one cpu while a PinSession places the team.
+  const int threads = omp_in_parallel() || most < 2 ? 1 : omp_get_max_threads();
   if (threads > 1) {
 #pragma omp parallel num_threads(threads)
     {
