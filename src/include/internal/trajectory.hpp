@@ -404,8 +404,9 @@ public:
 private:
   struct OriginSlot {
     std::size_t frameIndex = 0;
-    std::vector<double> unitVectors;
+    std::vector<double> unitVectors; // three rows, as addCosines takes them
     std::vector<std::uint8_t> mask;
+    std::size_t valid = 0;
   };
 
   std::size_t nVectors_ = 0;
