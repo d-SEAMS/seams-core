@@ -1660,7 +1660,7 @@ TEST_CASE("a part of the atoms counts each of them once", "[exact_cutoff]") {
     std::vector<int> offsets;
     std::vector<int> cols;
     for (const std::vector<int> &part :
-         {std::vector<int>{5, 3, 5, 9, 3}, std::vector<int>{}, all}) {
+         {std::vector<int>{5, 3, 5, 9, 3}, std::vector<int>{3, 5, 5, 9}, std::vector<int>{}, all}) {
       const auto in = [&part](int i) {
         return std::find(part.begin(), part.end(), i) != part.end();
       };

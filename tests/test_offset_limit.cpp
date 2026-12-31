@@ -233,6 +233,28 @@ TEST_CASE("the atoms in a coarse grid bound the pairs of a cutoff list",
   }
 }
 
+TEST_CASE("the bound counts atoms many periods away where they lie",
+          "[neighbours]") {
+  // One place, and three of its images so far out that a share of the edge
+  // loses its last digits. All the atoms are neighbours of each other. Only one
+  // edge has room for several cells.
+  constexpr int atoms = 48000;
+  constexpr double edge = 100.0;
+  std::vector<Place> places;
+  for (const double periods : {0.0, 0x1p50, 0x1p51, 0x1p52}) {
+    places.push_back({64.0 + edge * periods, 1.0, 2.0});
+  }
+  Cloud cloud = cloudOf({edge, 0.0}, places, atoms);
+  REQUIRE(nneigh::setBoxFromLammpsEdges(cloud, 0.0, 0.0, 0.0, edge, 3.0, 3.0,
+                                        0.0, 0.0, 0.0));
+  const gen::FracBox box = gen::makeFracBox(cloud);
+  for (int i = 1; i < 4; ++i) {
+    REQUIRE(gen::periodicDistSq(box, cloud, 0, i) == 0.0);
+  }
+  CHECK(seams::rows::mostPairs(cloud, box, 3.5, {}, false) >=
+        atoms * (atoms - 1.0));
+}
+
 TEST_CASE("a large frame of even density stays with linkcell", "[neighbours]") {
   constexpr int atoms = 50000;
   constexpr double rcutoff = 3.5;
