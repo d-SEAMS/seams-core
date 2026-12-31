@@ -13,6 +13,7 @@
 //-----------------------------------------------------------------------------------
 
 #include <cutoff_frame.hpp>
+#include <cutoff_rows.hpp>
 #include <index_range.hpp>
 
 #include <algorithm>
@@ -125,10 +126,6 @@ std::vector<char> atomsWithoutID(
 
 // Below this many atoms a row-by-row pass is cheaper than waking a team.
 constexpr int kParallelRowsMinAtoms = 4096;
-
-// Cells of about this many atoms keep a tiny cutoff in a large box under
-// linkcell's mesh limit instead of one cell per cutoff width.
-constexpr double kAtomsPerLinkcellCell = 20.0;
 
 //! Volume of the Cartesian extent linkcell bins on a cell with an open
 //! axis: the kept atoms, folded into the cell along the periodic axes of
@@ -507,23 +504,17 @@ void nneigh::linkcellCutoffCsr(
   const CutoffTest test = linkcellTest(peak, lattice, rcutoff, yCloud.pts.data());
   const double reach =
       std::clamp(test.reach(), 0x1p-500, std::numeric_limits<double>::max());
-  double hint = reach;
-  if (kept > 0) {
-    const bool allPeriodic = periodic[0] && periodic[1] && periodic[2];
-    const double volume = allPeriodic ? lattice.lx * lattice.ly * lattice.lz
-                                      : binnedVolume(lattice, xyz, mask, reach);
-    if (std::isfinite(volume) && volume > 0.0) {
-      hint = std::max(reach,
-                      std::cbrt(kAtomsPerLinkcellCell * volume / static_cast<double>(kept)));
-    }
-  }
+  const bool allPeriodic = periodic[0] && periodic[1] && periodic[2];
+  const double volume = allPeriodic ? lattice.lx * lattice.ly * lattice.lz
+                                    : binnedVolume(lattice, xyz, mask, reach);
+  const double edge = seams::rows::binEdge(volume, kept, reach);
   const double none = 0.0;
   lc_set_threads(width);
   seams::withTeamAsleep(width > 1 ? seams::teamWidth() : 1, [&] {
-    linkcell::pairs_within_csr(xyz.empty() ? &none : xyz.data(),
-                               static_cast<std::size_t>(nop), linkcellCell(box, periodic),
-                               reach, out, half, periodic,
-                               mask.empty() ? nullptr : mask.data(), hint);
+    linkcell::pairs_within_csr(
+        xyz.empty() ? &none : xyz.data(), static_cast<std::size_t>(nop),
+        linkcellCell(box, periodic), reach, out, half, periodic,
+        mask.empty() ? nullptr : mask.data(), edge);
   });
   keepInside(test, lattice, xyz, half, nop, width, out);
 }
@@ -574,26 +565,41 @@ struct TeamAtMost {
   TeamAtMost &operator=(const TeamAtMost &) = delete;
 };
 
-//! Cutoff rows of a frame that is periodic along every axis, for every list
-//! by atom ID or cloud index. linkcell refuses a cell that needs too many bins
-//! or images, or whose volume is out of its range. orthoFullCsr lists the same
-//! pairs there. A frame that neither takes throws what linkcell found.
-void periodicRows(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-                  double rcutoff, bool half, const std::vector<int> &mask, int threads,
-                  linkcell::PairCsr &out) {
-  const int nop = std::max(yCloud.nop, 0);
-  const gen::FracBox box = gen::makeFracBox(yCloud);
-  const auto usable = [&] {
-    return box.ok && latticeOf(box).finite() &&
-           std::all_of(yCloud.pts.begin(), yCloud.pts.begin() + nop,
-                       [](const auto &p) { return hasPlace(p); });
-  };
+//! True for a cell with finite vectors and a place for every atom.
+bool usable(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+            const gen::FracBox &box) {
+  return box.ok && latticeOf(box).finite() &&
+         std::all_of(yCloud.pts.begin(),
+                     yCloud.pts.begin() + std::max(yCloud.nop, 0),
+                     [](const auto &p) { return hasPlace(p); });
+}
+
+//! Fills @a out with every pair, where the cutoff takes them all.
+bool takesEveryPair(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+    const gen::FracBox &box, double rcutoff, bool half,
+    const std::vector<int> &mask, int threads, linkcell::PairCsr &out) {
   // Some image of any pair lies within half an edge along z, then y, then x.
   // Past half the diagonal of those three every pair is inside, and linkcell
   // would go through all the images out to the cutoff to find that.
   const double most = 0.5 * std::hypot(box.lx, box.ly, box.lz) * (1.0 + 0x1p-48);
-  if (rcutoff > most && std::isfinite(rcutoff) && usable()) {
-    everyPair(mask, half, nop, std::max(1, threads), out);
+  if (!(rcutoff > most) || !std::isfinite(rcutoff) || !usable(yCloud, box)) {
+    return false;
+  }
+  everyPair(mask, half, std::max(yCloud.nop, 0), std::max(1, threads), out);
+  return true;
+}
+
+//! Cutoff rows of a frame that is periodic along every axis, for every list
+//! by atom ID or cloud index. linkcell refuses a cell that needs too many bins
+//! or images, or whose volume is out of its range. The engine's own walk lists
+//! the same pairs there. A frame that neither takes throws what linkcell found.
+void periodicRows(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+    double rcutoff, bool half, const std::vector<int> &mask, int threads,
+    linkcell::PairCsr &out) {
+  const gen::FracBox box = gen::makeFracBox(yCloud);
+  if (takesEveryPair(yCloud, box, rcutoff, half, mask, threads, out)) {
     return;
   }
   try {
@@ -606,8 +612,10 @@ void periodicRows(const molSys::PointCloud<molSys::Point<double>, double> &yClou
       }
     }
     const TeamAtMost team(threads);
-    if (!usable() || !nneigh::orthoFullCsr(yCloud, mask.empty() ? nullptr : &subset, rcutoff,
-                                           out.offsets, out.cols, half)) {
+    if (!usable(yCloud, box) ||
+        seams::rows::walked(yCloud, mask.empty() ? nullptr : &subset, rcutoff,
+                            out.offsets, out.cols,
+                            half) != seams::rows::Walk::Listed) {
       throw;
     }
     out.dist2.clear();
@@ -615,6 +623,54 @@ void periodicRows(const molSys::PointCloud<molSys::Point<double>, double> &yClou
 }
 
 } // namespace
+
+bool seams::rows::searched(const Cloud &yCloud, const std::vector<int> *subset,
+                           double rcutoff, std::vector<int> &offsets,
+                           std::vector<int> &cols, bool half) {
+  const auto nop = static_cast<std::size_t>(std::max(yCloud.nop, 0));
+  std::vector<int> mask;
+  if (subset != nullptr) {
+    mask.assign(nop, 0);
+    for (const int atom : *subset) {
+      const auto at = static_cast<std::size_t>(atom);
+      if (atom < 0 || at >= nop || mask[at] != 0) {
+        return false;
+      }
+      mask[at] = 1;
+    }
+    if (subset->size() == nop) {
+      mask.clear();
+    }
+  }
+  // linkcell fills the caller's buffers, which keep their room between frames.
+  struct Lent {
+    std::vector<int> &offsets;
+    std::vector<int> &cols;
+    linkcell::PairCsr rows;
+    Lent(std::vector<int> &first, std::vector<int> &second)
+        : offsets(first), cols(second) {
+      change();
+    }
+    ~Lent() { change(); }
+    Lent(const Lent &) = delete;
+    Lent &operator=(const Lent &) = delete;
+    void change() {
+      rows.offsets.swap(offsets);
+      rows.cols.swap(cols);
+    }
+  } lent(offsets, cols);
+  const int width = seams::poolWidth(cutoffWidth());
+  try {
+    if (!takesEveryPair(yCloud, gen::makeFracBox(yCloud), rcutoff, half, mask,
+                        width, lent.rows)) {
+      nneigh::linkcellCutoffCsr(yCloud, rcutoff, half, kPeriodic, mask, width,
+                                lent.rows);
+    }
+  } catch (const linkcell::Error &) {
+    return false;
+  }
+  return true;
+}
 
 /**
  * @details Function for building neighbour lists for each

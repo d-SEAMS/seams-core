@@ -12,6 +12,7 @@
 
 #include <cpu_features.hpp>
 #include <cutoff_frame.hpp>
+#include <cutoff_rows.hpp>
 #include <exact_predicate.hpp>
 #include <index_range.hpp>
 #include <neighbours.hpp>
@@ -47,6 +48,8 @@ namespace {
 
 using seams::exact::CutoffTest;
 using seams::exact::Lattice;
+using seams::rows::Cloud;
+using seams::rows::Walk;
 
 constexpr int kMaxCells = 262144;
 
@@ -1400,26 +1403,25 @@ void passTilt(const double *xs, const double *ys, const double *zs, const int *i
   errors.rethrow();
 }
 
-bool tiltFullCsr(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-                 const std::vector<int> *subset, double rcutoff,
-                 std::vector<int> &offsets, std::vector<int> &cols, bool half,
-                 bool branchy = false) {
+Walk tiltedWalk(const Cloud &yCloud, const std::vector<int> *subset,
+                double rcutoff, std::vector<int> &offsets,
+                std::vector<int> &cols, bool half, bool branchy, bool again) {
   const gen::FracBox box = gen::makeFracBox(yCloud);
   if (!box.ok || !box.triclinic) {
-    return false;
+    return Walk::Refused;
   }
   const int nop = yCloud.nop;
   const int nSubset = subset == nullptr ? nop : static_cast<int>(subset->size());
   offsets.assign(static_cast<std::size_t>(nop) + 1, 0);
   cols.clear();
   if (nop == 0 || nSubset == 0) {
-    return true;
+    return Walk::Listed;
   }
   if (subset != nullptr) {
     for (int k = 0; k < nSubset; ++k) {
       const int id = (*subset)[static_cast<std::size_t>(k)];
       if (id < 0 || id >= nop) {
-        return false;
+        return Walk::Refused;
       }
     }
   }
@@ -1637,6 +1639,9 @@ bool tiltFullCsr(const molSys::PointCloud<molSys::Point<double>, double> &yCloud
   // Same as the orthorhombic walk: a shell past the stash cap keeps a
   // short reverse copy, and the geometry fill would write past the row.
   if (stashOk && sc.overflowed != 0) {
+    if (!again) {
+      return Walk::LongRow;
+    }
     std::fill(sc.counts.begin(), sc.counts.end(), 0);
     passFast<false, false>(x, y, z, sc.ids.data(), sc.cellStart.data(), ncell[0], ncell[1],
                            ncell[2], shx, shy, shz, test, sc.counts.data(), nullptr, nullptr,
@@ -1644,7 +1649,7 @@ bool tiltFullCsr(const molSys::PointCloud<molSys::Point<double>, double> &yCloud
   }
   const auto tPrefix = Clock::now();
   if (!seams::prefixCounts(sc.counts.data(), nop, offsets)) {
-    return false;
+    return Walk::Refused;
   }
   const int nnz = offsets[static_cast<std::size_t>(nop)];
   cols.resize(static_cast<std::size_t>(nnz));
@@ -1678,33 +1683,31 @@ bool tiltFullCsr(const molSys::PointCloud<molSys::Point<double>, double> &yCloud
                  ncell[2]);
     publishProfile();
   }
-  return true;
+  return Walk::Listed;
 }
 
 } // namespace
 
-namespace nneigh {
-
-bool orthoFullCsr(
-    const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-    const std::vector<int> *subset, double rcutoff, std::vector<int> &offsets,
-    std::vector<int> &cols, bool half, std::vector<std::vector<int>> *directRows,
-    const int *indexToID, bool *wroteRows, bool branchy) {
+Walk seams::rows::walked(const Cloud &yCloud, const std::vector<int> *subset,
+                         double rcutoff, std::vector<int> &offsets,
+                         std::vector<int> &cols, bool half, bool branchy,
+                         bool again) {
   const int nop = yCloud.nop;
   if (nop < 0 || !(rcutoff > 0.0)) {
-    return false;
+    return Walk::Refused;
   }
   const int nSubset = subset == nullptr ? nop : static_cast<int>(subset->size());
   const seams::CallerOnly alone(seams::solo::cutoffCsr({yCloud, {}, nSubset}));
   if (yCloud.box.size() >= 6) {
-    return tiltFullCsr(yCloud, subset, rcutoff, offsets, cols, half, branchy);
+    return tiltedWalk(yCloud, subset, rcutoff, offsets, cols, half, branchy,
+                      again);
   }
   if (yCloud.box.size() != 3) {
-    return false;
+    return Walk::Refused;
   }
   const double len[3] = {yCloud.box[0], yCloud.box[1], yCloud.box[2]};
   if (!(len[0] > 0.0 && len[1] > 0.0 && len[2] > 0.0)) {
-    return false;
+    return Walk::Refused;
   }
   // Every minimum image is strictly inside this cutoff, so the list is
   // the complete pair set. That set does not fit in a 32-bit offset.
@@ -1715,7 +1718,7 @@ bool orthoFullCsr(
       const std::int64_t pairs = half ? std::int64_t{nSubset} * (nSubset - 1) / 2
                                       : std::int64_t{nSubset} * (nSubset - 1);
       if (pairs > std::numeric_limits<int>::max()) {
-        return false;
+        return Walk::Refused;
       }
     }
   }
@@ -1725,14 +1728,14 @@ bool orthoFullCsr(
   };
   if (nop == 0 || nSubset == 0) {
     emptyRows();
-    return true;
+    return Walk::Listed;
   }
   if (subset != nullptr) {
     for (int k = 0; k < nSubset; ++k) {
       const int id = (*subset)[static_cast<std::size_t>(k)];
       if (id < 0 || id >= nop) {
         emptyRows();
-        return false;
+        return Walk::Refused;
       }
     }
   }
@@ -2035,7 +2038,7 @@ bool orthoFullCsr(
     phase().count = msSince(tSafe);
     const auto tScan = Clock::now();
     if (!seams::prefixCounts(sc.counts.data(), nop, offsets)) {
-      return false;
+      return Walk::Refused;
     }
     const int total = offsets[static_cast<std::size_t>(nop)];
     cols.resize(static_cast<std::size_t>(total));
@@ -2049,14 +2052,17 @@ bool orthoFullCsr(
     }
     phase().fill = msSince(tWalk);
     publishProfile();
-    return true;
+    return Walk::Listed;
   }
   if (tooMany) {
-    return false;
+    return Walk::Refused;
   }
   phase().prefix = std::chrono::duration<double, std::milli>(tFill - tPrefix).count();
   phase().pairs = nnz;
   if (longest.load(std::memory_order_relaxed) > kSlotRow - 1 && nnz > 0) {
+    if (!again) {
+      return Walk::LongRow;
+    }
     if (half) {
       passFast<true, true>(x, y, z, sc.ids.data(), sc.cellStart.data(), ncell[0], ncell[1],
                            ncell[2], shx, shy, shz, test, nullptr, offsets.data(), cols.data(),
@@ -2069,7 +2075,19 @@ bool orthoFullCsr(
   }
   phase().fill = msSince(tFill);
   publishProfile();
-  return true;
+  return Walk::Listed;
+}
+
+namespace nneigh {
+
+bool orthoFullCsr(const Cloud &yCloud, const std::vector<int> *subset,
+                  double rcutoff, std::vector<int> &offsets,
+                  std::vector<int> &cols, bool half,
+                  std::vector<std::vector<int>> * /*directRows*/,
+                  const int * /*indexToID*/, bool * /*wroteRows*/,
+                  bool branchy) {
+  return seams::rows::walked(yCloud, subset, rcutoff, offsets, cols, half,
+                             branchy) == Walk::Listed;
 }
 
 std::vector<std::vector<int>> idRowsFromCsr(
