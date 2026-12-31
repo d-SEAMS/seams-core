@@ -195,8 +195,8 @@ There is no prism and no bilayer.
 
 Adaptive common-neighbour analysis calls every molecule other.
 OVITO 3.17.2 identifies 313 hexagonal diamond sites and no cubic sites.
-The d-SEAMS shell classifier assigns 337 sites to hexagonal ice and
-none to cubic ice.
+The d-SEAMS shell classifier assigns 340 sites to hexagonal ice, one
+site to stacking-disordered ice, and none to cubic ice.
 The tetrahedron template passes 346 molecules, 8 of them in the
 disagreeing set.
 Mean ~q6~ is 0.527 and 0.511.
@@ -281,9 +281,9 @@ adaptive cutoff ~(1+sqrt(2))/2~ times the mean neighbour distance.
 OVITO's ~IdentifyDiamondModifier~ uses second-shell connectivity.
 The diamond column in the confined table and the ~diamond_hex~ and
 ~diamond_cubic~ fields of ~interface_order study~ use the d-SEAMS ice
-shell classifier. On the nucleus frame, d-SEAMS counts 28 cubic and
-23 hexagonal sites. The separate OVITO counts are in the nucleus
-section.
+shell classifier. On the nucleus frame, d-SEAMS counts 29 cubic,
+23 hexagonal and 3 stacking-disordered sites. The separate OVITO counts
+are in the nucleus section.
 The template uses the four nearest neighbours inside the cutoff.
 Normalize the four bond vectors to unit length and subtract their
 centroid. Accept a site when the best rigid fit to the four vertices

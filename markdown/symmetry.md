@@ -2,6 +2,12 @@
 
 Copyright (c) d-SEAMS developers
 
+This note is a record of how the classifier was chosen and measured
+before version 2.14. Its limits, counts and times belong to that work,
+among them a residual ceiling of 0.12 and *q* of at least 0.94.
+The present rules, limits and counts are in
+`docs/orgmode/explanation/symmetry.org`.
+
 d-SEAMS can match a local environment to an ideal ice shell, a clathrate
 cage or a ring, and can name the point group of that cluster and the space
 group of a crystal. The match is optional at build time.

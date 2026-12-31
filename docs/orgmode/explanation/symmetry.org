@@ -98,14 +98,16 @@ ice Ic. One eclipsed arm and three staggered arms are ice Ih.
 A shell is fitted when the fingerprint did not name it, it already has
 one crystal neighbour, \(q \ge 0.85\), the longest bond is at most 1.20
 times the shortest, and the second-shell radius varies by at most a
-factor 1.6. Both clouds are centered. The optimal rotation is a
+factor 1.6. Both clouds are centered. The best rotation is a
 quaternion (Horn, /Journal of the Optical Society of America A/ 4, 629,
 1987, [[https://doi.org/10.1364/JOSAA.4.000629][10.1364/JOSAA.4.000629]];
 Coutsias, Seok and Dill, /Journal of Computational Chemistry/ 25, 1849,
 2004, [[https://doi.org/10.1002/jcc.20110][10.1002/jcc.20110]]). The
-residual is the root-mean-square distance after that rotation, divided
-by the template radius, the normalization Larsen, Schmidt and Schiøtz
-use. Zero is a perfect shape. The ceiling is ~kShellRmsd~, 0.15:
+residual is the root-mean-square distance left after that rotation and
+the best change of size of the shell, divided by the root-mean-square
+radius of the template. That normalization is the one Larsen, Schmidt
+and Schiøtz use. Zero is a perfect shape. The ceiling is ~kShellRmsd~,
+0.15:
 
 \[
 \frac{\mathrm{RMSD}}{R_{\mathrm{template}}} \le 0.15.
@@ -115,23 +117,58 @@ use. Zero is a perfect shape. The ceiling is ~kShellRmsd~, 0.15:
 ~seams_system_symmetry~ or ~seams_symmetry_classify_tol~ replaces it.
 A non-positive value selects 0.15 again.
 
-The bond-angle fingerprint names the one template the fit tries. This
+The bond-angle fingerprint chooses which templates the fit tries. This
 cosine is the azimuthal one: both bonds are projected onto the plane
 perpendicular to the central bond. Ideal staggered ice lies at 60
 degrees, cosine \(1/2\), and ideal eclipsed ice lies at 0 degrees,
-cosine 1. An arm above 0.90 is eclipsed. Four eclipsed arms are left
-unmatched, except on the recovery pass, where that pattern is
-hexagonal. The eclipsed arm is anchored to the eclipsed arm of the
-template. The four-point orientation uses one Jacobi sweep and the
-seventeen-atom residual uses two. A shell that is still far after a few
-correspondences is left unmatched, and a shell with only one crystal
-neighbour is abandoned sooner than a shell with two.
+cosine 1. An arm above 0.90 is eclipsed. With no eclipsed arm the fit
+tries the cubic template only. With one eclipsed arm it tries the
+hexagonal template only. With two or three eclipsed arms it tries
+cubic, hexagonal and stacking-disordered ice, in that order. Four
+eclipsed arms are left unmatched, except on the recovery pass, where
+that pattern is hexagonal. A single eclipsed arm is anchored to the
+eclipsed arm of the template.
 
-After the labels are written, a crystal atom that has no crystal
-neighbour among its four bonds is returned to unmatched. Hexagonal
-recovery is one pass over the atoms left unmatched. It tries an atom
-that already has three crystal neighbours, and on that pass four
-eclipsed arms can be ice Ih.
+The four bonds of the atom are paired with the four bonds of a template,
+at most twelve pairings in turn. Each pairing uses two fits. The first
+fit uses the four bonds and gives a rotation that places the outer atoms
+of the template. On each bond, the three outer atoms of the shell are
+then paired with the three of the template in the order that leaves the
+smallest distances. The second fit uses all seventeen atoms, each with
+its partner. It has a best rotation of its own and gives the residual.
+The first residual at or below the ceiling ends the search. Both fits
+are exact to rounding. The best rotation belongs to the largest
+eigenvalue of the 4 by 4 quaternion matrix, which is the largest root of
+its characteristic polynomial. Newton's method finds that root from a
+start that no root exceeds (Theobald,
+/Acta Crystallographica Section A/ 61, 478, 2005,
+[[https://doi.org/10.1107/S0108767305015266][10.1107/S0108767305015266]]).
+Only the first fit needs the rotation itself. That rotation is the
+eigenvector of the largest eigenvalue. It comes from the cofactors of
+the matrix after that eigenvalue is subtracted from its diagonal (Liu,
+Agrafiotis and Theobald, /Journal of Computational Chemistry/ 31, 1561,
+2010, [[https://doi.org/10.1002/jcc.21439][10.1002/jcc.21439]]).
+A pairing for which no single rotation is best is passed over. The
+second fit needs the eigenvalue only. Because both fits are exact, the
+label of an atom does not depend on how the crystal is turned against
+the axes of the cell.
+
+The fits run in rounds. A round takes every shell that still waits for
+a fit and has a labeled atom among its four bonds. It reads the labels
+as they stand when the round begins. An atom that gets a label in a
+round can bring a waiting neighbour into the next. The rounds end when
+no waiting shell has a labeled neighbour. A shell that is still far
+after a few pairings is left unmatched, and a shell with only one
+crystal neighbour is abandoned sooner than a shell with two.
+
+After the last round, a crystal atom that has no crystal neighbour
+among its four bonds is returned to unmatched. That step reads the
+labels as the last round left them. Hexagonal recovery is one pass over
+the atoms left unmatched, reading the labels as they stand when the
+pass begins. It tries an atom that already has three crystal
+neighbours, and on that pass four eclipsed arms can be ice Ih. No step
+reads labels written during that same step, so the label of an atom
+does not depend on the order of the atoms in the file.
 
 ** Comparing rotations
 
@@ -218,8 +255,8 @@ The same call on the shipped frames, with this ceiling:
 
 | frame | molecules | ice Ih | ice Ic | stacking-disordered | unmatched |
 |-------+-----------+--------+--------+---------------------+-----------|
-| ~interface_f0.lammpstrj~ | 864 | 245 | 0 | 0 | 619 |
-| ~nucleation_f1.lammpstrj~ | 4096 | 8 | 12 | 1 | 4075 |
+| ~interface_f0.lammpstrj~ | 864 | 340 | 0 | 1 | 523 |
+| ~nucleation_f1.lammpstrj~ | 4096 | 23 | 29 | 3 | 4041 |
 
 Published CHILL+ on those frames is a wider crystal. The interface slab
 is hexagonal 352, cubic 1, interfacial 49, clathrate 3, interfacial
@@ -245,5 +282,6 @@ ceiling. ~seams_symmetry_classify_gates~ also takes the tetrahedral
 cutoff and the bond-length ratio.
 
 Use ~pydseams.Frame.shell_symmetry~ from
-[[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]].
-The per-atom integers are the ones above.
+[[https://github.com/d-SEAMS/PydSEAMSlib][PydSEAMSlib]]. The per-atom
+integers are the ones above. Its argument ~shell_rmsd~ defaults to
+0.12. Pass ~shell_rmsd=0.15~ to match the ceiling of this page.

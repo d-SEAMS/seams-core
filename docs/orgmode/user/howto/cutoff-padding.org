@@ -23,6 +23,13 @@ not call cubic or hexagonal. ~dseams_off~ and ~fp_off~ are the
 classifier with the completion off. ~dseams_on~ and ~fp_on~ are the
 same frame with it on.
 
+The tables are a record made with stricter classifier limits: a residual
+ceiling of 0.12, \(q\) at least 0.94 to open the second shell and 0.95
+to be fitted, and the longest bond at most 1.15 times the shortest. The
+limits now are 0.15, \(q\) at least 0.85 for both, and 1.20, explained
+on [[file:../../explanation/symmetry.org][Local symmetry]]. The present
+classifier gives counts for thermal ice that differ from the tables.
+
 #+begin_export rst
 .. include:: cutoff-padding-tables.rst
 #+end_export

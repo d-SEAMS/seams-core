@@ -2,7 +2,7 @@
 
 The engine names a local environment as ice Ih, ice Ic, stacking-disordered ice, a hydrate cage, or a five- or six-ring, and it labels every oxygen in a cell. The per-atom ice label is the production path. Cage and ring names, the point group, and the space group are the same templates asked one cluster at a time.
 
-The Sphinx page is `docs/orgmode/explanation/symmetry.org`. This file is the same account.
+This file is a record of the classifier before version 2.14. Its limits belong to those versions: a residual ceiling of 0.12, *q* of at least 0.94 to open the second shell and 0.95 to be fitted, and the longest bond at most 1.15 times the shortest. Its counts and times belong to those versions as well. The present rules, limits and counts are in `docs/orgmode/explanation/symmetry.org`.
 
 ## What is labeled
 
