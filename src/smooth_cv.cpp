@@ -1501,7 +1501,7 @@ void Workspace::rebuild(const Cloud &cloud, std::vector<int> selected, double sk
   sumAt_.clear();
   cage_ = CageIndex{};
   hexZero_.clear();
-  edgeWeights(cloud, false);
+  prepareEdges(cloud, Bonds::Weights);
 }
 
 bool Workspace::stale(const Cloud &cloud) const {
@@ -1584,10 +1584,10 @@ template <class T> struct EdgeColumns {
 
 } // namespace
 
-void Workspace::edgeWeights(const Cloud &cloud, bool gradients) {
+void Workspace::prepareEdges(const Cloud &cloud, Bonds need) {
   seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   const std::size_t n = topo_.edges.size();
-  s_.resize(n);
+  s_.resize(need == Bonds::Images ? 0 : n);
   if (n == 0) {
     return;
   }
@@ -1604,6 +1604,10 @@ void Workspace::edgeWeights(const Cloud &cloud, bool gradients) {
   const gen::DeltaRow wraps(gen::makeFracBox(cloud), gen::coordinateSpan(cloud));
   wraps(0.0, 0.0, 0.0, back, back + n, back + 2 * n, n, d.x, d.y, d.z, d.length);
   roots(d.length, n);
+  if (need == Bonds::Images) {
+    return;
+  }
+  const bool gradients = need == Bonds::Gradients;
   if (gradients) {
     ds_.resize(n);
     unit_.resize(n);
@@ -1613,7 +1617,21 @@ void Workspace::edgeWeights(const Cloud &cloud, bool gradients) {
 }
 
 std::size_t Workspace::hexPairCount() const {
-  return zeroPatternMatches(hexZero_, s_) ? topo_.hexPairs.size() : hexPairsOf(topo_, s_).size();
+  if (topo_.maxRing < 6 || topo_.ringCount() < 2) {
+    return 0;
+  }
+  // Unit weights need only the periodic images. Recover the last
+  // frame's switches on demand without writing to the workspace.
+  std::vector<double> deferred;
+  if (s_.empty()) {
+    const auto n = topo_.edges.size();
+    const EdgeColumns d(edgeRow_.data(), n);
+    deferred.resize(n);
+    switches(sw_, d.length, n, deferred.data(), nullptr);
+  }
+  const auto &weights = s_.empty() ? deferred : s_;
+  return zeroPatternMatches(hexZero_, weights) ? topo_.hexPairs.size()
+                                              : hexPairsOf(topo_, weights).size();
 }
 
 void Workspace::refreshHexPairs() {
@@ -1674,7 +1692,7 @@ Workspace::Coordinates Workspace::unwrap(const Cloud &cloud) const {
         }
         seen[b] = 1;
         queue.push_back(topo_.adjAtom[x]);
-        // edgeWeights stores the displacement from the lower index to
+        // prepareEdges stores the displacement from the lower index to
         // the higher. Inside the Smith ball the reverse image is unique.
         // At a tie, compute the step in the direction of traversal.
         const auto e = static_cast<std::size_t>(topo_.adjEdge[x]);
@@ -1974,13 +1992,14 @@ void Workspace::stateValues(const Cloud &cloud, std::vector<double> &chi,
                             std::vector<std::vector<double>> *grads) {
   // A negative argument selects unit weights for gyration. References
   // to other states take their gradients from those states directly.
-  const bool bondGradients = grads != nullptr &&
+  const bool weighted =
       std::any_of(states_.begin(), states_.end(), [](const auto &state) {
         return std::any_of(state.begin(), state.end(), [](const Clause &c) {
           return c.kind != Kind::State && c.arg >= 0;
         });
       });
-  edgeWeights(cloud, bondGradients);
+  const auto need = grads ? Bonds::Gradients : Bonds::Weights;
+  prepareEdges(cloud, weighted ? need : Bonds::Images);
   const std::size_t dim = 3 * static_cast<std::size_t>(cloud.nop);
   std::map<std::pair<int, int>, std::pair<double, std::vector<double>>> cache;
   Evaluation frame;
@@ -2090,7 +2109,8 @@ double Workspace::value(const Cloud &cloud, Kind kind, int arg, double *grad) {
     }
     return chi[k];
   }
-  edgeWeights(cloud, grad != nullptr && arg >= 0);
+  const auto need = grad ? Bonds::Gradients : Bonds::Weights;
+  prepareEdges(cloud, arg < 0 ? Bonds::Images : need);
   std::vector<double> g;
   Evaluation frame;
   frame.full = kind != Kind::GyrationRg2;

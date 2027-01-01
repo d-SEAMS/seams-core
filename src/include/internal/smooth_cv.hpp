@@ -366,7 +366,8 @@ private:
   };
 
   using Coordinates = std::vector<std::array<double, 3>>;
-  void edgeWeights(const Cloud &cloud, bool gradients);
+  enum class Bonds { Images, Weights, Gradients };
+  void prepareEdges(const Cloud &cloud, Bonds need);
   Coordinates unwrap(const Cloud &cloud) const;
   void refreshHexPairs();
   struct Evaluation;
@@ -461,7 +462,7 @@ private:
   gen::FracBox cell_;
   double skin_ = 0.0;
   std::vector<std::vector<Clause>> states_;
-  std::vector<double> s_;
+  std::vector<double> s_; // empty for a frame evaluated with unit weights alone
   ZeroPattern hexZero_;
   std::vector<double> ds_;
   std::vector<std::array<double, 3>> unit_;

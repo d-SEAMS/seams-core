@@ -1224,6 +1224,10 @@ capi seams_cv_rebuild ok
 
 ### seams_cv_topology
 
+The pair count uses the bond lengths from the last rebuild or
+evaluation. This also holds for gyration with unit weights. In that
+case the engine evaluates the switches when you request the count.
+
 The call is in `docs/examples/c_api_tour.c`. Edges, candidate rings and
 hexagon pairs of the ice Ih frame. The run prints:
 
