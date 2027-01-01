@@ -84,6 +84,31 @@ TEST_CASE("IRA/Horn templates assign FCC, HCP and BCC lattices",
   }
 }
 
+TEST_CASE("Crystal CSR rows use cloud indices without an atom ID map", "[structure_desc]") {
+  auto cell = fcc();
+  const auto ids = nneigh::neighListO(3.2, cell, 1);
+  std::vector<int> offsets, cols;
+  REQUIRE(nneigh::orthoFullCsr(cell, nullptr, 3.2, offsets, cols));
+  cell.pts[1].x += 0.025;
+  const auto expected = chill::classifyTemplates(cell, ids, 12);
+  cell.idIndexMap.clear();
+  const auto hits = chill::classifyTemplates(cell, offsets, cols, 12);
+  REQUIRE(hits.size() == expected.size());
+  for (std::size_t i = 0; i < hits.size(); ++i) {
+    REQUIRE(hits[i].kind == chill::CrystalKind::fcc);
+    REQUIRE(hits[i].rmsd == expected[i].rmsd);
+  }
+  // Two invalid columns precede the first complete shell. The other
+  // rows have no offsets and therefore no partners.
+  offsets.resize(2);
+  cols.insert(cols.begin(), {-1, cell.nop});
+  offsets.back() += 2;
+  const auto partial = chill::classifyTemplates(cell, offsets, cols, 12);
+  REQUIRE(partial.front().kind == chill::CrystalKind::fcc);
+  REQUIRE(partial.front().rmsd == expected.front().rmsd);
+  REQUIRE(partial[1].kind == chill::CrystalKind::other);
+}
+
 TEST_CASE("Short and missing rows keep the default template result", "[structure_desc]") {
   auto cell = fcc();
   auto rows = nneigh::neighListO(3.2, cell, 1);
