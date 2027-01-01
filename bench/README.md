@@ -82,6 +82,10 @@ the winning label and assignment length, so compare the errors as well.
 `--case switch` reports the largest relative slope error for the 6/12
 rational switch against the analytic derivative in long double. It
 times 16 passes over 32,768 distances from just above zero through two.
+`--case switch13` does the same for 6/13. `--case steep` checks 100/1100
+on the part of that grid from 1/8 through 3/2 to keep the reference
+derivative in the normal range.
+
 `--case states` evaluates gyration, its volume and a complementary state
 on the frame, alternating values alone with values and gradients for
 16 evaluations. It also reports the small probability

@@ -3,7 +3,7 @@
 ** Timed driver for bulk analyses, cutoff decisions, fits and smooth variables.
 **
 **   seams_bench [--cells N] [--traj PATH] [--frame N] [--type N]
-**               [--cutoff R] [--case all|neigh|q3|q6|rings|ice|cutoff|horn|overlay|assignment|switch|states]
+**               [--cutoff R] [--case all|neigh|q3|q6|rings|ice|cutoff|horn|overlay|assignment|switch|switch13|steep|states]
 **               [--warmup K] [--reps K]
 **
 ** Default input is a periodic diamond (ice Ic) lattice, 8x8x8
@@ -296,6 +296,23 @@ std::vector<FitInput> fitInputs(bool reflections) {
   return inputs;
 }
 
+// In the derivative of (1 - x^n) / (1 - x^m), both
+// numerator and denominator contain (1 - x)^2. Cancel it symbolically
+// and evaluate the remaining positive coefficients in long double.
+long double switchDerivative(int n, int m, long double x) {
+  if (m == 2 * n) {
+    const long double p = std::pow(x, n);
+    return -n * p / (x * (1 + p) * (1 + p));
+  }
+  long double numerator = 0, denominator = 1;
+  for (int i = m - 2; i >= 0; --i) {
+    const int coefficient = i < m - n ? n * (i + 1) : (m - n) * (m - 1 - i);
+    numerator = x * numerator + coefficient;
+    denominator = x * denominator + 1;
+  }
+  return -(numerator / denominator) * (std::pow(x, n - 1) / denominator);
+}
+
 int runFits(const Options &opt) {
   const bool known = opt.which == "horn";
   const bool overlay = opt.which == "overlay";
@@ -373,7 +390,7 @@ void usage() {
   std::fprintf(stderr,
                "usage: seams_bench [--cells N] [--traj PATH] [--frame N]\n"
                "                   [--type N] [--cutoff R]\n"
-               "                   [--case all|neigh|q3|q6|rings|ice|cutoff|horn|overlay|assignment|switch|states]\n"
+               "                   [--case all|neigh|q3|q6|rings|ice|cutoff|horn|overlay|assignment|switch|switch13|steep|states]\n"
                "                   [--warmup K] [--reps K]\n");
 }
 
@@ -464,7 +481,7 @@ int main(int argc, char **argv) {
   const bool wantQ6 = all || opt.which == "q6";
   const bool wantRings = all || opt.which == "rings";
   const bool wantIce = all || opt.which == "ice";
-  const bool wantSwitch = opt.which == "switch";
+  const bool wantSwitch = opt.which == "switch" || opt.which == "switch13" || opt.which == "steep";
   const bool wantStates = opt.which == "states";
   if (!wantNeigh && !wantQ3 && !wantQ6 && !wantRings && !wantIce && !wantSwitch && !wantStates) {
     std::fprintf(stderr, "unknown case %s\n", opt.which.c_str());
@@ -488,22 +505,27 @@ int main(int argc, char **argv) {
   std::fflush(stdout);
 
   if (wantSwitch) {
-    const auto sw = smooth::makeSwitch(1.0, 0.0, 6, 12, 2.0, 3.0);
+    const bool steep = opt.which == "steep";
+    const int n = steep ? 100 : 6;
+    const int m = steep ? 1100 : opt.which == "switch13" ? 13 : 12;
+    const auto sw = smooth::makeSwitch(1.0, 0.0, n, m, 2.0, 3.0);
     constexpr int steps = 32768;
+    // Keep the derivative in the normal range for a relative error.
+    const int first = steep ? steps / 16 : 1;
+    const int last = steep ? 3 * steps / 4 : steps;
     double maxError = 0.0;
-    for (int i = 1; i <= steps; ++i) {
+    for (int i = first; i <= last; ++i) {
       const long double x = 2.0L * i / steps;
-      const long double p = x * x * x * x * x * x;
-      const long double expected = -6 * p / (x * (1 + p) * (1 + p));
+      const long double expected = switchDerivative(n, m, x);
       double slope = 0;
       sw(static_cast<double>(x), slope);
       maxError = std::max(maxError, static_cast<double>(std::abs(slope / expected - 1)));
     }
     std::printf("max_relative_slope_error %.17g\n", maxError);
-    measure(opt, "switch", [&]() {
+    measure(opt, opt.which.c_str(), [&]() {
       std::uint64_t h = 0xcbf29ce484222325ULL;
       for (int j = 0; j < 16; ++j) {
-        for (int i = 1; i <= steps; ++i) {
+        for (int i = first; i <= last; ++i) {
           double slope = 0;
           const double value = sw(2.0 * i / steps, slope);
           mixInt(h, value > 0.5);
