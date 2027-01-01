@@ -170,6 +170,28 @@ TEST_CASE("a liquid cluster inside the ice is a brine pocket and holds its ion",
   REQUIRE(census.pockets[0].nIons == 1);
 }
 
+TEST_CASE("reservoir ties and pocket order follow the first water in each group", "[brine]") {
+  auto cloud = emptyCloud(40, 20, 20);
+  std::vector<int> waters;
+  for (const int x : {0, 10, 11, 12, 3, 2, 1, 13, 19, 31}) {
+    waters.push_back(addPoint(cloud, x, 0, 0, 1));
+  }
+  const std::vector<int> ions{addPoint(cloud, 10.5, 0, 0, 3),
+                              addPoint(cloud, 19.5, 0, 0, 3),
+                              addPoint(cloud, 2.5, 0, 0, 3)};
+  std::vector<bool> ice(cloud.pts.size(), false);
+  ice[9] = true;
+  // Group {0,4,5,6} wins by first water, even when two of its pairs
+  // merge at a later slot. Contacts exactly at the cutoff count here.
+  const auto census = site::brinePockets(cloud, ice, waters, ions, 1.0);
+  REQUIRE(census.reservoirWaters == 4);
+  REQUIRE(census.pockets.size() == 2);
+  REQUIRE(census.pockets[0].waters == std::vector<int>{1, 2, 3, 7});
+  REQUIRE(census.pockets[1].waters == std::vector<int>{8});
+  REQUIRE(census.pockets[0].nIons == 1);
+  REQUIRE(census.pockets[1].nIons == 1);
+}
+
 TEST_CASE("an atom listed twice or as water and ion keeps its pocket", "[brine]") {
   auto cloud = emptyCloud(20, 10, 20);
   std::vector<int> waters;
