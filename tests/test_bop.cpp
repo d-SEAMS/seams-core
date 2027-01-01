@@ -1328,6 +1328,69 @@ chill::SteinhardtQl perBondSteinhardt(
 
 } // namespace
 
+TEST_CASE("stored CHILL order sorts sparse rows by the periodic distance to each site", "[bop]") {
+  for (double tilt : {0.0, 2.0}) {
+    auto cloud = xorshiftLattice(4, tilt, 100003, 13);
+    const auto frame = gen::makeFracBox(cloud);
+    const auto n = cloud.pts.size();
+    std::vector<std::vector<int>> rows(n);
+    std::vector<std::vector<std::pair<double, int>>> expected(n);
+    const int stale = 99999999;
+    cloud.idIndexMap[stale] = cloud.nop;
+    for (std::size_t i = 0; i < n; ++i) {
+      rows[i] = {cloud.pts[i].atomID, stale, -1};
+      // All row widths from zero to 63, in reverse index order.
+      for (int j = static_cast<int>(i) - 1; j >= 0; --j) {
+        rows[i].push_back(cloud.pts[static_cast<std::size_t>(j)].atomID);
+        expected[i].emplace_back(gen::periodicDistSq(frame, cloud, static_cast<int>(i), j), j);
+      }
+      std::sort(expected[i].begin(), expected[i].end());
+    }
+    for (int keep : {0, 4, 7}) {
+      CAPTURE(tilt, keep);
+      auto rule = chill::chillPlusRule();
+      rule.coordinationNumber = keep;
+      chill::BondOrder order;
+      chill::bondOrder(cloud, rows, rule, order, nullptr);
+      for (std::size_t i = 0; i < n; ++i) {
+        const auto m = keep > 0 ? std::min(i, static_cast<std::size_t>(keep)) : i;
+        REQUIRE(order.nkeep[i] == static_cast<int>(m));
+        for (std::size_t j = 0; j < m; ++j) {
+          const int atom = keep > 0 ? order.chosen[i * static_cast<std::size_t>(keep) + j]
+                                    : order.rows[i][j];
+          REQUIRE(atom == expected[i][j].second);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("refreshing a CHILL selection replaces short and empty rows in place", "[bop]") {
+  auto cloud = xorshiftLattice(4, 0.0, 1, 1);
+  const auto full = nneigh::neighListO(5.2, cloud, 1);
+  auto changed = full;
+  REQUIRE(full[0].size() > 4);
+  REQUIRE(full[1].size() > 4);
+  changed[0].resize(1);
+  changed[1] = {full[1].front(), full[1].back()};
+  std::vector<char> update(full.size(), 0);
+  update[0] = update[1] = 1;
+  for (int keep : {0, 4}) {
+    CAPTURE(keep);
+    auto rule = chill::chillPlusRule();
+    rule.coordinationNumber = keep;
+    chill::BondOrder actual, expected;
+    chill::bondOrder(cloud, changed, rule, expected, nullptr);
+    chill::bondOrder(cloud, full, rule, actual, nullptr);
+    chill::bondOrder(cloud, changed, rule, actual, &update, false);
+    CHECK(actual.nkeep == expected.nkeep);
+    CHECK(actual.norm == expected.norm);
+    CHECK(actual.q == expected.q);
+    CHECK(actual.chosen == expected.chosen);
+    CHECK(actual.rows == expected.rows);
+  }
+}
+
 TEST_CASE("CHILL frame wrapping agrees with per-bond images at half-cell ties",
           "[bop][periodic]") {
   const auto rule = chill::chillPlusRule();
