@@ -3100,6 +3100,50 @@ int equatorialFlags(const Frame &frame, double cutoff) {
 
 } // namespace
 
+TEST_CASE("unit weights leave the last frame available to the pair count", "[smooth_cv]") {
+  const Frame prism = regularPrism();
+  Api api(prism, kR0, 2.1, kN, kM, 2.3, 2.5, 6);
+  api.rebuild(0.5);
+  const auto pairs = [&] {
+    std::size_t count = 0;
+    REQUIRE(seams_cv_topology(api.cv, nullptr, nullptr, &count) == SEAMS_OK);
+    return count;
+  };
+  api.value(SEAMS_CV_HEX_BASAL_PAIRS, 0);
+  const auto initial = pairs();
+  REQUIRE(initial > 0);
+
+  // Increasing the radius from 2.4 to 2.6 closes every lateral bond
+  // at 2.5 without moving any atom beyond half the skin.
+  auto expanded = prism.xyz;
+  for (std::size_t i = 0; i < prism.n; ++i) {
+    for (std::size_t k = 0; k < 2; ++k) {
+      auto &x = expanded[3 * i + k];
+      x += (x - 20.0) / 12.0;
+    }
+  }
+  api.place(expanded);
+  std::vector<double> grad;
+  api.value(SEAMS_CV_GYRATION_RG2, -1, &grad);
+  REQUIRE(pairs() == 0);
+  REQUIRE(api.value(SEAMS_CV_HEX_BASAL_PAIRS, 0, &grad) == 0.0);
+  REQUIRE(pairs() == 0);
+
+  api.place(prism.xyz);
+  REQUIRE(seams_cv_state_clause(api.cv, 0, SEAMS_CV_GYRATION_RG2, -1, 7.0, 1.0, 1) ==
+          SEAMS_OK);
+  REQUIRE(seams_cv_state_clause(api.cv, 1, SEAMS_CV_STATE, 0, 0.0, 0.0, 1) == SEAMS_OK);
+  const auto chi = api.states(&grad);
+  REQUIRE(chi.size() == 2);
+  REQUIRE(chi[0] == chi[1]);
+  for (std::size_t i = 0; i < prism.xyz.size(); ++i) {
+    REQUIRE(grad[i] == grad[prism.xyz.size() + i]);
+  }
+  REQUIRE(pairs() == initial);
+  api.value(SEAMS_CV_HEX_BASAL_PAIRS, 0);
+  REQUIRE(pairs() == initial);
+}
+
 TEST_CASE("prism stacks match the either-direction basal test at 0/1", "[smooth_cv]") {
   const Frame frame = regularPrism();
   const auto rows = rowsWithin(frame, 3.2);
