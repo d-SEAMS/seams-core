@@ -30,6 +30,7 @@
 #include <index_range.hpp>
 #include <rgsafemath.hpp>
 #include <rgsafemath_geometry.hpp>
+#include <shell_bonds.hpp>
 #include <shell_hot.hpp>
 #include <team_run.hpp>
 #include <thread_team.hpp>
@@ -615,31 +616,18 @@ int diamondCna(const double *sx, const double *sy, const double *sz, int ambiguo
   };
   // (1 + sqrt(2)) / 2, the adaptive common-neighbour cutoff. It lies between
   // the first and second shells of the FCC/HCP cluster.
-  constexpr double kAdapt2 = 1.2071067811865475 * 1.2071067811865475;
+  constexpr double kAdapt2 = seams::cna::kScale * seams::cna::kScale;
   int n421 = 0;
   int n422 = 0;
   int nGood = 0;
   for (int j = 0; j < kShell; j++) {
     const double cut2 = r2[j] * kAdapt2;
     const unsigned common = below(pair[j], cut2) & below(r2, cut2) & ~(1U << j);
-    bool good = false;
-    if (std::popcount(common) == 4) {
-      // Bonds among the four, each seen from both ends.
-      int ends = 0;
-      bool chain = false;
-      for (unsigned left = common; left != 0; left &= left - 1) {
-        const int a = std::countr_zero(left);
-        const int links = std::popcount(below(pair[a], cut2) & common & ~(1U << a));
-        ends += links;
-        chain = chain || links >= 2;
-      }
-      if (ends == 4) {
-        good = true;
-        nGood++;
-        n421 += static_cast<int>(!chain);
-        n422 += static_cast<int>(chain);
-      }
-    }
+    const int sig = seams::cna::closePacked(common, [&](int a) { return below(pair[a], cut2); });
+    const bool good = sig != 0;
+    nGood += static_cast<int>(good);
+    n421 += static_cast<int>(sig == 421);
+    n422 += static_cast<int>(sig == 422);
     // Eight good signatures can still be a partial label. `ambiguous` is the
     // higher count that only earns a fit. Stop once neither is reachable.
     const int keep = ambiguous < 8 ? ambiguous : 8;

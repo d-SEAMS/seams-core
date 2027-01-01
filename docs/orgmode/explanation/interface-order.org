@@ -275,9 +275,14 @@ The diamond test, adaptive common-neighbour analysis and the
 tetrahedron template call none of the 96 a crystal.
 The bilayer rings cover all 96, and there is no prism.
 
-Adaptive common-neighbour analysis is the Stukowski test: 12
-neighbours for FCC, HCP and icosahedral, 14 for BCC, with the
-adaptive cutoff ~(1+sqrt(2))/2~ times the mean neighbour distance.
+Adaptive common-neighbour analysis uses the Stukowski test. FCC, HCP
+and icosahedral sites have 12 neighbours. The cutoff is ~(1+sqrt(2))/2~
+times their mean distance. For a BCC site, the inner eight bonds span
+half a body diagonal. Multiply their mean length by ~2/sqrt(3)~ and
+average it with the mean of the next six lengths. The same cutoff
+factor applies to that estimate of the lattice spacing. The interface
+census and rgdesc use this two-shell estimate. The census takes its
+candidates from the 8 angstrom list and counts each atom once.
 OVITO's ~IdentifyDiamondModifier~ uses second-shell connectivity.
 The diamond column in the confined table and the ~diamond_hex~ and
 ~diamond_cubic~ fields of ~interface_order study~ use the d-SEAMS ice

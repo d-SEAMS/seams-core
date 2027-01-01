@@ -27,12 +27,15 @@
 #include <ozaki.hpp>
 #include <ring.hpp>
 #include <seams_input.hpp>
+#include <shell_bonds.hpp>
 #include <topo_one_dim.hpp>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <fstream>
+#include <numbers>
 #include <numeric>
 #include <sstream>
 #include <stdexcept>
@@ -44,7 +47,6 @@ namespace {
 using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
 
 constexpr int kLabels = 9;
-constexpr double kCnaScale = 0.5 * (1.0 + 1.41421356237);
 
 int labelOf(const Cloud &cloud, int i) {
   return static_cast<int>(cloud.pts[static_cast<std::size_t>(i)].iceType);
@@ -308,74 +310,46 @@ void fillFractions(Profile &profile, int n, int crystal, int face) {
   profile.solid = profile.crystal + profile.interfacial;
 }
 
-int cnaSignature(const double *sx, const double *sy, const double *sz, int nn, double cut2,
-                 int j) {
-  int common[14];
-  int nc = 0;
-  for (int k = 0; k < nn; ++k) {
-    if (k == j) {
-      continue;
-    }
-    const double dx = sx[j] - sx[k];
-    const double dy = sy[j] - sy[k];
-    const double dz = sz[j] - sz[k];
-    if (seams::vec3::squared(dx, dy, dz) < cut2 && nc < 14) {
-      common[nc++] = k;
-    }
-  }
-  int nBonds = 0;
-  int deg[14] = {};
-  for (int a = 0; a < nc; ++a) {
-    for (int b = a + 1; b < nc; ++b) {
-      const int ia = common[a];
-      const int ib = common[b];
-      const double dx = sx[ia] - sx[ib];
-      const double dy = sy[ia] - sy[ib];
-      const double dz = sz[ia] - sz[ib];
-      if (seams::vec3::squared(dx, dy, dz) < cut2) {
-        ++nBonds;
-        ++deg[a];
-        ++deg[b];
-      }
+// A 444, 555 or 666 signature needs a chain through every bond. Such
+// a trail exists exactly when the non-isolated vertices are connected
+// and at most two have odd degree.
+bool fullChain(unsigned common, const unsigned *rows) {
+  int degreeSum = 0;
+  int odd = 0;
+  unsigned active = 0;
+  for (unsigned left = common; left; left &= left - 1) {
+    const int i = std::countr_zero(left);
+    const int degree = std::popcount(rows[i] & common);
+    if (degree > 0) {
+      active |= 1u << i;
+      degreeSum += degree;
+      odd += degree & 1;
     }
   }
-  int longest = 0;
-  for (int a = 0; a < nc; ++a) {
-    longest = std::max(longest, deg[a]);
+  if (degreeSum != 2 * std::popcount(common) || odd > 2) {
+    return false;
   }
-  // Stukowski's third index is the longest bonded chain. A disjoint pair of
-  // bonds has degree 1. A path of two bonds has degree 2. A 5-cycle has
-  // degree 2 as well, so the icosahedral 555 row is recognised by the bond
-  // count together with every common neighbour having two bonds.
-  if (nc == 4 && nBonds == 2 && longest == 1) {
-    return 421;
+  unsigned reached = 0;
+  unsigned next = active & (0u - active);
+  while (next != 0) {
+    const int i = std::countr_zero(next);
+    reached |= 1u << i;
+    next = (next | (rows[i] & common)) & ~reached;
   }
-  if (nc == 4 && nBonds == 2 && longest >= 2) {
-    return 422;
-  }
-  if (nc == 5 && nBonds == 5) {
-    return 555;
-  }
-  if (nc == 4 && nBonds == 4) {
-    return 444;
-  }
-  if (nc == 6 && nBonds == 6) {
-    return 666;
-  }
-  return 0;
+  return reached == active;
 }
 
-int adaptiveCnaLabel(const Cloud &cloud, int iatom, const std::vector<int> &offsets,
-                     const std::vector<int> &cols) {
+bool crystallineShell(const gen::FracBox &frame, const Cloud &cloud, int iatom,
+                      const std::vector<int> &offsets, const std::vector<int> &cols) {
   struct Near {
     double d2;
-    double x, y, z;
+    double d[3];
   };
   Near near[16];
   int nb = 0;
+  int worst = 0;
   const int a = offsets[static_cast<std::size_t>(iatom)];
   const int b = offsets[static_cast<std::size_t>(iatom + 1)];
-  const gen::FracBox frame = gen::makeFracBox(cloud);
   const auto &pi = cloud.pts[static_cast<std::size_t>(iatom)];
   for (int k = a; k < b; ++k) {
     const int j = cols[static_cast<std::size_t>(k)];
@@ -385,71 +359,85 @@ int adaptiveCnaLabel(const Cloud &cloud, int iatom, const std::vector<int> &offs
     const auto &pj = cloud.pts[static_cast<std::size_t>(j)];
     const auto dr = gen::exactDelta(frame, pi.x, pi.y, pi.z, pj.x, pj.y, pj.z);
     const double d2 = seams::vec3::squared(dr);
-    if (nb < 16) {
-      near[nb++] = {d2, dr[0], dr[1], dr[2]};
-    } else {
-      int worst = 0;
+    if (!(d2 > 0.0) || (nb == 16 && d2 >= near[worst].d2)) {
+      continue;
+    }
+    const int slot = nb < 16 ? nb++ : worst;
+    near[slot] = {d2, {dr[0], dr[1], dr[2]}};
+    if (nb == 16) {
+      worst = 0;
       for (int t = 1; t < nb; ++t) {
         if (near[t].d2 > near[worst].d2) {
           worst = t;
         }
       }
-      if (d2 < near[worst].d2) {
-        near[worst] = {d2, dr[0], dr[1], dr[2]};
-      }
     }
   }
   if (nb < 12) {
-    return 0;
+    return false;
   }
   std::sort(near, near + nb, [](const Near &p, const Near &q) { return p.d2 < q.d2; });
-  auto score = [&](int nn) {
-    double mean = 0.0;
-    double sx[14], sy[14], sz[14];
-    for (int k = 0; k < nn; ++k) {
-      mean += rgsafemath::sqrt_inline(near[k].d2);
-      sx[k] = near[k].x;
-      sy[k] = near[k].y;
-      sz[k] = near[k].z;
-    }
-    mean /= static_cast<double>(nn);
-    const double cut = kCnaScale * mean;
+  const auto score = [&](int nn, double spacing) {
+    const double cut = seams::cna::kScale * spacing;
     const double cut2 = cut * cut;
-    int n421 = 0;
-    int n422 = 0;
-    int n555 = 0;
-    int n444 = 0;
-    int n666 = 0;
+    // The cutoff is fixed across this shell. Each pair supplies one
+    // bit to each row. Reject a row as soon as its count rules out a match.
+    unsigned rows[14] = {};
+    int fours = 0;
     for (int j = 0; j < nn; ++j) {
-      const int sig = cnaSignature(sx, sy, sz, nn, cut2, j);
-      n421 += sig == 421;
-      n422 += sig == 422;
-      n555 += sig == 555;
-      n444 += sig == 444;
-      n666 += sig == 666;
+      for (int k = j + 1; k < nn; ++k) {
+        const double d2 = seams::fit::dist2(near[j].d, near[k].d);
+        if (d2 > 0.0 && d2 < cut2) {
+          rows[j] |= 1u << k;
+          rows[k] |= 1u << j;
+        }
+      }
+      const int count = std::popcount(rows[j]);
+      fours += count == 4;
+      if (count != 4 && count != (nn == 12 ? 5 : 6)) {
+        return false;
+      }
     }
-    if (nn == 12 && n421 == 12) {
-      return 1;
+    if (fours == 12 && nn == 12) {
+      int n421 = 0;
+      for (int j = 0; j < nn; ++j) {
+        const int sig = seams::cna::closePacked(rows[j], [&](int i) { return rows[i]; });
+        if (sig == 0) {
+          return false;
+        }
+        n421 += sig == 421;
+      }
+      return n421 == 12 || n421 == 6;
     }
-    if (nn == 12 && n421 == 6 && n422 == 6) {
-      return 2;
+    if (fours != (nn == 12 ? 0 : 6)) {
+      return false;
     }
-    if (nn == 12 && n555 == 12) {
-      return 3;
+    for (int j = 0; j < nn; ++j) {
+      if (!fullChain(rows[j], rows)) {
+        return false;
+      }
     }
-    if (nn == 14 && n444 == 6 && n666 == 8) {
-      return 4;
-    }
-    return 0;
+    return true;
   };
-  const int twelve = score(12);
-  if (twelve != 0) {
-    return twelve;
+  rgsafemath::Sum2 inner, outer;
+  for (int i = 0; i < 8; ++i) {
+    inner.add(rgsafemath::sqrt_inline(near[i].d2));
   }
-  if (nb >= 14) {
-    return score(14);
+  for (int i = 8; i < 12; ++i) {
+    outer.add(rgsafemath::sqrt_inline(near[i].d2));
   }
-  return 0;
+  if (score(12, (inner.value() + outer.value()) / 12.0)) {
+    return true;
+  }
+  if (nb < 14) {
+    return false;
+  }
+  // The first eight BCC bonds span half a body diagonal. As in rgdesc,
+  // convert them to edge lengths before averaging the two shells.
+  outer.add(rgsafemath::sqrt_inline(near[12].d2));
+  outer.add(rgsafemath::sqrt_inline(near[13].d2));
+  const double edge = (2.0 / std::numbers::sqrt3) * (inner.value() / 8.0);
+  return score(14, 0.5 * (edge + outer.value() / 6.0));
 }
 
 double tetraRmsd(const double u[4][3]) {
@@ -784,9 +772,9 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
   double qAgree = 0.0;
   int nDisagreeQ = 0;
   int nAgreeQ = 0;
+  const gen::FracBox censusBox = gen::makeFracBox(cloud);
   for (int i = 0; i < cloud.nop; ++i) {
-    const int cna = adaptiveCnaLabel(cloud, i, wideOff, wideCol);
-    if (cna == 0) {
+    if (!crystallineShell(censusBox, cloud, i, wideOff, wideCol)) {
       ++study.cnaOther;
     } else {
       ++study.cnaCrystal;

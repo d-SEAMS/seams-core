@@ -143,6 +143,16 @@ ice Ih atoms 128 hexagonal 128 q6bar 0.562448843702 shell_ih 128 pockets 0
 
 The test rejects any other hexagonal count or q6-bar mean.
 
+## Crystal counts in the interface census
+
+`iface::studyCloud` reports `cnaCrystal` for FCC, HCP, icosahedral
+and BCC sites. The BCC cutoff uses two estimates of the lattice
+spacing, one from eight half-diagonals and one from six edges. A
+444, 555 or 666 signature requires a connected trail through every
+bond among the common neighbours. The census and the diamond
+classifier share the test that distinguishes two disjoint bonds
+from two bonds joined at one site.
+
 ## Continuous shape measure in the engine
 
 For corresponding points, `absor::hornAbsOrientation` maps the target
