@@ -28,6 +28,12 @@ struct Series {
   Twofold<Pack> power;
 };
 
+// Append y^k and carry the next power, including its rounding error.
+static inline Series append(const Series &g, Twofold<Pack> y, int k) {
+  return {g.sum + g.power.hi, mul_add(Pack(static_cast<double>(k)), g.power.hi, g.moment),
+          g.power * y};
+}
+
 static inline Series geometric(Twofold<Pack> y, int count) {
   const Pack zero(0.0), one(1.0);
   if (count == 0) {
@@ -43,9 +49,7 @@ static inline Series geometric(Twofold<Pack> y, int count) {
     g.power = g.power * g.power;
     k *= 2;
     if ((size & bit) != 0) {
-      g.moment = mul_add(Pack(static_cast<double>(k)), g.power.hi, g.moment);
-      g.sum = g.sum + g.power.hi;
-      g.power = g.power * y;
+      g = append(g, y, k);
       ++k;
     }
   }
@@ -110,7 +114,11 @@ static inline void switchRow(const RationalSwitch &sw, const double *distance, s
           top = select(near, mul_sub(nFactor, a, moment), a + moment);
         }
       } else {
-        const Series b = d == sw.n - 1 ? prefix : geometric(base, d);
+        // At m = 2n +/- 1 the two series differ by a single term.
+        const Series b = d == sw.n - 1 ? prefix
+                         : d == sw.n + 1
+                             ? append({a, moment, prefix.power * base}, base, sw.n)
+                             : geometric(base, d);
         denom = mul_add(power, b.sum, a);
         far = b.power.hi;
         if (slope != nullptr) {

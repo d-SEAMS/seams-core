@@ -705,6 +705,7 @@ TEST_CASE("general switches retain small derivatives on every width", "[rgsafema
 
 TEST_CASE("Large powers retain the remainder of the distance ratio", "[rgsafemath][smooth_cv]") {
   const auto sw = GENERATE(smooth::makeSwitch(1, 0, 100, 1100, 2, 3),
+                           smooth::makeSwitch(1, 0, 2047, 4095, 2, 3),
                            smooth::makeSwitch(1, 0, 2047, 4096, 2, 3),
                            smooth::makeSwitch(1, 0, 2048, 4096, 2, 3));
   // The distances are exact. The reciprocal of each rounds before
