@@ -23,6 +23,7 @@
 #include <chill_plus_scheme.hpp>
 #include <domain.hpp>
 #include <harmonic_arithmetic.hpp>
+#include <index_cast.hpp>
 #include <neighbours.hpp>
 #include <order_rows.hpp>
 #include <real_harmonics.hpp>
@@ -40,13 +41,13 @@
 #include <chrono>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <mutex>
 #include <numbers>
 #include <optional>
 #include <unordered_map>
-#include <stdexcept>
 #include <utility>
 #ifdef SEAMS_HAS_OPENMP
 #include <omp.h>
@@ -156,6 +157,8 @@ template <typename Near>
 void selectNearest(Near *items, int keep, int count) {
   if (count <= 4) {
     sortNearest(items, count);
+  } else if (count == keep) {
+    std::sort(items, items + count);
   } else {
     std::partial_sort(items, items + keep, items + count);
   }
@@ -455,11 +458,7 @@ struct BondSites {
 
   static int neighbours(const std::vector<int> &row) {
     // The first ID names the central atom.
-    const auto n = row.empty() ? 0 : row.size() - 1;
-    if (!std::in_range<int>(n)) {
-      throw std::length_error("bond row exceeds the index range");
-    }
-    return static_cast<int>(n);
+    return row.empty() ? 0 : seams::checkedCast<int>(row.size() - 1);
   }
 
   BondSite *reserve(int n) {
@@ -482,6 +481,89 @@ struct BondSites {
       }
       const auto dr = displacement(origin, cloud.pts[static_cast<std::size_t>(j)]);
       sites[n++] = {seams::vec3::squared(dr), j, dr[0], dr[1], dr[2]};
+    }
+    return n;
+  }
+};
+
+// Resolve atom IDs once for a frame. Both the stored order and the
+// direct classifier then form one rgsafemath minimum-image row per atom.
+class BondRowsById {
+  using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
+  struct Xyz {
+    double x, y, z;
+  };
+  const Cloud &cloud_;
+  gen::DeltaRow displacements_;
+  std::unique_ptr<Xyz[]> xyz_;
+  std::vector<int> index_;
+
+  int resolve(int id) const {
+    if (!index_.empty()) {
+      const auto i = static_cast<std::size_t>(id);
+      return i < index_.size() ? index_[i] : -1;
+    }
+    const auto it = cloud_.idIndexMap.find(id);
+    return it == cloud_.idIndexMap.end() ? -1 : it->second;
+  }
+
+public:
+  BondRowsById(const Cloud &cloud, std::int64_t limit, [[maybe_unused]] bool wide)
+      : cloud_(cloud), displacements_(gen::makeFracBox(cloud), gen::coordinateSpan(cloud)),
+        xyz_(new Xyz[static_cast<std::size_t>(cloud.nop)]) {
+    int maxId = 0;
+#ifdef SEAMS_HAS_OPENMP
+#pragma omp parallel for schedule(static) reduction(max : maxId) if (wide)
+#endif
+    for (int i = 0; i < cloud.nop; ++i) {
+      const auto at = static_cast<std::size_t>(i);
+      const auto &p = cloud.pts[at];
+      xyz_[at] = {p.x, p.y, p.z};
+      maxId = std::max(maxId, p.atomID);
+    }
+    if (maxId > 0 && maxId < limit) {
+      index_.assign(static_cast<std::size_t>(maxId) + 1, -1);
+      for (int i = 0; i < cloud.nop; ++i) {
+        const int id = cloud.pts[static_cast<std::size_t>(i)].atomID;
+        if (id >= 0) {
+          index_[static_cast<std::size_t>(id)] = i;
+        }
+      }
+    }
+  }
+
+  int gather(int i, const std::vector<int> &row, int listed, BondSite *sites, bool skipSelf) const {
+    constexpr auto local = static_cast<std::size_t>(BondSites::localSize);
+    double stack[7 * local];
+    std::unique_ptr<double[]> heap;
+    const auto room = static_cast<std::size_t>(listed);
+    if (room > local) {
+      heap.reset(new double[7 * room]);
+    }
+    double *x = heap ? heap.get() : stack;
+    double *y = x + room;
+    double *z = y + room;
+    double *dx = z + room;
+    double *dy = dx + room;
+    double *dz = dy + room;
+    double *d2 = dz + room;
+    int n = 0;
+    for (std::size_t k = 1; k < row.size(); ++k) {
+      const int j = resolve(row[k]);
+      if (j < 0 || j >= cloud_.nop || (skipSelf && j == i)) {
+        continue;
+      }
+      const Xyz &p = xyz_[static_cast<std::size_t>(j)];
+      sites[n].j = j;
+      x[n] = p.x;
+      y[n] = p.y;
+      z[n] = p.z;
+      ++n;
+    }
+    const Xyz &p = xyz_[static_cast<std::size_t>(i)];
+    displacements_(p.x, p.y, p.z, x, y, z, static_cast<std::size_t>(n), dx, dy, dz, d2);
+    for (int k = 0; k < n; ++k) {
+      sites[k] = {d2[k], sites[k].j, dx[k], dy[k], dz[k]};
     }
     return n;
   }
@@ -1047,53 +1129,16 @@ static bool classifyBondsReal(
   const int nop = yCloud.nop;
   const int keepMax = rule.coordinationNumber;
   const bool indexed = csrOff && csrCols;
-  std::optional<gen::DeltaRow> displacements;
+  const bool wide = useTeam(nop, arithmetic.teamAtoms());
+  std::optional<BondRowsById> byId;
   std::optional<BondDisplacement> indexedDelta;
   if (indexed) {
     indexedDelta.emplace(yCloud);
   } else {
-    displacements.emplace(gen::makeFracBox(yCloud), gen::coordinateSpan(yCloud));
+    byId.emplace(yCloud, 4LL * nop, wide);
   }
 
-#ifdef SEAMS_HAS_OPENMP
-  const bool wide = useTeam(nop, arithmetic.teamAtoms());
-#endif
-  int maxId = 0;
-  if (csrOff == nullptr) {
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) reduction(max : maxId) if (wide)
-#endif
-    for (int i = 0; i < nop; i++) {
-      maxId = std::max(maxId, yCloud.pts[static_cast<std::size_t>(i)].atomID);
-    }
-  }
-  const bool denseIds = maxId > 0 && maxId < nop * 4;
-  std::vector<int> idToIndex;
-  if (denseIds) {
-    idToIndex.assign(static_cast<std::size_t>(maxId) + 1, -1);
-    for (int i = 0; i < nop; i++) {
-      const int id = yCloud.pts[static_cast<std::size_t>(i)].atomID;
-      if (id >= 0) {
-        idToIndex[static_cast<std::size_t>(id)] = i;
-      }
-    }
-  }
-  const auto resolve = [&](int id) {
-    if (denseIds) {
-      return (id >= 0 && id <= maxId) ? idToIndex[static_cast<std::size_t>(id)] : -1;
-    }
-    const auto it = yCloud.idIndexMap.find(id);
-    return it == yCloud.idIndexMap.end() ? -1 : it->second;
-  };
-
-  // Real l = 3 coefficients, unnormalised by the neighbour count: that
-  // factor cancels in c_ij. Coordinates are copied first so the parallel
-  // loop does not read a Point while another thread clears that Point's
-  // bond list.
-  struct Xyz {
-    double x, y, z;
-  };
-  std::vector<Xyz> xyz(indexed ? 0 : static_cast<std::size_t>(nop));
+  // The neighbour count cancels in c_ij. Keep unnormalised coefficients.
   // Zeroed by the loop below rather than by the constructor, so the team
   // and not the calling thread writes the pages.
   std::unique_ptr<double[]> qAtomStore(new double[static_cast<std::size_t>(nop) * kRealL3]);
@@ -1118,9 +1163,6 @@ static bool classifyBondsReal(
 #endif
   for (int i = 0; i < nop; i++) {
     auto &p = yCloud.pts[static_cast<std::size_t>(i)];
-    if (!indexed) {
-      xyz[static_cast<std::size_t>(i)] = {p.x, p.y, p.z};
-    }
     if (!Compare || keepBonds) {
       p.c_ij.clear();
     }
@@ -1133,7 +1175,7 @@ static bool classifyBondsReal(
   // team and then freed on the calling thread.
   std::vector<int> chosen;
   std::vector<int> flat;
-  std::vector<int> flatAt;
+  std::vector<std::size_t> flatAt;
   std::vector<int> nkeep(static_cast<std::size_t>(nop), 0);
   if (fixedKeep) {
     chosen.assign(static_cast<std::size_t>(nop) * static_cast<std::size_t>(keepMax), -1);
@@ -1145,13 +1187,13 @@ static bool classifyBondsReal(
         if (static_cast<int>(csrOff->size()) > i + 1) {
           cap = (*csrOff)[static_cast<std::size_t>(i) + 1] - (*csrOff)[static_cast<std::size_t>(i)];
         }
-      } else if (static_cast<std::size_t>(i) < nList.size() &&
-                 !nList[static_cast<std::size_t>(i)].empty()) {
-        cap = static_cast<int>(nList[static_cast<std::size_t>(i)].size()) - 1;
+      } else if (static_cast<std::size_t>(i) < nList.size()) {
+        cap = BondSites::neighbours(nList[static_cast<std::size_t>(i)]);
       }
-      flatAt[static_cast<std::size_t>(i) + 1] = flatAt[static_cast<std::size_t>(i)] + cap;
+      flatAt[static_cast<std::size_t>(i) + 1] =
+          flatAt[static_cast<std::size_t>(i)] + seams::toIndex(cap);
     }
-    flat.assign(static_cast<std::size_t>(flatAt[static_cast<std::size_t>(nop)]), -1);
+    flat.assign(flatAt.back(), -1);
   }
 
   seams::RegionErrors errors;
@@ -1166,7 +1208,6 @@ static bool classifyBondsReal(
       }
       // The distance and the minimum-image delta are one evaluation. A short
       // shell stays on the stack; a wider cutoff row spills, in the same order.
-      constexpr int kShort = BondSites::localSize;
       const int listed = indexed ? (*csrOff)[rowIndex + 1] - (*csrOff)[rowIndex]
                                  : BondSites::neighbours(nList[rowIndex]);
       BondSites sites;
@@ -1176,44 +1217,7 @@ static bool classifyBondsReal(
         nCand = BondSites::gather(yCloud, *indexedDelta, iatom, *csrCols, (*csrOff)[rowIndex],
                                    (*csrOff)[rowIndex + 1], candidates);
       } else {
-        int stackId[kShort];
-        double stackSite[7 * kShort];
-        std::vector<int> heapId;
-        std::vector<double> heapSite;
-        int *site = stackId;
-        double *lane = stackSite;
-        std::size_t room = kShort;
-        if (listed > kShort) {
-          room = static_cast<std::size_t>(listed);
-          heapId.resize(room);
-          heapSite.resize(7 * room);
-          site = heapId.data();
-          lane = heapSite.data();
-        }
-        const Xyz pi = xyz[rowIndex];
-        const auto &row = nList[rowIndex];
-        for (std::size_t j = 1; j < row.size(); ++j) {
-          const int jatom = resolve(row[j]);
-          if (jatom < 0 || jatom >= nop || jatom == iatom) {
-            continue;
-          }
-          const Xyz &pj = xyz[static_cast<std::size_t>(jatom)];
-          const auto at = static_cast<std::size_t>(nCand++);
-          site[at] = jatom;
-          lane[at] = pj.x;
-          lane[room + at] = pj.y;
-          lane[2 * room + at] = pj.z;
-        }
-        const double *dx = lane + 3 * room;
-        const double *dy = lane + 4 * room;
-        const double *dz = lane + 5 * room;
-        const double *d2 = lane + 6 * room;
-        (*displacements)(pi.x, pi.y, pi.z, lane, lane + room, lane + 2 * room,
-                         static_cast<std::size_t>(nCand), lane + 3 * room, lane + 4 * room,
-                         lane + 5 * room, lane + 6 * room);
-        for (int k = 0; k < nCand; ++k) {
-          candidates[k] = {d2[k], site[k], dx[k], dy[k], dz[k]};
-        }
+        nCand = byId->gather(iatom, nList[rowIndex], listed, candidates, true);
       }
       const int keep =
           (keepMax > 0) ? std::min(keepMax, nCand) : nCand;
@@ -1242,7 +1246,7 @@ static bool classifyBondsReal(
           chosen[static_cast<std::size_t>(iatom) * static_cast<std::size_t>(keepMax) +
                  static_cast<std::size_t>(j)] = jatom;
         } else {
-          flat[static_cast<std::size_t>(flatAt[static_cast<std::size_t>(iatom)] + j)] = jatom;
+          flat[flatAt[static_cast<std::size_t>(iatom)] + static_cast<std::size_t>(j)] = jatom;
         }
       }
       double *dst = qAtom + rowIndex * kRealL3;
@@ -1268,7 +1272,7 @@ static bool classifyBondsReal(
       return chosen[static_cast<std::size_t>(atom) * static_cast<std::size_t>(keepMax) +
                     static_cast<std::size_t>(slot)];
     }
-    return flat[static_cast<std::size_t>(flatAt[static_cast<std::size_t>(atom)] + slot)];
+    return flat[flatAt[static_cast<std::size_t>(atom)] + static_cast<std::size_t>(slot)];
   };
 
   // c_ij from the real l = 3 inner product. Norms were formed once per atom.
@@ -2956,19 +2960,6 @@ int chill::numStaggered(
   return num_staggrd;
 }
 
-namespace {
-
-int resolveId(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-              const std::vector<int> &idToIndex, int maxId, bool dense, int id) {
-  if (dense) {
-    return (id >= 0 && id <= maxId) ? idToIndex[static_cast<std::size_t>(id)] : -1;
-  }
-  const auto it = yCloud.idIndexMap.find(id);
-  return it == yCloud.idIndexMap.end() ? -1 : it->second;
-}
-
-} // namespace
-
 void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                       const std::vector<std::vector<int>> &nList,
                       const BondClassifier &rule, BondOrder &order,
@@ -2981,9 +2972,7 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
   seams::prepareCompute();
   [[maybe_unused]] const seams::TeamWidth team(yCloud.nop);
   const int nop = yCloud.nop;
-#ifdef SEAMS_HAS_OPENMP
   const bool wide = useTeam(nop, arithmetic.teamAtoms());
-#endif
   const int keepMax = rule.coordinationNumber;
   order.keepMax = keepMax;
   const int qn = std::max(nop, 0) * kRealL3;
@@ -3032,41 +3021,8 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
   if (nop <= 0) {
     return;
   }
-  int maxId = 0;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) reduction(max : maxId) if (wide)
-#endif
-  for (int i = 0; i < nop; i++) {
-    maxId = std::max(maxId, yCloud.pts[static_cast<std::size_t>(i)].atomID);
-  }
-  // Atom IDs are frame-wide. A rank's cloud is only its block, so the old
-  // nop*4 test left every eight-rank lookup on the hash map.
-  const bool dense = maxId > 0 && maxId < 4000000;
-  std::vector<int> idToIndex;
-  if (dense) {
-    idToIndex.assign(static_cast<std::size_t>(maxId) + 1, -1);
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (wide)
-#endif
-    for (int i = 0; i < nop; i++) {
-      const int id = yCloud.pts[static_cast<std::size_t>(i)].atomID;
-      if (id >= 0) {
-        idToIndex[static_cast<std::size_t>(id)] = i;
-      }
-    }
-  }
-  struct Xyz {
-    double x, y, z;
-  };
-  std::vector<Xyz> xyz(static_cast<std::size_t>(nop));
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (wide)
-#endif
-  for (int i = 0; i < nop; i++) {
-    const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
-    xyz[static_cast<std::size_t>(i)] = {p.x, p.y, p.z};
-  }
-  const gen::FracBox frame = gen::makeFracBox(yCloud);
+  // A rank stores only part of the frame, but IDs span the whole frame.
+  const BondRowsById byId(yCloud, 4000000, wide);
   const bool fixedKeep = keepMax > 0;
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
@@ -3083,20 +3039,11 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
       if (static_cast<std::size_t>(iatom) >= nList.size()) {
         return;
       }
-      const Xyz pi = xyz[static_cast<std::size_t>(iatom)];
       const auto &row = nList[static_cast<std::size_t>(iatom)];
+      const int listed = BondSites::neighbours(row);
       BondSites sites;
-      auto *candidates = sites.reserve(BondSites::neighbours(row));
-      int nCand = 0;
-      for (std::size_t j = 1; j < row.size(); j++) {
-        const int jatom = resolveId(yCloud, idToIndex, maxId, dense, row[j]);
-        if (jatom < 0) {
-          continue;
-        }
-        const Xyz pj = xyz[static_cast<std::size_t>(jatom)];
-        const auto dr = gen::exactDelta(frame, pi.x, pi.y, pi.z, pj.x, pj.y, pj.z);
-        candidates[nCand++] = {seams::vec3::squared(dr), jatom, dr[0], dr[1], dr[2]};
-      }
+      auto *candidates = sites.reserve(listed);
+      const int nCand = byId.gather(iatom, row, listed, candidates, false);
       const int keep = fixedKeep ? std::min(keepMax, nCand) : nCand;
       if (keep == 0) {
         return;
