@@ -394,35 +394,9 @@ harmonicPair(int orderL, int absM, const AngularTerms &terms) {
 
 using Frame = molSys::PointCloud<molSys::Point<double>, double>;
 
-// One distance ordering for the raw bond API, CHILL and the two CHILL+ rules.
-struct BondSite {
-  double d2;
-  int j;
+// The vector of a bond, for the arithmetic of one shell at a time.
+struct Bond {
   double x, y, z;
-  bool operator<(const BondSite &other) const {
-    return d2 < other.d2 || (d2 == other.d2 && j < other.j);
-  }
-};
-
-// The row bounds the buffer before we discard self and invalid indices.
-struct BondSites {
-  static constexpr int localSize = 32;
-  BondSite local[localSize];
-  std::unique_ptr<BondSite[]> overflow;
-
-  static int neighbours(const std::vector<int> &row) {
-    // The first ID names the central atom.
-    return row.empty() ? 0 : seams::checkedCast<int>(row.size() - 1);
-  }
-
-  BondSite *reserve(int n) {
-    if (n <= localSize) {
-      return local;
-    }
-    overflow.reset(new BondSite[static_cast<std::size_t>(n)]);
-    return overflow.get();
-  }
-
 };
 
 // The cloud index of an atom ID, or -1. The IDs of a frame go to a table when
@@ -460,62 +434,6 @@ public:
 private:
   const Frame &cloud_;
   std::vector<int> index_;
-};
-
-// One rgsafemath minimum-image row for an atom of a list by ID.
-class BondRowsById {
-  struct Xyz {
-    double x, y, z;
-  };
-  const Frame &cloud_;
-  gen::DeltaRow displacements_;
-  std::unique_ptr<Xyz[]> xyz_;
-  AtomIndex index_;
-
-public:
-  BondRowsById(const Frame &cloud, std::int64_t limit, [[maybe_unused]] bool wide)
-      : cloud_(cloud), displacements_(cloud),
-        xyz_(new Xyz[static_cast<std::size_t>(cloud.nop)]), index_(cloud, limit, wide) {
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (wide)
-#endif
-    for (int i = 0; i < cloud.nop; ++i) {
-      const auto at = static_cast<std::size_t>(i);
-      const auto &p = cloud.pts[at];
-      xyz_[at] = {p.x, p.y, p.z};
-    }
-  }
-
-  int gather(const std::vector<int> &row, int listed, BondSite *sites, int i) const {
-    constexpr auto local = static_cast<std::size_t>(BondSites::localSize);
-    double stack[gen::deltaStorage(local)];
-    std::unique_ptr<double[]> heap;
-    const auto room = static_cast<std::size_t>(listed);
-    if (room > local) {
-      heap.reset(new double[gen::deltaStorage(room)]);
-    }
-    const gen::DeltaColumns d(heap ? heap.get() : stack, room);
-    int n = 0;
-    for (std::size_t k = 1; k < row.size(); ++k) {
-      const int j = index_(row[k]);
-      if (j < 0 || j >= cloud_.nop) {
-        continue;
-      }
-      const Xyz &p = xyz_[static_cast<std::size_t>(j)];
-      sites[n].j = j;
-      d.site(static_cast<std::size_t>(n), p);
-      ++n;
-    }
-    if (n == 0) {
-      return 0;
-    }
-    const Xyz &p = xyz_[static_cast<std::size_t>(i)];
-    d.wrap(displacements_, static_cast<std::size_t>(n), p.x, p.y, p.z);
-    for (int k = 0; k < n; ++k) {
-      sites[k] = {d.r[k], sites[k].j, d.dx[k], d.dy[k], d.dz[k]};
-    }
-    return n;
-  }
 };
 
 // Real l = 3 harmonics, one row per bond. Channels are
@@ -616,7 +534,7 @@ struct L3Arithmetic {
     return seams::product::realDotValue(weighted, b, kRealL3, product);
   }
 
-  double evaluate(const BondSite *neighbours, int count, double *dst) const {
+  double evaluate(const Bond *neighbours, int count, double *dst) const {
     if (count == 0) {
       std::fill_n(dst, kRealL3, 0.0);
       return 0.0;
@@ -637,7 +555,7 @@ struct L3Arithmetic {
       const int batch = std::min(kBatch, count - first);
       alignas(64) double x[kBatch], y[kBatch], z[kBatch];
       for (int k = 0; k < kBatch; ++k) {
-        const BondSite &near = neighbours[first + std::min(k, batch - 1)];
+        const Bond &near = neighbours[first + std::min(k, batch - 1)];
         x[k] = near.x;
         y[k] = near.y;
         z[k] = near.z;
@@ -757,13 +675,12 @@ public:
       });
       return;
     }
-    std::vector<BondSite> sites(static_cast<std::size_t>(keep));
+    std::vector<Bond> sites(static_cast<std::size_t>(keep));
     for (int a = 0; a < atoms_; ++a) {
       const int used = std::min(count(a), keep);
       for (int s = 0; s < used; ++s) {
         const int k = s * stride + a;
-        sites[static_cast<std::size_t>(s)] = {near_.square[k], atom(a, s), near_.x[k], near_.y[k],
-                                              near_.z[k]};
+        sites[static_cast<std::size_t>(s)] = {near_.x[k], near_.y[k], near_.z[k]};
       }
       double *const row = rows + 8 * static_cast<std::size_t>(a);
       row[kRealL3] = arithmetic.evaluate(sites.data(), used, row);
@@ -897,20 +814,30 @@ template <class Row> gen::CsrRows blockRows(int begin, int atoms, const Row &row
   return {offsets, cols.data()};
 }
 
-// The rows of a list by atom ID, where each row starts with its own atom.
+// The rows of a list by atom ID, where each row starts with its own atom. An
+// atom that which leaves out has none.
 struct IdRows {
   const Frame &cloud;
   const std::vector<std::vector<int>> &rows;
   const AtomIndex index;
+  const std::vector<char> *which;
 
   IdRows(const Frame &frame, const std::vector<std::vector<int>> &list, bool wide)
-      : cloud(frame), rows(list), index(frame, 4LL * frame.nop, wide) {}
+      : IdRows(frame, list, wide, 4LL * frame.nop, nullptr) {}
+  IdRows(const Frame &frame, const std::vector<std::vector<int>> &list, bool wide,
+         std::int64_t limit, const std::vector<char> *some)
+      : cloud(frame), rows(list), index(frame, limit, wide), which(some) {}
+
+  bool selected(int i) const {
+    const auto at = static_cast<std::size_t>(i);
+    return which == nullptr || (at < which->size() && (*which)[at] != 0);
+  }
 
   gen::CsrRows operator()(int begin) const {
     const auto many = std::min(rows.size(), static_cast<std::size_t>(cloud.nop));
     return blockRows(begin, static_cast<int>(many), [&](int i, std::vector<int> &cols) {
       const auto &row = rows[static_cast<std::size_t>(i)];
-      for (std::size_t k = 1; k < row.size(); ++k) {
+      for (std::size_t k = 1; selected(i) && k < row.size(); ++k) {
         cols.push_back(index(row[k]));
       }
     });
@@ -2439,15 +2366,7 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
                       const std::vector<std::vector<int>> &nList,
                       const BondClassifier &rule, BondOrder &order,
                       const std::vector<char> *which, bool fresh) {
-  const L3Arithmetic arithmetic;
-  std::optional<seams::PinSession> placed;
-  if (useTeam(yCloud.nop, arithmetic.teamAtoms())) {
-    placed.emplace();
-  }
-  seams::prepareCompute();
-  [[maybe_unused]] const seams::TeamWidth team(yCloud.nop);
   const int nop = yCloud.nop;
-  const bool wide = useTeam(nop, arithmetic.teamAtoms());
   const int keepMax = rule.coordinationNumber;
   order.keepMax = keepMax;
   const auto n = static_cast<std::size_t>(std::max(nop, 0));
@@ -2466,50 +2385,49 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
   if (nop <= 0) {
     return;
   }
-  // A rank stores only part of the frame, but IDs span the whole frame.
-  const BondRowsById byId(yCloud, 4000000, wide);
-  seams::RegionErrors errors;
+  const BondPass pass(nop);
 #ifdef SEAMS_HAS_OPENMP
   const double orderT0 = omp_get_wtime();
   const int orderThreads = omp_get_max_threads();
-#pragma omp parallel for schedule(static) if (wide)
 #endif
-  for (int iatom = 0; iatom < nop; iatom++) {
-    errors.run([&] {
-      const auto index = static_cast<std::size_t>(iatom);
-      const bool selected = !which || (index < which->size() && (*which)[index] != 0);
-      if (!selected && sized && !fresh) {
-        return;
+  // A rank stores only part of the frame, but IDs span the whole frame.
+  const IdRows rows(yCloud, nList, pass.wide, 4000000, which);
+  const gen::RowDisplacements displacements(yCloud);
+  const int most = fixedKeep ? keepMax : SortedBonds::whole;
+  seams::team::run({seams::team::chunksOf(n, pass.step)}, [&](std::size_t, std::size_t chunk, int) {
+    const int lo = static_cast<int>(chunk * pass.step);
+    const int hi = static_cast<int>(std::min(n, (chunk + 1) * pass.step));
+    thread_local SortedBonds bonds;
+    eachBlock(lo, hi, [&](int begin, int end) {
+      Shells::Order shells[SortedBonds::stride];
+      bonds.read(displacements, begin, end, rows(begin), false, most);
+      bonds.sum(pass.arithmetic, most, shells[0].row);
+      for (int i = begin; i < end; ++i) {
+        // A refresh replaces the entire selected row, including when the
+        // shell shrinks or disappears. A fresh pass also clears ghost rows.
+        if (!rows.selected(i) && sized && !fresh) {
+          continue;
+        }
+        const auto index = static_cast<std::size_t>(i);
+        const int a = i - begin;
+        const int keep = std::min(bonds.count(a), most);
+        order.nkeep[index] = keep;
+        int *chosen;
+        if (fixedKeep) {
+          chosen = order.chosen.data() + index * width;
+          std::fill(chosen + keep, chosen + width, -1);
+        } else {
+          order.rows[index].resize(static_cast<std::size_t>(keep));
+          chosen = order.rows[index].data();
+        }
+        for (int s = 0; s < keep; ++s) {
+          chosen[s] = bonds.atom(a, s);
+        }
+        std::copy_n(shells[a].row, kRealL3, order.q.data() + index * kRealL3);
+        order.norm[index] = shells[a].row[kRealL3];
       }
-      // A refresh replaces the entire selected row, including when the
-      // shell shrinks or disappears. A fresh pass also clears ghost rows.
-      BondSites sites;
-      BondSite *candidates = sites.local;
-      int nCand = 0;
-      if (selected && index < nList.size()) {
-        const auto &row = nList[index];
-        const int listed = BondSites::neighbours(row);
-        candidates = sites.reserve(listed);
-        nCand = byId.gather(row, listed, candidates, iatom);
-      }
-      const int keep = fixedKeep ? std::min(keepMax, nCand) : nCand;
-      selectNearest(candidates, keep, nCand);
-      order.nkeep[index] = keep;
-      int *chosen;
-      if (fixedKeep) {
-        chosen = order.chosen.data() + index * width;
-        std::fill(chosen + keep, chosen + width, -1);
-      } else {
-        order.rows[index].resize(static_cast<std::size_t>(keep));
-        chosen = order.rows[index].data();
-      }
-      for (int j = 0; j < keep; ++j) {
-        chosen[j] = candidates[j].j;
-      }
-      order.norm[index] = arithmetic.evaluate(candidates, keep, order.q.data() + index * kRealL3);
     });
-  }
-  errors.rethrow();
+  });
 #ifdef SEAMS_HAS_OPENMP
   if (const char *split = std::getenv("SEAMS_SPLIT")) {
     if (split[0] == '1') {
