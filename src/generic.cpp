@@ -176,8 +176,8 @@ double gen::getAverageWithoutOutliers(std::vector<double> values) {
       *it = rgsafemath::ldexp_inline(*it, -shift);
     }
   }
-  const double sum = seams::product::reduce(&*first, count, seams::product::reduction());
-  const double mean = std::clamp(sum / count, *first, *(last - 1));
+  const double value = seams::product::mean(&*first, count, seams::product::reduction());
+  const double mean = std::clamp(value, *first, *(last - 1));
   return rgsafemath::ldexp_inline(mean, shift);
 }
 

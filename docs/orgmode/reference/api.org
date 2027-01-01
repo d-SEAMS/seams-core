@@ -409,6 +409,13 @@ comparison of the same neighbour graph, set both variables to ~repro~.
 mode is available in all builds. The names ~ozaki1~ and ~ozaki2~ select
 the same products as ~ozaki-i~ and ~ozaki-ii~.
 
+With ~SEAMS_SUM=neumaier~, the engine keeps the low part of a sum
+through division by the number of terms. This applies to finite
+order-parameter means, shell centres and bootstrap means. When a
+common power of two converts the observations to exact integers
+with room for a full resample, the bootstrap ranks integer totals
+and divides only the totals that enter the two percentiles.
+
 For an ~ozaki-ii~ dot product, a nonzero error bound that reaches
 zero leaves the sign undecided. The engine then sums the original
 products with ~repro~. This also covers an unavailable error bound.

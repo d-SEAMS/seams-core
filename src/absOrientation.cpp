@@ -13,6 +13,7 @@
 //-----------------------------------------------------------------------------------
 
 #include <absOrientation.hpp>
+#include <centred.hpp>
 #include <frame_fit.hpp>
 #include <ozaki.hpp>
 
@@ -56,10 +57,9 @@ void center(Points &out) {
       column.array() -= anchor;
     }
     const Eigen::Ref<const Eigen::VectorXd> values(column);
-    const double total = sum == seams::product::Reduction::Left
-                             ? rgsafemath::sum_plain(values.data(), static_cast<std::size_t>(n))
-                             : seams::product::reduce(values.data(), n, sum);
-    column.array() -= total / n;
+    column.array() -= sum == seams::product::Reduction::Left
+                          ? rgsafemath::sum_plain(values.data(), static_cast<std::size_t>(n)) / n
+                          : seams::product::mean(values.data(), n, sum);
   }
 }
 
@@ -71,10 +71,9 @@ bool centeredForFit(const Eigen::MatrixXd &points, Points &out, int &exponent) {
   if (!std::isfinite(peak)) {
     return false;
   }
-  exponent = 0;
-  if (peak > 0 && (peak < 0x1p-400 || peak > 0x1p400)) {
-    std::frexp(peak, &exponent);
-    out = points.unaryExpr([exponent](double x) { return std::ldexp(x, -exponent); });
+  exponent = seams::rows::fitExponent(peak);
+  if (exponent != 0) {
+    out = points.unaryExpr([exponent](double x) { return rgsafemath::ldexp_inline(x, -exponent); });
   } else {
     out = points;
   }

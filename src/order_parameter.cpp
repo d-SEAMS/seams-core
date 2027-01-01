@@ -707,6 +707,8 @@ topoparam::rodgerF4(const molSys::PointCloud<molSys::Point<double>, double> &yCl
   const auto [molecule, hydrogens] =
       bond::hydrogensByMolecule(yCloud, oxygenType, hydrogenType);
   const gen::FracBox box = gen::makeFracBox(yCloud);
+  const auto reduction = seams::product::reduction();
+  const bool fold = reduction == seams::product::Reduction::Left;
   for (int i = 0; i < yCloud.nop; i++) {
     const auto &pi = yCloud.pts[static_cast<std::size_t>(i)];
     if (pi.type != oxygenType) {
@@ -722,8 +724,6 @@ topoparam::rodgerF4(const molSys::PointCloud<molSys::Point<double>, double> &yCl
     }
     double acc = 0.0;
     int nPair = 0;
-    const bool fold =
-        seams::product::reduction() == seams::product::Reduction::Left;
     std::vector<double> terms;
     for (std::size_t m = 1; m < nList[static_cast<std::size_t>(i)].size(); m++) {
       const int jid = nList[static_cast<std::size_t>(i)][m];
@@ -762,33 +762,16 @@ topoparam::rodgerF4(const molSys::PointCloud<molSys::Point<double>, double> &yCl
       }
     }
     if (nPair > 0) {
-      const double sum =
-          fold ? acc
-               : seams::product::reduce(terms.data(), static_cast<int>(terms.size()),
-                                        seams::product::reduction());
-      out[static_cast<std::size_t>(i)] = sum / static_cast<double>(nPair);
+      out[static_cast<std::size_t>(i)] =
+          fold ? acc / nPair : seams::product::mean(terms.data(), nPair, reduction);
     }
   }
   return out;
 }
 
 double topoparam::meanFinite(const std::vector<double> &values) {
-  if (seams::product::reduction() != seams::product::Reduction::Left) {
-    return seams::product::meanOfFinite(values.data(), static_cast<int>(values.size()),
-                                        seams::product::reduction());
-  }
-  double acc = 0.0;
-  int n = 0;
-  for (double v : values) {
-    if (std::isfinite(v)) {
-      acc += v;
-      ++n;
-    }
-  }
-  if (n == 0) {
-    return std::numeric_limits<double>::quiet_NaN();
-  }
-  return acc / static_cast<double>(n);
+  return seams::product::meanOfFinite(values.data(), static_cast<int>(values.size()),
+                                      seams::product::reduction());
 }
 
 namespace {

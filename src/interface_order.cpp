@@ -1115,7 +1115,7 @@ double slope(const std::vector<double> &x, const std::vector<double> &y) {
       const double d = v[static_cast<std::size_t>(i)] - origin;
       delta[i] = rgsafemath::ldexp_inline(d, -exponent);
     }
-    const double offset = seams::product::reduce(delta, n, sum) / n;
+    const double offset = seams::product::mean(delta, n, sum);
     for (int i = 0; i < n; ++i) {
       delta[i] -= offset;
     }

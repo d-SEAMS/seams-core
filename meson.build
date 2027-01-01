@@ -610,6 +610,7 @@ int main() {
   rgsafemath_pebay_cov_t stats{};
   rgsafemath_pebay_cov_stats(r, r + 3, 3, &stats);
   r[2] = rgsafemath::mean2(r, 3);
+  r[3] = rgsafemath::mean2_by(r, 2, 3.0);
   det.addTripleProduct(r[0], r[0], r[0]);
   r[1] = det.value();
   if (!rgsafemath::portable::try_certified_dot(r, r, 1, r[1])) {

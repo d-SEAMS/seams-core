@@ -2,6 +2,7 @@
 #pragma STDC FP_CONTRACT OFF
 #endif
 
+#include <centred.hpp>
 #include <citations_registry.hpp>
 #include <cpu_features.hpp>
 #include <ozaki.hpp>
@@ -1183,6 +1184,29 @@ double reduce(const double *x, int n, Reduction r) {
   return leftSum(x, n);
 }
 
+double mean(const double *x, int n, Reduction r) {
+  if (n <= 0) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  if (r != Reduction::Neumaier) {
+    return reduce(x, n, r) / n;
+  }
+  citeRgsafemath(seams::cite::CiteKey::OgitaRumpOishi2005);
+  const auto count = static_cast<std::size_t>(n);
+  const double value = rgsafemath::mean2(x, count);
+  if (std::isfinite(value)) {
+    return value;
+  }
+  // A running sum can overflow before large terms cancel. Recover the
+  // small remainder before considering a scale that could erase it.
+  const double total = rgsafemath::sum2(x, count);
+  if (!std::isinf(total)) {
+    return total / n;
+  }
+  const seams::rows::ScaledSeries scaled(x, count);
+  return scaled.restore(rgsafemath::mean2(scaled.data(), count));
+}
+
 double pairwiseBound(int n, long double absSum) {
   if (!(absSum > 0) || n <= 1) {
     return 0.0;
@@ -1471,10 +1495,21 @@ double meanOfFinite(const double *x, int n, Reduction r) {
   if (n <= 0) {
     return std::numeric_limits<double>::quiet_NaN();
   }
+  if (r == Reduction::Left) {
+    double total = 0.0;
+    int count = 0;
+    for (int i = 0; i < n; ++i) {
+      if (std::isfinite(x[i])) {
+        total += x[i];
+        ++count;
+      }
+    }
+    return count ? total / count : std::numeric_limits<double>::quiet_NaN();
+  }
   const auto finite = [](double value) { return std::isfinite(value); };
   const auto *firstMissing = std::find_if_not(x, x + n, finite);
   if (firstMissing == x + n) {
-    return reduce(x, n, r) / static_cast<double>(n);
+    return mean(x, n, r);
   }
   std::vector<double> kept;
   kept.reserve(static_cast<std::size_t>(n - 1));
@@ -1484,11 +1519,7 @@ double meanOfFinite(const double *x, int n, Reduction r) {
       kept.push_back(*p);
     }
   }
-  if (kept.empty()) {
-    return std::numeric_limits<double>::quiet_NaN();
-  }
-  return reduce(kept.data(), static_cast<int>(kept.size()), r) /
-         static_cast<double>(kept.size());
+  return mean(kept.data(), static_cast<int>(kept.size()), r);
 }
 
 bool int8Gemm(int m, int n, int k, const signed char *A, int lda,

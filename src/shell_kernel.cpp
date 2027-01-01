@@ -605,8 +605,8 @@ double shapeMeasure(const Eigen::MatrixXd &environment) {
     mobile.row(i) = environment.row(hit.permutation[static_cast<std::size_t>(i)]) - origin;
   }
   for (int k = 0; k < 3; ++k) {
-    fixed.col(k).array() -= seams::product::reduce(fixed.col(k).data(), n, sum) / n;
-    mobile.col(k).array() -= seams::product::reduce(mobile.col(k).data(), n, sum) / n;
+    fixed.col(k).array() -= seams::product::mean(fixed.col(k).data(), n, sum);
+    mobile.col(k).array() -= seams::product::mean(mobile.col(k).data(), n, sum);
   }
   Shell rotated(n, 3);
   for (int i = 0; i < n; ++i) {

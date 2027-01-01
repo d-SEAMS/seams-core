@@ -2773,7 +2773,7 @@ chill::getq6(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
       const double denom = rgsafemath::sqrt_inline(a.norm * b.norm);
       correlations[k] = denom > 0.0 ? inner(a.q, b.q) / denom : 0.0;
     }
-    resultQ[i] = seams::product::reduce(correlations, a.count, math.sum) / a.count;
+    resultQ[i] = seams::product::mean(correlations, a.count, math.sum);
   }
   return resultQ;
 }

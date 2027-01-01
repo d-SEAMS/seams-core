@@ -38,9 +38,9 @@ using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
 
 // A shared power of two turns each observation into an exact integer if
 // its low bits fit. Reserve enough headroom for n copies of the largest
-// magnitude. A wider range needs the full reproducible sum on every draw.
+// magnitude. A wider range needs the selected reduction on every draw.
 bool rankDraws(const std::vector<double> &samples, int nDraw, std::uint64_t state,
-               BootstrapInterval &out) {
+               seams::product::Reduction sum, BootstrapInterval &out) {
   double largest = 0.0;
   for (double x : samples) {
     if (!std::isfinite(x) || (x == 0.0 && std::signbit(x))) {
@@ -78,13 +78,19 @@ bool rankDraws(const std::vector<double> &samples, int nDraw, std::uint64_t stat
     totals.push_back(total);
   }
 
-  // Rounding a sum and dividing by n both preserve rank. Only the
-  // adjacent totals entering each percentile need rounding. Each signed
-  // part has at most 32 significant bits and the two have the same sign.
-  const auto mean = [scale, n](std::int64_t total) {
+  // Division by n preserves rank. Only the adjacent totals entering
+  // each percentile need rounding. Each signed part has at most 32
+  // significant bits and the two have the same sign.
+  const auto mean = [scale, n, sum](std::int64_t total) {
     constexpr std::int64_t base = std::int64_t{1} << 32;
-    const double parts[] = {rgsafemath::ldexp_inline(static_cast<double>(total / base), 32 - scale),
-                            rgsafemath::ldexp_inline(static_cast<double>(total % base), -scale)};
+    double parts[] = {static_cast<double>(total / base) * 0x1p32, static_cast<double>(total % base)};
+    if (sum == seams::product::Reduction::Neumaier) {
+      // Divide in integer units so a finite mean can have a sum above DBL_MAX.
+      return rgsafemath::ldexp_inline(rgsafemath::mean2_by(parts, 2, static_cast<double>(n)), -scale);
+    }
+    for (double &part : parts) {
+      part = rgsafemath::ldexp_inline(part, -scale);
+    }
     return seams::product::reproSum(parts, 2) / static_cast<double>(n);
   };
   out.lo = seams::rows::quantile7(totals, 0.025, mean);
@@ -106,7 +112,7 @@ double tenNinety(const std::vector<double> &coord, const std::vector<double> &va
   const auto first = value.size() * 3 / 4;
   const int count = static_cast<int>(value.size() - first);
   const double lo =
-      seams::product::reduce(value.data() + first, count, seams::product::reduction()) / count;
+      seams::product::mean(value.data() + first, count, seams::product::reduction());
   if (!(hi > lo)) {
     return 0.0;
   }
@@ -157,10 +163,10 @@ BootstrapInterval bootstrapMean(const std::vector<double> &samples, int nDraw, s
   }
   const auto sum = seams::product::reduction();
   const int n = static_cast<int>(samples.size());
-  out.mean = seams::product::reduce(samples.data(), n, sum) / n;
+  out.mean = seams::product::mean(samples.data(), n, sum);
   std::uint64_t state = seed == 0 ? 1 : seed;
-  if (sum == seams::product::Reduction::Repro &&
-      n > 1 && rankDraws(samples, nDraw, state, out)) {
+  if ((sum == seams::product::Reduction::Repro || sum == seams::product::Reduction::Neumaier) &&
+      n > 1 && rankDraws(samples, nDraw, state, sum, out)) {
     out.excludesZero = out.lo > 0.0 || out.hi < 0.0;
     return out;
   }
@@ -169,16 +175,16 @@ BootstrapInterval bootstrapMean(const std::vector<double> &samples, int nDraw, s
   std::vector<double> resample(sum == seams::product::Reduction::Left ? 0 : samples.size());
   const auto pick = [&] { return samples[seams::rows::xorshift<13, 7, 17>(state) % samples.size()]; };
   for (int draw = 0; draw < nDraw; ++draw) {
-    double acc = 0.0;
     if (sum == seams::product::Reduction::Left) {
+      double acc = 0.0;
       for (int i = 0; i < n; ++i) {
         acc += pick();
       }
+      means.push_back(acc / n);
     } else {
       std::generate(resample.begin(), resample.end(), pick);
-      acc = seams::product::reduce(resample.data(), n, sum);
+      means.push_back(seams::product::mean(resample.data(), n, sum));
     }
-    means.push_back(acc / n);
   }
   out.lo = seams::rows::quantile7(means, 0.025);
   out.hi = seams::rows::quantile7(means, 0.975);
@@ -227,7 +233,7 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
   const auto sum = seams::product::reduction();
   const auto meanOf = [sum](const std::vector<double> &values) {
     const int n = static_cast<int>(values.size());
-    return n > 0 ? seams::product::reduce(values.data(), n, sum) / n : 0.0;
+    return n > 0 ? seams::product::mean(values.data(), n, sum) : 0.0;
   };
   std::array<std::vector<double>, 3> offsets;
   for (int i = anchor; i < cloud.nop; ++i) {
