@@ -1727,6 +1727,10 @@ struct FirstChill {
   }
 };
 
+// Atoms that one thread labels in the time that a team takes to meet three
+// times.
+constexpr std::size_t kLabelGrain = 1024;
+
 // No other sum over the bonds of a shell.
 struct NoSum {};
 
@@ -1808,12 +1812,22 @@ int chillLabels(Frame &yCloud, const Rows &rows, bool keepBonds, std::size_t ste
   return cubic.load(std::memory_order_relaxed);
 }
 
-// The labels of one rule on the rows of a list. A caller that has prepared its
-// team gets even shares of the atoms. Any other call stays on its own thread
-// for up to 2048 atoms, where no stage can wait for a worker whose core is busy.
+// The labels of one rule on the rows of a list. A call that finds no prepared
+// team places its own. Beside another busy process it stays on its thread for
+// up to 4096 atoms, which take that thread 0.1 to 0.3 ms: a stage that waits for
+// a worker on a busy core can take ten times as long.
 template <class Rule, class Rows> int labelRows(Frame &yCloud, const Rows &rows, bool keepBonds) {
-  const auto atoms = static_cast<std::size_t>(yCloud.nop);
-  const std::size_t step = seams::teamPrepared() ? seams::team::evenChunk(atoms, 256) : 2048;
+  const int n = yCloud.nop;
+  const auto atoms = static_cast<std::size_t>(n);
+  std::optional<seams::PinSession> placed;
+  bool team = seams::teamPrepared();
+  if (!team && useTeam(n, static_cast<int>(kLabelGrain) + 1) &&
+      (n > 4096 || seams::othersIdle())) {
+    placed.emplace();
+    seams::prepareCompute();
+    team = true;
+  }
+  const std::size_t step = team ? seams::team::evenChunk(atoms, kLabelGrain) : atoms;
   return chillLabels<Rule>(yCloud, rows, keepBonds, step);
 }
 
@@ -1842,7 +1856,7 @@ bool cutoffChillPlus(Frame &yCloud, double cutoff, int typeI, bool listed = true
   seams::prepareCompute();
   std::vector<int> subset;
   const std::vector<int> *which = shell.subset(subset);
-  const std::size_t step = seams::team::evenChunk(static_cast<std::size_t>(n), 256);
+  const std::size_t step = seams::team::evenChunk(static_cast<std::size_t>(n), kLabelGrain);
   std::vector<int> offsets, cols;
   if (listed && nneigh::orthoFullCsr(yCloud, which, cutoff, offsets, cols)) {
     chillLabels<PublishedPlus>(yCloud, ListedRows{offsets, cols}, true, step);
