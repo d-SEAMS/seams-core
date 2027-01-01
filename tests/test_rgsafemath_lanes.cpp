@@ -378,6 +378,43 @@ TEST_CASE("a row of displacements has the bits of the single ones", "[rgsafemath
   }
 }
 
+TEST_CASE("a block of bonds has the bits of the single ones", "[rgsafemath]") {
+  const Cloud cloud = cell(anyBox(), 101);
+  const gen::FracBox box = gen::makeFracBox(cloud);
+  // Every pair of the cell. Two columns of each row name no atom.
+  std::vector<int> offsets{0}, cols;
+  for (int i = 0; i < cloud.nop; ++i) {
+    for (int j = 0; j < cloud.nop; ++j) {
+      cols.push_back(j);
+    }
+    cols.insert(cols.end(), {-1, cloud.nop});
+    offsets.push_back(static_cast<int>(cols.size()));
+  }
+  const gen::CsrDisplacements bonds(cloud, offsets, cols);
+  std::vector<double> work;
+  for (int begin = 0; begin < cloud.nop; begin += 8) {
+    const int end = std::min(begin + 8, cloud.nop);
+    const auto block = bonds.block(begin, end, work);
+    for (int i = begin; i < end; ++i) {
+      const auto &p = cloud.pts[static_cast<std::size_t>(i)];
+      const int last = offsets[static_cast<std::size_t>(i) + 1];
+      for (int k = offsets[static_cast<std::size_t>(i)]; k < last; ++k) {
+        const int j = cols[static_cast<std::size_t>(k)];
+        const auto bond = block[k];
+        CAPTURE(i, j);
+        if (j < 0 || j >= cloud.nop) {
+          REQUIRE(bond.square == 0.0);
+          continue;
+        }
+        const auto &q = cloud.pts[static_cast<std::size_t>(j)];
+        REQUIRE(std::array{bond.x, bond.y, bond.z} ==
+                gen::exactDelta(box, p.x, p.y, p.z, q.x, q.y, q.z));
+        REQUIRE(bond.square == gen::periodicDistSq(cloud, i, j));
+      }
+    }
+  }
+}
+
 TEST_CASE("packed sites and directed edges write only the active lanes", "[rgsafemath]") {
   const auto cloud = cell(anyBox(), 35);
   const auto box = gen::makeFracBox(cloud);
