@@ -380,8 +380,9 @@ channels and normalisation.
 
 * Certified floating-point arithmetic via rgsafemath
 
-The engine uses [[https://rgsafemath.rgoswami.me][rgsafemath]] for compensated ring weights and scaled
-lengths in absolute orientation. Two independent settings control sums
+The engine uses [[https://rgsafemath.rgoswami.me][rgsafemath]] for compensated ring weights, exact signs of
+products, minimum-cost assignment and rotation of centred frames.
+Two independent settings control sums
 over neighbours and products of harmonic components. Set them before
 starting the executable or loading a binding. Each process reads the
 settings on first use.
@@ -392,7 +393,7 @@ settings on first use.
 | | ~dot2~ | Compensated products and sums |
 | | ~repro~ | A reproducible dot product with a single final rounding |
 | | ~ozaki-i~ | Products of integer slices |
-| | ~ozaki-ii~ | Residue arithmetic with a fallback for unsupported inputs |
+| | ~ozaki-ii~ | Residue arithmetic with exact dot products for uncertain signs |
 | ~SEAMS_SUM~ | ~left~ | Add in input order (default) |
 | | ~pairwise~ | Add adjacent pairs in a tree |
 | | ~neumaier~ | Compensated summation |
@@ -404,6 +405,14 @@ comparison of the same neighbour graph, set both variables to ~repro~.
 ~rgsafemath~ is a required dependency, so every product and reduction
 mode is available in all builds. The names ~ozaki1~ and ~ozaki2~ select
 the same products as ~ozaki-i~ and ~ozaki-ii~.
+
+For an ~ozaki-ii~ dot product, a nonzero error bound that reaches
+zero leaves the sign undecided. The engine then sums the original
+products with ~repro~. This also covers an unavailable error bound.
+In a Hermitian product each component uses all the real and imaginary
+terms in one dot. The certified bond correlation rescales extreme rows
+by powers of two before normalising. Its bound includes rounding in
+the product of the squared lengths, the square root and the division.
 
 CHILL and CHILL+ use the same selection for neighbour rows and compressed
 sparse row graphs. Steinhardt averages and the four-neighbour Q6
