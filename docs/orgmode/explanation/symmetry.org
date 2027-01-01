@@ -124,6 +124,17 @@ cosine 1. An arm above 0.90 is eclipsed. Four eclipsed arms are left
 unmatched, except on the recovery pass, where that pattern is
 hexagonal. The eclipsed arm is anchored to the eclipsed arm of the
 template. Both passes fit displacements from the central oxygen.
+Each arm has three outer neighbours. Its six possible pairings use
+the same nine squared distances. The best pairing puts the measured
+atoms in template order, so all correspondences use the same array
+of ideal positions.
+
+When the minimum separation of opposite cell faces exceeds three
+bond cutoffs, a direct bond and a two-bond path to the same atom
+must end on the same image. The search then compares atom indices
+to exclude the centre and its first neighbours. In a narrower cell
+it compares the image positions.
+
 The four-point orientation uses one Jacobi sweep. For the
 seventeen-atom residual, the frame solver gives the rotation and the
 largest eigenvalue of the Horn matrix. Dividing that eigenvalue by the

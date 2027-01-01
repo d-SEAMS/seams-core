@@ -765,12 +765,6 @@ double shapeMeasure(const Eigen::MatrixXd &environment) {
   return 100.0 * dot(rotated, rotated) / gp;
 }
 
-// Even permutations of four bonds: the rotation group of the tetrahedron.
-const int kEven4[12][4] = {
-    {0, 1, 2, 3}, {0, 2, 3, 1}, {0, 3, 1, 2}, {1, 0, 3, 2}, {1, 2, 0, 3}, {1, 3, 2, 0},
-    {2, 0, 1, 3}, {2, 1, 3, 0}, {2, 3, 0, 1}, {3, 0, 2, 1}, {3, 1, 0, 2}, {3, 2, 1, 0},
-};
-
 void loadOneShell(symm::Kind kind, double first[4][3], double second[12][3], int parent[12]) {
   double p[kMaxN][3];
   loadEigen(idealShell(kind), p);
@@ -825,19 +819,15 @@ void bondFrame(const double axis[3], const double ref[3], double e1[3], double e
 void prepareCanon(CanonShell &out) {
   const symm::Kind kinds[3] = {symm::Kind::iceIh, symm::Kind::iceIc, symm::Kind::iceIsd};
   for (int k = 0; k < 3; k++) {
-    loadOneShell(kinds[k], out.first[k], out.second[k], out.parent[k]);
-    double raw[kMaxN][3];
-    loadEigen(idealShell(kinds[k]), raw);
-    for (int i = 0; i < 17; i++) {
-      for (int c = 0; c < 3; c++) {
-        out.pts[k][i][c] = raw[i][c];
-      }
-    }
+    int parent[12];
+    auto *first = out.sites[k].first();
+    auto *second = out.sites[k].second();
+    loadOneShell(kinds[k], first, second, parent);
     for (int a = 0; a < 4; a++) {
       out.nArm[k][a] = 0;
     }
     for (int s = 0; s < 12; s++) {
-      const int a = out.parent[k][s];
+      const int a = parent[s];
       if (out.nArm[k][a] < 3) {
         out.arm[k][a][out.nArm[k][a]++] = s;
       }
@@ -845,16 +835,15 @@ void prepareCanon(CanonShell &out) {
     for (int a = 0; a < 4; a++) {
       double e1[3];
       double e2[3];
-      bondFrame(out.first[k][a], out.first[k][(a + 1) % 4], e1, e2);
+      bondFrame(first[a], first[(a + 1) % 4], e1, e2);
       const int nA = out.nArm[k][a];
       double along[3];
       double across[3];
       double angle[3];
       for (int i = 0; i < nA; i++) {
         const int s = out.arm[k][a][i];
-        const double v[3] = {out.second[k][s][0] - out.first[k][a][0],
-                             out.second[k][s][1] - out.first[k][a][1],
-                             out.second[k][s][2] - out.first[k][a][2]};
+        const double v[3] = {second[s][0] - first[a][0], second[s][1] - first[a][1],
+                             second[s][2] - first[a][2]};
         along[i] = seams::vec3::dot(v, e1);
         across[i] = seams::vec3::dot(v, e2);
       }
@@ -871,11 +860,9 @@ void prepareCanon(CanonShell &out) {
   }
 }
 
-// The canon shell does not depend on the frame. Each calling thread keeps
-// its own copy. The first use on that thread fills it; a second thread does
-// not write the first thread's tables.
-CanonShell &canonShell() {
-  thread_local CanonShell canon = [] {
+// All fits read the same templates. The first caller prepares the table.
+const CanonShell &canonShell() {
+  static const CanonShell canon = [] {
     CanonShell out{};
     prepareCanon(out);
     return out;

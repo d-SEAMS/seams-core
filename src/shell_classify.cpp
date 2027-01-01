@@ -436,12 +436,12 @@ int templateEclipsedArm(const CanonShell &canon) {
     double envS[12][3];
     for (int a = 0; a < 4; a++) {
       for (int c = 0; c < 3; c++) {
-        envF[a][c] = canon.first[0][a][c];
+        envF[a][c] = canon.sites[0].first()[a][c];
       }
       for (int e = 0; e < 3; e++) {
         const int s = canon.arm[0][a][e];
         for (int c = 0; c < 3; c++) {
-          envS[3 * a + e][c] = canon.second[0][s][c];
+          envS[3 * a + e][c] = canon.sites[0].second()[s][c];
         }
       }
     }
@@ -652,8 +652,10 @@ int shellFit(const double envF[4][3], const double envS[12][3], const CanonShell
   // permutation search.
   double lenMin = 1e300;
   double lenMax = 0.0;
+  double shellPower = 0.0;
   for (int k = 0; k < 4; k++) {
     const double len2 = seams::vec3::squared(envF[k][0], envF[k][1], envF[k][2]);
+    shellPower += len2;
     if (!(len2 >= 2.15 * 2.15 && len2 <= 3.85 * 3.85)) {
       return -1;
     }
@@ -727,22 +729,25 @@ int shellFit(const double envF[4][3], const double envS[12][3], const CanonShell
       break;
     }
     const int kind = kinds[ko];
-    const double templChi = tetraChirality(canon.first[kind]);
+    const auto &ideal = canon.sites[kind];
+    const auto *fixed = ideal.first();
+    const double templChi = tetraChirality(fixed);
+    double square = 0.0;
+    for (int i = 0; i < 4; ++i) {
+      square += seams::vec3::squared(fixed[i]);
+    }
+    const double shellScale = square > 1e-18 ? rgsafemath::sqrt_inline(shellPower / square) : 1.0;
     int pidx[4] = {0, 1, 2, 3};
     int tried = 0;
     do {
-      double fixed[4][3];
-      double mobile[4][3];
-      for (int k = 0; k < 4; k++) {
-        for (int c = 0; c < 3; c++) {
-          fixed[k][c] = canon.first[kind][k][c];
-          mobile[k][c] = envF[pidx[k]][c];
-        }
-      }
-      if (templChi * tetraChirality(mobile) < 0.0) {
+      if (anchorEnv >= 0 && pidx[anchorTem] != anchorEnv) {
         continue;
       }
-      if (anchorEnv >= 0 && pidx[anchorTem] != anchorEnv) {
+      Shell17 mobile;
+      for (int k = 0; k < 4; ++k) {
+        std::copy_n(envF[pidx[k]], 3, mobile.first()[k]);
+      }
+      if (templChi * tetraChirality(mobile.first()) < 0.0) {
         continue;
       }
       tried++;
@@ -762,32 +767,13 @@ int shellFit(const double envF[4][3], const double envS[12][3], const CanonShell
         break;
       }
       double R[3][3];
-      const double rms = fitTetrahedron(fixed, mobile, R);
+      const double rms = fitTetrahedron(fixed, mobile.first(), R);
       if (rms > 0.8) {
         continue;
       }
-      double gT = 0.0;
-      double gE = 0.0;
-      for (int k = 0; k < 4; k++) {
-        gT += seams::vec3::squared(fixed[k]);
-        gE += seams::vec3::squared(mobile[k]);
-      }
-      const double shellScale = gT > 1e-18 ? rgsafemath::sqrt_inline(gE / gT) : 1.0;
-      Shell17 fixed17;
-      Shell17 mobile17;
-      for (int c = 0; c < 3; c++) {
-        fixed17.p[0][c] = 0.0;
-        mobile17.p[0][c] = 0.0;
-      }
-      for (int k = 0; k < 4; k++) {
-        for (int c = 0; c < 3; c++) {
-          fixed17.p[k + 1][c] = canon.first[kind][k][c];
-          mobile17.p[k + 1][c] = envF[pidx[k]][c];
-        }
-      }
-      bool taken[16] = {};
+      std::fill_n(mobile.p[0], 3, 0.0);
+      bool taken[12] = {};
       bool paired = true;
-      int slot = 5;
       double shiftSum = 0.0;
       for (int a = 0; a < 4 && paired; a++) {
         const int envArm = pidx[a];
@@ -862,18 +848,18 @@ int shellFit(const double envF[4][3], const double envS[12][3], const CanonShell
             }
           }
         }
-        int seq[2][3];
-        for (int i = 0; i < 3; i++) {
-          seq[0][i] = cand[i];
-          seq[1][i] = cand[2 - i];
-        }
-        // The three template arms rotate once. The six pairings only permute them.
-        double pred[3][3];
-        for (int i = 0; i < 3; i++) {
+        // Six pairings use the same nine distances. Keep azimuthal
+        // order so that ties select the same pair of arms.
+        double cost[3][3];
+        for (int i = 0; i < 3; ++i) {
           const int s = canon.arm[kind][a][i];
-          rgsafemath::geometry::apply_transposed3(R, canon.second[kind][s], pred[i]);
-          for (double &at : pred[i]) {
+          double pred[3];
+          rgsafemath::geometry::apply_transposed3(R, ideal.second()[s], pred);
+          for (double &at : pred) {
             at *= shellScale;
+          }
+          for (int j = 0; j < 3; ++j) {
+            cost[i][j] = seams::fit::dist2(pred, envS[cand[j]]);
           }
         }
         int bestDir = 0;
@@ -883,11 +869,7 @@ int shellFit(const double envF[4][3], const double envS[12][3], const CanonShell
           for (int shift = 0; shift < 3; shift++) {
             double err = 0.0;
             for (int i = 0; i < 3; i++) {
-              const int e = seq[dir][i];
-              const double dx = pred[(i + shift) % 3][0] - envS[e][0];
-              const double dy = pred[(i + shift) % 3][1] - envS[e][1];
-              const double dz = pred[(i + shift) % 3][2] - envS[e][2];
-              err += seams::vec3::squared(dx, dy, dz);
+              err += cost[(i + shift) % 3][dir == 0 ? i : 2 - i];
             }
             if (err < bestShiftErr) {
               bestShiftErr = err;
@@ -898,13 +880,9 @@ int shellFit(const double envF[4][3], const double envS[12][3], const CanonShell
         }
         for (int i = 0; i < 3; i++) {
           const int s = canon.arm[kind][a][(i + bestShift) % 3];
-          const int e = seq[bestDir][i];
+          const int e = cand[bestDir == 0 ? i : 2 - i];
           taken[e] = true;
-          for (int c = 0; c < 3; c++) {
-            fixed17.p[slot][c] = canon.second[kind][s][c];
-            mobile17.p[slot][c] = envS[e][c];
-          }
-          slot++;
+          std::copy_n(envS[e], 3, mobile.second()[s]);
         }
         shiftSum += bestShiftErr;
         // A crystal's first arm already sits on the template. Liquid does not,
@@ -913,10 +891,10 @@ int shellFit(const double envF[4][3], const double envS[12][3], const CanonShell
           paired = false;
         }
       }
-      if (paired && slot == 17 && shiftSum < closest) {
+      if (paired && shiftSum < closest) {
         closest = shiftSum;
       }
-      if (!paired || slot != 17 || shiftSum > 20.0) {
+      if (!paired || shiftSum > 20.0) {
         continue;
       }
       // A first shell that already sits on the template does not need the
@@ -926,7 +904,7 @@ int shellFit(const double envF[4][3], const double envS[12][3], const CanonShell
         bestK = kind;
         break;
       }
-      const double frac = seams::fit::scaleFreeError(fixed17.p, mobile17.p, 17);
+      const double frac = seams::fit::scaleFreeError(ideal.p, mobile.p, 17);
       if (frac < best) {
         best = frac;
         bestK = kind;
@@ -1068,9 +1046,9 @@ bool gatherTwelve(int self, const Bond *mine, const Bond *bonds, const int *nbon
     }
     if (taken < 3) {
       if (!openFace || na >= 4 || !padOpenFace(mine[k], fx, fy, fz, nf, taken)) {
-      return false;
+        return false;
+      }
     }
-  }
   }
   return nf == 12;
 }
@@ -1572,9 +1550,11 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
     return Reach{along(0), along(1), along(2)};
   };
   const Reach reach = reachOf(kWide);
-  // In a wide cell with right angles an atom has one image near another, so its
-  // index tells whether it is in the first shell already.
-  const bool oneImage = ortho && la > 12.0 && lb > 12.0 && lc > 12.0;
+  // The direct bond and a path of two bonds span at most 3 * kBond.
+  // Every nonzero lattice translation crosses a pair of faces. When
+  // each face separation exceeds that span, an index identifies the
+  // same image on either path, including in a sheared cell.
+  const bool oneImage = std::min({wa, wb, wc}) > 3.0 * kBond * kMargin;
   Workspace &mem = workspace();
   mem.fit(static_cast<size_t>(n), static_cast<size_t>(ncell));
   std::memset(mem.cellStart, 0, (static_cast<size_t>(ncell) + 1) * sizeof(int));

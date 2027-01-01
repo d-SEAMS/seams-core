@@ -9,21 +9,22 @@
 
 namespace symm {
 
-// One ideal shell, three templates. first[k][a] is the a-th tetrahedron
-// vertex of template k, relative to the center. arm[k][a] is the three
-// second-shell atoms on that bond, ordered by azimuth.
-struct CanonShell {
-  double first[3][4][3];
-  double second[3][12][3];
-  int parent[3][12];
-  int arm[3][4][3];
-  int nArm[3][4];
-  double pts[3][17][3];
-};
-
 // Seventeen oxygens: the center, the tetrahedron, and the twelve outer atoms.
 struct Shell17 {
   double p[17][3];
+
+  auto first() { return p + 1; }
+  auto first() const { return p + 1; }
+  auto second() { return p + 5; }
+  auto second() const { return p + 5; }
+};
+
+// Template k stores each displacement once. arm[k][a] lists the three
+// second-shell atoms on bond a, ordered by azimuth.
+struct CanonShell {
+  Shell17 sites[3];
+  int arm[3][4][3];
+  int nArm[3][4];
 };
 
 // First-shell prefilter. It is not the crystal decision: that is the
