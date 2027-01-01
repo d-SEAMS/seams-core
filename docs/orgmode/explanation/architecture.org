@@ -93,7 +93,10 @@ search for a pairing that preserves the bonds in the template.
 
 The optional rgdesc library evaluates SOAP spectra and their
 Jacobians through ~libseams~. Its whole-frame analyses also provide
-independent checks on the interface census and the crystal fits.
+independent checks on the interface census, the crystal fits and
+the local and averaged Steinhardt orders. For the latter check,
+the rgdesc plan uses a hard cutoff and zero norm offset. Displacing
+two sites separates local order from the neighbour average.
 For example, rgdesc fits fourteen neighbours to a body-centred cubic
 template. The engine can receive a list containing only the eight
 nearest. On an ideal lattice the labels should agree even though
