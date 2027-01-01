@@ -177,7 +177,8 @@ static inline void switchRowImpl(const RationalSwitch &sw, const double *distanc
     const Twofold<Pack> base{y, standard ? zero : mul_add(-y, length, small * scale) / length};
     const Ratio ratio{small, divisor, base};
     Pack rational;
-    Slope ds{};
+    // Pack's default constructor leaves its lanes uninitialized.
+    Slope ds{zero, zero, one, zero};
     if (sw.m == 2 * sw.n) {
       // G_2n = G_n (1 + y^n). Keep y^(n-1) for the slope when
       // the value rounds to one.
