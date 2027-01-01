@@ -18,7 +18,6 @@
 #include <iostream>
 #include <periodic_rows.hpp>
 #include <seams_output.hpp>
-#include <utility>
 
 namespace {
 
@@ -128,21 +127,8 @@ int subsetCount(const Cloud &cloud, const std::vector<bool> &mask) {
 template <class Flag>
 int findLargest(const std::vector<int> &offsets, const std::vector<int> &cols,
                 const std::vector<Flag> &mask, std::vector<int> *members) {
-  // Roots store the negative size. Every other entry points to a parent.
   const int n = static_cast<int>(mask.size());
-  std::vector<int> tree(mask.size(), -1);
-  const auto root = [&](int i) {
-    int r = i;
-    while (tree[static_cast<std::size_t>(r)] >= 0) {
-      r = tree[static_cast<std::size_t>(r)];
-    }
-    while (i != r) {
-      int &parent = tree[static_cast<std::size_t>(i)];
-      i = std::exchange(parent, r);
-    }
-    return r;
-  };
-
+  clump::Components groups(mask.size());
   int bestRoot = -1;
   int bestSize = 0;
   for (int i = 0; i < n; ++i) {
@@ -150,24 +136,15 @@ int findLargest(const std::vector<int> &offsets, const std::vector<int> &cols,
     if (!mask[row]) {
       continue;
     }
-    int a = root(i);
+    int a = groups.root(i);
     for (int k = offsets[row]; k < offsets[row + 1]; ++k) {
       const int j = cols[static_cast<std::size_t>(k)];
       if (j <= i || j >= n || !mask[static_cast<std::size_t>(j)]) {
         continue;
       }
-      int b = root(j);
-      if (a == b) {
-        continue;
-      }
-      // Equal sizes keep the root of the current row.
-      if (tree[static_cast<std::size_t>(a)] > tree[static_cast<std::size_t>(b)]) {
-        std::swap(a, b);
-      }
-      tree[static_cast<std::size_t>(a)] += tree[static_cast<std::size_t>(b)];
-      tree[static_cast<std::size_t>(b)] = a;
+      a = groups.join(a, j);
     }
-    const int size = -tree[static_cast<std::size_t>(a)];
+    const int size = groups.sizeIfRoot(a);
     if (size > bestSize || (size == bestSize && a < bestRoot)) {
       bestRoot = a;
       bestSize = size;
@@ -176,7 +153,7 @@ int findLargest(const std::vector<int> &offsets, const std::vector<int> &cols,
   if (members) {
     members->reserve(static_cast<std::size_t>(bestSize));
     for (int i = 0; i < n && static_cast<int>(members->size()) < bestSize; ++i) {
-      if (mask[static_cast<std::size_t>(i)] && root(i) == bestRoot) {
+      if (mask[static_cast<std::size_t>(i)] && groups.root(i) == bestRoot) {
         members->push_back(i);
       }
     }

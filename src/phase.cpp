@@ -1,5 +1,6 @@
 #include <phase.hpp>
 #include <cage_enum.hpp>
+#include <cluster_rows.hpp>
 #include <franzblau.hpp>
 #include <rgsafemath.hpp>
 #include <topo_bulk.hpp>
@@ -15,7 +16,6 @@
 #include <cstdint>
 #include <limits>
 #include <map>
-#include <numeric>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -69,38 +69,18 @@ int channelComponents(const std::vector<std::vector<int>> &six,
   if (n == 0) {
     return 0;
   }
-  std::vector<int> parent(static_cast<std::size_t>(n));
-  std::iota(parent.begin(), parent.end(), 0);
-  auto find = [&](int x) {
-    while (parent[static_cast<std::size_t>(x)] != x) {
-      parent[static_cast<std::size_t>(x)] =
-          parent[static_cast<std::size_t>(parent[static_cast<std::size_t>(x)])];
-      x = parent[static_cast<std::size_t>(x)];
-    }
-    return x;
-  };
-  auto unite = [&](int x, int y) {
-    x = find(x);
-    y = find(y);
-    if (x != y) {
-      parent[static_cast<std::size_t>(y)] = x;
-    }
-  };
+  clump::Components groups(six.size());
   for (int i = 0; i < n; ++i) {
     for (int j = i + 1; j < n; ++j) {
       if (prismStacked(six[static_cast<std::size_t>(i)],
                        six[static_cast<std::size_t>(j)], nList)) {
-        unite(i, j);
+        groups.join(i, j);
       }
     }
   }
-  std::vector<int> size(static_cast<std::size_t>(n), 0);
-  for (int i = 0; i < n; ++i) {
-    ++size[static_cast<std::size_t>(find(i))];
-  }
   int channels = 0;
-  for (int s : size) {
-    if (s >= 2) {
+  for (int i = 0; i < n; ++i) {
+    if (groups.sizeIfRoot(i) >= 2) {
       ++channels;
     }
   }

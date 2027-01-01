@@ -14,6 +14,7 @@
 
 #include <brine_front.hpp>
 #include <cell_axis.hpp>
+#include <cluster_rows.hpp>
 
 #include <franzblau.hpp>
 #include <generic.hpp>
@@ -22,7 +23,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <utility>
 
 #include <centred.hpp>
 #include <rgsafemath.hpp>
@@ -335,28 +335,7 @@ PocketCensus brinePockets(const Cloud &cloud, const std::vector<bool> &iceFlag,
     return census;
   }
   const int n = static_cast<int>(liquid.size());
-  std::vector<int> parent(static_cast<std::size_t>(n));
-  for (int i = 0; i < n; ++i) {
-    parent[static_cast<std::size_t>(i)] = i;
-  }
-  auto find = [&](int x) {
-    int root = x;
-    while (parent[static_cast<std::size_t>(root)] != root) {
-      root = parent[static_cast<std::size_t>(root)];
-    }
-    while (parent[static_cast<std::size_t>(x)] != root) {
-      const int next = parent[static_cast<std::size_t>(x)];
-      parent[static_cast<std::size_t>(x)] = root;
-      x = next;
-    }
-    return root;
-  };
-  // The first water of a pocket is its root, whatever order the pairs come in.
-  auto unite = [&](int a, int b) {
-    a = find(a);
-    b = find(b);
-    parent[static_cast<std::size_t>(std::max(a, b))] = std::min(a, b);
-  };
+  clump::Components groups(liquid.size());
   const double cut2 = cutoff * cutoff;
   const gen::FracBox frame = gen::makeFracBox(cloud);
   // Cloud index to the liquid slot, and the atoms to search among.
@@ -366,7 +345,7 @@ PocketCensus brinePockets(const Cloud &cloud, const std::vector<bool> &iceFlag,
     const auto water = static_cast<std::size_t>(liquid[static_cast<std::size_t>(i)]);
     // A water that is listed twice is in one pocket with itself.
     if (slot[water] >= 0) {
-      unite(slot[water], i);
+      groups.join(slot[water], i);
     }
     slot[water] = i;
     marked[water] = 1;
@@ -381,41 +360,37 @@ PocketCensus brinePockets(const Cloud &cloud, const std::vector<bool> &iceFlag,
     nearby.each(liquid[static_cast<std::size_t>(i)], [&](int other) {
       const int j = slot[static_cast<std::size_t>(other)];
       if (j > i && gen::periodicDistSq(frame, cloud, liquid[static_cast<std::size_t>(i)], other) <= cut2) {
-        unite(i, j);
+        groups.join(i, j);
       }
     });
   }
-  std::vector<std::vector<int>> groups(static_cast<std::size_t>(n));
-  for (int i = 0; i < n; ++i) {
-    groups[static_cast<std::size_t>(find(i))].push_back(liquid[static_cast<std::size_t>(i)]);
-  }
+  // Visit waters in input order. A tie goes to the first water,
+  // independently of which root a merge retains.
   int reservoir = -1;
-  int reservoirSize = -1;
   for (int i = 0; i < n; ++i) {
-    const int size = static_cast<int>(groups[static_cast<std::size_t>(i)].size());
-    if (size > reservoirSize) {
-      reservoirSize = size;
-      reservoir = i;
+    const int root = groups.root(i);
+    const int size = groups.sizeIfRoot(root);
+    if (size > census.reservoirWaters) {
+      census.reservoirWaters = size;
+      reservoir = root;
     }
   }
-  if (reservoir >= 0) {
-    census.reservoirWaters = reservoirSize;
-  }
-  std::vector<int> componentOf(cloud.pts.size(), -1);
+  // Reuse the cloud lookup for membership. Zero is the reservoir,
+  // positive numbers index pockets from one and -1 stays non-liquid.
+  std::vector<int> pocketOf(liquid.size(), 0);
   for (int i = 0; i < n; ++i) {
-    if (groups[static_cast<std::size_t>(i)].empty()) {
-      continue;
+    const int root = groups.root(i);
+    const int water = liquid[static_cast<std::size_t>(i)];
+    int &id = pocketOf[static_cast<std::size_t>(root)];
+    if (root != reservoir) {
+      if (id == 0) {
+        auto &pocket = census.pockets.emplace_back();
+        pocket.waters.reserve(static_cast<std::size_t>(groups.sizeIfRoot(root)));
+        id = static_cast<int>(census.pockets.size());
+      }
+      census.pockets[static_cast<std::size_t>(id - 1)].waters.push_back(water);
     }
-    const int id = i == reservoir ? -2 : i;
-    for (int water : groups[static_cast<std::size_t>(i)]) {
-      componentOf[static_cast<std::size_t>(water)] = id;
-    }
-    if (i == reservoir) {
-      continue;
-    }
-    BrinePocket pocket;
-    pocket.waters = groups[static_cast<std::size_t>(i)];
-    census.pockets.push_back(std::move(pocket));
+    slot[static_cast<std::size_t>(water)] = id;
   }
   for (int ion : ionIndices) {
     if (ion < 0 || static_cast<std::size_t>(ion) >= cloud.pts.size()) {
@@ -438,16 +413,9 @@ PocketCensus brinePockets(const Cloud &cloud, const std::vector<bool> &iceFlag,
     if (nearest < 0) {
       continue;
     }
-    const int comp = componentOf[static_cast<std::size_t>(nearest)];
-    if (comp < 0) {
-      continue;
-    }
-    for (auto &pocket : census.pockets) {
-      if (!pocket.waters.empty() &&
-          componentOf[static_cast<std::size_t>(pocket.waters.front())] == comp) {
-        pocket.nIons += 1;
-        break;
-      }
+    const int id = slot[static_cast<std::size_t>(nearest)];
+    if (id > 0) {
+      ++census.pockets[static_cast<std::size_t>(id - 1)].nIons;
     }
   }
   for (const auto &pocket : census.pockets) {
