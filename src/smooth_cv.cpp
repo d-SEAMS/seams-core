@@ -1477,20 +1477,14 @@ void Workspace::rebuild(const Cloud &cloud, std::vector<int> selected, double sk
     }
     mask[static_cast<std::size_t>(i)] = 1;
   }
-  std::vector<std::vector<int>> rows(static_cast<std::size_t>(n));
-  for (int i = 0; i < n; ++i) {
-    rows[static_cast<std::size_t>(i)].push_back(i);
-  }
-  if (!selected.empty()) {
-    linkcell::PairCsr csr;
-    nneigh::linkcellCutoffCsr(cloud, listCutoff, false, {true, true, true}, mask, 1, csr);
+  std::vector<std::vector<int>> rows;
+  if (selected.empty()) {
+    rows.resize(static_cast<std::size_t>(n));
     for (int i = 0; i < n; ++i) {
-      for (auto k = csr.offsets[static_cast<std::size_t>(i)];
-           k < csr.offsets[static_cast<std::size_t>(i) + 1]; ++k) {
-        rows[static_cast<std::size_t>(i)].push_back(
-            static_cast<int>(csr.cols[static_cast<std::size_t>(k)]));
-      }
+      rows[static_cast<std::size_t>(i)].push_back(i);
     }
+  } else {
+    nneigh::refillIndexRows(cloud, listCutoff, rows, mask, 1);
   }
   Topology topo = buildTopology(rows, maxRing_);
   reference_.resize(3 * static_cast<std::size_t>(n));

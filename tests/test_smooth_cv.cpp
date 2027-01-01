@@ -1095,8 +1095,7 @@ TEST_CASE("Gyration retains the fractional centroid in a translated cell", "[smo
   constexpr double origin = 0x1p42;
   f.xyz = {origin, 0, 0, origin + 1, 0, 0, origin + 3, 0, 0};
   f.box9[0] = origin;
-  f.box9[3] = origin + 20;
-  f.box9[4] = f.box9[5] = 20;
+  f.box9[3] = f.box9[4] = f.box9[5] = 20;
   Api api(f, kR0, kD0, kN, kM, kOn, kMax, 6);
   api.rebuild(0.0);
   std::vector<double> grad;

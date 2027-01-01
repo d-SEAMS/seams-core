@@ -1668,8 +1668,11 @@ SEAMS_API void seams_cv_destroy(seams_cv *cv);
 /**
  * @brief List the graph and fix the candidate rings for the next frames.
  *
- * Bonds are the selected pairs within d_max + skin, from linkcell. The
- * candidate rings, their shortcut paths and the hexagon pairs are fixed
+ * Bonds are the selected pairs within d_max + skin. If linkcell cannot
+ * represent the cell volume, the periodic neighbour search uses the same
+ * cutoff test as the other lists. A mesh that is too fine returns
+ * ::SEAMS_ERR_RANGE and leaves the topology intact.
+ * The candidate rings, their shortcut paths and the hexagon pairs are fixed
  * until the next rebuild.
  * While no selected atom has moved more than skin / 2 from its
  * position here, the cell is unchanged and every atom type is

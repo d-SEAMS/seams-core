@@ -591,13 +591,15 @@ struct TeamAtMost {
   TeamAtMost &operator=(const TeamAtMost &) = delete;
 };
 
+enum class CellFallback { Any, VolumeOnly };
+
 //! Cutoff rows of a frame that is periodic along every axis, for every list
 //! by atom ID or cloud index. linkcell refuses a cell that needs too many bins
 //! or images, or whose volume is out of its range. orthoFullCsr lists the same
 //! pairs there. A frame that neither takes throws what linkcell found.
 void periodicRows(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                   double rcutoff, bool half, const std::vector<int> &mask, int threads,
-                  linkcell::PairCsr &out) {
+                  linkcell::PairCsr &out, CellFallback fallback = CellFallback::Any) {
   const int nop = std::max(yCloud.nop, 0);
   const gen::FracBox box = gen::makeFracBox(yCloud);
   const auto usable = [&] {
@@ -615,7 +617,11 @@ void periodicRows(const molSys::PointCloud<molSys::Point<double>, double> &yClou
   }
   try {
     nneigh::linkcellCutoffCsr(yCloud, rcutoff, half, kPeriodic, mask, threads, out);
-  } catch (const linkcell::Error &) {
+  } catch (const linkcell::Error &error) {
+    // A CV rebuild reports a mesh that is too fine and keeps its topology.
+    if (fallback == CellFallback::VolumeOnly && error.status() != LC_STATUS_BAD_CELL) {
+      throw;
+    }
     std::vector<int> subset;
     for (std::size_t i = 0; i < mask.size(); ++i) {
       if (mask[i] != 0) {
@@ -629,6 +635,17 @@ void periodicRows(const molSys::PointCloud<molSys::Point<double>, double> &yClou
     }
     out.dist2.clear();
   }
+}
+
+void periodicIndexRows(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                       double cutoff, std::vector<std::vector<int>> &rows,
+                       const std::vector<int> &mask, int searchWidth, int rowWidth,
+                       CellFallback fallback) {
+  thread_local linkcell::PairCsr csr;
+  periodicRows(yCloud, cutoff, false, mask, searchWidth, csr, fallback);
+  rows.resize(static_cast<std::size_t>(yCloud.nop));
+  forEachRow(yCloud.nop, rowWidth,
+             [&](int i) { indexRow(csr, i, rows[static_cast<std::size_t>(i)]); });
 }
 
 } // namespace
@@ -1502,13 +1519,17 @@ bool nneigh::refillIndexRows(const molSys::PointCloud<molSys::Point<double>, dou
   }
   const seams::CallerOnly alone(seams::solo::cutoffList({yCloud}, cutoff));
   const int width = cutoffWidth();
-  thread_local linkcell::PairCsr scratch;
-  linkcell::PairCsr &csr = scratch;
-  periodicRows(yCloud, cutoff, false, {}, width, csr);
-  rows.resize(static_cast<std::size_t>(yCloud.nop));
-  forEachRow(yCloud.nop, width,
-             [&](int i) { indexRow(csr, i, rows[static_cast<std::size_t>(i)]); });
+  periodicIndexRows(yCloud, cutoff, rows, {}, width, width, CellFallback::Any);
   return true;
+}
+
+void nneigh::refillIndexRows(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                             double cutoff, std::vector<std::vector<int>> &rows,
+                             const std::vector<int> &mask, int width) {
+  if (!mask.empty() && mask.size() != static_cast<std::size_t>(yCloud.nop)) {
+    throw std::invalid_argument("the selection mask must have one entry per atom");
+  }
+  periodicIndexRows(yCloud, cutoff, rows, mask, width, width, CellFallback::VolumeOnly);
 }
 
 std::vector<std::vector<int>>
@@ -1692,12 +1713,9 @@ std::vector<std::vector<int>> nneigh::getNewNeighbourListByIndex(
     return {};
   }
   const int width = cutoffWidth();
-  thread_local linkcell::PairCsr scratch;
-  linkcell::PairCsr &csr = scratch;
-  periodicRows(yCloud, cutoff, false, {}, seams::poolWidth(width), csr);
-  std::vector<std::vector<int>> nList(static_cast<std::size_t>(yCloud.nop));
-  forEachRow(yCloud.nop, width,
-             [&](int i) { indexRow(csr, i, nList[static_cast<std::size_t>(i)]); });
+  std::vector<std::vector<int>> nList;
+  periodicIndexRows(yCloud, cutoff, nList, {}, seams::poolWidth(width), width,
+                    CellFallback::Any);
   return nList;
 }
 

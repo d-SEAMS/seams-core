@@ -545,6 +545,13 @@ bool refillNeighListO(double rcutoff,
 bool refillIndexRows(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                      double cutoff, std::vector<std::vector<int>> &rows);
 
+//! Periodic rows for a selection, with each atom itself first. An empty
+//! mask selects all atoms. A zero entry leaves only the atom in that row.
+//! The caller supplies the worker count for the search and row fill.
+void refillIndexRows(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                     double cutoff, std::vector<std::vector<int>> &rows,
+                     const std::vector<int> &mask, int width);
+
 /// Directed k nearest neighbours as a CSR of cloud indices, no self entry.
 /// `candidateCutoff` is the cell-size hint used by the k-nearest search.
 /// Rows are nearest first. Returns false when the cloud has no box.
