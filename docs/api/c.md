@@ -3919,10 +3919,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: Largest domain of a polar or apolar site subset.
 
-Both ends of a contact must lie in the chosen subset. Two sites
-connect when their nearest images are strictly closer than the cutoff.
-An isolated site counts as a domain of size one. An empty subset has
-zero size and zero percolation.
+Both ends of a contact must lie in the chosen subset. Two sites connect when their nearest images are strictly closer than the cutoff. An isolated site counts as a domain of size one. An empty subset has zero size and zero percolation.
 
 ```c
 seams_status seams_domains(seams_system *sys, double cutoff, const char *site_spec, int subset, int *n_subset, int *largest, double *percolation);

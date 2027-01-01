@@ -3077,6 +3077,12 @@ SEAMS_API seams_status seams_contact_pairs(seams_system *sys, const char *site_s
 
 /**
  * @brief Largest domain of a polar or apolar site subset.
+ *
+ * Both ends of a contact must lie in the chosen subset. Two sites
+ * connect when their nearest images are strictly closer than the cutoff.
+ * An isolated site counts as a domain of size one. An empty subset has
+ * zero size and zero percolation.
+ *
  * @param sys Frame handle.
  * @param cutoff Positive finite cluster cutoff, Angstrom.
  * @param site_spec Site table text. Must be non-NULL.
