@@ -1936,19 +1936,12 @@ bool cutoffChillPlus(Frame &yCloud, double cutoff, int typeI, bool listed = true
   if (!(n > 0 && cutoff > 0.0 && (edges == 3 || edges >= 6) && gen::makeFracBox(yCloud).ok)) {
     return false;
   }
-  const seams::CallerOnly alone(seams::solo::chillCutoff({yCloud, {&typeI, 1}}));
+  const seams::solo::Atoms shell{yCloud, {&typeI, 1}};
+  const seams::CallerOnly alone(seams::solo::chillCutoff(shell));
   const seams::PinSession placed;
   seams::prepareCompute();
-  // A frame of one type needs no subset.
-  const bool uniform = std::all_of(yCloud.pts.begin(), yCloud.pts.end(),
-                                   [&](const auto &p) { return p.type == typeI; });
   std::vector<int> subset;
-  for (int i = 0; !uniform && i < n; ++i) {
-    if (yCloud.pts[static_cast<std::size_t>(i)].type == typeI) {
-      subset.push_back(i);
-    }
-  }
-  const std::vector<int> *which = uniform ? nullptr : &subset;
+  const std::vector<int> *which = shell.subset(subset);
   const std::size_t step = seams::team::evenChunk(static_cast<std::size_t>(n), 256);
   std::vector<int> offsets, cols;
   if (listed && nneigh::orthoFullCsr(yCloud, which, cutoff, offsets, cols)) {

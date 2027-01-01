@@ -30,6 +30,7 @@
 #include <seams_input.hpp>
 #include <site.hpp>
 #include <structure_desc.hpp>
+#include <team_sizes.hpp>
 #include <topo_bulk.hpp>
 #include <topo_one_dim.hpp>
 #include <water_select.hpp>
@@ -1634,19 +1635,10 @@ int cmdRings(std::ostream &os, Cloud &cloud, double cutoff, int typeI, int maxSi
     idx = nneigh::neighbourListByIndex(cloud, ids);
   } else {
     std::vector<int> subset;
-    const std::vector<int> *sub = nullptr;
-    if (typ > 0) {
-      subset.reserve(static_cast<std::size_t>(cloud.nop));
-      for (int i = 0; i < cloud.nop; ++i) {
-        if (cloud.pts[static_cast<std::size_t>(i)].type == typ) {
-          subset.push_back(i);
-        }
-      }
-      sub = &subset;
-    }
     std::vector<int> offsets;
     std::vector<int> cols;
-    if (nneigh::orthoFullCsr(cloud, sub, cutoff, offsets, cols, false)) {
+    if (nneigh::orthoFullCsr(cloud, seams::solo::ofType(cloud, typ).subset(subset), cutoff,
+                             offsets, cols, false)) {
       const int n = static_cast<int>(offsets.size()) - 1;
       idx.assign(static_cast<std::size_t>(std::max(n, 0)), {});
       for (int i = 0; i < n; ++i) {

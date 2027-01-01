@@ -40,6 +40,21 @@ struct Atoms {
     return found;
   }
 
+  // These atoms as the subset of a cutoff list, in `found`. Null when the frame
+  // has no other: its list takes less time without a subset.
+  const std::vector<int> *subset(std::vector<int> &found) const {
+    const auto named = [this](const auto &point) {
+      return std::find(types.begin(), types.end(), point.type) != types.end();
+    };
+    const auto end = cloud.pts.begin() + std::max(cloud.nop, 0);
+    found.clear();
+    if (types.empty() || std::all_of(cloud.pts.begin(), end, named)) return nullptr;
+    for (auto point = cloud.pts.begin(); point != end; ++point) {
+      if (named(*point)) found.push_back(static_cast<int>(point - cloud.pts.begin()));
+    }
+    return &found;
+  }
+
   // Whether the call sees no atom beside these `found`.
   bool alone(int found) const {
     return counted >= 0 || types.empty() || found == cloud.nop;
@@ -56,6 +71,13 @@ struct Atoms {
     return found * (around < others ? around : others);
   }
 };
+
+// The atoms of one type, which has to outlive the answer. Zero or less names
+// every atom.
+inline Atoms ofType(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
+                    const int &type) {
+  return {cloud, {&type, type > 0 ? 1U : 0U}};
+}
 
 // k nearest neighbours. Twelve take one thread five to nine times as long as
 // four.
