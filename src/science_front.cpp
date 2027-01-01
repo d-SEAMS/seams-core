@@ -10,6 +10,7 @@
 
 #include <science_front.hpp>
 #include <centred.hpp>
+#include <percentile.hpp>
 #include <rgsafemath.hpp>
 
 #include <bop.hpp>
@@ -42,30 +43,6 @@ bool isInter(int code) { return code == chillCode(molSys::atom_state_type::inter
 bool isCrystal(int code) { return isCubic(code) || isHex(code); }
 
 bool isExtended(int code) { return isCrystal(code) || isInter(code); }
-
-std::uint64_t xorshift(std::uint64_t &state) {
-  state ^= state << 7;
-  state ^= state >> 9;
-  state ^= state << 8;
-  return state;
-}
-
-double quantile7(const std::vector<double> &sorted, double q) {
-  if (sorted.empty()) {
-    return 0.0;
-  }
-  if (sorted.size() == 1) {
-    return sorted.front();
-  }
-  const double pos = q * static_cast<double>(sorted.size() - 1);
-  const int lo = static_cast<int>(pos);
-  const double frac = pos - static_cast<double>(lo);
-  if (lo + 1 >= static_cast<int>(sorted.size())) {
-    return sorted.back();
-  }
-  return sorted[static_cast<std::size_t>(lo)] * (1.0 - frac) +
-         sorted[static_cast<std::size_t>(lo + 1)] * frac;
-}
 
 double crossing(double s0, double p0, double s1, double p1, double level) {
   const double t = (level - p0) / (p1 - p0);
@@ -384,7 +361,7 @@ SlopeInterval bootstrapSlope(const std::vector<double> &x, const std::vector<dou
   std::vector<double> ry(static_cast<std::size_t>(n));
   for (int draw = 0; draw < nDraw; ++draw) {
     for (int i = 0; i < n; ++i) {
-      const auto pick = static_cast<std::size_t>(xorshift(state) % static_cast<std::uint64_t>(n));
+      const auto pick = static_cast<std::size_t>(seams::rows::xorshift<7, 9, 8>(state) % static_cast<std::uint64_t>(n));
       rx[static_cast<std::size_t>(i)] = xs[pick];
       ry[static_cast<std::size_t>(i)] = ys[pick];
     }
@@ -398,9 +375,8 @@ SlopeInterval bootstrapSlope(const std::vector<double> &x, const std::vector<dou
     out.hi = out.slope;
     return out;
   }
-  std::sort(draws.begin(), draws.end());
-  out.lo = quantile7(draws, 0.025);
-  out.hi = quantile7(draws, 0.975);
+  out.lo = seams::rows::quantile7(draws, 0.025);
+  out.hi = seams::rows::quantile7(draws, 0.975);
   return out;
 }
 

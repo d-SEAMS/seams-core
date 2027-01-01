@@ -18,7 +18,9 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <stdexcept>
 #include <vector>
 
@@ -63,6 +65,39 @@ TEST_CASE("a translated time axis preserves the point slope and every bootstrap 
   REQUIRE(shifted.slope == 2.0);
   REQUIRE(shifted.lo == 2.0);
   REQUIRE(shifted.hi == 2.0);
+}
+
+TEST_CASE("the slope interval uses the seeded draws with nonzero spread", "[science]") {
+  const std::vector<double> x{0, 1, 1, 3, 4};
+  const std::vector<double> y{3, 7, 2, 1, 9};
+  std::uint64_t state = 1;
+  std::vector<double> slopes;
+  for (int draw = 0; draw < 233; ++draw) {
+    double sx = 0, sy = 0, xx = 0, xy = 0;
+    for (std::size_t i = 0; i < x.size(); ++i) {
+      state ^= state << 7;
+      state ^= state >> 9;
+      state ^= state << 8;
+      const auto pick = state % x.size();
+      sx += x[pick];
+      sy += y[pick];
+      xx += x[pick] * x[pick];
+      xy += x[pick] * y[pick];
+    }
+    if (5 * xx > sx * sx) {
+      slopes.push_back((5 * xy - sx * sy) / (5 * xx - sx * sx));
+    }
+  }
+  std::sort(slopes.begin(), slopes.end());
+  const auto quantile = [&](double q) {
+    const double pos = q * static_cast<double>(slopes.size() - 1);
+    const auto i = static_cast<std::size_t>(pos);
+    const double f = pos - static_cast<double>(i);
+    return slopes[i] * (1 - f) + slopes[i + 1] * f;
+  };
+  const auto band = science::bootstrapSlope(x, y, 233, 0);
+  REQUIRE(band.lo == Approx(quantile(0.025)).margin(1e-15));
+  REQUIRE(band.hi == Approx(quantile(0.975)).margin(1e-15));
 }
 
 TEST_CASE("the critical size is the mean of the band around the minimum", "[science]") {

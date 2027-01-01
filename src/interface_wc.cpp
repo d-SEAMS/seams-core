@@ -17,6 +17,7 @@
 #include <image_row.hpp>
 #include <neighbours.hpp>
 #include <ozaki.hpp>
+#include <percentile.hpp>
 #include <rgsafemath.hpp>
 #include <vec3.hpp>
 
@@ -26,7 +27,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <limits>
 #include <sstream>
 #include <vector>
@@ -35,40 +35,6 @@ namespace iface {
 namespace {
 
 using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
-
-// Type 7 interpolates two adjacent order statistics. Partition at the
-// inner one so that the search for its neighbour scans the shorter tail.
-template <class T, class Value = std::identity>
-double quantile7(std::vector<T> &values, double q, Value value = {}) {
-  const double pos = q * static_cast<double>(values.size() - 1);
-  const auto lo = static_cast<std::ptrdiff_t>(pos);
-  const double frac = pos - static_cast<double>(lo);
-  auto pivot = values.begin() + lo;
-  if (frac == 0.0) {
-    std::nth_element(values.begin(), pivot, values.end());
-    return value(*pivot);
-  }
-  // Round the upper contribution first. Otherwise contraction can
-  // choose opposite products for ranked totals and sorted means.
-  const auto interpolate = [frac](double lower, double upper) {
-    const volatile double upperPart = frac * upper;
-    return (1.0 - frac) * lower + upperPart;
-  };
-  if (q < 0.5) {
-    ++pivot;
-    std::nth_element(values.begin(), pivot, values.end());
-    return interpolate(value(*std::max_element(values.begin(), pivot)), value(*pivot));
-  }
-  std::nth_element(values.begin(), pivot, values.end());
-  return interpolate(value(*pivot), value(*std::min_element(pivot + 1, values.end())));
-}
-
-std::uint64_t xorshift(std::uint64_t &state) {
-  state ^= state << 13;
-  state ^= state >> 7;
-  state ^= state << 17;
-  return state;
-}
 
 // A shared power of two turns each observation into an exact integer if
 // its low bits fit. Reserve enough headroom for n copies of the largest
@@ -107,7 +73,7 @@ bool rankDraws(const std::vector<double> &samples, int nDraw, std::uint64_t stat
   for (int draw = 0; draw < nDraw; ++draw) {
     std::int64_t total = 0;
     for (std::size_t i = 0; i < n; ++i) {
-      total += weights[xorshift(state) % n];
+      total += weights[seams::rows::xorshift<13, 7, 17>(state) % n];
     }
     totals.push_back(total);
   }
@@ -121,8 +87,8 @@ bool rankDraws(const std::vector<double> &samples, int nDraw, std::uint64_t stat
                             rgsafemath::ldexp_inline(static_cast<double>(total % base), -scale)};
     return seams::product::reproSum(parts, 2) / static_cast<double>(n);
   };
-  out.lo = quantile7(totals, 0.025, mean);
-  out.hi = quantile7(totals, 0.975, mean);
+  out.lo = seams::rows::quantile7(totals, 0.025, mean);
+  out.hi = seams::rows::quantile7(totals, 0.975, mean);
   return true;
 }
 
@@ -201,7 +167,7 @@ BootstrapInterval bootstrapMean(const std::vector<double> &samples, int nDraw, s
   std::vector<double> means;
   means.reserve(static_cast<std::size_t>(nDraw));
   std::vector<double> resample(sum == seams::product::Reduction::Left ? 0 : samples.size());
-  const auto pick = [&] { return samples[xorshift(state) % samples.size()]; };
+  const auto pick = [&] { return samples[seams::rows::xorshift<13, 7, 17>(state) % samples.size()]; };
   for (int draw = 0; draw < nDraw; ++draw) {
     double acc = 0.0;
     if (sum == seams::product::Reduction::Left) {
@@ -214,8 +180,8 @@ BootstrapInterval bootstrapMean(const std::vector<double> &samples, int nDraw, s
     }
     means.push_back(acc / n);
   }
-  out.lo = quantile7(means, 0.025);
-  out.hi = quantile7(means, 0.975);
+  out.lo = seams::rows::quantile7(means, 0.025);
+  out.hi = seams::rows::quantile7(means, 0.975);
   out.excludesZero = out.lo > 0.0 || out.hi < 0.0;
   return out;
 }
