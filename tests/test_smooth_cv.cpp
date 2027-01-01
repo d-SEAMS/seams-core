@@ -1048,6 +1048,55 @@ TEST_CASE("a chord crossing d_max turns a square into two triangles smoothly",
   }
 }
 
+TEST_CASE("A soft threshold retains its small tail and both slopes", "[smooth_cv]") {
+  Frame f;
+  f.n = 2;
+  f.xyz = {0, 0, 0, 2, 0, 0};
+  f.box9[3] = f.box9[4] = f.box9[5] = 20;
+  Api api(f, kR0, kD0, kN, kM, kOn, kMax, 6);
+  api.rebuild(0.0);
+  REQUIRE(api.value(SEAMS_CV_GYRATION_RG2, -1) == 1.0);
+  for (int k = 0; k < 4; ++k) {
+    const double threshold = k < 2 ? -39.0 : 41.0;
+    REQUIRE(seams_cv_state_clause(api.cv, k, SEAMS_CV_GYRATION_RG2, -1, threshold, 1.0,
+                                  k % 2) == SEAMS_OK);
+  }
+  const long double e = std::exp(-40.0L);
+  const double tail = static_cast<double>(e / (1.0L + e));
+  std::vector<double> grad;
+  const auto chi = api.states(&grad);
+  REQUIRE(chi == api.states());
+  REQUIRE(chi.size() == 4);
+  for (std::size_t i = 0; i < chi.size(); ++i) {
+    CAPTURE(i);
+    if (i == 0 || i == 3) {
+      REQUIRE(std::abs(chi[i] / tail - 1.0) < 5e-16);
+    } else {
+      REQUIRE(chi[i] == 1.0);
+    }
+    const double slope = i % 2 == 1 ? tail : -tail;
+    REQUIRE(std::abs(grad[6 * i] / slope + 1.0) < 5e-16);
+    REQUIRE(std::abs(grad[6 * i + 3] / slope - 1.0) < 5e-16);
+  }
+}
+
+TEST_CASE("Gyration retains the fractional centroid in a translated cell", "[smooth_cv]") {
+  Frame f;
+  f.n = 3;
+  constexpr double origin = 0x1p42;
+  f.xyz = {origin, 0, 0, origin + 1, 0, 0, origin + 3, 0, 0};
+  f.box9[0] = origin;
+  f.box9[3] = origin + 20;
+  f.box9[4] = f.box9[5] = 20;
+  Api api(f, kR0, kD0, kN, kM, kOn, kMax, 6);
+  api.rebuild(0.0);
+  std::vector<double> grad;
+  const double rg2 = api.value(SEAMS_CV_GYRATION_RG2, -1, &grad);
+  REQUIRE(std::abs(rg2 - 14.0 / 9.0) < 5e-16);
+  REQUIRE(std::abs(grad[0] + 8.0 / 9.0) < 5e-16);
+  REQUIRE(std::abs(grad[6] - 10.0 / 9.0) < 5e-16);
+}
+
 TEST_CASE("soft states compose and their gradients match central differences",
           "[smooth_cv]") {
   const Frame cluster = iceCluster(6.5, 30.0, {29.8, 15.0, 0.4}, 0.15, 13);

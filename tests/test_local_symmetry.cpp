@@ -136,6 +136,57 @@ TEST_CASE("perturbed ice shells and cages match their own template", "[symmetry]
   }
 }
 
+TEST_CASE("An exact change of origin preserves the shell and its residuals", "[symmetry]") {
+  for (auto kind : {symm::Kind::iceIh, symm::Kind::iceIc, symm::Kind::cage512,
+                    symm::Kind::ring5, symm::Kind::ring6}) {
+    CAPTURE(symm::name(kind));
+    const Eigen::MatrixXd ref = symm::points(kind);
+    Eigen::MatrixXd local = rotatePermute(ref, 26.0, true);
+    local = (local.array() * 256.0).round() / 256.0;
+    local.col(2) *= -1;
+    const Eigen::MatrixXd far =
+        local.rowwise() + Eigen::RowVector3d(0x1p42, -0x1p41, 0x1p40);
+    const auto near = symm::matchKernel(local);
+    REQUIRE(near.status == 0);
+    REQUIRE(near.kind == kind);
+    REQUIRE_THAT(reconstructed(ref, local, near), Catch::Matchers::WithinAbs(near.rmsd, 1e-13));
+    using Rows = Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>;
+    const Rows packed(far);
+    int label = -1;
+    double rmsd = -1, haus = -1;
+    REQUIRE(seams_symmetry_match(packed.data(), static_cast<int>(far.rows()), &label, &rmsd,
+                                 &haus, nullptr, nullptr, nullptr) == 0);
+    REQUIRE(label == static_cast<int>(kind));
+    REQUIRE_THAT(rmsd, Catch::Matchers::WithinAbs(near.rmsd, 1e-13));
+    REQUIRE_THAT(haus, Catch::Matchers::WithinAbs(near.hausdorff, 1e-13));
+  }
+}
+
+TEST_CASE("Assignment returns a proper rotation and one copy of every point", "[symmetry]") {
+  const Eigen::MatrixXd ref = symm::points(symm::Kind::iceIc);
+  Eigen::MatrixXd local = rotatePermute(ref, 12.0, true);
+  local = (local.array() * 256.0).round() / 256.0;
+  const Eigen::MatrixXd far = local.rowwise() + Eigen::RowVector3d(0x1p42, 0x1p41, -0x1p39);
+  const auto near = symm::best(local, "kabsch");
+  const auto translated = symm::best(far, "kabsch");
+  REQUIRE(near.status == 0);
+  REQUIRE(near.kind == symm::Kind::iceIc);
+  REQUIRE(near.backend == "kabsch");
+  REQUIRE(near.rmsd < 0.05);
+  REQUIRE_THAT(near.rotation.determinant(), Catch::Matchers::WithinAbs(1.0, 3e-15));
+  REQUIRE_THAT(reconstructed(ref, local, near), Catch::Matchers::WithinAbs(near.rmsd, 1e-13));
+  auto indices = near.permutation;
+  REQUIRE(indices.size() == 17);
+  std::sort(indices.begin(), indices.end());
+  for (std::size_t i = 0; i < indices.size(); ++i) {
+    REQUIRE(indices[i] == static_cast<int>(i));
+  }
+  REQUIRE(translated.status == 0);
+  REQUIRE(translated.kind == near.kind);
+  REQUIRE_THAT(translated.rmsd, Catch::Matchers::WithinAbs(near.rmsd, 1e-13));
+  REQUIRE_THAT(translated.hausdorff, Catch::Matchers::WithinAbs(near.hausdorff, 1e-13));
+}
+
 TEST_CASE("IRA recovers a rotated cage and reports its point group", "[symmetry]") {
   if (!symm::iraLinked()) {
     SKIP("libira is not linked");

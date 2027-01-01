@@ -35,6 +35,29 @@ TEST_CASE("Scale and RMSD remain representable when squared lengths do not", "[a
   }
 }
 
+TEST_CASE("The similarity fit keeps a translated tetrahedron at extreme scales", "[absor]") {
+  Eigen::MatrixXd p(5, 3);
+  p << 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, -2, 1, 2;
+  Eigen::MatrixXd q(p.rows(), 3);
+  q.col(0) = p.col(2);
+  q.col(1) = p.col(0);
+  q.col(2) = p.col(1);
+  q.rowwise() += Eigen::RowVector3d(0x1p42, -0x1p41, 0x1p40);
+  for (const double unit : {1.0, 0x1p600, 0x1p-600}) {
+    CAPTURE(unit);
+    std::vector<double> quat, errors;
+    double rmsd = -1.0, scale = -1.0;
+    REQUIRE(absor::hornAbsOrientation((2 * unit) * p, unit * q, quat, rmsd, errors, scale) == 0);
+    REQUIRE_THAT(scale, Catch::Matchers::WithinAbs(2.0, 2e-15));
+    REQUIRE(rmsd >= 0.0);
+    REQUIRE(rmsd / unit < 8e-15);
+    REQUIRE(errors.size() == 5);
+    for (const double error : errors) {
+      REQUIRE(error / unit < 2e-14);
+    }
+  }
+}
+
 TEST_CASE("Compensated centroids and column products retain the small term", "[absor]") {
   using namespace seams::product;
   const auto originalSum = reduction();
