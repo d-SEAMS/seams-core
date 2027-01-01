@@ -1,7 +1,7 @@
 # Cutoff neighbour list
 
 Ice Ic, lattice constant 6.35 Å, cutoff 3.5 Å, orthorhombic periodic cell.
-Each conventional cell holds 8 molecules. The list is the full both-direction
+Each conventional cell contains 8 molecules. The list is the full both-direction
 shell: four neighbours per molecule, `4N` pairs. A pair is kept when the
 squared minimum image is strictly below the cutoff squared. Each row is
 sorted by cloud index. The same checksum is produced at 1, 2, 4 and 8 threads.
@@ -22,10 +22,10 @@ ball query, `r_max=3.5`, `exclude_ii`, tree build included). matscipy is
 - GCC 15.2.0, release build (`meson --buildtype=release`, `-O3`), OpenMP
 
 The guest does not expose hardware performance counters. `perf stat` on the
-8-thread, 110592-molecule binary (6 repeats, cores 0–7) reported
+8-thread, 110592-molecule binary (6 repeats, cores 0-7) reported
 `task-clock` 435.64 ms, 3.227 CPUs utilized, 0.135 s elapsed, and
 `<not supported>` for cycles, instructions, cache-references and
-cache-misses. The phase lines below are the breakdown.
+cache-misses. The phase lines summarize the breakdown.
 
 ## Median milliseconds
 
@@ -48,7 +48,7 @@ The median is the 5th of the 8 sorted samples. Lower is faster.
 | 884736 | 8 | 33.579 | 48.668 | 176.231 | 1068.058 | 590.335 |
 
 At 8 threads on 110592 molecules the CSR phases were about 1.5 ms to bin,
-2.2 ms to count, 0.2–0.7 ms for the prefix, and 2.7 ms to fill and sort.
+2.2 ms to count, 0.2-0.7 ms for the prefix, and 2.7 ms to fill and sort.
 The atom-ID rows added about 2.7 ms. Binning, the count, and the fill run
 on the whole team. The prefix is one pass over the cell totals.
 
@@ -65,7 +65,7 @@ NEIGH_PYTHON="$TMPDIR/neigh-venv/bin/python" \
   "$TMPDIR/neigh-venv/bin/python" scripts/bench_neighbours_threads.py --reps 8
 ```
 
-Phase lines, same binary, cores 0–7:
+Phase lines, same binary, cores 0-7:
 
 ```
 OMP_NUM_THREADS=8 OMP_PROC_BIND=close OMP_PLACES=cores \

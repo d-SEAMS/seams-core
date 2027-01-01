@@ -176,7 +176,7 @@ seams ions brine.lammpstrj --ion-types 3,4 --complete
 
 `fingerprint` keys every molecule's rooted bonded neighbourhood (nauty
 certificate when linked, Weisfeiler-Leman hash otherwise), builds key
-libraries from reference lattices and names molecules by them, several
+libraries from reference lattices and names molecules by them, with multiple
 libraries at different hop counts falling back to the deepest that knows
 a molecule; `ions` classes ions by their first water shell against the
 seeded cage assignment; `cages --signature` enumerates polyhedra by
@@ -298,7 +298,7 @@ Note that we expect compliance with the `clang-format` as mentioned above, and t
 ./scripts/git-pre-commit-format install
 ```
 
-This will ensure that new commits are in accordance to the `clang-format` file.
+That hook ensures new commits follow the `clang-format` configuration.
 
 ## Development Builds
 
@@ -316,7 +316,7 @@ To load debugging symbols from the shared library inside `gdb`:
 add-symbol-file bbdir/src/libyodaLib.so
 ```
 
-Then you can set breakpoints in the C++ code; for instance:
+Set breakpoints in the C++ code; for instance:
 
 ```bash
 b seams_input.cpp:408

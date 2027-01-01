@@ -150,7 +150,7 @@ Omit ~--check~ to write the results.
 * Slab
 
 ~input/traj/interface_f0.lammpstrj~ is 864 mW molecules in a box of
-22.99 × 21.61 × 52.51 Å.
+22.99 x 21.61 x 52.51 Å.
 The long axis is the surface normal.
 The two rules disagree on 46 molecules.
 
@@ -191,13 +191,12 @@ The crystal slab, cubic plus hexagonal only, is 21.61 Å (2015) and
 
 The 46 molecules sit on average 5.33 Å from the nearest 2015 solid
 surface.
-The other 818 sit 6.67 Å away.
-The shift is real and small.
+The other 818 sit 6.67 Å away, a 1.34 Å shift.
 Bins on the two surfaces hold part of the 46, and the rest are
 scattered through the liquid, one or two molecules in a 1 Å bin.
 All 46 have four neighbours inside 3.5 Å.
 Forty-five lie on a 6-ring.
-There is no prism and no bilayer.
+No prism or bilayer appears in this frame.
 
 Adaptive common-neighbour analysis calls every molecule other.
 OVITO 3.17.2 identifies 313 hexagonal diamond sites and no cubic sites.
@@ -349,9 +348,9 @@ The C++ bootstrap uses the chosen sum for both the sample and each
 draw. It finds the adjacent ranks for each percentile by partial
 selection.
 
-The thickness below is the ice slab on that fixed-volume cell.
-It is the sum of the two fronts.
-It is not a speed that can be set beside a direct-coexistence table.
+The table gives the ice slab thickness on that fixed-volume cell,
+summing both fronts.
+Fixed-volume thickness is distinct from direct-coexistence front speed.
 
 | T (K) | 2015 slab (Å/ps) | OVITO slab (Å/ps) |
 |-------+------------------+-------------------|
@@ -423,17 +422,17 @@ basal rate.
 The printed values are 490 Å/ns at 240 K, 375 Å/ns at 250 K and
 266 Å/ns at 260 K.
 The table has no 270 K row.
-Table II on the same page gives the mW melting point as 274.6 K.
-The secondary-prism speeds here are 0.28 times those printed numbers.
+Table II on page 211922-4 gives the mW melting point as 274.6 K.
+The measured secondary-prism speeds are 0.28 times those printed numbers.
 Montero de Hijes, Romano, Gorfer and Dellago, J. Chem. Phys. 158,
 204706 (2023), say in the caption of their Figure 4 that the mW
-points taken from that table were divided by ten, because the authors
+points taken from that table were divided by ten after the authors
 of the 2016 paper acknowledged a units erratum.
 Dividing the printed table by ten gives 49, 37.5 and 26.6 Å/ns.
-The speeds here are 2.8 times those corrected values.
+The measured speeds are 2.8 times those corrected values.
 The basal face is slower than the secondary prism at each temperature,
 which is the direction Espinosa, Navarro, Sanz, Valeriani and Vega
-report for TIP4P/ICE on the same page: the basal rate is within five
+report for TIP4P/ICE on page 211922-4: the basal rate is within five
 per cent of 0.6 times the secondary prism at 245, 255 and 260 K.
 They do not print an mW basal number.
 
@@ -449,12 +448,12 @@ number as the slope of the solid count,
 u = (dN/dt) Lz / (2 N),
 
 and the same number as half the slope of the solid thickness.
-Lengths here are angstroms and times are picoseconds, so the speed
+Lengths are in angstroms and times are in picoseconds, so the speed
 in Å/ns is 1000 times the speed in Å/ps. 490 Å/ns is 49 m/s.
 
 ~input/interface/espinosa_protocol.py~ repeats the secondary prism
 at the size on page 211922-2: 4000 molecules, ice in the middle
-half, box 39.11 × 36.77 × 90.37 Å. The barostat is anisotropic
+half, box 39.11 x 36.77 x 90.37 Å. The barostat is anisotropic
 Nose-Hoover at 1 bar, with the 2 ps period stated for their
 thermostat and barostat. LAMMPS has no velocity-rescaling fix of
 the Gromacs kind; Nose-Hoover is the NpT fix. The mW parameters are
@@ -540,7 +539,7 @@ because the last percent flickers.
 The potential energy falls by about 2100 kcal on the 4000-molecule
 cell, about 1.05 kcal/mol for the 2000 molecules that freeze.
 The energy clock uses that drop in place of an order parameter and
-lands on the same side of both published columns.
+falls on the same side of both published columns.
 
 Page 211922-3 identifies solid molecules with the Lechner-Dellago
 q6 on a 3.5 Å shell. The threshold is the point where the fraction
@@ -591,7 +590,7 @@ The markers, read from the figure coordinates, are
 98.3 Å/ns at 240 K and 62.1 Å/ns at 260 K on the primary prism,
 with the error bars running 85.2 to 111.4 and 51.6 to 72.7.
 The basal markers are 88.1 and 39.5.
-The primary-prism equation-2 speeds here are 115.2 at 240 K and
+The measured primary-prism equation-2 speeds are 115.2 at 240 K and
 63.2 at 260 K, and the energy clocks are 108.7 and 62.1.
 The basal equation-2 speeds are 84.0 and 44.1.
 Those sit with Figure 3.
@@ -757,7 +756,7 @@ basal bar.
 Their order parameter is the lq3 liquid count on a slab with a
 quasi-liquid layer, and the earlier equation-2 speeds on this deck
 were the ones that sat with the 240 K basal marker.
-The maxima of the curves fit here are 229 K on the basal face and
+The fitted curve maxima are 229 K on the basal face and
 225 K on the primary prism.
 Neither interval reaches their stated 240 K maximum.
 The count slopes at 240 K are still within a few angstroms per
@@ -804,14 +803,14 @@ The Python frame shortens by a factor of 4.1.
 
 * References
 
-Nguyen and Molinero, J. Phys. Chem. B 2015, 119, 9369–9376,
+Nguyen and Molinero, J. Phys. Chem. B 2015, 119, 9369-9376,
 [[https://doi.org/10.1021/jp510289t][10.1021/jp510289t]].
-Willard and Chandler, J. Phys. Chem. B 2010, 114, 1954–1958.
+Willard and Chandler, J. Phys. Chem. B 2010, 114, 1954-1958.
 Their coarse-graining width is ξ = 2.4 Å.
 Espinosa, Navarro, Sanz, Valeriani and Vega, J. Chem. Phys. 145,
 211922 (2016), [[https://doi.org/10.1063/1.4965427][10.1063/1.4965427]].
 Table I and Table II are on page 211922-4.
-The 4000-molecule cell, about 3 × 3 × 9 nm with an ice slice of
+The 4000-molecule cell, about 3 x 3 x 9 nm with an ice slice of
 about 4.5 nm, and the anisotropic barostat, are on page 211922-2.
 Equation 2, \(u = L / (2 \tau)\), is on page 211922-4.
 Shi, Fulford, Salvalaglio and Molteni, J. Chem. Phys. 162, 054714
@@ -833,7 +832,7 @@ Montero de Hijes, Romano, Gorfer and Dellago, J. Chem. Phys. 158,
 The caption of their Figure 4 records the factor-of-ten correction
 applied to the 2016 mW points.
 
-* On the shipped frames
+* On the bundled frames
 
 #+begin_src bash
 seams chill-plus input/traj/ice1h.lammpstrj --type 1 --rule chill+

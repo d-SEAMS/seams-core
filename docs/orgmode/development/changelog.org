@@ -122,7 +122,7 @@ The cutoff command prints ~nop 250 interClathrate 9 water 241~. The
 mutual command prints ~nop 250 clathrate 1 interClathrate 7 water 242~.
 
 Those cutoff counts are a shell-count fix on this frame. The previous
-cutoff classification reported 12 interClathrate and 238 water, because
+cutoff classification reported 12 interClathrate and 238 water;
 bonds were counted after the list had been cut to four. A crystal row
 needs four neighbours inside the cutoff. ~seams ovito-chill+~ averages
 q3 on the full shell and skips that neighbour test. Plain CHILL keeps
@@ -308,8 +308,8 @@ a name (~sodalite~, ~alpha~, ~512~, ~51262~, ~hc~, ~ddc~). Named ~hc~
 and ~ddc~ call ~findHC~ and ~findDDC~, so the vertex sets match those
 finders.
 
-~topo::matchLibraries~ names atoms against key libraries at several hop
-counts. The deepest library that holds an atom's key wins, and the
+~topo::matchLibraries~ names atoms against key libraries across multiple hop
+counts. The deepest library containing an atom's key wins, and the
 report includes the depth that named the atom. ~seams fingerprint
 --library~ accepts a comma-separated list.
 

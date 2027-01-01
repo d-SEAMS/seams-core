@@ -24,7 +24,7 @@ s(r) = R(r)\,T(r), \qquad
 R(r) = \frac{1 - x^n}{1 - x^m}, \quad x = \frac{r - d_0}{r_0},
 \]
 
-with \(R = 1\) for \(r \le d_0\). This is the PLUMED ~RATIONAL~ switch.
+with \(R = 1\) for \(r \le d_0\). This switch is the PLUMED ~RATIONAL~ function.
 The library evaluates it as the ratio of the geometric sums
 \(1 + x + \dots + x^{n-1}\) and \(1 + x + \dots + x^{m-1}\), so
 \(x = 1\) needs no special case; there \(R = n/m\) and
@@ -124,10 +124,10 @@ Each of the ring variables above is a fixed polynomial in the
 weights \(s_{ij}\) of the pairs of the complete graph on the selected
 atoms, of bounded degree
 for a given ~max_ring~. The neighbour list only decides which terms are
-written down. A term left out holds an unlisted pair, whose weight is
+written down. A term left out contains an unlisted pair, whose weight is
 zero, as a factor, so it is zero; a shortcut factor left out is
 \(1 - 0 = 1\). The value computed from a list is therefore the value of
-the full polynomial, for any list that holds every pair inside
+the full polynomial, for any list that includes every pair inside
 \(d_{max}\).
 
 ~seams_cv_rebuild()~ lists the pairs within \(d_{max} + \text{skin}\).
@@ -143,7 +143,7 @@ Those three values match a fresh rebuild inside half the skin.
 The cell and the atom types stay unchanged across that span.
 Between rebuilds the variable is the
 same polynomial, so it is as smooth as \(s\); across a rebuild the value
-does not change, because both lists give the full polynomial. The
+stays identical, with both lists yielding the full polynomial. The
 minimum-image distance is smooth while \(d_{max} + \text{skin}\) is
 below half the narrowest cell width, which ~seams_cv_rebuild()~ requires
 (~SEAMS_ERR_BOX~ otherwise).
@@ -157,7 +157,7 @@ rebuild, so a stale topology is never evaluated.
 
 =test_smooth_cv= checks this on a rhombus whose short diagonal sweeps
 through \(d_{max}\): the count from a fresh rebuild at every step equals
-the count from one topology that holds the diagonal, the value and its
+the count from one topology that includes the diagonal, the value and its
 slope change by no more than the switch bounds allow per step, and at
 \(x = 1\) the square keeps exactly half its weight. A second case
 compares a list at \(d_{max}\) with one that adds the near edge of the
@@ -166,7 +166,7 @@ gradient beyond rounding.
 
 * Hull surrogate
 
-There is no convex hull in the engine, and the hull volume is only
+The engine has no convex hull, and the hull volume is only
 piecewise smooth: its gradient jumps when a facet changes. The cluster
 size variables use the weighted gyration tensor instead. With weights
 \(q_i\) on the selected atoms, \(W = \sum q_i\), \(c = \sum q_i u_i / W\),
@@ -215,8 +215,8 @@ the weights and requires a new tensor.
 These three are not polynomials in the pair weights, and they are smooth
 only where the following conditions hold. The selection must be compact:
 in some periodic image its atoms are all closer to each other than half
-the narrowest cell width. Every bond step and every placement then lands
-on that image, whatever the graph, so the \(u_i\) are smooth functions of
+the narrowest cell width. Every bond step and every placement then maps
+onto that image, whatever the graph, so the \(u_i\) are smooth functions of
 the coordinates and a fresh rebuild gives the same value. The total
 weight \(W\) must be positive: \(R_g^2\), \(V\) and \(e_2\) do not depend
 on the scale of the \(q_i\), so they do not tend to 0 as \(W\) does, and
@@ -278,7 +278,7 @@ The gradient is in units of the variable per angstrom, laid out as
 ~grad[3 * i + d]~ for atom ~i~ and axis ~d~, and zero for atoms outside
 the selection. The signatures and status codes are on :doc:`/stable/c`.
 
-** Counting several ring sizes
+** Counting multiple ring sizes
 
 For a count without a gradient, one traversal gives the total and the
 individual sizes. Each accumulator receives its own sequence of ring
@@ -429,7 +429,7 @@ stale 1, ring weight after the move 0.119536
 The tour in =docs/examples/c_api_tour.c= runs the same calls on the
 ice Ih frame =input/traj/ice1h.lammpstrj=, where every bond, at most
 2.82 A, is inside \(d_0 = 2.9\) A: the 256 six-rings each have weight
-one, and the topology holds 64 candidate hexagon pairs.
+one, and the topology contains 64 candidate hexagon pairs.
 
 * Limitations
 
@@ -444,9 +444,9 @@ one, and the topology holds 64 candidate hexagon pairs.
   neighbourhood out to distance 3. A ring-atom value, a hexagon-pair
   value, a prism-stack value, a cage-label value, an equatorial count, a
   ring-weighted gyration, or a ring-count gradient then returns an error
-  that names that budget. Above ~max_ring~ 6 those listing limits, and a
+  naming that budget. Above ~max_ring~ 6 those listing limits, and a
   shortcut search on one ring that would pass its degree-and-ring visit
-  budget, return an error that names the limit. The search does not drop
+  budget, return an error naming the limit. The search does not drop
   rings or paths. Stored counts use compensated binary64 sums.
   Keep
   \(d_{max} + \text{skin}\) inside the first minimum of the oxygen RDF.
@@ -455,7 +455,7 @@ one, and the topology holds 64 candidate hexagon pairs.
   cutoff-graph flags: it does not run the seeded flood,
   ringAdjacentCompletion, or the tetragon and shape filters. The packed
   double-diamond count and the per-ring symmetry codes stay integer.
-- The gyration variables assume a compact selection. Otherwise a part
+- The gyration variables require a compact selection. Otherwise a part
   of the selection with no listed bond to the rest is placed by its
   minimum image from the first selected atom, which jumps by a cell
   vector where two images are equally near. On a crystal that
@@ -476,7 +476,7 @@ one, and the topology holds 64 candidate hexagon pairs.
   second derivative jumps there. With \(d_0 = 0\) and \(n = 1\) a bond
   weight has a cone where its two atoms coincide, and the gradient
   reported there is zero.
-- The rebuild runs on one thread. Each handle holds one frame and its
+- The rebuild runs on one thread. Each handle stores one frame and its
   cached counts. Concurrent calls need one handle each.
 - The PLUMED, LAMMPS and OpenMM drivers in =engines/= do not call these
   variables. A bias needs a driver that calls ~seams_cv_value()~ each

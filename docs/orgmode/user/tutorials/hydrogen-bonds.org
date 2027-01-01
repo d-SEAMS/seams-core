@@ -13,7 +13,7 @@ Install the command-line program using the
 uses the supplied TIP4P configuration, with 250 oxygen atoms (type 2)
 and 500 hydrogen atoms (type 1). It includes molecule IDs to associate
 hydrogens with their parent waters. A file without them gives the same
-count, because each hydrogen then
+count; each hydrogen then
 [[file:../../explanation/hydrogen-bonds.org][belongs to the oxygen next to it]].
 
 From the source directory, run the command below. If you installed only
@@ -39,7 +39,7 @@ nop 250 hbonds 460
 The command finds 460 distinct hydrogen-bonded oxygen pairs, not 460
 waters or 460 directional donor--acceptor assignments. Each pair
 contributes to both waters' neighbour counts, so the mean degree of this
-network is 2 × 460 / 250 = 3.68.
+network is 2 * 460 / 250 = 3.68.
 
 With the default criterion, oxygen centres must be within 3.5 Å. A
 hydrogen attached to one oxygen must be within 2.42 Å of the other

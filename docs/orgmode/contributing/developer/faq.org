@@ -21,12 +21,12 @@ tar --no-same-owner -C "$work/src" -xzf "$src_tar"
 #+end_example
 
 It runs no Git at all. The source archive that ~meson dist~ writes
-already holds the subproject source trees and the crates of every Rust
+already contains the subproject source trees and the crates of every Rust
 subproject (~scripts/dist_vendor.py~ puts the crates there), and the
 script builds them as they are.
 
 Before the build, the script checks each ~subprojects/*/Cargo.toml~ for
-a ~.cargo/config.toml~ that names the vendored sources, and stops with
+a ~.cargo/config.toml~ pointing to the vendored sources, and stops with
 the name of the first subproject that has none. It sets
 ~CARGO_NET_OFFLINE=true~, so Cargo resolves every crate from the
 archive. The script still downloads the Rust installer (~rustup-init~,
@@ -36,7 +36,7 @@ script refuses an older one at that check.
 
 * Why a starved queue is rebuilt from the tag that already exists
 
-A pull request run left sitting in the Actions queue holds the
+A pull request run left sitting in the Actions queue occupies the
 concurrency group, and the release job never starts. Cancel the stale
 pull request runs. Then ~workflow_dispatch~ the workflow on the tag that
 is already cut, so that tag is rebuilt. Do not push another tag, and do
@@ -50,7 +50,7 @@ gh run cancel RUN_ID
 gh workflow run release.yml -f tag=v2.14.1
 #+end_example
 
-The dispatch checks out that tag, validates its version, and uses the tag
+The dispatch fetches that tag, validates its version, and uses the tag
 name for the concurrency group and GitHub release. A tag push remains the
 normal trigger; dispatch is the rebuild path and does not create a tag.
 

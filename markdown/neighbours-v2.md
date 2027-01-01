@@ -26,7 +26,7 @@ change which molecules are neighbours.
 | 884736 | 1 | 643.776 | 1161.736 | 1291.377 |
 | 884736 | 8 | 97.572 | 194.677 | 1228.686 |
 
-## End to end
+## Full pipeline
 
 Each d-SEAMS sample builds the CSR and then runs the analysis on those
 rows. CHILL+ labels every molecule of this ice cubic (110592 and
@@ -56,7 +56,7 @@ pipeline on every sample.
 
 The template overlay is the d-SEAMS symmetry classifier. mdapy and
 OVITO time polyhedral template matching. Those are different kernels;
-the table is the end-to-end cost of each code's own classifier.
+the table gives the total runtime of each code's own classifier.
 
 ## Rerun
 
@@ -77,7 +77,7 @@ repeats.
 
 ## Raw log
 
-First session. OVITO lines here are pipeline-cache hits, not the modifier.
+First session. OVITO lines in this block reflect pipeline-cache hits rather than modifier runtime.
 
 ```
 mode=tilt molecules=10648 threads=1 pairs=42592 checksum=13782790659416074331 sink=0 median_ms=5.4694 samples_ms=5.8035,5.8004,5.4693,5.4672,5.3196,5.4694,5.4569,5.5500

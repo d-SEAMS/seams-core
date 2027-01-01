@@ -1,7 +1,7 @@
 # Recordings
 
 Picture tracks are terminal sessions at 1920 by 1080. Finished recordings
-are hosted on Odysee. `docs/videos/<slug>/embed.txt` holds one line,
+are hosted on Odysee. `docs/videos/<slug>/embed.txt` stores one line,
 `claim-name:full-claim-id`, after that upload exists. Until the line is
 there, that slug renders no player and no Odysee URL. Claim ids are
 never invented.

@@ -22,8 +22,8 @@ see what the filter removes.
 The cell is GenIce ice Ih, one unit, 16 oxygens, cutoff 3.5 Å.
 It is small on purpose. Every cycle of length 4, 5 or 6 can be
 listed, and the same neighbour list is what the primitive search uses.
-A larger crystal would hide the filter, because almost every six-cycle
-in ice Ih already passes.
+In a larger crystal almost every six-cycle in ice Ih already passes
+the filter, leaving few rejected cycles to inspect.
 
 Generate the small cell and run the two searches on its oxygen graph.
 The script prints the primitive, shortest-path, and unfiltered counts.

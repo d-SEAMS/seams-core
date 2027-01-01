@@ -45,7 +45,7 @@ molecule in both is counted as both. A molecule in neither is water.
 The cages are assembled from six-membered primitive rings on a chosen
 bond graph.
 
-This is topological unit matching (TUM). The methods paper is the
+That classification is topological unit matching (TUM). The methods paper is the
 2020 JCIM article (see [[file:citation.org][Citation]]).
 
 The GPU path (~gpu::analyzeResident~) is that TUM ice score only:
@@ -57,7 +57,7 @@ on the host. Only cage labels come back.
 
 A configuration can share the closed star of a vertex (the same
 induced graph and the same coordinates on those five atoms) and still
-carry a different cage label, because the cage predicates read a
+carry a different cage label; the cage predicates read a
 larger neighbourhood of six-rings. Cage membership is not a function
 of the four-neighbour star.
 

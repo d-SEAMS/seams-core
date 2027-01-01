@@ -1,7 +1,7 @@
 #+TITLE: Tasks
 #+OPTIONS: toc:nil num:nil
 
-A how-to solves a goal you already have. It is not a learning path.
+A how-to solves a specific task directly.
 
 | guide | goal |
 |-------+------|

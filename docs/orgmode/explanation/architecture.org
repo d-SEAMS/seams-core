@@ -90,7 +90,7 @@ kernels share the packing of padded rows.
 
 The compensated dot product checks its range before issuing an
 error bound. If individual products overflow, they can still cancel
-to a finite sum. Several products too small to represent on their
+to a finite sum. Multiple products too small to represent on their
 own can also add up to a representable result. In these cases the
 engine asks rgsafemath to accumulate the original factors exactly.
 
@@ -181,7 +181,7 @@ the keys and the defaults.
 
 * Two classifiers
 
-~libyodaLib~ holds both ice classifiers. CHILL and CHILL+ label a
+~libyodaLib~ provides both ice classifiers. CHILL and CHILL+ label a
 molecule from its four nearest neighbours. The cage score labels
 hexagonal-cage and double-diamond-cage membership. The two results do
 not imply each other. The argument, and the counts on the mixed TIP4P

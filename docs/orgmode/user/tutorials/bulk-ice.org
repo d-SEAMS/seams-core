@@ -163,7 +163,7 @@ The Frame walkthrough is the [[file:../../reference/python-frame.org][Python Fra
   Mixed TIP4P in this tree is type 2.
   mW is type 1.
 - Unknown command, exit 2: the binary is ~seams~.
-  The ice commands used here are ~read~, ~chill~, ~chill-plus~, and ~cages~.
+  The ice commands are ~read~, ~chill~, ~chill-plus~, and ~cages~.
 - ~ModuleNotFoundError: pydseams~: install the binding with ~pip install pydseamslib~.
 
 * Next steps

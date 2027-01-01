@@ -32,7 +32,7 @@ The [[file:../../reference/python-frame.org][Python Frame]] page lists common an
 ~Dseams~ calls =libseams_lang= for a frame and =libseams= for the
 re-exported ~seams_*~ functions. The same repository includes ~Seams~,
 an example of the =libseams= C API.
-The R package compiles the engine it ships or links an installed engine.
+The R package compiles its bundled engine or links an installed engine.
 It uses both =libseams= and =libseams_lang=.
 
 The language manuals contain the runnable examples, including the

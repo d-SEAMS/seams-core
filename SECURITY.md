@@ -6,22 +6,18 @@ The d-SEAMS maintainers take security vulnerabilities seriously across the C++20
 
 Please **do not** open a public GitHub issue for security vulnerabilities.
 
-Instead, report vulnerabilities privately through either:
+Instead, report vulnerabilities privately through GitHub Security Advisories at https://github.com/d-SEAMS/seams-core/security/advisories/new (preferred) or by email to `rgoswami@ieee.org`.
 
-- **GitHub Security Advisories (preferred):** https://github.com/d-SEAMS/seams-core/security/advisories/new
-- **Email:** `rgoswami@ieee.org`
-
-Include as much of the following as you can:
-- Affected repository, version/tag (`vX.Y.Z`), or commit SHA
-- Minimal input file or reproduction steps (e.g., malformed trajectory frame or C API call sequence)
-- Observed impact (memory safety violation, out-of-bounds read/write, denial of service) and any suggested mitigation
+Include the affected repository, version or tag (`vX.Y.Z`), or commit hash, a minimal input file or reproduction steps (such as a malformed trajectory frame or C API call sequence), and the observed impact (memory safety violation, out-of-bounds read/write, denial of service) along with any suggested mitigation.
 
 ## Response Targets
 
-- **Acknowledgment:** within **2 business days**
-- **Initial triage and severity assessment:** within **5 business days**
-- **Critical / High vulnerabilities:** patched, documented in `CHANGELOG.md`, and released as a top priority
-- **Medium / Low vulnerabilities:** scheduled into the next maintenance release
+| Stage or severity | Target |
+| --- | --- |
+| Acknowledgment | Within 2 business days |
+| Initial triage and severity assessment | Within 5 business days |
+| Critical or High vulnerabilities | Patched, documented in `CHANGELOG.md`, and released as a top priority |
+| Medium or Low vulnerabilities | Scheduled into the next maintenance release |
 
 ## Supported Versions
 

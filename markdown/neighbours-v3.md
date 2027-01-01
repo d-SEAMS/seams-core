@@ -13,15 +13,15 @@ Intel Xeon family 6 model 207, 8 cores, 2.4 GHz, L2 16 MiB, L3 320 MiB,
 GCC 15.2.0, release `-O3`. vesin 0.6.2, freud 3.6.1, mdapy 2.0.0, OVITO
 3.17.2. OVITO is run with `LD_LIBRARY_PATH` pointed at the system libGL
 directories. That variable is unset for d-SEAMS. Each OVITO sample
-builds a new pipeline, because a pipeline caches its output.
+builds a new pipeline to avoid pipeline output caching.
 
 ## Why the triclinic list was slow
 
 At 110592 molecules the perpendicular widths give 42 x 43 x 43 cells
 against 43 cubed for the orthorhombic box. The reach is 1 on every
 axis, so both lists use the 27-cell stencil. The walks test 4,297,540
-and 4,204,334 candidate pairs. Occupancy matches: most cells hold one
-or two molecules, and none holds more than five. The cell count and the
+and 4,204,334 candidate pairs. Occupancy matches: most cells contain one
+or two molecules, and none contains more than five. The cell count and the
 skew of the bins are not the gap.
 
 The previous 43 ms was the cell matrix, multiplied for every candidate.
@@ -76,7 +76,7 @@ has no CHILL+.
 
 The symmetry column is the diamond common-neighbour test on the 3.5 Å
 CSR. A cubic shell is the twelve outward bonds of the four nearest
-neighbours. It is not the template overlay. A default PTM run leaves
+neighbours. That test avoids the template overlay. A default PTM run leaves
 cubic and hexagonal diamond off (`PTM_CHECK_DEFAULT` is FCC, HCP, ICO
 and BCC; OVITO also leaves both diamond templates off), so every
 structure code on this crystal is 0. With `ptm_template_dcub` (and its

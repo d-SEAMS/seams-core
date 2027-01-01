@@ -40,7 +40,7 @@ The frame is the one in
 The command prints hexagonal 352, cubic 1 and water 434, and the stack
 ~HHHHHHHH....C.~: eight hexagonal slabs, a gap, and one cubic layer.
 A \(q_6\) cutoff would add the 352 and the 1. The stack string keeps
-them apart, which is what a growth rate on the basal face needs. The
+them apart, as a basal-face growth rate requires. The
 front advances by a layer of one polytype. The fault is that layer.
 
 The same split is why a nucleation frame reports cubic and hexagonal

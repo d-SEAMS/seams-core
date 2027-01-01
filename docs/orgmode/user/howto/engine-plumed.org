@@ -19,7 +19,7 @@ The build below uses PLUMED 2.9. A conda-forge LAMMPS package links
 that release, so PLUMED 2.10 stays in its own environment.
 
 Build ~libSeamsPlumed.so~ against conda-forge PLUMED 2.9. PLUMED 2.10
-lives in its own environment, because a conda-forge LAMMPS package links
+lives in its own environment; a conda-forge LAMMPS package links
 PLUMED 2.9. Eigen and a C++ compiler need to be on the path. The exports
 are the include and library paths of the prefix, including the AVX
 directories conda-forge uses.
@@ -36,7 +36,7 @@ meson compile -C build
 #+end_src
 
 On macOS the plugin is ~libSeamsPlumed.dylib~. An input file with
-~LOAD FILE=./libSeamsPlumed.so~ works there as well, because PLUMED
+~LOAD FILE=./libSeamsPlumed.so~ works there as well; PLUMED
 replaces the suffix with that of the platform.
 
 ~SEAMS~ components are ~seams.q6~ (mean local q6), ~seams.ice~ (cubic
@@ -56,7 +56,7 @@ The cell can have any orientation. When a does not point along x or b
 does not lie in the xy plane, ~SEAMS~ turns the cell and the atoms
 together until they do, and turns the derivatives of ~seams.q6~ back. A
 left-handed cell is mirrored as well, which changes no component. A
-~DUMP~ file holds the turned frame.
+~DUMP~ file stores the turned frame.
 
 Writing an xyz, in nanometers, from ~input/traj/ice1h.lammpstrj~ and
 running ~plumed driver~ prints mean q6, the hexagonal count, and the

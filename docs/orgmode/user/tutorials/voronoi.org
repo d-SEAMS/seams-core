@@ -144,8 +144,8 @@ int main() {
 }
 #+end_src
 
-Save as ~one_cell.cpp~ and run it after building against an installed
-~libseams~. It exits successfully when the box has one cell with six
+Save as ~one_cell.cpp~, compile against an installed ~libseams~, and
+run it. It exits successfully when the box has one cell with six
 faces and a volume of 27 Å³.
 
 #+begin_src bash
@@ -160,15 +160,15 @@ small ion too much volume and a large ion too little. Radical cells
 assign each site \(i\) a radius \(r_i\) and send every point to the
 site or periodic image whose squared distance minus squared radius is
 smallest. Between site \(i\) and an image of site \(k\) at distance
-\(d\), the dividing plane stands at \((d^2 + r_i^2 - r_k^2)/(2d)\)
+\(d\), the dividing plane lies at \((d^2 + r_i^2 - r_k^2)/(2d)\)
 from site \(i\), so the larger site takes the larger part. Equal radii
-recover ordinary Voronoi cells, and adding one constant to every
-squared radius changes nothing; the cells still fill the box.
+recover ordinary Voronoi cells, and shifting every squared radius by one
+constant leaves the tessellation unchanged; the cells still fill the box.
 [cite/t:@gellatlyRadicalPlanes1982] introduced the construction as
 radical planes, and [cite/t:@aurenhammerPowerDiagrams1987] analysed it
 as a power diagram.
 
-The brine-front dump ~input/traj/nacl_front.lammpstrj~ holds 864 water
+The brine-front dump ~input/traj/nacl_front.lammpstrj~ contains 864 water
 oxygens (type 1), five chloride ions (type 3), and four sodium ions
 (type 4), with no hydrogens, from ice growing into brine. Run from a
 seams-core checkout, or download the dump into the same path.
@@ -266,7 +266,7 @@ radical   water 29.99  chloride 31.44  sodium 3.15
 
 The printed values are mean cell volumes in cubic angstroms. In
 ordinary cells, chloride has little more than half the volume of a
-water molecule though its radius is larger, because every plane stands
+water molecule though its radius is larger, with every plane lying
 halfway to neighbours that come close to it. With the radii, chloride
 takes 31.44 cubic angstroms and sodium takes 3.15 cubic angstroms.
 Water hardly changes (30.04 to 29.99 cubic angstroms) because almost
@@ -295,7 +295,7 @@ first search leaves open, the engine finds the site or image with the
 least squared distance minus squared radius at that point. If it beats
 the site of the cell, its plane cuts the corner off. The cell is
 complete when every corner stays. A cell that reaches across a gap
-needs no search sphere as wide as the gap.
+finishes without a search sphere as wide as the gap.
 
 * Facet weights and freud
 

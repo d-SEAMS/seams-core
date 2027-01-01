@@ -4,7 +4,7 @@
 Nguyen and Molinero, /J. Phys. Chem. B/ 2015, 119, 9369
 ([[https://doi.org/10.1021/jp510289t][10.1021/jp510289t]]), equation 1
 averages \(q_3\) over the four nearest neighbours of a shell that
-already holds four neighbours inside the cutoff. Table 1 gives the
+already contains four neighbours inside the cutoff. Table 1 gives the
 bond rows. A staggered bond is \(c(i,j) \le -0.8\). An eclipsed bond
 lies on \(-0.35 \le c(i,j) \le 0.25\). Those edges are closed.
 Footnote a of Table 1 is the neighbour test: two staggered bonds need
@@ -27,7 +27,7 @@ In Python, call ~frame.chill_plus(rule="published")~ or
 
 ~input/chill-def/liquid-four-nearest.txt~ is an 18-atom piece of the
 TIP4P/ice liquid. The focus is atom 1, the second oxygen in the file.
-Its cutoff shell holds four neighbours. One of those neighbours has a
+Its cutoff shell contains four neighbours. One of those neighbours has a
 fifth oxygen inside 3.5 Å, so the whole-shell average of \(q_3\)
 moves off the four-nearest average. None of the four correlations sits on
 ~-0.8~, ~-0.35~ or ~0.25~.

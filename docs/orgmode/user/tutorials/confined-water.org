@@ -4,7 +4,7 @@
 
 The ring and prism analyses follow
 the topological criterion for monolayers and nanoribbons [cite:@goswamiConfinedTopology2020].
-The d-SEAMS software paper demonstrates them on confined ice trajectories
+The d-SEAMS software paper applies them to confined ice trajectories
 [cite:@goswamiDSEAMSDeferredStructural2020].
 
 Quasi-one-dimensional ice is a stack of prism blocks.

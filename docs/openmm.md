@@ -8,7 +8,7 @@ back from disk.
 
 The force field is TIP4P/Ice: oxygen Lennard-Jones σ = 0.31668 nm and
 ε = 0.882164484 kJ/mol, hydrogen charge 0.5897 e, M-site charge
-−1.1794 e, and an M site 0.01577 nm from the oxygen along the H–O–H
+-1.1794 e, and an M site 0.01577 nm from the oxygen along the H-O-H
 bisector. The box in that driver is 4096 molecules. The platform is
 CPU. The timestep is 2 fs. The third argument of the driver is the log.
 
@@ -96,7 +96,7 @@ from dseams_insitu.engine import InSitu
 from dseams_insitu.openmm import DseamsReporter
 ```
 
-`engine.frames` then holds the step, the oxygen coordinates, the cell,
+`engine.frames` then records the step, the oxygen coordinates, the cell,
 the labels, the label counts, and the ring counts.
 
 The 215 K mW frames are not part of the tree. `input/mw215/fetch.py`
@@ -109,12 +109,12 @@ velocity seed 215.
 
 `scripts/openmm_tip4p_seed.py` builds one nanosecond of seeded ice and
 classifies it while the trajectory is running. The oxygen sites are
-cubic ice: a 3×3×3 conventional diamond cell, nearest-neighbour
+cubic ice: a 3x3x3 conventional diamond cell, nearest-neighbour
 distance 2.75 Å. With periodic boundaries that crystal is 216
 molecules, every one of them cubic, and 432 primitive rings of size 6.
 The cell is then opened along z, so the two faces are interfaces, and
 OpenMM fills the empty half with TIP4P/Ice. The production box is
-1.905256 × 1.905256 × 3.810512 nm and holds 381 molecules. The
+1.905256 x 1.905256 x 3.810512 nm and contains 381 molecules. The
 integrator is Langevin middle, 255 K, friction 1/ps, timestep 2 fs,
 rigid water, PME cutoff 0.9 nm. 255 K is below the melting point of
 this model. The CHILL+ rules, the 3.5 Å cutoff, and the ring search

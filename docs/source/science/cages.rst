@@ -39,8 +39,8 @@ angstrom on the cutoff graph. The signatures are ``512`` for
 What this tells you
 -------------------
 
-One sII cell holds 16 pentagonal dodecahedra and 8 of :math:`5^{12}6^{4}`.
-Four sH formula units hold 12 of :math:`5^{12}`, 8 of
+One sII cell contains 16 pentagonal dodecahedra and 8 of :math:`5^{12}6^{4}`.
+Four sH formula units contain 12 of :math:`5^{12}`, 8 of
 :math:`4^{3}5^{6}6^{3}`, and 4 of :math:`5^{12}6^{8}`. Those are the
 cage numbers that separate the two hydrates. A count that dropped the
 sheared sH edges would miss the cages whose bonds cross the xy tilt.

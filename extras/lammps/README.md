@@ -3,7 +3,7 @@
 `compute dseams` writes the CHILL+ label of each atom with `seams_chill_plus`.
 Its source is `engines/lammps/compute_dseams.cpp` and `compute_dseams.h`,
 which Meson also builds as `dseamsplugin.so` (`plugin load`). This directory
-holds `build_compute.sh`, `in.dseams`, and `water.data` (four oxygen sites).
+contains `build_compute.sh`, `in.dseams`, and `water.data` (four oxygen sites).
 
 `build_compute.sh PREFIX [LAMMPS_SRC]` builds LAMMPS with the style compiled
 in and runs `in.dseams`. `PREFIX` is an installed d-SEAMS with `seams.h` and
@@ -29,7 +29,7 @@ All keywords are optional. `cutoff R` sets the cutoff in angstrom (default
 keeps the mutual four nearest neighbours). `rule published|ovito` picks the
 rule (default `published`). `type I` scores LAMMPS type `I` as water oxygens.
 `mol water` scores the type that occurs once in each multi-atom molecule and
-needs an atom style with molecule IDs. A group of several types that sets
+needs an atom style with molecule IDs. A group with multiple types that sets
 neither `type` nor `mol water` is an error. Group atoms that are not scored
 read `6` (unclassified); atoms outside the group read `-1`.
 
@@ -40,7 +40,7 @@ To score the atoms of one molecule, give the compute a LAMMPS group:
 `group one molecule ID`, then `compute ice one dseams type I`.
 
 The compute takes positions from LAMMPS and builds its own neighbour list; it
-does not use the LAMMPS neighbour list. On several MPI ranks, it gathers the
+does not use the LAMMPS neighbour list. On multiple MPI ranks, it gathers the
 atoms of the group on rank 0, labels the whole cell once with
 `seams_chill_plus`, and gives each rank the labels of its own atoms, so the
 labels do not depend on the number of ranks. The engine workflow runs the

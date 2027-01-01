@@ -63,7 +63,7 @@ then 72, then 69. The fraction then falls through one half.
 
 The crossing is at 22.035 Å, between the slab at 18.5 Å (39/41) and the
 slab at 22.2 Å (34/71). Later slabs stay under one half. The slab at
-44.4 Å holds the remaining crystal molecule.
+44.4 Å contains the remaining crystal molecule.
 
 #+begin_export rst
 .. figure:: molecules/interface/overlay-web.png

@@ -16,7 +16,7 @@ cite the Topological Unit Matching paper
 [cite:@goswamiTopologicalUnitMatching2021]. The study of silver iodide
 surface defects is [cite/t:@prernaSilverIodide2019].
 
-* Method references
+* Algorithm references
 
 Cite the corresponding method for CHILL+, CHILL, or local bond order
 [cite:@Nguyen2015;@Moore2010;@tenWolde1996]. The primitive-ring census

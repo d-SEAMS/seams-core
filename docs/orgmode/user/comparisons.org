@@ -143,8 +143,8 @@ hexagon count: 8192, 221184, and 1769472 at 4096, 110592, and
 The cycless rows state that =cycles_iter= has no thread argument.
 At 884736 molecules the cycless rows did not finish. The version
 field on those rows is 0.7, one sample exceeded 600 s, and the
-agreement text stores a fit labelled "Fit, not a measurement."
-There is no measured time for that size.
+agreement text stores an extrapolated fit instead of a measured time.
+No measured time exists for that size.
 
 freud has no ring row. The agreement text names freud 3.6.1, lists
 its modules, and states that there is no ring or cycle module. The
@@ -221,8 +221,8 @@ equal= at one thread and at eight. The version field is
 At 110592 molecules one sample exceeded 600 s. The version field on
 that row, and on the 884736-molecule row, is 2.2.0. The
 884736-molecule row was not started because 110592 molecules
-exceeded 600 s. Both unfinished rows store a fit labelled "Fit,
-not a measurement" and state that =classify_serial= has no thread
+exceeded 600 s. Both unfinished rows store an extrapolated fit instead
+of a measured time and state that =classify_serial= has no thread
 argument.
 
 | comparator | version | operation | molecules | threads | cores | n | d-SEAMS ms | other ms | ratio | agreement |
@@ -235,7 +235,7 @@ argument.
 Three OVITO rows,
 operation =cna=, version field 2.14.0, 4096 molecules, one thread,
 =cores= 8, =n= 1. The version field does not name an OVITO
-release. There is no stored time. The agreement text says the
+release. No timing is recorded for those rows. The agreement text says the
 modifier's structure types are Other, FCC, HCP, BCC, and ICO, and
 that an FCC control is 256 of 256 FCC.
 
@@ -325,13 +325,13 @@ SQQ cage rows in the summary file did not run. The version field is
 exceeded 600 s, so that size was not started. At 110592 and at
 884736 molecules it says 4096 molecules exceeded 600 s, so that
 size was not started. The rows are recorded at one thread and at
-eight. There is no cage time.
+eight. No cage time is recorded.
 
 The ring and ice comparison is the SQQ file. Frames in that file
 are Ic-4096, Ih-4096, mw-liquid-4096, tip4p2005-4096, Ic-110592,
 Ih-110592, mw-liquid-110592, and tip4p-o-250. Operations are
-=rings=, =ice=, =ice-primitive=, and =ice-chordless=. The tables
-here are the 4096-molecule TIP4P/2005 frame. The other frames are
+=rings=, =ice=, =ice-primitive=, and =ice-chordless=. The two tables
+list the 4096-molecule TIP4P/2005 frame. The other frames are
 in the CSV. [[file:../explanation/sqq.org][SQQ]] prints the full set.
 
 On tip4p2005-4096 the edge and ring counts match. The record's

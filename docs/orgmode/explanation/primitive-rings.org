@@ -27,13 +27,13 @@ Number the vertices of a hexagon ~1-2-3-4-5-6~, and join a new vertex
 ~0~ to the opposite vertices ~1~ and ~4~.
 
 A walk that refuses to enter vertex ~0~ reports distance 3 between 1
-and 4. The hexagon then looks primitive, because each pair appears to
+and 4. The hexagon then looks primitive; each pair appears to
 sit at its ring distance.
 
 The full graph has the path ~1-0-4~, so the distance is 2. The ring
 distance is 3, and the hexagon is not primitive. The two pentagons
 ~0-1-2-3-4~ and ~0-1-6-5-4~ are primitive. A chordless search keeps the
-hexagon as well, because no edge joins two non-consecutive vertices of
+hexagon as well; no edge joins two non-consecutive vertices of
 the hexagon. The primitive search rejects the hexagon and keeps the
 pentagons.
 
@@ -63,7 +63,7 @@ d_G(v_i, v_j) = \min_{k \in \mathbb{Z}} |i - j + kn|
 must hold for every pair, with \(d_G\) the breadth-first distance on
 the whole neighbour graph. The search reports each ring once, from its
 lowest index, and sorts the list lexicographically. The output depends
-on the graph, not on the order of the rows.
+on the graph rather than row order.
 
 The installed call is ~seams_rings_find~ in ~seams.h~. The language
 ABI is ~seams_frame_rings~. The CLI is ~seams rings~.

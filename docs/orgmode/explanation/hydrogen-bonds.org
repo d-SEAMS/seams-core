@@ -32,7 +32,7 @@ direction and cannot form a bond.
 When only the donor direction is needed, the water network compares
 the dot product with the product of the two lengths and the cosine of
 the cutoff. It uses the half angle for close comparisons and when the
-squared lengths or their product fall outside the normal range. This
+squared lengths or their product lie outside the normal range. This
 keeps the inclusive angular boundary. Neither calculation depends on
 ~SEAMS_PRODUCT~.
 
@@ -51,8 +51,8 @@ that is bonded to a carbon beside an oxygen stays with the carbon, and
 one whose own atom is missing from the frame forms no bond. Such a frame
 has no pair for =exclude_same_mol= to drop. The directed bonds, the
 counts of =seams_hbonds= and =seams hbonds=, the hydrogen-bond rings and
-the F4 order parameter all follow this rule. A single hydrogen that names
-its molecule is enough for the molecule ids to decide.
+the F4 order parameter all follow this rule. A single hydrogen carrying
+a molecule id is enough for the molecule ids to decide.
 
 Some water models put charge on a site that is no atom. The massless
 site of TIP4P/2005 is 0.1546 Å from the oxygen, and both hydrogens are

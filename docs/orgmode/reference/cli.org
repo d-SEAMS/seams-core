@@ -80,7 +80,7 @@ pairs | density-z | domains~. ~chill_plus~ is an accepted alias of
 | ~fingerprint~ | topology keys of the bonded graph | ~nop N graph KIND hops H method M key K classes C rings 3:a 4:b ... top key=count ...~ |
 | ~fingerprint --by-atom~ | the summary, then one row per atom | ~atom I species S coord C homopolar H rings SIZE:COUNT ...~ |
 | ~fingerprint --emit-library LABEL~ | the frame's distinct keys as library lines | ~# method M hops H colors C~ then ~key LABEL~ rows |
-| ~fingerprint --library FILE[,FILE...]~ | atoms named by key libraries | ~nop N graph KIND hops H method M matched X label=count ... unmatched=U~ and, with several libraries, ~depth H1=n1 H2=n2~ |
+| ~fingerprint --library FILE[,FILE...]~ | atoms named by key libraries | ~nop N graph KIND hops H method M matched X label=count ... unmatched=U~ and, with multiple libraries, ~depth H1=n1 H2=n2~ |
 | ~ions~ | ions classed by their first water shell against the seeded cages. An empty cloud prints ~nop 0~ | ~nop N ice A ions I in-ice X front Y liquid Z shell S shell-ice F clusters C ions-in-ice J capped K broken B~ |
 | ~f4~ | Rodger F4 on H-O...O-H pairs | ~nop N f4 MEAN n M~ |
 | ~steinhardt~ | cutoff-shell Steinhardt parameters for the degrees named by ~--l~ (default ~4,6~) and their Lechner-Dellago averages. Degrees 4 and 6 use the solid-harmonic kernel. ~--l 3,4,6,12~ is the former four-degree line | ~nop N~ then ~qL A qLbar B~ for each requested degree, in the order given |
@@ -143,8 +143,8 @@ over \(0.1\). Each slab volume is \(A_\perp \times dz\), with
 spans). The bins hold the coordinate itself. Where the faces across
 \(x\) or \(y\) lean, a bin at either end is only partly inside the
 cell, and the density falls off there; see
-[[file:../user/howto/sheared-cells.org][Sheared cells]]. This is not an
-ice score.
+[[file:../user/howto/sheared-cells.org][Sheared cells]]. ~density-z~
+computes a spatial number density, separate from ice classification.
 
 ~chill~, ~chill-plus~, and ~cages~ call ~site::iceScoreAllowed~.
 When ~--family~ is not ~waterIce~ they print ~site::refuseIceScore~
@@ -272,8 +272,8 @@ of their first appearance. Classification uses ~--type~ after the read,
 and type 0 is then the type of the first atom.
 
 The oxygen guess of a dump is on [[file:data-formats.org][Data formats]].
-A mixed-type dump that is not the water guess needs ~--type I~.
-~density-z~ treats ~0~ as every atom, not the oxygen guess.
+A mixed-type dump outside the water convention needs ~--type I~.
+In ~density-z~, ~0~ selects every atom.
 See [[file:../user/howto/ionic-liquid.org][Ionic-liquid dumps]].
 
 * Chemfiles name filters
@@ -285,7 +285,7 @@ both required when both are present. ~--exclude-resname~ and
 case-sensitive.
 
 ~--type-map NAME=ID~ assigns a positive d-SEAMS type before chemfiles
-element inference. Several assignments may be comma-separated. This is
+element inference. Multiple assignments may be comma-separated. This is
 useful when force-field atom names encode chemically distinct sites.
 Without a map, names of the form ~X_suffix~ use the element prefix ~X~;
 for example, ~O_2~, ~N_2~, ~C_3~, ~C_2~, ~C_R~, and ~H_~ become their
@@ -306,8 +306,8 @@ seams chill-plus input/traj/confined_water_40.xtc --frame 1 --last 3 \
 
 * ~--water-types~
 
-~--type~ is a load filter (one LAMMPS type, or the oxygen guess).
-It is not the neighbour mask. ~--water-types T,U~ loads the mixed
+~--type~ is a load filter (one LAMMPS type, or the oxygen guess);
+~--water-types T,U~ acts as the neighbour mask. It loads the mixed
 dump (~loadType = -1~) and builds ~nneigh::kNearestNeighbourList~
 / ~kNearestNeighbourPair~ on that type set. Ag, I, protein and
 ions stay in the cloud for guests and ~ions~, but they never
@@ -338,7 +338,7 @@ sides to ~--type~. These are LAMMPS type IDs on the original cloud
 
 ~--types~ is a deprecated exact alias of ~--pair-types~. It accepts
 the same ~I,J~ text and prints one warning on stderr. ~--type~ and
-~--types~ both bind, because an exact name is taken before a longer
+~--types~ both bind; an exact name takes precedence over a longer
 name that starts with the same characters. ~--ty~ matches both and
 is ambiguous.
 
@@ -354,8 +354,8 @@ is ambiguous.
 * ~seams read~ and the box
 
 ~seams read~ prints ~gen::formatDumpBox~: the three bound spans,
-then ~xy xz yz~ when ~box.size() >= 6~. There is no separate tilt
-flag. ~seams rdf~ uses the same dump H (~gen::periodicDist~ and
+then ~xy xz yz~ when ~box.size() >= 6~. Tilt prints automatically
+without a separate flag. ~seams rdf~ uses the same dump H (~gen::periodicDist~ and
 ~nneigh::dumpVolume~). ~seams density-z~ uses recovered ~lx, ly,
 lz~ for \(A_\perp\), not bound spans. The in-plane sampler remains
 ~rdf2::sampleRDF_AA~; see
@@ -487,7 +487,7 @@ Analysis choice (which command) is not this table.
 A missing reader does not parse those suffixes as LAMMPS dumps.
 ~seams --features~ reports chemfiles, readcon-core, and readcon-db.
 
-The dump reader unpacks nothing. A file for it that holds gzip, bzip2, xz
+The dump reader unpacks nothing. A file for it that contains gzip, bzip2, xz
 or zstd data, such as ~run.lammpstrj.gz~, ends the command with exit 2:
 ~cannot read frame 1 of run.lammpstrj.gz: the file is compressed;
 decompress it~. The first bytes of the file decide, whatever its suffix.
@@ -580,7 +580,7 @@ frame in order; ranks past the frame count idle. Other readers stay on rank
 0, ~--per-atom~ needs a single rank, ranks that differ in arguments,
 directory or ~SEAMS_~ settings are refused, and color stays off unless the
 environment forces it. Each rank runs ~--jobs~ frame workers, OpenMP threads
-inside a frame, and linkcell's rayon pool; on a launch of several ranks,
+inside a frame, and linkcell's rayon pool; on a multi-rank launch,
 ~OMP_NUM_THREADS~ and ~RAYON_NUM_THREADS~ default to 1 when unset. For
 hybrid runs set them per rank and bind each rank to its cores; with Open
 MPI:

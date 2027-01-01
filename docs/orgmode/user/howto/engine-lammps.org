@@ -37,6 +37,6 @@ last call, ~lammps hexagonal 0 six-rings 128 q6 0.628539~. The 320 cubic
 labels are 5 calls of 64 atoms. The same coordinates classify as 64
 cubic atoms, 128 primitive six-rings, and mean local q6 0.628539.
 
-conda-forge LAMMPS ships ~library.h~. This recipe builds ~run_hook~.
+conda-forge LAMMPS provides ~library.h~. This recipe builds ~run_hook~.
 The compute needs the class headers. The engine page says how to point
 Meson at a LAMMPS ~src~ tree for that plugin.

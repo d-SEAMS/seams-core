@@ -62,7 +62,7 @@ are 31.603 ms for d-SEAMS, 51.939 ms for vesin, 45.102 ms for mdapy and
 225.169 ms for pyscal3, at one thread. At eight threads the same list
 is 10.358 ms against vesin at 52.525 ms. Ice Ih of the same size is
 25.773 ms against vesin at 47.958 ms. The 128-molecule cells and the
-512-atom dense frame used to miss the one-cell stencil, because that
+512-atom dense frame used to miss the one-cell stencil when that
 stencil required four cells on every edge. Two cells are enough: the
 other image is at least half an edge away, and half an edge is at
 least the cutoff, so the strict test keeps a single image. After that
@@ -86,7 +86,7 @@ atom is other. Metal CNA (fcc, hcp, bcc, icosahedral) labels every ice
 molecule other. That is the correct CNA answer. Those signatures are
 not ice classes. The diamond common-neighbour label is the one that
 names cubic and hexagonal ice, and it matches. On the dense frame the
-3.5 Å shell holds about 56 neighbours. mdapy's diamond identifier uses
+3.5 Å shell contains about 56 neighbours. mdapy's diamond identifier uses
 the four nearest, and that list produces the same labels as the cutoff
 list: every atom is other. d-SEAMS takes those four nearest when a
 uniform ball of the cutoff would hold more than 12 neighbours, and
@@ -108,8 +108,8 @@ Those 32 four-rings are chordless cycles of the bond graph: the
 opposite vertices are graph distance 2 and there is no chord. They are
 primitive. They close through the periodic boundary of the 2 by 2 by 4
 orthorhombic cell. At 4096 molecules and above the extra cycles are
-gone and the three codes agree. The d-SEAMS census is the more
-complete primitive count on the small cell. The dense frame has median
+gone and the three codes agree. The d-SEAMS census gives the full
+primitive count on the small cell. The dense frame has median
 coordination 56, and the primitive search returns 125065 three-rings,
 118033 four-rings, 2986554 five-rings and 945837 six-rings (12998 ms
 at one thread). mdapy and SQQ were not asked to repeat that search.
@@ -120,10 +120,10 @@ with the smaller Hausdorff distance is the label, unless that distance
 exceeds 0.2 Å. On the ideal cells the chosen distance is 0 and every
 label matches `seams_symmetry_classify`. At 110592 molecules of ice Ic
 the classify median is 25.236 ms at one thread and 6.562 ms at eight.
-IRA is 26972 ms and 27687 ms. The eight-core IRA time does not fall,
-because the matcher is one permutation search per shell. Both answers
-are the same ice label. The d-SEAMS number is the bond-graph kernel,
-not a call into libira. IRA remains the right tool for a cluster that
+IRA is 26972 ms and 27687 ms. The eight-core IRA time does not fall
+since the matcher runs one permutation search per shell. Both answers
+are the same ice label. The d-SEAMS number times the bond-graph kernel
+directly rather than libira. IRA remains the right tool for a cluster that
 is not one of these ice shells.
 
 **Cages.** ClavisCage 0.3.18 runs TRACE, the hydrogen-bond cage search.
