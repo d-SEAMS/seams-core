@@ -432,6 +432,43 @@ void stampBonds(Cloud &cloud, double cij, bool closed) {
   }
 }
 
+TEST_CASE("CHILL+ assigns the four-bond rows of the published table", "[chill][rule]") {
+  using Ice = molSys::atom_state_type;
+  using Bond = molSys::bond_type;
+  struct Row {
+    int staggered;
+    int eclipsed;
+    int neighbour;
+    Ice published;
+    Ice withoutTest;
+  };
+  const Row cases[] = {
+      {4, 0, 0, Ice::cubic, Ice::cubic},
+      {3, 1, 0, Ice::hexagonal, Ice::hexagonal},
+      {3, 0, 1, Ice::water, Ice::interfacial},
+      {3, 0, 2, Ice::interfacial, Ice::interfacial},
+      {2, 2, 2, Ice::water, Ice::interfacial},
+      {2, 0, 3, Ice::interfacial, Ice::interfacial},
+      {1, 3, 0, Ice::interClathrate, Ice::interClathrate},
+      {0, 4, 0, Ice::clathrate, Ice::clathrate},
+      {0, 2, 4, Ice::water, Ice::water},
+  };
+  const std::vector<std::vector<int>> rows{{1, 2, 3, 4, 5}};
+  Cloud sample = boundCloud();
+  for (const auto &row : cases) {
+    CAPTURE(row.staggered, row.eclipsed, row.neighbour);
+    auto &bonds = sample.pts[0].c_ij;
+    bonds.assign(static_cast<std::size_t>(row.staggered), {Bond::staggered, -1.0});
+    bonds.insert(bonds.end(), static_cast<std::size_t>(row.eclipsed), {Bond::eclipsed, 0.0});
+    bonds.resize(4, {Bond::out_of_range, 0.5});
+    sample.pts[4].c_ij.assign(static_cast<std::size_t>(row.neighbour), {Bond::staggered, -1.0});
+    chill::getIceTypePlusNoPrint(sample, rows, false, true);
+    REQUIRE(sample.pts[0].iceType == row.published);
+    chill::getIceTypePlusNoPrint(sample, rows, false, false);
+    REQUIRE(sample.pts[0].iceType == row.withoutTest);
+  }
+}
+
 TEST_CASE("a 2.13 BondClassifier passed by value keeps inclusive edges",
           "[chill][abi]") {
   chill::BondClassifier rule = chill::chillPlusRule();
