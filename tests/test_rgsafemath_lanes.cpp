@@ -4,6 +4,8 @@
 // The batched kernels on rgsafemath against long double sums, closed forms and
 // the operation on one pair at a time.
 
+#include "../bench/switch_reference.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -692,10 +694,7 @@ TEST_CASE("general switches retain small derivatives on every width", "[rgsafema
     REQUIRE(row == seen.front());
     for (std::size_t i = 0; i < count; ++i) {
       const long double x = at[i];
-      const long double a = std::pow(x, sw.n);
-      const long double b = std::pow(x, sw.m);
-      const long double exact = x == 1 ? -sw.n * (sw.m - sw.n) / (2.0L * sw.m)
-          : (-sw.n * a + sw.m * b * ((1 - a) / (1 - b))) / (x * (1 - b));
+      const long double exact = dseams_test::switchDerivative(sw.n, sw.m, x);
       CAPTURE(sw.n, sw.m, x);
       // A rounded reciprocal can cost one unit per power on the far side.
       const double tolerance = x > 1 ? 2e-13 : 3e-15;

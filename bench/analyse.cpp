@@ -13,6 +13,8 @@
 ** the timed region. Each line is one full run of one analysis.
 */
 
+#include "switch_reference.hpp"
+
 #include <absOrientation.hpp>
 #include <bop.hpp>
 #include <cage.hpp>
@@ -297,23 +299,6 @@ std::vector<FitInput> fitInputs(bool reflections) {
   return inputs;
 }
 
-// In the derivative of (1 - x^n) / (1 - x^m), both
-// numerator and denominator contain (1 - x)^2. Cancel it symbolically
-// and evaluate the remaining positive coefficients in long double.
-long double switchDerivative(int n, int m, long double x) {
-  if (m == 2 * n) {
-    const long double p = std::pow(x, n);
-    return -n * p / (x * (1 + p) * (1 + p));
-  }
-  long double numerator = 0, denominator = 1;
-  for (int i = m - 2; i >= 0; --i) {
-    const int coefficient = i < m - n ? n * (i + 1) : (m - n) * (m - 1 - i);
-    numerator = x * numerator + coefficient;
-    denominator = x * denominator + 1;
-  }
-  return -(numerator / denominator) * (std::pow(x, n - 1) / denominator);
-}
-
 int runFits(const Options &opt) {
   const bool known = opt.which == "horn";
   const bool overlay = opt.which == "overlay";
@@ -529,7 +514,7 @@ int main(int argc, char **argv) {
     double maxError = 0.0;
     for (int i = first; i <= last; ++i) {
       const long double x = 2.0L * i / steps;
-      const long double expected = switchDerivative(n, m, x);
+      const long double expected = dseams_test::switchDerivative(n, m, x);
       double slope = 0;
       sw(static_cast<double>(x), slope);
       maxError = std::max(maxError, static_cast<double>(std::abs(slope / expected - 1)));
