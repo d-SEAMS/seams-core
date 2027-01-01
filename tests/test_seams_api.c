@@ -360,6 +360,18 @@ int main(void) {
            "two-type frame");
     double qa[3], qb[3];
     expect(seams_q4q6(sys, 3.5, 0, qa, qb) == SEAMS_OK, "type<=0 uses a copy");
+    double averaged[3], values[3];
+    int above = -1;
+    expect(seams_ql(sys, 3.5, 0, 6, SEAMS_GRAPH_CUTOFF, NULL, 0, averaged, 3) == SEAMS_OK,
+           "unified q6-bar reference");
+    expect(seams_q6bar(sys, 3.5, 0, averaged[0], values, 3, NULL, NULL, &above) == SEAMS_OK,
+           "q6-bar at the threshold");
+    expect(values[0] == averaged[0] && values[1] == averaged[1] &&
+               (values[2] == averaged[2] || (isnan(values[2]) && isnan(averaged[2]))),
+           "the q6-bar summary leaves per-atom order intact");
+    expect(above == 0, "the q6-bar threshold is strict");
+    expect(seams_q6bar(sys, 3.5, 2, 0.36, NULL, 0, NULL, NULL, &above) == SEAMS_OK && above == 2,
+           "summary alone counts only the requested type");
     double q2[3] = {0, 0, 0};
     double q6b[3] = {0, 0, 0};
     expect(seams_q4q6(sys, 3.5, 2, q2, q6b) == SEAMS_OK, "type 2 after unify");
@@ -442,6 +454,22 @@ int main(void) {
              SEAMS_OK,
          "q6bar");
   expect(isfinite(q6_mean) && isfinite(q6_median) && q6_ice >= 0, "q6bar summary");
+  /* Some platforms use binary64 for long double as well. */
+  long double q6_total = 0, lost = 0;
+  for (int i = 0; i < n; ++i) {
+    const long double term = q6bar[i] - lost;
+    const long double next = q6_total + term;
+    lost = (next - q6_total) - term;
+    q6_total = next;
+  }
+  const double q6_reference = (double)(q6_total / n);
+  expect(q6_mean >= nextafter(q6_reference, -INFINITY) &&
+             q6_mean <= nextafter(q6_reference, INFINITY),
+         "q6-bar mean is within one ulp of the compensated mean");
+  double only_median = -1;
+  expect(seams_q6bar(sys, 3.5, 1, 0.36, NULL, 0, NULL, &only_median, NULL) == SEAMS_OK &&
+             only_median == q6_median,
+         "summary alone and explicit type give the same median");
 
   expect(seams_chill(sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, SEAMS_CHILL_PUBLISHED, labels, (size_t)n,
                      counts) == SEAMS_OK,
