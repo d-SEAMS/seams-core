@@ -464,6 +464,10 @@ struct FairState {
 FairState &fairState();
 int &fairDepth();
 
+// Whether a FairWidth or a PinSession of this thread has prepared the team for
+// the regions that follow.
+inline bool teamPrepared() { return fairDepth() > 0 || placementHeld(); }
+
 inline bool fairEnabled() {
   static const bool on = [] {
     const char *flag = std::getenv("SEAMS_FAIR_WIDTH");
