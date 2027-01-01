@@ -1,2 +1,2 @@
-The interface and shell template fits select the best rotation or
-reflection from one Horn matrix and measure the winning residual directly.
+The interface and ice template fits share one tetrahedron. Each fit
+selects the best rotation or reflection and measures its residual directly.

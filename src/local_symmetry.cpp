@@ -48,12 +48,6 @@ double determinant(const Eigen::Matrix3d &m) {
   return rgsafemath::geometry::triple3(m.col(0).data(), m.col(1).data(), m.col(2).data());
 }
 
-Eigen::Vector3d tet(int i) {
-  const double s = kBond / rgsafemath::sqrt_inline(3.0);
-  const double sgn[4][3] = {{1, 1, 1}, {1, -1, -1}, {-1, 1, -1}, {-1, -1, 1}};
-  return {s * sgn[i][0], s * sgn[i][1], s * sgn[i][2]};
-}
-
 Eigen::Vector3d rotateAround(const Eigen::Vector3d &axis, const Eigen::Vector3d &v,
                              double ang) {
   namespace geometry = rgsafemath::geometry;
@@ -74,27 +68,25 @@ Eigen::MatrixXd fromVectors(const std::vector<Eigen::Vector3d> &pts) {
 }
 
 Eigen::MatrixXd iceShellKind(int nEclipsed) {
-  std::vector<Eigen::Vector3d> pts;
-  pts.emplace_back(0, 0, 0);
-  Eigen::Vector3d v[4];
-  for (int i = 0; i < 4; i++) {
-    v[i] = tet(i);
-    pts.push_back(v[i]);
-  }
-  for (int i = 0; i < 4; i++) {
-    for (int j = 0; j < 4; j++) {
+  const auto first = symm::idealTetrahedron(kBond);
+  Eigen::MatrixXd pts(17, 3);
+  pts.row(0).setZero();
+  pts.middleRows<4>(1) = first;
+  int row = 5;
+  for (int i = 0; i < 4; ++i) {
+    const Eigen::Vector3d bond = first.row(i).transpose();
+    for (int j = 0; j < 4; ++j) {
       if (i == j) {
         continue;
       }
-      Eigen::Vector3d second = v[i] - v[j];
+      Eigen::Vector3d out = -first.row(j).transpose();
       if (i < nEclipsed) {
-        const Eigen::Vector3d out = rotateAround(v[i], second - v[i], kPi / 3.0);
-        second = v[i] + out;
+        out = rotateAround(bond, out, kPi / 3.0);
       }
-      pts.push_back(second);
+      pts.row(row++) = (bond + out).transpose();
     }
   }
-  return fromVectors(pts);
+  return pts;
 }
 
 Eigen::MatrixXd regularRing(int n) {

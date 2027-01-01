@@ -176,7 +176,8 @@ selects the proper rotation. Both point sets are centred once relative
 to the first atom. The returned translation restores the origin.
 
 For an ice overlay the first four neighbours form a tetrahedron in
-the template. Each of its 24 orderings permutes the coordinate axes
+the template. The interface test uses the same four directions with
+unit bond length. Each of the 24 orderings permutes the coordinate axes
 and changes some signs. The matcher fits that tetrahedron once and
 applies each of the 24 maps to pair the outer neighbours. It measures
 the residual of all 17 atoms for each pairing.

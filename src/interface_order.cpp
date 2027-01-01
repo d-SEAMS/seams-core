@@ -17,10 +17,11 @@
 #include <bop.hpp>
 #include <cell_axis.hpp>
 #include <chill_plus_scheme.hpp>
-#include <local_symmetry.hpp>
 #include <franzblau.hpp>
 #include <frame_fit.hpp>
 #include <generic.hpp>
+#include <ideal_shell.hpp>
+#include <local_symmetry.hpp>
 #include <neighbours.hpp>
 #include <rgsafemath.hpp>
 #include <vec3.hpp>
@@ -444,16 +445,10 @@ double tetraRmsd(const double u[4][3]) {
   // Every permutation of a regular tetrahedron is an orthogonal symmetry.
   // An odd permutation reverses orientation, so the best proper rotation
   // over all assignments is the best unrestricted fit for one assignment.
-  using Star = Eigen::Matrix<double, 4, 3, Eigen::ColMajor>;
-  const double inv = 1.0 / rgsafemath::sqrt_inline(3.0);
-  Star ideal;
-  ideal << inv, inv, inv,
-           inv, -inv, -inv,
-           -inv, inv, -inv,
-           -inv, -inv, inv;
+  static const auto ideal = symm::idealTetrahedron(1.0);
   const auto sum = seams::product::reduction();
   const auto product = seams::product::mode();
-  Star centered;
+  symm::Tetrahedron centered;
   double covariance[3][3];
   for (int d = 0; d < 3; ++d) {
     for (int k = 0; k < 4; ++k) {
@@ -468,7 +463,7 @@ double tetraRmsd(const double u[4][3]) {
   }
   double fit[3][3];
   seams::fit::Spectrum(covariance).orthogonal(fit);
-  Star delta;
+  symm::Tetrahedron delta;
   for (int i = 0; i < 4; ++i) {
     const double point[3] = {centered(i, 0), centered(i, 1), centered(i, 2)};
     double moved[3];
