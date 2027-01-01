@@ -784,6 +784,28 @@ TEST_CASE("Tapering preserves finite switch slopes at short lengths", "[rgsafema
   }
 }
 
+TEST_CASE("Subnormal lengths retain the distance ratio", "[rgsafemath][smooth_cv]") {
+  // The quotient 5/6 has a long tail. Scaling both lengths together
+  // keeps that tail when a thousandth power magnifies the error.
+  const auto unit = smooth::makeSwitch(1.25, 0, 100, 1100, 2, 3);
+  double rate = 0;
+  const double expected = unit(1.5, rate);
+  const auto tiny = smooth::makeSwitch(0x1.4p-1050, 0, 100, 1100, 2, 3);
+  const double r = 0x1.8p-1050;
+  double value = 0, slope = 0;
+  ON_EVERY_WIDTH(smooth, switchRow(tiny, &r, 1, &value, &slope);
+                 REQUIRE(value == expected);
+                 REQUIRE_THAT(slope, WithinRel(std::ldexp(rate, 1050), 2e-15)))
+  ON_EVERY_WIDTH(smooth, switchRow(tiny, &r, 1, &value, nullptr); REQUIRE(value == expected))
+
+  // When the far power is one, the value has fewer significant bits
+  // than its derivative. The leading slope is -r0 / r^2.
+  const auto linear = smooth::makeSwitch(0x1p-1074, 0, 2, 3, 2, 3);
+  const double far = 0x1.8p-31;
+  ON_EVERY_WIDTH(smooth, switchRow(linear, &far, 1, &value, &slope);
+                 REQUIRE_THAT(slope, WithinRel(-4.0 / 9 * 0x1p-1012, 2e-15)))
+}
+
 TEST_CASE("Value-only switches stop at the end of a partial row", "[rgsafemath][smooth_cv]") {
   const auto sw = GENERATE(smooth::makeSwitch(1, 0, 6, 12, 2, 3),
                            smooth::makeSwitch(1, 0, 6, 13, 2, 3),
