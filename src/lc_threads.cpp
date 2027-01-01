@@ -1090,6 +1090,11 @@ bool othersHoldHalf() {
   return others >= 0.0 && 2.0 * others >= static_cast<double>(ncpu);
 }
 
+bool othersIdle() {
+  int ncpu = 0;
+  return othersLoad(ncpu) < 0.5;
+}
+
 PinSession::PinSession(bool team) : PinSession(team, Later{}) {
   if (team) {
     pin();

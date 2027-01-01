@@ -14,7 +14,9 @@
 #include <delta_row.hpp>
 #include <frame_fit.hpp>
 #include <generic.hpp>
+#include <harmonic_arithmetic.hpp>
 #include <neighbours.hpp>
+#include <rgsafemath.hpp>
 #include <smooth_cv.hpp>
 #include <ylm_batch.hpp>
 
@@ -28,6 +30,7 @@
 #include <cstring>
 #include <limits>
 #include <numbers>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -815,6 +818,254 @@ TEST_CASE("a bond of length zero divides by nothing", "[rgsafemath][ylm]") {
                  CHECK(std::fetestexcept(FE_DIVBYZERO | FE_INVALID) == 0);
                  // The same as the bond along z.
                  for (std::size_t c = 0; c < 7; ++c) { CHECK(each[8 * c] == each[8 * c + 4]); })
+}
+
+namespace {
+
+// The shell functions of one set of lanes, with their flags as arguments of a
+// template that a macro can pass.
+#define SHELL_LANES(set)                                                                           \
+  struct Shell_##set {                                                                             \
+    template <bool apart, bool four, class... Args> static void nearest(const Args &...args) {     \
+      seams::harmonics::set::nearest<apart, four>(args...);                                        \
+    }                                                                                              \
+    template <bool compensated, bool exact, class... Args>                                         \
+    static void shells(const Args &...args) {                                                      \
+      seams::harmonics::set::shells<compensated, exact>(args...);                                  \
+    }                                                                                              \
+    template <bool exact, bool closed, class... Args>                                              \
+    static void correlations(const Args &...args) {                                                \
+      seams::harmonics::set::correlations<exact, closed>(args...);                                 \
+    }                                                                                              \
+  }
+#ifdef RGSAFEMATH_LANES_X86
+SHELL_LANES(sse2);
+SHELL_LANES(avx2);
+SHELL_LANES(avx512);
+#else
+SHELL_LANES(scalar);
+#endif
+#undef SHELL_LANES
+
+// check with each set that the processor has.
+template <class Check> void onEveryShellSet(const Check &check) {
+#ifdef RGSAFEMATH_LANES_X86
+  check(Shell_sse2{});
+  if (rgsafemath::lanes::width() >= 4) check(Shell_avx2{});
+  if (rgsafemath::lanes::width() >= 8) check(Shell_avx512{});
+#else
+  check(Shell_scalar{});
+#endif
+}
+
+const std::array<double, 4> kShellNorm = {0.37, 0.32, 1.02, 0.42};
+
+// Seven components and their norm, in the arithmetic of one shell at a time.
+struct ShellRow {
+  std::array<double, 8> value{};
+
+  template <bool exact> static double product(const double *a, const double *b) {
+    if constexpr (exact) {
+      rgsafemath::Sum2 sum;
+      for (int c = 0; c < 7; ++c) sum.add_prod(c == 0 ? a[c] : 2.0 * a[c], b[c]);
+      return sum.value();
+    } else {
+      return rgsafemath::dot_fixed<1>(a, b) + 2.0 * rgsafemath::dot_fixed<6>(a + 1, b + 1);
+    }
+  }
+};
+
+} // namespace
+
+TEST_CASE("shells side by side keep the bits of one shell at a time", "[rgsafemath][chill]") {
+  constexpr int kStride = 32;
+  constexpr int kBegin = 100;
+  struct Bond {
+    double square, atom, x, y, z;
+  };
+  Draw draw;
+  for (const int atoms : {1, 3, 8, 13, 32}) {
+    // Rows of zero to eleven bonds on a grid, where many have one length. Some
+    // have none and some end at the atom itself. One that ends at no atom has no
+    // length.
+    std::vector<int> offsets{7};
+    std::vector<std::vector<Bond>> rows(static_cast<std::size_t>(atoms));
+    std::array<std::vector<double>, 5> column;
+    int longest = 0;
+    for (int a = 0; a < atoms; ++a) {
+      const int size = static_cast<int>(draw(0.0, 12.0));
+      for (int k = 0; k < size; ++k) {
+        const auto grid = [&] { return 0.5 * std::floor(draw(-3.0, 4.0)); };
+        Bond bond{0.0, std::floor(draw(kBegin, kBegin + atoms + 20)), grid(), grid(), grid()};
+        if (draw(0.0, 1.0) < 0.05) {
+          bond = {0.0, std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0, 0.0};
+        }
+        bond.square = bond.x * bond.x + bond.y * bond.y + bond.z * bond.z;
+        rows[static_cast<std::size_t>(a)].push_back(bond);
+        const double numbers[5] = {bond.square, bond.atom, bond.x, bond.y, bond.z};
+        for (std::size_t c = 0; c < 5; ++c) column[c].push_back(numbers[c]);
+      }
+      offsets.push_back(offsets.back() + size);
+      longest = std::max(longest, size);
+    }
+    for (auto &numbers : column) numbers.insert(numbers.end(), 8, 0.0);
+    const gen::BondColumns bonds{column[0].data(), column[1].data(), column[2].data(),
+                                 column[3].data(), column[4].data()};
+    const auto check = [&](auto set, auto apart, auto four) {
+      using Set = decltype(set);
+      const int places = four ? 4 : std::max(longest, 4);
+      const auto room = static_cast<std::size_t>(places * kStride);
+      std::vector<double> sorted(5 * room, -7.0);
+      const gen::BondColumns near{sorted.data(), sorted.data() + room, sorted.data() + 2 * room,
+                                  sorted.data() + 3 * room, sorted.data() + 4 * room};
+      std::array<double, kStride> count{};
+      Set::template nearest<decltype(apart)::value, decltype(four)::value>(
+          bonds, offsets.data(), kBegin, atoms, kStride, near, count.data());
+      std::vector<std::vector<Bond>> want(static_cast<std::size_t>(atoms));
+      for (int a = 0; a < atoms; ++a) {
+        auto &shell = want[static_cast<std::size_t>(a)];
+        for (const Bond &bond : rows[static_cast<std::size_t>(a)]) {
+          const bool counts = apart ? bond.square > 0.0
+                                    : bond.atom < kBegin + a || bond.atom > kBegin + a;
+          if (counts) shell.push_back(bond);
+        }
+        std::stable_sort(shell.begin(), shell.end(), [](const Bond &p, const Bond &q) {
+          return p.square < q.square || (p.square == q.square && p.atom < q.atom);
+        });
+        CAPTURE(atoms, a, bool(apart), bool(four));
+        REQUIRE(count[static_cast<std::size_t>(a)] == static_cast<double>(shell.size()));
+        if (four && shell.size() > 4) shell.resize(4);
+        for (std::size_t k = 0; k < shell.size(); ++k) {
+          const auto at = k * kStride + static_cast<std::size_t>(a);
+          REQUIRE(near.square[at] == shell[k].square);
+          REQUIRE(near.atom[at] == shell[k].atom);
+          REQUIRE(near.x[at] == shell[k].x);
+          REQUIRE(near.y[at] == shell[k].y);
+          REQUIRE(near.z[at] == shell[k].z);
+        }
+        for (std::size_t k = shell.size(); k < 4; ++k) {
+          REQUIRE(near.atom[k * kStride + static_cast<std::size_t>(a)] == kBegin + a);
+        }
+      }
+      const auto sums = [&](auto compensated, auto exact) {
+        constexpr bool keepsSum = decltype(compensated)::value;
+        constexpr bool keepsProduct = decltype(exact)::value;
+        std::vector<double> got(8 * static_cast<std::size_t>(atoms));
+        Set::template shells<keepsSum, keepsProduct>(near, kStride, count.data(), atoms, places,
+                                                     kShellNorm.data(), got.data());
+        for (int a = 0; a < atoms; ++a) {
+          std::array<rgsafemath::Sum2, 7> held;
+          ShellRow row;
+          for (const Bond &bond : want[static_cast<std::size_t>(a)]) {
+            const std::array<double, 8> x{bond.x}, y{bond.y}, z{bond.z};
+            std::array<double, 7> term{};
+#ifdef RGSAFEMATH_LANES_X86
+            seams::harmonics::sse2::octupole(x.data(), y.data(), z.data(), 1, kShellNorm.data(),
+                                             nullptr, term.data(), 1);
+#else
+            seams::harmonics::scalar::octupole(x.data(), y.data(), z.data(), 1, kShellNorm.data(),
+                                               nullptr, term.data(), 1);
+#endif
+            for (std::size_t c = 0; c < 7; ++c) {
+              held[c].add(term[c]);
+              row.value[c] += term[c];
+            }
+          }
+          for (std::size_t c = 0; keepsSum && c < 7; ++c) row.value[c] = held[c].value();
+          row.value[7] = ShellRow::product<keepsProduct>(row.value.data(), row.value.data());
+          for (std::size_t c = 0; c < 8; ++c) {
+            CAPTURE(atoms, a, c, keepsSum, keepsProduct);
+            REQUIRE(got[8 * static_cast<std::size_t>(a) + c] == row.value[c]);
+          }
+        }
+      };
+      sums(std::false_type{}, std::false_type{});
+      sums(std::false_type{}, std::true_type{});
+      sums(std::true_type{}, std::false_type{});
+      sums(std::true_type{}, std::true_type{});
+    };
+    onEveryShellSet([&](auto set) {
+      check(set, std::true_type{}, std::true_type{});
+      check(set, std::true_type{}, std::false_type{});
+      check(set, std::false_type{}, std::true_type{});
+      check(set, std::false_type{}, std::false_type{});
+    });
+  }
+}
+
+TEST_CASE("correlations side by side keep the bits of one bond at a time", "[rgsafemath][chill]") {
+  constexpr int kAtoms = 53;
+  constexpr int kFrom = 5;
+  constexpr int kStride = 48;
+  constexpr double kLeast = 1e-12;
+  Draw draw;
+  const auto check = [&](int slots, auto exact, auto closed) {
+    constexpr bool keepsError = decltype(exact)::value;
+    constexpr bool inclusive = decltype(closed)::value;
+    // The two ends of a bond can have their sums in different tables. Some
+    // shells cancel and have no correlation.
+    std::array<std::vector<double>, 2> tables;
+    for (auto &rows : tables) {
+      rows.resize(8 * kAtoms);
+      for (std::size_t i = 0; i < kAtoms; ++i) {
+        const double size = i % 7 == 3 ? 0.0 : i % 7 == 4 ? 1e-9 : 1.0;
+        for (std::size_t c = 0; c < 7; ++c) rows[8 * i + c] = size * draw(-1.0, 1.0);
+        rows[8 * i + 7] = ShellRow::product<keepsError>(&rows[8 * i], &rows[8 * i]);
+      }
+    }
+    const auto per = static_cast<std::size_t>(slots);
+    std::vector<int> atom(per * kAtoms), kept(kAtoms);
+    for (int &j : atom) j = static_cast<int>(draw(0.0, kAtoms));
+    for (int &many : kept) many = static_cast<int>(draw(0.0, slots + 1.0));
+    kept[6] = kept[8] = kept[9] = slots;
+    const auto one = [&](std::size_t i, std::size_t s) {
+      const double *a = &tables[0][8 * i];
+      const double *b = &tables[1][8 * static_cast<std::size_t>(atom[per * i + s])];
+      return a[7] > kLeast && b[7] > kLeast
+                 ? ShellRow::product<keepsError>(a, b) / std::sqrt(a[7] * b[7])
+                 : 0.0;
+    };
+    // Three of the correlations are the edges, where closed and open differ.
+    std::array<double, 3> edge{one(6, 0), one(8, 1), one(9, 2)};
+    std::sort(edge.begin(), edge.end());
+    onEveryShellSet([&](auto set) {
+      std::vector<int> staggered(kAtoms, 99), eclipsed(kAtoms, 99);
+      std::vector<double> value(per * kStride, -7.0), kind(per * kStride, -7.0);
+      for (const bool values : {true, false}) {
+        decltype(set)::template correlations<keepsError, inclusive>(
+            tables[0].data(), tables[1].data(),
+            seams::harmonics::ShellEnds{atom.data(), kept.data(), slots}, kFrom, kAtoms, kLeast,
+            edge.data(), staggered.data(), eclipsed.data(),
+            values ? seams::harmonics::SavedColumns{value.data(), kind.data(), kStride}
+                   : seams::harmonics::SavedColumns{});
+        for (std::size_t i = 0; i < kAtoms; ++i) {
+          CAPTURE(i, slots, keepsError, inclusive, values);
+          if (i < kFrom) {
+            REQUIRE(staggered[i] == 99);
+            REQUIRE(eclipsed[i] == 99);
+            continue;
+          }
+          int low = 0, middle = 0;
+          for (std::size_t s = 0; s < static_cast<std::size_t>(kept[i]); ++s) {
+            const double c = one(i, s);
+            REQUIRE(value[s * kStride + i - kFrom] == c);
+            const auto bond = chill::classifyBond(c, {edge[0], edge[1], edge[2], 4}, inclusive);
+            REQUIRE(kind[s * kStride + i - kFrom] == static_cast<double>(static_cast<int>(bond)));
+            low += bond == molSys::bond_type::staggered;
+            middle += bond == molSys::bond_type::eclipsed;
+          }
+          REQUIRE(staggered[i] == low);
+          REQUIRE(eclipsed[i] == middle);
+        }
+      }
+    });
+  };
+  for (const int slots : {4, 7}) {
+    check(slots, std::false_type{}, std::false_type{});
+    check(slots, std::false_type{}, std::true_type{});
+    check(slots, std::true_type{}, std::false_type{});
+    check(slots, std::true_type{}, std::true_type{});
+  }
 }
 
 TEST_CASE("a row of switches is the switch of every distance", "[rgsafemath][smooth_cv]") {

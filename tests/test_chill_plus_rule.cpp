@@ -404,6 +404,142 @@ TEST_CASE("joint CSR labels retain each rule and the published bond values", "[c
   check(coincident, 3.5, Mode::Fp64, Reduction::Left);
 }
 
+TEST_CASE("CHILL and the whole-shell rule label a list like the bonds by ID", "[chill][rule]") {
+  using namespace seams::product;
+  struct Restore {
+    Mode product = mode();
+    Reduction sum = reduction();
+    ~Restore() {
+      setMode(product);
+      setReduction(sum);
+    }
+  } restore;
+  const auto check = [](const Cloud &sample, double cutoff) {
+    std::vector<int> offsets, cols;
+    REQUIRE(nneigh::orthoFullCsr(sample, nullptr, cutoff, offsets, cols, false));
+    auto byId = sample;
+    const auto rows = nneigh::neighListO(cutoff, byId, 1);
+    const auto compare = [&](auto list, auto ids) {
+      auto listed = sample;
+      const int cubic = list(listed);
+      ids(byId);
+      int found = 0;
+      for (std::size_t i = 0; i < sample.pts.size(); ++i) {
+        CAPTURE(i, cutoff);
+        REQUIRE(listed.pts[i].iceType == byId.pts[i].iceType);
+        found += listed.pts[i].iceType == molSys::atom_state_type::cubic;
+      }
+      REQUIRE(cubic == found);
+    };
+    compare([&](Cloud &c) { return chill::chillFromCsr(c, offsets, cols); },
+            [&](Cloud &c) {
+              chill::getCorrel(c, rows, false);
+              chill::getIceTypeNoPrint(c, rows, false);
+            });
+    compare([&](Cloud &c) { return chill::chillPlusOvitoFromCsr(c, offsets, cols); },
+            [&](Cloud &c) { chill::applyChillPlus(c, rows, chill::ChillPlusRule::Ovito, false); });
+  };
+  Cloud slab;
+  slab = sinp::readLammpsTrjO("traj/interface_f0.lammpstrj", 1, slab, 1);
+  auto coincident = diamond(2);
+  for (auto axis : {&molSys::Point<double>::x, &molSys::Point<double>::y, &molSys::Point<double>::z}) {
+    coincident.pts[1].*axis = coincident.pts[0].*axis;
+  }
+  for (const auto product : {Mode::Fp64, Mode::Dot2, Mode::Repro, Mode::OzakiI, Mode::OzakiII}) {
+    setMode(product);
+    setReduction(product == Mode::Fp64 ? Reduction::Left : Reduction::Neumaier);
+    CAPTURE(modeName(product));
+    for (const auto *path : {"chill-def/counterexample-q3.txt", "chill-def/counterexample-interface.txt",
+                             "chill-def/liquid-four-nearest.txt"}) {
+      CAPTURE(path);
+      check(readXyz(path).cloud, 3.5);
+    }
+    check(slab, 3.5);
+    check(coincident, 3.5);
+  }
+  check(diamond(2), 8.0);
+}
+
+TEST_CASE("the counts of a frame add up on every thread", "[chill][rule]") {
+  // Large enough for a team. A third of the molecules are outside the slice,
+  // and a corner of the crystal is missing.
+  auto ice = diamond(13);
+  ice.currentFrame = 1;
+  REQUIRE(ice.nop >= 16384);
+  for (std::size_t i = 0; i < ice.pts.size(); i += 3) ice.pts[i].inSlice = false;
+  auto rows = nneigh::neighListO(3.5, ice, 1);
+  for (std::size_t i = 0; i < 40; ++i) rows[i].resize(1);
+  const auto dir = dseams_test::freshDir();
+  for (const bool slice : {false, true}) {
+    for (const bool plus : {false, true}) {
+      const std::string name = std::string(plus ? "plus" : "chill") + (slice ? "-slice" : "");
+      if (plus) {
+        chill::getCorrelPlus(ice, rows, slice);
+        chill::getIceTypePlus(ice, rows, dir.string() + "/", 1, slice, name);
+      } else {
+        chill::getCorrel(ice, rows, slice);
+        chill::getIceType(ice, rows, dir.string() + "/", 1, slice, name);
+      }
+      std::array<int, 9> seen{};
+      int total = 0;
+      for (const auto &p : ice.pts) {
+        if (slice && !p.inSlice) continue;
+        ++seen[static_cast<std::size_t>(p.iceType)];
+        ++total;
+      }
+      std::ifstream in(dir.string() + "/bop/" + name);
+      std::string header;
+      REQUIRE(std::getline(in, header));
+      using Ice = molSys::atom_state_type;
+      std::vector<Ice> columns{Ice::cubic, Ice::hexagonal, Ice::interfacial};
+      if (plus) columns.insert(columns.end(), {Ice::clathrate, Ice::interClathrate});
+      columns.push_back(Ice::water);
+      int number = 0;
+      REQUIRE(in >> number);
+      REQUIRE(number == 1);
+      for (const Ice label : columns) {
+        REQUIRE(in >> number);
+        CAPTURE(name, static_cast<int>(label));
+        REQUIRE(number == seen[static_cast<std::size_t>(label)]);
+      }
+      REQUIRE(in >> number);
+      REQUIRE(number == total);
+      REQUIRE(seen[static_cast<std::size_t>(Ice::cubic)] > total / 2);
+      REQUIRE(seen[static_cast<std::size_t>(Ice::water)] >= 20);
+    }
+  }
+}
+
+TEST_CASE("a neighbour without a row of its own has no correlation", "[chill][rule]") {
+  // Only the first molecule keeps its row. Its neighbours have no harmonics,
+  // whatever frame the calling thread has labelled before.
+  const auto crystal = diamond(2);
+  std::vector<int> offsets, cols;
+  REQUIRE(nneigh::orthoFullCsr(crystal, nullptr, 3.5, offsets, cols, false));
+  REQUIRE(offsets[1] == 4);
+  const std::vector<int> row(cols.begin(), cols.begin() + 4);
+  std::vector<int> ends(offsets.size(), 4);
+  ends[0] = 0;
+  const auto label = [&](auto rule) {
+    auto whole = crystal;
+    REQUIRE(rule(whole, offsets, cols) == crystal.nop);
+    auto alone = crystal;
+    REQUIRE(rule(alone, ends, row) == 0);
+    for (std::size_t i = 1; i < alone.pts.size(); ++i) {
+      REQUIRE(alone.pts[i].iceType == molSys::atom_state_type::water);
+    }
+    return alone.pts[0].iceType;
+  };
+  // Zero is an eclipsed bond of CHILL+ and no bond of CHILL.
+  REQUIRE(label([](Cloud &c, const auto &o, const auto &k) { return chill::chillPlusFromCsr(c, o, k); }) ==
+          molSys::atom_state_type::clathrate);
+  REQUIRE(label([](Cloud &c, const auto &o, const auto &k) {
+            return chill::chillPlusOvitoFromCsr(c, o, k);
+          }) == molSys::atom_state_type::clathrate);
+  REQUIRE(label([](Cloud &c, const auto &o, const auto &k) { return chill::chillFromCsr(c, o, k); }) ==
+          molSys::atom_state_type::water);
+}
+
 TEST_CASE("plain CHILL still scores four nearest bonds when a fifth oxygen is inside 3.5",
           "[chill][rule]") {
   auto cloud = diamond(2);

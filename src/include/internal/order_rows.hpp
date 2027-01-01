@@ -20,6 +20,11 @@ std::vector<RuleLabels> compareChillPlus(
     molSys::PointCloud<molSys::Point<double>, double> &cloud,
     const std::vector<std::vector<int>> &rows);
 
+// Published CHILL+ on the rows of a list by atom ID, with the bonds. A site at
+// the place of its atom does not count, as in chillPlusFromCsr.
+void chillPlusFromRows(molSys::PointCloud<molSys::Point<double>, double> &cloud,
+                       const std::vector<std::vector<int>> &rows);
+
 // Store the published labels in the cloud and return the OVITO labels.
 // Only the published rule writes bonds, and only on request.
 std::vector<molSys::atom_state_type> bothChillPlusCsr(

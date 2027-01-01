@@ -44,8 +44,10 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <numbers>
 #include <optional>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #ifdef SEAMS_HAS_OPENMP
@@ -91,6 +93,14 @@ struct PlusCounts {
 
   molSys::atom_state_type withoutTest(bool four) const {
     return label(four, [](int) { return true; });
+  }
+
+  // The same table without the clathrates, which CHILL does not have.
+  template <class Neighbour>
+  molSys::atom_state_type chillLabel(bool four, Neighbour above) const {
+    using Ice = molSys::atom_state_type;
+    const Ice found = label(four, above);
+    return found == Ice::clathrate || found == Ice::interClathrate ? Ice::water : found;
   }
 };
 
@@ -382,109 +392,37 @@ harmonicPair(int orderL, int absM, const AngularTerms &terms) {
   return {negative, positive};
 }
 
-// The worst coordinate in a frame bounds the rounding error of every pair.
-// A tilt or an uncertified frame needs the pairwise Euclidean image test.
-class BondDisplacement {
-  gen::FracBox box;
-  double interior = 0.0;
-  bool plain = false;
+using Frame = molSys::PointCloud<molSys::Point<double>, double>;
 
-public:
-  explicit BondDisplacement(const molSys::PointCloud<molSys::Point<double>, double> &cloud)
-      : box(gen::makeFracBox(cloud)) {
-    if (!box.ok || box.triclinic) return;
-    plain = gen::plainWrapCertifies(box, gen::coordinateSpan(cloud));
-    interior = 0.25 * std::min({box.lx, box.ly, box.lz});
-  }
-
-  template <class Point>
-  std::array<double, 3> operator()(const Point &a, const Point &b) const {
-    if (!plain) return gen::exactDelta(box, a.x, a.y, a.z, b.x, b.y, b.z);
-    // Within a quarter of the shortest edge, all three wrap counts are zero.
-    // Keep the fractional convention for half-cell ties and translated images.
-    const std::array<double, 3> d{a.x - b.x, a.y - b.y, a.z - b.z};
-    if (std::max({std::abs(d[0]), std::abs(d[1]), std::abs(d[2])}) <= interior) {
-      return d;
-    }
-    return gen::fracDelta(box, a.x, a.y, a.z, b.x, b.y, b.z);
-  }
-};
-
-// One distance ordering for the raw bond API, CHILL and the two CHILL+ rules.
-struct BondSite {
-  double d2;
-  int j;
+// The vector of a bond, for the arithmetic of one shell at a time.
+struct Bond {
   double x, y, z;
-  bool operator<(const BondSite &other) const {
-    return d2 < other.d2 || (d2 == other.d2 && j < other.j);
-  }
 };
 
-// The published rule counts the whole shell but uses only four sites.
-// Insert each accepted site once, breaking distance ties on its atom index.
-struct NearestFour {
-  BondSite sites[4];
-  int count = 0;
-
-  void add(BondSite item) {
-    if (count < 4 || item < sites[3]) {
-      insertNearest(sites, std::min(count, 3), item);
+// The cloud index of an atom ID, or -1. The IDs of a frame go to a table when
+// none is negative and the largest is below limit.
+class AtomIndex {
+public:
+  AtomIndex(const Frame &cloud, std::int64_t limit, [[maybe_unused]] bool wide) : cloud_(cloud) {
+    int least = 0;
+    int most = 0;
+#ifdef SEAMS_HAS_OPENMP
+#pragma omp parallel for schedule(static) reduction(min : least) reduction(max : most) if (wide)
+#endif
+    for (int i = 0; i < cloud.nop; ++i) {
+      const int id = cloud.pts[static_cast<std::size_t>(i)].atomID;
+      least = std::min(least, id);
+      most = std::max(most, id);
     }
-    ++count;
-  }
-
-  int size() const { return std::min(count, 4); }
-};
-
-// The row bounds the buffer before we discard self and invalid indices.
-struct BondSites {
-  static constexpr int localSize = 32;
-  BondSite local[localSize];
-  std::unique_ptr<BondSite[]> overflow;
-
-  static int neighbours(const std::vector<int> &row) {
-    // The first ID names the central atom.
-    return row.empty() ? 0 : seams::checkedCast<int>(row.size() - 1);
-  }
-
-  BondSite *reserve(int n) {
-    if (n <= localSize) {
-      return local;
-    }
-    overflow.reset(new BondSite[static_cast<std::size_t>(n)]);
-    return overflow.get();
-  }
-
-  static int gather(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
-                    const BondDisplacement &displacement, int i, const std::vector<int> &cols,
-                    int first, int last, BondSite *sites) {
-    const auto &origin = cloud.pts[static_cast<std::size_t>(i)];
-    int n = 0;
-    for (int k = first; k < last; ++k) {
-      const int j = cols[static_cast<std::size_t>(k)];
-      if (j < 0 || j >= cloud.nop || j == i) {
-        continue;
+    if (least == 0 && most > 0 && most < limit) {
+      index_.assign(static_cast<std::size_t>(most) + 1, -1);
+      for (int i = 0; i < cloud.nop; ++i) {
+        index_[static_cast<std::size_t>(cloud.pts[static_cast<std::size_t>(i)].atomID)] = i;
       }
-      const auto dr = displacement(origin, cloud.pts[static_cast<std::size_t>(j)]);
-      sites[n++] = {seams::vec3::squared(dr), j, dr[0], dr[1], dr[2]};
     }
-    return n;
   }
-};
 
-// Resolve atom IDs once for a frame. Both the stored order and the
-// direct classifier then form one rgsafemath minimum-image row per atom.
-class BondRowsById {
-  using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
-  struct Xyz {
-    double x, y, z;
-  };
-  const Cloud &cloud_;
-  gen::DeltaRow displacements_;
-  std::unique_ptr<Xyz[]> xyz_;
-  std::vector<int> index_;
-
-  int resolve(int id) const {
+  int operator()(int id) const {
     if (!index_.empty()) {
       const auto i = static_cast<std::size_t>(id);
       return i < index_.size() ? index_[i] : -1;
@@ -493,61 +431,9 @@ class BondRowsById {
     return it == cloud_.idIndexMap.end() ? -1 : it->second;
   }
 
-public:
-  BondRowsById(const Cloud &cloud, std::int64_t limit, [[maybe_unused]] bool wide)
-      : cloud_(cloud), displacements_(cloud),
-        xyz_(new Xyz[static_cast<std::size_t>(cloud.nop)]) {
-    int maxId = 0;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) reduction(max : maxId) if (wide)
-#endif
-    for (int i = 0; i < cloud.nop; ++i) {
-      const auto at = static_cast<std::size_t>(i);
-      const auto &p = cloud.pts[at];
-      xyz_[at] = {p.x, p.y, p.z};
-      maxId = std::max(maxId, p.atomID);
-    }
-    if (maxId > 0 && maxId < limit) {
-      index_.assign(static_cast<std::size_t>(maxId) + 1, -1);
-      for (int i = 0; i < cloud.nop; ++i) {
-        const int id = cloud.pts[static_cast<std::size_t>(i)].atomID;
-        if (id >= 0) {
-          index_[static_cast<std::size_t>(id)] = i;
-        }
-      }
-    }
-  }
-
-  int gather(int i, const std::vector<int> &row, int listed, BondSite *sites, bool skipSelf) const {
-    constexpr auto local = static_cast<std::size_t>(BondSites::localSize);
-    double stack[gen::deltaStorage(local)];
-    std::unique_ptr<double[]> heap;
-    const auto room = static_cast<std::size_t>(listed);
-    if (room > local) {
-      heap.reset(new double[gen::deltaStorage(room)]);
-    }
-    const gen::DeltaColumns d(heap ? heap.get() : stack, room);
-    int n = 0;
-    for (std::size_t k = 1; k < row.size(); ++k) {
-      const int j = resolve(row[k]);
-      if (j < 0 || j >= cloud_.nop || (skipSelf && j == i)) {
-        continue;
-      }
-      const Xyz &p = xyz_[static_cast<std::size_t>(j)];
-      sites[n].j = j;
-      d.site(static_cast<std::size_t>(n), p);
-      ++n;
-    }
-    if (n == 0) {
-      return 0;
-    }
-    const Xyz &p = xyz_[static_cast<std::size_t>(i)];
-    d.wrap(displacements_, static_cast<std::size_t>(n), p.x, p.y, p.z);
-    for (int k = 0; k < n; ++k) {
-      sites[k] = {d.r[k], sites[k].j, d.dx[k], d.dy[k], d.dz[k]};
-    }
-    return n;
-  }
+private:
+  const Frame &cloud_;
+  std::vector<int> index_;
 };
 
 // Real l = 3 harmonics, one row per bond. Channels are
@@ -584,11 +470,53 @@ void addRealYlm3(const double *x, const double *y, const double *z, int count, d
   RGSAFEMATH_LANES_PICK(seams::harmonics, octupole(x, y, z, count, norm, sum, terms, stride))
 }
 
+// Calls call with the flag as a type, to choose a template at run time.
+template <class Call> void withFlag(bool flag, const Call &call) {
+  if (flag) {
+    call(std::true_type{});
+  } else {
+    call(std::false_type{});
+  }
+}
+
+// The functions of octupole_lanes.hpp on the widest lanes of the processor.
+template <bool apart, bool four>
+void nearestBonds(const gen::BondColumns &bonds, const int *offsets, int begin, int atoms,
+                  int stride, const gen::BondColumns &near, double *count) {
+  RGSAFEMATH_LANES_PICK(seams::harmonics,
+                        nearest<apart, four>(bonds, offsets, begin, atoms, stride, near, count))
+}
+
+template <bool compensated, bool exact>
+void sumShells(const gen::BondColumns &near, int stride, const double *count, int atoms, int keep,
+               const double *norm, double *rows) {
+  RGSAFEMATH_LANES_PICK(seams::harmonics, shells<compensated, exact>(near, stride, count, atoms,
+                                                                     keep, norm, rows))
+}
+
+template <bool exact, bool closed>
+void correlateShells(const double *near, const double *far, const seams::harmonics::ShellEnds &ends,
+                     int begin, int end, double least, const double *edge, int *staggered,
+                     int *eclipsed, const seams::harmonics::SavedColumns &saved) {
+  RGSAFEMATH_LANES_PICK(seams::harmonics,
+                        correlations<exact, closed>(near, far, ends, begin, end, least, edge,
+                                                    staggered, eclipsed, saved))
+}
+
 // One selection per pass. The real basis stores m = 0 once and one member
 // of each conjugate pair, so the six nonzero-m components have weight two.
 struct L3Arithmetic {
   const seams::product::Mode product = seams::product::mode();
   const seams::product::Reduction reduction = seams::product::reduction();
+
+  // The arithmetic that the lanes have. They do several atoms in the steps of
+  // evaluate and dot.
+  bool exact() const { return product == seams::product::Mode::Dot2; }
+  bool compensated() const { return reduction == seams::product::Reduction::Neumaier; }
+  bool productLanes() const { return exact() || product == seams::product::Mode::Fp64; }
+  bool sumLanes() const {
+    return productLanes() && (compensated() || reduction == seams::product::Reduction::Left);
+  }
 
   // Smallest frame whose bonds go to the thread team.
   int teamAtoms() const { return seams::harmonics::bondTeamAtoms(product, reduction); }
@@ -606,11 +534,7 @@ struct L3Arithmetic {
     return seams::product::realDotValue(weighted, b, kRealL3, product);
   }
 
-  // A comparison of a wide shell needs both its first four sites and
-  // the entire row. Each bond then contributes the same harmonic to
-  // two reductions in the requested order.
-  template <bool Prefix = false>
-  double evaluate(const BondSite *neighbours, int count, double *dst, double *four = nullptr) const {
+  double evaluate(const Bond *neighbours, int count, double *dst) const {
     if (count == 0) {
       std::fill_n(dst, kRealL3, 0.0);
       return 0.0;
@@ -621,7 +545,7 @@ struct L3Arithmetic {
     double local[kRealL3 * 16];
     std::unique_ptr<double[]> overflow;
     double *terms = nullptr;
-    if (Prefix || reduction != seams::product::Reduction::Left) {
+    if (reduction != seams::product::Reduction::Left) {
       if (count > 16) {
         overflow.reset(new double[kRealL3 * stride]);
       }
@@ -631,7 +555,7 @@ struct L3Arithmetic {
       const int batch = std::min(kBatch, count - first);
       alignas(64) double x[kBatch], y[kBatch], z[kBatch];
       for (int k = 0; k < kBatch; ++k) {
-        const BondSite &near = neighbours[first + std::min(k, batch - 1)];
+        const Bond &near = neighbours[first + std::min(k, batch - 1)];
         x[k] = near.x;
         y[k] = near.y;
         z[k] = near.z;
@@ -641,23 +565,314 @@ struct L3Arithmetic {
     if (terms != nullptr) {
       for (std::size_t k = 0; k < kRealL3; ++k) {
         const double *channel = terms + k * stride;
-        if constexpr (Prefix) {
-          if (reduction == seams::product::Reduction::Left) {
-            four[k] = rgsafemath::sum_plain(channel, 4);
-            acc[k] = four[k];
-            for (int j = 4; j < count; ++j) {
-              acc[k] += channel[j];
-            }
-            continue;
-          }
-          four[k] = seams::product::reduce(channel, 4, reduction);
-        }
         acc[k] = seams::product::reduce(channel, count, reduction);
       }
     }
     std::copy_n(acc, kRealL3, dst);
     return dot(acc, acc);
   }
+
+  // The correlations of atoms begin to end and how many of their bonds are
+  // staggered and eclipsed. See correlations in octupole_lanes.hpp.
+  void correlate(const double *near, const double *far, const seams::harmonics::ShellEnds &ends,
+                 int begin, int end, const chill::BondClassifier &rule, bool closed,
+                 int *staggered, int *eclipsed, const seams::harmonics::SavedColumns &saved) const {
+    if (productLanes()) {
+      const double edge[3] = {rule.staggeredMax, rule.eclipsedMin, rule.eclipsedMax};
+      withFlag(exact(), [&](auto keepsError) {
+        withFlag(closed, [&](auto inclusive) {
+          correlateShells<decltype(keepsError)::value, decltype(inclusive)::value>(
+              near, far, ends, begin, end, kCancelledShell, edge, staggered, eclipsed, saved);
+        });
+      });
+      return;
+    }
+    for (int i = begin; i < end; ++i) {
+      const double *mine = near + 8 * static_cast<std::ptrdiff_t>(i);
+      const int *atom = ends.atom + static_cast<std::ptrdiff_t>(i) * ends.slots;
+      PlusCounts counts;
+      for (int s = 0; s < ends.kept[i]; ++s) {
+        const double *other = far + 8 * static_cast<std::ptrdiff_t>(atom[s]);
+        const double c = correlationOf(dot(mine, other), mine[kRealL3], other[kRealL3]);
+        const auto kind = chill::classifyBond(c, rule, closed);
+        counts.add(kind);
+        if (saved.value != nullptr) {
+          const int to = s * saved.stride + (i - begin);
+          saved.value[to] = c;
+          saved.kind[to] = static_cast<double>(static_cast<int>(kind));
+        }
+      }
+      staggered[i] = counts.staggered;
+      eclipsed[i] = counts.eclipsed;
+    }
+  }
+};
+
+// The bonds of a block of atoms side by side, from the nearest on for each
+// atom: bond s of atom a is at s * stride + a.
+class SortedBonds {
+public:
+  // The most atoms of a block, a multiple of the widest lanes.
+  static constexpr int stride = 32;
+
+  // Every bond of a shell.
+  static constexpr int whole = std::numeric_limits<int>::max();
+
+  // The bonds of atoms begin to end. With most = 4 only the nearest four of an
+  // atom stay. apart leaves out a site at the place of the atom, and otherwise
+  // every other atom counts.
+  void read(const gen::RowDisplacements &displacements, int begin, int end, gen::CsrRows rows,
+            bool apart, int most) {
+    atoms_ = end - begin;
+    int longest = 0;
+    for (int a = 0; a < atoms_; ++a) {
+      longest = std::max(longest, rows.offsets[a + 1] - rows.offsets[a]);
+    }
+    keep_ = most == 4 ? std::min(longest, 4) : longest;
+    // Columns a multiple of 4096 bytes apart would share the sets of the first
+    // cache, so each one starts a line further on.
+    const auto column = static_cast<std::size_t>(std::max(keep_, 4)) * stride + 8;
+    if (sorted_.size() < 5 * column) {
+      sorted_.resize(5 * column);
+    }
+    double *const at = sorted_.data();
+    near_ = {at, at + column, at + 2 * column, at + 3 * column, at + 4 * column};
+    listed_ = displacements.columns(begin, end, rows, work_);
+    withFlag(apart, [&](auto length) {
+      withFlag(most == 4, [&](auto few) {
+        nearestBonds<decltype(length)::value, decltype(few)::value>(
+            listed_, rows.offsets, begin, atoms_, stride, near_, count_);
+      });
+    });
+  }
+
+  // The bonds of atom a that count, also those that did not stay.
+  int count(int a) const { return static_cast<int>(count_[a]); }
+
+  // The atom at the far end of bond s. For one of the first four that is not
+  // there, this is atom a.
+  int atom(int a, int s) const { return static_cast<int>(near_.atom[s * stride + a]); }
+
+  // Whether the nearest site of atom a is at its own place.
+  bool coincident(int a) const { return count_[a] > 0.0 && !(near_.square[a] > 0.0); }
+
+  // The most bonds that an atom has here.
+  int longest() const { return keep_; }
+
+  // All bonds of the block in the order of their rows.
+  const gen::BondColumns &listed() const { return listed_; }
+
+  // q_3m of each atom over no more than its nearest `most` bonds here, and the
+  // squared norm, in rows of eight.
+  void sum(const L3Arithmetic &arithmetic, int most, double *rows) const {
+    const int keep = std::min(most, keep_);
+    if (arithmetic.sumLanes()) {
+      withFlag(arithmetic.compensated(), [&](auto compensated) {
+        withFlag(arithmetic.exact(), [&](auto exact) {
+          sumShells<decltype(compensated)::value, decltype(exact)::value>(
+              near_, stride, count_, atoms_, keep, normQ3().data(), rows);
+        });
+      });
+      return;
+    }
+    std::vector<Bond> sites(static_cast<std::size_t>(keep));
+    for (int a = 0; a < atoms_; ++a) {
+      const int used = std::min(count(a), keep);
+      for (int s = 0; s < used; ++s) {
+        const int k = s * stride + a;
+        sites[static_cast<std::size_t>(s)] = {near_.x[k], near_.y[k], near_.z[k]};
+      }
+      double *const row = rows + 8 * static_cast<std::size_t>(a);
+      row[kRealL3] = arithmetic.evaluate(sites.data(), used, row);
+    }
+  }
+
+private:
+  std::vector<double> work_, sorted_;
+  gen::BondColumns listed_{}, near_{};
+  double count_[stride] = {};
+  int atoms_ = 0;
+  int keep_ = 0;
+};
+
+// The shells of a frame: q_3m of each atom, the atoms at the far ends of its
+// nearest bonds and how many of these are staggered and eclipsed.
+struct Shells {
+  // Every bond needs both operands and both norms. Keep each atom's
+  // seven real components and its norm on the same cache line.
+  struct alignas(64) Order {
+    double row[kRealL3 + 1];
+  };
+
+  const int slots;
+  std::unique_ptr<Order[]> order;
+  std::unique_ptr<int[]> atom, kept, staggered, eclipsed;
+
+  Shells(std::size_t atoms, int most)
+      : slots(most), order(new Order[atoms]), atom(new int[atoms * static_cast<std::size_t>(most)]),
+        kept(new int[atoms]), staggered(new int[atoms]), eclipsed(new int[atoms]) {}
+
+  PlusCounts counts(int i) const {
+    const auto at = static_cast<std::size_t>(i);
+    return {staggered[at], eclipsed[at]};
+  }
+
+  // Atom a of a block is atom i of the frame, and its nearest `keep` bonds are
+  // used.
+  void take(const SortedBonds &bonds, int a, int i, int keep) {
+    kept[static_cast<std::size_t>(i)] = keep;
+    int *const ends = atom.get() + static_cast<std::ptrdiff_t>(i) * slots;
+    for (int s = 0; s < 4 && s < slots; ++s) {
+      ends[s] = bonds.atom(a, s);
+    }
+    for (int s = 4; s < slots; ++s) {
+      ends[s] = s < keep ? bonds.atom(a, s) : i;
+    }
+  }
+
+  // The bonds of a block under the edges of a rule, with the far ends in other.
+  void correlate(const L3Arithmetic &arithmetic, const Order *other, int begin, int end,
+                 const chill::BondClassifier &rule, bool closed,
+                 const seams::harmonics::SavedColumns &saved) {
+    arithmetic.correlate(order[0].row, other[0].row, {atom.get(), kept.get(), slots}, begin, end,
+                         rule, closed, staggered.get(), eclipsed.get(), saved);
+  }
+};
+
+// The correlations and classes of a block of atoms on their way to the bonds
+// of each. Without slots there is nothing to keep.
+class SavedBonds {
+public:
+  explicit SavedBonds(int slots)
+      : values_(static_cast<std::size_t>(slots) * SortedBonds::stride), kinds_(values_.size()) {}
+
+  seams::harmonics::SavedColumns columns() {
+    if (values_.empty()) {
+      return {};
+    }
+    return {values_.data(), kinds_.data(), SortedBonds::stride};
+  }
+
+  // The first bonds of atom a of the block.
+  void store(int a, int kept, std::vector<molSys::Result> &bonds) const {
+    bonds.resize(static_cast<std::size_t>(kept));
+    for (int s = 0; s < kept; ++s) {
+      const auto at = static_cast<std::size_t>(s * SortedBonds::stride + a);
+      bonds[static_cast<std::size_t>(s)] = {
+          static_cast<molSys::bond_type>(static_cast<int>(kinds_[at])), values_[at]};
+    }
+  }
+
+private:
+  std::vector<double> values_, kinds_;
+};
+
+// Calls each(begin, end) for the blocks of atoms from lo to hi.
+template <class Each> void eachBlock(int lo, int hi, const Each &each) {
+  for (int begin = lo; begin < hi; begin += SortedBonds::stride) {
+    each(begin, std::min(hi, begin + SortedBonds::stride));
+  }
+}
+
+// The rows of a cutoff list. An atom after its last row has none.
+struct ListedRows {
+  const std::vector<int> &offsets, &cols;
+
+  gen::CsrRows operator()(int begin) const {
+    const int rows = static_cast<int>(offsets.size()) - 1;
+    if (begin + SortedBonds::stride <= rows) {
+      return {offsets.data() + begin, cols.data()};
+    }
+    thread_local int ends[SortedBonds::stride + 1];
+    for (int a = 0; a <= SortedBonds::stride; ++a) {
+      ends[a] = rows < 0 ? 0 : offsets[static_cast<std::size_t>(std::min(begin + a, rows))];
+    }
+    return {ends, cols.data()};
+  }
+
+  int longest() const {
+    int most = 0;
+    for (std::size_t i = 1; i < offsets.size(); ++i) {
+      most = std::max(most, offsets[i] - offsets[i - 1]);
+    }
+    return most;
+  }
+};
+
+// Rows that are made for a block: row(i, cols) adds the far ends of atom i, for
+// each atom of the block below atoms.
+template <class Row> gen::CsrRows blockRows(int begin, int atoms, const Row &row) {
+  thread_local std::vector<int> cols;
+  thread_local int offsets[SortedBonds::stride + 1] = {};
+  cols.clear();
+  for (int a = 0; a < SortedBonds::stride; ++a) {
+    if (begin + a < atoms) {
+      row(begin + a, cols);
+    }
+    offsets[a + 1] = seams::checkedCast<int>(cols.size());
+  }
+  return {offsets, cols.data()};
+}
+
+// The rows of a list by atom ID, where each row starts with its own atom. An
+// atom that which leaves out has none.
+struct IdRows {
+  const Frame &cloud;
+  const std::vector<std::vector<int>> &rows;
+  const AtomIndex index;
+  const std::vector<char> *which;
+
+  IdRows(const Frame &frame, const std::vector<std::vector<int>> &list, bool wide)
+      : IdRows(frame, list, wide, 4LL * frame.nop, nullptr) {}
+  IdRows(const Frame &frame, const std::vector<std::vector<int>> &list, bool wide,
+         std::int64_t limit, const std::vector<char> *some)
+      : cloud(frame), rows(list), index(frame, limit, wide), which(some) {}
+
+  bool selected(int i) const {
+    const auto at = static_cast<std::size_t>(i);
+    return which == nullptr || (at < which->size() && (*which)[at] != 0);
+  }
+
+  gen::CsrRows operator()(int begin) const {
+    const auto many = std::min(rows.size(), static_cast<std::size_t>(cloud.nop));
+    return blockRows(begin, static_cast<int>(many), [&](int i, std::vector<int> &cols) {
+      const auto &row = rows[static_cast<std::size_t>(i)];
+      for (std::size_t k = 1; selected(i) && k < row.size(); ++k) {
+        cols.push_back(index(row[k]));
+      }
+    });
+  }
+
+  int longest() const {
+    int most = 0;
+    for (const auto &row : rows) {
+      most = std::max(most, static_cast<int>(row.size()) - 1);
+    }
+    return most;
+  }
+};
+
+// The arithmetic of a pass over the bonds of a frame, a team when the frame is
+// large enough for one, and the atoms of each share.
+class BondPass {
+public:
+  explicit BondPass(int atoms)
+      : wide(useTeam(atoms, arithmetic.teamAtoms())), step(static_cast<std::size_t>(atoms)) {
+    if (wide) {
+      placed_.emplace();
+    }
+    seams::prepareCompute();
+    if (wide) {
+      step = seams::team::evenChunk(step, 256);
+    }
+  }
+
+  const L3Arithmetic arithmetic;
+  const bool wide;
+  std::size_t step;
+
+private:
+  std::optional<seams::PinSession> placed_;
 };
 
 /**
@@ -1079,261 +1294,150 @@ std::complex<double> sph::lookupTableQ6(int m, std::array<double, 2> angles) {
   return (order < 0) ? negative : positive;
 }
 
+namespace {
+
 /**
- * @details The bond-correlation engine shared by every rule set. Averages the
- *  l=3 spherical harmonics over the rule's nearest-neighbour count, forms the
- *  normalized correlation @f$c_{ij}@f$ for the same bonds, and classifies
- *  each bond against the rule's thresholds (boundaries inclusive). getCorrel
- *  and getCorrelPlus call this with the CHILL and CHILL+ water rules; other
+ * @details The bond correlations of any rule set. Sums the l=3 spherical
+ *  harmonics over the rule's nearest-neighbour count, forms the normalized
+ *  correlation @f$c_{ij}@f$ for the same bonds, and classifies each bond
+ *  against the rule's thresholds. The neighbour count cancels in
+ *  @f$c_{ij}@f$. A count of zero takes the whole row. getCorrel and
+ *  getCorrelPlus call this with the CHILL and CHILL+ water rules; other
  *  materials pass their own registered rules.
  */
-template <bool Compare = false>
-static bool classifyBondsReal(
-    molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-    const std::vector<std::vector<int>> &nList, const chill::BondClassifier &rule,
-    bool isSlice, const std::vector<int> *csrOff = nullptr,
-    const std::vector<int> *csrCols = nullptr, bool closed = true,
-    chill::RuleLabels *labels = nullptr, bool keepBonds = true) {
-  const L3Arithmetic arithmetic;
-  std::optional<seams::PinSession> placed;
-  if (useTeam(yCloud.nop, arithmetic.teamAtoms())) {
-    placed.emplace();
-  }
-  seams::prepareCompute();
-  [[maybe_unused]] const seams::TeamWidth team(yCloud.nop);
-  constexpr int l = 3;
-  static_assert(l == 3, "the closed form below is the l = 3 polynomial");
-  const int nop = yCloud.nop;
-  const int keepMax = rule.coordinationNumber;
-  const bool indexed = csrOff && csrCols;
-  const bool wide = useTeam(nop, arithmetic.teamAtoms());
-  std::optional<BondRowsById> byId;
-  std::optional<BondDisplacement> indexedDelta;
-  if (indexed) {
-    indexedDelta.emplace(yCloud);
-  } else {
-    byId.emplace(yCloud, 4LL * nop, wide);
-  }
-
-  // The neighbour count cancels in c_ij. Keep unnormalised coefficients.
-  // Zeroed by the loop below rather than by the constructor, so the team
-  // and not the calling thread writes the pages.
-  std::unique_ptr<double[]> qAtomStore(new double[static_cast<std::size_t>(nop) * kRealL3]);
-  std::unique_ptr<double[]> qNormStore(new double[static_cast<std::size_t>(nop)]);
-  double *const qAtom = qAtomStore.get();
-  double *const qNorm = qNormStore.get();
-  // Only a shell wider than four needs a second harmonic row. Its
-  // neighbours can still have four sites and need both correlations.
-  struct Extra {
-    double q[kRealL3];
-    double norm;
-  };
-  std::unique_ptr<Extra[]> whole;
-  std::vector<PlusCounts> nearest;
-  std::atomic<bool> coincident{false};
-  if constexpr (Compare) {
-    whole.reset(new Extra[static_cast<std::size_t>(nop)]);
-    nearest.resize(static_cast<std::size_t>(nop));
-  }
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (wide)
-#endif
-  for (int i = 0; i < nop; i++) {
-    auto &p = yCloud.pts[static_cast<std::size_t>(i)];
-    if (!Compare || keepBonds) {
-      p.c_ij.clear();
-    }
-    std::fill_n(qAtom + static_cast<std::size_t>(i) * kRealL3, kRealL3, 0.0);
-    qNorm[i] = 0.0;
-  }
-  const bool fixedKeep = keepMax > 0;
-  // A whole cutoff shell is kept in one buffer, each atom at an offset
-  // sized by its candidate count. A vector per atom was allocated on the
-  // team and then freed on the calling thread.
-  std::vector<int> chosen;
-  std::vector<int> flat;
-  std::vector<std::size_t> flatAt;
-  std::vector<int> nkeep(static_cast<std::size_t>(nop), 0);
-  if (fixedKeep) {
-    chosen.assign(static_cast<std::size_t>(nop) * static_cast<std::size_t>(keepMax), -1);
-  } else {
-    flatAt.assign(static_cast<std::size_t>(nop) + 1, 0);
-    for (int i = 0; i < nop; i++) {
-      int cap = 0;
-      if (csrOff != nullptr && csrCols != nullptr) {
-        if (static_cast<int>(csrOff->size()) > i + 1) {
-          cap = (*csrOff)[static_cast<std::size_t>(i) + 1] - (*csrOff)[static_cast<std::size_t>(i)];
+template <class Rows>
+void storeBonds(Frame &yCloud, const Rows &rows, const chill::BondClassifier &rule, bool isSlice,
+                bool closed, const BondPass &pass) {
+  const int longest = std::max(rows.longest(), 4);
+  const int slots =
+      rule.coordinationNumber > 0 ? std::min(rule.coordinationNumber, longest) : longest;
+  const auto atoms = static_cast<std::size_t>(yCloud.nop);
+  const gen::RowDisplacements displacements(yCloud);
+  Shells shells(atoms, slots);
+  const std::size_t chunks = seams::team::chunksOf(atoms, pass.step);
+  seams::team::run({chunks, chunks}, [&](std::size_t stage, std::size_t chunk, int) {
+    const int lo = static_cast<int>(chunk * pass.step);
+    const int hi = static_cast<int>(std::min(atoms, (chunk + 1) * pass.step));
+    if (stage == 0) {
+      thread_local SortedBonds bonds;
+      eachBlock(lo, hi, [&](int begin, int end) {
+        bonds.read(displacements, begin, end, rows(begin), false, slots);
+        bonds.sum(pass.arithmetic, slots, shells.order[static_cast<std::size_t>(begin)].row);
+        for (int i = begin; i < end; ++i) {
+          shells.take(bonds, i - begin, i, std::min(bonds.count(i - begin), slots));
         }
-      } else if (static_cast<std::size_t>(i) < nList.size()) {
-        cap = BondSites::neighbours(nList[static_cast<std::size_t>(i)]);
-      }
-      flatAt[static_cast<std::size_t>(i) + 1] =
-          flatAt[static_cast<std::size_t>(i)] + seams::toIndex(cap);
-    }
-    flat.assign(flatAt.back(), -1);
-  }
-
-  seams::RegionErrors errors;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (wide)
-#endif
-  for (int iatom = 0; iatom < nop; iatom++) {
-    errors.run([&] {
-      const auto rowIndex = static_cast<std::size_t>(iatom);
-      if (indexed ? rowIndex + 1 >= csrOff->size() : rowIndex >= nList.size()) {
-        return;
-      }
-      // The distance and the minimum-image delta are one evaluation. A short
-      // shell stays on the stack; a wider cutoff row spills, in the same order.
-      const int listed = indexed ? (*csrOff)[rowIndex + 1] - (*csrOff)[rowIndex]
-                                 : BondSites::neighbours(nList[rowIndex]);
-      BondSites sites;
-      auto *candidates = sites.reserve(listed);
-      int nCand = 0;
-      if (indexed) {
-        nCand = BondSites::gather(yCloud, *indexedDelta, iatom, *csrCols, (*csrOff)[rowIndex],
-                                   (*csrOff)[rowIndex + 1], candidates);
-      } else {
-        nCand = byId->gather(iatom, nList[rowIndex], listed, candidates, true);
-      }
-      const int keep =
-          (keepMax > 0) ? std::min(keepMax, nCand) : nCand;
-      if (keep == 0) {
-        return;
-      }
-      selectNearest(candidates, Compare ? nCand : keep, nCand);
-      if constexpr (Compare) {
-        labels[iatom].shell = indexed ? nCand : chill::cutoffShellCount(yCloud, nList, iatom);
-        if (indexed && !(candidates[0].d2 > 0.0)) {
-          // The two CSR rules differ on whether a coincident site counts.
-          coincident.store(true, std::memory_order_relaxed);
-          return;
+      });
+    } else {
+      SavedBonds saved(slots);
+      eachBlock(lo, hi, [&](int begin, int end) {
+        shells.correlate(pass.arithmetic, shells.order.get(), begin, end, rule, closed,
+                         saved.columns());
+        for (int i = begin; i < end; ++i) {
+          auto &point = yCloud.pts[static_cast<std::size_t>(i)];
+          const bool read = !isSlice || point.inSlice;
+          saved.store(i - begin, read ? shells.kept[static_cast<std::size_t>(i)] : 0, point.c_ij);
         }
-      }
-      nkeep[static_cast<std::size_t>(iatom)] = Compare ? nCand : keep;
-      for (int j = 0; j < keep; ++j) {
-        const int jatom = candidates[j].j;
-        if (fixedKeep) {
-          chosen[static_cast<std::size_t>(iatom) * static_cast<std::size_t>(keepMax) +
-                 static_cast<std::size_t>(j)] = jatom;
-        } else {
-          flat[flatAt[static_cast<std::size_t>(iatom)] + static_cast<std::size_t>(j)] = jatom;
-        }
-      }
-      double *dst = qAtom + rowIndex * kRealL3;
-      if constexpr (Compare) {
-        if (nCand > keep) {
-          auto &row = whole[rowIndex];
-          row.norm = arithmetic.evaluate<true>(candidates, nCand, row.q, dst);
-          qNorm[rowIndex] = arithmetic.dot(dst, dst);
-          return;
-        }
-      }
-      qNorm[rowIndex] = arithmetic.evaluate(candidates, keep, dst);
-    });
-  }
-  errors.rethrow();
-  if constexpr (Compare) {
-    if (coincident.load(std::memory_order_relaxed)) {
-      return false;
-    }
-  }
-  const auto neighbourAt = [&](int atom, int slot) {
-    if (fixedKeep) {
-      return chosen[static_cast<std::size_t>(atom) * static_cast<std::size_t>(keepMax) +
-                    static_cast<std::size_t>(slot)];
-    }
-    return flat[flatAt[static_cast<std::size_t>(atom)] + static_cast<std::size_t>(slot)];
-  };
-
-  // c_ij from the real l = 3 inner product. Norms were formed once per atom.
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (wide)
-#endif
-  for (int iatom = 0; iatom < nop; iatom++) {
-    errors.run([&] {
-      if (isSlice && !yCloud.pts[static_cast<std::size_t>(iatom)].inSlice) {
-        return;
-      }
-      const int count = nkeep[static_cast<std::size_t>(iatom)];
-      const int keep = Compare ? std::min(keepMax, count) : count;
-      if (keep <= 0) {
-        return;
-      }
-      const double *qI = qAtom + static_cast<std::size_t>(iatom) * kRealL3;
-      const double normI = qNorm[static_cast<std::size_t>(iatom)];
-      auto &bonds = yCloud.pts[static_cast<std::size_t>(iatom)].c_ij;
-      if (!Compare || keepBonds) {
-        bonds.reserve(static_cast<std::size_t>(keep));
-      }
-      PlusCounts inclusive, open;
-      for (int slot = 0; slot < keep; ++slot) {
-        const int jatom = neighbourAt(iatom, slot);
-        if (jatom < 0) {
-          continue;
-        }
-        const double *qJ = qAtom + static_cast<std::size_t>(jatom) * kRealL3;
-        const double dot = arithmetic.dot(qI, qJ);
-        const double cij = correlationOf(dot, normI, qNorm[static_cast<std::size_t>(jatom)]);
-        const auto bond = chill::classifyBond(cij, rule, closed);
-        if constexpr (Compare) {
-          nearest[static_cast<std::size_t>(iatom)].add(bond);
-          if (labels[iatom].shell == 4) {
-            // This centre has the same q3 under both rules. Only the
-            // neighbour can contribute a different whole-shell row.
-            const auto j = static_cast<std::size_t>(jatom);
-            const double full = nkeep[j] > keepMax
-                                    ? correlationOf(arithmetic.dot(qI, whole[j].q), normI,
-                                                    whole[j].norm)
-                                    : cij;
-            inclusive.add(chill::classifyBond(full, rule));
-            open.add(chill::classifyBond(full, rule, false));
-          }
-        }
-        if (!Compare || keepBonds) {
-          bonds.push_back({bond, cij});
-        }
-      }
-      if constexpr (Compare) {
-        auto &row = labels[iatom];
-        const bool four = row.shell == 4 && count == 4;
-        row.noTest = nearest[static_cast<std::size_t>(iatom)].withoutTest(row.shell == 4 && keep == 4);
-        row.shellClosed = inclusive.withoutTest(four);
-        row.ovito = open.withoutTest(four);
-      }
-    });
-  }
-  errors.rethrow();
-  if constexpr (Compare) {
-    // The published neighbour test reads completed counts, including
-    // those on neighbours that are themselves outside the shell gate.
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (wide)
-#endif
-    for (int i = 0; i < nop; ++i) {
-      const auto index = static_cast<std::size_t>(i);
-      const bool four = labels[i].shell == 4 && nkeep[index] >= 4;
-      labels[i].published = nearest[index].label(four, [&](int limit) {
-        for (int s = 0; s < 4; ++s) {
-          const auto j = static_cast<std::size_t>(neighbourAt(i, s));
-          if (nearest[j].staggered > limit) {
-            return true;
-          }
-        }
-        return false;
       });
     }
+  });
+}
+
+// The labels between the published rule and OVITO's from one pass over the
+// bonds. The two differ in the sites of q_3m, which are the same for a shell of
+// four. size(i, count) is the shell of atom i. steps asks for the labels
+// between the two. Returns false, and leaves the frame, when two atoms of a
+// list with apart are at one place: only OVITO's rule counts that bond.
+template <class Rows, class Size>
+bool jointLabels(Frame &yCloud, const Rows &rows, bool keepBonds, bool steps, bool apart,
+                 const Size &size, chill::RuleLabels *labels, const BondPass &pass) {
+  const chill::BondClassifier rule = chill::chillPlusRule();
+  const auto atoms = static_cast<std::size_t>(yCloud.nop);
+  const gen::RowDisplacements displacements(yCloud);
+  Shells shells(atoms, 4);
+  // q_3m over the whole shell.
+  std::unique_ptr<Shells::Order[]> whole(new Shells::Order[atoms]);
+  std::atomic<bool> coincident{false};
+  const std::size_t chunks = seams::team::chunksOf(atoms, pass.step);
+  const auto range = [&](std::size_t chunk, const auto &each) {
+    eachBlock(static_cast<int>(chunk * pass.step),
+              static_cast<int>(std::min(atoms, (chunk + 1) * pass.step)), each);
+  };
+  seams::team::run({chunks}, [&](std::size_t, std::size_t chunk, int) {
+    thread_local SortedBonds bonds;
+    range(chunk, [&](int begin, int end) {
+      const auto first = static_cast<std::size_t>(begin);
+      bonds.read(displacements, begin, end, rows(begin), false, SortedBonds::whole);
+      bonds.sum(pass.arithmetic, 4, shells.order[first].row);
+      if (bonds.longest() > 4) {
+        bonds.sum(pass.arithmetic, SortedBonds::whole, whole[first].row);
+      } else {
+        std::copy_n(&shells.order[first], end - begin, &whole[first]);
+      }
+      for (int i = begin; i < end; ++i) {
+        const int count = bonds.count(i - begin);
+        shells.take(bonds, i - begin, i, std::min(count, 4));
+        labels[i].shell = size(i, count);
+        if (apart && bonds.coincident(i - begin)) {
+          coincident.store(true, std::memory_order_relaxed);
+        }
+      }
+    });
+  });
+  if (coincident.load(std::memory_order_relaxed)) {
+    return false;
   }
+  seams::team::run({chunks, chunks}, [&](std::size_t stage, std::size_t chunk, int) {
+    SavedBonds saved(keepBonds && stage == 0 ? 4 : 0);
+    range(chunk, [&](int begin, int end) {
+      const auto four = [&](int i) {
+        return labels[i].shell == 4 && shells.kept[static_cast<std::size_t>(i)] == 4;
+      };
+      if (stage == 1) {
+        // The neighbour test reads the published counts of other atoms.
+        for (int i = begin; i < end; ++i) {
+          const int *const ends = shells.atom.get() + 4 * static_cast<std::ptrdiff_t>(i);
+          labels[i].published = shells.counts(i).label(four(i), [&](int limit) {
+            return std::any_of(ends, ends + 4,
+                               [&](int j) { return shells.counts(j).staggered > limit; });
+          });
+        }
+        return;
+      }
+      // The published counts come last and stay for the labels.
+      if (steps) {
+        shells.correlate(pass.arithmetic, whole.get(), begin, end, rule, true, {});
+        for (int i = begin; i < end; ++i) {
+          labels[i].shellClosed = shells.counts(i).withoutTest(four(i));
+        }
+      }
+      shells.correlate(pass.arithmetic, whole.get(), begin, end, rule, false, {});
+      for (int i = begin; i < end; ++i) {
+        labels[i].ovito = shells.counts(i).withoutTest(four(i));
+      }
+      shells.correlate(pass.arithmetic, shells.order.get(), begin, end, rule, true,
+                       saved.columns());
+      for (int i = begin; i < end; ++i) {
+        const auto at = static_cast<std::size_t>(i);
+        labels[i].noTest = shells.counts(i).withoutTest(four(i));
+        if (keepBonds) {
+          saved.store(i - begin, shells.kept[at], yCloud.pts[at].c_ij);
+        }
+      }
+    });
+  });
   return true;
 }
+
+} // namespace
 
 std::vector<chill::RuleLabels> chill::compareChillPlus(
     molSys::PointCloud<molSys::Point<double>, double> &cloud,
     const std::vector<std::vector<int>> &rows) {
   std::vector<RuleLabels> labels(static_cast<std::size_t>(std::max(0, cloud.nop)));
   if (!labels.empty()) {
-    classifyBondsReal<true>(cloud, rows, chillPlusRule(), false, nullptr, nullptr, true,
-                            labels.data(), false);
+    const BondPass pass(cloud.nop);
+    jointLabels(cloud, IdRows(cloud, rows, pass.wide), false, true, false,
+                [&](int i, int) { return cutoffShellCount(cloud, rows, i); }, labels.data(), pass);
   }
   return labels;
 }
@@ -1347,8 +1451,9 @@ std::vector<molSys::atom_state_type> chill::bothChillPlusCsr(
   const auto n = static_cast<std::size_t>(cloud.nop);
   std::vector<RuleLabels> labels(n);
   std::vector<molSys::atom_state_type> ovito(n);
-  if (!classifyBondsReal<true>(cloud, {}, chillPlusRule(), false, &offsets, &cols, true,
-                               labels.data(), keepBonds)) {
+  const BondPass pass(cloud.nop);
+  if (!jointLabels(cloud, ListedRows{offsets, cols}, keepBonds, false, true,
+                   [](int, int count) { return count; }, labels.data(), pass)) {
     chillPlusOvitoFromCsr(cloud, offsets, cols);
     for (std::size_t i = 0; i < n; ++i) {
       ovito[i] = cloud.pts[i].iceType;
@@ -1374,7 +1479,11 @@ void chill::classifyBonds(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &nList, const chill::BondClassifier &rule,
     bool isSlice, bool closed) {
-  classifyBondsReal(yCloud, nList, rule, isSlice, nullptr, nullptr, closed);
+  if (yCloud.nop <= 0) {
+    return;
+  }
+  const BondPass pass(yCloud.nop);
+  storeBonds(yCloud, IdRows(yCloud, nList, pass.wide), rule, isSlice, closed, pass);
 }
 
 chill::BondClassifier chill::chillRule() { return {-0.8, -0.2, -0.05, 4}; }
@@ -1432,76 +1541,102 @@ chill::getCorrel(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
   chill::classifyBonds(yCloud, nList, rule, isSlice);
 }
 
+namespace {
+
+// How many atoms of a frame have each label.
+struct LabelCounts {
+  static constexpr int labels = static_cast<int>(molSys::atom_state_type::reHex) + 1;
+  std::array<int, labels> of{};
+  int total = 0;
+
+  int operator[](molSys::atom_state_type label) const {
+    return of[static_cast<std::size_t>(label)];
+  }
+};
+
+// Labels each atom from its bonds, and only those in the slice with isSlice.
+// label(i, bonds) reads the bonds of atom i and of its neighbours, so the atoms
+// do not depend on each other.
+template <class Label>
+LabelCounts labelAtoms(Frame &yCloud, bool isSlice, const Label &label) {
+  // Each thread of the reduction counts in arrays of its own.
+  int of[LabelCounts::labels] = {};
+  int total = 0;
+  seams::RegionErrors errors;
+#ifdef SEAMS_HAS_OPENMP
+#pragma omp parallel for schedule(static) if (useTeam(yCloud.nop, kLabelTeamAtoms)) \
+    reduction(+ : total, of[:LabelCounts::labels])
+#endif
+  for (int i = 0; i < yCloud.nop; ++i) {
+    errors.run([&] {
+      auto &point = yCloud.pts[static_cast<std::size_t>(i)];
+      if (isSlice && !point.inSlice) {
+        return;
+      }
+      point.iceType = label(i, bondCounts(point));
+      ++of[static_cast<int>(point.iceType)];
+      ++total;
+    });
+  }
+  errors.rethrow();
+  LabelCounts counts;
+  std::copy_n(of, LabelCounts::labels, counts.of.begin());
+  counts.total = total;
+  return counts;
+}
+
+// The labels of CHILL from the bonds.
+LabelCounts labelChill(Frame &yCloud, const std::vector<std::vector<int>> &nList, bool isSlice) {
+  return labelAtoms(yCloud, isSlice, [&](int i, const PlusCounts &bonds) {
+    return bonds.chillLabel(yCloud.pts[static_cast<std::size_t>(i)].c_ij.size() == 4, [&](int) {
+      return chill::isInterfacial(yCloud, nList, i, bonds.staggered, bonds.eclipsed);
+    });
+  });
+}
+
+// The labels of CHILL+ from the bonds.
+LabelCounts labelChillPlus(Frame &yCloud, const std::vector<std::vector<int>> &nList, bool isSlice,
+                           bool neighbourTest) {
+  return labelAtoms(yCloud, isSlice, [&](int i, const PlusCounts &bonds) {
+    // The cutoff shell must contain four sites before the nearest-four cut.
+    const bool four = yCloud.pts[static_cast<std::size_t>(i)].c_ij.size() == 4 &&
+                      chill::cutoffShellCount(yCloud, nList, i) == 4;
+    return bonds.label(four, [&](int) {
+      return !neighbourTest || chill::isInterfacial(yCloud, nList, i, bonds.staggered,
+                                                    bonds.eclipsed, true);
+    });
+  });
+}
+
+// Appends the counts of a frame to a file, after a header in the first frame.
+// The columns of CHILL+ have the clathrates.
+void writeCounts(const Frame &yCloud, const LabelCounts &counts, const std::string &path,
+                 int firstFrame, const std::string &file, bool plus) {
+  using Ice = molSys::atom_state_type;
+  seams::makeResultDirectory(path);
+  seams::makeResultDirectory(path + "bop");
+  seams::ResultFile out;
+  out.open(path + "bop/" + file, std::ios_base::app);
+  if (yCloud.currentFrame == firstFrame) {
+    out << (plus ? "Frame Ic Ih Interfacial Clath InterClath Water Total\n"
+                 : "Frame Ic Ih Interfacial Water Total \n");
+  }
+  out << yCloud.currentFrame << " " << counts[Ice::cubic] << " " << counts[Ice::hexagonal] << " "
+      << counts[Ice::interfacial] << " ";
+  if (plus) {
+    out << counts[Ice::clathrate] << " " << counts[Ice::interClathrate] << " ";
+  }
+  out << counts[Ice::water] << " " << counts.total << "\n";
+  out.close();
+}
+
+} // namespace
+
 //! Classifies each atom according to the CHILL algorithm without printing
 void chill::getIceTypeNoPrint(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &nList, bool isSlice) {
-  int ih, ic, water, interIce, unknown, total; // No. of particles of each type
-  ih = ic = water = unknown = interIce = total = 0;
-  int num_staggrd, num_eclipsd, na;
-  molSys::bond_type bondType;
-  int nnumNeighbours; // Number of nearest neighbours
-
-  // An atom's label reads the bonds of its neighbours and writes only its
-  // own iceType, so atoms are independent.
-  seams::RegionErrors errors;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (useTeam(yCloud.nop, kLabelTeamAtoms)) reduction(+ : ih, ic, water, interIce, total) private(num_staggrd, num_eclipsd, na, bondType, nnumNeighbours)
-#endif
-  for (int iatom = 0; iatom < yCloud.nop; iatom++) {
-    errors.run([&] {
-      // if(yCloud.pts[iatom].type!=typeO){continue;}
-      // if this is a slice and the particle is not in the slice
-      // then skip
-      if (isSlice) {
-        if (yCloud.pts[static_cast<std::size_t>(iatom)].inSlice == false) {
-          return;
-        }
-      }
-      total++; // Update the total number of atoms considered. Change this to
-      // check for slices
-      num_staggrd = num_eclipsd = na =
-          0; // init to zero before loop through neighbours
-
-      // c_ij is the bond list the correlation pass actually produced; the
-      // neighbour list is not a proxy for its length
-      nnumNeighbours = static_cast<int>(yCloud.pts[static_cast<std::size_t>(iatom)].c_ij.size());
-      // Loop through the bond cij and get the number of staggered, eclipsed bonds
-      for (int j = 0; j < nnumNeighbours; j++) {
-        bondType = yCloud.pts[static_cast<std::size_t>(iatom)].c_ij[static_cast<std::size_t>(j)].classifier;
-        if (bondType == molSys::bond_type::eclipsed) {
-          num_eclipsd++;
-        } else if (bondType == molSys::bond_type::staggered) {
-          num_staggrd++;
-        } else {
-          na++;
-        }
-      } // End of loop through neighbours
-
-      yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::unclassified; // default
-      if (nnumNeighbours == 4) {
-        if (num_staggrd >= 4) {
-          yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::cubic;
-          ic++;
-        } else if (num_eclipsd == 1 && num_staggrd == 3) {
-          yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::hexagonal;
-          ih++;
-        } else if (chill::isInterfacial(yCloud, nList, iatom, num_staggrd, num_eclipsd)) {
-          yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::interfacial;
-          interIce++;
-        } else {
-          yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::water;
-          water++;
-        }
-      } else {
-        yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::water;
-        water++;
-      }
-    });
-  } // End of loop through every iatom
-  errors.rethrow();
-
-  return;
+  labelChill(yCloud, nList, isSlice);
 }
 
 //! Classifies each atom according to the CHILL algorithm
@@ -1509,237 +1644,166 @@ void
 chill::getIceType(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                   const std::vector<std::vector<int>> &nList, std::string path,
                   int firstFrame, bool isSlice, std::string outputFileName) {
-  int ih, ic, water, interIce, unknown, total; // No. of particles of each type
-  ih = ic = water = unknown = interIce = total = 0;
-  int num_staggrd, num_eclipsd, na;
-  molSys::bond_type bondType;
-  int nnumNeighbours; // Number of nearest neighbours
-
-  for (int iatom = 0; iatom < yCloud.nop; iatom++) {
-    // if(yCloud.pts[iatom].type!=typeO){continue;}
-    // if this is a slice and the particle is not in the slice
-    // then skip
-    if (isSlice) {
-      if (yCloud.pts[static_cast<std::size_t>(iatom)].inSlice == false) {
-        continue;
-      }
-    }
-    total++; // Update the total number of atoms considered. Change this to
-    // check for slices
-    num_staggrd = num_eclipsd = na =
-        0; // init to zero before loop through neighbours
-
-    // c_ij is the bond list the correlation pass actually produced; the
-    // neighbour list is not a proxy for its length
-    nnumNeighbours = static_cast<int>(yCloud.pts[static_cast<std::size_t>(iatom)].c_ij.size());
-    // Loop through the bond cij and get the number of staggered, eclipsed bonds
-    for (int j = 0; j < nnumNeighbours; j++) {
-      bondType = yCloud.pts[static_cast<std::size_t>(iatom)].c_ij[static_cast<std::size_t>(j)].classifier;
-      if (bondType == molSys::bond_type::eclipsed) {
-        num_eclipsd++;
-      } else if (bondType == molSys::bond_type::staggered) {
-        num_staggrd++;
-      } else {
-        na++;
-      }
-    } // End of loop through neighbours
-
-    yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::unclassified; // default
-    if (nnumNeighbours == 4) {
-      if (num_staggrd >= 4) {
-        yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::cubic;
-        ic++;
-      } else if (num_eclipsd == 1 && num_staggrd == 3) {
-        yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::hexagonal;
-        ih++;
-      } else if (chill::isInterfacial(yCloud, nList, iatom, num_staggrd, num_eclipsd)) {
-        yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::interfacial;
-        interIce++;
-      } else {
-        yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::water;
-        water++;
-      }
-    } else {
-      yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::water;
-      water++;
-    }
-
-  } // End of loop through every iatom
-
-  // water = total - ic -ih;
-
-  // --------------------
-  // Create the directories if needed
-  seams::makeResultDirectory(path);
-  std::string outputDirName = path + "bop";
-  seams::makeResultDirectory(outputDirName);
-  // --------------------
-
-  // Print to file
-  seams::ResultFile outputFile;
-  outputFile.open(path + "bop/" + outputFileName, std::ios_base::app);
-  // --------------------
-  // Write out the comment line for the first frame
-  if (yCloud.currentFrame == firstFrame) {
-    outputFile << "Frame Ic Ih Interfacial Water Total \n";
-  }
-  // --------------------
-  outputFile << yCloud.currentFrame << " " << ic << " " << ih << " "
-             << interIce << " " << water << " " << total << "\n";
-  outputFile.close();
-
-  return;
+  writeCounts(yCloud, labelChill(yCloud, nList, isSlice), path, firstFrame, outputFileName, false);
 }
 
 namespace {
 
-using Frame = molSys::PointCloud<molSys::Point<double>, double>;
-
-// The rows of a cutoff list. In a block of 32 short rows, the last lanes
-// that it only partly fills cost little.
-struct ListedRows {
-  static constexpr int atoms = 32;
-  const std::vector<int> &offsets, &cols;
-
-  gen::CsrRows operator()(int begin) const { return {offsets.data() + begin, cols.data()}; }
-};
-
-// The same rows from the cells around one atom at a time, for a frame with
-// more pairs than the offsets of a list can count. An atom of another type
-// has no row.
+// The rows from the cells around each atom, for a frame with more pairs than
+// the offsets of a list can count. An atom of another type has none.
 struct WalkedRows {
-  static constexpr int atoms = 1;
   const Frame &cloud;
   const seams::exact::CellWalk &walk;
   int type;
 
-  gen::CsrRows operator()(int i) const {
-    thread_local std::vector<int> found;
-    thread_local int offsets[2] = {0, 0};
-    found.clear();
-    if (cloud.pts[static_cast<std::size_t>(i)].type == type) {
-      walk.row(i, found);
-    }
-    offsets[1] = seams::checkedCast<int>(found.size());
-    return {offsets, found.data()};
+  gen::CsrRows operator()(int begin) const {
+    return blockRows(begin, cloud.nop, [&](int i, std::vector<int> &cols) {
+      thread_local std::vector<int> found;
+      if (cloud.pts[static_cast<std::size_t>(i)].type == type) {
+        walk.row(i, found);
+        cols.insert(cols.end(), found.begin(), found.end());
+      }
+    });
   }
 };
 
-// Published CHILL+ on the rows of one frame: the four nearest sites of each
-// atom, their q_3m, the bonds and the labels. also(i, most) starts another
-// sum over the shell of atom i, which takes its bonds in the order of the
-// row. Each chunk holds step atoms. Returns the cubic count.
-template <class Rows, class Also>
-int publishedChillPlus(Frame &yCloud, const Rows &rows, bool keepBonds, std::size_t step,
-                       const Also &also) {
-  const int n = yCloud.nop;
+// The rules on the rows of a list. Each one names the bonds that count, those
+// whose harmonics q_3m sums, the edges of their classes and its labels.
+
+// CHILL+ as published: the nearest four sites, closed edges, and a crystal
+// label for a shell of exactly four. A site at the place of the atom has no
+// direction and does not count.
+struct PublishedPlus {
+  static constexpr bool apart = true;
+  static constexpr int most = 4;
+  static constexpr bool closed = true;
+  static constexpr bool readsNeighbours = true;
+
+  static chill::BondClassifier edges() { return chill::chillPlusRule(); }
+  static bool crystal(int shell) { return shell == 4; }
+
+  template <class Beside>
+  static molSys::atom_state_type label(const PlusCounts &bonds, bool four, const Beside &beside) {
+    return bonds.label(four, [&](int limit) {
+      return beside([limit](int staggered) { return staggered > limit; });
+    });
+  }
+};
+
+// CHILL+ as OVITO has it: every atom of the shell, open edges, and no look at
+// the bonds of a neighbour.
+struct OvitoPlus {
+  static constexpr bool apart = false;
+  static constexpr int most = SortedBonds::whole;
+  static constexpr bool closed = false;
+  static constexpr bool readsNeighbours = false;
+
+  static chill::BondClassifier edges() { return chill::chillPlusRule(); }
+  static bool crystal(int shell) { return shell == 4; }
+
+  template <class Beside>
+  static molSys::atom_state_type label(const PlusCounts &bonds, bool four, const Beside &) {
+    return bonds.withoutTest(four);
+  }
+};
+
+// CHILL: a label for every shell of four or more. Three staggered bonds look
+// for a neighbour with exactly two, and there is no clathrate.
+struct FirstChill {
+  static constexpr bool apart = false;
+  static constexpr int most = 4;
+  static constexpr bool closed = true;
+  static constexpr bool readsNeighbours = true;
+
+  static chill::BondClassifier edges() { return chill::chillRule(); }
+  static bool crystal(int shell) { return shell >= 4; }
+
+  template <class Beside>
+  static molSys::atom_state_type label(const PlusCounts &bonds, bool four, const Beside &beside) {
+    return bonds.chillLabel(four, [&](int limit) {
+      return beside(
+          [limit](int staggered) { return limit == 1 ? staggered == 2 : staggered > limit; });
+    });
+  }
+};
+
+// Atoms that one thread labels in the time that a team takes to meet three
+// times.
+constexpr std::size_t kLabelGrain = 1024;
+
+// No other sum over the bonds of a shell.
+struct NoSum {};
+
+// One rule on the rows of one frame: the bonds of each atom and their q_3m,
+// the classes of the bonds and the labels. also(i, most) starts another sum
+// over the shell of atom i, which takes its bonds in the order of the row.
+// Each chunk holds step atoms. Returns the cubic count.
+template <class Rule, class Rows, class Also = NoSum>
+int chillLabels(Frame &yCloud, const Rows &rows, bool keepBonds, std::size_t step,
+                const Also &also = {}) {
   const gen::RowDisplacements displacements(yCloud);
   const L3Arithmetic arithmetic;
-  const chill::BondClassifier rule = chill::chillPlusRule();
-  // Every bond needs both operands and both norms. Keep each atom's
-  // seven real components and its norm on the same cache line.
-  struct alignas(64) Order {
-    double q[kRealL3];
-    double norm;
-  };
-  struct Shell {
-    int chosen[4];
-    std::uint8_t kept;
-    bool four;
-    std::uint8_t staggered;
-    std::uint8_t eclipsed;
-  };
-  std::unique_ptr<Order[]> order(new Order[static_cast<std::size_t>(n)]);
-  std::unique_ptr<Shell[]> shells(new Shell[static_cast<std::size_t>(n)]);
+  const chill::BondClassifier edges = Rule::edges();
+  const auto atoms = static_cast<std::size_t>(yCloud.nop);
+  Shells shells(atoms, 4);
+  std::unique_ptr<bool[]> crystal(new bool[atoms]);
   // The bonds read every atom's q_3m and the labels read every atom's
   // bonds, so the three loops are three stages of one team run.
   std::atomic<int> cubic{0};
-  const auto atoms = static_cast<std::size_t>(n);
   const std::size_t chunks = seams::team::chunksOf(atoms, step);
   seams::team::run({chunks, chunks, chunks}, [&](std::size_t stage, std::size_t chunk, int) {
     const int lo = static_cast<int>(chunk * step);
     const int hi = static_cast<int>(std::min(atoms, (chunk + 1) * step));
     if (stage == 0) {
-      thread_local std::vector<double> work;
-      for (int begin = lo; begin < hi; begin += Rows::atoms) {
-        const int end = std::min(hi, begin + Rows::atoms);
+      thread_local SortedBonds bonds;
+      eachBlock(lo, hi, [&](int begin, int end) {
         const gen::CsrRows listed = rows(begin);
-        const gen::DeltaBlock bonds = displacements(begin, end, listed, work);
+        bonds.read(displacements, begin, end, listed, Rule::apart, Rule::most);
+        bonds.sum(arithmetic, Rule::most, shells.order[static_cast<std::size_t>(begin)].row);
         for (int i = begin; i < end; ++i) {
-          NearestFour nearest;
-          const int *row = listed.offsets + (i - begin);
-          auto shellSum = also(i, row[1] - row[0]);
-          for (int k = row[0]; k < row[1]; ++k) {
-            const auto [dx, dy, dz, d2] = bonds[k];
-            if (d2 > 0.0) {
-              nearest.add({d2, listed.cols[k], dx, dy, dz});
-              shellSum.add(dx, dy, dz);
+          const int shell = bonds.count(i - begin);
+          const bool four = Rule::crystal(shell);
+          crystal[static_cast<std::size_t>(i)] = four;
+          // The bonds of an atom without a crystal label are for its neighbours
+          // and for the caller.
+          const bool used = Rule::readsNeighbours || keepBonds || four;
+          shells.take(bonds, i - begin, i, used ? std::min(shell, 4) : 0);
+          if constexpr (!std::is_same_v<Also, NoSum>) {
+            const auto &all = bonds.listed();
+            const int *row = listed.offsets + (i - begin);
+            auto shellSum = also(i, row[1] - row[0]);
+            for (int k = row[0] - listed.offsets[0]; k < row[1] - listed.offsets[0]; ++k) {
+              if (all.square[k] > 0.0) {
+                shellSum.add(all.x[k], all.y[k], all.z[k]);
+              }
             }
+            shellSum.finish();
           }
-          shellSum.finish();
-          const int keep = nearest.size();
-          const auto index = static_cast<std::size_t>(i);
-          auto &shell = shells[index];
-          shell.four = nearest.count == 4;
-          shell.kept = static_cast<std::uint8_t>(keep);
-          for (int s = 0; s < keep; ++s) shell.chosen[s] = nearest.sites[s].j;
-          order[index].norm = arithmetic.evaluate(nearest.sites, keep, order[index].q);
         }
-      }
+      });
     } else if (stage == 1) {
-      for (int i = lo; i < hi; ++i) {
-        const auto index = static_cast<std::size_t>(i);
-        auto &shell = shells[index];
-        const auto &center = order[index];
-        auto *bonds = keepBonds ? &yCloud.pts[static_cast<std::size_t>(i)].c_ij : nullptr;
-        if (bonds) bonds->resize(shell.kept);
-        int staggered = 0, eclipsed = 0;
-        const auto countBond = [&](int s, double numerator) {
-          const auto &other = order[static_cast<std::size_t>(shell.chosen[s])];
-          const double value = correlationOf(numerator, center.norm, other.norm);
-          const auto classifier = chill::classifyBond(value, rule);
-          staggered += classifier == molSys::bond_type::staggered;
-          eclipsed += classifier == molSys::bond_type::eclipsed;
-          if (bonds) (*bonds)[static_cast<std::size_t>(s)] = {classifier, value};
-        };
-        // Interleave four independent Dot2 chains in channel order. Each
-        // product uses the same weights and rounding as the single-bond path.
-        if (shell.kept == 4 && arithmetic.product == seams::product::Mode::Dot2) {
-          rgsafemath::Sum2 sums[4];
-          for (int k = 0; k < kRealL3; ++k) {
-            const double a = k == 0 ? center.q[k] : 2.0 * center.q[k];
-            for (int s = 0; s < 4; ++s) {
-              const auto j = static_cast<std::size_t>(shell.chosen[s]);
-              sums[s].add_prod(a, order[j].q[k]);
-            }
-          }
-          for (int s = 0; s < 4; ++s) countBond(s, sums[s].value());
-        } else {
-          for (int s = 0; s < shell.kept; ++s) {
-            const auto j = static_cast<std::size_t>(shell.chosen[s]);
-            countBond(s, arithmetic.dot(center.q, order[j].q));
-          }
+      SavedBonds saved(keepBonds ? 4 : 0);
+      eachBlock(lo, hi, [&](int begin, int end) {
+        shells.correlate(arithmetic, shells.order.get(), begin, end, edges, Rule::closed,
+                         saved.columns());
+        for (int i = begin; keepBonds && i < end; ++i) {
+          const auto at = static_cast<std::size_t>(i);
+          saved.store(i - begin, shells.kept[at], yCloud.pts[at].c_ij);
         }
-        shell.staggered = static_cast<std::uint8_t>(staggered);
-        shell.eclipsed = static_cast<std::uint8_t>(eclipsed);
-      }
+      });
     } else {
       // Bonds are complete before the neighbour test reads them. The published
       // interfacial row looks at a neighbour's staggered count; labeling in
       // the bond loop would see a neighbour that had not been written yet.
       int found = 0;
       for (int i = lo; i < hi; ++i) {
-        const auto &shell = shells[static_cast<std::size_t>(i)];
-        const PlusCounts counts{shell.staggered, shell.eclipsed};
-        const auto label = counts.label(shell.four, [&](int limit) {
-          for (int j : shell.chosen) {
-            if (shells[static_cast<std::size_t>(j)].staggered > limit) {
-              return true;
-            }
-          }
-          return false;
+        const auto at = static_cast<std::size_t>(i);
+        const int *const ends = shells.atom.get() + 4 * at;
+        const auto label = Rule::label(shells.counts(i), crystal[at], [&](auto enough) {
+          return std::any_of(ends, ends + 4,
+                             [&](int j) { return enough(shells.counts(j).staggered); });
         });
-        yCloud.pts[static_cast<std::size_t>(i)].iceType = label;
+        yCloud.pts[at].iceType = label;
         found += label == molSys::atom_state_type::cubic;
       }
       cubic.fetch_add(found, std::memory_order_relaxed);
@@ -1748,14 +1812,33 @@ int publishedChillPlus(Frame &yCloud, const Rows &rows, bool keepBonds, std::siz
   return cubic.load(std::memory_order_relaxed);
 }
 
-// The labels alone.
-template <class Rows>
-int publishedChillPlus(Frame &yCloud, const Rows &rows, bool keepBonds, std::size_t step) {
-  struct NoSum {
-    void add(double, double, double) const {}
-    void finish() const {}
-  };
-  return publishedChillPlus(yCloud, rows, keepBonds, step, [](int, int) { return NoSum{}; });
+// The labels of one rule on the rows of a list. A call that finds no prepared
+// team places its own. Beside another busy process it stays on its thread for
+// up to 4096 atoms, which take that thread 0.1 to 0.3 ms: a stage that waits for
+// a worker on a busy core can take ten times as long.
+template <class Rule, class Rows> int labelRows(Frame &yCloud, const Rows &rows, bool keepBonds) {
+  const int n = yCloud.nop;
+  const auto atoms = static_cast<std::size_t>(n);
+  std::optional<seams::PinSession> placed;
+  bool team = seams::teamPrepared();
+  if (!team && useTeam(n, static_cast<int>(kLabelGrain) + 1) &&
+      (n > 4096 || seams::othersIdle())) {
+    placed.emplace();
+    seams::prepareCompute();
+    team = true;
+  }
+  const std::size_t step = team ? seams::team::evenChunk(atoms, kLabelGrain) : atoms;
+  return chillLabels<Rule>(yCloud, rows, keepBonds, step);
+}
+
+// The same for a list with a row for every atom. Without one there is no label.
+template <class Rule>
+int labelsFromCsr(Frame &yCloud, const std::vector<int> &offsets, const std::vector<int> &cols,
+                  bool keepBonds) {
+  const int n = yCloud.nop;
+  return n > 0 && static_cast<int>(offsets.size()) > n
+             ? labelRows<Rule>(yCloud, ListedRows{offsets, cols}, keepBonds)
+             : 0;
 }
 
 // Published CHILL+ on the cutoff shell of one type. listed false reads the
@@ -1767,30 +1850,23 @@ bool cutoffChillPlus(Frame &yCloud, double cutoff, int typeI, bool listed = true
   if (!(n > 0 && cutoff > 0.0 && (edges == 3 || edges >= 6) && gen::makeFracBox(yCloud).ok)) {
     return false;
   }
-  const seams::CallerOnly alone(seams::solo::chillCutoff({yCloud, {&typeI, 1}}));
+  const seams::solo::Atoms shell{yCloud, {&typeI, 1}};
+  const seams::CallerOnly alone(seams::solo::chillCutoff(shell));
   const seams::PinSession placed;
   seams::prepareCompute();
-  // A frame of one type needs no subset.
-  const bool uniform = std::all_of(yCloud.pts.begin(), yCloud.pts.end(),
-                                   [&](const auto &p) { return p.type == typeI; });
   std::vector<int> subset;
-  for (int i = 0; !uniform && i < n; ++i) {
-    if (yCloud.pts[static_cast<std::size_t>(i)].type == typeI) {
-      subset.push_back(i);
-    }
-  }
-  const std::vector<int> *which = uniform ? nullptr : &subset;
-  const std::size_t step = seams::team::evenChunk(static_cast<std::size_t>(n), 256);
+  const std::vector<int> *which = shell.subset(subset);
+  const std::size_t step = seams::team::evenChunk(static_cast<std::size_t>(n), kLabelGrain);
   std::vector<int> offsets, cols;
   if (listed && nneigh::orthoFullCsr(yCloud, which, cutoff, offsets, cols)) {
-    publishedChillPlus(yCloud, ListedRows{offsets, cols}, true, step);
+    chillLabels<PublishedPlus>(yCloud, ListedRows{offsets, cols}, true, step);
     return true;
   }
   if (edges >= 6) {
     return false;
   }
   const seams::exact::CellWalk walk(yCloud, which, cutoff);
-  publishedChillPlus(yCloud, WalkedRows{yCloud, walk, typeI}, true, step);
+  chillLabels<PublishedPlus>(yCloud, WalkedRows{yCloud, walk, typeI}, true, step);
   return true;
 }
 
@@ -1889,8 +1965,9 @@ bool chill::q4q6ChillPlus(
   OrderColumns order{{}, std::vector<double>(atoms * 18), std::vector<double>(atoms * 26), q4, q6};
   // An atom costs about five times as much as its label alone.
   constexpr std::size_t grain = 64;
-  publishedChillPlus(yCloud, ListedRows{offsets, cols}, true, seams::team::evenChunk(atoms, grain),
-                     [&](int i, int most) { return ShellOrders(order, i, most); });
+  chillLabels<PublishedPlus>(yCloud, ListedRows{offsets, cols}, true,
+                             seams::team::evenChunk(atoms, grain),
+                             [&](int i, int most) { return ShellOrders(order, i, most); });
   seams::team::forRange(atoms, grain, [&](std::size_t begin, std::size_t end, int) {
     for (std::size_t i = begin; i < end; ++i) {
       const auto average = [&](const std::vector<double> &qlm, int width, double scale) {
@@ -1958,232 +2035,34 @@ void chill::classifyBondsCsr(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<int> &offsets, const std::vector<int> &cols,
     const chill::BondClassifier &rule, bool isSlice) {
-  classifyBondsReal(yCloud, {}, rule, isSlice, &offsets, &cols);
+  if (yCloud.nop <= 0) {
+    return;
+  }
+  const BondPass pass(yCloud.nop);
+  storeBonds(yCloud, ListedRows{offsets, cols}, rule, isSlice, true, pass);
 }
 
 int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                             const std::vector<int> &offsets, const std::vector<int> &cols,
                             bool keepBonds) {
-  const int n = yCloud.nop;
-  if (n <= 0 || static_cast<int>(offsets.size()) < n + 1) {
-    return 0;
+  return labelsFromCsr<PublishedPlus>(yCloud, offsets, cols, keepBonds);
+}
+
+void chill::chillPlusFromRows(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                              const std::vector<std::vector<int>> &rows) {
+  if (yCloud.nop > 0) {
+    labelRows<PublishedPlus>(yCloud, IdRows(yCloud, rows, false), true);
   }
-  // This call places no team. In chunks of 2048 atoms a small frame stays on
-  // the calling thread, where no stage waits for a worker whose core is busy.
-  return publishedChillPlus(yCloud, ListedRows{offsets, cols}, keepBonds, 2048);
 }
 
 int chill::chillPlusOvitoFromCsr(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                                  const std::vector<int> &offsets, const std::vector<int> &cols) {
-  const int n = yCloud.nop;
-  if (n <= 0 || static_cast<int>(offsets.size()) < n + 1) {
-    return 0;
-  }
-  const BondDisplacement displacement(yCloud);
-  const L3Arithmetic arithmetic;
-  const chill::BondClassifier rule = chill::chillPlusRule();
-  // Reused across calls. Every slot a later loop reads is written below.
-  // Each calling thread has its own arrays, and its team reaches them
-  // through these references.
-  struct Scratch {
-    std::vector<double> q;
-    std::vector<double> qn;
-    std::vector<int> chosen;
-    std::vector<int> nkeep;
-  };
-  thread_local Scratch scratch;
-  auto &q = scratch.q;
-  auto &qn = scratch.qn;
-  auto &chosen = scratch.chosen;
-  auto &nkeep = scratch.nkeep;
-  q.resize(static_cast<std::size_t>(n) * kRealL3);
-  qn.resize(static_cast<std::size_t>(n));
-  chosen.resize(static_cast<std::size_t>(n) * 4);
-  nkeep.resize(static_cast<std::size_t>(n));
-  seams::RegionErrors errors;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (n >= 256)
-#endif
-  for (int i = 0; i < n; ++i) {
-    errors.run([&] {
-      const auto index = static_cast<std::size_t>(i);
-      const int a = offsets[index];
-      const int b = offsets[index + 1];
-      BondSites sites;
-      auto *candidates = sites.reserve(b - a);
-      const int nCand = BondSites::gather(yCloud, displacement, i, cols, a, b, candidates);
-      nkeep[static_cast<std::size_t>(i)] = nCand;
-      if (nCand == 0) {
-        return;
-      }
-      selectNearest(candidates, nCand, nCand);
-      if (nCand == 4) {
-        for (int s = 0; s < nCand; ++s) {
-          chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] = candidates[s].j;
-        }
-      }
-      double *dst = q.data() + static_cast<std::size_t>(i) * kRealL3;
-      qn[static_cast<std::size_t>(i)] = arithmetic.evaluate(candidates, nCand, dst);
-    });
-  }
-  errors.rethrow();
-  int cubic = 0;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for reduction(+ : cubic) schedule(static) if (n >= 256)
-#endif
-  for (int i = 0; i < n; ++i) {
-    const int keep = nkeep[static_cast<std::size_t>(i)];
-    auto &ice = yCloud.pts[static_cast<std::size_t>(i)].iceType;
-    if (keep != 4) {
-      ice = molSys::atom_state_type::water;
-      continue;
-    }
-    const double *qi = q.data() + static_cast<std::size_t>(i) * kRealL3;
-    const double ni = qn[static_cast<std::size_t>(i)];
-    PlusCounts counts;
-    for (int s = 0; s < 4; ++s) {
-      const int j = chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)];
-      const double *qj = q.data() + static_cast<std::size_t>(j) * kRealL3;
-      const double c_value =
-          correlationOf(arithmetic.dot(qi, qj), ni,
-                        qn[static_cast<std::size_t>(j)]);
-      counts.add(chill::classifyBond(c_value, rule, false));
-    }
-    ice = counts.withoutTest(true);
-    cubic += ice == molSys::atom_state_type::cubic;
-  }
-  return cubic;
+  return labelsFromCsr<OvitoPlus>(yCloud, offsets, cols, false);
 }
 
 int chill::chillFromCsr(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                         const std::vector<int> &offsets, const std::vector<int> &cols) {
-  const int n = yCloud.nop;
-  if (n <= 0 || static_cast<int>(offsets.size()) < n + 1) {
-    return 0;
-  }
-  const BondDisplacement displacement(yCloud);
-  const L3Arithmetic arithmetic;
-  const chill::BondClassifier rule = chill::chillRule();
-  const int keepMax = rule.coordinationNumber > 0 ? rule.coordinationNumber : 4;
-  std::vector<double> q(static_cast<std::size_t>(n) * kRealL3, 0.0);
-  std::vector<double> qn(static_cast<std::size_t>(n), 0.0);
-  std::vector<int> chosen(static_cast<std::size_t>(n) * static_cast<std::size_t>(keepMax), -1);
-  std::vector<int> nkeep(static_cast<std::size_t>(n), 0);
-  std::vector<std::int8_t> kind(
-      static_cast<std::size_t>(n) * static_cast<std::size_t>(keepMax), 0);
-  seams::RegionErrors errors;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (n >= 256)
-#endif
-  for (int i = 0; i < n; ++i) {
-    errors.run([&] {
-      const auto index = static_cast<std::size_t>(i);
-      const int a = offsets[index];
-      const int b = offsets[index + 1];
-      BondSites sites;
-      auto *candidates = sites.reserve(b - a);
-      const int nCand = BondSites::gather(yCloud, displacement, i, cols, a, b, candidates);
-      const int keep = std::min(keepMax, nCand);
-      if (keep == 0) {
-        return;
-      }
-      selectNearest(candidates, keep, nCand);
-      nkeep[static_cast<std::size_t>(i)] = keep;
-      for (int s = 0; s < keep; ++s) {
-        chosen[static_cast<std::size_t>(i) * static_cast<std::size_t>(keepMax) +
-               static_cast<std::size_t>(s)] = candidates[s].j;
-      }
-      double *dst = q.data() + static_cast<std::size_t>(i) * kRealL3;
-      qn[static_cast<std::size_t>(i)] = arithmetic.evaluate(candidates, keep, dst);
-    });
-  }
-  errors.rethrow();
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (n >= 256)
-#endif
-  for (int i = 0; i < n; ++i) {
-    const int keep = nkeep[static_cast<std::size_t>(i)];
-    const double *qi = q.data() + static_cast<std::size_t>(i) * kRealL3;
-    const double ni = qn[static_cast<std::size_t>(i)];
-    for (int s = 0; s < keep; ++s) {
-      const int j = chosen[static_cast<std::size_t>(i) * static_cast<std::size_t>(keepMax) +
-                           static_cast<std::size_t>(s)];
-      const double *qj = q.data() + static_cast<std::size_t>(j) * kRealL3;
-      const double c_value =
-          correlationOf(arithmetic.dot(qi, qj), ni,
-                        qn[static_cast<std::size_t>(j)]);
-      kind[static_cast<std::size_t>(i) * static_cast<std::size_t>(keepMax) +
-           static_cast<std::size_t>(s)] =
-          static_cast<std::int8_t>(chill::classifyBond(c_value, rule));
-    }
-  }
-  // Neighbour staggered counts are read after every atom's bonds exist.
-  // Original CHILL, not CHILL+: a neighbour counts when it has exactly two
-  // staggered bonds, and there is no clathrate class.
-  int cubic = 0;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for reduction(+ : cubic) schedule(static) if (n >= 256)
-#endif
-  for (int i = 0; i < n; ++i) {
-    const int keep = nkeep[static_cast<std::size_t>(i)];
-    int nstag = 0;
-    int neclip = 0;
-    for (int s = 0; s < keep; ++s) {
-      const auto classifier = static_cast<molSys::bond_type>(
-          kind[static_cast<std::size_t>(i) * static_cast<std::size_t>(keepMax) +
-               static_cast<std::size_t>(s)]);
-      if (classifier == molSys::bond_type::staggered) {
-        ++nstag;
-      } else if (classifier == molSys::bond_type::eclipsed) {
-        ++neclip;
-      }
-    }
-    auto staggeredOf = [&](int j) {
-      int count = 0;
-      const int jk = nkeep[static_cast<std::size_t>(j)];
-      for (int s = 0; s < jk; ++s) {
-        if (static_cast<molSys::bond_type>(
-                kind[static_cast<std::size_t>(j) * static_cast<std::size_t>(keepMax) +
-                     static_cast<std::size_t>(s)]) == molSys::bond_type::staggered) {
-          ++count;
-        }
-      }
-      return count;
-    };
-    bool inter = false;
-    if (keep == 4 && nstag == 2) {
-      for (int s = 0; s < 4; ++s) {
-        const int j = chosen[static_cast<std::size_t>(i) * static_cast<std::size_t>(keepMax) +
-                             static_cast<std::size_t>(s)];
-        if (j >= 0 && staggeredOf(j) > 2) {
-          inter = true;
-        }
-      }
-    }
-    if (keep == 4 && nstag == 3 && neclip == 0) {
-      for (int s = 0; s < 4; ++s) {
-        const int j = chosen[static_cast<std::size_t>(i) * static_cast<std::size_t>(keepMax) +
-                             static_cast<std::size_t>(s)];
-        if (j >= 0 && staggeredOf(j) == 2) {
-          inter = true;
-        }
-      }
-    }
-    auto &ice = yCloud.pts[static_cast<std::size_t>(i)].iceType;
-    if (keep != 4) {
-      ice = molSys::atom_state_type::water;
-    } else if (nstag >= 4) {
-      ice = molSys::atom_state_type::cubic;
-      ++cubic;
-    } else if (neclip == 1 && nstag == 3) {
-      ice = molSys::atom_state_type::hexagonal;
-    } else if (inter) {
-      ice = molSys::atom_state_type::interfacial;
-    } else {
-      ice = molSys::atom_state_type::water;
-    }
-  }
-  return cubic;
+  return labelsFromCsr<FirstChill>(yCloud, offsets, cols, false);
 }
 
 void
@@ -2202,75 +2081,6 @@ chill::getCorrelPlus(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
   chill::classifyBonds(yCloud, nList, rule, isSlice, closedBounds);
 }
 
-/**
- *  @details Function that classifies the #molSys::atom_state_type ice type of
- * each particle, according to the CHILL+ algorithm.
- *  @param[in,out] yCloud The output molSys::PointCloud
- *  @param[in] nList Row-ordered neighbour list by atom ID
- *  @param[in] path Path to the output directory to which ice types are written
- *   out to
- *  @param[in] firstFrame The first frame to be analyzed
- *  @param[in] isSlice This decides whether there is a slice or not
- *  @param[in] outputFileName Name of the output file, to which the ice types
- *   will be written out.
- *   The default file name is "chillPlus.txt"
- */
-namespace {
-void assignIceTypePlus(
-    molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-    const std::vector<std::vector<int>> &nList, bool isSlice, bool neighbourTest,
-    int &ih, int &ic, int &interIce, int &water, int &clath, int &interClath,
-    int &total) {
-  // The counters are references to the caller's locals. An OpenMP
-  // reduction of a reference privatizes the reference, and every thread
-  // still increments the same int. The sums are real locals.
-  int ihSum = 0;
-  int icSum = 0;
-  int waterSum = 0;
-  int interSum = 0;
-  int totalSum = 0;
-  int clathSum = 0;
-  int interClathSum = 0;
-
-  seams::RegionErrors errors;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (useTeam(yCloud.nop, kLabelTeamAtoms)) \
-    reduction(+ : ihSum, icSum, waterSum, interSum, totalSum, clathSum, interClathSum)
-#endif
-  for (int iatom = 0; iatom < yCloud.nop; iatom++) {
-    errors.run([&] {
-      auto &point = yCloud.pts[static_cast<std::size_t>(iatom)];
-      if (isSlice && !point.inSlice) {
-        return;
-      }
-      ++totalSum;
-      // The cutoff shell must contain four sites before the nearest-four cut.
-      const bool four = point.c_ij.size() == 4 && chill::cutoffShellCount(yCloud, nList, iatom) == 4;
-      const auto counts = bondCounts(point);
-      point.iceType = counts.label(four, [&](int) {
-        return !neighbourTest || chill::isInterfacial(yCloud, nList, iatom, counts.staggered,
-                                                      counts.eclipsed, true);
-      });
-      using Ice = molSys::atom_state_type;
-      ihSum += point.iceType == Ice::hexagonal;
-      icSum += point.iceType == Ice::cubic;
-      waterSum += point.iceType == Ice::water;
-      interSum += point.iceType == Ice::interfacial;
-      clathSum += point.iceType == Ice::clathrate;
-      interClathSum += point.iceType == Ice::interClathrate;
-    });
-  } // End of loop through every iatom
-  errors.rethrow();
-  ih = ihSum;
-  ic = icSum;
-  water = waterSum;
-  interIce = interSum;
-  total = totalSum;
-  clath = clathSum;
-  interClath = interClathSum;
-}
-} // namespace
-
 void
 chill::getIceTypePlusNoPrint(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
@@ -2283,9 +2093,7 @@ chill::getIceTypePlusNoPrint(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &nList, bool isSlice,
     bool neighbourTest) {
-  int ih, ic, interIce, water, clath, interClath, total;
-  assignIceTypePlus(yCloud, nList, isSlice, neighbourTest, ih, ic, interIce,
-                    water, clath, interClath, total);
+  labelChillPlus(yCloud, nList, isSlice, neighbourTest);
 }
 
 void chill::clearIceTypesExcept(
@@ -2303,6 +2111,19 @@ void chill::clearIceTypesExcept(
   }
 }
 
+/**
+ *  @details Function that classifies the #molSys::atom_state_type ice type of
+ * each particle, according to the CHILL+ algorithm.
+ *  @param[in,out] yCloud The output molSys::PointCloud
+ *  @param[in] nList Row-ordered neighbour list by atom ID
+ *  @param[in] path Path to the output directory to which ice types are written
+ *   out to
+ *  @param[in] firstFrame The first frame to be analyzed
+ *  @param[in] isSlice This decides whether there is a slice or not
+ *  @param[in] outputFileName Name of the output file, to which the ice types
+ *   will be written out.
+ *   The default file name is "chillPlus.txt"
+ */
 void
 chill::getIceTypePlus(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                       const std::vector<std::vector<int>> &nList, std::string path,
@@ -2316,23 +2137,8 @@ chill::getIceTypePlus(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                       const std::vector<std::vector<int>> &nList, std::string path,
                       int firstFrame, bool isSlice,
                       std::string outputFileName, bool neighbourTest) {
-  int ih, ic, interIce, water, clath, interClath, total;
-  assignIceTypePlus(yCloud, nList, isSlice, neighbourTest, ih, ic, interIce,
-                    water, clath, interClath, total);
-
-  seams::makeResultDirectory(path);
-  std::string outputDirName = path + "bop";
-  seams::makeResultDirectory(outputDirName);
-
-  seams::ResultFile outputFile;
-  outputFile.open(path + "bop/" + outputFileName, std::ios_base::app);
-  if (yCloud.currentFrame == firstFrame) {
-    outputFile << "Frame Ic Ih Interfacial Clath InterClath Water Total\n";
-  }
-  outputFile << yCloud.currentFrame << " " << ic << " " << ih << " "
-             << interIce << " " << clath << " " << interClath << " " << water
-             << " " << total << "\n";
-  outputFile.close();
+  writeCounts(yCloud, labelChillPlus(yCloud, nList, isSlice, neighbourTest), path, firstFrame,
+              outputFileName, true);
 }
 
 // TODO: Add code for slices!
@@ -2474,57 +2280,15 @@ void chill::reclassifyWater(
 int chill::printIceType(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, std::string path,
     int firstFrame, bool isSlice, std::string outputFileName) {
-  int ih, ic, interIce, water, unknown, clath, interClath,
-      total; // No. of particles of each type
-  ih = ic = water = unknown = interIce = total = 0;
-  clath = interClath = 0;
-
-  for (int iatom = 0; iatom < yCloud.nop; iatom++) {
-    // if(yCloud.pts[iatom].type != typeO){continue;}
-    // check for slice
-    if (isSlice) {
-      if (yCloud.pts[static_cast<std::size_t>(iatom)].inSlice == false) {
-        continue;
-      }
-    }
-    total++;
-    if (yCloud.pts[static_cast<std::size_t>(iatom)].iceType == molSys::atom_state_type::cubic) {
-      ic++;
-    } else if (yCloud.pts[static_cast<std::size_t>(iatom)].iceType == molSys::atom_state_type::hexagonal) {
-      ih++;
-    } else if (yCloud.pts[static_cast<std::size_t>(iatom)].iceType == molSys::atom_state_type::water) {
-      water++;
-    } else if (yCloud.pts[static_cast<std::size_t>(iatom)].iceType == molSys::atom_state_type::interfacial) {
-      interIce++;
-    } else if (yCloud.pts[static_cast<std::size_t>(iatom)].iceType == molSys::atom_state_type::clathrate) {
-      clath++;
-    } else if (yCloud.pts[static_cast<std::size_t>(iatom)].iceType == molSys::atom_state_type::interClathrate) {
-      interClath++;
-    } else {
-      unknown++;
+  LabelCounts counts;
+  for (int i = 0; i < yCloud.nop; ++i) {
+    const auto &point = yCloud.pts[static_cast<std::size_t>(i)];
+    if (!isSlice || point.inSlice) {
+      ++counts.of[static_cast<std::size_t>(point.iceType)];
+      ++counts.total;
     }
   }
-
-  // --------------------
-  // Create the directories if needed
-  seams::makeResultDirectory(path);
-  std::string outputDirName = path + "bop";
-  seams::makeResultDirectory(outputDirName);
-  // --------------------
-  // Print to file
-  seams::ResultFile outputFile;
-  outputFile.open(path + "bop/" + outputFileName, std::ios_base::app);
-  // --------------------
-  // Write out the comment line
-  if (yCloud.currentFrame == firstFrame) {
-    outputFile << "Frame Ic Ih Interfacial Clath InterClath Water Total\n";
-  }
-  // --------------------
-  outputFile << yCloud.currentFrame << " " << ic << " " << ih << " "
-             << interIce << " " << clath << " " << interClath << " " << water
-             << " " << total << "\n";
-  outputFile.close();
-
+  writeCounts(yCloud, counts, path, firstFrame, outputFileName, true);
   return 0;
 }
 
@@ -2616,15 +2380,7 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
                       const std::vector<std::vector<int>> &nList,
                       const BondClassifier &rule, BondOrder &order,
                       const std::vector<char> *which, bool fresh) {
-  const L3Arithmetic arithmetic;
-  std::optional<seams::PinSession> placed;
-  if (useTeam(yCloud.nop, arithmetic.teamAtoms())) {
-    placed.emplace();
-  }
-  seams::prepareCompute();
-  [[maybe_unused]] const seams::TeamWidth team(yCloud.nop);
   const int nop = yCloud.nop;
-  const bool wide = useTeam(nop, arithmetic.teamAtoms());
   const int keepMax = rule.coordinationNumber;
   order.keepMax = keepMax;
   const auto n = static_cast<std::size_t>(std::max(nop, 0));
@@ -2643,50 +2399,49 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
   if (nop <= 0) {
     return;
   }
-  // A rank stores only part of the frame, but IDs span the whole frame.
-  const BondRowsById byId(yCloud, 4000000, wide);
-  seams::RegionErrors errors;
+  const BondPass pass(nop);
 #ifdef SEAMS_HAS_OPENMP
   const double orderT0 = omp_get_wtime();
   const int orderThreads = omp_get_max_threads();
-#pragma omp parallel for schedule(static) if (wide)
 #endif
-  for (int iatom = 0; iatom < nop; iatom++) {
-    errors.run([&] {
-      const auto index = static_cast<std::size_t>(iatom);
-      const bool selected = !which || (index < which->size() && (*which)[index] != 0);
-      if (!selected && sized && !fresh) {
-        return;
+  // A rank stores only part of the frame, but IDs span the whole frame.
+  const IdRows rows(yCloud, nList, pass.wide, 4000000, which);
+  const gen::RowDisplacements displacements(yCloud);
+  const int most = fixedKeep ? keepMax : SortedBonds::whole;
+  seams::team::run({seams::team::chunksOf(n, pass.step)}, [&](std::size_t, std::size_t chunk, int) {
+    const int lo = static_cast<int>(chunk * pass.step);
+    const int hi = static_cast<int>(std::min(n, (chunk + 1) * pass.step));
+    thread_local SortedBonds bonds;
+    eachBlock(lo, hi, [&](int begin, int end) {
+      Shells::Order shells[SortedBonds::stride];
+      bonds.read(displacements, begin, end, rows(begin), false, most);
+      bonds.sum(pass.arithmetic, most, shells[0].row);
+      for (int i = begin; i < end; ++i) {
+        // A refresh replaces the entire selected row, including when the
+        // shell shrinks or disappears. A fresh pass also clears ghost rows.
+        if (!rows.selected(i) && sized && !fresh) {
+          continue;
+        }
+        const auto index = static_cast<std::size_t>(i);
+        const int a = i - begin;
+        const int keep = std::min(bonds.count(a), most);
+        order.nkeep[index] = keep;
+        int *chosen;
+        if (fixedKeep) {
+          chosen = order.chosen.data() + index * width;
+          std::fill(chosen + keep, chosen + width, -1);
+        } else {
+          order.rows[index].resize(static_cast<std::size_t>(keep));
+          chosen = order.rows[index].data();
+        }
+        for (int s = 0; s < keep; ++s) {
+          chosen[s] = bonds.atom(a, s);
+        }
+        std::copy_n(shells[a].row, kRealL3, order.q.data() + index * kRealL3);
+        order.norm[index] = shells[a].row[kRealL3];
       }
-      // A refresh replaces the entire selected row, including when the
-      // shell shrinks or disappears. A fresh pass also clears ghost rows.
-      BondSites sites;
-      BondSite *candidates = sites.local;
-      int nCand = 0;
-      if (selected && index < nList.size()) {
-        const auto &row = nList[index];
-        const int listed = BondSites::neighbours(row);
-        candidates = sites.reserve(listed);
-        nCand = byId.gather(iatom, row, listed, candidates, false);
-      }
-      const int keep = fixedKeep ? std::min(keepMax, nCand) : nCand;
-      selectNearest(candidates, keep, nCand);
-      order.nkeep[index] = keep;
-      int *chosen;
-      if (fixedKeep) {
-        chosen = order.chosen.data() + index * width;
-        std::fill(chosen + keep, chosen + width, -1);
-      } else {
-        order.rows[index].resize(static_cast<std::size_t>(keep));
-        chosen = order.rows[index].data();
-      }
-      for (int j = 0; j < keep; ++j) {
-        chosen[j] = candidates[j].j;
-      }
-      order.norm[index] = arithmetic.evaluate(candidates, keep, order.q.data() + index * kRealL3);
     });
-  }
-  errors.rethrow();
+  });
 #ifdef SEAMS_HAS_OPENMP
   if (const char *split = std::getenv("SEAMS_SPLIT")) {
     if (split[0] == '1') {

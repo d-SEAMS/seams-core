@@ -655,7 +655,7 @@ TEST_CASE("CHILL and CHILL+ labels and counts are the same at every width",
 }
 
 TEST_CASE("CHILL and CHILL+ bonds are the same on both sides of the size that starts a team",
-          "[thread_invariance]") {
+          "[thread_invariance][thread_invariance_bond_sizes]") {
   using seams::product::Mode;
   using seams::product::Reduction;
   struct Frame {
@@ -726,7 +726,7 @@ TEST_CASE("CHILL and CHILL+ bonds are the same on both sides of the size that st
 }
 
 TEST_CASE("k-nearest rows and q_l are the same on both sides of the size that starts a team",
-          "[thread_invariance]") {
+          "[thread_invariance][thread_invariance_order_sizes]") {
   using seams::product::Mode;
   using seams::product::Reduction;
   REQUIRE(kFixedWidth);

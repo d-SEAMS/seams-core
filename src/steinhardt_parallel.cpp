@@ -1298,15 +1298,10 @@ SteinhardtQl cutoffOrder(
   }
 
   std::vector<int> subset;
-  subset.reserve(static_cast<std::size_t>(yCloud.nop));
-  for (int i = 0; i < yCloud.nop; ++i) {
-    if (yCloud.pts[static_cast<std::size_t>(i)].type == typeI) {
-      subset.push_back(i);
-    }
-  }
   std::vector<int> offsets;
   std::vector<int> cols;
-  const bool have = nneigh::orthoFullCsr(yCloud, &subset, cutoff, offsets, cols);
+  const seams::solo::Atoms atoms{yCloud, {&typeI, 1}};
+  const bool have = nneigh::orthoFullCsr(yCloud, atoms.subset(subset), cutoff, offsets, cols);
   if (!have) {
     const auto rows = nneigh::neighListO(cutoff, yCloud, typeI);
     result = steinhardtQl(yCloud, rows, orderL);

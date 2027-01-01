@@ -4,7 +4,9 @@
 #ifndef SEAMS_DELTA_ROW_HPP_
 #define SEAMS_DELTA_ROW_HPP_
 
+#include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 #include <rgsafemath_lanes.hpp>
@@ -147,6 +149,12 @@ struct DeltaBlock {
   }
 };
 
+// Columns of bonds: the squared length, the atom at the far end and the
+// vector from it to the centre.
+struct BondColumns {
+  double *square, *atom, *x, *y, *z;
+};
+
 // The rows of consecutive atoms. offsets[0] opens the row of the first.
 struct CsrRows {
   const int *offsets, *cols;
@@ -166,7 +174,7 @@ public:
   DeltaBlock operator()(int begin, int end, CsrRows rows, std::vector<double> &work) const {
     const int first = rows.offsets[0];
     const auto count = static_cast<std::size_t>(rows.offsets[end - begin] - first);
-    const auto d = deltaWork(work, count);
+    const auto d = deltaWork(work, count + past);
     for (int i = begin; i < end; ++i) {
       const auto &p = cloud_.pts[static_cast<std::size_t>(i)];
       const int *row = rows.offsets + (i - begin);
@@ -181,7 +189,29 @@ public:
     return {first, d};
   }
 
+  // The same bonds with the atoms at their far ends, for lanes that read a row
+  // in whole packs. Each column has `past` zeros after its last bond. A column
+  // of the list that names no atom ends at no number.
+  BondColumns columns(int begin, int end, CsrRows rows, std::vector<double> &work) const {
+    const DeltaBlock bonds = (*this)(begin, end, rows, work);
+    const int count = rows.offsets[end - begin] - bonds.first;
+    // After the wrap nothing reads the gaps along x.
+    double *const atom = bonds.d.x;
+    for (int k = 0; k < count; ++k) {
+      const int j = rows.cols[bonds.first + k];
+      atom[k] = j >= 0 && j < cloud_.nop ? static_cast<double>(j)
+                                         : std::numeric_limits<double>::quiet_NaN();
+    }
+    for (double *column : {bonds.d.r, atom, bonds.d.dx, bonds.d.dy, bonds.d.dz}) {
+      std::fill_n(column + count, past, 0.0);
+    }
+    return {bonds.d.r, atom, bonds.d.dx, bonds.d.dy, bonds.d.dz};
+  }
+
 private:
+  // The widest lanes.
+  static constexpr std::size_t past = 8;
+
   const Cloud &cloud_;
   DeltaRow wraps_;
 };

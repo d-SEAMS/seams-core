@@ -274,11 +274,7 @@ seams::FairWidth use_threads(bool small = false) {
   return seams::FairWidth(true, small);
 }
 
-// The atoms of a call for one type, which has to outlive the answer. Zero or
-// less names every atom.
-seams::solo::Atoms atoms_of(const Cloud &cloud, const int &type) {
-  return {cloud, {&type, type > 0 ? 1U : 0U}};
-}
+using seams::solo::ofType;
 
 bool finite_box(const double *box9) {
   for (int i = 0; i < 9; ++i) {
@@ -416,6 +412,19 @@ std::vector<std::vector<int>> bond_rows(const Cloud &cloud, double cutoff, int t
     throw std::invalid_argument("graph is cutoff or mutual");
   }
   return nneigh::neighListO(cutoff, cloud, typ);
+}
+
+// The same graph as a list of cloud indices: the cutoff shell of some atoms of
+// a frame, or the four nearest of atoms of one type that name each other.
+bool bond_list(const Cloud &cloud, const seams::solo::Atoms &atoms, double cutoff, int typ,
+               int graph, std::vector<int> &offsets, std::vector<int> &cols) {
+  if (graph == SEAMS_GRAPH_CUTOFF) {
+    std::vector<int> subset;
+    return nneigh::orthoFullCsr(cloud, atoms.subset(subset), cutoff, offsets, cols, false);
+  }
+  nneigh::kNearestCsr(cloud, chill::chillPlusNeighbours, cutoff + chill::chillPlusMutualPadding,
+                      typ, true, offsets, cols, false);
+  return static_cast<int>(offsets.size()) == cloud.nop + 1;
 }
 
 struct hbond_edge_internal {
@@ -1603,7 +1612,7 @@ seams_status seams_neighbours_build(seams_system *sys, double cutoff, int type,
     return fail(SEAMS_ERR_ARG, "graph is cutoff or mutual");
   }
   try {
-    const auto atoms = atoms_of(sys->cloud, type);
+    const auto atoms = ofType(sys->cloud, type);
     const auto fair =
         use_threads(graph == SEAMS_GRAPH_CUTOFF
                         ? seams::solo::cutoffCsr(atoms)
@@ -1614,29 +1623,9 @@ seams_status seams_neighbours_build(seams_system *sys, double cutoff, int type,
       // duplicated every point, including its bond vectors, and that copy
       // was slower than the search.
       const Cloud &work = sys->cloud;
-      const std::vector<int> *sub = nullptr;
-      std::vector<int> subset;
-      if (type > 0) {
-        typ = type;
-        bool uniform = work.nop > 0;
-        for (int i = 0; i < work.nop && uniform; ++i) {
-          if (work.pts[static_cast<std::size_t>(i)].type != typ) {
-            uniform = false;
-          }
-        }
-        if (!uniform) {
-          subset.reserve(static_cast<std::size_t>(work.nop));
-          for (int i = 0; i < work.nop; ++i) {
-            if (work.pts[static_cast<std::size_t>(i)].type == typ) {
-              subset.push_back(i);
-            }
-          }
-          sub = &subset;
-        }
-      }
       auto direct = std::make_unique<seams_neighbours>();
       direct->n = work.nop;
-      if (nneigh::orthoFullCsr(work, sub, cutoff, direct->offsets, direct->cols, false)) {
+      if (bond_list(work, atoms, cutoff, typ, graph, direct->offsets, direct->cols)) {
         *out = static_cast<seams_neighbours *>(track(direct.release()));
         return SEAMS_OK;
       }
@@ -1777,7 +1766,7 @@ seams_status seams_chill_plus(seams_system *sys, double cutoff, int type, int gr
     return fail(SEAMS_ERR_ARG, "rule is published or ovito");
   }
   try {
-    const auto atoms = atoms_of(sys->cloud, type);
+    const auto atoms = ofType(sys->cloud, type);
     const auto fair =
         use_threads(graph == SEAMS_GRAPH_CUTOFF
                         ? seams::solo::chillCutoff(atoms)
@@ -1790,61 +1779,15 @@ seams_status seams_chill_plus(seams_system *sys, double cutoff, int type, int gr
       // caller reads the label buffer. Skipping the frame copy keeps the
       // same iceType values the copied frame used to carry out.
       Cloud &work = sys->cloud;
-      if (type > 0) {
-        typ = type;
-      }
-      std::vector<int> subset;
-      const std::vector<int> *sub = nullptr;
-      if (graph == SEAMS_GRAPH_CUTOFF && type > 0) {
-        bool uniform = work.nop > 0;
-        for (int i = 0; i < work.nop && uniform; ++i) {
-          if (work.pts[static_cast<std::size_t>(i)].type != typ) {
-            uniform = false;
-          }
-        }
-        if (!uniform) {
-          subset.reserve(static_cast<std::size_t>(work.nop));
-          for (int i = 0; i < work.nop; ++i) {
-            if (work.pts[static_cast<std::size_t>(i)].type == typ) {
-              subset.push_back(i);
-            }
-          }
-          sub = &subset;
-        }
-      }
       std::vector<int> offsets;
       std::vector<int> cols;
-      bool listed = false;
-      if (graph == SEAMS_GRAPH_MUTUAL) {
-        nneigh::kNearestCsr(work, chill::chillPlusNeighbours,
-                                      cutoff + chill::chillPlusMutualPadding, typ, true, offsets, cols, false);
-        listed = static_cast<int>(offsets.size()) == work.nop + 1;
-      } else {
-        listed = nneigh::orthoFullCsr(work, sub, cutoff, offsets, cols, false);
-      }
-      if (listed) {
+      if (bond_list(work, atoms, cutoff, typ, graph, offsets, cols)) {
         if (rule == SEAMS_CHILL_OVITO) {
           chill::chillPlusOvitoFromCsr(work, offsets, cols);
         } else {
           chill::chillPlusFromCsr(work, offsets, cols, false);
         }
-        const int n = work.nop;
-        int counts[9] = {};
-        for (int i = 0; i < n; ++i) {
-          const auto &point = work.pts[static_cast<std::size_t>(i)];
-          int label = static_cast<int>(point.iceType);
-          if (type > 0 && point.type != type) {
-            label = SEAMS_LABEL_UNCLASSIFIED;
-          }
-          if (label < 0 || label > 8) {
-            label = SEAMS_LABEL_UNCLASSIFIED;
-          }
-          labels[i] = label;
-          counts[label] += 1;
-        }
-        if (counts9 != nullptr) {
-          std::memcpy(counts9, counts, sizeof(counts));
-        }
+        write_ice_labels(work, type, labels, counts9);
         return SEAMS_OK;
       }
     }
@@ -1882,7 +1825,7 @@ seams_status seams_q4q6(seams_system *sys, double cutoff, int type, double *q4,
   }
   try {
     const auto fair = use_threads(
-        seams::solo::orderCutoff(atoms_of(sys->cloud, type), cutoff, 6, true));
+        seams::solo::orderCutoff(ofType(sys->cloud, type), cutoff, 6, true));
     int typ = 1;
     Cloud owned;
     const Cloud &work = unified_view(sys->cloud, type, typ, owned);
@@ -2066,7 +2009,7 @@ seams_status seams_rings_find(seams_system *sys, double cutoff, int type, int gr
     return fail(SEAMS_ERR_RANGE, "cutoff must be positive");
   }
   try {
-    const auto atoms = atoms_of(sys->cloud, type);
+    const auto atoms = ofType(sys->cloud, type);
     const auto fair =
         use_threads(graph == SEAMS_GRAPH_CUTOFF
                         ? seams::solo::ringCutoff(atoms, cutoff)
@@ -2079,20 +2022,7 @@ seams_status seams_rings_find(seams_system *sys, double cutoff, int type, int gr
     std::vector<int> cols;
     bool listed = false;
     if (graph == SEAMS_GRAPH_CUTOFF) {
-      std::vector<int> subset;
-      const std::vector<int> *sub = nullptr;
-      if (type > 0) {
-        subset.reserve(static_cast<std::size_t>(work.nop));
-        for (int i = 0; i < work.nop; ++i) {
-          if (work.pts[static_cast<std::size_t>(i)].type == typ) {
-            subset.push_back(i);
-          }
-        }
-        sub = &subset;
-      }
-      if (nneigh::orthoFullCsr(work, sub, cutoff, offsets, cols, false)) {
-        listed = true;
-      }
+      listed = bond_list(work, atoms, cutoff, typ, graph, offsets, cols);
     }
     if (!listed) {
       auto rows = bond_rows(work, cutoff, typ, graph);
@@ -2760,7 +2690,7 @@ seams_status seams_chill(seams_system *sys, double cutoff, int type, int graph, 
     return fail(SEAMS_ERR_ARG, "rule is published or ovito");
   }
   try {
-    const auto atoms = atoms_of(sys->cloud, type);
+    const auto atoms = ofType(sys->cloud, type);
     const auto fair =
         use_threads(graph == SEAMS_GRAPH_CUTOFF
                         ? seams::solo::chillCutoff(atoms)
@@ -2772,39 +2702,9 @@ seams_status seams_chill(seams_system *sys, double cutoff, int type, int graph, 
       // Correlations stay in a flat table. The per-atom bond vectors are
       // not built. iceType is written on the frame the caller already holds.
       Cloud &work = sys->cloud;
-      if (type > 0) {
-        typ = type;
-      }
       std::vector<int> offsets;
       std::vector<int> cols;
-      bool listed = false;
-      if (graph == SEAMS_GRAPH_CUTOFF) {
-        const std::vector<int> *sub = nullptr;
-        std::vector<int> subset;
-        if (type > 0) {
-          bool uniform = work.nop > 0;
-          for (int i = 0; i < work.nop && uniform; ++i) {
-            if (work.pts[static_cast<std::size_t>(i)].type != typ) {
-              uniform = false;
-            }
-          }
-          if (!uniform) {
-            subset.reserve(static_cast<std::size_t>(work.nop));
-            for (int i = 0; i < work.nop; ++i) {
-              if (work.pts[static_cast<std::size_t>(i)].type == typ) {
-                subset.push_back(i);
-              }
-            }
-            sub = &subset;
-          }
-        }
-        listed = nneigh::orthoFullCsr(work, sub, cutoff, offsets, cols, false);
-      } else {
-        nneigh::kNearestCsr(work, chill::chillPlusNeighbours,
-                                      cutoff + chill::chillPlusMutualPadding, typ, true, offsets, cols, false);
-        listed = static_cast<int>(offsets.size()) == work.nop + 1;
-      }
-      if (listed) {
+      if (bond_list(work, atoms, cutoff, typ, graph, offsets, cols)) {
         chill::chillFromCsr(work, offsets, cols);
         write_ice_labels(work, type, labels, counts9);
         return SEAMS_OK;
@@ -2882,7 +2782,7 @@ seams_status seams_ql(seams_system *sys, double cutoff, int type, int order_l, i
     return fail(SEAMS_ERR_RANGE, "qlbar buffer is short");
   }
   try {
-    const auto atoms = atoms_of(sys->cloud, type);
+    const auto atoms = ofType(sys->cloud, type);
     const auto fair = use_threads(
         graph == SEAMS_GRAPH_CUTOFF
             ? seams::solo::orderCutoff(atoms, cutoff, order_l, qlbar == nullptr)
@@ -2949,7 +2849,7 @@ seams_status seams_q6bar(seams_system *sys, double cutoff, int type, double ice_
   }
   try {
     const auto fair = use_threads(
-        seams::solo::orderCutoff(atoms_of(sys->cloud, type), cutoff, 6, false));
+        seams::solo::orderCutoff(ofType(sys->cloud, type), cutoff, 6, false));
     int typ = 1;
     Cloud owned;
     const Cloud &work = unified_view(sys->cloud, type, typ, owned);
@@ -3607,7 +3507,7 @@ seams_status seams_neighbours_knn(seams_system *sys, int k, double cutoff, int t
     // otherwise start every worker there. A small frame leaves the pool
     // alone.
     set_threads();
-    const seams::CallerOnly alone(seams::solo::nearest(atoms_of(sys->cloud, type), k));
+    const seams::CallerOnly alone(seams::solo::nearest(ofType(sys->cloud, type), k));
     const seams::PinSession placed(false);
     int typ = 1;
     Cloud owned;
@@ -4749,21 +4649,10 @@ seams_status seams_monolayer(seams_system *sys, double cutoff, int type, int max
     // Only the sizes are reported, so the census counts the rings of the
     // cutoff graph without building them, as seams_rings_find reads the
     // same graph.
-    std::vector<int> subset;
-    const std::vector<int> *sub = nullptr;
-    if (type > 0) {
-      subset.reserve(static_cast<std::size_t>(work.nop));
-      for (int i = 0; i < work.nop; ++i) {
-        if (work.pts[static_cast<std::size_t>(i)].type == typ) {
-          subset.push_back(i);
-        }
-      }
-      sub = &subset;
-    }
     std::vector<int> offsets;
     std::vector<int> cols;
     if (counts_len <= static_cast<std::size_t>(std::numeric_limits<int>::max()) &&
-        nneigh::orthoFullCsr(work, sub, cutoff, offsets, cols, false)) {
+        bond_list(work, ofType(work, type), cutoff, typ, SEAMS_GRAPH_CUTOFF, offsets, cols)) {
       primitive::ringSizeCounts(offsets, cols, max_depth, counts, static_cast<int>(counts_len));
       (void)sheet_area;
       return SEAMS_OK;
@@ -4810,20 +4699,9 @@ seams_status seams_coverage(seams_system *sys, double cutoff, int type, int max_
   try {
     const auto fair = use_threads();
     const Cloud &work = sys->cloud;
-    std::vector<int> subset;
-    const std::vector<int> *sub = nullptr;
-    if (type > 0) {
-      subset.reserve(static_cast<std::size_t>(std::max(work.nop, 0)));
-      for (int i = 0; i < work.nop; ++i) {
-        if (work.pts[static_cast<std::size_t>(i)].type == type) {
-          subset.push_back(i);
-        }
-      }
-      sub = &subset;
-    }
     std::vector<int> offsets;
     std::vector<int> cols;
-    if (!nneigh::orthoFullCsr(work, sub, cutoff, offsets, cols, false)) {
+    if (!bond_list(work, ofType(work, type), cutoff, type, SEAMS_GRAPH_CUTOFF, offsets, cols)) {
       // The cutoff and the subset are good, so it is the cell or the length
       // of the list.
       if (!gen::makeFracBox(work).ok) {

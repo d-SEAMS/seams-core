@@ -1123,16 +1123,7 @@ int seams_frame_chill_rings(seams_frame *frame, double cutoff, int type,
     const std::vector<int> *cols = &fresh_cols;
     if (which == "cutoff") {
       std::vector<int> subset;
-      const std::vector<int> *sub = nullptr;
-      if (typ > 0) {
-        subset.reserve(static_cast<std::size_t>(frame->cloud.nop));
-        for (int i = 0; i < frame->cloud.nop; ++i) {
-          if (frame->cloud.pts[static_cast<std::size_t>(i)].type == typ) {
-            subset.push_back(i);
-          }
-        }
-        sub = &subset;
-      }
+      const auto *sub = seams::solo::ofType(frame->cloud, typ).subset(subset);
       if (skin > 0.0) {
         auto &kept = frame->skin_list;
         if (!kept || kept->cutoff != cutoff || kept->skin != skin) {
@@ -1269,16 +1260,7 @@ int seams_frame_rings(seams_frame *frame, double cutoff, int type,
     }
     if (which == "cutoff") {
       std::vector<int> subset;
-      const std::vector<int> *sub = nullptr;
-      if (typ > 0) {
-        subset.reserve(static_cast<std::size_t>(frame->cloud.nop));
-        for (int i = 0; i < frame->cloud.nop; ++i) {
-          if (frame->cloud.pts[static_cast<std::size_t>(i)].type == typ) {
-            subset.push_back(i);
-          }
-        }
-        sub = &subset;
-      }
+      const auto *sub = seams::solo::ofType(frame->cloud, typ).subset(subset);
       std::vector<int> offsets;
       std::vector<int> cols;
       if (nneigh::orthoFullCsr(frame->cloud, sub, cutoff, offsets, cols, false)) {
@@ -1421,22 +1403,8 @@ void chordless_graph(const Cloud &cloud, double cutoff, int type,
                      std::vector<int> &cols) {
   if (graph == "cutoff") {
     std::vector<int> subset;
-    const std::vector<int> *sub = nullptr;
-    if (type > 0) {
-      bool uniform = cloud.nop > 0;
-      for (int i = 0; i < cloud.nop && uniform; ++i) {
-        uniform = cloud.pts[static_cast<std::size_t>(i)].type == type;
-      }
-      if (!uniform) {
-        for (int i = 0; i < cloud.nop; ++i) {
-          if (cloud.pts[static_cast<std::size_t>(i)].type == type) {
-            subset.push_back(i);
-          }
-        }
-        sub = &subset;
-      }
-    }
-    if (nneigh::orthoFullCsr(cloud, sub, cutoff, offsets, cols, false)) {
+    if (nneigh::orthoFullCsr(cloud, seams::solo::ofType(cloud, type).subset(subset), cutoff,
+                             offsets, cols, false)) {
       return;
     }
   }
@@ -2619,16 +2587,10 @@ int seams_frame_monolayer(seams_frame *frame, double cutoff, int type,
   try {
     const int typ = resolve_type(frame->cloud, type);
     std::vector<int> subset;
-    subset.reserve(static_cast<std::size_t>(std::max(frame->cloud.nop, 0)));
-    for (int i = 0; i < frame->cloud.nop; ++i) {
-      if (frame->cloud.pts[static_cast<std::size_t>(i)].type == typ) {
-        subset.push_back(i);
-      }
-    }
     std::vector<int> offsets;
     std::vector<int> cols;
-    const std::vector<int> *sub =
-        static_cast<int>(subset.size()) == frame->cloud.nop ? nullptr : &subset;
+    const seams::solo::Atoms atoms{frame->cloud, {&typ, 1}};
+    const std::vector<int> *sub = atoms.subset(subset);
     // Depth 3 to 6 is the streamed coverage. The areas are summed while
     // the rings are counted, and the ring vectors are built only when the
     // caller asked for the data file and the census still fits.

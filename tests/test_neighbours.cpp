@@ -9,6 +9,7 @@
 #include <generic.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <team_sizes.hpp>
 #include <seams_input.hpp>
 
 #include <algorithm>
@@ -2354,4 +2355,47 @@ TEST_CASE("linkcell k-nearest nominations match the brute-force minimum image",
 #ifdef SEAMS_HAS_OPENMP
   omp_set_num_threads(saved);
 #endif
+}
+
+TEST_CASE("a list takes a subset only for a frame with other atoms", "[neighbours]") {
+  using seams::solo::ofType;
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  cloud.box = std::vector<double>{12.0, 12.0, 12.0};
+  cloud.boxLow = std::vector<double>{0.0, 0.0, 0.0};
+  cloud.nop = 27;
+  for (int i = 0; i < cloud.nop; ++i) {
+    auto &p = cloud.pts.emplace_back();
+    p.atomID = i + 1;
+    p.type = 1;
+    p.x = 4.0 * (i % 3);
+    p.y = 4.0 * (i / 3 % 3);
+    p.z = 4.0 * (i / 9);
+    cloud.idIndexMap[p.atomID] = i;
+  }
+  const int one = 1;
+  const int other = 2;
+  const int every = 0;
+  std::vector<int> found{7};
+  CHECK(ofType(cloud, one).subset(found) == nullptr);
+  CHECK(ofType(cloud, every).subset(found) == nullptr);
+  REQUIRE(ofType(cloud, other).subset(found) == &found);
+  CHECK(found.empty());
+
+  // The list of a whole frame has the same rows with and without a subset.
+  std::vector<int> all(27);
+  std::iota(all.begin(), all.end(), 0);
+  std::vector<int> offsets, cols, fullOffsets, fullCols;
+  REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, 4.5, offsets, cols));
+  REQUIRE(nneigh::orthoFullCsr(cloud, &all, 4.5, fullOffsets, fullCols));
+  CHECK(offsets.back() == 6 * 27);
+  CHECK(offsets == fullOffsets);
+  CHECK(cols == fullCols);
+
+  cloud.pts[4].type = 2;
+  cloud.pts[9].type = 2;
+  REQUIRE(ofType(cloud, other).subset(found) == &found);
+  CHECK(found == std::vector<int>{4, 9});
+  REQUIRE(ofType(cloud, one).subset(found) == &found);
+  CHECK(found.size() == 25);
+  CHECK(ofType(cloud, every).subset(found) == nullptr);
 }

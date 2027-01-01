@@ -220,6 +220,10 @@ int loadWidth(int base);
 // by the same look as loadWidth. False where the load cannot be read.
 bool othersHoldHalf();
 
+// Whether no other process keeps one of the caller's cpus busy, by that look.
+// True where the load cannot be read.
+bool othersIdle();
+
 // Keeps a call on the calling thread while `small` holds: the OpenMP width
 // is one until the scope ends, so no PinSession, FairWidth or region inside
 // it starts, places or wakes a team, and poolFor gives linkcell's search one
@@ -463,6 +467,10 @@ struct FairState {
 // nested across the two narrowed the team twice.
 FairState &fairState();
 int &fairDepth();
+
+// Whether a FairWidth or a PinSession of this thread has prepared the team for
+// the regions that follow.
+inline bool teamPrepared() { return fairDepth() > 0 || placementHeld(); }
 
 inline bool fairEnabled() {
   static const bool on = [] {
