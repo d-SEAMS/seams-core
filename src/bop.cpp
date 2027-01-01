@@ -150,13 +150,19 @@ void sortNearest(Near *best, int keep) {
   }
 }
 
-// A water shell usually fits in four slots. Sorting that short row in
-// place avoids constructing a heap for every atom. Longer rows still
-// require only their nearest prefix.
+// A published shell discards the tail. Insert only sites that enter the
+// nearest four. A whole shell needs all its distances in ascending order.
 template <typename Near>
 void selectNearest(Near *items, int keep, int count) {
   if (count <= 4) {
     sortNearest(items, count);
+  } else if (keep == 4) {
+    sortNearest(items, 4);
+    for (int i = 4; i < count; ++i) {
+      if (items[i] < items[3]) {
+        insertNearest(items, 3, items[i]);
+      }
+    }
   } else if (count == keep) {
     std::sort(items, items + count);
   } else {
@@ -560,6 +566,9 @@ public:
       z[n] = p.z;
       ++n;
     }
+    if (n == 0) {
+      return 0;
+    }
     const Xyz &p = xyz_[static_cast<std::size_t>(i)];
     displacements_(p.x, p.y, p.z, x, y, z, static_cast<std::size_t>(n), dx, dy, dz, d2);
     for (int k = 0; k < n; ++k) {
@@ -720,12 +729,8 @@ nearestNeighbourIndices(const molSys::PointCloud<molSys::Point<double>, double> 
                           ? std::min(static_cast<size_t>(coordination),
                                      candidates.size())
                           : candidates.size();
-  if (candidates.size() <= 4) {
-    sortNearest(candidates.data(), static_cast<int>(candidates.size()));
-  } else {
-    std::partial_sort(candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(keep),
-                      candidates.end());
-  }
+  selectNearest(candidates.data(), seams::checkedCast<int>(keep),
+                seams::checkedCast<int>(candidates.size()));
 
   std::vector<int> nearest;
   nearest.reserve(keep);
@@ -1224,20 +1229,14 @@ static bool classifyBondsReal(
       if (keep == 0) {
         return;
       }
+      selectNearest(candidates, Compare ? nCand : keep, nCand);
       if constexpr (Compare) {
         labels[iatom].shell = indexed ? nCand : chill::cutoffShellCount(yCloud, nList, iatom);
-        if (nCand > 4) {
-          std::sort(candidates, candidates + nCand);
-        } else {
-          sortNearest(candidates, nCand);
-        }
         if (indexed && !(candidates[0].d2 > 0.0)) {
           // The two CSR rules differ on whether a coincident site counts.
           coincident.store(true, std::memory_order_relaxed);
           return;
         }
-      } else {
-        selectNearest(candidates, keep, nCand);
       }
       nkeep[static_cast<std::size_t>(iatom)] = Compare ? nCand : keep;
       for (int j = 0; j < keep; ++j) {
@@ -2360,11 +2359,7 @@ int chill::chillPlusOvitoFromCsr(molSys::PointCloud<molSys::Point<double>, doubl
       if (nCand == 0) {
         return;
       }
-      if (nCand <= 4) {
-        sortNearest(candidates, nCand);
-      } else {
-        std::sort(candidates, candidates + nCand);
-      }
+      selectNearest(candidates, nCand, nCand);
       if (nCand == 4) {
         for (int s = 0; s < nCand; ++s) {
           chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] = candidates[s].j;
