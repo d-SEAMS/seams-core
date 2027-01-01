@@ -2002,21 +2002,11 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
           continue;
         }
         const bool tightBonds = bMax <= bMin * (bondRatio * bondRatio);
-        double sMin = 1e300;
-        double sMax = 0.0;
-        for (int s = 0; s < 12; s++) {
-          const double r2s = seams::vec3::squared(fx[s], fy[s], fz[s]);
-          if (r2s < sMin) {
-            sMin = r2s;
-          }
-          if (r2s > sMax) {
-            sMax = r2s;
-          }
-        }
         // -3: worth a fit, but only once a crystal neighbour is known.
         // The neighbour test, not a quenched-crystal q, keeps bulk liquid
         // out of Kabsch. Thermal ice sits below 0.95.
-        if (qNow >= thermalQ && tightBonds && sMax <= sMin * (1.6 * 1.6)) {
+        // The radius ratio is already at most 1.45 here.
+        if (qNow >= thermalQ && tightBonds) {
           kind[i] = -3;
           continue;
         }

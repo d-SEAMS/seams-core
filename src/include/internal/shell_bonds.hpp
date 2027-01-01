@@ -19,14 +19,13 @@ inline int closePacked(unsigned common, Row row) {
   }
   int bonds = 0;
   unsigned touched = 0;
-  while (common != 0) {
+  // The fourth site has no remaining partner.
+  for (int i = 0; i < 3; ++i) {
     const int a = std::countr_zero(common);
     common &= common - 1;
     const unsigned partners = row(a) & common;
-    if (partners != 0) {
-      bonds += std::popcount(partners);
-      touched |= partners | (1u << a);
-    }
+    bonds += std::popcount(partners);
+    touched |= partners | (static_cast<unsigned>(partners != 0) << a);
   }
   if (bonds != 2) {
     return 0;

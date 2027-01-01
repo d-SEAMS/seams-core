@@ -15,12 +15,14 @@
 #include <interface_order.hpp>
 #include <ozaki.hpp>
 #include <seams_input.hpp>
+#include <shell_bonds.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -31,6 +33,34 @@
 #include <utility>
 
 using Catch::Approx;
+
+TEST_CASE("four common neighbours admit exactly three disjoint bond pairs", "[iface]") {
+  // All 64 labelled graphs, with bits outside the common set in every row.
+  constexpr unsigned site[] = {1u << 1, 1u << 4, 1u << 7, 1u << 11};
+  constexpr unsigned common = site[0] | site[1] | site[2] | site[3];
+  for (unsigned graph = 0; graph < 64; ++graph) {
+    unsigned rows[12] = {};
+    int degree[4] = {};
+    unsigned edge = 1;
+    int bonds = 0;
+    for (int i = 0; i < 4; ++i) {
+      for (int j = i + 1; j < 4; ++j, edge <<= 1) {
+        if (graph & edge) {
+          rows[std::countr_zero(site[i])] |= site[j];
+          rows[std::countr_zero(site[j])] |= site[i];
+          ++degree[i];
+          ++degree[j];
+          ++bonds;
+        }
+      }
+    }
+    const auto row = [&](int i) { return rows[i] | ~common; };
+    const bool disjoint = *std::max_element(degree, degree + 4) == 1;
+    const int expected = bonds == 2 ? (disjoint ? 421 : 422) : 0;
+    CAPTURE(graph);
+    REQUIRE(seams::cna::closePacked(common, row) == expected);
+  }
+}
 
 TEST_CASE("a Gaussian-smoothed step has the normal-cdf width", "[iface]") {
   REQUIRE(iface::gaussianStepWidth(2.4) == Approx(2.0 * 1.2815515655446004 * 2.4));
