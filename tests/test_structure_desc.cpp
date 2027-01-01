@@ -4,6 +4,7 @@
 
 #include "crystal_lattice.hpp"
 
+#include <Eigen/Geometry>
 #include <bop.hpp>
 #include <generic.hpp>
 #include <ira_sofi.hpp>
@@ -117,6 +118,49 @@ TEST_CASE("IRA/Horn templates assign FCC, HCP and BCC lattices",
   } else {
     REQUIRE(hcpClose > hcpCloud.nop / 2);
   }
+}
+
+TEST_CASE("Crystal shells keep their names under arbitrary rotations and row orders",
+          "[structure_desc]") {
+  using Kind = chill::CrystalKind;
+  const auto check = [](const Cloud &cell, double cutoff, int count, Kind kind) {
+    const auto row = nneigh::neighListO(cutoff, cell, 1).front();
+    REQUIRE(row.size() == static_cast<std::size_t>(count + 1));
+    const auto box = gen::makeFracBox(cell);
+    const auto &origin = cell.pts.front();
+    auto shell = lattice({{0, 0, 0}}, 1, 32.0);
+    std::vector<Eigen::Vector3d> bonds;
+    for (std::size_t i = 1; i < row.size(); ++i) {
+      const int id = row[i];
+      const auto &p = cell.pts[static_cast<std::size_t>(cell.idIndexMap.at(id))];
+      const auto d = gen::exactDelta(box, p.x, p.y, p.z, origin.x, origin.y, origin.z);
+      bonds.emplace_back(d[0], d[1], d[2]);
+      shell.idIndexMap[id] = shell.nop++;
+      shell.pts.push_back(p);
+    }
+    std::vector<std::vector<int>> rows(row.size());
+    rows[0] = row;
+    for (int trial = 1; trial <= 64; ++trial) {
+      CAPTURE(trial, count, cutoff);
+      const Eigen::Vector3d axis(trial % 7 - 3, trial % 5 - 2, 1);
+      const Eigen::AngleAxisd turn(0.27 * trial, axis.normalized());
+      for (std::size_t i = 0; i < bonds.size(); ++i) {
+        const Eigen::Vector3d v = turn * bonds[i];
+        auto &p = shell.pts[i + 1];
+        p.x = v[0];
+        p.y = v[1];
+        p.z = v[2];
+      }
+      std::rotate(rows[0].begin() + 1, rows[0].begin() + 2, rows[0].end());
+      const auto hit = chill::classifyTemplates(shell, rows, count).front();
+      REQUIRE(hit.kind == kind);
+      REQUIRE(hit.rmsd < 2e-14);
+    }
+  };
+  check(lattice({{0, 0, 0}}, 3, 4.0), 4.1, 6, Kind::sc);
+  check(bcc(), 3.6, 8, Kind::bcc);
+  check(fcc(), 3.2, 12, Kind::fcc);
+  check(hcp(), 4.1, 12, Kind::hcp);
 }
 
 TEST_CASE("Packed SOAP contains each radial pair at the requested Gaussian width",
