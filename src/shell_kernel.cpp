@@ -17,6 +17,7 @@
 #include <eigen_products.hpp>
 #include <frame_fit.hpp>
 #include <generic.hpp>
+#include <ideal_shell.hpp>
 #include <local_symmetry.hpp>
 #include <ozaki.hpp>
 #include <region_errors.hpp>
@@ -247,19 +248,6 @@ bool loadPoints(const Eigen::MatrixXd &m, double p[][3], int &n) {
     }
   }
   return true;
-}
-
-// The matcher only reads ideal coordinates. Constructing the cages for
-// each row-count lookup costs more than matching a small ring.
-const Eigen::MatrixXd &idealShell(symm::Kind kind) {
-  static const auto table = [] {
-    std::array<Eigen::MatrixXd, symm::kTemplateCount> rows;
-    for (std::size_t i = 0; i < rows.size(); ++i) {
-      rows[i] = symm::points(static_cast<symm::Kind>(i));
-    }
-    return rows;
-  }();
-  return table[static_cast<std::size_t>(kind)];
 }
 
 void loadEigen(const Eigen::MatrixXd &m, double p[][3]) {

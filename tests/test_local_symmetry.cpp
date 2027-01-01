@@ -187,6 +187,15 @@ TEST_CASE("Assignment returns a proper rotation and one copy of every point", "[
   REQUIRE_THAT(translated.hausdorff, Catch::Matchers::WithinAbs(near.hausdorff, 1e-13));
 }
 
+TEST_CASE("The assignment backend rejects nonfinite distances", "[symmetry]") {
+  auto env = symm::points(symm::Kind::ring5);
+  for (const double x : {std::numeric_limits<double>::infinity(),
+                         std::numeric_limits<double>::quiet_NaN(), 0x1p600}) {
+    env(1, 0) = x;
+    REQUIRE(symm::score(env, "kabsch").empty());
+  }
+}
+
 TEST_CASE("IRA recovers a rotated cage and reports its point group", "[symmetry]") {
   if (!symm::iraLinked()) {
     SKIP("libira is not linked");

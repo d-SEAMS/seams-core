@@ -158,6 +158,12 @@ from one rgsafemath eigensystem. The reported distances use coordinates
 relative to the first atom. The returned translation maps the original
 input coordinates onto the template.
 
+With the explicit `"kabsch"` backend, `symm::best` tries 24 proper
+starting rotations. For each it alternates minimum-cost assignment and
+a proper fit for at most six rounds. Both solves use rgsafemath. A
+repeated assignment ends that trial because its fitted rotation cannot
+change. A nonfinite input or a failed assignment returns no match.
+
 The internal C++ function `symm::shapeMeasure` fits a shell to an ideal
 ice, cage or ring template. A score of zero denotes an exact fit. The
 [direct residual calculation](https://github.com/d-SEAMS/seams-core/commit/2c3d1922a)
