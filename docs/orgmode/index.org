@@ -98,7 +98,7 @@ is ~meson setup build && meson compile -C build~.
 pixi is ~pixi run setup && pixi run build~.
 [[file:getting-started/install.org][Install]] has each method.
 
-The ice Ih frame shipped in this tree is ~input/traj/ice1h.lammpstrj~,
+The bundled ice Ih frame in this tree is ~input/traj/ice1h.lammpstrj~,
 128 molecules of LAMMPS type 1.
 
 #+begin_src bash

@@ -62,7 +62,7 @@ slabs whose crystal fraction is under one half.
 | 44.4 | 1 chloride, 1 sodium | liquid |
 | 48.1 | 1 chloride, 1 sodium | liquid |
 
-The slab at 44.4 Å is on the liquid side of that cut and still holds
+The slab at 44.4 Å is on the liquid side of that cut and still contains
 one crystal water, the same molecule counted on the ion-free interface.
 
 #+begin_export rst

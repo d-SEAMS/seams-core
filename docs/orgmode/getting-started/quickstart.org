@@ -2,13 +2,13 @@
 #+OPTIONS: toc:nil num:nil
 
 Install the engine, classify one cubic cell, then read one LAMMPS frame.
-Commands below are run from the repository root.
+Run these commands from the repository root.
 
 * Install
 
 The build needs a C++20 compiler, Eigen 3.4, and Rust (linkcell,
 minimage, rgsafemath, and readcon). The install page pins conda-forge ~eigen~ to
-the 3.4 series. An unpinned ~eigen~ package on that channel currently
+the 3.4 series. An unpinned ~eigen~ package on that channel
 resolves to 5.0.1, and this release builds with Eigen 3.4.
 
 #+begin_src bash

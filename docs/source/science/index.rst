@@ -24,8 +24,8 @@ four pictures.
 :doc:`cages`
    ``input/traj/genice_sII.lammpstrj`` and
    ``input/traj/genice_sH.lammpstrj`` are guest-free hosts, 136 waters
-   each. sII holds 16 of :math:`5^{12}` and 8 of :math:`5^{12}6^{4}`.
-   sH holds 12 of :math:`5^{12}`, 8 of :math:`4^{3}5^{6}6^{3}`, and 4
+   each. sII contains 16 of :math:`5^{12}` and 8 of :math:`5^{12}6^{4}`.
+   sH contains 12 of :math:`5^{12}`, 8 of :math:`4^{3}5^{6}6^{3}`, and 4
    of :math:`5^{12}6^{8}`.
 
 :doc:`gallery`

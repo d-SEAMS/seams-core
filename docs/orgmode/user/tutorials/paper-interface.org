@@ -4,7 +4,7 @@
 An interface is where a rule is easy to fool. The crystal half should
 be hexagonal ice. The liquid half should be water. The molecules in
 between are the ones where the published CHILL+ rule and the OVITO
-rule can part company, because they do not use the same neighbour test.
+rule can diverge; they apply different neighbour tests.
 
 This example builds a small slab.
 GenIce supplies a 2 by 2 by 1 ice Ih cell, oxygen only, so the

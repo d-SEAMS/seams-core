@@ -7,7 +7,7 @@
 
 Ask which molecules sit in a complete ice cage, or which polyhedra
 match a ring-size signature. TRACE, as run by ClavisCage, searches a
-hydrogen-bond graph for hydrate polyhedra. The commands below are the
+hydrogen-bond graph for hydrate polyhedra. These commands produce the
 d-SEAMS counts.
 
 * Ice cages

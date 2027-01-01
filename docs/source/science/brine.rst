@@ -41,7 +41,7 @@ What this tells you
 -------------------
 
 Over 5 ns at 230 K the hexagonal count moves from 733 to 741 and the
-ice run stays near 25.5 angstrom. The bulk ice holds no sodium, so the
+ice run stays near 25.5 angstrom. The bulk ice contains no sodium, so the
 rejection coefficient is 0: the salt stays in the liquid. The printed
 line names hexagonal, liquid, interfacial, and cubic. The other
 oxygens are the 41 interfacial clathrate and 4 clathrate molecules in

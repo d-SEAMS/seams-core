@@ -45,8 +45,7 @@ count of zero, so the local \(q_l\) and the Lechner-Dellago average
 are both 0. freud and pyscal3 store NaN for that atom.
 
 0 leaves the mean, CHILL+, and the nucleation \(\bar q_6\) finite.
-The neighbour count of that atom is already 0. There is no option
-that writes NaN.
+The neighbour count of that atom is already 0. No option writes NaN.
 
 On the liquid comparison, an empty shell is 0 here and NaN in freud
 and pyscal3. Every atom that has a shell matches pyscal3 to

@@ -8,7 +8,7 @@ Figshare:
 fMSI at 320 K. The pair histogram is normalized to an ideal gas.
 
 `seams rdf` is the three-dimensional partial RDF. The in-plane
-histogram below is not that command.
+histogram in the examples is a separate entry point.
 
 ## Python
 
@@ -30,5 +30,5 @@ three-dimensional RDF.
 
 ## References
 
-1. The in-plane RDF demonstration in the 2020 d-SEAMS paper,
+1. The in-plane RDF example in the 2020 d-SEAMS paper,
    doi:[10.1021/acs.jcim.0c00031](https://doi.org/10.1021/acs.jcim.0c00031).

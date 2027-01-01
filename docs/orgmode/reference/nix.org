@@ -81,9 +81,9 @@ From =nix/package.nix= (~pname = "seams"~, version set to the project version):
 | wrap mode | ~nodownload~ (Meson setup hook) |
 
 The flake changes how nixpkgs builds two of these packages. On
-~aarch64-linux~ it compiles OpenBabel with ~-fsigned-char~, because the
-InChI code in OpenBabel expects a signed ~char~, and leaves out its Python
-binding. On macOS it builds spglib without the Fortran interface, which the
+~aarch64-linux~ it compiles OpenBabel with ~-fsigned-char~ (the
+InChI code in OpenBabel expects a signed ~char~) and leaves out its Python
+binding. On macOS the derivation compiles spglib without the Fortran interface, which the
 engine does not call.
 
 The package uses the clean flake source. The repository names each

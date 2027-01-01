@@ -79,8 +79,8 @@ explicit ~apolar~. ~site::ionCloud~ emits one vertex per ~molID~
 that carries a cation head or anion: the unweighted COM of those
 tagged atoms, unwrapped with ~gen::relDist~ to the first atom of
 the group, with ~Point::type~ 1 (cation) or 2 (anion). A long-chain
-cation COM sits on the polar head, because the tail atoms are not
-in that average. Family is an input on the table. Types do not
+cation COM sits on the polar head; the tail atoms are omitted from
+that average. Family is an input on the table. Types do not
 set it.
 
 On that ion cloud, ~nneigh::nearestUnlike(cloud, 1, 2)~ is each

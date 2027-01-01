@@ -26,7 +26,7 @@ c_{ij} = \mathrm{Re}
 \]
 
 A bond is staggered when \(c_{ij} \le -0.8\).
-The eclipsed window is the part that differs:
+The eclipsed window differs between the two rules:
 
 | rule | eclipsed | staggered | neighbours |
 |------+----------+-----------+------------|

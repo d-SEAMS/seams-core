@@ -25,4 +25,4 @@ What this tells you
 
 The callback fires five times across ``run 8`` because the stride is 2
 and step 0 is included. Each call sees 64 cubic molecules, so the hook
-accumulates ice 320. That total is the fix, not a single static frame.
+accumulates ice 320. That total comes from the fix across five frames.

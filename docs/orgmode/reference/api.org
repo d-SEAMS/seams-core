@@ -3,8 +3,7 @@
 
 Lookup for the C++ identifiers in =src/include/internal=.
 The generated reference of these headers is the API.
-This page is the map onto that reference.
-It is not a tutorial.
+This page maps identifiers onto that reference.
 
 * Fronts
 
@@ -46,7 +45,7 @@ options pointer is identical to ~seams_frame_read~.
 * Headers
 
 Analysis headers under =src/include/internal=.
-The same directory holds the kernels those calls use: threading,
+The same directory contains the kernels those calls use: threading,
 SIMD distance, device batches, and Cartesian ~Y_lm~.
 
 | Header | Namespace | Role |
@@ -71,7 +70,7 @@ SIMD distance, device batches, and Cartesian ~Y_lm~.
 | =cage.hpp= | ~cage~ | ~Cage~, ~cageType~, ~iceType~, ~Signature~ |
 | =cage_affiliation.hpp= | ~ring~ | claim-free HC / DDC flags; ~seededCageAffiliation~ and ~ringAdjacentCompletion~ |
 | =cage_canon.hpp= | ~cage~ | nauty canonical certificates |
-| =cage_enum.hpp= | ~cage~ | ~findBySignature~, closed polyhedra from a ring-size census whose faces tile a sphere; ~findBySignatures~, several signatures in one search; ~EdgeWindow~ / ~parseEdgeWindow~, the optional face-edge window (default ~2.65,3.15~, ~none~ leaves the cage bound to the face census); ~isSpherePolyhedron~; ~findIncompleteBySignature~, cups and incomplete cages on the same ring adjacency |
+| =cage_enum.hpp= | ~cage~ | ~findBySignature~, closed polyhedra from a ring-size census whose faces tile a sphere; ~findBySignatures~, multiple signatures in one search; ~EdgeWindow~ / ~parseEdgeWindow~, the optional face-edge window (default ~2.65,3.15~, ~none~ leaves the cage bound to the face census); ~isSpherePolyhedron~; ~findIncompleteBySignature~, cups and incomplete cages on the same ring adjacency |
 | =bulkTUM.hpp= | ~tum3~ | topological unit matching |
 | =tum_offload.hpp= | ~tum~ | hop-bound six-rings and cage affiliation; ~SEAMS_OFFLOAD~ |
 | =bond.hpp= | ~bond~ | geometric hydrogen bonds |
@@ -121,14 +120,14 @@ The other atom then has an empty row and is in no other row.
 ~half~ keeps that pair only on the lower cloud index.
 A length-3 ~box~ is orthorhombic (~Lx, Ly, Lz~).
 A length of at least 6 is a LAMMPS dump: bound spans, then tilt factors ~xy, xz, yz~.
-With it, ~boxEdges~ holds the edges and the origin of a cell that was given by them, because the spans round them.
+With it, ~boxEdges~ stores the exact cell edges and origin alongside the rounded bound spans.
 Both enter ~nneigh::orthoFullCsr~.
 The length-3 path fills the 27 image shifts once and walks that stencil when the grid has at least two cells on each axis.
 Each cell is wider than the cutoff by a margin for rounding.
 With one cell along an axis the walk takes the minimum image of each pair.
 The builders call ~omp_set_dynamic(0)~ and take the team from ~omp_get_max_threads~.
 Set ~OMP_NUM_THREADS~.
-There is no thread-count argument.
+The builders accept no thread-count argument.
 A region that is already parallel does not fork again.
 
 | name | signature |
@@ -252,7 +251,7 @@ Degrees 4 and 6 on an orthorhombic or restricted-triclinic cutoff shell use the 
 ~seams_q4q6~ in =include/seams.h= is the installed pair on ~libseams~.
 It writes local ~q4~ and ~q6~.
 ~seams_frame_q4_q6~ in =bindings/cxx/seams_lang.h= returns both local values and, when the pointers are non-null, the Lechner-Dellago averages.
-~seams_q4_q6~ in =src/include/internal/seams_c_api.h= is the flat entry inside the library, not the installed ~seams_q4q6~.
+~seams_q4_q6~ in =src/include/internal/seams_c_api.h= is an internal flat entry distinct from the installed ~seams_q4q6~.
 Its box is ~ox, oy, oz, lx, ly, lz~, the six numbers ~seams_chill_plus~ already takes.
 ~seams_q4_q6_lammps~ takes the nine-number LAMMPS cell.
 Both return 0 on success.
@@ -331,7 +330,7 @@ carries the factor \(1/\sqrt{2l + 1}\), and an extra factor of
 \(\sqrt{2}\) when \(k < k'\). Every periodic image within the cutoff
 counts, including in a cell smaller than the cutoff and in a tilted
 cell; a frame whose cell has no volume is evaluated without images. The
-optional ~jacobian~ array holds ~atoms * dim_out * 3 * atoms~ doubles:
+optional ~jacobian~ array stores ~atoms * dim_out * 3 * atoms~ doubles:
 entry ~v * 3 * atoms + 3 * i + a~ is the derivative of value ~v~ with
 respect to coordinate ~a~ of atom ~i~, per Angstrom.
 
@@ -353,7 +352,7 @@ The built-in backend has two routes to the harmonics of a neighbour.
 
 | ~SEAMS_SOAP~ | C | C++ | harmonics |
 |--------------+---+-----+-----------|
-| ~component~ | ~SEAMS_SOAP_COMPONENT~ | ~SoapRoute::Component~ | from the components of each bond, several bonds at a time |
+| ~component~ | ~SEAMS_SOAP_COMPONENT~ | ~SoapRoute::Component~ | from the components of each bond, processing bonds in batches |
 | ~angle~ | ~SEAMS_SOAP_ANGLE~ | ~SoapRoute::Angle~ | from the two angles of each bond |
 
 ~component~ is the default and the faster route. ~angle~ is the
@@ -418,7 +417,7 @@ and divides only the totals that enter the two percentiles.
 
 For an ~ozaki-ii~ dot product, a nonzero error bound that reaches
 zero leaves the sign undecided. The engine then sums the original
-products with ~repro~. This also covers an unavailable error bound.
+products with ~repro~. That fallback also covers an unavailable error bound.
 In a Hermitian product each component uses all the real and imaginary
 terms in one dot. The certified bond correlation rescales extreme rows
 by powers of two before normalising. Its bound includes rounding in

@@ -9,7 +9,7 @@ PLUMED plugin v0.4.1.
 .. include:: ../videos/embeds/plumed.rst
 ```
 
-`plumed driver` reads xyz in nanometers. `engines/plumed/ice.xyz` is the 64-atom cubic cell in nanometers. The plugin converts `getPosition` and the box from PLUMED's length unit to angstroms, because d-SEAMS expects angstroms and `CUTOFF=3.5` is angstroms. Leave the driver's length unit at the default. `UNITS LENGTH=A` in the deck gives the same `seams.q6`, `seams.ice` and `seams.ring`.
+`plumed driver` reads xyz in nanometers. `engines/plumed/ice.xyz` is the 64-atom cubic cell in nanometers. The plugin converts `getPosition` and the box from PLUMED's length unit to angstroms to match d-SEAMS units and `CUTOFF=3.5` in angstroms. Leave the driver's length unit at the default. `UNITS LENGTH=A` in the deck gives the same `seams.q6`, `seams.ice` and `seams.ring`.
 
 The shared library is `SeamsColvar.cpp` plus `plumed_components.cpp`. `plumed.dat` loads `./libSeamsPlumed.so`.
 

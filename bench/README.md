@@ -9,7 +9,7 @@
 | `rings` | Primitive (Franzblau) rings up to length 6 |
 | `ice` | Topological ice identification (`findHC` then `findDDC`) |
 
-The default input is a periodic ice Ic lattice: 8×8×8 conventional
+The default input is a periodic ice Ic lattice: 8x8x8 conventional
 diamond cells, 4096 molecules, lattice constant 6.37 Å, neighbour
 cutoff 3.5 Å. That is the same molecule count as
 `input/traj/mW_cubic.lammpstrj`. Pass `--traj` to time a dump instead.
@@ -24,7 +24,7 @@ with `input/fetch.py`:
 python3 input/fetch.py mW_cubic.lammpstrj
 ```
 
-Build from a Release tree (the executable lands in `bbdir-rel/bench/`):
+Build from a Release tree (the executable is written to `bbdir-rel/bench/`):
 
 ```bash
 meson setup bbdir-rel --buildtype=release -Ddebug=true -Dwith_tests=true
@@ -133,7 +133,7 @@ builds.
 ## C API thread scaling
 
 `capi_thread_scale` calls `seams_cutoff_csr` and `seams_ql_cutoff` on
-24×24×24 conventional cells of ice Ic (110592 oxygens, cutoff 3.5 Å, q6)
+24x24x24 conventional cells of ice Ic (110592 oxygens, cutoff 3.5 Å, q6)
 at 1, 2, 4 and 8 OpenMP threads. Each width must return the one-thread
 bytes. `seams_c_last_stages` splits every call into point-cloud
 conversion, cutoff-list build, q_l and copy-out; `other_ms` is argument
@@ -146,9 +146,9 @@ median of 21 calls per width from a release tree:
 
 At 8 threads the cutoff-list build is the larger part of both calls
 (about 74% of `seams_cutoff_csr`, 60% of `seams_ql_cutoff`) and speeds up
-only 2.2× over one thread. The q_l stage speeds up 5.4× and is under a
-fifth of the time. The point-cloud conversion is serial, so it stays
-near 0.8 ms at every width and becomes 15–18% of the 8-thread time.
+only by a factor of 2.2 over one thread. The q_l stage speeds up by a factor
+of 5.4 and is under a fifth of the time. The point-cloud conversion is serial, so it stays
+near 0.8 ms at every width and becomes 15-18% of the 8-thread time.
 
 ## Voronoi cells beside Voro++
 
@@ -174,7 +174,7 @@ sets the number of timed rounds.
 
 With `--check`, the program compares every cell's volume and surface
 area and every face's area against Voro++ for the listed frames and for
-built-in random boxes of several shapes (cut both radical and
+built-in random boxes of multiple shapes (cut both radical and
 ordinary), failing when any difference exceeds `1e-10` cubic or square
 angstroms. Check the brine frame with radii for types 1, 3, and 4 (type
 2 is absent and set to `0`):

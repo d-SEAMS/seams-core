@@ -10,13 +10,13 @@ neighbours inside the cutoff, and the interfacial neighbour test.
 The OVITO rule is a separate label. The calls are ~layersOf~,
 ~nucleusOf~ and ~criticalSize~.
 
-The critical size is an upper bound, not a committor. It is the mean
+The critical size estimates an upper bound rather than a committor. It is the mean
 size of the largest cluster in the contiguous band around that
 cluster's minimum. The band stops where the size exceeds the minimum
 by the larger of 5 molecules and 15 percent. A minimum in the first
 two frames means the dump starts after the nucleus is already at
 least that large. The interval is a percentile bootstrap of the mean.
-It is not the probability that the cluster will grow.
+That interval quantifies sampling variance in the cluster-size mean.
 
 * Basal slab
 

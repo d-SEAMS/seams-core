@@ -1,6 +1,6 @@
 # OpenMM
 
-There is one reporter, `DseamsReporter` in
+The OpenMM reporter is `DseamsReporter` in
 `adapters/python/dseams_insitu/openmm.py`.
 `DseamsReporter(engine, dump=None, interval=1, types=None)` asks
 `describeNextReport` for positions every `interval` steps. `types` selects

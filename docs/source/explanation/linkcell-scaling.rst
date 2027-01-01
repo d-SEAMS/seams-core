@@ -15,15 +15,15 @@ is the heaviest cell weight and ``total`` is the sum of the cell
 weights. That is the tightest bound a cell-aligned cut can promise.
 
 Across those ranks, the first call weights each cell by how many
-points it holds. A later call of CHILL+, of Steinhardt q6, or of the
+points it contains. A later call of CHILL+, of Steinhardt q6, or of the
 primitive-ring census on the same cell grid weights each cell by the
 work measured on the first call. A frame that equals the one before it
-keeps its cut. Every other frame is divided by its own points, also
-when it holds as many of them.
+keeps its cut. Every other frame is divided by its own points, even
+when it contains the same point count.
 
 The halo is painted in the walk that visits the cells a rank owns. A
 point in an owned cell stays owned. A point in a painted cell is a
-ghost, and the rank that owns the cell owns the point.
+ghost, and the rank assigned to that cell keeps the point.
 
 A frame whose box is not three orthorhombic lengths keeps the slab,
 pencil, or block cut. An orthorhombic frame whose mesh cannot be built

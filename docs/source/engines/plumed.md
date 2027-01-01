@@ -39,7 +39,7 @@ does not take ends the run with the path and the reason.
 The cell can have any orientation. When a does not point along x or b does
 not lie in the xy plane, `SEAMS` turns the cell and the atoms together until
 they do, and turns the derivatives of q6 back. A left-handed cell is mirrored
-as well, which changes no component. `DUMP=file` holds the turned frame.
+as well, which changes no component. `DUMP=file` stores the turned frame.
 
 ```{literalinclude} ../../../engines/plumed/plumed.dat
 ```

@@ -23,7 +23,7 @@ The four nearest bonds are kept. When the cell is orthorhombic and
 every edge is at least 10.5 Å, the atoms are sorted into search cells
 at least 3.5 Å wide, so the 27 cells around an atom hold all of its
 bonds. One thread walks each pair once, using half of this 27-cell
-stencil, and writes both ends of the bond. Several threads scan the
+stencil, and writes both ends of the bond. Multiple threads scan the
 full stencil and write one end.
 
 Any other cell is divided by the distance between its faces into search
@@ -42,8 +42,8 @@ left unmatched, and the second shell is not read.
 
 * Tetrahedral order
 
-The tetrahedral order parameter \(q\) is the Chau–Hardwick /
-Errington–Debenedetti invariant of the four bonds (Errington and
+The tetrahedral order parameter \(q\) is the Chau-Hardwick /
+Errington-Debenedetti invariant of the four bonds (Errington and
 Debenedetti, /Nature/ 409, 318, 2001,
 [[https://doi.org/10.1038/35053024][10.1038/35053024]]). With
 \(\theta_{jk}\) the angle at the center between neighbours \(j\) and
@@ -271,7 +271,7 @@ unmatched 0~. On the 4096-molecule mW cubic cell it is ~shells ice-Ic
 4096 unmatched 0~. A build without libira reports ~symmetry backend
 kabsch~.
 
-The same call on the shipped frames, with this ceiling:
+The same call on the bundled frames, with this ceiling:
 
 | frame | molecules | ice Ih | ice Ic | stacking-disordered | unmatched |
 |-------+-----------+--------+--------+---------------------+-----------|

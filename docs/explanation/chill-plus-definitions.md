@@ -28,11 +28,11 @@ considers "two neighboring water molecules (O-O distance less than
 correlation is between 0.25 and -0.35 (eclipsed) or less than -0.8
 (staggered)". Interfacial ice is "4 bonds of which 2 or 3 staggered",
 with hexagonal preferred when the bonds are 3 staggered and 1 eclipsed.
-There is no Table 1 neighbour test.
+The OVITO rule omits the Table 1 neighbour test.
 
 Pass `SEAMS_CHILL_OVITO`, or `rule="ovito"`. \(q_{lm}\) is then the sum
 over every neighbour inside the cutoff. On a crystal where that shell
-already holds four neighbours, the two definitions see the same bonds.
+already contains four neighbours, the two definitions see the same bonds.
 They split when a neighbour of a four-coordinated oxygen has a fifth
 oxygen inside 3.5 A: the paper keeps the four closest, and the modifier
 folds the extra oxygen into \(q_{lm}\).

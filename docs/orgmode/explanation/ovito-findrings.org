@@ -21,7 +21,7 @@ the two bond lists are the same.
 
 Five vertices and six edges. Label the two parts \(\{0,3\}\) and
 \(\{1,2,4\}\), and join every vertex of the first part to every
-vertex of the second. There is no edge inside either part, so none
+vertex of the second. No edge connects vertices inside either part, so none
 of the three 4-cycles has a chord:
 
 - \(0-1-3-2\)

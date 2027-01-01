@@ -18,7 +18,7 @@ The Voronoi benchmarks also read four trajectories of the d-SEAMS figshare
 project 73545: the nanotube =dump-240-square.lammpstrj=, the water slab
 =dump-320.lammpstrj=, the monolayer =dump-6-320-310.lammpstrj= and
 =nucleation.lammpstrj=.
-They are fetched only by name, because the monolayer alone is 408 MB:
+They are fetched only by name (the monolayer alone is 408 MB):
 
 #+begin_src bash
 python3 input/fetch.py dump-240-square.lammpstrj dump-320.lammpstrj \

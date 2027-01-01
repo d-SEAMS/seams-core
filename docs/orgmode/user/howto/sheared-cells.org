@@ -1,8 +1,8 @@
 #+TITLE: Sheared cells
 #+OPTIONS: toc:nil num:nil
 
-You have a triclinic LAMMPS dump and want the engine to use the
-real cell, not a diagonal of bound spans.
+A triclinic LAMMPS dump requires the engine to reconstruct the
+full cell matrix instead of using a diagonal of bound spans.
 
 A dump ~ITEM: BOX BOUNDS~ line is ~lo hi [tilt]~. The reader stores
 ~hi - lo~ per axis in ~PointCloud.box[0..2]~ and, when a third
@@ -21,9 +21,9 @@ The ~seams~ CLI has no tilt flag. A sheared dump is enough.
 ~seams read~ prints the three bound spans and, when
 ~box.size() >= 6~, ~xy xz yz~. ~seams rdf~ histograms
 ~rdf::partialRdf~ with the same dump MIC; the ideal-gas volume is
-~nneigh::dumpVolume~ (=|det H|=, not the product of bound spans).
+~nneigh::dumpVolume~ (=|det H|= rather than the product of bound spans).
 ~seams density-z~ takes \(A_\perp\) from that H (~ly*lz~ for ~x~,
-and so on), not from bound spans.
+~lx*lz~ for ~y~, ~lx*ly~ for ~z~) instead of bound spans.
 Type selection on a mixed dump is ~--type I~; unlike-pair RDF is
 ~--pair-types I,J~. See [[file:ionic-liquid.org][Ionic-liquid dumps]].
 The dump layout is on [[file:../../reference/data-formats.org][data
@@ -40,7 +40,7 @@ formats]].
 - origin is ~boxLow~ minus the same lower clip
 
 That is the cell of a LAMMPS dump. A cell given by its edges keeps them
-and its origin in ~PointCloud.boxEdges~, because the subtraction can
+and its origin in ~PointCloud.boxEdges~; the subtraction can
 return an edge that differs in its last digit. The C API, an extended
 XYZ lattice, a CON file and a cell of lengths and angles are given that
 way. A cell that lies turned in its file is turned first; see
