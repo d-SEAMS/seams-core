@@ -110,6 +110,14 @@ struct Bond {
   double dz;
 };
 
+void bondVectors(const Bond *bonds, double out[][3]) {
+  for (int i = 0; i < 4; ++i) {
+    out[i][0] = bonds[i].dx;
+    out[i][1] = bonds[i].dy;
+    out[i][2] = bonds[i].dz;
+  }
+}
+
 // The four nearest of the sites that a search meets.
 struct Nearest {
   int count = 0;
@@ -191,7 +199,6 @@ struct Workspace {
   double *vz = nullptr;
   int *rawK = nullptr;
   char *crystal = nullptr;
-  char *tried = nullptr;
 
   ~Workspace() {
     ::operator delete(px);
@@ -213,7 +220,6 @@ struct Workspace {
     ::operator delete(vz);
     ::operator delete(rawK);
     ::operator delete(crystal);
-    ::operator delete(tried);
   }
 
   template <class T>
@@ -242,7 +248,6 @@ struct Workspace {
       vz = renew(vz, n * static_cast<size_t>(kMaxBond));
       rawK = renew(rawK, n);
       crystal = renew(crystal, n);
-      tried = renew(tried, n);
       nCap = n;
     }
     if (ncell + 1 > cCap) {
@@ -340,8 +345,6 @@ SEAMS_ALWAYS_INLINE void takeRun(const Cells &cells, const Run &run, const doubl
     }
   }
 }
-
-using seams::fit::dist2;
 
 double fitTetrahedron(const double fixed[][3], const double mobile[][3], double (&r)[3][3]) {
   const seams::fit::ShellMoments m(fixed, mobile, 4);
@@ -609,60 +612,41 @@ SEAMS_ALWAYS_INLINE int idealKind(const double first[4][3], const double *sx,
   return -1;
 }
 
-int shellFit(const double center[3], const double nb[][3], int nNb, const CanonShell &canon, double gate,
-             bool recover = false, bool grouped = false, bool shallow = false) {
-  const int m = std::min(nNb, 16);
+// The four shortest recovered bonds make the first shell. Keep all
+// other neighbours in encounter order for the correspondence search.
+void orderRecovered(const double nb[16][3], double first[4][3], double second[12][3]) {
   int order[16];
   double dd[16];
-  for (int i = 0; i < m; i++) {
+  for (int i = 0; i < 16; ++i) {
     order[i] = i;
-    dd[i] = dist2(center, nb[i]);
+    dd[i] = seams::vec3::squared(nb[i]);
   }
-  // Grouped input is already the four bonds, then three seconds of each.
-  if (!grouped) {
-    for (int a = 0; a < 4 && a < m; a++) {
-      int best = a;
-      for (int b = a + 1; b < m; b++) {
-        if (dd[b] < dd[best]) {
-          best = b;
-        }
+  unsigned remaining = 0xffffu;
+  for (int a = 0; a < 4; ++a) {
+    int best = a;
+    for (int b = a + 1; b < 16; ++b) {
+      if (dd[b] < dd[best]) {
+        best = b;
       }
-      std::swap(dd[a], dd[best]);
-      std::swap(order[a], order[best]);
+    }
+    std::swap(dd[a], dd[best]);
+    std::swap(order[a], order[best]);
+    std::copy_n(nb[order[a]], 3, first[a]);
+    remaining &= ~(1u << order[a]);
+  }
+  int slot = 0;
+  for (int i = 0; i < 16; ++i) {
+    if (remaining & (1u << i)) {
+      std::copy_n(nb[i], 3, second[slot++]);
     }
   }
-  int nFirst = 0;
-  int first[4];
-  for (int a = 0; a < 4 && a < m; a++) {
-    if (dd[a] >= 2.15 * 2.15 && dd[a] <= 3.85 * 3.85) {
-      first[nFirst++] = order[a];
-    }
-  }
-  if (nFirst < 4) {
-    return -1;
-  }
-  double envF[4][3];
-  bool used[16] = {};
-  for (int k = 0; k < 4; k++) {
-    used[first[k]] = true;
-    for (int c = 0; c < 3; c++) {
-      envF[k][c] = nb[first[k]][c] - center[c];
-    }
-  }
-  double envS[12][3];
-  int nS = 0;
-  for (int i = 0; i < m && nS < 12; i++) {
-    if (used[i]) {
-      continue;
-    }
-    for (int c = 0; c < 3; c++) {
-      envS[nS][c] = nb[i][c] - center[c];
-    }
-    nS++;
-  }
-  if (nS < 12) {
-    return -1;
-  }
+}
+
+// Coordinates are displacements from the central atom in both passes.
+// Adding the origin and then subtracting it would round each bond twice.
+int shellFit(const double envF[4][3], const double envS[12][3], const CanonShell &canon,
+             double gate, bool recover, bool shallow = false) {
+  const bool grouped = !recover;
   // Ideal ice has four equal bonds and skips this. A tetrahedron whose four
   // bonds are all eclipsed is the liquid pattern and does not enter the
   // permutation search.
@@ -670,6 +654,9 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
   double lenMax = 0.0;
   for (int k = 0; k < 4; k++) {
     const double len2 = seams::vec3::squared(envF[k][0], envF[k][1], envF[k][2]);
+    if (!(len2 >= 2.15 * 2.15 && len2 <= 3.85 * 3.85)) {
+      return -1;
+    }
     if (len2 < lenMin) {
       lenMin = len2;
     }
@@ -690,12 +677,12 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
   int onlyKind = -1;
   int anchorEnv = -1;
   int anchorTem = -1;
-  if (grouped || recover) {
+  {
     int nEcl = 0;
     int eArm = -1;
     for (int a = 0; a < 4; a++) {
       const bool eclipsed = grouped ? aboveCosine<true>(envF, envS, a, 0.90)
-                                   : aboveCosine<false>(envF, envS, a, 0.90);
+                                    : aboveCosine<false>(envF, envS, a, 0.90);
       if (eclipsed) {
         nEcl++;
         eArm = a;
@@ -706,13 +693,9 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
     }
     if (nEcl == 0) {
       onlyKind = 1;
-    } else if (nEcl == 1 || (nEcl == 4 && recover)) {
+    } else if (nEcl == 4) {
       onlyKind = 0;
-      if (nEcl == 4) {
-        eArm = -1;
-      }
-    }
-    if (nEcl == 1) {
+    } else if (nEcl == 1) {
       onlyKind = 0;
       anchorEnv = eArm;
       anchorTem = templateEclipsedArm(canon);
@@ -817,7 +800,7 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
           nC = 3;
         } else {
           double candD[3];
-          for (int e = 0; e < nS; e++) {
+          for (int e = 0; e < 12; e++) {
             if (taken[e]) {
               continue;
             }
@@ -1100,8 +1083,7 @@ int bondsBeyond(int atom, const Cells &cells, const Reach &reach, const int *bin
 
 void recoverHex(int n, const Bond *bonds, const int *nbon, const Cells &cells, const Reach &reach,
                 const int *bin, const double lat[3][3], const double *px, const double *py,
-                const double *pz, int *kind, const CanonShell &canon, double gate, char *crystal,
-                char *tried);
+                const double *pz, int *kind, const CanonShell &canon, double gate, char *crystal);
 
 // Neighbour ids from one half of the cutoff CSR. Interior cells use fixed
 // offsets, so no per-cell span is stored. Border cells keep fourteen ranges
@@ -1836,11 +1818,7 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
         }
         if (bMax <= bMin * 1.00001 && sHi <= sLo * 1.00001) {
           double first[4][3];
-          for (int k = 0; k < 4; k++) {
-            first[k][0] = mine[k].dx;
-            first[k][1] = mine[k].dy;
-            first[k][2] = mine[k].dz;
-          }
+          bondVectors(mine, first);
           const int even = idealKind(first, fx, fy, fz);
           if (even >= 0) {
             kind[i] = even;
@@ -1926,22 +1904,14 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
         kind[i] = -1;
         continue;
       }
-      double nbFit[16][3];
-      const double c0 = px[static_cast<size_t>(i)];
-      const double c1 = py[static_cast<size_t>(i)];
-      const double c2 = pz[static_cast<size_t>(i)];
-      for (int k = 0; k < 4; k++) {
-        nbFit[k][0] = c0 + mine[k].dx;
-        nbFit[k][1] = c1 + mine[k].dy;
-        nbFit[k][2] = c2 + mine[k].dz;
+      double first[4][3], second[12][3];
+      bondVectors(mine, first);
+      for (int k = 0; k < 12; ++k) {
+        second[k][0] = fx[k];
+        second[k][1] = fy[k];
+        second[k][2] = fz[k];
       }
-      for (int s = 0; s < 12; s++) {
-        nbFit[4 + s][0] = c0 + fx[s];
-        nbFit[4 + s][1] = c1 + fy[s];
-        nbFit[4 + s][2] = c2 + fz[s];
-      }
-      const double center[3] = {c0, c1, c2};
-      const int fit = shellFit(center, nbFit, 16, canon, gate, false, true, nCrystal < 2);
+      const int fit = shellFit(first, second, canon, gate, false, nCrystal < 2);
       kind[i] = fit >= 0 ? fit : -1;
     }
   }
@@ -1975,7 +1945,7 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
     }
   });
   recoverHex(n, bonds.get(), nbon.data(), cells, reach, bin.get(), lat, px.get(), py.get(),
-             pz.get(), kind, canon, gate, mem.crystal, mem.tried);
+             pz.get(), kind, canon, gate, mem.crystal);
   if (timed) {
     const auto tEnd = std::chrono::steady_clock::now();
     std::fprintf(stderr, "sym_time n=%d bonds=%.3f label=%.3f fit=%.3f recover=%.3f total=%.3f\n", n,
@@ -1999,8 +1969,7 @@ int bondsBeyond(int atom, const Cells &cells, const Reach &reach, const int *bin
 
 void recoverHex(int n, const Bond *bonds, const int *nbon, const Cells &cells, const Reach &reach,
                 const int *bin, const double lat[3][3], const double *px, const double *py,
-                const double *pz, int *kind, const CanonShell &canon, double gate, char *crystal,
-                char *tried) {
+                const double *pz, int *kind, const CanonShell &canon, double gate, char *crystal) {
   int unlabeled = 0;
   for (int i = 0; i < n; i++) {
     if (kind[i] < 0) {
@@ -2010,14 +1979,12 @@ void recoverHex(int n, const Bond *bonds, const int *nbon, const Cells &cells, c
   if (unlabeled == 0) {
     return;
   }
-  std::memset(tried, 0, static_cast<size_t>(n));
-  for (int pass = 0; pass < 1; pass++) {
   for (int i = 0; i < n; i++) {
     crystal[static_cast<size_t>(i)] = kind[i] >= 0 ? 1 : 0;
   }
   seams::team::forRange(static_cast<std::size_t>(n), 2048, [&](std::size_t from, std::size_t to, int) {
     for (int i = static_cast<int>(from); i < static_cast<int>(to); i++) {
-      if (crystal[static_cast<size_t>(i)] || tried[static_cast<size_t>(i)]) {
+      if (crystal[static_cast<size_t>(i)]) {
         continue;
       }
       const int nb = nbon[i];
@@ -2040,7 +2007,6 @@ void recoverHex(int n, const Bond *bonds, const int *nbon, const Cells &cells, c
       if (nb + nw < 4) {
         continue;
       }
-      tried[static_cast<size_t>(i)] = 1;
       Bond first[4];
       int nf = 0;
       for (int k = 0; k < nb && nf < 4; k++) {
@@ -2061,15 +2027,8 @@ void recoverHex(int n, const Bond *bonds, const int *nbon, const Cells &cells, c
       if (nf < 4) {
         continue;
       }
-      const double ci0 = px[i];
-      const double ci1 = py[i];
-      const double ci2 = pz[i];
       double nbxyz[16][3];
-      for (int k = 0; k < 4; k++) {
-        nbxyz[k][0] = ci0 + first[k].dx;
-        nbxyz[k][1] = ci1 + first[k].dy;
-        nbxyz[k][2] = ci2 + first[k].dz;
-      }
+      bondVectors(first, nbxyz);
       double sx[48], sy[48], sz[48], sb[48];
       int ns = 0;
       for (int k = 0; k < 4; k++) {
@@ -2149,15 +2108,15 @@ void recoverHex(int n, const Bond *bonds, const int *nbon, const Cells &cells, c
         std::swap(sx[a], sx[best]);
         std::swap(sy[a], sy[best]);
         std::swap(sz[a], sz[best]);
-        nbxyz[4 + a][0] = ci0 + sx[a];
-        nbxyz[4 + a][1] = ci1 + sy[a];
-        nbxyz[4 + a][2] = ci2 + sz[a];
+        nbxyz[4 + a][0] = sx[a];
+        nbxyz[4 + a][1] = sy[a];
+        nbxyz[4 + a][2] = sz[a];
       }
-      const double ci[3] = {ci0, ci1, ci2};
-      kind[i] = shellFit(ci, nbxyz, 16, canon, gate, true);
+      double inner[4][3], outer[12][3];
+      orderRecovered(nbxyz, inner, outer);
+      kind[i] = shellFit(inner, outer, canon, gate, true);
     }
   });
-  }
 }
 
 } // namespace symm::SEAMS_SHELL_VARIANT

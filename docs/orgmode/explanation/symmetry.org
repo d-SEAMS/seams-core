@@ -119,12 +119,12 @@ The bond-angle fingerprint selects the first template to fit. Each
 arm projects the bonds once onto the plane perpendicular to the
 central bond. The sign and square of their dot product give the
 azimuthal cosine test without normalizing each vector. Ideal staggered
-ice lies at 60
-degrees, cosine \(1/2\), and ideal eclipsed ice lies at 0 degrees,
+ice lies at 60 degrees, cosine \(1/2\), and ideal eclipsed ice lies at 0 degrees,
 cosine 1. An arm above 0.90 is eclipsed. Four eclipsed arms are left
 unmatched, except on the recovery pass, where that pattern is
 hexagonal. The eclipsed arm is anchored to the eclipsed arm of the
-template. The four-point orientation uses one Jacobi sweep. For the
+template. Both passes fit displacements from the central oxygen.
+The four-point orientation uses one Jacobi sweep. For the
 seventeen-atom residual, the frame solver gives the rotation and the
 largest eigenvalue of the Horn matrix. Dividing that eigenvalue by the
 sum of squared mobile radii gives the scale. The code measures each
