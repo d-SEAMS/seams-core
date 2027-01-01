@@ -418,6 +418,42 @@ TEST_CASE("packed sites and directed edges write only the active lanes", "[rgsaf
   }
 }
 
+TEST_CASE("a lattice translation preserves an exactly representable short bond", "[rgsafemath]") {
+  const auto origin = GENERATE(0.0, 0x1p26);
+  Cloud cloud;
+  cloud.box = {41, 37, 32, 5, -4, 7};
+  cloud.boxLow = {-1.25, 1.5, 2};
+  cloud.pts.resize(28);
+  cloud.nop = 28;
+  auto &p = cloud.pts.front();
+  p.x = p.z = origin;
+  p.y = -origin;
+  constexpr std::array bond = {0.125, -0.25, 0.375};
+  std::vector<double> storage;
+  const auto d = gen::deltaWork(storage, 27);
+  std::size_t n = 0;
+  for (int i = -1; i <= 1; ++i) {
+    for (int j = -1; j <= 1; ++j) {
+      for (int k = -1; k <= 1; ++k) {
+        auto &q = cloud.pts[n + 1];
+        q.x = p.x + bond[0] + 32 * i + 5 * j - 4 * k;
+        q.y = p.y + bond[1] + 30 * j + 7 * k;
+        q.z = p.z + bond[2] + 32 * k;
+        d.edge(n++, p, q);
+      }
+    }
+  }
+  const auto box = gen::makeFracBox(cloud);
+  d.wrap(gen::DeltaRow(cloud), n);
+  for (std::size_t i = 0; i < n; ++i) {
+    const auto &q = cloud.pts[i + 1];
+    CAPTURE(origin, i);
+    CHECK(gen::exactDelta(box, q.x, q.y, q.z, p.x, p.y, p.z) == bond);
+    CHECK(std::array{d.dx[i], d.dy[i], d.dz[i]} == bond);
+    CHECK(d.r[i] == 0.21875);
+  }
+}
+
 TEST_CASE("a row of displacements without a cell is the plain difference", "[rgsafemath]") {
   const auto edges =
       GENERATE(std::vector<double>{}, std::vector<double>{0.0, 0.0, 0.0},
