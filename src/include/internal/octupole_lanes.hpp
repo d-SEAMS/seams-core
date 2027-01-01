@@ -251,14 +251,17 @@ RGSAFEMATH_LANES_INLINE void columns(const double *rows, const int *at, Pack *co
   }
 }
 
-// The correlations of each atom from begin to end with its four atoms in
-// chosen, and how many of the first kept[i] are staggered and eclipsed by the
-// edges of a rule. A shell whose squared norm is no more than least has none.
-// value takes four numbers for each atom, and can be null.
+// The correlations of each atom from begin to end over its bonds, and how many
+// of these are staggered and eclipsed by the edges of a rule. Atom i has its
+// row in near, the far end of bond s is atom ends.atom[i * ends.slots + s] with
+// its row in far, and ends.kept[i] of them are bonds. The others name any
+// atom. A shell whose squared norm is no more than least has no correlation.
+// Bond s of atom i goes to
+// s * stride + i - begin in value, which has room for whole packs or is null.
 template <bool exact, bool closed>
-static inline void correlations(const double *rows, const int *chosen, const std::uint8_t *kept,
+static inline void correlations(const double *near, const double *far, const ShellEnds &ends,
                                 int begin, int end, double least, const double *edge,
-                                std::uint8_t *staggered, std::uint8_t *eclipsed, double *value) {
+                                int *staggered, int *eclipsed, int stride, double *value) {
   constexpr int wide = Pack::width;
   const Pack zero(0.0), one(1.0), floor(least);
   const Pack staggeredMax(edge[0]), eclipsedMin(edge[1]), eclipsedMax(edge[2]);
@@ -266,24 +269,25 @@ static inline void correlations(const double *rows, const int *chosen, const std
     const int live = std::min(wide, end - first);
     int own[wide];
     double size[wide];
+    int most = 0;
     for (int k = 0; k < wide; ++k) {
       own[k] = first + std::min(k, live - 1);
-      size[k] = kept[own[k]];
+      size[k] = ends.kept[own[k]];
+      most = std::max(most, ends.kept[own[k]]);
     }
     const Pack bonds = Pack::load(size);
-    Pack mine[8], result[4], low(0.0), middle(0.0);
-    columns(rows, own, mine);
-    for (int s = 0; s < 4; ++s) {
+    Pack mine[8], low(0.0), middle(0.0);
+    columns(near, own, mine);
+    for (int s = 0; s < most; ++s) {
       int at[wide];
       for (int k = 0; k < wide; ++k) {
-        at[k] = chosen[4 * static_cast<std::size_t>(own[k]) + static_cast<std::size_t>(s)];
+        at[k] = ends.atom[static_cast<std::ptrdiff_t>(own[k]) * ends.slots + s];
       }
       Pack other[8];
-      columns(rows, at, other);
+      columns(far, at, other);
       const Mask whole = both(mine[7] > floor, other[7] > floor);
       const Pack scale = select(whole, sqrt(mine[7] * other[7]), one);
       const Pack c = select(whole, product<exact>(mine, other) / scale, zero);
-      result[s] = c;
       const Mask in = Pack(static_cast<double>(s)) < bonds;
       const Mask isLow = closed ? c <= staggeredMax : c < staggeredMax;
       const Mask isMiddle = closed ? both(c >= eclipsedMin, c <= eclipsedMax)
@@ -292,16 +296,16 @@ static inline void correlations(const double *rows, const int *chosen, const std
       const Pack counts = select(isLow, one, zero);
       low = low + select(in, counts, zero);
       middle = middle + select(both(in, isMiddle), one - counts, zero);
+      if (value != nullptr) {
+        c.store(value + s * stride + (first - begin));
+      }
     }
     double lows[wide], middles[wide];
     low.store(lows);
     middle.store(middles);
     for (int k = 0; k < live; ++k) {
-      staggered[first + k] = static_cast<std::uint8_t>(lows[k]);
-      eclipsed[first + k] = static_cast<std::uint8_t>(middles[k]);
-    }
-    if (value != nullptr) {
-      store_rows(result, 4, live, value + 4 * static_cast<std::size_t>(first - begin), 4);
+      staggered[first + k] = static_cast<int>(lows[k]);
+      eclipsed[first + k] = static_cast<int>(middles[k]);
     }
   }
 }

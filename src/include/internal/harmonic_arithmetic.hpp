@@ -33,6 +33,14 @@ inline int bondTeamAtoms(product::Mode mode, product::Reduction sum) {
   return sum == product::Reduction::Left ? 16384 : 8192;
 }
 
+// The atoms at the far ends of the bonds of a frame, slots for each atom, and
+// how many of them are bonds.
+struct ShellEnds {
+  const int *atom;
+  const int *kept;
+  int slots;
+};
+
 // Capture the arithmetic once per parallel pass. Harmonics are interleaved
 // real and imaginary components, with one row per bond or per atom.
 struct Arithmetic {
