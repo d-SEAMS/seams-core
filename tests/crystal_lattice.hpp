@@ -42,9 +42,9 @@ inline Cloud lattice(const std::vector<std::array<double, 3>> &basis, int reps,
   return cloud;
 }
 
-inline Cloud fcc() {
+inline Cloud fcc(int reps = 3) {
   return lattice(
-      {{0.0, 0.0, 0.0}, {0.5, 0.5, 0.0}, {0.5, 0.0, 0.5}, {0.0, 0.5, 0.5}}, 3,
+      {{0.0, 0.0, 0.0}, {0.5, 0.5, 0.0}, {0.5, 0.0, 0.5}, {0.0, 0.5, 0.5}}, reps,
       4.0);
 }
 

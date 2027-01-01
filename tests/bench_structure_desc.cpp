@@ -13,55 +13,22 @@
 ** is pinned to one thread so the printed times are a serial baseline.
 */
 
-#include <mol_sys.hpp>
+#include "crystal_lattice.hpp"
+
 #include <neighbours.hpp>
 #include <structure_desc.hpp>
 
-#include <array>
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
-#include <vector>
 
 #ifdef SEAMS_HAS_OPENMP
 #include <omp.h>
 #endif
 
 namespace {
-
-using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
-
-Cloud fcc(int reps, double a) {
-  Cloud cloud;
-  const std::array<std::array<double, 3>, 4> basis = {
-      {{0.0, 0.0, 0.0}, {0.5, 0.5, 0.0}, {0.5, 0.0, 0.5}, {0.0, 0.5, 0.5}}};
-  int id = 1;
-  for (int i = 0; i < reps; i++) {
-    for (int j = 0; j < reps; j++) {
-      for (int k = 0; k < reps; k++) {
-        for (const auto &b : basis) {
-          molSys::Point<double> p;
-          p.type = 1;
-          p.atomID = id;
-          p.molID = id;
-          p.x = (i + b[0]) * a;
-          p.y = (j + b[1]) * a;
-          p.z = (k + b[2]) * a;
-          cloud.pts.push_back(p);
-          cloud.idIndexMap[id] = id - 1;
-          id++;
-        }
-      }
-    }
-  }
-  cloud.nop = static_cast<int>(cloud.pts.size());
-  cloud.currentFrame = 1;
-  const double L = reps * a;
-  cloud.box = {L, L, L};
-  cloud.boxLow = {0.0, 0.0, 0.0};
-  return cloud;
-}
 
 template <typename Fn> double millis(Fn &&fn) {
   const auto t0 = std::chrono::steady_clock::now();
@@ -81,7 +48,7 @@ int main(int argc, char **argv) {
   }
 #endif
 
-  auto cloud = fcc(n, 4.0);
+  auto cloud = dseams_test::fcc(n);
   auto nList = nneigh::neighListO(3.2, cloud, 1);
 
   const double tClassify =
@@ -91,8 +58,16 @@ int main(int argc, char **argv) {
   const double tVoronoi =
       millis([&]() { (void)chill::voronoiFeatures(cloud, 4.8); });
 
+  int correct = 0;
+  double largest = 0.0;
+  for (const auto &hit : chill::classifyTemplates(cloud, nList, 12)) {
+    correct += hit.kind == chill::CrystalKind::fcc;
+    largest = std::max(largest, hit.rmsd);
+  }
   std::cout << "n                       " << n << "\n"
             << "nop                     " << cloud.nop << "\n"
+            << "FCC                     " << correct << "\n"
+            << "max_rmsd                " << std::setprecision(17) << largest << "\n"
             << "classifyTemplates/ms    " << std::fixed << std::setprecision(3)
             << tClassify << "\n"
             << "soapSpectrumAll/ms      " << tSoap << "\n"
