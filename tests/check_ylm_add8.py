@@ -26,7 +26,9 @@ def main():
     needed = symbols("-u", sys.argv[1])
     if not needed:
         sys.exit("the archive calls no seams::ylm function")
-    missing = sorted(needed - symbols("--defined-only", sys.argv[2]))
+    # Apple's nm spells the defined-symbol filter -U.
+    defined = "-U" if sys.platform == "darwin" else "--defined-only"
+    missing = sorted(needed - symbols(defined, sys.argv[2]))
     if missing:
         sys.stderr.write("\n".join(missing) + "\n")
         sys.exit("the library lacks a harmonic kernel that the archive calls at -O0")
