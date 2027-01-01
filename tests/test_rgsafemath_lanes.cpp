@@ -480,6 +480,23 @@ TEST_CASE("a frame fit gives the rotation back", "[rgsafemath]") {
   }
 }
 
+TEST_CASE("A scaled shell retains a small orthogonal perturbation", "[rgsafemath][symmetry]") {
+  // The six axial sites give a power of 6. Two opposite displacements
+  // at the center add 2 d^2 to the mobile power, leaving covariance 2 I.
+  double fixed[17][3] = {}, mobile[17][3] = {};
+  for (int k = 0; k < 3; ++k) {
+    fixed[2 * k][k] = mobile[2 * k][k] = 1.0;
+    fixed[2 * k + 1][k] = mobile[2 * k + 1][k] = -1.0;
+  }
+  for (const double d : {0.5, 0x1p-16, 0x1p-36}) {
+    CAPTURE(d);
+    mobile[6][2] = d;
+    mobile[7][2] = -d;
+    const double expected = d / std::sqrt(3.0 + d * d);
+    REQUIRE_THAT(seams::fit::scaleFreeError(fixed, mobile, 17), WithinRel(expected, 2e-14));
+  }
+}
+
 TEST_CASE("Steinhardt parameters skip unknown and repeated neighbours", "[rgsafemath][bop]") {
   const Cloud cloud = cell(anyBox(), 60);
   const int l = GENERATE(3, 4, 6);

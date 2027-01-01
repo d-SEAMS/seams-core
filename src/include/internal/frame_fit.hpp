@@ -92,6 +92,54 @@ inline double rotation(const double h[3][3], double turn[3][3]) {
   return fit.lambda;
 }
 
+// Accumulate the two powers in the covariance pass. The tetrahedron
+// needs a rotation, the complete shell also the best scale.
+struct ShellMoments {
+  Centers center;
+  double h[3][3] = {};
+  double fixedPower = 0;
+  double mobilePower = 0;
+
+  ShellMoments(const double fixed[][3], const double mobile[][3], int n)
+      : center(fixed, mobile, n) {
+    for (int i = 0; i < n; ++i) {
+      double p[3], q[3];
+      for (int k = 0; k < 3; ++k) {
+        p[k] = fixed[i][k] - center.fixed[k];
+        q[k] = mobile[i][k] - center.mobile[k];
+      }
+      rgsafemath::geometry::add_outer3(h, p, q);
+      fixedPower += rgsafemath::geometry::dot3(p, p);
+      mobilePower += rgsafemath::geometry::dot3(q, q);
+    }
+  }
+};
+
+// Fraction of the template norm left after translation, proper rotation
+// and uniform scaling. Subtracting the squared correlation from one
+// would report a perfect match for small displacements.
+inline double scaleFreeError(const double fixed[][3], const double mobile[][3], int n) {
+  const ShellMoments m(fixed, mobile, n);
+  if (!(m.fixedPower > 1e-18 && m.mobilePower > 1e-18)) {
+    return 1.0;
+  }
+  double turn[3][3];
+  const double scale = rotation(m.h, turn) / m.mobilePower;
+  rgsafemath::Sum2 residual;
+  for (int i = 0; i < n; ++i) {
+    double q[3], error[3];
+    for (int k = 0; k < 3; ++k) {
+      q[k] = mobile[i][k] - m.center.mobile[k];
+    }
+    rgsafemath::geometry::apply3(turn, q, error);
+    for (int k = 0; k < 3; ++k) {
+      error[k] = (fixed[i][k] - m.center.fixed[k]) - scale * error[k];
+    }
+    residual.add(rgsafemath::geometry::dot3(error, error));
+  }
+  return rgsafemath::sqrt_inline(residual.value() / m.fixedPower);
+}
+
 //! The same map from one Jacobi sweep over Horn's matrix. It turns about the
 //! right axis by nearly the right angle. The four point gates of the ice shell
 //! match are set on it.

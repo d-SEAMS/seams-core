@@ -123,8 +123,11 @@ cosine 1. An arm above 0.90 is eclipsed. Four eclipsed arms are left
 unmatched, except on the recovery pass, where that pattern is
 hexagonal. The eclipsed arm is anchored to the eclipsed arm of the
 template. The four-point orientation uses one Jacobi sweep. For the
-seventeen-atom residual, the fit uses the largest eigenvalue of the
-converged Horn matrix. A shell that is still far after a few
+seventeen-atom residual, the frame solver gives the rotation and the
+largest eigenvalue of the Horn matrix. Dividing that eigenvalue by the
+sum of squared mobile radii gives the scale. The code measures each
+displacement after applying both rotation and scale, so a nearly
+ideal shell keeps its small residual. A shell that is still far after a few
 correspondences is left unmatched, and a shell with only one crystal
 neighbour is abandoned sooner than a shell with two.
 

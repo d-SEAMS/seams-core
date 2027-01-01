@@ -343,44 +343,11 @@ SEAMS_ALWAYS_INLINE void takeRun(const Cells &cells, const Run &run, const doubl
 
 using seams::fit::dist2;
 
-// Accumulate the two powers in the covariance pass. The tetrahedron
-// needs a rotation, the complete shell only the best correlation.
-struct ShellMoments {
-  double h[3][3] = {};
-  double fixedPower = 0;
-  double mobilePower = 0;
-
-  ShellMoments(const double fixed[][3], const double mobile[][3], int n) {
-    const seams::fit::Centers center(fixed, mobile, n);
-    for (int i = 0; i < n; ++i) {
-      double p[3], q[3];
-      for (int k = 0; k < 3; ++k) {
-        p[k] = fixed[i][k] - center.fixed[k];
-        q[k] = mobile[i][k] - center.mobile[k];
-      }
-      rgsafemath::geometry::add_outer3(h, p, q);
-      fixedPower += rgsafemath::geometry::dot3(p, p);
-      mobilePower += rgsafemath::geometry::dot3(q, q);
-    }
-  }
-};
-
 double fitTetrahedron(const double fixed[][3], const double mobile[][3], double (&r)[3][3]) {
-  const ShellMoments m(fixed, mobile, 4);
+  const seams::fit::ShellMoments m(fixed, mobile, 4);
   const double lambda = seams::fit::firstRotation(m.h, r);
   const double error = m.fixedPower + m.mobilePower - 2.0 * lambda;
   return rgsafemath::sqrt_inline(std::max(0.0, error) / 4.0);
-}
-
-double scaleFreeError(const Shell17 &fixed, const Shell17 &mobile) {
-  const ShellMoments m(fixed.p, mobile.p, 17);
-  if (!(m.fixedPower > 1e-18 && m.mobilePower > 1e-18)) {
-    return 1.0;
-  }
-  const seams::fit::Spectrum fit(m.h);
-  const double lambda = fit.value[fit.largest];
-  const double relative = (lambda * lambda) / (m.fixedPower * m.mobilePower);
-  return rgsafemath::sqrt_inline(std::max(0.0, 1.0 - relative));
 }
 
 double tetraChirality(const double v[4][3]) {
@@ -1095,7 +1062,7 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
         bestK = kind;
         break;
       }
-      const double frac = scaleFreeError(fixed17, mobile17);
+      const double frac = seams::fit::scaleFreeError(fixed17.p, mobile17.p, 17);
       if (frac < best) {
         best = frac;
         bestK = kind;
