@@ -73,6 +73,11 @@ the minimage 0.6.1 crate even when the direct C++ interface is off.
 Both crates use rgsafemath-core 0.27.1, the version in the engine's
 rgsafemath wrap.
 
+With ~SEAMS_PRODUCT=repro~, the matrix product uses the exact
+rgsafemath kernel. Each entry rounds once, with the same error bound
+as a single reproducible dot product. The Ozaki-II and reproducible
+kernels share the packing of padded rows.
+
 For a fit, the engine supplies the displacements, the correspondence
 and the rule for accepting a shell. The rotation solver in
 rgsafemath takes the three by three covariance matrix. The same

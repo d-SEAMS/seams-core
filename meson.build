@@ -624,6 +624,7 @@ int main() {
   const rgsafemath::geometry::LowerCell cell{1.0, 1.0, 1.0, 0.0, 0.0, 0.0};
   const auto gap = cell.fraction_gap(1.0, 1.0, 1.0, 0.0, 0.0, 0.0);
   rgsafemath_gemm_plain(0, 0, 1, 1, 1, 1.0, r, 1, r, 1, 0.0, r + 1, 1);
+  rgsafemath_exact_gemm(r, r, 1, 1, 1, RGSAFEMATH_EXACT_GEMM_AUTO, r + 1);
   rgsafemath_frame_kabsch_rotation(r, r, r);
   return rgsafemath::geometry::rounded(gap.x) + rgsafemath::nearest_period_inline(1.0, 2.0) > rgsafemath::lanes::width();
 }

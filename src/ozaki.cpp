@@ -431,15 +431,18 @@ void prepareRepro() {
   citeRgsafemath(seams::cite::CiteKey::DemmelNguyen2015);
 }
 
+// One nearest-even rounding of the exact sum of products. A whole
+// subnormal spacing also covers a nonzero result rounded to zero.
+double reproBound(double value) {
+  if (!std::isfinite(value)) {
+    return std::numeric_limits<double>::infinity();
+  }
+  return std::max(std::numeric_limits<double>::denorm_min(), std::fabs(value) * 0x1p-53);
+}
+
 RealDot reproComponent(const double *x, const double *y, int n) {
   const double value = rgsafemath_repro_dot(x, y, static_cast<std::size_t>(n));
-  // One nearest-even rounding of the exact sum of products. A whole
-  // subnormal spacing also covers a nonzero result rounded to zero.
-  const bool finite = std::isfinite(value);
-  const double bound = finite ? std::max(std::numeric_limits<double>::denorm_min(),
-                                         std::fabs(value) * 0x1p-53)
-                              : std::numeric_limits<double>::infinity();
-  return {value, bound, finite, n, "rgsafemath-repro"};
+  return {value, reproBound(value), std::isfinite(value), n, "rgsafemath-repro"};
 }
 
 RealDot dotRepro(const double *x, const double *y, int n) {
@@ -1549,130 +1552,88 @@ double maxBoundOf(const double *v, int count) {
   return hi;
 }
 
-// Prime count rgsafemath's Ozaki-II kernel reports for inner length k.
-// 2 * 53 + ceil(log2(chunk)) + 2 bits, covered by the 21-bit prime prefix.
-int ozakiCoveredModuli(int k) {
-  if (k <= 0) {
-    return 0;
+// The shared matrix kernels take packed rows. Only a padded operand
+// needs storage. A row of bounds always contains exactly n entries.
+const double *packed(const double *src, int rows, int cols, int stride,
+                     std::vector<double> &storage) {
+  if (stride == cols) {
+    return src;
   }
-  int total = 0;
-  int done = 0;
-  constexpr int chunkCap = 32768;
-  while (done < k) {
-    const int ck = std::min(k - done, chunkCap);
-    const int bits = 108 + ceilLog2(ck);
-    int nprimes = 6;
-    if (bits <= 20) {
-      nprimes = 1;
-    } else if (bits <= 41) {
-      nprimes = 2;
-    } else if (bits <= 62) {
-      nprimes = 3;
-    } else if (bits <= 83) {
-      nprimes = 4;
-    } else if (bits <= 104) {
-      nprimes = 5;
-    }
-    if (nprimes > total) {
-      total = nprimes;
-    }
-    done += ck;
+  storage.resize(static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols));
+  for (int i = 0; i < rows; ++i) {
+    const auto row = static_cast<std::ptrdiff_t>(i);
+    std::copy_n(src + row * stride, cols, storage.data() + row * cols);
   }
-  return total;
+  return storage.data();
 }
 
-// Row strips match one gemm: A is scaled per row and B per column, and the
-// C API here is built without its own thread pool.
-GemmInfo gemmOzakiIIRgsafemath(int m, int n, int k, const double *A, int lda, const double *B,
-                               int ldb, double *C, int ldc, double *bounds) {
-  citeRgsafemath(seams::cite::CiteKey::Ozaki2026Scheme2);
-  GemmInfo info{false, "rgsafemath-ozaki-ii", 0, 53, 0.0};
-  if (m <= 0 || n <= 0) {
-    info.ok = true;
-    return info;
+GemmInfo sharedGemm(int m, int n, int k, const double *A, int lda, const double *B,
+                    int ldb, double *C, int ldc, double *bounds, Mode which) {
+  const bool repro = which == Mode::Repro;
+  if (repro) {
+    prepareRepro();
+  } else {
+    citeRgsafemath(seams::cite::CiteKey::Ozaki2026Scheme2);
   }
-  if (k <= 0) {
-    for (int i = 0; i < m; i++) {
-      for (int j = 0; j < n; j++) {
-        C[static_cast<std::ptrdiff_t>(i) * ldc + j] = 0.0;
-        if (bounds != nullptr) {
-          bounds[static_cast<std::ptrdiff_t>(i) * n + j] = 0.0;
-        }
-      }
+  // The Ozaki-II kernel covers a pair of 53-bit significands with six
+  // moduli in every nonempty chunk.
+  GemmInfo info{false, repro ? "rgsafemath-repro" : "rgsafemath-ozaki-ii",
+                repro ? 0 : 6, repro ? 0 : 53, 0.0};
+  std::vector<double> aPack, bPack, cPack;
+  const auto *a = packed(A, m, k, lda, aPack);
+  const auto *b = packed(B, k, n, ldb, bPack);
+  const auto cols = static_cast<std::size_t>(n);
+  const auto inner = static_cast<std::size_t>(k);
+  if (ldc != n) {
+    cPack.resize(static_cast<std::size_t>(m) * cols);
+  }
+  auto *c = ldc == n ? C : cPack.data();
+  const auto strip = [&](int first, int last) {
+    const auto start = static_cast<std::size_t>(first);
+    const auto rows = static_cast<std::size_t>(last - first);
+    const auto *left = a + start * inner;
+    auto *out = c + start * cols;
+    auto *errors = bounds ? bounds + start * cols : nullptr;
+    if (!repro) {
+      return rgsafemath_ozaki2_gemm(left, b, rows, inner, cols, out, errors);
     }
-    info.ok = true;
-    return info;
-  }
-  std::vector<double> aPack;
-  std::vector<double> bPack;
-  std::vector<double> cPack;
-  const double *aUse = A;
-  const double *bUse = B;
-  double *cUse = C;
-  if (lda != k) {
-    aPack.resize(static_cast<std::size_t>(m) * static_cast<std::size_t>(k));
-    for (int i = 0; i < m; i++) {
-      for (int t = 0; t < k; t++) {
-        aPack[static_cast<std::size_t>(i) * static_cast<std::size_t>(k) + static_cast<std::size_t>(t)] =
-            A[static_cast<std::ptrdiff_t>(i) * lda + t];
-      }
+    const auto status = rgsafemath_exact_gemm(left, b, rows, inner, cols,
+                                               RGSAFEMATH_EXACT_GEMM_AUTO, out);
+    if (errors && status == RGSAFEMATH_OK) {
+      std::transform(out, out + rows * cols, errors, reproBound);
     }
-    aUse = aPack.data();
-  }
-  if (ldb != n) {
-    bPack.resize(static_cast<std::size_t>(k) * static_cast<std::size_t>(n));
-    for (int t = 0; t < k; t++) {
-      for (int j = 0; j < n; j++) {
-        bPack[static_cast<std::size_t>(t) * static_cast<std::size_t>(n) + static_cast<std::size_t>(j)] =
-            B[static_cast<std::ptrdiff_t>(t) * ldb + j];
-      }
-    }
-    bUse = bPack.data();
-  }
-  const bool cStrided = ldc != n;
-  if (cStrided) {
-    cPack.resize(static_cast<std::size_t>(m) * static_cast<std::size_t>(n));
-    cUse = cPack.data();
-  }
-  std::atomic<int32_t> status{RGSAFEMATH_OK};
+    return status;
+  };
+  // The linked kernels have no pool. Each worker owns complete rows
+  // so that it sees the entire contraction and rounds only once.
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel if (m >= 32 && omp_get_max_threads() > 1)
-#endif
-  {
-    int tid = 0;
-    int nt = 1;
-#ifdef SEAMS_HAS_OPENMP
-    tid = omp_get_thread_num();
-    nt = omp_get_num_threads();
-#endif
-    const int i0 = static_cast<int>((static_cast<long long>(m) * tid) / nt);
-    const int i1 = static_cast<int>((static_cast<long long>(m) * (tid + 1)) / nt);
-    if (i1 > i0) {
-      const int32_t local = rgsafemath_ozaki2_gemm(
-          aUse + static_cast<std::ptrdiff_t>(i0) * k, bUse, static_cast<std::size_t>(i1 - i0),
-          static_cast<std::size_t>(k), static_cast<std::size_t>(n),
-          cUse + static_cast<std::ptrdiff_t>(i0) * n,
-          bounds == nullptr ? nullptr : bounds + static_cast<std::ptrdiff_t>(i0) * n);
-      if (local != RGSAFEMATH_OK) {
-        status.store(local, std::memory_order_release);
+  if (m >= 32 && omp_get_max_threads() > 1) {
+    int failed = 0;
+#pragma omp parallel reduction(| : failed)
+    {
+      const int tid = omp_get_thread_num();
+      const int nt = omp_get_num_threads();
+      const int first = static_cast<int>((static_cast<long long>(m) * tid) / nt);
+      const int last = static_cast<int>((static_cast<long long>(m) * (tid + 1)) / nt);
+      if (first < last) {
+        failed |= strip(first, last) != RGSAFEMATH_OK;
       }
     }
-  }
-  if (status.load(std::memory_order_acquire) != RGSAFEMATH_OK) {
+    if (failed) {
+      return info;
+    }
+  } else
+#endif
+  if (strip(0, m) != RGSAFEMATH_OK) {
     return info;
   }
-  if (cStrided) {
-    for (int i = 0; i < m; i++) {
-      for (int j = 0; j < n; j++) {
-        C[static_cast<std::ptrdiff_t>(i) * ldc + j] =
-            cPack[static_cast<std::size_t>(i) * static_cast<std::size_t>(n) +
-                  static_cast<std::size_t>(j)];
-      }
+  if (ldc != n) {
+    for (int i = 0; i < m; ++i) {
+      const auto row = static_cast<std::ptrdiff_t>(i);
+      std::copy_n(c + row * n, n, C + row * ldc);
     }
   }
   info.ok = true;
-  info.moduli = ozakiCoveredModuli(k);
-  info.sliceWidth = 53;
   info.maxBound = maxBoundOf(bounds, m * n);
   return info;
 }
@@ -1698,19 +1659,8 @@ void fp64Gemm(int m, int n, int k, const double *A, int lda, const double *B,
 GemmInfo gemmOzakiII(int m, int n, int k, const double *A, int lda, const double *B,
                      int ldb, double *C, int ldc, double *bounds, Int8Backend backend) {
   GemmInfo info{false, "ozaki-ii", 0, 0, 0.0};
-  if (backend == Int8Backend::Auto) {
-    const GemmInfo fast =
-        gemmOzakiIIRgsafemath(m, n, k, A, lda, B, ldb, C, ldc, bounds);
-    if (fast.ok) {
-      return fast;
-    }
-  }
   const CrtTable &table = crt();
   info.moduli = table.s;
-  if (m <= 0 || n <= 0 || k <= 0) {
-    info.ok = true;
-    return info;
-  }
   const int kSum = table.sumBits - ceilLog2(std::max(k, 1));
   if (kSum < 4) {
     return info;
@@ -1821,19 +1771,7 @@ GemmInfo gemmOzakiII(int m, int n, int k, const double *A, int lda, const double
 
 GemmInfo gemm(int m, int n, int k, const double *A, int lda, const double *B, int ldb,
               double *C, int ldc, Mode which, double *bounds, Int8Backend backend) {
-  GemmInfo info{true, "fp64-avx512", 0, 0, 0.0};
-  if (which == Mode::OzakiII) {
-    return gemmOzakiII(m, n, k, A, lda, B, ldb, C, ldc, bounds, backend);
-  }
-  if (which == Mode::Fp64) {
-    fp64Gemm(m, n, k, A, lda, B, ldb, C, ldc);
-    if (bounds != nullptr) {
-      std::fill(bounds, bounds + static_cast<std::ptrdiff_t>(m) * n, 0.0);
-    }
-    info.backend = "fp64-avx512";
-    return info;
-  }
-  info.backend = modeName(which);
+  GemmInfo info{true, modeName(which), 0, 0, 0.0};
   if (m <= 0 || n <= 0) {
     return info;
   }
@@ -1844,6 +1782,23 @@ GemmInfo gemm(int m, int n, int k, const double *A, int lda, const double *B, in
     if (bounds) {
       std::fill_n(bounds, static_cast<std::ptrdiff_t>(m) * n, 0.0);
     }
+    return info;
+  }
+  if (which == Mode::Repro || (which == Mode::OzakiII && backend == Int8Backend::Auto)) {
+    const auto result = sharedGemm(m, n, k, A, lda, B, ldb, C, ldc, bounds, which);
+    if (result.ok) {
+      return result;
+    }
+  }
+  if (which == Mode::OzakiII) {
+    return gemmOzakiII(m, n, k, A, lda, B, ldb, C, ldc, bounds, backend);
+  }
+  if (which == Mode::Fp64) {
+    fp64Gemm(m, n, k, A, lda, B, ldb, C, ldc);
+    if (bounds != nullptr) {
+      std::fill_n(bounds, static_cast<std::ptrdiff_t>(m) * n, 0.0);
+    }
+    info.backend = "fp64-avx512";
     return info;
   }
   if (which == Mode::Dot2 && !bounds && lda == k && ldb == n && ldc == n) {
