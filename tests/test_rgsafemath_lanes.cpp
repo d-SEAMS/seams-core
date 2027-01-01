@@ -728,6 +728,31 @@ TEST_CASE("Large powers retain the remainder of the distance ratio", "[rgsafemat
   ON_EVERY_WIDTH(smooth, switchRow(sw, at, count, value.data(), slope.data()); check())
 }
 
+TEST_CASE("A small length scale restores switch slopes on every width", "[rgsafemath][smooth_cv]") {
+  // At x = 2^-242, x^5 rounds to zero, but 6 x^5 / r0 is normal.
+  // On the other side, x^-6 or x^-7 vanishes before division by r.
+  for (int m : {12, 13}) {
+    const auto sw = smooth::makeSwitch(0x1p-520, 0, 6, m, 2, 3);
+    const double far = m == 12 ? 0x1p-320 : 0x1p-355;
+    const double upper = m == 12 ? -6 * 0x1p-880 : -7 * 0x1p-800;
+    const double lower = -6 * 0x1p-690;
+    const double at[] = {0x1p-762, far, 0, sw.r0, far, 0x1p-762, 3, 4, far};
+    const double middle = -3.0 * (m - 6) / (m * sw.r0);
+    const double expected[] = {lower, upper, 0, middle, upper, lower, 0, 0, upper};
+    std::vector<double> value(std::size(at)), slope(std::size(at));
+    std::vector<std::vector<double>> seen;
+    ON_EVERY_WIDTH(smooth, switchRow(sw, at, std::size(at), value.data(), slope.data());
+                   seen.push_back(slope))
+    for (const auto &row : seen) {
+      REQUIRE(row == seen.front());
+      for (std::size_t i = 0; i < row.size(); ++i) {
+        CAPTURE(i, m);
+        REQUIRE_THAT(row[i], WithinRel(expected[i], 2e-15));
+      }
+    }
+  }
+}
+
 TEST_CASE("Value-only switches stop at the end of a partial row", "[rgsafemath][smooth_cv]") {
   const auto sw = GENERATE(smooth::makeSwitch(1, 0, 6, 12, 2, 3),
                            smooth::makeSwitch(1, 0, 6, 13, 2, 3),

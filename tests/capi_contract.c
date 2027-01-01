@@ -2645,6 +2645,12 @@ static void cv_contract(void) {
   truth(fabs(s / 1.73633703173862278258e-105 - 1.0) < 1e-15, fn, "large exponent value");
   truth(fabs(ds / -3.16090510311173285220e-102 - 1.0) < 1e-15, fn, "large exponent slope");
 
+  /* At x = 1/2 the rounded value is one. The derivative still contains
+   * -2048 * 2^-2047 / r0, well within the normal range. */
+  expect(seams_switch_rational(0x1p-1061, 0x1p-1060, 0, 2048, 4096, 2, 3, &s, &ds),
+         SEAMS_OK, fn, "subnormal length scale");
+  truth(s == 1.0 && ds == -0x1p-976, fn, "normal slope after scaling");
+
   fn = "seams_cv_create";
   seams_cv *cv = NULL;
   expect(seams_cv_create(0.3, 2.6, 6, 12, 3.0, 3.2, 6, NULL), SEAMS_ERR_NULL, fn, "null out");
