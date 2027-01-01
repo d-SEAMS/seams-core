@@ -9,6 +9,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <Eigen/Geometry>
 #include <bop.hpp>
 #include <frame_fit.hpp>
 #include <generic.hpp>
@@ -153,6 +154,78 @@ TEST_CASE("one spectrum gives the optimal map of either handedness", "[rgsafemat
         REQUIRE_THAT(map[i][j], WithinAbs(expected[i][j], 2e-15));
       }
     }
+  }
+}
+
+TEST_CASE("orthogonal fits recover known maps at both signs and across scales", "[rgsafemath]") {
+  Draw draw;
+  for (int sample = 0; sample < 512; ++sample) {
+    // Three pairs of opposite points with distinct lengths. Form
+    // the covariance of a known map independently of the solver.
+    Eigen::Quaterniond q;
+    for (int i = 0; i < 4; ++i) {
+      q.coeffs()[i] = draw() - 0.5;
+    }
+    Eigen::Matrix3d expected = q.normalized().toRotationMatrix();
+    if (sample % 2 == 0) {
+      expected.row(0) *= -1.0;
+    }
+    for (int exponent : {0, -400, 400}) {
+      CAPTURE(sample, exponent);
+      double h[3][3];
+      for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          h[i][j] = std::ldexp((i + 1) * expected(j, i), exponent);
+        }
+      }
+      double map[3][3];
+      seams::fit::Spectrum(h).orthogonal(map);
+      for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          REQUIRE_THAT(map[i][j], WithinAbs(expected(i, j), 5e-15));
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("a planar shell takes the proper map on a tie", "[rgsafemath]") {
+  const double h[3][3] = {{2, 0, 0}, {0, -1, 0}, {0, 0, 0}};
+  double map[3][3];
+  seams::fit::Spectrum(h).orthogonal(map);
+  REQUIRE(map[0][0] == 1.0);
+  REQUIRE(map[1][1] == -1.0);
+  REQUIRE(map[2][2] == -1.0);
+}
+
+TEST_CASE("a thin shell retains its orientation below the precision of the trace",
+          "[rgsafemath]") {
+  for (int shift : {-400, 0, 400}) {
+    const double scale = std::ldexp(1.0, shift);
+    for (double sign : {1.0, -1.0}) {
+      CAPTURE(shift, sign);
+      const double thin = sign * scale * 0x1p-300;
+      const double h[3][3] = {{2 * scale, 0, 0}, {0, scale, 0}, {0, 0, thin}};
+      double map[3][3];
+      seams::fit::Spectrum(h).orthogonal(map);
+      REQUIRE(map[0][0] == 1.0);
+      REQUIRE(map[1][1] == 1.0);
+      REQUIRE(map[2][2] == sign);
+    }
+  }
+}
+
+TEST_CASE("cancellation in the determinant preserves the sign of the last bit",
+          "[rgsafemath]") {
+  const double step = 0x1p-52;
+  // (1 + step)(1 - step) rounds to one. The exact minor is -step^2.
+  for (double sign : {1.0, -1.0}) {
+    CAPTURE(sign);
+    const double h[3][3] = {{1 + step, 1, 0}, {1, 1 - step, 0}, {0, 0, sign}};
+    double map[3][3];
+    seams::fit::Spectrum(h).orthogonal(map);
+    REQUIRE_THAT(rgsafemath::geometry::triple3(map[0], map[1], map[2]),
+                 WithinAbs(-sign, 3e-15));
   }
 }
 
