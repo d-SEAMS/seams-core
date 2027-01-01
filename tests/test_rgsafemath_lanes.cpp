@@ -21,6 +21,7 @@
 #include <cfenv>
 #include <cmath>
 #include <complex>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -811,15 +812,16 @@ TEST_CASE("A single switch gives the same bits as its place in a full row",
   const auto sw = GENERATE(smooth::makeSwitch(0.3, 2.6, 6, 12, 3.0, 3.2),
                            smooth::makeSwitch(0.3, 2.6, 6, 13, 3.0, 3.2),
                            smooth::makeSwitch(0.3, 2.6, 100, 1100, 3.0, 3.2));
+  const auto word = [](double x) { return std::bit_cast<std::uint64_t>(x); };
   const double at[] = {0.0, 2.6, 2.71, 3.13, 2.91, 3.2, 3.0, 2.9};
   std::array<double, std::size(at)> values{}, slopes{};
   ON_EVERY_WIDTH(smooth, switchRow(sw, at, std::size(at), values.data(), slopes.data());
                  for (std::size_t i = 0; i < std::size(at); ++i) {
                    CAPTURE(sw.m, i);
                    double slope = 0.0;
-                   REQUIRE(sw(at[i], slope) == values[i]);
-                   REQUIRE(slope == slopes[i]);
-                   REQUIRE(sw.evaluate(at[i], nullptr) == values[i]);
+                   REQUIRE(word(sw(at[i], slope)) == word(values[i]));
+                   REQUIRE(word(slope) == word(slopes[i]));
+                   REQUIRE(word(sw.evaluate(at[i], nullptr)) == word(values[i]));
                  })
 }
 

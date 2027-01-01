@@ -146,7 +146,7 @@ static inline Pack taperRate(const RationalSwitch &sw, Ratio ratio, Pack fractio
 }
 
 // Values at n distances, with derivatives when slope is supplied.
-template <bool extendRange>
+template <bool extendRange, bool single = false>
 static inline void switchRowImpl(const RationalSwitch &sw, const double *distance, std::size_t n,
                                  double *value, double *slope) {
   const Pack zero(0.0), one(1.0), r0(sw.r0), d0(sw.d0), on(sw.dOn), last(sw.dMax);
@@ -154,7 +154,7 @@ static inline void switchRowImpl(const RationalSwitch &sw, const double *distanc
   const Pack gap(static_cast<double>(sw.m - sw.n));
   for (std::size_t first = 0; first < n; first += Pack::width) {
     const int left = n - first < Pack::width ? static_cast<int>(n - first) : Pack::width;
-    const Pack r = load_first(distance + first, left, sw.dMax);
+    const Pack r = single ? Pack(*distance) : load_first(distance + first, left, sw.dMax);
     const unsigned active = (1u << left) - 1u;
     const Pack dr = r - d0;
     const Mask risen = dr >= zero;
@@ -272,6 +272,10 @@ static inline void switchRow(const RationalSwitch &sw, const double *distance, s
   if (sw.r0 < 0x1p-900 ||
       (slope != nullptr && (sw.r0 < 0x1p-40 || sw.dMax - sw.dOn < 0x1p-40))) {
     switchRowImpl<true>(sw, distance, n, value, slope);
+  } else if (n == 1) {
+    // Broadcasting a single distance keeps the row arithmetic without
+    // constructing a partial pack for each scalar call.
+    switchRowImpl<false, true>(sw, distance, 1, value, slope);
   } else {
     switchRowImpl<false>(sw, distance, n, value, slope);
   }
