@@ -10,19 +10,44 @@ namespace RGSAFEMATH_LANES_NAME {
 
 using namespace rgsafemath::lanes::RGSAFEMATH_LANES_NAME;
 
-// Horner for 1 + y + ... + y^(k-1) and its derivative.
-struct Geometric {
-  Pack sum{0.0};
-  Pack deriv{0.0};
+// Extend a geometric sum without changing its rounding order.
+static inline Pack extendSum(Pack sum, Pack y, int times) {
+  for (int i = 0; i < times; ++i) {
+    sum = sum * y + Pack(1.0);
+  }
+  return sum;
+}
+
+// G_k = sum y^i for i = 0 .. k-1, its first moment y G'_k and y^(k-1).
+// Concatenating two blocks costs one step even for large exponents.
+struct Series {
+  Pack sum{1.0};
+  Pack moment{0.0};
+  Twofold<Pack> last{Pack(1.0), Pack(0.0)};
 };
 
-static inline Geometric geometricStep(Geometric at, Pack y, int times) {
-  const Pack one(1.0);
-  for (int i = 0; i < times; ++i) {
-    at.deriv = at.deriv * y + at.sum;
-    at.sum = at.sum * y + one;
+static inline Series geometric(Pack y, int count) {
+  Series g;
+  int bit = 1;
+  while (bit <= count / 2) {
+    bit *= 2;
   }
-  return at;
+  int k = 1;
+  for (bit >>= 1; bit > 0; bit >>= 1) {
+    const auto power = g.last * y;
+    g.moment = g.moment + power.hi * (g.moment + Pack(static_cast<double>(k)) * g.sum);
+    g.sum = g.sum + power.hi * g.sum;
+    k *= 2;
+    if ((count & bit) != 0) {
+      g.last = power * power;
+      g.moment = g.moment + Pack(static_cast<double>(k)) * g.last.hi;
+      g.sum = g.sum + g.last.hi;
+      ++k;
+    } else {
+      g.last = power * g.last;
+    }
+  }
+  return g;
 }
 
 // Keep both parts until the last product. On the far side, the small
@@ -74,20 +99,27 @@ static inline void switchRow(const RationalSwitch &sw, const double *distance, s
       if ((bits(dr > r0) & ((1u << left) - 1u)) != 0) {
         // Preserve the rounded product y^n (G_n / G_2n) above r0.
         // Only the value needs these sums, never their derivatives.
-        const Geometric upper = geometricStep({}, y, sw.n);
-        const Geometric lower = geometricStep(upper, y, sw.n);
-        rational = select(near, inverse, power * (upper.sum / lower.sum));
+        const Pack upper = extendSum(zero, y, sw.n);
+        const Pack lower = extendSum(upper, y, sw.n);
+        rational = select(near, inverse, power * (upper / lower));
       }
       rise = -gap * select(near, previous.hi, power) * inverse * inverse;
     } else {
-      const Geometric upper = geometricStep({}, y, sw.n);
-      const Geometric lower = geometricStep(upper, y, sw.m - sw.n);
-      const Pack q = upper.sum / lower.sum;
-      const Pack dq =
-          (upper.deriv * lower.sum - upper.sum * lower.deriv) / (lower.sum * lower.sum);
-      const Pack power = integerPower(y, sw.m - sw.n).hi;
-      rational = select(risen, select(near, q, power * q), one);
-      rise = select(near, dq, -power * (gap * q + y * dq));
+      // Write G_m = A + y^n B with A = G_n and B = G_(m-n).
+      // Differentiate A/G_m on the near side and 1 - B/G_m on the
+      // far side. The small power factors out of each numerator.
+      const Series a = geometric(y, sw.n);
+      const Series b = geometric(y, sw.m - sw.n);
+      const Pack denom = a.sum + (a.last * y).hi * b.sum;
+      const Pack q = a.sum / denom;
+      const Pack power = (b.last * y).hi;
+      const Pack cross = a.sum * b.moment - b.sum * a.moment;
+      const Pack both = a.sum * b.sum;
+      const Pack leftSlope = Pack(static_cast<double>(sw.n)) * both + cross;
+      const Pack rightSlope = gap * both - cross;
+      rational = select(near, q, power * q);
+      rise = -select(near, a.last.hi, power) * select(near, leftSlope, rightSlope) /
+             (denom * denom);
     }
     const Pack drop = select(risen, rise / divisor, zero);
     // T = 1 - u^3 (10 - 15u + 6u^2) = v^3 (1 + 3u + 6u^2) with v = 1 - u. Each
