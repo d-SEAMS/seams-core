@@ -2580,6 +2580,38 @@ static void pore_contract(void) {
 /* ------------------------------------------------------------------ */
 /* Smooth collective variables                                         */
 
+/* The four tetrahedron vertices give G = a^2 I. Its determinant lies
+ * outside binary64 at both scales, but the volume and gradient fit. */
+static void cv_volume_contract(void) {
+  const char *fn = "seams_cv_value";
+  for (int exponent = -200; exponent <= 200; exponent += 400) {
+    const double a = ldexp(1.0, exponent);
+    const double lo = 7 * a, hi = 9 * a;
+    const double xyz[12] = {hi, hi, hi, hi, lo, lo, lo, hi, lo, lo, lo, hi};
+    const double box[9] = {0, 0, 0, 16 * a, 16 * a, 16 * a, 0, 0, 0};
+    seams_system *sys = seams_system_create();
+    seams_cv *cv = NULL;
+    expect(seams_system_set_atoms(sys, xyz, 4, box, 9, NULL, NULL), SEAMS_OK,
+           "seams_system_set_atoms", "scaled tetrahedron");
+    expect(seams_cv_create(a, 0, 6, 0, 3 * a, 4 * a, 6, &cv), SEAMS_OK, "seams_cv_create",
+           "scaled switch");
+    expect(seams_cv_rebuild(cv, sys, 0, NULL, 0, 0), SEAMS_OK, "seams_cv_rebuild",
+           "scaled tetrahedron");
+    double volume = 0.0, grad[12] = {0};
+    expect(seams_cv_value(cv, sys, SEAMS_CV_GYRATION_VOLUME, -1, &volume, grad, 12),
+           SEAMS_OK, fn, "scaled gyration volume");
+    const double expected = ldexp((20.0 / 3.0) * acos(-1.0) * sqrt(5.0), 3 * exponent);
+    truth(fabs(volume / expected - 1.0) < 1e-15, fn, "volume scales as a cubed");
+    for (int k = 0; k < 12; ++k) {
+      const double sign = xyz[k] == hi ? 1.0 : -1.0;
+      truth(fabs(grad[k] / (expected / (4 * a)) - sign) < 1e-15, fn,
+            "volume gradient scales as a squared");
+    }
+    seams_cv_destroy(cv);
+    seams_system_destroy(sys);
+  }
+}
+
 static void cv_contract(void) {
   const char *fn = "seams_switch_rational";
   double s = 0.0;
@@ -3247,6 +3279,7 @@ int main(int argc, char **argv) {
   trajectory_contract();
   pore_contract();
   cv_contract();
+  cv_volume_contract();
   voronoi_contract();
   radical_voronoi_contract();
   charge_site_contract();

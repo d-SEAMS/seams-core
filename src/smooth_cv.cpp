@@ -192,15 +192,6 @@ struct PrincipalAxes {
   double axis[3][3];
 };
 
-PrincipalAxes principalAxes(const double m[3][3]) {
-  double a[3][3] = {{m[0][0], m[0][1], m[0][2]},
-                    {m[0][1], m[1][1], m[1][2]},
-                    {m[0][2], m[1][2], m[2][2]}};
-  PrincipalAxes out;
-  rgsafemath::geometry::symmetric_eigen(a, out.value, out.axis);
-  return out;
-}
-
 } // namespace
 
 namespace smooth {
@@ -1658,7 +1649,6 @@ void Workspace::edgesToAtoms(const std::vector<double> &sbar, std::vector<double
 double Workspace::gyration(const Cloud &cloud, GyrationTerm term, int arg,
                            std::vector<double> *grad) {
   const int n = topo_.nAtoms;
-  std::vector<double> weight(static_cast<std::size_t>(n), 0.0);
   std::vector<double> w;
   std::vector<double> participation;
   if (arg >= 0) {
@@ -1668,10 +1658,9 @@ double Workspace::gyration(const Cloud &cloud, GyrationTerm term, int arg,
     w = ringWeights(topo_, s_);
     participation = ringParticipation(topo_, w, arg);
   }
-  for (const int i : selected_) {
-    weight[static_cast<std::size_t>(i)] =
-        arg >= 0 ? participation[static_cast<std::size_t>(i)] : 1.0;
-  }
+  const auto weight = [&](int i) {
+    return arg >= 0 ? participation[static_cast<std::size_t>(i)] : 1.0;
+  };
   if (selected_.empty()) {
     return 0.0;
   }
@@ -1726,37 +1715,44 @@ double Workspace::gyration(const Cloud &cloud, GyrationTerm term, int arg,
         ahead + 2 * reached, ahead + 3 * reached);
   std::vector<std::array<double, 3>> u(static_cast<std::size_t>(n));
   for (std::size_t k = 0; k < reached; ++k) {
-    const std::array<double, 3> foot = from[k] < 0
-                                           ? std::array<double, 3>{origin.x, origin.y, origin.z}
-                                           : u[static_cast<std::size_t>(from[k])];
+    // Keep each component relative to the same site. Adding the absolute
+    // origin here loses low bits that the centroid subtraction needs.
+    const auto foot = from[k] < 0 ? std::array<double, 3>{} : u[static_cast<std::size_t>(from[k])];
     u[static_cast<std::size_t>(order[k])] = {foot[0] + ahead[k], foot[1] + ahead[reached + k],
                                              foot[2] + ahead[2 * reached + k]};
   }
-  double total = 0.0;
-  std::array<double, 3> c{0.0, 0.0, 0.0};
+  rgsafemath::Sum2 mass, moment[3];
   for (const int i : selected_) {
-    const double wi = weight[static_cast<std::size_t>(i)];
-    total += wi;
-    rgsafemath::geometry::move_along3(c.data(), wi, u[static_cast<std::size_t>(i)].data(),
-                                      c.data());
+    const double wi = weight(i);
+    mass.add(wi);
+    for (std::size_t k = 0; k < 3; ++k) {
+      moment[k].add_prod(wi, u[static_cast<std::size_t>(i)][k]);
+    }
   }
+  const double total = mass.value();
   if (!(total > 0.0)) {
     return 0.0;
   }
-  for (double &ck : c) {
-    ck /= total;
-  }
+  const double c[3] = {moment[0].value() / total, moment[1].value() / total,
+                       moment[2].value() / total};
   double g[3][3] = {};
   for (const int i : selected_) {
-    const double wi = weight[static_cast<std::size_t>(i)];
-    const auto &ui = u[static_cast<std::size_t>(i)];
-    const double x[3] = {ui[0] - c[0], ui[1] - c[1], ui[2] - c[2]};
-    const double weighted[3] = {wi * x[0], wi * x[1], wi * x[2]};
-    rgsafemath::geometry::add_outer3(g, weighted, x);
+    const double wi = weight(i);
+    auto &x = u[static_cast<std::size_t>(i)];
+    for (std::size_t k = 0; k < 3; ++k) {
+      x[k] -= c[k];
+      g[k][k] += wi * x[k] * x[k];
+    }
+    if (term != GyrationTerm::Rg2) {
+      g[0][1] += wi * x[0] * x[1];
+      g[0][2] += wi * x[0] * x[2];
+      g[1][2] += wi * x[1] * x[2];
+    }
   }
-  for (auto &row : g) {
-    for (double &x : row) {
-      x /= total;
+  for (int a = 0; a < 3; ++a) {
+    g[a][a] /= total;
+    for (int b = a + 1; b < 3; ++b) {
+      g[b][a] = g[a][b] /= total;
     }
   }
   const double rg2 = g[0][0] + g[1][1] + g[2][2];
@@ -1770,35 +1766,44 @@ double Workspace::gyration(const Cloud &cloud, GyrationTerm term, int arg,
   PrincipalAxes axes{};
   double vol = 0.0;
   if (term == GyrationTerm::Volume) {
-    axes = principalAxes(g);
+    rgsafemath::geometry::symmetric_eigen(g, axes.value, axes.axis);
     const auto &e = axes.value;
     if (std::min({e[0], e[1], e[2]}) > smooth::kFlatEigenRatio * std::max({e[0], e[1], e[2]})) {
-      vol = kEllipsoid * rgsafemath::sqrt_inline(e[0] * e[1] * e[2]);
+      // The determinant can underflow or overflow before its square root.
+      vol = kEllipsoid * rgsafemath::sqrt_inline(e[0]) * rgsafemath::sqrt_inline(e[1]) * rgsafemath::sqrt_inline(e[2]);
     }
   }
   // e2 is the sum of the pairwise eigenvalue products. It is a polynomial,
   // so a zero eigenvalue leaves a finite value and a finite gradient. On a
   // plane it is the product of the two in-plane eigenvalues.
-  const auto minor = [&g](int a, int b) {
-    return rgsafemath::geometry::cross2(g[a][a], g[a][b], g[a][b], g[b][b]);
-  };
-  const double e2 = minor(0, 1) + minor(0, 2) + minor(1, 2);
+  double e2 = 0.0;
+  if (term == GyrationTerm::E2) {
+    rgsafemath::Sum2 minors;
+    for (int a = 0; a < 3; ++a) {
+      for (int b = a + 1; b < 3; ++b) {
+        minors.add_prod(g[a][a], g[b][b]);
+        minors.add_prod(-g[a][b], g[a][b]);
+      }
+    }
+    e2 = minors.value();
+  }
   const double result =
       term == GyrationTerm::Rg2 ? rg2 : term == GyrationTerm::Volume ? vol : e2;
   if (grad == nullptr || (term == GyrationTerm::Volume && !(vol > 0.0))) {
     return result;
   }
-  std::vector<double> wbar(static_cast<std::size_t>(n), 0.0);
+  std::vector<double> wbar(arg >= 0 ? static_cast<std::size_t>(n) : 0, 0.0);
   for (const int i : selected_) {
-    const double wi = weight[static_cast<std::size_t>(i)];
-    const auto &ui = u[static_cast<std::size_t>(i)];
-    const double x[3] = {ui[0] - c[0], ui[1] - c[1], ui[2] - c[2]};
+    const double wi = weight(i);
+    const double *x = u[static_cast<std::size_t>(i)].data();
     double *gi = grad->data() + 3 * static_cast<std::size_t>(i);
     if (term == GyrationTerm::Rg2) {
       for (int k = 0; k < 3; ++k) {
         gi[k] += 2.0 * wi * x[k] / total;
       }
-      wbar[static_cast<std::size_t>(i)] = (seams::vec3::squared(x) - rg2) / total;
+      if (arg >= 0) {
+        wbar[static_cast<std::size_t>(i)] = (rgsafemath::geometry::dot3(x, x) - rg2) / total;
+      }
     } else if (term == GyrationTerm::Volume) {
       double gx[3] = {0.0, 0.0, 0.0}; // G^-1 x, one principal axis at a time
       for (int a = 0; a < 3; ++a) {
@@ -1809,16 +1814,23 @@ double Workspace::gyration(const Cloud &cloud, GyrationTerm term, int arg,
       for (int k = 0; k < 3; ++k) {
         gi[k] += vol * wi * gx[k] / total;
       }
-      wbar[static_cast<std::size_t>(i)] = 0.5 * vol * (seams::vec3::dot(x, gx) - 3.0) / total;
+      if (arg >= 0) {
+        wbar[static_cast<std::size_t>(i)] =
+            0.5 * vol * (rgsafemath::geometry::dot3(x, gx) - 3.0) / total;
+      }
     } else {
       // q = (tr G) x - G x. Then de2 = (2 w / W) q · du and
       // de2/dw = (x · q - 2 e2) / W.
       double q[3];
+      rgsafemath::geometry::apply3(g, x, q);
       for (int k = 0; k < 3; ++k) {
-        q[k] = rg2 * x[k] - seams::vec3::dot(g[k], x);
+        q[k] = rg2 * x[k] - q[k];
         gi[k] += 2.0 * wi * q[k] / total;
       }
-      wbar[static_cast<std::size_t>(i)] = (seams::vec3::dot(x, q) - 2.0 * e2) / total;
+      if (arg >= 0) {
+        wbar[static_cast<std::size_t>(i)] =
+            (rgsafemath::geometry::dot3(x, q) - 2.0 * e2) / total;
+      }
     }
   }
   if (arg >= 0) {

@@ -1231,6 +1231,11 @@ capi seams_cv_needs_rebuild 0
 
 ### seams_cv_value
 
+Gyration uses displacements from the first selected atom. The engine
+forms the weighted centroid with compensated sums. For the ellipsoid
+volume it multiplies the three principal radii, so the determinant
+need not fit in a double.
+
 The call is in `docs/examples/c_api_tour.c`. Every bond of the frame is
 inside d0, so each of the 256 six-rings has weight one. The run prints:
 
