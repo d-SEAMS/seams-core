@@ -9,6 +9,35 @@
 
 namespace seams::fit {
 
+// The covariance has mobile coordinates on the rows and fixed coordinates
+// on the columns. Each row of vector is a quaternion in (w, x, y, z) order.
+struct Spectrum {
+  double value[4];
+  double vector[4][4];
+  int largest;
+
+  explicit Spectrum(const double covariance[3][3], int sweeps = 32) noexcept {
+    double matrix[4][4];
+    rgsafemath::geometry::horn_matrix(covariance, matrix);
+    rgsafemath::geometry::symmetric_eigen(matrix, value, vector, sweeps);
+    largest = rgsafemath::geometry::largest_of(value);
+  }
+
+  void quaternion(int index, double *q) const noexcept {
+    const double *row = vector[index];
+    const double norm = rgsafemath::sqrt_inline(rgsafemath::dot_fixed<4>(row, row));
+    for (int i = 0; i < 4; ++i) {
+      q[i] = row[i] / norm;
+    }
+  }
+
+  void rotation(int index, double (&r)[3][3]) const noexcept {
+    double q[4];
+    quaternion(index, q);
+    rgsafemath::geometry::quaternion_matrix(q, r);
+  }
+};
+
 //! Rotation for column vectors that brings the mobile points closest to the
 //! fixed ones, from h[i][j] = sum fixed_i mobile_j over the pairs. Returns the
 //! trace of h with the rotation, so the squared error is the sum of the
@@ -27,14 +56,9 @@ inline double rotation(const double h[3][3], double turn[3][3]) {
 //! right axis by nearly the right angle. The four point gates of the ice shell
 //! match are set on it.
 inline double firstRotation(const double h[3][3], double turn[3][3]) {
-  double matrix[4][4];
-  double value[4];
-  double vector[4][4];
-  rgsafemath::geometry::horn_matrix(h, matrix);
-  rgsafemath::geometry::symmetric_eigen(matrix, value, vector, 1);
-  const int best = rgsafemath::geometry::largest_of(value);
+  const Spectrum fit(h, 1);
   // Horn's quaternion turns the fixed frame onto the mobile one.
-  const double *q = vector[best];
+  const double *q = fit.vector[fit.largest];
   const double inverse[4] = {q[0], -q[1], -q[2], -q[3]};
   double turned[3][3];
   rgsafemath::geometry::quaternion_matrix(inverse, turned);
@@ -43,7 +67,7 @@ inline double firstRotation(const double h[3][3], double turn[3][3]) {
       turn[i][j] = turned[i][j];
     }
   }
-  return value[best];
+  return fit.value[fit.largest];
 }
 
 } // namespace seams::fit

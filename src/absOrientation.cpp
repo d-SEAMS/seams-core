@@ -14,11 +14,11 @@
 
 #include <absOrientation.hpp>
 #include <eigen_products.hpp>
+#include <frame_fit.hpp>
 #include <ozaki.hpp>
 
 #include <citations_registry.hpp>
 #include <rgsafemath.hpp>
-#include <rgsafemath_geometry.hpp>
 
 #include <cmath>
 #include <limits>
@@ -32,6 +32,27 @@ double scaledNorm(const double *x, Eigen::Index n) {
   if (n == 0) return 0.0;
   seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   return rgsafemath_blue_norm2(x, static_cast<std::size_t>(n));
+}
+
+// Keep the covariance and its trace in range. A binary rescaling is exact
+// for normal results and does not change the rotation.
+Eigen::MatrixXd centeredForFit(const Eigen::MatrixXd &points, int &exponent) {
+  const double peak = points.cwiseAbs().maxCoeff();
+  exponent = 0;
+  if (peak > 0 && (peak < 0x1p-400 || peak > 0x1p400)) {
+    std::frexp(peak, &exponent);
+    return absor::centerWRTcentroid(
+        points.unaryExpr([exponent](double x) { return std::ldexp(x, -exponent); }));
+  }
+  return absor::centerWRTcentroid(points);
+}
+
+void copyCovariance(const Eigen::MatrixXd &s, double (&h)[3][3]) {
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      h[i][j] = s(i, j);
+    }
+  }
 }
 } // namespace
 
@@ -52,91 +73,43 @@ int absor::hornAbsOrientation(const Eigen::MatrixXd &refPoints,
                               const Eigen::MatrixXd &targetPoints,
                               std::vector<double> &quat, double &rmsd,
                               std::vector<double> &rmsdList, double &scale) {
-  int nop =
-      static_cast<int>(refPoints.rows()); // Number of particles (equal to the number of rows)
-  int dim =
-      static_cast<int>(refPoints.cols()); // Number of dimensions (equal to the number of columns)
-  // Define every output before the first path that can leave early. Callers
-  // hold these by reference and read them without consulting the return, so
-  // an early exit that left them alone would hand back whatever the caller's
-  // stack happened to contain. A negative RMSD cannot arise from a successful
-  // match, so it also reads as a failure at a glance.
+  const int nop = static_cast<int>(refPoints.rows());
+  // Callers can inspect the outputs on failure. A negative RMSD denotes
+  // an invalid fit, and the default motion is the identity.
   quat.assign(4, 0.0);
   quat[0] = 1.0; // identity rotation
   rmsd = -1.0;
   rmsdList.assign(static_cast<std::size_t>(nop > 0 ? nop : 0), -1.0);
   scale = 1.0;
-  Eigen::MatrixXd centeredRefPnts(
-      nop, dim); // Reference point set after centering wrt the centroid
-  Eigen::MatrixXd centeredTargetPnts(
-      nop, dim); // Target point set after centering wrt the centroid
-  Eigen::MatrixXd S(dim,
-                    dim); // Matrix containing sums of products of coordinates
-  Eigen::MatrixXd N(
-      4, 4); // 4x4 Matrix, whose largest eigenvector must be calculated
-  Eigen::VectorXd calcEigenVec(
-      4); // This should have 4 components (eigen vector calculated from N)
-  // -----
-  // Check that the sizes of the reference point set (right point system) and
-  // the target point set (left point system) are the same
-  if (refPoints.rows() != targetPoints.rows() ||
-      refPoints.cols() != targetPoints.cols()) {
-    // Throw error
-    std::cerr
-        << "The reference and target point sets are not of the same size.\n";
+  if (nop <= 0 || refPoints.cols() != 3 || refPoints.rows() != targetPoints.rows() ||
+      targetPoints.cols() != 3 || !refPoints.allFinite() || !targetPoints.allFinite()) {
     return 1;
-  } // unequal size; error!
-  // -----
-  //
-  // ---------------------------------------------------
-  // FINDING THE CENTROIDS AND THE NEW COORDINATES WRT THE CENTROIDS
-  centeredRefPnts = absor::centerWRTcentroid(refPoints);
-  centeredTargetPnts = absor::centerWRTcentroid(targetPoints);
-  // ---------------------------------------------------
-  // FINDING THE ROTATION MATRIX
-  //
-  // Find the 3x3 matrix S
-  S = absor::calcMatrixS(centeredRefPnts, centeredTargetPnts, nop, dim);
-  // Calculate the 4x4 symmetric matrix N, whose largest eigenvector yields the
-  // quaternion in the same direction
-  N = absor::calcMatrixN(S);
-  // --------
-  // Calculate the eigenvector corresponding to the largest eigenvalue
-  double matrix[4][4];
-  double values[4];
-  double vectors[4][4];
-  for (int i = 0; i < 4; ++i) {
-    for (int j = 0; j < 4; ++j) {
-      matrix[i][j] = N(i, j);
+  }
+
+  int refExponent, targetExponent;
+  const Eigen::MatrixXd ref = centeredForFit(refPoints, refExponent);
+  const Eigen::MatrixXd target = centeredForFit(targetPoints, targetExponent);
+  double h[3][3];
+  copyCovariance(calcMatrixS(ref, target, nop, 3), h);
+  const seams::fit::Spectrum fit(h);
+  const double ratio = calcScaleFactor(ref, target, nop);
+  if (!std::isfinite(fit.value[fit.largest]) || !std::isfinite(ratio)) {
+    return 1;
+  }
+  const double originalScale = std::ldexp(ratio, refExponent - targetExponent);
+  if (!std::isfinite(originalScale)) {
+    return 1;
+  }
+  fit.quaternion(fit.largest, quat.data());
+  scale = originalScale;
+  rmsd = getRMSD(ref, target, Eigen::Map<const Eigen::Vector4d>(quat.data()),
+                 rmsdList, nop, ratio);
+  if (refExponent != 0) {
+    rmsd = std::ldexp(rmsd, refExponent);
+    for (double &error : rmsdList) {
+      error = std::ldexp(error, refExponent);
     }
   }
-  rgsafemath::geometry::symmetric_eigen(matrix, values, vectors);
-  const int best = rgsafemath::geometry::largest_of(values);
-  if (!std::isfinite(values[best])) {
-    std::cerr << "Eigenvalue decomposition failed.\n";
-    return 1;
-  }
-  calcEigenVec = Eigen::Map<const Eigen::Vector4d>(vectors[best]);
-  //
-  // --------
-  // Normalize the eigenvector calculated
-  double qNorm =
-      rgsafemath::sqrt_inline(rgsafemath::dot_fixed<4>(calcEigenVec.data(), calcEigenVec.data()));
-  calcEigenVec /= qNorm; // Divide by the square root of the sum
-  // Update the quaternion with the normalized eigenvector
-  quat.resize(4); // Output quaternion update
-  for (int i = 0; i < 4; i++) {
-    quat[static_cast<std::size_t>(i)] = calcEigenVec(i);
-  } // end of quaternion update
-  // --------
-  // ---------------------------------------------------
-  // COMPUTE THE OPTIMUM SCALE
-  scale = absor::calcScaleFactor(centeredRefPnts, centeredTargetPnts, nop);
-  // ---------------------------------------------------
-  // GETTING THE ERROR
-  rmsd = absor::getRMSD(centeredRefPnts, centeredTargetPnts, calcEigenVec,
-                           rmsdList, nop, scale);
-  // ---------------------------------------------------
   return 0;
 } // end of function
 
@@ -194,51 +167,10 @@ Eigen::MatrixXd absor::calcMatrixS(const Eigen::MatrixXd &centeredRefPnts,
  *  @return a @f$ (4 \times 4) @f$ Eigen matrix, or N.
  */
 Eigen::MatrixXd absor::calcMatrixN(const Eigen::MatrixXd &S) {
-  //
-  Eigen::MatrixXd N(4, 4); // Output matrix N
-  // Components of S
-  double Sxx = S(0, 0);
-  double Sxy = S(0, 1);
-  double Sxz = S(0, 2);
-  double Syx = S(1, 0);
-  double Syy = S(1, 1);
-  double Syz = S(1, 2);
-  double Szx = S(2, 0);
-  double Szy = S(2, 1);
-  double Szz = S(2, 2);
-
-  // N=[(Sxx+Syy+Szz)  (Syz-Szy)      (Szx-Sxz)      (Sxy-Syx);...
-  //          (Syz-Szy)      (Sxx-Syy-Szz)  (Sxy+Syx)      (Szx+Sxz);...
-  //          (Szx-Sxz)      (Sxy+Syx)     (-Sxx+Syy-Szz)  (Syz+Szy);...
-  //          (Sxy-Syx)      (Szx+Sxz)      (Syz+Szy)      (-Sxx-Syy+Szz)];
-
-  // ------------------
-  // Calculating N:
-  // Diagonal elements
-  N(0, 0) = Sxx + Syy + Szz;
-  N(1, 1) = Sxx - Syy - Szz;
-  N(2, 2) = -Sxx + Syy - Szz;
-  N(3, 3) = -Sxx - Syy + Szz;
-  // Other elements
-  // First row
-  N(0, 1) = Syz - Szy;
-  N(0, 2) = Szx - Sxz;
-  N(0, 3) = Sxy - Syx;
-  // Second row
-  N(1, 0) = Syz - Szy;
-  N(1, 2) = Sxy + Syx;
-  N(1, 3) = Szx + Sxz;
-  // Third row
-  N(2, 0) = Szx - Sxz;
-  N(2, 1) = Sxy + Syx;
-  N(2, 3) = Syz + Szy;
-  // Fourth row
-  N(3, 0) = Sxy - Syx;
-  N(3, 1) = Szx + Sxz;
-  N(3, 2) = Syz + Szy;
-  // ------------------
-  // Output matrix
-  return N;
+  double h[3][3], n[4][4];
+  copyCovariance(S, h);
+  rgsafemath::geometry::horn_matrix(h, n);
+  return Eigen::Map<const Eigen::Matrix<double, 4, 4, Eigen::RowMajor>>(n[0]);
 } // end of function
 
 /**
@@ -250,17 +182,25 @@ Eigen::MatrixXd absor::calcMatrixN(const Eigen::MatrixXd &S) {
  *   point set.
  */
 Eigen::MatrixXd absor::centerWRTcentroid(const Eigen::MatrixXd &pointSet) {
-  const auto sum = seams::product::reduction();
   if (pointSet.rows() == 0) {
     return pointSet;
   }
-  const Columns points(pointSet);
-  const int n = static_cast<int>(points.rows());
-  Eigen::RowVectorXd centroid(points.cols());
-  for (Eigen::Index j = 0; j < points.cols(); ++j) {
-    centroid[j] = seams::product::reduce(points.col(j).data(), n, sum) / n;
+  Eigen::MatrixXd out = pointSet;
+  const auto sum = seams::product::reduction();
+  const int n = static_cast<int>(out.rows());
+  for (Eigen::Index j = 0; j < out.cols(); ++j) {
+    auto column = out.col(j);
+    // Near a distant origin the mean need not be representable. Subtract
+    // an anchor only when Sterbenz's lemma makes every subtraction exact.
+    const double anchor = column[0];
+    if (anchor != 0.0 &&
+        (column.array() - anchor).abs().maxCoeff() <= 0.5 * std::abs(anchor)) {
+      column.array() -= anchor;
+    }
+    const Eigen::Ref<const Eigen::VectorXd> values(column);
+    column.array() -= seams::product::reduce(values.data(), n, sum) / n;
   }
-  return pointSet.rowwise() - centroid;
+  return out;
 } // end of function
 
 /**

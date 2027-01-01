@@ -145,6 +145,14 @@ The test rejects any other hexagonal count or q6-bar mean.
 
 ## Continuous shape measure in the engine
 
+For corresponding points, `absor::hornAbsOrientation` maps the target
+onto the reference. It solves the Horn matrix with rgsafemath. A power
+of two rescales extreme coordinates before the covariance is formed.
+The returned scale, RMSD and point errors refer to the original units.
+An empty or nonfinite input, a target with zero radius or a shape other
+than two equal-sized sets of three-dimensional points returns an error
+and a negative RMSD.
+
 The internal C++ function `symm::shapeMeasure` fits a shell to an ideal
 ice, cage or ring template. A score of zero denotes an exact fit. The
 [direct residual calculation](https://github.com/d-SEAMS/seams-core/commit/2c3d1922a)
