@@ -315,7 +315,10 @@ build links ~rgdesc~ 0.4.5 or later from pkg-config or
 The wrap selects rgdesc 0.6.0. From that version, the ~rgdesc_alignment~
 test also compares the absolute orientation and shell fits with
 ~rgdesc_align_fit~. It transposes the rotation because rgdesc acts on
-rows and the engine acts on columns.
+rows and the engine acts on columns. The same test compares the
+adaptive common-neighbour census and the crystal labels with the
+whole-frame calculations in rgdesc.
+
 Compiling the wrap needs Rust 1.91.1 or later and the Cap'n Proto compiler
 (~capnp~). The repository's ~rgdesc~ pixi environment has both:
 ~pixi run -e rgdesc meson setup build -Dwith_rgdesc=enabled~. Every atom

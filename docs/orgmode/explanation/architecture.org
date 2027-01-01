@@ -17,16 +17,19 @@ LAMMPS dump.
 Optional drivers for LAMMPS, GROMACS, OpenMM, and PLUMED live in this
 repository.
 
-Building the engine and the ~seams~ command takes a C and C++
-toolchain. Python, Lua, R, Julia, Rust, and Fortran are not required
-for that build.
+The engine and the ~seams~ command use C and C++. Meson checks
+installed libraries first. Building the pinned linkcell and
+rgsafemath sources also needs Rust and Cargo.
 
 #+begin_export rst
 .. mermaid::
 
    flowchart TD
      READ["XYZ, LAMMPS, and optional chemfiles and readcon"] --> ENG[libyodaLib]
-     CUT["Cutoff list"] --> ENG
+     CUT["linkcell cutoff rows"] --> ENG
+     MATH["rgsafemath"] --> ENG
+     IMG["minimage"] -.-> ENG
+     DESC["rgdesc"] -.-> CAPI
      ENG --> CAPI[libseams]
      ENG --> ABI[libseams_lang]
      CAPI --> CLI[seams]
@@ -56,16 +59,46 @@ commands.
 The 1.x executable was ~yodaStruct~. This repository builds ~seams~. Lua loads
 ~require("dseams")~. ~require("yoda")~ is that table.
 
+* Arithmetic and structure
+
+The usual cutoff search asks linkcell for candidate pairs. The
+engine keeps a pair when the squared distance minus the squared
+cutoff is negative. A pair exactly on the cutoff stays out. When
+rounding leaves the sign undecided, the engine uses rgsafemath to
+accumulate the products exactly.
+The optional minimage library supplies Euclidean periodic
+displacements. The engine can also reduce a displacement on its
+own lattice, including in a tilted cell.
+
+For a fit, the engine supplies the displacements, the correspondence
+and the rule for accepting a shell. The rotation solver in
+rgsafemath takes the three by three covariance matrix. The same
+library solves the minimum-cost assignment in the iterative
+~kabsch~ matcher. The crystal and hydrate cage matchers share a
+search for a pairing that preserves the bonds in the template.
+
+The optional rgdesc library evaluates SOAP spectra and their
+Jacobians through ~libseams~. Its whole-frame analyses also provide
+independent checks on the interface census and the crystal fits.
+For example, rgdesc fits fourteen neighbours to a body-centred cubic
+template. The engine can receive a list containing only the eight
+nearest. On an ideal lattice the labels should agree even though
+the fits use different sets of atoms.
+
 * Cutoff list
 
-The cutoff list is every pair inside the distance cutoff.
-[[https://github.com/d-SEAMS/linkcell][linkcell]] builds it, and there
-is no other builder.
-~lc_pairs_within_csr~ returns the rows as CSR, built on linkcell's
-threads and the same bytes at every width; seams-core maps them to atom
-IDs or cloud indices.
-That covers the full and half lists, orthorhombic and restricted
-triclinic boxes, and cutoffs past half the box.
+The [[https://github.com/d-SEAMS/linkcell][linkcell]] function
+~lc_pairs_within_csr~ returns the same compressed rows at every thread
+count. The engine maps them to atom IDs or cloud indices for full and
+half lists in orthorhombic and restricted triclinic boxes.
+
+For a fully periodic cell, a cutoff beyond half the diagonal formed
+by the three untilted lengths includes every pair. The engine can
+then write the rows directly. If the volume is outside the range
+of linkcell, the engine can still enumerate an orthorhombic cell.
+A collective variable rebuild that needs too many bins reports the
+error and keeps its current topology.
+
 This repository asks for linkcell 0.7.0 or newer, and
 ~subprojects/linkcell.wrap~ pins a ~d-SEAMS/linkcell~ commit after release 0.11.0.
 linkcell's release number is its own, and a seams-core release tag does
