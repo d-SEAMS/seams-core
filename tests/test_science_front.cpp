@@ -114,6 +114,21 @@ TEST_CASE("the slope interval uses the seeded draws with nonzero spread", "[scie
   REQUIRE(band.hi == Approx(quantile(0.975)).margin(1e-15));
 }
 
+TEST_CASE("the critical size uses a compensated mean and a centred sample spread", "[science]") {
+  const auto fractional = science::criticalSize({0.1, 0.2, 0.3}, 300, 23);
+  REQUIRE(fractional.window == 3);
+  REQUIRE(fractional.nStar == 0.2);
+  const double t = 0x1p52;
+  const auto shifted = science::criticalSize({t, t + 1, t + 2, t + 3}, 300, 23);
+  REQUIRE(shifted.window == 4);
+  REQUIRE(shifted.nStar == t + 2);
+  REQUIRE(shifted.sigma == std::sqrt(5.0 / 3.0));
+  const double u = 0x1p-900;
+  const auto small = science::criticalSize({u, 2 * u, 3 * u}, 300, 23);
+  REQUIRE(small.nStar == 2 * u);
+  REQUIRE(small.sigma == u);
+}
+
 TEST_CASE("the critical size is the mean of the band around the minimum", "[science]") {
   const std::vector<double> series = {8, 9, 8, 10, 9, 40, 70, 100};
   const auto size = science::criticalSize(series, 500, 23);
