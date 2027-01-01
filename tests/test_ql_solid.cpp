@@ -561,6 +561,19 @@ TEST_CASE("fused q4 q6 and q-bar match the cutoff Steinhardt", "[ql][chill]") {
   check(liquid);
 }
 
+TEST_CASE("the fused call writes nothing for a frame without a cutoff list", "[ql][chill]") {
+  auto cloud = iceIc(1);
+  cloud.box[2] = 0.0;
+  cloud.pts[3].iceType = molSys::atom_state_type::reHex;
+  std::vector<double> q4{7.0}, q6, q4bar{3.0, 2.0}, q6bar;
+  CHECK_FALSE(chill::q4q6ChillPlus(cloud, 3.5, 1, q4, q6, q4bar, q6bar));
+  CHECK(q4 == std::vector<double>{7.0});
+  CHECK(q6.empty());
+  CHECK(q4bar == std::vector<double>{3.0, 2.0});
+  CHECK(q6bar.empty());
+  CHECK(cloud.pts[3].iceType == molSys::atom_state_type::reHex);
+}
+
 TEST_CASE("fused q6 on a triclinic cell matches the cutoff call", "[ql][chill]") {
   auto cloud = iceIc(4);
   const double side = cloud.box[0];
