@@ -1,7 +1,8 @@
 [wrap-git]
 url = https://github.com/d-SEAMS/linkcell.git
-# v0.12.0
-revision = c792d705063380d8c9acebd782b4de59c131de27
+# A commit after v0.12.0, which ends the builds of its tests before their time
+# limit starts.
+revision = e440b13e508b333c527f5dd414b4df7764d90904
 depth = 1
 
 [provide]
