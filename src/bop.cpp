@@ -579,10 +579,10 @@ void sumShells(const gen::BondColumns &near, int stride, const double *count, in
 template <bool exact, bool closed>
 void correlateShells(const double *near, const double *far, const seams::harmonics::ShellEnds &ends,
                      int begin, int end, double least, const double *edge, int *staggered,
-                     int *eclipsed, int stride, double *value) {
+                     int *eclipsed, const seams::harmonics::SavedColumns &saved) {
   RGSAFEMATH_LANES_PICK(seams::harmonics,
                         correlations<exact, closed>(near, far, ends, begin, end, least, edge,
-                                                    staggered, eclipsed, stride, value))
+                                                    staggered, eclipsed, saved))
 }
 
 // One selection per pass. The real basis stores m = 0 once and one member
@@ -658,14 +658,13 @@ struct L3Arithmetic {
   // staggered and eclipsed. See correlations in octupole_lanes.hpp.
   void correlate(const double *near, const double *far, const seams::harmonics::ShellEnds &ends,
                  int begin, int end, const chill::BondClassifier &rule, bool closed,
-                 int *staggered, int *eclipsed, int stride, double *value) const {
+                 int *staggered, int *eclipsed, const seams::harmonics::SavedColumns &saved) const {
     if (productLanes()) {
       const double edge[3] = {rule.staggeredMax, rule.eclipsedMin, rule.eclipsedMax};
       withFlag(exact(), [&](auto keepsError) {
         withFlag(closed, [&](auto inclusive) {
           correlateShells<decltype(keepsError)::value, decltype(inclusive)::value>(
-              near, far, ends, begin, end, kCancelledShell, edge, staggered, eclipsed, stride,
-              value);
+              near, far, ends, begin, end, kCancelledShell, edge, staggered, eclipsed, saved);
         });
       });
       return;
@@ -677,9 +676,12 @@ struct L3Arithmetic {
       for (int s = 0; s < ends.kept[i]; ++s) {
         const double *other = far + 8 * static_cast<std::ptrdiff_t>(atom[s]);
         const double c = correlationOf(dot(mine, other), mine[kRealL3], other[kRealL3]);
-        counts.add(chill::classifyBond(c, rule, closed));
-        if (value != nullptr) {
-          value[s * stride + (i - begin)] = c;
+        const auto kind = chill::classifyBond(c, rule, closed);
+        counts.add(kind);
+        if (saved.value != nullptr) {
+          const int to = s * saved.stride + (i - begin);
+          saved.value[to] = c;
+          saved.kind[to] = static_cast<double>(static_cast<int>(kind));
         }
       }
       staggered[i] = counts.staggered;
@@ -709,7 +711,9 @@ public:
       longest = std::max(longest, rows.offsets[a + 1] - rows.offsets[a]);
     }
     keep_ = most == 4 ? std::min(longest, 4) : longest;
-    const auto column = static_cast<std::size_t>(std::max(keep_, 4)) * stride;
+    // Columns a multiple of 4096 bytes apart would share the sets of the first
+    // cache, so each one starts a line further on.
+    const auto column = static_cast<std::size_t>(std::max(keep_, 4)) * stride + 8;
     if (sorted_.size() < 5 * column) {
       sorted_.resize(5 * column);
     }
@@ -809,24 +813,42 @@ struct Shells {
     }
   }
 
-  // The bonds of a block under the edges of a rule, with the far ends in
-  // other. Bond s of atom i goes to s * SortedBonds::stride + i - begin.
+  // The bonds of a block under the edges of a rule, with the far ends in other.
   void correlate(const L3Arithmetic &arithmetic, const Order *other, int begin, int end,
-                 const chill::BondClassifier &rule, bool closed, double *value) {
+                 const chill::BondClassifier &rule, bool closed,
+                 const seams::harmonics::SavedColumns &saved) {
     arithmetic.correlate(order[0].row, other[0].row, {atom.get(), kept.get(), slots}, begin, end,
-                         rule, closed, staggered.get(), eclipsed.get(), SortedBonds::stride, value);
+                         rule, closed, staggered.get(), eclipsed.get(), saved);
   }
 };
 
-// The first bonds of an atom from a column of correlations, with their classes.
-void saveBonds(std::vector<molSys::Result> &bonds, const double *value, int kept,
-               const chill::BondClassifier &rule, bool closed) {
-  bonds.resize(static_cast<std::size_t>(kept));
-  for (int s = 0; s < kept; ++s) {
-    const double c = value[s * SortedBonds::stride];
-    bonds[static_cast<std::size_t>(s)] = {chill::classifyBond(c, rule, closed), c};
+// The correlations and classes of a block of atoms on their way to the bonds
+// of each. Without slots there is nothing to keep.
+class SavedBonds {
+public:
+  explicit SavedBonds(int slots)
+      : values_(static_cast<std::size_t>(slots) * SortedBonds::stride), kinds_(values_.size()) {}
+
+  seams::harmonics::SavedColumns columns() {
+    if (values_.empty()) {
+      return {};
+    }
+    return {values_.data(), kinds_.data(), SortedBonds::stride};
   }
-}
+
+  // The first bonds of atom a of the block.
+  void store(int a, int kept, std::vector<molSys::Result> &bonds) const {
+    bonds.resize(static_cast<std::size_t>(kept));
+    for (int s = 0; s < kept; ++s) {
+      const auto at = static_cast<std::size_t>(s * SortedBonds::stride + a);
+      bonds[static_cast<std::size_t>(s)] = {
+          static_cast<molSys::bond_type>(static_cast<int>(kinds_[at])), values_[at]};
+    }
+  }
+
+private:
+  std::vector<double> values_, kinds_;
+};
 
 // Calls each(begin, end) for the blocks of atoms from lo to hi.
 template <class Each> void eachBlock(int lo, int hi, const Each &each) {
@@ -1379,16 +1401,14 @@ void storeBonds(Frame &yCloud, const Rows &rows, const chill::BondClassifier &ru
         }
       });
     } else {
-      thread_local std::vector<double> value;
-      value.resize(static_cast<std::size_t>(slots) * SortedBonds::stride);
+      SavedBonds saved(slots);
       eachBlock(lo, hi, [&](int begin, int end) {
         shells.correlate(pass.arithmetic, shells.order.get(), begin, end, rule, closed,
-                         value.data());
+                         saved.columns());
         for (int i = begin; i < end; ++i) {
           auto &point = yCloud.pts[static_cast<std::size_t>(i)];
           const bool read = !isSlice || point.inSlice;
-          saveBonds(point.c_ij, value.data() + (i - begin),
-                    read ? shells.kept[static_cast<std::size_t>(i)] : 0, rule, closed);
+          saved.store(i - begin, read ? shells.kept[static_cast<std::size_t>(i)] : 0, point.c_ij);
         }
       });
     }
@@ -1440,6 +1460,7 @@ bool jointLabels(Frame &yCloud, const Rows &rows, bool keepBonds, bool steps, bo
     return false;
   }
   seams::team::run({chunks, chunks}, [&](std::size_t stage, std::size_t chunk, int) {
+    SavedBonds saved(keepBonds && stage == 0 ? 4 : 0);
     range(chunk, [&](int begin, int end) {
       const auto four = [&](int i) {
         return labels[i].shell == 4 && shells.kept[static_cast<std::size_t>(i)] == 4;
@@ -1455,25 +1476,24 @@ bool jointLabels(Frame &yCloud, const Rows &rows, bool keepBonds, bool steps, bo
         }
         return;
       }
-      double value[4 * SortedBonds::stride];
       // The published counts come last and stay for the labels.
       if (steps) {
-        shells.correlate(pass.arithmetic, whole.get(), begin, end, rule, true, nullptr);
+        shells.correlate(pass.arithmetic, whole.get(), begin, end, rule, true, {});
         for (int i = begin; i < end; ++i) {
           labels[i].shellClosed = shells.counts(i).withoutTest(four(i));
         }
       }
-      shells.correlate(pass.arithmetic, whole.get(), begin, end, rule, false, nullptr);
+      shells.correlate(pass.arithmetic, whole.get(), begin, end, rule, false, {});
       for (int i = begin; i < end; ++i) {
         labels[i].ovito = shells.counts(i).withoutTest(four(i));
       }
       shells.correlate(pass.arithmetic, shells.order.get(), begin, end, rule, true,
-                       keepBonds ? value : nullptr);
+                       saved.columns());
       for (int i = begin; i < end; ++i) {
         const auto at = static_cast<std::size_t>(i);
         labels[i].noTest = shells.counts(i).withoutTest(four(i));
         if (keepBonds) {
-          saveBonds(yCloud.pts[at].c_ij, value + (i - begin), shells.kept[at], rule, true);
+          saved.store(i - begin, shells.kept[at], yCloud.pts[at].c_ij);
         }
       }
     });
@@ -1831,13 +1851,13 @@ int chillLabels(Frame &yCloud, const Rows &rows, bool keepBonds, std::size_t ste
         }
       });
     } else if (stage == 1) {
-      double value[4 * SortedBonds::stride];
+      SavedBonds saved(keepBonds ? 4 : 0);
       eachBlock(lo, hi, [&](int begin, int end) {
         shells.correlate(arithmetic, shells.order.get(), begin, end, edges, Rule::closed,
-                         keepBonds ? value : nullptr);
+                         saved.columns());
         for (int i = begin; keepBonds && i < end; ++i) {
           const auto at = static_cast<std::size_t>(i);
-          saveBonds(yCloud.pts[at].c_ij, value + (i - begin), shells.kept[at], edges, Rule::closed);
+          saved.store(i - begin, shells.kept[at], yCloud.pts[at].c_ij);
         }
       });
     } else {

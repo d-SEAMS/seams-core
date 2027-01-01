@@ -41,6 +41,15 @@ struct ShellEnds {
   int slots;
 };
 
+// Where the correlations of a block of atoms go, with the class of each bond as
+// the number of its molSys::bond_type: bond s of atom i at s * stride + i - begin,
+// with room for whole packs. Null columns keep neither.
+struct SavedColumns {
+  double *value = nullptr;
+  double *kind = nullptr;
+  int stride = 0;
+};
+
 // Capture the arithmetic once per parallel pass. Harmonics are interleaved
 // real and imaginary components, with one row per bond or per atom.
 struct Arithmetic {

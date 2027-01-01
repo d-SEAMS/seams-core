@@ -1030,13 +1030,14 @@ TEST_CASE("correlations side by side keep the bits of one bond at a time", "[rgs
     std::sort(edge.begin(), edge.end());
     onEveryShellSet([&](auto set) {
       std::vector<int> staggered(kAtoms, 99), eclipsed(kAtoms, 99);
-      std::vector<double> value(per * kStride, -7.0);
+      std::vector<double> value(per * kStride, -7.0), kind(per * kStride, -7.0);
       for (const bool values : {true, false}) {
         decltype(set)::template correlations<keepsError, inclusive>(
             tables[0].data(), tables[1].data(),
             seams::harmonics::ShellEnds{atom.data(), kept.data(), slots}, kFrom, kAtoms, kLeast,
-            edge.data(), staggered.data(), eclipsed.data(), kStride,
-            values ? value.data() : nullptr);
+            edge.data(), staggered.data(), eclipsed.data(),
+            values ? seams::harmonics::SavedColumns{value.data(), kind.data(), kStride}
+                   : seams::harmonics::SavedColumns{});
         for (std::size_t i = 0; i < kAtoms; ++i) {
           CAPTURE(i, slots, keepsError, inclusive, values);
           if (i < kFrom) {
@@ -1049,6 +1050,7 @@ TEST_CASE("correlations side by side keep the bits of one bond at a time", "[rgs
             const double c = one(i, s);
             REQUIRE(value[s * kStride + i - kFrom] == c);
             const auto bond = chill::classifyBond(c, {edge[0], edge[1], edge[2], 4}, inclusive);
+            REQUIRE(kind[s * kStride + i - kFrom] == static_cast<double>(static_cast<int>(bond)));
             low += bond == molSys::bond_type::staggered;
             middle += bond == molSys::bond_type::eclipsed;
           }

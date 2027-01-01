@@ -256,14 +256,15 @@ RGSAFEMATH_LANES_INLINE void columns(const double *rows, const int *at, Pack *co
 // row in near, the far end of bond s is atom ends.atom[i * ends.slots + s] with
 // its row in far, and ends.kept[i] of them are bonds. The others name any
 // atom. A shell whose squared norm is no more than least has no correlation.
-// Bond s of atom i goes to
-// s * stride + i - begin in value, which has room for whole packs or is null.
 template <bool exact, bool closed>
 static inline void correlations(const double *near, const double *far, const ShellEnds &ends,
                                 int begin, int end, double least, const double *edge,
-                                int *staggered, int *eclipsed, int stride, double *value) {
+                                int *staggered, int *eclipsed, const SavedColumns &saved) {
   constexpr int wide = Pack::width;
   const Pack zero(0.0), one(1.0), floor(least);
+  const Pack lowKind(static_cast<double>(static_cast<int>(molSys::bond_type::staggered)));
+  const Pack middleKind(static_cast<double>(static_cast<int>(molSys::bond_type::eclipsed)));
+  const Pack otherKind(static_cast<double>(static_cast<int>(molSys::bond_type::out_of_range)));
   const Pack staggeredMax(edge[0]), eclipsedMin(edge[1]), eclipsedMax(edge[2]);
   for (int first = begin; first < end; first += wide) {
     const int live = std::min(wide, end - first);
@@ -296,8 +297,10 @@ static inline void correlations(const double *near, const double *far, const She
       const Pack counts = select(isLow, one, zero);
       low = low + select(in, counts, zero);
       middle = middle + select(both(in, isMiddle), one - counts, zero);
-      if (value != nullptr) {
-        c.store(value + s * stride + (first - begin));
+      if (saved.value != nullptr) {
+        const int to = s * saved.stride + (first - begin);
+        c.store(saved.value + to);
+        select(isLow, lowKind, select(isMiddle, middleKind, otherKind)).store(saved.kind + to);
       }
     }
     double lows[wide], middles[wide];
