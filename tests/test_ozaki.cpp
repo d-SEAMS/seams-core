@@ -14,6 +14,7 @@
 #pragma GCC diagnostic pop
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -648,6 +649,42 @@ TEST_CASE("finite means preserve the selected reduction and ignore missing value
     REQUIRE(std::isnan(meanOfFinite(missing, 2, r)));
     REQUIRE(std::isnan(meanOfFinite(nullptr, 0, r)));
   }
+}
+
+TEST_CASE("compensated products recover finite results across the exponent range", "[ozaki]") {
+  using namespace seams::product;
+  constexpr auto mode = Mode::Dot2;
+  constexpr double largest = std::numeric_limits<double>::max();
+  constexpr double least = std::numeric_limits<double>::denorm_min();
+  for (int n : {3, 14, 32, 33, 97}) {
+    CAPTURE(n);
+    std::vector<double> a(static_cast<std::size_t>(n)), b(a.size());
+    a[0] = a[1] = largest;
+    a[2] = 1.0;
+    b[0] = 2.0;
+    b[1] = -2.0;
+    b[2] = 1.0;
+    const auto cancelled = realDot(a.data(), b.data(), n, mode);
+    REQUIRE(cancelled.certified);
+    REQUIRE(cancelled.value == 1.0);
+    REQUIRE(realDotValue(a.data(), b.data(), n, mode) == cancelled.value);
+    a[0] = a[1] = 0x1p-1022;
+    b[0] = b[1] = 0x1p-53;
+    b[2] = 0.0;
+    const auto small = realDot(a.data(), b.data(), n, mode);
+    REQUIRE(small.certified);
+    REQUIRE(small.value == least);
+    REQUIRE(realDotValue(a.data(), b.data(), n, mode) == least);
+  }
+  using Z = std::complex<double>;
+  const Z x[] = {{largest, largest}, {1, 0}}, y[] = {{2, -2}, {1, 0}};
+  REQUIRE(complexDot(x, y, 2, mode).re == 1.0);
+  REQUIRE(hermitianRealValue(x, y, 2, mode) == 1.0);
+  const Z u[] = {{0x1p-1022, 0x1p-1022}}, v[] = {{0x1p-53, 0x1p-53}};
+  const auto small = complexDot(u, v, 1, mode);
+  REQUIRE(small.certified);
+  REQUIRE(small.re == least);
+  REQUIRE(hermitianRealValue(u, v, 1, mode) == small.re);
 }
 
 TEST_CASE("repro dots round the full product exponent range once", "[ozaki]") {
