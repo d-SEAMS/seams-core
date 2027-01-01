@@ -55,6 +55,16 @@ TEST_CASE("points on a line keep the slope under the bootstrap", "[science]") {
   REQUIRE(science::bootstrapSlope({}, {}, 10, 1).n == 0);
 }
 
+TEST_CASE("a translated time axis preserves the point slope and every bootstrap draw",
+          "[science]") {
+  const double t = 0x1p52;
+  const auto shifted = science::bootstrapSlope({t, t + 1, t + 2, t + 3}, {-1, 1, 3, 5}, 2000, 27011);
+  REQUIRE(shifted.n == 4);
+  REQUIRE(shifted.slope == 2.0);
+  REQUIRE(shifted.lo == 2.0);
+  REQUIRE(shifted.hi == 2.0);
+}
+
 TEST_CASE("the critical size is the mean of the band around the minimum", "[science]") {
   const std::vector<double> series = {8, 9, 8, 10, 9, 40, 70, 100};
   const auto size = science::criticalSize(series, 500, 23);

@@ -136,6 +136,17 @@ TEST_CASE("ordinary least squares reports the slope and its standard error", "[b
   REQUIRE_THAT(noisy.slopeStdErr, WithinAbs(1.0 / std::sqrt(12.0), 1e-12));
 }
 
+TEST_CASE("front velocity and its error are independent of the time origin", "[brine]") {
+  const double t = 0x1p52;
+  const auto fit = site::linearFit({t, t + 1, t + 2, t + 3}, {0, 2, 4, 6});
+  REQUIRE(fit.slope == 2.0);
+  REQUIRE(fit.intercept == -2 * t);
+  REQUIRE(fit.slopeStdErr == 0.0);
+  const auto noisy = site::linearFit({t, t + 1, t + 2}, {0, 0, 1});
+  REQUIRE(noisy.slope == 0.5);
+  REQUIRE_THAT(noisy.slopeStdErr, WithinAbs(1.0 / std::sqrt(12.0), 1e-15));
+}
+
 TEST_CASE("a liquid cluster inside the ice is a brine pocket and holds its ion", "[brine]") {
   auto cloud = emptyCloud(20, 10, 20);
   std::vector<bool> ice;
