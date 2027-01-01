@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <numeric>
 #include <random>
 #include <fstream>
 #include <sstream>
@@ -133,6 +134,45 @@ TEST_CASE("perturbed ice shells and cages match their own template", "[symmetry]
     REQUIRE(hit.rmsd < 0.08);
     REQUIRE(reconstructed(ref, env, hit) < 0.08);
     REQUIRE(hit.permutation.size() == static_cast<size_t>(ref.rows()));
+  }
+}
+
+TEST_CASE("Cage overlays preserve a bijection for shuffled sites and either parity",
+          "[symmetry]") {
+  std::mt19937 random(908);
+  for (auto kind : {symm::Kind::cage512, symm::Kind::cage51262, symm::Kind::cage51264}) {
+    const auto ref = symm::points(kind);
+    const auto n = static_cast<int>(ref.rows());
+    std::vector<int> order(static_cast<std::size_t>(n));
+    std::iota(order.begin(), order.end(), 0);
+    for (int trial = 0; trial < 24; ++trial) {
+      CAPTURE(symm::name(kind), trial);
+      auto env = rotatePermute(ref, trial * 17.5, false);
+      if (trial % 2) {
+        env.col(2) *= -1.0;
+      }
+      std::shuffle(order.begin(), order.end(), random);
+      Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor> points(n, 3);
+      for (int i = 0; i < n; ++i) {
+        points.row(i) = env.row(order[static_cast<std::size_t>(i)]);
+      }
+      const auto hit = symm::matchKernel(points);
+      REQUIRE(hit.status == 0);
+      REQUIRE(hit.kind == kind);
+      REQUIRE(hit.rmsd < 0.04);
+      REQUIRE_THAT(reconstructed(ref, points, hit), Catch::Matchers::WithinAbs(hit.rmsd, 1e-13));
+      REQUIRE(std::is_permutation(order.begin(), order.end(), hit.permutation.begin(),
+                                  hit.permutation.end()));
+
+      int label = -1;
+      double rmsd = -1.0;
+      std::vector<int> permutation(order.size(), -1);
+      REQUIRE(seams_symmetry_match(points.data(), n, &label, &rmsd, nullptr, nullptr, nullptr,
+                                   permutation.data()) == 0);
+      REQUIRE(label == static_cast<int>(kind));
+      REQUIRE(rmsd < 0.04);
+      REQUIRE(std::is_permutation(order.begin(), order.end(), permutation.begin()));
+    }
   }
 }
 
