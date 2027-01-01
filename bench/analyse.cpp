@@ -1,9 +1,9 @@
 // Copyright (c) d-SEAMS developers
 /*
-** Timed driver for the four bulk analyses on one cubic-ice frame.
+** Timed driver for bulk analyses, cutoff decisions, fits and smooth variables.
 **
 **   seams_bench [--cells N] [--traj PATH] [--frame N] [--type N]
-**               [--cutoff R] [--case all|neigh|q3|q6|rings|ice|horn|overlay|assignment|switch|states]
+**               [--cutoff R] [--case all|neigh|q3|q6|rings|ice|cutoff|horn|overlay|assignment|switch|states]
 **               [--warmup K] [--reps K]
 **
 ** Default input is a periodic diamond (ice Ic) lattice, 8x8x8
@@ -26,6 +26,7 @@
 #include <topo_bulk.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -34,6 +35,7 @@
 #include <cstring>
 #include <numeric>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -214,6 +216,57 @@ struct Options {
   std::string which = "all";
 };
 
+template <typename Fn>
+void measure(const Options &opt, const char *name, Fn &&fn) {
+  std::uint64_t digest = 0;
+  for (int i = 0; i < opt.warmup; ++i) {
+    digest = fn();
+  }
+  for (int rep = 0; rep < opt.reps; ++rep) {
+    const double seconds = timeCall(fn, digest);
+    report(name, rep, seconds, digest);
+    std::fflush(stdout);
+  }
+}
+
+// Two axial and four diagonal neighbours lie exactly on each open sphere.
+int runCutoff(const Options &opt) {
+  constexpr int n = 16;
+  Cloud cloud;
+  cloud.box = {3.0 * n, 4.0 * n, 5.0 * n};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  cloud.currentFrame = 1;
+  cloud.nop = n * n * n;
+  for (int id = 0; id < cloud.nop; ++id) {
+    molSys::Point<double> p{};
+    p.type = 1;
+    p.atomID = p.molID = id;
+    p.x = 3.0 * (id % n);
+    p.y = 4.0 * (id / n % n);
+    p.z = 5.0 * (id / (n * n));
+    cloud.pts.push_back(p);
+    cloud.idIndexMap[id] = id;
+  }
+  const auto rows = nneigh::neighListO(5.0, cloud, 1);
+  if (rows.size() != cloud.pts.size()) {
+    return 1;
+  }
+  for (int i = 0; i < cloud.nop; ++i) {
+    const int x = i % n, y = i / n % n;
+    const std::array<int, 4> expected = {
+        i + (x == 0 ? n - 1 : -1), i + (x == n - 1 ? 1 - n : 1),
+        i + n * (y == 0 ? n - 1 : -1), i + n * (y == n - 1 ? 1 - n : 1)};
+    const auto &row = rows[static_cast<std::size_t>(i)];
+    if (row.size() != 5 || row[0] != i ||
+        !std::is_permutation(row.begin() + 1, row.end(), expected.begin())) {
+      std::fprintf(stderr, "wrong open sphere at site %d\n", i);
+      return 1;
+    }
+  }
+  measure(opt, "cutoff", [&] { return runNeigh(cloud, 5.0); });
+  return 0;
+}
+
 // The grid makes both the cyclic rotation and the large translation exact
 // in binary64. Any change in RMSD with the origin comes from the fit.
 struct FitInput {
@@ -227,7 +280,7 @@ std::vector<FitInput> fitInputs(bool reflections) {
       FitInput f;
       f.reference = symm::points(kind);
       for (Eigen::Index i = 0; i < f.reference.size(); ++i) {
-        f.reference(i) = (std::round(f.reference(i) * 256) + (i + k) % 5 - 2) / 256;
+        f.reference(i) = (std::round(f.reference(i) * 256) + static_cast<double>((i + k) % 5 - 2)) / 256;
       }
       f.local = f.reference;
       f.local.col(0) = f.reference.col(1);
@@ -281,7 +334,7 @@ int runFits(const Options &opt) {
     error = std::max(error, known ? std::max(near, far) : std::abs(far - near));
   }
   const int batches = known ? 512 : overlay ? 32 : 4;
-  std::printf("fits %zu %s %.17g\n", inputs.size() * batches,
+  std::printf("fits %zu %s %.17g\n", inputs.size() * static_cast<std::size_t>(batches),
               known ? "max_rmsd" : "max_translation_drift", error);
   auto batch = [&] {
     std::uint64_t h = 0xcbf29ce484222325ULL;
@@ -292,12 +345,7 @@ int runFits(const Options &opt) {
     }
     return h;
   };
-  for (int rep = -opt.warmup; rep < opt.reps; ++rep) {
-    const double seconds = timeCall(batch, digest);
-    if (rep >= 0) {
-      report(opt.which.c_str(), rep, seconds, digest);
-    }
-  }
+  measure(opt, opt.which.c_str(), batch);
   return 0;
 }
 
@@ -325,7 +373,7 @@ void usage() {
   std::fprintf(stderr,
                "usage: seams_bench [--cells N] [--traj PATH] [--frame N]\n"
                "                   [--type N] [--cutoff R]\n"
-               "                   [--case all|neigh|q3|q6|rings|ice|horn|overlay|assignment|switch|states]\n"
+               "                   [--case all|neigh|q3|q6|rings|ice|cutoff|horn|overlay|assignment|switch|states]\n"
                "                   [--warmup K] [--reps K]\n");
 }
 
@@ -393,6 +441,9 @@ int main(int argc, char **argv) {
   }
 #endif
 
+  if (opt.which == "cutoff") {
+    return runCutoff(opt);
+  }
   if (opt.which == "horn" || opt.which == "overlay" || opt.which == "assignment") {
     return runFits(opt);
   }
@@ -436,19 +487,6 @@ int main(int argc, char **argv) {
               prep.rings.size());
   std::fflush(stdout);
 
-  auto once = [&](const char *name, auto &&fn) {
-    std::uint64_t digest = 0;
-    for (int i = 0; i < opt.warmup; ++i) {
-      digest = fn();
-    }
-    for (int rep = 0; rep < opt.reps; ++rep) {
-      const double seconds = timeCall(fn, digest);
-      report(name, rep, seconds, digest);
-      std::fflush(stdout);
-    }
-    (void)digest;
-  };
-
   if (wantSwitch) {
     const auto sw = smooth::makeSwitch(1.0, 0.0, 6, 12, 2.0, 3.0);
     constexpr int steps = 32768;
@@ -462,7 +500,7 @@ int main(int argc, char **argv) {
       maxError = std::max(maxError, static_cast<double>(std::abs(slope / expected - 1)));
     }
     std::printf("max_relative_slope_error %.17g\n", maxError);
-    once("switch", [&]() {
+    measure(opt, "switch", [&]() {
       std::uint64_t h = 0xcbf29ce484222325ULL;
       for (int j = 0; j < 16; ++j) {
         for (int i = 1; i <= steps; ++i) {
@@ -492,7 +530,7 @@ int main(int argc, char **argv) {
     std::vector<double> gradients(9 * static_cast<std::size_t>(prep.cloud.nop));
     ws.states(prep.cloud, chi, gradients.data());
     std::printf("complement %.17g volume_factor %.17g\n", chi[1], chi[2]);
-    once("states", [&]() {
+    measure(opt, "states", [&]() {
       std::uint64_t h = 0xcbf29ce484222325ULL;
       for (int j = 0; j < 16; ++j) {
         ws.states(prep.cloud, chi, j % 2 == 0 ? gradients.data() : nullptr);
@@ -504,19 +542,19 @@ int main(int argc, char **argv) {
     });
   }
   if (wantNeigh) {
-    once("neigh", [&]() { return runNeigh(prep.cloud, opt.cutoff); });
+    measure(opt, "neigh", [&]() { return runNeigh(prep.cloud, opt.cutoff); });
   }
   if (wantQ3) {
-    once("q3", [&]() { return runQl(prep, 3); });
+    measure(opt, "q3", [&]() { return runQl(prep, 3); });
   }
   if (wantQ6) {
-    once("q6", [&]() { return runQl(prep, 6); });
+    measure(opt, "q6", [&]() { return runQl(prep, 6); });
   }
   if (wantRings) {
-    once("rings", [&]() { return runRings(prep); });
+    measure(opt, "rings", [&]() { return runRings(prep); });
   }
   if (wantIce) {
-    once("ice", [&]() { return runIce(prep); });
+    measure(opt, "ice", [&]() { return runIce(prep); });
   }
   return 0;
 }

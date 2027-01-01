@@ -1,6 +1,6 @@
 # Benchmarks
 
-`seams_bench` times four analyses on one water/ice frame:
+`seams_bench --case all` runs the bulk analyses on one water or ice frame.
 
 | Case | Work |
 | --- | --- |
@@ -50,7 +50,19 @@ was copied out of the build tree and still needs the build's
 shared libraries. The timed region is one full analysis after one
 warmup, on one thread.
 
-## Translation and fit error
+## Cutoff, fits and collective variables
+
+Select these cases by name. For example, to check a modified engine
+against a release that predates the cases, use the same driver with
+each build's shared library and check the loaded paths with `ldd`.
+Both libraries must have the C++ interface and class layout of the driver.
+
+`--case cutoff` builds neighbour lists on a periodic 16 by 16 by 16
+grid with spacings 3, 4 and 5 angstrom. Four neighbours lie inside a
+radius of 5. Two axial and four diagonal neighbours lie on the boundary.
+The driver checks every row against the four interior neighbours before
+timing the same list builder as `neigh`.
+
 
 The three fitting cases use their own inputs. Select them explicitly
 with `--case horn --case overlay --case assignment` in `measure.py`.
@@ -72,7 +84,7 @@ rational switch against the analytic derivative in long double. It
 times 16 passes over 32,768 distances from just above zero through two.
 `--case states` evaluates gyration, its volume and a complementary state
 on the frame, alternating values alone with values and gradients for
-16 evaluations. Its first line of results includes the small probability
+16 evaluations. It also reports the small probability
 40 widths from the threshold. The checksums record which side of one
 half each value falls on.
 
