@@ -1105,6 +1105,56 @@ TEST_CASE("Gyration retains the fractional centroid in a translated cell", "[smo
   REQUIRE(std::abs(grad[6] - 10.0 / 9.0) < 5e-16);
 }
 
+TEST_CASE("Gyration counts sites whose squares lie below one rounding step", "[smooth_cv]") {
+  // Two unit displacements and eight smaller ones with a zero centroid.
+  // The last eight squares add 15.75 * 2^-54, which rounds up to two
+  // steps at 2. Adding each square directly to 2 would lose all eight.
+  std::array<double, 5> radii{1.0, 0x1p-27, 0x1.4p-27, 0x1.8p-27, 0x1.cp-27};
+  for (int pass = 0; pass < 2; ++pass) {
+    Frame f;
+    f.n = 11;
+    f.box9[3] = f.box9[4] = f.box9[5] = 16;
+    f.xyz = {0, 0, 0};
+    for (double radius : radii) {
+      f.xyz.insert(f.xyz.end(), {radius, 0, 0, -radius, 0, 0});
+    }
+    Api api(f, 0.18, 0.0, 6, 12, 0.3, 0.4, 6);
+    api.rebuild(0.0);
+    std::vector<double> grad;
+    const double rg2 = api.value(SEAMS_CV_GYRATION_RG2, -1, &grad);
+    REQUIRE(rg2 == (2.0 + 0x1p-50) / 11.0);
+    for (std::size_t i = 0; i < grad.size(); ++i) {
+      REQUIRE(grad[i] == 2.0 * f.xyz[i] / 11.0);
+    }
+    std::reverse(radii.begin(), radii.end());
+  }
+}
+
+TEST_CASE("States use the same gyration tensors and gradients as individual calls", "[smooth_cv]") {
+  const auto cluster = iceCluster(6.5, 30.0, {29.8, 15.0, 0.4}, 0.15, 13);
+  Api api(cluster, kR0, kD0, kN, kM, kOn, kMax, 6);
+  api.rebuild(0.4);
+  std::vector<double> expected;
+  int state = 0;
+  for (int arg : {-1, 6, 0}) {
+    for (int kind : {SEAMS_CV_GYRATION_RG2, SEAMS_CV_GYRATION_VOLUME, SEAMS_CV_GYRATION_E2}) {
+      std::vector<double> row;
+      const double value = api.value(kind, arg, &row);
+      REQUIRE(value > 0.0);
+      REQUIRE(seams_cv_state_clause(api.cv, state, kind, arg, value, 1, 1) == SEAMS_OK);
+      ++state;
+      for (double entry : row) {
+        expected.push_back(0.25 * entry);
+      }
+    }
+  }
+  std::vector<double> grad;
+  const auto chi = api.states(&grad);
+  REQUIRE(chi == std::vector<double>(9, 0.5));
+  REQUIRE(grad == expected);
+  REQUIRE(api.states() == chi);
+}
+
 TEST_CASE("A composed state can read the complement of a rounded unit product", "[smooth_cv]") {
   Frame f;
   f.n = 2;
