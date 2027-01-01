@@ -197,7 +197,15 @@ the gradients are
 and \(\partial q_i / \partial x\) runs back through the ring weights to
 the bond weights. The positions \(u_i\) are unwrapped along the listed
 bonds from the first selected atom, so a cluster that straddles the
-cell boundary is measured whole.
+cell boundary is measured whole. The unwrapping walk reads the
+displacements from the bond calculation. For a reverse step outside
+the Smith ball the walk computes the image in its direction of travel.
+This preserves the choice of image at a tie.
+
+The centroid and each entry of the tensor use ~rgsafemath::Sum2~.
+Within one state evaluation the three size variables can reuse the
+same tensor when the weights agree. A change of ring size changes
+the weights and requires a new tensor.
 
 These three are not polynomials in the pair weights, and they are smooth
 only where the following conditions hold. The selection must be compact:
