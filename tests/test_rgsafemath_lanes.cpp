@@ -806,6 +806,23 @@ TEST_CASE("Subnormal lengths retain the distance ratio", "[rgsafemath][smooth_cv
                  REQUIRE_THAT(slope, WithinRel(-4.0 / 9 * 0x1p-1012, 2e-15)))
 }
 
+TEST_CASE("A single switch gives the same bits as its place in a full row",
+          "[rgsafemath][smooth_cv]") {
+  const auto sw = GENERATE(smooth::makeSwitch(0.3, 2.6, 6, 12, 3.0, 3.2),
+                           smooth::makeSwitch(0.3, 2.6, 6, 13, 3.0, 3.2),
+                           smooth::makeSwitch(0.3, 2.6, 100, 1100, 3.0, 3.2));
+  const double at[] = {0.0, 2.6, 2.71, 3.13, 2.91, 3.2, 3.0, 2.9};
+  std::array<double, std::size(at)> values{}, slopes{};
+  ON_EVERY_WIDTH(smooth, switchRow(sw, at, std::size(at), values.data(), slopes.data());
+                 for (std::size_t i = 0; i < std::size(at); ++i) {
+                   CAPTURE(sw.m, i);
+                   double slope = 0.0;
+                   REQUIRE(sw(at[i], slope) == values[i]);
+                   REQUIRE(slope == slopes[i]);
+                   REQUIRE(sw.evaluate(at[i], nullptr) == values[i]);
+                 })
+}
+
 TEST_CASE("Value-only switches stop at the end of a partial row", "[rgsafemath][smooth_cv]") {
   const auto sw = GENERATE(smooth::makeSwitch(1, 0, 6, 12, 2, 3),
                            smooth::makeSwitch(1, 0, 6, 13, 2, 3),
