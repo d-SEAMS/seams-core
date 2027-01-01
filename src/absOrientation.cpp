@@ -13,7 +13,6 @@
 //-----------------------------------------------------------------------------------
 
 #include <absOrientation.hpp>
-#include <eigen_products.hpp>
 #include <frame_fit.hpp>
 #include <ozaki.hpp>
 
@@ -31,28 +30,87 @@ using Columns = Eigen::Ref<const Eigen::Matrix<double, Eigen::Dynamic,
 double scaledNorm(const double *x, Eigen::Index n) {
   if (n == 0) return 0.0;
   seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
-  return rgsafemath_blue_norm2(x, static_cast<std::size_t>(n));
+  return rgsafemath::blue_norm2(x, static_cast<std::size_t>(n));
+}
+
+void center(Eigen::MatrixXd &out) {
+  if (out.rows() == 0) {
+    return;
+  }
+  const auto sum = seams::product::reduction();
+  const int n = static_cast<int>(out.rows());
+  for (Eigen::Index j = 0; j < out.cols(); ++j) {
+    auto column = out.col(j);
+    // Near a distant origin the mean need not be representable. Subtract
+    // an anchor only when Sterbenz's lemma makes every subtraction exact.
+    const double anchor = column[0];
+    if (anchor != 0.0 &&
+        (column.array() - anchor).abs().maxCoeff() <= 0.5 * std::abs(anchor)) {
+      column.array() -= anchor;
+    }
+    const Eigen::Ref<const Eigen::VectorXd> values(column);
+    const double total = sum == seams::product::Reduction::Left
+                             ? rgsafemath::sum_plain(values.data(), static_cast<std::size_t>(n))
+                             : seams::product::reduce(values.data(), n, sum);
+    column.array() -= total / n;
+  }
 }
 
 // Keep the covariance and its trace in range. A binary rescaling is exact
 // for normal results and does not change the rotation.
-Eigen::MatrixXd centeredForFit(const Eigen::MatrixXd &points, int &exponent) {
-  const double peak = points.cwiseAbs().maxCoeff();
+bool centeredForFit(const Eigen::MatrixXd &points, Eigen::MatrixXd &out, int &exponent) {
+  const double peak = points.cwiseAbs().maxCoeff<Eigen::PropagateNaN>();
+  if (!std::isfinite(peak)) {
+    return false;
+  }
   exponent = 0;
   if (peak > 0 && (peak < 0x1p-400 || peak > 0x1p400)) {
     std::frexp(peak, &exponent);
-    return absor::centerWRTcentroid(
-        points.unaryExpr([exponent](double x) { return std::ldexp(x, -exponent); }));
+    out = points.unaryExpr([exponent](double x) { return std::ldexp(x, -exponent); });
+  } else {
+    out = points;
   }
-  return absor::centerWRTcentroid(points);
+  center(out);
+  return true;
 }
 
-void copyCovariance(const Eigen::MatrixXd &s, double (&h)[3][3]) {
-  for (int i = 0; i < 3; ++i) {
-    for (int j = 0; j < 3; ++j) {
-      h[i][j] = s(i, j);
+// The public matrix builder and the fixed-size Horn solve use identical
+// column products. A row-major build packs each input once through Ref.
+template <class Matrix>
+void covariance(const Columns &left, const Columns &right, int n, Matrix &out,
+                seams::product::Mode mode) {
+  for (Eigen::Index j = 0; j < out.cols(); ++j) {
+    for (Eigen::Index i = 0; i < out.rows(); ++i) {
+      const double *x = left.col(i).data(), *y = right.col(j).data();
+      out(i, j) = mode == seams::product::Mode::Fp64
+                      ? rgsafemath::dot_plain(x, y, static_cast<std::size_t>(n))
+                      : seams::product::realDotValue(x, y, n, mode);
     }
   }
+}
+
+double residuals(const Eigen::MatrixXd &fixed, const Eigen::MatrixXd &mobile, const double *quat,
+                 std::vector<double> &errors, int n, double scale, seams::product::Mode mode) {
+  namespace geo = rgsafemath::geometry;
+  double turn[3][3];
+  geo::quaternion_matrix(quat, turn);
+  errors.resize(static_cast<std::size_t>(n));
+  for (int i = 0; i < n; ++i) {
+    const double point[3] = {mobile(i, 0), mobile(i, 1), mobile(i, 2)};
+    double error[3];
+    geo::apply3(turn, point, error);
+    for (int k = 0; k < 3; ++k) {
+      error[k] = fixed(i, k) - scale * error[k];
+    }
+    const double sq = mode == seams::product::Mode::Fp64
+                          ? geo::squared3(error[0], error[1], error[2])
+                          : seams::product::realDotValue(error, error, 3, mode);
+    errors[static_cast<std::size_t>(i)] =
+        sq >= std::numeric_limits<double>::min() && std::isfinite(sq)
+            ? rgsafemath::sqrt_inline(sq)
+            : scaledNorm(error, 3);
+  }
+  return scaledNorm(errors.data(), n) / rgsafemath::sqrt_inline(static_cast<double>(n));
 }
 } // namespace
 
@@ -82,15 +140,20 @@ int absor::hornAbsOrientation(const Eigen::MatrixXd &refPoints,
   rmsdList.assign(static_cast<std::size_t>(nop > 0 ? nop : 0), -1.0);
   scale = 1.0;
   if (nop <= 0 || refPoints.cols() != 3 || refPoints.rows() != targetPoints.rows() ||
-      targetPoints.cols() != 3 || !refPoints.allFinite() || !targetPoints.allFinite()) {
+      targetPoints.cols() != 3) {
     return 1;
   }
 
   int refExponent, targetExponent;
-  const Eigen::MatrixXd ref = centeredForFit(refPoints, refExponent);
-  const Eigen::MatrixXd target = centeredForFit(targetPoints, targetExponent);
+  Eigen::MatrixXd ref, target;
+  if (!centeredForFit(refPoints, ref, refExponent) ||
+      !centeredForFit(targetPoints, target, targetExponent)) {
+    return 1;
+  }
+  const auto mode = seams::product::mode();
   double h[3][3];
-  copyCovariance(calcMatrixS(ref, target, nop, 3), h);
+  Eigen::Map<Eigen::Matrix<double, 3, 3, Eigen::RowMajor>> matrix(h[0]);
+  covariance(target, ref, nop, matrix, mode);
   const seams::fit::Spectrum fit(h);
   const double ratio = calcScaleFactor(ref, target, nop);
   if (!std::isfinite(fit.value[fit.largest]) || !std::isfinite(ratio)) {
@@ -102,8 +165,7 @@ int absor::hornAbsOrientation(const Eigen::MatrixXd &refPoints,
   }
   fit.quaternion(fit.largest, quat.data());
   scale = originalScale;
-  rmsd = getRMSD(ref, target, Eigen::Map<const Eigen::Vector4d>(quat.data()),
-                 rmsdList, nop, ratio);
+  rmsd = residuals(ref, target, quat.data(), rmsdList, nop, ratio, mode);
   if (refExponent != 0) {
     rmsd = std::ldexp(rmsd, refExponent);
     for (double &error : rmsdList) {
@@ -132,20 +194,11 @@ int absor::hornAbsOrientation(const Eigen::MatrixXd &refPoints,
 Eigen::MatrixXd absor::calcMatrixS(const Eigen::MatrixXd &centeredRefPnts,
                                    const Eigen::MatrixXd &centeredTargetPnts,
                                    int nop, int dim) {
-  // The default layout exposes each input column as a contiguous dot
-  // operand. A row-major build packs each matrix once through Eigen::Ref.
-  const auto productMode = seams::product::mode();
   if (nop <= 0 || dim <= 0) {
     return Eigen::MatrixXd::Zero(centeredTargetPnts.cols(), centeredRefPnts.cols());
   }
-  const Columns left(centeredTargetPnts), right(centeredRefPnts);
   Eigen::MatrixXd S(dim, dim);
-  for (int j = 0; j < dim; ++j) {
-    for (int i = 0; i < dim; ++i) {
-      S(i, j) = seams::product::realDotValue(left.col(i).data(), right.col(j).data(),
-                                             nop, productMode);
-    }
-  }
+  covariance(centeredTargetPnts, centeredRefPnts, nop, S, seams::product::mode());
   return S;
 } // end of function
 
@@ -168,7 +221,8 @@ Eigen::MatrixXd absor::calcMatrixS(const Eigen::MatrixXd &centeredRefPnts,
  */
 Eigen::MatrixXd absor::calcMatrixN(const Eigen::MatrixXd &S) {
   double h[3][3], n[4][4];
-  copyCovariance(S, h);
+  Eigen::Map<Eigen::Matrix<double, 3, 3, Eigen::RowMajor>> matrix(h[0]);
+  matrix = S.topLeftCorner<3, 3>();
   rgsafemath::geometry::horn_matrix(h, n);
   return Eigen::Map<const Eigen::Matrix<double, 4, 4, Eigen::RowMajor>>(n[0]);
 } // end of function
@@ -182,24 +236,8 @@ Eigen::MatrixXd absor::calcMatrixN(const Eigen::MatrixXd &S) {
  *   point set.
  */
 Eigen::MatrixXd absor::centerWRTcentroid(const Eigen::MatrixXd &pointSet) {
-  if (pointSet.rows() == 0) {
-    return pointSet;
-  }
   Eigen::MatrixXd out = pointSet;
-  const auto sum = seams::product::reduction();
-  const int n = static_cast<int>(out.rows());
-  for (Eigen::Index j = 0; j < out.cols(); ++j) {
-    auto column = out.col(j);
-    // Near a distant origin the mean need not be representable. Subtract
-    // an anchor only when Sterbenz's lemma makes every subtraction exact.
-    const double anchor = column[0];
-    if (anchor != 0.0 &&
-        (column.array() - anchor).abs().maxCoeff() <= 0.5 * std::abs(anchor)) {
-      column.array() -= anchor;
-    }
-    const Eigen::Ref<const Eigen::VectorXd> values(column);
-    column.array() -= seams::product::reduce(values.data(), n, sum) / n;
-  }
+  center(out);
   return out;
 } // end of function
 
@@ -230,19 +268,9 @@ double absor::calcScaleFactor(const Eigen::MatrixXd &rightSys,
  *  @return the rotation matrix.
  */
 Eigen::MatrixXd absor::quat2RotMatrix(const Eigen::VectorXd &quat) {
-  //
-  const double unit[4] = {quat(0), quat(1), quat(2), quat(3)};
   double rows[3][3];
-  rgsafemath::geometry::quaternion_matrix(unit, rows);
-  Eigen::MatrixXd R(3, 3);
-  for (int i = 0; i < 3; ++i) {
-    for (int j = 0; j < 3; ++j) {
-      R(i, j) = rows[i][j];
-    }
-  }
-
-  // return the rotation matrix
-  return R;
+  rgsafemath::geometry::quaternion_matrix(quat.data(), rows);
+  return Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>>(rows[0]);
 } // end of function
 
 /**
@@ -265,19 +293,6 @@ double absor::getRMSD(const Eigen::MatrixXd &centeredRefPnts,
                       const Eigen::MatrixXd &centeredTargetPnts,
                       const Eigen::VectorXd &quat,
                       std::vector<double> &rmsdList, int nop, double scale) {
-  const Eigen::Matrix3d rotation = absor::quat2RotMatrix(quat);
-  const auto product = seams::product::mode();
-  rmsdList.resize(static_cast<std::size_t>(nop));
-  for (int i = 0; i < nop; ++i) {
-    const Eigen::Vector3d target = centeredTargetPnts.row(i).transpose();
-    const Eigen::Vector3d error =
-        centeredRefPnts.row(i).transpose() - scale * seams::eigen3::times(rotation, target);
-    const double sq = product == seams::product::Mode::Fp64
-                          ? seams::eigen3::squared(error)
-                          : seams::product::realDotValue(error.data(), error.data(), 3, product);
-    rmsdList[static_cast<std::size_t>(i)] =
-        sq >= std::numeric_limits<double>::min() && std::isfinite(sq) ? rgsafemath::sqrt_inline(sq)
-                                                                      : scaledNorm(error.data(), 3);
-  }
-  return scaledNorm(rmsdList.data(), nop) / rgsafemath::sqrt_inline(static_cast<double>(nop));
+  return residuals(centeredRefPnts, centeredTargetPnts, quat.data(), rmsdList, nop, scale,
+                   seams::product::mode());
 } // end of function
