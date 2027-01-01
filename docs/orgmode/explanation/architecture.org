@@ -75,11 +75,12 @@ rgsafemath wrap.
 
 CHILL, Steinhardt order, crystal fits, SOAP and smooth collective
 variables use the same seven columns to wrap a row of displacements.
-The first three hold site coordinates. For a list of directed edges,
-the next three hold the second endpoint. The wrap replaces that
-endpoint with the displacement and writes its squared length in the
-last column. In a tilted cell the wrap converts both endpoints to
-fractional coordinates before subtraction, just as for a single pair.
+The first three hold site coordinates or reverse edge vectors.
+The other four receive the directed displacement and its squared
+length. In a tilted cell the wrap uses fractional coordinates to
+choose the lattice translation. It subtracts that translation from
+the original Cartesian difference. A short bond therefore keeps
+its precision when the frame moves far from the cell origin.
 Only the occupied part of each column enters the calculation.
 
 With ~SEAMS_PRODUCT=repro~, the matrix product uses the exact

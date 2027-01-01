@@ -253,21 +253,22 @@ inline bool pointCloudCell(
 }
 #endif
 
-// The wrap of fracDelta in a cell with a tilt.
+// Use fractional coordinates only to find the lattice translation.
+// Subtract that translation from the original Cartesian gap so that
+// a short bond keeps its low bits even far from the cell origin.
 inline std::array<double, 3> tiltedDelta(const FracBox &b, double xi, double yi, double zi,
                                          double xj, double yj, double zj) {
+  const double x = xi - xj, y = yi - yj, z = zi - zj;
   const auto cell = seams::vec3::lowerCell(b);
-  const auto gap =
-      cell.fraction_gap(xi - b.ox, yi - b.oy, zi - b.oz, xj - b.ox, yj - b.oy, zj - b.oz);
-  const auto dr = cell.cartesian(gap.x - rgsafemath::round_inline(gap.x),
-                                 gap.y - rgsafemath::round_inline(gap.y),
-                                 gap.z - rgsafemath::round_inline(gap.z));
-  return {dr.x, dr.y, dr.z};
+  const auto s = cell.fractions(x, y, z);
+  const auto shift = cell.cartesian(rgsafemath::round_inline(s.x), rgsafemath::round_inline(s.y),
+                                    rgsafemath::round_inline(s.z));
+  return {x - shift.x, y - shift.y, z - shift.z};
 }
 
 // Displacement from (xj, yj, zj) to (xi, yi, zi). Orthorhombic axes wrap
-// independently. A tilt box wraps the fractional difference and maps it
-// back through H. That vector is the Euclidean minimum image while its
+// independently. A tilted box subtracts H times the nearest integer
+// fractional shift. That vector is the Euclidean minimum image while its
 // length stays inside the Smith ball, half the narrowest face separation.
 // The box must be a positive cell. exactDelta takes any box.
 inline std::array<double, 3> fracDelta(const FracBox &b, double xi, double yi,

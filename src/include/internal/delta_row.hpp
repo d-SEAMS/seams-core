@@ -20,8 +20,6 @@
 
 namespace gen {
 
-template <class T> struct DeltaColumns;
-
 inline rgsafemath::lanes::Cell laneCell(const FracBox &b) {
   return {b.lx, b.ly, b.lz, b.triclinic, b.xy, b.xz, b.yz, b.ox, b.oy, b.oz};
 }
@@ -62,31 +60,28 @@ public:
       }
       return;
     }
-    rgsafemath::lanes::wrap(cell_, px, py, pz, x, y, z, n, dx, dy, dz, square);
-    refine(dx, dy, dz, square, n);
+    if (!box_.triclinic) {
+      rgsafemath::lanes::wrap(cell_, px, py, pz, x, y, z, n, dx, dy, dz, square);
+      return;
+    }
+    tilted(px, py, pz, x, y, z, n, dx, dy, dz, square);
+    for (std::size_t k = 0; k < n; ++k) {
+      if (!smithInside(box_, square[k])) {
+        put(dx, dy, dz, square, k, refineCertified(box_, {dx[k], dy[k], dz[k]}));
+      }
+    }
   }
 
-  //! One origin per edge. The result replaces the destination coordinates.
-  void edges(const DeltaColumns<double> &d, std::size_t count) const;
-
 private:
+  void tilted(double px, double py, double pz, const double *x, const double *y, const double *z,
+              std::size_t n, double *dx, double *dy, double *dz, double *square) const;
+
   static void put(double *dx, double *dy, double *dz, double *square, std::size_t k,
                   const std::array<double, 3> &dr) {
     dx[k] = dr[0];
     dy[k] = dr[1];
     dz[k] = dr[2];
     square[k] = seams::vec3::squared(dr);
-  }
-
-  void refine(double *dx, double *dy, double *dz, double *square, std::size_t n) const {
-    if (!box_.triclinic) {
-      return;
-    }
-    for (std::size_t k = 0; k < n; ++k) {
-      if (!smithInside(box_, square[k])) {
-        put(dx, dy, dz, square, k, refineCertified(box_, {dx[k], dy[k], dz[k]}));
-      }
-    }
   }
 
   FracBox box_;
@@ -111,20 +106,17 @@ template <class T> struct DeltaColumns {
     z[k] = p.z;
   }
 
-  // A tilted cell needs both positions relative to its origin before
-  // subtraction. The displacement overwrites the second position.
+  // For edges with different origins, subtract the reverse gap from zero.
   template <class Point>
   void edge(std::size_t k, const Point &from, const Point &to) const {
-    site(k, from);
-    dx[k] = to.x;
-    dy[k] = to.y;
-    dz[k] = to.z;
+    x[k] = from.x - to.x;
+    y[k] = from.y - to.y;
+    z[k] = from.z - to.z;
   }
 
-  void wrap(const DeltaRow &row, std::size_t count) const { row.edges(*this, count); }
-
   // Filtering a row can leave fewer active sites than its allocated width.
-  void wrap(const DeltaRow &row, std::size_t count, double px, double py, double pz) const {
+  void wrap(const DeltaRow &row, std::size_t count, double px = 0.0, double py = 0.0,
+            double pz = 0.0) const {
     if (count != 0) {
       row(px, py, pz, x, y, z, count, dx, dy, dz, r);
     }
