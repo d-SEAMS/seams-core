@@ -33,24 +33,42 @@ inline constexpr double kUnitRoundoff = 0x1p-53;
 // The exact product can be smaller than the least subnormal. Read the
 // sign before rounding. The packed finite digits are nonnegative except
 // for the signed top digit. The last word holds exceptional flags.
+template <int N> inline int packedSign(const rgsafemath::ExactAccumulator<N> &sum) noexcept {
+  using Sum = rgsafemath::ExactAccumulator<N>;
+  std::int64_t words[Sum::kReductionWords];
+  sum.packReduction(words);
+  if (words[Sum::kLimbs - 1] < 0) {
+    return -1;
+  }
+  return std::any_of(words, words + Sum::kLimbs, [](auto w) { return w != 0; }) ? 1 : 0;
+}
+
 class ProductAccumulator {
-  using Sum = rgsafemath::ExactAccumulator<2>;
-  Sum sum_;
+  rgsafemath::ExactAccumulator<2> sum_;
 
 public:
   void add(double x, double y) noexcept { sum_.addProduct(x, y); }
   void addSquare(double x, bool negative = false) noexcept { sum_.addSquare(x, negative); }
   double value() const noexcept { return sum_.value(); }
-
-  int sign() const noexcept {
-    std::int64_t words[Sum::kReductionWords];
-    sum_.packReduction(words);
-    if (words[Sum::kLimbs - 1] < 0) {
-      return -1;
-    }
-    return std::any_of(words, words + Sum::kLimbs, [](auto w) { return w != 0; }) ? 1 : 0;
-  }
+  int sign() const noexcept { return packedSign(sum_); }
 };
+
+// Six signed products. A zero row or column settles a planar fit directly.
+SEAMS_NOINLINE inline int exactDetSign(const double h[3][3]) noexcept {
+  for (int i = 0; i < 3; ++i) {
+    if ((h[i][0] == 0 && h[i][1] == 0 && h[i][2] == 0) ||
+        (h[0][i] == 0 && h[1][i] == 0 && h[2][i] == 0)) {
+      return 0;
+    }
+  }
+  rgsafemath::ExactAccumulator<3> det;
+  for (int i = 0; i < 3; ++i) {
+    const int j = (i + 1) % 3, k = (i + 2) % 3;
+    det.addTripleProduct(h[0][i], h[1][j], h[2][k]);
+    det.addTripleProduct(-h[0][i], h[1][k], h[2][j]);
+  }
+  return packedSign(det);
+}
 
 // A certified nonzero dot has the exact sign. With factors at least
 // 2^-480 in magnitude, each product is a multiple of 2^-1064 and even

@@ -163,8 +163,10 @@ An empty or nonfinite input, a target with zero radius or a shape other
 than two equal-sized sets of three-dimensional points returns an error
 and a negative RMSD.
 
-`symm::matchKernel` checks both proper and reflected orientations
-from one rgsafemath eigensystem. The reported distances use coordinates
+`symm::matchKernel` chooses a proper or reflected fit from the sign
+of the covariance determinant. It uses exact triple products when
+rounding could change that sign, then solves one frame rotation
+with rgsafemath. The reported distances use coordinates
 relative to the first atom. The returned translation maps the original
 input coordinates onto the template.
 

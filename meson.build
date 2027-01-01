@@ -606,6 +606,9 @@ int main() {
   sum.addSquare(rgsafemath_sigmoid_certified(r[0]));
   sum.packReduction(packed);
   r[0] = sum.value();
+  rgsafemath::ExactAccumulator<3> det;
+  det.addTripleProduct(r[0], r[0], r[0]);
+  r[1] = det.value();
   if (!rgsafemath::portable::try_certified_dot(r, r, 1, r[1])) {
     r[1] = static_cast<double>(packed[Sum::kLimbs - 1]);
   }

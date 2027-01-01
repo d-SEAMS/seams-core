@@ -4,52 +4,57 @@
 //! @file frame_fit.hpp
 //! The rotation that brings one centered frame onto another.
 
+#include <exact_sum.hpp>
 #include <rgsafemath.hpp>
 #include <rgsafemath_geometry.hpp>
 
+#include <algorithm>
+#include <cmath>
+
 namespace seams::fit {
 
-// For H = from^T to, each row of vector is a quaternion (w, x, y, z).
-// The largest eigenvalue gives the best rotation from the first frame to the second.
+// H = mobile^T fixed. The optimal orthogonal map has the sign of det(H).
+// Negating H reverses the Horn spectrum, so one proper fit gives either
+// extreme. The row map from fixed to mobile is the column map back to fixed.
 struct Spectrum {
-  double value[4];
-  double vector[4][4];
-  int largest;
+  const double (*h)[3];
 
-  explicit Spectrum(const double covariance[3][3], int sweeps = 32) noexcept {
-    double matrix[4][4];
-    rgsafemath::geometry::horn_matrix(covariance, matrix);
-    rgsafemath::geometry::symmetric_eigen(matrix, value, vector, sweeps);
-    largest = rgsafemath::geometry::largest_of(value);
-  }
+  explicit Spectrum(const double covariance[3][3]) noexcept : h(covariance) {}
 
-  void quaternion(int index, double *q) const noexcept {
-    const double *row = vector[index];
-    const double norm = rgsafemath::sqrt_inline(rgsafemath::dot_fixed<4>(row, row));
-    for (int i = 0; i < 4; ++i) {
-      q[i] = row[i] / norm;
-    }
-  }
-
-  // Every improper map is the negative of a proper rotation. Negation
-  // reverses the objective, so both optima belong to this one spectrum.
-  // Keep the proper map on a tie.
-  void orthogonal(double (&r)[3][3]) const noexcept {
-    int least = 0;
-    for (int i = 1; i < 4; ++i) {
-      if (value[i] < value[least]) {
-        least = i;
+  bool reflected() const noexcept {
+    double peak = 0.0;
+    for (int i = 0; i < 3; ++i) {
+      for (int j = 0; j < 3; ++j) {
+        peak = std::max(peak, std::abs(h[i][j]));
       }
     }
-    const bool mirror = -value[least] > value[largest];
-    double q[4];
-    quaternion(mirror ? least : largest, q);
-    rgsafemath::geometry::quaternion_matrix(q, r);
+    // Each of the six signed terms is at most peak^3 and sees at most
+    // five roundings. Allow 64 unit roundoffs for the sum and its bound.
+    if (peak >= 0x1p-300 && peak <= 0x1p300) {
+      const double det = rgsafemath::geometry::triple3(h[0], h[1], h[2]);
+      if (std::abs(det) > 0x1p-47 * peak * peak * peak) {
+        return det < 0.0;
+      }
+    }
+    // A tie in the rounded eigenvalues need not be a tie in the data.
+    // Keep the proper map only when the determinant is exactly zero.
+    return seams::exact::exactDetSign(h) < 0;
+  }
+
+  void orthogonal(double (&turn)[3][3]) const noexcept {
+    const bool mirror = reflected();
+    double negative[3][3];
     if (mirror) {
-      for (auto &row : r) {
-        for (auto &entry : row) {
-          entry = -entry;
+      for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          negative[i][j] = -h[i][j];
         }
+      }
+    }
+    const auto fit = rgsafemath::frame_kabsch_rotation(mirror ? negative : h);
+    for (int i = 0; i < 3; ++i) {
+      for (int j = 0; j < 3; ++j) {
+        turn[i][j] = mirror ? -fit.rotation[i][j] : fit.rotation[i][j];
       }
     }
   }
@@ -144,9 +149,12 @@ inline double scaleFreeError(const double fixed[][3], const double mobile[][3], 
 //! right axis by nearly the right angle. The four point gates of the ice shell
 //! match are set on it.
 inline double firstRotation(const double h[3][3], double turn[3][3]) {
-  const Spectrum fit(h, 1);
+  double matrix[4][4], value[4], vector[4][4];
+  rgsafemath::geometry::horn_matrix(h, matrix);
+  rgsafemath::geometry::symmetric_eigen(matrix, value, vector, 1);
+  const int largest = rgsafemath::geometry::largest_of(value);
   // Horn's quaternion turns the fixed frame onto the mobile one.
-  const double *q = fit.vector[fit.largest];
+  const double *q = vector[largest];
   const double inverse[4] = {q[0], -q[1], -q[2], -q[3]};
   double turned[3][3];
   rgsafemath::geometry::quaternion_matrix(inverse, turned);
@@ -155,7 +163,7 @@ inline double firstRotation(const double h[3][3], double turn[3][3]) {
       turn[i][j] = turned[i][j];
     }
   }
-  return fit.value[fit.largest];
+  return value[largest];
 }
 
 } // namespace seams::fit

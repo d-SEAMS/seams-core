@@ -167,12 +167,13 @@ measures differences between the rotated points.
 * Cages, rings, and the other codes
 
 The in-tree matcher uses the bond graph to pair the atoms in a cage
-or ring with the ideal template. Each trial has one Horn matrix.
-Its largest eigenvalue gives the best proper rotation. Its smallest
-gives the rotation whose negative is the best reflected fit. The
-matcher takes the larger absolute eigenvalue, choosing the proper
-rotation on a tie. It centers both point sets once, relative to the
-first atom, then restores the origin in the translation it returns.
+or ring with the ideal template. The sign of the covariance
+determinant selects the orientation. When the determinant is negative,
+the matcher negates the covariance, solves for a proper rotation,
+then negates that rotation. When rounding could change the sign,
+rgsafemath sums the six triple products exactly. A zero determinant
+selects the proper rotation. Both point sets are centred once relative
+to the first atom. The returned translation restores the origin.
 
 For an ice overlay the first four neighbours form a tetrahedron in
 the template. Each of its 24 orderings permutes the coordinate axes
