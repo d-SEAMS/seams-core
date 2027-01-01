@@ -176,6 +176,22 @@ TEST_CASE("front fits retain a finite error when its square is out of range", "[
   }
 }
 
+TEST_CASE("front fits keep zero covariance when the mean lies between samples", "[brine]") {
+  for (double t : {0.0, 0x1p52}) {
+    CAPTURE(t);
+    // The two outer pairs contribute -2 and +2 to the centred cross product.
+    const auto fit = site::linearFit({t, t + 1, t + 2, t + 3, t + 4},
+                                     {t + 129, t + 127, t + 129, t + 129, t + 128});
+    REQUIRE(fit.slope == 0.0);
+    REQUIRE(fit.intercept == t + 128.4);
+    REQUIRE_THAT(fit.slopeStdErr, WithinAbs(std::sqrt(3.2 / 30.0), 1e-15));
+    const auto uneven = site::linearFit({t, t + 1, t + 2, t + 3, t + 7},
+                                        {t, t + 2, t + 2, t, t + 1});
+    REQUIRE(uneven.slope == 0.0);
+    REQUIRE(uneven.intercept == t + 1.0);
+  }
+}
+
 TEST_CASE("a liquid cluster inside the ice is a brine pocket and holds its ion", "[brine]") {
   auto cloud = emptyCloud(20, 10, 20);
   std::vector<bool> ice;
