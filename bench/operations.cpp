@@ -293,6 +293,9 @@ void addFrame(std::vector<Case> &cases, const std::string &tag, const Frames &f)
       [o = Cloud(o), rows]() mutable { return total(chill::getq6(o, *rows)); });
   put("q6 bond score",
       [&o, offsets, cols] { return total(nucleation::q6DotScore(o, *offsets, *cols)); });
+  put("interface labels", [&o] {
+    return static_cast<double>(iface::studyCloud(o, science::kCutoffA, 1.0, false).nDisagree);
+  });
   put("nucleus atom labels", [&o] {
     double members = 0.0;
     for (const auto &atom : science::labelAtoms(o)) {
@@ -523,7 +526,7 @@ int main(int argc, char **argv) {
                      return sum;
                    }});
   // The ring signal precedes the ice signal by three frames.
-  std::vector<double> times(148), front(148), rings(148), frozen(148);
+  std::vector<double> times(148), front(148), rings(148), frozen(148), sizes(148);
   Noise noise;
   for (std::size_t i = 0; i < times.size(); ++i) {
     const auto frame = static_cast<double>(i);
@@ -531,6 +534,7 @@ int main(int argc, char **argv) {
     front[i] = 57.0 - 0.04 * frame + 1.6 * noise();
     rings[i] = 0.25 + 0.003 * frame + 0.05 * noise();
     frozen[i] = rings[i < 3 ? 0 : i - 3];
+    sizes[i] = std::round(500.0 * frozen[i]);
   }
   cases.push_back({"front velocity/none", [&times, &front] {
                      const auto fit = site::linearFit(times, front);
@@ -539,6 +543,10 @@ int main(int argc, char **argv) {
   cases.push_back({"front slope interval/none", [&times, &front] {
                      const auto ci = science::bootstrapSlope(times, front, 2000, 27011);
                      return ci.hi - ci.lo;
+                   }});
+  cases.push_back({"critical size/none", [&sizes] {
+                     const auto estimate = science::criticalSize(sizes, 2000, 27011);
+                     return estimate.nStar + estimate.sigma + (estimate.hi - estimate.lo);
                    }});
   cases.push_back({"ring lead/none", [&rings, &frozen] {
                      const auto lead = nucleation::ringLead(rings, frozen);
