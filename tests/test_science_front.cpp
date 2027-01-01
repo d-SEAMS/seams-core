@@ -67,6 +67,20 @@ TEST_CASE("a translated time axis preserves the point slope and every bootstrap 
   REQUIRE(shifted.hi == 2.0);
 }
 
+TEST_CASE("a change of units rescales the whole slope interval", "[science]") {
+  for (const double unit : {0x1p-900, 0x1p900}) {
+    CAPTURE(unit);
+    const auto rate = science::bootstrapSlope({0, unit, 2 * unit}, {0, 2, 4}, 400, 11);
+    REQUIRE(rate.slope * unit == Approx(2.0));
+    REQUIRE(rate.lo * unit == Approx(2.0));
+    REQUIRE(rate.hi * unit == Approx(2.0));
+    const auto extent = science::bootstrapSlope({0, 1, 2}, {0, unit, 2 * unit}, 400, 11);
+    REQUIRE(extent.slope / unit == Approx(1.0));
+    REQUIRE(extent.lo / unit == Approx(1.0));
+    REQUIRE(extent.hi / unit == Approx(1.0));
+  }
+}
+
 TEST_CASE("the slope interval uses the seeded draws with nonzero spread", "[science]") {
   const std::vector<double> x{0, 1, 1, 3, 4};
   const std::vector<double> y{3, 7, 2, 1, 9};

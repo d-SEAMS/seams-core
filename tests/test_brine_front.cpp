@@ -147,6 +147,25 @@ TEST_CASE("front velocity and its error are independent of the time origin", "[b
   REQUIRE_THAT(noisy.slopeStdErr, WithinAbs(1.0 / std::sqrt(12.0), 1e-15));
 }
 
+TEST_CASE("front fits keep the units of the intercept and standard error", "[brine]") {
+  for (const double unit : {0x1p-900, 0x1p900}) {
+    CAPTURE(unit);
+    const auto fit = site::linearFit({-unit, 0, unit}, {-unit, unit, 3 * unit});
+    REQUIRE(fit.slope == 2.0);
+    REQUIRE(fit.intercept == unit);
+    REQUIRE(fit.slopeStdErr == 0.0);
+    const auto noisy = site::linearFit({0, unit, 2 * unit}, {0, 0, 1});
+    REQUIRE(noisy.slope * unit == 0.5);
+    REQUIRE_THAT(noisy.slopeStdErr * unit, WithinAbs(1.0 / std::sqrt(12.0), 1e-15));
+    REQUIRE(site::linearFit({1, 1, 1}, {-unit, unit, 3 * unit}).intercept == unit);
+  }
+  const double edge = 0x1.8p1023;
+  const auto fit = site::linearFit({-edge, 0, edge}, {edge, 0, -edge});
+  REQUIRE(fit.slope == -1.0);
+  REQUIRE(fit.intercept == 0.0);
+  REQUIRE(fit.slopeStdErr == 0.0);
+}
+
 TEST_CASE("a liquid cluster inside the ice is a brine pocket and holds its ion", "[brine]") {
   auto cloud = emptyCloud(20, 10, 20);
   std::vector<bool> ice;

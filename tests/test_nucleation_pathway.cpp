@@ -174,6 +174,17 @@ TEST_CASE("tiny changes of the order fractions preserve the lag and correlation"
   REQUIRE_THAT(lead.corr, Catch::Matchers::WithinAbs(1.0, 1e-15));
 }
 
+TEST_CASE("lagged fractions can use independent units below the square root of a subnormal",
+          "[nucleation]") {
+  const double step = 0x1p-900;
+  const auto lead = nucleation::ringLead(
+      {0, 0, step, 3 * step, 7 * step, 8 * step, 8 * step, 8 * step, 8 * step},
+      {0, 0, 0, 0.125, 0.375, 0.875, 1, 1, 1});
+  REQUIRE(lead.ok);
+  REQUIRE(lead.corrLag == 1);
+  REQUIRE_THAT(lead.corr, Catch::Matchers::WithinAbs(1.0, 1e-15));
+}
+
 TEST_CASE("half rise is the first sample past half the gain", "[nucleation]") {
   const nucleation::HalfRise rise = nucleation::halfRise({0, 0, 1, 2, 3, 4});
   REQUIRE(rise.ok);
