@@ -430,6 +430,47 @@ public:
   }
 };
 
+// One distance ordering for the raw bond API, CHILL and the two CHILL+ rules.
+struct BondSite {
+  double d2;
+  int j;
+  double x, y, z;
+  bool operator<(const BondSite &other) const {
+    return d2 < other.d2 || (d2 == other.d2 && j < other.j);
+  }
+};
+
+// The CSR gives an upper bound before we discard self and invalid indices.
+struct BondSites {
+  static constexpr int localSize = 32;
+  BondSite local[localSize];
+  std::unique_ptr<BondSite[]> overflow;
+
+  BondSite *reserve(int n) {
+    if (n <= localSize) {
+      return local;
+    }
+    overflow.reset(new BondSite[static_cast<std::size_t>(n)]);
+    return overflow.get();
+  }
+
+  static int gather(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
+                    const BondDisplacement &displacement, int i, const std::vector<int> &cols,
+                    int first, int last, BondSite *sites) {
+    const auto &origin = cloud.pts[static_cast<std::size_t>(i)];
+    int n = 0;
+    for (int k = first; k < last; ++k) {
+      const int j = cols[static_cast<std::size_t>(k)];
+      if (j < 0 || j >= cloud.nop || j == i) {
+        continue;
+      }
+      const auto dr = displacement(origin, cloud.pts[static_cast<std::size_t>(j)]);
+      sites[n++] = {seams::vec3::squared(dr), j, dr[0], dr[1], dr[2]};
+    }
+    return n;
+  }
+};
+
 // Real l = 3 harmonics, one row per bond. Channels are
 // (Y_30, A_1 cos phi, A_1 sin phi, A_2 cos 2phi, A_2 sin 2phi,
 //  A_3 cos 3phi, A_3 sin 3phi), with A_m the normalized associated
@@ -974,7 +1015,14 @@ static bool classifyBondsReal(
   static_assert(l == 3, "the closed form below is the l = 3 polynomial");
   const int nop = yCloud.nop;
   const int keepMax = rule.coordinationNumber;
-  const gen::DeltaRow displacements(gen::makeFracBox(yCloud), gen::coordinateSpan(yCloud));
+  const bool indexed = csrOff && csrCols;
+  std::optional<gen::DeltaRow> displacements;
+  std::optional<BondDisplacement> indexedDelta;
+  if (indexed) {
+    indexedDelta.emplace(yCloud);
+  } else {
+    displacements.emplace(gen::makeFracBox(yCloud), gen::coordinateSpan(yCloud));
+  }
 
 #ifdef SEAMS_HAS_OPENMP
   const bool wide = useTeam(nop, arithmetic.teamAtoms());
@@ -1014,7 +1062,7 @@ static bool classifyBondsReal(
   struct Xyz {
     double x, y, z;
   };
-  std::vector<Xyz> xyz(static_cast<std::size_t>(nop));
+  std::vector<Xyz> xyz(indexed ? 0 : static_cast<std::size_t>(nop));
   // Zeroed by the loop below rather than by the constructor, so the team
   // and not the calling thread writes the pages.
   std::unique_ptr<double[]> qAtomStore(new double[static_cast<std::size_t>(nop) * kRealL3]);
@@ -1039,7 +1087,9 @@ static bool classifyBondsReal(
 #endif
   for (int i = 0; i < nop; i++) {
     auto &p = yCloud.pts[static_cast<std::size_t>(i)];
-    xyz[static_cast<std::size_t>(i)] = {p.x, p.y, p.z};
+    if (!indexed) {
+      xyz[static_cast<std::size_t>(i)] = {p.x, p.y, p.z};
+    }
     if (!Compare || keepBonds) {
       p.c_ij.clear();
     }
@@ -1079,77 +1129,60 @@ static bool classifyBondsReal(
 #endif
   for (int iatom = 0; iatom < nop; iatom++) {
     errors.run([&] {
-      const bool rowOf =
-          csrOff == nullptr || csrCols == nullptr || static_cast<int>(csrOff->size()) <= iatom + 1;
-      if (rowOf && static_cast<std::size_t>(iatom) >= nList.size()) {
+      const auto rowIndex = static_cast<std::size_t>(iatom);
+      if (indexed ? rowIndex + 1 >= csrOff->size() : rowIndex >= nList.size()) {
         return;
       }
       // The distance and the minimum-image delta are one evaluation. A short
       // shell stays on the stack; a wider cutoff row spills, in the same order.
-      struct Near {
-        double d2;
-        int jatom;
-        double x, y, z;
-        bool operator<(const Near &o) const {
-          return d2 < o.d2 || (d2 == o.d2 && jatom < o.jatom);
-        }
-      };
-      constexpr int kShort = 32;
-      const int listed = rowOf ? static_cast<int>(nList[static_cast<std::size_t>(iatom)].size())
-                               : (*csrOff)[static_cast<std::size_t>(iatom) + 1] -
-                                     (*csrOff)[static_cast<std::size_t>(iatom)];
-      int stackId[kShort];
-      double stackSite[7 * kShort];
-      Near stackNear[kShort];
-      std::vector<int> heapId;
-      std::vector<double> heapSite;
-      std::vector<Near> heapNear;
-      int *site = stackId;
-      double *lane = stackSite;
-      Near *candidates = stackNear;
-      std::size_t room = kShort;
-      if (listed > kShort) {
-        room = static_cast<std::size_t>(listed);
-        heapId.resize(room);
-        heapSite.resize(7 * room);
-        heapNear.resize(room);
-        site = heapId.data();
-        lane = heapSite.data();
-        candidates = heapNear.data();
-      }
+      constexpr int kShort = BondSites::localSize;
+      const int listed = indexed ? (*csrOff)[rowIndex + 1] - (*csrOff)[rowIndex]
+                                 : static_cast<int>(nList[rowIndex].size());
+      BondSites sites;
+      auto *candidates = sites.reserve(listed);
       int nCand = 0;
-      const Xyz pi = xyz[static_cast<std::size_t>(iatom)];
-      const auto consider = [&](int jatom) {
-        if (jatom < 0 || jatom >= nop || jatom == iatom) {
-          return;
-        }
-        const Xyz &pj = xyz[static_cast<std::size_t>(jatom)];
-        const auto at = static_cast<std::size_t>(nCand++);
-        site[at] = jatom;
-        lane[at] = pj.x;
-        lane[room + at] = pj.y;
-        lane[2 * room + at] = pj.z;
-      };
-      if (rowOf) {
-        const auto &row = nList[static_cast<std::size_t>(iatom)];
-        for (std::size_t j = 1; j < row.size(); ++j) {
-          consider(resolve(static_cast<int>(row[j])));
-        }
+      if (indexed) {
+        nCand = BondSites::gather(yCloud, *indexedDelta, iatom, *csrCols, (*csrOff)[rowIndex],
+                                   (*csrOff)[rowIndex + 1], candidates);
       } else {
-        const int a = (*csrOff)[static_cast<std::size_t>(iatom)];
-        for (int k = a; k < a + listed; ++k) {
-          consider((*csrCols)[static_cast<std::size_t>(k)]);
+        int stackId[kShort];
+        double stackSite[7 * kShort];
+        std::vector<int> heapId;
+        std::vector<double> heapSite;
+        int *site = stackId;
+        double *lane = stackSite;
+        std::size_t room = kShort;
+        if (listed > kShort) {
+          room = static_cast<std::size_t>(listed);
+          heapId.resize(room);
+          heapSite.resize(7 * room);
+          site = heapId.data();
+          lane = heapSite.data();
         }
-      }
-      const double *dx = lane + 3 * room;
-      const double *dy = lane + 4 * room;
-      const double *dz = lane + 5 * room;
-      const double *d2 = lane + 6 * room;
-      displacements(pi.x, pi.y, pi.z, lane, lane + room, lane + 2 * room,
-                    static_cast<std::size_t>(nCand), lane + 3 * room, lane + 4 * room,
-                    lane + 5 * room, lane + 6 * room);
-      for (int k = 0; k < nCand; ++k) {
-        candidates[k] = {d2[k], site[k], dx[k], dy[k], dz[k]};
+        const Xyz pi = xyz[rowIndex];
+        const auto &row = nList[rowIndex];
+        for (std::size_t j = 1; j < row.size(); ++j) {
+          const int jatom = resolve(row[j]);
+          if (jatom < 0 || jatom >= nop || jatom == iatom) {
+            continue;
+          }
+          const Xyz &pj = xyz[static_cast<std::size_t>(jatom)];
+          const auto at = static_cast<std::size_t>(nCand++);
+          site[at] = jatom;
+          lane[at] = pj.x;
+          lane[room + at] = pj.y;
+          lane[2 * room + at] = pj.z;
+        }
+        const double *dx = lane + 3 * room;
+        const double *dy = lane + 4 * room;
+        const double *dz = lane + 5 * room;
+        const double *d2 = lane + 6 * room;
+        (*displacements)(pi.x, pi.y, pi.z, lane, lane + room, lane + 2 * room,
+                         static_cast<std::size_t>(nCand), lane + 3 * room, lane + 4 * room,
+                         lane + 5 * room, lane + 6 * room);
+        for (int k = 0; k < nCand; ++k) {
+          candidates[k] = {d2[k], site[k], dx[k], dy[k], dz[k]};
+        }
       }
       const int keep =
           (keepMax > 0) ? std::min(keepMax, nCand) : nCand;
@@ -1157,9 +1190,13 @@ static bool classifyBondsReal(
         return;
       }
       if constexpr (Compare) {
-        labels[iatom].shell = rowOf ? chill::cutoffShellCount(yCloud, nList, iatom) : nCand;
-        selectNearest(candidates, nCand, nCand);
-        if (!rowOf && !(candidates[0].d2 > 0.0)) {
+        labels[iatom].shell = indexed ? nCand : chill::cutoffShellCount(yCloud, nList, iatom);
+        if (nCand > 4) {
+          std::sort(candidates, candidates + nCand);
+        } else {
+          sortNearest(candidates, nCand);
+        }
+        if (indexed && !(candidates[0].d2 > 0.0)) {
           // The two CSR rules differ on whether a coincident site counts.
           coincident.store(true, std::memory_order_relaxed);
           return;
@@ -1173,7 +1210,7 @@ static bool classifyBondsReal(
       }
       nkeep[static_cast<std::size_t>(iatom)] = Compare ? nCand : keep;
       for (int j = 0; j < keep; ++j) {
-        const int jatom = candidates[j].jatom;
+        const int jatom = candidates[j].j;
         if (fixedKeep) {
           chosen[static_cast<std::size_t>(iatom) * static_cast<std::size_t>(keepMax) +
                  static_cast<std::size_t>(j)] = jatom;
@@ -2332,39 +2369,12 @@ int chill::chillPlusOvitoFromCsr(molSys::PointCloud<molSys::Point<double>, doubl
 #endif
   for (int i = 0; i < n; ++i) {
     errors.run([&] {
-      struct Near {
-        double d2;
-        int j;
-        double x, y, z;
-        bool operator<(const Near &o) const { return d2 < o.d2 || (d2 == o.d2 && j < o.j); }
-      };
-      Near stackNear[32];
-      std::vector<Near> heapNear;
-      Near *candidates = stackNear;
-      int nCand = 0;
-      const auto &pi = yCloud.pts[static_cast<std::size_t>(i)];
-      const int a = offsets[static_cast<std::size_t>(i)];
-      const int b = offsets[static_cast<std::size_t>(i) + 1];
-      for (int k = a; k < b; ++k) {
-        const int j = cols[static_cast<std::size_t>(k)];
-        if (j < 0 || j >= n || j == i) {
-          continue;
-        }
-        const auto &pj = yCloud.pts[static_cast<std::size_t>(j)];
-        const auto dr = displacement(pi, pj);
-        const double d2 = seams::vec3::squared(dr);
-        if (nCand == 32 && candidates == stackNear) {
-          heapNear.assign(stackNear, stackNear + 32);
-          candidates = heapNear.data();
-        }
-        if (candidates == stackNear) {
-          candidates[nCand] = {d2, j, dr[0], dr[1], dr[2]};
-        } else {
-          heapNear.push_back({d2, j, dr[0], dr[1], dr[2]});
-          candidates = heapNear.data();
-        }
-        ++nCand;
-      }
+      const auto index = static_cast<std::size_t>(i);
+      const int a = offsets[index];
+      const int b = offsets[index + 1];
+      BondSites sites;
+      auto *candidates = sites.reserve(b - a);
+      const int nCand = BondSites::gather(yCloud, displacement, i, cols, a, b, candidates);
       nkeep[static_cast<std::size_t>(i)] = nCand;
       if (nCand == 0) {
         return;
@@ -2434,39 +2444,12 @@ int chill::chillFromCsr(molSys::PointCloud<molSys::Point<double>, double> &yClou
 #endif
   for (int i = 0; i < n; ++i) {
     errors.run([&] {
-      struct Near {
-        double d2;
-        int j;
-        double x, y, z;
-        bool operator<(const Near &o) const { return d2 < o.d2 || (d2 == o.d2 && j < o.j); }
-      };
-      Near stackNear[32];
-      std::vector<Near> heapNear;
-      Near *candidates = stackNear;
-      int nCand = 0;
-      const auto &pi = yCloud.pts[static_cast<std::size_t>(i)];
-      const int a = offsets[static_cast<std::size_t>(i)];
-      const int b = offsets[static_cast<std::size_t>(i) + 1];
-      for (int k = a; k < b; ++k) {
-        const int j = cols[static_cast<std::size_t>(k)];
-        if (j < 0 || j >= n || j == i) {
-          continue;
-        }
-        const auto &pj = yCloud.pts[static_cast<std::size_t>(j)];
-        const auto dr = displacement(pi, pj);
-        const double d2 = seams::vec3::squared(dr);
-        if (nCand == 32 && candidates == stackNear) {
-          heapNear.assign(stackNear, stackNear + 32);
-          candidates = heapNear.data();
-        }
-        if (candidates == stackNear) {
-          candidates[nCand] = {d2, j, dr[0], dr[1], dr[2]};
-        } else {
-          heapNear.push_back({d2, j, dr[0], dr[1], dr[2]});
-          candidates = heapNear.data();
-        }
-        ++nCand;
-      }
+      const auto index = static_cast<std::size_t>(i);
+      const int a = offsets[index];
+      const int b = offsets[index + 1];
+      BondSites sites;
+      auto *candidates = sites.reserve(b - a);
+      const int nCand = BondSites::gather(yCloud, displacement, i, cols, a, b, candidates);
       const int keep = std::min(keepMax, nCand);
       if (keep == 0) {
         return;
