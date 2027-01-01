@@ -136,6 +136,29 @@ TEST_CASE("perturbed ice shells and cages match their own template", "[symmetry]
   }
 }
 
+TEST_CASE("All tetrahedron orderings recover each ice shell", "[symmetry]") {
+  for (auto kind : {symm::Kind::iceIc, symm::Kind::iceIh, symm::Kind::iceIsd}) {
+    const auto ref = symm::points(kind);
+    for (double parity : {1.0, -1.0}) {
+      std::array<int, 4> order{1, 2, 3, 4};
+      do {
+        CAPTURE(symm::name(kind), parity, order);
+        Eigen::MatrixXd env = ref;
+        for (int i = 0; i < 4; ++i) {
+          env.row(i + 1) = ref.row(order[static_cast<std::size_t>(i)]);
+        }
+        env.col(1) *= parity;
+        const auto hit = symm::matchKernel(env);
+        REQUIRE(hit.status == 0);
+        REQUIRE(hit.kind == kind);
+        REQUIRE(hit.rmsd < 1e-14);
+        REQUIRE(hit.hausdorff < 2e-14);
+        REQUIRE(reconstructed(ref, env, hit) < 1e-14);
+      } while (std::next_permutation(order.begin(), order.end()));
+    }
+  }
+}
+
 TEST_CASE("An exact change of origin preserves the shell and its residuals", "[symmetry]") {
   for (auto kind : {symm::Kind::iceIh, symm::Kind::iceIc, symm::Kind::cage512,
                     symm::Kind::ring5, symm::Kind::ring6}) {
