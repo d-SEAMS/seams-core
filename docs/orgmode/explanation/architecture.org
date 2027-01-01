@@ -126,7 +126,7 @@ A collective variable rebuild that needs too many bins reports the
 error and keeps its current topology.
 
 This repository asks for linkcell 0.7.0 or newer.
-~subprojects/linkcell.wrap~ pins the 0.12.0 source.
+~subprojects/linkcell.wrap~ pins the v0.12.0 release commit.
 linkcell's release number is its own, and a seams-core release tag does
 not name it.
 ~libyodaLib~ links one copy and exports the ~lc_~ symbols.

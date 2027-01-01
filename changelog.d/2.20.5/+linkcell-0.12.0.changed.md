@@ -1,4 +1,5 @@
-The linkcell 0.12.0 source locks minimage 0.6.1 and rgsafemath-core 0.27.1.
+The linkcell wrap pins the v0.12.0 release, which locks minimage 0.6.1
+and rgsafemath-core 0.27.1.
 A search whose threads cannot start gives an error and the process goes on.
 Neighbour lists of small frames and of long cutoffs take less time.
 The k-nearest team reads the OpenMP runtime the process loaded first.

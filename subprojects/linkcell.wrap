@@ -1,7 +1,7 @@
 [wrap-git]
 url = https://github.com/d-SEAMS/linkcell.git
-# linkcell 0.12.0 locks minimage 0.6.1 and rgsafemath-core 0.27.1.
-revision = 94fc8b272afc07f769aaeed7f0189c5e1cb8a17c
+# v0.12.0
+revision = c792d705063380d8c9acebd782b4de59c131de27
 depth = 1
 
 [provide]
