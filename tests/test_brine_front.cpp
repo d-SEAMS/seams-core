@@ -166,6 +166,16 @@ TEST_CASE("front fits keep the units of the intercept and standard error", "[bri
   REQUIRE(fit.slopeStdErr == 0.0);
 }
 
+TEST_CASE("front fits retain a finite error when its square is out of range", "[brine]") {
+  for (double tick : {0x1p-350, 0x1p350}) {
+    CAPTURE(tick);
+    const double unit = 1.0 / tick;
+    const auto fit = site::linearFit({0, tick, 2 * tick}, {0, 0, unit});
+    REQUIRE(fit.slope * tick / unit == 0.5);
+    REQUIRE_THAT(fit.slopeStdErr * tick / unit, WithinAbs(1.0 / std::sqrt(12.0), 1e-15));
+  }
+}
+
 TEST_CASE("a liquid cluster inside the ice is a brine pocket and holds its ion", "[brine]") {
   auto cloud = emptyCloud(20, 10, 20);
   std::vector<bool> ice;
