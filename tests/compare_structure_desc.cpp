@@ -4,6 +4,8 @@
 ** Run: bcpp/tests/compare_structure_desc
 */
 
+#include "crystal_lattice.hpp"
+
 #include <bop.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
@@ -19,47 +21,9 @@
 
 namespace {
 
-using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
-
-Cloud lattice(const std::vector<std::array<double, 3>> &basis, int reps,
-              double a) {
-  Cloud cloud;
-  int id = 1;
-  for (int i = 0; i < reps; i++) {
-    for (int j = 0; j < reps; j++) {
-      for (int k = 0; k < reps; k++) {
-        for (const auto &b : basis) {
-          molSys::Point<double> p;
-          p.type = 1;
-          p.atomID = id;
-          p.molID = id;
-          p.x = (i + b[0]) * a;
-          p.y = (j + b[1]) * a;
-          p.z = (k + b[2]) * a;
-          cloud.pts.push_back(p);
-          cloud.idIndexMap[id] = id - 1;
-          id++;
-        }
-      }
-    }
-  }
-  cloud.nop = static_cast<int>(cloud.pts.size());
-  cloud.currentFrame = 1;
-  const double L = reps * a;
-  cloud.box = {L, L, L};
-  cloud.boxLow = {0.0, 0.0, 0.0};
-  return cloud;
-}
-
-Cloud fcc() {
-  return lattice(
-      {{0.0, 0.0, 0.0}, {0.5, 0.5, 0.0}, {0.5, 0.0, 0.5}, {0.0, 0.5, 0.5}}, 3,
-      4.0);
-}
-
-Cloud bcc() {
-  return lattice({{0.0, 0.0, 0.0}, {0.5, 0.5, 0.5}}, 3, 4.0);
-}
+using dseams_test::Cloud;
+using dseams_test::bcc;
+using dseams_test::fcc;
 
 double mean(const std::vector<double> &v) {
   double s = 0.0;

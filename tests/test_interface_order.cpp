@@ -8,6 +8,7 @@
 // the Open Source Initiative.
 //-----------------------------------------------------------------------------------
 
+#include "crystal_lattice.hpp"
 #include "fresh_temp.hpp"
 #include "rewritten_cell.hpp"
 
@@ -170,6 +171,15 @@ TEST_CASE("the sampled surface matches the full atom scan", "[iface][density]") 
   REQUIRE(profile.densityWidth == Approx(3.523898646567496).epsilon(1e-10));
   REQUIRE(profile.solidWidthPub == Approx(3.068195473857164).epsilon(1e-10));
   REQUIRE(profile.solidWidthOvi == Approx(3.181719870937215).epsilon(1e-10));
+}
+
+TEST_CASE("Adaptive cutoffs keep the fourteen neighbours of a stretched BCC cell", "[iface]") {
+  // The inner eight are at sqrt(57)/2, the outer six at 4 or 5. Treating
+  // both radii as lattice spacings drops the bonds along the long axis.
+  const auto crystal = dseams_test::stretchedBcc();
+  const auto study = iface::studyCloud(crystal);
+  REQUIRE(study.cnaCrystal == crystal.nop);
+  REQUIRE(study.cnaOther == 0);
 }
 
 TEST_CASE("ideal ice Ih is the same crystal under both CHILL+ rules", "[iface]") {
