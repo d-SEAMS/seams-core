@@ -18,6 +18,7 @@
 // `--every` steps times `--dt-ps`.
 
 #include <brine_front.hpp>
+#include <centred.hpp>
 #include <chill_plus_scheme.hpp>
 #include <generic.hpp>
 #include <mol_sys.hpp>
@@ -174,8 +175,8 @@ int main(int argc, char **argv) {
     options.layerHalfWidth = args.cutoff;
     std::vector<double> timeNs;
     std::vector<double> thickness;
-    std::vector<double> kValue;
-    std::vector<double> cLiquid;
+    seams::rows::RunningMean kMean;
+    double cLast = 0.0;
     int traps = 0;
     int releases = 0;
     site::IonEnvironment previous;
@@ -204,9 +205,9 @@ int main(int argc, char **argv) {
       timeNs.push_back(tNs);
       thickness.push_back(snap.fronts.thickness);
       if (snap.rejection.defined) {
-        kValue.push_back(snap.rejection.k);
+        kMean.add(snap.rejection.k);
       }
-      cLiquid.push_back(snap.rejection.cLiquid);
+      cLast = snap.rejection.cLiquid;
       if (havePrevious) {
         for (const auto &event : site::trappingTransitions(previous, snap.ions)) {
           if (event.to == site::IonState::ice) {
@@ -261,17 +262,9 @@ int main(int argc, char **argv) {
     const auto fit = site::linearFit(timeNs, thickness);
     const double front = fit.slope / 2.0;
     const double frontErr = fit.slopeStdErr / 2.0;
-    double kMean = 0;
-    for (double k : kValue) {
-      kMean += k;
-    }
-    if (!kValue.empty()) {
-      kMean /= static_cast<double>(kValue.size());
-    }
-    double cLast = cLiquid.empty() ? 0 : cLiquid.back();
     std::cout << "summary frames " << used << " front_A_per_ns " << front << " front_stderr " << frontErr
               << " thickness_slope " << fit.slope << " traps " << traps << " releases " << releases
-              << " k_mean " << kMean << " c_liquid_last " << cLast << "\n";
+              << " k_mean " << kMean.value() << " c_liquid_last " << cLast << "\n";
     if (args.profile && haveTimed) {
       auto ms = [](auto a, auto b) {
         return std::chrono::duration<double, std::milli>(b - a).count();

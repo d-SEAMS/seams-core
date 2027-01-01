@@ -70,6 +70,22 @@ inline double mean(const rgsafemath::Sum2 &total, std::size_t n) {
   return rgsafemath::mean2_by(parts, 2, static_cast<double>(n));
 }
 
+// Accumulate only observations selected by the caller. The same count
+// supplies both the divisor and the population reported for that group.
+class RunningMean {
+public:
+  void add(double x) {
+    sum_.add(x);
+    ++count_;
+  }
+  int size() const { return count_; }
+  double value() const;
+
+private:
+  rgsafemath::Sum2 sum_;
+  int count_ = 0;
+};
+
 // Keep the first observation separate from the mean of the differences.
 // At a large time origin the fractional part of the mean can be smaller
 // than one representable step of the clock.

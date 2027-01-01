@@ -751,10 +751,7 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
   }
 
   const auto q6 = chill::steinhardtQl(cloud, rows, 6);
-  double qDisagree = 0.0;
-  double qAgree = 0.0;
-  int nDisagreeQ = 0;
-  int nAgreeQ = 0;
+  seams::rows::RunningMean qDisagree, qAgree;
   const gen::FracBox censusBox = gen::makeFracBox(cloud);
   for (int i = 0; i < cloud.nop; ++i) {
     if (!crystallineShell(censusBox, cloud, i, wideOff, wideCol)) {
@@ -764,24 +761,15 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
     }
     const bool pass = ptmPass(cloud, i, rows);
     study.ptmPass += pass ? 1 : 0;
-    if (disagree[static_cast<std::size_t>(i)] != 0) {
-      study.ptmPassDisagree += pass ? 1 : 0;
-      if (i < static_cast<int>(q6.ql.size()) && std::isfinite(q6.ql[static_cast<std::size_t>(i)])) {
-        qDisagree += q6.ql[static_cast<std::size_t>(i)];
-        ++nDisagreeQ;
-      }
-    } else if (i < static_cast<int>(q6.ql.size()) &&
-               std::isfinite(q6.ql[static_cast<std::size_t>(i)])) {
-      qAgree += q6.ql[static_cast<std::size_t>(i)];
-      ++nAgreeQ;
+    const auto index = static_cast<std::size_t>(i);
+    const bool different = disagree[index] != 0;
+    study.ptmPassDisagree += different && pass;
+    if (index < q6.ql.size() && std::isfinite(q6.ql[index])) {
+      (different ? qDisagree : qAgree).add(q6.ql[index]);
     }
   }
-  if (nDisagreeQ > 0) {
-    study.q6Disagree = qDisagree / static_cast<double>(nDisagreeQ);
-  }
-  if (nAgreeQ > 0) {
-    study.q6Agree = qAgree / static_cast<double>(nAgreeQ);
-  }
+  study.q6Disagree = qDisagree.value();
+  study.q6Agree = qAgree.value();
   }
 
   const int longAxis = seams::widestAxis(cloud);
@@ -947,27 +935,18 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
     }
     return best;
   };
-  double sumBad = 0.0;
-  double sumGood = 0.0;
+  seams::rows::RunningMean depthDisagree, depthAgree;
   for (int i = 0; i < cloud.nop; ++i) {
     const double d = depthTo(study.solidPub, i);
     if (!(d >= 0.0)) {
       continue;
     }
-    if (disagree[static_cast<std::size_t>(i)] != 0) {
-      sumBad += d;
-      ++study.depthDisagreeN;
-    } else {
-      sumGood += d;
-      ++study.depthAgreeN;
-    }
+    (disagree[static_cast<std::size_t>(i)] ? depthDisagree : depthAgree).add(d);
   }
-  if (study.depthDisagreeN > 0) {
-    study.depthDisagree = sumBad / static_cast<double>(study.depthDisagreeN);
-  }
-  if (study.depthAgreeN > 0) {
-    study.depthAgree = sumGood / static_cast<double>(study.depthAgreeN);
-  }
+  study.depthDisagreeN = depthDisagree.size();
+  study.depthAgreeN = depthAgree.size();
+  study.depthDisagree = depthDisagree.value();
+  study.depthAgree = depthAgree.value();
   return study;
 }
 
@@ -1169,15 +1148,13 @@ std::string formatGrowth(const Growth &growth) {
         "thick_solid_pub thick_solid_ovi thick_crystal_pub thick_crystal_ovi "
         "width_solid_pub width_solid_ovi pos0_pub pos1_pub pos0_ovi pos1_ovi\n";
   auto widthMean = [](const Profile &profile) {
-    double sum = 0.0;
-    int n = 0;
+    seams::rows::RunningMean widths;
     for (const auto &front : profile.fronts) {
       if (front.defined && front.width > 0.0) {
-        sum += front.width;
-        ++n;
+        widths.add(front.width);
       }
     }
-    return n > 0 ? sum / static_cast<double>(n) : 0.0;
+    return widths.value();
   };
   auto posAt = [](const Profile &profile, std::size_t i) {
     return i < profile.fronts.size() ? profile.fronts[i].position : 0.0;

@@ -31,6 +31,10 @@
 #include <omp.h>
 #endif
 
+double seams::rows::RunningMean::value() const {
+  return mean(sum_, static_cast<std::size_t>(count_));
+}
+
 namespace seams::product {
 namespace {
 
