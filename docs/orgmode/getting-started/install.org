@@ -73,7 +73,7 @@ Meson checks the cell operations, exact products, sigmoid, compensated
 mean, covariance, assignment and rotation routines by linking a small
 program against the installation
 found through pkg-config or CMake. If that fails, Meson builds
-the pinned rgsafemath 0.27.1 source.
+the pinned rgsafemath 0.28.1 source.
 Passing ~-Dwith_rgsafemath=disabled~ is a configure error.
 An offline build needs the wrap sources and the crates in each
 ~Cargo.lock~. The linkcell and minimage locks both use
@@ -85,7 +85,7 @@ the linked library version.
 pkg-config --variable=rgsafemath_version seams
 #+end_src
 
-The result is the linked version, such as ~0.27.1~.
+The result is the linked version, such as ~0.28.1~.
 The ~seams-core~ and ~seams-lang~ modules carry the same variable.
 
 Do not compile with ~-ffast-math~, ~-Ofast~ or ~-ffp-contract=fast~.
