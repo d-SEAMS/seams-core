@@ -94,6 +94,14 @@ struct PlusCounts {
   molSys::atom_state_type withoutTest(bool four) const {
     return label(four, [](int) { return true; });
   }
+
+  // The same table without the clathrates, which CHILL does not have.
+  template <class Neighbour>
+  molSys::atom_state_type chillLabel(bool four, Neighbour above) const {
+    using Ice = molSys::atom_state_type;
+    const Ice found = label(four, above);
+    return found == Ice::clathrate || found == Ice::interClathrate ? Ice::water : found;
+  }
 };
 
 PlusCounts bondCounts(const molSys::Point<double> &point) {
@@ -1586,76 +1594,102 @@ chill::getCorrel(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
   chill::classifyBonds(yCloud, nList, rule, isSlice);
 }
 
+namespace {
+
+// How many atoms of a frame have each label.
+struct LabelCounts {
+  static constexpr int labels = static_cast<int>(molSys::atom_state_type::reHex) + 1;
+  std::array<int, labels> of{};
+  int total = 0;
+
+  int operator[](molSys::atom_state_type label) const {
+    return of[static_cast<std::size_t>(label)];
+  }
+};
+
+// Labels each atom from its bonds, and only those in the slice with isSlice.
+// label(i, bonds) reads the bonds of atom i and of its neighbours, so the atoms
+// do not depend on each other.
+template <class Label>
+LabelCounts labelAtoms(Frame &yCloud, bool isSlice, const Label &label) {
+  // Each thread of the reduction counts in arrays of its own.
+  int of[LabelCounts::labels] = {};
+  int total = 0;
+  seams::RegionErrors errors;
+#ifdef SEAMS_HAS_OPENMP
+#pragma omp parallel for schedule(static) if (useTeam(yCloud.nop, kLabelTeamAtoms)) \
+    reduction(+ : total, of[:LabelCounts::labels])
+#endif
+  for (int i = 0; i < yCloud.nop; ++i) {
+    errors.run([&] {
+      auto &point = yCloud.pts[static_cast<std::size_t>(i)];
+      if (isSlice && !point.inSlice) {
+        return;
+      }
+      point.iceType = label(i, bondCounts(point));
+      ++of[static_cast<int>(point.iceType)];
+      ++total;
+    });
+  }
+  errors.rethrow();
+  LabelCounts counts;
+  std::copy_n(of, LabelCounts::labels, counts.of.begin());
+  counts.total = total;
+  return counts;
+}
+
+// The labels of CHILL from the bonds.
+LabelCounts labelChill(Frame &yCloud, const std::vector<std::vector<int>> &nList, bool isSlice) {
+  return labelAtoms(yCloud, isSlice, [&](int i, const PlusCounts &bonds) {
+    return bonds.chillLabel(yCloud.pts[static_cast<std::size_t>(i)].c_ij.size() == 4, [&](int) {
+      return chill::isInterfacial(yCloud, nList, i, bonds.staggered, bonds.eclipsed);
+    });
+  });
+}
+
+// The labels of CHILL+ from the bonds.
+LabelCounts labelChillPlus(Frame &yCloud, const std::vector<std::vector<int>> &nList, bool isSlice,
+                           bool neighbourTest) {
+  return labelAtoms(yCloud, isSlice, [&](int i, const PlusCounts &bonds) {
+    // The cutoff shell must contain four sites before the nearest-four cut.
+    const bool four = yCloud.pts[static_cast<std::size_t>(i)].c_ij.size() == 4 &&
+                      chill::cutoffShellCount(yCloud, nList, i) == 4;
+    return bonds.label(four, [&](int) {
+      return !neighbourTest || chill::isInterfacial(yCloud, nList, i, bonds.staggered,
+                                                    bonds.eclipsed, true);
+    });
+  });
+}
+
+// Appends the counts of a frame to a file, after a header in the first frame.
+// The columns of CHILL+ have the clathrates.
+void writeCounts(const Frame &yCloud, const LabelCounts &counts, const std::string &path,
+                 int firstFrame, const std::string &file, bool plus) {
+  using Ice = molSys::atom_state_type;
+  seams::makeResultDirectory(path);
+  seams::makeResultDirectory(path + "bop");
+  seams::ResultFile out;
+  out.open(path + "bop/" + file, std::ios_base::app);
+  if (yCloud.currentFrame == firstFrame) {
+    out << (plus ? "Frame Ic Ih Interfacial Clath InterClath Water Total\n"
+                 : "Frame Ic Ih Interfacial Water Total \n");
+  }
+  out << yCloud.currentFrame << " " << counts[Ice::cubic] << " " << counts[Ice::hexagonal] << " "
+      << counts[Ice::interfacial] << " ";
+  if (plus) {
+    out << counts[Ice::clathrate] << " " << counts[Ice::interClathrate] << " ";
+  }
+  out << counts[Ice::water] << " " << counts.total << "\n";
+  out.close();
+}
+
+} // namespace
+
 //! Classifies each atom according to the CHILL algorithm without printing
 void chill::getIceTypeNoPrint(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &nList, bool isSlice) {
-  int ih, ic, water, interIce, unknown, total; // No. of particles of each type
-  ih = ic = water = unknown = interIce = total = 0;
-  int num_staggrd, num_eclipsd, na;
-  molSys::bond_type bondType;
-  int nnumNeighbours; // Number of nearest neighbours
-
-  // An atom's label reads the bonds of its neighbours and writes only its
-  // own iceType, so atoms are independent.
-  seams::RegionErrors errors;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (useTeam(yCloud.nop, kLabelTeamAtoms)) reduction(+ : ih, ic, water, interIce, total) private(num_staggrd, num_eclipsd, na, bondType, nnumNeighbours)
-#endif
-  for (int iatom = 0; iatom < yCloud.nop; iatom++) {
-    errors.run([&] {
-      // if(yCloud.pts[iatom].type!=typeO){continue;}
-      // if this is a slice and the particle is not in the slice
-      // then skip
-      if (isSlice) {
-        if (yCloud.pts[static_cast<std::size_t>(iatom)].inSlice == false) {
-          return;
-        }
-      }
-      total++; // Update the total number of atoms considered. Change this to
-      // check for slices
-      num_staggrd = num_eclipsd = na =
-          0; // init to zero before loop through neighbours
-
-      // c_ij is the bond list the correlation pass actually produced; the
-      // neighbour list is not a proxy for its length
-      nnumNeighbours = static_cast<int>(yCloud.pts[static_cast<std::size_t>(iatom)].c_ij.size());
-      // Loop through the bond cij and get the number of staggered, eclipsed bonds
-      for (int j = 0; j < nnumNeighbours; j++) {
-        bondType = yCloud.pts[static_cast<std::size_t>(iatom)].c_ij[static_cast<std::size_t>(j)].classifier;
-        if (bondType == molSys::bond_type::eclipsed) {
-          num_eclipsd++;
-        } else if (bondType == molSys::bond_type::staggered) {
-          num_staggrd++;
-        } else {
-          na++;
-        }
-      } // End of loop through neighbours
-
-      yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::unclassified; // default
-      if (nnumNeighbours == 4) {
-        if (num_staggrd >= 4) {
-          yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::cubic;
-          ic++;
-        } else if (num_eclipsd == 1 && num_staggrd == 3) {
-          yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::hexagonal;
-          ih++;
-        } else if (chill::isInterfacial(yCloud, nList, iatom, num_staggrd, num_eclipsd)) {
-          yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::interfacial;
-          interIce++;
-        } else {
-          yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::water;
-          water++;
-        }
-      } else {
-        yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::water;
-        water++;
-      }
-    });
-  } // End of loop through every iatom
-  errors.rethrow();
-
-  return;
+  labelChill(yCloud, nList, isSlice);
 }
 
 //! Classifies each atom according to the CHILL algorithm
@@ -1663,86 +1697,7 @@ void
 chill::getIceType(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                   const std::vector<std::vector<int>> &nList, std::string path,
                   int firstFrame, bool isSlice, std::string outputFileName) {
-  int ih, ic, water, interIce, unknown, total; // No. of particles of each type
-  ih = ic = water = unknown = interIce = total = 0;
-  int num_staggrd, num_eclipsd, na;
-  molSys::bond_type bondType;
-  int nnumNeighbours; // Number of nearest neighbours
-
-  for (int iatom = 0; iatom < yCloud.nop; iatom++) {
-    // if(yCloud.pts[iatom].type!=typeO){continue;}
-    // if this is a slice and the particle is not in the slice
-    // then skip
-    if (isSlice) {
-      if (yCloud.pts[static_cast<std::size_t>(iatom)].inSlice == false) {
-        continue;
-      }
-    }
-    total++; // Update the total number of atoms considered. Change this to
-    // check for slices
-    num_staggrd = num_eclipsd = na =
-        0; // init to zero before loop through neighbours
-
-    // c_ij is the bond list the correlation pass actually produced; the
-    // neighbour list is not a proxy for its length
-    nnumNeighbours = static_cast<int>(yCloud.pts[static_cast<std::size_t>(iatom)].c_ij.size());
-    // Loop through the bond cij and get the number of staggered, eclipsed bonds
-    for (int j = 0; j < nnumNeighbours; j++) {
-      bondType = yCloud.pts[static_cast<std::size_t>(iatom)].c_ij[static_cast<std::size_t>(j)].classifier;
-      if (bondType == molSys::bond_type::eclipsed) {
-        num_eclipsd++;
-      } else if (bondType == molSys::bond_type::staggered) {
-        num_staggrd++;
-      } else {
-        na++;
-      }
-    } // End of loop through neighbours
-
-    yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::unclassified; // default
-    if (nnumNeighbours == 4) {
-      if (num_staggrd >= 4) {
-        yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::cubic;
-        ic++;
-      } else if (num_eclipsd == 1 && num_staggrd == 3) {
-        yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::hexagonal;
-        ih++;
-      } else if (chill::isInterfacial(yCloud, nList, iatom, num_staggrd, num_eclipsd)) {
-        yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::interfacial;
-        interIce++;
-      } else {
-        yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::water;
-        water++;
-      }
-    } else {
-      yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::water;
-      water++;
-    }
-
-  } // End of loop through every iatom
-
-  // water = total - ic -ih;
-
-  // --------------------
-  // Create the directories if needed
-  seams::makeResultDirectory(path);
-  std::string outputDirName = path + "bop";
-  seams::makeResultDirectory(outputDirName);
-  // --------------------
-
-  // Print to file
-  seams::ResultFile outputFile;
-  outputFile.open(path + "bop/" + outputFileName, std::ios_base::app);
-  // --------------------
-  // Write out the comment line for the first frame
-  if (yCloud.currentFrame == firstFrame) {
-    outputFile << "Frame Ic Ih Interfacial Water Total \n";
-  }
-  // --------------------
-  outputFile << yCloud.currentFrame << " " << ic << " " << ih << " "
-             << interIce << " " << water << " " << total << "\n";
-  outputFile.close();
-
-  return;
+  writeCounts(yCloud, labelChill(yCloud, nList, isSlice), path, firstFrame, outputFileName, false);
 }
 
 namespace {
@@ -1818,12 +1773,10 @@ struct FirstChill {
 
   template <class Beside>
   static molSys::atom_state_type label(const PlusCounts &bonds, bool four, const Beside &beside) {
-    using Ice = molSys::atom_state_type;
-    const auto label = bonds.label(four, [&](int limit) {
+    return bonds.chillLabel(four, [&](int limit) {
       return beside(
           [limit](int staggered) { return limit == 1 ? staggered == 2 : staggered > limit; });
     });
-    return label == Ice::clathrate || label == Ice::interClathrate ? Ice::water : label;
   }
 };
 
@@ -2167,75 +2120,6 @@ chill::getCorrelPlus(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
   chill::classifyBonds(yCloud, nList, rule, isSlice, closedBounds);
 }
 
-/**
- *  @details Function that classifies the #molSys::atom_state_type ice type of
- * each particle, according to the CHILL+ algorithm.
- *  @param[in,out] yCloud The output molSys::PointCloud
- *  @param[in] nList Row-ordered neighbour list by atom ID
- *  @param[in] path Path to the output directory to which ice types are written
- *   out to
- *  @param[in] firstFrame The first frame to be analyzed
- *  @param[in] isSlice This decides whether there is a slice or not
- *  @param[in] outputFileName Name of the output file, to which the ice types
- *   will be written out.
- *   The default file name is "chillPlus.txt"
- */
-namespace {
-void assignIceTypePlus(
-    molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-    const std::vector<std::vector<int>> &nList, bool isSlice, bool neighbourTest,
-    int &ih, int &ic, int &interIce, int &water, int &clath, int &interClath,
-    int &total) {
-  // The counters are references to the caller's locals. An OpenMP
-  // reduction of a reference privatizes the reference, and every thread
-  // still increments the same int. The sums are real locals.
-  int ihSum = 0;
-  int icSum = 0;
-  int waterSum = 0;
-  int interSum = 0;
-  int totalSum = 0;
-  int clathSum = 0;
-  int interClathSum = 0;
-
-  seams::RegionErrors errors;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (useTeam(yCloud.nop, kLabelTeamAtoms)) \
-    reduction(+ : ihSum, icSum, waterSum, interSum, totalSum, clathSum, interClathSum)
-#endif
-  for (int iatom = 0; iatom < yCloud.nop; iatom++) {
-    errors.run([&] {
-      auto &point = yCloud.pts[static_cast<std::size_t>(iatom)];
-      if (isSlice && !point.inSlice) {
-        return;
-      }
-      ++totalSum;
-      // The cutoff shell must contain four sites before the nearest-four cut.
-      const bool four = point.c_ij.size() == 4 && chill::cutoffShellCount(yCloud, nList, iatom) == 4;
-      const auto counts = bondCounts(point);
-      point.iceType = counts.label(four, [&](int) {
-        return !neighbourTest || chill::isInterfacial(yCloud, nList, iatom, counts.staggered,
-                                                      counts.eclipsed, true);
-      });
-      using Ice = molSys::atom_state_type;
-      ihSum += point.iceType == Ice::hexagonal;
-      icSum += point.iceType == Ice::cubic;
-      waterSum += point.iceType == Ice::water;
-      interSum += point.iceType == Ice::interfacial;
-      clathSum += point.iceType == Ice::clathrate;
-      interClathSum += point.iceType == Ice::interClathrate;
-    });
-  } // End of loop through every iatom
-  errors.rethrow();
-  ih = ihSum;
-  ic = icSum;
-  water = waterSum;
-  interIce = interSum;
-  total = totalSum;
-  clath = clathSum;
-  interClath = interClathSum;
-}
-} // namespace
-
 void
 chill::getIceTypePlusNoPrint(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
@@ -2248,9 +2132,7 @@ chill::getIceTypePlusNoPrint(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &nList, bool isSlice,
     bool neighbourTest) {
-  int ih, ic, interIce, water, clath, interClath, total;
-  assignIceTypePlus(yCloud, nList, isSlice, neighbourTest, ih, ic, interIce,
-                    water, clath, interClath, total);
+  labelChillPlus(yCloud, nList, isSlice, neighbourTest);
 }
 
 void chill::clearIceTypesExcept(
@@ -2268,6 +2150,19 @@ void chill::clearIceTypesExcept(
   }
 }
 
+/**
+ *  @details Function that classifies the #molSys::atom_state_type ice type of
+ * each particle, according to the CHILL+ algorithm.
+ *  @param[in,out] yCloud The output molSys::PointCloud
+ *  @param[in] nList Row-ordered neighbour list by atom ID
+ *  @param[in] path Path to the output directory to which ice types are written
+ *   out to
+ *  @param[in] firstFrame The first frame to be analyzed
+ *  @param[in] isSlice This decides whether there is a slice or not
+ *  @param[in] outputFileName Name of the output file, to which the ice types
+ *   will be written out.
+ *   The default file name is "chillPlus.txt"
+ */
 void
 chill::getIceTypePlus(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                       const std::vector<std::vector<int>> &nList, std::string path,
@@ -2281,23 +2176,8 @@ chill::getIceTypePlus(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                       const std::vector<std::vector<int>> &nList, std::string path,
                       int firstFrame, bool isSlice,
                       std::string outputFileName, bool neighbourTest) {
-  int ih, ic, interIce, water, clath, interClath, total;
-  assignIceTypePlus(yCloud, nList, isSlice, neighbourTest, ih, ic, interIce,
-                    water, clath, interClath, total);
-
-  seams::makeResultDirectory(path);
-  std::string outputDirName = path + "bop";
-  seams::makeResultDirectory(outputDirName);
-
-  seams::ResultFile outputFile;
-  outputFile.open(path + "bop/" + outputFileName, std::ios_base::app);
-  if (yCloud.currentFrame == firstFrame) {
-    outputFile << "Frame Ic Ih Interfacial Clath InterClath Water Total\n";
-  }
-  outputFile << yCloud.currentFrame << " " << ic << " " << ih << " "
-             << interIce << " " << clath << " " << interClath << " " << water
-             << " " << total << "\n";
-  outputFile.close();
+  writeCounts(yCloud, labelChillPlus(yCloud, nList, isSlice, neighbourTest), path, firstFrame,
+              outputFileName, true);
 }
 
 // TODO: Add code for slices!
@@ -2439,57 +2319,15 @@ void chill::reclassifyWater(
 int chill::printIceType(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, std::string path,
     int firstFrame, bool isSlice, std::string outputFileName) {
-  int ih, ic, interIce, water, unknown, clath, interClath,
-      total; // No. of particles of each type
-  ih = ic = water = unknown = interIce = total = 0;
-  clath = interClath = 0;
-
-  for (int iatom = 0; iatom < yCloud.nop; iatom++) {
-    // if(yCloud.pts[iatom].type != typeO){continue;}
-    // check for slice
-    if (isSlice) {
-      if (yCloud.pts[static_cast<std::size_t>(iatom)].inSlice == false) {
-        continue;
-      }
-    }
-    total++;
-    if (yCloud.pts[static_cast<std::size_t>(iatom)].iceType == molSys::atom_state_type::cubic) {
-      ic++;
-    } else if (yCloud.pts[static_cast<std::size_t>(iatom)].iceType == molSys::atom_state_type::hexagonal) {
-      ih++;
-    } else if (yCloud.pts[static_cast<std::size_t>(iatom)].iceType == molSys::atom_state_type::water) {
-      water++;
-    } else if (yCloud.pts[static_cast<std::size_t>(iatom)].iceType == molSys::atom_state_type::interfacial) {
-      interIce++;
-    } else if (yCloud.pts[static_cast<std::size_t>(iatom)].iceType == molSys::atom_state_type::clathrate) {
-      clath++;
-    } else if (yCloud.pts[static_cast<std::size_t>(iatom)].iceType == molSys::atom_state_type::interClathrate) {
-      interClath++;
-    } else {
-      unknown++;
+  LabelCounts counts;
+  for (int i = 0; i < yCloud.nop; ++i) {
+    const auto &point = yCloud.pts[static_cast<std::size_t>(i)];
+    if (!isSlice || point.inSlice) {
+      ++counts.of[static_cast<std::size_t>(point.iceType)];
+      ++counts.total;
     }
   }
-
-  // --------------------
-  // Create the directories if needed
-  seams::makeResultDirectory(path);
-  std::string outputDirName = path + "bop";
-  seams::makeResultDirectory(outputDirName);
-  // --------------------
-  // Print to file
-  seams::ResultFile outputFile;
-  outputFile.open(path + "bop/" + outputFileName, std::ios_base::app);
-  // --------------------
-  // Write out the comment line
-  if (yCloud.currentFrame == firstFrame) {
-    outputFile << "Frame Ic Ih Interfacial Clath InterClath Water Total\n";
-  }
-  // --------------------
-  outputFile << yCloud.currentFrame << " " << ic << " " << ih << " "
-             << interIce << " " << clath << " " << interClath << " " << water
-             << " " << total << "\n";
-  outputFile.close();
-
+  writeCounts(yCloud, counts, path, firstFrame, outputFileName, true);
   return 0;
 }
 

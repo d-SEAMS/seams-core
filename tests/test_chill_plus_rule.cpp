@@ -460,6 +460,56 @@ TEST_CASE("CHILL and the whole-shell rule label a list like the bonds by ID", "[
   check(diamond(2), 8.0);
 }
 
+TEST_CASE("the counts of a frame add up on every thread", "[chill][rule]") {
+  // Large enough for a team. A third of the molecules are outside the slice,
+  // and a corner of the crystal is missing.
+  auto ice = diamond(13);
+  ice.currentFrame = 1;
+  REQUIRE(ice.nop >= 16384);
+  for (std::size_t i = 0; i < ice.pts.size(); i += 3) ice.pts[i].inSlice = false;
+  auto rows = nneigh::neighListO(3.5, ice, 1);
+  for (std::size_t i = 0; i < 40; ++i) rows[i].resize(1);
+  const auto dir = dseams_test::freshDir();
+  for (const bool slice : {false, true}) {
+    for (const bool plus : {false, true}) {
+      const std::string name = std::string(plus ? "plus" : "chill") + (slice ? "-slice" : "");
+      if (plus) {
+        chill::getCorrelPlus(ice, rows, slice);
+        chill::getIceTypePlus(ice, rows, dir.string() + "/", 1, slice, name);
+      } else {
+        chill::getCorrel(ice, rows, slice);
+        chill::getIceType(ice, rows, dir.string() + "/", 1, slice, name);
+      }
+      std::array<int, 9> seen{};
+      int total = 0;
+      for (const auto &p : ice.pts) {
+        if (slice && !p.inSlice) continue;
+        ++seen[static_cast<std::size_t>(p.iceType)];
+        ++total;
+      }
+      std::ifstream in(dir.string() + "/bop/" + name);
+      std::string header;
+      REQUIRE(std::getline(in, header));
+      using Ice = molSys::atom_state_type;
+      std::vector<Ice> columns{Ice::cubic, Ice::hexagonal, Ice::interfacial};
+      if (plus) columns.insert(columns.end(), {Ice::clathrate, Ice::interClathrate});
+      columns.push_back(Ice::water);
+      int number = 0;
+      REQUIRE(in >> number);
+      REQUIRE(number == 1);
+      for (const Ice label : columns) {
+        REQUIRE(in >> number);
+        CAPTURE(name, static_cast<int>(label));
+        REQUIRE(number == seen[static_cast<std::size_t>(label)]);
+      }
+      REQUIRE(in >> number);
+      REQUIRE(number == total);
+      REQUIRE(seen[static_cast<std::size_t>(Ice::cubic)] > total / 2);
+      REQUIRE(seen[static_cast<std::size_t>(Ice::water)] >= 20);
+    }
+  }
+}
+
 TEST_CASE("a neighbour without a row of its own has no correlation", "[chill][rule]") {
   // Only the first molecule keeps its row. Its neighbours have no harmonics,
   // whatever frame the calling thread has labelled before.
