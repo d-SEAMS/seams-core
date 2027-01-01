@@ -1583,6 +1583,11 @@ SEAMS_API seams_status seams_rings_fraction(const seams_rings *rings, int size,
 /**
  * @brief PLUMED RATIONAL switching function with a C2 taper to zero.
  *
+ * A value rounded to zero or one can still have a nonzero slope. For
+ * small length scales the derivative divides a partial power by the
+ * distance scale before the full power can underflow. Within the taper,
+ * it retains both the slope of the rational factor and the slope of the
+ * taper, even when the rational factor rounds to zero.
  * For x = (r - d0) / r0, s = (1 - x^n) / (1 - x^m) for r > d0 and 1 for
  * r <= d0, times a taper that is 1 below d_on, 0 at and beyond d_max, and
  * 1 - u^3 (10 - 15u + 6u^2) for u = (r - d_on) / (d_max - d_on) between
@@ -1807,6 +1812,9 @@ SEAMS_API seams_status seams_cv_topology(const seams_cv *cv, size_t *n_edges,
 /**
  * @brief Value and gradient of one collective variable.
  *
+ * Gyration uses compensated sums for the centroid and tensor entries.
+ * State clauses with the same weights share these results within one
+ * evaluation.
  * ::SEAMS_CV_RING_COUNT sums the ring weights of size arg.
  * ::SEAMS_CV_RING_ATOMS sums 1 - prod (1 - w) over the rings of size arg
  * through each selected atom. ::SEAMS_CV_HEX_BASAL_PAIRS sums
