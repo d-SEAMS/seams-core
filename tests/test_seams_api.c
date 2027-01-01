@@ -367,6 +367,26 @@ int main(void) {
     expect(!(q2[2] > 0.2), "the other type stays out of the type 2 shell");
   }
 
+  {
+    const char *sites = "1=cationHead,2=anion,3=tail";
+    double line[15] = {0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0};
+    int types[5] = {1, 2, 3, 1, 1};
+    double cell[9] = {0, 0, 0, 20, 20, 20, 0, 0, 0};
+    expect(seams_system_set_frame(sys, line, 5, cell, types, NULL) == SEAMS_OK,
+           "frame with an apolar bridge");
+    int count = 0, size = 0;
+    double ratio = 0;
+    expect(seams_domains(sys, 1.25, sites, 1, &count, &size, &ratio) == SEAMS_OK,
+           "polar domains");
+    expect(count == 4 && size == 2 && ratio == 0.5, "a tail cannot join two polar domains");
+    expect(seams_domains(sys, 1.0, sites, 1, &count, &size, &ratio) == SEAMS_OK,
+           "polar domains at the cutoff");
+    expect(count == 4 && size == 1 && ratio == 0.25, "the domain cutoff is strict");
+    expect(seams_domains(sys, 1.25, sites, 0, &count, &size, &ratio) == SEAMS_OK,
+           "apolar domains");
+    expect(count == 1 && size == 1 && ratio == 1.0, "an isolated tail is one domain");
+  }
+
   expect(seams_version() == SEAMS_VERSION_NUMBER, "packed version");
   expect(seams_system_set_frame(sys, xyz, n, box, NULL, NULL) == SEAMS_OK, "restore diamond");
   expect(seams_system_set_atoms(sys, xyz, (size_t)n, box, 9, NULL, NULL) == SEAMS_OK,
