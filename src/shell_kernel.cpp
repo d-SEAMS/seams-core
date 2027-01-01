@@ -33,6 +33,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstddef>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -49,108 +50,68 @@ constexpr double kShell = 5.6;
 constexpr double kGrid = 2.8;
 constexpr double kEclipsed = 0.90;
 
-void applyR(const double R[3][3], const double v[3], double out[3]) {
-  for (int i = 0; i < 3; i++) {
-    out[i] = seams::vec3::dot(R[i], v);
-  }
-}
+namespace geo = rgsafemath::geometry;
 
-// Fit the mobile points to the fixed ones, allowing a reflection.
-bool kabschEither(const double fixed[][3], const double mobile[][3], int n, double R[3][3],
-                  double &rmsd) {
-  if (n < 1 || n > kMaxN) {
-    return false;
-  }
-  double cf[3] = {0, 0, 0};
-  double cm[3] = {0, 0, 0};
-  for (int i = 0; i < n; i++) {
-    for (int k = 0; k < 3; k++) {
-      cf[k] += fixed[i][k];
-      cm[k] += mobile[i][k];
-    }
-  }
-  const double inv = 1.0 / static_cast<double>(n);
-  for (int k = 0; k < 3; k++) {
-    cf[k] *= inv;
-    cm[k] *= inv;
-  }
+// Every improper orthogonal map is the negative of a proper rotation.
+// Negating it reverses the Horn objective, so the two ends of one
+// spectrum supply both candidates. Measure small residuals directly.
+bool fitEither(const double fixed[][3], const double mobile[][3], int n,
+               const seams::fit::Centers &center, double r[3][3], double &rmsd) {
   double p[kMaxN][3], q[kMaxN][3];
-  double H[3][3] = {};
+  double h[3][3] = {};
   for (int i = 0; i < n; ++i) {
     for (int k = 0; k < 3; ++k) {
-      p[i][k] = fixed[i][k] - cf[k];
-      q[i][k] = mobile[i][k] - cm[k];
+      p[i][k] = fixed[i][k] - center.fixed[k];
+      q[i][k] = mobile[i][k] - center.mobile[k];
     }
-    rgsafemath::geometry::add_outer3(H, p[i], q[i]);
+    geo::add_outer3(h, q[i], p[i]);
   }
-
-  double best = 1e300;
-  bool ok = false;
+  const seams::fit::Spectrum fit(h);
+  const int least = static_cast<int>(std::min_element(fit.value, fit.value + 4) - fit.value);
+  double best = std::numeric_limits<double>::infinity();
   for (int mirror = 0; mirror < 2; ++mirror) {
-    // Reflecting z negates one column of the covariance. Fold that
-    // sign into the rotation to measure both fits on the same points.
-    if (mirror) {
-      for (auto &row : H) {
-        row[2] = -row[2];
-      }
-    }
     double trial[3][3];
-    seams::fit::rotation(H, trial);
+    fit.rotation(mirror ? least : fit.largest, trial);
     if (mirror) {
       for (auto &row : trial) {
-        row[2] = -row[2];
+        for (auto &entry : row) {
+          entry = -entry;
+        }
       }
     }
-    double sum = 0.0;
+    rgsafemath::Sum2 residual;
     for (int i = 0; i < n; ++i) {
-      double fitted[3];
-      applyR(trial, q[i], fitted);
-      const double dx = p[i][0] - fitted[0];
-      const double dy = p[i][1] - fitted[1];
-      const double dz = p[i][2] - fitted[2];
-      sum += seams::vec3::squared(dx, dy, dz);
+      double y[3];
+      geo::apply3(trial, q[i], y);
+      residual.add(geo::squared3(p[i][0] - y[0], p[i][1] - y[1], p[i][2] - y[2]));
     }
-    const double measured = rgsafemath::sqrt_inline(sum / static_cast<double>(n));
-    if (measured < best) {
-      best = measured;
-      ok = true;
+    const double sum = residual.value();
+    if (sum < best) {
+      best = sum;
       for (int i = 0; i < 3; ++i) {
-        std::copy_n(trial[i], 3, R[i]);
+        std::copy_n(trial[i], 3, r[i]);
       }
     }
   }
-  rmsd = best;
-  return ok;
+  rmsd = rgsafemath::sqrt_inline(best / n);
+  return std::isfinite(rmsd);
 }
 
-void translationOf(const double fixed[][3], const double mobile[][3], int n, const double R[3][3],
+bool fitEither(const double fixed[][3], const double mobile[][3], int n,
+               double r[3][3], double &rmsd) {
+  return fitEither(fixed, mobile, n, seams::fit::Centers(fixed, mobile, n), r, rmsd);
+}
+
+void translationOf(const double fixed[][3], const double mobile[][3], int n, const double r[3][3],
                    double t[3]) {
-  double cf[3] = {0, 0, 0};
-  double cm[3] = {0, 0, 0};
-  for (int i = 0; i < n; i++) {
-    for (int k = 0; k < 3; k++) {
-      cf[k] += fixed[i][k];
-      cm[k] += mobile[i][k];
-    }
-  }
-  const double inv = 1.0 / static_cast<double>(n);
-  for (int k = 0; k < 3; k++) {
-    cf[k] *= inv;
-    cm[k] *= inv;
-  }
-  double rcm[3];
-  applyR(R, cm, rcm);
-  for (int k = 0; k < 3; k++) {
-    t[k] = cf[k] - rcm[k];
+  const seams::fit::Centers center(fixed, mobile, n);
+  geo::apply3(r, center.mobile, t);
+  for (int k = 0; k < 3; ++k) {
+    t[k] = center.fixed[k] - t[k];
   }
 }
 
-double dist2(const double a[3], const double b[3]) {
-  const double dx = a[0] - b[0];
-  const double dy = a[1] - b[1];
-  const double dz = a[2] - b[2];
-  return seams::vec3::squared(dx, dy, dz);
-}
+using seams::fit::dist2;
 
 int hubOf(const double p[][3], int n) {
   int hub = 0;
@@ -275,14 +236,15 @@ symm::Kind iceKindFromEclipsed(int nEcl) {
 }
 
 bool loadPoints(const Eigen::MatrixXd &m, double p[][3], int &n) {
-  if (m.cols() != 3 || m.rows() < 1 || m.rows() > kMaxN) {
+  if (m.cols() != 3 || m.rows() < 1 || m.rows() > kMaxN || !m.allFinite()) {
     return false;
   }
+  // Keep the origin out of the centroid and residual arithmetic.
   n = static_cast<int>(m.rows());
-  for (int i = 0; i < n; i++) {
-    p[i][0] = m(i, 0);
-    p[i][1] = m(i, 1);
-    p[i][2] = m(i, 2);
+  for (int i = 0; i < n; ++i) {
+    for (int k = 0; k < 3; ++k) {
+      p[i][k] = m(i, k) - m(0, k);
+    }
   }
   return true;
 }
@@ -320,63 +282,23 @@ bool matchRing(const double env[][3], int n, const double templ[][3], int perm[k
   for (int k = 0; k < 3; k++) {
     cf[k] /= static_cast<double>(n);
   }
-  double normal[3] = {0, 0, 0};
-  for (int i = 0; i < n; i++) {
-    const int j = (i + 1) % n;
-    // Newell on the raw order is not cyclic-invariant. Use the two longest
-    // axes of the covariance instead.
-    (void)j;
-  }
-  double cov[3][3] = {};
-  for (int i = 0; i < n; i++) {
-    const double d[3] = {env[i][0] - cf[0], env[i][1] - cf[1], env[i][2] - cf[2]};
-    rgsafemath::geometry::add_outer3(cov, d, d);
-  }
-  // Smallest eigenvector of cov is the plane normal. Power-iterate on the
-  // adjugate (cofactors) which points along the smallest axis for a planar set.
-  normal[0] = cov[1][1] * cov[2][2] - cov[1][2] * cov[2][1];
-  normal[1] = cov[0][2] * cov[2][1] - cov[0][0] * cov[2][2];
-  normal[2] = cov[0][0] * cov[1][1] - cov[0][1] * cov[1][0];
-  // That is only one cofactor column. Use the cross of the two largest
-  // centered vectors instead, which is stable for a polygon.
-  int i0 = 0;
-  int i1 = 1;
-  double far = -1.0;
-  for (int i = 0; i < n; i++) {
-    for (int j = i + 1; j < n; j++) {
-      const double d = dist2(env[i], env[j]);
-      if (d > far) {
-        far = d;
-        i0 = i;
-        i1 = j;
-      }
-    }
-  }
+  // Use the pair with the largest area to set the polygon normal.
+  double normal[3] = {};
   double bestArea = -1.0;
-  double a[3] = {0, 0, 0};
-  double b[3] = {0, 0, 0};
   for (int i = 0; i < n; i++) {
     for (int j = i + 1; j < n; j++) {
       const double ai[3] = {env[i][0] - cf[0], env[i][1] - cf[1], env[i][2] - cf[2]};
       const double bj[3] = {env[j][0] - cf[0], env[j][1] - cf[1], env[j][2] - cf[2]};
-      double across[3];
-      rgsafemath::geometry::cross3(ai, bj, across);
-      const double area = seams::vec3::squared(across);
+      double cross[3];
+      geo::cross3(ai, bj, cross);
+      const double area = geo::dot3(cross, cross);
       if (area > bestArea) {
         bestArea = area;
-        a[0] = ai[0];
-        a[1] = ai[1];
-        a[2] = ai[2];
-        b[0] = bj[0];
-        b[1] = bj[1];
-        b[2] = bj[2];
-        std::copy_n(across, 3, normal);
+        std::copy_n(cross, 3, normal);
       }
     }
   }
-  (void)a;
-  (void)b;
-  const double nn = seams::vec3::norm(normal);
+  const double nn = rgsafemath::sqrt_inline(bestArea);
   if (!(nn > 1e-12)) {
     return false;
   }
@@ -388,14 +310,13 @@ bool matchRing(const double env[][3], int n, const double templ[][3], int perm[k
     axis[0] = 0;
     axis[1] = 1;
   }
-  double e1[3];
-  rgsafemath::geometry::cross3(axis, normal, e1);
-  const double e1n = seams::vec3::norm(e1);
-  e1[0] /= e1n;
-  e1[1] /= e1n;
-  e1[2] /= e1n;
-  double e2[3];
-  rgsafemath::geometry::cross3(normal, e1, e2);
+  double e1[3], e2[3];
+  geo::cross3(axis, normal, e1);
+  const double e1n = rgsafemath::sqrt_inline(geo::dot3(e1, e1));
+  for (double &v : e1) {
+    v /= e1n;
+  }
+  geo::cross3(normal, e1, e2);
   struct Ang {
     double a;
     int i;
@@ -429,7 +350,7 @@ bool matchRing(const double env[][3], int n, const double templ[][3], int perm[k
       }
       double Rtry[3][3];
       double measured = 0.0;
-      if (!kabschEither(templ, mob, n, Rtry, measured)) {
+      if (!fitEither(templ, mob, n, Rtry, measured)) {
         continue;
       }
       if (measured < best) {
@@ -528,20 +449,9 @@ bool matchIce(const double env[][3], int n, const double templ[][3], int perm[kM
     }
     double R5[3][3];
     double rms5 = 0.0;
-    if (!kabschEither(fixed5, mob5, 5, R5, rms5)) {
+    const seams::fit::Centers center(fixed5, mob5, 5);
+    if (!fitEither(fixed5, mob5, 5, center, R5, rms5)) {
       continue;
-    }
-    double cf[3] = {0, 0, 0};
-    double cm[3] = {0, 0, 0};
-    for (int s = 0; s < 5; s++) {
-      for (int c = 0; c < 3; c++) {
-        cf[c] += fixed5[s][c];
-        cm[c] += mob5[s][c];
-      }
-    }
-    for (int c = 0; c < 3; c++) {
-      cf[c] /= 5.0;
-      cm[c] /= 5.0;
     }
     bool taken[kMaxN] = {};
     for (int s = 0; s < 5; s++) {
@@ -551,14 +461,15 @@ bool matchIce(const double env[][3], int n, const double templ[][3], int perm[kM
       if (permTry[ti] != -1) {
         continue;
       }
-      double q[3] = {templ[ti][0] - cf[0], templ[ti][1] - cf[1], templ[ti][2] - cf[2]};
-      // Invert R: since R may be improper, solve by applying R^T if proper.
-      // Compare in the mobile frame: R^T * q + cm.
-      double rtq[3];
-      rgsafemath::geometry::apply_transposed3(R5, q, rtq);
-      rtq[0] += cm[0];
-      rtq[1] += cm[1];
-      rtq[2] += cm[2];
+      double q[3], rtq[3];
+      for (int k = 0; k < 3; ++k) {
+        q[k] = templ[ti][k] - center.fixed[k];
+      }
+      // Both orthogonal maps have transpose as inverse.
+      geo::apply_transposed3(R5, q, rtq);
+      for (int k = 0; k < 3; ++k) {
+        rtq[k] += center.mobile[k];
+      }
       double bestD = 1e300;
       int bestE = -1;
       for (int ej = 0; ej < n; ej++) {
@@ -589,7 +500,7 @@ bool matchIce(const double env[][3], int n, const double templ[][3], int perm[kM
     }
     double Rall[3][3];
     double measured = 0.0;
-    if (!kabschEither(templ, mob, n, Rall, measured)) {
+    if (!fitEither(templ, mob, n, Rall, measured)) {
       continue;
     }
     if (measured < best) {
@@ -837,7 +748,7 @@ bool matchCage(const double env[][3], int n, const double templ[][3], int perm[k
       }
       double Rtry[3][3];
       double measured = 0.0;
-      if (!kabschEither(templ, mob, n, Rtry, measured)) {
+      if (!fitEither(templ, mob, n, Rtry, measured)) {
         continue;
       }
       if (measured < best) {
@@ -971,15 +882,15 @@ Overlay matchKernel(const Eigen::MatrixXd &environment) {
   fillOverlay(out, chosen, R, t, perm, n, rmsd);
   double haus = 0.0;
   for (int i = 0; i < n; i++) {
-    double y[3] = {env[perm[i]][0], env[perm[i]][1], env[perm[i]][2]};
     double ry[3];
-    applyR(R, y, ry);
+    geo::apply3(R, env[perm[i]], ry);
     const double dx = templ[i][0] - (ry[0] + t[0]);
     const double dy = templ[i][1] - (ry[1] + t[1]);
     const double dz = templ[i][2] - (ry[2] + t[2]);
-    haus = std::max(haus, seams::vec3::norm({dx, dy, dz}));
+    haus = std::max(haus, geo::squared3(dx, dy, dz));
   }
-  out.hausdorff = haus;
+  out.hausdorff = rgsafemath::sqrt_inline(haus);
+  out.translation -= seams::eigen3::times(out.rotation, environment.row(0).transpose());
   return out;
 }
 
@@ -1132,13 +1043,6 @@ void bondFrame(const double axis[3], const double ref[3], double e1[3], double e
     e1[2] /= e1n;
   }
   rgsafemath::geometry::cross3(u, e1, e2);
-}
-
-double tetraChirality(const double v[4][3]) {
-  const double a[3] = {v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]};
-  const double b[3] = {v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]};
-  const double c[3] = {v[3][0] - v[0][0], v[3][1] - v[0][1], v[3][2] - v[0][2]};
-  return rgsafemath::geometry::triple3(a, b, c);
 }
 
 void prepareCanon(CanonShell &out) {

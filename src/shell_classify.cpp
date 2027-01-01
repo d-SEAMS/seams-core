@@ -340,59 +340,46 @@ SEAMS_ALWAYS_INLINE void takeRun(const Cells &cells, const Run &run, const doubl
   }
 }
 
-double dist2(const double a[3], const double b[3]) {
-  return seams::vec3::squared(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+using seams::fit::dist2;
+
+// Accumulate the two powers in the covariance pass. The tetrahedron
+// needs a rotation, the complete shell only the best correlation.
+struct ShellMoments {
+  double h[3][3] = {};
+  double fixedPower = 0;
+  double mobilePower = 0;
+
+  ShellMoments(const double fixed[][3], const double mobile[][3], int n) {
+    const seams::fit::Centers center(fixed, mobile, n);
+    for (int i = 0; i < n; ++i) {
+      double p[3], q[3];
+      for (int k = 0; k < 3; ++k) {
+        p[k] = fixed[i][k] - center.fixed[k];
+        q[k] = mobile[i][k] - center.mobile[k];
+      }
+      rgsafemath::geometry::add_outer3(h, p, q);
+      fixedPower += rgsafemath::geometry::dot3(p, p);
+      mobilePower += rgsafemath::geometry::dot3(q, q);
+    }
+  }
+};
+
+double fitTetrahedron(const double fixed[][3], const double mobile[][3], double (&r)[3][3]) {
+  const ShellMoments m(fixed, mobile, 4);
+  const double lambda = seams::fit::firstRotation(m.h, r);
+  const double error = m.fixedPower + m.mobilePower - 2.0 * lambda;
+  return rgsafemath::sqrt_inline(std::max(0.0, error) / 4.0);
 }
 
-void kabsch17(const Shell17 &fixed, const Shell17 &mobile, int n, double R[3][3], double &rmsd,
-              double *scaleFree) {
-  double cf[3] = {0, 0, 0};
-  double cm[3] = {0, 0, 0};
-  for (int i = 0; i < n; i++) {
-    for (int k = 0; k < 3; k++) {
-      cf[k] += fixed.p[i][k];
-      cm[k] += mobile.p[i][k];
-    }
+double scaleFreeError(const Shell17 &fixed, const Shell17 &mobile) {
+  const ShellMoments m(fixed.p, mobile.p, 17);
+  if (!(m.fixedPower > 1e-18 && m.mobilePower > 1e-18)) {
+    return 1.0;
   }
-  const double inv = 1.0 / static_cast<double>(std::max(n, 1));
-  for (int k = 0; k < 3; k++) {
-    cf[k] *= inv;
-    cm[k] *= inv;
-  }
-  double H[3][3] = {};
-  double gp = 0.0;
-  double gq = 0.0;
-  for (int i = 0; i < n; i++) {
-    const double p[3] = {fixed.p[i][0] - cf[0], fixed.p[i][1] - cf[1], fixed.p[i][2] - cf[2]};
-    const double q[3] = {mobile.p[i][0] - cm[0], mobile.p[i][1] - cm[1], mobile.p[i][2] - cm[2]};
-    rgsafemath::geometry::add_outer3(H, p, q);
-    gp += rgsafemath::geometry::dot3(p, p);
-    gq += rgsafemath::geometry::dot3(q, q);
-  }
-  const double lam = n <= 4 ? seams::fit::firstRotation(H, R) : seams::fit::rotation(H, R);
-  const double acc = gp + gq - 2.0 * lam;
-  rmsd = rgsafemath::sqrt_inline(std::max(0.0, acc) / static_cast<double>(n));
-  if (scaleFree != nullptr) {
-    double frac = 1.0;
-    if (gp > 1e-18 && gq > 1e-18) {
-      frac = rgsafemath::sqrt_inline(std::max(0.0, 1.0 - (lam * lam) / (gp * gq)));
-    }
-    *scaleFree = frac;
-  }
-}
-
-void kabsch4(const double fixed[][3], const double mobile[][3], double R[3][3], double &rmsd) {
-  // Only the four points are read. Zeroing the other thirteen used to sit on
-  // every correspondence.
-  Shell17 a;
-  Shell17 b;
-  for (int i = 0; i < 4; i++) {
-    for (int k = 0; k < 3; k++) {
-      a.p[i][k] = fixed[i][k];
-      b.p[i][k] = mobile[i][k];
-    }
-  }
-  kabsch17(a, b, 4, R, rmsd, nullptr);
+  const seams::fit::Spectrum fit(m.h);
+  const double lambda = fit.value[fit.largest];
+  const double relative = (lambda * lambda) / (m.fixedPower * m.mobilePower);
+  return rgsafemath::sqrt_inline(std::max(0.0, 1.0 - relative));
 }
 
 double tetraChirality(const double v[4][3]) {
@@ -948,8 +935,7 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
         break;
       }
       double R[3][3];
-      double rms = 0.0;
-      kabsch4(fixed, mobile, R, rms);
+      const double rms = fitTetrahedron(fixed, mobile, R);
       if (rms > 0.8) {
         continue;
       }
@@ -1113,11 +1099,7 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
         bestK = kind;
         break;
       }
-      double R17[3][3];
-      double rms17 = 0.0;
-      double frac = 1.0;
-      kabsch17(fixed17, mobile17, 17, R17, rms17, &frac);
-      (void)rms17;
+      const double frac = scaleFreeError(fixed17, mobile17);
       if (frac < best) {
         best = frac;
         bestK = kind;

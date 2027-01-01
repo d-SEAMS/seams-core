@@ -153,6 +153,11 @@ An empty or nonfinite input, a target with zero radius or a shape other
 than two equal-sized sets of three-dimensional points returns an error
 and a negative RMSD.
 
+`symm::matchKernel` checks both proper and reflected orientations
+from one rgsafemath eigensystem. The reported distances use coordinates
+relative to the first atom. The returned translation maps the original
+input coordinates onto the template.
+
 The internal C++ function `symm::shapeMeasure` fits a shell to an ideal
 ice, cage or ring template. A score of zero denotes an exact fit. The
 [direct residual calculation](https://github.com/d-SEAMS/seams-core/commit/2c3d1922a)

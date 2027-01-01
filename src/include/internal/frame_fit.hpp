@@ -38,6 +38,29 @@ struct Spectrum {
   }
 };
 
+// The two shells have the same number of atoms, in correspondence order.
+struct Centers {
+  double fixed[3] = {};
+  double mobile[3] = {};
+
+  Centers(const double p[][3], const double q[][3], int n) noexcept {
+    for (int i = 0; i < n; ++i) {
+      for (int k = 0; k < 3; ++k) {
+        fixed[k] += p[i][k];
+        mobile[k] += q[i][k];
+      }
+    }
+    for (int k = 0; k < 3; ++k) {
+      fixed[k] /= n;
+      mobile[k] /= n;
+    }
+  }
+};
+
+inline double dist2(const double *a, const double *b) noexcept {
+  return rgsafemath::geometry::squared3(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
 //! Rotation for column vectors that brings the mobile points closest to the
 //! fixed ones, from h[i][j] = sum fixed_i mobile_j over the pairs. Returns the
 //! trace of h with the rotation, so the squared error is the sum of the
