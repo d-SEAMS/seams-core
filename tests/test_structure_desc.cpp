@@ -84,6 +84,65 @@ TEST_CASE("IRA/Horn templates assign FCC, HCP and BCC lattices",
   }
 }
 
+TEST_CASE("A Cartesian shell fits exactly at every site and resolves a displacement",
+          "[structure_desc]") {
+  using Kind = chill::CrystalKind;
+  const auto check = [](Cloud cell, double cutoff, int count, Kind expected) {
+    auto rows = nneigh::neighListO(cutoff, cell, 1);
+    for (auto &row : rows) {
+      REQUIRE(row.size() == static_cast<std::size_t>(count + 1));
+      std::reverse(row.begin() + 1, row.end());
+    }
+    for (const auto &hit : chill::classifyTemplates(cell, rows, count)) {
+      REQUIRE(hit.kind == expected);
+      REQUIRE(hit.rmsd == 0.0);
+    }
+    cell.pts[1].x += 0x1p-36;
+    const auto perturbed = chill::classifyTemplates(cell, rows, count).front();
+    REQUIRE(perturbed.kind == expected);
+    REQUIRE(perturbed.rmsd > 0.0);
+    REQUIRE(perturbed.rmsd < 0x1p-36);
+  };
+  check(lattice({{0, 0, 0}}, 3, 4.0), 4.1, 6, Kind::sc);
+  check(bcc(), 3.6, 8, Kind::bcc);
+  check(fcc(), 3.2, 12, Kind::fcc);
+}
+
+TEST_CASE("One stretched FCC edge leaves two sites with three bonds",
+          "[structure_desc]") {
+  auto cell = fcc();
+  std::vector<std::vector<int>> rows(cell.pts.size());
+  rows.front() = nneigh::neighListO(3.2, cell, 1).front();
+  const auto box = gen::makeFracBox(cell);
+  constexpr double shift = 0.16;
+  const Eigen::AngleAxisd turn(0.71, Eigen::Vector3d(1, 2, 3).normalized());
+  const Eigen::Vector3d a(0, 2, 2), b(2, 0, 2);
+  // The two directions have dot product 1/2. Turn them away from each
+  // other until only this one pair misses the angular cutoff.
+  for (std::size_t i = 1; i < rows[0].size(); ++i) {
+    auto &p = cell.pts[static_cast<std::size_t>(cell.idIndexMap.at(rows[0][i]))];
+    const auto d = gen::exactDelta(box, p.x, p.y, p.z, 0, 0, 0);
+    Eigen::Vector3d v(d[0], d[1], d[2]);
+    if (v == a) {
+      v -= shift * b;
+    } else if (v == b) {
+      v -= shift * a;
+    }
+    v = turn * v;
+    p.x = v[0];
+    p.y = v[1];
+    p.z = v[2];
+  }
+  const auto hit = chill::classifyTemplates(cell, rows, 12).front();
+  REQUIRE(hit.kind == chill::CrystalKind::fcc);
+  // Before the turn the cross moment is symmetric and positive.
+  // In unit bond lengths the centred target has squared norm p,
+  // and the inner product with the ideal shell is 12 - shift.
+  const double p = 12 - 2 * shift + 1.75 * shift * shift;
+  const double expected = std::sqrt(2 - 2 * (12 - shift) / std::sqrt(12 * p));
+  REQUIRE(std::abs(hit.rmsd - expected) < 2e-14);
+}
+
 TEST_CASE("Crystal shells keep their names under arbitrary rotations and row orders",
           "[structure_desc]") {
   using Kind = chill::CrystalKind;
