@@ -753,6 +753,37 @@ TEST_CASE("A small length scale restores switch slopes on every width", "[rgsafe
   }
 }
 
+TEST_CASE("Tapering preserves finite switch slopes at short lengths", "[rgsafemath][smooth_cv]") {
+  const auto check = [](const smooth::RationalSwitch &sw, double r, double expected) {
+    CAPTURE(sw.r0, sw.m, sw.dMax, r);
+    const double at[] = {r, 0, sw.dMax, r, sw.dMax, r, 0, sw.dMax, r};
+    std::array<double, std::size(at)> value{}, slope{};
+    ON_EVERY_WIDTH(smooth, switchRow(sw, at, std::size(at), value.data(), slope.data());
+                   for (std::size_t i = 0; i < std::size(at); ++i) {
+                     const double want = at[i] == r ? expected : 0.0;
+                     REQUIRE_THAT(slope[i], WithinRel(want, 2e-15));
+                   })
+  };
+  for (int m : {12, 13}) {
+    // At u = 2^-640, u^2 underflows before division by the width.
+    check(smooth::makeSwitch(1, 0, 6, m, 0, 0x1p-380), 0x1p-1020, -30 * 0x1p-900);
+
+    // At the midpoint both terms contribute even when x^(6-m)
+    // rounds to zero. The taper is 1/2 and r times its slope is -15/16.
+    const double r = m == 12 ? 0x1p-300 : 0x1p-325;
+    const double factor = 0.5 * (m - 6) + 15.0 / 16;
+    check(smooth::makeSwitch(0x1p-500, 0, 6, m, 0, 2 * r), r, -factor * 0x1p-900);
+
+    // At one step below the cutoff the untapered derivative overflows.
+    // Changing units must scale the derivative by the reciprocal length.
+    const double end = 0x1p-1030;
+    const double x = 1 - 0x1p-44;
+    double unitSlope = 0;
+    smooth::makeSwitch(1, 0, 6, m, 0, 1)(x, unitSlope);
+    check(smooth::makeSwitch(end, 0, 6, m, 0, end), x * end, std::ldexp(unitSlope, 1030));
+  }
+}
+
 TEST_CASE("Value-only switches stop at the end of a partial row", "[rgsafemath][smooth_cv]") {
   const auto sw = GENERATE(smooth::makeSwitch(1, 0, 6, 12, 2, 3),
                            smooth::makeSwitch(1, 0, 6, 13, 2, 3),

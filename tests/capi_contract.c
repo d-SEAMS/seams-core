@@ -2651,6 +2651,10 @@ static void cv_contract(void) {
          SEAMS_OK, fn, "subnormal length scale");
   truth(s == 1.0 && ds == -0x1p-976, fn, "normal slope after scaling");
 
+  expect(seams_switch_rational(0x1p-1020, 1, 0, 6, 12, 0, 0x1p-380, &s, &ds),
+         SEAMS_OK, fn, "short taper");
+  truth(s == 1.0 && ds == -30 * 0x1p-900, fn, "taper slope after scaling");
+
   fn = "seams_cv_create";
   seams_cv *cv = NULL;
   expect(seams_cv_create(0.3, 2.6, 6, 12, 3.0, 3.2, 6, NULL), SEAMS_ERR_NULL, fn, "null out");
