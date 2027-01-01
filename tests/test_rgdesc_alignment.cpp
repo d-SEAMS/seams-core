@@ -50,8 +50,10 @@ void checkRotation(const Eigen::Matrix3d &rotation, const rgdesc_align_fit_t &re
 } // namespace
 
 TEST_CASE("The interface census agrees with rgdesc on both cubic shells", "[rgdesc]") {
-  for (const auto &sites : {dseams_test::fcc(), dseams_test::bcc(), dseams_test::stretchedBcc()}) {
-    CAPTURE(sites.nop, sites.box[2]);
+  for (const auto &sites : {dseams_test::fcc(), dseams_test::bcc(),
+                            dseams_test::strainedBcc(4, 4, 5),
+                            dseams_test::strainedBcc(3.25, 5, 5)}) {
+    CAPTURE(sites.nop, sites.box);
     std::vector<double> positions;
     for (const auto &p : sites.pts) {
       positions.insert(positions.end(), {p.x, p.y, p.z});
@@ -63,6 +65,9 @@ TEST_CASE("The interface census agrees with rgdesc on both cubic shells", "[rgde
     int crystalline = 0;
     for (const auto kind : reference.classes()) {
       crystalline += kind != RGDESC_STRUCTURE_OTHER;
+      if (sites.box[0] < 10) {
+        REQUIRE(kind == RGDESC_STRUCTURE_BCC);
+      }
     }
     REQUIRE(crystalline == sites.nop);
     REQUIRE(iface::studyCloud(sites).cnaCrystal == crystalline);

@@ -51,11 +51,13 @@ inline Cloud bcc() {
   return lattice({{0.0, 0.0, 0.0}, {0.5, 0.5, 0.5}}, 3, 4.0);
 }
 
-inline Cloud stretchedBcc() {
+inline Cloud strainedBcc(double a, double b, double c) {
   auto cloud = bcc();
-  cloud.box[2] *= 1.25;
+  cloud.box = {3 * a, 3 * b, 3 * c};
   for (auto &p : cloud.pts) {
-    p.z *= 1.25;
+    p.x *= a / 4.0;
+    p.y *= b / 4.0;
+    p.z *= c / 4.0;
   }
   return cloud;
 }
