@@ -175,6 +175,11 @@ scale has zero RMSD. A minimum RMSD above 0.35 gives `other`. A
 missing row or one too short for any requested shell gives `other`
 without a fit.
 
+Each list row starts with the central atom ID and then gives its
+neighbours by ID. The compressed sparse row (CSR) overload reads
+cloud indices directly. Its columns omit the centre and need no atom
+ID map.
+
 `symm::matchKernel` chooses a proper or reflected fit from the sign
 of the covariance determinant. It uses exact triple products when
 rounding could change that sign, then solves one frame rotation

@@ -27,6 +27,7 @@ struct TemplateHit {
   const char *name = "other";
 };
 
+//! Each row lists the centre and its neighbours by atom ID.
 //! Overlay the k nearest neighbours of each particle onto FCC, HCP, BCC and
 //! SC shells. Horn fits a bond-preserving correspondence, with sorted
 //! rows as a fallback. Compare the IRA fit when linked.
@@ -34,7 +35,7 @@ struct TemplateHit {
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &nList, int kNeigh = 12);
 
-//! Same overlay, reading a CSR of cloud indices.
+//! Same overlay, reading a CSR of cloud indices without the centre.
 [[nodiscard]] std::vector<TemplateHit> classifyTemplates(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<int> &offsets, const std::vector<int> &cols, int kNeigh = 12);

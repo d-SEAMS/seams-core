@@ -36,6 +36,7 @@
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <utility>
 
@@ -55,6 +56,47 @@ void addWeightedRows(std::size_t count, std::size_t sums, std::size_t length,
 
 using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
 
+// A list row starts with its centre. CSR columns omit it.
+std::span<const int> partnersOf(std::span<const int> row) {
+  return row.empty() ? row : row.subspan(1);
+}
+
+void collectPartners(const Cloud &cloud, std::span<const int> row, bool byId,
+                     std::vector<int> &partner) {
+  partner.clear();
+  for (int j : row) {
+    if (byId) {
+      const auto it = cloud.idIndexMap.find(j);
+      if (it == cloud.idIndexMap.end()) {
+        continue;
+      }
+      j = it->second;
+    }
+    if (j >= 0 && j < cloud.nop) {
+      partner.push_back(j);
+    }
+  }
+}
+
+struct ShellRows {
+  std::span<const std::vector<int>> ids;
+  std::span<const int> offsets, columns;
+
+  std::span<const int> operator[](std::size_t i) const {
+    if (offsets.empty()) {
+      return i < ids.size() ? partnersOf(ids[i]) : std::span<const int>{};
+    }
+    if (i + 1 >= offsets.size()) {
+      return {};
+    }
+    const int a = offsets[i], b = offsets[i + 1];
+    if (a < 0 || b <= a || static_cast<std::size_t>(b) > columns.size()) {
+      return {};
+    }
+    return columns.subspan(static_cast<std::size_t>(a), static_cast<std::size_t>(b - a));
+  }
+};
+
 // The neighbours of one atom with the nearest first.
 struct Shell {
   std::vector<int> partner;
@@ -64,16 +106,7 @@ struct Shell {
   std::vector<int> order;
   std::size_t kept = 0;
 
-  void gather(const Cloud &yCloud, const std::vector<int> &row, int iatom,
-              const gen::DeltaRow &images, std::size_t most) {
-    partner.clear();
-    kept = 0;
-    for (std::size_t j = 1; j < row.size(); ++j) {
-      const auto it = yCloud.idIndexMap.find(row[j]);
-      if (it != yCloud.idIndexMap.end()) {
-        partner.push_back(it->second);
-      }
-    }
+  void gather(const Cloud &yCloud, int iatom, const gen::DeltaRow &images, std::size_t most) {
     const std::size_t n = partner.size();
     xyz.resize(3 * n);
     delta.resize(3 * n);
@@ -569,18 +602,8 @@ void soapOne(const SoapPlan &plan, const Cloud &yCloud, int iatom,
   // the reduction consumes rounded coefficients, independent of FMA support.
   const bool direct = productMode == seams::product::Mode::Fp64 &&
                       sum == seams::product::Reduction::Left;
-  auto &partner = scratch.partner;
-  partner.clear();
-  const auto &row = nList[static_cast<std::size_t>(iatom)];
-  for (std::size_t j = 1; j < row.size(); j++) {
-    int index = row[j];
-    if (layout == SoapLayout::FullById) {
-      const auto it = yCloud.idIndexMap.find(index);
-      if (it == yCloud.idIndexMap.end()) continue;
-      index = it->second;
-    }
-    partner.push_back(index);
-  }
+  const auto row = partnersOf(nList[static_cast<std::size_t>(iatom)]);
+  collectPartners(yCloud, row, layout == SoapLayout::FullById, scratch.partner);
   if (plan.angles) {
     soapAngles(plan, yCloud, iatom, scratch);
   } else {
@@ -665,30 +688,10 @@ chill::SoapRoute routeFromEnvironment() {
                                                             : chill::SoapRoute::component;
 }
 
-} // namespace
-
-std::vector<chill::TemplateHit> chill::classifyTemplates(
-    const Cloud &yCloud, const std::vector<int> &offsets, const std::vector<int> &cols,
-    int kNeigh) {
-  std::vector<std::vector<int>> rows(static_cast<std::size_t>(yCloud.nop));
-  for (int i = 0; i < yCloud.nop && i + 1 < static_cast<int>(offsets.size()); ++i) {
-    rows[static_cast<std::size_t>(i)].push_back(yCloud.pts[static_cast<std::size_t>(i)].atomID);
-    const int a = offsets[static_cast<std::size_t>(i)];
-    const int b = offsets[static_cast<std::size_t>(i) + 1];
-    for (int k = a; k < b; ++k) {
-      const int j = cols[static_cast<std::size_t>(k)];
-      if (j >= 0 && j < yCloud.nop) {
-        rows[static_cast<std::size_t>(i)].push_back(
-            yCloud.pts[static_cast<std::size_t>(j)].atomID);
-      }
-    }
-  }
-  return classifyTemplates(yCloud, rows, kNeigh);
-}
-
-std::vector<chill::TemplateHit> chill::classifyTemplates(
-    const Cloud &yCloud, const std::vector<std::vector<int>> &nList,
-    int kNeigh) {
+std::vector<chill::TemplateHit> classifyRows(const Cloud &yCloud, const ShellRows &rows,
+                                             int kNeigh) {
+  using chill::CrystalKind;
+  using chill::TemplateHit;
   std::vector<TemplateHit> out(static_cast<std::size_t>(yCloud.nop));
   const auto &templates = crystalTemplates();
   int fewest = std::numeric_limits<int>::max();
@@ -699,33 +702,43 @@ std::vector<chill::TemplateHit> chill::classifyTemplates(
       most = std::max(most, tmpl.k);
     }
   }
-  const auto enough = [fewest](const auto &row) {
-    return row.size() > static_cast<std::size_t>(fewest);
-  };
-  // Sparse lists can have no shell large enough for a template. The
-  // default result already labels every such site as other.
-  if (most == 0 || std::none_of(nList.begin(), nList.end(), enough)) {
+  if (most == 0) {
+    return out;
+  }
+  // Skip the leading short rows before creating a team. In a sparse
+  // graph this can be the entire list.
+  const auto minimum = static_cast<std::size_t>(fewest);
+  int first = 0;
+  while (first < yCloud.nop && rows[static_cast<std::size_t>(first)].size() < minimum) {
+    ++first;
+  }
+  if (first == yCloud.nop) {
     return out;
   }
   const gen::DeltaRow images(gen::makeFracBox(yCloud), gen::coordinateSpan(yCloud));
 
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel if (yCloud.nop >= 64)
+#pragma omp parallel if (yCloud.nop - first >= 64)
 #endif
   {
     Shell shell;
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp for schedule(static)
 #endif
-    for (int i = 0; i < yCloud.nop; i++) {
-      const auto row = static_cast<std::size_t>(i);
-      if (row >= nList.size() || !enough(nList[row])) {
+    for (int i = first; i < yCloud.nop; i++) {
+      const auto index = static_cast<std::size_t>(i);
+      const auto row = rows[index];
+      if (row.size() < minimum) {
         continue;
       }
       errors.run([&] {
-        auto &best = out[row];
-        shell.gather(yCloud, nList[row], i, images, static_cast<std::size_t>(most));
+        collectPartners(yCloud, row, rows.offsets.empty(), shell.partner);
+        if (shell.partner.size() < minimum) {
+          return;
+        }
+        auto &best = out[index];
+        shell.gather(yCloud, i, images, static_cast<std::size_t>(most));
         shell.sort();
         std::optional<CrystalShell> trial;
         for (const auto &tmpl : templates) {
@@ -755,6 +768,20 @@ std::vector<chill::TemplateHit> chill::classifyTemplates(
   }
   errors.rethrow();
   return out;
+}
+
+} // namespace
+
+std::vector<chill::TemplateHit> chill::classifyTemplates(
+    const Cloud &yCloud, const std::vector<int> &offsets, const std::vector<int> &cols,
+    int kNeigh) {
+  return classifyRows(yCloud, {{}, offsets, cols}, kNeigh);
+}
+
+std::vector<chill::TemplateHit> chill::classifyTemplates(
+    const Cloud &yCloud, const std::vector<std::vector<int>> &nList,
+    int kNeigh) {
+  return classifyRows(yCloud, {nList, {}, {}}, kNeigh);
 }
 
 chill::SoapRoute chill::soapRoute() {
