@@ -380,6 +380,26 @@ TEST_CASE("nucleus q6 borrows the full graph only for the same species", "[ql][s
   }
 }
 
+TEST_CASE("paired local orders respect species and rebuild for a moved atom", "[ql][solid]") {
+  auto cloud = liquidBox(253, 556);
+  cloud.box = {20.0, 20.0, 20.0, -1.5, 2.5, 0.0};
+  for (const bool mixed : {false, true}) {
+    if (mixed) {
+      for (std::size_t i = 0; i < cloud.pts.size(); i += 3) {
+        cloud.pts[i].type = 2;
+      }
+    }
+    for (int step = 0; step < 2; ++step) {
+      CAPTURE(mixed, step);
+      cloud.pts[1].x += 3.0;
+      std::vector<double> q4, q6;
+      REQUIRE(chill::localCutoffQ4Q6(cloud, 3.5, 1, q4, q6));
+      REQUIRE(q4 == chill::steinhardtQlCutoff(cloud, 3.5, 4, 1, false).ql);
+      REQUIRE(q6 == chill::steinhardtQlCutoff(cloud, 3.5, 6, 1, false).ql);
+    }
+  }
+}
+
 TEST_CASE("one cutoff list matches two q4 and q6 calls", "[ql][solid]") {
   auto check = [](const molSys::PointCloud<molSys::Point<double>, double> &cloud,
                   bool average) {

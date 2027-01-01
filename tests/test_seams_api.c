@@ -375,6 +375,11 @@ int main(void) {
     double q2[3] = {0, 0, 0};
     double q6b[3] = {0, 0, 0};
     expect(seams_q4q6(sys, 3.5, 2, q2, q6b) == SEAMS_OK, "type 2 after unify");
+    expect(seams_q4q6(sys, 3.5, 2, qa, NULL) == SEAMS_OK &&
+               seams_q4q6(sys, 3.5, 2, NULL, qb) == SEAMS_OK,
+           "each order alone on the type 2 shell");
+    expect(memcmp(qa, q2, sizeof(qa)) == 0 && memcmp(qb, q6b, sizeof(qb)) == 0,
+           "paired and separate orders agree on mixed species");
     expect(q2[0] > 0.2 && q2[1] > 0.2, "type 2 pair was not rewritten");
     expect(!(q2[2] > 0.2), "the other type stays out of the type 2 shell");
   }
