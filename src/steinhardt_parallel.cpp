@@ -17,6 +17,7 @@
 #include <harmonic_arithmetic.hpp>
 #include <index_cast.hpp>
 #include <neighbours.hpp>
+#include <order_rows.hpp>
 #include <ozaki.hpp>
 #include <region_errors.hpp>
 #include <sphericart_ylm.hpp>
@@ -865,13 +866,20 @@ bool rowLists(const int *nom, int k, int row, int target) {
 
 } // namespace
 
-// Cutoff shell, solid harmonic, buffers kept across calls. Ortho boxes
-// only. The mutual four-nearest nomination is a different graph and a
-// heavier search; on ice the cutoff shell is those four neighbours.
+namespace {
+
+struct FullCutoff {
+  const std::vector<int> &offsets;
+  const std::vector<int> &cols;
+};
+
+// The caller may already have the cutoff rows for the whole frame.
+// Only two consecutive degrees of a paired call share the wrapped xyz.
 SteinhardtQl cutoffSolid(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
     int orderL, int typeI, bool average, bool invariants,
-    std::vector<double> *q6out = nullptr, bool rebuild = true) {
+    std::vector<double> *q6out = nullptr, bool rebuild = true,
+    const FullCutoff *listed = nullptr) {
   const seams::CallerOnly alone(seams::solo::orderCutoff(
       {yCloud, {&typeI, 1}}, cutoff, orderL, !average && !invariants));
   const seams::PinSession placed;
@@ -974,16 +982,17 @@ SteinhardtQl cutoffSolid(
   const bool sameGeom = !rebuild && scratch.geomN == n && scratch.geomType == typeI &&
                         scratch.geomCut == cutoff && scratch.cell == frac &&
                         scratch.offsets.size() == static_cast<std::size_t>(n) + 1;
-  bool have = true;
-  if (!sameGeom) {
-    have = nneigh::orthoFullCsr(yCloud, which, cutoff, scratch.offsets, scratch.cols);
-    scratch.geomN = -1;
-  }
+  const bool borrow = uniform && listed;
+  const bool have = sameGeom || borrow ||
+                    nneigh::orthoFullCsr(yCloud, which, cutoff, scratch.offsets, scratch.cols);
+  const auto &offsets = borrow ? listed->offsets : scratch.offsets;
+  const auto &cols = borrow ? listed->cols : scratch.cols;
   const auto tCsr = std::chrono::steady_clock::now();
 #ifdef SEAMS_HAS_OPENMP
   const bool parallel = seams::teamFor(n) > 1;
 #endif
   if (!sameGeom) {
+    scratch.geomN = -1;
   seams::team::forRange(static_cast<std::size_t>(n), 4096,
                         [&](std::size_t from, std::size_t to, int) {
   for (int i = static_cast<int>(from); i < static_cast<int>(to); i++) {
@@ -1020,7 +1029,7 @@ SteinhardtQl cutoffSolid(
     }
   }
                         });
-    if (have) {
+    if (have && !borrow) {
       scratch.geomN = n;
       scratch.geomType = typeI;
       scratch.geomCut = cutoff;
@@ -1108,8 +1117,8 @@ SteinhardtQl cutoffSolid(
       int upper = 0;
       for (int a = 0; a < alive; ++a) {
         const int i = begin + a;
-        const int span = scratch.offsets[static_cast<std::size_t>(i) + 1] -
-                         scratch.offsets[static_cast<std::size_t>(i)];
+        const int span = offsets[static_cast<std::size_t>(i) + 1] -
+                         offsets[static_cast<std::size_t>(i)];
         if (span > upper) {
           upper = span;
         }
@@ -1123,14 +1132,14 @@ SteinhardtQl cutoffSolid(
       int maxB = 0;
       for (int a = 0; a < alive; ++a) {
         const int i = begin + a;
-        const int left = scratch.offsets[static_cast<std::size_t>(i)];
-        const int right = scratch.offsets[static_cast<std::size_t>(i) + 1];
+        const int left = offsets[static_cast<std::size_t>(i)];
+        const int right = offsets[static_cast<std::size_t>(i) + 1];
         const double xi = scratch.xyz[static_cast<std::size_t>(3 * i)];
         const double yi = scratch.xyz[static_cast<std::size_t>(3 * i) + 1];
         const double zi = scratch.xyz[static_cast<std::size_t>(3 * i) + 2];
         int filled = 0;
         for (int p = left; p < right; ++p) {
-          const int j = scratch.cols[static_cast<std::size_t>(p)];
+          const int j = cols[static_cast<std::size_t>(p)];
           double dx, dy, dz;
           if (tilt) {
             tiltDelta(xi, yi, zi, j, dx, dy, dz);
@@ -1213,8 +1222,8 @@ SteinhardtQl cutoffSolid(
           rows = false;
           break;
         }
-        const int left = scratch.offsets[static_cast<std::size_t>(i)];
-        const int right = scratch.offsets[static_cast<std::size_t>(i) + 1];
+        const int left = offsets[static_cast<std::size_t>(i)];
+        const int right = offsets[static_cast<std::size_t>(i) + 1];
         if (right - left != 4) {
           rows = false;
           break;
@@ -1223,7 +1232,7 @@ SteinhardtQl cutoffSolid(
         const double yi = scratch.xyz[static_cast<std::size_t>(3 * i) + 1];
         const double zi = scratch.xyz[static_cast<std::size_t>(3 * i) + 2];
         for (int p = 0; p < 4; ++p) {
-          const int j = scratch.cols[static_cast<std::size_t>(left + p)];
+          const int j = cols[static_cast<std::size_t>(left + p)];
           double dx, dy, dz;
           if (tilt) {
             tiltDelta(xi, yi, zi, j, dx, dy, dz);
@@ -1274,8 +1283,8 @@ SteinhardtQl cutoffSolid(
       if (!live) {
         continue;
       }
-      const int a = scratch.offsets[static_cast<std::size_t>(i)];
-      const int b = scratch.offsets[static_cast<std::size_t>(i) + 1];
+      const int a = offsets[static_cast<std::size_t>(i)];
+      const int b = offsets[static_cast<std::size_t>(i) + 1];
       const double xi = scratch.xyz[static_cast<std::size_t>(3 * i)];
       const double yi = scratch.xyz[static_cast<std::size_t>(3 * i) + 1];
       const double zi = scratch.xyz[static_cast<std::size_t>(3 * i) + 2];
@@ -1295,7 +1304,7 @@ SteinhardtQl cutoffSolid(
         filled = 0;
       };
       for (int p = a; p < b; p++) {
-        const int j = scratch.cols[static_cast<std::size_t>(p)];
+        const int j = cols[static_cast<std::size_t>(p)];
         double dx, dy, dz;
         if (tilt) {
           tiltDelta(xi, yi, zi, j, dx, dy, dz);
@@ -1348,10 +1357,10 @@ SteinhardtQl cutoffSolid(
 #endif
     for (int i = 0; i < n; i++) {
       averageErrors.run([&] {
-        const int a = scratch.offsets[static_cast<std::size_t>(i)];
-        const int b = scratch.offsets[static_cast<std::size_t>(i) + 1];
+        const int a = offsets[static_cast<std::size_t>(i)];
+        const int b = offsets[static_cast<std::size_t>(i) + 1];
         double acc[26];
-        math.neighbourMean(acc, width, scratch.qlm.data(), i, scratch.cols.data(), a, b);
+        math.neighbourMean(acc, width, scratch.qlm.data(), i, cols.data(), a, b);
         const double power = math.plain() ? rowPower(acc, nKeep, mirror) : math.power(acc, width);
         result.qlBar[static_cast<std::size_t>(i)] = rgsafemath::sqrt_inline(prefactor * power);
       });
@@ -1373,13 +1382,15 @@ SteinhardtQl cutoffSolid(
       return std::chrono::duration<double, std::milli>(b - a).count();
     };
     std::cerr << "ql-csr l=" << orderL << " n=" << n << " L=" << Lx
-              << " pairs=" << scratch.cols.size() << " team=" << seams::teamFor(n)
+              << " pairs=" << cols.size() << " team=" << seams::teamFor(n)
               << " pre_ms=" << ms(tIn, t0) << " csr_ms=" << ms(t0, tCsr)
               << " ylm_ms=" << ms(tCsr, tYlm)
               << " bar_ms=" << ms(tYlm, tEnd) << "\n";
   }
   return result;
 }
+
+} // namespace
 
 bool localCutoffQ4Q6(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
@@ -1421,9 +1432,11 @@ QlCutoffStages &lastQlCutoffStages() {
   return stages;
 }
 
-SteinhardtQl steinhardtQlCutoff(
+namespace {
+
+SteinhardtQl cutoffOrder(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
-    int orderL, int typeI, bool average, bool invariants) {
+    int orderL, int typeI, bool average, bool invariants, const FullCutoff *listed) {
   lastQlCutoffStages() = {};
   const seams::CallerOnly alone(seams::solo::orderCutoff(
       {yCloud, {&typeI, 1}}, cutoff, orderL, !average && !invariants));
@@ -1433,7 +1446,8 @@ SteinhardtQl steinhardtQlCutoff(
   if ((orderL == 3 || orderL == 4 || orderL == 6) &&
       (yCloud.box.size() == 3 || yCloud.box.size() >= 6) && yCloud.nop > 0 &&
       cutoff > 0.0) {
-    SteinhardtQl fast = cutoffSolid(yCloud, cutoff, orderL, typeI, average, invariants);
+    SteinhardtQl fast =
+        cutoffSolid(yCloud, cutoff, orderL, typeI, average, invariants, nullptr, true, listed);
     if (!fast.ql.empty()) {
       return fast;
     }
@@ -1510,6 +1524,21 @@ SteinhardtQl steinhardtQlCutoff(
   }
   runPass2(g, orderL, 0, g.nop, qlm, result.ql, result.qlBar);
   return result;
+}
+
+} // namespace
+
+SteinhardtQl steinhardtQlCutoff(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
+    int orderL, int typeI, bool average, bool invariants) {
+  return cutoffOrder(yCloud, cutoff, orderL, typeI, average, invariants, nullptr);
+}
+
+SteinhardtQl q6FromFullCsr(
+    const molSys::PointCloud<molSys::Point<double>, double> &cloud, double cutoff,
+    int typeI, const std::vector<int> &offsets, const std::vector<int> &cols) {
+  const FullCutoff rows{offsets, cols};
+  return cutoffOrder(cloud, cutoff, 6, typeI, true, false, &rows);
 }
 
 SteinhardtQl steinhardtQlMutual(

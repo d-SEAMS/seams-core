@@ -20,6 +20,7 @@
 #include <local_symmetry.hpp>
 #include <neighbours.hpp>
 #include <nucleation_pathway.hpp>
+#include <order_rows.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -75,7 +76,7 @@ Prepared prepare(Cloud &cloud, bool keepBonds) {
   }
   std::vector<int> shell;
   symm::classifyIceCloud(cloud, shell);
-  const auto q6 = chill::steinhardtQlCutoff(cloud, kCutoffA, 6, 1, true);
+  const auto q6 = chill::q6FromFullCsr(cloud, kCutoffA, 1, out.offsets, out.cols);
   chill::chillPlusFromCsr(cloud, out.offsets, out.cols, keepBonds);
   for (int i = 0; i < cloud.nop; ++i) {
     Molecule &m = out.mol[static_cast<std::size_t>(i)];

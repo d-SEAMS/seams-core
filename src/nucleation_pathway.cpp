@@ -20,6 +20,7 @@
 #include <franzblau.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
+#include <order_rows.hpp>
 #include <ylm_cartesian.hpp>
 
 #include <citations_registry.hpp>
@@ -446,7 +447,7 @@ FrameRecord analyzeFrame(molSys::PointCloud<molSys::Point<double>, double> &clou
   storeComponent(rec.nSym, rec.cSym, rec.hSym,
                  largestComponent(offsets, cols, symMask, symTag));
 
-  auto q6 = chill::steinhardtQlCutoff(cloud, cutoff, 6, typeI, true);
+  auto q6 = chill::q6FromFullCsr(cloud, cutoff, typeI, offsets, cols);
   std::vector<char> qMask;
   seams::rows::q6Summary(q6.qlBar, q6Cut, &rec.q6barMean, &rec.q6barP50, &rec.q6barIce, &qMask);
   storeComponent(rec.nQ6, rec.cQ6, rec.hQ6,

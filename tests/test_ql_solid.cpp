@@ -8,6 +8,7 @@
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <order_rows.hpp>
 #include <ylm_cartesian.hpp>
 
 #include <algorithm>
@@ -352,6 +353,29 @@ TEST_CASE("Cartesian l=4 matches the trigonometric harmonic", "[ql][solid]") {
     for (int m = 0; m < 9; m++) {
       REQUIRE_THAT(re[m], Catch::Matchers::WithinAbs(host[static_cast<std::size_t>(m)].real(), 1e-12));
       REQUIRE_THAT(im[m], Catch::Matchers::WithinAbs(host[static_cast<std::size_t>(m)].imag(), 1e-12));
+    }
+  }
+}
+
+TEST_CASE("nucleus q6 borrows the full graph only for the same species", "[ql][solid]") {
+  auto cloud = liquidBox(319, 927);
+  for (const bool tilted : {false, true}) {
+    if (tilted) {
+      cloud.box = {20.0, 20.0, 20.0, 3.0, -1.0, 1.5};
+    }
+    for (const bool mixed : {false, true}) {
+      CAPTURE(tilted, mixed);
+      for (std::size_t i = 0; i < cloud.pts.size(); ++i) {
+        cloud.pts[i].type = mixed && i % 5 == 0 ? 2 : 1;
+      }
+      std::vector<int> offsets, cols;
+      REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, 3.5, offsets, cols));
+      const auto saved = cols;
+      const auto ref = chill::steinhardtQlCutoff(cloud, 3.5, 6, 1, true);
+      const auto got = chill::q6FromFullCsr(cloud, 3.5, 1, offsets, cols);
+      REQUIRE(got.ql == ref.ql);
+      REQUIRE(got.qlBar == ref.qlBar);
+      REQUIRE(cols == saved);
     }
   }
 }

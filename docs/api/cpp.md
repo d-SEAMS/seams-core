@@ -171,7 +171,8 @@ median selection leaves the caller's atom order intact. An empty
 set of finite values gives zero for both statistics.
 
 The published and OVITO CHILL+ rules read the same cutoff rows by
-cloud index. The published rule uses the four nearest neighbours and
+cloud index. The q6 calculation reuses these rows when the species
+filter includes the whole frame. The published rule uses the four nearest neighbours and
 the OVITO rule uses the full row. `science::nucleusOf` leaves the
 published labels and bond correlations on the cloud.
 
