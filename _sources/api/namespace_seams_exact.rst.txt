@@ -1,0 +1,75 @@
+.. index:: pair: namespace; seams::exact
+.. _doxid-namespaceseams_1_1exact:
+
+namespace seams::exact
+======================
+
+.. toctree::
+	:hidden:
+
+	struct_seams_exact_Lattice.rst
+	struct_seams_exact_ListFrame.rst
+	class_seams_exact_CutoffTest.rst
+	class_seams_exact_Expansion.rst
+	class_seams_exact_ProductAccumulator.rst
+
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	
+	namespace exact {
+
+	// typedefs
+
+	typedef :ref:`molSys::PointCloud<doxid-structmol_sys_1_1_point_cloud>`<:ref:`molSys::Point<doxid-structmol_sys_1_1_point>`<double>, double> :target:`Cloud<doxid-namespaceseams_1_1exact_1ac3260747dd2f6649cc07d67d501d27a2>`;
+
+	// structs
+
+	struct :ref:`Lattice<doxid-structseams_1_1exact_1_1_lattice>`;
+	struct :ref:`ListFrame<doxid-structseams_1_1exact_1_1_list_frame>`;
+
+	// classes
+
+	class :ref:`CutoffTest<doxid-classseams_1_1exact_1_1_cutoff_test>`;
+	class :ref:`Expansion<doxid-classseams_1_1exact_1_1_expansion>`;
+	class :ref:`ProductAccumulator<doxid-classseams_1_1exact_1_1_product_accumulator>`;
+
+	// global variables
+
+	double :target:`kUnitRoundoff<doxid-namespaceseams_1_1exact_1ad68799c41105bf0b968a8c98e77cd077>` = 0x1p-53;
+
+	// global functions
+
+	:ref:`Lattice<doxid-structseams_1_1exact_1_1_lattice>` :target:`latticeOf<doxid-namespaceseams_1_1exact_1a1b33c9e2942d2f23ce91bd9675c21ff3>`(const :ref:`gen::FracBox<doxid-structgen_1_1_frac_box>`& b);
+	bool :target:`hasPlace<doxid-namespaceseams_1_1exact_1abe77cfaeb5012bd53c9d5813ce087074>`(double x, double y, double z);
+	bool :target:`hasPlace<doxid-namespaceseams_1_1exact_1a5879e3ccb50e3249831e5e01ee2ab3e8>`(const :ref:`molSys::Point<doxid-structmol_sys_1_1_point>`<double>& p);
+	double :target:`spanOf<doxid-namespaceseams_1_1exact_1abb70d48b0d84812623db21839794f72c>`(double peak, const :ref:`gen::FracBox<doxid-structgen_1_1_frac_box>`& b);
+	double :target:`spanOf<doxid-namespaceseams_1_1exact_1a5216e0e5af80ceb74dca2a06b744411e>`(const :ref:`Cloud<doxid-namespaceseams_1_1exact_1ac3260747dd2f6649cc07d67d501d27a2>`& yCloud, const :ref:`gen::FracBox<doxid-structgen_1_1_frac_box>`& b);
+	bool :target:`pairInside<doxid-namespaceseams_1_1exact_1a109154f00163f82af774167c8eb795d9>`(const :ref:`CutoffTest<doxid-classseams_1_1exact_1_1_cutoff_test>`& test, const :ref:`gen::FracBox<doxid-structgen_1_1_frac_box>`& b, const :ref:`Cloud<doxid-namespaceseams_1_1exact_1ac3260747dd2f6649cc07d67d501d27a2>`& yCloud, int i, int j);
+
+	template <typename Listed>
+	double :target:`coveredRadius<doxid-namespaceseams_1_1exact_1a9ea84c8401e98f42295e9fceceb6ca02>`(const :ref:`ListFrame<doxid-structseams_1_1exact_1_1_list_frame>`& old, const :ref:`Cloud<doxid-namespaceseams_1_1exact_1ac3260747dd2f6649cc07d67d501d27a2>`& now, double reach, Listed&& listed);
+
+	template <typename Listed>
+	bool :target:`skinCovers<doxid-namespaceseams_1_1exact_1a47b8d95bbc59a0c2a6c125f69614f5bc>`(const :ref:`ListFrame<doxid-structseams_1_1exact_1_1_list_frame>`& old, const :ref:`Cloud<doxid-namespaceseams_1_1exact_1ac3260747dd2f6649cc07d67d501d27a2>`& now, double rcutoff, double skin, Listed&& listed);
+
+	void :target:`mul64<doxid-namespaceseams_1_1exact_1aa47a6da0fad0195d9ae7d0d1feebc076>`(std::uint64_t a, std::uint64_t b, std::uint64_t& hi, std::uint64_t& lo);
+	void :target:`unpackFiniteDouble<doxid-namespaceseams_1_1exact_1a7d2a423699f73c2714f39d05f69891ed>`(double x, bool& neg, std::uint64_t& mant, int& exp);
+	int :target:`exactDotSign<doxid-namespaceseams_1_1exact_1a5cd2decaf3a96bcf02994ad1cfc17bb4>`(const double* a, const double* b, std::size_t n);
+	double :target:`fold<doxid-namespaceseams_1_1exact_1ae0b0b47a7b2c2d18e2f568213452b310>`(double x, double L);
+	double :target:`nearZero<doxid-namespaceseams_1_1exact_1a2a02645673df47aae7a4bd717694f852>`(double x, double L);
+	void :target:`takeNearer<doxid-namespaceseams_1_1exact_1a88036c8b1f520bb36fe52b9b14eb47bb>`(:ref:`Expansion<doxid-classseams_1_1exact_1_1_expansion>`& e, double L);
+
+	template <typename Move>
+	bool :target:`bringAlong<doxid-namespaceseams_1_1exact_1a96c272e51c4b72eb58d26346e947556e>`(const :ref:`Expansion<doxid-classseams_1_1exact_1_1_expansion>`& along, double edge, Move&& move);
+
+	bool :target:`bringLayerNear<doxid-namespaceseams_1_1exact_1aca9096ebf138eb783980bc62a0f4666e>`(const :ref:`Lattice<doxid-structseams_1_1exact_1_1_lattice>`& h, :ref:`Expansion<doxid-classseams_1_1exact_1_1_expansion>`(&) e[3]);
+	bool :target:`bringNear<doxid-namespaceseams_1_1exact_1a0c86cd994ecc0150f389b836075020b7>`(const :ref:`Lattice<doxid-structseams_1_1exact_1_1_lattice>`& h, :ref:`Expansion<doxid-classseams_1_1exact_1_1_expansion>`(&) e[3]);
+	bool :target:`farOut<doxid-namespaceseams_1_1exact_1ac5718514361e3cff168d35443ec960ac>`(double peak, const :ref:`Lattice<doxid-structseams_1_1exact_1_1_lattice>`& h);
+	void :target:`bringNear<doxid-namespaceseams_1_1exact_1a3a268b074db694aa84dabf8859a000a7>`(const :ref:`Lattice<doxid-structseams_1_1exact_1_1_lattice>`& h, double* r);
+	double :target:`nearestImage2<doxid-namespaceseams_1_1exact_1a0ba22d48612a01d668441f01e9244c6d>`(const :ref:`Lattice<doxid-structseams_1_1exact_1_1_lattice>`& h, const std::array<double, 3>& raw);
+
+	} // namespace exact

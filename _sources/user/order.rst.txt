@@ -1,0 +1,21 @@
+=======================
+Rings, cages, and order
+=======================
+
+
+Measure hydrogen-bonded networks, primitive rings, cage signatures,
+Steinhardt order, and the geometry of periodic Voronoi cells.
+
+.. toctree::
+   :maxdepth: 1
+
+   tutorials/rings
+   tutorials/hydrogen-bonds
+   tutorials/order-parameters
+   tutorials/voronoi
+   howto/rings
+   howto/cages-trace
+   howto/q4-q6
+   howto/linkcell-carried
+   howto/neighbour-lists
+   howto/cutoff-padding

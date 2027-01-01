@@ -1,0 +1,19 @@
+.. index:: pair: group; Library metadata and errors
+.. _doxid-group__capi__meta:
+
+Library metadata and errors
+===========================
+
+.. toctree::
+	:hidden:
+
+Version, names, error strings, and the thread team.
+
+Related declarations
+~~~~~~~~~~~~~~~~~~~~
+
+.. _doxid-group__capi__meta_1ga53c7d5d16b336c47ed94f5ea9a3f689f:
+
+``seams_handle_error``
+
+Detail string stored on a handle.

@@ -1,0 +1,25 @@
+.. index:: pair: struct; smooth::Workspace::Clause
+.. _doxid-structsmooth_1_1_workspace_1_1_clause:
+
+struct smooth::Workspace::Clause
+================================
+
+.. toctree::
+	:hidden:
+
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	
+	struct Clause {
+		// fields
+	
+		:ref:`Kind<doxid-namespacesmooth_1a61ccfbbac7edc03359acb4378431e47b>` :target:`kind<doxid-structsmooth_1_1_workspace_1_1_clause_1ab80385a930ae4cca47cc32f84fb593a5>`;
+		int :target:`arg<doxid-structsmooth_1_1_workspace_1_1_clause_1a0a1b22806c522c5e4746787a1d2dcf25>`;
+		double :target:`threshold<doxid-structsmooth_1_1_workspace_1_1_clause_1aaf4fd79a4798a8a7a2792a8aadf519c5>`;
+		double :target:`width<doxid-structsmooth_1_1_workspace_1_1_clause_1a1fb8ae2a854699f6270c84ac6685af3f>`;
+		bool :target:`above<doxid-structsmooth_1_1_workspace_1_1_clause_1a477a7fa71eaea72befc942427ba52745>`;
+	};

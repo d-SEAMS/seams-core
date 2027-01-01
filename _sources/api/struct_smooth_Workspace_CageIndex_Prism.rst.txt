@@ -1,0 +1,25 @@
+.. index:: pair: struct; smooth::Workspace::CageIndex::Prism
+.. _doxid-structsmooth_1_1_workspace_1_1_cage_index_1_1_prism:
+
+struct smooth::Workspace::CageIndex::Prism
+==========================================
+
+.. toctree::
+	:hidden:
+
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/smooth_cv.hpp>
+	
+	struct Prism {
+		// fields
+	
+		int :target:`a<doxid-structsmooth_1_1_workspace_1_1_cage_index_1_1_prism_1aa122f5c3d781f22227a320397e702da7>` = 0;
+		int :target:`b<doxid-structsmooth_1_1_workspace_1_1_cage_index_1_1_prism_1a054d0285fa221a46ca531302401580a9>` = 0;
+		int :target:`n<doxid-structsmooth_1_1_workspace_1_1_cage_index_1_1_prism_1a370e86ffc7bdc19d01ffe0f5ae862edf>` = 0;
+		std::array<int, 100> :target:`bond<doxid-structsmooth_1_1_workspace_1_1_cage_index_1_1_prism_1a3474af389d3f041aa4d436495052f68e>` {};
+	};

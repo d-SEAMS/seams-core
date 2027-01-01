@@ -1,0 +1,23 @@
+.. index:: pair: struct; ring::PolygonRingReport
+.. _doxid-structring_1_1_polygon_ring_report:
+
+struct ring::PolygonRingReport
+==============================
+
+.. toctree::
+	:hidden:
+
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/topo_two_dim.hpp>
+	
+	struct PolygonRingReport {
+		// fields
+	
+		std::vector<int> :target:`counts<doxid-structring_1_1_polygon_ring_report_1af606fe9c511ae1d4973303e5990331ff>`;
+		std::vector<double> :target:`coverageXY<doxid-structring_1_1_polygon_ring_report_1aa04bac352ebad7d0746bba35564ecd81>`;
+	};

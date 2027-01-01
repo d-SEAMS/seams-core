@@ -1,0 +1,67 @@
+.. index:: pair: struct; smooth::RationalSwitch
+.. _doxid-structsmooth_1_1_rational_switch:
+
+struct smooth::RationalSwitch
+=============================
+
+.. toctree::
+	:hidden:
+
+Overview
+~~~~~~~~
+
+PLUMED RATIONAL switching function times a C2 taper. :ref:`More...<details-structsmooth_1_1_rational_switch>`
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/smooth_cv.hpp>
+	
+	struct RationalSwitch {
+		// fields
+	
+		double :target:`r0<doxid-structsmooth_1_1_rational_switch_1a0c71788fb2cab1e2896ac357b1a42967>` = 1.0;
+		double :target:`d0<doxid-structsmooth_1_1_rational_switch_1aa4e383ef8cf7c4bf321d904b89e62c8b>` = 0.0;
+		int :target:`n<doxid-structsmooth_1_1_rational_switch_1a3002a21a5cd1271198385d688e69e228>` = 6;
+		int :target:`m<doxid-structsmooth_1_1_rational_switch_1ac6b1ea05e43d1bd463349247771b4324>` = 12;
+		double :target:`dOn<doxid-structsmooth_1_1_rational_switch_1a6af1a7ea9c2dc15d19bad70a09ce3499>` = 0.0;
+		double :target:`dMax<doxid-structsmooth_1_1_rational_switch_1a3f0bc65ad2124868df80762f83e75d37>` = 1.0;
+
+		// methods
+	
+		void :ref:`validate<doxid-structsmooth_1_1_rational_switch_1a65e95df501b65b3b5495ac22c9b724ca>`() const;
+		double :ref:`operator()<doxid-structsmooth_1_1_rational_switch_1acf2faed5216f4a6303ba26439e05554c>`(double r, double& dsdr) const;
+	};
+.. _details-structsmooth_1_1_rational_switch:
+
+Detailed Documentation
+~~~~~~~~~~~~~~~~~~~~~~
+
+PLUMED RATIONAL switching function times a C2 taper.
+
+For x = (r - d0) / r0 the rational part is (1 - x^n) / (1 - x^m), evaluated as the ratio of the geometric sums 1 + x + ... + x^(n-1) and 1 + x + ... + x^(m-1), which has no removable singularity at x = 1, and above x = 1 as y^(m-n) times the same ratio in y = 1 / x. It is 1 for r at or below d0. The taper is 1 below dOn, 0 at and beyond dMax, and 1 - u^3 (10 - 15 u + 6 u^2) with u = (r - dOn) / (dMax - dOn) in between, so the product and its first two derivatives vanish at dMax. Near d0 the rational part is 1 - x^n + O(x^m), so s is C^(n-1) and not C^n at d0 > 0; at d0 = 0 and n = 1, s of the length of v has a cone at v = 0.
+
+Methods
+-------
+
+.. index:: pair: function; validate
+.. _doxid-structsmooth_1_1_rational_switch_1a65e95df501b65b3b5495ac22c9b724ca:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	void validate() const
+
+Throws std::invalid_argument unless r0 > 0, n >= 1, m > n, n and m are at most kMaxSwitchExponent, 0 <= d0 <= dOn < dMax and every value is finite. m == 0 is read as 2n by makeSwitch before this check, and 2n must also be at most kMaxSwitchExponent.
+
+.. index:: pair: function; operator()
+.. _doxid-structsmooth_1_1_rational_switch_1acf2faed5216f4a6303ba26439e05554c:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	double operator()(double r, double& dsdr) const
+
+s(r), finite and not negative; dsdr receives ds/dr, the right derivative at r = d0. No power of x above 1 is formed, so only dsdr can leave double range, when r0 or dMax - dOn is near the smallest doubles.
+

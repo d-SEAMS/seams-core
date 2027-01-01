@@ -1,0 +1,28 @@
+.. index:: pair: struct; seams::cite::CitationEntry
+.. _doxid-structseams_1_1cite_1_1_citation_entry:
+
+struct seams::cite::CitationEntry
+=================================
+
+.. toctree::
+	:hidden:
+
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/citations_registry.hpp>
+	
+	struct CitationEntry {
+		// fields
+	
+		std::string_view :target:`key<doxid-structseams_1_1cite_1_1_citation_entry_1acaa42300cf9f2094f573af0fc4d759a0>`;
+		std::string_view :target:`label<doxid-structseams_1_1cite_1_1_citation_entry_1a407508946283485115ff684d7772fe5f>`;
+		std::string_view :target:`doi<doxid-structseams_1_1cite_1_1_citation_entry_1a82036abad54ba133a35d9f60a5ca9a46>`;
+		std::string_view :target:`citation<doxid-structseams_1_1cite_1_1_citation_entry_1ad026be1f5ca1c687cbef806a6d49782e>`;
+		std::string_view :target:`bibtex<doxid-structseams_1_1cite_1_1_citation_entry_1ac6fade023e9eb23ba44aad4f0224600e>`;
+		bool :target:`own<doxid-structseams_1_1cite_1_1_citation_entry_1ad700b9ac5ba4b773815dd6d3fe87ff89>`;
+		bool :target:`always<doxid-structseams_1_1cite_1_1_citation_entry_1ae379b357fcb98eda28a8becd45025aaf>`;
+	};

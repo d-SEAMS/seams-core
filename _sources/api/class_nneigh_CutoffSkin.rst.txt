@@ -1,0 +1,57 @@
+.. index:: pair: class; nneigh::CutoffSkin
+.. _doxid-classnneigh_1_1_cutoff_skin:
+
+class nneigh::CutoffSkin
+========================
+
+.. toctree::
+	:hidden:
+
+Overview
+~~~~~~~~
+
+In-situ cutoff list. :ref:`More...<details-classnneigh_1_1_cutoff_skin>`
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/neighbours.hpp>
+	
+	class CutoffSkin {
+	public:
+		// construction
+	
+		:target:`CutoffSkin<doxid-classnneigh_1_1_cutoff_skin_1aeea98d90f7f3fcf17c82d23530a7fc8e>`(double cutoff, double skin);
+
+		// methods
+	
+		bool :ref:`update<doxid-classnneigh_1_1_cutoff_skin_1afb2d6ad5afad66636670061b01915fee>`(const :ref:`molSys::PointCloud<doxid-structmol_sys_1_1_point_cloud>`<:ref:`molSys::Point<doxid-structmol_sys_1_1_point>`<double>, double>& yCloud, const std::vector<int>* subset = nullptr, bool half = false);
+		bool :target:`lastReused<doxid-classnneigh_1_1_cutoff_skin_1a7b1473327d3872ef9cb1850faf21a16b>`() const;
+		const std::vector<int>& :target:`offsets<doxid-classnneigh_1_1_cutoff_skin_1a646bd46bc143ad26f92fd6bddf638cd4>`() const;
+		const std::vector<int>& :target:`cols<doxid-classnneigh_1_1_cutoff_skin_1a3944f1934058db7a427622d531e616e8>`() const;
+	};
+.. _details-classnneigh_1_1_cutoff_skin:
+
+Detailed Documentation
+~~~~~~~~~~~~~~~~~~~~~~
+
+In-situ cutoff list.
+
+Candidates are built at ``cutoff + skin`` and reused while no pair from outside that shell can have come within ``cutoff``. In a fixed cell every atom may move by less than ``skin/2``. A change of the cell carries the atoms with it, and its strain takes a share of the skin. Other atoms in ``subset`` or another ``half`` also rebuild. The filtered list matches a fresh build at ``cutoff``. A negative skin counts as none.
+
+Methods
+-------
+
+.. index:: pair: function; update
+.. _doxid-classnneigh_1_1_cutoff_skin_1afb2d6ad5afad66636670061b01915fee:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	bool update(const :ref:`molSys::PointCloud<doxid-structmol_sys_1_1_point_cloud>`<:ref:`molSys::Point<doxid-structmol_sys_1_1_point>`<double>, double>& yCloud, const std::vector<int>* subset = nullptr, bool half = false)
+
+False when the cutoff is not positive, and when orthoFullCsr cannot build the list out to ``cutoff + skin``.
+
+That list can have too many pairs when the one out to ``cutoff`` has not. The list is empty after that and after an exception.
+

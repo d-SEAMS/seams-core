@@ -1,0 +1,58 @@
+.. index:: pair: class; chill::FaceVertices
+.. _doxid-classchill_1_1_face_vertices:
+
+class chill::FaceVertices
+=========================
+
+.. toctree::
+	:hidden:
+
+Overview
+~~~~~~~~
+
+Outward vertices of one face. :ref:`More...<details-classchill_1_1_face_vertices>`
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/voronoi_qlm.hpp>
+	
+	class FaceVertices {
+	public:
+		// fields
+	
+		static std::size_t :target:`inlineCap<doxid-classchill_1_1_face_vertices_1a9f46bb0aa7615c21e49c7abcba43a2aa>` = 12;
+
+		// construction
+	
+		:target:`FaceVertices<doxid-classchill_1_1_face_vertices_1a095b1d01f49544dfc140e885bd9940ca>`();
+		:target:`FaceVertices<doxid-classchill_1_1_face_vertices_1ac3ad05367f389c16eff1c77989ae4ba0>`(const FaceVertices&);
+		:target:`FaceVertices<doxid-classchill_1_1_face_vertices_1ac33736b21f3abf3f299869d62b230cd6>`(FaceVertices&& other);
+
+		// methods
+	
+		:ref:`FaceVertices<doxid-classchill_1_1_face_vertices_1a095b1d01f49544dfc140e885bd9940ca>`& :target:`operator=<doxid-classchill_1_1_face_vertices_1a77321d036b81d5432a19bc9e815005ab>`(const :ref:`FaceVertices<doxid-classchill_1_1_face_vertices_1a095b1d01f49544dfc140e885bd9940ca>`&);
+		:ref:`FaceVertices<doxid-classchill_1_1_face_vertices_1a095b1d01f49544dfc140e885bd9940ca>`& :target:`operator=<doxid-classchill_1_1_face_vertices_1a431eeb55987b607ed884e03bf68335f0>`(:ref:`FaceVertices<doxid-classchill_1_1_face_vertices_1a095b1d01f49544dfc140e885bd9940ca>`&& other);
+		void :target:`clear<doxid-classchill_1_1_face_vertices_1a74f203dcfca76bdc271973507d24f302>`();
+		void :target:`push_back<doxid-classchill_1_1_face_vertices_1a0c1c974488347c6d6bbbd9c0664ed623>`(const std::array<double, 3>& point);
+	
+		template <typename It>
+		void :target:`assign<doxid-classchill_1_1_face_vertices_1abbd3798f070d783a45346f08a981e12b>`(It first, It last);
+	
+		std::size_t :target:`size<doxid-classchill_1_1_face_vertices_1ab55fc02c231d2b3ec8704e7d35025d18>`() const;
+		bool :target:`empty<doxid-classchill_1_1_face_vertices_1a780b0d7683405f6f6bed6a73fa1b35a1>`() const;
+		const std::array<double, 3>& :target:`operator[]<doxid-classchill_1_1_face_vertices_1a7e5c552e4f8824fd58a9083569c513f0>`(std::size_t index) const;
+		const std::array<double, 3>& :target:`back<doxid-classchill_1_1_face_vertices_1a858ed6775b10076823096b30c9305173>`() const;
+		const std::array<double, 3>* :target:`begin<doxid-classchill_1_1_face_vertices_1afd011ba7a0d570ae1c570630e8c24b2e>`() const;
+		const std::array<double, 3>* :target:`end<doxid-classchill_1_1_face_vertices_1a8e87cd954d85e77d625f9b194f1cf6fd>`() const;
+	};
+.. _details-classchill_1_1_face_vertices:
+
+Detailed Documentation
+~~~~~~~~~~~~~~~~~~~~~~
+
+Outward vertices of one face.
+
+The first twelve live in the face; a larger face keeps the rest on the heap.
+

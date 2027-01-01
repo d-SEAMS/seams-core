@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="172" height="36" viewBox="0 0 172 36" role="img" aria-labelledby="badge-title">
+  <title id="badge-title">Cite with OokCite</title>
+  <rect x=".6" y=".6" width="170.8" height="34.8" rx="17.4" fill="#442519" stroke="#ffc78a" stroke-width="1.2"/>
+  <g fill="#fb974d" stroke="#442519" stroke-linejoin="round">
+    <circle cx="13" cy="15" r="4.5"/><circle cx="33" cy="15" r="4.5"/>
+    <path d="M12 17C9 9 18 5 23 5l-1-2q5 0 7 4c7 3 7 11 2 15H15Z"/>
+    <path d="M14 15c0-6 6-7 9-4 4-3 9-1 9 4s-4 8-9 8-9-3-9-8Z" fill="#ffdcaa"/>
+    <path fill="#fff6d9" d="M23 23q-6-4-13-3l1 8q6-1 12 3 6-4 12-3l1-8q-8-1-13 3Zm0 0v8"/>
+  </g>
+  <g fill="#442519"><circle cx="19" cy="14" r="1.3"/><circle cx="27" cy="14" r="1.3"/></g>
+  <path d="M20 17q3 3 6 0" stroke="#442519" stroke-width="1.4" fill="none" stroke-linecap="round"/>
+  <text x="46" y="23" textLength="111" lengthAdjust="spacingAndGlyphs" font-family="system-ui, sans-serif" font-size="13" fill="#fffdf3">Cite with <tspan font-weight="700" fill="#ffd069">OokCite</tspan></text>
+</svg>

@@ -1,0 +1,34 @@
+.. index:: pair: struct; seams::harmonics::Arithmetic
+.. _doxid-structseams_1_1harmonics_1_1_arithmetic:
+
+struct seams::harmonics::Arithmetic
+===================================
+
+.. toctree::
+	:hidden:
+
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/harmonic_arithmetic.hpp>
+	
+	struct Arithmetic {
+		// fields
+	
+		const :ref:`product::Mode<doxid-namespaceseams_1_1product_1aa8c61433638a1bffc43597870d7e6b69>` :target:`mode<doxid-structseams_1_1harmonics_1_1_arithmetic_1aa7dce757fa0e7eff048413b17d8e2985>` = :ref:`product::mode<doxid-namespaceseams_1_1product_1a4f480de28c1ceac46c4297f4f6766650>`();
+		const :ref:`product::Reduction<doxid-namespaceseams_1_1product_1a41d6db9da7369504f08bf87d37ab354d>` :target:`sum<doxid-structseams_1_1harmonics_1_1_arithmetic_1aba60dc834f046f5128467c0f8b819f51>` = :ref:`product::reduction<doxid-namespaceseams_1_1product_1a7bd291c2c3f15b242c1406a3cf5fcc3c>`();
+
+		// methods
+	
+		bool :target:`plain<doxid-structseams_1_1harmonics_1_1_arithmetic_1a4590b7d2de6f5d112bdd96239ec1b639>`() const;
+		double :target:`power<doxid-structseams_1_1harmonics_1_1_arithmetic_1a11f9ae0ccf9415083fb9c5a58ee453fd>`(const double* row, int width) const;
+		double :target:`complexPower<doxid-structseams_1_1harmonics_1_1_arithmetic_1af58d158e390734418263da9440541f6a>`(const double* row, int width) const;
+	
+		template <int Capacity = std::numeric_limits<int>::max(), class Row>
+		void :target:`mean<doxid-structseams_1_1harmonics_1_1_arithmetic_1af04a1fad10a190b99bd7390c9d453d99>`(double* dst, int width, int count, Row row) const;
+	
+		void :target:`neighbourMean<doxid-structseams_1_1harmonics_1_1_arithmetic_1a51470fa9faad04562097397699fbbac2>`(double* dst, int width, const double* qlm, int i, const int* cols, int begin, int end) const;
+	};

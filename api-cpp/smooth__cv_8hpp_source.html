@@ -1,0 +1,654 @@
+<!-- Copyright 2020–2026 Rohit Goswami <rog32@hi.is>
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+     http://www.apache.org/licenses/LICENSE-2.0
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License. -->
+<!-- HTML header for doxygen >= 1.17 (tested with 1.17.0 and 1.18.0) -->
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="generator" content="Doxygen 1.18.0"/>
+<title>seams-core: src/include/internal/smooth_cv.hpp Source File</title>
+<link href="tabs.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="dynsections.js"></script>
+<script type="text/javascript" src="codefolding.js"></script>
+<link href="navtree.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="navtreedata.js"></script>
+<script type="text/javascript" src="navtree.js"></script>
+<script type="text/javascript" src="cookie.js"></script>
+<link href="search/search.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript" src="search/searchdata.js"></script>
+<script type="text/javascript" src="search/search.js"></script>
+<script type="text/javascript" src="darkmode_toggle.js"></script>
+<!-- Antics analytics -->
+<script defer src="https://antics-api.turtletech.us/antics.js" data-token="6d5b9864e87d42bebc7049859f9515d0" data-errors="true"></script>
+<script defer src="https://snapper.turtletech.us/sembr.js" data-sembr-engine="wasm"></script>
+<style>
+  html:not([data-sembr]) .sembr-toggle { display: none; }
+  .api-reader {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: .5rem 1rem;
+    padding: 1rem;
+  }
+  .api-reader img { max-width: 100%; height: auto; }
+  .api-reader .sembr-toggle { min-height: 44px; max-width: 100%; }
+</style>
+<script>window.antics=window.antics||{event:function(){}};document.addEventListener("click",function(e){var a=e.target.closest("a");if(a&&a.hostname!==location.hostname)antics.event("Outbound Link",{url:a.href});});</script>
+<!-- doxyYoda owns presentation; stock doxygen.css is not linked (theme SCSS covers Doxygen classes). -->
+<link href="doxyYoda.min.css" rel="stylesheet" type="text/css"/>
+<script type="text/javascript">
+/* doxyYoda theme boot: apply stored or OS preference before first paint */
+(function () {
+  try {
+    var stored = localStorage.getItem("doxyYoda-theme");
+    var root = document.documentElement;
+    if (stored === "dark") {
+      root.classList.add("dark");
+      root.classList.add("dark-mode");
+    } else if (stored === "light") {
+      root.classList.add("light");
+    } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+      root.classList.add("dark");
+      root.classList.add("dark-mode");
+    }
+  } catch (e) { /* private mode */ }
+})();
+</script>
+<meta name="description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<link rel="canonical" href="https://docs.dseams.info/api-cpp/smooth__cv_8hpp_source">
+<meta property="og:title" content="seams-core: src/include/internal/smooth_cv.hpp Source File">
+<meta property="og:description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<meta property="og:image" content="https://dseams.info/images/og-card.png">
+<meta property="og:url" content="https://docs.dseams.info/api-cpp/smooth__cv_8hpp_source">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="seams-core: src/include/internal/smooth_cv.hpp Source File">
+<meta name="twitter:description" content="Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.">
+<meta name="twitter:image" content="https://dseams.info/images/og-card.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","@id":"https://docs.dseams.info/#application","name":"d-SEAMS","description":"Documentation for d-SEAMS, a molecular simulation trajectory analysis engine for ice, clathrates, rings, cages, and structural order.","applicationCategory":"ScientificApplication","operatingSystem":"Linux, macOS","url":"https://docs.dseams.info/","softwareVersion":"2.20.4","license":"https://spdx.org/licenses/GPL-3.0-or-later.html","citation":"https://doi.org/10.1021/acs.jcim.0c00031"},{"@type":"SoftwareSourceCode","@id":"https://github.com/d-SEAMS/seams-core#source","name":"seams-core","codeRepository":"https://github.com/d-SEAMS/seams-core","programmingLanguage":["C++","C","Python"],"license":"https://spdx.org/licenses/GPL-3.0-or-later.html","citation":"https://doi.org/10.1021/acs.jcim.0c00031"}]}</script>
+</head>
+<body>
+<div class="grid-contents">
+<div id="top"><!-- do not remove this div, it is closed by doxygen! -->
+<nav class="title_area" aria-label="Project">
+<div class="title_area__start"></div>
+<div class="title_area__center">
+<span class="project_info">seams-core v2.20.4</span>
+<span class="project_brief">libyodaLib, the C++ engine of d-SEAMS</span>
+</div>
+<div class="title_area__end">
+<button type="button" class="dark-mode-toggle" id="darkModeToggle" title="Toggle dark mode" aria-label="Toggle dark mode" aria-pressed="false">&#9790;</button>
+</div>
+</nav>
+<!-- end header part -->
+<script type="text/javascript">
+/* doxyYoda interactive: foldable fragments, copy buttons, dark-mode toggle */
+document.addEventListener("DOMContentLoaded", function () {
+  function prefersDark() {
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+  function isDarkMode() {
+    var root = document.documentElement;
+    if (root.classList.contains("dark") || root.classList.contains("dark-mode")) return true;
+    if (root.classList.contains("light")) return false;
+    return prefersDark();
+  }
+  // Optional folding: wrap .fragment in open <details class="code-details">.
+  // Skip fragments already inside details and native Doxygen .foldopen listings.
+  document.querySelectorAll(".fragment").forEach(function (frag) {
+    if (frag.closest("details.code-details")) return;
+    if (frag.querySelector(".foldopen")) return;
+    var details = document.createElement("details");
+    details.className = "code-details";
+    details.open = true;
+    var summary = document.createElement("summary");
+    summary.textContent = "Code";
+    frag.parentNode.insertBefore(details, frag);
+    details.appendChild(summary);
+    details.appendChild(frag);
+  });
+  // Copy-to-clipboard on div.fragment (themed .copy-btn only)
+  document.querySelectorAll("div.fragment").forEach(function (frag) {
+    if (frag.querySelector(".copy-btn")) return;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "copy-btn";
+    btn.textContent = "Copy";
+    btn.setAttribute("aria-label", "Copy code");
+    btn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      var clone = frag.cloneNode(true);
+      var extra = clone.querySelector(".copy-btn");
+      if (extra) extra.remove();
+      var lines = clone.querySelectorAll(".line");
+      var text = lines.length
+        ? Array.prototype.map.call(lines, function (l) { return l.textContent; }).join("\n")
+        : clone.textContent;
+      var done = function () {
+        btn.textContent = "Copied!";
+        setTimeout(function () { btn.textContent = "Copy"; }, 2000);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(function () {
+          /* ignore */
+        });
+      }
+    });
+    frag.appendChild(btn);
+  });
+  // Dark mode toggle
+  var toggle = document.getElementById("darkModeToggle");
+  if (toggle) {
+    function updateIcon() {
+      var dark = isDarkMode();
+      toggle.innerHTML = dark ? "&#9788;" : "&#9790;";
+      toggle.setAttribute("aria-pressed", dark ? "true" : "false");
+    }
+    updateIcon();
+    toggle.addEventListener("click", function () {
+      var root = document.documentElement;
+      var nextDark = !isDarkMode();
+      root.classList.toggle("dark", nextDark);
+      root.classList.toggle("dark-mode", nextDark);
+      root.classList.toggle("light", !nextDark);
+      try {
+        localStorage.setItem("doxyYoda-theme", nextDark ? "dark" : "light");
+      } catch (e) { /* private mode */ }
+      updateIcon();
+    });
+  }
+});
+</script>
+<!-- Generated by Doxygen 1.18.0 -->
+<script type="text/javascript">
+let searchBox = new SearchBox("searchBox", "search/",'.html');
+</script>
+<script type="text/javascript">
+document.addEventListener('DOMContentLoaded', codefold.init);
+</script>
+<script type="application/json" id="doxygen-config">
+{
+  "relPath": "",
+  "generateTreeView": true,
+  "searchEngine": true,
+  "serverBasedSearch": false,
+  "disableIndex": false,
+  "dynamicMenus": true,
+  "fullSidebar": false
+}
+</script>
+<script type="text/javascript" src="menudata.js"></script>
+<script type="text/javascript" src="menu.js"></script>
+<div id="main-nav-mobile">
+<div class="sm sm-dox"><input id="main-menu-state" type="checkbox"/>
+<label class="main-menu-btn" for="main-menu-state">
+<span class="main-menu-btn-icon"></span> Toggle main menu visibility</label>
+<span id="searchBoxPos1"></span>
+</div>
+</div><!-- main-nav-mobile -->
+<div id="main-nav">
+  <ul class="sm sm-dox" id="main-menu">
+    <li id="searchBoxPos2">
+        <div id="MSearchBox" class="MSearchBoxInactive">
+        <span class="left">
+          <span id="MSearchSelect" class="search-icon"><span class="search-icon-dropdown"></span></span>
+          <input type="text" id="MSearchField" value="" placeholder="Search" accesskey="S"/>
+          </span><span class="right">
+            <a id="MSearchClose" href="javascript:searchBox.CloseResultsWindow()"><div id="MSearchCloseImg" class="close-icon"></div></a>
+          </span>
+        </div>
+    </li>
+  </ul>
+</div><!-- main-nav -->
+</div><!-- top -->
+<div id="side-nav" class="ui-resizable side-nav-resizable">
+  <div id="nav-tree">
+    <div id="nav-tree-contents">
+      <div id="nav-sync" class="sync"></div>
+    </div>
+  </div>
+  <div id="splitbar" class="ui-resizable-handle">
+  </div>
+</div>
+<script type="text/javascript">
+document.addEventListener('DOMContentLoaded',() => { initNavTree('smooth__cv_8hpp_source.html','',''); });
+</script>
+<div id="container">
+<div id="doc-content">
+<!-- window showing the filter options -->
+<div id="MSearchSelectWindow">
+</div>
+
+<!-- iframe showing the search results (closed by default) -->
+<div id="MSearchResultsWindow">
+<div id="MSearchResults">
+<div class="SRPage">
+<div id="SRIndex">
+<div id="SRResults"></div>
+<div class="SRStatus" id="Loading">Loading...</div>
+<div class="SRStatus" id="Searching">Searching...</div>
+<div class="SRStatus" id="NoMatches">No Matches</div>
+</div>
+</div>
+</div>
+</div>
+
+<div class="header">
+  <div class="headertitle"><div class="title">smooth_cv.hpp</div></div>
+</div><!--header-->
+<div class="contents">
+<a href="smooth__cv_8hpp.html">Go to the documentation of this file.</a><div class="fragment"><div class="line"><a id="l00001" name="l00001"></a><span class="lineno">    1</span><span class="comment">//-----------------------------------------------------------------------------------</span></div>
+<div class="line"><a id="l00002" name="l00002"></a><span class="lineno">    2</span><span class="comment">// d-SEAMS - Deferred Structural Elucidation Analysis for Molecular Simulations</span></div>
+<div class="line"><a id="l00003" name="l00003"></a><span class="lineno">    3</span><span class="comment">//</span></div>
+<div class="line"><a id="l00004" name="l00004"></a><span class="lineno">    4</span><span class="comment">// Copyright (c) d-SEAMS developers</span></div>
+<div class="line"><a id="l00005" name="l00005"></a><span class="lineno">    5</span><span class="comment">// SPDX-License-Identifier: MIT</span></div>
+<div class="line"><a id="l00006" name="l00006"></a><span class="lineno">    6</span><span class="comment">//</span></div>
+<div class="line"><a id="l00007" name="l00007"></a><span class="lineno">    7</span><span class="comment">// This program is free software: you can redistribute it and/or modify</span></div>
+<div class="line"><a id="l00008" name="l00008"></a><span class="lineno">    8</span><span class="comment">// it under the terms of the MIT License as published by</span></div>
+<div class="line"><a id="l00009" name="l00009"></a><span class="lineno">    9</span><span class="comment">// the Open Source Initiative.</span></div>
+<div class="line"><a id="l00010" name="l00010"></a><span class="lineno">   10</span><span class="comment">//</span></div>
+<div class="line"><a id="l00011" name="l00011"></a><span class="lineno">   11</span><span class="comment">// A copy of the MIT License is included in the LICENSE file of this repository.</span></div>
+<div class="line"><a id="l00012" name="l00012"></a><span class="lineno">   12</span><span class="comment">// You should have received a copy of the MIT License along with this program.</span></div>
+<div class="line"><a id="l00013" name="l00013"></a><span class="lineno">   13</span><span class="comment">// If not, see &lt;https://opensource.org/licenses/MIT&gt;.</span></div>
+<div class="line"><a id="l00014" name="l00014"></a><span class="lineno">   14</span><span class="comment">//-----------------------------------------------------------------------------------</span></div>
+<div class="line"><a id="l00015" name="l00015"></a><span class="lineno">   15</span> </div>
+<div class="line"><a id="l00016" name="l00016"></a><span class="lineno">   16</span><span class="preprocessor">#ifndef SEAMS_SMOOTH_CV_H_</span></div>
+<div class="line"><a id="l00017" name="l00017"></a><span class="lineno">   17</span><span class="preprocessor">#define SEAMS_SMOOTH_CV_H_</span></div>
+<div class="line"><a id="l00018" name="l00018"></a><span class="lineno">   18</span> </div>
+<div class="line"><a id="l00019" name="l00019"></a><span class="lineno">   19</span><span class="preprocessor">#include &lt;array&gt;</span></div>
+<div class="line"><a id="l00020" name="l00020"></a><span class="lineno">   20</span><span class="preprocessor">#include &lt;cstddef&gt;</span></div>
+<div class="line"><a id="l00021" name="l00021"></a><span class="lineno">   21</span><span class="preprocessor">#include &lt;cstdint&gt;</span></div>
+<div class="line"><a id="l00022" name="l00022"></a><span class="lineno">   22</span><span class="preprocessor">#include &lt;string&gt;</span></div>
+<div class="line"><a id="l00023" name="l00023"></a><span class="lineno">   23</span><span class="preprocessor">#include &lt;vector&gt;</span></div>
+<div class="line"><a id="l00024" name="l00024"></a><span class="lineno">   24</span> </div>
+<div class="line"><a id="l00025" name="l00025"></a><span class="lineno">   25</span><span class="preprocessor">#include &lt;<a class="code" href="mol__sys_8hpp.html">mol_sys.hpp</a>&gt;</span></div>
+<div class="line"><a id="l00026" name="l00026"></a><span class="lineno">   26</span></div>
+<div class="line"><a id="l00030" name="l00030"></a><span class="lineno">   30</span></div>
+<div class="line"><a id="l00035" name="l00035"></a><span class="lineno">   35</span></div>
+<div class="foldopen" id="foldopen00098" data-start="{" data-end="}">
+<div class="line"><a id="l00098" name="l00098"></a><span class="lineno"><a class="line" href="namespacesmooth.html">   98</a></span><span class="keyword">namespace </span><a class="code hl_namespace" href="namespacesmooth.html">smooth</a> {</div>
+<div class="line"><a id="l00099" name="l00099"></a><span class="lineno">   99</span> </div>
+<div class="line"><a id="l00100" name="l00100"></a><span class="lineno"><a class="line" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">  100</a></span><span class="keyword">using </span><a class="code hl_typedef" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">Cloud</a> = <a class="code hl_struct" href="structmolSys_1_1PointCloud.html">molSys::PointCloud&lt;molSys::Point&lt;double&gt;</a>, <span class="keywordtype">double</span>&gt;;</div>
+<div class="line"><a id="l00101" name="l00101"></a><span class="lineno">  101</span></div>
+<div class="line"><a id="l00105" name="l00105"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a1c82f7d6a4fef456ba9fe294dd7af0c0">  105</a></span><span class="keyword">inline</span> <span class="keyword">constexpr</span> <span class="keywordtype">int</span> <a class="code hl_variable" href="namespacesmooth.html#a1c82f7d6a4fef456ba9fe294dd7af0c0">kMaxSwitchExponent</a> = 4096;</div>
+<div class="line"><a id="l00106" name="l00106"></a><span class="lineno">  106</span></div>
+<div class="line"><a id="l00109" name="l00109"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a5bf0d55ff939658be97edb1d5040c7b4">  109</a></span><span class="keyword">inline</span> <span class="keyword">constexpr</span> <span class="keywordtype">double</span> <a class="code hl_variable" href="namespacesmooth.html#a5bf0d55ff939658be97edb1d5040c7b4">kFlatEigenRatio</a> = 1e-10;</div>
+<div class="line"><a id="l00110" name="l00110"></a><span class="lineno">  110</span></div>
+<div class="foldopen" id="foldopen00123" data-start="{" data-end="};">
+<div class="line"><a id="l00123" name="l00123"></a><span class="lineno"><a class="line" href="structsmooth_1_1RationalSwitch.html">  123</a></span><span class="keyword">struct </span><a class="code hl_struct" href="structsmooth_1_1RationalSwitch.html">RationalSwitch</a> {</div>
+<div class="line"><a id="l00124" name="l00124"></a><span class="lineno"><a class="line" href="structsmooth_1_1RationalSwitch.html#a0c71788fb2cab1e2896ac357b1a42967">  124</a></span>  <span class="keywordtype">double</span> <a class="code hl_variable" href="structsmooth_1_1RationalSwitch.html#a0c71788fb2cab1e2896ac357b1a42967">r0</a> = 1.0;</div>
+<div class="line"><a id="l00125" name="l00125"></a><span class="lineno"><a class="line" href="structsmooth_1_1RationalSwitch.html#aa4e383ef8cf7c4bf321d904b89e62c8b">  125</a></span>  <span class="keywordtype">double</span> <a class="code hl_variable" href="structsmooth_1_1RationalSwitch.html#aa4e383ef8cf7c4bf321d904b89e62c8b">d0</a> = 0.0;</div>
+<div class="line"><a id="l00126" name="l00126"></a><span class="lineno"><a class="line" href="structsmooth_1_1RationalSwitch.html#a3002a21a5cd1271198385d688e69e228">  126</a></span>  <span class="keywordtype">int</span> <a class="code hl_variable" href="structsmooth_1_1RationalSwitch.html#a3002a21a5cd1271198385d688e69e228">n</a> = 6;</div>
+<div class="line"><a id="l00127" name="l00127"></a><span class="lineno"><a class="line" href="structsmooth_1_1RationalSwitch.html#ac6b1ea05e43d1bd463349247771b4324">  127</a></span>  <span class="keywordtype">int</span> <a class="code hl_variable" href="structsmooth_1_1RationalSwitch.html#ac6b1ea05e43d1bd463349247771b4324">m</a> = 12;</div>
+<div class="line"><a id="l00128" name="l00128"></a><span class="lineno"><a class="line" href="structsmooth_1_1RationalSwitch.html#a6af1a7ea9c2dc15d19bad70a09ce3499">  128</a></span>  <span class="keywordtype">double</span> <a class="code hl_variable" href="structsmooth_1_1RationalSwitch.html#a6af1a7ea9c2dc15d19bad70a09ce3499">dOn</a> = 0.0;</div>
+<div class="line"><a id="l00129" name="l00129"></a><span class="lineno"><a class="line" href="structsmooth_1_1RationalSwitch.html#a3f0bc65ad2124868df80762f83e75d37">  129</a></span>  <span class="keywordtype">double</span> <a class="code hl_variable" href="structsmooth_1_1RationalSwitch.html#a3f0bc65ad2124868df80762f83e75d37">dMax</a> = 1.0;</div>
+<div class="line"><a id="l00130" name="l00130"></a><span class="lineno">  130</span></div>
+<div class="line"><a id="l00135" name="l00135"></a><span class="lineno"><a class="line" href="structsmooth_1_1RationalSwitch.html#a65e95df501b65b3b5495ac22c9b724ca">  135</a></span>  <span class="keywordtype">void</span> <a class="code hl_function" href="structsmooth_1_1RationalSwitch.html#a65e95df501b65b3b5495ac22c9b724ca">validate</a>() <span class="keyword">const</span>;</div>
+<div class="line"><a id="l00136" name="l00136"></a><span class="lineno">  136</span></div>
+<div class="line"><a id="l00140" name="l00140"></a><span class="lineno"><a class="line" href="structsmooth_1_1RationalSwitch.html#acf2faed5216f4a6303ba26439e05554c">  140</a></span>  <span class="keywordtype">double</span> <a class="code hl_function" href="structsmooth_1_1RationalSwitch.html#acf2faed5216f4a6303ba26439e05554c">operator()</a>(<span class="keywordtype">double</span> r, <span class="keywordtype">double</span> &amp;dsdr) <span class="keyword">const</span>;</div>
+<div class="line"><a id="l00141" name="l00141"></a><span class="lineno">  141</span>};</div>
+</div>
+<div class="line"><a id="l00142" name="l00142"></a><span class="lineno">  142</span></div>
+<div class="line"><a id="l00145" name="l00145"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a1ba5000ad3805173a6ed6b844223603f">  145</a></span><a class="code hl_struct" href="structsmooth_1_1RationalSwitch.html">RationalSwitch</a> <a class="code hl_function" href="namespacesmooth.html#a1ba5000ad3805173a6ed6b844223603f">makeSwitch</a>(<span class="keywordtype">double</span> r0, <span class="keywordtype">double</span> d0, <span class="keywordtype">int</span> n, <span class="keywordtype">int</span> m, <span class="keywordtype">double</span> dOn,</div>
+<div class="line"><a id="l00146" name="l00146"></a><span class="lineno">  146</span>                          <span class="keywordtype">double</span> dMax);</div>
+<div class="line"><a id="l00147" name="l00147"></a><span class="lineno">  147</span></div>
+<div class="foldopen" id="foldopen00158" data-start="{" data-end="};">
+<div class="line"><a id="l00158" name="l00158"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html">  158</a></span><span class="keyword">struct </span><a class="code hl_struct" href="structsmooth_1_1Topology.html">Topology</a> {</div>
+<div class="line"><a id="l00159" name="l00159"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a68039967c230f42c30e77413eb569833">  159</a></span>  <span class="keywordtype">int</span> <a class="code hl_variable" href="structsmooth_1_1Topology.html#a68039967c230f42c30e77413eb569833">nAtoms</a> = 0;</div>
+<div class="line"><a id="l00160" name="l00160"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a27787b5e4ed4f0ac0ace6456abb6f073">  160</a></span>  <span class="keywordtype">int</span> <a class="code hl_variable" href="structsmooth_1_1Topology.html#a27787b5e4ed4f0ac0ace6456abb6f073">maxRing</a> = 0;</div>
+<div class="line"><a id="l00161" name="l00161"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#ac25d72101ef9d2db3119d53a5cbe542a">  161</a></span>  std::vector&lt;std::array&lt;int, 2&gt;&gt; <a class="code hl_variable" href="structsmooth_1_1Topology.html#ac25d72101ef9d2db3119d53a5cbe542a">edges</a>;</div>
+<div class="line"><a id="l00162" name="l00162"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a63151d147cff97afdd4c5e9e8f944090">  162</a></span>  std::vector&lt;int&gt; <a class="code hl_variable" href="structsmooth_1_1Topology.html#a63151d147cff97afdd4c5e9e8f944090">adjOff</a>;</div>
+<div class="line"><a id="l00163" name="l00163"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a4c7042700d09cac5bc0b92e01e67e515">  163</a></span>  std::vector&lt;int&gt; <a class="code hl_variable" href="structsmooth_1_1Topology.html#a4c7042700d09cac5bc0b92e01e67e515">adjAtom</a>;</div>
+<div class="line"><a id="l00164" name="l00164"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a39449e18831f8f2c1b49d65d8719cb1c">  164</a></span>  std::vector&lt;int&gt; <a class="code hl_variable" href="structsmooth_1_1Topology.html#a39449e18831f8f2c1b49d65d8719cb1c">adjEdge</a>;</div>
+<div class="line"><a id="l00165" name="l00165"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a2d7f6c90ef35b44aa4411105e23be40f">  165</a></span>  std::vector&lt;int&gt; <a class="code hl_variable" href="structsmooth_1_1Topology.html#a2d7f6c90ef35b44aa4411105e23be40f">ringOff</a>{0};</div>
+<div class="line"><a id="l00166" name="l00166"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#ae2e0f91b396ffd5668a97065eec03758">  166</a></span>  std::vector&lt;int&gt; <a class="code hl_variable" href="structsmooth_1_1Topology.html#ae2e0f91b396ffd5668a97065eec03758">ringAtoms</a>;</div>
+<div class="line"><a id="l00167" name="l00167"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a0b24c4ce230fb44e8fdd9add3f3f2101">  167</a></span>  std::vector&lt;int&gt; <a class="code hl_variable" href="structsmooth_1_1Topology.html#a0b24c4ce230fb44e8fdd9add3f3f2101">ringEdges</a>;</div>
+<div class="line"><a id="l00168" name="l00168"></a><span class="lineno">  168</span></div>
+<div class="foldopen" id="foldopen00172" data-start="{" data-end="};">
+<div class="line"><a id="l00172" name="l00172"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology_1_1HexPair.html">  172</a></span>  <span class="keyword">struct </span><a class="code hl_struct" href="structsmooth_1_1Topology_1_1HexPair.html">HexPair</a> {</div>
+<div class="line"><a id="l00173" name="l00173"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology_1_1HexPair.html#a38b6833f12f1b85133673ee834f82e52">  173</a></span>    <span class="keywordtype">int</span> <a class="code hl_variable" href="structsmooth_1_1Topology_1_1HexPair.html#a38b6833f12f1b85133673ee834f82e52">a</a> = 0;</div>
+<div class="line"><a id="l00174" name="l00174"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology_1_1HexPair.html#a75dba027f35d957b48743e3bc2577b8d">  174</a></span>    <span class="keywordtype">int</span> <a class="code hl_variable" href="structsmooth_1_1Topology_1_1HexPair.html#a75dba027f35d957b48743e3bc2577b8d">b</a> = 0;</div>
+<div class="line"><a id="l00175" name="l00175"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology_1_1HexPair.html#ab19732f28275e9ffffe219cc11d3df6d">  175</a></span>    std::array&lt;int, 36&gt; <a class="code hl_namespace" href="namespacebond.html">bond</a>{};</div>
+<div class="line"><a id="l00176" name="l00176"></a><span class="lineno">  176</span>  };</div>
+</div>
+<div class="line"><a id="l00177" name="l00177"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a707376477754f576a7a6d882f5c234de">  177</a></span>  std::vector&lt;HexPair&gt; <a class="code hl_variable" href="structsmooth_1_1Topology.html#a707376477754f576a7a6d882f5c234de">hexPairs</a>;</div>
+<div class="line"><a id="l00178" name="l00178"></a><span class="lineno">  178</span></div>
+<div class="line"><a id="l00182" name="l00182"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a793109b5177d6489a50773c8c6c6da23">  182</a></span>  <span class="keywordtype">bool</span> <a class="code hl_variable" href="structsmooth_1_1Topology.html#a793109b5177d6489a50773c8c6c6da23">summed</a> = <span class="keyword">false</span>;</div>
+<div class="line"><a id="l00183" name="l00183"></a><span class="lineno">  183</span></div>
+<div class="line"><a id="l00186" name="l00186"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a84363713b0c7e34e201f0bd97b3abd61">  186</a></span>  std::string <a class="code hl_variable" href="structsmooth_1_1Topology.html#a84363713b0c7e34e201f0bd97b3abd61">refusal</a>;</div>
+<div class="line"><a id="l00187" name="l00187"></a><span class="lineno">  187</span></div>
+<div class="line"><a id="l00191" name="l00191"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a38d9192d7e3f6c6160d50b92599e1d90">  191</a></span>  std::int64_t <a class="code hl_variable" href="structsmooth_1_1Topology.html#a38d9192d7e3f6c6160d50b92599e1d90">stepBudget</a> = 0;</div>
+<div class="line"><a id="l00192" name="l00192"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a15afa132da1f25c262a64c542beb5f26">  192</a></span>  std::int64_t <a class="code hl_variable" href="structsmooth_1_1Topology.html#a15afa132da1f25c262a64c542beb5f26">maxRootSteps</a> = 0;</div>
+<div class="line"><a id="l00193" name="l00193"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a511e77b081d8ae3d5a53b731b6bdaa0f">  193</a></span>  <span class="keywordtype">int</span> <a class="code hl_variable" href="structsmooth_1_1Topology.html#a511e77b081d8ae3d5a53b731b6bdaa0f">maxRootStepAtom</a> = -1;</div>
+<div class="line"><a id="l00194" name="l00194"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a32cf6d5007670122cd88b391b9f48aa9">  194</a></span>  std::int64_t <a class="code hl_variable" href="structsmooth_1_1Topology.html#a32cf6d5007670122cd88b391b9f48aa9">ringBudget</a> = 0;</div>
+<div class="line"><a id="l00195" name="l00195"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#abea1530fe70615dcd6bb88fec668887a">  195</a></span>  <span class="keywordtype">int</span> <a class="code hl_variable" href="structsmooth_1_1Topology.html#abea1530fe70615dcd6bb88fec668887a">maxRootRings</a> = 0;</div>
+<div class="line"><a id="l00196" name="l00196"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a31c61f6f8d2e029a16e493e583e3ab1d">  196</a></span>  <span class="keywordtype">int</span> <a class="code hl_variable" href="structsmooth_1_1Topology.html#a31c61f6f8d2e029a16e493e583e3ab1d">maxRootRingAtom</a> = -1;</div>
+<div class="line"><a id="l00197" name="l00197"></a><span class="lineno">  197</span> </div>
+<div class="line"><a id="l00198" name="l00198"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a13f146e4f0fbe694978f534a6e6f2c55">  198</a></span>  [[nodiscard]] <span class="keywordtype">int</span> <a class="code hl_function" href="structsmooth_1_1Topology.html#a13f146e4f0fbe694978f534a6e6f2c55">ringCount</a>()<span class="keyword"> const </span>{ <span class="keywordflow">return</span> <span class="keyword">static_cast&lt;</span><span class="keywordtype">int</span><span class="keyword">&gt;</span>(<a class="code hl_variable" href="structsmooth_1_1Topology.html#a2d7f6c90ef35b44aa4411105e23be40f">ringOff</a>.size()) - 1; }</div>
+<div class="foldopen" id="foldopen00199" data-start="{" data-end="}">
+<div class="line"><a id="l00199" name="l00199"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a67f0f8910c076affbf8f21529fbbc8b0">  199</a></span>  [[nodiscard]] <span class="keywordtype">int</span> <a class="code hl_function" href="structsmooth_1_1Topology.html#a67f0f8910c076affbf8f21529fbbc8b0">ringSize</a>(<span class="keywordtype">int</span> k)<span class="keyword"> const </span>{</div>
+<div class="line"><a id="l00200" name="l00200"></a><span class="lineno">  200</span>    <span class="keywordflow">return</span> <a class="code hl_variable" href="structsmooth_1_1Topology.html#a2d7f6c90ef35b44aa4411105e23be40f">ringOff</a>[<span class="keyword">static_cast&lt;</span>std::size_t<span class="keyword">&gt;</span>(k) + 1] - <a class="code hl_variable" href="structsmooth_1_1Topology.html#a2d7f6c90ef35b44aa4411105e23be40f">ringOff</a>[<span class="keyword">static_cast&lt;</span>std::size_t<span class="keyword">&gt;</span>(k)];</div>
+<div class="line"><a id="l00201" name="l00201"></a><span class="lineno">  201</span>  }</div>
+</div>
+<div class="line"><a id="l00202" name="l00202"></a><span class="lineno">  202</span></div>
+<div class="line"><a id="l00203" name="l00203"></a><span class="lineno"><a class="line" href="structsmooth_1_1Topology.html#a4e089e24bdb4ddfd05b6644208339ee8">  203</a></span>  [[nodiscard]] <span class="keywordtype">int</span> <a class="code hl_function" href="structsmooth_1_1Topology.html#a4e089e24bdb4ddfd05b6644208339ee8">edgeOf</a>(<span class="keywordtype">int</span> i, <span class="keywordtype">int</span> j) <span class="keyword">const</span>;</div>
+<div class="line"><a id="l00204" name="l00204"></a><span class="lineno">  204</span>};</div>
+</div>
+<div class="line"><a id="l00205" name="l00205"></a><span class="lineno">  205</span></div>
+<div class="line"><a id="l00215" name="l00215"></a><span class="lineno"><a class="line" href="namespacesmooth.html#ab2b104ea3e468aeae6e70de6b900de01">  215</a></span><a class="code hl_struct" href="structsmooth_1_1Topology.html">Topology</a> <a class="code hl_function" href="namespacesmooth.html#ab2b104ea3e468aeae6e70de6b900de01">buildTopology</a>(<span class="keyword">const</span> std::vector&lt;std::vector&lt;int&gt;&gt; &amp;rows, <span class="keywordtype">int</span> maxRing);</div>
+<div class="line"><a id="l00216" name="l00216"></a><span class="lineno">  216</span></div>
+<div class="line"><a id="l00219" name="l00219"></a><span class="lineno"><a class="line" href="namespacesmooth.html#ab2ff820f8d5c4c55c150aa71bdc25dbc">  219</a></span>std::vector&lt;Topology::HexPair&gt; <a class="code hl_function" href="namespacesmooth.html#ab2ff820f8d5c4c55c150aa71bdc25dbc">hexPairsOf</a>(<span class="keyword">const</span> <a class="code hl_struct" href="structsmooth_1_1Topology.html">Topology</a> &amp;<a class="code hl_namespace" href="namespacetopo.html">topo</a>, <span class="keyword">const</span> std::vector&lt;double&gt; &amp;s);</div>
+<div class="line"><a id="l00220" name="l00220"></a><span class="lineno">  220</span></div>
+<div class="line"><a id="l00222" name="l00222"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a944e46a54657c386aeb7680980953be7">  222</a></span><span class="keywordtype">void</span> <a class="code hl_function" href="namespacesmooth.html#a944e46a54657c386aeb7680980953be7">indexHexPairs</a>(<a class="code hl_struct" href="structsmooth_1_1Topology.html">Topology</a> &amp;<a class="code hl_namespace" href="namespacetopo.html">topo</a>, <span class="keyword">const</span> std::vector&lt;double&gt; &amp;s);</div>
+<div class="line"><a id="l00223" name="l00223"></a><span class="lineno">  223</span></div>
+<div class="line"><a id="l00225" name="l00225"></a><span class="lineno"><a class="line" href="namespacesmooth.html#aad0d4e4de839d38f80e5cc4e65a6ed3d">  225</a></span>std::vector&lt;double&gt; <a class="code hl_function" href="namespacesmooth.html#aad0d4e4de839d38f80e5cc4e65a6ed3d">ringWeights</a>(<span class="keyword">const</span> <a class="code hl_struct" href="structsmooth_1_1Topology.html">Topology</a> &amp;<a class="code hl_namespace" href="namespacetopo.html">topo</a>, <span class="keyword">const</span> std::vector&lt;double&gt; &amp;s);</div>
+<div class="line"><a id="l00226" name="l00226"></a><span class="lineno">  226</span></div>
+<div class="line"><a id="l00228" name="l00228"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a9fa9de593e2e65e3b0100123132691f0">  228</a></span><span class="keywordtype">void</span> <a class="code hl_function" href="namespacesmooth.html#a9fa9de593e2e65e3b0100123132691f0">ringWeightsAdjoint</a>(<span class="keyword">const</span> <a class="code hl_struct" href="structsmooth_1_1Topology.html">Topology</a> &amp;<a class="code hl_namespace" href="namespacetopo.html">topo</a>, <span class="keyword">const</span> std::vector&lt;double&gt; &amp;s,</div>
+<div class="line"><a id="l00229" name="l00229"></a><span class="lineno">  229</span>                        <span class="keyword">const</span> std::vector&lt;double&gt; &amp;wbar, std::vector&lt;double&gt; &amp;sbar);</div>
+<div class="line"><a id="l00230" name="l00230"></a><span class="lineno">  230</span></div>
+<div class="line"><a id="l00234" name="l00234"></a><span class="lineno"><a class="line" href="namespacesmooth.html#ac074b142e60db1abeb288ff645f7f4ea">  234</a></span><span class="keywordtype">double</span> <a class="code hl_function" href="namespacesmooth.html#ac074b142e60db1abeb288ff645f7f4ea">hexBasalPairs</a>(<span class="keyword">const</span> <a class="code hl_struct" href="structsmooth_1_1Topology.html">Topology</a> &amp;<a class="code hl_namespace" href="namespacetopo.html">topo</a>, <span class="keyword">const</span> std::vector&lt;double&gt; &amp;s,</div>
+<div class="line"><a id="l00235" name="l00235"></a><span class="lineno">  235</span>                     <span class="keyword">const</span> std::vector&lt;double&gt; &amp;w, std::vector&lt;double&gt; *sbar,</div>
+<div class="line"><a id="l00236" name="l00236"></a><span class="lineno">  236</span>                     std::vector&lt;double&gt; *wbar);</div>
+<div class="line"><a id="l00237" name="l00237"></a><span class="lineno">  237</span></div>
+<div class="foldopen" id="foldopen00242" data-start="{" data-end="};">
+<div class="line"><a id="l00242" name="l00242"></a><span class="lineno"><a class="line" href="structsmooth_1_1BasalDirs.html">  242</a></span><span class="keyword">struct </span><a class="code hl_struct" href="structsmooth_1_1BasalDirs.html">BasalDirs</a> {</div>
+<div class="line"><a id="l00243" name="l00243"></a><span class="lineno"><a class="line" href="structsmooth_1_1BasalDirs.html#adae8bbdb6165803a16572b9f445eae18">  243</a></span>  <span class="keywordtype">double</span> <a class="code hl_variable" href="structsmooth_1_1BasalDirs.html#adae8bbdb6165803a16572b9f445eae18">fwd</a> = 0.0;</div>
+<div class="line"><a id="l00244" name="l00244"></a><span class="lineno"><a class="line" href="structsmooth_1_1BasalDirs.html#a49ee3eb74e55ca1e73ac9f175bfb3f26">  244</a></span>  <span class="keywordtype">double</span> <a class="code hl_variable" href="structsmooth_1_1BasalDirs.html#a49ee3eb74e55ca1e73ac9f175bfb3f26">rev</a> = 0.0;</div>
+<div class="line"><a id="l00245" name="l00245"></a><span class="lineno"><a class="line" href="structsmooth_1_1BasalDirs.html#abf257cc0e42d16da5385829fb9c6cfca">  245</a></span>  <span class="keywordtype">double</span> <a class="code hl_variable" href="structsmooth_1_1BasalDirs.html#abf257cc0e42d16da5385829fb9c6cfca">either</a> = 0.0;</div>
+<div class="line"><a id="l00246" name="l00246"></a><span class="lineno"><a class="line" href="structsmooth_1_1BasalDirs.html#a5f58bf7b30ef22e463baa0586b2151cf">  246</a></span>  std::array&lt;double, 36&gt; <a class="code hl_variable" href="structsmooth_1_1BasalDirs.html#a5f58bf7b30ef22e463baa0586b2151cf">dfwd</a>{};</div>
+<div class="line"><a id="l00247" name="l00247"></a><span class="lineno"><a class="line" href="structsmooth_1_1BasalDirs.html#ab5783aa15c510aa9abb669b27aff67a8">  247</a></span>  std::array&lt;double, 36&gt; <a class="code hl_variable" href="structsmooth_1_1BasalDirs.html#ab5783aa15c510aa9abb669b27aff67a8">drev</a>{};</div>
+<div class="line"><a id="l00248" name="l00248"></a><span class="lineno"><a class="line" href="structsmooth_1_1BasalDirs.html#a3ef888beb159b0693699de93b7b97e20">  248</a></span>  std::array&lt;double, 36&gt; <a class="code hl_variable" href="structsmooth_1_1BasalDirs.html#a3ef888beb159b0693699de93b7b97e20">deither</a>{};</div>
+<div class="line"><a id="l00249" name="l00249"></a><span class="lineno">  249</span>};</div>
+</div>
+<div class="line"><a id="l00250" name="l00250"></a><span class="lineno">  250</span> </div>
+<div class="line"><a id="l00251" name="l00251"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a2463b25cd90acf64535ba8682150cbdc">  251</a></span><a class="code hl_struct" href="structsmooth_1_1BasalDirs.html">BasalDirs</a> <a class="code hl_function" href="namespacesmooth.html#a2463b25cd90acf64535ba8682150cbdc">basalDirections</a>(<span class="keyword">const</span> <a class="code hl_struct" href="structsmooth_1_1Topology_1_1HexPair.html">Topology::HexPair</a> &amp;pair, <span class="keyword">const</span> std::vector&lt;double&gt; &amp;s);</div>
+<div class="line"><a id="l00252" name="l00252"></a><span class="lineno">  252</span></div>
+<div class="line"><a id="l00255" name="l00255"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a2fae43dd6d85054b270e9d58e6831b65">  255</a></span>std::vector&lt;double&gt; <a class="code hl_function" href="namespacesmooth.html#a2fae43dd6d85054b270e9d58e6831b65">ringParticipation</a>(<span class="keyword">const</span> <a class="code hl_struct" href="structsmooth_1_1Topology.html">Topology</a> &amp;<a class="code hl_namespace" href="namespacetopo.html">topo</a>, <span class="keyword">const</span> std::vector&lt;double&gt; &amp;w,</div>
+<div class="line"><a id="l00256" name="l00256"></a><span class="lineno">  256</span>                                      <span class="keywordtype">int</span> size);</div>
+<div class="line"><a id="l00257" name="l00257"></a><span class="lineno">  257</span></div>
+<div class="line"><a id="l00259" name="l00259"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a652f07400713b4f5d0f1b3711f39ec68">  259</a></span><span class="keywordtype">void</span> <a class="code hl_function" href="namespacesmooth.html#a652f07400713b4f5d0f1b3711f39ec68">ringParticipationAdjoint</a>(<span class="keyword">const</span> <a class="code hl_struct" href="structsmooth_1_1Topology.html">Topology</a> &amp;<a class="code hl_namespace" href="namespacetopo.html">topo</a>, <span class="keyword">const</span> std::vector&lt;double&gt; &amp;w, <span class="keywordtype">int</span> size,</div>
+<div class="line"><a id="l00260" name="l00260"></a><span class="lineno">  260</span>                              <span class="keyword">const</span> std::vector&lt;double&gt; &amp;pbar, std::vector&lt;double&gt; &amp;wbar);</div>
+<div class="line"><a id="l00261" name="l00261"></a><span class="lineno">  261</span></div>
+<div class="foldopen" id="foldopen00265" data-start="{" data-end="};">
+<div class="line"><a id="l00265" name="l00265"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47b">  265</a></span><span class="keyword">enum class</span> <a class="code hl_enumeration" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47b">Kind</a> {</div>
+<div class="line"><a id="l00266" name="l00266"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba9a53b87c15a9434d2691d49bcbe8c3fd">  266</a></span>  <a class="code hl_enumvalue" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba9a53b87c15a9434d2691d49bcbe8c3fd">RingCount</a> = 0,</div>
+<div class="line"><a id="l00267" name="l00267"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47baf62d0bc7614ce560c8b7037e768d3041">  267</a></span>  <a class="code hl_enumvalue" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47baf62d0bc7614ce560c8b7037e768d3041">RingAtoms</a> = 1,</div>
+<div class="line"><a id="l00268" name="l00268"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba0a252e25fb58ddc7223f8713b979f69c">  268</a></span>  <a class="code hl_enumvalue" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba0a252e25fb58ddc7223f8713b979f69c">HexBasalPairs</a> = 2,</div>
+<div class="line"><a id="l00269" name="l00269"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba4e40be47ae459c237298a852f9a7fdd9">  269</a></span>  <a class="code hl_enumvalue" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba4e40be47ae459c237298a852f9a7fdd9">GyrationRg2</a> = 3,</div>
+<div class="line"><a id="l00270" name="l00270"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba1d82e5fd841b952b51471032728baa64">  270</a></span>  <a class="code hl_enumvalue" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba1d82e5fd841b952b51471032728baa64">GyrationVolume</a> = 4,</div>
+<div class="line"><a id="l00271" name="l00271"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba46a2a41cc6e552044816a2d04634545d">  271</a></span>  <a class="code hl_enumvalue" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba46a2a41cc6e552044816a2d04634545d">State</a> = 5,</div>
+<div class="line"><a id="l00272" name="l00272"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47badab56203bc65486e2bfbb1d683b96199">  272</a></span>  <a class="code hl_enumvalue" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47badab56203bc65486e2bfbb1d683b96199">GyrationE2</a> = 6,</div>
+<div class="line"><a id="l00273" name="l00273"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba99a9fc25c1ad0e50e76aa7a25cf5b750">  273</a></span>  <a class="code hl_enumvalue" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba99a9fc25c1ad0e50e76aa7a25cf5b750">PrismStacks</a> = 7,</div>
+<div class="line"><a id="l00274" name="l00274"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba76d3bb8cb3235b9621e36e6dd21c593e">  274</a></span>  CageLabel = 8,</div>
+<div class="line"><a id="l00275" name="l00275"></a><span class="lineno"><a class="line" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba49cebf956ebbfe2278dbfc8d40a5242f">  275</a></span>  <a class="code hl_enumvalue" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba49cebf956ebbfe2278dbfc8d40a5242f">EquatorCount</a> = 9</div>
+<div class="line"><a id="l00276" name="l00276"></a><span class="lineno">  276</span>};</div>
+</div>
+<div class="line"><a id="l00277" name="l00277"></a><span class="lineno">  277</span></div>
+<div class="foldopen" id="foldopen00287" data-start="{" data-end="};">
+<div class="line"><a id="l00287" name="l00287"></a><span class="lineno"><a class="line" href="classsmooth_1_1Workspace.html">  287</a></span><span class="keyword">class </span><a class="code hl_function" href="classsmooth_1_1Workspace.html#a87c5aaf129bb7758d0748f1b9982e96e">Workspace</a> {</div>
+<div class="line"><a id="l00288" name="l00288"></a><span class="lineno">  288</span><span class="keyword">public</span>:</div>
+<div class="line"><a id="l00289" name="l00289"></a><span class="lineno"><a class="line" href="classsmooth_1_1Workspace.html#a87c5aaf129bb7758d0748f1b9982e96e">  289</a></span>  <a class="code hl_function" href="classsmooth_1_1Workspace.html#a87c5aaf129bb7758d0748f1b9982e96e">Workspace</a>(<span class="keyword">const</span> <a class="code hl_struct" href="structsmooth_1_1RationalSwitch.html">RationalSwitch</a> &amp;sw, <span class="keywordtype">int</span> <a class="code hl_function" href="classsmooth_1_1Workspace.html#afc316764931dd1b6649fd450dc0360f6">maxRing</a>);</div>
+<div class="line"><a id="l00290" name="l00290"></a><span class="lineno">  290</span></div>
+<div class="line"><a id="l00298" name="l00298"></a><span class="lineno"><a class="line" href="classsmooth_1_1Workspace.html#aba8da0f212fcde5aef425534795acdba">  298</a></span>  <span class="keywordtype">void</span> <a class="code hl_function" href="classsmooth_1_1Workspace.html#aba8da0f212fcde5aef425534795acdba">rebuild</a>(<span class="keyword">const</span> <a class="code hl_typedef" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">Cloud</a> &amp;cloud, std::vector&lt;int&gt; selected, <span class="keywordtype">double</span> skin);</div>
+<div class="line"><a id="l00299" name="l00299"></a><span class="lineno">  299</span> </div>
+<div class="line"><a id="l00300" name="l00300"></a><span class="lineno"><a class="line" href="classsmooth_1_1Workspace.html#a7a21eb967187175000e668eb5bd2864e">  300</a></span>  [[nodiscard]] <span class="keywordtype">bool</span> <a class="code hl_function" href="classsmooth_1_1Workspace.html#a7a21eb967187175000e668eb5bd2864e">built</a>()<span class="keyword"> const </span>{ <span class="keywordflow">return</span> built_; }</div>
+<div class="line"><a id="l00301" name="l00301"></a><span class="lineno"><a class="line" href="classsmooth_1_1Workspace.html#a9e6f308e5d75d029eae18599af122c5d">  301</a></span>  [[nodiscard]] <span class="keywordtype">bool</span> <a class="code hl_function" href="classsmooth_1_1Workspace.html#a9e6f308e5d75d029eae18599af122c5d">stale</a>(<span class="keyword">const</span> <a class="code hl_typedef" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">Cloud</a> &amp;cloud) <span class="keyword">const</span>;</div>
+<div class="line"><a id="l00302" name="l00302"></a><span class="lineno"><a class="line" href="classsmooth_1_1Workspace.html#a102be8b657b8387a576e45a748766f2e">  302</a></span>  [[nodiscard]] <span class="keyword">const</span> <a class="code hl_struct" href="structsmooth_1_1Topology.html">Topology</a> &amp;<a class="code hl_function" href="classsmooth_1_1Workspace.html#a102be8b657b8387a576e45a748766f2e">topology</a>()<span class="keyword"> const </span>{ <span class="keywordflow">return</span> topo_; }</div>
+<div class="line"><a id="l00303" name="l00303"></a><span class="lineno">  303</span></div>
+<div class="line"><a id="l00307" name="l00307"></a><span class="lineno"><a class="line" href="classsmooth_1_1Workspace.html#ade07030eba62bcd32dc2486421c07ba2">  307</a></span>  [[nodiscard]] std::size_t <a class="code hl_function" href="classsmooth_1_1Workspace.html#ade07030eba62bcd32dc2486421c07ba2">hexPairCount</a>() <span class="keyword">const</span>;</div>
+<div class="line"><a id="l00308" name="l00308"></a><span class="lineno"><a class="line" href="classsmooth_1_1Workspace.html#a5c69e5969e9df175afc5d11c42e292fa">  308</a></span>  [[nodiscard]] <span class="keyword">const</span> <a class="code hl_struct" href="structsmooth_1_1RationalSwitch.html">RationalSwitch</a> &amp;<a class="code hl_function" href="classsmooth_1_1Workspace.html#a5c69e5969e9df175afc5d11c42e292fa">switching</a>()<span class="keyword"> const </span>{ <span class="keywordflow">return</span> sw_; }</div>
+<div class="line"><a id="l00309" name="l00309"></a><span class="lineno"><a class="line" href="classsmooth_1_1Workspace.html#afc316764931dd1b6649fd450dc0360f6">  309</a></span>  [[nodiscard]] <span class="keywordtype">int</span> <a class="code hl_function" href="classsmooth_1_1Workspace.html#afc316764931dd1b6649fd450dc0360f6">maxRing</a>()<span class="keyword"> const </span>{ <span class="keywordflow">return</span> maxRing_; }</div>
+<div class="line"><a id="l00310" name="l00310"></a><span class="lineno"><a class="line" href="classsmooth_1_1Workspace.html#aaebd30b43627dae94973a2f212054547">  310</a></span>  [[nodiscard]] <span class="keywordtype">int</span> <a class="code hl_function" href="classsmooth_1_1Workspace.html#aaebd30b43627dae94973a2f212054547">stateCount</a>()<span class="keyword"> const </span>{ <span class="keywordflow">return</span> <span class="keyword">static_cast&lt;</span><span class="keywordtype">int</span><span class="keyword">&gt;</span>(states_.size()); }</div>
+<div class="line"><a id="l00311" name="l00311"></a><span class="lineno">  311</span></div>
+<div class="line"><a id="l00314" name="l00314"></a><span class="lineno"><a class="line" href="classsmooth_1_1Workspace.html#a8d33105d7072a76b910fb7f9062b796d">  314</a></span>  <span class="keywordtype">void</span> <a class="code hl_function" href="classsmooth_1_1Workspace.html#a8d33105d7072a76b910fb7f9062b796d">checkKind</a>(<a class="code hl_enumeration" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47b">Kind</a> kind, <span class="keywordtype">int</span> arg) <span class="keyword">const</span>;</div>
+<div class="line"><a id="l00315" name="l00315"></a><span class="lineno">  315</span></div>
+<div class="line"><a id="l00319" name="l00319"></a><span class="lineno"><a class="line" href="classsmooth_1_1Workspace.html#afac26a31dc2fada5576341de38451244">  319</a></span>  <span class="keywordtype">void</span> <a class="code hl_function" href="classsmooth_1_1Workspace.html#afac26a31dc2fada5576341de38451244">indexNeighbourRows</a>(<span class="keyword">const</span> std::vector&lt;std::vector&lt;int&gt;&gt; &amp;rows);</div>
+<div class="line"><a id="l00320" name="l00320"></a><span class="lineno">  320</span></div>
+<div class="line"><a id="l00325" name="l00325"></a><span class="lineno"><a class="line" href="classsmooth_1_1Workspace.html#a7d43094bfc26de24375f17022dd25f94">  325</a></span>  <span class="keywordtype">double</span> <a class="code hl_function" href="classsmooth_1_1Workspace.html#a7d43094bfc26de24375f17022dd25f94">value</a>(<span class="keyword">const</span> <a class="code hl_typedef" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">Cloud</a> &amp;cloud, <a class="code hl_enumeration" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47b">Kind</a> kind, <span class="keywordtype">int</span> arg, <span class="keywordtype">double</span> *grad);</div>
+<div class="line"><a id="l00326" name="l00326"></a><span class="lineno">  326</span></div>
+<div class="line"><a id="l00331" name="l00331"></a><span class="lineno"><a class="line" href="classsmooth_1_1Workspace.html#a5ec3251524d5355b535ba83b627703fe">  331</a></span>  <span class="keywordtype">void</span> <a class="code hl_function" href="classsmooth_1_1Workspace.html#a5ec3251524d5355b535ba83b627703fe">addClause</a>(<span class="keywordtype">int</span> state, <a class="code hl_enumeration" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47b">Kind</a> kind, <span class="keywordtype">int</span> arg, <span class="keywordtype">double</span> threshold, <span class="keywordtype">double</span> width, <span class="keywordtype">bool</span> above);</div>
+<div class="line"><a id="l00332" name="l00332"></a><span class="lineno">  332</span></div>
+<div class="line"><a id="l00336" name="l00336"></a><span class="lineno"><a class="line" href="classsmooth_1_1Workspace.html#aec6b003433837702d22875012ebbc076">  336</a></span>  <span class="keywordtype">void</span> <a class="code hl_function" href="classsmooth_1_1Workspace.html#aec6b003433837702d22875012ebbc076">states</a>(<span class="keyword">const</span> <a class="code hl_typedef" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">Cloud</a> &amp;cloud, <span class="keywordtype">double</span> *chi, <span class="keywordtype">double</span> *grad);</div>
+<div class="line"><a id="l00337" name="l00337"></a><span class="lineno">  337</span> </div>
+<div class="line"><a id="l00338" name="l00338"></a><span class="lineno">  338</span><span class="keyword">private</span>:</div>
+<div class="line"><a id="l00339" name="l00339"></a><span class="lineno">  339</span>  <span class="keyword">struct </span>Clause {</div>
+<div class="line"><a id="l00340" name="l00340"></a><span class="lineno">  340</span>    <a class="code hl_enumeration" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47b">Kind</a> kind;</div>
+<div class="line"><a id="l00341" name="l00341"></a><span class="lineno">  341</span>    <span class="keywordtype">int</span> arg;</div>
+<div class="line"><a id="l00342" name="l00342"></a><span class="lineno">  342</span>    <span class="keywordtype">double</span> threshold;</div>
+<div class="line"><a id="l00343" name="l00343"></a><span class="lineno">  343</span>    <span class="keywordtype">double</span> width;</div>
+<div class="line"><a id="l00344" name="l00344"></a><span class="lineno">  344</span>    <span class="keywordtype">bool</span> above;</div>
+<div class="line"><a id="l00345" name="l00345"></a><span class="lineno">  345</span>  };</div>
+<div class="line"><a id="l00346" name="l00346"></a><span class="lineno">  346</span> </div>
+<div class="line"><a id="l00347" name="l00347"></a><span class="lineno">  347</span>  <span class="keywordtype">void</span> edgeWeights(<span class="keyword">const</span> <a class="code hl_typedef" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">Cloud</a> &amp;cloud);</div>
+<div class="line"><a id="l00348" name="l00348"></a><span class="lineno">  348</span>  <span class="keywordtype">void</span> refreshHexPairs();</div>
+<div class="line"><a id="l00349" name="l00349"></a><span class="lineno">  349</span>  <span class="keywordtype">double</span> channel(<span class="keyword">const</span> <a class="code hl_typedef" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">Cloud</a> &amp;cloud, <a class="code hl_enumeration" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47b">Kind</a> kind, <span class="keywordtype">int</span> arg, std::vector&lt;double&gt; *grad);</div>
+<div class="line"><a id="l00350" name="l00350"></a><span class="lineno">  350</span>  <span class="keyword">enum class</span> GyrationTerm { Rg2, Volume, E2 };</div>
+<div class="line"><a id="l00351" name="l00351"></a><span class="lineno">  351</span> </div>
+<div class="line"><a id="l00352" name="l00352"></a><span class="lineno">  352</span>  <span class="keywordtype">double</span> gyration(<span class="keyword">const</span> <a class="code hl_typedef" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">Cloud</a> &amp;cloud, GyrationTerm term, <span class="keywordtype">int</span> arg, std::vector&lt;double&gt; *grad);</div>
+<div class="line"><a id="l00353" name="l00353"></a><span class="lineno">  353</span>  <span class="keywordtype">void</span> stateValues(<span class="keyword">const</span> <a class="code hl_typedef" href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">Cloud</a> &amp;cloud, std::vector&lt;double&gt; &amp;chi,</div>
+<div class="line"><a id="l00354" name="l00354"></a><span class="lineno">  354</span>                   std::vector&lt;std::vector&lt;double&gt;&gt; *grads);</div>
+<div class="line"><a id="l00355" name="l00355"></a><span class="lineno">  355</span>  <span class="keywordtype">void</span> edgesToAtoms(<span class="keyword">const</span> std::vector&lt;double&gt; &amp;sbar, std::vector&lt;double&gt; &amp;grad) <span class="keyword">const</span>;</div>
+<div class="line"><a id="l00356" name="l00356"></a><span class="lineno">  356</span>  <span class="keywordtype">void</span> ensurePrisms();</div>
+<div class="line"><a id="l00357" name="l00357"></a><span class="lineno">  357</span>  <span class="keywordtype">void</span> ensureChains();</div>
+<div class="line"><a id="l00358" name="l00358"></a><span class="lineno">  358</span>  <span class="keywordtype">double</span> cageValue(<a class="code hl_enumeration" href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47b">Kind</a> kind, <span class="keywordtype">int</span> arg, <span class="keyword">const</span> std::vector&lt;double&gt; &amp;w, std::vector&lt;double&gt; *sbar,</div>
+<div class="line"><a id="l00359" name="l00359"></a><span class="lineno">  359</span>                   std::vector&lt;double&gt; *wbar);</div>
+<div class="line"><a id="l00360" name="l00360"></a><span class="lineno">  360</span> </div>
+<div class="line"><a id="l00361" name="l00361"></a><span class="lineno">  361</span>  <span class="keyword">struct </span>CageIndex {</div>
+<div class="line"><a id="l00362" name="l00362"></a><span class="lineno">  362</span>    <span class="keywordtype">bool</span> prismsReady = <span class="keyword">false</span>;</div>
+<div class="line"><a id="l00366" name="l00366"></a><span class="lineno">  366</span>    std::vector&lt;double&gt; prismsAt;</div>
+<div class="line"><a id="l00367" name="l00367"></a><span class="lineno">  367</span>    <span class="keywordtype">bool</span> chainsReady = <span class="keyword">false</span>;</div>
+<div class="foldopen" id="foldopen00368" data-start="{" data-end="};">
+<div class="line"><a id="l00368" name="l00368"></a><span class="lineno"><a class="line" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Prism.html">  368</a></span>    <span class="keyword">struct </span><a class="code hl_struct" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Prism.html">Prism</a> {</div>
+<div class="line"><a id="l00369" name="l00369"></a><span class="lineno"><a class="line" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Prism.html#aa122f5c3d781f22227a320397e702da7">  369</a></span>      <span class="keywordtype">int</span> <a class="code hl_variable" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Prism.html#aa122f5c3d781f22227a320397e702da7">a</a> = 0;</div>
+<div class="line"><a id="l00370" name="l00370"></a><span class="lineno"><a class="line" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Prism.html#a054d0285fa221a46ca531302401580a9">  370</a></span>      <span class="keywordtype">int</span> <a class="code hl_variable" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Prism.html#a054d0285fa221a46ca531302401580a9">b</a> = 0;</div>
+<div class="line"><a id="l00371" name="l00371"></a><span class="lineno"><a class="line" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Prism.html#a370e86ffc7bdc19d01ffe0f5ae862edf">  371</a></span>      <span class="keywordtype">int</span> <a class="code hl_variable" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Prism.html#a370e86ffc7bdc19d01ffe0f5ae862edf">n</a> = 0;</div>
+<div class="line"><a id="l00372" name="l00372"></a><span class="lineno"><a class="line" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Prism.html#a3474af389d3f041aa4d436495052f68e">  372</a></span>      std::array&lt;int, 100&gt; <a class="code hl_namespace" href="namespacebond.html">bond</a>{};</div>
+<div class="line"><a id="l00373" name="l00373"></a><span class="lineno">  373</span>    };</div>
+</div>
+<div class="line"><a id="l00374" name="l00374"></a><span class="lineno">  374</span>    std::vector&lt;Prism&gt; prisms;</div>
+<div class="foldopen" id="foldopen00378" data-start="{" data-end="};">
+<div class="line"><a id="l00378" name="l00378"></a><span class="lineno"><a class="line" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Contrib.html">  378</a></span>    <span class="keyword">struct </span><a class="code hl_struct" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Contrib.html">Contrib</a> {</div>
+<div class="line"><a id="l00379" name="l00379"></a><span class="lineno"><a class="line" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Contrib.html#a2ddb2794661f2b7f4a9e950a67a28b43">  379</a></span>      <span class="keywordtype">int</span> <a class="code hl_variable" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Contrib.html#a2ddb2794661f2b7f4a9e950a67a28b43">pair</a> = 0;</div>
+<div class="line"><a id="l00380" name="l00380"></a><span class="lineno"><a class="line" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Contrib.html#adeee106e9b00f45b6ba7310b051aa60e">  380</a></span>      <span class="keywordtype">int</span> <a class="code hl_variable" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Contrib.html#adeee106e9b00f45b6ba7310b051aa60e">dir</a> = 0;</div>
+<div class="line"><a id="l00381" name="l00381"></a><span class="lineno"><a class="line" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Contrib.html#ab80ba9260b5116d7aa68803d3a207d12">  381</a></span>      <span class="keywordtype">int</span> <a class="code hl_variable" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Contrib.html#ab80ba9260b5116d7aa68803d3a207d12">prism</a> = -1;</div>
+<div class="line"><a id="l00382" name="l00382"></a><span class="lineno">  382</span>    };</div>
+</div>
+<div class="line"><a id="l00383" name="l00383"></a><span class="lineno">  383</span>    std::vector&lt;int&gt; contribOff;</div>
+<div class="line"><a id="l00384" name="l00384"></a><span class="lineno">  384</span>    std::vector&lt;Contrib&gt; contribs;</div>
+<div class="foldopen" id="foldopen00385" data-start="{" data-end="};">
+<div class="line"><a id="l00385" name="l00385"></a><span class="lineno"><a class="line" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Chain.html">  385</a></span>    <span class="keyword">struct </span><a class="code hl_struct" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Chain.html">Chain</a> {</div>
+<div class="line"><a id="l00386" name="l00386"></a><span class="lineno"><a class="line" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Chain.html#a57b976fceab408ca0f22099a62920c78">  386</a></span>      <span class="keywordtype">int</span> <a class="code hl_variable" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Chain.html#a57b976fceab408ca0f22099a62920c78">equator</a> = 0;</div>
+<div class="line"><a id="l00387" name="l00387"></a><span class="lineno"><a class="line" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Chain.html#a568647f791172b413715a373f66ab8bb">  387</a></span>      <span class="keywordtype">int</span> <a class="code hl_variable" href="structsmooth_1_1Workspace_1_1CageIndex_1_1Chain.html#a568647f791172b413715a373f66ab8bb">peri</a>[6]{};</div>
+<div class="line"><a id="l00388" name="l00388"></a><span class="lineno">  388</span>    };</div>
+</div>
+<div class="line"><a id="l00389" name="l00389"></a><span class="lineno">  389</span>    std::vector&lt;int&gt; chainOff;</div>
+<div class="line"><a id="l00390" name="l00390"></a><span class="lineno">  390</span>    std::vector&lt;Chain&gt; chains;</div>
+<div class="line"><a id="l00395" name="l00395"></a><span class="lineno">  395</span>    std::vector&lt;double&gt; chainsAt;</div>
+<div class="line"><a id="l00397" name="l00397"></a><span class="lineno">  397</span>    std::vector&lt;int&gt; touchOff;</div>
+<div class="line"><a id="l00398" name="l00398"></a><span class="lineno">  398</span>    std::vector&lt;int&gt; touch;</div>
+<div class="line"><a id="l00400" name="l00400"></a><span class="lineno">  400</span>    std::vector&lt;int&gt; atomOff;</div>
+<div class="line"><a id="l00401" name="l00401"></a><span class="lineno">  401</span>    std::vector&lt;int&gt; atomRings;</div>
+<div class="line"><a id="l00403" name="l00403"></a><span class="lineno">  403</span>    <span class="keywordtype">bool</span> basalReady = <span class="keyword">false</span>;</div>
+<div class="line"><a id="l00404" name="l00404"></a><span class="lineno">  404</span>    std::vector&lt;BasalDirs&gt; basal;</div>
+<div class="line"><a id="l00405" name="l00405"></a><span class="lineno">  405</span>    std::vector&lt;double&gt; basalAt;</div>
+<div class="line"><a id="l00406" name="l00406"></a><span class="lineno">  406</span>  };</div>
+<div class="line"><a id="l00407" name="l00407"></a><span class="lineno">  407</span> </div>
+<div class="line"><a id="l00408" name="l00408"></a><span class="lineno">  408</span>  <a class="code hl_struct" href="structsmooth_1_1RationalSwitch.html">RationalSwitch</a> sw_;</div>
+<div class="line"><a id="l00409" name="l00409"></a><span class="lineno">  409</span>  <span class="keywordtype">int</span> maxRing_ = 6;</div>
+<div class="line"><a id="l00410" name="l00410"></a><span class="lineno">  410</span>  <span class="keywordtype">bool</span> built_ = <span class="keyword">false</span>;</div>
+<div class="line"><a id="l00411" name="l00411"></a><span class="lineno">  411</span>  <a class="code hl_struct" href="structsmooth_1_1Topology.html">Topology</a> topo_;</div>
+<div class="line"><a id="l00412" name="l00412"></a><span class="lineno">  412</span>  std::vector&lt;int&gt; selected_;</div>
+<div class="line"><a id="l00413" name="l00413"></a><span class="lineno">  413</span>  std::vector&lt;double&gt; reference_;</div>
+<div class="line"><a id="l00414" name="l00414"></a><span class="lineno">  414</span>  std::vector&lt;int&gt; types_;</div>
+<div class="line"><a id="l00415" name="l00415"></a><span class="lineno">  415</span>  std::vector&lt;double&gt; box_;</div>
+<div class="line"><a id="l00416" name="l00416"></a><span class="lineno">  416</span>  std::vector&lt;double&gt; boxLow_;</div>
+<div class="line"><a id="l00417" name="l00417"></a><span class="lineno">  417</span>  <span class="keywordtype">double</span> skin_ = 0.0;</div>
+<div class="line"><a id="l00418" name="l00418"></a><span class="lineno">  418</span>  std::vector&lt;std::vector&lt;Clause&gt;&gt; states_;</div>
+<div class="line"><a id="l00419" name="l00419"></a><span class="lineno">  419</span>  std::vector&lt;double&gt; s_;</div>
+<div class="line"><a id="l00420" name="l00420"></a><span class="lineno">  420</span>  std::vector&lt;char&gt; hexZero_;</div>
+<div class="line"><a id="l00421" name="l00421"></a><span class="lineno">  421</span>  std::vector&lt;double&gt; ds_;</div>
+<div class="line"><a id="l00422" name="l00422"></a><span class="lineno">  422</span>  std::vector&lt;std::array&lt;double, 3&gt;&gt; unit_;</div>
+<div class="line"><a id="l00423" name="l00423"></a><span class="lineno">  423</span>  <span class="keywordtype">bool</span> sumsReady_ = <span class="keyword">false</span>;</div>
+<div class="line"><a id="l00424" name="l00424"></a><span class="lineno">  424</span>  std::vector&lt;double&gt; sumBy_;</div>
+<div class="line"><a id="l00425" name="l00425"></a><span class="lineno">  425</span>  std::vector&lt;double&gt; sumAt_;</div>
+<div class="line"><a id="l00426" name="l00426"></a><span class="lineno">  426</span>  CageIndex cage_;</div>
+<div class="line"><a id="l00427" name="l00427"></a><span class="lineno">  427</span>};</div>
+</div>
+<div class="line"><a id="l00428" name="l00428"></a><span class="lineno">  428</span> </div>
+<div class="line"><a id="l00429" name="l00429"></a><span class="lineno">  429</span>} <span class="comment">// namespace smooth</span></div>
+</div>
+<div class="line"><a id="l00430" name="l00430"></a><span class="lineno">  430</span></div>
+<div class="line"><a id="l00432" name="l00432"></a><span class="lineno">  432</span><span class="preprocessor">#endif </span><span class="comment">// SEAMS_SMOOTH_CV_H_</span></div>
+<div class="ttc" id="aclasssmooth_1_1Workspace_html_a102be8b657b8387a576e45a748766f2e"><div class="ttname"><a href="classsmooth_1_1Workspace.html#a102be8b657b8387a576e45a748766f2e">smooth::Workspace::topology</a></div><div class="ttdeci">const Topology &amp; topology() const</div><div class="ttdef"><b>Definition</b> <a href="#l00302">smooth_cv.hpp:302</a></div></div>
+<div class="ttc" id="aclasssmooth_1_1Workspace_html_a5c69e5969e9df175afc5d11c42e292fa"><div class="ttname"><a href="classsmooth_1_1Workspace.html#a5c69e5969e9df175afc5d11c42e292fa">smooth::Workspace::switching</a></div><div class="ttdeci">const RationalSwitch &amp; switching() const</div><div class="ttdef"><b>Definition</b> <a href="#l00308">smooth_cv.hpp:308</a></div></div>
+<div class="ttc" id="aclasssmooth_1_1Workspace_html_a5ec3251524d5355b535ba83b627703fe"><div class="ttname"><a href="classsmooth_1_1Workspace.html#a5ec3251524d5355b535ba83b627703fe">smooth::Workspace::addClause</a></div><div class="ttdeci">void addClause(int state, Kind kind, int arg, double threshold, double width, bool above)</div></div>
+<div class="ttc" id="aclasssmooth_1_1Workspace_html_a7a21eb967187175000e668eb5bd2864e"><div class="ttname"><a href="classsmooth_1_1Workspace.html#a7a21eb967187175000e668eb5bd2864e">smooth::Workspace::built</a></div><div class="ttdeci">bool built() const</div><div class="ttdef"><b>Definition</b> <a href="#l00300">smooth_cv.hpp:300</a></div></div>
+<div class="ttc" id="aclasssmooth_1_1Workspace_html_a7d43094bfc26de24375f17022dd25f94"><div class="ttname"><a href="classsmooth_1_1Workspace.html#a7d43094bfc26de24375f17022dd25f94">smooth::Workspace::value</a></div><div class="ttdeci">double value(const Cloud &amp;cloud, Kind kind, int arg, double *grad)</div></div>
+<div class="ttc" id="aclasssmooth_1_1Workspace_html_a87c5aaf129bb7758d0748f1b9982e96e"><div class="ttname"><a href="classsmooth_1_1Workspace.html#a87c5aaf129bb7758d0748f1b9982e96e">smooth::Workspace::Workspace</a></div><div class="ttdeci">Workspace(const RationalSwitch &amp;sw, int maxRing)</div></div>
+<div class="ttc" id="aclasssmooth_1_1Workspace_html_a8d33105d7072a76b910fb7f9062b796d"><div class="ttname"><a href="classsmooth_1_1Workspace.html#a8d33105d7072a76b910fb7f9062b796d">smooth::Workspace::checkKind</a></div><div class="ttdeci">void checkKind(Kind kind, int arg) const</div></div>
+<div class="ttc" id="aclasssmooth_1_1Workspace_html_a9e6f308e5d75d029eae18599af122c5d"><div class="ttname"><a href="classsmooth_1_1Workspace.html#a9e6f308e5d75d029eae18599af122c5d">smooth::Workspace::stale</a></div><div class="ttdeci">bool stale(const Cloud &amp;cloud) const</div></div>
+<div class="ttc" id="aclasssmooth_1_1Workspace_html_aaebd30b43627dae94973a2f212054547"><div class="ttname"><a href="classsmooth_1_1Workspace.html#aaebd30b43627dae94973a2f212054547">smooth::Workspace::stateCount</a></div><div class="ttdeci">int stateCount() const</div><div class="ttdef"><b>Definition</b> <a href="#l00310">smooth_cv.hpp:310</a></div></div>
+<div class="ttc" id="aclasssmooth_1_1Workspace_html_aba8da0f212fcde5aef425534795acdba"><div class="ttname"><a href="classsmooth_1_1Workspace.html#aba8da0f212fcde5aef425534795acdba">smooth::Workspace::rebuild</a></div><div class="ttdeci">void rebuild(const Cloud &amp;cloud, std::vector&lt; int &gt; selected, double skin)</div></div>
+<div class="ttc" id="aclasssmooth_1_1Workspace_html_ade07030eba62bcd32dc2486421c07ba2"><div class="ttname"><a href="classsmooth_1_1Workspace.html#ade07030eba62bcd32dc2486421c07ba2">smooth::Workspace::hexPairCount</a></div><div class="ttdeci">std::size_t hexPairCount() const</div></div>
+<div class="ttc" id="aclasssmooth_1_1Workspace_html_aec6b003433837702d22875012ebbc076"><div class="ttname"><a href="classsmooth_1_1Workspace.html#aec6b003433837702d22875012ebbc076">smooth::Workspace::states</a></div><div class="ttdeci">void states(const Cloud &amp;cloud, double *chi, double *grad)</div></div>
+<div class="ttc" id="aclasssmooth_1_1Workspace_html_afac26a31dc2fada5576341de38451244"><div class="ttname"><a href="classsmooth_1_1Workspace.html#afac26a31dc2fada5576341de38451244">smooth::Workspace::indexNeighbourRows</a></div><div class="ttdeci">void indexNeighbourRows(const std::vector&lt; std::vector&lt; int &gt; &gt; &amp;rows)</div></div>
+<div class="ttc" id="aclasssmooth_1_1Workspace_html_afc316764931dd1b6649fd450dc0360f6"><div class="ttname"><a href="classsmooth_1_1Workspace.html#afc316764931dd1b6649fd450dc0360f6">smooth::Workspace::maxRing</a></div><div class="ttdeci">int maxRing() const</div><div class="ttdef"><b>Definition</b> <a href="#l00309">smooth_cv.hpp:309</a></div></div>
+<div class="ttc" id="amol__sys_8hpp_html"><div class="ttname"><a href="mol__sys_8hpp.html">mol_sys.hpp</a></div><div class="ttdoc">The main molecular system handler.</div></div>
+<div class="ttc" id="anamespacebond_html"><div class="ttname"><a href="namespacebond.html">bond</a></div><div class="ttdoc">Functions for bond-related analyses.</div><div class="ttdef"><b>Definition</b> <a href="bond_8hpp_source.html#l00073">bond.hpp:73</a></div></div>
+<div class="ttc" id="anamespacesmooth_html"><div class="ttname"><a href="namespacesmooth.html">smooth</a></div><div class="ttdoc">Smooth collective variables on the primitive-ring network.</div><div class="ttdef"><b>Definition</b> <a href="#l00098">smooth_cv.hpp:98</a></div></div>
+<div class="ttc" id="anamespacesmooth_html_a1ba5000ad3805173a6ed6b844223603f"><div class="ttname"><a href="namespacesmooth.html#a1ba5000ad3805173a6ed6b844223603f">smooth::makeSwitch</a></div><div class="ttdeci">RationalSwitch makeSwitch(double r0, double d0, int n, int m, double dOn, double dMax)</div></div>
+<div class="ttc" id="anamespacesmooth_html_a1c82f7d6a4fef456ba9fe294dd7af0c0"><div class="ttname"><a href="namespacesmooth.html#a1c82f7d6a4fef456ba9fe294dd7af0c0">smooth::kMaxSwitchExponent</a></div><div class="ttdeci">constexpr int kMaxSwitchExponent</div><div class="ttdef"><b>Definition</b> <a href="#l00105">smooth_cv.hpp:105</a></div></div>
+<div class="ttc" id="anamespacesmooth_html_a2463b25cd90acf64535ba8682150cbdc"><div class="ttname"><a href="namespacesmooth.html#a2463b25cd90acf64535ba8682150cbdc">smooth::basalDirections</a></div><div class="ttdeci">BasalDirs basalDirections(const Topology::HexPair &amp;pair, const std::vector&lt; double &gt; &amp;s)</div></div>
+<div class="ttc" id="anamespacesmooth_html_a2fae43dd6d85054b270e9d58e6831b65"><div class="ttname"><a href="namespacesmooth.html#a2fae43dd6d85054b270e9d58e6831b65">smooth::ringParticipation</a></div><div class="ttdeci">std::vector&lt; double &gt; ringParticipation(const Topology &amp;topo, const std::vector&lt; double &gt; &amp;w, int size)</div></div>
+<div class="ttc" id="anamespacesmooth_html_a5bf0d55ff939658be97edb1d5040c7b4"><div class="ttname"><a href="namespacesmooth.html#a5bf0d55ff939658be97edb1d5040c7b4">smooth::kFlatEigenRatio</a></div><div class="ttdeci">constexpr double kFlatEigenRatio</div><div class="ttdef"><b>Definition</b> <a href="#l00109">smooth_cv.hpp:109</a></div></div>
+<div class="ttc" id="anamespacesmooth_html_a61ccfbbac7edc03359acb4378431e47b"><div class="ttname"><a href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47b">smooth::Kind</a></div><div class="ttdeci">Kind</div><div class="ttdoc">The collective variables of one frame, with their gradients.</div><div class="ttdef"><b>Definition</b> <a href="#l00265">smooth_cv.hpp:265</a></div></div>
+<div class="ttc" id="anamespacesmooth_html_a61ccfbbac7edc03359acb4378431e47ba0a252e25fb58ddc7223f8713b979f69c"><div class="ttname"><a href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba0a252e25fb58ddc7223f8713b979f69c">smooth::Kind::HexBasalPairs</a></div><div class="ttdeci">@ HexBasalPairs</div><div class="ttdef"><b>Definition</b> <a href="#l00268">smooth_cv.hpp:268</a></div></div>
+<div class="ttc" id="anamespacesmooth_html_a61ccfbbac7edc03359acb4378431e47ba1d82e5fd841b952b51471032728baa64"><div class="ttname"><a href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba1d82e5fd841b952b51471032728baa64">smooth::Kind::GyrationVolume</a></div><div class="ttdeci">@ GyrationVolume</div><div class="ttdef"><b>Definition</b> <a href="#l00270">smooth_cv.hpp:270</a></div></div>
+<div class="ttc" id="anamespacesmooth_html_a61ccfbbac7edc03359acb4378431e47ba46a2a41cc6e552044816a2d04634545d"><div class="ttname"><a href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba46a2a41cc6e552044816a2d04634545d">smooth::Kind::State</a></div><div class="ttdeci">@ State</div><div class="ttdef"><b>Definition</b> <a href="#l00271">smooth_cv.hpp:271</a></div></div>
+<div class="ttc" id="anamespacesmooth_html_a61ccfbbac7edc03359acb4378431e47ba49cebf956ebbfe2278dbfc8d40a5242f"><div class="ttname"><a href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba49cebf956ebbfe2278dbfc8d40a5242f">smooth::Kind::EquatorCount</a></div><div class="ttdeci">@ EquatorCount</div><div class="ttdef"><b>Definition</b> <a href="#l00275">smooth_cv.hpp:275</a></div></div>
+<div class="ttc" id="anamespacesmooth_html_a61ccfbbac7edc03359acb4378431e47ba4e40be47ae459c237298a852f9a7fdd9"><div class="ttname"><a href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba4e40be47ae459c237298a852f9a7fdd9">smooth::Kind::GyrationRg2</a></div><div class="ttdeci">@ GyrationRg2</div><div class="ttdef"><b>Definition</b> <a href="#l00269">smooth_cv.hpp:269</a></div></div>
+<div class="ttc" id="anamespacesmooth_html_a61ccfbbac7edc03359acb4378431e47ba99a9fc25c1ad0e50e76aa7a25cf5b750"><div class="ttname"><a href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba99a9fc25c1ad0e50e76aa7a25cf5b750">smooth::Kind::PrismStacks</a></div><div class="ttdeci">@ PrismStacks</div><div class="ttdef"><b>Definition</b> <a href="#l00273">smooth_cv.hpp:273</a></div></div>
+<div class="ttc" id="anamespacesmooth_html_a61ccfbbac7edc03359acb4378431e47ba9a53b87c15a9434d2691d49bcbe8c3fd"><div class="ttname"><a href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47ba9a53b87c15a9434d2691d49bcbe8c3fd">smooth::Kind::RingCount</a></div><div class="ttdeci">@ RingCount</div><div class="ttdef"><b>Definition</b> <a href="#l00266">smooth_cv.hpp:266</a></div></div>
+<div class="ttc" id="anamespacesmooth_html_a61ccfbbac7edc03359acb4378431e47badab56203bc65486e2bfbb1d683b96199"><div class="ttname"><a href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47badab56203bc65486e2bfbb1d683b96199">smooth::Kind::GyrationE2</a></div><div class="ttdeci">@ GyrationE2</div><div class="ttdef"><b>Definition</b> <a href="#l00272">smooth_cv.hpp:272</a></div></div>
+<div class="ttc" id="anamespacesmooth_html_a61ccfbbac7edc03359acb4378431e47baf62d0bc7614ce560c8b7037e768d3041"><div class="ttname"><a href="namespacesmooth.html#a61ccfbbac7edc03359acb4378431e47baf62d0bc7614ce560c8b7037e768d3041">smooth::Kind::RingAtoms</a></div><div class="ttdeci">@ RingAtoms</div><div class="ttdef"><b>Definition</b> <a href="#l00267">smooth_cv.hpp:267</a></div></div>
+<div class="ttc" id="anamespacesmooth_html_a652f07400713b4f5d0f1b3711f39ec68"><div class="ttname"><a href="namespacesmooth.html#a652f07400713b4f5d0f1b3711f39ec68">smooth::ringParticipationAdjoint</a></div><div class="ttdeci">void ringParticipationAdjoint(const Topology &amp;topo, const std::vector&lt; double &gt; &amp;w, int size, const std::vector&lt; double &gt; &amp;pbar, std::vector&lt; double &gt; &amp;wbar)</div><div class="ttdoc">Adds d(sum_i pbar[i] p[i]) / dw to wbar.</div></div>
+<div class="ttc" id="anamespacesmooth_html_a944e46a54657c386aeb7680980953be7"><div class="ttname"><a href="namespacesmooth.html#a944e46a54657c386aeb7680980953be7">smooth::indexHexPairs</a></div><div class="ttdeci">void indexHexPairs(Topology &amp;topo, const std::vector&lt; double &gt; &amp;s)</div><div class="ttdoc">Replaces topo.hexPairs with hexPairsOf(topo, s).</div></div>
+<div class="ttc" id="anamespacesmooth_html_a9fa9de593e2e65e3b0100123132691f0"><div class="ttname"><a href="namespacesmooth.html#a9fa9de593e2e65e3b0100123132691f0">smooth::ringWeightsAdjoint</a></div><div class="ttdeci">void ringWeightsAdjoint(const Topology &amp;topo, const std::vector&lt; double &gt; &amp;s, const std::vector&lt; double &gt; &amp;wbar, std::vector&lt; double &gt; &amp;sbar)</div><div class="ttdoc">Adds d(sum_k wbar[k] w[k]) / ds to sbar.</div></div>
+<div class="ttc" id="anamespacesmooth_html_aad0d4e4de839d38f80e5cc4e65a6ed3d"><div class="ttname"><a href="namespacesmooth.html#aad0d4e4de839d38f80e5cc4e65a6ed3d">smooth::ringWeights</a></div><div class="ttdeci">std::vector&lt; double &gt; ringWeights(const Topology &amp;topo, const std::vector&lt; double &gt; &amp;s)</div><div class="ttdoc">Ring weights for bond weights s, one per edge.</div></div>
+<div class="ttc" id="anamespacesmooth_html_ab2b104ea3e468aeae6e70de6b900de01"><div class="ttname"><a href="namespacesmooth.html#ab2b104ea3e468aeae6e70de6b900de01">smooth::buildTopology</a></div><div class="ttdeci">Topology buildTopology(const std::vector&lt; std::vector&lt; int &gt; &gt; &amp;rows, int maxRing)</div></div>
+<div class="ttc" id="anamespacesmooth_html_ab2ff820f8d5c4c55c150aa71bdc25dbc"><div class="ttname"><a href="namespacesmooth.html#ab2ff820f8d5c4c55c150aa71bdc25dbc">smooth::hexPairsOf</a></div><div class="ttdeci">std::vector&lt; Topology::HexPair &gt; hexPairsOf(const Topology &amp;topo, const std::vector&lt; double &gt; &amp;s)</div></div>
+<div class="ttc" id="anamespacesmooth_html_ac074b142e60db1abeb288ff645f7f4ea"><div class="ttname"><a href="namespacesmooth.html#ac074b142e60db1abeb288ff645f7f4ea">smooth::hexBasalPairs</a></div><div class="ttdeci">double hexBasalPairs(const Topology &amp;topo, const std::vector&lt; double &gt; &amp;s, const std::vector&lt; double &gt; &amp;w, std::vector&lt; double &gt; *sbar, std::vector&lt; double &gt; *wbar)</div></div>
+<div class="ttc" id="anamespacesmooth_html_af7e2633f34976483dda4bc6cf70e0bb7"><div class="ttname"><a href="namespacesmooth.html#af7e2633f34976483dda4bc6cf70e0bb7">smooth::Cloud</a></div><div class="ttdeci">molSys::PointCloud&lt; molSys::Point&lt; double &gt;, double &gt; Cloud</div><div class="ttdef"><b>Definition</b> <a href="#l00100">smooth_cv.hpp:100</a></div></div>
+<div class="ttc" id="anamespacetopo_html"><div class="ttname"><a href="namespacetopo.html">topo</a></div><div class="ttdef"><b>Definition</b> <a href="topo__fingerprint_8hpp_source.html#l00034">topo_fingerprint.hpp:34</a></div></div>
+<div class="ttc" id="astructmolSys_1_1PointCloud_html"><div class="ttname"><a href="structmolSys_1_1PointCloud.html">molSys::PointCloud</a></div><div class="ttdoc">This contains a collection of points; contains information for a particular frame.</div><div class="ttdef"><b>Definition</b> <a href="mol__sys_8hpp_source.html#l00173">mol_sys.hpp:173</a></div></div>
+<div class="ttc" id="astructsmooth_1_1BasalDirs_html"><div class="ttname"><a href="structsmooth_1_1BasalDirs.html">smooth::BasalDirs</a></div><div class="ttdoc">One-way and either-way soft HC basal tests of a hexagon pair.</div><div class="ttdef"><b>Definition</b> <a href="#l00242">smooth_cv.hpp:242</a></div></div>
+<div class="ttc" id="astructsmooth_1_1BasalDirs_html_a3ef888beb159b0693699de93b7b97e20"><div class="ttname"><a href="structsmooth_1_1BasalDirs.html#a3ef888beb159b0693699de93b7b97e20">smooth::BasalDirs::deither</a></div><div class="ttdeci">std::array&lt; double, 36 &gt; deither</div><div class="ttdef"><b>Definition</b> <a href="#l00248">smooth_cv.hpp:248</a></div></div>
+<div class="ttc" id="astructsmooth_1_1BasalDirs_html_a49ee3eb74e55ca1e73ac9f175bfb3f26"><div class="ttname"><a href="structsmooth_1_1BasalDirs.html#a49ee3eb74e55ca1e73ac9f175bfb3f26">smooth::BasalDirs::rev</a></div><div class="ttdeci">double rev</div><div class="ttdef"><b>Definition</b> <a href="#l00244">smooth_cv.hpp:244</a></div></div>
+<div class="ttc" id="astructsmooth_1_1BasalDirs_html_a5f58bf7b30ef22e463baa0586b2151cf"><div class="ttname"><a href="structsmooth_1_1BasalDirs.html#a5f58bf7b30ef22e463baa0586b2151cf">smooth::BasalDirs::dfwd</a></div><div class="ttdeci">std::array&lt; double, 36 &gt; dfwd</div><div class="ttdef"><b>Definition</b> <a href="#l00246">smooth_cv.hpp:246</a></div></div>
+<div class="ttc" id="astructsmooth_1_1BasalDirs_html_ab5783aa15c510aa9abb669b27aff67a8"><div class="ttname"><a href="structsmooth_1_1BasalDirs.html#ab5783aa15c510aa9abb669b27aff67a8">smooth::BasalDirs::drev</a></div><div class="ttdeci">std::array&lt; double, 36 &gt; drev</div><div class="ttdef"><b>Definition</b> <a href="#l00247">smooth_cv.hpp:247</a></div></div>
+<div class="ttc" id="astructsmooth_1_1BasalDirs_html_abf257cc0e42d16da5385829fb9c6cfca"><div class="ttname"><a href="structsmooth_1_1BasalDirs.html#abf257cc0e42d16da5385829fb9c6cfca">smooth::BasalDirs::either</a></div><div class="ttdeci">double either</div><div class="ttdef"><b>Definition</b> <a href="#l00245">smooth_cv.hpp:245</a></div></div>
+<div class="ttc" id="astructsmooth_1_1BasalDirs_html_adae8bbdb6165803a16572b9f445eae18"><div class="ttname"><a href="structsmooth_1_1BasalDirs.html#adae8bbdb6165803a16572b9f445eae18">smooth::BasalDirs::fwd</a></div><div class="ttdeci">double fwd</div><div class="ttdef"><b>Definition</b> <a href="#l00243">smooth_cv.hpp:243</a></div></div>
+<div class="ttc" id="astructsmooth_1_1RationalSwitch_html"><div class="ttname"><a href="structsmooth_1_1RationalSwitch.html">smooth::RationalSwitch</a></div><div class="ttdoc">PLUMED RATIONAL switching function times a C2 taper.</div><div class="ttdef"><b>Definition</b> <a href="#l00123">smooth_cv.hpp:123</a></div></div>
+<div class="ttc" id="astructsmooth_1_1RationalSwitch_html_a0c71788fb2cab1e2896ac357b1a42967"><div class="ttname"><a href="structsmooth_1_1RationalSwitch.html#a0c71788fb2cab1e2896ac357b1a42967">smooth::RationalSwitch::r0</a></div><div class="ttdeci">double r0</div><div class="ttdef"><b>Definition</b> <a href="#l00124">smooth_cv.hpp:124</a></div></div>
+<div class="ttc" id="astructsmooth_1_1RationalSwitch_html_a3002a21a5cd1271198385d688e69e228"><div class="ttname"><a href="structsmooth_1_1RationalSwitch.html#a3002a21a5cd1271198385d688e69e228">smooth::RationalSwitch::n</a></div><div class="ttdeci">int n</div><div class="ttdef"><b>Definition</b> <a href="#l00126">smooth_cv.hpp:126</a></div></div>
+<div class="ttc" id="astructsmooth_1_1RationalSwitch_html_a3f0bc65ad2124868df80762f83e75d37"><div class="ttname"><a href="structsmooth_1_1RationalSwitch.html#a3f0bc65ad2124868df80762f83e75d37">smooth::RationalSwitch::dMax</a></div><div class="ttdeci">double dMax</div><div class="ttdef"><b>Definition</b> <a href="#l00129">smooth_cv.hpp:129</a></div></div>
+<div class="ttc" id="astructsmooth_1_1RationalSwitch_html_a65e95df501b65b3b5495ac22c9b724ca"><div class="ttname"><a href="structsmooth_1_1RationalSwitch.html#a65e95df501b65b3b5495ac22c9b724ca">smooth::RationalSwitch::validate</a></div><div class="ttdeci">void validate() const</div></div>
+<div class="ttc" id="astructsmooth_1_1RationalSwitch_html_a6af1a7ea9c2dc15d19bad70a09ce3499"><div class="ttname"><a href="structsmooth_1_1RationalSwitch.html#a6af1a7ea9c2dc15d19bad70a09ce3499">smooth::RationalSwitch::dOn</a></div><div class="ttdeci">double dOn</div><div class="ttdef"><b>Definition</b> <a href="#l00128">smooth_cv.hpp:128</a></div></div>
+<div class="ttc" id="astructsmooth_1_1RationalSwitch_html_aa4e383ef8cf7c4bf321d904b89e62c8b"><div class="ttname"><a href="structsmooth_1_1RationalSwitch.html#aa4e383ef8cf7c4bf321d904b89e62c8b">smooth::RationalSwitch::d0</a></div><div class="ttdeci">double d0</div><div class="ttdef"><b>Definition</b> <a href="#l00125">smooth_cv.hpp:125</a></div></div>
+<div class="ttc" id="astructsmooth_1_1RationalSwitch_html_ac6b1ea05e43d1bd463349247771b4324"><div class="ttname"><a href="structsmooth_1_1RationalSwitch.html#ac6b1ea05e43d1bd463349247771b4324">smooth::RationalSwitch::m</a></div><div class="ttdeci">int m</div><div class="ttdef"><b>Definition</b> <a href="#l00127">smooth_cv.hpp:127</a></div></div>
+<div class="ttc" id="astructsmooth_1_1RationalSwitch_html_acf2faed5216f4a6303ba26439e05554c"><div class="ttname"><a href="structsmooth_1_1RationalSwitch.html#acf2faed5216f4a6303ba26439e05554c">smooth::RationalSwitch::operator()</a></div><div class="ttdeci">double operator()(double r, double &amp;dsdr) const</div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_1_1HexPair_html"><div class="ttname"><a href="structsmooth_1_1Topology_1_1HexPair.html">smooth::Topology::HexPair</a></div><div class="ttdoc">Two vertex-disjoint candidate hexagons a &lt; b that may pass the HC basal test.</div><div class="ttdef"><b>Definition</b> <a href="#l00172">smooth_cv.hpp:172</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_1_1HexPair_html_a38b6833f12f1b85133673ee834f82e52"><div class="ttname"><a href="structsmooth_1_1Topology_1_1HexPair.html#a38b6833f12f1b85133673ee834f82e52">smooth::Topology::HexPair::a</a></div><div class="ttdeci">int a</div><div class="ttdef"><b>Definition</b> <a href="#l00173">smooth_cv.hpp:173</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_1_1HexPair_html_a75dba027f35d957b48743e3bc2577b8d"><div class="ttname"><a href="structsmooth_1_1Topology_1_1HexPair.html#a75dba027f35d957b48743e3bc2577b8d">smooth::Topology::HexPair::b</a></div><div class="ttdeci">int b</div><div class="ttdef"><b>Definition</b> <a href="#l00174">smooth_cv.hpp:174</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html"><div class="ttname"><a href="structsmooth_1_1Topology.html">smooth::Topology</a></div><div class="ttdoc">Candidate rings, shortcut paths and hexagon pairs of one graph.</div><div class="ttdef"><b>Definition</b> <a href="#l00158">smooth_cv.hpp:158</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a0b24c4ce230fb44e8fdd9add3f3f2101"><div class="ttname"><a href="structsmooth_1_1Topology.html#a0b24c4ce230fb44e8fdd9add3f3f2101">smooth::Topology::ringEdges</a></div><div class="ttdeci">std::vector&lt; int &gt; ringEdges</div><div class="ttdef"><b>Definition</b> <a href="#l00167">smooth_cv.hpp:167</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a13f146e4f0fbe694978f534a6e6f2c55"><div class="ttname"><a href="structsmooth_1_1Topology.html#a13f146e4f0fbe694978f534a6e6f2c55">smooth::Topology::ringCount</a></div><div class="ttdeci">int ringCount() const</div><div class="ttdef"><b>Definition</b> <a href="#l00198">smooth_cv.hpp:198</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a15afa132da1f25c262a64c542beb5f26"><div class="ttname"><a href="structsmooth_1_1Topology.html#a15afa132da1f25c262a64c542beb5f26">smooth::Topology::maxRootSteps</a></div><div class="ttdeci">std::int64_t maxRootSteps</div><div class="ttdef"><b>Definition</b> <a href="#l00192">smooth_cv.hpp:192</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a27787b5e4ed4f0ac0ace6456abb6f073"><div class="ttname"><a href="structsmooth_1_1Topology.html#a27787b5e4ed4f0ac0ace6456abb6f073">smooth::Topology::maxRing</a></div><div class="ttdeci">int maxRing</div><div class="ttdef"><b>Definition</b> <a href="#l00160">smooth_cv.hpp:160</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a2d7f6c90ef35b44aa4411105e23be40f"><div class="ttname"><a href="structsmooth_1_1Topology.html#a2d7f6c90ef35b44aa4411105e23be40f">smooth::Topology::ringOff</a></div><div class="ttdeci">std::vector&lt; int &gt; ringOff</div><div class="ttdef"><b>Definition</b> <a href="#l00165">smooth_cv.hpp:165</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a31c61f6f8d2e029a16e493e583e3ab1d"><div class="ttname"><a href="structsmooth_1_1Topology.html#a31c61f6f8d2e029a16e493e583e3ab1d">smooth::Topology::maxRootRingAtom</a></div><div class="ttdeci">int maxRootRingAtom</div><div class="ttdef"><b>Definition</b> <a href="#l00196">smooth_cv.hpp:196</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a32cf6d5007670122cd88b391b9f48aa9"><div class="ttname"><a href="structsmooth_1_1Topology.html#a32cf6d5007670122cd88b391b9f48aa9">smooth::Topology::ringBudget</a></div><div class="ttdeci">std::int64_t ringBudget</div><div class="ttdef"><b>Definition</b> <a href="#l00194">smooth_cv.hpp:194</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a38d9192d7e3f6c6160d50b92599e1d90"><div class="ttname"><a href="structsmooth_1_1Topology.html#a38d9192d7e3f6c6160d50b92599e1d90">smooth::Topology::stepBudget</a></div><div class="ttdeci">std::int64_t stepBudget</div><div class="ttdef"><b>Definition</b> <a href="#l00191">smooth_cv.hpp:191</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a39449e18831f8f2c1b49d65d8719cb1c"><div class="ttname"><a href="structsmooth_1_1Topology.html#a39449e18831f8f2c1b49d65d8719cb1c">smooth::Topology::adjEdge</a></div><div class="ttdeci">std::vector&lt; int &gt; adjEdge</div><div class="ttdef"><b>Definition</b> <a href="#l00164">smooth_cv.hpp:164</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a4c7042700d09cac5bc0b92e01e67e515"><div class="ttname"><a href="structsmooth_1_1Topology.html#a4c7042700d09cac5bc0b92e01e67e515">smooth::Topology::adjAtom</a></div><div class="ttdeci">std::vector&lt; int &gt; adjAtom</div><div class="ttdef"><b>Definition</b> <a href="#l00163">smooth_cv.hpp:163</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a4e089e24bdb4ddfd05b6644208339ee8"><div class="ttname"><a href="structsmooth_1_1Topology.html#a4e089e24bdb4ddfd05b6644208339ee8">smooth::Topology::edgeOf</a></div><div class="ttdeci">int edgeOf(int i, int j) const</div><div class="ttdoc">Edge id of the pair (i, j), or -1.</div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a511e77b081d8ae3d5a53b731b6bdaa0f"><div class="ttname"><a href="structsmooth_1_1Topology.html#a511e77b081d8ae3d5a53b731b6bdaa0f">smooth::Topology::maxRootStepAtom</a></div><div class="ttdeci">int maxRootStepAtom</div><div class="ttdef"><b>Definition</b> <a href="#l00193">smooth_cv.hpp:193</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a63151d147cff97afdd4c5e9e8f944090"><div class="ttname"><a href="structsmooth_1_1Topology.html#a63151d147cff97afdd4c5e9e8f944090">smooth::Topology::adjOff</a></div><div class="ttdeci">std::vector&lt; int &gt; adjOff</div><div class="ttdef"><b>Definition</b> <a href="#l00162">smooth_cv.hpp:162</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a67f0f8910c076affbf8f21529fbbc8b0"><div class="ttname"><a href="structsmooth_1_1Topology.html#a67f0f8910c076affbf8f21529fbbc8b0">smooth::Topology::ringSize</a></div><div class="ttdeci">int ringSize(int k) const</div><div class="ttdef"><b>Definition</b> <a href="#l00199">smooth_cv.hpp:199</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a68039967c230f42c30e77413eb569833"><div class="ttname"><a href="structsmooth_1_1Topology.html#a68039967c230f42c30e77413eb569833">smooth::Topology::nAtoms</a></div><div class="ttdeci">int nAtoms</div><div class="ttdef"><b>Definition</b> <a href="#l00159">smooth_cv.hpp:159</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a707376477754f576a7a6d882f5c234de"><div class="ttname"><a href="structsmooth_1_1Topology.html#a707376477754f576a7a6d882f5c234de">smooth::Topology::hexPairs</a></div><div class="ttdeci">std::vector&lt; HexPair &gt; hexPairs</div><div class="ttdef"><b>Definition</b> <a href="#l00177">smooth_cv.hpp:177</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a793109b5177d6489a50773c8c6c6da23"><div class="ttname"><a href="structsmooth_1_1Topology.html#a793109b5177d6489a50773c8c6c6da23">smooth::Topology::summed</a></div><div class="ttdeci">bool summed</div><div class="ttdef"><b>Definition</b> <a href="#l00182">smooth_cv.hpp:182</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_a84363713b0c7e34e201f0bd97b3abd61"><div class="ttname"><a href="structsmooth_1_1Topology.html#a84363713b0c7e34e201f0bd97b3abd61">smooth::Topology::refusal</a></div><div class="ttdeci">std::string refusal</div><div class="ttdef"><b>Definition</b> <a href="#l00186">smooth_cv.hpp:186</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_abea1530fe70615dcd6bb88fec668887a"><div class="ttname"><a href="structsmooth_1_1Topology.html#abea1530fe70615dcd6bb88fec668887a">smooth::Topology::maxRootRings</a></div><div class="ttdeci">int maxRootRings</div><div class="ttdef"><b>Definition</b> <a href="#l00195">smooth_cv.hpp:195</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_ac25d72101ef9d2db3119d53a5cbe542a"><div class="ttname"><a href="structsmooth_1_1Topology.html#ac25d72101ef9d2db3119d53a5cbe542a">smooth::Topology::edges</a></div><div class="ttdeci">std::vector&lt; std::array&lt; int, 2 &gt; &gt; edges</div><div class="ttdef"><b>Definition</b> <a href="#l00161">smooth_cv.hpp:161</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Topology_html_ae2e0f91b396ffd5668a97065eec03758"><div class="ttname"><a href="structsmooth_1_1Topology.html#ae2e0f91b396ffd5668a97065eec03758">smooth::Topology::ringAtoms</a></div><div class="ttdeci">std::vector&lt; int &gt; ringAtoms</div><div class="ttdef"><b>Definition</b> <a href="#l00166">smooth_cv.hpp:166</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Workspace_1_1CageIndex_1_1Chain_html"><div class="ttname"><a href="structsmooth_1_1Workspace_1_1CageIndex_1_1Chain.html">smooth::Workspace::CageIndex::Chain</a></div><div class="ttdef"><b>Definition</b> <a href="#l00385">smooth_cv.hpp:385</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Workspace_1_1CageIndex_1_1Chain_html_a568647f791172b413715a373f66ab8bb"><div class="ttname"><a href="structsmooth_1_1Workspace_1_1CageIndex_1_1Chain.html#a568647f791172b413715a373f66ab8bb">smooth::Workspace::CageIndex::Chain::peri</a></div><div class="ttdeci">int peri[6]</div><div class="ttdef"><b>Definition</b> <a href="#l00387">smooth_cv.hpp:387</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Workspace_1_1CageIndex_1_1Chain_html_a57b976fceab408ca0f22099a62920c78"><div class="ttname"><a href="structsmooth_1_1Workspace_1_1CageIndex_1_1Chain.html#a57b976fceab408ca0f22099a62920c78">smooth::Workspace::CageIndex::Chain::equator</a></div><div class="ttdeci">int equator</div><div class="ttdef"><b>Definition</b> <a href="#l00386">smooth_cv.hpp:386</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Workspace_1_1CageIndex_1_1Contrib_html"><div class="ttname"><a href="structsmooth_1_1Workspace_1_1CageIndex_1_1Contrib.html">smooth::Workspace::CageIndex::Contrib</a></div><div class="ttdef"><b>Definition</b> <a href="#l00378">smooth_cv.hpp:378</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Workspace_1_1CageIndex_1_1Contrib_html_a2ddb2794661f2b7f4a9e950a67a28b43"><div class="ttname"><a href="structsmooth_1_1Workspace_1_1CageIndex_1_1Contrib.html#a2ddb2794661f2b7f4a9e950a67a28b43">smooth::Workspace::CageIndex::Contrib::pair</a></div><div class="ttdeci">int pair</div><div class="ttdef"><b>Definition</b> <a href="#l00379">smooth_cv.hpp:379</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Workspace_1_1CageIndex_1_1Contrib_html_ab80ba9260b5116d7aa68803d3a207d12"><div class="ttname"><a href="structsmooth_1_1Workspace_1_1CageIndex_1_1Contrib.html#ab80ba9260b5116d7aa68803d3a207d12">smooth::Workspace::CageIndex::Contrib::prism</a></div><div class="ttdeci">int prism</div><div class="ttdef"><b>Definition</b> <a href="#l00381">smooth_cv.hpp:381</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Workspace_1_1CageIndex_1_1Contrib_html_adeee106e9b00f45b6ba7310b051aa60e"><div class="ttname"><a href="structsmooth_1_1Workspace_1_1CageIndex_1_1Contrib.html#adeee106e9b00f45b6ba7310b051aa60e">smooth::Workspace::CageIndex::Contrib::dir</a></div><div class="ttdeci">int dir</div><div class="ttdef"><b>Definition</b> <a href="#l00380">smooth_cv.hpp:380</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Workspace_1_1CageIndex_1_1Prism_html"><div class="ttname"><a href="structsmooth_1_1Workspace_1_1CageIndex_1_1Prism.html">smooth::Workspace::CageIndex::Prism</a></div><div class="ttdef"><b>Definition</b> <a href="#l00368">smooth_cv.hpp:368</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Workspace_1_1CageIndex_1_1Prism_html_a054d0285fa221a46ca531302401580a9"><div class="ttname"><a href="structsmooth_1_1Workspace_1_1CageIndex_1_1Prism.html#a054d0285fa221a46ca531302401580a9">smooth::Workspace::CageIndex::Prism::b</a></div><div class="ttdeci">int b</div><div class="ttdef"><b>Definition</b> <a href="#l00370">smooth_cv.hpp:370</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Workspace_1_1CageIndex_1_1Prism_html_a370e86ffc7bdc19d01ffe0f5ae862edf"><div class="ttname"><a href="structsmooth_1_1Workspace_1_1CageIndex_1_1Prism.html#a370e86ffc7bdc19d01ffe0f5ae862edf">smooth::Workspace::CageIndex::Prism::n</a></div><div class="ttdeci">int n</div><div class="ttdef"><b>Definition</b> <a href="#l00371">smooth_cv.hpp:371</a></div></div>
+<div class="ttc" id="astructsmooth_1_1Workspace_1_1CageIndex_1_1Prism_html_aa122f5c3d781f22227a320397e702da7"><div class="ttname"><a href="structsmooth_1_1Workspace_1_1CageIndex_1_1Prism.html#aa122f5c3d781f22227a320397e702da7">smooth::Workspace::CageIndex::Prism::a</a></div><div class="ttdeci">int a</div><div class="ttdef"><b>Definition</b> <a href="#l00369">smooth_cv.hpp:369</a></div></div>
+</div><!-- fragment --></div><!-- contents -->
+<div class="api-reader" role="group" aria-label="Reading, statistics and citations">
+<a href="https://antics.turtletech.us/share/fa6f4f2e-c673-4eb2-9f53-989dc1b38352" style="display:inline-flex;align-items:center;min-height:44px"><img src="../_static/badges/antics-badge.svg" width="172" height="36" alt="Stats by Antics" loading="lazy"></a>
+<a href="https://scimap.rgoswami.me/reports/seams-core#adoption" style="display:inline-flex;align-items:center;min-height:44px"><img src="../_static/badges/meerkat-badge.svg" width="188" height="36" alt="Tracked with Meerkat" loading="lazy"></a>
+<a href="https://snapper.turtletech.us/community/" style="display:inline-flex;align-items:center;min-height:44px"><img src="../_static/badges/snapper-badge.svg" width="172" height="36" alt="Read with Snapper" loading="lazy"></a>
+<a href="https://scimap.rgoswami.me/reports/seams-core#citation" style="display:inline-flex;align-items:center;min-height:44px"><img src="../_static/badges/ookcite-badge.svg" width="172" height="36" alt="Cite with OokCite" loading="lazy"></a>
+<button type="button" class="sembr-toggle" aria-pressed="false" title="Toggle Snapper semantic line breaks (one sentence per line)">semantic line breaks: <span class="sembr-state">off</span></button>
+</div>
+</div><!-- doc-content -->
+</div><!-- container -->
+<!-- Copyright 2020–2026 Rohit Goswami <rog32@hi.is>
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+     http://www.apache.org/licenses/LICENSE-2.0
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License. -->
+<!-- HTML footer for doxygen >= 1.17 (tested with 1.17.0 and 1.18.0) -->
+<!-- Doxygen already closed #doc-content and #container before this template. -->
+<!-- start footer part -->
+<div id="nav-path" class="navpath"><!-- id is needed for treeview function! -->
+  <ul>
+    <li class="navelem"><a href="dir_68267d1309a1af8e8297ef4c3efbcdba.html">src</a></li><li class="navelem"><a href="dir_b0856f6b0d80ccb263b2f415c91f9e17.html">include</a></li><li class="navelem"><a href="dir_37a9b835d5ced2a8f90c237a2ad84fdf.html">internal</a></li><li class="navelem"><a href="smooth__cv_8hpp.html">smooth_cv.hpp</a></li>
+    <li class="footer">Generated by <a href="https://www.doxygen.org/index.html"><img class="footer" src="doxygen.svg" width="104" height="31" alt="doxygen"/></a> 1.18.0 </li>
+  </ul>
+</div>
+<div class="doxyyoda-attrib" role="contentinfo">
+  <span class="doxyyoda-attrib__item">
+    <span>Generated by <a href="https://www.doxygen.org/index.html">Doxygen 1.18.0</a></span>
+  </span>
+  <span class="doxyyoda-attrib__item">
+    <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7,20H4V4h3V20z M14,20h-3V12h3V20z M21,20h-3V8h3V20z"/></svg>
+    <span>Analytics by <a href="https://antics.turtletech.us/" target="_blank" rel="noopener noreferrer">Antics</a></span>
+  </span>
+  <span class="doxyyoda-attrib__item">
+    <span>provided by</span>
+    <span class="doxyyoda-attrib__brand">
+      <svg xmlns="http://www.w3.org/2000/svg" width="1.4em" height="1.4em" viewBox="0 0 64 64" aria-hidden="true"><g fill-rule="evenodd"><ellipse cx="32" cy="11" fill="#80D25B" rx="7" ry="9"/><path fill="#80D25B" d="M20.3,46c0,0-3.2,9.9.3,13.8c3.5,3.9 6.1,3.4 6.1-6C26.8,44.3 20.3,46 20.3,46Z"/><path fill="#80D25B" d="M38.3,46c0,0-3.2,9.9.4,13.8c3.5,3.9 6.1,3.4 6.1-6C44.8,44.3 38.3,46 38.3,46Z" transform="matrix(-1 0 0 1 81.8 0)"/><path fill="#80D25B" d="M20.6,21.2c0,0-6.7-5.8-10.5-5.2C6.2,16.7 6,22.2 6,24c0,1.8 1.8,13.3 3.8,12.5c2-0.8 4-8.5 4-8.5c1.9,2.3 4.8,2.5 4.8,2.5L20.6,21.2Z"/><path fill="#80D25B" d="M57.6,21.2c0,0-6.6-5.8-10.5-5.2C43.2,16.7 43,22.2 43,24c0,1.8 1.8,13.3 3.8,12.5c2-0.8 4-8.5 4-8.5c1.9,2.3 4.8,2.5 4.8,2.5L57.6,21.2Z" transform="matrix(-1 0 0 1 100.623 0)"/><path fill="#BD7575" stroke="#595959" stroke-linecap="round" stroke-width="2" d="M32,53C40.8,53 48,44.5 48,34C48,23.5 46.7,17 32,17C17.3,17 16,23.5 16,34C16,44.5 23.2,53 32,53Z"/><polygon fill="#BD7575" stroke="#595959" stroke-linecap="round" stroke-width="2" points="32 22 38.9 26 38.9 34 32 38 25.1 34 25.1 26"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M30,8C28.9,8 28,8.9 28,10"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M36,8C34.9,8 34,8.9 34,10" transform="matrix(-1 0 0 1 70 0)"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M32.1,38.2L32.1,52.4M32,21.7L32,17M25.2,26L17.7,23.1M25.1,34.2L16.8,38.9"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M46.2,26L38.7,23.1" transform="matrix(-1 0 0 1 84.951 0)"/><path stroke="#595959" stroke-linecap="round" stroke-width="2" d="M47.1,34.2L38.8,38.9" transform="matrix(-1 0 0 1 85.891 0)"/></g></svg>
+      <a href="https://turtletech.us/" target="_blank" rel="noopener noreferrer">TurtleTech ehf</a>
+    </span>
+  </span>
+</div>
+</div><!-- close .grid-contents (opened in header.html) -->
+</body>
+</html>

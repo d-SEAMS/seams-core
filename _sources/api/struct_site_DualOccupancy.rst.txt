@@ -1,0 +1,35 @@
+.. index:: pair: struct; site::DualOccupancy
+.. _doxid-structsite_1_1_dual_occupancy:
+
+struct site::DualOccupancy
+==========================
+
+.. toctree::
+	:hidden:
+
+Overview
+~~~~~~~~
+
+Radius occupancy and the inside occupancy of the same guests. :ref:`More...<details-structsite_1_1_dual_occupancy>`
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/site.hpp>
+	
+	struct DualOccupancy {
+		// fields
+	
+		:ref:`GuestOccupancy<doxid-structsite_1_1_guest_occupancy>` :target:`radius<doxid-structsite_1_1_dual_occupancy_1a633ff281198d34b7eee8e3de465d1893>`;
+		:ref:`GuestOccupancy<doxid-structsite_1_1_guest_occupancy>` :target:`inside<doxid-structsite_1_1_dual_occupancy_1ac8a4356e203d93675589c110df2fbd70>`;
+	};
+.. _details-structsite_1_1_dual_occupancy:
+
+Detailed Documentation
+~~~~~~~~~~~~~~~~~~~~~~
+
+Radius occupancy and the inside occupancy of the same guests.
+
+``faces[c]`` lists the rings of cage ``c`` as vertex index lists. The inside half is ``:ref:`guestOccupancyInside <doxid-namespacesite_1a84113178c851924869bd3fee27af749b>``` on those rings.
+

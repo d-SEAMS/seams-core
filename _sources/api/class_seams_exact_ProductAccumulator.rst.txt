@@ -1,0 +1,24 @@
+.. index:: pair: class; seams::exact::ProductAccumulator
+.. _doxid-classseams_1_1exact_1_1_product_accumulator:
+
+class seams::exact::ProductAccumulator
+======================================
+
+.. toctree::
+	:hidden:
+
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/exact_predicate.hpp>
+	
+	class ProductAccumulator {
+	public:
+		// methods
+	
+		void :target:`add<doxid-classseams_1_1exact_1_1_product_accumulator_1a1be0bcec2a6810eb698ae42db4cf4eaf>`(double x, double y);
+		int :target:`sign<doxid-classseams_1_1exact_1_1_product_accumulator_1a7f8523373c8754893bfd34e34c8df208>`() const;
+	};

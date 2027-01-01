@@ -1,0 +1,39 @@
+.. index:: pair: class; seams::exact::CutoffTest
+.. _doxid-classseams_1_1exact_1_1_cutoff_test:
+
+class seams::exact::CutoffTest
+==============================
+
+.. toctree::
+	:hidden:
+
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/exact_predicate.hpp>
+	
+	class CutoffTest {
+	public:
+		// construction
+	
+		:target:`CutoffTest<doxid-classseams_1_1exact_1_1_cutoff_test_1a7c0e72a55df238622bb50326174e7d58>`(double rcutoff, const :ref:`Lattice<doxid-structseams_1_1exact_1_1_lattice>`& cell, double span, const :ref:`molSys::Point<doxid-structmol_sys_1_1_point>`<double>* pts);
+
+		// methods
+	
+		__forceinline bool :target:`operator()<doxid-classseams_1_1exact_1_1_cutoff_test_1a07d44d344dbeb7c19890480fceeeae2f>`(double d2, int i, int j) const;
+		__forceinline bool :target:`hit<doxid-classseams_1_1exact_1_1_cutoff_test_1a8a00dffa15f689d1c6cdaa245fec3662>`(double d2, const int* ids, int i, int slot) const;
+	
+		template <typename Nearer>
+		bool :target:`nearest<doxid-classseams_1_1exact_1_1_cutoff_test_1a5ef50333d7962cea8f80487235177392>`(double d2, int i, int j, Nearer&& nearer) const;
+	
+		bool :target:`stored<doxid-classseams_1_1exact_1_1_cutoff_test_1ad9e8c8ad9d51fe70dc4128b2ffdb6de0>`(int i, int j) const;
+		bool :target:`settle<doxid-classseams_1_1exact_1_1_cutoff_test_1a02297305c52d19ce6cf1b4eb9ab52d16>`(double d2, int i, int j) const;
+		double :target:`lo2<doxid-classseams_1_1exact_1_1_cutoff_test_1aee3d9888d916065ab49073283140cbfc>`() const;
+		double :target:`hi2<doxid-classseams_1_1exact_1_1_cutoff_test_1a3905202e3b03e02ebe0136bffffcd2bc>`() const;
+		double :target:`reach<doxid-classseams_1_1exact_1_1_cutoff_test_1a7135f76279e473927a1222cdeae546b2>`() const;
+		double :target:`wide<doxid-classseams_1_1exact_1_1_cutoff_test_1a7642fb4767edd97dac02c2348d08444e>`() const;
+		int :target:`decide<doxid-classseams_1_1exact_1_1_cutoff_test_1a028c61c44872a344cc852f6e0df38ace>`(int i, int j) const;
+	};

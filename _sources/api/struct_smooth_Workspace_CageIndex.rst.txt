@@ -1,0 +1,109 @@
+.. index:: pair: struct; smooth::Workspace::CageIndex
+.. _doxid-structsmooth_1_1_workspace_1_1_cage_index:
+
+struct smooth::Workspace::CageIndex
+===================================
+
+.. toctree::
+	:hidden:
+
+	struct_smooth_Workspace_CageIndex_Chain.rst
+	struct_smooth_Workspace_CageIndex_Contrib.rst
+	struct_smooth_Workspace_CageIndex_Prism.rst
+
+Overview
+~~~~~~~~
+
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	
+	struct CageIndex {
+		// structs
+	
+		struct :ref:`Chain<doxid-structsmooth_1_1_workspace_1_1_cage_index_1_1_chain>`;
+		struct :ref:`Contrib<doxid-structsmooth_1_1_workspace_1_1_cage_index_1_1_contrib>`;
+		struct :ref:`Prism<doxid-structsmooth_1_1_workspace_1_1_cage_index_1_1_prism>`;
+
+		// fields
+	
+		bool :target:`prismsReady<doxid-structsmooth_1_1_workspace_1_1_cage_index_1ad5c6e8685a03f379d55ad6d52b825375>` = false;
+		std::vector<double> :ref:`prismsAt<doxid-structsmooth_1_1_workspace_1_1_cage_index_1ad229c271c60fedfe97132f0e1b845ec8>`;
+		bool :target:`chainsReady<doxid-structsmooth_1_1_workspace_1_1_cage_index_1a95d09e1c013e47fc7c28d96c6f35a496>` = false;
+		std::vector<:ref:`Prism<doxid-structsmooth_1_1_workspace_1_1_cage_index_1_1_prism>`> :target:`prisms<doxid-structsmooth_1_1_workspace_1_1_cage_index_1a9172d379d548945225c34f5409f8f80e>`;
+		std::vector<int> :target:`contribOff<doxid-structsmooth_1_1_workspace_1_1_cage_index_1ab698da99d28e5c7f3ba518757c09e729>`;
+		std::vector<:ref:`Contrib<doxid-structsmooth_1_1_workspace_1_1_cage_index_1_1_contrib>`> :target:`contribs<doxid-structsmooth_1_1_workspace_1_1_cage_index_1af9b0ee8f971acf43751de8a9ac4aac37>`;
+		std::vector<int> :target:`chainOff<doxid-structsmooth_1_1_workspace_1_1_cage_index_1a6e131dfd376fb79d1c66b3e35c3f73c0>`;
+		std::vector<:ref:`Chain<doxid-structsmooth_1_1_workspace_1_1_cage_index_1_1_chain>`> :target:`chains<doxid-structsmooth_1_1_workspace_1_1_cage_index_1a0f4a9cbe45a2b4b98676b53eceeae1d8>`;
+		std::vector<double> :ref:`chainsAt<doxid-structsmooth_1_1_workspace_1_1_cage_index_1a059735767ca33b1c363f555dcc620f80>`;
+		std::vector<int> :ref:`touchOff<doxid-structsmooth_1_1_workspace_1_1_cage_index_1a10dd6f4eec22fd2fa3fea02a10d452d6>`;
+		std::vector<int> :target:`touch<doxid-structsmooth_1_1_workspace_1_1_cage_index_1a8e323ac455bd32bfb8180dfbbfc0d544>`;
+		std::vector<int> :ref:`atomOff<doxid-structsmooth_1_1_workspace_1_1_cage_index_1a3294916945a1e297d587d0a8ce54f66f>`;
+		std::vector<int> :target:`atomRings<doxid-structsmooth_1_1_workspace_1_1_cage_index_1a7f1e5a6ce3b30dadc55b13390e52934c>`;
+		bool :ref:`basalReady<doxid-structsmooth_1_1_workspace_1_1_cage_index_1ac8b0dc964240ef5b1e7353f70e0ee2a9>` = false;
+		std::vector<:ref:`BasalDirs<doxid-structsmooth_1_1_basal_dirs>`> :target:`basal<doxid-structsmooth_1_1_workspace_1_1_cage_index_1aefedf6447c77e176eeebaa244b09828a>`;
+		std::vector<double> :target:`basalAt<doxid-structsmooth_1_1_workspace_1_1_cage_index_1a7991e97d665795d66cebbd52a9a79d73>`;
+	};
+.. _details-structsmooth_1_1_workspace_1_1_cage_index:
+
+Detailed Documentation
+~~~~~~~~~~~~~~~~~~~~~~
+
+
+
+Fields
+------
+
+.. index:: pair: variable; prismsAt
+.. _doxid-structsmooth_1_1_workspace_1_1_cage_index_1ad229c271c60fedfe97132f0e1b845ec8:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	std::vector<double> prismsAt
+
+Zero/nonzero pattern of the bond weights the prisms were built from. A ring with a zero bond is left out. The list is built again when that pattern changes, not when a nonzero weight changes.
+
+.. index:: pair: variable; chainsAt
+.. _doxid-structsmooth_1_1_workspace_1_1_cage_index_1a059735767ca33b1c363f555dcc620f80:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	std::vector<double> chainsAt
+
+Zero/nonzero pattern of the bond weights the chains were built from. A bond that is 0 has a zero derivative at dMax, so a chain through that bond is left out until the pattern changes and the chains are built again.
+
+.. index:: pair: variable; touchOff
+.. _doxid-structsmooth_1_1_workspace_1_1_cage_index_1a10dd6f4eec22fd2fa3fea02a10d452d6:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	std::vector<int> touchOff
+
+Chains whose equator or a peripheral is this ring.
+
+.. index:: pair: variable; atomOff
+.. _doxid-structsmooth_1_1_workspace_1_1_cage_index_1a3294916945a1e297d587d0a8ce54f66f:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	std::vector<int> atomOff
+
+Rings through each atom, built with the chains.
+
+.. index:: pair: variable; basalReady
+.. _doxid-structsmooth_1_1_workspace_1_1_cage_index_1ac8b0dc964240ef5b1e7353f70e0ee2a9:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	bool basalReady = false
+
+Basal tests of the current bond weights. Reused until the weights change.
+

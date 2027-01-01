@@ -1,0 +1,36 @@
+.. index:: pair: struct; site::ShellRings
+.. _doxid-structsite_1_1_shell_rings:
+
+struct site::ShellRings
+=======================
+
+.. toctree::
+	:hidden:
+
+Overview
+~~~~~~~~
+
+Census, capped-ring count, and broken-ring count for one ion. :ref:`More...<details-structsite_1_1_shell_rings>`
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/site.hpp>
+	
+	struct ShellRings {
+		// fields
+	
+		std::vector<int> :target:`census<doxid-structsite_1_1_shell_rings_1a1dfe44eca0c7ecb0935f9c6714597f7d>`;
+		int :target:`capped<doxid-structsite_1_1_shell_rings_1ac66239f3223a5752b0c65e85cecf0167>` = 0;
+		int :target:`broken<doxid-structsite_1_1_shell_rings_1ac467baf574d71515b1fb6918732724de>` = 0;
+	};
+.. _details-structsite_1_1_shell_rings:
+
+Detailed Documentation
+~~~~~~~~~~~~~~~~~~~~~~
+
+Census, capped-ring count, and broken-ring count for one ion.
+
+``:ref:`census <doxid-structsite_1_1_shell_rings_1a1dfe44eca0c7ecb0935f9c6714597f7d>``` is ``:ref:`shellRingCensus <doxid-namespacesite_1a3327b0f82b57a80d113b241dec0eb711>``` of ``waterRings``. ``:ref:`capped <doxid-structsite_1_1_shell_rings_1ac66239f3223a5752b0c65e85cecf0167>``` is how many rings ``:ref:`cappedRings <doxid-namespacesite_1a99a4e8b8fb177f7fea900ac24f145d45>``` returns. ``:ref:`broken <doxid-structsite_1_1_shell_rings_1ac467baf574d71515b1fb6918732724de>``` is how many rings ``:ref:`brokenRings <doxid-namespacesite_1a1e366213de1b2f4f04c86f8364b609f6>``` returns: one virtual ion bonded to ``shell``, appended after ``nList``, not the index ``ion``. A negative ``ion`` reports no broken rings.
+

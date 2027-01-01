@@ -1,0 +1,60 @@
+.. index:: pair: class; seams::Voronoi
+.. _doxid-classseams_1_1_voronoi:
+
+class seams::Voronoi
+====================
+
+.. toctree::
+	:hidden:
+
+Overview
+~~~~~~~~
+
+Owned periodic :ref:`Voronoi <doxid-classseams_1_1_voronoi>` geometry. :ref:`More...<details-classseams_1_1_voronoi>`
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <include/seams.hpp>
+	
+	class Voronoi: public :ref:`seams::detail::Handle<doxid-classseams_1_1detail_1_1_handle>` {
+	public:
+		// methods
+	
+		:ref:`seams_voronoi_view<doxid-structseams__voronoi__view>` :ref:`view<doxid-classseams_1_1_voronoi_1aac0e66c8d196c10e0f31405ce716ecd6>`() const;
+	};
+
+Inherited Members
+-----------------
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-inherited-code-block
+
+	public:
+		// methods
+	
+		:ref:`Handle<doxid-classseams_1_1detail_1_1_handle_1a70fca214a6d43d58a4219a108e82f91d>`& :ref:`operator=<doxid-classseams_1_1detail_1_1_handle_1a0dd2050fdf4ea17474fcfd3297824dab>`(const :ref:`Handle<doxid-classseams_1_1detail_1_1_handle_1a70fca214a6d43d58a4219a108e82f91d>`&);
+		:ref:`Handle<doxid-classseams_1_1detail_1_1_handle_1a70fca214a6d43d58a4219a108e82f91d>`& :ref:`operator=<doxid-classseams_1_1detail_1_1_handle_1aca8fcb7f880767384894fc88094d262f>`(:ref:`Handle<doxid-classseams_1_1detail_1_1_handle_1a70fca214a6d43d58a4219a108e82f91d>`&& other);
+		:ref:`operator bool<doxid-classseams_1_1detail_1_1_handle_1ae58d780619badcc49127f4b5e6e78d4e>`() const;
+
+.. _details-classseams_1_1_voronoi:
+
+Detailed Documentation
+~~~~~~~~~~~~~~~~~~~~~~
+
+Owned periodic :ref:`Voronoi <doxid-classseams_1_1_voronoi>` geometry.
+
+Methods
+-------
+
+.. index:: pair: function; view
+.. _doxid-classseams_1_1_voronoi_1aac0e66c8d196c10e0f31405ce716ecd6:
+
+.. ref-code-block:: cpp
+	:class: doxyrest-title-code-block
+
+	:ref:`seams_voronoi_view<doxid-structseams__voronoi__view>` view() const
+
+Borrow the cell and face arrays for the lifetime of this result.
+

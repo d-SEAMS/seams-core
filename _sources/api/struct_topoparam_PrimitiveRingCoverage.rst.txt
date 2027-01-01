@@ -1,0 +1,29 @@
+.. index:: pair: struct; topoparam::PrimitiveRingCoverage
+.. _doxid-structtopoparam_1_1_primitive_ring_coverage:
+
+struct topoparam::PrimitiveRingCoverage
+=======================================
+
+.. toctree::
+	:hidden:
+
+Absolute projected areas of the primitive rings, summed without storing the rings. xy, xz and yz are the same three quantities projAreaSingleRing adds. The neighbour rows are a cutoff CSR with no self entry.
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/order_parameter.hpp>
+	
+	struct PrimitiveRingCoverage {
+		// fields
+	
+		double :target:`xy<doxid-structtopoparam_1_1_primitive_ring_coverage_1a22ee79c807642e8d5650edff91dcf399>` = 0.0;
+		double :target:`xz<doxid-structtopoparam_1_1_primitive_ring_coverage_1a224267227ad04bffa00ab63ca23f2b44>` = 0.0;
+		double :target:`yz<doxid-structtopoparam_1_1_primitive_ring_coverage_1a1cadfa650764be5bf0cbfc407a87ceb8>` = 0.0;
+		double :target:`by_size<doxid-structtopoparam_1_1_primitive_ring_coverage_1a7bc9e27b1eed3ccc7697f61602ea204f>`[4][3] = {};
+		std::int64_t :target:`n3<doxid-structtopoparam_1_1_primitive_ring_coverage_1a73b38b5e3ca2a666afb52b9f665fab9a>` = 0;
+		std::int64_t :target:`n4<doxid-structtopoparam_1_1_primitive_ring_coverage_1a26a19ec12ae7f2c4ed0616e5cc9b6527>` = 0;
+		std::int64_t :target:`n5<doxid-structtopoparam_1_1_primitive_ring_coverage_1add19f5c0e000458286e07e2d2e1e9c4a>` = 0;
+		std::int64_t :target:`n6<doxid-structtopoparam_1_1_primitive_ring_coverage_1afcddf97b65a18ecf4bbfe785747c3bff>` = 0;
+	};

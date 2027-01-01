@@ -1,0 +1,35 @@
+.. index:: pair: namespace; seams::rings
+.. _doxid-namespaceseams_1_1rings:
+
+namespace seams::rings
+======================
+
+.. toctree::
+	:hidden:
+
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	
+	namespace rings {
+
+	// typedefs
+
+	typedef rgsafemath::EftPair :target:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>`;
+	typedef rgsafemath::Sum2 :target:`OrderedSum<doxid-namespaceseams_1_1rings_1afe04f76f09c30224a32a6082c2fcccbe>`;
+
+	// global functions
+
+	:ref:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>` :target:`twoSum<doxid-namespaceseams_1_1rings_1a6ff836765854625e1452c408b6081efb>`(double a, double b);
+	:ref:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>` :target:`twoProd<doxid-namespaceseams_1_1rings_1a001b42c4c32c3c9ef8f30d48477b2448>`(double a, double b);
+	:ref:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>` :target:`ddAdd<doxid-namespaceseams_1_1rings_1a1a75e9f1ab81768921155257ea4f7743>`(:ref:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>` a, :ref:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>` b);
+	:ref:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>` :target:`ddAdd<doxid-namespaceseams_1_1rings_1ae439ee081c2992df972d3f305eb09506>`(:ref:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>` a, double b);
+	:ref:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>` :target:`ddMul<doxid-namespaceseams_1_1rings_1a400e50910f38ecea60e33cca962145b8>`(:ref:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>` a, :ref:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>` b);
+	:ref:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>` :target:`ddMul<doxid-namespaceseams_1_1rings_1ab828db543530388a13981740aec358d0>`(:ref:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>` a, double b);
+	:ref:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>` :target:`ddSub<doxid-namespaceseams_1_1rings_1a382920406cf4ba8cfaabb9ca22b9e7db>`(:ref:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>` a, :ref:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>` b);
+	:ref:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>` :target:`ddDiv<doxid-namespaceseams_1_1rings_1a20ca1ae998c21df362d55477d24a6206>`(:ref:`DD<doxid-namespaceseams_1_1rings_1a9206eb04ee47977c10e047bb7a1c087b>` a, double b);
+
+	} // namespace rings

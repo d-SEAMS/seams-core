@@ -1,0 +1,19 @@
+.. index:: pair: group; Rings
+.. _doxid-group__capi__ring:
+
+Rings
+=====
+
+.. toctree::
+	:hidden:
+
+Primitive rings (Franzblau) and their labels.
+
+Related declarations
+~~~~~~~~~~~~~~~~~~~~
+
+.. _doxid-group__capi__ring_1gabbf626579b43b94756bc570ccb7a1342:
+
+``seams_rings_find``
+
+Primitive rings (Franzblau) up to a maximum size.

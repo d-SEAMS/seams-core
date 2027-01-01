@@ -1,0 +1,28 @@
+.. index:: pair: class; seams::harmonics::BondSum
+.. _doxid-classseams_1_1harmonics_1_1_bond_sum:
+
+class seams::harmonics::BondSum
+===============================
+
+.. toctree::
+	:hidden:
+
+
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/harmonic_arithmetic.hpp>
+	
+	class BondSum {
+	public:
+		// construction
+	
+		:target:`BondSum<doxid-classseams_1_1harmonics_1_1_bond_sum_1ae08caa275986ac0ece97335c8f54ab50>`(double* dst, int width, int capacity, :ref:`product::Reduction<doxid-namespaceseams_1_1product_1a41d6db9da7369504f08bf87d37ab354d>` sum);
+
+		// methods
+	
+		void :target:`add<doxid-classseams_1_1harmonics_1_1_bond_sum_1a8a974ed39edf2afb129722a55ee1a7b6>`(const double* re, const double* im);
+		void :target:`finish<doxid-classseams_1_1harmonics_1_1_bond_sum_1a6e7a9247d8c4c5ffcf9fc85fd5ee3ebb>`();
+	};

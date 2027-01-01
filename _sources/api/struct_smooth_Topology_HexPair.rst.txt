@@ -1,0 +1,36 @@
+.. index:: pair: struct; smooth::Topology::HexPair
+.. _doxid-structsmooth_1_1_topology_1_1_hex_pair:
+
+struct smooth::Topology::HexPair
+================================
+
+.. toctree::
+	:hidden:
+
+Overview
+~~~~~~~~
+
+Two vertex-disjoint candidate hexagons a < b that may pass the HC basal test. :ref:`More...<details-structsmooth_1_1_topology_1_1_hex_pair>`
+
+
+.. ref-code-block:: cpp
+	:class: doxyrest-overview-code-block
+
+	#include <src/include/internal/smooth_cv.hpp>
+	
+	struct HexPair {
+		// fields
+	
+		int :target:`a<doxid-structsmooth_1_1_topology_1_1_hex_pair_1a38b6833f12f1b85133673ee834f82e52>` = 0;
+		int :target:`b<doxid-structsmooth_1_1_topology_1_1_hex_pair_1a75dba027f35d957b48743e3bc2577b8d>` = 0;
+		std::array<int, 36> :target:`bond<doxid-structsmooth_1_1_topology_1_1_hex_pair_1ab19732f28275e9ffffe219cc11d3df6d>` {};
+	};
+.. _details-structsmooth_1_1_topology_1_1_hex_pair:
+
+Detailed Documentation
+~~~~~~~~~~~~~~~~~~~~~~
+
+Two vertex-disjoint candidate hexagons a < b that may pass the HC basal test.
+
+bond[6 \* i + j] is the edge between member i of a and member j of b, or -1 when the pair is not in the graph.
+
