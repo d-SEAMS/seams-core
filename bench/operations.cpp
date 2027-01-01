@@ -383,9 +383,9 @@ void addFrame(std::vector<Case> &cases, const std::string &tag, const Frames &f)
     auto work =
         std::make_shared<smooth::Workspace>(smooth::makeSwitch(3.2, 0.0, 12, 24, 3.4, 3.8), 6);
     work->rebuild(o, all, 0.3);
-    put(name, [&o, work, kind = kind, arg = arg] {
+    put(name, [&o, work, variable = kind, parameter = arg] {
       std::vector<double> grad(3 * static_cast<std::size_t>(o.nop));
-      return work->value(o, kind, arg, grad.data());
+      return work->value(o, variable, parameter, grad.data());
     });
   }
 
