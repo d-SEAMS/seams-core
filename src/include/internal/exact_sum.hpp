@@ -13,11 +13,12 @@
 
 #include <compiler_compat.hpp>
 #include <rgsafemath.hpp>
+#include <rgsafemath_exact.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 
 // Sums of doubles and of products of doubles, held without rounding, and the
@@ -29,123 +30,41 @@ namespace seams::exact {
 
 inline constexpr double kUnitRoundoff = 0x1p-53;
 
-inline void mul64(std::uint64_t a, std::uint64_t b, std::uint64_t &hi,
-                  std::uint64_t &lo) noexcept {
-  const std::uint64_t a0 = a & 0xffffffffULL;
-  const std::uint64_t a1 = a >> 32;
-  const std::uint64_t b0 = b & 0xffffffffULL;
-  const std::uint64_t b1 = b >> 32;
-  const std::uint64_t p00 = a0 * b0;
-  const std::uint64_t p01 = a0 * b1;
-  const std::uint64_t p10 = a1 * b0;
-  const std::uint64_t p11 = a1 * b1;
-  const std::uint64_t mid1 =
-      (p00 >> 32) + (p01 & 0xffffffffULL) + (p10 & 0xffffffffULL);
-  lo = (p00 & 0xffffffffULL) | (mid1 << 32);
-  hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid1 >> 32);
-}
-
-inline void unpackFiniteDouble(double x, bool &neg, std::uint64_t &mant,
-                               int &exp) noexcept {
-  std::uint64_t bits = 0;
-  std::memcpy(&bits, &x, sizeof(bits));
-  neg = (bits >> 63) != 0ULL;
-  const int rawExp = static_cast<int>((bits >> 52) & 0x7ffULL);
-  const std::uint64_t frac = bits & ((std::uint64_t{1} << 52) - 1ULL);
-  if (rawExp == 0) {
-    mant = frac;
-    exp = -1074;
-  } else {
-    mant = (std::uint64_t{1} << 52) | frac;
-    exp = rawExp - 1075;
-  }
-}
-
-// Sum of products of finite doubles, held without rounding as a
-// two's-complement integer in units of 2^-2148. The largest product is below
-// 2^2048, so 4352 bits leave room for 2^155 terms.
+// The exact product can be smaller than the least subnormal. Read the
+// sign before rounding. The packed finite digits are nonnegative except
+// for the signed top digit. The last word holds exceptional flags.
 class ProductAccumulator {
+  using Sum = rgsafemath::ExactAccumulator<2>;
+  Sum sum_;
+
 public:
-  void add(double x, double y) noexcept {
-    if (x == 0.0 || y == 0.0) {
-      return;
-    }
-    bool negX = false;
-    bool negY = false;
-    std::uint64_t mantX = 0;
-    std::uint64_t mantY = 0;
-    int expX = 0;
-    int expY = 0;
-    unpackFiniteDouble(x, negX, mantX, expX);
-    unpackFiniteDouble(y, negY, mantY, expY);
-    std::uint64_t hi = 0;
-    std::uint64_t lo = 0;
-    mul64(mantX, mantY, hi, lo);
-    const int bit = expX + expY + 2148;
-    const std::size_t first = static_cast<std::size_t>(bit >> 6);
-    const unsigned int shift = static_cast<unsigned int>(bit & 63);
-    std::uint64_t word[3] = {lo, hi, 0};
-    if (shift != 0U) {
-      word[0] = lo << shift;
-      word[1] = (lo >> (64U - shift)) | (hi << shift);
-      word[2] = hi >> (64U - shift);
-    }
-    const bool minus = negX != negY;
-    std::uint64_t carry = 0;
-    for (std::size_t k = first; k < kLimbs; ++k) {
-      const std::size_t at = k - first;
-      if (at >= 3 && carry == 0) {
-        break;
-      }
-      const std::uint64_t w = at < 3 ? word[at] : 0;
-      const std::uint64_t old = limb_[k];
-      if (minus) {
-        const std::uint64_t part = old - w;
-        limb_[k] = part - carry;
-        carry = static_cast<std::uint64_t>(old < w) + static_cast<std::uint64_t>(part < carry);
-      } else {
-        const std::uint64_t part = old + w;
-        limb_[k] = part + carry;
-        carry = static_cast<std::uint64_t>(part < old) +
-                static_cast<std::uint64_t>(limb_[k] < part);
-      }
-    }
-  }
+  void add(double x, double y) noexcept { sum_.addProduct(x, y); }
+  void addSquare(double x, bool negative = false) noexcept { sum_.addSquare(x, negative); }
+  double value() const noexcept { return sum_.value(); }
 
   int sign() const noexcept {
-    if ((limb_[kLimbs - 1] >> 63) != 0ULL) {
+    std::int64_t words[Sum::kReductionWords];
+    sum_.packReduction(words);
+    if (words[Sum::kLimbs - 1] < 0) {
       return -1;
     }
-    for (const std::uint64_t w : limb_) {
-      if (w != 0ULL) {
-        return 1;
-      }
-    }
-    return 0;
+    return std::any_of(words, words + Sum::kLimbs, [](auto w) { return w != 0; }) ? 1 : 0;
   }
-
-private:
-  static constexpr std::size_t kLimbs = 68;
-  std::uint64_t limb_[kLimbs] = {};
 };
 
-// Exact sign of sum_k a[k] * b[k] for finite doubles. rgsafemath returns the
-// sum rounded once, and a rounded sum that is not zero has the right sign. A
-// zero is a tie, or a sum too small for a double. When every factor is at
-// least 2^-480 the products are multiples of 2^-1064, so only a tie gives
-// zero. The integer accumulator takes the sums that leaves open.
-SEAMS_NOINLINE SEAMS_COLD inline int exactDotSign(const double *a, const double *b,
-                                                  std::size_t n) noexcept {
-  const double v = rgsafemath_repro_dot(a, b, n);
-  if (std::isfinite(v)) {
-    if (v != 0.0) {
-      return v < 0.0 ? -1 : 1;
+// A certified nonzero dot has the exact sign. With factors at least
+// 2^-480 in magnitude, each product is a multiple of 2^-1064 and even
+// a rounded zero settles the sign. Smaller terms need the full sum.
+inline int exactDotSign(const double *a, const double *b, std::size_t n) noexcept {
+  double rounded;
+  if (rgsafemath::portable::try_certified_dot(a, b, n, rounded)) {
+    if (rounded != 0.0) {
+      return rounded < 0.0 ? -1 : 1;
     }
     bool tie = true;
     for (std::size_t k = 0; k < n && tie; ++k) {
-      const double x = std::fabs(a[k]);
-      const double y = std::fabs(b[k]);
-      tie = x == 0.0 || y == 0.0 || (x >= 0x1p-480 && y >= 0x1p-480);
+      tie = a[k] == 0.0 || b[k] == 0.0 ||
+            (std::abs(a[k]) >= 0x1p-480 && std::abs(b[k]) >= 0x1p-480);
     }
     if (tie) {
       return 0;

@@ -428,40 +428,36 @@ private:
         return false;
       }
     }
-    // Sign of |e|^2 - rc^2 from the products of the parts. The smaller
-    // factor of a cross term is below half the larger, so doubling it cannot
-    // overflow.
-    auto terms = [&](auto &&put) {
-      for (const Expansion &v : e) {
-        for (int m = 0; m < v.size(); ++m) {
-          put(v.part(m), v.part(m));
-          for (int n = m + 1; n < v.size(); ++n) {
-            put(2.0 * v.part(m), v.part(n));
-          }
+    // A single exact component on the boundary already rules out a
+    // strict neighbour. Along an axis the comparison needs no square.
+    int parts = 0;
+    for (const Expansion &v : e) {
+      parts += v.size();
+      if (v.size() == 1 && std::abs(v.part(0)) >= rc_) {
+        return false;
+      }
+    }
+    if (parts <= 1) {
+      return true;
+    }
+    if (e[0].size() <= 1 && e[1].size() <= 1 && e[2].size() <= 1) {
+      const double a[4] = {x, y, z, -rc_};
+      const double b[4] = {x, y, z, rc_};
+      return exactDotSign(a, b, 4) < 0;
+    }
+    // Accumulate |e|^2 - rc^2 directly. In a cross term the smaller
+    // part is below half the larger, so doubling it cannot overflow.
+    ProductAccumulator sum;
+    for (const Expansion &v : e) {
+      for (int m = 0; m < v.size(); ++m) {
+        sum.addSquare(v.part(m));
+        for (int n = m + 1; n < v.size(); ++n) {
+          sum.add(2.0 * v.part(m), v.part(n));
         }
       }
-      put(-rc_, rc_);
-    };
-    constexpr std::size_t kTerms = 128;
-    std::size_t count = 1;
-    for (const Expansion &v : e) {
-      const auto m = static_cast<std::size_t>(v.size());
-      count += m * (m + 1) / 2;
     }
-    if (count > kTerms) {
-      ProductAccumulator sum;
-      terms([&](double u, double v) { sum.add(u, v); });
-      return sum.sign() < 0;
-    }
-    double u[kTerms];
-    double v[kTerms];
-    std::size_t n = 0;
-    terms([&](double s, double t) {
-      u[n] = s;
-      v[n] = t;
-      ++n;
-    });
-    return exactDotSign(u, v, n) < 0;
+    sum.addSquare(rc_, true);
+    return sum.sign() < 0;
   }
 
   template <typename Take>

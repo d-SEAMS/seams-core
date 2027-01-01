@@ -117,27 +117,17 @@ public:
     for (int m = 0; m < 3; m++) {
       for (int i = 0; i < p.e[m].size(); i++) {
         for (int j = 0; j < q.e[m].size(); j++) {
-          a_[n_] = factor * p.e[m].part(i);
-          b_[n_] = q.e[m].part(j);
-          n_++;
+          sum_.add(factor * p.e[m].part(i), q.e[m].part(j));
         }
       }
     }
   }
 
-  int sign() const { return seams::exact::exactDotSign(a_, b_, n_); }
-
-  // The sum rounded once.
-  double value() const { return rgsafemath_repro_dot(a_, b_, n_); }
+  int sign() const { return sum_.sign(); }
+  double value() const { return sum_.value(); }
 
 private:
-  // A lattice vector has at most 6, 4 and 2 parts in x, y and z, and an image
-  // one more in each. shortening() adds an image times a lattice vector, 68
-  // products, and the square of a lattice vector, 56.
-  static constexpr std::size_t kMost = 124;
-  double a_[kMost];
-  double b_[kMost];
-  std::size_t n_ = 0;
+  seams::exact::ProductAccumulator sum_;
 };
 
 // p . q / |q|^2 within 2^-41, or within 2^-47 of itself where it is above 64.
