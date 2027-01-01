@@ -595,10 +595,26 @@ _rgsafemath_options = [
 _rgsafemath_probe = '''
 #include <rgsafemath.h>
 #include <rgsafemath.hpp>
+#include <rgsafemath_exact.hpp>
 #include <rgsafemath_geometry.hpp>
 #include <rgsafemath_lanes.hpp>
 int main() {
   double r[9] = {};
+  using Sum = rgsafemath::ExactAccumulator<2>;
+  Sum sum;
+  std::int64_t packed[Sum::kReductionWords];
+  sum.addSquare(rgsafemath_sigmoid_certified(r[0]));
+  sum.packReduction(packed);
+  r[0] = sum.value();
+  if (!rgsafemath::portable::try_certified_dot(r, r, 1, r[1])) {
+    r[1] = static_cast<double>(packed[Sum::kLimbs - 1]);
+  }
+  rgsafemath_assignment_config_t config{};
+  config.solver = RGSAFEMATH_ASSIGN_SHORTEST_PATHS;
+  size_t row, column, count;
+  double total;
+  rgsafemath_solve_assignment(r, 1, 1, &config, &row, &column, 1, &count, &total,
+                             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
   const rgsafemath::geometry::LowerCell cell{1.0, 1.0, 1.0, 0.0, 0.0, 0.0};
   const auto gap = cell.fraction_gap(1.0, 1.0, 1.0, 0.0, 0.0, 0.0);
   rgsafemath_gemm_plain(0, 0, 1, 1, 1, 1.0, r, 1, r, 1, 0.0, r + 1, 1);

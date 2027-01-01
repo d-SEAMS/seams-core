@@ -122,8 +122,9 @@ degrees, cosine \(1/2\), and ideal eclipsed ice lies at 0 degrees,
 cosine 1. An arm above 0.90 is eclipsed. Four eclipsed arms are left
 unmatched, except on the recovery pass, where that pattern is
 hexagonal. The eclipsed arm is anchored to the eclipsed arm of the
-template. The four-point orientation uses one Jacobi sweep and the
-seventeen-atom residual uses two. A shell that is still far after a few
+template. The four-point orientation uses one Jacobi sweep. For the
+seventeen-atom residual, the fit uses the largest eigenvalue of the
+converged Horn matrix. A shell that is still far after a few
 correspondences is left unmatched, and a shell with only one crystal
 neighbour is abandoned sooner than a shell with two.
 
@@ -197,8 +198,10 @@ label. The two CHILL+ rules are on
 [[file:chill-plus-rules.org][CHILL+: the published rule and the OVITO rule]].
 
 A build uses IRA and SOFI when libira is linked, and spglib when
-libsymspg is linked. Without libira the matcher is the in-tree Kabsch
-search. ~pointGroup~ returns status 2 when SOFI is absent.
+libsymspg is linked. Without libira the matcher starts from the 24 proper
+rotations of a cube. It alternates a minimum-cost assignment and a Kabsch
+rotation through rgsafemath. A trial ends when the pairing stays the same
+or after six rotations. ~pointGroup~ returns status 2 when SOFI is absent.
 ~spaceGroup~ returns status 2 when spglib is absent, and
 ~seams symmetry~ then prints ~space-group off~.
 

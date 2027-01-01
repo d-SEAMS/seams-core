@@ -11,8 +11,8 @@
 // Local symmetry of ice, hydrate cages and rings.
 //
 // Matching uses IRA (Gunde, Salles, Hemeryck, Martin-Samos, JCIM 2021,
-// 10.1021/acs.jcim.1c00567) when libira is linked, and a Kabsch-Hungarian
-// search otherwise. Point groups use SOFI (Gunde et al., JCP 2024,
+// 10.1021/acs.jcim.1c00567) when libira is linked. Otherwise it alternates
+// assignment and Kabsch rotation. Point groups use SOFI (Gunde et al., JCP 2024,
 // 10.1063/5.0215689). Space groups use spglib (Togo, Shinohara, Tanaka,
 // STAM Methods 2024, 10.1080/27660400.2024.2384822) when libsymspg is linked.
 //
