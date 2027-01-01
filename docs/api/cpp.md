@@ -155,6 +155,11 @@ from two bonds joined at one site.
 
 ## Nucleus membership
 
+The published and OVITO CHILL+ rules read the same cutoff rows by
+cloud index. The published rule uses the four nearest neighbours and
+the OVITO rule uses the full row. `science::nucleusOf` leaves the
+published labels and bond correlations on the cloud.
+
 The nucleus counts and per-atom labels use the same connected
 components of the cutoff graph. An edge counts only when both atoms
 pass the selection. A selected atom with no such edge forms a

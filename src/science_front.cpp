@@ -14,7 +14,6 @@
 
 #include <bop.hpp>
 #include <cell_axis.hpp>
-#include <chill_plus_scheme.hpp>
 #include <cluster_rows.hpp>
 #include <interface_order.hpp>
 #include <local_symmetry.hpp>
@@ -88,7 +87,7 @@ struct Prepared {
 
 // The labels of one frame with the list they come from. A frame whose list
 // cannot be built is an error: without neighbours every molecule is a liquid.
-Prepared prepare(Cloud &cloud, double q6Cut) {
+Prepared prepare(Cloud &cloud, bool keepBonds) {
   Prepared out;
   out.mol.resize(static_cast<std::size_t>(std::max(cloud.nop, 0)));
   if (cloud.nop <= 0) {
@@ -100,13 +99,7 @@ Prepared prepare(Cloud &cloud, double q6Cut) {
   std::vector<int> shell;
   symm::classifyIceCloud(cloud, shell);
   const auto q6 = chill::steinhardtQlCutoff(cloud, kCutoffA, 6, 1, true);
-  std::vector<int> indexToID(static_cast<std::size_t>(cloud.nop));
-  for (int i = 0; i < cloud.nop; ++i) {
-    indexToID[static_cast<std::size_t>(i)] = cloud.pts[static_cast<std::size_t>(i)].atomID;
-  }
-  const auto idRows = nneigh::idRowsFromCsr(cloud, indexToID, out.offsets, out.cols);
-  chill::applyChillPlus(cloud, idRows, chill::ChillPlusRule::Published, false);
-  (void)q6Cut;
+  chill::chillPlusFromCsr(cloud, out.offsets, out.cols, keepBonds);
   for (int i = 0; i < cloud.nop; ++i) {
     Molecule &m = out.mol[static_cast<std::size_t>(i)];
     m.chill = chillCode(cloud.pts[static_cast<std::size_t>(i)].iceType);
@@ -266,7 +259,7 @@ Layers layersOf(const Cloud &cloud, int axis, double binWidth) {
     return out;
   }
   Cloud work = cloud;
-  const Prepared prep = prepare(work, kQ6BarIceCut);
+  const Prepared prep = prepare(work, false);
   const double dr = binWidth > 0.0 ? binWidth : 1.0;
   const int nb = std::max(8, static_cast<int>(rgsafemath::round_inline(span / dr)));
   const double width = span / static_cast<double>(nb);
@@ -469,7 +462,7 @@ NucleusFrame nucleusOf(Cloud &cloud, int frame, double q6Cut) {
   NucleusFrame rec;
   rec.frame = frame;
   rec.nop = cloud.nop;
-  const Prepared prep = prepare(cloud, q6Cut);
+  const Prepared prep = prepare(cloud, true);
   if (cloud.nop <= 0) {
     return rec;
   }
@@ -530,20 +523,13 @@ NucleusFrame nucleusOf(Cloud &cloud, int frame, double q6Cut) {
   return rec;
 }
 
-std::vector<AtomRow> labelAtoms(Cloud cloud, double q6Cut) {
+std::vector<AtomRow> labelAtoms(Cloud cloud, double) {
   std::vector<AtomRow> rows;
   if (cloud.nop <= 0) {
     return rows;
   }
-  Cloud ovitoCloud = cloud;
-  const Prepared published = prepare(cloud, q6Cut);
-  std::vector<int> indexToID(static_cast<std::size_t>(ovitoCloud.nop));
-  for (int i = 0; i < ovitoCloud.nop; ++i) {
-    indexToID[static_cast<std::size_t>(i)] = ovitoCloud.pts[static_cast<std::size_t>(i)].atomID;
-  }
-  const auto idRows =
-      nneigh::idRowsFromCsr(ovitoCloud, indexToID, published.offsets, published.cols);
-  chill::applyChillPlus(ovitoCloud, idRows, chill::ChillPlusRule::Ovito, false);
+  const Prepared published = prepare(cloud, false);
+  chill::chillPlusOvitoFromCsr(cloud, published.offsets, published.cols);
 
   const auto extendedMask =
       maskOf(published.mol, [](const Molecule &m) { return isExtended(m.chill); });
@@ -558,7 +544,7 @@ std::vector<AtomRow> labelAtoms(Cloud cloud, double q6Cut) {
     row.y = p.y;
     row.z = p.z;
     row.chill = m.chill;
-    row.chillOvito = chillCode(ovitoCloud.pts[static_cast<std::size_t>(i)].iceType);
+    row.chillOvito = chillCode(p.iceType);
     row.shell = m.shell;
     row.q6 = m.q6;
     row.q6bar = m.q6bar;

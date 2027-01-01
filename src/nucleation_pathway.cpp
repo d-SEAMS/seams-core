@@ -15,7 +15,6 @@
 #include <nucleation_pathway.hpp>
 
 #include <bop.hpp>
-#include <chill_plus_scheme.hpp>
 #include <cluster_rows.hpp>
 #include <local_symmetry.hpp>
 #include <franzblau.hpp>
@@ -512,14 +511,7 @@ FrameRecord analyzeFrame(molSys::PointCloud<molSys::Point<double>, double> &clou
                    largestComponent(solidOffsets, solidCols, solid, symTag));
   }
 
-  std::vector<int> indexToID(static_cast<std::size_t>(cloud.nop));
-  for (int i = 0; i < cloud.nop; ++i) {
-    indexToID[static_cast<std::size_t>(i)] =
-        cloud.pts[static_cast<std::size_t>(i)].atomID;
-  }
-  const auto idRows = nneigh::idRowsFromCsr(cloud, indexToID, offsets, cols);
-
-  chill::applyChillPlus(cloud, idRows, chill::ChillPlusRule::Ovito, false);
+  chill::chillPlusOvitoFromCsr(cloud, offsets, cols);
   tallyChill(cloud, rec.ovitoCubic, rec.ovitoHex, rec.ovitoInter, rec.ovitoClath,
              rec.ovitoInterClath, rec.ovitoWater);
   {
@@ -527,11 +519,10 @@ FrameRecord analyzeFrame(molSys::PointCloud<molSys::Point<double>, double> &clou
     storeComponent(rec.nOvitoCore, rec.cOvitoCore, rec.hOvitoCore,
                    largestComponent(offsets, cols, maskCore(tag), tag));
     storeComponent(rec.nOvitoExt, rec.cOvitoExt, rec.hOvitoExt,
-                   largestComponent(offsets, cols, maskExtended(cloud),
-                                    tag));
+                   largestComponent(offsets, cols, maskExtended(cloud), tag));
   }
 
-  chill::applyChillPlus(cloud, idRows, chill::ChillPlusRule::Published, false);
+  chill::chillPlusFromCsr(cloud, offsets, cols);
   tallyChill(cloud, rec.chillCubic, rec.chillHex, rec.chillInter, rec.chillClath,
              rec.chillInterClath, rec.chillWater);
   {
@@ -539,8 +530,7 @@ FrameRecord analyzeFrame(molSys::PointCloud<molSys::Point<double>, double> &clou
     storeComponent(rec.nChillCore, rec.cChillCore, rec.hChillCore,
                    largestComponent(offsets, cols, maskCore(tag), tag));
     storeComponent(rec.nChillExt, rec.cChillExt, rec.hChillExt,
-                   largestComponent(offsets, cols, maskExtended(cloud),
-                                    tag));
+                   largestComponent(offsets, cols, maskExtended(cloud), tag));
   }
   return rec;
 }
