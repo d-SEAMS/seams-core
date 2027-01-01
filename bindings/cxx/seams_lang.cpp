@@ -954,35 +954,13 @@ int classify_chill(seams_frame *frame, double cutoff, int type,
       throw std::invalid_argument("unknown CHILL graph '" + which +
                                   "' (use cutoff or mutual)");
     }
-    // Published cutoff CHILL+ reads its own pair rows. The solid-harmonic
-    // kernel handles an orthorhombic cell and a restricted triclinic cell.
-    // The CSR route covers the same cells when that kernel declines, and
-    // every other graph keeps the neighbour list the caller asked for.
-    bool publishedCutoff = false;
-    if (plus && which == "cutoff" && published &&
-        chill::chillPlusPublishedCutoff(frame->cloud, cutoff, typ)) {
-      publishedCutoff = true;
-    } else if (plus && which == "cutoff" && published) {
-      std::vector<int> subset;
-      const std::vector<int> *sub = nullptr;
-      if (typ > 0) {
-        subset.reserve(static_cast<std::size_t>(frame->cloud.nop));
-        for (int i = 0; i < frame->cloud.nop; ++i) {
-          if (frame->cloud.pts[static_cast<std::size_t>(i)].type == typ) {
-            subset.push_back(i);
-          }
-        }
-        sub = &subset;
-      }
-      std::vector<int> offsets;
-      std::vector<int> cols;
-      if (nneigh::orthoFullCsr(frame->cloud, sub, cutoff, offsets, cols, false)) {
-        chill::chillPlusFromCsr(frame->cloud, offsets, cols);
-        write_ice_labels(frame, type, labels, counts9);
-        return 0;
-      }
-    }
-    if (!publishedCutoff) {
+    // Published cutoff CHILL+ lists its own pairs. A frame it declines, and
+    // every other rule or graph, takes the rows the caller asked for.
+    const bool classified =
+        plus && published && which == "cutoff" &&
+        (frame->cloud.nop == 0 ||
+         chill::chillPlusPublishedCutoff(frame->cloud, cutoff, typ));
+    if (!classified) {
       auto nList = bond_list(frame->cloud, cutoff, typ, which, 4);
       if (plus) {
         chill::applyChillPlus(frame->cloud, nList, chill::chillPlusRule(named),
@@ -992,29 +970,7 @@ int classify_chill(seams_frame *frame, double cutoff, int type,
         chill::getIceTypeNoPrint(frame->cloud, nList, false);
       }
     }
-    const int n = frame->cloud.nop;
-    frame->labels.assign(static_cast<std::size_t>(std::max(n, 0)), 6);
-    int counts[9] = {};
-    for (int i = 0; i < n; ++i) {
-      const auto &point = frame->cloud.pts[static_cast<std::size_t>(i)];
-      int label = static_cast<int>(point.iceType);
-      if (!keep_atom(point.type, type)) {
-        label = static_cast<int>(molSys::atom_state_type::unclassified);
-      }
-      frame->labels[static_cast<std::size_t>(i)] = label;
-      if (keep_atom(point.type, type)) {
-        counts[label] += 1;
-      }
-    }
-    if (labels != nullptr) {
-      if (n > 0) {
-        std::memcpy(labels, frame->labels.data(),
-                    static_cast<std::size_t>(n) * sizeof(int));
-      }
-    }
-    if (counts9 != nullptr) {
-      std::memcpy(counts9, counts, sizeof(counts));
-    }
+    write_ice_labels(frame, type, labels, counts9);
     return 0;
   } catch (...) {
     remember_exception();

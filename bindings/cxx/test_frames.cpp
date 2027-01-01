@@ -146,6 +146,11 @@ int chordless_selection() {
                                            nullptr, empty_counts) == 0 &&
                    empty_counts[0] == 0 && empty_counts[6] == 0,
                "empty q4 q6 chill zeros counts");
+  std::fill_n(empty_counts, 9, 9);
+  bad += check(empty != nullptr &&
+                   seams_frame_chill_plus(empty, 3.5, 0, "cutoff", nullptr, empty_counts) == 0 &&
+                   std::count(empty_counts, empty_counts + 9, 0) == 9,
+               "empty cutoff chill plus zeros counts");
   seams_frame_free(empty);
   seams_frame_free(typed);
   seams_frame_free(picked);
