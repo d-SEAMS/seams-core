@@ -111,6 +111,10 @@ python3 bench/operations.py \
 ```
 
 `--case NAME` keeps the operations whose name contains `NAME`.
+The water frames use atom IDs for CHILL, CHILL+, Steinhardt order,
+averaged q6 and crystal templates. The q6 bond score uses the same
+neighbours by cloud index. The BCC template case uses the eight nearest
+neighbours of each iron atom and reports the number identified as BCC.
 The table has the medians, the type 7 interquartile ranges and the relative
 change.
 The last column is the largest relative difference between the values of the two

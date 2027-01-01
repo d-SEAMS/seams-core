@@ -192,14 +192,16 @@ void addFrame(std::vector<Case> &cases, const std::string &tag, const Frames &f)
   const Cloud &o = f.oxygen;
   const Cloud &w = f.water;
   const Cloud &b = f.brine;
+  // Bond order and template rows hold atom IDs. The bond score
+  // reads cloud indices in a CSR with no self entry.
   const auto rows =
-      std::make_shared<std::vector<std::vector<int>>>(nneigh::getNewNeighbourListByIndex(o, 3.5));
-  const auto four = std::make_shared<std::vector<std::vector<int>>>(
-      nneigh::kNearestNeighbourList(o, 4, 6.0, kOxygen));
+      std::make_shared<std::vector<std::vector<int>>>(nneigh::neighListO(3.5, o, kOxygen));
   auto offsets = std::make_shared<std::vector<int>>(1, 0);
   auto cols = std::make_shared<std::vector<int>>();
   for (const auto &row : *rows) {
-    cols->insert(cols->end(), row.begin() + 1, row.end());
+    for (std::size_t j = 1; j < row.size(); ++j) {
+      cols->push_back(o.idIndexMap.at(row[j]));
+    }
     offsets->push_back(static_cast<int>(cols->size()));
   }
   std::vector<int> all(static_cast<std::size_t>(o.nop));
@@ -464,6 +466,20 @@ int main(int argc, char **argv) {
   cases.push_back({"Willard-Chandler surface/straight",
                    [&straight] { return iface::willardChandler(straight.oxygen).meanRadius; }});
   const Cloud iron = ironCrystal();
+  // The water frames can have no sites with six neighbours. In iron
+  // the first shell contains eight sites even with the displacement.
+  std::vector<int> ironOffsets, ironCols;
+  if (!nneigh::orthoFullCsr(iron, nullptr, 2.7, ironOffsets, ironCols)) {
+    std::fprintf(stderr, "could not list the iron neighbours\n");
+    return 1;
+  }
+  cases.push_back({"template match BCC/straight", [&iron, &ironOffsets, &ironCols] {
+                     double bcc = 0.0;
+                     for (const auto &hit : chill::classifyTemplates(iron, ironOffsets, ironCols, 8)) {
+                       bcc += hit.kind == chill::CrystalKind::bcc;
+                     }
+                     return bcc;
+                   }});
   const std::vector<int> atoms = [&iron] {
     std::vector<int> all(iron.pts.size());
     std::iota(all.begin(), all.end(), 0);
