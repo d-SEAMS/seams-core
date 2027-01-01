@@ -25,6 +25,7 @@
 #include <harmonic_arithmetic.hpp>
 #include <index_cast.hpp>
 #include <neighbours.hpp>
+#include <order_blocks.hpp>
 #include <order_rows.hpp>
 #include <real_harmonics.hpp>
 #include <region_errors.hpp>
@@ -1731,14 +1732,16 @@ struct FirstChill {
 // times.
 constexpr std::size_t kLabelGrain = 1024;
 
-// No other sum over the bonds of a shell.
-struct NoSum {};
+// Nothing else from the bonds of a block.
+struct LabelsOnly {
+  void operator()(int, int, const gen::BondColumns &, const int *) const {}
+};
 
 // One rule on the rows of one frame: the bonds of each atom and their q_3m,
-// the classes of the bonds and the labels. also(i, most) starts another sum
-// over the shell of atom i, which takes its bonds in the order of the row.
-// Each chunk holds step atoms. Returns the cubic count.
-template <class Rule, class Rows, class Also = NoSum>
+// the classes of the bonds and the labels. also(begin, end, bonds, offsets)
+// gets every bond of atoms begin to end in the order of their rows, which end at
+// offsets. Each chunk holds step atoms. Returns the cubic count.
+template <class Rule, class Rows, class Also = LabelsOnly>
 int chillLabels(Frame &yCloud, const Rows &rows, bool keepBonds, std::size_t step,
                 const Also &also = {}) {
   const gen::RowDisplacements displacements(yCloud);
@@ -1760,6 +1763,7 @@ int chillLabels(Frame &yCloud, const Rows &rows, bool keepBonds, std::size_t ste
         const gen::CsrRows listed = rows(begin);
         bonds.read(displacements, begin, end, listed, Rule::apart, Rule::most);
         bonds.sum(arithmetic, Rule::most, shells.order[static_cast<std::size_t>(begin)].row);
+        also(begin, end, bonds.listed(), listed.offsets);
         for (int i = begin; i < end; ++i) {
           const int shell = bonds.count(i - begin);
           const bool four = Rule::crystal(shell);
@@ -1768,17 +1772,6 @@ int chillLabels(Frame &yCloud, const Rows &rows, bool keepBonds, std::size_t ste
           // and for the caller.
           const bool used = Rule::readsNeighbours || keepBonds || four;
           shells.take(bonds, i - begin, i, used ? std::min(shell, 4) : 0);
-          if constexpr (!std::is_same_v<Also, NoSum>) {
-            const auto &all = bonds.listed();
-            const int *row = listed.offsets + (i - begin);
-            auto shellSum = also(i, row[1] - row[0]);
-            for (int k = row[0] - listed.offsets[0]; k < row[1] - listed.offsets[0]; ++k) {
-              if (all.square[k] > 0.0) {
-                shellSum.add(all.x[k], all.y[k], all.z[k]);
-              }
-            }
-            shellSum.finish();
-          }
         }
       });
     } else if (stage == 1) {
@@ -1877,64 +1870,6 @@ bool cutoffChillPlus(Frame &yCloud, double cutoff, int typeI, bool listed = true
 // held-out seeds 91001, 92002 and 93003. A shell of four then labels cubic.
 constexpr double kSymbolicCubicCut = 0.8528497963226561 + 1e-6;
 
-// q4 and q6 of a frame and the rows of harmonics that their averages read.
-struct OrderColumns {
-  seams::harmonics::Arithmetic math;
-  std::vector<double> qlm4, qlm6;
-  std::vector<double> &q4, &q6;
-};
-constexpr double kScaleFour = 4.0 * std::numbers::pi / 9.0;
-constexpr double kScaleSix = 4.0 * std::numbers::pi / 13.0;
-
-// Both sums of one atom. Its bonds go through the harmonics eight at a time.
-class ShellOrders {
-public:
-  ShellOrders(OrderColumns &out, int atom, int most)
-      : out_(out), at_(static_cast<std::size_t>(atom)), four_(sum4_, 18, most, out.math.sum),
-        six_(sum6_, 26, most, out.math.sum) {}
-
-  void add(double x, double y, double z) {
-    x_[filled_] = x;
-    y_[filled_] = y;
-    z_[filled_] = z;
-    if (++filled_ == 8) flush();
-  }
-
-  // An atom without a bond keeps the zeros of its columns.
-  void finish() {
-    flush();
-    if (!bonded_) return;
-    four_.finish();
-    six_.finish();
-    out_.q4[at_] = rgsafemath::sqrt_inline(kScaleFour * out_.math.complexPower(sum4_, 18));
-    out_.q6[at_] = rgsafemath::sqrt_inline(kScaleSix * out_.math.complexPower(sum6_, 26));
-    std::copy_n(sum4_, 18, out_.qlm4.data() + at_ * 18);
-    std::copy_n(sum6_, 26, out_.qlm6.data() + at_ * 26);
-  }
-
-private:
-  void flush() {
-    if (filled_ == 0) return;
-    double re4[8 * 9], im4[8 * 9], re6[8 * 13], im6[8 * 13];
-    seams::ylm::ylmBatch(4, x_, y_, z_, filled_, re4, im4);
-    seams::ylm::ylmBatch(6, x_, y_, z_, filled_, re6, im6);
-    for (int bond = 0; bond < filled_; ++bond) {
-      four_.add(re4 + bond * 9, im4 + bond * 9);
-      six_.add(re6 + bond * 13, im6 + bond * 13);
-    }
-    bonded_ = true;
-    filled_ = 0;
-  }
-
-  OrderColumns &out_;
-  std::size_t at_;
-  double sum4_[18] = {}, sum6_[26] = {};
-  seams::harmonics::BondSum four_, six_;
-  double x_[8], y_[8], z_[8];
-  int filled_ = 0;
-  bool bonded_ = false;
-};
-
 } // namespace
 
 bool chill::q4q6ChillPlus(
@@ -1962,23 +1897,21 @@ bool chill::q4q6ChillPlus(
   for (auto *q : {&q4, &q6, &q4bar, &q6bar}) {
     q->assign(atoms, 0.0);
   }
-  OrderColumns order{{}, std::vector<double>(atoms * 18), std::vector<double>(atoms * 26), q4, q6};
+  seams::harmonics::FrameOrder four(4, false, q4.data()), six(6, false, q6.data());
+  seams::harmonics::OrderRows rows4, rows6;
+  four.keep(rows4, atoms);
+  six.keep(rows6, atoms);
   // An atom costs about five times as much as its label alone.
   constexpr std::size_t grain = 64;
-  chillLabels<PublishedPlus>(yCloud, ListedRows{offsets, cols}, true,
-                             seams::team::evenChunk(atoms, grain),
-                             [&](int i, int most) { return ShellOrders(order, i, most); });
+  chillLabels<PublishedPlus>(
+      yCloud, ListedRows{offsets, cols}, true, seams::team::evenChunk(atoms, grain),
+      [&](int begin, int end, const gen::BondColumns &bonds, const int *ends) {
+        four.read(begin, end, bonds, ends);
+        six.read(begin, end, bonds, ends);
+      });
   seams::team::forRange(atoms, grain, [&](std::size_t begin, std::size_t end, int) {
-    for (std::size_t i = begin; i < end; ++i) {
-      const auto average = [&](const std::vector<double> &qlm, int width, double scale) {
-        double mean[26];
-        order.math.neighbourMean(mean, width, qlm.data(), static_cast<int>(i), cols.data(),
-                                 offsets[i], offsets[i + 1]);
-        return rgsafemath::sqrt_inline(scale * order.math.power(mean, width));
-      };
-      q4bar[i] = average(order.qlm4, 18, kScaleFour);
-      q6bar[i] = average(order.qlm6, 26, kScaleSix);
-    }
+    four.average(static_cast<int>(begin), static_cast<int>(end), offsets, cols, q4bar.data());
+    six.average(static_cast<int>(begin), static_cast<int>(end), offsets, cols, q6bar.data());
   });
   return true;
 }

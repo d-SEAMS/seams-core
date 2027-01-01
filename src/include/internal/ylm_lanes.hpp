@@ -11,6 +11,7 @@ namespace RGSAFEMATH_LANES_NAME {
 
 using namespace rgsafemath::lanes::RGSAFEMATH_LANES_NAME;
 
+#include <row_lanes.hpp>
 #include <ylm_terms.hpp>
 
 // Degree L of a pack of bonds. A lane that is not live gives zeros, and the
@@ -50,72 +51,92 @@ static inline void batch(const double *dx, const double *dy, const double *dz, i
   }
 }
 
-template <int L>
-static inline bool sumRows4(const double *dx, const double *dy, const double *dz, double *rows,
-                            int stride, int keep) {
-  constexpr int components = 2 * L + 1;
-  const Mask all = Pack(0.0) < Pack(1.0);
-  for (int atom = 0; atom < 8; atom += Pack::width) {
-    // Real and imaginary parts side by side, as in a row.
-    Pack sum[2 * components];
-    for (int m = 0; m < 2 * keep; ++m) {
-      sum[m] = Pack(0.0);
-    }
-    for (int bond = 0; bond < 4; ++bond) {
-      const int at = 8 * bond + atom;
-      Pack re[components], im[components];
-      const Mask live =
-          harmonics<L>(Pack::load(dx + at), Pack::load(dy + at), Pack::load(dz + at), all, re, im);
-      if (bits(live) != bits(all)) {
-        return false;
-      }
-      for (int m = 0; m < keep; ++m) {
-        sum[2 * m] = sum[2 * m] + re[m];
-        sum[2 * m + 1] = sum[2 * m + 1] + im[m];
-      }
-    }
-    store_rows(sum, 2 * keep, Pack::width, rows + static_cast<std::ptrdiff_t>(atom) * stride,
-               static_cast<std::size_t>(stride));
+// The order of the q_lm in each lane, from the parts m = -L to 0 with mirror and
+// otherwise from all of them, real and imaginary in turn. A part with m > 0 has
+// the modulus of its partner, and the squares add from m = -L to L either way.
+template <int L, bool mirror>
+RGSAFEMATH_LANES_INLINE Pack orderOf(const Pack *row, const Pack &prefactor) {
+  constexpr int parts = mirror ? L + 1 : 2 * L + 1;
+  Pack square[parts], power(0.0);
+  for (int m = 0; m < parts; ++m) {
+    square[m] = row[2 * m] * row[2 * m] + row[2 * m + 1] * row[2 * m + 1];
+    power = power + square[m];
   }
-  return true;
+  for (int m = L - 1; mirror && m >= 0; --m) {
+    power = power + square[m];
+  }
+  return sqrt(prefactor * power);
 }
 
-template <int L>
-static inline void localQl(const double *dx, const double *dy, const double *dz, int bonds,
-                           const int *used, double prefactor, double *ql) {
-  constexpr int components = 2 * L + 1;
+// The mean harmonics q_lm over the bonds of each atom and their order, with an
+// atom in each lane. The atoms have the rows of a block in x, y and z, and a
+// bond of length zero does not count. An atom without a bond gets zeros. rows
+// takes the parts of an atom every stride numbers, unless it is null.
+template <int L, bool mirror>
+static inline void orders(const double *x, const double *y, const double *z, const int *offsets,
+                          int atoms, double prefactor, double *rows, int stride, double *ql) {
+  constexpr int parts = mirror ? L + 1 : 2 * L + 1;
+  constexpr int wide = Pack::width;
   const Pack zero(0.0), one(1.0);
-  for (int atom = 0; atom < 8; atom += Pack::width) {
-    double count[Pack::width];
-    int most = 0;
-    for (int k = 0; k < Pack::width; ++k) {
-      count[k] = used[atom + k];
-      most = used[atom + k] > most ? used[atom + k] : most;
-    }
-    const Pack shell = Pack::load(count);
-    Pack sumRe[components], sumIm[components];
-    for (int m = 0; m < components; ++m) {
-      sumRe[m] = sumIm[m] = zero;
-    }
-    for (int bond = 0; bond < bonds && bond < most; ++bond) {
-      const std::ptrdiff_t at = 8 * static_cast<std::ptrdiff_t>(bond) + atom;
-      Pack re[components], im[components];
-      harmonics<L>(Pack::load(dx + at), Pack::load(dy + at), Pack::load(dz + at),
-                   Pack(static_cast<double>(bond)) < shell, re, im);
-      for (int m = 0; m < components; ++m) {
-        sumRe[m] = sumRe[m] + re[m];
-        sumIm[m] = sumIm[m] + im[m];
+  for (int first = 0; first < atoms; first += wide) {
+    RowLanes bonds(offsets, first, atoms);
+    Pack sum[2 * parts], used = zero;
+    for (Pack &part : sum) part = zero;
+    for (int from = 0; from < bonds.longest; from += wide, bonds.next()) {
+      Pack px[wide], py[wide], pz[wide];
+      bonds.read(x, px);
+      bonds.read(y, py);
+      bonds.read(z, pz);
+      for (int k = 0; k < wide && from + k < bonds.longest; ++k) {
+        Pack re[2 * L + 1], im[2 * L + 1];
+        const Mask live = harmonics<L>(px[k], py[k], pz[k], bonds.has(from + k), re, im);
+        used = used + select(live, one, zero);
+        for (int m = 0; m < parts; ++m) {
+          sum[2 * m] = sum[2 * m] + re[m];
+          sum[2 * m + 1] = sum[2 * m + 1] + im[m];
+        }
       }
     }
-    const Mask some = shell > zero;
-    const Pack inverse = one / select(some, shell, one);
-    Pack power = zero;
-    for (int m = 0; m < components; ++m) {
-      const Pack re = sumRe[m] * inverse;
-      const Pack im = sumIm[m] * inverse;
-      power = power + (re * re + im * im);
+    const Pack inverse = one / select(used > zero, used, one);
+    for (Pack &part : sum) part = part * inverse;
+    const int live = atoms - first < wide ? atoms - first : wide;
+    if (rows != nullptr) {
+      store_rows(sum, 2 * parts, live, rows + static_cast<std::ptrdiff_t>(first) * stride,
+                 static_cast<std::size_t>(stride));
     }
-    select(some, sqrt(Pack(prefactor) * power), zero).store(ql + atom);
+    store_first(orderOf<L, mirror>(sum, Pack(prefactor)), ql + first, live);
+  }
+}
+
+// The order of the mean over the row of an atom and the rows of its
+// neighbours, for the atoms from begin to end. Each row starts stride numbers
+// after the one before it, so many that whole packs cover the parts of a row.
+template <int L, bool mirror>
+static inline void averages(const double *rows, int stride, const int *offsets, const int *cols,
+                            int begin, int end, double prefactor, double *ql) {
+  constexpr int wide = Pack::width;
+  constexpr int packs = (2 * (mirror ? L + 1 : 2 * L + 1) + wide - 1) / wide;
+  for (int first = begin; first < end; first += wide) {
+    const int live = end - first < wide ? end - first : wide;
+    Pack part[packs * wide];
+    for (int k = 0; k < wide; ++k) {
+      if (k >= live) {
+        for (int p = 0; p < packs; ++p) part[p * wide + k] = Pack(0.0);
+        continue;
+      }
+      const int i = first + k;
+      const double *row = rows + static_cast<std::ptrdiff_t>(i) * stride;
+      Pack sum[packs];
+      for (int p = 0; p < packs; ++p) sum[p] = Pack::load(row + p * wide);
+      for (int bond = offsets[i]; bond < offsets[i + 1]; ++bond) {
+        const double *other = rows + static_cast<std::ptrdiff_t>(cols[bond]) * stride;
+        for (int p = 0; p < packs; ++p) sum[p] = sum[p] + Pack::load(other + p * wide);
+      }
+      const Pack inverse(1.0 / static_cast<double>(offsets[i + 1] - offsets[i] + 1));
+      for (int p = 0; p < packs; ++p) part[p * wide + k] = sum[p] * inverse;
+    }
+    for (int p = 0; p < packs; ++p) transpose(part + p * wide);
+    store_first(orderOf<L, mirror>(part, Pack(prefactor)), ql + (first - begin), live);
   }
 }
 

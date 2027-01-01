@@ -114,11 +114,13 @@ struct Arithmetic {
     }
   }
 
-  void neighbourMean(double *dst, int width, const double *qlm, int i,
+  // Over the row of atom i and the rows that cols names. A row starts stride
+  // numbers after the one before it.
+  void neighbourMean(double *dst, int width, const double *qlm, int stride, int i,
                      const int *cols, int begin, int end) const {
     mean(dst, width, end - begin + 1, [&](int k) {
       const auto j = static_cast<std::size_t>(k == 0 ? i : cols[begin + k - 1]);
-      return qlm + j * static_cast<std::size_t>(width);
+      return qlm + j * static_cast<std::size_t>(stride);
     });
   }
 };

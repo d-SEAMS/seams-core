@@ -24,23 +24,22 @@ void ylm12AddBonds(const double *dx, const double *dy, const double *dz, int n,
 void ylmBatch(int orderL, const double *dx, const double *dy, const double *dz,
               int n, double *re, double *im);
 
-// Eight atoms, four bonds each. dx, dy and dz are 4 * 8 values, bond
-// slot in the outer index.
-// The solid harmonics stay in SoA while the four bonds are added, then
-// one blocked transpose writes atom a at rows[a * stride + 2 * m].
-// l is 4 or 6. nKeep leading components are written (m = -l upward).
-// The positive orders are the conjugate partners of those and are not
-// stored. Returns false if any bond has zero length.
-bool ylmSumRows4(int orderL, const double *dx, const double *dy,
-                 const double *dz, double *rows, int stride, int nKeep);
+// The mean harmonics of l = 3, 4 or 6 over the bonds of each atom of a block,
+// and the order sqrt(prefactor * sum |q_lm|^2) of each mean. offsets has the
+// ends of the atoms' rows, and dx, dy and dz start with the bond offsets[0] and
+// have eight numbers after the last. A bond of length zero does not count, and
+// an atom without a bond gets zeros. Atom a has its parts from
+// rows[a * stride] on, real and imaginary in turn, from m = -l to 0 with mirror
+// and otherwise to l. rows may be null.
+void ylmOrders(int orderL, bool mirror, const double *dx, const double *dy, const double *dz,
+               const int *offsets, int atoms, double prefactor, double *rows, int stride,
+               double *ql);
 
-// Eight atoms, a variable shell. dx/dy/dz are bond-major, nbonds groups
-// of eight. nUsed[a] is the number of leading live bonds of atom a;
-// a later slot is zero and is not summed. Writes ql[8] for l = 4 or 6.
-// The sum is the same Cartesian solid harmonic as ylmSumRows4, added in
-// bond order, then divided by nUsed.
-bool ylmLocalQl(int orderL, const double *dx, const double *dy, const double *dz,
-                int nbonds, const int *nUsed, double prefactor, double *ql);
+// The order of the mean over the row of each atom and the rows of its
+// neighbours, for the atoms from begin to end. offsets and cols are the list of
+// the whole frame. stride is a multiple of eight.
+void ylmAverages(int orderL, bool mirror, const double *rows, int stride, const int *offsets,
+                 const int *cols, int begin, int end, double prefactor, double *ql);
 
 } // namespace ylm
 } // namespace seams
