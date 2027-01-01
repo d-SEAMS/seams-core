@@ -305,6 +305,33 @@ TEST_CASE("angles of a bond agree with long double", "[rgsafemath]") {
   }
 }
 
+TEST_CASE("the coordinate span never adds the axes or hides a nonfinite axis", "[rgsafemath]") {
+  Cloud cloud;
+  REQUIRE(gen::coordinateSpan(cloud) == 0.0);
+  cloud.pts.resize(2);
+  cloud.nop = 2;
+  const double top = std::numeric_limits<double>::max();
+  auto &p = cloud.pts[0];
+  p.x = -top;
+  p.y = -top;
+  p.z = top;
+  auto &q = cloud.pts[1];
+  q.x = q.y = q.z = 1.0;
+  std::feclearexcept(FE_ALL_EXCEPT);
+  const auto span = gen::coordinateSpan(cloud);
+  const int raised = std::fetestexcept(FE_OVERFLOW | FE_INVALID);
+  CHECK(span == top);
+  CHECK(raised == 0);
+  for (double *axis : {&q.x, &q.y, &q.z}) {
+    for (double value : {std::numeric_limits<double>::quiet_NaN(),
+                         -std::numeric_limits<double>::infinity()}) {
+      *axis = value;
+      REQUIRE(gen::coordinateSpan(cloud) == std::numeric_limits<double>::infinity());
+    }
+    *axis = 1.0;
+  }
+}
+
 TEST_CASE("a row of displacements has the bits of the single ones", "[rgsafemath]") {
   const Cloud cloud = cell(anyBox(), 101);
   const gen::FracBox box = gen::makeFracBox(cloud);
