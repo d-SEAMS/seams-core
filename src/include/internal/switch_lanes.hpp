@@ -25,6 +25,27 @@ static inline Geometric geometricStep(Geometric at, Pack y, int times) {
   return at;
 }
 
+// Keep both parts until the last product. On the far side, the small
+// power multiplies the value of the switch as well as its derivative.
+static inline Twofold<Pack> integerPower(Pack y, int exponent) {
+  if (exponent == 5) {
+    const auto y2 = two_product(y, y);
+    return (y2 * y2) * y;
+  }
+  Twofold<Pack> result{Pack(1.0), Pack(0.0)};
+  Twofold<Pack> square{y, Pack(0.0)};
+  while (exponent > 0) {
+    if ((exponent & 1) != 0) {
+      result = result * square;
+    }
+    exponent >>= 1;
+    if (exponent > 0) {
+      square = square * square;
+    }
+  }
+  return result;
+}
+
 // The switch and its slope at n distances. A slope is taken before the
 // value of a lane is known to need it, so each quotient is given a divisor
 // that is not zero.
@@ -42,23 +63,32 @@ static inline void switchRow(const RationalSwitch &sw, const double *distance, s
     const Pack divisor = select(near, r0, dr);
     // Only 0 <= y <= 1 counts, where the sums are at most m and m^2.
     const Pack y = select(risen, select(near, dr, r0), zero) / divisor;
-    const Geometric upper = geometricStep({}, y, sw.n);
-    const Geometric lower = geometricStep(upper, y, sw.m - sw.n);
-    const Pack q = upper.sum / lower.sum;
-    const Pack dq = (upper.deriv * lower.sum - upper.sum * lower.deriv) / (lower.sum * lower.sum);
-    // Past r0 a power of (r - d0) / r0 overflows for large exponents, so the
-    // ratio is y^(m-n) G_n(y) / G_m(y) in the inverse y, with G_k the sum.
-    // The power is rounded once, from the product of its two parts.
-    Twofold<Pack> power{one, zero};
-    Twofold<Pack> square{y, zero};
-    for (int k = sw.m - sw.n; k > 0; k >>= 1) {
-      if ((k & 1) != 0) {
-        power = power * square;
+    Pack rational, rise;
+    if (sw.m == 2 * sw.n) {
+      // G_2n(y) = G_n(y) (1 + y^n). Form the slope from y^(n-1)
+      // directly, even when the value has rounded to one.
+      const auto previous = integerPower(y, sw.n - 1);
+      const Pack power = (previous * y).hi;
+      const Pack inverse = one / (one + power);
+      rational = inverse;
+      if ((bits(dr > r0) & ((1u << left) - 1u)) != 0) {
+        // Preserve the rounded product y^n (G_n / G_2n) above r0.
+        // Only the value needs these sums, never their derivatives.
+        const Geometric upper = geometricStep({}, y, sw.n);
+        const Geometric lower = geometricStep(upper, y, sw.n);
+        rational = select(near, inverse, power * (upper.sum / lower.sum));
       }
-      square = square * square;
+      rise = -gap * select(near, previous.hi, power) * inverse * inverse;
+    } else {
+      const Geometric upper = geometricStep({}, y, sw.n);
+      const Geometric lower = geometricStep(upper, y, sw.m - sw.n);
+      const Pack q = upper.sum / lower.sum;
+      const Pack dq =
+          (upper.deriv * lower.sum - upper.sum * lower.deriv) / (lower.sum * lower.sum);
+      const Pack power = integerPower(y, sw.m - sw.n).hi;
+      rational = select(risen, select(near, q, power * q), one);
+      rise = select(near, dq, -power * (gap * q + y * dq));
     }
-    const Pack rational = select(risen, select(near, q, power.hi * q), one);
-    const Pack rise = select(near, dq, power.hi * (gap * q + y * dq) * Pack(-1.0));
     const Pack drop = select(risen, rise / divisor, zero);
     // T = 1 - u^3 (10 - 15u + 6u^2) = v^3 (1 + 3u + 6u^2) with v = 1 - u. Each
     // form is evaluated on the half where it has no cancellation, so T stays

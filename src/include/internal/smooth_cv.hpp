@@ -111,7 +111,8 @@ inline constexpr double kFlatEigenRatio = 1e-10;
 
 /** @brief PLUMED RATIONAL switching function times a C2 taper.
  *  @details For x = (r - d0) / r0 the rational part is
- *  (1 - x^n) / (1 - x^m), evaluated as the ratio of the geometric sums
+ *  (1 - x^n) / (1 - x^m). For m = 2n it simplifies to 1 / (1 + x^n).
+ *  The general case uses the ratio of the geometric sums
  *  1 + x + ... + x^(n-1) and 1 + x + ... + x^(m-1), which has no removable
  *  singularity at x = 1, and above x = 1 as y^(m-n) times the same ratio
  *  in y = 1 / x. It is 1 for r at or below d0. The taper is 1 below

@@ -1189,6 +1189,10 @@ capi seams_reorient_destroy ok
 
 ### seams_switch_rational
 
+When `m = 2n`, the rational part reduces to `1 / (1 + x^n)`. Its
+derivative can remain nonzero near the inner radius even when the value
+rounds to one. Above `x = 1` the engine works with the reciprocal.
+
 The call is in `docs/examples/c_api_tour.c`. At x = (r - d0) / r0 = 1 the
 switch is n / m = 0.5 with slope -n (m - n) / (2 m r0). The run prints:
 
