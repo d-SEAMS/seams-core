@@ -33,44 +33,8 @@ namespace {
 using dseams_test::Cloud;
 using dseams_test::bcc;
 using dseams_test::fcc;
+using dseams_test::hcp;
 using dseams_test::lattice;
-
-Cloud hcp() {
-  Cloud cloud;
-  const double a = 4.0;
-  const double c = a * std::sqrt(8.0 / 3.0);
-  const double ly = a * std::sqrt(3.0);
-  const std::array<std::array<double, 3>, 4> basis = {{
-      {{0.0, 0.0, 0.0}},
-      {{0.5 * a, 0.5 * ly, 0.0}},
-      {{0.5 * a, ly / 6.0, 0.5 * c}},
-      {{0.0, 2.0 * ly / 3.0, 0.5 * c}},
-  }};
-  int id = 1;
-  for (int i = 0; i < 3; i++) {
-    for (int j = 0; j < 3; j++) {
-      for (int k = 0; k < 3; k++) {
-        for (const auto &b : basis) {
-          molSys::Point<double> p;
-          p.type = 1;
-          p.atomID = id;
-          p.molID = id;
-          p.x = i * a + b[0];
-          p.y = j * ly + b[1];
-          p.z = k * c + b[2];
-          cloud.pts.push_back(p);
-          cloud.idIndexMap[id] = id - 1;
-          id++;
-        }
-      }
-    }
-  }
-  cloud.nop = static_cast<int>(cloud.pts.size());
-  cloud.currentFrame = 1;
-  cloud.box = {3.0 * a, 3.0 * ly, 3.0 * c};
-  cloud.boxLow = {0.0, 0.0, 0.0};
-  return cloud;
-}
 
 } // namespace
 

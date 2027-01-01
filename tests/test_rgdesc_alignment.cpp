@@ -9,15 +9,27 @@
 #include <absOrientation.hpp>
 #include <interface_order.hpp>
 #include <local_symmetry.hpp>
+#include <neighbours.hpp>
 #include <rgdesc.hpp>
+#include <structure_desc.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace {
 
 using Rows = Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>;
 using Catch::Matchers::WithinAbs;
+
+std::vector<double> coordinates(const dseams_test::Cloud &sites) {
+  std::vector<double> positions;
+  positions.reserve(3 * sites.pts.size());
+  for (const auto &p : sites.pts) {
+    positions.insert(positions.end(), {p.x, p.y, p.z});
+  }
+  return positions;
+}
 
 rgdesc_align_cloud_t cloud(const Rows &points) {
   rgdesc_align_cloud_t view{};
@@ -54,10 +66,7 @@ TEST_CASE("The interface census agrees with rgdesc on both cubic shells", "[rgde
                             dseams_test::strainedBcc(4, 4, 5),
                             dseams_test::strainedBcc(3.25, 5, 5)}) {
     CAPTURE(sites.nop, sites.box);
-    std::vector<double> positions;
-    for (const auto &p : sites.pts) {
-      positions.insert(positions.end(), {p.x, p.y, p.z});
-    }
+    const auto positions = coordinates(sites);
     const auto view = rgdesc::SystemView::orthorhombic(
         positions, {sites.box[0], sites.box[1], sites.box[2]});
     const auto reference = rgdesc::adaptive_common_neighbor_analysis(view);
@@ -72,6 +81,31 @@ TEST_CASE("The interface census agrees with rgdesc on both cubic shells", "[rgde
     REQUIRE(crystalline == sites.nop);
     REQUIRE(iface::studyCloud(sites).cnaCrystal == crystalline);
   }
+}
+
+TEST_CASE("Both template matchers recover each site of four periodic crystals", "[rgdesc]") {
+  using Kind = chill::CrystalKind;
+  const auto check = [](const dseams_test::Cloud &sites, double cutoff, Kind kind,
+                        std::uint32_t referenceKind) {
+    CAPTURE(sites.box, cutoff, referenceKind);
+    const auto positions = coordinates(sites);
+    const auto view = rgdesc::SystemView::orthorhombic(
+        positions, {sites.box[0], sites.box[1], sites.box[2]});
+    const auto reference = rgdesc::polyhedral_template_matching(view, 0.35);
+    const auto hits = chill::classifyTemplates(sites, nneigh::neighListO(cutoff, sites, 1));
+    REQUIRE(hits.size() == sites.pts.size());
+    REQUIRE(reference.classes.size() == hits.size());
+    for (std::size_t i = 0; i < hits.size(); ++i) {
+      CAPTURE(i);
+      REQUIRE(reference.classes[i] == referenceKind);
+      REQUIRE(hits[i].kind == kind);
+      REQUIRE(hits[i].rmsd < 2e-14);
+    }
+  };
+  check(dseams_test::lattice({{0, 0, 0}}, 3, 4.0), 4.1, Kind::sc, RGDESC_STRUCTURE_SIMPLE_CUBIC);
+  check(dseams_test::bcc(), 3.6, Kind::bcc, RGDESC_STRUCTURE_BCC);
+  check(dseams_test::fcc(), 3.2, Kind::fcc, RGDESC_STRUCTURE_FCC);
+  check(dseams_test::hcp(), 4.1, Kind::hcp, RGDESC_STRUCTURE_HCP);
 }
 
 TEST_CASE("Horn and rgdesc agree on symmetric scale and rotation", "[rgdesc]") {
