@@ -9,8 +9,8 @@
 
 namespace seams::fit {
 
-// The covariance has mobile coordinates on the rows and fixed coordinates
-// on the columns. Each row of vector is a quaternion in (w, x, y, z) order.
+// For H = from^T to, each row of vector is a quaternion (w, x, y, z).
+// The largest eigenvalue gives the best rotation from the first frame to the second.
 struct Spectrum {
   double value[4];
   double vector[4][4];
@@ -31,10 +31,27 @@ struct Spectrum {
     }
   }
 
-  void rotation(int index, double (&r)[3][3]) const noexcept {
+  // Every improper map is the negative of a proper rotation. Negation
+  // reverses the objective, so both optima belong to this one spectrum.
+  // Keep the proper map on a tie.
+  void orthogonal(double (&r)[3][3]) const noexcept {
+    int least = 0;
+    for (int i = 1; i < 4; ++i) {
+      if (value[i] < value[least]) {
+        least = i;
+      }
+    }
+    const bool mirror = -value[least] > value[largest];
     double q[4];
-    quaternion(index, q);
+    quaternion(mirror ? least : largest, q);
     rgsafemath::geometry::quaternion_matrix(q, r);
+    if (mirror) {
+      for (auto &row : r) {
+        for (auto &entry : row) {
+          entry = -entry;
+        }
+      }
+    }
   }
 };
 

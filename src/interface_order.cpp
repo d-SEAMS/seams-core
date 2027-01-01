@@ -466,7 +466,7 @@ double tetraRmsd(const double u[4][3]) {
   const auto sum = seams::product::reduction();
   const auto product = seams::product::mode();
   Star centered;
-  Eigen::Matrix3d covariance;
+  double covariance[3][3];
   for (int d = 0; d < 3; ++d) {
     for (int k = 0; k < 4; ++k) {
       centered(k, d) = u[k][d];
@@ -474,30 +474,21 @@ double tetraRmsd(const double u[4][3]) {
     auto axis = centered.col(d);
     axis.array() -= 0.25 * seams::product::reduce(axis.data(), 4, sum);
     for (int j = 0; j < 3; ++j) {
-      covariance(d, j) =
+      covariance[d][j] =
           seams::product::realDotValue(axis.data(), ideal.col(j).data(), 4, product);
     }
   }
-  // The best improper map of a frame is minus the best proper map of its
-  // point reflection.
-  double h[3][3];
-  double mirrored[3][3];
-  for (int j = 0; j < 3; ++j) {
-    for (int d = 0; d < 3; ++d) {
-      h[j][d] = covariance(d, j);
-      mirrored[j][d] = -covariance(d, j);
-    }
-  }
-  double proper[3][3];
-  double improper[3][3];
-  const bool mirror = seams::fit::rotation(mirrored, improper) > seams::fit::rotation(h, proper);
-  Eigen::Matrix3d fit;
-  for (int i = 0; i < 3; ++i) {
+  double fit[3][3];
+  seams::fit::Spectrum(covariance).orthogonal(fit);
+  Star delta;
+  for (int i = 0; i < 4; ++i) {
+    const double point[3] = {centered(i, 0), centered(i, 1), centered(i, 2)};
+    double moved[3];
+    rgsafemath::geometry::apply3(fit, point, moved);
     for (int j = 0; j < 3; ++j) {
-      fit(i, j) = mirror ? -improper[j][i] : proper[j][i];
+      delta(i, j) = moved[j] - ideal(i, j);
     }
   }
-  const Star delta = centered * fit - ideal;
   const double error = seams::product::realDotValue(delta.data(), delta.data(), 12, product);
   return rgsafemath::sqrt_inline(0.25 * error);
 }

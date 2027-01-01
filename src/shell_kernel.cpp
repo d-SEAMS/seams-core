@@ -34,7 +34,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstddef>
-#include <limits>
 #include <utility>
 #include <vector>
 
@@ -53,11 +52,9 @@ constexpr double kEclipsed = 0.90;
 
 namespace geo = rgsafemath::geometry;
 
-// Every improper orthogonal map is the negative of a proper rotation.
-// Negating it reverses the Horn objective, so the two ends of one
-// spectrum supply both candidates. Measure small residuals directly.
+// Measure small residuals directly to avoid subtracting two nearly equal powers.
 bool fitEither(const double fixed[][3], const double mobile[][3], int n,
-               const seams::fit::Centers &center, double r[3][3], double &rmsd) {
+               const seams::fit::Centers &center, double (&r)[3][3], double &rmsd) {
   double p[kMaxN][3], q[kMaxN][3];
   double h[3][3] = {};
   for (int i = 0; i < n; ++i) {
@@ -67,39 +64,19 @@ bool fitEither(const double fixed[][3], const double mobile[][3], int n,
     }
     geo::add_outer3(h, q[i], p[i]);
   }
-  const seams::fit::Spectrum fit(h);
-  const int least = static_cast<int>(std::min_element(fit.value, fit.value + 4) - fit.value);
-  double best = std::numeric_limits<double>::infinity();
-  for (int mirror = 0; mirror < 2; ++mirror) {
-    double trial[3][3];
-    fit.rotation(mirror ? least : fit.largest, trial);
-    if (mirror) {
-      for (auto &row : trial) {
-        for (auto &entry : row) {
-          entry = -entry;
-        }
-      }
-    }
-    rgsafemath::Sum2 residual;
-    for (int i = 0; i < n; ++i) {
-      double y[3];
-      geo::apply3(trial, q[i], y);
-      residual.add(geo::squared3(p[i][0] - y[0], p[i][1] - y[1], p[i][2] - y[2]));
-    }
-    const double sum = residual.value();
-    if (sum < best) {
-      best = sum;
-      for (int i = 0; i < 3; ++i) {
-        std::copy_n(trial[i], 3, r[i]);
-      }
-    }
+  seams::fit::Spectrum(h).orthogonal(r);
+  rgsafemath::Sum2 residual;
+  for (int i = 0; i < n; ++i) {
+    double y[3];
+    geo::apply3(r, q[i], y);
+    residual.add(geo::squared3(p[i][0] - y[0], p[i][1] - y[1], p[i][2] - y[2]));
   }
-  rmsd = rgsafemath::sqrt_inline(best / n);
+  rmsd = rgsafemath::sqrt_inline(residual.value() / n);
   return std::isfinite(rmsd);
 }
 
 bool fitEither(const double fixed[][3], const double mobile[][3], int n,
-               double r[3][3], double &rmsd) {
+               double (&r)[3][3], double &rmsd) {
   return fitEither(fixed, mobile, n, seams::fit::Centers(fixed, mobile, n), r, rmsd);
 }
 

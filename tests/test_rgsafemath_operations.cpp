@@ -10,6 +10,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <bop.hpp>
+#include <frame_fit.hpp>
 #include <generic.hpp>
 #include <image_row.hpp>
 #include <interface_order.hpp>
@@ -137,6 +138,23 @@ template <class Run> void sameOnThreads(Run run) {
 }
 
 } // namespace
+
+TEST_CASE("one spectrum gives the optimal map of either handedness", "[rgsafemath]") {
+  // Source points are the three coordinate axes and their negatives,
+  // with different lengths. A cyclic permutation acts on column vectors.
+  for (double sign : {-1.0, 1.0}) {
+    CAPTURE(sign);
+    const double h[3][3] = {{0, 0, sign * 2}, {8, 0, 0}, {0, 18, 0}};
+    const double expected[3][3] = {{0, 1, 0}, {0, 0, 1}, {sign, 0, 0}};
+    double map[3][3];
+    seams::fit::Spectrum(h).orthogonal(map);
+    for (int i = 0; i < 3; ++i) {
+      for (int j = 0; j < 3; ++j) {
+        REQUIRE_THAT(map[i][j], WithinAbs(expected[i][j], 2e-15));
+      }
+    }
+  }
+}
 
 TEST_CASE("three-vector products are within two units of the exact ones", "[rgsafemath]") {
   Draw draw;

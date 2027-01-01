@@ -154,9 +154,9 @@ The in-tree matcher uses the bond graph to pair the atoms in a cage
 or ring with the ideal template. Each trial has one Horn matrix.
 Its largest eigenvalue gives the best proper rotation. Its smallest
 gives the rotation whose negative is the best reflected fit. The
-matcher checks the distances for both maps in coordinates relative
-to the first atom, then restores the origin in the translation it
-returns. The continuous shape measure
+matcher takes the larger absolute eigenvalue, choosing the proper
+rotation on a tie. It measures the distances in coordinates relative
+to the first atom, then restores the origin in the translation it returns. The continuous shape measure
 of that overlay is the scaled residual of Pinsky and Avnir (/Inorganic
 Chemistry/ 37, 5575, 1998,
 [[https://doi.org/10.1021/ic9804925][10.1021/ic9804925]]) and of the
