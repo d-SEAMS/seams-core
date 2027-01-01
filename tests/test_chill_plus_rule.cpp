@@ -351,6 +351,59 @@ TEST_CASE("the joint CHILL+ comparison agrees with each rule on every site", "[c
   check(dense, 8.0);
 }
 
+TEST_CASE("joint CSR labels retain each rule and the published bond values", "[chill][rule]") {
+  using namespace seams::product;
+  const auto savedMode = mode();
+  const auto savedSum = reduction();
+  const auto check = [&](Cloud sample, double cutoff, Mode product, Reduction sum) {
+    std::vector<int> offsets, cols;
+    REQUIRE(nneigh::orthoFullCsr(sample, nullptr, cutoff, offsets, cols, false));
+    auto published = sample;
+    auto open = sample;
+    auto kept = sample;
+    sample.pts[0].c_ij = {{molSys::bond_type::out_of_range, 17.0}};
+    setMode(product);
+    setReduction(sum);
+    chill::chillPlusFromCsr(published, offsets, cols);
+    chill::chillPlusOvitoFromCsr(open, offsets, cols);
+    const auto labels = chill::bothChillPlusCsr(sample, offsets, cols, false);
+    const auto other = chill::bothChillPlusCsr(kept, offsets, cols, true);
+    setMode(savedMode);
+    setReduction(savedSum);
+    CAPTURE(modeName(product), reductionName(sum), cutoff, sample.nop);
+    REQUIRE(labels == other);
+    REQUIRE(labels.size() == sample.pts.size());
+    REQUIRE(sample.pts[0].c_ij.size() == 1);
+    REQUIRE(sample.pts[0].c_ij[0].c_value == 17.0);
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+      CAPTURE(i);
+      REQUIRE(labels[i] == open.pts[i].iceType);
+      REQUIRE(sample.pts[i].iceType == published.pts[i].iceType);
+      REQUIRE(kept.pts[i].iceType == published.pts[i].iceType);
+      const auto &bonds = kept.pts[i].c_ij;
+      const auto &expected = published.pts[i].c_ij;
+      REQUIRE(bonds.size() == expected.size());
+      for (std::size_t j = 0; j < bonds.size(); ++j) {
+        REQUIRE(bonds[j].classifier == expected[j].classifier);
+        REQUIRE(bonds[j].c_value == expected[j].c_value);
+      }
+    }
+  };
+  Cloud slab;
+  slab = sinp::readLammpsTrjO("traj/interface_f0.lammpstrj", 1, slab, 1);
+  for (auto product : {Mode::Fp64, Mode::Dot2, Mode::Repro, Mode::OzakiI, Mode::OzakiII}) {
+    check(readXyz("chill-def/liquid-four-nearest.txt").cloud, 3.5, product, Reduction::Pairwise);
+  }
+  check(slab, 3.5, Mode::Fp64, Reduction::Left);
+  check(slab, 3.5, Mode::Dot2, Reduction::Neumaier);
+  check(diamond(2), 8.0, Mode::Repro, Reduction::Repro);
+  auto coincident = diamond(2);
+  for (auto axis : {&molSys::Point<double>::x, &molSys::Point<double>::y, &molSys::Point<double>::z}) {
+    coincident.pts[1].*axis = coincident.pts[0].*axis;
+  }
+  check(coincident, 3.5, Mode::Fp64, Reduction::Left);
+}
+
 TEST_CASE("plain CHILL still scores four nearest bonds when a fifth oxygen is inside 3.5",
           "[chill][rule]") {
   auto cloud = diamond(2);
