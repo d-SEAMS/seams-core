@@ -336,12 +336,17 @@ SlopeInterval bootstrapSlope(const std::vector<double> &x, const std::vector<dou
     return out;
   }
   const auto count = static_cast<std::size_t>(n);
+  const seams::rows::ScaledSeries time(x.data(), count);
+  const seams::rows::ScaledSeries value(y.data(), count);
+  const int exponent = value.exponent() - time.exponent();
+  const double *a = time.data();
+  const double *b = value.data();
   rgsafemath_pebay_cov_t point{};
-  if (rgsafemath_pebay_cov_stats(x.data(), y.data(), count, &point) != 0 ||
+  if (rgsafemath_pebay_cov_stats(a, b, count, &point) != 0 ||
       !(point.m2_x > 0.0)) {
     return out;
   }
-  out.slope = point.c_xy / point.m2_x;
+  out.slope = rgsafemath::ldexp_inline(point.c_xy / point.m2_x, exponent);
   std::uint64_t state = seed == 0 ? 1 : seed;
   std::vector<double> draws;
   draws.reserve(static_cast<std::size_t>(nDraw));
@@ -349,7 +354,7 @@ SlopeInterval bootstrapSlope(const std::vector<double> &x, const std::vector<dou
   for (int draw = 0; draw < nDraw; ++draw) {
     rows.centre(count, [&](std::size_t) {
       const auto pick = static_cast<std::size_t>(seams::rows::xorshift<7, 9, 8>(state) % count);
-      return std::pair{x[pick], y[pick]};
+      return std::pair{a[pick], b[pick]};
     });
     const double den = rows.xx();
     if (den > 0.0) {
@@ -361,8 +366,8 @@ SlopeInterval bootstrapSlope(const std::vector<double> &x, const std::vector<dou
     out.hi = out.slope;
     return out;
   }
-  out.lo = seams::rows::quantile7(draws, 0.025);
-  out.hi = seams::rows::quantile7(draws, 0.975);
+  out.lo = rgsafemath::ldexp_inline(seams::rows::quantile7(draws, 0.025), exponent);
+  out.hi = rgsafemath::ldexp_inline(seams::rows::quantile7(draws, 0.975), exponent);
   return out;
 }
 

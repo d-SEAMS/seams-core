@@ -291,22 +291,26 @@ LinearFit linearFit(const std::vector<double> &time, const std::vector<double> &
     fit.n = 0;
     return fit;
   }
+  const seams::rows::ScaledSeries x(time.data(), time.size());
+  const seams::rows::ScaledSeries y(value.data(), value.size());
+  const int exponent = y.exponent() - x.exponent();
   seams::rows::FitRows rows(time.size());
-  rows.centre(time.data(), value.data(), time.size());
+  rows.centre(x.data(), y.data(), time.size());
   const double ssxx = rows.xx();
   if (ssxx <= 0) {
-    fit.intercept = rows.y.first + rows.y.shift;
+    fit.intercept = y.restore(rows.y.first + rows.y.shift);
     return fit;
   }
-  fit.slope = rows.xy() / ssxx;
-  fit.intercept = std::fma(-fit.slope, rows.x.first, rows.y.first) +
-                  std::fma(-fit.slope, rows.x.shift, rows.y.shift);
+  const double slope = rows.xy() / ssxx;
+  fit.slope = rgsafemath::ldexp_inline(slope, exponent);
+  fit.intercept = y.restore(std::fma(-slope, rows.x.first, rows.y.first) +
+                            std::fma(-slope, rows.x.shift, rows.y.shift));
   if (n < 3) {
     return fit;
   }
-  const double sse = rows.residualSquares(fit.slope);
+  const double sse = rows.residualSquares(slope);
   const double variance = sse / static_cast<double>(n - 2);
-  fit.slopeStdErr = rgsafemath::sqrt_inline(variance / ssxx);
+  fit.slopeStdErr = rgsafemath::ldexp_inline(rgsafemath::sqrt_inline(variance / ssxx), exponent);
   return fit;
 }
 

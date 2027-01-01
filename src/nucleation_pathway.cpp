@@ -155,8 +155,10 @@ std::vector<double> firstDifference(const std::vector<double> &series) {
     return out;
   }
   out.resize(series.size() - 1);
+  const seams::rows::ScaledSeries scaled(series.data(), series.size());
+  const double *values = scaled.data();
   for (std::size_t i = 0; i + 1 < series.size(); ++i) {
-    out[i] = series[i + 1] - series[i];
+    out[i] = values[i + 1] - values[i];
   }
   return out;
 }

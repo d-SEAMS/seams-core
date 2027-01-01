@@ -7,14 +7,55 @@
 //! @file centred.hpp
 //! A series less its mean, for the sums of a variance or a line fit.
 
+#include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <utility>
 #include <vector>
 
 #include <rgsafemath.hpp>
 
 namespace seams::rows {
+
+// Leave room for a difference, its square and the sum of the squares.
+inline int fitExponent(double peak) {
+  return (peak > 0x1p400 || (peak > 0.0 && peak < 0x1p-400))
+             ? rgsafemath::frexp_exponent_inline(peak)
+             : 0;
+}
+
+// Scale once before taking differences. This also covers opposite finite
+// endpoints whose difference overflows. Ordinary series borrow the input.
+class ScaledSeries {
+public:
+  ScaledSeries(const double *values, std::size_t n) : values_(values) {
+    // Positive binary64 bit patterns sort by magnitude. An integer maximum
+    // allows a vector reduction without reassociating floating point sums.
+    std::uint64_t peak = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+      peak = std::max(peak, std::bit_cast<std::uint64_t>(std::abs(values[i])));
+    }
+    exponent_ = fitExponent(std::bit_cast<double>(peak));
+    if (exponent_ != 0) {
+      scaled_.reserve(n);
+      for (std::size_t i = 0; i < n; ++i) {
+        scaled_.push_back(rgsafemath::ldexp_inline(values[i], -exponent_));
+      }
+    }
+  }
+
+  const double *data() const { return scaled_.empty() ? values_ : scaled_.data(); }
+  int exponent() const { return exponent_; }
+  double restore(double v) const { return rgsafemath::ldexp_inline(v, exponent_); }
+
+private:
+  const double *values_;
+  std::vector<double> scaled_;
+  int exponent_;
+};
 
 //! The differences from the mean of a series that is not empty, and the mean.
 inline std::pair<std::vector<double>, double> centred(const std::vector<double> &series) {

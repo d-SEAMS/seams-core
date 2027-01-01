@@ -16,6 +16,7 @@
 
 #include <bop.hpp>
 #include <cell_axis.hpp>
+#include <centred.hpp>
 #include <chill_plus_scheme.hpp>
 #include <franzblau.hpp>
 #include <frame_fit.hpp>
@@ -1109,8 +1110,7 @@ double slope(const std::vector<double> &x, const std::vector<double> &y) {
     const auto [lo, hi] = std::minmax_element(v.begin(), v.begin() + n);
     const double origin = std::midpoint(*lo, *hi);
     const double span = std::max(origin - *lo, *hi - origin);
-    const bool extreme = span > 0x1p400 || (span > 0.0 && span < 0x1p-400);
-    const int exponent = extreme ? rgsafemath::frexp_exponent_inline(span) : 0;
+    const int exponent = seams::rows::fitExponent(span);
     for (int i = 0; i < n; ++i) {
       const double d = v[static_cast<std::size_t>(i)] - origin;
       delta[i] = rgsafemath::ldexp_inline(d, -exponent);
