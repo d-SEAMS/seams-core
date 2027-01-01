@@ -666,6 +666,25 @@ TEST_CASE("finite means preserve the selected reduction and ignore missing value
   }
 }
 
+TEST_CASE("a compensated mean keeps the low term through the division", "[ozaki]") {
+  using namespace seams::product;
+  const double row[] = {std::numeric_limits<double>::quiet_NaN(), 1.0, 0x1p-53, 0.0};
+  constexpr double exact = 0x1.5555555555556p-2;
+  REQUIRE(meanOfFinite(row + 1, 3, Reduction::Neumaier) == exact);
+  REQUIRE(meanOfFinite(row, 4, Reduction::Neumaier) == exact);
+  for (auto r : {Reduction::Left, Reduction::Pairwise, Reduction::Repro}) {
+    REQUIRE(meanOfFinite(row, 4, r) == 1.0 / 3.0);
+  }
+}
+
+TEST_CASE("a finite compensated mean can have an overflowing sum", "[ozaki]") {
+  using namespace seams::product;
+  const double edge = std::numeric_limits<double>::max();
+  const double row[] = {edge, edge, -edge, -edge, 1.0};
+  REQUIRE(meanOfFinite(row, 2, Reduction::Neumaier) == edge);
+  REQUIRE(meanOfFinite(row, 5, Reduction::Neumaier) == 0.2);
+}
+
 TEST_CASE("compensated products recover finite results across the exponent range", "[ozaki]") {
   using namespace seams::product;
   constexpr auto mode = Mode::Dot2;

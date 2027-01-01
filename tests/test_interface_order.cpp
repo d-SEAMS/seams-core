@@ -160,6 +160,39 @@ TEST_CASE("reproducible intervals match full reductions of the seeded draws", "[
   }
 }
 
+TEST_CASE("compensated bootstrap means divide each exact integer total once", "[iface][interval]") {
+  using namespace seams::product;
+  // The weights are in units of 2^-53. Every total fits in 55 bits.
+  constexpr std::uint64_t one = std::uint64_t{1} << 53;
+  const std::array<std::uint64_t, 3> weights{one, 1, 0};
+  for (int draws : {1, 41, 81, 201}) {
+    std::uint64_t state = 1;
+    std::vector<double> means;
+    for (int draw = 0; draw < draws; ++draw) {
+      std::uint64_t total = 0;
+      for (int i = 0; i < 3; ++i) {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        total += weights[state % 3];
+      }
+      // Convert the quotient and remainder separately. The nine possible
+      // nonzero totals give the same rounded value on binary64 and wider hosts.
+      const double divided = static_cast<double>(total / 3) + static_cast<double>(total % 3) / 3;
+      means.push_back(divided * 0x1p-53);
+    }
+    std::sort(means.begin(), means.end());
+    const auto saved = reduction();
+    setReduction(Reduction::Neumaier);
+    const auto result = iface::bootstrapMean({1, 0x1p-53, 0}, draws, 0);
+    setReduction(saved);
+    REQUIRE(result.mean == 0x1.5555555555556p-2);
+    const auto tail = static_cast<std::size_t>((draws - 1) / 40);
+    REQUIRE(result.lo == means[tail]);
+    REQUIRE(result.hi == means[means.size() - 1 - tail]);
+  }
+}
+
 TEST_CASE("compensated resampling preserves small paired differences", "[iface][interval]") {
   using namespace seams::product;
   const auto saved = reduction();
