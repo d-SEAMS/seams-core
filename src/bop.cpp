@@ -24,6 +24,7 @@
 #include <domain.hpp>
 #include <harmonic_arithmetic.hpp>
 #include <neighbours.hpp>
+#include <order_rows.hpp>
 #include <real_harmonics.hpp>
 #include <region_errors.hpp>
 #include <result_file.hpp>
@@ -955,11 +956,13 @@ std::complex<double> sph::lookupTableQ6(int m, std::array<double, 2> angles) {
  *  and getCorrelPlus call this with the CHILL and CHILL+ water rules; other
  *  materials pass their own registered rules.
  */
+template <bool Compare = false>
 static void classifyBondsReal(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &nList, const chill::BondClassifier &rule,
     bool isSlice, const std::vector<int> *csrOff = nullptr,
-    const std::vector<int> *csrCols = nullptr, bool closed = true) {
+    const std::vector<int> *csrCols = nullptr, bool closed = true,
+    chill::RuleLabels *labels = nullptr) {
   const L3Arithmetic arithmetic;
   std::optional<seams::PinSession> placed;
   if (useTeam(yCloud.nop, arithmetic.teamAtoms())) {
@@ -1018,13 +1021,27 @@ static void classifyBondsReal(
   std::unique_ptr<double[]> qNormStore(new double[static_cast<std::size_t>(nop)]);
   double *const qAtom = qAtomStore.get();
   double *const qNorm = qNormStore.get();
+  // Only a shell wider than four needs a second harmonic row. Its
+  // neighbours can still have four sites and need both correlations.
+  struct Extra {
+    double q[kRealL3];
+    double norm;
+  };
+  std::unique_ptr<Extra[]> whole;
+  std::vector<PlusCounts> nearest;
+  if constexpr (Compare) {
+    whole.reset(new Extra[static_cast<std::size_t>(nop)]);
+    nearest.resize(static_cast<std::size_t>(nop));
+  }
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel for schedule(static) if (wide)
 #endif
   for (int i = 0; i < nop; i++) {
     auto &p = yCloud.pts[static_cast<std::size_t>(i)];
     xyz[static_cast<std::size_t>(i)] = {p.x, p.y, p.z};
-    p.c_ij.clear();
+    if constexpr (!Compare) {
+      p.c_ij.clear();
+    }
     std::fill_n(qAtom + static_cast<std::size_t>(i) * kRealL3, kRealL3, 0.0);
     qNorm[i] = 0.0;
   }
@@ -1138,8 +1155,17 @@ static void classifyBondsReal(
       if (keep == 0) {
         return;
       }
-      selectNearest(candidates, keep, nCand);
-      nkeep[static_cast<std::size_t>(iatom)] = keep;
+      if constexpr (Compare) {
+        labels[iatom].shell = chill::cutoffShellCount(yCloud, nList, iatom);
+        selectNearest(candidates, nCand, nCand);
+        if (nCand > keep) {
+          auto &row = whole[static_cast<std::size_t>(iatom)];
+          row.norm = arithmetic.evaluate(candidates, nCand, row.q);
+        }
+      } else {
+        selectNearest(candidates, keep, nCand);
+      }
+      nkeep[static_cast<std::size_t>(iatom)] = Compare ? nCand : keep;
       for (int j = 0; j < keep; ++j) {
         const int jatom = candidates[j].jatom;
         if (fixedKeep) {
@@ -1171,14 +1197,18 @@ static void classifyBondsReal(
       if (isSlice && !yCloud.pts[static_cast<std::size_t>(iatom)].inSlice) {
         return;
       }
-      const int keep = nkeep[static_cast<std::size_t>(iatom)];
+      const int count = nkeep[static_cast<std::size_t>(iatom)];
+      const int keep = Compare ? std::min(keepMax, count) : count;
       if (keep <= 0) {
         return;
       }
       const double *qI = qAtom + static_cast<std::size_t>(iatom) * kRealL3;
       const double normI = qNorm[static_cast<std::size_t>(iatom)];
       auto &bonds = yCloud.pts[static_cast<std::size_t>(iatom)].c_ij;
-      bonds.reserve(static_cast<std::size_t>(keep));
+      if constexpr (!Compare) {
+        bonds.reserve(static_cast<std::size_t>(keep));
+      }
+      PlusCounts inclusive, open;
       for (int slot = 0; slot < keep; ++slot) {
         const int jatom = neighbourAt(iatom, slot);
         if (jatom < 0) {
@@ -1187,14 +1217,64 @@ static void classifyBondsReal(
         const double *qJ = qAtom + static_cast<std::size_t>(jatom) * kRealL3;
         const double dot = arithmetic.dot(qI, qJ);
         const double cij = correlationOf(dot, normI, qNorm[static_cast<std::size_t>(jatom)]);
-        molSys::Result temp_cij;
-        temp_cij.c_value = cij;
-        temp_cij.classifier = chill::classifyBond(cij, rule, closed);
-        bonds.push_back(temp_cij);
+        const auto bond = chill::classifyBond(cij, rule, closed);
+        if constexpr (Compare) {
+          nearest[static_cast<std::size_t>(iatom)].add(bond);
+          if (labels[iatom].shell == 4) {
+            // This centre has the same q3 under both rules. Only the
+            // neighbour can contribute a different whole-shell row.
+            const auto j = static_cast<std::size_t>(jatom);
+            const double full = nkeep[j] > keepMax
+                                    ? correlationOf(arithmetic.dot(qI, whole[j].q), normI,
+                                                    whole[j].norm)
+                                    : cij;
+            inclusive.add(chill::classifyBond(full, rule));
+            open.add(chill::classifyBond(full, rule, false));
+          }
+        } else {
+          bonds.push_back({bond, cij});
+        }
+      }
+      if constexpr (Compare) {
+        auto &row = labels[iatom];
+        const bool four = row.shell == 4 && count == 4;
+        row.noTest = nearest[static_cast<std::size_t>(iatom)].withoutTest(row.shell == 4 && keep == 4);
+        row.shellClosed = inclusive.withoutTest(four);
+        row.ovito = open.withoutTest(four);
       }
     });
   }
   errors.rethrow();
+  if constexpr (Compare) {
+    // The published neighbour test reads completed counts, including
+    // those on neighbours that are themselves outside the shell gate.
+#ifdef SEAMS_HAS_OPENMP
+#pragma omp parallel for schedule(static) if (wide)
+#endif
+    for (int i = 0; i < nop; ++i) {
+      const auto index = static_cast<std::size_t>(i);
+      const bool four = labels[i].shell == 4 && nkeep[index] >= 4;
+      labels[i].published = nearest[index].label(four, [&](int limit) {
+        for (int s = 0; s < 4; ++s) {
+          const auto j = static_cast<std::size_t>(neighbourAt(i, s));
+          if (nearest[j].staggered > limit) {
+            return true;
+          }
+        }
+        return false;
+      });
+    }
+  }
+}
+
+std::vector<chill::RuleLabels> chill::compareChillPlus(
+    molSys::PointCloud<molSys::Point<double>, double> &cloud,
+    const std::vector<std::vector<int>> &rows) {
+  std::vector<RuleLabels> labels(static_cast<std::size_t>(std::max(0, cloud.nop)));
+  if (!labels.empty()) {
+    classifyBondsReal<true>(cloud, rows, chillPlusRule(), false, nullptr, nullptr, true, labels.data());
+  }
+  return labels;
 }
 
 void chill::classifyBonds(

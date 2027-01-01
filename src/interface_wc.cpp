@@ -16,6 +16,7 @@
 #include <generic.hpp>
 #include <image_row.hpp>
 #include <neighbours.hpp>
+#include <order_rows.hpp>
 #include <ozaki.hpp>
 #include <percentile.hpp>
 #include <rgsafemath.hpp>
@@ -210,16 +211,11 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
     return surface;
   }
   const auto rows = nneigh::neighListO(3.5, cloud, 1);
-  Cloud published = cloud;
-  chill::getCorrelPlus(published, rows, false, 4, true);
-  chill::getIceTypePlusNoPrint(published, rows, false, true);
-  Cloud ovito = cloud;
-  chill::getCorrelPlus(ovito, rows, false, 0, false);
-  chill::getIceTypePlusNoPrint(ovito, rows, false, false);
+  const auto labels = chill::compareChillPlus(cloud, rows);
 
   int anchor = -1;
   for (int i = 0; i < cloud.nop; ++i) {
-    const int label = static_cast<int>(published.pts[static_cast<std::size_t>(i)].iceType);
+    const int label = static_cast<int>(labels[static_cast<std::size_t>(i)].published);
     if (label == static_cast<int>(molSys::atom_state_type::cubic) ||
         label == static_cast<int>(molSys::atom_state_type::hexagonal)) {
       anchor = i;
@@ -237,7 +233,7 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
   };
   std::array<std::vector<double>, 3> offsets;
   for (int i = anchor; i < cloud.nop; ++i) {
-    const int label = static_cast<int>(published.pts[static_cast<std::size_t>(i)].iceType);
+    const int label = static_cast<int>(labels[static_cast<std::size_t>(i)].published);
     if (label != static_cast<int>(molSys::atom_state_type::cubic) &&
         label != static_cast<int>(molSys::atom_state_type::hexagonal)) {
       continue;
@@ -431,8 +427,8 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
       continue;
     }
     ++count[static_cast<std::size_t>(bin)];
-    const int lp = static_cast<int>(published.pts[static_cast<std::size_t>(i)].iceType);
-    const int lo = static_cast<int>(ovito.pts[static_cast<std::size_t>(i)].iceType);
+    const int lp = static_cast<int>(labels[static_cast<std::size_t>(i)].published);
+    const int lo = static_cast<int>(labels[static_cast<std::size_t>(i)].ovito);
     solidP[static_cast<std::size_t>(bin)] += solidLabel(lp) ? 1 : 0;
     solidO[static_cast<std::size_t>(bin)] += solidLabel(lo) ? 1 : 0;
   }

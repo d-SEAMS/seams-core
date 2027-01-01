@@ -59,6 +59,12 @@ An atom is counted under the lever that first produces the OVITO
 label.
 If more than one lever moves the label, the atom is mixed.
 
+The census and the Willard-Chandler surface sort each cutoff shell
+once. Up to four neighbours, both rules give the same harmonic row.
+For a wider shell the comparison also sums the harmonics of all sites
+in the shell. A four-coordinated neighbour can need that sum even
+though the wider shell itself receives the water label.
+
 On both frames below, every atom that changes label has exactly four
 neighbours inside 3.5 Å.
 The shell condition in Table 1 is not the split.

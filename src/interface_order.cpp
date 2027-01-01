@@ -24,6 +24,7 @@
 #include <ideal_shell.hpp>
 #include <local_symmetry.hpp>
 #include <neighbours.hpp>
+#include <order_rows.hpp>
 #include <rgsafemath.hpp>
 #include <vec3.hpp>
 #include <ozaki.hpp>
@@ -50,10 +51,6 @@ using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
 
 constexpr int kLabels = 9;
 
-int labelOf(const Cloud &cloud, int i) {
-  return static_cast<int>(cloud.pts[static_cast<std::size_t>(i)].iceType);
-}
-
 bool crystalLabel(int label) {
   return label == static_cast<int>(molSys::atom_state_type::cubic) ||
          label == static_cast<int>(molSys::atom_state_type::hexagonal);
@@ -61,14 +58,6 @@ bool crystalLabel(int label) {
 
 bool faceLabel(int label) {
   return label == static_cast<int>(molSys::atom_state_type::interfacial);
-}
-
-Cloud classified(const Cloud &cloud, const std::vector<std::vector<int>> &rows,
-                 int coordination, bool closed, bool neighbourTest) {
-  Cloud out = cloud;
-  chill::getCorrelPlus(out, rows, false, coordination, closed);
-  chill::getIceTypePlusNoPrint(out, rows, false, neighbourTest);
-  return out;
 }
 
 Cause causeOf(int published, int noTest, int shellClosed, int ovito) {
@@ -570,10 +559,7 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
     throw std::runtime_error("cutoff neighbour list failed");
   }
   const auto rows = nneigh::neighListO(cutoff, cloud, 1);
-  const Cloud published = classified(cloud, rows, 4, true, true);
-  const Cloud noTest = classified(cloud, rows, 4, true, false);
-  const Cloud shellClosed = classified(cloud, rows, 0, true, false);
-  const Cloud ovito = classified(cloud, rows, 0, false, false);
+  const auto labels = chill::compareChillPlus(cloud, rows);
 
   std::vector<char> disagree(static_cast<std::size_t>(cloud.nop), 0);
   std::vector<char> isCrystal(static_cast<std::size_t>(cloud.nop), 0);
@@ -582,9 +568,10 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
   int crystalOviN = 0;
   int faceOviN = 0;
   for (int i = 0; i < cloud.nop; ++i) {
-    const int lp = labelOf(published, i);
-    const int lo = labelOf(ovito, i);
-    const Cause cause = causeOf(lp, labelOf(noTest, i), labelOf(shellClosed, i), lo);
+    const auto &row = labels[static_cast<std::size_t>(i)];
+    const int lp = static_cast<int>(row.published);
+    const int lo = static_cast<int>(row.ovito);
+    const Cause cause = causeOf(lp, static_cast<int>(row.noTest), static_cast<int>(row.shellClosed), lo);
     ++study.causeCount[static_cast<int>(cause)];
     if (lp >= 0 && lp < kLabels) {
       ++study.countPub[lp];
@@ -595,7 +582,7 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
     if (lp >= 0 && lp < kLabels && lo >= 0 && lo < kLabels) {
       ++study.transition[lp][lo];
     }
-    const int shell = std::min(chill::cutoffShellCount(cloud, rows, i), 7);
+    const int shell = std::min(row.shell, 7);
     if (cause == Cause::agree) {
       ++study.shellAgree[shell];
     } else {
@@ -881,7 +868,8 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
       if (bin >= nb) {
         bin = nb - 1;
       }
-      pushAtom(bin, i, labelOf(published, i), labelOf(ovito, i));
+      const auto &row = labels[static_cast<std::size_t>(i)];
+      pushAtom(bin, i, static_cast<int>(row.published), static_cast<int>(row.ovito));
     }
   } else {
     const double rMax = 0.5 * seams::shortestRepeat(cloud);
@@ -903,7 +891,8 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
       if (bin >= nb) {
         bin = nb - 1;
       }
-      pushAtom(bin, i, labelOf(published, i), labelOf(ovito, i));
+      const auto &row = labels[static_cast<std::size_t>(i)];
+      pushAtom(bin, i, static_cast<int>(row.published), static_cast<int>(row.ovito));
     }
   }
 
