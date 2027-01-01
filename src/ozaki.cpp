@@ -1521,12 +1521,26 @@ bool int8Gemm(int m, int n, int k, const signed char *A, int lda,
 
 namespace {
 
-double maxBoundOf(const double *v, int count) {
+// For binary64 inputs in this range the smallest nonzero product
+// exceeds the error-free product floor. Even an int-sized contraction
+// of the largest products stays below overflow. Outside it the dot
+// kernel can check individual results and recover lost products.
+bool regularFactors(const double *values, std::size_t size) {
+  bool regular = true;
+  for (std::size_t i = 0; i < size; ++i) {
+    const double a = std::fabs(values[i]);
+    regular &= a == 0.0 || (a >= 0x1p-484 && a <= 0x1p480);
+  }
+  return regular;
+}
+
+double maxBoundOf(const double *v, int m, int n) {
   double hi = 0.0;
-  if (v == nullptr || count <= 0) {
+  if (v == nullptr) {
     return 0.0;
   }
-  for (int i = 0; i < count; i++) {
+  const auto count = static_cast<std::size_t>(m) * static_cast<std::size_t>(n);
+  for (std::size_t i = 0; i < count; i++) {
     if (v[i] > hi) {
       hi = v[i];
     }
@@ -1616,7 +1630,7 @@ GemmInfo sharedGemm(int m, int n, int k, const double *A, int lda, const double 
     }
   }
   info.ok = true;
-  info.maxBound = maxBoundOf(bounds, m * n);
+  info.maxBound = maxBoundOf(bounds, m, n);
   return info;
 }
 
@@ -1745,7 +1759,7 @@ GemmInfo gemmOzakiII(int m, int n, int k, const double *A, int lda, const double
   }
   info.ok = true;
   info.sliceWidth = kA;
-  info.maxBound = maxBoundOf(bounds, m * n);
+  info.maxBound = maxBoundOf(bounds, m, n);
   return info;
 }
 
@@ -1783,7 +1797,9 @@ GemmInfo gemm(int m, int n, int k, const double *A, int lda, const double *B, in
     info.backend = "fp64-avx512";
     return info;
   }
-  if (which == Mode::Dot2 && !bounds && lda == k && ldb == n && ldc == n) {
+  if (which == Mode::Dot2 && !bounds && lda == k && ldb == n && ldc == n &&
+      regularFactors(A, static_cast<std::size_t>(m) * static_cast<std::size_t>(k)) &&
+      regularFactors(B, static_cast<std::size_t>(k) * static_cast<std::size_t>(n))) {
     citeRgsafemath(seams::cite::CiteKey::OgitaRumpOishi2005);
     if (rgsafemath_gemm_dot2(A, B, static_cast<std::size_t>(m), static_cast<std::size_t>(k),
                              static_cast<std::size_t>(n), C) == RGSAFEMATH_OK) {
@@ -1821,7 +1837,7 @@ GemmInfo gemm(int m, int n, int k, const double *A, int lda, const double *B, in
     });
   }
   errors.rethrow();
-  info.maxBound = maxBoundOf(bounds, m * n);
+  info.maxBound = maxBoundOf(bounds, m, n);
   info.ok = true;
   return info;
 }
