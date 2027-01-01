@@ -166,8 +166,12 @@ and a negative RMSD.
 The internal `chill::classifyTemplates` compares the nearest 6, 8 or
 12 neighbours with simple cubic, body-centred cubic, face-centred
 cubic and hexagonal close-packed shells. The bonds between unit
-directions determine the pairing. The fit uses the displacements in
-units of their mean length. A minimum RMSD above 0.35 gives `other`.
+directions determine the pairing. When a single bond crosses the
+cutoff, the matcher tries the edge joining the two sites with a
+degree error and checks the resulting graph against the template.
+The fit uses the displacements in units of their mean length. A
+Cartesian cubic shell with exactly the template sites up to a common
+scale has zero RMSD. A minimum RMSD above 0.35 gives `other`.
 
 `symm::matchKernel` chooses a proper or reflected fit from the sign
 of the covariance determinant. It uses exact triple products when

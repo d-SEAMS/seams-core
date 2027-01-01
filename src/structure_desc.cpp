@@ -118,17 +118,6 @@ struct Shell {
   }
 };
 
-void scaleToUnit(Eigen::MatrixXd &m) {
-  double mean = 0.0;
-  for (int i = 0; i < m.rows(); i++) {
-    mean += rgsafemath::geometry::norm3(m(i, 0), m(i, 1), m(i, 2));
-  }
-  mean /= static_cast<double>(m.rows());
-  if (mean > 0.0) {
-    m /= mean;
-  }
-}
-
 bool sortRows(Eigen::MatrixXd &p) {
   // At most twelve rows. Insert in z, y, x order without allocating
   // an index array or a second matrix for each trial.
@@ -169,7 +158,6 @@ Eigen::MatrixXd fcc12() {
       m.row(r++) << 0.0, a * s, b * s;
     }
   }
-  scaleToUnit(m);
   return m;
 }
 
@@ -189,7 +177,6 @@ Eigen::MatrixXd hcp12() {
           (a / rgsafemath::sqrt_inline(3.0)) * st, sign * 0.5 * c;
     }
   }
-  scaleToUnit(m);
   return m;
 }
 
@@ -203,7 +190,6 @@ Eigen::MatrixXd bcc8() {
       }
     }
   }
-  scaleToUnit(m);
   return m;
 }
 
@@ -232,39 +218,95 @@ double cutoff2(const Eigen::MatrixXd &p) {
 constexpr int kCrystalSites = 12;
 using Bonds = std::array<unsigned, kCrystalSites>;
 
-bool connect(const Eigen::MatrixXd &p, double cut2, Bonds &bonds, int degree) {
-  // Count bonds on the unit sphere. Radial displacements still enter
-  // the fit, but stretching a bond alone cannot change a pairing.
-  double direction[kCrystalSites][3];
+// Sites on the Cartesian grid {-a, 0, a}^3 have a unique base-three
+// address. Equal masks prove an exact fit at any common scale, without
+// rounding a rotation through a quaternion. Zero requests a full fit.
+unsigned gridSites(const Eigen::MatrixXd &p) {
+  const double step = p.row(0).cwiseAbs().maxCoeff();
+  unsigned seen = 0;
   for (int i = 0; i < p.rows(); ++i) {
-    const double radius = rgsafemath::geometry::norm3(p(i, 0), p(i, 1), p(i, 2));
-    if (!(radius > 0.0)) {
-      return false;
-    }
+    unsigned site = 0;
     for (int k = 0; k < 3; ++k) {
-      direction[i][k] = p(i, k) / radius;
+      const double x = p(i, k);
+      if (x != 0.0 && std::abs(x) != step) {
+        return 0;
+      }
+      site = 3 * site + (x < 0.0 ? 0u : x == 0.0 ? 1u : 2u);
     }
+    seen |= 1u << site;
   }
-  const double threshold = 1.0 - 0.5 * cut2;
-  for (int i = 0; i < p.rows(); ++i) {
-    for (int j = i + 1; j < p.rows(); ++j) {
-      if (seams::vec3::dot(direction[i], direction[j]) > threshold) {
-        bonds[static_cast<std::size_t>(i)] |= 1u << j;
-        bonds[static_cast<std::size_t>(j)] |= 1u << i;
+  return std::popcount(seen) == p.rows() ? seen : 0;
+}
+
+// The fit uses a single length scale. Only the bond graph projects
+// the points onto the sphere, so radial displacements enter the RMSD.
+struct CrystalShell {
+  Eigen::MatrixXd points;
+  unsigned grid;
+  double direction[kCrystalSites][3];
+
+  explicit CrystalShell(Eigen::MatrixXd p) : points(std::move(p)), grid(gridSites(points)) {
+    rgsafemath::Sum2 total;
+    for (int i = 0; i < points.rows(); ++i) {
+      const double r = rgsafemath::geometry::norm3(points(i, 0), points(i, 1), points(i, 2));
+      if (!(r > 0.0) || !std::isfinite(r)) {
+        points.resize(0, 3);
+        return;
+      }
+      total.add(r);
+      for (int k = 0; k < 3; ++k) {
+        direction[i][k] = points(i, k) / r;
       }
     }
-    if (degree && std::popcount(bonds[static_cast<std::size_t>(i)]) != degree) {
+    points /= total.value() / static_cast<double>(points.rows());
+  }
+
+  bool connect(double cut2, Bonds &rows, int degree) const {
+    const double threshold = 1.0 - 0.5 * cut2;
+    unsigned changed = 0;
+    int change = 0;
+    for (int i = 0; i < points.rows(); ++i) {
+      auto &row = rows[static_cast<std::size_t>(i)];
+      for (int j = i + 1; j < points.rows(); ++j) {
+        if (seams::vec3::dot(direction[i], direction[j]) > threshold) {
+          row |= 1u << j;
+          rows[static_cast<std::size_t>(j)] |= 1u << i;
+        }
+      }
+      const int delta = std::popcount(row) - degree;
+      if (degree != 0 && delta != 0) {
+        if (std::abs(delta) != 1 || (change != 0 && delta != change)) {
+          return false;
+        }
+        change = delta;
+        changed |= 1u << i;
+      }
+    }
+    if (changed == 0) {
+      return true;
+    }
+    // A single bond crossing the cutoff changes two degrees alike.
+    // Only their mutual edge can repair both. Check the full graph
+    // and the fitted coordinates before accepting the correspondence.
+    if (std::popcount(changed) != 2) {
       return false;
     }
+    const auto a = static_cast<unsigned>(std::countr_zero(changed));
+    const auto b = static_cast<unsigned>(std::countr_zero(changed & (changed - 1)));
+    if (((rows[a] >> b) & 1u) != static_cast<unsigned>(change > 0)) {
+      return false;
+    }
+    rows[a] ^= 1u << b;
+    rows[b] ^= 1u << a;
+    return true;
   }
-  return true;
-}
+};
 
 struct Template {
   chill::CrystalKind kind;
   const char *name;
   int k;
-  Eigen::MatrixXd ref;
+  CrystalShell ref;
   Eigen::MatrixXd sorted;
   double cut2;
   int degree;
@@ -272,13 +314,13 @@ struct Template {
 
   Template(chill::CrystalKind id, const char *label, Eigen::MatrixXd shell)
       : kind(id), name(label), k(static_cast<int>(shell.rows())), ref(std::move(shell)),
-        sorted(ref), cut2(cutoff2(ref)), degree(0), order(prepare()) {
+        sorted(ref.points), cut2(cutoff2(ref.points)), degree(0), order(prepare()) {
     sortRows(sorted);
   }
 
   seams::shell::BondOrder prepare() {
     Bonds rows{};
-    connect(ref, cut2, rows, 0);
+    ref.connect(cut2, rows, 0);
     degree = std::popcount(rows[0]);
     return {rows.data(), k};
   }
@@ -292,12 +334,19 @@ const std::array<Template, 4> &crystalTemplates() {
   return all;
 }
 
-double overlayRmsd(const Template &tmpl, Eigen::MatrixXd tgt) {
-  scaleToUnit(tgt);
+double overlayRmsd(const Template &tmpl, const CrystalShell &trialShell) {
+  if (trialShell.points.rows() == 0) {
+    return std::numeric_limits<double>::infinity();
+  }
+  if (trialShell.grid != 0 && trialShell.grid == tmpl.ref.grid) {
+    return 0.0;
+  }
+  const auto &tgt = trialShell.points;
+  const auto &reference = tmpl.ref.points;
   double best = 1e300;
   if (ira::available()) {
     ira::Match hit;
-    if (ira::match(tmpl.ref, tgt, hit) == 0) {
+    if (ira::match(reference, tgt, hit) == 0) {
       best = hit.rmsd;
     }
   }
@@ -311,12 +360,12 @@ double overlayRmsd(const Template &tmpl, Eigen::MatrixXd tgt) {
   };
   Eigen::MatrixXd paired(tmpl.k, 3);
   Bonds rows{};
-  if (connect(tgt, tmpl.cut2, rows, tmpl.degree)) {
+  if (trialShell.connect(tmpl.cut2, rows, tmpl.degree)) {
     const bool matched = tmpl.order.match(rows.data(), [&](const int *map) {
       double h[3][3] = {};
       for (int i = 0; i < tmpl.k; ++i) {
         paired.row(i) = tgt.row(map[i]);
-        const double p[3] = {tmpl.ref(i, 0), tmpl.ref(i, 1), tmpl.ref(i, 2)};
+        const double p[3] = {reference(i, 0), reference(i, 1), reference(i, 2)};
         const double q[3] = {paired(i, 0), paired(i, 1), paired(i, 2)};
         rgsafemath::geometry::add_outer3(h, p, q);
       }
@@ -325,7 +374,7 @@ double overlayRmsd(const Template &tmpl, Eigen::MatrixXd tgt) {
       if (seams::fit::Spectrum(h).reflected()) {
         paired.col(2) *= -1.0;
       }
-      fit(tmpl.ref, paired);
+      fit(reference, paired);
       return true;
     });
     if (matched && best <= kTemplateGate) {
@@ -669,15 +718,22 @@ std::vector<chill::TemplateHit> chill::classifyTemplates(
         if (row < nList.size() && nList[row].size() > static_cast<std::size_t>(fewest)) {
           shell.gather(yCloud, nList[row], i, images, static_cast<std::size_t>(most));
           shell.sort();
+          std::optional<CrystalShell> trial;
           for (const auto &tmpl : templates) {
             if (tmpl.k > most || shell.kept < static_cast<std::size_t>(tmpl.k)) {
               continue;
             }
-            const double rmsd = overlayRmsd(tmpl, shell.nearest(tmpl.k));
+            if (!trial || trial->points.rows() != tmpl.k) {
+              trial.emplace(shell.nearest(tmpl.k));
+            }
+            const double rmsd = overlayRmsd(tmpl, *trial);
             if (rmsd < best.rmsd) {
               best.kind = tmpl.kind;
               best.name = tmpl.name;
               best.rmsd = rmsd;
+              if (rmsd == 0.0) {
+                break;
+              }
             }
           }
         }

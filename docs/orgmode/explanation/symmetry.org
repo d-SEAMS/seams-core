@@ -176,9 +176,20 @@ every bond to those neighbours. This search is independent of the
 coordinate axes.
 
 The crystal fit retains the measured bond lengths relative to their
-mean. If distortion breaks a bond or the fit misses the RMSD cutoff,
-the matcher also tries sorted rows at six turns about the z axis.
-When every z coordinate is distinct these turns give the same pairing.
+mean. All sites of a template have the same degree. If two sites each
+lack one bond, their mutual edge is the only one that can restore both
+degrees. The same argument identifies one extra edge. The matcher checks
+the revised graph and fits the measured coordinates. If no pairing works
+or the fit misses the RMSD cutoff, it also tries sorted rows at six turns
+about the z axis. When every z coordinate is distinct these turns give
+the same pairing.
+
+For a Cartesian cubic shell the matcher can establish an exact fit
+directly. If every coordinate is zero or has the same absolute value,
+three digits suffice to record a site. When both shells occupy precisely
+the same sites, a change of scale alone superposes them. This comparison
+uses the original displacements so that even a small distortion still
+goes through the fit.
 
 A ring uses the cyclic order of its atoms. For rings and cages the
 sign of the covariance determinant selects the orientation. When the determinant is negative,
