@@ -145,6 +145,21 @@ def finalize(root: Path) -> None:
     ET.ElementTree(urlset).write(
         root / "sitemap.xml", encoding="utf-8", xml_declaration=True
     )
+    _copy_sota_root_assets(root)
+
+
+def _copy_sota_root_assets(root: Path) -> None:
+    """Copy Netlify _headers and /.well-known discovery assets into the build root."""
+    import shutil
+
+    sota_root = Path(__file__).resolve().parent / "sota_root"
+    if not sota_root.is_dir():
+        return
+    for src in sota_root.rglob("*"):
+        if src.is_file():
+            dst = root / src.relative_to(sota_root)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
 
 
 def self_test() -> None:

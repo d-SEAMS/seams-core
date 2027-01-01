@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+  "skills": [
+    {
+      "name": "dseams-docs",
+      "type": "skill-md",
+      "description": "Reference the d-SEAMS C++/C/Python trajectory analysis engine manual, API documentation, and ice/cage/ring algorithms.",
+      "url": "/.well-known/agent-skills/dseams-docs/SKILL.md",
+      "digest": "sha256:a33f34a01155da7ced94a72ae71da4bd1e3ad9b8cdf31c52ca690b95e3b4b2e4"
+    }
+  ]
+}
