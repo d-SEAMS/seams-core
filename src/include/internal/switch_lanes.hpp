@@ -5,6 +5,8 @@
 // RationalSwitch over the lanes of rgsafemath. smooth_cv.cpp compiles this
 // file once for each set of lanes.
 
+#include <bit>
+
 namespace smooth {
 namespace RGSAFEMATH_LANES_NAME {
 
@@ -18,63 +20,39 @@ static inline Pack extendSum(Pack sum, Pack y, int times) {
   return sum;
 }
 
-// G_k = sum y^i for i = 0 .. k-1, its first moment y G'_k and y^(k-1).
-// Concatenating two blocks costs one step even for large exponents.
+// A block of k powers carries G_k = sum y^i for i = 0 .. k-1,
+// its first moment y G'_k and the factor y^k for the next block.
 struct Series {
   Pack sum;
   Pack moment;
-  Twofold<Pack> last;
+  Twofold<Pack> power;
 };
 
-static inline Series geometric(Pack y, int count) {
-  // Construct packs under this function's target attributes.
-  Series g{Pack(1.0), Pack(0.0), {Pack(1.0), Pack(0.0)}};
-  int bit = 1;
-  while (bit <= count / 2) {
-    bit *= 2;
+static inline Series geometric(Twofold<Pack> y, int count) {
+  const Pack zero(0.0), one(1.0);
+  if (count == 0) {
+    return {zero, zero, {one, zero}};
   }
+  Series g{one, zero, y};
   int k = 1;
-  for (bit >>= 1; bit > 0; bit >>= 1) {
-    const auto power = g.last * y;
-    g.moment = g.moment + power.hi * (g.moment + Pack(static_cast<double>(k)) * g.sum);
-    g.sum = g.sum + power.hi * g.sum;
+  const unsigned size = static_cast<unsigned>(count);
+  for (unsigned bit = std::bit_floor(size) >> 1; bit != 0; bit >>= 1) {
+    g.moment = mul_add(g.power.hi, mul_add(Pack(static_cast<double>(k)), g.sum, g.moment),
+                       g.moment);
+    g.sum = mul_add(g.power.hi, g.sum, g.sum);
+    g.power = g.power * g.power;
     k *= 2;
-    if ((count & bit) != 0) {
-      g.last = power * power;
-      g.moment = g.moment + Pack(static_cast<double>(k)) * g.last.hi;
-      g.sum = g.sum + g.last.hi;
+    if ((size & bit) != 0) {
+      g.moment = mul_add(Pack(static_cast<double>(k)), g.power.hi, g.moment);
+      g.sum = g.sum + g.power.hi;
+      g.power = g.power * y;
       ++k;
-    } else {
-      g.last = power * g.last;
     }
   }
   return g;
 }
 
-// Keep both parts until the last product. On the far side, the small
-// power multiplies the value of the switch as well as its derivative.
-static inline Twofold<Pack> integerPower(Pack y, int exponent) {
-  if (exponent == 5) {
-    const auto y2 = two_product(y, y);
-    return (y2 * y2) * y;
-  }
-  Twofold<Pack> result{Pack(1.0), Pack(0.0)};
-  Twofold<Pack> square{y, Pack(0.0)};
-  while (exponent > 0) {
-    if ((exponent & 1) != 0) {
-      result = result * square;
-    }
-    exponent >>= 1;
-    if (exponent > 0) {
-      square = square * square;
-    }
-  }
-  return result;
-}
-
-// The switch and its slope at n distances. A slope is taken before the
-// value of a lane is known to need it, so each quotient is given a divisor
-// that is not zero.
+// Values at n distances, with derivatives when slope is supplied.
 static inline void switchRow(const RationalSwitch &sw, const double *distance, std::size_t n,
                              double *value, double *slope) {
   const Pack zero(0.0), one(1.0), r0(sw.r0), d0(sw.d0), on(sw.dOn), last(sw.dMax);
@@ -83,67 +61,91 @@ static inline void switchRow(const RationalSwitch &sw, const double *distance, s
   for (std::size_t first = 0; first < n; first += Pack::width) {
     const int left = n - first < Pack::width ? static_cast<int>(n - first) : Pack::width;
     const Pack r = load_first(distance + first, left, sw.dMax);
+    const unsigned active = (1u << left) - 1u;
     const Pack dr = r - d0;
     const Mask risen = dr >= zero;
     const Mask near = dr <= r0;
     const Pack divisor = select(near, r0, dr);
     // Only 0 <= y <= 1 counts, where the sums are at most m and m^2.
-    const Pack y = select(risen, select(near, dr, r0), zero) / divisor;
-    Pack rational, rise;
+    const Pack small = select(risen, select(near, dr, r0), zero);
+    const Pack y = small / divisor;
+    // Large powers magnify the rounding of y. Keep the remainder
+    // of the division alongside the product errors. For the 6/12
+    // switch the far-side value uses powers of the rounded ratio.
+    const bool standard = sw.n == 6 && sw.m == 12;
+    const Twofold<Pack> base{y, standard ? zero : mul_add(-y, divisor, small) / divisor};
+    Pack rational, rise = zero;
     if (sw.m == 2 * sw.n) {
-      // G_2n(y) = G_n(y) (1 + y^n). Form the slope from y^(n-1)
-      // directly, even when the value has rounded to one.
-      const auto previous = integerPower(y, sw.n - 1);
-      const Pack power = (previous * y).hi;
-      const Pack inverse = one / (one + power);
-      rational = inverse;
-      if ((bits(dr > r0) & ((1u << left) - 1u)) != 0) {
-        // Preserve the rounded product y^n (G_n / G_2n) above r0.
-        // Only the value needs these sums, never their derivatives.
-        const Pack upper = extendSum(zero, y, sw.n);
-        const Pack lower = extendSum(upper, y, sw.n);
-        rational = select(near, inverse, power * (upper / lower));
+      // G_2n = G_n (1 + y^n). Keep y^(n-1) for the slope when
+      // the value rounds to one.
+      const auto previous = geometric(base, sw.n - 1).power;
+      const Pack power = (previous * base).hi;
+      const Pack denom = one + power;
+      rational = select(near, one, power) / denom;
+      if (standard && (bits(dr > r0) & active) != 0) {
+        const Pack upper = extendSum(zero, y, 6);
+        const Pack lower = extendSum(upper, y, 6);
+        rational = select(near, rational, power * (upper / lower));
       }
-      rise = -gap * select(near, previous.hi, power) * inverse * inverse;
+      if (slope != nullptr) {
+        rise = -gap * select(near, previous.hi, power) / (denom * denom);
+      }
     } else {
       // Write G_m = A + y^n B with A = G_n and B = G_(m-n).
       // Differentiate A/G_m on the near side and 1 - B/G_m on the
       // far side. The small power factors out of each numerator.
-      const Series a = geometric(y, sw.n);
-      const Series b = geometric(y, sw.m - sw.n);
-      const Pack denom = a.sum + (a.last * y).hi * b.sum;
-      const Pack q = a.sum / denom;
-      const Pack power = (b.last * y).hi;
-      const Pack cross = a.sum * b.moment - b.sum * a.moment;
-      const Pack both = a.sum * b.sum;
-      const Pack leftSlope = Pack(static_cast<double>(sw.n)) * both + cross;
-      const Pack rightSlope = gap * both - cross;
-      rational = select(near, q, power * q);
-      rise = -select(near, a.last.hi, power) * select(near, leftSlope, rightSlope) /
-             (denom * denom);
+      const Series prefix = geometric(base, sw.n - 1);
+      const Pack previous = prefix.power.hi;
+      const Pack a = prefix.sum + previous;
+      const Pack moment = mul_add(Pack(static_cast<double>(sw.n - 1)), previous, prefix.moment);
+      const Pack power = previous * y;
+      const Pack nFactor(static_cast<double>(sw.n));
+      const int d = sw.m - sw.n;
+      Pack denom, far, top = zero;
+      if (d == 1) {
+        // G_1 is one and its first moment is zero.
+        denom = a + power;
+        far = y;
+        if (slope != nullptr) {
+          top = select(near, mul_sub(nFactor, a, moment), a + moment);
+        }
+      } else {
+        const Series b = d == sw.n - 1 ? prefix : geometric(base, d);
+        denom = mul_add(power, b.sum, a);
+        far = b.power.hi;
+        if (slope != nullptr) {
+          const Pack cross = a * b.moment - b.sum * moment;
+          const Pack both = a * b.sum;
+          top = mul_add(select(near, nFactor, gap), both, select(near, cross, -cross));
+        }
+      }
+      const Pack q = a / denom;
+      rational = select(near, q, far * q);
+      if (slope != nullptr) {
+        rise = -select(near, previous, far) * top / (denom * denom);
+      }
     }
-    const Pack drop = select(risen, rise / divisor, zero);
-    // T = 1 - u^3 (10 - 15u + 6u^2) = v^3 (1 + 3u + 6u^2) with v = 1 - u. Each
-    // form is evaluated on the half where it has no cancellation, so T stays
-    // in [0, 1] and is not rounded below zero next to dMax. The rational
-    // factor multiplies T' before the division by the width so that a zero
-    // factor stays zero.
-    const Pack u = (r - on) / width;
-    const Pack v = (last - r) / width;
-    const Pack six = Pack(6.0) * u * u;
-    const Pack taper = select(u <= Pack(0.5), one - u * u * u * (Pack(10.0) - Pack(15.0) * u + six),
-                              v * v * v * (one + Pack(3.0) * u + six));
-    const Pack bend = rational * (Pack(30.0) * u * u * v * v) / width;
-    const Mask tapered = r > on;
-    const Mask gone = r >= last;
-    Pack s = select(gone, zero, select(tapered, rational * taper, rational));
-    Pack ds = select(gone, zero, select(tapered, drop * taper - bend, drop));
-    double part[2][Pack::width];
-    s.store(part[0]);
-    ds.store(part[1]);
-    for (int k = 0; k < left; ++k) {
-      value[first + static_cast<std::size_t>(k)] = part[0][k];
-      slope[first + static_cast<std::size_t>(k)] = part[1][k];
+    Pack s = rational;
+    Pack ds = slope != nullptr ? select(risen, rise / divisor, zero) : zero;
+    if ((bits(r > on) & active) != 0) {
+      // The quintic H(t) = t^3 (10 - 15t + 6t^2) satisfies
+      // H(1-t) = 1-H(t). Use the distance to the nearer endpoint,
+      // clamped to zero outside the taper. This keeps the small tail.
+      const Pack up = r - on, down = last - r;
+      const Pack t = max(zero, min(up, down)) / width;
+      const Pack h = t * t * t * (Pack(10.0) - Pack(15.0) * t + Pack(6.0) * t * t);
+      const Pack taper = select(up <= down, one - h, h);
+      s = rational * taper;
+      if (slope != nullptr) {
+        // Multiply by the rational factor before dividing by a narrow width.
+        const Pack w = t * (one - t);
+        const Pack bend = rational * (Pack(30.0) * w * w) / width;
+        ds = select(r >= last, zero, ds * taper - bend);
+      }
+    }
+    store_first(s, value + first, left);
+    if (slope != nullptr) {
+      store_first(ds, slope + first, left);
     }
   }
 }
@@ -168,11 +170,7 @@ static inline void unitRow(const double *x, const double *y, const double *z, co
 static inline void rootRow(double *value, std::size_t n) {
   for (std::size_t first = 0; first < n; first += Pack::width) {
     const int left = n - first < Pack::width ? static_cast<int>(n - first) : Pack::width;
-    double part[Pack::width];
-    sqrt(load_first(value + first, left, 0.0)).store(part);
-    for (int k = 0; k < left; ++k) {
-      value[first + static_cast<std::size_t>(k)] = part[k];
-    }
+    store_first(sqrt(load_first(value + first, left, 0.0)), value + first, left);
   }
 }
 

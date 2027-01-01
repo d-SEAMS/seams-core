@@ -233,8 +233,12 @@ RationalSwitch makeSwitch(double r0, double d0, int n, int m, double dOn, double
 }
 
 double RationalSwitch::operator()(double r, double &dsdr) const {
+  return evaluate(r, &dsdr);
+}
+
+double RationalSwitch::evaluate(double r, double *dsdr) const {
   double value = 0.0;
-  switches(*this, &r, 1, &value, &dsdr);
+  switches(*this, &r, 1, &value, dsdr);
   return value;
 }
 
@@ -1608,18 +1612,18 @@ void Workspace::edgeWeights(const Cloud &cloud, bool gradients) {
   seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   const std::size_t ne = topo_.edges.size();
   s_.resize(ne);
-  ds_.resize(ne);
   if (ne == 0) {
     return;
   }
   double *const d = wrappedSteps(cloud, topo_.edges, edgeRow_);
   double *const r = d + 3 * ne;
   roots(r, ne);
-  switches(sw_, r, ne, s_.data(), ds_.data());
   if (gradients) {
+    ds_.resize(ne);
     unit_.resize(ne);
     units(d, d + ne, d + 2 * ne, r, ne, unit_.data());
   }
+  switches(sw_, r, ne, s_.data(), gradients ? ds_.data() : nullptr);
 }
 
 std::size_t Workspace::hexPairCount() const {

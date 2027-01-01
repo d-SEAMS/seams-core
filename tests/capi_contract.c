@@ -2631,6 +2631,16 @@ static void cv_contract(void) {
   expect(seams_switch_rational(2.8, 0.3, 2.6, 6, 12, 3.0, 3.5, &s, NULL), SEAMS_OK, fn,
          "null dsdr");
   truth(s > 0.0 && s < 1.0, fn, "s between zero and one");
+  /* At 9/8 the value is 1 / (1 + (9/8)^2048). Rounding the
+   * reciprocal before taking the power loses about 1e-13. */
+  double only = 0.0;
+  expect(seams_switch_rational(1.125, 1, 0, 2048, 4096, 2, 3, &only, NULL), SEAMS_OK, fn,
+         "large exponent without slope");
+  expect(seams_switch_rational(1.125, 1, 0, 2048, 4096, 2, 3, &s, &ds), SEAMS_OK, fn,
+         "large exponent with slope");
+  truth(only == s, fn, "same value with and without slope");
+  truth(fabs(s / 1.73633703173862278258e-105 - 1.0) < 1e-15, fn, "large exponent value");
+  truth(fabs(ds / -3.16090510311173285220e-102 - 1.0) < 1e-15, fn, "large exponent slope");
 
   fn = "seams_cv_create";
   seams_cv *cv = NULL;

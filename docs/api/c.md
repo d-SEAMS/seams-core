@@ -1193,7 +1193,10 @@ When `m = 2n`, the rational part reduces to `1 / (1 + x^n)`. Its
 derivative can remain nonzero near the inner radius even when the value
 rounds to one. For other exponent pairs, the engine factors `x^(n-1)`
 out of the derivative below one and builds the geometric sums by
-doubling. Above `x = 1` it works with the reciprocal.
+doubling. Above `x = 1` it works with the reciprocal. The engine
+carries the remainder of the division through large powers. The 6/12
+switch retains the rounded distance ratio for its far-side value.
+Pass a null `dsdr` to compute the value alone.
 
 The call is in `docs/examples/c_api_tour.c`. At x = (r - d0) / r0 = 1 the
 switch is n / m = 0.5 with slope -n (m - n) / (2 m r0). The run prints:

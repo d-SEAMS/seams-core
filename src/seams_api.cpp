@@ -6180,7 +6180,7 @@ seams_status seams_switch_rational(double r, double r0, double d0, int n, int m,
   try {
     const smooth::RationalSwitch sw = smooth::makeSwitch(r0, d0, n, m, d_on, d_max);
     double slope = 0.0;
-    const double value = sw(r, slope);
+    const double value = sw.evaluate(r, dsdr != nullptr ? &slope : nullptr);
     if (!std::isfinite(value) || (dsdr != nullptr && !std::isfinite(slope))) {
       return fail(SEAMS_ERR_RANGE, "s or ds/dr is outside double range");
     }

@@ -140,6 +140,9 @@ struct RationalSwitch {
   //! at r = d0. No power of x above 1 is formed, so only dsdr can leave
   //! double range, when r0 or dMax - dOn is near the smallest doubles.
   double operator()(double r, double &dsdr) const;
+
+  //! Pass nullptr when only the value is needed.
+  double evaluate(double r, double *dsdr) const;
 };
 
 //! Builds and validates a switch. m == 0 selects m = 2n, as in PLUMED,
