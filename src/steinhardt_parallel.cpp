@@ -173,25 +173,16 @@ NeighbourCSR flatten(const molSys::PointCloud<molSys::Point<double>, double> &yC
   g.cols.resize(static_cast<size_t>(nnz));
   g.dr.resize(static_cast<size_t>(nnz) * 3);
 
-  const gen::DeltaRow wraps(yCloud);
+  const gen::CsrDisplacements displacements(yCloud, g.offsets, g.cols);
   forBlocks(nRows, [&](int begin, int end) {
-    const auto first = static_cast<size_t>(g.offsets[static_cast<size_t>(begin)]);
-    const auto count = static_cast<size_t>(g.offsets[static_cast<size_t>(end)]) - first;
     thread_local std::vector<double> work;
-    const auto d = gen::deltaWork(work, count);
-    for (int i = begin; i < end; i++) {
-      const auto &pi = yCloud.pts[static_cast<size_t>(i)];
-      for (auto k = static_cast<size_t>(g.offsets[static_cast<size_t>(i)]);
-           k < static_cast<size_t>(g.offsets[static_cast<size_t>(i) + 1]); k++) {
-        const auto &pj = yCloud.pts[static_cast<size_t>(g.cols[k])];
-        d.edge(k - first, pj, pi);
-      }
-    }
-    d.wrap(wraps, count);
-    for (size_t k = 0; k < count; k++) {
-      g.dr[3 * (first + k)] = d.dx[k];
-      g.dr[3 * (first + k) + 1] = d.dy[k];
-      g.dr[3 * (first + k) + 2] = d.dz[k];
+    const auto bonds = displacements.block(begin, end, work);
+    for (int k = bonds.first; k < g.offsets[static_cast<std::size_t>(end)]; ++k) {
+      const auto d = bonds[k];
+      const auto at = 3 * static_cast<std::size_t>(k);
+      g.dr[at] = d.x;
+      g.dr[at + 1] = d.y;
+      g.dr[at + 2] = d.z;
     }
   });
   return g;
@@ -891,7 +882,7 @@ SteinhardtQl cutoffSolid(
   const int width = 2 * nKeep;
   struct Scratch {
     std::vector<int> offsets, cols;
-    std::vector<double> xyz, qlm;
+    std::vector<double> qlm;
     gen::FracBox cell;
     int geomN = -1;
     int geomType = 0;
@@ -902,9 +893,6 @@ SteinhardtQl cutoffSolid(
   // caller's buffers rather than each worker getting its own.
   thread_local Scratch scratchStore;
   Scratch &scratch = scratchStore;
-  if (scratch.xyz.size() != static_cast<std::size_t>(n) * 3) {
-    scratch.xyz.resize(static_cast<std::size_t>(n) * 3);
-  }
   // A PDB with no CRYST1 line has no box. Indexing it is a fault, and a
   // cutoff on a missing cell is an empty q_l.
   if (yCloud.box.size() < 3 || !(yCloud.box[0] > 0.0 && yCloud.box[1] > 0.0 &&
@@ -914,20 +902,7 @@ SteinhardtQl cutoffSolid(
     }
     return {};
   }
-  const double ox = yCloud.boxLow.size() > 0 ? yCloud.boxLow[0] : 0.0;
-  const double oy = yCloud.boxLow.size() > 1 ? yCloud.boxLow[1] : 0.0;
-  const double oz = yCloud.boxLow.size() > 2 ? yCloud.boxLow[2] : 0.0;
-  const double Lx = yCloud.box[0];
-  const double Ly = yCloud.box[1];
-  const double Lz = yCloud.box[2];
-  const double hx = 0.5 * Lx;
-  const double hy = 0.5 * Ly;
-  const double hz = 0.5 * Lz;
-  const bool tilt = yCloud.box.size() >= 6;
   const gen::FracBox frac = gen::makeFracBox(yCloud);
-  // Folding x/L*L in binary64 moves a coordinate by about an ulp of the
-  // edge. Past that, the bond vector is taken from the original points.
-  const bool trustFold = gen::plainWrapCertifies(frac, gen::coordinateSpan(yCloud));
   std::atomic<int> mixed{0};
   seams::team::forRange(static_cast<std::size_t>(n), 16384,
                         [&](std::size_t begin, std::size_t end, int) {
@@ -969,49 +944,10 @@ SteinhardtQl cutoffSolid(
   const bool parallel = seams::teamFor(n) > 1;
 #endif
   if (!sameGeom) {
-    scratch.geomN = -1;
-  seams::team::forRange(static_cast<std::size_t>(n), 4096,
-                        [&](std::size_t from, std::size_t to, int) {
-  for (int i = static_cast<int>(from); i < static_cast<int>(to); i++) {
-    const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
-    if (!trustFold) {
-      scratch.xyz[static_cast<std::size_t>(3 * i)] = p.x;
-      scratch.xyz[static_cast<std::size_t>(3 * i) + 1] = p.y;
-      scratch.xyz[static_cast<std::size_t>(3 * i) + 2] = p.z;
-    } else if (tilt) {
-      // Reduced coordinates. Solve the upper-triangular system before wrapping
-      // so integer image shifts in y and z cancel the tilt coupling terms.
-      auto [sx, sy, sz] = seams::vec3::fractionsOf(frac, p.x, p.y, p.z);
-      sz -= rgsafemath::floor_inline(sz);
-      if (!(sz < 1.0)) sz = 0.0;
-      sy -= rgsafemath::floor_inline(sy);
-      if (!(sy < 1.0)) sy = 0.0;
-      sx -= rgsafemath::floor_inline(sx);
-      if (!(sx < 1.0)) sx = 0.0;
-      scratch.xyz[static_cast<std::size_t>(3 * i)] = sx * frac.lx;
-      scratch.xyz[static_cast<std::size_t>(3 * i) + 1] = sy * frac.ly;
-      scratch.xyz[static_cast<std::size_t>(3 * i) + 2] = sz * frac.lz;
-    } else {
-      auto wrap = [](double v, double origin, double L) {
-        double t = (v - origin) / L;
-        t -= rgsafemath::floor_inline(t);
-        if (!(t < 1.0)) {
-          t = 0.0;
-        }
-        return t * L;
-      };
-      scratch.xyz[static_cast<std::size_t>(3 * i)] = wrap(p.x, ox, Lx);
-      scratch.xyz[static_cast<std::size_t>(3 * i) + 1] = wrap(p.y, oy, Ly);
-      scratch.xyz[static_cast<std::size_t>(3 * i) + 2] = wrap(p.z, oz, Lz);
-    }
-  }
-                        });
-    if (have && !borrow) {
-      scratch.geomN = n;
-      scratch.geomType = typeI;
-      scratch.geomCut = cutoff;
-      scratch.cell = frac;
-    }
+    scratch.geomN = have && !borrow ? n : -1;
+    scratch.geomType = typeI;
+    scratch.geomCut = cutoff;
+    scratch.cell = frac;
   }
   if (!have) {
     if (q6out != nullptr) {
@@ -1021,57 +957,7 @@ SteinhardtQl cutoffSolid(
   }
   constexpr double pi = 3.14159265358979323846;
   const double prefactor = 4.0 * pi / (2.0 * orderL + 1.0);
-  const double axy = tilt ? frac.xy / frac.ly : 0.0;
-  const double axz = tilt ? frac.xz / frac.lz : 0.0;
-  const double ayz = tilt ? frac.yz / frac.lz : 0.0;
-  const bool checkSmith = tilt && !(cutoff + 1e-12 < frac.halfMin);
-  const auto tiltDelta = [&](double xi, double yi, double zi, int j,
-                             double &dx, double &dy, double &dz) {
-    const std::array<double, 3> raw = {
-        xi - scratch.xyz[static_cast<std::size_t>(3 * j)],
-        yi - scratch.xyz[static_cast<std::size_t>(3 * j) + 1],
-        zi - scratch.xyz[static_cast<std::size_t>(3 * j) + 2]};
-    if (!trustFold) {
-      const auto wrapped = gen::mic::fractionalWrap(
-          frac.lx, frac.ly, frac.lz, frac.xy, frac.xz, frac.yz, raw);
-      const double r2 = seams::vec3::squared(wrapped);
-      if (checkSmith && !gen::smithInside(frac, r2)) {
-        const auto euc = gen::refineEuclidean(
-            frac.lx, frac.ly, frac.lz, frac.xy, frac.xz, frac.yz, raw, wrapped);
-        dx = euc[0];
-        dy = euc[1];
-        dz = euc[2];
-      } else {
-        dx = wrapped[0];
-        dy = wrapped[1];
-        dz = wrapped[2];
-      }
-      return;
-    }
-    double dX = raw[0];
-    double dY = raw[1];
-    double dZ = raw[2];
-    dX -= rgsafemath::rounded_inline(frac.lx * rgsafemath::round_inline(dX / frac.lx));
-    dY -= rgsafemath::rounded_inline(frac.ly * rgsafemath::round_inline(dY / frac.ly));
-    dZ -= rgsafemath::rounded_inline(frac.lz * rgsafemath::round_inline(dZ / frac.lz));
-    const rgsafemath::geometry::LowerCell shear{1.0, 1.0, 1.0, axy, axz, ayz};
-    const auto apart = shear.cartesian(dX, dY, dZ);
-    dx = apart.x;
-    dy = apart.y;
-    dz = apart.z;
-    if (checkSmith) {
-      const double r2 = seams::vec3::squared(dx, dy, dz);
-      if (!gen::smithInside(frac, r2)) {
-        // w is the fractional image. Searching from it is the minimum
-        // image of the true displacement, because the fold was certified.
-        const std::array<double, 3> w = {dx, dy, dz};
-        const auto euc = gen::refineCertified(frac, w);
-        dx = euc[0];
-        dy = euc[1];
-        dz = euc[2];
-      }
-    }
-  };
+  const gen::CsrDisplacements displacements(yCloud, offsets, cols);
   // Local q4 and q6. Eight atoms share one solid-harmonic sum. The
   // neighbour shell is whatever the cutoff list stored, not a fixed
   // four, and the q_lm row is not written.
@@ -1087,6 +973,8 @@ SteinhardtQl cutoffSolid(
     for (int tile = static_cast<int>(first); tile < static_cast<int>(last); ++tile) {
       const int begin = tile * 8;
       const int alive = std::min(8, n - begin);
+      thread_local std::vector<double> work;
+      const auto block = displacements.block(begin, begin + alive, work);
       int nUsed[8] = {};
       int upper = 0;
       for (int a = 0; a < alive; ++a) {
@@ -1108,27 +996,10 @@ SteinhardtQl cutoffSolid(
         const int i = begin + a;
         const int left = offsets[static_cast<std::size_t>(i)];
         const int right = offsets[static_cast<std::size_t>(i) + 1];
-        const double xi = scratch.xyz[static_cast<std::size_t>(3 * i)];
-        const double yi = scratch.xyz[static_cast<std::size_t>(3 * i) + 1];
-        const double zi = scratch.xyz[static_cast<std::size_t>(3 * i) + 2];
         int filled = 0;
         for (int p = left; p < right; ++p) {
-          const int j = cols[static_cast<std::size_t>(p)];
-          double dx, dy, dz;
-          if (tilt) {
-            tiltDelta(xi, yi, zi, j, dx, dy, dz);
-          } else {
-            dx = xi - scratch.xyz[static_cast<std::size_t>(3 * j)];
-            dy = yi - scratch.xyz[static_cast<std::size_t>(3 * j) + 1];
-            dz = zi - scratch.xyz[static_cast<std::size_t>(3 * j) + 2];
-            if (dx > hx) dx -= Lx;
-            else if (dx < -hx) dx += Lx;
-            if (dy > hy) dy -= Ly;
-            else if (dy < -hy) dy += Ly;
-            if (dz > hz) dz -= Lz;
-            else if (dz < -hz) dz += Lz;
-          }
-          if (!(seams::vec3::squared(dx, dy, dz) > 0.0)) {
+          const auto [dx, dy, dz, d2] = block[p];
+          if (!(d2 > 0.0)) {
             continue;
           }
           dxs[static_cast<std::size_t>(filled * 8 + a)] = dx;
@@ -1188,6 +1059,8 @@ SteinhardtQl cutoffSolid(
     errors.run([&] {
       const int begin = tile * 8;
       const int end = std::min(begin + 8, n);
+      thread_local std::vector<double> work;
+      const auto block = displacements.block(begin, end, work);
       // Four bonds on eight atoms: the harmonics stay in SoA and one
       // blocked transpose writes each atom row. A per-bond lane
       // transpose was the cost this replaces.
@@ -1207,26 +1080,9 @@ SteinhardtQl cutoffSolid(
           rows = false;
           break;
         }
-        const double xi = scratch.xyz[static_cast<std::size_t>(3 * i)];
-        const double yi = scratch.xyz[static_cast<std::size_t>(3 * i) + 1];
-        const double zi = scratch.xyz[static_cast<std::size_t>(3 * i) + 2];
         for (int p = 0; p < 4; ++p) {
-          const int j = cols[static_cast<std::size_t>(left + p)];
-          double dx, dy, dz;
-          if (tilt) {
-            tiltDelta(xi, yi, zi, j, dx, dy, dz);
-          } else {
-            dx = xi - scratch.xyz[static_cast<std::size_t>(3 * j)];
-            dy = yi - scratch.xyz[static_cast<std::size_t>(3 * j) + 1];
-            dz = zi - scratch.xyz[static_cast<std::size_t>(3 * j) + 2];
-            if (dx > hx) dx -= Lx;
-            else if (dx < -hx) dx += Lx;
-            if (dy > hy) dy -= Ly;
-            else if (dy < -hy) dy += Ly;
-            if (dz > hz) dz -= Lz;
-            else if (dz < -hz) dz += Lz;
-          }
-          if (!(seams::vec3::squared(dx, dy, dz) > 0.0)) {
+          const auto [dx, dy, dz, d2] = block[left + p];
+          if (!(d2 > 0.0)) {
             rows = false;
             break;
           }
@@ -1264,9 +1120,6 @@ SteinhardtQl cutoffSolid(
       }
       const int a = offsets[static_cast<std::size_t>(i)];
       const int b = offsets[static_cast<std::size_t>(i) + 1];
-      const double xi = scratch.xyz[static_cast<std::size_t>(3 * i)];
-      const double yi = scratch.xyz[static_cast<std::size_t>(3 * i) + 1];
-      const double zi = scratch.xyz[static_cast<std::size_t>(3 * i) + 2];
       double xs[8], ys[8], zs[8], re[8 * 13], im[8 * 13];
       int filled = 0;
       seams::harmonics::BondSum bonds(dst, width, b - a, math.sum);
@@ -1283,22 +1136,8 @@ SteinhardtQl cutoffSolid(
         filled = 0;
       };
       for (int p = a; p < b; p++) {
-        const int j = cols[static_cast<std::size_t>(p)];
-        double dx, dy, dz;
-        if (tilt) {
-          tiltDelta(xi, yi, zi, j, dx, dy, dz);
-        } else {
-          dx = xi - scratch.xyz[static_cast<std::size_t>(3 * j)];
-          dy = yi - scratch.xyz[static_cast<std::size_t>(3 * j) + 1];
-          dz = zi - scratch.xyz[static_cast<std::size_t>(3 * j) + 2];
-          if (dx > hx) dx -= Lx;
-          else if (dx < -hx) dx += Lx;
-          if (dy > hy) dy -= Ly;
-          else if (dy < -hy) dy += Ly;
-          if (dz > hz) dz -= Lz;
-          else if (dz < -hz) dz += Lz;
-        }
-        if (!(seams::vec3::squared(dx, dy, dz) > 0.0)) {
+        const auto [dx, dy, dz, d2] = block[p];
+        if (!(d2 > 0.0)) {
           continue;
         }
         xs[filled] = dx;
@@ -1357,7 +1196,7 @@ SteinhardtQl cutoffSolid(
     const auto ms = [](auto a, auto b) {
       return std::chrono::duration<double, std::milli>(b - a).count();
     };
-    std::cerr << "ql-csr l=" << orderL << " n=" << n << " L=" << Lx
+    std::cerr << "ql-csr l=" << orderL << " n=" << n << " L=" << frac.lx
               << " pairs=" << cols.size() << " team=" << seams::teamFor(n)
               << " pre_ms=" << ms(tIn, t0) << " csr_ms=" << ms(t0, tCsr)
               << " ylm_ms=" << ms(tCsr, tYlm)

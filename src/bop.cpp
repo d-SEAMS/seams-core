@@ -1886,15 +1886,6 @@ bool chill::q4q6ChillPlus(
   const seams::CallerOnly alone(seams::solo::orderChillCutoff({yCloud}, cutoff));
   const seams::PinSession placed;
   seams::prepareCompute();
-  const bool tilt = yCloud.box.size() >= 6;
-  const gen::FracBox frac = gen::makeFracBox(yCloud);
-  const bool trustFold = gen::plainWrapCertifies(frac, gen::coordinateSpan(yCloud));
-  const double Lx = tilt ? frac.lx : yCloud.box[0];
-  const double Ly = tilt ? frac.ly : yCloud.box[1];
-  const double Lz = tilt ? frac.lz : yCloud.box[2];
-  const double ox = yCloud.boxLow.size() > 0 ? yCloud.boxLow[0] : 0.0;
-  const double oy = yCloud.boxLow.size() > 1 ? yCloud.boxLow[1] : 0.0;
-  const double oz = yCloud.boxLow.size() > 2 ? yCloud.boxLow[2] : 0.0;
 #ifdef SEAMS_HAS_OPENMP
   const int savedThreads = std::max(1, omp_get_max_threads());
   omp_set_num_threads(seams::teamFor(n));
@@ -1910,7 +1901,7 @@ bool chill::q4q6ChillPlus(
   if (!nneigh::orthoFullCsr(yCloud, nullptr, cutoff, offsets, cols)) {
     return false;
   }
-  std::vector<double> xyz(static_cast<std::size_t>(n) * 3);
+  const gen::CsrDisplacements displacements(yCloud, offsets, cols);
   std::vector<double> qlm4(static_cast<std::size_t>(n) * 18, 0.0);
   std::vector<double> qlm6(static_cast<std::size_t>(n) * 26, 0.0);
   std::vector<double> q3(static_cast<std::size_t>(n) * kRealL3, 0.0);
@@ -1918,167 +1909,78 @@ bool chill::q4q6ChillPlus(
   std::vector<int> chosen(static_cast<std::size_t>(n) * 4, -1);
   std::vector<int> nkeep(static_cast<std::size_t>(n), 0);
   std::vector<int> shellCount(static_cast<std::size_t>(n), 0);
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (parallel)
-#endif
-  for (int i = 0; i < n; ++i) {
-    const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
-    if (!trustFold) {
-      xyz[static_cast<std::size_t>(3 * i)] = p.x;
-      xyz[static_cast<std::size_t>(3 * i) + 1] = p.y;
-      xyz[static_cast<std::size_t>(3 * i) + 2] = p.z;
-    } else if (tilt) {
-      auto [sx, sy, sz] = seams::vec3::fractionsOf(frac, p.x, p.y, p.z);
-      sz -= rgsafemath::floor_inline(sz);
-      if (!(sz < 1.0)) sz = 0.0;
-      sy -= rgsafemath::floor_inline(sy);
-      if (!(sy < 1.0)) sy = 0.0;
-      sx -= rgsafemath::floor_inline(sx);
-      if (!(sx < 1.0)) sx = 0.0;
-      xyz[static_cast<std::size_t>(3 * i)] = sx * frac.lx;
-      xyz[static_cast<std::size_t>(3 * i) + 1] = sy * frac.ly;
-      xyz[static_cast<std::size_t>(3 * i) + 2] = sz * frac.lz;
-    } else {
-      auto wrap = [](double v, double origin, double L) {
-        double t = (v - origin) / L;
-        t -= rgsafemath::floor_inline(t);
-        if (!(t < 1.0)) t = 0.0;
-        return t * L;
-      };
-      xyz[static_cast<std::size_t>(3 * i)] = wrap(p.x, ox, Lx);
-      xyz[static_cast<std::size_t>(3 * i) + 1] = wrap(p.y, oy, Ly);
-      xyz[static_cast<std::size_t>(3 * i) + 2] = wrap(p.z, oz, Lz);
-    }
-  }
-  const double hx = 0.5 * Lx;
-  const double hy = 0.5 * Ly;
-  const double hz = 0.5 * Lz;
-  const double axy = tilt ? frac.xy / frac.ly : 0.0;
-  const double axz = tilt ? frac.xz / frac.lz : 0.0;
-  const double ayz = tilt ? frac.yz / frac.lz : 0.0;
-  const bool checkSmith = tilt && !(cutoff + 1e-12 < frac.halfMin);
   constexpr double pi = 3.14159265358979323846;
   const double pre4 = 4.0 * pi / 9.0;
   const double pre6 = 4.0 * pi / 13.0;
   const L3Arithmetic arithmetic;
   const seams::harmonics::Arithmetic math{arithmetic.product, arithmetic.reduction};
+  const auto evaluate = [&](int i, const gen::DeltaBlock &block) {
+    NearestFour nearest;
+    const int a = offsets[static_cast<std::size_t>(i)];
+    const int b = offsets[static_cast<std::size_t>(i) + 1];
+    double acc4[18] = {};
+    double acc6[26] = {};
+    seams::harmonics::BondSum bonds4(acc4, 18, b - a, math.sum);
+    seams::harmonics::BondSum bonds6(acc6, 26, b - a, math.sum);
+    double xs[8], ys[8], zs[8];
+    double re4[8 * 9], im4[8 * 9], re6[8 * 13], im6[8 * 13];
+    int filled = 0;
+    const auto flush = [&]() {
+      if (filled == 0) return;
+      seams::ylm::ylmBatch(4, xs, ys, zs, filled, re4, im4);
+      seams::ylm::ylmBatch(6, xs, ys, zs, filled, re6, im6);
+      for (int bond = 0; bond < filled; ++bond) {
+        const double *r4 = re4 + bond * 9;
+        const double *i4 = im4 + bond * 9;
+        const double *r6 = re6 + bond * 13;
+        const double *i6 = im6 + bond * 13;
+        bonds4.add(r4, i4);
+        bonds6.add(r6, i6);
+      }
+      filled = 0;
+    };
+    for (int p = a; p < b; ++p) {
+      const int j = cols[static_cast<std::size_t>(p)];
+      const auto [dx, dy, dz, d2] = block[p];
+      if (!(d2 > 0.0)) continue;
+      xs[filled] = dx;
+      ys[filled] = dy;
+      zs[filled] = dz;
+      if (++filled == 8) flush();
+      nearest.add({d2, j, dx, dy, dz});
+    }
+    flush();
+    const int keep = nearest.size();
+    shellCount[static_cast<std::size_t>(i)] = nearest.count;
+    nkeep[static_cast<std::size_t>(i)] = keep;
+    if (nearest.count > 0) {
+      bonds4.finish();
+      bonds6.finish();
+      q4[static_cast<std::size_t>(i)] =
+          rgsafemath::sqrt_inline(pre4 * math.complexPower(acc4, 18));
+      q6[static_cast<std::size_t>(i)] =
+          rgsafemath::sqrt_inline(pre6 * math.complexPower(acc6, 26));
+      std::copy_n(acc4, 18, qlm4.data() + static_cast<std::size_t>(i) * 18);
+      std::copy_n(acc6, 26, qlm6.data() + static_cast<std::size_t>(i) * 26);
+    }
+    for (int s = 0; s < keep; ++s) {
+      chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] = nearest.sites[s].j;
+    }
+    double *dst = q3.data() + static_cast<std::size_t>(i) * kRealL3;
+    qn[static_cast<std::size_t>(i)] = arithmetic.evaluate(nearest.sites, keep, dst);
+  };
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel for schedule(static) if (parallel)
 #endif
-  for (int i = 0; i < n; ++i) {
+  for (int begin = 0; begin < n; begin += 8) {
     errors.run([&] {
-      NearestFour nearest;
-      const int a = offsets[static_cast<std::size_t>(i)];
-      const int b = offsets[static_cast<std::size_t>(i) + 1];
-      double acc4[18] = {};
-      double acc6[26] = {};
-      seams::harmonics::BondSum bonds4(acc4, 18, b - a, math.sum);
-      seams::harmonics::BondSum bonds6(acc6, 26, b - a, math.sum);
-      double xs[8], ys[8], zs[8];
-      double re4[8 * 9], im4[8 * 9], re6[8 * 13], im6[8 * 13];
-      int filled = 0;
-      const auto flush = [&]() {
-        if (filled == 0) return;
-        seams::ylm::ylmBatch(4, xs, ys, zs, filled, re4, im4);
-        seams::ylm::ylmBatch(6, xs, ys, zs, filled, re6, im6);
-        for (int bond = 0; bond < filled; ++bond) {
-          const double *r4 = re4 + bond * 9;
-          const double *i4 = im4 + bond * 9;
-          const double *r6 = re6 + bond * 13;
-          const double *i6 = im6 + bond * 13;
-          bonds4.add(r4, i4);
-          bonds6.add(r6, i6);
-        }
-        filled = 0;
-      };
-      const double xi = xyz[static_cast<std::size_t>(3 * i)];
-      const double yi = xyz[static_cast<std::size_t>(3 * i) + 1];
-      const double zi = xyz[static_cast<std::size_t>(3 * i) + 2];
-      for (int p = a; p < b; ++p) {
-        const int j = cols[static_cast<std::size_t>(p)];
-        double dx, dy, dz;
-        if (tilt) {
-          const std::array<double, 3> raw = {
-              xi - xyz[static_cast<std::size_t>(3 * j)],
-              yi - xyz[static_cast<std::size_t>(3 * j) + 1],
-              zi - xyz[static_cast<std::size_t>(3 * j) + 2]};
-          if (!trustFold) {
-            const auto wrapped = gen::mic::fractionalWrap(
-                frac.lx, frac.ly, frac.lz, frac.xy, frac.xz, frac.yz, raw);
-            const double r2 = seams::vec3::squared(wrapped);
-            if (checkSmith && !gen::smithInside(frac, r2)) {
-              const auto euc = gen::refineEuclidean(
-                  frac.lx, frac.ly, frac.lz, frac.xy, frac.xz, frac.yz, raw, wrapped);
-              dx = euc[0];
-              dy = euc[1];
-              dz = euc[2];
-            } else {
-              dx = wrapped[0];
-              dy = wrapped[1];
-              dz = wrapped[2];
-            }
-          } else {
-            double dX = raw[0];
-            double dY = raw[1];
-            double dZ = raw[2];
-            dX -= rgsafemath::rounded_inline(Lx * rgsafemath::round_inline(dX / Lx));
-            dY -= rgsafemath::rounded_inline(Ly * rgsafemath::round_inline(dY / Ly));
-            dZ -= rgsafemath::rounded_inline(Lz * rgsafemath::round_inline(dZ / Lz));
-            const rgsafemath::geometry::LowerCell shear{1.0, 1.0, 1.0, axy, axz, ayz};
-            const auto apart = shear.cartesian(dX, dY, dZ);
-            dx = apart.x;
-            dy = apart.y;
-            dz = apart.z;
-            if (checkSmith) {
-              const double r2 = seams::vec3::squared(dx, dy, dz);
-              if (!gen::smithInside(frac, r2)) {
-                const std::array<double, 3> w = {dx, dy, dz};
-                const auto euc = gen::refineCertified(frac, w);
-                dx = euc[0];
-                dy = euc[1];
-                dz = euc[2];
-              }
-            }
-          }
-        } else {
-          dx = xi - xyz[static_cast<std::size_t>(3 * j)];
-          dy = yi - xyz[static_cast<std::size_t>(3 * j) + 1];
-          dz = zi - xyz[static_cast<std::size_t>(3 * j) + 2];
-          if (dx > hx) dx -= Lx;
-          else if (dx < -hx) dx += Lx;
-          if (dy > hy) dy -= Ly;
-          else if (dy < -hy) dy += Ly;
-          if (dz > hz) dz -= Lz;
-          else if (dz < -hz) dz += Lz;
-        }
-        const double d2 = seams::vec3::squared(dx, dy, dz);
-        if (!(d2 > 0.0)) continue;
-        xs[filled] = dx;
-        ys[filled] = dy;
-        zs[filled] = dz;
-        if (++filled == 8) flush();
-        nearest.add({d2, j, dx, dy, dz});
+      const int end = std::min(n, begin + 8);
+      thread_local std::vector<double> work;
+      const auto block = displacements.block(begin, end, work);
+      for (int i = begin; i < end; ++i) {
+        evaluate(i, block);
       }
-      flush();
-      const int keep = nearest.size();
-      shellCount[static_cast<std::size_t>(i)] = nearest.count;
-      nkeep[static_cast<std::size_t>(i)] = keep;
-      if (nearest.count > 0) {
-        bonds4.finish();
-        bonds6.finish();
-        q4[static_cast<std::size_t>(i)] =
-            rgsafemath::sqrt_inline(pre4 * math.complexPower(acc4, 18));
-        q6[static_cast<std::size_t>(i)] =
-            rgsafemath::sqrt_inline(pre6 * math.complexPower(acc6, 26));
-        std::copy_n(acc4, 18, qlm4.data() + static_cast<std::size_t>(i) * 18);
-        std::copy_n(acc6, 26, qlm6.data() + static_cast<std::size_t>(i) * 26);
-      }
-      for (int s = 0; s < keep; ++s) {
-        chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] = nearest.sites[s].j;
-      }
-      double *dst = q3.data() + static_cast<std::size_t>(i) * kRealL3;
-      qn[static_cast<std::size_t>(i)] = arithmetic.evaluate(nearest.sites, keep, dst);
     });
   }
   errors.rethrow();

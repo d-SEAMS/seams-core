@@ -131,6 +131,54 @@ inline DeltaColumns<double> deltaWork(std::vector<double> &storage, std::size_t 
   return {storage.data(), width};
 }
 
+// A block of directed cutoff rows. Index it by the position in the
+// original column array so every harmonic sees the same bond order.
+struct DeltaBlock {
+  struct Bond {
+    double x, y, z, square;
+  };
+
+  int first;
+  DeltaColumns<double> d;
+
+  Bond operator[](int column) const {
+    const int k = column - first;
+    return {d.dx[k], d.dy[k], d.dz[k], d.r[k]};
+  }
+};
+
+class CsrDisplacements {
+  using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
+
+public:
+  CsrDisplacements(const Cloud &cloud, const std::vector<int> &offsets,
+                   const std::vector<int> &cols)
+      : cloud_(cloud), offsets_(offsets), cols_(cols), wraps_(cloud) {}
+
+  // Gather short rows together to fill the lanes. The block borrows
+  // work until the caller requests the next group of atoms.
+  DeltaBlock block(int begin, int end, std::vector<double> &work) const {
+    const int first = offsets_[static_cast<std::size_t>(begin)];
+    const auto count = static_cast<std::size_t>(offsets_[static_cast<std::size_t>(end)] - first);
+    const auto d = deltaWork(work, count);
+    for (int i = begin; i < end; ++i) {
+      const auto at = static_cast<std::size_t>(i);
+      const auto &p = cloud_.pts[at];
+      for (int k = offsets_[at]; k < offsets_[at + 1]; ++k) {
+        const int j = cols_[static_cast<std::size_t>(k)];
+        d.edge(static_cast<std::size_t>(k - first), cloud_.pts[static_cast<std::size_t>(j)], p);
+      }
+    }
+    d.wrap(wraps_, count);
+    return {first, d};
+  }
+
+private:
+  const Cloud &cloud_;
+  const std::vector<int> &offsets_, &cols_;
+  DeltaRow wraps_;
+};
+
 } // namespace gen
 
 #endif // SEAMS_DELTA_ROW_HPP_
