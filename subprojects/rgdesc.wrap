@@ -1,7 +1,7 @@
 [wrap-git]
 url = https://github.com/OmniPotentRPC/rgdesc.git
-# rgdesc v0.4.5 release commit.
-revision = 704dd757f02d117b6654c367e6482674c0a4d993
+# rgdesc v0.6.0 release commit.
+revision = 417be2ad461f036637055591d3aacc5ebb11af60
 depth = 1
 
 [provide]

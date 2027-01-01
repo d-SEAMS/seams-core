@@ -312,8 +312,11 @@ int main() {
 With ~-Dwith_rgdesc=enabled~ (~SEAMS_HAS_RGDESC=1~, off by default), the
 build links ~rgdesc~ 0.4.5 or later from pkg-config or
 =subprojects/rgdesc.wrap= and evaluates spectra through =rgdesc.hpp=.
-When the build takes ~rgdesc~ from =subprojects/rgdesc.wrap=, Cargo
-compiles it, which needs Rust 1.89 or later and the Cap'n Proto compiler
+The wrap selects rgdesc 0.6.0. From that version, the ~rgdesc_alignment~
+test also compares the absolute orientation and shell fits with
+~rgdesc_align_fit~. It transposes the rotation because rgdesc acts on
+rows and the engine acts on columns.
+Compiling the wrap needs Rust 1.91.1 or later and the Cap'n Proto compiler
 (~capnp~). The repository's ~rgdesc~ pixi environment has both:
 ~pixi run -e rgdesc meson setup build -Dwith_rgdesc=enabled~. Every atom
 type of the frame gets \(n_{\max}\) channels of its own, in ascending

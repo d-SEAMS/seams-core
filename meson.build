@@ -573,7 +573,7 @@ if minimage_dep.found()
   _args += ['-DSEAMS_HAS_MINIMAGE=1']
 endif
 
-# Only libseams calls rgdesc, so only libseams links it (src/meson.build).
+# Keep rgdesc on the SOAP adapter and the alignment comparison.
 rgdesc_dep = dependency('rgdesc', version: '>=0.4.5', required: get_option('with_rgdesc'),
                         fallback: ['rgdesc', 'rgdesc_dep'])
 if rgdesc_dep.found()

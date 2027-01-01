@@ -355,6 +355,19 @@ test('soap_spectrum',
   env: _test_env,
   timeout: 120)
 
+# The alignment C API is available from rgdesc 0.6. Installed 0.4.5
+# remains sufficient for the SOAP adapter.
+if rgdesc_dep.found() and rgdesc_dep.version().version_compare('>=0.6.0')
+  test('rgdesc_alignment',
+    executable('test_rgdesc_alignment', 'test_rgdesc_alignment.cpp',
+      dependencies: [yds_dep, catch2_dep, rgdesc_dep],
+      cpp_args: _args,
+      link_args: _test_link_args,
+      include_directories: _incdirs,
+      build_rpath: _test_rpath),
+    env: _test_env)
+endif
+
 # The binary128 minimum-image oracle (mic_oracle/adv.cpp, mic_oracle/oracle.hpp)
 # needs __float128 and libquadmath. Its header says how to run it at full
 # scale and at other flags.

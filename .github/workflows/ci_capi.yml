@@ -84,8 +84,8 @@ jobs:
           environments: rgdesc
           cache-key: pixi-soap-rgdesc-
       - run: pixi run -e rgdesc meson setup build-rgdesc -Dwith_tests=true -Dwith_rgdesc=enabled -Db_sanitize=address,undefined
-      - run: pixi run -e rgdesc ninja -C build-rgdesc tests/test_soap_spectrum capi_contract src/abi/libseams.so
-      - run: pixi run -e rgdesc meson test -C build-rgdesc --no-rebuild --print-errorlogs soap_spectrum capi_contract
+      - run: pixi run -e rgdesc ninja -C build-rgdesc tests/test_soap_spectrum tests/test_rgdesc_alignment capi_contract src/abi/libseams.so
+      - run: pixi run -e rgdesc meson test -C build-rgdesc --no-rebuild --print-errorlogs soap_spectrum rgdesc_alignment capi_contract
 
   capi-crosscheck:
     runs-on: ubuntu-latest
