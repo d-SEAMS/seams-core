@@ -352,10 +352,9 @@ bool finite_coordinates(const double *xyz, std::size_t n_atoms) {
   return finite_scan<8>(xyz, 3 * n_atoms);
 }
 
-// The mutual k-nearest fast path searches `typ` on the frame as held.
-// With `type <= 0` that matches `unified_copy` only when every atom has
-// one positive type; a mixed frame takes the copied path instead.
-bool mutual_fast_type(const Cloud &cloud, int type, int &typ) {
+// A positive filter selects the originals. A nonpositive filter can
+// also use them when every atom already has one positive type.
+bool direct_type(const Cloud &cloud, int type, int &typ) {
   if (type > 0) {
     typ = type;
     return true;
@@ -376,33 +375,27 @@ bool mutual_fast_type(const Cloud &cloud, int type, int &typ) {
   return true;
 }
 
+int merge_types(Cloud &work) {
+  for (auto &point : work.pts) {
+    point.type = 1;
+  }
+  return 1;
+}
+
 int normalize_types(Cloud &work, int type) {
-  if (type > 0) {
-    return type;
+  int typ;
+  return direct_type(work, type, typ) ? typ : merge_types(work);
+}
+
+// Kernels which only read the coordinates and types can borrow the
+// frame and its atom-id map. Only a mixed or untyped frame needs storage.
+const Cloud &unified_view(const Cloud &cloud, int type, int &typ, Cloud &owned) {
+  if (direct_type(cloud, type, typ)) {
+    return cloud;
   }
-  if (work.nop <= 0) {
-    return 1;
-  }
-  const int first = work.pts[0].type;
-  bool mixed = first <= 0;
-  for (int i = 1; i < work.nop && !mixed; ++i) {
-    if (work.pts[static_cast<std::size_t>(i)].type != first) {
-      mixed = true;
-    }
-  }
-  if (mixed) {
-    for (auto &point : work.pts) {
-      point.type = 1;
-    }
-    return 1;
-  }
-  const int typ = first > 0 ? first : 1;
-  if (typ != first) {
-    for (auto &point : work.pts) {
-      point.type = typ;
-    }
-  }
-  return typ;
+  owned = cloud;
+  typ = merge_types(owned);
+  return owned;
 }
 
 Cloud unified_copy(const Cloud &cloud, int type, int &typ) {
@@ -944,25 +937,11 @@ int rdf_bins_used(double rmax, int bins) {
 
 rdf::PartialRdf partial_of(const Cloud &cloud, double rmax, int bins, int type_i, int type_j) {
   const int bins_used = rdf_bins_used(rmax, bins);
-  int typ = type_i > 0 ? type_i : 1;
-  const Cloud *src = &cloud;
+  int typ = 1;
   Cloud owned;
-  if (type_i <= 0) {
-    const auto &pts = cloud.pts;
-    const int first = cloud.nop > 0 ? pts[0].type : 0;
-    bool uniform = first > 0;
-    for (int i = 1; i < cloud.nop && uniform; ++i) {
-      uniform = pts[static_cast<std::size_t>(i)].type == first;
-    }
-    if (uniform) {
-      typ = first;
-    } else {
-      owned = unified_copy(cloud, type_i, typ);
-      src = &owned;
-    }
-  }
+  const Cloud &src = unified_view(cloud, type_i, typ, owned);
   const int j = type_j > 0 ? type_j : typ;
-  return rdf::partialRdf(*src, typ, j, rmax, bins_used);
+  return rdf::partialRdf(src, typ, j, rmax, bins_used);
 }
 
 std::vector<hbond_edge_internal>
@@ -1676,7 +1655,8 @@ seams_status seams_neighbours_build(seams_system *sys, double cutoff, int type,
         return SEAMS_OK;
       }
     }
-    Cloud work = unified_copy(sys->cloud, type, typ);
+    Cloud owned;
+    const Cloud &work = unified_view(sys->cloud, type, typ, owned);
     auto rows = bond_rows(work, cutoff, typ, graph);
     auto idx = nneigh::neighbourListByIndex(work, rows);
     auto nb = std::make_unique<seams_neighbours>();
@@ -1819,7 +1799,7 @@ seams_status seams_chill_plus(seams_system *sys, double cutoff, int type, int gr
     int typ = 1;
     if ((rule == SEAMS_CHILL_PUBLISHED || rule == SEAMS_CHILL_OVITO) &&
         (graph == SEAMS_GRAPH_CUTOFF ||
-         (graph == SEAMS_GRAPH_MUTUAL && mutual_fast_type(sys->cloud, type, typ)))) {
+         (graph == SEAMS_GRAPH_MUTUAL && direct_type(sys->cloud, type, typ)))) {
       // Labels are written onto the frame. The bond vectors are not: the
       // caller reads the label buffer. Skipping the frame copy keeps the
       // same iceType values the copied frame used to carry out.
@@ -1918,7 +1898,8 @@ seams_status seams_q4q6(seams_system *sys, double cutoff, int type, double *q4,
     const auto fair = use_threads(
         seams::solo::orderCutoff(atoms_of(sys->cloud, type), cutoff, 6, true));
     int typ = 1;
-    Cloud work = unified_copy(sys->cloud, type, typ);
+    Cloud owned;
+    const Cloud &work = unified_view(sys->cloud, type, typ, owned);
     const int n = work.nop;
     if (q4 != nullptr) {
       const auto result = chill::steinhardtQlCutoff(work, cutoff, 4, typ, false);
@@ -2795,7 +2776,7 @@ seams_status seams_chill(seams_system *sys, double cutoff, int type, int graph, 
     int typ = 1;
     if (rule == SEAMS_CHILL_PUBLISHED &&
         (graph == SEAMS_GRAPH_CUTOFF ||
-         (graph == SEAMS_GRAPH_MUTUAL && mutual_fast_type(sys->cloud, type, typ)))) {
+         (graph == SEAMS_GRAPH_MUTUAL && direct_type(sys->cloud, type, typ)))) {
       // Correlations stay in a flat table. The per-atom bond vectors are
       // not built. iceType is written on the frame the caller already holds.
       Cloud &work = sys->cloud;
@@ -2915,18 +2896,8 @@ seams_status seams_ql(seams_system *sys, double cutoff, int type, int order_l, i
             ? seams::solo::orderCutoff(atoms, cutoff, order_l, qlbar == nullptr)
             : seams::solo::orderNearest(atoms, chill::chillPlusNeighbours));
     int typ = 1;
-    // A positive type already names the atoms. Copying the cloud also
-    // copies the atom-id map, which is the bulk of a q6 call at 1e5
-    // molecules and does not change the harmonics.
     Cloud owned;
-    const Cloud *view = &sys->cloud;
-    if (type > 0) {
-      typ = type;
-    } else {
-      owned = unified_copy(sys->cloud, type, typ);
-      view = &owned;
-    }
-    const Cloud &work = *view;
+    const Cloud &work = unified_view(sys->cloud, type, typ, owned);
     chill::SteinhardtQl result;
     if (graph == SEAMS_GRAPH_CUTOFF) {
       result = chill::steinhardtQlCutoff(work, cutoff, order_l, typ, qlbar != nullptr);
@@ -2988,7 +2959,8 @@ seams_status seams_q6bar(seams_system *sys, double cutoff, int type, double ice_
     const auto fair = use_threads(
         seams::solo::orderCutoff(atoms_of(sys->cloud, type), cutoff, 6, false));
     int typ = 1;
-    Cloud work = unified_copy(sys->cloud, type, typ);
+    Cloud owned;
+    const Cloud &work = unified_view(sys->cloud, type, typ, owned);
     const auto result = chill::steinhardtQlCutoff(work, cutoff, 6, typ, true);
     const int n = work.nop;
     if (static_cast<int>(result.qlBar.size()) < n) {
@@ -3665,33 +3637,16 @@ seams_status seams_neighbours_knn(seams_system *sys, int k, double cutoff, int t
     set_threads();
     const seams::CallerOnly alone(seams::solo::nearest(atoms_of(sys->cloud, type), k));
     const seams::PinSession placed(false);
-    // A positive type only selects sources, and a frame of one positive
-    // type is read as it is: neither needs the copy normalize_types
-    // would make. Mixed types read as one type in a local copy.
-    int typ = type > 0 ? type : 1;
-    const Cloud *src = &sys->cloud;
+    int typ = 1;
     Cloud owned;
-    if (type <= 0) {
-      const auto &pts = sys->cloud.pts;
-      const int first = sys->cloud.nop > 0 ? pts[0].type : 0;
-      bool uniform = first > 0;
-      for (int i = 1; i < sys->cloud.nop && uniform; ++i) {
-        uniform = pts[static_cast<std::size_t>(i)].type == first;
-      }
-      if (uniform) {
-        typ = first;
-      } else {
-        owned = unified_copy(sys->cloud, type, typ);
-        src = &owned;
-      }
-    }
+    const Cloud &src = unified_view(sys->cloud, type, typ, owned);
     auto nb = std::make_unique<seams_neighbours>();
-    nb->n = src->nop;
+    nb->n = src.nop;
     // Parking the OpenMP team at the start of a k-nearest call made the
     // next search late by a fraction of a millisecond, which is the whole
     // of a few-thousand-atom triclinic query. The linkcell pool sleeps
     // on its own. The handle stays in the live set so destroy frees it.
-    nneigh::kNearestCsr(*src, k, cutoff + 1.5, typ, mutual != 0, nb->offsets, nb->cols,
+    nneigh::kNearestCsr(src, k, cutoff + 1.5, typ, mutual != 0, nb->offsets, nb->cols,
                         false);
     *out = static_cast<seams_neighbours *>(track(nb.release()));
     return SEAMS_OK;
@@ -4557,7 +4512,8 @@ seams_status seams_fingerprint(seams_system *sys, double cutoff, int type, int k
   try {
     const auto fair = use_threads();
     int typ = 1;
-    Cloud work = unified_copy(sys->cloud, type, typ);
+    Cloud owned;
+    const Cloud &work = unified_view(sys->cloud, type, typ, owned);
     std::vector<std::vector<int>> rows;
     if (graph == SEAMS_GRAPH_CUTOFF) {
       rows = bond_rows(work, cutoff, typ, graph);
