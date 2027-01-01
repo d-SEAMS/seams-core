@@ -49,10 +49,6 @@ fi
 if [ ! -f "$root/subprojects/rgsafemath/meson.build" ]; then
   meson subprojects download rgsafemath
 fi
-# The engine also builds the minimage C++ interface.
-if [ ! -f "$root/subprojects/minimage/meson.build" ]; then
-  meson subprojects download minimage
-fi
 
 meson setup "$lc_build" "$lc_src" \
   --prefix="$prefix" --libdir=lib --buildtype=debug \
