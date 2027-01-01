@@ -291,24 +291,23 @@ LinearFit linearFit(const std::vector<double> &time, const std::vector<double> &
     fit.n = 0;
     return fit;
   }
-  const seams::rows::ScaledSeries x(time.data(), time.size());
-  const seams::rows::ScaledSeries y(value.data(), value.size());
+  const auto [x, y] = seams::rows::ScaledSeries::pair(time.data(), value.data(), time.size());
   const int exponent = y.exponent() - x.exponent();
   seams::rows::FitRows rows(time.size());
-  rows.centre(x.data(), y.data(), time.size());
-  const double ssxx = rows.xx();
+  const auto [ssxx, ssxy] = rows.line(x.data(), y.data(), time.size());
   if (ssxx <= 0) {
     fit.intercept = y.restore(rows.y.first + rows.y.shift);
     return fit;
   }
-  const double slope = rows.xy() / ssxx;
+  const double slope = ssxy / ssxx;
   fit.slope = rgsafemath::ldexp_inline(slope, exponent);
-  fit.intercept = y.restore(std::fma(-slope, rows.x.first, rows.y.first) +
-                            std::fma(-slope, rows.x.shift, rows.y.shift));
+  const double origin = rows.x.first == 0.0 ? rows.y.first
+                                            : std::fma(-slope, rows.x.first, rows.y.first);
+  fit.intercept = y.restore(origin + std::fma(-slope, rows.x.shift, rows.y.shift));
   if (n < 3) {
     return fit;
   }
-  const double sse = rows.residualSquares(slope);
+  const double sse = rows.residualSquares(x.data(), y.data(), slope);
   // The squared error can overflow or vanish even when the error fits.
   // ScaledSeries leaves room for both factors in the denominator.
   const double scale = rgsafemath::sqrt_inline(static_cast<double>(n - 2) * ssxx);

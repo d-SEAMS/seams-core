@@ -341,8 +341,7 @@ SlopeInterval bootstrapSlope(const std::vector<double> &x, const std::vector<dou
     return out;
   }
   const auto count = static_cast<std::size_t>(n);
-  const seams::rows::ScaledSeries time(x.data(), count);
-  const seams::rows::ScaledSeries value(y.data(), count);
+  const auto [time, value] = seams::rows::ScaledSeries::pair(x.data(), y.data(), count);
   const int exponent = value.exponent() - time.exponent();
   const double *a = time.data();
   const double *b = value.data();
