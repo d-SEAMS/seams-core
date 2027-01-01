@@ -1,3 +1,4 @@
+#include "crystal_lattice.hpp"
 #include "fresh_temp.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -2190,6 +2191,58 @@ TEST_CASE("cutoff q_l skips the Lechner-Dellago average", "[bop]") {
   for (std::size_t i = 0; i < q3.ql.size(); ++i) {
     REQUIRE_THAT(q3.ql[i], Catch::Matchers::WithinAbs(q3rows.ql[i], 1e-8));
     REQUIRE_THAT(q3.qlBar[i], Catch::Matchers::WithinAbs(q3rows.qlBar[i], 1e-8));
+  }
+}
+
+TEST_CASE("cutoff orders retain every bit across distant images of a dyadic lattice",
+          "[bop][translated-order]") {
+  constexpr double length = 12.0;
+  constexpr double cutoff = 4.75;
+  for (bool tilted : {false, true}) {
+    auto reference = dseams_test::lattice({{0, 0, 0}}, 3, 4.0);
+    reference.pts[0].x = 0.125;
+    reference.pts[1].y = -0.25;
+    reference.pts[8].z += 0.375;
+    const double xy = tilted ? 1.25 : 0.0;
+    const double xz = tilted ? -0.5 : 0.0;
+    const double yz = tilted ? 0.75 : 0.0;
+    if (tilted) {
+      reference.box = {length + xy - xz, length + yz, length, xy, xz, yz};
+      reference.boxLow[0] = xz;
+    }
+    // Every coordinate, lattice shift and short displacement is exact.
+    // The common offset also puts one frame outside the fast wrap range.
+    for (double origin : {0.0, 0x1p32}) {
+      CAPTURE(tilted, origin);
+      auto moved = reference;
+      for (auto &p : moved.pts) {
+        const double i = p.atomID % 5 - 2;
+        const double j = p.atomID % 7 - 3;
+        const double k = p.atomID % 3 - 1;
+        p.x += origin + length * i + xy * j + xz * k;
+        p.y += origin + length * j + yz * k;
+        p.z += origin + length * k;
+      }
+      for (int l : {3, 4, 6}) {
+        CAPTURE(l);
+        for (bool average : {false, true}) {
+          CAPTURE(average);
+          const auto a = chill::steinhardtQlCutoff(reference, cutoff, l, 1, average);
+          const auto b = chill::steinhardtQlCutoff(moved, cutoff, l, 1, average);
+          REQUIRE(a.ql.size() == reference.pts.size());
+          REQUIRE(a.ql.front() > 0.0);
+          CHECK(a.ql == b.ql);
+          CHECK(a.qlBar == b.qlBar);
+        }
+      }
+      std::array<std::vector<double>, 4> a, b;
+      REQUIRE(chill::q4q6ChillPlus(reference, cutoff, 1, a[0], a[1], a[2], a[3]));
+      REQUIRE(chill::q4q6ChillPlus(moved, cutoff, 1, b[0], b[1], b[2], b[3]));
+      for (std::size_t i = 0; i < a.size(); ++i) {
+        CAPTURE(i);
+        CHECK(a[i] == b[i]);
+      }
+    }
   }
 }
 
