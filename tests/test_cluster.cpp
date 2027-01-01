@@ -358,6 +358,26 @@ std::vector<bool> maskOf(const Cloud &cloud, const site::Table &table,
 
 } // namespace
 
+TEST_CASE("domain counts use selected in-slice indices on a sheared cell", "[cluster]") {
+  Cloud cloud;
+  cloud.box = {15.0, 8.660254037844386, 10.0, 5.0, 0.0, 0.0};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  addAtom(cloud, 17, 1, 1, 0.2, 0.1, 1.0);
+  addAtom(cloud, 23, 2, 1, 9.7, 0.1, 1.0);
+  addAtom(cloud, 44, 3, 1, 1.2, 0.1, 1.0);
+  addAtom(cloud, 77, 4, 1, 2.2, 0.1, 1.0);
+  cloud.pts[2].inSlice = false;
+  const std::vector<int> indices{3, 2, 0, 1, 3};
+  const auto domain = clump::cutoffDomain(cloud, 1.2, indices);
+  REQUIRE(domain.subset == 3);
+  REQUIRE(domain.largest == 2);
+  REQUIRE(domain.percolation == 2.0 / 3.0);
+  const auto empty = clump::cutoffDomain(cloud, 1.2, {2});
+  REQUIRE(empty.subset == 0);
+  REQUIRE(empty.largest == 0);
+  REQUIRE(empty.percolation == 0.0);
+}
+
 TEST_CASE("largestDomain polar star plus isolated polar", "[cluster]") {
   site::Table table;
   table.typeToKind[1] = site::Kind::cationHead;

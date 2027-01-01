@@ -18,6 +18,12 @@ inline bool badCell(const linkcell::Error &error) noexcept {
   return error.status() == LC_STATUS_BAD_CELL || std::string_view(error.what()) == kBadCell;
 }
 
+// Each selected contact appears once, on the lower cloud index. A
+// missing box leaves no edges. The mask has one flag per cloud point.
+linkcell::PairCsr selectedHalfPairs(
+    const molSys::PointCloud<molSys::Point<double>, double> &cloud,
+    double cutoff, const std::vector<int> &mask);
+
 // The CV rebuild needs self-first rows even for unselected atoms.
 // It can retry a bad cell, but must report a mesh that is too fine.
 void refillSelectedRows(const molSys::PointCloud<molSys::Point<double>, double> &cloud,

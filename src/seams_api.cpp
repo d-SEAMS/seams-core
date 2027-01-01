@@ -21,6 +21,7 @@
 #include <brine_front.hpp>
 #include <chordless.hpp>
 #include <cluster.hpp>
+#include <cluster_rows.hpp>
 #include <density.hpp>
 #include <pore.hpp>
 #include <cage_affiliation.hpp>
@@ -4703,22 +4704,8 @@ seams_status seams_domains(seams_system *sys, double cutoff, const char *site_sp
   try {
     const auto fair = use_threads();
     const auto table = site::parseSiteSpec(site_spec);
-    std::vector<bool> mask(static_cast<std::size_t>(sys->cloud.nop), false);
-    for (const int index : site::indicesOf(sys->cloud, table, kind)) {
-      if (index >= 0 && index < sys->cloud.nop) {
-        mask[static_cast<std::size_t>(index)] = true;
-      }
-    }
-    const auto idx = nneigh::getNewNeighbourListByIndex(sys->cloud, cutoff);
-    std::vector<std::vector<int>> ids(idx.size());
-    for (std::size_t i = 0; i < idx.size(); ++i) {
-      for (const int index : idx[i]) {
-        if (index >= 0 && index < sys->cloud.nop) {
-          ids[i].push_back(sys->cloud.pts[static_cast<std::size_t>(index)].atomID);
-        }
-      }
-    }
-    const auto domain = clump::largestDomain(sys->cloud, ids, mask);
+    const auto domain = clump::cutoffDomain(sys->cloud, cutoff,
+                                             site::indicesOf(sys->cloud, table, kind));
     if (n_subset != nullptr) {
       *n_subset = domain.subset;
     }

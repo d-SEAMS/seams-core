@@ -1645,6 +1645,19 @@ nneigh::neighListPair(
   return nList;
 }
 
+linkcell::PairCsr nneigh::selectedHalfPairs(
+    const molSys::PointCloud<molSys::Point<double>, double> &cloud,
+    double cutoff, const std::vector<int> &mask) {
+  const seams::CallerOnly alone(seams::solo::cutoffList({cloud}, cutoff));
+  const seams::PinSession placed;
+  seams::prepareCompute();
+  linkcell::PairCsr out;
+  if (hasPeriodicBox(cloud)) {
+    periodicRows(cloud, cutoff, true, mask, seams::poolWidth(cutoffWidth()), out);
+  }
+  return out;
+}
+
 void nneigh::halfPairs(double rcutoff,
                        const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int typeI,
                        int typeJ, linkcell::PairCsr &out) {

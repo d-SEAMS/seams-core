@@ -20,6 +20,7 @@
 #include <order_parameter.hpp>
 #include <ozaki.hpp>
 #include <cluster.hpp>
+#include <cluster_rows.hpp>
 #include <density.hpp>
 #include <edge_set.hpp>
 #include <rdf.hpp>
@@ -1141,19 +1142,7 @@ int cmdPairs(std::ostream &os, Cloud &cloud, const site::Table &table) {
 
 int cmdDomains(std::ostream &os, Cloud &cloud, double cutoff,
                const site::Table &table, site::Kind subset) {
-  std::vector<bool> mask(static_cast<std::size_t>(cloud.nop), false);
-  for (const int i : site::indicesOf(cloud, table, subset)) {
-    mask[static_cast<std::size_t>(i)] = true;
-  }
-  const auto idxList = nneigh::getNewNeighbourListByIndex(cloud, cutoff);
-  std::vector<std::vector<int>> idList(idxList.size());
-  for (std::size_t i = 0; i < idxList.size(); ++i) {
-    idList[i].reserve(idxList[i].size());
-    for (const int idx : idxList[i]) {
-      idList[i].push_back(cloud.pts[static_cast<std::size_t>(idx)].atomID);
-    }
-  }
-  const auto d = clump::largestDomain(cloud, idList, mask);
+  const auto d = clump::cutoffDomain(cloud, cutoff, site::indicesOf(cloud, table, subset));
   const char *name =
       subset == site::Kind::apolar ? "apolar" : "polar";
   os << "subset " << name << " n " << d.subset << " largest " << d.largest
@@ -1720,15 +1709,15 @@ int cmdPrisms(std::ostream &os, Cloud &cloud, double cutoff, int typeI) {
 
 int cmdCluster(std::ostream &os, Cloud &cloud, double cutoff, int typeI) {
   const int typ = typeOf(cloud, typeI);
-  const auto ids = nneigh::neighListO(cutoff, cloud, typ);
-  // An XYZ, CON or chemfiles frame can hold every type of its file. The rows
-  // join atoms of one type, and the subset holds the same atoms.
-  std::vector<bool> mask;
-  mask.reserve(cloud.pts.size());
-  for (const auto &pt : cloud.pts) {
-    mask.push_back(pt.type == typ);
+  // Multi-type files contribute only the requested type to the domain.
+  std::vector<int> selected;
+  selected.reserve(cloud.pts.size());
+  for (int i = 0; i < cloud.nop; ++i) {
+    if (cloud.pts[static_cast<std::size_t>(i)].type == typ) {
+      selected.push_back(i);
+    }
   }
-  const auto domain = clump::largestDomain(cloud, ids, mask);
+  const auto domain = clump::cutoffDomain(cloud, cutoff, selected);
   os << "nop " << cloud.nop << " largest " << domain.largest << " subset "
      << domain.subset << " percolation " << domain.percolation << "\n";
   return 0;

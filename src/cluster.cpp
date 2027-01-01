@@ -16,6 +16,7 @@
 #include <cluster_rows.hpp>
 #include <algorithm>
 #include <iostream>
+#include <periodic_rows.hpp>
 #include <seams_output.hpp>
 #include <utility>
 
@@ -122,11 +123,11 @@ int subsetCount(const Cloud &cloud, const std::vector<bool> &mask) {
   return n;
 }
 
-} // namespace
-
-std::vector<int> clump::largestComponent(const std::vector<int> &offsets,
-                                         const std::vector<int> &cols,
-                                         const std::vector<char> &mask) {
+// Both full and half cutoff rows contain every edge on its lower index.
+// Only analyses that need the labels request a membership pass.
+template <class Flag>
+int findLargest(const std::vector<int> &offsets, const std::vector<int> &cols,
+                const std::vector<Flag> &mask, std::vector<int> *members) {
   // Roots store the negative size. Every other entry points to a parent.
   const int n = static_cast<int>(mask.size());
   std::vector<int> tree(mask.size(), -1);
@@ -172,14 +173,46 @@ std::vector<int> clump::largestComponent(const std::vector<int> &offsets,
       bestSize = size;
     }
   }
-  std::vector<int> members;
-  members.reserve(static_cast<std::size_t>(bestSize));
-  for (int i = 0; i < n && static_cast<int>(members.size()) < bestSize; ++i) {
-    if (mask[static_cast<std::size_t>(i)] && root(i) == bestRoot) {
-      members.push_back(i);
+  if (members) {
+    members->reserve(static_cast<std::size_t>(bestSize));
+    for (int i = 0; i < n && static_cast<int>(members->size()) < bestSize; ++i) {
+      if (mask[static_cast<std::size_t>(i)] && root(i) == bestRoot) {
+        members->push_back(i);
+      }
     }
   }
+  return bestSize;
+}
+
+} // namespace
+
+std::vector<int> clump::largestComponent(const std::vector<int> &offsets,
+                                         const std::vector<int> &cols,
+                                         const std::vector<char> &mask) {
+  std::vector<int> members;
+  findLargest(offsets, cols, mask, &members);
   return members;
+}
+
+clump::Domain clump::cutoffDomain(const Cloud &cloud, double cutoff,
+                                  const std::vector<int> &selection) {
+  Domain out;
+  std::vector<int> mask(static_cast<std::size_t>(cloud.nop), 0);
+  for (const int i : selection) {
+    if (i >= 0 && i < cloud.nop) {
+      const auto index = static_cast<std::size_t>(i);
+      if (cloud.pts[index].inSlice && !mask[index]) {
+        mask[index] = 1;
+        ++out.subset;
+      }
+    }
+  }
+  const auto pairs = nneigh::selectedHalfPairs(cloud, cutoff, mask);
+  if (out.subset > 0) {
+    out.largest = pairs.cols.empty() ? 1 : findLargest(pairs.offsets, pairs.cols, mask, nullptr);
+    out.percolation = static_cast<double>(out.largest) / out.subset;
+  }
+  return out;
 }
 
 /**
