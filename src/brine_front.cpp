@@ -291,24 +291,20 @@ LinearFit linearFit(const std::vector<double> &time, const std::vector<double> &
     fit.n = 0;
     return fit;
   }
-  const auto [dt, meanT] = seams::rows::centred(time);
-  const auto [dy, meanY] = seams::rows::centred(value);
-  const double ssxx = rgsafemath::dot_plain(dt.data(), dt.data(), dt.size());
-  const double ssxy = rgsafemath::dot_plain(dt.data(), dy.data(), dt.size());
+  seams::rows::FitRows rows(time.size());
+  rows.centre(time.data(), value.data(), time.size());
+  const double ssxx = rows.xx();
   if (ssxx <= 0) {
-    fit.intercept = meanY;
+    fit.intercept = rows.y.first + rows.y.shift;
     return fit;
   }
-  fit.slope = ssxy / ssxx;
-  fit.intercept = meanY - fit.slope * meanT;
+  fit.slope = rows.xy() / ssxx;
+  fit.intercept = std::fma(-fit.slope, rows.x.first, rows.y.first) +
+                  std::fma(-fit.slope, rows.x.shift, rows.y.shift);
   if (n < 3) {
     return fit;
   }
-  std::vector<double> residual(time.size());
-  for (std::size_t i = 0; i < residual.size(); ++i) {
-    residual[i] = value[i] - (fit.intercept + fit.slope * time[i]);
-  }
-  const double sse = rgsafemath::dot_plain(residual.data(), residual.data(), residual.size());
+  const double sse = rows.residualSquares(fit.slope);
   const double variance = sse / static_cast<double>(n - 2);
   fit.slopeStdErr = rgsafemath::sqrt_inline(variance / ssxx);
   return fit;

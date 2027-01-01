@@ -151,20 +151,17 @@ double medianOf(std::vector<double> values) {
   return 0.5 * (values[mid - 1] + upper);
 }
 
-double pearson(const std::vector<double> &x, const std::vector<double> &y) {
-  const int n = static_cast<int>(x.size());
-  if (n < 5 || static_cast<int>(y.size()) != n) {
-    return std::numeric_limits<double>::quiet_NaN();
-  }
-  const auto a = seams::rows::centred(x).first;
-  const auto b = seams::rows::centred(y).first;
-  const double num = rgsafemath::dot_plain(a.data(), b.data(), a.size());
-  const double dx = rgsafemath::dot_plain(a.data(), a.data(), a.size());
-  const double dy = rgsafemath::dot_plain(b.data(), b.data(), b.size());
+double pearson(seams::rows::FitRows &rows, const double *x, const double *y, std::size_t n) {
+  rows.centre(x, y, n);
+  const double dx = rows.xx();
+  const double dy = rows.yy();
   if (!(dx > 0) || !(dy > 0)) {
     return std::numeric_limits<double>::quiet_NaN();
   }
-  return num / rgsafemath::sqrt_inline(dx * dy);
+  // The product of the squared norms can underflow even when both
+  // norms and the covariance are representable.
+  const double scale = rgsafemath::sqrt_inline(dx) * rgsafemath::sqrt_inline(dy);
+  return rows.xy() / scale;
 }
 
 std::vector<double> firstDifference(const std::vector<double> &series) {
@@ -304,6 +301,7 @@ Lead ringLead(const std::vector<double> &ringFraction,
   const auto dRing = firstDifference(ringFraction);
   const auto dIce = firstDifference(iceFraction);
   const int n = static_cast<int>(dRing.size());
+  seams::rows::FitRows rows(dRing.size());
   // A lag is kept only when at least five differences overlap, and the
   // search stops at 20 frames.
   const int maxLag = std::max(0, std::min(20, n - 5));
@@ -315,15 +313,8 @@ Lead ringLead(const std::vector<double> &ringFraction,
     if (t1 - t0 < 5) {
       continue;
     }
-    std::vector<double> x;
-    std::vector<double> y;
-    x.reserve(static_cast<std::size_t>(t1 - t0));
-    y.reserve(static_cast<std::size_t>(t1 - t0));
-    for (int t = t0; t < t1; ++t) {
-      x.push_back(dRing[static_cast<std::size_t>(t)]);
-      y.push_back(dIce[static_cast<std::size_t>(t + lag)]);
-    }
-    const double c = pearson(x, y);
+    const double c = pearson(rows, dRing.data() + t0, dIce.data() + (t0 + lag),
+                             static_cast<std::size_t>(t1 - t0));
     if (!std::isfinite(c)) {
       continue;
     }

@@ -337,37 +337,25 @@ SlopeInterval bootstrapSlope(const std::vector<double> &x, const std::vector<dou
   if (n < 2 || nDraw <= 0) {
     return out;
   }
-  auto slopeOf = [](const std::vector<double> &xs, const std::vector<double> &ys) {
-    const auto [dx, mx] = seams::rows::centred(xs);
-    const auto [dy, my] = seams::rows::centred(ys);
-    const double num = rgsafemath::dot_plain(dx.data(), dy.data(), dx.size());
-    const double den = rgsafemath::dot_plain(dx.data(), dx.data(), dx.size());
-    if (!(den > 0.0)) {
-      return std::pair<double, bool>{0.0, false};
-    }
-    return std::pair<double, bool>{num / den, true};
-  };
-  std::vector<double> xs(x.begin(), x.begin() + n);
-  std::vector<double> ys(y.begin(), y.begin() + n);
-  const auto point = slopeOf(xs, ys);
-  if (!point.second) {
+  const auto count = static_cast<std::size_t>(n);
+  rgsafemath_pebay_cov_t point{};
+  if (rgsafemath_pebay_cov_stats(x.data(), y.data(), count, &point) != 0 ||
+      !(point.m2_x > 0.0)) {
     return out;
   }
-  out.slope = point.first;
+  out.slope = point.c_xy / point.m2_x;
   std::uint64_t state = seed == 0 ? 1 : seed;
   std::vector<double> draws;
   draws.reserve(static_cast<std::size_t>(nDraw));
-  std::vector<double> rx(static_cast<std::size_t>(n));
-  std::vector<double> ry(static_cast<std::size_t>(n));
+  seams::rows::FitRows rows(count);
   for (int draw = 0; draw < nDraw; ++draw) {
-    for (int i = 0; i < n; ++i) {
-      const auto pick = static_cast<std::size_t>(seams::rows::xorshift<7, 9, 8>(state) % static_cast<std::uint64_t>(n));
-      rx[static_cast<std::size_t>(i)] = xs[pick];
-      ry[static_cast<std::size_t>(i)] = ys[pick];
-    }
-    const auto one = slopeOf(rx, ry);
-    if (one.second) {
-      draws.push_back(one.first);
+    rows.centre(count, [&](std::size_t) {
+      const auto pick = static_cast<std::size_t>(seams::rows::xorshift<7, 9, 8>(state) % count);
+      return std::pair{x[pick], y[pick]};
+    });
+    const double den = rows.xx();
+    if (den > 0.0) {
+      draws.push_back(rows.xy() / den);
     }
   }
   if (draws.empty()) {

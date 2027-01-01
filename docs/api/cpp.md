@@ -153,6 +153,15 @@ bond among the common neighbours. The census and the diamond
 classifier share the test that distinguishes two disjoint bonds
 from two bonds joined at one site.
 
+## Front velocities and lagged signals
+
+`science::bootstrapSlope` uses the rgsafemath covariance for the point
+estimate. Each resampled line and `site::linearFit` centre differences
+from the first observation. This preserves the fractional mean between
+two large time stamps. The front velocity error uses residuals in that
+same frame. The ring and ice lag calculation reuses the two rows for
+each overlap and takes the two norms separately.
+
 ## Nucleus membership
 
 The published and OVITO CHILL+ rules read the same cutoff rows by

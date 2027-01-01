@@ -607,6 +607,8 @@ int main() {
   sum.packReduction(packed);
   r[0] = sum.value();
   rgsafemath::ExactAccumulator<3> det;
+  rgsafemath_pebay_cov_t stats{};
+  rgsafemath_pebay_cov_stats(r, r + 3, 3, &stats);
   det.addTripleProduct(r[0], r[0], r[0]);
   r[1] = det.value();
   if (!rgsafemath::portable::try_certified_dot(r, r, 1, r[1])) {
