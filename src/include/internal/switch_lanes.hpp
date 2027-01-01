@@ -21,13 +21,14 @@ static inline Pack extendSum(Pack sum, Pack y, int times) {
 // G_k = sum y^i for i = 0 .. k-1, its first moment y G'_k and y^(k-1).
 // Concatenating two blocks costs one step even for large exponents.
 struct Series {
-  Pack sum{1.0};
-  Pack moment{0.0};
-  Twofold<Pack> last{Pack(1.0), Pack(0.0)};
+  Pack sum;
+  Pack moment;
+  Twofold<Pack> last;
 };
 
 static inline Series geometric(Pack y, int count) {
-  Series g;
+  // Construct packs under this function's target attributes.
+  Series g{Pack(1.0), Pack(0.0), {Pack(1.0), Pack(0.0)}};
   int bit = 1;
   while (bit <= count / 2) {
     bit *= 2;
