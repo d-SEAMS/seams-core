@@ -185,14 +185,20 @@ two neighbour averages. Each order uses the same arithmetic as a call
 for that order alone. Local q4 and q6 share the bond vectors on a
 single-species frame.
 
+For neighbour lists keyed by atom ID, `chill::bondOrder` and the direct
+classifier compute periodic displacements one row at a time with
+rgsafemath. The distance order breaks ties by cloud index. A partial
+refresh with `fresh=false` replaces the selected rows, including empty
+ones, and preserves the others when the storage dimensions match.
+
 ## Nucleus membership
 
-The atom labels and nucleation reports compute the published and
-OVITO CHILL+ labels together on one cutoff graph. A wider shell
-contributes a separate whole-shell sum. The first four sites in it
-also supply the published sum. When two sites coincide, the reports
-apply each rule separately to preserve its convention for zero-length
-bonds. The frame retains the published labels and bonds.
+The atom labels and nucleation reports compute the published and OVITO
+CHILL+ labels together on one cutoff graph indexed by cloud position.
+The published rule uses the four nearest neighbours. OVITO uses the full
+row. When two sites coincide, the reports apply each rule separately
+to preserve its convention for zero-length bonds. `science::nucleusOf`
+leaves the published labels and bond correlations on the cloud.
 
 `seams_q6bar` and `nucleation::analyzeFrame` use the same finite
 q6-bar values for the compensated mean, median and ice count.
@@ -200,12 +206,8 @@ The count and nucleus membership use a strict lower bound. The
 median selection leaves the caller's atom order intact. An empty
 set of finite values gives zero for both statistics.
 
-The published and OVITO CHILL+ rules read the same cutoff rows by
-cloud index. The q6 calculation reuses these rows when the species
-filter includes the whole frame. The published rule uses the four
-nearest neighbours and
-the OVITO rule uses the full row. `science::nucleusOf` leaves the
-published labels and bond correlations on the cloud.
+The q6 calculation reuses the cutoff rows when the species filter
+includes the whole frame.
 
 The nucleus counts and per-atom labels use the same connected
 components of the cutoff graph. An edge counts only when both atoms

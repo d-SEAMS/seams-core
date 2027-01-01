@@ -279,6 +279,8 @@ struct BondOrder {
   std::vector<std::vector<int>> rows;  //! keepMax <= 0, local indices
 };
 
+//! Replace each selected row, even when no neighbours remain. With
+//! fresh=false and unchanged storage dimensions, keep the unselected rows.
 void bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                const std::vector<std::vector<int>> &nList, const BondClassifier &rule,
                BondOrder &order, const std::vector<char> *which, bool fresh = true);

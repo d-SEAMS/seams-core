@@ -2975,55 +2975,24 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
   const bool wide = useTeam(nop, arithmetic.teamAtoms());
   const int keepMax = rule.coordinationNumber;
   order.keepMax = keepMax;
-  const int qn = std::max(nop, 0) * kRealL3;
-  const bool sized = static_cast<int>(order.q.size()) == qn &&
-                     static_cast<int>(order.norm.size()) == nop &&
-                     static_cast<int>(order.nkeep.size()) == nop &&
-                     (keepMax > 0
-                          ? static_cast<int>(order.chosen.size()) == nop * keepMax
-                          : static_cast<int>(order.rows.size()) == std::max(nop, 0));
+  const auto n = static_cast<std::size_t>(std::max(nop, 0));
+  const auto width = static_cast<std::size_t>(std::max(keepMax, 0));
+  const bool fixedKeep = width != 0;
+  const bool sized = order.q.size() == n * kRealL3 && order.norm.size() == n &&
+                     order.nkeep.size() == n && order.chosen.size() == n * width &&
+                     order.rows.size() == (fixedKeep ? 0 : n);
   if (!sized) {
-    order.q.assign(static_cast<std::size_t>(qn), 0.0);
-    order.norm.assign(static_cast<std::size_t>(std::max(nop, 0)), 0.0);
-    order.nkeep.assign(static_cast<std::size_t>(std::max(nop, 0)), 0);
-    order.chosen.clear();
-    order.rows.clear();
-    if (nop > 0) {
-      if (keepMax > 0) {
-        order.chosen.assign(static_cast<std::size_t>(nop) * static_cast<std::size_t>(keepMax), -1);
-      } else {
-        order.rows.assign(static_cast<std::size_t>(nop), {});
-      }
-    }
-  } else if (fresh && nop > 0) {
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (wide)
-#endif
-    for (int i = 0; i < qn; i++) {
-      order.q[static_cast<std::size_t>(i)] = 0.0;
-    }
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (wide)
-#endif
-    for (int i = 0; i < nop; i++) {
-      order.norm[static_cast<std::size_t>(i)] = 0.0;
-      order.nkeep[static_cast<std::size_t>(i)] = 0;
-      if (keepMax > 0) {
-        for (int s = 0; s < keepMax; s++) {
-          order.chosen[static_cast<std::size_t>(i) * static_cast<std::size_t>(keepMax) +
-                       static_cast<std::size_t>(s)] = -1;
-        }
-      } else {
-        order.rows[static_cast<std::size_t>(i)].clear();
-      }
-    }
+    order.q.resize(n * kRealL3);
+    order.norm.resize(n);
+    order.nkeep.resize(n);
+    order.chosen.resize(n * width);
+    order.rows.resize(fixedKeep ? 0 : n);
   }
   if (nop <= 0) {
     return;
   }
   // A rank stores only part of the frame, but IDs span the whole frame.
   const BondRowsById byId(yCloud, 4000000, wide);
-  const bool fixedKeep = keepMax > 0;
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
   const double orderT0 = omp_get_wtime();
@@ -3032,34 +3001,37 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
 #endif
   for (int iatom = 0; iatom < nop; iatom++) {
     errors.run([&] {
-      if (which != nullptr &&
-          (static_cast<int>(which->size()) <= iatom || (*which)[static_cast<std::size_t>(iatom)] == 0)) {
+      const auto index = static_cast<std::size_t>(iatom);
+      const bool selected = !which || (index < which->size() && (*which)[index] != 0);
+      if (!selected && sized && !fresh) {
         return;
       }
-      if (static_cast<std::size_t>(iatom) >= nList.size()) {
-        return;
-      }
-      const auto &row = nList[static_cast<std::size_t>(iatom)];
-      const int listed = BondSites::neighbours(row);
+      // A refresh replaces the entire selected row, including when the
+      // shell shrinks or disappears. A fresh pass also clears ghost rows.
       BondSites sites;
-      auto *candidates = sites.reserve(listed);
-      const int nCand = byId.gather(iatom, row, listed, candidates, false);
+      BondSite *candidates = sites.local;
+      int nCand = 0;
+      if (selected && index < nList.size()) {
+        const auto &row = nList[index];
+        const int listed = BondSites::neighbours(row);
+        candidates = sites.reserve(listed);
+        nCand = byId.gather(iatom, row, listed, candidates, false);
+      }
       const int keep = fixedKeep ? std::min(keepMax, nCand) : nCand;
-      if (keep == 0) {
-        return;
-      }
       selectNearest(candidates, keep, nCand);
-      order.nkeep[static_cast<std::size_t>(iatom)] = keep;
-      for (int j = 0; j < keep; ++j) {
-        if (fixedKeep) {
-          order.chosen[static_cast<std::size_t>(iatom) * static_cast<std::size_t>(keepMax) +
-                       static_cast<std::size_t>(j)] = candidates[j].j;
-        } else {
-          order.rows[static_cast<std::size_t>(iatom)].push_back(candidates[j].j);
-        }
+      order.nkeep[index] = keep;
+      int *chosen;
+      if (fixedKeep) {
+        chosen = order.chosen.data() + index * width;
+        std::fill(chosen + keep, chosen + width, -1);
+      } else {
+        order.rows[index].resize(static_cast<std::size_t>(keep));
+        chosen = order.rows[index].data();
       }
-      double *dst = order.q.data() + static_cast<std::size_t>(iatom) * kRealL3;
-      order.norm[static_cast<std::size_t>(iatom)] = arithmetic.evaluate(candidates, keep, dst);
+      for (int j = 0; j < keep; ++j) {
+        chosen[j] = candidates[j].j;
+      }
+      order.norm[index] = arithmetic.evaluate(candidates, keep, order.q.data() + index * kRealL3);
     });
   }
   errors.rethrow();
