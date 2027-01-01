@@ -22,6 +22,7 @@
 #include <generic.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <percentile.hpp>
 #include <result_file.hpp>
 #include <seams_input.hpp>
 
@@ -160,18 +161,6 @@ Labeled labelFrame(Cloud &cloud, const Args &args) {
     }
   }
   return labeled;
-}
-
-double medianOf(std::vector<double> values) {
-  if (values.empty()) {
-    return 0;
-  }
-  std::sort(values.begin(), values.end());
-  const std::size_t n = values.size();
-  if (n % 2 == 1) {
-    return values[n / 2];
-  }
-  return 0.5 * (values[n / 2 - 1] + values[n / 2]);
 }
 
 } // namespace
@@ -346,7 +335,8 @@ int main(int argc, char **argv) {
             std::chrono::duration<double, std::milli>(finished - started).count();
         samples.push_back(ms);
       }
-      std::cout << "timing_ms n " << samples.size() << " median " << medianOf(samples);
+      auto ordered = samples;
+      std::cout << "timing_ms n " << samples.size() << " median " << seams::rows::median(ordered);
       for (double sample : samples) {
         std::cout << " " << sample;
       }

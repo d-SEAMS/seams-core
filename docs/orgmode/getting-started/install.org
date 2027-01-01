@@ -69,8 +69,9 @@ subproject. ~-Dwith_highway~ is accepted and has no effect.
 
 ~rgsafemath~ is a required dependency. Its minimum images must have the
 same bits with and without fused multiply-add.
-Meson checks the cell operations, exact products, sigmoid, assignment
-and rotation routines by linking a small program against the installation
+Meson checks the cell operations, exact products, sigmoid, compensated
+mean, covariance, assignment and rotation routines by linking a small
+program against the installation
 found through pkg-config or CMake. If that fails, Meson builds
 the pinned rgsafemath 0.27.1 source.
 Passing ~-Dwith_rgsafemath=disabled~ is a configure error.

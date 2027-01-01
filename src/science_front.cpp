@@ -241,9 +241,8 @@ Layers layersOf(const Cloud &cloud, int axis, double binWidth) {
   const int nb = std::max(8, static_cast<int>(rgsafemath::round_inline(span / dr)));
   const double width = span / static_cast<double>(nb);
   out.rows.assign(static_cast<std::size_t>(nb), LayerRow{});
-  std::vector<double> q6Sum(static_cast<std::size_t>(nb), 0.0);
-  std::vector<double> barSum(static_cast<std::size_t>(nb), 0.0);
-  std::vector<int> q6N(static_cast<std::size_t>(nb), 0);
+  std::vector<rgsafemath::Sum2> q6Sum(static_cast<std::size_t>(nb));
+  std::vector<rgsafemath::Sum2> barSum(static_cast<std::size_t>(nb));
   for (int b = 0; b < nb; ++b) {
     out.rows[static_cast<std::size_t>(b)].mid = (static_cast<double>(b) + 0.5) * width;
   }
@@ -273,18 +272,16 @@ Layers layersOf(const Cloud &cloud, int axis, double binWidth) {
       ++row.liquid;
     }
     addShell(row, m.shell);
-    q6Sum[static_cast<std::size_t>(bin)] += m.q6;
-    barSum[static_cast<std::size_t>(bin)] += m.q6bar;
-    ++q6N[static_cast<std::size_t>(bin)];
+    q6Sum[static_cast<std::size_t>(bin)].add(m.q6);
+    barSum[static_cast<std::size_t>(bin)].add(m.q6bar);
   }
   std::vector<double> phi(static_cast<std::size_t>(nb), 0.0);
   std::vector<double> mid(static_cast<std::size_t>(nb), 0.0);
   for (int b = 0; b < nb; ++b) {
     LayerRow &row = out.rows[static_cast<std::size_t>(b)];
-    if (q6N[static_cast<std::size_t>(b)] > 0) {
-      const double inv = 1.0 / static_cast<double>(q6N[static_cast<std::size_t>(b)]);
-      row.q6 = q6Sum[static_cast<std::size_t>(b)] * inv;
-      row.q6bar = barSum[static_cast<std::size_t>(b)] * inv;
+    if (row.n > 0) {
+      row.q6 = q6Sum[static_cast<std::size_t>(b)].value() / row.n;
+      row.q6bar = barSum[static_cast<std::size_t>(b)].value() / row.n;
     }
     const int solid = row.cubic + row.hexagonal + row.interfacial;
     phi[static_cast<std::size_t>(b)] =
@@ -430,8 +427,7 @@ NucleusFrame nucleusOf(Cloud &cloud, int frame, double q6Cut) {
   if (cloud.nop <= 0) {
     return rec;
   }
-  double sum = 0.0;
-  int nFinite = 0;
+  rgsafemath::Sum2 sum;
   for (const Molecule &m : prep.mol) {
     if (isCubic(m.chill)) {
       ++rec.chillCubic;
@@ -463,17 +459,14 @@ NucleusFrame nucleusOf(Cloud &cloud, int frame, double q6Cut) {
     if (m.q6bar > q6Cut) {
       ++rec.q6Ice;
     }
-    if (std::isfinite(m.q6bar)) {
-      sum += m.q6bar;
-      ++nFinite;
-    }
+    sum.add(m.q6bar);
     if ((m.shell == 0 || m.shell == 1) && isCrystal(m.chill)) {
       ++rec.polytypeBoth;
       const bool agree = (m.shell == 0 && isHex(m.chill)) || (m.shell == 1 && isCubic(m.chill));
       rec.polytypeAgree += agree ? 1 : 0;
     }
   }
-  rec.q6barMean = nFinite > 0 ? sum / static_cast<double>(nFinite) : 0.0;
+  rec.q6barMean = sum.value() / static_cast<double>(prep.mol.size());
   rec.core =
       largestPart(prep, maskOf(prep.mol, [](const Molecule &m) { return isCrystal(m.chill); }));
   rec.extended =

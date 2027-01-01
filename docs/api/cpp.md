@@ -164,6 +164,12 @@ each overlap and takes the two norms separately.
 
 ## Nucleus membership
 
+`seams_q6bar` and `nucleation::analyzeFrame` use the same finite
+q6-bar values for the compensated mean, median and ice count.
+The count and nucleus membership use a strict lower bound. The
+median selection leaves the caller's atom order intact. An empty
+set of finite values gives zero for both statistics.
+
 The published and OVITO CHILL+ rules read the same cutoff rows by
 cloud index. The published rule uses the four nearest neighbours and
 the OVITO rule uses the full row. `science::nucleusOf` leaves the

@@ -609,6 +609,7 @@ int main() {
   rgsafemath::ExactAccumulator<3> det;
   rgsafemath_pebay_cov_t stats{};
   rgsafemath_pebay_cov_stats(r, r + 3, 3, &stats);
+  r[2] = rgsafemath::mean2(r, 3);
   det.addTripleProduct(r[0], r[0], r[0]);
   r[1] = det.value();
   if (!rgsafemath::portable::try_certified_dot(r, r, 1, r[1])) {

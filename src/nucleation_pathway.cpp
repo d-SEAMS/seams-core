@@ -24,6 +24,7 @@
 
 #include <citations_registry.hpp>
 #include <centred.hpp>
+#include <q6_summary.hpp>
 #include <rgsafemath.hpp>
 
 #include <algorithm>
@@ -132,23 +133,6 @@ void storeComponent(int &n, int &c, int &h, const Component &part) {
   n = part.size;
   c = part.cubic;
   h = part.hex;
-}
-
-double medianOf(std::vector<double> values) {
-  if (values.empty()) {
-    return 0;
-  }
-  const std::size_t mid = values.size() / 2;
-  std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(mid),
-                   values.end());
-  if (values.size() % 2 == 1) {
-    return values[mid];
-  }
-  const double upper = values[mid];
-  std::nth_element(values.begin(),
-                   values.begin() + static_cast<std::ptrdiff_t>(mid - 1),
-                   values.end());
-  return 0.5 * (values[mid - 1] + upper);
 }
 
 double pearson(seams::rows::FitRows &rows, const double *x, const double *y, std::size_t n) {
@@ -462,27 +446,9 @@ FrameRecord analyzeFrame(molSys::PointCloud<molSys::Point<double>, double> &clou
   storeComponent(rec.nSym, rec.cSym, rec.hSym,
                  largestComponent(offsets, cols, symMask, symTag));
 
-  const auto q6 = chill::steinhardtQlCutoff(cloud, cutoff, 6, typeI, true);
-  std::vector<double> finite;
-  finite.reserve(static_cast<std::size_t>(cloud.nop));
-  double sum = 0;
-  int nFinite = 0;
-  std::vector<char> qMask(static_cast<std::size_t>(cloud.nop), 0);
-  for (int i = 0; i < cloud.nop; ++i) {
-    const double q = q6.qlBar[static_cast<std::size_t>(i)];
-    if (!std::isfinite(q)) {
-      continue;
-    }
-    sum += q;
-    ++nFinite;
-    finite.push_back(q);
-    if (q > q6Cut) {
-      ++rec.q6barIce;
-      qMask[static_cast<std::size_t>(i)] = 1;
-    }
-  }
-  rec.q6barMean = nFinite > 0 ? sum / static_cast<double>(nFinite) : 0;
-  rec.q6barP50 = medianOf(std::move(finite));
+  auto q6 = chill::steinhardtQlCutoff(cloud, cutoff, 6, typeI, true);
+  std::vector<char> qMask;
+  seams::rows::q6Summary(q6.qlBar, q6Cut, &rec.q6barMean, &rec.q6barP50, &rec.q6barIce, &qMask);
   storeComponent(rec.nQ6, rec.cQ6, rec.hQ6,
                  largestComponent(offsets, cols, qMask, symTag));
 

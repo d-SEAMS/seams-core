@@ -36,6 +36,7 @@
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
 #include <periodic_rows.hpp>
+#include <q6_summary.hpp>
 #include <rgsafemath.hpp>
 #include <structure_desc.hpp>
 #ifdef SEAMS_HAS_RGDESC
@@ -815,22 +816,6 @@ void write_ice_labels(const Cloud &work, int type, int *labels, int counts9[9]) 
   if (counts9 != nullptr) {
     std::memcpy(counts9, counts, sizeof(counts));
   }
-}
-
-double median_of(std::vector<double> values) {
-  if (values.empty()) {
-    return 0.0;
-  }
-  const std::size_t mid = values.size() / 2;
-  std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(mid),
-                   values.end());
-  if (values.size() % 2 == 1) {
-    return values[mid];
-  }
-  const double upper = values[mid];
-  std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(mid - 1),
-                   values.end());
-  return 0.5 * (values[mid - 1] + upper);
 }
 
 void tally_cages(seams_cage_set *out, const Cloud &work, int type, const std::vector<char> &hc,
@@ -2961,7 +2946,7 @@ seams_status seams_q6bar(seams_system *sys, double cutoff, int type, double ice_
     int typ = 1;
     Cloud owned;
     const Cloud &work = unified_view(sys->cloud, type, typ, owned);
-    const auto result = chill::steinhardtQlCutoff(work, cutoff, 6, typ, true);
+    auto result = chill::steinhardtQlCutoff(work, cutoff, 6, typ, true);
     const int n = work.nop;
     if (static_cast<int>(result.qlBar.size()) < n) {
       return fail(SEAMS_ERR_INTERNAL, "q6bar length is short");
@@ -2969,29 +2954,9 @@ seams_status seams_q6bar(seams_system *sys, double cutoff, int type, double ice_
     if (q6bar != nullptr && n > 0) {
       std::memcpy(q6bar, result.qlBar.data(), static_cast<std::size_t>(n) * sizeof(double));
     }
-    std::vector<double> finite;
-    finite.reserve(static_cast<std::size_t>(std::max(n, 0)));
-    double sum = 0.0;
-    int ice = 0;
-    for (int i = 0; i < n; ++i) {
-      const double value = result.qlBar[static_cast<std::size_t>(i)];
-      if (!std::isfinite(value)) {
-        continue;
-      }
-      sum += value;
-      finite.push_back(value);
-      if (value > ice_cut) {
-        ice += 1;
-      }
-    }
-    if (mean != nullptr) {
-      *mean = finite.empty() ? 0.0 : sum / static_cast<double>(finite.size());
-    }
-    if (median != nullptr) {
-      *median = median_of(std::move(finite));
-    }
-    if (n_ice != nullptr) {
-      *n_ice = ice;
+    if (mean || median || n_ice) {
+      result.qlBar.resize(static_cast<std::size_t>(n));
+      seams::rows::q6Summary(result.qlBar, ice_cut, mean, median, n_ice);
     }
     return SEAMS_OK;
   } catch (const std::bad_alloc &) {

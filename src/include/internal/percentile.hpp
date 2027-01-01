@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <numeric>
 #include <vector>
 
 namespace seams::rows {
@@ -34,6 +35,9 @@ double quantile7(std::vector<T> &values, double q, Value value = {}) {
   // Round the upper contribution first. Otherwise contraction can
   // choose opposite products for ranked totals and sorted means.
   const auto interpolate = [frac](double lower, double upper) {
+    if (frac == 0.5) {
+      return std::midpoint(lower, upper);
+    }
     const volatile double upperPart = frac * upper;
     return (1.0 - frac) * lower + upperPart;
   };
@@ -44,6 +48,10 @@ double quantile7(std::vector<T> &values, double q, Value value = {}) {
   }
   std::nth_element(values.begin(), pivot, values.end());
   return interpolate(value(*pivot), value(*std::min_element(pivot + 1, values.end())));
+}
+
+inline double median(std::vector<double> &values) {
+  return values.empty() ? 0.0 : quantile7(values, 0.5);
 }
 
 } // namespace seams::rows

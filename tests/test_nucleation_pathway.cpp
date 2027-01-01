@@ -19,10 +19,12 @@
 
 #include <neighbours.hpp>
 #include <nucleation_pathway.hpp>
+#include <q6_summary.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -186,6 +188,31 @@ TEST_CASE("definition shift is the difference of onset size and frame",
   const nucleation::Shift shift = nucleation::definitionShift(40, 12, 55, 14);
   REQUIRE(shift.dSize == 15);
   REQUIRE(shift.dFrame == 2);
+}
+
+TEST_CASE("q6-bar keeps small contributions and identifies sites before selection",
+          "[nucleation]") {
+  constexpr double small = 0x1p-54;
+  std::vector<double> values{std::numeric_limits<double>::quiet_NaN(), 1.0,
+                             std::numeric_limits<double>::infinity()};
+  values.insert(values.end(), 15, small);
+  std::vector<char> mask;
+  double mean = -1, p50 = -1;
+  int ice = -1;
+  seams::rows::q6Summary(values, small, &mean, &p50, &ice, &mask);
+  REQUIRE(mean == (1.0 + 15.0 * small) / 16);
+  REQUIRE(p50 == small);
+  REQUIRE(ice == 1);
+  REQUIRE(mask.size() == 18);
+  REQUIRE(mask[1] == 1);
+  REQUIRE(std::count(mask.begin(), mask.end(), 0) == 17);
+
+  values = {-std::numeric_limits<double>::infinity()};
+  seams::rows::q6Summary(values, -1.0, &mean, &p50, &ice, &mask);
+  REQUIRE(mean == 0.0);
+  REQUIRE(p50 == 0.0);
+  REQUIRE(ice == 0);
+  REQUIRE(mask == std::vector<char>{0});
 }
 
 TEST_CASE("the q6 dot score of a perfect diamond is one", "[nucleation]") {
