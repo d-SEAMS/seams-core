@@ -627,6 +627,30 @@ public:
   // All bonds of the block in the order of their rows.
   const gen::BondColumns &listed() const { return listed_; }
 
+  // The nearest four bonds of each atom as the rows of a block, for kernels that
+  // read rows. A place without a bond has length zero.
+  struct Fours {
+    double square[4 * stride + 8], x[4 * stride + 8], y[4 * stride + 8], z[4 * stride + 8];
+    int offsets[stride + 1];
+
+    gen::BondColumns columns() { return {square, nullptr, x, y, z}; }
+  };
+  void fours(Fours &rows) const {
+    double *const to[] = {rows.square, rows.x, rows.y, rows.z};
+    const double *const from[] = {near_.square, near_.x, near_.y, near_.z};
+    for (int column = 0; column < 4; ++column) {
+      for (int a = 0; a < atoms_; ++a) {
+        for (int s = 0; s < 4; ++s) {
+          to[column][4 * a + s] = s < std::min(count(a), keep_) ? from[column][s * stride + a] : 0.0;
+        }
+      }
+      std::fill_n(to[column] + 4 * atoms_, 8, 0.0);
+    }
+    for (int a = 0; a <= atoms_; ++a) {
+      rows.offsets[a] = 4 * a;
+    }
+  }
+
   // q_3m of each atom over no more than its nearest `most` bonds here, and the
   // squared norm, in rows of eight.
   void sum(const L3Arithmetic &arithmetic, int most, double *rows) const {
@@ -2038,9 +2062,10 @@ chill::getIceTypePlus(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
               outputFileName, true);
 }
 
-// TODO: Add code for slices!
 /**
- * @details Function for getting the averaged @f$q_6@f$ parameter.
+ * @details Function for getting the averaged @f$q_6@f$ parameter. Each atom
+ *  takes its four nearest neighbours in the list. Q6 is defined for every
+ *  atom, including neighbours outside a slice.
  *  @param[in,out] yCloud The output molSys::PointCloud
  *  @param[in] nList Row-ordered neighbour list by atom ID
  *  @param[in] isSlice This decides whether there is a slice or not
@@ -2049,66 +2074,41 @@ chill::getIceTypePlus(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
 std::vector<double>
 chill::getq6(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
              const std::vector<std::vector<int>> &nList, bool /*isSlice*/) {
-  constexpr int l = 6;
-  constexpr int width = 2 * (2 * l + 1);
-  constexpr int coordination = 4;
-  using Row = std::array<double, width>;
-  struct Shell {
-    Row q;
-    double norm = 0.0;
-    std::array<int, coordination> neighbours;
-    int count = 0;
-  };
-  const seams::harmonics::Arithmetic math;
-  const auto inner = [&](const Row &a, const Row &b) {
-    if (math.mode != seams::product::Mode::Fp64)
-      return seams::product::realDotValue(a.data(), b.data(), width, math.mode);
-    return rgsafemath::dot_plain_simd(a.data(), b.data(), width);
-  };
-
-  // Q6 is defined for every particle, including neighbours outside a slice.
-  // Keep the four nominations for the correlation pass. Coincident pairs
-  // carry no direction but still contribute to the number of neighbours.
-  const auto size = static_cast<std::size_t>(yCloud.nop);
-  std::vector<Shell> shells(size);
-  const gen::FracBox frame = gen::makeFracBox(yCloud);
-  for (std::size_t i = 0; i < std::min(size, nList.size()); ++i) {
-    auto &shell = shells[i];
-    const auto nearest =
-        nearestNeighbourIndices(yCloud, nList, frame, static_cast<int>(i), coordination);
-    Row terms[coordination];
-    int used = 0;
-    for (const int j : nearest) {
-      shell.neighbours[static_cast<std::size_t>(shell.count++)] = j;
-      const auto delta = gen::relDist(frame, yCloud, static_cast<int>(i), j);
-      double re[2 * l + 1];
-      double im[2 * l + 1];
-      if (!seams::ylm::ylmReal(l, delta[0], delta[1], delta[2], re, im))
-        continue;
-      auto &term = terms[used++];
-      for (std::size_t m = 0; m < 2 * l + 1; ++m) {
-        term[2 * m] = re[m];
-        term[2 * m + 1] = im[m];
+  std::vector<double> result(static_cast<std::size_t>(std::max(yCloud.nop, 0)), 0.0);
+  if (result.empty()) {
+    return result;
+  }
+  const std::size_t atoms = result.size();
+  const BondPass pass(yCloud.nop);
+  const IdRows rows(yCloud, nList, pass.wide);
+  const gen::RowDisplacements displacements(yCloud);
+  std::vector<double> order(atoms);
+  seams::harmonics::OrderRows storage;
+  seams::harmonics::FrameOrder six(6, false, order.data());
+  six.keep(storage, atoms);
+  Shells shells(atoms, 4);
+  const std::size_t chunks = seams::team::chunksOf(atoms, pass.step);
+  seams::team::run({chunks, chunks}, [&](std::size_t stage, std::size_t chunk, int) {
+    const int lo = static_cast<int>(chunk * pass.step);
+    const int hi = static_cast<int>(std::min(atoms, (chunk + 1) * pass.step));
+    if (stage == 1) {
+      six.correlate(lo, hi, shells.atom.get(), shells.kept.get(), shells.slots, result.data());
+      return;
+    }
+    thread_local SortedBonds bonds;
+    SortedBonds::Fours nearest;
+    eachBlock(lo, hi, [&](int begin, int end) {
+      bonds.read(displacements, begin, end, rows(begin), false, 4);
+      bonds.fours(nearest);
+      six.read(begin, end, nearest.columns(), nearest.offsets);
+      // A neighbour at the place of the atom has no direction, but it is one of
+      // the four.
+      for (int i = begin; i < end; ++i) {
+        shells.take(bonds, i - begin, i, std::min(bonds.count(i - begin), 4));
       }
-    }
-    math.mean<coordination>(shell.q.data(), width, used,
-                            [&](int k) { return terms[k].data(); });
-    shell.norm = inner(shell.q, shell.q);
-  }
-
-  std::vector<double> resultQ(size, 0.0);
-  for (std::size_t i = 0; i < size; ++i) {
-    const auto &a = shells[i];
-    if (!a.count) continue;
-    double correlations[coordination];
-    for (int k = 0; k < a.count; ++k) {
-      const auto &b = shells[static_cast<std::size_t>(a.neighbours[static_cast<std::size_t>(k)])];
-      const double denom = rgsafemath::sqrt_inline(a.norm * b.norm);
-      correlations[k] = denom > 0.0 ? inner(a.q, b.q) / denom : 0.0;
-    }
-    resultQ[i] = seams::product::mean(correlations, a.count, math.sum);
-  }
-  return resultQ;
+    });
+  });
+  return result;
 }
 
 /**

@@ -120,6 +120,14 @@ void ylmAverages(int orderL, bool mirror, const double *rows, int stride, const 
   });
 }
 
+void ylmCorrelations(int orderL, bool mirror, const double *rows, int stride, const int *ends,
+                     const int *kept, int slots, int begin, int end, double *mean) {
+  withDegree(orderL, mirror, [&](auto degree, auto half) {
+    SEAMS_YLM_PICK(correlations<decltype(degree)::value, decltype(half)::value>(
+        rows, stride, ends, kept, slots, begin, end, mean));
+  });
+}
+
 void ylmBatch(int orderL, const double *dx, const double *dy, const double *dz, int n, double *re,
               double *im) {
   withDegree(orderL, false, [&](auto degree, auto) {

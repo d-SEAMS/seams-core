@@ -48,3 +48,16 @@ struct RowLanes {
     return Pack(static_cast<double>(s)) < length;
   }
 };
+
+// The first n numbers of the rows at[k], with one row in each lane: number c of
+// them is in column[c]. A row starts stride numbers after the one before it. n
+// rounds up to whole packs in the rows and in column.
+RGSAFEMATH_LANES_INLINE void rowColumns(const double *rows, int stride, const int *at, int n,
+                                        Pack *column) noexcept {
+  for (int c = 0; c < n; c += Pack::width) {
+    for (int k = 0; k < Pack::width; ++k) {
+      column[c + k] = Pack::load(rows + static_cast<std::ptrdiff_t>(at[k]) * stride + c);
+    }
+    transpose(column + c);
+  }
+}

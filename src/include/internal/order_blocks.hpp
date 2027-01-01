@@ -156,6 +156,34 @@ public:
     }
   }
 
+  // The mean correlation between the row of each atom and the rows of its
+  // neighbours, for atoms begin to end. Atom i has its neighbours in the first
+  // kept[i] of its slots of ends, and the other slots name some atom.
+  void correlate(int begin, int end, const int *ends, const int *kept, int slots,
+                 double *mean) const {
+    if (math_.plain()) {
+      ylm::ylmCorrelations(degree_, half_, rows_, stride_, ends, kept, slots, begin, end,
+                           mean + begin);
+      return;
+    }
+    const auto inner = [this](const double *a, const double *b) {
+      return product::realDotValue(a, b, width_, math_.mode);
+    };
+    std::vector<double> found(static_cast<std::size_t>(slots));
+    for (int i = begin; i < end; ++i) {
+      const double *const own = row(static_cast<std::size_t>(i));
+      const double square = inner(own, own);
+      for (int s = 0; s < kept[i]; ++s) {
+        const int j = ends[static_cast<std::ptrdiff_t>(i) * slots + s];
+        const double *const other = row(static_cast<std::size_t>(j));
+        const double squares = square * inner(other, other);
+        found[static_cast<std::size_t>(s)] =
+            squares > 0.0 ? inner(own, other) / rgsafemath::sqrt_inline(squares) : 0.0;
+      }
+      mean[i] = kept[i] > 0 ? product::mean(found.data(), kept[i], math_.sum) : 0.0;
+    }
+  }
+
 private:
   // The widest lanes.
   static constexpr int wide = 8;

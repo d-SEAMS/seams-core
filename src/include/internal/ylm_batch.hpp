@@ -41,6 +41,12 @@ void ylmOrders(int orderL, bool mirror, const double *dx, const double *dy, cons
 void ylmAverages(int orderL, bool mirror, const double *rows, int stride, const int *offsets,
                  const int *cols, int begin, int end, double prefactor, double *ql);
 
+// The mean of the correlations between the row of each atom and the rows of its
+// neighbours, for the atoms from begin to end. Atom i has the neighbours
+// ends[i * slots + s] with s below kept[i]. Each other slot names some atom.
+void ylmCorrelations(int orderL, bool mirror, const double *rows, int stride, const int *ends,
+                     const int *kept, int slots, int begin, int end, double *mean);
+
 } // namespace ylm
 } // namespace seams
 

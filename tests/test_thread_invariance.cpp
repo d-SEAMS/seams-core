@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -668,7 +669,8 @@ TEST_CASE("CHILL and CHILL+ bonds are the same on both sides of the size that st
     auto rows = nneigh::neighListO(3.5, cloud, 1);
     frames.push_back({std::move(cloud), std::move(rows)});
   }
-  // Every bond with the bits of its correlation, then the ice type.
+  // Every bond with the bits of its correlation, then the ice type, and the
+  // averaged q6 of each atom.
   const auto bondsOf = [](const Frame &frame, int width, bool plus) {
     const Width team(width);
     Cloud cloud = frame.cloud;
@@ -688,6 +690,9 @@ TEST_CASE("CHILL and CHILL+ bonds are the same on both sides of the size that st
         out.push_back(static_cast<std::uint64_t>(bond.classifier));
       }
       out.push_back(static_cast<std::uint64_t>(p.iceType));
+    }
+    for (const double q6 : chill::getq6(cloud, frame.rows)) {
+      out.push_back(std::bit_cast<std::uint64_t>(q6));
     }
     return out;
   };
@@ -712,7 +717,7 @@ TEST_CASE("CHILL and CHILL+ bonds are the same on both sides of the size that st
       for (const Frame *frame : {&*(above - 1), &*above}) {
         for (const bool plus : {false, true}) {
           const auto serial = bondsOf(*frame, 1, plus);
-          REQUIRE(serial.size() > static_cast<std::size_t>(5 * frame->cloud.nop));
+          REQUIRE(serial.size() > static_cast<std::size_t>(6 * frame->cloud.nop));
           for (const int width : kWidths) {
             INFO(seams::product::modeName(mode)
                  << " " << seams::product::reductionName(sum) << ", " << frame->cloud.nop

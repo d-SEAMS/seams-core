@@ -51,21 +51,22 @@ static inline void batch(const double *dx, const double *dy, const double *dz, i
   }
 }
 
-// The order of the q_lm in each lane, from the parts m = -L to 0 with mirror and
-// otherwise from all of them, real and imaginary in turn. A part with m > 0 has
-// the modulus of its partner, and the squares add from m = -L to L either way.
+// The real product of two rows of q_lm in each lane, from the parts m = -L to 0
+// with mirror and otherwise from all of them, real and imaginary in turn. A part
+// with m > 0 adds the same as its partner, and the parts add from m = -L to L
+// either way.
 template <int L, bool mirror>
-RGSAFEMATH_LANES_INLINE Pack orderOf(const Pack *row, const Pack &prefactor) {
+RGSAFEMATH_LANES_INLINE Pack inner(const Pack *a, const Pack *b) {
   constexpr int parts = mirror ? L + 1 : 2 * L + 1;
-  Pack square[parts], power(0.0);
+  Pack term[parts], sum(0.0);
   for (int m = 0; m < parts; ++m) {
-    square[m] = row[2 * m] * row[2 * m] + row[2 * m + 1] * row[2 * m + 1];
-    power = power + square[m];
+    term[m] = a[2 * m] * b[2 * m] + a[2 * m + 1] * b[2 * m + 1];
+    sum = sum + term[m];
   }
   for (int m = L - 1; mirror && m >= 0; --m) {
-    power = power + square[m];
+    sum = sum + term[m];
   }
-  return sqrt(prefactor * power);
+  return sum;
 }
 
 // The mean harmonics q_lm over the bonds of each atom and their order, with an
@@ -104,7 +105,7 @@ static inline void orders(const double *x, const double *y, const double *z, con
       store_rows(sum, 2 * parts, live, rows + static_cast<std::ptrdiff_t>(first) * stride,
                  static_cast<std::size_t>(stride));
     }
-    store_first(orderOf<L, mirror>(sum, Pack(prefactor)), ql + first, live);
+    store_first(sqrt(Pack(prefactor) * inner<L, mirror>(sum, sum)), ql + first, live);
   }
 }
 
@@ -136,7 +137,49 @@ static inline void averages(const double *rows, int stride, const int *offsets, 
       for (int p = 0; p < packs; ++p) part[p * wide + k] = sum[p] * inverse;
     }
     for (int p = 0; p < packs; ++p) transpose(part + p * wide);
-    store_first(orderOf<L, mirror>(part, Pack(prefactor)), ql + (first - begin), live);
+    store_first(sqrt(Pack(prefactor) * inner<L, mirror>(part, part)), ql + (first - begin), live);
+  }
+}
+
+// The mean of the correlations between the row of an atom and the rows of its
+// neighbours, for the atoms from begin to end. Atom i has neighbours
+// ends[i * slots + s] with s below kept[i], and its other slots name any atom. A
+// row of zeros correlates with none.
+template <int L, bool mirror>
+static inline void correlations(const double *rows, int stride, const int *ends, const int *kept,
+                                int slots, int begin, int end, double *mean) {
+  constexpr int wide = Pack::width;
+  constexpr int width = 2 * (mirror ? L + 1 : 2 * L + 1);
+  constexpr int room = (width + wide - 1) / wide * wide;
+  const Pack zero(0.0), one(1.0);
+  for (int first = begin; first < end; first += wide) {
+    const int live = end - first < wide ? end - first : wide;
+    int own[wide];
+    double size[wide];
+    int most = 0;
+    for (int k = 0; k < wide; ++k) {
+      own[k] = first + (k < live ? k : live - 1);
+      size[k] = kept[own[k]];
+      most = kept[own[k]] > most ? kept[own[k]] : most;
+    }
+    Pack mine[room], sum = zero;
+    rowColumns(rows, stride, own, width, mine);
+    const Pack square = inner<L, mirror>(mine, mine);
+    const Pack count = Pack::load(size);
+    for (int s = 0; s < most; ++s) {
+      int at[wide];
+      for (int k = 0; k < wide; ++k) {
+        at[k] = ends[static_cast<std::ptrdiff_t>(own[k]) * slots + s];
+      }
+      Pack other[room];
+      rowColumns(rows, stride, at, width, other);
+      const Pack squares = square * inner<L, mirror>(other, other);
+      const Mask whole = squares > zero;
+      const Pack c = inner<L, mirror>(mine, other) / sqrt(select(whole, squares, one));
+      const Mask in = Pack(static_cast<double>(s)) < count;
+      sum = sum + select(in, select(whole, c, zero), zero);
+    }
+    store_first(sum / select(count > zero, count, one), mean + (first - begin), live);
   }
 }
 

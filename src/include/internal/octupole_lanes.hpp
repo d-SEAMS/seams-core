@@ -228,16 +228,6 @@ static inline void shells(const gen::BondColumns &near, int stride, const double
   }
 }
 
-// A pack for each column of rows of eight, with row at[k] in lane k.
-RGSAFEMATH_LANES_INLINE void columns(const double *rows, const int *at, Pack *column) {
-  for (int c = 0; c < 8; c += Pack::width) {
-    for (int k = 0; k < Pack::width; ++k) {
-      column[c + k] = Pack::load(rows + 8 * static_cast<std::size_t>(at[k]) + c);
-    }
-    transpose(column + c);
-  }
-}
-
 // The correlations of each atom from begin to end over its bonds, and how many
 // of these are staggered and eclipsed by the edges of a rule. Atom i has its
 // row in near, the far end of bond s is atom ends.atom[i * ends.slots + s] with
@@ -265,14 +255,14 @@ static inline void correlations(const double *near, const double *far, const She
     }
     const Pack bonds = Pack::load(size);
     Pack mine[8], low(0.0), middle(0.0);
-    columns(near, own, mine);
+    rowColumns(near, 8, own, 8, mine);
     for (int s = 0; s < most; ++s) {
       int at[wide];
       for (int k = 0; k < wide; ++k) {
         at[k] = ends.atom[static_cast<std::ptrdiff_t>(own[k]) * ends.slots + s];
       }
       Pack other[8];
-      columns(far, at, other);
+      rowColumns(far, 8, at, 8, other);
       const Mask whole = both(mine[7] > floor, other[7] > floor);
       const Pack scale = select(whole, sqrt(mine[7] * other[7]), one);
       const Pack c = select(whole, product<exact>(mine, other) / scale, zero);
