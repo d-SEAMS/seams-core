@@ -56,9 +56,56 @@ static inline Series geometric(Twofold<Pack> y, int count) {
   return g;
 }
 
+// Both denominator forms need G_(n-1) or its last power. Keep the
+// common six-power case small enough to unroll.
+static inline Series prefixOf(Twofold<Pack> y, int n) {
+  return n == 6 ? geometric(y, 5) : geometric(y, n - 1);
+}
+
+// A power can underflow before division by the length scale restores
+// the slope. Form four nearly equal powers and divide the smallest
+// one first. Even a product as small as 2^-2048 then has factors
+// near 2^-512, with room to divide by a subnormal length.
+static Pack scaledSlope(Twofold<Pack> y, int exponent, Pack divisor, Pack coefficient) {
+  const int extra = exponent % 4;
+  const auto block = geometric(y, exponent / 4).power;
+  const Pack next = (block * y).hi;
+  const Pack a = extra >= 1 ? next : block.hi;
+  const Pack b = extra >= 2 ? next : block.hi;
+  const Pack c = extra >= 3 ? next : block.hi;
+  return ((a / divisor) * b) * (coefficient * c) * block.hi;
+}
+
+template <bool extendRange>
+static inline Pack derivative(const RationalSwitch &sw, Twofold<Pack> base, Mask near,
+                              Pack divisor, Pack power, Pack top, Pack denom, unsigned active) {
+  const Pack square = denom * denom;
+  const Pack ordinary = (-power * top / square) / divisor;
+  if constexpr (!extendRange) {
+    return ordinary;
+  }
+  const Mask small = power < Pack(0x1p-1022);
+  const unsigned lost = active & bits(small) & bits(base.hi > Pack(0.0));
+  if (lost == 0) {
+    return ordinary;
+  }
+  const Pack length = select(small, divisor, Pack(1.0));
+  const Pack factor = -top / square;
+  const unsigned lower = bits(near);
+  Pack restored = ordinary;
+  if ((lost & lower) != 0) {
+    restored = select(near, scaledSlope(base, sw.n - 1, length, factor), restored);
+  }
+  if ((lost & ~lower) != 0) {
+    restored = select(near, restored, scaledSlope(base, sw.m - sw.n, length, factor));
+  }
+  return select(small, restored, ordinary);
+}
+
 // Values at n distances, with derivatives when slope is supplied.
-static inline void switchRow(const RationalSwitch &sw, const double *distance, std::size_t n,
-                             double *value, double *slope) {
+template <bool extendRange>
+static inline void switchRowImpl(const RationalSwitch &sw, const double *distance, std::size_t n,
+                                 double *value, double *slope) {
   const Pack zero(0.0), one(1.0), r0(sw.r0), d0(sw.d0), on(sw.dOn), last(sw.dMax);
   const Pack width(sw.dMax - sw.dOn);
   const Pack gap(static_cast<double>(sw.m - sw.n));
@@ -78,11 +125,11 @@ static inline void switchRow(const RationalSwitch &sw, const double *distance, s
     // switch the far-side value uses powers of the rounded ratio.
     const bool standard = sw.n == 6 && sw.m == 12;
     const Twofold<Pack> base{y, standard ? zero : mul_add(-y, divisor, small) / divisor};
-    Pack rational, rise = zero;
+    Pack rational, ds = zero;
     if (sw.m == 2 * sw.n) {
       // G_2n = G_n (1 + y^n). Keep y^(n-1) for the slope when
       // the value rounds to one.
-      const auto previous = geometric(base, sw.n - 1).power;
+      const auto previous = prefixOf(base, sw.n).power;
       const auto full = previous * base;
       const Pack power = full.hi;
       const Pack denom = one + power;
@@ -100,13 +147,14 @@ static inline void switchRow(const RationalSwitch &sw, const double *distance, s
         rational = select(near, close, power / denom);
       }
       if (slope != nullptr) {
-        rise = -gap * select(near, previous.hi, power) / (denom * denom);
+        ds = derivative<extendRange>(sw, base, near, divisor, select(near, previous.hi, power),
+                                     gap, denom, active);
       }
     } else {
       // Write G_m = A + y^n B with A = G_n and B = G_(m-n).
       // Differentiate A/G_m on the near side and 1 - B/G_m on the
       // far side. The small power factors out of each numerator.
-      const Series prefix = geometric(base, sw.n - 1);
+      const Series prefix = prefixOf(base, sw.n);
       const Pack previous = prefix.power.hi;
       const Pack a = prefix.sum + previous;
       const Pack moment = mul_add(Pack(static_cast<double>(sw.n - 1)), previous, prefix.moment);
@@ -138,11 +186,12 @@ static inline void switchRow(const RationalSwitch &sw, const double *distance, s
       const Pack q = a / denom;
       rational = select(near, q, far * q);
       if (slope != nullptr) {
-        rise = -select(near, previous, far) * top / (denom * denom);
+        ds = derivative<extendRange>(sw, base, near, divisor, select(near, previous, far),
+                                     top, denom, active);
       }
     }
     Pack s = rational;
-    Pack ds = slope != nullptr ? select(risen, rise / divisor, zero) : zero;
+    ds = select(risen, ds, zero);
     if ((bits(r > on) & active) != 0) {
       // The quintic H(t) = t^3 (10 - 15t + 6t^2) satisfies
       // H(1-t) = 1-H(t). Use the distance to the nearer endpoint,
@@ -163,6 +212,18 @@ static inline void switchRow(const RationalSwitch &sw, const double *distance, s
     if (slope != nullptr) {
       store_first(ds, slope + first, left);
     }
+  }
+}
+
+static inline void switchRow(const RationalSwitch &sw, const double *distance, std::size_t n,
+                             double *value, double *slope) {
+  // The multiplier of the power is at most m <= 2^12 since both
+  // geometric sums are at most G_m. A power rounded to zero is at
+  // most 2^-1075, so a normal slope needs a scale below 2^-40.
+  if (slope != nullptr && sw.r0 < 0x1p-40) {
+    switchRowImpl<true>(sw, distance, n, value, slope);
+  } else {
+    switchRowImpl<false>(sw, distance, n, value, slope);
   }
 }
 
