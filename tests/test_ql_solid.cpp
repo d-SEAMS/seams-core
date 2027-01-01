@@ -16,6 +16,8 @@
 #include <cmath>
 #include <cstddef>
 #include <random>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -324,6 +326,39 @@ TEST_CASE("CHILL+ retains the same four correlations on translated images",
       }
     }
   }
+}
+
+TEST_CASE("cutoff CHILL+ calls on two threads keep their own rows", "[chill][solid]") {
+  const std::array frames{iceIc(4), liquidBox(300, 91001)};
+  const auto classified = [](auto cloud) {
+    std::vector<std::pair<int, double>> seen;
+    if (chill::chillPlusPublishedCutoff(cloud, 3.5, 1)) {
+      for (const auto &p : cloud.pts) {
+        seen.emplace_back(static_cast<int>(p.iceType), 0.0);
+        for (const auto &bond : p.c_ij) {
+          seen.emplace_back(static_cast<int>(bond.classifier), bond.c_value);
+        }
+      }
+    }
+    return seen;
+  };
+  const std::array expected{classified(frames[0]), classified(frames[1])};
+  REQUIRE(expected[0].size() == 5 * frames[0].pts.size());
+  REQUIRE(expected[1].size() > frames[1].pts.size());
+  std::array<int, 2> changed{};
+  std::vector<std::thread> callers;
+  for (std::size_t k = 0; k < frames.size(); ++k) {
+    callers.emplace_back([&, k] {
+      for (int call = 0; call < 50; ++call) {
+        changed[k] += classified(frames[k]) == expected[k] ? 0 : 1;
+      }
+    });
+  }
+  for (auto &caller : callers) {
+    caller.join();
+  }
+  CHECK(changed[0] == 0);
+  CHECK(changed[1] == 0);
 }
 
 TEST_CASE("CHILL+ reads rows one at a time as it reads a list", "[chill][solid]") {

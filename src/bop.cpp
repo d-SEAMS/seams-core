@@ -44,7 +44,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
-#include <mutex>
 #include <numbers>
 #include <optional>
 #include <unordered_map>
@@ -1606,6 +1605,194 @@ chill::getIceType(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
   return;
 }
 
+namespace {
+
+using Frame = molSys::PointCloud<molSys::Point<double>, double>;
+
+// The rows of a cutoff list. In a block of 32 short rows, the last lanes
+// that it only partly fills cost little.
+struct ListedRows {
+  static constexpr int atoms = 32;
+  const std::vector<int> &offsets, &cols;
+
+  gen::CsrRows operator()(int begin) const { return {offsets.data() + begin, cols.data()}; }
+};
+
+// The same rows from the cells around one atom at a time, for a frame with
+// more pairs than the offsets of a list can count. An atom of another type
+// has no row.
+struct WalkedRows {
+  static constexpr int atoms = 1;
+  const Frame &cloud;
+  const seams::exact::CellWalk &walk;
+  int type;
+
+  gen::CsrRows operator()(int i) const {
+    thread_local std::vector<int> found;
+    thread_local int offsets[2] = {0, 0};
+    found.clear();
+    if (cloud.pts[static_cast<std::size_t>(i)].type == type) {
+      walk.row(i, found);
+    }
+    offsets[1] = seams::checkedCast<int>(found.size());
+    return {offsets, found.data()};
+  }
+};
+
+// Published CHILL+ on the rows of one frame: the four nearest sites of each
+// atom, their q_3m, the bonds and the labels. Each chunk holds step atoms.
+// Returns the cubic count.
+template <class Rows>
+int publishedChillPlus(Frame &yCloud, const Rows &rows, bool keepBonds, std::size_t step) {
+  const int n = yCloud.nop;
+  const gen::RowDisplacements displacements(yCloud);
+  const L3Arithmetic arithmetic;
+  const chill::BondClassifier rule = chill::chillPlusRule();
+  // Every bond needs both operands and both norms. Keep each atom's
+  // seven real components and its norm on the same cache line.
+  struct alignas(64) Order {
+    double q[kRealL3];
+    double norm;
+  };
+  struct Shell {
+    int chosen[4];
+    std::uint8_t kept;
+    bool four;
+    std::uint8_t staggered;
+    std::uint8_t eclipsed;
+  };
+  std::unique_ptr<Order[]> order(new Order[static_cast<std::size_t>(n)]);
+  std::unique_ptr<Shell[]> shells(new Shell[static_cast<std::size_t>(n)]);
+  // The bonds read every atom's q_3m and the labels read every atom's
+  // bonds, so the three loops are three stages of one team run.
+  std::atomic<int> cubic{0};
+  const auto atoms = static_cast<std::size_t>(n);
+  const std::size_t chunks = seams::team::chunksOf(atoms, step);
+  seams::team::run({chunks, chunks, chunks}, [&](std::size_t stage, std::size_t chunk, int) {
+    const int lo = static_cast<int>(chunk * step);
+    const int hi = static_cast<int>(std::min(atoms, (chunk + 1) * step));
+    if (stage == 0) {
+      thread_local std::vector<double> work;
+      for (int begin = lo; begin < hi; begin += Rows::atoms) {
+        const int end = std::min(hi, begin + Rows::atoms);
+        const gen::CsrRows listed = rows(begin);
+        const gen::DeltaBlock bonds = displacements(begin, end, listed, work);
+        for (int i = begin; i < end; ++i) {
+          NearestFour nearest;
+          const int *row = listed.offsets + (i - begin);
+          for (int k = row[0]; k < row[1]; ++k) {
+            const auto [dx, dy, dz, d2] = bonds[k];
+            if (d2 > 0.0) {
+              nearest.add({d2, listed.cols[k], dx, dy, dz});
+            }
+          }
+          const int keep = nearest.size();
+          const auto index = static_cast<std::size_t>(i);
+          auto &shell = shells[index];
+          shell.four = nearest.count == 4;
+          shell.kept = static_cast<std::uint8_t>(keep);
+          for (int s = 0; s < keep; ++s) shell.chosen[s] = nearest.sites[s].j;
+          order[index].norm = arithmetic.evaluate(nearest.sites, keep, order[index].q);
+        }
+      }
+    } else if (stage == 1) {
+      for (int i = lo; i < hi; ++i) {
+        const auto index = static_cast<std::size_t>(i);
+        auto &shell = shells[index];
+        const auto &center = order[index];
+        auto *bonds = keepBonds ? &yCloud.pts[static_cast<std::size_t>(i)].c_ij : nullptr;
+        if (bonds) bonds->resize(shell.kept);
+        int staggered = 0, eclipsed = 0;
+        const auto countBond = [&](int s, double numerator) {
+          const auto &other = order[static_cast<std::size_t>(shell.chosen[s])];
+          const double value = correlationOf(numerator, center.norm, other.norm);
+          const auto classifier = chill::classifyBond(value, rule);
+          staggered += classifier == molSys::bond_type::staggered;
+          eclipsed += classifier == molSys::bond_type::eclipsed;
+          if (bonds) (*bonds)[static_cast<std::size_t>(s)] = {classifier, value};
+        };
+        // Interleave four independent Dot2 chains in channel order. Each
+        // product uses the same weights and rounding as the single-bond path.
+        if (shell.kept == 4 && arithmetic.product == seams::product::Mode::Dot2) {
+          rgsafemath::Sum2 sums[4];
+          for (int k = 0; k < kRealL3; ++k) {
+            const double a = k == 0 ? center.q[k] : 2.0 * center.q[k];
+            for (int s = 0; s < 4; ++s) {
+              const auto j = static_cast<std::size_t>(shell.chosen[s]);
+              sums[s].add_prod(a, order[j].q[k]);
+            }
+          }
+          for (int s = 0; s < 4; ++s) countBond(s, sums[s].value());
+        } else {
+          for (int s = 0; s < shell.kept; ++s) {
+            const auto j = static_cast<std::size_t>(shell.chosen[s]);
+            countBond(s, arithmetic.dot(center.q, order[j].q));
+          }
+        }
+        shell.staggered = static_cast<std::uint8_t>(staggered);
+        shell.eclipsed = static_cast<std::uint8_t>(eclipsed);
+      }
+    } else {
+      // Bonds are complete before the neighbour test reads them. The published
+      // interfacial row looks at a neighbour's staggered count; labeling in
+      // the bond loop would see a neighbour that had not been written yet.
+      int found = 0;
+      for (int i = lo; i < hi; ++i) {
+        const auto &shell = shells[static_cast<std::size_t>(i)];
+        const PlusCounts counts{shell.staggered, shell.eclipsed};
+        const auto label = counts.label(shell.four, [&](int limit) {
+          for (int j : shell.chosen) {
+            if (shells[static_cast<std::size_t>(j)].staggered > limit) {
+              return true;
+            }
+          }
+          return false;
+        });
+        yCloud.pts[static_cast<std::size_t>(i)].iceType = label;
+        found += label == molSys::atom_state_type::cubic;
+      }
+      cubic.fetch_add(found, std::memory_order_relaxed);
+    }
+  });
+  return cubic.load(std::memory_order_relaxed);
+}
+
+// Published CHILL+ on the cutoff shell of one type. listed false reads the
+// rows from the cells even when a list can hold them. False, with the frame
+// as it was, when there is no such shell.
+bool cutoffChillPlus(Frame &yCloud, double cutoff, int typeI, bool listed = true) {
+  const int n = yCloud.nop;
+  const std::size_t edges = yCloud.box.size();
+  if (!(n > 0 && cutoff > 0.0 && (edges == 3 || edges >= 6) && gen::makeFracBox(yCloud).ok)) {
+    return false;
+  }
+  const seams::CallerOnly alone(seams::solo::chillCutoff({yCloud, {&typeI, 1}}));
+  const seams::PinSession placed;
+  seams::prepareCompute();
+  // A frame of one type needs no subset.
+  const bool uniform = std::all_of(yCloud.pts.begin(), yCloud.pts.end(),
+                                   [&](const auto &p) { return p.type == typeI; });
+  std::vector<int> subset;
+  for (int i = 0; !uniform && i < n; ++i) {
+    if (yCloud.pts[static_cast<std::size_t>(i)].type == typeI) {
+      subset.push_back(i);
+    }
+  }
+  const std::vector<int> *which = uniform ? nullptr : &subset;
+  const std::size_t step = seams::team::evenChunk(static_cast<std::size_t>(n), 256);
+  std::vector<int> offsets, cols;
+  if (listed && nneigh::orthoFullCsr(yCloud, which, cutoff, offsets, cols)) {
+    publishedChillPlus(yCloud, ListedRows{offsets, cols}, true, step);
+    return true;
+  }
+  if (edges >= 6) {
+    return false;
+  }
+  const seams::exact::CellWalk walk(yCloud, which, cutoff);
+  publishedChillPlus(yCloud, WalkedRows{yCloud, walk, typeI}, true, step);
+  return true;
+}
+
 // cmean^4 above this cut, with cmean < 0 and each correlation in [-1, 1],
 // forces every one of the four correlations to be <= -0.84395. That is
 // staggered under the published edge -0.8. The cut is 1e-6 above the
@@ -1613,257 +1800,7 @@ chill::getIceType(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
 // held-out seeds 91001, 92002 and 93003. A shell of four then labels cubic.
 constexpr double kSymbolicCubicCut = 0.8528497963226561 + 1e-6;
 
-bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
-               int typeI, bool certify = false, bool listed = true) {
-  const int n = yCloud.nop;
-  const double ox = yCloud.boxLow.size() > 0 ? yCloud.boxLow[0] : 0.0;
-  const double oy = yCloud.boxLow.size() > 1 ? yCloud.boxLow[1] : 0.0;
-  const double oz = yCloud.boxLow.size() > 2 ? yCloud.boxLow[2] : 0.0;
-  const bool tiltBox = yCloud.box.size() >= 6;
-  const gen::FracBox fracBox = gen::makeFracBox(yCloud);
-  const double Lx = tiltBox ? fracBox.lx : yCloud.box[0];
-  const double Ly = tiltBox ? fracBox.ly : yCloud.box[1];
-  const double Lz = tiltBox ? fracBox.lz : yCloud.box[2];
-  if (!(Lx > 0.0 && Ly > 0.0 && Lz > 0.0)) {
-    return false;
-  }
-  // This walk is OpenMP only. adoptThreads pauses the team so a Rayon
-  // search can have the cores, and that pause is what split the
-  // eight-thread samples into a fast group near 8 ms and a slow group
-  // near 12 ms.
-  const seams::CallerOnly alone(seams::solo::chillCutoff({yCloud, {&typeI, 1}}));
-  const seams::PinSession placed;
-  seams::prepareCompute();
-  // The scratch is shared with the OpenMP team. A second frame running
-  // in another worker waits, instead of writing that team's rows.
-  static std::mutex scratchMu;
-  std::lock_guard<std::mutex> scratchGuard(scratchMu);
-  struct Scratch {
-    std::vector<double> xyz;
-    std::vector<int> offsets, cols;
-    std::vector<int> nkeep, chosen;
-    std::vector<double> q, qn;
-    int n = -1;
-  };
-  static Scratch scratch;
-  if (scratch.n != n) {
-    scratch.xyz.resize(static_cast<std::size_t>(n) * 3);
-    scratch.nkeep.assign(static_cast<std::size_t>(n), 0);
-    scratch.chosen.assign(static_cast<std::size_t>(n) * 4, -1);
-    scratch.q.assign(static_cast<std::size_t>(n) * kRealL3, 0.0);
-    scratch.qn.assign(static_cast<std::size_t>(n), 0.0);
-    scratch.n = n;
-  }
-  bool uniform = true;
-  for (int i = 0; i < n; i++) {
-    const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
-    auto wrap = [](double v, double origin, double L) {
-      double t = (v - origin) / L;
-      t -= rgsafemath::floor_inline(t);
-      if (!(t < 1.0)) {
-        t = 0.0;
-      }
-      return t * L;
-    };
-    if (tiltBox) {
-      scratch.xyz[static_cast<std::size_t>(3 * i)] = p.x;
-      scratch.xyz[static_cast<std::size_t>(3 * i) + 1] = p.y;
-      scratch.xyz[static_cast<std::size_t>(3 * i) + 2] = p.z;
-    } else {
-      scratch.xyz[static_cast<std::size_t>(3 * i)] = wrap(p.x, ox, Lx);
-      scratch.xyz[static_cast<std::size_t>(3 * i) + 1] = wrap(p.y, oy, Ly);
-      scratch.xyz[static_cast<std::size_t>(3 * i) + 2] = wrap(p.z, oz, Lz);
-    }
-    if (p.type != typeI) {
-      uniform = false;
-    }
-    if (!certify) {
-      yCloud.pts[static_cast<std::size_t>(i)].c_ij.clear();
-    }
-  }
-  if (certify && !uniform) {
-    return false;
-  }
-#ifdef SEAMS_HAS_OPENMP
-  // Caps the team and, when that is narrower than the process, binds
-  // those workers to that many cores of the allowed set.
-  [[maybe_unused]] const seams::TeamWidth teamWidth(n);
-#endif
-  std::vector<int> subset;
-  const std::vector<int> *which = nullptr;
-  if (!uniform) {
-    subset.reserve(static_cast<std::size_t>(n));
-    for (int i = 0; i < n; i++) {
-      if (yCloud.pts[static_cast<std::size_t>(i)].type == typeI) {
-        subset.push_back(i);
-      }
-    }
-    which = &subset;
-  }
-  const bool timing = std::getenv("SEAMS_CHILL_TIME") != nullptr;
-  const auto tCsr0 = std::chrono::steady_clock::now();
-  const bool csrOk =
-      listed && nneigh::orthoFullCsr(yCloud, which, cutoff, scratch.offsets, scratch.cols);
-  const auto tCsr1 = std::chrono::steady_clock::now();
-  if (tiltBox && !csrOk) {
-    return false;
-  }
-  // A frame with more pairs than the offsets of a list can count is read one
-  // row at a time.
-  std::optional<seams::exact::CellWalk> walk;
-  if (!csrOk) {
-    walk.emplace(yCloud, which, cutoff);
-  }
-  const double hx = 0.5 * Lx;
-  const double hy = 0.5 * Ly;
-  const double hz = 0.5 * Lz;
-  const L3Arithmetic arithmetic;
-  const chill::BondClassifier rule = chill::chillPlusRule();
-  const auto tWalk = std::chrono::steady_clock::now();
-  seams::RegionErrors errors;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (n >= 256)
-#endif
-  for (int i = 0; i < n; i++) {
-    errors.run([&] {
-      NearestFour nearest;
-      const double xi = scratch.xyz[static_cast<std::size_t>(3 * i)];
-      const double yi = scratch.xyz[static_cast<std::size_t>(3 * i) + 1];
-      const double zi = scratch.xyz[static_cast<std::size_t>(3 * i) + 2];
-      const bool live = uniform || yCloud.pts[static_cast<std::size_t>(i)].type == typeI;
-      if (live) {
-        const int *row = nullptr;
-        int count = 0;
-        if (walk) {
-          thread_local std::vector<int> found;
-          walk->row(i, found);
-          row = found.data();
-          count = static_cast<int>(found.size());
-        } else {
-          const int a = scratch.offsets[static_cast<std::size_t>(i)];
-          row = scratch.cols.data() + a;
-          count = scratch.offsets[static_cast<std::size_t>(i) + 1] - a;
-        }
-        for (int p = 0; p < count; p++) {
-          const int j = row[p];
-          if (j == i) {
-            continue;
-          }
-          double rx, ry, rz;
-          if (tiltBox) {
-            const auto image = gen::exactDelta(
-                fracBox, xi, yi, zi, scratch.xyz[static_cast<std::size_t>(3 * j)],
-                scratch.xyz[static_cast<std::size_t>(3 * j) + 1],
-                scratch.xyz[static_cast<std::size_t>(3 * j) + 2]);
-            rx = image[0];
-            ry = image[1];
-            rz = image[2];
-          } else {
-            rx = xi - scratch.xyz[static_cast<std::size_t>(3 * j)];
-            ry = yi - scratch.xyz[static_cast<std::size_t>(3 * j) + 1];
-            rz = zi - scratch.xyz[static_cast<std::size_t>(3 * j) + 2];
-            if (rx > hx) rx -= Lx; else if (rx < -hx) rx += Lx;
-            if (ry > hy) ry -= Ly; else if (ry < -hy) ry += Ly;
-            if (rz > hz) rz -= Lz; else if (rz < -hz) rz += Lz;
-          }
-          const double d2 = seams::vec3::squared(rx, ry, rz);
-          if (!(d2 > 0.0)) {
-            continue;
-          }
-          nearest.add({d2, j, rx, ry, rz});
-        }
-      }
-      const int keep = nearest.size();
-      // Labels only ask whether the shell has four atoms, so a crowd counts as
-      // 255 and fits beside keep.
-      scratch.nkeep[static_cast<std::size_t>(i)] = keep + (std::min(nearest.count, 255) << 8);
-      for (int s = 0; s < keep; s++) {
-        scratch.chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] = nearest.sites[s].j;
-      }
-      double *dst = scratch.q.data() + static_cast<std::size_t>(i) * kRealL3;
-      scratch.qn[static_cast<std::size_t>(i)] = arithmetic.evaluate(nearest.sites, keep, dst);
-    });
-  }
-  errors.rethrow();
-  const auto tYlm = std::chrono::steady_clock::now();
-  std::vector<std::vector<molSys::Result>> saved;
-  if (certify) {
-    saved.resize(static_cast<std::size_t>(n));
-  }
-  std::vector<int> shellCount(static_cast<std::size_t>(n));
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (n >= 256)
-#endif
-  for (int i = 0; i < n; i++) {
-    errors.run([&] {
-      const int packed = scratch.nkeep[static_cast<std::size_t>(i)];
-      const int keep = packed & 255;
-      const int shell = packed >> 8;
-      shellCount[static_cast<std::size_t>(i)] = shell;
-      scratch.nkeep[static_cast<std::size_t>(i)] = keep;
-      auto &bonds = certify ? saved[static_cast<std::size_t>(i)]
-                            : yCloud.pts[static_cast<std::size_t>(i)].c_ij;
-      bonds.clear();
-      bonds.reserve(static_cast<std::size_t>(keep));
-      const double *qi = scratch.q.data() + static_cast<std::size_t>(i) * kRealL3;
-      const double ni = scratch.qn[static_cast<std::size_t>(i)];
-      for (int s = 0; s < keep; s++) {
-        const int j =
-            scratch.chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)];
-        const double *qj = scratch.q.data() + static_cast<std::size_t>(j) * kRealL3;
-        const double dot = arithmetic.dot(qi, qj);
-        molSys::Result bond;
-        bond.c_value = correlationOf(dot, ni, scratch.qn[static_cast<std::size_t>(j)]);
-        bond.classifier = chill::classifyBond(bond.c_value, rule);
-        bonds.push_back(bond);
-      }
-    });
-  }
-  errors.rethrow();
-  if (certify) {
-    for (int i = 0; i < n; i++) {
-      const int keep = scratch.nkeep[static_cast<std::size_t>(i)];
-      const int shell = shellCount[static_cast<std::size_t>(i)];
-      const auto &row = saved[static_cast<std::size_t>(i)];
-      if (keep != 4 || shell != 4 || row.size() != 4) {
-        return false;
-      }
-      double sum = 0.0;
-      for (const auto &bond : row) {
-        sum += bond.c_value;
-      }
-      const double cmean = 0.25 * sum;
-      const double score = (cmean * cmean) * (cmean * cmean);
-      if (!(cmean < 0.0 && score > kSymbolicCubicCut)) {
-        return false;
-      }
-    }
-    for (int i = 0; i < n; i++) {
-      auto &point = yCloud.pts[static_cast<std::size_t>(i)];
-      point.c_ij = std::move(saved[static_cast<std::size_t>(i)]);
-      point.iceType = molSys::atom_state_type::cubic;
-    }
-    return true;
-  }
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (n >= 256)
-#endif
-  for (int i = 0; i < n; i++) {
-    const auto index = static_cast<std::size_t>(i);
-    yCloud.pts[index].iceType =
-        publishedLabel(yCloud, index, shellCount[index], scratch.nkeep[index], scratch.chosen.data());
-  }
-  if (timing) {
-    const auto tEnd = std::chrono::steady_clock::now();
-    const auto ms = [](auto a, auto b) {
-      return std::chrono::duration<double, std::milli>(b - a).count();
-    };
-    std::cerr << "chill-stages csr_ms=" << ms(tCsr0, tCsr1)
-              << " walk_ylm_ms=" << ms(tWalk, tYlm)
-              << " label_ms=" << ms(tYlm, tEnd) << "\n";
-  }
-  return true;
-}
+} // namespace
 
 bool chill::q4q6ChillPlus(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
@@ -2040,27 +1977,41 @@ bool chill::q4q6ChillPlus(
 bool chill::chillPlusSymbolicPrefilter(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
     int typeI) {
-  if (!(yCloud.nop > 0 && cutoff > 0.0 && yCloud.box.size() == 3)) {
+  const auto &atoms = yCloud.pts;
+  if (yCloud.box.size() != 3 || std::any_of(atoms.begin(), atoms.end(), [&](const auto &p) {
+        return p.type != typeI;
+      })) {
     return false;
   }
-  return orthoChill(yCloud, cutoff, typeI, true);
+  auto before = yCloud.pts;
+  if (!cutoffChillPlus(yCloud, cutoff, typeI)) {
+    return false;
+  }
+  // A cubic atom has a shell of four. The cut is stricter than its label.
+  const bool certified = std::all_of(atoms.begin(), atoms.end(), [](const auto &p) {
+    double sum = 0.0;
+    for (const auto &bond : p.c_ij) {
+      sum += bond.c_value;
+    }
+    const double cmean = 0.25 * sum;
+    const double square = cmean * cmean;
+    return p.iceType == molSys::atom_state_type::cubic && cmean < 0.0 &&
+           square * square > kSymbolicCubicCut;
+  });
+  if (!certified) {
+    yCloud.pts = std::move(before);
+  }
+  return certified;
 }
 
 bool chill::chillPlusPublishedCutoff(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
     int typeI) {
-  const std::size_t boxSize = yCloud.box.size();
-  if (!(yCloud.nop > 0 && cutoff > 0.0 && (boxSize == 3 || boxSize >= 6))) {
-    return false;
-  }
-  return orthoChill(yCloud, cutoff, typeI);
+  return cutoffChillPlus(yCloud, cutoff, typeI);
 }
 
 bool chill::chillPlusRowByRow(seams::exact::Cloud &yCloud, double cutoff, int typeI) {
-  if (!(yCloud.nop > 0 && cutoff > 0.0 && yCloud.box.size() == 3)) {
-    return false;
-  }
-  return orthoChill(yCloud, cutoff, typeI, false, false);
+  return yCloud.box.size() == 3 && cutoffChillPlus(yCloud, cutoff, typeI, false);
 }
 
 /**
@@ -2085,119 +2036,9 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
   if (n <= 0 || static_cast<int>(offsets.size()) < n + 1) {
     return 0;
   }
-  const BondDisplacement displacement(yCloud);
-  const L3Arithmetic arithmetic;
-  const chill::BondClassifier rule = chill::chillPlusRule();
-  // Every bond needs both operands and both norms. Keep each atom's
-  // seven real components and its norm on the same cache line.
-  struct alignas(64) Order {
-    double q[kRealL3];
-    double norm;
-  };
-  struct Shell {
-    int chosen[4];
-    std::uint8_t kept;
-    bool four;
-    std::uint8_t staggered;
-    std::uint8_t eclipsed;
-  };
-  std::unique_ptr<Order[]> order(new Order[static_cast<std::size_t>(n)]);
-  std::unique_ptr<Shell[]> shells(new Shell[static_cast<std::size_t>(n)]);
-  // The bonds read every atom's q_3m and the labels read every atom's
-  // bonds, so the three loops are three stages of one team run.
-  std::atomic<int> cubic{0};
-  constexpr int grain = 2048;
-  const std::size_t chunks = seams::team::chunksOf(static_cast<std::size_t>(n), grain);
-  seams::team::run({chunks, chunks, chunks}, [&](std::size_t stage, std::size_t chunk, int) {
-    const int lo = static_cast<int>(chunk) * grain;
-    const int hi = std::min(n, lo + grain);
-    if (stage == 0) {
-      for (int i = lo; i < hi; ++i) {
-        NearestFour nearest;
-        const auto &pi = yCloud.pts[static_cast<std::size_t>(i)];
-        const int a = offsets[static_cast<std::size_t>(i)];
-        const int b = offsets[static_cast<std::size_t>(i) + 1];
-        for (int k = a; k < b; ++k) {
-          const int j = cols[static_cast<std::size_t>(k)];
-          if (j < 0 || j >= n || j == i) {
-            continue;
-          }
-          const auto &pj = yCloud.pts[static_cast<std::size_t>(j)];
-          const auto dr = displacement(pi, pj);
-          const double d2 = seams::vec3::squared(dr);
-          if (!(d2 > 0.0)) {
-            continue;
-          }
-          nearest.add({d2, j, dr[0], dr[1], dr[2]});
-        }
-        const int keep = nearest.size();
-        const auto index = static_cast<std::size_t>(i);
-        auto &shell = shells[index];
-        shell.four = nearest.count == 4;
-        shell.kept = static_cast<std::uint8_t>(keep);
-        for (int s = 0; s < keep; ++s) shell.chosen[s] = nearest.sites[s].j;
-        order[index].norm = arithmetic.evaluate(nearest.sites, keep, order[index].q);
-      }
-    } else if (stage == 1) {
-      for (int i = lo; i < hi; ++i) {
-        const auto index = static_cast<std::size_t>(i);
-        auto &shell = shells[index];
-        const auto &center = order[index];
-        auto *bonds = keepBonds ? &yCloud.pts[static_cast<std::size_t>(i)].c_ij : nullptr;
-        if (bonds) bonds->resize(shell.kept);
-        int staggered = 0, eclipsed = 0;
-        const auto countBond = [&](int s, double numerator) {
-          const auto &other = order[static_cast<std::size_t>(shell.chosen[s])];
-          const double value = correlationOf(numerator, center.norm, other.norm);
-          const auto classifier = chill::classifyBond(value, rule);
-          staggered += classifier == molSys::bond_type::staggered;
-          eclipsed += classifier == molSys::bond_type::eclipsed;
-          if (bonds) (*bonds)[static_cast<std::size_t>(s)] = {classifier, value};
-        };
-        // Interleave four independent Dot2 chains in channel order. Each
-        // product uses the same weights and rounding as the single-bond path.
-        if (shell.kept == 4 && arithmetic.product == seams::product::Mode::Dot2) {
-          rgsafemath::Sum2 sums[4];
-          for (int k = 0; k < kRealL3; ++k) {
-            const double a = k == 0 ? center.q[k] : 2.0 * center.q[k];
-            for (int s = 0; s < 4; ++s) {
-              const auto j = static_cast<std::size_t>(shell.chosen[s]);
-              sums[s].add_prod(a, order[j].q[k]);
-            }
-          }
-          for (int s = 0; s < 4; ++s) countBond(s, sums[s].value());
-        } else {
-          for (int s = 0; s < shell.kept; ++s) {
-            const auto j = static_cast<std::size_t>(shell.chosen[s]);
-            countBond(s, arithmetic.dot(center.q, order[j].q));
-          }
-        }
-        shell.staggered = static_cast<std::uint8_t>(staggered);
-        shell.eclipsed = static_cast<std::uint8_t>(eclipsed);
-      }
-    } else {
-      // Bonds are complete before the neighbour test reads them. The published
-      // interfacial row looks at a neighbour's staggered count; labeling in
-      // the bond loop would see a neighbour that had not been written yet.
-      int found = 0;
-      for (int i = lo; i < hi; ++i) {
-        const auto &shell = shells[static_cast<std::size_t>(i)];
-        const PlusCounts counts{shell.staggered, shell.eclipsed};
-        const auto label = counts.label(shell.four, [&](int limit) {
-          for (int j : shell.chosen) {
-            if (shells[static_cast<std::size_t>(j)].staggered > limit) {
-              return true;
-            }
-          }
-          return false;
-        });
-        yCloud.pts[static_cast<std::size_t>(i)].iceType = label;
-        found += label == molSys::atom_state_type::cubic;
-      }
-      cubic.fetch_add(found, std::memory_order_relaxed);
-    }
-  });
-  return cubic.load(std::memory_order_relaxed);
+  // This call places no team. In chunks of 2048 atoms a small frame stays on
+  // the calling thread, where no stage waits for a worker whose core is busy.
+  return publishedChillPlus(yCloud, ListedRows{offsets, cols}, keepBonds, 2048);
 }
 
 int chill::chillPlusOvitoFromCsr(molSys::PointCloud<molSys::Point<double>, double> &yCloud,

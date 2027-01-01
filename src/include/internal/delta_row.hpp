@@ -147,26 +147,34 @@ struct DeltaBlock {
   }
 };
 
-class CsrDisplacements {
+// The rows of consecutive atoms. offsets[0] opens the row of the first.
+struct CsrRows {
+  const int *offsets, *cols;
+};
+
+// Directed bonds of a few atoms at a time, from the original coordinates.
+// The rows can belong to a list or be read from the cells for this block.
+class RowDisplacements {
   using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
 
 public:
-  CsrDisplacements(const Cloud &cloud, const std::vector<int> &offsets,
-                   const std::vector<int> &cols)
-      : cloud_(cloud), offsets_(offsets), cols_(cols), wraps_(cloud) {}
+  explicit RowDisplacements(const Cloud &cloud) : cloud_(cloud), wraps_(cloud) {}
 
   // Gather short rows together to fill the lanes. The block borrows
-  // work until the caller requests the next group of atoms.
-  DeltaBlock block(int begin, int end, std::vector<double> &work) const {
-    const int first = offsets_[static_cast<std::size_t>(begin)];
-    const auto count = static_cast<std::size_t>(offsets_[static_cast<std::size_t>(end)] - first);
+  // work until the caller requests the next group of atoms. A column that
+  // names no atom gives a bond of length zero, which no kernel counts.
+  DeltaBlock operator()(int begin, int end, CsrRows rows, std::vector<double> &work) const {
+    const int first = rows.offsets[0];
+    const auto count = static_cast<std::size_t>(rows.offsets[end - begin] - first);
     const auto d = deltaWork(work, count);
     for (int i = begin; i < end; ++i) {
-      const auto at = static_cast<std::size_t>(i);
-      const auto &p = cloud_.pts[at];
-      for (int k = offsets_[at]; k < offsets_[at + 1]; ++k) {
-        const int j = cols_[static_cast<std::size_t>(k)];
-        d.edge(static_cast<std::size_t>(k - first), cloud_.pts[static_cast<std::size_t>(j)], p);
+      const auto &p = cloud_.pts[static_cast<std::size_t>(i)];
+      const int *row = rows.offsets + (i - begin);
+      for (int k = row[0]; k < row[1]; ++k) {
+        const int j = rows.cols[k];
+        const bool listed = j >= 0 && j < cloud_.nop;
+        d.edge(static_cast<std::size_t>(k - first),
+               listed ? cloud_.pts[static_cast<std::size_t>(j)] : p, p);
       }
     }
     d.wrap(wraps_, count);
@@ -175,8 +183,25 @@ public:
 
 private:
   const Cloud &cloud_;
-  const std::vector<int> &offsets_, &cols_;
   DeltaRow wraps_;
+};
+
+// The same blocks for a list that covers the whole frame.
+class CsrDisplacements {
+  using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
+
+public:
+  CsrDisplacements(const Cloud &cloud, const std::vector<int> &offsets,
+                   const std::vector<int> &cols)
+      : bonds_(cloud), offsets_(offsets), cols_(cols) {}
+
+  DeltaBlock block(int begin, int end, std::vector<double> &work) const {
+    return bonds_(begin, end, {offsets_.data() + begin, cols_.data()}, work);
+  }
+
+private:
+  RowDisplacements bonds_;
+  const std::vector<int> &offsets_, &cols_;
 };
 
 } // namespace gen
