@@ -61,6 +61,13 @@ The 1.x executable was ~yodaStruct~. This repository builds ~seams~. Lua loads
 
 * Arithmetic and structure
 
+The [[https://scimap.rgoswami.me/#stack=seams-core,linkcell,minimage,readcon-core,readcon-db,rgdesc,rgsafemath][SciMap dependency map]]
+shows which calculations the engine shares with other projects.
+For a Steinhardt order, linkcell finds the neighbours and rgsafemath
+wraps the bonds and sums the products. The engine chooses the species,
+the cutoff and whether to average the harmonic coefficients over
+neighbours before taking the norm.
+
 The usual cutoff search asks linkcell for candidate pairs. The
 engine keeps a pair when the squared distance minus the squared
 cutoff is negative. A pair exactly on the cutoff stays out. When
@@ -82,6 +89,9 @@ choose the lattice translation. It subtracts that translation from
 the original Cartesian difference. A short bond therefore keeps
 its precision when the frame moves far from the cell origin.
 Only the occupied part of each column enters the calculation.
+For a cutoff graph, several short rows can fill one vector. Each
+displacement keeps its position in the neighbour list, including when
+q4, q6 and CHILL+ read the same rows.
 
 With ~SEAMS_PRODUCT=repro~, the matrix product uses the exact
 rgsafemath kernel. Each entry rounds once, with the same error bound
@@ -100,6 +110,13 @@ rgsafemath takes the three by three covariance matrix. The same
 library solves the minimum-cost assignment in the iterative
 ~kabsch~ matcher. The crystal and hydrate cage matchers share a
 search for a pairing that preserves the bonds in the template.
+
+The front reports share the two percentile ranks of a bootstrap
+interval. Each report keeps its own sequence of sampled indices.
+For a velocity on a symmetric time grid, the two measurements equally
+far from the middle enter the covariance as a difference. The unknown
+mean position cancels. A large clock origin therefore need not absorb
+the half tick between the two central frames.
 
 The optional rgdesc library evaluates SOAP spectra and their
 Jacobians through ~libseams~. Its whole-frame analyses also provide

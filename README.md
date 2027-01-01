@@ -15,6 +15,8 @@ repositories, released in the same minor series.
 [![pydseamslib](https://img.shields.io/pypi/v/pydseamslib?label=pydseamslib)](https://pypi.org/project/pydseamslib/)
 [![docs](https://img.shields.io/badge/docs-docs.dseams.info-0c5c56)](https://docs.dseams.info)
 [![DOI](https://img.shields.io/badge/DOI-10.1021%2Facs.jcim.0c00031-blue)](https://doi.org/10.1021/acs.jcim.0c00031)
+[![Uses rgsafemath (SciMap)](https://scimap.rgoswami.me/badges/uses-rgsafemath.svg)](https://scimap.rgoswami.me/#repo=rgsafemath)
+[![Uses linkcell (SciMap)](https://scimap.rgoswami.me/badges/uses-linkcell.svg)](https://scimap.rgoswami.me/#repo=linkcell)
 
 Manual: [docs.dseams.info](https://docs.dseams.info).
 Project site: [dseams.info](https://dseams.info).
@@ -335,11 +337,16 @@ The following tools are used in this project:
 
 ## Third Party Libraries
 
+[SciMap shows how the engine and its dependencies fit together](https://scimap.rgoswami.me/#stack=seams-core,linkcell,minimage,readcon-core,readcon-db,rgdesc,rgsafemath).
+For example, linkcell builds the neighbour list and rgsafemath resolves
+distances too close to a cutoff for a rounded comparison. The engine
+decides which bonds count towards each ice label.
+
 Every build uses:
 
 - [Eigen](https://gitlab.com/libeigen/eigen) for matrices and eigensolvers
 - [LinkCell](https://linkcell.dseams.info) for neighbour lists
-- [rgsafemath](https://github.com/OmniPotentRPC/rgsafemath) for compensated and reproducible arithmetic
+- [rgsafemath](https://github.com/OmniPotentRPC/rgsafemath) for periodic geometry, exact and compensated arithmetic, rotations and assignment
 - [Argum](https://github.com/gershnik/argum) for the `seams` CLI (same parser as eonclient; colors, `NO_COLOR`)
 
 `meson_options.txt` switches these on and off:
@@ -347,6 +354,7 @@ Every build uses:
 - [Chemfiles](https://github.com/chemfiles/chemfiles) for PDB, GRO, DCD, XTC and other trajectories
 - [readcon-core](https://github.com/lode-org/readcon-core) and [readcon-db](https://github.com/lode-org/readcon-db) for CON files
 - [minimage](https://github.com/lode-org/minimage) for minimum images in a triclinic cell
+- [rgdesc](https://github.com/OmniPotentRPC/rgdesc) for SOAP spectra and their coordinate derivatives
 - [gpulite](https://github.com/rubber-duck-debug/gpu-lite) for CUDA at run time
 - [spglib](https://github.com/spglib/spglib), [nauty](https://pallini.di.uniroma1.it/), [IRA](https://github.com/mammasmias/IterativeRotationsAssignments) and [sphericart](https://github.com/lab-cosmo/sphericart) for symmetry and harmonics
 - [backward-cpp](https://github.com/bombela/backward-cpp) for better stacktraces without `gdb`
