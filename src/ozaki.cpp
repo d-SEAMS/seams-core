@@ -450,65 +450,71 @@ RealDot dotRepro(const double *x, const double *y, int n) {
   return reproComponent(x, y, n);
 }
 
+// Below this magnitude the error of an individual product can be
+// smaller than the subnormal spacing.
+constexpr double kTinyProduct = 0x1p-969;
+
+struct Dot2Magnitude {
+  double total = 0.0;
+  int tiny = 0;
+
+  void observe(double x, double y, double product) {
+    const double magnitude = std::fabs(product);
+    total += magnitude;
+    if (magnitude < kTinyProduct && x != 0.0 && y != 0.0) {
+      ++tiny;
+    }
+  }
+
+  void add(rgsafemath::Sum2 &sum, double x, double y) {
+    const auto product = rgsafemath::two_prod_fma_inline(x, y);
+    sum.merge(rgsafemath::Sum2(product.hi, product.lo));
+    observe(x, y, product.hi);
+  }
+
+  bool needsExact(double value) const {
+    return !std::isfinite(total) || !std::isfinite(value) ||
+           (tiny && std::fabs(value) < kTinyProduct);
+  }
+};
+
+// A value-only call has no absolute sum. Inspect the factors only for
+// tiny answers, where a product rounded to zero can change the result.
+double checkedDot2(double value, const double *x, const double *y, int n) {
+  if (!std::isfinite(value)) {
+    return dotRepro(x, y, n).value;
+  }
+  if (std::fabs(value) < kTinyProduct) {
+    for (int i = 0; i < n; ++i) {
+      if (x[i] != 0.0 && y[i] != 0.0 && std::fabs(x[i] * y[i]) < kTinyProduct) {
+        return dotRepro(x, y, n).value;
+      }
+    }
+  }
+  return value;
+}
+
 RealDot dotPairwiseProducts(const double *x, const double *y, int n) {
   citeRgsafemath(seams::cite::CiteKey::OgitaRumpOishi2005);
-  constexpr auto backend = "rgsafemath-dot2";
-  const bool streaming = n <= 32;
-  if (n <= 0) {
-    return RealDot{0.0, 0.0, true, 0, backend};
-  }
-  double absSum = 0.0;
-  int underflows = 0;
-  bool exact = true;
-  double val = 0.0;
-  if (streaming) {
-    double sum = 0.0;
-    double comp = 0.0;
-    for (int i = 0; i < n; i++) {
-      const double xi = x[i];
-      const double yi = y[i];
-      const auto [hi, lo] = rgsafemath::two_prod_fma_inline(xi, yi);
-      const auto [s, es] = rgsafemath::two_sum_inline(sum, hi);
-      sum = s;
-      comp += es + lo;
-      const double ah = std::fabs(hi);
-      absSum += ah;
-      if (!finitePair(xi, yi) || !std::isfinite(hi) || !std::isfinite(lo)) {
-        exact = false;
-      } else if (xi != 0.0 && yi != 0.0 && ah < 0x1p-969) {
-        ++underflows;
-        if (hi == 0.0 && lo == 0.0) {
-          exact = false;
-        }
-      }
+  Dot2Magnitude magnitude;
+  double value;
+  if (n <= 32) {
+    rgsafemath::Sum2 sum;
+    for (int i = 0; i < n; ++i) {
+      magnitude.add(sum, x[i], y[i]);
     }
-    val = sum + comp;
+    value = sum.value();
   } else {
-    val = rgsafemath_dot2(x, y, static_cast<std::size_t>(n));
-    for (int i = 0; i < n; i++) {
-      const double xi = x[i];
-      const double yi = y[i];
-      const double hi = xi * yi;
-      const double ah = std::fabs(hi);
-      absSum += ah;
-      if (!finitePair(xi, yi) || !std::isfinite(hi)) {
-        exact = false;
-      } else if (xi != 0.0 && yi != 0.0 && ah < 0x1p-969) {
-        ++underflows;
-        if (hi == 0.0) {
-          exact = false;
-        }
-      }
+    value = rgsafemath_dot2(x, y, static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) {
+      magnitude.observe(x[i], y[i], x[i] * y[i]);
     }
   }
-  RealDot out;
-  out.value = val;
-  out.certified = exact && std::isfinite(val) && std::isfinite(absSum);
-  out.bound = out.certified ? Dot2Bound(n)(val, absSum, underflows)
-                            : std::numeric_limits<double>::infinity();
-  out.work = 2 * n;
-  out.backend = backend;
-  return out;
+  if (magnitude.needsExact(value)) {
+    return dotRepro(x, y, n);
+  }
+  const double bound = Dot2Bound(n)(value, magnitude.total, magnitude.tiny);
+  return {value, bound, true, 2 * n, "rgsafemath-dot2"};
 }
 
 // Short harmonic rows usually need three or four slices. Keep the integer
@@ -1229,9 +1235,9 @@ double realDotValue(const double *x, const double *y, int n, Mode m) {
       for (int i = 0; i < n; i++) {
         acc.add_prod(x[i], y[i]);
       }
-      return acc.value();
+      return checkedDot2(acc.value(), x, y, n);
     }
-    return rgsafemath_dot2(x, y, static_cast<std::size_t>(n));
+    return checkedDot2(rgsafemath_dot2(x, y, static_cast<std::size_t>(n)), x, y, n);
   }
   case Mode::OzakiII:
     return dotOzakiII(x, y, n).value;
@@ -1289,83 +1295,59 @@ ComplexDot contractComplex(const std::complex<double> *a, const std::complex<dou
   if (n > std::numeric_limits<int>::max() / 2) {
     throw std::length_error("too many components in the Hermitian product");
   }
-  if (mode == Mode::Dot2) {
-    citeRgsafemath(seams::cite::CiteKey::OgitaRumpOishi2005);
-    rgsafemath::Sum2 re;
-    if constexpr (realOnly) {
-      for (int i = 0; i < n; ++i) {
-        re.add_prod(a[i].real(), b[i].real());
-        re.add_prod(a[i].imag(), b[i].imag());
-      }
-      out.re = re.value();
-      return out;
-    }
-    rgsafemath::Sum2 im;
-    rgsafemath::Sum2 nA;
-    rgsafemath::Sum2 nB;
-    double absRe = 0.0;
-    double absIm = 0.0;
-    double absNA = 0.0;
-    double absNB = 0.0;
-    int uRe = 0;
-    int uIm = 0;
-    int uA = 0;
-    int uB = 0;
-    bool exact = true;
-    auto take = [&](rgsafemath::Sum2 &acc, double &absSum, int &under, double px, double py) {
-      const auto prod = rgsafemath::two_prod_fma_inline(px, py);
-      acc.merge(rgsafemath::Sum2(prod.hi, prod.lo));
-      const double ah = std::fabs(prod.hi);
-      absSum += ah;
-      if (!finitePair(px, py) || !std::isfinite(prod.hi)) {
-        exact = false;
-      } else if (px != 0.0 && py != 0.0 && ah < 0x1p-969) {
-        ++under;
-        if (prod.hi == 0.0 && prod.lo == 0.0) {
-          exact = false;
-        }
-      }
-    };
-    for (int i = 0; i < n; i++) {
-      const double ar = a[i].real();
-      const double ai = a[i].imag();
-      const double br = b[i].real();
-      const double bi = b[i].imag();
-      take(re, absRe, uRe, ar, br);
-      take(re, absRe, uRe, ai, bi);
-      if constexpr (needImaginary) {
-        take(im, absIm, uIm, ai, br);
-        take(im, absIm, uIm, -ar, bi);
-      }
-      take(nA, absNA, uA, ar, ar);
-      take(nA, absNA, uA, ai, ai);
-      take(nB, absNB, uB, br, br);
-      take(nB, absNB, uB, bi, bi);
-    }
-    const Dot2Bound dot2Bound(2 * n);
-    bool cert = true;
-    auto finish = [&](const rgsafemath::Sum2 &acc, double absSum, int under, double &value,
-                      double &bound) {
-      value = acc.value();
-      const bool ok = exact && std::isfinite(value) && std::isfinite(absSum);
-      bound = ok ? dot2Bound(value, absSum, under) : std::numeric_limits<double>::infinity();
-      return ok;
-    };
-    cert = finish(re, absRe, uRe, out.re, out.boundRe) && cert;
-    if constexpr (needImaginary) {
-      cert = finish(im, absIm, uIm, out.im, out.boundIm) && cert;
-    }
-    cert = finish(nA, absNA, uA, out.normA, out.boundNormA) && cert;
-    cert = finish(nB, absNB, uB, out.normB, out.boundNormB) && cert;
-    out.certified = cert;
-    out.backend = "rgsafemath-dot2";
-    return out;
-  }
   // Complex arrays store alternating real and imaginary components.
   // One real dot spans both parts, including their cancellation.
   const auto *left = reinterpret_cast<const double *>(a);
   const auto *right = reinterpret_cast<const double *>(b);
   const int terms = 2 * n;
+  if (mode == Mode::Dot2) {
+    citeRgsafemath(seams::cite::CiteKey::OgitaRumpOishi2005);
+    rgsafemath::Sum2 re;
+    if constexpr (realOnly) {
+      for (int i = 0; i < terms; ++i) {
+        re.add_prod(left[i], right[i]);
+      }
+      out.re = checkedDot2(re.value(), left, right, terms);
+      return out;
+    }
+    rgsafemath::Sum2 im, nA, nB;
+    Dot2Magnitude absRe, absIm, absNA, absNB;
+    for (int i = 0; i < n; ++i) {
+      const double ar = a[i].real();
+      const double ai = a[i].imag();
+      const double br = b[i].real();
+      const double bi = b[i].imag();
+      absRe.add(re, ar, br);
+      absRe.add(re, ai, bi);
+      if constexpr (needImaginary) {
+        absIm.add(im, ai, br);
+        absIm.add(im, -ar, bi);
+      }
+      absNA.add(nA, ar, ar);
+      absNA.add(nA, ai, ai);
+      absNB.add(nB, br, br);
+      absNB.add(nB, bi, bi);
+    }
+    out.re = re.value();
+    out.im = im.value();
+    out.normA = nA.value();
+    out.normB = nB.value();
+    if (absRe.needsExact(out.re) || (needImaginary && absIm.needsExact(out.im)) ||
+        absNA.needsExact(out.normA) || absNB.needsExact(out.normB)) {
+      prepareRepro();
+      return components<needImaginary>(left, right, terms, reproComponent);
+    }
+    const Dot2Bound bound(terms);
+    out.boundRe = bound(out.re, absRe.total, absRe.tiny);
+    if constexpr (needImaginary) {
+      out.boundIm = bound(out.im, absIm.total, absIm.tiny);
+    }
+    out.boundNormA = bound(out.normA, absNA.total, absNA.tiny);
+    out.boundNormB = bound(out.normB, absNB.total, absNB.tiny);
+    out.certified = true;
+    out.backend = "rgsafemath-dot2";
+    return out;
+  }
   if (mode == Mode::Fp64) {
     if constexpr (realOnly) {
       out.re = rgsafemath::dot_plain(left, right, 2 * static_cast<std::size_t>(n));

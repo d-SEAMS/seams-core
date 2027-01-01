@@ -78,6 +78,12 @@ rgsafemath kernel. Each entry rounds once, with the same error bound
 as a single reproducible dot product. The Ozaki-II and reproducible
 kernels share the packing of padded rows.
 
+The compensated dot product checks its range before issuing an
+error bound. If individual products overflow, they can still cancel
+to a finite sum. Several products too small to represent on their
+own can also add up to a representable result. In these cases the
+engine asks rgsafemath to accumulate the original factors exactly.
+
 For a fit, the engine supplies the displacements, the correspondence
 and the rule for accepting a shell. The rotation solver in
 rgsafemath takes the three by three covariance matrix. The same
