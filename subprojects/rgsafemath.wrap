@@ -1,7 +1,7 @@
 [wrap-git]
 url = https://github.com/OmniPotentRPC/rgsafemath.git
-# A commit after v0.26.0, whose cell steps have the same bits with and without FMA.
-revision = 99e4c793697835f75111b99f21e2fa6aa2c699bf
+# v0.27.1
+revision = 1d4d452aec3c7cf7df5d8132d879a32223a6d256
 depth = 1
 
 [provide]

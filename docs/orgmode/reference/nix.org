@@ -92,6 +92,8 @@ revision once, and Nix fetches that revision:
 - =subprojects/linkcell.wrap=, =minimage.wrap=, =rgsafemath.wrap=, and
   =vesin.wrap= name the address, the revision, the overlay, and the
   patches of a subproject. =nix/package.nix= adds the content hash.
+  For linkcell, minimage and rgsafemath it also pins the hash of
+  the crates selected by each =Cargo.lock= for the offline build.
 - =docs/binding_pins.json= names the address, the released revision, and
   the content hash of every binding.
 

@@ -68,14 +68,15 @@ subproject. ~-Dwith_highway~ is accepted and has no effect.
 ** Arithmetic backend
 
 ~rgsafemath~ is a required dependency. Its minimum images must have the
-same bits with and without fused multiply-add. No release up to 0.26.0
-has that.
+same bits with and without fused multiply-add.
 Meson checks the cell operations, exact products, sigmoid, assignment
 and rotation routines by linking a small program against the installation
-found through pkg-config or CMake. If that fails, Meson builds the pinned source, a
-commit that names itself 0.26.0.
+found through pkg-config or CMake. If that fails, Meson builds
+the pinned rgsafemath 0.27.1 source.
 Passing ~-Dwith_rgsafemath=disabled~ is a configure error.
-An offline build needs the wrap source and its Cargo dependencies.
+An offline build needs the wrap sources and the crates in each
+~Cargo.lock~. The linkcell and minimage locks both use
+~rgsafemath-core~ 0.27.1 from the registry.
 Run the following command against the installation prefix to identify
 the linked library version.
 
@@ -83,7 +84,7 @@ the linked library version.
 pkg-config --variable=rgsafemath_version seams
 #+end_src
 
-The result is the linked version, such as ~0.26.0~.
+The result is the linked version, such as ~0.27.1~.
 The ~seams-core~ and ~seams-lang~ modules carry the same variable.
 
 Do not compile with ~-ffast-math~, ~-Ofast~ or ~-ffp-contract=fast~.

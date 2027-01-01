@@ -136,9 +136,9 @@ let
       patches = lib.filter (patch: patch != "") (lib.splitString ", " (field "diff_files"));
     };
   wraps = lib.mapAttrs wrapSource {
-    linkcell = "sha256-LQmbpNaiXyIyooTkmT/Y1fMYSkGnL/iNViJDTSTLirg=";
-    minimage = "sha256-SBHr8In2VMc+LRpCa1n/m67qIywY/jJ2Z8RCWxhLoRg=";
-    rgsafemath = "sha256-ZUwa5X9tZObCOPWhsqaLKXd1ndFDsnTmg2v94+VfFzE=";
+    linkcell = "sha256-GTT/BPiXCBRr6ffUKQKBhHhl1MnHBvg/MoZj3Wsgmy8=";
+    minimage = "sha256-0hvpFQLV/7VEC0huKTWYIONB3iV+rFy7oQJlZf3FY4g=";
+    rgsafemath = "sha256-wfd51750tUv/P9Q/xkp1E1asoUZUGD5p7K8Yz3+B0cc=";
     vesin = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
   };
   # The released revision of every binding. docs/binding_langs.py reads the
@@ -201,15 +201,15 @@ let
   };
   rgsafemathCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.rgsafemath.src;
-    hash = "sha256-OFlHbzwhkgphYySirqLwt0DK0fU0mQ3Zf/GcuUaz7U0=";
+    hash = "sha256-oQFjkBdYVyj/ZCJUPQq7kHG+Qwv+OS33K/e5hSfIPMM=";
   };
   linkcellCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.linkcell.src;
-    hash = "sha256-ke4bNmuX3kI8ROzo07CMKxwlgGaq0wnpjNMc1hauJUk=";
+    hash = "sha256-eiA+yNWjnJAMZXuu0PVlyfJDnTE/q5TeilTLwUF/Srk=";
   };
   minimageCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.minimage.src;
-    hash = "sha256-0TrnnQXAwJ5Ex4DvEhKcfG3PgSjnrtDMA6FvqsBRYa4=";
+    hash = "sha256-4M1awjAOemjUU7s4iHJY2oRN0b1A7+QQXYKl8HeQQOI=";
   };
   cargoHome = runCommand "seams-cargo-home" { } ''
     mkdir -p "$out/source-registry-0"

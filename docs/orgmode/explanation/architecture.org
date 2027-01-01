@@ -66,9 +66,12 @@ engine keeps a pair when the squared distance minus the squared
 cutoff is negative. A pair exactly on the cutoff stays out. When
 rounding leaves the sign undecided, the engine uses rgsafemath to
 accumulate the products exactly.
-The optional minimage library supplies Euclidean periodic
+The optional minimage C++ interface supplies Euclidean periodic
 displacements. The engine can also reduce a displacement on its
-own lattice, including in a tilted cell.
+own lattice, including in a tilted cell. The pinned linkcell uses
+the minimage 0.6.1 crate even when the direct C++ interface is off.
+Both crates use rgsafemath-core 0.27.1, the version in the engine's
+rgsafemath wrap.
 
 For a fit, the engine supplies the displacements, the correspondence
 and the rule for accepting a shell. The rotation solver in
@@ -99,8 +102,8 @@ of linkcell, the engine can still enumerate an orthorhombic cell.
 A collective variable rebuild that needs too many bins reports the
 error and keeps its current topology.
 
-This repository asks for linkcell 0.7.0 or newer, and
-~subprojects/linkcell.wrap~ pins a ~d-SEAMS/linkcell~ commit after release 0.11.0.
+This repository asks for linkcell 0.7.0 or newer.
+~subprojects/linkcell.wrap~ pins the 0.12.0 source.
 linkcell's release number is its own, and a seams-core release tag does
 not name it.
 ~libyodaLib~ links one copy and exports the ~lc_~ symbols.

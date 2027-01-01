@@ -1,4 +1,4 @@
-The pinned rgsafemath is a commit after 0.26.0.
+The rgsafemath wrap uses release 0.27.1.
 Its minimum images have the same bits with and without fused multiply-add.
 An installed rgsafemath that lacks this is not used.
 It finds the Cargo library under `CARGO_BUILD_TARGET`.

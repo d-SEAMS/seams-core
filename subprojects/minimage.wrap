@@ -1,7 +1,7 @@
 [wrap-git]
 url = https://github.com/lode-org/minimage.git
-# A commit after v0.5.0, which builds beside any accepted rgsafemath.
-revision = a9796f6a4a7c1b186a35099083b2b11a4a8c8b28
+# v0.6.1
+revision = 8b18dcdd3ff0f60a4bd5351ca3e23fe67636a120
 depth = 1
 
 [provide]

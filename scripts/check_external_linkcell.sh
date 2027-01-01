@@ -49,7 +49,7 @@ fi
 if [ ! -f "$root/subprojects/rgsafemath/meson.build" ]; then
   meson subprojects download rgsafemath
 fi
-# The linkcell pin's Cargo.toml requires ../minimage.
+# The engine also builds the minimage C++ interface.
 if [ ! -f "$root/subprojects/minimage/meson.build" ]; then
   meson subprojects download minimage
 fi

@@ -590,8 +590,8 @@ _rgsafemath_options = [
   'with_highway=disabled',
   'with_par=false',
 ]
-# An installed copy has to pass this program. No release up to 0.26.0 does.
-# geometry::rounded came with the cell steps that no compiler fuses.
+# Test the installed interfaces. The cell steps that round identically
+# with and without contraction provide geometry::rounded.
 _rgsafemath_probe = '''
 #include <rgsafemath.h>
 #include <rgsafemath.hpp>
