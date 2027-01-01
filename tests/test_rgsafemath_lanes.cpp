@@ -686,6 +686,45 @@ TEST_CASE("general switches retain small derivatives on every width", "[rgsafema
   }
 }
 
+TEST_CASE("Large powers retain the remainder of the distance ratio", "[rgsafemath][smooth_cv]") {
+  const auto sw = GENERATE(smooth::makeSwitch(1, 0, 100, 1100, 2, 3),
+                           smooth::makeSwitch(1, 0, 2047, 4096, 2, 3),
+                           smooth::makeSwitch(1, 0, 2048, 4096, 2, 3));
+  // The distances are exact. The reciprocal of each rounds before
+  // exponentiation in a calculation that keeps only the leading part.
+  const double at[] = {9.0 / 8, 17.0 / 16, 513.0 / 512};
+  constexpr auto count = std::size(at);
+  std::array<double, count> value{}, slope{};
+  const auto check = [&] {
+    for (std::size_t i = 0; i < count; ++i) {
+      CAPTURE(sw.n, sw.m, at[i]);
+      const long double x = at[i];
+      const auto a = std::pow(x, sw.n);
+      const auto b = std::pow(x, sw.m);
+      const auto s = (1 - a) / (1 - b);
+      const auto ds = (sw.m * b * s - sw.n * a) / (x * (1 - b));
+      REQUIRE_THAT(value[i], WithinRel(static_cast<double>(s), 2e-15));
+      REQUIRE_THAT(slope[i], WithinRel(static_cast<double>(ds), 2e-15));
+    }
+  };
+  ON_EVERY_WIDTH(smooth, switchRow(sw, at, count, value.data(), slope.data()); check())
+}
+
+TEST_CASE("Value-only switches stop at the end of a partial row", "[rgsafemath][smooth_cv]") {
+  const auto sw = GENERATE(smooth::makeSwitch(1, 0, 6, 12, 2, 3),
+                           smooth::makeSwitch(1, 0, 6, 13, 2, 3),
+                           smooth::makeSwitch(1, 0, 2048, 4096, 2, 3));
+  const double at[] = {0, 0.75, 1, 1.125, 2, 2.25, 2.75, 3, 1.0625};
+  for (std::size_t n = 1; n <= std::size(at); ++n) {
+    CAPTURE(sw.n, sw.m, n);
+    std::vector<double> value(n + 1, -1.0), both(n + 1, -1.0), slope(n + 1, -1.0);
+    ON_EVERY_WIDTH(smooth, switchRow(sw, at, n, both.data(), slope.data());
+                   REQUIRE(both[n] == -1);
+                   REQUIRE(slope[n] == -1))
+    ON_EVERY_WIDTH(smooth, switchRow(sw, at, n, value.data(), nullptr); REQUIRE(value == both))
+  }
+}
+
 TEST_CASE("areas of five-membered rings add up on every width", "[rgsafemath][coverage]") {
   Draw draw;
   for (int nl = 1; nl <= 5; ++nl) {
