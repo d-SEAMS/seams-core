@@ -1240,6 +1240,14 @@ capi seams_cv_value 256.0
 
 ### seams_cv_state_clause
 
+The engine evaluates the smaller logistic tail with rgsafemath. At 40
+widths above a threshold, the rising indicator rounds to one. Its
+gradient and the falling indicator still carry the small tail. A
+zero-width complement of a state also keeps that tail when a product
+of rising indicators rounds to one. A threshold near one uses the
+distance of the source state from one, so a narrow second threshold
+can still distinguish those states.
+
 The call is in `docs/examples/c_api_tour.c`. The run prints:
 
 ```

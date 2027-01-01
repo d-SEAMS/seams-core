@@ -174,14 +174,6 @@ void canonicalSpan(int *begin, int *end) {
   }
 }
 
-double logistic(double z) {
-  if (z >= 0.0) {
-    return 1.0 / (1.0 + rgsafemath::exp_certified(-z));
-  }
-  const double e = rgsafemath::exp_certified(z);
-  return e / (1.0 + e);
-}
-
 bool sizeMatches(int ringSize, int size) { return size == 0 || ringSize == size; }
 
 // Must run before any output is written, so that an error leaves the
@@ -1938,15 +1930,21 @@ void Workspace::stateValues(const Cloud &cloud, std::vector<double> &chi,
   if (grads != nullptr) {
     grads->assign(states_.size(), std::vector<double>(dim, 0.0));
   }
-  std::vector<double> factors;
-  std::vector<double> slopes;
-  std::vector<double> others;
+  std::vector<double> complements(states_.size());
+  std::vector<double> factors, slopes, others;
+  std::vector<const std::vector<double> *> sources;
   for (std::size_t k = 0; k < states_.size(); ++k) {
     const auto &clauses = states_[k];
-    factors.clear();
-    slopes.clear();
-    std::vector<const std::vector<double> *> sources;
-    for (const auto &clause : clauses) {
+    if (grads != nullptr) {
+      factors.resize(clauses.size());
+      slopes.resize(clauses.size());
+      sources.resize(clauses.size());
+    }
+    double product = 1.0;
+    double complement = 0.0;
+    // The product order matches the suffix pass of leaveOneOut.
+    for (std::size_t i = clauses.size(); i-- > 0;) {
+      const auto &clause = clauses[i];
       double v = 0.0;
       const std::vector<double> *source = nullptr;
       if (clause.kind == Kind::State) {
@@ -1966,24 +1964,45 @@ void Workspace::stateValues(const Cloud &cloud, std::vector<double> &chi,
         v = it->second.first;
         source = grads != nullptr ? &it->second.second : nullptr;
       }
-      double f = 0.0;
-      double slope = 0.0;
+      double f, opposite, slope;
       if (clause.width == 0.0) {
-        f = clause.above ? v : 1.0 - v;
-        slope = clause.above ? 1.0 : -1.0;
+        f = v;
+        opposite = complements[static_cast<std::size_t>(clause.arg)];
+        slope = 1.0;
       } else {
-        const double sig = logistic((v - clause.threshold) / clause.width);
-        const double dsig = sig * (1.0 - sig) / clause.width;
-        f = clause.above ? sig : 1.0 - sig;
-        slope = clause.above ? dsig : -dsig;
+        // Near one, subtract the two distances from unity. A threshold
+        // can be narrower than the rounding interval of its input.
+        double delta = v - clause.threshold;
+        if (clause.kind == Kind::State && v > 0.5 &&
+            clause.threshold >= 0.5 && clause.threshold <= 1.5) {
+          delta = (1.0 - clause.threshold) - complements[static_cast<std::size_t>(clause.arg)];
+        }
+        const double z = delta / clause.width;
+        // The smaller tail remains representable long after the larger
+        // one rounds to unity. Both enter the derivative.
+        const double tail = rgsafemath_sigmoid_certified(-std::abs(z));
+        f = z < 0.0 ? tail : 1.0 - tail;
+        opposite = z < 0.0 ? 1.0 - tail : tail;
+        slope = tail * (1.0 - tail) / clause.width;
       }
-      factors.push_back(f);
-      slopes.push_back(slope);
-      sources.push_back(source);
+      if (!clause.above) {
+        std::swap(f, opposite);
+        slope = -slope;
+      }
+      product *= f;
+      // 1 - f P = (1 - f) + f (1 - P). A later clause may ask for
+      // this complement even when the rounded product is exactly one.
+      complement = opposite + f * complement;
+      if (grads != nullptr) {
+        factors[i] = f;
+        slopes[i] = slope;
+        sources[i] = source;
+      }
     }
-    leaveOneOut(factors, others);
-    chi[k] = factors.empty() ? 1.0 : others.front() * factors.front();
+    chi[k] = product <= 0.5 ? product : 1.0 - complement;
+    complements[k] = product <= 0.5 ? 1.0 - product : complement;
     if (grads != nullptr) {
+      leaveOneOut(factors, others);
       auto &out = (*grads)[k];
       for (std::size_t c = 0; c < factors.size(); ++c) {
         const double scale = others[c] * slopes[c];

@@ -1097,6 +1097,38 @@ TEST_CASE("Gyration retains the fractional centroid in a translated cell", "[smo
   REQUIRE(std::abs(grad[6] - 10.0 / 9.0) < 5e-16);
 }
 
+TEST_CASE("A composed state can read the complement of a rounded unit product", "[smooth_cv]") {
+  Frame f;
+  f.n = 2;
+  f.xyz = {0, 0, 0, 2, 0, 0};
+  f.box9[3] = f.box9[4] = f.box9[5] = 20;
+  Api api(f, kR0, kD0, kN, kM, kOn, kMax, 6);
+  api.rebuild(0.0);
+  for (int k = 0; k < 2; ++k) {
+    REQUIRE(seams_cv_state_clause(api.cv, 0, SEAMS_CV_GYRATION_RG2, -1, -39, 1, 1) == SEAMS_OK);
+  }
+  REQUIRE(seams_cv_state_clause(api.cv, 1, SEAMS_CV_STATE, 0, 0, 0, 0) == SEAMS_OK);
+  std::vector<double> grad;
+  const auto chi = api.states(&grad);
+  const double expected = 2.0 * std::exp(-40.0);
+  REQUIRE(chi[0] == 1.0);
+  REQUIRE(std::abs(chi[1] / expected - 1.0) < 5e-16);
+  REQUIRE(std::abs(grad[6] / expected - 1.0) < 5e-16);
+
+  // Read the first state through another threshold one tail wide.
+  REQUIRE(seams_cv_state_clause(api.cv, 2, SEAMS_CV_STATE, 0, 1, expected, 1) == SEAMS_OK);
+  const auto nested = api.states(&grad);
+  const double reference = 1.0 / (1.0 + std::exp(1.0));
+  REQUIRE(std::abs(nested[2] - reference) < 2e-16);
+  REQUIRE(std::abs(grad[12] + reference * (1 - reference)) < 3e-16);
+
+  // Each factor rounds to one, but the product no longer does.
+  for (int k = 0; k < 96; ++k) {
+    REQUIRE(seams_cv_state_clause(api.cv, 3, SEAMS_CV_GYRATION_RG2, -1, -39, 1, 1) == SEAMS_OK);
+  }
+  REQUIRE(api.states()[3] == std::exp(-96 * std::log1p(std::exp(-40.0))));
+}
+
 TEST_CASE("soft states compose and their gradients match central differences",
           "[smooth_cv]") {
   const Frame cluster = iceCluster(6.5, 30.0, {29.8, 15.0, 0.4}, 0.15, 13);
