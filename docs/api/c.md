@@ -1190,8 +1190,9 @@ capi seams_reorient_destroy ok
 ### seams_switch_rational
 
 When `m = 2n`, the rational part reduces to `1 / (1 + x^n)`. Its
-derivative can remain nonzero near the inner radius even when the value
-rounds to one. For other exponent pairs, the engine factors `x^(n-1)`
+value for `x <= 1` uses the remainder of that division, including the
+low part of the power. The derivative can remain nonzero near the inner
+radius even when the value rounds to one. For other exponent pairs, the engine factors `x^(n-1)`
 out of the derivative below one and builds the geometric sums by
 doubling. Above `x = 1` it works with the reciprocal. The engine
 carries the remainder of the division through large powers. The 6/12

@@ -83,13 +83,21 @@ static inline void switchRow(const RationalSwitch &sw, const double *distance, s
       // G_2n = G_n (1 + y^n). Keep y^(n-1) for the slope when
       // the value rounds to one.
       const auto previous = geometric(base, sw.n - 1).power;
-      const Pack power = (previous * base).hi;
+      const auto full = previous * base;
+      const Pack power = full.hi;
       const Pack denom = one + power;
-      rational = select(near, one, power) / denom;
+      // For q = 1 / (1 + p), 1 - q is exact on [0, 1]. Recover
+      // the remainder including the low word of p before rounding q.
+      const Pack q = one / denom;
+      const Pack rem = mul_add(-q, power, one - q) - q * full.lo;
+      const Pack close = mul_add(q, rem, q);
+      rational = close;
       if (standard && (bits(dr > r0) & active) != 0) {
         const Pack upper = extendSum(zero, y, 6);
         const Pack lower = extendSum(upper, y, 6);
-        rational = select(near, rational, power * (upper / lower));
+        rational = select(near, close, power * (upper / lower));
+      } else if (!standard) {
+        rational = select(near, close, power / denom);
       }
       if (slope != nullptr) {
         rise = -gap * select(near, previous.hi, power) / (denom * denom);

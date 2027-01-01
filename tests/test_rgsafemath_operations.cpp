@@ -602,6 +602,21 @@ TEST_CASE("the rational switch at 40 digits", "[rgsafemath]") {
   REQUIRE_THAT(hard(3.5, slope), WithinRel(2.1377334147810544511e-82, 1e-12));
 }
 
+TEST_CASE("the near switch retains the division remainder", "[rgsafemath]") {
+  // Evaluate 1 / (1 + (2r - 5)^6) as a rational at these binary64
+  // distances. The last entry lies just beyond a rounding midpoint.
+  const auto sw = smooth::makeSwitch(0.5, 2.5, 6, 12, 3.3, 3.5);
+  const double table[][2] = {{0x1.6ee978d4fdf3ap+1, 0x1.bb4000fdcc321p-1},
+                             {0x1.6ee978d4fdf3bp+1, 0x1.bb4000fdcc319p-1},
+                             {0x1.6ee978d4fdf3cp+1, 0x1.bb4000fdcc311p-1}};
+  for (const auto &row : table) {
+    double slope = 0.0;
+    CAPTURE(row[0]);
+    REQUIRE(sw(row[0], slope) == row[1]);
+    REQUIRE(sw.evaluate(row[0], nullptr) == row[1]);
+  }
+}
+
 TEST_CASE("the far side of the switch takes a power that is rounded once", "[rgsafemath]") {
   // (0.5 / (r - 2.5))^6 as a rational, rounded to double. The product of
   // rounded squares gives another last bit at each of these distances.
