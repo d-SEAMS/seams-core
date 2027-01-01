@@ -43,6 +43,8 @@
 #include <rgsafemath_lanes_each.hpp>
 #define RGSAFEMATH_LANES_EACH "cosine_lanes.hpp"
 #include <rgsafemath_lanes_each.hpp>
+#define RGSAFEMATH_LANES_EACH "edge_lanes.hpp"
+#include <rgsafemath_lanes_each.hpp>
 
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
@@ -451,6 +453,37 @@ TEST_CASE("a lattice translation preserves an exactly representable short bond",
     CHECK(gen::exactDelta(box, q.x, q.y, q.z, p.x, p.y, p.z) == bond);
     CHECK(std::array{d.dx[i], d.dy[i], d.dz[i]} == bond);
     CHECK(d.r[i] == 0.21875);
+  }
+}
+
+TEST_CASE("every lane width chooses the scalar lattice shift in a tilted cell", "[rgsafemath]") {
+  const auto cloud = cell({33.8, 28.4, 23.0, 8.4, -8.4, 9.4}, 35);
+  const auto box = gen::makeFracBox(cloud);
+  const auto lattice = gen::laneCell(box);
+  const auto &p = cloud.pts.front();
+  constexpr std::size_t width = 34;
+  constexpr double guard = -9999.0;
+  std::vector<double> storage(gen::deltaStorage(width), guard);
+  const auto d = gen::deltaWork(storage, width);
+  for (std::size_t j = 0; j < width; ++j) {
+    d.site(j, cloud.pts[j + 1]);
+  }
+  for (std::size_t n = 0; n < width; ++n) {
+    const auto check = [&] {
+      for (std::size_t j = 0; j < n; ++j) {
+        CAPTURE(n, j);
+        const auto expected = gen::fracDelta(box, p.x, p.y, p.z, d.x[j], d.y[j], d.z[j]);
+        REQUIRE(std::array{d.dx[j], d.dy[j], d.dz[j]} == expected);
+        REQUIRE(d.r[j] == seams::vec3::squared(expected));
+      }
+      for (auto *column : {d.dx, d.dy, d.dz, d.r}) {
+        REQUIRE(column[n] == guard);
+        std::fill_n(column, n, guard);
+      }
+    };
+    ON_EVERY_WIDTH(gen, wrapTilted(lattice, p.x, p.y, p.z, d.x, d.y, d.z, n, d.dx, d.dy,
+                                   d.dz, d.r);
+                   check())
   }
 }
 
