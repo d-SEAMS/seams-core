@@ -15,6 +15,7 @@
 #include <seams_c_api.h>
 
 #include <bop.hpp>
+#include <order_rows.hpp>
 #include <chill_plus_scheme.hpp>
 #include <diamond_cna.hpp>
 #include <franzblau.hpp>
@@ -112,26 +113,8 @@ int writeQ4Q6(molSys::PointCloud<molSys::Point<double>, double> &cloud,
   const seams::FairWidth fair(
       false, seams::solo::orderCutoff({cloud}, cutoff, 6,
                                       q4bar == nullptr && q6bar == nullptr));
-  // Two separate calls each rebuild the cutoff list. The paired kernel
-  // walks that list once and writes both orders. Averaged q-bar still
-  // takes the two calls, because the average reads every neighbour's q_lm.
-  if (q4bar == nullptr && q6bar == nullptr) {
-    std::vector<double> a4;
-    std::vector<double> a6;
-    if (chill::localCutoffQ4Q6(cloud, cutoff, 1, a4, a6) &&
-        static_cast<int>(a4.size()) == cloud.nop &&
-        static_cast<int>(a6.size()) == cloud.nop) {
-      if (cloud.nop > 0) {
-        std::memcpy(q4, a4.data(), static_cast<std::size_t>(cloud.nop) * sizeof(double));
-        std::memcpy(q6, a6.data(), static_cast<std::size_t>(cloud.nop) * sizeof(double));
-      }
-      return 0;
-    }
-  }
-  const auto a4 =
-      chill::steinhardtQlCutoff(cloud, cutoff, 4, 1, q4bar != nullptr);
-  const auto a6 =
-      chill::steinhardtQlCutoff(cloud, cutoff, 6, 1, q6bar != nullptr);
+  chill::SteinhardtQl a4, a6;
+  chill::q4q6Columns(cloud, cutoff, 1, q4bar != nullptr, q6bar != nullptr, a4, a6);
   if (static_cast<int>(a4.ql.size()) != cloud.nop ||
       static_cast<int>(a6.ql.size()) != cloud.nop) {
     note_c_error("q4 and q6 do not cover every atom");

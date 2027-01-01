@@ -898,8 +898,6 @@ SteinhardtQl cutoffSolid(
     std::vector<int> offsets, cols;
     std::vector<double> xyz, qlm;
     gen::FracBox cell;
-    int n = -1;
-    int orderL = -1;
     int geomN = -1;
     int geomType = 0;
     double geomCut = 0;
@@ -909,20 +907,9 @@ SteinhardtQl cutoffSolid(
   // caller's buffers rather than each worker getting its own.
   thread_local Scratch scratchStore;
   Scratch &scratch = scratchStore;
-  // The fast local q4/q6 kernel can skip the row. Every other degree
-  // writes q_lm, including a local q3, so the row exists before that
-  // loop. A wider buffer left by a higher degree is reused; growing is
-  // the only allocation.
   if (scratch.xyz.size() != static_cast<std::size_t>(n) * 3) {
     scratch.xyz.resize(static_cast<std::size_t>(n) * 3);
   }
-  const std::size_t qlmNeed =
-      static_cast<std::size_t>(n) * static_cast<std::size_t>(width);
-  if (scratch.qlm.size() < qlmNeed) {
-    scratch.qlm.assign(qlmNeed, 0.0);
-  }
-  scratch.n = n;
-  scratch.orderL = orderL;
   // A PDB with no CRYST1 line has no box. Indexing it is a fault, and a
   // cutoff on a missing cell is an empty q_l.
   if (yCloud.box.size() < 3 || !(yCloud.box[0] > 0.0 && yCloud.box[1] > 0.0 &&
@@ -1098,14 +1085,11 @@ SteinhardtQl cutoffSolid(
   // Local q4 and q6. Eight atoms share one solid-harmonic sum. The
   // neighbour shell is whatever the cutoff list stored, not a fixed
   // four, and the q_lm row is not written.
-  bool wroteLocal = false;
-  if (math.plain() && !average && !invariants && uniform && (orderL == 4 || orderL == 6)) {
-    wroteLocal = true;
-    // The eight-wide sum declines a tile the CPU cannot take. The scalar
-    // fallback writes q_lm, so that row exists even when the average does not.
-    if (scratch.qlm.size() !=
-        static_cast<std::size_t>(n) * static_cast<std::size_t>(width)) {
-      scratch.qlm.assign(static_cast<std::size_t>(n) * static_cast<std::size_t>(width), 0.0);
+  const bool local = math.plain() && !average && !invariants && uniform &&
+                     (orderL == 4 || orderL == 6);
+  if (local) {
+    if (q6out != nullptr) {
+      q6out->resize(static_cast<std::size_t>(n));
     }
     const int nTiles = (n + 7) / 8;
     seams::team::forRange(static_cast<std::size_t>(nTiles), 64,
@@ -1198,8 +1182,13 @@ SteinhardtQl cutoffSolid(
       }
     }
                           });
-  }
-  if (!wroteLocal) {
+  } else {
+    // Only the general kernel materializes the harmonic rows. Each
+    // tile fills its rows, including zeros for an excluded species.
+    const auto need = static_cast<std::size_t>(n) * static_cast<std::size_t>(width);
+    if (scratch.qlm.size() < need) {
+      scratch.qlm.resize(need);
+    }
     const int nTiles = (n + 7) / 8;
     seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
@@ -1367,9 +1356,6 @@ SteinhardtQl cutoffSolid(
     }
     averageErrors.rethrow();
   }
-  if (q6out != nullptr && !wroteLocal) {
-    q6out->clear();
-  }
   const auto tEnd = std::chrono::steady_clock::now();
   {
     auto &stages = lastQlCutoffStages();
@@ -1390,41 +1376,61 @@ SteinhardtQl cutoffSolid(
   return result;
 }
 
+bool pairedOrders(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
+                  double cutoff, int typeI, bool bar4, bool bar6,
+                  SteinhardtQl &q4, SteinhardtQl &q6) {
+  // The plain local kernel writes both orders in one tile. The
+  // general kernel shares the geometry while keeping each order's
+  // harmonic rows, reduction and averaging policy independent.
+  SteinhardtQl a6;
+  auto *local6 = !bar4 && !bar6 ? &a6.ql : nullptr;
+  SteinhardtQl a4 = cutoffSolid(cloud, cutoff, 4, typeI, bar4, false, local6);
+  if (a4.ql.empty()) {
+    return false;
+  }
+  if (a6.ql.empty()) {
+    a6 = cutoffSolid(cloud, cutoff, 6, typeI, bar6, false, nullptr, false);
+    if (a6.ql.empty()) {
+      return false;
+    }
+  }
+  q4 = std::move(a4);
+  q6 = std::move(a6);
+  return true;
+}
+
 } // namespace
 
 bool localCutoffQ4Q6(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
     int typeI, std::vector<double> &q4, std::vector<double> &q6) {
-  if (!seams::harmonics::Arithmetic{}.plain()) {
-    SteinhardtQl a4, a6;
-    if (!steinhardtQ4Q6Cutoff(yCloud, cutoff, typeI, false, a4, a6)) return false;
-    q4 = std::move(a4.ql);
-    q6 = std::move(a6.ql);
-    return true;
-  }
-  q6.assign(static_cast<std::size_t>(std::max(yCloud.nop, 0)), 0.0);
-  SteinhardtQl got = cutoffSolid(yCloud, cutoff, 4, typeI, false, false, &q6);
-  if (got.ql.empty() || q6.size() != got.ql.size()) {
+  SteinhardtQl a4, a6;
+  if (!pairedOrders(yCloud, cutoff, typeI, false, false, a4, a6)) {
     return false;
   }
-  q4 = std::move(got.ql);
+  q4 = std::move(a4.ql);
+  q6 = std::move(a6.ql);
   return true;
 }
 
 bool steinhardtQ4Q6Cutoff(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
     int typeI, bool average, SteinhardtQl &q4, SteinhardtQl &q6) {
-  SteinhardtQl a4 = cutoffSolid(yCloud, cutoff, 4, typeI, average, false, nullptr, true);
-  if (a4.ql.empty()) {
+  if (!pairedOrders(yCloud, cutoff, typeI, average, average, q4, q6)) {
     return false;
   }
-  SteinhardtQl a6 = cutoffSolid(yCloud, cutoff, 6, typeI, average, false, nullptr, false);
-  if (a6.ql.empty()) {
-    return false;
-  }
-  q4 = std::move(a4);
-  q6 = std::move(a6);
+  // The public C++ result includes zero-filled unrequested columns.
+  q6.qlBar.resize(q6.ql.size());
   return true;
+}
+
+void q4q6Columns(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
+                 double cutoff, int typeI, bool bar4, bool bar6,
+                 SteinhardtQl &q4, SteinhardtQl &q6) {
+  if (!pairedOrders(cloud, cutoff, typeI, bar4, bar6, q4, q6)) {
+    q4 = steinhardtQlCutoff(cloud, cutoff, 4, typeI, bar4);
+    q6 = steinhardtQlCutoff(cloud, cutoff, 6, typeI, bar6);
+  }
 }
 
 QlCutoffStages &lastQlCutoffStages() {

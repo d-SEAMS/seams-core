@@ -3,6 +3,7 @@
 
 #include <bond.hpp>
 #include <bop.hpp>
+#include <order_rows.hpp>
 #include <chill_plus_scheme.hpp>
 #include <chordless.hpp>
 #include <cage_affiliation.hpp>
@@ -1970,18 +1971,8 @@ int seams_frame_q4_q6(seams_frame *frame, double cutoff, int type, double *q4,
           });
     }
     const int typ = resolve_type(frame->cloud, type);
-    chill::SteinhardtQl a4;
-    chill::SteinhardtQl a6;
-    const bool bar4 = q4bar != nullptr;
-    const bool bar6 = q6bar != nullptr;
-    // The shared list is used when both degrees take the same average
-    // flag. A mixed request keeps each cutoff call, so a local column
-    // stays on the local kernel.
-    if (!(bar4 == bar6 &&
-          chill::steinhardtQ4Q6Cutoff(frame->cloud, cutoff, typ, bar4, a4, a6))) {
-      a4 = chill::steinhardtQlCutoff(frame->cloud, cutoff, 4, typ, bar4);
-      a6 = chill::steinhardtQlCutoff(frame->cloud, cutoff, 6, typ, bar6);
-    }
+    chill::SteinhardtQl a4, a6;
+    chill::q4q6Columns(frame->cloud, cutoff, typ, q4bar != nullptr, q6bar != nullptr, a4, a6);
     const int n = frame->cloud.nop;
     if (static_cast<int>(a4.ql.size()) != n || static_cast<int>(a6.ql.size()) != n) {
       set_error("q4 and q6 were not computed");
@@ -1997,8 +1988,9 @@ int seams_frame_q4_q6(seams_frame *frame, double cutoff, int type, double *q4,
         std::memcpy(q6bar, a6.qlBar.data(), static_cast<std::size_t>(n) * sizeof(double));
       }
     }
-    frame->ql = a6.ql;
-    frame->qlbar = q6bar != nullptr ? a6.qlBar : std::vector<double>(static_cast<std::size_t>(std::max(n, 0)), 0.0);
+    frame->ql = std::move(a6.ql);
+    a6.qlBar.resize(frame->ql.size());
+    frame->qlbar = std::move(a6.qlBar);
     return 0;
   } catch (...) {
     remember_exception();

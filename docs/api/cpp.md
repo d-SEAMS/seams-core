@@ -162,6 +162,14 @@ two large time stamps. The front velocity error uses residuals in that
 same frame. The ring and ice lag calculation reuses the two rows for
 each overlap and takes the two norms separately.
 
+## Cutoff order parameters
+
+The C and frame interfaces can return q4 and q6 together. They build
+the cutoff list once, including when a caller asks for only one of the
+two neighbour averages. Each order uses the same arithmetic as a call
+for that order alone. Local q4 and q6 share the bond vectors on a
+single-species frame.
+
 ## Nucleus membership
 
 `seams_q6bar` and `nucleation::analyzeFrame` use the same finite
@@ -172,7 +180,8 @@ set of finite values gives zero for both statistics.
 
 The published and OVITO CHILL+ rules read the same cutoff rows by
 cloud index. The q6 calculation reuses these rows when the species
-filter includes the whole frame. The published rule uses the four nearest neighbours and
+filter includes the whole frame. The published rule uses the four
+nearest neighbours and
 the OVITO rule uses the full row. `science::nucleusOf` leaves the
 published labels and bond correlations on the cloud.
 

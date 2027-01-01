@@ -35,6 +35,7 @@
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <order_rows.hpp>
 #include <periodic_rows.hpp>
 #include <q6_summary.hpp>
 #include <rgsafemath.hpp>
@@ -1885,20 +1886,26 @@ seams_status seams_q4q6(seams_system *sys, double cutoff, int type, double *q4,
     int typ = 1;
     Cloud owned;
     const Cloud &work = unified_view(sys->cloud, type, typ, owned);
-    const int n = work.nop;
-    if (q4 != nullptr) {
-      const auto result = chill::steinhardtQlCutoff(work, cutoff, 4, typ, false);
-      if (static_cast<int>(result.ql.size()) < n) {
-        return fail(SEAMS_ERR_INTERNAL, "q4 length is short");
-      }
-      std::memcpy(q4, result.ql.data(), static_cast<std::size_t>(n) * sizeof(double));
+    const auto n = static_cast<std::size_t>(work.nop);
+    chill::SteinhardtQl a4, a6;
+    if (q4 && q6) {
+      chill::q4q6Columns(work, cutoff, typ, false, false, a4, a6);
+    } else if (q4) {
+      a4 = chill::steinhardtQlCutoff(work, cutoff, 4, typ, false);
+    } else {
+      a6 = chill::steinhardtQlCutoff(work, cutoff, 6, typ, false);
     }
-    if (q6 != nullptr) {
-      const auto result = chill::steinhardtQlCutoff(work, cutoff, 6, typ, false);
-      if (static_cast<int>(result.ql.size()) < n) {
-        return fail(SEAMS_ERR_INTERNAL, "q6 length is short");
-      }
-      std::memcpy(q6, result.ql.data(), static_cast<std::size_t>(n) * sizeof(double));
+    if (q4 && a4.ql.size() < n) {
+      return fail(SEAMS_ERR_INTERNAL, "q4 length is short");
+    }
+    if (q6 && a6.ql.size() < n) {
+      return fail(SEAMS_ERR_INTERNAL, "q6 length is short");
+    }
+    if (q4 && n > 0) {
+      std::memcpy(q4, a4.ql.data(), n * sizeof(double));
+    }
+    if (q6 && n > 0) {
+      std::memcpy(q6, a6.ql.data(), n * sizeof(double));
     }
     return SEAMS_OK;
   } catch (const std::bad_alloc &) {
