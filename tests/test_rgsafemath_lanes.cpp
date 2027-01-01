@@ -657,6 +657,35 @@ TEST_CASE("a row of switches is the switch of every distance", "[rgsafemath][smo
   }
 }
 
+TEST_CASE("general switches retain small derivatives on every width", "[rgsafemath][smooth_cv]") {
+  // Compare with the derivative of (1 - x^n) / (1 - x^m). The samples
+  // include the removable singularity and powers far below one ulp at 1.
+  const auto sw = GENERATE(smooth::makeSwitch(1, 0, 6, 13, 2, 3),
+                           smooth::makeSwitch(1, 0, 12, 13, 2, 3),
+                           smooth::makeSwitch(1, 0, 100, 1100, 2, 3),
+                           smooth::makeSwitch(1, 0, 999, 1000, 2, 3));
+  const double at[] = {0x1p-14, 0.125, 0.5, 0.75, 0.9375, 1.0, 1.125, 1.5, 0.25};
+  constexpr std::size_t count = std::size(at);
+  std::vector<double> value(count), slope(count);
+  std::vector<std::vector<double>> seen;
+  ON_EVERY_WIDTH(smooth, switchRow(sw, at, count, value.data(), slope.data());
+                 seen.push_back(slope))
+  for (const auto &row : seen) {
+    REQUIRE(row == seen.front());
+    for (std::size_t i = 0; i < count; ++i) {
+      const long double x = at[i];
+      const long double a = std::pow(x, sw.n);
+      const long double b = std::pow(x, sw.m);
+      const long double exact = x == 1 ? -sw.n * (sw.m - sw.n) / (2.0L * sw.m)
+          : (-sw.n * a + sw.m * b * ((1 - a) / (1 - b))) / (x * (1 - b));
+      CAPTURE(sw.n, sw.m, x);
+      // A rounded reciprocal can cost one unit per power on the far side.
+      const double tolerance = x > 1 ? 2e-13 : 3e-15;
+      REQUIRE_THAT(row[i], WithinRel(static_cast<double>(exact), tolerance));
+    }
+  }
+}
+
 TEST_CASE("areas of five-membered rings add up on every width", "[rgsafemath][coverage]") {
   Draw draw;
   for (int nl = 1; nl <= 5; ++nl) {
