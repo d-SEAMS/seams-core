@@ -591,17 +591,25 @@ bool __attribute__((noinline, cold)) hasStaggeredBond(const double envF[4][3], c
 int diamondCna(const double *sx, const double *sy, const double *sz, int ambiguous, int *n421o,
                int *n422o, int *nGoodo) {
   constexpr int kShell = 12;
+  using Pack = lanes::Pack;
+  static_assert(kShell % Pack::width == 0);
   double r2[kShell];
   double pair[kShell][kShell];
-  lanes::squares(0.0, 0.0, 0.0, sx, sy, sz, kShell, r2);
-  for (int a = 0; a < kShell; a++) {
-    lanes::squares(sx[a], sy[a], sz[a], sx, sy, sz, kShell, pair[a]);
+  // Each full pack supplies the radii and one block of every pair row.
+  for (int b = 0; b < kShell; b += Pack::width) {
+    const Pack x = Pack::load(sx + b);
+    const Pack y = Pack::load(sy + b);
+    const Pack z = Pack::load(sz + b);
+    lanes::length2(x, y, z).store(r2 + b);
+    for (int a = 0; a < kShell; ++a) {
+      lanes::length2(Pack(sx[a]) - x, Pack(sy[a]) - y, Pack(sz[a]) - z).store(pair[a] + b);
+    }
   }
   // One bit for each value below the limit.
   const auto below = [](const double *value, double limit) {
     unsigned set = 0;
-    for (int b = 0; b < kShell; b += lanes::Pack::width) {
-      set |= lanes::bits(lanes::Pack::load(value + b) < lanes::Pack(limit)) << b;
+    for (int b = 0; b < kShell; b += Pack::width) {
+      set |= lanes::bits(Pack::load(value + b) < Pack(limit)) << b;
     }
     return set;
   };
@@ -611,7 +619,7 @@ int diamondCna(const double *sx, const double *sy, const double *sz, int ambiguo
   int n421 = 0;
   int n422 = 0;
   int nGood = 0;
-  for (int j = 0; j < 12; j++) {
+  for (int j = 0; j < kShell; j++) {
     const double cut2 = r2[j] * kAdapt2;
     const unsigned common = below(pair[j], cut2) & below(r2, cut2) & ~(1U << j);
     bool good = false;
@@ -635,7 +643,7 @@ int diamondCna(const double *sx, const double *sy, const double *sz, int ambiguo
     // Eight good signatures can still be a partial label. `ambiguous` is the
     // higher count that only earns a fit. Stop once neither is reachable.
     const int keep = ambiguous < 8 ? ambiguous : 8;
-    if (!good && nGood + (11 - j) < keep) {
+    if (!good && nGood + (kShell - 1 - j) < keep) {
       return -1;
     }
   }
@@ -648,7 +656,7 @@ int diamondCna(const double *sx, const double *sy, const double *sz, int ambiguo
   if (nGoodo) {
     *nGoodo = nGood;
   }
-  if (n421 == 12) {
+  if (n421 == kShell) {
     return 1;
   }
   if (n421 == 6 && n422 == 6) {
