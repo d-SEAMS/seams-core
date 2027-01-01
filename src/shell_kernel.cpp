@@ -23,6 +23,7 @@
 #include <region_errors.hpp>
 #include <rgsafemath.hpp>
 #include <rgsafemath_geometry.hpp>
+#include <shell_bonds.hpp>
 #include <shell_hot.hpp>
 #include <team_run.hpp>
 #include <vec3.hpp>
@@ -35,6 +36,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstddef>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -394,202 +396,68 @@ void matchIce(const double env[][3], const double templ[][3], const int core[5],
   } while (std::next_permutation(order, order + 4));
 }
 
-void adjacency(const double p[][3], int n, std::array<int, 3> adj[], int &degFail) {
-  degFail = 0;
-  for (int i = 0; i < n; i++) {
-    int m = 0;
-    int nbr[8];
-    double nd[8];
-    for (int j = 0; j < n; j++) {
+// Keep the three closest cage bonds at each site. The graph check
+// requires reciprocal edges and assigns each oxygen exactly once.
+bool cageBonds(const double p[][3], int n, unsigned *rows) {
+  for (int i = 0; i < n; ++i) {
+    double nearest[3]{};
+    int site[3]{};
+    int count = 0;
+    for (int j = 0; j < n; ++j) {
       if (i == j) {
         continue;
       }
-      const double d = dist2(p[i], p[j]);
-      if (d > kBondHi * kBondHi) {
+      const double d2 = dist2(p[i], p[j]);
+      if (d2 > kBondHi * kBondHi) {
         continue;
       }
-      if (m < 8) {
-        nbr[m] = j;
-        nd[m] = d;
-        m++;
-      }
-    }
-    for (int a = 0; a < 3 && a < m; a++) {
-      int best = a;
-      for (int b = a + 1; b < m; b++) {
-        if (nd[b] < nd[best]) {
-          best = b;
+      int at = count;
+      while (at && d2 < nearest[at - 1]) {
+        if (at < 3) {
+          nearest[at] = nearest[at - 1];
+          site[at] = site[at - 1];
         }
+        --at;
       }
-      std::swap(nd[a], nd[best]);
-      std::swap(nbr[a], nbr[best]);
+      if (at < 3) {
+        nearest[at] = d2;
+        site[at] = j;
+        count = std::min(count + 1, 3);
+      }
     }
-    if (m < 3) {
-      degFail++;
-      adj[i] = {-1, -1, -1};
-      continue;
+    if (count < 3) {
+      return false;
     }
-    adj[i] = {nbr[0], nbr[1], nbr[2]};
+    rows[i] = (1u << site[0]) | (1u << site[1]) | (1u << site[2]);
   }
+  return true;
 }
 
-bool cageRecurse(const std::array<int, 3> adjE[], const std::array<int, 3> adjT[], int n,
-                 int mapE[], int mapT[], int depth);
-
-bool cageAssign(const std::array<int, 3> adjE[], const std::array<int, 3> adjT[], int n, int e,
-                int t, int mapE[], int mapT[], int depth) {
-  if (mapE[e] == t) {
-    return cageRecurse(adjE, adjT, n, mapE, mapT, depth);
+seams::shell::BondOrder cageOrder(symm::Kind kind) {
+  const auto &shell = symm::idealShell(kind);
+  double p[kMaxN][3];
+  loadEigen(shell, p);
+  unsigned rows[kMaxN];
+  const int n = static_cast<int>(shell.rows());
+  if (!cageBonds(p, n, rows)) {
+    throw std::logic_error("each ideal cage site needs three bonds");
   }
-  if (mapE[e] != -1 || mapT[t] != -1) {
-    return false;
-  }
-  mapE[e] = t;
-  mapT[t] = e;
-  const bool ok = cageRecurse(adjE, adjT, n, mapE, mapT, depth + 1);
-  if (!ok) {
-    mapE[e] = -1;
-    mapT[t] = -1;
-  }
-  return ok;
+  return {rows, n};
 }
 
-bool cageRecurse(const std::array<int, 3> adjE[], const std::array<int, 3> adjT[], int n,
-                 int mapE[], int mapT[], int depth) {
-  if (depth == n) {
-    return true;
-  }
-  int e = -1;
-  int freeN = 4;
-  for (int i = 0; i < n; i++) {
-    if (mapE[i] == -1) {
-      continue;
-    }
-    int open = 0;
-    for (int k = 0; k < 3; k++) {
-      if (adjE[i][static_cast<std::size_t>(k)] >= 0 &&
-          mapE[adjE[i][static_cast<std::size_t>(k)]] == -1) {
-        open++;
-      }
-    }
-    if (open > 0 && open < freeN) {
-      freeN = open;
-      e = i;
-    }
-  }
-  if (e < 0) {
-    for (int i = 0; i < n; i++) {
-      if (mapE[i] == -1) {
-        e = i;
-        break;
-      }
-    }
-    if (e < 0) {
-      return true;
-    }
-    for (int t = 0; t < n; t++) {
-      if (mapT[t] != -1) {
-        continue;
-      }
-      if (cageAssign(adjE, adjT, n, e, t, mapE, mapT, depth)) {
-        return true;
-      }
-    }
+bool matchCage(const double env[][3], symm::Kind kind, ShellFit &fit) {
+  using symm::Kind;
+  static const std::array orders{cageOrder(Kind::cage512), cageOrder(Kind::cage51262),
+                                 cageOrder(Kind::cage51264)};
+  unsigned measured[kMaxN];
+  if (!cageBonds(env, fit.n, measured)) {
     return false;
   }
-  const int t = mapE[e];
-  int openE[3];
-  int nOpenE = 0;
-  for (int k = 0; k < 3; k++) {
-    if (adjE[e][static_cast<std::size_t>(k)] >= 0 &&
-        mapE[adjE[e][static_cast<std::size_t>(k)]] == -1) {
-      openE[nOpenE++] = adjE[e][static_cast<std::size_t>(k)];
-    }
-  }
-  int openT[3];
-  int nOpenT = 0;
-  for (int k = 0; k < 3; k++) {
-    if (adjT[t][static_cast<std::size_t>(k)] >= 0 &&
-        mapT[adjT[t][static_cast<std::size_t>(k)]] == -1) {
-      openT[nOpenT++] = adjT[t][static_cast<std::size_t>(k)];
-    }
-  }
-  if (nOpenE != nOpenT) {
-    return false;
-  }
-  int order[3] = {0, 1, 2};
-  do {
-    bool ok = true;
-    for (int i = 0; i < nOpenE; i++) {
-      if (!cageAssign(adjE, adjT, n, openE[i], openT[order[i]], mapE, mapT, depth)) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok && cageRecurse(adjE, adjT, n, mapE, mapT, depth)) {
-      return true;
-    }
-    for (int i = 0; i < nOpenE; i++) {
-      const int ee = openE[i];
-      const int tt = mapE[ee];
-      if (tt >= 0 && mapT[tt] == ee) {
-        // undo only the ones this call mapped, if the recurse failed after partial assign
-      }
-    }
-  } while (std::next_permutation(order, order + nOpenE));
-  return false;
-}
-
-bool matchCage(const double env[][3], const double templ[][3], ShellFit &fit) {
-  const int n = fit.n;
-  std::array<int, 3> adjE[kMaxN];
-  std::array<int, 3> adjT[kMaxN];
-  int failE = 0;
-  int failT = 0;
-  adjacency(env, n, adjE, failE);
-  adjacency(templ, n, adjT, failT);
-  if (failE > 0 || failT > 0) {
-    return false;
-  }
-  for (int e0 = 0; e0 < n; e0++) {
-    int neigh[3] = {adjE[e0][0], adjE[e0][1], adjE[e0][2]};
-    int order[3] = {0, 1, 2};
-    const int tNeigh[3] = {adjT[0][0], adjT[0][1], adjT[0][2]};
-    do {
-      int mapE[kMaxN];
-      int mapT[kMaxN];
-      for (int i = 0; i < n; i++) {
-        mapE[i] = -1;
-        mapT[i] = -1;
-      }
-      mapE[e0] = 0;
-      mapT[0] = e0;
-      bool seeded = true;
-      for (int k = 0; k < 3; k++) {
-        const int ee = neigh[order[k]];
-        const int tt = tNeigh[k];
-        if (mapE[ee] != -1 || mapT[tt] != -1) {
-          seeded = false;
-          break;
-        }
-        mapE[ee] = tt;
-        mapT[tt] = ee;
-      }
-      if (!seeded) {
-        continue;
-      }
-      if (!cageRecurse(adjE, adjT, n, mapE, mapT, 4)) {
-        continue;
-      }
-      if (std::all_of(mapT, mapT + n, [](int value) { return value >= 0; })) {
-        fit.consider(mapT);
-        // One graph isomorphism is the cage. Further starts repeat it.
-        if (fit.rmsd < 0.08) {
-          return true;
-        }
-      }
-    } while (std::next_permutation(order, order + 3));
-  }
+  const auto index = static_cast<std::size_t>(kind) - static_cast<std::size_t>(Kind::cage512);
+  orders.at(index).match(measured, [&](const int *map) {
+    fit.consider(map);
+    return fit.rmsd < 0.08;
+  });
   return fit.rmsd < 0.5;
 }
 
@@ -654,7 +522,7 @@ Overlay matchKernel(const Eigen::MatrixXd &environment) {
     matchIce(env, templ, core, fit);
     ok = fit.rmsd < 1.0;
   } else if (n == 20 || n == 24 || n == 28) {
-    ok = matchCage(env, templ, fit);
+    ok = matchCage(env, chosen, fit);
   }
   if (!ok) {
     return out;

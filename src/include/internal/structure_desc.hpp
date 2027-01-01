@@ -28,8 +28,8 @@ struct TemplateHit {
 };
 
 //! Overlay the k nearest neighbours of each particle onto FCC, HCP, BCC and
-//! SC shells. Uses IRA when linked; otherwise Horn on a distance-sorted
-//! correspondence (high-symmetry shells only).
+//! SC shells. Horn fits a bond-preserving correspondence, with sorted
+//! rows as a fallback. Compare the IRA fit when linked.
 [[nodiscard]] std::vector<TemplateHit> classifyTemplates(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &nList, int kNeigh = 12);

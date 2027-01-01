@@ -9,11 +9,13 @@
 #include <absOrientation.hpp>
 #include <bop.hpp>
 #include <delta_row.hpp>
+#include <frame_fit.hpp>
 #include <generic.hpp>
+#include <ira_sofi.hpp>
 #include <neighbours.hpp>
 #include <real_harmonics.hpp>
 #include <region_errors.hpp>
-#include <ira_sofi.hpp>
+#include <shell_bonds.hpp>
 #include <voronoi_qlm.hpp>
 
 #include <citations_registry.hpp>
@@ -25,6 +27,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <atomic>
 #include <cmath>
 #include <complex>
@@ -126,25 +129,33 @@ void scaleToUnit(Eigen::MatrixXd &m) {
   }
 }
 
-void sortRows(Eigen::MatrixXd &m) {
-  std::vector<int> order(static_cast<size_t>(m.rows()));
-  for (int i = 0; i < m.rows(); i++) {
-    order[static_cast<size_t>(i)] = i;
-  }
-  std::sort(order.begin(), order.end(), [&](int a, int b) {
-    if (std::fabs(m(a, 2) - m(b, 2)) > 1e-9) {
-      return m(a, 2) < m(b, 2);
+bool sortRows(Eigen::MatrixXd &p) {
+  // At most twelve rows. Insert in z, y, x order without allocating
+  // an index array or a second matrix for each trial.
+  for (int i = 1; i < p.rows(); ++i) {
+    const Eigen::RowVector3d v = p.row(i);
+    const auto before = [&](int j) {
+      if (std::abs(v[2] - p(j, 2)) > 1e-9) {
+        return v[2] < p(j, 2);
+      }
+      if (std::abs(v[1] - p(j, 1)) > 1e-9) {
+        return v[1] < p(j, 1);
+      }
+      return v[0] < p(j, 0);
+    };
+    int j = i;
+    while (j > 0 && before(j - 1)) {
+      p.row(j) = p.row(j - 1);
+      --j;
     }
-    if (std::fabs(m(a, 1) - m(b, 1)) > 1e-9) {
-      return m(a, 1) < m(b, 1);
-    }
-    return m(a, 0) < m(b, 0);
-  });
-  Eigen::MatrixXd out(m.rows(), 3);
-  for (int i = 0; i < m.rows(); i++) {
-    out.row(i) = m.row(order[static_cast<size_t>(i)]);
+    p.row(j) = v;
   }
-  m.swap(out);
+  for (int i = 1; i < p.rows(); ++i) {
+    if (std::abs(p(i, 2) - p(i - 1, 2)) <= 1e-9) {
+      return true;
+    }
+  }
+  return false;
 }
 
 Eigen::MatrixXd fcc12() {
@@ -202,19 +213,74 @@ Eigen::MatrixXd sc6() {
   return m;
 }
 
-// One ideal shell at unit mean radius, also with its rows in sorted order.
+constexpr double kTemplateGate = 0.35;
+
+// The four regular shells have one nearest-neighbour spacing. The
+// next spacing is sqrt(2) times as large.
+double gap2(const Eigen::MatrixXd &p, int i, int j) {
+  return seams::vec3::squared(p(i, 0) - p(j, 0), p(i, 1) - p(j, 1), p(i, 2) - p(j, 2));
+}
+
+double cutoff2(const Eigen::MatrixXd &p) {
+  double nearest = gap2(p, 0, 1);
+  for (int i = 2; i < p.rows(); ++i) {
+    nearest = std::min(nearest, gap2(p, 0, i));
+  }
+  return nearest * (seams::cna::kScale * seams::cna::kScale);
+}
+
+constexpr int kCrystalSites = 12;
+using Bonds = std::array<unsigned, kCrystalSites>;
+
+bool connect(const Eigen::MatrixXd &p, double cut2, Bonds &bonds, int degree) {
+  // Count bonds on the unit sphere. Radial displacements still enter
+  // the fit, but stretching a bond alone cannot change a pairing.
+  double direction[kCrystalSites][3];
+  for (int i = 0; i < p.rows(); ++i) {
+    const double radius = rgsafemath::geometry::norm3(p(i, 0), p(i, 1), p(i, 2));
+    if (!(radius > 0.0)) {
+      return false;
+    }
+    for (int k = 0; k < 3; ++k) {
+      direction[i][k] = p(i, k) / radius;
+    }
+  }
+  const double threshold = 1.0 - 0.5 * cut2;
+  for (int i = 0; i < p.rows(); ++i) {
+    for (int j = i + 1; j < p.rows(); ++j) {
+      if (seams::vec3::dot(direction[i], direction[j]) > threshold) {
+        bonds[static_cast<std::size_t>(i)] |= 1u << j;
+        bonds[static_cast<std::size_t>(j)] |= 1u << i;
+      }
+    }
+    if (degree && std::popcount(bonds[static_cast<std::size_t>(i)]) != degree) {
+      return false;
+    }
+  }
+  return true;
+}
+
 struct Template {
   chill::CrystalKind kind;
   const char *name;
   int k;
   Eigen::MatrixXd ref;
   Eigen::MatrixXd sorted;
+  double cut2;
+  int degree;
+  seams::shell::BondOrder order;
 
-  Template(chill::CrystalKind kind, const char *name, Eigen::MatrixXd shell)
-      : kind(kind), name(name), k(static_cast<int>(shell.rows())), ref(std::move(shell)) {
-    scaleToUnit(ref);
-    sorted = ref;
+  Template(chill::CrystalKind id, const char *label, Eigen::MatrixXd shell)
+      : kind(id), name(label), k(static_cast<int>(shell.rows())), ref(std::move(shell)),
+        sorted(ref), cut2(cutoff2(ref)), degree(0), order(prepare()) {
     sortRows(sorted);
+  }
+
+  seams::shell::BondOrder prepare() {
+    Bonds rows{};
+    connect(ref, cut2, rows, 0);
+    degree = std::popcount(rows[0]);
+    return {rows.data(), k};
   }
 };
 
@@ -235,28 +301,59 @@ double overlayRmsd(const Template &tmpl, Eigen::MatrixXd tgt) {
       best = hit.rmsd;
     }
   }
-  // HCP A and B sites differ by a 60-degree turn. The sorted-row
-  // correspondence only hits one orientation, so try the six in-plane
-  // rotations. Keep whichever of IRA and Horn is tighter.
-  std::vector<double> quat;
-  std::vector<double> perAtom;
-  Eigen::MatrixXd rot = tgt;
-  for (int k = 0; k < 6; k++) {
-    const auto [st, ct] = rgsafemath::sincospi_certified(k / 3.0);
-    for (int i = 0; i < rot.rows(); i++) {
-      const double x = tgt(i, 0);
-      const double y = tgt(i, 1);
-      rot(i, 0) = rgsafemath::geometry::cross2(ct, st, y, x);
-      rot(i, 1) = rgsafemath::geometry::inner2(st, ct, x, y);
-      rot(i, 2) = tgt(i, 2);
-    }
-    sortRows(rot);
-    quat.clear();
-    perAtom.clear();
+  std::vector<double> quat, errors;
+  const auto fit = [&](const Eigen::MatrixXd &fixed, const Eigen::MatrixXd &trial) {
     double rmsd = 0.0;
     double scale = 1.0;
-    if (absor::hornAbsOrientation(tmpl.sorted, rot, quat, rmsd, perAtom, scale) == 0) {
+    if (absor::hornAbsOrientation(fixed, trial, quat, rmsd, errors, scale) == 0) {
       best = std::min(best, rmsd);
+    }
+  };
+  Eigen::MatrixXd paired(tmpl.k, 3);
+  Bonds rows{};
+  if (connect(tgt, tmpl.cut2, rows, tmpl.degree)) {
+    const bool matched = tmpl.order.match(rows.data(), [&](const int *map) {
+      double h[3][3] = {};
+      for (int i = 0; i < tmpl.k; ++i) {
+        paired.row(i) = tgt.row(map[i]);
+        const double p[3] = {tmpl.ref(i, 0), tmpl.ref(i, 1), tmpl.ref(i, 2)};
+        const double q[3] = {paired(i, 0), paired(i, 1), paired(i, 2)};
+        rgsafemath::geometry::add_outer3(h, p, q);
+      }
+      // Each template is symmetric in z. Either handedness of the
+      // graph correspondence therefore admits a proper rotation.
+      if (seams::fit::Spectrum(h).reflected()) {
+        paired.col(2) *= -1.0;
+      }
+      fit(tmpl.ref, paired);
+      return true;
+    });
+    if (matched && best <= kTemplateGate) {
+      return best;
+    }
+  }
+  // Distortion can break a bond. Keep the sorted correspondences
+  // at the six in-plane rotations for these shells.
+  static const auto angles = [] {
+    std::array<std::pair<double, double>, 6> table;
+    for (int k = 0; k < 6; ++k) {
+      table[static_cast<std::size_t>(k)] = rgsafemath::sincospi_certified(k / 3.0);
+    }
+    return table;
+  }();
+  for (const auto &[st, ct] : angles) {
+    for (int i = 0; i < tmpl.k; ++i) {
+      const double x = tgt(i, 0), y = tgt(i, 1);
+      paired(i, 0) = rgsafemath::geometry::cross2(ct, st, y, x);
+      paired(i, 1) = rgsafemath::geometry::inner2(st, ct, x, y);
+      paired(i, 2) = tgt(i, 2);
+    }
+    const bool ties = sortRows(paired);
+    fit(tmpl.sorted, paired);
+    // With distinct z coordinates every turn gives the same order
+    // and the fitted rotation already covers every turn about z.
+    if (!ties) {
+      break;
     }
   }
   return best;
@@ -585,7 +682,7 @@ std::vector<chill::TemplateHit> chill::classifyTemplates(
           }
         }
         // A first-neighbour-unit RMSD above 0.35 is not a lattice shell
-        if (best.rmsd > 0.35) {
+        if (best.rmsd > kTemplateGate) {
           best.kind = CrystalKind::other;
           best.name = "other";
         }

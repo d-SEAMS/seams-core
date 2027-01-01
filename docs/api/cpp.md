@@ -163,6 +163,12 @@ An empty or nonfinite input, a target with zero radius or a shape other
 than two equal-sized sets of three-dimensional points returns an error
 and a negative RMSD.
 
+The internal `chill::classifyTemplates` compares the nearest 6, 8 or
+12 neighbours with simple cubic, body-centred cubic, face-centred
+cubic and hexagonal close-packed shells. The bonds between unit
+directions determine the pairing. The fit uses the displacements in
+units of their mean length. A minimum RMSD above 0.35 gives `other`.
+
 `symm::matchKernel` chooses a proper or reflected fit from the sign
 of the covariance determinant. It uses exact triple products when
 rounding could change that sign, then solves one frame rotation

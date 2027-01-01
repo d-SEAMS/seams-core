@@ -166,9 +166,22 @@ measures differences between the rotated points.
 
 * Cages, rings, and the other codes
 
-The in-tree matcher uses the bond graph to pair the atoms in a cage
-or ring with the ideal template. The sign of the covariance
-determinant selects the orientation. When the determinant is negative,
+A cage and a crystal shell use the same search for a one-to-one
+pairing with the ideal template. Each oxygen in a cage has three
+nearest bonds within 3.25 angstrom. In a crystal shell, the matcher
+connects unit directions with a separation below the midpoint between
+the first two spacings in the template. It places the site with the
+most neighbours already paired and checks the presence and absence of
+every bond to those neighbours. This search is independent of the
+coordinate axes.
+
+The crystal fit retains the measured bond lengths relative to their
+mean. If distortion breaks a bond or the fit misses the RMSD cutoff,
+the matcher also tries sorted rows at six turns about the z axis.
+When every z coordinate is distinct these turns give the same pairing.
+
+A ring uses the cyclic order of its atoms. For rings and cages the
+sign of the covariance determinant selects the orientation. When the determinant is negative,
 the matcher negates the covariance, solves for a proper rotation,
 then negates that rotation. When rounding could change the sign,
 rgsafemath sums the six triple products exactly. A zero determinant
