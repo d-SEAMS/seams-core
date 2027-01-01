@@ -3,7 +3,7 @@
 ** Timed driver for the four bulk analyses on one cubic-ice frame.
 **
 **   seams_bench [--cells N] [--traj PATH] [--frame N] [--type N]
-**               [--cutoff R] [--case all|neigh|q3|q6|rings|ice|horn|overlay|assignment]
+**               [--cutoff R] [--case all|neigh|q3|q6|rings|ice|horn|overlay|assignment|switch|states]
 **               [--warmup K] [--reps K]
 **
 ** Default input is a periodic diamond (ice Ic) lattice, 8x8x8
@@ -22,6 +22,7 @@
 #include <neighbours.hpp>
 #include <ring.hpp>
 #include <seams_input.hpp>
+#include <smooth_cv.hpp>
 #include <topo_bulk.hpp>
 
 #include <algorithm>
@@ -31,6 +32,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -323,7 +325,7 @@ void usage() {
   std::fprintf(stderr,
                "usage: seams_bench [--cells N] [--traj PATH] [--frame N]\n"
                "                   [--type N] [--cutoff R]\n"
-               "                   [--case all|neigh|q3|q6|rings|ice|horn|overlay|assignment]\n"
+               "                   [--case all|neigh|q3|q6|rings|ice|horn|overlay|assignment|switch|states]\n"
                "                   [--warmup K] [--reps K]\n");
 }
 
@@ -411,7 +413,9 @@ int main(int argc, char **argv) {
   const bool wantQ6 = all || opt.which == "q6";
   const bool wantRings = all || opt.which == "rings";
   const bool wantIce = all || opt.which == "ice";
-  if (!wantNeigh && !wantQ3 && !wantQ6 && !wantRings && !wantIce) {
+  const bool wantSwitch = opt.which == "switch";
+  const bool wantStates = opt.which == "states";
+  if (!wantNeigh && !wantQ3 && !wantQ6 && !wantRings && !wantIce && !wantSwitch && !wantStates) {
     std::fprintf(stderr, "unknown case %s\n", opt.which.c_str());
     usage();
     return 2;
@@ -445,6 +449,60 @@ int main(int argc, char **argv) {
     (void)digest;
   };
 
+  if (wantSwitch) {
+    const auto sw = smooth::makeSwitch(1.0, 0.0, 6, 12, 2.0, 3.0);
+    constexpr int steps = 32768;
+    double maxError = 0.0;
+    for (int i = 1; i <= steps; ++i) {
+      const long double x = 2.0L * i / steps;
+      const long double p = x * x * x * x * x * x;
+      const long double expected = -6 * p / (x * (1 + p) * (1 + p));
+      double slope = 0;
+      sw(static_cast<double>(x), slope);
+      maxError = std::max(maxError, static_cast<double>(std::abs(slope / expected - 1)));
+    }
+    std::printf("max_relative_slope_error %.17g\n", maxError);
+    once("switch", [&]() {
+      std::uint64_t h = 0xcbf29ce484222325ULL;
+      for (int j = 0; j < 16; ++j) {
+        for (int i = 1; i <= steps; ++i) {
+          double slope = 0;
+          const double value = sw(2.0 * i / steps, slope);
+          mixInt(h, value > 0.5);
+          if (!std::isfinite(slope)) {
+            std::exit(1);
+          }
+        }
+      }
+      return h;
+    });
+  }
+  if (wantStates) {
+    using smooth::Kind;
+    const auto sw = smooth::makeSwitch(0.3, 2.6, 6, 12, 3.0, 3.5);
+    smooth::Workspace ws(sw, 6);
+    std::vector<int> selected(static_cast<std::size_t>(prep.cloud.nop));
+    std::iota(selected.begin(), selected.end(), 0);
+    ws.rebuild(prep.cloud, std::move(selected), 0.4);
+    const double radius2 = ws.value(prep.cloud, Kind::GyrationRg2, -1, nullptr);
+    ws.addClause(0, Kind::GyrationRg2, -1, radius2 - 40, 1, true);
+    ws.addClause(1, Kind::State, 0, 0, 0, false);
+    ws.addClause(2, Kind::GyrationVolume, -1, 1000, 1000, true);
+    double chi[3];
+    std::vector<double> gradients(9 * static_cast<std::size_t>(prep.cloud.nop));
+    ws.states(prep.cloud, chi, gradients.data());
+    std::printf("complement %.17g volume_factor %.17g\n", chi[1], chi[2]);
+    once("states", [&]() {
+      std::uint64_t h = 0xcbf29ce484222325ULL;
+      for (int j = 0; j < 16; ++j) {
+        ws.states(prep.cloud, chi, j % 2 == 0 ? gradients.data() : nullptr);
+        for (double v : chi) {
+          mixInt(h, v >= 0.5);
+        }
+      }
+      return h;
+    });
+  }
   if (wantNeigh) {
     once("neigh", [&]() { return runNeigh(prep.cloud, opt.cutoff); });
   }

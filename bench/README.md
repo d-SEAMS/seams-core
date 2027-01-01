@@ -67,6 +67,15 @@ RMSD under translation for the two template searches. These checks run
 outside the timer. The timing checksum covers status and point count or
 the winning label and assignment length, so compare the errors as well.
 
+`--case switch` reports the largest relative slope error for the 6/12
+rational switch against the analytic derivative in long double. It
+times 16 passes over 32,768 distances from just above zero through two.
+`--case states` evaluates gyration, its volume and a complementary state
+on the frame, alternating values alone with values and gradients for
+16 evaluations. Its first line of results includes the small probability
+40 widths from the threshold. The checksums record which side of one
+half each value falls on.
+
 ## Every analysis beside another build
 
 `seams_operations` times each analysis on a straight and a sheared box.

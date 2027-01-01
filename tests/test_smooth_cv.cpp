@@ -370,6 +370,15 @@ TEST_CASE("rational switch matches its derivative and tapers to zero", "[smooth_
           SEAMS_ERR_RANGE);
 }
 
+TEST_CASE("A switch that rounds to one keeps its nonzero slope", "[smooth_cv]") {
+  double s = 0.0, derivative = 0.0;
+  REQUIRE(seams_switch_rational(0x1p-14, 1.0, 0.0, 6, 12, 2.0, 3.0,
+                                &s, &derivative) == SEAMS_OK);
+  // (1 + x^6)^-1 rounds to one. Its derivative rounds to -6 x^5.
+  REQUIRE(s == 1.0);
+  REQUIRE(derivative == -6.0 * 0x1p-70);
+}
+
 TEST_CASE("the switch slope at d0 is the right derivative", "[smooth_cv]") {
   // Past d0, R = 1 - x^n + O(x^(n+1)) with m = 2n, so the right derivative
   // at d0 is -1 / r0 for n = 1 and 0 for n >= 2, and the forward difference
