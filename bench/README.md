@@ -50,6 +50,23 @@ was copied out of the build tree and still needs the build's
 shared libraries. The timed region is one full analysis after one
 warmup, on one thread.
 
+## Translation and fit error
+
+The three fitting cases use their own inputs. Select them explicitly
+with `--case horn --case overlay --case assignment` in `measure.py`.
+They fit ice Ih, ice Ic and pentagonal dodecahedra on a 1/256 angstrom
+grid, at the origin and translated by powers of two. The translation
+preserves every input bit of the relative coordinates.
+
+- `horn` fits corresponding points. The exact RMSD is zero.
+- `overlay` uses the bond graph, with reflections in half the inputs.
+- `assignment` searches from 24 rotations without a given correspondence.
+
+The driver reports the largest RMSD for `horn` and the largest change in
+RMSD under translation for the two template searches. These checks run
+outside the timer. The timing checksum covers status and point count or
+the winning label and assignment length, so compare the errors as well.
+
 ## Every analysis beside another build
 
 `seams_operations` times each analysis on a straight and a sheared box.

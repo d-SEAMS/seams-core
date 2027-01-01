@@ -3,7 +3,7 @@
 ** Timed driver for the four bulk analyses on one cubic-ice frame.
 **
 **   seams_bench [--cells N] [--traj PATH] [--frame N] [--type N]
-**               [--cutoff R] [--case all|neigh|q3|q6|rings|ice]
+**               [--cutoff R] [--case all|neigh|q3|q6|rings|ice|horn|overlay|assignment]
 **               [--warmup K] [--reps K]
 **
 ** Default input is a periodic diamond (ice Ic) lattice, 8x8x8
@@ -13,9 +13,11 @@
 ** the timed region. Each line is one full run of one analysis.
 */
 
+#include <absOrientation.hpp>
 #include <bop.hpp>
 #include <cage.hpp>
 #include <franzblau.hpp>
+#include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
 #include <ring.hpp>
@@ -24,6 +26,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -209,6 +212,93 @@ struct Options {
   std::string which = "all";
 };
 
+// The grid makes both the cyclic rotation and the large translation exact
+// in binary64. Any change in RMSD with the origin comes from the fit.
+struct FitInput {
+  Eigen::MatrixXd reference, local, translated;
+};
+
+std::vector<FitInput> fitInputs(bool reflections) {
+  std::vector<FitInput> inputs;
+  for (auto kind : {symm::Kind::iceIh, symm::Kind::iceIc, symm::Kind::cage512}) {
+    for (int k = 0; k < 4; ++k) {
+      FitInput f;
+      f.reference = symm::points(kind);
+      for (Eigen::Index i = 0; i < f.reference.size(); ++i) {
+        f.reference(i) = (std::round(f.reference(i) * 256) + (i + k) % 5 - 2) / 256;
+      }
+      f.local = f.reference;
+      f.local.col(0) = f.reference.col(1);
+      f.local.col(1) = f.reference.col(2);
+      f.local.col(2) = f.reference.col(0);
+      if (reflections && k % 2 == 1) {
+        f.local.col(2) *= -1;
+      }
+      f.translated = f.local.rowwise() + Eigen::RowVector3d(0x1p42, -0x1p41, 0x1p40);
+      inputs.push_back(std::move(f));
+    }
+  }
+  return inputs;
+}
+
+int runFits(const Options &opt) {
+  const bool known = opt.which == "horn";
+  const bool overlay = opt.which == "overlay";
+  const auto inputs = fitInputs(overlay);
+  const auto *backend = overlay ? "kernel" : "kabsch";
+  std::vector<double> quat, distances;
+  auto fit = [&](const FitInput &f, const Eigen::MatrixXd &mobile, std::uint64_t &h) {
+    double rms = 0.0;
+    if (known) {
+      double scale = 0.0;
+      const int status = absor::hornAbsOrientation(f.reference, mobile, quat, rms, distances, scale);
+      mixInt(h, status);
+      mix(h, distances.size());
+      if (status != 0) {
+        std::exit(1);
+      }
+    } else {
+      const auto hit = symm::best(mobile, backend);
+      mixInt(h, static_cast<int>(hit.kind));
+      mix(h, hit.permutation.size());
+      if (hit.status != 0) {
+        std::exit(1);
+      }
+      rms = hit.rmsd;
+    }
+    if (!std::isfinite(rms) || rms < 0) {
+      std::exit(1);
+    }
+    return rms;
+  };
+  std::uint64_t digest = 0;
+  double error = 0;
+  for (const auto &f : inputs) {
+    const double near = fit(f, f.local, digest);
+    const double far = fit(f, f.translated, digest);
+    error = std::max(error, known ? std::max(near, far) : std::abs(far - near));
+  }
+  const int batches = known ? 512 : overlay ? 32 : 4;
+  std::printf("fits %zu %s %.17g\n", inputs.size() * batches,
+              known ? "max_rmsd" : "max_translation_drift", error);
+  auto batch = [&] {
+    std::uint64_t h = 0xcbf29ce484222325ULL;
+    for (int i = 0; i < batches; ++i) {
+      for (const auto &f : inputs) {
+        fit(f, i % 2 ? f.local : f.translated, h);
+      }
+    }
+    return h;
+  };
+  for (int rep = -opt.warmup; rep < opt.reps; ++rep) {
+    const double seconds = timeCall(batch, digest);
+    if (rep >= 0) {
+      report(opt.which.c_str(), rep, seconds, digest);
+    }
+  }
+  return 0;
+}
+
 bool parseInt(const char *text, int &out) {
   char *end = nullptr;
   const long v = std::strtol(text, &end, 10);
@@ -233,7 +323,7 @@ void usage() {
   std::fprintf(stderr,
                "usage: seams_bench [--cells N] [--traj PATH] [--frame N]\n"
                "                   [--type N] [--cutoff R]\n"
-               "                   [--case all|neigh|q3|q6|rings|ice]\n"
+               "                   [--case all|neigh|q3|q6|rings|ice|horn|overlay|assignment]\n"
                "                   [--warmup K] [--reps K]\n");
 }
 
@@ -301,6 +391,9 @@ int main(int argc, char **argv) {
   }
 #endif
 
+  if (opt.which == "horn" || opt.which == "overlay" || opt.which == "assignment") {
+    return runFits(opt);
+  }
   Cloud cloud;
   if (!opt.traj.empty()) {
     cloud = sinp::readLammpsTrjO(opt.traj, opt.frame, cloud, opt.type);
