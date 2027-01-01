@@ -118,6 +118,11 @@ neighbours of each iron atom and reports the number identified as BCC.
 The two `nucleus` cases report the same extended CHILL+ size. One
 counts the membership column in the atom labels. The other reads it
 from the frame analysis, which also finds rings up to size six.
+The brine census labels liquid pockets and assigns ions in both boxes.
+The front velocity, slope interval and ring lead use 148 observations.
+The interval draws 2000 paired samples with a fixed seed. The ice
+signal lags the ring signal by three observations.
+
 The table has the medians, the type 7 interquartile ranges and the relative
 change.
 The last column is the largest relative difference between the values of the two

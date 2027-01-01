@@ -369,6 +369,10 @@ void addFrame(std::vector<Case> &cases, const std::string &tag, const Frames &f)
   put("concentration profile", [&b, solid, waters, ions] {
     return static_cast<double>(site::concentrationProfile(b, solid, waters, ions, 32).bins.size());
   });
+  put("brine pockets", [&b, solid, waters, ions] {
+    const auto census = site::brinePockets(b, solid, waters, ions, 3.5);
+    return static_cast<double>(census.reservoirWaters + census.nPockets);
+  });
 
   // Sites and bonds.
   put("ion environment", [&b, solid, ions] {
@@ -517,6 +521,28 @@ int main(int argc, char **argv) {
                        sum += std::norm(y[3]);
                      }
                      return sum;
+                   }});
+  // The ring signal precedes the ice signal by three frames.
+  std::vector<double> times(148), front(148), rings(148), frozen(148);
+  Noise noise;
+  for (std::size_t i = 0; i < times.size(); ++i) {
+    const auto frame = static_cast<double>(i);
+    times[i] = 0.05 * frame;
+    front[i] = 57.0 - 0.04 * frame + 1.6 * noise();
+    rings[i] = 0.25 + 0.003 * frame + 0.05 * noise();
+    frozen[i] = rings[i < 3 ? 0 : i - 3];
+  }
+  cases.push_back({"front velocity/none", [&times, &front] {
+                     const auto fit = site::linearFit(times, front);
+                     return fit.slope + fit.slopeStdErr;
+                   }});
+  cases.push_back({"front slope interval/none", [&times, &front] {
+                     const auto ci = science::bootstrapSlope(times, front, 2000, 27011);
+                     return ci.hi - ci.lo;
+                   }});
+  cases.push_back({"ring lead/none", [&rings, &frozen] {
+                     const auto lead = nucleation::ringLead(rings, frozen);
+                     return lead.corrLag + lead.corr;
                    }});
   using Clock = std::chrono::steady_clock;
   for (const auto &item : cases) {
