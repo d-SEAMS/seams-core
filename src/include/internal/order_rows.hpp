@@ -20,6 +20,12 @@ std::vector<RuleLabels> compareChillPlus(
     molSys::PointCloud<molSys::Point<double>, double> &cloud,
     const std::vector<std::vector<int>> &rows);
 
+// Store the published labels in the cloud and return the OVITO labels.
+// Only the published rule writes bonds, and only on request.
+std::vector<molSys::atom_state_type> bothChillPlusCsr(
+    molSys::PointCloud<molSys::Point<double>, double> &cloud,
+    const std::vector<int> &offsets, const std::vector<int> &cols, bool keepBonds);
+
 // Compute local q4 and q6, with a separate request for each average.
 // Unrequested averages need no storage in the C interfaces.
 void q4q6Columns(const molSys::PointCloud<molSys::Point<double>, double> &cloud,

@@ -957,12 +957,12 @@ std::complex<double> sph::lookupTableQ6(int m, std::array<double, 2> angles) {
  *  materials pass their own registered rules.
  */
 template <bool Compare = false>
-static void classifyBondsReal(
+static bool classifyBondsReal(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &nList, const chill::BondClassifier &rule,
     bool isSlice, const std::vector<int> *csrOff = nullptr,
     const std::vector<int> *csrCols = nullptr, bool closed = true,
-    chill::RuleLabels *labels = nullptr) {
+    chill::RuleLabels *labels = nullptr, bool keepBonds = true) {
   const L3Arithmetic arithmetic;
   std::optional<seams::PinSession> placed;
   if (useTeam(yCloud.nop, arithmetic.teamAtoms())) {
@@ -1029,6 +1029,7 @@ static void classifyBondsReal(
   };
   std::unique_ptr<Extra[]> whole;
   std::vector<PlusCounts> nearest;
+  std::atomic<bool> coincident{false};
   if constexpr (Compare) {
     whole.reset(new Extra[static_cast<std::size_t>(nop)]);
     nearest.resize(static_cast<std::size_t>(nop));
@@ -1039,7 +1040,7 @@ static void classifyBondsReal(
   for (int i = 0; i < nop; i++) {
     auto &p = yCloud.pts[static_cast<std::size_t>(i)];
     xyz[static_cast<std::size_t>(i)] = {p.x, p.y, p.z};
-    if constexpr (!Compare) {
+    if (!Compare || keepBonds) {
       p.c_ij.clear();
     }
     std::fill_n(qAtom + static_cast<std::size_t>(i) * kRealL3, kRealL3, 0.0);
@@ -1156,8 +1157,13 @@ static void classifyBondsReal(
         return;
       }
       if constexpr (Compare) {
-        labels[iatom].shell = chill::cutoffShellCount(yCloud, nList, iatom);
+        labels[iatom].shell = rowOf ? chill::cutoffShellCount(yCloud, nList, iatom) : nCand;
         selectNearest(candidates, nCand, nCand);
+        if (!rowOf && !(candidates[0].d2 > 0.0)) {
+          // The two CSR rules differ on whether a coincident site counts.
+          coincident.store(true, std::memory_order_relaxed);
+          return;
+        }
         if (nCand > keep) {
           auto &row = whole[static_cast<std::size_t>(iatom)];
           row.norm = arithmetic.evaluate(candidates, nCand, row.q);
@@ -1180,6 +1186,11 @@ static void classifyBondsReal(
     });
   }
   errors.rethrow();
+  if constexpr (Compare) {
+    if (coincident.load(std::memory_order_relaxed)) {
+      return false;
+    }
+  }
   const auto neighbourAt = [&](int atom, int slot) {
     if (fixedKeep) {
       return chosen[static_cast<std::size_t>(atom) * static_cast<std::size_t>(keepMax) +
@@ -1205,7 +1216,7 @@ static void classifyBondsReal(
       const double *qI = qAtom + static_cast<std::size_t>(iatom) * kRealL3;
       const double normI = qNorm[static_cast<std::size_t>(iatom)];
       auto &bonds = yCloud.pts[static_cast<std::size_t>(iatom)].c_ij;
-      if constexpr (!Compare) {
+      if (!Compare || keepBonds) {
         bonds.reserve(static_cast<std::size_t>(keep));
       }
       PlusCounts inclusive, open;
@@ -1231,7 +1242,8 @@ static void classifyBondsReal(
             inclusive.add(chill::classifyBond(full, rule));
             open.add(chill::classifyBond(full, rule, false));
           }
-        } else {
+        }
+        if (!Compare || keepBonds) {
           bonds.push_back({bond, cij});
         }
       }
@@ -1265,6 +1277,7 @@ static void classifyBondsReal(
       });
     }
   }
+  return true;
 }
 
 std::vector<chill::RuleLabels> chill::compareChillPlus(
@@ -1272,9 +1285,35 @@ std::vector<chill::RuleLabels> chill::compareChillPlus(
     const std::vector<std::vector<int>> &rows) {
   std::vector<RuleLabels> labels(static_cast<std::size_t>(std::max(0, cloud.nop)));
   if (!labels.empty()) {
-    classifyBondsReal<true>(cloud, rows, chillPlusRule(), false, nullptr, nullptr, true, labels.data());
+    classifyBondsReal<true>(cloud, rows, chillPlusRule(), false, nullptr, nullptr, true,
+                            labels.data(), false);
   }
   return labels;
+}
+
+std::vector<molSys::atom_state_type> chill::bothChillPlusCsr(
+    molSys::PointCloud<molSys::Point<double>, double> &cloud,
+    const std::vector<int> &offsets, const std::vector<int> &cols, bool keepBonds) {
+  if (cloud.nop <= 0 || offsets.size() <= static_cast<std::size_t>(cloud.nop)) {
+    return {};
+  }
+  const auto n = static_cast<std::size_t>(cloud.nop);
+  std::vector<RuleLabels> labels(n);
+  std::vector<molSys::atom_state_type> ovito(n);
+  if (!classifyBondsReal<true>(cloud, {}, chillPlusRule(), false, &offsets, &cols, true,
+                               labels.data(), keepBonds)) {
+    chillPlusOvitoFromCsr(cloud, offsets, cols);
+    for (std::size_t i = 0; i < n; ++i) {
+      ovito[i] = cloud.pts[i].iceType;
+    }
+    chillPlusFromCsr(cloud, offsets, cols, keepBonds);
+    return ovito;
+  }
+  for (std::size_t i = 0; i < n; ++i) {
+    ovito[i] = labels[i].ovito;
+    cloud.pts[i].iceType = labels[i].published;
+  }
+  return ovito;
 }
 
 void chill::classifyBonds(
