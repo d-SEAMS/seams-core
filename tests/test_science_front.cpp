@@ -10,6 +10,8 @@
 
 #include "rewritten_cell.hpp"
 
+#include <chill_plus_scheme.hpp>
+#include <neighbours.hpp>
 #include <science_front.hpp>
 #include <seams_input.hpp>
 
@@ -108,6 +110,40 @@ TEST_CASE("ideal ice Ih is hexagonal under CHILL+ and the shell label", "[scienc
   REQUIRE(labeled.polytypeBoth == 128);
   REQUIRE(labeled.polytypeAgree == 128);
   REQUIRE(labeled.extended.size == 128);
+}
+
+TEST_CASE("both nucleus labels and the published bonds need only cloud indices", "[science]") {
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  cloud = sinp::readLammpsTrjO("traj/interface_f0.lammpstrj", 1, cloud, 1);
+  REQUIRE(cloud.nop == 864);
+  const auto ids = nneigh::neighListO(science::kCutoffA, cloud, 1);
+  auto published = cloud;
+  auto ovito = cloud;
+  chill::applyChillPlus(published, ids, chill::ChillPlusRule::Published, false);
+  chill::applyChillPlus(ovito, ids, chill::ChillPlusRule::Ovito, false);
+
+  cloud.idIndexMap.clear();
+  const auto rows = science::labelAtoms(cloud);
+  const auto census = science::nucleusOf(cloud, 1);
+  REQUIRE(rows.size() == cloud.pts.size());
+  int members = 0;
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    const auto &atom = published.pts[i];
+    REQUIRE(rows[i].id == atom.atomID);
+    REQUIRE(rows[i].chill == static_cast<int>(atom.iceType));
+    REQUIRE(rows[i].chillOvito == static_cast<int>(ovito.pts[i].iceType));
+    REQUIRE(cloud.pts[i].iceType == atom.iceType);
+    const auto &bonds = cloud.pts[i].c_ij;
+    REQUIRE(bonds.size() == atom.c_ij.size());
+    for (std::size_t k = 0; k < bonds.size(); ++k) {
+      REQUIRE(bonds[k].classifier == atom.c_ij[k].classifier);
+      REQUIRE(bonds[k].c_value == atom.c_ij[k].c_value);
+    }
+    members += rows[i].inExtended;
+  }
+  REQUIRE(members > 0);
+  REQUIRE(members < cloud.nop);
+  REQUIRE(members == census.extended.size);
 }
 
 TEST_CASE("disordering one half lowers the solid fraction there", "[science]") {
