@@ -282,6 +282,50 @@ TEST_CASE("published cutoff CHILL+ matches the neighbour-list rule", "[chill][so
   check(liquid);
 }
 
+TEST_CASE("CHILL+ retains the same four correlations on translated images",
+          "[chill][translated-bonds]") {
+  auto cloud = iceIc(2);
+  // Make all coordinates and box translations exactly representable.
+  const double scale = 8.0 / cloud.box[0];
+  cloud.box = {12.0, 12.0, 12.0};
+  for (auto &p : cloud.pts) {
+    p.x = 1.5 * std::round(scale * p.x);
+    p.y = 1.5 * std::round(scale * p.y);
+    p.z = 1.5 * std::round(scale * p.z);
+  }
+  cloud.pts[0].x += 0.125;
+  cloud.pts[9].y -= 0.0625;
+  std::vector<int> offsets, cols;
+  REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, 3.5, offsets, cols));
+  auto expected = cloud;
+  chill::chillPlusFromCsr(expected, offsets, cols, true);
+  for (const double origin : {0.0, 0x1p24, 0x1p32}) {
+    auto shifted = cloud;
+    for (auto &p : shifted.pts) {
+      p.x += origin + 12 * (p.atomID % 7 - 3);
+      p.y += origin + 12 * (p.atomID % 5 - 2);
+      p.z += origin + 12 * (p.atomID % 3 - 1);
+    }
+    for (const auto classify : {chill::chillPlusPublishedCutoff, chill::chillPlusRowByRow}) {
+      CAPTURE(origin);
+      auto actual = shifted;
+      REQUIRE(classify(actual, 3.5, 1));
+      for (std::size_t i = 0; i < actual.pts.size(); ++i) {
+        CAPTURE(i);
+        const auto &a = actual.pts[i];
+        const auto &b = expected.pts[i];
+        REQUIRE(a.iceType == b.iceType);
+        REQUIRE(a.c_ij.size() == 4);
+        REQUIRE(b.c_ij.size() == 4);
+        for (std::size_t k = 0; k < 4; ++k) {
+          REQUIRE(a.c_ij[k].classifier == b.c_ij[k].classifier);
+          REQUIRE(a.c_ij[k].c_value == b.c_ij[k].c_value);
+        }
+      }
+    }
+  }
+}
+
 TEST_CASE("CHILL+ reads rows one at a time as it reads a list", "[chill][solid]") {
   const auto check = [](molSys::PointCloud<molSys::Point<double>, double> cloud, double cutoff) {
     auto walked = cloud;
