@@ -1265,6 +1265,10 @@ capi seams_cv_state_clause ok
 
 ### seams_cv_states
 
+All gyration clauses in a call use the same unwrapped coordinates.
+Each clause still selects its own weights. The engine recomputes the
+coordinates on the next call, including when the neighbour list is reused.
+
 The call is in `docs/examples/c_api_tour.c`. The run prints:
 
 ```

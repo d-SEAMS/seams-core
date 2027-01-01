@@ -1509,7 +1509,7 @@ void Workspace::rebuild(const Cloud &cloud, std::vector<int> selected, double sk
   sumAt_.clear();
   cage_ = CageIndex{};
   hexZero_.clear();
-  edgeWeights(cloud);
+  edgeWeights(cloud, false);
 }
 
 bool Workspace::stale(const Cloud &cloud) const {
@@ -1580,30 +1580,46 @@ void Workspace::checkKind(Kind kind, int arg) const {
   throw std::invalid_argument("unknown collective variable kind");
 }
 
-void Workspace::edgeWeights(const Cloud &cloud) {
+namespace {
+
+// Wrap each directed step from a to b in one batch. A reversed step can
+// select a different image at half a period, so keep the traversal order.
+double *wrappedSteps(const Cloud &cloud, const std::vector<std::array<int, 2>> &steps,
+                     std::vector<double> &row) {
+  const std::size_t n = steps.size();
+  row.resize(7 * n);
+  double *const back = row.data();
+  double *const d = back + 3 * n;
+  for (std::size_t k = 0; k < n; ++k) {
+    const auto &a = cloud.pts[static_cast<std::size_t>(steps[k][0])];
+    const auto &b = cloud.pts[static_cast<std::size_t>(steps[k][1])];
+    back[k] = a.x - b.x;
+    back[n + k] = a.y - b.y;
+    back[2 * n + k] = a.z - b.z;
+  }
+  const gen::DeltaRow wraps(gen::makeFracBox(cloud), gen::coordinateSpan(cloud));
+  wraps(0.0, 0.0, 0.0, back, back + n, back + 2 * n, n, d, d + n, d + 2 * n, d + 3 * n);
+  return d;
+}
+
+} // namespace
+
+void Workspace::edgeWeights(const Cloud &cloud, bool gradients) {
   seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   const std::size_t ne = topo_.edges.size();
   s_.resize(ne);
   ds_.resize(ne);
-  unit_.resize(ne);
-  // Every edge at once: the wrap of zero minus the step back along the edge.
-  std::vector<double> &row = edgeRow_;
-  row.resize(7 * ne);
-  double *const back = row.data();
-  double *const d = back + 3 * ne;
-  double *const r = d + 3 * ne;
-  for (std::size_t e = 0; e < ne; ++e) {
-    const auto &pi = cloud.pts[static_cast<std::size_t>(topo_.edges[e][0])];
-    const auto &pj = cloud.pts[static_cast<std::size_t>(topo_.edges[e][1])];
-    back[e] = pi.x - pj.x;
-    back[ne + e] = pi.y - pj.y;
-    back[2 * ne + e] = pi.z - pj.z;
+  if (ne == 0) {
+    return;
   }
-  const gen::DeltaRow wraps(gen::makeFracBox(cloud), gen::coordinateSpan(cloud));
-  wraps(0.0, 0.0, 0.0, back, back + ne, back + 2 * ne, ne, d, d + ne, d + 2 * ne, r);
+  double *const d = wrappedSteps(cloud, topo_.edges, edgeRow_);
+  double *const r = d + 3 * ne;
   roots(r, ne);
   switches(sw_, r, ne, s_.data(), ds_.data());
-  units(d, d + ne, d + 2 * ne, r, ne, unit_.data());
+  if (gradients) {
+    unit_.resize(ne);
+    units(d, d + ne, d + 2 * ne, r, ne, unit_.data());
+  }
 }
 
 std::size_t Workspace::hexPairCount() const {
@@ -1646,7 +1662,44 @@ void Workspace::edgesToAtoms(const std::vector<double> &sbar, std::vector<double
   }
 }
 
-double Workspace::gyration(const Cloud &cloud, GyrationTerm term, int arg,
+// Root every component at the first selected site. Following bonds from
+// that root keeps nearby atoms together across a periodic face.
+Workspace::Coordinates Workspace::unwrap(const Cloud &cloud) {
+  const std::size_t n = static_cast<std::size_t>(topo_.nAtoms);
+  std::vector<std::array<int, 2>> steps;
+  steps.reserve(selected_.size());
+  std::vector<char> seen(n, 0);
+  for (const int start : selected_) {
+    if (seen[static_cast<std::size_t>(start)] != 0) {
+      continue;
+    }
+    seen[static_cast<std::size_t>(start)] = 1;
+    std::size_t head = steps.size();
+    steps.push_back({selected_.front(), start});
+    for (; head < steps.size(); ++head) {
+      const int a = steps[head][1];
+      for (int x = topo_.adjOff[static_cast<std::size_t>(a)];
+           x < topo_.adjOff[static_cast<std::size_t>(a) + 1]; ++x) {
+        const int b = topo_.adjAtom[static_cast<std::size_t>(x)];
+        if (seen[static_cast<std::size_t>(b)] == 0) {
+          seen[static_cast<std::size_t>(b)] = 1;
+          steps.push_back({a, b});
+        }
+      }
+    }
+  }
+  const double *d = wrappedSteps(cloud, steps, edgeRow_);
+  Coordinates u(n);
+  for (std::size_t k = 0; k < steps.size(); ++k) {
+    const auto [a, b] = steps[k];
+    const auto &foot = u[static_cast<std::size_t>(a)];
+    u[static_cast<std::size_t>(b)] = {foot[0] + d[k], foot[1] + d[steps.size() + k],
+                                      foot[2] + d[2 * steps.size() + k]};
+  }
+  return u;
+}
+
+double Workspace::gyration(const Coordinates &u, GyrationTerm term, int arg,
                            std::vector<double> *grad) {
   const int n = topo_.nAtoms;
   std::vector<double> w;
@@ -1664,83 +1717,36 @@ double Workspace::gyration(const Cloud &cloud, GyrationTerm term, int arg,
   if (selected_.empty()) {
     return 0.0;
   }
-  // Unwrap along graph bonds; a component the graph does not reach is placed
-  // by the minimum image of its first atom from the first selected atom. Both
-  // images are Euclidean: a bond may outgrow the Smith ball by the skin
-  // before the list goes stale, and a placement is any distance.
-  const gen::FracBox box = gen::makeFracBox(cloud);
-  const auto &origin = cloud.pts[static_cast<std::size_t>(selected_.front())];
-  // Atoms in the order the graph reaches them, each with the atom it hangs on.
-  // The first atom of a component hangs on none.
-  std::vector<int> order;
-  std::vector<int> from;
-  order.reserve(static_cast<std::size_t>(n));
-  from.reserve(static_cast<std::size_t>(n));
-  std::vector<char> seen(static_cast<std::size_t>(n), 0);
-  for (const int start : selected_) {
-    if (seen[static_cast<std::size_t>(start)] != 0) {
-      continue;
-    }
-    seen[static_cast<std::size_t>(start)] = 1;
-    std::size_t head = order.size();
-    order.push_back(start);
-    from.push_back(-1);
-    for (; head < order.size(); ++head) {
-      const int a = order[head];
-      for (int x = topo_.adjOff[static_cast<std::size_t>(a)];
-           x < topo_.adjOff[static_cast<std::size_t>(a) + 1]; ++x) {
-        const int b = topo_.adjAtom[static_cast<std::size_t>(x)];
-        if (seen[static_cast<std::size_t>(b)] == 0) {
-          seen[static_cast<std::size_t>(b)] = 1;
-          order.push_back(b);
-          from.push_back(a);
-        }
+  rgsafemath::Sum2 mass, moment[3];
+  for (const int i : selected_) {
+    const auto &p = u[static_cast<std::size_t>(i)];
+    if (arg < 0) {
+      for (std::size_t k = 0; k < 3; ++k) {
+        moment[k].add(p[k]);
+      }
+    } else {
+      const double wi = weight(i);
+      mass.add(wi);
+      for (std::size_t k = 0; k < 3; ++k) {
+        moment[k].add_prod(wi, p[k]);
       }
     }
   }
-  // Every step at once: the wrap of zero minus the step back along the bond.
-  const std::size_t reached = order.size();
-  std::vector<double> step(7 * reached);
-  double *const back = step.data();
-  double *const ahead = back + 3 * reached;
-  for (std::size_t k = 0; k < reached; ++k) {
-    const auto &p = cloud.pts[static_cast<std::size_t>(order[k])];
-    const auto &q = from[k] < 0 ? origin : cloud.pts[static_cast<std::size_t>(from[k])];
-    back[k] = q.x - p.x;
-    back[reached + k] = q.y - p.y;
-    back[2 * reached + k] = q.z - p.z;
-  }
-  const gen::DeltaRow wraps(box, gen::coordinateSpan(cloud));
-  wraps(0.0, 0.0, 0.0, back, back + reached, back + 2 * reached, reached, ahead, ahead + reached,
-        ahead + 2 * reached, ahead + 3 * reached);
-  std::vector<std::array<double, 3>> u(static_cast<std::size_t>(n));
-  for (std::size_t k = 0; k < reached; ++k) {
-    // Keep each component relative to the same site. Adding the absolute
-    // origin here loses low bits that the centroid subtraction needs.
-    const auto foot = from[k] < 0 ? std::array<double, 3>{} : u[static_cast<std::size_t>(from[k])];
-    u[static_cast<std::size_t>(order[k])] = {foot[0] + ahead[k], foot[1] + ahead[reached + k],
-                                             foot[2] + ahead[2 * reached + k]};
-  }
-  rgsafemath::Sum2 mass, moment[3];
-  for (const int i : selected_) {
-    const double wi = weight(i);
-    mass.add(wi);
-    for (std::size_t k = 0; k < 3; ++k) {
-      moment[k].add_prod(wi, u[static_cast<std::size_t>(i)][k]);
-    }
-  }
-  const double total = mass.value();
+  const double total = arg < 0 ? static_cast<double>(selected_.size()) : mass.value();
   if (!(total > 0.0)) {
     return 0.0;
   }
   const double c[3] = {moment[0].value() / total, moment[1].value() / total,
                        moment[2].value() / total};
+  const auto centered = [&](int i) {
+    const auto &p = u[static_cast<std::size_t>(i)];
+    return std::array<double, 3>{p[0] - c[0], p[1] - c[1], p[2] - c[2]};
+  };
   double g[3][3] = {};
   for (const int i : selected_) {
     const double wi = weight(i);
-    auto &x = u[static_cast<std::size_t>(i)];
+    const auto x = centered(i);
     for (std::size_t k = 0; k < 3; ++k) {
-      x[k] -= c[k];
       g[k][k] += wi * x[k] * x[k];
     }
     if (term != GyrationTerm::Rg2) {
@@ -1795,7 +1801,8 @@ double Workspace::gyration(const Cloud &cloud, GyrationTerm term, int arg,
   std::vector<double> wbar(arg >= 0 ? static_cast<std::size_t>(n) : 0, 0.0);
   for (const int i : selected_) {
     const double wi = weight(i);
-    const double *x = u[static_cast<std::size_t>(i)].data();
+    const auto offset = centered(i);
+    const double *x = offset.data();
     double *gi = grad->data() + 3 * static_cast<std::size_t>(i);
     if (term == GyrationTerm::Rg2) {
       for (int k = 0; k < 3; ++k) {
@@ -1843,7 +1850,8 @@ double Workspace::gyration(const Cloud &cloud, GyrationTerm term, int arg,
   return result;
 }
 
-double Workspace::channel(const Cloud &cloud, Kind kind, int arg, std::vector<double> *grad) {
+double Workspace::channel(const Cloud &cloud, Kind kind, int arg, std::vector<double> *grad,
+                          Coordinates &unwrapped) {
   if (grad != nullptr) {
     grad->assign(3 * static_cast<std::size_t>(cloud.nop), 0.0);
   }
@@ -1851,7 +1859,10 @@ double Workspace::channel(const Cloud &cloud, Kind kind, int arg, std::vector<do
     const GyrationTerm term = kind == Kind::GyrationRg2       ? GyrationTerm::Rg2
                               : kind == Kind::GyrationVolume ? GyrationTerm::Volume
                                                              : GyrationTerm::E2;
-    return gyration(cloud, term, arg, grad);
+    if (unwrapped.empty() && !selected_.empty()) {
+      unwrapped = unwrap(cloud);
+    }
+    return gyration(unwrapped, term, arg, grad);
   }
   if (kind == Kind::RingCount && grad == nullptr) {
     if (!sumsReady_ || sumAt_ != s_) {
@@ -1936,8 +1947,18 @@ void Workspace::addClause(int state, Kind kind, int arg, double threshold, doubl
 
 void Workspace::stateValues(const Cloud &cloud, std::vector<double> &chi,
                             std::vector<std::vector<double>> *grads) {
+  // A negative argument selects unit weights for gyration. References
+  // to other states take their gradients from those states directly.
+  const bool bondGradients = grads != nullptr &&
+      std::any_of(states_.begin(), states_.end(), [](const auto &state) {
+        return std::any_of(state.begin(), state.end(), [](const Clause &c) {
+          return c.kind != Kind::State && c.arg >= 0;
+        });
+      });
+  edgeWeights(cloud, bondGradients);
   const std::size_t dim = 3 * static_cast<std::size_t>(cloud.nop);
   std::map<std::pair<int, int>, std::pair<double, std::vector<double>>> cache;
+  Coordinates unwrapped;
   chi.assign(states_.size(), 0.0);
   if (grads != nullptr) {
     grads->assign(states_.size(), std::vector<double>(dim, 0.0));
@@ -1970,7 +1991,7 @@ void Workspace::stateValues(const Cloud &cloud, std::vector<double> &chi,
         if (it == cache.end()) {
           std::vector<double> g;
           const double val =
-              channel(cloud, clause.kind, clause.arg, grads != nullptr ? &g : nullptr);
+              channel(cloud, clause.kind, clause.arg, grads != nullptr ? &g : nullptr, unwrapped);
           it = cache.emplace(key, std::make_pair(val, std::move(g))).first;
         }
         v = it->second.first;
@@ -2032,7 +2053,6 @@ void Workspace::stateValues(const Cloud &cloud, std::vector<double> &chi,
 
 double Workspace::value(const Cloud &cloud, Kind kind, int arg, double *grad) {
   checkKind(kind, arg);
-  edgeWeights(cloud);
   const std::size_t dim = 3 * static_cast<std::size_t>(cloud.nop);
   if (kind == Kind::State) {
     std::vector<double> chi;
@@ -2045,8 +2065,10 @@ double Workspace::value(const Cloud &cloud, Kind kind, int arg, double *grad) {
     }
     return chi[k];
   }
+  edgeWeights(cloud, grad != nullptr && arg >= 0);
   std::vector<double> g;
-  const double v = channel(cloud, kind, arg, grad != nullptr ? &g : nullptr);
+  Coordinates unwrapped;
+  const double v = channel(cloud, kind, arg, grad != nullptr ? &g : nullptr, unwrapped);
   requireFinite(v, grad != nullptr ? &g : nullptr);
   if (grad != nullptr) {
     std::copy(g.begin(), g.begin() + static_cast<std::ptrdiff_t>(dim), grad);
@@ -2055,7 +2077,6 @@ double Workspace::value(const Cloud &cloud, Kind kind, int arg, double *grad) {
 }
 
 void Workspace::states(const Cloud &cloud, double *chi, double *grad) {
-  edgeWeights(cloud);
   std::vector<double> values;
   std::vector<std::vector<double>> grads;
   stateValues(cloud, values, grad != nullptr ? &grads : nullptr);

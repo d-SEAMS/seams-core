@@ -351,12 +351,15 @@ private:
     bool above;
   };
 
-  void edgeWeights(const Cloud &cloud);
+  using Coordinates = std::vector<std::array<double, 3>>;
+  void edgeWeights(const Cloud &cloud, bool gradients);
+  Coordinates unwrap(const Cloud &cloud);
   void refreshHexPairs();
-  double channel(const Cloud &cloud, Kind kind, int arg, std::vector<double> *grad);
+  double channel(const Cloud &cloud, Kind kind, int arg, std::vector<double> *grad,
+                 Coordinates &unwrapped);
   enum class GyrationTerm { Rg2, Volume, E2 };
 
-  double gyration(const Cloud &cloud, GyrationTerm term, int arg, std::vector<double> *grad);
+  double gyration(const Coordinates &u, GyrationTerm term, int arg, std::vector<double> *grad);
   void stateValues(const Cloud &cloud, std::vector<double> &chi,
                    std::vector<std::vector<double>> *grads);
   void edgesToAtoms(const std::vector<double> &sbar, std::vector<double> &grad) const;
@@ -426,7 +429,7 @@ private:
   std::vector<char> hexZero_;
   std::vector<double> ds_;
   std::vector<std::array<double, 3>> unit_;
-  std::vector<double> edgeRow_; // work space of edgeWeights
+  std::vector<double> edgeRow_; // scratch for bond and gyration displacements
   bool sumsReady_ = false;
   std::vector<double> sumBy_;
   std::vector<double> sumAt_;
