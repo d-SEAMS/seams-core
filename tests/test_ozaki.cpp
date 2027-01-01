@@ -1,3 +1,4 @@
+#include <centred.hpp>
 #include <ozaki.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -675,6 +676,20 @@ TEST_CASE("a compensated mean keeps the low term through the division", "[ozaki]
   for (auto r : {Reduction::Left, Reduction::Pairwise, Reduction::Repro}) {
     REQUIRE(meanOfFinite(row, 4, r) == 1.0 / 3.0);
   }
+}
+
+TEST_CASE("a running group keeps its population and the low term of its mean", "[ozaki]") {
+  seams::rows::RunningMean group;
+  REQUIRE(group.size() == 0);
+  REQUIRE(group.value() == 0.0);
+  group.add(1.0);
+  group.add(0x1p-53);
+  group.add(0.0);
+  REQUIRE(group.size() == 3);
+  REQUIRE(group.value() == 0x1.5555555555556p-2);
+  group.add(-1.0);
+  REQUIRE(group.size() == 4);
+  REQUIRE(group.value() == 0x1p-55);
 }
 
 TEST_CASE("a finite compensated mean can have an overflowing sum", "[ozaki]") {

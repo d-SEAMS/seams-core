@@ -170,6 +170,13 @@ deviation in the contiguous band around the minimum. It computes the spread
 from differences to the first size in the band. A single size gives a
 zero spread and a point interval.
 
+For a complete row, `seams::product::mean` divides according to the selected
+reduction. `seams::product::meanOfFinite` first excludes infinities and NaNs.
+Both return NaN on an empty input. The Neumaier reduction divides the
+compensated sum before rounding. Interface depths, group q6 values and
+the brine partition coefficient also keep the compensation through
+division. Empty groups in these reports have a value of zero.
+
 ## Cutoff order parameters
 
 The C and frame interfaces can return q4 and q6 together. They build
