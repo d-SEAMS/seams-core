@@ -621,6 +621,21 @@ TEST_CASE("reproducible matrix entries have the value and bound of individual do
   }
 }
 
+TEST_CASE("packed compensated products retain the smallest entry without a bounds request",
+          "[ozaki]") {
+  using namespace seams::product;
+  const double a[] = {0x1p-1022, 0x1p-1022, 1.0, 0.0};
+  const double b[] = {0x1p-53, 1.0, 0x1p-53, -1.0};
+  for (const bool certify : {false, true}) {
+    double c[4], bounds[4];
+    REQUIRE(gemm(2, 2, 2, a, 2, b, 2, c, 2, Mode::Dot2, certify ? bounds : nullptr).ok);
+    REQUIRE(c[0] == std::numeric_limits<double>::denorm_min());
+    REQUIRE(c[1] == 0.0);
+    REQUIRE(c[2] == 0x1p-53);
+    REQUIRE(c[3] == 1.0);
+  }
+}
+
 TEST_CASE("a zero inner dimension clears just the matrix and its packed bounds", "[ozaki]") {
   using namespace seams::product;
   for (auto mode : {Mode::Fp64, Mode::Dot2, Mode::Repro, Mode::OzakiI, Mode::OzakiII}) {
