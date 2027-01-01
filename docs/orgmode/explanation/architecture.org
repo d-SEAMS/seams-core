@@ -93,6 +93,14 @@ For a cutoff graph, several short rows can fill one vector. Each
 displacement keeps its position in the neighbour list, including when
 q4, q6 and CHILL+ read the same rows.
 
+The rules of CHILL then take up to eight molecules side by side, one
+to each lane of the processor. The lanes sort the bonds of a molecule
+by length, sum their harmonics and correlate the molecule with its
+neighbours. Every lane takes the steps that a molecule would take by
+itself, in the same order and with the same rounding. Neither the
+width of the processor nor the molecules in the other lanes can
+change a label or a correlation.
+
 With ~SEAMS_PRODUCT=repro~, the matrix product uses the exact
 rgsafemath kernel. Each entry rounds once, with the same error bound
 as a single reproducible dot product. The Ozaki-II and reproducible
