@@ -140,39 +140,6 @@ StackDual operator-(double a, const StackDual &b) {
   return r;
 }
 
-bool zeroPatternMatches(const std::vector<double> &key, const std::vector<double> &weights) {
-  if (key.size() != weights.size()) {
-    return false;
-  }
-  for (std::size_t i = 0; i < weights.size(); ++i) {
-    if ((key[i] == 0.0) != (weights[i] == 0.0)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-void storeZeroPattern(std::vector<double> &key, const std::vector<double> &weights) {
-  key.resize(weights.size());
-  for (std::size_t i = 0; i < weights.size(); ++i) {
-    key[i] = weights[i] == 0.0 ? 0.0 : 1.0;
-  }
-}
-
-// True when no bond of ring r has weight 0. Each bond is tested, not their
-// product: a product of nonzero weights can underflow to 0, and the cached
-// indexes must depend on the zero pattern alone.
-bool ringBondsOpen(const smooth::Topology &topo, const std::vector<double> &s, int r) {
-  const int begin = topo.ringOff[static_cast<std::size_t>(r)];
-  const int end = topo.ringOff[static_cast<std::size_t>(r) + 1];
-  for (int t = begin; t < end; ++t) {
-    if (s[static_cast<std::size_t>(topo.ringEdges[static_cast<std::size_t>(t)])] == 0.0) {
-      return false;
-    }
-  }
-  return true;
-}
-
 void refuseSummed(const smooth::Topology &topo) {
   if (!topo.refusal.empty()) {
     throw std::length_error(topo.refusal);
@@ -193,7 +160,7 @@ void Workspace::indexNeighbourRows(const std::vector<std::vector<int>> &rows) {
   for (int i = 0; i < topo_.nAtoms; ++i) {
     selected_[static_cast<std::size_t>(i)] = i;
   }
-  s_.assign(topo_.edges.size(), 1.0);
+  storeZeroPattern(hexZero_, s_);
   cage_ = CageIndex{};
   ensureChains();
 }
@@ -212,9 +179,8 @@ void Workspace::ensurePrisms() {
   std::vector<int> size(static_cast<std::size_t>(nR), 0);
   std::vector<const int *> atoms(static_cast<std::size_t>(nR), nullptr);
   std::vector<std::vector<int>> ringsOf(static_cast<std::size_t>(std::max(nA, 0)));
-  auto bondsOpen = [&](int r) { return ringBondsOpen(topo_, s_, r); };
   for (int r = 0; r < nR; ++r) {
-    if (!bondsOpen(r)) {
+    if (!topo_.ringBondsOpen(r, s_)) {
       continue;
     }
     size[static_cast<std::size_t>(r)] = topo_.ringSize(r);
@@ -341,9 +307,8 @@ void Workspace::ensureChains() {
   std::vector<const int *> atoms(static_cast<std::size_t>(std::max(nR, 0)), nullptr);
   std::vector<int> hexes;
   std::vector<std::vector<int>> hexOf(static_cast<std::size_t>(std::max(nA, 0)));
-  auto bondsOpen = [&](int r) { return ringBondsOpen(topo_, s_, r); };
   for (int r = 0; r < nR; ++r) {
-    if (topo_.ringSize(r) != 6 || !bondsOpen(r)) {
+    if (topo_.ringSize(r) != 6 || !topo_.ringBondsOpen(r, s_)) {
       continue;
     }
     const int *ring = topo_.ringAtoms.data() + topo_.ringOff[static_cast<std::size_t>(r)];

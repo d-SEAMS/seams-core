@@ -948,15 +948,7 @@ std::vector<Topology::HexPair> hexPairsOf(const Topology &topo, const std::vecto
     if (topo.ringSize(r) != 6) {
       continue;
     }
-    // Each bond is tested, not their product: a product of nonzero weights
-    // can underflow to 0, and the index must follow the zero pattern alone.
-    bool open = true;
-    const int begin = topo.ringOff[static_cast<std::size_t>(r)];
-    const int end = topo.ringOff[static_cast<std::size_t>(r) + 1];
-    for (int t = begin; t < end && open; ++t) {
-      open = s[static_cast<std::size_t>(topo.ringEdges[static_cast<std::size_t>(t)])] != 0.0;
-    }
-    if (open) {
+    if (topo.ringBondsOpen(r, s)) {
       hexes.push_back(r);
     }
   }
@@ -1621,29 +1613,18 @@ void Workspace::edgeWeights(const Cloud &cloud, bool gradients) {
 }
 
 std::size_t Workspace::hexPairCount() const {
-  bool current = hexZero_.size() == s_.size();
-  for (std::size_t e = 0; e < s_.size() && current; ++e) {
-    current = (s_[e] == 0.0) == (hexZero_[e] != 0);
-  }
-  return current ? topo_.hexPairs.size() : hexPairsOf(topo_, s_).size();
+  return zeroPatternMatches(hexZero_, s_) ? topo_.hexPairs.size() : hexPairsOf(topo_, s_).size();
 }
 
 void Workspace::refreshHexPairs() {
-  bool changed = hexZero_.size() != s_.size();
-  for (std::size_t e = 0; e < s_.size() && !changed; ++e) {
-    changed = (s_[e] == 0.0) != (hexZero_[e] != 0);
-  }
-  if (!changed) {
+  if (zeroPatternMatches(hexZero_, s_)) {
     return;
   }
   // The key is stored last, so a throw while indexing leaves it unmatched.
   hexZero_.clear();
   cage_ = CageIndex{};
   indexHexPairs(topo_, s_);
-  hexZero_.assign(s_.size(), 0);
-  for (std::size_t e = 0; e < s_.size(); ++e) {
-    hexZero_[e] = s_[e] == 0.0 ? 1 : 0;
-  }
+  storeZeroPattern(hexZero_, s_);
 }
 
 void Workspace::edgesToAtoms(const std::vector<double> &sbar, std::vector<double> &grad) const {

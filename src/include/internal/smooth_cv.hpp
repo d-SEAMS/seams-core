@@ -209,6 +209,17 @@ struct Topology {
   [[nodiscard]] int ringSize(int k) const {
     return ringOff[static_cast<std::size_t>(k) + 1] - ringOff[static_cast<std::size_t>(k)];
   }
+  //! Test each bond. A product of nonzero weights can underflow to zero.
+  [[nodiscard]] bool ringBondsOpen(int r, const std::vector<double> &s) const {
+    const auto k = static_cast<std::size_t>(r);
+    for (int t = ringOff[k]; t < ringOff[k + 1]; ++t) {
+      const auto e = static_cast<std::size_t>(ringEdges[static_cast<std::size_t>(t)]);
+      if (s[e] == 0.0) {
+        return false;
+      }
+    }
+    return true;
+  }
   //! Edge id of the pair (i, j), or -1
   [[nodiscard]] int edgeOf(int i, int j) const;
 };
@@ -371,12 +382,34 @@ private:
   double cageValue(Kind kind, int arg, const std::vector<double> &w, std::vector<double> *sbar,
                    std::vector<double> *wbar);
 
+  // The indexes share the same key, one byte per bond. They can be
+  // rebuilt at different frames, so each records its own copy.
+  using ZeroPattern = std::vector<char>;
+  static bool zeroPatternMatches(const ZeroPattern &key, const std::vector<double> &weights) {
+    if (key.size() != weights.size()) {
+      return false;
+    }
+    for (std::size_t e = 0; e < weights.size(); ++e) {
+      if ((key[e] != 0) != (weights[e] == 0.0)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static void storeZeroPattern(ZeroPattern &key, const std::vector<double> &weights) {
+    key.resize(weights.size());
+    for (std::size_t e = 0; e < weights.size(); ++e) {
+      key[e] = weights[e] == 0.0;
+    }
+  }
+
   struct CageIndex {
     bool prismsReady = false;
     //! Zero/nonzero pattern of the bond weights the prisms were built from.
     //! A ring with a zero bond is left out. The list is built again when
     //! that pattern changes, not when a nonzero weight changes.
-    std::vector<double> prismsAt;
+    ZeroPattern prismsAt;
     bool chainsReady = false;
     struct Prism {
       int a = 0;
@@ -405,7 +438,7 @@ private:
     //! A bond that is 0 has a zero derivative at dMax, so a chain through
     //! that bond is left out until the pattern changes and the chains are
     //! built again.
-    std::vector<double> chainsAt;
+    ZeroPattern chainsAt;
     //! Chains whose equator or a peripheral is this ring.
     std::vector<int> touchOff;
     std::vector<int> touch;
@@ -429,7 +462,7 @@ private:
   double skin_ = 0.0;
   std::vector<std::vector<Clause>> states_;
   std::vector<double> s_;
-  std::vector<char> hexZero_;
+  ZeroPattern hexZero_;
   std::vector<double> ds_;
   std::vector<std::array<double, 3>> unit_;
   std::vector<double> edgeRow_; // reverse gaps, displacements and radii in edge order
