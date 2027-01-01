@@ -527,8 +527,11 @@ struct L3Arithmetic {
     return seams::product::realDotValue(weighted, b, kRealL3, product);
   }
 
-  template <class Near>
-  double evaluate(const Near *neighbours, int count, double *dst) const {
+  // A comparison of a wide shell needs both its first four sites and
+  // the entire row. Each bond then contributes the same harmonic to
+  // two reductions in the requested order.
+  template <bool Prefix = false, class Near>
+  double evaluate(const Near *neighbours, int count, double *dst, double *four = nullptr) const {
     if (count == 0) {
       std::fill_n(dst, kRealL3, 0.0);
       return 0.0;
@@ -539,7 +542,7 @@ struct L3Arithmetic {
     double local[kRealL3 * 16];
     std::unique_ptr<double[]> overflow;
     double *terms = nullptr;
-    if (reduction != seams::product::Reduction::Left) {
+    if (Prefix || reduction != seams::product::Reduction::Left) {
       if (count > 16) {
         overflow.reset(new double[kRealL3 * stride]);
       }
@@ -558,7 +561,19 @@ struct L3Arithmetic {
     }
     if (terms != nullptr) {
       for (std::size_t k = 0; k < kRealL3; ++k) {
-        acc[k] = seams::product::reduce(terms + k * stride, count, reduction);
+        const double *channel = terms + k * stride;
+        if constexpr (Prefix) {
+          if (reduction == seams::product::Reduction::Left) {
+            four[k] = rgsafemath::sum_plain(channel, 4);
+            acc[k] = four[k];
+            for (int j = 4; j < count; ++j) {
+              acc[k] += channel[j];
+            }
+            continue;
+          }
+          four[k] = seams::product::reduce(channel, 4, reduction);
+        }
+        acc[k] = seams::product::reduce(channel, count, reduction);
       }
     }
     std::copy_n(acc, kRealL3, dst);
@@ -1201,10 +1216,6 @@ static bool classifyBondsReal(
           coincident.store(true, std::memory_order_relaxed);
           return;
         }
-        if (nCand > keep) {
-          auto &row = whole[static_cast<std::size_t>(iatom)];
-          row.norm = arithmetic.evaluate(candidates, nCand, row.q);
-        }
       } else {
         selectNearest(candidates, keep, nCand);
       }
@@ -1218,8 +1229,16 @@ static bool classifyBondsReal(
           flat[static_cast<std::size_t>(flatAt[static_cast<std::size_t>(iatom)] + j)] = jatom;
         }
       }
-      double *dst = qAtom + static_cast<std::size_t>(iatom) * kRealL3;
-      qNorm[static_cast<std::size_t>(iatom)] = arithmetic.evaluate(candidates, keep, dst);
+      double *dst = qAtom + rowIndex * kRealL3;
+      if constexpr (Compare) {
+        if (nCand > keep) {
+          auto &row = whole[rowIndex];
+          row.norm = arithmetic.evaluate<true>(candidates, nCand, row.q, dst);
+          qNorm[rowIndex] = arithmetic.dot(dst, dst);
+          return;
+        }
+      }
+      qNorm[rowIndex] = arithmetic.evaluate(candidates, keep, dst);
     });
   }
   errors.rethrow();
