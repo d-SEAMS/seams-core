@@ -218,8 +218,9 @@ void RationalSwitch::validate() const {
 }
 
 RationalSwitch makeSwitch(double r0, double d0, int n, int m, double dOn, double dMax) {
-  if (m == 0 && n > std::numeric_limits<int>::max() / 2) {
-    throw std::invalid_argument("m = 0 selects 2n, which is out of range for this n");
+  if (m == 0 && (n < 1 || n > kMaxSwitchExponent / 2)) {
+    throw std::invalid_argument("m = 0 requires n >= 1 and 2n <= " +
+                                std::to_string(kMaxSwitchExponent));
   }
   RationalSwitch sw;
   sw.r0 = r0;

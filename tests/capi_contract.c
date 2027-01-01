@@ -2624,6 +2624,9 @@ static void cv_contract(void) {
          "negative r0");
   expect(seams_switch_rational(2.8, 0.3, 2.6, 6, 4, 3.0, 3.5, &s, &ds), SEAMS_ERR_RANGE, fn,
          "m below n");
+  expect(seams_switch_rational(2.8, 0.3, 2.6, INT_MIN, 0, 3.0, 3.5, &s, &ds), SEAMS_ERR_RANGE,
+         fn, "negative n before doubling");
+  truth(s == 0.0 && ds == 0.0, fn, "bad exponents leave the outputs unchanged");
   expect(seams_switch_rational(2.8, 0.3, 2.6, 6, 12, 3.5, 3.5, &s, &ds), SEAMS_ERR_RANGE, fn,
          "empty taper");
   expect(seams_switch_rational(2.8, 0.3, 2.6, 6, 12, 3.0, INFINITY, &s, &ds), SEAMS_ERR_RANGE,
@@ -2649,6 +2652,8 @@ static void cv_contract(void) {
          "max_ring 2");
   expect(seams_cv_create(0.3, 2.6, 6, 12, 3.0, 3.2, 11, &cv), SEAMS_ERR_RANGE, fn,
          "max_ring 11");
+  expect(seams_cv_create(0.3, 2.6, INT_MIN, 0, 3.0, 3.2, 6, &cv), SEAMS_ERR_RANGE, fn,
+         "negative n before doubling");
   expect(seams_cv_create(0.3, 3.1, 6, 12, 3.0, 3.2, 6, &cv), SEAMS_ERR_RANGE, fn,
          "d0 above d_on");
   truth(cv == NULL, fn, "out cleared on failure");
