@@ -65,7 +65,7 @@ struct Prepared {
 
 // The labels of one frame with the list they come from. A frame whose list
 // cannot be built is an error: without neighbours every molecule is a liquid.
-Prepared prepare(Cloud &cloud, bool keepBonds) {
+Prepared prepare(Cloud &cloud, bool keepBonds, std::vector<molSys::atom_state_type> *ovito = nullptr) {
   Prepared out;
   out.mol.resize(static_cast<std::size_t>(std::max(cloud.nop, 0)));
   if (cloud.nop <= 0) {
@@ -77,7 +77,11 @@ Prepared prepare(Cloud &cloud, bool keepBonds) {
   std::vector<int> shell;
   symm::classifyIceCloud(cloud, shell);
   const auto q6 = chill::q6FromFullCsr(cloud, kCutoffA, 1, out.offsets, out.cols);
-  chill::chillPlusFromCsr(cloud, out.offsets, out.cols, keepBonds);
+  if (ovito) {
+    *ovito = chill::bothChillPlusCsr(cloud, out.offsets, out.cols, keepBonds);
+  } else {
+    chill::chillPlusFromCsr(cloud, out.offsets, out.cols, keepBonds);
+  }
   for (int i = 0; i < cloud.nop; ++i) {
     Molecule &m = out.mol[static_cast<std::size_t>(i)];
     m.chill = chillCode(cloud.pts[static_cast<std::size_t>(i)].iceType);
@@ -491,8 +495,8 @@ std::vector<AtomRow> labelAtoms(Cloud cloud, double) {
   if (cloud.nop <= 0) {
     return rows;
   }
-  const Prepared published = prepare(cloud, false);
-  chill::chillPlusOvitoFromCsr(cloud, published.offsets, published.cols);
+  std::vector<molSys::atom_state_type> ovito;
+  const Prepared published = prepare(cloud, false, &ovito);
 
   const auto extendedMask =
       maskOf(published.mol, [](const Molecule &m) { return isExtended(m.chill); });
@@ -507,7 +511,7 @@ std::vector<AtomRow> labelAtoms(Cloud cloud, double) {
     row.y = p.y;
     row.z = p.z;
     row.chill = m.chill;
-    row.chillOvito = chillCode(p.iceType);
+    row.chillOvito = chillCode(ovito[static_cast<std::size_t>(i)]);
     row.shell = m.shell;
     row.q6 = m.q6;
     row.q6bar = m.q6bar;

@@ -175,6 +175,13 @@ single-species frame.
 
 ## Nucleus membership
 
+The atom labels and nucleation reports compute the published and
+OVITO CHILL+ labels together on one cutoff graph. A wider shell
+contributes a separate whole-shell sum. The first four sites in it
+also supply the published sum. When two sites coincide, the reports
+apply each rule separately to preserve its convention for zero-length
+bonds. The frame retains the published labels and bonds.
+
 `seams_q6bar` and `nucleation::analyzeFrame` use the same finite
 q6-bar values for the compensated mean, median and ice count.
 The count and nucleus membership use a strict lower bound. The

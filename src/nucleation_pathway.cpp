@@ -33,6 +33,7 @@
 #include <limits>
 #include <numbers>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace nucleation {
@@ -61,73 +62,6 @@ Component largestComponent(const std::vector<int> &offsets,
     out.hex += tag[static_cast<std::size_t>(i)].hex ? 1 : 0;
   }
   return out;
-}
-
-void tallyChill(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
-                int &cubic, int &hex, int &inter, int &clath, int &interClath,
-                int &water) {
-  cubic = hex = inter = clath = interClath = water = 0;
-  for (int i = 0; i < cloud.nop; ++i) {
-    switch (cloud.pts[static_cast<std::size_t>(i)].iceType) {
-    case molSys::atom_state_type::cubic:
-      ++cubic;
-      break;
-    case molSys::atom_state_type::hexagonal:
-      ++hex;
-      break;
-    case molSys::atom_state_type::interfacial:
-      ++inter;
-      break;
-    case molSys::atom_state_type::clathrate:
-      ++clath;
-      break;
-    case molSys::atom_state_type::interClathrate:
-      ++interClath;
-      break;
-    case molSys::atom_state_type::water:
-    case molSys::atom_state_type::unclassified:
-    case molSys::atom_state_type::reCubic:
-    case molSys::atom_state_type::reHex:
-      ++water;
-      break;
-    }
-  }
-}
-
-std::vector<Tag> tagsFromChill(
-    const molSys::PointCloud<molSys::Point<double>, double> &cloud) {
-  std::vector<Tag> tag(static_cast<std::size_t>(cloud.nop));
-  for (int i = 0; i < cloud.nop; ++i) {
-    const auto kind = cloud.pts[static_cast<std::size_t>(i)].iceType;
-    tag[static_cast<std::size_t>(i)].cubic =
-        kind == molSys::atom_state_type::cubic;
-    tag[static_cast<std::size_t>(i)].hex =
-        kind == molSys::atom_state_type::hexagonal;
-  }
-  return tag;
-}
-
-std::vector<char> maskCore(const std::vector<Tag> &tag) {
-  std::vector<char> mask(tag.size(), 0);
-  for (std::size_t i = 0; i < tag.size(); ++i) {
-    mask[i] = (tag[i].cubic || tag[i].hex) ? 1 : 0;
-  }
-  return mask;
-}
-
-std::vector<char> maskExtended(
-    const molSys::PointCloud<molSys::Point<double>, double> &cloud) {
-  std::vector<char> mask(static_cast<std::size_t>(cloud.nop), 0);
-  for (int i = 0; i < cloud.nop; ++i) {
-    const auto kind = cloud.pts[static_cast<std::size_t>(i)].iceType;
-    mask[static_cast<std::size_t>(i)] =
-        (kind == molSys::atom_state_type::cubic ||
-         kind == molSys::atom_state_type::hexagonal ||
-         kind == molSys::atom_state_type::interfacial)
-            ? 1
-            : 0;
-  }
-  return mask;
 }
 
 void storeComponent(int &n, int &c, int &h, const Component &part) {
@@ -430,30 +364,29 @@ FrameRecord analyzeFrame(molSys::PointCloud<molSys::Point<double>, double> &clou
     }
   }
 
-  std::vector<int> kind;
-  symm::classifyIceCloud(cloud, kind, true);
-  std::vector<Tag> symTag(static_cast<std::size_t>(cloud.nop));
-  std::vector<char> symMask(static_cast<std::size_t>(cloud.nop), 0);
+  std::vector<int> shellClass;
+  symm::classifyIceCloud(cloud, shellClass, true);
+  std::vector<Tag> tags(static_cast<std::size_t>(cloud.nop));
+  std::vector<char> selected(static_cast<std::size_t>(cloud.nop), 0);
   for (int i = 0; i < cloud.nop; ++i) {
-    const int k = kind[static_cast<std::size_t>(i)];
+    const int k = shellClass[static_cast<std::size_t>(i)];
     if (k == 1) {
       ++rec.symCubic;
-      symTag[static_cast<std::size_t>(i)].cubic = true;
-      symMask[static_cast<std::size_t>(i)] = 1;
+      tags[static_cast<std::size_t>(i)].cubic = true;
+      selected[static_cast<std::size_t>(i)] = 1;
     } else if (k == 0) {
       ++rec.symHex;
-      symTag[static_cast<std::size_t>(i)].hex = true;
-      symMask[static_cast<std::size_t>(i)] = 1;
+      tags[static_cast<std::size_t>(i)].hex = true;
+      selected[static_cast<std::size_t>(i)] = 1;
     }
   }
   storeComponent(rec.nSym, rec.cSym, rec.hSym,
-                 largestComponent(offsets, cols, symMask, symTag));
+                 largestComponent(offsets, cols, selected, tags));
 
   auto q6 = chill::q6FromFullCsr(cloud, cutoff, typeI, offsets, cols);
-  std::vector<char> qMask;
-  seams::rows::q6Summary(q6.qlBar, q6Cut, &rec.q6barMean, &rec.q6barP50, &rec.q6barIce, &qMask);
+  seams::rows::q6Summary(q6.qlBar, q6Cut, &rec.q6barMean, &rec.q6barP50, &rec.q6barIce, &selected);
   storeComponent(rec.nQ6, rec.cQ6, rec.hQ6,
-                 largestComponent(offsets, cols, qMask, symTag));
+                 largestComponent(offsets, cols, selected, tags));
 
   {
     std::vector<int> solidOffsets;
@@ -463,35 +396,47 @@ FrameRecord analyzeFrame(molSys::PointCloud<molSys::Point<double>, double> &clou
       throw std::runtime_error("q6 solid neighbour list failed");
     }
     const auto score = q6DotScore(cloud, solidOffsets, solidCols);
-    std::vector<char> solid(static_cast<std::size_t>(cloud.nop), 0);
+    selected.resize(tags.size());
     for (int i = 0; i < cloud.nop; ++i) {
-      solid[static_cast<std::size_t>(i)] = score[static_cast<std::size_t>(i)] > kQ6SolidCut;
+      selected[static_cast<std::size_t>(i)] = score[static_cast<std::size_t>(i)] > kQ6SolidCut;
     }
     storeComponent(rec.nQ6Solid, rec.cQ6Solid, rec.hQ6Solid,
-                   largestComponent(solidOffsets, solidCols, solid, symTag));
+                   largestComponent(solidOffsets, solidCols, selected, tags));
   }
 
-  chill::chillPlusOvitoFromCsr(cloud, offsets, cols);
-  tallyChill(cloud, rec.ovitoCubic, rec.ovitoHex, rec.ovitoInter, rec.ovitoClath,
-             rec.ovitoInterClath, rec.ovitoWater);
-  {
-    const auto tag = tagsFromChill(cloud);
-    storeComponent(rec.nOvitoCore, rec.cOvitoCore, rec.hOvitoCore,
-                   largestComponent(offsets, cols, maskCore(tag), tag));
-    storeComponent(rec.nOvitoExt, rec.cOvitoExt, rec.hOvitoExt,
-                   largestComponent(offsets, cols, maskExtended(cloud), tag));
-  }
+  std::vector<char> extended(tags.size());
+  const auto ovito = chill::bothChillPlusCsr(cloud, offsets, cols, true);
+  // Reuse the symmetry and q6 workspaces. For each rule the two masks
+  // differ only on interfacial sites, which have no cubic or hexagonal tag.
+  const auto tally = [&](auto label, int &cubic, int &hex, int &inter, int &clath,
+                         int &interClath, int &water) {
+    using Ice = molSys::atom_state_type;
+    for (std::size_t i = 0; i < tags.size(); ++i) {
+      const auto kind = label(i);
+      tags[i] = {kind == Ice::cubic, kind == Ice::hexagonal};
+      selected[i] = tags[i].cubic || tags[i].hex;
+      extended[i] = selected[i] || kind == Ice::interfacial;
+      cubic += tags[i].cubic;
+      hex += tags[i].hex;
+      inter += kind == Ice::interfacial;
+      clath += kind == Ice::clathrate;
+      interClath += kind == Ice::interClathrate;
+    }
+    water = rec.nop - (cubic + hex + inter + clath + interClath);
+    return std::pair{largestComponent(offsets, cols, selected, tags),
+                     largestComponent(offsets, cols, extended, tags)};
+  };
+  const auto [ovitoCore, ovitoExt] = tally(
+      [&](std::size_t i) { return ovito[i]; }, rec.ovitoCubic, rec.ovitoHex,
+      rec.ovitoInter, rec.ovitoClath, rec.ovitoInterClath, rec.ovitoWater);
+  storeComponent(rec.nOvitoCore, rec.cOvitoCore, rec.hOvitoCore, ovitoCore);
+  storeComponent(rec.nOvitoExt, rec.cOvitoExt, rec.hOvitoExt, ovitoExt);
 
-  chill::chillPlusFromCsr(cloud, offsets, cols);
-  tallyChill(cloud, rec.chillCubic, rec.chillHex, rec.chillInter, rec.chillClath,
-             rec.chillInterClath, rec.chillWater);
-  {
-    const auto tag = tagsFromChill(cloud);
-    storeComponent(rec.nChillCore, rec.cChillCore, rec.hChillCore,
-                   largestComponent(offsets, cols, maskCore(tag), tag));
-    storeComponent(rec.nChillExt, rec.cChillExt, rec.hChillExt,
-                   largestComponent(offsets, cols, maskExtended(cloud), tag));
-  }
+  const auto [chillCore, chillExt] = tally(
+      [&](std::size_t i) { return cloud.pts[i].iceType; }, rec.chillCubic, rec.chillHex,
+      rec.chillInter, rec.chillClath, rec.chillInterClath, rec.chillWater);
+  storeComponent(rec.nChillCore, rec.cChillCore, rec.hChillCore, chillCore);
+  storeComponent(rec.nChillExt, rec.cChillExt, rec.hChillExt, chillExt);
   return rec;
 }
 
