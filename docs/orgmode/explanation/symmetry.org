@@ -115,9 +115,11 @@ use. Zero is a perfect shape. The ceiling is ~kShellRmsd~, 0.15:
 ~seams_system_symmetry~ or ~seams_symmetry_classify_tol~ replaces it.
 A non-positive value selects 0.15 again.
 
-The bond-angle fingerprint names the one template the fit tries. This
-cosine is the azimuthal one: both bonds are projected onto the plane
-perpendicular to the central bond. Ideal staggered ice lies at 60
+The bond-angle fingerprint selects the first template to fit. Each
+arm projects the bonds once onto the plane perpendicular to the
+central bond. The sign and square of their dot product give the
+azimuthal cosine test without normalizing each vector. Ideal staggered
+ice lies at 60
 degrees, cosine \(1/2\), and ideal eclipsed ice lies at 0 degrees,
 cosine 1. An arm above 0.90 is eclipsed. Four eclipsed arms are left
 unmatched, except on the recovery pass, where that pattern is

@@ -380,86 +380,48 @@ double tetraQ(const Bond *mine) {
   return 1.0 - 0.375 * acc;
 }
 
-// True when one of the three grouped seconds on bond `a` is eclipsed.
-// The cosine is compared as a square, so the bond and the reference are not normalized.
-// Ideal eclipsed is 1 and ideal staggered is 0.5. Thermal staggered bonds stay at or below 0.90.
-bool armEclipsed(const double envF[4][3], const double envS[12][3], int a) {
-  const double ux = envF[a][0];
-  const double uy = envF[a][1];
-  const double uz = envF[a][2];
-  const double ul2 = seams::vec3::squared(ux, uy, uz);
+// A projected bond is eclipsed when its azimuthal cosine with any of
+// the other three arms exceeds the limit. Project each vector once.
+// A grouped arm already has its three neighbours. Recovery and the
+// staggered test select bonds from all twelve second neighbours.
+template <bool Grouped>
+bool aboveCosine(const double first[4][3], const double second[12][3], int a, double limit) {
+  const double *u = first[a];
+  const double ul2 = seams::vec3::squared(u);
   if (!(ul2 > 1e-16)) {
     return false;
   }
-  constexpr double kEcl2 = 0.90 * 0.90;
-  for (int b = 0; b < 4; b++) {
-    if (b == a) {
-      continue;
-    }
-    const double rd = seams::vec3::dot(envF[b], envF[a]) / ul2;
-    double r[3];
-    rgsafemath::geometry::move_along3(envF[b], -rd, envF[a], r);
-    const double rl2 = seams::vec3::squared(r);
-    if (rl2 < 1e-12) {
-      continue;
-    }
-    for (int e = 0; e < 3; e++) {
-      const int s = 3 * a + e;
-      const double v0[3] = {envS[s][0] - ux, envS[s][1] - uy, envS[s][2] - uz};
-      double v[3];
-      rgsafemath::geometry::move_along3(v0, -(seams::vec3::dot(v0, envF[a]) / ul2), envF[a], v);
-      const double vl2 = seams::vec3::squared(v);
-      if (vl2 < 1e-12) {
+  const auto project = [&](const double *v, double *out) {
+    const double t = -seams::vec3::dot(v, u) / ul2;
+    rgsafemath::geometry::move_along3(v, t, u, out);
+    return seams::vec3::squared(out);
+  };
+  double ref[3][3], norm2[3];
+  for (int b = 0; b < 3; ++b) {
+    norm2[b] = project(first[b + (b >= a)], ref[b]);
+  }
+  for (int e = 0; e < (Grouped ? 3 : 12); ++e) {
+    const double *p = second[Grouped ? 3 * a + e : e];
+    const double v[3] = {p[0] - u[0], p[1] - u[1], p[2] - u[2]};
+    if constexpr (!Grouped) {
+      const double bond = seams::vec3::squared(v);
+      if (bond < 2.35 * 2.35 || bond > kBond * kBond) {
         continue;
       }
-      const double dot = seams::vec3::dot(r, v);
-      if (dot > 0.0 && dot * dot > kEcl2 * rl2 * vl2) {
+    }
+    double w[3];
+    const double square = project(v, w);
+    if (square < 1e-12) {
+      continue;
+    }
+    for (int b = 0; b < 3; ++b) {
+      const double dot = seams::vec3::dot(ref[b], w);
+      if (norm2[b] >= 1e-12 && dot > 0.0 && dot * dot > (limit * limit) * norm2[b] * square) {
         return true;
       }
     }
   }
   return false;
-}
-
-// Largest azimuthal cosine of the three second neighbours on bond `a`.
-// The seconds are grouped, three per first-shell bond. Ideal eclipsed is 1
-// and ideal staggered is 0.5. Thermal staggered bonds stay at or below 0.90.
-double armMaxCosine(const double envF[4][3], const double envS[12][3], int a) {
-  double u[3] = {envF[a][0], envF[a][1], envF[a][2]};
-  const double un = seams::vec3::norm(u);
-  if (!(un > 1e-8)) {
-    return -1.0;
-  }
-  u[0] /= un;
-  u[1] /= un;
-  u[2] /= un;
-  double mx = -1.0;
-  for (int b = 0; b < 4; b++) {
-    if (b == a) {
-      continue;
-    }
-    double ref[3] = {envF[b][0], envF[b][1], envF[b][2]};
-    rgsafemath::geometry::reject3(ref, u, ref);
-    const double rn2 = seams::vec3::squared(ref);
-    if (rn2 < 1e-12) {
-      continue;
-    }
-    const double invR = 1.0 / rgsafemath::sqrt_inline(rn2);
-    for (int e = 0; e < 3; e++) {
-      const int s = 3 * a + e;
-      double v[3] = {envS[s][0] - envF[a][0], envS[s][1] - envF[a][1], envS[s][2] - envF[a][2]};
-      rgsafemath::geometry::reject3(v, u, v);
-      const double vn2 = seams::vec3::squared(v);
-      if (vn2 < 1e-12) {
-        continue;
-      }
-      const double c = seams::vec3::dot(ref, v) * invR / rgsafemath::sqrt_inline(vn2);
-      if (c > mx) {
-        mx = c;
-      }
-    }
-  }
-  return mx;
 }
 
 // The hexagonal template has one eclipsed arm. The index is fixed for the
@@ -482,7 +444,7 @@ int templateEclipsedArm(const CanonShell &canon) {
     }
     int arm = 0;
     for (int a = 0; a < 4; a++) {
-      if (armMaxCosine(envF, envS, a) > 0.90) {
+      if (aboveCosine<true>(envF, envS, a, 0.90)) {
         arm = a;
       }
     }
@@ -491,49 +453,9 @@ int templateEclipsedArm(const CanonShell &canon) {
   return cached;
 }
 
-// True when at least one bond has a staggered second neighbour (cosine at
-// most 0.75). Out of line and cold so the ideal-ice fit keeps its layout.
-bool __attribute__((noinline, cold)) hasStaggeredBond(const double envF[4][3], const double envS[12][3],
-                                                      int nS) {
-  for (int a = 0; a < 4; a++) {
-    double u[3] = {envF[a][0], envF[a][1], envF[a][2]};
-    const double un = seams::vec3::norm(u);
-    if (!(un > 1e-8)) {
-      return false;
-    }
-    u[0] /= un;
-    u[1] /= un;
-    u[2] /= un;
-    double mx = -1.0;
-    for (int b = 0; b < 4 && mx < 0.75; b++) {
-      if (b == a) {
-        continue;
-      }
-      double ref[3] = {envF[b][0], envF[b][1], envF[b][2]};
-      rgsafemath::geometry::reject3(ref, u, ref);
-      const double rn2 = seams::vec3::squared(ref);
-      if (rn2 < 1e-12) {
-        continue;
-      }
-      const double invR = 1.0 / rgsafemath::sqrt_inline(rn2);
-      for (int e = 0; e < nS; e++) {
-        double v[3] = {envS[e][0] - envF[a][0], envS[e][1] - envF[a][1], envS[e][2] - envF[a][2]};
-        const double bond = seams::vec3::squared(v);
-        if (bond < 2.35 * 2.35 || bond > kBond * kBond) {
-          continue;
-        }
-        rgsafemath::geometry::reject3(v, u, v);
-        const double vn2 = seams::vec3::squared(v);
-        if (vn2 < 1e-12) {
-          continue;
-        }
-        const double c = seams::vec3::dot(ref, v) * invR / rgsafemath::sqrt_inline(vn2);
-        if (c > mx) {
-          mx = c;
-        }
-      }
-    }
-    if (mx <= 0.75) {
+bool hasStaggeredBond(const double first[4][3], const double second[12][3]) {
+  for (int a = 0; a < 4; ++a) {
+    if (!aboveCosine<false>(first, second, a, 0.75)) {
       return true;
     }
   }
@@ -757,8 +679,7 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
   }
   // 1.02 squared. Ideal ice is under it and does not call the eclipsed scan.
   // An all-eclipsed shell next to a crystal is ice Ih, so that pass does not return here.
-  const bool eclipsed = lenMax >= lenMin * 1.0404 && !hasStaggeredBond(envF, envS, nS);
-  if (eclipsed && !recover) {
+  if (!recover && lenMax >= lenMin * 1.0404 && !hasStaggeredBond(envF, envS)) {
     return -1;
   }
   // Bond-angle fingerprint. A shell whose four arms are all eclipsed is the
@@ -773,49 +694,9 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
     int nEcl = 0;
     int eArm = -1;
     for (int a = 0; a < 4; a++) {
-      double mx = -1.0;
-      if (grouped && armEclipsed(envF, envS, a)) {
-        mx = 1.0;
-      }
-      if (!grouped) {
-        double u[3] = {envF[a][0], envF[a][1], envF[a][2]};
-        const double un = seams::vec3::norm(u);
-        if (!(un > 1e-8)) {
-          continue;
-        }
-        u[0] /= un;
-        u[1] /= un;
-        u[2] /= un;
-        for (int b = 0; b < 4 && mx < 0.90; b++) {
-          if (b == a) {
-            continue;
-          }
-          double ref[3] = {envF[b][0], envF[b][1], envF[b][2]};
-          rgsafemath::geometry::reject3(ref, u, ref);
-          const double rn2 = seams::vec3::squared(ref);
-          if (rn2 < 1e-12) {
-            continue;
-          }
-          const double invR = 1.0 / rgsafemath::sqrt_inline(rn2);
-          for (int e = 0; e < nS; e++) {
-            double v[3] = {envS[e][0] - envF[a][0], envS[e][1] - envF[a][1], envS[e][2] - envF[a][2]};
-            const double bond = seams::vec3::squared(v);
-            if (bond < 2.35 * 2.35 || bond > kBond * kBond) {
-              continue;
-            }
-            rgsafemath::geometry::reject3(v, u, v);
-            const double vn2 = seams::vec3::squared(v);
-            if (vn2 < 1e-12) {
-              continue;
-            }
-            const double c = seams::vec3::dot(ref, v) * invR / rgsafemath::sqrt_inline(vn2);
-            if (c > mx) {
-              mx = c;
-            }
-          }
-        }
-      }
-      if (mx > 0.90) {
+      const bool eclipsed = grouped ? aboveCosine<true>(envF, envS, a, 0.90)
+                                   : aboveCosine<false>(envF, envS, a, 0.90);
+      if (eclipsed) {
         nEcl++;
         eArm = a;
       }
