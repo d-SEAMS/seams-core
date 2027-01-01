@@ -126,6 +126,8 @@ jobs:
                   if not dst.exists():
                       dst.symlink_to(src)
           PY
+      # The part after # on the SciMap front page names a view of the map, not
+      # an anchor. Lychee checks the page that opens it.
       - name: Lychee
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
@@ -139,6 +141,7 @@ jobs:
             --remap "^https://doi[.]org/10[.] https://doi.org/api/handles/10."
             --remap "https://docs.dseams.info file://${{ runner.temp }}/docs-routes"
             --remap "https://github.com/d-SEAMS/seams-core/blob/main file://${{ github.workspace }}"
+            --remap "^https://scimap[.]rgoswami[.]me/#.* https://scimap.rgoswami.me/"
             --max-retries 5
             --retry-wait-time 10
             --timeout 30
