@@ -285,8 +285,9 @@ Layers layersOf(const Cloud &cloud, int axis, double binWidth) {
   for (int b = 0; b < nb; ++b) {
     LayerRow &row = out.rows[static_cast<std::size_t>(b)];
     if (row.n > 0) {
-      row.q6 = q6Sum[static_cast<std::size_t>(b)].value() / row.n;
-      row.q6bar = barSum[static_cast<std::size_t>(b)].value() / row.n;
+      const auto count = static_cast<std::size_t>(row.n);
+      row.q6 = seams::rows::mean(q6Sum[static_cast<std::size_t>(b)], count);
+      row.q6bar = seams::rows::mean(barSum[static_cast<std::size_t>(b)], count);
     }
     const int solid = row.cubic + row.hexagonal + row.interfacial;
     phi[static_cast<std::size_t>(b)] =
@@ -403,29 +404,37 @@ CriticalSize criticalSize(const std::vector<double> &series, int nDraw, std::uin
          series[static_cast<std::size_t>(hi + 1)] <= cap) {
     ++hi;
   }
-  std::vector<double> window;
-  window.reserve(static_cast<std::size_t>(hi - lo + 1));
-  for (int i = lo; i <= hi; ++i) {
-    window.push_back(series[static_cast<std::size_t>(i)]);
-  }
+  const auto n = static_cast<std::size_t>(hi - lo + 1);
   out.defined = true;
   out.onset = imin;
-  out.window = static_cast<int>(window.size());
-  const auto [apart, mean] = seams::rows::centred(window);
-  out.nStar = mean;
-  const double var = rgsafemath::dot_plain(apart.data(), apart.data(), apart.size());
-  if (window.size() > 1) {
-    out.sigma = rgsafemath::sqrt_inline(var / static_cast<double>(window.size() - 1));
+  out.window = static_cast<int>(n);
+  if (n == 1) {
+    out.nStar = out.lo = out.hi = floor;
+  } else {
+    std::vector<double> window(series.begin() + lo, series.begin() + hi + 1);
+    const auto band = iface::bootstrapMean(window, nDraw, seed);
+    out.lo = band.lo;
+    out.hi = band.hi;
+
+    // The sample mean can lie between adjacent sizes. Centre differences
+    // from the first sample so the spread retains that fraction.
+    const seams::rows::ScaledSeries scaled(window.data(), n);
+    const double *values = scaled.data();
+    out.nStar = scaled.restore(rgsafemath::mean2(values, n));
+    const double first = values[0];
+    for (std::size_t i = 0; i < n; ++i) {
+      window[i] = values[i] - first;
+    }
+    const double shift = rgsafemath::mean2(window.data(), n);
+    for (double &d : window) {
+      d -= shift;
+    }
+    const double ss = rgsafemath::dot2(window.data(), window.data(), n);
+    out.sigma = scaled.restore(rgsafemath::sqrt_inline(ss / static_cast<double>(n - 1)));
   }
-  const double later = *std::max_element(series.begin(), series.end());
-  out.upperBound = imin <= 1 && later > out.nStar + out.sigma;
-  const iface::BootstrapInterval band = iface::bootstrapMean(window, nDraw, seed);
-  out.lo = band.lo;
-  out.hi = band.hi;
-  if (window.size() == 1) {
-    out.lo = out.nStar;
-    out.hi = out.nStar;
-  }
+  out.upperBound = imin <= 1 && std::any_of(series.begin(), series.end(), [&](double size) {
+    return size > out.nStar + out.sigma;
+  });
   return out;
 }
 
@@ -476,7 +485,7 @@ NucleusFrame nucleusOf(Cloud &cloud, int frame, double q6Cut) {
       rec.polytypeAgree += agree ? 1 : 0;
     }
   }
-  rec.q6barMean = sum.value() / static_cast<double>(prep.mol.size());
+  rec.q6barMean = seams::rows::mean(sum, prep.mol.size());
   rec.core =
       largestPart(prep, maskOf(prep.mol, [](const Molecule &m) { return isCrystal(m.chill); }));
   rec.extended =

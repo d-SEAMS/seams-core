@@ -57,15 +57,17 @@ private:
   int exponent_;
 };
 
-//! The differences from the mean of a series that is not empty, and the mean.
-inline std::pair<std::vector<double>, double> centred(const std::vector<double> &series) {
-  const double mean =
-      rgsafemath::sum_plain(series.data(), series.size()) / static_cast<double>(series.size());
-  std::vector<double> apart(series.size());
-  for (std::size_t i = 0; i < series.size(); ++i) {
-    apart[i] = series[i] - mean;
+// Divide a running compensated sum without rounding it to one part first.
+// A group with no observations contributes zero to the report.
+inline double mean(const rgsafemath::Sum2 &total, std::size_t n) {
+  if (n == 0) {
+    return 0.0;
   }
-  return {std::move(apart), mean};
+  if (total.raw_comp() == 0.0) {
+    return total.raw_sum() / static_cast<double>(n);
+  }
+  const double parts[] = {total.raw_sum(), total.raw_comp()};
+  return rgsafemath::mean2_by(parts, 2, static_cast<double>(n));
 }
 
 // Keep the first observation separate from the mean of the differences.

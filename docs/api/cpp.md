@@ -165,6 +165,11 @@ the fits and the lag calculation scale each series by a power of two
 before taking differences. Slopes, intervals, standard errors and
 intercepts use the original units.
 
+`science::criticalSize` reports the compensated mean and sample standard
+deviation in the contiguous band around the minimum. It computes the spread
+from differences to the first size in the band. A single size gives a
+zero spread and a point interval.
+
 ## Cutoff order parameters
 
 The C and frame interfaces can return q4 and q6 together. They build
