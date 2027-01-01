@@ -173,7 +173,7 @@ NeighbourCSR flatten(const molSys::PointCloud<molSys::Point<double>, double> &yC
   g.cols.resize(static_cast<size_t>(nnz));
   g.dr.resize(static_cast<size_t>(nnz) * 3);
 
-  const gen::DeltaRow wraps(gen::makeFracBox(yCloud), gen::coordinateSpan(yCloud));
+  const gen::DeltaRow wraps(yCloud);
   forBlocks(nRows, [&](int begin, int end) {
     const auto first = static_cast<size_t>(g.offsets[static_cast<size_t>(begin)]);
     const auto count = static_cast<size_t>(g.offsets[static_cast<size_t>(end)]) - first;
@@ -930,14 +930,9 @@ SteinhardtQl cutoffSolid(
   const double hz = 0.5 * Lz;
   const bool tilt = yCloud.box.size() >= 6;
   const gen::FracBox frac = gen::makeFracBox(yCloud);
-  double maxAbs = 0.0;
-  for (int i = 0; i < n; ++i) {
-    const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
-    maxAbs = std::max(maxAbs, std::max(std::fabs(p.x), std::max(std::fabs(p.y), std::fabs(p.z))));
-  }
   // Folding x/L*L in binary64 moves a coordinate by about an ulp of the
   // edge. Past that, the bond vector is taken from the original points.
-  const bool trustFold = gen::plainWrapCertifies(frac, maxAbs);
+  const bool trustFold = gen::plainWrapCertifies(frac, gen::coordinateSpan(yCloud));
   std::atomic<int> mixed{0};
   seams::team::forRange(static_cast<std::size_t>(n), 16384,
                         [&](std::size_t begin, std::size_t end, int) {

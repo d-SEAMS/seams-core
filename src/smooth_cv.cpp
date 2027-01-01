@@ -1601,7 +1601,7 @@ void Workspace::prepareEdges(const Cloud &cloud, Bonds need) {
     back[n + k] = a.y - b.y;
     back[2 * n + k] = a.z - b.z;
   }
-  const gen::DeltaRow wraps(gen::makeFracBox(cloud), gen::coordinateSpan(cloud));
+  const gen::DeltaRow wraps(cloud);
   wraps(0.0, 0.0, 0.0, back, back + n, back + 2 * n, n, d.x, d.y, d.z, d.length);
   roots(d.length, n);
   if (need == Bonds::Images) {

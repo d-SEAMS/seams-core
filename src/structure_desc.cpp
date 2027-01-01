@@ -715,7 +715,7 @@ std::vector<chill::TemplateHit> classifyRows(const Cloud &yCloud, const ShellRow
   if (first == yCloud.nop) {
     return out;
   }
-  const gen::DeltaRow images(gen::makeFracBox(yCloud), gen::coordinateSpan(yCloud));
+  const gen::DeltaRow images(yCloud);
 
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP

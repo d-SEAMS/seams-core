@@ -225,7 +225,8 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
   if (anchor < 0) {
     return surface;
   }
-  const auto box = gen::makeFracBox(cloud);
+  const gen::ImageRow images(cloud);
+  const auto &box = images.box();
   const auto sum = seams::product::reduction();
   const auto meanOf = [sum](const std::vector<double> &values) {
     const int n = static_cast<int>(values.size());
@@ -264,13 +265,9 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
   const double norm = 1.0 / (spread * rgsafemath::sqrt_inline(spread));
   std::vector<double> weights;
   weights.reserve(static_cast<std::size_t>(cloud.nop));
-  double span = std::max({std::abs(cx), std::abs(cy), std::abs(cz)}) + dr * nR;
-  span = std::max({span, box.lx, box.ly, box.lz, std::abs(box.xy), std::abs(box.xz),
-                   std::abs(box.yz)});
-  for (const auto &p : cloud.pts) {
-    span = std::max({span, std::abs(p.x), std::abs(p.y), std::abs(p.z)});
-  }
-  const gen::ImageRow images(cloud);
+  const double extent = std::max({std::abs(cx), std::abs(cy), std::abs(cz)}) + dr * nR;
+  const double span = std::max({extent, images.span(), box.lx, box.ly, box.lz,
+                                std::abs(box.xy), std::abs(box.xz), std::abs(box.yz)});
   const std::vector<double> points = gen::ImageRow::pack(cloud);
   std::vector<double> candidates;
   std::vector<double> row;

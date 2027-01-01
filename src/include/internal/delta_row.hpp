@@ -4,14 +4,12 @@
 #ifndef SEAMS_DELTA_ROW_HPP_
 #define SEAMS_DELTA_ROW_HPP_
 
-#include <algorithm>
-#include <cmath>
 #include <cstddef>
-#include <limits>
 
 #include <rgsafemath_lanes.hpp>
 
 #include <generic.hpp>
+#include <max_abs.hpp>
 #include <vec3.hpp>
 
 /*! \file delta_row.hpp
@@ -27,13 +25,13 @@ inline rgsafemath::lanes::Cell laneCell(const FracBox &b) {
 
 //! The largest magnitude of a coordinate, or infinity when one is not finite.
 inline double coordinateSpan(const molSys::PointCloud<molSys::Point<double>, double> &cloud) {
-  double span = 0.0;
-  double finite = 0.0;
+  seams::MaxAbs span;
   for (const auto &p : cloud.pts) {
-    span = std::max({span, std::fabs(p.x), std::fabs(p.y), std::fabs(p.z)});
-    finite += 0.0 * (p.x + p.y + p.z);
+    span.add(p.x);
+    span.add(p.y);
+    span.add(p.z);
   }
-  return finite == 0.0 ? span : std::numeric_limits<double>::infinity();
+  return span.value();
 }
 
 /** \brief exactDelta for a row of sites, with the same bits.
@@ -44,6 +42,9 @@ inline double coordinateSpan(const molSys::PointCloud<molSys::Point<double>, dou
  */
 class DeltaRow {
 public:
+  explicit DeltaRow(const molSys::PointCloud<molSys::Point<double>, double> &cloud)
+      : DeltaRow(makeFracBox(cloud), coordinateSpan(cloud)) {}
+
   //! span is the largest magnitude of a coordinate, of the points and sites.
   DeltaRow(const FracBox &box, double span)
       : box_(box), cell_(laneCell(box)), certified_(plainWrapCertifies(box, span)) {}

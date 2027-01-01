@@ -408,12 +408,7 @@ public:
   explicit BondDisplacement(const molSys::PointCloud<molSys::Point<double>, double> &cloud)
       : box(gen::makeFracBox(cloud)) {
     if (!box.ok || box.triclinic) return;
-    double span = 0.0;
-    for (const auto &p : cloud.pts) {
-      if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return;
-      span = std::max({span, std::abs(p.x), std::abs(p.y), std::abs(p.z)});
-    }
-    plain = gen::plainWrapCertifies(box, span);
+    plain = gen::plainWrapCertifies(box, gen::coordinateSpan(cloud));
     interior = 0.25 * std::min({box.lx, box.ly, box.lz});
   }
 
@@ -515,7 +510,7 @@ class BondRowsById {
 
 public:
   BondRowsById(const Cloud &cloud, std::int64_t limit, [[maybe_unused]] bool wide)
-      : cloud_(cloud), displacements_(gen::makeFracBox(cloud), gen::coordinateSpan(cloud)),
+      : cloud_(cloud), displacements_(cloud),
         xyz_(new Xyz[static_cast<std::size_t>(cloud.nop)]) {
     int maxId = 0;
 #ifdef SEAMS_HAS_OPENMP
@@ -1901,12 +1896,7 @@ bool chill::q4q6ChillPlus(
   seams::prepareCompute();
   const bool tilt = yCloud.box.size() >= 6;
   const gen::FracBox frac = gen::makeFracBox(yCloud);
-  double maxAbs = 0.0;
-  for (int i = 0; i < n; ++i) {
-    const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
-    maxAbs = std::max(maxAbs, std::max(std::fabs(p.x), std::max(std::fabs(p.y), std::fabs(p.z))));
-  }
-  const bool trustFold = gen::plainWrapCertifies(frac, maxAbs);
+  const bool trustFold = gen::plainWrapCertifies(frac, gen::coordinateSpan(yCloud));
   const double Lx = tilt ? frac.lx : yCloud.box[0];
   const double Ly = tilt ? frac.ly : yCloud.box[1];
   const double Lz = tilt ? frac.lz : yCloud.box[2];

@@ -9,13 +9,12 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <utility>
 #include <vector>
 
+#include <max_abs.hpp>
 #include <rgsafemath.hpp>
 
 namespace seams::rows {
@@ -32,13 +31,11 @@ inline int fitExponent(double peak) {
 class ScaledSeries {
 public:
   ScaledSeries(const double *values, std::size_t n) : values_(values) {
-    // Positive binary64 bit patterns sort by magnitude. An integer maximum
-    // allows a vector reduction without reassociating floating point sums.
-    std::uint64_t peak = 0;
+    MaxAbs peak;
     for (std::size_t i = 0; i < n; ++i) {
-      peak = std::max(peak, std::bit_cast<std::uint64_t>(std::abs(values[i])));
+      peak.add(values[i]);
     }
-    exponent_ = fitExponent(std::bit_cast<double>(peak));
+    exponent_ = fitExponent(peak.value());
     if (exponent_ != 0) {
       scaled_.reserve(n);
       for (std::size_t i = 0; i < n; ++i) {

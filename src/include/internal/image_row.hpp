@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <citations_registry.hpp>
+#include <delta_row.hpp>
 #include <generic.hpp>
 #include <vec3.hpp>
 
@@ -34,17 +35,15 @@ class ImageRow {
 public:
   using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
 
-  explicit ImageRow(const Cloud &cloud) : box_(makeFracBox(cloud)) {
+  explicit ImageRow(const Cloud &cloud) : box_(makeFracBox(cloud)), span_(coordinateSpan(cloud)) {
     seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
-    for (const auto &p : cloud.pts) {
-      span_ = std::max({span_, std::fabs(p.x), std::fabs(p.y), std::fabs(p.z)});
-    }
 #ifdef SEAMS_HAS_MINIMAGE
     batch_ = box_.ok && pointCloudCell(cloud, &cell_);
 #endif
   }
 
   const FracBox &box() const { return box_; }
+  double span() const { return span_; }
 
   //! The positions of the listed atoms, three to a site.
   static std::vector<double> pack(const Cloud &cloud, const std::vector<int> &sites) {
