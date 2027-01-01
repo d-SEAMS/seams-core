@@ -34,6 +34,7 @@
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <periodic_rows.hpp>
 #include <rgsafemath.hpp>
 #include <structure_desc.hpp>
 #ifdef SEAMS_HAS_RGDESC
@@ -229,7 +230,7 @@ void remember() noexcept {
 seams_status linkcell_status(const linkcell::Error &ex) noexcept {
   const std::string_view what = ex.what();
   if (what == "linked-cell mesh is too fine" || what == "periodic image count exceeds 2^24" ||
-      what == "singular or non-positive cell" || what == "n * k overflows") {
+      nneigh::badCell(ex) || what == "n * k overflows") {
     return SEAMS_ERR_RANGE;
   }
   if (what == "a coordinate is not finite") {

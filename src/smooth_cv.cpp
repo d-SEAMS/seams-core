@@ -23,6 +23,7 @@
 #include <delta_row.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
+#include <periodic_rows.hpp>
 #include <region_errors.hpp>
 #include <ring_arithmetic.hpp>
 #include <vec3.hpp>
@@ -1484,7 +1485,7 @@ void Workspace::rebuild(const Cloud &cloud, std::vector<int> selected, double sk
       rows[static_cast<std::size_t>(i)].push_back(i);
     }
   } else {
-    nneigh::refillIndexRows(cloud, listCutoff, rows, mask, 1);
+    nneigh::refillSelectedRows(cloud, listCutoff, rows, mask, 1);
   }
   Topology topo = buildTopology(rows, maxRing_);
   reference_.resize(3 * static_cast<std::size_t>(n));

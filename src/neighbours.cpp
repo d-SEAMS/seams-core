@@ -33,6 +33,7 @@
 #include <utility>
 
 #include <neighbours.hpp>
+#include <periodic_rows.hpp>
 #include <region_errors.hpp>
 #include <rgsafemath.hpp>
 #include <team_sizes.hpp>
@@ -500,7 +501,7 @@ void nneigh::linkcellCutoffCsr(
   // linkcell refuses an edge of zero and takes one below it.
   if ((periodic[0] && !(box.lx > 0.0)) || (periodic[1] && !(box.ly > 0.0)) ||
       (periodic[2] && !(box.lz > 0.0))) {
-    throw linkcell::Error("singular or non-positive cell");
+    throw linkcell::Error(LC_STATUS_BAD_CELL, kBadCell);
   }
   const Lattice lattice = periodicLattice(box, periodic);
   double peak = peakOf(xyz, mask);
@@ -619,7 +620,7 @@ void periodicRows(const molSys::PointCloud<molSys::Point<double>, double> &yClou
     nneigh::linkcellCutoffCsr(yCloud, rcutoff, half, kPeriodic, mask, threads, out);
   } catch (const linkcell::Error &error) {
     // A CV rebuild reports a mesh that is too fine and keeps its topology.
-    if (fallback == CellFallback::VolumeOnly && error.status() != LC_STATUS_BAD_CELL) {
+    if (fallback == CellFallback::VolumeOnly && !nneigh::badCell(error)) {
       throw;
     }
     std::vector<int> subset;
@@ -641,7 +642,10 @@ void periodicIndexRows(const molSys::PointCloud<molSys::Point<double>, double> &
                        double cutoff, std::vector<std::vector<int>> &rows,
                        const std::vector<int> &mask, int searchWidth, int rowWidth,
                        CellFallback fallback) {
-  thread_local linkcell::PairCsr csr;
+  // Capture the caller's buffer by reference. Naming a thread-local
+  // buffer in the row lambda would read each worker's own copy.
+  thread_local linkcell::PairCsr scratch;
+  linkcell::PairCsr &csr = scratch;
   periodicRows(yCloud, cutoff, false, mask, searchWidth, csr, fallback);
   rows.resize(static_cast<std::size_t>(yCloud.nop));
   forEachRow(yCloud.nop, rowWidth,
@@ -1523,9 +1527,9 @@ bool nneigh::refillIndexRows(const molSys::PointCloud<molSys::Point<double>, dou
   return true;
 }
 
-void nneigh::refillIndexRows(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-                             double cutoff, std::vector<std::vector<int>> &rows,
-                             const std::vector<int> &mask, int width) {
+void nneigh::refillSelectedRows(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                               double cutoff, std::vector<std::vector<int>> &rows,
+                               const std::vector<int> &mask, int width) {
   if (!mask.empty() && mask.size() != static_cast<std::size_t>(yCloud.nop)) {
     throw std::invalid_argument("the selection mask must have one entry per atom");
   }
