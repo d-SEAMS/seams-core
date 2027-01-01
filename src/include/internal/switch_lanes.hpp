@@ -62,11 +62,22 @@ static inline Series prefixOf(Twofold<Pack> y, int n) {
   return n == 6 ? geometric(y, 5) : geometric(y, n - 1);
 }
 
+struct Ratio {
+  Pack numerator, divisor;
+  Twofold<Pack> base;
+};
+
 // A power can underflow before division by the length scale restores
 // the slope. Form four nearly equal powers and divide the smallest
 // one first. Even a product as small as 2^-2048 then has factors
 // near 2^-512, with room to divide by a subnormal length.
-static Pack scaledSlope(Twofold<Pack> y, int exponent, Pack divisor, Pack coefficient) {
+static Pack scaledSlope(Ratio ratio, int exponent, Pack divisor, Pack coefficient) {
+  // For a single power the ratio itself can be subnormal. Divide
+  // directly by the product of the two lengths in this case.
+  if (exponent == 1) {
+    return (ratio.numerator / (ratio.divisor * divisor)) * coefficient;
+  }
+  const auto y = ratio.base;
   const int extra = exponent % 4;
   const auto block = geometric(y, exponent / 4).power;
   const Pack next = (block * y).hi;
@@ -76,30 +87,62 @@ static Pack scaledSlope(Twofold<Pack> y, int exponent, Pack divisor, Pack coeffi
   return ((a / divisor) * b) * (coefficient * c) * block.hi;
 }
 
+struct Slope {
+  Pack power;
+  Pack top;
+  Pack denom;
+  Pack fraction;
+};
+
 template <bool extendRange>
-static inline Pack derivative(const RationalSwitch &sw, Twofold<Pack> base, Mask near,
-                              Pack divisor, Pack power, Pack top, Pack denom, unsigned active) {
-  const Pack square = denom * denom;
-  const Pack ordinary = (-power * top / square) / divisor;
+static inline Pack derivative(const RationalSwitch &sw, Ratio ratio, Mask near, Slope ds,
+                              Pack taper, unsigned active) {
+  const Pack divisor = ratio.divisor;
+  const Pack square = ds.denom * ds.denom;
+  const Pack ordinary = -ds.power * ds.top / square;
   if constexpr (!extendRange) {
-    return ordinary;
+    return (ordinary / divisor) * taper;
   }
-  const Mask small = power < Pack(0x1p-1022);
-  const unsigned lost = active & bits(small) & bits(base.hi > Pack(0.0));
+  // Apply the taper before dividing by a subnormal length. The
+  // untapered slope may overflow. Near the cutoff the last nonzero
+  // taper has a factor of at least (2^-53)^3. Reserve 159 bits
+  // for that factor before scaling a small power.
+  const Pack direct = (ordinary * taper) / divisor;
+  const Mask small = ds.power < Pack(0x1p-850);
+  const unsigned lost = active & bits(small) & bits(ratio.base.hi > Pack(0.0));
   if (lost == 0) {
-    return ordinary;
+    return direct;
   }
   const Pack length = select(small, divisor, Pack(1.0));
-  const Pack factor = -top / square;
+  const Pack factor = -ds.top / square;
   const unsigned lower = bits(near);
-  Pack restored = ordinary;
+  Pack restored = direct;
   if ((lost & lower) != 0) {
-    restored = select(near, scaledSlope(base, sw.n - 1, length, factor), restored);
+    restored = select(near, scaledSlope(ratio, sw.n - 1, length, factor), restored);
   }
   if ((lost & ~lower) != 0) {
-    restored = select(near, restored, scaledSlope(base, sw.m - sw.n, length, factor));
+    restored = select(near, restored, scaledSlope(ratio, sw.m - sw.n, length, factor));
   }
-  return select(small, restored, ordinary);
+  return select(small, restored * taper, direct);
+}
+
+template <bool extendRange>
+static inline Pack taperRate(const RationalSwitch &sw, Ratio ratio, Pack fraction,
+                            Pack rational, Pack w, Pack width, unsigned active) {
+  if constexpr (!extendRange) {
+    return rational * (Pack(30.0) * w * w) / width;
+  }
+  // Share the length equally to keep w^2 / width in range. On the
+  // far side the value itself may underflow before this scaling.
+  const Pack rate = w / sqrt(width);
+  const Pack direct = (rational * rate) * (Pack(30.0) * rate);
+  const Mask small = rational < Pack(0x1p-1022);
+  if ((active & bits(small)) == 0) {
+    return direct;
+  }
+  const Pack length = select(small, width, Pack(1.0));
+  const Pack term = scaledSlope(ratio, sw.m - sw.n, length, Pack(30.0) * fraction * w);
+  return select(small, term * w, direct);
 }
 
 // Values at n distances, with derivatives when slope is supplied.
@@ -124,8 +167,17 @@ static inline void switchRowImpl(const RationalSwitch &sw, const double *distanc
     // of the division alongside the product errors. For the 6/12
     // switch the far-side value uses powers of the rounded ratio.
     const bool standard = sw.n == 6 && sw.m == 12;
-    const Twofold<Pack> base{y, standard ? zero : mul_add(-y, divisor, small) / divisor};
-    Pack rational, ds = zero;
+    // Normalize short distances before taking the division residual.
+    // The low part of a subnormal product can vanish even for y near one.
+    Pack scale = one;
+    if constexpr (extendRange) {
+      scale = select(divisor < Pack(0x1p-900), Pack(0x1p512), one);
+    }
+    const Pack length = divisor * scale;
+    const Twofold<Pack> base{y, standard ? zero : mul_add(-y, length, small * scale) / length};
+    const Ratio ratio{small, divisor, base};
+    Pack rational;
+    Slope ds{};
     if (sw.m == 2 * sw.n) {
       // G_2n = G_n (1 + y^n). Keep y^(n-1) for the slope when
       // the value rounds to one.
@@ -147,8 +199,7 @@ static inline void switchRowImpl(const RationalSwitch &sw, const double *distanc
         rational = select(near, close, power / denom);
       }
       if (slope != nullptr) {
-        ds = derivative<extendRange>(sw, base, near, divisor, select(near, previous.hi, power),
-                                     gap, denom, active);
+        ds = {select(near, previous.hi, power), gap, denom, q};
       }
     } else {
       // Write G_m = A + y^n B with A = G_n and B = G_(m-n).
@@ -186,12 +237,10 @@ static inline void switchRowImpl(const RationalSwitch &sw, const double *distanc
       const Pack q = a / denom;
       rational = select(near, q, far * q);
       if (slope != nullptr) {
-        ds = derivative<extendRange>(sw, base, near, divisor, select(near, previous, far),
-                                     top, denom, active);
+        ds = {select(near, previous, far), top, denom, q};
       }
     }
-    Pack s = rational;
-    ds = select(risen, ds, zero);
+    Pack taper = one, bend = zero;
     if ((bits(r > on) & active) != 0) {
       // The quintic H(t) = t^3 (10 - 15t + 6t^2) satisfies
       // H(1-t) = 1-H(t). Use the distance to the nearer endpoint,
@@ -199,18 +248,17 @@ static inline void switchRowImpl(const RationalSwitch &sw, const double *distanc
       const Pack up = r - on, down = last - r;
       const Pack t = max(zero, min(up, down)) / width;
       const Pack h = t * t * t * (Pack(10.0) - Pack(15.0) * t + Pack(6.0) * t * t);
-      const Pack taper = select(up <= down, one - h, h);
-      s = rational * taper;
+      taper = select(up <= down, one - h, h);
       if (slope != nullptr) {
-        // Multiply by the rational factor before dividing by a narrow width.
         const Pack w = t * (one - t);
-        const Pack bend = rational * (Pack(30.0) * w * w) / width;
-        ds = select(r >= last, zero, ds * taper - bend);
+        bend = taperRate<extendRange>(sw, ratio, ds.fraction, rational, w, width, active);
       }
     }
-    store_first(s, value + first, left);
+    store_first(rational * taper, value + first, left);
     if (slope != nullptr) {
-      store_first(ds, slope + first, left);
+      const Pack rate = derivative<extendRange>(sw, ratio, near, ds, taper, active);
+      const Pack result = select(r >= last, zero, select(risen, rate - bend, zero));
+      store_first(result, slope + first, left);
     }
   }
 }
@@ -220,7 +268,9 @@ static inline void switchRow(const RationalSwitch &sw, const double *distance, s
   // The multiplier of the power is at most m <= 2^12 since both
   // geometric sums are at most G_m. A power rounded to zero is at
   // most 2^-1075, so a normal slope needs a scale below 2^-40.
-  if (slope != nullptr && sw.r0 < 0x1p-40) {
+  // For very short lengths, keep the ratio residual for values too.
+  if (sw.r0 < 0x1p-900 ||
+      (slope != nullptr && (sw.r0 < 0x1p-40 || sw.dMax - sw.dOn < 0x1p-40))) {
     switchRowImpl<true>(sw, distance, n, value, slope);
   } else {
     switchRowImpl<false>(sw, distance, n, value, slope);

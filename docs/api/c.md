@@ -7178,7 +7178,7 @@ Example: `docs/examples/c_api_tour.c`
 
 Purpose: PLUMED RATIONAL switching function with a C2 taper to zero.
 
-A value rounded to zero or one can still have a nonzero slope. For small length scales the derivative divides a partial power by the distance scale before the full power can underflow.
+A value rounded to zero or one can still have a nonzero slope. For small length scales the derivative divides a partial power by the distance scale before the full power can underflow. Within the taper, it retains both the slope of the rational factor and the slope of the taper, even when the rational factor rounds to zero.
 
 For x = (r - d0) / r0, s = (1 - x^n) / (1 - x^m) for r > d0 and 1 for r <= d0, times a taper that is 1 below d_on, 0 at and beyond d_max, and 1 - u^3 (10 - 15u + 6u^2) for u = (r - d_on) / (d_max - d_on) between them. s and its first two derivatives vanish at d_max. On r >= 0, s is C^2 in r except at r = d0 > 0 with n < 3, where it is only C^(n-1). At r = d0, dsdr is the right derivative: -1 / r0 for n = 1 and 0 otherwise. Above x = 1, s is evaluated in 1 / x, so for every finite argument s is finite when n and m are at most 4096. A larger exponent is SEAMS_ERR_RANGE and the message names 4096. ds/dr can exceed double range when r0 or d_max - d_on is near the smallest doubles; when dsdr is not NULL that is SEAMS_ERR_RANGE, and neither output is written.
 

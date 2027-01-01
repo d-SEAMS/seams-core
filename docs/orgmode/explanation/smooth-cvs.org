@@ -59,6 +59,11 @@ parameters must satisfy \(r_0 > 0\), \(1 \le n < m\) and
 \(0 \le d_0 \le d_{on} < d_{max}\).
 
 ~seams_switch_rational()~ returns \(s\) and \(ds/dr\) for one distance.
+Inside the taper both terms in \(s' = R'T + RT'\) matter. For example,
+at the midpoint \(T = 1/2\) and \(T' = -15/[8(d_{max} - d_{on})]\).
+A short taper can make \(RT'\) measurable even when \(R\) rounds to zero.
+The switch scales the powers of the distance ratio before forming the
+two terms in that case.
 
 * Soft primitive rings
 
