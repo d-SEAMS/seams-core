@@ -84,6 +84,31 @@ TEST_CASE("IRA/Horn templates assign FCC, HCP and BCC lattices",
   }
 }
 
+TEST_CASE("Short and missing rows keep the default template result", "[structure_desc]") {
+  auto cell = fcc();
+  auto rows = nneigh::neighListO(3.2, cell, 1);
+  const auto check = [&](int limit, bool match) {
+    const auto hits = chill::classifyTemplates(cell, rows, limit);
+    REQUIRE(hits.size() == cell.pts.size());
+    for (std::size_t i = 0; i < hits.size(); ++i) {
+      if (match && i == 1) {
+        REQUIRE(hits[i].kind == chill::CrystalKind::fcc);
+        REQUIRE(hits[i].rmsd == 0.0);
+      } else {
+        REQUIRE(hits[i].kind == chill::CrystalKind::other);
+        REQUIRE(hits[i].rmsd == chill::TemplateHit{}.rmsd);
+        REQUIRE(std::string(hits[i].name) == "other");
+      }
+    }
+  };
+  rows.resize(2);
+  rows.front().resize(6); // centre and five neighbours
+  check(12, true);
+  check(5, false);
+  rows.pop_back();
+  check(12, false);
+}
+
 TEST_CASE("A Cartesian shell fits exactly at every site and resolves a displacement",
           "[structure_desc]") {
   using Kind = chill::CrystalKind;

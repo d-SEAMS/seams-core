@@ -699,6 +699,14 @@ std::vector<chill::TemplateHit> chill::classifyTemplates(
       most = std::max(most, tmpl.k);
     }
   }
+  const auto enough = [fewest](const auto &row) {
+    return row.size() > static_cast<std::size_t>(fewest);
+  };
+  // Sparse lists can have no shell large enough for a template. The
+  // default result already labels every such site as other.
+  if (most == 0 || std::none_of(nList.begin(), nList.end(), enough)) {
+    return out;
+  }
   const gen::DeltaRow images(gen::makeFracBox(yCloud), gen::coordinateSpan(yCloud));
 
   seams::RegionErrors errors;
@@ -711,29 +719,29 @@ std::vector<chill::TemplateHit> chill::classifyTemplates(
 #pragma omp for schedule(static)
 #endif
     for (int i = 0; i < yCloud.nop; i++) {
+      const auto row = static_cast<std::size_t>(i);
+      if (row >= nList.size() || !enough(nList[row])) {
+        continue;
+      }
       errors.run([&] {
-        TemplateHit best;
-        const auto row = static_cast<std::size_t>(i);
-        // A shell smaller than every template needs no distances.
-        if (row < nList.size() && nList[row].size() > static_cast<std::size_t>(fewest)) {
-          shell.gather(yCloud, nList[row], i, images, static_cast<std::size_t>(most));
-          shell.sort();
-          std::optional<CrystalShell> trial;
-          for (const auto &tmpl : templates) {
-            if (tmpl.k > most || shell.kept < static_cast<std::size_t>(tmpl.k)) {
-              continue;
-            }
-            if (!trial || trial->points.rows() != tmpl.k) {
-              trial.emplace(shell.nearest(tmpl.k));
-            }
-            const double rmsd = overlayRmsd(tmpl, *trial);
-            if (rmsd < best.rmsd) {
-              best.kind = tmpl.kind;
-              best.name = tmpl.name;
-              best.rmsd = rmsd;
-              if (rmsd == 0.0) {
-                break;
-              }
+        auto &best = out[row];
+        shell.gather(yCloud, nList[row], i, images, static_cast<std::size_t>(most));
+        shell.sort();
+        std::optional<CrystalShell> trial;
+        for (const auto &tmpl : templates) {
+          if (tmpl.k > most || shell.kept < static_cast<std::size_t>(tmpl.k)) {
+            continue;
+          }
+          if (!trial || trial->points.rows() != tmpl.k) {
+            trial.emplace(shell.nearest(tmpl.k));
+          }
+          const double rmsd = overlayRmsd(tmpl, *trial);
+          if (rmsd < best.rmsd) {
+            best.kind = tmpl.kind;
+            best.name = tmpl.name;
+            best.rmsd = rmsd;
+            if (rmsd == 0.0) {
+              break;
             }
           }
         }
@@ -742,7 +750,6 @@ std::vector<chill::TemplateHit> chill::classifyTemplates(
           best.kind = CrystalKind::other;
           best.name = "other";
         }
-        out[row] = best;
       });
     }
   }
