@@ -4,9 +4,12 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "crystal_lattice.hpp"
+
 #include <absOrientation.hpp>
+#include <interface_order.hpp>
 #include <local_symmetry.hpp>
-#include <rgdesc.h>
+#include <rgdesc.hpp>
 
 #include <cstddef>
 #include <vector>
@@ -45,6 +48,26 @@ void checkRotation(const Eigen::Matrix3d &rotation, const rgdesc_align_fit_t &re
 }
 
 } // namespace
+
+TEST_CASE("The interface census agrees with rgdesc on both cubic shells", "[rgdesc]") {
+  for (const auto &sites : {dseams_test::fcc(), dseams_test::bcc(), dseams_test::stretchedBcc()}) {
+    CAPTURE(sites.nop, sites.box[2]);
+    std::vector<double> positions;
+    for (const auto &p : sites.pts) {
+      positions.insert(positions.end(), {p.x, p.y, p.z});
+    }
+    const auto view = rgdesc::SystemView::orthorhombic(
+        positions, {sites.box[0], sites.box[1], sites.box[2]});
+    const auto reference = rgdesc::adaptive_common_neighbor_analysis(view);
+    REQUIRE(reference.n_atoms() == sites.pts.size());
+    int crystalline = 0;
+    for (const auto kind : reference.classes()) {
+      crystalline += kind != RGDESC_STRUCTURE_OTHER;
+    }
+    REQUIRE(crystalline == sites.nop);
+    REQUIRE(iface::studyCloud(sites).cnaCrystal == crystalline);
+  }
+}
 
 TEST_CASE("Horn and rgdesc agree on symmetric scale and rotation", "[rgdesc]") {
   const Rows fixed = symm::points(symm::Kind::iceIh);

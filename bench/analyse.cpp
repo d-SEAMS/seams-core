@@ -17,6 +17,7 @@
 #include <bop.hpp>
 #include <cage.hpp>
 #include <franzblau.hpp>
+#include <interface_order.hpp>
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
@@ -390,7 +391,7 @@ void usage() {
   std::fprintf(stderr,
                "usage: seams_bench [--cells N] [--traj PATH] [--frame N]\n"
                "                   [--type N] [--cutoff R]\n"
-               "                   [--case all|neigh|q3|q6|rings|ice|cutoff|horn|overlay|assignment|switch|switch13|steep|states]\n"
+               "                   [--case all|neigh|q3|q6|rings|ice|cutoff|census|horn|overlay|assignment|switch|switch13|steep|states]\n"
                "                   [--warmup K] [--reps K]\n");
 }
 
@@ -475,6 +476,18 @@ int main(int argc, char **argv) {
     return 1;
   }
 
+  if (opt.which == "census") {
+    measure(opt, "census", [&]() {
+      const auto study = iface::studyCloud(cloud, opt.cutoff);
+      std::uint64_t h = 0xcbf29ce484222325ULL;
+      for (int count : {study.n, study.cnaCrystal, study.cnaOther, study.diamondCubic,
+                        study.diamondHex, study.ptmPass, study.nDisagree}) {
+        mixInt(h, count);
+      }
+      return h;
+    });
+    return 0;
+  }
   const bool all = opt.which == "all";
   const bool wantNeigh = all || opt.which == "neigh";
   const bool wantQ3 = all || opt.which == "q3";

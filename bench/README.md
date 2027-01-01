@@ -63,6 +63,9 @@ radius of 5. Two axial and four diagonal neighbours lie on the boundary.
 The driver checks every row against the four interior neighbours before
 timing the same list builder as `neigh`.
 
+`--case census` runs the full interface census on the input frame. The
+checksum includes the adaptive bond signatures, diamond labels, template
+matches and CHILL+ disagreements as counts.
 
 The three fitting cases use their own inputs. Select them explicitly
 with `--case horn --case overlay --case assignment` in `measure.py`.
