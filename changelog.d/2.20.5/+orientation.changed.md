@@ -1,3 +1,3 @@
-Point fits use the rgsafemath Horn matrix and symmetric eigensolver.
-They retain fractional centroids far from the origin and rescale
-extreme coordinates before multiplying them.
+Point fits use the rgsafemath frame solver for the largest eigenpair
+of Horn's matrix. They retain fractional centroids far from the origin
+and rescale extreme coordinates before multiplying them.

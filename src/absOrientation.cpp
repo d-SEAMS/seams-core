@@ -19,6 +19,7 @@
 #include <citations_registry.hpp>
 #include <rgsafemath.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -33,7 +34,13 @@ double scaledNorm(const double *x, Eigen::Index n) {
   return rgsafemath::blue_norm2(x, static_cast<std::size_t>(n));
 }
 
-void center(Eigen::MatrixXd &out) {
+template <class Points>
+double normRatio(const Points &fixed, const Points &mobile) {
+  return scaledNorm(fixed.data(), fixed.size()) / scaledNorm(mobile.data(), mobile.size());
+}
+
+template <class Points>
+void center(Points &out) {
   if (out.rows() == 0) {
     return;
   }
@@ -58,7 +65,8 @@ void center(Eigen::MatrixXd &out) {
 
 // Keep the covariance and its trace in range. A binary rescaling is exact
 // for normal results and does not change the rotation.
-bool centeredForFit(const Eigen::MatrixXd &points, Eigen::MatrixXd &out, int &exponent) {
+template <class Points>
+bool centeredForFit(const Eigen::MatrixXd &points, Points &out, int &exponent) {
   const double peak = points.cwiseAbs().maxCoeff<Eigen::PropagateNaN>();
   if (!std::isfinite(peak)) {
     return false;
@@ -89,7 +97,8 @@ void covariance(const Columns &left, const Columns &right, int n, Matrix &out,
   }
 }
 
-double residuals(const Eigen::MatrixXd &fixed, const Eigen::MatrixXd &mobile, const double *quat,
+template <class Points>
+double residuals(const Points &fixed, const Points &mobile, const double *quat,
                  std::vector<double> &errors, int n, double scale, seams::product::Mode mode) {
   namespace geo = rgsafemath::geometry;
   double turn[3][3];
@@ -145,7 +154,14 @@ int absor::hornAbsOrientation(const Eigen::MatrixXd &refPoints,
   }
 
   int refExponent, targetExponent;
-  Eigen::MatrixXd ref, target;
+  // Both centered shells fit on the stack for all built-in templates.
+  using Cloud = Eigen::Map<Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::ColMajor>>;
+  constexpr int localCapacity = 32;
+  double local[6 * localCapacity];
+  const auto count = static_cast<std::size_t>(nop);
+  std::vector<double> large(nop > localCapacity ? 6 * count : 0);
+  double *rows = large.empty() ? local : large.data();
+  Cloud ref(rows, nop, 3), target(rows + 3 * count, nop, 3);
   if (!centeredForFit(refPoints, ref, refExponent) ||
       !centeredForFit(targetPoints, target, targetExponent)) {
     return 1;
@@ -153,17 +169,23 @@ int absor::hornAbsOrientation(const Eigen::MatrixXd &refPoints,
   const auto mode = seams::product::mode();
   double h[3][3];
   Eigen::Map<Eigen::Matrix<double, 3, 3, Eigen::RowMajor>> matrix(h[0]);
-  covariance(target, ref, nop, matrix, mode);
-  const seams::fit::Spectrum fit(h);
-  const double ratio = calcScaleFactor(ref, target, nop);
-  if (!std::isfinite(fit.value[fit.largest]) || !std::isfinite(ratio)) {
+  // The frame solver takes fixed^T mobile. calcMatrixS exposes its
+  // transpose for callers that construct Horn's matrix directly.
+  covariance(ref, target, nop, matrix, mode);
+  double turn[3][3];
+  const double trace = seams::fit::rotation(h, turn);
+  const double ratio = normRatio(ref, target);
+  if (!std::isfinite(trace) || !std::isfinite(ratio)) {
     return 1;
   }
-  const double originalScale = std::ldexp(ratio, refExponent - targetExponent);
+  const double originalScale =
+      refExponent == targetExponent ? ratio : std::ldexp(ratio, refExponent - targetExponent);
   if (!std::isfinite(originalScale)) {
     return 1;
   }
-  fit.quaternion(fit.largest, quat.data());
+  double unit[4];
+  rgsafemath::geometry::matrix_quaternion(turn, unit);
+  std::copy_n(unit, 4, quat.begin());
   scale = originalScale;
   rmsd = residuals(ref, target, quat.data(), rmsdList, nop, ratio, mode);
   if (refExponent != 0) {
@@ -257,8 +279,7 @@ double absor::calcScaleFactor(const Eigen::MatrixXd &rightSys,
                               const Eigen::MatrixXd &leftSys, int n) {
   // Form the ratio of norms. Squaring a finite coordinate can overflow
   // or underflow even when both norms and their ratio are representable.
-  return scaledNorm(rightSys.data(), rightSys.size()) /
-         scaledNorm(leftSys.data(), leftSys.size());
+  return normRatio(rightSys, leftSys);
 } // end of function
 
 /**
