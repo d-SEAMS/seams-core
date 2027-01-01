@@ -155,9 +155,17 @@ or ring with the ideal template. Each trial has one Horn matrix.
 Its largest eigenvalue gives the best proper rotation. Its smallest
 gives the rotation whose negative is the best reflected fit. The
 matcher takes the larger absolute eigenvalue, choosing the proper
-rotation on a tie. It measures the distances in coordinates relative
-to the first atom, then restores the origin in the translation it returns. The continuous shape measure
-of that overlay is the scaled residual of Pinsky and Avnir (/Inorganic
+rotation on a tie. It centers both point sets once, relative to the
+first atom, then restores the origin in the translation it returns.
+
+For an ice overlay the first four neighbours form a tetrahedron in
+the template. Each of its 24 orderings permutes the coordinate axes
+and changes some signs. The matcher fits that tetrahedron once and
+applies each of the 24 maps to pair the outer neighbours. It measures
+the residual of all 17 atoms for each pairing.
+
+The continuous shape measure of that overlay is the scaled residual
+of Pinsky and Avnir (/Inorganic
 Chemistry/ 37, 5575, 1998,
 [[https://doi.org/10.1021/ic9804925][10.1021/ic9804925]]) and of the
 Alvarez shape measure (/Coordination Chemistry Reviews/ 249, 1693,
