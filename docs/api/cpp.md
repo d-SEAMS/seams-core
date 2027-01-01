@@ -158,8 +158,10 @@ from two bonds joined at one site.
 `science::bootstrapSlope` uses the rgsafemath covariance for the point
 estimate. Each resampled line and `site::linearFit` centre differences
 from the first observation. This preserves the fractional mean between
-two large time stamps. The front velocity error uses residuals in that
-same frame. The ring and ice lag calculation reuses the two rows for
+two large time stamps. The front velocity error divides the residual
+norm by the time norm scaled by the square root of the degrees of
+freedom. The error can therefore be finite even when its square
+exceeds the range of a double. The ring and ice lag calculation reuses the two rows for
 each overlap and takes the two norms separately. At extreme magnitudes
 the fits and the lag calculation scale each series by a power of two
 before taking differences. Slopes, intervals, standard errors and

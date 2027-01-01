@@ -309,8 +309,10 @@ LinearFit linearFit(const std::vector<double> &time, const std::vector<double> &
     return fit;
   }
   const double sse = rows.residualSquares(slope);
-  const double variance = sse / static_cast<double>(n - 2);
-  fit.slopeStdErr = rgsafemath::ldexp_inline(rgsafemath::sqrt_inline(variance / ssxx), exponent);
+  // The squared error can overflow or vanish even when the error fits.
+  // ScaledSeries leaves room for both factors in the denominator.
+  const double scale = rgsafemath::sqrt_inline(static_cast<double>(n - 2) * ssxx);
+  fit.slopeStdErr = rgsafemath::ldexp_inline(rgsafemath::sqrt_inline(sse) / scale, exponent);
   return fit;
 }
 
