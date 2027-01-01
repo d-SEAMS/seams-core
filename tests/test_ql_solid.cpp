@@ -616,6 +616,45 @@ TEST_CASE("fused q6 on a triclinic cell matches the cutoff call", "[ql][chill]")
   }
 }
 
+TEST_CASE("an order does not depend on the numbers that name the atoms", "[ql][solid]") {
+  // A melted frame, so that the shells differ in size.
+  auto cloud = iceIc(3);
+  std::mt19937 rng(60101);
+  std::uniform_real_distribution<double> shift(-0.5, 0.5);
+  for (auto &p : cloud.pts) {
+    p.x += shift(rng);
+    p.y += shift(rng);
+    p.z += shift(rng);
+  }
+  std::vector<int> offsets, cols;
+  REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, 3.5, offsets, cols));
+  // In turn, with gaps, too large for a table, and from below zero on.
+  using Name = int (*)(int);
+  const Name names[] = {[](int i) { return i + 1; }, [](int i) { return 3 * i + 7; },
+                        [](int i) { return 2000000000 - i; }, [](int i) { return i - 20; }};
+  for (const int l : {3, 4, 6}) {
+    const auto expected = chill::steinhardtQlCutoff(cloud, 3.5, l, 1, true);
+    for (const Name name : names) {
+      INFO("l " << l << " first ID " << name(0));
+      auto named = cloud;
+      named.idIndexMap.clear();
+      std::vector<std::vector<int>> rows(static_cast<std::size_t>(cloud.nop));
+      for (int i = 0; i < cloud.nop; ++i) {
+        const auto at = static_cast<std::size_t>(i);
+        named.pts[at].atomID = name(i);
+        named.idIndexMap[name(i)] = i;
+        rows[at].push_back(name(i));
+        for (int k = offsets[at]; k < offsets[at + 1]; ++k) {
+          rows[at].push_back(name(cols[static_cast<std::size_t>(k)]));
+        }
+      }
+      const auto found = chill::steinhardtQl(named, rows, l);
+      CHECK(found.ql == expected.ql);
+      CHECK(found.qlBar == expected.qlBar);
+    }
+  }
+}
+
 TEST_CASE("neighbour-list q3 stays with the one-bond value", "[ql][solid]") {
   // Ideal ice Ic is one tetrahedral shell. q3 is scale-free, so every
   // atom shares the one-bond value. The eight-bond batch is not used

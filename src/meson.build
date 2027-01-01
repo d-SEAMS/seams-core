@@ -285,7 +285,7 @@ install_subdir(
                   'delta_row.hpp', 'edge_lanes.hpp', 'eigen_products.hpp', 'frame_fit.hpp', 'ideal_shell.hpp',
                   'periodic_rows.hpp', 'cluster_rows.hpp', 'shell_bonds.hpp', 'ylm_lanes.hpp',
                   'ring_count_dense_lanes.hpp', 'octupole_lanes.hpp', 'switch_lanes.hpp',
-                  'row_lanes.hpp',
+                  'row_lanes.hpp', 'order_blocks.hpp', 'atom_index.hpp',
                   'coverage_lanes.hpp', 'voronoi_lanes.hpp', 'radical_lanes.hpp',
                   'cosine_lanes.hpp'],
   install_dir: get_option('includedir') / 'seams',

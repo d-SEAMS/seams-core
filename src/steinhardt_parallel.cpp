@@ -8,8 +8,7 @@
 // the Open Source Initiative.
 //-----------------------------------------------------------------------------------
 
-#include <chrono>
-
+#include <atom_index.hpp>
 #include <bop.hpp>
 #include <domain.hpp>
 #include <delta_row.hpp>
@@ -70,72 +69,52 @@ struct NeighbourCSR {
   int nop = 0;
 };
 
-NeighbourCSR flatten(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-                     const std::vector<std::vector<int>> &nList) {
+// The same for a loop that builds the rows of a list. nvc++ -mp=gpu SIGSEGVs
+// host parallel-fors in libnvomp.
+bool rowTeam() {
+#ifdef SEAMS_HAS_OFFLOAD
+  return false;
+#else
+  return teamRuns();
+#endif
+}
+
+// Calls body(begin, end) for blocks of the numbers below count.
+template <class Body> void rowBlocks(int count, const Body &body) {
+  constexpr int kBlock = 64;
+  const int blocks = (count + kBlock - 1) / kBlock;
+  const auto run = [&](int block) {
+    body(block * kBlock, std::min(count, (block + 1) * kBlock));
+  };
+  // The thread test is outside the pragma. An `if` clause on the pragma
+  // is read again by each worker, which races with the master's stack.
+#if defined(SEAMS_HAS_OPENMP) && !defined(SEAMS_HAS_OFFLOAD)
+  if (rowTeam()) {
+    seams::RegionErrors errors;
+#pragma omp parallel for schedule(static)
+    for (int block = 0; block < blocks; block++) {
+      errors.run([&] { run(block); });
+    }
+    errors.rethrow();
+    return;
+  }
+#endif
+  for (int block = 0; block < blocks; block++) {
+    run(block);
+  }
+}
+
+// The rows of a list by atom ID as cloud indices, each neighbour once and
+// without the atom that opens a row. There are no displacements yet.
+NeighbourCSR indexRows(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                       const std::vector<std::vector<int>> &nList) {
   NeighbourCSR g;
   g.nop = yCloud.nop;
   g.offsets.resize(static_cast<size_t>(g.nop) + 1, 0);
 
-  int maxId = 0;
-  for (int i = 0; i < g.nop; i++) {
-    if (yCloud.pts[static_cast<size_t>(i)].atomID > maxId) {
-      maxId = yCloud.pts[static_cast<size_t>(i)].atomID;
-    }
-  }
   // Frame IDs stay large on a rank that holds only its block.
-  const bool dense = maxId > 0 && maxId < 4000000;
-  std::vector<int> idToIdx;
-  if (dense) {
-    idToIdx.assign(static_cast<size_t>(maxId) + 1, -1);
-    for (int i = 0; i < g.nop; i++) {
-      idToIdx[static_cast<size_t>(yCloud.pts[static_cast<size_t>(i)].atomID)] = i;
-    }
-  }
-
-  // The cloud index of a neighbour's atom ID; negative when it has none
-  const auto indexOf = [&](int atomId) {
-    int jidx = -1;
-    if (dense && atomId >= 0 && atomId <= maxId) {
-      jidx = idToIdx[static_cast<size_t>(atomId)];
-    } else {
-      const auto it = yCloud.idIndexMap.find(atomId);
-      if (it != yCloud.idIndexMap.end()) {
-        jidx = it->second;
-      }
-    }
-    return jidx < g.nop ? jidx : -1;
-  };
+  const molSys::AtomIndex indexOf(yCloud, 4000000, rowTeam());
   const int nRows = std::min(g.nop, static_cast<int>(nList.size()));
-
-  // nvc++ -mp=gpu SIGSEGVs host parallel-fors in libnvomp.
-  // The thread test is outside the pragma. An `if` clause on the pragma
-  // is read again by each worker, which races with the master's stack.
-#if defined(SEAMS_HAS_OPENMP) && !defined(SEAMS_HAS_OFFLOAD)
-  const bool useThreads = teamRuns();
-#else
-  const bool useThreads = false;
-#endif
-  const auto forBlocks = [&](int count, const auto &body) {
-    constexpr int kBlock = 64;
-    const int blocks = (count + kBlock - 1) / kBlock;
-    const auto run = [&](int block) {
-      body(block * kBlock, std::min(count, (block + 1) * kBlock));
-    };
-#if defined(SEAMS_HAS_OPENMP) && !defined(SEAMS_HAS_OFFLOAD)
-    if (useThreads) {
-      seams::RegionErrors errors;
-#pragma omp parallel for schedule(static)
-      for (int block = 0; block < blocks; block++) {
-        errors.run([&] { run(block); });
-      }
-      errors.rethrow();
-      return;
-    }
-#endif
-    for (int block = 0; block < blocks; block++) {
-      run(block);
-    }
-  };
 
   // Each row first gets room for every entry it lists. An entry that is
   // unknown or repeated leaves a gap, and the rows then close up.
@@ -147,14 +126,14 @@ NeighbourCSR flatten(const molSys::PointCloud<molSys::Point<double>, double> &yC
   std::fill(g.offsets.begin() + nRows + 1, g.offsets.end(), g.offsets[static_cast<size_t>(nRows)]);
   g.cols.resize(static_cast<size_t>(g.offsets[static_cast<size_t>(g.nop)]));
   std::vector<int> kept(static_cast<size_t>(nRows), 0);
-  forBlocks(nRows, [&](int begin, int end) {
+  rowBlocks(nRows, [&](int begin, int end) {
     for (int i = begin; i < end; i++) {
       const auto &row = nList[static_cast<size_t>(i)];
       int *const first = g.cols.data() + g.offsets[static_cast<size_t>(i)];
       int *last = first;
       for (size_t j = 1; j < row.size(); j++) {
         const int jidx = indexOf(row[j]);
-        if (jidx >= 0 && std::find(first, last, jidx) == last) {
+        if (jidx >= 0 && jidx < g.nop && std::find(first, last, jidx) == last) {
           *last++ = jidx;
         }
       }
@@ -173,10 +152,16 @@ NeighbourCSR flatten(const molSys::PointCloud<molSys::Point<double>, double> &yC
   }
   std::fill(g.offsets.begin() + nRows, g.offsets.end(), nnz);
   g.cols.resize(static_cast<size_t>(nnz));
-  g.dr.resize(static_cast<size_t>(nnz) * 3);
+  return g;
+}
 
+// The same rows with the displacement of every bond.
+NeighbourCSR flatten(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                     const std::vector<std::vector<int>> &nList) {
+  NeighbourCSR g = indexRows(yCloud, nList);
+  g.dr.resize(g.cols.size() * 3);
   const gen::CsrDisplacements displacements(yCloud, g.offsets, g.cols);
-  forBlocks(nRows, [&](int begin, int end) {
+  rowBlocks(g.nop, [&](int begin, int end) {
     thread_local std::vector<double> work;
     const auto bonds = displacements.block(begin, end, work);
     for (int k = bonds.first; k < g.offsets[static_cast<std::size_t>(end)]; ++k) {
@@ -660,8 +645,7 @@ void runOffload(const NeighbourCSR &g, int orderL, std::vector<double> &qlm,
 #endif
 
 #ifdef SEAMS_HAS_MPI
-void allgathervDoubles(std::vector<double> &buf, int nAtoms, int perAtom,
-                       int rank, int nranks) {
+void allgathervDoubles(double *buf, int nAtoms, int perAtom, int rank, int nranks) {
   const std::size_t me = seams::toIndex(rank);
   std::vector<int> counts(seams::toIndex(nranks));
   std::vector<int> displs(seams::toIndex(nranks));
@@ -674,10 +658,9 @@ void allgathervDoubles(std::vector<double> &buf, int nAtoms, int perAtom,
     displs[r] = disp;
     disp += counts[r];
   }
-  std::vector<double> send(buf.begin() + displs[me],
-                           buf.begin() + displs[me] + counts[me]);
-  MPI_Allgatherv(send.data(), counts[me], MPI_DOUBLE, buf.data(),
-                 counts.data(), displs.data(), MPI_DOUBLE, MPI_COMM_WORLD);
+  const std::vector<double> send(buf + displs[me], buf + displs[me] + counts[me]);
+  MPI_Allgatherv(send.data(), counts[me], MPI_DOUBLE, buf, counts.data(), displs.data(),
+                 MPI_DOUBLE, MPI_COMM_WORLD);
 }
 
 bool atomSplit = true;
@@ -692,6 +675,105 @@ void setSteinhardtAtomSplit([[maybe_unused]] bool split) {
   atomSplit = split;
 #endif
 }
+
+namespace {
+
+// One degree, three, four or six, of a call, and the orders that it finds.
+struct DegreeOrders {
+  int degree;
+  bool average, invariants;
+  SteinhardtQl found{};
+};
+
+// The orders of every degree for atoms first to last of a list that covers the
+// frame, from one pass over its bonds. Any other atom keeps zeros. storage has
+// the harmonics of each degree. gathered(rows, stride) is called for each one
+// that the averages or invariants read, before they do.
+template <class Gathered>
+void listOrders(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                const std::vector<int> &offsets, const std::vector<int> &cols,
+                std::span<DegreeOrders> degrees, std::vector<seams::harmonics::OrderRows> &storage,
+                int first, int last, const Gathered &gathered) {
+  const auto atoms = static_cast<std::size_t>(yCloud.nop);
+  if (storage.size() < degrees.size()) {
+    storage.resize(degrees.size());
+  }
+  std::vector<seams::harmonics::FrameOrder> orders;
+  for (std::size_t l = 0; l < degrees.size(); ++l) {
+    DegreeOrders &wanted = degrees[l];
+    wanted.found.ql.assign(atoms, 0.0);
+    wanted.found.qlBar.assign(wanted.average ? atoms : 0, 0.0);
+    orders.emplace_back(wanted.degree, wanted.invariants, wanted.found.ql.data());
+    if (wanted.average || wanted.invariants) {
+      orders.back().keep(storage[l], atoms);
+    }
+  }
+  // A pass takes 10 to 80 ns for an atom, so a chunk is long next to the start
+  // of a stage.
+  constexpr std::size_t grain = 512;
+  const auto range = [&](const auto &each) {
+    seams::team::forRange(static_cast<std::size_t>(last - first), grain,
+                          [&](std::size_t lo, std::size_t hi, int) {
+                            each(first + static_cast<int>(lo), first + static_cast<int>(hi));
+                          });
+  };
+  const bool timing = std::getenv("SEAMS_QL_TIME") != nullptr;
+  const auto start = std::chrono::steady_clock::now();
+  const gen::RowDisplacements displacements(yCloud);
+  range([&](int lo, int hi) {
+    constexpr int block = 32;
+    thread_local std::vector<double> work;
+    for (int begin = lo; begin < hi; begin += block) {
+      const int end = std::min(begin + block, hi);
+      const gen::CsrRows rows{offsets.data() + begin, cols.data()};
+      const auto bonds = displacements.vectors(begin, end, rows, work);
+      for (const auto &order : orders) {
+        order.read(begin, end, bonds, rows.offsets);
+      }
+    }
+  });
+  const auto read = std::chrono::steady_clock::now();
+  for (std::size_t l = 0; l < degrees.size(); ++l) {
+    DegreeOrders &wanted = degrees[l];
+    const seams::harmonics::FrameOrder &order = orders[l];
+    const bool invariants = wanted.invariants && (wanted.degree == 4 || wanted.degree == 6);
+    if (invariants) {
+      wanted.found.wl.assign(atoms, 0.0);
+    }
+    if (!invariants && !wanted.average) {
+      continue;
+    }
+    gathered(order.rows(), order.stride());
+    range([&](int lo, int hi) {
+      for (int i = lo; invariants && i < hi; ++i) {
+        const auto at = static_cast<std::size_t>(i);
+        wanted.found.wl[at] = seams::wigner::hatW(wanted.degree, order.row(at));
+      }
+      if (wanted.average) {
+        order.average(lo, hi, offsets, cols, wanted.found.qlBar.data());
+      }
+    });
+  }
+  if (timing) {
+    const std::chrono::duration<double, std::milli> first_ms = read - start;
+    const std::chrono::duration<double, std::milli> second_ms =
+        std::chrono::steady_clock::now() - read;
+    std::cerr << "ql l=" << degrees.front().degree << " degrees=" << degrees.size()
+              << " n=" << atoms << " pairs=" << cols.size()
+              << " team=" << seams::teamFor(yCloud.nop) << " ylm_ms=" << first_ms.count()
+              << " bar_ms=" << second_ms.count() << "\n";
+  }
+}
+
+// The same for every atom.
+void listOrders(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                const std::vector<int> &offsets, const std::vector<int> &cols,
+                std::span<DegreeOrders> degrees,
+                std::vector<seams::harmonics::OrderRows> &storage) {
+  listOrders(yCloud, offsets, cols, degrees, storage, 0, yCloud.nop, [](double *, int) {});
+}
+
+} // namespace
 
 SteinhardtQl steinhardtQl(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                           const std::vector<std::vector<int>> &nList, int orderL) {
@@ -713,18 +795,6 @@ SteinhardtQl steinhardtQl(const molSys::PointCloud<molSys::Point<double>, double
     return result;
   }
 
-  const NeighbourCSR graph = flatten(yCloud, nList);
-  const int nComp = 2 * orderL + 1;
-  std::vector<double> qlm(static_cast<size_t>(graph.nop) * static_cast<std::size_t>(nComp) * 2, 0.0);
-
-#ifdef SEAMS_HAS_OFFLOAD
-  // Device Ylm has no l=12; force the host path (sphericart or Legendre).
-  if (orderL != 12 && wantOffload()) {
-    runOffload(graph, orderL, qlm, result.ql, result.qlBar);
-    return result;
-  }
-#endif
-
   int rank = 0;
   int nranks = 1;
 #ifdef SEAMS_HAS_MPI
@@ -740,27 +810,49 @@ SteinhardtQl steinhardtQl(const molSys::PointCloud<molSys::Point<double>, double
     MPI_Comm_size(MPI_COMM_WORLD, &nranks);
   }
 #endif
-
+  // Every rank gets what the others have found for their atoms.
+  const auto share = [&]([[maybe_unused]] double *numbers, [[maybe_unused]] int perAtom) {
+#ifdef SEAMS_HAS_MPI
+    if (nranks > 1) {
+      allgathervDoubles(numbers, yCloud.nop, perAtom, rank, nranks);
+    }
+#endif
+  };
   int begin = 0;
-  int end = graph.nop;
-  atomRange(graph.nop, rank, nranks, begin, end);
+  int end = 0;
+  atomRange(yCloud.nop, rank, nranks, begin, end);
+
+#ifdef SEAMS_HAS_OFFLOAD
+  const bool device = wantOffload();
+#else
+  constexpr bool device = false;
+#endif
+  if (orderL <= 6 && !device) {
+    // The average reads harmonics of neighbours that may live on another rank.
+    const NeighbourCSR graph = indexRows(yCloud, nList);
+    DegreeOrders one[] = {{orderL, true, false, std::move(result)}};
+    thread_local std::vector<seams::harmonics::OrderRows> rows;
+    listOrders(yCloud, graph.offsets, graph.cols, one, rows, begin, end, share);
+    share(one[0].found.ql.data(), 1);
+    share(one[0].found.qlBar.data(), 1);
+    return std::move(one[0].found);
+  }
+
+  const NeighbourCSR graph = flatten(yCloud, nList);
+  const int nComp = 2 * orderL + 1;
+  std::vector<double> qlm(static_cast<size_t>(graph.nop) * static_cast<std::size_t>(nComp) * 2, 0.0);
+#ifdef SEAMS_HAS_OFFLOAD
+  // Device Ylm has no l=12; force the host path (sphericart or Legendre).
+  if (orderL != 12 && device) {
+    runOffload(graph, orderL, qlm, result.ql, result.qlBar);
+    return result;
+  }
+#endif
   runPass1(graph, orderL, begin, end, qlm);
-
-#ifdef SEAMS_HAS_MPI
-  if (initialized && nranks > 1) {
-    // Lechner-Dellago qlBar averages q_lm over neighbours that may live
-    // on another rank, so the first pass is gathered before the second.
-    allgathervDoubles(qlm, graph.nop, 2 * nComp, rank, nranks);
-  }
-#endif
+  share(qlm.data(), 2 * nComp);
   runPass2(graph, orderL, begin, end, qlm, result.ql, result.qlBar);
-#ifdef SEAMS_HAS_MPI
-  if (initialized && nranks > 1) {
-    allgathervDoubles(result.ql, graph.nop, 1, rank, nranks);
-    allgathervDoubles(result.qlBar, graph.nop, 1, rank, nranks);
-  }
-#endif
-
+  share(result.ql.data(), 1);
+  share(result.qlBar.data(), 1);
   return result;
 }
 
@@ -801,16 +893,10 @@ bool rowLists(const int *nom, int k, int row, int target) {
 
 namespace {
 
+// The rows of a cutoff list that a caller already has.
 struct FullCutoff {
   const std::vector<int> &offsets;
   const std::vector<int> &cols;
-};
-
-// One degree of a call within a cutoff, and the orders that it finds.
-struct CutoffDegree {
-  int degree;
-  bool average, invariants;
-  SteinhardtQl found{};
 };
 
 // The orders of every degree, three, four or six, from one list and one pass
@@ -818,16 +904,15 @@ struct CutoffDegree {
 // frame. False, without an order, for a frame without atoms or a box and for
 // pairs that no list can hold.
 bool cutoffOrders(const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
-                  int typeI, std::span<CutoffDegree> degrees,
+                  int typeI, std::span<DegreeOrders> degrees,
                   const FullCutoff *listed = nullptr) {
+  const seams::solo::Atoms kind{yCloud, {&typeI, 1}};
   const seams::CallerOnly alone(
-      std::all_of(degrees.begin(), degrees.end(), [&](const CutoffDegree &l) {
-        return seams::solo::orderCutoff({yCloud, {&typeI, 1}}, cutoff, l.degree,
-                                        !l.average && !l.invariants);
+      std::all_of(degrees.begin(), degrees.end(), [&](const DegreeOrders &l) {
+        return seams::solo::orderCutoff(kind, cutoff, l.degree, !l.average && !l.invariants);
       }));
   const seams::PinSession placed;
   const int n = yCloud.nop;
-  const auto tIn = std::chrono::steady_clock::now();
   // A PDB with no CRYST1 line has no box. Indexing it is a fault, and a
   // cutoff on a missing cell is an empty q_l.
   if (n <= 0 || yCloud.box.size() < 3 ||
@@ -847,20 +932,10 @@ bool cutoffOrders(const molSys::PointCloud<molSys::Point<double>, double> &yClou
                         });
   const bool uniform = mixed.load(std::memory_order_relaxed) == 0;
   std::vector<int> subset;
-  const std::vector<int> *which = nullptr;
-  if (!uniform) {
-    subset.reserve(static_cast<std::size_t>(n));
-    for (int i = 0; i < n; i++) {
-      if (yCloud.pts[static_cast<std::size_t>(i)].type == typeI) {
-        subset.push_back(i);
-      }
-    }
-    which = &subset;
-  }
+  const std::vector<int> *which = uniform ? nullptr : kind.subset(subset);
   // A list that throws leaves through this scope too, and the caller keeps
   // its width.
   [[maybe_unused]] const seams::TeamWidth team(n);
-  const bool timing = std::getenv("SEAMS_QL_TIME") != nullptr;
   // One per calling thread, so calls on different frames can overlap. The
   // reference is what OpenMP regions below see, so the team shares the
   // caller's buffers rather than each worker getting its own.
@@ -879,83 +954,18 @@ bool cutoffOrders(const molSys::PointCloud<molSys::Point<double>, double> &yClou
   const auto &offsets = borrow ? listed->offsets : scratch.offsets;
   const auto &cols = borrow ? listed->cols : scratch.cols;
   const auto tCsr = std::chrono::steady_clock::now();
-
-  const auto atoms = static_cast<std::size_t>(n);
-  if (scratch.rows.size() < degrees.size()) {
-    scratch.rows.resize(degrees.size());
-  }
-  std::vector<seams::harmonics::FrameOrder> orders;
-  for (std::size_t l = 0; l < degrees.size(); ++l) {
-    CutoffDegree &wanted = degrees[l];
-    wanted.found.ql.assign(atoms, 0.0);
-    wanted.found.qlBar.assign(atoms, 0.0);
-    orders.emplace_back(wanted.degree, wanted.invariants, wanted.found.ql.data());
-    // Only an average or an invariant reads the rows of harmonics.
-    if (wanted.average || wanted.invariants) {
-      orders.back().keep(scratch.rows[l], atoms);
-    }
-  }
-  const gen::RowDisplacements displacements(yCloud);
-  // An atom takes 0.05 to 0.5 us, so a chunk outlasts the start of a stage.
-  constexpr std::size_t grain = 512;
-  seams::team::forRange(atoms, grain, [&](std::size_t lo, std::size_t hi, int) {
-    constexpr int block = 32;
-    thread_local std::vector<double> work;
-    const int last = static_cast<int>(hi);
-    for (int begin = static_cast<int>(lo); begin < last; begin += block) {
-      const int end = std::min(begin + block, last);
-      const gen::CsrRows rows{offsets.data() + begin, cols.data()};
-      const auto bonds = displacements.vectors(begin, end, rows, work);
-      for (const auto &order : orders) {
-        order.read(begin, end, bonds, rows.offsets);
-      }
-    }
-  });
-  const auto tYlm = std::chrono::steady_clock::now();
-  for (std::size_t l = 0; l < degrees.size(); ++l) {
-    CutoffDegree &wanted = degrees[l];
-    const seams::harmonics::FrameOrder &order = orders[l];
-    const bool invariants = wanted.invariants && (wanted.degree == 4 || wanted.degree == 6);
-    if (invariants) {
-      wanted.found.wl.assign(atoms, 0.0);
-    }
-    if (!invariants && !wanted.average) {
-      continue;
-    }
-    seams::team::forRange(atoms, grain, [&](std::size_t lo, std::size_t hi, int) {
-      for (std::size_t i = lo; invariants && i < hi; ++i) {
-        wanted.found.wl[i] = seams::wigner::hatW(wanted.degree, order.row(i));
-      }
-      if (wanted.average) {
-        order.average(static_cast<int>(lo), static_cast<int>(hi), offsets, cols,
-                      wanted.found.qlBar.data());
-      }
-    });
-  }
-  const auto tEnd = std::chrono::steady_clock::now();
-  {
-    auto &stages = lastQlCutoffStages();
-    stages.list = std::chrono::duration<double>(tCsr - t0).count();
-    stages.ql = std::chrono::duration<double>(tEnd - tCsr).count();
-    stages.set = true;
-  }
-  if (timing) {
-    const auto ms = [](auto a, auto b) {
-      return std::chrono::duration<double, std::milli>(b - a).count();
-    };
-    std::cerr << "ql-csr l=" << degrees.front().degree << " degrees=" << degrees.size()
-              << " n=" << n << " pairs=" << cols.size() << " team=" << seams::teamFor(n)
-              << " pre_ms=" << ms(tIn, t0) << " csr_ms=" << ms(t0, tCsr)
-              << " ylm_ms=" << ms(tCsr, tYlm)
-              << " bar_ms=" << ms(tYlm, tEnd) << "\n";
-  }
+  listOrders(yCloud, offsets, cols, degrees, scratch.rows);
+  auto &stages = lastQlCutoffStages();
+  stages.list = std::chrono::duration<double>(tCsr - t0).count();
+  stages.ql = std::chrono::duration<double>(std::chrono::steady_clock::now() - tCsr).count();
+  stages.set = true;
   return true;
 }
 
 bool pairedOrders(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
                   double cutoff, int typeI, bool bar4, bool bar6,
                   SteinhardtQl &q4, SteinhardtQl &q6) {
-  CutoffDegree both[] = {{4, bar4, false}, {6, bar6, false}};
+  DegreeOrders both[] = {{4, bar4, false}, {6, bar6, false}};
   if (!cutoffOrders(cloud, cutoff, typeI, both)) {
     return false;
   }
@@ -985,6 +995,7 @@ bool steinhardtQ4Q6Cutoff(
     return false;
   }
   // The public C++ result includes zero-filled unrequested columns.
+  q4.qlBar.resize(q4.ql.size());
   q6.qlBar.resize(q6.ql.size());
   return true;
 }
@@ -1017,8 +1028,9 @@ SteinhardtQl cutoffOrder(
   if ((orderL == 3 || orderL == 4 || orderL == 6) &&
       (yCloud.box.size() == 3 || yCloud.box.size() >= 6) && yCloud.nop > 0 &&
       cutoff > 0.0) {
-    CutoffDegree one[] = {{orderL, average, invariants}};
+    DegreeOrders one[] = {{orderL, average, invariants}};
     if (cutoffOrders(yCloud, cutoff, typeI, one, listed)) {
+      one[0].found.qlBar.resize(one[0].found.ql.size());
       return std::move(one[0].found);
     }
   }
@@ -1119,150 +1131,58 @@ SteinhardtQl steinhardtQlMutual(
     return steinhardtQl(yCloud, rows, orderL);
   }
 
-  const bool timing = std::getenv("SEAMS_QL_TIME") != nullptr;
-  const auto t0 = std::chrono::steady_clock::now();
-  // Repeated frames of one size reuse the buffers. The benchmark calls
-  // this once per sample; allocating the q_lm row every time was visible.
+  // Repeated frames of one size reuse the buffers, one per calling thread, so
+  // calls on different frames can overlap. The reference is what the regions
+  // below see, so the team shares the caller's buffers.
   struct Scratch {
     std::vector<double> xyz;
-    std::vector<int> nom;
-    std::vector<int> nkeep;
-    std::vector<int> neigh;
-    std::vector<double> qlm;
-    int n = -1;
-    int k = -1;
-    int orderL = -1;
+    std::vector<int> named, offsets, cols;
+    std::vector<seams::harmonics::OrderRows> rows;
   };
-  // One per calling thread, so calls on different frames can overlap. The
-  // reference is what OpenMP regions below see, so the team shares the
-  // caller's buffers rather than each worker getting its own.
   thread_local Scratch scratchStore;
   Scratch &scratch = scratchStore;
-  if (scratch.n != n || scratch.k != k || scratch.orderL != orderL) {
-    scratch.nkeep.assign(static_cast<std::size_t>(n), 0);
-    scratch.neigh.assign(static_cast<std::size_t>(n) * static_cast<std::size_t>(k), -1);
-    scratch.qlm.assign(static_cast<std::size_t>(n) * static_cast<std::size_t>(2 * (2 * orderL + 1)),
-                       0.0);
-    scratch.n = n;
-    scratch.k = k;
-    scratch.orderL = orderL;
-  }
-  nneigh::kNearestPacked(yCloud, k, candidateCutoff, typeI, scratch.xyz, scratch.nom);
-  std::vector<double> &xyz = scratch.xyz;
-  std::vector<int> &nom = scratch.nom;
-  std::vector<int> &nkeep = scratch.nkeep;
-  std::vector<int> &neigh = scratch.neigh;
-  std::vector<double> &qlm = scratch.qlm;
-  const auto tNom = std::chrono::steady_clock::now();
+  nneigh::kNearestPacked(yCloud, k, candidateCutoff, typeI, scratch.xyz, scratch.named);
 
-  const int nComp = 2 * orderL + 1;
-  const int width = 2 * nComp;
-  const seams::harmonics::Arithmetic math;
-  constexpr double pi = 3.14159265358979323846;
-  const double prefactor = 4.0 * pi / (2.0 * orderL + 1.0);
-  SteinhardtQl result;
-  result.ql.assign(static_cast<std::size_t>(n), 0.0);
-  result.qlBar.assign(static_cast<std::size_t>(n), 0.0);
+  // The row of an atom has the atoms that it names and that name it, each once.
+  // Two atoms at one place are no neighbours. Each row first gets room for k
+  // atoms, and the rows then close up.
+  const auto room = static_cast<std::size_t>(k);
+  const double *const xyz = scratch.xyz.data();
+  const int *const named = scratch.named.data();
   const gen::FracBox frame = gen::makeFracBox(yCloud);
-  const bool ortho = frame.ok && !frame.triclinic;
-  seams::RegionErrors errors;
-#ifdef SEAMS_HAS_OPENMP
-  const bool useThreads = teamRuns();
-#pragma omp parallel for schedule(static) if (useThreads)
-#endif
-  for (int i = 0; i < n; i++) {
-    errors.run([&] {
-      int seen[32];
-      int count = 0;
-      const int *row = nom.data() + static_cast<std::size_t>(i) * static_cast<std::size_t>(k);
-      const double xi = xyz[static_cast<std::size_t>(3 * i)];
-      const double yi = xyz[static_cast<std::size_t>(3 * i) + 1];
-      const double zi = xyz[static_cast<std::size_t>(3 * i) + 2];
-      double dxs[32];
-      double dys[32];
-      double dzs[32];
-      for (int t = 0; t < k; t++) {
-        const int j = row[t];
-        if (j < 0 || j >= n || j == i || !rowLists(nom.data(), k, j, i)) {
+  auto &offsets = scratch.offsets;
+  auto &cols = scratch.cols;
+  offsets.assign(static_cast<std::size_t>(n) + 1, 0);
+  cols.resize(static_cast<std::size_t>(n) * room);
+  seams::team::forRange(static_cast<std::size_t>(n), 256, [&](std::size_t lo, std::size_t hi, int) {
+    for (std::size_t i = lo; i < hi; ++i) {
+      int *const first = cols.data() + i * room;
+      int *last = first;
+      const double *at = xyz + 3 * i;
+      for (std::size_t t = 0; t < room; ++t) {
+        const int j = named[i * room + t];
+        if (j < 0 || j >= n || j == static_cast<int>(i) ||
+            !rowLists(named, k, j, static_cast<int>(i)) || std::find(first, last, j) != last) {
           continue;
         }
-        bool dup = false;
-        for (int s = 0; s < count; s++) {
-          if (seen[s] == j) {
-            dup = true;
-            break;
-          }
+        const double *to = xyz + 3 * static_cast<std::size_t>(j);
+        if (seams::vec3::squared(gen::exactDelta(frame, at[0], at[1], at[2], to[0], to[1],
+                                                 to[2])) > 0.0) {
+          *last++ = j;
         }
-        if (dup) {
-          continue;
-        }
-        const double xj = xyz[static_cast<std::size_t>(3 * j)];
-        const double yj = xyz[static_cast<std::size_t>(3 * j) + 1];
-        const double zj = xyz[static_cast<std::size_t>(3 * j) + 2];
-        double dx, dy, dz;
-        if (ortho) {
-          dx = rgsafemath::nearest_period_inline(xi - xj, frame.lx);
-          dy = rgsafemath::nearest_period_inline(yi - yj, frame.ly);
-          dz = rgsafemath::nearest_period_inline(zi - zj, frame.lz);
-        } else {
-          const auto image = gen::exactDelta(frame, xi, yi, zi, xj, yj, zj);
-          dx = image[0];
-          dy = image[1];
-          dz = image[2];
-        }
-        if (!(seams::vec3::squared(dx, dy, dz) > 0.0)) {
-          continue;
-        }
-        seen[count] = j;
-        dxs[count] = dx;
-        dys[count] = dy;
-        dzs[count] = dz;
-        ++count;
       }
-      nkeep[static_cast<std::size_t>(i)] = count;
-      int *dstN = neigh.data() + static_cast<std::size_t>(i) * static_cast<std::size_t>(k);
-      for (int s = 0; s < count; s++) {
-        dstN[s] = seen[s];
-      }
-      double *dst = qlm.data() + static_cast<std::size_t>(i) * static_cast<std::size_t>(width);
-      seams::harmonics::BondRow bonds(orderL, dst, width, count, math.sum);
-      for (int b = 0; b < count; b++) {
-        bonds.add(dxs[b], dys[b], dzs[b]);
-      }
-      bonds.finish();
-      result.ql[static_cast<std::size_t>(i)] =
-          rgsafemath::sqrt_inline(prefactor * math.complexPower(dst, width));
-    });
-  }
-  errors.rethrow();
-  const auto tY = std::chrono::steady_clock::now();
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (useThreads)
-#endif
-  for (int i = 0; i < n; i++) {
-    const int count = nkeep[static_cast<std::size_t>(i)];
-    if (count == 0) {
-      result.qlBar[static_cast<std::size_t>(i)] = result.ql[static_cast<std::size_t>(i)];
-      continue;
+      offsets[i + 1] = static_cast<int>(last - first);
     }
-    errors.run([&] {
-      const int *nb = neigh.data() + static_cast<std::size_t>(i) * static_cast<std::size_t>(k);
-      double bar[26];
-      math.neighbourMean(bar, width, qlm.data(), width, i, nb, 0, count);
-      result.qlBar[static_cast<std::size_t>(i)] =
-          rgsafemath::sqrt_inline(prefactor * math.complexPower(bar, width));
-    });
+  });
+  int *end = cols.data();
+  for (std::size_t i = 0; i < static_cast<std::size_t>(n); ++i) {
+    const int *row = cols.data() + i * room;
+    end = end == row ? end + offsets[i + 1] : std::copy(row, row + offsets[i + 1], end);
+    offsets[i + 1] += offsets[i];
   }
-  errors.rethrow();
-  if (timing) {
-    const auto ms = [](auto a, auto b) {
-      return std::chrono::duration<double, std::milli>(b - a).count();
-    };
-    const auto tEnd = std::chrono::steady_clock::now();
-    std::cerr << "ql-stages l=" << orderL << " n=" << n << " nom_ms=" << ms(t0, tNom)
-              << " ylm_ms=" << ms(tNom, tY) << " bar_ms=" << ms(tY, tEnd) << "\n";
-  }
-  return result;
+  DegreeOrders one[] = {{orderL, true, false}};
+  listOrders(yCloud, offsets, cols, one, scratch.rows);
+  return std::move(one[0].found);
 }
 
 void writeSteinhardtQlm(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,

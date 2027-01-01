@@ -18,6 +18,7 @@
 #include <generic.hpp>
 #include <rgsafemath.hpp>
 
+#include <atom_index.hpp>
 #include <bop.hpp>
 #include <cell_walk.hpp>
 #include <chill_plus_scheme.hpp>
@@ -398,43 +399,6 @@ using Frame = molSys::PointCloud<molSys::Point<double>, double>;
 // The vector of a bond, for the arithmetic of one shell at a time.
 struct Bond {
   double x, y, z;
-};
-
-// The cloud index of an atom ID, or -1. The IDs of a frame go to a table when
-// none is negative and the largest is below limit.
-class AtomIndex {
-public:
-  AtomIndex(const Frame &cloud, std::int64_t limit, [[maybe_unused]] bool wide) : cloud_(cloud) {
-    int least = 0;
-    int most = 0;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) reduction(min : least) reduction(max : most) if (wide)
-#endif
-    for (int i = 0; i < cloud.nop; ++i) {
-      const int id = cloud.pts[static_cast<std::size_t>(i)].atomID;
-      least = std::min(least, id);
-      most = std::max(most, id);
-    }
-    if (least == 0 && most > 0 && most < limit) {
-      index_.assign(static_cast<std::size_t>(most) + 1, -1);
-      for (int i = 0; i < cloud.nop; ++i) {
-        index_[static_cast<std::size_t>(cloud.pts[static_cast<std::size_t>(i)].atomID)] = i;
-      }
-    }
-  }
-
-  int operator()(int id) const {
-    if (!index_.empty()) {
-      const auto i = static_cast<std::size_t>(id);
-      return i < index_.size() ? index_[i] : -1;
-    }
-    const auto it = cloud_.idIndexMap.find(id);
-    return it == cloud_.idIndexMap.end() ? -1 : it->second;
-  }
-
-private:
-  const Frame &cloud_;
-  std::vector<int> index_;
 };
 
 // Real l = 3 harmonics, one row per bond. Channels are
@@ -820,7 +784,7 @@ template <class Row> gen::CsrRows blockRows(int begin, int atoms, const Row &row
 struct IdRows {
   const Frame &cloud;
   const std::vector<std::vector<int>> &rows;
-  const AtomIndex index;
+  const molSys::AtomIndex index;
   const std::vector<char> *which;
 
   IdRows(const Frame &frame, const std::vector<std::vector<int>> &list, bool wide)

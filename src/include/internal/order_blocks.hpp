@@ -108,6 +108,10 @@ public:
     return rows_ + atom * static_cast<std::size_t>(stride_);
   }
 
+  // All of them, and the numbers from one atom to the next.
+  double *rows() const { return rows_; }
+  int stride() const { return stride_; }
+
   // Atoms begin to end, from the columns of their bonds. The rows of the atoms
   // end at offsets there, and the columns have eight numbers to spare.
   void read(int begin, int end, const gen::BondColumns &bonds, const int *offsets) const {
