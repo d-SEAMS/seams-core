@@ -13,6 +13,7 @@
 //-----------------------------------------------------------------------------------
 
 #include <generic.hpp>
+#include <delta_row.hpp>
 #include <ozaki.hpp>
 
 #include <citations_registry.hpp>
@@ -21,6 +22,25 @@
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
+
+#define RGSAFEMATH_LANES_EACH "edge_lanes.hpp"
+#include <rgsafemath_lanes_each.hpp>
+
+namespace {
+std::size_t wrapEdges(const rgsafemath::lanes::Cell &cell, const gen::DeltaColumns<double> &d,
+                      std::size_t count) {
+  RGSAFEMATH_LANES_PICK(gen, wrapEdges(cell, d, count))
+}
+} // namespace
+
+void gen::DeltaRow::edges(const DeltaColumns<double> &d, std::size_t count) const {
+  const auto packed = certified_ ? wrapEdges(cell_, d, count) : 0;
+  refine(d.dx, d.dy, d.dz, d.r, packed);
+  for (std::size_t k = packed; k < count; ++k) {
+    put(d.dx, d.dy, d.dz, d.r, k,
+        exactDelta(box_, d.dx[k], d.dy[k], d.dz[k], d.x[k], d.y[k], d.z[k]));
+  }
+}
 
 /**
  * @details Function for printing out

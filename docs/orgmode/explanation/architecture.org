@@ -73,6 +73,15 @@ the minimage 0.6.1 crate even when the direct C++ interface is off.
 Both crates use rgsafemath-core 0.27.1, the version in the engine's
 rgsafemath wrap.
 
+CHILL, Steinhardt order, crystal fits, SOAP and smooth collective
+variables use the same seven columns to wrap a row of displacements.
+The first three hold site coordinates. For a list of directed edges,
+the next three hold the second endpoint. The wrap replaces that
+endpoint with the displacement and writes its squared length in the
+last column. In a tilted cell the wrap converts both endpoints to
+fractional coordinates before subtraction, just as for a single pair.
+Only the occupied part of each column enters the calculation.
+
 With ~SEAMS_PRODUCT=repro~, the matrix product uses the exact
 rgsafemath kernel. Each entry rounds once, with the same error bound
 as a single reproducible dot product. The Ozaki-II and reproducible

@@ -97,32 +97,32 @@ struct ShellRows {
   }
 };
 
+// The crystal fit and the component SOAP route need the same directed bonds.
+gen::DeltaColumns<double> partnerImages(const Cloud &cloud, int centre,
+                                       std::span<const int> partner, const gen::DeltaRow &row,
+                                       std::vector<double> &storage) {
+  const auto d = gen::deltaWork(storage, partner.size());
+  for (std::size_t j = 0; j < partner.size(); ++j) {
+    d.site(j, cloud.pts[static_cast<std::size_t>(partner[j])]);
+  }
+  const auto &p = cloud.pts[static_cast<std::size_t>(centre)];
+  d.wrap(row, partner.size(), p.x, p.y, p.z);
+  return d;
+}
+
 // The neighbours of one atom with the nearest first.
 struct Shell {
   std::vector<int> partner;
-  std::vector<double> xyz;   // site rows x, y and z
-  std::vector<double> delta; // displacement rows x, y and z
-  std::vector<double> square;
+  std::vector<double> lane;
   std::vector<int> order;
   std::size_t kept = 0;
 
   void gather(const Cloud &yCloud, int iatom, const gen::DeltaRow &images, std::size_t most) {
     const std::size_t n = partner.size();
-    xyz.resize(3 * n);
-    delta.resize(3 * n);
-    square.resize(n);
-    for (std::size_t j = 0; j < n; ++j) {
-      const auto &p = yCloud.pts[static_cast<std::size_t>(partner[j])];
-      xyz[j] = p.x;
-      xyz[n + j] = p.y;
-      xyz[2 * n + j] = p.z;
-    }
-    const auto &p = yCloud.pts[static_cast<std::size_t>(iatom)];
-    images(p.x, p.y, p.z, xyz.data(), xyz.data() + n, xyz.data() + 2 * n, n, delta.data(),
-           delta.data() + n, delta.data() + 2 * n, square.data());
+    const auto d = partnerImages(yCloud, iatom, partner, images, lane);
     order.clear();
     for (std::size_t j = 0; j < n; ++j) {
-      if (square[j] > 0.0) {
+      if (d.r[j] > 0.0) {
         order.push_back(static_cast<int>(j));
       }
     }
@@ -130,22 +130,23 @@ struct Shell {
   }
 
   void sort() {
+    const gen::DeltaColumns d(lane.data(), partner.size());
     std::partial_sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(kept), order.end(),
                       [&](int a, int b) {
-                        const double p = square[static_cast<std::size_t>(a)];
-                        const double q = square[static_cast<std::size_t>(b)];
+                        const double p = d.r[static_cast<std::size_t>(a)];
+                        const double q = d.r[static_cast<std::size_t>(b)];
                         return p < q || (p == q && a < b);
                       });
   }
 
   [[nodiscard]] Eigen::MatrixXd nearest(int k) const {
-    const std::size_t n = partner.size();
+    const gen::DeltaColumns d(lane.data(), partner.size());
     Eigen::MatrixXd m(k, 3);
     for (int r = 0; r < k; ++r) {
       const auto j = static_cast<std::size_t>(order[static_cast<std::size_t>(r)]);
-      m(r, 0) = delta[j];
-      m(r, 1) = delta[n + j];
-      m(r, 2) = delta[2 * n + j];
+      m(r, 0) = d.dx[j];
+      m(r, 1) = d.dy[j];
+      m(r, 2) = d.dz[j];
     }
     return m;
   }
@@ -521,22 +522,8 @@ void soapComponents(const SoapPlan &plan, const Cloud &cloud, int iatom, SoapScr
   const auto listed = scratch.partner.size();
   const auto radial = static_cast<std::size_t>(plan.nMax);
   const auto stride = static_cast<std::size_t>((plan.lMax + 1) * (plan.lMax + 1));
-  scratch.lane.resize(7 * listed);
-  double *const x = scratch.lane.data();
-  double *const y = x + listed;
-  double *const z = y + listed;
-  double *const dx = z + listed;
-  double *const dy = dx + listed;
-  double *const dz = dy + listed;
-  double *const r = dz + listed;
-  for (std::size_t j = 0; j < listed; ++j) {
-    const auto &p = cloud.pts[static_cast<std::size_t>(scratch.partner[j])];
-    x[j] = p.x;
-    y[j] = p.y;
-    z[j] = p.z;
-  }
-  const auto &centre = cloud.pts[static_cast<std::size_t>(iatom)];
-  plan.displacements(centre.x, centre.y, centre.z, x, y, z, listed, dx, dy, dz, r);
+  const auto [x, y, z, dx, dy, dz, r] =
+      partnerImages(cloud, iatom, scratch.partner, plan.displacements, scratch.lane);
   std::size_t count = 0;
   for (std::size_t j = 0; j < listed; ++j) {
     const double length = rgsafemath::sqrt_inline(r[j]);

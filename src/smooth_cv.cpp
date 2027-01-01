@@ -1572,18 +1572,6 @@ void Workspace::checkKind(Kind kind, int arg) const {
   throw std::invalid_argument("unknown collective variable kind");
 }
 
-namespace {
-
-// The first three rows hold the reverse gaps for DeltaRow. Both the
-// switch and the unwrapping walk read the resulting directed edges.
-template <class T> struct EdgeColumns {
-  T *x, *y, *z, *length;
-
-  EdgeColumns(T *row, std::size_t n) : x(row + 3 * n), y(x + n), z(y + n), length(z + n) {}
-};
-
-} // namespace
-
 void Workspace::prepareEdges(const Cloud &cloud, Bonds need) {
   seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   const std::size_t n = topo_.edges.size();
@@ -1591,19 +1579,14 @@ void Workspace::prepareEdges(const Cloud &cloud, Bonds need) {
   if (n == 0) {
     return;
   }
-  edgeRow_.resize(7 * n);
-  double *const back = edgeRow_.data();
-  const EdgeColumns d(back, n);
+  const auto d = gen::deltaWork(edgeRow_, n);
   for (std::size_t k = 0; k < n; ++k) {
     const auto &a = cloud.pts[static_cast<std::size_t>(topo_.edges[k][0])];
     const auto &b = cloud.pts[static_cast<std::size_t>(topo_.edges[k][1])];
-    back[k] = a.x - b.x;
-    back[n + k] = a.y - b.y;
-    back[2 * n + k] = a.z - b.z;
+    d.edge(k, a, b);
   }
-  const gen::DeltaRow wraps(cloud);
-  wraps(0.0, 0.0, 0.0, back, back + n, back + 2 * n, n, d.x, d.y, d.z, d.length);
-  roots(d.length, n);
+  d.wrap(gen::DeltaRow(cloud), n);
+  roots(d.r, n);
   if (need == Bonds::Images) {
     return;
   }
@@ -1611,9 +1594,9 @@ void Workspace::prepareEdges(const Cloud &cloud, Bonds need) {
   if (gradients) {
     ds_.resize(n);
     unit_.resize(n);
-    units(d.x, d.y, d.z, d.length, n, unit_.data());
+    units(d.dx, d.dy, d.dz, d.r, n, unit_.data());
   }
-  switches(sw_, d.length, n, s_.data(), gradients ? ds_.data() : nullptr);
+  switches(sw_, d.r, n, s_.data(), gradients ? ds_.data() : nullptr);
 }
 
 std::size_t Workspace::hexPairCount() const {
@@ -1625,9 +1608,9 @@ std::size_t Workspace::hexPairCount() const {
   std::vector<double> deferred;
   if (s_.empty()) {
     const auto n = topo_.edges.size();
-    const EdgeColumns d(edgeRow_.data(), n);
+    const gen::DeltaColumns d(edgeRow_.data(), n);
     deferred.resize(n);
-    switches(sw_, d.length, n, deferred.data(), nullptr);
+    switches(sw_, d.r, n, deferred.data(), nullptr);
   }
   const auto &weights = s_.empty() ? deferred : s_;
   return zeroPatternMatches(hexZero_, weights) ? topo_.hexPairs.size()
@@ -1663,7 +1646,7 @@ void Workspace::edgesToAtoms(const std::vector<double> &sbar, std::vector<double
 // that root keeps nearby atoms together across a periodic face.
 Workspace::Coordinates Workspace::unwrap(const Cloud &cloud) const {
   const std::size_t n = static_cast<std::size_t>(topo_.nAtoms);
-  const EdgeColumns edges(edgeRow_.data(), topo_.edges.size());
+  const gen::DeltaColumns edges(edgeRow_.data(), topo_.edges.size());
   const auto box = gen::makeFracBox(cloud);
   const auto step = [&](int from, int to) {
     const auto &a = cloud.pts[static_cast<std::size_t>(from)];
@@ -1696,13 +1679,13 @@ Workspace::Coordinates Workspace::unwrap(const Cloud &cloud) const {
         // the higher. Inside the Smith ball the reverse image is unique.
         // At a tie, compute the step in the direction of traversal.
         const auto e = static_cast<std::size_t>(topo_.adjEdge[x]);
-        const double r = edges.length[e];
+        const double r = edges.r[e];
         std::array<double, 3> delta;
         if (a > b && !(r * r < box.smithSq)) {
           delta = step(queue[head], topo_.adjAtom[x]);
         } else {
           const double sign = a < b ? 1.0 : -1.0;
-          delta = {sign * edges.x[e], sign * edges.y[e], sign * edges.z[e]};
+          delta = {sign * edges.dx[e], sign * edges.dy[e], sign * edges.dz[e]};
         }
         for (std::size_t k = 0; k < 3; ++k) {
           u[b][k] = u[a][k] + delta[k];

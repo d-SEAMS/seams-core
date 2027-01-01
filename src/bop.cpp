@@ -535,19 +535,13 @@ public:
 
   int gather(int i, const std::vector<int> &row, int listed, BondSite *sites, bool skipSelf) const {
     constexpr auto local = static_cast<std::size_t>(BondSites::localSize);
-    double stack[7 * local];
+    double stack[gen::deltaStorage(local)];
     std::unique_ptr<double[]> heap;
     const auto room = static_cast<std::size_t>(listed);
     if (room > local) {
-      heap.reset(new double[7 * room]);
+      heap.reset(new double[gen::deltaStorage(room)]);
     }
-    double *x = heap ? heap.get() : stack;
-    double *y = x + room;
-    double *z = y + room;
-    double *dx = z + room;
-    double *dy = dx + room;
-    double *dz = dy + room;
-    double *d2 = dz + room;
+    const gen::DeltaColumns d(heap ? heap.get() : stack, room);
     int n = 0;
     for (std::size_t k = 1; k < row.size(); ++k) {
       const int j = resolve(row[k]);
@@ -556,18 +550,16 @@ public:
       }
       const Xyz &p = xyz_[static_cast<std::size_t>(j)];
       sites[n].j = j;
-      x[n] = p.x;
-      y[n] = p.y;
-      z[n] = p.z;
+      d.site(static_cast<std::size_t>(n), p);
       ++n;
     }
     if (n == 0) {
       return 0;
     }
     const Xyz &p = xyz_[static_cast<std::size_t>(i)];
-    displacements_(p.x, p.y, p.z, x, y, z, static_cast<std::size_t>(n), dx, dy, dz, d2);
+    d.wrap(displacements_, static_cast<std::size_t>(n), p.x, p.y, p.z);
     for (int k = 0; k < n; ++k) {
-      sites[k] = {d2[k], sites[k].j, dx[k], dy[k], dz[k]};
+      sites[k] = {d.r[k], sites[k].j, d.dx[k], d.dy[k], d.dz[k]};
     }
     return n;
   }

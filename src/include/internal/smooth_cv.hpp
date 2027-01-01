@@ -466,7 +466,7 @@ private:
   ZeroPattern hexZero_;
   std::vector<double> ds_;
   std::vector<std::array<double, 3>> unit_;
-  std::vector<double> edgeRow_; // reverse gaps, displacements and radii in edge order
+  std::vector<double> edgeRow_; // start points, displacements and radii in edge order
   bool sumsReady_ = false;
   std::vector<double> sumBy_;
   std::vector<double> sumAt_;

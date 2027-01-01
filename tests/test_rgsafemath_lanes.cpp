@@ -376,6 +376,48 @@ TEST_CASE("a row of displacements has the bits of the single ones", "[rgsafemath
   }
 }
 
+TEST_CASE("packed sites and directed edges write only the active lanes", "[rgsafemath]") {
+  const auto cloud = cell(anyBox(), 35);
+  const auto box = gen::makeFracBox(cloud);
+  const gen::DeltaRow images(cloud);
+  constexpr std::size_t width = 17;
+  constexpr double unused = -9999.0;
+  std::vector<double> storage(gen::deltaStorage(width), unused);
+  const auto &p = cloud.pts.front();
+  for (bool edges : {false, true}) {
+    for (std::size_t count : {0U, 1U, 5U, 16U, 17U}) {
+      CAPTURE(edges, count);
+      std::fill(storage.begin(), storage.end(), unused);
+      const auto d = gen::deltaWork(storage, width);
+      for (std::size_t j = 0; j < count; ++j) {
+        const auto &q = cloud.pts[j + 1];
+        if (edges) {
+          d.edge(j, q, cloud.pts[j + 18]);
+        } else {
+          d.site(j, q);
+        }
+      }
+      if (edges) {
+        d.wrap(images, count);
+      } else {
+        d.wrap(images, count, p.x, p.y, p.z);
+      }
+      for (std::size_t j = 0; j < count; ++j) {
+        const auto &a = edges ? cloud.pts[j + 18] : p;
+        const auto &b = cloud.pts[j + 1];
+        const auto one = gen::exactDelta(box, a.x, a.y, a.z, b.x, b.y, b.z);
+        REQUIRE(std::array{d.dx[j], d.dy[j], d.dz[j]} == one);
+        REQUIRE(d.r[j] == seams::vec3::squared(one));
+      }
+      for (const auto *column : {d.x, d.y, d.z, d.dx, d.dy, d.dz, d.r}) {
+        for (std::size_t j = count; j < width; ++j) {
+          REQUIRE(column[j] == unused);
+        }
+      }
+    }
+  }
+}
+
 TEST_CASE("a row of displacements without a cell is the plain difference", "[rgsafemath]") {
   const auto edges =
       GENERATE(std::vector<double>{}, std::vector<double>{0.0, 0.0, 0.0},

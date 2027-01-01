@@ -178,25 +178,20 @@ NeighbourCSR flatten(const molSys::PointCloud<molSys::Point<double>, double> &yC
     const auto first = static_cast<size_t>(g.offsets[static_cast<size_t>(begin)]);
     const auto count = static_cast<size_t>(g.offsets[static_cast<size_t>(end)]) - first;
     thread_local std::vector<double> work;
-    work.resize(7 * count);
-    double *const back = work.data();
-    double *const d = back + 3 * count;
+    const auto d = gen::deltaWork(work, count);
     for (int i = begin; i < end; i++) {
       const auto &pi = yCloud.pts[static_cast<size_t>(i)];
       for (auto k = static_cast<size_t>(g.offsets[static_cast<size_t>(i)]);
            k < static_cast<size_t>(g.offsets[static_cast<size_t>(i) + 1]); k++) {
         const auto &pj = yCloud.pts[static_cast<size_t>(g.cols[k])];
-        back[k - first] = pj.x - pi.x;
-        back[k - first + count] = pj.y - pi.y;
-        back[k - first + 2 * count] = pj.z - pi.z;
+        d.edge(k - first, pj, pi);
       }
     }
-    wraps(0.0, 0.0, 0.0, back, back + count, back + 2 * count, count, d, d + count, d + 2 * count,
-          d + 3 * count);
+    d.wrap(wraps, count);
     for (size_t k = 0; k < count; k++) {
-      for (size_t c = 0; c < 3; c++) {
-        g.dr[3 * (first + k) + c] = d[c * count + k];
-      }
+      g.dr[3 * (first + k)] = d.dx[k];
+      g.dr[3 * (first + k) + 1] = d.dy[k];
+      g.dr[3 * (first + k) + 2] = d.dz[k];
     }
   });
   return g;
