@@ -587,6 +587,57 @@ TEST_CASE("Dot2 matrix products support packed and padded rows", "[ozaki]") {
   REQUIRE(bounds[3] == 0.0);
 }
 
+TEST_CASE("reproducible matrix entries have the value and bound of individual dots", "[ozaki]") {
+  using namespace seams::product;
+  constexpr double largest = std::numeric_limits<double>::max();
+  constexpr double least = std::numeric_limits<double>::denorm_min();
+  const double a[] = {largest, largest, 1.0, 91.0, 0x1p-1022, 0x1p-1022, 0.0, 92.0};
+  const double b[] = {2.0, 0x1p-53, 31.0, -2.0, 0x1p-53, 32.0, 1.0, 0.0, 33.0};
+  for (bool certificate : {false, true}) {
+    double c[] = {0, 0, -2, 0, 0, -3};
+    double bounds[] = {-1, -1, -1, -1};
+    const auto info = gemm(2, 2, 3, a, 4, b, 3, c, 3, Mode::Repro, certificate ? bounds : nullptr);
+    REQUIRE(info.ok);
+    REQUIRE(c[0] == 1.0);
+    REQUIRE(c[1] == largest * 0x1p-52);
+    REQUIRE(c[2] == -2);
+    REQUIRE(c[3] == 0.0);
+    REQUIRE(c[4] == least);
+    REQUIRE(c[5] == -3);
+    if (certificate) {
+      double high = 0;
+      for (int i = 0; i < 2; ++i) {
+        for (int j = 0; j < 2; ++j) {
+          const double column[] = {b[j], b[j + 3], b[j + 6]};
+          const auto dot = realDot(a + 4 * i, column, 3, Mode::Repro);
+          REQUIRE(c[3 * i + j] == dot.value);
+          REQUIRE(bounds[2 * i + j] == dot.bound);
+          high = std::max(high, dot.bound);
+        }
+      }
+      REQUIRE(info.maxBound == high);
+    }
+  }
+}
+
+TEST_CASE("a zero inner dimension clears just the matrix and its packed bounds", "[ozaki]") {
+  using namespace seams::product;
+  for (auto mode : {Mode::Fp64, Mode::Dot2, Mode::Repro, Mode::OzakiI, Mode::OzakiII}) {
+    for (auto backend : {Int8Backend::Auto, Int8Backend::Scalar}) {
+      CAPTURE(modeName(mode), backend);
+      double c[] = {2, 3, -2, 4, 5, -3};
+      double bounds[] = {-1, -1, -1, -1};
+      REQUIRE(gemm(2, 2, 0, nullptr, 0, nullptr, 2, c, 3, mode, bounds, backend).ok);
+      REQUIRE(c[2] == -2);
+      REQUIRE(c[5] == -3);
+      for (int i = 0; i < 4; ++i) {
+        REQUIRE(c[i + i / 2] == 0);
+        REQUIRE(bounds[i] == 0);
+      }
+    }
+  }
+}
+
 TEST_CASE("finite means preserve the selected reduction and ignore missing values", "[ozaki]") {
   using namespace seams::product;
   const double missing[] = {std::numeric_limits<double>::quiet_NaN(),
