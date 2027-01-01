@@ -3,7 +3,7 @@ name: Nix flake
 # and run the whole test suite inside the build.
 on:
   push:
-    branches: [main, develop]
+    branches: [main]
   pull_request:
 
 permissions:
