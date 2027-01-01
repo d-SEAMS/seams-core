@@ -153,6 +153,15 @@ bond among the common neighbours. The census and the diamond
 classifier share the test that distinguishes two disjoint bonds
 from two bonds joined at one site.
 
+## Nucleus membership
+
+The nucleus counts and per-atom labels use the same connected
+components of the cutoff graph. An edge counts only when both atoms
+pass the selection. A selected atom with no such edge forms a
+component of size one. Equal-sized components are ranked by their
+union root in cloud order. The `inExtended` column marks the members
+of the winning component for the extended CHILL+ selection.
+
 ## Continuous shape measure in the engine
 
 For corresponding points, `absor::hornAbsOrientation` maps the target

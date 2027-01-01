@@ -282,7 +282,7 @@ install_subdir(
                   'turned_cell.hpp', 'centred.hpp', 'image_row.hpp',
                   'real_harmonics.hpp', 'real_rows_lanes.hpp', 'weighted_rows_lanes.hpp',
                   'delta_row.hpp', 'eigen_products.hpp', 'frame_fit.hpp', 'ideal_shell.hpp',
-                  'periodic_rows.hpp', 'shell_bonds.hpp', 'ylm_lanes.hpp',
+                  'periodic_rows.hpp', 'cluster_rows.hpp', 'shell_bonds.hpp', 'ylm_lanes.hpp',
                   'ring_count_dense_lanes.hpp', 'octupole_lanes.hpp', 'switch_lanes.hpp',
                   'coverage_lanes.hpp', 'voronoi_lanes.hpp', 'radical_lanes.hpp',
                   'cosine_lanes.hpp'],

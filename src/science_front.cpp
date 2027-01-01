@@ -15,6 +15,7 @@
 #include <bop.hpp>
 #include <cell_axis.hpp>
 #include <chill_plus_scheme.hpp>
+#include <cluster_rows.hpp>
 #include <interface_order.hpp>
 #include <local_symmetry.hpp>
 #include <neighbours.hpp>
@@ -22,7 +23,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numeric>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -124,79 +124,12 @@ Prepared prepare(Cloud &cloud, double q6Cut) {
   return out;
 }
 
-int findRoot(std::vector<int> &parent, int i) {
-  int root = i;
-  while (parent[static_cast<std::size_t>(root)] != root) {
-    root = parent[static_cast<std::size_t>(root)];
-  }
-  while (parent[static_cast<std::size_t>(i)] != root) {
-    const int next = parent[static_cast<std::size_t>(i)];
-    parent[static_cast<std::size_t>(i)] = root;
-    i = next;
-  }
-  return root;
-}
-
-ClusterPart largestPart(int n, const std::vector<int> &offsets, const std::vector<int> &cols,
-                        const std::vector<char> &mask, const std::vector<Molecule> &mol) {
+ClusterPart largestPart(const Prepared &prep, const std::vector<char> &mask) {
+  const auto members = clump::largestComponent(prep.offsets, prep.cols, mask);
   ClusterPart out;
-  if (n <= 0) {
-    return out;
-  }
-  std::vector<int> parent(static_cast<std::size_t>(n));
-  std::vector<int> sz(static_cast<std::size_t>(n), 0);
-  std::iota(parent.begin(), parent.end(), 0);
-  for (int i = 0; i < n; ++i) {
-    if (mask[static_cast<std::size_t>(i)]) {
-      sz[static_cast<std::size_t>(i)] = 1;
-    }
-  }
-  auto unite = [&](int a, int b) {
-    a = findRoot(parent, a);
-    b = findRoot(parent, b);
-    if (a == b) {
-      return;
-    }
-    if (sz[static_cast<std::size_t>(a)] < sz[static_cast<std::size_t>(b)]) {
-      std::swap(a, b);
-    }
-    parent[static_cast<std::size_t>(b)] = a;
-    sz[static_cast<std::size_t>(a)] += sz[static_cast<std::size_t>(b)];
-  };
-  for (int i = 0; i < n; ++i) {
-    if (!mask[static_cast<std::size_t>(i)]) {
-      continue;
-    }
-    const int a = offsets[static_cast<std::size_t>(i)];
-    const int b = offsets[static_cast<std::size_t>(i) + 1];
-    for (int k = a; k < b; ++k) {
-      const int j = cols[static_cast<std::size_t>(k)];
-      if (j > i && j < n && mask[static_cast<std::size_t>(j)]) {
-        unite(i, j);
-      }
-    }
-  }
-  int bestRoot = -1;
-  int bestSize = 0;
-  for (int i = 0; i < n; ++i) {
-    if (!mask[static_cast<std::size_t>(i)] || parent[static_cast<std::size_t>(i)] != i) {
-      continue;
-    }
-    const int s = sz[static_cast<std::size_t>(i)];
-    if (s > bestSize || (s == bestSize && (bestRoot < 0 || i < bestRoot))) {
-      bestSize = s;
-      bestRoot = i;
-    }
-  }
-  if (bestRoot < 0) {
-    return out;
-  }
-  out.size = bestSize;
-  for (int i = 0; i < n; ++i) {
-    if (!mask[static_cast<std::size_t>(i)] || findRoot(parent, i) != bestRoot) {
-      continue;
-    }
-    const Molecule &m = mol[static_cast<std::size_t>(i)];
+  out.size = static_cast<int>(members.size());
+  for (const int i : members) {
+    const Molecule &m = prep.mol[static_cast<std::size_t>(i)];
     out.cubic += isCubic(m.chill) ? 1 : 0;
     out.hexagonal += isHex(m.chill) ? 1 : 0;
     out.interfacial += isInter(m.chill) ? 1 : 0;
@@ -584,20 +517,16 @@ NucleusFrame nucleusOf(Cloud &cloud, int frame, double q6Cut) {
     }
   }
   rec.q6barMean = nFinite > 0 ? sum / static_cast<double>(nFinite) : 0.0;
-  const int n = cloud.nop;
-  rec.core = largestPart(n, prep.offsets, prep.cols,
-                         maskOf(prep.mol, [](const Molecule &m) { return isCrystal(m.chill); }),
-                         prep.mol);
+  rec.core =
+      largestPart(prep, maskOf(prep.mol, [](const Molecule &m) { return isCrystal(m.chill); }));
   rec.extended =
-      largestPart(n, prep.offsets, prep.cols,
-                  maskOf(prep.mol, [](const Molecule &m) { return isExtended(m.chill); }), prep.mol);
-  rec.shell = largestPart(
-      n, prep.offsets, prep.cols,
-      maskOf(prep.mol, [](const Molecule &m) { return m.shell == 0 || m.shell == 1 || m.shell == 2; }),
-      prep.mol);
-  rec.q6 = largestPart(n, prep.offsets, prep.cols,
-                       maskOf(prep.mol, [q6Cut](const Molecule &m) { return m.q6bar > q6Cut; }),
-                       prep.mol);
+      largestPart(prep, maskOf(prep.mol, [](const Molecule &m) { return isExtended(m.chill); }));
+  rec.shell = largestPart(prep, maskOf(prep.mol, [](const Molecule &m) {
+                            return m.shell == 0 || m.shell == 1 || m.shell == 2;
+                          }));
+  rec.q6 = largestPart(prep, maskOf(prep.mol, [q6Cut](const Molecule &m) {
+                         return m.q6bar > q6Cut;
+                       }));
   return rec;
 }
 
@@ -618,63 +547,7 @@ std::vector<AtomRow> labelAtoms(Cloud cloud, double q6Cut) {
 
   const auto extendedMask =
       maskOf(published.mol, [](const Molecule &m) { return isExtended(m.chill); });
-  const ClusterPart part =
-      largestPart(cloud.nop, published.offsets, published.cols, extendedMask, published.mol);
-  std::vector<char> in(static_cast<std::size_t>(cloud.nop), 0);
-  if (part.size > 0) {
-    // Recompute membership. largestPart does not return the root, so
-    // mark every extended molecule and keep those in a component of
-    // that size whose root is the smallest such root.
-    std::vector<int> parent(static_cast<std::size_t>(cloud.nop));
-    std::vector<int> sz(static_cast<std::size_t>(cloud.nop), 0);
-    std::iota(parent.begin(), parent.end(), 0);
-    for (int i = 0; i < cloud.nop; ++i) {
-      if (extendedMask[static_cast<std::size_t>(i)]) {
-        sz[static_cast<std::size_t>(i)] = 1;
-      }
-    }
-    auto unite = [&](int a, int b) {
-      a = findRoot(parent, a);
-      b = findRoot(parent, b);
-      if (a == b) {
-        return;
-      }
-      if (sz[static_cast<std::size_t>(a)] < sz[static_cast<std::size_t>(b)]) {
-        std::swap(a, b);
-      }
-      parent[static_cast<std::size_t>(b)] = a;
-      sz[static_cast<std::size_t>(a)] += sz[static_cast<std::size_t>(b)];
-    };
-    for (int i = 0; i < cloud.nop; ++i) {
-      if (!extendedMask[static_cast<std::size_t>(i)]) {
-        continue;
-      }
-      const int a = published.offsets[static_cast<std::size_t>(i)];
-      const int b = published.offsets[static_cast<std::size_t>(i) + 1];
-      for (int k = a; k < b; ++k) {
-        const int j = published.cols[static_cast<std::size_t>(k)];
-        if (j > i && j < cloud.nop && extendedMask[static_cast<std::size_t>(j)]) {
-          unite(i, j);
-        }
-      }
-    }
-    int bestRoot = -1;
-    for (int i = 0; i < cloud.nop; ++i) {
-      if (!extendedMask[static_cast<std::size_t>(i)] || parent[static_cast<std::size_t>(i)] != i) {
-        continue;
-      }
-      if (sz[static_cast<std::size_t>(i)] == part.size && (bestRoot < 0 || i < bestRoot)) {
-        bestRoot = i;
-      }
-    }
-    if (bestRoot >= 0) {
-      for (int i = 0; i < cloud.nop; ++i) {
-        if (extendedMask[static_cast<std::size_t>(i)] && findRoot(parent, i) == bestRoot) {
-          in[static_cast<std::size_t>(i)] = 1;
-        }
-      }
-    }
-  }
+  const auto extended = clump::largestComponent(published.offsets, published.cols, extendedMask);
   rows.resize(static_cast<std::size_t>(cloud.nop));
   for (int i = 0; i < cloud.nop; ++i) {
     AtomRow &row = rows[static_cast<std::size_t>(i)];
@@ -689,7 +562,9 @@ std::vector<AtomRow> labelAtoms(Cloud cloud, double q6Cut) {
     row.shell = m.shell;
     row.q6 = m.q6;
     row.q6bar = m.q6bar;
-    row.inExtended = in[static_cast<std::size_t>(i)];
+  }
+  for (const int i : extended) {
+    rows[static_cast<std::size_t>(i)].inExtended = 1;
   }
   return rows;
 }

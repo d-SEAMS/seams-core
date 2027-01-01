@@ -16,6 +16,7 @@
 
 #include <bop.hpp>
 #include <chill_plus_scheme.hpp>
+#include <cluster_rows.hpp>
 #include <local_symmetry.hpp>
 #include <franzblau.hpp>
 #include <generic.hpp>
@@ -30,7 +31,6 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
-#include <numeric>
 #include <stdexcept>
 #include <vector>
 
@@ -48,87 +48,14 @@ struct Component {
   int hex = 0;
 };
 
-int findRoot(std::vector<int> &parent, int i) {
-  int root = i;
-  while (parent[static_cast<std::size_t>(root)] != root) {
-    root = parent[static_cast<std::size_t>(root)];
-  }
-  while (parent[static_cast<std::size_t>(i)] != root) {
-    const int next = parent[static_cast<std::size_t>(i)];
-    parent[static_cast<std::size_t>(i)] = root;
-    i = next;
-  }
-  return root;
-}
-
-void unite(std::vector<int> &parent, std::vector<int> &sz, int a, int b) {
-  a = findRoot(parent, a);
-  b = findRoot(parent, b);
-  if (a == b) {
-    return;
-  }
-  if (sz[static_cast<std::size_t>(a)] < sz[static_cast<std::size_t>(b)]) {
-    std::swap(a, b);
-  }
-  parent[static_cast<std::size_t>(b)] = a;
-  sz[static_cast<std::size_t>(a)] += sz[static_cast<std::size_t>(b)];
-}
-
-Component largestComponent(int n, const std::vector<int> &offsets,
+Component largestComponent(const std::vector<int> &offsets,
                            const std::vector<int> &cols,
                            const std::vector<char> &mask,
                            const std::vector<Tag> &tag) {
+  const auto members = clump::largestComponent(offsets, cols, mask);
   Component out;
-  if (n <= 0) {
-    return out;
-  }
-  std::vector<int> parent(static_cast<std::size_t>(n));
-  std::vector<int> sz(static_cast<std::size_t>(n), 0);
-  std::iota(parent.begin(), parent.end(), 0);
-  for (int i = 0; i < n; ++i) {
-    if (mask[static_cast<std::size_t>(i)]) {
-      sz[static_cast<std::size_t>(i)] = 1;
-    }
-  }
-  for (int i = 0; i < n; ++i) {
-    if (!mask[static_cast<std::size_t>(i)]) {
-      continue;
-    }
-    const int a = offsets[static_cast<std::size_t>(i)];
-    const int b = offsets[static_cast<std::size_t>(i) + 1];
-    for (int k = a; k < b; ++k) {
-      const int j = cols[static_cast<std::size_t>(k)];
-      if (j > i && j < n && mask[static_cast<std::size_t>(j)]) {
-        unite(parent, sz, i, j);
-      }
-    }
-  }
-  int bestRoot = -1;
-  int bestSize = 0;
-  for (int i = 0; i < n; ++i) {
-    if (!mask[static_cast<std::size_t>(i)]) {
-      continue;
-    }
-    if (parent[static_cast<std::size_t>(i)] != i) {
-      continue;
-    }
-    const int s = sz[static_cast<std::size_t>(i)];
-    if (s > bestSize || (s == bestSize && (bestRoot < 0 || i < bestRoot))) {
-      bestSize = s;
-      bestRoot = i;
-    }
-  }
-  if (bestRoot < 0) {
-    return out;
-  }
-  out.size = bestSize;
-  for (int i = 0; i < n; ++i) {
-    if (!mask[static_cast<std::size_t>(i)]) {
-      continue;
-    }
-    if (findRoot(parent, i) != bestRoot) {
-      continue;
-    }
+  out.size = static_cast<int>(members.size());
+  for (const int i : members) {
     out.cubic += tag[static_cast<std::size_t>(i)].cubic ? 1 : 0;
     out.hex += tag[static_cast<std::size_t>(i)].hex ? 1 : 0;
   }
@@ -543,7 +470,7 @@ FrameRecord analyzeFrame(molSys::PointCloud<molSys::Point<double>, double> &clou
     }
   }
   storeComponent(rec.nSym, rec.cSym, rec.hSym,
-                 largestComponent(cloud.nop, offsets, cols, symMask, symTag));
+                 largestComponent(offsets, cols, symMask, symTag));
 
   const auto q6 = chill::steinhardtQlCutoff(cloud, cutoff, 6, typeI, true);
   std::vector<double> finite;
@@ -567,7 +494,7 @@ FrameRecord analyzeFrame(molSys::PointCloud<molSys::Point<double>, double> &clou
   rec.q6barMean = nFinite > 0 ? sum / static_cast<double>(nFinite) : 0;
   rec.q6barP50 = medianOf(std::move(finite));
   storeComponent(rec.nQ6, rec.cQ6, rec.hQ6,
-                 largestComponent(cloud.nop, offsets, cols, qMask, symTag));
+                 largestComponent(offsets, cols, qMask, symTag));
 
   {
     std::vector<int> solidOffsets;
@@ -582,7 +509,7 @@ FrameRecord analyzeFrame(molSys::PointCloud<molSys::Point<double>, double> &clou
       solid[static_cast<std::size_t>(i)] = score[static_cast<std::size_t>(i)] > kQ6SolidCut;
     }
     storeComponent(rec.nQ6Solid, rec.cQ6Solid, rec.hQ6Solid,
-                   largestComponent(cloud.nop, solidOffsets, solidCols, solid, symTag));
+                   largestComponent(solidOffsets, solidCols, solid, symTag));
   }
 
   std::vector<int> indexToID(static_cast<std::size_t>(cloud.nop));
@@ -598,9 +525,9 @@ FrameRecord analyzeFrame(molSys::PointCloud<molSys::Point<double>, double> &clou
   {
     const auto tag = tagsFromChill(cloud);
     storeComponent(rec.nOvitoCore, rec.cOvitoCore, rec.hOvitoCore,
-                   largestComponent(cloud.nop, offsets, cols, maskCore(tag), tag));
+                   largestComponent(offsets, cols, maskCore(tag), tag));
     storeComponent(rec.nOvitoExt, rec.cOvitoExt, rec.hOvitoExt,
-                   largestComponent(cloud.nop, offsets, cols, maskExtended(cloud),
+                   largestComponent(offsets, cols, maskExtended(cloud),
                                     tag));
   }
 
@@ -610,9 +537,9 @@ FrameRecord analyzeFrame(molSys::PointCloud<molSys::Point<double>, double> &clou
   {
     const auto tag = tagsFromChill(cloud);
     storeComponent(rec.nChillCore, rec.cChillCore, rec.hChillCore,
-                   largestComponent(cloud.nop, offsets, cols, maskCore(tag), tag));
+                   largestComponent(offsets, cols, maskCore(tag), tag));
     storeComponent(rec.nChillExt, rec.cChillExt, rec.hChillExt,
-                   largestComponent(cloud.nop, offsets, cols, maskExtended(cloud),
+                   largestComponent(offsets, cols, maskExtended(cloud),
                                     tag));
   }
   return rec;

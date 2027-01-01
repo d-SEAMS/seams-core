@@ -5,6 +5,7 @@
 
 #include <bop.hpp>
 #include <cluster.hpp>
+#include <cluster_rows.hpp>
 #include <generic.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
@@ -40,6 +41,24 @@ makeClusterCloud(int nAtoms, double spacing) {
   }
   cloud.nop = nAtoms;
   return cloud;
+}
+
+TEST_CASE("largest masked component breaks ties by the final root", "[cluster]") {
+  // Row 4 joins two pairs and remains the root of {0,4,5,6}. The
+  // other group has root 1. Atom 8 bridges them only when selected.
+  const std::vector<int> offsets{0, 2, 6, 7, 8, 10, 11, 13, 14, 16};
+  const std::vector<int> cols{6, 8, 2, 3, 7, 8, 1, 1, 5, 6, 4, 0, 4, 1, 0, 1};
+  std::vector<char> mask(9, 1);
+  mask[8] = 0;
+  CHECK(clump::largestComponent(offsets, cols, mask) == std::vector<int>{1, 2, 3, 7});
+  mask[8] = 1;
+  CHECK(clump::largestComponent(offsets, cols, mask) ==
+        std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, 8});
+  mask.assign(9, 0);
+  CHECK(clump::largestComponent(offsets, cols, mask).empty());
+  mask[5] = mask[7] = 1;
+  CHECK(clump::largestComponent(offsets, cols, mask) == std::vector<int>{5});
+  CHECK(clump::largestComponent({}, {}, {}).empty());
 }
 
 TEST_CASE("singleClusterLinkedList groups all connected atoms", "[cluster]") {
