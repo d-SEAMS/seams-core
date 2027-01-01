@@ -22,6 +22,7 @@
 #include <radical_cells.hpp>
 #include <rdf.hpp>
 #include <rdf2d.hpp>
+#include <science_front.hpp>
 #include <site.hpp>
 #include <smooth_cv.hpp>
 #include <structure_desc.hpp>
@@ -292,6 +293,18 @@ void addFrame(std::vector<Case> &cases, const std::string &tag, const Frames &f)
       [o = Cloud(o), rows]() mutable { return total(chill::getq6(o, *rows)); });
   put("q6 bond score",
       [&o, offsets, cols] { return total(nucleation::q6DotScore(o, *offsets, *cols)); });
+  put("nucleus atom labels", [&o] {
+    double members = 0.0;
+    for (const auto &atom : science::labelAtoms(o)) {
+      members += atom.inExtended;
+    }
+    return members;
+  });
+  put("nucleus frame", [o = Cloud(o)]() mutable {
+    const auto rec = nucleation::analyzeFrame(o, science::kCutoffA, 6, kOxygen,
+                                               nucleation::kQ6BarIceCut, 1);
+    return static_cast<double>(rec.nChillExt);
+  });
 
   // Descriptors.
   put("SOAP n4 l6", [&o] {

@@ -115,6 +115,9 @@ The water frames use atom IDs for CHILL, CHILL+, Steinhardt order,
 averaged q6 and crystal templates. The q6 bond score uses the same
 neighbours by cloud index. The BCC template case uses the eight nearest
 neighbours of each iron atom and reports the number identified as BCC.
+The two `nucleus` cases report the same extended CHILL+ size. One
+counts the membership column in the atom labels. The other reads it
+from the frame analysis, which also finds rings up to size six.
 The table has the medians, the type 7 interquartile ranges and the relative
 change.
 The last column is the largest relative difference between the values of the two
