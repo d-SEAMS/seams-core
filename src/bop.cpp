@@ -46,6 +46,7 @@
 #include <numbers>
 #include <optional>
 #include <unordered_map>
+#include <stdexcept>
 #include <utility>
 #ifdef SEAMS_HAS_OPENMP
 #include <omp.h>
@@ -131,30 +132,20 @@ bool useTeam(int atoms, int from) {
 #endif
 }
 
-// The four nearest neighbours live in a fixed array. GCC 14 and 15 outline
-// the OpenMP loop and then treat std::sort's runtime end as unbounded, so
-// the introsort is reported as a walk off Near[4]. Insertion-sort only a
-// prefix clamped to that array. The comparator breaks ties on the atom
-// index, so the order is the same as the previous sort.
+template <typename Near>
+void insertNearest(Near *best, int hole, Near item) {
+  while (hole > 0 && item < best[hole - 1]) {
+    best[hole] = best[hole - 1];
+    --hole;
+  }
+  best[hole] = item;
+}
+
+// Bound the prefix explicitly so the OpenMP loop cannot index past four slots.
 template <typename Near>
 void sortNearest(Near *best, int keep) {
-  if (keep > 4) {
-    keep = 4;
-  }
-  if (keep < 2) {
-    return;
-  }
-  for (int i = 1; i < 4; ++i) {
-    if (i >= keep) {
-      break;
-    }
-    Near item = best[i];
-    int hole = i;
-    while (hole > 0 && item < best[hole - 1]) {
-      best[hole] = best[hole - 1];
-      --hole;
-    }
-    best[hole] = item;
+  for (int i = 1; i < 4 && i < keep; ++i) {
+    insertNearest(best, i, best[i]);
   }
 }
 
@@ -440,11 +431,36 @@ struct BondSite {
   }
 };
 
-// The CSR gives an upper bound before we discard self and invalid indices.
+// The published rule counts the whole shell but uses only four sites.
+// Insert each accepted site once, breaking distance ties on its atom index.
+struct NearestFour {
+  BondSite sites[4];
+  int count = 0;
+
+  void add(BondSite item) {
+    if (count < 4 || item < sites[3]) {
+      insertNearest(sites, std::min(count, 3), item);
+    }
+    ++count;
+  }
+
+  int size() const { return std::min(count, 4); }
+};
+
+// The row bounds the buffer before we discard self and invalid indices.
 struct BondSites {
   static constexpr int localSize = 32;
   BondSite local[localSize];
   std::unique_ptr<BondSite[]> overflow;
+
+  static int neighbours(const std::vector<int> &row) {
+    // The first ID names the central atom.
+    const auto n = row.empty() ? 0 : row.size() - 1;
+    if (!std::in_range<int>(n)) {
+      throw std::length_error("bond row exceeds the index range");
+    }
+    return static_cast<int>(n);
+  }
 
   BondSite *reserve(int n) {
     if (n <= localSize) {
@@ -530,8 +546,8 @@ struct L3Arithmetic {
   // A comparison of a wide shell needs both its first four sites and
   // the entire row. Each bond then contributes the same harmonic to
   // two reductions in the requested order.
-  template <bool Prefix = false, class Near>
-  double evaluate(const Near *neighbours, int count, double *dst, double *four = nullptr) const {
+  template <bool Prefix = false>
+  double evaluate(const BondSite *neighbours, int count, double *dst, double *four = nullptr) const {
     if (count == 0) {
       std::fill_n(dst, kRealL3, 0.0);
       return 0.0;
@@ -552,7 +568,7 @@ struct L3Arithmetic {
       const int batch = std::min(kBatch, count - first);
       alignas(64) double x[kBatch], y[kBatch], z[kBatch];
       for (int k = 0; k < kBatch; ++k) {
-        const Near &near = neighbours[first + std::min(k, batch - 1)];
+        const BondSite &near = neighbours[first + std::min(k, batch - 1)];
         x[k] = near.x;
         y[k] = near.y;
         z[k] = near.z;
@@ -1152,7 +1168,7 @@ static bool classifyBondsReal(
       // shell stays on the stack; a wider cutoff row spills, in the same order.
       constexpr int kShort = BondSites::localSize;
       const int listed = indexed ? (*csrOff)[rowIndex + 1] - (*csrOff)[rowIndex]
-                                 : static_cast<int>(nList[rowIndex].size());
+                                 : BondSites::neighbours(nList[rowIndex]);
       BondSites sites;
       auto *candidates = sites.reserve(listed);
       int nCand = 0;
@@ -1720,15 +1736,7 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
 #endif
   for (int i = 0; i < n; i++) {
     errors.run([&] {
-      struct Near {
-        double d2;
-        int j;
-        double x, y, z;
-        bool operator<(const Near &o) const { return d2 < o.d2 || (d2 == o.d2 && j < o.j); }
-      };
-      Near best[4];
-      int keep = 0;
-      int shell = 0;
+      NearestFour nearest;
       const double xi = scratch.xyz[static_cast<std::size_t>(3 * i)];
       const double yi = scratch.xyz[static_cast<std::size_t>(3 * i) + 1];
       const double zi = scratch.xyz[static_cast<std::size_t>(3 * i) + 2];
@@ -1772,30 +1780,18 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
           if (!(d2 > 0.0)) {
             continue;
           }
-          Near item{d2, j, rx, ry, rz};
-          ++shell;
-          if (keep < 4) {
-            best[keep++] = item;
-            if (keep == 4) {
-              sortNearest(best, 4);
-            }
-          } else if (item < best[3]) {
-            best[3] = item;
-            sortNearest(best, 4);
-          }
+          nearest.add({d2, j, rx, ry, rz});
         }
       }
-      if (keep > 1 && keep < 4) {
-        sortNearest(best, keep);
-      }
+      const int keep = nearest.size();
       // Labels only ask whether the shell has four atoms, so a crowd counts as
       // 255 and fits beside keep.
-      scratch.nkeep[static_cast<std::size_t>(i)] = keep + (std::min(shell, 255) << 8);
+      scratch.nkeep[static_cast<std::size_t>(i)] = keep + (std::min(nearest.count, 255) << 8);
       for (int s = 0; s < keep; s++) {
-        scratch.chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] = best[s].j;
+        scratch.chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] = nearest.sites[s].j;
       }
       double *dst = scratch.q.data() + static_cast<std::size_t>(i) * kRealL3;
-      scratch.qn[static_cast<std::size_t>(i)] = arithmetic.evaluate(best, keep, dst);
+      scratch.qn[static_cast<std::size_t>(i)] = arithmetic.evaluate(nearest.sites, keep, dst);
     });
   }
   errors.rethrow();
@@ -1987,17 +1983,7 @@ bool chill::q4q6ChillPlus(
 #endif
   for (int i = 0; i < n; ++i) {
     errors.run([&] {
-      struct Near {
-        double d2;
-        int j;
-        double x, y, z;
-        bool operator<(const Near &o) const {
-          return d2 < o.d2 || (d2 == o.d2 && j < o.j);
-        }
-      };
-      Near best[4];
-      int keep = 0;
-      int shell = 0;
+      NearestFour nearest;
       const int a = offsets[static_cast<std::size_t>(i)];
       const int b = offsets[static_cast<std::size_t>(i) + 1];
       double acc4[18] = {};
@@ -2087,21 +2073,13 @@ bool chill::q4q6ChillPlus(
         ys[filled] = dy;
         zs[filled] = dz;
         if (++filled == 8) flush();
-        Near item{d2, j, dx, dy, dz};
-        ++shell;
-        if (keep < 4) {
-          best[keep++] = item;
-          if (keep == 4) sortNearest(best, 4);
-        } else if (item < best[3]) {
-          best[3] = item;
-          sortNearest(best, 4);
-        }
+        nearest.add({d2, j, dx, dy, dz});
       }
       flush();
-      if (keep > 1 && keep < 4) sortNearest(best, keep);
-      shellCount[static_cast<std::size_t>(i)] = shell;
+      const int keep = nearest.size();
+      shellCount[static_cast<std::size_t>(i)] = nearest.count;
       nkeep[static_cast<std::size_t>(i)] = keep;
-      if (shell > 0) {
+      if (nearest.count > 0) {
         bonds4.finish();
         bonds6.finish();
         q4[static_cast<std::size_t>(i)] =
@@ -2112,10 +2090,10 @@ bool chill::q4q6ChillPlus(
         std::copy_n(acc6, 26, qlm6.data() + static_cast<std::size_t>(i) * 26);
       }
       for (int s = 0; s < keep; ++s) {
-        chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] = best[s].j;
+        chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)] = nearest.sites[s].j;
       }
       double *dst = q3.data() + static_cast<std::size_t>(i) * kRealL3;
-      qn[static_cast<std::size_t>(i)] = arithmetic.evaluate(best, keep, dst);
+      qn[static_cast<std::size_t>(i)] = arithmetic.evaluate(nearest.sites, keep, dst);
     });
   }
   errors.rethrow();
@@ -2248,15 +2226,7 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
     const int hi = std::min(n, lo + grain);
     if (stage == 0) {
       for (int i = lo; i < hi; ++i) {
-        struct Near {
-          double d2;
-          int j;
-          double x, y, z;
-          bool operator<(const Near &o) const { return d2 < o.d2 || (d2 == o.d2 && j < o.j); }
-        };
-        Near best[4];
-        int keep = 0;
-        int nShell = 0;
+        NearestFour nearest;
         const auto &pi = yCloud.pts[static_cast<std::size_t>(i)];
         const int a = offsets[static_cast<std::size_t>(i)];
         const int b = offsets[static_cast<std::size_t>(i) + 1];
@@ -2271,27 +2241,15 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
           if (!(d2 > 0.0)) {
             continue;
           }
-          ++nShell;
-          Near item{d2, j, dr[0], dr[1], dr[2]};
-          if (keep < 4) {
-            best[keep++] = item;
-            if (keep == 4) {
-              sortNearest(best, 4);
-            }
-          } else if (item < best[3]) {
-            best[3] = item;
-            sortNearest(best, 4);
-          }
+          nearest.add({d2, j, dr[0], dr[1], dr[2]});
         }
-        if (keep > 1 && keep < 4) {
-          sortNearest(best, keep);
-        }
+        const int keep = nearest.size();
         const auto index = static_cast<std::size_t>(i);
         auto &shell = shells[index];
-        shell.four = nShell == 4;
+        shell.four = nearest.count == 4;
         shell.kept = static_cast<std::uint8_t>(keep);
-        for (int s = 0; s < keep; ++s) shell.chosen[s] = best[s].j;
-        order[index].norm = arithmetic.evaluate(best, keep, order[index].q);
+        for (int s = 0; s < keep; ++s) shell.chosen[s] = nearest.sites[s].j;
+        order[index].norm = arithmetic.evaluate(nearest.sites, keep, order[index].q);
       }
     } else if (stage == 1) {
       for (int i = lo; i < hi; ++i) {
@@ -3125,20 +3083,11 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
       if (static_cast<std::size_t>(iatom) >= nList.size()) {
         return;
       }
-      struct Near {
-        double d2;
-        int jatom;
-        double x, y, z;
-        bool operator<(const Near &o) const {
-          return d2 < o.d2 || (d2 == o.d2 && jatom < o.jatom);
-        }
-      };
-      Near stackNear[32];
-      std::vector<Near> heapNear;
-      Near *candidates = stackNear;
-      int nCand = 0;
       const Xyz pi = xyz[static_cast<std::size_t>(iatom)];
       const auto &row = nList[static_cast<std::size_t>(iatom)];
+      BondSites sites;
+      auto *candidates = sites.reserve(BondSites::neighbours(row));
+      int nCand = 0;
       for (std::size_t j = 1; j < row.size(); j++) {
         const int jatom = resolveId(yCloud, idToIndex, maxId, dense, row[j]);
         if (jatom < 0) {
@@ -3146,18 +3095,7 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
         }
         const Xyz pj = xyz[static_cast<std::size_t>(jatom)];
         const auto dr = gen::exactDelta(frame, pi.x, pi.y, pi.z, pj.x, pj.y, pj.z);
-        if (nCand == 32 && candidates == stackNear) {
-          heapNear.assign(stackNear, stackNear + 32);
-          candidates = heapNear.data();
-        }
-        const Near item{seams::vec3::squared(dr), jatom, dr[0], dr[1], dr[2]};
-        if (candidates == stackNear) {
-          candidates[nCand] = item;
-        } else {
-          heapNear.push_back(item);
-          candidates = heapNear.data();
-        }
-        ++nCand;
+        candidates[nCand++] = {seams::vec3::squared(dr), jatom, dr[0], dr[1], dr[2]};
       }
       const int keep = fixedKeep ? std::min(keepMax, nCand) : nCand;
       if (keep == 0) {
@@ -3168,9 +3106,9 @@ void chill::bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &y
       for (int j = 0; j < keep; ++j) {
         if (fixedKeep) {
           order.chosen[static_cast<std::size_t>(iatom) * static_cast<std::size_t>(keepMax) +
-                       static_cast<std::size_t>(j)] = candidates[j].jatom;
+                       static_cast<std::size_t>(j)] = candidates[j].j;
         } else {
-          order.rows[static_cast<std::size_t>(iatom)].push_back(candidates[j].jatom);
+          order.rows[static_cast<std::size_t>(iatom)].push_back(candidates[j].j);
         }
       }
       double *dst = order.q.data() + static_cast<std::size_t>(iatom) * kRealL3;
