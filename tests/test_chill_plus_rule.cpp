@@ -16,6 +16,7 @@
 #include <ozaki.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <order_rows.hpp>
 #include <seams_c_api.h>
 #include <seams_input.hpp>
 
@@ -293,6 +294,61 @@ TEST_CASE("q3 over the shell and the neighbour test are what ovito-chill+ change
           static_cast<int>(molSys::atom_state_type::water));
   REQUIRE(labelAt(ovito, face.focus) ==
           static_cast<int>(molSys::atom_state_type::interfacial));
+}
+
+TEST_CASE("the joint CHILL+ comparison agrees with each rule on every site", "[chill][rule]") {
+  using namespace seams::product;
+  struct Restore {
+    Mode product = mode();
+    Reduction sum = reduction();
+    ~Restore() {
+      setMode(product);
+      setReduction(sum);
+    }
+  } restore;
+  const auto check = [](Cloud sample, double cutoff) {
+    const auto rows = nneigh::neighListO(cutoff, sample, 1);
+    const auto labels = chill::compareChillPlus(sample, rows);
+    REQUIRE(labels.size() == sample.pts.size());
+    auto compare = [&](int keep, bool closed, bool test, auto field) {
+      chill::getCorrelPlus(sample, rows, false, keep, closed);
+      chill::getIceTypePlusNoPrint(sample, rows, false, test);
+      for (std::size_t i = 0; i < labels.size(); ++i) {
+        CAPTURE(i, keep, closed, test, labels[i].shell);
+        REQUIRE(labels[i].*field == sample.pts[i].iceType);
+      }
+    };
+    compare(4, true, true, &chill::RuleLabels::published);
+    compare(4, true, false, &chill::RuleLabels::noTest);
+    compare(0, true, false, &chill::RuleLabels::shellClosed);
+    compare(0, false, false, &chill::RuleLabels::ovito);
+    for (int i = 0; i < sample.nop; ++i) {
+      REQUIRE(labels[static_cast<std::size_t>(i)].shell == chill::cutoffShellCount(sample, rows, i));
+    }
+  };
+  for (const auto product : {Mode::Fp64, Mode::Dot2, Mode::Repro, Mode::OzakiI, Mode::OzakiII}) {
+    setMode(product);
+    setReduction(product == Mode::Fp64 ? Reduction::Left : Reduction::Neumaier);
+    CAPTURE(modeName(product));
+    for (const auto *path : {"chill-def/counterexample-q3.txt", "chill-def/counterexample-interface.txt",
+                             "chill-def/liquid-four-nearest.txt"}) {
+      CAPTURE(path);
+      check(readXyz(path).cloud, 3.5);
+    }
+    check(diamond(1), 3.5);
+  }
+  setMode(Mode::Dot2);
+  setReduction(Reduction::Repro);
+  Cloud slab;
+  check(sinp::readLammpsTrjO("traj/interface_f0.lammpstrj", 1, slab, 1), 3.5);
+  auto dense = diamond(2);
+  dense.idIndexMap.clear();
+  for (int i = 0; i < dense.nop; ++i) {
+    auto &point = dense.pts[static_cast<std::size_t>(i)];
+    point.atomID = 10000 + 5 * i;
+    dense.idIndexMap[point.atomID] = i;
+  }
+  check(dense, 8.0);
 }
 
 TEST_CASE("plain CHILL still scores four nearest bonds when a fifth oxygen is inside 3.5",
