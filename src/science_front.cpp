@@ -352,13 +352,13 @@ SlopeInterval bootstrapSlope(const std::vector<double> &x, const std::vector<dou
     return out;
   }
   out.slope = rgsafemath::ldexp_inline(point.c_xy / point.m2_x, exponent);
-  std::uint64_t state = seed == 0 ? 1 : seed;
+  seams::rows::SlopeDraws index(seed, count);
   std::vector<double> draws;
   draws.reserve(static_cast<std::size_t>(nDraw));
   seams::rows::FitRows rows(count);
   for (int draw = 0; draw < nDraw; ++draw) {
     rows.centre(count, [&](std::size_t) {
-      const auto pick = static_cast<std::size_t>(seams::rows::xorshift<7, 9, 8>(state) % count);
+      const auto pick = index();
       return std::pair{a[pick], b[pick]};
     });
     const double den = rows.xx();

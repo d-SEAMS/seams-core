@@ -6,19 +6,37 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <numeric>
 #include <vector>
 
 namespace seams::rows {
 
-// The shift counts are part of each report's seeded sequence.
-template <unsigned A, unsigned B, unsigned C>
-std::uint64_t xorshift(std::uint64_t &state) {
-  state ^= state << A;
-  state ^= state >> B;
-  state ^= state << C;
-  return state;
-}
+// Each report has its own xorshift sequence. Draw from a nonempty
+// sample with the same indices as state % n, with one division per run.
+template <unsigned A, unsigned B, unsigned C> class Draws {
+public:
+  Draws(std::uint64_t seed, std::size_t n)
+      : state_(seed == 0 ? 1 : seed), n_(n),
+        reciprocal_(std::numeric_limits<std::uint64_t>::max() / n) {}
+
+  std::size_t operator()() {
+    state_ ^= state_ << A;
+    state_ ^= state_ >> B;
+    state_ ^= state_ << C;
+    // The reciprocal is at most one below 2^64 / n. The high word
+    // therefore gives the quotient or one less, even for powers of two.
+    const auto q = static_cast<std::uint64_t>((static_cast<__uint128_t>(state_) * reciprocal_) >> 64);
+    const auto r = state_ - q * n_;
+    return static_cast<std::size_t>(r < n_ ? r : r - n_);
+  }
+
+private:
+  std::uint64_t state_, n_, reciprocal_;
+};
+
+using MeanDraws = Draws<13, 7, 17>;
+using SlopeDraws = Draws<7, 9, 8>;
 
 // Type 7 interpolates two adjacent order statistics. Partition at the
 // inner one so that the search for its neighbour scans the shorter tail.

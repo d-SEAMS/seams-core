@@ -12,6 +12,7 @@
 
 #include <chill_plus_scheme.hpp>
 #include <neighbours.hpp>
+#include <percentile.hpp>
 #include <science_front.hpp>
 #include <seams_input.hpp>
 
@@ -78,6 +79,28 @@ TEST_CASE("a change of units rescales the whole slope interval", "[science]") {
     REQUIRE(extent.slope / unit == Approx(1.0));
     REQUIRE(extent.lo / unit == Approx(1.0));
     REQUIRE(extent.hi / unit == Approx(1.0));
+  }
+}
+
+TEST_CASE("every bootstrap index is the seeded remainder", "[science][interval]") {
+  for (const std::size_t n : {1u, 2u, 3u, 5u, 31u, 32u, 33u, 1009u, 2147483647u}) {
+    for (const std::uint64_t seed : {0ULL, 23ULL, 0xffffffffffffffffULL}) {
+      CAPTURE(n, seed);
+      seams::rows::MeanDraws mean(seed, n);
+      seams::rows::SlopeDraws slope(seed, n);
+      std::uint64_t m = seed == 0 ? 1 : seed;
+      std::uint64_t s = m;
+      for (int i = 0; i < 1024; ++i) {
+        m ^= m << 13;
+        m ^= m >> 7;
+        m ^= m << 17;
+        s ^= s << 7;
+        s ^= s >> 9;
+        s ^= s << 8;
+        REQUIRE(mean() == m % n);
+        REQUIRE(slope() == s % n);
+      }
+    }
   }
 }
 

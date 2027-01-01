@@ -40,7 +40,7 @@ using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
 // A shared power of two turns each observation into an exact integer if
 // its low bits fit. Reserve enough headroom for n copies of the largest
 // magnitude. A wider range needs the selected reduction on every draw.
-bool rankDraws(const std::vector<double> &samples, int nDraw, std::uint64_t state,
+bool rankDraws(const std::vector<double> &samples, int nDraw, seams::rows::MeanDraws pick,
                seams::product::Reduction sum, BootstrapInterval &out) {
   double largest = 0.0;
   for (double x : samples) {
@@ -74,7 +74,7 @@ bool rankDraws(const std::vector<double> &samples, int nDraw, std::uint64_t stat
   for (int draw = 0; draw < nDraw; ++draw) {
     std::int64_t total = 0;
     for (std::size_t i = 0; i < n; ++i) {
-      total += weights[seams::rows::xorshift<13, 7, 17>(state) % n];
+      total += weights[pick()];
     }
     totals.push_back(total);
   }
@@ -165,16 +165,16 @@ BootstrapInterval bootstrapMean(const std::vector<double> &samples, int nDraw, s
   const auto sum = seams::product::reduction();
   const int n = static_cast<int>(samples.size());
   out.mean = seams::product::mean(samples.data(), n, sum);
-  std::uint64_t state = seed == 0 ? 1 : seed;
+  seams::rows::MeanDraws index(seed, samples.size());
   if ((sum == seams::product::Reduction::Repro || sum == seams::product::Reduction::Neumaier) &&
-      n > 1 && rankDraws(samples, nDraw, state, sum, out)) {
+      n > 1 && rankDraws(samples, nDraw, index, sum, out)) {
     out.excludesZero = out.lo > 0.0 || out.hi < 0.0;
     return out;
   }
   std::vector<double> means;
   means.reserve(static_cast<std::size_t>(nDraw));
   std::vector<double> resample(sum == seams::product::Reduction::Left ? 0 : samples.size());
-  const auto pick = [&] { return samples[seams::rows::xorshift<13, 7, 17>(state) % samples.size()]; };
+  const auto pick = [&] { return samples[index()]; };
   for (int draw = 0; draw < nDraw; ++draw) {
     if (sum == seams::product::Reduction::Left) {
       double acc = 0.0;
