@@ -55,6 +55,65 @@
 
 namespace {
 
+// CHILL+ Table 1. A shell can contribute to a neighbour's test even
+// when it has too many bonds to receive a crystal label itself.
+struct PlusCounts {
+  int staggered = 0;
+  int eclipsed = 0;
+
+  void add(molSys::bond_type bond) {
+    staggered += bond == molSys::bond_type::staggered;
+    eclipsed += bond == molSys::bond_type::eclipsed;
+  }
+
+  template <class Neighbour>
+  molSys::atom_state_type label(bool four, Neighbour above) const {
+    using Ice = molSys::atom_state_type;
+    if (!four) {
+      return Ice::water;
+    }
+    if (staggered == 4) {
+      return Ice::cubic;
+    }
+    if (staggered == 3 && eclipsed == 1) {
+      return Ice::hexagonal;
+    }
+    if ((staggered == 2 && above(2)) || (staggered == 3 && eclipsed == 0 && above(1))) {
+      return Ice::interfacial;
+    }
+    if (eclipsed == 4) {
+      return Ice::clathrate;
+    }
+    return eclipsed == 3 ? Ice::interClathrate : Ice::water;
+  }
+
+  molSys::atom_state_type withoutTest(bool four) const {
+    return label(four, [](int) { return true; });
+  }
+};
+
+PlusCounts bondCounts(const molSys::Point<double> &point) {
+  PlusCounts counts;
+  for (const auto &bond : point.c_ij) {
+    counts.add(bond.classifier);
+  }
+  return counts;
+}
+
+molSys::atom_state_type publishedLabel(
+    const molSys::PointCloud<molSys::Point<double>, double> &cloud, std::size_t i,
+    int shell, int kept, const int *chosen) {
+  return bondCounts(cloud.pts[i]).label(shell == 4 && kept == 4, [&](int limit) {
+    for (int s = 0; s < 4; ++s) {
+      const auto j = static_cast<std::size_t>(chosen[4 * i + static_cast<std::size_t>(s)]);
+      if (bondCounts(cloud.pts[j]).staggered > limit) {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
 // Smallest frame whose labels go to the thread team. They are read from
 // finished bonds, so they cost the same after every product.
 constexpr int kLabelTeamAtoms = 16384;
@@ -1629,41 +1688,9 @@ bool orthoChill(molSys::PointCloud<molSys::Point<double>, double> &yCloud, doubl
 #pragma omp parallel for schedule(static) if (n >= 256)
 #endif
   for (int i = 0; i < n; i++) {
-    auto &point = yCloud.pts[static_cast<std::size_t>(i)];
-    const int keep = scratch.nkeep[static_cast<std::size_t>(i)];
-    const int shell = shellCount[static_cast<std::size_t>(i)];
-    int nstag = 0;
-    int neclip = 0;
-    for (const auto &bond : point.c_ij) {
-      if (bond.classifier == molSys::bond_type::staggered) ++nstag;
-      else if (bond.classifier == molSys::bond_type::eclipsed) ++neclip;
-    }
-    const bool four = shell == 4 && keep == 4;
-    auto staggeredOf = [&](int j) {
-      int count = 0;
-      for (const auto &bond : yCloud.pts[static_cast<std::size_t>(j)].c_ij) {
-        if (bond.classifier == molSys::bond_type::staggered) ++count;
-      }
-      return count;
-    };
-    bool inter = false;
-    if (four && nstag == 2) {
-      for (int s = 0; s < 4; s++) {
-        if (staggeredOf(scratch.chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)]) > 2) inter = true;
-      }
-    }
-    if (four && nstag == 3 && neclip == 0) {
-      for (int s = 0; s < 4; s++) {
-        if (staggeredOf(scratch.chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)]) > 1) inter = true;
-      }
-    }
-    if (!four) point.iceType = molSys::atom_state_type::water;
-    else if (neclip == 0 && nstag == 4) point.iceType = molSys::atom_state_type::cubic;
-    else if (neclip == 1 && nstag == 3) point.iceType = molSys::atom_state_type::hexagonal;
-    else if (inter) point.iceType = molSys::atom_state_type::interfacial;
-    else if (neclip == 4 && nstag == 0) point.iceType = molSys::atom_state_type::clathrate;
-    else if (neclip == 3) point.iceType = molSys::atom_state_type::interClathrate;
-    else point.iceType = molSys::atom_state_type::water;
+    const auto index = static_cast<std::size_t>(i);
+    yCloud.pts[index].iceType =
+        publishedLabel(yCloud, index, shellCount[index], scratch.nkeep[index], scratch.chosen.data());
   }
   if (timing) {
     const auto tEnd = std::chrono::steady_clock::now();
@@ -1963,41 +1990,9 @@ bool chill::q4q6ChillPlus(
 #pragma omp parallel for schedule(static) if (parallel)
 #endif
   for (int i = 0; i < n; ++i) {
-    auto &point = yCloud.pts[static_cast<std::size_t>(i)];
-    const int keep = nkeep[static_cast<std::size_t>(i)];
-    const int shell = shellCount[static_cast<std::size_t>(i)];
-    int nstag = 0;
-    int neclip = 0;
-    for (const auto &bond : point.c_ij) {
-      if (bond.classifier == molSys::bond_type::staggered) ++nstag;
-      else if (bond.classifier == molSys::bond_type::eclipsed) ++neclip;
-    }
-    const bool four = shell == 4 && keep == 4;
-    auto staggeredOf = [&](int j) {
-      int count = 0;
-      for (const auto &bond : yCloud.pts[static_cast<std::size_t>(j)].c_ij) {
-        if (bond.classifier == molSys::bond_type::staggered) ++count;
-      }
-      return count;
-    };
-    bool inter = false;
-    if (four && nstag == 2) {
-      for (int s = 0; s < 4; ++s) {
-        if (staggeredOf(chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)]) > 2) inter = true;
-      }
-    }
-    if (four && nstag == 3 && neclip == 0) {
-      for (int s = 0; s < 4; ++s) {
-        if (staggeredOf(chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)]) > 1) inter = true;
-      }
-    }
-    if (!four) point.iceType = molSys::atom_state_type::water;
-    else if (neclip == 0 && nstag == 4) point.iceType = molSys::atom_state_type::cubic;
-    else if (neclip == 1 && nstag == 3) point.iceType = molSys::atom_state_type::hexagonal;
-    else if (inter) point.iceType = molSys::atom_state_type::interfacial;
-    else if (neclip == 4 && nstag == 0) point.iceType = molSys::atom_state_type::clathrate;
-    else if (neclip == 3) point.iceType = molSys::atom_state_type::interClathrate;
-    else point.iceType = molSys::atom_state_type::water;
+    const auto index = static_cast<std::size_t>(i);
+    yCloud.pts[index].iceType =
+        publishedLabel(yCloud, index, shellCount[index], nkeep[index], chosen.data());
   }
   return true;
 }
@@ -2167,36 +2162,17 @@ int chill::chillPlusFromCsr(molSys::PointCloud<molSys::Point<double>, double> &y
       int found = 0;
       for (int i = lo; i < hi; ++i) {
         const auto &shell = shells[static_cast<std::size_t>(i)];
-        const int nstag = shell.staggered;
-        const int neclip = shell.eclipsed;
-        const bool four = shell.four;
-        bool inter = false;
-        if (four && (nstag == 2 || (nstag == 3 && neclip == 0))) {
-          const int threshold = nstag == 2 ? 2 : 1;
+        const PlusCounts counts{shell.staggered, shell.eclipsed};
+        const auto label = counts.label(shell.four, [&](int limit) {
           for (int j : shell.chosen) {
-            if (shells[static_cast<std::size_t>(j)].staggered > threshold) {
-              inter = true;
-              break;
+            if (shells[static_cast<std::size_t>(j)].staggered > limit) {
+              return true;
             }
           }
-        }
-        auto &ice = yCloud.pts[static_cast<std::size_t>(i)].iceType;
-        if (!four) {
-          ice = molSys::atom_state_type::water;
-        } else if (neclip == 0 && nstag == 4) {
-          ice = molSys::atom_state_type::cubic;
-          ++found;
-        } else if (neclip == 1 && nstag == 3) {
-          ice = molSys::atom_state_type::hexagonal;
-        } else if (inter) {
-          ice = molSys::atom_state_type::interfacial;
-        } else if (neclip == 4 && nstag == 0) {
-          ice = molSys::atom_state_type::clathrate;
-        } else if (neclip == 3) {
-          ice = molSys::atom_state_type::interClathrate;
-        } else {
-          ice = molSys::atom_state_type::water;
-        }
+          return false;
+        });
+        yCloud.pts[static_cast<std::size_t>(i)].iceType = label;
+        found += label == molSys::atom_state_type::cubic;
       }
       cubic.fetch_add(found, std::memory_order_relaxed);
     }
@@ -2302,38 +2278,17 @@ int chill::chillPlusOvitoFromCsr(molSys::PointCloud<molSys::Point<double>, doubl
     }
     const double *qi = q.data() + static_cast<std::size_t>(i) * kRealL3;
     const double ni = qn[static_cast<std::size_t>(i)];
-    int nstag = 0;
-    int neclip = 0;
+    PlusCounts counts;
     for (int s = 0; s < 4; ++s) {
       const int j = chosen[static_cast<std::size_t>(i) * 4 + static_cast<std::size_t>(s)];
       const double *qj = q.data() + static_cast<std::size_t>(j) * kRealL3;
       const double c_value =
           correlationOf(arithmetic.dot(qi, qj), ni,
                         qn[static_cast<std::size_t>(j)]);
-      const auto classifier = chill::classifyBond(c_value, rule, false);
-      if (classifier == molSys::bond_type::staggered) {
-        ++nstag;
-      } else if (classifier == molSys::bond_type::eclipsed) {
-        ++neclip;
-      }
+      counts.add(chill::classifyBond(c_value, rule, false));
     }
-    // Hexagonal is preferred when the four bonds are 3 staggered and 1
-    // eclipsed. Two staggered, or three staggered and no eclipsed, is
-    // interfacial with no look at the neighbour.
-    if (neclip == 0 && nstag == 4) {
-      ice = molSys::atom_state_type::cubic;
-      ++cubic;
-    } else if (neclip == 1 && nstag == 3) {
-      ice = molSys::atom_state_type::hexagonal;
-    } else if (nstag == 2 || (nstag == 3 && neclip == 0)) {
-      ice = molSys::atom_state_type::interfacial;
-    } else if (neclip == 4 && nstag == 0) {
-      ice = molSys::atom_state_type::clathrate;
-    } else if (neclip == 3) {
-      ice = molSys::atom_state_type::interClathrate;
-    } else {
-      ice = molSys::atom_state_type::water;
-    }
+    ice = counts.withoutTest(true);
+    cubic += ice == molSys::atom_state_type::cubic;
   }
   return cubic;
 }
@@ -2549,85 +2504,25 @@ void assignIceTypePlus(
 #endif
   for (int iatom = 0; iatom < yCloud.nop; iatom++) {
     errors.run([&] {
-      int num_staggrd = 0;
-      int num_eclipsd = 0;
-      int na = 0;
-      molSys::bond_type bondType;
-      int nnumNeighbours = 0;
-      // if(yCloud.pts[iatom].type!=typeO){continue;}
-      // if this is a slice and the particle is not in the slice
-      // then skip
-      if (isSlice) {
-        if (yCloud.pts[static_cast<std::size_t>(iatom)].inSlice == false) {
-          return;
-        }
+      auto &point = yCloud.pts[static_cast<std::size_t>(iatom)];
+      if (isSlice && !point.inSlice) {
+        return;
       }
-      totalSum++; // Update the total number of atoms considered. Change this to a
-                  // check for slices
-      // c_ij is the bond list after the nearest-neighbour cut. The crystal
-      // test below counts the cutoff row itself, before that cut.
-      nnumNeighbours = static_cast<int>(yCloud.pts[static_cast<std::size_t>(iatom)].c_ij.size());
-      // Loop through the bond cij and get the number of staggered, eclipsed bonds
-      for (int j = 0; j < nnumNeighbours; j++) {
-        bondType = yCloud.pts[static_cast<std::size_t>(iatom)].c_ij[static_cast<std::size_t>(j)].classifier;
-        if (bondType == molSys::bond_type::eclipsed) {
-          num_eclipsd++;
-        } else if (bondType == molSys::bond_type::staggered) {
-          num_staggrd++;
-        } else {
-          na++;
-        }
-      } // End of loop through neighbours
-
-      // Add more tests later
-      yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::unclassified; // default
-      // Table 1 footnote a: a crystal row needs exactly four neighbours in
-      // the cutoff shell. Four nearest bonds are not enough when a fifth
-      // oxygen also sits inside the shell.
-      const bool fourShell =
-          chill::cutoffShellCount(yCloud, nList, iatom) == 4 &&
-          nnumNeighbours == 4;
-      if (fourShell) {
-        // Cubic ice
-        if (num_eclipsd == 0 && num_staggrd == 4) {
-          yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::cubic;
-          icSum++;
-        }
-        // Hexagonal
-        else if (num_eclipsd == 1 && num_staggrd == 3) {
-          yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::hexagonal;
-          ihSum++;
-        }
-        // Interfacial. The published rule applies Table 1's neighbour
-        // test. ovito-chill+ labels two staggered bonds, or three
-        // staggered and no eclipsed bond, with no look at the neighbour.
-        else if (neighbourTest
-                     ? chill::isInterfacial(yCloud, nList, iatom, num_staggrd,
-                                            num_eclipsd, true)
-                     : (num_staggrd == 2 ||
-                        (num_staggrd == 3 && num_eclipsd == 0))) {
-          yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::interfacial;
-          interSum++;
-        }
-        // Clathrate
-        else if (num_eclipsd == 4 && num_staggrd == 0) {
-          yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::clathrate;
-          clathSum++;
-        }
-        // Interfacial clathrate
-        else if (num_eclipsd == 3) {
-          yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::interClathrate;
-          interClathSum++;
-        }
-        // Water
-        else {
-          yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::water;
-          waterSum++;
-        }
-      } else {
-        yCloud.pts[static_cast<std::size_t>(iatom)].iceType = molSys::atom_state_type::water;
-        waterSum++;
-      }
+      ++totalSum;
+      // The cutoff shell must contain four sites before the nearest-four cut.
+      const bool four = point.c_ij.size() == 4 && chill::cutoffShellCount(yCloud, nList, iatom) == 4;
+      const auto counts = bondCounts(point);
+      point.iceType = counts.label(four, [&](int) {
+        return !neighbourTest || chill::isInterfacial(yCloud, nList, iatom, counts.staggered,
+                                                      counts.eclipsed, true);
+      });
+      using Ice = molSys::atom_state_type;
+      ihSum += point.iceType == Ice::hexagonal;
+      icSum += point.iceType == Ice::cubic;
+      waterSum += point.iceType == Ice::water;
+      interSum += point.iceType == Ice::interfacial;
+      clathSum += point.iceType == Ice::clathrate;
+      interClathSum += point.iceType == Ice::interClathrate;
     });
   } // End of loop through every iatom
   errors.rethrow();
