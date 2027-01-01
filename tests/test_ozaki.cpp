@@ -501,6 +501,56 @@ TEST_CASE("complex dots and bond correlations stay inside MPFR bounds", "[ozaki]
   }
 }
 
+TEST_CASE("Ozaki-II resolves the sign after large terms cancel", "[ozaki]") {
+  using namespace seams::product;
+  constexpr auto selected = Mode::OzakiII;
+  for (const int exponent : {40, 60, 100, 300, 600, 1000}) {
+    for (const double sign : {-1.0, 1.0}) {
+      CAPTURE(exponent, sign);
+      const double w = std::ldexp(1.0, exponent);
+      const double x[] = {w, -w, sign, 2 * sign};
+      const double y[] = {1, 1, 1, 1};
+      const auto d = realDot(x, y, 4, selected);
+      REQUIRE(d.certified);
+      REQUIRE(d.value == 3 * sign);
+      REQUIRE(d.bound < std::abs(d.value));
+      REQUIRE(mpfrAbsErr(x, y, 4, d.value) <= d.bound);
+      REQUIRE(realDotValue(x, y, 4, selected) == d.value);
+      const std::complex<double> a[] = {{w, -w}, {sign, 2 * sign}};
+      const std::complex<double> b[] = {{1, 1}, {1, 1}};
+      const auto full = complexDot(a, b, 2, selected);
+      REQUIRE(full.re == d.value);
+      REQUIRE(hermitianRealValue(a, b, 2, selected) == full.re);
+      REQUIRE(complexDot(a, b, 2, Mode::Repro).re == d.value);
+    }
+  }
+}
+
+TEST_CASE("the bond correlation and its error bound survive independent rescaling",
+          "[ozaki]") {
+  using namespace seams::product;
+  mpfr_t reference;
+  mpfr_init2(reference, 4096);
+  mpfr_set_d(reference, 0.5, MPFR_RNDN);
+  mpfr_sqrt(reference, reference, MPFR_RNDN);
+  for (auto mode : {Mode::Fp64, Mode::Dot2, Mode::OzakiI, Mode::OzakiII, Mode::Repro}) {
+    for (int exponent : {-1074, -850, -430, -300, 0, 300, 430, 850, 1023}) {
+      for (int other : {exponent, 0, -exponent / 2}) {
+        CAPTURE(modeName(mode), exponent, other);
+        const double x = std::ldexp(1.0, exponent), y = std::ldexp(1.0, other);
+        const std::complex<double> a[] = {{x, 0}}, b[] = {{y, y}};
+        const auto result = bondCorrelation(a, b, 1, mode);
+        requireErr(result.value, reference, std::numeric_limits<double>::epsilon());
+        if (mode != Mode::Fp64) {
+          REQUIRE(result.certified);
+          requireErr(result.value, reference, result.bound);
+        }
+      }
+    }
+  }
+  mpfr_clear(reference);
+}
+
 TEST_CASE("Ozaki-II GEMM Auto stays inside MPFR bounds", "[ozaki]") {
   checkAutoGemm(6, 5, 9, 9, 5, 5);
   checkAutoGemm(32, 4, 6, 9, 7, 8);
