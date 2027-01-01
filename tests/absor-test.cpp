@@ -58,6 +58,37 @@ TEST_CASE("The similarity fit keeps a translated tetrahedron at extreme scales",
   }
 }
 
+TEST_CASE("The similarity rotation maps the mobile frame to the reference", "[absor]") {
+  for (int count : {32, 33, 101}) {
+    CAPTURE(count);
+    Eigen::MatrixXd fixed(count, 3), mobile(count, 3);
+    for (int i = 0; i < count; ++i) {
+      fixed.row(i) << i % 7, (i * i) % 11, (3 * i) % 13;
+    }
+    mobile.col(0) = fixed.col(1);
+    mobile.col(1) = -fixed.col(0);
+    mobile.col(2) = fixed.col(2);
+    mobile.rowwise() += Eigen::RowVector3d(0x1p42, -0x1p41, 0x1p40);
+    std::vector<double> quat, errors;
+    double rmsd, scale;
+    REQUIRE(absor::hornAbsOrientation(fixed, mobile, quat, rmsd, errors, scale) == 0);
+    const auto turn = absor::quat2RotMatrix(Eigen::Map<const Eigen::Vector4d>(quat.data()));
+    REQUIRE_THAT(turn(0, 1), Catch::Matchers::WithinAbs(-1.0, 2e-15));
+    REQUIRE_THAT(turn(1, 0), Catch::Matchers::WithinAbs(1.0, 2e-15));
+    REQUIRE_THAT(scale, Catch::Matchers::WithinAbs(1.0, 2e-15));
+    REQUIRE(rmsd >= 0.0);
+    REQUIRE(rmsd < 2e-14);
+    REQUIRE(errors.size() == static_cast<std::size_t>(count));
+
+    mobile(count / 2, 1) = std::numeric_limits<double>::quiet_NaN();
+    REQUIRE(absor::hornAbsOrientation(fixed, mobile, quat, rmsd, errors, scale) != 0);
+    REQUIRE(rmsd < 0.0);
+    REQUIRE(scale == 1.0);
+    REQUIRE(quat[0] == 1.0);
+    REQUIRE(errors.front() < 0.0);
+  }
+}
+
 TEST_CASE("Compensated centroids and column products retain the small term", "[absor]") {
   using namespace seams::product;
   const auto originalSum = reduction();
