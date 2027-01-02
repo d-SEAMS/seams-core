@@ -632,7 +632,7 @@ The report then has these lines, with the version of the linked library.
 
 #+begin_example
 rgsafemath: enabled
-rgsafemath version: 0.27.1
+rgsafemath version: 0.28.1
 SEAMS_PRODUCT: repro
 SEAMS_SUM: repro
 SEAMS_SOAP: component

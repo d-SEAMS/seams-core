@@ -77,8 +77,8 @@ The optional minimage C++ interface supplies Euclidean periodic
 displacements. The engine can also reduce a displacement on its
 own lattice, including in a tilted cell. The pinned linkcell uses
 the minimage 0.6.1 crate even when the direct C++ interface is off.
-Both crates use rgsafemath-core 0.27.1, the version in the engine's
-rgsafemath wrap.
+Both crates use rgsafemath-core 0.27.1, while the engine's
+rgsafemath wrap uses release 0.28.1.
 
 CHILL, Steinhardt order, crystal fits, SOAP and smooth collective
 variables use the same seven columns to wrap a row of displacements.

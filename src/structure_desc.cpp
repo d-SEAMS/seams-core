@@ -548,8 +548,8 @@ void soapComponents(const SoapPlan &plan, const Cloud &cloud, int iatom, SoapScr
   rgsafemath::exp_certified_slice(scratch.terms.data(), scratch.weights.data(), count * radial);
 }
 
-// The same rows from the angles of each displacement. This route keeps std::exp
-// and the angles, which fix its bits.
+// The same rows from the angles of each displacement, using certified exp
+// for host-independent radial weights.
 void soapAngles(const SoapPlan &plan, const Cloud &cloud, int iatom, SoapScratch &scratch) {
   const auto radial = static_cast<std::size_t>(plan.nMax);
   const auto stride = static_cast<std::size_t>((plan.lMax + 1) * (plan.lMax + 1));
@@ -567,7 +567,7 @@ void soapAngles(const SoapPlan &plan, const Cloud &cloud, int iatom, SoapScratch
     (*plan.angles)({d[0], d[1], d[2]}, scratch.angular.data() + from);
     for (std::size_t n = 0; n < radial; ++n) {
       const double t = (r - plan.centre(n)) / plan.sigma;
-      scratch.weights.push_back(std::exp(-t * t));
+      scratch.weights.push_back(rgsafemath::exp_certified(-t * t));
     }
   }
 }

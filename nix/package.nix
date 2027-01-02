@@ -138,7 +138,7 @@ let
   wraps = lib.mapAttrs wrapSource {
     linkcell = "sha256-IN+yV+WbveTwb/fSFmIcWWzWhN5xVyWAnqUer/0s6ao=";
     minimage = "sha256-0hvpFQLV/7VEC0huKTWYIONB3iV+rFy7oQJlZf3FY4g=";
-    rgsafemath = "sha256-wfd51750tUv/P9Q/xkp1E1asoUZUGD5p7K8Yz3+B0cc=";
+    rgsafemath = "sha256-eW/Qhde7R3c5zElXoef5aTYkg1RWRXEmxxdtVy2HO4w=";
     vesin = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
   };
   # The released revision of every binding. docs/binding_langs.py reads the
@@ -201,7 +201,7 @@ let
   };
   rgsafemathCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.rgsafemath.src;
-    hash = "sha256-oQFjkBdYVyj/ZCJUPQq7kHG+Qwv+OS33K/e5hSfIPMM=";
+    hash = "sha256-aKUWLd1sxkX6kylr1DcH87RjjXhm05eofldse5sjQWk=";
   };
   linkcellCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.linkcell.src;

@@ -405,7 +405,7 @@ std::vector<double> soapByTerms(const Cloud &cloud,
     const std::array<double, 2> angles = sph::radialCoord(d);
     for (int n = 0; n < nMax; n++) {
       const double rn = (n + 0.5) * rcut / static_cast<double>(nMax);
-      const double g = std::exp(-((r - rn) / sigma) * ((r - rn) / sigma));
+      const double g = rgsafemath::exp_certified(-((r - rn) / sigma) * ((r - rn) / sigma));
       for (int l = 0; l <= lMax; l++) {
         if (l == 0) {
           coeff[static_cast<size_t>(n) * nComp] +=
@@ -467,7 +467,7 @@ TEST_CASE("SOAP reduces neighbour coefficients and contracts radial pairs in the
     for (std::size_t n = 0; n < 2; ++n) {
       const double delta = (r - (n == 0 ? 1.25 : 3.75)) / 2.5;
       for (std::size_t m = 0; m < 3; ++m) {
-        const auto z = std::exp(-delta * delta) * yl[m];
+        const auto z = rgsafemath::exp_certified(-delta * delta) * yl[m];
         terms[n][2 * m].push_back(z.real());
         terms[n][2 * m + 1].push_back(z.imag());
       }
