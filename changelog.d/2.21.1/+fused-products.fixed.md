@@ -1,3 +1,3 @@
-Every path through the library gives the same bits on every processor. GCC
-and Clang fused products into sums on ARM and with `-march`, so a harmonic
-order could differ in the last bit between two calls that should agree.
+Two calls that promise the same bits keep that promise on ARM and in a build
+with `-march`. GCC and Clang fused products into sums there, and not alike in
+every call, so a harmonic order could differ in the last bit between them.

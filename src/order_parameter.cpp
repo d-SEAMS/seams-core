@@ -139,8 +139,8 @@ double partnersWithin(const nneigh::NearRows::Row &row, double reach, std::vecto
 constexpr double kReachGuard = 1.0 + 0x1p-40;
 
 // Calls settle(place, row, memory, wraps) for every centre as NearRows::eachWith does.
-// The search for the nearest image refuses a cell with an edge of 2^510 or more. A
-// centre then gets one row without a partner, and `wraps` is true.
+// The search for the nearest image refuses a cell that is out of its range. Every centre
+// then gets one row without a partner, and `wraps` is true.
 template <class Memory, class Settle>
 void settleCentres(const nneigh::NearRows &rows, std::size_t centres, const Settle &settle) {
   using Row = nneigh::NearRows::Row;
