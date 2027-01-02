@@ -438,6 +438,7 @@ std::vector<bond::DirectedHydrogenBond> bond::directedHydrogenBonds(
   std::vector<int> hydrogens;
   hydrogens.reserve(static_cast<std::size_t>(std::max(cloud.nop, 0)));
   std::vector<char> mayDonate(static_cast<std::size_t>(std::max(cloud.nop, 0)), 0);
+  std::vector<char> mayAccept = mayDonate;
   for (int i = 0; i < cloud.nop; ++i) {
     const auto &point = cloud.pts[static_cast<std::size_t>(i)];
     if (point.type == hydrogenType) {
@@ -446,6 +447,7 @@ std::vector<bond::DirectedHydrogenBond> bond::directedHydrogenBonds(
     }
     heavies.push_back(i);
     mayDonate[static_cast<std::size_t>(i)] = donors.count(point.type) != 0 ? 1 : 0;
+    mayAccept[static_cast<std::size_t>(i)] = acceptors.count(point.type) != 0 ? 1 : 0;
   }
   // Molecule numbers from the places where the hydrogens name no molecule.
   const auto placed = moleculesByPlace(cloud, mayDonate, hydrogens);
@@ -479,13 +481,11 @@ std::vector<bond::DirectedHydrogenBond> bond::directedHydrogenBonds(
     const auto &dpoint = cloud.pts[static_cast<std::size_t>(donor)];
     const auto &row = neighbours[static_cast<std::size_t>(donor)];
     for (const int acceptor : row) {
-      if (acceptor == donor || acceptor < 0 || acceptor >= cloud.nop) {
+      if (acceptor == donor || acceptor < 0 || acceptor >= cloud.nop ||
+          mayAccept[static_cast<std::size_t>(acceptor)] == 0) {
         continue;
       }
       const auto &apoint = cloud.pts[static_cast<std::size_t>(acceptor)];
-      if (apoint.type == hydrogenType || acceptors.count(apoint.type) == 0) {
-        continue;
-      }
       // Heavy atoms can name molecules that their hydrogens do not name. An ID
       // of 0 then says nothing.
       if (excludeSameMol && apoint.molID == dpoint.molID &&
