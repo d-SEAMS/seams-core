@@ -49,6 +49,7 @@
 #include <minimage.h>
 #endif
 #include <linkcell.hpp>
+#include <near_rows.hpp>
 #include <vec3.hpp>
 
 namespace {
@@ -2375,9 +2376,9 @@ nneigh::kNearestNeighbourPair(
 
 /**
  * @details Nearest unlike neighbour of every typeI index among typeJ
- *  indices. Each typeI walks every typeJ with the fractional wrap, and
- *  calls the Euclidean image only when that nearest wrap reaches half
- *  the shortest edge. Ties keep the lowest typeJ index. Particles with
+ *  indices, by the nearest image. A particle looks at the typeJ particles
+ *  within a reach first, and at every one of them where none is there. Ties
+ *  keep the lowest typeJ index. Particles with
  *  no unlike partner are omitted. Results are cloud indices and the
  *  MIC distance, not a coordination number.
  */
@@ -2389,82 +2390,31 @@ std::vector<std::tuple<int, int, double>> nneigh::nearestUnlike(
     return out;
   }
 
-  std::vector<int> jIdx;
-  jIdx.reserve(static_cast<std::size_t>(yCloud.nop));
-  for (int j = 0; j < yCloud.nop; j++) {
-    if (yCloud.pts[static_cast<std::size_t>(j)].type == typeJ) {
-      jIdx.push_back(j);
+  std::vector<int> iIdx, jIdx;
+  iIdx.reserve(static_cast<std::size_t>(yCloud.nop));
+  for (int i = 0; i < yCloud.nop; i++) {
+    const int type = yCloud.pts[static_cast<std::size_t>(i)].type;
+    if (type == typeI) {
+      iIdx.push_back(i);
+    }
+    if (type == typeJ) {
+      jIdx.push_back(i);
     }
   }
   if (jIdx.empty()) {
     return out;
   }
-
-  const gen::ImageRow images(yCloud);
-  const gen::FracBox &frame = images.box();
-  const std::vector<double> xyz = gen::ImageRow::pack(yCloud, jIdx);
-  std::vector<int> iIdx;
-  iIdx.reserve(static_cast<std::size_t>(yCloud.nop));
-  for (int i = 0; i < yCloud.nop; i++) {
-    if (yCloud.pts[static_cast<std::size_t>(i)].type == typeI) {
-      iIdx.push_back(i);
+  std::vector<int> numbers;
+  std::vector<double> squares;
+  NearRows(yCloud, iIdx, jIdx, NearRows::reachFor(yCloud, jIdx.size(), 1), 15.0)
+      .nearest(numbers, squares);
+  out.reserve(iIdx.size());
+  for (std::size_t k = 0; k < iIdx.size(); k++) {
+    if (numbers[k] >= 0) {
+      out.emplace_back(iIdx[k], jIdx[static_cast<std::size_t>(numbers[k])],
+                       rgsafemath::sqrt_inline(squares[k]));
     }
   }
-  out.resize(iIdx.size());
-  const int nI = static_cast<int>(iIdx.size());
-  const std::size_t nJ = jIdx.size();
-  seams::RegionErrors errors;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel if (nI >= 256)
-#endif
-  {
-    std::vector<double> row;
-    errors.run([&] { row.resize(nJ); });
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp for schedule(static)
-#endif
-    for (int t = 0; t < nI; t++) {
-      errors.run([&] {
-        const int i = iIdx[static_cast<std::size_t>(t)];
-        const auto &pi = yCloud.pts[static_cast<std::size_t>(i)];
-        const double at[3] = {pi.x, pi.y, pi.z};
-        if (!images.squared(at, xyz.data(), nJ, row.data(), 0.0)) {
-          for (std::size_t k = 0; k < nJ; k++) {
-            row[k] = gen::periodicDistSq(frame, yCloud, i, jIdx[k]);
-          }
-        }
-        int bestJ = -1;
-        double bestD2 = 0.0;
-        const auto scan = [&] {
-          bestJ = -1;
-          bestD2 = std::numeric_limits<double>::infinity();
-          for (std::size_t k = 0; k < nJ; k++) {
-            if (jIdx[k] != i && row[k] < bestD2) {
-              bestD2 = row[k];
-              bestJ = jIdx[k];
-            }
-          }
-        };
-        scan();
-        // Past the Smith ball the fractional image is not the shortest.
-        if (bestJ >= 0 && frame.triclinic && !gen::smithInside(frame, bestD2)) {
-          images.tighten(at, xyz.data(), nJ, row.data());
-          scan();
-        }
-        if (bestJ >= 0) {
-          out[static_cast<std::size_t>(t)] = {i, bestJ, rgsafemath::sqrt_inline(bestD2)};
-        } else {
-          out[static_cast<std::size_t>(t)] = {-1, -1, 0.0};
-        }
-      });
-    }
-  }
-  errors.rethrow();
-  out.erase(std::remove_if(out.begin(), out.end(),
-                           [](const std::tuple<int, int, double> &row) {
-                             return std::get<0>(row) < 0;
-                           }),
-            out.end());
   return out;
 }
 
@@ -2521,47 +2471,43 @@ std::pair<double, double> nneigh::shellSeparation(
       sites.push_back(i);
     }
   }
-  const gen::ImageRow images(yCloud);
-  const std::vector<double> xyz = gen::ImageRow::pack(yCloud, sites);
-  std::vector<double> row(sites.size());
-  std::vector<double> dists;
-  for (std::size_t s = 0; s < sites.size(); s++) {
-    const double *at = &xyz[3 * s];
-    if (!images.squared(at, xyz.data(), row.size(), row.data(), 0.0)) {
-      for (std::size_t t = 0; t < row.size(); t++) {
-        row[t] = gen::periodicDistSq(images.box(), yCloud, sites[s], sites[t]);
-      }
+  if (sites.empty()) {
+    return {maxKth, minNext};
+  }
+  // A site with fewer than k others has no k-th neighbour, so no cutoff
+  // reproduces its k-nearest row. The certificate fails rather than
+  // skipping that site.
+  const int nOther = static_cast<int>(sites.size()) - 1;
+  if (nOther < k) {
+    return {std::numeric_limits<double>::infinity(), 0.0};
+  }
+  // With exactly k others the k-th distance still bounds the cutoff from
+  // below; there is no (k+1)-th distance to bound it from above.
+  const int want = nOther < k + 1 ? k : k + 1;
+  // The k-th and the next distance of each site.
+  std::vector<std::array<double, 2>> shells(sites.size());
+  const auto last = static_cast<std::size_t>(want - 1);
+  const NearRows rows(yCloud, sites, sites, NearRows::reachFor(yCloud, sites.size(), want), 60.0);
+  rows.eachWith<std::vector<double>>(
+      [&](std::size_t s, const NearRows::Row &row, std::vector<double> &squares) {
+        if (row.size() <= last) {
+          return false;
+        }
+        squares.assign(row.squares.begin(), row.squares.end());
+        std::partial_sort(squares.begin(), squares.begin() + want, squares.end());
+        if (!row.last && !(squares[last] < row.sure)) {
+          return false;
+        }
+        shells[s] = {rgsafemath::sqrt_inline(squares[static_cast<std::size_t>(k - 1)]),
+                     rgsafemath::sqrt_inline(squares[last])};
+        return true;
+      });
+  for (const auto &[kth, next] : shells) {
+    maxKth = std::max(maxKth, kth);
+    if (want > k) {
+      minNext = haveNext ? std::min(minNext, next) : next;
+      haveNext = true;
     }
-    const auto others = [&] {
-      dists.assign(row.begin(), row.end());
-      dists.erase(dists.begin() + static_cast<std::ptrdiff_t>(s));
-    };
-    others();
-    // A site with fewer than k others has no k-th neighbour, so no cutoff
-    // reproduces its k-nearest row. The certificate fails rather than
-    // skipping that site.
-    const int nOther = static_cast<int>(dists.size());
-    if (nOther < k) {
-      return {std::numeric_limits<double>::infinity(), 0.0};
-    }
-    // With exactly k others the k-th distance still bounds the cutoff from
-    // below; there is no (k+1)-th distance to bound it from above.
-    const int want = nOther < k + 1 ? k : k + 1;
-    std::partial_sort(dists.begin(), dists.begin() + want, dists.end());
-    if (images.box().ok && images.box().triclinic &&
-        !gen::smithInside(images.box(), dists[static_cast<std::size_t>(want - 1)])) {
-      images.tighten(at, xyz.data(), row.size(), row.data());
-      others();
-      std::partial_sort(dists.begin(), dists.begin() + want, dists.end());
-    }
-    if (want == k) {
-      maxKth = std::max(maxKth, rgsafemath::sqrt_inline(dists[static_cast<std::size_t>(k - 1)]));
-      continue;
-    }
-    maxKth = std::max(maxKth, rgsafemath::sqrt_inline(dists[static_cast<std::size_t>(k - 1)]));
-    const double next = rgsafemath::sqrt_inline(dists[static_cast<std::size_t>(k)]);
-    minNext = haveNext ? std::min(minNext, next) : next;
-    haveNext = true;
   }
   return {maxKth, haveNext ? minNext : 0.0};
 }

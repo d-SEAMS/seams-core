@@ -275,7 +275,7 @@ install_subdir(
                   'oxygen_names.hpp', 'result_file.hpp', 'hydrogen_owner.hpp',
                   'cell_axis.hpp', 'descriptor.hpp', 'xyz_text.hpp',
                   'turned_cell.hpp', 'centred.hpp', 'percentile.hpp', 'q6_summary.hpp',
-                  'image_row.hpp', 'order_rows.hpp', 'max_abs.hpp',
+                  'image_row.hpp', 'near_rows.hpp', 'order_rows.hpp', 'max_abs.hpp',
                   'real_harmonics.hpp', 'real_rows_lanes.hpp', 'weighted_rows_lanes.hpp',
                   'delta_row.hpp', 'edge_lanes.hpp', 'scan_lanes.hpp',
                   'eigen_products.hpp', 'frame_fit.hpp', 'ideal_shell.hpp',

@@ -98,6 +98,7 @@ test_sources = {
   'nucleation_pathway': 'test_nucleation_pathway.cpp',
   'interface_order': 'test_interface_order.cpp',
   'science_front': 'test_science_front.cpp',
+  'near_rows': 'test_near_rows.cpp',
   'ql_solid': 'test_ql_solid.cpp',
   'thread_scale': 'test_thread_scale.cpp',
   'thread_invariance': 'test_thread_invariance.cpp',
