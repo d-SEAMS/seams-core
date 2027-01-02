@@ -77,7 +77,7 @@ rdf::PartialRdf rdf::partialRdf(
   const gen::ImageRow images(yCloud);
   std::vector<int> partners;
   std::vector<double> xyz;
-  std::vector<double> row;
+  gen::SquareRow row;
   std::vector<int> bin;
   for (std::size_t i = 0; i + 1 < pairs.offsets.size(); ++i) {
     const auto &pi = yCloud.pts[i];
@@ -103,21 +103,17 @@ rdf::PartialRdf rdf::partialRdf(
       xyz[3 * k + 1] = p.y;
       xyz[3 * k + 2] = p.z;
     }
-    row.resize(n);
     bin.resize(n + 8);
     const double at[3] = {pi.x, pi.y, pi.z};
-    if (!images.squared(at, xyz.data(), n, row.data())) {
-      for (std::size_t k = 0; k < n; ++k) {
-        row[k] = gen::periodicDistSq(images.box(), yCloud, static_cast<int>(i), partners[k]);
-      }
-    }
-    for (double &d : row) {
+    row.measure(images, at, xyz.data(), n);
+    const auto distance = row.squares();
+    for (double &d : distance) {
       d = rgsafemath::sqrt_inline(d);
     }
-    rgsafemath::lanes::line_bins(row.data(), static_cast<int>(n), 0.0, out.binwidth, nbins,
+    rgsafemath::lanes::line_bins(distance.data(), static_cast<int>(n), 0.0, out.binwidth, nbins,
                                  bin.data());
     for (std::size_t k = 0; k < n; ++k) {
-      if (row[k] <= rmax) {
+      if (distance[k] <= rmax) {
         out.count[static_cast<std::size_t>(std::min(bin[k], nbins - 1))] += 1;
       }
     }

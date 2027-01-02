@@ -31,6 +31,7 @@
 #ifdef SEAMS_HAS_MINIMAGE
 #include <minimage.h>
 #endif
+#include <compiler_compat.hpp>
 #include <euclidean_mic.hpp>
 #include <rgsafemath.hpp>
 #include <rgsafemath_geometry.hpp>
@@ -253,9 +254,14 @@ inline bool pointCloudCell(
 }
 #endif
 
+// The wrap of one pair and its nearest image are inlined everywhere. A compiler that
+// decides for itself can leave them out of a pair loop when other code in the file
+// grows, and the loop then takes up to half as long again.
+
 // Use fractional coordinates only to find the lattice translation.
 // Subtract that translation from the original Cartesian gap so that
 // a short bond keeps its low bits even far from the cell origin.
+SEAMS_INLINE_ATTR
 inline std::array<double, 3> tiltedDelta(const FracBox &b, double xi, double yi, double zi,
                                          double xj, double yj, double zj) {
   const double x = xi - xj, y = yi - yj, z = zi - zj;
@@ -271,6 +277,7 @@ inline std::array<double, 3> tiltedDelta(const FracBox &b, double xi, double yi,
 // fractional shift. That vector is the Euclidean minimum image while its
 // length stays inside the Smith ball, half the narrowest face separation.
 // The box must be a positive cell. exactDelta takes any box.
+SEAMS_INLINE_ATTR
 inline std::array<double, 3> fracDelta(const FracBox &b, double xi, double yi,
                                        double zi, double xj, double yj,
                                        double zj) {
@@ -319,12 +326,17 @@ refineEuclidean(double lx, double ly, double lz, double xy, double xz, double yz
 // refineEuclidean for a wrap that plainWrapCertifies: it is a lattice image of
 // the displacement to rounding, so the search starts from it. The search stays
 // one call, which leaves exactDelta small enough to inline in pair loops.
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((noinline))
-#endif
+SEAMS_NOINLINE
 inline std::array<double, 3> refineCertified(const FracBox &b,
                                              const std::array<double, 3> &wrapped) {
   return mic::shortestImage(b.lx, b.ly, b.lz, b.xy, b.xz, b.yz, wrapped);
+}
+
+// refineEuclidean as one call too, for a wrap that plainWrapCertifies refuses.
+SEAMS_NOINLINE
+inline std::array<double, 3> refineRefused(const FracBox &b, const std::array<double, 3> &raw,
+                                           const std::array<double, 3> &wrapped) {
+  return refineEuclidean(b.lx, b.ly, b.lz, b.xy, b.xz, b.yz, raw, wrapped);
 }
 
 // Displacement in a frame whose box is not a positive cell.
@@ -346,6 +358,7 @@ inline std::array<double, 3> openDelta(const FracBox &b, double xi, double yi, d
 // Euclidean reduction so pairs with h_min/2 <= |d_MIC| < |d_frac| keep their
 // shortest image. A frame whose box is not a positive cell, tilted or not,
 // gives openDelta.
+SEAMS_INLINE_ATTR
 inline std::array<double, 3> exactDelta(const FracBox &b, double xi, double yi,
                                         double zi, double xj, double yj,
                                         double zj) {
@@ -362,8 +375,7 @@ inline std::array<double, 3> exactDelta(const FracBox &b, double xi, double yi,
   if (certified) {
     return seams::vec3::squared(dr) < b.smithSq ? dr : refineCertified(b, dr);
   }
-  const std::array<double, 3> raw = {xi - xj, yi - yj, zi - zj};
-  return refineEuclidean(b.lx, b.ly, b.lz, b.xy, b.xz, b.yz, raw, dr);
+  return refineRefused(b, {xi - xj, yi - yj, zi - zj}, dr);
 }
 
 #ifdef SEAMS_HAS_MINIMAGE
@@ -502,6 +514,7 @@ inline std::array<double, 3> triclinicMinImage(
  *  @param[in] jatom The index of the @f$ j^{th} @f$ atom.
  *  @return The unwrapped periodic distance.
  */
+SEAMS_INLINE_ATTR
 inline double
 periodicDistSq(const FracBox &b,
                const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
@@ -592,6 +605,7 @@ inline void writeDumpBoxBounds(
  *  @param[in] xj, yj, zj The other point.
  *  \return The unwrapped periodic distance.
  */
+SEAMS_INLINE_ATTR
 inline std::array<double, 3> relDistFromPoint(
     const FracBox &b,
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int iatom,
@@ -652,6 +666,7 @@ relDist(const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int iat
 }
 
 // relDist on the box of a caller that takes many pairs from one frame.
+SEAMS_INLINE_ATTR
 inline std::array<double, 3>
 relDist(const FracBox &b, const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
         int iatom, int jatom) {

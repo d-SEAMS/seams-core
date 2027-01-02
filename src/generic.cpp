@@ -14,17 +14,31 @@
 
 #include <generic.hpp>
 #include <delta_row.hpp>
+#include <image_row.hpp>
 #include <ozaki.hpp>
 
 #include <citations_registry.hpp>
 #include <result_file.hpp>
 #include <rgsafemath.hpp>
 #include <algorithm>
+#include <bit>
+#include <cstdint>
 #include <iostream>
 #include <stdexcept>
 
 #define RGSAFEMATH_LANES_EACH "edge_lanes.hpp"
 #include <rgsafemath_lanes_each.hpp>
+#define RGSAFEMATH_LANES_EACH "scan_lanes.hpp"
+#include <rgsafemath_lanes_each.hpp>
+
+std::size_t gen::markWithin(const double *square, std::size_t n, double reach,
+                            std::uint64_t *word) {
+  RGSAFEMATH_LANES_PICK(gen, markWithin(square, n, reach, word))
+}
+
+void gen::takeLess(const double *square, std::size_t n, double number, LeastEight *eight) {
+  RGSAFEMATH_LANES_PICK(gen, takeLess(square, n, number, eight))
+}
 
 void gen::DeltaRow::tilted(double px, double py, double pz, const double *x, const double *y,
                            const double *z, std::size_t n, double *dx, double *dy, double *dz,

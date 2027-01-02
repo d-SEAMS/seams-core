@@ -126,22 +126,6 @@ std::vector<int> inferOxygenTypes(const Cloud &cloud,
   throw std::invalid_argument("mixed species need a water type or molecule");
 }
 
-double micDistanceSq(const Cloud &cloud, double x, double y, double z, int j) {
-  const auto &point = cloud.pts[static_cast<std::size_t>(j)];
-  if (cloud.box.size() >= 6) {
-    return seams::vec3::squared(gen::triclinicMinImage(cloud, x, y, z, point.x, point.y, point.z));
-  }
-  double delta[3] = {std::fabs(x - point.x), std::fabs(y - point.y),
-                     std::fabs(z - point.z)};
-  for (int k = 0; k < 3; ++k) {
-    const double length = cloud.box[static_cast<std::size_t>(k)];
-    if (length != 0.0) {
-      delta[k] -= length * rgsafemath::round_inline(delta[k] / length);
-    }
-  }
-  return seams::vec3::squared(delta);
-}
-
 } // namespace
 
 bool iceLabel(molSys::atom_state_type label) {
@@ -304,9 +288,10 @@ IonReport ionFront(const Cloud &oxygen, const std::vector<IonSite> &ions) {
   report.any = true;
   const gen::ImageRow images(oxygen);
   const std::vector<double> xyz = gen::ImageRow::pack(oxygen);
-  std::vector<double> row(static_cast<std::size_t>(oxygen.nop));
+  const auto sites = static_cast<std::size_t>(oxygen.nop);
+  gen::SquareRow row;
   std::vector<std::size_t> ice;
-  for (std::size_t i = 0; i < row.size(); ++i) {
+  for (std::size_t i = 0; i < sites; ++i) {
     if (iceLabel(oxygen.pts[i].iceType)) {
       ice.push_back(i);
     }
@@ -315,29 +300,26 @@ IonReport ionFront(const Cloud &oxygen, const std::vector<IonSite> &ions) {
   const bool sawIce = !ice.empty();
   for (const IonSite &ion : ions) {
     const double at[3] = {ion.x, ion.y, ion.z};
-    if (!images.squared(at, xyz.data(), row.size(), row.data(), 0.0)) {
-      for (std::size_t i = 0; i < row.size(); ++i) {
-        row[i] = micDistanceSq(oxygen, ion.x, ion.y, ion.z, static_cast<int>(i));
-      }
-    }
+    row.measure(images, at, xyz.data(), sites, 0.0);
+    const auto squares = row.squares();
     const auto nearestIce = [&] {
       double least = std::numeric_limits<double>::infinity();
       for (const std::size_t i : ice) {
-        least = std::min(least, row[i]);
+        least = std::min(least, squares[i]);
       }
       return least;
     };
-    auto nearest = std::min_element(row.begin(), row.end());
+    auto nearest = std::min_element(squares.begin(), squares.end());
     double least = nearestIce();
     // The ice site is never nearer than the nearest site, so its distance
     // decides whether the row has to be exact past the Smith ball.
     if (images.box().ok && !gen::smithInside(images.box(), sawIce ? least : *nearest)) {
-      images.tighten(at, xyz.data(), row.size(), row.data());
-      nearest = std::min_element(row.begin(), row.end());
+      images.tighten(at, xyz.data(), sites, squares.data());
+      nearest = std::min_element(squares.begin(), squares.end());
       least = nearestIce();
     }
     front = std::min(front, least);
-    const auto label = oxygen.pts[static_cast<std::size_t>(nearest - row.begin())].iceType;
+    const auto label = oxygen.pts[static_cast<std::size_t>(nearest - squares.begin())].iceType;
     if (iceLabel(label)) {
       report.ice += 1;
     } else if (label == molSys::atom_state_type::water) {
