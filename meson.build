@@ -79,6 +79,17 @@ _incdirs = []
 cppc = meson.get_compiler('cpp')
 cpp_id = cppc.get_id()
 
+# The code names its fused operations, and every other product rounds before it
+# enters a sum. By default GCC and Clang fuse the two wherever the processor can, as
+# on ARM or with -march, and not always alike in two copies of an inline function.
+# The paths through the library would then differ in the last bit. nvc++ gets
+# -Mnofma below.
+foreach _lang : ['c', 'cpp']
+  if ['gcc', 'clang'].contains(meson.get_compiler(_lang).get_id())
+    add_project_arguments('-ffp-contract=off', language: _lang)
+  endif
+endforeach
+
 # GCC/clang warning suppressions and -funroll-loops. nvc++ (id
 # nvidia / nvidia_hpc / pgi) rejects those switches.
 if cpp_id == 'gcc' or cpp_id == 'clang'
