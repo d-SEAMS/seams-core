@@ -3,8 +3,8 @@
 // the calling thread, in the C++ library and in its three C interfaces. From
 // the size on that the library names (team_sizes.hpp), the same call has a
 // team. Every case is a process of its own, so the threads counted there are
-// those the call started. After a stall of the team a bond order keeps frames of
-// that size on the calling thread.
+// those the call started. After a stall of the team the searches of linkcell, the
+// bond orders, CHILL and CHILL+ keep frames of that size on the calling thread too.
 #include "ice_ic.hpp"
 
 #include <bop.hpp>
@@ -275,40 +275,11 @@ std::vector<Call> nearestCalls() {
   };
 }
 
-std::vector<Call> listCalls() {
+// Lists whose rows come from linkcell.
+std::vector<Call> rowCalls() {
   const Rule rowsOfOne = [](const Frame &f) { return solo::cutoffList(ones(f), kCutoff); };
   const Rule rowsOfAll = [](const Frame &f) { return solo::cutoffList(all(f), kCutoff); };
-  const Rule csrOfOne = [](const Frame &f) { return solo::cutoffCsr(ones(f)); };
-  const Rule csrOfAll = [](const Frame &f) { return solo::cutoffCsr(all(f)); };
-  // The candidates out to the skin are built and then filtered.
-  const Rule filtered = [](const Frame &f) {
-    Graph wide;
-    nneigh::orthoFullCsr(f.cloud, nullptr, kCutoff + kSkin, wide.offsets, wide.cols);
-    return solo::cutoffCsr(all(f)) && solo::candidates(wide.cols.size());
-  };
-  const auto everyAtom = [](Frame &f) {
-    Graph graph;
-    return nneigh::orthoFullCsr(f.cloud, nullptr, kCutoff, graph.offsets, graph.cols) &&
-           !graph.cols.empty();
-  };
-  const auto flatCsr = [](Frame &f) {
-    Numbers offsets(f.size() + 1);
-    Numbers cols(16 * f.size());
-    int found = 0;
-    return seams_cutoff_csr(f.xyz.data(), f.atoms(), f.box9.data(), kCutoff, offsets.data(),
-                            cols.data(), static_cast<int>(cols.size()), &found) == 0 &&
-           found > 0;
-  };
-  // Zero names every atom in seams.h and the type of the first in seams_lang.h.
-  const auto handle = [](int type) {
-    return [type](seams_system *sys, std::size_t) {
-      seams_neighbours *rows = nullptr;
-      const bool done =
-          seams_neighbours_build(sys, kCutoff, type, SEAMS_GRAPH_CUTOFF, &rows) == SEAMS_OK;
-      seams_neighbours_destroy(rows);
-      return done;
-    };
-  };
+  // Zero names the type of the first atom in seams_lang.h.
   const auto lang = [](int type, bool select) {
     return [type, select](seams_frame *held, std::size_t) {
       return (!select || seams_frame_select(held, 1, nullptr, 0) == 0) &&
@@ -347,6 +318,55 @@ std::vector<Call> listCalls() {
                 nneigh::SkinNeighborList list(kCutoff, 0.5, 1, nneigh::BondGraph::Cutoff);
                 return bonded(list.update(f.cloud));
               }),
+      onFrame("seams_oxygen_cutoff_degree", mixedFrame, rowsOfOne,
+              [](Frame &f) {
+                Numbers degree(f.size());
+                return seams_oxygen_cutoff_degree(f.xyz.data(), f.atoms(), f.box9.data(),
+                                                  f.types.data(), nullptr, 1, 0, nullptr, 0,
+                                                  kCutoff, degree.data()) == 0 &&
+                       *std::max_element(degree.begin(), degree.end()) > 0;
+              }),
+      onLang("seams_frame_neighbours, cutoff", mixedFrame, rowsOfOne, lang(1, false)),
+      onLang("seams_frame_neighbours, cutoff, first type", mixedFrame, rowsOfOne, lang(0, false)),
+      onLang("seams_frame_neighbours, cutoff, selected atoms", mixedFrame, rowsOfOne,
+             lang(1, true)),
+  };
+}
+
+// Lists from the walk of the library.
+std::vector<Call> csrCalls() {
+  const Rule csrOfOne = [](const Frame &f) { return solo::cutoffCsr(ones(f)); };
+  const Rule csrOfAll = [](const Frame &f) { return solo::cutoffCsr(all(f)); };
+  // The candidates out to the skin are built and then filtered.
+  const Rule filtered = [](const Frame &f) {
+    Graph wide;
+    nneigh::orthoFullCsr(f.cloud, nullptr, kCutoff + kSkin, wide.offsets, wide.cols);
+    return solo::cutoffCsr(all(f)) && solo::candidates(wide.cols.size());
+  };
+  const auto everyAtom = [](Frame &f) {
+    Graph graph;
+    return nneigh::orthoFullCsr(f.cloud, nullptr, kCutoff, graph.offsets, graph.cols) &&
+           !graph.cols.empty();
+  };
+  const auto flatCsr = [](Frame &f) {
+    Numbers offsets(f.size() + 1);
+    Numbers cols(16 * f.size());
+    int found = 0;
+    return seams_cutoff_csr(f.xyz.data(), f.atoms(), f.box9.data(), kCutoff, offsets.data(),
+                            cols.data(), static_cast<int>(cols.size()), &found) == 0 &&
+           found > 0;
+  };
+  // Zero names every atom in seams.h.
+  const auto handle = [](int type) {
+    return [type](seams_system *sys, std::size_t) {
+      seams_neighbours *rows = nullptr;
+      const bool done =
+          seams_neighbours_build(sys, kCutoff, type, SEAMS_GRAPH_CUTOFF, &rows) == SEAMS_OK;
+      seams_neighbours_destroy(rows);
+      return done;
+    };
+  };
+  return {
       onFrame("orthoFullCsr, every atom", wholeFrame, csrOfAll, everyAtom),
       onFrame("orthoFullCsr, tilted cell", tiltedFrame, csrOfAll, everyAtom),
       onFrame("orthoFullCsr, a part of the atoms", mixedFrame, csrOfOne,
@@ -368,14 +388,6 @@ std::vector<Call> listCalls() {
               }),
       onFrame("seams_cutoff_csr", wholeFrame, csrOfAll, flatCsr),
       onFrame("seams_cutoff_csr, tilted cell", tiltedFrame, csrOfAll, flatCsr),
-      onFrame("seams_oxygen_cutoff_degree", mixedFrame, rowsOfOne,
-              [](Frame &f) {
-                Numbers degree(f.size());
-                return seams_oxygen_cutoff_degree(f.xyz.data(), f.atoms(), f.box9.data(),
-                                                  f.types.data(), nullptr, 1, 0, nullptr, 0,
-                                                  kCutoff, degree.data()) == 0 &&
-                       *std::max_element(degree.begin(), degree.end()) > 0;
-              }),
       onFrame("seams_diamond_cna", wholeFrame, csrOfAll,
               [](Frame &f) {
                 Numbers kind(f.size(), -1);
@@ -385,10 +397,6 @@ std::vector<Call> listCalls() {
               }),
       onSystem("seams_neighbours_build, cutoff", mixedFrame, csrOfOne, handle(1)),
       onSystem("seams_neighbours_build, cutoff, every type", halvesFrame, csrOfAll, handle(0)),
-      onLang("seams_frame_neighbours, cutoff", mixedFrame, rowsOfOne, lang(1, false)),
-      onLang("seams_frame_neighbours, cutoff, first type", mixedFrame, rowsOfOne, lang(0, false)),
-      onLang("seams_frame_neighbours, cutoff, selected atoms", mixedFrame, rowsOfOne,
-             lang(1, true)),
   };
 }
 
@@ -809,8 +817,8 @@ int main() {
   const Team whole{omp_get_num_procs(), true};
   const Team four{4, false};
   std::vector<Call> calls;
-  for (const auto &group : {nearestCalls(), listCalls(), orderCalls(), chillCalls(), ringCalls(),
-                            cellCalls()}) {
+  for (const auto &group : {nearestCalls(), rowCalls(), csrCalls(), orderCalls(), chillCalls(),
+                            ringCalls(), cellCalls()}) {
     calls.insert(calls.end(), group.begin(), group.end());
   }
   int cases = 0;
@@ -835,10 +843,12 @@ int main() {
       std::printf("FAILED: %s\n", call.name.c_str());
     }
   }
-  for (const Call &call : orderCalls()) {
-    const int from = fromFor(call, four);
-    if (from <= 0 || !check(call, from, {four.width, true, true}, false)) {
-      std::printf("FAILED after a stall: %s\n", call.name.c_str());
+  for (const auto &group : {nearestCalls(), rowCalls(), orderCalls(), chillCalls()}) {
+    for (const Call &call : group) {
+      const int from = fromFor(call, four);
+      if (from <= 0 || !check(call, from, {four.width, true, true}, false)) {
+        std::printf("FAILED after a stall: %s\n", call.name.c_str());
+      }
     }
   }
   std::printf("%zu calls, %d cases, %d failed\n", calls.size(), cases, failed);

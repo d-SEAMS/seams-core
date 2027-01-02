@@ -22,6 +22,7 @@
 #include <ozaki.hpp>
 #include <rgsafemath.hpp>
 #include <rgsafemath_lanes.hpp>
+#include <team_run.hpp>
 #include <team_sizes.hpp>
 #include <thread_team.hpp>
 
@@ -284,10 +285,10 @@ void topoparam::localWaterOrder(std::span<const double> xyz,
   std::vector<double> squared(n * k);
   const seams::CallerOnly alone(
       n < static_cast<std::size_t>(seams::solo::nearestAtoms(static_cast<int>(k))));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   seams::prepareCompute();
   lc_set_threads(seams::poolFor(static_cast<int>(n)));
-  seams::withTeamAsleep(seams::teamWidth(), [&] {
+  seams::team::search([&] {
     linkcell::knearest_into(xyz.data(), n, lattice, k, indices.data(),
                             indices.size(), nullptr, 0.0, squared.data());
   });

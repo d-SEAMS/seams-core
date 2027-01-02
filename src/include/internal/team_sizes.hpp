@@ -106,8 +106,8 @@ inline bool nearest(const Atoms &atoms, int k) {
 // Rows of a cutoff list from linkcell. An atom costs as much as 20 pairs, so
 // the size goes from 627 atoms at 3.5 Angstrom to 141 at 9.
 inline bool cutoffList(const Atoms &atoms, double cutoff) {
-  constexpr int work = 16000;
-  constexpr int most = work / 20;
+  const int work = 16000 * (crowded() ? 8 : 1);
+  const int most = work / 20;
   const int found = atoms.upTo(most);
   return found < most && 20.0 * found + atoms.pairs(found, cutoff) < work;
 }
