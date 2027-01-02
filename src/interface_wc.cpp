@@ -270,18 +270,7 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
                                 std::abs(box.xy), std::abs(box.xz), std::abs(box.yz)});
   const std::vector<double> points = gen::ImageRow::pack(cloud);
   std::vector<double> candidates;
-  std::vector<double> row;
-  // A box that is not a cell has no batch distance.
-  const auto measure = [&](const std::array<double, 3> &at, const std::vector<double> &xyz,
-                           double reach) {
-    row.resize(xyz.size() / 3);
-    if (!images.squared(at.data(), xyz.data(), row.size(), row.data(), reach)) {
-      for (std::size_t k = 0; k < row.size(); ++k) {
-        row[k] = seams::vec3::squared(gen::triclinicMinImage(cloud, xyz[3 * k], xyz[3 * k + 1],
-                                                             xyz[3 * k + 2], at[0], at[1], at[2]));
-      }
-    }
-  };
+  gen::SquareRow row;
   // The density is taken at places dr apart, in segments of this many.
   constexpr int segment = 12;
   const double slack = 1024.0 * std::numeric_limits<double>::epsilon() * span;
@@ -291,18 +280,17 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
   auto selectSegment = [&](const std::array<double, 3> &at, double halfLength) {
     candidates.clear();
     const double reach = 3.0 * xi + halfLength + slack;
-    measure(at, points, reach * reach);
-    for (std::size_t k = 0; k < row.size(); ++k) {
-      if (row[k] <= reach * reach) {
-        candidates.insert(candidates.end(), {points[3 * k], points[3 * k + 1], points[3 * k + 2]});
-      }
-    }
+    row.measure(images, at.data(), points.data(), points.size() / 3, reach * reach);
+    row.mark(reach * reach);
+    row.eachMarked([&](std::size_t k) {
+      candidates.insert(candidates.end(), {points[3 * k], points[3 * k + 1], points[3 * k + 2]});
+    });
   };
   std::vector<double> exponents;
   auto densityAt = [&](const std::array<double, 3> &at) {
-    measure(at, candidates, cut2);
+    row.measure(images, at.data(), candidates.data(), candidates.size() / 3, cut2);
     exponents.clear();
-    for (const double d2 : row) {
+    for (const double d2 : row.squares()) {
       if (d2 < cut2) {
         exponents.push_back(-0.5 * d2 / s2);
       }

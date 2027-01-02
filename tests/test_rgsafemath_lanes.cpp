@@ -15,6 +15,7 @@
 #include <frame_fit.hpp>
 #include <generic.hpp>
 #include <harmonic_arithmetic.hpp>
+#include <image_row.hpp>
 #include <neighbours.hpp>
 #include <rgsafemath.hpp>
 #include <smooth_cv.hpp>
@@ -47,6 +48,8 @@
 #define RGSAFEMATH_LANES_EACH "cosine_lanes.hpp"
 #include <rgsafemath_lanes_each.hpp>
 #define RGSAFEMATH_LANES_EACH "edge_lanes.hpp"
+#include <rgsafemath_lanes_each.hpp>
+#define RGSAFEMATH_LANES_EACH "scan_lanes.hpp"
 #include <rgsafemath_lanes_each.hpp>
 
 using Catch::Matchers::WithinAbs;
@@ -524,6 +527,80 @@ TEST_CASE("every lane width chooses the scalar lattice shift in a tilted cell", 
     ON_EVERY_WIDTH(gen, wrapTilted(lattice, p.x, p.y, p.z, d.x, d.y, d.z, n, d.dx, d.dy,
                                    d.dz, d.r);
                    check())
+  }
+}
+
+TEST_CASE("the squares within reach are marked on every width", "[rgsafemath]") {
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+  constexpr std::uint64_t guard = 7;
+  Draw draw;
+  for (const std::size_t n : {0U, 1U, 7U, 8U, 9U, 63U, 64U, 65U, 200U}) {
+    // Seven more places can be read.
+    std::vector<double> square(n + 7, 0.0);
+    std::generate_n(square.begin(), n, [&] { return draw(0.0, 2.0); });
+    if (n > 7) {
+      square[2] = 1.0;
+      square[3] = nan;
+      square[5] = inf;
+      square[6] = 0.0;
+    }
+    std::fill(square.begin() + static_cast<std::ptrdiff_t>(n), square.end(), nan);
+    for (const double reach : {1.0, 0.0, inf, nan}) {
+      CAPTURE(n, reach);
+      const std::size_t words = (n + 63) / 64;
+      std::vector<std::uint64_t> word(words + 1, guard);
+      std::size_t want = 0;
+      for (std::size_t k = 0; k < n; ++k) {
+        want += square[k] <= reach ? 1 : 0;
+      }
+      const auto check = [&] {
+        for (std::size_t k = 0; k < 64 * words; ++k) {
+          CAPTURE(k);
+          REQUIRE((word[k / 64] >> (k % 64) & 1U) == (k < n && square[k] <= reach ? 1U : 0U));
+        }
+        REQUIRE(word.back() == guard);
+        std::fill(word.begin(), word.end(), guard);
+      };
+      ON_EVERY_WIDTH(gen, markWithin(square.data(), n, reach, word.data()); check())
+      REQUIRE(gen::markWithin(square.data(), n, reach, word.data()) == want);
+    }
+  }
+}
+
+TEST_CASE("the lesser squares are taken on every width", "[rgsafemath]") {
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+  Draw draw;
+  for (const std::size_t n : {0U, 1U, 7U, 8U, 9U, 33U}) {
+    CAPTURE(n);
+    const std::size_t eights = (n + 7) / 8;
+    std::vector<double> square(8 * eights + 1, nan);
+    std::generate_n(square.begin(), n, [&] { return draw(0.0, 2.0); });
+    std::vector<gen::LeastEight> before(eights + 1, gen::LeastEight::none());
+    for (std::size_t k = 0; k < n; k += 2) {
+      before[k / 8].square[k % 8] = 1.0;
+      before[k / 8].number[k % 8] = 3.0;
+    }
+    if (n > 7) {
+      square[2] = 1.0; // No less than the one before it.
+      square[4] = nan;
+      square[5] = inf;
+    }
+    auto eight = before;
+    const auto check = [&] {
+      for (std::size_t k = 0; k < 8 * (eights + 1); ++k) {
+        CAPTURE(k);
+        const double old = before[k / 8].square[k % 8];
+        const bool less = k < n && square[k] < old;
+        REQUIRE(eight[k / 8].square[k % 8] == (less ? square[k] : old));
+        REQUIRE(eight[k / 8].number[k % 8] == (less ? 5.0 : before[k / 8].number[k % 8]));
+      }
+      eight = before;
+    };
+    ON_EVERY_WIDTH(gen, takeLess(square.data(), n, 5.0, eight.data()); check())
+    gen::takeLess(square.data(), n, 5.0, eight.data());
+    check();
   }
 }
 
