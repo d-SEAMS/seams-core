@@ -36,6 +36,7 @@
 #include <periodic_rows.hpp>
 #include <region_errors.hpp>
 #include <rgsafemath.hpp>
+#include <team_run.hpp>
 #include <team_sizes.hpp>
 #include <thread_team.hpp>
 
@@ -1894,11 +1895,18 @@ void nominateByLinkcell(
   }
   const linkcell::Cell cell = nneigh::lammpsBoxToLinkcell(yCloud);
   cellHint = fourNeighbourEdge(yCloud, k, maskPtr, cellHint);
-  seams::withTeamAsleep(seams::teamWidth(), [&] {
+  const auto search = [&] {
     linkcell::knearest_into(xyz.data(), static_cast<std::size_t>(n), cell,
                             static_cast<std::size_t>(k), nom.data(), nom.size(),
                             maskPtr, cellHint);
-  });
+  };
+  // A caller that keeps the coordinates goes on in stages of seams::team, the
+  // others in regions of OpenMP.
+  if (keepXyz != nullptr) {
+    seams::team::search(search);
+  } else {
+    seams::withTeamAsleep(seams::teamWidth(), search);
+  }
 }
 
 // Packed n*k nominations, nearest first, unused slots -1.

@@ -797,7 +797,7 @@ void orderStages(int count, const Write &write, const Close &close, const OrderP
 SteinhardtQl steinhardtQl(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                           const std::vector<std::vector<int>> &nList, int orderL) {
   const seams::CallerOnly alone(seams::solo::orderRows(nList));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   seams::prepareCompute();
   [[maybe_unused]] const seams::TeamWidth team(yCloud.nop);
   SteinhardtQl result;
@@ -923,7 +923,7 @@ bool cutoffOrders(const molSys::PointCloud<molSys::Point<double>, double> &yClou
       std::all_of(degrees.begin(), degrees.end(), [&](const DegreeOrders &l) {
         return seams::solo::orderCutoff(kind, cutoff, l.degree, !l.average && !l.invariants);
       }));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   const int n = yCloud.nop;
   // A PDB with no CRYST1 line has no box. Indexing it is a fault, and a
   // cutoff on a missing cell is an empty q_l.
@@ -1031,7 +1031,7 @@ SteinhardtQl cutoffOrder(
       {yCloud, {&typeI, 1}}, cutoff, orderL, !average && !invariants));
   // One session for the whole call: the regions after the neighbour
   // search run at the width it chose.
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   if ((orderL == 3 || orderL == 4 || orderL == 6) &&
       (yCloud.box.size() == 3 || yCloud.box.size() >= 6) && yCloud.nop > 0 &&
       cutoff > 0.0) {
@@ -1121,7 +1121,7 @@ SteinhardtQl steinhardtQlMutual(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int k,
     double candidateCutoff, int typeI, int orderL) {
   const seams::CallerOnly alone(seams::solo::orderNearest({yCloud, {&typeI, 1}}, k));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   const int n = yCloud.nop;
   if (n <= 0 || k <= 0 || k > 32 ||
       (orderL != 3 && orderL != 4 && orderL != 6)) {

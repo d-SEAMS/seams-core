@@ -3,7 +3,8 @@
 // the calling thread, in the C++ library and in its three C interfaces. From
 // the size on that the library names (team_sizes.hpp), the same call has a
 // team. Every case is a process of its own, so the threads counted there are
-// those the call started.
+// those the call started. After a stall of the team a bond order keeps frames of
+// that size on the calling thread.
 #include "ice_ic.hpp"
 
 #include <bop.hpp>
@@ -13,6 +14,7 @@
 #include <radical_cells.hpp>
 #include <seams_c_api.h>
 #include <team_sizes.hpp>
+#include <thread_team.hpp>
 
 #include <seams.h>
 // Two former names of the language interface are names of seams.h as well.
@@ -741,6 +743,7 @@ int inProcess(const std::function<int()> &body) {
 struct Team {
   int width;
   bool placed;
+  bool stalled = false;
 };
 
 // One thread, and the arithmetic of the call. A team that is not placed does not
@@ -784,6 +787,9 @@ bool holds(const Call &call, int count, const Team &team, bool wanted) {
   prepare(call, team);
   const Run run = call.ready(call.make(count));
   omp_set_num_threads(team.width);
+  if (team.stalled) {
+    seams::noteRun(0.0, 1.0);
+  }
   const int before = threads();
   const bool answered = run();
   const int started = threads() - before;
@@ -827,6 +833,12 @@ int main() {
     } else if (!check(call, fromWhole - 1, whole, false) || !check(call, from - 1, four, false) ||
                !check(call, from, four, true)) {
       std::printf("FAILED: %s\n", call.name.c_str());
+    }
+  }
+  for (const Call &call : orderCalls()) {
+    const int from = fromFor(call, four);
+    if (from <= 0 || !check(call, from, {four.width, true, true}, false)) {
+      std::printf("FAILED after a stall: %s\n", call.name.c_str());
     }
   }
   std::printf("%zu calls, %d cases, %d failed\n", calls.size(), cases, failed);

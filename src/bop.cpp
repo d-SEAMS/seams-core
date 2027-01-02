@@ -129,10 +129,10 @@ bool useTeam(int atoms, int from) {
 // (seams::solo), and the chunks of its stages. A call that finds no prepared team
 // places its own.
 class AtomTeam {
-  std::optional<seams::PinSession> placed_;
+  std::optional<seams::team::Session> placed_;
 
   bool start(int atoms, int each) {
-    const bool team = useTeam(atoms, each * seams::solo::counted());
+    const bool team = useTeam(atoms, each * seams::solo::shares(seams::solo::counted()));
     if (team && !seams::teamPrepared()) {
       placed_.emplace();
     }
@@ -1833,7 +1833,7 @@ bool cutoffChillPlus(Frame &yCloud, double cutoff, int typeI, bool listed = true
   }
   const seams::solo::Atoms shell{yCloud, {&typeI, 1}};
   const seams::CallerOnly alone(seams::solo::chillCutoff(shell));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   seams::prepareCompute();
   std::vector<int> subset;
   const std::vector<int> *which = shell.subset(subset);
@@ -1875,7 +1875,7 @@ bool chill::q4q6ChillPlus(
     }
   }
   const seams::CallerOnly alone(seams::solo::orderChillCutoff({yCloud}, cutoff));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   seams::prepareCompute();
   std::vector<int> offsets, cols;
   if (!nneigh::orthoFullCsr(yCloud, nullptr, cutoff, offsets, cols)) {

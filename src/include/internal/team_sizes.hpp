@@ -80,14 +80,23 @@ inline Atoms ofType(const molSys::PointCloud<molSys::Point<double>, double> &clo
   return {cloud, {&type, type > 0 ? 1U : 0U}};
 }
 
-// The threads of the caller's team, for a call that needs a share of about 5 us for
-// each of them: its part of the start and of every stage takes about as long, and
-// its worker can take a core from the caller. Measured for two to eight.
+// Whether the caller's team has stalled lately. The runs of a call then go to
+// linkcell's pool (seams::team::pooled), whose workers have to wake up, and one
+// thread does a call of up to about 1 ms in less time.
+inline bool crowded() { return seams::teamWidth() > 1 && seams::stalled(); }
+
+// A share of a call takes one thread about 5 us. A team pays from so many shares on
+// an idle machine, and its replacement from 128.
+inline int shares(int idle) { return crowded() ? 128 : idle; }
+
+// The threads of the caller's team, for a call that needs a share for each of them:
+// its part of the start and of every stage takes about as long, and its worker can
+// take a core from the caller. Measured for two to eight.
 inline int counted() { return std::clamp(seams::teamWidth(), 2, 8); }
 
 // k nearest neighbours. Twelve take one thread five to nine times as long as
 // four.
-constexpr int nearestAtoms(int k) { return k > 8 ? 64 : 768; }
+inline int nearestAtoms(int k) { return (k > 8 ? 64 : 768) * (crowded() ? 8 : 1); }
 
 inline bool nearest(const Atoms &atoms, int k) {
   const int most = nearestAtoms(k);
@@ -156,7 +165,7 @@ inline int bondAtoms(product::Mode mode, product::Reduction sum) {
 // q_l over given rows, each with its atom first. As many rows as that go to a
 // team however few bonds they have.
 inline bool orderRows(const std::vector<std::vector<int>> &rows) {
-  const auto most = static_cast<std::size_t>(bondShare() * counted());
+  const auto most = static_cast<std::size_t>(bondShare() * shares(counted()));
   if (rows.size() >= most) return false;
   std::size_t bonds = 0;
   for (const auto &row : rows) {
@@ -168,7 +177,8 @@ inline bool orderRows(const std::vector<std::vector<int>> &rows) {
 // q_l over the k nearest neighbours: the search and the sum. The search takes most
 // of the time, and a team of any width pays from about the same size.
 inline bool orderNearest(const Atoms &atoms, int k) {
-  const int most = std::min(nearestAtoms(k), 2 * bondShare() / std::max(k, 1));
+  const int search = nearestAtoms(k);
+  const int most = crowded() ? search : std::min(search, 2 * bondShare() / std::max(k, 1));
   return atoms.upTo(most) < most;
 }
 
@@ -189,18 +199,18 @@ inline bool orderCutoff(const Atoms &atoms, double cutoff, int orderL, bool loca
     const int found = atoms.upTo(most);
     if (found < most && atoms.alone(found)) return true;
   }
-  return fewPairs(atoms, cutoff, bondShare() / 2 * 6);
+  return fewPairs(atoms, cutoff, bondShare() / 2 * shares(6));
 }
 
 // q4, q6 and CHILL+ in one pass over the list (chill::q4q6ChillPlus), which
 // takes twice as long as one degree.
 inline bool orderChillCutoff(const Atoms &atoms, double cutoff) {
-  return fewPairs(atoms, cutoff, bondShare() / 4 * 3 * counted());
+  return fewPairs(atoms, cutoff, bondShare() / 8 * 3 * shares(2 * counted()));
 }
 
 // CHILL and CHILL+ within a cutoff: the list, and four bonds for each atom.
 inline bool chillCutoff(const Atoms &atoms) {
-  constexpr int most = 256;
+  const int most = 32 * shares(8);
   return atoms.upTo(most) < most;
 }
 

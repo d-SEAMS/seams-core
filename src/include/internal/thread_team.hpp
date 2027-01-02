@@ -216,13 +216,16 @@ bool placementHeld();
 // answer at once on a contended machine, and the call then waits.
 int loadWidth(int base);
 
-// Whether other processes keep half of the caller's cpus busy or more,
-// by the same look as loadWidth. False where the load cannot be read.
-bool othersHoldHalf();
-
-// Whether no other process keeps one of the caller's cpus busy, by that look.
-// True where the load cannot be read.
-bool othersIdle();
+// For the caller of a run on its team: how many seconds it took without the waits
+// that were far longer than the caller's own work, and how many those took. In such a
+// wait two of the threads were on one cpu, beside another process or by themselves:
+// one spins at a barrier until its time slice ends, 3 to 4 ms, and the other, for
+// which it waits, has no cpu meanwhile. stalled() is true for a quarter of a second
+// once these waits have added more than a half to the time of the runs lately. It is
+// true twice as long, up to 8 s, when that happens again within such a time. With
+// SEAMS_FAIR_WIDTH=0 it stays false.
+void noteRun(double worked, double lost);
+bool stalled();
 
 // Keeps a call on the calling thread while `small` holds: the OpenMP width
 // is one until the scope ends, so no PinSession, FairWidth or region inside
