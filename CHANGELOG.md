@@ -10,6 +10,980 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.21.0] - 2027-01-01
+
+### Added
+
+- The Meson suite `python` holds the tests outside the documentation checks that
+  fail without `pydseams` or OVITO. `meson test --no-suite docs --no-suite python`
+  runs without either package.
+- The README and architecture guide link to the engine's dependencies
+  on SciMap and describe how they contribute to a bond order.
+- The operation benchmarks include brine pockets on straight and sheared
+  cells, a front velocity, its bootstrap interval and a lagged ring signal.
+- The operations benchmark measures atom labeling and the full
+  nucleation census on straight and sheared ice cells.
+- The test suite refuses a source revision written into `nix/package.nix`. The
+  wraps and `docs/binding_pins.json` name every one of them.
+- `SEAMS_SOAP` selects the route of the built-in SOAP spectra.
+  `component` is the default, and `angle` is the route of earlier releases.
+  The two agree to rounding.
+  `seams_soap_spectrum_route` and the `route` field of `SoapOptions` select it for
+  one call.
+- `bench/voronoi_cellhash.py` times `seams_voronoi_find` on one thread.
+  It hashes each cell and adds the site volumes in order.
+  A later round must repeat that volume hash.
+- `bench/voronoi_h2h.py` times `seams_voronoi_find` and
+  `voronoiFacetWeights`.
+  It compares a base build, freud and the Open Visualization Tool (OVITO).
+  Every arm runs in its own process on one pinned core with one thread.
+  The arm order reverses every other round, and the raw logs stay.
+  The Snakemake rules `voronoi_h2h`, `voronoi_asv`, `voronoi_summary` and
+  `voronoi_campaign` run it on eight systems and cross-check it with asv.
+  `input/fetch.py` fetches the figshare trajectories by name.
+- `seams soap` prints the mean SOAP power spectrum of a frame.
+  `--soap-n`, `--soap-l`, `--soap-sigma` and `--cutoff` set its size, and
+  `--soap-route` takes `component` or `angle`.
+- `seams.hpp` adds `System::soap`, which takes `SoapOptions` (`n_max`,
+  `l_max`, `cutoff`, `sigma`, and `jacobian`) and returns the SOAP power
+  spectrum of every atom as a `Soap` with `width` (entries per atom),
+  `values` (one row per atom), and `jacobian`. With `jacobian = true`,
+  the result also holds the derivatives with respect to the coordinates.
+  Only a call with `jacobian = true` throws `seams::Error` in an engine
+  built without rgdesc. A call without the Jacobian works in every build.
+- `seams_voronoi_find_radical` in the C API and `seams::System::radical_voronoi`
+  in C++ build periodic radical (power) Voronoi cells from one finite,
+  nonnegative radius per site in angstroms. Both return the same `seams_voronoi`
+  handle and `seams_voronoi_view` arrays as ordinary cells, with zero volume and
+  no faces for a site covered by a larger neighbour. Cell volumes, surface areas,
+  and face areas agree with Voro++ within 1e-10 cubic or square angstroms.
+
+### Changed
+
+- A Voronoi reset leaves the polygon cube unloaded.
+  The edge clipper owns that cell until the polygon mesh takes it.
+- A Voronoi retry on an orthorhombic box walks the new shell in place.
+  The C API sizes its Voronoi buffers once.
+  A closed round cell keeps its mesh for the next pass.
+  A Voronoi retry grid is built at the radius of that pass.
+  A retry row reuses the squared distance stored on the row.
+- A build with rgdesc (`-Dwith_rgdesc=enabled`, off by default) requires
+  rgdesc 0.4.5 or later, up from 0.1.0. The pixi environment `rgdesc` has the
+  Rust compiler and the Cap'n Proto compiler that a build of rgdesc from its
+  wrap needs.
+- A round seed hull skips the Voronoi box test.
+  The cap starts from the first outside vertex.
+  One pack drops those vertices and refreshes the hull.
+  The serial benchmark also times water of 9000 atoms and the monolayer.
+- A short plane list is ordered by insertion.
+- A vacuum copy is tested against the kept-cell hull inside the bin scan.
+  The retry shell again skips a bin whose box misses that hull.
+- A vacuum image past the closed cell stays unbuilt.
+  A fallback cell replays every plane after a vacuum image is added.
+- A vacuum slab clips nearer images before the rest of the gap.
+- An exported Voronoi face copies only its live vertices.
+- An installed readcon-core has to be 0.19.0 or newer. That version names the
+  frame and the line at which a CON file breaks.
+- An orthorhombic shell visits bins the search ball can touch.
+- Bond harmonics, displacements, switching functions and ring areas run on the
+  lanes of rgsafemath and give the same bits with SSE2, AVX2 and AVX-512.
+  CHILL, CHILL+, Steinhardt parameters, minimum images and four-nearest lists run
+  faster.
+  The harmonics of degree 12 are within 5 units of 2^-52 of the exact value.
+  They were off by up to 850 for bonds near the z direction.
+- Bond order and the direct CHILL classifier share the same batched periodic
+  displacements for atom-ID rows. The four-site rule keeps only the nearest
+  four sites in order and breaks distance ties by cloud index.
+- Brine pockets and open channels share the cluster search with
+  nucleus analysis. An ion looks up its pocket from the nearest
+  water. Tied reservoirs still favour the first listed water.
+- CHILL and both forms of CHILL+ label a cutoff list with one kernel. It
+  sorts, sums and correlates the shells of several molecules side by side
+  on the lanes of rgsafemath, and takes 0.25 to 0.7 of the time on one
+  thread. Every label and every bond keeps its bits.
+- Crystal fits and SOAP reuse one buffer for the sites, displacements
+  and squared distances of a neighbour list. Shorter rows reuse the
+  space reserved for the longest row.
+  Steinhardt order and smooth collective variables wrap both endpoints
+  of an edge in a tilted cell with the same rounding as a single pair.
+- Crystal matching skips rows with too few neighbours for any requested
+  shell. If all rows are short, it returns `other` for each atom without
+  starting a parallel region.
+- Cutoff and lattice comparisons use the rgsafemath exact accumulator.
+  They inspect the sign before rounding, including when the difference
+  is smaller than the least positive double.
+- Dense searches of degree above 64 count rings before storing a list.
+  Above 60 million rings the search stops before that list.
+  A count past the `int` range stops the same way.
+  The 432-atom bcc frame at 2.75 A has 51332472 rings.
+  A signature of that frame still receives the list.
+- Dot products, lengths and minimum images of single pairs use the inline
+  rgsafemath kernels.
+  The angle between two quaternions uses the certified rgsafemath arctangent.
+  The installed C++ headers include the rgsafemath headers, and `seams-core.pc`
+  names their directory.
+- EdgeCell packs its vertex neighbour links into byte slots.
+  Each vertex shrinks from 32 bytes to 24 bytes.
+- Filled orthorhombic Voronoi retries clip bins from the inside out.
+  A long plane list is cut in distance bands.
+  Neighbor coordinates sit in bin order.
+- Filled orthorhombic cells walk the neighbour list on the first pass.
+- Gyration with unit weights skips the bond switches, including in
+  states that use only those values. A query for hexagon pairs still
+  counts them at the last frame.
+- Horn fits now use the same column products and residuals as the
+  standalone routines without allocating temporary matrices for the
+  covariance, quaternion or rotation. The centered coordinates of up
+  to 32 point pairs fit on the stack.
+- Ice classification keeps bonds relative to the central oxygen in both
+  passes. This avoids rounding the bonds at the scale of the box and
+  keeps nearest-neighbour sorting confined to the recovery pass.
+- Ice classification shares the ideal positions across threads and computes
+  each pair distance once per arm. Wide sheared cells can identify an
+  image by atom index when the shortest face separation exceeds three
+  bond cutoffs.
+- Ice shell and template matches fit their rotations with rgsafemath instead of
+  Eigen and run faster.
+  Layer cubicity, density and pore profiles, water orientations, dipoles,
+  reorientation, partial RDFs and the ring and gyration collective variables also
+  run faster.
+- Joined Voronoi columns are appended and are not zeroed first.
+- Mean and slope bootstraps share a sampler that computes the divisor
+  once per interval. Each seed selects the same observations in the same
+  order, including repeated values and draws with no spread in time.
+- Meson checks that an installed rgsafemath supplies exact products,
+  the sigmoid and the assignment solver before accepting it.
+- Nearest unlike atoms, shell separations, ion environments and host and guest
+  counts take their distances in rows and run faster.
+  Hydrogen bonds, water selections and template matches build the periodic cell
+  once per call.
+  Cell angles use certified cosines, so a right angle gives exactly zero.
+- Neighbour lists, bond orders, CHILL, CHILL+ and primitive rings of a
+  small frame run on the calling thread instead of starting a multi-thread
+  team. The configured thread width stays unchanged for later calls, and
+  every result matches a multi-thread run. The page on signature-search
+  thread controls lists the size for each kernel.
+- Neighbour searches size their linkcell cells from the cost of a visited cell and
+  of a checked atom, and run faster in sparse frames.
+- Nucleus and front analyses reuse the CHILL+ cutoff rows for q6 when
+  the species filter selects every atom. Mixed frames keep a separate
+  list for the selected species.
+- Nucleus counts and atom labels share one cluster search. The labels
+  reuse the members of the largest extended CHILL+ cluster without
+  walking the graph a second time.
+- OrthoGrid skips slices and rows of bins outside the kept-cell hull.
+- Partial RDFs, local densities and the Willard-Chandler density field take rows
+  of distances and run faster.
+  The RDF histogram of cell pairs measures its pairs in blocks and takes about two
+  thirds of the time.
+- Point fits use the rgsafemath frame solver for the largest eigenpair
+  of Horn's matrix. They retain fractional centroids far from the origin
+  and rescale extreme coordinates before multiplying them.
+- Pore centres, profiles and wall angles use certified rgsafemath slices and run
+  faster.
+- Reproducible matrix products use the exact rgsafemath matrix kernel.
+  The Ozaki-II and reproducible paths share storage for padded rows.
+  Every mode clears the output and its bounds for an empty inner dimension.
+- Ring, ice and cage overlays reuse both centered point sets. An ice
+  overlay fits the inner tetrahedron once and checks all 24 orderings
+  against the complete shell.
+- Rings, coverage, monolayers and cutoff orders of a frame with one type
+  build their list without a subset, which takes less time.
+- Saved CHILL bonds, CHILL+ on rows by atom ID and the joint labels of
+  both CHILL+ rules take the same kernel as the labels of a list, and 0.25
+  to 0.7 of the time on one thread.
+- Single-distance rational switches broadcast one distance to the
+  same arithmetic that evaluates a full row of bonds.
+- Slope and mean intervals select the two ranks for each percentile
+  without sorting every draw. Each report keeps its seeded sequence.
+- Switches with denominator exponent `2n + 1` reuse the first `n` terms
+  when computing the second geometric sum and its derivative.
+- Tetrahedral order and the local structure index measure all partners of a
+  molecule at once and run faster.
+  F4 no longer computes an angle and takes about half the time.
+- The C API and the nucleation census share a compensated q6-bar mean
+  and select the median in the working row. The front analysis also
+  compensates the order parameter sums in each layer and nucleus.
+- The C API fills its Voronoi columns from one flat mesh.
+- The C API stores certified Voronoi faces in one column block per worker.
+- The C and frame interfaces share the cutoff search for q4 and q6
+  even when only one order needs a neighbour average. Local orders
+  can share the same bond vectors without storing harmonic rows.
+- The C order parameters, neighbour searches, partial RDF and graph
+  fingerprint read the frame in place for an explicit species or a single
+  positive species. An all-species request on a mixed frame still combines
+  the types on a private copy.
+- The C++ header `domain.hpp` no longer has `markInterior`. Nothing in the engine
+  called it, and it took the atoms of a rank for a box at right angles, which the
+  cells of a rank and the block of a tilted cell are not.
+- The Kabsch matcher uses the rgsafemath assignment and rotation routines.
+  It reuses the ideal coordinates and cost buffers and ends a trial once
+  the same pairing recurs. Nonfinite costs return no match.
+- The Meson and Nix builds use the same pinned sources and locked
+  crates for arithmetic, neighbour searches and minimum images.
+- The Nix package records the minimage archive hash for the new pin.
+- The Smooth Overlap of Atomic Positions (SOAP) angle route uses `rgsafemath::exp_certified` for radial weights so both SOAP routes produce identical bits across hosts.
+- The Voronoi campaign accepts `voronoi_systems`.
+  That value is a comma-separated subset of the eight systems.
+  The default remains every system.
+  An unknown name is an error.
+- The Voronoi edge clip tests four plane sides at a time on AVX2.
+- The `domains` and `cluster` commands and `seams_domains` count each
+  selected contact once. They share the cluster search with nucleus
+  analysis and avoid copying contacts into atom ID lists.
+- The averaged q6, the q6 bond score and the Voronoi order parameters no longer
+  compute angles and run faster.
+  SOAP spectra take the harmonics of several neighbours at a time from the
+  components of their bonds.
+  Voronoi cells take their products and lengths from rgsafemath, and radical cells
+  their roots.
+- The bonds of CHILL and CHILL+ go to the thread team from 8,192 atoms with the
+  `dot2` and `repro` products, from 2,048 with `ozaki-ii` and from 1,024 with
+  `ozaki-i`. FP64 keeps 16,384 atoms, and 8,192 with a sum other than `left`.
+- The dense ring count multiplies its matrices with the dense product of
+  rgsafemath and runs faster.
+  It no longer links a BLAS library.
+  The last bits of an inexact product depend on the processor, and the ring counts
+  do not.
+- The diamond classifier reuses each block of second-neighbour coordinates
+  for the radii and all twelve rows of pair distances.
+  The classifier counts bonds among four common neighbours from three rows
+  and reuses the radius check when selecting shells for a fit.
+- The double-diamond test drops a ring that meets the equator in a fourth atom before it combines the triplets.
+  A ring list that holds each ring several times no longer pairs the copies of the equator.
+- The edge cell computes the plane tolerance only near a side.
+  The orthorhombic retry grid waits for a retry on a filled box.
+- The edge clip keeps the farthest survivor and measures the box once.
+- The edge clip lists the slots a plane removed and packs those slots.
+- The edge clip skips a plane when the vertex box lies inside the loose band.
+  An orthorhombic neighbour row wraps eight images in one register.
+- The edge clipper remembers a closed Voronoi seeding box.
+  A later marginal plane skips the search for that box.
+- The ice classifier projects each bond once per angle test and uses
+  the same azimuthal cosine comparison for the template and both
+  passes over the shell.
+- The interface and ice template fits share one tetrahedron. Each fit
+  selects the best rotation or reflection and measures its residual directly.
+- The interface census and the Willard-Chandler surface reuse bond
+  geometry and harmonic rows across the published and OVITO CHILL+
+  rules. The census keeps the two intermediate labels for every site.
+- The linkcell wrap pins a commit after the v0.12.0 release. It locks
+  minimage 0.6.1 and rgsafemath-core 0.27.1, and ends the builds of its
+  tests before their time limit starts.
+  A search whose threads cannot start gives an error and the process goes on.
+  Neighbour lists of small frames and of long cutoffs take less time.
+  The k-nearest team reads the OpenMP runtime the process loaded first.
+  The local musl affinity patch is gone.
+  A retry grid whose rows do not fit in memory still falls back.
+  A cutoff search of a slanted cell uses the short vectors of that lattice.
+  Every shift is reported in the vectors the caller gave.
+  A replica list measures its bead spread with the Euclidean nearest image.
+  A flat lattice that still needs many images keeps the caller's refusal.
+  A long compressed row is put in order without comparing its columns.
+  A slab or a rod keeps its bins as wide as the cutoff allows.
+- The linkcell, minimage and rgsafemath pins take the newer batch distance and
+  wrap kernels.
+- The minimage wrap follows the commit that splits the symbol check by host.
+- The minimage wrap follows the commit that uses Apple nm on macOS.
+- The neighbour sources no longer carry a pair walker that no list used.
+  It compared rounded distances, unlike the cutoff test of every list.
+- The nucleus report and its self-test use rgsafemath 0.28.1.
+- The nucleus reports evaluate both CHILL+ rules together, sharing the
+  cutoff rows and harmonic values. Core and extended populations reuse
+  the same work arrays for both labels.
+- The optional rgdesc wrap uses 0.6.0. Its alignment routines check
+  the engine's rotations, residuals, scales and translations. Installed
+  rgdesc 0.4.5 and later still support SOAP.
+- The orthorhombic Voronoi bin walk tabulates x, y and z once per site.
+- The orthorhombic bin walk is a separate call.
+  A bulk clip stays fast.
+  A vacuum slice still skips bins outside the kept hull.
+- The packed Voronoi offset columns are appended without a zeroing pass.
+- The patched chemfiles is installed as `libseams-chemfiles.so.1`, on macOS as
+  `libseams-chemfiles.1.dylib`, because the functions that the engine calls in it
+  have changed. The Python package of an earlier release loads the copy it
+  brought, also where `LD_LIBRARY_PATH` names this engine.
+- The pinned linkcell walks the rows of short periodic cells faster.
+  The rows, their order, and the bits of every distance stay the same.
+- The pixi environment asks for lcov 2.5 or newer for the coverage task.
+- The prism and cage indexes store one byte per bond to record which
+  weights are zero. They use the same test as the hexagon pairs.
+- The pydseams installer reuses a subproject checkout already on disk.
+  Meson uses that checkout instead of fetching the wrap revision.
+- The readcon-core wrap follows the mimalloc 3 stats commit.
+- The readcon-core wrap follows the mimalloc 3.7.3 commit.
+- The readcon-core wrap follows the v0.27.4 release commit.
+- The readcon-core wrap revision is the tagged v0.27.4 commit.
+- The readcon-db wrap uses readcon-db v0.4.0.
+  Both minimage and readcon-db find Cargo's library under the target directory.
+  The downstream cargo-target patches for the upstream wraps are gone.
+- The retry shell stops at the vertex ball while a seeding face remains.
+- The retry shell tests the kept-cell hull four planes at a time.
+- The rgsafemath wrap uses release 0.28.1.
+  Its minimum images have the same bits with and without fused multiply-add, and its certified inverse sine and inverse cosine kernels stay within 0.501 units in the last place across the unit interval.
+  An installed rgsafemath that lacks the required interface is not used.
+  It finds the Cargo library under `CARGO_BUILD_TARGET`.
+  The local cargo-target patch is gone.
+  A compensated sum returns the finite result when only its running sum overflows.
+  Under `SEAMS_PRODUCT=repro`, the matrix engine guards against wrong sums on kernels that drop per-thread Advanced Matrix Extensions tile state across context switches.
+- The second plane-band scan computes the band again.
+- The shell matcher chooses the orientation and solves one rgsafemath
+  rotation per trial. RMSD and maximum distance retain the local displacement even
+  when the shell lies far from the origin. The ice classifier uses the same
+  solver and checks the tetrahedron with one Jacobi sweep.
+- The skin guarantee of `seams_cv_rebuild()` names three values.
+  `SEAMS_CV_PRISM_STACKS` counts prism stacks.
+  `SEAMS_CV_CAGE_LABEL` labels cages.
+  `SEAMS_CV_EQUATOR_COUNT` counts equatorial atoms.
+  Those three values match a fresh rebuild inside half the skin.
+  The cell and the atom types stay unchanged across that span.
+  The fixed candidates supply them.
+- The switching function and gyration tensor of the smooth collective variables
+  use certified rgsafemath kernels.
+- The worker reuses one Voronoi clipper across the sites it owns.
+  A list of 25 to 63 planes sorts its nearest 24 planes first.
+  Each cut already refreshes the cell hull.
+- Thirty-seven C++ functions whose status is always 0 are no longer
+  `[[nodiscard]]`, among them thirteen `sout::write` functions. A caller of the
+  installed headers gets no warning when it drops that status; a file that could
+  not be written is an exception.
+- Two threads can classify different frames with the published cutoff
+  CHILL+ at the same time. The second call no longer waits for the first
+  to release shared work arrays.
+- Under MPI the rings of a tilted cell are searched among the atoms of a rank and
+  their halo, as in an orthorhombic cell. Every rank built the neighbour list of
+  the whole frame for them.
+- Unwrapping, mean squared displacements, reorientation and dipole vectors run
+  faster and use rgsafemath sums and logarithms.
+- Vacuum copies are checked only against images of the same neighbour.
+  A retry bin whose box misses the kept-cell hull is not scanned.
+- Voronoi and radical cells clip on the lanes of rgsafemath and run faster.
+- Voronoi edge clips and orthorhombic retry shells use AVX-512 kernels.
+- When more than 256 triples of rings surround the equator of a double-diamond
+  cage on one parity, `ring::cageAffiliation` and `ring::findDDC` put triples
+  with the same atoms into one group, and one pair of triples decides for two
+  groups. With 24 further rings on each triplet of an equator and 8 atoms
+  beside it, every ring of every cage is found in 1.5 ms, where a test of every
+  pair takes 1170 ms (one thread of a Ryzen 9 9950X, least of five rounds).
+  With 7 atoms beside it no cage is possible, and the search ends after 1.2 ms
+  instead of 2.1 s. The cages and the flags are those of a test of every pair.
+  Such equators occur in dense or strongly disordered ring networks; for the
+  ice and water frames of the repository the time does not change (ratios 0.88
+  to 1.05).
+- `chill::chillPlusPublishedCutoff` and `chill::chillPlusSymbolicPrefilter`
+  return false for a box of four or five numbers, which describes neither an
+  orthorhombic nor a tilted cell. They searched such a frame in cells of their
+  own, with distances rounded unlike those of every list.
+- `seams_chill` and `seams_chill_plus` give every thread an even share of
+  the molecules. Of eight threads, two had all the work on a frame of 4096.
+  The C++ calls on a list place their threads, and use the calling thread
+  for up to 4096 molecules while another process keeps a core busy. Such a
+  call could wait 10 to 20 ms for that core.
+- seams-core asks for minimage 0.2.2 or newer.
+  minimage 0.2.2 prefixes its C entry points with minimage_.
+- seams-core asks for rgsafemath 0.20.6 or newer, up from 0.7.0.
+  Release 0.8.0 repairs compensated sums, Ozaki products and reproducible sums.
+
+### Deprecated
+
+- `seams_path_nframes` and `seams_last_error` of the language interface
+  (`libseams_lang`) are deprecated. Use `seams_lang_path_nframes` and
+  `seams_lang_last_error`. `libseams` exports the former names too, and its
+  `seams_path_nframes` takes other arguments. A file that includes both headers
+  defines `SEAMS_LANG_DISABLE_DEPRECATED` before `seams_lang.h`.
+- `with_highway` is accepted and has no effect, because the lanes of rgsafemath
+  took the place of the Highway kernels.
+
+### Fixed
+
+- A DCD file of CHARMM 26 or later, and any TRR, XTC, TNG or compressed XYZ file,
+  can hold a cell that is turned against the axes. Such a frame is turned upright
+  as a whole. Its atoms stayed where they were in an upright cell, which gave
+  wrong distances without an error.
+- A LAMMPS dump of `dump_modify triclinic/general yes`, with the header `ITEM: BOX
+  BOUNDS abc origin`, is turned into the frame that LAMMPS runs in. Its edges were
+  taken for bounds, which gave another cell without an error.
+- A LAMMPS dump read frame after frame passes over lines that stand between two
+  frames, such as the blank lines of a file joined from two runs. The read
+  stopped at the first of them and reported that the next frame does not exist.
+- A LAMMPS dump read without an atom type gives the atoms that its `element`
+  column names as oxygen, and without such a name type 2, else type 1. The C API,
+  the language interface and the command share this rule, and named oxygens of
+  several types are refused with a request for one type. The guess depended on
+  the atom IDs and on the cell: the same water came back whole or as its hydrogens
+  alone, and a dump of the bare types 1 and 8 as its type 1 or empty.
+- A bias on `seams.q6` in PLUMED gives the right virial in a periodic cell. The sum
+  of positions times forces left out every bond that crosses a face, so the pressure
+  that a barostat saw depended on the images in which the host keeps its atoms, and
+  the trace was not zero although q6 depends on angles alone. The virial now is the
+  change of q6 when the cell and the atoms are strained together.
+- A broken CON or XYZ frame read by its number reports "cannot read frame N of
+  PATH: REASON". A CON frame that did not parse counted as missing: the C API
+  said "frame has no atoms", and the Python, R and Julia packages returned an
+  empty frame. An XYZ frame behind the first one that chemfiles refused was
+  reported as past the last frame.
+- A build without OpenMP links the fuzzers and the C thread-scaling test without it too. With clang and no `libomp`, `ninja` stopped at the fuzzers.
+- A chemfiles trajectory stays open between the reads of its frames. 2000 reads
+  by number of a 28 MB XYZ file read 56 MB. Each of them opened the file anew
+  and looked for all of its frames, 56 GB in all.
+- A column of names in a LAMMPS dump, such as `element`, no longer moves the
+  columns behind it. An atom took the numbers of the wrong columns, without an
+  error, or was left out. An atom line without a number in a column that the
+  reader uses is named on standard error, and a frame whose header names no
+  `type` or no coordinate column is refused by the name of that column.
+- A compiler from the Nix store does not link the libFuzzer runtime of the host.
+  On Debian and Ubuntu with LLVM 18, 19 or 20 that link stopped the build in
+  `nix develop`.
+- A compressed LAMMPS dump (`run.lammpstrj.gz`) with a tilted cell is refused with
+  a request to decompress it. It was read with the bounding box of the cell for
+  its edges.
+- A cutoff `q_l` call whose neighbour list throws leaves the OpenMP width of the calling thread as it was.
+- A frame of a LAMMPS dump read by its number takes the bytes of that frame
+  alone. 2000 reads of a 36 MB dump read 0.21 GB; each went through the whole
+  file, 145 GB in all. A dump moved over another one of the same size and time
+  is read anew. The places of the frames in the old file were used for it.
+- A frame of a LAMMPS dump that lacks an atom line is refused also when `ITEM:
+  TIME` or `ITEM: UNITS` follows it, which `dump_modify time yes` and `units yes`
+  write in front of a frame. The value behind the item counted as an atom line,
+  and the frame came back with fewer atoms than its header says.
+- A frame range over a GRO, CON or other chemfiles file that meets a broken
+  frame prints the frames before it, writes "cannot read frame N of PATH:
+  REASON" and exits with status 2. The range ended there as at the end of the
+  file. An error of the caller, such as a per-atom file that `seams ions` cannot
+  write, was lost in the same way.
+- A k-nearest `nneigh::SkinNeighborList` ranks the partners of an atom by the
+  stored coordinates where rounding would rank them, for an atom far outside the
+  cell and along a very long edge. In a tilted cell an atom about 2^60 edges out
+  threw `gen::mic::RangeError`. At right angles its distances were those of the
+  rounded difference, 4 for a partner that is 2 away in an edge of 10.
+- A neighbour plane that covers a seeding face takes that face.
+  The cell then closes without another search for that face.
+- A parent process and its forked children read the same LAMMPS dump side by
+  side, also under Python `multiprocessing` with the `fork` start method. Each
+  read names its position in the file. The processes shared one position and
+  moved it for each other: a read failed with "frame has no atoms", or returned
+  the atoms or the cell of another frame without an error.
+- A partial refresh of saved CHILL bond order replaces every selected row,
+  including sites that lose all neighbours. Shorter rows no longer retain
+  indices or harmonics from the previous shell.
+- A placed team reads the process list for about two percent of its time, not after every call over 8 ms.
+- A region without a molecule gives selection files that hold their comment lines
+  alone. `writeMoleculeIDsInSlice` and `writeMoleculeIDsExpressionSelectOVITO`
+  read past the end of the empty list of molecules.
+- A tilted cell keeps the edges and the origin it was given by. `seams_system_box`
+  returns the values that were passed in, and every neighbour list decides a pair
+  at the cutoff with them. The cell was held only as the bound spans of a LAMMPS
+  dump, which gave an edge back up to a rounding longer or shorter: 12 with a tilt
+  of 4.9 became 11.999999999999998. `molSys::PointCloud` has a new last member
+  `boxEdges` for them, and `nneigh::setBoxFromLammpsEdges`,
+  `nneigh::setBoxFromLengthsAngles` and `nneigh::dumpBoundsToH` take the cloud.
+  The cell of a LAMMPS dump is still the one that its bounds define.
+- A tilted cell with edges below about 1e-80 lists every pair inside the cutoff.
+  The separations of its faces came from the areas of the faces, which a double
+  holds as zero there, so the lists took atoms of a neighbouring image for far
+  ones. `gen::faceSeparations` takes them from ratios of lengths.
+- A vacuum image copies its base offset before the plane buffer grows.
+  A perturbed allocator then leaves the pinned nanotube volume in place.
+- A vacuum slab includes the periodic images of every site across the gap.
+- An undecided nearest image keeps the distance of the candidate minimage found.
+- CHILL and CHILL+ bonds of a frame without a cell use plain differences. An axis
+  that has an edge still repeats, unless the box is tilted. Every bond of such a
+  frame had a correlation of one.
+- Cartesian cubic shells fit with zero RMSD at any common scale.
+  The crystal matcher can recover a pairing when a single bond crosses
+  the angular cutoff and still measures the distortion on the input sites.
+- Compensated order parameters, shell centres and bootstrap means retain
+  the low part of the sum through division. On samples that share an exact
+  integer scale the bootstrap ranks the draws before computing their means.
+- Compensated real and complex dots recover finite answers when large
+  products cancel or several products below the subnormal spacing add
+  up to a representable value. Compensated matrix products recover
+  those entries even when the caller requests no error bounds.
+- Copies of a program that share a cpu mask read the load of other processes on
+  their own part of it. They took each other for that load and halved their
+  teams once more.
+- Copy discovery and plan ranking read this process pid from /proc/self.
+  A child pid namespace with a parent /proc keeps its own mask.
+- Coverage builds keep branch records on three else-if lines.
+- Coverage builds leave forced inlining off so branch records stay complete.
+- Coverage filters stay on seams sources and out of the zlib-ng probe.
+- Crystal templates keep their labels under rotations and permutations
+  of the neighbour list. Crystal shells and hydrate cages share a search
+  for a pairing that preserves every bond.
+- Cutoff Steinhardt orders and the combined q4, q6 and CHILL+ calculation
+  use the original Cartesian bonds. A displacement can cross several
+  periodic cells even when the frame lies far from the box origin.
+- Every analysis of the `seams` command names a frame without a periodic cell on
+  standard error. No atom of such a frame has a neighbour, so its counts are zero.
+  A second line tells when the box of an XYZ file is the extent of its atoms.
+- Every frame of a range goes by the `--water-types` that were given when `--mol`
+  is set too. The frames after the first one chose their oxygens from the
+  molecules alone, or were refused where a molecule has several sites that stand
+  once, as with a charge site. With `--jobs` several threads changed the list.
+- Every neighbour list by atom ID gives the same answer for a frame that has an ID
+  on two atoms. The ID belongs to the atom that `idIndexMap` names, the last one
+  read with it, and the other atom has an empty row and is in no other row. A list
+  built on a window of the box, and the k-nearest lists, gave rows to both.
+- For a rational switch with m = 2n, the derivative retains small slopes
+  near the inner radius. The scalar and batched calls share one formula
+  and keep both parts of the power through its final multiplication.
+- For a rational switch with m = 2n, the near side carries the error of
+  the power through division. This keeps the stored six-ring count on a
+  body-centred cubic lattice in agreement with both ring joins.
+- Front velocities and their uncertainty retain the fractional part
+  of the mean time on long trajectories. Ring and ice correlations
+  remain defined for small signals whose squared norms multiply to
+  zero. The fits reuse storage across draws and lags.
+- Front velocities, their bootstrap intervals and the lag between ring
+  and ice fractions retain their scale when squared observations would
+  overflow or underflow.
+- Front velocity fits keep a finite standard error when a change of
+  time and position units makes its square overflow or round to zero.
+- Gyration retains a fractional centroid after a large translation.
+  The radius needs only the diagonal of the tensor, and the ellipsoid
+  volume uses the principal radii from the rgsafemath eigensolver.
+  All gyration clauses in one state evaluation share the unwrapped frame.
+- Gyration retains small contributions to the tensor from atoms near
+  the centroid. State clauses reuse the periodic bond displacements,
+  ring weights and moments of the same selection.
+- Ice labels are the same with and without AVX2 where the length of a bond meets
+  a limit of the ice check to the last bit.
+- In a build with rgdesc (`-Dwith_rgdesc=enabled`, off by default),
+  `seams_soap_spectrum` gives each atom type in the frame its own radial
+  channels in ascending order of the types, and a length query
+  (`values == NULL`) does no descriptor setup. In releases 2.17.0 to 2.20.4
+  atoms with a type of zero or below shared the channels of type 1.
+- In a tilted cell the halo of a rank holds every atom within the cutoff. Beside
+  an edge where two faces of the cell meet at an obtuse angle it lacked some, so
+  CHILL+ labels and bond orders under MPI could miss a neighbour there.
+- In the OVITO form of CHILL+, a neighbour without a row of its own in the
+  list has no correlation. Its harmonics could come from an earlier frame.
+- Large switch powers keep the remainder of the distance ratio. The
+  engine skips the taper on rows below its onset and omits the slope
+  when only values are requested.
+- Meson setup against an installed linkcell found by pkg-config checks for
+  `linkcell-gpu` and links `linkcell_gpu` for CUDA batches
+  (`gpu::analyzeResident`) only when that pkg-config file is present.
+  Before, when an installed linkcell was built without gpulite and lacked
+  `linkcell_gpu`, a default setup (`with_gpulite=auto`) failed in the
+  compiler with `linkcell_gpu.hpp: No such file or directory`. Without
+  `linkcell-gpu`, a default build omits the CUDA batches and
+  `gpu::analyzeResident` reports that they are not built, while
+  `-Dwith_gpulite=enabled` stops setup and names `linkcell-gpu`. The
+  bundled linkcell, used when none is installed, was not affected.
+- On a busy machine a library call chooses the width of its team before it pins
+  the workers. It pinned a full team, narrowed it, and started the missing
+  workers again on the cpu of the calling thread when the call returned.
+- Ozaki-II dot products recover small remainders after cancellation.
+  Hermitian products share the real dot kernels. Bond correlations
+  retain their value and error bound when the product of the squared
+  lengths would overflow or underflow.
+- Published CHILL+ on the cutoff shell uses the original Cartesian bonds
+  in the command line and the language bindings, as in the C API. A bond
+  can cross several periodic cells, and its correlations keep their low
+  bits in a frame far from the box origin.
+- Pull-request checks run on a stacked base branch.
+- Rational switches with arbitrary exponents retain small slopes near
+  the inner radius. The engine builds their geometric sums in a number
+  of steps logarithmic in the exponents.
+- Shell and interface fits use the determinant sign to choose the
+  orientation before solving for the rotation. Exact triple products
+  distinguish nearly planar shells from ties.
+- Sixty-four distance bands keep the reference plane order.
+  Cell volume is the pyramid sum of face area and neighbour distance.
+- Soft thresholds retain small probabilities and gradients when the
+  opposite probability rounds to one. Composed states keep this precision
+  when taking a complement or applying another threshold near one.
+  Value-only calls omit the gradient buffers.
+- The 17-site ice fit measures displacements after applying the fitted
+  scale and rotation. Small departures from an ideal shell survive even
+  when the squared correlation rounds to one.
+- The AVX2 edge clip uses separate products for plane sides.
+- The AVX2 shell distance uses separate products.
+- The C++ reference uses the same traffic dashboard, usage figures,
+  citation links and reading switch as the manual.
+- The Linux release build uses the subproject sources in the source archive.
+  Cargo works offline from the vendored crates in that archive.
+- The Nix build keeps a wrapped uv script shebang.
+- The Nix build patches the shebangs of the wrapped dependency scripts.
+- The Nix cargo vendor hashes match the batch geometry pins.
+- The Nix cargo vendor hashes match the pinned commits of linkcell, minimage and
+  rgsafemath.
+- The Nix vendor hashes match the pinned minimage and linkcell locks.
+- The OpenMP target (`SEAMS_OFFLOAD=1`) and CUDA batch (`gpu_batch.hpp`)
+  double-diamond cage searches return the same cages as the host: each of
+  the six peripheral rings must share exactly three molecules with the
+  equatorial ring, and the seven rings must hold 14 distinct molecules.
+  Both device searches lacked those two conditions in releases 2.12.0 to
+  2.20.4, so on a disordered network they could report a double-diamond
+  cage that the host does not. For ideal ice, host and device gave the
+  same cages.
+- The PLUMED action `SEAMS` ends the run when its `DUMP` file does not take a
+  frame, and `gmx-seams` does the same for `-dump`. Both name the file and the
+  reason. On a full disk the frames were lost without a word.
+- The PLUMED action `SEAMS` takes a cell of any orientation. It dropped what a cell
+  vector has above the diagonal, so a crystal turned by 30 degrees about z was
+  scored in a cell that does not hold it, without a word. Cell and atoms are now
+  turned together until a points along x and b lies in the xy plane, and the
+  derivatives of `seams.q6` are turned back.
+- The Python reference, source archive and Nix package use PydSEAMSlib 2.20.4.
+- The Voronoi asv benchmark reads `seams_voronoi_find` from the driver.
+  The driver frees the result before it reports the sample.
+  A build from the European Environment for Scientific Software
+  Installations no longer loads inside pixi Python.
+- The Voronoi asv configuration names `HEAD`.
+  asv 0.6.5 resolves each configured branch before it records a commit.
+  A fresh checkout with no `main` branch now runs.
+  The default pixi environment installs asv 0.6.5 for that rule.
+  The Voronoi base arm defaults to main 4e0691d9.
+- The Voronoi head-to-head opens the Open Visualization Tool (OVITO)
+  libraries by absolute path before Qt loads.
+  OVITO 3.18 includes those libraries and skips a bundled copy when the
+  host file exists.
+  The European Environment for Scientific Software Installations
+  interpreter does not search that host directory.
+  The loader opens the bundled copies, then the libraries the bundle does
+  not carry.
+  The bench driver and the asv benchmark share this loader.
+  The seams arms keep `LD_LIBRARY_PATH` unset.
+- The Voronoi source builds when OpenMP is off.
+- The Voronoi sources and the Voronoi bench driver compile with Clang.
+- The Yggdrasil source archive note names the pinned upstream releases.
+- The `seams_operations` benchmark builds with Clang 21 and older releases when
+  warnings are errors.
+- The bulk unit matching refuses a template file without its cage: "no hexagonal
+  cage in FILE" or "no double-diamond cage in FILE". It read past an empty list
+  before. A cage whose basal rings have no common order keeps the RMSD -1, the
+  sign for a cage without a match, and no longer gets a number.
+- The cage search on a dense graph skips the pairs that could only close a ring
+  shorter than six. Cages use six-membered rings, so it rejected each of them.
+  On one thread the 432-atom bcc frame takes 0.04 s instead of 2.0 s at 3.5 A,
+  and 0.8 s instead of 1.1 s at 2.75 A.
+- The campaign check lists reachable objects in a partial clone.
+  That listing does not fetch the missing objects.
+- The campaign record check reads reachable objects without fetching them.
+- The changelog links its fragment folder on GitHub, so the link names a page.
+- The check of the brine video compares its frames on macOS too. The three frames
+  have other counts there because OpenMM, built with another compiler, draws the
+  random numbers of its thermostat in another order. A frame made on macOS gets
+  the same counts on Linux.
+- The command and the C API read an XYZ file by the columns that `Properties=`
+  names in its comment line, with the cell of `Lattice=` and the corner of
+  `Origin=`. A number between the name and the place shifted the coordinates
+  without an error, and the C API took a turned lattice for an upright one. A list
+  without a place and a turned lattice are now refused.
+- The conda recipe test now expects rgsafemath 0.28.1.
+  That matches the version vendored in the release archive.
+- The critical-size estimate retains the fractional mean when computing the
+  sample spread. Changing the units of a cluster size no longer causes its
+  squared differences to underflow or overflow. Layer and nucleus means
+  keep both parts of the compensated sum through division.
+- The crystal matcher reads compressed neighbour lists by cloud index.
+  It can fit a shell without an atom ID map and avoids a second copy of
+  the graph.
+- The cutoff image helper is a file-level function.
+- The docs C family examples build against an installed libseams.
+  That build works when conda pkg-config sees the prefix on `CPATH`.
+  The installed check names the staged prefix and sets no sysroot.
+  The compile line then keeps its include directory.
+- The external linkcell check and the binding-sources build download the pinned minimage source.
+- The first look counts other runnable threads on the team cpus.
+  A mask that spans the machine reads the machine-wide count.
+  The same machine-wide count is used when /proc cannot be listed.
+- The fitted front velocity stays zero when fluctuations cancel, even
+  when the mean front position falls between two representable values.
+- The frames of a CON file are counted by the line counts in their headers. A
+  frame with an atom that does not parse counts, a cut-off last frame is left
+  out, and an unreadable header with text behind it is an error. The count
+  stopped at the first broken frame without a word, and was 0 for an unreadable
+  file in the Python, R and Julia packages.
+- The full-suite job fails on a test over its time limit, an unexpected pass and a crash of Meson.
+- The fuzz tests pass with Clang 23. They ran in libFuzzer's experimental fork
+  mode, whose parent process crashed there. One process now runs every input,
+  and an input that hangs or needs more than 4 GB fails the test instead of
+  being skipped.
+- The ice labels find every bond in a cell with a short edge. A search cell along
+  that edge was narrower than a bond, and a perfect cubic crystal with an edge of
+  11.2 Angstrom kept 160 of its 480 labels. A lattice with entries above the
+  diagonal and a crystal one cell thick keep their labels as well.
+- The ice labels, brine fronts and pockets, the layers of a front, the q6 score
+  and the interface study measure a tilted cell along its edges and between its
+  faces. They took the bounds instead, and a perfect crystal of 512 waters kept as
+  few as 182 of its labels.
+- The interface and brine summaries keep the low part of the running sum
+  through division. The brine summary stores the last liquid concentration
+  and the running partition coefficient in constant space.
+- The interface census uses both neighbour shells to estimate the BCC
+  lattice spacing and checks the full bond chain in each signature.
+  The census and ice classifier share the test for close-packed bonds.
+- The interface study counts a sheet of confined ice once when the lower face of
+  the cell cuts it. It counted twice, so a monolayer was labelled a bilayer.
+- The linkcell pin reads a hashed OpenMP runtime first on the loader list.
+- The linkcell wrap pins the probe that uses the platform library name.
+  The OpenMP runtime lookup copies each symbol without a pointer cast.
+- The linkcell wrap pins the rustfmt fix in the host test.
+- The linkcell wrap pins the stub build that passes `--target-dir` later.
+- The load scan reads one status line for a process with one thread.
+- The lone-team load guard counts other runnable threads.
+  Only the allowed cpus enter that count.
+  A mask that spans the machine keeps the machine-wide thread count.
+- The minimage 0.6.1 wrap uses the same rgsafemath-core as linkcell.
+  The cargo linker check finds the Meson build files of a nested minimage.
+- The minimage CMake build copies Cargo outputs from the target folder.
+- The neighbour distances use the prefixed entry points of minimage.
+- The neighbour lists by atom ID and by index hold the pairs of a cell that
+  linkcell refuses: one with an edge too long for its mesh, one so thin that the
+  cutoff reaches more than 2^24 images, and one whose volume leaves the range that
+  it takes. They threw `linkcell::Error`, a cube of edge 1 from a cutoff of 127 on.
+  `nneigh::orthoFullCsr` lists those pairs. A cutoff past half the diagonal of the
+  edges takes every pair without a search.
+- The neighbour-list cut zeros a marginal side before the edge splits.
+  Only a long hull may reject a plane before that side test.
+- The neighbour-list first pass keeps the filled-box Voronoi cell hashes.
+- The offline source tarball image installs make for the zlib-ng build.
+- The operation benchmarks pass atom IDs to the bond order and template
+  analyses. An iron frame exercises crystal matching on complete shells.
+- The page on the Nix flake says why `nix build` stops on an Intel Mac.
+- The periodic kernels share a coordinate bound that detects a nonfinite
+  axis without summing the coordinates. A finite frame can use the certified
+  wrap even when adding its axes would overflow.
+- The pin_host check allows the placement that libomp sets itself.
+- The pinned minimage records the candidate of an undecided golden row.
+- The pinned upstream releases include the nearest image of a slanted cell, the
+  isotope type blocks of readcon-core, and the fixes for NaN and infinity.
+  The pinned linkcell walks an open cell in groups of atoms.
+- The placement check asks for a pinned lone team on a quiet machine.
+- The places of the frames in a CON file are looked up once when many of them
+  are read by number. A pass over 2000 frames of 512 atoms takes 0.08 ms a frame
+  in place of 2.3 ms, because each read walked past all frames before its own.
+- The public collective-variable test uses the same 120 second limit.
+- The rational switch keeps both terms of the slope across a short taper.
+  It also retains the distance ratio for large exponents at subnormal lengths.
+- The rational switch retains normal derivatives at small length scales
+  even when a power in the derivative rounds to zero.
+- The readcon-db, rgdesc and vesin wraps name commits instead of tags.
+  They pin the v0.4.0, v0.1.0 and v0.5.7 release commits.
+  Every git wrap now names a commit.
+- The readers of a LAMMPS dump, a bond file and an XYZ file say on standard error
+  that the file or the frame does not exist. The line stood on standard output,
+  before the JSON of `seams --format json read` and among the rows of
+  `brine_front`.
+- The reduction of a tilted cell ends for every cell. With two edges many orders of
+  magnitude longer than the third, and tilts as long as those edges, it took one
+  multiple of the short vector off at a time, practically without an end. It names
+  every lattice vector by its integer coordinates in the cell and takes the sign of
+  a scalar product without rounding, and so do the last steps of a minimum image
+  that rounding leaves open. The minimum image of a wrapped vector is longer than
+  the nearest one by less than 2^-45 of that vector, whatever the cell. Only the
+  cells of the tests stood behind that.
+- The release tests and `meson dist` start no automatic maintenance of git in
+  their temporary repositories. A repack in the background could write into
+  `.git` while the directory was being removed, and the removal then failed.
+- The release, offline tarball and Linux release builds use Rust 1.91.1, the rust-version of the linkcell and minimage pins.
+- The retry-row visitor is a file-level functor.
+- The rgsafemath pin requires CMake 3.22 and accepts Windows target paths.
+- The rgsafemath pin stages the CMake Cargo library at a fixed path.
+- The rgsafemath pin treats a backslash in a target path only on Windows.
+- The rgsafemath source includes the 0.13.0 CMake and social-card fix.
+- The solo placement check runs on a quiet narrower mask.
+  Load outside that mask no longer fails the solo check.
+- The spatial cut and the ring rows of a frame are not reused for a frame that
+  differs from it only in the signs of an even number of coordinates.
+- The test suite and the documentation runners remove the temporary directories they make.
+- The test suite passes in a build with `-Dwith_chemfiles=disabled` and
+  `-Dwith_plumed=disabled`. The two tests that fail when `plumed` is installed
+  without the plugin belong to builds that allow PLUMED, and the test of the page
+  examples leaves out those on files that only chemfiles reads and names them.
+- The tests that compare with OVITO start Python with the library folder of the
+  host only if Python starts that way. A Python with its own C library, such as
+  the one in `nix develop`, stopped there on Debian and Ubuntu. These tests now
+  skip when it has no OVITO.
+- The two CHILL+ rules in nucleus and layer analyses read the cutoff
+  graph directly. Both work when the input cloud has no atom ID map.
+  Per-atom output no longer copies the frame for the second rule.
+- The vendored chemfiles builds with Homebrew's clang while Xcode is selected: it takes SQLite3 from the SDK that the compiler uses, not from the one that `xcrun` names.
+- The vertices of a face from `seams_voronoi_find` and `chill::voronoiCells` go
+  round the face outwards, as both headers say. The faces of most cells had them
+  in the other order. Areas, volumes, neighbours and shifts stay the same.
+- Threads filling neighbour rows read the same cutoff list. Collective
+  variables use the periodic search for the selected atoms.
+  A cell whose volume is too small for linkcell can use the same
+  cutoff test as an ordinary neighbour list. A mesh that is too fine
+  still leaves the topology intact and returns a range error.
+- Tilted cells preserve short bonds far from the origin by subtracting
+  the lattice translation from the Cartesian displacement. Single pairs
+  and batches use the same rounding.
+- Trajectories in a tilted cell take the minimum image from the lattice
+  reduction. It came from a search over every lattice shift, which does not end
+  for a tilt of many edges, and which took a fractional image for the nearest one
+  in a cell with edges below about 1e-80. A step without an image in binary64 is
+  `SEAMS_ERR_RANGE` in a tilted cell, and the frame before it stays the last one
+  of an MSD accumulator. A step shorter than half the narrowest face separation is
+  added as it is, without rounding.
+- Under MPI, CHILL+, the bond order and the rings of a frame use the halo, the
+  cell and the atom IDs of that frame. A frame with as many atoms as the one
+  before it kept those of the earlier frame, and got wrong labels where atoms
+  had moved.
+- Unwrapped orthorhombic coordinates use the general Voronoi wrapping.
+  A coordinate-clipper fallback replays every plane on a later clip.
+- Voronoi faces on unwrapped orthorhombic coordinates keep lattice shifts beyond one box.
+- With `OMP_PROC_BIND` or `OMP_PLACES` set, the calling thread stays on its own
+  place during a call. It could run on the cpu of one of its bound workers, and
+  the two then waited for each other at every barrier.
+- With `m = 0`, the switch and workspace constructors check `n` before
+  doubling it. Even the most negative integer returns `SEAMS_ERR_RANGE` safely.
+- Without a positive bin width `seams_frame_rdf2d` takes the 0.05 that
+  `seams_frame_rdf2d_nbin` counts its bins with. It returned zero distances and
+  values that are no numbers, with the code of a success.
+- Writers of result files throw `std::runtime_error` with the path and the reason
+  when a directory cannot be made, a file cannot be opened, or a part of it could
+  not be written. They reported success in all three cases. `seams_frame_rdf2d`,
+  `seams_frame_prisms` and `seams_frame_monolayer` return 1 with that text.
+- `brine_front` reads its dump again. It dropped the frame that the reader hands
+  back, so since 2.14.0 it printed a summary of no frames and exited 1. A C++
+  caller that drops the result of `sinp::readLammpsTrj`, `readLammpsTrjO` or
+  `readLammpsTrjreduced` now gets a compiler warning, because the cloud it passed
+  in holds no atoms after the call.
+- `brine_front`, `nucleation-pathway` and `science-front` name a dump that they
+  cannot read or that holds no frame to read, and exit with 1 before they write a
+  table or a summary. `nucleation-pathway` wrote a table without rows and exited
+  with 0. `brine_front` names a frame without atoms in the middle of a dump. It
+  ended there as if the dump did. A command line of the other two without a dump
+  exits with 2. It exited with 0 when any other argument was there.
+- `chill::chillPlusPublishedCutoff` labels an orthorhombic frame with more than
+  2^31 - 1 pairs from the pairs that a list would hold. It compared rounded
+  distances there, which could take in a molecule exactly at the cutoff, it
+  counted a neighbour several times in a box less than three cutoffs wide, and
+  a molecule with a coordinate that is not finite stood at the box origin.
+- `compute dseams` compiled into LAMMPS with `extras/lammps/build_compute.sh`
+  gives the same CHILL+ labels on several MPI ranks as on one. The script built a
+  second copy of the compute, which passed only the atoms of each rank to CHILL+
+  with the whole periodic box, so atoms next to a domain boundary got wrong
+  labels with no message. It now builds the source of the plugin,
+  `engines/lammps/compute_dseams.cpp`, and `extras/lammps` keeps the script, the
+  deck and its data. The keyword `mol ID` of the second copy is gone: use a
+  LAMMPS group (`group one molecule ID`, then `compute ice one dseams type I`),
+  whose other atoms read `-1`.
+- `dist_vendor.py --install-cargo` accepts a source tarball in which cargo wrote
+  the version of a sibling subproject into `Cargo.lock`.
+  Every other difference between the two lock files is still an error.
+- `findDDC` and `cageAffiliation` find every double-diamond cage of an equator that more than 256 triples of rings surround on one parity.
+  The search tried only the pairs that hold the ring of least rank, so it lost a cage when none of those pairs spans 14 molecules.
+  It also dropped odd triples whose neighbour is the next even one, so some rings of a cage had no flag.
+  Both gaps are in the releases from 2.12.0 to 2.20.4.
+- `match::matchPrismBlock` returns false for two rings that cannot be aligned with
+  its reference block, for example because the reference ring holds a coordinate
+  that is not a number. For rings of three nodes or an even number of nodes it
+  reported a match.
+- `neighListLinkcell` restores the caller's OpenMP width when it returns.
+  Below 4,096 atoms it left the caller capped at four threads, so later
+  calls on the same thread ran with at most four threads as well.
+- `nix develop` compiles the debug build that Meson sets up by default. On Linux
+  the C tests stopped it, because the fortified headers of glibc warn in a build
+  without optimization. On macOS linkcell did not find libomp.
+- `nneigh::CutoffSkin::update` returned false, with an empty list, when the
+  candidates out to `cutoff + skin` were more pairs than a 32-bit offset counts,
+  although the list at `cutoff` could be built. It now builds that list directly,
+  and tries the wider one again in the next frame.
+- `pin_host` starts the OpenMP runtime before it reads the first mask. libomp ties
+  the calling thread to every cpu in turn while it starts, and the test took those
+  cpus for the placement. It now checks groups of processes and `OMP_PLACES` with
+  two cpus or more, where it needed eight, and every mask has to lie in the
+  places, those of linkcell's own threads included. Where the machine allows no
+  private process list, it starts no more busy processes than there are cpus
+  beside the mask. The checks that expect an unplaced team hide foreign load where
+  they can, since such load leaves a team unplaced too. Its two MPI ranks also
+  start inside a Slurm job of one task. Under the address sanitizer they use
+  shared memory alone, because the memory hooks of a network library overwrite
+  the sanitizer's own `munmap` and `mprotect`.
+- `ring::maximumEquators` (`topo_bulk.hpp`) keeps the conflicts of an
+  equatorial ring beyond the eighth in a table that all threads of the
+  process share, and frees them together with the list of that ring. In
+  releases 2.14.0 to 2.20.4 a call that ended emptied the whole table while
+  another host thread still read from it, which could crash or return another
+  packing of double-diamond cages. `ring::findDDC` leaves alone what a
+  caller's `ring::EquatorChoice` holds past its sixth ring; that caller frees
+  it with `ring::releaseEquatorOverflow()`. In the same releases
+  `ring::findDDC` dropped it on return, and another host thread then read
+  ring 0 in its place. Only C++ programs that call these functions directly
+  are concerned: the library's own cage search has at most six conflicts and
+  six rings per choice, so its results and those of the C and other
+  interfaces were not affected.
+- `science::layersOf`, `science::nucleusOf`, `science::labelAtoms` and
+  the census of `iface::studyCloud` throw `std::runtime_error` when the
+  neighbours of a frame cannot be listed, for example because more than
+  2^31 - 1 of them lie within the cutoff. They took such a frame for one
+  without neighbours and labelled every molecule a liquid.
+- `scripts/build_lammps_serial.sh` starts over when an earlier run was stopped
+  before it installed LAMMPS. The object files a killed compiler leaves empty
+  went into the library, and the hosts linked to it ended with an undefined
+  symbol.
+- `seams --frame N` on an XYZ file gives an empty frame for every `N` but 1, and
+  exits 2 with `--strict-input`. It printed the atoms of the first frame, whatever
+  `N` was.
+- `seams --strict-input` fails a frame range that asks for a frame the file does
+  not have, and names the first one. Such a range ended with status 0, even over
+  a file that does not exist.
+- `seams cluster` counts the atoms of the type that it joins. For an XYZ or CON
+  file, whose atoms are all loaded, `subset` and `percolation` took every atom of
+  the frame.
+- `seams cluster` joins the atoms that are neighbours. It read the rows of the
+  neighbour list by index as atom IDs, so two bonded atoms gave `largest 1` and
+  atoms far apart could be joined.
+- `seams f4` and the jump time of two frames work for files without molecules. F4
+  was nan there and no water ever jumped. A frame that lists its atoms in another
+  order no longer counts as a jump, and it keeps its proton key.
+- `seams hbonds` and the hydrogen-bond functions find the bonds of a frame without
+  molecules, such as a LAMMPS dump without a `mol` column, an XYZ or a CON file.
+  They gave zero bonds. Each hydrogen of such a frame now belongs to the nearest
+  atom within 1.6 Angstrom.
+- `seams hbonds` without `--type` exits 2 and asks for both types when the
+  guessed oxygens have the type of `--htype`. It took the oxygens for the
+  hydrogens and printed 0 bonds.
+- `seams ions` and `seams_brine_analyse` no longer crash on a frame without a
+  cell. A distance along an axis without an edge is the plain difference. A tilted
+  box with an edge of zero no longer gives undefined distances.
+- `seams_chill_plus` and `seams_chill_plus_n` with `SEAMS_CHILL_OVITO` run
+  on distinct handles in separate host threads at the same time without
+  mixing results, as `seams.h` promises, because each calling thread keeps
+  its own work arrays. In releases 2.14.0 to 2.20.4, all threads of the
+  process shared those arrays, so two such calls at the same time could
+  return labels of the wrong frame or mixed labels. `SEAMS_CHILL_PUBLISHED`
+  and single-threaded callers were not affected.
+- `seams_directed_hbonds` finds the bonds of a water model with a charge site, such
+  as TIP4P/2005. The site is nearer to the hydrogens than the oxygen and took them,
+  so a frame that lists the sites had no directed bond.
+- `seams_directed_hbonds` gives no bond for a frame without a cell, such as a PDB
+  file without a `CRYST1` record. It read past the end of the empty cell and ended
+  the process.
+- `seams_soap_spectrum` returns `SEAMS_ERR_BOX` for a frame without a cell when
+  the library is built without rgdesc. It returned `SEAMS_ERR_INTERNAL`.
+- `seams` exits with 2, and `brine_front`, `science-front` and
+  `nucleation-pathway` exit with 1, when standard output or a result file does not
+  take their results, as on a full disk. They exited with 0. An error in the one
+  frame that `seams` reads, in the output directory of `science-front` or in the
+  dump of `nucleation-pathway` is reported in the same way. It aborted them.
+- `seams` keeps the results of a frame range by the frames that it has read.
+  It held 36 bytes for every number up to `--last`, whether the file had that
+  frame or not, and `--frame 0 --last 2147483647` printed nothing.
+- `seams` refuses a compressed dump such as `run.lammpstrj.gz` with exit status 2
+  and a request to decompress it. It printed `nop 0` for one frame and nothing for
+  a range, with exit status 0.
+- `seams` refuses an entry of `--water-types`, `--ion-types` or `--guest-types`
+  that is no type and exits with 2, whatever the command. The first of them
+  aborted the program. The second dropped the rest of its list unless the command
+  was `ions`.
+- `seams` without `--type` takes the oxygens of each frame of a LAMMPS range, as
+  it does of a single frame. `rdf`, `cn`, `cluster`, `prisms`, `symmetry` and
+  `hbonds` took every atom of a range, or the species of its first atom.
+- `sout::writeAllCages` returns 1 when a cage was left out, for example because
+  the basal rings of a hexagonal cage have no order. The other cages are written
+  as before; the function reported success.
+- `writeBasalRingsHex` names all twelve atoms of a hexagonal cage. A second basal
+  ring that runs the other way round, with no bond to the first atom of the first
+  ring, had 0 in place of one atom and a write past the end of the ring.
+
+
 ## [2.20.4] - 2026-12-24
 
 ### Fixed
