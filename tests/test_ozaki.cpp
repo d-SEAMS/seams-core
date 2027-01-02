@@ -27,24 +27,6 @@
 
 namespace {
 
-double mpfrDot(const double *x, const double *y, int n) {
-  mpfr_t acc, a, b, p;
-  mpfr_init2(acc, 4096);
-  mpfr_init2(a, 4096);
-  mpfr_init2(b, 4096);
-  mpfr_init2(p, 4096);
-  mpfr_set_zero(acc, 1);
-  for (int i = 0; i < n; i++) {
-    mpfr_set_d(a, x[i], MPFR_RNDN);
-    mpfr_set_d(b, y[i], MPFR_RNDN);
-    mpfr_mul(p, a, b, MPFR_RNDN);
-    mpfr_add(acc, acc, p, MPFR_RNDN);
-  }
-  const double out = mpfr_get_d(acc, MPFR_RNDN);
-  mpfr_clears(acc, a, b, p, static_cast<mpfr_ptr>(nullptr));
-  return out;
-}
-
 double mpfrAbsErr(const double *x, const double *y, int n, double value) {
   mpfr_t acc, a, b, p, got, err;
   mpfr_init2(acc, 4096);
@@ -150,55 +132,6 @@ void checkComplex(const std::vector<std::complex<double>> &a,
   mpfr_div(cij, re, p, MPFR_RNDN);
   requireErr(got.value, cij, got.bound);
   mpfr_clears(re, im, nA, nB, t, u, p, cij, static_cast<mpfr_ptr>(nullptr));
-}
-
-void checkAutoGemm(int m, int n, int k, int lda, int ldb, int ldc) {
-  std::vector<double> A(static_cast<std::size_t>(m) * static_cast<std::size_t>(lda), 12345.0);
-  std::vector<double> B(static_cast<std::size_t>(k) * static_cast<std::size_t>(ldb), -6789.0);
-  std::vector<double> C(static_cast<std::size_t>(m) * static_cast<std::size_t>(ldc), 0.0);
-  std::vector<double> bound(static_cast<std::size_t>(m) * static_cast<std::size_t>(n), 0.0);
-  for (int i = 0; i < m; i++) {
-    for (int t = 0; t < k; t++) {
-      A[static_cast<std::size_t>(i) * static_cast<std::size_t>(lda) + static_cast<std::size_t>(t)] =
-          0.15 * (i - t) + 0.01 * t;
-    }
-  }
-  for (int t = 0; t < k; t++) {
-    for (int j = 0; j < n; j++) {
-      B[static_cast<std::size_t>(t) * static_cast<std::size_t>(ldb) + static_cast<std::size_t>(j)] =
-          0.2 * (t + 1) - 0.05 * j;
-    }
-  }
-  const auto info = seams::product::gemm(m, n, k, A.data(), lda, B.data(), ldb, C.data(), ldc,
-                                         seams::product::Mode::OzakiII, bound.data(),
-                                         seams::product::Int8Backend::Auto);
-  REQUIRE(info.ok);
-  double seen = 0.0;
-  for (int i = 0; i < m; i++) {
-    for (int j = 0; j < n; j++) {
-      std::vector<double> row(static_cast<std::size_t>(k));
-      std::vector<double> col(static_cast<std::size_t>(k));
-      for (int t = 0; t < k; t++) {
-        row[static_cast<std::size_t>(t)] =
-            A[static_cast<std::size_t>(i) * static_cast<std::size_t>(lda) + static_cast<std::size_t>(t)];
-        col[static_cast<std::size_t>(t)] =
-            B[static_cast<std::size_t>(t) * static_cast<std::size_t>(ldb) + static_cast<std::size_t>(j)];
-      }
-      const double err =
-          mpfrAbsErr(row.data(), col.data(), k, C[static_cast<std::size_t>(i) * static_cast<std::size_t>(ldc) +
-                                                   static_cast<std::size_t>(j)]);
-      const double b = bound[static_cast<std::size_t>(i) * static_cast<std::size_t>(n) +
-                             static_cast<std::size_t>(j)];
-      REQUIRE(err <= b);
-      if (b > seen) {
-        seen = b;
-      }
-    }
-  }
-  REQUIRE(info.maxBound == seen);
-  REQUIRE(std::string(info.backend) == "rgsafemath-ozaki-ii");
-  REQUIRE(info.sliceWidth == 53);
-  REQUIRE(info.moduli >= 1);
 }
 
 } // namespace
@@ -316,78 +249,6 @@ TEST_CASE("pairwise sum does not depend on a left fold and is repeatable", "[oza
   mpfr_clear(acc);
   REQUIRE(pair == Catch::Approx(exact));
   REQUIRE(std::fabs(pair - exact) <= seams::product::pairwiseBound(4, 2e20L + 2.0L));
-}
-
-TEST_CASE("INT8 tiles match the scalar product", "[ozaki]") {
-  constexpr int m = 32;
-  constexpr int n = 32;
-  constexpr int k = 64;
-  std::vector<signed char> A(m * k);
-  std::vector<signed char> B(k * n);
-  std::srand(7);
-  for (auto &v : A) {
-    v = static_cast<signed char>((std::rand() % 255) - 128);
-  }
-  for (auto &v : B) {
-    v = static_cast<signed char>((std::rand() % 255) - 128);
-  }
-  std::vector<int> scalar(m * n, 0);
-  std::vector<int> vnni(m * n, 0);
-  std::vector<int> amx(m * n, 0);
-  REQUIRE(seams::product::int8Gemm(m, n, k, A.data(), k, B.data(), n, scalar.data(), n,
-                                   seams::product::Int8Backend::Scalar));
-  if (seams::product::vnniAvailable()) {
-    REQUIRE(seams::product::int8Gemm(m, n, k, A.data(), k, B.data(), n, vnni.data(), n,
-                                     seams::product::Int8Backend::Vnni));
-    REQUIRE(vnni == scalar);
-  }
-  if (seams::product::amxAvailable()) {
-    REQUIRE(seams::product::int8Gemm(m, n, k, A.data(), k, B.data(), n, amx.data(), n,
-                                     seams::product::Int8Backend::Amx));
-    REQUIRE(amx == scalar);
-  }
-}
-
-TEST_CASE("Ozaki-II GEMM matches MPFR inside the certificate", "[ozaki]") {
-  constexpr int m = 6;
-  constexpr int n = 5;
-  constexpr int k = 9;
-  std::vector<double> A(m * k);
-  std::vector<double> B(k * n);
-  fill(A, 19, 0.5);
-  fill(B, 23, 1.5);
-  std::vector<double> C(m * n);
-  std::vector<double> bound(m * n);
-  const auto info =
-      seams::product::gemm(m, n, k, A.data(), k, B.data(), n, C.data(), n,
-                           seams::product::Mode::OzakiII, bound.data(),
-                           seams::product::Int8Backend::Scalar);
-  REQUIRE(info.ok);
-  for (std::size_t i = 0; i < m; i++) {
-    for (std::size_t j = 0; j < n; j++) {
-      std::vector<double> row(k);
-      std::vector<double> col(k);
-      for (std::size_t t = 0; t < k; t++) {
-        row[t] = A[i * k + t];
-        col[t] = B[t * n + j];
-      }
-      const double err = mpfrAbsErr(row.data(), col.data(), k, C[i * n + j]);
-      REQUIRE(err <= bound[i * n + j]);
-    }
-  }
-  if (seams::product::amxAvailable()) {
-    std::vector<double> C2(m * n);
-    std::vector<double> bound2(m * n);
-    const auto amx = seams::product::gemm(m, n, k, A.data(), k, B.data(), n, C2.data(), n,
-                                          seams::product::Mode::OzakiII, bound2.data(),
-                                          seams::product::Int8Backend::Amx);
-    REQUIRE(amx.ok);
-    for (int i = 0; i < m * n; i++) {
-      REQUIRE(std::fabs(C2[static_cast<std::size_t>(i)] - C[static_cast<std::size_t>(i)]) <=
-              bound[static_cast<std::size_t>(i)] + bound2[static_cast<std::size_t>(i)]);
-    }
-  }
-  (void)mpfrDot;
 }
 
 TEST_CASE("bond correlation certificate holds for an l=3 pair", "[ozaki]") {
@@ -551,108 +412,6 @@ TEST_CASE("the bond correlation and its error bound survive independent rescalin
     }
   }
   mpfr_clear(reference);
-}
-
-TEST_CASE("Ozaki-II GEMM Auto stays inside MPFR bounds", "[ozaki]") {
-  checkAutoGemm(6, 5, 9, 9, 5, 5);
-  checkAutoGemm(32, 4, 6, 9, 7, 8);
-}
-
-TEST_CASE("Dot2 matrix products support packed and padded rows", "[ozaki]") {
-  using namespace seams::product;
-  const double a[] = {1e20, 1, -1e20, 2, 3, 4};
-  const double b[] = {1, 0, 1, 2, 1, 0};
-  double c[4] = {};
-  const auto info = gemm(2, 2, 3, a, 3, b, 2, c, 2, Mode::Dot2, nullptr);
-  REQUIRE(info.ok);
-  REQUIRE(std::string(info.backend) == "rgsafemath-dot2");
-  REQUIRE(c[0] == 1.0);
-  REQUIRE(c[1] == 2.0);
-  REQUIRE(c[2] == 9.0);
-  REQUIRE(c[3] == 6.0);
-  const double paddedA[] = {1, 2, 3, 111, 4, 5, 6, 222};
-  const double paddedB[] = {1, 0, 333, 1, 2, 444, 1, 0, 555};
-  double paddedC[] = {0, 0, 777, 0, 0, 888};
-  double bounds[4] = {};
-  for (double *out : {bounds + 0, static_cast<double *>(nullptr)}) {
-    REQUIRE(gemm(2, 2, 3, paddedA, 4, paddedB, 3, paddedC, 3, Mode::Dot2, out).ok);
-    REQUIRE(paddedC[0] == 6.0);
-    REQUIRE(paddedC[1] == 4.0);
-    REQUIRE(paddedC[2] == 777.0);
-    REQUIRE(paddedC[3] == 15.0);
-    REQUIRE(paddedC[4] == 10.0);
-    REQUIRE(paddedC[5] == 888.0);
-  }
-  REQUIRE(gemm(2, 2, 0, nullptr, 0, nullptr, 2, paddedC, 3, Mode::Dot2, bounds).ok);
-  REQUIRE(paddedC[3] == 0.0);
-  REQUIRE(paddedC[5] == 888.0);
-  REQUIRE(bounds[3] == 0.0);
-}
-
-TEST_CASE("reproducible matrix entries have the value and bound of individual dots", "[ozaki]") {
-  using namespace seams::product;
-  constexpr double largest = std::numeric_limits<double>::max();
-  constexpr double least = std::numeric_limits<double>::denorm_min();
-  const double a[] = {largest, largest, 1.0, 91.0, 0x1p-1022, 0x1p-1022, 0.0, 92.0};
-  const double b[] = {2.0, 0x1p-53, 31.0, -2.0, 0x1p-53, 32.0, 1.0, 0.0, 33.0};
-  for (bool certificate : {false, true}) {
-    double c[] = {0, 0, -2, 0, 0, -3};
-    double bounds[] = {-1, -1, -1, -1};
-    const auto info = gemm(2, 2, 3, a, 4, b, 3, c, 3, Mode::Repro, certificate ? bounds : nullptr);
-    REQUIRE(info.ok);
-    REQUIRE(c[0] == 1.0);
-    REQUIRE(c[1] == largest * 0x1p-52);
-    REQUIRE(c[2] == -2);
-    REQUIRE(c[3] == 0.0);
-    REQUIRE(c[4] == least);
-    REQUIRE(c[5] == -3);
-    if (certificate) {
-      double high = 0;
-      for (int i = 0; i < 2; ++i) {
-        for (int j = 0; j < 2; ++j) {
-          const double column[] = {b[j], b[j + 3], b[j + 6]};
-          const auto dot = realDot(a + 4 * i, column, 3, Mode::Repro);
-          REQUIRE(c[3 * i + j] == dot.value);
-          REQUIRE(bounds[2 * i + j] == dot.bound);
-          high = std::max(high, dot.bound);
-        }
-      }
-      REQUIRE(info.maxBound == high);
-    }
-  }
-}
-
-TEST_CASE("packed compensated products retain the smallest entry without a bounds request",
-          "[ozaki]") {
-  using namespace seams::product;
-  const double a[] = {0x1p-1022, 0x1p-1022, 1.0, 0.0};
-  const double b[] = {0x1p-53, 1.0, 0x1p-53, -1.0};
-  for (const bool certify : {false, true}) {
-    double c[4], bounds[4];
-    REQUIRE(gemm(2, 2, 2, a, 2, b, 2, c, 2, Mode::Dot2, certify ? bounds : nullptr).ok);
-    REQUIRE(c[0] == std::numeric_limits<double>::denorm_min());
-    REQUIRE(c[1] == 0.0);
-    REQUIRE(c[2] == 0x1p-53);
-    REQUIRE(c[3] == 1.0);
-  }
-}
-
-TEST_CASE("a zero inner dimension clears just the matrix and its packed bounds", "[ozaki]") {
-  using namespace seams::product;
-  for (auto mode : {Mode::Fp64, Mode::Dot2, Mode::Repro, Mode::OzakiI, Mode::OzakiII}) {
-    for (auto backend : {Int8Backend::Auto, Int8Backend::Scalar}) {
-      CAPTURE(modeName(mode), backend);
-      double c[] = {2, 3, -2, 4, 5, -3};
-      double bounds[] = {-1, -1, -1, -1};
-      REQUIRE(gemm(2, 2, 0, nullptr, 0, nullptr, 2, c, 3, mode, bounds, backend).ok);
-      REQUIRE(c[2] == -2);
-      REQUIRE(c[5] == -3);
-      for (int i = 0; i < 4; ++i) {
-        REQUIRE(c[i + i / 2] == 0);
-        REQUIRE(bounds[i] == 0);
-      }
-    }
-  }
 }
 
 TEST_CASE("finite means preserve the selected reduction and ignore missing values", "[ozaki]") {

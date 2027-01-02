@@ -1,16 +1,14 @@
 #ifndef SEAMS_OZAKI_H_
 #define SEAMS_OZAKI_H_
 
-// Emulated products for the short dots and the one tiny GEMM in d-SEAMS.
+// Emulated products and sums for the short dots in d-SEAMS.
 //
 // Ozaki scheme I splits a floating-point vector into slices whose products
 // are exact in FP64 (Ozaki, Ogita and Oishi, Numer. Algorithms 59, 95, 2012).
 // Ozaki scheme II replaces that slicing by an integer matrix product modulo
 // several coprime moduli and a Chinese-remainder reconstruction (Ozaki,
 // Uchino and Imamura, Int. J. High Perform. Comput. Appl., 2026,
-// doi:10.1177/10943420261467787). The INT8 products use
-// AVX-512 VNNI or AMX-INT8 when the shape fills a tile; shorter products
-// use an INT32 accumulator, which is exact for the lengths that occur here.
+// doi:10.1177/10943420261467787). rgsafemath computes that one.
 //
 // TwoProd / TwoSum and pairwise summation are the error-free transformations
 // of Dekker, Knuth, and Ogita, Rump and Oishi (SIAM J. Sci. Comput. 26,
@@ -37,13 +35,6 @@ enum class Reduction {
   Pairwise = 1,
   Neumaier = 2,
   Repro = 3,
-};
-
-enum class Int8Backend {
-  Auto = 0,
-  Scalar = 1,
-  Vnni = 2,
-  Amx = 3,
 };
 
 struct RealDot {
@@ -75,8 +66,6 @@ Reduction reduction();
 void setReduction(Reduction r);
 const char *reductionName(Reduction r);
 
-bool amxAvailable();
-bool vnniAvailable();
 bool rgsafemathAvailable();
 const char *rgsafemathVersion();
 bool reproDotAvailable();
@@ -124,27 +113,6 @@ Cij bondCorrelation(const std::complex<double> *a, const std::complex<double> *b
 // Mean of the finite entries, in input order. Left matches a plain
 // accumulator; pairwise and Neumaier do not depend on a chain of +=.
 double meanOfFinite(const double *x, int n, Reduction r);
-
-// Row-major C = A(m x k) * B(k x n). bounds may be null. On Ozaki-II each
-// bounds[i*n+j] is an absolute certificate. Fp64 leaves bounds at 0 when
-// the pointer is non-null (no certificate for the rounded GEMM).
-struct GemmInfo {
-  bool ok;
-  const char *backend;
-  int moduli;
-  int sliceWidth;
-  double maxBound;
-};
-
-GemmInfo gemm(int m, int n, int k, const double *A, int lda, const double *B,
-              int ldb, double *C, int ldc, Mode mode, double *bounds,
-              Int8Backend backend = Int8Backend::Auto);
-
-// INT8 C += A * B, row-major, int32 accumulator. Used to check the tiles.
-// Returns false when the backend cannot run this shape.
-bool int8Gemm(int m, int n, int k, const signed char *A, int lda,
-              const signed char *B, int ldb, int *C, int ldc,
-              Int8Backend backend);
 
 } // namespace seams::product
 
