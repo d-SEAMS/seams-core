@@ -32,6 +32,9 @@
 #include <minimage.h>
 #endif
 #include <euclidean_mic.hpp>
+#include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
+#include <vec3.hpp>
 
 // C++20
 #include <numbers>
@@ -98,34 +101,9 @@ inline double calcMedian(std::vector<double> *input) {
   return sortedMedian(sorted.data(), sorted.size());
 }
 
-#ifdef SEAMS_HAS_MINIMAGE
-// Dump bound spans plus optional tilt onto an mi_cell.
-inline bool pointCloudCell(
-    const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-    mi_cell *out) {
-  const auto &box = yCloud.box;
-  const auto &boxLow = yCloud.boxLow;
-  const double xlo_b = boxLow.size() > 0 ? boxLow[0] : 0.0;
-  const double ylo_b = boxLow.size() > 1 ? boxLow[1] : 0.0;
-  const double zlo_b = boxLow.size() > 2 ? boxLow[2] : 0.0;
-  if (box.size() >= 6) {
-    return mi_cell_from_lammps_bounds(box[0], box[1], box[2], box[3], box[4],
-                                      box[5], xlo_b, ylo_b, zlo_b, out) == 0;
-  }
-  if (box.size() >= 3 && box[0] > 0.0 && box[1] > 0.0 && box[2] > 0.0) {
-    *out = mi_cell_ortho(box[0], box[1], box[2]);
-    out->ox = xlo_b;
-    out->oy = ylo_b;
-    out->oz = zlo_b;
-    return true;
-  }
-  return false;
-}
-#endif
-
 // One dump box, recovered once per frame. Orthorhombic lengths are the
 // bound spans. A tilt dump stores those spans in box[0..2] and xy, xz, yz
-// in box[3..5]; lx, ly, lz are the recovered edge lengths, and wx, wy, wz
+// in box[3..5]; lx, ly, lz are the edge lengths, and wx, wy, wz
 // the separations of opposite faces, which tilt makes shorter.
 struct FracBox {
   double lx = 0.0;
@@ -141,12 +119,60 @@ struct FracBox {
   double wy = 0.0;
   double wz = 0.0;
   double halfMin = 0.0;
+  // smithInside and plainWrapCertifies on this cell: the square of the Smith
+  // radius, and the magnitude every coordinate has to stay below.
+  double smithSq = 0.0;
+  double certifiedSpan = 0.0;
   bool triclinic = false;
   bool ok = false;
+
+  friend bool operator==(const FracBox &, const FracBox &) = default;
 };
 
+// Separations of the faces across a = (lx, 0, 0), b = (xy, ly, 0) and
+// c = (xz, yz, lz): the volume over the area of a face. The ratios of lengths
+// stay in the range of a double where areas and volumes leave it. A tilt of
+// more than about 1e154 edges gives zero, which is no more than the separation.
+inline std::array<double, 3> faceSeparations(double lx, double ly, double lz, double xy,
+                                             double xz, double yz) {
+  const double b = xy / ly;
+  const double c = yz / lz;
+  const double d = b * c - xz / lz;
+  const double x = rgsafemath::geometry::squared3(1.0, b, d);
+  const double y = rgsafemath::geometry::squared2(1.0, c);
+  return {std::isfinite(x) ? lx / rgsafemath::sqrt_inline(x) : 0.0,
+          std::isfinite(y) ? ly / rgsafemath::sqrt_inline(y) : 0.0, lz};
+}
+
+// The square of the Smith radius, a guard of 1e-12 inside half the narrowest
+// face separation.
+inline double smithSqOf(double halfMin) {
+  const double radius = halfMin * (1.0 - 1e-12);
+  return radius * radius;
+}
+
+// The coordinates below which plainWrapCertifies holds, or zero when the cell
+// itself fails. One ulp of a coordinate stays below 1e-8 of the Smith ball. The
+// edge is part of the magnitude: a coordinate near the origin on a long cell
+// has a tiny ulp, while the division by that edge does not.
+inline double certifiedSpanOf(const FracBox &b) {
+  const double peak = std::max({std::fabs(b.lx), std::fabs(b.ly), std::fabs(b.lz), std::fabs(b.xy),
+                                std::fabs(b.xz), std::fabs(b.yz)});
+  // The square root of a sixteenth of the largest double.
+  constexpr double limit = 0x1p510;
+  const double ball = b.halfMin > 0.0 ? b.halfMin : 0.5 * std::min({b.lx, b.ly, b.lz});
+  const double span = ball * 1.0e-8 / std::numeric_limits<double>::epsilon();
+  return peak < limit && peak < span && std::isfinite(span) ? span : 0.0;
+}
+
+// boxEdges is PointCloud::boxEdges. In a tilted cell lx, ly and the origin are
+// those numbers when box and boxLow are their bound spans. Otherwise they are
+// recovered from the spans by subtraction, which is an edge that the spans of
+// a dump define, and up to a rounding away from an edge that was rounded into
+// a span.
 inline FracBox makeFracBox(const std::vector<double> &box,
-                           const std::vector<double> &boxLow) {
+                           const std::vector<double> &boxLow,
+                           const std::vector<double> &boxEdges = {}) {
   FracBox b;
   b.ox = boxLow.size() > 0 ? boxLow[0] : 0.0;
   b.oy = boxLow.size() > 1 ? boxLow[1] : 0.0;
@@ -159,77 +185,106 @@ inline FracBox makeFracBox(const std::vector<double> &box,
     const double xmax = std::max(std::max(0.0, xy), std::max(xz, xy + xz));
     const double ymin = std::min(0.0, yz);
     const double ymax = std::max(0.0, yz);
-    b.lx = box[0] - xmax + xmin;
-    b.ly = box[1] - ymax + ymin;
+    if (boxEdges.size() == 4 && boxEdges[0] + xmax - xmin == box[0] &&
+        boxEdges[1] + ymax - ymin == box[1] && boxEdges[2] + xmin == b.ox &&
+        boxEdges[3] + ymin == b.oy) {
+      b.lx = boxEdges[0];
+      b.ly = boxEdges[1];
+      b.ox = boxEdges[2];
+      b.oy = boxEdges[3];
+    } else {
+      b.lx = box[0] - xmax + xmin;
+      b.ly = box[1] - ymax + ymin;
+      b.ox -= xmin;
+      b.oy -= ymin;
+    }
     b.lz = box[2];
     b.xy = xy;
     b.xz = xz;
     b.yz = yz;
-    b.ox -= xmin;
-    b.oy -= ymin;
     b.triclinic = true;
-  } else if (box.size() >= 3) {
-    b.lx = box[0];
-    b.ly = box[1];
-    b.lz = box[2];
   } else {
-    return b;
+    b.lx = box.size() > 0 ? box[0] : 0.0;
+    b.ly = box.size() > 1 ? box[1] : 0.0;
+    b.lz = box.size() > 2 ? box[2] : 0.0;
   }
   if (!(b.lx > 0.0 && b.ly > 0.0 && b.lz > 0.0)) {
     return b;
   }
-  const double bcz = b.xy * b.yz - b.ly * b.xz;
-  b.wx = b.lx * b.ly * b.lz /
-         std::sqrt(b.ly * b.lz * b.ly * b.lz + b.xy * b.lz * b.xy * b.lz +
-                   bcz * bcz);
-  b.wy = b.ly * b.lz / std::sqrt(b.lz * b.lz + b.yz * b.yz);
+  b.wx = b.lx;
+  b.wy = b.ly;
   b.wz = b.lz;
+  if (b.triclinic) {
+    const auto width = faceSeparations(b.lx, b.ly, b.lz, b.xy, b.xz, b.yz);
+    b.wx = width[0];
+    b.wy = width[1];
+  }
   b.halfMin = 0.5 * std::min(b.wx, std::min(b.wy, b.wz));
+  b.smithSq = smithSqOf(b.halfMin);
+  b.certifiedSpan = certifiedSpanOf(b);
   b.ok = true;
   return b;
 }
 
 inline FracBox
 makeFracBox(const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
-  return makeFracBox(yCloud.box, yCloud.boxLow);
+  return makeFracBox(yCloud.box, yCloud.boxLow, yCloud.boxEdges);
+}
+
+#ifdef SEAMS_HAS_MINIMAGE
+// The cell of a frame as an mi_cell. False when it is not one.
+inline bool pointCloudCell(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+    mi_cell *out) {
+  const FracBox b = makeFracBox(yCloud);
+  if (b.triclinic) {
+    const double rows[3][3] = {{b.lx, 0.0, 0.0}, {b.xy, b.ly, 0.0}, {b.xz, b.yz, b.lz}};
+    const double origin[3] = {b.ox, b.oy, b.oz};
+    return minimage_cell_from_vectors(rows[0], rows[1], rows[2], origin, out) == 0;
+  }
+  if (!b.ok) {
+    return false;
+  }
+  *out = mi_cell_ortho(b.lx, b.ly, b.lz);
+  out->ox = b.ox;
+  out->oy = b.oy;
+  out->oz = b.oz;
+  return true;
+}
+#endif
+
+// Use fractional coordinates only to find the lattice translation.
+// Subtract that translation from the original Cartesian gap so that
+// a short bond keeps its low bits even far from the cell origin.
+inline std::array<double, 3> tiltedDelta(const FracBox &b, double xi, double yi, double zi,
+                                         double xj, double yj, double zj) {
+  const double x = xi - xj, y = yi - yj, z = zi - zj;
+  const auto cell = seams::vec3::lowerCell(b);
+  const auto s = cell.fractions(x, y, z);
+  const auto shift = cell.cartesian(rgsafemath::round_inline(s.x), rgsafemath::round_inline(s.y),
+                                    rgsafemath::round_inline(s.z));
+  return {x - shift.x, y - shift.y, z - shift.z};
 }
 
 // Displacement from (xj, yj, zj) to (xi, yi, zi). Orthorhombic axes wrap
-// independently. A tilt box wraps the fractional difference and maps it
-// back through H. That vector is the Euclidean minimum image while its
+// independently. A tilted box subtracts H times the nearest integer
+// fractional shift. That vector is the Euclidean minimum image while its
 // length stays inside the Smith ball, half the narrowest face separation.
+// The box must be a positive cell. exactDelta takes any box.
 inline std::array<double, 3> fracDelta(const FracBox &b, double xi, double yi,
                                        double zi, double xj, double yj,
                                        double zj) {
   if (!b.triclinic) {
-    std::array<double, 3> dr = {xi - xj, yi - yj, zi - zj};
-    const double len[3] = {b.lx, b.ly, b.lz};
-    for (int k = 0; k < 3; k++) {
-      dr[static_cast<std::size_t>(k)] -=
-          len[k] * std::floor(dr[static_cast<std::size_t>(k)] / len[k] + 0.5);
-    }
-    return dr;
+    using rgsafemath::nearest_period_inline;
+    return {nearest_period_inline(xi - xj, b.lx), nearest_period_inline(yi - yj, b.ly),
+            nearest_period_inline(zi - zj, b.lz)};
   }
-  const double sz_i = (zi - b.oz) / b.lz;
-  const double sy_i = (yi - b.oy - b.yz * sz_i) / b.ly;
-  const double sx_i = (xi - b.ox - b.xy * sy_i - b.xz * sz_i) / b.lx;
-  const double sz_j = (zj - b.oz) / b.lz;
-  const double sy_j = (yj - b.oy - b.yz * sz_j) / b.ly;
-  const double sx_j = (xj - b.ox - b.xy * sy_j - b.xz * sz_j) / b.lx;
-  double dsx = sx_i - sx_j;
-  double dsy = sy_i - sy_j;
-  double dsz = sz_i - sz_j;
-  dsx -= std::round(dsx);
-  dsy -= std::round(dsy);
-  dsz -= std::round(dsz);
-  return {b.lx * dsx + b.xy * dsy + b.xz * dsz, b.ly * dsy + b.yz * dsz,
-          b.lz * dsz};
+  return tiltedDelta(b, xi, yi, zi, xj, yj, zj);
 }
 
 inline double fracDistSq(const FracBox &b, double xi, double yi, double zi,
                          double xj, double yj, double zj) {
-  const auto dr = fracDelta(b, xi, yi, zi, xj, yj, zj);
-  return dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
+  return seams::vec3::squared(fracDelta(b, xi, yi, zi, xj, yj, zj));
 }
 
 // Smith, CCP5 1989: below half the narrowest face separation the fractional
@@ -237,7 +292,7 @@ inline double fracDistSq(const FracBox &b, double xi, double yi, double zi,
 // ball is a fractional wrap. An orthorhombic wrap is that image on every
 // axis, including past half an edge.
 inline bool smithInside(const FracBox &b, double r2) {
-  return b.ok && (!b.triclinic || std::sqrt(r2) < b.halfMin * (1.0 - 1e-12));
+  return b.ok && (!b.triclinic || r2 < b.smithSq);
 }
 
 // The fractional wrap is the minimum image only while one ulp of the
@@ -245,31 +300,7 @@ inline bool smithInside(const FracBox &b, double r2) {
 // the Euclidean reducer. Past either limit the wrap can land inside the
 // ball and still be the wrong image, so callers use the reducer instead.
 inline bool plainWrapCertifies(const FracBox &b, double maxAbs) {
-  if (!b.ok || !std::isfinite(maxAbs)) {
-    return false;
-  }
-  const double edges[3] = {std::fabs(b.lx), std::fabs(b.ly), std::fabs(b.lz)};
-  double peak = std::max(edges[0], std::max(edges[1], edges[2]));
-  peak = std::max(peak, std::max(std::fabs(b.xy), std::max(std::fabs(b.xz), std::fabs(b.yz))));
-  double shortest = std::numeric_limits<double>::infinity();
-  for (double edge : edges) {
-    if (edge > 0.0 && edge < shortest) {
-      shortest = edge;
-    }
-  }
-  static const double limit = std::sqrt(std::numeric_limits<double>::max() / 16.0);
-  if (!(peak < limit) || !std::isfinite(shortest)) {
-    return false;
-  }
-  // The edge is part of the magnitude. A coordinate near the origin on a
-  // long cell has a tiny ulp, while the division by that edge does not.
-  const double mag = std::max(maxAbs, peak);
-  const double ulp = std::numeric_limits<double>::epsilon() * mag;
-  double ball = b.halfMin;
-  if (!(ball > 0.0)) {
-    ball = 0.5 * shortest;
-  }
-  return std::isfinite(ulp) && std::isfinite(ball) && ball > 0.0 && ulp < ball * 1.0e-8;
+  return b.ok && maxAbs < b.certifiedSpan;
 }
 
 // Exact Euclidean minimum-image refinement of a displacement that the
@@ -285,34 +316,84 @@ refineEuclidean(double lx, double ly, double lz, double xy, double xz, double yz
   return mic::euclideanIfShorter(lx, ly, lz, xy, xz, yz, raw, wrapped);
 }
 
+// refineEuclidean for a wrap that plainWrapCertifies: it is a lattice image of
+// the displacement to rounding, so the search starts from it. The search stays
+// one call, which leaves exactDelta small enough to inline in pair loops.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+inline std::array<double, 3> refineCertified(const FracBox &b,
+                                             const std::array<double, 3> &wrapped) {
+  return mic::shortestImage(b.lx, b.ly, b.lz, b.xy, b.xz, b.yz, wrapped);
+}
+
+// Displacement in a frame whose box is not a positive cell.
+//
+// A box without three positive edges is no lattice. An untilted one still
+// repeats along each edge that it has, a tilted one along none, and the
+// displacement along an axis that does not repeat is the plain difference.
+inline std::array<double, 3> openDelta(const FracBox &b, double xi, double yi, double zi,
+                                       double xj, double yj, double zj) {
+  const auto fold = [&b](double d, double edge) {
+    return !b.triclinic && edge > 0.0 ? rgsafemath::nearest_period_inline(d, edge) : d;
+  };
+  return {fold(xi - xj, b.lx), fold(yi - yj, b.ly), fold(zi - zj, b.lz)};
+}
+
 // Exact Euclidean minimum-image displacement from (xj, yj, zj) to (xi, yi, zi).
 // Inside the Smith ball (and on every orthorhombic cell) this returns fracDelta
 // directly; outside the Smith ball on a triclinic cell it refines via exact
 // Euclidean reduction so pairs with h_min/2 <= |d_MIC| < |d_frac| keep their
-// shortest image.
+// shortest image. A frame whose box is not a positive cell, tilted or not,
+// gives openDelta.
 inline std::array<double, 3> exactDelta(const FracBox &b, double xi, double yi,
                                         double zi, double xj, double yj,
                                         double zj) {
-  const auto dr = fracDelta(b, xi, yi, zi, xj, yj, zj);
+  if (!b.ok) {
+    return openDelta(b, xi, yi, zi, xj, yj, zj);
+  }
   const double span = std::max({std::fabs(xi), std::fabs(yi), std::fabs(zi), std::fabs(xj),
                                 std::fabs(yj), std::fabs(zj)});
   const bool certified = plainWrapCertifies(b, span);
-  if (!b.triclinic) {
-    if (!b.ok || certified) {
-      return dr;
-    }
-    const std::array<double, 3> raw = {xi - xj, yi - yj, zi - zj};
-    return refineEuclidean(b.lx, b.ly, b.lz, b.xy, b.xz, b.yz, raw, dr);
-  }
-  const double r2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
-  if (smithInside(b, r2) && certified) {
+  const auto dr = fracDelta(b, xi, yi, zi, xj, yj, zj);
+  if (!b.triclinic && certified) {
     return dr;
+  }
+  if (certified) {
+    return seams::vec3::squared(dr) < b.smithSq ? dr : refineCertified(b, dr);
   }
   const std::array<double, 3> raw = {xi - xj, yi - yj, zi - zj};
   return refineEuclidean(b.lx, b.ly, b.lz, b.xy, b.xz, b.yz, raw, dr);
 }
 
 #ifdef SEAMS_HAS_MINIMAGE
+inline bool finiteImage(const double dr[3]) {
+  return std::isfinite(dr[0]) && std::isfinite(dr[1]) && std::isfinite(dr[2]);
+}
+
+// minimage keeps the candidate of an undecided nearest image and reports
+// a nonzero status. That candidate is the distance. The reducer in this
+// header is used only when minimage wrote no finite image.
+inline bool recoveredImage(const FracBox &b, double xi, double yi, double zi,
+                           double xj, double yj, double zj, double dr[3]) {
+  if (!b.ok) {
+    return false;
+  }
+  try {
+    const auto got = exactDelta(b, xi, yi, zi, xj, yj, zj);
+    if (!std::isfinite(got[0]) || !std::isfinite(got[1]) ||
+        !std::isfinite(got[2])) {
+      return false;
+    }
+    dr[0] = got[0];
+    dr[1] = got[1];
+    dr[2] = got[2];
+    return true;
+  } catch (const mic::RangeError &) {
+    return false;
+  }
+}
+
 inline bool euclideanDelta(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double xi,
     double yi, double zi, double xj, double yj, double zj, double dr[3]) {
@@ -322,7 +403,12 @@ inline bool euclideanDelta(
   }
   const double p[3] = {xj, yj, zj};
   const double q[3] = {xi, yi, zi};
-  return mi_displacement_euclidean(&cell, p, q, dr) == 0;
+  dr[0] = dr[1] = dr[2] = std::numeric_limits<double>::quiet_NaN();
+  minimage_displacement_euclidean(&cell, p, q, dr);
+  if (finiteImage(dr)) {
+    return true;
+  }
+  return recoveredImage(makeFracBox(yCloud), xi, yi, zi, xj, yj, zj, dr);
 }
 
 // One frame on minimage's cell, built once, with the positions packed for
@@ -352,137 +438,58 @@ makeCellFrame(const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
   return f;
 }
 
-// Squared Euclidean minimum image from j to i on the frame's cell, or -1.
+// Squared Euclidean minimum image from j to i on the frame's cell, or -1
+// when neither minimage nor the reducer can return a finite image.
 inline double euclideanDistSq(const CellFrame &f, int i, int j) {
-  double dr[3];
-  if (mi_displacement_euclidean(&f.cell, &f.xyz[3 * static_cast<std::size_t>(j)],
-                                &f.xyz[3 * static_cast<std::size_t>(i)],
-                                dr) != 0) {
-    return -1.0;
-  }
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  double dr[3] = {nan, nan, nan};
   const std::size_t ii = 3 * static_cast<std::size_t>(i);
   const std::size_t jj = 3 * static_cast<std::size_t>(j);
+  minimage_displacement_euclidean(&f.cell, &f.xyz[jj], &f.xyz[ii], dr);
+  if (!finiteImage(dr)) {
+    if (!recoveredImage(f.box, f.xyz[ii], f.xyz[ii + 1], f.xyz[ii + 2],
+                        f.xyz[jj], f.xyz[jj + 1], f.xyz[jj + 2], dr)) {
+      return -1.0;
+    }
+    return seams::vec3::dot(dr, dr);
+  }
   const std::array<double, 3> raw = {f.xyz[ii] - f.xyz[jj],
                                      f.xyz[ii + 1] - f.xyz[jj + 1],
                                      f.xyz[ii + 2] - f.xyz[jj + 2]};
   const auto refined =
       mic::euclideanFromImage(f.box.lx, f.box.ly, f.box.lz, f.box.xy, f.box.xz,
                               f.box.yz, raw, {dr[0], dr[1], dr[2]});
-  return refined[0] * refined[0] + refined[1] * refined[1] +
-         refined[2] * refined[2];
+  return seams::vec3::squared(refined);
 }
 #endif
 
 // Shared Euclidean minimum image. Callers are pore host-guest contacts,
-// site distances, water selection, 2D RDF (rdf2::sampleRDF_AA /
-// seams_frame_rdf2d), and, for a box that is not a positive cell,
-// periodicDistSq and relDistFromPoint.
+// site distances, water selection and 2D RDF (rdf2::sampleRDF_AA /
+// seams_frame_rdf2d). periodicDistSq and relDistFromPoint do the same with a
+// box that the caller built once.
 //
 // A positive three-length box is orthorhombic and wraps each axis. A box
 // with fewer than six values does not read tilt slots. Inside the Smith
-// ball the fractional wrap is the minimum image. Outside it, the linked
-// minimage result (when available, across scalar, batch, cached-frame, and
-// rdf2d paths), re-evaluated on the lattice by mic::euclideanFromImage, and
-// the fractional wrap are both refined by mic::euclideanIfShorter. It
-// reduces the cell with Lagrange and Selling,
-// re-evaluates the reduced vectors from their integer coordinates with an
-// error-free dot product, and descends from the fractional wrap when probes
-// along the cell edges and corners settle within the wrap step cap, or from
-// the Babai point otherwise, over the shortest member of each coset of L / 2L,
-// which contains every Voronoi-relevant vector. That descent stops in the Voronoi cell, so
-// the result is the minimum image on every legal cell. A cell-coordinate
-// residual inside the certified Smith ball is accepted from an error-bounded
-// evaluation without a second descent. A result that
-// cancelled heavily is evaluated without cancellation error from the recorded
-// steps or its integer coefficients and kept when it clears the Voronoi cell
-// by more than its rounding. A descent that uses the four-step budget is
-// continued two slicer steps and kept when that image has not cancelled.
-// Near ties
-// are refined in extended precision. Non-finite values, singular bases, and
-// coefficients at or above 2^52 throw without poisoning the per-thread basis
-// cache. On the cells tested in tests/test_pore.cpp, which reach edge aspect
-// 1e8 (the implementation has no aspect cap), the returned length is within
-// 4 ulps of the wrapped length (4 * 2^-52 * |wrap|) and 1e-14 relative of the
-// exact minimum.
+// ball the fractional wrap is the minimum image. Outside it the wrap, or the
+// image a linked minimage found for a batch, re-evaluated on the lattice by
+// mic::euclideanFromImage, is the start of mic::euclideanIfShorter. That
+// reduces the cell in exact arithmetic to seven vectors, one of which, taken
+// forward or back, shortens every image that is not a nearest one, and steps
+// along them until none does. The length it returns exceeds the least length
+// of an image by less than 2^-45 of the length it starts from, whatever the
+// cell; the proof is in euclidean_mic.hpp. On the cells tested in
+// tests/test_pore.cpp, which reach edge aspect 1e8, it is within 4 ulps of
+// the wrapped length (4 * 2^-52 * |wrap|) and 1e-14 relative of the exact
+// minimum. Non-finite values, singular bases, and coefficients at or above
+// 2^52 throw without poisoning the per-thread basis cache.
 //
-// Recover H (columns a, b, c) and origin from a LAMMPS dump box with the
-// same mapping as nneigh::lammpsBoxToLcCell: box[0..3] are bound spans,
-// box[3..6] are tilt factors xy, xz, yz, boxLow is the bound lo.
+// makeFracBox gives H (columns a, b, c) and the origin, as it does for
+// nneigh::lammpsBoxToLcCell: box[0..3] are bound spans, box[3..6] are tilt
+// factors xy, xz, yz, boxLow is the bound lo.
 inline std::array<double, 3> triclinicMinImage(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double xi,
     double yi, double zi, double xj, double yj, double zj) {
-  const FracBox b = makeFracBox(yCloud);
-  // A three-length box is orthorhombic. makeFracBox already recovered the
-  // edge lengths, and the fractional wrap is the minimum image on every
-  // axis. The tilt recovery below reads box[3..5], which that box does not
-  // have.
-  const double span = std::max({std::fabs(xi), std::fabs(yi), std::fabs(zi), std::fabs(xj),
-                                std::fabs(yj), std::fabs(zj)});
-  if (b.ok && !b.triclinic) {
-    const auto dr = fracDelta(b, xi, yi, zi, xj, yj, zj);
-    if (plainWrapCertifies(b, span)) {
-      return dr;
-    }
-    const std::array<double, 3> raw = {xi - xj, yi - yj, zi - zj};
-    return refineEuclidean(b.lx, b.ly, b.lz, b.xy, b.xz, b.yz, raw, dr);
-  }
-  if (b.ok && b.triclinic) {
-    const auto dr = fracDelta(b, xi, yi, zi, xj, yj, zj);
-    const double r2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
-    if (smithInside(b, r2) && plainWrapCertifies(b, span)) {
-      return dr;
-    }
-    const std::array<double, 3> raw = {xi - xj, yi - yj, zi - zj};
-    return refineEuclidean(b.lx, b.ly, b.lz, b.xy, b.xz, b.yz, raw, dr);
-  }
-  if (yCloud.box.size() < 6) {
-    std::array<double, 3> raw = {xi - xj, yi - yj, zi - zj};
-    const double len[3] = {yCloud.box.size() > 0 ? yCloud.box[0] : 0.0,
-                           yCloud.box.size() > 1 ? yCloud.box[1] : 0.0,
-                           yCloud.box.size() > 2 ? yCloud.box[2] : 0.0};
-    for (int k = 0; k < 3; ++k) {
-      if (!(len[k] > 0.0)) {
-        continue;
-      }
-      raw[static_cast<std::size_t>(k)] -=
-          len[k] * std::floor(raw[static_cast<std::size_t>(k)] / len[k] + 0.5);
-    }
-    return raw;
-  }
-  const auto &box = yCloud.box;
-  const auto &boxLow = yCloud.boxLow;
-  const double xspan = box[0];
-  const double yspan = box[1];
-  const double zspan = box[2];
-  const double xlo_b = boxLow.size() > 0 ? boxLow[0] : 0.0;
-  const double ylo_b = boxLow.size() > 1 ? boxLow[1] : 0.0;
-  const double zlo_b = boxLow.size() > 2 ? boxLow[2] : 0.0;
-  const double xy = box[3];
-  const double xz = box[4];
-  const double yz = box[5];
-  const double xmin = std::min(std::min(0.0, xy), std::min(xz, xy + xz));
-  const double xmax = std::max(std::max(0.0, xy), std::max(xz, xy + xz));
-  const double ymin = std::min(0.0, yz);
-  const double ymax = std::max(0.0, yz);
-  const double lx = xspan - xmax + xmin;
-  const double ly = yspan - ymax + ymin;
-  const double lz = zspan;
-  const double ox = xlo_b - xmin;
-  const double oy = ylo_b - ymin;
-  const double oz = zlo_b;
-  const double sz_i = (zi - oz) / lz;
-  const double sy_i = (yi - oy - yz * sz_i) / ly;
-  const double sx_i = (xi - ox - xy * sy_i - xz * sz_i) / lx;
-  const double sz_j = (zj - oz) / lz;
-  const double sy_j = (yj - oy - yz * sz_j) / ly;
-  const double sx_j = (xj - ox - xy * sy_j - xz * sz_j) / lx;
-  double dsx = sx_i - sx_j;
-  double dsy = sy_i - sy_j;
-  double dsz = sz_i - sz_j;
-  dsx -= std::round(dsx);
-  dsy -= std::round(dsy);
-  dsz -= std::round(dsz);
-  return {lx * dsx + xy * dsy + xz * dsz, ly * dsy + yz * dsz, lz * dsz};
+  return exactDelta(makeFracBox(yCloud), xi, yi, zi, xj, yj, zj);
 }
 
 // Generic function for getting the unwrapped distance
@@ -501,37 +508,7 @@ periodicDistSq(const FracBox &b,
                int iatom, int jatom) {
   const auto &atom = yCloud.pts[static_cast<std::size_t>(iatom)];
   const auto &pj = yCloud.pts[static_cast<std::size_t>(jatom)];
-  if (b.ok) {
-    const auto wrapped = fracDelta(b, atom.x, atom.y, atom.z, pj.x, pj.y, pj.z);
-    const double r2 =
-        wrapped[0] * wrapped[0] + wrapped[1] * wrapped[1] + wrapped[2] * wrapped[2];
-    const double span = std::max({std::fabs(atom.x), std::fabs(atom.y), std::fabs(atom.z),
-                                  std::fabs(pj.x), std::fabs(pj.y), std::fabs(pj.z)});
-    if (smithInside(b, r2) && plainWrapCertifies(b, span)) {
-      return r2;
-    }
-    const std::array<double, 3> raw = {atom.x - pj.x, atom.y - pj.y, atom.z - pj.z};
-    const auto euc = refineEuclidean(b.lx, b.ly, b.lz, b.xy, b.xz, b.yz, raw, wrapped);
-    return euc[0] * euc[0] + euc[1] * euc[1] + euc[2] * euc[2];
-  }
-  if (yCloud.box.size() >= 6) {
-    const auto dr =
-        triclinicMinImage(yCloud, atom.x, atom.y, atom.z, pj.x, pj.y, pj.z);
-    return dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
-  }
-  std::array<double, 3> dr;
-  double r2 = 0.0;
-  dr[0] = std::fabs(atom.x - pj.x);
-  dr[1] = std::fabs(atom.y - pj.y);
-  dr[2] = std::fabs(atom.z - pj.z);
-  for (int k = 0; k < 3; k++) {
-    dr[static_cast<std::size_t>(k)] -=
-        yCloud.box[static_cast<std::size_t>(k)] *
-        std::round(dr[static_cast<std::size_t>(k)] /
-                   yCloud.box[static_cast<std::size_t>(k)]);
-    r2 += dr[static_cast<std::size_t>(k)] * dr[static_cast<std::size_t>(k)];
-  }
-  return r2;
+  return seams::vec3::squared(exactDelta(b, atom.x, atom.y, atom.z, pj.x, pj.y, pj.z));
 }
 
 inline double
@@ -552,7 +529,7 @@ periodicDistSq(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
 inline double
 periodicDist(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
              int iatom, int jatom) {
-  return std::sqrt(periodicDistSq(yCloud, iatom, jatom));
+  return rgsafemath::sqrt_inline(periodicDistSq(yCloud, iatom, jatom));
 }
 
 // periodicDistSq for each candidate. minimage's batch engine wrap is not
@@ -619,34 +596,8 @@ inline std::array<double, 3> relDistFromPoint(
     const FracBox &b,
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int iatom,
     double xj, double yj, double zj) {
-  if (b.ok) {
-    const auto &atom = yCloud.pts[static_cast<std::size_t>(iatom)];
-    const auto dr = fracDelta(b, atom.x, atom.y, atom.z, xj, yj, zj);
-    const double r2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
-    const double span = std::max({std::fabs(atom.x), std::fabs(atom.y), std::fabs(atom.z),
-                                  std::fabs(xj), std::fabs(yj), std::fabs(zj)});
-    if (smithInside(b, r2) && plainWrapCertifies(b, span)) {
-      return dr;
-    }
-    const std::array<double, 3> raw = {atom.x - xj, atom.y - yj, atom.z - zj};
-    return refineEuclidean(b.lx, b.ly, b.lz, b.xy, b.xz, b.yz, raw, dr);
-  }
-  if (yCloud.box.size() >= 6) {
-    return triclinicMinImage(yCloud, yCloud.pts[static_cast<std::size_t>(iatom)].x, yCloud.pts[static_cast<std::size_t>(iatom)].y,
-                             yCloud.pts[static_cast<std::size_t>(iatom)].z, xj, yj, zj);
-  }
-
-  std::array<double, 3> dr = {yCloud.pts[static_cast<std::size_t>(iatom)].x - xj, yCloud.pts[static_cast<std::size_t>(iatom)].y - yj,
-                              yCloud.pts[static_cast<std::size_t>(iatom)].z - zj};
-  for (int k = 0; k < 3; k++) {
-    if (dr[static_cast<std::size_t>(k)] < -yCloud.box[static_cast<std::size_t>(k)] * 0.5) {
-      dr[static_cast<std::size_t>(k)] += yCloud.box[static_cast<std::size_t>(k)];
-    }
-    if (dr[static_cast<std::size_t>(k)] >= yCloud.box[static_cast<std::size_t>(k)] * 0.5) {
-      dr[static_cast<std::size_t>(k)] -= yCloud.box[static_cast<std::size_t>(k)];
-    }
-  }
-  return dr;
+  const auto &atom = yCloud.pts[static_cast<std::size_t>(iatom)];
+  return exactDelta(b, atom.x, atom.y, atom.z, xj, yj, zj);
 }
 
 inline std::array<double, 3> relDistFromPoint(
@@ -661,7 +612,7 @@ inline double unWrappedDistFromPoint(
   const auto dr =
       relDistFromPoint(yCloud, iatom, singlePoint[0], singlePoint[1],
                        singlePoint[2]);
-  return std::sqrt(dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2]);
+  return seams::vec3::norm(dr);
 }
 
 // Generic function for getting the distance (no PBCs applied)
@@ -677,20 +628,9 @@ inline double unWrappedDistFromPoint(
 inline double
 distance(const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int iatom,
          int jatom) {
-  std::array<double, 3> dr;
-  double r2 = 0.0; // Squared absolute distance
-
-  // Get x1-x2 etc
-  dr[0] = fabs(yCloud.pts[static_cast<std::size_t>(iatom)].x - yCloud.pts[static_cast<std::size_t>(jatom)].x);
-  dr[1] = fabs(yCloud.pts[static_cast<std::size_t>(iatom)].y - yCloud.pts[static_cast<std::size_t>(jatom)].y);
-  dr[2] = fabs(yCloud.pts[static_cast<std::size_t>(iatom)].z - yCloud.pts[static_cast<std::size_t>(jatom)].z);
-
-  // Get the squared absolute distance
-  for (int k = 0; k < 3; k++) {
-    r2 += pow(dr[static_cast<std::size_t>(k)], 2.0);
-  }
-
-  return sqrt(r2);
+  const auto &a = yCloud.pts[static_cast<std::size_t>(iatom)];
+  const auto &b = yCloud.pts[static_cast<std::size_t>(jatom)];
+  return seams::vec3::norm(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
 // Generic function for getting the relative coordinates
@@ -709,6 +649,14 @@ relDist(const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int iat
         int jatom) {
   return relDistFromPoint(yCloud, iatom, yCloud.pts[static_cast<std::size_t>(jatom)].x,
                           yCloud.pts[static_cast<std::size_t>(jatom)].y, yCloud.pts[static_cast<std::size_t>(jatom)].z);
+}
+
+// relDist on the box of a caller that takes many pairs from one frame.
+inline std::array<double, 3>
+relDist(const FracBox &b, const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+        int iatom, int jatom) {
+  const auto &other = yCloud.pts[static_cast<std::size_t>(jatom)];
+  return relDistFromPoint(b, yCloud, iatom, other.x, other.y, other.z);
 }
 
 // The image of atom nearest origin. relDist(i, j) is wrap(i - j), so that

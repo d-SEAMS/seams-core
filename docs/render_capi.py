@@ -225,9 +225,8 @@ def page(title, intro, example, records, total):
     return "\n".join(lines)
 
 
-def main(argv=None):
-    del argv
-    records = parse_header(HEADER.read_text(encoding="utf-8"))
+def book(records):
+    """The text of every file that this script writes, by its path."""
     names = [record["name"] for record in records]
     if len(names) != len(set(names)):
         raise SystemExit("duplicate SEAMS_API declaration")
@@ -237,8 +236,7 @@ def main(argv=None):
     by_group["further"] = []
     for record in records:
         by_group[_group_of(record["name"])].append(record)
-    OUT.mkdir(parents=True, exist_ok=True)
-    SYMBOLS.parent.mkdir(parents=True, exist_ok=True)
+    files = {}
     ordered = []
     index = [heading("C API", "="), ""]
     index.append(
@@ -264,15 +262,13 @@ def main(argv=None):
         if not group:
             continue
         ordered.extend(record["name"] for record in group)
-        (OUT / (slug + ".rst")).write_text(
-            page(title, intro, example, group, len(names)), encoding="utf-8"
-        )
+        files[OUT / (slug + ".rst")] = page(title, intro, example, group, len(names))
         index.append("   " + slug)
     index.append("   merge")
     index.append("")
-    (OUT / "index.rst").write_text("\n".join(index) + "\n", encoding="utf-8")
-    SYMBOLS.write_text("\n".join(ordered) + "\n", encoding="utf-8")
-    merge = "\n".join(
+    files[OUT / "index.rst"] = "\n".join(index) + "\n"
+    files[SYMBOLS] = "\n".join(ordered) + "\n"
+    files[OUT / "merge.rst"] = "\n".join(
         [
             heading("Where the API lives", "="),
             "",
@@ -282,8 +278,16 @@ def main(argv=None):
             "",
         ]
     )
-    (OUT / "merge.rst").write_text(merge, encoding="utf-8")
-    print("wrote", len(ordered), "functions from", HEADER)
+    return files
+
+
+def main(argv=None):
+    del argv
+    records = parse_header(HEADER.read_text(encoding="utf-8"))
+    for path, text in book(records).items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    print("wrote", len(records), "functions from", HEADER)
     return 0
 
 

@@ -1,8 +1,8 @@
 #+TITLE: Sheared cells
 #+OPTIONS: toc:nil num:nil
 
-You have a triclinic LAMMPS dump and want the engine to use the
-real cell, not a diagonal of bound spans.
+A triclinic LAMMPS dump requires the engine to reconstruct the
+full cell matrix instead of using a diagonal of bound spans.
 
 A dump ~ITEM: BOX BOUNDS~ line is ~lo hi [tilt]~. The reader stores
 ~hi - lo~ per axis in ~PointCloud.box[0..2]~ and, when a third
@@ -21,9 +21,9 @@ The ~seams~ CLI has no tilt flag. A sheared dump is enough.
 ~seams read~ prints the three bound spans and, when
 ~box.size() >= 6~, ~xy xz yz~. ~seams rdf~ histograms
 ~rdf::partialRdf~ with the same dump MIC; the ideal-gas volume is
-~nneigh::dumpVolume~ (=|det H|=, not the product of bound spans).
+~nneigh::dumpVolume~ (=|det H|= rather than the product of bound spans).
 ~seams density-z~ takes \(A_\perp\) from that H (~ly*lz~ for ~x~,
-and so on), not from bound spans.
+~lx*lz~ for ~y~, ~lx*ly~ for ~z~) instead of bound spans.
 Type selection on a mixed dump is ~--type I~; unlike-pair RDF is
 ~--pair-types I,J~. See [[file:ionic-liquid.org][Ionic-liquid dumps]].
 The dump layout is on [[file:../../reference/data-formats.org][data
@@ -39,11 +39,27 @@ formats]].
 - ~lz = zspan~
 - origin is ~boxLow~ minus the same lower clip
 
+That is the cell of a LAMMPS dump. A cell given by its edges keeps them
+and its origin in ~PointCloud.boxEdges~; the subtraction can
+return an edge that differs in its last digit. The C API, an extended
+XYZ lattice, a CON file and a cell of lengths and angles are given that
+way. A cell that lies turned in its file is turned first; see
+[[file:../../reference/data-formats.org][data formats]]. The calls that take the cloud read ~boxEdges~, for
+as long as ~box~ and ~boxLow~ are the bounds of those edges.
+
 ~gen::periodicDistSq~ / ~gen::relDist~ call
 ~gen::triclinicMinImage~ when ~box.size() >= 6~: fractional
 coordinates relative to that origin, wrap the fractional
 difference, map back through H. A length-3 ~box~ stays an
 independent-axis wrap of the three spans.
+
+The wrapped difference is the nearest image while it is shorter than
+half the narrowest separation of two faces. A longer one is moved along
+the lattice vectors that can shorten it until none does. The distance is
+then above that of the nearest image by less than 2^-45 of the wrapped
+difference, about 3e-14, whatever the cell. A cell that needs 2^52 or
+more of one edge in an image, for example a tilt of 5e15 edges, throws
+~gen::mic::RangeError~.
 
 * Neighbour lists
 
@@ -76,6 +92,52 @@ The in-plane sampler remains
 like species; the cutoff is a caller input, not a
 hard-wired first minimum.
 
+* Layers, slabs and fronts
+
+Across an axis of a cell, only planes parallel to the two faces spanned
+by the other two edges repeat with the cell. A plane of constant \(x\)
+does not once ~xy~ or ~xz~ tilts the cell. The engine cuts its layers
+parallel to those faces. Position across the cell counts from the lower
+face along the face normal, from zero to the distance between the two
+faces. With right angles that is the coordinate minus the lower bound.
+
+In a LAMMPS cell the first edge lies along \(x\) and the second in the
+\(xy\) plane. Faces across \(z\) are normal to \(z\) for any tilt.
+Faces across \(y\) lean when ~yz~ is not zero, and those across \(x\)
+lean when ~xy~ or ~xz~ is not zero. Leaning faces are closer together
+than the edge is long and closer than the bound span. For ~lx~ 30,
+~ly~ 20 and ~xy~ 15 Å, with the other two tilts zero, the \(x\) bound
+span is 45 Å, the second edge is 25 Å long, and the faces across \(x\)
+are 30 * 20 / 25 = 24 Å apart. With a nominal width of 3.7 Å,
+~seams chill-plus --layers --axis x~ cuts 6 layers of 4 Å there.
+
+This measure serves ~seams chill-plus~ with ~--layers~ or
+~--tum-layers~, the fronts and profile of ~seams_brine_analyse~,
+~science::layersOf~, the program ~science-front interface~, and the
+slab profile of ~iface::studyCloud~ in C++. ~seams_brine_analyse~ fills
+the distance of the faces with as many equal bins as the call asks for.
+
+A call that chooses the axis itself takes the one whose faces are
+farthest apart. With right angles that is the longest edge.
+~science-front interface~ and ~iface::studyCloud~ choose it, and
+~science::layersOf~ does for a negative axis. ~iface::studyCloud~ takes
+the cell as the file gives it and does not search for a better one. It
+calls the frame a slab when that distance exceeds 1.3 times the longer
+of the two shortest repeats in the plane of those faces. With right
+angles they are the other two edges. The shortest repeats in a plane do
+not depend on which two edges span the plane, while the edges do. Any
+other frame is a nucleus. Its shells reach half the shortest repeat of
+the whole lattice, or half the shortest edge with right angles.
+
+~seams density-z~ and ~seams_density_axis~ bin the coordinate itself
+over the bound span. Where the faces across an axis lean, bins near
+the two ends are only partly inside the cell, so the density falls off
+there. ~seams_density_fractional~ gives the profile between the faces;
+see [[file:pore-profiles.org][Pore profiles]]. Where the faces stand
+upright, the bins of ~seams density-z~ and ~seams_density_fractional~
+match: always along \(z\), along \(y\) when ~yz~ is zero, and along
+\(x\) when ~xy~ and ~xz~ are zero.
+
 * Empty or ortho clouds
 
 ~box.size() < 3~ yields an empty neighbour list. A length-3 box
@@ -86,5 +148,9 @@ is read as that cell.
 seams read templates/hc.xyz
 #+end_src
 
-That prints ~nop 12 frame 1 box 53.969 54.529 51.257~. A triclinic H,
-with tilt ~xy xz yz~, comes from a LAMMPS dump.
+That prints ~nop 12 frame 1 box 53.969 54.529 51.257~. A tilted cell
+in ~Lattice=~ is read too, and ~seams read~ then prints ~xy~, ~xz~ and
+~yz~ after the three spans. Its rows must be those of a LAMMPS cell:
+~ax~, ~by~ and ~cz~ positive, ~ay~, ~az~ and ~bz~ zero, with no bound
+on the tilts. The details are on
+[[file:../../reference/data-formats.org][data formats]].

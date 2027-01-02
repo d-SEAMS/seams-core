@@ -18,13 +18,16 @@
 // and the shift between definitions.
 
 #include <nucleation_pathway.hpp>
+#include <result_file.hpp>
 #include <seams_input.hpp>
 
+#include <cerrno>
 #include <cmath>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -94,7 +97,7 @@ bool parseArgs(int argc, char **argv, Args &args) {
   }
   if (pos.size() != 1) {
     usage();
-    return false;
+    throw std::runtime_error("want one DUMP");
   }
   args.dump = pos[0];
   return true;
@@ -102,6 +105,9 @@ bool parseArgs(int argc, char **argv, Args &args) {
 
 std::vector<long long> readTimesteps(const std::string &path) {
   std::ifstream in(path);
+  if (!in) {
+    throw std::system_error(errno, std::generic_category(), "cannot read " + path);
+  }
   std::vector<long long> steps;
   std::string line;
   while (std::getline(in, line)) {
@@ -320,23 +326,7 @@ void writeSummary(std::ostream &os, const std::vector<Record> &rows, double q6Cu
   }
 }
 
-} // namespace
-
-int main(int argc, char **argv) {
-  Args args;
-  try {
-    if (!parseArgs(argc, argv, args)) {
-      return argc == 1 ? 2 : 0;
-    }
-  } catch (const std::exception &err) {
-    std::cerr << err.what() << '\n';
-    return 2;
-  }
-#ifdef SEAMS_HAS_OPENMP
-  if (args.threads > 0) {
-    omp_set_num_threads(args.threads);
-  }
-#endif
+void run(const Args &args) {
   const auto steps = readTimesteps(args.dump);
   std::vector<Record> rows;
   sinp::forEachLammpsFrame(
@@ -355,19 +345,24 @@ int main(int argc, char **argv) {
                   << '\n';
       },
       1);
-  std::ofstream file;
+  if (rows.empty()) {
+    throw std::runtime_error("no frame to read in " + args.dump);
+  }
+  seams::ResultFile file;
   std::ostream *os = &std::cout;
   if (args.out != "-") {
     file.open(args.out);
-    if (!file) {
-      std::cerr << "cannot write " << args.out << '\n';
-      return 1;
-    }
     os = &file;
   }
   *os << kHeader;
   for (const auto &row : rows) {
     writeRow(*os, row);
+  }
+  if (args.out != "-") {
+    file.close();
+  } else if (const std::string lost = seams::unwritten(std::cout, "standard output");
+             !lost.empty()) {
+    throw std::runtime_error(lost);
   }
   long long delta = 0;
   if (steps.size() >= 2) {
@@ -380,12 +375,35 @@ int main(int argc, char **argv) {
     }
   }
   if (!args.summary.empty()) {
-    std::ofstream summary(args.summary);
-    if (!summary) {
-      std::cerr << "cannot write " << args.summary << '\n';
-      return 1;
-    }
+    seams::ResultFile summary;
+    summary.open(args.summary);
     writeSummary(summary, rows, args.q6, delta, 10.0);
+    summary.close();
+  }
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+  Args args;
+  try {
+    if (!parseArgs(argc, argv, args)) {
+      return 0;
+    }
+  } catch (const std::exception &err) {
+    std::cerr << err.what() << '\n';
+    return 2;
+  }
+#ifdef SEAMS_HAS_OPENMP
+  if (args.threads > 0) {
+    omp_set_num_threads(args.threads);
+  }
+#endif
+  try {
+    run(args);
+  } catch (const std::exception &err) {
+    std::cerr << err.what() << '\n';
+    return 1;
   }
   return 0;
 }

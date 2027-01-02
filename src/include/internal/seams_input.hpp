@@ -72,6 +72,9 @@ void dropLammpsDumpIndex(const std::string &filename);
 //! clause. A std::exception yields what(); anything else is unnamed.
 std::string currentExceptionText();
 
+//! The text for a frame that cannot be read: its number, its file and why.
+std::string unreadFrame(int frame, const std::string &filename, const std::string &why);
+
 //! Call fn(frame, cloud) for each frame from max(first, 1) to last
 //! (1-based, inclusive) that falls to part of parts. last <= 0 means every
 //! ITEM: TIMESTEP. Frames are dealt in rounds of parts, in serpentine order
@@ -89,15 +92,32 @@ void forEachLammpsFrame(
         int, molSys::PointCloud<molSys::Point<double>, double> &)> &fn,
     int nThreads = 0, int part = 0, int parts = 1);
 
-//! Function for reading in a specified frame (frame number and not timestep
-//! value)
-//! One id/type/x/y/z frame of the default oxygen selection: type 2 when
-//! any atom has that type, otherwise type 1. Returns false for any other
-//! column layout, leaving the cloud untouched by a successful read.
+//! The oxygens of frame `frame` (1-based) of a LAMMPS dump, for a caller that
+//! names no type. They are the atoms whose element column names an oxygen: O,
+//! OW, OH, or a type of the Universal Force Field such as O_3, in upper or lower
+//! case. When no atom has such a name they are the atoms of type 2, or those of
+//! type 1 when no atom has type 2. Returns false, with an empty cloud and a
+//! message on standard error, when the file has no such frame. Throws where
+//! readLammpsTrj does, and a std::runtime_error when the atoms named oxygen
+//! have several types, because an analysis takes this cloud as one species.
 bool readDefaultOxygen(const std::string &filename, int frame,
                        molSys::PointCloud<molSys::Point<double>, double> &yCloud);
 
-molSys::PointCloud<molSys::Point<double>, double>
+//! Whether frame `frame` (1-based) of a LAMMPS dump has an element column, whose
+//! names readDefaultOxygen goes by. False when the file has no such frame.
+bool dumpNamesElements(const std::string &filename, int frame);
+
+//! Frame targetFrame (1-based, a frame number and not a timestep) of a
+//! LAMMPS dump, every atom. The frame is built in the storage of yCloud and
+//! handed back as the result, so yCloud holds no atoms after the call:
+//! cloud = readLammpsTrj(path, frame, cloud) reuses the storage of cloud.
+//! An atom line without a number in a column that the reader uses is left
+//! out, with a message on standard error. A frame with too few atom lines,
+//! or whose header names no type or no coordinate column, throws a
+//! std::runtime_error. A frame with the box of dump_modify triclinic/general
+//! is turned into the one that LAMMPS runs in, a along x and b in the xy
+//! plane. The next two readers do the same.
+[[nodiscard]] molSys::PointCloud<molSys::Point<double>, double>
 readLammpsTrj(std::string filename, int targetFrame,
               molSys::PointCloud<molSys::Point<double>, double> &yCloud,
               bool isSlice = false,
@@ -108,7 +128,7 @@ readLammpsTrj(std::string filename, int targetFrame,
 //! LAMMPS type (the O in the name is historical). If isSlice is true,
 //! each kept point gets inSlice set; atoms outside the box stay in
 //! the cloud. nop is the type-filtered count.
-molSys::PointCloud<molSys::Point<double>, double> readLammpsTrjO(
+[[nodiscard]] molSys::PointCloud<molSys::Point<double>, double> readLammpsTrjO(
     std::string filename, int targetFrame,
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, int typeO,
     bool isSlice = false,
@@ -118,14 +138,21 @@ molSys::PointCloud<molSys::Point<double>, double> readLammpsTrjO(
 //! One LAMMPS dump frame, one atom type, dropping atoms outside the
 //! slice when isSlice is true. nop is the kept count. An axis with
 //! lo == hi is unconstrained.
-molSys::PointCloud<molSys::Point<double>, double> readLammpsTrjreduced(
+[[nodiscard]] molSys::PointCloud<molSys::Point<double>, double> readLammpsTrjreduced(
     std::string filename, int targetFrame,
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, int typeI,
     bool isSlice = false,
     std::array<double, 3> coordLow = std::array<double, 3>{0, 0, 0},
     std::array<double, 3> coordHigh = std::array<double, 3>{0, 0, 0});
 
-//! Function for reading in atom coordinates from an XYZ file
+//! The first frame of an XYZ file. Its comment line can name the cell with
+//! Lattice= and Origin=, and the columns of the atom lines with Properties=.
+//! Without such a list an atom line is a name and a place. The types number the
+//! names in the order of their first appearance, and a name that is a number has
+//! type 1. A frame without a cell gets the extent of its atoms as its box.
+//! Throws a std::runtime_error for a file that is no XYZ file, for a lattice
+//! that is not a cell with a along x and b in the xy plane, and for a list of
+//! columns without a place.
 molSys::PointCloud<molSys::Point<double>, double> readXYZ(std::string filename);
 
 //! Reads bonds into a vector of vectors from a file with a specific format
@@ -150,10 +177,13 @@ struct ChemfilesLoadOptions {
 
 #ifdef SEAMS_HAS_CHEMFILES
 //! How one chemfiles step is turned into a cloud.
-//! typeFilter > 0 keeps that species number. guessOxygen keeps
-//! atomic number 8 when the frame has elements, and otherwise the
-//! LAMMPS oxygen guess (type 2, then type 1). selection is a chemfiles
-//! selection; it is applied before the type filter.
+//! typeFilter > 0 keeps that species number. guessOxygen keeps the atoms whose
+//! element or species is 8. A frame with elements and without an oxygen keeps
+//! every atom, and one without elements goes by the types, 2 and then 1. The
+//! types of a LAMMPS dump or data file are free numbers, so its atoms go by
+//! their names and then by these types, as readDefaultOxygen does. selection is
+//! a chemfiles selection; it is applied to the frame as the file has it, before
+//! the type filter.
 struct ChemfilesRead {
   int frame = 1;
   int typeFilter = -1;
@@ -162,6 +192,16 @@ struct ChemfilesRead {
   ChemfilesLoadOptions load;
 };
 
+//! One step of a file that chemfiles can open. A step past the end or one that
+//! chemfiles cannot read gives an empty cloud. A step whose guessed oxygens have
+//! several types throws a std::runtime_error, and so does one of a compressed
+//! LAMMPS dump (run.lammpstrj.gz) with a tilted cell: chemfiles takes the bound
+//! spans for the edges of such a cell, and only the text of a dump can tell them.
+//! A step of an XYZ file has the cell and the columns that its comment line
+//! names, as in readXYZ, and throws when they cannot be followed. A step of any
+//! other file can keep its cell turned against the axes, as in a DCD file of
+//! CHARMM. The cell is turned to have a along x and b in the xy plane, and the
+//! atoms with it.
 molSys::PointCloud<molSys::Point<double>, double>
 readChemfiles(std::string filename,
               molSys::PointCloud<molSys::Point<double>, double> &yCloud,
@@ -176,7 +216,10 @@ readChemfiles(std::string filename, int targetFrame,
 //! Steps [first, last] (1-based, inclusive; last <= 0 is the end) of one
 //! open chemfiles trajectory, in order. typeFilter -1 keeps every atom.
 //! Each cloud matches readChemfiles(filename, frame, cloud, typeFilter).
-//! A file chemfiles cannot read gives one empty cloud at frame first.
+//! A file or a first step chemfiles cannot read gives one empty cloud at frame
+//! first. A later step it cannot read ends the walk with a std::runtime_error
+//! that names the frame, and so does any step that readChemfiles throws for. An
+//! exception of fn ends the walk and goes to the caller.
 void forEachChemfilesStep(
     const std::string &filename, int first, int last, int typeFilter,
     const ChemfilesLoadOptions &options,
@@ -201,7 +244,12 @@ bool forEachChemfilesFrame(
 //! Postprocessing entry. CON stays on readcon. Every other file goes
 //! through chemfiles when that library is linked. typeI follows the
 //! CLI: negative keeps every atom, positive keeps one species, zero
-//! guesses oxygen.
+//! guesses oxygen (readDefaultOxygen for a LAMMPS dump). A CON frame that is
+//! not in the file, or that cannot be read, throws std::runtime_error with the
+//! reason, and so do a frame of a compressed LAMMPS dump with a tilted cell and
+//! an XYZ frame whose comment line names a lattice or columns that cannot be
+//! followed. The cell has a along x and b in the xy plane: where a file keeps it
+//! otherwise, the cell and the atoms are turned there.
 molSys::PointCloud<molSys::Point<double>, double>
 openFrame(const std::string &filename, int frame, int typeI,
           const std::string &selection = {},
@@ -210,14 +258,33 @@ openFrame(const std::string &filename, int frame, int typeI,
 #ifdef SEAMS_HAS_READCON
 //! Read a .con file through readcon-core. The cell lengths and angles
 //! become the minimage CON box, stored as the dump box the rest of the
-//! engine already hands to linkcell.
+//! engine already hands to linkcell. A frame that is not in the file, or that
+//! cannot be read, gives an empty cloud and a message on standard error.
 molSys::PointCloud<molSys::Point<double>, double>
 readCon(std::string filename, int targetFrame,
         molSys::PointCloud<molSys::Point<double>, double> &yCloud);
 
+//! Read frame frameNo (1-based) of a .con file into yCloud. Returns false,
+//! with yCloud empty, when the file ends before it. Throws std::runtime_error
+//! with the reason when the file or the frame cannot be read. A file that is
+//! read again and again stays mapped, with the places of its frames, until it
+//! changes.
+bool loadConFrame(const std::string &filename, int frameNo,
+                  molSys::PointCloud<molSys::Point<double>, double> &yCloud);
+
+//! Number of frames in a .con file, found from the line counts in their
+//! headers: a frame counts whether or not its numbers can be read. A last frame
+//! that the end of the file cuts off does not count. Throws std::runtime_error
+//! with the reason for a file without a whole frame, and for a header that
+//! cannot be read when text is left behind it.
+int nConFrames(const std::string &filename);
+
 //! Frames [first, last] (1-based, inclusive; last <= 0 is the end) of one
 //! open readcon iterator, in order. Each cloud matches readCon for that
-//! frame. A file readcon cannot open gives one empty cloud at frame first.
+//! frame. A file or a first frame readcon cannot read gives one empty cloud at
+//! frame first. A later frame it cannot read ends the walk with a
+//! std::runtime_error that names the frame. An exception of fn ends the walk
+//! and goes to the caller.
 void forEachConFrame(
     const std::string &filename, int first, int last,
     const std::function<void(

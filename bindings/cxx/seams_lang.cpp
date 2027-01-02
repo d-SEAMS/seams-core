@@ -3,26 +3,30 @@
 
 #include <bond.hpp>
 #include <bop.hpp>
+#include <order_rows.hpp>
 #include <chill_plus_scheme.hpp>
 #include <chordless.hpp>
 #include <cage_affiliation.hpp>
 #include <cage_enum.hpp>
 #include <cutoff_frame.hpp>
 #include <franzblau.hpp>
+#include <hydrogen_owner.hpp>
+#include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
 #include <order_parameter.hpp>
 #include <rdf.hpp>
 #include <rdf2d.hpp>
 #include <ring.hpp>
-#include <seams_c_api.h>
 #include <seams_input.hpp>
 #include <seams_output.hpp>
+#include <team_sizes.hpp>
 #include <thread_team.hpp>
 #include <topo_bulk.hpp>
 #include <topo_one_dim.hpp>
 #include <topo_two_dim.hpp>
 #include <tum_offload.hpp>
+#include <vec3.hpp>
 #include <water_select.hpp>
 
 #include <edge_set.hpp>
@@ -37,10 +41,12 @@
 #include <exception>
 #include <fstream>
 #include <generic.hpp>
+#include <rgsafemath.hpp>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -172,16 +178,6 @@ std::string extension_of(const std::string &path) {
   return path.substr(dot + 1);
 }
 
-Cloud load_path(const std::string &path, int frame, int typeI,
-                const sinp::ChemfilesLoadOptions &options = {}) {
-  // A missing CON path is an error. readCon clears the cloud and returns
-  // it, which would look like an empty frame.
-  if (extension_of(path) == "con" && !gen::file_exists(path)) {
-    throw std::runtime_error("cannot read " + path);
-  }
-  return sinp::openFrame(path, frame, typeI, {}, options);
-}
-
 bool copy_names(const char *const *values, int count,
                 std::vector<std::string> &out) {
   if (count < 0 || (count > 0 && values == nullptr)) {
@@ -269,35 +265,8 @@ struct HbEdge {
 std::vector<HbEdge> hbond_edges_lang(const Cloud &cloud, double cutoff, int oxygen_type,
                                      int hydrogen_type, double dist_cutoff, double angle_cutoff,
                                      bool with_h, bool with_geometry) {
-  Cloud heavy;
-  Cloud hydro;
-  heavy.box = cloud.box;
-  heavy.boxLow = cloud.boxLow;
-  hydro.box = cloud.box;
-  hydro.boxLow = cloud.boxLow;
-  std::vector<int> heavy_to_frame;
-  std::vector<int> hydro_to_frame;
-  for (int i = 0; i < cloud.nop; ++i) {
-    const auto &point = cloud.pts[static_cast<std::size_t>(i)];
-    if (point.type == hydrogen_type) {
-      hydro.pts.push_back(point);
-      hydro_to_frame.push_back(i);
-    } else if (oxygen_type <= 0 || point.type == oxygen_type) {
-      heavy.pts.push_back(point);
-      if (oxygen_type <= 0) {
-        heavy.pts.back().type = 1;
-      }
-      heavy_to_frame.push_back(i);
-    }
-  }
-  heavy.nop = static_cast<int>(heavy.pts.size());
-  hydro.nop = static_cast<int>(hydro.pts.size());
-  for (int i = 0; i < heavy.nop; ++i) {
-    heavy.idIndexMap[heavy.pts[static_cast<std::size_t>(i)].atomID] = i;
-  }
-  for (int i = 0; i < hydro.nop; ++i) {
-    hydro.idIndexMap[hydro.pts[static_cast<std::size_t>(i)].atomID] = i;
-  }
+  auto [heavy, hydro, heavy_to_frame, hydro_to_frame] =
+      bond::hydrogenFrame(cloud, oxygen_type, hydrogen_type);
   std::vector<HbEdge> out;
   if (heavy.nop == 0 || hydro.nop == 0) {
     return out;
@@ -343,7 +312,7 @@ std::vector<HbEdge> hbond_edges_lang(const Cloud &cloud, double cutoff, int oxyg
         }
         const auto oo = gen::relDist(heavy, acceptor, donor);
         const std::vector<double> oo_vec{oo[0], oo[1], oo[2]};
-        const double oo_len = std::sqrt(oo[0] * oo[0] + oo[1] * oo[1] + oo[2] * oo[2]);
+        const double oo_len = seams::vec3::norm(oo);
         const double dist2 = dist_cutoff * dist_cutoff;
         for (const int hindex : donor_it->second) {
           if (hindex < 0 || hindex >= hydro.nop) {
@@ -353,7 +322,7 @@ std::vector<HbEdge> hbond_edges_lang(const Cloud &cloud, double cutoff, int oxyg
               heavy, acceptor, hydro.pts[static_cast<std::size_t>(hindex)].x,
               hydro.pts[static_cast<std::size_t>(hindex)].y,
               hydro.pts[static_cast<std::size_t>(hindex)].z);
-          const double oh2 = oh[0] * oh[0] + oh[1] * oh[1] + oh[2] * oh[2];
+          const double oh2 = seams::vec3::squared(oh);
           if (oh2 >= dist2) {
             continue;
           }
@@ -432,7 +401,7 @@ void fill_box(const Cloud &cloud, double box9[9]) {
   // xhi - xlo, not xhi_bound - xlo_bound.
   double cell[3][3];
   double origin[3];
-  nneigh::dumpBoundsToH(cloud.box, cloud.boxLow, cell, origin);
+  nneigh::dumpBoundsToH(cloud, cell, origin);
   box9[0] = origin[0];
   box9[1] = origin[1];
   box9[2] = origin[2];
@@ -445,9 +414,8 @@ void fill_box(const Cloud &cloud, double box9[9]) {
 }
 
 void apply_box(Cloud &cloud, const double *box9) {
-  if (!nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, box9[0], box9[1],
-                                    box9[2], box9[3], box9[4], box9[5], box9[6],
-                                    box9[7], box9[8])) {
+  if (!nneigh::setBoxFromLammpsEdges(cloud, box9[0], box9[1], box9[2], box9[3], box9[4],
+                                     box9[5], box9[6], box9[7], box9[8])) {
     cloud.box = {box9[3], box9[4], box9[5]};
     cloud.boxLow = {box9[0], box9[1], box9[2]};
   }
@@ -473,6 +441,11 @@ int path_nframes_local(const char *path) {
       }
       return frames;
     }
+#ifdef SEAMS_HAS_READCON
+    if (ext == "con") {
+      return sinp::nConFrames(path);
+    }
+#endif
     // Chemfiles first. A miss falls through to the native counters.
     const int steps = sinp::chemfilesSteps(path);
     if (steps >= 0) {
@@ -571,9 +544,14 @@ struct seams_frame {
 
 const char *seams_lang_version(void) { return SEAMS_LANG_VERSION; }
 
-const char *seams_last_error(void) { return g_error.c_str(); }
+const char *seams_lang_last_error(void) { return g_error.c_str(); }
 
-int seams_path_nframes(const char *path) { return path_nframes_local(path); }
+int seams_lang_path_nframes(const char *path) { return path_nframes_local(path); }
+
+// The former names. Programs and bindings built with them look them up here.
+const char *seams_last_error(void) { return seams_lang_last_error(); }
+
+int seams_path_nframes(const char *path) { return seams_lang_path_nframes(path); }
 
 seams_frame *seams_frame_read(const char *path, int frame, int type_filter) {
   return seams_frame_read_options(path, frame, type_filter, nullptr);
@@ -591,7 +569,9 @@ seams_frame *seams_frame_read_options(
     set_error("frame index must be positive");
     return nullptr;
   }
-  const int nframes = path_nframes_local(path);
+  // A CON file is not counted first: its reader tells a frame past the end from
+  // one it cannot read.
+  const int nframes = extension_of(path) == "con" ? 0 : path_nframes_local(path);
   if (nframes > 0 && frame > nframes) {
     set_error("frame index is past the end of the trajectory");
     return nullptr;
@@ -604,7 +584,7 @@ seams_frame *seams_frame_read_options(
     }
     auto owned = std::make_unique<seams_frame>();
     seams_frame *out = owned.get();
-    out->cloud = load_path(path, frame, type_filter, parsedOptions);
+    out->cloud = sinp::openFrame(path, frame, type_filter, {}, parsedOptions);
     if (out->cloud.currentFrame <= 0) {
       out->cloud.currentFrame = frame > 0 ? frame : 1;
     }
@@ -698,8 +678,8 @@ seams_frame *seams_frame_from_hydrogen_cloud(
     auto owned = std::make_unique<seams_frame>();
     seams_frame *out = owned.get();
     Cloud &cloud = out->cloud;
-    if (!nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, box9[0], box9[1], box9[2],
-                                      box9[3], box9[4], box9[5], box9[6], box9[7], box9[8])) {
+    if (!nneigh::setBoxFromLammpsEdges(cloud, box9[0], box9[1], box9[2], box9[3], box9[4],
+                                       box9[5], box9[6], box9[7], box9[8])) {
       set_error("box edge lengths must be positive");
       return nullptr;
     }
@@ -815,6 +795,28 @@ bool drops_atoms(const seams_frame *frame) {
          static_cast<int>(frame->oxygen_index.size()) < frame->cloud.nop;
 }
 
+// Whether a call for this type stays on the calling thread, by the rule for
+// its atoms (team_sizes.hpp). A null frame has none.
+template <class Rule>
+bool stays(const seams_frame *frame, int type, const Rule &rule) {
+  if (frame == nullptr) {
+    return true;
+  }
+  if (drops_atoms(frame)) {
+    return rule(seams::solo::Atoms{
+        frame->cloud, {}, static_cast<int>(frame->oxygen_index.size())});
+  }
+  const int typ = resolve_type(frame->cloud, type);
+  return rule(seams::solo::Atoms{frame->cloud, {&typ, 1}});
+}
+
+// Whether the graph is the cutoff list. A null or empty name is the graph a
+// call takes by itself.
+bool cutoff_graph(const char *graph, bool unnamed) {
+  return graph == nullptr || graph[0] == '\0' ? unnamed
+                                              : std::strcmp(graph, "cutoff") == 0;
+}
+
 seams_frame oxygen_subframe(const seams_frame *frame) {
   water::Selection selection;
   selection.index = frame->oxygen_index;
@@ -907,7 +909,17 @@ int selected_q4_q6(seams_frame *frame, double *q4, double *q6, double *q4bar,
 int classify_chill(seams_frame *frame, double cutoff, int type,
                    const char *graph, bool plus, const char *rule, int *labels,
                    int counts9[9]) {
-  const seams::FairWidth fair;
+  const std::string_view named = rule == nullptr ? "" : rule;
+  const bool published =
+      named.empty() || named == "chill+" || named == "published";
+  const seams::FairWidth fair(
+      false, stays(frame, type, [&](const seams::solo::Atoms &atoms) {
+        if (!cutoff_graph(graph, true)) {
+          return seams::solo::nearest(atoms, 4);
+        }
+        return plus && published ? seams::solo::chillCutoff(atoms)
+                                 : seams::solo::cutoffList(atoms, cutoff);
+      }));
   clear_error();
   if (frame == nullptr) {
     set_error("frame is null");
@@ -942,70 +954,23 @@ int classify_chill(seams_frame *frame, double cutoff, int type,
       throw std::invalid_argument("unknown CHILL graph '" + which +
                                   "' (use cutoff or mutual)");
     }
-    const std::string ruleText = rule == nullptr ? "" : rule;
-    const bool published =
-        ruleText.empty() || ruleText == "chill+" || ruleText == "published";
-    // Published cutoff CHILL+ reads its own pair rows. The solid-harmonic
-    // kernel handles an orthorhombic cell and a restricted triclinic cell.
-    // The CSR route covers the same cells when that kernel declines, and
-    // every other graph keeps the neighbour list the caller asked for.
-    bool publishedCutoff = false;
-    if (plus && which == "cutoff" && published &&
-        chill::chillPlusPublishedCutoff(frame->cloud, cutoff, typ)) {
-      publishedCutoff = true;
-    } else if (plus && which == "cutoff" && published) {
-      std::vector<int> subset;
-      const std::vector<int> *sub = nullptr;
-      if (typ > 0) {
-        subset.reserve(static_cast<std::size_t>(frame->cloud.nop));
-        for (int i = 0; i < frame->cloud.nop; ++i) {
-          if (frame->cloud.pts[static_cast<std::size_t>(i)].type == typ) {
-            subset.push_back(i);
-          }
-        }
-        sub = &subset;
-      }
-      std::vector<int> offsets;
-      std::vector<int> cols;
-      if (nneigh::orthoFullCsr(frame->cloud, sub, cutoff, offsets, cols, false)) {
-        chill::chillPlusFromCsr(frame->cloud, offsets, cols);
-        write_ice_labels(frame, type, labels, counts9);
-        return 0;
-      }
-    }
-    if (!publishedCutoff) {
+    // Published cutoff CHILL+ lists its own pairs. A frame it declines, and
+    // every other rule or graph, takes the rows the caller asked for.
+    const bool classified =
+        plus && published && which == "cutoff" &&
+        (frame->cloud.nop == 0 ||
+         chill::chillPlusPublishedCutoff(frame->cloud, cutoff, typ));
+    if (!classified) {
       auto nList = bond_list(frame->cloud, cutoff, typ, which, 4);
       if (plus) {
-        chill::applyChillPlus(frame->cloud, nList, chill::chillPlusRule(ruleText),
+        chill::applyChillPlus(frame->cloud, nList, chill::chillPlusRule(named),
                               false);
       } else {
         chill::getCorrel(frame->cloud, nList, false);
         chill::getIceTypeNoPrint(frame->cloud, nList, false);
       }
     }
-    const int n = frame->cloud.nop;
-    frame->labels.assign(static_cast<std::size_t>(std::max(n, 0)), 6);
-    int counts[9] = {};
-    for (int i = 0; i < n; ++i) {
-      const auto &point = frame->cloud.pts[static_cast<std::size_t>(i)];
-      int label = static_cast<int>(point.iceType);
-      if (!keep_atom(point.type, type)) {
-        label = static_cast<int>(molSys::atom_state_type::unclassified);
-      }
-      frame->labels[static_cast<std::size_t>(i)] = label;
-      if (keep_atom(point.type, type)) {
-        counts[label] += 1;
-      }
-    }
-    if (labels != nullptr) {
-      if (n > 0) {
-        std::memcpy(labels, frame->labels.data(),
-                    static_cast<std::size_t>(n) * sizeof(int));
-      }
-    }
-    if (counts9 != nullptr) {
-      std::memcpy(counts9, counts, sizeof(counts));
-    }
+    write_ice_labels(frame, type, labels, counts9);
     return 0;
   } catch (...) {
     remember_exception();
@@ -1118,7 +1083,11 @@ int seams_frame_chill_rings(seams_frame *frame, double cutoff, int type,
                            const char *graph, int max_ring, double skin,
                            int *labels, int counts9[9], int *ring_counts,
                            int ring_counts_len, seams_phase_times *times) {
-  const seams::FairWidth fair;
+  const seams::FairWidth fair(
+      false, stays(frame, type, [&](const seams::solo::Atoms &atoms) {
+        return cutoff_graph(graph, true) ? seams::solo::ringCutoff(atoms, cutoff)
+                                         : seams::solo::ringNearest(atoms, 4);
+      }));
   clear_error();
   if (frame == nullptr || labels == nullptr || counts9 == nullptr ||
       ring_counts == nullptr || max_ring < 3 ||
@@ -1154,16 +1123,7 @@ int seams_frame_chill_rings(seams_frame *frame, double cutoff, int type,
     const std::vector<int> *cols = &fresh_cols;
     if (which == "cutoff") {
       std::vector<int> subset;
-      const std::vector<int> *sub = nullptr;
-      if (typ > 0) {
-        subset.reserve(static_cast<std::size_t>(frame->cloud.nop));
-        for (int i = 0; i < frame->cloud.nop; ++i) {
-          if (frame->cloud.pts[static_cast<std::size_t>(i)].type == typ) {
-            subset.push_back(i);
-          }
-        }
-        sub = &subset;
-      }
+      const auto *sub = seams::solo::ofType(frame->cloud, typ).subset(subset);
       if (skin > 0.0) {
         auto &kept = frame->skin_list;
         if (!kept || kept->cutoff != cutoff || kept->skin != skin) {
@@ -1251,7 +1211,14 @@ int seams_frame_chill(seams_frame *frame, double cutoff, int type,
 int seams_frame_rings(seams_frame *frame, double cutoff, int type,
                       const char *graph, int max_depth, int *counts,
                       int counts_len) {
-  const seams::FairWidth fair;
+  // Hydrogen bonds are looked for among all atoms of the trajectory's frame.
+  const bool hydrogens = graph != nullptr && std::strcmp(graph, "hbond") == 0;
+  const seams::FairWidth fair(
+      false,
+      !hydrogens && stays(frame, type, [&](const seams::solo::Atoms &atoms) {
+        return cutoff_graph(graph, false) ? seams::solo::ringCutoff(atoms, cutoff)
+                                          : seams::solo::ringNearest(atoms, 4);
+      }));
   clear_error();
   if (frame == nullptr || counts == nullptr || max_depth < 3 ||
       counts_len < max_depth + 1) {
@@ -1293,16 +1260,7 @@ int seams_frame_rings(seams_frame *frame, double cutoff, int type,
     }
     if (which == "cutoff") {
       std::vector<int> subset;
-      const std::vector<int> *sub = nullptr;
-      if (typ > 0) {
-        subset.reserve(static_cast<std::size_t>(frame->cloud.nop));
-        for (int i = 0; i < frame->cloud.nop; ++i) {
-          if (frame->cloud.pts[static_cast<std::size_t>(i)].type == typ) {
-            subset.push_back(i);
-          }
-        }
-        sub = &subset;
-      }
+      const auto *sub = seams::solo::ofType(frame->cloud, typ).subset(subset);
       std::vector<int> offsets;
       std::vector<int> cols;
       if (nneigh::orthoFullCsr(frame->cloud, sub, cutoff, offsets, cols, false)) {
@@ -1445,22 +1403,8 @@ void chordless_graph(const Cloud &cloud, double cutoff, int type,
                      std::vector<int> &cols) {
   if (graph == "cutoff") {
     std::vector<int> subset;
-    const std::vector<int> *sub = nullptr;
-    if (type > 0) {
-      bool uniform = cloud.nop > 0;
-      for (int i = 0; i < cloud.nop && uniform; ++i) {
-        uniform = cloud.pts[static_cast<std::size_t>(i)].type == type;
-      }
-      if (!uniform) {
-        for (int i = 0; i < cloud.nop; ++i) {
-          if (cloud.pts[static_cast<std::size_t>(i)].type == type) {
-            subset.push_back(i);
-          }
-        }
-        sub = &subset;
-      }
-    }
-    if (nneigh::orthoFullCsr(cloud, sub, cutoff, offsets, cols, false)) {
+    if (nneigh::orthoFullCsr(cloud, seams::solo::ofType(cloud, type).subset(subset), cutoff,
+                             offsets, cols, false)) {
       return;
     }
   }
@@ -1585,7 +1529,11 @@ int seams_frame_chordless(seams_frame *frame, double cutoff, int type,
 
 int seams_frame_neighbours(seams_frame *frame, double cutoff, int type,
                             const char *graph) {
-  const seams::FairWidth fair;
+  const seams::FairWidth fair(
+      false, stays(frame, type, [&](const seams::solo::Atoms &atoms) {
+        return cutoff_graph(graph, true) ? seams::solo::cutoffList(atoms, cutoff)
+                                         : seams::solo::nearest(atoms, 4);
+      }));
   clear_error();
   if (frame == nullptr || !(cutoff > 0.0) || !std::isfinite(cutoff)) {
     set_error("neighbours need a frame and a finite positive cutoff");
@@ -1803,7 +1751,14 @@ int seams_frame_steinhardt(seams_frame *frame, double cutoff, int type,
 int seams_frame_steinhardt_graph(seams_frame *frame, double cutoff, int type,
                                  int order_l, const char *graph, double *ql,
                                  double *qlbar) {
-  const seams::FairWidth fair;
+  // The call for the selected atoms alone always takes the average.
+  const bool local = qlbar == nullptr && !drops_atoms(frame);
+  const seams::FairWidth fair(
+      false, stays(frame, type, [&](const seams::solo::Atoms &atoms) {
+        return cutoff_graph(graph, false)
+                   ? seams::solo::orderCutoff(atoms, cutoff, order_l, local)
+                   : seams::solo::orderNearest(atoms, 4);
+      }));
   clear_error();
   if (frame == nullptr) {
     set_error("frame is null");
@@ -1870,7 +1825,10 @@ int seams_frame_steinhardt_graph(seams_frame *frame, double cutoff, int type,
 
 int seams_frame_wl(seams_frame *frame, double cutoff, int type, int order_l,
                    double *wl) {
-  const seams::FairWidth fair;
+  const seams::FairWidth fair(
+      false, stays(frame, type, [&](const seams::solo::Atoms &atoms) {
+        return seams::solo::orderCutoff(atoms, cutoff, order_l, false);
+      }));
   clear_error();
   if (frame == nullptr || wl == nullptr) {
     set_error("wl needs a frame");
@@ -1914,7 +1872,11 @@ int seams_frame_wl(seams_frame *frame, double cutoff, int type, int order_l,
 
 int seams_frame_q4_q6(seams_frame *frame, double cutoff, int type, double *q4,
                       double *q6, double *q4bar, double *q6bar) {
-  const seams::FairWidth fair;
+  const seams::FairWidth fair(
+      false, stays(frame, type, [&](const seams::solo::Atoms &atoms) {
+        return seams::solo::orderCutoff(atoms, cutoff, 6,
+                                        q4bar == nullptr && q6bar == nullptr);
+      }));
   clear_error();
   if (frame == nullptr || q4 == nullptr || q6 == nullptr) {
     set_error("q4, q6 and a frame are required");
@@ -1933,18 +1895,8 @@ int seams_frame_q4_q6(seams_frame *frame, double cutoff, int type, double *q4,
           });
     }
     const int typ = resolve_type(frame->cloud, type);
-    chill::SteinhardtQl a4;
-    chill::SteinhardtQl a6;
-    const bool bar4 = q4bar != nullptr;
-    const bool bar6 = q6bar != nullptr;
-    // The shared list is used when both degrees take the same average
-    // flag. A mixed request keeps each cutoff call, so a local column
-    // stays on the local kernel.
-    if (!(bar4 == bar6 &&
-          chill::steinhardtQ4Q6Cutoff(frame->cloud, cutoff, typ, bar4, a4, a6))) {
-      a4 = chill::steinhardtQlCutoff(frame->cloud, cutoff, 4, typ, bar4);
-      a6 = chill::steinhardtQlCutoff(frame->cloud, cutoff, 6, typ, bar6);
-    }
+    chill::SteinhardtQl a4, a6;
+    chill::q4q6Columns(frame->cloud, cutoff, typ, q4bar != nullptr, q6bar != nullptr, a4, a6);
     const int n = frame->cloud.nop;
     if (static_cast<int>(a4.ql.size()) != n || static_cast<int>(a6.ql.size()) != n) {
       set_error("q4 and q6 were not computed");
@@ -1960,8 +1912,9 @@ int seams_frame_q4_q6(seams_frame *frame, double cutoff, int type, double *q4,
         std::memcpy(q6bar, a6.qlBar.data(), static_cast<std::size_t>(n) * sizeof(double));
       }
     }
-    frame->ql = a6.ql;
-    frame->qlbar = q6bar != nullptr ? a6.qlBar : std::vector<double>(static_cast<std::size_t>(std::max(n, 0)), 0.0);
+    frame->ql = std::move(a6.ql);
+    a6.qlBar.resize(frame->ql.size());
+    frame->qlbar = std::move(a6.qlBar);
     return 0;
   } catch (...) {
     remember_exception();
@@ -2040,7 +1993,10 @@ int seams_frame_lsi(seams_frame *frame, const int *centres, int n_centres,
 int seams_frame_q4_q6_chill(seams_frame *frame, double cutoff, int type,
                             double *q4, double *q6, double *q4bar,
                             double *q6bar, int *labels, int counts9[9]) {
-  const seams::FairWidth fair;
+  const seams::FairWidth fair(
+      false, stays(frame, type, [&](const seams::solo::Atoms &atoms) {
+        return seams::solo::orderChillCutoff(atoms, cutoff);
+      }));
   clear_error();
   if (frame == nullptr || q4 == nullptr || q6 == nullptr) {
     set_error("q4, q6 and a frame are required");
@@ -2367,7 +2323,7 @@ signature_vertex_lists(seams_frame *frame, double cutoff, int type,
   }
   const auto foundOf = cage::findBySignatures(
       rings, idx, std::vector<cage::Signature>{signature}, {}, xyzPtr, boxPtr,
-      window, &frame->cloud.boxLow);
+      window, &frame->cloud.boxLow, &frame->cloud.boxEdges);
   std::vector<std::vector<int>> lists;
   lists.reserve(foundOf.at(0).size());
   for (const auto &cage_i : foundOf.at(0)) {
@@ -2450,11 +2406,20 @@ int seams_frame_signature_vertices_edge(seams_frame *frame, double cutoff, int t
   }
 }
 
+namespace {
+
+// A number of bins as an int, or one when no int holds it.
+int bin_count(double bins) {
+  return bins >= 1.0 && bins <= INT_MAX ? static_cast<int>(bins) : 1;
+}
+
+// The width of the bins of a monolayer RDF, 0.05 when none is given.
+double rdf2d_width(double binwidth) { return binwidth > 0.0 ? binwidth : 0.05; }
+
+} // namespace
+
 int seams_frame_rdf_nbins(double rmax, int nbins) {
-  if (nbins > 0) {
-    return nbins;
-  }
-  return std::max(1, static_cast<int>(std::lround(rmax / 0.1)));
+  return nbins > 0 ? nbins : bin_count(rgsafemath::round_inline(rmax / 0.1));
 }
 
 int seams_frame_rdf(const seams_frame *frame, double rmax, int nbins,
@@ -2498,11 +2463,7 @@ int seams_frame_rdf(const seams_frame *frame, double rmax, int nbins,
 }
 
 int seams_frame_rdf2d_nbin(double cutoff, double binwidth) {
-  if (!(binwidth > 0.0)) {
-    binwidth = 0.05;
-  }
-  int nbin = static_cast<int>(cutoff / binwidth);
-  return nbin < 1 ? 1 : nbin;
+  return bin_count(cutoff / rdf2d_width(binwidth));
 }
 
 int seams_frame_rdf2d(seams_frame *frame, double cutoff, double binwidth,
@@ -2515,6 +2476,7 @@ int seams_frame_rdf2d(seams_frame *frame, double cutoff, double binwidth,
   }
   try {
     const int nbin = seams_frame_rdf2d_nbin(cutoff, binwidth);
+    const double width = rdf2d_width(binwidth);
     if (output_dir != nullptr && output_dir[0] != '\0') {
       std::string dir(output_dir);
       if (dir.back() != '/') {
@@ -2525,22 +2487,22 @@ int seams_frame_rdf2d(seams_frame *frame, double cutoff, double binwidth,
                                ? frame->cloud.currentFrame
                                : 1;
       frame->cloud.currentFrame = frame_no;
-      rdf2::rdf2Danalysis_AA(dir, values, frame->cloud, cutoff, binwidth,
+      rdf2::rdf2Danalysis_AA(dir, values, frame->cloud, cutoff, width,
                              frame_no, frame_no);
       for (int i = 0; i < nbin; ++i) {
-        r[i] = binwidth * (static_cast<double>(i) + 0.5);
+        r[i] = width * (static_cast<double>(i) + 0.5);
         g[i] = i < static_cast<int>(values.size()) ? values[static_cast<std::size_t>(i)]
                                                    : 0.0;
       }
       return 0;
     }
-    auto histogram = rdf2::sampleRDF_AA(frame->cloud, cutoff, binwidth, nbin);
+    auto histogram = rdf2::sampleRDF_AA(frame->cloud, cutoff, width, nbin);
     std::vector<double> values(static_cast<std::size_t>(nbin), 0.0);
     auto lengths = rdf2::getSystemLengths(frame->cloud);
-    rdf2::normalizeRDF(frame->cloud.nop, values, histogram, binwidth, nbin,
+    rdf2::normalizeRDF(frame->cloud.nop, values, histogram, width, nbin,
                        lengths, 1);
     for (int i = 0; i < nbin; ++i) {
-      r[i] = binwidth * (static_cast<double>(i) + 0.5);
+      r[i] = width * (static_cast<double>(i) + 0.5);
       g[i] = values[static_cast<std::size_t>(i)];
     }
     return 0;
@@ -2625,16 +2587,10 @@ int seams_frame_monolayer(seams_frame *frame, double cutoff, int type,
   try {
     const int typ = resolve_type(frame->cloud, type);
     std::vector<int> subset;
-    subset.reserve(static_cast<std::size_t>(std::max(frame->cloud.nop, 0)));
-    for (int i = 0; i < frame->cloud.nop; ++i) {
-      if (frame->cloud.pts[static_cast<std::size_t>(i)].type == typ) {
-        subset.push_back(i);
-      }
-    }
     std::vector<int> offsets;
     std::vector<int> cols;
-    const std::vector<int> *sub =
-        static_cast<int>(subset.size()) == frame->cloud.nop ? nullptr : &subset;
+    const seams::solo::Atoms atoms{frame->cloud, {&typ, 1}};
+    const std::vector<int> *sub = atoms.subset(subset);
     // Depth 3 to 6 is the streamed coverage. The areas are summed while
     // the rings are counted, and the ring vectors are built only when the
     // caller asked for the data file and the census still fits.
@@ -2745,35 +2701,15 @@ int seams_frame_symmetry(seams_frame *frame, double shell_rmsd, int *labels) {
     set_error("symmetry needs a frame and a label buffer");
     return 1;
   }
-  const int n = frame->cloud.nop;
-  if (n <= 0) {
+  try {
+    std::vector<int> kind;
+    symm::classifyIceCloud(frame->cloud, kind, shell_rmsd, false);
+    std::copy(kind.begin(), kind.end(), labels);
     return 0;
+  } catch (...) {
+    remember_exception();
+    return 1;
   }
-  std::vector<double> xyz(static_cast<std::size_t>(n) * 3);
-  for (int i = 0; i < n; ++i) {
-    const auto &point = frame->cloud.pts[static_cast<std::size_t>(i)];
-    xyz[static_cast<std::size_t>(3 * i)] = point.x;
-    xyz[static_cast<std::size_t>(3 * i + 1)] = point.y;
-    xyz[static_cast<std::size_t>(3 * i + 2)] = point.z;
-  }
-  double lattice[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-  const auto &box = frame->cloud.box;
-  if (box.size() >= 3) {
-    lattice[0] = box[0];
-    lattice[4] = box[1];
-    lattice[8] = box[2];
-  }
-  if (box.size() >= 6) {
-    lattice[3] = box[3];
-    lattice[6] = box[4];
-    lattice[7] = box[5];
-  }
-  const int code =
-      seams_symmetry_classify_tol(xyz.data(), n, lattice, shell_rmsd, labels);
-  if (code != 0) {
-    set_error("symmetry classify failed");
-  }
-  return code;
 }
 
 int seams_frames_jump_tau90(const seams_frame *first, const seams_frame *second,

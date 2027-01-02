@@ -39,11 +39,11 @@ done. I am writing this but really, honestly, two people did this.
 Co-authored-by: Joel Doe <joel@iexistreally.com>
 ```
 
-As is evident, the commit should clearly have:
+As is evident, the commit should include:
 
 - The name of the file, or the topic or the subject you have changed or the
   namespace or the functionality you have added **something:**
 - A line describing **something:**
 - An _(optional)_ subheading with more details
-- An _(optional)_ paragraph or essay on why the change was done and anything else you want to share with the devs.
+- An _(optional)_ paragraph or essay on why the change was done and any extra context for the developers.
 - **Co-authorship** IS MANDATORY if applicable. Even if you just had a sandwich with the other person. It won't kill you to share, or to write that.

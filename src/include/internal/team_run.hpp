@@ -134,11 +134,12 @@ template <class F> void run(const std::vector<std::size_t> &sizes, F &&fn) {
   }
   detail::Call<std::remove_reference_t<F>> call;
   call.fn = &fn;
-  bool nested = false;
+  bool alone = std::all_of(sizes.begin(), sizes.end(), [](std::size_t n) { return n < 2; });
 #ifdef SEAMS_HAS_OPENMP
-  nested = omp_in_parallel() != 0;
+  alone = alone || omp_in_parallel() != 0;
 #endif
-  if (!nested && othersHoldHalf()) {
+  // One chunk in each stage needs no worker, and no look at other processes.
+  if (!alone && othersHoldHalf()) {
     lc_set_threads(poolFor(0));
     if (lc_team_run(sizes.size(), sizes.data(), &decltype(call)::trampoline, &call) != 0) {
       throw std::runtime_error("linkcell team run failed");
@@ -160,21 +161,29 @@ inline std::size_t chunksOf(std::size_t n, std::size_t grain) {
   return grain == 0 ? 0 : (n + grain - 1) / grain;
 }
 
-// One stage over 0..n in chunks of about `grain`: fn(begin, end,
-// worker). The chunk count is rounded up to a multiple of the workers
-// the run starts, so each takes the same number of equal chunks.
+// Items in each chunk, about `grain`, for stages over 0..n. The chunk
+// count is rounded up to a multiple of the workers a run starts now, so
+// each takes the same number of equal chunks.
+inline std::size_t evenChunk(std::size_t n, std::size_t grain) {
+  std::size_t count = chunksOf(n, std::max<std::size_t>(1, grain));
+  if (count < 2) {
+    return n;
+  }
+  const int most = width();
+  const auto workers = static_cast<std::size_t>(
+      othersHoldHalf() ? most : std::max(1, std::min(most, teamWidth())));
+  if (workers > 1) {
+    count = std::min(n, (count + workers - 1) / workers * workers);
+  }
+  return chunksOf(n, count);
+}
+
+// One stage over 0..n in even chunks: fn(begin, end, worker).
 template <class F> void forRange(std::size_t n, std::size_t grain, F &&fn) {
   if (n == 0) {
     return;
   }
-  std::size_t count = chunksOf(n, std::max<std::size_t>(1, grain));
-  const int most = width();
-  const auto workers = static_cast<std::size_t>(
-      othersHoldHalf() ? most : std::max(1, std::min(most, teamWidth())));
-  if (count > 1 && workers > 1) {
-    count = std::min(n, (count + workers - 1) / workers * workers);
-  }
-  const std::size_t step = chunksOf(n, count);
+  const std::size_t step = evenChunk(n, grain);
   run({chunksOf(n, step)}, [&](std::size_t, std::size_t chunk, int worker) {
     const std::size_t begin = chunk * step;
     fn(begin, std::min(n, begin + step), worker);

@@ -8,21 +8,59 @@
 // the Open Source Initiative.
 //-----------------------------------------------------------------------------------
 
+#include "crystal_lattice.hpp"
+#include "fresh_temp.hpp"
+#include "rewritten_cell.hpp"
+
 #include <interface_order.hpp>
 #include <ozaki.hpp>
 #include <seams_input.hpp>
+#include <shell_bonds.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <limits>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
 using Catch::Approx;
+
+TEST_CASE("four common neighbours admit exactly three disjoint bond pairs", "[iface]") {
+  // All 64 labelled graphs, with bits outside the common set in every row.
+  constexpr unsigned site[] = {1u << 1, 1u << 4, 1u << 7, 1u << 11};
+  constexpr unsigned common = site[0] | site[1] | site[2] | site[3];
+  for (unsigned graph = 0; graph < 64; ++graph) {
+    unsigned rows[12] = {};
+    int degree[4] = {};
+    unsigned edge = 1;
+    int bonds = 0;
+    for (int i = 0; i < 4; ++i) {
+      for (int j = i + 1; j < 4; ++j, edge <<= 1) {
+        if (graph & edge) {
+          rows[std::countr_zero(site[i])] |= site[j];
+          rows[std::countr_zero(site[j])] |= site[i];
+          ++degree[i];
+          ++degree[j];
+          ++bonds;
+        }
+      }
+    }
+    const auto row = [&](int i) { return rows[i] | ~common; };
+    const bool disjoint = *std::max_element(degree, degree + 4) == 1;
+    const int expected = bonds == 2 ? (disjoint ? 421 : 422) : 0;
+    CAPTURE(graph);
+    REQUIRE(seams::cna::closePacked(common, row) == expected);
+  }
+}
 
 TEST_CASE("a Gaussian-smoothed step has the normal-cdf width", "[iface]") {
   REQUIRE(iface::gaussianStepWidth(2.4) == Approx(2.0 * 1.2815515655446004 * 2.4));
@@ -122,6 +160,39 @@ TEST_CASE("reproducible intervals match full reductions of the seeded draws", "[
   }
 }
 
+TEST_CASE("compensated bootstrap means divide each exact integer total once", "[iface][interval]") {
+  using namespace seams::product;
+  // The weights are in units of 2^-53. Every total fits in 55 bits.
+  constexpr std::uint64_t one = std::uint64_t{1} << 53;
+  const std::array<std::uint64_t, 3> weights{one, 1, 0};
+  for (int draws : {1, 41, 81, 201}) {
+    std::uint64_t state = 1;
+    std::vector<double> means;
+    for (int draw = 0; draw < draws; ++draw) {
+      std::uint64_t total = 0;
+      for (int i = 0; i < 3; ++i) {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        total += weights[state % 3];
+      }
+      // Convert the quotient and remainder separately. The nine possible
+      // nonzero totals give the same rounded value on binary64 and wider hosts.
+      const double divided = static_cast<double>(total / 3) + static_cast<double>(total % 3) / 3;
+      means.push_back(divided * 0x1p-53);
+    }
+    std::sort(means.begin(), means.end());
+    const auto saved = reduction();
+    setReduction(Reduction::Neumaier);
+    const auto result = iface::bootstrapMean({1, 0x1p-53, 0}, draws, 0);
+    setReduction(saved);
+    REQUIRE(result.mean == 0x1.5555555555556p-2);
+    const auto tail = static_cast<std::size_t>((draws - 1) / 40);
+    REQUIRE(result.lo == means[tail]);
+    REQUIRE(result.hi == means[means.size() - 1 - tail]);
+  }
+}
+
 TEST_CASE("compensated resampling preserves small paired differences", "[iface][interval]") {
   using namespace seams::product;
   const auto saved = reduction();
@@ -163,6 +234,18 @@ TEST_CASE("the sampled surface matches the full atom scan", "[iface][density]") 
   REQUIRE(profile.densityWidth == Approx(3.523898646567496).epsilon(1e-10));
   REQUIRE(profile.solidWidthPub == Approx(3.068195473857164).epsilon(1e-10));
   REQUIRE(profile.solidWidthOvi == Approx(3.181719870937215).epsilon(1e-10));
+}
+
+TEST_CASE("Adaptive cutoffs classify both elongated and compressed cubic cells", "[iface]") {
+  // For the compressed cell the raw mean gives a cutoff below 5 and
+  // drops the bonds along both long axes. The two-shell estimate keeps them.
+  for (const auto &crystal : {dseams_test::strainedBcc(4, 4, 5),
+                              dseams_test::strainedBcc(3.25, 5, 5)}) {
+    CAPTURE(crystal.box);
+    const auto study = iface::studyCloud(crystal);
+    REQUIRE(study.cnaCrystal == crystal.nop);
+    REQUIRE(study.cnaOther == 0);
+  }
 }
 
 TEST_CASE("ideal ice Ih is the same crystal under both CHILL+ rules", "[iface]") {
@@ -255,6 +338,182 @@ TEST_CASE("prism blocks and sheet rings name confined ice that CHILL+ CNA and PT
   REQUIRE(bilayer.countPub[0] + bilayer.countPub[1] < bilayer.n);
 }
 
+TEST_CASE("a slab keeps its fronts in every cell of its lattice", "[iface]") {
+  molSys::PointCloud<molSys::Point<double>, double> slab;
+  slab = sinp::readLammpsTrjO("traj/interface_f0.lammpstrj", 1, slab, 1);
+  const auto expected = iface::studyCloud(slab);
+  REQUIRE(expected.kind == iface::Kind::slab);
+  REQUIRE(expected.axis == 2);
+  REQUIRE(expected.solidPub.defined);
+  const auto compare = [&](const char *name, const dseams_test::CellRows &rows, int axis) {
+    INFO(name);
+    const auto study = iface::studyCloud(dseams_test::rewrittenCell(slab, rows));
+    REQUIRE(study.kind == iface::Kind::slab);
+    REQUIRE(study.axis == axis);
+    REQUIRE(study.nDisagree == expected.nDisagree);
+    // A turn of the slab can carry an atom across the limits of a shell label.
+    if (axis == expected.axis) {
+      REQUIRE(study.diamondHex == expected.diamondHex);
+      REQUIRE(study.diamondCubic == expected.diamondCubic);
+    }
+    REQUIRE(study.cnaCrystal == expected.cnaCrystal);
+    REQUIRE(study.ptmPass == expected.ptmPass);
+    REQUIRE(study.prismBlocks == expected.prismBlocks);
+    REQUIRE(study.bins.size() == expected.bins.size());
+    for (std::size_t b = 0; b < study.bins.size(); ++b) {
+      INFO("bin " << b);
+      REQUIRE(study.bins[b].mid == Approx(expected.bins[b].mid).epsilon(1e-12));
+      REQUIRE(study.bins[b].n == expected.bins[b].n);
+      REQUIRE(study.bins[b].disagree == expected.bins[b].disagree);
+      REQUIRE(study.bins[b].solidPub == expected.bins[b].solidPub);
+    }
+    REQUIRE(study.solidPub.defined);
+    REQUIRE(study.solidPub.thickness == Approx(expected.solidPub.thickness).epsilon(1e-9));
+    REQUIRE(study.depthAgree == Approx(expected.depthAgree).epsilon(1e-9));
+    REQUIRE(study.depthDisagree == Approx(expected.depthDisagree).epsilon(1e-9));
+  };
+  for (const auto &cell : dseams_test::kShearedCells) {
+    compare(cell.name, cell.rows, expected.axis);
+  }
+  for (const auto &cell : dseams_test::kLeaningCells) {
+    compare(cell.name, cell.rows, cell.axis);
+  }
+}
+
+TEST_CASE("the q6 report is the same in every cell of a lattice", "[iface]") {
+  molSys::PointCloud<molSys::Point<double>, double> slab;
+  slab = sinp::readLammpsTrjO("traj/interface_f0.lammpstrj", 1, slab, 1);
+  // The report on a dump of one frame, without the number of its long axis.
+  const auto report = [](const molSys::PointCloud<molSys::Point<double>, double> &cloud, int axis) {
+    const auto path = dseams_test::freshFile("q6.lammpstrj");
+    {
+      std::ofstream dump(path);
+      dump.precision(17);
+      const bool leans = cloud.box.size() >= 6;
+      dump << "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n"
+           << cloud.nop << "\nITEM: BOX BOUNDS " << (leans ? "xy xz yz " : "") << "pp pp pp\n";
+      for (std::size_t d = 0; d < 3; ++d) {
+        dump << cloud.boxLow[d] << ' ' << cloud.boxLow[d] + cloud.box[d];
+        if (leans) {
+          dump << ' ' << cloud.box[3 + d];
+        }
+        dump << '\n';
+      }
+      dump << "ITEM: ATOMS id type x y z\n";
+      for (const auto &p : cloud.pts) {
+        dump << p.atomID << " 1 " << p.x << ' ' << p.y << ' ' << p.z << '\n';
+      }
+    }
+    std::string text = iface::formatQ6Growth(path.string(), 1.0);
+    std::filesystem::remove_all(path.parent_path());
+    const std::string found = " 864 " + std::to_string(axis) + " ";
+    const auto at = text.find(found);
+    REQUIRE(at != std::string::npos);
+    return text.replace(at, found.size(), " 864 axis ");
+  };
+  const std::string expected = report(slab, 2);
+  for (const auto &cell : dseams_test::kLeaningCells) {
+    INFO(cell.name);
+    REQUIRE(report(dseams_test::rewrittenCell(slab, cell.rows), cell.axis) == expected);
+  }
+}
+
+TEST_CASE("a nucleus keeps its radius in every cell of its lattice", "[iface]") {
+  molSys::PointCloud<molSys::Point<double>, double> cube;
+  cube = sinp::readLammpsTrjO("traj/nucleation_f1.lammpstrj", 1, cube, 1);
+  const auto expected = iface::studyCloud(cube, 3.5, 1.0, false);
+  REQUIRE(expected.kind == iface::Kind::nucleus);
+  REQUIRE(expected.solidPub.fronts.size() == 1);
+  const auto compare = [&](const char *name, const dseams_test::CellRows &rows) {
+    INFO(name);
+    const auto study = iface::studyCloud(dseams_test::rewrittenCell(cube, rows), 3.5, 1.0, false);
+    REQUIRE(study.kind == iface::Kind::nucleus);
+    REQUIRE(study.axis == -1);
+    REQUIRE(study.bins.size() == expected.bins.size());
+    for (std::size_t b = 0; b < study.bins.size(); ++b) {
+      INFO("bin " << b);
+      REQUIRE(study.bins[b].n == expected.bins[b].n);
+      REQUIRE(study.bins[b].solidPub == expected.bins[b].solidPub);
+    }
+    REQUIRE(study.solidPub.fronts.size() == 1);
+    REQUIRE(study.solidPub.fronts[0].position ==
+            Approx(expected.solidPub.fronts[0].position).epsilon(1e-9));
+    REQUIRE(study.solidPub.fronts[0].width ==
+            Approx(expected.solidPub.fronts[0].width).epsilon(1e-9));
+  };
+  for (const auto &cell : dseams_test::kShearedCells) {
+    compare(cell.name, cell.rows);
+  }
+  for (const auto &cell : dseams_test::kLeaningCells) {
+    compare(cell.name, cell.rows);
+  }
+}
+
+TEST_CASE("the sampled surface is the same in every cell that keeps the axes",
+          "[iface][density]") {
+  // The rays have fixed directions, so they cross a turned surface elsewhere.
+  // The slab is over twice as long along z as across it, so with three tilts
+  // each of its bound spans is longer than its shortest edge. One of the cube
+  // is always that edge.
+  for (const std::string leaf : {"nucleation_f1", "interface_f0"}) {
+    INFO(leaf);
+    molSys::PointCloud<molSys::Point<double>, double> frame;
+    frame = sinp::readLammpsTrjO("traj/" + leaf + ".lammpstrj", 1, frame, 1);
+    const auto expected = iface::willardChandler(frame, 2.4);
+    REQUIRE(expected.defined);
+    for (const auto &cell : dseams_test::kShearedCells) {
+      INFO(cell.name);
+      const auto surface =
+          iface::willardChandler(dseams_test::rewrittenCell(frame, cell.rows), 2.4);
+      REQUIRE(surface.defined);
+      REQUIRE(surface.nRays == expected.nRays);
+      REQUIRE(surface.meanRadius == Approx(expected.meanRadius).epsilon(1e-9));
+      REQUIRE(surface.surfaceRms == Approx(expected.surfaceRms).epsilon(1e-9));
+      REQUIRE(surface.densityWidth == Approx(expected.densityWidth).epsilon(1e-9));
+    }
+    for (const auto &cell : dseams_test::kLeaningCells) {
+      INFO(cell.name);
+      const auto surface =
+          iface::willardChandler(dseams_test::rewrittenCell(frame, cell.rows), 2.4);
+      REQUIRE(surface.defined);
+    }
+  }
+}
+
+TEST_CASE("a sheet counts once wherever the cell cuts it", "[iface]") {
+  // Each layer is puckered by 0.1 A. The first lies on the lower face of the
+  // cell, inside of it, or one bond below the upper face, which cuts the second.
+  for (const int layers : {1, 2}) {
+    auto sheet = iface::honeycombSheet(4, 3, layers);
+    for (int i = 0; i < sheet.nop; ++i) {
+      sheet.pts[static_cast<std::size_t>(i)].z += i % 2 == 0 ? 0.1 : -0.1;
+    }
+    const auto expected = iface::studyCloud(sheet);
+    REQUIRE(expected.thinSheets == layers);
+    REQUIRE((layers == 1 ? expected.polygonAtoms : expected.bilayerAtoms) == expected.n);
+    for (const double height : {0.0, 5.0, 20.0 - 2.75}) {
+      CAPTURE(layers, height);
+      auto moved = sheet;
+      for (auto &p : moved.pts) {
+        p.z += height - 5.0;
+        p.z -= 20.0 * std::floor(p.z / 20.0);
+      }
+      const auto compare = [&](const iface::Study &study) {
+        REQUIRE(study.thinSheets == layers);
+        REQUIRE(study.polygonAtoms == expected.polygonAtoms);
+        REQUIRE(study.bilayerAtoms == expected.bilayerAtoms);
+        REQUIRE(study.prismBlocks == 0);
+        REQUIRE(study.cnaCrystal == 0);
+      };
+      compare(iface::studyCloud(moved));
+      for (const auto &cell : dseams_test::kLeaningCells) {
+        INFO(cell.name);
+        compare(iface::studyCloud(dseams_test::rewrittenCell(moved, cell.rows)));
+      }
+    }
+  }
+}
+
 TEST_CASE("the interface template counts the published slab environments", "[iface][tetra]") {
   const auto slab = iface::studyDump("traj/interface_f0.lammpstrj", 1);
   REQUIRE(slab.ptmPass == 346);
@@ -294,4 +553,22 @@ TEST_CASE("tetrahedral neighbours have the same cutoff under all 24 assignments"
       REQUIRE(iface::studyCloud(std::move(cloud)).ptmPass == expected);
     } while (std::next_permutation(order.begin(), order.end()));
   }
+}
+
+TEST_CASE("a census whose candidates cannot be listed is an error", "[iface]") {
+  // 8 A reach past the longest image distance of this cube, so every pair is
+  // a candidate, and that is more of them than a 32-bit offset counts.
+  constexpr int n = 46342;
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  cloud.box.assign(3, 9.0);
+  cloud.boxLow.assign(3, 0.0);
+  cloud.nop = n;
+  for (int i = 0; i < n; ++i) {
+    auto &p = cloud.pts.emplace_back();
+    p.atomID = p.molID = i + 1;
+    p.type = 1;
+    p.x = p.y = p.z = 0.0;
+    cloud.idIndexMap[p.atomID] = i;
+  }
+  CHECK_THROWS_AS(iface::studyCloud(std::move(cloud)), std::runtime_error);
 }

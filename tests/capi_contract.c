@@ -284,20 +284,31 @@ static void frame_io_contract(void) {
   expect(seams_system_box(sys, cell, 6), SEAMS_ERR_RANGE, fn, "short buffer");
   expect(seams_system_box(g_empty, cell, 9), SEAMS_ERR_STATE, fn, "no frame");
   expect(seams_system_box(sys, cell, 9), SEAMS_OK, fn, "frame");
-  int same = 1;
-  for (int k = 0; k < 9; ++k) {
-    same &= fabs(cell[k] - box[k]) <= 1e-12 * (1.0 + fabs(box[k]));
+  truth(memcmp(cell, box, sizeof cell) == 0, fn, "cell round trip");
+  /* The sum of an edge and its tilts, less the tilts, is another double than
+   * the edge in every one of these. */
+  const double tilted[4][9] = {{0.0, 0.0, 0.0, 12.0, 12.0, 12.0, 5.1, 0.0, 0.0},
+                               {-1.0, 0.5, 2.0, 12.0, 12.0, 12.0, -4.9, 0.0, 4.9},
+                               {0.1, -0.3, 0.7, 13.7, 9.1, 7.3, 3.3, -2.9, 1.7},
+                               {1.0e3, 1.0 / 3.0, 0.0, 12.0, 12.0, 12.0, 0.0, 0.1, -5.1}};
+  for (int k = 0; k < 4; ++k) {
+    expect(seams_system_set_positions(sys, xyz, n, tilted[k], 9), SEAMS_OK,
+           "seams_system_set_positions", "triclinic cell");
+    expect(seams_system_box(sys, cell, 9), SEAMS_OK, fn, "triclinic frame, new positions");
+    truth(memcmp(cell, tilted[k], sizeof cell) == 0, fn, "triclinic round trip, new positions");
+    expect(seams_system_set_positions(sys, xyz, n, NULL, 0), SEAMS_OK,
+           "seams_system_set_positions", "triclinic cell kept");
+    expect(seams_system_box(sys, cell, 9), SEAMS_OK, fn, "triclinic frame, cell kept");
+    truth(memcmp(cell, tilted[k], sizeof cell) == 0, fn, "triclinic round trip, cell kept");
+    expect(seams_system_set_atoms(sys, xyz, n, box, 9, g_types, ids), SEAMS_OK,
+           "seams_system_set_atoms", "orthorhombic cell after a triclinic one");
+    expect(seams_system_box(sys, cell, 9), SEAMS_OK, fn, "orthorhombic frame");
+    truth(memcmp(cell, box, sizeof cell) == 0, fn, "round trip after a triclinic cell");
+    expect(seams_system_set_atoms(sys, xyz, n, tilted[k], 9, g_types, ids), SEAMS_OK,
+           "seams_system_set_atoms", "triclinic cell");
+    expect(seams_system_box(sys, cell, 9), SEAMS_OK, fn, "triclinic frame, new atoms");
+    truth(memcmp(cell, tilted[k], sizeof cell) == 0, fn, "triclinic round trip, new atoms");
   }
-  truth(same, fn, "cell round trip");
-  const double tilted[9] = {-1.0, 0.5, 2.0, 9.0, 8.0, 7.0, 1.5, -0.75, 0.25};
-  expect(seams_system_set_positions(sys, xyz, n, tilted, 9), SEAMS_OK,
-         "seams_system_set_positions", "triclinic cell");
-  expect(seams_system_box(sys, cell, 9), SEAMS_OK, fn, "triclinic frame");
-  same = 1;
-  for (int k = 0; k < 9; ++k) {
-    same &= fabs(cell[k] - tilted[k]) <= 1e-12 * (1.0 + fabs(tilted[k]));
-  }
-  truth(same, fn, "triclinic round trip");
 
   fn = "seams_system_types";
   expect(seams_system_types(NULL, got, n), SEAMS_ERR_NULL, fn, "NULL sys");
@@ -464,6 +475,226 @@ static void past_eof_contract(seams_system *sys, const char *root) {
   }
 }
 
+/* The second of three frames has a coordinate that is no number. The message
+ * says so, which tells it from a frame past the end, and the frames around it
+ * are read. A frame that is not read leaves the last one in place. */
+static void broken_frame_contract(seams_system *sys, const char *root) {
+  static const char *const files[] = {
+#ifdef SEAMS_HAS_READCON
+      "con_second_frame.con",
+#endif
+#ifdef SEAMS_HAS_CHEMFILES
+      "xyz_second_frame.xyz",
+#endif
+      NULL};
+  const char *fn = "seams_system_read";
+  for (size_t i = 0; files[i] != NULL; ++i) {
+    char path[4096];
+    char begins[4200];
+    snprintf(path, sizeof path, "%s/tests/fixtures/malformed/%s", root, files[i]);
+    snprintf(begins, sizeof begins, "cannot read frame 2 of %s: ", path);
+    expect(seams_system_read(sys, path, 1, -1), SEAMS_OK, fn, "the frame before a broken one");
+    truth(seams_system_count(sys) == 2, fn, "the frame before a broken one has its atoms");
+    expect(seams_system_read(sys, path, 2, -1), SEAMS_ERR_ARG, fn, "a broken frame");
+    truth(strncmp(seams_last_error_message(), begins, strlen(begins)) == 0, fn,
+          "the message names the broken frame");
+    truth(seams_system_count(sys) == 2, fn, "a broken frame keeps the last one");
+    expect(seams_system_read(sys, path, 3, -1), SEAMS_OK, fn, "the frame behind a broken one");
+    truth(seams_system_count(sys) == 3, fn, "the frame behind a broken one has its atoms");
+    expect(seams_system_read(sys, path, 4, -1), SEAMS_ERR_RANGE, fn, "past the last frame");
+    truth(strcmp(seams_last_error_message(), "frame 4 is past the last frame in this file") == 0,
+          fn, "the message names the frame past the end");
+    truth(seams_system_count(sys) == 3, fn, "a frame past the end keeps the last one");
+    size_t nframes = 0;
+    expect(seams_path_nframes(path, &nframes), SEAMS_OK, "seams_path_nframes", "a broken frame");
+    truth(nframes == 3, "seams_path_nframes", "a broken frame counts");
+  }
+}
+
+/* Two formats that only chemfiles reads. Every build counts the frames of these
+ * files. A build without chemfiles refuses to read one, names what is missing
+ * and keeps the frame it holds. */
+static void chemfiles_formats_contract(seams_system *sys, const char *root) {
+  static const struct {
+    const char *path;
+    const char *format;
+    size_t frames;
+    int atoms;
+    double first[3]; /* the first atom of the last frame */
+  } files[] = {
+      {"input/traj/confined_water_40.gro", "gro", 3, 1364, {3.57, 4.88, 14.12}},
+      {"tests/fixtures/two_models.pdb", "pdb", 2, 1, {4.0, 5.0, 6.0}},
+  };
+  const char *fn = "seams_system_read";
+  for (size_t i = 0; i < sizeof files / sizeof files[0]; ++i) {
+    char path[4096];
+    snprintf(path, sizeof path, "%s/%s", root, files[i].path);
+    size_t nframes = 0;
+    expect(seams_path_nframes(path, &nframes), SEAMS_OK, "seams_path_nframes", files[i].format);
+    truth(nframes == files[i].frames, "seams_path_nframes", "the frames of a GRO or PDB file");
+#ifdef SEAMS_HAS_CHEMFILES
+    expect(seams_system_read(sys, path, (int)files[i].frames, -1), SEAMS_OK, fn,
+           "the last frame of a GRO or PDB file");
+    double xyz[3 * 1364] = {0};
+    const size_t n = (size_t)files[i].atoms;
+    truth(seams_system_count(sys) == files[i].atoms, fn, "the atoms of the last frame");
+    expect(seams_system_positions(sys, xyz, 3 * n), SEAMS_OK, "seams_system_positions",
+           "the last frame of a GRO or PDB file");
+    for (int k = 0; k < 3; ++k) {
+      truth(fabs(xyz[k] - files[i].first[k]) < 1e-9, fn, "the last frame is the one asked for");
+    }
+#else
+    char wanted[128];
+    snprintf(wanted, sizeof wanted, "chemfiles is not in this build; %s input needs it",
+             files[i].format);
+    const int held = seams_system_count(sys);
+    expect(seams_system_read(sys, path, 1, -1), SEAMS_ERR_ARG, fn, "a format of chemfiles");
+    truth(strcmp(seams_last_error_message(), wanted) == 0, fn, "the message names chemfiles");
+    truth(seams_system_count(sys) == held, fn, "a refused file keeps the frame");
+#endif
+  }
+}
+
+/* Four frames of a dump that names the elements of its atoms, read without a
+ * type. The atoms named oxygen stay, whether the IDs count from 1 (the odd
+ * frames) or have gaps. The oxygens of the last two frames have two types, which
+ * a guess cannot take as one species, so the read asks for one and keeps the
+ * frame it holds. */
+static void oxygen_names_contract(seams_system *sys, const char *root) {
+  const char *fn = "seams_system_read";
+  char path[4096];
+  snprintf(path, sizeof path, "%s/tests/fixtures/named_oxygens.lammpstrj", root);
+  for (int frame = 1; frame <= 2; ++frame) {
+    int types[2] = {0, 0};
+    double xyz[6] = {0};
+    expect(seams_system_read(sys, path, frame, 0), SEAMS_OK, fn, "a dump with names");
+    truth(seams_system_count(sys) == 2, fn, "both atoms named oxygen stay");
+    expect(seams_system_types(sys, types, 2), SEAMS_OK, "seams_system_types", "named oxygens");
+    truth(types[0] == 1 && types[1] == 1, fn, "a named oxygen keeps its type");
+    expect(seams_system_positions(sys, xyz, 6), SEAMS_OK, "seams_system_positions",
+           "named oxygens");
+    truth(xyz[0] == 1.0 && xyz[3] == 4.0, fn, "the oxygens are the first and the last atom");
+  }
+  for (int frame = 3; frame <= 4; ++frame) {
+    char wanted[4300];
+    snprintf(wanted, sizeof wanted,
+             "cannot read frame %d of %s: the atoms named oxygen have the types 1, 4; "
+             "ask for one type",
+             frame, path);
+    const int held = seams_system_count(sys);
+    expect(seams_system_read(sys, path, frame, 0), SEAMS_ERR_ARG, fn, "oxygens of two types");
+    truth(strcmp(seams_last_error_message(), wanted) == 0, fn, "the message names both types");
+    truth(seams_system_count(sys) == held, fn, "a refused guess keeps the frame");
+    expect(seams_system_read(sys, path, frame, 4), SEAMS_OK, fn, "one of the two types");
+    truth(seams_system_count(sys) == 1, fn, "the atom of the type that was asked for");
+  }
+}
+
+/* Three frames of a compressed dump. The cell of the third is tilted. */
+static void packed_dump_contract(seams_system *sys, const char *root) {
+#ifdef SEAMS_HAS_CHEMFILES
+  const char *fn = "seams_system_read";
+  char path[4096];
+  char wanted[4300];
+  snprintf(path, sizeof path, "%s/tests/fixtures/packed_cells.lammpstrj.gz", root);
+  snprintf(wanted, sizeof wanted,
+           "cannot read frame 3 of %s: its cell is tilted; decompress the file", path);
+  size_t nframes = 0;
+  expect(seams_path_nframes(path, &nframes), SEAMS_OK, "seams_path_nframes", "a compressed dump");
+  truth(nframes == 3, "seams_path_nframes", "the frames of a compressed dump");
+  expect(seams_system_read(sys, path, 2, -1), SEAMS_OK, fn, "a compressed dump");
+  truth(seams_system_count(sys) == 2, fn, "the atoms of a compressed dump");
+  expect(seams_system_read(sys, path, 3, -1), SEAMS_ERR_ARG, fn, "a tilted compressed dump");
+  truth(strcmp(seams_last_error_message(), wanted) == 0, fn, "the message asks for plain text");
+  truth(seams_system_count(sys) == 2, fn, "a refused frame keeps the last one");
+#else
+  (void)sys;
+  (void)root;
+#endif
+}
+
+/* Three frames of an XYZ file. The comment line of the first names columns in
+ * front of the place, and a tilted cell away from the origin. The second one has
+ * the place first and a straight cell. The third names no place, so no words of
+ * its lines are taken for one. */
+static void xyz_columns_contract(seams_system *sys, const char *root) {
+  static const double cells[2][9] = {{-1.0, 0.5, 0.0, 20.0, 18.0, 16.0, 4.0, -3.0, 2.0},
+                                     {0.0, 0.0, 0.0, 12.0, 11.0, 10.0, 0.0, 0.0, 0.0}};
+  static const double places[2][6] = {{1.0, 2.0, 3.0, 1.5, 2.5, 3.5},
+                                      {4.0, 5.0, 6.0, 4.5, 5.5, 6.5}};
+  const char *fn = "seams_system_read";
+  int frames = 1; /* that a build without chemfiles reads */
+  char path[4096];
+  snprintf(path, sizeof path, "%s/tests/fixtures/named_columns.xyz", root);
+#ifdef SEAMS_HAS_CHEMFILES
+  frames = 2;
+#endif
+  for (int frame = 1; frame <= frames; ++frame) {
+    double box[9] = {0};
+    double xyz[6] = {0};
+    expect(seams_system_read(sys, path, frame, -1), SEAMS_OK, fn, "named columns");
+    truth(seams_system_count(sys) == 2, fn, "the atoms of an XYZ file with named columns");
+    expect(seams_system_box(sys, box, 9), SEAMS_OK, "seams_system_box", "named columns");
+    truth(memcmp(box, cells[frame - 1], sizeof box) == 0, "seams_system_box",
+          "the comment line of an XYZ file names the cell");
+    expect(seams_system_positions(sys, xyz, 6), SEAMS_OK, "seams_system_positions",
+           "named columns");
+    truth(memcmp(xyz, places[frame - 1], sizeof xyz) == 0, "seams_system_positions",
+          "the comment line of an XYZ file names the columns of the place");
+  }
+#ifdef SEAMS_HAS_CHEMFILES
+  char wanted[4300];
+  snprintf(wanted, sizeof wanted,
+           "cannot read frame 3 of %s: XYZ Properties=\"species:S:1:velo:R:3\" names no column "
+           "pos:R:3.",
+           path);
+  expect(seams_system_read(sys, path, 3, -1), SEAMS_ERR_ARG, fn, "columns without a place");
+  truth(strcmp(seams_last_error_message(), wanted) == 0, fn, "the message has the list");
+  truth(seams_system_count(sys) == 2, fn, "a refused frame keeps the last one");
+#endif
+}
+
+/* Two waters in two frames, of which the first alone has a cell. The bond of the
+ * first frame is no bond in the second, where no atom has a neighbour. Of the
+ * waters the first is ice, and the hydrogens stand in for ions. */
+static void no_cell_contract(seams_system *sys, const char *root) {
+#ifdef SEAMS_HAS_CHEMFILES
+  const char *fn = "seams_directed_hbonds";
+  const int oxygen = 8;
+  const int ice[6] = {1, 1, 1, 0, 0, 0};
+  char path[4096];
+  snprintf(path, sizeof path, "%s/tests/fixtures/cell_in_first_model.pdb", root);
+  for (int frame = 1; frame <= 2; ++frame) {
+    size_t n = 77;
+    expect(seams_system_read(sys, path, frame, -1), SEAMS_OK, "seams_system_read",
+           "two waters of a PDB file");
+    truth(seams_system_count(sys) == 6, "seams_system_read", "the atoms of two waters");
+    expect(seams_directed_hbonds(sys, 3.5, 2.42, 30.0, &oxygen, 1, &oxygen, 1, 1, 1, NULL, 0, &n),
+           SEAMS_OK, fn, "a frame with a cell and one without");
+    truth(n == (frame == 1 ? 1u : 0u), fn, "a frame without a cell has no bond");
+    seams_brine *front = NULL;
+    int found = 77;
+    expect(seams_brine_analyse(sys, ice, 6, oxygen, 1, 0, 0, &front), SEAMS_OK,
+           "seams_brine_analyse", "a frame with a cell and one without");
+    expect(seams_brine_fronts(front, NULL, NULL, NULL, &found), SEAMS_OK, "seams_brine_fronts",
+           "a frame with a cell and one without");
+    truth(found == (frame == 1), "seams_brine_analyse", "a frame without a cell has no front");
+    seams_brine_destroy(front);
+    int labels[6] = {7, 7, 7, 7, 7, 7};
+    int bare = 0;
+    expect(seams_system_symmetry(sys, 0.0, labels, 6), SEAMS_OK, "seams_system_symmetry",
+           "a frame with a cell and one without");
+    for (int i = 0; i < 6; ++i) {
+      bare += labels[i] == -1;
+    }
+    truth(bare == 6, "seams_system_symmetry", "two waters have no ice label");
+  }
+#else
+  (void)sys;
+  (void)root;
+#endif
+}
+
 static void read_contract(const char *root) {
   char path[4096];
   snprintf(path, sizeof path, "%s/input/traj/agi_water_tiny.lammpstrj", root);
@@ -499,6 +730,12 @@ static void read_contract(const char *root) {
   truth(seams_system_count(sys) == n, "seams_system_read",
         "a failed mmCIF read keeps the frame");
   past_eof_contract(sys, root);
+  broken_frame_contract(sys, root);
+  chemfiles_formats_contract(sys, root);
+  oxygen_names_contract(sys, root);
+  packed_dump_contract(sys, root);
+  xyz_columns_contract(sys, root);
+  no_cell_contract(sys, root);
   seams_system_destroy(sys);
 }
 
@@ -1822,6 +2059,31 @@ static void brine_contract(void) {
   truth(seams_last_error_message()[0] != '\0', fn, "double destroy is reported");
 }
 
+/* The ice of g_good with other cells of its lattice. The nine numbers are the
+ * corner, the edges and the tilts xy, xz and yz, which are whole edges here. */
+static void leaning_ice_contract(void) {
+  const char *fn = "seams_system_symmetry";
+  const double tilts[5][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {5, 1, 1}};
+  seams_system *sys = seams_system_create();
+  for (int t = 0; t < 5; ++t) {
+    double box[9];
+    memcpy(box, g_box, sizeof box);
+    for (int k = 0; k < 3; ++k) {
+      box[6 + k] = tilts[t][k] * g_box[3];
+    }
+    expect(seams_system_set_atoms(sys, g_xyz, (size_t)g_n, box, 9, g_types, NULL), SEAMS_OK,
+           "seams_system_set_atoms", "leaning ice");
+    int labels[N_MAX];
+    int cubic = 0;
+    expect(seams_system_symmetry(sys, 0.0, labels, (size_t)g_n), SEAMS_OK, fn, "leaning ice");
+    for (int i = 0; i < g_n; ++i) {
+      cubic += labels[i] == 1;
+    }
+    truth(cubic == g_n, fn, "every site of cubic ice has its label in a leaning cell");
+  }
+  seams_system_destroy(sys);
+}
+
 static void fingerprint_contract(void) {
   seams_topo *fp = NULL;
   expect(seams_fingerprint(g_good, 3.5, 0, 4, SEAMS_GRAPH_CUTOFF, 2, 0, &fp), SEAMS_OK,
@@ -2301,10 +2563,54 @@ static void pore_contract(void) {
          SEAMS_ERR_ARG, fn, "infinite SOAP cutoff");
   expect(seams_soap_spectrum(g_good, 2, 2, 3.5, NAN, NULL, 0, NULL, 0, &soap_dim),
          SEAMS_ERR_ARG, fn, "nonfinite Gaussian width");
+
+  fn = "seams_soap_spectrum_route";
+  size_t route_dim = 0;
+  expect(seams_soap_spectrum_route(NULL, 2, 2, 3.5, 0.5, SEAMS_SOAP_PROCESS, NULL, 0, NULL, 0,
+                                   &route_dim),
+         SEAMS_ERR_NULL, fn, "NULL frame");
+  expect(seams_soap_spectrum_route(g_good, 2, 2, 3.5, 0.5, 3, NULL, 0, NULL, 0, &route_dim),
+         SEAMS_ERR_ARG, fn, "unknown route");
+  expect(seams_soap_spectrum_route(g_good, 2, 2, 3.5, 0.5, SEAMS_SOAP_PROCESS, NULL, 0, NULL, 0,
+                                   &route_dim),
+         SEAMS_OK, fn, "query");
+  truth(route_dim == soap_dim, fn, "the dimension of seams_soap_spectrum");
 }
 
 /* ------------------------------------------------------------------ */
 /* Smooth collective variables                                         */
+
+/* The four tetrahedron vertices give G = a^2 I. Its determinant lies
+ * outside binary64 at both scales, but the volume and gradient fit. */
+static void cv_volume_contract(void) {
+  const char *fn = "seams_cv_value";
+  for (int exponent = -200; exponent <= 200; exponent += 400) {
+    const double a = ldexp(1.0, exponent);
+    const double lo = 7 * a, hi = 9 * a;
+    const double xyz[12] = {hi, hi, hi, hi, lo, lo, lo, hi, lo, lo, lo, hi};
+    const double box[9] = {0, 0, 0, 16 * a, 16 * a, 16 * a, 0, 0, 0};
+    seams_system *sys = seams_system_create();
+    seams_cv *cv = NULL;
+    expect(seams_system_set_atoms(sys, xyz, 4, box, 9, NULL, NULL), SEAMS_OK,
+           "seams_system_set_atoms", "scaled tetrahedron");
+    expect(seams_cv_create(a, 0, 6, 0, 3 * a, 4 * a, 6, &cv), SEAMS_OK, "seams_cv_create",
+           "scaled switch");
+    expect(seams_cv_rebuild(cv, sys, 0, NULL, 0, 0), SEAMS_OK, "seams_cv_rebuild",
+           "scaled tetrahedron");
+    double volume = 0.0, grad[12] = {0};
+    expect(seams_cv_value(cv, sys, SEAMS_CV_GYRATION_VOLUME, -1, &volume, grad, 12),
+           SEAMS_OK, fn, "scaled gyration volume");
+    const double expected = ldexp((20.0 / 3.0) * acos(-1.0) * sqrt(5.0), 3 * exponent);
+    truth(fabs(volume / expected - 1.0) < 1e-15, fn, "volume scales as a cubed");
+    for (int k = 0; k < 12; ++k) {
+      const double sign = xyz[k] == hi ? 1.0 : -1.0;
+      truth(fabs(grad[k] / (expected / (4 * a)) - sign) < 1e-15, fn,
+            "volume gradient scales as a squared");
+    }
+    seams_cv_destroy(cv);
+    seams_system_destroy(sys);
+  }
+}
 
 static void cv_contract(void) {
   const char *fn = "seams_switch_rational";
@@ -2318,6 +2624,9 @@ static void cv_contract(void) {
          "negative r0");
   expect(seams_switch_rational(2.8, 0.3, 2.6, 6, 4, 3.0, 3.5, &s, &ds), SEAMS_ERR_RANGE, fn,
          "m below n");
+  expect(seams_switch_rational(2.8, 0.3, 2.6, INT_MIN, 0, 3.0, 3.5, &s, &ds), SEAMS_ERR_RANGE,
+         fn, "negative n before doubling");
+  truth(s == 0.0 && ds == 0.0, fn, "bad exponents leave the outputs unchanged");
   expect(seams_switch_rational(2.8, 0.3, 2.6, 6, 12, 3.5, 3.5, &s, &ds), SEAMS_ERR_RANGE, fn,
          "empty taper");
   expect(seams_switch_rational(2.8, 0.3, 2.6, 6, 12, 3.0, INFINITY, &s, &ds), SEAMS_ERR_RANGE,
@@ -2325,6 +2634,26 @@ static void cv_contract(void) {
   expect(seams_switch_rational(2.8, 0.3, 2.6, 6, 12, 3.0, 3.5, &s, NULL), SEAMS_OK, fn,
          "null dsdr");
   truth(s > 0.0 && s < 1.0, fn, "s between zero and one");
+  /* At 9/8 the value is 1 / (1 + (9/8)^2048). Rounding the
+   * reciprocal before taking the power loses about 1e-13. */
+  double only = 0.0;
+  expect(seams_switch_rational(1.125, 1, 0, 2048, 4096, 2, 3, &only, NULL), SEAMS_OK, fn,
+         "large exponent without slope");
+  expect(seams_switch_rational(1.125, 1, 0, 2048, 4096, 2, 3, &s, &ds), SEAMS_OK, fn,
+         "large exponent with slope");
+  truth(only == s, fn, "same value with and without slope");
+  truth(fabs(s / 1.73633703173862278258e-105 - 1.0) < 1e-15, fn, "large exponent value");
+  truth(fabs(ds / -3.16090510311173285220e-102 - 1.0) < 1e-15, fn, "large exponent slope");
+
+  /* At x = 1/2 the rounded value is one. The derivative still contains
+   * -2048 * 2^-2047 / r0, well within the normal range. */
+  expect(seams_switch_rational(0x1p-1061, 0x1p-1060, 0, 2048, 4096, 2, 3, &s, &ds),
+         SEAMS_OK, fn, "subnormal length scale");
+  truth(s == 1.0 && ds == -0x1p-976, fn, "normal slope after scaling");
+
+  expect(seams_switch_rational(0x1p-1020, 1, 0, 6, 12, 0, 0x1p-380, &s, &ds),
+         SEAMS_OK, fn, "short taper");
+  truth(s == 1.0 && ds == -30 * 0x1p-900, fn, "taper slope after scaling");
 
   fn = "seams_cv_create";
   seams_cv *cv = NULL;
@@ -2333,6 +2662,8 @@ static void cv_contract(void) {
          "max_ring 2");
   expect(seams_cv_create(0.3, 2.6, 6, 12, 3.0, 3.2, 11, &cv), SEAMS_ERR_RANGE, fn,
          "max_ring 11");
+  expect(seams_cv_create(0.3, 2.6, INT_MIN, 0, 3.0, 3.2, 6, &cv), SEAMS_ERR_RANGE, fn,
+         "negative n before doubling");
   expect(seams_cv_create(0.3, 3.1, 6, 12, 3.0, 3.2, 6, &cv), SEAMS_ERR_RANGE, fn,
          "d0 above d_on");
   truth(cv == NULL, fn, "out cleared on failure");
@@ -2536,11 +2867,32 @@ static void voronoi_contract(void) {
     truth(fabs(view.volumes[0] - 27.0) < 1e-11, fn, "volume");
     truth(fabs(view.surface_areas[0] - 54.0) < 1e-11, fn, "surface area");
     truth(view.site_offsets[0] == 0 && view.site_offsets[1] == 6, fn, "site offsets");
+    truth(view.shifts != NULL, fn, "shifts pointer");
+    unsigned seen_dirs = 0;
     for (size_t face = 0; face < view.n_faces; ++face) {
       truth(view.neighbours[face] == 0, fn, "self-image");
       truth(fabs(view.face_areas[face] - 9.0) < 1e-11, fn, "face area");
       truth(view.face_offsets[face + 1] - view.face_offsets[face] == 4, fn, "four vertices");
+      const int sx = view.shifts[3 * face];
+      const int sy = view.shifts[3 * face + 1];
+      const int sz = view.shifts[3 * face + 2];
+      truth(abs(sx) + abs(sy) + abs(sz) == 1, fn, "unit lattice shift");
+      /* Three corners in turn span a positive volume with the site when they
+         go round the face outwards. */
+      const double *corner = view.vertex_offsets + 3 * view.face_offsets[face];
+      const double turn =
+          corner[0] * (corner[4] * corner[8] - corner[5] * corner[7]) +
+          corner[1] * (corner[5] * corner[6] - corner[3] * corner[8]) +
+          corner[2] * (corner[3] * corner[7] - corner[4] * corner[6]);
+      truth(turn > 0.0, fn, "outward-wound vertices");
+      if (sx == -1) seen_dirs |= 1u << 0;
+      if (sx == 1) seen_dirs |= 1u << 1;
+      if (sy == -1) seen_dirs |= 1u << 2;
+      if (sy == 1) seen_dirs |= 1u << 3;
+      if (sz == -1) seen_dirs |= 1u << 4;
+      if (sz == 1) seen_dirs |= 1u << 5;
     }
+    truth(seen_dirs == 0x3fu, fn, "all six axis shifts present");
   } else {
     truth(0, fn, "one site, six faces and 24 face vertices");
   }
@@ -2561,6 +2913,253 @@ static void voronoi_contract(void) {
           "all six periodic images partition the elongated box");
   }
   seams_voronoi_destroy(cells);
+  seams_system_destroy(sys);
+
+  /* Unwrapped orthorhombic lattice: verify view.shifts keeps shifts beyond one box. */
+  const double sc_box[] = {0, 0, 0, 10, 10, 10, 0, 0, 0};
+  double wrapped_xyz[125 * 3];
+  double unwrapped_xyz[125 * 3];
+  int wind[125][3];
+  for (int ix = 0; ix < 5; ++ix) {
+    for (int iy = 0; iy < 5; ++iy) {
+      for (int iz = 0; iz < 5; ++iz) {
+        const size_t idx = (size_t)((ix * 5 + iy) * 5 + iz);
+        wind[idx][0] = (int)(idx % 5) - 2;
+        wind[idx][1] = (int)((idx / 5) % 3) - 1;
+        wind[idx][2] = (int)((idx / 15) % 5) - 2;
+        wrapped_xyz[3 * idx] = 1.0 + 2.0 * (double)ix;
+        wrapped_xyz[3 * idx + 1] = 1.0 + 2.0 * (double)iy;
+        wrapped_xyz[3 * idx + 2] = 1.0 + 2.0 * (double)iz;
+        unwrapped_xyz[3 * idx] = wrapped_xyz[3 * idx] + 10.0 * (double)wind[idx][0];
+        unwrapped_xyz[3 * idx + 1] = wrapped_xyz[3 * idx + 1] + 10.0 * (double)wind[idx][1];
+        unwrapped_xyz[3 * idx + 2] = wrapped_xyz[3 * idx + 2] + 10.0 * (double)wind[idx][2];
+      }
+    }
+  }
+  seams_system *sys_w = seams_system_create();
+  seams_system *sys_u = seams_system_create();
+  seams_voronoi *cells_w = NULL;
+  seams_voronoi *cells_u = NULL;
+  fn = "seams_voronoi_get_view";
+  expect(seams_system_set_atoms(sys_w, wrapped_xyz, 125, sc_box, 9, NULL, NULL),
+         SEAMS_OK, fn, "wrapped simple cubic");
+  expect(seams_system_set_atoms(sys_u, unwrapped_xyz, 125, sc_box, 9, NULL, NULL),
+         SEAMS_OK, fn, "unwrapped simple cubic");
+  expect(seams_voronoi_find(sys_w, 0.0, &cells_w), SEAMS_OK, fn, "wrapped voronoi");
+  expect(seams_voronoi_find(sys_u, 0.0, &cells_u), SEAMS_OK, fn, "unwrapped voronoi");
+  if (cells_w != NULL && cells_u != NULL) {
+    seams_voronoi_view vw;
+    seams_voronoi_view vu;
+    expect(seams_voronoi_get_view(cells_w, &vw), SEAMS_OK, fn, "wrapped view");
+    expect(seams_voronoi_get_view(cells_u, &vu), SEAMS_OK, fn, "unwrapped view");
+    truth(vw.n_sites == 125 && vu.n_sites == 125 && vw.n_faces == vu.n_faces,
+          fn, "unwrapped site and face counts match");
+    int saw_far_shift = 0;
+    int all_matched = 1;
+    for (size_t i = 0; i < vw.n_sites && all_matched; ++i) {
+      const size_t wb = vw.site_offsets[i];
+      const size_t we = vw.site_offsets[i + 1];
+      const size_t ub = vu.site_offsets[i];
+      const size_t ue = vu.site_offsets[i + 1];
+      if (we - wb != ue - ub) {
+        all_matched = 0;
+        break;
+      }
+      for (size_t f = wb; f < we; ++f) {
+        const int nb = vw.neighbours[f];
+        const int ex = vw.shifts[3 * f] + wind[i][0] - wind[nb][0];
+        const int ey = vw.shifts[3 * f + 1] + wind[i][1] - wind[nb][1];
+        const int ez = vw.shifts[3 * f + 2] + wind[i][2] - wind[nb][2];
+        if (ex > 1 || ex < -1 || ey > 1 || ey < -1 || ez > 1 || ez < -1) {
+          saw_far_shift = 1;
+        }
+        int found = 0;
+        for (size_t g = ub; g < ue; ++g) {
+          if (vu.neighbours[g] == nb && vu.shifts[3 * g] == ex &&
+              vu.shifts[3 * g + 1] == ey && vu.shifts[3 * g + 2] == ez) {
+            found = 1;
+            break;
+          }
+        }
+        if (!found) {
+          all_matched = 0;
+          break;
+        }
+      }
+    }
+    truth(saw_far_shift, fn, "unwrapped view exercised shifts beyond one box");
+    truth(all_matched, fn, "unwrapped view.shifts matches wrapped plus winding");
+  }
+  seams_voronoi_destroy(cells_w);
+  seams_voronoi_destroy(cells_u);
+  seams_system_destroy(sys_w);
+  seams_system_destroy(sys_u);
+}
+
+static void radical_voronoi_contract(void) {
+  /* Caesium chloride lattice of edge a. The planes to the eight unlike neighbours cut the
+   * octahedron |x| + |y| + |z| <= t, and the six images of a site cut off its corners. */
+  const double a = 4.0;
+  const double points[] = {0, 0, 0, 2, 2, 2};
+  const double box[] = {0, 0, 0, 4, 4, 4, 0, 0, 0};
+  const double radii[] = {1.5, 1.0};
+  const char *fn = "seams_voronoi_find_radical";
+  seams_system *sys = seams_system_create();
+  seams_voronoi *cells = NULL;
+  expect(seams_voronoi_find_radical(NULL, radii, 2, 0, &cells), SEAMS_ERR_NULL, fn, "null system");
+  expect(seams_voronoi_find_radical(sys, radii, 2, 0, &cells), SEAMS_ERR_STATE, fn, "empty system");
+  expect(seams_system_set_atoms(sys, points, 2, box, 9, NULL, NULL), SEAMS_OK, fn, "two sites");
+  expect(seams_voronoi_find_radical(sys, radii, 2, 0, NULL), SEAMS_ERR_NULL, fn, "null result");
+  expect(seams_voronoi_find_radical(sys, NULL, 2, 0, &cells), SEAMS_ERR_NULL, fn, "null radii");
+  expect(seams_voronoi_find_radical(sys, radii, 1, 0, &cells), SEAMS_ERR_ARG, fn, "one radius");
+  expect(seams_voronoi_find_radical(sys, radii, 3, 0, &cells), SEAMS_ERR_ARG, fn, "three radii");
+  expect(seams_voronoi_find_radical(sys, radii, 2, -1, &cells), SEAMS_ERR_RANGE, fn,
+         "negative seed radius");
+  const double refused[] = {-1.0, NAN, INFINITY, DBL_MAX};
+  for (size_t k = 0; k < sizeof refused / sizeof refused[0]; ++k) {
+    const double wrong[] = {1.5, refused[k]};
+    expect(seams_voronoi_find_radical(sys, wrong, 2, 0, &cells), SEAMS_ERR_RANGE, fn,
+           "a radius that is negative, not finite or has no square");
+  }
+  truth(cells == NULL, fn, "a refused call gives no result");
+
+  expect(seams_voronoi_find_radical(sys, radii, 2, 0, &cells), SEAMS_OK, fn, "mixed radii");
+  seams_voronoi_view view;
+  if (cells != NULL && seams_voronoi_get_view(cells, &view) == SEAMS_OK && view.n_sites == 2) {
+    for (int site = 0; site < 2; ++site) {
+      const double sign = site == 0 ? 1.0 : -1.0;
+      const double shift = sign * (radii[0] * radii[0] - radii[1] * radii[1]) / a;
+      const double t = 0.75 * a + shift;
+      const double h = t - 0.5 * a;
+      const double volume = 4.0 * t * t * t / 3.0 - 4.0 * h * h * h;
+      truth(fabs(view.volumes[site] - volume) < 1e-11, fn, "volume of a truncated octahedron");
+      truth(view.site_offsets[site + 1] - view.site_offsets[site] == 14, fn, "fourteen faces");
+      for (size_t face = view.site_offsets[site]; face < view.site_offsets[site + 1]; ++face) {
+        const double area = view.neighbours[face] == site
+                                ? 2.0 * h * h
+                                : 0.5 * sqrt(3.0) * (t * t - 3.0 * h * h);
+        truth(fabs(view.face_areas[face] - area) < 1e-11, fn, "area of a square or a hexagon");
+      }
+    }
+  } else {
+    truth(0, fn, "two cells");
+  }
+  seams_voronoi_destroy(cells);
+
+  /* The second site lies in the cell of every image of the first. */
+  const double swallowing[] = {3.5, 0.1};
+  expect(seams_voronoi_find_radical(sys, swallowing, 2, 0, &cells), SEAMS_OK, fn,
+         "a site without a cell");
+  if (cells != NULL && seams_voronoi_get_view(cells, &view) == SEAMS_OK && view.n_sites == 2) {
+    truth(fabs(view.volumes[0] - 64.0) < 1e-11 && view.volumes[1] == 0.0 &&
+              view.surface_areas[1] == 0.0,
+          fn, "the larger site owns the box");
+    truth(view.n_faces == 6 && view.site_offsets[1] == 6 && view.site_offsets[2] == 6, fn,
+          "a site without a cell has no face");
+  } else {
+    truth(0, fn, "one cell and one empty row");
+  }
+  seams_voronoi_destroy(cells);
+
+  /* Equal radii give the ordinary cells. */
+  const double equal[] = {1.3, 1.3};
+  seams_voronoi *ordinary = NULL;
+  expect(seams_voronoi_find_radical(sys, equal, 2, 0, &cells), SEAMS_OK, fn, "equal radii");
+  expect(seams_voronoi_find(sys, 0, &ordinary), SEAMS_OK, fn, "ordinary cells");
+  seams_voronoi_view plain;
+  if (cells != NULL && ordinary != NULL && seams_voronoi_get_view(cells, &view) == SEAMS_OK &&
+      seams_voronoi_get_view(ordinary, &plain) == SEAMS_OK) {
+    truth(view.n_faces == plain.n_faces && fabs(view.volumes[0] - plain.volumes[0]) < 1e-11 &&
+              fabs(view.volumes[1] - plain.volumes[1]) < 1e-11,
+          fn, "equal radii give the ordinary cells");
+  }
+  seams_voronoi_destroy(ordinary);
+  seams_voronoi_destroy(cells);
+
+  const double together[] = {1, 1, 1, 1, 1, 1};
+  expect(seams_system_set_atoms(sys, together, 2, box, 9, NULL, NULL), SEAMS_OK, fn,
+         "two sites at one position");
+  expect(seams_voronoi_find_radical(sys, equal, 2, 0, &cells), SEAMS_ERR_ARG, fn,
+         "equal radii at one position");
+  seams_system_destroy(sys);
+}
+
+/* Two waters with the massless site of a four-site model (type 3), which is nearer
+ * to both hydrogens than the oxygen is. */
+static void charge_site_contract(void) {
+  const char *fn = "seams_directed_hbonds";
+  const double box[9] = {0, 0, 0, 20.0, 20.0, 20.0, 0, 0, 0};
+  const double xyz[8 * 3] = {
+      5.0, 5.0, 5.0,       /* O1 */
+      5.9572, 5.0, 5.0,    /* H11 pointing to O2 */
+      4.76, 5.9266, 5.0,   /* H12 */
+      5.0946, 5.1223, 5.0, /* M1 */
+      7.8, 5.0, 5.0,       /* O2 */
+      8.3859, 5.7569, 5.0, /* H21 */
+      8.3859, 4.2431, 5.0, /* H22 */
+      7.9546, 5.0, 5.0,    /* M2 */
+  };
+  const int types[8] = {1, 2, 2, 3, 1, 2, 2, 3};
+  const int ids[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  const int mols[8] = {1, 1, 1, 1, 2, 2, 2, 2};
+  const int oxygen = 1;
+  seams_directed_hbond edge;
+  memset(&edge, 0, sizeof edge);
+  edge.size = (uint32_t)sizeof edge;
+  size_t n = 0;
+  seams_system *sys = seams_system_create();
+  expect(seams_system_set_atoms(sys, xyz, 8, box, 9, types, ids), SEAMS_OK,
+         "seams_system_set_atoms", "two four-site waters");
+  expect(seams_set_mols(sys, mols, 8), SEAMS_OK, "seams_set_mols", "two four-site waters");
+  expect(seams_directed_hbonds(sys, 3.5, 2.42, 30.0, &oxygen, 1, &oxygen, 1, 2, 1, &edge, 1, &n),
+         SEAMS_OK, fn, "two four-site waters");
+  truth(n == 1 && edge.donor == 0 && edge.hydrogen == 1 && edge.acceptor == 4, fn,
+        "a charge site takes no hydrogen from its oxygen");
+  seams_system_destroy(sys);
+}
+
+/* Two waters stored without molecule IDs. The oxygens and the hydrogens pair by
+ * their places when every atom has its own ID as molecule and when it has 0. */
+static void without_molecules_contract(void) {
+  const double box[9] = {0, 0, 0, 20.0, 20.0, 20.0, 0, 0, 0};
+  const double oxygens[2 * 3] = {5.0, 5.0, 5.0, 7.8, 5.0, 5.0};
+  const double hydrogens[4 * 3] = {
+      5.9572, 5.0, 5.0,    /* H11 pointing to O2 */
+      4.76, 5.9266, 5.0,   /* H12 */
+      8.3859, 5.7569, 5.0, /* H21 */
+      8.3859, 4.2431, 5.0, /* H22 */
+  };
+  const int types[2] = {1, 1};
+  const int htypes[4] = {2, 2, 2, 2};
+  const int zeros[6] = {0};
+  const int oxygen = 1;
+  seams_system *sys = seams_system_create();
+  expect(seams_system_set_hydrogen_frame(sys, oxygens, 2, types, NULL, NULL, hydrogens, 4, htypes,
+                                         NULL, NULL, box, 9),
+         SEAMS_OK, "seams_system_set_hydrogen_frame", "two waters without molecules");
+  for (int pass = 0; pass < 2; ++pass) {
+    int bonds = 0;
+    size_t n = 0;
+    seams_hbond_edge edge;
+    seams_directed_hbond directed;
+    memset(&edge, 0, sizeof edge);
+    memset(&directed, 0, sizeof directed);
+    edge.size = (uint32_t)sizeof edge;
+    directed.size = (uint32_t)sizeof directed;
+    expect(seams_hbonds(sys, 3.5, 1, 2, 2.42, 30.0, &bonds), SEAMS_OK, "seams_hbonds",
+           "two waters without molecules");
+    truth(bonds == 1, "seams_hbonds", "the bond of two waters without molecules");
+    expect(seams_hbond_edges(sys, 3.5, 1, 2, 2.42, 30.0, SEAMS_HBOND_EDGE_WITH_H, &edge, 1, &n),
+           SEAMS_OK, "seams_hbond_edges", "two waters without molecules");
+    truth(n == 1 && edge.donor == 0 && edge.hydrogen == 2 && edge.acceptor == 1,
+          "seams_hbond_edges", "the bond of two waters without molecules");
+    expect(seams_directed_hbonds(sys, 3.5, 2.42, 30.0, &oxygen, 1, &oxygen, 1, 2, 1, &directed, 1,
+                                 &n),
+           SEAMS_OK, "seams_directed_hbonds", "two waters without molecules");
+    truth(n == 1 && directed.donor == 0 && directed.hydrogen == 2 && directed.acceptor == 1,
+          "seams_directed_hbonds", "the bond of two waters without molecules");
+    expect(seams_set_mols(sys, zeros, 6), SEAMS_OK, "seams_set_mols", "molecule 0 for every atom");
+  }
   seams_system_destroy(sys);
 }
 
@@ -2700,11 +3299,16 @@ int main(int argc, char **argv) {
   rings_contract();
   cages_contract();
   brine_contract();
+  leaning_ice_contract();
   fingerprint_contract();
   trajectory_contract();
   pore_contract();
   cv_contract();
+  cv_volume_contract();
   voronoi_contract();
+  radical_voronoi_contract();
+  charge_site_contract();
+  without_molecules_contract();
   two_pass_cache_contract();
   seams_system_destroy(g_good);
   seams_system_destroy(g_empty);

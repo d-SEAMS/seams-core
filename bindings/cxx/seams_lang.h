@@ -35,8 +35,9 @@ extern "C" {
  * (n_hex, n_cubic, n_water, n_both); they sum to the number of kept atoms.
  * Inclusive totals are n_hex + n_both and n_cubic + n_both.
  * A box is nine doubles: ox, oy, oz, lx, ly, lz, xy, xz, yz.
- * type_filter: 0 guesses oxygen (LAMMPS type 2, else 1); >0 keeps that
- * type; <0 keeps every atom.
+ * type_filter: 0 guesses oxygen (in a LAMMPS dump the atoms that an element
+ * column names so, else type 2, else type 1); >0 keeps that type; <0 keeps
+ * every atom.
  * graph is "mutual" (also "knn"), "cutoff", "knn-union", or "seeded"
  * (cages only). CHILL and CHILL+ take "cutoff" (the default, used when
  * graph is NULL or "") or "mutual", the mutual four-nearest list. Mutual
@@ -64,15 +65,40 @@ typedef struct seams_chemfiles_load_options {
 
 /** @brief seams_lang_version. @ingroup lang_errors */
 const char *seams_lang_version(void);
-/** @brief seams_last_error. @ingroup lang_errors */
-const char *seams_last_error(void);
+/** Why the last call on this thread failed, or an empty text when it
+ * succeeded. Calls that only hand out what a frame holds leave the text
+ * alone. The library owns it. @ingroup lang_errors */
+const char *seams_lang_last_error(void);
 
-/** @brief seams_path_nframes. @ingroup lang_frame */
+/** Number of frames in a trajectory file, or -1 when it cannot be read.
+ * seams_lang_last_error() then names the reason. @ingroup lang_frame */
+int seams_lang_path_nframes(const char *path);
+
+/* The former names of these two functions. libseams exports both names as
+ * well, and its seams_path_nframes takes other arguments. A file that
+ * includes seams.h too defines SEAMS_LANG_DISABLE_DEPRECATED before this
+ * header, and a program that links both libraries names libseams first. */
+#ifndef SEAMS_LANG_DISABLE_DEPRECATED
+#if defined(__GNUC__) || defined(__clang__)
+#define SEAMS_LANG_DEPRECATED(msg) __attribute__((deprecated(msg)))
+#elif defined(_MSC_VER)
+#define SEAMS_LANG_DEPRECATED(msg) __declspec(deprecated(msg))
+#else
+#define SEAMS_LANG_DEPRECATED(msg)
+#endif
+/** Former name of seams_lang_last_error(). @ingroup lang_errors */
+SEAMS_LANG_DEPRECATED("use seams_lang_last_error")
+const char *seams_last_error(void);
+/** Former name of seams_lang_path_nframes(). @ingroup lang_frame */
+SEAMS_LANG_DEPRECATED("use seams_lang_path_nframes")
 int seams_path_nframes(const char *path);
+#endif
 
 /* LANG_READ_BEGIN */
 /** Null when path is null or the file cannot be read.
- * seams_last_error() then names the reason. @ingroup lang_frame */
+ * seams_lang_last_error() then names the reason. The edge a of the cell lies
+ * along x, and b in the xy plane. A frame that the file keeps turned against
+ * the axes is turned as a whole, the cell and the atoms. @ingroup lang_frame */
 seams_frame *seams_frame_read(const char *path, int frame, int type_filter);
 /** Read with chemfiles name filters and type assignments. options may be
  * null, which is identical to seams_frame_read. @ingroup lang_frame */
@@ -87,11 +113,13 @@ seams_frame *seams_frame_from_arrays(const double *xyz, int n,
 /** @brief seams_frame_free. @ingroup lang_frame */
 void seams_frame_free(seams_frame *frame);
 
-/** @brief seams_frame_nop. @ingroup lang_frame */
+/** Number of atoms in the frame, 0 for a null frame. @ingroup lang_frame */
 int seams_frame_nop(const seams_frame *frame);
-/** @brief seams_frame_index. @ingroup lang_frame */
+/** Number of the frame in its file, counted from 1, or 0 for a null frame.
+ * A frame built from arrays has number 1. @ingroup lang_frame */
 int seams_frame_index(const seams_frame *frame);
-/** @brief seams_frame_box. @ingroup lang_frame */
+/** The nine cell numbers of the frame. A null pointer leaves box9 as it is.
+ * @ingroup lang_frame */
 void seams_frame_box(const seams_frame *frame, double box9[9]);
 /** @brief seams_frame_positions. @ingroup lang_frame */
 const double *seams_frame_positions(const seams_frame *frame);
@@ -191,14 +219,16 @@ int seams_frame_chill_rings(seams_frame *frame, double cutoff, int type,
  * seams_frame_neighbour_pairs then returns the directed pairs of that list. @ingroup lang_order */
 int seams_frame_neighbours(seams_frame *frame, double cutoff, int type,
                            const char *graph);
-/** @brief seams_frame_neighbour_pairs. @ingroup lang_order */
+/** Number of directed pairs that the last seams_frame_neighbours call
+ * found, or -1 before any such call. @ingroup lang_order */
 int seams_frame_neighbour_pairs(const seams_frame *frame);
 
 /** H-bond edge export. Rows are sorted by (donor, acceptor, hydrogen).
  * donor and acceptor are frame indices. hydrogen is UINT32_MAX when
  * SEAMS_HBOND_EDGE_WITH_H is not requested. fields is the same bitmask as
  * seams_hbond_edges in seams.h. Any non-null output column needs cap rows.
- * n_out receives the edge count. */
+ * n_out receives the edge count. Hydrogens without molecule ids belong to
+ * the heavy atoms next to them, as in seams_hbonds of seams.h. */
 int seams_frame_hbond_edges(seams_frame *frame, double cutoff, int oxygen_type,
                             int hydrogen_type, double dist_cutoff,
                             double angle_cutoff, int fields, uint32_t *donor,
@@ -297,16 +327,20 @@ int seams_frame_signature_vertices_edge(seams_frame *frame, double cutoff, int t
                                         const char *edge, int cage_index, int *vertices,
                                         int cap, int *n_vertices);
 
-/** @brief seams_frame_rdf_nbins. @ingroup lang_more */
+/** Number of bins for seams_frame_rdf: nbins when it is positive, else one
+ * for each 0.1 angstrom of rmax, at least 1. @ingroup lang_more */
 int seams_frame_rdf_nbins(double rmax, int nbins);
 /** @brief seams_frame_rdf. @ingroup lang_more */
 int seams_frame_rdf(const seams_frame *frame, double rmax, int nbins,
                     int type_i, int type_j, double *r, double *g, int *count,
                     double *volume);
 
-/** @brief seams_frame_rdf2d_nbin. @ingroup lang_more */
+/** Number of bins that seams_frame_rdf2d fills for the same cutoff and
+ * binwidth, at least 1. A binwidth that is not positive stands for 0.05
+ * angstrom in both functions. @ingroup lang_more */
 int seams_frame_rdf2d_nbin(double cutoff, double binwidth);
-/** output_dir NULL skips the topoMonolayer/rdf.dat writer. @ingroup lang_more */
+/** output_dir NULL skips the topoMonolayer/rdf.dat writer. The call fails when
+ * that file could not be written. @ingroup lang_more */
 int seams_frame_rdf2d(seams_frame *frame, double cutoff, double binwidth,
                       const char *output_dir, double *r, double *g);
 
@@ -317,12 +351,15 @@ typedef struct seams_prism_row {
   int imperfect;
 } seams_prism_row;
 
-/** rows NULL asks for the row count in *n_rows (max_depth - 2). @ingroup lang_more */
+/** rows NULL asks for the row count in *n_rows (max_depth - 2). output_dir NULL
+ * writes no files. The call fails when a file below output_dir could not be
+ * written. @ingroup lang_more */
 int seams_frame_prisms(seams_frame *frame, double cutoff, int type,
                        int max_depth, const char *output_dir,
                        seams_prism_row *rows, int *n_rows);
 
-/** @brief seams_frame_monolayer. @ingroup lang_more */
+/** @brief seams_frame_monolayer. output_dir NULL writes no files. The call fails
+ * when a file below output_dir could not be written. @ingroup lang_more */
 int seams_frame_monolayer(seams_frame *frame, double cutoff, int type,
                           int max_depth, double sheet_area,
                           const char *output_dir, int *counts, int counts_len);
@@ -333,9 +370,9 @@ int seams_frame_monolayer(seams_frame *frame, double cutoff, int type,
  * the frame. type > 0 is that LAMMPS type. nmol > 0 keeps those molecule
  * ids as well. type == 0 and nmol == 0 infers the oxygen of each
  * multi-atom molecule. A missing type or molecule, or a selection that
- * keeps nothing, returns 1 and sets seams_last_error. Atoms that are not
- * selected stay in the frame. They are left unclassified, and their order
- * parameters are 0. */
+ * keeps nothing, returns 1 and sets seams_lang_last_error. Atoms that are
+ * not selected stay in the frame. They are left unclassified, and their
+ * order parameters are 0. */
 /** @ingroup lang_frame */
 int seams_frame_select(seams_frame *frame, int type, const int *mols, int nmol);
 
@@ -347,8 +384,8 @@ seams_frame *seams_frame_from_species(const double *xyz, int n,
 /** Heavy atoms, then a separate hydrogen cloud. Heavies occupy
  * [0, n_heavy). Hydrogens follow in the given order. A null id pointer
  * numbers that cloud from 1 across the frame. A null mol pointer copies
- * the atom id into molID. n_hydrogen may be 0. Returns NULL on failure.
- * @ingroup lang_frame */
+ * the atom id into molID, which names no molecule. n_hydrogen may be 0.
+ * Returns NULL on failure. @ingroup lang_frame */
 seams_frame *seams_frame_from_hydrogen_cloud(
     const double *heavy_xyz, int n_heavy, const int *heavy_types,
     const int *heavy_ids, const int *heavy_mols, const double *hydrogen_xyz,
@@ -378,7 +415,9 @@ int seams_frame_symmetry(seams_frame *frame, double shell_rmsd, int *labels);
 
 /** tau_90 of the H-H vectors between two frames. Writes quiet NaN when no
  * water rotates by 90 degrees. oxygen_type and hydrogen_type select the
- * molecule. Returns 1 when a frame is missing. */
+ * molecule. The atom ids tell which hydrogen is which, so each frame may
+ * list the atoms in its own order. Hydrogens without molecule ids belong to
+ * the oxygens next to them. Returns 1 when a frame is missing. */
 /** @ingroup lang_more */
 int seams_frames_jump_tau90(const seams_frame *first, const seams_frame *second,
                             double dt, int oxygen_type, int hydrogen_type,

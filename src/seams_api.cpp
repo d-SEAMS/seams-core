@@ -21,6 +21,7 @@
 #include <brine_front.hpp>
 #include <chordless.hpp>
 #include <cluster.hpp>
+#include <cluster_rows.hpp>
 #include <density.hpp>
 #include <pore.hpp>
 #include <cage_affiliation.hpp>
@@ -29,29 +30,32 @@
 #include <edge_set.hpp>
 #include <franzblau.hpp>
 #include <generic.hpp>
+#include <hydrogen_owner.hpp>
 #include <index_range.hpp>
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <order_rows.hpp>
+#include <periodic_rows.hpp>
+#include <q6_summary.hpp>
+#include <rgsafemath.hpp>
 #include <structure_desc.hpp>
 #ifdef SEAMS_HAS_RGDESC
 #include <rgdesc.hpp>
 #endif
 #include <nucleation_pathway.hpp>
 #include <order_parameter.hpp>
+#include <radical_cells.hpp>
 #include <rdf.hpp>
 #include <topo_fingerprint.hpp>
+#include <vec3.hpp>
 #include <voronoi_qlm.hpp>
-#include <seams_c_api.h>
 #include <seams_input.hpp>
-#ifdef SEAMS_HAS_READCON
-#include <readcon-core.hpp>
-#endif
 #include <region_errors.hpp>
 #include <ring_count.hpp>
 #include <site.hpp>
 #include <smooth_cv.hpp>
-#include <team_run.hpp>
+#include <team_sizes.hpp>
 #include <thread_team.hpp>
 #include <topo_bulk.hpp>
 #include <topo_one_dim.hpp>
@@ -74,6 +78,7 @@
 #include <new>
 #include <numeric>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -228,7 +233,7 @@ void remember() noexcept {
 seams_status linkcell_status(const linkcell::Error &ex) noexcept {
   const std::string_view what = ex.what();
   if (what == "linked-cell mesh is too fine" || what == "periodic image count exceeds 2^24" ||
-      what == "singular or non-positive cell" || what == "n * k overflows") {
+      nneigh::badCell(ex) || what == "n * k overflows") {
     return SEAMS_ERR_RANGE;
   }
   if (what == "a coordinate is not finite") {
@@ -263,10 +268,13 @@ void set_threads() {
 #endif
 }
 
-seams::FairWidth use_threads() {
+// With `small` the call stays on the calling thread.
+seams::FairWidth use_threads(bool small = false) {
   set_threads();
-  return seams::FairWidth(true);
+  return seams::FairWidth(true, small);
 }
+
+using seams::solo::ofType;
 
 bool finite_box(const double *box9) {
   for (int i = 0; i < 9; ++i) {
@@ -342,10 +350,9 @@ bool finite_coordinates(const double *xyz, std::size_t n_atoms) {
   return finite_scan<8>(xyz, 3 * n_atoms);
 }
 
-// The mutual k-nearest fast path searches `typ` on the frame as held.
-// With `type <= 0` that matches `unified_copy` only when every atom has
-// one positive type; a mixed frame takes the copied path instead.
-bool mutual_fast_type(const Cloud &cloud, int type, int &typ) {
+// A positive filter selects the originals. A nonpositive filter can
+// also use them when every atom already has one positive type.
+bool direct_type(const Cloud &cloud, int type, int &typ) {
   if (type > 0) {
     typ = type;
     return true;
@@ -366,33 +373,27 @@ bool mutual_fast_type(const Cloud &cloud, int type, int &typ) {
   return true;
 }
 
+int merge_types(Cloud &work) {
+  for (auto &point : work.pts) {
+    point.type = 1;
+  }
+  return 1;
+}
+
 int normalize_types(Cloud &work, int type) {
-  if (type > 0) {
-    return type;
+  int typ;
+  return direct_type(work, type, typ) ? typ : merge_types(work);
+}
+
+// Kernels which only read the coordinates and types can borrow the
+// frame and its atom-id map. Only a mixed or untyped frame needs storage.
+const Cloud &unified_view(const Cloud &cloud, int type, int &typ, Cloud &owned) {
+  if (direct_type(cloud, type, typ)) {
+    return cloud;
   }
-  if (work.nop <= 0) {
-    return 1;
-  }
-  const int first = work.pts[0].type;
-  bool mixed = first <= 0;
-  for (int i = 1; i < work.nop && !mixed; ++i) {
-    if (work.pts[static_cast<std::size_t>(i)].type != first) {
-      mixed = true;
-    }
-  }
-  if (mixed) {
-    for (auto &point : work.pts) {
-      point.type = 1;
-    }
-    return 1;
-  }
-  const int typ = first > 0 ? first : 1;
-  if (typ != first) {
-    for (auto &point : work.pts) {
-      point.type = typ;
-    }
-  }
-  return typ;
+  owned = cloud;
+  typ = merge_types(owned);
+  return owned;
 }
 
 Cloud unified_copy(const Cloud &cloud, int type, int &typ) {
@@ -411,6 +412,19 @@ std::vector<std::vector<int>> bond_rows(const Cloud &cloud, double cutoff, int t
     throw std::invalid_argument("graph is cutoff or mutual");
   }
   return nneigh::neighListO(cutoff, cloud, typ);
+}
+
+// The same graph as a list of cloud indices: the cutoff shell of some atoms of
+// a frame, or the four nearest of atoms of one type that name each other.
+bool bond_list(const Cloud &cloud, const seams::solo::Atoms &atoms, double cutoff, int typ,
+               int graph, std::vector<int> &offsets, std::vector<int> &cols) {
+  if (graph == SEAMS_GRAPH_CUTOFF) {
+    std::vector<int> subset;
+    return nneigh::orthoFullCsr(cloud, atoms.subset(subset), cutoff, offsets, cols, false);
+  }
+  nneigh::kNearestCsr(cloud, chill::chillPlusNeighbours, cutoff + chill::chillPlusMutualPadding,
+                      typ, true, offsets, cols, false);
+  return static_cast<int>(offsets.size()) == cloud.nop + 1;
 }
 
 struct hbond_edge_internal {
@@ -485,8 +499,7 @@ struct seams_system : seams_object {
   // A load is built here first and swapped in only once it has passed
   // every check, so a failed load leaves the frame as it was.
   std::unordered_map<int, int> spare_ids;
-  std::vector<double> spare_box;
-  std::vector<double> spare_low;
+  Cloud spare_cell; // has a cell and no atoms
   // With stage set, set_positions writes the new coordinates here in the
   // same pass that checks them, and swaps this with cloud.pts only when
   // every value was finite. While staged_current is set, types and ids
@@ -529,8 +542,7 @@ Cloud &kernel_cloud(seams_system *sys, int type, int &typ) {
   } else {
     work.currentFrame = cloud.currentFrame;
     work.nop = cloud.nop;
-    work.box = cloud.box;
-    work.boxLow = cloud.boxLow;
+    molSys::copyCell(cloud, work);
     const int n = static_cast<int>(cloud.pts.size());
     seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
@@ -740,18 +752,6 @@ int count_xyz_frames(const std::string &path) {
   return frames > 0 ? frames : -1;
 }
 
-#ifdef SEAMS_HAS_READCON
-int count_con_frames(const std::string &path) {
-  int frames = 0;
-  readcon::ConFrameIterator cursor(path);
-  for (auto &&frame : cursor) {
-    (void)frame;
-    frames += 1;
-  }
-  return frames;
-}
-#endif
-
 std::vector<std::vector<int>> six_of(std::vector<std::vector<int>> &&rings) {
   std::size_t w = 0;
   for (std::size_t i = 0; i < rings.size(); ++i) {
@@ -825,45 +825,6 @@ void write_ice_labels(const Cloud &work, int type, int *labels, int counts9[9]) 
   }
   if (counts9 != nullptr) {
     std::memcpy(counts9, counts, sizeof(counts));
-  }
-}
-
-double median_of(std::vector<double> values) {
-  if (values.empty()) {
-    return 0.0;
-  }
-  const std::size_t mid = values.size() / 2;
-  std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(mid),
-                   values.end());
-  if (values.size() % 2 == 1) {
-    return values[mid];
-  }
-  const double upper = values[mid];
-  std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(mid - 1),
-                   values.end());
-  return 0.5 * (values[mid - 1] + upper);
-}
-
-void lattice_from_cloud(const Cloud &cloud, double lattice[9]) {
-  lattice[0] = 1.0;
-  lattice[1] = 0.0;
-  lattice[2] = 0.0;
-  lattice[3] = 0.0;
-  lattice[4] = 1.0;
-  lattice[5] = 0.0;
-  lattice[6] = 0.0;
-  lattice[7] = 0.0;
-  lattice[8] = 1.0;
-  const auto &box = cloud.box;
-  if (box.size() >= 3) {
-    lattice[0] = box[0];
-    lattice[4] = box[1];
-    lattice[8] = box[2];
-  }
-  if (box.size() >= 6) {
-    lattice[3] = box[3];
-    lattice[6] = box[4];
-    lattice[7] = box[5];
   }
 }
 
@@ -966,65 +927,24 @@ int rdf_bins_used(double rmax, int bins) {
   if (bins > 0) {
     return bins;
   }
-  return std::max(1, static_cast<int>(std::lround(rmax / 0.1)));
+  return std::max(1, static_cast<int>(rgsafemath::round_inline(rmax / 0.1)));
 }
 
 rdf::PartialRdf partial_of(const Cloud &cloud, double rmax, int bins, int type_i, int type_j) {
   const int bins_used = rdf_bins_used(rmax, bins);
-  int typ = type_i > 0 ? type_i : 1;
-  const Cloud *src = &cloud;
+  int typ = 1;
   Cloud owned;
-  if (type_i <= 0) {
-    const auto &pts = cloud.pts;
-    const int first = cloud.nop > 0 ? pts[0].type : 0;
-    bool uniform = first > 0;
-    for (int i = 1; i < cloud.nop && uniform; ++i) {
-      uniform = pts[static_cast<std::size_t>(i)].type == first;
-    }
-    if (uniform) {
-      typ = first;
-    } else {
-      owned = unified_copy(cloud, type_i, typ);
-      src = &owned;
-    }
-  }
+  const Cloud &src = unified_view(cloud, type_i, typ, owned);
   const int j = type_j > 0 ? type_j : typ;
-  return rdf::partialRdf(*src, typ, j, rmax, bins_used);
+  return rdf::partialRdf(src, typ, j, rmax, bins_used);
 }
 
 std::vector<hbond_edge_internal>
 hbond_edges_detailed(const Cloud &cloud, double cutoff, int oxygen_type, int hydrogen_type,
                      double dist_cutoff, double angle_cutoff, bool with_h,
                      bool with_geometry) {
-  Cloud heavy;
-  Cloud hydro;
-  heavy.box = cloud.box;
-  heavy.boxLow = cloud.boxLow;
-  hydro.box = cloud.box;
-  hydro.boxLow = cloud.boxLow;
-  std::vector<int> heavy_to_frame;
-  std::vector<int> hydro_to_frame;
-  for (int i = 0; i < cloud.nop; ++i) {
-    const auto &point = cloud.pts[static_cast<std::size_t>(i)];
-    if (point.type == hydrogen_type) {
-      hydro.pts.push_back(point);
-      hydro_to_frame.push_back(i);
-    } else if (oxygen_type <= 0 || point.type == oxygen_type) {
-      heavy.pts.push_back(point);
-      if (oxygen_type <= 0) {
-        heavy.pts.back().type = 1;
-      }
-      heavy_to_frame.push_back(i);
-    }
-  }
-  heavy.nop = static_cast<int>(heavy.pts.size());
-  hydro.nop = static_cast<int>(hydro.pts.size());
-  for (int i = 0; i < heavy.nop; ++i) {
-    heavy.idIndexMap[heavy.pts[static_cast<std::size_t>(i)].atomID] = i;
-  }
-  for (int i = 0; i < hydro.nop; ++i) {
-    hydro.idIndexMap[hydro.pts[static_cast<std::size_t>(i)].atomID] = i;
-  }
+  auto [heavy, hydro, heavy_to_frame, hydro_to_frame] =
+      bond::hydrogenFrame(cloud, oxygen_type, hydrogen_type);
   std::vector<hbond_edge_internal> out;
   if (heavy.nop == 0 || hydro.nop == 0) {
     return out;
@@ -1069,7 +989,7 @@ hbond_edges_detailed(const Cloud &cloud, double cutoff, int oxygen_type, int hyd
           continue;
         }
         const auto oo = gen::relDist(heavy, acceptor, donor);
-        const double oo_len = std::sqrt(oo[0] * oo[0] + oo[1] * oo[1] + oo[2] * oo[2]);
+        const double oo_len = seams::vec3::norm(oo);
         const double dist2 = dist_cutoff * dist_cutoff;
         for (const int hindex : donor_it->second) {
           if (hindex < 0 || hindex >= hydro.nop) {
@@ -1079,7 +999,7 @@ hbond_edges_detailed(const Cloud &cloud, double cutoff, int oxygen_type, int hyd
               heavy, acceptor, hydro.pts[static_cast<std::size_t>(hindex)].x,
               hydro.pts[static_cast<std::size_t>(hindex)].y,
               hydro.pts[static_cast<std::size_t>(hindex)].z);
-          const double oh2 = oh[0] * oh[0] + oh[1] * oh[1] + oh[2] * oh[2];
+          const double oh2 = seams::vec3::squared(oh);
           if (oh2 >= dist2) {
             continue;
           }
@@ -1137,9 +1057,8 @@ static seams_status load_frame(seams_system *sys, const double *xyz, size_t n,
     return fail(SEAMS_ERR_BOX, "box contains a non-finite number");
   }
   try {
-    if (!nneigh::setBoxFromLammpsEdges(sys->spare_box, sys->spare_low, box9[0], box9[1],
-                                      box9[2], box9[3], box9[4], box9[5], box9[6],
-                                      box9[7], box9[8])) {
+    if (!nneigh::setBoxFromLammpsEdges(sys->spare_cell, box9[0], box9[1], box9[2], box9[3],
+                                       box9[4], box9[5], box9[6], box9[7], box9[8])) {
       return fail(SEAMS_ERR_BOX, "box edge lengths must be positive");
     }
     if (!finite_coordinates(xyz, n)) {
@@ -1183,8 +1102,7 @@ static seams_status load_frame(seams_system *sys, const double *xyz, size_t n,
     if (rebuild) {
       cloud.idIndexMap.swap(sys->spare_ids);
     }
-    cloud.box.swap(sys->spare_box);
-    cloud.boxLow.swap(sys->spare_low);
+    molSys::swapCell(cloud, sys->spare_cell);
     cloud.nop = count;
     cloud.currentFrame = 1;
     sys->identity_ids = sequential ? n : 0;
@@ -1694,41 +1612,26 @@ seams_status seams_neighbours_build(seams_system *sys, double cutoff, int type,
     return fail(SEAMS_ERR_ARG, "graph is cutoff or mutual");
   }
   try {
-    const auto fair = use_threads();
+    const auto atoms = ofType(sys->cloud, type);
+    const auto fair =
+        use_threads(graph == SEAMS_GRAPH_CUTOFF
+                        ? seams::solo::cutoffCsr(atoms)
+                        : seams::solo::nearest(atoms, chill::chillPlusNeighbours));
     int typ = 1;
     if (graph == SEAMS_GRAPH_CUTOFF) {
       // The cutoff list only reads coordinates. Copying the frame first
       // duplicated every point, including its bond vectors, and that copy
       // was slower than the search.
       const Cloud &work = sys->cloud;
-      const std::vector<int> *sub = nullptr;
-      std::vector<int> subset;
-      if (type > 0) {
-        typ = type;
-        bool uniform = work.nop > 0;
-        for (int i = 0; i < work.nop && uniform; ++i) {
-          if (work.pts[static_cast<std::size_t>(i)].type != typ) {
-            uniform = false;
-          }
-        }
-        if (!uniform) {
-          subset.reserve(static_cast<std::size_t>(work.nop));
-          for (int i = 0; i < work.nop; ++i) {
-            if (work.pts[static_cast<std::size_t>(i)].type == typ) {
-              subset.push_back(i);
-            }
-          }
-          sub = &subset;
-        }
-      }
       auto direct = std::make_unique<seams_neighbours>();
       direct->n = work.nop;
-      if (nneigh::orthoFullCsr(work, sub, cutoff, direct->offsets, direct->cols, false)) {
+      if (bond_list(work, atoms, cutoff, typ, graph, direct->offsets, direct->cols)) {
         *out = static_cast<seams_neighbours *>(track(direct.release()));
         return SEAMS_OK;
       }
     }
-    Cloud work = unified_copy(sys->cloud, type, typ);
+    Cloud owned;
+    const Cloud &work = unified_view(sys->cloud, type, typ, owned);
     auto rows = bond_rows(work, cutoff, typ, graph);
     auto idx = nneigh::neighbourListByIndex(work, rows);
     auto nb = std::make_unique<seams_neighbours>();
@@ -1863,70 +1766,28 @@ seams_status seams_chill_plus(seams_system *sys, double cutoff, int type, int gr
     return fail(SEAMS_ERR_ARG, "rule is published or ovito");
   }
   try {
-    const auto fair = use_threads();
+    const auto atoms = ofType(sys->cloud, type);
+    const auto fair =
+        use_threads(graph == SEAMS_GRAPH_CUTOFF
+                        ? seams::solo::chillCutoff(atoms)
+                        : seams::solo::nearest(atoms, chill::chillPlusNeighbours));
     int typ = 1;
     if ((rule == SEAMS_CHILL_PUBLISHED || rule == SEAMS_CHILL_OVITO) &&
         (graph == SEAMS_GRAPH_CUTOFF ||
-         (graph == SEAMS_GRAPH_MUTUAL && mutual_fast_type(sys->cloud, type, typ)))) {
+         (graph == SEAMS_GRAPH_MUTUAL && direct_type(sys->cloud, type, typ)))) {
       // Labels are written onto the frame. The bond vectors are not: the
       // caller reads the label buffer. Skipping the frame copy keeps the
       // same iceType values the copied frame used to carry out.
       Cloud &work = sys->cloud;
-      if (type > 0) {
-        typ = type;
-      }
-      std::vector<int> subset;
-      const std::vector<int> *sub = nullptr;
-      if (graph == SEAMS_GRAPH_CUTOFF && type > 0) {
-        bool uniform = work.nop > 0;
-        for (int i = 0; i < work.nop && uniform; ++i) {
-          if (work.pts[static_cast<std::size_t>(i)].type != typ) {
-            uniform = false;
-          }
-        }
-        if (!uniform) {
-          subset.reserve(static_cast<std::size_t>(work.nop));
-          for (int i = 0; i < work.nop; ++i) {
-            if (work.pts[static_cast<std::size_t>(i)].type == typ) {
-              subset.push_back(i);
-            }
-          }
-          sub = &subset;
-        }
-      }
       std::vector<int> offsets;
       std::vector<int> cols;
-      bool listed = false;
-      if (graph == SEAMS_GRAPH_MUTUAL) {
-        nneigh::kNearestCsr(work, chill::chillPlusNeighbours,
-                                      cutoff + chill::chillPlusMutualPadding, typ, true, offsets, cols, false);
-        listed = static_cast<int>(offsets.size()) == work.nop + 1;
-      } else {
-        listed = nneigh::orthoFullCsr(work, sub, cutoff, offsets, cols, false);
-      }
-      if (listed) {
+      if (bond_list(work, atoms, cutoff, typ, graph, offsets, cols)) {
         if (rule == SEAMS_CHILL_OVITO) {
           chill::chillPlusOvitoFromCsr(work, offsets, cols);
         } else {
           chill::chillPlusFromCsr(work, offsets, cols, false);
         }
-        const int n = work.nop;
-        int counts[9] = {};
-        for (int i = 0; i < n; ++i) {
-          const auto &point = work.pts[static_cast<std::size_t>(i)];
-          int label = static_cast<int>(point.iceType);
-          if (type > 0 && point.type != type) {
-            label = SEAMS_LABEL_UNCLASSIFIED;
-          }
-          if (label < 0 || label > 8) {
-            label = SEAMS_LABEL_UNCLASSIFIED;
-          }
-          labels[i] = label;
-          counts[label] += 1;
-        }
-        if (counts9 != nullptr) {
-          std::memcpy(counts9, counts, sizeof(counts));
-        }
+        write_ice_labels(work, type, labels, counts9);
         return SEAMS_OK;
       }
     }
@@ -1963,23 +1824,31 @@ seams_status seams_q4q6(seams_system *sys, double cutoff, int type, double *q4,
     return fail(SEAMS_ERR_RANGE, "cutoff must be positive");
   }
   try {
-    const auto fair = use_threads();
+    const auto fair = use_threads(
+        seams::solo::orderCutoff(ofType(sys->cloud, type), cutoff, 6, true));
     int typ = 1;
-    Cloud work = unified_copy(sys->cloud, type, typ);
-    const int n = work.nop;
-    if (q4 != nullptr) {
-      const auto result = chill::steinhardtQlCutoff(work, cutoff, 4, typ, false);
-      if (static_cast<int>(result.ql.size()) < n) {
-        return fail(SEAMS_ERR_INTERNAL, "q4 length is short");
-      }
-      std::memcpy(q4, result.ql.data(), static_cast<std::size_t>(n) * sizeof(double));
+    Cloud owned;
+    const Cloud &work = unified_view(sys->cloud, type, typ, owned);
+    const auto n = static_cast<std::size_t>(work.nop);
+    chill::SteinhardtQl a4, a6;
+    if (q4 && q6) {
+      chill::q4q6Columns(work, cutoff, typ, false, false, a4, a6);
+    } else if (q4) {
+      a4 = chill::steinhardtQlCutoff(work, cutoff, 4, typ, false);
+    } else {
+      a6 = chill::steinhardtQlCutoff(work, cutoff, 6, typ, false);
     }
-    if (q6 != nullptr) {
-      const auto result = chill::steinhardtQlCutoff(work, cutoff, 6, typ, false);
-      if (static_cast<int>(result.ql.size()) < n) {
-        return fail(SEAMS_ERR_INTERNAL, "q6 length is short");
-      }
-      std::memcpy(q6, result.ql.data(), static_cast<std::size_t>(n) * sizeof(double));
+    if (q4 && a4.ql.size() < n) {
+      return fail(SEAMS_ERR_INTERNAL, "q4 length is short");
+    }
+    if (q6 && a6.ql.size() < n) {
+      return fail(SEAMS_ERR_INTERNAL, "q6 length is short");
+    }
+    if (q4 && n > 0) {
+      std::memcpy(q4, a4.ql.data(), n * sizeof(double));
+    }
+    if (q6 && n > 0) {
+      std::memcpy(q6, a6.ql.data(), n * sizeof(double));
     }
     return SEAMS_OK;
   } catch (const std::bad_alloc &) {
@@ -1990,6 +1859,28 @@ seams_status seams_q4q6(seams_system *sys, double cutoff, int type, double *q4,
     return caught();
   }
 }
+
+namespace {
+
+// The columns of certified cells as one object of the caller.
+seams_status give_cells(chill::VoronoiPacked &&mesh, seams_voronoi **out) {
+  if (!mesh.complete) {
+    return fail(SEAMS_ERR_RANGE, "Voronoi search could not certify every cell");
+  }
+  auto result = std::make_unique<seams_voronoi>();
+  result->volumes = std::move(mesh.volumes);
+  result->surfaceAreas = std::move(mesh.surfaceAreas);
+  result->siteOffsets = std::move(mesh.siteOffsets);
+  result->faceAreas = std::move(mesh.faceAreas);
+  result->neighbours = std::move(mesh.neighbours);
+  result->shifts = std::move(mesh.shifts);
+  result->faceOffsets = std::move(mesh.faceOffsets);
+  result->vertexOffsets = std::move(mesh.vertices);
+  *out = static_cast<seams_voronoi *>(track(result.release()));
+  return SEAMS_OK;
+}
+
+} // namespace
 
 seams_status seams_voronoi_find(seams_system *sys, double seed_radius,
                                  seams_voronoi **out) {
@@ -2017,35 +1908,57 @@ seams_status seams_voronoi_find(seams_system *sys, double seed_radius,
     // jittered, Poisson and layered inputs. The radius certificate is
     // independent of this starting estimate.
     constexpr double seedSpacings = 2.3;
-    seed_radius = seedSpacings * std::cbrt(box.lx) * std::cbrt(box.ly) * std::cbrt(box.lz) /
-                  std::cbrt(static_cast<double>(sys->cloud.nop));
+    seed_radius = seedSpacings * rgsafemath::cbrt_certified(box.lx) *
+                  rgsafemath::cbrt_certified(box.ly) * rgsafemath::cbrt_certified(box.lz) /
+                  rgsafemath::cbrt_certified(static_cast<double>(sys->cloud.nop));
   }
   try {
     const auto fair = use_threads();
-    const auto shapes = chill::voronoiCells(sys->cloud, seed_radius);
-    auto result = std::make_unique<seams_voronoi>();
-    result->volumes.reserve(shapes.size());
-    result->surfaceAreas.reserve(shapes.size());
-    result->siteOffsets.reserve(shapes.size() + 1);
-    for (const auto &shape : shapes) {
-      if (!shape.certified) {
-        return fail(SEAMS_ERR_RANGE, "Voronoi search could not certify every cell");
-      }
-      result->volumes.push_back(shape.volume);
-      result->surfaceAreas.push_back(shape.surfaceArea);
-      for (const auto &face : shape.faces) {
-        result->faceAreas.push_back(face.area);
-        result->neighbours.push_back(face.neighbour);
-        result->shifts.insert(result->shifts.end(), face.shift.begin(), face.shift.end());
-        for (const auto &vertex : face.vertices) {
-          result->vertexOffsets.insert(result->vertexOffsets.end(), vertex.begin(), vertex.end());
-        }
-        result->faceOffsets.push_back(result->vertexOffsets.size() / 3);
-      }
-      result->siteOffsets.push_back(result->faceAreas.size());
-    }
-    *out = static_cast<seams_voronoi *>(track(result.release()));
-    return SEAMS_OK;
+    return give_cells(chill::voronoiPacked(sys->cloud, seed_radius), out);
+  } catch (const std::bad_alloc &) {
+    return fail(SEAMS_ERR_NOMEM, "out of memory");
+  } catch (const std::invalid_argument &ex) {
+    return fail(SEAMS_ERR_ARG, ex.what());
+  } catch (...) {
+    return caught();
+  }
+}
+
+seams_status seams_voronoi_find_radical(seams_system *sys, const double *radii, size_t n_radii,
+                                        double seed_radius, seams_voronoi **out) {
+  handle_guard guard(sys);
+  clear_error();
+  if (out == nullptr) {
+    return fail(SEAMS_ERR_NULL, "Voronoi result output is null");
+  }
+  *out = nullptr;
+  if (sys == nullptr) {
+    return fail(SEAMS_ERR_NULL, "system is null");
+  }
+  if (!sys->ready) {
+    return fail(SEAMS_ERR_STATE, "system has no frame");
+  }
+  if (radii == nullptr) {
+    return fail(SEAMS_ERR_NULL, "radii are null");
+  }
+  if (!(seed_radius >= 0.0) || !std::isfinite(seed_radius)) {
+    return fail(SEAMS_ERR_RANGE, "Voronoi seed radius must be finite and nonnegative");
+  }
+  if (!gen::makeFracBox(sys->cloud).ok || sys->cloud.nop <= 0) {
+    return fail(SEAMS_ERR_ARG, "Voronoi geometry needs a periodic frame with at least one site");
+  }
+  if (n_radii != static_cast<std::size_t>(sys->cloud.nop)) {
+    return fail(SEAMS_ERR_ARG, "radical cells need one radius for each site of the frame");
+  }
+  const std::span<const double> given(radii, n_radii);
+  if (!std::all_of(given.begin(), given.end(), [](double radius) {
+        return radius >= 0.0 && std::isfinite(radius * radius);
+      })) {
+    return fail(SEAMS_ERR_RANGE, "the radius of a site must be finite and nonnegative");
+  }
+  try {
+    const auto fair = use_threads(seams::solo::cells(n_radii));
+    return give_cells(chill::radicalCells(sys->cloud, given, seed_radius), out);
   } catch (const std::bad_alloc &) {
     return fail(SEAMS_ERR_NOMEM, "out of memory");
   } catch (const std::invalid_argument &ex) {
@@ -2096,7 +2009,11 @@ seams_status seams_rings_find(seams_system *sys, double cutoff, int type, int gr
     return fail(SEAMS_ERR_RANGE, "cutoff must be positive");
   }
   try {
-    const auto fair = use_threads();
+    const auto atoms = ofType(sys->cloud, type);
+    const auto fair =
+        use_threads(graph == SEAMS_GRAPH_CUTOFF
+                        ? seams::solo::ringCutoff(atoms, cutoff)
+                        : seams::solo::ringNearest(atoms, chill::chillPlusNeighbours));
     int typ = 1;
     Cloud work = unified_copy(sys->cloud, type, typ);
     std::vector<std::vector<int>> idx;
@@ -2105,20 +2022,7 @@ seams_status seams_rings_find(seams_system *sys, double cutoff, int type, int gr
     std::vector<int> cols;
     bool listed = false;
     if (graph == SEAMS_GRAPH_CUTOFF) {
-      std::vector<int> subset;
-      const std::vector<int> *sub = nullptr;
-      if (type > 0) {
-        subset.reserve(static_cast<std::size_t>(work.nop));
-        for (int i = 0; i < work.nop; ++i) {
-          if (work.pts[static_cast<std::size_t>(i)].type == typ) {
-            subset.push_back(i);
-          }
-        }
-        sub = &subset;
-      }
-      if (nneigh::orthoFullCsr(work, sub, cutoff, offsets, cols, false)) {
-        listed = true;
-      }
+      listed = bond_list(work, atoms, cutoff, typ, graph, offsets, cols);
     }
     if (!listed) {
       auto rows = bond_rows(work, cutoff, typ, graph);
@@ -2209,7 +2113,7 @@ seams_status seams_rings_from_csr(
                                 : "geometry has no frame");
   }
   try {
-    const auto fair = use_threads();
+    const auto fair = use_threads(seams::solo::rings({offsets, offsets_len}));
     std::vector<int> off(offsets, offsets + offsets_len);
     std::vector<int> cols;
     if (columns_len != 0) {
@@ -2686,11 +2590,7 @@ seams_status seams_path_nframes(const char *path, size_t *nframes) {
     }
 #ifdef SEAMS_HAS_READCON
     if (ext == "con") {
-      const int frames = count_con_frames(file);
-      if (frames <= 0) {
-        return fail(SEAMS_ERR_ARG, "unreadable trajectory");
-      }
-      *nframes = static_cast<std::size_t>(frames);
+      *nframes = static_cast<std::size_t>(sinp::nConFrames(file));
       return SEAMS_OK;
     }
 #endif
@@ -2757,7 +2657,10 @@ seams_status seams_system_read(seams_system *sys, const char *path, int frame,
   } catch (const std::exception &ex) {
     const char *what = ex.what();
     const bool empty = what == nullptr || what[0] == '\0';
-    const bool past = !empty && std::strstr(what, "past the last") != nullptr;
+    // The readers say "frame N is past the last frame in this file". Their other
+    // texts can hold a path with the same words, so the beginning counts too.
+    const bool past = !empty && std::strncmp(what, "frame ", 6) == 0 &&
+                      std::strstr(what, "past the last") != nullptr;
     return fail(past ? SEAMS_ERR_RANGE : SEAMS_ERR_ARG, empty ? "cannot read frame" : what);
   } catch (...) {
     return caught();
@@ -2787,47 +2690,21 @@ seams_status seams_chill(seams_system *sys, double cutoff, int type, int graph, 
     return fail(SEAMS_ERR_ARG, "rule is published or ovito");
   }
   try {
-    const auto fair = use_threads();
+    const auto atoms = ofType(sys->cloud, type);
+    const auto fair =
+        use_threads(graph == SEAMS_GRAPH_CUTOFF
+                        ? seams::solo::chillCutoff(atoms)
+                        : seams::solo::nearest(atoms, chill::chillPlusNeighbours));
     int typ = 1;
     if (rule == SEAMS_CHILL_PUBLISHED &&
         (graph == SEAMS_GRAPH_CUTOFF ||
-         (graph == SEAMS_GRAPH_MUTUAL && mutual_fast_type(sys->cloud, type, typ)))) {
+         (graph == SEAMS_GRAPH_MUTUAL && direct_type(sys->cloud, type, typ)))) {
       // Correlations stay in a flat table. The per-atom bond vectors are
       // not built. iceType is written on the frame the caller already holds.
       Cloud &work = sys->cloud;
-      if (type > 0) {
-        typ = type;
-      }
       std::vector<int> offsets;
       std::vector<int> cols;
-      bool listed = false;
-      if (graph == SEAMS_GRAPH_CUTOFF) {
-        const std::vector<int> *sub = nullptr;
-        std::vector<int> subset;
-        if (type > 0) {
-          bool uniform = work.nop > 0;
-          for (int i = 0; i < work.nop && uniform; ++i) {
-            if (work.pts[static_cast<std::size_t>(i)].type != typ) {
-              uniform = false;
-            }
-          }
-          if (!uniform) {
-            subset.reserve(static_cast<std::size_t>(work.nop));
-            for (int i = 0; i < work.nop; ++i) {
-              if (work.pts[static_cast<std::size_t>(i)].type == typ) {
-                subset.push_back(i);
-              }
-            }
-            sub = &subset;
-          }
-        }
-        listed = nneigh::orthoFullCsr(work, sub, cutoff, offsets, cols, false);
-      } else {
-        nneigh::kNearestCsr(work, chill::chillPlusNeighbours,
-                                      cutoff + chill::chillPlusMutualPadding, typ, true, offsets, cols, false);
-        listed = static_cast<int>(offsets.size()) == work.nop + 1;
-      }
-      if (listed) {
+      if (bond_list(work, atoms, cutoff, typ, graph, offsets, cols)) {
         chill::chillFromCsr(work, offsets, cols);
         write_ice_labels(work, type, labels, counts9);
         return SEAMS_OK;
@@ -2905,20 +2782,14 @@ seams_status seams_ql(seams_system *sys, double cutoff, int type, int order_l, i
     return fail(SEAMS_ERR_RANGE, "qlbar buffer is short");
   }
   try {
-    const auto fair = use_threads();
+    const auto atoms = ofType(sys->cloud, type);
+    const auto fair = use_threads(
+        graph == SEAMS_GRAPH_CUTOFF
+            ? seams::solo::orderCutoff(atoms, cutoff, order_l, qlbar == nullptr)
+            : seams::solo::orderNearest(atoms, chill::chillPlusNeighbours));
     int typ = 1;
-    // A positive type already names the atoms. Copying the cloud also
-    // copies the atom-id map, which is the bulk of a q6 call at 1e5
-    // molecules and does not change the harmonics.
     Cloud owned;
-    const Cloud *view = &sys->cloud;
-    if (type > 0) {
-      typ = type;
-    } else {
-      owned = unified_copy(sys->cloud, type, typ);
-      view = &owned;
-    }
-    const Cloud &work = *view;
+    const Cloud &work = unified_view(sys->cloud, type, typ, owned);
     chill::SteinhardtQl result;
     if (graph == SEAMS_GRAPH_CUTOFF) {
       result = chill::steinhardtQlCutoff(work, cutoff, order_l, typ, qlbar != nullptr);
@@ -2977,10 +2848,12 @@ seams_status seams_q6bar(seams_system *sys, double cutoff, int type, double ice_
     return fail(SEAMS_ERR_RANGE, "q6bar buffer is short");
   }
   try {
-    const auto fair = use_threads();
+    const auto fair = use_threads(
+        seams::solo::orderCutoff(ofType(sys->cloud, type), cutoff, 6, false));
     int typ = 1;
-    Cloud work = unified_copy(sys->cloud, type, typ);
-    const auto result = chill::steinhardtQlCutoff(work, cutoff, 6, typ, true);
+    Cloud owned;
+    const Cloud &work = unified_view(sys->cloud, type, typ, owned);
+    auto result = chill::steinhardtQlCutoff(work, cutoff, 6, typ, true);
     const int n = work.nop;
     if (static_cast<int>(result.qlBar.size()) < n) {
       return fail(SEAMS_ERR_INTERNAL, "q6bar length is short");
@@ -2988,29 +2861,9 @@ seams_status seams_q6bar(seams_system *sys, double cutoff, int type, double ice_
     if (q6bar != nullptr && n > 0) {
       std::memcpy(q6bar, result.qlBar.data(), static_cast<std::size_t>(n) * sizeof(double));
     }
-    std::vector<double> finite;
-    finite.reserve(static_cast<std::size_t>(std::max(n, 0)));
-    double sum = 0.0;
-    int ice = 0;
-    for (int i = 0; i < n; ++i) {
-      const double value = result.qlBar[static_cast<std::size_t>(i)];
-      if (!std::isfinite(value)) {
-        continue;
-      }
-      sum += value;
-      finite.push_back(value);
-      if (value > ice_cut) {
-        ice += 1;
-      }
-    }
-    if (mean != nullptr) {
-      *mean = finite.empty() ? 0.0 : sum / static_cast<double>(finite.size());
-    }
-    if (median != nullptr) {
-      *median = median_of(std::move(finite));
-    }
-    if (n_ice != nullptr) {
-      *n_ice = ice;
+    if (mean || median || n_ice) {
+      result.qlBar.resize(static_cast<std::size_t>(n));
+      seams::rows::q6Summary(result.qlBar, ice_cut, mean, median, n_ice);
     }
     return SEAMS_OK;
   } catch (const std::bad_alloc &) {
@@ -3145,7 +2998,8 @@ seams_status seams_lsi(seams_system *sys, const int *centres,
 // use that list or the frame mixes types.
 bool cutoff_csr_graph(const Cloud &work, double cutoff, int typ,
                       std::vector<std::vector<int>> &idx,
-                      std::vector<std::vector<int>> &rings, int depth) {
+                      std::vector<std::vector<int>> &rings, int depth,
+                      int minSize = primitive::minimumRingSize) {
   if (work.nop <= 0) {
     idx.clear();
     rings.clear();
@@ -3184,8 +3038,17 @@ bool cutoff_csr_graph(const Cloud &work, double cutoff, int typ,
 #else
   const bool packed = true;
 #endif
-  rings = packed ? primitive::ringNetwork(offsets, cols, depth)
-                 : primitive::ringNetwork(idx, depth);
+  // A cage only reads six-membered rings.
+  // Shorter rings are not an input to that test.
+  // Storing those shorter rings exhausted memory.
+  if (minSize > primitive::minimumRingSize) {
+    rings = packed ? primitive::ringNetworkMinSize(offsets, cols, depth,
+                                                   minSize)
+                   : primitive::ringNetworkMinSize(idx, depth, minSize);
+  } else {
+    rings = packed ? primitive::ringNetwork(offsets, cols, depth)
+                   : primitive::ringNetwork(idx, depth);
+  }
   return true;
 }
 
@@ -3231,14 +3094,15 @@ seams_status seams_cages_find(seams_system *sys, double cutoff, int type, int gr
                                            seams::edgeSetOf(idx_union));
       ring::SeededAtomLabels aff;
       if (same) {
-        auto six = six_of(ring::contractibleRings(primitive::ringNetwork(idx_strict, 6), work));
+        auto six = six_of(ring::contractibleRings(
+            primitive::ringNetworkMinSize(idx_strict, 6, 6), work));
         const auto once = ring::cageAffiliation(six, idx_strict);
         aff = ring::seededCageAffiliation(six, once, six, once, idx_strict, complete != 0);
       } else {
-        auto six_strict =
-            six_of(ring::contractibleRings(primitive::ringNetwork(idx_strict, 6), work));
-        auto six_union =
-            six_of(ring::contractibleRings(primitive::ringNetwork(idx_union, 6), work));
+        auto six_strict = six_of(ring::contractibleRings(
+            primitive::ringNetworkMinSize(idx_strict, 6, 6), work));
+        auto six_union = six_of(ring::contractibleRings(
+            primitive::ringNetworkMinSize(idx_union, 6, 6), work));
         aff = ring::seededCageAffiliation(six_strict, idx_strict, six_union, idx_union,
                                           complete != 0);
       }
@@ -3251,7 +3115,7 @@ seams_status seams_cages_find(seams_system *sys, double cutoff, int type, int gr
       std::vector<std::vector<int>> idx;
       std::vector<std::vector<int>> found_rings;
       const bool csr = graph == SEAMS_GRAPH_CUTOFF &&
-                       cutoff_csr_graph(work, cutoff, typ, idx, found_rings, 6);
+                       cutoff_csr_graph(work, cutoff, typ, idx, found_rings, 6, 6);
       if (!csr) {
         auto rows = bond_rows(work, cutoff, typ, graph);
         idx = nneigh::neighbourListByIndex(work, rows);
@@ -3269,7 +3133,7 @@ seams_status seams_cages_find(seams_system *sys, double cutoff, int type, int gr
         }
       } else {
         if (!csr) {
-          found_rings = primitive::ringNetwork(idx, 6);
+          found_rings = primitive::ringNetworkMinSize(idx, 6, 6);
         }
         auto six = six_of(ring::contractibleRings(std::move(found_rings), work));
         auto aff = ring::cageAffiliation(six, idx);
@@ -3388,7 +3252,8 @@ static seams_status signature_with_edge(seams_system *sys, double cutoff, int ty
       xyz[static_cast<std::size_t>(i)] = {point.x, point.y, point.z};
     }
     const auto found_of = cage::findBySignatures(rings, idx, std::vector<cage::Signature>{signature},
-                                                 {}, &xyz, &work.box, window, &work.boxLow);
+                                                 {}, &xyz, &work.box, window, &work.boxLow,
+                                                 &work.boxEdges);
     const auto &found = found_of.at(0);
     std::set<int> atoms;
     for (const auto &cage_i : found) {
@@ -3430,26 +3295,9 @@ seams_status seams_system_symmetry(seams_system *sys, double shell_rmsd, int *la
   }
   try {
     const auto fair = use_threads();
-    std::vector<double> xyz(static_cast<std::size_t>(n) * 3);
-    seams::team::forRange(static_cast<std::size_t>(n), 8192,
-                          [&](std::size_t from, std::size_t to, int) {
-                            for (std::size_t i = from; i < to; ++i) {
-                              const auto &point = sys->cloud.pts[i];
-                              xyz[i * 3] = point.x;
-                              xyz[i * 3 + 1] = point.y;
-                              xyz[i * 3 + 2] = point.z;
-                            }
-                          });
-    double lattice[9];
-    lattice_from_cloud(sys->cloud, lattice);
-    const double ceiling =
-        shell_rmsd > 0.0 ? shell_rmsd : symm::kShellRmsd;
-    const int code = seams_symmetry_classify_tol(xyz.data(), n, lattice, ceiling, labels);
-    if (code != 0) {
-      const char *message = seams_c_error();
-      return fail(SEAMS_ERR_INTERNAL,
-                  message != nullptr && message[0] != '\0' ? message : "symmetry classify failed");
-    }
+    std::vector<int> kind;
+    symm::classifyIceCloud(sys->cloud, kind, shell_rmsd, false);
+    std::copy(kind.begin(), kind.end(), labels);
     return SEAMS_OK;
   } catch (const std::bad_alloc &) {
     return fail(SEAMS_ERR_NOMEM, "out of memory");
@@ -3656,36 +3504,21 @@ seams_status seams_neighbours_knn(seams_system *sys, int k, double cutoff, int t
     // takes chunks as its workers get cpu time; no OpenMP team is
     // started, so there is no width probe. Only the pool is placed: a
     // host binding pins this thread to one cpu, and the pool would
-    // otherwise start every worker there.
+    // otherwise start every worker there. A small frame leaves the pool
+    // alone.
     set_threads();
+    const seams::CallerOnly alone(seams::solo::nearest(ofType(sys->cloud, type), k));
     const seams::PinSession placed(false);
-    // A positive type only selects sources, and a frame of one positive
-    // type is read as it is: neither needs the copy normalize_types
-    // would make. Mixed types read as one type in a local copy.
-    int typ = type > 0 ? type : 1;
-    const Cloud *src = &sys->cloud;
+    int typ = 1;
     Cloud owned;
-    if (type <= 0) {
-      const auto &pts = sys->cloud.pts;
-      const int first = sys->cloud.nop > 0 ? pts[0].type : 0;
-      bool uniform = first > 0;
-      for (int i = 1; i < sys->cloud.nop && uniform; ++i) {
-        uniform = pts[static_cast<std::size_t>(i)].type == first;
-      }
-      if (uniform) {
-        typ = first;
-      } else {
-        owned = unified_copy(sys->cloud, type, typ);
-        src = &owned;
-      }
-    }
+    const Cloud &src = unified_view(sys->cloud, type, typ, owned);
     auto nb = std::make_unique<seams_neighbours>();
-    nb->n = src->nop;
+    nb->n = src.nop;
     // Parking the OpenMP team at the start of a k-nearest call made the
     // next search late by a fraction of a millisecond, which is the whole
     // of a few-thousand-atom triclinic query. The linkcell pool sleeps
     // on its own. The handle stays in the live set so destroy frees it.
-    nneigh::kNearestCsr(*src, k, cutoff + 1.5, typ, mutual != 0, nb->offsets, nb->cols,
+    nneigh::kNearestCsr(src, k, cutoff + 1.5, typ, mutual != 0, nb->offsets, nb->cols,
                         false);
     *out = static_cast<seams_neighbours *>(track(nb.release()));
     return SEAMS_OK;
@@ -3850,39 +3683,15 @@ seams_status seams_hbonds(seams_system *sys, double cutoff, int oxygen_type,
   }
   try {
     const auto fair = use_threads();
-    Cloud heavy;
-    Cloud hydro;
-    heavy.box = sys->cloud.box;
-    heavy.boxLow = sys->cloud.boxLow;
-    hydro.box = sys->cloud.box;
-    hydro.boxLow = sys->cloud.boxLow;
-    for (int i = 0; i < sys->cloud.nop; ++i) {
-      const auto &point = sys->cloud.pts[static_cast<std::size_t>(i)];
-      if (point.type == hydrogen_type) {
-        hydro.pts.push_back(point);
-      } else if (oxygen_type <= 0 || point.type == oxygen_type) {
-        heavy.pts.push_back(point);
-        if (oxygen_type <= 0) {
-          heavy.pts.back().type = 1;
-        }
-      }
-    }
-    heavy.nop = static_cast<int>(heavy.pts.size());
-    hydro.nop = static_cast<int>(hydro.pts.size());
-    for (int i = 0; i < heavy.nop; ++i) {
-      heavy.idIndexMap[heavy.pts[static_cast<std::size_t>(i)].atomID] = i;
-    }
-    for (int i = 0; i < hydro.nop; ++i) {
-      hydro.idIndexMap[hydro.pts[static_cast<std::size_t>(i)].atomID] = i;
-    }
-    if (heavy.nop == 0 || hydro.nop == 0) {
+    auto frame = bond::hydrogenFrame(sys->cloud, oxygen_type, hydrogen_type);
+    if (frame.oxygens.nop == 0 || frame.hydrogens.nop == 0) {
       *n_bonds = 0;
       return SEAMS_OK;
     }
     const int typ = oxygen_type > 0 ? oxygen_type : 1;
-    auto rows = nneigh::neighListO(cutoff, heavy, typ);
-    auto net = bond::populateHbondsWithInputClouds(heavy, hydro, rows, dist_cutoff,
-                                                   angle_cutoff);
+    auto rows = nneigh::neighListO(cutoff, frame.oxygens, typ);
+    auto net = bond::populateHbondsWithInputClouds(frame.oxygens, frame.hydrogens, rows,
+                                                   dist_cutoff, angle_cutoff);
     int edges = 0;
     for (const auto &row : net) {
       if (row.size() > 1) {
@@ -4176,7 +3985,7 @@ seams_status seams_quenched_analysis(
     {
       double H[3][3];
       double origin[3];
-      nneigh::dumpBoundsToH(sys->cloud.box, sys->cloud.boxLow, H, origin);
+      nneigh::dumpBoundsToH(sys->cloud, H, origin);
       raw_box9[0] = origin[0];
       raw_box9[1] = origin[1];
       raw_box9[2] = origin[2];
@@ -4216,9 +4025,9 @@ seams_status seams_quenched_analysis(
     if (!finite_box(box_out)) {
       return fail(SEAMS_ERR_BOX, "quenched box contains a non-finite number");
     }
-    if (!nneigh::setBoxFromLammpsEdges(quenched_cloud.box, quenched_cloud.boxLow, box_out[0],
-                                       box_out[1], box_out[2], box_out[3], box_out[4], box_out[5],
-                                       box_out[6], box_out[7], box_out[8])) {
+    if (!nneigh::setBoxFromLammpsEdges(quenched_cloud, box_out[0], box_out[1], box_out[2],
+                                       box_out[3], box_out[4], box_out[5], box_out[6], box_out[7],
+                                       box_out[8])) {
       return fail(SEAMS_ERR_BOX, "box edge lengths must be positive");
     }
     std::vector<hbond_edge_internal> quenched_edges;
@@ -4293,7 +4102,7 @@ seams_status seams_density_axis(seams_system *sys, int type, int bins, int axis,
       const double span = static_cast<int>(sys->cloud.box.size()) > axis
                               ? sys->cloud.box[static_cast<std::size_t>(axis)]
                               : 0.0;
-      bins_used = std::max(1, static_cast<int>(std::lround(span / 0.1)));
+      bins_used = std::max(1, static_cast<int>(rgsafemath::round_inline(span / 0.1)));
     }
     const auto n_bins = static_cast<std::size_t>(std::max(1, bins_used));
     *n_out = n_bins;
@@ -4575,7 +4384,8 @@ seams_status seams_fingerprint(seams_system *sys, double cutoff, int type, int k
   try {
     const auto fair = use_threads();
     int typ = 1;
-    Cloud work = unified_copy(sys->cloud, type, typ);
+    Cloud owned;
+    const Cloud &work = unified_view(sys->cloud, type, typ, owned);
     std::vector<std::vector<int>> rows;
     if (graph == SEAMS_GRAPH_CUTOFF) {
       rows = bond_rows(work, cutoff, typ, graph);
@@ -4722,22 +4532,8 @@ seams_status seams_domains(seams_system *sys, double cutoff, const char *site_sp
   try {
     const auto fair = use_threads();
     const auto table = site::parseSiteSpec(site_spec);
-    std::vector<bool> mask(static_cast<std::size_t>(sys->cloud.nop), false);
-    for (const int index : site::indicesOf(sys->cloud, table, kind)) {
-      if (index >= 0 && index < sys->cloud.nop) {
-        mask[static_cast<std::size_t>(index)] = true;
-      }
-    }
-    const auto idx = nneigh::getNewNeighbourListByIndex(sys->cloud, cutoff);
-    std::vector<std::vector<int>> ids(idx.size());
-    for (std::size_t i = 0; i < idx.size(); ++i) {
-      for (const int index : idx[i]) {
-        if (index >= 0 && index < sys->cloud.nop) {
-          ids[i].push_back(sys->cloud.pts[static_cast<std::size_t>(index)].atomID);
-        }
-      }
-    }
-    const auto domain = clump::largestDomain(sys->cloud, ids, mask);
+    const auto domain = clump::cutoffDomain(sys->cloud, cutoff,
+                                             site::indicesOf(sys->cloud, table, kind));
     if (n_subset != nullptr) {
       *n_subset = domain.subset;
     }
@@ -4853,21 +4649,10 @@ seams_status seams_monolayer(seams_system *sys, double cutoff, int type, int max
     // Only the sizes are reported, so the census counts the rings of the
     // cutoff graph without building them, as seams_rings_find reads the
     // same graph.
-    std::vector<int> subset;
-    const std::vector<int> *sub = nullptr;
-    if (type > 0) {
-      subset.reserve(static_cast<std::size_t>(work.nop));
-      for (int i = 0; i < work.nop; ++i) {
-        if (work.pts[static_cast<std::size_t>(i)].type == typ) {
-          subset.push_back(i);
-        }
-      }
-      sub = &subset;
-    }
     std::vector<int> offsets;
     std::vector<int> cols;
     if (counts_len <= static_cast<std::size_t>(std::numeric_limits<int>::max()) &&
-        nneigh::orthoFullCsr(work, sub, cutoff, offsets, cols, false)) {
+        bond_list(work, ofType(work, type), cutoff, typ, SEAMS_GRAPH_CUTOFF, offsets, cols)) {
       primitive::ringSizeCounts(offsets, cols, max_depth, counts, static_cast<int>(counts_len));
       (void)sheet_area;
       return SEAMS_OK;
@@ -4914,20 +4699,9 @@ seams_status seams_coverage(seams_system *sys, double cutoff, int type, int max_
   try {
     const auto fair = use_threads();
     const Cloud &work = sys->cloud;
-    std::vector<int> subset;
-    const std::vector<int> *sub = nullptr;
-    if (type > 0) {
-      subset.reserve(static_cast<std::size_t>(std::max(work.nop, 0)));
-      for (int i = 0; i < work.nop; ++i) {
-        if (work.pts[static_cast<std::size_t>(i)].type == type) {
-          subset.push_back(i);
-        }
-      }
-      sub = &subset;
-    }
     std::vector<int> offsets;
     std::vector<int> cols;
-    if (!nneigh::orthoFullCsr(work, sub, cutoff, offsets, cols, false)) {
+    if (!bond_list(work, ofType(work, type), cutoff, type, SEAMS_GRAPH_CUTOFF, offsets, cols)) {
       // The cutoff and the subset are good, so it is the cell or the length
       // of the list.
       if (!gen::makeFracBox(work).ok) {
@@ -5122,9 +4896,8 @@ seams_status seams_system_set_positions(seams_system *sys, const double *xyz, si
   }
   try {
     if (box9 != nullptr &&
-        !nneigh::setBoxFromLammpsEdges(sys->spare_box, sys->spare_low, box9[0], box9[1],
-                                       box9[2], box9[3], box9[4], box9[5], box9[6],
-                                       box9[7], box9[8])) {
+        !nneigh::setBoxFromLammpsEdges(sys->spare_cell, box9[0], box9[1], box9[2], box9[3],
+                                       box9[4], box9[5], box9[6], box9[7], box9[8])) {
       return fail(SEAMS_ERR_BOX, "box edge lengths must be positive");
     }
     if (sys->stage) {
@@ -5168,8 +4941,7 @@ seams_status seams_system_set_positions(seams_system *sys, const double *xyz, si
       }
     }
     if (box9 != nullptr) {
-      sys->cloud.box.swap(sys->spare_box);
-      sys->cloud.boxLow.swap(sys->spare_low);
+      molSys::swapCell(sys->cloud, sys->spare_cell);
     }
     sys->clear_query_caches();
     return SEAMS_OK;
@@ -5208,7 +4980,7 @@ seams_status seams_system_box(const seams_system *sys, double *box9, size_t box_
   }
   double H[3][3];
   double origin[3];
-  nneigh::dumpBoundsToH(sys->cloud.box, sys->cloud.boxLow, H, origin);
+  nneigh::dumpBoundsToH(sys->cloud, H, origin);
   box9[0] = origin[0];
   box9[1] = origin[1];
   box9[2] = origin[2];
@@ -5648,8 +5420,7 @@ seams_status seams_orientation_order(const double *vectors, size_t n_vectors,
       !std::isfinite(axis[2])) {
     return fail(SEAMS_ERR_ARG, "axis contains a non-finite number");
   }
-  const double anorm =
-      std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+  const double anorm = seams::vec3::norm(axis);
   if (!(anorm > 0.0) || !std::isfinite(anorm)) {
     return fail(SEAMS_ERR_ARG, "axis must be non-zero");
   }
@@ -5707,8 +5478,7 @@ seams_status seams_msd_create(size_t natoms, size_t max_lag,
       !std::isfinite(axis[2])) {
     return fail(SEAMS_ERR_ARG, "axis contains a non-finite number");
   }
-  const double anorm =
-      std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+  const double anorm = seams::vec3::norm(axis);
   if (!(anorm > 0.0) || !std::isfinite(anorm)) {
     return fail(SEAMS_ERR_ARG, "axis must be non-zero");
   }
@@ -6204,7 +5974,7 @@ seams_status seams_switch_rational(double r, double r0, double d0, int n, int m,
   try {
     const smooth::RationalSwitch sw = smooth::makeSwitch(r0, d0, n, m, d_on, d_max);
     double slope = 0.0;
-    const double value = sw(r, slope);
+    const double value = sw.evaluate(r, dsdr != nullptr ? &slope : nullptr);
     if (!std::isfinite(value) || (dsdr != nullptr && !std::isfinite(slope))) {
       return fail(SEAMS_ERR_RANGE, "s or ds/dr is outside double range");
     }
@@ -6463,6 +6233,13 @@ seams_status seams_cv_states(seams_cv *cv, const seams_system *sys, double *chi,
 seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double cutoff,
                                  double sigma, double *values, size_t values_cap,
                                  double *jacobian, size_t jacobian_cap, size_t *dim_out) {
+  return seams_soap_spectrum_route(sys, n_max, l_max, cutoff, sigma, SEAMS_SOAP_PROCESS, values,
+                                   values_cap, jacobian, jacobian_cap, dim_out);
+}
+
+seams_status seams_soap_spectrum_route(seams_system *sys, int n_max, int l_max, double cutoff,
+                                       double sigma, int route, double *values, size_t values_cap,
+                                       double *jacobian, size_t jacobian_cap, size_t *dim_out) {
   handle_guard guard(sys);
   clear_error();
   if (sys == nullptr || dim_out == nullptr) {
@@ -6475,36 +6252,77 @@ seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double
       !std::isfinite(sigma) || sigma <= 0.0) {
     return fail(SEAMS_ERR_ARG, "n_max >= 1, l_max >= 0, cutoff > 0, sigma > 0 required");
   }
+  if (route != SEAMS_SOAP_PROCESS && route != SEAMS_SOAP_COMPONENT && route != SEAMS_SOAP_ANGLE) {
+    return fail(SEAMS_ERR_ARG, "route must be a seams_soap_route value");
+  }
+#ifdef SEAMS_HAS_RGDESC
+  if (route != SEAMS_SOAP_PROCESS) {
+    return fail(SEAMS_ERR_ARG, "a SOAP route belongs to the built-in backend, not to rgdesc");
+  }
+#endif
   try {
     const size_t n = static_cast<size_t>(sys->cloud.nop);
 #ifdef SEAMS_HAS_RGDESC
+    std::vector<int> types(n);
+    std::transform(sys->cloud.pts.begin(), sys->cloud.pts.begin() + sys->cloud.nop,
+                   types.begin(), [](const auto &p) { return p.type; });
+    std::sort(types.begin(), types.end());
+    types.erase(std::unique(types.begin(), types.end()), types.end());
+    // Each type has its own n_max radial channels.
+    if (types.size() > static_cast<size_t>(std::numeric_limits<int>::max() / n_max)) {
+      return fail(SEAMS_ERR_RANGE, "SOAP channels exceed the index range");
+    }
+    const size_t per_atom_dim =
+        chill::packedSoapWidth(static_cast<int>(types.size()) * n_max, l_max);
+#else
+    if (jacobian != nullptr) {
+      return fail(SEAMS_ERR_ARG, "seams_soap_spectrum Jacobian requires SEAMS_HAS_RGDESC");
+    }
+    const size_t per_atom_dim = chill::packedSoapWidth(n_max, l_max);
+#endif
+    *dim_out = per_atom_dim;
+    if (n > std::numeric_limits<size_t>::max() / sizeof(double) / per_atom_dim) {
+      return fail(SEAMS_ERR_RANGE, "SOAP output size exceeds addressable memory");
+    }
+    if (values == nullptr) {
+      return SEAMS_OK;
+    }
+    const size_t total = n * per_atom_dim;
+    if (values_cap < total) {
+      return fail(SEAMS_ERR_RANGE, "values buffer too small for natoms * dim");
+    }
+#ifdef SEAMS_HAS_RGDESC
+    const size_t n_dof = 3 * n;
+    if (jacobian != nullptr && jacobian_cap / n_dof < total) {
+      return fail(SEAMS_ERR_RANGE, "jacobian buffer too small for natoms * dim * 3 * natoms");
+    }
+    // rgdesc has one channel per atomic number and only compares these
+    // numbers. The place of a type among the types of the frame is its
+    // number, so a type of zero or below has a channel as well.
+    std::vector<uint32_t> channels(types.size());
+    std::iota(channels.begin(), channels.end(), 1u);
     std::vector<double> pos(3 * n);
     std::vector<uint32_t> species(n);
-    std::vector<uint32_t> uniq;
     for (size_t i = 0; i < n; ++i) {
       const auto &p = sys->cloud.pts[i];
       pos[3 * i + 0] = p.x;
       pos[3 * i + 1] = p.y;
       pos[3 * i + 2] = p.z;
-      const uint32_t z = p.type > 0 ? static_cast<uint32_t>(p.type) : 1u;
-      species[i] = z;
-      if (std::find(uniq.begin(), uniq.end(), z) == uniq.end()) {
-        uniq.push_back(z);
-      }
+      const auto place = std::lower_bound(types.begin(), types.end(), p.type);
+      species[i] = static_cast<uint32_t>(place - types.begin()) + 1u;
     }
-    std::sort(uniq.begin(), uniq.end());
     rgdesc_soap_config_t cfg = rgdesc_soap_config_default();
     cfg.max_radial = static_cast<uint32_t>(n_max);
     cfg.max_angular = static_cast<uint32_t>(l_max);
     cfg.cutoff = cutoff;
     cfg.gaussian_width = sigma;
-    cfg.species_vocab = uniq.data();
-    cfg.n_species = uniq.size();
+    cfg.species_vocab = channels.data();
+    cfg.n_species = channels.size();
     cfg.aggregation = RGDESC_AGG_PER_ATOM;
-    auto plan = rgdesc::Plan::soap(cfg);
+    const auto plan = rgdesc::Plan::soap(cfg);
     double H[3][3] = {{0.0}};
     double origin[3] = {0.0};
-    nneigh::dumpBoundsToH(sys->cloud.box, sys->cloud.boxLow, H, origin);
+    nneigh::dumpBoundsToH(sys->cloud, H, origin);
     std::array<double, 9> cell9 = {
         H[0][0], H[0][1], H[0][2],
         H[1][0], H[1][1], H[1][2],
@@ -6515,46 +6333,29 @@ seams_status seams_soap_spectrum(seams_system *sys, int n_max, int l_max, double
     const rgdesc::SystemView view =
         has_box ? rgdesc::SystemView::triclinic(pos, cell9, {true, true, true}, species)
                 : rgdesc::SystemView::free(pos, species);
-    const size_t total_dim = plan.dim(view);
-    const size_t per_atom_dim = n > 0 ? (total_dim / n) : 0;
-    *dim_out = per_atom_dim;
-    if (values == nullptr) {
+    // Both calls compare the length they are given with the length of the
+    // plan, and write into the arrays of the caller.
+    if (jacobian == nullptr) {
+      plan.eval_into(view, std::span<double>(values, total));
       return SEAMS_OK;
     }
-    if (values_cap < total_dim) {
-      return fail(SEAMS_ERR_RANGE, "values buffer too small for natoms * dim");
+    const rgdesc_system_t frame = view.to_c();
+    const rgdesc_status_t status =
+        rgdesc_eval_jacobian(plan.raw(), &frame, values, total, jacobian, total * n_dof);
+    if (status != RGDESC_OK) {
+      const char *text = rgdesc_last_error();
+      return fail(SEAMS_ERR_INTERNAL, text == nullptr ? "rgdesc_eval_jacobian failed" : text);
     }
-    if (jacobian != nullptr) {
-      const size_t n_dof = 3 * n;
-      if (jacobian_cap < total_dim * n_dof) {
-        return fail(SEAMS_ERR_RANGE, "jacobian buffer too small for natoms * dim * 3 * natoms");
-      }
-      auto res = plan.eval_with_jacobian(view);
-      std::memcpy(values, res.values.data(), res.values.size() * sizeof(double));
-      std::memcpy(jacobian, res.jacobian.data(), res.jacobian.size() * sizeof(double));
-    } else {
-      auto vals = plan.eval(view);
-      std::memcpy(values, vals.data(), vals.size() * sizeof(double));
-    }
-    return SEAMS_OK;
 #else
-    if (jacobian != nullptr) {
-      return fail(SEAMS_ERR_ARG, "seams_soap_spectrum Jacobian requires SEAMS_HAS_RGDESC");
+    if (!gen::makeFracBox(sys->cloud).ok) {
+      return fail(SEAMS_ERR_BOX, "SOAP requires a periodic cell");
     }
-    const size_t per_atom_dim = chill::packedSoapWidth(n_max, l_max);
-    *dim_out = per_atom_dim;
-    if (n > std::numeric_limits<size_t>::max() / sizeof(double) / per_atom_dim) {
-      return fail(SEAMS_ERR_RANGE, "SOAP output size exceeds addressable memory");
-    }
-    if (values == nullptr) {
-      return SEAMS_OK;
-    }
-    if (values_cap < n * per_atom_dim) {
-      return fail(SEAMS_ERR_RANGE, "values buffer too small for natoms * dim");
-    }
-    chill::writePackedSoap(sys->cloud, n_max, l_max, cutoff, sigma, values);
-    return SEAMS_OK;
+    static_assert(static_cast<int>(chill::SoapRoute::component) == SEAMS_SOAP_COMPONENT &&
+                  static_cast<int>(chill::SoapRoute::angle) == SEAMS_SOAP_ANGLE);
+    chill::writePackedSoap(sys->cloud, n_max, l_max, cutoff, sigma, values,
+                           static_cast<chill::SoapRoute>(route));
 #endif
+    return SEAMS_OK;
   } catch (const std::length_error &e) {
     return fail(SEAMS_ERR_RANGE, e.what());
   } catch (const std::bad_alloc &) {

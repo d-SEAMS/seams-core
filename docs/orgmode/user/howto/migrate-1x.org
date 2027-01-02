@@ -12,7 +12,7 @@ each of those switches.
 
 1.x Lua had plain globals only. It has no ~dseams~ table and no
 ~require("dseams")~. v1.0.0 and v1.0.1 register the same globals.
-Later Lua names first shipped in
+Later Lua names first appeared in
 [[https://github.com/d-SEAMS/yodaStruct][yodaStruct]] 2.x, which calls
 ~seams.h~. This repository does not register Lua names.
 
@@ -78,7 +78,7 @@ The 2015 rule and the OVITO rule are selected with ~--rule~.
 The walk-through is
 [[file:../../explanation/chill-plus-rules.org][the published rule and the OVITO rule]].
 
-Neighbours have no ~seams~ subcommand. There are two rows.
+Neighbours have no ~seams~ subcommand; two C rows cover them.
 ~seams_frame_neighbours~ counts the directed pairs on the language
 frame. ~seams_neighbours_build~ builds that list through ~seams.h~.
 The cutoff row uses graph ~cutoff~. The k-nearest row uses graph

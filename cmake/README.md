@@ -1,5 +1,5 @@
 # About
 This folder contains modules for `cmake`.
 ## Attribution
-This was originally included from
+These modules were originally included from
 [cmake-init](https://github.com/cginternals/cmake-init).

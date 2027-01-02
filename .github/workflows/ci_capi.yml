@@ -3,7 +3,6 @@ on:
   push:
     branches: [main, develop, modernize]
   pull_request:
-    branches: [main, develop]
 
 permissions:
   contents: read
@@ -74,6 +73,19 @@ jobs:
       - run: pixi run meson setup build-fuzz -Dwith_tests=true -Dcapi_fuzz_seconds=600
       - run: pixi run ninja -C build-fuzz capi_read_fuzzer capi_array_fuzzer capi_reload_fuzzer
       - run: pixi run meson test -C build-fuzz --print-errorlogs capi_fuzzer capi_array_fuzzer capi_reload_fuzzer
+
+  # The other jobs have the built-in backend of seams_soap_spectrum.
+  soap-rgdesc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
+        with:
+          environments: rgdesc
+          cache-key: pixi-soap-rgdesc-
+      - run: pixi run -e rgdesc meson setup build-rgdesc -Dwith_tests=true -Dwith_rgdesc=enabled -Db_sanitize=address,undefined
+      - run: pixi run -e rgdesc ninja -C build-rgdesc tests/test_soap_spectrum tests/test_rgdesc_alignment capi_contract src/abi/libseams.so
+      - run: pixi run -e rgdesc meson test -C build-rgdesc --no-rebuild --print-errorlogs soap_spectrum rgdesc_alignment capi_contract
 
   capi-crosscheck:
     runs-on: ubuntu-latest

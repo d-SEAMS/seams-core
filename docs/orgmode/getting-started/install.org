@@ -11,14 +11,14 @@ install commands.
 
 You need a C++20 compiler (with GCC, version 11.3 or newer), CMake,
 Python 3, Meson 1.3 or newer, Ninja, pkg-config, and cargo with rustc
-1.89 or newer. Eigen 3.4 must be visible as the ~eigen3~ pkg-config
+1.91.1 or newer. Eigen 3.4 must be visible as the ~eigen3~ pkg-config
 module. conda-forge can supply Meson, Ninja, pkg-config, and that Eigen:
 
 #+begin_src bash
 conda install -c conda-forge meson ninja pkg-config 'eigen=3.4.0'
 #+end_src
 
-An unpinned ~eigen~ package on that channel currently resolves to
+An unpinned ~eigen~ package on that channel resolves to
 5.0.1. This release builds with Eigen 3.4. If pkg-config does not
 find ~eigen3~, Meson fetches the Eigen 3.4.0 wrap in the repository.
 
@@ -54,8 +54,8 @@ conda-forge recipe (~recipe/build-libseams.sh~) remove whole-token
 ~FORTRANFLAGS~, ~CPPFLAGS~, and the ~DEBUG_~ copies of those
 variables before ~meson setup~, so the toolchain's ~-O2~ does not
 replace that level. ~-Wl,-O2~ stays. The ~-D_FORTIFY_SOURCE~ that came
-with the removed ~-O~ goes with it, because a bare FORTIFY define
-without optimization warns under ~-Werror~; Meson puts the same level
+with the removed ~-O~ goes with it; a bare FORTIFY define
+without optimization warns under ~-Werror~. Meson puts the same level
 back for every build that optimizes, and leaves an unoptimized build
 without it. That activation is part of the default environment and of
 ~plumed210~.
@@ -63,26 +63,30 @@ without it. That activation is part of the default environment and of
 ~-Dwith_tests=true~ is the Meson default and builds the Catch2 suite.
 ~-Dwith_readcon=disabled~ skips readcon-core and readcon-db.
 ~--wrap-mode=nodownload~ makes setup fail instead of fetching a
-subproject. Highway (~libhwy~ 1.3 or newer) is optional
-(~-Dwith_highway=auto|enabled|disabled~). A setup that does not find it
-leaves Highway off. The pixi environment below provides it.
+subproject. ~-Dwith_highway~ is accepted and has no effect.
 
 ** Arithmetic backend
 
-~rgsafemath~ (0.7.0 or newer; the bundled wrap pins 0.9.0) is a required
-dependency. Meson looks for the ~rgsafemath~ pkg-config module and
-otherwise builds the pinned 0.9.0 source. Passing
-~-Dwith_rgsafemath=disabled~ is a configure error. An offline build
-needs the wrap source and its Cargo dependencies. Run the following
-command against the installation prefix to identify the linked library
-version.
+~rgsafemath~ is a required dependency. Its minimum images must have the
+same bits with and without fused multiply-add.
+Meson checks the cell operations, exact products, sigmoid, compensated
+mean, covariance, assignment and rotation routines by linking a small
+program against the installation
+found through pkg-config or CMake. If that fails, Meson builds
+the pinned rgsafemath 0.28.1 source.
+Passing ~-Dwith_rgsafemath=disabled~ is a configure error.
+An offline build needs the wrap sources and the crates in each
+~Cargo.lock~. The linkcell and minimage locks both use
+~rgsafemath-core~ 0.27.1 from the registry.
+Run the following command against the installation prefix to identify
+the linked library version.
 
 #+begin_src bash
 pkg-config --variable=rgsafemath_version seams
 #+end_src
 
-The result is the linked version, such as ~0.9.0~. The ~seams-core~ and
-~seams-lang~ modules carry the same variable.
+The result is the linked version, such as ~0.28.1~.
+The ~seams-core~ and ~seams-lang~ modules carry the same variable.
 
 Do not compile with ~-ffast-math~, ~-Ofast~ or ~-ffp-contract=fast~.
 They let the compiler reorder operations or fuse a product with a later
@@ -118,7 +122,7 @@ when Meson builds linkcell, minimage, rgsafemath, readcon-core and
 readcon-db. Run ~cargo fetch --locked~ in each of those directories
 under ~subprojects~ too, and set ~CARGO_NET_OFFLINE=true~ for the build.
 
-The source archive on the release page holds the wraps and their crates.
+The source archive on the release page contains the wraps and their crates.
 Cargo finds those crates only when it starts next to its manifest, so
 put a copy of ~scripts/cargo-from-source~ named ~cargo~ first on ~PATH~
 before ~meson setup~. It starts the real Cargo there.
@@ -146,7 +150,7 @@ pixi run build
 ./bbdir/seams --features
 #+end_src
 
-The default environment includes Highway and chemfiles. Environments
+The default environment includes chemfiles. Environments
 ~ira~, ~sphericart~, ~nauty~, and ~mpi~ add those libraries. Select one
 by name:
 

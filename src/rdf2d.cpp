@@ -12,10 +12,14 @@
 // If not, see <https://opensource.org/licenses/MIT>.
 //-----------------------------------------------------------------------------------
 
+#include <image_row.hpp>
+#include <generic.hpp>
 #include <index_range.hpp>
 #include <neighbours.hpp>
 #include <rdf2d.hpp>
 #include <region_errors.hpp>
+#include <result_file.hpp>
+#include <rgsafemath.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -94,8 +98,6 @@ bool histogramCellPairs(
   if (!seams::gridFits(dims[0], ny, nz, ncell)) {
     return false;
   }
-  const double lx = frame.lx, ly = frame.ly, lz = frame.lz;
-  const double xy = frame.xy, xz = frame.xz, yz = frame.yz;
 
   const double cut2 = cutoff * cutoff;
   const std::size_t stride = static_cast<std::size_t>(nbin + 15) / 16 * 16;
@@ -144,11 +146,9 @@ bool histogramCellPairs(
     int *mine = blockAt.data() + static_cast<std::size_t>(tid) * static_cast<std::size_t>(ncell);
     for (int i = lo; i < hi; i++) {
       const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
-      const double fz = (p.z - frame.oz) / lz;
-      const double fy = (p.y - frame.oy - yz * fz) / ly;
-      const double fx = (p.x - frame.ox - xy * fy - xz * fz) / lx;
-      double s[3] = {fx - std::floor(fx), fy - std::floor(fy),
-                     fz - std::floor(fz)};
+      const auto [fx, fy, fz] = seams::vec3::fractionsOf(frame, p.x, p.y, p.z);
+      double s[3] = {fx - rgsafemath::floor_inline(fx), fy - rgsafemath::floor_inline(fy),
+                     fz - rgsafemath::floor_inline(fz)};
       int idx[3];
       for (int k = 0; k < 3; k++) {
         if (s[k] >= 1.0) {
@@ -159,9 +159,8 @@ bool histogramCellPairs(
       const int c = (idx[0] * ny + idx[1]) * nz + idx[2];
       cellOf[static_cast<std::size_t>(i)] = c;
       mine[c]++;
-      wrapped[3 * static_cast<std::size_t>(i)] = lx * s[0] + xy * s[1] + xz * s[2];
-      wrapped[3 * static_cast<std::size_t>(i) + 1] = ly * s[1] + yz * s[2];
-      wrapped[3 * static_cast<std::size_t>(i) + 2] = lz * s[2];
+      std::copy_n(seams::vec3::fromFractions(frame, s[0], s[1], s[2]).data(), 3,
+                  &wrapped[3 * static_cast<std::size_t>(i)]);
     }
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp barrier
@@ -190,6 +189,33 @@ bool histogramCellPairs(
 #pragma omp barrier
 #endif
     int *local = locals.data() + static_cast<std::size_t>(tid) * stride;
+    // The squares and the roots of a block are packed lanes. The pairs inside
+    // the cutoff move to the front without a branch, which would be mispredicted.
+    const auto binRow = [&](int from, int to, double x, double y, double z) {
+      constexpr int kBlock = 64;
+      double r[kBlock];
+      for (int start = from; start < to; start += kBlock) {
+        const int count = std::min(kBlock, to - start);
+        for (int k = 0; k < count; k++) {
+          const double dx = X[start + k] - x;
+          const double dy = Y[start + k] - y;
+          const double dz = Z[start + k] - z;
+          r[k] = rgsafemath::geometry::squared3(dx, dy, dz);
+        }
+        int kept = 0;
+        for (int k = 0; k < count; k++) {
+          const double r2 = r[k];
+          r[kept] = r2;
+          kept += r2 <= cut2 ? 1 : 0;
+        }
+        for (int k = 0; k < kept; k++) {
+          r[k] = rgsafemath::sqrt_inline(r[k]);
+        }
+        for (int k = 0; k < kept; k++) {
+          binPair(r[k], cutoff, binwidth, nbin, local);
+        }
+      }
+    };
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp for schedule(static)
 #endif
@@ -200,15 +226,7 @@ bool histogramCellPairs(
         continue;
       }
       for (int i = a0; i < a1; i++) {
-        for (int j = i + 1; j < a1; j++) {
-          const double dx = X[j] - X[i];
-          const double dy = Y[j] - Y[i];
-          const double dz = Z[j] - Z[i];
-          const double r2 = dx * dx + dy * dy + dz * dz;
-          if (r2 <= cut2) {
-            binPair(std::sqrt(r2), cutoff, binwidth, nbin, local);
-          }
-        }
+        binRow(i + 1, a1, X[i], Y[i], Z[i]);
       }
       const int home[3] = {c / (ny * nz), (c / nz) % ny, c % nz};
       for (const auto &d : kHalfStencil) {
@@ -222,22 +240,12 @@ bool histogramCellPairs(
         const int cell = (nb[0] * ny + nb[1]) * nz + nb[2];
         const int b0 = first[cell];
         const int b1 = first[cell + 1];
-        const double sx = lx * w[0] + xy * w[1] + xz * w[2];
-        const double sy = ly * w[1] + yz * w[2];
-        const double sz = lz * w[2];
+        const auto [sx, sy, sz] = seams::vec3::fromFractions(frame, w[0], w[1], w[2]);
         for (int i = a0; i < a1; i++) {
           const double xi = X[i] - sx;
           const double yi = Y[i] - sy;
           const double zi = Z[i] - sz;
-          for (int j = b0; j < b1; j++) {
-            const double dx = X[j] - xi;
-            const double dy = Y[j] - yi;
-            const double dz = Z[j] - zi;
-            const double r2 = dx * dx + dy * dy + dz * dz;
-            if (r2 <= cut2) {
-              binPair(std::sqrt(r2), cutoff, binwidth, nbin, local);
-            }
-          }
+          binRow(b0, b1, xi, yi, zi);
         }
       }
     }
@@ -323,14 +331,14 @@ int rdf2::rdf2Danalysis_AA(
   // PRINT OUT
   if (currentFrame == finalFrame) {
     // Create folder if required
-    sout::makePath(path);
+    seams::makeResultDirectory(path);
     std::string outputDirName = path + "topoMonolayer";
-    sout::makePath(outputDirName);
+    seams::makeResultDirectory(outputDirName);
     //
     std::string fileName = path + "topoMonolayer/rdf.dat";
     //
     // Comment line
-    std::ofstream outputFile; // For the output file
+    seams::ResultFile outputFile; // For the output file
     outputFile.open(fileName, std::ios_base::app | std::ios_base::out);
     outputFile << "# r  g(r)\n";
     outputFile.close();
@@ -375,6 +383,10 @@ rdf2::sampleRDF_AA(const molSys::PointCloud<molSys::Point<double>, double> &yClo
   }
 
   const int nop = yCloud.nop;
+  const gen::ImageRow images(yCloud);
+  const std::vector<double> xyz = gen::ImageRow::pack(yCloud);
+  // A few ulps past the cutoff, so binPair decides the boundary on the root.
+  const double reach = cutoff * cutoff * (1.0 + 0x1p-50);
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel if (nop >= 512)
@@ -382,17 +394,27 @@ rdf2::sampleRDF_AA(const molSys::PointCloud<molSys::Point<double>, double> &yClo
   {
     // Empty when its allocation failed, so the sum below adds nothing.
     std::vector<int> local;
-    errors.run([&] { local.assign(histogram.size(), 0); });
+    std::vector<double> row;
+    errors.run([&] {
+      row.resize(static_cast<std::size_t>(std::max(nop, 0)));
+      local.assign(histogram.size(), 0);
+    });
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp for schedule(dynamic, 16)
 #endif
     for (int iatom = 0; iatom < nop - 1; iatom++) {
       errors.run([&] {
         const auto rest = static_cast<std::size_t>(nop - iatom - 1);
+        const double *at = &xyz[3 * static_cast<std::size_t>(iatom)];
+        if (!images.squared(at, at + 3, rest, row.data(), reach)) {
+          for (std::size_t k = 0; k < rest; k++) {
+            row[k] = gen::periodicDistSq(frame, yCloud, iatom, iatom + 1 + static_cast<int>(k));
+          }
+        }
         for (std::size_t k = 0; k < rest; k++) {
-          const int jatom = iatom + 1 + static_cast<int>(k);
-          const double r2 = gen::periodicDistSq(frame, yCloud, iatom, jatom);
-          binPair(std::sqrt(r2), cutoff, binwidth, nbin, local.data());
+          if (row[k] <= reach) {
+            binPair(rgsafemath::sqrt_inline(row[k]), cutoff, binwidth, nbin, local.data());
+          }
         }
       });
     }
@@ -470,8 +492,10 @@ int rdf2::normalizeRDF(int nopA, std::vector<double> &rdfValues,
     } // r<=height
     // ----------------------
     // binVolume = 4.0*PI*(DELTA_R**3)*((I_BIN+1)**3-I_BIN**3)/3.0
-    binVolume = 4 * gen::pi * pow(binwidth, 3.0) *
-                (pow(ibin + 1, 3.0) - pow(ibin, 3.0)) / 3.0;
+    // The difference of the cubes is 3 i (i + 1) + 1, an exact integer.
+    const double bin = ibin;
+    binVolume =
+        4 * gen::pi * (binwidth * binwidth * binwidth) * (3.0 * bin * (bin + 1.0) + 1.0) / 3.0;
     // Update the RDF
     rdfValues[static_cast<std::size_t>(ibin)] +=
         histogram[static_cast<std::size_t>(ibin)] / (nIter * binVolume * nopA * volumeDensity * factor);
@@ -496,7 +520,7 @@ std::vector<double> rdf2::getSystemLengths(
   if (yCloud.box.size() >= 6) {
     double H[3][3];
     double origin[3];
-    nneigh::dumpBoundsToH(yCloud.box, yCloud.boxLow, H, origin);
+    nneigh::dumpBoundsToH(yCloud, H, origin);
     return {H[0][0], H[1][1], H[2][2]};
   }
 

@@ -9,7 +9,7 @@ Rebuild the engine, then relink anything that calls ~libseams~.
 * C and C++
 
 Add ~#include "seams.h"~ and link ~libseams~. The header is C linkage
-(~extern "C"~), so a C++ caller includes it as it stands.
+(~extern "C"~), so a C++ caller includes it directly.
 ~seams_set_num_threads(0)~ restores the OpenMP width captured at first
 use: ~omp_get_max_threads()~ when OpenMP is linked, and 1 otherwise.
 A negative width is rejected. Frame, neighbour, CHILL+, q4/q6, and ring
@@ -41,12 +41,12 @@ built against the matching seams-core ~vX.Y.Z~ tag and versioned
 | Fortran | none | [[https://github.com/d-SEAMS/dseams-fortran][dseams-fortran]] | fpm Git dependency ~dseams~ |
 
 ~python -m pip install 'pydseamslib==2.14.3'~ reproduces the Python
-environment in the table. To use the current release, install with
+environment in the table. To upgrade to a newer release, install with
 ~python -m pip install -U pydseamslib~ and use ~import pydseams~.
 The [[https://python.dseams.info/howto/faq.html][Python migration table]]
 maps the older frame and analysis calls to the public interface.
 Julia reads ~libseams_lang~ from ~SEAMS_LANG_LIB~.
-Rust reads the directory that holds ~libseams~ from ~SEAMS_LIB_DIR~.
+Rust reads the directory containing ~libseams~ from ~SEAMS_LIB_DIR~.
 R reads ~SEAMS_LIBDIR~ and ~SEAMS_INCLUDE~.
 New calls and renamed options are in each repository's changelog.
 This repository provides ~bindings/cxx~ (~seams_lang.h~ and ~libseams_lang~).
@@ -65,7 +65,7 @@ The build and the census for each engine are
 
 | engine | what to change |
 |--------+----------------|
-| LAMMPS | The hook and ~compute dseams~ read angstroms, with no unit conversion. ~engines/lammps/in.dseams~ is the in-tree deck (metal units). The sources to copy into a LAMMPS tree, and their deck, are under ~extras/lammps~. |
+| LAMMPS | The hook and ~compute dseams~ read angstroms, with no unit conversion. ~engines/lammps/in.dseams~ is the in-tree deck (metal units). The source of ~compute dseams~ is ~engines/lammps/compute_dseams.cpp~ and ~compute_dseams.h~. ~extras/lammps~ contains a deck and ~build_compute.sh~, which copies those files into a LAMMPS tree and builds ~lmp~. |
 | GROMACS | ~gmx-seams~ multiplies coordinates and the lower-triangular box by 10, then runs CHILL+. |
 | OpenMM | The C++ plugin reads positions in nanometers and multiplies by 10. The Python ~DseamsReporter~ asks the context for angstroms and passes them to ~InSitu.observe~. |
 | PLUMED | The ~SEAMS~ collective variable multiplies positions and the box by 10. A q6 derivative is with respect to nanometers. Set ~PLUMED_NUM_THREADS~ before PLUMED starts. ~OMP_NUM_THREADS~ does not set the PLUMED team. |

@@ -3,7 +3,7 @@
 #+OPTIONS: toc:nil num:nil
 
 The original d-SEAMS paper [cite:@goswamiDSEAMSDeferredStructural2020]
-demonstrates ice nucleation in bulk and on silver iodide, square ice
+analyses ice nucleation in bulk and on silver iodide, square ice
 in a monolayer, and freezing in an ice nanotube. These walkthroughs
 identify the input to each calculation and give the expected counts
 for the example trajectories.

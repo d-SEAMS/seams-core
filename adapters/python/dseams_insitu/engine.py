@@ -65,7 +65,7 @@ class InSitu:
             "reused": 0,
         }
         lib = self.lib
-        lib.seams_last_error.restype = ctypes.c_char_p
+        lib.seams_lang_last_error.restype = ctypes.c_char_p
         lib.seams_frame_from_arrays.restype = ctypes.c_void_p
         lib.seams_frame_from_arrays.argtypes = [
             ctypes.POINTER(ctypes.c_double),
@@ -123,7 +123,7 @@ class InSitu:
     def _fail(self, code, what):
         if code == 0:
             return
-        err = self.lib.seams_last_error()
+        err = self.lib.seams_lang_last_error()
         text = err.decode() if err else what
         raise RuntimeError(text)
 

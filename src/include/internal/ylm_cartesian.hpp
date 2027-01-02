@@ -7,12 +7,12 @@
 // sin(theta)^|m| e^{i m phi} = (y + i x)^|m| with no inverse sine or
 // cosine. Norms are the Condon-Shortley constants used by normQ3/normQ6.
 
-#include <solid_ylm.hpp>
-
-#include <cmath>
+#include <rgsafemath_geometry.hpp>
 
 namespace seams {
 namespace ylm {
+
+#include <ylm_terms.hpp>
 
 inline constexpr double N3[4] = {
     0x1.7e21efc0768b0p-2, // 0.25 * sqrt(7/pi)
@@ -23,20 +23,32 @@ inline constexpr double N3[4] = {
 
 inline constexpr double N4[5] = {
     0x1.b14c2f863e924p-4, // 0.1875 * sqrt(1/pi)
-    0x1.e471027d29b68p-2, // 0.375 * sqrt(5/pi)
+    0x1.e471027d29b67p-2, // 0.375 * sqrt(5/pi)
     0x1.568d44c02929cp-2, // 0.375 * sqrt(5/(2 pi))
     0x1.406d8aa0d83a4p+0, // 0.375 * sqrt(35/pi)
     0x1.c5274a45d91d8p-2  // 0.1875 * sqrt(35/(2 pi))
 };
 
 inline constexpr double N6[7] = {
-    0x1.046123cc5b3b1p-4,  // 0.03125 * sqrt(13/pi)
-    0x1.a5dce8e510806p-2,  // 0.0625 * sqrt(273/(2 pi))
-    0x1.4d830dc3746c6p-2,  // 0.015625 * sqrt(1365/pi)
-    0x1.4d830dc3746c6p-1,  // 0.03125 * sqrt(1365/pi)
-    0x1.6d58113f224e2p-2,  // 0.09375 * sqrt(91/(2 pi))
-    0x1.ac67615af3632p+0,  // 0.09375 * sqrt(1001/pi)
-    0x1.eead9a142c943p-2   // 0.015625 * sqrt(3003/pi)
+    0x1.046123cc5b3b1p-4, // 0.03125 * sqrt(13/pi)
+    0x1.a5dce8e510805p-2, // 0.0625 * sqrt(273/(2 pi))
+    0x1.4d830dc3746c6p-2, // 0.015625 * sqrt(1365/pi)
+    0x1.4d830dc3746c6p-1, // 0.03125 * sqrt(1365/pi)
+    0x1.6d58113f224e2p-2, // 0.09375 * sqrt(91/(2 pi))
+    0x1.ac67615af3631p+0, // 0.09375 * sqrt(1001/pi)
+    0x1.eead9a142c943p-2  // 0.015625 * sqrt(3003/pi)
+};
+
+inline constexpr double N8[9] = {
+    0x1.29c15b0b342abp+0,  // sqrt(17/(4 pi))
+    0x1.18b9f459c77f5p-3,  // sqrt(17/(288 pi))
+    0x1.0c6cfef1f6912p-6,  // sqrt(17/(20160 pi))
+    0x1.0853d1e036e30p-9,  // sqrt(17/(1330560 pi))
+    0x1.10ff061809799p-12, // sqrt(17/(79833600 pi))
+    0x1.2edcb10f08d3bp-15, // sqrt(17/(4151347200 pi))
+    0x1.75dc6eb245084p-18, // sqrt(17/(174356582400 pi))
+    0x1.11078e769f317p-20, // sqrt(17/(5230697472000 pi))
+    0x1.11078e769f317p-22  // sqrt(17/(83691159552000 pi))
 };
 
 // Associated-Legendre amplitude without the azimuthal factor, in the
@@ -108,7 +120,7 @@ inline void evalUnit(int orderL, T x, T y, T z, T *re, T *im) {
 inline bool ylmReal(int orderL, double dx, double dy, double dz, double *re,
                     double *im) {
   const int nComp = 2 * orderL + 1;
-  const double r2 = dx * dx + dy * dy + dz * dz;
+  const double r2 = rgsafemath::geometry::squared3(dx, dy, dz);
   if (!(r2 > 0.0) || (orderL != 3 && orderL != 4 && orderL != 6)) {
     for (int m = 0; m < nComp; ++m) {
       re[m] = 0.0;
@@ -124,10 +136,10 @@ inline bool ylmReal(int orderL, double dx, double dy, double dz, double *re,
   } else if (orderL == 4) {
     inv = 1.0 / (r2 * r2);
   } else {
-    inv = 1.0 / (r2 * std::sqrt(r2));
+    inv = 1.0 / (r2 * rgsafemath::geometry::root(r2));
   }
   const double *norm = (orderL == 3) ? N3 : (orderL == 4) ? N4 : N6;
-  solid::eval(orderL, dx, dy, dz, r2, inv, norm, re, im);
+  solidTerms(orderL, dx, dy, dz, r2, inv, norm, re, im);
   return true;
 }
 

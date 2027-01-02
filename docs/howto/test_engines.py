@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from shared_library import built_library, require_library  # noqa: E402
+from temporary_root import temporary_root  # noqa: E402
 
 
 def _load_e2e():
@@ -202,7 +203,7 @@ def mean_q6(build, positions, box9):
     ]
     lib.seams_frame_steinhardt_graph.restype = ctypes.c_int
     lib.seams_frame_free.argtypes = [ctypes.c_void_p]
-    lib.seams_last_error.restype = ctypes.c_char_p
+    lib.seams_lang_last_error.restype = ctypes.c_char_p
     count = len(positions)
     flat = []
     for point in positions:
@@ -356,7 +357,7 @@ def run_insitu(root, build, work):
     ]
     lib.seams_frame_rings.restype = ctypes.c_int
     lib.seams_frame_free.argtypes = [ctypes.c_void_p]
-    lib.seams_last_error.restype = ctypes.c_char_p
+    lib.seams_lang_last_error.restype = ctypes.c_char_p
     dump = root / "input" / "traj" / "ice1h.lammpstrj"
     frame = lib.seams_frame_read(str(dump).encode(), 1, 0)
     if not frame:
@@ -392,4 +393,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with temporary_root("seams-howto-"):
+        main()

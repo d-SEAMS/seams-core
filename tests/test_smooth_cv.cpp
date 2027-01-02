@@ -370,6 +370,15 @@ TEST_CASE("rational switch matches its derivative and tapers to zero", "[smooth_
           SEAMS_ERR_RANGE);
 }
 
+TEST_CASE("A switch that rounds to one keeps its nonzero slope", "[smooth_cv]") {
+  double s = 0.0, derivative = 0.0;
+  REQUIRE(seams_switch_rational(0x1p-14, 1.0, 0.0, 6, 12, 2.0, 3.0,
+                                &s, &derivative) == SEAMS_OK);
+  // (1 + x^6)^-1 rounds to one. Its derivative rounds to -6 x^5.
+  REQUIRE(s == 1.0);
+  REQUIRE(derivative == -6.0 * 0x1p-70);
+}
+
 TEST_CASE("the switch slope at d0 is the right derivative", "[smooth_cv]") {
   // Past d0, R = 1 - x^n + O(x^(n+1)) with m = 2n, so the right derivative
   // at d0 is -1 / r0 for n = 1 and 0 for n >= 2, and the forward difference
@@ -1046,6 +1055,136 @@ TEST_CASE("a chord crossing d_max turns a square into two triangles smoothly",
       REQUIRE(three > 0.5);
     }
   }
+}
+
+TEST_CASE("A soft threshold retains its small tail and both slopes", "[smooth_cv]") {
+  Frame f;
+  f.n = 2;
+  f.xyz = {0, 0, 0, 2, 0, 0};
+  f.box9[3] = f.box9[4] = f.box9[5] = 20;
+  Api api(f, kR0, kD0, kN, kM, kOn, kMax, 6);
+  api.rebuild(0.0);
+  REQUIRE(api.value(SEAMS_CV_GYRATION_RG2, -1) == 1.0);
+  for (int k = 0; k < 4; ++k) {
+    const double threshold = k < 2 ? -39.0 : 41.0;
+    REQUIRE(seams_cv_state_clause(api.cv, k, SEAMS_CV_GYRATION_RG2, -1, threshold, 1.0,
+                                  k % 2) == SEAMS_OK);
+  }
+  const long double e = std::exp(-40.0L);
+  const double tail = static_cast<double>(e / (1.0L + e));
+  std::vector<double> grad;
+  const auto chi = api.states(&grad);
+  REQUIRE(chi == api.states());
+  REQUIRE(chi.size() == 4);
+  for (std::size_t i = 0; i < chi.size(); ++i) {
+    CAPTURE(i);
+    if (i == 0 || i == 3) {
+      REQUIRE(std::abs(chi[i] / tail - 1.0) < 5e-16);
+    } else {
+      REQUIRE(chi[i] == 1.0);
+    }
+    const double slope = i % 2 == 1 ? tail : -tail;
+    REQUIRE(std::abs(grad[6 * i] / slope + 1.0) < 5e-16);
+    REQUIRE(std::abs(grad[6 * i + 3] / slope - 1.0) < 5e-16);
+  }
+}
+
+TEST_CASE("Gyration retains the fractional centroid in a translated cell", "[smooth_cv]") {
+  Frame f;
+  f.n = 3;
+  constexpr double origin = 0x1p42;
+  f.xyz = {origin, 0, 0, origin + 1, 0, 0, origin + 3, 0, 0};
+  f.box9[0] = origin;
+  f.box9[3] = f.box9[4] = f.box9[5] = 20;
+  Api api(f, kR0, kD0, kN, kM, kOn, kMax, 6);
+  api.rebuild(0.0);
+  std::vector<double> grad;
+  const double rg2 = api.value(SEAMS_CV_GYRATION_RG2, -1, &grad);
+  REQUIRE(std::abs(rg2 - 14.0 / 9.0) < 5e-16);
+  REQUIRE(std::abs(grad[0] + 8.0 / 9.0) < 5e-16);
+  REQUIRE(std::abs(grad[6] - 10.0 / 9.0) < 5e-16);
+}
+
+TEST_CASE("Gyration counts sites whose squares lie below one rounding step", "[smooth_cv]") {
+  // Two unit displacements and eight smaller ones with a zero centroid.
+  // The last eight squares add 15.75 * 2^-54, which rounds up to two
+  // steps at 2. Adding each square directly to 2 would lose all eight.
+  std::array<double, 5> radii{1.0, 0x1p-27, 0x1.4p-27, 0x1.8p-27, 0x1.cp-27};
+  for (int pass = 0; pass < 2; ++pass) {
+    Frame f;
+    f.n = 11;
+    f.box9[3] = f.box9[4] = f.box9[5] = 16;
+    f.xyz = {0, 0, 0};
+    for (double radius : radii) {
+      f.xyz.insert(f.xyz.end(), {radius, 0, 0, -radius, 0, 0});
+    }
+    Api api(f, 0.18, 0.0, 6, 12, 0.3, 0.4, 6);
+    api.rebuild(0.0);
+    std::vector<double> grad;
+    const double rg2 = api.value(SEAMS_CV_GYRATION_RG2, -1, &grad);
+    REQUIRE(rg2 == (2.0 + 0x1p-50) / 11.0);
+    for (std::size_t i = 0; i < grad.size(); ++i) {
+      REQUIRE(grad[i] == 2.0 * f.xyz[i] / 11.0);
+    }
+    std::reverse(radii.begin(), radii.end());
+  }
+}
+
+TEST_CASE("States use the same gyration tensors and gradients as individual calls", "[smooth_cv]") {
+  const auto cluster = iceCluster(6.5, 30.0, {29.8, 15.0, 0.4}, 0.15, 13);
+  Api api(cluster, kR0, kD0, kN, kM, kOn, kMax, 6);
+  api.rebuild(0.4);
+  std::vector<double> expected;
+  int state = 0;
+  for (int arg : {-1, 6, 0}) {
+    for (int kind : {SEAMS_CV_GYRATION_RG2, SEAMS_CV_GYRATION_VOLUME, SEAMS_CV_GYRATION_E2}) {
+      std::vector<double> row;
+      const double value = api.value(kind, arg, &row);
+      REQUIRE(value > 0.0);
+      REQUIRE(seams_cv_state_clause(api.cv, state, kind, arg, value, 1, 1) == SEAMS_OK);
+      ++state;
+      for (double entry : row) {
+        expected.push_back(0.25 * entry);
+      }
+    }
+  }
+  std::vector<double> grad;
+  const auto chi = api.states(&grad);
+  REQUIRE(chi == std::vector<double>(9, 0.5));
+  REQUIRE(grad == expected);
+  REQUIRE(api.states() == chi);
+}
+
+TEST_CASE("A composed state can read the complement of a rounded unit product", "[smooth_cv]") {
+  Frame f;
+  f.n = 2;
+  f.xyz = {0, 0, 0, 2, 0, 0};
+  f.box9[3] = f.box9[4] = f.box9[5] = 20;
+  Api api(f, kR0, kD0, kN, kM, kOn, kMax, 6);
+  api.rebuild(0.0);
+  for (int k = 0; k < 2; ++k) {
+    REQUIRE(seams_cv_state_clause(api.cv, 0, SEAMS_CV_GYRATION_RG2, -1, -39, 1, 1) == SEAMS_OK);
+  }
+  REQUIRE(seams_cv_state_clause(api.cv, 1, SEAMS_CV_STATE, 0, 0, 0, 0) == SEAMS_OK);
+  std::vector<double> grad;
+  const auto chi = api.states(&grad);
+  const double expected = 2.0 * std::exp(-40.0);
+  REQUIRE(chi[0] == 1.0);
+  REQUIRE(std::abs(chi[1] / expected - 1.0) < 5e-16);
+  REQUIRE(std::abs(grad[6] / expected - 1.0) < 5e-16);
+
+  // Read the first state through another threshold one tail wide.
+  REQUIRE(seams_cv_state_clause(api.cv, 2, SEAMS_CV_STATE, 0, 1, expected, 1) == SEAMS_OK);
+  const auto nested = api.states(&grad);
+  const double reference = 1.0 / (1.0 + std::exp(1.0));
+  REQUIRE(std::abs(nested[2] - reference) < 2e-16);
+  REQUIRE(std::abs(grad[12] + reference * (1 - reference)) < 3e-16);
+
+  // Each factor rounds to one, but the product no longer does.
+  for (int k = 0; k < 96; ++k) {
+    REQUIRE(seams_cv_state_clause(api.cv, 3, SEAMS_CV_GYRATION_RG2, -1, -39, 1, 1) == SEAMS_OK);
+  }
+  REQUIRE(api.states()[3] == std::exp(-96 * std::log1p(std::exp(-40.0))));
 }
 
 TEST_CASE("soft states compose and their gradients match central differences",
@@ -2829,7 +2968,9 @@ std::vector<std::vector<int>> rowsWithin(const Frame &frame, double cutoff) {
 }
 
 int eitherWayPrisms(const std::vector<std::vector<int>> &rows, int size) {
-  const smooth::Topology topo = smooth::buildTopology(rows, 6);
+  // Rings larger than 6 are absent when the search stops at 6.
+  const int maxRing = std::max(6, size);
+  const smooth::Topology topo = smooth::buildTopology(rows, maxRing);
   const std::vector<double> ones(topo.edges.size(), 1.0);
   const std::vector<double> weight = smooth::ringWeights(topo, ones);
   std::vector<std::vector<int>> rings;
@@ -2958,6 +3099,50 @@ int equatorialFlags(const Frame &frame, double cutoff) {
 }
 
 } // namespace
+
+TEST_CASE("unit weights leave the last frame available to the pair count", "[smooth_cv]") {
+  const Frame prism = regularPrism();
+  Api api(prism, kR0, 2.1, kN, kM, 2.3, 2.5, 6);
+  api.rebuild(0.5);
+  const auto pairs = [&] {
+    std::size_t count = 0;
+    REQUIRE(seams_cv_topology(api.cv, nullptr, nullptr, &count) == SEAMS_OK);
+    return count;
+  };
+  api.value(SEAMS_CV_HEX_BASAL_PAIRS, 0);
+  const auto initial = pairs();
+  REQUIRE(initial > 0);
+
+  // Increasing the radius from 2.4 to 2.6 closes every lateral bond
+  // at 2.5 without moving any atom beyond half the skin.
+  auto expanded = prism.xyz;
+  for (std::size_t i = 0; i < prism.n; ++i) {
+    for (std::size_t k = 0; k < 2; ++k) {
+      auto &x = expanded[3 * i + k];
+      x += (x - 20.0) / 12.0;
+    }
+  }
+  api.place(expanded);
+  std::vector<double> grad;
+  api.value(SEAMS_CV_GYRATION_RG2, -1, &grad);
+  REQUIRE(pairs() == 0);
+  REQUIRE(api.value(SEAMS_CV_HEX_BASAL_PAIRS, 0, &grad) == 0.0);
+  REQUIRE(pairs() == 0);
+
+  api.place(prism.xyz);
+  REQUIRE(seams_cv_state_clause(api.cv, 0, SEAMS_CV_GYRATION_RG2, -1, 7.0, 1.0, 1) ==
+          SEAMS_OK);
+  REQUIRE(seams_cv_state_clause(api.cv, 1, SEAMS_CV_STATE, 0, 0.0, 0.0, 1) == SEAMS_OK);
+  const auto chi = api.states(&grad);
+  REQUIRE(chi.size() == 2);
+  REQUIRE(chi[0] == chi[1]);
+  for (std::size_t i = 0; i < prism.xyz.size(); ++i) {
+    REQUIRE(grad[i] == grad[prism.xyz.size() + i]);
+  }
+  REQUIRE(pairs() == initial);
+  api.value(SEAMS_CV_HEX_BASAL_PAIRS, 0);
+  REQUIRE(pairs() == initial);
+}
 
 TEST_CASE("prism stacks match the either-direction basal test at 0/1", "[smooth_cv]") {
   const Frame frame = regularPrism();
@@ -3448,6 +3633,117 @@ TEST_CASE("pentagonal prisms and mixed sizes match the either-direction test", "
   REQUIRE(mixedSum > 2.0 - 1.0e-12);
 }
 
+TEST_CASE("prism stacks of ring sizes 7 through 10 match the either-direction test",
+          "[smooth_cv]") {
+  // prismOf uses side 2.4 and separates the layers by 2.4.
+  // Every prism edge is inside the 3.2 cutoff.
+  // max_ring follows the oracle.
+  constexpr double kCut = 3.2;
+  for (int k = 7; k <= 10; ++k) {
+    Frame frame = prismOf(k, 40.0, 40.0);
+    frame.box9[3] = 80.0;
+    frame.box9[4] = 80.0;
+    frame.box9[5] = 40.0;
+    const auto rows = rowsWithin(frame, kCut);
+    auto apart = [&](int a, int b) {
+      double r2 = 0.0;
+      for (int d = 0; d < 3; ++d) {
+        const double x = frame.xyz[3 * static_cast<std::size_t>(b) + static_cast<std::size_t>(d)] -
+                         frame.xyz[3 * static_cast<std::size_t>(a) + static_cast<std::size_t>(d)];
+        r2 += x * x;
+      }
+      return std::sqrt(r2);
+    };
+    auto linked = [&](int a, int b) {
+      const auto &row = rows[static_cast<std::size_t>(a)];
+      return std::find(row.begin(), row.end(), b) != row.end();
+    };
+    for (int i = 0; i < k; ++i) {
+      const int next = (i + 1) % k;
+      const int upper = k + i;
+      const int upperNext = k + next;
+      REQUIRE(apart(i, next) <= kCut);
+      REQUIRE(apart(upper, upperNext) <= kCut);
+      REQUIRE(apart(i, upper) <= kCut);
+      REQUIRE(linked(i, next));
+      REQUIRE(linked(upper, upperNext));
+      REQUIRE(linked(i, upper));
+    }
+    const int oracle = eitherWayPrisms(rows, k);
+    REQUIRE(oracle == 1);
+    Api api(frame, kR0, 2.6, kN, kM, 3.0, kCut, std::max(6, k));
+    api.rebuild(0.0);
+    REQUIRE(api.value(SEAMS_CV_PRISM_STACKS, k) == static_cast<double>(oracle));
+  }
+}
+
+
+TEST_CASE("prism stacks of ring sizes 7 through 10 cross the periodic boundary",
+          "[smooth_cv]") {
+  // A prism centred on the x = 0 face has edges across that face.
+  // The stored coordinates are wrapped into the cell.
+  // The raw separation of such an edge exceeds the cutoff.
+  // The minimum image of that edge stays inside the cutoff.
+  constexpr double kCut = 3.2;
+  constexpr double kLen = 80.0;
+  for (int k = 7; k <= 10; ++k) {
+    Frame frame = prismOf(k, 0.0, 40.0);
+    frame.box9[3] = kLen;
+    frame.box9[4] = kLen;
+    frame.box9[5] = 40.0;
+    for (std::size_t c = 0; c < frame.xyz.size(); c += 3) {
+      double &x = frame.xyz[c];
+      x -= std::floor(x / kLen) * kLen;
+    }
+    const auto rows = rowsWithin(frame, kCut);
+    auto raw = [&](int a, int b) {
+      double r2 = 0.0;
+      for (int d = 0; d < 3; ++d) {
+        const double x = frame.xyz[3 * static_cast<std::size_t>(b) + static_cast<std::size_t>(d)] -
+                         frame.xyz[3 * static_cast<std::size_t>(a) + static_cast<std::size_t>(d)];
+        r2 += x * x;
+      }
+      return std::sqrt(r2);
+    };
+    auto image = [&](int a, int b) {
+      double r2 = 0.0;
+      for (int d = 0; d < 3; ++d) {
+        double x = frame.xyz[3 * static_cast<std::size_t>(b) + static_cast<std::size_t>(d)] -
+                   frame.xyz[3 * static_cast<std::size_t>(a) + static_cast<std::size_t>(d)];
+        const double length = lengthOf(frame, d);
+        x -= std::round(x / length) * length;
+        r2 += x * x;
+      }
+      return std::sqrt(r2);
+    };
+    auto linked = [&](int a, int b) {
+      const auto &row = rows[static_cast<std::size_t>(a)];
+      return std::find(row.begin(), row.end(), b) != row.end();
+    };
+    int crossing = 0;
+    for (int i = 0; i < k; ++i) {
+      const int next = (i + 1) % k;
+      const int upper = k + i;
+      const int upperNext = k + next;
+      const int pairs[3][2] = {{i, next}, {upper, upperNext}, {i, upper}};
+      for (const auto &pair : pairs) {
+        const double near = image(pair[0], pair[1]);
+        REQUIRE(near <= kCut);
+        REQUIRE(linked(pair[0], pair[1]));
+        if (raw(pair[0], pair[1]) > kCut) {
+          ++crossing;
+        }
+      }
+    }
+    REQUIRE(crossing > 0);
+    const int oracle = eitherWayPrisms(rows, k);
+    REQUIRE(oracle == 1);
+    Api api(frame, kR0, 2.6, kN, kM, 3.0, kCut, std::max(6, k));
+    api.rebuild(0.0);
+    REQUIRE(api.value(SEAMS_CV_PRISM_STACKS, k) == static_cast<double>(oracle));
+  }
+}
+
 TEST_CASE("equatorial census and the packed double-diamond count differ", "[smooth_cv]") {
   const Frame frame = iceIcCell(2);
   double maxBond = 0.0;
@@ -3521,7 +3817,8 @@ Frame tileFrame(const Frame &cell, int nrep) {
   return tiled;
 }
 
-TEST_CASE("a cubic ice tile past the frame step budget keeps the cell value", "[smooth_cv]") {
+TEST_CASE("a cubic ice tile past the frame step budget keeps the cell value",
+          "[smooth_cv][large_frame]") {
   const Frame cell = cubicIceCell();
   REQUIRE(cell.n == 4096);
   const Frame tiled = tileFrame(cell, 3);
@@ -3610,12 +3907,6 @@ TEST_CASE("a body-centred crystal stays inside the per-root degree budget", "[sm
   REQUIRE(topo.stepBudget == bound);
   REQUIRE(topo.maxRootSteps <= topo.stepBudget);
   REQUIRE(static_cast<std::int64_t>(topo.maxRootRings) <= topo.ringBudget);
-  std::fprintf(stderr,
-               "bcc steps %lld root %d budget %lld headroom %lld rings %d ring_root %d\n",
-               static_cast<long long>(topo.maxRootSteps), topo.maxRootStepAtom,
-               static_cast<long long>(topo.stepBudget),
-               static_cast<long long>(topo.stepBudget - topo.maxRootSteps), topo.maxRootRings,
-               topo.maxRootRingAtom);
 }
 
 TEST_CASE("the ice interface returns rings at neighbour skins 0, 0.5 and 1", "[smooth_cv]") {
@@ -3681,15 +3972,6 @@ TEST_CASE("the ice interface returns rings at neighbour skins 0, 0.5 and 1", "[s
       hard.insert(std::move(ring));
     }
     seams_rings_destroy(found);
-    std::fprintf(stderr,
-                 "interface skin %.1f steps %lld root %d budget %lld headroom %lld rings %d "
-                 "ring_root %d ring_budget %lld ring_headroom %lld soft %zu hard %zu\n",
-                 skin, static_cast<long long>(topo.maxRootSteps), topo.maxRootStepAtom,
-                 static_cast<long long>(topo.stepBudget),
-                 static_cast<long long>(topo.stepBudget - topo.maxRootSteps), topo.maxRootRings,
-                 topo.maxRootRingAtom, static_cast<long long>(topo.ringBudget),
-                 static_cast<long long>(topo.ringBudget - topo.maxRootRings), soft.size(),
-                 hard.size());
     REQUIRE(soft.size() == hard.size());
     REQUIRE(soft == hard);
   }

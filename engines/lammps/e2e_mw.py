@@ -86,4 +86,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with e2e.temporary_root("seams-lammps-"):
+        main()

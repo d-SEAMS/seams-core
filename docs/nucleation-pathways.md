@@ -1,6 +1,6 @@
 # Nucleation pathways
 
-The figshare window is one growth segment. It already holds a nucleus
+The figshare window is one growth segment. It already contains a nucleus
 at the first frame, so it does not time the appearance of ice. The
 liquid-start result is twenty independent 4096-molecule mW quenches.
 Both are read with the same four labels. The CHILL+ staggered and
@@ -13,7 +13,7 @@ graph through seven members. CHILL+ is applied twice: the published
 Nguyen and Molinero rule (`chill+`, closed edges, four-neighbour
 shell, interfacial neighbour test) and the OVITO rule
 (`ovito-chill+`, open edges, q3 on the whole shell, no neighbour
-test). q6-bar is the Lechner–Dellago average from
+test). q6-bar is the Lechner-Dellago average from
 `chill::steinhardtQlCutoff` on the same cutoff list.
 `chill::q4q6ChillPlus` at 29b3c2b2 returns that same average, along
 with q4, q6 and the published labels. Its cutoff walk rewrites
@@ -62,11 +62,11 @@ falls below 59.
 ## Half-rise
 
 For a series x, the half-rise is the first frame at which x has gained
-half of the increase from the first frame to the maximum. It is a
-marker on this one growth window. It is not a committor and it is not
-the free-energy critical size. The last uninterrupted climb to the
-maximum sits within a few frames of the maximum, because the series
-wiggles. That climb is printed in the summary as `onset_*` and is not
+half of the increase from the first frame to the maximum. It marks
+growth progress on this one window rather than a committor or the
+free-energy critical size. The last uninterrupted climb to the
+maximum sits within a few frames of the maximum due to frame-to-frame
+fluctuations. That climb is printed in the summary as `onset_*` and is not
 used as a nucleus size.
 
 The six-ring signal is n6 / (n5 + n6). The ice signal is the ice-like
@@ -91,8 +91,8 @@ populations reach their own half-rise later:
 A positive lag means the ring share moves first. The correlation of
 the frame-to-frame changes is weak: 0.177 for the published extended
 population at a lag of 6 frames, and between 0.18 and 0.26 for the
-other masks. The lead is in the slow rise. There is no sharp
-precursor spike. Using the raw six-ring count instead of the share
+other masks. The lead is in the slow rise. No sharp
+precursor spike appears. Using the raw six-ring count instead of the share
 gives a 14-frame lead over the published extended population.
 
 The fresh 97336-molecule liquid below has a six-ring share of 0.442
@@ -131,8 +131,8 @@ The maximum is slightly cubic, 0.57. The q6-bar fraction uses only
 the members that diamond can label, 89 of 429 at the half-rise and
 133 of 699 at the maximum, so it is a label on the ordered core of
 the q6-bar cluster rather than on every member. Diamond itself never
-labels more than 160 molecules. It sees the ordered interior, not the
-CHILL+ cluster.
+labels more than 160 molecules, tracking only the ordered interior
+rather than the full CHILL+ cluster.
 
 Counts at the ends of the window:
 
@@ -145,7 +145,7 @@ The population ratio cubic / (cubic + hexagonal) moves from 47/109 =
 0.431 to 269/486 = 0.553 for the published rule, and from 48/102 =
 0.471 to 268/478 = 0.561 for OVITO. The ice that accumulates in the
 window is mixed and finishes slightly cubic. That agrees with the cage
-census on this same file, where the molecules gained are mostly cubic
+census on this same file, where the molecules gained are predominantly cubic
 or shared by both cage types.
 
 ## How far the definition moves the answer
@@ -171,13 +171,13 @@ part of the nucleus, is 227 molecules larger than the core at the
 half-rise (490 against 263) and one frame later.
 
 The two CHILL+ rules therefore do not move the induction marker of
-this window by a meaningful amount. Counting the interface, or
+this window appreciably. Counting the interface, or
 switching to q6-bar or to diamond, does.
 
 ## Homogeneous quenches
 
 `input/nucleation/regenerate.py` runs `input/nucleation/in.homogeneous`
-with LAMMPS and the mW Stillinger–Weber file from `input/mw215`. The
+with LAMMPS and the mW Stillinger-Weber file from `input/mw215`. The
 integrator step is 10 fs. A melt at 350 K is quenched to 180 K. The
 velocity seed is 20261111. Coordinate dumps stay outside the work
 tree. LAMMPS was the 29 Aug 2024 tag, MANYBODY only, one MPI rank and
@@ -202,7 +202,7 @@ jump in the first 20 ps. The largest cluster does not.
 | 60 ps | 0.561 | 1398 | 10 | 44 | 5756 | 32 | 8 |
 | 80 ps | 0.569 | 1647 | 8 | 57 | 6499 | 35 | 9 |
 
-There are five frames, so the half-rise lag is not reported: it
+Only five frames exist, so the half-rise lag is omitted: it
 requires eight. At the 20 ps dump interval the ring share and the
 dispersed crystal population rise together. They do not form one
 nucleus. At 80 ps the published rule finds 1647 cubic or hexagonal
@@ -215,7 +215,7 @@ cluster. The core clusters are the same size, 8. q6-bar labels 6499
 molecules and its largest cluster has 35, none of which carry a
 diamond label. Diamond labels 9 molecules in the whole cell.
 
-This is a deep quench. It makes many small ice-like patches. It does
+This quench is deep. It makes many small ice-like patches. It does
 not produce a cluster on the scale of the 59-molecule core already
 present at the first frame of the figshare window. The six-ring share
 of this liquid, 0.442 at the start of the quench, is the baseline
@@ -226,7 +226,7 @@ under the figshare window, which opens at 0.552.
 A 100³ cell was melted for 100 steps and quenched for 200 steps, with
 one saved frame at step 200. That is 1 ps after the quench. The melt
 had not settled: its last temperature was 245 K, not 350 K. LAMMPS
-ran at 0.60 steps/s. The frame is a liquid check, not a pathway. The
+ran at 0.60 steps/s. The frame checks the liquid state alone. The
 published rule finds 110 cubic and 807 hexagonal molecules. The
 largest core cluster has 3 molecules. Diamond labels one molecule.
 q6-bar is above 0.36 for 3832 molecules, in a largest cluster of 8.
@@ -291,15 +291,14 @@ of the two slow rises. The six-ring share climbs in the first few
 hundred picoseconds after the quench. The ice populations keep rising
 for nanoseconds.
 
-This is the lead of the ring share over those populations in liquids
-that were quenched to 180 K. It is not a committor and it is not a
-critical size. The per-seed lags are `docs/nucleation/mw4096-leads.tsv`
+These lags measure the ring-share lead over those populations in liquids
+quenched to 180 K rather than a committor or critical size. The per-seed lags are `docs/nucleation/mw4096-leads.tsv`
 and the command below draws the figure from them with `--figure`.
 
 No mean-first-passage fit is made here. A post-critical cluster, for
 this window only, is a published core that reaches 50 molecules. That
-mark is about fifty times the liquid core. It is not a fitted critical
-size. Eighteen seeds cross it inside 10 ns. Seeds 20261112 and
+mark is about fifty times the liquid core, used as a fixed threshold
+rather than a fitted critical size. Eighteen seeds cross it inside 10 ns. Seeds 20261112 and
 20261125 reach 49 and 45 and are still short of the mark at 10 ns, so
 they have no stacking fraction below. The crossing times run from 705
 ps to 7526 ps.

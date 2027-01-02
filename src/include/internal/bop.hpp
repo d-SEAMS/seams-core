@@ -279,6 +279,8 @@ struct BondOrder {
   std::vector<std::vector<int>> rows;  //! keepMax <= 0, local indices
 };
 
+//! Replace each selected row, even when no neighbours remain. With
+//! fresh=false and unchanged storage dimensions, keep the unselected rows.
 void bondOrder(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                const std::vector<std::vector<int>> &nList, const BondClassifier &rule,
                BondOrder &order, const std::vector<char> *which, bool fresh = true);
@@ -367,8 +369,12 @@ getCorrelPlus(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
               int coordinationNumber, bool closedBounds);
 
 //! Published CHILL+ on the cutoff shell. The pair rows are read inside
-//! this call; the shared neighbour-list builder is not modified.
-//! Returns false when that search is not available.
+//! this call; the shared neighbour-list builder is not modified. An
+//! orthorhombic frame may have more pairs than the 2^31 - 1 of a list:
+//! its rows are then read one at a time, by the same cutoff test.
+//! Returns false for a tilted frame with that many pairs, for an empty
+//! frame, for a cutoff that is not positive and for a box that is
+//! neither shape.
 bool chillPlusPublishedCutoff(
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff,
     int typeI);

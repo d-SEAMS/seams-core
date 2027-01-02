@@ -15,17 +15,25 @@
 #include <nucleation_pathway.hpp>
 
 #include <bop.hpp>
-#include <chill_plus_scheme.hpp>
+#include <cluster_rows.hpp>
 #include <local_symmetry.hpp>
 #include <franzblau.hpp>
+#include <generic.hpp>
 #include <neighbours.hpp>
+#include <order_rows.hpp>
+#include <ylm_cartesian.hpp>
+
+#include <citations_registry.hpp>
+#include <centred.hpp>
+#include <q6_summary.hpp>
+#include <rgsafemath.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <complex>
 #include <limits>
-#include <numeric>
+#include <numbers>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace nucleation {
@@ -42,158 +50,18 @@ struct Component {
   int hex = 0;
 };
 
-int findRoot(std::vector<int> &parent, int i) {
-  int root = i;
-  while (parent[static_cast<std::size_t>(root)] != root) {
-    root = parent[static_cast<std::size_t>(root)];
-  }
-  while (parent[static_cast<std::size_t>(i)] != root) {
-    const int next = parent[static_cast<std::size_t>(i)];
-    parent[static_cast<std::size_t>(i)] = root;
-    i = next;
-  }
-  return root;
-}
-
-void unite(std::vector<int> &parent, std::vector<int> &sz, int a, int b) {
-  a = findRoot(parent, a);
-  b = findRoot(parent, b);
-  if (a == b) {
-    return;
-  }
-  if (sz[static_cast<std::size_t>(a)] < sz[static_cast<std::size_t>(b)]) {
-    std::swap(a, b);
-  }
-  parent[static_cast<std::size_t>(b)] = a;
-  sz[static_cast<std::size_t>(a)] += sz[static_cast<std::size_t>(b)];
-}
-
-Component largestComponent(int n, const std::vector<int> &offsets,
+Component largestComponent(const std::vector<int> &offsets,
                            const std::vector<int> &cols,
                            const std::vector<char> &mask,
                            const std::vector<Tag> &tag) {
+  const auto members = clump::largestComponent(offsets, cols, mask);
   Component out;
-  if (n <= 0) {
-    return out;
-  }
-  std::vector<int> parent(static_cast<std::size_t>(n));
-  std::vector<int> sz(static_cast<std::size_t>(n), 0);
-  std::iota(parent.begin(), parent.end(), 0);
-  for (int i = 0; i < n; ++i) {
-    if (mask[static_cast<std::size_t>(i)]) {
-      sz[static_cast<std::size_t>(i)] = 1;
-    }
-  }
-  for (int i = 0; i < n; ++i) {
-    if (!mask[static_cast<std::size_t>(i)]) {
-      continue;
-    }
-    const int a = offsets[static_cast<std::size_t>(i)];
-    const int b = offsets[static_cast<std::size_t>(i) + 1];
-    for (int k = a; k < b; ++k) {
-      const int j = cols[static_cast<std::size_t>(k)];
-      if (j > i && j < n && mask[static_cast<std::size_t>(j)]) {
-        unite(parent, sz, i, j);
-      }
-    }
-  }
-  int bestRoot = -1;
-  int bestSize = 0;
-  for (int i = 0; i < n; ++i) {
-    if (!mask[static_cast<std::size_t>(i)]) {
-      continue;
-    }
-    if (parent[static_cast<std::size_t>(i)] != i) {
-      continue;
-    }
-    const int s = sz[static_cast<std::size_t>(i)];
-    if (s > bestSize || (s == bestSize && (bestRoot < 0 || i < bestRoot))) {
-      bestSize = s;
-      bestRoot = i;
-    }
-  }
-  if (bestRoot < 0) {
-    return out;
-  }
-  out.size = bestSize;
-  for (int i = 0; i < n; ++i) {
-    if (!mask[static_cast<std::size_t>(i)]) {
-      continue;
-    }
-    if (findRoot(parent, i) != bestRoot) {
-      continue;
-    }
+  out.size = static_cast<int>(members.size());
+  for (const int i : members) {
     out.cubic += tag[static_cast<std::size_t>(i)].cubic ? 1 : 0;
     out.hex += tag[static_cast<std::size_t>(i)].hex ? 1 : 0;
   }
   return out;
-}
-
-void tallyChill(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
-                int &cubic, int &hex, int &inter, int &clath, int &interClath,
-                int &water) {
-  cubic = hex = inter = clath = interClath = water = 0;
-  for (int i = 0; i < cloud.nop; ++i) {
-    switch (cloud.pts[static_cast<std::size_t>(i)].iceType) {
-    case molSys::atom_state_type::cubic:
-      ++cubic;
-      break;
-    case molSys::atom_state_type::hexagonal:
-      ++hex;
-      break;
-    case molSys::atom_state_type::interfacial:
-      ++inter;
-      break;
-    case molSys::atom_state_type::clathrate:
-      ++clath;
-      break;
-    case molSys::atom_state_type::interClathrate:
-      ++interClath;
-      break;
-    case molSys::atom_state_type::water:
-    case molSys::atom_state_type::unclassified:
-    case molSys::atom_state_type::reCubic:
-    case molSys::atom_state_type::reHex:
-      ++water;
-      break;
-    }
-  }
-}
-
-std::vector<Tag> tagsFromChill(
-    const molSys::PointCloud<molSys::Point<double>, double> &cloud) {
-  std::vector<Tag> tag(static_cast<std::size_t>(cloud.nop));
-  for (int i = 0; i < cloud.nop; ++i) {
-    const auto kind = cloud.pts[static_cast<std::size_t>(i)].iceType;
-    tag[static_cast<std::size_t>(i)].cubic =
-        kind == molSys::atom_state_type::cubic;
-    tag[static_cast<std::size_t>(i)].hex =
-        kind == molSys::atom_state_type::hexagonal;
-  }
-  return tag;
-}
-
-std::vector<char> maskCore(const std::vector<Tag> &tag) {
-  std::vector<char> mask(tag.size(), 0);
-  for (std::size_t i = 0; i < tag.size(); ++i) {
-    mask[i] = (tag[i].cubic || tag[i].hex) ? 1 : 0;
-  }
-  return mask;
-}
-
-std::vector<char> maskExtended(
-    const molSys::PointCloud<molSys::Point<double>, double> &cloud) {
-  std::vector<char> mask(static_cast<std::size_t>(cloud.nop), 0);
-  for (int i = 0; i < cloud.nop; ++i) {
-    const auto kind = cloud.pts[static_cast<std::size_t>(i)].iceType;
-    mask[static_cast<std::size_t>(i)] =
-        (kind == molSys::atom_state_type::cubic ||
-         kind == molSys::atom_state_type::hexagonal ||
-         kind == molSys::atom_state_type::interfacial)
-            ? 1
-            : 0;
-  }
-  return mask;
 }
 
 void storeComponent(int &n, int &c, int &h, const Component &part) {
@@ -202,50 +70,17 @@ void storeComponent(int &n, int &c, int &h, const Component &part) {
   h = part.hex;
 }
 
-double medianOf(std::vector<double> values) {
-  if (values.empty()) {
-    return 0;
-  }
-  const std::size_t mid = values.size() / 2;
-  std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(mid),
-                   values.end());
-  if (values.size() % 2 == 1) {
-    return values[mid];
-  }
-  const double upper = values[mid];
-  std::nth_element(values.begin(),
-                   values.begin() + static_cast<std::ptrdiff_t>(mid - 1),
-                   values.end());
-  return 0.5 * (values[mid - 1] + upper);
-}
-
-double pearson(const std::vector<double> &x, const std::vector<double> &y) {
-  const int n = static_cast<int>(x.size());
-  if (n < 5 || static_cast<int>(y.size()) != n) {
-    return std::numeric_limits<double>::quiet_NaN();
-  }
-  double mx = 0;
-  double my = 0;
-  for (int i = 0; i < n; ++i) {
-    mx += x[static_cast<std::size_t>(i)];
-    my += y[static_cast<std::size_t>(i)];
-  }
-  mx /= n;
-  my /= n;
-  double num = 0;
-  double dx = 0;
-  double dy = 0;
-  for (int i = 0; i < n; ++i) {
-    const double a = x[static_cast<std::size_t>(i)] - mx;
-    const double b = y[static_cast<std::size_t>(i)] - my;
-    num += a * b;
-    dx += a * a;
-    dy += b * b;
-  }
+double pearson(seams::rows::FitRows &rows, const double *x, const double *y, std::size_t n) {
+  rows.centre(x, y, n);
+  const double dx = rows.xx();
+  const double dy = rows.yy();
   if (!(dx > 0) || !(dy > 0)) {
     return std::numeric_limits<double>::quiet_NaN();
   }
-  return num / std::sqrt(dx * dy);
+  // The product of the squared norms can underflow even when both
+  // norms and the covariance are representable.
+  const double scale = rgsafemath::sqrt_inline(dx) * rgsafemath::sqrt_inline(dy);
+  return rows.xy() / scale;
 }
 
 std::vector<double> firstDifference(const std::vector<double> &series) {
@@ -254,34 +89,12 @@ std::vector<double> firstDifference(const std::vector<double> &series) {
     return out;
   }
   out.resize(series.size() - 1);
+  const seams::rows::ScaledSeries scaled(series.data(), series.size());
+  const double *values = scaled.data();
   for (std::size_t i = 0; i + 1 < series.size(); ++i) {
-    out[i] = series[i + 1] - series[i];
+    out[i] = values[i + 1] - values[i];
   }
   return out;
-}
-
-// (-1)^m sqrt((2l+1)/(4 pi) (l-m)!/(l+m)!) P_l^m(cos theta) from the
-// normalized three-term recurrence in l. The caller passes the sine too. One
-// rebuilt from the cosine is zero within about 1e-8 rad of the z axis, and
-// std::sph_legendre in libstdc++ rebuilds it.
-double sphLegendre(int l, int m, double cosTheta, double sinTheta) {
-  double pmm = 0.28209479177387814; // 1 / sqrt(4 pi)
-  for (int k = 1; k <= m; ++k) {
-    pmm *= -std::sqrt((2.0 * k + 1.0) / (2.0 * k)) * sinTheta;
-  }
-  if (l == m) {
-    return pmm;
-  }
-  double pmm1 = cosTheta * std::sqrt(2.0 * m + 3.0) * pmm;
-  for (int ll = m + 2; ll <= l; ++ll) {
-    const double a = std::sqrt((4.0 * ll * ll - 1.0) / (static_cast<double>(ll) * ll - m * m));
-    const double b = std::sqrt((static_cast<double>(ll - 1) * (ll - 1) - m * m) /
-                               (4.0 * (ll - 1) * (ll - 1) - 1.0));
-    const double pll = a * (cosTheta * pmm1 - b * pmm);
-    pmm = pmm1;
-    pmm1 = pll;
-  }
-  return pmm1;
 }
 
 } // namespace
@@ -409,6 +222,7 @@ Lead ringLead(const std::vector<double> &ringFraction,
   const auto dRing = firstDifference(ringFraction);
   const auto dIce = firstDifference(iceFraction);
   const int n = static_cast<int>(dRing.size());
+  seams::rows::FitRows rows(dRing.size());
   // A lag is kept only when at least five differences overlap, and the
   // search stops at 20 frames.
   const int maxLag = std::max(0, std::min(20, n - 5));
@@ -420,15 +234,8 @@ Lead ringLead(const std::vector<double> &ringFraction,
     if (t1 - t0 < 5) {
       continue;
     }
-    std::vector<double> x;
-    std::vector<double> y;
-    x.reserve(static_cast<std::size_t>(t1 - t0));
-    y.reserve(static_cast<std::size_t>(t1 - t0));
-    for (int t = t0; t < t1; ++t) {
-      x.push_back(dRing[static_cast<std::size_t>(t)]);
-      y.push_back(dIce[static_cast<std::size_t>(t + lag)]);
-    }
-    const double c = pearson(x, y);
+    const double c = pearson(rows, dRing.data() + t0, dIce.data() + (t0 + lag),
+                             static_cast<std::size_t>(t1 - t0));
     if (!std::isfinite(c)) {
       continue;
     }
@@ -461,70 +268,73 @@ Shift definitionShift(int sizeA, int frameA, int sizeB, int frameB) {
 std::vector<double>
 q6DotScore(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
            const std::vector<int> &offsets, const std::vector<int> &cols) {
-  constexpr int kL = 6;
-  const int n = cloud.nop;
-  // m = 0..6 only. Y_6^{-m} = (-1)^m conj(Y_6^m), so the negative orders
-  // double the real part of each positive-order product.
-  std::vector<std::complex<double>> qlm(static_cast<std::size_t>(n) * (kL + 1));
-  std::vector<double> norm(static_cast<std::size_t>(n), 0);
+  constexpr std::size_t kL = 6;
+  constexpr std::size_t kWidth = 2 * kL + 1;
+  const auto n = static_cast<std::size_t>(cloud.nop);
+  // One real row per molecule: Y_6^0, then the real and imaginary parts of
+  // each positive order times sqrt(2). Y_6^{-m} = (-1)^m conj(Y_6^m), so the
+  // real dot product of two rows is the sum over all thirteen orders.
+  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
+  std::vector<double> rows(n * kWidth, 0.0);
+  std::vector<double> norm(n, 0.0);
   const double lx = cloud.box[0];
   const double ly = cloud.box[1];
   const double lz = cloud.box[2];
-  for (int i = 0; i < n; ++i) {
-    const auto &pi = cloud.pts[static_cast<std::size_t>(i)];
-    const int a = offsets[static_cast<std::size_t>(i)];
-    const int b = offsets[static_cast<std::size_t>(i) + 1];
-    std::complex<double> *q = &qlm[static_cast<std::size_t>(i) * (kL + 1)];
-    for (int k = a; k < b; ++k) {
+  const gen::FracBox cell = gen::makeFracBox(cloud);
+  const bool tilted = cloud.box.size() >= 6;
+  for (std::size_t i = 0; i < n; ++i) {
+    const auto &pi = cloud.pts[i];
+    double re[kWidth] = {};
+    double im[kWidth] = {};
+    for (int k = offsets[i]; k < offsets[i + 1]; ++k) {
       const auto &pj = cloud.pts[static_cast<std::size_t>(cols[static_cast<std::size_t>(k)])];
       double dx = pj.x - pi.x;
       double dy = pj.y - pi.y;
       double dz = pj.z - pi.z;
-      dx -= lx * std::round(dx / lx);
-      dy -= ly * std::round(dy / ly);
-      dz -= lz * std::round(dz / lz);
-      const double r = std::sqrt(dx * dx + dy * dy + dz * dz);
-      if (r <= 0) {
-        continue;
+      if (tilted) {
+        const auto image =
+            gen::relDistFromPoint(cell, cloud, cols[static_cast<std::size_t>(k)], pi.x, pi.y, pi.z);
+        dx = image[0];
+        dy = image[1];
+        dz = image[2];
+      } else {
+        dx -= lx * rgsafemath::round_inline(dx / lx);
+        dy -= ly * rgsafemath::round_inline(dy / ly);
+        dz -= lz * rgsafemath::round_inline(dz / lz);
       }
-      const double cosTheta = dz / r;
-      const double sinTheta = std::sqrt(dx * dx + dy * dy) / r;
-      const double phi = std::atan2(dy, dx);
-      for (int m = 0; m <= kL; ++m) {
-        const double y = sphLegendre(kL, m, cosTheta, sinTheta);
-        q[m] += std::complex<double>(y * std::cos(m * phi), y * std::sin(m * phi));
+      double bondRe[kWidth];
+      double bondIm[kWidth];
+      seams::ylm::ylmReal(static_cast<int>(kL), dx, dy, dz, bondRe, bondIm);
+      for (std::size_t m = kL; m < kWidth; ++m) {
+        re[m] += bondRe[m];
+        im[m] += bondIm[m];
       }
     }
-    double s = std::norm(q[0]);
-    for (int m = 1; m <= kL; ++m) {
-      s += 2.0 * std::norm(q[m]);
+    double *row = &rows[i * kWidth];
+    row[0] = re[kL];
+    for (std::size_t m = 1; m <= kL; ++m) {
+      row[2 * m - 1] = std::numbers::sqrt2 * re[kL + m];
+      row[2 * m] = std::numbers::sqrt2 * im[kL + m];
     }
-    norm[static_cast<std::size_t>(i)] = std::sqrt(s);
+    norm[i] = rgsafemath::norm2_plain(row, kWidth);
   }
-  std::vector<double> score(static_cast<std::size_t>(n), 0);
-  for (int i = 0; i < n; ++i) {
-    const double ni = norm[static_cast<std::size_t>(i)];
-    const int a = offsets[static_cast<std::size_t>(i)];
-    const int b = offsets[static_cast<std::size_t>(i) + 1];
-    if (ni <= 0 || b <= a) {
+  std::vector<double> score(n, 0.0);
+  for (std::size_t i = 0; i < n; ++i) {
+    const int a = offsets[i];
+    const int b = offsets[i + 1];
+    if (norm[i] <= 0 || b <= a) {
       continue;
     }
-    const std::complex<double> *qi = &qlm[static_cast<std::size_t>(i) * (kL + 1)];
     double sum = 0;
     for (int k = a; k < b; ++k) {
-      const int j = cols[static_cast<std::size_t>(k)];
-      const double nj = norm[static_cast<std::size_t>(j)];
-      if (nj <= 0) {
+      const auto j = static_cast<std::size_t>(cols[static_cast<std::size_t>(k)]);
+      if (norm[j] <= 0) {
         continue;
       }
-      const std::complex<double> *qj = &qlm[static_cast<std::size_t>(j) * (kL + 1)];
-      double dot = (qi[0] * std::conj(qj[0])).real();
-      for (int m = 1; m <= kL; ++m) {
-        dot += 2.0 * (qi[m] * std::conj(qj[m])).real();
-      }
-      sum += dot / (ni * nj);
+      sum += rgsafemath::dot_plain_simd(&rows[i * kWidth], &rows[j * kWidth], kWidth) /
+             (norm[i] * norm[j]);
     }
-    score[static_cast<std::size_t>(i)] = sum / static_cast<double>(b - a);
+    score[i] = sum / static_cast<double>(b - a);
   }
   return score;
 }
@@ -554,48 +364,29 @@ FrameRecord analyzeFrame(molSys::PointCloud<molSys::Point<double>, double> &clou
     }
   }
 
-  std::vector<int> kind;
-  symm::classifyIceCloud(cloud, kind, true);
-  std::vector<Tag> symTag(static_cast<std::size_t>(cloud.nop));
-  std::vector<char> symMask(static_cast<std::size_t>(cloud.nop), 0);
+  std::vector<int> shellClass;
+  symm::classifyIceCloud(cloud, shellClass, true);
+  std::vector<Tag> tags(static_cast<std::size_t>(cloud.nop));
+  std::vector<char> selected(static_cast<std::size_t>(cloud.nop), 0);
   for (int i = 0; i < cloud.nop; ++i) {
-    const int k = kind[static_cast<std::size_t>(i)];
+    const int k = shellClass[static_cast<std::size_t>(i)];
     if (k == 1) {
       ++rec.symCubic;
-      symTag[static_cast<std::size_t>(i)].cubic = true;
-      symMask[static_cast<std::size_t>(i)] = 1;
+      tags[static_cast<std::size_t>(i)].cubic = true;
+      selected[static_cast<std::size_t>(i)] = 1;
     } else if (k == 0) {
       ++rec.symHex;
-      symTag[static_cast<std::size_t>(i)].hex = true;
-      symMask[static_cast<std::size_t>(i)] = 1;
+      tags[static_cast<std::size_t>(i)].hex = true;
+      selected[static_cast<std::size_t>(i)] = 1;
     }
   }
   storeComponent(rec.nSym, rec.cSym, rec.hSym,
-                 largestComponent(cloud.nop, offsets, cols, symMask, symTag));
+                 largestComponent(offsets, cols, selected, tags));
 
-  const auto q6 = chill::steinhardtQlCutoff(cloud, cutoff, 6, typeI, true);
-  std::vector<double> finite;
-  finite.reserve(static_cast<std::size_t>(cloud.nop));
-  double sum = 0;
-  int nFinite = 0;
-  std::vector<char> qMask(static_cast<std::size_t>(cloud.nop), 0);
-  for (int i = 0; i < cloud.nop; ++i) {
-    const double q = q6.qlBar[static_cast<std::size_t>(i)];
-    if (!std::isfinite(q)) {
-      continue;
-    }
-    sum += q;
-    ++nFinite;
-    finite.push_back(q);
-    if (q > q6Cut) {
-      ++rec.q6barIce;
-      qMask[static_cast<std::size_t>(i)] = 1;
-    }
-  }
-  rec.q6barMean = nFinite > 0 ? sum / static_cast<double>(nFinite) : 0;
-  rec.q6barP50 = medianOf(std::move(finite));
+  auto q6 = chill::q6FromFullCsr(cloud, cutoff, typeI, offsets, cols);
+  seams::rows::q6Summary(q6.qlBar, q6Cut, &rec.q6barMean, &rec.q6barP50, &rec.q6barIce, &selected);
   storeComponent(rec.nQ6, rec.cQ6, rec.hQ6,
-                 largestComponent(cloud.nop, offsets, cols, qMask, symTag));
+                 largestComponent(offsets, cols, selected, tags));
 
   {
     std::vector<int> solidOffsets;
@@ -605,44 +396,47 @@ FrameRecord analyzeFrame(molSys::PointCloud<molSys::Point<double>, double> &clou
       throw std::runtime_error("q6 solid neighbour list failed");
     }
     const auto score = q6DotScore(cloud, solidOffsets, solidCols);
-    std::vector<char> solid(static_cast<std::size_t>(cloud.nop), 0);
+    selected.resize(tags.size());
     for (int i = 0; i < cloud.nop; ++i) {
-      solid[static_cast<std::size_t>(i)] = score[static_cast<std::size_t>(i)] > kQ6SolidCut;
+      selected[static_cast<std::size_t>(i)] = score[static_cast<std::size_t>(i)] > kQ6SolidCut;
     }
     storeComponent(rec.nQ6Solid, rec.cQ6Solid, rec.hQ6Solid,
-                   largestComponent(cloud.nop, solidOffsets, solidCols, solid, symTag));
+                   largestComponent(solidOffsets, solidCols, selected, tags));
   }
 
-  std::vector<int> indexToID(static_cast<std::size_t>(cloud.nop));
-  for (int i = 0; i < cloud.nop; ++i) {
-    indexToID[static_cast<std::size_t>(i)] =
-        cloud.pts[static_cast<std::size_t>(i)].atomID;
-  }
-  const auto idRows = nneigh::idRowsFromCsr(cloud, indexToID, offsets, cols);
+  std::vector<char> extended(tags.size());
+  const auto ovito = chill::bothChillPlusCsr(cloud, offsets, cols, true);
+  // Reuse the symmetry and q6 workspaces. For each rule the two masks
+  // differ only on interfacial sites, which have no cubic or hexagonal tag.
+  const auto tally = [&](auto label, int &cubic, int &hex, int &inter, int &clath,
+                         int &interClath, int &water) {
+    using Ice = molSys::atom_state_type;
+    for (std::size_t i = 0; i < tags.size(); ++i) {
+      const auto kind = label(i);
+      tags[i] = {kind == Ice::cubic, kind == Ice::hexagonal};
+      selected[i] = tags[i].cubic || tags[i].hex;
+      extended[i] = selected[i] || kind == Ice::interfacial;
+      cubic += tags[i].cubic;
+      hex += tags[i].hex;
+      inter += kind == Ice::interfacial;
+      clath += kind == Ice::clathrate;
+      interClath += kind == Ice::interClathrate;
+    }
+    water = rec.nop - (cubic + hex + inter + clath + interClath);
+    return std::pair{largestComponent(offsets, cols, selected, tags),
+                     largestComponent(offsets, cols, extended, tags)};
+  };
+  const auto [ovitoCore, ovitoExt] = tally(
+      [&](std::size_t i) { return ovito[i]; }, rec.ovitoCubic, rec.ovitoHex,
+      rec.ovitoInter, rec.ovitoClath, rec.ovitoInterClath, rec.ovitoWater);
+  storeComponent(rec.nOvitoCore, rec.cOvitoCore, rec.hOvitoCore, ovitoCore);
+  storeComponent(rec.nOvitoExt, rec.cOvitoExt, rec.hOvitoExt, ovitoExt);
 
-  chill::applyChillPlus(cloud, idRows, chill::ChillPlusRule::Ovito, false);
-  tallyChill(cloud, rec.ovitoCubic, rec.ovitoHex, rec.ovitoInter, rec.ovitoClath,
-             rec.ovitoInterClath, rec.ovitoWater);
-  {
-    const auto tag = tagsFromChill(cloud);
-    storeComponent(rec.nOvitoCore, rec.cOvitoCore, rec.hOvitoCore,
-                   largestComponent(cloud.nop, offsets, cols, maskCore(tag), tag));
-    storeComponent(rec.nOvitoExt, rec.cOvitoExt, rec.hOvitoExt,
-                   largestComponent(cloud.nop, offsets, cols, maskExtended(cloud),
-                                    tag));
-  }
-
-  chill::applyChillPlus(cloud, idRows, chill::ChillPlusRule::Published, false);
-  tallyChill(cloud, rec.chillCubic, rec.chillHex, rec.chillInter, rec.chillClath,
-             rec.chillInterClath, rec.chillWater);
-  {
-    const auto tag = tagsFromChill(cloud);
-    storeComponent(rec.nChillCore, rec.cChillCore, rec.hChillCore,
-                   largestComponent(cloud.nop, offsets, cols, maskCore(tag), tag));
-    storeComponent(rec.nChillExt, rec.cChillExt, rec.hChillExt,
-                   largestComponent(cloud.nop, offsets, cols, maskExtended(cloud),
-                                    tag));
-  }
+  const auto [chillCore, chillExt] = tally(
+      [&](std::size_t i) { return cloud.pts[i].iceType; }, rec.chillCubic, rec.chillHex,
+      rec.chillInter, rec.chillClath, rec.chillInterClath, rec.chillWater);
+  storeComponent(rec.nChillCore, rec.cChillCore, rec.hChillCore, chillCore);
+  storeComponent(rec.nChillExt, rec.cChillExt, rec.hChillExt, chillExt);
   return rec;
 }
 

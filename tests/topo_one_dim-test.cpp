@@ -1,4 +1,6 @@
 // Internal
+#include "fresh_temp.hpp"
+
 #include <franzblau.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
@@ -11,15 +13,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <filesystem>
 #include <iostream>
 #include <random>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <rang.hpp>
-
-namespace fs = std::filesystem;
 
 // Helper: build the 8-atom prism geometry (reusable)
 static void buildPrismCloud(molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
@@ -146,14 +145,12 @@ TEST_CASE("prismAnalysis integration with tetragonal prism", "[topo_one_dim]") {
   auto nList = nneigh::neighListO(3.5, yCloud, 1);
   auto rings = primitive::ringNetwork(nList, 5);
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_prismanalysis/").string();
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
   int atomID = 0;
 
   int ret = ring::prismAnalysis(tmpPath, rings, nList, yCloud, 5, atomID, 1, 1,
                                  false);
   REQUIRE(ret == 0);
-
-  std::error_code _ec_; fs::remove_all(tmpPath, _ec_);
 }
 
 
@@ -189,14 +186,12 @@ TEST_CASE("prismAnalysis with shape matching on tetragonal prism",
   auto nList = nneigh::neighListO(3.5, yCloud, 1);
   auto rings = primitive::ringNetwork(nList, 5);
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_prism_sm/").string();
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
   int atomID = 0;
 
   int ret = ring::prismAnalysis(tmpPath, rings, nList, yCloud, 5, atomID, 1, 1,
                                  true);
   REQUIRE(ret == 0);
-
-  std::error_code _ec_; fs::remove_all(tmpPath, _ec_);
 }
 
 TEST_CASE("assignPrismType assigns atom types for known prism list",

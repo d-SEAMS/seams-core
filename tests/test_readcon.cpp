@@ -1,3 +1,5 @@
+#include "fresh_temp.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -62,18 +64,22 @@ TEST_CASE("readCon on a missing frame returns an empty cloud", "[readcon]") {
   REQUIRE(cloud.pts.empty());
 }
 
-TEST_CASE("readCon stores a sheared CON cell as the minimage dump box",
-          "[readcon]") {
-  const double b = 21.702;
-  const double xy = b * 0.5;
-  const double yy = b * std::numbers::sqrt3 / 2.0;
-  const auto path =
-      std::filesystem::temp_directory_path() / "seams-sheared-cuh2.con";
+namespace {
+
+// The edge b of the sheared cell, which leans 60 degrees to the edge a.
+constexpr double kShearedB = 21.702;
+constexpr double kShearedXy = kShearedB * 0.5;
+constexpr double kShearedLy = kShearedB * std::numbers::sqrt3 / 2.0;
+
+// The first frame of a CON file with two Cu and two H atoms in a sheared cell
+// whose edge a has the given length.
+molSys::PointCloud<molSys::Point<double>, double> readSheared(double a) {
+  const auto path = dseams_test::freshFile("seams-sheared-cuh2.con");
   {
     std::ofstream out(path);
-    out << "Random Number Seed\n"
+    out << std::setprecision(17) << "Random Number Seed\n"
         << "{\"con_spec_version\":2}\n"
-        << "15.345600\t" << b << "\t100.000000\n"
+        << a << "\t" << kShearedB << "\t100.000000\n"
         << "90.000000\t90.000000\t60.000000\n"
         << "0 0\n"
         << "218 0 1\n"
@@ -83,15 +89,24 @@ TEST_CASE("readCon stores a sheared CON cell as the minimage dump box",
         << "Cu\n"
         << "Coordinates of Component 1\n"
         << "0.000000 0.000000 0.000000 1 0\n"
-        << std::setprecision(17) << xy << " " << yy << " 0.000000 1 1\n"
+        << kShearedXy << " " << kShearedLy << " 0.000000 1 1\n"
         << "H\n"
         << "Coordinates of Component 2\n"
         << "8.6823 9.947 11.733 0 2\n"
         << "7.9421 9.947 11.733 0 3\n";
   }
-
   molSys::PointCloud<molSys::Point<double>, double> cloud;
   cloud = sinp::readCon(path.string(), 1, cloud);
+  return cloud;
+}
+
+} // namespace
+
+TEST_CASE("readCon stores a sheared CON cell as the minimage dump box",
+          "[readcon]") {
+  const double xy = kShearedXy;
+  const double yy = kShearedLy;
+  const auto cloud = readSheared(15.3456);
   REQUIRE(cloud.nop == 4);
   REQUIRE(cloud.box.size() == 6);
   REQUIRE_THAT(cloud.box[3], Catch::Matchers::WithinAbs(xy, 1e-8));
@@ -111,16 +126,29 @@ TEST_CASE("readCon stores a sheared CON cell as the minimage dump box",
   REQUIRE_THAT(cell.bx, Catch::Matchers::WithinAbs(xy, 1e-8));
   REQUIRE_THAT(cell.by, Catch::Matchers::WithinAbs(yy, 1e-6));
   REQUIRE_THAT(cell.cz, Catch::Matchers::WithinAbs(100.0, 1e-6));
-  std::filesystem::remove(path);
+}
+
+TEST_CASE("readCon keeps the edge of a sheared cell that its bounds round",
+          "[readcon]") {
+  int rounded = 0;
+  for (const double a : {15.3456, 15.3457, 15.3, 15.2, 15.5, 15.7}) {
+    CAPTURE(a);
+    const auto cloud = readSheared(a);
+    REQUIRE(cloud.nop == 4);
+    double lengths[3];
+    nneigh::dumpCellLengths(cloud.box, cloud.boxLow, lengths);
+    rounded += lengths[0] != a ? 1 : 0;
+    nneigh::dumpCellLengths(cloud, lengths);
+    CHECK(lengths[0] == a);
+    CHECK(nneigh::lammpsBoxToLcCell(cloud).ax == a);
+  }
+  REQUIRE(rounded > 0);
 }
 
 #ifdef SEAMS_HAS_READCON_DB
 TEST_CASE("readConCorpus selects a campaign hit and decodes it with readcon",
           "[readcon]") {
-  const auto root =
-      std::filesystem::temp_directory_path() / "seams-readcon-corpus";
-  std::filesystem::remove_all(root);
-  std::filesystem::create_directories(root);
+  const auto root = dseams_test::freshDir();
   const int n = sinp::ingestConCorpus(root.string(), 1, "eon/tiny_multi_cuh2.con");
   REQUIRE(n == 2);
 
@@ -142,15 +170,11 @@ TEST_CASE("readConCorpus selects a campaign hit and decodes it with readcon",
   REQUIRE(fromDb.nop == 0);
   fromDb = sinp::readConCorpus(root.string(), "", "Cu:9", 1, fromDb);
   REQUIRE(fromDb.nop == 0);
-  std::filesystem::remove_all(root);
 }
 
 TEST_CASE("readConCorpus fans a sharded campaign root out by traj id",
           "[readcon]") {
-  const auto root =
-      std::filesystem::temp_directory_path() / "seams-readcon-shards";
-  std::filesystem::remove_all(root);
-  std::filesystem::create_directories(root);
+  const auto root = dseams_test::freshDir();
   {
     std::ofstream manifest(root / "shards.json");
     manifest << "{\"n_shards\":2,\"version\":1}\n";
@@ -165,6 +189,5 @@ TEST_CASE("readConCorpus fans a sharded campaign root out by traj id",
   REQUIRE(cloud.nop == 4);
   REQUIRE(cloud.pts[0].type == 29);
   REQUIRE_THAT(cloud.pts[0].x, Catch::Matchers::WithinAbs(0.6394, 1e-6));
-  std::filesystem::remove_all(root);
 }
 #endif

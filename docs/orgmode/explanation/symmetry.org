@@ -19,21 +19,31 @@ DOI 10.1088/0965-0393/24/5/055007,
 * Neighbours
 
 The bond cutoff is 3.5 Å. A neighbour closer than 2.15 Å is dropped.
-The four nearest bonds are kept. One thread walks each pair once, using
-half of the 27-cell stencil, and writes both ends of the bond. Several
-threads scan the full stencil and write one end. When the cell is
-orthorhombic and every edge is at least three bond lengths, the atoms
-are wrapped into the box and histogrammed into cells of that cutoff.
-A skewed cell uses a wider stencil. The coordinate columns are reused
-on the next frame of the same size.
+The four nearest bonds are kept. When the cell is orthorhombic and
+every edge is at least 10.5 Å, the atoms are sorted into search cells
+at least 3.5 Å wide, so the 27 cells around an atom hold all of its
+bonds. One thread walks each pair once, using half of this 27-cell
+stencil, and writes both ends of the bond. Multiple threads scan the
+full stencil and write one end.
+
+Any other cell is divided by the distance between its faces into search
+cells at least 2.8 Å wide where it has the room. That search takes as
+many steps on each axis as 4.05 Å need, and each atom writes its own
+end of a bond.
+
+The recovery of a hexagonal atom beside a stretched bond looks for
+neighbours between 3.5 and 4.05 Å. In every cell it takes as many steps
+as 4.05 Å need. A cell whose faces are less than about 0.5 Å apart has
+no labels. The coordinate columns are reused on the next frame of the
+same size.
 
 A center whose four bonds do not all lie between 2.30 Å and 3.35 Å is
 left unmatched, and the second shell is not read.
 
 * Tetrahedral order
 
-The tetrahedral order parameter \(q\) is the Chau–Hardwick /
-Errington–Debenedetti invariant of the four bonds (Errington and
+The tetrahedral order parameter \(q\) is the Chau-Hardwick /
+Errington-Debenedetti invariant of the four bonds (Errington and
 Debenedetti, /Nature/ 409, 318, 2001,
 [[https://doi.org/10.1038/35053024][10.1038/35053024]]). With
 \(\theta_{jk}\) the angle at the center between neighbours \(j\) and
@@ -105,15 +115,32 @@ use. Zero is a perfect shape. The ceiling is ~kShellRmsd~, 0.15:
 ~seams_system_symmetry~ or ~seams_symmetry_classify_tol~ replaces it.
 A non-positive value selects 0.15 again.
 
-The bond-angle fingerprint names the one template the fit tries. This
-cosine is the azimuthal one: both bonds are projected onto the plane
-perpendicular to the central bond. Ideal staggered ice lies at 60
-degrees, cosine \(1/2\), and ideal eclipsed ice lies at 0 degrees,
+The bond-angle fingerprint selects the first template to fit. Each
+arm projects the bonds once onto the plane perpendicular to the
+central bond. The sign and square of their dot product give the
+azimuthal cosine test without normalizing each vector. Ideal staggered
+ice lies at 60 degrees, cosine \(1/2\), and ideal eclipsed ice lies at 0 degrees,
 cosine 1. An arm above 0.90 is eclipsed. Four eclipsed arms are left
 unmatched, except on the recovery pass, where that pattern is
 hexagonal. The eclipsed arm is anchored to the eclipsed arm of the
-template. The four-point orientation uses one Jacobi sweep and the
-seventeen-atom residual uses two. A shell that is still far after a few
+template. Both passes fit displacements from the central oxygen.
+Each arm has three outer neighbours. Its six possible pairings use
+the same nine squared distances. The best pairing puts the measured
+atoms in template order, so all correspondences use the same array
+of ideal positions.
+
+When the minimum separation of opposite cell faces exceeds three
+bond cutoffs, a direct bond and a two-bond path to the same atom
+must end on the same image. The search then compares atom indices
+to exclude the centre and its first neighbours. In a narrower cell
+it compares the image positions.
+
+The four-point orientation uses one Jacobi sweep. For the
+seventeen-atom residual, the frame solver gives the rotation and the
+largest eigenvalue of the Horn matrix. Dividing that eigenvalue by the
+sum of squared mobile radii gives the scale. The code measures each
+displacement after applying both rotation and scale, so a nearly
+ideal shell keeps its small residual. A shell that is still far after a few
 correspondences is left unmatched, and a shell with only one crystal
 neighbour is abandoned sooner than a shell with two.
 
@@ -139,10 +166,48 @@ measures differences between the rotated points.
 
 * Cages, rings, and the other codes
 
-The in-tree matcher uses the bond graph to pair the atoms in a cage
-or ring with the ideal template. It fits a quaternion for each trial
-and checks both orientations. The continuous shape measure
-of that overlay is the scaled residual of Pinsky and Avnir (/Inorganic
+A cage and a crystal shell use the same search for a one-to-one
+pairing with the ideal template. Each oxygen in a cage has three
+nearest bonds within 3.25 angstrom. In a crystal shell, the matcher
+connects unit directions with a separation below the midpoint between
+the first two spacings in the template. It places the site with the
+most neighbours already paired and checks the presence and absence of
+every bond to those neighbours. This search is independent of the
+coordinate axes.
+
+The crystal fit retains the measured bond lengths relative to their
+mean. All sites of a template have the same degree. If two sites each
+lack one bond, their mutual edge is the only one that can restore both
+degrees. The same argument identifies one extra edge. The matcher checks
+the revised graph and fits the measured coordinates. If no pairing works
+or the fit misses the RMSD cutoff, it also tries sorted rows at six turns
+about the z axis. When every z coordinate is distinct these turns give
+the same pairing.
+
+For a Cartesian cubic shell the matcher can establish an exact fit
+directly. If every coordinate is zero or has the same absolute value,
+three digits suffice to record a site. When both shells occupy precisely
+the same sites, a change of scale alone superposes them. This comparison
+uses the original displacements so that even a small distortion still
+goes through the fit.
+
+A ring uses the cyclic order of its atoms. For rings and cages the
+sign of the covariance determinant selects the orientation. When the determinant is negative,
+the matcher negates the covariance, solves for a proper rotation,
+then negates that rotation. When rounding could change the sign,
+rgsafemath sums the six triple products exactly. A zero determinant
+selects the proper rotation. Both point sets are centred once relative
+to the first atom. The returned translation restores the origin.
+
+For an ice overlay the first four neighbours form a tetrahedron in
+the template. The interface test uses the same four directions with
+unit bond length. Each of the 24 orderings permutes the coordinate axes
+and changes some signs. The matcher fits that tetrahedron once and
+applies each of the 24 maps to pair the outer neighbours. It measures
+the residual of all 17 atoms for each pairing.
+
+The continuous shape measure of that overlay is the scaled residual
+of Pinsky and Avnir (/Inorganic
 Chemistry/ 37, 5575, 1998,
 [[https://doi.org/10.1021/ic9804925][10.1021/ic9804925]]) and of the
 Alvarez shape measure (/Coordination Chemistry Reviews/ 249, 1693,
@@ -183,8 +248,10 @@ label. The two CHILL+ rules are on
 [[file:chill-plus-rules.org][CHILL+: the published rule and the OVITO rule]].
 
 A build uses IRA and SOFI when libira is linked, and spglib when
-libsymspg is linked. Without libira the matcher is the in-tree Kabsch
-search. ~pointGroup~ returns status 2 when SOFI is absent.
+libsymspg is linked. Without libira the matcher starts from the 24 proper
+rotations of a cube. It alternates a minimum-cost assignment and a Kabsch
+rotation through rgsafemath. A trial ends when the pairing stays the same
+or after six rotations. ~pointGroup~ returns status 2 when SOFI is absent.
 ~spaceGroup~ returns status 2 when spglib is absent, and
 ~seams symmetry~ then prints ~space-group off~.
 
@@ -204,7 +271,7 @@ unmatched 0~. On the 4096-molecule mW cubic cell it is ~shells ice-Ic
 4096 unmatched 0~. A build without libira reports ~symmetry backend
 kabsch~.
 
-The same call on the shipped frames, with this ceiling:
+The same call on the bundled frames, with this ceiling:
 
 | frame | molecules | ice Ih | ice Ic | stacking-disordered | unmatched |
 |-------+-----------+--------+--------+---------------------+-----------|

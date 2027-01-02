@@ -1,3 +1,5 @@
+#include "fresh_temp.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -76,6 +78,44 @@ TEST_CASE("periodicDist wraps unfolded coordinates more than a box apart",
   const auto dr = gen::relDistFromPoint(cloud, 0, 17.0, -18.0, 3.5);
   REQUIRE_THAT(dr[0], Catch::Matchers::WithinAbs(4.0, 1e-12));
   REQUIRE_THAT(dr[1], Catch::Matchers::WithinAbs(0.0, 1e-12));
+}
+
+TEST_CASE("an axis without a positive edge has no periodic image", "[generic]") {
+  // Twelve apart along x, three along y and four along z.
+  auto cloud = makeTwoAtomCloud(1.0, 1.0, 1.0, 13.0, 4.0, 5.0);
+  struct Cell {
+    std::vector<double> box;
+    std::array<double, 3> want;
+  };
+  const std::vector<Cell> cells = {
+      {{}, {-12.0, -3.0, -4.0}},
+      {{10.0, 10.0, 0.0}, {-2.0, -3.0, -4.0}},
+      {{0.0, 10.0, 6.0}, {-12.0, -3.0, 2.0}},
+      // A lattice needs three edges, so a tilted box with one missing has none.
+      {{15.0, 10.0, 0.0, 5.0, 0.0, 0.0}, {-12.0, -3.0, -4.0}},
+      {{15.0, 0.0, 10.0, 5.0, 0.0, 0.0}, {-12.0, -3.0, -4.0}},
+  };
+  for (std::size_t c = 0; c < cells.size(); ++c) {
+    INFO("cell " << c);
+    const auto &want = cells[c].want;
+    cloud.box = cells[c].box;
+    cloud.boxLow = cloud.box.empty() ? std::vector<double>{} : std::vector<double>{0.0, 0.0, 0.0};
+    const auto &second = cloud.pts[1];
+    const auto image =
+        gen::triclinicMinImage(cloud, 1.0, 1.0, 1.0, second.x, second.y, second.z);
+    const auto fromPoint = gen::relDistFromPoint(cloud, 0, second.x, second.y, second.z);
+    for (std::size_t k = 0; k < 3; ++k) {
+      INFO("axis " << k);
+      CHECK_THAT(image[k], Catch::Matchers::WithinAbs(want[k], 1e-12));
+      CHECK_THAT(fromPoint[k], Catch::Matchers::WithinAbs(want[k], 1e-12));
+    }
+    const double wantSq = want[0] * want[0] + want[1] * want[1] + want[2] * want[2];
+    CHECK_THAT(gen::periodicDistSq(cloud, 0, 1), Catch::Matchers::WithinAbs(wantSq, 1e-12));
+    const int other = 1;
+    double batch = -1.0;
+    gen::batchPeriodicDistSq(cloud, 0, &other, 1, &batch);
+    CHECK_THAT(batch, Catch::Matchers::WithinAbs(wantSq, 1e-12));
+  }
 }
 
 // -- distance tests (no PBC) --
@@ -209,11 +249,9 @@ TEST_CASE("prettyPrintYoda does not crash", "[generic]") {
   auto cloud = makeTwoAtomCloud(1.0, 0.0, 0.0, 4.0, 0.0, 0.0);
   cloud.boxLow = {0.0, 0.0, 0.0};
 
-  std::string outFile = std::filesystem::temp_directory_path().append("dseams_test_prettyprint.dat").string();
+  std::string outFile = dseams_test::freshFile("dseams_test_prettyprint.dat").string();
   int ret = gen::prettyPrintYoda(cloud, outFile);
   REQUIRE(ret == 0);
-
-  std::filesystem::remove(outFile);
 }
 
 TEST_CASE("compareByAtomID sorts points by atomID", "[generic]") {
@@ -508,6 +546,35 @@ TEST_CASE("x-elongated batches refine the linked minimum image", "[generic]") {
   REQUIRE(frame.ok);
   REQUIRE_THAT(gen::euclideanDistSq(frame, 0, 1),
                Catch::Matchers::WithinAbs(reference, 1e-8));
+#endif
+}
+
+TEST_CASE("an undecided nearest image keeps a usable distance", "[generic]") {
+  // b is 1e7 copies of a plus a vector of length 0.001. Half of that
+  // vector is a tie that minimage reports as undecided. minimage keeps
+  // its candidate, and the squared distance is 2.5e-7.
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  cloud.box = {1.0 + 1.0e7, 0.001, 1.0, 1.0e7, 0.0, 0.0};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  cloud.nop = 2;
+  molSys::Point<double> origin;
+  molSys::Point<double> half;
+  half.y = 5.0e-4;
+  cloud.pts = {origin, half};
+  const double want = 2.5e-7;
+  const double r2 = gen::periodicDistSq(cloud, 0, 1);
+  REQUIRE_THAT(r2, Catch::Matchers::WithinAbs(want, 1e-18));
+#ifdef SEAMS_HAS_MINIMAGE
+  const auto frame = gen::makeCellFrame(cloud);
+  REQUIRE(frame.ok);
+  REQUIRE_THAT(gen::euclideanDistSq(frame, 0, 1),
+               Catch::Matchers::WithinAbs(want, 1e-18));
+  double dr[3] = {std::numeric_limits<double>::quiet_NaN(),
+                  std::numeric_limits<double>::quiet_NaN(),
+                  std::numeric_limits<double>::quiet_NaN()};
+  REQUIRE(gen::euclideanDelta(cloud, 0.0, 5.0e-4, 0.0, 0.0, 0.0, 0.0, dr));
+  const double linked = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
+  REQUIRE_THAT(linked, Catch::Matchers::WithinAbs(want, 1e-18));
 #endif
 }
 

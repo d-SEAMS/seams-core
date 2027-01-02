@@ -23,21 +23,28 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <descriptor.hpp>
 #include <exception>
-#include <fcntl.h>
+#include <file_stamp.hpp>
+#include <optional>
 #include <vector>
 #include <filesystem>
 #include <fstream>
 #include <generic.hpp>
+#include <limits>
 #include <map>
-#include <sstream>
 #include <neighbours.hpp>
 #include <memory>
 #include <mutex>
+#include <oxygen_names.hpp>
+#include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
 #include <seams_input.hpp>
 #include <string_view>
 #include <thread>
+#include <turned_cell.hpp>
 #include <utility>
+#include <xyz_text.hpp>
 #include <sys/stat.h>
 
 // Larger than the 884736-molecule cell. A header past this is not a frame
@@ -99,52 +106,73 @@ bool isLammpsItem(const std::string &line) {
   return line.size() >= 5 && line.compare(0, 5, "ITEM:") == 0;
 }
 
-// Locale-independent field scan. istringstream >> double copies the line
-// and walks a facet; from_chars is the C++17 path Lemire measured at
-// gigabyte-per-second scale on the same decimal grammar LAMMPS writes.
-constexpr int kMaxDumpFields = 32;
+// The numbers of a dump are scanned with from_chars, which knows no locale:
+// istringstream >> double copies the line and walks a facet. Returns the place
+// behind the number at p, or a null pointer.
+const char *scanNumber(const char *p, const char *end, int &value) {
+  const auto parsed = std::from_chars(p, end, value);
+  return parsed.ec == std::errc{} ? parsed.ptr : nullptr;
+}
 
+const char *scanNumber(const char *p, const char *end, double &value) {
+  // libc++ on the macOS 11 conda SDK deletes from_chars for a double, and that
+  // build keeps strtod.
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+  const auto parsed = std::from_chars(p, end, value);
+  return parsed.ec == std::errc{} ? parsed.ptr : nullptr;
+#else
+  char buf[64];
+  const auto n =
+      std::min<std::size_t>(static_cast<std::size_t>(end - p), sizeof(buf) - 1);
+  std::memcpy(buf, p, n);
+  buf[n] = '\0';
+  char *last = nullptr;
+  value = std::strtod(buf, &last);
+  return last == buf ? nullptr : p + (last - buf);
+#endif
+}
+
+// Blanks part the fields of a line.
+bool isBlank(char c) { return c == ' ' || c == '\t' || c == '\r'; }
+
+const char *nextField(const char *p, const char *end) {
+  return std::find_if_not(p, end, isBlank);
+}
+
+const char *fieldEnd(const char *p, const char *end) {
+  return std::find_if(p, end, isBlank);
+}
+
+// Reads the next field of a line when all of it is one number, and moves p
+// behind it.
+template <class Number>
+bool readNumber(const char *&p, const char *end, Number &value) {
+  const char *first = nextField(p, end);
+  // from_chars takes no plus sign, which a format of dump_modify can ask for.
+  if (end - first > 1 && first[0] == '+' &&
+      (first[1] == '.' || (first[1] >= '0' && first[1] <= '9'))) {
+    ++first;
+  }
+  const char *const last = scanNumber(first, end, value);
+  if (last == nullptr || (last != end && !isBlank(*last))) {
+    return false;
+  }
+  p = last;
+  return true;
+}
+
+// Up to `cap` numbers of a line. Words between them are passed over.
 int parseDumpFields(std::string_view line, double *out, int cap) {
   const char *p = line.data();
   const char *const end = p + line.size();
   int n = 0;
-  while (p < end && n < cap) {
-    while (p < end && (*p == ' ' || *p == '\t' || *p == '\r')) {
-      ++p;
+  while (n < cap && (p = nextField(p, end)) != end) {
+    if (const char *const last = scanNumber(p, end, out[n])) {
+      p = last;
+      ++n;
+    } else {
+      p = fieldEnd(p, end);
     }
-    if (p >= end) {
-      break;
-    }
-    double value = 0;
-    // from_chars(double) is the fast C-locale scan. libc++ on the macOS 11
-    // conda SDK deletes it, and that build keeps strtod.
-#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
-    const auto parsed = std::from_chars(p, end, value);
-    if (parsed.ec != std::errc{}) {
-      while (p < end && *p != ' ' && *p != '\t') {
-        ++p;
-      }
-      continue;
-    }
-    out[n++] = value;
-    p = parsed.ptr;
-#else
-    char buf[64];
-    const auto ntok = std::min<std::size_t>(static_cast<std::size_t>(end - p),
-                                            sizeof(buf) - 1);
-    std::memcpy(buf, p, ntok);
-    buf[ntok] = '\0';
-    char *endp = nullptr;
-    value = std::strtod(buf, &endp);
-    if (endp == buf) {
-      while (p < end && *p != ' ' && *p != '\t') {
-        ++p;
-      }
-      continue;
-    }
-    out[n++] = value;
-    p += (endp - buf);
-#endif
   }
   return n;
 }
@@ -157,53 +185,20 @@ bool parseDumpInt(std::string_view line, int &out) {
   return parsed.ec == std::errc{};
 }
 
-#ifndef O_BINARY
-#define O_BINARY 0
-#endif
+using seams::files::closeFd;
+using seams::files::openForRead;
+using seams::files::readAt;
+using seams::files::seekFd;
 
-int openForRead(const std::string &path) {
-#if defined(_WIN32) && !defined(__MINGW32__)
-  return _open(path.c_str(), _O_RDONLY | _O_BINARY);
-#else
-  return ::open(path.c_str(), O_RDONLY | O_BINARY);
-#endif
-}
-
-void closeFd(int fd) {
-#if defined(_WIN32) && !defined(__MINGW32__)
-  _close(fd);
-#else
-  ::close(fd);
-#endif
-}
-
-std::int64_t seekFd(int fd, std::int64_t off, int whence) {
-#ifdef _WIN32
-  return ::_lseeki64(fd, off, whence);
-#else
-  return static_cast<std::int64_t>(::lseek(fd, static_cast<off_t>(off), whence));
-#endif
-}
-
-// pread where there is one. The Windows descriptors here are private to
-// the caller, so a seek and a read do the same.
-std::int64_t readAt(int fd, char *buf, std::size_t n, std::uint64_t off) {
-#ifdef _WIN32
-  if (seekFd(fd, static_cast<std::int64_t>(off), SEEK_SET) < 0) {
-    return -1;
-  }
-  const unsigned int chunk =
-      static_cast<unsigned int>(std::min<std::size_t>(n, 1u << 30));
-  return ::_read(fd, buf, chunk);
-#else
-  return ::pread(fd, buf, n, static_cast<off_t>(off));
-#endif
-}
-
-// A buffered, seekable read of one descriptor, which it closes. It reads
-// no further than the end of the file at that moment, so a dump that is
-// still being written is followed, and a descriptor that cannot seek to
-// its end (a /proc file: size 0, endless content) reads as empty.
+// A buffered, seekable read of one descriptor, which it closes. The
+// position is a number of this object and every read names it: after a
+// fork, parent and child hold one descriptor with one position, and a read
+// from there would continue where the other process stopped. It reads no
+// further than the end of the file at that moment, so a dump that is still
+// being written is followed, and a descriptor that cannot seek to its end
+// (a /proc file: size 0, endless content) reads as empty. The first read at
+// a new place takes a page and each further one twice as much, up to the
+// buffer, so a look at one line does not cost the text behind it.
 class FdReadBuf : public std::streambuf {
 public:
   explicit FdReadBuf(int fd) : fd_(fd), buf_(1 << 16) {
@@ -211,11 +206,7 @@ public:
   }
   ~FdReadBuf() override {
     if (fd_ >= 0) {
-#if defined(_WIN32) && !defined(__MINGW32__)
-      _close(fd_);
-#else
-      ::close(fd_);
-#endif
+      closeFd(fd_);
     }
   }
   FdReadBuf(const FdReadBuf &) = delete;
@@ -227,22 +218,15 @@ protected:
       return traits_type::to_int_type(*gptr());
     }
     const std::int64_t size = seekFd(fd_, 0, SEEK_END);
-    if (size <= end_ || seekFd(fd_, end_, SEEK_SET) != end_) {
+    if (size <= end_) {
       return traits_type::eof();
     }
-    const std::int64_t want =
-        std::min(static_cast<std::int64_t>(buf_.size()), size - end_);
-    std::int64_t n = -1;
-    do {
-#if defined(_WIN32) && !defined(__MINGW32__)
-      n = _read(fd_, buf_.data(), static_cast<unsigned int>(want));
-#else
-      n = ::read(fd_, buf_.data(), static_cast<unsigned int>(want));
-#endif
-    } while (n < 0 && errno == EINTR);
+    const std::int64_t n = fill(static_cast<std::size_t>(
+        std::min(static_cast<std::int64_t>(ahead_), size - end_)));
     if (n <= 0) {
       return traits_type::eof();
     }
+    ahead_ = std::min(2 * ahead_, buf_.size());
     end_ += n;
     setg(buf_.data(), buf_.data(), buf_.data() + n);
     return traits_type::to_int_type(*gptr());
@@ -271,20 +255,41 @@ protected:
     if (!(which & std::ios_base::in)) {
       return pos_type(off_type(-1));
     }
-    const std::int64_t r = seekFd(fd_, static_cast<std::int64_t>(sp), SEEK_SET);
-    return r < 0 ? pos_type(off_type(-1)) : reset(r);
+    const auto at = static_cast<std::int64_t>(sp);
+    return at < 0 ? pos_type(off_type(-1)) : reset(at);
   }
 
 private:
+  // The next bytes of the file, from this object's position. A descriptor
+  // that refuses pread is read through its own position.
+  std::int64_t fill(std::size_t want) {
+    std::int64_t n = -1;
+    do {
+      n = readAt(fd_, buf_.data(), want, static_cast<std::uint64_t>(end_));
+    } while (n < 0 && errno == EINTR);
+#ifndef _WIN32
+    if (n < 0 && seekFd(fd_, end_, SEEK_SET) == end_) {
+      do {
+        n = ::read(fd_, buf_.data(), want);
+      } while (n < 0 && errno == EINTR);
+    }
+#endif
+    return n;
+  }
+
   pos_type reset(std::int64_t at) {
     end_ = at;
+    ahead_ = kFirstRead;
     setg(buf_.data(), buf_.data(), buf_.data());
     return pos_type(at);
   }
 
+  static constexpr std::size_t kFirstRead = 4096;
+
   int fd_;
   std::vector<char> buf_;
   std::int64_t end_ = 0;
+  std::size_t ahead_ = kFirstRead;
 };
 
 // One descriptor. The stream reads that descriptor and nothing else.
@@ -313,23 +318,18 @@ struct LammpsDumpSession {
   std::vector<std::uint64_t> offsets;
   int lastFrame = 0;
   bool fullyIndexed = false;
-  std::filesystem::file_time_type mtime{};
-  std::uintmax_t size{0};
+  seams::files::Stamp stamp;
 
   int descriptor() const { return io ? io->descriptor() : -1; }
   std::istream &stream() { return io->stream(); }
 
   bool open(const std::string &filename) {
     path = filename;
-    std::error_code ec;
-    size = std::filesystem::file_size(filename, ec);
-    if (ec) {
+    const auto now = seams::files::stampOf(filename);
+    if (!now) {
       return false;
     }
-    mtime = std::filesystem::last_write_time(filename, ec);
-    if (ec) {
-      return false;
-    }
+    stamp = *now;
     const int raw = openForRead(filename);
     if (raw < 0) {
       return false;
@@ -342,67 +342,62 @@ struct LammpsDumpSession {
   }
 
   bool stale() const {
-    std::error_code ec;
-    const auto sz = std::filesystem::file_size(path, ec);
-    if (ec || sz != size) {
-      return true;
-    }
-    const auto mt = std::filesystem::last_write_time(path, ec);
-    return ec || mt != mtime;
+    const auto now = seams::files::stampOf(path);
+    return !now || !seams::files::sameText(*now, stamp);
   }
 
-  // A private copy, then a memchr walk of ITEM: TIMESTEP. An mmap of
-  // the file faults with SIGBUS when another writer truncates or
-  // replaces it before the pages are read. pread stops at the bytes
-  // that still belong to this descriptor.
-  bool mmapIndexAll() {
-    const int fd = openForRead(path);
-    if (fd < 0) {
+  // Every ITEM: TIMESTEP that begins a line, in one pass over the file. The
+  // text passes through one window, so the length of a trajectory costs no
+  // memory. An mmap of the file would fault with SIGBUS when another writer
+  // truncates it before the pages are read. pread stops at the bytes that
+  // still belong to this descriptor.
+  bool indexAll() {
+    const int fd = descriptor();
+    const std::int64_t size = seekFd(fd, 0, SEEK_END);
+    if (size <= 0) {
       return false;
     }
-    struct stat st {};
-    if (::fstat(fd, &st) != 0 || st.st_size <= 0) {
-      closeFd(fd);
-      return false;
-    }
-    const auto nbytes = static_cast<std::size_t>(st.st_size);
-    std::vector<char> bytes(nbytes);
-    std::size_t got = 0;
-    while (got < nbytes) {
-      const std::int64_t n = readAt(fd, bytes.data() + got, nbytes - got, got);
+    constexpr std::string_view kMark = "ITEM: TIMESTEP";
+    std::vector<char> window(
+        static_cast<std::size_t>(std::min<std::int64_t>(size, 1 << 20)));
+    std::vector<std::uint64_t> found;
+    std::uint64_t base = 0; // where the window begins in the file
+    std::size_t held = 0;   // the bytes in it
+    std::size_t next = 0;   // the first one where no mark was looked for
+    while (static_cast<std::int64_t>(base + held) < size) {
+      const auto left = static_cast<std::uint64_t>(size) - (base + held);
+      const std::int64_t n =
+          readAt(fd, window.data() + held,
+                 static_cast<std::size_t>(
+                     std::min<std::uint64_t>(window.size() - held, left)),
+                 base + held);
       if (n < 0) {
         if (errno == EINTR) {
           continue;
         }
-        closeFd(fd);
         return false;
       }
       if (n == 0) {
         break;
       }
-      got += static_cast<std::size_t>(n);
-    }
-    closeFd(fd);
-    offsets.clear();
-    const char *const begin = bytes.data();
-    const char *const end = begin + got;
-    constexpr char kNeedle[] = "ITEM: TIMESTEP";
-    constexpr std::size_t kN = 14;
-    const char *p = begin;
-    while (p + kN <= end) {
-      const void *hit = std::memchr(p, 'I', static_cast<std::size_t>(end - p));
-      if (hit == nullptr) {
-        break;
+      held += static_cast<std::size_t>(n);
+      const std::string_view text(window.data(), held);
+      for (auto at = text.find(kMark, next); at != std::string_view::npos;
+           at = text.find(kMark, at + kMark.size())) {
+        if (base + at == 0 || text[at - 1] == '\n') {
+          found.push_back(base + at);
+        }
       }
-      p = static_cast<const char *>(hit);
-      if (p + kN <= end && std::memcmp(p, kNeedle, kN) == 0 &&
-          (p == begin || p[-1] == '\n')) {
-        offsets.push_back(static_cast<std::uint64_t>(p - begin));
-        p += kN;
-      } else {
-        ++p;
+      // A mark can begin in the last bytes and end in the next window. The
+      // byte before it says whether it begins a line.
+      if (held >= kMark.size()) {
+        base += held - kMark.size();
+        std::memmove(window.data(), window.data() + held - kMark.size(), kMark.size());
+        held = kMark.size();
+        next = 1;
       }
     }
+    offsets = std::move(found);
     fullyIndexed = true;
     return !offsets.empty();
   }
@@ -441,16 +436,17 @@ struct LammpsDumpSession {
       return false;
     }
     if (lastFrame + 1 == frame && lastFrame > 0) {
+      // The next frame begins where the last one was left, unless another
+      // line stands between them. Then it is looked for below.
       const auto here = stream().tellg();
-      if (here >= 0 && static_cast<int>(offsets.size()) < frame) {
-        offsets.push_back(static_cast<std::uint64_t>(here));
-      }
       std::string line;
-      if (!std::getline(stream(), line) || !isLammpsTimestep(line)) {
-        return false;
+      if (here >= 0 && std::getline(stream(), line) && isLammpsTimestep(line)) {
+        if (static_cast<int>(offsets.size()) < frame) {
+          offsets.push_back(static_cast<std::uint64_t>(here));
+        }
+        lastFrame = frame;
+        return true;
       }
-      lastFrame = frame;
-      return true;
     }
     while (static_cast<int>(offsets.size()) < frame) {
       if (!discoverNext()) {
@@ -469,7 +465,7 @@ struct LammpsDumpSession {
 
   int nframes() {
     if (!fullyIndexed) {
-      mmapIndexAll();
+      indexAll();
     }
     if (!fullyIndexed) {
       while (discoverNext()) {
@@ -484,7 +480,7 @@ struct LammpsDumpSession {
       return false;
     }
     if (!fullyIndexed && static_cast<int>(offsets.size()) < frame) {
-      mmapIndexAll();
+      indexAll();
     }
     while (static_cast<int>(offsets.size()) < frame) {
       if (!discoverNext()) {
@@ -532,6 +528,164 @@ void noteCoordColumn(int col, const std::string &tok, int &x, int &y,
     z = col;
   }
 }
+
+// Which atoms of a frame stay: all, the oxygens by the guess (OxygenGuess), those
+// of one type, or those of one type inside a slice.
+enum class LammpsKeep { All, Oxygen, Type, TypeInSlice };
+
+bool keepsOneType(LammpsKeep keep) {
+  return keep == LammpsKeep::Type || keep == LammpsKeep::TypeInSlice;
+}
+
+// The columns that the reader uses, by the names on an ITEM: ATOMS line. The
+// other ones may hold any text. The names of the elements are used by the guess
+// alone.
+class DumpColumns {
+public:
+  enum Use : std::size_t { Type, X, Y, Z, Id, Mol, Element };
+  using Row = std::array<double, 7>;
+
+  // `words` are the words of the line, with ITEM: and ATOMS in front.
+  DumpColumns(std::vector<std::string> words, LammpsKeep keep)
+      : names_(std::move(words)) {
+    names_.erase(names_.begin(), names_.begin() + 2);
+    for (std::size_t i = 0; i < names_.size(); ++i) {
+      const int col = static_cast<int>(i);
+      if (names_[i] == "type") {
+        column_[Type] = col;
+      } else if (names_[i] == "mol") {
+        column_[Mol] = col;
+      } else if (names_[i] == "id") {
+        column_[Id] = col;
+      } else if (names_[i] == "element" && keep == LammpsKeep::Oxygen) {
+        column_[Element] = col;
+      } else {
+        noteCoordColumn(col, names_[i], column_[X], column_[Y], column_[Z]);
+      }
+    }
+    const int last = *std::max_element(column_.begin(), column_.end());
+    use_.assign(static_cast<std::size_t>(last + 1), kNone);
+    for (std::size_t use = 0; use < column_.size(); ++use) {
+      if (column_[use] != kNone) {
+        use_[static_cast<std::size_t>(column_[use])] = static_cast<int>(use);
+      }
+    }
+  }
+
+  bool has(Use use) const { return column_[use] != kNone; }
+
+  // Whether a coordinate is a fraction of an edge: xs and xsu, not x and xu.
+  bool scaled(Use use) const {
+    return has(use) && names_[static_cast<std::size_t>(column_[use])].find('s', 1) == 1;
+  }
+
+  // The first column that an atom needs and the line does not name, or null.
+  const char *missing() const {
+    constexpr std::array<const char *, 4> needed = {"type", "x", "y", "z"};
+    for (std::size_t use = 0; use < needed.size(); ++use) {
+      if (column_[use] == kNone) {
+        return needed[use];
+      }
+    }
+    return nullptr;
+  }
+
+  // Reads the numbers of an atom line, and 1 for an element that is oxygen, else
+  // 0. Returns an empty text, or what keeps the line from being an atom.
+  std::string read(const std::string &line, Row &row) const {
+    const char *p = line.data();
+    const char *const end = p + line.size();
+    for (std::size_t col = 0; col < use_.size(); ++col) {
+      const char *const first = nextField(p, end);
+      if (use_[col] == kNone) {
+        p = fieldEnd(first, end);
+        continue;
+      }
+      const auto use = static_cast<std::size_t>(use_[col]);
+      if (use == Element) {
+        p = fieldEnd(first, end);
+        const std::string_view name(first, static_cast<std::size_t>(p - first));
+        row[Element] = sinp::namesOxygen(name) ? 1.0 : 0.0;
+        continue;
+      }
+      const bool place = use == X || use == Y || use == Z;
+      if (readNumber(p, end, row[use]) && (place || isInt(row[use]))) {
+        continue;
+      }
+      if (first == end) {
+        return "ends before column " + names_[col];
+      }
+      const auto shown = std::min<std::ptrdiff_t>(fieldEnd(first, end) - first, 40);
+      return "holds \"" + std::string(first, first + shown) + "\" in column " + names_[col];
+    }
+    return {};
+  }
+
+private:
+  static constexpr int kNone = -1;
+
+  // An ID, a type and a molecule are whole numbers that an int holds.
+  static bool isInt(double value) {
+    return value == rgsafemath::trunc_inline(value) && value >= std::numeric_limits<int>::min() &&
+           value <= std::numeric_limits<int>::max();
+  }
+
+  std::vector<std::string> names_;
+  std::array<int, 7> column_ = {kNone, kNone, kNone, kNone, kNone, kNone, kNone}; // by use
+  std::vector<int> use_; // by column, up to the last one that is used
+};
+
+namespace geom = rgsafemath::geometry;
+
+// The cell of ITEM: BOX BOUNDS abc origin, which dump_modify triclinic/general
+// writes: on each line an edge along any direction, then a coordinate of the
+// origin. LAMMPS runs with the edge a along x and b in the xy plane and turns
+// that frame about the origin for the dump. The engine works in the frame of
+// the run, so place() turns an atom back.
+class GeneralCell {
+public:
+  void add(const std::string &line) {
+    double fields[4];
+    const int n = parseDumpFields(line, fields, 4);
+    numbers_.insert(numbers_.end(), fields, fields + n);
+  }
+
+  // Stores the cell in the cloud. False when the lines are no right-handed one.
+  bool store(molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
+    if (numbers_.size() != 12) {
+      return false;
+    }
+    double edges[3][3];
+    for (int k = 0; k < 3; ++k) {
+      const double *line = numbers_.data() + 4 * k;
+      std::copy_n(line, 3, edges[k]);
+      origin_[k] = line[3];
+    }
+    cell_.emplace(edges);
+    return cell_->giveTo(yCloud, origin_);
+  }
+
+  // The place of an atom line, from its coordinates or from their fractions of
+  // the edges, which no turn changes. The cell has been stored by then.
+  void place(DumpColumns::Row &row, bool scaled) const {
+    double *r = &row[DumpColumns::X];
+    double from[3];
+    if (scaled) {
+      geom::apply3(cell_->edges(), r, from);
+    } else {
+      const double apart[3] = {r[0] - origin_[0], r[1] - origin_[1], r[2] - origin_[2]};
+      geom::apply3(cell_->turn(), apart, from);
+    }
+    for (int k = 0; k < 3; ++k) {
+      r[k] = origin_[k] + from[k];
+    }
+  }
+
+private:
+  std::vector<double> numbers_;
+  double origin_[3] = {};
+  std::optional<seams::TurnedCell> cell_;
+};
 
 } // namespace
 
@@ -634,7 +788,7 @@ std::vector<std::vector<int>> sinp::readBonds(std::string filename) {
   std::vector<int> id;             // Vector for the IDs in the ring
 
   if (!(gen::file_exists(filename))) {
-    std::cout << "Fatal Error: The bond file does not exist or you gave the "
+    std::cerr << "Fatal Error: The bond file does not exist or you gave the "
                  "wrong path.\n";
     // Throw exception?
     return bonds;
@@ -701,74 +855,6 @@ std::vector<std::vector<int>> sinp::readBonds(std::string filename) {
 
   return bonds;
 }
-namespace {
-
-// Extended XYZ stores the cell as Lattice="ax ay az bx by bz cx cy cz".
-// A reduced cell becomes the LAMMPS box (lengths, then xy xz yz). The
-// coordinate span is not a cell.
-bool latticeCell(const std::string &comment, std::vector<double> &box,
-                 std::vector<double> &boxLow) {
-  const auto key = comment.find("Lattice=");
-  if (key == std::string::npos) {
-    return false;
-  }
-  const auto open = comment.find_first_of("\"'", key + 8);
-  if (open == std::string::npos) {
-    throw std::runtime_error("XYZ Lattice is not a cell.");
-  }
-  const char quote = comment[open];
-  const auto close = comment.find(quote, open + 1);
-  if (close == std::string::npos) {
-    throw std::runtime_error("XYZ Lattice is not a cell.");
-  }
-  std::istringstream in(comment.substr(open + 1, close - open - 1));
-  double cell[9];
-  for (double &value : cell) {
-    if (!(in >> value)) {
-      throw std::runtime_error("XYZ Lattice is not a cell.");
-    }
-  }
-  const double ax = cell[0];
-  const double ay = cell[1];
-  const double az = cell[2];
-  const double bx = cell[3];
-  const double by = cell[4];
-  const double bz = cell[5];
-  const double cx = cell[6];
-  const double cy = cell[7];
-  const double cz = cell[8];
-  const double scale = std::max(std::abs(ax), std::max(std::abs(by), std::abs(cz)));
-  const double tol = 1e-8 * (scale > 1.0 ? scale : 1.0);
-  if (!(ax > 0.0 && by > 0.0 && cz > 0.0) || std::abs(ay) > tol ||
-      std::abs(az) > tol || std::abs(bz) > tol) {
-    throw std::runtime_error("XYZ Lattice is not a reduced cell.");
-  }
-  // Same reduced frame as setBoxFromLammpsEdges: a along x, b in the
-  // xy plane. The stored box is the bound span plus xy, xz, yz, and
-  // the origin shifts when a tilt is negative.
-  const double lx = ax;
-  const double ly = by;
-  const double lz = cz;
-  const double xy = bx;
-  const double xz = cx;
-  const double yz = cy;
-  const double xmin = std::min(std::min(0.0, xy), std::min(xz, xy + xz));
-  const double xmax = std::max(std::max(0.0, xy), std::max(xz, xy + xz));
-  const double ymin = std::min(0.0, yz);
-  const double ymax = std::max(0.0, yz);
-  const bool tilt =
-      std::abs(xy) > tol || std::abs(xz) > tol || std::abs(yz) > tol;
-  if (!tilt) {
-    box = {lx, ly, lz};
-    boxLow = {0.0, 0.0, 0.0};
-    return true;
-  }
-  box = {lx + xmax - xmin, ly + ymax - ymin, lz, xy, xz, yz};
-  boxLow = {xmin, ymin, 0.0};
-  return true;
-}
-
-} // namespace
 
 /**
  * @details Function for reading in an XYZ file
@@ -778,17 +864,15 @@ molSys::PointCloud<molSys::Point<double>, double> sinp::readXYZ(std::string file
   xyzFile = std::make_unique<std::ifstream>(filename);
   molSys::PointCloud<molSys::Point<double>, double>
       yCloud;
-  std::string line;                // Current line being read in
-  std::vector<std::string> tokens; // Vector containing word tokens
-  std::vector<double> numbers;     // Vector containing type double numbers
-  int nop = -1;                    // Number of atoms in targetFrame
+  std::string line; // Current line being read in
+  int nop = -1;     // Number of atoms in targetFrame
   int iatom = 0;
   molSys::Point<double> iPoint; // Current point being read in from the file
   double xLo = 0.0, xHi = 0.0, yLo = 0.0, yHi = 0.0, zLo = 0.0, zHi = 0.0;
   bool haveLattice = false;
 
   if (!(gen::file_exists(filename))) {
-    std::cout
+    std::cerr
         << "Fatal Error: The file does not exist or you gave the wrong path.\n";
     // Throw exception?
         throw std::runtime_error("Wrong filepath");
@@ -825,14 +909,13 @@ molSys::PointCloud<molSys::Point<double>, double> sinp::readXYZ(std::string file
       xyzFile->close();
       throw std::runtime_error("XYZ header is not an atom count.");
     }
-    // The comment may carry an extended-XYZ Lattice.
-    std::string comment;
-    std::getline((*xyzFile), comment);
-    try {
-      haveLattice = latticeCell(comment, yCloud.box, yCloud.boxLow);
-    } catch (...) {
-      xyzFile->close();
-      throw;
+    // The comment may name a cell, and the columns of the atom lines.
+    std::string commentLine;
+    std::getline((*xyzFile), commentLine);
+    const seams::xyz::Comment comment = seams::xyz::readComment(commentLine);
+    if (comment.cell) {
+      comment.cell->giveTo(yCloud);
+      haveLattice = true;
     }
     struct stat st {};
     const auto at = static_cast<long long>(xyzFile->tellg());
@@ -845,52 +928,56 @@ molSys::PointCloud<molSys::Point<double>, double> sinp::readXYZ(std::string file
     yCloud.nop = nop;
     // Run this until EOF or you reach the next timestep
     std::map<std::string, int> elementType;
+    std::vector<std::string_view> words;
+    // A box can stand on three lines of one number each: the comment line and
+    // the two behind it. They hold no atom.
+    const auto isOneNumber = [&words](std::string_view text) {
+      double number = 0.0;
+      seams::xyz::splitWords(text, 2, words);
+      return words.size() == 1 && seams::xyz::readNumber(words[0], number);
+    };
+    int boxLines = isOneNumber(commentLine) ? 2 : 0;
+    // How many words of an atom line are read.
+    const std::size_t most =
+        std::max(comment.place + 3, comment.species ? *comment.species + 1 : 0);
     // Stop at the declared count. A later frame is the next record,
     // not extra atoms of this one.
     while (static_cast<int>(yCloud.pts.size()) < nop &&
            std::getline((*xyzFile), line)) {
-
-      // Read in lines and tokenize them into std::string words and <double>
-      // numbers
-      tokens = gen::tokenizer(line);
-      numbers = gen::tokenizerDouble(line);
+      if (boxLines > 0 && yCloud.pts.empty() && isOneNumber(line)) {
+        --boxLines;
+        continue;
+      }
+      seams::xyz::splitWords(line, most, words);
 
       // Skip whitespace
-      if (tokens.size() == 0) {
+      if (words.empty()) {
         continue;
       }
 
-      const std::size_t coordinateOffset = tokens.size() >= 4 ? 1 : 0;
-      if (tokens.size() < coordinateOffset + 3) {
-        continue;
+      // Without a list of columns, three words are a place without a name.
+      const bool unnamed = !comment.listed && words.size() == 3;
+      if (words.size() < most && !unnamed) {
+        break; // The frame ends here. The lines behind it are not its atoms.
       }
 
       // One element stays type 1. A second element takes the next type,
       // in order of first appearance, so Si then N is 1 then 2.
-      if (coordinateOffset == 1) {
-        const std::string &symbol = tokens[0];
+      iPoint.type = 1;
+      if (comment.species && !unnamed) {
+        const std::string symbol(words[*comment.species]);
         char *end = nullptr;
         std::strtod(symbol.c_str(), &end);
         const bool numeric = end != symbol.c_str() && *end == '\0';
-        if (numeric) {
-          iPoint.type = 1;
-        } else {
-          auto found = elementType.find(symbol);
-          if (found == elementType.end()) {
-            const int id = static_cast<int>(elementType.size()) + 1;
-            found = elementType.emplace(symbol, id).first;
-          }
-          iPoint.type = found->second;
+        if (!numeric) {
+          const int next = static_cast<int>(elementType.size()) + 1;
+          iPoint.type = elementType.emplace(symbol, next).first->second;
         }
-      } else {
-        iPoint.type = 1;
       }
-      try {
-        iPoint.x = std::stod(tokens[coordinateOffset]);
-        iPoint.y = std::stod(tokens[coordinateOffset + 1]);
-        iPoint.z = std::stod(tokens[coordinateOffset + 2]);
-      } catch (...) {
-        xyzFile->close();
+      const std::size_t place = unnamed ? 0 : comment.place;
+      if (!seams::xyz::readNumber(words[place], iPoint.x) ||
+          !seams::xyz::readNumber(words[place + 1], iPoint.y) ||
+          !seams::xyz::readNumber(words[place + 2], iPoint.z)) {
         throw std::runtime_error("XYZ coordinate is not a number.");
       }
       if (yCloud.pts.empty()) {
@@ -929,12 +1016,9 @@ molSys::PointCloud<molSys::Point<double>, double> sinp::readXYZ(std::string file
   yCloud.currentFrame = 1;
 
   if (yCloud.pts.size() != static_cast<std::size_t>(yCloud.nop)) {
-    // A short or over-long frame is not a structure. Callers that kept
-    // the header count used to index past pts, and callers that rewrote
-    // nop used to report the fragment as one frame.
-    throw std::runtime_error(
-        "XYZ frame is truncated: expected " + std::to_string(yCloud.nop) +
-        " atoms, read " + std::to_string(yCloud.pts.size()) + ".");
+    // A short frame is not a structure.
+    throw std::runtime_error(seams::xyz::truncated(
+        static_cast<std::uint64_t>(yCloud.nop), yCloud.pts.size()));
   }
 
   return yCloud;
@@ -943,8 +1027,6 @@ molSys::PointCloud<molSys::Point<double>, double> sinp::readXYZ(std::string file
 // External Libraries
 
 namespace {
-enum class LammpsKeep { All, Type, TypeInSlice };
-
 // The descriptor was opened with the stream, so it names the same inode.
 // fstat's result is checked. A failure is a change, and the stat is not used.
 bool dumpChangedDuringRead(int fd, const std::string &path,
@@ -981,11 +1063,33 @@ bool dumpStillGrowing(int fd, const std::string &path, const struct stat &opened
   return false;
 }
 
+// Keeps the oxygens of a frame by the guess. `named` says for each atom whether
+// its name is one of oxygen.
+void keepOxygens(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                 const std::vector<char> &named, int frame, const std::string &path) {
+  const std::vector<molSys::Point<double>> atoms = std::move(yCloud.pts);
+  sinp::OxygenGuess guess;
+  for (std::size_t i = 0; i < atoms.size(); ++i) {
+    guess.see(atoms[i].type, named[i] != 0);
+  }
+  const std::string why = guess.refusal();
+  if (!why.empty()) {
+    throw std::runtime_error(sinp::unreadFrame(frame, path, why));
+  }
+  yCloud.pts.clear();
+  for (std::size_t i = 0; i < atoms.size(); ++i) {
+    if (guess.keeps(atoms[i].type, named[i] != 0)) {
+      yCloud.pts.push_back(atoms[i]);
+      mapAtomIdToIndex(yCloud);
+    }
+  }
+}
+
 // Parse one snapshot. The session has already consumed ITEM: TIMESTEP.
 // Stop at the next ITEM: TIMESTEP and seek back so the live position sits
 // on that line, matching LAMMPS ReaderNative::read_time.
 void parseLammpsFrameBody(
-    std::istream &file, int fd, const std::string &path,
+    std::istream &file, int fd, const std::string &path, int frame,
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, int typeFilter,
     LammpsKeep keep, bool isSlice, std::array<double, 3> coordLow,
     std::array<double, 3> coordHigh) {
@@ -997,18 +1101,14 @@ void parseLammpsFrameBody(
   int nop = -1;
   bool readNOP = false;
   bool readBox = false;
-  bool readAtoms = false;
-  int xIndex = -1;
-  int yIndex = -1;
-  int zIndex = -1;
-  int typeIndex = -1;
-  int molIndex = -1;
-  int atomIndex = -1;
-  bool sawId = false;
-  bool sawMol = false;
-  int nextSyntheticId = 1;
   bool isTriclinic = false;
-  int nLines = 0;
+  std::optional<GeneralCell> general; // the cell, when it has any direction
+  std::optional<DumpColumns> columns; // while the atoms are read
+  std::string refused;                // why the columns give no atoms
+  int lines = 0;                      // atom lines with columns that do
+  int atoms = 0;                      // those with all their numbers, of any type
+  std::string leftOut;                // what is wrong with the first other one
+  std::vector<char> named;            // for the guess, whether an atom is named oxygen
   molSys::Point<double> iPoint;
 
   while (true) {
@@ -1027,6 +1127,9 @@ void parseLammpsFrameBody(
     const bool itemLine = isLammpsItem(line);
     if (itemLine) {
       tokens = gen::tokenizer(line);
+      // The atoms end at an item of any kind: the time and the units of the
+      // next frame stand in front of its ITEM: TIMESTEP.
+      columns.reset();
     } else {
       tokens.clear();
     }
@@ -1052,14 +1155,20 @@ void parseLammpsFrameBody(
     if (readBox) {
       if (itemLine) {
         readBox = false;
+        if (general && !general->store(yCloud)) {
+          throw std::runtime_error(
+              sinp::unreadFrame(frame, path, "the edges of its box are no right-handed cell"));
+        }
         if (isTriclinic) {
           for (std::size_t k = 0; k < tilt.size(); k++) {
             yCloud.box.push_back(tilt[k]);
           }
         }
+      } else if (general) {
+        general->add(line);
       } else {
-        double fields[kMaxDumpFields];
-        const int n = parseDumpFields(line, fields, kMaxDumpFields);
+        double fields[3];
+        const int n = parseDumpFields(line, fields, 3);
         if (n >= 2) {
           yCloud.box.push_back(fields[1] - fields[0]);
           yCloud.boxLow.push_back(fields[0]);
@@ -1070,54 +1179,57 @@ void parseLammpsFrameBody(
         }
       }
     }
-    if (readAtoms && !itemLine && typeIndex >= 0 && xIndex >= 0 &&
-        yIndex >= 0 && zIndex >= 0) {
-      if (line.find_first_not_of(" \t\r") != std::string::npos) {
-        nLines += 1;
+    if (columns && line.find_first_not_of(" \t\r") != std::string::npos) {
+      if (const char *const name = columns->missing()) {
+        refused = std::string("its ITEM: ATOMS line names no ") + name + " column";
+        continue;
       }
-      double fields[kMaxDumpFields];
-      const int n = parseDumpFields(line, fields, kMaxDumpFields);
-      int need = std::max({typeIndex, xIndex, yIndex, zIndex});
-      if (sawId) {
-        need = std::max(need, atomIndex);
+      const bool scaled = columns->scaled(DumpColumns::X);
+      if (general && (columns->scaled(DumpColumns::Y) != scaled ||
+                      columns->scaled(DumpColumns::Z) != scaled)) {
+        refused = "its ITEM: ATOMS line mixes scaled and unscaled coordinates in a general "
+                  "triclinic box";
+        continue;
       }
-      if (sawMol) {
-        need = std::max(need, molIndex);
+      lines += 1;
+      DumpColumns::Row row{};
+      const std::string wrong = columns->read(line, row);
+      if (!wrong.empty()) {
+        if (leftOut.empty()) {
+          leftOut = wrong;
+        }
+        continue;
       }
-      // n is the field count, and need is a 0-based column, so the line
-      // must hold at least need + 1 fields.
-      if (n > need) {
-        iPoint.type = static_cast<int>(fields[typeIndex]);
-        // A dump with no id column cannot reuse the type column: every
-        // oxygen would share one ID and the last atom would win the map.
-        if (sawId) {
-          iPoint.atomID = static_cast<int>(fields[atomIndex]);
-        } else {
-          iPoint.atomID = nextSyntheticId++;
-        }
-        // mol in column 0 is a real column. A missing mol column used to
-        // be detected by molIndex staying 0, which overwrote that column.
-        if (sawMol) {
-          iPoint.molID = static_cast<int>(fields[molIndex]);
-        } else {
-          iPoint.molID = iPoint.atomID;
-        }
-        iPoint.x = fields[xIndex];
-        iPoint.y = fields[yIndex];
-        iPoint.z = fields[zIndex];
-        if (isSlice) {
-          iPoint.inSlice = sinp::atomInSlice(iPoint.x, iPoint.y, iPoint.z,
-                                             coordLow, coordHigh);
-          if (keep == LammpsKeep::TypeInSlice && !iPoint.inSlice) {
-            continue;
-          }
-        }
-        if (keep != LammpsKeep::All && iPoint.type != typeFilter) {
+      if (general) {
+        general->place(row, scaled);
+      }
+      atoms += 1;
+      iPoint.type = static_cast<int>(row[DumpColumns::Type]);
+      // A dump with no id column cannot reuse the type column: every
+      // oxygen would share one ID and the last atom would win the map.
+      iPoint.atomID =
+          columns->has(DumpColumns::Id) ? static_cast<int>(row[DumpColumns::Id]) : atoms;
+      iPoint.molID = columns->has(DumpColumns::Mol) ? static_cast<int>(row[DumpColumns::Mol])
+                                                    : iPoint.atomID;
+      iPoint.x = row[DumpColumns::X];
+      iPoint.y = row[DumpColumns::Y];
+      iPoint.z = row[DumpColumns::Z];
+      if (isSlice) {
+        iPoint.inSlice = sinp::atomInSlice(iPoint.x, iPoint.y, iPoint.z,
+                                           coordLow, coordHigh);
+        if (keep == LammpsKeep::TypeInSlice && !iPoint.inSlice) {
           continue;
         }
-        yCloud.pts.push_back(iPoint);
-        mapAtomIdToIndex(yCloud);
       }
+      if (keepsOneType(keep) && iPoint.type != typeFilter) {
+        continue;
+      }
+      yCloud.pts.push_back(iPoint);
+      if (keep == LammpsKeep::Oxygen) {
+        named.push_back(row[DumpColumns::Element] != 0.0 ? 1 : 0);
+        continue; // keepOxygens maps the atoms that stay
+      }
+      mapAtomIdToIndex(yCloud);
     }
 
     if (itemLine && tokens.size() > 1) {
@@ -1125,29 +1237,18 @@ void parseLammpsFrameBody(
         readNOP = true;
       } else if (tokens[1] == "BOX") {
         readBox = true;
-      } else if (tokens[1] == "ATOMS") {
-        readAtoms = true;
-        xIndex = yIndex = zIndex = typeIndex = -1;
-        molIndex = -1;
-        atomIndex = -1;
-        sawId = false;
-        sawMol = false;
-        nextSyntheticId = 1;
-        for (int i = 2; i < static_cast<int>(tokens.size()); i++) {
-          if (tokens[static_cast<std::size_t>(i)] == "type") {
-            typeIndex = i - 2;
-          } else if (tokens[static_cast<std::size_t>(i)] == "mol") {
-            molIndex = i - 2;
-            sawMol = true;
-          } else if (tokens[static_cast<std::size_t>(i)] == "id") {
-            atomIndex = i - 2;
-            sawId = true;
-          } else {
-            noteCoordColumn(i - 2, tokens[static_cast<std::size_t>(i)], xIndex, yIndex, zIndex);
-          }
+        general.reset();
+        if (std::find(tokens.begin(), tokens.end(), "abc") != tokens.end()) {
+          general.emplace();
         }
+      } else if (tokens[1] == "ATOMS") {
+        columns.emplace(tokens, keep);
       }
     }
+  }
+
+  if (nop != 0 && lines == 0 && !refused.empty()) {
+    throw std::runtime_error(sinp::unreadFrame(frame, path, refused));
   }
 
   // Fewer atom lines than the declared count is not a frame when the
@@ -1156,24 +1257,27 @@ void parseLammpsFrameBody(
   // read; that snapshot keeps the atoms it has.
   // A read error is the stream state (errno on the owned descriptor),
   // not a finished short file. A stable size and inode is a finished file.
-  if (nop >= 0 && nLines < nop && !streamReadFailed(file) &&
+  if (nop >= 0 && lines < nop && !streamReadFailed(file) &&
       !(haveOpened && dumpStillGrowing(fd, path, opened))) {
     throw std::runtime_error(
         "LAMMPS dump frame is truncated: expected " + std::to_string(nop) +
-        " atoms, read " + std::to_string(nLines) + ".");
+        " atoms, read " + std::to_string(lines) + ".");
   }
 
-  // A frame cut short (a dump still being written) keeps the atoms it has;
-  // the warning goes to stderr, which every rank of a frame split keeps
-  if (keep != LammpsKeep::All) {
-    yCloud.nop = static_cast<int>(yCloud.pts.size());
-  } else if (yCloud.pts.size() !=
-             static_cast<std::size_t>(yCloud.nop < 0 ? 0 : yCloud.nop)) {
-    // Reaching this else-if means the stored count and the atom vector
-    // disagree. A missing count leaves the stored nop at 0, so an empty
-    // vector never enters, and the warning condition is always true here.
-    std::cerr << "Atoms didn't get filled in properly.\n";
-    yCloud.nop = static_cast<int>(yCloud.pts.size());
+  if (keep == LammpsKeep::Oxygen) {
+    keepOxygens(yCloud, named, frame, path);
+  }
+
+  // A frame cut short (a dump still being written) and one with a line that is
+  // no atom keep the atoms they have. The warning goes to stderr, which every
+  // rank of a frame split keeps, as one text, because threads write there too.
+  yCloud.nop = static_cast<int>(yCloud.pts.size());
+  if (nop >= 0 ? atoms != nop : atoms > 0 || !leftOut.empty()) {
+    std::cerr << "Warning: frame " + std::to_string(frame) + " of " + path + ": " +
+                     (nop >= 0 ? "expected " + std::to_string(nop) + " atoms"
+                               : std::string("no count of atoms in the header")) +
+                     ", read " + std::to_string(atoms) + "." +
+                     (leftOut.empty() ? "" : " The first line left out " + leftOut + ".") + "\n";
   }
 }
 
@@ -1208,100 +1312,74 @@ bool openCloneAt(const std::string &filename, int frame, CloneRead &out) {
   return true;
 }
 
-bool parseLooseDouble(const char *&p, const char *end, double &out) {
-  while (p < end && (*p == ' ' || *p == '\t')) {
-    ++p;
-  }
-  if (p >= end) {
-    return false;
-  }
-#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
-  const auto parsed = std::from_chars(p, end, out);
-  if (parsed.ec != std::errc{}) {
-    return false;
-  }
-  p = parsed.ptr;
-  return true;
-#else
-  char buf[64];
-  const auto ntok =
-      std::min<std::size_t>(static_cast<std::size_t>(end - p), sizeof(buf) - 1);
-  std::memcpy(buf, p, ntok);
-  buf[ntok] = '\0';
-  char *endp = nullptr;
-  out = std::strtod(buf, &endp);
-  if (endp == buf) {
-    return false;
-  }
-  p += endp - buf;
-  return true;
-#endif
-}
+// The text of a file from one place on, as far as it was asked for. pread,
+// not mmap: a writer that truncates the dump faults an mmap with SIGBUS.
+class TextFrom {
+public:
+  // `length` bounds the text: nothing that is appended later is read.
+  TextFrom(int fd, std::uint64_t place, std::uint64_t length)
+      : fd_(fd), place_(place), length_(length) {}
+  const char *begin() const { return bytes_.data(); }
+  const char *end() const { return bytes_.data() + bytes_.size(); }
+  std::size_t size() const { return bytes_.size(); }
+  std::uint64_t left() const { return length_ - bytes_.size(); }
 
-bool parseLooseInt(const char *&p, const char *end, int &out) {
-  while (p < end && (*p == ' ' || *p == '\t')) {
-    ++p;
+  // Up to `more` further bytes. The text ends where a read finds nothing.
+  // False when the descriptor cannot be read. The bytes may move.
+  bool extend(std::size_t more) {
+    const std::size_t held = bytes_.size();
+    const auto want = static_cast<std::size_t>(std::min<std::uint64_t>(more, left()));
+    bytes_.resize(held + want);
+    std::size_t got = 0;
+    while (got < want) {
+      const std::int64_t n =
+          readAt(fd_, bytes_.data() + held + got, want - got, place_ + held + got);
+      if (n < 0 && errno == EINTR) {
+        continue;
+      }
+      if (n < 0) {
+        return false;
+      }
+      if (n == 0) {
+        length_ = held + got;
+        break;
+      }
+      got += static_cast<std::size_t>(n);
+    }
+    bytes_.resize(held + got);
+    return true;
   }
-  if (p >= end) {
-    return false;
-  }
-  const auto parsed = std::from_chars(p, end, out);
-  if (parsed.ec != std::errc{}) {
-    return false;
-  }
-  p = parsed.ptr;
-  return true;
-}
+
+private:
+  int fd_;
+  std::uint64_t place_;
+  std::uint64_t length_;
+  std::vector<char> bytes_;
+};
 
 // id type x y z on one orthorhombic frame. Anything else returns false and
 // the streaming parser reads the frame. The map is filled in one pass so a
 // 1e5-atom dump does not rehash and does not cross the iostream per line.
-bool parseMappedIdTypeXyz(const std::string &filename, std::uint64_t frameAt,
-                          molSys::PointCloud<molSys::Point<double>, double> &yCloud,
-                          int typeFilter, LammpsKeep keep, std::uint64_t &nextAt,
-                          bool *sawType2 = nullptr) {
+// Only the text of the frame is read, and another set of columns is refused
+// after the first page.
+bool parseIdTypeXyz(int fd, const std::string &filename, std::uint64_t frameAt,
+                    molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                    int typeFilter, LammpsKeep keep, std::uint64_t &nextAt) {
   if (keep == LammpsKeep::TypeInSlice) {
     return false;
   }
-  const int fd = openForRead(filename);
-  if (fd < 0) {
-    return false;
-  }
   struct stat st {};
-  if (::stat(filename.c_str(), &st) != 0 || st.st_size <= 0) {
-    closeFd(fd);
+  if (::stat(filename.c_str(), &st) != 0 || st.st_size <= 0 ||
+      frameAt >= static_cast<std::uint64_t>(st.st_size)) {
     return false;
   }
-  const auto nbytes = static_cast<std::size_t>(st.st_size);
-  if (frameAt >= nbytes) {
-    closeFd(fd);
+  constexpr std::size_t kPage = 4096;
+  TextFrom text(fd, frameAt, static_cast<std::uint64_t>(st.st_size) - frameAt);
+  if (!text.extend(kPage) || text.size() == 0) {
     return false;
   }
-  // pread, not mmap: a writer that truncates the dump faults an mmap with SIGBUS.
-  std::vector<char> bytes(nbytes);
-  std::size_t got = 0;
-  while (got < nbytes) {
-    const std::int64_t nread = readAt(fd, bytes.data() + got, nbytes - got, got);
-    if (nread < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      closeFd(fd);
-      return false;
-    }
-    if (nread == 0) {
-      break;
-    }
-    got += static_cast<std::size_t>(nread);
-  }
-  closeFd(fd);
-  if (got <= frameAt) {
-    return false;
-  }
-  bytes.resize(got);
-  const char *const begin = bytes.data();
-  const char *const end = begin + bytes.size();
-  const char *p = begin + frameAt;
+  const char *p = text.begin();
+  const char *const end = text.end();
   auto nextLine = [&](const char *&s, const char *&e) {
     s = p;
     while (p < end && *p != '\n') {
@@ -1333,13 +1411,13 @@ bool parseMappedIdTypeXyz(const std::string &filename, std::uint64_t frameAt,
   nextLine(s, e);
   int nop = 0;
   const char *np = s;
-  if (!parseLooseInt(np, e, nop) || !declaredAtomsOk(nop)) {
+  if (!readNumber(np, e, nop) || !declaredAtomsOk(nop)) {
     return false;
   }
   nextLine(s, e);
-  if (!startsWith(s, e, "ITEM: BOX") ||
-      std::string_view(s, static_cast<std::size_t>(e - s)).find("xy") !=
-          std::string_view::npos) {
+  const std::string_view bounds(s, static_cast<std::size_t>(e - s));
+  if (!startsWith(s, e, "ITEM: BOX") || bounds.find("xy") != std::string_view::npos ||
+      bounds.find("abc") != std::string_view::npos) {
     return false;
   }
   double span[3];
@@ -1349,7 +1427,7 @@ bool parseMappedIdTypeXyz(const std::string &filename, std::uint64_t frameAt,
     const char *bp = s;
     double lo = 0;
     double hi = 0;
-    if (!parseLooseDouble(bp, e, lo) || !parseLooseDouble(bp, e, hi)) {
+    if (!readNumber(bp, e, lo) || !readNumber(bp, e, hi)) {
       return false;
     }
     low[axis] = lo;
@@ -1360,55 +1438,51 @@ bool parseMappedIdTypeXyz(const std::string &filename, std::uint64_t frameAt,
     --e;
   }
   if (std::string_view(s, static_cast<std::size_t>(e - s)) !=
-      "ITEM: ATOMS id type x y z") {
+          "ITEM: ATOMS id type x y z" ||
+      p[-1] != '\n') {
     return false;
   }
   yCloud.pts.clear();
   yCloud.idIndexMap.clear();
   yCloud.box = {span[0], span[1], span[2]};
   yCloud.boxLow = {low[0], low[1], low[2]};
-  const bool filter = keep != LammpsKeep::All;
   int kept = 0;
+  const auto atomsAt = static_cast<std::size_t>(p - text.begin());
   // "1 1 0 0 0" and its newline. A count the bytes cannot hold is a
-  // truncated frame, found here before the per-line arrays are sized.
-  bool failed = atomsThatFit(nop, end - p + 1, 10) < static_cast<std::size_t>(nop);
+  // truncated frame, found here before the table of the lines is sized.
+  const auto rest = static_cast<long long>(text.size() - atomsAt + text.left());
+  bool failed = atomsThatFit(nop, rest + 1, 10) < static_cast<std::size_t>(nop);
   if (failed) {
     nop = 0;
   }
   yCloud.idIndexMap.reserve(static_cast<std::size_t>(nop));
-  // One pointer per atom line, then the numbers are parsed with no
-  // per-line string. The lines are independent, so the team splits them.
-  std::vector<const char *> lineAt(static_cast<std::size_t>(nop));
-  std::vector<const char *> lineEnd(static_cast<std::size_t>(nop));
-  {
-    const char *scan = p;
-    for (int i = 0; i < nop; ++i) {
-      if (scan >= end) {
-        failed = true;
-        break;
-      }
-      const char *ls = scan;
-      while (scan < end && *scan != '\n') {
-        ++scan;
-      }
-      const char *le = scan;
-      if (le > ls && le[-1] == '\r') {
-        --le;
-      }
-      if (startsWith(ls, le, "ITEM:")) {
-        failed = true;
-        break;
-      }
-      lineAt[static_cast<std::size_t>(i)] = ls;
-      lineEnd[static_cast<std::size_t>(i)] = le;
-      if (scan < end && *scan == '\n') {
-        ++scan;
-      }
+  // Where each atom line begins, and where the text behind the last one
+  // does. The numbers are parsed with no per-line string, and the lines are
+  // independent, so the team splits them.
+  std::vector<std::size_t> lineAt(static_cast<std::size_t>(nop) + 1, atomsAt);
+  for (std::size_t lines = 0; !failed && lines + 1 < lineAt.size();) {
+    const std::size_t at = lineAt[lines];
+    const void *const newline =
+        at < text.size() ? std::memchr(text.begin() + at, '\n', text.size() - at) : nullptr;
+    if (newline == nullptr && text.left() > 0) {
+      // The lines of a frame have nearly one length. The digits an atom ID
+      // gains along the frame are what the two percent are for.
+      const std::size_t mean = lines > 0 ? (at - atomsAt) / lines + 1 : 64;
+      const std::size_t more = (lineAt.size() - 1 - lines) * mean;
+      failed = !text.extend(std::max(more + more / 50, kPage));
+      continue;
     }
-    if (!failed) {
-      p = scan;
+    if (at >= text.size() || startsWith(text.begin() + at, text.end(), "ITEM:")) {
+      failed = true;
+      continue;
     }
+    // The last line of a file may lack its newline.
+    lineAt[++lines] =
+        newline == nullptr
+            ? text.size() + 1
+            : static_cast<std::size_t>(static_cast<const char *>(newline) - text.begin()) + 1;
   }
+  const std::size_t behind = std::min(failed ? atomsAt : lineAt.back(), text.size());
   struct Parsed {
     int id = 0;
     int typ = 0;
@@ -1423,15 +1497,28 @@ bool parseMappedIdTypeXyz(const std::string &filename, std::uint64_t frameAt,
 #pragma omp parallel for schedule(static) if (nop >= 1024 && !omp_in_parallel())
 #endif
     for (int i = 0; i < nop; ++i) {
-      const char *ap = lineAt[static_cast<std::size_t>(i)];
-      const char *ae = lineEnd[static_cast<std::size_t>(i)];
+      const char *ap = text.begin() + lineAt[static_cast<std::size_t>(i)];
+      const char *ae = text.begin() + lineAt[static_cast<std::size_t>(i) + 1] - 1;
+      if (ae > ap && ae[-1] == '\r') {
+        --ae;
+      }
       Parsed row;
-      row.ok = parseLooseInt(ap, ae, row.id) && parseLooseInt(ap, ae, row.typ) &&
-                       parseLooseDouble(ap, ae, row.x) && parseLooseDouble(ap, ae, row.y) &&
-                       parseLooseDouble(ap, ae, row.z)
+      row.ok = readNumber(ap, ae, row.id) && readNumber(ap, ae, row.typ) &&
+                       readNumber(ap, ae, row.x) && readNumber(ap, ae, row.y) &&
+                       readNumber(ap, ae, row.z)
                    ? 1
                    : 0;
       parsed[static_cast<std::size_t>(i)] = row;
+    }
+    // These columns name no element, so the guess goes by the types.
+    sinp::OxygenGuess guess;
+    if (keep == LammpsKeep::Oxygen) {
+      for (const Parsed &row : parsed) {
+        if (!row.ok) {
+          break;
+        }
+        guess.see(row.typ, false);
+      }
     }
     yCloud.pts.reserve(static_cast<std::size_t>(nop));
     for (int i = 0; i < nop; ++i) {
@@ -1440,12 +1527,10 @@ bool parseMappedIdTypeXyz(const std::string &filename, std::uint64_t frameAt,
         failed = true;
         break;
       }
-      // The default oxygen choice is decided in this pass. A type-1
-      // crystal never parses the frame a second time.
-      if (sawType2 != nullptr && row.typ == 2) {
-        *sawType2 = true;
+      if (keepsOneType(keep) && row.typ != typeFilter) {
+        continue;
       }
-      if (filter && row.typ != typeFilter) {
+      if (keep == LammpsKeep::Oxygen && !guess.keeps(row.typ, false)) {
         continue;
       }
       molSys::Point<double> point;
@@ -1475,7 +1560,7 @@ bool parseMappedIdTypeXyz(const std::string &filename, std::uint64_t frameAt,
                        later.st_size != st.st_size || later.st_ino != st.st_ino;
     if (moved && kept > 0) {
       yCloud.nop = kept;
-      nextAt = static_cast<std::uint64_t>(p - begin);
+      nextAt = frameAt + behind;
       return true;
     }
     yCloud.pts.clear();
@@ -1484,114 +1569,106 @@ bool parseMappedIdTypeXyz(const std::string &filename, std::uint64_t frameAt,
     yCloud.boxLow.clear();
     return false;
   }
-  if (keep == LammpsKeep::All && kept != nop) {
-    std::cerr << "Atoms didn't get filled in properly.\n";
-  }
   yCloud.nop = kept;
-  nextAt = static_cast<std::uint64_t>(p - begin);
+  nextAt = frameAt + behind;
   return true;
 }
 
-void loadLammpsFrame(
+// Reads a frame of a dump. Returns false, with an empty cloud and a message on
+// standard error, when the file has no such frame.
+bool loadLammpsFrame(
     const std::string &filename, int targetFrame,
     molSys::PointCloud<molSys::Point<double>, double> &yCloud, int typeFilter,
     LammpsKeep keep, bool isSlice, std::array<double, 3> coordLow,
     std::array<double, 3> coordHigh) {
   yCloud = molSys::clearPointCloud(yCloud);
   if (!gen::file_exists(filename)) {
-    std::cout << "Fatal Error: " << filename
+    std::cerr << "Fatal Error: " << filename
               << " does not exist or you gave the wrong path.\n";
     yCloud.currentFrame = targetFrame;
-    return;
+    return false;
   }
   auto sess = sessionFor(filename);
   if (sess == nullptr) {
-    std::cout << "Fatal Error: could not open " << filename << ".\n";
+    std::cerr << "Fatal Error: could not open " << filename << ".\n";
     yCloud.currentFrame = targetFrame;
-    return;
+    return false;
   }
   std::unique_lock<std::mutex> lock(sess->mu, std::try_to_lock);
   if (lock.owns_lock()) {
     if (!sess->positionAt(targetFrame)) {
-      std::cout << "You entered a frame that doesn't exist.\n";
+      std::cerr << "You entered a frame that doesn't exist.\n";
       yCloud.currentFrame = targetFrame;
-      return;
+      return false;
     }
     std::uint64_t nextAt = 0;
     if (!isSlice && targetFrame >= 1 &&
         static_cast<std::size_t>(targetFrame) <= sess->offsets.size() &&
-        parseMappedIdTypeXyz(
-            filename, sess->offsets[static_cast<std::size_t>(targetFrame - 1)],
-            yCloud, typeFilter, keep, nextAt)) {
+        parseIdTypeXyz(sess->descriptor(), filename,
+                       sess->offsets[static_cast<std::size_t>(targetFrame - 1)],
+                       yCloud, typeFilter, keep, nextAt)) {
       sess->stream().clear();
       sess->stream().seekg(static_cast<std::streamoff>(nextAt));
       yCloud.currentFrame = targetFrame;
-      return;
+      return true;
     }
-    parseLammpsFrameBody(sess->stream(), sess->descriptor(), filename, yCloud,
-                         typeFilter, keep, isSlice, coordLow, coordHigh);
+    parseLammpsFrameBody(sess->stream(), sess->descriptor(), filename, targetFrame,
+                         yCloud, typeFilter, keep, isSlice, coordLow, coordHigh);
     yCloud.currentFrame = targetFrame;
-    return;
+    return true;
   }
   CloneRead clone;
   if (!openCloneAt(filename, targetFrame, clone)) {
-    std::cout << "You entered a frame that doesn't exist.\n";
+    std::cerr << "You entered a frame that doesn't exist.\n";
     yCloud.currentFrame = targetFrame;
-    return;
+    return false;
   }
-  parseLammpsFrameBody(clone.io->stream(), clone.io->descriptor(), filename, yCloud,
-                       typeFilter, keep, isSlice, coordLow, coordHigh);
+  parseLammpsFrameBody(clone.io->stream(), clone.io->descriptor(), filename, targetFrame,
+                       yCloud, typeFilter, keep, isSlice, coordLow, coordHigh);
   yCloud.currentFrame = targetFrame;
+  return true;
 }
 } // namespace
+
+bool sinp::readDefaultOxygen(
+    const std::string &filename, int frame,
+    molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
+  return loadLammpsFrame(filename, frame, yCloud, -1, LammpsKeep::Oxygen, false, {}, {});
+}
+
+bool sinp::dumpNamesElements(const std::string &filename, int frame) {
+  CloneRead clone;
+  if (!openCloneAt(filename, frame, clone)) {
+    return false;
+  }
+  std::string line;
+  while (std::getline(clone.io->stream(), line) && !isLammpsTimestep(line)) {
+    if (!isLammpsItem(line)) {
+      continue;
+    }
+    const auto words = gen::tokenizer(line);
+    if (words.size() > 1 && words[1] == "ATOMS") {
+      return std::find(words.begin(), words.end(), "element") != words.end();
+    }
+  }
+  return false;
+}
 
 /**
  * @details  Function for reading in a lammps file. Reads in a specified frame
  *  (frame number and not timestep value).
  * @param[in] filename The name of the lammps trajectory file to be read in
  * @param[in] targetFrame The frame number whose information will be read in
- * @param[out] yCloud The outputted PointCloud
+ * @param[in,out] yCloud Storage for the frame. The result takes it over, so
+ *  yCloud holds no atoms after the call.
  * @param[in] isSlice This decides whether a slice will be created or not
  * @param[in] coordLow Contains the lower limits of the slice, if a slice is to
  *  be created
  * @param[in] coordHigh Contains the upper limits of the slice, if a slice is to
  *  be created
+ * @return The frame, or an empty cloud with a message on standard error when
+ *  the file has no such frame
  */
-bool sinp::readDefaultOxygen(
-    const std::string &filename, int frame,
-    molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
-  auto sess = sessionFor(filename);
-  if (sess == nullptr) {
-    return false;
-  }
-  std::unique_lock<std::mutex> lock(sess->mu, std::try_to_lock);
-  if (!lock.owns_lock() || !sess->positionAt(frame)) {
-    return false;
-  }
-  const std::uint64_t frameAt = sess->offsets[static_cast<std::size_t>(frame - 1)];
-  bool saw2 = false;
-  std::uint64_t nextAt = 0;
-  yCloud = molSys::clearPointCloud(yCloud);
-  if (!parseMappedIdTypeXyz(filename, frameAt, yCloud, 1, LammpsKeep::Type, nextAt, &saw2)) {
-    return false;
-  }
-  if (!saw2) {
-    sess->stream().clear();
-    sess->stream().seekg(static_cast<std::streamoff>(nextAt));
-    yCloud.currentFrame = frame;
-    return true;
-  }
-  yCloud = molSys::clearPointCloud(yCloud);
-  nextAt = 0;
-  if (!parseMappedIdTypeXyz(filename, frameAt, yCloud, 2, LammpsKeep::Type, nextAt, nullptr)) {
-    return false;
-  }
-  sess->stream().clear();
-  sess->stream().seekg(static_cast<std::streamoff>(nextAt));
-  yCloud.currentFrame = frame;
-  return true;
-}
-
 molSys::PointCloud<molSys::Point<double>, double>
 sinp::readLammpsTrj(std::string filename, int targetFrame,
                     molSys::PointCloud<molSys::Point<double>, double> &yCloud,
@@ -1608,12 +1685,15 @@ sinp::readLammpsTrj(std::string filename, int targetFrame,
  *  inSlice and does not drop atoms. nop is the type-filtered count.
  * @param[in] filename The name of the lammps trajectory file to be read in
  * @param[in] targetFrame The frame number whose information will be read in
- * @param[out] yCloud The outputted PointCloud
+ * @param[in,out] yCloud Storage for the frame. The result takes it over, so
+ *  yCloud holds no atoms after the call.
  * @param[in] typeO The LAMMPS type ID to keep
  * @param[in] isSlice If true, set inSlice from the box; do not drop
  * @param[in] coordLow Lower limits of the slice. An axis with lo == hi
  *  is unconstrained.
  * @param[in] coordHigh Upper limits of the slice
+ * @return The frame, or an empty cloud with a message on standard error when
+ *  the file has no such frame
  */
 molSys::PointCloud<molSys::Point<double>, double>
 sinp::readLammpsTrjO(std::string filename, int targetFrame,
@@ -1630,12 +1710,15 @@ sinp::readLammpsTrjO(std::string filename, int targetFrame,
  *  outside the slice when isSlice is true. nop is the kept count.
  * @param[in] filename The name of the lammps trajectory file to be read in
  * @param[in] targetFrame The frame number whose information will be read in
- * @param[out] yCloud The outputted PointCloud
+ * @param[in,out] yCloud Storage for the frame. The result takes it over, so
+ *  yCloud holds no atoms after the call.
  * @param[in] typeI The LAMMPS type ID to keep
  * @param[in] isSlice If true, drop atoms outside the box
  * @param[in] coordLow Lower limits of the slice. An axis with lo == hi
  *  is unconstrained.
  * @param[in] coordHigh Upper limits of the slice
+ * @return The frame, or an empty cloud with a message on standard error when
+ *  the file has no such frame
  */
 molSys::PointCloud<molSys::Point<double>, double> sinp::readLammpsTrjreduced(
     std::string filename, int targetFrame,
@@ -1648,6 +1731,7 @@ molSys::PointCloud<molSys::Point<double>, double> sinp::readLammpsTrjreduced(
 }
 
 #ifdef SEAMS_HAS_READCON
+#include <kept_files.hpp>
 #include <readcon-core.hpp>
 #include <numbers>
 #ifdef SEAMS_HAS_READCON_DB
@@ -1676,15 +1760,15 @@ void applyConCell(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
   const double bLen = cell[1];
   const double cLen = cell[2];
   yCloud.boxLow = {0.0, 0.0, 0.0};
+  yCloud.boxEdges.clear();
   if (!(aLen > 0.0 && bLen > 0.0 && cLen > 0.0)) {
     yCloud.box = {aLen, bLen, cLen};
     return;
   }
-  constexpr double deg = std::numbers::pi / 180.0;
-  const double cosA = std::cos(angles[0] * deg);
-  const double cosB = std::cos(angles[1] * deg);
-  const double cosG = std::cos(angles[2] * deg);
-  const double sinG = std::sin(angles[2] * deg);
+  const double cosA = rgsafemath::cospi_certified(angles[0] / 180.0);
+  const double cosB = rgsafemath::cospi_certified(angles[1] / 180.0);
+  const double cosG = rgsafemath::cospi_certified(angles[2] / 180.0);
+  const double sinG = rgsafemath::sinpi_certified(angles[2] / 180.0);
   if (std::abs(sinG) < 1e-18) {
     yCloud.box = {aLen, bLen, cLen};
     return;
@@ -1698,7 +1782,7 @@ void applyConCell(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     yCloud.box = {aLen, bLen, cLen};
     return;
   }
-  const double lz = std::sqrt(cz2);
+  const double lz = rgsafemath::sqrt_inline(cz2);
   if (conAnglesOrtho(angles)) {
     yCloud.box = {aLen, ly, lz};
     return;
@@ -1709,6 +1793,7 @@ void applyConCell(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
   const double ymax = std::max(0.0, yz);
   yCloud.box = {aLen + xmax - xmin, ly + ymax - ymin, lz, xy, xz, yz};
   yCloud.boxLow = {xmin, ymin, 0.0};
+  yCloud.boxEdges = {aLen, ly, 0.0, 0.0};
 }
 
 bool cloudFromHandle(
@@ -1754,6 +1839,148 @@ bool cloudFromHandle(
   yCloud.currentFrame = frameNo;
   return true;
 }
+
+// readcon's last error: the line of the file, where it knows one, and the reason.
+std::string readconReason() {
+  const readcon::rkr_error *last = readcon::rkr_last_error();
+  if (last == nullptr) {
+    return "no reason given";
+  }
+  const std::string where = last->line > 0 ? "line " + std::to_string(last->line) + ": " : "";
+  return where + last->message;
+}
+
+// Whether the last failure was the end of the file.
+bool readconEnded() {
+  const readcon::rkr_error *last = readcon::rkr_last_error();
+  return last == nullptr ||
+         last->code == static_cast<std::int32_t>(readcon::RKR_STATUS_INDEX_OUT_OF_BOUNDS);
+}
+
+// Whether a skip of so many frames from the start failed on the blank lines at
+// the end of the file. A skip takes them for a broken frame when the frame
+// before them names its sections. A parse takes them for the end.
+bool skippedIntoBlank(const std::string &filename, std::size_t skip) {
+  const auto failed = static_cast<std::size_t>(readcon::rkr_last_error()->frame_index);
+  if (failed >= skip) {
+    return false;
+  }
+  readcon::ConFrameIterator again(filename);
+  return !again.nth(failed) && readconEnded();
+}
+
+// Reads the frame behind `skip` others into an empty cloud, with the number
+// frameNo, and opens the file at the first call. Returns false at the end of
+// the file. The iterator gives nothing there and nothing for a frame that does
+// not parse, so readcon's last error tells the two apart. A file or a frame it
+// cannot read throws std::runtime_error with the reason.
+bool takeConFrame(std::optional<readcon::ConFrameIterator> &frames, const std::string &filename,
+                  std::size_t skip, int frameNo,
+                  molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
+  try {
+    if (!frames) {
+      frames.emplace(filename);
+    }
+    const std::optional<readcon::ConFrame> frame = frames->nth(skip);
+    if (!frame) {
+      const std::string why = readconReason();
+      if (readconEnded() || skippedIntoBlank(filename, skip)) {
+        return false;
+      }
+      throw std::runtime_error(why);
+    }
+    if (!cloudFromHandle(frame->get_handle(), frameNo, yCloud)) {
+      throw std::runtime_error(readconReason());
+    }
+    return true;
+  } catch (const std::bad_alloc &) {
+    throw;
+  } catch (const std::exception &e) {
+    throw std::runtime_error(sinp::unreadFrame(frameNo, filename, e.what()));
+  }
+}
+
+// A CON file that is read by frame number. An iterator passes every frame before
+// the one asked for. Once the iterators have passed about as much text as the
+// file holds, readcon looks up where each frame begins. That is one more pass,
+// and from then on a read costs its own frame.
+struct ConFile {
+  std::optional<readcon::Trajectory> frames;
+  bool refused = false; // as a whole
+  double passed = 0.0;  // bytes
+};
+
+// One read of one frame. The file waits for the next one (kept_files.hpp).
+class ConReader {
+public:
+  explicit ConReader(const std::string &filename)
+      : filename_(filename), sources_(seams::files::settled({filename})),
+        size_(sources_ ? static_cast<double>(sources_->front().stamp.size) : 0.0) {
+    if (std::optional<ConFile> waiting = Waiting::take(sources_)) {
+      file_ = std::move(*waiting);
+    }
+  }
+  ConReader(const ConReader &) = delete;
+  ConReader &operator=(const ConReader &) = delete;
+  ~ConReader() {
+    if (file_.passed > 0.0) {
+      Waiting::give(std::move(sources_), std::move(file_));
+    }
+  }
+
+  // Returns false at the end of the file and throws like takeConFrame.
+  bool read(int frameNo, molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
+    const auto index = static_cast<std::size_t>(frameNo - 1);
+    if (opened()) {
+      if (index >= file_.frames->size()) {
+        return false;
+      }
+      const std::optional<readcon::ConFrame> frame = placed(index);
+      if (frame && cloudFromHandle(frame->get_handle(), frameNo, yCloud)) {
+        return true;
+      }
+      // An iterator reads the frame once more, because it names the line.
+    }
+    std::optional<readcon::ConFrameIterator> frames;
+    const bool found = takeConFrame(frames, filename_, index, frameNo, yCloud);
+    // About 256 bytes for the header of a frame and 64 for each atom.
+    file_.passed += found ? static_cast<double>(index) * (256.0 + 64.0 * yCloud.nop) : size_;
+    return found;
+  }
+
+private:
+  using Waiting = seams::files::Kept<ConFile>;
+
+  // A readcon with a pool of threads would wait for them in a forked child, which
+  // has none, and an unpacked text would stay in memory.
+  bool opened() {
+    if (sources_ && !file_.frames && !file_.refused && file_.passed >= size_) {
+      file_.refused = readcon::rkr_has_parallel_support() != 0 || seams::files::packed(filename_);
+      try {
+        if (!file_.refused) {
+          file_.frames.emplace(filename_, false); // writes no index beside the file
+        }
+      } catch (const std::exception &) {
+        // One frame is damaged. An iterator still gives those before it.
+        file_.refused = true;
+      }
+    }
+    return file_.frames.has_value();
+  }
+
+  std::optional<readcon::ConFrame> placed(std::size_t index) const {
+    try {
+      return file_.frames->at(index);
+    } catch (const std::exception &) {
+      return std::nullopt;
+    }
+  }
+
+  const std::string &filename_;
+  std::optional<std::vector<seams::files::Source>> sources_;
+  const double size_;
+  ConFile file_;
+};
 
 #ifdef SEAMS_HAS_READCON_DB
 // shards.json is the manifest readcon-db's campaign commands write
@@ -1815,31 +2042,51 @@ std::vector<std::string> campaignEnvs(const std::string &corpus) {
 
 } // namespace
 
+bool sinp::loadConFrame(const std::string &filename, int frameNo,
+                        molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
+  yCloud = molSys::clearPointCloud(yCloud);
+  if (frameNo < 1) {
+    return false;
+  }
+  return ConReader(filename).read(frameNo, yCloud);
+}
+
+int sinp::nConFrames(const std::string &filename) {
+  int frames = 0;
+  try {
+    readcon::ConFrameIterator cursor(filename);
+    while (cursor.forward()) {
+      frames += 1;
+    }
+    std::string why = "the file has no frames";
+    bool damaged = frames == 0;
+    if (!readconEnded()) {
+      why = readconReason();
+      // The end of the file cuts off a frame that is still being written, and
+      // blank lines can stand behind the last one. A parse takes both for the
+      // end. When it finds anything else, the frame that failed is damaged.
+      damaged = damaged || cursor.nth(0).has_value() || !readconEnded();
+    }
+    if (damaged) {
+      throw std::runtime_error(why);
+    }
+  } catch (const std::bad_alloc &) {
+    throw;
+  } catch (const std::exception &e) {
+    throw std::runtime_error(unreadFrame(frames + 1, filename, e.what()));
+  }
+  return frames;
+}
+
 molSys::PointCloud<molSys::Point<double>, double>
 sinp::readCon(std::string filename, int targetFrame,
               molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
-  yCloud = molSys::clearPointCloud(yCloud);
-  if (targetFrame < 1) {
-    return yCloud;
-  }
   try {
-    readcon::ConFrameIterator frames(filename);
-    std::optional<readcon::ConFrame> frame =
-        frames.nth(static_cast<std::size_t>(targetFrame - 1));
-    if (!frame) {
-      std::cerr << "Frame " << targetFrame << " not found in " << filename
-                << "\n";
-      return yCloud;
+    if (!loadConFrame(filename, targetFrame, yCloud) && targetFrame > 0) {
+      std::cerr << "Frame " << targetFrame << " not found in " << filename << "\n";
     }
-    if (!cloudFromHandle(frame->get_handle(), targetFrame, yCloud)) {
-      std::cerr << "Cannot extract frame " << targetFrame << " from "
-                << filename << "\n";
-      yCloud = molSys::clearPointCloud(yCloud);
-    }
-  } catch (const std::exception &e) {
-    std::cerr << "Cannot open .con file " << filename << ": " << e.what()
-              << "\n";
-    yCloud = molSys::clearPointCloud(yCloud);
+  } catch (const std::runtime_error &e) {
+    std::cerr << e.what() << "\n";
   }
   return yCloud;
 }
@@ -1849,26 +2096,31 @@ void sinp::forEachConFrame(
     const std::function<void(
         int, molSys::PointCloud<molSys::Point<double>, double> &)> &fn) {
   const int begin = std::max(first, 1);
-  int visited = 0;
-  try {
-    readcon::ConFrameIterator frames(filename);
-    // nth consumes the frames it skips, so nth(0) is the next frame.
-    std::optional<readcon::ConFrame> frame =
-        frames.nth(static_cast<std::size_t>(begin - 1));
-    for (int at = begin; frame && (last <= 0 || at <= last); ++at) {
-      molSys::PointCloud<molSys::Point<double>, double> cloud;
-      if (!cloudFromHandle(frame->get_handle(), at, cloud)) {
-        std::cerr << "Cannot extract frame " << at << " from " << filename << "\n";
-        cloud = molSys::clearPointCloud(cloud);
+  std::optional<readcon::ConFrameIterator> frames;
+  // The try block holds the reader alone, so an exception of fn goes to the
+  // caller and is not taken for an unreadable file.
+  const auto take = [&](int at, molSys::PointCloud<molSys::Point<double>, double> &cloud) {
+    try {
+      // The iterator moves past the frames it skips and the one it gives.
+      const std::size_t skip = at == begin ? static_cast<std::size_t>(begin - 1) : 0;
+      return takeConFrame(frames, filename, skip, at, cloud);
+    } catch (const std::runtime_error &e) {
+      if (at > begin) {
+        throw;
       }
-      visited += 1;
-      fn(at, cloud);
-      frame = frames.nth(0);
+      std::cerr << e.what() << "\n";
+      return false;
     }
-  } catch (const std::exception &e) {
-    std::cerr << "Cannot open .con file " << filename << ": " << e.what() << "\n";
+  };
+  int at = begin;
+  for (; last <= 0 || at <= last; ++at) {
+    molSys::PointCloud<molSys::Point<double>, double> cloud;
+    if (!take(at, cloud)) {
+      break;
+    }
+    fn(at, cloud);
   }
-  if (visited == 0) {
+  if (at == begin) {
     molSys::PointCloud<molSys::Point<double>, double> empty;
     fn(begin, empty);
   }

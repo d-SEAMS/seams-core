@@ -72,7 +72,7 @@ bool discardExtraTetragonBlocks(
 
 //! Find out which rings are prisms, looping through all ring sizes upto the
 //! maxDepth The input ringsAllSizes array has rings of every size.
-[[nodiscard]] int prismAnalysis(std::string path, const std::vector<std::vector<int>> &rings,
+int prismAnalysis(std::string path, const std::vector<std::vector<int>> &rings,
                   const std::vector<std::vector<int>> &nList,
                   molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                   int maxDepth, int &atomID, int firstFrame, int currentFrame,
@@ -80,14 +80,14 @@ bool discardExtraTetragonBlocks(
 
 //! Assign an atomType (equal to the number of nodes in the ring)
 //! given a vector with a list of indices of rings comprising the prisms
-[[nodiscard]] int assignPrismType(const std::vector<std::vector<int>> &rings,
+int assignPrismType(const std::vector<std::vector<int>> &rings,
                     const std::vector<int> &listPrism, int ringSize,
                     const std::vector<ring::strucType> &ringType,
                     std::vector<int> &atomTypes,
                     std::vector<ring::strucType> &atomState);
 
 //! Get the atom type values for deformed prisms
-[[nodiscard]] int deformedPrismTypes(const std::vector<ring::strucType> &atomState,
+int deformedPrismTypes(const std::vector<ring::strucType> &atomState,
                        std::vector<int> &atomTypes, int maxDepth);
 
 //! Shift the entire ice nanotube and remove axial translations

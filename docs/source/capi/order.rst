@@ -4,7 +4,7 @@ Order parameters
 
 CHILL, CHILL+, and Steinhardt parameters.
 
-The stable C interface provides 134 exported functions through ``include/seams.h``.
+The stable C interface provides 136 exported functions through ``include/seams.h``.
 
 .. literalinclude:: ../../../docs/examples/capi_order.c
    :language: c
@@ -131,7 +131,7 @@ Local Steinhardt q_l, and the Lechner-Dellago average on request.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_ARG, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
-order_l is 3, 4, 6, 8, or 12. Either array may be NULL. A non-NULL array has one double per atom and its length must be at least the frame count. The average is the neighbour mean of q_lm. The cutoff graph reads the cutoff shell. The mutual graph reads the four nearest neighbours inside cutoff + 1.5.
+order_l is 3, 4, 6, 8, or 12. Either array may be NULL. A non-NULL array has one double per atom and its length must be at least the frame count. The average is the neighbour mean of q_lm. The cutoff graph reads the cutoff shell. The mutual graph keeps reciprocal nominations among the four nearest neighbours.
 
 @par Handle access Non-const only because the call clears the handle's error slot on entry; it reads the frame and nothing else on the handle. The q_lm work arrays belong to the calling thread, so calls on different handles may run at the same time. @par Ownership The caller owns both arrays. @par Thread safety Exclusive use of sys. Any q call on another handle may run beside it. @par Example @code seams_ql(sys, 3.5, 0, 6, SEAMS_GRAPH_CUTOFF, q6, n, q6bar, n); @endcode
 

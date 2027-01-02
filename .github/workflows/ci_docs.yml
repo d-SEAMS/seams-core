@@ -4,7 +4,6 @@ on:
     branches: [main, develop, "release/*"]
     tags: ["v*"]
   pull_request:
-    branches: [main, develop, "release/*"]
 
 # Publish gh-pages only from d-SEAMS/seams-core main. Netlify
 # (dseamsdocs) is Git-linked to that branch and serves
@@ -127,6 +126,8 @@ jobs:
                   if not dst.exists():
                       dst.symlink_to(src)
           PY
+      # The part after # on the SciMap front page names a view of the map, not
+      # an anchor. Lychee checks the page that opens it.
       - name: Lychee
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
@@ -140,6 +141,7 @@ jobs:
             --remap "^https://doi[.]org/10[.] https://doi.org/api/handles/10."
             --remap "https://docs.dseams.info file://${{ runner.temp }}/docs-routes"
             --remap "https://github.com/d-SEAMS/seams-core/blob/main file://${{ github.workspace }}"
+            --remap "^https://scimap[.]rgoswami[.]me/#.* https://scimap.rgoswami.me/"
             --max-retries 5
             --retry-wait-time 10
             --timeout 30
@@ -245,6 +247,8 @@ jobs:
 
       # lychee reads the exported sources and the top-level Markdown, with
       # the same DOI registration checks and retries as the published site.
+      # The page of a Zenodo community answers 403 or 500 to a link checker.
+      # The API answers for the same community.
       - name: Link check
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
@@ -257,6 +261,7 @@ jobs:
             --max-concurrency 4
             --accept 200,202,206,429
             --remap "^https://doi[.]org/10[.] https://doi.org/api/handles/10."
+            --remap "^https://zenodo[.]org/communities/d-seams/ https://zenodo.org/api/communities/d-seams"
             --remap "https://github.com/d-SEAMS/seams-core/blob/main file://${{ github.workspace }}"
             --extensions rst,md,org,txt
             --exclude-path docs/source/api

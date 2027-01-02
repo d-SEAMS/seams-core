@@ -12,6 +12,7 @@
 // Standard
 #include <cmath>
 #include <iostream>
+#include <limits>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -32,6 +33,60 @@ TEST_CASE("Scale and RMSD remain representable when squared lengths do not", "[a
     REQUIRE(residuals.size() == 2);
     REQUIRE(residuals[0] == a);
     REQUIRE(residuals[1] == a);
+  }
+}
+
+TEST_CASE("The similarity fit keeps a translated tetrahedron at extreme scales", "[absor]") {
+  Eigen::MatrixXd p(5, 3);
+  p << 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, -2, 1, 2;
+  Eigen::MatrixXd q(p.rows(), 3);
+  q.col(0) = p.col(2);
+  q.col(1) = p.col(0);
+  q.col(2) = p.col(1);
+  q.rowwise() += Eigen::RowVector3d(0x1p42, -0x1p41, 0x1p40);
+  for (const double unit : {1.0, 0x1p600, 0x1p-600}) {
+    CAPTURE(unit);
+    std::vector<double> quat, errors;
+    double rmsd = -1.0, scale = -1.0;
+    REQUIRE(absor::hornAbsOrientation((2 * unit) * p, unit * q, quat, rmsd, errors, scale) == 0);
+    REQUIRE_THAT(scale, Catch::Matchers::WithinAbs(2.0, 2e-15));
+    REQUIRE(rmsd >= 0.0);
+    REQUIRE(rmsd / unit < 8e-15);
+    REQUIRE(errors.size() == 5);
+    for (const double error : errors) {
+      REQUIRE(error / unit < 2e-14);
+    }
+  }
+}
+
+TEST_CASE("The similarity rotation maps the mobile frame to the reference", "[absor]") {
+  for (int count : {32, 33, 101}) {
+    CAPTURE(count);
+    Eigen::MatrixXd fixed(count, 3), mobile(count, 3);
+    for (int i = 0; i < count; ++i) {
+      fixed.row(i) << i % 7, (i * i) % 11, (3 * i) % 13;
+    }
+    mobile.col(0) = fixed.col(1);
+    mobile.col(1) = -fixed.col(0);
+    mobile.col(2) = fixed.col(2);
+    mobile.rowwise() += Eigen::RowVector3d(0x1p42, -0x1p41, 0x1p40);
+    std::vector<double> quat, errors;
+    double rmsd, scale;
+    REQUIRE(absor::hornAbsOrientation(fixed, mobile, quat, rmsd, errors, scale) == 0);
+    const auto turn = absor::quat2RotMatrix(Eigen::Map<const Eigen::Vector4d>(quat.data()));
+    REQUIRE_THAT(turn(0, 1), Catch::Matchers::WithinAbs(-1.0, 2e-15));
+    REQUIRE_THAT(turn(1, 0), Catch::Matchers::WithinAbs(1.0, 2e-15));
+    REQUIRE_THAT(scale, Catch::Matchers::WithinAbs(1.0, 2e-15));
+    REQUIRE(rmsd >= 0.0);
+    REQUIRE(rmsd < 2e-14);
+    REQUIRE(errors.size() == static_cast<std::size_t>(count));
+
+    mobile(count / 2, 1) = std::numeric_limits<double>::quiet_NaN();
+    REQUIRE(absor::hornAbsOrientation(fixed, mobile, quat, rmsd, errors, scale) != 0);
+    REQUIRE(rmsd < 0.0);
+    REQUIRE(scale == 1.0);
+    REQUIRE(quat[0] == 1.0);
+    REQUIRE(errors.front() < 0.0);
   }
 }
 
@@ -271,9 +326,9 @@ SCENARIO("Test the shape-matching of a perfect HC rotated by 30 degrees",
     // Get the re-ordered matched basal rings, ordered with respect to each
     // other
 
-    pntToPnt::relOrderHC(targetCloud, rings[static_cast<std::size_t>(iring)],
-                         rings[static_cast<std::size_t>(jring)], nList,
-                         matchedBasal1, matchedBasal2);
+    REQUIRE(pntToPnt::relOrderHC(targetCloud, rings[static_cast<std::size_t>(iring)],
+                                 rings[static_cast<std::size_t>(jring)], nList,
+                                 matchedBasal1, matchedBasal2) == 0);
     //
     // --------------------------
     // Now get the absolute orientation of the left (candidate/target) system
@@ -300,8 +355,8 @@ SCENARIO("Test the shape-matching of a perfect HC rotated by 30 degrees",
       targetPointSet = pntToPnt::changeHexCageOrder(targetCloud, matchedBasal1,
                                                     matchedBasal2, i);
       // Shape-matching
-      absor::hornAbsOrientation(refPnts, targetPointSet, currentQuat,
-                                currentRmsd, currentRmsdList, currentScale);
+      REQUIRE(absor::hornAbsOrientation(refPnts, targetPointSet, currentQuat, currentRmsd,
+                                        currentRmsdList, currentScale) == 0);
       if (i == 0) {
         quaternionRot = currentQuat;
         rmsd1 = currentRmsd;
@@ -324,8 +379,8 @@ SCENARIO("Test the shape-matching of a perfect HC rotated by 30 degrees",
     double selfScale;  // Scale for the reference set and itself
 
     // Shape-matching
-    absor::hornAbsOrientation(refPnts, refPnts, selfQuatRot, rmsd2,
-                              rmsdList2, selfScale);
+    REQUIRE(absor::hornAbsOrientation(refPnts, refPnts, selfQuatRot, rmsd2, rmsdList2,
+                                      selfScale) == 0);
 
     //
     double angDist = gen::angDistDegQuaternions(selfQuatRot, quaternionRot);
@@ -507,8 +562,8 @@ SCENARIO("Test the shape-matching of a perfect DDC rotated by 30 degrees",
       //
       targetPointSet = pntToPnt::changeDiaCageOrder(targetCloud, ddcOrder, i);
       // Shape-matching
-      absor::hornAbsOrientation(refPnts, targetPointSet, currentQuat,
-                                currentRmsd, currentRmsdList, currentScale);
+      REQUIRE(absor::hornAbsOrientation(refPnts, targetPointSet, currentQuat, currentRmsd,
+                                        currentRmsdList, currentScale) == 0);
       if (i == 0) {
         quaternionRot = currentQuat;
         rmsd1 = currentRmsd;
@@ -531,8 +586,8 @@ SCENARIO("Test the shape-matching of a perfect DDC rotated by 30 degrees",
     double selfScale;  // Scale for the reference set and itself
 
     // Shape-matching
-    absor::hornAbsOrientation(refPnts, refPnts, selfQuatRot, rmsd2,
-                              rmsdList2, selfScale);
+    REQUIRE(absor::hornAbsOrientation(refPnts, refPnts, selfQuatRot, rmsd2, rmsdList2,
+                                      selfScale) == 0);
 
     //
     double angDist = gen::angDistDegQuaternions(selfQuatRot, quaternionRot);

@@ -37,6 +37,6 @@ nucleation full frame 148 q6bar 0.287256
 nucleation full lines 148
 #+end_src
 
-Frame 1 of that file is the shipped
+Frame 1 of that file is the bundled
 ~input/traj/nucleation_f1.lammpstrj~. The mean \(\bar q_6\) on frame
 1 is 0.26063. Frame 148 is 0.287256.

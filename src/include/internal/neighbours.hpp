@@ -30,6 +30,7 @@
 #ifdef SEAMS_HAS_MINIMAGE
 #include <minimage.h>
 #endif
+#include <rgsafemath.hpp>
 
 /** @file neighbours.hpp
  *  @brief Header file for neighbour list generation.
@@ -100,6 +101,21 @@ inline void dumpBoundsToH(const std::vector<double> &box,
   origin[2] = zlo_b;
 }
 
+/// H and origin of a frame. The numbers are those of gen::makeFracBox: the
+/// edges a tilted cell was given by, or the ones its bounds define.
+inline void dumpBoundsToH(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+    double H[3][3], double origin[3]) {
+  dumpBoundsToH(yCloud.box, yCloud.boxLow, H, origin);
+  if (yCloud.box.size() >= 6) {
+    const gen::FracBox cell = gen::makeFracBox(yCloud);
+    H[0][0] = cell.lx;
+    H[1][1] = cell.ly;
+    origin[0] = cell.ox;
+    origin[1] = cell.oy;
+  }
+}
+
 /// Recovered restricted-triclinic lengths lx, ly, lz (H diagonal).
 inline void dumpCellLengths(const std::vector<double> &box,
                             const std::vector<double> &boxLow,
@@ -112,11 +128,19 @@ inline void dumpCellLengths(const std::vector<double> &box,
   lengths[2] = H[2][2];
 }
 
-/// Longest recovered length: 0 = x, 1 = y, 2 = z.
-inline int dumpAxialDim(const std::vector<double> &box,
-                        const std::vector<double> &boxLow) {
-  double lengths[3];
-  dumpCellLengths(box, boxLow, lengths);
+inline void dumpCellLengths(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+    double lengths[3]) {
+  double H[3][3];
+  double origin[3];
+  dumpBoundsToH(yCloud, H, origin);
+  lengths[0] = H[0][0];
+  lengths[1] = H[1][1];
+  lengths[2] = H[2][2];
+}
+
+/// Index of the longest of three lengths, the first one of a tie.
+inline int longestAxis(const double lengths[3]) {
   int axial = 0;
   if (lengths[1] > lengths[axial]) {
     axial = 1;
@@ -127,9 +151,19 @@ inline int dumpAxialDim(const std::vector<double> &box,
   return axial;
 }
 
+/// Longest recovered length: 0 = x, 1 = y, 2 = z.
+inline int dumpAxialDim(const std::vector<double> &box,
+                        const std::vector<double> &boxLow) {
+  double lengths[3];
+  dumpCellLengths(box, boxLow, lengths);
+  return longestAxis(lengths);
+}
+
 inline int dumpAxialDim(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
-  return dumpAxialDim(yCloud.box, yCloud.boxLow);
+  double lengths[3];
+  dumpCellLengths(yCloud, lengths);
+  return longestAxis(lengths);
 }
 
 /// Cartesian to fractional coordinates via dump H.
@@ -141,33 +175,37 @@ inline void dumpToFrac(const double H[3][3], const double origin[3], double x,
   const double xy = H[1][0];
   const double xz = H[2][0];
   const double yz = H[2][1];
-  s[2] = (z - origin[2]) / lz;
-  s[1] = (y - origin[1] - yz * s[2]) / ly;
-  s[0] = (x - origin[0] - xy * s[1] - xz * s[2]) / lx;
+  s[0] = x - origin[0];
+  s[1] = y - origin[1];
+  s[2] = z - origin[2];
+  rgsafemath::geometry::LowerCell{lx, ly, lz, xy, xz, yz}.to_fractions(s);
 }
 
 /// Fractional to cartesian coordinates via dump H.
 inline void dumpFromFrac(const double H[3][3], const double origin[3],
                          const double s[3], double r[3]) {
-  r[0] = origin[0] + H[0][0] * s[0] + H[1][0] * s[1] + H[2][0] * s[2];
-  r[1] = origin[1] + H[1][1] * s[1] + H[2][1] * s[2];
-  r[2] = origin[2] + H[2][2] * s[2];
+  const auto at =
+      rgsafemath::geometry::LowerCell{H[0][0], H[1][1], H[2][2], H[1][0], H[2][0], H[2][1]}
+          .cartesian(s[0], s[1], s[2]);
+  r[0] = origin[0] + at.x;
+  r[1] = origin[1] + at.y;
+  r[2] = origin[2] + at.z;
 }
 
 /// Triclinic dump-cell volume, the absolute value of det(H), from dumpBoundsToH.
 /// Bound spans Lx*Ly*Lz are not the cell volume when tilt is present.
 inline double dumpVolume(const std::vector<double> &box,
                          const std::vector<double> &boxLow) {
-  double H[3][3];
-  double origin[3];
-  dumpBoundsToH(box, boxLow, H, origin);
-  const double vol = H[0][0] * H[1][1] * H[2][2];
-  return vol < 0.0 ? -vol : vol;
+  double lengths[3];
+  dumpCellLengths(box, boxLow, lengths);
+  return std::fabs(lengths[0] * lengths[1] * lengths[2]);
 }
 
 inline double dumpVolume(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
-  return dumpVolume(yCloud.box, yCloud.boxLow);
+  double lengths[3];
+  dumpCellLengths(yCloud, lengths);
+  return std::fabs(lengths[0] * lengths[1] * lengths[2]);
 }
 
 /// LAMMPS edge origin and edge lengths, plus tilt, as a dump box.
@@ -200,34 +238,45 @@ inline bool setBoxFromLammpsEdges(std::vector<double> &box,
   return true;
 }
 
-/// Crystallographic lengths and angles in degrees, stored as a dump box.
+/// The same for a frame. It also keeps the edges and the origin of a tilted
+/// cell as given, because no bound span gives an edge back exactly in general.
+inline bool setBoxFromLammpsEdges(
+    molSys::PointCloud<molSys::Point<double>, double> &yCloud, double xlo,
+    double ylo, double zlo, double lx, double ly, double lz, double xy,
+    double xz, double yz) {
+  const bool cell = setBoxFromLammpsEdges(yCloud.box, yCloud.boxLow, xlo, ylo,
+                                          zlo, lx, ly, lz, xy, xz, yz);
+  if (cell && yCloud.box.size() == 6) {
+    yCloud.boxEdges = {lx, ly, xlo, ylo};
+  } else {
+    yCloud.boxEdges.clear();
+  }
+  return cell;
+}
+
+/// Edges and tilts, lx ly lz xy xz yz, of a cell given by crystallographic
+/// lengths and angles in degrees.
 ///
 /// `alpha` is between b and c, `beta` between a and c, `gamma` between
 /// a and b. The basis is the reduced triclinic frame: a along x, b in
 /// the xy plane. Returns false when the cell is not a positive volume.
-inline bool setBoxFromLengthsAngles(std::vector<double> &box,
-                                   std::vector<double> &boxLow, double a,
-                                   double b, double c, double alphaDeg,
-                                   double betaDeg, double gammaDeg) {
-  constexpr double kDeg = 3.14159265358979323846 / 180.0;
-  const double alpha = alphaDeg * kDeg;
-  const double beta = betaDeg * kDeg;
-  const double gamma = gammaDeg * kDeg;
-  const double cosA = std::cos(alpha);
-  const double cosB = std::cos(beta);
-  const double cosG = std::cos(gamma);
-  const double sinG = std::sin(gamma);
+inline bool edgesFromLengthsAngles(double a, double b, double c,
+                                   double alphaDeg, double betaDeg,
+                                   double gammaDeg,
+                                   std::array<double, 6> &edges) {
+  const double cosA = rgsafemath::cospi_certified(alphaDeg / 180.0);
+  const double cosB = rgsafemath::cospi_certified(betaDeg / 180.0);
+  const double cosG = rgsafemath::cospi_certified(gammaDeg / 180.0);
+  const double sinG = rgsafemath::sinpi_certified(gammaDeg / 180.0);
   if (!(a > 0.0 && b > 0.0 && c > 0.0) || std::abs(sinG) < 1e-18) {
-    box.clear();
-    boxLow.clear();
     return false;
   }
   double xy = b * cosG;
   const double ly = b * sinG;
   double xz = c * cosB;
   double yz = c * (cosA - cosB * cosG) / sinG;
-  // cos(90 deg) is a few ulps, not zero. A right angle must stay
-  // orthorhombic, or the pair loop takes the triclinic path.
+  // An angle read from text can miss 90 by its last digits. A right angle
+  // must stay orthorhombic, or the pair loop takes the triclinic path.
   const double tol = 1e-10 * std::max(a, std::max(b, c));
   if (std::abs(xy) < tol) {
     xy = 0.0;
@@ -240,30 +289,38 @@ inline bool setBoxFromLengthsAngles(std::vector<double> &box,
   }
   const double lz2 = c * c - xz * xz - yz * yz;
   if (!(ly > 0.0) || !(lz2 > 0.0)) {
-    box.clear();
-    boxLow.clear();
     return false;
   }
-  return setBoxFromLammpsEdges(box, boxLow, 0.0, 0.0, 0.0, a, ly, std::sqrt(lz2),
-                              xy, xz, yz);
+  edges = {a, ly, rgsafemath::sqrt_inline(lz2), xy, xz, yz};
+  return true;
 }
 
-/// Map a LAMMPS dump box onto lc_cell.
-inline lc_cell lammpsBoxToLcCell(const std::vector<double> &box,
-                                 const std::vector<double> &boxLow) {
+/// Crystallographic lengths and angles in degrees, stored as a dump box.
+/// See edgesFromLengthsAngles. The box is empty when that returns false.
+inline bool setBoxFromLengthsAngles(std::vector<double> &box,
+                                   std::vector<double> &boxLow, double a,
+                                   double b, double c, double alphaDeg,
+                                   double betaDeg, double gammaDeg) {
+  std::array<double, 6> h{};
+  edgesFromLengthsAngles(a, b, c, alphaDeg, betaDeg, gammaDeg, h);
+  return setBoxFromLammpsEdges(box, boxLow, 0.0, 0.0, 0.0, h[0], h[1], h[2],
+                               h[3], h[4], h[5]);
+}
+
+inline bool setBoxFromLengthsAngles(
+    molSys::PointCloud<molSys::Point<double>, double> &yCloud, double a,
+    double b, double c, double alphaDeg, double betaDeg, double gammaDeg) {
+  std::array<double, 6> h{};
+  edgesFromLengthsAngles(a, b, c, alphaDeg, betaDeg, gammaDeg, h);
+  return setBoxFromLammpsEdges(yCloud, 0.0, 0.0, 0.0, h[0], h[1], h[2], h[3],
+                               h[4], h[5]);
+}
+
+/// The cell with the rows a, b and c of H as an lc_cell.
+inline lc_cell lcCellFromH(const double H[3][3], const double o[3]) {
 #ifdef SEAMS_HAS_MINIMAGE
-  const double xspan = box.size() > 0 ? box[0] : 0.0;
-  const double yspan = box.size() > 1 ? box[1] : 0.0;
-  const double zspan = box.size() > 2 ? box[2] : 0.0;
-  const double xy = box.size() >= 6 ? box[3] : 0.0;
-  const double xz = box.size() >= 6 ? box[4] : 0.0;
-  const double yz = box.size() >= 6 ? box[5] : 0.0;
-  const double xlo_b = boxLow.size() > 0 ? boxLow[0] : 0.0;
-  const double ylo_b = boxLow.size() > 1 ? boxLow[1] : 0.0;
-  const double zlo_b = boxLow.size() > 2 ? boxLow[2] : 0.0;
   mi_cell raw{};
-  if (mi_cell_from_lammps_bounds(xspan, yspan, zspan, xy, xz, yz, xlo_b, ylo_b,
-                                 zlo_b, &raw) == 0) {
+  if (minimage_cell_from_vectors(H[0], H[1], H[2], o, &raw) == 0) {
     lc_cell c = lc_cell_ortho(raw.ax, raw.by, raw.cz);
     c.ax = raw.ax;
     c.ay = raw.ay;
@@ -280,8 +337,6 @@ inline lc_cell lammpsBoxToLcCell(const std::vector<double> &box,
     return c;
   }
 #endif
-  double H[3][3], o[3];
-  dumpBoundsToH(box, boxLow, H, o);
   lc_cell c = lc_cell_ortho(H[0][0], H[1][1], H[2][2]);
   c.ax = H[0][0];
   c.ay = H[0][1];
@@ -298,9 +353,32 @@ inline lc_cell lammpsBoxToLcCell(const std::vector<double> &box,
   return c;
 }
 
+/// Map a LAMMPS dump box onto lc_cell.
+inline lc_cell lammpsBoxToLcCell(const std::vector<double> &box,
+                                 const std::vector<double> &boxLow) {
+  double H[3][3];
+  double origin[3];
+  dumpBoundsToH(box, boxLow, H, origin);
+  return lcCellFromH(H, origin);
+}
+
+/// The cell of a frame as an lc_cell.
+inline lc_cell lammpsBoxToLcCell(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
+  double H[3][3];
+  double origin[3];
+  dumpBoundsToH(yCloud, H, origin);
+  return lcCellFromH(H, origin);
+}
+
 inline linkcell::Cell lammpsBoxToLinkcell(const std::vector<double> &box,
                                           const std::vector<double> &boxLow) {
   return linkcell::Cell(lammpsBoxToLcCell(box, boxLow));
+}
+
+inline linkcell::Cell lammpsBoxToLinkcell(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
+  return linkcell::Cell(lammpsBoxToLcCell(yCloud));
 }
 
 /// Cell and optional per-frame ortho lengths for analyzeResident.
@@ -348,7 +426,13 @@ void linkcellCutoffCsr(const molSys::PointCloud<molSys::Point<double>, double> &
                        double rcutoff, bool half, const std::array<bool, 3> &periodic,
                        const std::vector<int> &mask, int threads, linkcell::PairCsr &out);
 
-//! All these functions use atom IDs and not indices
+//! All these functions use atom IDs and not indices. An ID belongs to the atom
+//! that `idIndexMap` gives it to, which is the last one a reader found with it.
+//! Another atom with the same ID has an empty row and is in no other row.
+//!
+//! The rows are those of linkcellCutoffCsr. In a cell that it refuses, with an
+//! edge too long for its mesh or too short for its images, they are those of
+//! orthoFullCsr. A cutoff past half the diagonal of the edges takes every pair.
 
 //! Full neighbour list for pairs of type I and type J, from linkcell's
 //! cutoff rows. The neighbour list does not differentiate between the
@@ -362,6 +446,13 @@ std::vector<std::vector<int>> neighList(
 std::vector<std::vector<int>> neighListPair(
     double rcutoff, const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     int typeI, int typeJ);
+
+//! Every pair of an atom of type I and one of type J strictly within the cutoff,
+//! once, by cloud index. The pairs are those of neighListPair, and the lower
+//! index of a pair owns it. A row can also hold pairs of two atoms of one of the
+//! types when the types differ. Without a periodic box there are no rows.
+void halfPairs(double rcutoff, const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+               int typeI, int typeJ, linkcell::PairCsr &out);
 
 //! Cutoff rows by atom ID, self first, for every atom or only the atoms
 //! marked in @a source; an unmarked atom's row is its own ID. Partners
@@ -472,9 +563,10 @@ class CutoffSkin {
 public:
   CutoffSkin(double cutoff, double skin);
   /// False when the cutoff is not positive, and when orthoFullCsr cannot
-  /// build the list out to `cutoff + skin`. That list can have too many pairs
-  /// when the one out to `cutoff` has not. The list is empty after that and
-  /// after an exception.
+  /// build the list at `cutoff`. The list is empty after that and after an
+  /// exception. When only the list out to `cutoff + skin` has too many pairs,
+  /// the one at `cutoff` is built directly, in every frame until the wider one
+  /// fits.
   bool update(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
               const std::vector<int> *subset = nullptr, bool half = false);
   [[nodiscard]] bool lastReused() const { return reused_; }
@@ -492,8 +584,7 @@ private:
   std::vector<double> x0_;
   std::vector<double> y0_;
   std::vector<double> z0_;
-  std::vector<double> box0_;
-  std::vector<double> boxLow0_;
+  gen::FracBox cell0_;
   std::vector<int> wideOff_;
   std::vector<int> wideCols_;
   std::vector<int> offsets_;
@@ -559,7 +650,8 @@ std::vector<std::vector<int>> getNewNeighbourListByIndex(
  *  available atoms.
  *  On an undistorted tetrahedral lattice with k = 4 this graph equals
  *  the first-shell cutoff graph. Rows are by atom ID with the leading
- *  self entry, like neighListO.
+ *  self entry, like neighListO. An atom that shares its ID is taken out
+ *  after the search, so a row it was nominated for is shorter.
  */
 std::vector<std::vector<int>> kNearestNeighbourList(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int k,
@@ -629,7 +721,7 @@ std::vector<std::pair<int, int>> mutualNearestUnlike(
     int typeJ);
 
 //! Erases memory for a vector of vectors for the neighbour list
-[[nodiscard]] int clearNeighbourList(std::vector<std::vector<int>> &nList);
+int clearNeighbourList(std::vector<std::vector<int>> &nList);
 
 /** Bond graph for TUM. Chosen at runtime so the three published
  *  assignments can be compared on the same frames.
@@ -654,10 +746,11 @@ const char *bondGraphName(BondGraph graph);
  *  the k nearest candidates of each atom, however far within cutoff+skin.
  *  The list is then rebuilt as well when an atom that is not a candidate
  *  could be nearer than one of the k, so every update gives the graph of a
- *  new list. An atom of any type without a finite coordinate makes every
- *  update throw, as it does for a new list, and so does a cutoff graph whose
- *  cutoff is not positive. bonds() is empty after an exception. A negative
- *  skin counts as none.
+ *  new list. The stored coordinates rank the k nearest where rounding would,
+ *  as for an atom far outside the cell. An atom of any type without a finite
+ *  coordinate makes every update throw, as it does for a new list, and so does
+ *  a cutoff graph whose cutoff is not positive. bonds() is empty after an
+ *  exception. A negative skin counts as none.
  */
 class SkinNeighborList {
 public:
@@ -692,8 +785,7 @@ private:
   std::vector<double> x0_;
   std::vector<double> y0_;
   std::vector<double> z0_;
-  std::vector<double> box0_;
-  std::vector<double> boxLow0_;
+  gen::FracBox cell0_;
   std::vector<char> kept0_;  // which atoms had the type at the last rebuild
   std::vector<std::pair<int, int>> candidates_;
   std::vector<std::pair<int, int>> bonded_;

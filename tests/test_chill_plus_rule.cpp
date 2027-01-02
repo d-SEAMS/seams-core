@@ -8,12 +8,15 @@
 // the Open Source Initiative.
 //-----------------------------------------------------------------------------------
 
+#include "fresh_temp.hpp"
+
 #include <bop.hpp>
 #include <chill_offload.hpp>
 #include <chill_plus_scheme.hpp>
 #include <ozaki.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <order_rows.hpp>
 #include <seams_c_api.h>
 #include <seams_input.hpp>
 
@@ -226,8 +229,7 @@ TEST_CASE("CHILL+ rule text accepts the two names and rejects the rest",
 }
 
 TEST_CASE("a CHILL+ rule file is read, and an empty file fails", "[chill][rule]") {
-  const auto dir = std::filesystem::temp_directory_path() / "dseams-chill-rule";
-  std::filesystem::create_directories(dir);
+  const auto dir = dseams_test::freshDir();
   const auto path = dir / "rule-ovito.yaml";
   {
     std::ofstream out(path);
@@ -243,7 +245,6 @@ TEST_CASE("a CHILL+ rule file is read, and an empty file fails", "[chill][rule]"
   REQUIRE_THROWS_AS(chill::chillPlusRuleFromFile("chill-def/no-such-rule"),
                     std::invalid_argument);
   REQUIRE(chill::chillPlusRuleFromFile("") == chill::ChillPlusRule::Published);
-  std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("the shell gate sends a five-neighbour oxygen to water", "[chill][rule]") {
@@ -293,6 +294,250 @@ TEST_CASE("q3 over the shell and the neighbour test are what ovito-chill+ change
           static_cast<int>(molSys::atom_state_type::water));
   REQUIRE(labelAt(ovito, face.focus) ==
           static_cast<int>(molSys::atom_state_type::interfacial));
+}
+
+TEST_CASE("the joint CHILL+ comparison agrees with each rule on every site", "[chill][rule]") {
+  using namespace seams::product;
+  struct Restore {
+    Mode product = mode();
+    Reduction sum = reduction();
+    ~Restore() {
+      setMode(product);
+      setReduction(sum);
+    }
+  } restore;
+  const auto check = [](Cloud sample, double cutoff) {
+    const auto rows = nneigh::neighListO(cutoff, sample, 1);
+    const auto labels = chill::compareChillPlus(sample, rows);
+    REQUIRE(labels.size() == sample.pts.size());
+    auto compare = [&](int keep, bool closed, bool test, auto field) {
+      chill::getCorrelPlus(sample, rows, false, keep, closed);
+      chill::getIceTypePlusNoPrint(sample, rows, false, test);
+      for (std::size_t i = 0; i < labels.size(); ++i) {
+        CAPTURE(i, keep, closed, test, labels[i].shell);
+        REQUIRE(labels[i].*field == sample.pts[i].iceType);
+      }
+    };
+    compare(4, true, true, &chill::RuleLabels::published);
+    compare(4, true, false, &chill::RuleLabels::noTest);
+    compare(0, true, false, &chill::RuleLabels::shellClosed);
+    compare(0, false, false, &chill::RuleLabels::ovito);
+    for (int i = 0; i < sample.nop; ++i) {
+      REQUIRE(labels[static_cast<std::size_t>(i)].shell == chill::cutoffShellCount(sample, rows, i));
+    }
+  };
+  for (const auto product : {Mode::Fp64, Mode::Dot2, Mode::Repro, Mode::OzakiI, Mode::OzakiII}) {
+    setMode(product);
+    setReduction(product == Mode::Fp64 ? Reduction::Left : Reduction::Neumaier);
+    CAPTURE(modeName(product));
+    for (const auto *path : {"chill-def/counterexample-q3.txt", "chill-def/counterexample-interface.txt",
+                             "chill-def/liquid-four-nearest.txt"}) {
+      CAPTURE(path);
+      check(readXyz(path).cloud, 3.5);
+    }
+    check(diamond(1), 3.5);
+  }
+  setMode(Mode::Dot2);
+  setReduction(Reduction::Repro);
+  Cloud slab;
+  check(sinp::readLammpsTrjO("traj/interface_f0.lammpstrj", 1, slab, 1), 3.5);
+  auto dense = diamond(2);
+  dense.idIndexMap.clear();
+  for (int i = 0; i < dense.nop; ++i) {
+    auto &point = dense.pts[static_cast<std::size_t>(i)];
+    point.atomID = 10000 + 5 * i;
+    dense.idIndexMap[point.atomID] = i;
+  }
+  check(dense, 8.0);
+}
+
+TEST_CASE("joint CSR labels retain each rule and the published bond values", "[chill][rule]") {
+  using namespace seams::product;
+  const auto savedMode = mode();
+  const auto savedSum = reduction();
+  const auto check = [&](Cloud sample, double cutoff, Mode product, Reduction sum) {
+    std::vector<int> offsets, cols;
+    REQUIRE(nneigh::orthoFullCsr(sample, nullptr, cutoff, offsets, cols, false));
+    auto published = sample;
+    auto open = sample;
+    auto kept = sample;
+    sample.pts[0].c_ij = {{molSys::bond_type::out_of_range, 17.0}};
+    setMode(product);
+    setReduction(sum);
+    chill::chillPlusFromCsr(published, offsets, cols);
+    chill::chillPlusOvitoFromCsr(open, offsets, cols);
+    const auto labels = chill::bothChillPlusCsr(sample, offsets, cols, false);
+    const auto other = chill::bothChillPlusCsr(kept, offsets, cols, true);
+    setMode(savedMode);
+    setReduction(savedSum);
+    CAPTURE(modeName(product), reductionName(sum), cutoff, sample.nop);
+    REQUIRE(labels == other);
+    REQUIRE(labels.size() == sample.pts.size());
+    REQUIRE(sample.pts[0].c_ij.size() == 1);
+    REQUIRE(sample.pts[0].c_ij[0].c_value == 17.0);
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+      CAPTURE(i);
+      REQUIRE(labels[i] == open.pts[i].iceType);
+      REQUIRE(sample.pts[i].iceType == published.pts[i].iceType);
+      REQUIRE(kept.pts[i].iceType == published.pts[i].iceType);
+      const auto &bonds = kept.pts[i].c_ij;
+      const auto &expected = published.pts[i].c_ij;
+      REQUIRE(bonds.size() == expected.size());
+      for (std::size_t j = 0; j < bonds.size(); ++j) {
+        REQUIRE(bonds[j].classifier == expected[j].classifier);
+        REQUIRE(bonds[j].c_value == expected[j].c_value);
+      }
+    }
+  };
+  Cloud slab;
+  slab = sinp::readLammpsTrjO("traj/interface_f0.lammpstrj", 1, slab, 1);
+  for (auto product : {Mode::Fp64, Mode::Dot2, Mode::Repro, Mode::OzakiI, Mode::OzakiII}) {
+    check(readXyz("chill-def/liquid-four-nearest.txt").cloud, 3.5, product, Reduction::Pairwise);
+  }
+  check(slab, 3.5, Mode::Fp64, Reduction::Left);
+  check(slab, 3.5, Mode::Dot2, Reduction::Neumaier);
+  check(diamond(2), 8.0, Mode::Repro, Reduction::Repro);
+  auto coincident = diamond(2);
+  for (auto axis : {&molSys::Point<double>::x, &molSys::Point<double>::y, &molSys::Point<double>::z}) {
+    coincident.pts[1].*axis = coincident.pts[0].*axis;
+  }
+  check(coincident, 3.5, Mode::Fp64, Reduction::Left);
+}
+
+TEST_CASE("CHILL and the whole-shell rule label a list like the bonds by ID", "[chill][rule]") {
+  using namespace seams::product;
+  struct Restore {
+    Mode product = mode();
+    Reduction sum = reduction();
+    ~Restore() {
+      setMode(product);
+      setReduction(sum);
+    }
+  } restore;
+  const auto check = [](const Cloud &sample, double cutoff) {
+    std::vector<int> offsets, cols;
+    REQUIRE(nneigh::orthoFullCsr(sample, nullptr, cutoff, offsets, cols, false));
+    auto byId = sample;
+    const auto rows = nneigh::neighListO(cutoff, byId, 1);
+    const auto compare = [&](auto list, auto ids) {
+      auto listed = sample;
+      const int cubic = list(listed);
+      ids(byId);
+      int found = 0;
+      for (std::size_t i = 0; i < sample.pts.size(); ++i) {
+        CAPTURE(i, cutoff);
+        REQUIRE(listed.pts[i].iceType == byId.pts[i].iceType);
+        found += listed.pts[i].iceType == molSys::atom_state_type::cubic;
+      }
+      REQUIRE(cubic == found);
+    };
+    compare([&](Cloud &c) { return chill::chillFromCsr(c, offsets, cols); },
+            [&](Cloud &c) {
+              chill::getCorrel(c, rows, false);
+              chill::getIceTypeNoPrint(c, rows, false);
+            });
+    compare([&](Cloud &c) { return chill::chillPlusOvitoFromCsr(c, offsets, cols); },
+            [&](Cloud &c) { chill::applyChillPlus(c, rows, chill::ChillPlusRule::Ovito, false); });
+  };
+  Cloud slab;
+  slab = sinp::readLammpsTrjO("traj/interface_f0.lammpstrj", 1, slab, 1);
+  auto coincident = diamond(2);
+  for (auto axis : {&molSys::Point<double>::x, &molSys::Point<double>::y, &molSys::Point<double>::z}) {
+    coincident.pts[1].*axis = coincident.pts[0].*axis;
+  }
+  for (const auto product : {Mode::Fp64, Mode::Dot2, Mode::Repro, Mode::OzakiI, Mode::OzakiII}) {
+    setMode(product);
+    setReduction(product == Mode::Fp64 ? Reduction::Left : Reduction::Neumaier);
+    CAPTURE(modeName(product));
+    for (const auto *path : {"chill-def/counterexample-q3.txt", "chill-def/counterexample-interface.txt",
+                             "chill-def/liquid-four-nearest.txt"}) {
+      CAPTURE(path);
+      check(readXyz(path).cloud, 3.5);
+    }
+    check(slab, 3.5);
+    check(coincident, 3.5);
+  }
+  check(diamond(2), 8.0);
+}
+
+TEST_CASE("the counts of a frame add up on every thread", "[chill][rule]") {
+  // Large enough for a team. A third of the molecules are outside the slice,
+  // and a corner of the crystal is missing.
+  auto ice = diamond(13);
+  ice.currentFrame = 1;
+  REQUIRE(ice.nop >= 16384);
+  for (std::size_t i = 0; i < ice.pts.size(); i += 3) ice.pts[i].inSlice = false;
+  auto rows = nneigh::neighListO(3.5, ice, 1);
+  for (std::size_t i = 0; i < 40; ++i) rows[i].resize(1);
+  const auto dir = dseams_test::freshDir();
+  for (const bool slice : {false, true}) {
+    for (const bool plus : {false, true}) {
+      const std::string name = std::string(plus ? "plus" : "chill") + (slice ? "-slice" : "");
+      if (plus) {
+        chill::getCorrelPlus(ice, rows, slice);
+        chill::getIceTypePlus(ice, rows, dir.string() + "/", 1, slice, name);
+      } else {
+        chill::getCorrel(ice, rows, slice);
+        chill::getIceType(ice, rows, dir.string() + "/", 1, slice, name);
+      }
+      std::array<int, 9> seen{};
+      int total = 0;
+      for (const auto &p : ice.pts) {
+        if (slice && !p.inSlice) continue;
+        ++seen[static_cast<std::size_t>(p.iceType)];
+        ++total;
+      }
+      std::ifstream in(dir.string() + "/bop/" + name);
+      std::string header;
+      REQUIRE(std::getline(in, header));
+      using Ice = molSys::atom_state_type;
+      std::vector<Ice> columns{Ice::cubic, Ice::hexagonal, Ice::interfacial};
+      if (plus) columns.insert(columns.end(), {Ice::clathrate, Ice::interClathrate});
+      columns.push_back(Ice::water);
+      int number = 0;
+      REQUIRE(in >> number);
+      REQUIRE(number == 1);
+      for (const Ice label : columns) {
+        REQUIRE(in >> number);
+        CAPTURE(name, static_cast<int>(label));
+        REQUIRE(number == seen[static_cast<std::size_t>(label)]);
+      }
+      REQUIRE(in >> number);
+      REQUIRE(number == total);
+      REQUIRE(seen[static_cast<std::size_t>(Ice::cubic)] > total / 2);
+      REQUIRE(seen[static_cast<std::size_t>(Ice::water)] >= 20);
+    }
+  }
+}
+
+TEST_CASE("a neighbour without a row of its own has no correlation", "[chill][rule]") {
+  // Only the first molecule keeps its row. Its neighbours have no harmonics,
+  // whatever frame the calling thread has labelled before.
+  const auto crystal = diamond(2);
+  std::vector<int> offsets, cols;
+  REQUIRE(nneigh::orthoFullCsr(crystal, nullptr, 3.5, offsets, cols, false));
+  REQUIRE(offsets[1] == 4);
+  const std::vector<int> row(cols.begin(), cols.begin() + 4);
+  std::vector<int> ends(offsets.size(), 4);
+  ends[0] = 0;
+  const auto label = [&](auto rule) {
+    auto whole = crystal;
+    REQUIRE(rule(whole, offsets, cols) == crystal.nop);
+    auto alone = crystal;
+    REQUIRE(rule(alone, ends, row) == 0);
+    for (std::size_t i = 1; i < alone.pts.size(); ++i) {
+      REQUIRE(alone.pts[i].iceType == molSys::atom_state_type::water);
+    }
+    return alone.pts[0].iceType;
+  };
+  // Zero is an eclipsed bond of CHILL+ and no bond of CHILL.
+  REQUIRE(label([](Cloud &c, const auto &o, const auto &k) { return chill::chillPlusFromCsr(c, o, k); }) ==
+          molSys::atom_state_type::clathrate);
+  REQUIRE(label([](Cloud &c, const auto &o, const auto &k) {
+            return chill::chillPlusOvitoFromCsr(c, o, k);
+          }) == molSys::atom_state_type::clathrate);
+  REQUIRE(label([](Cloud &c, const auto &o, const auto &k) { return chill::chillFromCsr(c, o, k); }) ==
+          molSys::atom_state_type::water);
 }
 
 TEST_CASE("plain CHILL still scores four nearest bonds when a fifth oxygen is inside 3.5",
@@ -432,6 +677,43 @@ void stampBonds(Cloud &cloud, double cij, bool closed) {
   }
 }
 
+TEST_CASE("CHILL+ assigns the four-bond rows of the published table", "[chill][rule]") {
+  using Ice = molSys::atom_state_type;
+  using Bond = molSys::bond_type;
+  struct Row {
+    int staggered;
+    int eclipsed;
+    int neighbour;
+    Ice published;
+    Ice withoutTest;
+  };
+  const Row cases[] = {
+      {4, 0, 0, Ice::cubic, Ice::cubic},
+      {3, 1, 0, Ice::hexagonal, Ice::hexagonal},
+      {3, 0, 1, Ice::water, Ice::interfacial},
+      {3, 0, 2, Ice::interfacial, Ice::interfacial},
+      {2, 2, 2, Ice::water, Ice::interfacial},
+      {2, 0, 3, Ice::interfacial, Ice::interfacial},
+      {1, 3, 0, Ice::interClathrate, Ice::interClathrate},
+      {0, 4, 0, Ice::clathrate, Ice::clathrate},
+      {0, 2, 4, Ice::water, Ice::water},
+  };
+  const std::vector<std::vector<int>> rows{{1, 2, 3, 4, 5}};
+  Cloud sample = boundCloud();
+  for (const auto &row : cases) {
+    CAPTURE(row.staggered, row.eclipsed, row.neighbour);
+    auto &bonds = sample.pts[0].c_ij;
+    bonds.assign(static_cast<std::size_t>(row.staggered), {Bond::staggered, -1.0});
+    bonds.insert(bonds.end(), static_cast<std::size_t>(row.eclipsed), {Bond::eclipsed, 0.0});
+    bonds.resize(4, {Bond::out_of_range, 0.5});
+    sample.pts[4].c_ij.assign(static_cast<std::size_t>(row.neighbour), {Bond::staggered, -1.0});
+    chill::getIceTypePlusNoPrint(sample, rows, false, true);
+    REQUIRE(sample.pts[0].iceType == row.published);
+    chill::getIceTypePlusNoPrint(sample, rows, false, false);
+    REQUIRE(sample.pts[0].iceType == row.withoutTest);
+  }
+}
+
 TEST_CASE("a 2.13 BondClassifier passed by value keeps inclusive edges",
           "[chill][abi]") {
   chill::BondClassifier rule = chill::chillPlusRule();
@@ -473,9 +755,7 @@ TEST_CASE("a correlation exactly on a bound follows the edge each rule uses",
   chill::getIceTypePlusNoPrint(onStaggered, rows, false, false);
   REQUIRE(onStaggered.pts[0].iceType == molSys::atom_state_type::water);
 
-  const auto dir = std::filesystem::temp_directory_path() / "chill-plus-bop";
-  std::filesystem::remove_all(dir);
-  std::filesystem::create_directory(dir);
+  const auto dir = dseams_test::freshDir();
   Cloud printed = diamond(1);
   auto printedRows = nneigh::neighListO(3.5, printed, 1);
   chill::getCorrelPlus(printed, printedRows, false, 4, true);
@@ -493,9 +773,7 @@ TEST_CASE("CHILL, q6 and the C API error returns are exercised", "[chill][rule]"
   Cloud cloud = diamond(2);
   auto rows = nneigh::neighListO(3.5, cloud, 1);
   chill::getCorrel(cloud, rows, false);
-  const auto dir = std::filesystem::temp_directory_path() / "chill-plain";
-  std::filesystem::remove_all(dir);
-  std::filesystem::create_directory(dir);
+  const auto dir = dseams_test::freshDir();
   chill::getIceType(cloud, rows, dir.string() + "/", 1, false, "chill.txt");
   REQUIRE(std::filesystem::exists(dir / "bop" / "chill.txt"));
   const auto q6 = chill::getq6(cloud, rows, false);
@@ -668,8 +946,7 @@ TEST_CASE("CHILL and CHILL+ cover the bond, harmonic and offload arms",
   REQUIRE(hand.pts[4].iceType == molSys::atom_state_type::water);
   chill::getIceTypeNoPrint(hand, nList, true);
   REQUIRE(hand.pts[5].iceType == molSys::atom_state_type::cubic);
-  const auto outDir = std::filesystem::temp_directory_path() / "dseams-chill-ice";
-  std::filesystem::create_directories(outDir);
+  const auto outDir = dseams_test::freshDir();
   hand.pts[0].iceType = molSys::atom_state_type::cubic;
   hand.pts[1].iceType = molSys::atom_state_type::hexagonal;
   hand.pts[2].iceType = molSys::atom_state_type::interfacial;
@@ -690,7 +967,6 @@ TEST_CASE("CHILL and CHILL+ cover the bond, harmonic and offload arms",
   hand.pts[2].iceType = molSys::atom_state_type::unclassified;
   hand.currentFrame = 2;
   REQUIRE(chill::printIceType(hand, outDir.string() + "/", 1, true, "types.txt") >= 0);
-  std::filesystem::remove_all(outDir);
 
   REQUIRE(chill::isInterfacial(hand, nList, 2, 2, 0, false));
   hand.pts[2].c_ij = {bond(Kind::staggered, -0.9), bond(Kind::staggered, -0.9)};

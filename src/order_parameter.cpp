@@ -13,22 +13,32 @@
 //-----------------------------------------------------------------------------------
 
 #include <order_parameter.hpp>
+#include <cell_axis.hpp>
 #include <generic.hpp>
+#include <hydrogen_owner.hpp>
+#include <image_row.hpp>
 #include <linkcell.hpp>
 #include <neighbours.hpp>
 #include <ozaki.hpp>
+#include <rgsafemath.hpp>
+#include <rgsafemath_lanes.hpp>
+#include <team_sizes.hpp>
 #include <thread_team.hpp>
 
 #include <citations_registry.hpp>
 #include <rgsafemath.h>
+#include <vec3.hpp>
 
 #include <algorithm>
 #include <array>
 #include <vector>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <unordered_map>
+
+namespace vec3 = seams::vec3;
 
 namespace {
 
@@ -69,10 +79,10 @@ void visitPartners(
     const auto &point = cloud.pts[static_cast<std::size_t>(partner)];
     const auto dr = gen::fracDelta(box, point.x, point.y, point.z, origin.x,
                                    origin.y, origin.z);
-    const double r2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
+    const double r2 = vec3::squared(dr);
     double r;
     if (std::isnormal(r2)) {
-      r = std::sqrt(r2);
+      r = rgsafemath::sqrt_inline(r2);
     } else {
       // A representable separation can have a zero or infinite square.
       seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
@@ -85,6 +95,75 @@ void visitPartners(
     visit(r, dr);
   }
 }
+
+// The squared distances of one centre from every partner, which pick the few
+// partners that visitPartners has to measure.
+class PartnerRow {
+public:
+  PartnerRow(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
+             const std::vector<int> &partners)
+      : cloud_(cloud), partners_(partners), images_(cloud),
+        xyz_(gen::ImageRow::pack(cloud, partners)), squared_(partners.size()) {}
+
+  // False when a separation has no normal square or the frame has no batch.
+  // The caller then visits every partner.
+  bool measure(int centre) {
+    const auto &p = cloud_.pts[static_cast<std::size_t>(centre)];
+    const double at[3] = {p.x, p.y, p.z};
+    if (!images_.wrapped(at, xyz_.data(), squared_.size(), squared_.data())) {
+      return false;
+    }
+    bool normal = true;
+    for (std::size_t k = 0; k < squared_.size(); ++k) {
+      const bool self = partners_[k] == centre;
+      normal = normal && (self || (squared_[k] >= std::numeric_limits<double>::min() &&
+                                   squared_[k] <= std::numeric_limits<double>::max()));
+      squared_[k] = self ? std::numeric_limits<double>::infinity() : squared_[k];
+    }
+    return normal;
+  }
+
+  // The fifth smallest square, so a tie at the fourth place stays in reach.
+  double fifth() const {
+    std::array<double, 5> least;
+    least.fill(std::numeric_limits<double>::infinity());
+    for (const double d2 : squared_) {
+      if (d2 < least[4]) {
+        std::size_t hole = 4;
+        for (; hole > 0 && d2 < least[hole - 1]; --hole) {
+          least[hole] = least[hole - 1];
+        }
+        least[hole] = d2;
+      }
+    }
+    return least[4];
+  }
+
+  // The partners within reach, and the least square past it.
+  double within(double reach, std::vector<int> &near) const {
+    near.clear();
+    double outside = std::numeric_limits<double>::infinity();
+    for (std::size_t k = 0; k < squared_.size(); ++k) {
+      if (squared_[k] <= reach) {
+        near.push_back(partners_[k]);
+      } else {
+        outside = std::min(outside, squared_[k]);
+      }
+    }
+    return outside;
+  }
+
+private:
+  const molSys::PointCloud<molSys::Point<double>, double> &cloud_;
+  const std::vector<int> &partners_;
+  gen::ImageRow images_;
+  std::vector<double> xyz_;
+  std::vector<double> squared_;
+};
+
+// The batch kernel and fracDelta round apart by a few ulps, so a reach passes
+// the bound it stands for and the visitor decides on its own distance.
+constexpr double kReachGuard = 1.0 + 0x1p-40;
 
 // Variance is invariant under translation. Subtract the first gap so a
 // nearly uniform sequence retains differences below one ulp of its mean.
@@ -103,9 +182,9 @@ double gapVariance(std::vector<double> &radii, double outside) {
   // Bound the sum of squared deviations even for INT_MAX partners.
   int exponent = 0;
   if (largest > 0x1p490 || (largest > 0.0 && largest < 0x1p-490)) {
-    std::frexp(largest, &exponent);
+    exponent = rgsafemath::frexp_exponent_inline(largest);
     for (double &d : radii) {
-      d = std::ldexp(d, -exponent);
+      d = rgsafemath::ldexp_inline(d, -exponent);
     }
   }
   double mean = 0.0, variance = 0.0;
@@ -113,17 +192,16 @@ double gapVariance(std::vector<double> &radii, double outside) {
   if (rgsafemath_welford_variance_pop(radii.data(), n, &mean, &variance) != RGSAFEMATH_OK) {
     throw std::runtime_error("cannot compute the LSI gap variance");
   }
-  return exponent == 0 ? variance : std::ldexp(variance, 2 * exponent);
+  return rgsafemath::ldexp_inline(variance, 2 * exponent);
 }
 
 double angularTerm(const RadialPartner &a, const RadialPartner &b,
                    seams::product::Mode product) {
   const auto &u = a.direction;
   const auto &v = b.direction;
-  const double cosine =
-      product == seams::product::Mode::Fp64
-          ? u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
-          : seams::product::realDotValue(u.data(), v.data(), 3, product);
+  const double cosine = product == seams::product::Mode::Fp64
+                            ? vec3::dot(u, v)
+                            : seams::product::realDotValue(u.data(), v.data(), 3, product);
   const double shifted = cosine + 1.0 / 3.0;
   return shifted * shifted;
 }
@@ -182,8 +260,7 @@ void topoparam::localWaterOrder(std::span<const double> xyz,
   }
   molSys::PointCloud<molSys::Point<double>, double> geometry;
   const auto &[ox, oy, oz, lx, ly, lz, xy, xz, yz] = cell;
-  if (!nneigh::setBoxFromLammpsEdges(geometry.box, geometry.boxLow,
-                                     ox, oy, oz, lx, ly, lz, xy, xz, yz)) {
+  if (!nneigh::setBoxFromLammpsEdges(geometry, ox, oy, oz, lx, ly, lz, xy, xz, yz)) {
     throw std::invalid_argument("local water order requires a periodic cell");
   }
   std::fill(result.begin(), result.end(), std::numeric_limits<double>::quiet_NaN());
@@ -191,7 +268,7 @@ void topoparam::localWaterOrder(std::span<const double> xyz,
     return;
   }
   const auto box = gen::makeFracBox(geometry);
-  const auto lattice = nneigh::lammpsBoxToLinkcell(geometry.box, geometry.boxLow);
+  const auto lattice = nneigh::lammpsBoxToLinkcell(geometry);
   const auto displacement = [&](std::size_t i, std::size_t j) {
     return gen::exactDelta(box, xyz[3 * j], xyz[3 * j + 1], xyz[3 * j + 2],
                            xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]);
@@ -205,6 +282,8 @@ void topoparam::localWaterOrder(std::span<const double> xyz,
   }
   std::vector<int> indices(n * k);
   std::vector<double> squared(n * k);
+  const seams::CallerOnly alone(
+      n < static_cast<std::size_t>(seams::solo::nearestAtoms(static_cast<int>(k))));
   const seams::PinSession placed;
   seams::prepareCompute();
   lc_set_threads(seams::poolFor(static_cast<int>(n)));
@@ -226,7 +305,7 @@ void topoparam::localWaterOrder(std::span<const double> xyz,
           break;
         }
         const auto dr = displacement(i, static_cast<std::size_t>(indices[slot]));
-        const double r = std::sqrt(dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2]);
+        const double r = vec3::norm(dr);
         if (!(r > 0.0) || !std::isfinite(r)) {
           break;
         }
@@ -244,7 +323,7 @@ void topoparam::localWaterOrder(std::span<const double> xyz,
     radii.clear();
     double outside = std::numeric_limits<double>::infinity();
     for (std::size_t j = 0; j < k; ++j) {
-      const double r = std::sqrt(squared[i * k + j]);
+      const double r = rgsafemath::sqrt_inline(squared[i * k + j]);
       if (!(r < cutoff)) {
         outside = r;
         break;
@@ -258,7 +337,7 @@ void topoparam::localWaterOrder(std::span<const double> xyz,
           continue;
         }
         const auto dr = displacement(i, j);
-        const double r = std::sqrt(dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2]);
+        const double r = vec3::norm(dr);
         if (r < cutoff) {
           radii.push_back(r);
         } else {
@@ -297,12 +376,16 @@ std::vector<double> topoparam::tetrahedralOrder(
   std::vector<double> terms;
   std::vector<double> rows;
   std::vector<RadialPartner> shell;
-  if (nearest) {
-    shell.reserve(partnerAtoms.size());
-  }
+  PartnerRow distances(cloud, partnerAtoms);
+  std::vector<int> near;
   for (std::size_t row = 0; row < centreAtoms.size(); ++row) {
     shell.clear();
-    visitPartners(cloud, box, centreAtoms[row], partnerAtoms,
+    const bool measured = distances.measure(centreAtoms[row]);
+    if (measured) {
+      const double reach = nearest ? distances.fifth() : cutoff * cutoff;
+      distances.within(reach * kReachGuard, near);
+    }
+    visitPartners(cloud, box, centreAtoms[row], measured ? near : partnerAtoms,
                   [&](double r, const auto &dr) {
                     if (nearest || r <= cutoff) {
                       shell.push_back({r, dr});
@@ -398,12 +481,18 @@ std::vector<double> topoparam::localStructureIndex(
   const double nan = std::numeric_limits<double>::quiet_NaN();
   std::vector<double> result(centreAtoms.size(), nan);
   std::vector<double> radii;
+  PartnerRow distances(cloud, partnerAtoms);
+  std::vector<int> near;
   for (std::size_t row = 0; row < centreAtoms.size(); ++row) {
     radii.clear();
     double outside = std::numeric_limits<double>::infinity();
+    const bool measured = distances.measure(centreAtoms[row]);
+    if (measured) {
+      outside = rgsafemath::sqrt_inline(distances.within(cutoff * cutoff * kReachGuard, near));
+    }
     // Shiratani-Sasai includes the gap to the closest partner beyond
     // the cutoff. Other exterior distances cannot enter the variance.
-    visitPartners(cloud, box, centreAtoms[row], partnerAtoms,
+    visitPartners(cloud, box, centreAtoms[row], measured ? near : partnerAtoms,
                   [&](double r, const auto &) {
                     if (r <= cutoff) {
                       radii.push_back(r);
@@ -447,7 +536,7 @@ double topoparam::normHeightPercent(
   // Calculate the height of the SWCT
   // This is the longest recovered cell length
   double lengths[3];
-  nneigh::dumpCellLengths(yCloud.box, yCloud.boxLow, lengths);
+  nneigh::dumpCellLengths(yCloud, lengths);
   nanoTubeHeight = std::max(lengths[0], std::max(lengths[1], lengths[2]));
   // ---------------------------------------
   // Calculate the maximum possible height, given the average prism height
@@ -530,12 +619,13 @@ std::vector<double> topoparam::projAreaSingleRing(
   std::vector<double> ys(static_cast<std::size_t>(ringSize));
   std::vector<double> zs(static_cast<std::size_t>(ringSize));
   const int origin = ring[0];
+  const gen::FracBox box = gen::makeFracBox(yCloud);
   const auto &p0 = yCloud.pts[static_cast<std::size_t>(origin)];
   xs[0] = p0.x;
   ys[0] = p0.y;
   zs[0] = p0.z;
   for (int k = 1; k < ringSize; k++) {
-    const auto dr = gen::relDist(yCloud, origin, ring[static_cast<std::size_t>(k)]);
+    const auto dr = gen::relDist(box, yCloud, origin, ring[static_cast<std::size_t>(k)]);
     xs[static_cast<std::size_t>(k)] = p0.x - dr[0];
     ys[static_cast<std::size_t>(k)] = p0.y - dr[1];
     zs[static_cast<std::size_t>(k)] = p0.z - dr[2];
@@ -567,42 +657,34 @@ std::vector<double> topoparam::projAreaSingleRing(
 
 namespace {
 
-std::array<double, 3> cross3(const std::array<double, 3> &a,
-                             const std::array<double, 3> &b) {
-  return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
-          a[0] * b[1] - a[1] * b[0]};
-}
-
-double dot3(const std::array<double, 3> &a, const std::array<double, 3> &b) {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-double norm2(const std::array<double, 3> &a) { return dot3(a, a); }
-
-// Dihedral of H1-O1-O2-H2 from MIC displacements O1-H1, O2-O1, H2-O2.
+// cos(3 phi) for the dihedral phi of H1-O1-O2-H2, from MIC displacements
+// O1-H1, O2-O1, H2-O2. With n1 = b1 x b2 and n2 = b2 x b3 the cosine and the
+// sine of phi are in the ratio of x = n1.n2 and y = (n1.b3) |b2|, since
+// n1 x n2 = (n1.b3) b2. Then cos(3 phi) is cos(phi) (1 - 4 sin(phi)^2), which
+// takes one square root and no angle.
 bool dihedralCos3(const std::array<double, 3> &b1, const std::array<double, 3> &b2,
                   const std::array<double, 3> &b3, double &out) {
-  const auto n1 = cross3(b1, b2);
-  const auto n2 = cross3(b2, b3);
-  const double n1s = norm2(n1);
-  const double n2s = norm2(n2);
-  const double b2s = norm2(b2);
-  if (n1s == 0.0 || n2s == 0.0 || b2s == 0.0) {
+  const auto n1 = vec3::cross(b1, b2);
+  const auto n2 = vec3::cross(b2, b3);
+  const double b2s = vec3::squared(b2);
+  if (vec3::squared(n1) == 0.0 || vec3::squared(n2) == 0.0 || b2s == 0.0) {
     return false;
   }
-  const auto n1xn2 = cross3(n1, n2);
-  const double phi = std::atan2(dot3(n1xn2, b2) / std::sqrt(b2s), dot3(n1, n2));
-  out = std::cos(3.0 * phi);
+  const double x = vec3::dot(n1, n2);
+  const double triple = vec3::dot(n1, b3);
+  const double y2 = triple * triple * b2s;
+  const double r2 = x * x + y2;
+  out = x / rgsafemath::sqrt_inline(r2) * (1.0 - 4.0 * (y2 / r2));
   return true;
 }
 
-int outerHydrogen(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+int outerHydrogen(const gen::FracBox &box,
+                  const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                   const std::vector<int> &hs, int otherO) {
   int best = -1;
   double bestD2 = -1.0;
   for (int h : hs) {
-    const auto dr = gen::relDist(yCloud, h, otherO);
-    const double d2 = norm2(dr);
+    const double d2 = vec3::squared(gen::relDist(box, yCloud, h, otherO));
     if (d2 > bestD2) {
       bestD2 = d2;
       best = h;
@@ -622,19 +704,18 @@ topoparam::rodgerF4(const molSys::PointCloud<molSys::Point<double>, double> &yCl
   if (yCloud.nop <= 0) {
     return out;
   }
-  std::unordered_map<int, std::vector<int>> hydrogens;
-  for (int i = 0; i < yCloud.nop; i++) {
-    if (yCloud.pts[static_cast<std::size_t>(i)].type == hydrogenType) {
-      hydrogens[yCloud.pts[static_cast<std::size_t>(i)].molID].push_back(i);
-    }
-  }
+  const auto [molecule, hydrogens] =
+      bond::hydrogensByMolecule(yCloud, oxygenType, hydrogenType);
+  const gen::FracBox box = gen::makeFracBox(yCloud);
+  const auto reduction = seams::product::reduction();
+  const bool fold = reduction == seams::product::Reduction::Left;
   for (int i = 0; i < yCloud.nop; i++) {
     const auto &pi = yCloud.pts[static_cast<std::size_t>(i)];
     if (pi.type != oxygenType) {
       continue;
     }
-    const auto hit = hydrogens.find(pi.molID);
-    if (hit == hydrogens.end() || hit->second.empty()) {
+    const auto hit = hydrogens.find(molecule[static_cast<std::size_t>(i)]);
+    if (hit == hydrogens.end()) {
       continue;
     }
     if (static_cast<std::size_t>(i) >= nList.size() ||
@@ -643,8 +724,6 @@ topoparam::rodgerF4(const molSys::PointCloud<molSys::Point<double>, double> &yCl
     }
     double acc = 0.0;
     int nPair = 0;
-    const bool fold =
-        seams::product::reduction() == seams::product::Reduction::Left;
     std::vector<double> terms;
     for (std::size_t m = 1; m < nList[static_cast<std::size_t>(i)].size(); m++) {
       const int jid = nList[static_cast<std::size_t>(i)][m];
@@ -660,18 +739,18 @@ topoparam::rodgerF4(const molSys::PointCloud<molSys::Point<double>, double> &yCl
       if (pj.type != oxygenType) {
         continue;
       }
-      const auto hjt = hydrogens.find(pj.molID);
-      if (hjt == hydrogens.end() || hjt->second.empty()) {
+      const auto hjt = hydrogens.find(molecule[static_cast<std::size_t>(j)]);
+      if (hjt == hydrogens.end()) {
         continue;
       }
-      const int h1 = outerHydrogen(yCloud, hit->second, j);
-      const int h2 = outerHydrogen(yCloud, hjt->second, i);
+      const int h1 = outerHydrogen(box, yCloud, hit->second, j);
+      const int h2 = outerHydrogen(box, yCloud, hjt->second, i);
       if (h1 < 0 || h2 < 0) {
         continue;
       }
-      const auto o1h1 = gen::relDist(yCloud, i, h1);
-      const auto o2o1 = gen::relDist(yCloud, j, i);
-      const auto h2o2 = gen::relDist(yCloud, h2, j);
+      const auto o1h1 = gen::relDist(box, yCloud, i, h1);
+      const auto o2o1 = gen::relDist(box, yCloud, j, i);
+      const auto h2o2 = gen::relDist(box, yCloud, h2, j);
       double c3 = 0.0;
       if (dihedralCos3(o1h1, o2o1, h2o2, c3)) {
         if (fold) {
@@ -683,64 +762,52 @@ topoparam::rodgerF4(const molSys::PointCloud<molSys::Point<double>, double> &yCl
       }
     }
     if (nPair > 0) {
-      const double sum =
-          fold ? acc
-               : seams::product::reduce(terms.data(), static_cast<int>(terms.size()),
-                                        seams::product::reduction());
-      out[static_cast<std::size_t>(i)] = sum / static_cast<double>(nPair);
+      out[static_cast<std::size_t>(i)] =
+          fold ? acc / nPair : seams::product::mean(terms.data(), nPair, reduction);
     }
   }
   return out;
 }
 
 double topoparam::meanFinite(const std::vector<double> &values) {
-  if (seams::product::reduction() != seams::product::Reduction::Left) {
-    return seams::product::meanOfFinite(values.data(), static_cast<int>(values.size()),
-                                        seams::product::reduction());
-  }
-  double acc = 0.0;
-  int n = 0;
-  for (double v : values) {
-    if (std::isfinite(v)) {
-      acc += v;
-      ++n;
-    }
-  }
-  if (n == 0) {
-    return std::numeric_limits<double>::quiet_NaN();
-  }
-  return acc / static_cast<double>(n);
+  return seams::product::meanOfFinite(values.data(), static_cast<int>(values.size()),
+                                      seams::product::reduction());
 }
 
 namespace {
 
-std::unordered_map<int, std::array<double, 3>>
+// The unit vector between two hydrogens of a water, and the atom IDs of these
+// two, the lower one first.
+struct HydrogenAxis {
+  std::array<int, 2> atoms;
+  std::array<double, 3> along;
+};
+
+std::unordered_map<int, HydrogenAxis>
 hhAxes(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
        int oxygenType, int hydrogenType) {
-  std::unordered_map<int, std::vector<int>> hs;
-  std::unordered_map<int, std::array<double, 3>> out;
+  const auto [molecule, hydrogens] =
+      bond::hydrogensByMolecule(cloud, oxygenType, hydrogenType);
+  const auto id = [&](int i) { return cloud.pts[static_cast<std::size_t>(i)].atomID; };
+  const gen::FracBox box = gen::makeFracBox(cloud);
+  std::unordered_map<int, HydrogenAxis> out;
   for (int i = 0; i < cloud.nop; i++) {
-    if (cloud.pts[static_cast<std::size_t>(i)].type != hydrogenType) {
+    if (cloud.pts[static_cast<std::size_t>(i)].type != oxygenType) {
       continue;
     }
-    hs[cloud.pts[static_cast<std::size_t>(i)].molID].push_back(i);
-  }
-  for (const auto &p : cloud.pts) {
-    if (p.type != oxygenType) {
+    const int number = molecule[static_cast<std::size_t>(i)];
+    const auto it = hydrogens.find(number);
+    if (it == hydrogens.end() || it->second.size() < 2) {
       continue;
     }
-    const auto it = hs.find(p.molID);
-    if (it == hs.end() || it->second.size() < 2) {
-      continue;
-    }
-    const auto dr = gen::relDist(cloud, it->second[0], it->second[1]);
-    std::array<double, 3> v = {dr[0], dr[1], dr[2]};
-    const double n =
-        std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    const int first = it->second[0];
+    const int second = it->second[1];
+    const auto dr = gen::relDist(box, cloud, first, second);
+    const double n = vec3::norm(dr);
     if (n <= 0.0) {
       continue;
     }
-    out[p.molID] = {v[0] / n, v[1] / n, v[2] / n};
+    out[number] = {{id(first), id(second)}, {dr[0] / n, dr[1] / n, dr[2] / n}};
   }
   return out;
 }
@@ -758,13 +825,11 @@ double topoparam::jumpRotorTau90(
   const auto a1 = hhAxes(frame1, oxygenType, hydrogenType);
   for (const auto &kv : a0) {
     const auto it = a1.find(kv.first);
-    if (it == a1.end()) {
+    // A water that took another hydrogen has a different pair, and no angle.
+    if (it == a1.end() || it->second.atoms != kv.second.atoms) {
       continue;
     }
-    const double dot = kv.second[0] * it->second[0] +
-                       kv.second[1] * it->second[1] +
-                       kv.second[2] * it->second[2];
-    if (dot <= 0.0) {
+    if (vec3::dot(kv.second.along, it->second.along) <= 0.0) {
       return dt;
     }
   }
@@ -779,51 +844,69 @@ topoparam::layerCubicity(
   if (yCloud.nop <= 0 || axis < 0 || axis > 2 || yCloud.box.size() < 3) {
     return out;
   }
-  const double L = yCloud.box[static_cast<std::size_t>(axis)];
+  const seams::CellAxis across = seams::cellAxis(yCloud, axis);
+  const double L = across.length;
   if (!(L > 0.0) || !(layerWidth > 0.0)) {
     return out;
   }
-  const int nLayers = std::max(1, static_cast<int>(std::lround(L / layerWidth)));
+  const int nLayers = std::max(1, static_cast<int>(rgsafemath::round_inline(L / layerWidth)));
   const double w = L / static_cast<double>(nLayers);
   out.cubicPerLayer.assign(static_cast<std::size_t>(nLayers), 0);
   out.hexPerLayer.assign(static_cast<std::size_t>(nLayers), 0);
-  int nC = 0;
-  int nH = 0;
-  const double lo = yCloud.boxLow.size() > static_cast<std::size_t>(axis)
-                        ? yCloud.boxLow[static_cast<std::size_t>(axis)]
-                        : 0.0;
-  for (int i = 0; i < yCloud.nop; i++) {
-    const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
-    const bool cubic = p.iceType == molSys::atom_state_type::cubic ||
-                       p.iceType == molSys::atom_state_type::reCubic;
-    const bool hex = p.iceType == molSys::atom_state_type::hexagonal ||
-                     p.iceType == molSys::atom_state_type::reHex;
-    if (!cubic && !hex) {
+  // Hexagonal sites first, then cubic ones, for each layer. The labelled sites
+  // are gathered without a branch on the label.
+  constexpr int block = 256;
+  std::array<double, block> along;
+  std::array<int, block> cubic;
+  std::array<int, block> layer;
+  std::vector<std::array<int, 2>> sites(static_cast<std::size_t>(nLayers));
+  const auto label = [](molSys::atom_state_type type) { return 1U << static_cast<unsigned>(type); };
+  const unsigned cubicLabels =
+      label(molSys::atom_state_type::cubic) | label(molSys::atom_state_type::reCubic);
+  const unsigned hexLabels =
+      label(molSys::atom_state_type::hexagonal) | label(molSys::atom_state_type::reHex);
+  const double molSys::Point<double>::*const coordinate = axis == 0   ? &molSys::Point<double>::x
+                                                          : axis == 1 ? &molSys::Point<double>::y
+                                                                      : &molSys::Point<double>::z;
+  for (int from = 0; from < yCloud.nop; from += block) {
+    const int to = std::min(from + block, yCloud.nop);
+    const std::span<const molSys::Point<double>> points(yCloud.pts.data() + from,
+                                                        static_cast<std::size_t>(to - from));
+    // A liquid has no labelled site in most blocks.
+    unsigned met = 0;
+    for (const auto &p : points) {
+      met |= label(p.iceType);
+    }
+    if ((met & (cubicLabels | hexLabels)) == 0) {
       continue;
     }
-    const double coord = axis == 0 ? p.x : (axis == 1 ? p.y : p.z);
-    double u = coord - lo;
-    u -= L * std::floor(u / L);
-    if (u < 0.0) {
-      u += L;
-    }
-    if (u >= L) {
-      u = 0.0;
-    }
-    int layer = static_cast<int>(std::floor(u / w));
-    if (layer < 0) {
-      layer = 0;
-    }
-    if (layer >= nLayers) {
-      layer = nLayers - 1;
-    }
-    if (cubic) {
-      ++out.cubicPerLayer[static_cast<std::size_t>(layer)];
-      ++nC;
+    std::size_t labelled = 0;
+    const auto gather = [&](const auto &place) {
+      for (const auto &p : points) {
+        const unsigned own = label(p.iceType);
+        along[labelled] = place(p);
+        cubic[labelled] = static_cast<int>((own & cubicLabels) != 0);
+        labelled += static_cast<std::size_t>((own & (cubicLabels | hexLabels)) != 0);
+      }
+    };
+    if (across.leans) {
+      gather([&](const auto &p) { return across.along(p); });
     } else {
-      ++out.hexPerLayer[static_cast<std::size_t>(layer)];
-      ++nH;
+      gather([&](const auto &p) { return p.*coordinate; });
     }
+    rgsafemath::lanes::periodic_bins(along.data(), static_cast<int>(labelled), across.origin, L, w,
+                                     nLayers, layer.data());
+    for (std::size_t k = 0; k < labelled; k++) {
+      ++sites[static_cast<std::size_t>(layer[k])][static_cast<std::size_t>(cubic[k])];
+    }
+  }
+  int nC = 0;
+  int nH = 0;
+  for (std::size_t k = 0; k < sites.size(); k++) {
+    out.hexPerLayer[k] = sites[k][0];
+    out.cubicPerLayer[k] = sites[k][1];
+    nH += sites[k][0];
+    nC += sites[k][1];
   }
   out.phiC = (nC + nH) > 0
                  ? static_cast<double>(nC) / static_cast<double>(nC + nH)
@@ -854,20 +937,19 @@ topoparam::tumLayerStack(
   if (yCloud.nop <= 0 || axis < 0 || axis > 2 || yCloud.box.size() < 3) {
     return out;
   }
-  const double L = yCloud.box[static_cast<std::size_t>(axis)];
+  const seams::CellAxis across = seams::cellAxis(yCloud, axis);
+  const double L = across.length;
   if (!(L > 0.0) || !(layerWidth > 0.0)) {
     return out;
   }
-  const int nLayers = std::max(1, static_cast<int>(std::lround(L / layerWidth)));
+  const int nLayers = std::max(1, static_cast<int>(rgsafemath::round_inline(L / layerWidth)));
   const double w = L / static_cast<double>(nLayers);
   out.cubicPerLayer.assign(static_cast<std::size_t>(nLayers), 0);
   out.hexPerLayer.assign(static_cast<std::size_t>(nLayers), 0);
-  const double lo = yCloud.boxLow.size() > static_cast<std::size_t>(axis)
-                        ? yCloud.boxLow[static_cast<std::size_t>(axis)]
-                        : 0.0;
   int nBasal = 0;
   int nEq = 0;
   const std::size_t nR = rings.size();
+  const gen::FracBox box = gen::makeFracBox(yCloud);
   for (std::size_t r = 0; r < nR; r++) {
     if (rings[r].size() != 6) {
       continue;
@@ -883,35 +965,21 @@ topoparam::tumLayerStack(
     }
     // Centroid is z0 + mean MIC displacement. Averaging unwrapped
     // z0+dr values does not preserve a planar ring at k * w.
-    const double z0 = axis == 0 ? yCloud.pts[static_cast<std::size_t>(a0)].x
-                                : (axis == 1 ? yCloud.pts[static_cast<std::size_t>(a0)].y
-                                             : yCloud.pts[static_cast<std::size_t>(a0)].z);
+    const double z0 = across.along(yCloud.pts[static_cast<std::size_t>(a0)]);
     double disp = 0.0;
     for (std::size_t k = 1; k < rings[r].size(); k++) {
       const int a = rings[r][k];
       if (a < 0 || a >= yCloud.nop) {
         continue;
       }
-      const auto dr = gen::relDist(yCloud, a, a0);
-      disp += axis == 0 ? dr[0] : (axis == 1 ? dr[1] : dr[2]);
+      const auto dr = gen::relDist(box, yCloud, a, a0);
+      disp += across.along(dr[0], dr[1], dr[2]);
     }
     const double acc =
         z0 + disp / static_cast<double>(rings[r].size());
-    double u = acc - lo;
-    u -= L * std::floor(u / L);
-    if (u < 0.0) {
-      u += L;
-    }
-    if (u >= L) {
-      u = 0.0;
-    }
-    int layer = static_cast<int>(std::floor(u / w));
-    if (layer < 0) {
-      layer = 0;
-    }
-    if (layer >= nLayers) {
-      layer = nLayers - 1;
-    }
+    std::array<int, 8> at{};
+    rgsafemath::lanes::periodic_bins(&acc, 1, across.origin, L, w, nLayers, at.data());
+    const int layer = at[0];
     if (c) {
       ++out.cubicPerLayer[static_cast<std::size_t>(layer)];
       ++nEq;

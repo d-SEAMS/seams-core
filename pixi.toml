@@ -30,14 +30,14 @@ python = "3.12.*"
 numpy = ">=1.24"
 pip = "*"
 # linkcell, readcon, and rgsafemath need cargo on PATH.
-rust = ">=1.89"
+rust = ">=1.91.1"
 # capi_sanitize=thread rebuilds std for linkcell (-Zbuild-std). rust-src
 # pins itself to the rust version it was cut from.
-rust-src = ">=1.89"
+rust-src = ">=1.91.1"
 pytest = ">=8.0"
-# coverage-run passes --branch-coverage, which lcov 1.x does not know.
-lcov = ">=2.0"
-libhwy = ">=1.3.0"
+# coverage-run passes --branch-coverage, which lcov 1.x does not know, and
+# the filters in .lcovrc answer the consistency checks of 2.5.
+lcov = ">=2.5"
 chemfiles = ">=0.10"
 # Ozaki tests link libgmp and libmpfr.
 gmp = ">=6.3.0,<7"
@@ -65,8 +65,11 @@ coverage-setup = """
 # a line hit with no evaluated arcs. Use the debug build for gcov.
 export CC=/usr/bin/gcc
 export CXX=/usr/bin/g++
-export CFLAGS="$CFLAGS -fno-inline -fprofile-update=atomic -fprofile-abs-path -fprofile-filter-files=../src/.*\\;../bindings/.*\\;../subprojects/vesin/.*\\;../subprojects/minimage/.*\\;../subprojects/readcon-core/.*\\;../subprojects/readcon-db/.*\\;../subprojects/gpulite/.*\\;../subprojects/linkcell/.* -fprofile-exclude-files=.*Catch2.*\\;../tests/.*"
-export CXXFLAGS="$CXXFLAGS -fno-inline -fno-default-inline -fprofile-update=atomic -fprofile-abs-path -fprofile-filter-files=../src/.*\\;../bindings/.*\\;../subprojects/vesin/.*\\;../subprojects/minimage/.*\\;../subprojects/readcon-core/.*\\;../subprojects/readcon-db/.*\\;../subprojects/gpulite/.*\\;../subprojects/linkcell/.* -fprofile-exclude-files=.*Catch2.*\\;../tests/.*"
+# Directory filters live in meson.build.
+# A semicolon in CFLAGS is split by CMake's Unix Makefiles recipe.
+# The zlib-ng probe then runs gcc with no input file.
+export CFLAGS="$CFLAGS -fno-inline -fprofile-update=atomic -fprofile-abs-path"
+export CXXFLAGS="$CXXFLAGS -fno-inline -fno-default-inline -fprofile-update=atomic -fprofile-abs-path"
 meson setup bbdir-cov --prefix=$CONDA_PREFIX -Dwith_tests=true -Db_coverage=true -Dbuildtype=debug --wipe 2>/dev/null
 meson setup bbdir-cov --prefix=$CONDA_PREFIX -Dwith_tests=true -Db_coverage=true -Dbuildtype=debug
 """
@@ -91,13 +94,15 @@ genhtml bbdir-cov/meson-logs/coverage.info --branch-coverage \
 # linux-64-glibc239 is the plumed210 feature's platform. Keeping it off
 # the default environment means a glibc 2.39 runner still installs the
 # glibc 2.28 baseline unless a job names plumed210.
-default = { platforms = ["linux-64", "osx-64", "osx-arm64"] }
+default = { platforms = ["linux-64", "osx-64", "osx-arm64"], solve-group = "default" }
 docs = { features = ["docs"] }
 formalanalysis = { features = ["formalanalysis"] }
 mpi = { features = ["mpi"] }
 ira = { features = ["ira"] }
 sphericart = { features = ["sphericart"] }
 nauty = { features = ["nauty"] }
+# The packages of the default environment in the same versions, and capnp.
+rgdesc = { features = ["rgdesc"], solve-group = "default" }
 repro = { features = ["repro"] }
 cycles = { features = ["cycles"], no-default-feature = true }
 # Renderer for the published stills. bpy stays in the cycles env (Python 3.13).
@@ -182,6 +187,14 @@ platforms = ["linux-64"]
 
 [feature.nauty.dependencies]
 nauty = ">=2.8"
+
+[feature.rgdesc]
+# Cargo builds rgdesc from its wrap, and a crate in that build compiles
+# Cap'n Proto schemas with the capnp executable.
+platforms = ["linux-64"]
+
+[feature.rgdesc.dependencies]
+capnproto = ">=1.0"
 
 [feature.mpi]
 platforms = ["linux-64"]
@@ -341,6 +354,8 @@ libabigail = "2.9.*"
 # MPI build string is part of the pin.
 lammps = { version = ">=2024.8.29,<2026", build = "*mpi_openmpi*" }
 gromacs = ">=2026.3,<2027"
+# voro_compare checks the Voronoi cells against Voro++. lammps links it too.
+voro = ">=0.4.6,<1"
 # 2.10 builds of lammps need glibc >= 2.38. The lock is glibc 2.28.
 plumed = ">=2.9.2,<2.10"
 packmol = ">=21.2.1,<22"
@@ -364,6 +379,8 @@ solvis-tools = ">=0.1.5, <0.2"
 # blank line under the version heading and the towncrier check fails.
 towncrier = "==23.11.0"
 chemparseplot = ">=1.8, <2"
+# The Voronoi asv rule imports asv 0.6.5 from this environment.
+asv = "==0.6.5"
 
 # cogapp regenerates and checks the version copies (ci/version/files.txt).
 # Its own environment, because the cogapp wheel installs a `cog` script that

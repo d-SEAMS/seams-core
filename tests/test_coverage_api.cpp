@@ -1,3 +1,5 @@
+#include "fresh_temp.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -8,6 +10,9 @@
 #include <seams.h>
 #include <seams.hpp>
 #include <seams_input.hpp>
+// Two former names of the language interface are names of seams.h as well.
+#define SEAMS_LANG_DISABLE_DEPRECATED
+#include <seams_lang.h>
 #include <topo_two_dim.hpp>
 
 #include <algorithm>
@@ -18,20 +23,9 @@
 #include <limits>
 #include <sstream>
 #include <string>
-#include <unistd.h>
 #include <vector>
 
 namespace fs = std::filesystem;
-
-struct seams_frame;
-
-extern "C" {
-seams_frame *seams_frame_read(const char *path, int frame, int type_filter);
-void seams_frame_free(seams_frame *frame);
-int seams_frame_index(const seams_frame *frame);
-int seams_frame_monolayer(seams_frame *frame, double cutoff, int type, int max_depth,
-                          double sheet_area, const char *output_dir, int *counts, int counts_len);
-}
 
 namespace {
 
@@ -254,9 +248,7 @@ TEST_CASE("the monolayer writer keeps the ice Ih coverage files", "[coverage][dr
   auto ids = nneigh::neighListO(3.5, cloud, 1);
   auto idx = nneigh::neighbourListByIndex(cloud, ids);
   auto rings = primitive::ringNetwork(idx, 6);
-  const fs::path root =
-      fs::temp_directory_path() / ("seams-coverage-api-" + std::to_string(static_cast<long>(getpid())));
-  fs::remove_all(root);
+  const fs::path root = dseams_test::freshDir();
   const fs::path old_dir = root / "old";
   const fs::path neu_dir = root / "new";
   fs::create_directories(old_dir);
@@ -287,7 +279,6 @@ TEST_CASE("the monolayer writer keeps the ice Ih coverage files", "[coverage][dr
     REQUIRE(file_text(old_dir / name) == file_text(neu_dir / name));
   }
   seams_frame_free(frame);
-  fs::remove_all(root);
 }
 
 TEST_CASE("coverage streams dense frames past degree 64", "[coverage][capi]") {
@@ -390,8 +381,8 @@ TEST_CASE("coverage matches the listed area on triclinic boxes", "[coverage][cap
     std::vector<double> xyz(static_cast<std::size_t>(n) * 3);
     molSys::PointCloud<molSys::Point<double>, double> cloud;
     cloud.nop = n;
-    REQUIRE(nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, box9[0], box9[1], box9[2],
-                                          box9[3], box9[4], box9[5], box9[6], box9[7], box9[8]));
+    REQUIRE(nneigh::setBoxFromLammpsEdges(cloud, box9[0], box9[1], box9[2], box9[3], box9[4],
+                                          box9[5], box9[6], box9[7], box9[8]));
     cloud.currentFrame = 1;
     cloud.pts.resize(static_cast<std::size_t>(n));
     for (int i = 0; i < n; ++i) {

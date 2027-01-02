@@ -116,31 +116,20 @@ export PKG_CONFIG_PATH=$eigen_prefix/share/pkgconfig
 pkg-config --exists --print-errors "eigen3 >= 3.4.0"
 
 mkdir -p "$work/src"
-# Root would keep the uid stored in the archive, and git would refuse
-# the readcon checkout.
+# Root would keep the uid stored in the archive.
 tar --no-same-owner -C "$work/src" -xzf "$src_tar"
 src=$work/src/seams-core-${version}
-# readcon-core v0.16.2, readcon-db v0.1.8. nodownload will not clone them.
-# The dist tree already has the wrap checkout, with no .git. Replace it.
-pin_repo() {
-  local url=$1 sha=$2 dest=$3 got
-  rm -rf "$dest"
-  git init "$dest"
-  git -C "$dest" remote add origin "$url"
-  git -C "$dest" fetch --depth 1 origin "$sha"
-  git -C "$dest" checkout --detach FETCH_HEAD
-  got=$(git -C "$dest" rev-parse HEAD)
-  if [[ $got != "$sha" ]]; then
-    printf '%s\n' "checkout $got is not $sha" >&2
+# The archive holds the source of every subproject and each crate it uses
+# (scripts/dist_vendor.py), so Cargo needs no network. The archives of
+# v2.14.0 and older have no crates.
+for manifest in "$src"/subprojects/*/Cargo.toml; do
+  crate=${manifest%/Cargo.toml}
+  if ! grep -qs vendored-sources "$crate/.cargo/config.toml"; then
+    printf '%s\n' "$src_tar has no vendored crates for ${crate##*/}" >&2
     exit 1
   fi
-}
-pin_repo https://github.com/lode-org/readcon-core.git \
-  9e12ea9727d5f3c85d8eeb4d927beb634e1bdb59 \
-  "$src/subprojects/readcon-core"
-pin_repo https://github.com/lode-org/readcon-db.git \
-  0001a2c5a931bdde6bc8fe9b308f666dc28f4fe5 \
-  "$src/subprojects/readcon-db"
+done
+export CARGO_NET_OFFLINE=true
 export CARGO_HOME=$work/cargo
 export RUSTUP_HOME=$work/rustup
 # rustup 1.29.3
@@ -150,7 +139,7 @@ curl --proto '=https' --tlsv1.2 -fsS \
   https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init
 echo "${rustup_sha256}  $work/rustup-init" | sha256sum -c -
 chmod +x "$work/rustup-init"
-"$work/rustup-init" -y --default-toolchain 1.89.0 --profile minimal
+"$work/rustup-init" -y --default-toolchain 1.91.1 --profile minimal
 # rustup writes this file.
 . "$CARGO_HOME/env"
 printf '%s\n' "rustc: $(rustc --version)"

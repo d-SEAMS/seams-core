@@ -1,31 +1,49 @@
 # compute dseams
 
-In-run CHILL+ labels from `seams_chill_plus_species` in `seams_c_api.h`.
+`compute dseams` writes the CHILL+ label of each atom with `seams_chill_plus`.
+Its source is `engines/lammps/compute_dseams.cpp` and `compute_dseams.h`,
+which Meson also builds as `dseamsplugin.so` (`plugin load`). This directory
+contains `build_compute.sh`, `in.dseams`, and `water.data` (four oxygen sites).
 
+`build_compute.sh PREFIX [LAMMPS_SRC]` builds LAMMPS with the style compiled
+in and runs `in.dseams`. `PREFIX` is an installed d-SEAMS with `seams.h` and
+`seams.pc`; flags come from `pkg-config seams`. Without `LAMMPS_SRC`, it
+clones LAMMPS `stable_22Jul2025_update5` into `.lammps-src` at the repository
+root. It copies the two files into `src/` and builds `lmp` with CMake in
+`build-dseams` inside that tree, with the `MOLECULE` package for atom styles
+with molecule IDs. `BUILD_MPI=on` links MPI (default `off`), and `JOBS` sets
+the number of compilers (default: all processors). By hand, copy the two
+files into `LAMMPS/src` and build with `pkg-config --cflags --libs seams`.
+
+`in.dseams` reads `water.data` with `pair_style zero`, runs zero steps, and
+writes `dump.chill`, whose last column is the label. Run it with the style
+compiled in, or with a stock LAMMPS built with the `PLUGIN` package:
+
+```bash
+lmp -in in.dseams
+lmp -in in.dseams -var plugin /path/to/dseamsplugin.so
 ```
-compute ice all dseams
-dump 1 all custom 1 dump.chill id type x y z c_ice
-```
 
-The optional keywords are `graph cutoff|mutual`, `cutoff R`
-(angstrom), `type I`, and `mol water` or `mol ID`. The defaults are
-`graph cutoff cutoff 3.5`. `graph mutual` keeps the mutual four nearest
-neighbours inside `R + 1.5`, as `seams chill-plus --graph mutual` does.
-`type I` scores water oxygens of LAMMPS type I and leaves every other
-type unclassified. `mol water` keeps the oxygen of each multi-atom
-molecule. A mixed frame that sets neither is an error, rather than
-labeling ions as water. A single-type frame is unchanged.
+All keywords are optional. `cutoff R` sets the cutoff in angstrom (default
+`3.5`). `graph cutoff|mutual` picks the graph (default `cutoff`; `mutual`
+keeps the mutual four nearest neighbours). `rule published|ovito` picks the
+rule (default `published`). `type I` scores LAMMPS type `I` as water oxygens.
+`mol water` scores the type that occurs once in each multi-atom molecule and
+needs an atom style with molecule IDs. A group with multiple types that sets
+neither `type` nor `mol water` is an error. Group atoms that are not scored
+read `6` (unclassified); atoms outside the group read `-1`.
 
-The dump column is the same integer table as `seams chill-plus`
-(0 cubic, 1 hexagonal, 2 water, 3 interfacial, 4 clathrate,
-5 interClathrate, 6 unclassified). Copy these two sources into
-`LAMMPS/src` and add `-I` to the seams-core include path.
+Label numbers match `seams chill-plus`: `0` cubic, `1` hexagonal, `2` water,
+`3` interfacial, `4` clathrate, `5` interClathrate, `6` unclassified.
 
-`in.dseams` reads `water.data` (four oxygen sites) with `pair_style zero`
-and writes `dump.chill`. The compute copies `nlocal` xyz and calls
-`seams_chill_plus`; it does not take the LAMMPS neighbour list.
+To score the atoms of one molecule, give the compute a LAMMPS group:
+`group one molecule ID`, then `compute ice one dseams type I`.
 
-`tests/test_phase.cpp` checks that the compute's label function is
-`seams_chill_plus`. `build_compute.sh PREFIX` clones LAMMPS
-`stable_22Jul2025_update5`, copies these two sources into `src/`,
-links `libyodaLib` from `PREFIX`, and runs `in.dseams`.
+The compute takes positions from LAMMPS and builds its own neighbour list; it
+does not use the LAMMPS neighbour list. On multiple MPI ranks, it gathers the
+atoms of the group on rank 0, labels the whole cell once with
+`seams_chill_plus`, and gives each rank the labels of its own atoms, so the
+labels do not depend on the number of ranks. The engine workflow runs the
+plugin on one and two MPI ranks against `seams chill-plus` and runs
+`in.dseams`; `tests/test_phase.cpp` compares the last column of `dump.chill`
+with `seams_chill_plus_flat`.

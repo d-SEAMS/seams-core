@@ -9,12 +9,15 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "seams.hpp"
+#include <generic.hpp>
 #include <trajectory.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <numbers>
 #include <random>
@@ -168,6 +171,18 @@ double norm3(const std::array<double, 3> &a) {
   return std::hypot(a[0], a[1], a[2]);
 }
 
+// Displacements on the grid of 2^-10, up to 32 along each axis.
+std::vector<std::array<double, 3>> gridDeltas(int count, std::uint64_t seed) {
+  std::mt19937_64 rng(seed);
+  std::vector<std::array<double, 3>> out(static_cast<std::size_t>(count));
+  for (auto &d : out) {
+    for (double &x : d) {
+      x = static_cast<double>(static_cast<int>(rng() % 65536) - 32768) / 1024.0;
+    }
+  }
+  return out;
+}
+
 } // namespace
 
 TEST_CASE("Unwrapping takes the Euclidean image on a skewed LAMMPS cell",
@@ -279,6 +294,121 @@ TEST_CASE("Minimum image matches brute force on random LAMMPS-legal cells",
   }
   // The sample must contain cells where rounding is not the minimum image.
   CHECK(roundedMisses > 100);
+}
+
+TEST_CASE("Minimum image of a tilted cell scales with the cell",
+          "[trajectory][unwrap][triclinic]") {
+  // A power of two scales the cell and the displacement without rounding,
+  // while the areas and the volume of the cell leave the range of a double.
+  const double unit9[9] = {0.0, 0.0, 0.0, 18.0, 10.5, 11.5, -8.75, 6.875, 2.875};
+  const auto unit = traj::BoxCell::fromBox9(unit9);
+  REQUIRE(unit.ok);
+  const auto deltas = gridDeltas(200, 20261225);
+  int roundedMisses = 0;
+  for (const auto &d : deltas) {
+    const double want = norm3(bruteForceImage(d, unit9, 6));
+    roundedMisses += norm3(roundedFractionalImage(d, unit9)) > want + 1e-9;
+    CHECK(norm3(unit.micDelta(d[0], d[1], d[2])) == Catch::Approx(want).epsilon(1e-12));
+  }
+  CHECK(roundedMisses > 20);
+  for (const int k : {-350, -272, -100, 100, 256, 330}) {
+    INFO("scale 2^" << k);
+    double box9[9];
+    std::transform(unit9, unit9 + 9, box9, [k](double x) { return std::ldexp(x, k); });
+    const auto cell = traj::BoxCell::fromBox9(box9);
+    REQUIRE(cell.ok);
+    CHECK(cell.halfMin == Catch::Approx(std::ldexp(unit.halfMin, k)).epsilon(1e-14));
+    for (const auto &d : deltas) {
+      const double want = std::ldexp(norm3(unit.micDelta(d[0], d[1], d[2])), k);
+      const std::array<double, 3> there = {std::ldexp(d[0], k), std::ldexp(d[1], k),
+                                           std::ldexp(d[2], k)};
+      CHECK(norm3(cell.micDelta(there[0], there[1], there[2])) ==
+            Catch::Approx(want).epsilon(1e-12));
+      CHECK(norm3(cell.micDeltaSearch(there[0], there[1], there[2])) ==
+            Catch::Approx(want).epsilon(1e-12));
+    }
+  }
+
+  // With a and b smaller than c only the area of their face leaves it.
+  const double flat9[9] = {0.0,
+                           0.0,
+                           0.0,
+                           std::ldexp(18.0, -272),
+                           std::ldexp(10.5, -272),
+                           std::ldexp(11.5, -232),
+                           std::ldexp(-8.75, -272),
+                           0.0,
+                           0.0};
+  const double plane9[9] = {0.0, 0.0, 0.0, 18.0, 10.5, 11.5, -8.75, 0.0, 0.0};
+  const auto flat = traj::BoxCell::fromBox9(flat9);
+  REQUIRE(flat.ok);
+  for (const auto &d : deltas) {
+    const double want = std::ldexp(norm3(bruteForceImage({d[0], d[1], 0.0}, plane9, 6)), -272);
+    const double x = std::ldexp(d[0], -272);
+    const double y = std::ldexp(d[1], -272);
+    CHECK(norm3(flat.micDelta(x, y, 0.0)) == Catch::Approx(want).epsilon(1e-12));
+    CHECK(norm3(flat.micDeltaSearch(x, y, 0.0)) == Catch::Approx(want).epsilon(1e-12));
+  }
+}
+
+TEST_CASE("Minimum image does not depend on the edges that span the lattice",
+          "[trajectory][unwrap][triclinic]") {
+  // b + 2^20 a and c + 2^10 b span the lattice of a, b and c. The numbers are
+  // multiples of 2^-10, so the sums are exact.
+  const double near9[9] = {0.0, 0.0, 0.0, 18.0, 10.5, 11.5, -8.75, 6.875, 2.875};
+  double far9[9];
+  std::copy_n(near9, 9, far9);
+  far9[6] = near9[6] + 1048576.0 * near9[3];
+  far9[7] = near9[7] + 1024.0 * far9[6];
+  far9[8] = near9[8] + 1024.0 * near9[4];
+  const auto near = traj::BoxCell::fromBox9(near9);
+  const auto far = traj::BoxCell::fromBox9(far9);
+  REQUIRE(near.ok);
+  REQUIRE(far.ok);
+  std::vector<double> wrapped;
+  for (const auto &d : gridDeltas(200, 20261226)) {
+    const auto want = near.micDelta(d[0], d[1], d[2]);
+    CHECK(dist3(far.micDelta(d[0], d[1], d[2]), want) < 1e-12);
+    wrapped.insert(wrapped.end(), d.begin(), d.end());
+  }
+  const std::size_t frames = wrapped.size() / 3;
+  std::vector<double> want(wrapped.size());
+  std::vector<double> got(wrapped.size());
+  REQUIRE(traj::unwrapPositions(wrapped.data(), frames, 1, near9, 1, want.data()));
+  REQUIRE(traj::unwrapPositions(wrapped.data(), frames, 1, far9, 1, got.data()));
+  for (std::size_t i = 0; i < want.size(); ++i) {
+    CHECK(got[i] == Catch::Approx(want[i]).margin(1e-9));
+  }
+}
+
+TEST_CASE("A step without a minimum image leaves the last frame in place",
+          "[trajectory][unwrap][triclinic]") {
+  // The first atom moves by 4 in the frame that fails, and by 4 again in the
+  // next one: 8 from the last good frame, which is -2 in a cell of edge 10.
+  const double box9[9] = {0.0, 0.0, 0.0, 10.0, 10.0, 10.0, 2.5, -1.0, 1.5};
+  const double axis[3] = {0.0, 0.0, 1.0};
+  const double first[6] = {1.0, 2.0, 3.0, 5.0, 5.0, 5.0};
+  const double lost[6] = {5.0, 2.0, 3.0, 1e300, 5.0, 5.0};
+  const double last[6] = {9.0, 2.0, 3.0, 5.0, 5.0, 5.0};
+  const auto cell = traj::BoxCell::fromBox9(box9);
+  traj::TrajectoryUnwrapper unwrapper(2);
+  traj::MsdAccumulator msd(2, 0, 1, 1.0, axis);
+  double out[6];
+  REQUIRE(unwrapper.pushFrame(first, 2, cell, out));
+  REQUIRE(msd.push(first, 2, box9));
+  CHECK_THROWS_AS(unwrapper.pushFrame(lost, 2, cell, out), gen::mic::RangeError);
+  CHECK_THROWS_AS(msd.push(lost, 2, box9), gen::mic::RangeError);
+  CHECK(unwrapper.framesSeen() == 1);
+  CHECK(msd.framesSeen() == 1);
+  REQUIRE(unwrapper.pushFrame(last, 2, cell, out));
+  REQUIRE(msd.push(last, 2, box9));
+  CHECK(out[0] == Catch::Approx(-1.0).margin(1e-12));
+  CHECK(out[3] == Catch::Approx(5.0).margin(1e-12));
+  std::vector<double> lag, total, axial, lateral;
+  std::vector<std::size_t> origins;
+  msd.curve(lag, total, axial, lateral, origins);
+  REQUIRE(total.size() == 2);
+  CHECK(total[1] == Catch::Approx(2.0).margin(1e-12));
 }
 
 TEST_CASE("Ballistic and anisotropic MSD with arbitrary axis and negative controls",
@@ -433,6 +563,171 @@ TEST_CASE("Water vectors, generic dipoles, and axis order parameters",
   const auto ordIso = seams::orientation_order(octa, zAxis);
   CHECK(ordIso.mean_p1 == Catch::Approx(0.0).margin(1e-14));
   CHECK(ordIso.mean_p2 == Catch::Approx(0.0).margin(1e-14));
+}
+
+TEST_CASE("Order parameters of directions with a known distribution",
+          "[trajectory][dipole]") {
+  const std::array<double, 3> zAxis = {0.0, 0.0, 1.0};
+
+  SECTION("Directions that cover the sphere evenly have P1 = P2 = 0") {
+    // A Fibonacci lattice about z, seen along an axis that is no symmetry of it
+    // and no unit vector.
+    constexpr int count = 600;
+    std::vector<double> vectors;
+    for (int i = 0; i < count; ++i) {
+      const double up = 1.0 - (2.0 * i + 1.0) / count;
+      const double out = std::sqrt(1.0 - up * up);
+      const double turn = std::numbers::pi * (1.0 + std::sqrt(5.0)) * (i + 0.5);
+      vectors.insert(vectors.end(), {out * std::cos(turn), out * std::sin(turn), up});
+    }
+    const std::array<double, 3> oblique = {3.0, -4.0, 8.66};
+    const auto order = seams::orientation_order(vectors, oblique);
+    CHECK(std::abs(order.mean_p1) < 2e-3);
+    CHECK(std::abs(order.mean_p2) < 2e-3);
+  }
+
+  SECTION("A cone at the magic angle has P2 = 0 and keeps its P1") {
+    const double up = 1.0 / std::sqrt(3.0);
+    const double out = std::sqrt(2.0 / 3.0);
+    std::vector<double> vectors;
+    for (int i = 0; i < 16; ++i) {
+      const double turn = std::numbers::pi * i / 8.0;
+      vectors.insert(vectors.end(), {out * std::cos(turn), out * std::sin(turn), up});
+    }
+    const auto order = seams::orientation_order(vectors, zAxis);
+    CHECK(order.mean_p1 == Catch::Approx(up).margin(1e-13));
+    CHECK(order.mean_p2 == Catch::Approx(0.0).margin(1e-13));
+  }
+
+  SECTION("The dipole of an ion is taken about the mean position of its atoms") {
+    // One charge at the lower end of a pair two angstroms long, across a face.
+    const std::array<double, 9> box9 = {0, 0, 0, 10.0, 10.0, 10.0, 0, 0, 0};
+    const std::vector<double> xyz = {1.0, 1.0, 9.0, 1.0, 1.0, 1.0};
+    const std::vector<int> types = {1, 2};
+    const std::vector<int> ids = {1, 2};
+    const std::vector<int> mols = {1, 1};
+    seams::System sys;
+    sys.set_frame(xyz, box9, types, ids);
+    const auto lower = sys.molecule_dipoles(mols, std::vector<double>{1.0, 0.0});
+    const auto upper = sys.molecule_dipoles(mols, std::vector<double>{0.0, 1.0});
+    REQUIRE(lower.dipoles.size() == 3);
+    REQUIRE(upper.dipoles.size() == 3);
+    CHECK(lower.dipoles[2] == Catch::Approx(-1.0).margin(1e-14));
+    CHECK(upper.dipoles[2] == Catch::Approx(1.0).margin(1e-14));
+  }
+
+  SECTION("A molecule without a dipole has no direction and stays out of the means") {
+    // O=C=O is symmetric about its carbon. The pair is polar along z.
+    const std::array<double, 9> box9 = {0, 0, 0, 10.0, 10.0, 10.0, 0, 0, 0};
+    const std::vector<double> xyz = {5.0, 5.0, 5.0, 5.0, 5.0, 6.125, 5.0, 5.0, 3.875,
+                                     1.0, 1.0, 1.0, 1.0, 1.0, 2.0};
+    const std::vector<int> types = {1, 2, 2, 3, 4};
+    const std::vector<int> ids = {1, 2, 3, 4, 5};
+    const std::vector<int> mols = {1, 1, 1, 2, 2};
+    const std::vector<double> charges = {0.70, -0.35, -0.35, -0.50, 0.50};
+    seams::System sys;
+    sys.set_frame(xyz, box9, types, ids);
+    const auto dipoles = sys.molecule_dipoles(mols, charges);
+    REQUIRE(dipoles.mol_ids == std::vector<int>{1, 2});
+    for (std::size_t k = 0; k < 5; ++k) {
+      CHECK(dipoles.dipoles[k] == Catch::Approx(0.0).margin(1e-14));
+    }
+    CHECK(dipoles.dipoles[5] == Catch::Approx(0.5).margin(1e-14));
+
+    const auto order = seams::orientation_order(dipoles.dipoles, zAxis);
+    CHECK(std::isnan(order.cos_theta[0]));
+    CHECK(std::isnan(order.p2[0]));
+    CHECK(order.cos_theta[1] == Catch::Approx(1.0).margin(1e-14));
+    CHECK(order.mean_p1 == Catch::Approx(1.0).margin(1e-14));
+    CHECK(order.mean_p2 == Catch::Approx(1.0).margin(1e-14));
+  }
+}
+
+TEST_CASE("Molecular vectors do not depend on the order of the atoms",
+          "[trajectory][dipole]") {
+  // Two waters with gaps in their atom IDs. The first one lies across a face of
+  // the box and points up, with its hydrogens along x. The second one points
+  // down, with its hydrogens along y. The vector between two hydrogens runs from
+  // the lower atom ID to the higher one.
+  struct Atom {
+    int id;
+    int type;
+    int mol;
+    double charge;
+    std::array<double, 3> at;
+  };
+  const std::vector<Atom> atoms = {
+      {100, 2, 1, -0.8476, {2.0, 2.0, 9.9}},     {105, 1, 1, 0.4238, {2.757, 2.0, 0.486}},
+      {110, 1, 1, 0.4238, {1.243, 2.0, 0.486}},  {200, 2, 2, -0.8476, {8.0, 3.0, 5.0}},
+      {205, 1, 2, 0.4238, {8.0, 3.757, 4.414}},  {210, 1, 2, 0.4238, {8.0, 2.243, 4.414}}};
+  const std::array<double, 9> box9 = {0, 0, 0, 10.0, 10.0, 10.0, 0, 0, 0};
+  using Row = std::array<double, 3>;
+  const auto near = [](const std::vector<int> &rows, const std::vector<double> &values, int mol,
+                       const Row &wanted) {
+    const auto at = std::find(rows.begin(), rows.end(), mol);
+    REQUIRE(at != rows.end());
+    const auto first = 3 * static_cast<std::size_t>(at - rows.begin());
+    REQUIRE(values.size() >= first + 3);
+    for (std::size_t k = 0; k < 3; ++k) {
+      CHECK(values[first + k] == Catch::Approx(wanted[k]).margin(1e-12));
+    }
+  };
+
+  const std::vector<std::vector<std::size_t>> orders = {
+      {0, 1, 2, 3, 4, 5}, {1, 0, 2, 4, 3, 5}, {5, 2, 4, 1, 3, 0}};
+  for (const auto &order : orders) {
+    INFO("the first atom has ID " << atoms[order[0]].id);
+    std::vector<double> xyz;
+    std::vector<int> types;
+    std::vector<int> ids;
+    std::vector<int> mols;
+    std::vector<double> charges;
+    for (const std::size_t i : order) {
+      xyz.insert(xyz.end(), atoms[i].at.begin(), atoms[i].at.end());
+      types.push_back(atoms[i].type);
+      ids.push_back(atoms[i].id);
+      mols.push_back(atoms[i].mol);
+      charges.push_back(atoms[i].charge);
+    }
+    seams::System sys;
+    sys.set_frame(xyz, box9, types, ids);
+    sys.set_mols(mols);
+
+    const auto water = sys.water_vectors(2, 1);
+    REQUIRE(water.mol_ids.size() == 2);
+    near(water.mol_ids, water.oh_mid, 1, {0.0, 0.0, 0.586});
+    near(water.mol_ids, water.oh_mid, 2, {0.0, 0.0, -0.586});
+    near(water.mol_ids, water.bisector, 1, {0.0, 0.0, 1.0});
+    near(water.mol_ids, water.bisector, 2, {0.0, 0.0, -1.0});
+    near(water.mol_ids, water.hh, 1, {-1.514, 0.0, 0.0});
+    near(water.mol_ids, water.hh, 2, {0.0, -1.514, 0.0});
+    near(water.mol_ids, water.hh_unit, 1, {-1.0, 0.0, 0.0});
+    near(water.mol_ids, water.hh_unit, 2, {0.0, -1.0, 0.0});
+
+    const auto dipole = sys.molecule_dipoles(mols, charges);
+    REQUIRE(dipole.mol_ids.size() == 2);
+    near(dipole.mol_ids, dipole.dipoles, 1, {0.0, 0.0, 2.0 * 0.4238 * 0.586});
+    near(dipole.mol_ids, dipole.dipoles, 2, {0.0, 0.0, -2.0 * 0.4238 * 0.586});
+    near(dipole.mol_ids, dipole.unit_vectors, 1, {0.0, 0.0, 1.0});
+    near(dipole.mol_ids, dipole.unit_vectors, 2, {0.0, 0.0, -1.0});
+
+    // Without molecules an oxygen takes the two hydrogens next to it. The rows
+    // follow the oxygens of the frame.
+    seams::System loose;
+    loose.set_frame(xyz, box9, types, ids);
+    const auto pairs = loose.water_vectors(2, 1);
+    REQUIRE(pairs.mol_ids.size() == 2);
+    std::vector<int> rows;
+    for (const std::size_t i : order) {
+      if (atoms[i].type == 2) {
+        rows.push_back(atoms[i].mol);
+      }
+    }
+    near(rows, pairs.oh_mid, 1, {0.0, 0.0, 0.586});
+    near(rows, pairs.oh_mid, 2, {0.0, 0.0, -0.586});
+    near(rows, pairs.hh, 1, {-1.514, 0.0, 0.0});
+    near(rows, pairs.hh, 2, {0.0, -1.514, 0.0});
+  }
 }
 
 TEST_CASE("Continuous vs intermittent H-bond lifetime and rigid-rotor reorientation",

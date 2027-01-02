@@ -6,7 +6,7 @@ the waters. Slabs of 3.7 Å along z are written as a stack: ~H~ for
 hexagonal, ~C~ for cubic, ~.~ for a slab that is neither. The front
 is the first slab that is not crystal, times 3.7 Å. Ions are not
 waters, so they stay out of that count. You still want them in the
-box, because the liquid they sit in is the brine the ice is growing
+box; the liquid they sit in is the brine the ice is growing
 into.
 
 Packmol places six waters, one sodium and one chloride above a fixed

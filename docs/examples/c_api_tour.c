@@ -646,6 +646,11 @@ int main(int argc, char **argv) {
   seams_voronoi *cells = NULL;
   need("Voronoi cells", seams_voronoi_find(sites, 0, &cells), sites);
   printf("capi seams_voronoi_find ok\n");
+  const double site_radius[] = {1.7};
+  seams_voronoi *radical = NULL;
+  need("radical cells", seams_voronoi_find_radical(sites, site_radius, 1, 0, &radical), sites);
+  printf("capi seams_voronoi_find_radical ok\n");
+  seams_voronoi_destroy(radical);
   seams_system_destroy(sites);
   seams_voronoi_view geometry;
   need("Voronoi view", seams_voronoi_get_view(cells, &geometry), cells);
@@ -657,6 +662,12 @@ int main(int argc, char **argv) {
   size_t soap_dim = 0;
   need("soap", seams_soap_spectrum(ih, 4, 4, 3.5, 0.5, NULL, 0, NULL, 0, &soap_dim), ih);
   printf("capi seams_soap_spectrum %zu\n", soap_dim);
+  const seams_soap_route routes[] = {SEAMS_SOAP_COMPONENT, SEAMS_SOAP_ANGLE};
+  for (int k = 0; k < 2; ++k) {
+    need("soap route",
+         seams_soap_spectrum_route(ih, 4, 4, 3.5, 0.5, routes[k], NULL, 0, NULL, 0, &soap_dim), ih);
+  }
+  printf("capi seams_soap_spectrum_route %zu\n", soap_dim);
 
   free(mix_mols);
   free(wbis);

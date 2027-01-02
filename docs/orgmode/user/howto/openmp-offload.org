@@ -14,9 +14,9 @@ tries, in order, ~-mp=gpu~, then ~-mp=gpu -gpu=cc80~, then
 ~-mp=gpu -gpu=cuda11.6~, then ~-mp=gpu -gpu=cc80,cuda11.6~, then
 ~-fopenmp -fopenmp-targets=~ plus the ~offload_triple~ option (default
 ~nvptx64-nvidia-cuda~). The first set that links is used on the compile
-line and the link line. An HPC SDK that does not ship a toolkit
+line and the link line. An HPC SDK without a toolkit
 matching the driver still links when a ~-gpu=cudaX.Y~ set names a
-bundled release. The 22.3 SDK ships CUDA 11.6. The 23.7 SDK ships
+bundled release. The 22.3 SDK includes CUDA 11.6. The 23.7 SDK includes
 CUDA 12.2.
 
 * Configure and build

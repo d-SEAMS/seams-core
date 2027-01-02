@@ -1,3 +1,4 @@
+#include <centred.hpp>
 #include <ozaki.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -14,6 +15,7 @@
 #pragma GCC diagnostic pop
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -501,6 +503,56 @@ TEST_CASE("complex dots and bond correlations stay inside MPFR bounds", "[ozaki]
   }
 }
 
+TEST_CASE("Ozaki-II resolves the sign after large terms cancel", "[ozaki]") {
+  using namespace seams::product;
+  constexpr auto selected = Mode::OzakiII;
+  for (const int exponent : {40, 60, 100, 300, 600, 1000}) {
+    for (const double sign : {-1.0, 1.0}) {
+      CAPTURE(exponent, sign);
+      const double w = std::ldexp(1.0, exponent);
+      const double x[] = {w, -w, sign, 2 * sign};
+      const double y[] = {1, 1, 1, 1};
+      const auto d = realDot(x, y, 4, selected);
+      REQUIRE(d.certified);
+      REQUIRE(d.value == 3 * sign);
+      REQUIRE(d.bound < std::abs(d.value));
+      REQUIRE(mpfrAbsErr(x, y, 4, d.value) <= d.bound);
+      REQUIRE(realDotValue(x, y, 4, selected) == d.value);
+      const std::complex<double> a[] = {{w, -w}, {sign, 2 * sign}};
+      const std::complex<double> b[] = {{1, 1}, {1, 1}};
+      const auto full = complexDot(a, b, 2, selected);
+      REQUIRE(full.re == d.value);
+      REQUIRE(hermitianRealValue(a, b, 2, selected) == full.re);
+      REQUIRE(complexDot(a, b, 2, Mode::Repro).re == d.value);
+    }
+  }
+}
+
+TEST_CASE("the bond correlation and its error bound survive independent rescaling",
+          "[ozaki]") {
+  using namespace seams::product;
+  mpfr_t reference;
+  mpfr_init2(reference, 4096);
+  mpfr_set_d(reference, 0.5, MPFR_RNDN);
+  mpfr_sqrt(reference, reference, MPFR_RNDN);
+  for (auto mode : {Mode::Fp64, Mode::Dot2, Mode::OzakiI, Mode::OzakiII, Mode::Repro}) {
+    for (int exponent : {-1074, -850, -430, -300, 0, 300, 430, 850, 1023}) {
+      for (int other : {exponent, 0, -exponent / 2}) {
+        CAPTURE(modeName(mode), exponent, other);
+        const double x = std::ldexp(1.0, exponent), y = std::ldexp(1.0, other);
+        const std::complex<double> a[] = {{x, 0}}, b[] = {{y, y}};
+        const auto result = bondCorrelation(a, b, 1, mode);
+        requireErr(result.value, reference, std::numeric_limits<double>::epsilon());
+        if (mode != Mode::Fp64) {
+          REQUIRE(result.certified);
+          requireErr(result.value, reference, result.bound);
+        }
+      }
+    }
+  }
+  mpfr_clear(reference);
+}
+
 TEST_CASE("Ozaki-II GEMM Auto stays inside MPFR bounds", "[ozaki]") {
   checkAutoGemm(6, 5, 9, 9, 5, 5);
   checkAutoGemm(32, 4, 6, 9, 7, 8);
@@ -537,6 +589,72 @@ TEST_CASE("Dot2 matrix products support packed and padded rows", "[ozaki]") {
   REQUIRE(bounds[3] == 0.0);
 }
 
+TEST_CASE("reproducible matrix entries have the value and bound of individual dots", "[ozaki]") {
+  using namespace seams::product;
+  constexpr double largest = std::numeric_limits<double>::max();
+  constexpr double least = std::numeric_limits<double>::denorm_min();
+  const double a[] = {largest, largest, 1.0, 91.0, 0x1p-1022, 0x1p-1022, 0.0, 92.0};
+  const double b[] = {2.0, 0x1p-53, 31.0, -2.0, 0x1p-53, 32.0, 1.0, 0.0, 33.0};
+  for (bool certificate : {false, true}) {
+    double c[] = {0, 0, -2, 0, 0, -3};
+    double bounds[] = {-1, -1, -1, -1};
+    const auto info = gemm(2, 2, 3, a, 4, b, 3, c, 3, Mode::Repro, certificate ? bounds : nullptr);
+    REQUIRE(info.ok);
+    REQUIRE(c[0] == 1.0);
+    REQUIRE(c[1] == largest * 0x1p-52);
+    REQUIRE(c[2] == -2);
+    REQUIRE(c[3] == 0.0);
+    REQUIRE(c[4] == least);
+    REQUIRE(c[5] == -3);
+    if (certificate) {
+      double high = 0;
+      for (int i = 0; i < 2; ++i) {
+        for (int j = 0; j < 2; ++j) {
+          const double column[] = {b[j], b[j + 3], b[j + 6]};
+          const auto dot = realDot(a + 4 * i, column, 3, Mode::Repro);
+          REQUIRE(c[3 * i + j] == dot.value);
+          REQUIRE(bounds[2 * i + j] == dot.bound);
+          high = std::max(high, dot.bound);
+        }
+      }
+      REQUIRE(info.maxBound == high);
+    }
+  }
+}
+
+TEST_CASE("packed compensated products retain the smallest entry without a bounds request",
+          "[ozaki]") {
+  using namespace seams::product;
+  const double a[] = {0x1p-1022, 0x1p-1022, 1.0, 0.0};
+  const double b[] = {0x1p-53, 1.0, 0x1p-53, -1.0};
+  for (const bool certify : {false, true}) {
+    double c[4], bounds[4];
+    REQUIRE(gemm(2, 2, 2, a, 2, b, 2, c, 2, Mode::Dot2, certify ? bounds : nullptr).ok);
+    REQUIRE(c[0] == std::numeric_limits<double>::denorm_min());
+    REQUIRE(c[1] == 0.0);
+    REQUIRE(c[2] == 0x1p-53);
+    REQUIRE(c[3] == 1.0);
+  }
+}
+
+TEST_CASE("a zero inner dimension clears just the matrix and its packed bounds", "[ozaki]") {
+  using namespace seams::product;
+  for (auto mode : {Mode::Fp64, Mode::Dot2, Mode::Repro, Mode::OzakiI, Mode::OzakiII}) {
+    for (auto backend : {Int8Backend::Auto, Int8Backend::Scalar}) {
+      CAPTURE(modeName(mode), backend);
+      double c[] = {2, 3, -2, 4, 5, -3};
+      double bounds[] = {-1, -1, -1, -1};
+      REQUIRE(gemm(2, 2, 0, nullptr, 0, nullptr, 2, c, 3, mode, bounds, backend).ok);
+      REQUIRE(c[2] == -2);
+      REQUIRE(c[5] == -3);
+      for (int i = 0; i < 4; ++i) {
+        REQUIRE(c[i + i / 2] == 0);
+        REQUIRE(bounds[i] == 0);
+      }
+    }
+  }
+}
+
 TEST_CASE("finite means preserve the selected reduction and ignore missing values", "[ozaki]") {
   using namespace seams::product;
   const double missing[] = {std::numeric_limits<double>::quiet_NaN(),
@@ -547,6 +665,75 @@ TEST_CASE("finite means preserve the selected reduction and ignore missing value
     REQUIRE(std::isnan(meanOfFinite(missing, 2, r)));
     REQUIRE(std::isnan(meanOfFinite(nullptr, 0, r)));
   }
+}
+
+TEST_CASE("a compensated mean keeps the low term through the division", "[ozaki]") {
+  using namespace seams::product;
+  const double row[] = {std::numeric_limits<double>::quiet_NaN(), 1.0, 0x1p-53, 0.0};
+  constexpr double exact = 0x1.5555555555556p-2;
+  REQUIRE(meanOfFinite(row + 1, 3, Reduction::Neumaier) == exact);
+  REQUIRE(meanOfFinite(row, 4, Reduction::Neumaier) == exact);
+  for (auto r : {Reduction::Left, Reduction::Pairwise, Reduction::Repro}) {
+    REQUIRE(meanOfFinite(row, 4, r) == 1.0 / 3.0);
+  }
+}
+
+TEST_CASE("a running group keeps its population and the low term of its mean", "[ozaki]") {
+  seams::rows::RunningMean group;
+  REQUIRE(group.size() == 0);
+  REQUIRE(group.value() == 0.0);
+  group.add(1.0);
+  group.add(0x1p-53);
+  group.add(0.0);
+  REQUIRE(group.size() == 3);
+  REQUIRE(group.value() == 0x1.5555555555556p-2);
+  group.add(-1.0);
+  REQUIRE(group.size() == 4);
+  REQUIRE(group.value() == 0x1p-55);
+}
+
+TEST_CASE("a finite compensated mean can have an overflowing sum", "[ozaki]") {
+  using namespace seams::product;
+  const double edge = std::numeric_limits<double>::max();
+  const double row[] = {edge, edge, -edge, -edge, 1.0};
+  REQUIRE(meanOfFinite(row, 2, Reduction::Neumaier) == edge);
+  REQUIRE(meanOfFinite(row, 5, Reduction::Neumaier) == 0.2);
+}
+
+TEST_CASE("compensated products recover finite results across the exponent range", "[ozaki]") {
+  using namespace seams::product;
+  constexpr auto mode = Mode::Dot2;
+  constexpr double largest = std::numeric_limits<double>::max();
+  constexpr double least = std::numeric_limits<double>::denorm_min();
+  for (int n : {3, 14, 32, 33, 97}) {
+    CAPTURE(n);
+    std::vector<double> a(static_cast<std::size_t>(n)), b(a.size());
+    a[0] = a[1] = largest;
+    a[2] = 1.0;
+    b[0] = 2.0;
+    b[1] = -2.0;
+    b[2] = 1.0;
+    const auto cancelled = realDot(a.data(), b.data(), n, mode);
+    REQUIRE(cancelled.certified);
+    REQUIRE(cancelled.value == 1.0);
+    REQUIRE(realDotValue(a.data(), b.data(), n, mode) == cancelled.value);
+    a[0] = a[1] = 0x1p-1022;
+    b[0] = b[1] = 0x1p-53;
+    b[2] = 0.0;
+    const auto small = realDot(a.data(), b.data(), n, mode);
+    REQUIRE(small.certified);
+    REQUIRE(small.value == least);
+    REQUIRE(realDotValue(a.data(), b.data(), n, mode) == least);
+  }
+  using Z = std::complex<double>;
+  const Z x[] = {{largest, largest}, {1, 0}}, y[] = {{2, -2}, {1, 0}};
+  REQUIRE(complexDot(x, y, 2, mode).re == 1.0);
+  REQUIRE(hermitianRealValue(x, y, 2, mode) == 1.0);
+  const Z u[] = {{0x1p-1022, 0x1p-1022}}, v[] = {{0x1p-53, 0x1p-53}};
+  const auto small = complexDot(u, v, 1, mode);
+  REQUIRE(small.certified);
+  REQUIRE(small.re == least);
+  REQUIRE(hermitianRealValue(u, v, 1, mode) == small.re);
 }
 
 TEST_CASE("repro dots round the full product exponent range once", "[ozaki]") {

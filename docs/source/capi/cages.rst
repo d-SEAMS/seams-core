@@ -4,7 +4,7 @@ Cages
 
 Hexagonal, cubic, and signature cages.
 
-The stable C interface provides 134 exported functions through ``include/seams.h``.
+The stable C interface provides 136 exported functions through ``include/seams.h``.
 
 .. literalinclude:: ../../../docs/examples/capi_cages.c
    :language: c
@@ -186,7 +186,7 @@ Per-atom ice shell label.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_INTERNAL, ::SEAMS_ERR_NOMEM.
 
-labels[i] is 0 for ice Ih, 1 for ice Ic, 2 for stacking disorder, or -1 when the shell does not match. A non-positive shell_rmsd selects the library ceiling (the scale-free second-shell residual, 0.15).
+labels[i] is 0 for ice Ih, 1 for ice Ic, 2 for stacking disorder, or -1 when the shell does not match. A non-positive shell_rmsd selects the library ceiling (the scale-free second-shell residual, 0.15). The labels do not depend on which cell of a lattice the frame has, as long as the crystal is not turned. In a frame without a cell every label is -1.
 
 @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns labels. @par Thread safety Exclusive use of sys. @par Example @code seams_system_symmetry(sys, 0.0, labels, n); @endcode
 
@@ -338,7 +338,7 @@ Perfect and imperfect prism counts by ring size.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
-Rings come from the mutual four-nearest graph inside cutoff + 1.5.
+Rings come from the mutual four-nearest graph. The search uses cutoff + 1.5 as a cell-size hint.
 
 @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns both buffers. @par Thread safety Exclusive use of sys. @par Example @code int perfect[7], imperfect[7]; seams_prisms(sys, 3.5, 0, perfect, imperfect, 7); @endcode
 

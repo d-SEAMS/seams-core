@@ -19,22 +19,36 @@
 
 #include <smooth_cv.hpp>
 
+#include <citations_registry.hpp>
+#include <delta_row.hpp>
 #include <generic.hpp>
 #include <neighbours.hpp>
+#include <periodic_rows.hpp>
 #include <region_errors.hpp>
 #include <ring_arithmetic.hpp>
+#include <vec3.hpp>
+
+#include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
+#include <rgsafemath_lanes.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <numeric>
 #include <map>
 #include <new>
+#include <numbers>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
+
+#define RGSAFEMATH_LANES_EACH "switch_lanes.hpp"
+#include <rgsafemath_lanes_each.hpp>
 
 // Defined in ring_count_fast.cpp. Returns false when maxRing is outside
 // 3..6 or the output cannot hold every size. A count of length at most 6
@@ -45,6 +59,18 @@ bool algebraicRingCounts(int n, const std::vector<int> &off, const std::vector<i
                          std::vector<double> &out);
 
 namespace {
+
+void switches(const smooth::RationalSwitch &sw, const double *distance, std::size_t n,
+              double *value, double *slope) {
+  RGSAFEMATH_LANES_PICK(smooth, switchRow(sw, distance, n, value, slope))
+}
+
+void roots(double *value, std::size_t n) { RGSAFEMATH_LANES_PICK(smooth, rootRow(value, n)) }
+
+void units(const double *x, const double *y, const double *z, const double *length, std::size_t n,
+           std::array<double, 3> *unit) {
+  RGSAFEMATH_LANES_PICK(smooth, unitRow(x, y, z, length, n, unit))
+}
 
 // Forward-mode value with derivatives in 38 slots: the 36 bonds of a
 // hexagon pair and its two ring weights.
@@ -149,14 +175,6 @@ void canonicalSpan(int *begin, int *end) {
   }
 }
 
-double logistic(double z) {
-  if (z >= 0.0) {
-    return 1.0 / (1.0 + std::exp(-z));
-  }
-  const double e = std::exp(z);
-  return e / (1.0 + e);
-}
-
 bool sizeMatches(int ringSize, int size) { return size == 0 || ringSize == size; }
 
 // Must run before any output is written, so that an error leaves the
@@ -174,58 +192,6 @@ struct PrincipalAxes {
   double value[3];
   double axis[3][3];
 };
-
-// Cyclic Jacobi rotations (Demmel and Veselic, SIAM J. Matrix Anal. Appl. 13,
-// 1204, 1992). The closed form for the eigenvalues takes an arccosine near 1
-// when two of them are close, as the two small ones of a thin cluster are,
-// and is then off by about 1e-8 of the largest.
-PrincipalAxes principalAxes(const double m[3][3]) {
-  double a[3][3] = {{m[0][0], m[0][1], m[0][2]},
-                    {m[0][1], m[1][1], m[1][2]},
-                    {m[0][2], m[1][2], m[2][2]}};
-  PrincipalAxes out{{0.0, 0.0, 0.0}, {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
-  constexpr int kSweeps = 32;
-  constexpr int kTurns[3][3] = {{0, 1, 2}, {0, 2, 1}, {1, 2, 0}};
-  for (int sweep = 0; sweep < kSweeps; ++sweep) {
-    bool rotated = false;
-    for (const auto &turn : kTurns) {
-      const int p = turn[0];
-      const int q = turn[1];
-      const int r = turn[2];
-      const double apq = a[p][q];
-      const double level = std::sqrt(std::fabs(a[p][p])) * std::sqrt(std::fabs(a[q][q]));
-      // A smaller entry moves both eigenvalues by less than their rounding.
-      if (!(std::fabs(apq) > 0x1p-53 * level)) {
-        continue;
-      }
-      rotated = true;
-      const double gap = a[q][q] - a[p][p];
-      const double t = 2.0 * apq / (gap + std::copysign(std::hypot(gap, 2.0 * apq), gap));
-      const double c = 1.0 / std::sqrt(1.0 + t * t);
-      const double s = t * c;
-      const double arp = a[r][p];
-      const double arq = a[r][q];
-      a[p][p] -= t * apq;
-      a[q][q] += t * apq;
-      a[p][q] = a[q][p] = 0.0;
-      a[r][p] = a[p][r] = c * arp - s * arq;
-      a[r][q] = a[q][r] = s * arp + c * arq;
-      for (int k = 0; k < 3; ++k) {
-        const double vp = out.axis[p][k];
-        const double vq = out.axis[q][k];
-        out.axis[p][k] = c * vp - s * vq;
-        out.axis[q][k] = s * vp + c * vq;
-      }
-    }
-    if (!rotated) {
-      break;
-    }
-  }
-  for (int k = 0; k < 3; ++k) {
-    out.value[k] = a[k][k];
-  }
-  return out;
-}
 
 } // namespace
 
@@ -253,8 +219,9 @@ void RationalSwitch::validate() const {
 }
 
 RationalSwitch makeSwitch(double r0, double d0, int n, int m, double dOn, double dMax) {
-  if (m == 0 && n > std::numeric_limits<int>::max() / 2) {
-    throw std::invalid_argument("m = 0 selects 2n, which is out of range for this n");
+  if (m == 0 && (n < 1 || n > kMaxSwitchExponent / 2)) {
+    throw std::invalid_argument("m = 0 requires n >= 1 and 2n <= " +
+                                std::to_string(kMaxSwitchExponent));
   }
   RationalSwitch sw;
   sw.r0 = r0;
@@ -267,67 +234,14 @@ RationalSwitch makeSwitch(double r0, double d0, int n, int m, double dOn, double
   return sw;
 }
 
-#if defined(__GNUC__) && !defined(__clang__)
-__attribute__((optimize("fp-contract=off")))
-#endif
 double RationalSwitch::operator()(double r, double &dsdr) const {
-  dsdr = 0.0;
-  if (r >= dMax) {
-    return 0.0;
-  }
-  // Horner for 1 + y + ... + y^(k-1) and its derivative. Only 0 <= y <= 1
-  // is evaluated, where they are at most k and k^2.
-  auto geometric = [](double y, int k, double &deriv) {
-    double sum = 0.0;
-    deriv = 0.0;
-    for (int i = 0; i < k; ++i) {
-      deriv = deriv * y + sum;
-      sum = sum * y + 1.0;
-    }
-    return sum;
-  };
-  double rational = 1.0;
-  double dRational = 0.0;
-  const double dr = r - d0;
-  if (dr >= 0.0) {
-    double dn = 0.0;
-    double dm = 0.0;
-    if (dr <= r0) {
-      const double x = dr / r0;
-      const double sn = geometric(x, n, dn);
-      const double sm = geometric(x, m, dm);
-      rational = sn / sm;
-      dRational = (dn * sm - sn * dm) / (sm * sm) / r0;
-    } else {
-      // Past x = 1 a power of x overflows for large exponents, so use
-      // R = y^(m-n) G_n(y) / G_m(y) with y = 1 / x and G_k the geometric sum.
-      const double y = r0 / dr;
-      const double sn = geometric(y, n, dn);
-      const double sm = geometric(y, m, dm);
-      const double q = sn / sm;
-      const double dq = (dn * sm - sn * dm) / (sm * sm);
-      const double gap = static_cast<double>(m - n);
-      const double p = std::pow(y, gap);
-      rational = p * q;
-      dRational = -p * (gap * q + y * dq) / dr;
-    }
-  }
-  if (!(r > dOn)) {
-    dsdr = dRational;
-    return rational;
-  }
-  // T = 1 - u^3 (10 - 15u + 6u^2) = v^3 (1 + 3u + 6u^2) with v = 1 - u. Each
-  // form is evaluated on the half where it has no cancellation, so T stays
-  // in [0, 1] and is not rounded below zero next to dMax. The rational
-  // factor multiplies T' before the division by the width so that a zero
-  // factor stays zero.
-  const double width = dMax - dOn;
-  const double u = (r - dOn) / width;
-  const double v = (dMax - r) / width;
-  const double taper = u <= 0.5 ? 1.0 - u * u * u * (10.0 - 15.0 * u + 6.0 * u * u)
-                                : v * v * v * (1.0 + 3.0 * u + 6.0 * u * u);
-  dsdr = dRational * taper - rational * (30.0 * u * u * v * v) / width;
-  return rational * taper;
+  return evaluate(r, &dsdr);
+}
+
+double RationalSwitch::evaluate(double r, double *dsdr) const {
+  double value = 0.0;
+  switches(*this, &r, 1, &value, dsdr);
+  return value;
 }
 
 int Topology::edgeOf(int i, int j) const {
@@ -789,37 +703,34 @@ void eachShortcut(const Topology &topo, const int *ring, int k, std::vector<char
       const int goal = ring[pb];
       const int limit = d - 1;
       if (d <= 3) {
-        onPath[static_cast<std::size_t>(from)] = 1;
-        for (int a = topo.adjOff[static_cast<std::size_t>(from)];
-             a < topo.adjOff[static_cast<std::size_t>(from) + 1] && !stop; ++a) {
-          const int v = topo.adjAtom[static_cast<std::size_t>(a)];
-          const int e = topo.adjEdge[static_cast<std::size_t>(a)];
-          if (onPath[static_cast<std::size_t>(v)] != 0) {
-            continue;
-          }
-          if (v == goal) {
-            emit(&e, 1);
-            continue;
-          }
-          if (d < 3) {
-            continue;
-          }
-          onPath[static_cast<std::size_t>(v)] = 1;
-          for (int b = topo.adjOff[static_cast<std::size_t>(v)];
-               b < topo.adjOff[static_cast<std::size_t>(v) + 1]; ++b) {
-            const int w = topo.adjAtom[static_cast<std::size_t>(b)];
-            if (onPath[static_cast<std::size_t>(w)] != 0 || w != goal) {
-              continue;
-            }
-            const int pair[2] = {e, topo.adjEdge[static_cast<std::size_t>(b)]};
-            emit(pair, 2);
-            if (stop) {
-              break;
-            }
-          }
-          onPath[static_cast<std::size_t>(v)] = 0;
+        // The rows ascend, so an atom between the two is in both of them, and
+        // one pass over the rows meets the paths in the order of the walk.
+        const auto row = [&](int atom) {
+          const auto begin = static_cast<std::size_t>(topo.adjOff[static_cast<std::size_t>(atom)]);
+          const auto end =
+              static_cast<std::size_t>(topo.adjOff[static_cast<std::size_t>(atom) + 1]);
+          return std::pair{begin, end};
+        };
+        auto [a, aEnd] = row(from);
+        auto [b, bEnd] = row(goal);
+        if (d < 3) {
+          b = bEnd;
         }
-        onPath[static_cast<std::size_t>(from)] = 0;
+        while (a < aEnd && !stop) {
+          const int v = topo.adjAtom[a];
+          if (v == goal) {
+            emit(&topo.adjEdge[a], 1);
+            ++a;
+            continue;
+          }
+          const int w = b < bEnd ? topo.adjAtom[b] : std::numeric_limits<int>::max();
+          if (v == w) {
+            const int pair[2] = {topo.adjEdge[a], topo.adjEdge[b]};
+            emit(pair, 2);
+          }
+          a += static_cast<std::size_t>(v <= w);
+          b += static_cast<std::size_t>(w <= v);
+        }
         continue;
       }
       path.clear();
@@ -1037,15 +948,7 @@ std::vector<Topology::HexPair> hexPairsOf(const Topology &topo, const std::vecto
     if (topo.ringSize(r) != 6) {
       continue;
     }
-    // Each bond is tested, not their product: a product of nonzero weights
-    // can underflow to 0, and the index must follow the zero pattern alone.
-    bool open = true;
-    const int begin = topo.ringOff[static_cast<std::size_t>(r)];
-    const int end = topo.ringOff[static_cast<std::size_t>(r) + 1];
-    for (int t = begin; t < end && open; ++t) {
-      open = s[static_cast<std::size_t>(topo.ringEdges[static_cast<std::size_t>(t)])] != 0.0;
-    }
-    if (open) {
+    if (topo.ringBondsOpen(r, s)) {
       hexes.push_back(r);
     }
   }
@@ -1376,7 +1279,8 @@ void ringWeightsAdjoint(const Topology &topo, const std::vector<double> &s,
   std::vector<double> others;
   std::vector<double> pathOthers;
   std::vector<double> edgeOthers;
-  std::vector<std::vector<int>> paths;
+  std::vector<int> pathEdges; // of all paths of a ring, one path after the other
+  std::vector<std::size_t> pathEnds;
   std::vector<char> onPath(static_cast<std::size_t>(std::max(topo.nAtoms, 0)), 0);
   const std::int64_t shortcutLimit = shortcutVisitBudget(maxDegree(topo), topo.maxRing);
   for (int r = 0; r < topo.ringCount(); ++r) {
@@ -1392,20 +1296,20 @@ void ringWeightsAdjoint(const Topology &topo, const std::vector<double> &s,
     }
     leaveOneOut(factors, others);
     const double bonds = others.front() * factors.front();
-    paths.clear();
+    pathEdges.clear();
+    pathEnds.clear();
+    factors.clear();
     const int *ring = topo.ringAtoms.data() + topo.ringOff[static_cast<std::size_t>(r)];
     eachShortcut(topo, ring, topo.ringSize(r), onPath, shortcutLimit,
                  [&](const int *edges, int nedges) {
-                   paths.emplace_back(edges, edges + nedges);
+                   double prod = 1.0;
+                   for (int q = 0; q < nedges; ++q) {
+                     prod *= s[static_cast<std::size_t>(edges[q])];
+                   }
+                   factors.push_back(1.0 - prod);
+                   pathEdges.insert(pathEdges.end(), edges, edges + nedges);
+                   pathEnds.push_back(pathEdges.size());
                  });
-    factors.clear();
-    for (const auto &path : paths) {
-      double prod = 1.0;
-      for (const int edge : path) {
-        prod *= s[static_cast<std::size_t>(edge)];
-      }
-      factors.push_back(1.0 - prod);
-    }
     leaveOneOut(factors, pathOthers);
     const double open = factors.empty() ? 1.0 : pathOthers.front() * factors.front();
     for (int t = r0; t < r1; ++t) {
@@ -1415,20 +1319,20 @@ void ringWeightsAdjoint(const Topology &topo, const std::vector<double> &s,
     if (bonds == 0.0) {
       continue;
     }
-    for (int p = 0; p < static_cast<int>(paths.size()); ++p) {
-      const double dPath = -gbar * bonds * pathOthers[static_cast<std::size_t>(p)];
+    for (std::size_t p = 0; p < pathEnds.size(); ++p) {
+      const double dPath = -gbar * bonds * pathOthers[p];
       if (dPath == 0.0) {
         continue;
       }
-      const auto &path = paths[static_cast<std::size_t>(p)];
+      const std::size_t first = p == 0 ? 0 : pathEnds[p - 1];
+      const std::span<const int> path(pathEdges.data() + first, pathEnds[p] - first);
       factors.clear();
       for (const int edge : path) {
         factors.push_back(s[static_cast<std::size_t>(edge)]);
       }
       leaveOneOut(factors, edgeOthers);
-      for (int q = 0; q < static_cast<int>(path.size()); ++q) {
-        sbar[static_cast<std::size_t>(path[static_cast<std::size_t>(q)])] +=
-            dPath * edgeOthers[static_cast<std::size_t>(q)];
+      for (std::size_t q = 0; q < path.size(); ++q) {
+        sbar[static_cast<std::size_t>(path[q])] += dPath * edgeOthers[q];
       }
     }
   }
@@ -1566,20 +1470,14 @@ void Workspace::rebuild(const Cloud &cloud, std::vector<int> selected, double sk
     }
     mask[static_cast<std::size_t>(i)] = 1;
   }
-  std::vector<std::vector<int>> rows(static_cast<std::size_t>(n));
-  for (int i = 0; i < n; ++i) {
-    rows[static_cast<std::size_t>(i)].push_back(i);
-  }
-  if (!selected.empty()) {
-    linkcell::PairCsr csr;
-    nneigh::linkcellCutoffCsr(cloud, listCutoff, false, {true, true, true}, mask, 1, csr);
+  std::vector<std::vector<int>> rows;
+  if (selected.empty()) {
+    rows.resize(static_cast<std::size_t>(n));
     for (int i = 0; i < n; ++i) {
-      for (auto k = csr.offsets[static_cast<std::size_t>(i)];
-           k < csr.offsets[static_cast<std::size_t>(i) + 1]; ++k) {
-        rows[static_cast<std::size_t>(i)].push_back(
-            static_cast<int>(csr.cols[static_cast<std::size_t>(k)]));
-      }
+      rows[static_cast<std::size_t>(i)].push_back(i);
     }
+  } else {
+    nneigh::refillSelectedRows(cloud, listCutoff, rows, mask, 1);
   }
   Topology topo = buildTopology(rows, maxRing_);
   reference_.resize(3 * static_cast<std::size_t>(n));
@@ -1595,8 +1493,7 @@ void Workspace::rebuild(const Cloud &cloud, std::vector<int> selected, double sk
   for (int i = 0; i < n; ++i) {
     types_[static_cast<std::size_t>(i)] = cloud.pts[static_cast<std::size_t>(i)].type;
   }
-  box_ = cloud.box;
-  boxLow_ = cloud.boxLow;
+  cell_ = box;
   skin_ = skin;
   built_ = true;
   sumsReady_ = false;
@@ -1604,11 +1501,12 @@ void Workspace::rebuild(const Cloud &cloud, std::vector<int> selected, double sk
   sumAt_.clear();
   cage_ = CageIndex{};
   hexZero_.clear();
-  edgeWeights(cloud);
+  prepareEdges(cloud, Bonds::Weights);
 }
 
 bool Workspace::stale(const Cloud &cloud) const {
-  if (!built_ || cloud.nop != topo_.nAtoms || cloud.box != box_ || cloud.boxLow != boxLow_ ||
+  const gen::FracBox box = gen::makeFracBox(cloud);
+  if (!built_ || cloud.nop != topo_.nAtoms || !(box == cell_) ||
       types_.size() != static_cast<std::size_t>(cloud.nop)) {
     return true;
   }
@@ -1617,13 +1515,12 @@ bool Workspace::stale(const Cloud &cloud) const {
       return true;
     }
   }
-  const gen::FracBox box = gen::makeFracBox(cloud);
   const double limit = 0.25 * skin_ * skin_;
   for (const int i : selected_) {
     const auto &p = cloud.pts[static_cast<std::size_t>(i)];
     const double *r = reference_.data() + 3 * static_cast<std::size_t>(i);
     const auto d = gen::exactDelta(box, p.x, p.y, p.z, r[0], r[1], r[2]);
-    if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > limit) {
+    if (seams::vec3::squared(d) > limit) {
       return true;
     }
   }
@@ -1675,53 +1572,60 @@ void Workspace::checkKind(Kind kind, int arg) const {
   throw std::invalid_argument("unknown collective variable kind");
 }
 
-#if defined(__GNUC__) && !defined(__clang__)
-__attribute__((optimize("fp-contract=off")))
-#endif
-void Workspace::edgeWeights(const Cloud &cloud) {
-  const gen::FracBox box = gen::makeFracBox(cloud);
-  const std::size_t ne = topo_.edges.size();
-  s_.assign(ne, 0.0);
-  ds_.assign(ne, 0.0);
-  unit_.assign(ne, {0.0, 0.0, 0.0});
-  for (std::size_t e = 0; e < ne; ++e) {
-    const auto &pi = cloud.pts[static_cast<std::size_t>(topo_.edges[e][0])];
-    const auto &pj = cloud.pts[static_cast<std::size_t>(topo_.edges[e][1])];
-    const auto d = gen::exactDelta(box, pj.x, pj.y, pj.z, pi.x, pi.y, pi.z);
-    const double r = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-    double dsdr = 0.0;
-    s_[e] = sw_(r, dsdr);
-    ds_[e] = dsdr;
-    if (r > 0.0) {
-      unit_[e] = {d[0] / r, d[1] / r, d[2] / r};
-    }
+void Workspace::prepareEdges(const Cloud &cloud, Bonds need) {
+  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
+  const std::size_t n = topo_.edges.size();
+  s_.resize(need == Bonds::Images ? 0 : n);
+  if (n == 0) {
+    return;
   }
+  const auto d = gen::deltaWork(edgeRow_, n);
+  for (std::size_t k = 0; k < n; ++k) {
+    const auto &a = cloud.pts[static_cast<std::size_t>(topo_.edges[k][0])];
+    const auto &b = cloud.pts[static_cast<std::size_t>(topo_.edges[k][1])];
+    d.edge(k, a, b);
+  }
+  d.wrap(gen::DeltaRow(cloud), n);
+  roots(d.r, n);
+  if (need == Bonds::Images) {
+    return;
+  }
+  const bool gradients = need == Bonds::Gradients;
+  if (gradients) {
+    ds_.resize(n);
+    unit_.resize(n);
+    units(d.dx, d.dy, d.dz, d.r, n, unit_.data());
+  }
+  switches(sw_, d.r, n, s_.data(), gradients ? ds_.data() : nullptr);
 }
 
 std::size_t Workspace::hexPairCount() const {
-  bool current = hexZero_.size() == s_.size();
-  for (std::size_t e = 0; e < s_.size() && current; ++e) {
-    current = (s_[e] == 0.0) == (hexZero_[e] != 0);
+  if (topo_.maxRing < 6 || topo_.ringCount() < 2) {
+    return 0;
   }
-  return current ? topo_.hexPairs.size() : hexPairsOf(topo_, s_).size();
+  // Unit weights need only the periodic images. Recover the last
+  // frame's switches on demand without writing to the workspace.
+  std::vector<double> deferred;
+  if (s_.empty()) {
+    const auto n = topo_.edges.size();
+    const gen::DeltaColumns d(edgeRow_.data(), n);
+    deferred.resize(n);
+    switches(sw_, d.r, n, deferred.data(), nullptr);
+  }
+  const auto &weights = s_.empty() ? deferred : s_;
+  return zeroPatternMatches(hexZero_, weights) ? topo_.hexPairs.size()
+                                              : hexPairsOf(topo_, weights).size();
 }
 
 void Workspace::refreshHexPairs() {
-  bool changed = hexZero_.size() != s_.size();
-  for (std::size_t e = 0; e < s_.size() && !changed; ++e) {
-    changed = (s_[e] == 0.0) != (hexZero_[e] != 0);
-  }
-  if (!changed) {
+  if (zeroPatternMatches(hexZero_, s_)) {
     return;
   }
   // The key is stored last, so a throw while indexing leaves it unmatched.
   hexZero_.clear();
   cage_ = CageIndex{};
   indexHexPairs(topo_, s_);
-  hexZero_.assign(s_.size(), 0);
-  for (std::size_t e = 0; e < s_.size(); ++e) {
-    hexZero_[e] = s_[e] == 0.0 ? 1 : 0;
-  }
+  storeZeroPattern(hexZero_, s_);
 }
 
 void Workspace::edgesToAtoms(const std::vector<double> &sbar, std::vector<double> &grad) const {
@@ -1732,100 +1636,148 @@ void Workspace::edgesToAtoms(const std::vector<double> &sbar, std::vector<double
     }
     const std::size_t i = 3 * static_cast<std::size_t>(topo_.edges[e][0]);
     const std::size_t j = 3 * static_cast<std::size_t>(topo_.edges[e][1]);
-    for (std::size_t k = 0; k < 3; ++k) {
-      grad[j + k] += g * unit_[e][k];
-      grad[i + k] -= g * unit_[e][k];
-    }
+    const double *unit = &unit_[e][0];
+    rgsafemath::geometry::move_along3(&grad[j], g, unit, &grad[j]);
+    rgsafemath::geometry::move_along3(&grad[i], -g, unit, &grad[i]);
   }
 }
 
-double Workspace::gyration(const Cloud &cloud, GyrationTerm term, int arg,
-                           std::vector<double> *grad) {
-  const int n = topo_.nAtoms;
-  std::vector<double> weight(static_cast<std::size_t>(n), 0.0);
-  std::vector<double> w;
-  std::vector<double> participation;
-  if (arg >= 0) {
-    if (topo_.summed) {
-      refuseStoredRings(topo_);
-    }
-    w = ringWeights(topo_, s_);
-    participation = ringParticipation(topo_, w, arg);
-  }
-  for (const int i : selected_) {
-    weight[static_cast<std::size_t>(i)] =
-        arg >= 0 ? participation[static_cast<std::size_t>(i)] : 1.0;
-  }
-  if (selected_.empty()) {
-    return 0.0;
-  }
-  // Unwrap along graph bonds; a component the graph does not reach is placed
-  // by the minimum image of its first atom from the first selected atom. Both
-  // images are Euclidean: a bond may outgrow the Smith ball by the skin
-  // before the list goes stale, and a placement is any distance.
-  const gen::FracBox box = gen::makeFracBox(cloud);
-  std::vector<std::array<double, 3>> u(static_cast<std::size_t>(n));
-  std::vector<char> seen(static_cast<std::size_t>(n), 0);
-  const auto &origin = cloud.pts[static_cast<std::size_t>(selected_.front())];
+// Root every component at the first selected site. Following bonds from
+// that root keeps nearby atoms together across a periodic face.
+Workspace::Coordinates Workspace::unwrap(const Cloud &cloud) const {
+  const std::size_t n = static_cast<std::size_t>(topo_.nAtoms);
+  const gen::DeltaColumns edges(edgeRow_.data(), topo_.edges.size());
+  const auto box = gen::makeFracBox(cloud);
+  const auto step = [&](int from, int to) {
+    const auto &a = cloud.pts[static_cast<std::size_t>(from)];
+    const auto &b = cloud.pts[static_cast<std::size_t>(to)];
+    return gen::exactDelta(box, b.x, b.y, b.z, a.x, a.y, a.z);
+  };
+  Coordinates u(n);
+  std::vector<char> seen(n, 0);
   std::vector<int> queue;
+  queue.reserve(selected_.size());
   for (const int start : selected_) {
-    if (seen[static_cast<std::size_t>(start)] != 0) {
+    if (seen[static_cast<std::size_t>(start)]) {
       continue;
     }
-    const auto &ps = cloud.pts[static_cast<std::size_t>(start)];
-    const auto d0 = gen::exactDelta(box, ps.x, ps.y, ps.z, origin.x, origin.y, origin.z);
-    u[static_cast<std::size_t>(start)] = {origin.x + d0[0], origin.y + d0[1], origin.z + d0[2]};
     seen[static_cast<std::size_t>(start)] = 1;
-    queue.assign(1, start);
+    u[static_cast<std::size_t>(start)] = step(selected_.front(), start);
+    queue.clear();
+    queue.push_back(start);
     for (std::size_t head = 0; head < queue.size(); ++head) {
-      const int a = queue[head];
-      const auto &pa = cloud.pts[static_cast<std::size_t>(a)];
-      for (int x = topo_.adjOff[static_cast<std::size_t>(a)];
-           x < topo_.adjOff[static_cast<std::size_t>(a) + 1]; ++x) {
-        const int b = topo_.adjAtom[static_cast<std::size_t>(x)];
-        if (seen[static_cast<std::size_t>(b)] != 0) {
+      const auto a = static_cast<std::size_t>(queue[head]);
+      for (int pos = topo_.adjOff[a]; pos < topo_.adjOff[a + 1]; ++pos) {
+        const auto x = static_cast<std::size_t>(pos);
+        const auto b = static_cast<std::size_t>(topo_.adjAtom[x]);
+        if (seen[b]) {
           continue;
         }
-        const auto &pb = cloud.pts[static_cast<std::size_t>(b)];
-        const auto d = gen::exactDelta(box, pb.x, pb.y, pb.z, pa.x, pa.y, pa.z);
-        const auto &ua = u[static_cast<std::size_t>(a)];
-        u[static_cast<std::size_t>(b)] = {ua[0] + d[0], ua[1] + d[1], ua[2] + d[2]};
-        seen[static_cast<std::size_t>(b)] = 1;
-        queue.push_back(b);
+        seen[b] = 1;
+        queue.push_back(topo_.adjAtom[x]);
+        // prepareEdges stores the displacement from the lower index to
+        // the higher. Inside the Smith ball the reverse image is unique.
+        // At a tie, compute the step in the direction of traversal.
+        const auto e = static_cast<std::size_t>(topo_.adjEdge[x]);
+        const double r = edges.r[e];
+        std::array<double, 3> delta;
+        if (a > b && !(r * r < box.smithSq)) {
+          delta = step(queue[head], topo_.adjAtom[x]);
+        } else {
+          const double sign = a < b ? 1.0 : -1.0;
+          delta = {sign * edges.dx[e], sign * edges.dy[e], sign * edges.dz[e]};
+        }
+        for (std::size_t k = 0; k < 3; ++k) {
+          u[b][k] = u[a][k] + delta[k];
+        }
       }
     }
   }
+  return u;
+}
+
+// Local to one evaluation. Unwrapping depends on the frame and topology,
+// the centroid and tensor also depend on the choice of ring weights.
+struct Workspace::Evaluation {
+  Coordinates sites;
+  std::vector<double> rings;
+  std::vector<double> participation;
+  int arg = -2; // -1 gives unit weights
+  bool full = true;
   double total = 0.0;
-  std::array<double, 3> c{0.0, 0.0, 0.0};
+  double center[3]{};
+  double tensor[3][3]{};
+
+  double weight(int i) const {
+    return arg < 0 ? 1.0 : participation[static_cast<std::size_t>(i)];
+  }
+
+  std::array<double, 3> centered(int i) const {
+    const auto &p = sites[static_cast<std::size_t>(i)];
+    return {p[0] - center[0], p[1] - center[1], p[2] - center[2]};
+  }
+};
+
+void Workspace::moments(Evaluation &frame, int arg) const {
+  frame.arg = arg;
+  if (arg >= 0) {
+    frame.participation = ringParticipation(topo_, frame.rings, arg);
+  }
+  rgsafemath::Sum2 mass, moment[3];
   for (const int i : selected_) {
-    const double wi = weight[static_cast<std::size_t>(i)];
-    total += wi;
-    for (std::size_t k = 0; k < 3; ++k) {
-      c[k] += wi * u[static_cast<std::size_t>(i)][k];
+    const auto &p = frame.sites[static_cast<std::size_t>(i)];
+    if (arg < 0) {
+      for (std::size_t k = 0; k < 3; ++k) {
+        moment[k].add(p[k]);
+      }
+    } else {
+      const double wi = frame.weight(i);
+      mass.add(wi);
+      for (std::size_t k = 0; k < 3; ++k) {
+        moment[k].add_prod(wi, p[k]);
+      }
     }
   }
+  frame.total = arg < 0 ? static_cast<double>(selected_.size()) : mass.value();
+  if (!(frame.total > 0.0)) {
+    return;
+  }
+  for (int k = 0; k < 3; ++k) {
+    frame.center[k] = moment[k].value() / frame.total;
+  }
+  rgsafemath::Sum2 diagonal[3], cross[3];
+  for (const int i : selected_) {
+    const double wi = frame.weight(i);
+    const auto x = frame.centered(i);
+    for (std::size_t k = 0; k < 3; ++k) {
+      diagonal[k].add_prod(wi * x[k], x[k]);
+    }
+    if (frame.full) {
+      cross[0].add_prod(wi * x[0], x[1]);
+      cross[1].add_prod(wi * x[0], x[2]);
+      cross[2].add_prod(wi * x[1], x[2]);
+    }
+  }
+  auto &g = frame.tensor;
+  for (int a = 0; a < 3; ++a) {
+    g[a][a] = diagonal[a].value() / frame.total;
+  }
+  g[1][0] = g[0][1] = cross[0].value() / frame.total;
+  g[2][0] = g[0][2] = cross[1].value() / frame.total;
+  g[2][1] = g[1][2] = cross[2].value() / frame.total;
+}
+
+double Workspace::gyration(Evaluation &frame, Kind kind, int arg,
+                            std::vector<double> *grad) const {
+  if (arg != frame.arg) {
+    moments(frame, arg);
+  }
+  const double total = frame.total;
   if (!(total > 0.0)) {
     return 0.0;
   }
-  for (double &ck : c) {
-    ck /= total;
-  }
-  double g[3][3] = {};
-  for (const int i : selected_) {
-    const double wi = weight[static_cast<std::size_t>(i)];
-    const auto &ui = u[static_cast<std::size_t>(i)];
-    for (int a = 0; a < 3; ++a) {
-      for (int b = 0; b < 3; ++b) {
-        g[a][b] += wi * (ui[static_cast<std::size_t>(a)] - c[static_cast<std::size_t>(a)]) *
-                   (ui[static_cast<std::size_t>(b)] - c[static_cast<std::size_t>(b)]);
-      }
-    }
-  }
-  for (auto &row : g) {
-    for (double &x : row) {
-      x /= total;
-    }
-  }
+  const int n = topo_.nAtoms;
+  const auto &g = frame.tensor;
   const double rg2 = g[0][0] + g[1][1] + g[2][2];
   // A uniform solid ellipsoid with semi-axes a, b, c has gyration
   // eigenvalues a^2/5, b^2/5, c^2/5, so its volume is this multiple of the
@@ -1833,70 +1785,87 @@ double Workspace::gyration(const Cloud &cloud, GyrationTerm term, int arg,
   // kFlatEigenRatio has volume 0 and a zero gradient. The cofactors of G
   // would give the same product and the inverse of G, but in a thin cluster
   // they cancel to rounding noise.
-  const double kEllipsoid = 4.0 * 3.14159265358979323846 / 3.0 * std::pow(5.0, 1.5);
+  const double kEllipsoid = 4.0 * std::numbers::pi / 3.0 * 5.0 * rgsafemath::sqrt_inline(5.0);
   PrincipalAxes axes{};
   double vol = 0.0;
-  if (term == GyrationTerm::Volume) {
-    axes = principalAxes(g);
+  if (kind == Kind::GyrationVolume) {
+    // The eigensolver rotates its input in place. The next clause
+    // needs the original tensor, including its off-diagonal entries.
+    double work[3][3];
+    for (int k = 0; k < 3; ++k) {
+      std::copy_n(g[k], 3, work[k]);
+    }
+    rgsafemath::geometry::symmetric_eigen(work, axes.value, axes.axis);
     const auto &e = axes.value;
     if (std::min({e[0], e[1], e[2]}) > smooth::kFlatEigenRatio * std::max({e[0], e[1], e[2]})) {
-      vol = kEllipsoid * std::sqrt(e[0] * e[1] * e[2]);
+      // The determinant can underflow or overflow before its square root.
+      vol = kEllipsoid * rgsafemath::sqrt_inline(e[0]) * rgsafemath::sqrt_inline(e[1]) * rgsafemath::sqrt_inline(e[2]);
     }
   }
   // e2 is the sum of the pairwise eigenvalue products. It is a polynomial,
   // so a zero eigenvalue leaves a finite value and a finite gradient. On a
   // plane it is the product of the two in-plane eigenvalues.
-  const double e2 = g[0][0] * g[1][1] + g[0][0] * g[2][2] + g[1][1] * g[2][2] -
-                    g[0][1] * g[0][1] - g[0][2] * g[0][2] - g[1][2] * g[1][2];
+  double e2 = 0.0;
+  if (kind == Kind::GyrationE2) {
+    rgsafemath::Sum2 minors;
+    for (int a = 0; a < 3; ++a) {
+      for (int b = a + 1; b < 3; ++b) {
+        minors.add_prod(g[a][a], g[b][b]);
+        minors.add_prod(-g[a][b], g[a][b]);
+      }
+    }
+    e2 = minors.value();
+  }
   const double result =
-      term == GyrationTerm::Rg2 ? rg2 : term == GyrationTerm::Volume ? vol : e2;
-  if (grad == nullptr || (term == GyrationTerm::Volume && !(vol > 0.0))) {
+      kind == Kind::GyrationRg2 ? rg2 : kind == Kind::GyrationVolume ? vol : e2;
+  if (grad == nullptr || (kind == Kind::GyrationVolume && !(vol > 0.0))) {
     return result;
   }
-  std::vector<double> wbar(static_cast<std::size_t>(n), 0.0);
+  std::vector<double> wbar(arg >= 0 ? static_cast<std::size_t>(n) : 0, 0.0);
   for (const int i : selected_) {
-    const double wi = weight[static_cast<std::size_t>(i)];
-    const auto &ui = u[static_cast<std::size_t>(i)];
-    const double x[3] = {ui[0] - c[0], ui[1] - c[1], ui[2] - c[2]};
+    const double wi = frame.weight(i);
+    const auto offset = frame.centered(i);
+    const double *x = offset.data();
     double *gi = grad->data() + 3 * static_cast<std::size_t>(i);
-    if (term == GyrationTerm::Rg2) {
+    if (kind == Kind::GyrationRg2) {
       for (int k = 0; k < 3; ++k) {
         gi[k] += 2.0 * wi * x[k] / total;
       }
-      wbar[static_cast<std::size_t>(i)] = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2] - rg2) / total;
-    } else if (term == GyrationTerm::Volume) {
+      if (arg >= 0) {
+        wbar[static_cast<std::size_t>(i)] = (rgsafemath::geometry::dot3(x, x) - rg2) / total;
+      }
+    } else if (kind == Kind::GyrationVolume) {
       double gx[3] = {0.0, 0.0, 0.0}; // G^-1 x, one principal axis at a time
       for (int a = 0; a < 3; ++a) {
         const auto &e = axes.axis[a];
-        const double part = (e[0] * x[0] + e[1] * x[1] + e[2] * x[2]) / axes.value[a];
-        for (int k = 0; k < 3; ++k) {
-          gx[k] += part * e[k];
-        }
+        const double part = seams::vec3::dot(e, x) / axes.value[a];
+        rgsafemath::geometry::move_along3(gx, part, e, gx);
       }
       for (int k = 0; k < 3; ++k) {
         gi[k] += vol * wi * gx[k] / total;
       }
-      wbar[static_cast<std::size_t>(i)] =
-          0.5 * vol * (x[0] * gx[0] + x[1] * gx[1] + x[2] * gx[2] - 3.0) / total;
+      if (arg >= 0) {
+        wbar[static_cast<std::size_t>(i)] =
+            0.5 * vol * (rgsafemath::geometry::dot3(x, gx) - 3.0) / total;
+      }
     } else {
       // q = (tr G) x - G x. Then de2 = (2 w / W) q · du and
       // de2/dw = (x · q - 2 e2) / W.
-      const double yG0 = g[0][0] * x[0] + g[0][1] * x[1] + g[0][2] * x[2];
-      const double yG1 = g[1][0] * x[0] + g[1][1] * x[1] + g[1][2] * x[2];
-      const double yG2 = g[2][0] * x[0] + g[2][1] * x[1] + g[2][2] * x[2];
-      const double q0 = rg2 * x[0] - yG0;
-      const double q1 = rg2 * x[1] - yG1;
-      const double q2 = rg2 * x[2] - yG2;
-      gi[0] += 2.0 * wi * q0 / total;
-      gi[1] += 2.0 * wi * q1 / total;
-      gi[2] += 2.0 * wi * q2 / total;
-      wbar[static_cast<std::size_t>(i)] =
-          (x[0] * q0 + x[1] * q1 + x[2] * q2 - 2.0 * e2) / total;
+      double q[3];
+      rgsafemath::geometry::apply3(g, x, q);
+      for (int k = 0; k < 3; ++k) {
+        q[k] = rg2 * x[k] - q[k];
+        gi[k] += 2.0 * wi * q[k] / total;
+      }
+      if (arg >= 0) {
+        wbar[static_cast<std::size_t>(i)] =
+            (rgsafemath::geometry::dot3(x, q) - 2.0 * e2) / total;
+      }
     }
   }
   if (arg >= 0) {
-    std::vector<double> ringBar(w.size(), 0.0);
-    ringParticipationAdjoint(topo_, w, arg, wbar, ringBar);
+    std::vector<double> ringBar(frame.rings.size(), 0.0);
+    ringParticipationAdjoint(topo_, frame.rings, arg, wbar, ringBar);
     std::vector<double> sbar(s_.size(), 0.0);
     ringWeightsAdjoint(topo_, s_, ringBar, sbar);
     edgesToAtoms(sbar, *grad);
@@ -1904,15 +1873,10 @@ double Workspace::gyration(const Cloud &cloud, GyrationTerm term, int arg,
   return result;
 }
 
-double Workspace::channel(const Cloud &cloud, Kind kind, int arg, std::vector<double> *grad) {
+double Workspace::channel(const Cloud &cloud, Kind kind, int arg, std::vector<double> *grad,
+                          Evaluation &frame) {
   if (grad != nullptr) {
     grad->assign(3 * static_cast<std::size_t>(cloud.nop), 0.0);
-  }
-  if (kind == Kind::GyrationRg2 || kind == Kind::GyrationVolume || kind == Kind::GyrationE2) {
-    const GyrationTerm term = kind == Kind::GyrationRg2       ? GyrationTerm::Rg2
-                              : kind == Kind::GyrationVolume ? GyrationTerm::Volume
-                                                             : GyrationTerm::E2;
-    return gyration(cloud, term, arg, grad);
   }
   if (kind == Kind::RingCount && grad == nullptr) {
     if (!sumsReady_ || sumAt_ != s_) {
@@ -1923,10 +1887,22 @@ double Workspace::channel(const Cloud &cloud, Kind kind, int arg, std::vector<do
     }
     return sumBy_[static_cast<std::size_t>(arg)];
   }
-  if (topo_.summed) {
-    refuseStoredRings(topo_);
+  // Only unweighted gyration can run without stored ring candidates.
+  if (arg >= 0) {
+    if (topo_.summed) {
+      refuseStoredRings(topo_);
+    }
+    if (frame.rings.size() != static_cast<std::size_t>(topo_.ringCount())) {
+      frame.rings = ringWeights(topo_, s_);
+    }
   }
-  const std::vector<double> w = ringWeights(topo_, s_);
+  if (kind == Kind::GyrationRg2 || kind == Kind::GyrationVolume || kind == Kind::GyrationE2) {
+    if (frame.sites.empty() && !selected_.empty()) {
+      frame.sites = unwrap(cloud);
+    }
+    return gyration(frame, kind, arg, grad);
+  }
+  const auto &w = frame.rings;
   std::vector<double> wbar(grad ? w.size() : 0, 0.0);
   std::vector<double> sbar(grad ? s_.size() : 0, 0.0);
   double total = 0.0;
@@ -1997,21 +1973,38 @@ void Workspace::addClause(int state, Kind kind, int arg, double threshold, doubl
 
 void Workspace::stateValues(const Cloud &cloud, std::vector<double> &chi,
                             std::vector<std::vector<double>> *grads) {
+  // A negative argument selects unit weights for gyration. References
+  // to other states take their gradients from those states directly.
+  const bool weighted =
+      std::any_of(states_.begin(), states_.end(), [](const auto &state) {
+        return std::any_of(state.begin(), state.end(), [](const Clause &c) {
+          return c.kind != Kind::State && c.arg >= 0;
+        });
+      });
+  const auto need = grads ? Bonds::Gradients : Bonds::Weights;
+  prepareEdges(cloud, weighted ? need : Bonds::Images);
   const std::size_t dim = 3 * static_cast<std::size_t>(cloud.nop);
   std::map<std::pair<int, int>, std::pair<double, std::vector<double>>> cache;
+  Evaluation frame;
   chi.assign(states_.size(), 0.0);
   if (grads != nullptr) {
     grads->assign(states_.size(), std::vector<double>(dim, 0.0));
   }
-  std::vector<double> factors;
-  std::vector<double> slopes;
-  std::vector<double> others;
+  std::vector<double> complements(states_.size());
+  std::vector<double> factors, slopes, others;
+  std::vector<const std::vector<double> *> sources;
   for (std::size_t k = 0; k < states_.size(); ++k) {
     const auto &clauses = states_[k];
-    factors.clear();
-    slopes.clear();
-    std::vector<const std::vector<double> *> sources;
-    for (const auto &clause : clauses) {
+    if (grads != nullptr) {
+      factors.resize(clauses.size());
+      slopes.resize(clauses.size());
+      sources.resize(clauses.size());
+    }
+    double product = 1.0;
+    double complement = 0.0;
+    // The product order matches the suffix pass of leaveOneOut.
+    for (std::size_t i = clauses.size(); i-- > 0;) {
+      const auto &clause = clauses[i];
       double v = 0.0;
       const std::vector<double> *source = nullptr;
       if (clause.kind == Kind::State) {
@@ -2025,30 +2018,51 @@ void Workspace::stateValues(const Cloud &cloud, std::vector<double> &chi,
         if (it == cache.end()) {
           std::vector<double> g;
           const double val =
-              channel(cloud, clause.kind, clause.arg, grads != nullptr ? &g : nullptr);
+              channel(cloud, clause.kind, clause.arg, grads != nullptr ? &g : nullptr, frame);
           it = cache.emplace(key, std::make_pair(val, std::move(g))).first;
         }
         v = it->second.first;
         source = grads != nullptr ? &it->second.second : nullptr;
       }
-      double f = 0.0;
-      double slope = 0.0;
+      double f, opposite, slope;
       if (clause.width == 0.0) {
-        f = clause.above ? v : 1.0 - v;
-        slope = clause.above ? 1.0 : -1.0;
+        f = v;
+        opposite = complements[static_cast<std::size_t>(clause.arg)];
+        slope = 1.0;
       } else {
-        const double sig = logistic((v - clause.threshold) / clause.width);
-        const double dsig = sig * (1.0 - sig) / clause.width;
-        f = clause.above ? sig : 1.0 - sig;
-        slope = clause.above ? dsig : -dsig;
+        // Near one, subtract the two distances from unity. A threshold
+        // can be narrower than the rounding interval of its input.
+        double delta = v - clause.threshold;
+        if (clause.kind == Kind::State && v > 0.5 &&
+            clause.threshold >= 0.5 && clause.threshold <= 1.5) {
+          delta = (1.0 - clause.threshold) - complements[static_cast<std::size_t>(clause.arg)];
+        }
+        const double z = delta / clause.width;
+        // The smaller tail remains representable long after the larger
+        // one rounds to unity. Both enter the derivative.
+        const double tail = rgsafemath_sigmoid_certified(-std::abs(z));
+        f = z < 0.0 ? tail : 1.0 - tail;
+        opposite = z < 0.0 ? 1.0 - tail : tail;
+        slope = tail * (1.0 - tail) / clause.width;
       }
-      factors.push_back(f);
-      slopes.push_back(slope);
-      sources.push_back(source);
+      if (!clause.above) {
+        std::swap(f, opposite);
+        slope = -slope;
+      }
+      product *= f;
+      // 1 - f P = (1 - f) + f (1 - P). A later clause may ask for
+      // this complement even when the rounded product is exactly one.
+      complement = opposite + f * complement;
+      if (grads != nullptr) {
+        factors[i] = f;
+        slopes[i] = slope;
+        sources[i] = source;
+      }
     }
-    leaveOneOut(factors, others);
-    chi[k] = factors.empty() ? 1.0 : others.front() * factors.front();
+    chi[k] = product <= 0.5 ? product : 1.0 - complement;
+    complements[k] = product <= 0.5 ? 1.0 - product : complement;
     if (grads != nullptr) {
+      leaveOneOut(factors, others);
       auto &out = (*grads)[k];
       for (std::size_t c = 0; c < factors.size(); ++c) {
         const double scale = others[c] * slopes[c];
@@ -2066,7 +2080,6 @@ void Workspace::stateValues(const Cloud &cloud, std::vector<double> &chi,
 
 double Workspace::value(const Cloud &cloud, Kind kind, int arg, double *grad) {
   checkKind(kind, arg);
-  edgeWeights(cloud);
   const std::size_t dim = 3 * static_cast<std::size_t>(cloud.nop);
   if (kind == Kind::State) {
     std::vector<double> chi;
@@ -2079,8 +2092,12 @@ double Workspace::value(const Cloud &cloud, Kind kind, int arg, double *grad) {
     }
     return chi[k];
   }
+  const auto need = grad ? Bonds::Gradients : Bonds::Weights;
+  prepareEdges(cloud, arg < 0 ? Bonds::Images : need);
   std::vector<double> g;
-  const double v = channel(cloud, kind, arg, grad != nullptr ? &g : nullptr);
+  Evaluation frame;
+  frame.full = kind != Kind::GyrationRg2;
+  const double v = channel(cloud, kind, arg, grad != nullptr ? &g : nullptr, frame);
   requireFinite(v, grad != nullptr ? &g : nullptr);
   if (grad != nullptr) {
     std::copy(g.begin(), g.begin() + static_cast<std::ptrdiff_t>(dim), grad);
@@ -2089,7 +2106,6 @@ double Workspace::value(const Cloud &cloud, Kind kind, int arg, double *grad) {
 }
 
 void Workspace::states(const Cloud &cloud, double *chi, double *grad) {
-  edgeWeights(cloud);
   std::vector<double> values;
   std::vector<std::vector<double>> grads;
   stateValues(cloud, values, grad != nullptr ? &grads : nullptr);

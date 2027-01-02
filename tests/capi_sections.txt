@@ -141,9 +141,11 @@
 ### seams_cv_states
 ### seams_cv_destroy
 ### seams_voronoi_find
+### seams_voronoi_find_radical
 ### seams_voronoi_get_view
 ### seams_voronoi_destroy
 ### seams_soap_spectrum
+### seams_soap_spectrum_route
 ## Symbol reference
 ### SEAMS_ABI
 ### SEAMS_BUILDING
@@ -210,6 +212,9 @@
 ### SEAMS_SITE_UNSPECIFIED
 ### SEAMS_SITE_WATER_H
 ### SEAMS_SITE_WATER_O
+### SEAMS_SOAP_ANGLE
+### SEAMS_SOAP_COMPONENT
+### SEAMS_SOAP_PROCESS
 ### SEAMS_STATIC
 ### SEAMS_TETRAHEDRAL_NEAREST_FOUR
 ### SEAMS_TETRAHEDRAL_WITHIN_CUTOFF
@@ -339,7 +344,9 @@
 ### seams_signature_cages_edge
 ### seams_site_kind
 ### seams_site_table
+### seams_soap_route
 ### seams_soap_spectrum
+### seams_soap_spectrum_route
 ### seams_status
 ### seams_status_string
 ### seams_steinhardt
@@ -374,6 +381,7 @@
 ### seams_voronoi
 ### seams_voronoi_destroy
 ### seams_voronoi_find
+### seams_voronoi_find_radical
 ### seams_voronoi_get_view
 ### seams_voronoi_view
 ### seams_water_vectors

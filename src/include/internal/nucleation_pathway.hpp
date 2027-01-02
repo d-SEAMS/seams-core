@@ -117,7 +117,8 @@ struct FrameRecord {
 
 //! Per-molecule ten Wolde q6 score: the mean over neighbours within
 //! cutoff of `Re q6(i).q6*(j) / (|q6(i)| |q6(j)|)`. A molecule without
-//! neighbours scores 0. The box is orthorhombic.
+//! neighbours scores 0. A bond goes to the nearest image of the neighbour,
+//! with right angles by the wrap along each edge.
 [[nodiscard]] std::vector<double>
 q6DotScore(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
            const std::vector<int> &offsets, const std::vector<int> &cols);

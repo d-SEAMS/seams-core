@@ -4,11 +4,17 @@
 // usage: check_device_host <lammpstrj> <frame> <type> <cutoff> [nRelabel]
 //                          [cutoff|knn]
 //        check_device_host levi:<q> [nRelabel]
+//        check_device_host switched:<side>:<switches>:<seed> [nRelabel]
 //
 // levi:<q> is the point-line incidence graph of the projective plane
 // PG(2, q) for a prime q: (q+1)-regular and of girth 6, so every 6-cycle
 // is a primitive ring, with q^3 (q+1) / 2 of them through each vertex
 // (12, 54 and 375 for q = 2, 3 and 5).
+//
+// switched:<side>:<switches>:<seed> is the bond network of cubic ice, <side>
+// cells along each edge, after that many random switches. A switch takes the
+// chain a-b-c-d and moves the outer bonds to a-c and b-d, so every molecule
+// keeps four bonds.
 //
 // Prints one line per method with six-ring, HC/DDC ring and HC/DDC atom
 // counts. The device path runs from its default buffers and from buffers
@@ -23,12 +29,15 @@
 #include <seams_input.hpp>
 #include <tum_offload.hpp>
 
+#include "ice_ic.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <numeric>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -234,9 +243,15 @@ private:
         return false;
       }
     }
+    // A peripheral ring shares its triplet and no other atom with R
     Graph T(6);
     for (std::size_t k = 0; k < 6; ++k) {
-      T[k] = ringsWith({R[k], R[(k + 1) % 6], R[(k + 2) % 6]}, i, -1);
+      for (const int p :
+           ringsWith({R[k], R[(k + 1) % 6], R[(k + 2) % 6]}, i, -1)) {
+        if (common(R, rings_[static_cast<std::size_t>(p)]) == 3) {
+          T[k].push_back(p);
+        }
+      }
       if (T[k].empty()) {
         return false;
       }
@@ -289,6 +304,14 @@ private:
                   }
                 }
                 if (!aligned) {
+                  continue;
+                }
+                std::set<int> atoms(R.begin(), R.end());
+                for (const int p : P) {
+                  const auto &ring = rings_[static_cast<std::size_t>(p)];
+                  atoms.insert(ring.begin(), ring.end());
+                }
+                if (atoms.size() != 14) {
                   continue;
                 }
                 any = true;
@@ -385,6 +408,51 @@ Graph leviGraph(int q) {
   return nList;
 }
 
+// The bonds of ideal cubic ice after random switches. Sorted rows and the
+// remainders of the raw draws give the same network on every platform.
+Graph switchedIce(int side, int switches, unsigned seed) {
+  const auto cloud = iceIc(8 * side * side * side);
+  Graph nList =
+      nneigh::neighbourListByIndex(cloud, nneigh::neighListO(3.5, cloud, 1));
+  for (auto &row : nList) {
+    std::sort(row.begin() + 1, row.end());
+  }
+  std::mt19937 rng(seed);
+  auto rowOf = [&](int a) -> std::vector<int> & {
+    return nList[static_cast<std::size_t>(a)];
+  };
+  auto draw = [&](std::size_t n) {
+    return static_cast<std::size_t>(rng()) % n;
+  };
+  auto neighbour = [&](int a) {
+    const auto &row = rowOf(a);
+    return row[1 + draw(row.size() - 1)];
+  };
+  auto bonded = [&](int a, int b) {
+    const auto &row = rowOf(a);
+    return std::find(row.begin() + 1, row.end(), b) != row.end();
+  };
+  auto rebind = [&](int a, int from, int to) {
+    auto &row = rowOf(a);
+    *std::find(row.begin() + 1, row.end(), from) = to;
+  };
+  for (int done = 0; done < switches;) {
+    const int b = static_cast<int>(draw(nList.size()));
+    const int c = neighbour(b);
+    const int a = neighbour(b);
+    const int d = neighbour(c);
+    if (a == c || d == b || a == d || bonded(a, c) || bonded(b, d)) {
+      continue;
+    }
+    rebind(a, b, c);
+    rebind(b, a, d);
+    rebind(c, d, a);
+    rebind(d, c, b);
+    ++done;
+  }
+  return nList;
+}
+
 bool isPrime(int q) {
   if (q < 2) {
     return false;
@@ -402,11 +470,13 @@ bool isPrime(int q) {
 int main(int argc, char **argv) {
   const std::string source = argc > 1 ? argv[1] : "";
   const bool levi = source.rfind("levi:", 0) == 0;
-  if (!levi && argc < 5) {
+  const bool switched = source.rfind("switched:", 0) == 0;
+  if (!levi && !switched && argc < 5) {
     std::fprintf(stderr,
                  "usage: %s <lammpstrj> <frame> <type> <cutoff> [nRelabel] "
-                 "[cutoff|knn]\n       %s levi:<q> [nRelabel]\n",
-                 argv[0], argv[0]);
+                 "[cutoff|knn]\n       %s levi:<q> [nRelabel]\n"
+                 "       %s switched:<side>:<switches>:<seed> [nRelabel]\n",
+                 argv[0], argv[0], argv[0]);
     return 2;
   }
   Graph nList;
@@ -421,6 +491,21 @@ int main(int argc, char **argv) {
     nList = leviGraph(q);
     std::printf("Levi graph of PG(2,%d) atoms %zu degree %d\n", q, nList.size(),
                 q + 1);
+  } else if (switched) {
+    int side = 0;
+    int switches = 0;
+    unsigned seed = 0U;
+    if (std::sscanf(source.c_str(), "switched:%d:%d:%u", &side, &switches,
+                    &seed) != 3 ||
+        side < 2 || switches < 0) {
+      std::fprintf(stderr, "switched:<side>:<switches>:<seed> needs two cells "
+                           "or more along each edge\n");
+      return 2;
+    }
+    nRelabel = argc > 2 ? std::atoi(argv[2]) : 0;
+    nList = switchedIce(side, switches, seed);
+    std::printf("cubic ice atoms %zu after %d switches, seed %u\n",
+                nList.size(), switches, seed);
   } else {
     const int frame = std::atoi(argv[2]);
     const int type = std::atoi(argv[3]);

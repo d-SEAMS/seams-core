@@ -14,20 +14,59 @@
 
 namespace dseams_test {
 
+// The directory of this process below the shared temporary directory. It
+// goes with everything in it when the process ends, also after a failed
+// check, so a run of the suite leaves the shared directory as it found it.
+// Only a process that a signal ends leaves its directory behind.
+class ProcessTemp {
+public:
+  ProcessTemp() : owner_(processId()) {
+    const auto shared = std::filesystem::temp_directory_path();
+    const auto stem = "dseams-" + std::to_string(owner_) + "-";
+    // The number of a process that was killed comes back, and its directory
+    // is still there: take the first name that is new.
+    unsigned k = 0;
+    do {
+      path_ = shared / (stem + std::to_string(k++));
+    } while (!std::filesystem::create_directory(path_));
+  }
+
+  // A forked child holds a copy and leaves the directory to its parent.
+  ~ProcessTemp() {
+    if (processId() == owner_) {
+      std::error_code ec;
+      std::filesystem::remove_all(path_, ec);
+    }
+  }
+
+  ProcessTemp(const ProcessTemp &) = delete;
+  ProcessTemp &operator=(const ProcessTemp &) = delete;
+
+  const std::filesystem::path &path() const { return path_; }
+
+private:
+  static long processId() {
+#if defined(_WIN32)
+    return static_cast<long>(_getpid());
+#else
+    return static_cast<long>(::getpid());
+#endif
+  }
+
+  long owner_;
+  std::filesystem::path path_;
+};
+
 // One directory per call. A fixed name under the shared temporary
 // directory is a second process's file, and a mapped dump of that
 // file faults when the other process replaces it.
 inline std::filesystem::path freshDir() {
+  static const ProcessTemp process;
   static std::atomic<unsigned> seq{0};
-#if defined(_WIN32)
-  const auto pid = _getpid();
-#else
-  const auto pid = ::getpid();
-#endif
-  auto dir = std::filesystem::temp_directory_path() /
-             ("dseams-" + std::to_string(pid) + "-" +
-              std::to_string(seq.fetch_add(1, std::memory_order_relaxed)));
-  std::filesystem::create_directories(dir);
+  std::filesystem::path dir;
+  do {
+    dir = process.path() / std::to_string(seq.fetch_add(1, std::memory_order_relaxed));
+  } while (!std::filesystem::create_directory(dir));
   return dir;
 }
 

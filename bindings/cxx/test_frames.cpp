@@ -1,5 +1,7 @@
 // Copyright (c) d-SEAMS developers
 #include "../../tests/fresh_temp.hpp"
+#include "../../tests/open_files.hpp"
+#include "../../tests/settled_files.hpp"
 #include "seams_lang.h"
 
 #include <algorithm>
@@ -7,10 +9,12 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <numbers>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -142,6 +146,11 @@ int chordless_selection() {
                                            nullptr, empty_counts) == 0 &&
                    empty_counts[0] == 0 && empty_counts[6] == 0,
                "empty q4 q6 chill zeros counts");
+  std::fill_n(empty_counts, 9, 9);
+  bad += check(empty != nullptr &&
+                   seams_frame_chill_plus(empty, 3.5, 0, "cutoff", nullptr, empty_counts) == 0 &&
+                   std::count(empty_counts, empty_counts + 9, 0) == 9,
+               "empty cutoff chill plus zeros counts");
   seams_frame_free(empty);
   seams_frame_free(typed);
   seams_frame_free(picked);
@@ -471,6 +480,191 @@ int rdf2d_elongated_triclinic() {
   return bad;
 }
 
+// Without a bin width the bins are 0.05 wide in the count, in the distances
+// and in the values.
+int rdf2d_without_width(const std::string &folder) {
+  const TwoLattices lattice;
+  const double cutoff = 3.5;
+  int bad = 0;
+  auto sampled = [&](double width, const char *output) {
+    const auto bins = static_cast<std::size_t>(seams_frame_rdf2d_nbin(cutoff, width));
+    std::vector<double> r(bins);
+    std::vector<double> g(bins);
+    seams_frame *frame = lattice.frame();
+    bad += check(seams_frame_rdf2d(frame, cutoff, width, output, r.data(), g.data()) == 0,
+                 "seams_frame_rdf2d with and without a width");
+    seams_frame_free(frame);
+    return std::pair(r, g);
+  };
+  const auto [r, g] = sampled(0.05, nullptr);
+  bad += check(r.size() == 70 && std::abs(r.back() - 3.475) < 1e-12, "seventy bins to 3.5");
+  // The bonds of 2.75 stand on the edge of bin 55, the pairs of 0.6 sqrt(2) in bin 16.
+  bad += check(g[16] > 0.0 && g[54] + g[55] > 0.0 && g[0] == 0.0, "pairs in their bins");
+  for (const double width : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN()}) {
+    for (const char *output : {static_cast<const char *>(nullptr), folder.c_str()}) {
+      bad += check(sampled(width, output) == std::pair(r, g), "a width that is not positive");
+    }
+  }
+  return bad;
+}
+
+// A call that writes files returns 1 when one of them does not reach its
+// place, and the message names the place and the reason.
+int results_without_a_place(const std::string &plainFile) {
+  namespace fs = std::filesystem;
+  struct Call {
+    std::string firstFile;
+    std::function<int(seams_frame *, const char *)> write;
+  };
+  const std::vector<Call> calls = {
+      {"topoMonolayer/rdf.dat",
+       [](seams_frame *frame, const char *directory) {
+         std::vector<double> r(70);
+         std::vector<double> g(70);
+         return seams_frame_rdf2d(frame, 3.5, 0.05, directory, r.data(), g.data());
+       }},
+      {"topoINT/nPrisms.dat",
+       [](seams_frame *frame, const char *directory) {
+         std::array<seams_prism_row, 4> rows{};
+         int count = 4;
+         return seams_frame_prisms(frame, 3.5, 1, 6, directory, rows.data(), &count);
+       }},
+      {"topoMonolayer/coverageAreaXY.dat",
+       [](seams_frame *frame, const char *directory) {
+         std::array<int, 7> counts{};
+         return seams_frame_monolayer(frame, 3.5, 1, 6, 1.0, directory, counts.data(), 7);
+       }},
+  };
+  const TwoLattices lattice;
+  int bad = 0;
+  for (const Call &call : calls) {
+    auto outcome = [&](const fs::path &directory) {
+      seams_frame *frame = lattice.frame();
+      const int status = call.write(frame, directory.string().c_str());
+      const std::string said = seams_lang_last_error();
+      seams_frame_free(frame);
+      return std::pair(status, said);
+    };
+    const auto usable = dseams_test::freshDir();
+    bad += check(outcome(usable) == std::pair(0, std::string()) &&
+                     fs::exists(usable / call.firstFile),
+                 ("no " + call.firstFile).c_str());
+
+    const auto [unmade, why] = outcome(fs::path(plainFile) / "results");
+    bad += check(unmade == 1 && why.starts_with("cannot make directory " + plainFile + "/results") &&
+                     why.ends_with(std::make_error_code(std::errc::not_a_directory).message()),
+                 ("a directory that cannot be made for " + call.firstFile + ": " + why).c_str());
+
+    if (fs::exists("/dev/full")) {
+      const auto file = dseams_test::freshDir() / call.firstFile;
+      fs::create_directories(file.parent_path());
+      fs::create_symlink("/dev/full", file);
+      const auto [cut, reason] = outcome(file.parent_path().parent_path());
+      bad += check(cut == 1 && reason == "cannot write " + file.string() + ": " +
+                                             std::make_error_code(std::errc::no_space_on_device).message(),
+                   ("a full disk under " + call.firstFile + ": " + reason).c_str());
+    }
+  }
+  return bad;
+}
+
+// A dump read without a type gives the atoms named oxygen, whether its IDs count
+// from 1 or have gaps. The oxygens of its second frame have two types, which are
+// no one species.
+int oxygens_by_name(const std::filesystem::path &folder) {
+  int bad = 0;
+  for (const int step : {1, 2}) {
+    const std::string path = (folder / ("names" + std::to_string(step) + ".lammpstrj")).string();
+    {
+      std::ofstream out(path);
+      for (const int second : {1, 4}) {
+        out << "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n3\n"
+               "ITEM: BOX BOUNDS pp pp pp\n0 20\n0 20\n0 20\n"
+               "ITEM: ATOMS id type element x y z\n"
+            << "1 1 O 1 5 4\n"
+            << 1 + step << " 2 H 2 5 4\n"
+            << 1 + 2 * step << " " << second << " O 3 5 4\n";
+      }
+    }
+    seams_frame *frame = seams_frame_read(path.c_str(), 1, 0);
+    const bool both = frame != nullptr && seams_frame_nop(frame) == 2;
+    bad += check(both, "both atoms named oxygen stay");
+    if (both) {
+      const int *ids = seams_frame_ids(frame);
+      const int *types = seams_frame_types(frame);
+      bad += check(ids[0] == 1 && ids[1] == 1 + 2 * step, "the IDs of the named oxygens");
+      bad += check(types[0] == 1 && types[1] == 1, "the types of the named oxygens");
+    }
+    seams_frame_free(frame);
+    frame = seams_frame_read(path.c_str(), 2, 0);
+    bad += check(frame == nullptr, "named oxygens of two types");
+    bad += check(std::string(seams_lang_last_error()) ==
+                     "cannot read frame 2 of " + path +
+                         ": the atoms named oxygen have the types 1, 4; ask for one type",
+                 "the message names both types");
+    seams_frame_free(frame);
+  }
+  return bad;
+}
+
+#if defined(SEAMS_HAS_READCON) || defined(SEAMS_HAS_CHEMFILES)
+// The atoms of one frame of a file, or -1 when it cannot be read.
+int atoms_of(const std::string &path, int index) {
+  seams_frame *frame = seams_frame_read(path.c_str(), index, -1);
+  const int count = frame != nullptr ? seams_frame_nop(frame) : -1;
+  seams_frame_free(frame);
+  return count;
+}
+
+// The second of three frames has a coordinate that is no number. The frames
+// around it are read, and the message tells it from a frame past the end.
+int broken_second_frame(const std::string &path) {
+  int bad = check(atoms_of(path, 1) == 1, "the frame before a broken one");
+  bad += check(atoms_of(path, 2) == -1, "a broken frame");
+  const std::string broken = seams_lang_last_error();
+  bad += check(broken.starts_with("cannot read frame 2 of " + path + ": "),
+               "the message names the broken frame");
+  bad += check(atoms_of(path, 3) == 2, "the frame behind a broken one");
+  bad += check(atoms_of(path, 4) == -1, "a frame past the end");
+  const std::string past = seams_lang_last_error();
+  bad += check(past.find(" is past the ") != std::string::npos, "the message names the end");
+  bad += check(seams_lang_path_nframes(path.c_str()) == 3, "a broken frame counts");
+  return bad;
+}
+#endif
+
+#ifdef SEAMS_HAS_CHEMFILES
+// Fifty frames by number, each after a count of the frames, read less than the
+// file has. Every frame has an atom more than the one before it.
+int frames_by_number(const std::filesystem::path &file) {
+  const int frames = 400;
+  {
+    std::ofstream out(file);
+    for (int index = 1; index <= frames; ++index) {
+      const int atoms = 500 + index;
+      out << atoms << "\nProperties=species:S:1:pos:R:3 Lattice=\"50 0 0 0 50 0 0 0 50\"\n";
+      for (int atom = 0; atom < atoms; ++atom) {
+        out << "O 10.000000 20.000000 30.000000\n";
+      }
+    }
+  }
+  const std::string path = file.string();
+  const auto whole = static_cast<long long>(std::filesystem::file_size(file));
+  int bad = check(whole > 8000000, "a trajectory of 8 MB");
+  dseams_test::settledFiles({path});
+  bad += check(atoms_of(path, 1) == 501, "the first frame");
+  const long long before = dseams_test::bytesRead();
+  for (int k = 0; k < 50; ++k) {
+    const int index = 1 + (97 + 173 * k) % frames;
+    bad += check(seams_lang_path_nframes(path.c_str()) == frames, "the count before a frame");
+    bad += check(atoms_of(path, index) == 500 + index, "a frame by number");
+  }
+  bad += check(before < 0 || dseams_test::bytesRead() - before < whole,
+               "fifty frames cost less than the file");
+  return bad;
+}
+#endif
+
 } // namespace
 
 int main() {
@@ -489,26 +683,50 @@ int main() {
   const auto one = write("one.xyz", "1\ncomment\nO 0 0 0\n");
   const auto pdb = write("one.pdb", "ATOM bare\nEND\n");
   int bad = 0;
-  bad += check(seams_path_nframes(badGro.c_str()) == -1, "bad gro");
-  bad += check(seams_path_nframes(shortGro.c_str()) == -1, "short gro");
-  bad += check(seams_path_nframes("missing-file.gro") == -1, "missing gro");
-  bad += check(seams_path_nframes(one.c_str()) == 1, "one xyz");
-  bad += check(seams_path_nframes(pdb.c_str()) >= 0, "one pdb");
-  const int noBoxFrames = seams_path_nframes(noBox.c_str());
+  bad += check(seams_lang_path_nframes(badGro.c_str()) == -1, "bad gro");
+  bad += check(seams_lang_path_nframes(shortGro.c_str()) == -1, "short gro");
+  bad += check(seams_lang_path_nframes("missing-file.gro") == -1, "missing gro");
+  bad += check(seams_lang_path_nframes(one.c_str()) == 1, "one xyz");
+  bad += check(seams_lang_path_nframes(pdb.c_str()) >= 0, "one pdb");
+  const int noBoxFrames = seams_lang_path_nframes(noBox.c_str());
   if (noBoxFrames == 1) {
-    bad += check(seams_path_nframes(blank.c_str()) == 0, "blank xyz");
-    bad += check(seams_path_nframes(half.c_str()) == 1, "half xyz");
+    bad += check(seams_lang_path_nframes(blank.c_str()) == 0, "blank xyz");
+    bad += check(seams_lang_path_nframes(half.c_str()) == 1, "half xyz");
   } else {
     bad += check(noBoxFrames == -1, "gro without a box");
-    bad += check(seams_path_nframes(blank.c_str()) == 1, "blank xyz");
-    bad += check(seams_path_nframes(half.c_str()) == -1, "half xyz");
+    bad += check(seams_lang_path_nframes(blank.c_str()) == 1, "blank xyz");
+    bad += check(seams_lang_path_nframes(half.c_str()) == -1, "half xyz");
   }
+#ifdef SEAMS_HAS_CHEMFILES
+  bad += broken_second_frame(
+      write("broken.xyz", "1\n\nO 0 0 0\n1\n\nO one 0 0\n2\n\nO 1 0 0\nO 2 0 0\n"));
+  bad += frames_by_number(root / "many.xyz");
+#endif
+#ifdef SEAMS_HAS_READCON
+  const auto con = [](int n, const std::string &atoms) {
+    return "seed\n{\"con_spec_version\":2}\n10.0 10.0 10.0\n90.0 90.0 90.0\n0 0\n218 0 1\n1\n" +
+           std::to_string(n) + "\n63.546\nCu\nCoordinates of Component 1\n" + atoms;
+  };
+  bad += broken_second_frame(write("broken.con", con(1, "1.0 2.0 3.0 1 0\n") +
+                                                     con(1, "1.0 two 3.0 1 0\n") +
+                                                     con(2, "1.0 2.0 3.0 1 0\n4.0 5.0 6.0 1 1\n")));
+  // A header that cannot be read hides where the next frame begins.
+  const std::string whole = con(1, "1.0 2.0 3.0 1 0\n");
+  const auto damaged = write("damaged.con", whole + con(-1, "") + whole);
+  bad += check(seams_lang_path_nframes(damaged.c_str()) == -1, "a con that cannot be counted");
+  bad += check(
+      std::string(seams_lang_last_error()).starts_with("cannot read frame 2 of " + damaged),
+      "the message names the damaged frame");
+#endif
   bad += chordless_selection();
   bad += skin_list_matches_fresh_list();
   bad += skin_list_hexagon();
   bad += chill_rings_selection();
   bad += order_selection();
   bad += rdf2d_elongated_triclinic();
+  bad += rdf2d_without_width(root.string());
+  bad += results_without_a_place(one);
+  bad += oxygens_by_name(root);
   std::filesystem::remove_all(root);
   return bad == 0 ? 0 : 1;
 }

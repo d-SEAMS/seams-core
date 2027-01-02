@@ -360,11 +360,48 @@ int main(void) {
            "two-type frame");
     double qa[3], qb[3];
     expect(seams_q4q6(sys, 3.5, 0, qa, qb) == SEAMS_OK, "type<=0 uses a copy");
+    double averaged[3], values[3];
+    int above = -1;
+    expect(seams_ql(sys, 3.5, 0, 6, SEAMS_GRAPH_CUTOFF, NULL, 0, averaged, 3) == SEAMS_OK,
+           "unified q6-bar reference");
+    expect(seams_q6bar(sys, 3.5, 0, averaged[0], values, 3, NULL, NULL, &above) == SEAMS_OK,
+           "q6-bar at the threshold");
+    expect(values[0] == averaged[0] && values[1] == averaged[1] &&
+               (values[2] == averaged[2] || (isnan(values[2]) && isnan(averaged[2]))),
+           "the q6-bar summary leaves per-atom order intact");
+    expect(above == 0, "the q6-bar threshold is strict");
+    expect(seams_q6bar(sys, 3.5, 2, 0.36, NULL, 0, NULL, NULL, &above) == SEAMS_OK && above == 2,
+           "summary alone counts only the requested type");
     double q2[3] = {0, 0, 0};
     double q6b[3] = {0, 0, 0};
     expect(seams_q4q6(sys, 3.5, 2, q2, q6b) == SEAMS_OK, "type 2 after unify");
+    expect(seams_q4q6(sys, 3.5, 2, qa, NULL) == SEAMS_OK &&
+               seams_q4q6(sys, 3.5, 2, NULL, qb) == SEAMS_OK,
+           "each order alone on the type 2 shell");
+    expect(memcmp(qa, q2, sizeof(qa)) == 0 && memcmp(qb, q6b, sizeof(qb)) == 0,
+           "paired and separate orders agree on mixed species");
     expect(q2[0] > 0.2 && q2[1] > 0.2, "type 2 pair was not rewritten");
     expect(!(q2[2] > 0.2), "the other type stays out of the type 2 shell");
+  }
+
+  {
+    const char *sites = "1=cationHead,2=anion,3=tail";
+    double line[15] = {0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0};
+    int types[5] = {1, 2, 3, 1, 1};
+    double cell[9] = {0, 0, 0, 20, 20, 20, 0, 0, 0};
+    expect(seams_system_set_frame(sys, line, 5, cell, types, NULL) == SEAMS_OK,
+           "frame with an apolar bridge");
+    int count = 0, size = 0;
+    double ratio = 0;
+    expect(seams_domains(sys, 1.25, sites, 1, &count, &size, &ratio) == SEAMS_OK,
+           "polar domains");
+    expect(count == 4 && size == 2 && ratio == 0.5, "a tail cannot join two polar domains");
+    expect(seams_domains(sys, 1.0, sites, 1, &count, &size, &ratio) == SEAMS_OK,
+           "polar domains at the cutoff");
+    expect(count == 4 && size == 1 && ratio == 0.25, "the domain cutoff is strict");
+    expect(seams_domains(sys, 1.25, sites, 0, &count, &size, &ratio) == SEAMS_OK,
+           "apolar domains");
+    expect(count == 1 && size == 1 && ratio == 1.0, "an isolated tail is one domain");
   }
 
   expect(seams_version() == SEAMS_VERSION_NUMBER, "packed version");
@@ -422,6 +459,22 @@ int main(void) {
              SEAMS_OK,
          "q6bar");
   expect(isfinite(q6_mean) && isfinite(q6_median) && q6_ice >= 0, "q6bar summary");
+  /* Some platforms use binary64 for long double as well. */
+  long double q6_total = 0, lost = 0;
+  for (int i = 0; i < n; ++i) {
+    const long double term = q6bar[i] - lost;
+    const long double next = q6_total + term;
+    lost = (next - q6_total) - term;
+    q6_total = next;
+  }
+  const double q6_reference = (double)(q6_total / n);
+  expect(q6_mean >= nextafter(q6_reference, -INFINITY) &&
+             q6_mean <= nextafter(q6_reference, INFINITY),
+         "q6-bar mean is within one ulp of the compensated mean");
+  double only_median = -1;
+  expect(seams_q6bar(sys, 3.5, 1, 0.36, NULL, 0, NULL, &only_median, NULL) == SEAMS_OK &&
+             only_median == q6_median,
+         "summary alone and explicit type give the same median");
 
   expect(seams_chill(sys, 3.5, 0, SEAMS_GRAPH_CUTOFF, SEAMS_CHILL_PUBLISHED, labels, (size_t)n,
                      counts) == SEAMS_OK,

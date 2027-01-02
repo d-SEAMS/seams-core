@@ -1,3 +1,5 @@
+#include "fresh_temp.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -6,10 +8,7 @@
 #include <ring.hpp>
 #include <topo_two_dim.hpp>
 
-#include <filesystem>
 #include <vector>
-
-namespace fs = std::filesystem;
 
 // Helper: build a cloud with atoms forming a simple ring structure
 // Creates 6 atoms in a hexagonal arrangement
@@ -40,23 +39,19 @@ TEST_CASE("polygonRingAnalysis runs with empty rings", "[topo_two_dim]") {
   auto cloud = makeHexCloud();
   auto nList = nneigh::getNewNeighbourListByIndex(cloud, 2.5);
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_topo2d/").string();
-  fs::create_directories(tmpPath);
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
 
   std::vector<std::vector<int>> rings; // empty
   int ret = ring::polygonRingAnalysis(tmpPath, rings, nList, cloud, 6, 100.0, 1);
 
   REQUIRE(ret == 0);
-
-  std::error_code _ec_; fs::remove_all(tmpPath, _ec_);
 }
 
 TEST_CASE("polygonRingAnalysis processes known ring set", "[topo_two_dim]") {
   auto cloud = makeHexCloud();
   auto nList = nneigh::getNewNeighbourListByIndex(cloud, 2.5);
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_topo2d_rings/").string();
-  fs::create_directories(tmpPath);
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
 
   // A single 6-membered ring
   std::vector<std::vector<int>> rings = {{0, 1, 2, 3, 4, 5}};
@@ -64,6 +59,4 @@ TEST_CASE("polygonRingAnalysis processes known ring set", "[topo_two_dim]") {
   int ret = ring::polygonRingAnalysis(tmpPath, rings, nList, cloud, 6, 100.0, 1);
 
   REQUIRE(ret == 0);
-
-  std::error_code _ec_; fs::remove_all(tmpPath, _ec_);
 }

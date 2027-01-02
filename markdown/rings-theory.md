@@ -1,19 +1,19 @@
 # Rings and cages: SQQ against the primitive-ring search
 
-The comparison is Pang and Sun, *J. Phys. Chem. A* **130** (41), 8187–8199 (2026), doi:10.1021/acs.jpca.6c05769. The engine read here is SQQ 0.5.8 (`find_rings` and `find_cages` in `sqq/core/sqq_cpp/native/src/core.cpp`, and the same contract in `docs/design.md`). d-SEAMS enumerates Franzblau primitive rings. SQQ’s default faces are chordless cycles. Those are not the same set.
+The comparison is Pang and Sun, *J. Phys. Chem. A* **130** (41), 8187-8199 (2026), doi:10.1021/acs.jpca.6c05769. The engine read here is SQQ 0.5.8 (`find_rings` and `find_cages` in `sqq/core/sqq_cpp/native/src/core.cpp`, and the matching specification in `docs/design.md`). d-SEAMS enumerates Franzblau primitive rings. SQQ's default faces are chordless cycles. Those are not the same set.
 
 ## Two ring predicates
 
 A ring is a simple cycle. Write `ringDist(i, j)` for the shorter of the two arcs.
 
 - **Chordless.** The only edges of the graph between vertices of the cycle are the cycle edges. A chord is an extra edge, nothing longer.
-- **Primitive (Franzblau, shortest-path).** For every pair of vertices on the cycle, the graph distance equals `ringDist`. Every primitive ring is chordless, because a chord is a path of length 1 between vertices at ring distance at least 2. The converse is false.
+- **Primitive (Franzblau, shortest-path).** For every pair of vertices on the cycle, the graph distance equals `ringDist`. Every primitive ring is chordless since a chord is a path of length 1 between vertices at ring distance at least 2. The converse is false.
 
-Counterexample. Vertices `0–1–2–3–4–5–0`, plus a vertex `6` joined only to `0` and `3`. The hexagon has no chord. The graph distance from `0` to `3` is 2 and the ring distance is 3, so the hexagon is not primitive. The two pentagons `0–1–2–3–6` and `0–5–4–3–6` are primitive. SQQ’s default search keeps the hexagon. `primitive::ringNetwork` does not. Both facts are checked in `tests/test_ring_hop.cpp`, and the separation is proved in `formal/Formal/Rings.lean` (`hex_chordless`, `hex_not_primitive`, `primitive_chordless`).
+Counterexample. Vertices `0-1-2-3-4-5-0`, plus a vertex `6` joined only to `0` and `3`. The hexagon has no chord. The graph distance from `0` to `3` is 2 and the ring distance is 3, so the hexagon is not primitive. The two pentagons `0-1-2-3-6` and `0-5-4-3-6` are primitive. SQQ's default search keeps the hexagon. `primitive::ringNetwork` does not. Both facts are checked in `tests/test_ring_hop.cpp`, and the separation is proved in `formal/Formal/Rings.lean` (`hex_chordless`, `hex_not_primitive`, `primitive_chordless`).
 
-A second, smaller split: the square `0–1–2–3` with the diagonal `0–2`. Neither predicate keeps the square. Both keep the two triangles.
+A second, smaller split: the square `0-1-2-3` with the diagonal `0-2`. Neither predicate keeps the square. Both keep the two triangles.
 
-SQQ can be asked for `ring.definition: shortest_path`. That filter is Franzblau’s test applied after the chordless search, so it only deletes rings. It does not add any. On a hydrate network the deleted rings change the faces that GROW is allowed to use.
+SQQ can be asked for `ring.definition: shortest_path`. That filter is Franzblau's test applied after the chordless search, so it only deletes rings. It does not add any. On a hydrate network the deleted rings change the faces that GROW is allowed to use.
 
 ## What each search does
 
@@ -29,9 +29,9 @@ GROW starts from each canonical seed ring. A branch may not add a ring of lower 
 
 ### d-SEAMS rings
 
-`primitive::ringNetwork` follows Yuan and Cormack. A primitive ring of even size `2L` is a vertex plus two internally disjoint shortest paths of length `L` to its antipode. A primitive ring of odd size `2L+1` is two shortest paths of length `L` whose ends are adjacent. Each ring is emitted once, from its lowest-index vertex, and is oriented toward the lesser neighbour of that vertex. The output is sorted, so it depends on the graph and not on the order of the neighbour rows.
+`primitive::ringNetwork` follows Yuan and Cormack. A primitive ring of even size `2L` is a vertex plus two internally disjoint shortest paths of length `L` to its antipode. A primitive ring of odd size `2L+1` is two shortest paths of length `L` whose ends are adjacent. Each ring is emitted once, from its lowest-index vertex, and is oriented toward the lesser neighbour of that vertex. The output is sorted, so it depends on the graph rather than the neighbour-row ordering.
 
-The candidates are then filtered by Franzblau’s test. For a cycle of length at most 7 the largest ring distance is 3, so “strictly shorter than the ring” is a walk of one or two edges (`shortcut_is_hop2`). The search reads that from the adjacency rows and does not build a bounded ball. Longer cycles still use one ball of radius `floor(k/2) − 1` per vertex, and the hop answers the pairs whose ring distance is at most 3.
+The candidates are then filtered by Franzblau's test. For a cycle of length at most 7 the largest ring distance is 3, so "strictly shorter than the ring" is a walk of one or two edges (`shortcut_is_hop2`). The search reads that from the adjacency rows and does not build a bounded ball. Longer cycles still use one ball of radius `floor(k/2) − 1` per vertex, and the hop answers the pairs whose ring distance is at most 3.
 
 Pairs that lie on a shortest path out of the source, and on an even ring the pairs that meet the antipode, cannot be the pair that fails the test (`prefix_of_shortest`, `suffix_of_shortest`, `even_antipode_dist`). They are not asked again. The ball search, which asks every pair, is kept as `primitive::ringNetworkBalls` and returns the same vectors.
 
@@ -53,7 +53,7 @@ Let `n` be the number of vertices, `Δ` the maximum degree (4 to 6 for a water n
 | d-SEAMS primitive rings, hop, `k ≤ 7` | the pairing term only; the ball pass is gone | `O(n Δ^{k/2})`, with one BFS per source instead of three |
 | d-SEAMS cages | exponential in the number of faces | infeasible signatures return before branching |
 
-`P` is the quantity that separates the two ring searches. On a worst-case graph many shortest paths share their ends and the pairing is exponential, the same order as SQQ’s path tree. On ice Ic the oxygen network is the diamond lattice: girth 6, degree 4, and each antipode of a hexagon has two shortest paths. `P` is a constant. SQQ still walks every simple path of length up to 5, which is `Θ(Δ^k)` per vertex. The primitive search walks only the breadth-first dag of depth 3, which is `Θ(Δ^{k/2})` per vertex.
+`P` is the quantity that separates the two ring searches. On a worst-case graph many shortest paths share their ends and the pairing is exponential, the same order as SQQ's path tree. On ice Ic the oxygen network is the diamond lattice: girth 6, degree 4, and each antipode of a hexagon has two shortest paths. `P` is a constant. SQQ still walks every simple path of length up to 5, which is `Θ(Δ^k)` per vertex. The primitive search walks only the breadth-first dag of depth 3, which is `Θ(Δ^{k/2})` per vertex.
 
 So the primitive search is asymptotically faster on degree-bounded graphs of large girth, which is the water crystal. It is not asymptotically faster on a graph engineered to have exponentially many shortest paths. The two searches do not return the same rings: chordless contains primitive, and the spur hexagon is the witness.
 
@@ -61,7 +61,7 @@ The published timing on 110592 molecules of ice Ic is 105 ms for this search on 
 
 ## The hop probe
 
-`formal/Formal/Rings.lean` proves the facts the probe uses.
+`formal/Formal/Rings.lean` verifies the facts the probe uses.
 
 - `primitive_chordless`: a primitive ring has no chord.
 - `hex_chordless` and `hex_not_primitive`: chordless does not imply primitive.
@@ -72,9 +72,9 @@ The published timing on 110592 molecules of ice Ic is 105 ms for this search on 
 - `shortcut_within_half`: if `G` and `G'` differ by edges that touch a vertex set `C`, a primitive ring of `G` that is reachable in `G'` and has a strictly shorter pair there meets `C` within distance `k/2` in the union graph.
 - `reach_of_shortcut` and `reach_zero_of_le_seven`: a shortcut of `l ≤ floor(k/2) − 1` edges meets the ring within `(l − 1)/2` steps, and that radius is 0 for `k ≤ 7`.
 
-There is no `sorry` in `formal/Formal/Rings.lean`.
+No `sorry` appears in `formal/Formal/Rings.lean`.
 
-`RingUpdater` already uses the radius 0 bound for rings of size at most 7: only a vertex whose neighbour row changed can lie on a ring that appears or disappears. The naive “three-bond” ball, radius `floor(6/2) = 3`, is sound and strictly larger. The hop probe removes the matching ball refresh. For `k ≤ 7` an incremental update no longer rebuilds distance tables.
+`RingUpdater` already uses the radius 0 bound for rings of size at most 7: only a vertex whose neighbour row changed can lie on a ring that appears or disappears. The naive "three-bond" ball, radius `floor(6/2) = 3`, is sound and strictly larger. The hop probe removes the matching ball refresh. For `k ≤ 7` an incremental update no longer rebuilds distance tables.
 
 ## Ice Ic, one session
 
@@ -135,7 +135,7 @@ The 10648 foreign samples are two timed calls; the 110592 foreign samples are on
 
 `formal/Formal/Halo.lean` is the rank argument used by `ringHops`.
 
-- `primitive_within_half` and `primitive_ring_subset_ball`: a primitive ring of length at most `k` lies in the closed ball of radius `floor(k/2)` about any of its vertices. A rank that owns one vertex of the ring, and keeps every vertex within that many bonds, holds the whole ring.
+- `primitive_within_half` and `primitive_ring_subset_ball`: a primitive ring of length at most `k` lies in the closed ball of radius `floor(k/2)` about any of its vertices. A rank that owns one vertex of the ring, and keeps every vertex within that many bonds, contains the whole ring.
 - `shortcut_vertex_bound` and `shortcut_within_half_radius`: a vertex of a shortcut shorter than the ring distance stays inside that same ball when the two arcs out of the owned vertex cover the cycle. The induced subgraph therefore still sees the shortcut, and a ring that is primitive on the rank is primitive in the full graph.
 - `dist_along_shortcut`: the triangle inequality along a shortest walk is the step that places the shortcut vertex.
 
@@ -143,7 +143,7 @@ The 10648 foreign samples are two timed calls; the 110592 foreign samples are on
 
 `seams::domain::ringHaloBonds` is that bound, `kRingHaloHalf` is 2, and `ringHops` is `ringHaloBonds`. `distributedRings` passes `ringHaloBonds(maxDepth)` cutoffs to the rank partition. `tests/test_domain.cpp` checks the value for every size through 12.
 
-There is no `sorry` in `formal/Formal/Rings.lean`, `formal/Formal/Halo.lean`, or `formal/Formal/Cage.lean`.
+No `sorry` appears in `formal/Formal/Rings.lean`, `formal/Formal/Halo.lean`, or `formal/Formal/Cage.lean`.
 
 ## The cutoff CSR
 
@@ -155,7 +155,7 @@ On 110592 molecules of ice Ic the occupancy bitset lost to the sorted pair table
 
 ## A shortcut through a lower index
 
-The breadth-first walk used to ignore every vertex whose index was below the source. The comment said a shorter path through such a vertex would put the vertex on the ring. That is false: the path can be a shortcut and never a member. On the first liquid frame, 62 of the reported hexagons had graph distance 2 between an antipodal pair and ring distance 3, the length-2 path going through a lower index. The walk now uses the full graph. A ring that actually contains a vertex below the source is still dropped, because that source is not its lowest member.
+The breadth-first walk used to ignore every vertex whose index was below the source. The comment said a shorter path through such a vertex would put the vertex on the ring. That is false: the path can be a shortcut and never a member. On the first liquid frame, 62 of the reported hexagons had graph distance 2 between an antipodal pair and ring distance 3, the length-2 path going through a lower index. The walk now uses the full graph. A ring that actually contains a vertex below the source is still dropped when that source is not its lowest member.
 
 With the full graph, the primitive counts are the OVITO counts. SQQ's chordless count is larger, and the extra rings are not primitive.
 
@@ -192,13 +192,13 @@ Release build, one thread, eight samples after a warm-up, 8 online cores, neighb
 
 ## Interface and nucleation
 
-Serial, one thread, eight samples. The interface dump has 864 molecules. The nucleation frame has 4096. The 884736-molecule systems are a 6×6×6 tiling of the nucleation frame and a 16×8×8 tiling of the interface. Sizes 4, 5 and 6 match OVITO on every one of these. Sizes 3, 4 and 5 match SQQ on the untiled frames. SQQ's hexagons are the chordless count, which is larger. One SQQ sample on the 884736 nucleation tile did not finish within 20 minutes; the chordless search is the cost, not the neighbour build.
+Serial, one thread, eight samples. The interface dump has 864 molecules. The nucleation frame has 4096. The 884736-molecule systems are a 6x6x6 tiling of the nucleation frame and a 16x8x8 tiling of the interface. Sizes 4, 5 and 6 match OVITO on every one of these. Sizes 3, 4 and 5 match SQQ on the untiled frames. SQQ's hexagons are the chordless count, which is larger. One SQQ sample on the 884736 nucleation tile did not finish within 20 minutes; the chordless search dominates runtime over the neighbour build.
 
 | System | Molecules | d-SEAMS | OVITO | SQQ |
 | --- | ---: | ---: | ---: | ---: |
 | Nucleation | 4096 | 27.9 ms | 33.9 ms | 561 ms |
-| Nucleation tile | 884736 | 6.63 s | 9.19 s | — |
+| Nucleation tile | 884736 | 6.63 s | 9.19 s | - |
 | Interface | 864 | 5.80 ms | 7.80 ms | 145 ms |
-| Interface tile | 884736 | 5.91 s | 8.08 s | — |
+| Interface tile | 884736 | 5.91 s | 8.08 s | - |
 
 Nucleation hexagons: d-SEAMS and OVITO 3409, SQQ 4524. Interface hexagons: d-SEAMS and OVITO 1143, SQQ 1325. The tiled counts are those numbers times the number of copies.

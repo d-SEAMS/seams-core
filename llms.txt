@@ -48,8 +48,8 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 - [Quasi-one-dimensional ice](https://docs.dseams.info/user/tutorials/nanotube.md): The prism criterion comes from [cite/t:@goswamiConfinedTopology2020].
 - [Confined ice](https://docs.dseams.info/user/howto/confined-ice.md): Classify ice in a nanotube or a monolayer.
 - [Pore profiles](https://docs.dseams.info/user/howto/pore-profiles.md): Water in a hexagonal COF pore sits in a triclinic cell.
-- [Sheared cells](https://docs.dseams.info/user/howto/sheared-cells.md): You have a triclinic LAMMPS dump and want the engine to use the real cell, not a diagonal of bound spans.
-- [Trajectories, dipoles, and time-correlation functions](https://docs.dseams.info/user/howto/trajectories-and-dynamics.md): Use the Python bindings to read a trajectory and track water hydrogen bonds.
+- [Sheared cells](https://docs.dseams.info/user/howto/sheared-cells.md): A triclinic LAMMPS dump requires the engine to reconstruct the full cell matrix instead of using a diagonal of bound spans.
+- [Trajectories, dipoles, and time-correlation functions](https://docs.dseams.info/user/howto/trajectories-and-dynamics.md): Use the Python bindings to read a trajectory, track water hydrogen bonds, and measure diffusion and reorientation.
 - [Engines](https://docs.dseams.info/user/engines.md): Read a trajectory from LAMMPS, GROMACS, OpenMM, or PLUMED, or label the frame inside the run.
 - [Run in situ](https://docs.dseams.info/user/tutorials/insitu-run.md): The recording scores the ice Ih cell: 128 hexagonal labels, 256 six-rings, and mean local q6 0.625855.
 - [LAMMPS](https://docs.dseams.info/user/howto/engine-lammps.md): Build run_hook against conda-forge LAMMPS from 2024.8.29 up through the 2025 releases.
@@ -61,9 +61,9 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 - [Engine builds](https://docs.dseams.info/engines/index.md)
 - [LAMMPS](https://docs.dseams.info/engines/lammps.md): Meson builds run_hook, the in-run hook.
 - [GROMACS](https://docs.dseams.info/engines/gromacs.md): engines/gromacs/seams_ice.cpp is a TrajectoryAnalysisModule.
-- [OpenMM](https://docs.dseams.info/engines/openmm.md): There is one reporter, DseamsReporter in adapters/python/dseams_insitu/openmm.py.
+- [OpenMM](https://docs.dseams.info/engines/openmm.md): The OpenMM reporter is DseamsReporter in adapters/python/dseams_insitu/openmm.py.
 - [PLUMED](https://docs.dseams.info/engines/plumed.md): The d-SEAMS PLUMED plugin egg (plumID:26.018) uses v0.4.1 of the dseams-plumed repository.
-- [In-situ](https://docs.dseams.info/engines/insitu.md): The in-situ driver ships with this engine.
+- [In-situ](https://docs.dseams.info/engines/insitu.md): The in-situ driver is included with this engine.
 - [Engine walkthroughs](https://docs.dseams.info/walkthrough/index.md): Each page analyzes a supplied input with published CHILL+, the primitive six-ring histogram, and local q6.
 - [Language walkthroughs](https://docs.dseams.info/user/languages.md): The same ice cell from C, C++, and each binding, and from each engine driver.
 - [C tutorial](https://docs.dseams.info/fronts/c.md): Label the eight-atom cubic cell with seams.h and print the library version.
@@ -87,9 +87,9 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 - [FAQ](https://docs.dseams.info/user/howto/faq.md): Install the engine. From a checkout, pixi run build writes ./bbdir/seams.
 - [Troubleshooting](https://docs.dseams.info/user/howto/troubleshooting.md): Two commands on the bundled frames:
 - [Worked examples](https://docs.dseams.info/user/tutorials/index.md): A tutorial is a learning path.
-- [Tasks](https://docs.dseams.info/user/howto/index.md): A how-to solves a goal you already have.
+- [Tasks](https://docs.dseams.info/user/howto/index.md): A how-to solves a specific task directly.
 - [Paper figures](https://docs.dseams.info/user/paper.md): The in-tree numbers behind the published figures, and the gallery drawn from those runs.
-- [Paper figures](https://docs.dseams.info/user/tutorials/paper-figures.md): The original d-SEAMS paper [cite:@goswamiDSEAMSDeferredStructural2020] demonstrates ice nucleation in bulk and on silver iodide, square ice in a monolayer, and freezing in an ice nanotube.
+- [Paper figures](https://docs.dseams.info/user/tutorials/paper-figures.md): The original d-SEAMS paper [cite:@goswamiDSEAMSDeferredStructural2020] analyses ice nucleation in bulk and on silver iodide, square ice in a monolayer, and freezing in an ice nanotube.
 - [CHILL+ on an ice/water slab](https://docs.dseams.info/user/tutorials/paper-interface.md): An interface is where a rule is easy to fool.
 - [Cage census of sI, sII and sH](https://docs.dseams.info/user/tutorials/paper-cages.md): A clathrate cage is a closed polyhedron of primitive rings.
 - [Primitive rings and the shortest-path test](https://docs.dseams.info/user/tutorials/paper-rings.md): Count primitive rings on a small ice Ih cell, then find the six-ring census of cubic ice.
@@ -110,7 +110,7 @@ Each link below is the Markdown twin of a page on https://docs.dseams.info, serv
 - [Architecture](https://docs.dseams.info/explanation/architecture.md): d-SEAMS is one C++ engine, libyodaLib.
 - [Binding overhead](https://docs.dseams.info/explanation/binding-overhead.md): Ice Ih at 4096, 32768, and 110592 molecules.
 - [The C API](https://docs.dseams.info/explanation/c-api.md): include/seams.h is ABI 1 of libseams.
-- [CHILL+: the published rule and the OVITO rule](https://docs.dseams.info/explanation/chill-plus-rules.md): Nguyen and Molinero, /J. Phys. Chem. B/ 2015, 119, 9369 (10.1021/jp510289t), equation 1 averages q_3 over the four nearest neighbours of a shell that already holds four neighbours inside the cutoff.
+- [CHILL+: the published rule and the OVITO rule](https://docs.dseams.info/explanation/chill-plus-rules.md): Nguyen and Molinero, /J. Phys. Chem. B/ 2015, 119, 9369 (10.1021/jp510289t), equation 1 averages q_3 over the four nearest neighbours of a shell that already contains four neighbours inside the...
 - [CHILL+ versus cages](https://docs.dseams.info/explanation/chill-plus-vs-cages.md): Two classifiers in the engine library libyodaLib answer different questions.
 - [Cite d-SEAMS](https://docs.dseams.info/explanation/citation.md): Cite the original software paper [cite:@goswamiDSEAMSDeferredStructural2020] when using d-SEAMS.
 - [ClavisCage TRACE](https://docs.dseams.info/explanation/clavis-trace.md): ClavisCage 0.3.18 runs TRACE (Hsu and Lin, J. Chem. Theory Comput. 2025, 10.1021/acs.jctc.5c01459) on the same hydrate cells as d-SEAMS 2.14.0.

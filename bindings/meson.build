@@ -111,9 +111,30 @@ if get_option('with_tests')
     'test_lang_frames',
     files('cxx/test_frames.cpp'),
     dependencies: [seams_lang_dep],
-    include_directories: include_directories('cxx'),
+    include_directories: [_incdirs, include_directories('cxx')],
   )
   test('seams_lang_frames', seams_frames_test, timeout: 60)
+
+  # libseams comes first on the link line, because libseams_lang still
+  # exports two names of the C API.
+  test(
+    'both_c_interfaces',
+    executable(
+      'test_both_c_interfaces',
+      files('../tests/test_both_c_interfaces.c'),
+      link_with: [seams_api_lib, seams_lang],
+      include_directories: include_directories('../include', 'cxx'),
+      override_options: ['c_std=c11'],
+      c_args: ['-I' + meson.project_build_root() / 'src'],
+      link_args: ['-ldl'],
+      build_rpath: meson.project_build_root() / 'src' + ':' + meson.current_build_dir(),
+    ),
+    args: [
+      meson.project_source_root() / 'input' / 'traj' / 'nucleation_three.lammpstrj',
+      '3',
+      seams_lang.full_path(),
+    ],
+  )
 
   coverage_api_test = executable(
     'test_coverage_api',
@@ -129,6 +150,24 @@ if get_option('with_tests')
     coverage_api_test,
     workdir: meson.project_source_root() / 'input',
   )
+
+  # The program makes each call in a process of its own and counts the
+  # threads there in /proc. It links all three C interfaces.
+  if host_machine.system() == 'linux' and openmp_found
+    test(
+      'small_frames',
+      executable(
+        'test_small_frames',
+        files('../tests/test_small_frames.cpp'),
+        dependencies: [seams_lang_dep],
+        link_with: seams_api_lib,
+        include_directories: [_incdirs, include_directories('../include')],
+        cpp_args: ['-I' + meson.project_build_root() / 'src'],
+        build_rpath: meson.project_build_root() / 'src' + ':' + meson.current_build_dir(),
+      ),
+      timeout: 120,
+    )
+  endif
 
   if chemfiles_dep.found()
     test(

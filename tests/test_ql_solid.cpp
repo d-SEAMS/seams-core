@@ -3,15 +3,21 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <bop.hpp>
+#include <cell_walk.hpp>
 #include <chill_plus_scheme.hpp>
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <order_rows.hpp>
 #include <ylm_cartesian.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <random>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -278,6 +284,141 @@ TEST_CASE("published cutoff CHILL+ matches the neighbour-list rule", "[chill][so
   check(liquid);
 }
 
+TEST_CASE("CHILL+ retains the same four correlations on translated images",
+          "[chill][translated-bonds]") {
+  auto cloud = iceIc(2);
+  // Make all coordinates and box translations exactly representable.
+  const double scale = 8.0 / cloud.box[0];
+  cloud.box = {12.0, 12.0, 12.0};
+  for (auto &p : cloud.pts) {
+    p.x = 1.5 * std::round(scale * p.x);
+    p.y = 1.5 * std::round(scale * p.y);
+    p.z = 1.5 * std::round(scale * p.z);
+  }
+  cloud.pts[0].x += 0.125;
+  cloud.pts[9].y -= 0.0625;
+  std::vector<int> offsets, cols;
+  REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, 3.5, offsets, cols));
+  auto expected = cloud;
+  chill::chillPlusFromCsr(expected, offsets, cols, true);
+  for (const double origin : {0.0, 0x1p24, 0x1p32}) {
+    auto shifted = cloud;
+    for (auto &p : shifted.pts) {
+      p.x += origin + 12 * (p.atomID % 7 - 3);
+      p.y += origin + 12 * (p.atomID % 5 - 2);
+      p.z += origin + 12 * (p.atomID % 3 - 1);
+    }
+    for (const auto classify : {chill::chillPlusPublishedCutoff, chill::chillPlusRowByRow}) {
+      CAPTURE(origin);
+      auto actual = shifted;
+      REQUIRE(classify(actual, 3.5, 1));
+      for (std::size_t i = 0; i < actual.pts.size(); ++i) {
+        CAPTURE(i);
+        const auto &a = actual.pts[i];
+        const auto &b = expected.pts[i];
+        REQUIRE(a.iceType == b.iceType);
+        REQUIRE(a.c_ij.size() == 4);
+        REQUIRE(b.c_ij.size() == 4);
+        for (std::size_t k = 0; k < 4; ++k) {
+          REQUIRE(a.c_ij[k].classifier == b.c_ij[k].classifier);
+          REQUIRE(a.c_ij[k].c_value == b.c_ij[k].c_value);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("cutoff CHILL+ calls on two threads keep their own rows", "[chill][solid]") {
+  const std::array frames{iceIc(4), liquidBox(300, 91001)};
+  const auto classified = [](auto cloud) {
+    std::vector<std::pair<int, double>> seen;
+    if (chill::chillPlusPublishedCutoff(cloud, 3.5, 1)) {
+      for (const auto &p : cloud.pts) {
+        seen.emplace_back(static_cast<int>(p.iceType), 0.0);
+        for (const auto &bond : p.c_ij) {
+          seen.emplace_back(static_cast<int>(bond.classifier), bond.c_value);
+        }
+      }
+    }
+    return seen;
+  };
+  const std::array expected{classified(frames[0]), classified(frames[1])};
+  REQUIRE(expected[0].size() == 5 * frames[0].pts.size());
+  REQUIRE(expected[1].size() > frames[1].pts.size());
+  std::array<int, 2> changed{};
+  std::vector<std::thread> callers;
+  for (std::size_t k = 0; k < frames.size(); ++k) {
+    callers.emplace_back([&, k] {
+      for (int call = 0; call < 50; ++call) {
+        changed[k] += classified(frames[k]) == expected[k] ? 0 : 1;
+      }
+    });
+  }
+  for (auto &caller : callers) {
+    caller.join();
+  }
+  CHECK(changed[0] == 0);
+  CHECK(changed[1] == 0);
+}
+
+TEST_CASE("CHILL+ reads rows one at a time as it reads a list", "[chill][solid]") {
+  const auto check = [](molSys::PointCloud<molSys::Point<double>, double> cloud, double cutoff) {
+    auto walked = cloud;
+    REQUIRE(chill::chillPlusPublishedCutoff(cloud, cutoff, 1));
+    REQUIRE(chill::chillPlusRowByRow(walked, cutoff, 1));
+    for (std::size_t i = 0; i < cloud.pts.size(); i++) {
+      INFO("atom " << i);
+      CHECK(walked.pts[i].iceType == cloud.pts[i].iceType);
+      const auto &got = walked.pts[i].c_ij;
+      const auto &want = cloud.pts[i].c_ij;
+      REQUIRE(got.size() == want.size());
+      for (std::size_t k = 0; k < want.size(); k++) {
+        CHECK(got[k].c_value == want[k].c_value);
+        CHECK(got[k].classifier == want[k].classifier);
+      }
+    }
+    return walked;
+  };
+  // One, three and five cells along an edge.
+  for (const int cells : {1, 2, 3}) {
+    INFO(cells << " lattice constants");
+    const auto ice = check(iceIc(cells), 3.5);
+    CHECK(std::all_of(ice.pts.begin(), ice.pts.end(), [](const auto &p) {
+      return p.iceType == molSys::atom_state_type::cubic;
+    }));
+  }
+  check(liquidBox(300, 91001), 3.5);
+  // Two, three and one cell, and molecules outside the box.
+  auto slab = liquidBox(60, 93003);
+  slab.box = {8.0, 12.0, 6.0};
+  check(slab, 3.5);
+  // Molecules of another type take no part.
+  auto mixed = iceIc(2);
+  for (std::size_t i = 0; i < mixed.pts.size(); i += 5) {
+    mixed.pts[i].type = 2;
+  }
+  check(mixed, 3.5);
+
+  // Three molecules at a bond length from the first and a fourth exactly at the
+  // cutoff, 2^2 + 3^2 + 6^2 = 7^2 in units of m. The squares round to less than
+  // that of the cutoff.
+  const double m = 0.5 + 0x1p-27;
+  const double b = 2.75 / std::sqrt(3.0);
+  const double from[5][3] = {
+      {0.0, 0.0, 0.0}, {b, b, b}, {b, -b, -b}, {-b, b, -b}, {-6.0 * m, -3.0 * m, 2.0 * m}};
+  auto tie = liquidBox(5, 91001);
+  tie.box = {8.0, 8.0, 8.0};
+  for (std::size_t i = 0; i < tie.pts.size(); i++) {
+    tie.pts[i].x = 4.0 + from[i][0];
+    tie.pts[i].y = 4.0 + from[i][1];
+    tie.pts[i].z = 4.0 + from[i][2];
+  }
+  CHECK(check(tie, 7.0 * m).pts[0].c_ij.size() == 3);
+
+  auto tilted = iceIhCell();
+  CHECK_FALSE(chill::chillPlusRowByRow(tilted, 3.5, 1));
+}
+
 TEST_CASE("Cartesian l=4 matches the trigonometric harmonic", "[ql][solid]") {
   const std::vector<std::array<double, 3>> dirs = {
       {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 2.5}, {0.0, 0.0, -1.2},
@@ -291,6 +432,49 @@ TEST_CASE("Cartesian l=4 matches the trigonometric harmonic", "[ql][solid]") {
     for (int m = 0; m < 9; m++) {
       REQUIRE_THAT(re[m], Catch::Matchers::WithinAbs(host[static_cast<std::size_t>(m)].real(), 1e-12));
       REQUIRE_THAT(im[m], Catch::Matchers::WithinAbs(host[static_cast<std::size_t>(m)].imag(), 1e-12));
+    }
+  }
+}
+
+TEST_CASE("nucleus q6 borrows the full graph only for the same species", "[ql][solid]") {
+  auto cloud = liquidBox(319, 927);
+  for (const bool tilted : {false, true}) {
+    if (tilted) {
+      cloud.box = {20.0, 20.0, 20.0, 3.0, -1.0, 1.5};
+    }
+    for (const bool mixed : {false, true}) {
+      CAPTURE(tilted, mixed);
+      for (std::size_t i = 0; i < cloud.pts.size(); ++i) {
+        cloud.pts[i].type = mixed && i % 5 == 0 ? 2 : 1;
+      }
+      std::vector<int> offsets, cols;
+      REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, 3.5, offsets, cols));
+      const auto saved = cols;
+      const auto ref = chill::steinhardtQlCutoff(cloud, 3.5, 6, 1, true);
+      const auto got = chill::q6FromFullCsr(cloud, 3.5, 1, offsets, cols);
+      REQUIRE(got.ql == ref.ql);
+      REQUIRE(got.qlBar == ref.qlBar);
+      REQUIRE(cols == saved);
+    }
+  }
+}
+
+TEST_CASE("paired local orders respect species and rebuild for a moved atom", "[ql][solid]") {
+  auto cloud = liquidBox(253, 556);
+  cloud.box = {20.0, 20.0, 20.0, -1.5, 2.5, 0.0};
+  for (const bool mixed : {false, true}) {
+    if (mixed) {
+      for (std::size_t i = 0; i < cloud.pts.size(); i += 3) {
+        cloud.pts[i].type = 2;
+      }
+    }
+    for (int step = 0; step < 2; ++step) {
+      CAPTURE(mixed, step);
+      cloud.pts[1].x += 3.0;
+      std::vector<double> q4, q6;
+      REQUIRE(chill::localCutoffQ4Q6(cloud, 3.5, 1, q4, q6));
+      REQUIRE(q4 == chill::steinhardtQlCutoff(cloud, 3.5, 4, 1, false).ql);
+      REQUIRE(q6 == chill::steinhardtQlCutoff(cloud, 3.5, 6, 1, false).ql);
     }
   }
 }
@@ -375,6 +559,19 @@ TEST_CASE("fused q4 q6 and q-bar match the cutoff Steinhardt", "[ql][chill]") {
     ++liquid.nop;
   }
   check(liquid);
+}
+
+TEST_CASE("the fused call writes nothing for a frame without a cutoff list", "[ql][chill]") {
+  auto cloud = iceIc(1);
+  cloud.box[2] = 0.0;
+  cloud.pts[3].iceType = molSys::atom_state_type::reHex;
+  std::vector<double> q4{7.0}, q6, q4bar{3.0, 2.0}, q6bar;
+  CHECK_FALSE(chill::q4q6ChillPlus(cloud, 3.5, 1, q4, q6, q4bar, q6bar));
+  CHECK(q4 == std::vector<double>{7.0});
+  CHECK(q6.empty());
+  CHECK(q4bar == std::vector<double>{3.0, 2.0});
+  CHECK(q6bar.empty());
+  CHECK(cloud.pts[3].iceType == molSys::atom_state_type::reHex);
 }
 
 TEST_CASE("fused q6 on a triclinic cell matches the cutoff call", "[ql][chill]") {

@@ -8,7 +8,6 @@
   blas,
   lapack,
   catch2_3,
-  libhwy,
   gmp,
   mpfr,
   cxxopts,
@@ -99,6 +98,8 @@ let
       (lib.getDev llvmPackages.openmp)
     ];
   };
+  exportLibompPrefix = lib.optionalString stdenv.hostPlatform.isDarwin
+    "export LIBOMP_PREFIX=${libompPrefix}";
   testWheels = import ./test-wheels.nix {
     inherit fetchurl;
     system = stdenv.hostPlatform.system;
@@ -135,9 +136,9 @@ let
       patches = lib.filter (patch: patch != "") (lib.splitString ", " (field "diff_files"));
     };
   wraps = lib.mapAttrs wrapSource {
-    linkcell = "sha256-3OHwl/eVW/DyLMuracdiV8oN2DtnHIQlFMaESYcOuu4=";
-    minimage = "sha256-8Y9UFgj7hEiXcRNpUa0cHx6aT01QomJWCvvAuBfXya0=";
-    rgsafemath = "sha256-i/MYLdFMgS4vn1N7NrMw1nTnXVr0AoJmIvm/A9aFxl4=";
+    linkcell = "sha256-IN+yV+WbveTwb/fSFmIcWWzWhN5xVyWAnqUer/0s6ao=";
+    minimage = "sha256-0hvpFQLV/7VEC0huKTWYIONB3iV+rFy7oQJlZf3FY4g=";
+    rgsafemath = "sha256-eW/Qhde7R3c5zElXoef5aTYkg1RWRXEmxxdtVy2HO4w=";
     vesin = "sha256-JsU+tDyATW6wmix7Tjwa5RnLRjB6b+sYSkMJIt5M5Yo=";
   };
   # The released revision of every binding. docs/binding_langs.py reads the
@@ -200,15 +201,15 @@ let
   };
   rgsafemathCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.rgsafemath.src;
-    hash = "sha256-gPZdOsMzJAOO1SckD0EsNDaJkhBfdLQJ5Qg/Nc3LkkE=";
+    hash = "sha256-aKUWLd1sxkX6kylr1DcH87RjjXhm05eofldse5sjQWk=";
   };
   linkcellCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.linkcell.src;
-    hash = "sha256-iGrTF2pQWURLL0HNMqZnO+iP5suJy4Kf1vc7E3YgWlU=";
+    hash = "sha256-eiA+yNWjnJAMZXuu0PVlyfJDnTE/q5TeilTLwUF/Srk=";
   };
   minimageCargoVendor = rustPlatform.fetchCargoVendor {
     src = wraps.minimage.src;
-    hash = "sha256-8NSCv17ACkQbkBnycIZ3K9mUUOWwYX4u7OMii2F2znk=";
+    hash = "sha256-4M1awjAOemjUU7s4iHJY2oRN0b1A7+QQXYKl8HeQQOI=";
   };
   cargoHome = runCommand "seams-cargo-home" { } ''
     mkdir -p "$out/source-registry-0"
@@ -271,6 +272,21 @@ stdenv.mkDerivation (finalAttrs: {
       ${lib.concatMapStringsSep "\n" (patch:
         "patch -d subprojects/${name} -p1 < subprojects/packagefiles/${patch}") wrap.patches}
     '') wraps)}
+    uvShebangs=docs/.cache/uv-shebangs
+    mkdir -p "$uvShebangs"
+    while IFS= read -r -d "" uvScript; do
+      IFS= read -r uvShebang < "$uvScript" || true
+      case "$uvShebang" in
+        '#!/usr/bin/env -S '*)
+          mkdir -p "$uvShebangs/$(dirname "$uvScript")"
+          cp "$uvScript" "$uvShebangs/$uvScript"
+          ;;
+      esac
+    done < <(find subprojects/minimage/scripts subprojects/linkcell/scripts \
+      subprojects/rgsafemath/scripts -type f -print0)
+    patchShebangs --build subprojects/minimage/scripts subprojects/linkcell/scripts subprojects/rgsafemath/scripts
+    # patchShebangs drops the uv interpreter from an env -S shebang.
+    cp -R "$uvShebangs/." .
     mkdir -p docs/.cache/figshare-11448702
     cp ${nucleationTrajectory} docs/.cache/figshare-11448702/nucleation.lammpstrj
     mkdir -p docs/.cache/brine-front-230K/4828e33ecf419c70643b2d466bfa4f283b4138dc
@@ -315,7 +331,6 @@ stdenv.mkDerivation (finalAttrs: {
     blas
     lapack
     catch2_3
-    libhwy
     gmp
     mpfr
     spglibC
@@ -360,8 +375,12 @@ stdenv.mkDerivation (finalAttrs: {
   preConfigure = ''
     export CARGO_HOME=${cargoHome}
     export CARGO_NET_OFFLINE=true
-    ${lib.optionalString stdenv.hostPlatform.isDarwin "export LIBOMP_PREFIX=${libompPrefix}"}
+    ${exportLibompPrefix}
   '';
+
+  # A developer shell takes this hook from its inputsFrom. It runs no
+  # preConfigure.
+  shellHook = exportLibompPrefix;
 
   # Catch2, bindings, command-line examples and available engine backends.
   doCheck = true;

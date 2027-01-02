@@ -68,9 +68,8 @@ def compile_and_run(cmd, exe, env):
     return run([str(exe)], env)
 
 
-def lang_c(build, env):
+def lang_c(build, env, work):
     cc = c_compiler()
-    work = Path(tempfile.mkdtemp(prefix="seams-lang-c-"))
     exe = work / "lang_tasks_c"
     lib = build / "src"
     text = compile_and_run(
@@ -95,9 +94,8 @@ def lang_c(build, env):
     sys.stdout.write(text)
 
 
-def lang_cpp(build, env):
+def lang_cpp(build, env, work):
     cxx = cxx_compiler()
-    work = Path(tempfile.mkdtemp(prefix="seams-lang-cpp-"))
     exe = work / "lang_tasks_cpp"
     src = build / "src"
     bindings = build / "bindings"
@@ -135,7 +133,8 @@ def one(name, build):
     env = base_env(build)
     before = sys.stdout.tell() if sys.stdout.seekable() else None
     try:
-        DRIVERS[name](build, env)
+        with tempfile.TemporaryDirectory(prefix=f"seams-lang-{name}-") as work:
+            DRIVERS[name](build, env, Path(work))
     except Skip as err:
         print(err, file=sys.stderr)
         raise SystemExit(77) from err

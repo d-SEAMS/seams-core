@@ -52,21 +52,25 @@ namespace tum3 {
     bool printClusters, bool onlyTetrahedral,
     std::string templatePath = "templates");
 
-//! Build a reference Hexagonal cage, reading in from a template XYZ file
+//! Build a reference Hexagonal cage, reading in from a template XYZ file.
+//! Throws std::runtime_error when the file holds no such cage
 Eigen::MatrixXd buildRefHC(const std::string &fileName);
 
-//! Build a reference Double-Diamond cage, reading in from a template XYZ file
+//! Build a reference Double-Diamond cage, reading in from a template XYZ file.
+//! Throws std::runtime_error when the file holds no such cage
 Eigen::MatrixXd buildRefDDC(const std::string &fileName);
 
-//! Shape-matching for a target HC
-[[nodiscard]] int shapeMatchHC(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+//! Shape-matching for a target HC. A cage that no rotation matches gets the
+//! RMSD -1 and an empty quaternion
+int shapeMatchHC(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                  const Eigen::MatrixXd &refPoints, cage::Cage cageUnit,
                  const std::vector<std::vector<int>> &rings,
                  const std::vector<std::vector<int>> &nList, std::vector<double> &quat,
                  double &rmsd);
 
-//! Shape-matching for a target DDC
-[[nodiscard]] int shapeMatchDDC(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+//! Shape-matching for a target DDC. A cage that no rotation matches gets the
+//! RMSD -1 and an empty quaternion
+int shapeMatchDDC(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                   const Eigen::MatrixXd &refPoints,
                   const std::vector<cage::Cage> &cageList, int cageIndex,
                   const std::vector<std::vector<int>> &rings,
@@ -74,13 +78,13 @@ Eigen::MatrixXd buildRefDDC(const std::string &fileName);
 
 //! Calulate the RMSD for each ring, using RMSD values (rmsd) obtained from the
 //! shape-matching of each cage
-[[nodiscard]] int updateRMSDatom(const std::vector<std::vector<int>> &rings, cage::Cage cageUnit,
+int updateRMSDatom(const std::vector<std::vector<int>> &rings, cage::Cage cageUnit,
                    double rmsd, std::vector<double> &rmsdPerAtom,
                    std::vector<int> &noOfCommonAtoms,
                    const std::vector<cage::iceType> &atomTypes);
 
 //! Average the RMSD per atom
-[[nodiscard]] int averageRMSDatom(std::vector<double> &rmsdPerAtom,
+int averageRMSDatom(std::vector<double> &rmsdPerAtom,
                     std::vector<int> &noOfCommonAtoms);
 
 //! Topological network methods
@@ -95,7 +99,7 @@ topoBulkCriteria(std::string path, const std::vector<std::vector<int>> &rings,
 //! Clustering
 //! Clusters cages using the Stillinger algorithm and prints out individual XYZ
 //! files of clusters.
-[[nodiscard]] int clusterCages(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+int clusterCages(molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                  std::string path, const std::vector<std::vector<int>> &rings,
                  const std::vector<cage::Cage> &cageList, int numHC, int numDDC);
 

@@ -85,7 +85,7 @@ namespace rdf2 {
 
 //! Main function for calculating the RDF for the same type of particle: calls
 //! other functions for initializing, sampling and normalizing the RDF
-[[nodiscard]] int rdf2Danalysis_AA(std::string path, std::vector<double> &rdfValues,
+int rdf2Danalysis_AA(std::string path, std::vector<double> &rdfValues,
                      const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                      double cutoff, double binwidth, int firstFrame,
                      int finalFrame);
@@ -96,7 +96,7 @@ sampleRDF_AA(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
              double cutoff, double binwidth, int nbin);
 
 //! Normalize the histogram
-[[nodiscard]] int normalizeRDF(int nopA, std::vector<double> &rdfValues,
+int normalizeRDF(int nopA, std::vector<double> &rdfValues,
                  std::vector<int> histogram, double binwidth, int nbin,
                  std::vector<double> volumeLengths, int nIter);
 

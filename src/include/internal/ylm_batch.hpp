@@ -6,19 +6,15 @@
 namespace seams {
 namespace ylm {
 
-// ylm_cartesian_avx512.cpp is compiled with -mavx512f -mavx512dq -mfma, so
-// any instruction in it may need all three. True when the build has that
-// file, the CPU reports all three and seams::cpu::allowSimdKernels has not
-// turned it off. ylm12AddBonds, ylmAdd8 and ylmSumRows4 are called only
-// after this returns true; ylmBatch and ylmLocalQl ask it themselves. The
-// scalar path gives the same values.
+// The kernels here run on the lanes of rgsafemath and give the same bits on
+// every width. True when the widest lanes are in use: the CPU reports AVX-512F,
+// AVX-512DQ and FMA, and seams::cpu::allowSimdKernels has not turned the wide
+// lanes off.
 bool avx512Kernels();
 
 // Add up to eight l = 12 bonds into one interleaved q_lm row (real, imag).
-// n is 1..8. Shorter tails do not contribute. Same values as the scalar
-// solid harmonic.
-// Arithmetic only. noexcept so an OpenMP caller does not treat the call
-// as a path to std::terminate: the body is in another translation unit.
+// n is 1..8. noexcept so an OpenMP caller does not treat the call as a path to
+// std::terminate: the body is in another translation unit.
 // Pairwise combines adjacent bonds in the same tree as product::pairwiseSum.
 void ylm12AddBonds(const double *dx, const double *dy, const double *dz, int n,
                    double *qlmInterleaved, bool pairwise = false) noexcept;
@@ -28,15 +24,8 @@ void ylm12AddBonds(const double *dx, const double *dy, const double *dz, int n,
 void ylmBatch(int orderL, const double *dx, const double *dy, const double *dz,
               int n, double *re, double *im);
 
-// Eight bonds, AVX-512. The first four sum into accA and the next four
-// into accB. Each accumulator is interleaved real, imag, length
-// 2 * (2 * l + 1). l is 4 or 6. The recurrence is the Cartesian
-// polynomial, not a trigonometric Y_lm.
-void ylmAdd8(int orderL, const double *dx, const double *dy, const double *dz,
-             double *accA, double *accB);
-
 // Eight atoms, four bonds each. dx, dy and dz are 4 * 8 values, bond
-// slot in the outer index, and each group of eight is 64-byte aligned.
+// slot in the outer index.
 // The solid harmonics stay in SoA while the four bonds are added, then
 // one blocked transpose writes atom a at rows[a * stride + 2 * m].
 // l is 4 or 6. nKeep leading components are written (m = -l upward).

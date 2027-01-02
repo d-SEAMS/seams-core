@@ -1,9 +1,9 @@
 [wrap-git]
 url = https://github.com/d-SEAMS/linkcell.git
-# Annotated tag v0.8.8.
-revision = c13e12a43a17c5c0dad96a0ee4746012dcfc159a
+# A commit after v0.12.0, which ends the builds of its tests before their time
+# limit starts.
+revision = e440b13e508b333c527f5dd414b4df7764d90904
 depth = 1
-diff_files = linkcell-musl-affinity.patch
 
 [provide]
 linkcell = linkcell_dep

@@ -91,6 +91,10 @@ double reproSum(const double *x, int n);
 double leftSum(const double *x, int n);
 double reduce(const double *x, int n, Reduction r);
 
+// Compensated means retain both parts until division. Other modes divide
+// the selected sum. An empty row has no mean.
+double mean(const double *x, int n, Reduction r);
+
 // Absolute error bound for pairwise summation of n finite terms whose
 // absolute values sum to absSum (Higham's gamma_ceil(log2 n) bound,
 // rounded upward).

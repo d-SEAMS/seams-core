@@ -17,7 +17,9 @@ needs v0.5.6 or later. The `SEAMS` action on this page is not affected.
 
 - `seams.q6` is the mean local q6. Its derivatives are a central difference, so
   `RESTRAINT` can bias it. A `PRINT` leaves that derivative array empty, and
-  the difference runs only after a `RESTRAINT` has allocated it.
+  the difference runs only after a `RESTRAINT` has allocated it. The virial of
+  such a bias comes from strains of the whole cell, so the bonds across a face
+  count in it.
 - `seams.ice` is the fraction of atoms published CHILL+ calls cubic. The label
   is discrete, so the component has no derivatives and is not biasable.
 - `seams.ring` is the fraction of atoms on a primitive six-ring. It is not
@@ -31,7 +33,13 @@ mean Lechner-Dellago q6-bar, which has no derivatives. Neither runs CHILL+
 or the ring search, and neither has the other four components. `DUMP=file`
 appends one LAMMPS dump frame per call with the coordinates handed to
 d-SEAMS, in angstroms, the per-atom q6 or q6-bar, and under `MODE=all` the
-CHILL+ label. `seams chill-plus` reads that dump back.
+CHILL+ label. `seams chill-plus` reads that dump back. A frame that the file
+does not take ends the run with the path and the reason.
+
+The cell can have any orientation. When a does not point along x or b does
+not lie in the xy plane, `SEAMS` turns the cell and the atoms together until
+they do, and turns the derivatives of q6 back. A left-handed cell is mirrored
+as well, which changes no component. `DUMP=file` stores the turned frame.
 
 ```{literalinclude} ../../../engines/plumed/plumed.dat
 ```

@@ -3,8 +3,7 @@
 
 Lookup for the C++ identifiers in =src/include/internal=.
 The generated reference of these headers is the API.
-This page is the map onto that reference.
-It is not a tutorial.
+This page maps identifiers onto that reference.
 
 * Fronts
 
@@ -46,7 +45,7 @@ options pointer is identical to ~seams_frame_read~.
 * Headers
 
 Analysis headers under =src/include/internal=.
-The same directory holds the kernels those calls use: threading,
+The same directory contains the kernels those calls use: threading,
 SIMD distance, device batches, and Cartesian ~Y_lm~.
 
 | Header | Namespace | Role |
@@ -71,7 +70,7 @@ SIMD distance, device batches, and Cartesian ~Y_lm~.
 | =cage.hpp= | ~cage~ | ~Cage~, ~cageType~, ~iceType~, ~Signature~ |
 | =cage_affiliation.hpp= | ~ring~ | claim-free HC / DDC flags; ~seededCageAffiliation~ and ~ringAdjacentCompletion~ |
 | =cage_canon.hpp= | ~cage~ | nauty canonical certificates |
-| =cage_enum.hpp= | ~cage~ | ~findBySignature~, closed polyhedra from a ring-size census whose faces tile a sphere; ~findBySignatures~, several signatures in one search; ~EdgeWindow~ / ~parseEdgeWindow~, the optional face-edge window (default ~2.65,3.15~, ~none~ leaves the cage bound to the face census); ~isSpherePolyhedron~; ~findIncompleteBySignature~, cups and incomplete cages on the same ring adjacency |
+| =cage_enum.hpp= | ~cage~ | ~findBySignature~, closed polyhedra from a ring-size census whose faces tile a sphere; ~findBySignatures~, multiple signatures in one search; ~EdgeWindow~ / ~parseEdgeWindow~, the optional face-edge window (default ~2.65,3.15~, ~none~ leaves the cage bound to the face census); ~isSpherePolyhedron~; ~findIncompleteBySignature~, cups and incomplete cages on the same ring adjacency |
 | =bulkTUM.hpp= | ~tum3~ | topological unit matching |
 | =tum_offload.hpp= | ~tum~ | hop-bound six-rings and cage affiliation; ~SEAMS_OFFLOAD~ |
 | =bond.hpp= | ~bond~ | geometric hydrogen bonds |
@@ -90,6 +89,7 @@ SIMD distance, device batches, and Cartesian ~Y_lm~.
 | =generic.hpp= | ~gen~ | periodic distance, angles, medians |
 | =structure_desc.hpp= | ~chill~ | SOAP, template overlay, linear classifier |
 | =voronoi_qlm.hpp= | ~chill~ | Voronoi-weighted Steinhardt |
+| =radical_cells.hpp= | ~chill~ | radical Voronoi cells of sites with one radius each, facet weights of finished cells |
 | =diamond_cna.hpp= | ~symm~ | shell labels: 1 cubic, 0 hexagonal, 2 stacking-disordered, -1 otherwise |
 | =local_symmetry.hpp= | ~symm~ | IRA, SOFI, and spglib shell, point, and space groups |
 | =ira_sofi.hpp= | ~ira~ | IRA match and SOFI point groups |
@@ -101,7 +101,7 @@ SIMD distance, device batches, and Cartesian ~Y_lm~.
 | =sphericart_ylm.hpp= | ~seams::sphericart_ylm~ | batched Cartesian ~Y_lm~ |
 | =steinhardt_device.hpp= | ~seams::steinhardt~ | host / MPI / offload Steinhardt kernel |
 | =wigner_wl.hpp= | ~seams::wigner~ | normalized \(\hat{w}_l\) for \(l = 4\) and \(6\) |
-| =simd_distance.hpp= | ~seams~ | Highway periodic distance |
+| =simd_distance.hpp= | ~seams~ | periodic distances in lanes |
 
 * Cutoff CSR
 
@@ -110,27 +110,31 @@ The list both boxes build is one CSR of cloud indices.
 The partners of atom ~i~ are ~cols[offsets[i] .. offsets[i + 1]]~, sorted, with no self entry.
 A pair is kept when its nearest image is strictly within the cutoff.
 A pair whose computed distance is within rounding of the cutoff is decided exactly from the stored coordinates and the cell.
-In a tilted cell the edges of that decision are the ones recovered from the bound spans, which can differ from a caller's edges by a rounding.
+In a tilted cell the edges of that decision are the ones the caller gave, or for a LAMMPS dump the ones its bounds define.
 The limits of that decision in a tilted cell are on [[file:../user/howto/neighbour-lists.org][Cutoff neighbour lists]].
 The partners therefore do not depend on the box origin, the order of the atoms, the thread count or the instruction set.
 ~linkcellCutoffCsr~, ~cellListRowsThreaded~, ~blockWindowRows~, ~CutoffSkin~ and ~SkinNeighborList~ apply the same rule.
+Lists by atom ID give an ID to the atom that ~idIndexMap~ names.
+When a frame has an ID on two atoms, the readers warn and name the last one.
+The other atom then has an empty row and is in no other row.
 ~half~ keeps that pair only on the lower cloud index.
 A length-3 ~box~ is orthorhombic (~Lx, Ly, Lz~).
 A length of at least 6 is a LAMMPS dump: bound spans, then tilt factors ~xy, xz, yz~.
+With it, ~boxEdges~ stores the exact cell edges and origin alongside the rounded bound spans.
 Both enter ~nneigh::orthoFullCsr~.
 The length-3 path fills the 27 image shifts once and walks that stencil when the grid has at least two cells on each axis.
 Each cell is wider than the cutoff by a margin for rounding.
 With one cell along an axis the walk takes the minimum image of each pair.
 The builders call ~omp_set_dynamic(0)~ and take the team from ~omp_get_max_threads~.
 Set ~OMP_NUM_THREADS~.
-There is no thread-count argument.
+The builders accept no thread-count argument.
 A region that is already parallel does not fork again.
 
 | name | signature |
 |------+-----------|
 | ~nneigh::orthoFullCsr~ | ~bool (const PointCloud&, const vector<int>* subset, double rcutoff, vector<int>& offsets, vector<int>& cols, bool half = false, vector<vector<int>>* directRows = nullptr, const int* indexToID = nullptr, bool* wroteRows = nullptr, bool branchy = false)~. Null ~subset~ is every atom. Returns false for a box or a cutoff that is not usable, a subset index out of range, or more pairs than a 32-bit offset counts. Scratch is refilled on the next call. ~directRows~, ~indexToID~, and ~wroteRows~ are not used. |
 | ~nneigh::CutoffSkin~ | ~CutoffSkin(double cutoff, double skin)~. Candidates are built at ~cutoff + skin~. |
-| ~CutoffSkin::update~ | ~bool update(const PointCloud&, const vector<int>* subset = nullptr, bool half = false)~. Rebuilds when the indices in ~subset~ or ~half~ change or ~moved~ is true, then ~filter~s to ~cutoff~. Returns false, with an empty list, for a cutoff that is not positive and when the list out to ~cutoff + skin~ cannot be built. |
+| ~CutoffSkin::update~ | ~bool update(const PointCloud&, const vector<int>* subset = nullptr, bool half = false)~. Rebuilds when the indices in ~subset~ or ~half~ change or ~moved~ is true, then ~filter~s to ~cutoff~. Returns false, with an empty list, for a cutoff that is not positive and when the list at ~cutoff~ cannot be built. When only the list out to ~cutoff + skin~ has too many pairs, the one at ~cutoff~ is built directly and ~lastReused~ is false. |
 | ~CutoffSkin::lastReused~ | ~bool lastReused() const~. True when the last ~update~ kept the wide list. |
 | ~CutoffSkin::offsets~, ~cols~ | ~offsets()~ and ~cols()~, the filtered CSR. |
 | ~CutoffSkin::moved~ | Private. True when the atom count changed, or a pair from outside the wide shell may now be within ~cutoff~. In a fixed cell that is an atom that moved by ~skin/2~ or more. A change of the cell carries the atoms with it and takes a share of the skin. |
@@ -247,7 +251,7 @@ Degrees 4 and 6 on an orthorhombic or restricted-triclinic cutoff shell use the 
 ~seams_q4q6~ in =include/seams.h= is the installed pair on ~libseams~.
 It writes local ~q4~ and ~q6~.
 ~seams_frame_q4_q6~ in =bindings/cxx/seams_lang.h= returns both local values and, when the pointers are non-null, the Lechner-Dellago averages.
-~seams_q4_q6~ in =src/include/internal/seams_c_api.h= is the flat entry inside the library, not the installed ~seams_q4q6~.
+~seams_q4_q6~ in =src/include/internal/seams_c_api.h= is an internal flat entry distinct from the installed ~seams_q4q6~.
 Its box is ~ox, oy, oz, lx, ly, lz~, the six numbers ~seams_chill_plus~ already takes.
 ~seams_q4_q6_lammps~ takes the nine-number LAMMPS cell.
 Both return 0 on success.
@@ -272,36 +276,115 @@ Nucleation analysis reads ~q6bar~.
 
 * SOAP power spectra via rgdesc
 
-When built with ~-Dwith_rgdesc=enabled~ (~SEAMS_HAS_RGDESC=1~, resolved from
-pkg-config ~rgdesc~ or ~subprojects/rgdesc.wrap~), ~seams_soap_spectrum~ in
-=include/seams.h= evaluates periodic or open-boundary SOAP power spectra
-through ~rgdesc.hpp~ with species-resolved GTO radial channels and smooth
-cutoff windows. Query the output width by passing a null output buffer before
-filling the caller's contiguous ~double~ array.
+One C function, ~seams_soap_spectrum~ in =include/seams.h=, computes
+SOAP power spectra for both backends. Each atom has
+\((K(K + 1)/2)(l_{\max} + 1)\) entries in the order \((k, k', l)\) with
+\(k \le k'\) and \(l\) varying fastest. The backend sets \(K\) and the
+values, so spectra from the two backends do not compare. A call with
+~values == NULL~ writes the entries per atom to ~dim_out~; the second
+call fills a contiguous array of ~atoms * dim_out~ doubles, one row per
+atom. A shorter array is refused with ~SEAMS_ERR_RANGE~.
 
-The built-in C implementation uses one channel for all atom types and
-takes the radial Gaussian width from ~sigma~. It stores the upper
-triangle of the radial pairs, with harmonic degree varying fastest.
-For two radial functions and degree zero, the entries are ~(0,0)~,
-~(0,1)~ and ~(1,1)~. The C++ functions ~chill::soapSpectrum~ and
-~chill::soapSpectrumAll~ return the full square for compatibility
-with Python and Lua. Their radial width is the cutoff divided by the
-number of radial functions. The built-in engine applies ~SEAMS_SUM~
-separately to each real and imaginary coefficient across neighbours.
-~SEAMS_PRODUCT~ chooses the contraction over the magnetic components.
-The power spectrum only uses the real part of that product.
+In C++, ~System::soap(SoapOptions)~ in =seams.hpp= makes both calls and
+returns a ~Soap~ holding ~width~, ~values~, and ~jacobian~:
 
-For archived runs from the 2.19.0 tag, the built-in C function used
-the full square's first entries and a fixed radial width. With two
-radial functions it repeated ~(1,0)~ in place of ~(1,1)~. Recompute
-those C results with the corrected implementation. The Python and Lua
-interfaces expose the full square. The optional rgdesc backend has
-its own species channels and normalisation.
+#+begin_src cpp
+#include <array>
+#include <cstddef>
+#include <iostream>
+#include "seams.hpp"
+
+int main() {
+  const std::array<double, 9> xyz{1.0, 1.0, 1.0, 3.5, 1.0, 1.0, 1.0, 3.8, 1.0};
+  seams::System frame;
+  frame.set_ortho(xyz, 12.0, 12.0, 12.0);
+  const seams::Soap soap = frame.soap(
+      {.n_max = 6, .l_max = 4, .cutoff = 4.5, .sigma = 0.4});
+  // The first entry of each atom.
+  for (std::size_t row = 0; row < soap.values.size(); row += soap.width) {
+    std::cout << soap.values[row] << '\n';
+  }
+  return soap.width == 105 ? 0 : 1; // 6 * 7 / 2 pairs of channels, 5 degrees
+}
+#+end_src
+
+With ~-Dwith_rgdesc=enabled~ (~SEAMS_HAS_RGDESC=1~, off by default), the
+build links ~rgdesc~ 0.4.5 or later from pkg-config or
+=subprojects/rgdesc.wrap= and evaluates spectra through =rgdesc.hpp=.
+The wrap selects rgdesc 0.6.0. From that version, the ~rgdesc_alignment~
+test also compares the absolute orientation and shell fits with
+~rgdesc_align_fit~. It transposes the rotation because rgdesc acts on
+rows and the engine acts on columns. The same test compares the
+adaptive common-neighbour census and the crystal labels with the
+whole-frame calculations in rgdesc.
+
+Compiling the wrap needs Rust 1.91.1 or later and the Cap'n Proto compiler
+(~capnp~). The repository's ~rgdesc~ pixi environment has both:
+~pixi run -e rgdesc meson setup build -Dwith_rgdesc=enabled~. Every atom
+type of the frame gets \(n_{\max}\) channels of its own, in ascending
+order of the types, so \(K\) is \(n_{\max}\) times the number of types.
+The radial functions are orthonormal Gaussian-type orbitals (GTO), and
+the density includes the centre itself. A cosine takes a neighbour's
+weight to zero over the last 0.5 Angstrom of the cutoff. Each entry
+carries the factor \(1/\sqrt{2l + 1}\), and an extra factor of
+\(\sqrt{2}\) when \(k < k'\). Every periodic image within the cutoff
+counts, including in a cell smaller than the cutoff and in a tilted
+cell; a frame whose cell has no volume is evaluated without images. The
+optional ~jacobian~ array stores ~atoms * dim_out * 3 * atoms~ doubles:
+entry ~v * 3 * atoms + 3 * i + a~ is the derivative of value ~v~ with
+respect to coordinate ~a~ of atom ~i~, per Angstrom.
+
+The default built-in backend uses \(K = n_{\max}\): one set of radial
+channels for all atom types. Its radial Gaussians have width ~sigma~,
+centres ~(k + 0.5) * cutoff / n_max~, and weights
+~exp(-((r - centre) / sigma)^2)~. For two radial functions and degree
+zero, the upper-triangle entries are ~(0,0)~, ~(0,1)~, and ~(1,1)~. The
+built-in backend needs a periodic cell and refuses a Jacobian request
+with ~SEAMS_ERR_ARG~. It applies ~SEAMS_SUM~ separately to each real and
+imaginary coefficient across neighbours, and ~SEAMS_PRODUCT~ selects the
+contraction over the magnetic components; the power spectrum uses only
+the real part of that product. The C++ functions ~chill::soapSpectrum~
+and ~chill::soapSpectrumAll~ return the full square for compatibility
+with Python and Lua, with radial width equal to the cutoff divided by
+the number of radial functions.
+
+The built-in backend has two routes to the harmonics of a neighbour.
+
+| ~SEAMS_SOAP~ | C | C++ | harmonics |
+|--------------+---+-----+-----------|
+| ~component~ | ~SEAMS_SOAP_COMPONENT~ | ~SoapRoute::Component~ | from the components of each bond, processing bonds in batches |
+| ~angle~ | ~SEAMS_SOAP_ANGLE~ | ~SoapRoute::Angle~ | from the two angles of each bond |
+
+~component~ is the default and the faster route. ~angle~ is the
+route of earlier releases, and returns the bits of a sum over
+~sph::spheriHarmo~. The two agree to rounding: with \(N\)
+neighbours, an entry of degree \(l\) differs by at most
+\((N + 8l + 16)\,\varepsilon\,\frac{2l + 1}{4\pi} W_k W_{k'}\), where
+\(W_k\) is the sum of the neighbours' weights in channel \(k\) and
+\(\varepsilon = 2^{-52}\).
+
+The environment variable ~SEAMS_SOAP~ names the route of a process, and
+any other value means ~component~. ~seams_soap_spectrum_route~ takes the
+route as an argument, and so does ~SoapOptions::route~ in C++. Their
+value ~SEAMS_SOAP_PROCESS~ or ~SoapRoute::Process~ follows the
+environment, as ~seams_soap_spectrum~ does. In the engine,
+~chill::soapSpectrumBy~ and ~chill::soapSpectrumAllBy~ take a
+~chill::SoapRoute~, and ~chill::setSoapRoute~ sets the route of the
+process. The rgdesc backend has its own route: it ignores ~SEAMS_SOAP~ and
+refuses a named route with ~SEAMS_ERR_ARG~.
+
+For archived runs from the 2.19.0 tag, the built-in C function used the
+full square's first entries and a fixed radial width. With two radial
+functions it repeated ~(1,0)~ in place of ~(1,1)~. Recompute those C
+results with the corrected C function. The Python and Lua interfaces
+expose the full square. The optional rgdesc backend has its own species
+channels and normalisation.
 
 * Certified floating-point arithmetic via rgsafemath
 
-The engine uses [[https://rgsafemath.rgoswami.me][rgsafemath]] for compensated ring weights and scaled
-lengths in absolute orientation. Two independent settings control sums
+The engine uses [[https://rgsafemath.rgoswami.me][rgsafemath]] for compensated ring weights, exact signs of
+products, minimum-cost assignment and rotation of centred frames.
+Two independent settings control sums
 over neighbours and products of harmonic components. Set them before
 starting the executable or loading a binding. Each process reads the
 settings on first use.
@@ -312,7 +395,7 @@ settings on first use.
 | | ~dot2~ | Compensated products and sums |
 | | ~repro~ | A reproducible dot product with a single final rounding |
 | | ~ozaki-i~ | Products of integer slices |
-| | ~ozaki-ii~ | Residue arithmetic with a fallback for unsupported inputs |
+| | ~ozaki-ii~ | Residue arithmetic with exact dot products for uncertain signs |
 | ~SEAMS_SUM~ | ~left~ | Add in input order (default) |
 | | ~pairwise~ | Add adjacent pairs in a tree |
 | | ~neumaier~ | Compensated summation |
@@ -321,10 +404,24 @@ settings on first use.
 For example, use ~SEAMS_PRODUCT=dot2~ and ~SEAMS_SUM=neumaier~ to
 compensate both steps of a CHILL+ calculation. For an order-sensitive
 comparison of the same neighbour graph, set both variables to ~repro~.
-~rgsafemath~ (0.7.0 or newer) is a required dependency, so every
-product and reduction mode is available in all builds. The names
-~ozaki1~ and ~ozaki2~ select the same products as ~ozaki-i~ and
-~ozaki-ii~.
+~rgsafemath~ is a required dependency, so every product and reduction
+mode is available in all builds. The names ~ozaki1~ and ~ozaki2~ select
+the same products as ~ozaki-i~ and ~ozaki-ii~.
+
+With ~SEAMS_SUM=neumaier~, the engine keeps the low part of a sum
+through division by the number of terms. This applies to finite
+order-parameter means, shell centres and bootstrap means. When a
+common power of two converts the observations to exact integers
+with room for a full resample, the bootstrap ranks integer totals
+and divides only the totals that enter the two percentiles.
+
+For an ~ozaki-ii~ dot product, a nonzero error bound that reaches
+zero leaves the sign undecided. The engine then sums the original
+products with ~repro~. That fallback also covers an unavailable error bound.
+In a Hermitian product each component uses all the real and imaginary
+terms in one dot. The certified bond correlation rescales extreme rows
+by powers of two before normalising. Its bound includes rounding in
+the product of the squared lengths, the square root and the division.
 
 CHILL and CHILL+ use the same selection for neighbour rows and compressed
 sparse row graphs. Steinhardt averages and the four-neighbour Q6

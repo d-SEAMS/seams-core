@@ -21,7 +21,7 @@ ignored. A second destroy of the same pointer records "double
 destroy" and frees nothing.
 
 The library copies every array a caller passes in. A handle built
-from a frame holds its own copy, so the frame may be destroyed
+from a frame keeps its own copy, so the frame may be destroyed
 first. Results are written into caller buffers. Strings the library
 returns are static, or they stay owned by the library.
 
@@ -76,7 +76,7 @@ integer width is =SEAMS_ERR_RANGE= on the =size_t= entry as well.
 * ABI
 
 =SEAMS_ABI= is 1, and =seams_abi= returns it. The number stays 1
-while every shipped function keeps its signature and every shipped
+while every published function keeps its signature and every published
 enumerator keeps its numeric value. New functions and new
 enumerators are appended. =SEAMS_GRAPH_CUTOFF= is 0,
 =SEAMS_GRAPH_MUTUAL= is 1, and =SEAMS_GRAPH_SEEDED= is 2.
@@ -103,8 +103,8 @@ Distinct handles may run on distinct threads at the same time. One
 non-const call owns its handle until it returns. Const calls on one
 handle may run together while that handle has no non-const call in
 progress. When threads share a handle, read the failure with
-=seams_last_error_message=. The handle slot holds whichever failure
-landed last.
+=seams_last_error_message=. The handle slot retains whichever failure
+arrived last.
 
 =seams_ql=, =seams_q4q6=, =seams_q4q6_n=, =seams_q6bar=, and
 =seams_steinhardt= keep their =q_lm= work arrays on the calling
@@ -127,6 +127,14 @@ ids unchanged.
 Coordinates and cutoffs are Angstrom. The cell is nine doubles:
 origin =ox, oy, oz=, edge lengths =lx, ly, lz=, then the tilts
 =xy, xz, yz=. A zero tilt is orthorhombic.
+
+A frame that =seams_system_read= takes from a file can have no cell, or
+one with an edge of zero. =seams_system_box= then writes a zero for that
+edge, and no atom of the frame has a neighbour. Counts of bonds, rings
+and cages are zero, =g(r)= is zero, and CHILL and CHILL+ label every
+selected atom water. Calls that have no answer without a cell return
+=SEAMS_ERR_BOX= or =SEAMS_ERR_ARG=. Read the edges first when a file may
+lack them.
 
 A cutoff neighbour is kept when its nearest image is strictly closer
 than the cutoff. Where rounding could change the answer, the stored
@@ -196,8 +204,9 @@ leaves the cage bound to the face census.
 file goes through chemfiles when that library is linked. XYZ and
 LAMMPS dump also have a native reader, and a tilted dump is stored
 as the nine-number cell above. A negative type filter keeps every
-atom. Zero guesses the oxygen species. A positive value keeps that
-species number.
+atom. Zero guesses the oxygen species, in a LAMMPS dump by the names of
+an =element= column and else by the types 2 and 1. A positive value
+keeps that species number.
 
 The bond rows of the 2015 CHILL+ rule and of the OVITO modifier are
 on [[file:chill-plus-rules.org][CHILL+: the published rule and the
@@ -219,7 +228,7 @@ Freud and OVITO return the directed k nearest. Closing those
 directed lists the same way reproduces the C rows. Four points on a
 line at 0, 1, 3, and 6 Å, with k = 1, put both adjacent indices in
 the union row of the point at 1 Å. The mutual row of that point
-holds only the point at 0 Å.
+contains only the point at 0 Å.
 
 Local =q_l= is the norm of the spherical harmonic of the cutoff
 shell. q6-bar is the Lechner-Dellago norm of the mean =q_6m=, and

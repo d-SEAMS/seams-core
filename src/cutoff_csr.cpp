@@ -13,12 +13,17 @@
 #include <cpu_features.hpp>
 #include <cutoff_frame.hpp>
 #include <exact_predicate.hpp>
+#include <generic.hpp>
 #include <index_range.hpp>
 #include <neighbours.hpp>
 #include <omp_tsan.hpp>
 #include <region_errors.hpp>
 #include <team_run.hpp>
+#include <team_sizes.hpp>
 #include <thread_team.hpp>
+#include <vec3.hpp>
+
+#include <rgsafemath_lanes.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -29,13 +34,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
-#include <mutex>
 #include <vector>
-
-#if defined(__x86_64__) || defined(__i386__)
-#include <immintrin.h>
-#define SEAMS_CUTOFF_X86 1
-#endif
 
 #ifdef SEAMS_HAS_OPENMP
 #include <omp.h>
@@ -82,10 +81,9 @@ int teamSize() {
 
 double minImage2(double dx, double dy, double dz, double lx, double ly,
                  double lz) {
-  dx -= lx * std::floor(dx / lx + 0.5);
-  dy -= ly * std::floor(dy / ly + 0.5);
-  dz -= lz * std::floor(dz / lz + 0.5);
-  return dx * dx + dy * dy + dz * dz;
+  using rgsafemath::nearest_period_inline;
+  return seams::vec3::squared(nearest_period_inline(dx, lx), nearest_period_inline(dy, ly),
+                              nearest_period_inline(dz, lz));
 }
 
 void sortRow(int *a, int n) {
@@ -108,7 +106,6 @@ struct Scratch {
   std::vector<int> cellStart;
   std::vector<int> hist;
   std::vector<int> counts;
-  std::vector<int> cursor;
   // Neighbour ids of each packed slot, stride kSlotRow, and the slot of
   // each cloud index (-1 outside the subset). Left uninitialised so the
   // team, not the caller, first touches the pages it writes.
@@ -174,19 +171,6 @@ void publishProfile() {
                "count_ms=%.4f prefix_ms=%.4f fill_ms=%.4f rows_ms=%.4f\n",
                p.n, p.threads, p.pairs, p.bin, p.count, p.prefix, p.fill,
                p.rows);
-}
-
-// Cells along one edge, each wider than wide (CutoffTest::wide). The ratio
-// is clamped before the cast: an edge many orders of magnitude longer than
-// the cutoff would not fit an int, and past kMaxCells the count is cut back
-// anyway. NaN and an infinite width give one cell.
-int chooseCount(double length, double wide) {
-  const double n = std::min(std::floor(length / wide), static_cast<double>(kMaxCells));
-  if (!(n >= 2.0)) {
-    return 1;
-  }
-  // The quotient may have rounded up to n.
-  return length > n * wide * (1.0 + 0x1p-49) ? static_cast<int>(n) : static_cast<int>(n) - 1;
 }
 
 // shx/shy/shz hold the cartesian image of fractional shift (ix,iy,iz),
@@ -266,7 +250,7 @@ void passFast(const double *xs, const double *ys, const double *zs,
             const double dx = xi - xs[j];
             const double dy = yi - ys[j];
             const double dz = zi - zs[j];
-            if (test.hit(dx * dx + dy * dy + dz * dz, ids, ii, j)) {
+            if (test.hit(seams::vec3::squared(dx, dy, dz), ids, ii, j)) {
               if (Write) {
                 cols[base + n] = ids[j];
               }
@@ -350,7 +334,7 @@ void passFast(const double *xs, const double *ys, const double *zs,
           const double dx = xi - xs[j] - nb.sx;
           const double dy = yi - ys[j] - nb.sy;
           const double dz = zi - zs[j] - nb.sz;
-          if (test.hit(dx * dx + dy * dy + dz * dz, ids, ii, j)) {
+          if (test.hit(seams::vec3::squared(dx, dy, dz), ids, ii, j)) {
             if (Write) {
               cols[base + n] = ids[j];
             }
@@ -521,7 +505,7 @@ int pairedRows(const double *xs, const double *ys, const double *zs, const int *
           const double dy = yi - ys[j];
           const double dz = zi - zs[j];
           const int jj = ids[j];
-          const int hit = static_cast<int>(test(dx * dx + dy * dy + dz * dz, ii, jj));
+          const int hit = static_cast<int>(test(seams::vec3::squared(dx, dy, dz), ii, jj));
           const int hitI = Half ? hit & static_cast<int>(jj > ii) : hit;
           const int hitJ = Half ? hit & static_cast<int>(ii > jj) : hit;
           int *rowJ = stash + static_cast<std::size_t>(j) * static_cast<std::size_t>(kSlotRow);
@@ -538,7 +522,7 @@ int pairedRows(const double *xs, const double *ys, const double *zs, const int *
             const double dy = yi - ys[j] - r.sy;
             const double dz = zi - zs[j] - r.sz;
             const int jj = ids[j];
-            const int hit = static_cast<int>(test(dx * dx + dy * dy + dz * dz, ii, jj));
+            const int hit = static_cast<int>(test(seams::vec3::squared(dx, dy, dz), ii, jj));
             const int hitI = Half ? hit & static_cast<int>(jj > ii) : hit;
             const int hitJ = Half ? hit & static_cast<int>(ii > jj) : hit;
             int *rowJ = stash + static_cast<std::size_t>(j) * static_cast<std::size_t>(kSlotRow);
@@ -556,7 +540,7 @@ int pairedRows(const double *xs, const double *ys, const double *zs, const int *
             const double dy = yi - ys[j] - r.sy;
             const double dz = zi - zs[j] - r.sz;
             const int jj = ids[j];
-            int hit = static_cast<int>(test(dx * dx + dy * dy + dz * dz, ii, jj));
+            int hit = static_cast<int>(test(seams::vec3::squared(dx, dy, dz), ii, jj));
             if (Half) {
               hit &= static_cast<int>(jj > ii);
             }
@@ -627,7 +611,7 @@ void halfZLayer(int cz, const double *xs, const double *ys, const double *zs,
               const double dx = xi - xs[j];
               const double dy = yi - ys[j];
               const double dz = zi - zs[j];
-              if (!test.hit(dx * dx + dy * dy + dz * dz, ids, ii, j)) {
+              if (!test.hit(seams::vec3::squared(dx, dy, dz), ids, ii, j)) {
                 continue;
               }
               const int jj = ids[j];
@@ -709,7 +693,7 @@ void halfZLayer(int cz, const double *xs, const double *ys, const double *zs,
             const double dx = xi - xs[j] - nb.sx;
             const double dy = yi - ys[j] - nb.sy;
             const double dz = zi - zs[j] - nb.sz;
-            if (!test.hit(dx * dx + dy * dy + dz * dz, ids, ii, j)) {
+            if (!test.hit(seams::vec3::squared(dx, dy, dz), ids, ii, j)) {
               continue;
             }
             const int jj = ids[j];
@@ -795,33 +779,30 @@ void passFastStash(const double *xs, const double *ys, const double *zs,
                     stash, overflowed);
 }
 
-#ifdef SEAMS_CUTOFF_X86
-inline __attribute__((target("avx2,fma"))) void stashScanAvx(
-    double xi, double yi, double zi, const double *xs, const double *ys, const double *zs,
-    const int *ids, const int *begin, const int *endn, int nn, const CutoffTest &test, int ii,
-    int *rowI, int *counts, int *stash, int *overflowed) {
-  const __m256d xi4 = _mm256_set1_pd(xi);
-  const __m256d yi4 = _mm256_set1_pd(yi);
-  const __m256d zi4 = _mm256_set1_pd(zi);
-  const __m256d lo = _mm256_set1_pd(test.lo2());
-  const __m256d hi = _mm256_set1_pd(test.hi2());
+#ifdef RGSAFEMATH_LANES_X86
+inline __attribute__((target("avx2,fma,popcnt"))) void
+stashScanAvx(double xi, double yi, double zi, const double *xs, const double *ys, const double *zs,
+             const int *ids, const int *begin, const int *endn, int nn, const CutoffTest &test,
+             int ii, int *rowI, int *counts, int *stash, int *overflowed) {
+  using rgsafemath::lanes::avx2::bits;
+  using rgsafemath::lanes::avx2::length2;
+  using rgsafemath::lanes::avx2::Pack;
+  const Pack xi4(xi), yi4(yi), zi4(zi), lo(test.lo2()), hi(test.hi2());
   for (int t = 0; t < nn; ++t) {
     int j = begin[t];
     const int j1 = endn[t];
     for (; j + 4 <= j1; j += 4) {
-      const __m256d dx = _mm256_sub_pd(xi4, _mm256_loadu_pd(xs + j));
-      const __m256d dy = _mm256_sub_pd(yi4, _mm256_loadu_pd(ys + j));
-      const __m256d dz = _mm256_sub_pd(zi4, _mm256_loadu_pd(zs + j));
-      const __m256d d2 = _mm256_fmadd_pd(dz, dz, _mm256_fmadd_pd(dy, dy, _mm256_mul_pd(dx, dx)));
-      // Lanes at or below the far edge of the band, NaN included.
-      int mask = _mm256_movemask_pd(_mm256_cmp_pd(d2, hi, _CMP_NGT_UQ));
+      const Pack d2 =
+          length2(xi4 - Pack::load(xs + j), yi4 - Pack::load(ys + j), zi4 - Pack::load(zs + j));
+      // Lanes at or below the far edge of the band, not-a-number included.
+      int mask = static_cast<int>(bits(d2 > hi) ^ 0xfu);
       if (mask == 0) {
         continue;
       }
-      const int sure = _mm256_movemask_pd(_mm256_cmp_pd(d2, lo, _CMP_LT_OQ));
+      const int sure = static_cast<int>(bits(d2 < lo));
       if (mask != sure) [[unlikely]] {
-        alignas(32) double lanes[4];
-        _mm256_store_pd(lanes, d2);
+        double lanes[4];
+        d2.store(lanes);
         for (int lane = 0; lane < 4; ++lane) {
           const int bit = 1 << lane;
           if ((mask & ~sure & bit) != 0 && !test.settle(lanes[lane], ii, ids[j + lane])) {
@@ -861,7 +842,7 @@ inline __attribute__((target("avx2,fma"))) void stashScanAvx(
       const double dx = xi - xs[j];
       const double dy = yi - ys[j];
       const double dz = zi - zs[j];
-      if (!test.hit(dx * dx + dy * dy + dz * dz, ids, ii, j)) {
+      if (!test.hit(seams::vec3::squared(dx, dy, dz), ids, ii, j)) {
         continue;
       }
       const int jj = ids[j];
@@ -943,7 +924,7 @@ SEAMS_ALWAYS_INLINE void stashHalf(const double *xs, const double *ys, const dou
         const double zi = zs[i];
         int *rowI = stash + static_cast<std::size_t>(ii) * static_cast<std::size_t>(kStashCap);
         begin[0] = i + 1;
-#ifdef SEAMS_CUTOFF_X86
+#ifdef RGSAFEMATH_LANES_X86
         if constexpr (Avx) {
           stashScanAvx(xi, yi, zi, xs, ys, zs, ids, begin, end, nn, test, ii, rowI, counts, stash,
                        overflowed);
@@ -955,7 +936,7 @@ SEAMS_ALWAYS_INLINE void stashHalf(const double *xs, const double *ys, const dou
             const double dx = xi - xs[j];
             const double dy = yi - ys[j];
             const double dz = zi - zs[j];
-            if (!test.hit(dx * dx + dy * dy + dz * dz, ids, ii, j)) {
+            if (!test.hit(seams::vec3::squared(dx, dy, dz), ids, ii, j)) {
               continue;
             }
             const int jj = ids[j];
@@ -1046,7 +1027,7 @@ SEAMS_ALWAYS_INLINE void stashHalf(const double *xs, const double *ys, const dou
           const double dx = xi - xs[j] - nb.sx;
           const double dy = yi - ys[j] - nb.sy;
           const double dz = zi - zs[j] - nb.sz;
-          if (!test.hit(dx * dx + dy * dy + dz * dz, ids, ii, j)) {
+          if (!test.hit(seams::vec3::squared(dx, dy, dz), ids, ii, j)) {
             continue;
           }
           const int jj = ids[j];
@@ -1071,8 +1052,8 @@ SEAMS_ALWAYS_INLINE void stashHalf(const double *xs, const double *ys, const dou
   }
 }
 
-#ifdef SEAMS_CUTOFF_X86
-__attribute__((target("avx2,fma"))) void
+#ifdef RGSAFEMATH_LANES_X86
+__attribute__((target("avx2,fma,popcnt"))) void
 passFastStashHalfAvx(const double *xs, const double *ys, const double *zs, const int *ids,
                      const int *cellStart, int ncx, int ncy, int ncz, const double *shx,
                      const double *shy, const double *shz, const CutoffTest &test, int *counts,
@@ -1086,9 +1067,9 @@ void passFastStashHalf(const double *xs, const double *ys, const double *zs, con
                        const int *cellStart, int ncx, int ncy, int ncz, const double *shx,
                        const double *shy, const double *shz, const CutoffTest &test, int *counts,
                        int *stash, int *overflowed, bool branchy) {
-#ifdef SEAMS_CUTOFF_X86
+#ifdef RGSAFEMATH_LANES_X86
   const seams::cpu::Features &cpu = seams::cpu::features();
-  if (cpu.avx2 && cpu.fma && seams::cpu::simdKernelsAllowed()) {
+  if (cpu.avx2 && cpu.fma && cpu.popcnt && seams::cpu::simdKernelsAllowed()) {
     passFastStashHalfAvx(xs, ys, zs, ids, cellStart, ncx, ncy, ncz, shx, shy, shz, test, counts,
                          stash, overflowed, branchy);
     return;
@@ -1233,20 +1214,18 @@ void passSafe(const double *xs, const double *ys, const double *zs,
 }
 
 double tilt2(double dsx, double dsy, double dsz, const Lattice &h) {
-  const double dx = h.lx * dsx + h.xy * dsy + h.xz * dsz;
-  const double dy = h.ly * dsy + h.yz * dsz;
-  const double dz = h.lz * dsz;
-  return dx * dx + dy * dy + dz * dz;
+  return seams::vec3::squared(seams::vec3::fromFractions(h, dsx, dsy, dsz));
 }
 
 // Cell coordinates in [0, 1). NaN when the point is not finite, so that it
 // is in no pair.
 void fracOf(const Lattice &h, double x, double y, double z, double s[3]) {
-  s[2] = z / h.lz;
-  s[1] = (y - h.yz * s[2]) / h.ly;
-  s[0] = (x - h.xy * s[1] - h.xz * s[2]) / h.lx;
+  s[0] = x;
+  s[1] = y;
+  s[2] = z;
+  seams::vec3::lowerCell(h).to_fractions(s);
   for (int d = 0; d < 3; ++d) {
-    s[d] -= std::floor(s[d]);
+    s[d] -= rgsafemath::floor_inline(s[d]);
     if (s[d] >= 1.0) {
       s[d] = 0.0;
     }
@@ -1263,9 +1242,7 @@ void passTilt(const double *xs, const double *ys, const double *zs, const int *i
   const auto finite = [&](int slot) {
     return std::isfinite(xs[slot]) && std::isfinite(ys[slot]) && std::isfinite(zs[slot]);
   };
-  const auto norm2 = [](const std::array<double, 3> &d) {
-    return d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-  };
+  const auto norm2 = [](const std::array<double, 3> &d) { return seams::vec3::squared(d); };
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel if (nCells >= 8)
@@ -1367,25 +1344,17 @@ void passTilt(const double *xs, const double *ys, const double *zs, const int *i
                     double dsx = xs[i] - xs[j];
                     double dsy = ys[i] - ys[j];
                     double dsz = zs[i] - zs[j];
-                    dsx -= std::floor(dsx + 0.5);
-                    dsy -= std::floor(dsy + 0.5);
-                    dsz -= std::floor(dsz + 0.5);
+                    dsx -= rgsafemath::floor_inline(dsx + 0.5);
+                    dsy -= rgsafemath::floor_inline(dsy + 0.5);
+                    dsz -= rgsafemath::floor_inline(dsz + 0.5);
                     in = test.nearest(tilt2(dsx, dsy, dsz, h), ii, jj, [&] {
                       // Outside the Smith ball a non-zero integer shift can yield
                       // a shorter Euclidean image than fractional rounding.
                       // raw is the true displacement, not the already-wrapped
                       // vector: the reducer has to start from the points.
-                      const std::array<double, 3> raw = {
-                          h.lx * (xs[i] - xs[j]) + h.xy * (ys[i] - ys[j]) +
-                              h.xz * (zs[i] - zs[j]),
-                          h.ly * (ys[i] - ys[j]) + h.yz * (zs[i] - zs[j]),
-                          h.lz * (zs[i] - zs[j]),
-                      };
-                      const std::array<double, 3> w = {
-                          h.lx * dsx + h.xy * dsy + h.xz * dsz,
-                          h.ly * dsy + h.yz * dsz,
-                          h.lz * dsz,
-                      };
+                      const std::array<double, 3> raw = seams::vec3::fromFractions(
+                          h, xs[i] - xs[j], ys[i] - ys[j], zs[i] - zs[j]);
+                      const std::array<double, 3> w = seams::vec3::fromFractions(h, dsx, dsy, dsz);
                       return norm2(gen::refineEuclidean(h.lx, h.ly, h.lz, h.xy, h.xz, h.yz,
                                                         raw, w));
                     });
@@ -1473,7 +1442,7 @@ bool tiltFullCsr(const molSys::PointCloud<molSys::Point<double>, double> &yCloud
   const double width[3] = {box.wx, box.wy, box.wz};
   int ncell[3];
   for (int d = 0; d < 3; ++d) {
-    ncell[d] = width[d] > 0.0 ? chooseCount(width[d], test.wide()) : 1;
+    ncell[d] = width[d] > 0.0 ? test.cellsAlong(width[d], kMaxCells) : 1;
   }
   while (std::int64_t{ncell[0]} * ncell[1] * ncell[2] > kMaxCells) {
     int *which = &ncell[0];
@@ -1613,10 +1582,10 @@ bool tiltFullCsr(const molSys::PointCloud<molSys::Point<double>, double> &yCloud
     for (int iy = -1; iy <= 1; ++iy) {
       for (int iz = -1; iz <= 1; ++iz) {
         const int k = (ix + 1) * 9 + (iy + 1) * 3 + (iz + 1);
-        shx[k] = h.lx * static_cast<double>(ix) + h.xy * static_cast<double>(iy) +
-                 h.xz * static_cast<double>(iz);
-        shy[k] = h.ly * static_cast<double>(iy) + h.yz * static_cast<double>(iz);
-        shz[k] = h.lz * static_cast<double>(iz);
+        const auto shift = seams::vec3::fromFractions(h, ix, iy, iz);
+        shx[k] = shift[0];
+        shy[k] = shift[1];
+        shz[k] = shift[2];
       }
     }
   }
@@ -1699,477 +1668,6 @@ bool tiltFullCsr(const molSys::PointCloud<molSys::Point<double>, double> &yCloud
 
 namespace nneigh {
 
-struct PairDir {
-  int a;
-  int b;
-};
-
-int ourToLc(int cid, int ncx, int ncy, int ncz) {
-  const int nyz = ncy * ncz;
-  const int cx = cid / nyz;
-  const int cy = (cid / ncz) % ncy;
-  const int cz = cid % ncz;
-  return (cz * ncy + cy) * ncx + cx;
-}
-
-// Each thread owns one part of the linkcell bisection and keeps a private
-// copy of the atoms in the cells it owns or paints. The search never walks
-// another thread's interior.
-bool ownedBlockPairs(const double *x, const double *y, const double *z, const int *ids,
-                     const int *cellStart, const int *cellOfSubset, const std::vector<int> *subset,
-                     int ncx, int ncy, int ncz, int nop, int nSubset, double cutoff, double rc2,
-                     const double len[3], int team, std::vector<std::vector<PairDir>> &bags,
-                     std::vector<int> &deg, std::vector<std::vector<int>> *directRows,
-                     const int *indexToID) {
-  const int nCells = ncx * ncy * ncz;
-  if (nCells <= 0 || team < 2 || nSubset <= 0) {
-    return false;
-  }
-  const int nxyz[3] = {ncx, ncy, ncz};
-  const double bw[3] = {len[0] / static_cast<double>(ncx), len[1] / static_cast<double>(ncy),
-                        len[2] / static_cast<double>(ncz)};
-  std::uint32_t hw[3] = {1, 1, 1};
-  if (lc_halo_width(cutoff, 1, bw, hw) != 0) {
-    return false;
-  }
-  struct CachedCut {
-    int ncx = 0;
-    int ncy = 0;
-    int ncz = 0;
-    int team = 0;
-    double lx = 0;
-    double ly = 0;
-    double lz = 0;
-    double cutoff = 0;
-    std::vector<int> assign;
-  };
-  static CachedCut cached;
-  static std::mutex cutMu;
-  std::vector<int> assign(static_cast<std::size_t>(nCells), 0);
-  {
-    std::lock_guard<std::mutex> lock(cutMu);
-    const bool same = cached.ncx == ncx && cached.ncy == ncy && cached.ncz == ncz &&
-                      cached.team == team && cached.lx == len[0] && cached.ly == len[1] &&
-                      cached.lz == len[2] && cached.cutoff == cutoff &&
-                      static_cast<int>(cached.assign.size()) == nCells;
-    if (same) {
-      assign = cached.assign;
-    } else {
-      std::vector<std::uint64_t> weight(static_cast<std::size_t>(nCells), 0);
-      for (int c = 0; c < nCells; ++c) {
-        const int n = cellStart[c + 1] - cellStart[c];
-        if (n > 0) {
-          weight[static_cast<std::size_t>(ourToLc(c, ncx, ncy, ncz))] =
-              static_cast<std::uint64_t>(n);
-        }
-      }
-      const auto cut0 = Clock::now();
-      if (lc_partition_weights(nxyz, weight.data(), static_cast<std::size_t>(nCells),
-                               static_cast<std::size_t>(team), 2, 0.0, assign.data()) != 0) {
-        return false;
-      }
-      if (profileOn()) {
-        std::fprintf(stderr, "rcb_ms %.3f cells %d\n", msSince(cut0), nCells);
-      }
-      cached.ncx = ncx;
-      cached.ncy = ncy;
-      cached.ncz = ncz;
-      cached.team = team;
-      cached.lx = len[0];
-      cached.ly = len[1];
-      cached.lz = len[2];
-      cached.cutoff = cutoff;
-      cached.assign = assign;
-    }
-  }
-  (void)cellOfSubset;
-  (void)subset;
-  bags.assign(static_cast<std::size_t>(team), {});
-  if (directRows == nullptr) {
-    const std::size_t guess =
-        static_cast<std::size_t>(nSubset) * 8 / static_cast<std::size_t>(team) + 64;
-    for (auto &bag : bags) {
-      bag.reserve(guess);
-    }
-  }
-  if (directRows == nullptr) {
-    deg.assign(static_cast<std::size_t>(team) * static_cast<std::size_t>(nop), 0);
-  } else {
-    deg.clear();
-    if (static_cast<int>(directRows->size()) != nop) {
-      directRows->assign(static_cast<std::size_t>(nop), {});
-      for (auto &row : *directRows) {
-        row.reserve(8);
-      }
-    }
-  }
-  const int rx = static_cast<int>(hw[0]);
-  const int ry = static_cast<int>(hw[1]);
-  const int rz = static_cast<int>(hw[2]);
-  const bool near = rx == 1 && ry == 1 && rz == 1;
-  double shx[27], shy[27], shz[27];
-  fillOrthoShift(len[0], len[1], len[2], shx, shy, shz);
-  int badTeam = 0;
-  seams::RegionErrors errors;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel num_threads(team)
-#endif
-  {
-    int tid = 0;
-    int nt = 1;
-#ifdef SEAMS_HAS_OPENMP
-    tid = omp_get_thread_num();
-    nt = omp_get_num_threads();
-#endif
-    if (nt != team) {
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp atomic write
-#endif
-      badTeam = 1;
-    } else {
-      errors.run([&] {
-        const int nyz = ncy * ncz;
-        const auto block0 = Clock::now();
-        std::vector<int> owned;
-        owned.reserve(static_cast<std::size_t>(nCells) / static_cast<std::size_t>(team) + 16);
-        for (int c = 0; c < nCells; ++c) {
-          if (cellStart[c] == cellStart[c + 1]) {
-            continue;
-          }
-          if (assign[static_cast<std::size_t>(ourToLc(c, ncx, ncy, ncz))] == tid) {
-            owned.push_back(c);
-          }
-        }
-        // 2 = owned, 1 = halo painted while walking the owned stencil, 0 = outside.
-        std::vector<char> mark(static_cast<std::size_t>(nCells), 0);
-        for (int c : owned) {
-          mark[static_cast<std::size_t>(c)] = 2;
-        }
-        std::vector<int> halo;
-        halo.reserve(owned.size());
-        auto paint = [&](int nc) {
-          if (mark[static_cast<std::size_t>(nc)] != 0) {
-            return;
-          }
-          mark[static_cast<std::size_t>(nc)] = 1;
-          if (cellStart[nc] != cellStart[nc + 1]) {
-            halo.push_back(nc);
-          }
-        };
-        for (int c : owned) {
-          const int cz = c % ncz;
-          const int cy = (c / ncz) % ncy;
-          const int cx = c / nyz;
-          for (int ox = -rx; ox <= rx; ++ox) {
-            int nx = cx + ox;
-            while (nx < 0) {
-              nx += ncx;
-            }
-            while (nx >= ncx) {
-              nx -= ncx;
-            }
-            for (int oy = -ry; oy <= ry; ++oy) {
-              int ny = cy + oy;
-              while (ny < 0) {
-                ny += ncy;
-              }
-              while (ny >= ncy) {
-                ny -= ncy;
-              }
-              const int row = nx * ncy + ny;
-              for (int oz = -rz; oz <= rz; ++oz) {
-                if (ox == 0 && oy == 0 && oz == 0) {
-                  continue;
-                }
-                int nz = cz + oz;
-                while (nz < 0) {
-                  nz += ncz;
-                }
-                while (nz >= ncz) {
-                  nz -= ncz;
-                }
-                paint(row * ncz + nz);
-              }
-            }
-          }
-        }
-        std::vector<int> begin(static_cast<std::size_t>(nCells), 0);
-        std::vector<int> end(static_cast<std::size_t>(nCells), 0);
-        int total = 0;
-        auto take = [&](int c) {
-          const int n = cellStart[c + 1] - cellStart[c];
-          begin[static_cast<std::size_t>(c)] = total;
-          total += n;
-          end[static_cast<std::size_t>(c)] = total;
-        };
-        for (int c : owned) {
-          take(c);
-        }
-        for (int c : halo) {
-          take(c);
-        }
-        std::vector<double> lx(static_cast<std::size_t>(total));
-        std::vector<double> ly(static_cast<std::size_t>(total));
-        std::vector<double> lz(static_cast<std::size_t>(total));
-        std::vector<int> lid(static_cast<std::size_t>(total));
-        int cursor = 0;
-        auto copyCell = [&](int c) {
-          for (int s = cellStart[c]; s < cellStart[c + 1]; ++s, ++cursor) {
-            const std::size_t u = static_cast<std::size_t>(cursor);
-            lx[u] = x[s];
-            ly[u] = y[s];
-            lz[u] = z[s];
-            lid[u] = ids[s];
-          }
-        };
-        for (int c : owned) {
-          copyCell(c);
-        }
-        for (int c : halo) {
-          copyCell(c);
-        }
-        const double *xs = lx.data();
-        const double *ys = ly.data();
-        const double *zs = lz.data();
-        const int *id = lid.data();
-        thread_local std::vector<PairDir> tlsBag;
-        auto &bag = directRows == nullptr ? bags[static_cast<std::size_t>(tid)] : tlsBag;
-        bag.clear();
-        if (bag.capacity() < static_cast<std::size_t>(std::max(total, 1)) * 4) {
-          bag.reserve(static_cast<std::size_t>(std::max(total, 1)) * 4);
-        }
-        int *mine = directRows == nullptr
-                        ? deg.data() + static_cast<std::size_t>(tid) * static_cast<std::size_t>(nop)
-                        : nullptr;
-        const auto search0 = Clock::now();
-        struct Nbr {
-          int begin;
-          int end;
-          double sx, sy, sz;
-          // 0 same cell (larger local slot writes both rows), 1 owned forward
-          // cell (this side writes both rows), 2 ghost (this side writes its row).
-          char rel;
-        };
-        std::vector<Nbr> wide;
-        for (int c : owned) {
-          const int b = begin[static_cast<std::size_t>(c)];
-          const int e = end[static_cast<std::size_t>(c)];
-          const int cz = c % ncz;
-          const int cy = (c / ncz) % ncy;
-          const int cx = c / nyz;
-          Nbr nbr[27];
-          int nn = 0;
-          if (near) {
-            for (int ox = -1; ox <= 1; ++ox) {
-              int nx = cx + ox;
-              int ix = 0;
-              if (nx >= ncx) {
-                nx -= ncx;
-                ix = 1;
-              } else if (nx < 0) {
-                nx += ncx;
-                ix = -1;
-              }
-              for (int oy = -1; oy <= 1; ++oy) {
-                int ny = cy + oy;
-                int iy = 0;
-                if (ny >= ncy) {
-                  ny -= ncy;
-                  iy = 1;
-                } else if (ny < 0) {
-                  ny += ncy;
-                  iy = -1;
-                }
-                const int row = nx * ncy + ny;
-                for (int oz = -1; oz <= 1; ++oz) {
-                  int nz = cz + oz;
-                  int iz = 0;
-                  if (nz >= ncz) {
-                    nz -= ncz;
-                    iz = 1;
-                  } else if (nz < 0) {
-                    nz += ncz;
-                    iz = -1;
-                  }
-                  const int nc = row * ncz + nz;
-                  const int nb = begin[static_cast<std::size_t>(nc)];
-                  const int ne = end[static_cast<std::size_t>(nc)];
-                  if (nb == ne) {
-                    continue;
-                  }
-                  const bool ownedNbr = mark[static_cast<std::size_t>(nc)] == 2;
-                  const bool backward = oz < 0 || (oz == 0 && oy < 0) || (oz == 0 && oy == 0 && ox < 0);
-                  if (ownedNbr && backward) {
-                    continue;
-                  }
-                  const int k = (ix + 1) * 9 + (iy + 1) * 3 + (iz + 1);
-                  char rel = 2;
-                  if (ownedNbr) {
-                    rel = (ox == 0 && oy == 0 && oz == 0) ? 0 : 1;
-                  }
-                  nbr[nn++] = {nb, ne, shx[k], shy[k], shz[k], rel};
-                }
-              }
-            }
-          } else {
-            wide.clear();
-            for (int ox = -rx; ox <= rx; ++ox) {
-              int nx = cx + ox;
-              int ix = 0;
-              while (nx < 0) {
-                nx += ncx;
-                --ix;
-              }
-              while (nx >= ncx) {
-                nx -= ncx;
-                ++ix;
-              }
-              for (int oy = -ry; oy <= ry; ++oy) {
-                int ny = cy + oy;
-                int iy = 0;
-                while (ny < 0) {
-                  ny += ncy;
-                  --iy;
-                }
-                while (ny >= ncy) {
-                  ny -= ncy;
-                  ++iy;
-                }
-                for (int oz = -rz; oz <= rz; ++oz) {
-                  int nz = cz + oz;
-                  int iz = 0;
-                  while (nz < 0) {
-                    nz += ncz;
-                    --iz;
-                  }
-                  while (nz >= ncz) {
-                    nz -= ncz;
-                    ++iz;
-                  }
-                  const int nc = (nx * ncy + ny) * ncz + nz;
-                  const int nb = begin[static_cast<std::size_t>(nc)];
-                  const int ne = end[static_cast<std::size_t>(nc)];
-                  if (nb == ne) {
-                    continue;
-                  }
-                  wide.push_back({nb, ne, static_cast<double>(ix) * len[0],
-                                  static_cast<double>(iy) * len[1], static_cast<double>(iz) * len[2],
-                                  2});
-                  nn = static_cast<int>(wide.size());
-                }
-              }
-            }
-          }
-          for (int i = b; i < e; ++i) {
-            const int ii = id[static_cast<std::size_t>(i)];
-            const double xi = xs[static_cast<std::size_t>(i)];
-            const double yi = ys[static_cast<std::size_t>(i)];
-            const double zi = zs[static_cast<std::size_t>(i)];
-            const Nbr *span = near ? nbr : wide.data();
-            const int nspan = near ? nn : static_cast<int>(wide.size());
-            for (int t = 0; t < nspan; ++t) {
-              const Nbr nb = span[t];
-              for (int j = nb.begin; j < nb.end; ++j) {
-                if (nb.rel == 0 && j <= i) {
-                  continue;
-                }
-                const double dxv = xi - xs[static_cast<std::size_t>(j)] - nb.sx;
-                const double dyv = yi - ys[static_cast<std::size_t>(j)] - nb.sy;
-                const double dzv = zi - zs[static_cast<std::size_t>(j)] - nb.sz;
-                if (dxv * dxv + dyv * dyv + dzv * dzv >= rc2) {
-                  continue;
-                }
-                const int jj = id[static_cast<std::size_t>(j)];
-                if (jj == ii) {
-                  continue;
-                }
-                if (nb.rel == 2) {
-                  bag.push_back({ii, jj});
-                  if (mine != nullptr) {
-                    mine[ii]++;
-                  }
-                } else {
-                  bag.push_back({ii, jj});
-                  bag.push_back({jj, ii});
-                  if (mine != nullptr) {
-                    mine[ii]++;
-                    mine[jj]++;
-                  }
-                }
-              }
-            }
-          }
-        }
-        if (directRows != nullptr) {
-          const auto commit0 = Clock::now();
-          std::vector<int> start(static_cast<std::size_t>(nop) + 1, 0);
-          for (const PairDir &p : bag) {
-            start[static_cast<std::size_t>(p.a) + 1]++;
-          }
-          for (int i = 0; i < nop; ++i) {
-            start[static_cast<std::size_t>(i) + 1] += start[static_cast<std::size_t>(i)];
-          }
-          std::vector<int> neigh(bag.size());
-          std::vector<int> slot = start;
-          for (const PairDir &p : bag) {
-            neigh[static_cast<std::size_t>(slot[static_cast<std::size_t>(p.a)]++)] = p.b;
-          }
-          for (int c : owned) {
-            for (int s = begin[static_cast<std::size_t>(c)]; s < end[static_cast<std::size_t>(c)]; ++s) {
-              const int ii = id[static_cast<std::size_t>(s)];
-              auto &row = (*directRows)[static_cast<std::size_t>(ii)];
-              if (indexToID != nullptr && indexToID[static_cast<std::size_t>(ii)] == -1) {
-                row.clear();
-                continue;
-              }
-              const int a = start[static_cast<std::size_t>(ii)];
-              const int b = start[static_cast<std::size_t>(ii) + 1];
-              if (b - a > 1) {
-                sortRow(neigh.data() + a, b - a);
-              }
-              thread_local std::vector<int> tmp;
-              tmp.clear();
-              int prev = -1;
-              for (int k = a; k < b; ++k) {
-                const int jj = neigh[static_cast<std::size_t>(k)];
-                if (jj == prev) {
-                  continue;
-                }
-                prev = jj;
-                if (indexToID != nullptr && indexToID[static_cast<std::size_t>(jj)] == -1) {
-                  continue;
-                }
-                tmp.push_back(indexToID != nullptr ? indexToID[static_cast<std::size_t>(jj)] : jj);
-              }
-              const int nwrite = static_cast<int>(tmp.size()) + 1;
-              if (static_cast<int>(row.capacity()) < nwrite) {
-                row.reserve(static_cast<std::size_t>(nwrite));
-              }
-              row.resize(static_cast<std::size_t>(nwrite));
-              row[0] = indexToID != nullptr ? indexToID[static_cast<std::size_t>(ii)] : ii;
-              for (int k = 0; k < static_cast<int>(tmp.size()); ++k) {
-                row[static_cast<std::size_t>(k + 1)] = tmp[static_cast<std::size_t>(k)];
-              }
-            }
-          }
-          if (profileOn() && tid == 0) {
-            std::fprintf(stderr, "commit_ms %.3f\n", msSince(commit0));
-          }
-          bag.clear();
-        }
-        if (profileOn() && tid == 0) {
-          std::fprintf(stderr,
-                       "block_ms %.3f search_ms %.3f owned_cells %zu halo_cells %zu local %d\n",
-                       msSince(block0) - msSince(search0), msSince(search0), owned.size(), halo.size(),
-                       total);
-        }
-      });
-    }
-  }
-  errors.rethrow();
-  return badTeam == 0;
-}
-
 bool orthoFullCsr(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<int> *subset, double rcutoff, std::vector<int> &offsets,
@@ -2179,6 +1677,8 @@ bool orthoFullCsr(
   if (nop < 0 || !(rcutoff > 0.0)) {
     return false;
   }
+  const int nSubset = subset == nullptr ? nop : static_cast<int>(subset->size());
+  const seams::CallerOnly alone(seams::solo::cutoffCsr({yCloud, {}, nSubset}));
   if (yCloud.box.size() >= 6) {
     return tiltFullCsr(yCloud, subset, rcutoff, offsets, cols, half, branchy);
   }
@@ -2189,12 +1689,10 @@ bool orthoFullCsr(
   if (!(len[0] > 0.0 && len[1] > 0.0 && len[2] > 0.0)) {
     return false;
   }
-  const int nSubset = subset == nullptr ? nop : static_cast<int>(subset->size());
   // Every minimum image is strictly inside this cutoff, so the list is
   // the complete pair set. That set does not fit in a 32-bit offset.
   if (nSubset > 1) {
-    const double maxImage =
-        0.5 * std::sqrt(len[0] * len[0] + len[1] * len[1] + len[2] * len[2]);
+    const double maxImage = 0.5 * seams::vec3::safeNorm({len[0], len[1], len[2]});
     if (rcutoff > maxImage) {
       const std::int64_t pairs = half ? std::int64_t{nSubset} * (nSubset - 1) / 2
                                       : std::int64_t{nSubset} * (nSubset - 1);
@@ -2203,32 +1701,6 @@ bool orthoFullCsr(
       }
     }
   }
-  // Eight threads lose to one thread below this size. A 1000-molecule
-  // ring census was slower with a team than without one.
-  struct SerialBelow {
-    int saved = 1;
-    bool on = false;
-    explicit SerialBelow(int n) {
-#ifdef SEAMS_HAS_OPENMP
-      if (n < 2048 && !omp_in_parallel()) {
-        saved = std::max(1, omp_get_max_threads());
-        if (saved > 1) {
-          omp_set_num_threads(1);
-          on = true;
-        }
-      }
-#else
-      (void)n;
-#endif
-    }
-    ~SerialBelow() {
-#ifdef SEAMS_HAS_OPENMP
-      if (on) {
-        omp_set_num_threads(saved);
-      }
-#endif
-    }
-  } serialBelow(nSubset);
   auto emptyRows = [&]() {
     offsets.assign(static_cast<std::size_t>(nop) + 1, 0);
     cols.clear();
@@ -2251,8 +1723,8 @@ bool orthoFullCsr(
   // coordinate however far out the stored one lies.
   const Lattice lattice{len[0], len[1], len[2]};
   const CutoffTest test(rcutoff, lattice, lattice.longest(), yCloud.pts.data());
-  int ncell[3] = {chooseCount(len[0], test.wide()), chooseCount(len[1], test.wide()),
-                  chooseCount(len[2], test.wide())};
+  int ncell[3] = {test.cellsAlong(len[0], kMaxCells), test.cellsAlong(len[1], kMaxCells),
+                  test.cellsAlong(len[2], kMaxCells)};
   while (std::int64_t{ncell[0]} * ncell[1] * ncell[2] > kMaxCells) {
     int *which = &ncell[0];
     if (ncell[1] > *which) {
@@ -2645,7 +2117,7 @@ nneigh::CutoffSkin::CutoffSkin(double cutoff, double skin)
 bool nneigh::CutoffSkin::moved(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud) const {
   // Atoms outside the subset count as well. update() compares subsets.
-  return !seams::exact::skinCovers({x0_, y0_, z0_, box0_, boxLow0_}, yCloud, cutoff_, skin_,
+  return !seams::exact::skinCovers({x0_, y0_, z0_, cell0_}, yCloud, cutoff_, skin_,
                                    [](const auto &) { return true; });
 }
 
@@ -2659,9 +2131,10 @@ void nneigh::CutoffSkin::filter(
   // cols_. The gaps are closed afterwards.
   offsets_.assign(static_cast<std::size_t>(nop) + 1, 0);
   cols_.resize(wideCols_.size());
+  [[maybe_unused]] const bool team = !seams::solo::candidates(wideCols_.size());
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) if (nop >= 256)
+#pragma omp parallel for schedule(static) if (team)
 #endif
   for (int i = 0; i < nop; ++i) {
     errors.run([&] {
@@ -2711,9 +2184,16 @@ bool nneigh::CutoffSkin::update(
   if (!reused_) {
     // Nor does a build that fails leave candidates to use again.
     have_ = false;
-    if (!(cutoff_ > 0.0) ||
-        !orthoFullCsr(yCloud, subset, cutoff_ + skin_, wideOff_, wideCols_, half)) {
+    if (!(cutoff_ > 0.0)) {
       return false;
+    }
+    if (!orthoFullCsr(yCloud, subset, cutoff_ + skin_, wideOff_, wideCols_, half)) {
+      // The shell out to the skin can hold more pairs than an offset counts
+      // when the cutoff does not. The list is then built without candidates,
+      // so the next frame builds it again.
+      emptied.filled =
+          skin_ > 0.0 && orthoFullCsr(yCloud, subset, cutoff_, offsets_, cols_, half);
+      return emptied.filled;
     }
     x0_.resize(static_cast<std::size_t>(yCloud.nop));
     y0_.resize(static_cast<std::size_t>(yCloud.nop));
@@ -2723,8 +2203,7 @@ bool nneigh::CutoffSkin::update(
       y0_[static_cast<std::size_t>(i)] = yCloud.pts[static_cast<std::size_t>(i)].y;
       z0_[static_cast<std::size_t>(i)] = yCloud.pts[static_cast<std::size_t>(i)].z;
     }
-    box0_ = yCloud.box;
-    boxLow0_ = yCloud.boxLow;
+    cell0_ = gen::makeFracBox(yCloud);
     half_ = half;
     every_ = subset == nullptr;
     subset_ = every_ ? std::vector<int>{} : *subset;

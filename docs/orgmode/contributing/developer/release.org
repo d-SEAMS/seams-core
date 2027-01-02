@@ -14,7 +14,7 @@ drifted. The prek hook ~version-drift~ runs that check.
 
 Do not edit a copy by hand. Cocogitto changes ~meson.build~ with Meson's
 rewriter before cogapp regenerates the copies. Its cogapp hook supplies the
-ship day as ~SEAMS_RELEASE_DATE~; ordinary drift checks keep the committed
+release day as ~SEAMS_RELEASE_DATE~; ordinary drift checks keep the committed
 date.
 
 * The cut
@@ -49,14 +49,14 @@ the fragment directory.
    fragments staged under a version newer than the last tag into the
    version the bump chose, drops the ~CHANGELOG.md~ sections newer than the
    last tag, and renders any series that lost such a release again as of its
-   newest tag. A fix staged under a patch number therefore lands in the
+   newest tag. A fix staged under a patch number therefore enters the
    minor release a later ~feat:~ commit selects. The last hooks run the
    changelog, bump and retarget self-tests, so a test that no longer agrees
    with the new version stops the bump before the commit and tag. The pre-bump hooks use Meson's rewriter to set the source
-   version, set the ship date in ~CITATION.cff~ and ~codemeta.json~,
+   version, set the release date in ~CITATION.cff~ and ~codemeta.json~,
    rewrite the copies listed in ~ci/version/files.txt~, and build the notes for that version.
    The hook writes that version's section from the fragments in its directory.
-   With no fragments the section is the heading plus the ship date, and the
+   With no fragments the section is the heading plus the release date, and the
    2.14.0 files stay. Cocogitto commits the rendered changelog and creates the annotated tag.
 
    #+begin_example
@@ -119,7 +119,7 @@ Cogapp regenerates the version copies, and ~version-drift~ checks them.
 The notes builder checks changed fragments and drafts the notes in
 release-prepare. The preview is the fragments that are not already a
 changelog section, and the pre-bump hook builds that section. With no
-fragments the section is the heading plus the ship date.
+fragments the section is the heading plus the release date.
 ~scripts/check_release_version.py~ retains the release heading, date, and
 tag assertions. Duplicate fragment bodies, every misnamed fragment, and
 hand-added duplicate release headings remain outside the native checks.

@@ -2,13 +2,13 @@
 #+OPTIONS: toc:nil num:nil
 
 Install the engine, classify one cubic cell, then read one LAMMPS frame.
-Commands below are run from the repository root.
+Run these commands from the repository root.
 
 * Install
 
 The build needs a C++20 compiler, Eigen 3.4, and Rust (linkcell,
 minimage, rgsafemath, and readcon). The install page pins conda-forge ~eigen~ to
-the 3.4 series. An unpinned ~eigen~ package on that channel currently
+the 3.4 series. An unpinned ~eigen~ package on that channel
 resolves to 5.0.1, and this release builds with Eigen 3.4.
 
 #+begin_src bash
@@ -103,8 +103,9 @@ nop 250 frame 1 box 40 40 180.203
 
 ~nop~ is the number of atoms kept. ~box~ is the three bound spans, in
 the file's coordinate units. When ~--type~ is omitted, the reader keeps
-type 2 if the file contains it, and type 1 otherwise. ~--type 2~ names
-oxygen. On this file it prints the same line.
+the atoms that an ~element~ column names as oxygen. This file has no such
+column, so the reader keeps type 2 if the frame contains it, and type 1
+otherwise. ~--type 2~ names oxygen. On this file it prints the same line.
 
 * CHILL+ and cages
 
@@ -158,7 +159,7 @@ from the ~d-SEAMS/seams-core-inputs~ dataset and verifies its SHA-256 digest.
 #+end_src
 
 The command prints ~Compile-time features:~ and one line per backend.
-The names are OpenMP, MPI, Highway SIMD, linkcell pairs_within,
+The names are OpenMP, MPI, linkcell pairs_within,
 chemfiles, readcon-core, readcon-db, IRA/SOFI, spglib, sphericart, nauty,
 rgsafemath, and rgdesc. Each of these lines ends with ~enabled~ or
 ~disabled~. Which ones are enabled depends on the build; linkcell and

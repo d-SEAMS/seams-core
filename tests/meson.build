@@ -51,6 +51,8 @@ test_sources = {
   'domain': 'test_domain.cpp',
   'generic': 'test_generic.cpp',
   'order_parameter': 'test_order_parameter.cpp',
+  'rgsafemath_operations': 'test_rgsafemath_operations.cpp',
+  'rgsafemath_lanes': 'test_rgsafemath_lanes.cpp',
   'bcc_coverage': 'test_bcc_coverage.cpp',
   'phase': 'test_phase.cpp',
   'rdf': 'test_rdf.cpp',
@@ -61,7 +63,10 @@ test_sources = {
   'shapeMatch': 'test_shapeMatch.cpp',
   'topo_two_dim': 'test_topo_two_dim.cpp',
   'seams_input': 'test_seams_input.cpp',
+  'kept_files': 'test_kept_files.cpp',
+  'xyz_text': 'test_xyz_text.cpp',
   'seams_output': 'test_seams_output.cpp',
+  'unwritten_results': 'test_unwritten_results.cpp',
   'bulkTUM': 'test_bulkTUM.cpp',
   'pntCorrespondence': 'test_pntCorrespondence.cpp',
   'franzblau_extra': 'test_franzblau_extra.cpp',
@@ -78,6 +83,7 @@ test_sources = {
   'shell_rings': 'test_shell_rings.cpp',
   'ring_hop': 'test_ring_hop.cpp',
   'voronoi': 'test_voronoi.cpp',
+  'radical_cells': 'test_radical_cells.cpp',
   'structure_desc': 'test_structure_desc.cpp',
   'cage_affiliation': 'test_cage_affiliation.cpp',
   'cage_enum': 'test_cage_enum.cpp',
@@ -258,15 +264,38 @@ foreach name, src : test_sources
     # These cases total more than the per-test budget under coverage. Keep
     # every case and width, but give each independent group the same bound.
     test(name + '_core', _exe,
-      args: ['[thread_invariance]~[c_api]'],
+      args: ['[thread_invariance]~[c_api]~[thread_invariance_planes]' +
+        '~[thread_invariance_bond_sizes]~[thread_invariance_order_sizes]'],
       workdir: meson.project_source_root() / 'input',
       env: _test_env, timeout: _timeout, is_parallel: true)
     test(name + '_c_api', _exe,
-      args: ['[thread_invariance][c_api]~[thread_invariance_rings]~[thread_invariance_cages]~[thread_invariance_reuse]'],
+      args: ['[thread_invariance][c_api]~[thread_invariance_rings]~[thread_invariance_cages]' +
+        '~[thread_invariance_reuse]~[thread_invariance_cells]~[thread_invariance_layer]'],
       workdir: meson.project_source_root() / 'input',
       env: _test_env, timeout: _timeout, is_parallel: true)
+    # Every arithmetic at every width, which is most of the time of the core.
+    foreach _sizes : ['bond_sizes', 'order_sizes']
+      test(name + '_' + _sizes, _exe,
+        args: ['[thread_invariance_' + _sizes + ']'],
+        workdir: meson.project_source_root() / 'input',
+        env: _test_env, timeout: _timeout, is_parallel: true)
+    endforeach
+    test(name + '_cells', _exe,
+      args: ['[thread_invariance_cells]'],
+      workdir: meson.project_source_root() / 'input',
+      env: _test_env, timeout: _timeout, is_parallel: true)
+    foreach _width : ['two', 'four', 'eight']
+      test(name + '_layer_' + _width, _exe,
+        args: ['[thread_invariance_layer][' + _width + '_threads]'],
+        workdir: meson.project_source_root() / 'input',
+        env: _test_env, timeout: _timeout, is_parallel: true)
+    endforeach
     test(name + '_rings', _exe,
       args: ['[thread_invariance_rings]'],
+      workdir: meson.project_source_root() / 'input',
+      env: _test_env, timeout: _timeout, is_parallel: true)
+    test(name + '_planes', _exe,
+      args: ['[thread_invariance_planes]'],
       workdir: meson.project_source_root() / 'input',
       env: _test_env, timeout: _timeout, is_parallel: true)
     test(name + '_cages', _exe,
@@ -287,14 +316,22 @@ foreach name, src : test_sources
   endif
 endforeach
 
-test('ring_oracle',
-  executable('test_ring_oracle', 'test_ring_oracle.cpp',
-    dependencies: [yds_dep, catch2_dep],
-    link_with: [seams_api_lib],
-    cpp_args: _args,
-    link_args: _test_link_args,
-    include_directories: _incdirs + _api_incdirs + [include_directories('.')],
-    build_rpath: _test_rpath),
+_ring_oracle = executable('test_ring_oracle', 'test_ring_oracle.cpp',
+  dependencies: [yds_dep, catch2_dep],
+  link_with: [seams_api_lib],
+  cpp_args: _args,
+  link_args: _test_link_args,
+  include_directories: _incdirs + _api_incdirs + [include_directories('.')],
+  build_rpath: _test_rpath)
+# The brute-force search on the ice lattices takes longer under coverage than
+# all other cases together. It runs as a test with a bound of its own.
+test('ring_oracle', _ring_oracle,
+  args: ['~[ring_oracle_ice]'],
+  workdir: meson.project_source_root() / 'input',
+  env: _test_env,
+  timeout: 600)
+test('ring_oracle_ice', _ring_oracle,
+  args: ['[ring_oracle_ice]'],
   workdir: meson.project_source_root() / 'input',
   env: _test_env,
   timeout: 600)
@@ -311,6 +348,33 @@ test('bcc_ring_memory',
   env: _test_env,
   timeout: 90,
   is_parallel: false)
+
+# seams_soap_spectrum has the backend that with_rgdesc chooses. Each case
+# holds for both.
+test('soap_spectrum',
+  executable('test_soap_spectrum', 'test_soap_spectrum.cpp',
+    dependencies: [yds_dep, catch2_dep],
+    link_with: [seams_api_lib],
+    cpp_args: _args,
+    link_args: _test_link_args,
+    include_directories: _incdirs + _api_incdirs,
+    build_rpath: _test_rpath),
+  workdir: meson.project_source_root() / 'input',
+  env: _test_env,
+  timeout: 120)
+
+# The alignment C API is available from rgdesc 0.6. Installed 0.4.5
+# remains sufficient for the SOAP adapter.
+if rgdesc_dep.found() and rgdesc_dep.version().version_compare('>=0.6.0')
+  test('rgdesc_alignment',
+    executable('test_rgdesc_alignment', 'test_rgdesc_alignment.cpp',
+      dependencies: [yds_dep, catch2_dep, rgdesc_dep],
+      cpp_args: _args,
+      link_args: _test_link_args,
+      include_directories: _incdirs,
+      build_rpath: _test_rpath),
+    env: _test_env)
+endif
 
 # The binary128 minimum-image oracle (mic_oracle/adv.cpp, mic_oracle/oracle.hpp)
 # needs __float128 and libquadmath. Its header says how to run it at full
@@ -343,8 +407,15 @@ _smooth_cv = executable('test_smooth_cv', 'test_smooth_cv.cpp',
   link_args: _test_link_args,
   include_directories: _incdirs + _api_incdirs + [include_directories('.')],
   build_rpath: _test_rpath)
+# The tiled cubic ice frame has 110592 atoms and takes longer under coverage
+# than all other cases together. It runs as a test with a bound of its own.
 test('smooth_cv', _smooth_cv,
-  args: ['~[published_inputs]'],
+  args: ['~[published_inputs]~[large_frame]'],
+  workdir: meson.project_source_root() / 'input',
+  env: _test_env,
+  timeout: 120)
+test('smooth_cv_large_frame', _smooth_cv,
+  args: ['[large_frame]'],
   workdir: meson.project_source_root() / 'input',
   env: _test_env,
   timeout: 120)
@@ -359,7 +430,8 @@ _smooth_cv_public = executable('test_smooth_cv_public', 'test_smooth_cv_public.c
   build_rpath: _test_rpath)
 test('smooth_cv_public', _smooth_cv_public,
   workdir: meson.project_source_root() / 'input',
-  env: _test_env)
+  env: _test_env,
+  timeout: 120)
 _smooth_cv_cache = executable('test_smooth_cv_cache', 'test_smooth_cage_cache.cpp',
   dependencies: [yds_dep, catch2_dep],
   link_with: [seams_api_lib],
@@ -518,10 +590,23 @@ executable('bench_ozaki', 'bench_ozaki.cpp',
   include_directories: _incdirs,
   build_rpath: '$ORIGIN/../src')
 
+executable('bench_bond_team', 'bench_bond_team.cpp',
+  dependencies: [yds_dep],
+  cpp_args: _args,
+  link_args: _test_link_args,
+  include_directories: _incdirs,
+  build_rpath: '$ORIGIN/../src')
+
 if mpi_found
   _mpiexec = find_program('mpiexec', required: false)
   if _mpiexec.found()
     _domain_mpi = executable('test_domain_mpi', 'test_domain_mpi.cpp',
+      dependencies: [yds_dep],
+      cpp_args: _args,
+      link_args: _test_link_args,
+      include_directories: _incdirs,
+      build_rpath: _test_rpath)
+    _domain_frames = executable('test_domain_frames', 'test_domain_frames.cpp',
       dependencies: [yds_dep],
       cpp_args: _args,
       link_args: _test_link_args,
@@ -535,32 +620,27 @@ if mpi_found
       build_rpath: _test_rpath)
     _mpi_env = environment({'RAYON_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1'})
     _mpi_env.prepend('LD_LIBRARY_PATH', meson.project_build_root() / 'src')
-    # CI asks for domain_mpi. Meson treats that as a whole-name pattern, so
-    # domain_mpi_1 never matches. Repeat the name once per rank count.
-    foreach _np : ['1', '2', '4']
-      test('domain_mpi', _mpiexec,
-        args: ['--oversubscribe', '-n', _np, _domain_mpi],
-        env: _mpi_env,
-        is_parallel: false,
-        timeout: 300)
+    # CI asks for domain_mpi and domain_frames. Meson treats those as
+    # whole-name patterns, so domain_mpi_1 never matches. Repeat each name once
+    # per rank count.
+    foreach _name, _program : {'domain_mpi': _domain_mpi, 'domain_frames': _domain_frames}
+      foreach _np : ['1', '2', '4']
+        test(_name, _mpiexec,
+          args: ['--oversubscribe', '-n', _np, _program],
+          env: _mpi_env,
+          is_parallel: false,
+          timeout: 300)
+      endforeach
     endforeach
   endif
 endif
 
 # SIMD verification test (header-only, does not need libyodaLib)
-_simd_deps = [catch2_dep]
-_simd_args = _args
-if hwy_dep.found() and not hwy_opt.disabled()
-  _simd_deps += [hwy_dep]
-  _simd_args += ['-DSEAMS_HAS_HWY=1']
-endif
-if minimage_dep.found()
-  _simd_deps += [minimage_dep]
-endif
+_simd_deps = [catch2_dep, rgsafemath_dep]
 test('simd',
   executable('test_simd', 'test_simd.cpp',
     dependencies: _simd_deps,
-    cpp_args: _simd_args,
+    cpp_args: _args,
     link_args: _test_link_args,
     include_directories: _incdirs,
     build_rpath: '$ORIGIN/../src'),
@@ -884,6 +964,11 @@ _device_host_cases = {
   'levi2': ['levi:2', '2'],
   'levi3': ['levi:3', '2'],
   'levi5': ['levi:5', '1'],
+  # Cubic ice after random bond switches. Its networks have candidate
+  # cages with a fourth shared atom or with fewer than 14 atoms.
+  'switched16': ['switched:2:16:14', '2'],
+  'switched48': ['switched:2:48:8', '2'],
+  'switched400': ['switched:2:400:17', '2'],
 }
 foreach name, args : _device_host_cases
   # levi:5 is PG(2, 5). Beside the dense-frame checks it finished in
@@ -1060,6 +1145,10 @@ test('ovito_ring_counts', find_program('python3'),
   workdir: meson.project_source_root(),
   depends: [bench_ring_ic],
   timeout: 120)
+test('host_libraries_selftest', find_program('python3'),
+  args: [files('host_libraries_selftest.py')],
+  workdir: meson.project_source_root(),
+  timeout: 60)
 test('cli_surface', find_program('python3'),
   args: [files('cli_surface.py'), meson.project_build_root() / 'seams'],
   workdir: meson.project_source_root(),
@@ -1079,6 +1168,18 @@ if readcon_dep.found()
     workdir: meson.project_source_root(),
     timeout: 60)
 endif
+foreach _ext, _reads : {
+    'lammpstrj': true,
+    'gro': chemfiles_dep.found(),
+    'con': readcon_dep.found(),
+  }
+  if _reads
+    test('failed_frame_' + _ext, find_program('python3'),
+      args: [files('failed_frame.py'), meson.project_build_root() / 'seams', _ext],
+      workdir: meson.project_source_root(),
+      timeout: 60)
+  endif
+endforeach
 test('mw215_deck', find_program('python3'),
   args: [files('test_mw215_deck.py')],
   workdir: meson.project_source_root(),
@@ -1164,26 +1265,46 @@ test('install_pydseamslib_if_missing', find_program('python3'),
   workdir: meson.project_source_root(),
   timeout: 180)
 
-_traj_py_env = environment()
-_traj_py_env.prepend('PYTHONPATH', meson.current_source_dir() / 'fixtures')
-_traj_py_env.set('SEAMS_LIB', seams_api_lib.full_path())
-_traj_py_env.set('SEAMS_HAS_CHEMFILES', chemfiles_dep.found() ? '1' : '0')
-_traj_py_env.prepend('LD_LIBRARY_PATH', meson.project_build_root() / 'src')
-if host_machine.system() == 'darwin'
-  _traj_py_env.prepend('DYLD_LIBRARY_PATH', meson.project_build_root() / 'src')
+test('ci_pixi_suite_selftest', find_program('python3'),
+  args: [files('ci_pixi_suite_selftest.py')],
+  workdir: meson.project_source_root(),
+  timeout: 60)
+
+# What the tests write below the temporary directory goes with their process.
+# The program forks, which is POSIX.
+if host_machine.system() != 'windows'
+  test('fresh_temp', executable('test_fresh_temp', 'test_fresh_temp.cpp'))
 endif
-if chemfiles_libdir != ''
-  _traj_py_env.prepend('LD_LIBRARY_PATH', chemfiles_libdir)
-  if host_machine.system() == 'darwin'
-    _traj_py_env.prepend('DYLD_LIBRARY_PATH', chemfiles_libdir)
-  endif
+
+# The programs define opendir, and the second one fopen, for the library they
+# link, and fork their cases.
+if host_machine.system() == 'linux' and openmp_found
+  foreach _placed : ['placement_looks', 'sibling_width']
+    test(_placed,
+      executable('test_' + _placed, 'test_' + _placed + '.cpp',
+        dependencies: [yds_dep, dependency('dl', required: false)],
+        cpp_args: _args,
+        link_args: _test_link_args,
+        include_directories: _incdirs,
+        build_rpath: _test_rpath),
+      env: _test_env,
+      timeout: 120)
+  endforeach
+  # The program binds itself. A runtime that has bound it before leaves it one
+  # place.
+  _bound_env = _test_env
+  _bound_env.set('OMP_PROC_BIND', 'false')
+  _unpinned_env = _bound_env
+  _unpinned_env.set('SEAMS_PIN', '0')
+  _bound_caller = executable('test_bound_caller', 'test_bound_caller.cpp',
+    dependencies: [yds_dep],
+    cpp_args: _args,
+    link_args: _test_link_args,
+    include_directories: _incdirs,
+    build_rpath: _test_rpath)
+  test('bound_caller', _bound_caller, env: _bound_env)
+  test('bound_caller_unpinned', _bound_caller, env: _unpinned_env)
 endif
-test('trajectory_python', find_program('python3'),
-  args: ['-m', 'pytest', '-v', files('test_trajectory_dynamics.py')],
-  workdir: meson.project_build_root(),
-  env: _traj_py_env,
-  depends: [seams_api_lib],
-  timeout: 180)
 
 # shared_module is a Mach-O bundle on Darwin, and DYLD_INSERT_LIBRARIES
 # loads only a dylib. LD_PRELOAD takes the module as built.

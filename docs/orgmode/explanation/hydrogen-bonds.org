@@ -32,7 +32,7 @@ direction and cannot form a bond.
 When only the donor direction is needed, the water network compares
 the dot product with the product of the two lengths and the cosine of
 the cutoff. It uses the half angle for close comparisons and when the
-squared lengths or their product fall outside the normal range. This
+squared lengths or their product lie outside the normal range. This
 keeps the inclusive angular boundary. Neither calculation depends on
 ~SEAMS_PRODUCT~.
 
@@ -43,11 +43,32 @@ with no hydrogen is only an acceptor, and an N-H group with one hydrogen
 can donate. =exclude_same_mol= drops a pair that shares a molecule id.
 Passing 0 keeps that pair, which is the intramolecular chelate.
 
+A LAMMPS dump without a =mol= column, an XYZ file and a CON file name no
+molecules. The reader then gives each atom its own id as the molecule
+id, and a program may store 0. When no hydrogen of a frame names a
+molecule, each one belongs to the nearest atom within 1.6 Å. A hydrogen
+that is bonded to a carbon beside an oxygen stays with the carbon, and
+one whose own atom is missing from the frame forms no bond. Such a frame
+has no pair for =exclude_same_mol= to drop. The directed bonds, the
+counts of =seams_hbonds= and =seams hbonds=, the hydrogen-bond rings and
+the F4 order parameter all follow this rule. A single hydrogen carrying
+a molecule id is enough for the molecule ids to decide.
+
+Some water models put charge on a site that is no atom. The massless
+site of TIP4P/2005 is 0.1546 Å from the oxygen, and both hydrogens are
+nearer to it than to the oxygen. Such a site takes no hydrogen. An atom
+whose type is not a donor type counts as a site when it is less than
+half as far from the donor as from the hydrogen, or less than a quarter
+as far from the hydrogen as the donor is. No atom bonds at so short a
+distance, so the carbon of a C-H group beside an oxygen keeps its
+hydrogen. Sites count while the donor is within the acceptor-hydrogen
+cutoff of the hydrogen.
+
 =seams_system_set_hydrogen_frame= stores the heavy atoms first and the
 hydrogen cloud after them. Frame index =n_heavy + h= is hydrogen =h= of
 that cloud. Water-water and water-framework counts are two calls of
 =seams_directed_hbonds= with different donor and acceptor type sets.
-An empty type set writes zero edges.
+An empty type set writes zero edges, and so does a frame without a cell.
 
 The two-hydrogen water list from =populateHbondsWithInputClouds= is
 unchanged. On a pure two-hydrogen water set, the unordered pairs of the

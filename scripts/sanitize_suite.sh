@@ -153,4 +153,12 @@ fi
 # and LeakSanitizer then reports their allocations. ASAN_TEST_PRELOAD is
 # already exported: the interpreter wrappers and the cargo test runner
 # map the runtime only for the process that hosts libseams.
-meson test -C "$build" --print-errorlogs
+# cargo starts one test thread per CPU, and Meson counts it as one test. The
+# Rust suites of linkcell and minimage therefore run by themselves: beside
+# three other tests on four CPUs linkcell's needs most of its 300 s.
+status=0
+meson test -C "$build" --print-errorlogs --num-processes 1 --logbase testlog-rust \
+  --suite linkcell --suite minimage || status=$?
+meson test -C "$build" --print-errorlogs \
+  --no-suite linkcell --no-suite minimage || status=$?
+exit "$status"

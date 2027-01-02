@@ -16,6 +16,7 @@ ydslib_sources = files(
   'gpu_residency.cpp',
   'gpu_batch.cpp',
   'generic.cpp',
+  'hydrogen_owner.cpp',
   'ira_sofi.cpp',
   'local_symmetry.cpp',
   'shell_kernel.cpp',
@@ -35,6 +36,7 @@ ydslib_sources = files(
   'neighbours.cpp',
   'nucleation_pathway.cpp',
   'cutoff_csr.cpp',
+  'euclidean_mic.cpp',
   'diamond_cna.cpp',
   'order_parameter.cpp',
   'coverage_stream.cpp',
@@ -62,11 +64,14 @@ ydslib_sources = files(
   'cage_pack.cpp',
   'eq9_cover.cpp',
   'voronoi_qlm.cpp',
+  'radical_cells.cpp',
+  'real_harmonics.cpp',
   'structure_desc.cpp',
   'topo_one_dim.cpp',
   'topo_two_dim.cpp',
   'trajectory.cpp',
   'exception_typeinfo.cpp',
+  'xyz_text.cpp',
 )
 
 # backward-cpp's crash handler symbolizes with backtrace_symbols, which
@@ -126,6 +131,11 @@ dl_dep = cppc.find_library('dl', required: false)
 if dl_dep.found()
   _deps += dl_dep
 endif
+# kept_files.hpp calls pthread_atfork, which a C library may hold in its
+# thread library (glibc before 2.34).
+if host_system != 'windows'
+  _deps += dependency('threads')
+endif
 
 _lib_link_args = _link_args
 # nvc++ records the output path (src/libyodaLib.so) as DT_NEEDED.
@@ -142,19 +152,13 @@ endif
 # elsewhere in the library. symm::avx2Kernels picks the copy per call.
 ydslib_sources += files('shell_classify.cpp')
 _shell_link = []
-_ylm_link = []
 if (cpp_id == 'gcc' or cpp_id == 'clang') and host_machine.cpu_family() == 'x86_64'
   _shell_avx = static_library('shell_avx', 'shell_classify.cpp',
     cpp_args: _args + ['-DSEAMS_SHELL_AVX2_VARIANT=1'],
     include_directories: _incdirs,
     dependencies: _deps)
   _shell_link += _shell_avx
-  _ylm_avx = static_library('ylm_avx512', 'ylm_cartesian_avx512.cpp',
-    cpp_args: _args + ['-mavx512f', '-mavx512dq', '-mfma'],
-    include_directories: _incdirs,
-    dependencies: _deps)
-  _ylm_link += _ylm_avx
-  _args += ['-DSEAMS_YLM_AVX512=1', '-DSEAMS_SHELL_AVX2=1']
+  _args += ['-DSEAMS_SHELL_AVX2=1']
 endif
 
 # libyodaLib holds the process's one copy of the linkcell Rust archive and
@@ -163,25 +167,17 @@ endif
 # the width never reached the searches libyodaLib runs. yds_dep therefore
 # passes the linkcell headers and the shared linkcell_eh library, not the
 # archive. linkcell::Error's typeinfo lives in linkcell_eh.
-# cutoffSolid calls ylmAdd8 only on x86-64. At -O0 a compiler keeps that
-# call even when the flag in front of it is constant false, and the
-# arm64 link then misses the symbol. This archive is the same file
-# without SEAMS_YLM_AVX512, at -O0, so the check does not need an arm64
-# machine.
+# At -O0 a compiler keeps a call behind a flag that is constant false, and a
+# debug link then misses a kernel that only some machines build. This archive
+# is steinhardt_parallel.cpp at -O0, whose kernels the library must define.
 if get_option('with_tests')
-  _ylm_probe_args = []
-  foreach _ylm_arg : _args
-    if _ylm_arg != '-DSEAMS_YLM_AVX512=1'
-      _ylm_probe_args += _ylm_arg
-    endif
-  endforeach
   ylm_o0_probe = static_library(
     'ylm_o0_probe',
     'steinhardt_parallel.cpp',
     # The archive is a link probe, so the hardening define this project
     # adds for optimized builds has to come off: glibc warns about
     # -D_FORTIFY_SOURCE at -O0 and the warning is an error under -Werror.
-    cpp_args: _ylm_probe_args + ['-U_FORTIFY_SOURCE'],
+    cpp_args: _args + ['-U_FORTIFY_SOURCE'],
     override_options: ['optimization=0'],
     include_directories: _incdirs,
     dependencies: _deps,
@@ -227,9 +223,9 @@ endif
 
 ydslib = library('yodaLib',
   ydslib_sources,
-  dependencies: _deps + [linkcell_dep] + _rgsafemath_link_dep,
+  dependencies: _deps + [linkcell_dep, _linkcell_gpu_dep] + _rgsafemath_link_dep,
   cpp_args: _args + ['-DSEAMS_EH_EXPORT'],
-  link_with: _shell_link + _ylm_link + [ring_fast],
+  link_with: _shell_link + [ring_fast],
   link_args: _yds_link_args,
   link_depends: _yds_link_depends,
   include_directories: _incdirs,
@@ -278,8 +274,19 @@ yds_dep = declare_dependency(
 install_subdir(
   'include/internal',
   # Private implementation helpers are not part of the installed headers.
-  exclude_files: ['ring_arithmetic.hpp', 'harmonic_arithmetic.hpp',
-                  'exact_predicate.hpp', 'cutoff_frame.hpp'],
+  exclude_files: ['ring_arithmetic.hpp', 'harmonic_arithmetic.hpp', 'team_sizes.hpp',
+                  'exact_sum.hpp', 'exact_predicate.hpp', 'cutoff_frame.hpp',
+                  'cell_walk.hpp', 'file_stamp.hpp', 'kept_files.hpp',
+                  'oxygen_names.hpp', 'result_file.hpp', 'hydrogen_owner.hpp',
+                  'cell_axis.hpp', 'descriptor.hpp', 'xyz_text.hpp',
+                  'turned_cell.hpp', 'centred.hpp', 'percentile.hpp', 'q6_summary.hpp',
+                  'image_row.hpp', 'order_rows.hpp', 'max_abs.hpp',
+                  'real_harmonics.hpp', 'real_rows_lanes.hpp', 'weighted_rows_lanes.hpp',
+                  'delta_row.hpp', 'edge_lanes.hpp', 'eigen_products.hpp', 'frame_fit.hpp', 'ideal_shell.hpp',
+                  'periodic_rows.hpp', 'cluster_rows.hpp', 'shell_bonds.hpp', 'ylm_lanes.hpp',
+                  'ring_count_dense_lanes.hpp', 'octupole_lanes.hpp', 'switch_lanes.hpp',
+                  'coverage_lanes.hpp', 'voronoi_lanes.hpp', 'radical_lanes.hpp',
+                  'cosine_lanes.hpp'],
   install_dir: get_option('includedir') / 'seams',
   strip_directory: true)
 
@@ -293,7 +300,7 @@ endforeach
 # Naming the library object here would make meson walk the dependency
 # graph into Libs.private, and that graph holds absolute paths: the
 # build directory of any static subproject, and whichever environment
-# supplied chemfiles and highway on the build machine. Those paths do
+# supplied chemfiles on the build machine. Those paths do
 # not survive the install, let alone reach another machine. yodaLib is
 # shared and carries its own dependencies, so the consumer needs the
 # link line and nothing more.
@@ -354,8 +361,25 @@ if minimage_dep.found()
       _minimage_header_dir, get_option('includedir') / 'seams',
       'minimage.h', 'minimage.hpp', install_tag: 'devel')
   else
-    _core_requires += ['minimage >= 0.1.4']
+    _core_requires += ['minimage >= 0.2.2']
   endif
+endif
+# vec3.hpp takes its products and lengths from the inline kernels.
+if rgsafemath_dep.type_name() == 'internal'
+  _rgsafemath_header_dir = meson.project_source_root() / 'subprojects' / 'rgsafemath' / 'include'
+  _core_variables += ['rgsafemath_includedir=${includedir}/seams']
+  _core_uninstalled_variables += [
+    'rgsafemath_includedir=' + _rgsafemath_header_dir,
+  ]
+  _core_cflags += ['-I${rgsafemath_includedir}']
+  meson.add_install_script(
+    _carry_python, files('../scripts/install_dependency_headers.py'),
+    _rgsafemath_header_dir, get_option('includedir') / 'seams',
+    'rgsafemath.h', 'rgsafemath.hpp', 'rgsafemath_geometry.hpp', 'rgsafemath_lanes.hpp',
+    'rgsafemath_lanes_body.hpp', 'rgsafemath_lanes_each.hpp', 'rgsafemath_log.hpp',
+    'rgsafemath_scalar.hpp', 'rgsafemath_version.h', install_tag: 'devel')
+else
+  _core_requires += ['rgsafemath >= 0.20.6']
 endif
 pkgconfig.generate(
   name: 'seams-core',
@@ -397,10 +421,11 @@ if host_machine.system() not in ['darwin', 'windows'] and \
 endif
 _seams_api_args = _args + ['-fvisibility=hidden', '-fvisibility-inlines-hidden',
                            '-DSEAMS_BUILDING', '-I' + meson.current_build_dir()]
+_seams_api_deps = [yds_dep, rgdesc_dep]
 seams_api_lib = shared_library(
   'seams',
   'seams_api.cpp',
-  dependencies: yds_dep,
+  dependencies: _seams_api_deps,
   include_directories: include_directories('../include'),
   cpp_args: _seams_api_args,
   link_args: _seams_api_link,

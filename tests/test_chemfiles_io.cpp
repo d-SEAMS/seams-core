@@ -1,24 +1,41 @@
 // Copyright (c) d-SEAMS developers
 #include "fresh_temp.hpp"
+#include "open_files.hpp"
+#include "same_cloud.hpp"
+#include "settled_files.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <Eigen/Dense>
 #include <bop.hpp>
 #include <chemfiles.hpp>
 #include <franzblau.hpp>
 #include <neighbours.hpp>
 #include <seams_input.hpp>
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <string>
+#include <thread>
+#include <unordered_map>
+#include <utility>
 #include <vector>
+
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace {
 
@@ -353,6 +370,72 @@ TEST_CASE("a numeric dump guesses type 2 and then type 1", "[chemfiles]") {
                     std::runtime_error);
   REQUIRE(sinp::chemfilesSteps(path.string()) == 1);
   fs::remove(path);
+}
+
+TEST_CASE("the guess takes the names of a LAMMPS file before its types", "[chemfiles]") {
+  const auto dir = dseams_test::freshDir();
+  const std::string dump = "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n3\n"
+                           "ITEM: BOX BOUNDS pp pp pp\n0 10\n0 10\n0 10\n";
+  const std::string bare = dump + "ITEM: ATOMS id type x y z\n1 1 1 5 4\n2 2 2 5 4\n3 4 3 5 4\n";
+  const std::string named = dump + "ITEM: ATOMS id type element x y z\n"
+                                   "1 1 OW 1 5 4\n2 2 HW 2 5 4\n3 2 HW 3 5 4\n";
+  const std::string data = "three atoms\n\n3 atoms\n2 atom types\n\n"
+                           "0 10 xlo xhi\n0 10 ylo yhi\n0 10 zlo zhi\n\n"
+                           "Masses\n\n1 15.9994\n2 1.00794\n\nAtoms # full\n\n";
+  struct File {
+    std::string name;
+    std::string text; // chemfiles writes a file that has none here
+    std::unordered_map<std::string, int> typeMap;
+    std::string kept; // the place along x and the type of each atom that stays
+  };
+  const std::vector<File> files = {
+      {"bare.lammpstrj", bare, {}, "2:2 "},
+      // An atom that the type map makes an oxygen is one.
+      {"mapped.lammpstrj", bare, {{"4", 8}}, "3:8 "},
+      {"named.lammpstrj", named, {}, "1:1 "},
+      {"renamed.lammpstrj", named, {{"OW", 5}}, "1:5 "},
+      {"bare.lammpsdata", data + "1 1 1 0 1 5 4\n2 1 2 0 2 5 4\n3 1 2 0 3 5 4\n", {}, "2:2 3:2 "},
+      // The comment behind an atom line is the name and the type of that atom.
+      {"named.lammpsdata", data + "1 1 1 0 1 5 4 # O\n2 1 2 0 2 5 4 # H\n3 1 2 0 3 5 4 # H\n", {},
+       "1:8 "},
+      // An 8 is a type like any other there.
+      {"eight.lammpsdata",
+       "three atoms\n\n3 atoms\n8 atom types\n\n0 10 xlo xhi\n0 10 ylo yhi\n0 10 zlo zhi\n\n"
+       "Atoms # full\n\n1 1 1 0 1 5 4\n2 1 8 0 2 5 4\n3 1 8 0 3 5 4\n",
+       {}, "1:1 "},
+      // The names of an XYZ file may be atomic numbers.
+      {"numbers.xyz", "3\n\n8 1 5 4\n1 2 5 4\n1 3 5 4\n", {}, "1:8 "},
+      // Outside a LAMMPS file a type map can give the oxygens several types.
+      {"mapped.xyz", "3\n\nO 1 5 4\nOW 2 5 4\nH 3 5 4\n", {{"O", 5}}, "1:5 2:8 "},
+      // A file of elements without an oxygen keeps every atom.
+      {"argon.xyz", "3\n\nAr 1 5 4\nAr 2 5 4\nAr 3 5 4\n", {}, "1:18 2:18 3:18 "},
+      {"packed.lammpstrj.gz", "", {}, "1:1 "},
+      {"packed.lammpstrj.bz2", "", {}, "1:1 "},
+      {"packed.lammpstrj.xz", "", {}, "1:1 "}};
+  for (const auto &file : files) {
+    INFO(file.name);
+    const std::string path = (dir / file.name).string();
+    if (file.text.empty()) {
+      chemfiles::Frame frame;
+      frame.set_cell(chemfiles::UnitCell(chemfiles::Vector3D(10, 10, 10)));
+      frame.add_atom(chemfiles::Atom("O", "1"), chemfiles::Vector3D(1, 5, 4));
+      frame.add_atom(chemfiles::Atom("H", "2"), chemfiles::Vector3D(2, 5, 4));
+      frame.add_atom(chemfiles::Atom("H", "2"), chemfiles::Vector3D(3, 5, 4));
+      chemfiles::Trajectory(path, 'w').write(frame);
+    } else {
+      std::ofstream(path) << file.text;
+    }
+    sinp::ChemfilesLoadOptions options;
+    options.typeMap = file.typeMap;
+    CHECK(sinp::openFrame(path, 1, -1, "", options).nop == 3);
+    std::string kept;
+    for (const auto &pt : sinp::openFrame(path, 1, 0, "", options).pts) {
+      kept += std::to_string(std::lround(pt.x)) + ":" + std::to_string(pt.type) + " ";
+    }
+    CHECK(kept == file.kept);
+    sinp::dropLammpsDumpIndex(path);
+  }
+  fs::remove_all(dir);
 }
 
 TEST_CASE("an atom count after the ATOMS header stays inside the id scan",
@@ -756,6 +839,87 @@ TEST_CASE("one open chemfiles trajectory gives the clouds of single reads",
   REQUIRE(missing == std::vector<int>{1});
 }
 
+TEST_CASE("an exception of the caller ends a chemfiles range", "[chemfiles]") {
+  const auto path = dseams_test::freshFile("dseams_chem_stop.xyz").string();
+  {
+    std::ofstream out(path);
+    out << "1\n\nO 0 0 0\n1\n\nO 1 0 0\n1\n\nO 2 0 0\n";
+  }
+  dseams_test::settledFiles({path});
+  std::vector<int> seen;
+  const auto full = [&](int frame, Cloud &) {
+    seen.push_back(frame);
+    throw std::runtime_error("no space is left");
+  };
+  REQUIRE_THROWS_WITH(sinp::forEachChemfilesStep(path, 1, 0, -1, full), "no space is left");
+  REQUIRE(seen == std::vector<int>{1});
+  // The trajectory is in order and serves the next read.
+  REQUIRE(sinp::openFrame(path, 3, -1).pts.at(0).x == 2.0);
+  REQUIRE(dseams_test::fdsForPath(path).size() == 1);
+
+  // One that is no std::exception goes the same way.
+  struct Stop {
+    int frame;
+  };
+  seen.clear();
+  int stopped = 0;
+  try {
+    sinp::forEachChemfilesStep(path, 1, 0, -1, [&](int frame, Cloud &) {
+      seen.push_back(frame);
+      if (frame == 2) {
+        throw Stop{frame};
+      }
+    });
+  } catch (const Stop &stop) {
+    stopped = stop.frame;
+  }
+  REQUIRE(stopped == 2);
+  REQUIRE(seen == std::vector<int>{1, 2});
+}
+
+TEST_CASE("a chemfiles range names the step it cannot read", "[chemfiles]") {
+  const auto path = dseams_test::freshFile("dseams_chem_torn.xyz").string();
+  {
+    std::ofstream out(path);
+    out << "1\n\nO 0 0 0\n1\n\nO one 0 0\n1\n\nO 2 0 0\n";
+  }
+  // A frame and the number of its atoms
+  using Seen = std::vector<std::pair<int, int>>;
+  Seen seen;
+  const auto walk = [&](int first, int last) {
+    seen.clear();
+    sinp::forEachChemfilesStep(path, first, last, -1, [&](int frame, Cloud &cloud) {
+      seen.emplace_back(frame, cloud.nop);
+    });
+  };
+  REQUIRE_THROWS_WITH(walk(1, 0), Catch::Matchers::StartsWith("cannot read frame 2 of " + path +
+                                                              ": "));
+  REQUIRE(seen == Seen{{1, 1}});
+  walk(1, 1);
+  REQUIRE(seen == Seen{{1, 1}});
+  walk(3, 3);
+  REQUIRE(seen == Seen{{3, 1}});
+  // The first step of a range that does not parse is one empty cloud.
+  walk(2, 3);
+  REQUIRE(seen == Seen{{2, 0}});
+}
+
+TEST_CASE("a chemfiles frame opens or the reason goes to the caller", "[chemfiles]") {
+  const auto path = dseams_test::freshFile("dseams_chem_broken.xyz").string();
+  {
+    std::ofstream out(path);
+    out << "1\n\nO 0 0 0\n1\n\nO one 0 0\n1\n\nO 2 0 0\n";
+  }
+  REQUIRE(sinp::openFrame(path, 1, -1).nop == 1);
+  REQUIRE_THROWS_WITH(sinp::openFrame(path, 2, -1),
+                      Catch::Matchers::StartsWith("cannot read frame 2 of " + path + ": "));
+  REQUIRE(sinp::openFrame(path, 3, -1).nop == 1);
+  REQUIRE_THROWS_WITH(sinp::openFrame(path, 4, -1), "frame 4 is past the last frame in this file");
+  const auto absent = dseams_test::freshFile("dseams_chem_absent.gro").string();
+  REQUIRE_THROWS_WITH(sinp::openFrame(absent, 1, -1),
+                      Catch::Matchers::StartsWith("cannot read frame 1 of " + absent + ": "));
+}
+
 TEST_CASE("a range walks every chemfiles step and skips CON", "[chemfiles]") {
   const auto path = dseams_test::freshFile("dseams_chem_range.xyz");
   {
@@ -820,7 +984,28 @@ TEST_CASE("a triclinic cell is stored with three tilt factors", "[chemfiles]") {
   Cloud cloud = sinp::openFrame(path.string(), 1, -1);
   REQUIRE(cloud.nop == 1);
   REQUIRE(cloud.box.size() == 6);
+  REQUIRE(gen::makeFracBox(cloud).lx == 10.0);
   fs::remove(path);
+
+  // The bounds of some of these cells round the edge along x.
+  int rounded = 0;
+  for (int gamma = 40; gamma <= 140; gamma += 5) {
+    INFO("gamma " << gamma);
+    chemfiles::Frame sheared;
+    sheared.set_cell(chemfiles::UnitCell(chemfiles::Vector3D(12, 12, 12),
+                                         chemfiles::Vector3D(90, 90, gamma)));
+    sheared.add_atom(chemfiles::Atom("O"), chemfiles::Vector3D(1, 1, 1));
+    const auto one = dseams_test::freshFile("dseams_chem_gamma.pdb");
+    chemfiles::Trajectory writer(one.string(), 'w', "PDB");
+    writer.write(sheared);
+    writer.close();
+    const Cloud back = sinp::openFrame(one.string(), 1, -1);
+    fs::remove(one);
+    REQUIRE(back.box.size() == (gamma == 90 ? 3 : 6));
+    REQUIRE(gen::makeFracBox(back).lx == 12.0);
+    rounded += gen::makeFracBox(back.box, back.boxLow).lx != 12.0 ? 1 : 0;
+  }
+  REQUIRE(rounded > 0);
 
   const auto pdb = dseams_test::freshFile("dseams_chem_res.pdb");
   {
@@ -833,6 +1018,197 @@ TEST_CASE("a triclinic cell is stored with three tilt factors", "[chemfiles]") {
   REQUIRE(residue.nop == 1);
   REQUIRE(residue.pts[0].molID == 7);
   fs::remove(pdb);
+}
+
+namespace {
+
+// Twelve atoms in a cell with three tilts, a along x and b in the xy plane. A
+// matrix of edges has them as its columns.
+struct Leaning {
+  Eigen::Matrix3d edges;
+  Eigen::Matrix3Xd atoms;
+
+  Leaning() : atoms(3, 12) {
+    edges << 20, 4, -3, 0, 18, 2, 0, 0, 16;
+    for (Eigen::Index i = 0; i < atoms.cols(); ++i) {
+      const double k = static_cast<double>(i + 1);
+      atoms.col(i) = edges * Eigen::Vector3d(std::fmod(0.37 * k, 1.0), std::fmod(0.61 * k, 1.0),
+                                             std::fmod(0.83 * k, 1.0));
+    }
+  }
+
+  // The rotation that makes the matrix of edges a symmetric one, as CHARMM does.
+  Eigen::Matrix3d symmetric() const {
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> metric(edges.transpose() * edges);
+    return metric.operatorSqrt() * edges.inverse();
+  }
+};
+
+Eigen::Matrix3d diagonal(double x, double y, double z) {
+  return Eigen::Vector3d(x, y, z).asDiagonal();
+}
+
+// One step for each rotation of the cell and its atoms, in the format that the
+// name of the file tells.
+void writeTurned(const fs::path &path, const Eigen::Matrix3d &edges,
+                 const Eigen::Matrix3Xd &atoms, const std::vector<Eigen::Matrix3d> &turns) {
+  chemfiles::Trajectory out(path.string(), 'w');
+  for (const Eigen::Matrix3d &turn : turns) {
+    const Eigen::Matrix3d e = turn * edges;
+    const Eigen::Matrix3Xd places = turn * atoms;
+    chemfiles::Frame frame;
+    frame.set("xtc_precision", 1000000.0);
+    frame.set_cell(chemfiles::UnitCell(chemfiles::Matrix3D(
+        e(0, 0), e(0, 1), e(0, 2), e(1, 0), e(1, 1), e(1, 2), e(2, 0), e(2, 1), e(2, 2))));
+    for (Eigen::Index i = 0; i < places.cols(); ++i) {
+      frame.add_atom(chemfiles::Atom("O"),
+                     chemfiles::Vector3D(places(0, i), places(1, i), places(2, i)));
+    }
+    out.write(frame);
+  }
+}
+
+// A DCD file as CHARMM writes it since version 26, one step for each matrix of
+// edges, which is a symmetric one there. No writer of chemfiles gives this cell.
+void writeCharmm(const fs::path &path, const std::vector<Eigen::Matrix3d> &cells,
+                 const std::vector<Eigen::Matrix3Xd> &steps) {
+  std::ofstream out(path, std::ios::binary);
+  const auto raw = [&out](const auto &value) {
+    out.write(reinterpret_cast<const char *>(&value), sizeof value);
+  };
+  // The length of a record stands in front of it and behind it.
+  const auto record = [&](const auto &values) {
+    const auto bytes = static_cast<std::int32_t>(values.size() * sizeof values[0]);
+    raw(bytes);
+    for (const auto &value : values) {
+      raw(value);
+    }
+    raw(bytes);
+  };
+  std::array<std::int32_t, 21> control{};
+  std::memcpy(control.data(), "CORD", 4);
+  control[1] = static_cast<std::int32_t>(steps.size());
+  control[2] = control[3] = 1;
+  control[4] = static_cast<std::int32_t>(steps.size());
+  control[11] = 1;  // every step has a cell
+  control[20] = 40; // the version of CHARMM
+  record(control);
+  std::vector<char> title(84, ' ');
+  title[0] = 1; // one line of 80 characters behind a count of four bytes
+  title[1] = title[2] = title[3] = 0;
+  record(title);
+  record(std::array<std::int32_t, 1>{static_cast<std::int32_t>(steps.front().cols())});
+  for (std::size_t step = 0; step < steps.size(); ++step) {
+    const Eigen::Matrix3d &s = cells[step];
+    record(std::array<double, 6>{s(0, 0), s(0, 1), s(1, 1), s(0, 2), s(1, 2), s(2, 2)});
+    for (Eigen::Index axis = 0; axis < 3; ++axis) {
+      std::vector<float> places;
+      for (Eigen::Index i = 0; i < steps[step].cols(); ++i) {
+        places.push_back(static_cast<float>(steps[step](axis, i)));
+      }
+      record(places);
+    }
+  }
+}
+
+// The largest difference of an edge, a tilt or a place from the given ones.
+double farthest(const Cloud &cloud, const Eigen::Matrix3d &edges,
+                const Eigen::Matrix3Xd &atoms) {
+  const gen::FracBox cell = gen::makeFracBox(cloud);
+  REQUIRE(cell.ok);
+  REQUIRE(cloud.nop == static_cast<int>(atoms.cols()));
+  Eigen::Matrix3d got;
+  got << cell.lx, cell.xy, cell.xz, 0, cell.ly, cell.yz, 0, 0, cell.lz;
+  double most = std::max({(got - edges).cwiseAbs().maxCoeff(), std::abs(cell.ox),
+                          std::abs(cell.oy), std::abs(cell.oz)});
+  for (Eigen::Index i = 0; i < atoms.cols(); ++i) {
+    const auto &point = cloud.pts[static_cast<std::size_t>(i)];
+    most = std::max(
+        most, (Eigen::Vector3d(point.x, point.y, point.z) - atoms.col(i)).cwiseAbs().maxCoeff());
+  }
+  return most;
+}
+
+} // namespace
+
+TEST_CASE("a cell that lies turned in its file is turned with its atoms", "[chemfiles]") {
+  const auto dir = dseams_test::freshDir();
+  const Leaning crystal;
+  const Eigen::Matrix3d any =
+      Eigen::AngleAxisd(0.7, Eigen::Vector3d(1, -2, 3).normalized()).toRotationMatrix();
+  const std::vector<Eigen::Matrix3d> turns = {crystal.symmetric(), any, diagonal(1, -1, -1),
+                                              diagonal(1, 1, 1)};
+  // The files hold six digits, or seven as floating-point numbers.
+  constexpr double kDigits = 2e-4;
+
+  for (const char *const suffix : {"trr", "xtc", "xyz.gz"}) {
+    const fs::path path = dir / (std::string("turned.") + suffix);
+    INFO(path.string());
+    writeTurned(path, crystal.edges, crystal.atoms, turns);
+    REQUIRE(sinp::chemfilesSteps(path.string()) == 4);
+    for (int frame = 1; frame <= 4; ++frame) {
+      INFO("frame " << frame);
+      CHECK(farthest(sinp::openFrame(path.string(), frame, -1), crystal.edges, crystal.atoms) <
+            kDigits);
+    }
+    int walked = 0;
+    sinp::forEachChemfilesStep(path.string(), 1, 0, -1, [&](int frame, Cloud &cloud) {
+      INFO("step " << frame);
+      CHECK(farthest(cloud, crystal.edges, crystal.atoms) < kDigits);
+      ++walked;
+    });
+    CHECK(walked == 4);
+    // chemfiles selects in the frame of the file, where every atom of the third
+    // step lies below z = 0.
+    CHECK(sinp::openFrame(path.string(), 3, -1, "z < 0").nop == 12);
+    CHECK(sinp::openFrame(path.string(), 3, -1, "z > 0").nop == 0);
+  }
+
+  // The turn of one step does not reach the next one, whose edges lie along the
+  // axes.
+  const fs::path charmm = dir / "charmm.dcd";
+  const Eigen::Matrix3d turn = crystal.symmetric();
+  const Eigen::Matrix3d straight = diagonal(20, 18, 16);
+  writeCharmm(charmm, {turn * crystal.edges, straight}, {turn * crystal.atoms, crystal.atoms});
+  REQUIRE(sinp::chemfilesSteps(charmm.string()) == 2);
+  CHECK(farthest(sinp::openFrame(charmm.string(), 1, -1), crystal.edges, crystal.atoms) < kDigits);
+  const Cloud second = sinp::openFrame(charmm.string(), 2, -1);
+  CHECK(second.box == std::vector<double>{20, 18, 16});
+  CHECK(farthest(second, straight, crystal.atoms.cast<float>().cast<double>()) == 0.0);
+
+  // Right angles, with a and b against their axes
+  const fs::path against = dir / "against.trr";
+  writeTurned(against, straight, crystal.atoms, {diagonal(-1, -1, 1)});
+  CHECK(farthest(sinp::openFrame(against.string(), 1, -1), straight, crystal.atoms) < kDigits);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("a cell with a along x and b in the xy plane is stored as it is", "[chemfiles]") {
+  const auto dir = dseams_test::freshDir();
+  const Leaning crystal;
+  for (const char *const suffix : {"trr", "xtc", "xyz.gz", "pdb"}) {
+    const std::string path = (dir / (std::string("upright.") + suffix)).string();
+    INFO(path);
+    writeTurned(path, crystal.edges, crystal.atoms, {diagonal(1, 1, 1)});
+    const chemfiles::Frame frame = chemfiles::Trajectory(path).read();
+    const auto lengths = frame.cell().lengths();
+    const auto angles = frame.cell().angles();
+    Cloud want;
+    REQUIRE(nneigh::setBoxFromLengthsAngles(want, lengths[0], lengths[1], lengths[2], angles[0],
+                                            angles[1], angles[2]));
+    const Cloud got = sinp::openFrame(path, 1, -1);
+    CHECK(got.box == want.box);
+    CHECK(got.boxLow == want.boxLow);
+    CHECK(got.boxEdges == want.boxEdges);
+    const auto places = frame.positions();
+    REQUIRE(got.pts.size() == places.size());
+    for (std::size_t i = 0; i < places.size(); ++i) {
+      INFO("atom " << i);
+      CHECK(std::array<double, 3>{got.pts[i].x, got.pts[i].y, got.pts[i].z} ==
+            std::array<double, 3>{places[i][0], places[i][1], places[i][2]});
+    }
+  }
+  fs::remove_all(dir);
 }
 
 TEST_CASE("a tilted dump keeps the LAMMPS cell edge", "[chemfiles]") {
@@ -849,6 +1225,80 @@ TEST_CASE("a tilted dump keeps the LAMMPS cell edge", "[chemfiles]") {
   REQUIRE_THAT(cell[2][2], Catch::Matchers::WithinAbs(20.1312910, 1e-6));
   REQUIRE_THAT(cell[1][0], Catch::Matchers::WithinAbs(-6.2106057, 1e-6));
   REQUIRE_THAT(origin[0], Catch::Matchers::WithinAbs(0.0, 1e-6));
+}
+
+TEST_CASE("a compressed dump with a tilted cell is refused", "[chemfiles]") {
+  // The compressed file holds this text. The cells have the edges 20, 22 and 24:
+  // with right angles, with three tilts of zero, and with the tilts 6, -4 and 5
+  // inside the bounds that LAMMPS gives such a cell.
+  const std::string packed = "../tests/fixtures/packed_cells.lammpstrj.gz";
+  const auto dir = dseams_test::freshDir();
+  const std::string plain = (dir / "cells.lammpstrj").string();
+  {
+    std::ofstream out(plain);
+    int step = 0;
+    for (const char *const bounds :
+         {"pp pp pp\n0 20\n0 22\n0 24\n", "xy xz yz pp pp pp\n0 20 0\n0 22 0\n0 24 0\n",
+          "xy xz yz pp pp pp\n-4 26 6\n0 27 -4\n0 24 5\n"}) {
+      out << "ITEM: TIMESTEP\n" << step++ << "\nITEM: NUMBER OF ATOMS\n2\nITEM: BOX BOUNDS "
+          << bounds << "ITEM: ATOMS id type x y z\n1 1 1 2 3\n2 2 4 5 6\n";
+    }
+  }
+  REQUIRE(sinp::chemfilesSteps(packed) == 3);
+  const auto edgesOf = [](const Cloud &cloud) {
+    const gen::FracBox cell = gen::makeFracBox(cloud);
+    return std::array<double, 6>{cell.lx, cell.ly, cell.lz, cell.xy, cell.xz, cell.yz};
+  };
+  const std::array<double, 6> straight = {20, 22, 24, 0, 0, 0};
+  for (const int frame : {1, 2}) {
+    INFO("frame " << frame);
+    for (const std::string &path : {plain, packed}) {
+      INFO(path);
+      const Cloud cloud = sinp::openFrame(path, frame, -1);
+      REQUIRE(cloud.nop == 2);
+      CHECK(edgesOf(cloud) == straight);
+      CHECK(cloud.pts[1].x == 4.0);
+      CHECK(cloud.pts[1].y == 5.0);
+      CHECK(cloud.pts[1].z == 6.0);
+    }
+  }
+  CHECK(edgesOf(sinp::openFrame(plain, 3, -1)) == std::array<double, 6>{20, 22, 24, 6, -4, 5});
+
+  const auto refusal = [](const std::string &path, int frame) {
+    return "cannot read frame " + std::to_string(frame) + " of " + path +
+           ": its cell is tilted; decompress the file";
+  };
+  for (const int type : {-1, 0, 1}) {
+    INFO("type " << type);
+    REQUIRE_THROWS_WITH(sinp::openFrame(packed, 3, type), refusal(packed, 3));
+    CHECK(sinp::openFrame(packed, 1, type).nop == (type < 0 ? 2 : 1));
+  }
+
+  // A frame and the number of its atoms
+  std::vector<std::pair<int, int>> seen;
+  const auto walk = [&](int first, int last) {
+    seen.clear();
+    sinp::forEachChemfilesStep(packed, first, last, -1, [&](int frame, Cloud &cloud) {
+      seen.emplace_back(frame, cloud.nop);
+    });
+  };
+  REQUIRE_THROWS_WITH(walk(1, 0), refusal(packed, 3));
+  CHECK(seen == std::vector<std::pair<int, int>>{{1, 2}, {2, 2}});
+  REQUIRE_THROWS_WITH(walk(3, 3), refusal(packed, 3));
+  CHECK(seen.empty());
+
+  for (const char *const suffix : {"gz", "bz2", "xz"}) {
+    const std::string path = (dir / "run.lammpstrj.").string() + suffix;
+    INFO(path);
+    chemfiles::Frame frame;
+    frame.set_cell(
+        chemfiles::UnitCell(chemfiles::Vector3D(20, 22, 24), chemfiles::Vector3D(90, 90, 70)));
+    frame.add_atom(chemfiles::Atom("O", "1"), chemfiles::Vector3D(1, 2, 3));
+    chemfiles::Trajectory(path, 'w').write(frame);
+    REQUIRE_THROWS_WITH(sinp::openFrame(path, 1, -1), refusal(path, 1));
+  }
+  sinp::dropLammpsDumpIndex(plain);
+  fs::remove_all(dir);
 }
 
 TEST_CASE("a dcd uses the sibling pdb names", "[chemfiles]") {
@@ -1076,8 +1526,8 @@ TEST_CASE("name checks and the dump fallback take both sides", "[chemfiles]") {
         << "ITEM: BOX BOUNDS pp pp pp\n0 10\n0 10\n0 10\n"
         << "ITEM: ATOMS id type x y z\n1 1 0 0 0\n";
   }
-  // type 0 is the guess path: chemfiles may read this, and if it cannot
-  // the native reader keeps the type 1 atom after an empty type 2 pass.
+  // Type 0 asks for a guess. No atom has a name of oxygen or the type 2, so the
+  // one of type 1 stays.
   Cloud guessed = sinp::openFrame(dump.string(), 1, 0);
   REQUIRE(guessed.nop == 1);
   fs::remove(dump);
@@ -1312,4 +1762,596 @@ TEST_CASE("openFrame keeps the reduced sH edge, not the dump span", "[chemfiles]
   REQUIRE_THAT(cell[2][2], Catch::Matchers::WithinAbs(20.1312910, 1e-6));
   REQUIRE_THAT(cell[1][0], Catch::Matchers::WithinAbs(-6.2106057, 1e-6));
   REQUIRE_THAT(origin[0], Catch::Matchers::WithinAbs(0.0, 1e-6));
+}
+
+namespace {
+
+using dseams_test::bytesRead;
+using dseams_test::fdsForPath;
+using dseams_test::sameCloud;
+using dseams_test::settledFiles;
+
+const std::array<std::string, 3> kTextFormats = {"xyz", "gro", "lammpstrj"};
+
+// One step of a file whose steps tell themselves apart: atom i lies at
+// (step, i, step / 2) in a cube with edges of 1000 + step.
+std::string stepText(const std::string &format, int step, int atoms) {
+  char line[240];
+  const double edge = 1000.0 + step;
+  if (format == "xyz") {
+    std::snprintf(line, sizeof line,
+                  "%d\nProperties=species:S:1:pos:R:3 Lattice=\"%.1f 0 0 0 %.1f 0 0 0 %.1f\"\n",
+                  atoms, edge, edge, edge);
+  } else if (format == "gro") {
+    std::snprintf(line, sizeof line, "step\n%5d\n", atoms);
+  } else {
+    std::snprintf(line, sizeof line,
+                  "ITEM: TIMESTEP\n%d\nITEM: NUMBER OF ATOMS\n%d\nITEM: BOX BOUNDS pp pp pp\n"
+                  "0 %.1f\n0 %.1f\n0 %.1f\nITEM: ATOMS id type x y z\n",
+                  step, atoms, edge, edge, edge);
+  }
+  std::string text = line;
+  for (int i = 0; i < atoms; ++i) {
+    if (format == "xyz") {
+      std::snprintf(line, sizeof line, "O %.6f %.6f %.6f\n", 1.0 * step, 1.0 * i, 0.5 * step);
+    } else if (format == "gro") {
+      // GRO lengths are in nanometres.
+      std::snprintf(line, sizeof line, "%5d%-5s%5s%5d%8.3f%8.3f%8.3f\n", i + 1, "SOL", "OW", i + 1,
+                    0.1 * step, 0.1 * i, 0.05 * step);
+    } else {
+      std::snprintf(line, sizeof line, "%d 1 %.6f %.6f %.6f\n", i + 1, 1.0 * step, 1.0 * i,
+                    0.5 * step);
+    }
+    text += line;
+  }
+  if (format == "gro") {
+    std::snprintf(line, sizeof line, "%10.5f%10.5f%10.5f\n", 0.1 * edge, 0.1 * edge, 0.1 * edge);
+    text += line;
+  }
+  return text;
+}
+
+// The steps from the first one on. The answer is the path as the readers take it.
+std::string writeSteps(const fs::path &path, const std::string &format, int first, int steps,
+                       int atoms) {
+  std::ofstream out(path, std::ios::binary);
+  for (int step = first; step < first + steps; ++step) {
+    out << stepText(format, step, atoms);
+  }
+  return path.string();
+}
+
+bool isStep(const Cloud &cloud, int step, int atoms) {
+  const auto equal = [](double got, double want) { return std::abs(got - want) < 1e-9; };
+  if (cloud.nop != atoms || cloud.box.size() < 3 || !equal(cloud.box[0], 1000.0 + step)) {
+    return false;
+  }
+  for (int i = 0; i < atoms; ++i) {
+    const auto &point = cloud.pts[static_cast<std::size_t>(i)];
+    if (!equal(point.x, step) || !equal(point.y, i) || !equal(point.z, 0.5 * step)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+} // namespace
+
+TEST_CASE("a chemfiles frame read by number costs no pass over the file", "[chemfiles]") {
+  constexpr int kSteps = 400;
+  constexpr int kAtoms = 700;
+  for (const std::string &format : kTextFormats) {
+    INFO(format);
+    const auto path =
+        writeSteps(dseams_test::freshFile("dseams_chem_many." + format), format, 1, kSteps, kAtoms);
+    const auto whole = static_cast<long long>(fs::file_size(path));
+    REQUIRE(whole > 8000000);
+    settledFiles({path});
+    // The read of the last step finds where every step begins.
+    REQUIRE(isStep(sinp::openFrame(path, kSteps, -1), kSteps, kAtoms));
+    long long before = bytesRead();
+    for (int k = 0; k < 50; ++k) {
+      const int frame = 1 + (97 + 173 * k) % kSteps;
+      REQUIRE(sinp::chemfilesSteps(path) == kSteps);
+      REQUIRE(isStep(sinp::openFrame(path, frame, -1), frame, kAtoms));
+    }
+    if (before >= 0) {
+      CHECK(bytesRead() - before < whole);
+    }
+    before = bytesRead();
+    int walked = 0;
+    const bool all =
+        sinp::forEachChemfilesFrame(path, 1, 0, -1, "", 0, 1, [&](int frame, Cloud &cloud) {
+          ++walked;
+          REQUIRE(frame == walked);
+          REQUIRE(isStep(cloud, frame, kAtoms));
+        });
+    REQUIRE(all);
+    REQUIRE(walked == kSteps);
+    // The cell of a dump comes from its native reader, so its text is read twice.
+    if (before >= 0) {
+      CHECK(bytesRead() - before < 3 * whole);
+    }
+  }
+}
+
+TEST_CASE("every chemfiles format gives the step that is asked for", "[chemfiles]") {
+  constexpr int kSteps = 7;
+  std::set<std::string> several;
+  for (const auto &entry : chemfiles::formats_list()) {
+    const chemfiles::FormatMetadata &format = entry.get();
+    if (!format.read || !format.write || !format.positions || !format.extension) {
+      continue;
+    }
+    INFO(format.name);
+    const auto dir = dseams_test::freshDir();
+    const std::string extension = *format.extension;
+    const std::string path = (dir / ("steps" + extension)).string();
+    int written = 0;
+    {
+      chemfiles::Trajectory out(path, 'w', format.name);
+      for (int step = 1; step <= kSteps; ++step) {
+        chemfiles::Frame frame(chemfiles::UnitCell(chemfiles::Vector3D(20.0 + step, 30.0, 40.0)));
+        chemfiles::Residue residue("MOL", 1);
+        for (std::size_t i = 0; i < 5; ++i) {
+          frame.add_atom(chemfiles::Atom(step % 2 == 0 ? "O" : "N"),
+                         chemfiles::Vector3D(step + 0.5, static_cast<double>(i) + 0.25, 1.0));
+          residue.add_atom(i);
+        }
+        frame.add_residue(residue);
+        try {
+          out.write(frame);
+        } catch (const chemfiles::Error &) {
+          break;
+        }
+        ++written;
+      }
+    }
+    if (written == 1) {
+      continue; // the format holds one step
+    }
+    REQUIRE(written == kSteps);
+    several.insert(format.name);
+    settledFiles({path});
+    REQUIRE(sinp::chemfilesSteps(path) == kSteps);
+    for (int k = 0; k < 2 * kSteps; ++k) {
+      const int frame = 1 + (5 * k + 3) % kSteps;
+      INFO("frame " << frame);
+      const Cloud got = sinp::openFrame(path, frame, -1);
+      // No step of the copy has been read before this one.
+      const std::string copy = (dir / ("copy" + std::to_string(k) + extension)).string();
+      fs::copy_file(path, copy);
+      const Cloud want = sinp::openFrame(copy, frame, -1);
+      sinp::dropLammpsDumpIndex(copy);
+      fs::remove(copy);
+      REQUIRE(want.nop == 5);
+      CHECK_THAT(want.pts[0].x, Catch::Matchers::WithinAbs(frame + 0.5, 0.02));
+      CHECK(sameCloud(got, want));
+      const Cloud two = sinp::openFrame(path, frame, -1, "index < 2");
+      REQUIRE(two.nop == 2);
+      CHECK(two.pts[0].x == want.pts[0].x);
+    }
+  }
+  const std::set<std::string> known = {"Amber NetCDF", "CIF",  "CML", "DCD", "GRO",
+                                       "LAMMPS",       "MMTF", "MOL2", "PDB", "SDF",
+                                       "TRR",          "Tinker", "XTC", "XYZ", "mmCIF"};
+  CHECK(std::includes(several.begin(), several.end(), known.begin(), known.end()));
+}
+
+TEST_CASE("a trajectory that changes on disk is opened anew", "[chemfiles]") {
+  const auto dir = dseams_test::freshDir();
+  const fs::path file = dir / "steps.xyz";
+  const std::string path = file.string();
+  const auto holds = [&](int first, int steps) {
+    bool right = sinp::chemfilesSteps(path) == steps;
+    for (int k = 0; k < steps; ++k) {
+      right = isStep(sinp::openFrame(path, k + 1, -1), first + k, 2) && right;
+    }
+    return right;
+  };
+  // The file has these two steps, and one reader waits with it.
+  const auto waits = [&](int first) {
+    settledFiles({path});
+    return holds(first, 2) && fdsForPath(path).size() == 1;
+  };
+
+  writeSteps(file, "xyz", 20, 2, 2);
+  REQUIRE(waits(20));
+  const auto size = fs::file_size(file);
+  const auto time = fs::last_write_time(file);
+  writeSteps(file, "xyz", 30, 2, 2);
+  fs::last_write_time(file, time);
+  REQUIRE(fs::file_size(file) == size);
+  REQUIRE(holds(30, 2));
+
+  REQUIRE(waits(30));
+  writeSteps(dir / "next.xyz", "xyz", 40, 2, 2);
+  fs::last_write_time(dir / "next.xyz", time);
+  fs::rename(dir / "next.xyz", file);
+  REQUIRE(holds(40, 2));
+
+  REQUIRE(waits(40));
+  {
+    std::ofstream more(file, std::ios::binary | std::ios::app);
+    more << stepText("xyz", 42, 2);
+  }
+  REQUIRE(holds(40, 3));
+
+  settledFiles({path});
+  REQUIRE(holds(40, 3));
+  fs::resize_file(file, stepText("xyz", 40, 2).size());
+  REQUIRE(holds(40, 1));
+
+  writeSteps(file, "xyz", 50, 2, 2);
+  REQUIRE(waits(50));
+  fs::remove(file);
+  REQUIRE(sinp::chemfilesSteps(path) == -1);
+  REQUIRE(fdsForPath(path).empty());
+
+  // Two versions that follow each other at once can have the same stamp.
+  int stale = 0;
+  for (int k = 0; k < 200; ++k) {
+    const int first = k % 2 == 0 ? 60 : 70;
+    writeSteps(file, "xyz", first, 2, 2);
+    stale += holds(first, 2) ? 0 : 1;
+  }
+  REQUIRE(stale == 0);
+}
+
+TEST_CASE("the rows of a dump that changes on disk follow its new IDs", "[chemfiles]") {
+  const auto file = dseams_test::freshFile("dseams_chem_ids.lammpstrj");
+  const std::string path = file.string();
+  const auto write = [&](int id) {
+    std::ofstream out(file, std::ios::binary);
+    for (int step = 1; step <= 2; ++step) {
+      out << "ITEM: TIMESTEP\n"
+          << step
+          << "\nITEM: NUMBER OF ATOMS\n2\n"
+             "ITEM: BOX BOUNDS pp pp pp\n0 10\n0 10\n0 10\nITEM: ATOMS id type x y z\n"
+          << id << " 1 5 0 0\n1 1 4 0 0\n";
+    }
+  };
+  // The ID and the place of each atom, in the order of the rows
+  using Rows = std::vector<std::pair<int, double>>;
+  const auto rows = [&] {
+    const Cloud cloud = sinp::openFrame(path, 1, -1);
+    Rows out;
+    for (const auto &point : cloud.pts) {
+      out.emplace_back(point.atomID, point.x);
+    }
+    return out;
+  };
+  // IDs with a gap keep the order of the file, IDs from 1 to N are sorted.
+  write(3);
+  settledFiles({path});
+  REQUIRE(rows() == Rows{{3, 5.0}, {1, 4.0}});
+  const auto time = fs::last_write_time(file);
+  write(2);
+  fs::last_write_time(file, time);
+  REQUIRE(rows() == Rows{{1, 4.0}, {2, 5.0}});
+  sinp::dropLammpsDumpIndex(path);
+}
+
+TEST_CASE("a changed topology file reaches the next read", "[chemfiles]") {
+  const auto dir = dseams_test::freshDir();
+  const std::string path = (dir / "steps.xtc").string();
+  const fs::path topology = dir / "steps.gro";
+  {
+    chemfiles::Trajectory out(path, 'w', "XTC");
+    for (int step = 1; step <= 3; ++step) {
+      chemfiles::Frame frame(chemfiles::UnitCell(chemfiles::Vector3D(20.0, 20.0, 20.0)));
+      frame.add_atom(chemfiles::Atom("X"), chemfiles::Vector3D(step, 1.0, 1.0));
+      frame.add_atom(chemfiles::Atom("X"), chemfiles::Vector3D(step, 2.0, 1.0));
+      out.write(frame);
+    }
+  }
+  const auto name = [&](const std::string &element) {
+    writeAtoms(topology, "GRO", {{1.0, 1.0, 1.0}, {1.0, 2.0, 1.0}}, {20.0, 20.0, 20.0}, element);
+  };
+  // The species of the two atoms, or -1 when the step is another one
+  const auto species = [&](int step) {
+    const Cloud cloud = sinp::openFrame(path, step, -1);
+    const bool right = cloud.nop == 2 && std::abs(cloud.pts[0].x - step) < 0.02 &&
+                       cloud.pts[0].type == cloud.pts[1].type;
+    return right ? cloud.pts[0].type : -1;
+  };
+  settledFiles({path});
+  REQUIRE(species(2) == 1);
+  name("O");
+  REQUIRE(species(3) == 8);
+  settledFiles({path, topology.string()});
+  REQUIRE(species(1) == 8);
+  const auto size = fs::file_size(topology);
+  const auto time = fs::last_write_time(topology);
+  name("C");
+  fs::last_write_time(topology, time);
+  REQUIRE(fs::file_size(topology) == size);
+  REQUIRE(species(2) == 6);
+  settledFiles({path, topology.string()});
+  REQUIRE(species(3) == 6);
+  fs::remove(topology);
+  REQUIRE(species(1) == 1);
+}
+
+TEST_CASE("forked readers of a chemfiles trajectory get the steps they ask for", "[chemfiles]") {
+  constexpr int kSteps = 60;
+  constexpr int kAtoms = 300;
+  for (const std::string &format : kTextFormats) {
+    INFO(format);
+    const auto path =
+        writeSteps(dseams_test::freshFile("dseams_chem_fork." + format), format, 1, kSteps, kAtoms);
+    settledFiles({path});
+    const auto wrongReads = [&](int first) {
+      int wrong = 0;
+      for (int k = 0; k < 200; ++k) {
+        const int frame = 1 + (first + 37 * k) % kSteps;
+        wrong += isStep(sinp::openFrame(path, frame, -1), frame, kAtoms) ? 0 : 1;
+      }
+      return wrong;
+    };
+    REQUIRE(wrongReads(0) == 0);
+    REQUIRE_FALSE(fdsForPath(path).empty());
+    std::vector<pid_t> children;
+    for (int child = 1; child <= 4; ++child) {
+      const pid_t pid = ::fork();
+      REQUIRE(pid >= 0);
+      if (pid == 0) {
+        int wrong = 255;
+        try {
+          wrong = std::min(wrongReads(11 * child), 100);
+        } catch (...) {
+        }
+        ::_exit(wrong);
+      }
+      children.push_back(pid);
+    }
+    CHECK(wrongReads(5) == 0);
+    for (const pid_t pid : children) {
+      int status = 0;
+      REQUIRE(::waitpid(pid, &status, 0) == pid);
+      REQUIRE(WIFEXITED(status));
+      CHECK(WEXITSTATUS(status) == 0);
+    }
+  }
+}
+
+TEST_CASE("threads read steps of one chemfiles trajectory side by side", "[chemfiles]") {
+  constexpr int kSteps = 60;
+  constexpr int kAtoms = 300;
+  constexpr int kThreads = 4;
+  for (const std::string &format : kTextFormats) {
+    INFO(format);
+    const auto path =
+        writeSteps(dseams_test::freshFile("dseams_chem_team." + format), format, 1, kSteps, kAtoms);
+    settledFiles({path});
+    std::atomic<int> wrong{0};
+    std::vector<std::thread> team;
+    for (int t = 0; t < kThreads; ++t) {
+      team.emplace_back([&, t] {
+        for (int k = 0; k < kSteps; ++k) {
+          const int frame = 1 + (7 * t + 37 * k) % kSteps;
+          bool right = false;
+          try {
+            right = isStep(sinp::openFrame(path, frame, -1), frame, kAtoms);
+          } catch (const std::exception &) {
+          }
+          wrong += right ? 0 : 1;
+        }
+      });
+    }
+    for (std::thread &one : team) {
+      one.join();
+    }
+    CHECK(wrong.load() == 0);
+    // The native reader of a dump holds one more.
+    const std::size_t native = format == "lammpstrj" ? 1 : 0;
+    CHECK(fdsForPath(path).size() <= team.size() + native);
+  }
+}
+
+TEST_CASE("a selection in one PDB step does not depend on the steps read before", "[chemfiles]") {
+  const auto path = dseams_test::freshFile("dseams_chem_helix.pdb").string();
+  {
+    char line[100];
+    std::ofstream out(path);
+    std::snprintf(line, sizeof line, "HELIX  %3d %3d ALA A %4d  ALA A %4d %2d\n", 1, 1, 1, 2, 1);
+    out << line;
+    for (int step = 1; step <= 2; ++step) {
+      std::snprintf(line, sizeof line, "MODEL     %4d\n", step);
+      out << line;
+      for (int i = 1; i <= 2; ++i) {
+        std::snprintf(line, sizeof line, "ATOM  %5d  CA  ALA A%4d    %8.3f%8.3f%8.3f\n", i, i,
+                      1.0 * step, 1.0 * i, 0.0);
+        out << line;
+      }
+      out << "ENDMDL\n";
+    }
+  }
+  settledFiles({path});
+  const std::string helix = "[secondary_structure] == \"right-handed alpha helix\"";
+  {
+    // chemfiles finds the helix of the first step in the second one once both
+    // have been read.
+    chemfiles::Trajectory pdb(path, 'r');
+    const auto found = [&](std::size_t step) {
+      return chemfiles::Selection(helix).list(pdb.read_step(step)).size();
+    };
+    REQUIRE(found(1) == 0);
+    REQUIRE(found(0) == 2);
+    REQUIRE(found(1) == 2);
+  }
+  for (const auto &[frame, atoms] : std::vector<std::pair<int, int>>{{2, 0}, {1, 2}, {2, 0}}) {
+    CHECK(sinp::openFrame(path, frame, -1, helix).nop == atoms);
+    CHECK(sinp::openFrame(path, frame, -1).nop == 2);
+  }
+}
+
+TEST_CASE("a chemfiles reader waits only when it can serve another read", "[chemfiles]") {
+  const auto dir = dseams_test::freshDir();
+  const auto write = [&](const std::string &name, const std::string &text) {
+    const std::string path = (dir / name).string();
+    std::ofstream(path, std::ios::binary) << text;
+    settledFiles({path});
+    return path;
+  };
+  const std::string first = stepText("xyz", 1, 2);
+  const std::string one = write("one.xyz", first);
+  REQUIRE(isStep(sinp::openFrame(one, 1, -1), 1, 2));
+  CHECK(fdsForPath(one).empty());
+
+  const std::string two = write("two.xyz", first + stepText("xyz", 2, 2));
+  REQUIRE(isStep(sinp::openFrame(two, 1, -1), 1, 2));
+  CHECK(fdsForPath(two).size() == 1);
+  // A selection that does not parse says nothing about the file.
+  REQUIRE(sinp::openFrame(two, 1, -1, "no such selection").nop == 0);
+  CHECK(fdsForPath(two).size() == 1);
+  REQUIRE(isStep(sinp::openFrame(two, 2, -1), 2, 2));
+
+  const std::string torn =
+      write("torn.xyz", first + "2\n\nO one 0 0\nO 1 0 0\n" + stepText("xyz", 3, 2));
+  REQUIRE(isStep(sinp::openFrame(torn, 1, -1), 1, 2));
+  CHECK(fdsForPath(torn).size() == 1);
+  REQUIRE_THROWS_AS(sinp::openFrame(torn, 2, -1), std::runtime_error);
+  CHECK(fdsForPath(torn).empty());
+  REQUIRE(isStep(sinp::openFrame(torn, 3, -1), 3, 2));
+}
+
+TEST_CASE("an XYZ step has the columns and the cell that its comment names", "[chemfiles]") {
+  // One water, first in the usual order of columns.
+  const std::string cell = " Lattice=\"20 0 0 0.0001 18 0 -3 2 16\" Origin=\"-1 0.5 0\"\n";
+  const std::vector<std::string> steps = {
+      "3\nProperties=species:S:1:pos:R:3" + cell + "O 1 2 3\nH 1.5 2.5 3\nH 1 2 4\n",
+      "3\nProperties=species:S:1:id:I:1:pos:R:3" + cell +
+          "O 1 1 2 3\nH 2 1.5 2.5 3\nH 3 1 2 4\n",
+      "3\nProperties=species:S:1:forces:R:3:pos:R:3" + cell +
+          "O 9 9 9 1 2 3\nH 9 9 9 1.5 2.5 3\nH 9 9 9 1 2 4\n",
+      "3\nProperties=id:I:1:species:S:1:pos:R:3" + cell +
+          "1 O 1 2 3\n2 H 1.5 2.5 3\n3 H 1 2 4\n",
+      "3\nProperties=pos:R:3:species:S:1" + cell + "1 2 3 O\n1.5 2.5 3 H\n1 2 4 H\n",
+      "3\nProperties=species:S:1:pos:R:3:energy:R:1" + cell +
+          "O 1 2 3 nan\nH 1.5 2.5 3 0\nH 1 2 4 0\n",
+      "3\nwater" + cell + "O 1.0D+00 2 3.0d0\nH 1.5 2.5 3\nH 1 2 4\n",
+  };
+  const std::string path = dseams_test::freshFile("dseams_chem_columns.xyz").string();
+  Cloud wanted;
+  for (const std::string &step : steps) {
+    std::ofstream(path, std::ios::binary) << step;
+    const Cloud alone = sinp::readXYZ(path);
+    REQUIRE(alone.nop == 3);
+    if (wanted.nop == 0) {
+      wanted = alone;
+    }
+    INFO(step);
+    CHECK(sameCloud(alone, wanted));
+  }
+  REQUIRE(wanted.box == std::vector<double>{20.0 + 0.0001 + 3.0, 20.0, 16.0, 0.0001, -3.0, 2.0});
+  REQUIRE(wanted.boxLow == std::vector<double>{-4.0, 0.5, 0.0});
+  REQUIRE(wanted.boxEdges == std::vector<double>{20.0, 18.0, -1.0, 0.5});
+  // chemfiles knows the elements.
+  wanted.pts[0].type = 8;
+  wanted.pts[1].type = wanted.pts[2].type = 1;
+
+  {
+    std::ofstream out(path, std::ios::binary);
+    for (const std::string &step : steps) {
+      out << step;
+    }
+  }
+  settledFiles({path});
+  const int count = static_cast<int>(steps.size());
+  CHECK(sinp::chemfilesSteps(path) == count);
+  const auto check = [&](int frame, const Cloud &cloud) {
+    INFO(steps[static_cast<std::size_t>(frame - 1)]);
+    wanted.currentFrame = frame;
+    CHECK(sameCloud(cloud, wanted));
+  };
+  for (const int frame : {7, 1, 4, 2, 6, 3, 5, 5, 1}) {
+    check(frame, sinp::openFrame(path, frame, -1));
+  }
+  CHECK(fdsForPath(path).size() == 1);
+  int walked = 0;
+  sinp::forEachChemfilesStep(path, 1, 0, -1, [&](int frame, Cloud &cloud) {
+    CHECK(frame == ++walked);
+    check(frame, cloud);
+  });
+  CHECK(walked == count);
+  CHECK(sinp::openFrame(path, 5, 0).nop == 1);
+}
+
+TEST_CASE("an XYZ step whose comment cannot be followed is refused", "[chemfiles]") {
+  const std::string good = "1\nLattice=\"9 0 0 0 9 0 0 0 9\"\nO 1 2 3\n";
+  const std::vector<std::pair<std::string, std::string>> bad = {
+      // The atoms of a turned cell would stay where they are.
+      {"1\nLattice=\"9 1 0 0 9 0 0 0 9\"\nO 1 2 3\n", "XYZ Lattice is not a reduced cell."},
+      {"1\nLattice=\"9 0 0 0 9 0 0 0 0\"\nO 1 2 3\n", "XYZ Lattice is not a reduced cell."},
+      {"1\nLattice=\"9 9 9\"\nO 1 2 3\n", "XYZ Lattice is not a cell."},
+      {"1\nProperties=species:S:1:velo:R:3\nO 1 2 3\n",
+       "XYZ Properties=\"species:S:1:velo:R:3\" names no column pos:R:3."},
+  };
+  const std::string path = dseams_test::freshFile("dseams_chem_refused.xyz").string();
+  {
+    std::ofstream out(path, std::ios::binary);
+    out << good;
+    for (const auto &[step, reason] : bad) {
+      out << step;
+    }
+    out << good;
+  }
+  settledFiles({path});
+  const int count = static_cast<int>(bad.size()) + 2;
+  REQUIRE(sinp::chemfilesSteps(path) == count);
+  for (int frame = 2; frame < count; ++frame) {
+    const std::string wanted = "cannot read frame " + std::to_string(frame) + " of " + path + ": " +
+                               bad[static_cast<std::size_t>(frame - 2)].second;
+    CHECK_THROWS_WITH(sinp::openFrame(path, frame, -1), wanted);
+    int walked = 0;
+    CHECK_THROWS_WITH(
+        sinp::forEachChemfilesStep(path, frame, 0, -1, [&](int, Cloud &) { ++walked; }), wanted);
+    CHECK(walked == 0);
+  }
+  // The reader goes on behind such a step.
+  CHECK(fdsForPath(path).size() == 1);
+  CHECK(sinp::openFrame(path, 1, -1).nop == 1);
+  CHECK(sinp::openFrame(path, count, -1).nop == 1);
+  // A frame without a cell may have nine zeros for it.
+  std::ofstream(path, std::ios::binary) << "1\nLattice=\"0 0 0 0 0 0 0 0 0\"\nO 1 2 3\n";
+  const Cloud bare = sinp::openFrame(path, 1, -1);
+  CHECK(bare.nop == 1);
+  CHECK(bare.box.empty());
+}
+
+TEST_CASE("a selection finds the names, columns and cell of an XYZ step", "[chemfiles]") {
+  // The hydrogen is 0.6 A from the first oxygen, through a face of a cell whose
+  // three angles differ.
+  const std::string path = dseams_test::freshFile("dseams_chem_chosen.xyz").string();
+  std::ofstream(path, std::ios::binary)
+      << "3\nLattice=\"10 0 0 3 10 0 -2 -4 10\" "
+         "Properties=mol:I:1:charge:R:1:pos:R:3:species:S:1\n"
+         "4 -1.0 0.5 1 1 O\n5 -0.8D0 5 1 1 O\n4 0.5 -1.5 -3 10.4 H\n";
+  const auto chosen = [&](const std::string &selection) {
+    std::vector<int> ids;
+    for (const auto &point : sinp::openFrame(path, 1, -1, selection).pts) {
+      ids.push_back(point.atomID);
+    }
+    return ids;
+  };
+  CHECK(chosen("") == std::vector<int>{1, 2, 3});
+  CHECK(chosen("name O") == std::vector<int>{1, 2});
+  CHECK(chosen("[charge] < -0.9") == std::vector<int>{1});
+  CHECK(chosen("name O and distance(#1, name H) < 1") == std::vector<int>{1});
+  const Cloud all = sinp::openFrame(path, 1, -1);
+  REQUIRE(all.nop == 3);
+  CHECK((all.pts[0].molID == 4 && all.pts[1].molID == 5 && all.pts[2].molID == 4));
+}
+
+TEST_CASE("the end of an XYZ file cuts off its last step alone", "[chemfiles]") {
+  const std::string path = dseams_test::freshFile("dseams_chem_cut.xyz").string();
+  std::ofstream(path, std::ios::binary)
+      << stepText("xyz", 1, 2) << stepText("xyz", 2, 2) << "5\n\nO 1 2 3\nO 4 5 6\n";
+  CHECK(sinp::chemfilesSteps(path) == 3);
+  CHECK(isStep(sinp::openFrame(path, 1, -1), 1, 2));
+  CHECK(isStep(sinp::openFrame(path, 2, -1), 2, 2));
+  CHECK_THROWS_WITH(sinp::openFrame(path, 3, -1),
+                    "cannot read frame 3 of " + path +
+                        ": XYZ frame is truncated: expected 5 atoms, read 2.");
 }

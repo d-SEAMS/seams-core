@@ -1,3 +1,5 @@
+#include "fresh_temp.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <cage_enum.hpp>
@@ -9,7 +11,6 @@
 #include <locale>
 #include <sstream>
 #include <string>
-#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -47,8 +48,7 @@ struct EnvGuard {
 };
 
 std::filesystem::path tmpEnv(const std::string &body) {
-  auto p = std::filesystem::temp_directory_path() /
-           ("seams-cfg-" + std::to_string(getpid()) + ".env");
+  auto p = dseams_test::freshFile("seams-cfg.env");
   std::ofstream out(p);
   out << body;
   return p;
@@ -101,7 +101,6 @@ TEST_CASE("file sets only unset keys") {
   REQUIRE(cfg.k == 16);
   REQUIRE(cfg.graph == "knn");
   REQUIRE(cfg.source == path.string());
-  std::filesystem::remove(path);
 }
 
 TEST_CASE("missing SEAMS_CONFIG is an error") {

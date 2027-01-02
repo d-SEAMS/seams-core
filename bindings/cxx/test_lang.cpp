@@ -1,8 +1,10 @@
 #include "seams_lang.h"
+#include "../../tests/fresh_temp.hpp"
 
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -43,7 +45,7 @@ ResetFn fault_reset() {
 
 int fail(const std::string &message) {
   std::cerr << message;
-  const char *err = seams_last_error();
+  const char *err = seams_lang_last_error();
   if (err != nullptr && err[0] != '\0') {
     std::cerr << ": " << err;
   }
@@ -196,7 +198,7 @@ int main(int argc, char **argv) {
               << "\n";
     return fail("mW cage counts");
   }
-  if (seams_path_nframes(cubic.c_str()) != 7) {
+  if (seams_lang_path_nframes(cubic.c_str()) != 7) {
     return fail("mW nframes");
   }
 
@@ -484,28 +486,28 @@ int main(int argc, char **argv) {
   if (seams_frame_chill(nullptr, 3.5, 2, "cutoff", labels.data(), counts) == 0) {
     return fail("null chill");
   }
-  if (seams_last_error() == nullptr) {
+  if (seams_lang_last_error() == nullptr) {
     return fail("error string");
   }
 
-  if (seams_path_nframes(nullptr) != -1) {
+  if (seams_lang_path_nframes(nullptr) != -1) {
     return fail("null path");
   }
-  if (seams_path_nframes("missing.xyz") != -1) {
+  if (seams_lang_path_nframes("missing.xyz") != -1) {
     return fail("xyz frames");
   }
-  if (std::string(seams_last_error()).find("cannot read") == std::string::npos) {
+  if (std::string(seams_lang_last_error()).find("cannot read") == std::string::npos) {
     return fail("xyz text");
   }
   if (seams_frame_read(nullptr, 1, 1) != nullptr) {
     return fail("null read");
   }
   if (seams_frame_read(malformedMol2.c_str(), 1, -1) != nullptr ||
-      seams_last_error()[0] == '\0') {
+      seams_lang_last_error()[0] == '\0') {
     return fail("malformed MOL2 read");
   }
   if (seams_frame_read(malformedMmcif.c_str(), 1, -1) != nullptr ||
-      seams_last_error()[0] == '\0') {
+      seams_lang_last_error()[0] == '\0') {
     return fail("malformed mmCIF read");
   }
   seams_frame *missing = seams_frame_read("missing-lang.xyz", 1, 1);
@@ -601,30 +603,99 @@ int main(int argc, char **argv) {
     const int mix_types[6] = {2, 1, 1, 3, 1, 1};
     const int mix_mols[6] = {1, 1, 1, 2, 2, 2};
     const int mix_ids[6] = {1, 2, 3, 4, 5, 6};
-    seams_frame *mix_heavy =
-        seams_frame_from_species(mix_xyz, 6, mix_box, mix_types, mix_ids, mix_mols);
-    if (mix_heavy == nullptr) {
-      return fail("mixed heavy frame");
-    }
-    int mix_n = -1;
-    if (seams_frame_hbond_edges(mix_heavy, 3.5, 0, 1, 2.42, 30.0, 3, nullptr, nullptr, nullptr,
-                                nullptr, nullptr, 0, &mix_n) != 0) {
+    const int *const with_mols = mix_mols;
+    const int *const without_mols = nullptr;
+    for (const int *mols : {with_mols, without_mols}) {
+      seams_frame *mix_heavy =
+          seams_frame_from_species(mix_xyz, 6, mix_box, mix_types, mix_ids, mols);
+      if (mix_heavy == nullptr) {
+        return fail("mixed heavy frame");
+      }
+      int mix_n = -1;
+      if (seams_frame_hbond_edges(mix_heavy, 3.5, 0, 1, 2.42, 30.0, 3, nullptr, nullptr, nullptr,
+                                  nullptr, nullptr, 0, &mix_n) != 0) {
+        seams_frame_free(mix_heavy);
+        return fail("mixed heavy hbond query");
+      }
+      if (mix_n != 1) {
+        seams_frame_free(mix_heavy);
+        return fail("mixed heavy hbond count");
+      }
+      uint32_t md = 0, ma = 0, mh_idx = 0;
+      double mda = 0.0, mang = 0.0;
+      if (seams_frame_hbond_edges(mix_heavy, 3.5, 0, 1, 2.42, 30.0, 3, &md, &ma, &mh_idx, &mda,
+                                  &mang, 1, &mix_n) != 0 ||
+          md != 0 || ma != 3 || mh_idx != 1) {
+        seams_frame_free(mix_heavy);
+        return fail("mixed heavy hbond edge indices");
+      }
       seams_frame_free(mix_heavy);
-      return fail("mixed heavy hbond query");
     }
-    if (mix_n != 1) {
-      seams_frame_free(mix_heavy);
-      return fail("mixed heavy hbond count");
+  }
+
+  // The same trajectory without its column of molecules has the same bonds.
+  {
+    const auto bare = dseams_test::freshDir() / "bare.lammpstrj";
+    {
+      std::ifstream whole(tip4p);
+      std::ofstream copy(bare);
+      bool atoms = false;
+      for (std::string line; std::getline(whole, line);) {
+        if (atoms) {
+          const auto first = line.find(' ');
+          line.erase(first, line.find(' ', first + 1) - first);
+        } else if (line.rfind("ITEM: ATOMS", 0) == 0) {
+          line.erase(line.find("mol "), 4);
+          atoms = true;
+        }
+        copy << line << "\n";
+      }
     }
-    uint32_t md = 0, ma = 0, mh_idx = 0;
-    double mda = 0.0, mang = 0.0;
-    if (seams_frame_hbond_edges(mix_heavy, 3.5, 0, 1, 2.42, 30.0, 3, &md, &ma, &mh_idx, &mda,
-                                &mang, 1, &mix_n) != 0 ||
-        md != 0 || ma != 3 || mh_idx != 1) {
-      seams_frame_free(mix_heavy);
-      return fail("mixed heavy hbond edge indices");
+    seams_frame *every = seams_frame_read(bare.string().c_str(), 1, -1);
+    int edges = -1;
+    const bool counted =
+        every != nullptr && seams_frame_hbond_edges(every, 3.5, 2, 1, 2.42, 30.0, 0, nullptr,
+                                                    nullptr, nullptr, nullptr, nullptr, 0,
+                                                    &edges) == 0;
+    seams_frame_free(every);
+    if (!counted || edges != hb_n || edges != 460) {
+      return fail("hbond edges without molecules");
     }
-    seams_frame_free(mix_heavy);
+    seams_frame *oxygens = seams_frame_read(bare.string().c_str(), 1, 2);
+    int with_mol[9] = {};
+    int without_mol[9] = {};
+    const bool ringed = oxygens != nullptr &&
+                        seams_frame_rings(tip, 3.5, 2, "hbond", 8, with_mol, 9) == 0 &&
+                        seams_frame_rings(oxygens, 3.5, 2, "hbond", 8, without_mol, 9) == 0;
+    seams_frame_free(oxygens);
+    if (!ringed || with_mol[6] == 0 ||
+        std::memcmp(with_mol, without_mol, sizeof with_mol) != 0) {
+      return fail("hbond rings without molecules");
+    }
+  }
+
+  // A water that turns by half a circle jumps. The same atoms listed in another
+  // order do not, and neither answer needs molecule ids.
+  {
+    const double water[9] = {5.0, 5.0, 5.0, 5.76, 5.59, 5.0, 4.24, 5.59, 5.0};
+    const double swapped[9] = {5.0, 5.0, 5.0, 4.24, 5.59, 5.0, 5.76, 5.59, 5.0};
+    const double cell[9] = {0.0, 0.0, 0.0, 20.0, 20.0, 20.0, 0.0, 0.0, 0.0};
+    const int kinds[3] = {1, 2, 2};
+    const int rising[3] = {1, 2, 3};
+    const int falling[3] = {1, 3, 2};
+    seams_frame *first = seams_frame_from_species(water, 3, cell, kinds, rising, nullptr);
+    seams_frame *turned = seams_frame_from_species(swapped, 3, cell, kinds, rising, nullptr);
+    seams_frame *listed = seams_frame_from_species(swapped, 3, cell, kinds, falling, nullptr);
+    double jumped = 0.0;
+    double still = 0.0;
+    const bool read = seams_frames_jump_tau90(first, turned, 2.0, 1, 2, &jumped) == 0 &&
+                      seams_frames_jump_tau90(first, listed, 2.0, 1, 2, &still) == 0;
+    seams_frame_free(first);
+    seams_frame_free(turned);
+    seams_frame_free(listed);
+    if (!read || jumped != 2.0 || !std::isnan(still)) {
+      return fail("jump of a water without molecules");
+    }
   }
 
   int types4[4] = {2, 2, 1, 1};
@@ -646,6 +717,42 @@ int main(int argc, char **argv) {
     return fail("shear");
   }
   seams_frame_free(typed);
+  // In doubles 12 + 4.9 - 4.9 is less than 12 and 12 + 5.1 - 5.1 is more. A
+  // tilted cell comes back as it was given, not as its bounds give it.
+  const double edges[9] = {0.1, -0.3, 0.7, 12.0, 12.0, 12.0, 4.9, 0.0, -5.1};
+  seams_frame *kept = seams_frame_from_arrays(xyz, 4, edges, types4, ids4);
+  double back[9] = {};
+  seams_frame_box(kept, back);
+  seams_frame_free(kept);
+  if (std::memcmp(back, edges, sizeof back) != 0) {
+    return fail("tilted cell round trip");
+  }
+  {
+    // Cubic ice of 64 waters in the cell of its cube and in one whose second and
+    // third edges lean by whole edges.
+    const double edge = 8.0 * 2.75 / std::sqrt(3.0);
+    const double quarters[8][3] = {{0, 0, 0}, {2, 2, 0}, {2, 0, 2}, {0, 2, 2},
+                                   {1, 1, 1}, {3, 3, 1}, {3, 1, 3}, {1, 3, 3}};
+    std::vector<double> waters;
+    for (int block = 0; block < 8; ++block) {
+      const int corner[3] = {block & 1, (block >> 1) & 1, block >> 2};
+      for (const auto &site : quarters) {
+        for (int d = 0; d < 3; ++d) {
+          waters.push_back((4.0 * corner[d] + site[d]) / 8.0 * edge);
+        }
+      }
+    }
+    for (const double lean : {0.0, edge}) {
+      const double cell[9] = {0, 0, 0, edge, edge, edge, lean, lean, lean};
+      seams_frame *cube = seams_frame_from_arrays(waters.data(), 64, cell, nullptr, nullptr);
+      std::vector<int> found(64, 7);
+      const int status = seams_frame_symmetry(cube, 0.12, found.data());
+      seams_frame_free(cube);
+      if (status != 0 || found != std::vector<int>(64, 1)) {
+        return fail("symmetry of leaning ice");
+      }
+    }
+  }
   seams_frame_free(nullptr);
   if (seams_frame_nop(nullptr) != 0) {
     return fail("null nop");
@@ -727,8 +834,7 @@ int main(int argc, char **argv) {
     return fail("rdf no volume");
   }
 
-  const auto out = std::filesystem::temp_directory_path() / "dseams-lang-out";
-  std::filesystem::create_directories(out);
+  const auto out = dseams_test::freshDir();
   const std::string outDir = out.string();
   if (seams_frame_rdf2d(tip, 3.5, 0.5, outDir.c_str(), r2.data(), g2.data()) != 0) {
     return fail("rdf2d file");
@@ -779,9 +885,9 @@ int main(int argc, char **argv) {
   if (blank == nullptr) {
     return fail("empty frame");
   }
-  if (seams_path_nframes(emptyPath.c_str()) != 1 ||
+  if (seams_lang_path_nframes(emptyPath.c_str()) != 1 ||
       seams_frame_read(emptyPath.c_str(), 2, 0) != nullptr ||
-      seams_path_nframes(emptyPath.c_str()) != 1) {
+      seams_lang_path_nframes(emptyPath.c_str()) != 1) {
     seams_frame_free(blank);
     return fail("past-end frame read");
   }
@@ -809,14 +915,14 @@ int main(int argc, char **argv) {
     std::ofstream bad(corrupt);
     bad << "not a lammpstrj\n";
   }
-  if (seams_path_nframes(corrupt.c_str()) > 0) {
+  if (seams_lang_path_nframes(corrupt.c_str()) > 0) {
     return fail("corrupt frames");
   }
-  if (seams_path_nframes("no-extension") > 0) {
+  if (seams_lang_path_nframes("no-extension") > 0) {
     return fail("bare frames");
   }
   const std::string xyzPath = root + "/input/xyz/configuration.xyz";
-  if (seams_path_nframes(xyzPath.c_str()) != 1) {
+  if (seams_lang_path_nframes(xyzPath.c_str()) != 1) {
     return fail("xyz frames");
   }
   seams_frame *xyzFrame = seams_frame_read(xyzPath.c_str(), 1, 1);
@@ -984,7 +1090,7 @@ int main(int argc, char **argv) {
   if (seams_frame_rdf(blank2, 6.0, 0, 0, 0, rr, gg, cc, &vol) == 0) {
     return fail("rdf zero bins");
   }
-  if (std::string(seams_last_error()).find("positive bin count") ==
+  if (std::string(seams_lang_last_error()).find("positive bin count") ==
       std::string::npos) {
     return fail("rdf zero bins");
   }
@@ -1047,7 +1153,7 @@ int main(int argc, char **argv) {
   if (seams_frame_steinhardt(oxygen, 3.5, 1, 4, qlOxygen.data(), nullptr) != 0) {
     return fail("steinhardt null bar");
   }
-  if (seams_frame_steinhardt(oxygen, 3.5, 1, -1, qlOxygen.data(), qbarOxygen.data()) != 0 && seams_last_error()[0] == '\0') {
+  if (seams_frame_steinhardt(oxygen, 3.5, 1, -1, qlOxygen.data(), qbarOxygen.data()) != 0 && seams_lang_last_error()[0] == '\0') {
     return fail("silent bad order");
   }
   if (seams_frame_steinhardt(oxygen, 3.5, 1, 5, qlOxygen.data(),
@@ -1062,15 +1168,15 @@ int main(int argc, char **argv) {
     return fail("empty steinhardt");
   }
   const std::string missingDir = (out / "no-such" / "dir").string();
-  if (seams_frame_rdf2d(oxygen, 3.5, 0.5, missingDir.c_str(), rr, gg) == 0 && seams_last_error()[0] != '\0') {
+  if (seams_frame_rdf2d(oxygen, 3.5, 0.5, missingDir.c_str(), rr, gg) == 0 && seams_lang_last_error()[0] != '\0') {
     return fail("rdf2d error with success");
   }
   int prismCount = 8;
   std::vector<seams_prism_row> prismWide(8);
-  if (seams_frame_prisms(oxygen, 3.5, 1, 4, missingDir.c_str(), prismWide.data(), &prismCount) == 0 && seams_last_error()[0] != '\0') {
+  if (seams_frame_prisms(oxygen, 3.5, 1, 4, missingDir.c_str(), prismWide.data(), &prismCount) == 0 && seams_lang_last_error()[0] != '\0') {
     return fail("prism error with success");
   }
-  if (seams_frame_monolayer(oxygen, 3.5, 1, 4, 1.0, missingDir.c_str(), sheetCounts, 16) == 0 && seams_last_error()[0] != '\0') {
+  if (seams_frame_monolayer(oxygen, 3.5, 1, 4, 1.0, missingDir.c_str(), sheetCounts, 16) == 0 && seams_lang_last_error()[0] != '\0') {
     return fail("sheet error with success");
   }
   prismCount = 8;
@@ -1087,13 +1193,13 @@ int main(int argc, char **argv) {
   if (seams_frame_prisms(oxygen, 3.5, 1, 4, slash.c_str(), nullptr, &prismCount) != 0) {
     return fail("prism slash");
   }
-  if (seams_path_nframes("missing-frames.lammpstrj") > 0) {
+  if (seams_lang_path_nframes("missing-frames.lammpstrj") > 0) {
     return fail("missing frames");
   }
-  if (seams_path_nframes("missing-frames.xyz") != -1) {
+  if (seams_lang_path_nframes("missing-frames.xyz") != -1) {
     return fail("xyz frames");
   }
-  if (std::string(seams_last_error()).find("cannot read") == std::string::npos) {
+  if (std::string(seams_lang_last_error()).find("cannot read") == std::string::npos) {
     return fail("xyz error");
   }
   if (seams_frame_read("missing-frames.xyz", 1, 1) != nullptr) {
@@ -1102,7 +1208,7 @@ int main(int argc, char **argv) {
   if (seams_frame_read("missing-frames.con", 1, 1) != nullptr) {
     return fail("missing con read");
   }
-  if (seams_last_error() == nullptr || seams_last_error()[0] == '\0') {
+  if (seams_lang_last_error() == nullptr || seams_lang_last_error()[0] == '\0') {
     return fail("missing con error");
   }
   double pairXyz[6] = {0, 0, 0, 1, 0, 0};
@@ -1165,7 +1271,7 @@ int main(int argc, char **argv) {
     if (code == 0) {
       return fail(label);
     }
-    if (std::string(seams_last_error()).find("bad_alloc") == std::string::npos) {
+    if (std::string(seams_lang_last_error()).find("bad_alloc") == std::string::npos) {
       return fail(label);
     }
     if (fault_live()() != before) {
@@ -1178,7 +1284,7 @@ int main(int argc, char **argv) {
   };
   const std::string longMissing(80, 'q');
   if (caught("fault frames", [&] {
-        return seams_path_nframes((longMissing + ".lammpstrj").c_str()) == -1
+        return seams_lang_path_nframes((longMissing + ".lammpstrj").c_str()) == -1
                    ? 1
                    : 0;
       })) {
@@ -1274,7 +1380,7 @@ int main(int argc, char **argv) {
     return fail("unknown chill");
   }
   fault_arm()(0, 0);
-  if (std::string(seams_last_error()) != "unknown error") {
+  if (std::string(seams_lang_last_error()) != "unknown error") {
     return fail("unknown text");
   }
   if (fault_live()() != beforeUnknown) {
@@ -1331,7 +1437,6 @@ int main(int argc, char **argv) {
   }
   seams_frame_free(blank2);
   seams_frame_free(oxygen);
-  std::filesystem::remove_all(out);
 
   seams_frame_free(molten);
   seams_frame_free(tip);
@@ -1393,7 +1498,7 @@ int main(int argc, char **argv) {
       seams_frame_free(mixed);
       return fail("brine missing type was accepted");
     }
-    if (std::string(seams_last_error()) != "atom type 9 is not in the frame") {
+    if (std::string(seams_lang_last_error()) != "atom type 9 is not in the frame") {
       seams_frame_free(mixed);
       return fail("brine missing type text");
     }

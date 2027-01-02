@@ -63,10 +63,8 @@ std::vector<std::vector<int>> sixRings(const std::vector<std::vector<int>> &ring
 int hbondCount(const Cloud &cloud) {
   Cloud heavy;
   Cloud hydro;
-  heavy.box = cloud.box;
-  heavy.boxLow = cloud.boxLow;
-  hydro.box = cloud.box;
-  hydro.boxLow = cloud.boxLow;
+  molSys::copyCell(cloud, heavy);
+  molSys::copyCell(cloud, hydro);
   const int hydrogen_type = 2;
   for (int i = 0; i < cloud.nop; i++) {
     const auto &point = cloud.pts[static_cast<std::size_t>(i)];

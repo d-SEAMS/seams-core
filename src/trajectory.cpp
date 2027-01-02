@@ -13,19 +13,97 @@
 // If not, see <https://opensource.org/licenses/MIT>.
 //-----------------------------------------------------------------------------------
 
+#include <citations_registry.hpp>
 #include <trajectory.hpp>
 
 #include <generic.hpp>
+#include <vec3.hpp>
+
+#include <rgsafemath.hpp>
+#include <rgsafemath_lanes.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <numeric>
 #include <unordered_map>
 #include <utility>
+
+#define RGSAFEMATH_LANES_EACH "cosine_lanes.hpp"
+#include <rgsafemath_lanes_each.hpp>
 
 namespace traj {
 
 namespace {
+
+void addCosines(const double *a, const double *b, std::size_t n, std::size_t row, double &sum,
+                double &square) {
+  RGSAFEMATH_LANES_PICK(traj, addCosines(a, b, n, row, sum, square))
+}
+
+// d less the nearest multiple of len, a tie taking the even multiple.
+double nearestTo(double d, double len) noexcept {
+  if (std::fabs(d) <= 0.5 * len) {
+    return d;
+  }
+  constexpr double shift = 0x1.8p52;
+  const double q = d / len;
+  return d - len * (std::fabs(q) < 0x1p51 ? (q + shift) - shift : rgsafemath::rint_inline(q));
+}
+
+// BoxCell::micDelta. Most steps and most bonds are shorter than any image of
+// them, and those need no wrap.
+inline std::array<double, 3> imageOf(const BoxCell &cell, double dx, double dy, double dz) {
+  const bool near = cell.triclinic
+                        ? cell.ok && seams::vec3::squared(dx, dy, dz) < gen::smithSqOf(cell.halfMin)
+                        : std::fabs(dx) <= 0.5 * cell.lx && std::fabs(dy) <= 0.5 * cell.ly &&
+                              std::fabs(dz) <= 0.5 * cell.lz;
+  return near ? std::array<double, 3>{dx, dy, dz} : cell.micDelta(dx, dy, dz);
+}
+
+// The rows of molecules in the order their IDs first appear. IDs that lie
+// close together index a table, and others go through a map.
+class MoleculeRows {
+  int low_ = 0;
+  int count_ = 0;
+  std::vector<int> table_;
+  std::unordered_map<int, int> map_;
+
+public:
+  template <class IdOf> MoleculeRows(std::size_t atoms, const IdOf &idOf) {
+    if (atoms == 0) {
+      return;
+    }
+    int low = idOf(std::size_t{0});
+    int high = low;
+    for (std::size_t i = 1; i < atoms; ++i) {
+      low = std::min(low, idOf(i));
+      high = std::max(high, idOf(i));
+    }
+    const auto span = static_cast<std::int64_t>(high) - low;
+    if (span < 4 * static_cast<std::int64_t>(atoms)) {
+      low_ = low;
+      table_.assign(static_cast<std::size_t>(span) + 1, -1);
+    }
+  }
+
+  int operator()(int id) {
+    int &row = table_.empty() ? map_.try_emplace(id, -1).first->second
+                              : table_[static_cast<std::size_t>(id - low_)];
+    if (row < 0) {
+      row = count_++;
+    }
+    return row;
+  }
+};
+
+// The natural logarithms of a column, in place.
+void logs(std::vector<double> &column) {
+  const std::vector<double> x = column;
+  rgsafemath::ln_certified_slice(x.data(), column.data(), x.size());
+}
 
 bool finiteArray(const double *ptr, std::size_t n) noexcept {
   if (n > 0 && ptr == nullptr) {
@@ -86,6 +164,9 @@ void inplaceSortedIntersection(std::vector<std::uint64_t> &alive,
   alive.resize(write);
 }
 
+// Vectors of a block of particles, which stays in the first level cache.
+constexpr std::size_t kBlock = 256;
+
 struct LinearRegression {
   double intercept = 0.0;
   double slope = 0.0;
@@ -93,42 +174,37 @@ struct LinearRegression {
   bool ok = false;
 };
 
-LinearRegression fitWeightedLine(const std::vector<double> &x,
-                                 const std::vector<double> &y,
-                                 const std::vector<double> &w) noexcept {
+LinearRegression fitWeightedLine(const std::vector<double> &x, const std::vector<double> &y,
+                                 const std::vector<double> &w) {
   LinearRegression res;
   if (x.size() < 2 || x.size() != y.size() || x.size() != w.size()) {
     return res;
   }
-  double sw = 0.0;
-  double swx = 0.0;
-  double swy = 0.0;
+  std::vector<double> weight, dx, dy;
   for (std::size_t i = 0; i < x.size(); ++i) {
-    if (!(w[i] > 0.0) || !std::isfinite(x[i]) || !std::isfinite(y[i])) {
-      continue;
+    if (w[i] > 0.0 && std::isfinite(x[i]) && std::isfinite(y[i])) {
+      weight.push_back(w[i]);
+      dx.push_back(x[i]);
+      dy.push_back(y[i]);
     }
-    sw += w[i];
-    swx += w[i] * x[i];
-    swy += w[i] * y[i];
   }
+  const std::size_t n = weight.size();
+  const double sw = rgsafemath::sum_plain(weight.data(), n);
   if (!(sw > 0.0)) {
     return res;
   }
-  const double mx = swx / sw;
-  const double my = swy / sw;
-  double sxx = 0.0;
-  double sxy = 0.0;
-  double syy = 0.0;
-  for (std::size_t i = 0; i < x.size(); ++i) {
-    if (!(w[i] > 0.0) || !std::isfinite(x[i]) || !std::isfinite(y[i])) {
-      continue;
-    }
-    const double dx = x[i] - mx;
-    const double dy = y[i] - my;
-    sxx += w[i] * dx * dx;
-    sxy += w[i] * dx * dy;
-    syy += w[i] * dy * dy;
+  const double mx = rgsafemath::dot_plain(weight.data(), dx.data(), n) / sw;
+  const double my = rgsafemath::dot_plain(weight.data(), dy.data(), n) / sw;
+  std::vector<double> wdx(n), wdy(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    dx[i] -= mx;
+    dy[i] -= my;
+    wdx[i] = weight[i] * dx[i];
+    wdy[i] = weight[i] * dy[i];
   }
+  const double sxx = rgsafemath::dot_plain(wdx.data(), dx.data(), n);
+  const double sxy = rgsafemath::dot_plain(wdx.data(), dy.data(), n);
+  const double syy = rgsafemath::dot_plain(wdy.data(), dy.data(), n);
   if (!(sxx > 0.0) || !std::isfinite(sxx)) {
     return res;
   }
@@ -138,14 +214,12 @@ LinearRegression fitWeightedLine(const std::vector<double> &x,
     return res;
   }
   if (syy > 0.0) {
-    double ssRes = 0.0;
-    for (std::size_t i = 0; i < x.size(); ++i) {
-      if (!(w[i] > 0.0) || !std::isfinite(x[i]) || !std::isfinite(y[i])) {
-        continue;
-      }
-      const double err = y[i] - (res.intercept + res.slope * x[i]);
-      ssRes += w[i] * err * err;
+    // The residuals of the centred points. The intercept is my - slope mx.
+    for (std::size_t i = 0; i < n; ++i) {
+      dy[i] -= res.slope * dx[i];
+      wdy[i] = weight[i] * dy[i];
     }
+    const double ssRes = rgsafemath::dot_plain(wdy.data(), dy.data(), n);
     res.r2 = std::max(0.0, 1.0 - ssRes / syy);
   } else {
     res.r2 = 1.0;
@@ -212,19 +286,9 @@ BoxCell BoxCell::fromBox9(const double box9[9]) noexcept {
   }
   c.triclinic = (std::abs(c.xy) > 0.0 || std::abs(c.xz) > 0.0 ||
                  std::abs(c.yz) > 0.0);
-  const double bcz = c.xy * c.yz - c.ly * c.xz;
-  const double crossBc = std::sqrt((c.ly * c.lz) * (c.ly * c.lz) +
-                                   (c.xy * c.lz) * (c.xy * c.lz) + bcz * bcz);
-  const double crossAc = std::sqrt(c.lz * c.lz + c.yz * c.yz);
-  if (!(crossBc > 0.0 && crossAc > 0.0) || !std::isfinite(crossBc) ||
-      !std::isfinite(crossAc)) {
-    return c;
-  }
-  const double wx = vol / crossBc;
-  const double wy = (c.ly * c.lz) / crossAc;
-  const double wz = c.lz;
-  c.halfMin = 0.5 * std::min(wx, std::min(wy, wz));
-  if (!(c.halfMin > 0.0) || !std::isfinite(c.halfMin)) {
+  const auto width = gen::faceSeparations(c.lx, c.ly, c.lz, c.xy, c.xz, c.yz);
+  c.halfMin = 0.5 * std::min({width[0], width[1], width[2]});
+  if (!(c.halfMin > 0.0)) {
     return c;
   }
   c.ok = true;
@@ -254,73 +318,72 @@ void BoxCell::toBox9(double out[9]) const noexcept {
   out[8] = yz;
 }
 
-std::array<double, 3> BoxCell::micDelta(double dx, double dy,
-                                        double dz) const noexcept {
+std::array<double, 3> BoxCell::micDelta(double dx, double dy, double dz) const {
   if (!triclinic) {
-    return {dx - lx * std::nearbyint(dx / lx),
-            dy - ly * std::nearbyint(dy / ly),
-            dz - lz * std::nearbyint(dz / lz)};
+    return {nearestTo(dx, lx), nearestTo(dy, ly), nearestTo(dz, lz)};
   }
-  const double sz = dz / lz;
-  const double sy = (dy - yz * sz) / ly;
-  const double sx = (dx - xy * sy - xz * sz) / lx;
-  const double dsx = sx - std::nearbyint(sx);
-  const double dsy = sy - std::nearbyint(sy);
-  const double dsz = sz - std::nearbyint(sz);
-  const double rx = lx * dsx + xy * dsy + xz * dsz;
-  const double ry = ly * dsy + yz * dsz;
-  const double rz = lz * dsz;
-  if (std::sqrt(rx * rx + ry * ry + rz * rz) + 1e-12 < halfMin) {
-    return {rx, ry, rz};
+  const std::array<double, 3> raw = {dx, dy, dz};
+  const double smithSq = gen::smithSqOf(halfMin);
+  if (ok && seams::vec3::squared(raw) < smithSq) {
+    return raw;
   }
-  // Not minimage's Euclidean image: minimage 0.1.4 returns images off the
-  // lattice on needle cells, and checking one costs this search.
-  return micDeltaSearch(dx, dy, dz);
+  gen::FracBox frame;
+  frame.lx = lx;
+  frame.ly = ly;
+  frame.lz = lz;
+  frame.xy = xy;
+  frame.xz = xz;
+  frame.yz = yz;
+  frame.halfMin = halfMin;
+  frame.smithSq = smithSq;
+  frame.triclinic = true;
+  frame.ok = ok;
+  const auto wrapped = gen::fracDelta(frame, dx, dy, dz, 0.0, 0.0, 0.0);
+  const double r2 = seams::vec3::squared(wrapped);
+  const double span = std::max({std::abs(dx), std::abs(dy), std::abs(dz)});
+  frame.certifiedSpan = gen::certifiedSpanOf(frame);
+  if (gen::smithInside(frame, r2) && gen::plainWrapCertifies(frame, span)) {
+    return wrapped;
+  }
+  // The search starts from raw, which has no rounding. In a cell with a tilt
+  // of many edges the wrap carries the rounding of those edges.
+  return gen::refineEuclidean(lx, ly, lz, xy, xz, yz, raw, raw);
 }
 
 std::array<double, 3> BoxCell::micDeltaSearch(double dx, double dy,
                                               double dz) const noexcept {
   if (!triclinic) {
-    return {dx - lx * std::nearbyint(dx / lx),
-            dy - ly * std::nearbyint(dy / ly),
-            dz - lz * std::nearbyint(dz / lz)};
+    return {dx - lx * rgsafemath::rint_inline(dx / lx), dy - ly * rgsafemath::rint_inline(dy / ly),
+            dz - lz * rgsafemath::rint_inline(dz / lz)};
   }
-  const double sz = dz / lz;
-  const double sy = (dy - yz * sz) / ly;
-  const double sx = (dx - xy * sy - xz * sz) / lx;
-  const double dsx = sx - std::nearbyint(sx);
-  const double dsy = sy - std::nearbyint(sy);
-  const double dsz = sz - std::nearbyint(sz);
-  double rx = lx * dsx + xy * dsy + xz * dsz;
-  double ry = ly * dsy + yz * dsz;
-  double rz = lz * dsz;
-  double r2 = rx * rx + ry * ry + rz * rz;
+  const auto [sx, sy, sz] = seams::vec3::fractions(*this, dx, dy, dz);
+  const double dsx = sx - rgsafemath::rint_inline(sx);
+  const double dsy = sy - rgsafemath::rint_inline(sy);
+  const double dsz = sz - rgsafemath::rint_inline(sz);
+  auto [rx, ry, rz] = seams::vec3::fromFractions(*this, dsx, dsy, dsz);
+  double r2 = seams::vec3::squared(rx, ry, rz);
   // The minimum image v = H t is no longer than the fractional image r, and
-  // |t_i| <= |v| * |row i of H^-1|, which bounds every lattice shift to try.
-  const double g0 = std::sqrt(1.0 / (lx * lx) + (xy * xy) / (lx * lx * ly * ly) +
-                              std::pow((xy * yz - xz * ly) / (lx * ly * lz), 2));
-  const double g1 = std::sqrt(1.0 / (ly * ly) + (yz * yz) / (ly * ly * lz * lz));
-  const double g2 = 1.0 / lz;
-  const double rmax = std::sqrt(r2) * (1.0 + 1e-12);
+  // |t_i| <= |v| / w_i with w_i the separation of the faces across edge i,
+  // which bounds every lattice shift to try.
+  const auto width = gen::faceSeparations(lx, ly, lz, xy, xz, yz);
+  const double rmax = rgsafemath::sqrt_inline(r2) * (1.0 + 1e-12);
   const auto lo = [](double ds, double span) {
-    return static_cast<long>(std::ceil(ds - span));
+    return static_cast<long>(rgsafemath::ceil_inline(ds - span));
   };
   const auto hi = [](double ds, double span) {
-    return static_cast<long>(std::floor(ds + span));
+    return static_cast<long>(rgsafemath::floor_inline(ds + span));
   };
-  const long ix0 = lo(dsx, rmax * g0), ix1 = hi(dsx, rmax * g0);
-  const long iy0 = lo(dsy, rmax * g1), iy1 = hi(dsy, rmax * g1);
-  const long iz0 = lo(dsz, rmax * g2), iz1 = hi(dsz, rmax * g2);
+  const long ix0 = lo(dsx, rmax / width[0]), ix1 = hi(dsx, rmax / width[0]);
+  const long iy0 = lo(dsy, rmax / width[1]), iy1 = hi(dsy, rmax / width[1]);
+  const long iz0 = lo(dsz, rmax / width[2]), iz1 = hi(dsz, rmax / width[2]);
   for (long ix = ix0; ix <= ix1; ++ix) {
     for (long iy = iy0; iy <= iy1; ++iy) {
       for (long iz = iz0; iz <= iz1; ++iz) {
         const double tx = dsx - static_cast<double>(ix);
         const double ty = dsy - static_cast<double>(iy);
         const double tz = dsz - static_cast<double>(iz);
-        const double cx = lx * tx + xy * ty + xz * tz;
-        const double cy = ly * ty + yz * tz;
-        const double cz = lz * tz;
-        const double c2 = cx * cx + cy * cy + cz * cz;
+        const auto [cx, cy, cz] = seams::vec3::fromFractions(*this, tx, ty, tz);
+        const double c2 = seams::vec3::squared(cx, cy, cz);
         if (c2 < r2) {
           r2 = c2;
           rx = cx;
@@ -366,16 +429,18 @@ bool TrajectoryUnwrapper::pushFrame(const double *xyz, std::size_t nParticles,
   if (framesSeen_ == 0) {
     std::copy_n(xyz, 3 * nParticles_, currentUnwrapped_.data());
   } else {
+    nextUnwrapped_.resize(3 * nParticles_);
     for (std::size_t i = 0; i < nParticles_; ++i) {
       const std::size_t base = 3 * i;
       const double dx = xyz[base] - currentUnwrapped_[base];
       const double dy = xyz[base + 1] - currentUnwrapped_[base + 1];
       const double dz = xyz[base + 2] - currentUnwrapped_[base + 2];
-      const auto step = cell.micDelta(dx, dy, dz);
-      currentUnwrapped_[base] += step[0];
-      currentUnwrapped_[base + 1] += step[1];
-      currentUnwrapped_[base + 2] += step[2];
+      const auto step = imageOf(cell, dx, dy, dz);
+      nextUnwrapped_[base] = currentUnwrapped_[base] + step[0];
+      nextUnwrapped_[base + 1] = currentUnwrapped_[base + 1] + step[1];
+      nextUnwrapped_[base + 2] = currentUnwrapped_[base + 2] + step[2];
     }
+    currentUnwrapped_.swap(nextUnwrapped_);
   }
   if (unwrappedOut != nullptr) {
     std::copy_n(currentUnwrapped_.data(), 3 * nParticles_, unwrappedOut);
@@ -450,12 +515,10 @@ bool moleculeCentres(const double *xyz, std::size_t nAtoms, const BoxCell &cell,
       const double rx0 = xyz[3 * a0];
       const double ry0 = xyz[3 * a0 + 1];
       const double rz0 = xyz[3 * a0 + 2];
-      const auto dr = cell.micDelta(xyz[3 * i] - rx0, xyz[3 * i + 1] - ry0,
-                                    xyz[3 * i + 2] - rz0);
+      const auto dr = imageOf(cell, xyz[3 * i] - rx0, xyz[3 * i + 1] - ry0, xyz[3 * i + 2] - rz0);
       weightSums[m] += w;
-      centresOut[3 * m] += w * (rx0 + dr[0]);
-      centresOut[3 * m + 1] += w * (ry0 + dr[1]);
-      centresOut[3 * m + 2] += w * (rz0 + dr[2]);
+      const double at[3] = {rx0 + dr[0], ry0 + dr[1], rz0 + dr[2]};
+      rgsafemath::geometry::move_along3(&centresOut[3 * m], w, at, &centresOut[3 * m]);
     }
   }
 
@@ -557,53 +620,72 @@ bool waterOrientationVectors(
   const auto n = static_cast<std::size_t>(cloud.nop);
   std::vector<std::size_t> oxygens;
   std::vector<std::size_t> hydrogens;
-  std::unordered_map<int, std::vector<std::size_t>> hByMol;
-  std::unordered_map<int, std::size_t> oCountByMol;
+  struct Molecule {
+    int oxygens = 0;
+    int hydrogens = 0;
+    std::array<std::size_t, 2> h{};
+    [[nodiscard]] bool water() const { return oxygens == 1 && hydrogens == 2; }
+  };
+  std::vector<Molecule> molecules;
+  std::vector<int> rowOf;
+  oxygens.reserve(n);
+  hydrogens.reserve(n);
+  rowOf.reserve(n);
+  MoleculeRows rows(n, [&](std::size_t i) { return cloud.pts[i].molID; });
 
   for (std::size_t i = 0; i < n; ++i) {
     const auto &pt = cloud.pts[i];
     if (!std::isfinite(pt.x) || !std::isfinite(pt.y) || !std::isfinite(pt.z)) {
       return false;
     }
+    if (pt.type != oxygenType && pt.type != hydrogenType) {
+      continue;
+    }
+    const int row = rows(pt.molID);
+    if (static_cast<std::size_t>(row) == molecules.size()) {
+      molecules.emplace_back();
+    }
+    Molecule &molecule = molecules[static_cast<std::size_t>(row)];
     if (pt.type == oxygenType) {
       oxygens.push_back(i);
-      oCountByMol[pt.molID] += 1;
-    } else if (pt.type == hydrogenType) {
+      rowOf.push_back(row);
+      ++molecule.oxygens;
+    } else {
       hydrogens.push_back(i);
-      hByMol[pt.molID].push_back(i);
+      if (molecule.hydrogens < 2) {
+        molecule.h[static_cast<std::size_t>(molecule.hydrogens)] = i;
+      }
+      ++molecule.hydrogens;
     }
   }
   if (oxygens.empty()) {
     return true;
   }
-
-  bool hasMolGrouping = false;
-  for (std::size_t oi : oxygens) {
-    const int mid = cloud.pts[oi].molID;
-    auto hit = hByMol.find(mid);
-    if (oCountByMol[mid] == 1 && hit != hByMol.end() &&
-        hit->second.size() == 2) {
-      hasMolGrouping = true;
-      break;
-    }
+  out.molIds.reserve(oxygens.size());
+  out.oxygenIndices.reserve(oxygens.size());
+  for (auto *column : {&out.ohMidVectors, &out.bisectorUnit, &out.hhVectors, &out.hhUnit}) {
+    column->reserve(3 * oxygens.size());
   }
+
+  const bool hasMolGrouping =
+      std::any_of(molecules.begin(), molecules.end(), [](const Molecule &m) { return m.water(); });
 
   auto appendWater = [&](std::size_t oi, std::size_t h1, std::size_t h2) {
     const auto &po = cloud.pts[oi];
     const auto &p1 = cloud.pts[h1];
     const auto &p2 = cloud.pts[h2];
-    const auto d1 = cell.micDelta(p1.x - po.x, p1.y - po.y, p1.z - po.z);
-    const auto d2 = cell.micDelta(p2.x - po.x, p2.y - po.y, p2.z - po.z);
+    const auto d1 = imageOf(cell, p1.x - po.x, p1.y - po.y, p1.z - po.z);
+    const auto d2 = imageOf(cell, p2.x - po.x, p2.y - po.y, p2.z - po.z);
 
     const double mx = 0.5 * (d1[0] + d2[0]);
     const double my = 0.5 * (d1[1] + d2[1]);
     const double mz = 0.5 * (d1[2] + d2[2]);
-    const double mNorm = std::sqrt(mx * mx + my * my + mz * mz);
+    const double mNorm = seams::vec3::norm({mx, my, mz});
 
     const double hx = d2[0] - d1[0];
     const double hy = d2[1] - d1[1];
     const double hz = d2[2] - d1[2];
-    const double hNorm = std::sqrt(hx * hx + hy * hy + hz * hz);
+    const double hNorm = seams::vec3::norm({hx, hy, hz});
 
     out.molIds.push_back(po.molID);
     out.oxygenIndices.push_back(static_cast<int>(oi));
@@ -624,19 +706,16 @@ bool waterOrientationVectors(
   };
 
   if (hasMolGrouping) {
-    for (std::size_t oi : oxygens) {
-      const int mid = cloud.pts[oi].molID;
-      auto hit = hByMol.find(mid);
-      if (oCountByMol[mid] != 1 || hit == hByMol.end() ||
-          hit->second.size() != 2) {
+    for (std::size_t k = 0; k < oxygens.size(); ++k) {
+      const Molecule &molecule = molecules[static_cast<std::size_t>(rowOf[k])];
+      if (!molecule.water()) {
         continue;
       }
-      std::size_t h1 = hit->second[0];
-      std::size_t h2 = hit->second[1];
+      auto [h1, h2] = molecule.h;
       if (cloud.pts[h1].atomID > cloud.pts[h2].atomID) {
         std::swap(h1, h2);
       }
-      appendWater(oi, h1, h2);
+      appendWater(oxygens[k], h1, h2);
     }
     return true;
   }
@@ -654,8 +733,8 @@ bool waterOrientationVectors(
         continue;
       }
       const auto &ph = cloud.pts[hydrogens[k]];
-      const auto dr = cell.micDelta(ph.x - po.x, ph.y - po.y, ph.z - po.z);
-      const double r2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
+      const auto dr = imageOf(cell, ph.x - po.x, ph.y - po.y, ph.z - po.z);
+      const double r2 = seams::vec3::squared(dr);
       if (r2 < best1) {
         best2 = best1;
         idx2 = idx1;
@@ -694,18 +773,28 @@ bool moleculeDipoleVectors(const double *xyz, std::size_t nAtoms,
     return false;
   }
 
-  std::unordered_map<int, std::size_t> molToIdx;
-  std::vector<std::vector<std::size_t>> molAtoms;
+  // The atoms of each molecule, one after the other.
+  MoleculeRows rows(nAtoms, [&](std::size_t i) { return molIds[i]; });
+  std::vector<int> rowOf(nAtoms);
+  std::vector<std::size_t> start;
   for (std::size_t i = 0; i < nAtoms; ++i) {
-    const int mid = molIds[i];
-    auto [it, inserted] = molToIdx.emplace(mid, out.molIds.size());
-    if (inserted) {
-      out.molIds.push_back(mid);
-      molAtoms.push_back({i});
-    } else {
-      molAtoms[it->second].push_back(i);
+    const int row = i > 0 && molIds[i] == molIds[i - 1] ? rowOf[i - 1] : rows(molIds[i]);
+    rowOf[i] = row;
+    if (static_cast<std::size_t>(row) == out.molIds.size()) {
+      out.molIds.push_back(molIds[i]);
+      start.push_back(0);
+    }
+    ++start[static_cast<std::size_t>(row)];
+  }
+  std::exclusive_scan(start.begin(), start.end(), start.begin(), std::size_t{0});
+  std::vector<std::size_t> grouped(nAtoms);
+  {
+    std::vector<std::size_t> next = start;
+    for (std::size_t i = 0; i < nAtoms; ++i) {
+      grouped[next[static_cast<std::size_t>(rowOf[i])]++] = i;
     }
   }
+  start.push_back(nAtoms);
 
   const std::size_t nMols = out.molIds.size();
   out.dipoles.resize(3 * nMols, 0.0);
@@ -714,8 +803,8 @@ bool moleculeDipoleVectors(const double *xyz, std::size_t nAtoms,
 
   std::vector<std::array<double, 3>> relCoords;
   for (std::size_t m = 0; m < nMols; ++m) {
-    const auto &atoms = molAtoms[m];
-    const std::size_t k = atoms.size();
+    const std::size_t *atoms = grouped.data() + start[m];
+    const std::size_t k = start[m + 1] - start[m];
     const std::size_t a0 = atoms[0];
     const double x0 = xyz[3 * a0];
     const double y0 = xyz[3 * a0 + 1];
@@ -728,16 +817,13 @@ bool moleculeDipoleVectors(const double *xyz, std::size_t nAtoms,
     double cz = 0.0;
     for (std::size_t j = 1; j < k; ++j) {
       const std::size_t aj = atoms[j];
-      relCoords[j] = cell.micDelta(xyz[3 * aj] - x0, xyz[3 * aj + 1] - y0,
-                                   xyz[3 * aj + 2] - z0);
+      relCoords[j] = imageOf(cell, xyz[3 * aj] - x0, xyz[3 * aj + 1] - y0, xyz[3 * aj + 2] - z0);
       cx += relCoords[j][0];
       cy += relCoords[j][1];
       cz += relCoords[j][2];
     }
 
-    double dx = 0.0;
-    double dy = 0.0;
-    double dz = 0.0;
+    double dipole[3] = {0.0, 0.0, 0.0};
     if (charges != nullptr) {
       const double invK = 1.0 / static_cast<double>(k);
       cx *= invK;
@@ -745,26 +831,23 @@ bool moleculeDipoleVectors(const double *xyz, std::size_t nAtoms,
       cz *= invK;
       for (std::size_t j = 0; j < k; ++j) {
         const double q = charges[atoms[j]];
-        dx += q * (relCoords[j][0] - cx);
-        dy += q * (relCoords[j][1] - cy);
-        dz += q * (relCoords[j][2] - cz);
+        const double arm[3] = {relCoords[j][0] - cx, relCoords[j][1] - cy, relCoords[j][2] - cz};
+        rgsafemath::geometry::move_along3(dipole, q, arm, dipole);
       }
     } else if (k > 1) {
       const double invOther = 1.0 / static_cast<double>(k - 1);
-      dx = cx * invOther;
-      dy = cy * invOther;
-      dz = cz * invOther;
+      dipole[0] = cx * invOther;
+      dipole[1] = cy * invOther;
+      dipole[2] = cz * invOther;
     }
 
-    const double norm = std::sqrt(dx * dx + dy * dy + dz * dz);
-    out.dipoles[3 * m] = dx;
-    out.dipoles[3 * m + 1] = dy;
-    out.dipoles[3 * m + 2] = dz;
+    const double norm = seams::vec3::norm(dipole);
+    std::copy_n(dipole, 3, &out.dipoles[3 * m]);
     out.magnitudes[m] = norm;
     if (norm > 1e-15) {
-      out.unitVectors[3 * m] = dx / norm;
-      out.unitVectors[3 * m + 1] = dy / norm;
-      out.unitVectors[3 * m + 2] = dz / norm;
+      for (std::size_t c = 0; c < 3; ++c) {
+        out.unitVectors[3 * m + c] = dipole[c] / norm;
+      }
     }
   }
   return true;
@@ -805,8 +888,7 @@ bool axisOrderParameters(const double *vectors, std::size_t nVectors,
   if (axis == nullptr || !finiteArray(axis, 3)) {
     return false;
   }
-  const double aNorm =
-      std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+  const double aNorm = seams::vec3::norm(axis);
   if (!(aNorm > 0.0) || !std::isfinite(aNorm)) {
     return false;
   }
@@ -832,12 +914,11 @@ bool axisOrderParameters(const double *vectors, std::size_t nVectors,
     const double vx = vectors[3 * i];
     const double vy = vectors[3 * i + 1];
     const double vz = vectors[3 * i + 2];
-    const double vNorm = std::sqrt(vx * vx + vy * vy + vz * vz);
+    const double vNorm = seams::vec3::norm(vectors + 3 * i);
     if (!(vNorm > 1e-15)) {
       continue;
     }
-    const double c =
-        std::clamp((vx * ex + vy * ey + vz * ez) / vNorm, -1.0, 1.0);
+    const double c = std::clamp(seams::vec3::dot({vx, vy, vz}, {ex, ey, ez}) / vNorm, -1.0, 1.0);
     const double p2Val = 0.5 * (3.0 * c * c - 1.0);
     out.cosTheta[i] = c;
     out.p2[i] = p2Val;
@@ -899,8 +980,8 @@ bool fitDiffusionCurve(const std::vector<double> &lagTime,
     yLat.push_back(msdLateral[i]);
     ones.push_back(1.0);
     if (t > 0.0 && msdTotal[i] > 1e-20) {
-      logT.push_back(std::log(t));
-      logMsd.push_back(std::log(msdTotal[i]));
+      logT.push_back(t);
+      logMsd.push_back(msdTotal[i]);
       logW.push_back(1.0);
     }
   }
@@ -920,6 +1001,8 @@ bool fitDiffusionCurve(const std::vector<double> &lagTime,
   out.r2Total = regTot.r2;
 
   if (logT.size() >= 2) {
+    logs(logT);
+    logs(logMsd);
     const auto regAlpha = fitWeightedLine(logT, logMsd, logW);
     if (regAlpha.ok) {
       out.alpha = regAlpha.slope;
@@ -992,16 +1075,17 @@ bool fitCorrelationDecay(const std::vector<double> &lagTime,
       continue;
     }
     tx.push_back(t);
-    logC.push_back(std::log(c));
+    logC.push_back(c);
     weights.push_back(c * c);
   }
 
   const double nan = std::numeric_limits<double>::quiet_NaN();
   if (tx.size() >= 2) {
+    logs(logC);
     const auto reg = fitWeightedLine(tx, logC, weights);
     if (reg.ok && reg.slope < -1e-15) {
       out.tauExp = -1.0 / reg.slope;
-      out.amplitude = std::exp(reg.intercept);
+      out.amplitude = rgsafemath::exp_certified(reg.intercept);
       out.r2 = reg.r2;
     } else {
       out.tauExp = nan;
@@ -1021,14 +1105,14 @@ MsdAccumulator::MsdAccumulator(std::size_t nParticles, std::size_t maxLag,
                                const double axis[3])
     : nParticles_(nParticles), maxLag_(maxLag), originStride_(originStride),
       dt_(dt) {
+  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   if (nParticles == 0 || nParticles > kMaxTriples || maxLag > kMaxLag ||
       originStride == 0 || !(dt > 0.0) || !std::isfinite(dt) ||
       axis == nullptr || !finiteArray(axis, 3)) {
     return;
   }
   unwrapper_.reset(nParticles);
-  const double aNorm =
-      std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+  const double aNorm = seams::vec3::norm(axis);
   if (!(aNorm > 0.0) || !std::isfinite(aNorm)) {
     return;
   }
@@ -1100,26 +1184,28 @@ bool MsdAccumulator::push(const double *xyz, std::size_t nParticles,
     if (maxLag_ > 0 && lag > maxLag_) {
       continue;
     }
+    // The axis is a unit vector, so the lateral sum is the total less the
+    // axial one.
     double tot = 0.0;
     double ax = 0.0;
-    double lat = 0.0;
     const double *orig = origin.coords.data();
-    for (std::size_t i = 0; i < nParticles_; ++i) {
-      const std::size_t base = 3 * i;
-      const double dx = coords[base] - orig[base];
-      const double dy = coords[base + 1] - orig[base + 1];
-      const double dz = coords[base + 2] - orig[base + 2];
-      const double r2 = dx * dx + dy * dy + dz * dz;
-      const double proj = dx * ex + dy * ey + dz * ez;
-      const double ax2 = proj * proj;
-      const double lat2 = std::max(0.0, r2 - ax2);
-      tot += r2;
-      ax += ax2;
-      lat += lat2;
+    const double axis[3] = {ex, ey, ez};
+    for (std::size_t first = 0; first < nParticles_; first += kBlock) {
+      const std::size_t n = std::min(kBlock, nParticles_ - first);
+      double step[3 * kBlock];
+      double proj[kBlock];
+      for (std::size_t k = 0; k < 3 * n; ++k) {
+        step[k] = coords[3 * first + k] - orig[3 * first + k];
+      }
+      for (std::size_t i = 0; i < n; ++i) {
+        proj[i] = rgsafemath::geometry::dot3(step + 3 * i, axis);
+      }
+      tot += rgsafemath::dot_plain_simd(step, step, 3 * n);
+      ax += rgsafemath::dot_plain_simd(proj, proj, n);
     }
     sumTotal_[lag] += tot;
     sumAxial_[lag] += ax;
-    sumLateral_[lag] += lat;
+    sumLateral_[lag] += std::max(0.0, tot - ax);
     originCounts_[lag] += 1;
   }
 
@@ -1323,6 +1409,7 @@ ReorientationAccumulator::ReorientationAccumulator(std::size_t nVectors,
                                                    double dt)
     : nVectors_(nVectors), maxLag_(maxLag), originStride_(originStride),
       dt_(dt) {
+  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   if (nVectors == 0 || nVectors > kMaxTriples || maxLag > kMaxLag ||
       originStride == 0 || !(dt > 0.0) || !std::isfinite(dt)) {
     return;
@@ -1355,18 +1442,18 @@ bool ReorientationAccumulator::push(const double *vectors,
     return false;
   }
 
-  std::vector<double> units(3 * nVectors_, 0.0);
+  // The x, y and z of the unit vectors in three rows, with zeros up to a
+  // multiple of eight. A vector that is not valid is zero.
+  const std::size_t row = (nVectors_ + 7) / 8 * 8;
+  std::vector<double> units(3 * row, 0.0);
   std::vector<std::uint8_t> validMask(nVectors_, 0);
   std::size_t nValidNow = 0;
   for (std::size_t i = 0; i < nVectors_; ++i) {
-    const double vx = vectors[3 * i];
-    const double vy = vectors[3 * i + 1];
-    const double vz = vectors[3 * i + 2];
-    const double norm = std::sqrt(vx * vx + vy * vy + vz * vz);
+    const double norm = seams::vec3::norm(vectors + 3 * i);
     if (norm > 1e-15) {
-      units[3 * i] = vx / norm;
-      units[3 * i + 1] = vy / norm;
-      units[3 * i + 2] = vz / norm;
+      units[i] = vectors[3 * i] / norm;
+      units[row + i] = vectors[3 * i + 1] / norm;
+      units[2 * row + i] = vectors[3 * i + 2] / norm;
       validMask[i] = 1;
       ++nValidNow;
     }
@@ -1392,20 +1479,16 @@ bool ReorientationAccumulator::push(const double *vectors,
     }
     double c1Acc = 0.0;
     double c2Acc = 0.0;
-    std::size_t nPairs = 0;
-    for (std::size_t i = 0; i < nVectors_; ++i) {
-      if (origin.mask[i] == 0 || validMask[i] == 0) {
-        continue;
+    // A vector that is not valid is zero, so it adds nothing to either sum.
+    addCosines(origin.unitVectors.data(), units.data(), nVectors_, row, c1Acc, c2Acc);
+    std::size_t nPairs = nVectors_;
+    if (nValidNow < nVectors_ || origin.valid < nVectors_) {
+      nPairs = 0;
+      for (std::size_t i = 0; i < nVectors_; ++i) {
+        nPairs += static_cast<std::size_t>(origin.mask[i] & validMask[i]);
       }
-      const double dot = std::clamp(
-          origin.unitVectors[3 * i] * units[3 * i] +
-              origin.unitVectors[3 * i + 1] * units[3 * i + 1] +
-              origin.unitVectors[3 * i + 2] * units[3 * i + 2],
-          -1.0, 1.0);
-      c1Acc += dot;
-      c2Acc += 0.5 * (3.0 * dot * dot - 1.0);
-      ++nPairs;
     }
+    c2Acc = 1.5 * c2Acc - 0.5 * static_cast<double>(nPairs);
     sumC1_[lag] += c1Acc;
     sumC2_[lag] += c2Acc;
     pairCounts_[lag] += nPairs;
@@ -1421,6 +1504,7 @@ bool ReorientationAccumulator::push(const double *vectors,
     slot.frameIndex = curFrame;
     slot.unitVectors = std::move(units);
     slot.mask = std::move(validMask);
+    slot.valid = nValidNow;
     activeOrigins_.push_back(std::move(slot));
   }
 

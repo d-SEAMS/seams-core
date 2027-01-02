@@ -109,8 +109,9 @@ buildRingSearchIndex(const std::vector<std::vector<int>> &rings, int numAtoms,
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud);
 
 //! Rank of every atom of @a yCloud when the atoms are sorted by position
-//! wrapped into the box, compared by x, then y, then z. Throws
-//! std::invalid_argument when two atoms share a wrapped position
+//! wrapped into the cell, a tilted one along its own edges, compared by x,
+//! then y, then z. Throws std::invalid_argument when two atoms share a
+//! wrapped position
 [[nodiscard]] std::vector<int>
 positionRank(const molSys::PointCloud<molSys::Point<double>, double> &yCloud);
 
@@ -210,6 +211,9 @@ struct EquatorChoice {
   }
 };
 
+//! Drops what every choice holds past its sixth ring, those of other threads
+//! included. A caller that puts more than six rings into a choice calls it
+//! once no choice is in use any more. The choices of findDDC have six.
 void releaseEquatorOverflow();
 
 //! Lexicographically least maximum independent set of @a adj.
@@ -282,11 +286,13 @@ bool conditionOneDDC(const std::vector<std::vector<int>> &rings,
 //! Equatorial test of a DDC. Holds when every atom of ring iring lies in at
 //! least three other rings and, for some starting atom and direction of
 //! iring, six distinct rings P_k through its consecutive triplets satisfy
-//! the even/odd common-atom and alternate-pair conditions. When
-//! @a peripheralUnion is given it receives every ring that serves as a P_k
-//! in some valid assignment, sorted. When @a chosen and @a rank are given,
-//! @a chosen receives the six rings of the valid assignment whose ranks,
-//! sorted, are lexicographically least, in ascending rank.
+//! the even/odd common-atom and alternate-pair conditions. Each P_k is a
+//! hexagon that shares no fourth atom with iring, and the seven rings span
+//! 14 molecules. When @a peripheralUnion is given it receives every ring
+//! that serves as a P_k in some valid assignment, sorted. When @a chosen and
+//! @a rank are given, @a chosen receives the six rings of the valid
+//! assignment whose ranks, sorted, are lexicographically least, in ascending
+//! rank.
 bool equatorialConditions(const std::vector<std::vector<int>> &rings,
                           int iring, const RingSearchIndex &index,
                           std::vector<int> *peripheralUnion,
@@ -351,12 +357,12 @@ bool notNeighboursOfRing(const std::vector<std::vector<int>> &nList,
                          const std::vector<int> &ring);
 
 //! Finds the prismatic rings from basal rings iring and jring
-[[nodiscard]] int findPrismatic(const std::vector<std::vector<int>> &rings, std::vector<int> &listHC,
+int findPrismatic(const std::vector<std::vector<int>> &rings, std::vector<int> &listHC,
                   std::vector<strucType> &ringType, int iring, int jring,
                   std::vector<int> &prismaticRings);
 
 //! As findPrismatic, drawing candidate rings from the inverted index
-[[nodiscard]] int findPrismatic(const std::vector<std::vector<int>> &rings,
+int findPrismatic(const std::vector<std::vector<int>> &rings,
                                 std::vector<int> &listHC,
                                 std::vector<strucType> &ringType, int iring,
                                 int jring, std::vector<int> &prismaticRings,
@@ -364,12 +370,12 @@ bool notNeighboursOfRing(const std::vector<std::vector<int>> &nList,
 
 //! Assigns a type of enum class iceType, to every atom, using information from
 //! ringType, which has the information of every ring
-[[nodiscard]] int getAtomTypesTopoBulk(const std::vector<std::vector<int>> &rings,
+int getAtomTypesTopoBulk(const std::vector<std::vector<int>> &rings,
                          const std::vector<ring::strucType> &ringType,
                          std::vector<cage::iceType> &atomTypes);
 
 //! Determines the number of HCs, DDCs, Mixed rings, prismatic and basal rings
-[[nodiscard]] int getStrucNumbers(const std::vector<ring::strucType> &ringType,
+int getStrucNumbers(const std::vector<ring::strucType> &ringType,
                     const std::vector<cage::Cage> &cageList, int &numHC, int &numDDC,
                     int &mixedRings, int &prismaticRings, int &basalRings);
 
@@ -410,7 +416,7 @@ struct PackParts {
 namespace prism3 {
 
 //! Find out which rings are prisms.
-[[nodiscard]] int findBulkPrisms(const std::vector<std::vector<int>> &rings,
+int findBulkPrisms(const std::vector<std::vector<int>> &rings,
                    std::vector<ring::strucType> &ringType,
                    const std::vector<std::vector<int>> &nList,
                    molSys::PointCloud<molSys::Point<double>, double> &yCloud,

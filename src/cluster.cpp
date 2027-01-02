@@ -13,8 +13,10 @@
 //-----------------------------------------------------------------------------------
 
 #include <cluster.hpp>
+#include <cluster_rows.hpp>
 #include <algorithm>
 #include <iostream>
+#include <periodic_rows.hpp>
 #include <seams_output.hpp>
 
 namespace {
@@ -120,7 +122,75 @@ int subsetCount(const Cloud &cloud, const std::vector<bool> &mask) {
   return n;
 }
 
+// Both full and half cutoff rows contain every edge on its lower index.
+// Only analyses that need the labels request a membership pass.
+template <class Flag>
+int findLargest(const std::vector<int> &offsets, const std::vector<int> &cols,
+                const std::vector<Flag> &mask, std::vector<int> *members) {
+  const int n = static_cast<int>(mask.size());
+  clump::Components groups(mask.size());
+  int bestRoot = -1;
+  int bestSize = 0;
+  for (int i = 0; i < n; ++i) {
+    const auto row = static_cast<std::size_t>(i);
+    if (!mask[row]) {
+      continue;
+    }
+    int a = groups.root(i);
+    for (int k = offsets[row]; k < offsets[row + 1]; ++k) {
+      const int j = cols[static_cast<std::size_t>(k)];
+      if (j <= i || j >= n || !mask[static_cast<std::size_t>(j)]) {
+        continue;
+      }
+      a = groups.join(a, j);
+    }
+    const int size = groups.sizeIfRoot(a);
+    if (size > bestSize || (size == bestSize && a < bestRoot)) {
+      bestRoot = a;
+      bestSize = size;
+    }
+  }
+  if (members) {
+    members->reserve(static_cast<std::size_t>(bestSize));
+    for (int i = 0; i < n && static_cast<int>(members->size()) < bestSize; ++i) {
+      if (mask[static_cast<std::size_t>(i)] && groups.root(i) == bestRoot) {
+        members->push_back(i);
+      }
+    }
+  }
+  return bestSize;
+}
+
 } // namespace
+
+std::vector<int> clump::largestComponent(const std::vector<int> &offsets,
+                                         const std::vector<int> &cols,
+                                         const std::vector<char> &mask) {
+  std::vector<int> members;
+  findLargest(offsets, cols, mask, &members);
+  return members;
+}
+
+clump::Domain clump::cutoffDomain(const Cloud &cloud, double cutoff,
+                                  const std::vector<int> &selection) {
+  Domain out;
+  std::vector<int> mask(static_cast<std::size_t>(cloud.nop), 0);
+  for (const int i : selection) {
+    if (i >= 0 && i < cloud.nop) {
+      const auto index = static_cast<std::size_t>(i);
+      if (cloud.pts[index].inSlice && !mask[index]) {
+        mask[index] = 1;
+        ++out.subset;
+      }
+    }
+  }
+  const auto pairs = nneigh::selectedHalfPairs(cloud, cutoff, mask);
+  if (out.subset > 0) {
+    out.largest = pairs.cols.empty() ? 1 : findLargest(pairs.offsets, pairs.cols, mask, nullptr);
+    out.percolation = static_cast<double>(out.largest) / out.subset;
+  }
+  return out;
+}
 
 /**
  * @details Finds the number of particles in the largest ice cluster, for a
@@ -168,8 +238,7 @@ int clump::largestIceCluster(
   if (nClusters.empty()) {
     iceCloud.currentFrame = yCloud.currentFrame;
     iceCloud.nop = 0;
-    iceCloud.box = yCloud.box;
-    iceCloud.boxLow = yCloud.boxLow;
+    molSys::copyCell(yCloud, iceCloud);
     sout::writeClusterStats(path, yCloud.currentFrame, 0, 0, 0, 0.0,
                             firstFrame);
     return 0;
@@ -206,8 +275,7 @@ int clump::largestIceCluster(
 
   iceCloud.currentFrame = yCloud.currentFrame;
   iceCloud.nop = static_cast<int>(iceCloud.pts.size());
-  iceCloud.box = yCloud.box;
-  iceCloud.boxLow = yCloud.boxLow;
+  molSys::copyCell(yCloud, iceCloud);
 
   // Update idIndexMap
   for (int iatom = 0; iatom < iceCloud.nop; iatom++) {
@@ -445,7 +513,7 @@ int clump::recenterClusterCloud(
 
   double H[3][3];
   double origin[3];
-  nneigh::dumpBoundsToH(iceCloud.box, iceCloud.boxLow, H, origin);
+  nneigh::dumpBoundsToH(iceCloud, H, origin);
   const double xBoxCenter = origin[0] + 0.5 * (H[0][0] + H[1][0] + H[2][0]);
   const double yBoxCenter = origin[1] + 0.5 * (H[0][1] + H[1][1] + H[2][1]);
   const double zBoxCenter = origin[2] + 0.5 * (H[0][2] + H[1][2] + H[2][2]);

@@ -24,7 +24,7 @@ pixi run test
 * The version environment
 
 Meson rewrites the source version and cogapp regenerates the copies. These
-tools have their own pixi environment, because the cogapp wheel installs a
+tools have their own pixi environment; the cogapp wheel installs a
 ~cog~ script that would shadow cocogitto.
 
 | Task | Environment | What it does |

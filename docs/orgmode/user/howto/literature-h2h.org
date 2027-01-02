@@ -70,7 +70,7 @@ With no =--lib=, the library is
 128, 4096, and 110592. =--once CODE OP= times one operation on one
 phase. It reads =H2H_PYTHON= and =SEAMS_CORE_LIB=.
 
-The neighbour and ring medians below are the stored rows
+The table lists the stored neighbour and ring medians
 at 4096 and 110592 molecules. =n= is 8. d-SEAMS on these rows is
 2.14.0. On ideal ice the script requires four neighbours per molecule
 before it times the frame.

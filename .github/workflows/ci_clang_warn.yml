@@ -3,7 +3,6 @@ on:
   push:
     branches: [main, develop, modernize, 'release/**']
   pull_request:
-    branches: [main, develop, 'release/**']
 
 permissions:
   contents: read

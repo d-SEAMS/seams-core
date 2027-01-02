@@ -8,7 +8,47 @@
 #include <limits>
 #include <memory>
 
+#include <rgsafemath_geometry.hpp>
+
 namespace seams::harmonics {
+
+// Smallest frame whose l = 3 bonds go to the thread team. One thread needs
+// about as long for it as for 16384 atoms in FP64 with the left sum, so the
+// team saves the same time in every arithmetic and a wait for a busy core
+// weighs the same. Per atom dot2 and repro take twice as long as FP64,
+// ozaki-ii six times and ozaki-i eleven times. Another sum than left takes
+// about 1.6 times as long in FP64.
+inline int bondTeamAtoms(product::Mode mode, product::Reduction sum) {
+  switch (mode) {
+  case product::Mode::OzakiI:
+    return 1024;
+  case product::Mode::OzakiII:
+    return 2048;
+  case product::Mode::Dot2:
+  case product::Mode::Repro:
+    return 8192;
+  case product::Mode::Fp64:
+    break;
+  }
+  return sum == product::Reduction::Left ? 16384 : 8192;
+}
+
+// The atoms at the far ends of the bonds of a frame, slots for each atom, and
+// how many of them are bonds.
+struct ShellEnds {
+  const int *atom;
+  const int *kept;
+  int slots;
+};
+
+// Where the correlations of a block of atoms go, with the class of each bond as
+// the number of its molSys::bond_type: bond s of atom i at s * stride + i - begin,
+// with room for whole packs. Null columns keep neither.
+struct SavedColumns {
+  double *value = nullptr;
+  double *kind = nullptr;
+  int stride = 0;
+};
 
 // Capture the arithmetic once per parallel pass. Harmonics are interleaved
 // real and imaginary components, with one row per bond or per atom.
@@ -28,7 +68,7 @@ struct Arithmetic {
     if (!plain()) return power(row, width);
     double total = 0.0;
     for (int c = 0; c < width; c += 2) {
-      total += row[c] * row[c] + row[c + 1] * row[c + 1];
+      total += rgsafemath::geometry::squared2(row[c], row[c + 1]);
     }
     return total;
   }

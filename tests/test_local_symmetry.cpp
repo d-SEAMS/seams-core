@@ -1,7 +1,13 @@
+#include "fresh_temp.hpp"
+#include "ice_ic.hpp"
+#include "ice_ih.hpp"
+#include "rewritten_cell.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <diamond_cna.hpp>
+#include <generic.hpp>
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
@@ -9,17 +15,17 @@
 
 #include <Eigen/Geometry>
 
+#include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
+#include <numeric>
 #include <random>
-#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
-#include <system_error>
-#include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -84,30 +90,6 @@ std::vector<int> chillLabels(const Eigen::MatrixXd &m) {
   return labels;
 }
 
-// One file per call. Parallel meson test must not share a name, and the
-// file is removed when the owner goes out of scope, including on failure.
-struct ScratchFile {
-  std::filesystem::path path;
-
-  explicit ScratchFile(const char *tag) {
-    static std::atomic<unsigned> seq{0};
-    const unsigned id = seq.fetch_add(1, std::memory_order_relaxed);
-    path = std::filesystem::temp_directory_path() /
-           ("csm-" + std::to_string(getpid()) + "-" + std::to_string(id) +
-            "-" + tag);
-  }
-
-  ScratchFile(const ScratchFile &) = delete;
-  ScratchFile &operator=(const ScratchFile &) = delete;
-
-  ~ScratchFile() {
-    std::error_code ec;
-    std::filesystem::remove(path, ec);
-  }
-
-  std::string str() const { return path.string(); }
-};
-
 } // namespace
 
 TEST_CASE("ice shells and cages have the coordination the templates claim",
@@ -152,6 +134,128 @@ TEST_CASE("perturbed ice shells and cages match their own template", "[symmetry]
     REQUIRE(hit.rmsd < 0.08);
     REQUIRE(reconstructed(ref, env, hit) < 0.08);
     REQUIRE(hit.permutation.size() == static_cast<size_t>(ref.rows()));
+  }
+}
+
+TEST_CASE("Cage overlays preserve a bijection for shuffled sites and either parity",
+          "[symmetry]") {
+  std::mt19937 random(908);
+  for (auto kind : {symm::Kind::cage512, symm::Kind::cage51262, symm::Kind::cage51264}) {
+    const auto ref = symm::points(kind);
+    const auto n = static_cast<int>(ref.rows());
+    std::vector<int> order(static_cast<std::size_t>(n));
+    std::iota(order.begin(), order.end(), 0);
+    for (int trial = 0; trial < 24; ++trial) {
+      CAPTURE(symm::name(kind), trial);
+      auto env = rotatePermute(ref, trial * 17.5, false);
+      if (trial % 2) {
+        env.col(2) *= -1.0;
+      }
+      std::shuffle(order.begin(), order.end(), random);
+      Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor> points(n, 3);
+      for (int i = 0; i < n; ++i) {
+        points.row(i) = env.row(order[static_cast<std::size_t>(i)]);
+      }
+      const auto hit = symm::matchKernel(points);
+      REQUIRE(hit.status == 0);
+      REQUIRE(hit.kind == kind);
+      REQUIRE(hit.rmsd < 0.04);
+      REQUIRE_THAT(reconstructed(ref, points, hit), Catch::Matchers::WithinAbs(hit.rmsd, 1e-13));
+      REQUIRE(std::is_permutation(order.begin(), order.end(), hit.permutation.begin(),
+                                  hit.permutation.end()));
+
+      int label = -1;
+      double rmsd = -1.0;
+      std::vector<int> permutation(order.size(), -1);
+      REQUIRE(seams_symmetry_match(points.data(), n, &label, &rmsd, nullptr, nullptr, nullptr,
+                                   permutation.data()) == 0);
+      REQUIRE(label == static_cast<int>(kind));
+      REQUIRE(rmsd < 0.04);
+      REQUIRE(std::is_permutation(order.begin(), order.end(), permutation.begin()));
+    }
+  }
+}
+
+TEST_CASE("All tetrahedron orderings recover each ice shell", "[symmetry]") {
+  for (auto kind : {symm::Kind::iceIc, symm::Kind::iceIh, symm::Kind::iceIsd}) {
+    const auto ref = symm::points(kind);
+    for (double parity : {1.0, -1.0}) {
+      std::array<int, 4> order{1, 2, 3, 4};
+      do {
+        CAPTURE(symm::name(kind), parity, order);
+        Eigen::MatrixXd env = ref;
+        for (int i = 0; i < 4; ++i) {
+          env.row(i + 1) = ref.row(order[static_cast<std::size_t>(i)]);
+        }
+        env.col(1) *= parity;
+        const auto hit = symm::matchKernel(env);
+        REQUIRE(hit.status == 0);
+        REQUIRE(hit.kind == kind);
+        REQUIRE(hit.rmsd < 1e-14);
+        REQUIRE(hit.hausdorff < 2e-14);
+        REQUIRE(reconstructed(ref, env, hit) < 1e-14);
+      } while (std::next_permutation(order.begin(), order.end()));
+    }
+  }
+}
+
+TEST_CASE("An exact change of origin preserves the shell and its residuals", "[symmetry]") {
+  for (auto kind : {symm::Kind::iceIh, symm::Kind::iceIc, symm::Kind::cage512,
+                    symm::Kind::ring5, symm::Kind::ring6}) {
+    CAPTURE(symm::name(kind));
+    const Eigen::MatrixXd ref = symm::points(kind);
+    Eigen::MatrixXd local = rotatePermute(ref, 26.0, true);
+    local = (local.array() * 256.0).round() / 256.0;
+    local.col(2) *= -1;
+    const Eigen::MatrixXd far =
+        local.rowwise() + Eigen::RowVector3d(0x1p42, -0x1p41, 0x1p40);
+    const auto near = symm::matchKernel(local);
+    REQUIRE(near.status == 0);
+    REQUIRE(near.kind == kind);
+    REQUIRE_THAT(reconstructed(ref, local, near), Catch::Matchers::WithinAbs(near.rmsd, 1e-13));
+    using Rows = Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>;
+    const Rows packed(far);
+    int label = -1;
+    double rmsd = -1, haus = -1;
+    REQUIRE(seams_symmetry_match(packed.data(), static_cast<int>(far.rows()), &label, &rmsd,
+                                 &haus, nullptr, nullptr, nullptr) == 0);
+    REQUIRE(label == static_cast<int>(kind));
+    REQUIRE_THAT(rmsd, Catch::Matchers::WithinAbs(near.rmsd, 1e-13));
+    REQUIRE_THAT(haus, Catch::Matchers::WithinAbs(near.hausdorff, 1e-13));
+  }
+}
+
+TEST_CASE("Assignment returns a proper rotation and one copy of every point", "[symmetry]") {
+  const Eigen::MatrixXd ref = symm::points(symm::Kind::iceIc);
+  Eigen::MatrixXd local = rotatePermute(ref, 12.0, true);
+  local = (local.array() * 256.0).round() / 256.0;
+  const Eigen::MatrixXd far = local.rowwise() + Eigen::RowVector3d(0x1p42, 0x1p41, -0x1p39);
+  const auto near = symm::best(local, "kabsch");
+  const auto translated = symm::best(far, "kabsch");
+  REQUIRE(near.status == 0);
+  REQUIRE(near.kind == symm::Kind::iceIc);
+  REQUIRE(near.backend == "kabsch");
+  REQUIRE(near.rmsd < 0.05);
+  REQUIRE_THAT(near.rotation.determinant(), Catch::Matchers::WithinAbs(1.0, 3e-15));
+  REQUIRE_THAT(reconstructed(ref, local, near), Catch::Matchers::WithinAbs(near.rmsd, 1e-13));
+  auto indices = near.permutation;
+  REQUIRE(indices.size() == 17);
+  std::sort(indices.begin(), indices.end());
+  for (std::size_t i = 0; i < indices.size(); ++i) {
+    REQUIRE(indices[i] == static_cast<int>(i));
+  }
+  REQUIRE(translated.status == 0);
+  REQUIRE(translated.kind == near.kind);
+  REQUIRE_THAT(translated.rmsd, Catch::Matchers::WithinAbs(near.rmsd, 1e-13));
+  REQUIRE_THAT(translated.hausdorff, Catch::Matchers::WithinAbs(near.hausdorff, 1e-13));
+}
+
+TEST_CASE("The assignment backend rejects nonfinite distances", "[symmetry]") {
+  auto env = symm::points(symm::Kind::ring5);
+  for (const double x : {std::numeric_limits<double>::infinity(),
+                         std::numeric_limits<double>::quiet_NaN(), 0x1p600}) {
+    env(1, 0) = x;
+    REQUIRE(symm::score(env, "kabsch").empty());
   }
 }
 
@@ -552,10 +656,10 @@ void writeXyz(const std::string &path, const Eigen::MatrixXd &xyz) {
 
 double shapeProgram(const std::string &bin, const std::string &studied,
                     const std::string &reference) {
-  const ScratchFile out("shape-out.txt");
-  const std::string cmd = bin + " " + studied + " 0 " + reference + " 1 1 > " + out.str();
+  const auto out = dseams_test::freshFile("shape-out.txt");
+  const std::string cmd = bin + " " + studied + " 0 " + reference + " 1 1 > " + out.string();
   REQUIRE(std::system(cmd.c_str()) == 0);
-  std::ifstream in(out.path);
+  std::ifstream in(out);
   std::string line;
   double value = -1.0;
   while (std::getline(in, line)) {
@@ -602,11 +706,11 @@ TEST_CASE("the in-tree shape measure matches the shape program", "[symmetry]") {
   for (Eigen::Index i = 0; i < moved.rows(); i++) {
     paired.row(i) = moved.row(hit.permutation[static_cast<size_t>(i)]);
   }
-  const ScratchFile refPath("shell-ref.xyz");
-  const ScratchFile movedPath("shell-moved.xyz");
-  writeXyz(refPath.str(), ref);
-  writeXyz(movedPath.str(), paired);
-  const double theirs = shapeProgram(bin, movedPath.str(), refPath.str());
+  const auto refPath = dseams_test::freshFile("shell-ref.xyz").string();
+  const auto movedPath = dseams_test::freshFile("shell-moved.xyz").string();
+  writeXyz(refPath, ref);
+  writeXyz(movedPath, paired);
+  const double theirs = shapeProgram(bin, movedPath, refPath);
   const double ours = symm::shapeMeasure(moved);
   REQUIRE(std::abs(ours - theirs) < 0.05);
 }
@@ -685,6 +789,326 @@ TEST_CASE("shell kernel matches diamondFromCsr on ideal cubic ice", "[symmetry]"
   std::vector<int> shell;
   symm::classifyIceCloud(cloud, shell);
   REQUIRE(shell == diamond);
+}
+
+namespace {
+
+using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
+
+void addOxygen(Cloud &cloud, double x, double y, double z) {
+  auto &p = cloud.pts.emplace_back();
+  p.x = x;
+  p.y = y;
+  p.z = z;
+  p.type = 1;
+  p.atomID = p.molID = ++cloud.nop;
+  cloud.idIndexMap[p.atomID] = cloud.nop - 1;
+}
+
+Cloud hexagonalIce(int nx, int ny, int nz) {
+  const IceIhCell ice = iceIhOrtho(nx, ny, nz);
+  Cloud cloud;
+  cloud.box = {ice.box9[3], ice.box9[4], ice.box9[5]};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  for (std::size_t at = 0; at < ice.xyz.size(); at += 3) {
+    addOxygen(cloud, ice.xyz[at], ice.xyz[at + 1], ice.xyz[at + 2]);
+  }
+  return cloud;
+}
+
+// A frame of tests/data: the count and the edges, then one oxygen in a line.
+Cloud heldOutFrame(const std::string &leaf) {
+  std::ifstream in;
+  for (const std::string &path : {"tests/data/" + leaf, "../tests/data/" + leaf}) {
+    in.open(path);
+    if (in) {
+      break;
+    }
+    in.clear();
+  }
+  int n = 0;
+  Cloud cloud;
+  cloud.box.assign(3, 0.0);
+  cloud.boxLow.assign(3, 0.0);
+  in >> n >> cloud.box[0] >> cloud.box[1] >> cloud.box[2];
+  double x = 0;
+  double y = 0;
+  double z = 0;
+  while (cloud.nop < n && in >> x >> y >> z) {
+    addOxygen(cloud, x, y, z);
+  }
+  REQUIRE(n > 0);
+  REQUIRE(cloud.nop == n);
+  return cloud;
+}
+
+std::vector<int> iceLabels(const Cloud &cloud) {
+  std::vector<int> kind;
+  symm::classifyIceCloud(cloud, kind);
+  return kind;
+}
+
+// Three cubic bilayers with a bond along z, so the cell is four bonds high. Each
+// coordinate is moved by at most @p most.
+Cloud cubicStack(double bond, double most, std::mt19937_64 &rng) {
+  const auto shake = [&] { return most * (std::ldexp(static_cast<double>(rng() >> 11), -52) - 1.0); };
+  const double a = bond * std::sqrt(8.0 / 3.0);
+  const double b = a * std::sqrt(3.0);
+  const double bilayer = 4.0 / 3.0 * bond;
+  Cloud cloud;
+  cloud.box = {4.0 * a, 3.0 * b, 3.0 * bilayer};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  for (int k = 0; k < 3; k++) {
+    for (int i = 0; i < 4; i++) {
+      for (int j = 0; j < 3; j++) {
+        for (const double half : {0.0, 0.5}) {
+          for (int upper = 0; upper < 2; upper++) {
+            const double site = ((k + upper) % 3) / 3.0;
+            const std::array<double, 3> at{(i + half) * a + shake(), (j + half + site) * b + shake(),
+                                           k * bilayer + upper * bond / 3.0 + shake()};
+            addOxygen(cloud, at[0], at[1], at[2]);
+          }
+        }
+      }
+    }
+  }
+  return cloud;
+}
+
+// @p cloud turned so that its axes x, y and z become y, z and x.
+Cloud cycled(Cloud cloud) {
+  cloud.box = {cloud.box[2], cloud.box[0], cloud.box[1]};
+  for (auto &p : cloud.pts) {
+    const double x = p.x;
+    p.x = p.z;
+    p.z = p.y;
+    p.y = x;
+  }
+  return cloud;
+}
+
+// The cells of tests/rewritten_cell.hpp that keep the axes, each with its name.
+std::vector<std::pair<std::string, dseams_test::CellRows>> uprightCells() {
+  std::vector<std::pair<std::string, dseams_test::CellRows>> cells;
+  for (const auto &cell : dseams_test::kShearedCells) {
+    cells.emplace_back(cell.name, cell.rows);
+  }
+  return cells;
+}
+
+// All cells of that header. In the added ones the crystal is turned.
+std::vector<std::pair<std::string, dseams_test::CellRows>> everyCell() {
+  auto cells = uprightCells();
+  for (const auto &cell : dseams_test::kLeaningCells) {
+    cells.emplace_back(cell.name, cell.rows);
+  }
+  return cells;
+}
+
+} // namespace
+
+TEST_CASE("ice keeps its labels in every cell of its lattice", "[symmetry]") {
+  struct Frame {
+    const char *name;
+    Cloud cloud;
+    int hexagonal;
+    int cubic;
+    bool turned;
+  };
+  // A vibrating crystal has atoms near the limits of a label, and a turn can
+  // carry them across. The slab stays in the cells that keep the axes.
+  const Frame frames[] = {
+      {"ice Ih", hexagonalIce(4, 3, 3), 288, 0, true},
+      {"ice Ic", iceIc(216), 0, 216, true},
+      {"a slab at 274 K", heldOutFrame("holdout-mw274-oxygens.txt"), 368, 1, false},
+  };
+  for (const Frame &frame : frames) {
+    INFO(frame.name);
+    const auto expected = iceLabels(frame.cloud);
+    REQUIRE(std::count(expected.begin(), expected.end(), 0) == frame.hexagonal);
+    REQUIRE(std::count(expected.begin(), expected.end(), 1) == frame.cubic);
+    for (const auto &[name, rows] : frame.turned ? everyCell() : uprightCells()) {
+      INFO(name);
+      const auto labels = iceLabels(dseams_test::rewrittenCell(frame.cloud, rows));
+      REQUIRE(std::count(labels.begin(), labels.end(), 0) == frame.hexagonal);
+      REQUIRE(std::count(labels.begin(), labels.end(), 1) == frame.cubic);
+      REQUIRE(labels == expected);
+    }
+  }
+}
+
+TEST_CASE("cubic ice keeps its labels wherever it lies along a short edge", "[symmetry]") {
+  // The edge is 11.0 or 11.2 A. Four search cells along it would be no wider
+  // than a bond, and a bond along that edge could end two cells away.
+  std::mt19937_64 rng(41);
+  for (const double bond : {2.75, 2.8}) {
+    for (const double most : {0.0, 0.08}) {
+      Cloud cloud = cubicStack(bond, most, rng);
+      const std::vector<int> cubic(static_cast<std::size_t>(cloud.nop), 1);
+      for (int turn = 0; turn < 3; turn++) {
+        for (int step = 0; step < 9; step++) {
+          CAPTURE(bond, most, turn, step);
+          REQUIRE(iceLabels(cloud) == cubic);
+          for (auto &p : cloud.pts) {
+            p.x += 0.41;
+            p.y += 0.41;
+            p.z += 0.41;
+          }
+        }
+        cloud = cycled(cloud);
+      }
+    }
+  }
+}
+
+TEST_CASE("the atoms beside a long bond keep their labels wherever the crystal lies", "[symmetry]") {
+  // One bond along z is 3.74 A long in a cell of 10.56 A. The search cells along
+  // z are 3.52 A wide, so the two ends can lie two cells apart.
+  std::mt19937_64 rng(41);
+  Cloud cloud = cubicStack(2.64, 0.0, rng);
+  const double height = cloud.box[2];
+  REQUIRE_THAT(height, Catch::Matchers::WithinAbs(10.56, 1e-9));
+  // The atom that moves and the four that it is bonded to have no label.
+  constexpr int moved = 1;
+  const auto cell = gen::makeFracBox(cloud);
+  std::vector<int> expected(static_cast<std::size_t>(cloud.nop), 1);
+  for (int i = 0; i < cloud.nop; i++) {
+    if (gen::periodicDistSq(cell, cloud, i, moved) < 9.0) {
+      expected[static_cast<std::size_t>(i)] = -1;
+    }
+  }
+  REQUIRE(std::count(expected.begin(), expected.end(), -1) == 5);
+  cloud.pts[static_cast<std::size_t>(moved)].z -= 1.1;
+  for (int step = 0; step * 0.1 < height; step++) {
+    CAPTURE(step);
+    REQUIRE(iceLabels(cloud) == expected);
+    for (auto &p : cloud.pts) {
+      p.z += 0.1;
+    }
+  }
+}
+
+TEST_CASE("ice keeps its labels when only entries above the diagonal lean", "[symmetry]") {
+  // The primitive cell of ice Ih with its second edge along y. Every entry
+  // below the diagonal of the lattice is zero. Three cells along the first edge
+  // shift the crystal by half a cell along y, so the diagonal alone is no
+  // period of it.
+  const double bond = 2.75;
+  const double a = bond * std::sqrt(8.0 / 3.0);
+  const double c = bond * 8.0 / 3.0;
+  Eigen::Matrix3d cell;
+  cell << std::sqrt(0.75) * a, 0.5 * a, 0.0, 0.0, a, 0.0, 0.0, 0.0, c;
+  Eigen::Matrix<double, 4, 3> sites;
+  sites << 1.0 / 3.0, 1.0 / 3.0, 0.0, 2.0 / 3.0, 2.0 / 3.0, 0.5, 1.0 / 3.0, 1.0 / 3.0, 0.375, 2.0 / 3.0, 2.0 / 3.0,
+      0.875;
+  const int times[3] = {3, 4, 3};
+  Eigen::MatrixXd xyz(3 * 4 * 3 * 4, 3);
+  Eigen::Index row = 0;
+  for (int i = 0; i < times[0]; i++) {
+    for (int j = 0; j < times[1]; j++) {
+      for (int k = 0; k < times[2]; k++) {
+        for (Eigen::Index s = 0; s < sites.rows(); s++) {
+          xyz.row(row++) = (sites.row(s) + Eigen::RowVector3d(i, j, k)) * cell;
+        }
+      }
+    }
+  }
+  for (Eigen::Index edge = 0; edge < 3; edge++) {
+    cell.row(edge) *= times[edge];
+  }
+  std::vector<int> kind;
+  symm::classifyIce(xyz, cell, kind);
+  REQUIRE(kind == std::vector<int>(static_cast<std::size_t>(row), 0));
+}
+
+TEST_CASE("a crystal one cell thick keeps its labels when every edge is long", "[symmetry]") {
+  // The crystal repeats after 4.49 A, so the second shell of an atom holds
+  // images of the atom itself.
+  const Cloud thin = hexagonalIce(1, 2, 2);
+  const std::pair<dseams_test::CellRows, double> cells[] = {
+      {{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}, 4.0},
+      {{{{1, 1, 0}, {0, 1, 0}, {0, 0, 1}}}, 14.0},
+      {{{{1, 1, 1}, {0, 1, 0}, {0, 0, 1}}}, 14.0},
+  };
+  for (const auto &[rows, shortest] : cells) {
+    const Cloud cloud = dseams_test::rewrittenCell(thin, rows);
+    const auto cell = gen::makeFracBox(cloud);
+    CAPTURE(cell.lx, cell.xy, cell.xz);
+    REQUIRE(cell.ok);
+    REQUIRE(cell.lx > shortest);
+    REQUIRE(std::hypot(cell.xy, cell.ly) > shortest);
+    REQUIRE(std::hypot(cell.xz, cell.yz, cell.lz) > shortest);
+    REQUIRE(iceLabels(cloud) == std::vector<int>(32, 0));
+  }
+}
+
+TEST_CASE("ice has no labels without a cell", "[symmetry]") {
+  auto cloud = iceIc(64);
+  REQUIRE(iceLabels(cloud) == std::vector<int>(64, 1));
+  cloud.box.clear();
+  cloud.boxLow.clear();
+  REQUIRE(iceLabels(cloud) == std::vector<int>(64, -1));
+
+  Eigen::MatrixXd xyz(cloud.nop, 3);
+  for (int i = 0; i < cloud.nop; i++) {
+    const auto &p = cloud.pts[static_cast<size_t>(i)];
+    xyz.row(i) << p.x, p.y, p.z;
+  }
+  const double endless = std::numeric_limits<double>::infinity();
+  for (const double edge : {0.0, endless}) {
+    CAPTURE(edge);
+    Eigen::Matrix3d cell = Eigen::Matrix3d::Zero();
+    cell.diagonal() << edge, edge, edge;
+    std::vector<int> kind;
+    symm::classifyIce(xyz, cell, kind);
+    REQUIRE(kind == std::vector<int>(64, -1));
+  }
+}
+
+TEST_CASE("the first shell is the same in every cell of a crystal", "[symmetry]") {
+  // Distances from the atom, which is the first row, to its sixteen neighbours.
+  const auto reach = [](const Eigen::MatrixXd &shell) {
+    std::vector<double> out;
+    for (Eigen::Index k = 1; k < shell.rows(); k++) {
+      out.push_back((shell.row(k) - shell.row(0)).norm());
+    }
+    return out;
+  };
+  for (const auto which : {symm::Crystal::iceIh, symm::Crystal::iceIc}) {
+    const symm::Lattice crystal = symm::crystal(which);
+    // Every atom some edges away from where the crystal has it.
+    Eigen::MatrixXd apart = crystal.cartesian;
+    for (Eigen::Index i = 0; i < apart.rows(); i++) {
+      const Eigen::RowVector3d steps(static_cast<double>(i % 5 - 2), static_cast<double>(7 - i % 9),
+                                     static_cast<double>(3 * (i % 4) - 5));
+      apart.row(i) += steps * crystal.vectors;
+    }
+    for (int atom = 0; atom < static_cast<int>(apart.rows()); atom++) {
+      CAPTURE(static_cast<int>(which), atom);
+      const auto expected = reach(symm::iceShell(crystal.cartesian, crystal.vectors, atom));
+      REQUIRE(expected.size() == 16);
+      REQUIRE_THAT(expected[3], Catch::Matchers::WithinAbs(2.75, 1e-9));
+      REQUIRE_THAT(expected[15], Catch::Matchers::WithinAbs(2.75 * std::sqrt(8.0 / 3.0), 1e-9));
+      for (const auto &[name, rows] : everyCell()) {
+        INFO(name);
+        Eigen::Matrix3d turn;
+        for (std::size_t r = 0; r < 3; r++) {
+          turn.row(static_cast<Eigen::Index>(r)) << rows[r][0], rows[r][1], rows[r][2];
+        }
+        const auto found = reach(symm::iceShell(apart, turn * crystal.vectors, atom));
+        REQUIRE(found.size() == expected.size());
+        for (std::size_t k = 0; k < found.size(); k++) {
+          REQUIRE_THAT(found[k], Catch::Matchers::WithinAbs(expected[k], 1e-9));
+        }
+      }
+    }
+  }
+  // Nine steps of the short edge would reach 5 A. Such a cell has no shell.
+  Eigen::MatrixXd single(1, 3);
+  single.setZero();
+  Eigen::Matrix3d thin = Eigen::Matrix3d::Zero();
+  thin.diagonal() << 0.55, 3.0, 3.0;
+  REQUIRE(symm::iceShell(single, thin, 0).rows() == 0);
 }
 
 TEST_CASE("the equilibrated TIP4P interface keeps its thermal ice counts", "[symmetry]") {

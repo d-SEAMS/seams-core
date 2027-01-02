@@ -41,6 +41,8 @@ import os
 import sys
 from pathlib import Path
 
+from host_libraries import restart_with
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -183,14 +185,8 @@ def _ensure_gl():
     except ImportError:
         pass
     gl = "/usr/lib/x86_64-linux-gnu"
-    lib = os.path.join(gl, "libGL.so.1")
-    if not os.path.isfile(lib) or os.environ.get("SEAMS_OVITO_LIBS") == "1":
-        return
-    current = os.environ.get("LD_LIBRARY_PATH", "")
-    os.environ["LD_LIBRARY_PATH"] = gl + ((":" + current) if current else "")
-    os.environ["SEAMS_OVITO_LIBS"] = "1"
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    os.execv(sys.executable, [sys.executable, *sys.argv])
+    if os.path.isfile(os.path.join(gl, "libGL.so.1")):
+        restart_with([gl])
 
 
 def main():

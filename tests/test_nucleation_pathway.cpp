@@ -12,14 +12,19 @@
 // If not, see <https://opensource.org/licenses/MIT>.
 //-----------------------------------------------------------------------------------
 
+#include "rewritten_cell.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <neighbours.hpp>
 #include <nucleation_pathway.hpp>
+#include <q6_summary.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -159,6 +164,27 @@ TEST_CASE("ring fraction leads ice by the constructed lag", "[nucleation]") {
   REQUIRE(lead.corr > 0.9);
 }
 
+TEST_CASE("tiny changes of the order fractions preserve the lag and correlation", "[nucleation]") {
+  const double step = 0x1p-400;
+  const auto lead = nucleation::ringLead(
+      {0, 0, step, 3 * step, 7 * step, 8 * step, 8 * step, 8 * step, 8 * step},
+      {0, 0, 0, step, 3 * step, 7 * step, 8 * step, 8 * step, 8 * step});
+  REQUIRE(lead.ok);
+  REQUIRE(lead.corrLag == 1);
+  REQUIRE_THAT(lead.corr, Catch::Matchers::WithinAbs(1.0, 1e-15));
+}
+
+TEST_CASE("lagged fractions can use independent units below the square root of a subnormal",
+          "[nucleation]") {
+  const double step = 0x1p-900;
+  const auto lead = nucleation::ringLead(
+      {0, 0, step, 3 * step, 7 * step, 8 * step, 8 * step, 8 * step, 8 * step},
+      {0, 0, 0, 0.125, 0.375, 0.875, 1, 1, 1});
+  REQUIRE(lead.ok);
+  REQUIRE(lead.corrLag == 1);
+  REQUIRE_THAT(lead.corr, Catch::Matchers::WithinAbs(1.0, 1e-15));
+}
+
 TEST_CASE("half rise is the first sample past half the gain", "[nucleation]") {
   const nucleation::HalfRise rise = nucleation::halfRise({0, 0, 1, 2, 3, 4});
   REQUIRE(rise.ok);
@@ -175,6 +201,31 @@ TEST_CASE("definition shift is the difference of onset size and frame",
   REQUIRE(shift.dFrame == 2);
 }
 
+TEST_CASE("q6-bar keeps small contributions and identifies sites before selection",
+          "[nucleation]") {
+  constexpr double small = 0x1p-54;
+  std::vector<double> values{std::numeric_limits<double>::quiet_NaN(), 1.0,
+                             std::numeric_limits<double>::infinity()};
+  values.insert(values.end(), 15, small);
+  std::vector<char> mask;
+  double mean = -1, p50 = -1;
+  int ice = -1;
+  seams::rows::q6Summary(values, small, &mean, &p50, &ice, &mask);
+  REQUIRE(mean == (1.0 + 15.0 * small) / 16);
+  REQUIRE(p50 == small);
+  REQUIRE(ice == 1);
+  REQUIRE(mask.size() == 18);
+  REQUIRE(mask[1] == 1);
+  REQUIRE(std::count(mask.begin(), mask.end(), 0) == 17);
+
+  values = {-std::numeric_limits<double>::infinity()};
+  seams::rows::q6Summary(values, -1.0, &mean, &p50, &ice, &mask);
+  REQUIRE(mean == 0.0);
+  REQUIRE(p50 == 0.0);
+  REQUIRE(ice == 0);
+  REQUIRE(mask == std::vector<char>{0});
+}
+
 TEST_CASE("the q6 dot score of a perfect diamond is one", "[nucleation]") {
   auto crystal = diamond(2);
   std::vector<int> offsets;
@@ -185,6 +236,44 @@ TEST_CASE("the q6 dot score of a perfect diamond is one", "[nucleation]") {
   const auto score = nucleation::q6DotScore(crystal, offsets, cols);
   for (double s : score) {
     REQUIRE_THAT(s, Catch::Matchers::WithinAbs(1.0, 1e-9));
+  }
+}
+
+TEST_CASE("the q6 dot score is the same in every cell of a lattice", "[nucleation]") {
+  // Atoms pushed off the sites of a diamond have scores below one, each its own.
+  auto crystal = diamond(2);
+  for (int i = 0; i < crystal.nop; ++i) {
+    auto &p = crystal.pts[static_cast<std::size_t>(i)];
+    p.x += 0.12 * std::sin(1.7 * i);
+    p.y += 0.12 * std::sin(2.3 * i + 1.0);
+    p.z += 0.12 * std::sin(3.1 * i + 2.0);
+  }
+  const auto scores = [](const Cloud &cloud) {
+    std::vector<int> offsets;
+    std::vector<int> cols;
+    REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, nucleation::kQ6SolidCutoffA, offsets, cols,
+                                 false));
+    REQUIRE(offsets.back() == 4 * 64);
+    return nucleation::q6DotScore(cloud, offsets, cols);
+  };
+  const auto expected = scores(crystal);
+  const auto [low, high] = std::minmax_element(expected.begin(), expected.end());
+  REQUIRE(*high < 0.999);
+  REQUIRE(*high - *low > 0.01);
+  const auto compare = [&](const char *name, const dseams_test::CellRows &rows) {
+    INFO(name);
+    const auto found = scores(dseams_test::rewrittenCell(crystal, rows));
+    REQUIRE(found.size() == expected.size());
+    for (std::size_t i = 0; i < found.size(); ++i) {
+      INFO("atom " << i);
+      REQUIRE_THAT(found[i], Catch::Matchers::WithinAbs(expected[i], 1e-9));
+    }
+  };
+  for (const auto &cell : dseams_test::kShearedCells) {
+    compare(cell.name, cell.rows);
+  }
+  for (const auto &cell : dseams_test::kLeaningCells) {
+    compare(cell.name, cell.rows);
   }
 }
 

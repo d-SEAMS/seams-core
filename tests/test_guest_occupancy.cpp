@@ -115,6 +115,21 @@ TEST_CASE("the periodic centroid of a cage across the boundary is inside it", "[
   REQUIRE(std::fabs(c1[1] - 2.0) < 1e-9);
 }
 
+TEST_CASE("without a cell the centre of a cage is the mean of its places", "[guests]") {
+  // The second cube lies across the boundary, with atoms at x = 18 and x = 2.
+  auto cloud = twoCubes({{2.0, 2.0, 2.0}, {10.0, 2.0, 2.0}, {0.0, 2.0, 2.0}});
+  const std::vector<std::vector<int>> cages = {range(0, 8), range(8, 16)};
+  const auto cageOf = [&] {
+    return site::guestOccupancy(cloud, cages, {16, 17, 18}, 1.0).cageOfGuest;
+  };
+  REQUIRE(cageOf() == std::vector<int>{0, -1, 1});
+  cloud.box = {0.0, 20.0, 20.0};
+  CHECK(cageOf() == std::vector<int>{0, 1, -1});
+  cloud.box.clear();
+  cloud.boxLow.clear();
+  CHECK(cageOf() == std::vector<int>{0, 1, -1});
+}
+
 TEST_CASE("guests are assigned to the cage whose center they are nearest", "[guests]") {
   // one guest at the first center, one near the wrapped center seen from
   // the far side of the box, one in open space

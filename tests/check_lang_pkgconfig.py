@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 WARN = ["-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror"]
-CHEMFILES = "libseams-chemfiles.so.0.10"
+CHEMFILES = "libseams-chemfiles.so.1"
 
 
 def helpers(source):
@@ -54,13 +54,24 @@ def loaded(binary, env):
     return found, listed
 
 
-def check(label, pc_env, define, root, source, work, version, vendored, help_mod):
+def name_prefix(stage, prefix):
+    """Write PREFIX into the pkg-config files of a staged install.
+
+    --define-variable=prefix would move every package pkg-config reads, an
+    installed linkcell or minimage outside the stage included.
+    """
+    for path in stage.rglob("*.pc"):
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        path.write_text("".join("prefix={}\n".format(prefix) if line.startswith("prefix=") else line
+                                for line in lines), encoding="utf-8")
+
+
+def check(label, pc_env, options, root, source, work, version, vendored, help_mod):
     program = help_mod.pkg_config_program()
-    extra = [define] if define else []
-    modversion = pkg_config(program, pc_env, *extra, "--modversion", "seams-lang")
+    modversion = pkg_config(program, pc_env, *options, "--modversion", "seams-lang")
     if modversion != version:
         raise SystemExit("{}: pkg-config says seams-lang {}, project is {}".format(label, modversion, version))
-    flags = shlex.split(pkg_config(program, pc_env, *extra, "--cflags", "--libs", "seams-lang"))
+    flags = shlex.split(pkg_config(program, pc_env, *options, "--cflags", "--libs", "seams-lang"))
     libdirs = [flag[2:] for flag in flags if flag.startswith("-L")]
     for libdir in libdirs:
         if not Path(libdir).is_dir():
@@ -117,7 +128,7 @@ def main(argv):
     uninstalled = str(help_mod.meson_root(build) / "meson-uninstalled")
     tree_env = dict(env)
     tree_env["PKG_CONFIG_PATH"] = uninstalled + (os.pathsep + previous if previous else "")
-    check("uninstalled", tree_env, None, build, source, work, version, vendored, help_mod)
+    check("uninstalled", tree_env, [], build, source, work, version, vendored, help_mod)
 
     stage = base / "destdir"
     subprocess.check_call(
@@ -130,9 +141,9 @@ def main(argv):
     stage_env = dict(env)
     stage_env["PKG_CONFIG_PATH"] = str(pc_files[0].parent) + (os.pathsep + previous if previous else "")
     stage_env["PKG_CONFIG_DISABLE_UNINSTALLED"] = "1"
-    # A multiarch libdir makes pkg-config relocate prefix; name the staged one.
-    define = "--define-variable=prefix=" + str(installed)
-    check("installed", stage_env, define, stage, source, work, version, vendored, help_mod)
+    # A multiarch libdir makes pkg-config guess a prefix; the files name it.
+    name_prefix(stage, installed)
+    check("installed", stage_env, ["--dont-define-prefix"], stage, source, work, version, vendored, help_mod)
     print("seams-lang pkg-config consumers ok")
     return 0
 

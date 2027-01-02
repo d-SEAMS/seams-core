@@ -33,9 +33,13 @@ if [ -f "$dest/lib/pkgconfig/liblammps.pc" ] && [ -f "$dest/include/lammps/libra
   exit 0
 fi
 if [ -z "${LAMMPS_SRC:-}" ] && { [ ! -f "$src/cmake/CMakeLists.txt" ] || [ "$(git -C "$src" describe --tags 2>/dev/null)" != "$tag" ]; }; then
-  rm -rf "$src" "$dest/build"
+  rm -rf "$src"
   git clone --depth 1 --branch "$tag" https://github.com/lammps/lammps.git "$src" >&2
 fi
+# DEST holds no finished install here, so a build directory is what a
+# stopped run left. A killed compiler leaves empty object files, make takes
+# them as built, and the library then lacks their symbols.
+rm -rf "$dest/build"
 
 # The core styles are enough for engines/lammps/in.dseams (lj/cut and
 # fix external).

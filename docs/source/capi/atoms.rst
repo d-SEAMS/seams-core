@@ -4,7 +4,7 @@ Atoms in
 
 Read a frame into an opaque handle.
 
-The stable C interface provides 134 exported functions through ``include/seams.h``.
+The stable C interface provides 136 exported functions through ``include/seams.h``.
 
 .. literalinclude:: ../../../docs/examples/capi_atoms.c
    :language: c
@@ -190,9 +190,11 @@ Read one frame from a trajectory file.
     Frame index, 1-based, matching the file order.
 
 ``type_filter``
-    Negative keeps every atom. Zero guesses the oxygen species. A positive value keeps that species number.
+    Negative keeps every atom. Zero guesses the oxygen species. In a LAMMPS dump these are the atoms that an element column names as oxygen, else those of type 2, else those of type 1. A positive value keeps that species number.
 
-Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_RANGE (frame index or empty frame), ::SEAMS_ERR_ARG (unreadable file), ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
+Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_RANGE (frame index or empty frame), ::SEAMS_ERR_ARG (unreadable file, or named oxygens of several types), ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
+
+The edge a of the stored cell lies along x, and b in the xy plane. A file can keep its cell turned against the axes, as a DCD file of CHARMM does. Such a frame is turned as a whole, the cell and the atoms.
 
 @par Handle access Non-const: replaces the stored frame. On failure the old frame stays. @par Ownership The library copies the frame out of the file. @par Thread safety Exclusive use of sys. Concurrent reads of distinct paths on distinct handles are safe. @par Example @code seams_status rc = seams_system_read(sys, "ice.lammpstrj", 1, -1); @endcode
 
@@ -292,7 +294,7 @@ Store a heavy-atom cloud and a separate hydrogen cloud.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_BOX, ::SEAMS_ERR_ARG, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
-Heavies occupy frame indices [0, n_heavy). Hydrogens follow, in the order given, so a hydrogen cloud index h is frame index n_heavy + h. A null id pointer numbers that cloud from 1 across the whole frame. A null mol pointer sets each molID to that atom's id, which pairs no hydrogen with a heavy atom. Pass molecule ids to attach each hydrogen to a heavy atom. A failed call leaves the previous frame in place. @par Handle access The call replaces the frame on success and clears the handle error on entry. @par Ownership The caller owns sys and every buffer. The call copies the values and keeps no pointer. @par Thread safety Exclusive use of sys. @par Example @code const double heavy[] = {0, 0, 0, 2.8, 0, 0}; const double hydrogen[] = {1, 0, 0}; const int heavy_types[] = {8, 8}; const int heavy_mols[] = {1, 2}; const int hydrogen_types[] = {2}; const int hydrogen_mols[] = {1}; const double box9[] = {0, 0, 0, 20, 20, 20, 0, 0, 0}; seams_system_set_hydrogen_frame(sys, heavy, 2, heavy_types, NULL, heavy_mols, hydrogen, 1, hydrogen_types, NULL, hydrogen_mols, box9, 9); @endcode
+Heavies occupy frame indices [0, n_heavy). Hydrogens follow, in the order given, so a hydrogen cloud index h is frame index n_heavy + h. A null id pointer numbers that cloud from 1 across the whole frame. A null mol pointer sets each molID to that atom's id, which names no molecule. Hydrogens without molecule ids pair with the heavy atoms by their places, see seams_hbonds(). A failed call leaves the previous frame in place. @par Handle access The call replaces the frame on success and clears the handle error on entry. @par Ownership The caller owns sys and every buffer. The call copies the values and keeps no pointer. @par Thread safety Exclusive use of sys. @par Example @code const double heavy[] = {0, 0, 0, 2.8, 0, 0}; const double hydrogen[] = {1, 0, 0}; const int heavy_types[] = {8, 8}; const int heavy_mols[] = {1, 2}; const int hydrogen_types[] = {2}; const int hydrogen_mols[] = {1}; const double box9[] = {0, 0, 0, 20, 20, 20, 0, 0, 0}; seams_system_set_hydrogen_frame(sys, heavy, 2, heavy_types, NULL, heavy_mols, hydrogen, 1, hydrogen_types, NULL, hydrogen_mols, box9, 9); @endcode
 
 .. _capi-seams_system_natoms:
 
@@ -391,7 +393,7 @@ Copy the stored cell out as nine LAMMPS numbers.
     Frame handle.
 
 ``box9``
-    Caller buffer: ox, oy, oz, lx, ly, lz, xy, xz, yz. The values match the cell that was stored, to rounding.
+    Caller buffer: ox, oy, oz, lx, ly, lz, xy, xz, yz. A cell that was passed in comes back with the same values. For a LAMMPS dump they are the origin and the edges that its bounds define.
 
 ``box_len``
     Must be 9.

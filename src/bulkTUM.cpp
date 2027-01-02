@@ -15,8 +15,10 @@
 #include <bulkTUM.hpp>
 #include <ira_sofi.hpp>
 #include <region_errors.hpp>
+#include <result_file.hpp>
 
 #include <algorithm>
+#include <stdexcept>
 
 // -----------------------------------------------------------------------------------------------------
 // TOPOLOGICAL UNIT MATCHING ALGORITHMS
@@ -287,9 +289,12 @@ int tum3::shapeMatchHC(
   jring = cageUnit.rings[1]; // Index of basal2
   //
   // ----------------
-  // Re-order the basal rings so that they are matched
-  pntToPnt::relOrderHC(yCloud, rings[static_cast<std::size_t>(iring)], rings[static_cast<std::size_t>(jring)], nList, basal1,
-                       basal2);
+  // Re-order the basal rings so that they are matched. Two rings without such an
+  // order are no HC: the cage keeps the unset sentinel
+  if (pntToPnt::relOrderHC(yCloud, rings[static_cast<std::size_t>(iring)], rings[static_cast<std::size_t>(jring)], nList, basal1,
+                           basal2) != 0) {
+    return 0;
+  }
   // ----------------
   // The ring topology fixes the point correspondence, so the joint
   // assignment-plus-rotation search of IRA is redundant here: on 400 mW
@@ -401,7 +406,6 @@ Eigen::MatrixXd tum3::buildRefHC(const std::string &fileName) {
   std::vector<int> listHC; // Contains atom indices of atoms making up HCs
   // Make a list of all the DDCs and HCs
   std::vector<cage::Cage> cageList;
-  int iring, jring;
   //
   // read in the XYZ file into the pointCloud setCloud
   //
@@ -421,19 +425,18 @@ Eigen::MatrixXd tum3::buildRefHC(const std::string &fileName) {
   ringType.resize(rings.size());
   // Find the HCs
   listHC = ring::findHC(rings, ringType, nList, cageList);
-  // Get the basal rings from cageList
-  iring = cageList[0].rings[0];
-  jring = cageList[0].rings[1];
-  //
   std::vector<int> matchedBasal1,
       matchedBasal2; // Re-ordered basal rings 1 and 2
   // Reordered basal rings
   // Getting the target Eigen vectors
   // Get the re-ordered matched basal rings, ordered with respect to each
   // other
-
-  pntToPnt::relOrderHC(setCloud, rings[static_cast<std::size_t>(iring)], rings[static_cast<std::size_t>(jring)], nList,
-                       matchedBasal1, matchedBasal2);
+  if (cageList.empty() ||
+      pntToPnt::relOrderHC(setCloud, rings[static_cast<std::size_t>(cageList[0].rings[0])],
+                           rings[static_cast<std::size_t>(cageList[0].rings[1])], nList,
+                           matchedBasal1, matchedBasal2) != 0) {
+    throw std::runtime_error("no hexagonal cage in " + fileName);
+  }
   // Get the reference point set
   refPnts =
       pntToPnt::changeHexCageOrder(setCloud, matchedBasal1, matchedBasal2, 0);
@@ -484,6 +487,9 @@ Eigen::MatrixXd tum3::buildRefDDC(const std::string &fileName) {
   listDDC = ring::findDDC(rings, ringType, listHC, cageList);
   // Save the order of the DDC in a vector
   ddcOrder = pntToPnt::relOrderDDC(0, rings, cageList);
+  if (ddcOrder.empty()) {
+    throw std::runtime_error("no double-diamond cage in " + fileName);
+  }
   // Get the reference point set
   refPnts = pntToPnt::changeDiaCageOrder(setCloud, ddcOrder, 0);
   //
@@ -788,16 +794,16 @@ int tum3::clusterCages(
   // -----------------------------------------------------------
   // Write out the stuff for single cages
   // ----------------
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   // Make the output directory if it doesn't exist
-  sout::makePath(path);
+  seams::makeResultDirectory(path);
   std::string outputDirName = path + "bulkTopo";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   outputDirName = path + "bulkTopo/clusterXYZ/";
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   outputDirName = path + "bulkTopo/clusterXYZ/frame-" +
                   std::to_string(yCloud.currentFrame);
-  sout::makePath(outputDirName);
+  seams::makeResultDirectory(outputDirName);
   // ----------------
   // Write output to file inside the output directory
   outputFile.open(path + "bulkTopo/clusterXYZ/frame-" +

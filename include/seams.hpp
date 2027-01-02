@@ -85,6 +85,16 @@ enum class ChillRule : int {
 };
 
 /**
+ * @brief How the built-in SOAP spectra take the harmonics of a neighbour.
+ * @ingroup seams_cpp
+ */
+enum class SoapRoute : int {
+  Process = SEAMS_SOAP_PROCESS,     /**< The route SEAMS_SOAP names, or Component. */
+  Component = SEAMS_SOAP_COMPONENT, /**< From bond components. The faster route. */
+  Angle = SEAMS_SOAP_ANGLE          /**< From bond angles, bit for bit. */
+};
+
+/**
  * @brief CHILL and CHILL+ atom label.
  * @ingroup seams_cpp
  *
@@ -245,6 +255,18 @@ struct Q6Bar {
   double mean = 0;            /**< Mean of the finite values. */
   double median = 0;          /**< Median of the finite values. */
   int n_ice = 0;              /**< Count strictly above the cut. */
+};
+
+/**
+ * @brief SOAP power spectra of the atoms, with their derivatives on request.
+ * @ingroup seams_cpp
+ *
+ * The entries of a row are in the order of `seams_soap_spectrum`.
+ */
+struct Soap {
+  std::size_t width = 0;        /**< Entries per atom. */
+  std::vector<double> values;   /**< One row of width entries per atom. */
+  std::vector<double> jacobian; /**< One row of 3 * count() per value. Empty if skipped. */
 };
 
 /**
@@ -513,6 +535,19 @@ struct Q6BarOptions {
   double cutoff = 3.5;   /**< Positive cutoff, Angstrom. */
   int species = 0;       /**< Species filter. */
   double ice_cut = 0.36; /**< Finite threshold. The nucleation census uses 0.36. */
+};
+
+/**
+ * @brief Knobs for SOAP power spectra.
+ * @ingroup seams_cpp
+ */
+struct SoapOptions {
+  int n_max = 4;         /**< Radial functions. At least 1. */
+  int l_max = 4;         /**< Largest harmonic degree. At least 0. */
+  double cutoff = 3.5;   /**< Positive cutoff, Angstrom. */
+  double sigma = 0.5;    /**< Positive Gaussian width, Angstrom. */
+  bool jacobian = false; /**< Also return the derivatives. Needs an engine with rgdesc. */
+  SoapRoute route = SoapRoute::Process; /**< A named route needs the built-in backend. */
 };
 
 /**
@@ -1382,10 +1417,9 @@ class Reorientation : public detail::Handle<seams_reorient, seams_reorient_destr
  * @ingroup seams_cpp
  *
  * Move-only. The destructor frees the C handle. Methods that read the
- * frame require exclusive use of this object. The Steinhardt scratch
- * inside the library is process-global, so two frames must not run
- * `steinhardt`, `ql`, `q4q6`, or `q6bar` at the same time.
- * `set_num_threads` is also process-global.
+ * frame require exclusive use of this object. Two frames on two threads
+ * may run their analyses at the same time: the work arrays of a call
+ * belong to the calling thread. `set_num_threads` is process-global.
  */
 class System : public detail::Handle<seams_system, seams_system_destroy> {
  public:
@@ -1485,7 +1519,8 @@ class System : public detail::Handle<seams_system, seams_system_destroy> {
    * @brief Read one frame from a trajectory path.
    * @param path XYZ, CON, chemfiles, or a LAMMPS dump.
    * @param frame 1-based frame index.
-   * @param type_filter Species to keep. Negative keeps every atom.
+   * @param type_filter Species to keep. Negative keeps every atom, zero the
+   *        oxygens by the guess of seams_system_read().
    */
   void read(std::string_view path, int frame, int type_filter) {
     const std::string text(path);
@@ -1562,6 +1597,28 @@ class System : public detail::Handle<seams_system, seams_system_destroy> {
     return out;
   }
 
+  /** @brief SOAP power spectrum of every atom, with its derivatives on request. */
+  [[nodiscard]] Soap soap(const SoapOptions &options) {
+    const auto n = static_cast<std::size_t>(count());
+    Soap out;
+    const int route = static_cast<int>(options.route);
+    detail::check(seams_soap_spectrum_route(get(), options.n_max, options.l_max, options.cutoff,
+                                            options.sigma, route, nullptr, 0, nullptr, 0,
+                                            &out.width),
+                  get());
+    out.values.resize(n * out.width);
+    if (options.jacobian) {
+      out.jacobian.resize(out.values.size() * 3 * n);
+    }
+    detail::check(seams_soap_spectrum_route(get(), options.n_max, options.l_max, options.cutoff,
+                                            options.sigma, route, out.values.data(),
+                                            out.values.size(),
+                                            options.jacobian ? out.jacobian.data() : nullptr,
+                                            out.jacobian.size(), &out.width),
+                  get());
+    return out;
+  }
+
   /** @brief Cutoff or mutual neighbour list. */
   [[nodiscard]] Neighbours neighbours(const NeighbourOptions &options) {
     seams_neighbours *out = nullptr;
@@ -1603,6 +1660,21 @@ class System : public detail::Handle<seams_system, seams_system_destroy> {
   [[nodiscard]] Voronoi voronoi(double seed_radius = 0.0) {
     seams_voronoi *out = nullptr;
     detail::check(seams_voronoi_find(get(), seed_radius, &out), get());
+    return Voronoi(out);
+  }
+
+  /**
+   * @brief Radical (power) cells of sites that have a radius each.
+   * @param radii One finite, nonnegative radius for each site, Angstrom, in frame order.
+   * @param seed_radius Radius of the first search, Angstrom. Zero chooses one. The cells do
+   *        not depend on it.
+   * @return The cells. A site that owns no point has zero volume and no face.
+   */
+  [[nodiscard]] Voronoi radical_voronoi(std::span<const double> radii,
+                                        double seed_radius = 0.0) {
+    seams_voronoi *out = nullptr;
+    detail::check(seams_voronoi_find_radical(get(), radii.data(), radii.size(), seed_radius, &out),
+                  get());
     return Voronoi(out);
   }
 

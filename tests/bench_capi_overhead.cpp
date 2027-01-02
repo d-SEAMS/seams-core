@@ -80,9 +80,8 @@ Lattice ice_ic(int k) {
 
 Cloud cloud_of(const Lattice &lat) {
   Cloud cloud;
-  nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, lat.box[0], lat.box[1], lat.box[2],
-                                lat.box[3], lat.box[4], lat.box[5], lat.box[6], lat.box[7],
-                                lat.box[8]);
+  nneigh::setBoxFromLammpsEdges(cloud, lat.box[0], lat.box[1], lat.box[2], lat.box[3],
+                                lat.box[4], lat.box[5], lat.box[6], lat.box[7], lat.box[8]);
   cloud.nop = lat.n;
   cloud.currentFrame = 1;
   cloud.pts.resize(static_cast<std::size_t>(lat.n));

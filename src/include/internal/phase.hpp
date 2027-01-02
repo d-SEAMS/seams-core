@@ -17,7 +17,9 @@ int openChannelCount(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     const std::vector<std::vector<int>> &nList);
 
-//! 64-bit key of donated H directions per oxygen (molID-shared hydrogens).
+//! 64-bit key of donated H directions per oxygen. An oxygen holds the
+//! hydrogens that share its molID, or those next to it where no hydrogen
+//! names a molecule. The order of the atoms in the cloud leaves the key alone.
 std::uint64_t protonKey(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     int oxygenType, int hydrogenType);

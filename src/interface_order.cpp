@@ -15,21 +15,33 @@
 #include <interface_order.hpp>
 
 #include <bop.hpp>
+#include <cell_axis.hpp>
+#include <centred.hpp>
 #include <chill_plus_scheme.hpp>
-#include <local_symmetry.hpp>
 #include <franzblau.hpp>
+#include <frame_fit.hpp>
 #include <generic.hpp>
+#include <ideal_shell.hpp>
+#include <local_symmetry.hpp>
 #include <neighbours.hpp>
+#include <order_rows.hpp>
+#include <rgsafemath.hpp>
+#include <vec3.hpp>
 #include <ozaki.hpp>
 #include <ring.hpp>
 #include <seams_input.hpp>
+#include <shell_bonds.hpp>
 #include <topo_one_dim.hpp>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <fstream>
+#include <numbers>
 #include <numeric>
 #include <sstream>
+#include <stdexcept>
 #include <utility>
 
 namespace iface {
@@ -38,11 +50,6 @@ namespace {
 using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
 
 constexpr int kLabels = 9;
-constexpr double kCnaScale = 0.5 * (1.0 + 1.41421356237);
-
-int labelOf(const Cloud &cloud, int i) {
-  return static_cast<int>(cloud.pts[static_cast<std::size_t>(i)].iceType);
-}
 
 bool crystalLabel(int label) {
   return label == static_cast<int>(molSys::atom_state_type::cubic) ||
@@ -51,14 +58,6 @@ bool crystalLabel(int label) {
 
 bool faceLabel(int label) {
   return label == static_cast<int>(molSys::atom_state_type::interfacial);
-}
-
-Cloud classified(const Cloud &cloud, const std::vector<std::vector<int>> &rows,
-                 int coordination, bool closed, bool neighbourTest) {
-  Cloud out = cloud;
-  chill::getCorrelPlus(out, rows, false, coordination, closed);
-  chill::getIceTypePlusNoPrint(out, rows, false, neighbourTest);
-  return out;
 }
 
 Cause causeOf(int published, int noTest, int shellClosed, int ovito) {
@@ -82,25 +81,11 @@ Cause causeOf(int published, int noTest, int shellClosed, int ovito) {
   return Cause::mixed;
 }
 
-double axisCoord(const molSys::Point<double> &p, int axis) {
-  if (axis == 0) {
-    return p.x;
-  }
-  if (axis == 1) {
-    return p.y;
-  }
-  return p.z;
-}
-
-double lengthOf(const Cloud &cloud, int axis) {
-  return cloud.box.size() > static_cast<std::size_t>(axis) ? cloud.box[static_cast<std::size_t>(axis)]
-                                                           : 0.0;
-}
-
-double originOf(const Cloud &cloud, int axis) {
-  return cloud.boxLow.size() > static_cast<std::size_t>(axis)
-             ? cloud.boxLow[static_cast<std::size_t>(axis)]
-             : 0.0;
+// Place of an atom above the lower face, inside the cell.
+double foldedPlace(const seams::CellAxis &across, const molSys::Point<double> &p) {
+  double q = across.along(p) - across.origin;
+  q = rgsafemath::fmod_inline(q, across.length);
+  return q < 0.0 ? q + across.length : q;
 }
 
 struct SheetSplit {
@@ -108,16 +93,35 @@ struct SheetSplit {
   int thick = 0;
 };
 
-SheetSplit splitSheets(const Cloud &cloud, int axis) {
+// Sheets across an axis, parted by gaps of more than 1 A. The cell repeats, so
+// the walk starts behind the widest gap, and a sheet that the lower face cuts
+// counts once.
+SheetSplit splitSheets(const Cloud &cloud, const seams::CellAxis &across) {
   SheetSplit split;
   if (cloud.nop <= 0) {
     return split;
   }
+  const bool repeats = across.length > 0.0;
   std::vector<double> q(static_cast<std::size_t>(cloud.nop));
   for (int i = 0; i < cloud.nop; ++i) {
-    q[static_cast<std::size_t>(i)] = axisCoord(cloud.pts[static_cast<std::size_t>(i)], axis);
+    const auto &p = cloud.pts[static_cast<std::size_t>(i)];
+    q[static_cast<std::size_t>(i)] = repeats ? foldedPlace(across, p) : across.along(p);
   }
   std::sort(q.begin(), q.end());
+  if (repeats) {
+    std::size_t first = 0;
+    double widest = q.front() + across.length - q.back();
+    for (std::size_t k = 1; k < q.size(); ++k) {
+      if (q[k] - q[k - 1] > widest) {
+        widest = q[k] - q[k - 1];
+        first = k;
+      }
+    }
+    for (std::size_t k = 0; k < first; ++k) {
+      q[k] += across.length;
+    }
+    std::rotate(q.begin(), q.begin() + static_cast<std::ptrdiff_t>(first), q.end());
+  }
   int i = 0;
   while (i < cloud.nop) {
     int j = i;
@@ -251,7 +255,7 @@ FrontFit fitPhi(const std::vector<double> &phi, const std::vector<double> &mid, 
     Front front;
     const double z0 = mid[static_cast<std::size_t>(imax)];
     double z = z0 + static_cast<double>(dir) * s50;
-    z = std::fmod(z, span);
+    z = rgsafemath::fmod_inline(z, span);
     if (z < 0.0) {
       z += span;
     }
@@ -297,74 +301,46 @@ void fillFractions(Profile &profile, int n, int crystal, int face) {
   profile.solid = profile.crystal + profile.interfacial;
 }
 
-int cnaSignature(const double *sx, const double *sy, const double *sz, int nn, double cut2,
-                 int j) {
-  int common[14];
-  int nc = 0;
-  for (int k = 0; k < nn; ++k) {
-    if (k == j) {
-      continue;
-    }
-    const double dx = sx[j] - sx[k];
-    const double dy = sy[j] - sy[k];
-    const double dz = sz[j] - sz[k];
-    if (dx * dx + dy * dy + dz * dz < cut2 && nc < 14) {
-      common[nc++] = k;
-    }
-  }
-  int nBonds = 0;
-  int deg[14] = {};
-  for (int a = 0; a < nc; ++a) {
-    for (int b = a + 1; b < nc; ++b) {
-      const int ia = common[a];
-      const int ib = common[b];
-      const double dx = sx[ia] - sx[ib];
-      const double dy = sy[ia] - sy[ib];
-      const double dz = sz[ia] - sz[ib];
-      if (dx * dx + dy * dy + dz * dz < cut2) {
-        ++nBonds;
-        ++deg[a];
-        ++deg[b];
-      }
+// A 444, 555 or 666 signature needs a chain through every bond. Such
+// a trail exists exactly when the non-isolated vertices are connected
+// and at most two have odd degree.
+bool fullChain(unsigned common, const unsigned *rows) {
+  int degreeSum = 0;
+  int odd = 0;
+  unsigned active = 0;
+  for (unsigned left = common; left; left &= left - 1) {
+    const int i = std::countr_zero(left);
+    const int degree = std::popcount(rows[i] & common);
+    if (degree > 0) {
+      active |= 1u << i;
+      degreeSum += degree;
+      odd += degree & 1;
     }
   }
-  int longest = 0;
-  for (int a = 0; a < nc; ++a) {
-    longest = std::max(longest, deg[a]);
+  if (degreeSum != 2 * std::popcount(common) || odd > 2) {
+    return false;
   }
-  // Stukowski's third index is the longest bonded chain. A disjoint pair of
-  // bonds has degree 1. A path of two bonds has degree 2. A 5-cycle has
-  // degree 2 as well, so the icosahedral 555 row is recognised by the bond
-  // count together with every common neighbour having two bonds.
-  if (nc == 4 && nBonds == 2 && longest == 1) {
-    return 421;
+  unsigned reached = 0;
+  unsigned next = active & (0u - active);
+  while (next != 0) {
+    const int i = std::countr_zero(next);
+    reached |= 1u << i;
+    next = (next | (rows[i] & common)) & ~reached;
   }
-  if (nc == 4 && nBonds == 2 && longest >= 2) {
-    return 422;
-  }
-  if (nc == 5 && nBonds == 5) {
-    return 555;
-  }
-  if (nc == 4 && nBonds == 4) {
-    return 444;
-  }
-  if (nc == 6 && nBonds == 6) {
-    return 666;
-  }
-  return 0;
+  return reached == active;
 }
 
-int adaptiveCnaLabel(const Cloud &cloud, int iatom, const std::vector<int> &offsets,
-                     const std::vector<int> &cols) {
+bool crystallineShell(const gen::FracBox &frame, const Cloud &cloud, int iatom,
+                      const std::vector<int> &offsets, const std::vector<int> &cols) {
   struct Near {
     double d2;
-    double x, y, z;
+    double d[3];
   };
   Near near[16];
   int nb = 0;
+  int worst = 0;
   const int a = offsets[static_cast<std::size_t>(iatom)];
   const int b = offsets[static_cast<std::size_t>(iatom + 1)];
-  const gen::FracBox frame = gen::makeFracBox(cloud);
   const auto &pi = cloud.pts[static_cast<std::size_t>(iatom)];
   for (int k = a; k < b; ++k) {
     const int j = cols[static_cast<std::size_t>(k)];
@@ -372,90 +348,98 @@ int adaptiveCnaLabel(const Cloud &cloud, int iatom, const std::vector<int> &offs
       continue;
     }
     const auto &pj = cloud.pts[static_cast<std::size_t>(j)];
-    const auto dr = gen::fracDelta(frame, pi.x, pi.y, pi.z, pj.x, pj.y, pj.z);
-    const double d2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
-    if (nb < 16) {
-      near[nb++] = {d2, dr[0], dr[1], dr[2]};
-    } else {
-      int worst = 0;
+    const auto dr = gen::exactDelta(frame, pi.x, pi.y, pi.z, pj.x, pj.y, pj.z);
+    const double d2 = seams::vec3::squared(dr);
+    if (!(d2 > 0.0) || (nb == 16 && d2 >= near[worst].d2)) {
+      continue;
+    }
+    const int slot = nb < 16 ? nb++ : worst;
+    near[slot] = {d2, {dr[0], dr[1], dr[2]}};
+    if (nb == 16) {
+      worst = 0;
       for (int t = 1; t < nb; ++t) {
         if (near[t].d2 > near[worst].d2) {
           worst = t;
         }
       }
-      if (d2 < near[worst].d2) {
-        near[worst] = {d2, dr[0], dr[1], dr[2]};
-      }
     }
   }
   if (nb < 12) {
-    return 0;
+    return false;
   }
   std::sort(near, near + nb, [](const Near &p, const Near &q) { return p.d2 < q.d2; });
-  auto score = [&](int nn) {
-    double mean = 0.0;
-    double sx[14], sy[14], sz[14];
-    for (int k = 0; k < nn; ++k) {
-      mean += std::sqrt(near[k].d2);
-      sx[k] = near[k].x;
-      sy[k] = near[k].y;
-      sz[k] = near[k].z;
-    }
-    mean /= static_cast<double>(nn);
-    const double cut = kCnaScale * mean;
+  const auto score = [&](int nn, double spacing) {
+    const double cut = seams::cna::kScale * spacing;
     const double cut2 = cut * cut;
-    int n421 = 0;
-    int n422 = 0;
-    int n555 = 0;
-    int n444 = 0;
-    int n666 = 0;
+    // The cutoff is fixed across this shell. Each pair supplies one
+    // bit to each row. Reject a row as soon as its count rules out a match.
+    unsigned rows[14] = {};
+    int fours = 0;
     for (int j = 0; j < nn; ++j) {
-      const int sig = cnaSignature(sx, sy, sz, nn, cut2, j);
-      n421 += sig == 421;
-      n422 += sig == 422;
-      n555 += sig == 555;
-      n444 += sig == 444;
-      n666 += sig == 666;
+      for (int k = j + 1; k < nn; ++k) {
+        const double d2 = seams::fit::dist2(near[j].d, near[k].d);
+        if (d2 > 0.0 && d2 < cut2) {
+          rows[j] |= 1u << k;
+          rows[k] |= 1u << j;
+        }
+      }
+      const int count = std::popcount(rows[j]);
+      fours += count == 4;
+      if (count != 4 && count != (nn == 12 ? 5 : 6)) {
+        return false;
+      }
     }
-    if (nn == 12 && n421 == 12) {
-      return 1;
+    if (fours == 12 && nn == 12) {
+      int n421 = 0;
+      for (int j = 0; j < nn; ++j) {
+        const int sig = seams::cna::closePacked(rows[j], [&](int i) { return rows[i]; });
+        if (sig == 0) {
+          return false;
+        }
+        n421 += sig == 421;
+      }
+      return n421 == 12 || n421 == 6;
     }
-    if (nn == 12 && n421 == 6 && n422 == 6) {
-      return 2;
+    if (fours != (nn == 12 ? 0 : 6)) {
+      return false;
     }
-    if (nn == 12 && n555 == 12) {
-      return 3;
+    for (int j = 0; j < nn; ++j) {
+      if (!fullChain(rows[j], rows)) {
+        return false;
+      }
     }
-    if (nn == 14 && n444 == 6 && n666 == 8) {
-      return 4;
-    }
-    return 0;
+    return true;
   };
-  const int twelve = score(12);
-  if (twelve != 0) {
-    return twelve;
+  rgsafemath::Sum2 inner, outer;
+  for (int i = 0; i < 8; ++i) {
+    inner.add(rgsafemath::sqrt_inline(near[i].d2));
   }
-  if (nb >= 14) {
-    return score(14);
+  for (int i = 8; i < 12; ++i) {
+    outer.add(rgsafemath::sqrt_inline(near[i].d2));
   }
-  return 0;
+  if (score(12, (inner.value() + outer.value()) / 12.0)) {
+    return true;
+  }
+  if (nb < 14) {
+    return false;
+  }
+  // The first eight BCC bonds span half a body diagonal. As in rgdesc,
+  // convert them to edge lengths before averaging the two shells.
+  outer.add(rgsafemath::sqrt_inline(near[12].d2));
+  outer.add(rgsafemath::sqrt_inline(near[13].d2));
+  const double edge = (2.0 / std::numbers::sqrt3) * (inner.value() / 8.0);
+  return score(14, 0.5 * (edge + outer.value() / 6.0));
 }
 
 double tetraRmsd(const double u[4][3]) {
   // Every permutation of a regular tetrahedron is an orthogonal symmetry.
   // An odd permutation reverses orientation, so the best proper rotation
   // over all assignments is the best unrestricted fit for one assignment.
-  using Star = Eigen::Matrix<double, 4, 3, Eigen::ColMajor>;
-  const double inv = 1.0 / std::sqrt(3.0);
-  Star ideal;
-  ideal << inv, inv, inv,
-           inv, -inv, -inv,
-           -inv, inv, -inv,
-           -inv, -inv, inv;
+  static const auto ideal = symm::idealTetrahedron(1.0);
   const auto sum = seams::product::reduction();
   const auto product = seams::product::mode();
-  Star centered;
-  Eigen::Matrix3d covariance;
+  symm::Tetrahedron centered;
+  double covariance[3][3];
   for (int d = 0; d < 3; ++d) {
     for (int k = 0; k < 4; ++k) {
       centered(k, d) = u[k][d];
@@ -463,16 +447,23 @@ double tetraRmsd(const double u[4][3]) {
     auto axis = centered.col(d);
     axis.array() -= 0.25 * seams::product::reduce(axis.data(), 4, sum);
     for (int j = 0; j < 3; ++j) {
-      covariance(d, j) =
+      covariance[d][j] =
           seams::product::realDotValue(axis.data(), ideal.col(j).data(), 4, product);
     }
   }
-  const Eigen::JacobiSVD<Eigen::Matrix3d> svd(covariance,
-                                             Eigen::ComputeFullU | Eigen::ComputeFullV);
-  const Eigen::Matrix3d fit = svd.matrixU() * svd.matrixV().transpose();
-  const Star delta = centered * fit - ideal;
+  double fit[3][3];
+  seams::fit::Spectrum(covariance).orthogonal(fit);
+  symm::Tetrahedron delta;
+  for (int i = 0; i < 4; ++i) {
+    const double point[3] = {centered(i, 0), centered(i, 1), centered(i, 2)};
+    double moved[3];
+    rgsafemath::geometry::apply3(fit, point, moved);
+    for (int j = 0; j < 3; ++j) {
+      delta(i, j) = moved[j] - ideal(i, j);
+    }
+  }
   const double error = seams::product::realDotValue(delta.data(), delta.data(), 12, product);
-  return std::sqrt(0.25 * error);
+  return rgsafemath::sqrt_inline(0.25 * error);
 }
 
 bool ptmPass(const Cloud &cloud, int iatom, const std::vector<std::vector<int>> &rows) {
@@ -483,6 +474,7 @@ bool ptmPass(const Cloud &cloud, int iatom, const std::vector<std::vector<int>> 
     double d2;
     int j;
   };
+  const gen::FracBox box = gen::makeFracBox(cloud);
   std::vector<Near> near;
   const auto &row = rows[static_cast<std::size_t>(iatom)];
   for (std::size_t k = 1; k < row.size(); ++k) {
@@ -490,8 +482,8 @@ bool ptmPass(const Cloud &cloud, int iatom, const std::vector<std::vector<int>> 
     if (found == cloud.idIndexMap.end()) {
       continue;
     }
-    const auto dr = gen::relDist(cloud, iatom, found->second);
-    const double d2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
+    const auto dr = gen::relDist(box, cloud, iatom, found->second);
+    const double d2 = seams::vec3::squared(dr);
     near.push_back({d2, found->second});
   }
   if (static_cast<int>(near.size()) < 4) {
@@ -501,8 +493,8 @@ bool ptmPass(const Cloud &cloud, int iatom, const std::vector<std::vector<int>> 
             [](const Near &p, const Near &q) { return p.d2 < q.d2; });
   double u[4][3];
   for (int k = 0; k < 4; ++k) {
-    const auto dr = gen::relDist(cloud, iatom, near[static_cast<std::size_t>(k)].j);
-    const double nrm = std::sqrt(near[static_cast<std::size_t>(k)].d2);
+    const auto dr = gen::relDist(box, cloud, iatom, near[static_cast<std::size_t>(k)].j);
+    const double nrm = rgsafemath::sqrt_inline(near[static_cast<std::size_t>(k)].d2);
     if (!(nrm > 1.0e-8)) {
       return false;
     }
@@ -544,7 +536,7 @@ double wrap(double q, double L) {
   if (!(L > 0.0)) {
     return q;
   }
-  q = std::fmod(q, L);
+  q = rgsafemath::fmod_inline(q, L);
   if (q < 0.0) {
     q += L;
   }
@@ -559,11 +551,15 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
   if (cloud.nop <= 0 || cloud.box.size() < 3) {
     return study;
   }
+  // The candidates of the adaptive CNA. They come first, so that a frame with
+  // too many of them is refused before the rest of the census runs.
+  std::vector<int> wideOff;
+  std::vector<int> wideCol;
+  if (census && !nneigh::orthoFullCsr(cloud, nullptr, 8.0, wideOff, wideCol, false)) {
+    throw std::runtime_error("cutoff neighbour list failed");
+  }
   const auto rows = nneigh::neighListO(cutoff, cloud, 1);
-  const Cloud published = classified(cloud, rows, 4, true, true);
-  const Cloud noTest = classified(cloud, rows, 4, true, false);
-  const Cloud shellClosed = classified(cloud, rows, 0, true, false);
-  const Cloud ovito = classified(cloud, rows, 0, false, false);
+  const auto labels = chill::compareChillPlus(cloud, rows);
 
   std::vector<char> disagree(static_cast<std::size_t>(cloud.nop), 0);
   std::vector<char> isCrystal(static_cast<std::size_t>(cloud.nop), 0);
@@ -572,9 +568,10 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
   int crystalOviN = 0;
   int faceOviN = 0;
   for (int i = 0; i < cloud.nop; ++i) {
-    const int lp = labelOf(published, i);
-    const int lo = labelOf(ovito, i);
-    const Cause cause = causeOf(lp, labelOf(noTest, i), labelOf(shellClosed, i), lo);
+    const auto &row = labels[static_cast<std::size_t>(i)];
+    const int lp = static_cast<int>(row.published);
+    const int lo = static_cast<int>(row.ovito);
+    const Cause cause = causeOf(lp, static_cast<int>(row.noTest), static_cast<int>(row.shellClosed), lo);
     ++study.causeCount[static_cast<int>(cause)];
     if (lp >= 0 && lp < kLabels) {
       ++study.countPub[lp];
@@ -585,7 +582,7 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
     if (lp >= 0 && lp < kLabels && lo >= 0 && lo < kLabels) {
       ++study.transition[lp][lo];
     }
-    const int shell = std::min(chill::cutoffShellCount(cloud, rows, i), 7);
+    const int shell = std::min(row.shell, 7);
     if (cause == Cause::agree) {
       ++study.shellAgree[shell];
     } else {
@@ -661,11 +658,12 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
     study.prismAtoms += prismAtom[static_cast<std::size_t>(i)] ? 1 : 0;
   }
 
-  int sheetAxis = 2;
+  seams::CellAxis acrossSheet;
   int sheetThin = 0;
   int mostThin = 0;
   for (int axis = 0; axis < 3; ++axis) {
-    const SheetSplit split = splitSheets(cloud, axis);
+    const seams::CellAxis across = seams::cellAxis(cloud, axis);
+    const SheetSplit split = splitSheets(cloud, across);
     if (split.thin > mostThin) {
       mostThin = split.thin;
     }
@@ -674,12 +672,13 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
     // not either of those.
     if (split.thick == 0 && (split.thin == 1 || split.thin == 2) && split.thin > sheetThin) {
       sheetThin = split.thin;
-      sheetAxis = axis;
+      acrossSheet = across;
     }
   }
   study.thinSheets = sheetThin > 0 ? sheetThin : mostThin;
   std::vector<char> sheetAtom(static_cast<std::size_t>(cloud.nop), 0);
   if (sheetThin == 1 || sheetThin == 2) {
+    const gen::FracBox cell = gen::makeFracBox(cloud);
     for (const auto &ring : rings) {
       if (ring.size() != 6) {
         continue;
@@ -696,36 +695,29 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
       if (prismRing || members < 6) {
         continue;
       }
+      // The atoms around the first one, which a ring through a face has in
+      // another image.
       const auto &p0 = cloud.pts[static_cast<std::size_t>(ring[0])];
-      const auto &p1 = cloud.pts[static_cast<std::size_t>(ring[1])];
-      const auto &p2 = cloud.pts[static_cast<std::size_t>(ring[2])];
-      const double e1[3] = {p1.x - p0.x, p1.y - p0.y, p1.z - p0.z};
-      const double e2[3] = {p2.x - p0.x, p2.y - p0.y, p2.z - p0.z};
-      const double nrm[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
-                             e1[0] * e2[1] - e1[1] * e2[0]};
-      const double nn = std::sqrt(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]);
+      std::array<std::array<double, 3>, 6> at;
+      for (std::size_t k = 0; k < at.size(); ++k) {
+        at[k] = gen::relDistFromPoint(cell, cloud, ring[k], p0.x, p0.y, p0.z);
+      }
+      const auto nrm = seams::vec3::cross(at[1], at[2]);
+      const double nn = seams::vec3::norm(nrm);
       if (!(nn > 1.0e-8)) {
         continue;
       }
-      if (std::abs(nrm[sheetAxis] / nn) < 0.85) {
+      if (std::abs(acrossSheet.along(nrm[0], nrm[1], nrm[2]) / nn) < 0.85) {
         continue;
       }
       double meanQ = 0.0;
-      for (int atom : ring) {
-        if (atom < 0 || atom >= cloud.nop) {
-          continue;
-        }
-        meanQ += axisCoord(cloud.pts[static_cast<std::size_t>(atom)], sheetAxis);
+      for (const auto &d : at) {
+        meanQ += acrossSheet.along(d[0], d[1], d[2]);
       }
-      meanQ /= static_cast<double>(members);
+      meanQ /= static_cast<double>(at.size());
       double spread = 0.0;
-      for (int atom : ring) {
-        if (atom < 0 || atom >= cloud.nop) {
-          continue;
-        }
-        spread = std::max(
-            spread,
-            std::abs(axisCoord(cloud.pts[static_cast<std::size_t>(atom)], sheetAxis) - meanQ));
+      for (const auto &d : at) {
+        spread = std::max(spread, std::abs(acrossSheet.along(d[0], d[1], d[2]) - meanQ));
       }
       if (spread > 0.6) {
         continue;
@@ -758,59 +750,32 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
     }
   }
 
-  std::vector<int> wideOff;
-  std::vector<int> wideCol;
-  if (!nneigh::orthoFullCsr(cloud, nullptr, 8.0, wideOff, wideCol, false)) {
-    wideOff.assign(static_cast<std::size_t>(cloud.nop) + 1, 0);
-  }
   const auto q6 = chill::steinhardtQl(cloud, rows, 6);
-  double qDisagree = 0.0;
-  double qAgree = 0.0;
-  int nDisagreeQ = 0;
-  int nAgreeQ = 0;
+  seams::rows::RunningMean qDisagree, qAgree;
+  const gen::FracBox censusBox = gen::makeFracBox(cloud);
   for (int i = 0; i < cloud.nop; ++i) {
-    const int cna = adaptiveCnaLabel(cloud, i, wideOff, wideCol);
-    if (cna == 0) {
+    if (!crystallineShell(censusBox, cloud, i, wideOff, wideCol)) {
       ++study.cnaOther;
     } else {
       ++study.cnaCrystal;
     }
     const bool pass = ptmPass(cloud, i, rows);
     study.ptmPass += pass ? 1 : 0;
-    if (disagree[static_cast<std::size_t>(i)] != 0) {
-      study.ptmPassDisagree += pass ? 1 : 0;
-      if (i < static_cast<int>(q6.ql.size()) && std::isfinite(q6.ql[static_cast<std::size_t>(i)])) {
-        qDisagree += q6.ql[static_cast<std::size_t>(i)];
-        ++nDisagreeQ;
-      }
-    } else if (i < static_cast<int>(q6.ql.size()) &&
-               std::isfinite(q6.ql[static_cast<std::size_t>(i)])) {
-      qAgree += q6.ql[static_cast<std::size_t>(i)];
-      ++nAgreeQ;
+    const auto index = static_cast<std::size_t>(i);
+    const bool different = disagree[index] != 0;
+    study.ptmPassDisagree += different && pass;
+    if (index < q6.ql.size() && std::isfinite(q6.ql[index])) {
+      (different ? qDisagree : qAgree).add(q6.ql[index]);
     }
   }
-  if (nDisagreeQ > 0) {
-    study.q6Disagree = qDisagree / static_cast<double>(nDisagreeQ);
-  }
-  if (nAgreeQ > 0) {
-    study.q6Agree = qAgree / static_cast<double>(nAgreeQ);
-  }
+  study.q6Disagree = qDisagree.value();
+  study.q6Agree = qAgree.value();
   }
 
-  const double lx = lengthOf(cloud, 0);
-  const double ly = lengthOf(cloud, 1);
-  const double lz = lengthOf(cloud, 2);
-  int longAxis = 0;
-  if (ly > lengthOf(cloud, longAxis)) {
-    longAxis = 1;
-  }
-  if (lz > lengthOf(cloud, longAxis)) {
-    longAxis = 2;
-  }
-  const double longL = lengthOf(cloud, longAxis);
-  const double midL = longAxis == 0 ? std::max(ly, lz) : longAxis == 1 ? std::max(lx, lz)
-                                                                       : std::max(lx, ly);
-  study.kind = (longL > 1.3 * midL) ? Kind::slab : Kind::nucleus;
+  const int longAxis = seams::widestAxis(cloud);
+  const seams::CellAxis across = seams::cellAxis(cloud, longAxis);
+  const double longL = across.length;
+  study.kind = longL > 1.3 * seams::faceRepeat(cloud, longAxis) ? Kind::slab : Kind::nucleus;
   study.axis = study.kind == Kind::slab ? longAxis : -1;
 
   const double dr = binWidth > 0.0 ? binWidth : 1.0;
@@ -852,13 +817,14 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
   if (study.kind == Kind::nucleus && anchor >= 0) {
     std::array<double, 3> acc{0.0, 0.0, 0.0};
     int nC = 0;
+    const gen::FracBox box = gen::makeFracBox(cloud);
     for (int i = 0; i < cloud.nop; ++i) {
       if (isCrystal[static_cast<std::size_t>(i)] == 0) {
         continue;
       }
-      const auto drv = gen::relDistFromPoint(cloud, anchor, cloud.pts[static_cast<std::size_t>(i)].x,
-                                             cloud.pts[static_cast<std::size_t>(i)].y,
-                                             cloud.pts[static_cast<std::size_t>(i)].z);
+      const auto drv = gen::relDistFromPoint(
+          box, cloud, anchor, cloud.pts[static_cast<std::size_t>(i)].x,
+          cloud.pts[static_cast<std::size_t>(i)].y, cloud.pts[static_cast<std::size_t>(i)].z);
       acc[0] += drv[0];
       acc[1] += drv[1];
       acc[2] += drv[2];
@@ -872,7 +838,7 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
   }
 
   if (study.kind == Kind::slab) {
-    const int nb = std::max(8, static_cast<int>(std::lround(longL / dr)));
+    const int nb = std::max(8, static_cast<int>(rgsafemath::round_inline(longL / dr)));
     const double width = longL / static_cast<double>(nb);
     den.assign(static_cast<std::size_t>(nb), 0);
     cPub.assign(den.size(), 0);
@@ -884,22 +850,18 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
     for (int b = 0; b < nb; ++b) {
       mid[static_cast<std::size_t>(b)] = (static_cast<double>(b) + 0.5) * width;
     }
-    const double origin = originOf(cloud, longAxis);
     for (int i = 0; i < cloud.nop; ++i) {
-      double q = axisCoord(cloud.pts[static_cast<std::size_t>(i)], longAxis) - origin;
-      q = std::fmod(q, longL);
-      if (q < 0.0) {
-        q += longL;
-      }
+      const double q = foldedPlace(across, cloud.pts[static_cast<std::size_t>(i)]);
       int bin = static_cast<int>(q / width);
       if (bin >= nb) {
         bin = nb - 1;
       }
-      pushAtom(bin, i, labelOf(published, i), labelOf(ovito, i));
+      const auto &row = labels[static_cast<std::size_t>(i)];
+      pushAtom(bin, i, static_cast<int>(row.published), static_cast<int>(row.ovito));
     }
   } else {
-    const double rMax = 0.5 * std::min(lx, std::min(ly, lz));
-    const int nb = std::max(4, static_cast<int>(std::ceil(rMax / dr)));
+    const double rMax = 0.5 * seams::shortestRepeat(cloud);
+    const int nb = std::max(4, static_cast<int>(rgsafemath::ceil_inline(rMax / dr)));
     den.assign(static_cast<std::size_t>(nb), 0);
     cPub.assign(den.size(), 0);
     sPub.assign(den.size(), 0);
@@ -917,7 +879,8 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
       if (bin >= nb) {
         bin = nb - 1;
       }
-      pushAtom(bin, i, labelOf(published, i), labelOf(ovito, i));
+      const auto &row = labels[static_cast<std::size_t>(i)];
+      pushAtom(bin, i, static_cast<int>(row.published), static_cast<int>(row.ovito));
     }
   }
 
@@ -959,12 +922,7 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
       return std::abs(r - profile.fronts[0].position);
     }
     double best = -1.0;
-    const double origin = originOf(cloud, longAxis);
-    double q = axisCoord(cloud.pts[static_cast<std::size_t>(i)], longAxis) - origin;
-    q = std::fmod(q, longL);
-    if (q < 0.0) {
-      q += longL;
-    }
+    const double q = foldedPlace(across, cloud.pts[static_cast<std::size_t>(i)]);
     for (const auto &front : profile.fronts) {
       if (!front.defined) {
         continue;
@@ -977,27 +935,18 @@ Study studyCloud(Cloud cloud, double cutoff, double binWidth, bool census) {
     }
     return best;
   };
-  double sumBad = 0.0;
-  double sumGood = 0.0;
+  seams::rows::RunningMean depthDisagree, depthAgree;
   for (int i = 0; i < cloud.nop; ++i) {
     const double d = depthTo(study.solidPub, i);
     if (!(d >= 0.0)) {
       continue;
     }
-    if (disagree[static_cast<std::size_t>(i)] != 0) {
-      sumBad += d;
-      ++study.depthDisagreeN;
-    } else {
-      sumGood += d;
-      ++study.depthAgreeN;
-    }
+    (disagree[static_cast<std::size_t>(i)] ? depthDisagree : depthAgree).add(d);
   }
-  if (study.depthDisagreeN > 0) {
-    study.depthDisagree = sumBad / static_cast<double>(study.depthDisagreeN);
-  }
-  if (study.depthAgreeN > 0) {
-    study.depthAgree = sumGood / static_cast<double>(study.depthAgreeN);
-  }
+  study.depthDisagreeN = depthDisagree.size();
+  study.depthAgreeN = depthAgree.size();
+  study.depthDisagree = depthDisagree.value();
+  study.depthAgree = depthAgree.value();
   return study;
 }
 
@@ -1129,15 +1078,12 @@ double slope(const std::vector<double> &x, const std::vector<double> &y) {
     const auto [lo, hi] = std::minmax_element(v.begin(), v.begin() + n);
     const double origin = std::midpoint(*lo, *hi);
     const double span = std::max(origin - *lo, *hi - origin);
-    int exponent = 0;
-    if (span > 0x1p400 || (span > 0.0 && span < 0x1p-400)) {
-      std::frexp(span, &exponent);
-    }
+    const int exponent = seams::rows::fitExponent(span);
     for (int i = 0; i < n; ++i) {
       const double d = v[static_cast<std::size_t>(i)] - origin;
-      delta[i] = exponent == 0 ? d : std::scalbn(d, -exponent);
+      delta[i] = rgsafemath::ldexp_inline(d, -exponent);
     }
-    const double offset = seams::product::reduce(delta, n, sum) / n;
+    const double offset = seams::product::mean(delta, n, sum);
     for (int i = 0; i < n; ++i) {
       delta[i] -= offset;
     }
@@ -1153,7 +1099,7 @@ double slope(const std::vector<double> &x, const std::vector<double> &y) {
   }
   const int ey = center(y, dy);
   const double num = seams::product::realDotValue(dx, dy, n, product);
-  return std::scalbn(num / den, ey - ex);
+  return rgsafemath::ldexp_inline(num / den, ey - ex);
 }
 
 Growth studyTrajectory(const std::string &path, double dumpEveryPs, double cutoff) {
@@ -1202,15 +1148,13 @@ std::string formatGrowth(const Growth &growth) {
         "thick_solid_pub thick_solid_ovi thick_crystal_pub thick_crystal_ovi "
         "width_solid_pub width_solid_ovi pos0_pub pos1_pub pos0_ovi pos1_ovi\n";
   auto widthMean = [](const Profile &profile) {
-    double sum = 0.0;
-    int n = 0;
+    seams::rows::RunningMean widths;
     for (const auto &front : profile.fronts) {
       if (front.defined && front.width > 0.0) {
-        sum += front.width;
-        ++n;
+        widths.add(front.width);
       }
     }
-    return n > 0 ? sum / static_cast<double>(n) : 0.0;
+    return widths.value();
   };
   auto posAt = [](const Profile &profile, std::size_t i) {
     return i < profile.fronts.size() ? profile.fronts[i].position : 0.0;
@@ -1257,16 +1201,9 @@ std::string formatQ6Growth(const std::string &path, double dumpEveryPs, double c
       break;
     }
     const auto q6 = chill::steinhardtQlCutoff(cloud, cutoff, 6, 1, true);
-    int axis = 0;
-    double length = lengthOf(cloud, 0);
-    for (int a = 1; a < 3; ++a) {
-      const double edge = lengthOf(cloud, a);
-      if (edge > length) {
-        length = edge;
-        axis = a;
-      }
-    }
-    const double origin = originOf(cloud, axis);
+    const int axis = seams::widestAxis(cloud);
+    const seams::CellAxis across = seams::cellAxis(cloud, axis);
+    const double length = across.length;
     std::vector<int> iceHist(static_cast<std::size_t>(nBins), 0);
     std::vector<int> liqHist(static_cast<std::size_t>(nBins), 0);
     int nIce = 0;
@@ -1274,12 +1211,8 @@ std::string formatQ6Growth(const std::string &path, double dumpEveryPs, double c
     std::vector<int> barCount(thresholds.size(), 0);
     std::vector<int> localCount(thresholds.size(), 0);
     for (int i = 0; i < cloud.nop; ++i) {
-      double q = axisCoord(cloud.pts[static_cast<std::size_t>(i)], axis) - origin;
-      q = std::fmod(q, length);
-      if (q < 0.0) {
-        q += length;
-      }
-      const double frac = length > 0.0 ? q / length : 0.0;
+      const double frac =
+          length > 0.0 ? foldedPlace(across, cloud.pts[static_cast<std::size_t>(i)]) / length : 0.0;
       const bool ice = frac >= 0.40 && frac < 0.60;
       const bool liq = frac < 0.10 || frac >= 0.90;
       const double bar = i < static_cast<int>(q6.qlBar.size()) ? q6.qlBar[static_cast<std::size_t>(i)] : 0.0;
@@ -1353,17 +1286,16 @@ std::string formatQ6Growth(const std::string &path, double dumpEveryPs, double c
 
 Cloud nanotube(int ring, int stacks, double bond) {
   Cloud cloud;
-  const double pi = std::acos(-1.0);
-  const double radius = bond / (2.0 * std::sin(pi / static_cast<double>(ring)));
+  const double radius = bond / (2.0 * rgsafemath::sinpi_certified(1.0 / static_cast<double>(ring)));
   const double length = static_cast<double>(stacks) * bond;
   cloud.box = {12.0, 12.0, length};
   cloud.boxLow = {0.0, 0.0, 0.0};
   cloud.currentFrame = 1;
   for (int s = 0; s < stacks; ++s) {
     for (int k = 0; k < ring; ++k) {
-      const double ang = 2.0 * pi * static_cast<double>(k) / static_cast<double>(ring);
-      addPoint(cloud, 6.0 + radius * std::cos(ang), 6.0 + radius * std::sin(ang),
-               static_cast<double>(s) * bond);
+      const auto [sine, cosine] =
+          rgsafemath::sincospi_certified(2.0 * static_cast<double>(k) / static_cast<double>(ring));
+      addPoint(cloud, 6.0 + radius * cosine, 6.0 + radius * sine, static_cast<double>(s) * bond);
     }
   }
   return cloud;
@@ -1371,8 +1303,8 @@ Cloud nanotube(int ring, int stacks, double bond) {
 
 Cloud honeycombSheet(int nx, int ny, int layers, double bond) {
   Cloud cloud;
-  const double a = bond * std::sqrt(3.0);
-  const double height = a * std::sqrt(3.0);
+  const double a = bond * rgsafemath::sqrt_inline(3.0);
+  const double height = a * rgsafemath::sqrt_inline(3.0);
   cloud.box = {static_cast<double>(nx) * a, static_cast<double>(ny) * height, 20.0};
   cloud.boxLow = {0.0, 0.0, 0.0};
   cloud.currentFrame = 1;

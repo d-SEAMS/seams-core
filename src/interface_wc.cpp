@@ -11,9 +11,16 @@
 #include <interface_order.hpp>
 
 #include <bop.hpp>
+#include <cell_axis.hpp>
+#include <citations_registry.hpp>
 #include <generic.hpp>
+#include <image_row.hpp>
 #include <neighbours.hpp>
+#include <order_rows.hpp>
 #include <ozaki.hpp>
+#include <percentile.hpp>
+#include <rgsafemath.hpp>
+#include <vec3.hpp>
 
 #include <algorithm>
 #include <array>
@@ -21,7 +28,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <limits>
 #include <sstream>
 #include <vector>
@@ -31,45 +37,11 @@ namespace {
 
 using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
 
-// Type 7 interpolates two adjacent order statistics. Partition at the
-// inner one so that the search for its neighbour scans the shorter tail.
-template <class T, class Value = std::identity>
-double quantile7(std::vector<T> &values, double q, Value value = {}) {
-  const double pos = q * static_cast<double>(values.size() - 1);
-  const auto lo = static_cast<std::ptrdiff_t>(pos);
-  const double frac = pos - static_cast<double>(lo);
-  auto pivot = values.begin() + lo;
-  if (frac == 0.0) {
-    std::nth_element(values.begin(), pivot, values.end());
-    return value(*pivot);
-  }
-  // Round the upper contribution first. Otherwise contraction can
-  // choose opposite products for ranked totals and sorted means.
-  const auto interpolate = [frac](double lower, double upper) {
-    const volatile double upperPart = frac * upper;
-    return (1.0 - frac) * lower + upperPart;
-  };
-  if (q < 0.5) {
-    ++pivot;
-    std::nth_element(values.begin(), pivot, values.end());
-    return interpolate(value(*std::max_element(values.begin(), pivot)), value(*pivot));
-  }
-  std::nth_element(values.begin(), pivot, values.end());
-  return interpolate(value(*pivot), value(*std::min_element(pivot + 1, values.end())));
-}
-
-std::uint64_t xorshift(std::uint64_t &state) {
-  state ^= state << 13;
-  state ^= state >> 7;
-  state ^= state << 17;
-  return state;
-}
-
 // A shared power of two turns each observation into an exact integer if
 // its low bits fit. Reserve enough headroom for n copies of the largest
-// magnitude. A wider range needs the full reproducible sum on every draw.
-bool rankDraws(const std::vector<double> &samples, int nDraw, std::uint64_t state,
-               BootstrapInterval &out) {
+// magnitude. A wider range needs the selected reduction on every draw.
+bool rankDraws(const std::vector<double> &samples, int nDraw, seams::rows::MeanDraws pick,
+               seams::product::Reduction sum, BootstrapInterval &out) {
   double largest = 0.0;
   for (double x : samples) {
     if (!std::isfinite(x) || (x == 0.0 && std::signbit(x))) {
@@ -77,8 +49,7 @@ bool rankDraws(const std::vector<double> &samples, int nDraw, std::uint64_t stat
     }
     largest = std::max(largest, std::abs(x));
   }
-  int exponent = 0;
-  std::frexp(largest, &exponent);
+  const int exponent = rgsafemath::frexp_exponent_inline(largest);
   const std::size_t n = samples.size();
   constexpr int digits = std::numeric_limits<std::int64_t>::digits;
   // A tiny negative mean can round to -0 and tie with +0. Keep
@@ -90,8 +61,9 @@ bool rankDraws(const std::vector<double> &samples, int nDraw, std::uint64_t stat
   std::vector<std::int64_t> weights;
   weights.reserve(n);
   for (double x : samples) {
-    const double scaled = std::ldexp(x, scale);
-    if (std::trunc(scaled) != scaled || std::ldexp(scaled, -scale) != x) {
+    const double scaled = rgsafemath::ldexp_inline(x, scale);
+    if (rgsafemath::trunc_inline(scaled) != scaled ||
+        rgsafemath::ldexp_inline(scaled, -scale) != x) {
       return false;
     }
     weights.push_back(static_cast<std::int64_t>(scaled));
@@ -102,22 +74,28 @@ bool rankDraws(const std::vector<double> &samples, int nDraw, std::uint64_t stat
   for (int draw = 0; draw < nDraw; ++draw) {
     std::int64_t total = 0;
     for (std::size_t i = 0; i < n; ++i) {
-      total += weights[xorshift(state) % n];
+      total += weights[pick()];
     }
     totals.push_back(total);
   }
 
-  // Rounding a sum and dividing by n both preserve rank. Only the
-  // adjacent totals entering each percentile need rounding. Each signed
-  // part has at most 32 significant bits and the two have the same sign.
-  const auto mean = [scale, n](std::int64_t total) {
+  // Division by n preserves rank. Only the adjacent totals entering
+  // each percentile need rounding. Each signed part has at most 32
+  // significant bits and the two have the same sign.
+  const auto mean = [scale, n, sum](std::int64_t total) {
     constexpr std::int64_t base = std::int64_t{1} << 32;
-    const double parts[] = {std::ldexp(static_cast<double>(total / base), 32 - scale),
-                            std::ldexp(static_cast<double>(total % base), -scale)};
+    double parts[] = {static_cast<double>(total / base) * 0x1p32, static_cast<double>(total % base)};
+    if (sum == seams::product::Reduction::Neumaier) {
+      // Divide in integer units so a finite mean can have a sum above DBL_MAX.
+      return rgsafemath::ldexp_inline(rgsafemath::mean2_by(parts, 2, static_cast<double>(n)), -scale);
+    }
+    for (double &part : parts) {
+      part = rgsafemath::ldexp_inline(part, -scale);
+    }
     return seams::product::reproSum(parts, 2) / static_cast<double>(n);
   };
-  out.lo = quantile7(totals, 0.025, mean);
-  out.hi = quantile7(totals, 0.975, mean);
+  out.lo = seams::rows::quantile7(totals, 0.025, mean);
+  out.hi = seams::rows::quantile7(totals, 0.975, mean);
   return true;
 }
 
@@ -135,7 +113,7 @@ double tenNinety(const std::vector<double> &coord, const std::vector<double> &va
   const auto first = value.size() * 3 / 4;
   const int count = static_cast<int>(value.size() - first);
   const double lo =
-      seams::product::reduce(value.data() + first, count, seams::product::reduction()) / count;
+      seams::product::mean(value.data() + first, count, seams::product::reduction());
   if (!(hi > lo)) {
     return 0.0;
   }
@@ -186,31 +164,31 @@ BootstrapInterval bootstrapMean(const std::vector<double> &samples, int nDraw, s
   }
   const auto sum = seams::product::reduction();
   const int n = static_cast<int>(samples.size());
-  out.mean = seams::product::reduce(samples.data(), n, sum) / n;
-  std::uint64_t state = seed == 0 ? 1 : seed;
-  if (sum == seams::product::Reduction::Repro &&
-      n > 1 && rankDraws(samples, nDraw, state, out)) {
+  out.mean = seams::product::mean(samples.data(), n, sum);
+  seams::rows::MeanDraws index(seed, samples.size());
+  if ((sum == seams::product::Reduction::Repro || sum == seams::product::Reduction::Neumaier) &&
+      n > 1 && rankDraws(samples, nDraw, index, sum, out)) {
     out.excludesZero = out.lo > 0.0 || out.hi < 0.0;
     return out;
   }
   std::vector<double> means;
   means.reserve(static_cast<std::size_t>(nDraw));
   std::vector<double> resample(sum == seams::product::Reduction::Left ? 0 : samples.size());
-  const auto pick = [&] { return samples[xorshift(state) % samples.size()]; };
+  const auto pick = [&] { return samples[index()]; };
   for (int draw = 0; draw < nDraw; ++draw) {
-    double acc = 0.0;
     if (sum == seams::product::Reduction::Left) {
+      double acc = 0.0;
       for (int i = 0; i < n; ++i) {
         acc += pick();
       }
+      means.push_back(acc / n);
     } else {
       std::generate(resample.begin(), resample.end(), pick);
-      acc = seams::product::reduce(resample.data(), n, sum);
+      means.push_back(seams::product::mean(resample.data(), n, sum));
     }
-    means.push_back(acc / n);
   }
-  out.lo = quantile7(means, 0.025);
-  out.hi = quantile7(means, 0.975);
+  out.lo = seams::rows::quantile7(means, 0.025);
+  out.hi = seams::rows::quantile7(means, 0.975);
   out.excludesZero = out.lo > 0.0 || out.hi < 0.0;
   return out;
 }
@@ -226,22 +204,18 @@ BootstrapInterval pairedDifference(const std::vector<double> &a, const std::vect
 }
 
 WillardChandler willardChandler(Cloud cloud, double xi) {
+  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   WillardChandler surface;
   surface.xi = xi;
   if (cloud.nop < 16 || cloud.box.size() < 3 || !(xi > 0.0)) {
     return surface;
   }
   const auto rows = nneigh::neighListO(3.5, cloud, 1);
-  Cloud published = cloud;
-  chill::getCorrelPlus(published, rows, false, 4, true);
-  chill::getIceTypePlusNoPrint(published, rows, false, true);
-  Cloud ovito = cloud;
-  chill::getCorrelPlus(ovito, rows, false, 0, false);
-  chill::getIceTypePlusNoPrint(ovito, rows, false, false);
+  const auto labels = chill::compareChillPlus(cloud, rows);
 
   int anchor = -1;
   for (int i = 0; i < cloud.nop; ++i) {
-    const int label = static_cast<int>(published.pts[static_cast<std::size_t>(i)].iceType);
+    const int label = static_cast<int>(labels[static_cast<std::size_t>(i)].published);
     if (label == static_cast<int>(molSys::atom_state_type::cubic) ||
         label == static_cast<int>(molSys::atom_state_type::hexagonal)) {
       anchor = i;
@@ -251,15 +225,16 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
   if (anchor < 0) {
     return surface;
   }
-  const auto box = gen::makeFracBox(cloud);
+  const gen::ImageRow images(cloud);
+  const auto &box = images.box();
   const auto sum = seams::product::reduction();
   const auto meanOf = [sum](const std::vector<double> &values) {
     const int n = static_cast<int>(values.size());
-    return n > 0 ? seams::product::reduce(values.data(), n, sum) / n : 0.0;
+    return n > 0 ? seams::product::mean(values.data(), n, sum) : 0.0;
   };
   std::array<std::vector<double>, 3> offsets;
   for (int i = anchor; i < cloud.nop; ++i) {
-    const int label = static_cast<int>(published.pts[static_cast<std::size_t>(i)].iceType);
+    const int label = static_cast<int>(labels[static_cast<std::size_t>(i)].published);
     if (label != static_cast<int>(molSys::atom_state_type::cubic) &&
         label != static_cast<int>(molSys::atom_state_type::hexagonal)) {
       continue;
@@ -277,8 +252,7 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
   const double cx = origin.x - meanOf(offsets[0]);
   const double cy = origin.y - meanOf(offsets[1]);
   const double cz = origin.z - meanOf(offsets[2]);
-  const double rMax =
-      0.5 * std::min(cloud.box[0], std::min(cloud.box[1], cloud.box[2]));
+  const double rMax = 0.5 * seams::shortestRepeat(cloud);
   const double cut2 = (3.0 * xi) * (3.0 * xi);
   const int nTheta = 12;
   const int nPhi = 24;
@@ -287,53 +261,56 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
   const int nR = std::max(4, static_cast<int>(rMax / dr));
 
   const double s2 = xi * xi;
-  const double norm = std::pow(2.0 * pi * s2, -1.5);
+  const double spread = 2.0 * pi * s2;
+  const double norm = 1.0 / (spread * rgsafemath::sqrt_inline(spread));
   std::vector<double> weights;
   weights.reserve(static_cast<std::size_t>(cloud.nop));
-  double span = std::max({std::abs(cx), std::abs(cy), std::abs(cz)}) + dr * nR;
-  span = std::max({span, box.lx, box.ly, box.lz});
-  for (const auto &p : cloud.pts) {
-    span = std::max({span, std::abs(p.x), std::abs(p.y), std::abs(p.z)});
-  }
-  const bool ortho = !box.triclinic && gen::plainWrapCertifies(box, span);
-  using XYZ = std::array<double, 3>;
-  const auto squared = [](const XYZ &v) { return v[0] * v[0] + v[1] * v[1] + v[2] * v[2]; };
-  std::vector<XYZ> points, candidates;
-  if (ortho) {
-    points.reserve(static_cast<std::size_t>(cloud.nop));
-    candidates.reserve(static_cast<std::size_t>(cloud.nop));
-    for (int i = 0; i < cloud.nop; ++i) {
-      const auto &p = cloud.pts[static_cast<std::size_t>(i)];
-      points.push_back({p.x, p.y, p.z});
-    }
-  }
-  // Every probe in a segment lies within half its length of the midpoint.
-  // Expand the screening sphere by that distance and a rounding allowance.
-  // The exact three-sigma cut is applied per probe, in the input atom order.
-  auto selectSegment = [&](double x, double y, double z, double halfLength) {
-    candidates.clear();
-    const double reach = 3.0 * xi + halfLength + 64.0 * std::numeric_limits<double>::epsilon() * span;
-    for (const auto &p : points) {
-      if (squared(gen::fracDelta(box, p[0], p[1], p[2], x, y, z)) <= reach * reach) {
-        candidates.push_back(p);
+  const double extent = std::max({std::abs(cx), std::abs(cy), std::abs(cz)}) + dr * nR;
+  const double span = std::max({extent, images.span(), box.lx, box.ly, box.lz,
+                                std::abs(box.xy), std::abs(box.xz), std::abs(box.yz)});
+  const std::vector<double> points = gen::ImageRow::pack(cloud);
+  std::vector<double> candidates;
+  std::vector<double> row;
+  // A box that is not a cell has no batch distance.
+  const auto measure = [&](const std::array<double, 3> &at, const std::vector<double> &xyz,
+                           double reach) {
+    row.resize(xyz.size() / 3);
+    if (!images.squared(at.data(), xyz.data(), row.size(), row.data(), reach)) {
+      for (std::size_t k = 0; k < row.size(); ++k) {
+        row[k] = seams::vec3::squared(gen::triclinicMinImage(cloud, xyz[3 * k], xyz[3 * k + 1],
+                                                             xyz[3 * k + 2], at[0], at[1], at[2]));
       }
     }
   };
-  auto densityAt = [&](double x, double y, double z) {
-    weights.clear();
-    const auto add = [&](double d2) {
+  // The density is taken at places dr apart, in segments of this many.
+  constexpr int segment = 12;
+  const double slack = 1024.0 * std::numeric_limits<double>::epsilon() * span;
+  // Every probe in a segment lies within half its length of the midpoint.
+  // Expand the screening sphere by that distance and a rounding allowance.
+  // The exact three-sigma cut is applied per probe, in the input atom order.
+  auto selectSegment = [&](const std::array<double, 3> &at, double halfLength) {
+    candidates.clear();
+    const double reach = 3.0 * xi + halfLength + slack;
+    measure(at, points, reach * reach);
+    for (std::size_t k = 0; k < row.size(); ++k) {
+      if (row[k] <= reach * reach) {
+        candidates.insert(candidates.end(), {points[3 * k], points[3 * k + 1], points[3 * k + 2]});
+      }
+    }
+  };
+  std::vector<double> exponents;
+  auto densityAt = [&](const std::array<double, 3> &at) {
+    measure(at, candidates, cut2);
+    exponents.clear();
+    for (const double d2 : row) {
       if (d2 < cut2) {
-        weights.push_back(norm * std::exp(-0.5 * d2 / s2));
+        exponents.push_back(-0.5 * d2 / s2);
       }
-    };
-    if (ortho) {
-      for (const auto &p : candidates) {
-        add(squared(gen::fracDelta(box, p[0], p[1], p[2], x, y, z)));
-      }
-    } else {
-      for (int i = 0; i < cloud.nop; ++i) {
-        add(squared(gen::relDistFromPoint(box, cloud, i, x, y, z)));
-      }
+    }
+    weights.resize(exponents.size());
+    rgsafemath::exp_certified_slice(exponents.data(), weights.data(), weights.size());
+    for (double &w : weights) {
+      w *= norm;
     }
     return seams::product::reduce(weights.data(), static_cast<int>(weights.size()), sum);
   };
@@ -346,24 +323,25 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
                                          std::vector<double>(static_cast<std::size_t>(nR), 0.0));
   int ray = 0;
   for (int it = 0; it < nTheta; ++it) {
-    const double theta = (static_cast<double>(it) + 0.5) * pi / nTheta;
-    const double st = std::sin(theta);
-    const double ct = std::cos(theta);
+    const auto [st, ct] = rgsafemath::sincospi_certified((static_cast<double>(it) + 0.5) / nTheta);
     for (int ip = 0; ip < nPhi; ++ip, ++ray) {
-      const double phi = (static_cast<double>(ip) + 0.5) * 2.0 * pi / nPhi;
-      const double ux = st * std::cos(phi);
-      const double uy = st * std::sin(phi);
-      const double uz = ct;
-      direction[static_cast<std::size_t>(ray)] = {ux, uy, uz};
+      const auto [sp, cp] =
+          rgsafemath::sincospi_certified((static_cast<double>(ip) + 0.5) * 2.0 / nPhi);
+      const std::array<double, 3> u = {st * cp, st * sp, ct};
+      direction[static_cast<std::size_t>(ray)] = u;
+      const auto pointAt = [&](double r) {
+        std::array<double, 3> at = {cx, cy, cz};
+        rgsafemath::geometry::move_along3(at.data(), r, u.data(), at.data());
+        return at;
+      };
       for (int ir = 1; ir < nR; ++ir) {
-        constexpr int segment = 12;
-        if (ortho && (ir - 1) % segment == 0) {
+        if ((ir - 1) % segment == 0) {
           const double half = 0.5 * dr * std::min(segment - 1, nR - 1 - ir);
           const double mid = ir * dr + half;
-          selectSegment(cx + ux * mid, cy + uy * mid, cz + uz * mid, half);
+          selectSegment(pointAt(mid), half);
         }
         const double r = ir * dr;
-        const double rho = densityAt(cx + ux * r, cy + uy * r, cz + uz * r);
+        const double rho = densityAt(pointAt(r));
         along[static_cast<std::size_t>(ray)][static_cast<std::size_t>(ir)] = rho;
         if (r < 4.0) {
           inner.push_back(rho);
@@ -414,7 +392,7 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
   }
   const double variance = seams::product::realDotValue(
       kept.data(), kept.data(), surface.nRays, seams::product::mode()) / surface.nRays;
-  surface.surfaceRms = std::sqrt(variance);
+  surface.surfaceRms = rgsafemath::sqrt_inline(variance);
 
   const int nBin = 48;
   const double d0 = -8.0;
@@ -424,21 +402,17 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
   std::vector<int> solidO(count.size(), 0);
   for (int i = 0; i < cloud.nop; ++i) {
     const auto drv = gen::relDistFromPoint(box, cloud, i, cx, cy, cz);
-    const double vx = drv[0];
-    const double vy = drv[1];
-    const double vz = drv[2];
-    const double r = std::sqrt(vx * vx + vy * vy + vz * vz);
+    const double r = seams::vec3::norm(drv);
     if (!(r > 1.0e-8)) {
       continue;
     }
     int best = 0;
-    double bestDot = -2.0;
+    double bestDot = -2.0 * r;
     for (int k = 0; k < nTheta * nPhi; ++k) {
       if (radius[static_cast<std::size_t>(k)] < 0.0) {
         continue;
       }
-      const auto &u = direction[static_cast<std::size_t>(k)];
-      const double dot = (vx * u[0] + vy * u[1] + vz * u[2]) / r;
+      const double dot = seams::vec3::dot(drv, direction[static_cast<std::size_t>(k)]);
       if (dot > bestDot) {
         bestDot = dot;
         best = k;
@@ -450,8 +424,8 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
       continue;
     }
     ++count[static_cast<std::size_t>(bin)];
-    const int lp = static_cast<int>(published.pts[static_cast<std::size_t>(i)].iceType);
-    const int lo = static_cast<int>(ovito.pts[static_cast<std::size_t>(i)].iceType);
+    const int lp = static_cast<int>(labels[static_cast<std::size_t>(i)].published);
+    const int lo = static_cast<int>(labels[static_cast<std::size_t>(i)].ovito);
     solidP[static_cast<std::size_t>(bin)] += solidLabel(lp) ? 1 : 0;
     solidO[static_cast<std::size_t>(bin)] += solidLabel(lo) ? 1 : 0;
   }
@@ -482,9 +456,9 @@ WillardChandler willardChandler(Cloud cloud, double xi) {
         continue;
       }
       const double frac = idx - static_cast<double>(lo);
-      const auto &row = along[static_cast<std::size_t>(k)];
-      weights.push_back(row[static_cast<std::size_t>(lo)] * (1.0 - frac) +
-                        row[static_cast<std::size_t>(lo + 1)] * frac);
+      const auto &profile = along[static_cast<std::size_t>(k)];
+      weights.push_back(profile[static_cast<std::size_t>(lo)] * (1.0 - frac) +
+                        profile[static_cast<std::size_t>(lo + 1)] * frac);
     }
     fieldX.push_back(delta);
     fieldY.push_back(meanOf(weights));

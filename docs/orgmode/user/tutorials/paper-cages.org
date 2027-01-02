@@ -5,7 +5,7 @@ A clathrate cage is a closed polyhedron of primitive rings. The
 signature is the face list: \(5^{12}\) is twelve pentagons, and
 \(5^{12}6^{2}\) adds two hexagons. Counting those polyhedra is how you
 tell sI from sII from sH. GenIce builds the empty host. Guests would
-sit in the cages and are left out here, because the census is of the
+sit in the cages and are omitted; the census counts only the
 water rings.
 
 Use only the oxygen sites in the LAMMPS trajectory. Hydrogens

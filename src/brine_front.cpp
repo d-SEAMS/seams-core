@@ -13,52 +13,33 @@
 //-----------------------------------------------------------------------------------
 
 #include <brine_front.hpp>
-#include <index_range.hpp>
+#include <cell_axis.hpp>
+#include <cluster_rows.hpp>
 
 #include <franzblau.hpp>
 #include <generic.hpp>
+#include <neighbours.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <unordered_set>
-#include <utility>
+
+#include <centred.hpp>
+#include <rgsafemath.hpp>
 
 namespace site {
 namespace {
 
 using Cloud = molSys::PointCloud<molSys::Point<double>, double>;
 
-double axisOf(const molSys::Point<double> &p, int axis) {
-  if (axis == 0) {
-    return p.x;
-  }
-  if (axis == 1) {
-    return p.y;
-  }
-  return p.z;
-}
-
-double boxLength(const Cloud &cloud, int axis) {
-  if (axis < 0 || static_cast<std::size_t>(axis) >= cloud.box.size()) {
-    return 0;
-  }
-  return cloud.box[static_cast<std::size_t>(axis)];
-}
-
-double boxOrigin(const Cloud &cloud, int axis) {
-  if (axis < 0 || static_cast<std::size_t>(axis) >= cloud.boxLow.size()) {
-    return 0;
-  }
-  return cloud.boxLow[static_cast<std::size_t>(axis)];
-}
-
 double fold(double z, double origin, double length) {
   if (length <= 0) {
     return z;
   }
   double u = (z - origin) / length;
-  u -= std::floor(u);
+  if (!(u >= 0 && u < 1)) {
+    u -= rgsafemath::floor_inline(u);
+  }
   if (u < 0) {
     u += 1;
   }
@@ -77,99 +58,42 @@ double molalityOf(int nIon, int nWater, int ionsPerFormula) {
   return formulas / kg;
 }
 
-struct Cells {
-  double cell = 1;
-  int nx = 1;
-  int ny = 1;
-  int nz = 1;
-  std::vector<std::vector<int>> buckets;
-};
-
-Cells makeCells(const Cloud &cloud, const std::vector<int> &members, double cutoff) {
-  Cells cells;
-  const double lx = cloud.box.size() > 0 ? cloud.box[0] : 1;
-  const double ly = cloud.box.size() > 1 ? cloud.box[1] : 1;
-  const double lz = cloud.box.size() > 2 ? cloud.box[2] : 1;
-  cells.cell = cutoff > 0 ? cutoff : 1;
-  cells.nx = std::max(1, static_cast<int>(std::floor(lx / cells.cell)));
-  cells.ny = std::max(1, static_cast<int>(std::floor(ly / cells.cell)));
-  cells.nz = std::max(1, static_cast<int>(std::floor(lz / cells.cell)));
-  cells.cell = cutoff;
-  seams::coarsenUntilFits(cells.nx, cells.ny, cells.nz, 1);
-  int nBuckets = 0;
-  if (!seams::gridFits(cells.nx, cells.ny, cells.nz, nBuckets)) {
-    cells.nx = cells.ny = cells.nz = 1;
-    nBuckets = 1;
+// The marked atoms near each other through the periodic cell, as rows of cloud
+// indices in ascending order. A row can hold an atom a hair past the cutoff,
+// so the caller tests the distance. Without a cell that repeats along all
+// three axes a row holds every marked atom.
+class Near {
+public:
+  Near(const Cloud &cloud, const std::vector<char> &marked, double cutoff) {
+    for (std::size_t i = 0; i < marked.size(); ++i) {
+      if (marked[i] != 0) {
+        members_.push_back(static_cast<int>(i));
+      }
+    }
+    listed_ = nneigh::orthoFullCsr(cloud, &members_, cutoff * (1.0 + 1e-9) + 1e-9, offsets_, cols_);
   }
-  cells.buckets.resize(static_cast<std::size_t>(nBuckets));
-  auto bin = [&](double value, double origin, double length, int n) {
-    if (length <= 0 || n <= 1) {
-      return 0;
-    }
-    int b = static_cast<int>(std::floor((fold(value, origin, length) - origin) / length * n));
-    if (b < 0) {
-      b = 0;
-    }
-    if (b >= n) {
-      b = n - 1;
-    }
-    return b;
-  };
-  const double x0 = boxOrigin(cloud, 0);
-  const double y0 = boxOrigin(cloud, 1);
-  const double z0 = boxOrigin(cloud, 2);
-  for (int index : members) {
-    const auto &p = cloud.pts[static_cast<std::size_t>(index)];
-    const int ix = bin(p.x, x0, lx, cells.nx);
-    const int iy = bin(p.y, y0, ly, cells.ny);
-    const int iz = bin(p.z, z0, lz, cells.nz);
-    const int key = (ix * cells.ny + iy) * cells.nz + iz;
-    cells.buckets[static_cast<std::size_t>(key)].push_back(index);
-  }
-  return cells;
-}
 
-template <typename Visit>
-void visitNearby(const Cells &cells, int index, const Cloud &cloud, Visit visit) {
-  const double lx = cloud.box.size() > 0 ? cloud.box[0] : 1;
-  const double ly = cloud.box.size() > 1 ? cloud.box[1] : 1;
-  const double lz = cloud.box.size() > 2 ? cloud.box[2] : 1;
-  const double x0 = boxOrigin(cloud, 0);
-  const double y0 = boxOrigin(cloud, 1);
-  const double z0 = boxOrigin(cloud, 2);
-  const auto &p = cloud.pts[static_cast<std::size_t>(index)];
-  auto bin = [](double value, double origin, double length, int n) {
-    if (length <= 0 || n <= 1) {
-      return 0;
-    }
-    int b = static_cast<int>(std::floor((fold(value, origin, length) - origin) / length * n));
-    if (b < 0) {
-      b = 0;
-    }
-    if (b >= n) {
-      b = n - 1;
-    }
-    return b;
-  };
-  const int cx = bin(p.x, x0, lx, cells.nx);
-  const int cy = bin(p.y, y0, ly, cells.ny);
-  const int cz = bin(p.z, z0, lz, cells.nz);
-  // A repeated cell only happens when an axis has fewer than three bins.
-  // Visiting it twice is safe: the caller rejects a self pair.
-  for (int dx = -1; dx <= 1; ++dx) {
-    for (int dy = -1; dy <= 1; ++dy) {
-      for (int dz = -1; dz <= 1; ++dz) {
-        const int ix = (cx + dx + cells.nx) % cells.nx;
-        const int iy = (cy + dy + cells.ny) % cells.ny;
-        const int iz = (cz + dz + cells.nz) % cells.nz;
-        const int key = (ix * cells.ny + iy) * cells.nz + iz;
-        for (int other : cells.buckets[static_cast<std::size_t>(key)]) {
+  template <typename Visit> void each(int index, Visit visit) const {
+    if (!listed_) {
+      for (int other : members_) {
+        if (other != index) {
           visit(other);
         }
       }
+      return;
+    }
+    const auto row = static_cast<std::size_t>(index);
+    for (int k = offsets_[row]; k < offsets_[row + 1]; ++k) {
+      visit(cols_[static_cast<std::size_t>(k)]);
     }
   }
-}
+
+private:
+  std::vector<int> members_;
+  std::vector<int> offsets_;
+  std::vector<int> cols_;
+  bool listed_ = false;
+};
 
 } // namespace
 
@@ -181,8 +105,9 @@ ConcentrationProfile concentrationProfile(const Cloud &cloud, const std::vector<
   if (nBins < 1) {
     nBins = 1;
   }
-  const double origin = boxOrigin(cloud, axis);
-  const double length = boxLength(cloud, axis);
+  const seams::CellAxis across = seams::cellAxis(cloud, axis);
+  const double origin = across.origin;
+  const double length = across.length;
   profile.zOrigin = origin;
   profile.length = length;
   profile.binWidth = length > 0 ? length / static_cast<double>(nBins) : 0;
@@ -200,8 +125,8 @@ ConcentrationProfile concentrationProfile(const Cloud &cloud, const std::vector<
     if (profile.binWidth <= 0) {
       return 0;
     }
-    const double z = fold(axisOf(cloud.pts[static_cast<std::size_t>(index)], axis), origin, length);
-    int bin = static_cast<int>(std::floor((z - origin) / profile.binWidth));
+    const double z = fold(across.along(cloud.pts[static_cast<std::size_t>(index)]), origin, length);
+    int bin = static_cast<int>(rgsafemath::floor_inline((z - origin) / profile.binWidth));
     if (bin < 0) {
       bin = 0;
     }
@@ -366,38 +291,27 @@ LinearFit linearFit(const std::vector<double> &time, const std::vector<double> &
     fit.n = 0;
     return fit;
   }
-  double sumT = 0;
-  double sumY = 0;
-  for (int i = 0; i < n; ++i) {
-    sumT += time[static_cast<std::size_t>(i)];
-    sumY += value[static_cast<std::size_t>(i)];
-  }
-  const double meanT = sumT / static_cast<double>(n);
-  const double meanY = sumY / static_cast<double>(n);
-  double ssxx = 0;
-  double ssxy = 0;
-  for (int i = 0; i < n; ++i) {
-    const double dt = time[static_cast<std::size_t>(i)] - meanT;
-    ssxx += dt * dt;
-    ssxy += dt * (value[static_cast<std::size_t>(i)] - meanY);
-  }
+  const auto [x, y] = seams::rows::ScaledSeries::pair(time.data(), value.data(), time.size());
+  const int exponent = y.exponent() - x.exponent();
+  seams::rows::FitRows rows(time.size());
+  const auto [ssxx, ssxy] = rows.line(x.data(), y.data(), time.size());
   if (ssxx <= 0) {
-    fit.intercept = meanY;
+    fit.intercept = y.restore(rows.y.first + rows.y.shift);
     return fit;
   }
-  fit.slope = ssxy / ssxx;
-  fit.intercept = meanY - fit.slope * meanT;
+  const double slope = ssxy / ssxx;
+  fit.slope = rgsafemath::ldexp_inline(slope, exponent);
+  const double origin = rows.x.first == 0.0 ? rows.y.first
+                                            : std::fma(-slope, rows.x.first, rows.y.first);
+  fit.intercept = y.restore(origin + std::fma(-slope, rows.x.shift, rows.y.shift));
   if (n < 3) {
     return fit;
   }
-  double sse = 0;
-  for (int i = 0; i < n; ++i) {
-    const double residual =
-        value[static_cast<std::size_t>(i)] - (fit.intercept + fit.slope * time[static_cast<std::size_t>(i)]);
-    sse += residual * residual;
-  }
-  const double variance = sse / static_cast<double>(n - 2);
-  fit.slopeStdErr = std::sqrt(variance / ssxx);
+  const double sse = rows.residualSquares(x.data(), y.data(), slope);
+  // The squared error can overflow or vanish even when the error fits.
+  // ScaledSeries leaves room for both factors in the denominator.
+  const double scale = rgsafemath::sqrt_inline(static_cast<double>(n - 2) * ssxx);
+  fit.slopeStdErr = rgsafemath::ldexp_inline(rgsafemath::sqrt_inline(sse) / scale, exponent);
   return fit;
 }
 
@@ -408,7 +322,7 @@ PocketCensus brinePockets(const Cloud &cloud, const std::vector<bool> &iceFlag,
   std::vector<int> liquid;
   bool haveIce = false;
   for (int water : waterIndices) {
-    if (water < 0 || static_cast<std::size_t>(water) >= iceFlag.size()) {
+    if (water < 0 || static_cast<std::size_t>(water) >= std::min(iceFlag.size(), cloud.pts.size())) {
       continue;
     }
     if (iceFlag[static_cast<std::size_t>(water)]) {
@@ -422,97 +336,72 @@ PocketCensus brinePockets(const Cloud &cloud, const std::vector<bool> &iceFlag,
     return census;
   }
   const int n = static_cast<int>(liquid.size());
-  std::vector<int> parent(static_cast<std::size_t>(n));
-  for (int i = 0; i < n; ++i) {
-    parent[static_cast<std::size_t>(i)] = i;
-  }
-  auto find = [&](int x) {
-    int root = x;
-    while (parent[static_cast<std::size_t>(root)] != root) {
-      root = parent[static_cast<std::size_t>(root)];
-    }
-    while (parent[static_cast<std::size_t>(x)] != root) {
-      const int next = parent[static_cast<std::size_t>(x)];
-      parent[static_cast<std::size_t>(x)] = root;
-      x = next;
-    }
-    return root;
-  };
-  auto unite = [&](int a, int b) {
-    a = find(a);
-    b = find(b);
-    if (a != b) {
-      parent[static_cast<std::size_t>(b)] = a;
-    }
-  };
-  const Cells cells = makeCells(cloud, liquid, cutoff);
+  clump::Components groups(liquid.size());
   const double cut2 = cutoff * cutoff;
   const gen::FracBox frame = gen::makeFracBox(cloud);
-  // Cloud index to the liquid slot. The cell list already returns cloud
-  // indices, so the old linear scan of `liquid` dominated the frame.
+  // Cloud index to the liquid slot, and the atoms to search among.
   std::vector<int> slot(cloud.pts.size(), -1);
+  std::vector<char> marked(cloud.pts.size(), 0);
   for (int i = 0; i < n; ++i) {
-    const int index = liquid[static_cast<std::size_t>(i)];
-    if (index >= 0 && static_cast<std::size_t>(index) < slot.size()) {
-      slot[static_cast<std::size_t>(index)] = i;
+    const auto water = static_cast<std::size_t>(liquid[static_cast<std::size_t>(i)]);
+    // A water that is listed twice is in one pocket with itself.
+    if (slot[water] >= 0) {
+      groups.join(slot[water], i);
+    }
+    slot[water] = i;
+    marked[water] = 1;
+  }
+  for (int ion : ionIndices) {
+    if (ion >= 0 && static_cast<std::size_t>(ion) < cloud.pts.size()) {
+      marked[static_cast<std::size_t>(ion)] = 1;
     }
   }
+  const Near nearby(cloud, marked, cutoff);
   for (int i = 0; i < n; ++i) {
-    visitNearby(cells, liquid[static_cast<std::size_t>(i)], cloud, [&](int other) {
-      if (other < 0 || static_cast<std::size_t>(other) >= slot.size()) {
-        return;
-      }
+    nearby.each(liquid[static_cast<std::size_t>(i)], [&](int other) {
       const int j = slot[static_cast<std::size_t>(other)];
-      if (j < 0 || j == i) {
-        return;
-      }
-      if (gen::periodicDistSq(frame, cloud, liquid[static_cast<std::size_t>(i)], other) <= cut2) {
-        unite(i, j);
+      if (j > i && gen::periodicDistSq(frame, cloud, liquid[static_cast<std::size_t>(i)], other) <= cut2) {
+        groups.join(i, j);
       }
     });
   }
-  std::vector<std::vector<int>> groups(static_cast<std::size_t>(n));
-  for (int i = 0; i < n; ++i) {
-    groups[static_cast<std::size_t>(find(i))].push_back(liquid[static_cast<std::size_t>(i)]);
-  }
+  // Visit waters in input order. A tie goes to the first water,
+  // independently of which root a merge retains.
   int reservoir = -1;
-  int reservoirSize = -1;
   for (int i = 0; i < n; ++i) {
-    const int size = static_cast<int>(groups[static_cast<std::size_t>(i)].size());
-    if (size > reservoirSize) {
-      reservoirSize = size;
-      reservoir = i;
+    const int root = groups.root(i);
+    const int size = groups.sizeIfRoot(root);
+    if (size > census.reservoirWaters) {
+      census.reservoirWaters = size;
+      reservoir = root;
     }
   }
-  if (reservoir >= 0) {
-    census.reservoirWaters = reservoirSize;
-  }
-  std::vector<int> componentOf(cloud.pts.size(), -1);
+  // Reuse the cloud lookup for membership. Zero is the reservoir,
+  // positive numbers index pockets from one and -1 stays non-liquid.
+  std::vector<int> pocketOf(liquid.size(), 0);
   for (int i = 0; i < n; ++i) {
-    if (groups[static_cast<std::size_t>(i)].empty()) {
-      continue;
+    const int root = groups.root(i);
+    const int water = liquid[static_cast<std::size_t>(i)];
+    int &id = pocketOf[static_cast<std::size_t>(root)];
+    if (root != reservoir) {
+      if (id == 0) {
+        auto &pocket = census.pockets.emplace_back();
+        pocket.waters.reserve(static_cast<std::size_t>(groups.sizeIfRoot(root)));
+        id = static_cast<int>(census.pockets.size());
+      }
+      census.pockets[static_cast<std::size_t>(id - 1)].waters.push_back(water);
     }
-    const int id = i == reservoir ? -2 : i;
-    for (int water : groups[static_cast<std::size_t>(i)]) {
-      componentOf[static_cast<std::size_t>(water)] = id;
-    }
-    if (i == reservoir) {
-      continue;
-    }
-    BrinePocket pocket;
-    pocket.waters = groups[static_cast<std::size_t>(i)];
-    census.pockets.push_back(std::move(pocket));
+    slot[static_cast<std::size_t>(water)] = id;
   }
   for (int ion : ionIndices) {
     if (ion < 0 || static_cast<std::size_t>(ion) >= cloud.pts.size()) {
       continue;
     }
-    int nearest = -1;
-    double best = cutoff * cutoff;
-    visitNearby(cells, ion, cloud, [&](int other) {
-      if (other < 0 || static_cast<std::size_t>(other) >= slot.size()) {
-        return;
-      }
+    // Of two waters as near as each other the later one holds the ion. An atom
+    // that is listed as a liquid water too is its own nearest one.
+    int nearest = slot[static_cast<std::size_t>(ion)] >= 0 ? ion : -1;
+    double best = nearest < 0 ? cut2 : 0.0;
+    nearby.each(ion, [&](int other) {
       if (slot[static_cast<std::size_t>(other)] < 0) {
         return;
       }
@@ -525,16 +414,9 @@ PocketCensus brinePockets(const Cloud &cloud, const std::vector<bool> &iceFlag,
     if (nearest < 0) {
       continue;
     }
-    const int comp = componentOf[static_cast<std::size_t>(nearest)];
-    if (comp < 0) {
-      continue;
-    }
-    for (auto &pocket : census.pockets) {
-      if (!pocket.waters.empty() &&
-          componentOf[static_cast<std::size_t>(pocket.waters.front())] == comp) {
-        pocket.nIons += 1;
-        break;
-      }
+    const int id = slot[static_cast<std::size_t>(nearest)];
+    if (id > 0) {
+      ++census.pockets[static_cast<std::size_t>(id - 1)].nIons;
     }
   }
   for (const auto &pocket : census.pockets) {
@@ -554,30 +436,30 @@ FrontLayerReport frontLayer(const Cloud &cloud, const std::vector<int> &waterInd
   if (!fronts.found || halfWidth <= 0) {
     return report;
   }
-  const double origin = boxOrigin(cloud, axis);
-  const double length = boxLength(cloud, axis);
+  const seams::CellAxis across = seams::cellAxis(cloud, axis);
+  const double length = across.length;
   auto nearFront = [&](int index) {
-    const double z = fold(axisOf(cloud.pts[static_cast<std::size_t>(index)], axis), origin, length);
+    const double z = fold(across.along(cloud.pts[static_cast<std::size_t>(index)]), across.origin, length);
     auto gap = [&](double plane) {
       double d = z - plane;
       if (length > 0) {
-        d -= length * std::round(d / length);
+        d -= length * rgsafemath::round_inline(d / length);
       }
       return std::abs(d);
     };
     return gap(fronts.zEnter) <= halfWidth || gap(fronts.zExit) <= halfWidth;
   };
-  std::vector<char> inLayer(cloud.pts.size(), 0);
+  std::vector<char> marked(cloud.pts.size(), 0);
   for (int water : waterIndices) {
     if (water < 0 || static_cast<std::size_t>(water) >= cloud.pts.size()) {
       continue;
     }
+    marked[static_cast<std::size_t>(water)] = 1;
     if (nearFront(water)) {
-      inLayer[static_cast<std::size_t>(water)] = 1;
       report.waters.push_back(water);
     }
   }
-  const Cells cells = makeCells(cloud, waterIndices, cutoff);
+  const Near nearby(cloud, marked, cutoff);
   const double cut2 = cutoff * cutoff;
   const gen::FracBox frame = gen::makeFracBox(cloud);
   // Rings are searched on the front layer only. A row per atom in the
@@ -602,12 +484,8 @@ FrontLayerReport frontLayer(const Cloud &cloud, const std::vector<int> &waterInd
   };
   for (int water : report.waters) {
     int neighbours = 0;
-    std::unordered_set<int> seen;
-    visitNearby(cells, water, cloud, [&](int other) {
-      if (other == water || !seen.insert(other).second) {
-        return;
-      }
-      if (gen::periodicDistSq(frame, cloud, water, other) > cut2) {
+    nearby.each(water, [&](int other) {
+      if (!(gen::periodicDistSq(frame, cloud, water, other) <= cut2)) {
         return;
       }
       neighbours += 1;

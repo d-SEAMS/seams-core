@@ -16,6 +16,7 @@
 
 #include <bop.hpp>
 #include <generic.hpp>
+#include <steinhardt_device.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -42,61 +43,6 @@ bool envOffload() {
   return v != nullptr && v[0] != '\0' && !(v[0] == '0' && v[1] == '\0');
 }
 
-#ifdef SEAMS_HAS_OFFLOAD
-#pragma omp declare target
-#endif
-void y3(double dx, double dy, double dz, double *re, double *im) {
-  const double r = std::sqrt(dx * dx + dy * dy + dz * dz);
-  if (!(r > 0.0)) {
-    for (int m = 0; m < kM; ++m) {
-      re[m] = 0.0;
-      im[m] = 0.0;
-    }
-    return;
-  }
-  const double phi = std::atan2(dx, dy);
-  // An arccosine of dz / r loses the tilt of a bond close to the z axis.
-  const double s = std::sqrt(dx * dx + dy * dy) / r;
-  const double c = dz / r;
-  const double s2 = s * s;
-  const double s3 = s2 * s;
-  const double c2 = c * c;
-  const double c3 = c2 * c;
-  constexpr double pi = 3.14159265358979323846;
-  const double n0 = 0.25 * std::sqrt(7.0 / pi);
-  const double n1 = 0.125 * std::sqrt(21.0 / pi);
-  const double n2 = 0.25 * std::sqrt(105.0 / (2.0 * pi));
-  const double n3 = 0.125 * std::sqrt(35.0 / pi);
-  const double amp0 = n0 * (5.0 * c3 - 3.0 * c);
-  const double amp1 = n1 * s * (5.0 * c2 - 1.0);
-  const double amp2 = n2 * s2 * c;
-  const double amp3 = n3 * s3;
-  const double cp = std::cos(phi);
-  const double sp = std::sin(phi);
-  const double c2p = cp * cp - sp * sp;
-  const double s2p = 2.0 * cp * sp;
-  const double c3p = cp * c2p - sp * s2p;
-  const double s3p = sp * c2p + cp * s2p;
-  // m = -3 .. +3 at slots 0..6. harmonicPair: Y_{-m} = amp * conj(phase^m),
-  // Y_{+m} = ((m even) ? amp : -amp) * phase^m
-  re[3] = amp0;
-  im[3] = 0.0;
-  re[2] = amp1 * cp;
-  im[2] = -amp1 * sp;
-  re[4] = -amp1 * cp;
-  im[4] = -amp1 * sp;
-  re[1] = amp2 * c2p;
-  im[1] = -amp2 * s2p;
-  re[5] = amp2 * c2p;
-  im[5] = amp2 * s2p;
-  re[0] = amp3 * c3p;
-  im[0] = -amp3 * s3p;
-  re[6] = -amp3 * c3p;
-  im[6] = -amp3 * s3p;
-}
-#ifdef SEAMS_HAS_OFFLOAD
-#pragma omp end declare target
-#endif
 
 int classifyAtom(int nstag, int neclip, int shell, const int *neigh,
                  const int *nstagN) {
@@ -198,7 +144,7 @@ chill::ChillPlusResult chill::specializedChillPlus(
         }
         const auto &pj = yCloud.pts[static_cast<std::size_t>(it->second)];
         const auto d = gen::relDistFromPoint(frame, yCloud, i, pj.x, pj.y, pj.z);
-        const double d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        const double d2 = seams::vec3::squared(d);
         if (!(d2 > 0.0)) {
           continue;
         }
@@ -264,7 +210,7 @@ chill::ChillPlusResult chill::specializedChillPlus(
       const double dy = bondDrp[base + 1];
       const double dz = bondDrp[base + 2];
       double re[kM], im[kM];
-      y3(dx, dy, dz, re, im);
+      seams::ylm::ylmReal(kL, dx, dy, dz, re, im);
       for (int m = 0; m < kM; m++) {
         accRe[m] += re[m];
         accIm[m] += im[m];
@@ -302,16 +248,16 @@ chill::ChillPlusResult chill::specializedChillPlus(
         const double qiI = qimp[i * kM + m];
         const double qjR = qrep[j * kM + m];
         const double qjI = qimp[j * kM + m];
-        dotR += qiR * qjR + qiI * qjI;
-        iN += qiR * qiR + qiI * qiI;
-        jN += qjR * qjR + qjI * qjI;
+        dotR += rgsafemath::geometry::inner2(qiR, qiI, qjR, qjI);
+        iN += rgsafemath::geometry::squared2(qiR, qiI);
+        jN += rgsafemath::geometry::squared2(qjR, qjI);
       }
       // The norms here are those of means over the bonds of a shell.
       const double ni = static_cast<double>(nbi);
       const double nj = static_cast<double>(nbp[j]);
       const bool noise =
           !(ni * ni * iN > kCancelledShell && nj * nj * jN > kCancelledShell);
-      const double cij = noise ? 0.0 : dotR / std::sqrt(iN * jN);
+      const double cij = noise ? 0.0 : dotR / rgsafemath::geometry::root(iN * jN);
       if (cij <= -0.8) {
         ++ns;
       } else if (cij >= -0.35 && cij <= 0.25) {

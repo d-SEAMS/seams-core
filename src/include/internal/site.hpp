@@ -66,8 +66,8 @@ int lammpsTypeOfKind(const Table &table, Kind kind); // error if not unique
 // One vertex per molID that carries ionKind (cationHead or anion).
 // Coordinates: unweighted geometric COM of atoms of that molID whose
 // kind is ionKind, unwrapped with gen::relDist to the first atom of
-// the group (createMolIDAtomIDMultiMap, mol_sys.hpp:187-190). Copies
-// box / boxLow from src. Point::type is 1 for cationHead molecules
+// the group (createMolIDAtomIDMultiMap in mol_sys.hpp). The cell is
+// that of src. Point::type is 1 for cationHead molecules
 // and 2 for anion molecules so neighList(merged, 1, 2) is legal.
 // A molecule that is already one tagged site (UA, or one designated
 // type per ion) is a no-op: the COM is that site.

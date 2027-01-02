@@ -21,10 +21,12 @@
 // Rayon pool among them, inherit that one cpu. widenAffinity gives the
 // caller back the cpus of every place, which the runtime took from the
 // launch mask (taskset, numactl, a cgroup cpuset) and OMP_PLACES. It adds
-// no cpu outside those places. A caller the runtime did not bind, and a
-// one-thread width, keep their mask. The pool is built once and its
-// workers sleep between searches. The OpenMP team is not paused: a pause
-// makes the next region pay a wake-up that moves by tens of milliseconds.
+// no cpu outside those places. For the time of a call PinSession puts the
+// caller on its own place again, away from its bound workers. A caller the
+// runtime did not bind, and a one-thread width, keep their mask. The pool
+// is built once and its workers sleep between searches. The OpenMP team is
+// not paused: a pause makes the next region pay a wake-up that moves by
+// tens of milliseconds.
 
 #ifdef SEAMS_HAS_OPENMP
 #include <omp.h>
@@ -203,7 +205,9 @@ bool placementHeld();
 
 // Team width for a request of `base` threads from the load other
 // processes put on the caller's cpus, or 0 where that load cannot be
-// read. The first look counts their runnable threads. Later looks
+// read. For a sibling that a PinSession placed on a slice of the mask,
+// those are the cpus of the slice.
+// The first look counts their runnable threads. Later looks
 // average the cpu time they took over at least 0.1 s, from /proc/stat
 // less this process's own cpu time, and reuse the width in between.
 // Half the cpus busy or more gives half of base; fewer busy cpus give
@@ -216,18 +220,68 @@ int loadWidth(int base);
 // by the same look as loadWidth. False where the load cannot be read.
 bool othersHoldHalf();
 
+// Whether no other process keeps one of the caller's cpus busy, by that look.
+// True where the load cannot be read.
+bool othersIdle();
+
+// Keeps a call on the calling thread while `small` holds: the OpenMP width
+// is one until the scope ends, so no PinSession, FairWidth or region inside
+// it starts, places or wakes a team, and poolFor gives linkcell's search one
+// thread. For a frame that one thread is done with before a team would be at
+// work. Its answer does not depend on the width; its time does: a worker that
+// shares a cpu with another process holds the call up for a time slice, 3 to
+// 45 ms. Goes before the PinSession or FairWidth of the call. The end of the
+// scope gives both runtimes the caller's width back, so a search that sets
+// none of its own does not inherit the one thread.
+class CallerOnly {
+public:
+  explicit CallerOnly(bool small) {
+#ifdef SEAMS_HAS_OPENMP
+    if (small && !omp_in_parallel() && omp_get_max_threads() > 1) {
+      width_ = omp_get_max_threads();
+      narrowed_ = askedWidth();
+      askedWidth() = 0;
+      omp_set_num_threads(1);
+    }
+#else
+    (void)small;
+#endif
+  }
+  ~CallerOnly() {
+#ifdef SEAMS_HAS_OPENMP
+    if (width_ > 1) {
+      omp_set_num_threads(width_);
+      askedWidth() = narrowed_;
+      lc_set_threads(poolWidth(width_));
+    }
+#endif
+  }
+  CallerOnly(const CallerOnly &) = delete;
+  CallerOnly &operator=(const CallerOnly &) = delete;
+
+private:
+#ifdef SEAMS_HAS_OPENMP
+  int width_ = 1;
+  int narrowed_ = 0;
+#endif
+};
+
 // Pins the OpenMP team for the enclosing call, then puts every worker's
-// affinity back. SEAMS_PIN=0 does nothing. A host that already chose
-// places (OMP_PROC_BIND, OMP_PLACES, GOMP_CPU_AFFINITY, KMP_AFFINITY), or
-// a caller whose mask is a single cpu, is left alone. A lone team
-// narrower than the mask is not pinned. When several processes share the
-// mask, each keeps a disjoint slice and the team is narrowed to that
-// slice. Beside a few busy threads the team narrows to
-// the free cpus and is not pinned; when other threads hold half the mask
-// it is left to the scheduler and FairWidth. The outermost session calls
+// affinity back. A host that already chose places (OMP_PROC_BIND,
+// OMP_PLACES, GOMP_CPU_AFFINITY, KMP_AFFINITY) keeps its team as bound:
+// linkcell's pool gets the cpus of that team, and the caller stays on the
+// place the runtime gave it until the call ends. SEAMS_PIN=0 turns every
+// other placement off. A caller whose mask is a single cpu is left alone. A
+// lone team narrower than the mask is not pinned. When several processes
+// share the mask, each keeps a disjoint slice and the team is narrowed to
+// that slice. Beside a few busy threads the team narrows to the free cpus
+// and is not pinned; when other threads hold half the mask it is left to
+// the scheduler and FairWidth. The outermost session calls
 // widenAffinity before a load-narrowed width can make it skip, so the
 // masks it saves and restores are the widened ones. Placement adds no cpu
-// outside the host mask. One host thread holds the placement at a time;
+// outside the host mask. FairWidth reads the load before the team is
+// pinned, and then pins the workers that its regions use. One host thread
+// holds the placement at a time;
 // a call from another thread meanwhile runs unplaced. With team false only
 // linkcell's pool is placed: the plan and its width apply, and no OpenMP
 // region runs to pin or restore the workers, for a call that starts no
@@ -240,6 +294,12 @@ public:
   PinSession &operator=(const PinSession &) = delete;
 
 private:
+  friend class FairWidth;
+  // The plan and its width apply at once and the workers are pinned by pin(),
+  // for a team FairWidth narrows in between.
+  struct Later {};
+  PinSession(bool team, Later);
+  void pin();
   bool outer_ = false;
 };
 
@@ -392,7 +452,8 @@ struct TeamWidth {
 // one. Two slow entries in a row halve the team, down to a quarter of
 // the requested width; at most once a second a narrowed team tries
 // twice its width again. Results do not depend on the width.
-// SEAMS_FAIR_WIDTH=0 keeps the requested width.
+// SEAMS_FAIR_WIDTH=0 keeps the requested width. With `small` the call stays
+// on the calling thread (CallerOnly), whatever the load.
 struct FairState {
   std::mutex lock;
   int base = 0;
@@ -407,6 +468,10 @@ struct FairState {
 FairState &fairState();
 int &fairDepth();
 
+// Whether a FairWidth or a PinSession of this thread has prepared the team for
+// the regions that follow.
+inline bool teamPrepared() { return fairDepth() > 0 || placementHeld(); }
+
 inline bool fairEnabled() {
   static const bool on = [] {
     const char *flag = std::getenv("SEAMS_FAIR_WIDTH");
@@ -417,14 +482,15 @@ inline bool fairEnabled() {
 
 class FairWidth {
 public:
-  explicit FairWidth(bool adopt = false)
-      : placed_() {
+  explicit FairWidth(bool adopt = false, bool small = false)
+      : alone_(small), placed_(true, PinSession::Later{}) {
     tuneHeap();
 #ifdef SEAMS_HAS_OPENMP
     if (depth()++ == 0 && !omp_in_parallel() && fairEnabled()) {
       choose();
     }
 #endif
+    placed_.pin();
     if (adopt) {
       adoptThreads();
     }
@@ -444,7 +510,9 @@ public:
   FairWidth &operator=(const FairWidth &) = delete;
 
 private:
-  // Constructed before the constructor body, so the probe fork is placed.
+  CallerOnly alone_;
+  // Constructed before the constructor body, so the load is read on the cpus
+  // of the plan and the workers are pinned at the width the load leaves.
   PinSession placed_;
 #ifdef SEAMS_HAS_OPENMP
   static constexpr double kSlowFork = 1.0e-3;
@@ -489,6 +557,8 @@ private:
     if (loaded > 0) {
       state.granted = loaded;
     } else {
+      // The probe times a fork of the placed team.
+      placed_.pin();
       probe(state);
     }
     if (state.granted != asked_) {

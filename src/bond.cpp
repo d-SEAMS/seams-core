@@ -15,12 +15,18 @@
 // Internal Libraries
 #include <bond.hpp>
 #include <generic.hpp>
+#include <hydrogen_owner.hpp>
 #include <index_cast.hpp>
 #include <neighbours.hpp>
+#include <rgsafemath.hpp>
+#include <vec3.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <numeric>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -48,7 +54,7 @@ struct DonorTest {
   const double degrees;
   const gen::FracBox cell = gen::makeFracBox(oxygen);
   const double dist2 = distance * distance;
-  const double cosine = std::cos(degrees * (gen::pi / 180.0));
+  const double cosine = rgsafemath::cospi_certified(degrees / 180.0);
 
   bool operator()(int acceptor, int donor, const std::vector<int> &donorHs) const {
     if (acceptor < 0 || donor < 0 || acceptor >= oxygen.nop || donor >= oxygen.nop ||
@@ -57,12 +63,12 @@ struct DonorTest {
     }
     const auto &p = oxygen.pts[static_cast<std::size_t>(donor)];
     const auto oo = gen::relDistFromPoint(cell, oxygen, acceptor, p.x, p.y, p.z);
-    const double oo2 = oo[0] * oo[0] + oo[1] * oo[1] + oo[2] * oo[2];
+    const double oo2 = seams::vec3::squared(oo);
     for (int index : donorHs) {
       if (index < 0 || index >= hydrogen.nop) continue;
       const auto &h = hydrogen.pts[static_cast<std::size_t>(index)];
       const auto oh = gen::relDistFromPoint(cell, oxygen, acceptor, h.x, h.y, h.z);
-      const double oh2 = oh[0] * oh[0] + oh[1] * oh[1] + oh[2] * oh[2];
+      const double oh2 = seams::vec3::squared(oh);
       if (oh2 >= dist2) continue;
 
       // A three-term dot and two squared lengths each incur a few ulps.
@@ -70,8 +76,8 @@ struct DonorTest {
       const double product = oo2 * oh2;
       if (std::isnormal(product) && std::isnormal(oo2) && std::isnormal(oh2)) {
         if (degrees >= 180.0) return true;
-        const double dot = oo[0] * oh[0] + oo[1] * oh[1] + oo[2] * oh[2];
-        const double length = std::sqrt(product);
+        const double dot = seams::vec3::dot(oo, oh);
+        const double length = rgsafemath::sqrt_inline(product);
         constexpr double guard = 32.0 * std::numeric_limits<double>::epsilon();
         if (dot > (cosine + guard) * length) return true;
         if (dot < (cosine - guard) * length) continue;
@@ -81,6 +87,109 @@ struct DonorTest {
     return false;
   }
 };
+
+// Copies of the heavy atoms and the hydrogens with the numbers of
+// bond::moleculesByPlace as their molecule IDs. Nothing when the listed
+// hydrogens name their molecules. A heavy atom that the neighbour list pairs
+// with another one can donate. The other ones have no bond to give.
+std::optional<std::array<Cloud, 2>>
+placedClouds(const Cloud &heavy, const Cloud &hydrogen,
+             const std::vector<std::vector<int>> &nList, const std::vector<int> &listed) {
+  std::vector<int> kept;
+  for (const int index : listed) {
+    if (index < 0 || index >= hydrogen.nop) continue;
+    if (bond::namesMolecule(hydrogen.pts[static_cast<std::size_t>(index)])) return {};
+    kept.push_back(index);
+  }
+  std::vector<char> donor(heavy.pts.size() + kept.size(), 0);
+  for (std::size_t i = 0; i < nList.size() && i < heavy.pts.size(); ++i) {
+    for (std::size_t j = 1; j < nList[i].size(); ++j) {
+      const auto other = heavy.idIndexMap.find(nList[i][j]);
+      if (other == heavy.idIndexMap.end()) continue;
+      donor[i] = 1;
+      donor[static_cast<std::size_t>(other->second)] = 1;
+    }
+  }
+  Cloud both;
+  molSys::copyCell(heavy, both);
+  both.pts = heavy.pts;
+  std::vector<int> places;
+  for (const int index : kept) {
+    places.push_back(static_cast<int>(both.pts.size()));
+    both.pts.push_back(hydrogen.pts[static_cast<std::size_t>(index)]);
+  }
+  both.nop = static_cast<int>(both.pts.size());
+  const auto numbers = bond::moleculesByPlace(both, donor, places);
+  if (numbers.empty()) return {};
+  std::array<Cloud, 2> placed{heavy, hydrogen};
+  for (std::size_t i = 0; i < heavy.pts.size(); ++i) {
+    placed[0].pts[i].molID = numbers[i];
+  }
+  for (std::size_t k = 0; k < kept.size(); ++k) {
+    placed[1].pts[static_cast<std::size_t>(kept[k])].molID =
+        numbers[static_cast<std::size_t>(places[k])];
+  }
+  return placed;
+}
+
+// Hydrogen-bond network of the listed hydrogens. Each donates from the heavy
+// atoms that have its molecule ID.
+std::vector<std::vector<int>>
+hbondNetwork(const Cloud &yCloud, const Cloud &hCloud,
+             const std::vector<std::vector<int>> &nList, const std::vector<int> &donorHs,
+             double distCutoff, double angleCutoff) {
+  const DonorTest donates{yCloud, hCloud, distCutoff, angleCutoff};
+  std::vector<std::vector<int>> hBondNet(static_cast<std::size_t>(yCloud.nop));
+  std::unordered_map<int, std::vector<int>> donorHsByMol;
+  donorHsByMol.reserve(static_cast<std::size_t>(yCloud.nop));
+  for (int hAtomIndex : donorHs) {
+    if (hAtomIndex < 0 || hAtomIndex >= hCloud.nop) {
+      continue;
+    }
+    donorHsByMol[hCloud.pts[static_cast<std::size_t>(hAtomIndex)].molID].push_back(hAtomIndex);
+  }
+
+  for (std::size_t i = 0; i < hBondNet.size(); ++i) {
+    if (i < nList.size()) hBondNet[i].reserve(nList[i].size());
+    hBondNet[i].push_back(yCloud.pts[i].atomID);
+  }
+
+  const std::vector<int> emptyHs;
+  auto hsFor = [&](int donorIndex) -> const std::vector<int> & {
+    auto it = donorHsByMol.find(yCloud.pts[static_cast<std::size_t>(donorIndex)].molID);
+    if (it == donorHsByMol.end()) {
+      return emptyHs;
+    }
+    return it->second;
+  };
+
+  for (size_t iatom = 0; iatom < nList.size(); iatom++) {
+    if (nList[iatom].empty()) {
+      continue;
+    }
+    const int iatomID = nList[iatom][0];
+    const int nnumNeighbours = static_cast<int>(nList[iatom].size()) - 1;
+    const int iatomIndex = static_cast<int>(iatom);
+    for (int j = 1; j <= nnumNeighbours; j++) {
+      const int jatomID = nList[iatom][static_cast<std::size_t>(j)];
+      if (iatomID >= jatomID) {
+        continue;
+      }
+      auto gotJ = yCloud.idIndexMap.find(jatomID);
+      if (gotJ == yCloud.idIndexMap.end()) {
+        continue;
+      }
+      const int jatomIndex = gotJ->second;
+      if (donates(iatomIndex, jatomIndex, hsFor(jatomIndex)) ||
+          donates(jatomIndex, iatomIndex, hsFor(iatomIndex))) {
+        hBondNet[static_cast<std::size_t>(iatomIndex)].push_back(jatomID);
+        hBondNet[static_cast<std::size_t>(jatomIndex)].push_back(iatomID);
+      }
+    }
+  }
+
+  return hBondNet;
+}
 
 } // namespace
 
@@ -270,9 +379,9 @@ bond::populateHbonds(std::string filename,
  neighbour list (by ID) already constructed. The only difference between this
  function and the similar populateHbonds function is that this takes in the H
  atom PointCloud as input
- *  @param[in] yCloud The input molSys::PointCloud for the hydrogen atoms only,
+ *  @param[in] yCloud The input molSys::PointCloud for the oxygen atoms only
+ *  @param[in] hCloud The input molSys::PointCloud for the hydrogen atoms only,
  for the entire system (regardless of whether there is a slice or not)
- *  @param[in] hCloud The input molSys::PointCloud for the oxygen atoms only
  *  @param[in] nList Row-ordered neighbour list by atom ID
  ***********************************************/
 std::vector<std::vector<int>> bond::populateHbondsWithInputClouds(
@@ -280,10 +389,13 @@ std::vector<std::vector<int>> bond::populateHbondsWithInputClouds(
     molSys::PointCloud<molSys::Point<double>, double> &hCloud,
     const std::vector<std::vector<int>> &nList, double distCutoff,
     double angleCutoff) {
-  auto molIDlist = molSys::hAtomMolList(hCloud, yCloud);
-  return bond::populateHbondsFromDonors(yCloud, hCloud, nList,
-                                        donorHsFromMolList(molIDlist),
-                                        distCutoff, angleCutoff);
+  std::vector<int> every(static_cast<std::size_t>(std::max(hCloud.nop, 0)));
+  std::iota(every.begin(), every.end(), 0);
+  auto placed = placedClouds(yCloud, hCloud, nList, every);
+  auto &heavy = placed ? (*placed)[0] : yCloud;
+  auto &hydrogen = placed ? (*placed)[1] : hCloud;
+  const auto donorHs = donorHsFromMolList(molSys::hAtomMolList(hydrogen, heavy));
+  return hbondNetwork(heavy, hydrogen, nList, donorHs, distCutoff, angleCutoff);
 }
 
 std::vector<std::vector<int>> bond::populateHbondsFromDonors(
@@ -291,66 +403,11 @@ std::vector<std::vector<int>> bond::populateHbondsFromDonors(
     molSys::PointCloud<molSys::Point<double>, double> &hCloud,
     const std::vector<std::vector<int>> &nList,
     const std::vector<int> &donorHs, double distCutoff, double angleCutoff) {
-  const DonorTest donates{yCloud, hCloud, distCutoff, angleCutoff};
-  std::vector<std::vector<int>> hBondNet(static_cast<std::size_t>(yCloud.nop));
-  std::unordered_map<int, std::vector<int>> donorHsByMol;
-  donorHsByMol.reserve(static_cast<std::size_t>(yCloud.nop));
-  for (int hAtomIndex : donorHs) {
-    if (hAtomIndex < 0 || hAtomIndex >= hCloud.nop) {
-      continue;
-    }
-    donorHsByMol[hCloud.pts[static_cast<std::size_t>(hAtomIndex)].molID].push_back(hAtomIndex);
-  }
-
-  for (std::size_t i = 0; i < hBondNet.size(); ++i) {
-    if (i < nList.size()) hBondNet[i].reserve(nList[i].size());
-    hBondNet[i].push_back(yCloud.pts[i].atomID);
-  }
-
-  const std::vector<int> emptyHs;
-  auto hsFor = [&](int donorIndex) -> const std::vector<int> & {
-    auto it = donorHsByMol.find(yCloud.pts[static_cast<std::size_t>(donorIndex)].molID);
-    if (it == donorHsByMol.end()) {
-      return emptyHs;
-    }
-    return it->second;
-  };
-
-  for (size_t iatom = 0; iatom < nList.size(); iatom++) {
-    if (nList[iatom].empty()) {
-      continue;
-    }
-    const int iatomID = nList[iatom][0];
-    const int nnumNeighbours = static_cast<int>(nList[iatom].size()) - 1;
-    const int iatomIndex = static_cast<int>(iatom);
-    for (int j = 1; j <= nnumNeighbours; j++) {
-      const int jatomID = nList[iatom][static_cast<std::size_t>(j)];
-      if (iatomID >= jatomID) {
-        continue;
-      }
-      auto gotJ = yCloud.idIndexMap.find(jatomID);
-      if (gotJ == yCloud.idIndexMap.end()) {
-        continue;
-      }
-      const int jatomIndex = gotJ->second;
-      if (donates(iatomIndex, jatomIndex, hsFor(jatomIndex)) ||
-          donates(jatomIndex, iatomIndex, hsFor(iatomIndex))) {
-        hBondNet[static_cast<std::size_t>(iatomIndex)].push_back(jatomID);
-        hBondNet[static_cast<std::size_t>(jatomIndex)].push_back(iatomID);
-      }
-    }
-  }
-
-  return hBondNet;
+  const auto placed = placedClouds(yCloud, hCloud, nList, donorHs);
+  return placed ? hbondNetwork((*placed)[0], (*placed)[1], nList, donorHs, distCutoff,
+                               angleCutoff)
+                : hbondNetwork(yCloud, hCloud, nList, donorHs, distCutoff, angleCutoff);
 }
-
-namespace {
-
-double length3(const std::array<double, 3> &v) {
-  return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-}
-
-} // namespace
 
 std::vector<bond::DirectedHydrogenBond> bond::directedHydrogenBonds(
     const molSys::PointCloud<molSys::Point<double>, double> &cloud,
@@ -371,40 +428,47 @@ std::vector<bond::DirectedHydrogenBond> bond::directedHydrogenBonds(
   if (donors.count(hydrogenType) != 0 || acceptors.count(hydrogenType) != 0) {
     return edges;
   }
-  std::unordered_map<int, std::vector<int>> heaviesByMol;
+  // A cloud without a cell has no neighbours and no distances to compare.
+  const auto neighbours = nneigh::getNewNeighbourListByIndex(cloud, pairCutoff);
+  if (neighbours.empty()) {
+    return edges;
+  }
+  const gen::FracBox cell = gen::makeFracBox(cloud);
+  std::vector<int> heavies;
   std::vector<int> hydrogens;
   hydrogens.reserve(static_cast<std::size_t>(std::max(cloud.nop, 0)));
+  std::vector<char> mayDonate(static_cast<std::size_t>(std::max(cloud.nop, 0)), 0);
   for (int i = 0; i < cloud.nop; ++i) {
     const auto &point = cloud.pts[static_cast<std::size_t>(i)];
     if (point.type == hydrogenType) {
       hydrogens.push_back(i);
       continue;
     }
-    heaviesByMol[point.molID].push_back(i);
+    heavies.push_back(i);
+    mayDonate[static_cast<std::size_t>(i)] = donors.count(point.type) != 0 ? 1 : 0;
+  }
+  // Molecule numbers from the places where the hydrogens name no molecule.
+  const auto placed = moleculesByPlace(cloud, mayDonate, hydrogens);
+  const auto molecule = [&](int i) {
+    const auto atom = static_cast<std::size_t>(i);
+    return placed.empty() ? cloud.pts[atom].molID : placed[atom];
+  };
+  std::unordered_map<int, std::vector<int>> heaviesByMol;
+  for (const int heavy : heavies) {
+    heaviesByMol[molecule(heavy)].push_back(heavy);
   }
   std::vector<std::vector<int>> hydrogensOnDonor(static_cast<std::size_t>(std::max(cloud.nop, 0)));
   for (const int hydrogen : hydrogens) {
-    const auto &hpoint = cloud.pts[static_cast<std::size_t>(hydrogen)];
-    const auto found = heaviesByMol.find(hpoint.molID);
+    const auto found = heaviesByMol.find(molecule(hydrogen));
     if (found == heaviesByMol.end()) {
       continue;
     }
-    int best = -1;
-    double best2 = 0.0;
-    for (const int heavy : found->second) {
-      const auto dr = gen::relDist(cloud, heavy, hydrogen);
-      const double d2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
-      if (best < 0 || d2 < best2) {
-        best = heavy;
-        best2 = d2;
-      }
-    }
-    if (best >= 0 &&
-        donors.count(cloud.pts[static_cast<std::size_t>(best)].type) != 0) {
-      hydrogensOnDonor[static_cast<std::size_t>(best)].push_back(hydrogen);
+    const int owner =
+        hydrogenOwner(cell, cloud, hydrogen, found->second, mayDonate, distCutoff);
+    if (owner >= 0) {
+      hydrogensOnDonor[static_cast<std::size_t>(owner)].push_back(hydrogen);
     }
   }
-  const auto neighbours = nneigh::getNewNeighbourListByIndex(cloud, pairCutoff);
   const double pair2 = pairCutoff * pairCutoff;
   const double dist2 = distCutoff * distCutoff;
   for (int donor = 0; donor < cloud.nop; ++donor) {
@@ -422,18 +486,21 @@ std::vector<bond::DirectedHydrogenBond> bond::directedHydrogenBonds(
       if (apoint.type == hydrogenType || acceptors.count(apoint.type) == 0) {
         continue;
       }
-      if (excludeSameMol && apoint.molID == dpoint.molID) {
+      // Heavy atoms can name molecules that their hydrogens do not name. An ID
+      // of 0 then says nothing.
+      if (excludeSameMol && apoint.molID == dpoint.molID &&
+          (placed.empty() || dpoint.molID != 0)) {
         continue;
       }
-      const auto oo = gen::relDist(cloud, acceptor, donor);
-      const double oo2 = oo[0] * oo[0] + oo[1] * oo[1] + oo[2] * oo[2];
+      const auto oo = gen::relDist(cell, cloud, acceptor, donor);
+      const double oo2 = seams::vec3::squared(oo);
       if (!(oo2 > 0.0) || oo2 >= pair2 || !std::isfinite(oo2)) {
         continue;
       }
       for (const int hydrogen : owned) {
         const auto &hpoint = cloud.pts[static_cast<std::size_t>(hydrogen)];
-        const auto oh = gen::relDistFromPoint(cloud, acceptor, hpoint.x, hpoint.y, hpoint.z);
-        const double oh2 = oh[0] * oh[0] + oh[1] * oh[1] + oh[2] * oh[2];
+        const auto oh = gen::relDistFromPoint(cell, cloud, acceptor, hpoint.x, hpoint.y, hpoint.z);
+        const double oh2 = seams::vec3::squared(oh);
         if (!(oh2 > 0.0) || oh2 >= dist2 || !std::isfinite(oh2)) {
           continue;
         }
@@ -445,8 +512,8 @@ std::vector<bond::DirectedHydrogenBond> bond::directedHydrogenBonds(
         edge.donor = donor;
         edge.hydrogen = hydrogen;
         edge.acceptor = acceptor;
-        edge.d_AH = length3(oh);
-        edge.d_DA = length3(oo);
+        edge.d_AH = rgsafemath::sqrt_inline(oh2);
+        edge.d_DA = rgsafemath::sqrt_inline(oo2);
         edge.angle = angle;
         edges.push_back(edge);
       }

@@ -24,7 +24,7 @@ Python frame is documented on [[file:python-frame.org][Python Frame]].
 
 | reader | ~Point::type~ | ~--type 0~ | ~--type I~ (~I > 0~) |
 |--------+---------------+------------+----------------------|
-| LAMMPS | ~ITEM: ATOMS~ ~type~ column | type 2 when any atom has that type, otherwise type 1. A multi-frame ~seams read~ keeps every atom | keep type ~I~ |
+| LAMMPS | ~ITEM: ATOMS~ ~type~ column | the atoms that an ~element~ column names as oxygen; without such a name type 2 when any atom has that type, otherwise type 1. A multi-frame ~seams read~ keeps every atom | keep type ~I~ |
 | XYZ | first appearance of each symbol, starting at 1 | ignored on the read | ignored on the read |
 | chemfiles | all-digit ~type~ string, else atomic number, else 8 for O/OW/OH and 1 for H/HW/HO, else 0 | keep every atom (~typeFilter = -1~) | keep that species number |
 | readcon | atomic number from the file | keep every atom | keep every atom (~--type~ is not applied) |
@@ -32,11 +32,19 @@ Python frame is documented on [[file:python-frame.org][Python Frame]].
 ~Point::atomID~ is the file id when the format has one, else
 1-based file order. ~Point::molID~ is ~mol~ when present, else
 ~atomID~. chemfiles prefers a numeric ~mol~ property, then the
-residue id, then ~atomID~.
+residue id, then ~atomID~. An atom whose ~molID~ is its ~atomID~ names
+no molecule. [[file:../explanation/hydrogen-bonds.org][Hydrogen bonds]] and F4
+then follow the places of the atoms.
 
-A symbol that parses as a number is XYZ type 1. Si then N is type 1
-then type 2. A frame with no element names and no atomic numbers
-stores chemfiles species 1.
+A symbol that parses as a number is XYZ type 1, so a column ~Z~ or ~type~
+of numbers gives every atom type 1. Si then N is type 1 then type 2.
+The XYZ row of the table and this rule hold for the ~seams~ command and
+~sinp::readXYZ~. When the library has chemfiles, ~sinp::openFrame~, the
+C API and the language packages give an XYZ file the types of the
+chemfiles row.
+
+A frame with no element names and no atomic numbers stores chemfiles
+species 1.
 
 * Empty frames
 
@@ -50,11 +58,14 @@ when the reader knows it.
 | LAMMPS frame does not exist | empty cloud, ~currentFrame = targetFrame~ |
 | LAMMPS type filter matches nothing | ~nop == 0~ |
 | XYZ path missing | ~std::runtime_error("Wrong filepath")~ |
-| XYZ header, truncated frame, or bad coordinate | ~std::runtime_error~ (see XYZ) |
+| XYZ header, lattice, columns, truncated frame, or bad coordinate | ~std::runtime_error~ (see XYZ) |
 | chemfiles step past the last frame | empty cloud |
 | chemfiles error or selection error | empty cloud |
 | XYZ opened by chemfiles with zero steps | ~std::runtime_error~ |
 | readcon path unreadable, frame missing, or frame index below 1 | empty cloud, ~currentFrame~ left at 0 |
+
+The readers of a LAMMPS dump, a bond file and an XYZ file say on
+standard error that the path or the frame does not exist.
 
 ~seams chill~ / ~seams chill-plus~ on an empty cloud print ~nop 0~
 and return 0. ~seams cages~ without ~--signature~ prints ~nop 0 graph
@@ -63,7 +74,8 @@ seeded hexagonal 0 cubic 0 both 0 water 0~. ~--graph~ replaces
 seeded signature SPEC cages 0 atoms 0~.
 ~seams read~ on a missing LAMMPS dump or a LAMMPS type filter that
 selects zero atoms prints ~nop 0~ and returns 0. With ~--strict-input~,
-an empty frame exits with status 2.
+an empty frame exits with status 2, and so does a range with a frame that
+the file does not have.
 A missing, empty, or unreadable ~.pdb~, ~.gro~, ~.dcd~, or ~.con~
 path, including a directory, makes the CLI throw ~cannot read PATH~
 and exit 2. A type filter that keeps no atoms in these formats has the
@@ -73,10 +85,60 @@ build without chemfiles throws ~chemfiles is not in this build~.
 ~sinp::nLammpsFrames~ is ~0~ when the file cannot be read.
 ~sinp::forEachLammpsFrame~ is a no-op when that count is ~0~, or
 when ~first > last~. The CLI prints the frames it ran, in the
-requested order. XYZ is one frame: a range that starts after frame 1
-prints nothing. chemfiles and readcon walk in order on one open
-file. An empty first requested frame makes the CLI throw
-~cannot read PATH~. A later empty cloud stops the walk.
+requested order. XYZ is one frame: any other one is empty, and a range
+that starts after frame 1 prints nothing. chemfiles and readcon walk in
+order on one open file. An empty first requested frame makes the CLI
+throw ~cannot read PATH~. A later frame past the end, or one without
+atoms, stops the walk. A later frame that cannot be read makes the CLI exit 2
+with ~cannot read frame N of PATH: REASON~; the frames before it are
+printed. A LAMMPS dump range prints the frames behind a broken one as
+well, then the reason, and exits 2.
+
+~sinp::openFrame~, which the C API and the language packages call,
+throws ~frame N is past the last frame in this file~ past the end of
+a chemfiles or CON file, and ~cannot read frame N of PATH: REASON~ for
+a frame there that cannot be read. It returns an empty cloud for a CON
+index below 1, and for formats that can hold a topology without
+coordinates.
+
+* Frames read by number
+
+~sinp::openFrame~, ~sinp::readLammpsTrj~, ~sinp::readChemfiles~,
+~sinp::readCon~ and the C function ~seams_system_read~ take one frame by
+its number. What one read has learned about the file stays for the
+next, so a program that jumps through a file does not read it from the
+start each time.
+
+- A LAMMPS dump keeps one open file and the places of its frames.
+- A chemfiles trajectory of two or more steps stays open, with the
+  topology that is read beside it (~.pdb~ for ~.dcd~; ~.gro~ for
+  ~.xtc~, ~.trr~ and ~.nc~).
+- An XYZ file of two or more frames stays open, with the places of its
+  frames. A read takes the text of its frame alone.
+- A CON file gets a table of its frame places once the reads by number
+  have passed about as much text as the file contains.
+
+A read takes a waiting chemfiles or CON reader for itself and puts it
+back afterwards, so threads that read one file use separate readers. At
+most 16 readers of each kind wait, or one per processor where there are
+more; the one that has waited longest closes first. A waiting reader
+serves a read only while its files keep their device and inode numbers,
+size and times. The reader of a changed or removed file closes when a
+later read finds none for its own file, or when the process ends. Until
+then the space of a removed file is not free.
+
+All waiting readers close before the process forks, and a read of a
+dump names its position. Parent and child read one file side by side.
+
+These reads open the file anew each time:
+
+- files of one frame, the VMD molfile formats, a PDB file read with a
+  selection, and a file that changed less than 20 ms ago (2 s where the
+  file system keeps whole seconds);
+- a CON file that is compressed, that readcon refuses as a whole because
+  of a cut-off last frame or an unreadable header, or that a
+  readcon-core with a pool of threads reads
+  (~rkr_has_parallel_support()~).
 
 * LAMMPS dump
 
@@ -100,15 +162,33 @@ ITEM: ATOMS id mol type x y z c_peratom
 That block is the first snapshot of
 ~input/traj/exampleTraj.lammpstrj~ (750 atoms, 250 of type 2).
 
+The atoms of a frame end at the next ~ITEM:~ line, so ~ITEM: TIME~ and
+~ITEM: UNITS~ of ~dump_modify~ can stand between two frames. A frame with
+fewer atom lines than ~ITEM: NUMBER OF ATOMS~ says is refused:
+~LAMMPS dump frame is truncated: expected N atoms, read M.~ A file that
+is still being written gives the atoms that are there instead. When its
+last line ends in the middle of a number, the reader parses the digits
+already written.
+
 Required ~ITEM: ATOMS~ columns: ~type~, and one coordinate triple.
 The coordinate names follow LAMMPS ~ReaderNative~: ~x~ / ~y~ / ~z~
 if present, otherwise the first of ~xu~ / ~xs~ / ~xsu~ (and the ~y~
-and ~z~ analogues ~yu~ / ~ys~ / ~ysu~, ~zu~ / ~zs~ / ~zsu~). Extra
-columns are ignored.
+and ~z~ analogues ~yu~ / ~ys~ / ~ysu~, ~zu~ / ~zs~ / ~zsu~). A frame
+with atoms whose header lacks one of them is refused with the name of
+that column. The other columns can hold any text, such as the names of
+~element~, and are passed over.
 
 Optional columns: ~id~, ~mol~. A missing ~mol~ column copies
 ~atomID~ into ~molID~. A missing ~id~ column assigns ~atomID~ from
 1 in file order. Column 0 is used only when the header names it.
+
+An atom line without a number in one of these columns is left out, and
+so is one whose type, ~id~ or ~mol~ is no whole number. The reader says
+so on standard error, with the first such text:
+
+#+begin_src text
+Warning: frame 2 of run.dump: expected 750 atoms, read 749. The first line left out holds "five" in column y.
+#+end_src
 
 ~PointCloud.box~ is ~hi - lo~ per axis (the LAMMPS bound spans, not
 the lattice edge lengths). ~PointCloud.boxLow~ is the lower bound.
@@ -120,6 +200,27 @@ with the same mapping as ~nneigh::dumpBoundsToH~ /
 ~nneigh::lammpsBoxToLcCell~. An independent-axis wrap on the bound
 spans is the wrong image for a sheared cell; see
 [[file:../user/howto/sheared-cells.org][Sheared cells]].
+~PointCloud.boxEdges~ stays empty; these bounds define the cell.
+
+~dump_modify triclinic/general yes~ writes the header
+~ITEM: BOX BOUNDS abc origin~ instead. Each line below it lists an edge
+of the cell, which can have any direction, and one coordinate of the
+origin. The reader turns such a frame about its origin into the one that
+LAMMPS runs in, with ~a~ along x and ~b~ in the xy plane. The cell, the
+coordinates and a slice are then those of the same dump without that
+option, and ~PointCloud.boxEdges~ stores the edges of a tilted cell. A
+frame is refused when its edges are no right-handed cell, or when it
+gives scaled and unscaled coordinates in such a box.
+
+~sinp::openFrame~, the C API and the language packages read a compressed
+dump (~run.lammpstrj.gz~, ~.bz2~ or ~.xz~) through chemfiles, without the
+rules above. Its atom IDs must be 1 to N. The coordinates are ~xu~ /
+~yu~ / ~zu~ if present, the image flags ~ix iy iz~ unwrap ~x y z~, and
+~PointCloud.boxLow~ is zero. chemfiles takes the bound spans of a tilted
+cell for its edges, so a frame with such a cell is refused:
+~its cell is tilted; decompress the file~. The ~seams~ command reads no
+compressed dump and asks to decompress it.
+
 ~gen::formatDumpBox~ prints the spans and, when present, the tilt.
 Dump writers emit ~ITEM: BOX BOUNDS xy xz yz pp pp pp~ and a third
 field on each bound line when the cloud carries tilt.
@@ -144,30 +245,44 @@ file can be selected, for example ~python3 input/fetch.py mW_cubic.lammpstrj~.
 The committed ~*.fixture.lammpstrj~ files are small offline test inputs,
 not substitutes for benchmark or tutorial results.
 
-On one frame, omitted ~--type~ (the value 0) keeps type 2 when any
-atom has it, otherwise type 1. ~seams read~ does that in
-~readDefaultOxygen~ for an orthorhombic ~id type x y z~ frame, and
-otherwise in ~readLammpsTrjO~. ~seams chill~, ~seams chill-plus~,
-~seams cages~, ~seams fingerprint~, ~seams steinhardt~, and
-~seams rings~ load every atom and then apply the same keep
-(~water::keepHistoricalOxygen~). A frame with neither type 1 nor
-type 2 is empty after that keep. A multi-frame ~seams read~ with
-~--type~ omitted loads every atom (~readLammpsTrj~).
+Omitted ~--type~ (the value 0) guesses the oxygens of a frame
+(~sinp::readDefaultOxygen~). They are the atoms whose ~element~ column
+names an oxygen: ~O~, ~OW~, ~OH~, or a type of the Universal Force
+Field such as ~O_3~, in upper or lower case. When no atom has such a
+name they are the atoms of type 2, or those of type 1 when no atom has
+type 2. The number of a type says nothing else: a type 8 is no oxygen.
+A frame without such a name, a type 1 and a type 2 is empty. Oxygens
+with more than one type number represent distinct species, so the reader
+refuses such a frame, lists the types in the error text, and expects an
+explicit ~--type~. The guess
+does not depend on the atom IDs or on the shape of the cell.
+~seams_system_read~ of the C API and ~seams_frame_read~ of the
+language interface guess in the same way.
+
+~seams chill~, ~seams chill-plus~, ~seams cages~, ~seams fingerprint~,
+~seams steinhardt~, and ~seams rings~ load every atom. They take the
+oxygen of each molecule when a molecule has two or more atoms, and apply
+the guess above when every molecule has one atom. A multi-frame ~seams read~ with ~--type~
+omitted loads every atom (~readLammpsTrj~).
 
 ~--type I~ with ~I > 0~ keeps that LAMMPS type (~readLammpsTrjO~).
 ~seams rdf --pair-types I,J~ with ~I != J~ loads every atom
 (~readLammpsTrj~). The histogram is ~rdf::partialRdf~, which builds
 its pairs with ~nneigh::neighListPair~. Neither is an ice score. A
-mixed-type dump that is not the water convention (ionic liquid,
+mixed-type dump outside the water convention (ionic liquid,
 solvent plus solute) needs an explicit ~--type I~. See
 [[file:../user/howto/ionic-liquid.org][Ionic-liquid dumps]].
 
-A live dump session caches ~ITEM: TIMESTEP~ offsets. Sequential
-walks do not rescan prior snapshots. ~seams --frame N --last M
---jobs J~ walks that table. Each worker seeks the shared offsets
-and opens its own handle when the session lock is held.
-~sinp::dropLammpsDumpIndex~ drops the cached offsets for one path
-so the next read indexes the file again.
+A dump keeps one open file and the places of the frames found so far.
+A read by frame number takes the bytes of that frame alone and looks
+for its place once. The full table of places, which the frame count
+and ~seams --frame N --last M --jobs J~ use, is built in one pass
+through a window of 1 MiB, and the workers of a range share it. Lines
+between two frames, such as the blank lines of a file joined from two
+runs, are passed over. The places hold while the file keeps its device
+and inode numbers, its size and its modification time.
+~sinp::dropLammpsDumpIndex~ drops the kept file and places of one path,
+so the next read indexes it again.
 
 The two type-filtered C++ readers take the same slice arguments
 (~isSlice~, ~coordLow~, ~coordHigh~) and do not keep the same atoms.
@@ -197,30 +312,105 @@ O 8.995 10.3859997 15.0939999
 O 6.7459998 14.2810001 15.0939999
 #+end_src
 
-The first line is the atom count. The second line is a comment.
-~Lattice="ax ay az bx by bz cx cy cz"~ is stored as a LAMMPS dump
-box. An untilted cell stores the three lengths and an origin at
-zero. ~templates/hc.xyz~ is that case: ~seams read~ prints
-~box 53.969 54.529 51.257~. A tilt stores the bound spans, then
-~xy xz yz~, and shifts ~boxLow~ when a tilt is negative. The cell
-must have positive ~ax~, ~by~, and ~cz~, and ~ay~, ~az~, and ~bz~
-must be zero within tolerance. A bad value throws
+The first line is the atom count. The second line is a comment. The
+comment can name the cell and the columns of its frame as ~key=value~.
+Three keys are read: ~Lattice=~, ~Origin=~ (or ~origin=~) and
+~Properties=~. They count only with those capitals. Any other key,
+such as ~pbc=~, is passed over. A value appears in double quotes, single
+quotes or braces, or as a single word. Blanks around ~=~ are allowed.
+
+~Lattice="ax ay az bx by bz cx cy cz"~ is stored as a LAMMPS dump box.
+An untilted cell stores the three lengths. ~templates/hc.xyz~ is that
+case: ~seams read~ prints ~box 53.969 54.529 51.257~. A tilt stores the
+bound spans, then ~xy xz yz~, and shifts ~boxLow~ when a tilt is
+negative. The corner where the three edges meet is at the three numbers
+of ~Origin=~, and at zero without them. The edges of the file are kept
+in ~boxEdges~. The cell must have positive ~ax~, ~by~, and ~cz~, and
+~ay~, ~az~, and ~bz~ must be zero within tolerance. The tolerance is
+1e-8 of the longest edge. A bad value throws
 ~std::runtime_error("XYZ Lattice is not a cell.")~ or
-~std::runtime_error("XYZ Lattice is not a reduced cell.")~.
+~std::runtime_error("XYZ Lattice is not a reduced cell.")~. Nine zeros
+are no cell. Such a frame is read like one without ~Lattice=~.
+
+~Properties=~ lists the atom columns as ~name:type:count~, joined by
+colons. The type is ~S~ for text, ~R~ for a real number, ~I~ for an
+integer and ~L~ for a logical value. The count says how many words the
+column has. The place of an atom is ~pos~ (or ~position~, ~positions~)
+of three numbers. Its name is the column ~species~, else ~element~,
+else ~Z~, else ~type~, of one word each. Without any of them, the name is
+the first column of one text word in front of the place. Without that
+either, the atoms have no name and are all of type 1. Columns can stand
+in any order. Further columns before, between and behind them are passed
+over, except a column ~mol~ of one number, which gives the molecule
+number in ~sinp::openFrame~, the C API and the language packages. A
+column ~id~ is passed over too; ~atomID~ is the 1-based index in the
+frame.
+
+#+begin_src text
+2
+Properties=id:I:1:species:S:1:charge:R:1:pos:R:3 Lattice="20 0 0 4 18 0 -3 2 16" Origin="-1 0.5 0"
+1 O -0.8 1 2 3
+2 H 0.4 1.5 2.5 3.5
+#+end_src
+
+The first atom is oxygen at 1 2 3, the second hydrogen at 1.5 2.5 3.5.
+~seams read~ prints ~nop 2 frame 1 box 27 20 16 xy 4 xz -3 yz 2~. The
+lower bounds in ~boxLow~ are -4, 0.5 and 0. A list without a place is
+refused: ~XYZ Properties="id:I:1" names no column pos:R:3.~ Text that
+is no such list is refused with
+~XYZ Properties="..." is not a list of name:type:count.~
 
 Without ~Lattice=~, the comment contributes no cell. The box is the
 axis-aligned span of the coordinates and ~boxLow~ is the minimum.
 One atom and no lattice is stored as a 10 Å cube from that point.
-That span is not a periodic cell. Analyses that need the simulation
-cell should use a LAMMPS dump or a ~Lattice=~ line.
+An analysis takes that span for a periodic cell, which it is not: atoms
+at opposite ends of the frame become neighbours. ~seams~ says so on
+standard error. Give the simulation cell in a ~Lattice=~ line, or use
+a LAMMPS dump. The span of atoms in one plane has an edge of zero, and no
+atom of such a frame has a neighbour.
 
-Each data line is ~symbol x y z~, or three numbers and no symbol.
-~atomID~ and ~molID~ are the 1-based line order. The reader stops at
-the declared count. A header that is not an atom count throws
-~std::runtime_error("XYZ header is not an atom count.")~. A short
-frame throws ~std::runtime_error~ naming the expected and actual
-counts. A coordinate that is not a number throws
-~std::runtime_error("XYZ coordinate is not a number.")~.
+In the ~seams~ command and ~sinp::readXYZ~, an atom line without
+~Properties=~ is ~symbol x y z~, or three numbers and no symbol. Words
+behind the last column and blank lines between atoms are passed over. A
+coordinate field must parse as a single number. Its exponent may have the
+~D~ of a Fortran program, as in ~1.0D+01~. Any other text throws
+~std::runtime_error("XYZ coordinate is not a number.")~. A line with
+fewer words than the columns ask for ends the frame. A frame with fewer
+atoms than its first line says throws ~XYZ frame is truncated: expected
+N atoms, read M.~ Any non-integer first line throws
+~std::runtime_error("XYZ header is not an atom count.")~. ~sinp::readXYZ~
+numbers ~atomID~ and ~molID~ by the lines, from 1. Some files give an
+orthogonal box on three lines of one number each, the comment line and
+the two behind it. They are passed over, and no cell is taken from them.
+
+The ~seams~ command and ~sinp::readXYZ~ read the first frame of a file.
+~sinp::openFrame~, the C API and the language packages read any frame
+by its number when the library has chemfiles, and only the first one
+without it. The cell and columns come from the comment line of the
+frame that is read. Another frame can have another cell and other
+columns. With chemfiles, a frame without a cell has no box, so no atom
+of it has a neighbour. Only ~seams~ and ~sinp::readXYZ~ use the
+coordinate span as a box. A frame whose lattice or columns are
+refused gives ~cannot read frame N of PATH: REASON~, with one of the
+texts above as the reason. The other frames stay readable. Frames
+follow each other without a gap. A blank line in the place of an atom
+count ends them. When any other text appears there, only frame 1 can be
+read. Every other frame, including one in front of the bad header,
+gives ~XYZ header of frame N is not an atom count.~ as the reason,
+where N is the frame with that header. A last frame cut off by the end
+of the file is counted, and only reading that frame fails. A chemfiles
+selection can ask for the further columns, as in ~[charge] < -0.5~.
+
+~sinp::openFrame~, the C API and the language packages pass a
+compressed file (~run.xyz.gz~, ~.bz2~ or ~.xz~) to chemfiles as a whole.
+chemfiles has its own rules: it takes the first word of an atom line
+for the name and the next three for the place, whatever ~Properties=~
+says. It reads the comment line only when that line contains
+~species:S:1:pos:R:3~, and the frame has no cell otherwise. It does not
+read ~Origin=~. chemfiles reads the lattice there, so edges can lie in
+any direction and the engine turns the frame. A file with other
+columns, another list or an origin has to be decompressed first. The
+~seams~ command reads no compressed file and asks to decompress it.
 
 The CLI routes ~.xyz~ here and does not apply ~--type~ on the read.
 Classification still receives ~--type~ and sees the types assigned
@@ -238,18 +428,43 @@ Frame ~N~ is step ~N-1~. ~--type I~ with ~I > 0~ keeps that species
 number. ~--type 0~ and a negative type keep every atom. Species is
 the all-digit ~type~ string when chemfiles has one, otherwise the
 atomic number, otherwise 8 for O/OW/OH and 1 for H/HW/HO (name or
-type), otherwise 0. A frame that names no element stores species 1
+type), otherwise 0. A frame with no element names stores species 1
 in place of 0.
 
 An orthogonal cell is stored as its three lengths with ~boxLow~ at
 the origin. A tilted cell is the dump box (spans, then ~xy xz yz~)
-with ~boxLow~ shifted for a negative tilt. An infinite cell clears
-~box~ and ~boxLow~. ~atomID~ is the 1-based index in the file,
+with ~boxLow~ shifted for a negative tilt. An infinite cell, such as that
+of a PDB file without ~CRYST1~, clears ~box~ and ~boxLow~, and no atom of
+the frame has a neighbour. ~atomID~ is the 1-based index in the file,
 including atoms the type filter dropped.
 
-A step past the last frame, a chemfiles error, or a bad selection
-returns an empty cloud. An XYZ trajectory that chemfiles opens with
-zero steps throws ~std::runtime_error("XYZ read failed: the file has no frames")~.
+The engine keeps every cell with the edge ~a~ along x and ~b~ in the xy
+plane, as LAMMPS does. Some files keep the edges in other directions. A
+DCD file marked CHARMM 26 or later in its header stores a symmetric
+matrix of edges. A TRR, XTC, TNG or compressed XYZ file can hold edges
+in any direction. Such a frame is turned as a whole, the cell and the
+atoms, so all distances and angles stay as they are in the file. The
+coordinates that an analysis takes and prints are those of the turned
+frame. Each frame is turned by itself. When the shape of the cell
+changes from frame to frame, the turn changes with it. A chemfiles
+selection is applied before the turn, to the coordinates of the file. A
+DCD file of an older CHARMM version, of NAMD or of LAMMPS stores the
+lengths and angles of the cell and omits its orientation. The
+engine puts ~a~ along x and ~b~ in the xy plane, and the atoms stay
+where they are. chemfiles refuses a turned cell with three right angles.
+
+In ~sinp::readChemfiles~ a step past the last frame, a chemfiles error
+or a bad selection returns an empty cloud. The reason of a bad
+selection is printed on standard error. An XYZ trajectory that
+chemfiles opens with zero steps throws
+~std::runtime_error("XYZ read failed: the file has no frames")~.
+~sinp::forEachChemfilesStep~ hands the caller's function one empty
+cloud when the file or the first requested frame cannot be read, and
+throws ~cannot read frame N of PATH: REASON~ for a later one. Both
+throw it for a tilted cell in a compressed LAMMPS dump, and for an XYZ
+frame whose comment line names a lattice or columns that are refused. An
+exception of the caller's function ends the walk and reaches the
+caller.
 
 The default pixi environment and the Nix flake provide chemfiles.
 ~seams --features~ then prints ~chemfiles: enabled~.
@@ -326,13 +541,13 @@ frame is at the origin.
 "University of Illinois, NCSA" is the University of Illinois Open
 Source License of the Board of Trustees of the University of Illinois
 (Theoretical and Computational Biophysics Group, UIUC). "(~molfiles/LICENSE~)"
-marks a plugin source with no notice of its own, which that file covers.
+appears for plugin sources with no notice of their own, covered by that file.
 ~LICENSE.note~ gives the terms of every part of the chemfiles build and
 ~AUTHORS~ names its authors.
 
-Not built, with the reason. This is every remaining plugin source in
-~molfiles/src~, plus the readers inside a built plugin that are not
-registered:
+The table lists every remaining plugin source in
+~molfiles/src~, plus the unregistered readers inside built plugins, with
+the reason each is omitted:
 
 | plugin | reason |
 |--------+--------|
@@ -341,7 +556,7 @@ registered:
 | crdplugin (~crd~, ~crdbox~), and vtfplugin's ~vcf~ reader | the file has no atom count; VMD takes it from a topology loaded first, which ~Molfile<F>~ cannot pass |
 | babelplugin | runs an external Open Babel ~babel~ through ~system()~ and reads nothing itself |
 | basissetplugin | basis sets only, no atoms |
-| hoomdplugin | needs ~expat.h~. The frozen pixi env ships ~libexpat~ and no header |
+| hoomdplugin | needs ~expat.h~. The frozen pixi env provides ~libexpat~ and no header |
 | webpdbplugin | needs a Tcl interpreter and fetches a PDB over the network |
 | dcdplugin, lammpsplugin, mol2plugin, netcdfplugin, pdbplugin, pdbxplugin, tngplugin, xyzplugin | chemfiles 0.10.4 already has its own reader and writer for each |
 | gromacsplugin's ~gro~, ~trr~ and ~xtc~ readers | chemfiles already reads ~.gro~, ~.trr~ and ~.xtc~. The ~g96~ reader in the same file is registered; chemfiles has no G96 reader |
@@ -349,7 +564,7 @@ registered:
 | avs, biomocca, brix, ccp4, dsn6, dx, edm, fs4, grd, grid, map, pbeq, phi, plt, situs, spider, uhbd, vaspchgcar, vaspparchg, vtk | volumetric data only |
 
 ~Molfile<F>~ reads atoms, so none of these could be a chemfiles
-format. Their sources still ship in the fetched ~molfiles.tar.gz~.
+format. Their sources remain in the fetched ~molfiles.tar.gz~.
 
 The patch also fixes crashes and hangs the plugins hit.
 In chemfiles' ~Molfile<F>~: counting frames passed a null timestep
@@ -359,7 +574,7 @@ and rst7 looped forever when its second line was missing or held only
 spaces and tabs. Inside the plugins, after
 ~chemfiles-0.10.4-molfile-sources.patch~: an InsightII MDF truncated on
 ~@molecule~ looped, an AMBER7 parm token longer than the scan buffer
-smashed the stack, a long VTF line or a negative or huge atom id
+smashed the stack, a long VTF line or a negative or out-of-range atom id
 overflowed the heap, a VTF token one byte longer than its field did the
 same, an AMBER7 restart whose atom count does not fit in the file
 looped, and a VMD Tinker file with that kind of count did too. A dense
@@ -380,7 +595,7 @@ count re-opens it is ~could not re-open the file at 'PATH' with FORMAT
 plugin~.
 
 Every format the build enables was also fuzzed under AddressSanitizer
-and UndefinedBehaviorSanitizer with truncated files, huge counts, NUL
+and UndefinedBehaviorSanitizer with truncated files, oversized counts, NUL
 bytes and over-long lines, and each crash, hang or sanitizer report it
 found is fixed in the reader rather than by dropping the format. Each
 fix has a fixture under ~input/hostile/~ that ~chemfiles_hostile~ reads.
@@ -436,15 +651,21 @@ Compiled when Meson finds readcon-core (~SEAMS_HAS_READCON~).
 ~molID~ is ~atomID~. Lengths and angles become the dump box.
 Orthorhombic angles (90 degrees) store three lengths and an origin
 at zero. A shear stores spans plus ~xy xz yz~, and ~boxLow~ shifts
-with a negative tilt. Frame ~N~ is the Nth record. An index below 1,
-a missing record, or a file readcon cannot open returns an empty
-cloud, with ~currentFrame~ left at 0. A single-frame ~seams read~
-of a missing record, or of a file that cannot be opened, throws
-~cannot read PATH~ and exits 2. A range that has already read a
-frame stops at the next empty record. The CLI does not
-type-filter ~.con~.
+with a negative tilt. Frame ~N~ is the Nth record. An installed
+readcon-core has to be 0.19.0 or newer.
 
-The Nix flake turns readcon-core off, because its nixpkgs revision has
-no package for it. A Meson build that can see the wrap or
+The frame count follows the line counts in the frame headers. A frame
+with an unparseable atom still counts, a truncated last frame is omitted,
+and a corrupt header with trailing text is an error.
+~sinp::readCon~ returns an empty cloud, with ~currentFrame~ left at 0,
+for an index below 1, a missing record, or an unreadable file or frame.
+It writes ~Frame N not found in PATH~ or
+~cannot read frame N of PATH: REASON~ on standard error.
+~sinp::forEachConFrame~ walks like ~sinp::forEachChemfilesStep~. A
+single-frame ~seams read~ of a missing record or an unreadable file
+throws ~cannot read PATH~ and exits 2. The CLI ignores ~--type~ for ~.con~.
+
+The Nix flake disables readcon-core; its nixpkgs revision lacks a
+package for it. A Meson build that can see the wrap or
 a system package, with the feature left on auto or set to enabled,
 prints ~readcon-core: enabled~ from ~seams --features~.

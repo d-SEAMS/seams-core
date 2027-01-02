@@ -5,7 +5,7 @@ You have a trajectory and want CHILL+ labels, the primitive rings,
 and the position of the ice front. The commands below run on a
 LAMMPS dump. When chemfiles is compiled in, the same commands also
 read =.pdb=, =.gro=, and =.dcd=. ~gmx-seams~ reads the =.xtc= that
-~gmx mdrun~ wrote. The files you can run from this tree are the
+~gmx mdrun~ wrote. The runnable inputs in this tree are the
 LAMMPS dumps under ~input/traj/~.
 
 * Read the frame

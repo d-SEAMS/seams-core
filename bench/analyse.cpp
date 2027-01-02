@@ -1,9 +1,9 @@
 // Copyright (c) d-SEAMS developers
 /*
-** Timed driver for the four bulk analyses on one cubic-ice frame.
+** Timed driver for bulk analyses, cutoff decisions, fits and smooth variables.
 **
 **   seams_bench [--cells N] [--traj PATH] [--frame N] [--type N]
-**               [--cutoff R] [--case all|neigh|q3|q6|rings|ice]
+**               [--cutoff R] [--case all|neigh|q3|q6|rings|ice|cutoff|horn|overlay|assignment|switch|switch13|steep|states]
 **               [--warmup K] [--reps K]
 **
 ** Default input is a periodic diamond (ice Ic) lattice, 8x8x8
@@ -13,22 +13,32 @@
 ** the timed region. Each line is one full run of one analysis.
 */
 
+#include "switch_reference.hpp"
+
+#include <absOrientation.hpp>
 #include <bop.hpp>
 #include <cage.hpp>
 #include <franzblau.hpp>
+#include <interface_order.hpp>
+#include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
 #include <ring.hpp>
 #include <seams_input.hpp>
+#include <smooth_cv.hpp>
 #include <topo_bulk.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <numeric>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -209,6 +219,139 @@ struct Options {
   std::string which = "all";
 };
 
+template <typename Fn>
+void measure(const Options &opt, const char *name, Fn &&fn) {
+  std::uint64_t digest = 0;
+  for (int i = 0; i < opt.warmup; ++i) {
+    digest = fn();
+  }
+  for (int rep = 0; rep < opt.reps; ++rep) {
+    const double seconds = timeCall(fn, digest);
+    report(name, rep, seconds, digest);
+    std::fflush(stdout);
+  }
+}
+
+// Two axial and four diagonal neighbours lie exactly on each open sphere.
+int runCutoff(const Options &opt) {
+  constexpr int n = 16;
+  Cloud cloud;
+  cloud.box = {3.0 * n, 4.0 * n, 5.0 * n};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  cloud.currentFrame = 1;
+  cloud.nop = n * n * n;
+  for (int id = 0; id < cloud.nop; ++id) {
+    molSys::Point<double> p{};
+    p.type = 1;
+    p.atomID = p.molID = id;
+    p.x = 3.0 * (id % n);
+    p.y = 4.0 * (id / n % n);
+    p.z = 5.0 * (id / (n * n));
+    cloud.pts.push_back(p);
+    cloud.idIndexMap[id] = id;
+  }
+  const auto rows = nneigh::neighListO(5.0, cloud, 1);
+  if (rows.size() != cloud.pts.size()) {
+    return 1;
+  }
+  for (int i = 0; i < cloud.nop; ++i) {
+    const int x = i % n, y = i / n % n;
+    const std::array<int, 4> expected = {
+        i + (x == 0 ? n - 1 : -1), i + (x == n - 1 ? 1 - n : 1),
+        i + n * (y == 0 ? n - 1 : -1), i + n * (y == n - 1 ? 1 - n : 1)};
+    const auto &row = rows[static_cast<std::size_t>(i)];
+    if (row.size() != 5 || row[0] != i ||
+        !std::is_permutation(row.begin() + 1, row.end(), expected.begin())) {
+      std::fprintf(stderr, "wrong open sphere at site %d\n", i);
+      return 1;
+    }
+  }
+  measure(opt, "cutoff", [&] { return runNeigh(cloud, 5.0); });
+  return 0;
+}
+
+// The grid makes both the cyclic rotation and the large translation exact
+// in binary64. Any change in RMSD with the origin comes from the fit.
+struct FitInput {
+  Eigen::MatrixXd reference, local, translated;
+};
+
+std::vector<FitInput> fitInputs(bool reflections) {
+  std::vector<FitInput> inputs;
+  for (auto kind : {symm::Kind::iceIh, symm::Kind::iceIc, symm::Kind::cage512}) {
+    for (int k = 0; k < 4; ++k) {
+      FitInput f;
+      f.reference = symm::points(kind);
+      for (Eigen::Index i = 0; i < f.reference.size(); ++i) {
+        f.reference(i) = (std::round(f.reference(i) * 256) + static_cast<double>((i + k) % 5 - 2)) / 256;
+      }
+      f.local = f.reference;
+      f.local.col(0) = f.reference.col(1);
+      f.local.col(1) = f.reference.col(2);
+      f.local.col(2) = f.reference.col(0);
+      if (reflections && k % 2 == 1) {
+        f.local.col(2) *= -1;
+      }
+      f.translated = f.local.rowwise() + Eigen::RowVector3d(0x1p42, -0x1p41, 0x1p40);
+      inputs.push_back(std::move(f));
+    }
+  }
+  return inputs;
+}
+
+int runFits(const Options &opt) {
+  const bool known = opt.which == "horn";
+  const bool overlay = opt.which == "overlay";
+  const auto inputs = fitInputs(overlay);
+  const auto *backend = overlay ? "kernel" : "kabsch";
+  std::vector<double> quat, distances;
+  auto fit = [&](const FitInput &f, const Eigen::MatrixXd &mobile, std::uint64_t &h) {
+    double rms = 0.0;
+    if (known) {
+      double scale = 0.0;
+      const int status = absor::hornAbsOrientation(f.reference, mobile, quat, rms, distances, scale);
+      mixInt(h, status);
+      mix(h, distances.size());
+      if (status != 0) {
+        std::exit(1);
+      }
+    } else {
+      const auto hit = symm::best(mobile, backend);
+      mixInt(h, static_cast<int>(hit.kind));
+      mix(h, hit.permutation.size());
+      if (hit.status != 0) {
+        std::exit(1);
+      }
+      rms = hit.rmsd;
+    }
+    if (!std::isfinite(rms) || rms < 0) {
+      std::exit(1);
+    }
+    return rms;
+  };
+  std::uint64_t digest = 0;
+  double error = 0;
+  for (const auto &f : inputs) {
+    const double near = fit(f, f.local, digest);
+    const double far = fit(f, f.translated, digest);
+    error = std::max(error, known ? std::max(near, far) : std::abs(far - near));
+  }
+  const int batches = known ? 512 : overlay ? 32 : 4;
+  std::printf("fits %zu %s %.17g\n", inputs.size() * static_cast<std::size_t>(batches),
+              known ? "max_rmsd" : "max_translation_drift", error);
+  auto batch = [&] {
+    std::uint64_t h = 0xcbf29ce484222325ULL;
+    for (int i = 0; i < batches; ++i) {
+      for (const auto &f : inputs) {
+        fit(f, i % 2 ? f.local : f.translated, h);
+      }
+    }
+    return h;
+  };
+  measure(opt, opt.which.c_str(), batch);
+  return 0;
+}
+
 bool parseInt(const char *text, int &out) {
   char *end = nullptr;
   const long v = std::strtol(text, &end, 10);
@@ -233,7 +376,7 @@ void usage() {
   std::fprintf(stderr,
                "usage: seams_bench [--cells N] [--traj PATH] [--frame N]\n"
                "                   [--type N] [--cutoff R]\n"
-               "                   [--case all|neigh|q3|q6|rings|ice]\n"
+               "                   [--case all|neigh|q3|q6|rings|ice|cutoff|census|horn|overlay|assignment|switch|switch13|steep|states]\n"
                "                   [--warmup K] [--reps K]\n");
 }
 
@@ -301,6 +444,12 @@ int main(int argc, char **argv) {
   }
 #endif
 
+  if (opt.which == "cutoff") {
+    return runCutoff(opt);
+  }
+  if (opt.which == "horn" || opt.which == "overlay" || opt.which == "assignment") {
+    return runFits(opt);
+  }
   Cloud cloud;
   if (!opt.traj.empty()) {
     cloud = sinp::readLammpsTrjO(opt.traj, opt.frame, cloud, opt.type);
@@ -312,13 +461,27 @@ int main(int argc, char **argv) {
     return 1;
   }
 
+  if (opt.which == "census") {
+    measure(opt, "census", [&]() {
+      const auto study = iface::studyCloud(cloud, opt.cutoff);
+      std::uint64_t h = 0xcbf29ce484222325ULL;
+      for (int count : {study.n, study.cnaCrystal, study.cnaOther, study.diamondCubic,
+                        study.diamondHex, study.ptmPass, study.nDisagree}) {
+        mixInt(h, count);
+      }
+      return h;
+    });
+    return 0;
+  }
   const bool all = opt.which == "all";
   const bool wantNeigh = all || opt.which == "neigh";
   const bool wantQ3 = all || opt.which == "q3";
   const bool wantQ6 = all || opt.which == "q6";
   const bool wantRings = all || opt.which == "rings";
   const bool wantIce = all || opt.which == "ice";
-  if (!wantNeigh && !wantQ3 && !wantQ6 && !wantRings && !wantIce) {
+  const bool wantSwitch = opt.which == "switch" || opt.which == "switch13" || opt.which == "steep";
+  const bool wantStates = opt.which == "states";
+  if (!wantNeigh && !wantQ3 && !wantQ6 && !wantRings && !wantIce && !wantSwitch && !wantStates) {
     std::fprintf(stderr, "unknown case %s\n", opt.which.c_str());
     usage();
     return 2;
@@ -339,33 +502,79 @@ int main(int argc, char **argv) {
               prep.rings.size());
   std::fflush(stdout);
 
-  auto once = [&](const char *name, auto &&fn) {
-    std::uint64_t digest = 0;
-    for (int i = 0; i < opt.warmup; ++i) {
-      digest = fn();
+  if (wantSwitch) {
+    const bool steep = opt.which == "steep";
+    const int n = steep ? 100 : 6;
+    const int m = steep ? 1100 : opt.which == "switch13" ? 13 : 12;
+    const auto sw = smooth::makeSwitch(1.0, 0.0, n, m, 2.0, 3.0);
+    constexpr int steps = 32768;
+    // Keep the derivative in the normal range for a relative error.
+    const int first = steep ? steps / 16 : 1;
+    const int last = steep ? 3 * steps / 4 : steps;
+    double maxError = 0.0;
+    for (int i = first; i <= last; ++i) {
+      const long double x = 2.0L * i / steps;
+      const long double expected = dseams_test::switchDerivative(n, m, x);
+      double slope = 0;
+      sw(static_cast<double>(x), slope);
+      maxError = std::max(maxError, static_cast<double>(std::abs(slope / expected - 1)));
     }
-    for (int rep = 0; rep < opt.reps; ++rep) {
-      const double seconds = timeCall(fn, digest);
-      report(name, rep, seconds, digest);
-      std::fflush(stdout);
-    }
-    (void)digest;
-  };
-
+    std::printf("max_relative_slope_error %.17g\n", maxError);
+    measure(opt, opt.which.c_str(), [&]() {
+      std::uint64_t h = 0xcbf29ce484222325ULL;
+      for (int j = 0; j < 16; ++j) {
+        for (int i = first; i <= last; ++i) {
+          double slope = 0;
+          const double value = sw(2.0 * i / steps, slope);
+          mixInt(h, value > 0.5);
+          if (!std::isfinite(slope)) {
+            std::exit(1);
+          }
+        }
+      }
+      return h;
+    });
+  }
+  if (wantStates) {
+    using smooth::Kind;
+    const auto sw = smooth::makeSwitch(0.3, 2.6, 6, 12, 3.0, 3.5);
+    smooth::Workspace ws(sw, 6);
+    std::vector<int> selected(static_cast<std::size_t>(prep.cloud.nop));
+    std::iota(selected.begin(), selected.end(), 0);
+    ws.rebuild(prep.cloud, std::move(selected), 0.4);
+    const double radius2 = ws.value(prep.cloud, Kind::GyrationRg2, -1, nullptr);
+    ws.addClause(0, Kind::GyrationRg2, -1, radius2 - 40, 1, true);
+    ws.addClause(1, Kind::State, 0, 0, 0, false);
+    ws.addClause(2, Kind::GyrationVolume, -1, 1000, 1000, true);
+    double chi[3];
+    std::vector<double> gradients(9 * static_cast<std::size_t>(prep.cloud.nop));
+    ws.states(prep.cloud, chi, gradients.data());
+    std::printf("complement %.17g volume_factor %.17g\n", chi[1], chi[2]);
+    measure(opt, "states", [&]() {
+      std::uint64_t h = 0xcbf29ce484222325ULL;
+      for (int j = 0; j < 16; ++j) {
+        ws.states(prep.cloud, chi, j % 2 == 0 ? gradients.data() : nullptr);
+        for (double v : chi) {
+          mixInt(h, v >= 0.5);
+        }
+      }
+      return h;
+    });
+  }
   if (wantNeigh) {
-    once("neigh", [&]() { return runNeigh(prep.cloud, opt.cutoff); });
+    measure(opt, "neigh", [&]() { return runNeigh(prep.cloud, opt.cutoff); });
   }
   if (wantQ3) {
-    once("q3", [&]() { return runQl(prep, 3); });
+    measure(opt, "q3", [&]() { return runQl(prep, 3); });
   }
   if (wantQ6) {
-    once("q6", [&]() { return runQl(prep, 6); });
+    measure(opt, "q6", [&]() { return runQl(prep, 6); });
   }
   if (wantRings) {
-    once("rings", [&]() { return runRings(prep); });
+    measure(opt, "rings", [&]() { return runRings(prep); });
   }
   if (wantIce) {
-    once("ice", [&]() { return runIce(prep); });
+    measure(opt, "ice", [&]() { return runIce(prep); });
   }
   return 0;
 }

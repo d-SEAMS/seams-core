@@ -22,7 +22,7 @@ Every front defaults to the cutoff neighbour list (~graph = "cutoff"~, pairs clo
 ~graph = "mutual"~ requires each site to name the other among its four nearest neighbours.
 The CLI, the public Python frame and the =seams_system= API use ~cutoff + 1.5~ as a search hint.
 The =seams_frame= interface in =libseams_lang= also filters the resulting pairs by that distance.
-The distinction matters when the fourth neighbour is farther away.
+When the fourth neighbour lies past ~cutoff~, the two graphs produce different neighbour sets.
 On this lattice the two lists label the same sites cubic.
 On the mixed TIP4P dump (=input/traj/exampleTraj.lammpstrj=, type 2) they do not:
 

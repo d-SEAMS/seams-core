@@ -15,6 +15,8 @@ repositories, released in the same minor series.
 [![pydseamslib](https://img.shields.io/pypi/v/pydseamslib?label=pydseamslib)](https://pypi.org/project/pydseamslib/)
 [![docs](https://img.shields.io/badge/docs-docs.dseams.info-0c5c56)](https://docs.dseams.info)
 [![DOI](https://img.shields.io/badge/DOI-10.1021%2Facs.jcim.0c00031-blue)](https://doi.org/10.1021/acs.jcim.0c00031)
+[![Uses rgsafemath (SciMap)](https://scimap.rgoswami.me/badges/uses-rgsafemath.svg)](https://scimap.rgoswami.me/#repo=rgsafemath)
+[![Uses linkcell (SciMap)](https://scimap.rgoswami.me/badges/uses-linkcell.svg)](https://scimap.rgoswami.me/#repo=linkcell)
 
 Manual: [docs.dseams.info](https://docs.dseams.info).
 Project site: [dseams.info](https://dseams.info).
@@ -176,7 +178,7 @@ seams ions brine.lammpstrj --ion-types 3,4 --complete
 
 `fingerprint` keys every molecule's rooted bonded neighbourhood (nauty
 certificate when linked, Weisfeiler-Leman hash otherwise), builds key
-libraries from reference lattices and names molecules by them, several
+libraries from reference lattices and names molecules by them, with multiple
 libraries at different hop counts falling back to the deepest that knows
 a molecule; `ions` classes ions by their first water shell against the
 seeded cage assignment; `cages --signature` enumerates polyhedra by
@@ -200,10 +202,15 @@ ln -s bbdir/compile_commands.json .
 
 ```bash
 nix develop
-meson setup bbdir -Dwith_tests=true
+meson setup bbdir -Dbuildtype=debugoptimized -Dwith_tests=true
 meson compile -C bbdir
-meson test -C bbdir
+meson test -C bbdir --no-suite docs --no-suite python
 ```
+
+Tests in these two suites import `pydseams` or OVITO, and the developer shell
+has neither. `nix build` and `pixi run test` run the whole suite. The build type
+is the one that `pixi run setup` configures: without optimization, some tests
+can reach their time limits.
 
 # Running
 
@@ -235,7 +242,7 @@ ends.
 
 ```bash
 nix build          # builds the engine and runs the whole suite
-nix develop --command meson test -C bbdir
+pixi run test      # runs it in the pixi environment
 ```
 
 # Developer Documentation
@@ -250,18 +257,14 @@ Then `nix build` from the project root. Outputs land in `./result`.
 
 ## Leaks and performance
 
-While testing for leaks, use `clang` (for
-[AddressSanitizer](https://github.com/google/sanitizers/wiki/AddressSanitizer)
-and
-[LeakSanitizer](https://github.com/google/sanitizers/wiki/AddressSanitizerLeakSanitizer))
-and the following:
+`scripts/sanitize_suite.sh` compiles the engine in `build-san` with
+[AddressSanitizer](https://github.com/google/sanitizers/wiki/AddressSanitizer),
+[LeakSanitizer](https://github.com/google/sanitizers/wiki/AddressSanitizerLeakSanitizer)
+and UndefinedBehaviorSanitizer, and runs the test suite:
 
 ```bash
-# From the developer shell
-export CXX=clang++ CC=clang
-meson setup bbdir -Dwith_tests=true -Db_sanitize=address
-meson compile -C bbdir
-meson test -C bbdir
+pixi run install-pydseamslib
+pixi run scripts/sanitize_suite.sh
 ```
 
 # Overview
@@ -297,7 +300,7 @@ Note that we expect compliance with the `clang-format` as mentioned above, and t
 ./scripts/git-pre-commit-format install
 ```
 
-This will ensure that new commits are in accordance to the `clang-format` file.
+That hook ensures new commits follow the `clang-format` configuration.
 
 ## Development Builds
 
@@ -315,7 +318,7 @@ To load debugging symbols from the shared library inside `gdb`:
 add-symbol-file bbdir/src/libyodaLib.so
 ```
 
-Then you can set breakpoints in the C++ code; for instance:
+Set breakpoints in the C++ code; for instance:
 
 ```bash
 b seams_input.cpp:408
@@ -334,11 +337,16 @@ The following tools are used in this project:
 
 ## Third Party Libraries
 
+[SciMap shows how the engine and its dependencies fit together](https://scimap.rgoswami.me/#stack=seams-core,linkcell,minimage,readcon-core,readcon-db,rgdesc,rgsafemath).
+For example, linkcell builds the neighbour list and rgsafemath resolves
+distances too close to a cutoff for a rounded comparison. The engine
+decides which bonds count towards each ice label.
+
 Every build uses:
 
 - [Eigen](https://gitlab.com/libeigen/eigen) for matrices and eigensolvers
 - [LinkCell](https://linkcell.dseams.info) for neighbour lists
-- [rgsafemath](https://github.com/OmniPotentRPC/rgsafemath) for compensated and reproducible arithmetic
+- [rgsafemath](https://github.com/OmniPotentRPC/rgsafemath) for periodic geometry, exact and compensated arithmetic, rotations and assignment
 - [Argum](https://github.com/gershnik/argum) for the `seams` CLI (same parser as eonclient; colors, `NO_COLOR`)
 
 `meson_options.txt` switches these on and off:
@@ -346,7 +354,7 @@ Every build uses:
 - [Chemfiles](https://github.com/chemfiles/chemfiles) for PDB, GRO, DCD, XTC and other trajectories
 - [readcon-core](https://github.com/lode-org/readcon-core) and [readcon-db](https://github.com/lode-org/readcon-db) for CON files
 - [minimage](https://github.com/lode-org/minimage) for minimum images in a triclinic cell
-- [Highway](https://github.com/google/highway) for SIMD distance kernels
+- [rgdesc](https://github.com/OmniPotentRPC/rgdesc) for SOAP spectra and their coordinate derivatives
 - [gpulite](https://github.com/rubber-duck-debug/gpu-lite) for CUDA at run time
 - [spglib](https://github.com/spglib/spglib), [nauty](https://pallini.di.uniroma1.it/), [IRA](https://github.com/mammasmias/IterativeRotationsAssignments) and [sphericart](https://github.com/lab-cosmo/sphericart) for symmetry and harmonics
 - [backward-cpp](https://github.com/bombela/backward-cpp) for better stacktraces without `gdb`

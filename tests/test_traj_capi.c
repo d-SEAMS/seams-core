@@ -268,5 +268,45 @@ int main(void) {
     }
   }
 
+  /* A step of more than 2^52 edges has no minimum image in a tilted cell, and
+   * the accumulator stays at the last frame. */
+  {
+    const double axis[3] = {0.0, 0.0, 1.0};
+    const double frames[6] = {1.0, 2.0, 3.0, 1e300, 2.0, 3.0};
+    const double last[3] = {9.0, 2.0, 3.0};
+    double out[6] = {0.0};
+    const seams_status st_pos = seams_traj_unwrap_positions(frames, 2, 1, box9, 1, out, 6);
+    if (st_pos != SEAMS_ERR_RANGE) {
+      fprintf(stderr, "FAIL unwrap of a lost atom: status %d\n", (int)st_pos);
+      ++fails;
+    }
+    seams_msd *msd = NULL;
+    double lag[2] = {0.0};
+    double total[2] = {0.0};
+    double axial[2] = {0.0};
+    double lateral[2] = {0.0};
+    size_t origins[2] = {0};
+    size_t n_lags = 0;
+    if (seams_msd_create(1, 0, 1, 1.0, axis, &msd) != SEAMS_OK ||
+        seams_msd_push(msd, frames, 1, box9, 9) != SEAMS_OK) {
+      fprintf(stderr, "FAIL msd setup: %s\n", seams_last_error_message());
+      return 1;
+    }
+    const seams_status st_msd = seams_msd_push(msd, frames + 3, 1, box9, 9);
+    if (st_msd != SEAMS_ERR_RANGE) {
+      fprintf(stderr, "FAIL msd push of a lost atom: status %d\n", (int)st_msd);
+      ++fails;
+    }
+    if (seams_msd_push(msd, last, 1, box9, 9) != SEAMS_OK ||
+        seams_msd_curve(msd, lag, total, axial, lateral, origins, 2, &n_lags) != SEAMS_OK ||
+        n_lags != 2) {
+      fprintf(stderr, "FAIL msd after a lost atom: %s\n", seams_last_error_message());
+      ++fails;
+    } else {
+      fails += check_close(total[1], 4.0, 1e-12, "msd after a lost atom");
+    }
+    seams_msd_destroy(msd);
+  }
+
   return fails == 0 ? 0 : 1;
 }

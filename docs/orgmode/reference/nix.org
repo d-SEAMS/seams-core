@@ -20,8 +20,30 @@ the released binding against the engine in its build tree.
 
 Every change to the engine passes ~nix flake check~ on ~x86_64-linux~,
 ~aarch64-linux~, and ~aarch64-darwin~ before it is released.
-~x86_64-darwin~ is not part of that check: the binary cache of nixpkgs
-has no VTK for it, so a build on an Intel Mac compiles VTK first.
+
+On an Intel Mac (~x86_64-darwin~) the engine compiles, but ~nix build~
+stops in the test suite. The test ~ovito_ring_counts~ needs the
+~FindRingsModifier~ of OVITO, and the last OVITO for Intel macOS, 3.12.0,
+does not have it. The binary cache of nixpkgs has no VTK for these
+machines, so the build compiles VTK first. The ~pydseamslib~ wheels on
+PyPI cover Intel Macs.
+
+* Developer shell
+
+~nix develop~ gives the compiler, Meson, and the libraries of the
+package. The engine compiles there as a debug build:
+
+#+begin_src bash
+nix develop
+meson setup bbdir -Dwith_tests=true
+meson compile -C bbdir
+bbdir/seams read input/traj/exampleTraj.lammpstrj
+#+end_src
+
+The shell has neither ~pydseams~ nor OVITO. The tests that need them
+are in the Meson suites ~docs~ and ~python~, and ~nix build~ runs both.
+The README of the repository has the commands that build and run the
+other tests.
 
 * Flake outputs
 
@@ -48,7 +70,7 @@ and gives ~x86_64-linux~ its Rust 1.95 compiler.
 
 From =nix/package.nix= (~pname = "seams"~, version set to the project version):
 
-| on | Eigen, BLAS, LAPACK, Catch2 3, Highway, spglib, and nauty |
+| on | Eigen, BLAS, LAPACK, Catch2 3, spglib, and nauty |
 | engines | GROMACS and PLUMED from nixpkgs; on Linux also LAMMPS and OpenMM, which nixpkgs does not build for macOS |
 | neighbour geometry | vesin, linkcell, and minimage from fixed source archives |
 | exact sums and products | rgsafemath from a fixed source archive |
@@ -59,9 +81,9 @@ From =nix/package.nix= (~pname = "seams"~, version set to the project version):
 | wrap mode | ~nodownload~ (Meson setup hook) |
 
 The flake changes how nixpkgs builds two of these packages. On
-~aarch64-linux~ it compiles OpenBabel with ~-fsigned-char~, because the
-InChI code in OpenBabel expects a signed ~char~, and leaves out its Python
-binding. On macOS it builds spglib without the Fortran interface, which the
+~aarch64-linux~ it compiles OpenBabel with ~-fsigned-char~ (the
+InChI code in OpenBabel expects a signed ~char~) and leaves out its Python
+binding. On macOS the derivation compiles spglib without the Fortran interface, which the
 engine does not call.
 
 The package uses the clean flake source. The repository names each
@@ -70,6 +92,8 @@ revision once, and Nix fetches that revision:
 - =subprojects/linkcell.wrap=, =minimage.wrap=, =rgsafemath.wrap=, and
   =vesin.wrap= name the address, the revision, the overlay, and the
   patches of a subproject. =nix/package.nix= adds the content hash.
+  For linkcell, minimage and rgsafemath it also pins the hash of
+  the crates selected by each =Cargo.lock= for the offline build.
 - =docs/binding_pins.json= names the address, the released revision, and
   the content hash of every binding.
 
@@ -87,8 +111,8 @@ The backward-cpp wrap uses a pinned source archive with its Meson overlay.
 | readcon-core, readcon-db | no package on this nixpkgs pin |
 | IRA, sphericart | no package on this nixpkgs pin |
 
-~seams --features~ on a flake build therefore reports Highway (and
-OpenMP when it linked), chemfiles, spglib, nauty, linkcell, and
+~seams --features~ on a flake build therefore reports OpenMP (when it
+linked), chemfiles, spglib, nauty, linkcell, and
 rgsafemath as enabled. It has no line for vesin and minimage.
 readcon-core, readcon-db, IRA/SOFI, sphericart, rgdesc, and MPI stay
 disabled because this nixpkgs pin has no package for them or the option

@@ -83,6 +83,16 @@ TEST_CASE("seams_q4_q6 returns finite cutoff values and rejects a bad box",
     REQUIRE(q4[i] == q4b[i]);
     REQUIRE(q6[i] == q6b[i]);
   }
+  for (bool bar4 : {false, true}) {
+    double averaged[4] = {};
+    REQUIRE(seams_q4_q6_lammps(xyz, 4, box9, 3.5, q4b, q6b, bar4 ? averaged : nullptr,
+                                bar4 ? nullptr : averaged) == 0);
+    for (int i = 0; i < 4; ++i) {
+      REQUIRE(q4b[i] == q4[i]);
+      REQUIRE(q6b[i] == q6[i]);
+      REQUIRE(averaged[i] == (bar4 ? q4bar[i] : q6bar[i]));
+    }
+  }
   REQUIRE(seams_q4_q6(nullptr, 4, box, 3.5, q4, q6, nullptr, nullptr) == 1);
   REQUIRE(seams_q4_q6(xyz, 4, box, 0.0, q4, q6, nullptr, nullptr) == 1);
   const double zero[6] = {0, 0, 0, 0, 0, 0};

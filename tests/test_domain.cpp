@@ -11,9 +11,12 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <random>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -39,6 +42,39 @@ double minImageSq(const gen::FracBox &b, const Cloud &c, int i, int j) {
   }
   return best;
 }
+
+// Pairs of an atom the rank owns and an atom within halo of it that the share
+// does not list
+int missingFromShare(const Cloud &frame, const seams::domain::Share &share, double halo) {
+  const gen::FracBox b = gen::makeFracBox(frame);
+  std::vector<char> local(frame.pts.size(), 0);
+  for (const int i : share.local) {
+    local[static_cast<std::size_t>(i)] = 1;
+  }
+  int missing = 0;
+  for (std::size_t k = 0; k < share.local.size(); k++) {
+    if (!share.owned[k]) {
+      continue;
+    }
+    for (int j = 0; j < frame.nop; j++) {
+      if (!local[static_cast<std::size_t>(j)] &&
+          minImageSq(b, frame, share.local[k], j) < halo * halo) {
+        missing++;
+      }
+    }
+  }
+  return missing;
+}
+
+// Numbers in [0, 1), the same ones with every standard library
+class Draw {
+public:
+  explicit Draw(unsigned seed) : rng_(seed) {}
+  double operator()() { return static_cast<double>(rng_()) * 0x1p-32; }
+
+private:
+  std::mt19937 rng_;
+};
 
 } // namespace
 
@@ -108,6 +144,108 @@ TEST_CASE("Shares partition the frame and hold every atom near an owned one",
         REQUIRE(o == 1);
       }
     }
+  }
+}
+
+TEST_CASE("A share follows atoms that only changed signs", "[domain]") {
+  const double halo = 4.0;
+  auto first = tiltedFrame(800, 32.0, 0.0, 0.0, 0.0, 8);
+  first.boxLow = {-16.0, -16.0, -16.0};
+  for (auto &p : first.pts) {
+    p.x -= 16.0;
+    p.y -= 16.0;
+    p.z -= 16.0;
+  }
+  // Every second atom goes to the opposite side. The other bits of the frame
+  // stay, and the number of changed signs is even.
+  auto second = first;
+  for (std::size_t i = 0; i < second.pts.size(); i += 2) {
+    second.pts[i].x = -second.pts[i].x;
+  }
+  for (const int nRanks : {2, 3, 8}) {
+    INFO("ranks " << nRanks);
+    for (int rank = 0; rank < nRanks; rank++) {
+      for (const auto *frame : {&first, &second}) {
+        const auto share = seams::domain::decompose(*frame, rank, nRanks, halo);
+        REQUIRE(share.local.size() < frame->pts.size());
+        REQUIRE(missingFromShare(*frame, share, halo) == 0);
+      }
+    }
+  }
+}
+
+TEST_CASE("Blocks of a tilted cell reach across their oblique edges", "[domain]") {
+  // One atom of a pair stands next to a line where two faces of a block meet,
+  // the other one just within the halo in any direction. Two faces that meet at
+  // an obtuse angle are both far from an atom that is close to their common
+  // line. Fewer blocks can leave a direction of the cell whole, and then no two
+  // faces at an obtuse angle meet. 27 cut every edge into thirds here.
+  const double edge = 40.0;
+  const double halo = 4.0;
+  const int nRanks = 27;
+  const int pairs = 600;
+  for (const auto &tilt : {std::array<double, 3>{16.0, 0.0, 0.0},
+                           std::array<double, 3>{-16.0, 0.0, 0.0},
+                           std::array<double, 3>{10.0, -12.0, 14.0}}) {
+    INFO("tilts " << tilt[0] << " " << tilt[1] << " " << tilt[2]);
+    auto frame = tiltedFrame(0, edge, tilt[0], tilt[1], tilt[2], 0);
+    Draw draw(9);
+    // An atom at the fractions s of the cell, moved by d
+    const auto add = [&](const std::array<double, 3> &s, const std::array<double, 3> &d) {
+      molSys::Point<double> p;
+      p.x = edge * s[0] + tilt[0] * s[1] + tilt[1] * s[2] + d[0];
+      p.y = edge * s[1] + tilt[2] * s[2] + d[1];
+      p.z = edge * s[2] + d[2];
+      p.type = 1;
+      p.atomID = ++frame.nop;
+      p.molID = p.atomID;
+      frame.idIndexMap[p.atomID] = frame.nop - 1;
+      frame.pts.push_back(p);
+    };
+    const auto third = [](int at) { return static_cast<double>(at % 3) / 3.0; };
+    for (int pair = 0; pair < pairs; pair++) {
+      std::array<double, 3> s{};
+      s[static_cast<std::size_t>(pair % 3)] = draw();
+      s[static_cast<std::size_t>((pair + 1) % 3)] = third(pair / 3) + 0.01 * (draw() - 0.5);
+      s[static_cast<std::size_t>((pair + 2) % 3)] = third(pair / 9) + 0.01 * (draw() - 0.5);
+      std::array<double, 3> d{};
+      double norm = 0.0;
+      while (norm < 0.1 || norm > 1.0) {
+        norm = 0.0;
+        for (double &v : d) {
+          v = 2.0 * draw() - 1.0;
+          norm += v * v;
+        }
+      }
+      add(s, {0.0, 0.0, 0.0});
+      const double scale = 0.97 * halo / std::sqrt(norm);
+      add(s, {scale * d[0], scale * d[1], scale * d[2]});
+    }
+    // One atom in the middle of each block
+    for (int block = 0; block < nRanks; block++) {
+      add({third(block) + 0.5 / 3.0, third(block / 3) + 0.5 / 3.0, third(block / 9) + 0.5 / 3.0},
+          {0.0, 0.0, 0.0});
+    }
+    std::vector<int> owner(frame.pts.size(), -1);
+    for (int rank = 0; rank < nRanks; rank++) {
+      const auto share = seams::domain::decompose(frame, rank, nRanks, halo);
+      REQUIRE(missingFromShare(frame, share, halo) == 0);
+      REQUIRE(share.local.size() < frame.pts.size());
+      for (std::size_t k = 0; k < share.local.size(); k++) {
+        if (share.owned[k]) {
+          owner[static_cast<std::size_t>(share.local[k])] = rank;
+        }
+      }
+    }
+    // The last atoms stand in blocks of their own only if every edge is cut
+    const std::set<int> middles(owner.end() - nRanks, owner.end());
+    REQUIRE(static_cast<int>(middles.size()) == nRanks);
+    int crossing = 0;
+    for (int pair = 0; pair < pairs; pair++) {
+      const auto i = static_cast<std::size_t>(2 * pair);
+      crossing += owner[i] != owner[i + 1];
+    }
+    REQUIRE(crossing > pairs / 2);
   }
 }
 

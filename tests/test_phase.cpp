@@ -83,6 +83,38 @@ TEST_CASE("Ih and a flipped-proton copy have different proton keys", "[phase]") 
   REQUIRE(k0 != k1);
 }
 
+TEST_CASE("the proton key needs neither molecules nor an order of the atoms", "[phase]") {
+  auto bare = cloudFrom({{2, 2, 2}, {2.96, 2, 2}, {1.76, 2.93, 2},
+                         {6, 6, 6}, {6, 6.96, 6}, {6.93, 5.76, 6}},
+                        {10, 10, 10});
+  for (const std::size_t hydrogen : {1U, 2U, 4U, 5U}) {
+    bare.pts[hydrogen].type = 2;
+  }
+  auto labelled = bare;
+  auto zeros = bare;
+  for (std::size_t i = 0; i < 6; i++) {
+    labelled.pts[i].molID = i < 3 ? 7 : 9;
+    zeros.pts[i].molID = 0;
+  }
+  const auto key = phase::protonKey(labelled, 1, 2);
+  for (auto cloud : {labelled, bare, zeros}) {
+    REQUIRE(phase::protonKey(cloud, 1, 2) == key);
+    std::reverse(cloud.pts.begin(), cloud.pts.end());
+    REQUIRE(phase::protonKey(cloud, 1, 2) == key);
+    // The second hydrogen of the first water turns to the other side.
+    cloud.pts[3].y = 1.07;
+    REQUIRE(phase::protonKey(cloud, 1, 2) != key);
+  }
+  // A molecule with two oxygens has the key of the same one in every order.
+  auto acid = labelled;
+  for (auto &p : acid.pts) {
+    p.molID = 7;
+  }
+  const auto whole = phase::protonKey(acid, 1, 2);
+  std::reverse(acid.pts.begin(), acid.pts.end());
+  REQUIRE(phase::protonKey(acid, 1, 2) == whole);
+}
+
 TEST_CASE("mobile hydrogens report a finite MSD", "[phase]") {
   auto a = cloudFrom({{0, 0, 0}, {1, 0, 0}}, {10, 10, 10});
   a.pts[0].type = 1;

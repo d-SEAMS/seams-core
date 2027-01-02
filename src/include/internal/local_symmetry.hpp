@@ -11,8 +11,8 @@
 // Local symmetry of ice, hydrate cages and rings.
 //
 // Matching uses IRA (Gunde, Salles, Hemeryck, Martin-Samos, JCIM 2021,
-// 10.1021/acs.jcim.1c00567) when libira is linked, and a Kabsch-Hungarian
-// search otherwise. Point groups use SOFI (Gunde et al., JCP 2024,
+// 10.1021/acs.jcim.1c00567) when libira is linked. Otherwise it alternates
+// assignment and Kabsch rotation. Point groups use SOFI (Gunde et al., JCP 2024,
 // 10.1063/5.0215689). Space groups use spglib (Togo, Shinohara, Tanaka,
 // STAM Methods 2024, 10.1080/27660400.2024.2384822) when libsymspg is linked.
 //
@@ -102,10 +102,13 @@ void classifyIceArrays(const double *x, const double *y, const double *z, int n,
                        int *kind, double shellRmsd = kShellRmsd, double thermalQ = kThermalQ,
                        double bondRatio = kThermalBondRatio, bool openFace = false);
 
-// Same labels as classifyIceArrays, packed from a point cloud. On ideal
-// cubic ice the codes match diamondFromCsr (0 hexagonal, 1 cubic, -1 other).
+// Same labels as classifyIceArrays, packed from a point cloud, whose cell is
+// the lattice. On ideal cubic ice the codes match diamondFromCsr (0 hexagonal,
+// 1 cubic, -1 other). In a frame without a cell every label is -1.
 void classifyIceCloud(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                       std::vector<int> &kind, bool openFace = false);
+void classifyIceCloud(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                      std::vector<int> &kind, double shellRmsd, bool openFace);
 
 // Azimuthal cosine of each tetrahedral bond, largest first. The value is
 // the best alignment of an outer neighbour with one of the other three

@@ -402,8 +402,8 @@ TEST_CASE("changeHexCageOrder fills Eigen matrix for HC matching",
   auto basal2 = rings[static_cast<std::size_t>(cageList[0].rings[1])];
 
   std::vector<int> matchedBasal1, matchedBasal2;
-  pntToPnt::relOrderHC(cloud, basal1, basal2, nList, matchedBasal1,
-                        matchedBasal2);
+  REQUIRE(pntToPnt::relOrderHC(cloud, basal1, basal2, nList, matchedBasal1,
+                               matchedBasal2) == 0);
 
   auto pts = pntToPnt::changeHexCageOrder(cloud, matchedBasal1, matchedBasal2, 0);
   // HC has 12 atoms
@@ -443,4 +443,26 @@ TEST_CASE("relOrderHC miss returns 1 and empty correspondence",
   REQUIRE(ret == 1);
   REQUIRE(matchedBasal1.empty());
   REQUIRE(matchedBasal2.empty());
+}
+
+TEST_CASE("relOrderHC gives no correspondence when neither order fits", "[pntCorrespondence]") {
+  const auto cloud = makeHCCloud();
+  const std::vector<int> basal1 = {0, 1, 2, 3, 4, 5};
+  const std::vector<int> basal2 = {6, 7, 8, 9, 10, 11};
+  // Two rings with one bond between them; an HC has one at every second atom
+  std::vector<std::vector<int>> nList(12);
+  for (int i = 0; i < 6; i++) {
+    const int nxt = (i + 1) % 6;
+    const int prv = (i + 5) % 6;
+    nList[static_cast<std::size_t>(i)] = {i, nxt, prv};
+    nList[static_cast<std::size_t>(i + 6)] = {i + 6, nxt + 6, prv + 6};
+  }
+  nList[0].push_back(6);
+  nList[6].push_back(0);
+
+  std::vector<int> matchedBasal1(6, 99);
+  std::vector<int> matchedBasal2(6, 99);
+  REQUIRE(pntToPnt::relOrderHC(cloud, basal1, basal2, nList, matchedBasal1, matchedBasal2) == 1);
+  CHECK(matchedBasal1.empty());
+  CHECK(matchedBasal2.empty());
 }

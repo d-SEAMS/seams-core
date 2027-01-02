@@ -10,10 +10,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <vector>
 
 #ifdef __linux__
 #include <dirent.h>
@@ -88,8 +91,6 @@ int gAllowedN = 0;
 bool gAllowedKnown = false;
 int gParts = 1;
 bool gDecided = false;
-bool gRescan = false;
-int gCalls = 0;
 bool gApplied = false;
 int gUse = 0;
 int gSavedOmp = 1;
@@ -104,7 +105,6 @@ double monoNow() {
   return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1.0e-9;
 }
 
-double gBegan = 0.0;
 double gBusyAt = -1.0e9;
 int gNarrow = 0;
 bool gCrowded = false;
@@ -119,6 +119,17 @@ int gHeldParts = 1;
 bool gPinned = false;
 bool gMarked = false;
 constexpr double kCalm = 1.0;
+// A look at the other processes reads a file for each of them, 9 ms on a
+// 48-core node. The calls run on the plan at hand until they have taken
+// gSpacing times as long as the last look did, or kCalm. The spacing grows
+// from 2 to kSpacing: a sibling that starts a little later is found soon,
+// and a long run spends a fiftieth of its time on looks.
+constexpr double kSpacing = 50.0;
+double gSpacing = 1.0;
+double gLookTook = 0.0;
+double gWorked = 0.0;
+double gBegan = 0.0;
+bool gTimed = false;
 
 void captureAllowed() {
   if (gAllowedKnown) {
@@ -164,7 +175,7 @@ int ownRunning() {
     return 1;
   }
   int running = 0;
-  char path[512];
+  char path[640];
   char buf[1024];
   while (const dirent *ent = readdir(tasks)) {
     if (ent->d_name[0] < '0' || ent->d_name[0] > '9') {
@@ -279,6 +290,32 @@ bool sameName(const char *text, const char *want) {
   return std::strncmp(name, want, n) == 0 && (name[n] == '\n' || name[n] == '\0');
 }
 
+int parsePositiveId(const char *name) {
+  if (name[0] < '1' || name[0] > '9') {
+    return -1;
+  }
+  char *end = nullptr;
+  const long value = std::strtol(name, &end, 10);
+  if (end == name || *end != '\0' || value <= 0 || value > INT_MAX) {
+    return -1;
+  }
+  return static_cast<int>(value);
+}
+
+// PID of this process in the namespace that mounted /proc.
+int procSelfPid() {
+  char link[64];
+  const ssize_t n = readlink("/proc/self", link, sizeof(link) - 1);
+  if (n > 0) {
+    link[n] = '\0';
+    const int pid = parsePositiveId(link);
+    if (pid > 0) {
+      return pid;
+    }
+  }
+  return static_cast<int>(getpid());
+}
+
 void scanOthers(int *owners, int *nowners) {
   *nowners = 0;
   int copies[64];
@@ -287,21 +324,18 @@ void scanOthers(int *owners, int *nowners) {
   if (proc == nullptr) {
     return;
   }
-  const int self = static_cast<int>(getpid());
+  const int self = procSelfPid();
   char mine[64];
   int parent = -1;
   ourIdentity(mine, sizeof(mine), &parent);
-  char path[512];
+  char path[640];
   char buf[4096];
   while (const dirent *ent = readdir(proc)) {
-    if (ent->d_name[0] < '1' || ent->d_name[0] > '9') {
+    const int pid = parsePositiveId(ent->d_name);
+    if (pid <= 0 || pid == self) {
       continue;
     }
-    const int pid = std::atoi(ent->d_name);
-    if (pid == self || pid <= 0) {
-      continue;
-    }
-    std::snprintf(path, sizeof(path), "/proc/%s/status", ent->d_name);
+    std::snprintf(path, sizeof(path), "/proc/%d/status", pid);
     if (!readStatus(path, buf, sizeof(buf))) {
       continue;
     }
@@ -413,6 +447,157 @@ double processSeconds() {
   return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1.0e-9;
 }
 
+bool cpuIn(const cpu_set_t &cpus, int cpu) {
+  return cpu >= 0 && cpu < CPU_SETSIZE && CPU_ISSET(cpu, &cpus);
+}
+
+cpu_set_t allowedSet() {
+  cpu_set_t cpus;
+  CPU_ZERO(&cpus);
+  for (int i = 0; i < gAllowedN; ++i) {
+    if (gAllowed[i] >= 0 && gAllowed[i] < CPU_SETSIZE) {
+      CPU_SET(gAllowed[i], &cpus);
+    }
+  }
+  return cpus;
+}
+
+struct TaskStat {
+  char state = '\0';
+  int threads = 1;
+  int cpu = -1;
+};
+
+// Field 3 (state), field 20 (thread count) and field 39 (last cpu) from
+// a /proc stat line.
+bool parseTaskStat(const char *stat, TaskStat &out, bool needThreads) {
+  const char *close = std::strrchr(stat, ')');
+  if (close == nullptr || close[1] != ' ' || close[2] == '\0' ||
+      (close[3] != ' ' && close[3] != '\0')) {
+    return false;
+  }
+  out.state = close[2];
+  out.threads = 1;
+  out.cpu = -1;
+  const bool needCpu = out.state == 'R';
+  if (!needThreads && !needCpu) {
+    return true;
+  }
+  const char *at = close + 3;
+  for (int index = 4; *at != '\0'; ++index) {
+    while (*at == ' ') {
+      ++at;
+    }
+    if (*at == '\0' || *at == '\n') {
+      break;
+    }
+    if (index == 20 && needThreads) {
+      char *end = nullptr;
+      const long parsed = std::strtol(at, &end, 10);
+      if (end == at || (*end != ' ' && *end != '\n' && *end != '\0') ||
+          parsed < 0 || parsed > INT_MAX) {
+        return false;
+      }
+      out.threads = static_cast<int>(parsed);
+      if (!needCpu || out.threads > 1) {
+        return true;
+      }
+    } else if (index == 39) {
+      char *end = nullptr;
+      const long parsed = std::strtol(at, &end, 10);
+      if (end == at || (*end != ' ' && *end != '\n' && *end != '\0')) {
+        return false;
+      }
+      if (parsed >= 0 && parsed < CPU_SETSIZE) {
+        out.cpu = static_cast<int>(parsed);
+      }
+      return true;
+    }
+    while (*at != '\0' && *at != ' ' && *at != '\n') {
+      ++at;
+    }
+  }
+  return false;
+}
+
+// Runnable threads whose last cpu lies in cpus, without those of the
+// processes in ours, which are in ascending order.
+// procs_running counts the whole machine.
+// A four-cpu taskset would then count load outside its mask.
+// The result is -1 when /proc cannot be listed.
+int othersOnCpus(const cpu_set_t &cpus, const int *ours, int nours) {
+  DIR *proc = opendir("/proc");
+  if (proc == nullptr) {
+    return -1;
+  }
+  int others = 0;
+  char path[64];
+  char buf[1024];
+  while (const dirent *ent = readdir(proc)) {
+    const int pid = parsePositiveId(ent->d_name);
+    if (pid <= 0 || std::binary_search(ours, ours + nours, pid)) {
+      continue;
+    }
+    std::snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+    TaskStat info;
+    if (!readStatus(path, buf, sizeof(buf)) ||
+        !parseTaskStat(buf, info, true)) {
+      continue;
+    }
+    if (info.threads <= 1) {
+      if (info.state == 'R' && cpuIn(cpus, info.cpu)) {
+        ++others;
+      }
+      continue;
+    }
+    std::snprintf(path, sizeof(path), "/proc/%d/task", pid);
+    DIR *tasks = opendir(path);
+    if (tasks == nullptr) {
+      continue;
+    }
+    while (const dirent *tidEnt = readdir(tasks)) {
+      const int tid = parsePositiveId(tidEnt->d_name);
+      if (tid <= 0) {
+        continue;
+      }
+      std::snprintf(path, sizeof(path), "/proc/%d/task/%d/stat", pid, tid);
+      TaskStat tinfo;
+      if (!readStatus(path, buf, sizeof(buf)) ||
+          !parseTaskStat(buf, tinfo, false)) {
+        continue;
+      }
+      if (tinfo.state == 'R' && cpuIn(cpus, tinfo.cpu)) {
+        ++others;
+      }
+    }
+    closedir(tasks);
+  }
+  closedir(proc);
+  return others;
+}
+
+// A mask that spans every online cpu keeps the machine-wide count.
+// /proc/stat counts threads in other pid namespaces.
+// A listing of /proc inside this namespace does not.
+bool spansMachine(const cpu_set_t &cpus) {
+  const long online = sysconf(_SC_NPROCESSORS_ONLN);
+  return online > 0 && CPU_COUNT(&cpus) >= std::min<long>(online, kMaxCpu);
+}
+
+// othersOnCpus, the lowest of three looks 2 ms apart.
+// Two looks back to back can both catch a thread that was runnable
+// for a moment.
+int othersOnCpusSteady(const cpu_set_t &cpus, const int *ours, int nours, int others) {
+  for (int again = 0; again < 2 && others > 0; ++again) {
+    usleep(2000);
+    const int next = othersOnCpus(cpus, ours, nours);
+    if (next >= 0 && next < others) {
+      others = next;
+    }
+  }
+  return others;
+}
+
 void choosePlan(int width) {
   (void)width;
   gPlanN = 0;
@@ -423,12 +608,13 @@ void choosePlan(int width) {
   int owners[64];
   int nowners = 0;
   // One status file per process, and only when a plan is being built.
-  // A lone process pays this once. Siblings share a parent, so they are
-  // visible even while they sit between calls.
+  // Siblings share a parent, so they are visible even while they sit
+  // between calls.
   scanOthers(owners, &nowners);
+  const int self = procSelfPid();
   int ids[68];
   int nids = 0;
-  ids[nids++] = static_cast<int>(getpid());
+  ids[nids++] = self;
   for (int i = 0; i < nowners; ++i) {
       bool seen = false;
       for (int j = 0; j < nids; ++j) {
@@ -454,7 +640,6 @@ void choosePlan(int width) {
       gPlanN = gHeldPlanN;
       gParts = gHeldParts;
       gDecided = true;
-      gRescan = false;
       return;
     }
   }
@@ -462,9 +647,18 @@ void choosePlan(int width) {
   if (nids < 2) {
     // Only a look that would narrow a full team is taken again, so a
     // crowded process does not sleep on the timed call that looks.
-    int others = othersRunning();
-    if (others > 0 && !gCrowded) {
-      others = othersSteady(others);
+    // The count is the other runnable threads on the allowed cpus.
+    // A mask that spans the machine keeps the machine-wide thread count.
+    // When /proc cannot be listed, it is the machine-wide thread count.
+    const cpu_set_t allowed = allowedSet();
+    int others = spansMachine(allowed) ? -1 : othersOnCpus(allowed, &self, 1);
+    if (others < 0) {
+      others = othersRunning();
+      if (others > 0 && !gCrowded) {
+        others = othersSteady(others);
+      }
+    } else if (others > 0 && !gCrowded) {
+      others = othersOnCpusSteady(allowed, &self, 1, others);
     }
     gCrowded = others > 0;
     // Other runnable threads hold half the mask or more. A worker tied to
@@ -478,7 +672,7 @@ void choosePlan(int width) {
     if (2 * others >= gAllowedN) {
       gBusyAt = monoNow();
       gParts = 1;
-      gRescan = true;
+      gDecided = false;
       return;
     }
     // A few busy threads. A full team then has more workers than free
@@ -490,7 +684,6 @@ void choosePlan(int width) {
       gNarrow = gAllowedN - others;
       gParts = 1;
       gDecided = true;
-      gRescan = false;
       return;
     }
   }
@@ -501,9 +694,9 @@ void choosePlan(int width) {
   if (parts > gAllowedN) {
     parts = gAllowedN;
   }
-  int rank = static_cast<int>(static_cast<unsigned>(getpid()) % static_cast<unsigned>(parts));
+  int rank = static_cast<int>(static_cast<unsigned>(self) % static_cast<unsigned>(parts));
   for (int i = 0; i < nids; ++i) {
-    if (ids[i] == static_cast<int>(getpid())) {
+    if (ids[i] == self) {
       rank = i % parts;
       break;
     }
@@ -520,7 +713,6 @@ void choosePlan(int width) {
   if (nslice < 1) {
     gParts = parts;
     gDecided = true;
-    gRescan = false;
     return;
   }
   for (int i = 0; i < nslice; ++i) {
@@ -536,7 +728,6 @@ void choosePlan(int width) {
   }
   gHeldN = nids;
   gDecided = true;
-  gRescan = false;
 }
 
 // A host that bound the team (OMP_PROC_BIND, OMP_PLACES, ...) has pinned
@@ -575,12 +766,50 @@ void shareHostPlaces() {
 #endif
 }
 
-void applyPin(bool team) {
-  if (pinOptOut()) {
+cpu_set_t gCallerMask;
+bool gCallerPlaced = false;
+
+// Under a host binding every worker of the team stays on its own place, and
+// widenAffinity has given the caller the cpus of all of them. The scheduler
+// then runs the caller on a worker's cpu while the caller's own place is
+// idle, and at every barrier one of the two waits for the other's time slice
+// to end: the k-nearest lists of 22 frames of up to 4352 atoms took 50 to
+// 115 ms on eight bound threads, 15 ms on one and 6 to 7 ms with the caller
+// on its place.
+// The caller stays there until restorePin. A mask that lacks part of the
+// place is the host's own choice, made after the runtime bound the caller,
+// and is kept.
+void placeCaller() {
+#ifdef SEAMS_HAS_OPENMP
+  if (omp_in_parallel() || omp_get_max_threads() < 2) {
     return;
   }
+  const int place = omp_get_place_num();
+  const int count = place < 0 ? 0 : omp_get_place_num_procs(place);
+  if (count < 1 || sched_getaffinity(0, sizeof(gCallerMask), &gCallerMask) != 0) {
+    return;
+  }
+  std::vector<int> ids(static_cast<std::size_t>(count));
+  omp_get_place_proc_ids(place, ids.data());
+  cpu_set_t own;
+  CPU_ZERO(&own);
+  for (const int cpu : ids) {
+    if (!cpuIn(gCallerMask, cpu)) {
+      return;
+    }
+    CPU_SET(static_cast<std::size_t>(cpu), &own);
+  }
+  gCallerPlaced = !CPU_EQUAL(&own, &gCallerMask) && sched_setaffinity(0, sizeof(own), &own) == 0;
+#endif
+}
+
+void applyPin(bool team) {
   if (hostOwnsAffinity()) {
     shareHostPlaces();
+    placeCaller();
+    return;
+  }
+  if (pinOptOut()) {
     return;
   }
   captureAllowed();
@@ -601,17 +830,15 @@ void applyPin(bool team) {
   if (monoNow() - gBusyAt < kCalm) {
     return;
   }
-  ++gCalls;
-  // A lone process does not scan /proc on the timed calls. A shared
-  // machine is noticed on the first busy entry and again every few
-  // calls, which is what pulls two full-mask teams off the same cpus.
-  const bool refresh = !gDecided || gRescan || gParts > 1 || (gCalls % 8) == 0;
-  if (refresh) {
-    if ((gCalls % 8) == 0) {
-      gRescan = true;
-    }
+  if (!gDecided || gWorked >= std::min(kCalm, gSpacing * gLookTook)) {
+    const double from = monoNow();
     choosePlan(width);
+    gLookTook = monoNow() - from;
+    gWorked = 0.0;
+    gSpacing = std::min(kSpacing, 2.0 * gSpacing);
   }
+  gBegan = monoNow();
+  gTimed = true;
   if (gNarrow > 0) {
 #ifdef SEAMS_HAS_OPENMP
     gSavedOmp = width;
@@ -624,9 +851,7 @@ void applyPin(bool team) {
       }
     }
 #endif
-    gPinned = false;
     gApplied = true;
-    gBegan = monoNow();
     return;
   }
   if (gPlanN < 1) {
@@ -639,46 +864,69 @@ void applyPin(bool team) {
   if (gParts == 1 && width < gPlanN) {
     return;
   }
-  const int use = std::min(width, gPlanN);
 #ifdef SEAMS_HAS_OPENMP
-  gSavedOmp = std::max(1, omp_get_max_threads());
-  if (use != gSavedOmp) {
+  const int use = std::min(width, gPlanN);
+  gSavedOmp = width;
+  if (use != width) {
     omp_set_num_threads(use);
     gRestoreOmp = true;
   }
 #endif
-  gUse = use;
-  if (team) {
+  lc_set_places(gPlan, gPlanN);
+  gApplied = true;
+}
+
+// Puts one worker on each cpu of the plan. The team is as wide as the
+// regions of the call: a narrower region ends the workers it does not need,
+// and restorePin, which runs on the pinned caller, would start them again on
+// the caller's cpu in every call.
+void pinWorkers() {
+  if (!gApplied || gPinned || gNarrow > 0) {
+    return;
+  }
+#ifdef SEAMS_HAS_OPENMP
+  const int width = std::max(1, omp_get_max_threads());
+#else
+  const int width = 1;
+#endif
+  // The load took cpus from a team that filled the mask. Like one beside a
+  // few busy threads, it keeps off the busy cpus unplaced.
+  if (gParts == 1 && width < gPlanN) {
+    return;
+  }
+  // A region of one thread leaves the workers of the last one alive, so both
+  // cpus of a slice of two stay taken.
+  gUse = std::min(gPlanN, std::max(2, width));
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel num_threads(gUse)
 #endif
-    {
+  {
 #ifdef SEAMS_HAS_OPENMP
-      const int tid = omp_get_thread_num();
+    const int tid = omp_get_thread_num();
 #else
-      const int tid = 0;
+    const int tid = 0;
 #endif
-      if (tid < kMaxCpu && sched_getaffinity(0, sizeof(gSaved[tid]), &gSaved[tid]) == 0) {
-        cpu_set_t one;
-        CPU_ZERO(&one);
-        CPU_SET(gPlan[tid % gPlanN], &one);
-        sched_setaffinity(0, sizeof(one), &one);
-      }
+    if (tid < kMaxCpu && sched_getaffinity(0, sizeof(gSaved[tid]), &gSaved[tid]) == 0) {
+      cpu_set_t one;
+      CPU_ZERO(&one);
+      CPU_SET(gPlan[tid % gPlanN], &one);
+      sched_setaffinity(0, sizeof(one), &one);
     }
   }
-  lc_set_places(gPlan, gPlanN);
-  gPinned = team;
-  gApplied = true;
-  gBegan = monoNow();
+  gPinned = true;
 }
 
 void restorePin() {
+  if (gTimed) {
+    gWorked += monoNow() - gBegan;
+    gTimed = false;
+  }
+  if (gCallerPlaced) {
+    sched_setaffinity(0, sizeof(gCallerMask), &gCallerMask);
+    gCallerPlaced = false;
+  }
   if (!gApplied) {
     return;
-  }
-  const double elapsed = monoNow() - gBegan;
-  if (elapsed > 8.0e-3) {
-    gRescan = true;
   }
   if (gPinned) {
 #ifdef SEAMS_HAS_OPENMP
@@ -694,6 +942,7 @@ void restorePin() {
         sched_setaffinity(0, sizeof(gSaved[tid]), &gSaved[tid]);
       }
     }
+    gPinned = false;
   }
 #ifdef SEAMS_HAS_OPENMP
   if (gRestoreOmp) {
@@ -734,42 +983,84 @@ bool placementHeld() {
 #endif
 }
 
-// Cpus' worth of load other processes put on teamCpus(), or -1 where it
-// cannot be read or the caller has a single cpu. The first look counts
-// their runnable threads (othersSteady); later looks average over at
-// least 0.1 s.
+#ifdef __linux__
+namespace {
+
+// What othersLoad last saw on one set of cpus.
+struct Load {
+  cpu_set_t cpus{};
+  bool looked = false;
+  double at = 0.0;
+  double busy = 0.0;
+  double own = 0.0;
+  double others = 0.0;
+};
+
+} // namespace
+#endif
+
+// Load other processes put on teamCpus(), or -1 where it cannot be read
+// or the caller has a single cpu. A sibling placed on a slice of the mask
+// reads the load on that slice: the other siblings keep the rest busy, and
+// their work would halve a team that has its cpus to itself.
+// The first look counts the other runnable threads on those cpus.
+// A mask that spans the machine keeps the machine-wide thread count.
+// When /proc cannot be listed, that look uses the machine-wide thread count.
+// Later looks average over at least 0.1 s.
 static double othersLoad(int &ncpu) {
 #ifdef __linux__
   static std::mutex lock;
-  static bool looked = false;
-  static double lastAt = 0.0;
-  static double lastBusy = 0.0;
-  static double lastOwn = 0.0;
-  static double others = 0.0;
-  const cpu_set_t &cpus = teamCpus();
+  static Load onMask;
+  static Load onSlice;
+  const std::lock_guard<std::mutex> hold(lock);
+  // The plan belongs to the thread that holds the placement.
+  const bool sliced = holdsPlacement() && gApplied && gParts > 1 && gPlanN > 0;
+  Load &load = sliced ? onSlice : onMask;
+  cpu_set_t cpus;
+  CPU_ZERO(&cpus);
+  if (sliced) {
+    for (int i = 0; i < gPlanN; ++i) {
+      CPU_SET(static_cast<std::size_t>(gPlan[i]), &cpus);
+    }
+  } else {
+    cpus = teamCpus();
+  }
+  if (!CPU_EQUAL(&cpus, &load.cpus)) {
+    load = Load{};
+    load.cpus = cpus;
+  }
   ncpu = CPU_COUNT(&cpus);
   if (ncpu < 2) {
     return -1.0;
   }
-  const std::lock_guard<std::mutex> hold(lock);
   const double now = monoNow();
-  if (!looked || now - lastAt >= 0.1) {
+  if (!load.looked || now - load.at >= 0.1) {
     double busy = 0.0;
     if (!busySeconds(cpus, busy)) {
       return -1.0;
     }
     const double own = processSeconds();
-    if (looked) {
-      others = std::max(0.0, (busy - lastBusy) - (own - lastOwn)) / (now - lastAt);
+    if (load.looked) {
+      load.others = std::max(0.0, (busy - load.busy) - (own - load.own)) / (now - load.at);
     } else {
-      others = static_cast<double>(othersSteady(othersRunning()));
-      looked = true;
+      // A sibling that is not on its slice yet is not counted on this one.
+      const int self = procSelfPid();
+      const int *ours = sliced ? gHeldIds : &self;
+      const int nours = sliced ? gHeldN : 1;
+      int counted = spansMachine(cpus) ? -1 : othersOnCpus(cpus, ours, nours);
+      if (counted < 0) {
+        counted = othersSteady(othersRunning());
+      } else if (counted > 0) {
+        counted = othersOnCpusSteady(cpus, ours, nours, counted);
+      }
+      load.others = static_cast<double>(std::max(0, counted));
+      load.looked = true;
     }
-    lastAt = now;
-    lastBusy = busy;
-    lastOwn = own;
+    load.at = now;
+    load.busy = busy;
+    load.own = own;
   }
-  return others;
+  return load.others;
 #else
   ncpu = 0;
   return -1.0;
@@ -799,7 +1090,18 @@ bool othersHoldHalf() {
   return others >= 0.0 && 2.0 * others >= static_cast<double>(ncpu);
 }
 
-PinSession::PinSession(bool team) : outer_(pinDepth()++ == 0) {
+bool othersIdle() {
+  int ncpu = 0;
+  return othersLoad(ncpu) < 0.5;
+}
+
+PinSession::PinSession(bool team) : PinSession(team, Later{}) {
+  if (team) {
+    pin();
+  }
+}
+
+PinSession::PinSession(bool team, Later) : outer_(pinDepth()++ == 0) {
   if (outer_) {
     widenAffinity();
     bool idle = false;
@@ -813,6 +1115,14 @@ PinSession::PinSession(bool team) : outer_(pinDepth()++ == 0) {
     (void)team;
 #endif
   }
+}
+
+void PinSession::pin() {
+#ifdef __linux__
+  if (outer_) {
+    pinWorkers();
+  }
+#endif
 }
 
 PinSession::~PinSession() {

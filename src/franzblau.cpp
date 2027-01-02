@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <new>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -31,6 +32,7 @@
 #include <par_team.hpp>
 #include <region_errors.hpp>
 #include <ring_count.hpp>
+#include <team_sizes.hpp>
 #include <thread_team.hpp>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -60,10 +62,10 @@ int sourceTeam(int sources) {
     return 1;
   }
   const int team = std::max(1, omp_get_max_threads());
-  if (sources < team * 80) {
+  if (sources < team * seams::solo::ringShare) {
     return 1;
   }
-  const int fit = sources / 80;
+  const int fit = sources / seams::solo::ringShare;
   return fit < team ? fit : team;
 #else
   (void)sources;
@@ -866,7 +868,44 @@ int capForGraph(const Graph &adjacency) {
       maxDeg = deg;
     }
   }
-  return maxDeg > 16 ? kPathCap : 0;
+  return maxDeg > seams::solo::ringCrowd ? kPathCap : 0;
+}
+
+// Whether the calling thread searches this graph alone. A row has `self`
+// entries beside the neighbours.
+template <typename Graph> bool ringsAlone(const Graph &adjacency, std::ptrdiff_t self) {
+  constexpr int most = 2 * seams::solo::ringShare;
+  int atoms = 0;
+  for (std::size_t i = 0; i < adjacency.size() && atoms < most; ++i) {
+    const auto &row = adjacency[i];
+    atoms += row.end() - row.begin() > self ? 1 : 0;
+  }
+  return atoms < most && capForGraph(adjacency) == 0;
+}
+
+// One vector per ring past the store-list limit exhausted memory.
+// That allocation happened on a compressed bcc cell.
+// Full-list callers keep a list of at most 60 million rings.
+// The 432-atom bcc cell at 2.75 A has 51332472 rings.
+// That list fits.
+// The 3.5 A count is 627824952.
+constexpr std::size_t kStoredListLimit = 60000000;
+
+int maxRowDegree(const PackedRows &adjacency) {
+  int maxDeg = 0;
+  const int nVertices = static_cast<int>(adjacency.size());
+  for (int i = 0; i < nVertices; i++) {
+    int deg = 0;
+    for (const int w : adjacency[static_cast<std::size_t>(i)]) {
+      if (w >= 0 && w < nVertices && w != i) {
+        ++deg;
+      }
+    }
+    if (deg > maxDeg) {
+      maxDeg = deg;
+    }
+  }
+  return maxDeg;
 }
 
 
@@ -1088,7 +1127,9 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
   int ring[7];
   ring[0] = src;
   int c5 = 0;
-  if (maxDepth >= 3) {
+  // Each ring size has a loop of its own, and the loop of a size below
+  // minSize is skipped: it would visit every pair of arms and keep none.
+  if (maxDepth >= 3 && minSize <= 3) {
     for (std::size_t i = 0; i < L1.size(); i++) {
       const int a = L1[i];
       for (std::size_t j = i + 1; j < L1.size(); j++) {
@@ -1099,20 +1140,17 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
         ring[1] = a;
         ring[2] = b;
         if (fast) {
-          if (minSize <= 3) {
-            record(ring, 3);
-          }
+          record(ring, 3);
         } else {
           keep(ring, 3, -1);
         }
       }
     }
   }
-  if (maxDepth >= 4 && !L2.empty()) {
+  if (maxDepth >= 4 && minSize <= 5 && !L2.empty()) {
     // The shell rows answer both censuses. count4 stays on only when those
     // rows will be built, so skipping the pair walk cannot drop a four-ring.
-    const bool countShell =
-        !PerAtom && hist != nullptr && fast && minSize <= 5 && !L1.empty();
+    const bool countShell = !PerAtom && hist != nullptr && fast && !L1.empty();
     const bool count4 = countShell && minSize <= 4;
     const bool count5 = countShell;
     std::vector<std::vector<int>> arms2(static_cast<std::size_t>(nVertices));
@@ -1123,17 +1161,15 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
           arms.push_back(a);
         }
       }
-      if (count4) {
+      if (count4 || minSize > 4) {
         continue;
       }
       for (std::size_t i = 0; i < arms.size(); i++) {
         for (std::size_t j = i + 1; j < arms.size(); j++) {
           const int a = arms[i];
           const int c = arms[j];
-          if (fast) {
-            if (adjacent(a, c) || minSize > 4) {
-              continue;
-            }
+          if (fast && adjacent(a, c)) {
+            continue;
           }
           if (a > c) {
             ring[1] = c;
@@ -1314,8 +1350,8 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
               if (a == c) {
                 continue;
               }
-              if (fast && (minSize > 5 || adjacent(a, c) || adjacent(a, q) ||
-                           adjacent(p, c))) {
+              if (fast &&
+                  (adjacent(a, c) || adjacent(a, q) || adjacent(p, c))) {
                 continue;
               }
               if (a < c) {
@@ -1358,7 +1394,7 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
         }
       }
     }
-    if (!PerAtom && hist != nullptr && fast) {
+    if (minSize <= 6 && !PerAtom && hist != nullptr && fast) {
       // A six-ring fails for every arm pair that leaves the same second-shell
       // vertex, or whose two second-shell vertices are adjacent. Group the
       // arms by that vertex and drop those pairs before walking them.
@@ -1407,7 +1443,7 @@ void enumerateChordless(const Graph &adjacency, const DistOracle &oracle,
       if (c6 != 0 && 6 < static_cast<int>(hist->size())) {
         primitive::addRingCount((*hist)[6], c6);
       }
-    } else {
+    } else if (minSize <= 6) {
       for (const int p : L3) {
         const auto &ap = arms3[static_cast<std::size_t>(p)];
         for (std::size_t i = 0; i < ap.size(); i++) {
@@ -2633,6 +2669,7 @@ searchRings(const std::vector<std::vector<int>> &nList, int maxDepth,
             primitive::RingRows rows = primitive::RingRows::Auto, int minSize = primitive::minimumRingSize,
             std::vector<int> *hist = nullptr, int forcedCap = -1,
             int *perAtomCounts = nullptr, int perStride = 0) {
+  const seams::CallerOnly alone(ringsAlone(nList, 1));
   const auto adjStart = std::chrono::steady_clock::now();
   const int nVertices = static_cast<int>(nList.size());
   int use = 1;
@@ -2642,7 +2679,7 @@ searchRings(const std::vector<std::vector<int>> &nList, int maxDepth,
   }
 #endif
   if (use > 1) {
-    const int fit = nVertices / 80;
+    const int fit = nVertices / seams::solo::ringShare;
     if (fit < use) {
       use = std::max(fit, 1);
     }
@@ -2745,6 +2782,7 @@ static PackedRows csrRows(const std::vector<int> &offsets, const std::vector<int
 std::vector<std::vector<int>>
 primitive::ringNetwork(const std::vector<int> &offsets, const std::vector<int> &cols,
                        int maxDepth, const std::vector<char> &sources) {
+  const seams::CallerOnly alone(seams::solo::rings(offsets));
   const seams::PinSession placed;
   seams::adoptThreads();
   if (offsets.size() < 2) {
@@ -2753,6 +2791,22 @@ primitive::ringNetwork(const std::vector<int> &offsets, const std::vector<int> &
   PackedRows adjacency = csrRows(offsets, cols);
   gRingSplit.adj_ms = 0;
   return searchPacked(std::move(adjacency), maxDepth, sources, false);
+}
+
+std::vector<std::vector<int>>
+primitive::ringNetworkMinSize(const std::vector<int> &offsets,
+                              const std::vector<int> &cols, int maxDepth,
+                              int minDepth) {
+  const seams::CallerOnly alone(seams::solo::rings(offsets));
+  const seams::PinSession placed;
+  seams::adoptThreads();
+  minDepth = std::max(minDepth, minimumRingSize);
+  if (offsets.size() < 2) {
+    return {};
+  }
+  PackedRows adjacency = csrRows(offsets, cols);
+  gRingSplit.adj_ms = 0;
+  return searchPacked(std::move(adjacency), maxDepth, {}, false, {}, minDepth);
 }
 
 std::vector<std::vector<int>>
@@ -2819,6 +2873,7 @@ void primitive::ringSizeCounts(const std::vector<int> &offsets, const std::vecto
   for (int i = 0; i < countsLen; i++) {
     counts[i] = 0;
   }
+  const seams::CallerOnly alone(seams::solo::rings(offsets));
   const seams::PinSession placed;
   seams::adoptThreads();
   if (offsets.size() < 2 || countsLen <= 0) {
@@ -2833,6 +2888,7 @@ void primitive::ringSizeCounts(const std::vector<int> &offsets, const std::vecto
 void primitive::forEachRing(const std::vector<int> &offsets, const std::vector<int> &cols,
                             int maxDepth, void (*visitor)(const int *ring, int len, void *ctx),
                             void *ctx) {
+  const seams::CallerOnly alone(seams::solo::rings(offsets));
   const seams::PinSession placed;
   seams::adoptThreads();
   if (offsets.size() < 2 || maxDepth < minimumRingSize || visitor == nullptr) {
@@ -2914,6 +2970,7 @@ static std::vector<std::vector<int>>
 searchPacked(PackedRows adjacency, int maxDepth, const std::vector<char> &sources,
              bool legacy, SizeCounts sizes, int minSize, std::vector<int> *hist,
              int forcedCap, int *perAtom, int perStride) {
+  const seams::CallerOnly alone(ringsAlone(adjacency, 0));
   const seams::PinSession placed;
   seams::adoptThreads();
   gProfile = false;
@@ -2932,6 +2989,41 @@ searchPacked(PackedRows adjacency, int maxDepth, const std::vector<char> &source
     return rings;
   }
 
+  // A size-6 search never takes this branch.
+  // The store path allows 60 million rings.
+  // The 2.75 A depth-6 list of 51332472 rings is kept.
+  if (hist == nullptr && perAtom == nullptr && sizes.counts == nullptr &&
+      !legacy && forcedCap < 0 && minSize <= 5 && maxDepth >= 5) {
+    bool full = sources.empty();
+    if (!full && static_cast<int>(sources.size()) >= nVertices) {
+      full = true;
+      for (int v = 0; full && v < nVertices; ++v) {
+        if (sources[static_cast<std::size_t>(v)] == 0) {
+          full = false;
+        }
+      }
+    }
+    if (full && maxRowDegree(adjacency) > 64) {
+      std::vector<int> counts(static_cast<std::size_t>(maxDepth) + 1, 0);
+      PackedRows copy = adjacency;
+      try {
+        (void)searchPacked(std::move(copy), maxDepth, sources, false, {}, minSize,
+                           &counts, -1, nullptr, 0);
+      } catch (const std::overflow_error &) {
+        // One ring size alone passed the int range.
+        // That count is above the store-path limit.
+        throw std::bad_alloc();
+      }
+      std::size_t total = 0;
+      for (int count : counts) {
+        total += static_cast<std::size_t>(count);
+      }
+      if (total > kStoredListLimit) {
+        throw std::bad_alloc();
+      }
+    }
+  }
+
   // A thread wants about 80 vertices before the fork pays. Past that the
   // enumeration is most of a signature call. Asking for more threads than
   // the graph can feed makes the wide cell slower than a narrower one.
@@ -2943,7 +3035,7 @@ searchPacked(PackedRows adjacency, int maxDepth, const std::vector<char> &source
 #endif
   int use = team;
   if (use > 1) {
-    const int fit = nVertices / 80;
+    const int fit = nVertices / seams::solo::ringShare;
     if (fit < use) {
       use = std::max(fit, 1);
     }

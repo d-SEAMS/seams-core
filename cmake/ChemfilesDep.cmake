@@ -153,10 +153,16 @@ if(SEAMS_WITH_CHEMFILES)
     # and the conda compiler puts that lib directory first on the RPATH.
     # Under the upstream name the loader opens that copy, which lacks
     # seams_with_frame. The patched library needs a soname of its own.
+    # SOVERSION counts the changes of the functions that frame-visit.patch
+    # adds. A program that brings an earlier copy along, as a Python package
+    # does, then loads that copy even with this one on LD_LIBRARY_PATH.
+    # Mach-O compares a compatibility version, which stays chemfiles' own.
     # chemfiles 0.10.4 declares cmake_minimum_required(VERSION 2.8.12), so
     # MACOSX_RPATH must be enabled explicitly for @rpath/ install names on macOS.
     set_target_properties(chemfiles PROPERTIES
       OUTPUT_NAME seams-chemfiles
+      SOVERSION 1
+      MACHO_COMPATIBILITY_VERSION 0.10
       MACOSX_RPATH ON)
   endif()
 endif()

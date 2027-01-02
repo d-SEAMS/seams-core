@@ -26,10 +26,8 @@
 #include <string>
 #include <vector>
 
-// Eigen (SelfAdjointEigenSolver replaces Spectra for 4x4 symmetric matrices)
 #include <Eigen/Core>
 #include <Eigen/Dense>
-#include <Eigen/Eigenvalues>
 
 #include <mol_sys.hpp>
 #include <ring.hpp>

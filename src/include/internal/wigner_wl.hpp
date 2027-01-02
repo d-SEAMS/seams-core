@@ -12,6 +12,9 @@
 #include <cmath>
 #include <cstddef>
 
+#include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
+
 namespace seams {
 namespace wigner {
 
@@ -230,7 +233,7 @@ double contract(const double *qlm, const Term (&terms)[N]) {
   for (int m = 0; m < nComp; ++m) {
     const double re = qlm[2 * m];
     const double im = qlm[2 * m + 1];
-    norm2 += re * re + im * im;
+    norm2 += rgsafemath::geometry::squared2(re, im);
   }
   if (!(norm2 > 0.0)) {
     return 0.0;
@@ -246,7 +249,7 @@ double contract(const double *qlm, const Term (&terms)[N]) {
     const double re = a * (c * e - d * f) - b * (c * f + d * e);
     acc += t.w * re;
   }
-  return acc / (norm2 * std::sqrt(norm2));
+  return acc / (norm2 * rgsafemath::sqrt_inline(norm2));
 }
 
 } // namespace

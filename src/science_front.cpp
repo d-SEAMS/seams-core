@@ -9,17 +9,22 @@
 //-----------------------------------------------------------------------------------
 
 #include <science_front.hpp>
+#include <centred.hpp>
+#include <percentile.hpp>
+#include <rgsafemath.hpp>
 
 #include <bop.hpp>
-#include <chill_plus_scheme.hpp>
+#include <cell_axis.hpp>
+#include <cluster_rows.hpp>
 #include <interface_order.hpp>
 #include <local_symmetry.hpp>
 #include <neighbours.hpp>
 #include <nucleation_pathway.hpp>
+#include <order_rows.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <numeric>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -40,64 +45,6 @@ bool isCrystal(int code) { return isCubic(code) || isHex(code); }
 
 bool isExtended(int code) { return isCrystal(code) || isInter(code); }
 
-double axisOf(const molSys::Point<double> &p, int axis) {
-  if (axis == 0) {
-    return p.x;
-  }
-  if (axis == 1) {
-    return p.y;
-  }
-  return p.z;
-}
-
-double lengthOf(const Cloud &cloud, int axis) {
-  if (axis < 0 || static_cast<std::size_t>(axis) >= cloud.box.size()) {
-    return 0.0;
-  }
-  return cloud.box[static_cast<std::size_t>(axis)];
-}
-
-double originOf(const Cloud &cloud, int axis) {
-  if (axis < 0 || static_cast<std::size_t>(axis) >= cloud.boxLow.size()) {
-    return 0.0;
-  }
-  return cloud.boxLow[static_cast<std::size_t>(axis)];
-}
-
-int longAxis(const Cloud &cloud) {
-  int axis = 0;
-  for (int i = 1; i < 3; ++i) {
-    if (lengthOf(cloud, i) > lengthOf(cloud, axis)) {
-      axis = i;
-    }
-  }
-  return axis;
-}
-
-std::uint64_t xorshift(std::uint64_t &state) {
-  state ^= state << 7;
-  state ^= state >> 9;
-  state ^= state << 8;
-  return state;
-}
-
-double quantile7(const std::vector<double> &sorted, double q) {
-  if (sorted.empty()) {
-    return 0.0;
-  }
-  if (sorted.size() == 1) {
-    return sorted.front();
-  }
-  const double pos = q * static_cast<double>(sorted.size() - 1);
-  const int lo = static_cast<int>(pos);
-  const double frac = pos - static_cast<double>(lo);
-  if (lo + 1 >= static_cast<int>(sorted.size())) {
-    return sorted.back();
-  }
-  return sorted[static_cast<std::size_t>(lo)] * (1.0 - frac) +
-         sorted[static_cast<std::size_t>(lo + 1)] * frac;
-}
-
 double crossing(double s0, double p0, double s1, double p1, double level) {
   const double t = (level - p0) / (p1 - p0);
   return s0 + t * (s1 - s0);
@@ -116,25 +63,25 @@ struct Prepared {
   std::vector<int> cols;
 };
 
-Prepared prepare(Cloud &cloud, double q6Cut) {
+// The labels of one frame with the list they come from. A frame whose list
+// cannot be built is an error: without neighbours every molecule is a liquid.
+Prepared prepare(Cloud &cloud, bool keepBonds, std::vector<molSys::atom_state_type> *ovito = nullptr) {
   Prepared out;
   out.mol.resize(static_cast<std::size_t>(std::max(cloud.nop, 0)));
   if (cloud.nop <= 0) {
     return out;
   }
   if (!nneigh::orthoFullCsr(cloud, nullptr, kCutoffA, out.offsets, out.cols, false)) {
-    out.offsets.assign(static_cast<std::size_t>(cloud.nop + 1), 0);
+    throw std::runtime_error("cutoff neighbour list failed");
   }
   std::vector<int> shell;
   symm::classifyIceCloud(cloud, shell);
-  const auto q6 = chill::steinhardtQlCutoff(cloud, kCutoffA, 6, 1, true);
-  std::vector<int> indexToID(static_cast<std::size_t>(cloud.nop));
-  for (int i = 0; i < cloud.nop; ++i) {
-    indexToID[static_cast<std::size_t>(i)] = cloud.pts[static_cast<std::size_t>(i)].atomID;
+  const auto q6 = chill::q6FromFullCsr(cloud, kCutoffA, 1, out.offsets, out.cols);
+  if (ovito) {
+    *ovito = chill::bothChillPlusCsr(cloud, out.offsets, out.cols, keepBonds);
+  } else {
+    chill::chillPlusFromCsr(cloud, out.offsets, out.cols, keepBonds);
   }
-  const auto idRows = nneigh::idRowsFromCsr(cloud, indexToID, out.offsets, out.cols);
-  chill::applyChillPlus(cloud, idRows, chill::ChillPlusRule::Published, false);
-  (void)q6Cut;
   for (int i = 0; i < cloud.nop; ++i) {
     Molecule &m = out.mol[static_cast<std::size_t>(i)];
     m.chill = chillCode(cloud.pts[static_cast<std::size_t>(i)].iceType);
@@ -152,79 +99,12 @@ Prepared prepare(Cloud &cloud, double q6Cut) {
   return out;
 }
 
-int findRoot(std::vector<int> &parent, int i) {
-  int root = i;
-  while (parent[static_cast<std::size_t>(root)] != root) {
-    root = parent[static_cast<std::size_t>(root)];
-  }
-  while (parent[static_cast<std::size_t>(i)] != root) {
-    const int next = parent[static_cast<std::size_t>(i)];
-    parent[static_cast<std::size_t>(i)] = root;
-    i = next;
-  }
-  return root;
-}
-
-ClusterPart largestPart(int n, const std::vector<int> &offsets, const std::vector<int> &cols,
-                        const std::vector<char> &mask, const std::vector<Molecule> &mol) {
+ClusterPart largestPart(const Prepared &prep, const std::vector<char> &mask) {
+  const auto members = clump::largestComponent(prep.offsets, prep.cols, mask);
   ClusterPart out;
-  if (n <= 0) {
-    return out;
-  }
-  std::vector<int> parent(static_cast<std::size_t>(n));
-  std::vector<int> sz(static_cast<std::size_t>(n), 0);
-  std::iota(parent.begin(), parent.end(), 0);
-  for (int i = 0; i < n; ++i) {
-    if (mask[static_cast<std::size_t>(i)]) {
-      sz[static_cast<std::size_t>(i)] = 1;
-    }
-  }
-  auto unite = [&](int a, int b) {
-    a = findRoot(parent, a);
-    b = findRoot(parent, b);
-    if (a == b) {
-      return;
-    }
-    if (sz[static_cast<std::size_t>(a)] < sz[static_cast<std::size_t>(b)]) {
-      std::swap(a, b);
-    }
-    parent[static_cast<std::size_t>(b)] = a;
-    sz[static_cast<std::size_t>(a)] += sz[static_cast<std::size_t>(b)];
-  };
-  for (int i = 0; i < n; ++i) {
-    if (!mask[static_cast<std::size_t>(i)]) {
-      continue;
-    }
-    const int a = offsets[static_cast<std::size_t>(i)];
-    const int b = offsets[static_cast<std::size_t>(i) + 1];
-    for (int k = a; k < b; ++k) {
-      const int j = cols[static_cast<std::size_t>(k)];
-      if (j > i && j < n && mask[static_cast<std::size_t>(j)]) {
-        unite(i, j);
-      }
-    }
-  }
-  int bestRoot = -1;
-  int bestSize = 0;
-  for (int i = 0; i < n; ++i) {
-    if (!mask[static_cast<std::size_t>(i)] || parent[static_cast<std::size_t>(i)] != i) {
-      continue;
-    }
-    const int s = sz[static_cast<std::size_t>(i)];
-    if (s > bestSize || (s == bestSize && (bestRoot < 0 || i < bestRoot))) {
-      bestSize = s;
-      bestRoot = i;
-    }
-  }
-  if (bestRoot < 0) {
-    return out;
-  }
-  out.size = bestSize;
-  for (int i = 0; i < n; ++i) {
-    if (!mask[static_cast<std::size_t>(i)] || findRoot(parent, i) != bestRoot) {
-      continue;
-    }
-    const Molecule &m = mol[static_cast<std::size_t>(i)];
+  out.size = static_cast<int>(members.size());
+  for (const int i : members) {
+    const Molecule &m = prep.mol[static_cast<std::size_t>(i)];
     out.cubic += isCubic(m.chill) ? 1 : 0;
     out.hexagonal += isHex(m.chill) ? 1 : 0;
     out.interfacial += isInter(m.chill) ? 1 : 0;
@@ -319,7 +199,7 @@ Layers fitSolidFraction(const std::vector<double> &phi, const std::vector<double
     }
     Front front;
     double z = mid[static_cast<std::size_t>(imax)] + static_cast<double>(dir) * s50;
-    z = std::fmod(z, span);
+    z = rgsafemath::fmod_inline(z, span);
     if (z < 0.0) {
       z += span;
     }
@@ -346,35 +226,34 @@ Layers fitSolidFraction(const std::vector<double> &phi, const std::vector<double
 
 Layers layersOf(const Cloud &cloud, int axis, double binWidth) {
   Layers out;
-  Cloud work = cloud;
-  const Prepared prep = prepare(work, kQ6BarIceCut);
   out.n = cloud.nop;
   if (cloud.nop <= 0) {
     return out;
   }
   if (axis < 0 || axis > 2) {
-    axis = longAxis(cloud);
+    axis = seams::widestAxis(cloud);
   }
   out.axis = axis;
-  const double span = lengthOf(cloud, axis);
+  const seams::CellAxis across = seams::cellAxis(cloud, axis);
+  const double span = across.length;
   out.length = span;
   if (!(span > 0.0)) {
     return out;
   }
+  Cloud work = cloud;
+  const Prepared prep = prepare(work, false);
   const double dr = binWidth > 0.0 ? binWidth : 1.0;
-  const int nb = std::max(8, static_cast<int>(std::lround(span / dr)));
+  const int nb = std::max(8, static_cast<int>(rgsafemath::round_inline(span / dr)));
   const double width = span / static_cast<double>(nb);
   out.rows.assign(static_cast<std::size_t>(nb), LayerRow{});
-  std::vector<double> q6Sum(static_cast<std::size_t>(nb), 0.0);
-  std::vector<double> barSum(static_cast<std::size_t>(nb), 0.0);
-  std::vector<int> q6N(static_cast<std::size_t>(nb), 0);
-  const double origin = originOf(cloud, axis);
+  std::vector<rgsafemath::Sum2> q6Sum(static_cast<std::size_t>(nb));
+  std::vector<rgsafemath::Sum2> barSum(static_cast<std::size_t>(nb));
   for (int b = 0; b < nb; ++b) {
     out.rows[static_cast<std::size_t>(b)].mid = (static_cast<double>(b) + 0.5) * width;
   }
   for (int i = 0; i < cloud.nop; ++i) {
-    double q = axisOf(cloud.pts[static_cast<std::size_t>(i)], axis) - origin;
-    q = std::fmod(q, span);
+    double q = across.along(cloud.pts[static_cast<std::size_t>(i)]) - across.origin;
+    q = rgsafemath::fmod_inline(q, span);
     if (q < 0.0) {
       q += span;
     }
@@ -398,18 +277,17 @@ Layers layersOf(const Cloud &cloud, int axis, double binWidth) {
       ++row.liquid;
     }
     addShell(row, m.shell);
-    q6Sum[static_cast<std::size_t>(bin)] += m.q6;
-    barSum[static_cast<std::size_t>(bin)] += m.q6bar;
-    ++q6N[static_cast<std::size_t>(bin)];
+    q6Sum[static_cast<std::size_t>(bin)].add(m.q6);
+    barSum[static_cast<std::size_t>(bin)].add(m.q6bar);
   }
   std::vector<double> phi(static_cast<std::size_t>(nb), 0.0);
   std::vector<double> mid(static_cast<std::size_t>(nb), 0.0);
   for (int b = 0; b < nb; ++b) {
     LayerRow &row = out.rows[static_cast<std::size_t>(b)];
-    if (q6N[static_cast<std::size_t>(b)] > 0) {
-      const double inv = 1.0 / static_cast<double>(q6N[static_cast<std::size_t>(b)]);
-      row.q6 = q6Sum[static_cast<std::size_t>(b)] * inv;
-      row.q6bar = barSum[static_cast<std::size_t>(b)] * inv;
+    if (row.n > 0) {
+      const auto count = static_cast<std::size_t>(row.n);
+      row.q6 = seams::rows::mean(q6Sum[static_cast<std::size_t>(b)], count);
+      row.q6bar = seams::rows::mean(barSum[static_cast<std::size_t>(b)], count);
     }
     const int solid = row.cubic + row.hexagonal + row.interfacial;
     phi[static_cast<std::size_t>(b)] =
@@ -462,49 +340,29 @@ SlopeInterval bootstrapSlope(const std::vector<double> &x, const std::vector<dou
   if (n < 2 || nDraw <= 0) {
     return out;
   }
-  auto slopeOf = [](const std::vector<double> &xs, const std::vector<double> &ys) {
-    const int m = static_cast<int>(xs.size());
-    double mx = 0.0;
-    double my = 0.0;
-    for (int i = 0; i < m; ++i) {
-      mx += xs[static_cast<std::size_t>(i)];
-      my += ys[static_cast<std::size_t>(i)];
-    }
-    mx /= static_cast<double>(m);
-    my /= static_cast<double>(m);
-    double num = 0.0;
-    double den = 0.0;
-    for (int i = 0; i < m; ++i) {
-      const double dx = xs[static_cast<std::size_t>(i)] - mx;
-      num += dx * (ys[static_cast<std::size_t>(i)] - my);
-      den += dx * dx;
-    }
-    if (!(den > 0.0)) {
-      return std::pair<double, bool>{0.0, false};
-    }
-    return std::pair<double, bool>{num / den, true};
-  };
-  std::vector<double> xs(x.begin(), x.begin() + n);
-  std::vector<double> ys(y.begin(), y.begin() + n);
-  const auto point = slopeOf(xs, ys);
-  if (!point.second) {
+  const auto count = static_cast<std::size_t>(n);
+  const auto [time, value] = seams::rows::ScaledSeries::pair(x.data(), y.data(), count);
+  const int exponent = value.exponent() - time.exponent();
+  const double *a = time.data();
+  const double *b = value.data();
+  rgsafemath_pebay_cov_t point{};
+  if (rgsafemath_pebay_cov_stats(a, b, count, &point) != 0 ||
+      !(point.m2_x > 0.0)) {
     return out;
   }
-  out.slope = point.first;
-  std::uint64_t state = seed == 0 ? 1 : seed;
+  out.slope = rgsafemath::ldexp_inline(point.c_xy / point.m2_x, exponent);
+  seams::rows::SlopeDraws index(seed, count);
   std::vector<double> draws;
   draws.reserve(static_cast<std::size_t>(nDraw));
-  std::vector<double> rx(static_cast<std::size_t>(n));
-  std::vector<double> ry(static_cast<std::size_t>(n));
+  seams::rows::FitRows rows(count);
   for (int draw = 0; draw < nDraw; ++draw) {
-    for (int i = 0; i < n; ++i) {
-      const auto pick = static_cast<std::size_t>(xorshift(state) % static_cast<std::uint64_t>(n));
-      rx[static_cast<std::size_t>(i)] = xs[pick];
-      ry[static_cast<std::size_t>(i)] = ys[pick];
-    }
-    const auto one = slopeOf(rx, ry);
-    if (one.second) {
-      draws.push_back(one.first);
+    rows.centre(count, [&](std::size_t) {
+      const auto pick = index();
+      return std::pair{a[pick], b[pick]};
+    });
+    const double den = rows.xx();
+    if (den > 0.0) {
+      draws.push_back(rows.xy() / den);
     }
   }
   if (draws.empty()) {
@@ -512,9 +370,8 @@ SlopeInterval bootstrapSlope(const std::vector<double> &x, const std::vector<dou
     out.hi = out.slope;
     return out;
   }
-  std::sort(draws.begin(), draws.end());
-  out.lo = quantile7(draws, 0.025);
-  out.hi = quantile7(draws, 0.975);
+  out.lo = rgsafemath::ldexp_inline(seams::rows::quantile7(draws, 0.025), exponent);
+  out.hi = rgsafemath::ldexp_inline(seams::rows::quantile7(draws, 0.975), exponent);
   return out;
 }
 
@@ -546,36 +403,37 @@ CriticalSize criticalSize(const std::vector<double> &series, int nDraw, std::uin
          series[static_cast<std::size_t>(hi + 1)] <= cap) {
     ++hi;
   }
-  std::vector<double> window;
-  window.reserve(static_cast<std::size_t>(hi - lo + 1));
-  for (int i = lo; i <= hi; ++i) {
-    window.push_back(series[static_cast<std::size_t>(i)]);
-  }
+  const auto n = static_cast<std::size_t>(hi - lo + 1);
   out.defined = true;
   out.onset = imin;
-  out.window = static_cast<int>(window.size());
-  double sum = 0.0;
-  for (double v : window) {
-    sum += v;
+  out.window = static_cast<int>(n);
+  if (n == 1) {
+    out.nStar = out.lo = out.hi = floor;
+  } else {
+    std::vector<double> window(series.begin() + lo, series.begin() + hi + 1);
+    const auto band = iface::bootstrapMean(window, nDraw, seed);
+    out.lo = band.lo;
+    out.hi = band.hi;
+
+    // The sample mean can lie between adjacent sizes. Centre differences
+    // from the first sample so the spread retains that fraction.
+    const seams::rows::ScaledSeries scaled(window.data(), n);
+    const double *values = scaled.data();
+    out.nStar = scaled.restore(rgsafemath::mean2(values, n));
+    const double first = values[0];
+    for (std::size_t i = 0; i < n; ++i) {
+      window[i] = values[i] - first;
+    }
+    const double shift = rgsafemath::mean2(window.data(), n);
+    for (double &d : window) {
+      d -= shift;
+    }
+    const double ss = rgsafemath::dot2(window.data(), window.data(), n);
+    out.sigma = scaled.restore(rgsafemath::sqrt_inline(ss / static_cast<double>(n - 1)));
   }
-  out.nStar = sum / static_cast<double>(window.size());
-  double var = 0.0;
-  for (double v : window) {
-    const double d = v - out.nStar;
-    var += d * d;
-  }
-  if (window.size() > 1) {
-    out.sigma = std::sqrt(var / static_cast<double>(window.size() - 1));
-  }
-  const double later = *std::max_element(series.begin(), series.end());
-  out.upperBound = imin <= 1 && later > out.nStar + out.sigma;
-  const iface::BootstrapInterval band = iface::bootstrapMean(window, nDraw, seed);
-  out.lo = band.lo;
-  out.hi = band.hi;
-  if (window.size() == 1) {
-    out.lo = out.nStar;
-    out.hi = out.nStar;
-  }
+  out.upperBound = imin <= 1 && std::any_of(series.begin(), series.end(), [&](double size) {
+    return size > out.nStar + out.sigma;
+  });
   return out;
 }
 
@@ -583,12 +441,11 @@ NucleusFrame nucleusOf(Cloud &cloud, int frame, double q6Cut) {
   NucleusFrame rec;
   rec.frame = frame;
   rec.nop = cloud.nop;
-  const Prepared prep = prepare(cloud, q6Cut);
+  const Prepared prep = prepare(cloud, true);
   if (cloud.nop <= 0) {
     return rec;
   }
-  double sum = 0.0;
-  int nFinite = 0;
+  rgsafemath::Sum2 sum;
   for (const Molecule &m : prep.mol) {
     if (isCubic(m.chill)) {
       ++rec.chillCubic;
@@ -620,112 +477,38 @@ NucleusFrame nucleusOf(Cloud &cloud, int frame, double q6Cut) {
     if (m.q6bar > q6Cut) {
       ++rec.q6Ice;
     }
-    if (std::isfinite(m.q6bar)) {
-      sum += m.q6bar;
-      ++nFinite;
-    }
+    sum.add(m.q6bar);
     if ((m.shell == 0 || m.shell == 1) && isCrystal(m.chill)) {
       ++rec.polytypeBoth;
       const bool agree = (m.shell == 0 && isHex(m.chill)) || (m.shell == 1 && isCubic(m.chill));
       rec.polytypeAgree += agree ? 1 : 0;
     }
   }
-  rec.q6barMean = nFinite > 0 ? sum / static_cast<double>(nFinite) : 0.0;
-  const int n = cloud.nop;
-  rec.core = largestPart(n, prep.offsets, prep.cols,
-                         maskOf(prep.mol, [](const Molecule &m) { return isCrystal(m.chill); }),
-                         prep.mol);
+  rec.q6barMean = seams::rows::mean(sum, prep.mol.size());
+  rec.core =
+      largestPart(prep, maskOf(prep.mol, [](const Molecule &m) { return isCrystal(m.chill); }));
   rec.extended =
-      largestPart(n, prep.offsets, prep.cols,
-                  maskOf(prep.mol, [](const Molecule &m) { return isExtended(m.chill); }), prep.mol);
-  rec.shell = largestPart(
-      n, prep.offsets, prep.cols,
-      maskOf(prep.mol, [](const Molecule &m) { return m.shell == 0 || m.shell == 1 || m.shell == 2; }),
-      prep.mol);
-  rec.q6 = largestPart(n, prep.offsets, prep.cols,
-                       maskOf(prep.mol, [q6Cut](const Molecule &m) { return m.q6bar > q6Cut; }),
-                       prep.mol);
+      largestPart(prep, maskOf(prep.mol, [](const Molecule &m) { return isExtended(m.chill); }));
+  rec.shell = largestPart(prep, maskOf(prep.mol, [](const Molecule &m) {
+                            return m.shell == 0 || m.shell == 1 || m.shell == 2;
+                          }));
+  rec.q6 = largestPart(prep, maskOf(prep.mol, [q6Cut](const Molecule &m) {
+                         return m.q6bar > q6Cut;
+                       }));
   return rec;
 }
 
-std::vector<AtomRow> labelAtoms(Cloud cloud, double q6Cut) {
+std::vector<AtomRow> labelAtoms(Cloud cloud, double) {
   std::vector<AtomRow> rows;
   if (cloud.nop <= 0) {
     return rows;
   }
-  Cloud ovitoCloud = cloud;
-  const Prepared published = prepare(cloud, q6Cut);
-  std::vector<int> indexToID(static_cast<std::size_t>(ovitoCloud.nop));
-  for (int i = 0; i < ovitoCloud.nop; ++i) {
-    indexToID[static_cast<std::size_t>(i)] = ovitoCloud.pts[static_cast<std::size_t>(i)].atomID;
-  }
-  std::vector<int> offsets;
-  std::vector<int> cols;
-  if (!nneigh::orthoFullCsr(ovitoCloud, nullptr, kCutoffA, offsets, cols, false)) {
-    offsets.assign(indexToID.size() + 1, 0);
-  }
-  const auto idRows = nneigh::idRowsFromCsr(ovitoCloud, indexToID, offsets, cols);
-  chill::applyChillPlus(ovitoCloud, idRows, chill::ChillPlusRule::Ovito, false);
+  std::vector<molSys::atom_state_type> ovito;
+  const Prepared published = prepare(cloud, false, &ovito);
 
   const auto extendedMask =
       maskOf(published.mol, [](const Molecule &m) { return isExtended(m.chill); });
-  const ClusterPart part =
-      largestPart(cloud.nop, published.offsets, published.cols, extendedMask, published.mol);
-  std::vector<char> in(static_cast<std::size_t>(cloud.nop), 0);
-  if (part.size > 0) {
-    // Recompute membership. largestPart does not return the root, so
-    // mark every extended molecule and keep those in a component of
-    // that size whose root is the smallest such root.
-    std::vector<int> parent(static_cast<std::size_t>(cloud.nop));
-    std::vector<int> sz(static_cast<std::size_t>(cloud.nop), 0);
-    std::iota(parent.begin(), parent.end(), 0);
-    for (int i = 0; i < cloud.nop; ++i) {
-      if (extendedMask[static_cast<std::size_t>(i)]) {
-        sz[static_cast<std::size_t>(i)] = 1;
-      }
-    }
-    auto unite = [&](int a, int b) {
-      a = findRoot(parent, a);
-      b = findRoot(parent, b);
-      if (a == b) {
-        return;
-      }
-      if (sz[static_cast<std::size_t>(a)] < sz[static_cast<std::size_t>(b)]) {
-        std::swap(a, b);
-      }
-      parent[static_cast<std::size_t>(b)] = a;
-      sz[static_cast<std::size_t>(a)] += sz[static_cast<std::size_t>(b)];
-    };
-    for (int i = 0; i < cloud.nop; ++i) {
-      if (!extendedMask[static_cast<std::size_t>(i)]) {
-        continue;
-      }
-      const int a = published.offsets[static_cast<std::size_t>(i)];
-      const int b = published.offsets[static_cast<std::size_t>(i) + 1];
-      for (int k = a; k < b; ++k) {
-        const int j = published.cols[static_cast<std::size_t>(k)];
-        if (j > i && j < cloud.nop && extendedMask[static_cast<std::size_t>(j)]) {
-          unite(i, j);
-        }
-      }
-    }
-    int bestRoot = -1;
-    for (int i = 0; i < cloud.nop; ++i) {
-      if (!extendedMask[static_cast<std::size_t>(i)] || parent[static_cast<std::size_t>(i)] != i) {
-        continue;
-      }
-      if (sz[static_cast<std::size_t>(i)] == part.size && (bestRoot < 0 || i < bestRoot)) {
-        bestRoot = i;
-      }
-    }
-    if (bestRoot >= 0) {
-      for (int i = 0; i < cloud.nop; ++i) {
-        if (extendedMask[static_cast<std::size_t>(i)] && findRoot(parent, i) == bestRoot) {
-          in[static_cast<std::size_t>(i)] = 1;
-        }
-      }
-    }
-  }
+  const auto extended = clump::largestComponent(published.offsets, published.cols, extendedMask);
   rows.resize(static_cast<std::size_t>(cloud.nop));
   for (int i = 0; i < cloud.nop; ++i) {
     AtomRow &row = rows[static_cast<std::size_t>(i)];
@@ -736,11 +519,13 @@ std::vector<AtomRow> labelAtoms(Cloud cloud, double q6Cut) {
     row.y = p.y;
     row.z = p.z;
     row.chill = m.chill;
-    row.chillOvito = chillCode(ovitoCloud.pts[static_cast<std::size_t>(i)].iceType);
+    row.chillOvito = chillCode(ovito[static_cast<std::size_t>(i)]);
     row.shell = m.shell;
     row.q6 = m.q6;
     row.q6bar = m.q6bar;
-    row.inExtended = in[static_cast<std::size_t>(i)];
+  }
+  for (const int i : extended) {
+    rows[static_cast<std::size_t>(i)].inExtended = 1;
   }
   return rows;
 }

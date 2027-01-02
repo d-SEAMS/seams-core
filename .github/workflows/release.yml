@@ -105,8 +105,8 @@ jobs:
           export RUSTUP_HOME="$RUNNER_TEMP/rustup"
           "$RUNNER_TEMP/rustup-init" -y --default-toolchain none --profile minimal
           . "$CARGO_HOME/env"
-          rustup toolchain install 1.89.0 --profile minimal
-          rustup default 1.89.0
+          rustup toolchain install 1.91.1 --profile minimal
+          rustup default 1.91.1
           meson subprojects download
           # Pass an option only when this tag's meson_options.txt defines it.
           # v2.13.0 has with_tests and does not have with_chemfiles.
@@ -127,8 +127,7 @@ jobs:
           OUT_DIR: ${{ github.workspace }}/dist
         run: |
           set -euo pipefail
-          # The tag's script still populates readcon and then checks it
-          # out. The workflow commit replaces that tree first.
+          # A rebuild of an older tag uses the script of the workflow commit.
           if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
             git fetch --depth 1 origin "$GITHUB_SHA"
             git checkout "$GITHUB_SHA" -- scripts/build_linux_release.sh

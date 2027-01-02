@@ -302,7 +302,7 @@ TEST_CASE("System rejects a negative axis other than -1 and a repeated type", "[
   profiles.axis = -7;
   profiles.r_max = 1.0;
   try {
-    sys.pore_profiles(profiles);
+    (void)sys.pore_profiles(profiles);
     FAIL("axis -7 was accepted");
   } catch (const seams::Error &error) {
     REQUIRE(error.code() == SEAMS_ERR_RANGE);
@@ -317,7 +317,7 @@ TEST_CASE("System rejects a negative axis other than -1 and a repeated type", "[
   same.framework = 2;
   same.cutoff = 3.0;
   try {
-    sys.host_guest(same);
+    (void)sys.host_guest(same);
     FAIL("a repeated guest and framework type was accepted");
   } catch (const seams::Error &error) {
     REQUIRE(error.code() == SEAMS_ERR_ARG);
@@ -464,7 +464,8 @@ TEST_CASE("System host_guest does not poison the basis cache after an error",
   }
 
   // xy = 5e15 with lx = 1 preserves lx = 1 exactly in binary64 bound spans
-  // while forcing Lagrange reduction to throw on coefficient >= 2^52.
+  // while the reduction of the cell needs a coefficient of 2^52 or more and
+  // throws.
   seams::System badSys;
   const std::array<double, 9> badBox = {0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 5.0e15, 0.0, 0.0};
   const std::vector<double> badXyz = {0.5, 0.5, 0.5, 0.0, 0.0, 0.0};
@@ -691,7 +692,7 @@ TEST_CASE("a cell past binary64 distance precision is a typed range error", "[po
     sys.set_frame(*xyz[k], *boxes[k], *types[k]);
     bool ranged = false;
     try {
-      sys.contact_pairs("1=cationHead,2=anion");
+      (void)sys.contact_pairs("1=cationHead,2=anion");
     } catch (const seams::Error &error) {
       REQUIRE(error.code() == SEAMS_ERR_RANGE);
       ranged = true;
@@ -703,7 +704,7 @@ TEST_CASE("a cell past binary64 distance precision is a typed range error", "[po
     options.framework = 2;
     options.cutoff = 5.0;
     try {
-      sys.host_guest(options);
+      (void)sys.host_guest(options);
     } catch (const seams::Error &error) {
       REQUIRE(error.code() == SEAMS_ERR_RANGE);
       ranged = true;

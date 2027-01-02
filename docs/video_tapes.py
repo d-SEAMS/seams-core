@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from tape_parse import parse_tape  # noqa: E402
 from shared_library import built_library  # noqa: E402
 from project_version import read_project_version  # noqa: E402
+from temporary_root import temporary_root  # noqa: E402
 
 NUMBER = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])")
 def leaked(text):
@@ -45,6 +46,29 @@ def project_version(root):
 
 def expand_version(text, version):
     return text.replace("<version>", version)
+
+
+# OpenMM's Reference platform draws the three random numbers of a velocity as
+# the arguments of one constructor. C++ leaves their order open: GCC takes the
+# last one first, clang the first one. The same seed therefore gives other
+# speeds on macOS, where clang builds OpenMM, and the three frames of the brine
+# tutorial have counts of their own there. A frame made on macOS has the same
+# counts when Linux reads it.
+MACOS_COUNTS = {
+    "brine": (
+        ("frame 0 hexagonal 93 water 152", "frame 0 hexagonal 94 water 144"),
+        ("frame 1 hexagonal 160 water 86", "frame 1 hexagonal 160 water 90"),
+        ("frame 2 hexagonal 218 water 38", "frame 2 hexagonal 224 water 32"),
+    ),
+}
+
+
+def as_printed_here(folder, text):
+    """The recorded text of a folder with the counts this system prints."""
+    if sys.platform == "darwin":
+        for recorded, printed in MACOS_COUNTS.get(folder.name, ()):
+            text = text.replace(recorded, printed)
+    return text
 
 
 def stable(text):
@@ -310,14 +334,6 @@ def check_folder(folder, env, root, record, absent, version):
         for name in item["tests"]:
             if name not in script:
                 fail("{} script.md does not name {}".format(folder.name, name))
-        # macOS arm64 classifies the brine frames differently: frame 0 gives
-        # hexagonal 94 water 144 where Linux, with or without FMA
-        # contraction, gives the recorded 93 and 152. The cause is not
-        # found, so the brine scenes are not compared there.
-        if sys.platform == "darwin" and folder.name == "brine":
-            held = True
-            absent.append("{} {}: brine counts differ on macOS".format(folder.name, item["name"]))
-            continue
         stdout = []
         try:
             for command in item["commands"]:
@@ -337,7 +353,7 @@ def check_folder(folder, env, root, record, absent, version):
             continue
         text = "\n".join(stdout)
         for expect in item["expects"]:
-            needle = expand_version(expect, version)
+            needle = as_printed_here(folder, expand_version(expect, version))
             if needle not in text:
                 fail("{} {} missing {!r}\n{}".format(folder.name, item["name"], needle, text[-500:]))
         recorded.append("## {}\n{}".format(item["name"], clean(text)))
@@ -348,7 +364,7 @@ def check_folder(folder, env, root, record, absent, version):
         # still matches its own section, the narration, which quotes the
         # skipped scene too, is not checked, and --record does not rewrite it.
         sections = {}
-        for block in re.split(r"(?m)^(?=## )", expand_version(have, version)):
+        for block in re.split(r"(?m)^(?=## )", as_printed_here(folder, expand_version(have, version))):
             if block.startswith("## "):
                 sections[block.splitlines()[0]] = block.rstrip() + "\n"
         for block in recorded:
@@ -361,11 +377,12 @@ def check_folder(folder, env, root, record, absent, version):
     if folder.name == "migrate" and " method nauty " in got:
         path = folder / "recorded-nauty.txt"
         have = path.read_text() if path.is_file() else ""
-    if record:
-        path.write_text(got)
-        have = got
     expanded = expand_version(have, version)
-    if stable(expanded) != stable(got):
+    # A system with counts of its own leaves the recorded text as it is.
+    if record and as_printed_here(folder, expanded) == expanded:
+        path.write_text(got)
+        expanded = expand_version(got, version)
+    if stable(as_printed_here(folder, expanded)) != stable(got):
         fail("{} recorded.txt does not match the tape output".format(folder.name))
     missing = [number for number in tokens(narration) if not present(number, expanded)]
     if missing:
@@ -477,4 +494,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with temporary_root("seams-tapes-"):
+        main()

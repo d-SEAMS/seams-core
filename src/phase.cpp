@@ -1,16 +1,21 @@
 #include <phase.hpp>
 #include <cage_enum.hpp>
+#include <cluster_rows.hpp>
 #include <franzblau.hpp>
+#include <rgsafemath.hpp>
 #include <topo_bulk.hpp>
 #include <generic.hpp>
+#include <hydrogen_owner.hpp>
+#include <image_row.hpp>
 #include <neighbours.hpp>
 #include <topo_fingerprint.hpp>
+#include <vec3.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <numeric>
+#include <map>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -64,38 +69,18 @@ int channelComponents(const std::vector<std::vector<int>> &six,
   if (n == 0) {
     return 0;
   }
-  std::vector<int> parent(static_cast<std::size_t>(n));
-  std::iota(parent.begin(), parent.end(), 0);
-  auto find = [&](int x) {
-    while (parent[static_cast<std::size_t>(x)] != x) {
-      parent[static_cast<std::size_t>(x)] =
-          parent[static_cast<std::size_t>(parent[static_cast<std::size_t>(x)])];
-      x = parent[static_cast<std::size_t>(x)];
-    }
-    return x;
-  };
-  auto unite = [&](int x, int y) {
-    x = find(x);
-    y = find(y);
-    if (x != y) {
-      parent[static_cast<std::size_t>(y)] = x;
-    }
-  };
+  clump::Components groups(six.size());
   for (int i = 0; i < n; ++i) {
     for (int j = i + 1; j < n; ++j) {
       if (prismStacked(six[static_cast<std::size_t>(i)],
                        six[static_cast<std::size_t>(j)], nList)) {
-        unite(i, j);
+        groups.join(i, j);
       }
     }
   }
-  std::vector<int> size(static_cast<std::size_t>(n), 0);
-  for (int i = 0; i < n; ++i) {
-    ++size[static_cast<std::size_t>(find(i))];
-  }
   int channels = 0;
-  for (int s : size) {
-    if (s >= 2) {
+  for (int i = 0; i < n; ++i) {
+    if (groups.sizeIfRoot(i) >= 2) {
       ++channels;
     }
   }
@@ -128,33 +113,34 @@ int phase::openChannelCount(
 std::uint64_t phase::protonKey(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     int oxygenType, int hydrogenType) {
-  std::unordered_map<int, std::vector<int>> hByMol;
-  std::unordered_map<int, int> oByMol;
+  const auto [molecule, hydrogens] =
+      bond::hydrogensByMolecule(yCloud, oxygenType, hydrogenType);
+  const auto id = [&](int i) { return yCloud.pts[static_cast<std::size_t>(i)].atomID; };
+  // The oxygen of every molecule, the one with the highest atom ID in a molecule
+  // of several.
+  std::map<int, int> oxygens;
   for (int i = 0; i < yCloud.nop; i++) {
-    const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
-    if (p.type == oxygenType) {
-      oByMol[p.molID] = i;
+    if (yCloud.pts[static_cast<std::size_t>(i)].type != oxygenType) {
+      continue;
     }
-    if (p.type == hydrogenType) {
-      hByMol[p.molID].push_back(i);
+    const auto [known, added] =
+        oxygens.try_emplace(molecule[static_cast<std::size_t>(i)], i);
+    if (!added && id(known->second) <= id(i)) {
+      known->second = i;
     }
   }
+  const gen::FracBox box = gen::makeFracBox(yCloud);
   std::uint64_t key = 1469598103934665603ULL;
-  std::vector<int> mols;
-  mols.reserve(oByMol.size());
-  for (const auto &kv : oByMol) {
-    mols.push_back(kv.first);
-  }
-  std::sort(mols.begin(), mols.end());
-  for (int mol : mols) {
-    const int oi = oByMol[mol];
-    auto hs = hByMol[mol];
-    std::sort(hs.begin(), hs.end());
-    for (int hi : hs) {
-      const auto dr = gen::relDist(yCloud, hi, oi);
-      const int bx = static_cast<int>(std::lround(dr[0] * 4.0));
-      const int by = static_cast<int>(std::lround(dr[1] * 4.0));
-      const int bz = static_cast<int>(std::lround(dr[2] * 4.0));
+  for (const auto &[number, oxygen] : oxygens) {
+    const auto held = hydrogens.find(number);
+    if (held == hydrogens.end()) {
+      continue;
+    }
+    for (const int hydrogen : held->second) {
+      const auto dr = gen::relDist(box, yCloud, hydrogen, oxygen);
+      const int bx = static_cast<int>(rgsafemath::round_inline(dr[0] * 4.0));
+      const int by = static_cast<int>(rgsafemath::round_inline(dr[1] * 4.0));
+      const int bz = static_cast<int>(rgsafemath::round_inline(dr[2] * 4.0));
       const std::uint64_t word =
           (static_cast<std::uint64_t>(static_cast<uint32_t>(bx)) << 32) ^
           (static_cast<std::uint64_t>(static_cast<uint32_t>(by)) << 16) ^
@@ -177,6 +163,7 @@ double phase::hydrogenMSD(
       idx0[p.atomID] = i;
     }
   }
+  const gen::FracBox box = gen::makeFracBox(frame0);
   double acc = 0.0;
   int n = 0;
   for (const auto &p : frame1.pts) {
@@ -187,8 +174,8 @@ double phase::hydrogenMSD(
     if (it == idx0.end()) {
       continue;
     }
-    const auto dr = gen::relDistFromPoint(frame0, it->second, p.x, p.y, p.z);
-    acc += dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
+    const auto dr = gen::relDistFromPoint(box, frame0, it->second, p.x, p.y, p.z);
+    acc += seams::vec3::squared(dr);
     ++n;
   }
   return n > 0 ? acc / static_cast<double>(n)
@@ -202,7 +189,7 @@ phase::IceXXIHit phase::iceXXILibrary(
   if (yCloud.box.size() >= 3) {
     // box[0..2] are bound spans. Tilt makes those longer than a and c.
     double lengths[3] = {0.0, 0.0, 0.0};
-    nneigh::dumpCellLengths(yCloud.box, yCloud.boxLow, lengths);
+    nneigh::dumpCellLengths(yCloud, lengths);
     hit.a = 0.5 * (lengths[0] + lengths[1]);
     hit.c = lengths[2];
   }
@@ -242,18 +229,23 @@ std::vector<double> phase::localDensity(
   std::vector<double> rho(static_cast<std::size_t>(yCloud.nop), 0.0);
   const double r2 = rcut * rcut;
   const double vol = (4.0 / 3.0) * 3.14159265358979323846 * rcut * rcut * rcut;
-  for (int i = 0; i < yCloud.nop; i++) {
-    int n = 0;
-    for (int j = 0; j < yCloud.nop; j++) {
-      if (i == j) {
-        continue;
-      }
-      const auto dr = gen::relDist(yCloud, j, i);
-      if (dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2] < r2) {
-        ++n;
+  const gen::ImageRow images(yCloud);
+  const std::vector<double> xyz = gen::ImageRow::pack(yCloud);
+  const auto nop = static_cast<std::size_t>(std::max(yCloud.nop, 0));
+  std::vector<double> row(nop);
+  for (std::size_t i = 0; i < nop; i++) {
+    if (!images.squared(&xyz[3 * i], xyz.data(), nop, row.data(), r2)) {
+      for (std::size_t j = 0; j < nop; j++) {
+        row[j] =
+            seams::vec3::squared(gen::relDist(yCloud, static_cast<int>(j), static_cast<int>(i)));
       }
     }
-    rho[static_cast<std::size_t>(i)] = static_cast<double>(n) / vol;
+    row[i] = r2;
+    int n = 0;
+    for (const double d2 : row) {
+      n += d2 < r2 ? 1 : 0;
+    }
+    rho[i] = static_cast<double>(n) / vol;
   }
   return rho;
 }

@@ -169,6 +169,7 @@ template <CoordinateScalar T> struct Point {
  *  - The number of particles in the current frame
  *  - A vector for the simulation box lengths in each dimension
  *  - A vector containing the absolute lower box coordinates
+ *  - A vector with the edges and the origin a tilted cell was given by
  */
 template <typename S, CoordinateScalar T> struct PointCloud {
   std::vector<S> pts;    //! Collection of points
@@ -177,7 +178,28 @@ template <typename S, CoordinateScalar T> struct PointCloud {
   std::vector<T> box;    //! Periodic box lengths
   std::vector<T> boxLow; //! xlo, ylo, zlo
   std::unordered_map<int, int> idIndexMap;
+  //! lx, ly, xlo and ylo of a tilted cell that was given by its edges. #box and
+  //! #boxLow hold them as bound spans, and that rounds them. gen::makeFracBox
+  //! reads the edges here for as long as those two are their spans. Empty for
+  //! a cell that was given by its bounds.
+  std::vector<T> boxEdges;
 };
+
+//! Gives a cloud the cell of another one
+template <typename S, typename R, CoordinateScalar T>
+void copyCell(const PointCloud<S, T> &from, PointCloud<R, T> &to) {
+  to.box = from.box;
+  to.boxLow = from.boxLow;
+  to.boxEdges = from.boxEdges;
+}
+
+//! Exchanges the cells of two clouds. Allocates nothing.
+template <typename S, typename R, CoordinateScalar T>
+void swapCell(PointCloud<S, T> &a, PointCloud<R, T> &b) noexcept {
+  a.box.swap(b.box);
+  a.boxLow.swap(b.boxLow);
+  a.boxEdges.swap(b.boxEdges);
+}
 
 //! Creates an unordered map, with the atomIDs as keys and molecular IDs as the
 //! values

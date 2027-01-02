@@ -3,8 +3,8 @@
 """Verify GitHub Actions workflow triggers and deploy guards for develop.
 
 Every gating workflow (``ci_*.yml`` or any workflow with a ``pull_request``
-trigger) must run on ``pull_request`` and ``push`` targeting both ``main`` and
-``develop``. Deploy, publish, and release steps or workflows must never run on
+trigger) must run on ``pull_request`` targeting ``main``, ``develop`` and a
+stacked base, and on ``push`` targeting both ``main`` and ``develop``. Deploy, publish, and release steps or workflows must never run on
 ``develop`` (neither push nor pull_request): either the workflow itself does
 not trigger on ``develop`` (such as tag-only ``release.yml``), or the job/step
 carries an explicit ``if:`` expression that evaluates to false for both
@@ -52,7 +52,17 @@ DEVELOP_CONTEXTS: dict[str, dict[str, str]] = {
         "github.ref_type": "branch",
         "github.base_ref": "develop",
     },
+    "pull_request to a stacked branch": {
+        "github.repository": REPO_SLUG,
+        "github.event_name": "pull_request",
+        "github.ref": "refs/pull/2/merge",
+        "github.ref_name": "2/merge",
+        "github.ref_type": "branch",
+        "github.base_ref": "voronoi/retry-shells",
+    },
 }
+
+STACKED_BASE = "voronoi/retry-shells"
 
 DEPLOY_ACTION_RE = re.compile(
     r"(?:^|/)(?:actions-gh-pages|deploy-pages|gh-action-pypi-publish"
@@ -708,6 +718,10 @@ def check_workflow_file(path: Path, *, use_pyyaml: bool = True) -> list[str]:
             problems.append(f"{label}: pull_request trigger does not include 'develop'")
         if not pr_main:
             problems.append(f"{label}: pull_request trigger does not include 'main'")
+        if not workflow_triggers_on_branch(on_cfg, "pull_request", STACKED_BASE):
+            problems.append(
+                f"{label}: pull_request trigger does not include a stacked base"
+            )
         if not push_develop:
             problems.append(f"{label}: push trigger does not include 'develop'")
         if not push_main:
@@ -719,6 +733,13 @@ def check_workflow_file(path: Path, *, use_pyyaml: bool = True) -> list[str]:
     if pr_develop:
         active_develop_events.append(
             ("pull_request to develop", DEVELOP_CONTEXTS["pull_request to develop"])
+        )
+    if workflow_triggers_on_branch(on_cfg, "pull_request", STACKED_BASE):
+        active_develop_events.append(
+            (
+                "pull_request to a stacked branch",
+                DEVELOP_CONTEXTS["pull_request to a stacked branch"],
+            )
         )
 
     for job_id, job in jobs.items():
@@ -825,6 +846,24 @@ def self_test() -> list[str]:
     # 3. Synthetic positive and negative cases (tested with both parsers when
     #    PyYAML is available).
     cases: list[tuple[str, str, str, str | None]] = [
+        (
+            "gating workflow missing a stacked pull-request base",
+            "ci_sample.yml",
+            """
+name: Sample
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+""",
+            "pull_request trigger does not include a stacked base",
+        ),
         (
             "gating workflow missing develop on pull_request",
             "ci_sample.yml",
@@ -966,7 +1005,6 @@ on:
     branches: [main, develop]
     tags: ["v*"]
   pull_request:
-    branches: [main, develop]
 jobs:
   build-deploy:
     runs-on: ubuntu-latest

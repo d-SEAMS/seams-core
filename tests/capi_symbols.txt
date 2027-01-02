@@ -104,6 +104,7 @@ seams_signature_cages
 seams_signature_cages_edge
 seams_site_table
 seams_soap_spectrum
+seams_soap_spectrum_route
 seams_status_string
 seams_steinhardt
 seams_switch_rational
@@ -133,5 +134,6 @@ seams_version_patch
 seams_version_string
 seams_voronoi_destroy
 seams_voronoi_find
+seams_voronoi_find_radical
 seams_voronoi_get_view
 seams_water_vectors

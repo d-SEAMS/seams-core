@@ -7,7 +7,7 @@ per molecule.
 
 The label is not another ring. A hexagon is an HC basal, an HC
 prismatic, or neither. The strict prism-block label is empty on this
-crystal: that test wants two rings of one size with no shared vertex
+crystal: that test requires two rings of one size with no shared vertex
 and a perfect bond matching. The cages of ice Ih are the HC labels.
 
 `cycless` `cycles_iter` (maximum size 6, with fractional coordinates so

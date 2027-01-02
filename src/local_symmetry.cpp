@@ -5,13 +5,20 @@
 // SPDX-License-Identifier: MIT
 //-----------------------------------------------------------------------------------
 
+#include <frame_fit.hpp>
+#include <eigen_products.hpp>
+#include <ideal_shell.hpp>
 #include <index_range.hpp>
+#include <generic.hpp>
 #include <local_symmetry.hpp>
 
 #include <ira_sofi.hpp>
+#include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
 #include <seams_c_api.h>
 #include <team_run.hpp>
 #include <thread_team.hpp>
+#include <vec3.hpp>
 
 #include <Eigen/Dense>
 
@@ -37,18 +44,19 @@ namespace {
 constexpr double kBond = 2.75;
 constexpr double kPi = 3.14159265358979323846;
 
-Eigen::Vector3d tet(int i) {
-  const double s = kBond / std::sqrt(3.0);
-  const double sgn[4][3] = {{1, 1, 1}, {1, -1, -1}, {-1, 1, -1}, {-1, -1, 1}};
-  return {s * sgn[i][0], s * sgn[i][1], s * sgn[i][2]};
+double determinant(const Eigen::Matrix3d &m) {
+  return rgsafemath::geometry::triple3(m.col(0).data(), m.col(1).data(), m.col(2).data());
 }
 
 Eigen::Vector3d rotateAround(const Eigen::Vector3d &axis, const Eigen::Vector3d &v,
                              double ang) {
-  const Eigen::Vector3d u = axis.normalized();
-  const double c = std::cos(ang);
-  const double s = std::sin(ang);
-  return v * c + u.cross(v) * s + u * u.dot(v) * (1.0 - c);
+  namespace geometry = rgsafemath::geometry;
+  const Eigen::Vector3d u = axis / geometry::norm3(axis[0], axis[1], axis[2]);
+  const auto [s, c] = rgsafemath::sincos_certified(ang);
+  const double along = geometry::dot3(u.data(), v.data()) * (1.0 - c);
+  Eigen::Vector3d across;
+  geometry::cross3(u.data(), v.data(), across.data());
+  return v * c + across * s + u * along;
 }
 
 Eigen::MatrixXd fromVectors(const std::vector<Eigen::Vector3d> &pts) {
@@ -60,43 +68,42 @@ Eigen::MatrixXd fromVectors(const std::vector<Eigen::Vector3d> &pts) {
 }
 
 Eigen::MatrixXd iceShellKind(int nEclipsed) {
-  std::vector<Eigen::Vector3d> pts;
-  pts.emplace_back(0, 0, 0);
-  Eigen::Vector3d v[4];
-  for (int i = 0; i < 4; i++) {
-    v[i] = tet(i);
-    pts.push_back(v[i]);
-  }
-  for (int i = 0; i < 4; i++) {
-    for (int j = 0; j < 4; j++) {
+  const auto first = symm::idealTetrahedron(kBond);
+  Eigen::MatrixXd pts(17, 3);
+  pts.row(0).setZero();
+  pts.middleRows<4>(1) = first;
+  int row = 5;
+  for (int i = 0; i < 4; ++i) {
+    const Eigen::Vector3d bond = first.row(i).transpose();
+    for (int j = 0; j < 4; ++j) {
       if (i == j) {
         continue;
       }
-      Eigen::Vector3d second = v[i] - v[j];
+      Eigen::Vector3d out = -first.row(j).transpose();
       if (i < nEclipsed) {
-        const Eigen::Vector3d out = rotateAround(v[i], second - v[i], kPi / 3.0);
-        second = v[i] + out;
+        out = rotateAround(bond, out, kPi / 3.0);
       }
-      pts.push_back(second);
+      pts.row(row++) = (bond + out).transpose();
     }
   }
-  return fromVectors(pts);
+  return pts;
 }
 
 Eigen::MatrixXd regularRing(int n) {
-  const double radius = kBond / (2.0 * std::sin(kPi / static_cast<double>(n)));
+  const double radius = kBond / (2.0 * rgsafemath::sinpi_certified(1.0 / static_cast<double>(n)));
   Eigen::MatrixXd m(n, 3);
   for (int k = 0; k < n; k++) {
-    const double ang = 2.0 * kPi * static_cast<double>(k) / static_cast<double>(n);
-    m(k, 0) = radius * std::cos(ang);
-    m(k, 1) = radius * std::sin(ang);
+    const auto [sine, cosine] =
+        rgsafemath::sincospi_certified(2.0 * static_cast<double>(k) / static_cast<double>(n));
+    m(k, 0) = radius * cosine;
+    m(k, 1) = radius * sine;
     m(k, 2) = 0.0;
   }
   return m;
 }
 
 Eigen::MatrixXd dodecahedron() {
-  const double phi = (1.0 + std::sqrt(5.0)) / 2.0;
+  const double phi = (1.0 + rgsafemath::sqrt_inline(5.0)) / 2.0;
   const double scale = kBond / (2.0 / phi);
   std::vector<Eigen::Vector3d> pts;
   for (int sx = -1; sx <= 1; sx += 2) {
@@ -125,9 +132,9 @@ Eigen::MatrixXd cage51262() {
   // roundness condition derived in the construction (edge = bond).
   auto gap = [](double x) {
     const double u2 = 2.0 * x - x * x;
-    const double v2 = (1.0 - (2.0 - std::sqrt(3.0)) * x * x) / 4.0;
-    const double u = std::sqrt(u2);
-    const double v = std::sqrt(v2);
+    const double v2 = (1.0 - (2.0 - rgsafemath::sqrt_inline(3.0)) * x * x) / 4.0;
+    const double u = rgsafemath::sqrt_inline(u2);
+    const double v = rgsafemath::sqrt_inline(v2);
     return u * v - (x * x - x - 0.5);
   };
   double lo = 1.01;
@@ -141,8 +148,9 @@ Eigen::MatrixXd cage51262() {
     }
   }
   const double x = 0.5 * (lo + hi);
-  const double u = std::sqrt(2.0 * x - x * x);
-  const double v = 0.5 * std::sqrt(1.0 - (2.0 - std::sqrt(3.0)) * x * x);
+  const double u = rgsafemath::sqrt_inline(2.0 * x - x * x);
+  const double v =
+      0.5 * rgsafemath::sqrt_inline(1.0 - (2.0 - rgsafemath::sqrt_inline(3.0)) * x * x);
   const double R = kBond;
   const double P = x * kBond;
   const double H = (u + v) * kBond;
@@ -150,32 +158,34 @@ Eigen::MatrixXd cage51262() {
   std::vector<Eigen::Vector3d> pts;
   pts.reserve(24);
   for (int k = 0; k < 6; k++) {
-    const double top = k * kPi / 3.0;
-    pts.emplace_back(R * std::cos(top), R * std::sin(top), H);
-    pts.emplace_back(P * std::cos(top), P * std::sin(top), h);
-    const double bot = top + kPi / 6.0;
-    pts.emplace_back(P * std::cos(bot), P * std::sin(bot), -h);
-    pts.emplace_back(R * std::cos(bot), R * std::sin(bot), -H);
+    const auto [sinTop, cosTop] = rgsafemath::sincospi_certified((2.0 * k) / 6.0);
+    pts.emplace_back(R * cosTop, R * sinTop, H);
+    pts.emplace_back(P * cosTop, P * sinTop, h);
+    const auto [sinBottom, cosBottom] = rgsafemath::sincospi_certified((2.0 * k + 1.0) / 6.0);
+    pts.emplace_back(P * cosBottom, P * sinBottom, -h);
+    pts.emplace_back(R * cosBottom, R * sinBottom, -H);
   }
   return fromVectors(pts);
 }
 
-std::vector<Eigen::Matrix3d> tetrahedralGroup() {
+enum class GroupKind { Tetrahedral, ProperOctahedral };
+
+std::vector<Eigen::Matrix3d> signedPermutations(GroupKind group) {
   std::vector<Eigen::Matrix3d> ops;
+  ops.reserve(24);
   const int perm[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
   for (int p = 0; p < 6; p++) {
     for (int s0 = -1; s0 <= 1; s0 += 2) {
       for (int s1 = -1; s1 <= 1; s1 += 2) {
         for (int s2 = -1; s2 <= 1; s2 += 2) {
-          if (s0 * s1 * s2 != 1) {
-            continue;
-          }
           Eigen::Matrix3d M = Eigen::Matrix3d::Zero();
           const int sgn[3] = {s0, s1, s2};
           for (int i = 0; i < 3; i++) {
             M(i, perm[p][i]) = static_cast<double>(sgn[i]);
           }
-          ops.push_back(M);
+          if (group == GroupKind::Tetrahedral ? s0 * s1 * s2 == 1 : determinant(M) > 0.5) {
+            ops.push_back(M);
+          }
         }
       }
     }
@@ -193,12 +203,12 @@ Eigen::MatrixXd cage51264() {
       {0.16007494, -3.26552686, -3.26552686},
       {-0.95785744, -0.95785744, -4.36797099}};
   std::vector<Eigen::Vector3d> pts;
-  for (const auto &M : tetrahedralGroup()) {
+  for (const auto &M : signedPermutations(GroupKind::Tetrahedral)) {
     for (const auto &s : seeds) {
-      const Eigen::Vector3d v = M * s;
+      const Eigen::Vector3d v = seams::eigen3::times(M, s);
       bool seen = false;
       for (const auto &p : pts) {
-        if ((p - v).norm() < 1e-6) {
+        if (seams::eigen3::norm(p - v) < 1e-6) {
           seen = true;
           break;
         }
@@ -211,172 +221,100 @@ Eigen::MatrixXd cage51264() {
   return fromVectors(pts);
 }
 
-Eigen::Vector3d centroidOf(const Eigen::MatrixXd &m) {
-  Eigen::Vector3d c = Eigen::Vector3d::Zero();
-  for (Eigen::Index i = 0; i < m.rows(); i++) {
-    c += m.row(i).transpose();
-  }
-  return c / static_cast<double>(m.rows());
-}
+using Rows = Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>;
 
-Eigen::MatrixXd centered(const Eigen::MatrixXd &m, const Eigen::Vector3d &c) {
-  Eigen::MatrixXd out = m;
-  for (Eigen::Index i = 0; i < out.rows(); i++) {
-    out.row(i) -= c.transpose();
-  }
-  return out;
-}
+struct CenteredShell {
+  Rows points;
+  Eigen::Vector3d center;
 
-std::vector<int> hungarian(const std::vector<std::vector<double>> &a) {
-  const int n = static_cast<int>(a.size());
-  const double inf = 1e100;
-  std::vector<double> u(static_cast<size_t>(n + 1), 0.0);
-  std::vector<double> v(static_cast<size_t>(n + 1), 0.0);
-  std::vector<int> p(static_cast<size_t>(n + 1), 0);
-  std::vector<int> way(static_cast<size_t>(n + 1), 0);
-  for (int i = 1; i <= n; i++) {
-    p[0] = i;
-    int j0 = 0;
-    std::vector<double> minv(static_cast<size_t>(n + 1), inf);
-    std::vector<char> used(static_cast<size_t>(n + 1), 0);
-    do {
-      used[static_cast<size_t>(j0)] = 1;
-      const int i0 = p[static_cast<size_t>(j0)];
-      int j1 = 0;
-      double delta = inf;
-      for (int j = 1; j <= n; j++) {
-        if (used[static_cast<size_t>(j)]) {
-          continue;
-        }
-        const double cur = a[static_cast<size_t>(i0 - 1)][static_cast<size_t>(j - 1)] -
-                           u[static_cast<size_t>(i0)] - v[static_cast<size_t>(j)];
-        if (cur < minv[static_cast<size_t>(j)]) {
-          minv[static_cast<size_t>(j)] = cur;
-          way[static_cast<size_t>(j)] = j0;
-        }
-        if (minv[static_cast<size_t>(j)] < delta) {
-          delta = minv[static_cast<size_t>(j)];
-          j1 = j;
-        }
+  explicit CenteredShell(const Eigen::MatrixXd &m) : points(m.rows(), 3) {
+    for (int k = 0; k < 3; ++k) {
+      rgsafemath::Sum2 sum;
+      for (Eigen::Index i = 0; i < m.rows(); ++i) {
+        points(i, k) = m(i, k) - m(0, k);
+        sum.add(points(i, k));
       }
-      for (int j = 0; j <= n; j++) {
-        if (used[static_cast<size_t>(j)]) {
-          u[static_cast<size_t>(p[static_cast<size_t>(j)])] += delta;
-          v[static_cast<size_t>(j)] -= delta;
-        } else {
-          minv[static_cast<size_t>(j)] -= delta;
-        }
-      }
-      j0 = j1;
-    } while (p[static_cast<size_t>(j0)] != 0);
-    do {
-      const int j1 = way[static_cast<size_t>(j0)];
-      p[static_cast<size_t>(j0)] = p[static_cast<size_t>(j1)];
-      j0 = j1;
-    } while (j0 != 0);
-  }
-  std::vector<int> assign(static_cast<size_t>(n), -1);
-  for (int j = 1; j <= n; j++) {
-    if (p[static_cast<size_t>(j)] != 0) {
-      assign[static_cast<size_t>(p[static_cast<size_t>(j)] - 1)] = j - 1;
+      const double shift = sum.value() / static_cast<double>(m.rows());
+      points.col(k).array() -= shift;
+      center[k] = m(0, k) + shift;
     }
   }
-  return assign;
+};
+
+bool properRotation(const Rows &fixed, const Rows &mobile, const std::vector<int> &pairs,
+                    Eigen::Matrix3d &rotation) {
+  double h[3][3] = {};
+  for (std::size_t i = 0; i < pairs.size(); ++i) {
+    rgsafemath::geometry::add_outer3(h, fixed.data() + 3 * i, mobile.data() + 3 * pairs[i]);
+  }
+  double turn[3][3];
+  const double lambda = seams::fit::rotation(h, turn);
+  rotation = Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>>(turn[0]);
+  return std::isfinite(lambda) && rotation.allFinite();
 }
 
-Eigen::Matrix3d kabsch(const Eigen::MatrixXd &ref, const Eigen::MatrixXd &target,
-                       const std::vector<int> &assign) {
-  Eigen::Matrix3d H = Eigen::Matrix3d::Zero();
-  const int n = static_cast<int>(assign.size());
-  for (int i = 0; i < n; i++) {
-    const int j = assign[static_cast<size_t>(i)];
-    H += target.row(j).transpose() * ref.row(i);
+void rotateRows(const Rows &points, const Eigen::Matrix3d &rotation, Rows &moved) {
+  for (Eigen::Index i = 0; i < points.rows(); ++i) {
+    moved.row(i) = seams::eigen3::times(rotation, points.row(i).transpose()).transpose();
   }
-  Eigen::JacobiSVD<Eigen::Matrix3d> svd(H, Eigen::ComputeFullU | Eigen::ComputeFullV);
-  Eigen::Matrix3d U = svd.matrixU();
-  Eigen::Matrix3d V = svd.matrixV();
-  if ((V * U.transpose()).determinant() < 0.0) {
-    V.col(2) *= -1.0;
-  }
-  return V * U.transpose();
-}
-
-double residual(const Eigen::MatrixXd &ref, const Eigen::MatrixXd &moved,
-                const std::vector<int> &assign, double &hausdorff) {
-  double sum = 0.0;
-  hausdorff = 0.0;
-  const int n = static_cast<int>(assign.size());
-  for (int i = 0; i < n; i++) {
-    const int j = assign[static_cast<size_t>(i)];
-    const double d = (ref.row(i) - moved.row(j)).norm();
-    sum += d * d;
-    hausdorff = std::max(hausdorff, d);
-  }
-  return n > 0 ? std::sqrt(sum / static_cast<double>(n)) : 0.0;
-}
-
-std::vector<Eigen::Matrix3d> octahedralRotations() {
-  std::vector<Eigen::Matrix3d> ops;
-  const int perm[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
-  for (int p = 0; p < 6; p++) {
-    for (int s0 = -1; s0 <= 1; s0 += 2) {
-      for (int s1 = -1; s1 <= 1; s1 += 2) {
-        for (int s2 = -1; s2 <= 1; s2 += 2) {
-          Eigen::Matrix3d M = Eigen::Matrix3d::Zero();
-          const int sgn[3] = {s0, s1, s2};
-          for (int i = 0; i < 3; i++) {
-            M(i, perm[p][i]) = static_cast<double>(sgn[i]);
-          }
-          if (M.determinant() > 0.5) {
-            ops.push_back(M);
-          }
-        }
-      }
-    }
-  }
-  return ops;
 }
 
 symm::Overlay kabschMatch(const Eigen::MatrixXd &ref, const Eigen::MatrixXd &target) {
   symm::Overlay out;
-  const int n = static_cast<int>(ref.rows());
-  const Eigen::Vector3d cr = centroidOf(ref);
-  const Eigen::Vector3d ct = centroidOf(target);
-  const Eigen::MatrixXd A = centered(ref, cr);
-  const Eigen::MatrixXd B = centered(target, ct);
-  double bestRms = std::numeric_limits<double>::infinity();
-  for (const auto &seed : octahedralRotations()) {
-    Eigen::Matrix3d R = seed;
-    std::vector<int> assign(static_cast<size_t>(n), 0);
-    double haus = 0.0;
-    double rms = 0.0;
-    for (int iter = 0; iter < 6; iter++) {
-      Eigen::MatrixXd moved(n, 3);
-      for (int j = 0; j < n; j++) {
-        moved.row(j) = (R * B.row(j).transpose()).transpose();
-      }
-      std::vector<std::vector<double>> cost(static_cast<size_t>(n),
-                                            std::vector<double>(static_cast<size_t>(n), 0.0));
-      for (int i = 0; i < n; i++) {
-        for (int j = 0; j < n; j++) {
-          cost[static_cast<size_t>(i)][static_cast<size_t>(j)] =
-              (A.row(i) - moved.row(j)).squaredNorm();
+  const CenteredShell fixed(ref), mobile(target);
+  const std::size_t n = static_cast<std::size_t>(ref.rows());
+  Rows moved(ref.rows(), 3);
+  std::vector<double> cost(n * n);
+  std::vector<std::size_t> rows(n), columns(n);
+  std::vector<int> pairs(n), next(n);
+  static const auto seeds = signedPermutations(GroupKind::ProperOctahedral);
+  rgsafemath_assignment_config_t config{};
+  config.solver = RGSAFEMATH_ASSIGN_SHORTEST_PATHS;
+  double best = std::numeric_limits<double>::infinity();
+  for (const auto &seed : seeds) {
+    Eigen::Matrix3d rotation = seed;
+    rotateRows(mobile.points, rotation, moved);
+    for (int iter = 0; iter < 6; ++iter) {
+      for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+          cost[i * n + j] = seams::fit::dist2(fixed.points.data() + 3 * i, moved.data() + 3 * j);
         }
       }
-      assign = hungarian(cost);
-      R = kabsch(A, B, assign);
-      for (int j = 0; j < n; j++) {
-        moved.row(j) = (R * B.row(j).transpose()).transpose();
+      std::size_t count = 0;
+      double total = 0.0;
+      if (rgsafemath_solve_assignment(cost.data(), n, n, &config, rows.data(), columns.data(),
+                                      n, &count, &total, nullptr, nullptr, nullptr, nullptr,
+                                      nullptr, nullptr) != RGSAFEMATH_OK || count != n) {
+        return {};
       }
-      rms = residual(A, moved, assign, haus);
+      for (std::size_t i = 0; i < count; ++i) {
+        next[rows[i]] = static_cast<int>(columns[i]);
+      }
+      // An unchanged correspondence gives exactly the same covariance,
+      // rotation and costs in every remaining iteration.
+      if (iter > 0 && pairs == next) {
+        break;
+      }
+      pairs.swap(next);
+      if (!properRotation(fixed.points, mobile.points, pairs, rotation)) {
+        return {};
+      }
+      rotateRows(mobile.points, rotation, moved);
     }
-    if (rms < bestRms) {
-      bestRms = rms;
-      out.rmsd = rms;
-      out.hausdorff = haus;
-      out.rotation = R;
-      out.translation = cr - R * ct;
-      out.permutation = assign;
+    rgsafemath::Sum2 sum;
+    double worst = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+      const double sq = seams::fit::dist2(fixed.points.data() + 3 * i, moved.data() + 3 * pairs[i]);
+      sum.add(sq);
+      worst = std::max(worst, sq);
+    }
+    if (sum.value() < best) {
+      best = sum.value();
+      out.rmsd = rgsafemath::sqrt_inline(best / static_cast<double>(n));
+      out.hausdorff = rgsafemath::sqrt_inline(worst);
+      out.rotation = rotation;
+      out.translation = fixed.center - seams::eigen3::times(rotation, mobile.center);
+      out.permutation = pairs;
       out.status = 0;
       out.backend = "kabsch";
     }
@@ -429,9 +367,18 @@ std::string trimSymbol(const char *text) {
 
 #ifdef SEAMS_HAS_SPGLIB
 Eigen::Vector3d fracOf(const Eigen::Matrix3d &vectors, const Eigen::Vector3d &cart) {
-  Eigen::Vector3d f = vectors.transpose().inverse() * cart;
+  double edges[3][3];
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      edges[i][j] = vectors(j, i);
+    }
+  }
+  double inverse[3][3];
+  rgsafemath::geometry::invert3(edges, inverse);
+  Eigen::Vector3d f;
+  rgsafemath::geometry::apply3(inverse, cart.data(), f.data());
   for (int k = 0; k < 3; k++) {
-    f[k] -= std::floor(f[k]);
+    f[k] -= rgsafemath::floor_inline(f[k]);
   }
   return f;
 }
@@ -442,9 +389,9 @@ void writeFracCrystal(symm::Lattice &cell, const Eigen::MatrixXd &frac) {
   for (Eigen::Index i = 0; i < frac.rows(); i++) {
     Eigen::Vector3d f = frac.row(i).transpose();
     for (int k = 0; k < 3; k++) {
-      f[k] -= std::floor(f[k]);
+      f[k] -= rgsafemath::floor_inline(f[k]);
     }
-    cell.cartesian.row(i) = (cell.vectors.transpose() * f).transpose();
+    cell.cartesian.row(i) = seams::eigen3::times(cell.vectors.transpose(), f).transpose();
   }
 }
 
@@ -508,7 +455,7 @@ Eigen::MatrixXd points(Kind kind) {
 
 std::vector<Overlay> score(const Eigen::MatrixXd &environment, const char *backend) {
   std::vector<Overlay> hits;
-  if (environment.cols() != 3 || environment.rows() < 1) {
+  if (environment.cols() != 3 || environment.rows() < 1 || !environment.allFinite()) {
     return hits;
   }
   const bool useIra = wantIra(backend);
@@ -517,14 +464,11 @@ std::vector<Overlay> score(const Eigen::MatrixXd &environment, const char *backe
   }
   for (int id = 0; id < kTemplateCount; id++) {
     const auto kind = static_cast<Kind>(id);
-    const Eigen::MatrixXd ref = points(kind);
+    const Eigen::MatrixXd &ref = idealShell(kind);
     if (ref.rows() != environment.rows()) {
       continue;
     }
     Overlay hit = useIra ? fromIra(ref, environment) : kabschMatch(ref, environment);
-    if (!useIra && backend != nullptr && std::strcmp(backend, "ira") == 0) {
-      continue;
-    }
     if (useIra && hit.status != 0) {
       hit = kabschMatch(ref, environment);
     }
@@ -580,7 +524,7 @@ Space spaceGroup(const Eigen::Matrix3d &vectors, const Eigen::MatrixXd &cartesia
   out.status = 2;
   return out;
 #else
-  if (cartesian.cols() != 3 || cartesian.rows() < 1 || vectors.determinant() == 0.0) {
+  if (cartesian.cols() != 3 || cartesian.rows() < 1 || determinant(vectors) == 0.0) {
     return out;
   }
   const int n = static_cast<int>(cartesian.rows());
@@ -662,7 +606,8 @@ bool conventionalCrystalSpace(const Eigen::Matrix3d &vectors,
       continue;
     }
     const int m3 = n / per;
-    const int m = static_cast<int>(std::lround(std::cbrt(static_cast<double>(m3))));
+    const int m = static_cast<int>(
+        rgsafemath::round_inline(rgsafemath::cbrt_certified(static_cast<double>(m3))));
     if (m < 1 || m * m * m != m3) {
       continue;
     }
@@ -673,7 +618,7 @@ bool conventionalCrystalSpace(const Eigen::Matrix3d &vectors,
     for (int i = 0; i < n; ++i) {
       auto wrap = [](double v, double L) {
         double t = v / L;
-        t -= std::floor(t);
+        t -= rgsafemath::floor_inline(t);
         if (!(t < 1.0)) {
           t = 0.0;
         }
@@ -715,7 +660,7 @@ Lattice crystal(Crystal which) {
   Lattice cell;
   const double d = kBond;
   if (which == Crystal::iceIc) {
-    const double a = 4.0 * d / std::sqrt(3.0);
+    const double a = 4.0 * d / rgsafemath::sqrt_inline(3.0);
     cell.vectors = Eigen::Matrix3d::Identity() * a;
     Eigen::MatrixXd frac(8, 3);
     frac << 0, 0, 0, 0.5, 0.5, 0, 0.5, 0, 0.5, 0, 0.5, 0.5, 0.25, 0.25, 0.25, 0.75, 0.75,
@@ -725,8 +670,8 @@ Lattice crystal(Crystal which) {
   }
   const double z = 1.0 / 16.0;
   const double c = d / 0.375;
-  const double a = c / std::sqrt(8.0 / 3.0);
-  cell.vectors << a, 0, 0, -0.5 * a, a * std::sqrt(3.0) / 2.0, 0, 0, 0, c;
+  const double a = c / rgsafemath::sqrt_inline(8.0 / 3.0);
+  cell.vectors << a, 0, 0, -0.5 * a, a * rgsafemath::sqrt_inline(3.0) / 2.0, 0, 0, 0, c;
   Eigen::MatrixXd frac(4, 3);
   frac << 1.0 / 3.0, 2.0 / 3.0, z, 2.0 / 3.0, 1.0 / 3.0, 0.5 + z, 2.0 / 3.0, 1.0 / 3.0,
       1.0 - z, 1.0 / 3.0, 2.0 / 3.0, 0.5 - z;
@@ -758,9 +703,9 @@ Eigen::MatrixXd iceShellOrtho(const Eigen::MatrixXd &cartesian, double Lx, doubl
   const double cut = 5.0;
   const double cut2 = cut * cut;
   auto cellsOf = [](double L) {
-    int ncell = std::max(1, static_cast<int>(std::floor(L / 2.5)));
+    int ncell = std::max(1, static_cast<int>(rgsafemath::floor_inline(L / 2.5)));
     if (L / static_cast<double>(ncell) > 5.0) {
-      ncell = std::max(1, static_cast<int>(std::ceil(L / 5.0)));
+      ncell = std::max(1, static_cast<int>(rgsafemath::ceil_inline(L / 5.0)));
     }
     return std::max(3, ncell);
   };
@@ -777,7 +722,7 @@ Eigen::MatrixXd iceShellOrtho(const Eigen::MatrixXd &cartesian, double Lx, doubl
   std::vector<double> wrapped(static_cast<std::size_t>(n) * 3);
   auto wrap = [](double v, double L) {
     double t = v / L;
-    t -= std::floor(t);
+    t -= rgsafemath::floor_inline(t);
     if (!(t < 1.0)) {
       t = 0.0;
     }
@@ -803,9 +748,9 @@ Eigen::MatrixXd iceShellOrtho(const Eigen::MatrixXd &cartesian, double Lx, doubl
   const int ix0 = std::min(nx - 1, static_cast<int>(ox / Lx * nx));
   const int iy0 = std::min(ny - 1, static_cast<int>(oy / Ly * ny));
   const int iz0 = std::min(nz - 1, static_cast<int>(oz / Lz * nz));
-  const int rx = std::max(1, static_cast<int>(std::ceil(cut / (Lx / nx))));
-  const int ry = std::max(1, static_cast<int>(std::ceil(cut / (Ly / ny))));
-  const int rz = std::max(1, static_cast<int>(std::ceil(cut / (Lz / nz))));
+  const int rx = std::max(1, static_cast<int>(rgsafemath::ceil_inline(cut / (Lx / nx))));
+  const int ry = std::max(1, static_cast<int>(rgsafemath::ceil_inline(cut / (Ly / ny))));
+  const int rz = std::max(1, static_cast<int>(rgsafemath::ceil_inline(cut / (Lz / nz))));
   struct Near {
     double d2;
     double x, y, z;
@@ -856,7 +801,7 @@ Eigen::MatrixXd iceShellOrtho(const Eigen::MatrixXd &cartesian, double Lx, doubl
           const double x = wrapped[static_cast<std::size_t>(3 * j)] + shx - ox;
           const double y = wrapped[static_cast<std::size_t>(3 * j) + 1] + shy - oy;
           const double z = wrapped[static_cast<std::size_t>(3 * j) + 2] + shz - oz;
-          const double d2 = x * x + y * y + z * z;
+          const double d2 = seams::vec3::squared(x, y, z);
           if (d2 <= cut2 && d2 > 1e-16) {
             neigh.push_back({d2, cartesian(atom, 0) + x, cartesian(atom, 1) + y,
                              cartesian(atom, 2) + z});
@@ -902,26 +847,43 @@ Eigen::MatrixXd iceShell(const Eigen::MatrixXd &cartesian, const Eigen::Matrix3d
   if (n >= 64 && skew < 1e-8 && Lx > 12.0 && Ly > 12.0 && Lz > 12.0) {
     return iceShellOrtho(cartesian, Lx, Ly, Lz, atom);
   }
+  // An atom may lie any number of cells away, and in a tilted cell a near image
+  // can be several cells off, so the images are counted from the one with the
+  // nearest lattice coordinates. A distance of 5 A is 5 A over the distance of
+  // the faces in such a coordinate, which is the length of a column of the
+  // inverse.
+  constexpr double kReach = 5.0;
+  constexpr double kMostCells = 8.0;
+  const Eigen::Matrix3d inverse = vectors.inverse();
+  Eigen::Vector3i cells;
+  for (int k = 0; k < 3; k++) {
+    const double span = kReach * inverse.col(k).norm() + 0.5 + 1e-9;
+    if (!(span < kMostCells + 1.0)) {
+      return {};
+    }
+    cells[k] = static_cast<int>(span);
+  }
   const Eigen::Vector3d origin = cartesian.row(atom).transpose();
   struct Neigh {
     double dist;
     Eigen::Vector3d at;
   };
   std::vector<Neigh> neigh;
-  neigh.reserve(static_cast<size_t>(n) * 125);
+  neigh.reserve(64);
   for (int j = 0; j < n; j++) {
-    for (int s0 = -2; s0 <= 2; s0++) {
-      for (int s1 = -2; s1 <= 2; s1++) {
-        for (int s2 = -2; s2 <= 2; s2++) {
-          if (j == atom && s0 == 0 && s1 == 0 && s2 == 0) {
-            continue;
-          }
-          const Eigen::Vector3d shift = static_cast<double>(s0) * vectors.row(0).transpose() +
-                                        static_cast<double>(s1) * vectors.row(1).transpose() +
-                                        static_cast<double>(s2) * vectors.row(2).transpose();
+    const Eigen::Vector3d fraction = seams::eigen3::times(
+        inverse.transpose(), cartesian.row(j).transpose() - origin);
+    const double near0 = -rgsafemath::round_inline(fraction[0]);
+    const double near1 = -rgsafemath::round_inline(fraction[1]);
+    const double near2 = -rgsafemath::round_inline(fraction[2]);
+    for (int s0 = -cells[0]; s0 <= cells[0]; s0++) {
+      for (int s1 = -cells[1]; s1 <= cells[1]; s1++) {
+        for (int s2 = -cells[2]; s2 <= cells[2]; s2++) {
+          const Eigen::Vector3d shift = seams::eigen3::times(
+              vectors.transpose(), Eigen::Vector3d(near0 + s0, near1 + s1, near2 + s2));
           const Eigen::Vector3d at = cartesian.row(j).transpose() + shift;
-          const double dist = (at - origin).norm();
-          if (dist > 1e-8) {
+          const double dist = seams::eigen3::norm(at - origin);
+          if (dist > 1e-8 && dist <= kReach) {
             neigh.push_back({dist, at});
           }
         }
@@ -931,13 +893,8 @@ Eigen::MatrixXd iceShell(const Eigen::MatrixXd &cartesian, const Eigen::Matrix3d
   if (static_cast<int>(neigh.size()) < 16) {
     return {};
   }
-  std::nth_element(neigh.begin(), neigh.begin() + 16, neigh.end(),
+  std::stable_sort(neigh.begin(), neigh.end(),
                    [](const Neigh &a, const Neigh &b) { return a.dist < b.dist; });
-  std::sort(neigh.begin(), neigh.begin() + 16,
-            [](const Neigh &a, const Neigh &b) { return a.dist < b.dist; });
-  if (neigh[15].dist > 5.0) {
-    return {};
-  }
   Eigen::MatrixXd shell(17, 3);
   shell.row(0) = origin.transpose();
   for (int k = 0; k < 16; k++) {
@@ -1064,7 +1021,7 @@ int seams_symmetry_template(int id, double *points, int cap, int *n_out) {
   if (id < 0 || id >= symm::kTemplateCount || n_out == nullptr) {
     return 1;
   }
-  const Eigen::MatrixXd m = symm::points(static_cast<symm::Kind>(id));
+  const Eigen::MatrixXd &m = symm::idealShell(static_cast<symm::Kind>(id));
   *n_out = static_cast<int>(m.rows());
   if (points == nullptr || cap < *n_out) {
     return points == nullptr ? 0 : 1;

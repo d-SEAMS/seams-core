@@ -124,8 +124,10 @@ projAreaSingleRing(const molSys::PointCloud<molSys::Point<double>, double> &yClo
                    const std::vector<int> &ring);
 
 //! Per-atom Rodger F4 = mean of cos(3 phi) over H-O...O-H dihedrals of
-//! this oxygen with its oxygen neighbours. Hydrogens share molID with
-//! their oxygen. An oxygen with no hydrogens (mW) is quiet_NaN.
+//! this oxygen with its oxygen neighbours. An oxygen holds the hydrogens
+//! that share its molID. Where no hydrogen names a molecule, it holds those
+//! within 1.6 Angstrom to which no other atom is nearer, as in bond.hpp. An
+//! oxygen with no hydrogens (mW) is quiet_NaN.
 //! nList is by atom ID with the leading self entry, as neighListO.
 std::vector<double>
 rodgerF4(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
@@ -136,8 +138,10 @@ rodgerF4(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
 double meanFinite(const std::vector<double> &values);
 
 //! Jump-rotor tau_90 from two frames. Each water is the H-H vector of
-//! the two hydrogens that share the oxygen molID. Returns dt when any
-//! molecule rotates by at least 90 degrees, quiet_NaN otherwise.
+//! the first two hydrogens that its oxygen holds, found as in rodgerF4 and
+//! taken in the order of their atom IDs. Returns dt when any water with the
+//! same two in both frames rotates by at least 90 degrees, quiet_NaN
+//! otherwise.
 double jumpRotorTau90(
     const molSys::PointCloud<molSys::Point<double>, double> &frame0,
     const molSys::PointCloud<molSys::Point<double>, double> &frame1, double dt,
@@ -146,7 +150,10 @@ double jumpRotorTau90(
 //! CHILL+ cubic/hexagonal molecules binned into basal layers along
 //! `axis` (0=x, 1=y, 2=z). phiC is N_Ic / (N_Ic + N_Ih). sequence is
 //! one character per layer: C cubic-majority, H hexagonal-majority,
-//! M a tie with ice present, . empty.
+//! M a tie with ice present, . empty. The layers are parallel to the faces
+//! that the other two edges of the cell span, and are counted from the lower
+//! face. layerWidth is measured along the normal of the faces, which with
+//! right angles is the axis itself.
 struct LayerStack {
   double phiC = 0.0;
   std::string sequence;

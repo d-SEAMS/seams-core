@@ -45,6 +45,27 @@ struct Row {
   int head[kInline]{};
   int n = 0;
 
+  Row() = default;
+  // The side table finds a row by its address, so a row is never copied.
+  Row(const Row &) = delete;
+  Row &operator=(const Row &) = delete;
+  // Every host thread keeps its spilled rows in the same table. A row
+  // takes out its own entry and leaves the rows of the other calls.
+  ~Row() {
+    if (n > kInline) {
+      dropSpill();
+    }
+  }
+
+  void dropSpill() {
+    std::lock_guard<std::mutex> lock(gRowSpillMu);
+    const auto it = gRowSpill.find(this);
+    if (it != gRowSpill.end()) {
+      delete[] it->second.p;
+      gRowSpill.erase(it);
+    }
+  }
+
   [[nodiscard]] int operator[](int i) const {
     if (i < kInline) {
       return head[i];
@@ -113,14 +134,7 @@ struct Row {
     }
     std::sort(buf, buf + filled);
     const int kept = static_cast<int>(std::unique(buf, buf + filled) - buf);
-    {
-      std::lock_guard<std::mutex> lock(gRowSpillMu);
-      const auto it = gRowSpill.find(this);
-      if (it != gRowSpill.end()) {
-        delete[] it->second.p;
-        gRowSpill.erase(it);
-      }
-    }
+    dropSpill();
     n = 0;
     for (int i = 0; i < kept; i++) {
       push(buf[i]);
@@ -140,18 +154,6 @@ struct Row {
     }
     return false;
   }
-};
-
-void releaseRowSpills() {
-  std::lock_guard<std::mutex> lock(gRowSpillMu);
-  for (auto &kv : gRowSpill) {
-    delete[] kv.second.p;
-  }
-  gRowSpill.clear();
-}
-
-struct RowSpillGuard {
-  ~RowSpillGuard() { releaseRowSpills(); }
 };
 
 // One bit per vertex of the component under search. The word count is
@@ -1956,7 +1958,6 @@ int bruteMis(const std::vector<Row> &conf, const std::vector<int> &mem) {
 }
 
 void misSelfTest() {
-  RowSpillGuard spillGuard;
   auto check = [](const std::vector<std::pair<int, int>> &edges, int n, int expect) {
     std::vector<Row> conf(static_cast<size_t>(n));
     for (const auto &e : edges) {
@@ -2017,7 +2018,6 @@ std::vector<int> ring::maximumEquators(const std::vector<ring::EquatorChoice> &p
 std::vector<int> ring::maximumEquatorsMode(const std::vector<ring::EquatorChoice> &periph,
                                            const std::vector<int> &order,
                                            ring::PackingCertificate *certificate, int mode) {
-  RowSpillGuard spillGuard;
   static int selfTested = 0;
   if (selfTested == 0 && std::getenv("DSEAMS_MIS_SELFTEST") != nullptr) {
     selfTested = 1;

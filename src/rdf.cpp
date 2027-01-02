@@ -15,7 +15,13 @@
 #include <rdf.hpp>
 
 #include <generic.hpp>
+#include <image_row.hpp>
 #include <neighbours.hpp>
+#include <rgsafemath.hpp>
+#include <rgsafemath_lanes.hpp>
+
+#include <algorithm>
+#include <vector>
 
 namespace {
 
@@ -66,46 +72,54 @@ rdf::PartialRdf rdf::partialRdf(
     return out;
   }
 
-  const auto nList = nneigh::neighListPair(rmax, yCloud, typeI, typeJ);
-  const bool like = typeI == typeJ;
-  const gen::FracBox frame = gen::makeFracBox(yCloud);
-  for (int iatom = 0; iatom < yCloud.nop; ++iatom) {
-    if (yCloud.pts[static_cast<std::size_t>(iatom)].type != typeI) {
+  linkcell::PairCsr pairs;
+  nneigh::halfPairs(rmax, yCloud, typeI, typeJ, pairs);
+  const gen::ImageRow images(yCloud);
+  std::vector<int> partners;
+  std::vector<double> xyz;
+  std::vector<double> row;
+  std::vector<int> bin;
+  for (std::size_t i = 0; i + 1 < pairs.offsets.size(); ++i) {
+    const auto &pi = yCloud.pts[i];
+    if (pi.type != typeI && pi.type != typeJ) {
       continue;
     }
-    if (static_cast<int>(nList.size()) <= iatom || nList[static_cast<std::size_t>(iatom)].size() < 2) {
+    const int other = pi.type == typeI ? typeJ : typeI;
+    const auto first = pairs.cols.begin() + pairs.offsets[i];
+    const auto last = pairs.cols.begin() + pairs.offsets[i + 1];
+    partners.resize(static_cast<std::size_t>(last - first));
+    std::size_t n = 0;
+    for (auto partner = first; partner != last; ++partner) {
+      partners[n] = *partner;
+      n += yCloud.pts[static_cast<std::size_t>(*partner)].type == other ? 1 : 0;
+    }
+    if (n == 0) {
       continue;
     }
-    for (std::size_t k = 1; k < nList[static_cast<std::size_t>(iatom)].size(); ++k) {
-      const int jid = nList[static_cast<std::size_t>(iatom)][k];
-      const auto found = yCloud.idIndexMap.find(jid);
-      if (found == yCloud.idIndexMap.end()) {
-        continue;
+    xyz.resize(3 * n);
+    for (std::size_t k = 0; k < n; ++k) {
+      const auto &p = yCloud.pts[static_cast<std::size_t>(partners[k])];
+      xyz[3 * k] = p.x;
+      xyz[3 * k + 1] = p.y;
+      xyz[3 * k + 2] = p.z;
+    }
+    row.resize(n);
+    bin.resize(n + 8);
+    const double at[3] = {pi.x, pi.y, pi.z};
+    if (!images.squared(at, xyz.data(), n, row.data())) {
+      for (std::size_t k = 0; k < n; ++k) {
+        row[k] = gen::periodicDistSq(images.box(), yCloud, static_cast<int>(i), partners[k]);
       }
-      const int jatom = found->second;
-      if (jatom < 0 || jatom >= yCloud.nop) {
-        continue;
+    }
+    for (double &d : row) {
+      d = rgsafemath::sqrt_inline(d);
+    }
+    rgsafemath::lanes::line_bins(row.data(), static_cast<int>(n), 0.0, out.binwidth, nbins,
+                                 bin.data());
+    for (std::size_t k = 0; k < n; ++k) {
+      if (row[k] <= rmax) {
+        out.count[static_cast<std::size_t>(std::min(bin[k], nbins - 1))] += 1;
       }
-      if (yCloud.pts[static_cast<std::size_t>(jatom)].type != typeJ) {
-        continue;
-      }
-      if (like && jatom <= iatom) {
-        continue;
-      }
-      const double rij = std::sqrt(gen::periodicDistSq(frame, yCloud, iatom, jatom));
-      if (rij > rmax) {
-        continue;
-      }
-      int ibin = (out.binwidth > 0.0)
-                     ? static_cast<int>(rij / out.binwidth)
-                     : 0;
-      if (ibin < 0) {
-        continue;
-      }
-      if (ibin >= nbins) {
-        ibin = nbins - 1;
-      }
-      out.count[static_cast<std::size_t>(ibin)] += 1;
     }
   }
 
@@ -117,7 +131,7 @@ rdf::PartialRdf rdf::partialRdf(
       continue;
     }
     double denom = 0.0;
-    if (like) {
+    if (typeI == typeJ) {
       if (out.nI < 2) {
         continue;
       }

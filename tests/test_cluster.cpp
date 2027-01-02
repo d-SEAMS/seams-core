@@ -1,8 +1,11 @@
+#include "fresh_temp.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <bop.hpp>
 #include <cluster.hpp>
+#include <cluster_rows.hpp>
 #include <generic.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
@@ -38,6 +41,24 @@ makeClusterCloud(int nAtoms, double spacing) {
   }
   cloud.nop = nAtoms;
   return cloud;
+}
+
+TEST_CASE("largest masked component breaks ties by the final root", "[cluster]") {
+  // Row 4 joins two pairs and remains the root of {0,4,5,6}. The
+  // other group has root 1. Atom 8 bridges them only when selected.
+  const std::vector<int> offsets{0, 2, 6, 7, 8, 10, 11, 13, 14, 16};
+  const std::vector<int> cols{6, 8, 2, 3, 7, 8, 1, 1, 5, 6, 4, 0, 4, 1, 0, 1};
+  std::vector<char> mask(9, 1);
+  mask[8] = 0;
+  CHECK(clump::largestComponent(offsets, cols, mask) == std::vector<int>{1, 2, 3, 7});
+  mask[8] = 1;
+  CHECK(clump::largestComponent(offsets, cols, mask) ==
+        std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, 8});
+  mask.assign(9, 0);
+  CHECK(clump::largestComponent(offsets, cols, mask).empty());
+  mask[5] = mask[7] = 1;
+  CHECK(clump::largestComponent(offsets, cols, mask) == std::vector<int>{5});
+  CHECK(clump::largestComponent({}, {}, {}).empty());
 }
 
 TEST_CASE("singleClusterLinkedList groups all connected atoms", "[cluster]") {
@@ -228,8 +249,7 @@ TEST_CASE("largestIceCluster identifies clusters and writes stats",
 
   // Build an "ice" PointCloud from ice atoms
   molSys::PointCloud<molSys::Point<double>, double> iceCloud;
-  iceCloud.box = cloud.box;
-  iceCloud.boxLow = cloud.boxLow;
+  molSys::copyCell(cloud, iceCloud);
   iceCloud.currentFrame = cloud.currentFrame;
   for (std::size_t i = 0; i < static_cast<std::size_t>(cloud.nop); i++) {
     if (isIce[i]) {
@@ -247,14 +267,27 @@ TEST_CASE("largestIceCluster identifies clusters and writes stats",
   std::vector<int> nClusters;
   std::unordered_map<int, int> indexNumber;
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_largestcluster/").string();
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
 
   int ret = clump::largestIceCluster(tmpPath, cloud, iceCloud, iceNList, isIce,
                                       linkedList, nClusters, indexNumber, 1);
 
   REQUIRE(ret == 0);
+  REQUIRE(iceCloud.nop == 4);
+  REQUIRE(gen::makeFracBox(iceCloud) == gen::makeFracBox(cloud));
 
-  std::error_code _ec_; std::filesystem::remove_all(tmpPath, _ec_);
+  // The bounds of this cell give back an edge that is a rounding below 12.
+  REQUIRE(nneigh::setBoxFromLammpsEdges(cloud, 0.0, 0.0, 0.0, 12.0, 12.0, 12.0, 4.9, 0.0, 0.0));
+  REQUIRE(gen::makeFracBox(cloud.box, cloud.boxLow).lx < 12.0);
+  for (const bool ice : {true, false}) {
+    INFO("ice " << ice);
+    isIce.assign(6, ice);
+    const auto rows = nneigh::neighListO(1.5, cloud, 1);
+    REQUIRE(clump::largestIceCluster(tmpPath, cloud, iceCloud, rows, isIce, linkedList, nClusters,
+                                     indexNumber, 1) == 0);
+    CHECK(iceCloud.nop == (ice ? 6 : 0));
+    CHECK(gen::makeFracBox(iceCloud) == gen::makeFracBox(cloud));
+  }
 }
 
 TEST_CASE("singleClusterLinkedList with single atom", "[cluster]") {
@@ -285,15 +318,13 @@ TEST_CASE("clusterAnalysis with Q6 on mW cubic trajectory", "[cluster]") {
   // clusterAnalysis expects the full yCloud and returns the largest ice cluster
   molSys::PointCloud<molSys::Point<double>, double> iceCloud;
   std::vector<std::vector<int>> iceNeighbourList;
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_clusteranalysis/").string();
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
 
   int ret = clump::clusterAnalysis(tmpPath, iceCloud, yCloud, nList,
                                     iceNeighbourList, 3.5, 1, "q6");
   REQUIRE(ret == 0);
   // mW cubic ice should produce a non-trivial ice cluster
   REQUIRE(iceCloud.nop > 0);
-
-  std::error_code _ec_; std::filesystem::remove_all(tmpPath, _ec_);
 }
 
 namespace {
@@ -326,6 +357,26 @@ std::vector<bool> maskOf(const Cloud &cloud, const site::Table &table,
 }
 
 } // namespace
+
+TEST_CASE("domain counts use selected in-slice indices on a sheared cell", "[cluster]") {
+  Cloud cloud;
+  cloud.box = {15.0, 8.660254037844386, 10.0, 5.0, 0.0, 0.0};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  addAtom(cloud, 17, 1, 1, 0.2, 0.1, 1.0);
+  addAtom(cloud, 23, 2, 1, 9.7, 0.1, 1.0);
+  addAtom(cloud, 44, 3, 1, 1.2, 0.1, 1.0);
+  addAtom(cloud, 77, 4, 1, 2.2, 0.1, 1.0);
+  cloud.pts[2].inSlice = false;
+  const std::vector<int> indices{3, 2, 0, 1, 3};
+  const auto domain = clump::cutoffDomain(cloud, 1.2, indices);
+  REQUIRE(domain.subset == 3);
+  REQUIRE(domain.largest == 2);
+  REQUIRE(domain.percolation == 2.0 / 3.0);
+  const auto empty = clump::cutoffDomain(cloud, 1.2, {2});
+  REQUIRE(empty.subset == 0);
+  REQUIRE(empty.largest == 0);
+  REQUIRE(empty.percolation == 0.0);
+}
 
 TEST_CASE("largestDomain polar star plus isolated polar", "[cluster]") {
   site::Table table;

@@ -13,6 +13,8 @@
 
 #include <exact_predicate.hpp>
 #include <generic.hpp>
+#include <rgsafemath.hpp>
+#include <vec3.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -92,8 +94,7 @@ struct ListFrame {
   const std::vector<double> &x;
   const std::vector<double> &y;
   const std::vector<double> &z;
-  const std::vector<double> &box;
-  const std::vector<double> &boxLow;
+  const gen::FracBox &cell;
 };
 
 // The list holds every pair closer than reach in the old frame. Out to which
@@ -111,13 +112,9 @@ template <typename Listed>
 double coveredRadius(const ListFrame &old, const Cloud &now, double reach, Listed &&listed) {
   constexpr double kNone = -std::numeric_limits<double>::infinity();
   const auto n = static_cast<std::size_t>(std::max(now.nop, 0));
-  if (old.x.size() != n || old.box.size() != now.box.size() ||
-      old.boxLow.size() != now.boxLow.size()) {
-    return kNone;
-  }
-  const gen::FracBox h0 = gen::makeFracBox(old.box, old.boxLow);
+  const gen::FracBox &h0 = old.cell;
   const gen::FracBox h = gen::makeFracBox(now);
-  if (!h0.ok || !h.ok) {
+  if (old.x.size() != n || !h0.ok || !h.ok || h0.triclinic != h.triclinic) {
     return kNone;
   }
   const double fxx = (h.lx - h0.lx) / h0.lx;
@@ -126,11 +123,11 @@ double coveredRadius(const ListFrame &old, const Cloud &now, double reach, Liste
   const double fxy = (h.xy - h0.xy - fxx * h0.xy) / h0.ly;
   const double fyz = (h.yz - h0.yz - fyy * h0.yz) / h0.lz;
   const double fxz = (h.xz - h0.xz - fxx * h0.xz - fxy * h0.yz) / h0.lz;
-  const double strain = std::sqrt(fxx * fxx + fyy * fyy + fzz * fzz + fxy * fxy + fyz * fyz +
-                                  fxz * fxz);
+  const double strain = rgsafemath::sqrt_inline(seams::vec3::squared(fxx, fyy, fzz) +
+                                                seams::vec3::squared(fxy, fyz, fxz));
   // A point that has not moved in a cell that has not changed costs nothing,
   // so the same frame again needs no skin.
-  const bool sameCell = old.box == now.box && old.boxLow == now.boxLow;
+  const bool sameCell = h0 == h;
   bool moved = false;
   double most2 = 0x1p-1000; // the square of a shorter move may underflow
   double peak = 0.0;
@@ -162,7 +159,7 @@ double coveredRadius(const ListFrame &old, const Cloud &now, double reach, Liste
                                    x + (fxx * cx + fxy * cy + fxz * cz + (h.ox - h0.ox)),
                                    y + (fyy * cy + fyz * cz + (h.oy - h0.oy)),
                                    z + (fzz * cz + (h.oz - h0.oz)));
-    const double d2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
+    const double d2 = seams::vec3::squared(dr);
     if (!(d2 <= std::numeric_limits<double>::max())) {
       return kNone;
     }
@@ -179,7 +176,7 @@ double coveredRadius(const ListFrame &old, const Cloud &now, double reach, Liste
   const double fixed = std::max({std::fabs(h0.ox), std::fabs(h0.oy), std::fabs(h0.oz),
                                  std::fabs(h.ox), std::fabs(h.oy), std::fabs(h.oz)}) +
                        std::max(latticeOf(h0).longest(), latticeOf(h).longest());
-  return covered - 2.0 * (std::sqrt(most2) + grain * (reach + fixed + peak));
+  return covered - 2.0 * (rgsafemath::sqrt_inline(most2) + grain * (reach + fixed + peak));
 }
 
 // Does a list of every pair closer than rcutoff + skin in the old frame hold

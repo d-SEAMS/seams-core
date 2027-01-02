@@ -13,13 +13,24 @@
 //-----------------------------------------------------------------------------------
 
 #include <generic.hpp>
+#include <delta_row.hpp>
 #include <ozaki.hpp>
 
 #include <citations_registry.hpp>
+#include <result_file.hpp>
 #include <rgsafemath.hpp>
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
+
+#define RGSAFEMATH_LANES_EACH "edge_lanes.hpp"
+#include <rgsafemath_lanes_each.hpp>
+
+void gen::DeltaRow::tilted(double px, double py, double pz, const double *x, const double *y,
+                           const double *z, std::size_t n, double *dx, double *dy, double *dz,
+                           double *square) const {
+  RGSAFEMATH_LANES_PICK(gen, wrapTilted(cell_, px, py, pz, x, y, z, n, dx, dy, dz, square))
+}
 
 /**
  * @details Function for printing out
@@ -31,24 +42,22 @@
 int gen::prettyPrintYoda(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     std::string outFile) {
-  std::ofstream outputFile;
+  seams::ResultFile outputFile;
   // Create a new file in the output directory
   outputFile.open(outFile);
 
-  if (outputFile.is_open()) {
-    // First line
-    outputFile << "# Frame\tAtomID\tx\ty\tz\tcij\ticeType\n";
-    // Write out all the information out line by line
-    for (int i = 0; i < yCloud.nop; i++) {
-      outputFile << yCloud.currentFrame << "\t" << yCloud.pts[static_cast<std::size_t>(i)].atomID
-                 << "\t" << yCloud.pts[static_cast<std::size_t>(i)].x << "\t" << yCloud.pts[static_cast<std::size_t>(i)].y << "\t"
-                 << yCloud.pts[static_cast<std::size_t>(i)].z << "\t";
-      // Print out cij
-      // for(int c=0; c<yCloud.pts[i].c_ij.size(); c++){outputFile <<
-      // yCloud.pts[i].c_ij[c]<<"\t";} Print out the classifier
-      // TODO: Should print string representation
-      outputFile << static_cast<int>(yCloud.pts[static_cast<std::size_t>(i)].iceType) << "\n";
-    }
+  // First line
+  outputFile << "# Frame\tAtomID\tx\ty\tz\tcij\ticeType\n";
+  // Write out all the information out line by line
+  for (int i = 0; i < yCloud.nop; i++) {
+    outputFile << yCloud.currentFrame << "\t" << yCloud.pts[static_cast<std::size_t>(i)].atomID
+               << "\t" << yCloud.pts[static_cast<std::size_t>(i)].x << "\t" << yCloud.pts[static_cast<std::size_t>(i)].y << "\t"
+               << yCloud.pts[static_cast<std::size_t>(i)].z << "\t";
+    // Print out cij
+    // for(int c=0; c<yCloud.pts[i].c_ij.size(); c++){outputFile <<
+    // yCloud.pts[i].c_ij[c]<<"\t";} Print out the classifier
+    // TODO: Should print string representation
+    outputFile << static_cast<int>(yCloud.pts[static_cast<std::size_t>(i)].iceType) << "\n";
   }
   // Close the file
   outputFile.close();
@@ -172,14 +181,14 @@ double gen::getAverageWithoutOutliers(std::vector<double> values) {
   const double span = std::max(std::abs(*first), std::abs(*(last - 1)));
   int shift = 0;
   if (span > limit / count) {
-    std::frexp(static_cast<double>(count), &shift);
+    shift = rgsafemath::frexp_exponent_inline(static_cast<double>(count));
     for (auto it = first; it != last; ++it) {
-      *it = std::ldexp(*it, -shift);
+      *it = rgsafemath::ldexp_inline(*it, -shift);
     }
   }
-  const double sum = seams::product::reduce(&*first, count, seams::product::reduction());
-  const double mean = std::clamp(sum / count, *first, *(last - 1));
-  return shift == 0 ? mean : std::ldexp(mean, shift);
+  const double value = seams::product::mean(&*first, count, seams::product::reduction());
+  const double mean = std::clamp(value, *first, *(last - 1));
+  return rgsafemath::ldexp_inline(mean, shift);
 }
 
 /**
@@ -238,6 +247,9 @@ double gen::angDistDegQuaternions(std::vector<double> quat1,
   const double diff = norm(quat1);
   const double sum = norm(quat2);
   const double chord = std::min(diff, sum);
-  const double angle = chord < 0x1p-500 ? chord : 2.0 * std::atan2(chord, std::max(diff, sum));
+  const double other = std::max(diff, sum);
+  double half = 0.0;
+  rgsafemath::atan2_certified_slice(&chord, &other, &half, 1);
+  const double angle = chord < 0x1p-500 ? chord : 2.0 * half;
   return angle * (360.0 / gen::pi);
 }

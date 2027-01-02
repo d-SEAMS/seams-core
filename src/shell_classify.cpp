@@ -6,14 +6,14 @@
 //-----------------------------------------------------------------------------------
 
 // Per-atom ice label. The neighbour list is the orthorhombic cutoff CSR:
-// cells no wider than the 3.5 A bond, and the 27 cells around each atom.
-// One thread walks each pair once. A skewed or tiny box keeps the finer
-// 2.8 A grid. The fit is a 4-point Horn quaternion on the ambiguous shell.
-// Eigen is not included in this file.
+// cells at least as wide as the 3.5 A bond, and the 27 cells around each atom.
+// One thread walks each pair once. A skewed or tiny box has cells one bond
+// wide between their faces and searches as many as a bond crosses. The fit is a 4-point Horn
+// quaternion on the ambiguous shell. Eigen is not included in this file.
 //
 // The file is compiled twice. The plain build is symm::generic and runs on
 // any CPU. With SEAMS_SHELL_AVX2_VARIANT it is symm::avx2: every function
-// defined below the includes, lambdas included, carries target("avx2,fma"),
+// defined below the includes, lambdas included, carries target("avx2,fma,popcnt"),
 // so it may use AVX2 and FMA anywhere. The headers above that point keep
 // the baseline instruction set, so the inline and template code they emit
 // is the same in both objects and the linker cannot keep an AVX2 copy of
@@ -24,10 +24,17 @@
 // around it. Each parallel loop is therefore a lambda holding an orphaned
 // omp for, and the parallel region only calls it.
 
+#include <compiler_compat.hpp>
+#include <frame_fit.hpp>
+#include <generic.hpp>
 #include <index_range.hpp>
+#include <rgsafemath.hpp>
+#include <rgsafemath_geometry.hpp>
+#include <shell_bonds.hpp>
 #include <shell_hot.hpp>
 #include <team_run.hpp>
 #include <thread_team.hpp>
+#include <vec3.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -36,12 +43,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#if defined(SEAMS_SHELL_AVX2_VARIANT)
-#include <immintrin.h>
-#endif
 #include <new>
+#include <rgsafemath_lanes.hpp>
 #include <cstddef>
 #include <memory>
+#include <numbers>
 #include <vector>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -51,10 +57,10 @@
 #if defined(SEAMS_SHELL_AVX2_VARIANT)
 #define SEAMS_SHELL_VARIANT avx2
 #if defined(__clang__)
-#pragma clang attribute push(__attribute__((target("avx2,fma"))), apply_to = function)
+#pragma clang attribute push(__attribute__((target("avx2,fma,popcnt"))), apply_to = function)
 #else
 #pragma GCC push_options
-#pragma GCC target("avx2,fma")
+#pragma GCC target("avx2,fma,popcnt")
 #endif
 #else
 #define SEAMS_SHELL_VARIANT generic
@@ -62,6 +68,15 @@
 
 namespace symm::SEAMS_SHELL_VARIANT {
 namespace {
+
+// The packs that this build of the file may use everywhere.
+#if defined(SEAMS_SHELL_AVX2_VARIANT) && defined(RGSAFEMATH_LANES_X86)
+namespace lanes = rgsafemath::lanes::avx2;
+#elif defined(RGSAFEMATH_LANES_X86)
+namespace lanes = rgsafemath::lanes::sse2;
+#else
+namespace lanes = rgsafemath::lanes::scalar;
+#endif
 
 bool symTime() {
   // One initialization. Two classify calls must not race on the flag.
@@ -83,9 +98,10 @@ constexpr double kNear = 3.35;
 constexpr double kWide = 4.05;
 constexpr double kCentre = 5.6;
 constexpr double kCentreHex = 6.2;
-constexpr double kGrid = 2.8;
+// A cell whose faces are so close together that the widest search takes more
+// steps than this holds no ice.
+constexpr double kMostSteps = 8.0;
 constexpr int kMaxBond = 4;
-constexpr int kMaxWide = 4;
 
 struct Bond {
   int j;
@@ -94,54 +110,55 @@ struct Bond {
   double dz;
 };
 
-double bondLength2(const Bond &b) {
-  return b.dx * b.dx + b.dy * b.dy + b.dz * b.dz;
-}
-
-// Keep the closest bonds. Used when one atom records a pair for both ends.
-void keepClosest(Bond *dest, int &nb, const Bond *extra, int nExtra) {
-  Bond tmp[32];
-  int nt = 0;
-  for (int a = 0; a < nb && nt < 32; a++) {
-    tmp[nt++] = dest[a];
-  }
-  for (int a = 0; a < nExtra && nt < 32; a++) {
-    tmp[nt++] = extra[a];
-  }
-  for (int a = 1; a < nt; a++) {
-    const Bond b = tmp[a];
-    const double d2 = bondLength2(b);
-    int at = a;
-    while (at > 0 && d2 < bondLength2(tmp[at - 1])) {
-      tmp[at] = tmp[at - 1];
-      at--;
-    }
-    tmp[at] = b;
-  }
-  nb = nt < kMaxBond ? nt : kMaxBond;
-  for (int a = 0; a < nb; a++) {
-    dest[a] = tmp[a];
+void bondVectors(const Bond *bonds, double out[][3]) {
+  for (int i = 0; i < 4; ++i) {
+    out[i][0] = bonds[i].dx;
+    out[i][1] = bonds[i].dy;
+    out[i][2] = bonds[i].dz;
   }
 }
 
-void pushClosest(Bond *row, int &nb, int other, double dx, double dy, double dz, double d2) {
-  if (nb < kMaxBond) {
-    row[nb++] = Bond{other, dx, dy, dz};
-    return;
-  }
-  int worst = 0;
-  double wd = bondLength2(row[0]);
-  for (int c = 1; c < kMaxBond; c++) {
-    const double d = bondLength2(row[c]);
-    if (d > wd) {
-      wd = d;
-      worst = c;
+// The four nearest of the sites that a search meets.
+struct Nearest {
+  int count = 0;
+  Bond bond[kMaxBond];
+  double square[kMaxBond];
+
+  void take(const Bond &b, double d2) {
+    int at = count;
+    if (count < kMaxBond) {
+      ++count;
+    } else {
+      at = 0;
+      for (int c = 1; c < kMaxBond; c++) {
+        if (square[c] > square[at]) {
+          at = c;
+        }
+      }
+      if (!(d2 < square[at])) {
+        return;
+      }
     }
+    bond[at] = b;
+    square[at] = d2;
   }
-  if (d2 < wd) {
-    row[worst] = Bond{other, dx, dy, dz};
+  // Writes them from the nearest on and returns how many there are.
+  int write(Bond *out) {
+    for (int a = 1; a < count; a++) {
+      const Bond b = bond[a];
+      const double d2 = square[a];
+      int at = a;
+      for (; at > 0 && d2 < square[at - 1]; at--) {
+        bond[at] = bond[at - 1];
+        square[at] = square[at - 1];
+      }
+      bond[at] = b;
+      square[at] = d2;
+    }
+    std::copy_n(bond, count, out);
+    return count;
   }
-}
+};
 
 // Uninitialized storage. new T[] value-initializes and the serial zero of the
 // bond table is larger than the parallel fill that overwrites it.
@@ -155,8 +172,6 @@ struct RawBuf {
   T *get() const { return p; }
   T &operator[](size_t i) const { return p[i]; }
 };
-
-struct Packed;
 
 // One workspace per calling thread, grown when a larger frame arrives and
 // reused after that. Two classify calls may run at once. The OpenMP loops
@@ -172,7 +187,6 @@ struct Workspace {
   int *nbon = nullptr;
   int *cellStart = nullptr;
   int *fill = nullptr;
-  Packed *packed = nullptr;
   Bond *bonds = nullptr;
   double *cx = nullptr;
   double *cy = nullptr;
@@ -185,7 +199,6 @@ struct Workspace {
   double *vz = nullptr;
   int *rawK = nullptr;
   char *crystal = nullptr;
-  char *tried = nullptr;
 
   ~Workspace() {
     ::operator delete(px);
@@ -195,7 +208,6 @@ struct Workspace {
     ::operator delete(nbon);
     ::operator delete(cellStart);
     ::operator delete(fill);
-    ::operator delete(packed);
     ::operator delete(bonds);
     ::operator delete(cx);
     ::operator delete(cy);
@@ -208,7 +220,6 @@ struct Workspace {
     ::operator delete(vz);
     ::operator delete(rawK);
     ::operator delete(crystal);
-    ::operator delete(tried);
   }
 
   template <class T>
@@ -224,7 +235,6 @@ struct Workspace {
       pz = renew(pz, n);
       bin = renew(bin, n);
       nbon = renew(nbon, n);
-      packed = renew(packed, n);
       bonds = renew(bonds, n * static_cast<size_t>(kMaxBond));
       cx = renew(cx, n);
       cy = renew(cy, n);
@@ -238,7 +248,6 @@ struct Workspace {
       vz = renew(vz, n * static_cast<size_t>(kMaxBond));
       rawK = renew(rawK, n);
       crystal = renew(crystal, n);
-      tried = renew(tried, n);
       nCap = n;
     }
     if (ncell + 1 > cCap) {
@@ -264,213 +273,97 @@ struct View {
 constexpr double kCleanRms = 0.02;
 constexpr double kCleanShift = 0.05;
 
-struct Image {
-  int cell;
-  int sx;
-  int sy;
-  int sz;
+// The sites cell by cell, x fastest, and by how many cells a search of a given
+// length can leave its own cell along each axis.
+struct Cells {
+  int nx, ny, nz;
+  const int *start;
+  const double *x, *y, *z;
+  const int *id;
+};
+struct Reach {
+  int x, y, z;
 };
 
-struct Packed {
-  double x, y, z;
-  int id;
+// Sites next to each other in memory that share an image of the box.
+struct Run {
+  int begin, end;
+  double shift[3];
 };
 
-double dist2(const double a[3], const double b[3]) {
-  const double dx = a[0] - b[0];
-  const double dy = a[1] - b[1];
-  const double dz = a[2] - b[2];
-  return dx * dx + dy * dy + dz * dz;
+// Whole periods and the cell within one.
+SEAMS_ALWAYS_INLINE int periods(int cell, int cells, int &within) {
+  const int times = cell >= 0 ? cell / cells : -((cells - 1 - cell) / cells);
+  within = cell - times * cells;
+  return times;
 }
 
-void invert3(const double M[3][3], double inv[3][3]) {
-  const double a = M[0][0], b = M[0][1], c = M[0][2];
-  const double d = M[1][0], e = M[1][1], f = M[1][2];
-  const double g = M[2][0], h = M[2][1], i = M[2][2];
-  const double det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
-  const double s = 1.0 / det;
-  inv[0][0] = s * (e * i - f * h);
-  inv[0][1] = s * (c * h - b * i);
-  inv[0][2] = s * (b * f - c * e);
-  inv[1][0] = s * (f * g - d * i);
-  inv[1][1] = s * (a * i - c * g);
-  inv[1][2] = s * (c * d - a * f);
-  inv[2][0] = s * (d * h - e * g);
-  inv[2][1] = s * (b * g - a * h);
-  inv[2][2] = s * (a * e - b * d);
-}
-
-// Largest eigenvector of a 4x4 symmetric matrix. One Jacobi sweep is a
-// closed rotation; a handful of sweeps is the quaternion form of Kabsch
-// (Coutsias, Seok, Dill 2004; Theobald 2005) without a 3x3 SVD.
-void jacobi4(double A[4][4], double Q[4][4], int sweeps) {
-  for (int i = 0; i < 4; i++) {
-    for (int j = 0; j < 4; j++) {
-      Q[i][j] = i == j ? 1.0 : 0.0;
-    }
-  }
-  for (int sweep = 0; sweep < sweeps; sweep++) {
-    for (int p = 0; p < 3; p++) {
-      for (int q = p + 1; q < 4; q++) {
-        const double apq = A[p][q];
-        if (std::abs(apq) < 1e-14) {
-          continue;
+// Calls take(run) for the runs of the cells about a cell, nearer x last.
+template <class Take>
+void eachRun(const Cells &cells, const Reach &reach, int cell, const double lat[3][3],
+             const Take &take) {
+  const int ix0 = cell % cells.nx;
+  const int iy0 = (cell / cells.nx) % cells.ny;
+  const int iz0 = cell / (cells.nx * cells.ny);
+  for (int dz = -reach.z; dz <= reach.z; dz++) {
+    int iz = 0;
+    const int sz = periods(iz0 + dz, cells.nz, iz);
+    for (int dy = -reach.y; dy <= reach.y; dy++) {
+      int iy = 0;
+      const int sy = periods(iy0 + dy, cells.ny, iy);
+      const int *row = cells.start + (iz * cells.ny + iy) * cells.nx;
+      for (int at = ix0 - reach.x; at <= ix0 + reach.x;) {
+        int ix = 0;
+        const int sx = periods(at, cells.nx, ix);
+        const int many = std::min(ix0 + reach.x - at + 1, cells.nx - ix);
+        const double times[3] = {static_cast<double>(sx), static_cast<double>(sy),
+                                 static_cast<double>(sz)};
+        Run run{row[ix], row[ix + many], {}};
+        rgsafemath::geometry::apply_transposed3(lat, times, run.shift);
+        if (run.begin < run.end) {
+          take(run);
         }
-        const double app = A[p][p];
-        const double aqq = A[q][q];
-        const double tau = (aqq - app) / (2.0 * apq);
-        const double t = std::copysign(1.0, tau) / (std::abs(tau) + std::sqrt(1.0 + tau * tau));
-        const double c = 1.0 / std::sqrt(1.0 + t * t);
-        const double s = t * c;
-        A[p][p] = app - t * apq;
-        A[q][q] = aqq + t * apq;
-        A[p][q] = 0.0;
-        A[q][p] = 0.0;
-        for (int r = 0; r < 4; r++) {
-          if (r == p || r == q) {
-            continue;
-          }
-          const double arp = A[r][p];
-          const double arq = A[r][q];
-          A[r][p] = A[p][r] = c * arp - s * arq;
-          A[r][q] = A[q][r] = s * arp + c * arq;
-        }
-        for (int r = 0; r < 4; r++) {
-          const double qp = Q[r][p];
-          const double qq = Q[r][q];
-          Q[r][p] = c * qp - s * qq;
-          Q[r][q] = s * qp + c * qq;
-        }
+        at += many;
       }
     }
   }
 }
 
-void quatToR(const double q[4], double R[3][3]) {
-  const double w = q[0];
-  const double x = q[1];
-  const double y = q[2];
-  const double z = q[3];
-  R[0][0] = 1.0 - 2.0 * (y * y + z * z);
-  R[0][1] = 2.0 * (x * y - z * w);
-  R[0][2] = 2.0 * (x * z + y * w);
-  R[1][0] = 2.0 * (x * y + z * w);
-  R[1][1] = 1.0 - 2.0 * (x * x + z * z);
-  R[1][2] = 2.0 * (y * z - x * w);
-  R[2][0] = 2.0 * (x * z - y * w);
-  R[2][1] = 2.0 * (y * z + x * w);
-  R[2][2] = 1.0 - 2.0 * (x * x + y * y);
-}
-
-void kabsch17(const Shell17 &fixed, const Shell17 &mobile, int n, double R[3][3], double &rmsd,
-              double *scaleFree) {
-  double cf[3] = {0, 0, 0};
-  double cm[3] = {0, 0, 0};
-  for (int i = 0; i < n; i++) {
-    for (int k = 0; k < 3; k++) {
-      cf[k] += fixed.p[i][k];
-      cm[k] += mobile.p[i][k];
+// Offers the sites of a run with inner2 < d^2 <= outer2 to the nearest ones.
+SEAMS_ALWAYS_INLINE void takeRun(const Cells &cells, const Run &run, const double at[3],
+                                 double inner2, double outer2, Nearest &nearest) {
+  constexpr int kBlock = 16;
+  int index[kBlock];
+  double dx[kBlock], dy[kBlock], dz[kBlock], d2[kBlock];
+  for (int from = run.begin; from < run.end; from += kBlock) {
+    const int found = lanes::within(at[0] - run.shift[0], at[1] - run.shift[1],
+                                    at[2] - run.shift[2], cells.x + from, cells.y + from,
+                                    cells.z + from, std::min(kBlock, run.end - from), inner2,
+                                    outer2, {index, dx, dy, dz, d2, kBlock});
+    for (int k = 0; k < found; k++) {
+      nearest.take(Bond{cells.id[from + index[k]], -dx[k], -dy[k], -dz[k]}, d2[k]);
     }
-  }
-  const double inv = 1.0 / static_cast<double>(std::max(n, 1));
-  for (int k = 0; k < 3; k++) {
-    cf[k] *= inv;
-    cm[k] *= inv;
-  }
-  double H[3][3] = {};
-  for (int i = 0; i < n; i++) {
-    const double p[3] = {fixed.p[i][0] - cf[0], fixed.p[i][1] - cf[1], fixed.p[i][2] - cf[2]};
-    const double q[3] = {mobile.p[i][0] - cm[0], mobile.p[i][1] - cm[1], mobile.p[i][2] - cm[2]};
-    for (int a = 0; a < 3; a++) {
-      for (int b = 0; b < 3; b++) {
-        H[a][b] += p[a] * q[b];
-      }
-    }
-  }
-  double K[4][4];
-  K[0][0] = H[0][0] + H[1][1] + H[2][2];
-  K[0][1] = H[1][2] - H[2][1];
-  K[0][2] = H[2][0] - H[0][2];
-  K[0][3] = H[0][1] - H[1][0];
-  K[1][1] = H[0][0] - H[1][1] - H[2][2];
-  K[1][2] = H[0][1] + H[1][0];
-  K[1][3] = H[2][0] + H[0][2];
-  K[2][2] = -H[0][0] + H[1][1] - H[2][2];
-  K[2][3] = H[1][2] + H[2][1];
-  K[3][3] = -H[0][0] - H[1][1] + H[2][2];
-  K[1][0] = K[0][1];
-  K[2][0] = K[0][2];
-  K[2][1] = K[1][2];
-  K[3][0] = K[0][3];
-  K[3][1] = K[1][3];
-  K[3][2] = K[2][3];
-  double Q[4][4];
-  // Two sweeps name the same held-out shells as three. The 4-point fit stays at one.
-  jacobi4(K, Q, n <= 4 ? 1 : 2);
-  int best = 0;
-  for (int i = 1; i < 4; i++) {
-    if (K[i][i] > K[best][best]) {
-      best = i;
-    }
-  }
-  double q[4] = {Q[0][best], -Q[1][best], -Q[2][best], -Q[3][best]};
-  const double qn = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-  if (qn > 1e-15) {
-    for (int i = 0; i < 4; i++) {
-      q[i] /= qn;
-    }
-  }
-  quatToR(q, R);
-  double gp = 0.0;
-  double gq = 0.0;
-  for (int i = 0; i < n; i++) {
-    for (int k = 0; k < 3; k++) {
-      const double dp = fixed.p[i][k] - cf[k];
-      const double dq = mobile.p[i][k] - cm[k];
-      gp += dp * dp;
-      gq += dq * dq;
-    }
-  }
-  const double lam = K[best][best];
-  const double acc = gp + gq - 2.0 * lam;
-  rmsd = std::sqrt(std::max(0.0, acc) / static_cast<double>(n));
-  if (scaleFree != nullptr) {
-    double frac = 1.0;
-    if (gp > 1e-18 && gq > 1e-18) {
-      frac = std::sqrt(std::max(0.0, 1.0 - (lam * lam) / (gp * gq)));
-    }
-    *scaleFree = frac;
   }
 }
 
-void kabsch4(const double fixed[][3], const double mobile[][3], double R[3][3], double &rmsd) {
-  // Only the four points are read. Zeroing the other thirteen used to sit on
-  // every correspondence.
-  Shell17 a;
-  Shell17 b;
-  for (int i = 0; i < 4; i++) {
-    for (int k = 0; k < 3; k++) {
-      a.p[i][k] = fixed[i][k];
-      b.p[i][k] = mobile[i][k];
-    }
-  }
-  kabsch17(a, b, 4, R, rmsd, nullptr);
+double fitTetrahedron(const double fixed[][3], const double mobile[][3], double (&r)[3][3]) {
+  const seams::fit::ShellMoments m(fixed, mobile, 4);
+  const double lambda = seams::fit::firstRotation(m.h, r);
+  const double error = m.fixedPower + m.mobilePower - 2.0 * lambda;
+  return rgsafemath::sqrt_inline(std::max(0.0, error) / 4.0);
 }
 
 double tetraChirality(const double v[4][3]) {
   const double a[3] = {v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]};
   const double b[3] = {v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]};
   const double c[3] = {v[3][0] - v[0][0], v[3][1] - v[0][1], v[3][2] - v[0][2]};
-  const double cx = b[1] * c[2] - b[2] * c[1];
-  const double cy = b[2] * c[0] - b[0] * c[2];
-  const double cz = b[0] * c[1] - b[1] * c[0];
-  return a[0] * cx + a[1] * cy + a[2] * cz;
+  return rgsafemath::geometry::triple3(a, b, c);
 }
 
 double tetraQ(const Bond *mine) {
   double u[4][3];
   for (int k = 0; k < 4; k++) {
-    const double nrm = std::sqrt(mine[k].dx * mine[k].dx + mine[k].dy * mine[k].dy + mine[k].dz * mine[k].dz);
+    const double nrm = seams::vec3::norm({mine[k].dx, mine[k].dy, mine[k].dz});
     if (!(nrm > 1e-8)) {
       return -1.0;
     }
@@ -482,7 +375,7 @@ double tetraQ(const Bond *mine) {
   double acc = 0.0;
   for (int a = 0; a < 4; a++) {
     for (int b = a + 1; b < 4; b++) {
-      const double c = u[a][0] * u[b][0] + u[a][1] * u[b][1] + u[a][2] * u[b][2];
+      const double c = seams::vec3::dot(u[a], u[b]);
       const double d = c + (1.0 / 3.0);
       acc += d * d;
     }
@@ -490,97 +383,48 @@ double tetraQ(const Bond *mine) {
   return 1.0 - 0.375 * acc;
 }
 
-// True when one of the three grouped seconds on bond `a` is eclipsed.
-// The cosine is compared as a square, so the bond and the reference are not normalized.
-// Ideal eclipsed is 1 and ideal staggered is 0.5. Thermal staggered bonds stay at or below 0.90.
-bool armEclipsed(const double envF[4][3], const double envS[12][3], int a) {
-  const double ux = envF[a][0];
-  const double uy = envF[a][1];
-  const double uz = envF[a][2];
-  const double ul2 = ux * ux + uy * uy + uz * uz;
+// A projected bond is eclipsed when its azimuthal cosine with any of
+// the other three arms exceeds the limit. Project each vector once.
+// A grouped arm already has its three neighbours. Recovery and the
+// staggered test select bonds from all twelve second neighbours.
+template <bool Grouped>
+bool aboveCosine(const double first[4][3], const double second[12][3], int a, double limit) {
+  const double *u = first[a];
+  const double ul2 = seams::vec3::squared(u);
   if (!(ul2 > 1e-16)) {
     return false;
   }
-  constexpr double kEcl2 = 0.90 * 0.90;
-  for (int b = 0; b < 4; b++) {
-    if (b == a) {
-      continue;
-    }
-    const double rd = (envF[b][0] * ux + envF[b][1] * uy + envF[b][2] * uz) / ul2;
-    const double rx = envF[b][0] - rd * ux;
-    const double ry = envF[b][1] - rd * uy;
-    const double rz = envF[b][2] - rd * uz;
-    const double rl2 = rx * rx + ry * ry + rz * rz;
-    if (rl2 < 1e-12) {
-      continue;
-    }
-    for (int e = 0; e < 3; e++) {
-      const int s = 3 * a + e;
-      const double vx0 = envS[s][0] - ux;
-      const double vy0 = envS[s][1] - uy;
-      const double vz0 = envS[s][2] - uz;
-      const double vd = (vx0 * ux + vy0 * uy + vz0 * uz) / ul2;
-      const double vx = vx0 - vd * ux;
-      const double vy = vy0 - vd * uy;
-      const double vz = vz0 - vd * uz;
-      const double vl2 = vx * vx + vy * vy + vz * vz;
-      if (vl2 < 1e-12) {
+  const auto project = [&](const double *v, double *out) {
+    const double t = -seams::vec3::dot(v, u) / ul2;
+    rgsafemath::geometry::move_along3(v, t, u, out);
+    return seams::vec3::squared(out);
+  };
+  double ref[3][3], norm2[3];
+  for (int b = 0; b < 3; ++b) {
+    norm2[b] = project(first[b + (b >= a)], ref[b]);
+  }
+  for (int e = 0; e < (Grouped ? 3 : 12); ++e) {
+    const double *p = second[Grouped ? 3 * a + e : e];
+    const double v[3] = {p[0] - u[0], p[1] - u[1], p[2] - u[2]};
+    if constexpr (!Grouped) {
+      const double bond = seams::vec3::squared(v);
+      if (bond < 2.35 * 2.35 || bond > kBond * kBond) {
         continue;
       }
-      const double dot = rx * vx + ry * vy + rz * vz;
-      if (dot > 0.0 && dot * dot > kEcl2 * rl2 * vl2) {
+    }
+    double w[3];
+    const double square = project(v, w);
+    if (square < 1e-12) {
+      continue;
+    }
+    for (int b = 0; b < 3; ++b) {
+      const double dot = seams::vec3::dot(ref[b], w);
+      if (norm2[b] >= 1e-12 && dot > 0.0 && dot * dot > (limit * limit) * norm2[b] * square) {
         return true;
       }
     }
   }
   return false;
-}
-
-// Largest azimuthal cosine of the three second neighbours on bond `a`.
-// The seconds are grouped, three per first-shell bond. Ideal eclipsed is 1
-// and ideal staggered is 0.5. Thermal staggered bonds stay at or below 0.90.
-double armMaxCosine(const double envF[4][3], const double envS[12][3], int a) {
-  double u[3] = {envF[a][0], envF[a][1], envF[a][2]};
-  const double un = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
-  if (!(un > 1e-8)) {
-    return -1.0;
-  }
-  u[0] /= un;
-  u[1] /= un;
-  u[2] /= un;
-  double mx = -1.0;
-  for (int b = 0; b < 4; b++) {
-    if (b == a) {
-      continue;
-    }
-    double ref[3] = {envF[b][0], envF[b][1], envF[b][2]};
-    const double rd = ref[0] * u[0] + ref[1] * u[1] + ref[2] * u[2];
-    ref[0] -= rd * u[0];
-    ref[1] -= rd * u[1];
-    ref[2] -= rd * u[2];
-    const double rn2 = ref[0] * ref[0] + ref[1] * ref[1] + ref[2] * ref[2];
-    if (rn2 < 1e-12) {
-      continue;
-    }
-    const double invR = 1.0 / std::sqrt(rn2);
-    for (int e = 0; e < 3; e++) {
-      const int s = 3 * a + e;
-      double v[3] = {envS[s][0] - envF[a][0], envS[s][1] - envF[a][1], envS[s][2] - envF[a][2]};
-      const double vd = v[0] * u[0] + v[1] * u[1] + v[2] * u[2];
-      v[0] -= vd * u[0];
-      v[1] -= vd * u[1];
-      v[2] -= vd * u[2];
-      const double vn2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-      if (vn2 < 1e-12) {
-        continue;
-      }
-      const double c = (ref[0] * v[0] + ref[1] * v[1] + ref[2] * v[2]) * invR / std::sqrt(vn2);
-      if (c > mx) {
-        mx = c;
-      }
-    }
-  }
-  return mx;
 }
 
 // The hexagonal template has one eclipsed arm. The index is fixed for the
@@ -592,18 +436,18 @@ int templateEclipsedArm(const CanonShell &canon) {
     double envS[12][3];
     for (int a = 0; a < 4; a++) {
       for (int c = 0; c < 3; c++) {
-        envF[a][c] = canon.first[0][a][c];
+        envF[a][c] = canon.sites[0].first()[a][c];
       }
       for (int e = 0; e < 3; e++) {
         const int s = canon.arm[0][a][e];
         for (int c = 0; c < 3; c++) {
-          envS[3 * a + e][c] = canon.second[0][s][c];
+          envS[3 * a + e][c] = canon.sites[0].second()[s][c];
         }
       }
     }
     int arm = 0;
     for (int a = 0; a < 4; a++) {
-      if (armMaxCosine(envF, envS, a) > 0.90) {
+      if (aboveCosine<true>(envF, envS, a, 0.90)) {
         arm = a;
       }
     }
@@ -612,110 +456,14 @@ int templateEclipsedArm(const CanonShell &canon) {
   return cached;
 }
 
-// True when at least one bond has a staggered second neighbour (cosine at
-// most 0.75). Out of line and cold so the ideal-ice fit keeps its layout.
-bool __attribute__((noinline, cold)) hasStaggeredBond(const double envF[4][3], const double envS[12][3],
-                                                      int nS) {
-  for (int a = 0; a < 4; a++) {
-    double u[3] = {envF[a][0], envF[a][1], envF[a][2]};
-    const double un = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
-    if (!(un > 1e-8)) {
-      return false;
-    }
-    u[0] /= un;
-    u[1] /= un;
-    u[2] /= un;
-    double mx = -1.0;
-    for (int b = 0; b < 4 && mx < 0.75; b++) {
-      if (b == a) {
-        continue;
-      }
-      double ref[3] = {envF[b][0], envF[b][1], envF[b][2]};
-      const double rd = ref[0] * u[0] + ref[1] * u[1] + ref[2] * u[2];
-      ref[0] -= rd * u[0];
-      ref[1] -= rd * u[1];
-      ref[2] -= rd * u[2];
-      const double rn2 = ref[0] * ref[0] + ref[1] * ref[1] + ref[2] * ref[2];
-      if (rn2 < 1e-12) {
-        continue;
-      }
-      const double invR = 1.0 / std::sqrt(rn2);
-      for (int e = 0; e < nS; e++) {
-        double v[3] = {envS[e][0] - envF[a][0], envS[e][1] - envF[a][1], envS[e][2] - envF[a][2]};
-        const double bond = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-        if (bond < 2.35 * 2.35 || bond > kBond * kBond) {
-          continue;
-        }
-        const double vd = v[0] * u[0] + v[1] * u[1] + v[2] * u[2];
-        v[0] -= vd * u[0];
-        v[1] -= vd * u[1];
-        v[2] -= vd * u[2];
-        const double vn2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-        if (vn2 < 1e-12) {
-          continue;
-        }
-        const double c = (ref[0] * v[0] + ref[1] * v[1] + ref[2] * v[2]) * invR / std::sqrt(vn2);
-        if (c > mx) {
-          mx = c;
-        }
-      }
-    }
-    if (mx <= 0.75) {
+bool hasStaggeredBond(const double first[4][3], const double second[12][3]) {
+  for (int a = 0; a < 4; ++a) {
+    if (!aboveCosine<false>(first, second, a, 0.75)) {
       return true;
     }
   }
   return false;
 }
-
-#if defined(SEAMS_SHELL_AVX2_VARIANT)
-// Squared distances from point a to the twelve shell points.
-inline void pairRow(const double *px, const double *py, const double *pz, int a, double *row) {
-  const __m256d xa = _mm256_set1_pd(px[a]);
-  const __m256d ya = _mm256_set1_pd(py[a]);
-  const __m256d za = _mm256_set1_pd(pz[a]);
-  for (int b = 0; b < 12; b += 4) {
-    const __m256d dx = _mm256_sub_pd(xa, _mm256_load_pd(px + b));
-    const __m256d dy = _mm256_sub_pd(ya, _mm256_load_pd(py + b));
-    const __m256d dz = _mm256_sub_pd(za, _mm256_load_pd(pz + b));
-    const __m256d d2 = _mm256_add_pd(_mm256_mul_pd(dx, dx),
-                                    _mm256_add_pd(_mm256_mul_pd(dy, dy), _mm256_mul_pd(dz, dz)));
-    _mm256_storeu_pd(row + b, d2);
-  }
-}
-
-// Bit b is set when both row[b] and r2[b] are below cut2.
-inline int withinMask(const double *row, const double *r2, double cut2) {
-  const __m256d cut = _mm256_set1_pd(cut2);
-  int mask = 0;
-  for (int b = 0; b < 12; b += 4) {
-    const __m256d pk = _mm256_loadu_pd(row + b);
-    const __m256d rk = _mm256_load_pd(r2 + b);
-    const __m256d ok = _mm256_and_pd(_mm256_cmp_pd(pk, cut, _CMP_LT_OQ),
-                                    _mm256_cmp_pd(rk, cut, _CMP_LT_OQ));
-    mask |= _mm256_movemask_pd(ok) << b;
-  }
-  return mask;
-}
-#else
-inline void pairRow(const double *px, const double *py, const double *pz, int a, double *row) {
-  for (int b = 0; b < 12; b++) {
-    const double dx = px[a] - px[b];
-    const double dy = py[a] - py[b];
-    const double dz = pz[a] - pz[b];
-    row[b] = dx * dx + (dy * dy + dz * dz);
-  }
-}
-
-inline int withinMask(const double *row, const double *r2, double cut2) {
-  int mask = 0;
-  for (int b = 0; b < 12; b++) {
-    if (row[b] < cut2 && r2[b] < cut2) {
-      mask |= 1 << b;
-    }
-  }
-  return mask;
-}
-#endif
 
 } // namespace
 
@@ -735,85 +483,47 @@ inline int withinMask(const double *row, const double *r2, double cut2) {
 
 int diamondCna(const double *sx, const double *sy, const double *sz, int ambiguous, int *n421o,
                int *n422o, int *nGoodo) {
-  alignas(32) double r2[16];
-  double pair[12][12];
-  alignas(32) double px[16];
-  alignas(32) double py[16];
-  alignas(32) double pz[16];
-  for (int i = 0; i < 12; i++) {
-    px[i] = sx[i];
-    py[i] = sy[i];
-    pz[i] = sz[i];
-    r2[i] = sx[i] * sx[i] + sy[i] * sy[i] + sz[i] * sz[i];
+  constexpr int kShell = 12;
+  using Pack = lanes::Pack;
+  static_assert(kShell % Pack::width == 0);
+  double r2[kShell];
+  double pair[kShell][kShell];
+  // Each full pack supplies the radii and one block of every pair row.
+  for (int b = 0; b < kShell; b += Pack::width) {
+    const Pack x = Pack::load(sx + b);
+    const Pack y = Pack::load(sy + b);
+    const Pack z = Pack::load(sz + b);
+    lanes::length2(x, y, z).store(r2 + b);
+    for (int a = 0; a < kShell; ++a) {
+      lanes::length2(Pack(sx[a]) - x, Pack(sy[a]) - y, Pack(sz[a]) - z).store(pair[a] + b);
+    }
   }
-  for (int i = 12; i < 16; i++) {
-    px[i] = 1.0e6;
-    py[i] = 1.0e6;
-    pz[i] = 1.0e6;
-    r2[i] = 1.0e300;
-  }
-  for (int a = 0; a < 12; a++) {
-    pairRow(px, py, pz, a, pair[a]);
-  }
+  // One bit for each value below the limit.
+  const auto below = [](const double *value, double limit) {
+    unsigned set = 0;
+    for (int b = 0; b < kShell; b += Pack::width) {
+      set |= lanes::bits(Pack::load(value + b) < Pack(limit)) << b;
+    }
+    return set;
+  };
   // (1 + sqrt(2)) / 2, the adaptive common-neighbour cutoff. It lies between
   // the first and second shells of the FCC/HCP cluster.
-  constexpr double kAdapt2 = 1.2071067811865475 * 1.2071067811865475;
+  constexpr double kAdapt2 = seams::cna::kScale * seams::cna::kScale;
   int n421 = 0;
   int n422 = 0;
   int nGood = 0;
-  for (int j = 0; j < 12; j++) {
-    pairRow(px, py, pz, j, pair[j]);
+  for (int j = 0; j < kShell; j++) {
     const double cut2 = r2[j] * kAdapt2;
-    int mask = withinMask(pair[j], r2, cut2);
-    mask &= ~(1 << j);
-    const int nc = std::popcount(static_cast<unsigned>(mask));
-    int common[4];
-    if (nc == 4) {
-      int slot = 0;
-      for (int k = 0; k < 12; k++) {
-        if (mask & (1 << k)) {
-          common[slot++] = k;
-        }
-      }
-    }
-    bool good = false;
-    if (nc == 4) {
-      int nBonds = 0;
-      int deg[4] = {};
-      for (int a = 0; a < 4; a++) {
-        for (int b = a + 1; b < 4; b++) {
-          const int ia = common[a];
-          const int ib = common[b];
-          const double dx = sx[ia] - sx[ib];
-          const double dy = sy[ia] - sy[ib];
-          const double dz = sz[ia] - sz[ib];
-          if (dx * dx + dy * dy + dz * dz < cut2) {
-            nBonds++;
-            deg[a]++;
-            deg[b]++;
-          }
-        }
-      }
-      if (nBonds == 2) {
-        int chain = 1;
-        for (int a = 0; a < 4; a++) {
-          if (deg[a] >= 2) {
-            chain = 2;
-          }
-        }
-        good = true;
-        nGood++;
-        if (chain == 1) {
-          n421++;
-        } else {
-          n422++;
-        }
-      }
-    }
+    const unsigned common = below(pair[j], cut2) & below(r2, cut2) & ~(1U << j);
+    const int sig = seams::cna::closePacked(common, [&](int a) { return below(pair[a], cut2); });
+    const bool good = sig != 0;
+    nGood += static_cast<int>(good);
+    n421 += static_cast<int>(sig == 421);
+    n422 += static_cast<int>(sig == 422);
     // Eight good signatures can still be a partial label. `ambiguous` is the
     // higher count that only earns a fit. Stop once neither is reachable.
     const int keep = ambiguous < 8 ? ambiguous : 8;
-    if (!good && nGood + (11 - j) < keep) {
+    if (!good && nGood + (kShell - 1 - j) < keep) {
       return -1;
     }
   }
@@ -826,7 +536,7 @@ int diamondCna(const double *sx, const double *sy, const double *sz, int ambiguo
   if (nGoodo) {
     *nGoodo = nGood;
   }
-  if (n421 == 12) {
+  if (n421 == kShell) {
     return 1;
   }
   if (n421 == 6 && n422 == 6) {
@@ -852,7 +562,7 @@ namespace {
 // The fit uses the azimuthal cosine instead (ideal staggered 1/2, ideal
 // eclipsed 1). Staggered raw cosine is 1/3 and eclipsed raw cosine is 7/9,
 // so the projection is unnecessary.
-__attribute__((always_inline)) inline int idealKind(const double first[4][3], const double *sx,
+SEAMS_ALWAYS_INLINE int idealKind(const double first[4][3], const double *sx,
                                                             const double *sy, const double *sz) {
   // Squares of those raw cosines: eclipsed when the best square is at least
   // 0.36 (|cos| >= 0.6), staggered when it is at most 0.25 (|cos| <= 0.5).
@@ -861,7 +571,7 @@ __attribute__((always_inline)) inline int idealKind(const double first[4][3], co
   constexpr double kStg2 = 0.25;
   double b2[4];
   for (int k = 0; k < 4; k++) {
-    b2[k] = first[k][0] * first[k][0] + first[k][1] * first[k][1] + first[k][2] * first[k][2];
+    b2[k] = seams::vec3::squared(first[k][0], first[k][1], first[k][2]);
   }
   int nEclipsed = 0;
   int nStaggered = 0;
@@ -869,15 +579,13 @@ __attribute__((always_inline)) inline int idealKind(const double first[4][3], co
     double best = 0.0;
     for (int e = 0; e < 3; e++) {
       const int s = 3 * a + e;
-      const double vx = sx[s] - first[a][0];
-      const double vy = sy[s] - first[a][1];
-      const double vz = sz[s] - first[a][2];
-      const double vn2 = vx * vx + vy * vy + vz * vz;
+      const double v[3] = {sx[s] - first[a][0], sy[s] - first[a][1], sz[s] - first[a][2]};
+      const double vn2 = rgsafemath::geometry::dot3(v, v);
       for (int b = 0; b < 4; b++) {
         if (b == a) {
           continue;
         }
-        const double dot = vx * first[b][0] + vy * first[b][1] + vz * first[b][2];
+        const double dot = rgsafemath::geometry::dot3(v, first[b]);
         if (dot <= 0.0) {
           continue;
         }
@@ -904,67 +612,53 @@ __attribute__((always_inline)) inline int idealKind(const double first[4][3], co
   return -1;
 }
 
-int shellFit(const double center[3], const double nb[][3], int nNb, const CanonShell &canon, double gate,
-             bool recover = false, bool grouped = false, bool shallow = false) {
-  const int m = std::min(nNb, 16);
+// The four shortest recovered bonds make the first shell. Keep all
+// other neighbours in encounter order for the correspondence search.
+void orderRecovered(const double nb[16][3], double first[4][3], double second[12][3]) {
   int order[16];
   double dd[16];
-  for (int i = 0; i < m; i++) {
+  for (int i = 0; i < 16; ++i) {
     order[i] = i;
-    dd[i] = dist2(center, nb[i]);
+    dd[i] = seams::vec3::squared(nb[i]);
   }
-  // Grouped input is already the four bonds, then three seconds of each.
-  if (!grouped) {
-    for (int a = 0; a < 4 && a < m; a++) {
-      int best = a;
-      for (int b = a + 1; b < m; b++) {
-        if (dd[b] < dd[best]) {
-          best = b;
-        }
+  unsigned remaining = 0xffffu;
+  for (int a = 0; a < 4; ++a) {
+    int best = a;
+    for (int b = a + 1; b < 16; ++b) {
+      if (dd[b] < dd[best]) {
+        best = b;
       }
-      std::swap(dd[a], dd[best]);
-      std::swap(order[a], order[best]);
+    }
+    std::swap(dd[a], dd[best]);
+    std::swap(order[a], order[best]);
+    std::copy_n(nb[order[a]], 3, first[a]);
+    remaining &= ~(1u << order[a]);
+  }
+  int slot = 0;
+  for (int i = 0; i < 16; ++i) {
+    if (remaining & (1u << i)) {
+      std::copy_n(nb[i], 3, second[slot++]);
     }
   }
-  int nFirst = 0;
-  int first[4];
-  for (int a = 0; a < 4 && a < m; a++) {
-    if (dd[a] >= 2.15 * 2.15 && dd[a] <= 3.85 * 3.85) {
-      first[nFirst++] = order[a];
-    }
-  }
-  if (nFirst < 4) {
-    return -1;
-  }
-  double envF[4][3];
-  bool used[16] = {};
-  for (int k = 0; k < 4; k++) {
-    used[first[k]] = true;
-    for (int c = 0; c < 3; c++) {
-      envF[k][c] = nb[first[k]][c] - center[c];
-    }
-  }
-  double envS[12][3];
-  int nS = 0;
-  for (int i = 0; i < m && nS < 12; i++) {
-    if (used[i]) {
-      continue;
-    }
-    for (int c = 0; c < 3; c++) {
-      envS[nS][c] = nb[i][c] - center[c];
-    }
-    nS++;
-  }
-  if (nS < 12) {
-    return -1;
-  }
+}
+
+// Coordinates are displacements from the central atom in both passes.
+// Adding the origin and then subtracting it would round each bond twice.
+int shellFit(const double envF[4][3], const double envS[12][3], const CanonShell &canon,
+             double gate, bool recover, bool shallow = false) {
+  const bool grouped = !recover;
   // Ideal ice has four equal bonds and skips this. A tetrahedron whose four
   // bonds are all eclipsed is the liquid pattern and does not enter the
   // permutation search.
   double lenMin = 1e300;
   double lenMax = 0.0;
+  double shellPower = 0.0;
   for (int k = 0; k < 4; k++) {
-    const double len2 = envF[k][0] * envF[k][0] + envF[k][1] * envF[k][1] + envF[k][2] * envF[k][2];
+    const double len2 = seams::vec3::squared(envF[k][0], envF[k][1], envF[k][2]);
+    shellPower += len2;
+    if (!(len2 >= 2.15 * 2.15 && len2 <= 3.85 * 3.85)) {
+      return -1;
+    }
     if (len2 < lenMin) {
       lenMin = len2;
     }
@@ -974,8 +668,7 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
   }
   // 1.02 squared. Ideal ice is under it and does not call the eclipsed scan.
   // An all-eclipsed shell next to a crystal is ice Ih, so that pass does not return here.
-  const bool eclipsed = lenMax >= lenMin * 1.0404 && !hasStaggeredBond(envF, envS, nS);
-  if (eclipsed && !recover) {
+  if (!recover && lenMax >= lenMin * 1.0404 && !hasStaggeredBond(envF, envS)) {
     return -1;
   }
   // Bond-angle fingerprint. A shell whose four arms are all eclipsed is the
@@ -986,59 +679,13 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
   int onlyKind = -1;
   int anchorEnv = -1;
   int anchorTem = -1;
-  if (grouped || recover) {
+  {
     int nEcl = 0;
     int eArm = -1;
     for (int a = 0; a < 4; a++) {
-      double mx = -1.0;
-      if (grouped && armEclipsed(envF, envS, a)) {
-        mx = 1.0;
-      }
-      if (!grouped) {
-        double u[3] = {envF[a][0], envF[a][1], envF[a][2]};
-        const double un = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
-        if (!(un > 1e-8)) {
-          continue;
-        }
-        u[0] /= un;
-        u[1] /= un;
-        u[2] /= un;
-        for (int b = 0; b < 4 && mx < 0.90; b++) {
-          if (b == a) {
-            continue;
-          }
-          double ref[3] = {envF[b][0], envF[b][1], envF[b][2]};
-          const double rd = ref[0] * u[0] + ref[1] * u[1] + ref[2] * u[2];
-          ref[0] -= rd * u[0];
-          ref[1] -= rd * u[1];
-          ref[2] -= rd * u[2];
-          const double rn2 = ref[0] * ref[0] + ref[1] * ref[1] + ref[2] * ref[2];
-          if (rn2 < 1e-12) {
-            continue;
-          }
-          const double invR = 1.0 / std::sqrt(rn2);
-          for (int e = 0; e < nS; e++) {
-            double v[3] = {envS[e][0] - envF[a][0], envS[e][1] - envF[a][1], envS[e][2] - envF[a][2]};
-            const double bond = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-            if (bond < 2.35 * 2.35 || bond > kBond * kBond) {
-              continue;
-            }
-            const double vd = v[0] * u[0] + v[1] * u[1] + v[2] * u[2];
-            v[0] -= vd * u[0];
-            v[1] -= vd * u[1];
-            v[2] -= vd * u[2];
-            const double vn2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-            if (vn2 < 1e-12) {
-              continue;
-            }
-            const double c = (ref[0] * v[0] + ref[1] * v[1] + ref[2] * v[2]) * invR / std::sqrt(vn2);
-            if (c > mx) {
-              mx = c;
-            }
-          }
-        }
-      }
-      if (mx > 0.90) {
+      const bool eclipsed = grouped ? aboveCosine<true>(envF, envS, a, 0.90)
+                                    : aboveCosine<false>(envF, envS, a, 0.90);
+      if (eclipsed) {
         nEcl++;
         eArm = a;
       }
@@ -1048,13 +695,9 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
     }
     if (nEcl == 0) {
       onlyKind = 1;
-    } else if (nEcl == 1 || (nEcl == 4 && recover)) {
+    } else if (nEcl == 4) {
       onlyKind = 0;
-      if (nEcl == 4) {
-        eArm = -1;
-      }
-    }
-    if (nEcl == 1) {
+    } else if (nEcl == 1) {
       onlyKind = 0;
       anchorEnv = eArm;
       anchorTem = templateEclipsedArm(canon);
@@ -1086,22 +729,25 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
       break;
     }
     const int kind = kinds[ko];
-    const double templChi = tetraChirality(canon.first[kind]);
+    const auto &ideal = canon.sites[kind];
+    const auto *fixed = ideal.first();
+    const double templChi = tetraChirality(fixed);
+    double square = 0.0;
+    for (int i = 0; i < 4; ++i) {
+      square += seams::vec3::squared(fixed[i]);
+    }
+    const double shellScale = square > 1e-18 ? rgsafemath::sqrt_inline(shellPower / square) : 1.0;
     int pidx[4] = {0, 1, 2, 3};
     int tried = 0;
     do {
-      double fixed[4][3];
-      double mobile[4][3];
-      for (int k = 0; k < 4; k++) {
-        for (int c = 0; c < 3; c++) {
-          fixed[k][c] = canon.first[kind][k][c];
-          mobile[k][c] = envF[pidx[k]][c];
-        }
-      }
-      if (templChi * tetraChirality(mobile) < 0.0) {
+      if (anchorEnv >= 0 && pidx[anchorTem] != anchorEnv) {
         continue;
       }
-      if (anchorEnv >= 0 && pidx[anchorTem] != anchorEnv) {
+      Shell17 mobile;
+      for (int k = 0; k < 4; ++k) {
+        std::copy_n(envF[pidx[k]], 3, mobile.first()[k]);
+      }
+      if (templChi * tetraChirality(mobile.first()) < 0.0) {
         continue;
       }
       tried++;
@@ -1121,35 +767,13 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
         break;
       }
       double R[3][3];
-      double rms = 0.0;
-      kabsch4(fixed, mobile, R, rms);
+      const double rms = fitTetrahedron(fixed, mobile.first(), R);
       if (rms > 0.8) {
         continue;
       }
-      double gT = 0.0;
-      double gE = 0.0;
-      for (int k = 0; k < 4; k++) {
-        for (int c = 0; c < 3; c++) {
-          gT += fixed[k][c] * fixed[k][c];
-          gE += mobile[k][c] * mobile[k][c];
-        }
-      }
-      const double shellScale = gT > 1e-18 ? std::sqrt(gE / gT) : 1.0;
-      Shell17 fixed17;
-      Shell17 mobile17;
-      for (int c = 0; c < 3; c++) {
-        fixed17.p[0][c] = 0.0;
-        mobile17.p[0][c] = 0.0;
-      }
-      for (int k = 0; k < 4; k++) {
-        for (int c = 0; c < 3; c++) {
-          fixed17.p[k + 1][c] = canon.first[kind][k][c];
-          mobile17.p[k + 1][c] = envF[pidx[k]][c];
-        }
-      }
-      bool taken[16] = {};
+      std::fill_n(mobile.p[0], 3, 0.0);
+      bool taken[12] = {};
       bool paired = true;
-      int slot = 5;
       double shiftSum = 0.0;
       for (int a = 0; a < 4 && paired; a++) {
         const int envArm = pidx[a];
@@ -1162,14 +786,14 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
           nC = 3;
         } else {
           double candD[3];
-          for (int e = 0; e < nS; e++) {
+          for (int e = 0; e < 12; e++) {
             if (taken[e]) {
               continue;
             }
             const double dx = envS[e][0] - envF[envArm][0];
             const double dy = envS[e][1] - envF[envArm][1];
             const double dz = envS[e][2] - envF[envArm][2];
-            const double d2 = dx * dx + dy * dy + dz * dz;
+            const double d2 = seams::vec3::squared(dx, dy, dz);
             if (nC < 3) {
               cand[nC] = e;
               candD[nC] = d2;
@@ -1196,28 +820,27 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
         // both axes, and the sort reads signs, so the square roots drop out.
         const double *axis = envF[envArm];
         const double *refv = envF[pidx[(a + 1) % 4]];
-        const double al2 = axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2];
-        const double proj = al2 > 1e-18 ? (refv[0] * axis[0] + refv[1] * axis[1] + refv[2] * axis[2]) / al2 : 0.0;
-        const double rx = refv[0] - proj * axis[0];
-        const double ry = refv[1] - proj * axis[1];
-        const double rz = refv[2] - proj * axis[2];
-        const double wx = axis[1] * rz - axis[2] * ry;
-        const double wy = axis[2] * rx - axis[0] * rz;
-        const double wz = axis[0] * ry - axis[1] * rx;
+        const double al2 = seams::vec3::squared(axis);
+        const double proj = al2 > 1e-18 ? seams::vec3::dot(refv, axis) / al2 : 0.0;
+        double r[3];
+        double w[3];
+        rgsafemath::geometry::move_along3(refv, -proj, axis, r);
+        rgsafemath::geometry::cross3(axis, r, w);
         double ax[3];
         double ay[3];
         for (int i = 0; i < 3; i++) {
-          const double ox = envS[cand[i]][0] - axis[0];
-          const double oy = envS[cand[i]][1] - axis[1];
-          const double oz = envS[cand[i]][2] - axis[2];
-          ax[i] = ox * rx + oy * ry + oz * rz;
-          ay[i] = ox * wx + oy * wy + oz * wz;
+          const double *site = envS[cand[i]];
+          const double o[3] = {site[0] - axis[0], site[1] - axis[1], site[2] - axis[2]};
+          ax[i] = rgsafemath::geometry::dot3(o, r);
+          ay[i] = rgsafemath::geometry::dot3(o, w);
         }
         for (int i = 0; i < 3; i++) {
           for (int j = i + 1; j < 3; j++) {
             const bool negi = ay[i] < 0.0 || (ay[i] == 0.0 && ax[i] < 0.0);
             const bool negj = ay[j] < 0.0 || (ay[j] == 0.0 && ax[j] < 0.0);
-            const bool less = negi != negj ? negi : (ax[i] * ay[j] - ay[i] * ax[j]) > 0.0;
+            const bool less = negi != negj
+                                  ? negi
+                                  : rgsafemath::geometry::cross2(ax[i], ay[i], ax[j], ay[j]) > 0.0;
             if (!less) {
               std::swap(ax[i], ax[j]);
               std::swap(ay[i], ay[j]);
@@ -1225,21 +848,19 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
             }
           }
         }
-        int seq[2][3];
-        for (int i = 0; i < 3; i++) {
-          seq[0][i] = cand[i];
-          seq[1][i] = cand[2 - i];
-        }
-        // The three template arms rotate once. The six pairings only permute them.
-        double pred[3][3];
-        for (int i = 0; i < 3; i++) {
+        // Six pairings use the same nine distances. Keep azimuthal
+        // order so that ties select the same pair of arms.
+        double cost[3][3];
+        for (int i = 0; i < 3; ++i) {
           const int s = canon.arm[kind][a][i];
-          const double q0 = canon.second[kind][s][0];
-          const double q1 = canon.second[kind][s][1];
-          const double q2 = canon.second[kind][s][2];
-          pred[i][0] = shellScale * (R[0][0] * q0 + R[1][0] * q1 + R[2][0] * q2);
-          pred[i][1] = shellScale * (R[0][1] * q0 + R[1][1] * q1 + R[2][1] * q2);
-          pred[i][2] = shellScale * (R[0][2] * q0 + R[1][2] * q1 + R[2][2] * q2);
+          double pred[3];
+          rgsafemath::geometry::apply_transposed3(R, ideal.second()[s], pred);
+          for (double &at : pred) {
+            at *= shellScale;
+          }
+          for (int j = 0; j < 3; ++j) {
+            cost[i][j] = seams::fit::dist2(pred, envS[cand[j]]);
+          }
         }
         int bestDir = 0;
         int bestShift = 0;
@@ -1248,11 +869,7 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
           for (int shift = 0; shift < 3; shift++) {
             double err = 0.0;
             for (int i = 0; i < 3; i++) {
-              const int e = seq[dir][i];
-              const double dx = pred[(i + shift) % 3][0] - envS[e][0];
-              const double dy = pred[(i + shift) % 3][1] - envS[e][1];
-              const double dz = pred[(i + shift) % 3][2] - envS[e][2];
-              err += dx * dx + dy * dy + dz * dz;
+              err += cost[(i + shift) % 3][dir == 0 ? i : 2 - i];
             }
             if (err < bestShiftErr) {
               bestShiftErr = err;
@@ -1263,13 +880,9 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
         }
         for (int i = 0; i < 3; i++) {
           const int s = canon.arm[kind][a][(i + bestShift) % 3];
-          const int e = seq[bestDir][i];
+          const int e = cand[bestDir == 0 ? i : 2 - i];
           taken[e] = true;
-          for (int c = 0; c < 3; c++) {
-            fixed17.p[slot][c] = canon.second[kind][s][c];
-            mobile17.p[slot][c] = envS[e][c];
-          }
-          slot++;
+          std::copy_n(envS[e], 3, mobile.second()[s]);
         }
         shiftSum += bestShiftErr;
         // A crystal's first arm already sits on the template. Liquid does not,
@@ -1278,10 +891,10 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
           paired = false;
         }
       }
-      if (paired && slot == 17 && shiftSum < closest) {
+      if (paired && shiftSum < closest) {
         closest = shiftSum;
       }
-      if (!paired || slot != 17 || shiftSum > 20.0) {
+      if (!paired || shiftSum > 20.0) {
         continue;
       }
       // A first shell that already sits on the template does not need the
@@ -1291,11 +904,7 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
         bestK = kind;
         break;
       }
-      double R17[3][3];
-      double rms17 = 0.0;
-      double frac = 1.0;
-      kabsch17(fixed17, mobile17, 17, R17, rms17, &frac);
-      (void)rms17;
+      const double frac = seams::fit::scaleFreeError(ideal.p, mobile.p, 17);
       if (frac < best) {
         best = frac;
         bestK = kind;
@@ -1318,61 +927,59 @@ int shellFit(const double center[3], const double nb[][3], int nNb, const CanonS
 // A neighbour that already has four bonds is not padded: that gap is the
 // liquid pattern, not a missing surface atom.
 bool padOpenFace(const Bond &bond, double *fx, double *fy, double *fz, int &nf, int have) {
-  const double len = std::sqrt(bond.dx * bond.dx + bond.dy * bond.dy + bond.dz * bond.dz);
+  const double len = seams::vec3::norm({bond.dx, bond.dy, bond.dz});
   if (!(len > 1e-8) || have >= 3) {
     return have >= 3;
   }
-  const double ux = bond.dx / len;
-  const double uy = bond.dy / len;
-  const double uz = bond.dz / len;
-  double ax = 0.0;
-  double ay = 0.0;
-  double az = 1.0;
-  if (std::fabs(uz) > 0.9) {
-    ax = 1.0;
-    az = 0.0;
-  }
-  double n1x = uy * az - uz * ay;
-  double n1y = uz * ax - ux * az;
-  double n1z = ux * ay - uy * ax;
-  const double n1 = std::sqrt(n1x * n1x + n1y * n1y + n1z * n1z);
-  if (!(n1 > 1e-8)) {
+  using rgsafemath::geometry::cross3;
+  using rgsafemath::geometry::dot3;
+  const double u[3] = {bond.dx / len, bond.dy / len, bond.dz / len};
+  const bool steep = std::fabs(u[2]) > 0.9;
+  const double axis[3] = {steep ? 1.0 : 0.0, 0.0, steep ? 0.0 : 1.0};
+  // Two unit vectors across the bond.
+  double n1[3];
+  double n2[3];
+  cross3(u, axis, n1);
+  const double size = seams::vec3::norm(n1);
+  if (!(size > 1e-8)) {
     return false;
   }
-  n1x /= n1;
-  n1y /= n1;
-  n1z /= n1;
-  const double n2x = uy * n1z - uz * n1y;
-  const double n2y = uz * n1x - ux * n1z;
-  const double n2z = ux * n1y - uy * n1x;
-  double phase = 0.0;
+  for (double &part : n1) {
+    part /= size;
+  }
+  cross3(u, n1, n2);
+  // The unit direction of the first bond in the plane, in place of its angle.
+  double c0 = 1.0;
+  double s0 = 0.0;
   if (have > 0) {
     const int s = nf - have;
-    double vx = fx[s] - bond.dx;
-    double vy = fy[s] - bond.dy;
-    double vz = fz[s] - bond.dz;
-    const double along = vx * ux + vy * uy + vz * uz;
-    vx -= along * ux;
-    vy -= along * uy;
-    vz -= along * uz;
-    phase = std::atan2(vx * n2x + vy * n2y + vz * n2z, vx * n1x + vy * n1y + vz * n1z);
+    double v[3] = {fx[s] - bond.dx, fy[s] - bond.dy, fz[s] - bond.dz};
+    rgsafemath::geometry::reject3(v, u, v);
+    const double x = dot3(v, n1);
+    const double y = dot3(v, n2);
+    const double inPlane = rgsafemath::sqrt_inline(rgsafemath::geometry::squared2(x, y));
+    if (inPlane > 0.0) {
+      c0 = x / inPlane;
+      s0 = y / inPlane;
+    }
   }
+  constexpr double kHalfRoot3 = 0.5 * std::numbers::sqrt3;
+  constexpr double kThird[3][2] = {{1.0, 0.0}, {-0.5, kHalfRoot3}, {-0.5, -kHalfRoot3}};
   const double axial = len / 3.0;
-  const double radial = len * std::sqrt(8.0 / 9.0);
+  const double radial = len * rgsafemath::sqrt_inline(8.0 / 9.0);
   int added = 0;
   for (int m = 0; m < 3 && have + added < 3; m++) {
-    const double ang = phase + 2.0 * 3.141592653589793 * static_cast<double>(m) / 3.0;
-    const double c = std::cos(ang);
-    const double s = std::sin(ang);
-    const double x = bond.dx + axial * ux + radial * (c * n1x + s * n2x);
-    const double y = bond.dy + axial * uy + radial * (c * n1y + s * n2y);
-    const double z = bond.dz + axial * uz + radial * (c * n1z + s * n2z);
+    const double c = rgsafemath::geometry::cross2(c0, s0, kThird[m][1], kThird[m][0]);
+    const double s = rgsafemath::geometry::inner2(c0, s0, kThird[m][1], kThird[m][0]);
+    const double x = bond.dx + axial * u[0] + radial * (c * n1[0] + s * n2[0]);
+    const double y = bond.dy + axial * u[1] + radial * (c * n1[1] + s * n2[1]);
+    const double z = bond.dz + axial * u[2] + radial * (c * n1[2] + s * n2[2]);
     bool duplicate = false;
     for (int t = nf - have; t < nf; t++) {
       const double ex = x - fx[t];
       const double ey = y - fy[t];
       const double ez = z - fz[t];
-      if (ex * ex + ey * ey + ez * ez < 0.36) {
+      if (seams::vec3::squared(ex, ey, ez) < 0.36) {
         duplicate = true;
         break;
       }
@@ -1411,7 +1018,7 @@ bool gatherTwelve(int self, const Bond *mine, const Bond *bonds, const int *nbon
       const double y = mine[k].dy + arm[t].dy;
       const double z = mine[k].dz + arm[t].dz;
       if (!wide) {
-        const double origin = x * x + y * y + z * z;
+        const double origin = seams::vec3::squared(x, y, z);
         if (origin < 0.25) {
           continue;
         }
@@ -1420,7 +1027,7 @@ bool gatherTwelve(int self, const Bond *mine, const Bond *bonds, const int *nbon
           const double dx = x - mine[q].dx;
           const double dy = y - mine[q].dy;
           const double dz = z - mine[q].dz;
-          if (dx * dx + dy * dy + dz * dz < 0.25) {
+          if (seams::vec3::squared(dx, dy, dz) < 0.25) {
             isFirst = true;
           }
         }
@@ -1439,29 +1046,28 @@ bool gatherTwelve(int self, const Bond *mine, const Bond *bonds, const int *nbon
     }
     if (taken < 3) {
       if (!openFace || na >= 4 || !padOpenFace(mine[k], fx, fy, fz, nf, taken)) {
-      return false;
+        return false;
+      }
     }
-  }
   }
   return nf == 12;
 }
 
 } // namespace
 
-int bondsBeyond(int atom, const Packed *packed, const int *cellStart, int nx, int ny, int nz, int reach,
-               const int *bin, const double lat[3][3], const double *px, const double *py, const double *pz,
-               Bond *out);
+int bondsBeyond(int atom, const Cells &cells, const Reach &reach, const int *bin,
+                const double lat[3][3], const double *px, const double *py, const double *pz,
+                Bond *out);
 
-void recoverHex(int n, const Bond *bonds, const int *nbon, const Packed *packed, const int *cellStart,
-                int nx, int ny, int nz, int reach, const int *bin, const double lat[3][3], const double *px,
-                const double *py, const double *pz, int *kind, const CanonShell &canon, double gate, char *crystal,
-                char *tried);
+void recoverHex(int n, const Bond *bonds, const int *nbon, const Cells &cells, const Reach &reach,
+                const int *bin, const double lat[3][3], const double *px, const double *py,
+                const double *pz, int *kind, const CanonShell &canon, double gate, char *crystal);
 
 // Neighbour ids from one half of the cutoff CSR. Interior cells use fixed
 // offsets, so no per-cell span is stored. Border cells keep fourteen ranges
 // on the stack. Bond vectors and the twelve-neighbour signature are filled
 // from these ids and the SoA coordinates, not from a second list.
-__attribute__((always_inline)) inline void keepNear(int *js, double *rd, int &nb, int j, double d2) {
+SEAMS_ALWAYS_INLINE void keepNear(int *js, double *rd, int &nb, int j, double d2) {
   if (nb < 4) {
     js[nb] = j;
     rd[nb] = d2;
@@ -1481,7 +1087,7 @@ __attribute__((always_inline)) inline void keepNear(int *js, double *rd, int &nb
   }
 }
 
-__attribute__((always_inline)) inline void keepVec(int *js, double *rd, double *vx, double *vy, double *vz, int &nb,
+SEAMS_ALWAYS_INLINE void keepVec(int *js, double *rd, double *vx, double *vy, double *vz, int &nb,
                                                    int j, double d2, double dx, double dy, double dz) {
   if (nb < 4) {
     js[nb] = j;
@@ -1537,7 +1143,7 @@ void fillHalfFast(int ncell, int nx, int ny, int nz, double lx, double ly, doubl
             const double dx = cx[m] - xi;
             const double dy = cy[m] - yi;
             const double dz = cz[m] - zi;
-            const double d2 = dx * dx + dy * dy + dz * dz;
+            const double d2 = seams::vec3::squared(dx, dy, dz);
             if (d2 > cut2 || d2 < min2) {
               continue;
             }
@@ -1555,7 +1161,7 @@ void fillHalfFast(int ncell, int nx, int ny, int nz, double lx, double ly, doubl
               const double dx = cx[m] - xi;
               const double dy = cy[m] - yi;
               const double dz = cz[m] - zi;
-              const double d2 = dx * dx + dy * dy + dz * dz;
+              const double d2 = seams::vec3::squared(dx, dy, dz);
               if (d2 > cut2 || d2 < min2) {
                 continue;
               }
@@ -1656,7 +1262,7 @@ void fillHalfFast(int ncell, int nx, int ny, int nz, double lx, double ly, doubl
           const double dx = cx[m] + ox - xi;
           const double dy = cy[m] + oy - yi;
           const double dz = cz[m] + oz - zi;
-          const double d2 = dx * dx + dy * dy + dz * dz;
+          const double d2 = seams::vec3::squared(dx, dy, dz);
           if (d2 > cut2 || d2 < min2) {
             continue;
           }
@@ -1797,7 +1403,7 @@ void fillFastBonds(int ncell, int nx, int ny, int nz, double lx, double ly, doub
             const double dx = cx[m] + ox * lx - xi;
             const double dy = cy[m] + oy * ly - yi;
             const double dz = cz[m] + oz * lz - zi;
-            const double d2 = dx * dx + dy * dy + dz * dz;
+            const double d2 = seams::vec3::squared(dx, dy, dz);
             if (d2 > cut2 || d2 < min2) {
               continue;
             }
@@ -1885,35 +1491,40 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
       M[i][j] = lat[j][i];
     }
   }
-  invert3(M, invT);
-  auto length = [](const double v[3]) {
-    return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-  };
+  rgsafemath::geometry::invert3(M, invT);
+  auto length = [](const double v[3]) { return seams::vec3::norm(v); };
   const double la = length(lat[0]);
   const double lb = length(lat[1]);
   const double lc = length(lat[2]);
-  const double skew = std::abs(lat[1][0]) + std::abs(lat[2][0]) + std::abs(lat[2][1]);
+  const double skew = std::abs(lat[0][1]) + std::abs(lat[0][2]) + std::abs(lat[1][0]) +
+                      std::abs(lat[1][2]) + std::abs(lat[2][0]) + std::abs(lat[2][1]);
   const bool ortho = skew < 1e-8;
+  // The distances of opposite faces, which tilt makes shorter than the edges.
+  const double wa = ortho ? la : 1.0 / length(invT[0]);
+  const double wb = ortho ? lb : 1.0 / length(invT[1]);
+  const double wc = ortho ? lc : 1.0 / length(invT[2]);
+  if (!(wa > 0.0 && wb > 0.0 && wc > 0.0 && std::isfinite(wa + wb + wc))) {
+    std::fill(kind, kind + n, -1);
+    return;
+  }
   int nx = 0;
   int ny = 0;
   int nz = 0;
   bool fast = false;
   if (ortho && la >= 3.0 * kBond && lb >= 3.0 * kBond && lc >= 3.0 * kBond) {
-    // The 3.5 A bond list. Cells are at most one bond wide, so the 27-cell
-    // stencil holds every bonded neighbour. The second shell is read from
-    // those neighbours' own rows, not from a 5.6 A search.
-    // One cell is at most one 3.5 A bond wide, the same 27-cell cutoff
-    // stencil as the shared orthorhombic CSR. The four nearest inside that
-    // cutoff are the shell; a second search out to the bond length is not
-    // required.
-    nx = std::max(3, static_cast<int>(std::ceil(la / kBond)));
-    ny = std::max(3, static_cast<int>(std::ceil(lb / kBond)));
-    nz = std::max(3, static_cast<int>(std::ceil(lc / kBond)));
+    // The 3.5 A bond list. A cell is at least one bond wide, so the 27 cells
+    // around an atom hold every bonded neighbour. The four nearest are the
+    // shell. The second shell is read from those neighbours' own rows, not
+    // from a 5.6 A search.
+    nx = static_cast<int>(la / kBond);
+    ny = static_cast<int>(lb / kBond);
+    nz = static_cast<int>(lc / kBond);
     fast = true;
   } else {
-    nx = std::max(1, static_cast<int>(la / kGrid));
-    ny = std::max(1, static_cast<int>(lb / kGrid));
-    nz = std::max(1, static_cast<int>(lc / kGrid));
+    // Cells one bond wide between their faces, whatever the tilt.
+    nx = std::max(1, static_cast<int>(wa / kBond));
+    ny = std::max(1, static_cast<int>(wb / kBond));
+    nz = std::max(1, static_cast<int>(wc / kBond));
   }
   // A box of a few thousand angstroms makes nx*ny*nz overflow a signed
   // int. Coarser cells stay at least one bond wide, so the same 27-cell
@@ -1921,9 +1532,29 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
   seams::coarsenUntilFits(nx, ny, nz, fast ? 3 : 1);
   int ncell = 0;
   if (!seams::gridFits(nx, ny, nz, ncell)) {
+    std::fill(kind, kind + n, -1);
     return;
   }
-  const int reach = fast ? 1 : (skew > 1.0 ? 4 : 2);
+  // The most cells that a vector of this length crosses along each axis. The
+  // relative margin covers the rounding of the fractions.
+  constexpr double kMargin = 1.0 + 64.0 * std::numeric_limits<double>::epsilon();
+  const double perLength[3] = {nx / wa * kMargin, ny / wb * kMargin, nz / wc * kMargin};
+  if (!(kWide * std::max({perLength[0], perLength[1], perLength[2]}) <= kMostSteps)) {
+    std::fill(kind, kind + n, -1);
+    return;
+  }
+  const auto reachOf = [&](double most) {
+    const auto along = [&](int axis) {
+      return static_cast<int>(rgsafemath::ceil_inline(most * perLength[axis]));
+    };
+    return Reach{along(0), along(1), along(2)};
+  };
+  const Reach reach = reachOf(kWide);
+  // The direct bond and a path of two bonds span at most 3 * kBond.
+  // Every nonzero lattice translation crosses a pair of faces. When
+  // each face separation exceeds that span, an index identifies the
+  // same image on either path, including in a sheared cell.
+  const bool oneImage = std::min({wa, wb, wc}) > 3.0 * kBond * kMargin;
   Workspace &mem = workspace();
   mem.fit(static_cast<size_t>(n), static_cast<size_t>(ncell));
   std::memset(mem.cellStart, 0, (static_cast<size_t>(ncell) + 1) * sizeof(int));
@@ -1944,23 +1575,18 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
         f[1] = c1 / lat[1][1];
         f[2] = c2 / lat[2][2];
         for (int a = 0; a < 3; a++) {
-          f[a] -= std::floor(f[a]);
+          f[a] -= rgsafemath::floor_inline(f[a]);
         }
         wrapped[0] = f[0] * lat[0][0];
         wrapped[1] = f[1] * lat[1][1];
         wrapped[2] = f[2] * lat[2][2];
       } else {
-        f[0] = invT[0][0] * c0 + invT[0][1] * c1 + invT[0][2] * c2;
-        f[1] = invT[1][0] * c0 + invT[1][1] * c1 + invT[1][2] * c2;
-        f[2] = invT[2][0] * c0 + invT[2][1] * c1 + invT[2][2] * c2;
+        const double site[3] = {c0, c1, c2};
+        rgsafemath::geometry::apply3(invT, site, f);
         for (int a = 0; a < 3; a++) {
-          f[a] -= std::floor(f[a]);
+          f[a] -= rgsafemath::floor_inline(f[a]);
         }
-        for (int c = 0; c < 3; c++) {
-          for (int a = 0; a < 3; a++) {
-            wrapped[c] += f[a] * lat[a][c];
-          }
-        }
+        rgsafemath::geometry::apply_transposed3(lat, f, wrapped);
       }
       px[static_cast<size_t>(i)] = wrapped[0];
       py[static_cast<size_t>(i)] = wrapped[1];
@@ -1983,7 +1609,16 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
   });
   // Atoms packed by cell, which is the layout of the orthorhombic neighbour list.
   View<int> cellStart{mem.cellStart};
-  View<Packed> packed{mem.packed};
+  double *cx = mem.cx;
+  double *cy = mem.cy;
+  double *cz = mem.cz;
+  int *cid = mem.cid;
+  const auto place = [&](int slot, int i) {
+    cx[slot] = px[static_cast<size_t>(i)];
+    cy[slot] = py[static_cast<size_t>(i)];
+    cz[slot] = pz[static_cast<size_t>(i)];
+    cid[slot] = i;
+  };
   const int width = seams::team::width();
   const int spread = seams::team::parts(width);
   const int sortChunks = n >= 16384 ? std::clamp(n / 4096, 1, spread) : 1;
@@ -2018,9 +1653,7 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
           }
         } else {
           for (int i = lo; i < hi; i++) {
-            const int slot = mine[bin[static_cast<size_t>(i)]]++;
-            packed[static_cast<size_t>(slot)] = Packed{px[static_cast<size_t>(i)], py[static_cast<size_t>(i)],
-                                                       pz[static_cast<size_t>(i)], i};
+            place(mine[bin[static_cast<size_t>(i)]]++, i);
           }
         }
         return;
@@ -2062,30 +1695,13 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
     View<int> fill{mem.fill};
     std::memcpy(fill.p, cellStart.p, static_cast<size_t>(ncell) * sizeof(int));
     for (int i = 0; i < n; i++) {
-      const int slot = fill[static_cast<size_t>(bin[static_cast<size_t>(i)])]++;
-      packed[static_cast<size_t>(slot)] = Packed{px[static_cast<size_t>(i)], py[static_cast<size_t>(i)],
-                                                 pz[static_cast<size_t>(i)], i};
+      place(fill[static_cast<size_t>(bin[static_cast<size_t>(i)])]++, i);
     }
   }
-  const int span = 2 * reach + 1;
-  const int nImage = span * span * span;
+  const Cells cells{nx, ny, nz, cellStart.data(), cx, cy, cz, cid};
   View<Bond> bonds{mem.bonds};
   View<int> nbon{mem.nbon};
-  const bool halfPairs = false;
   if (fast) {
-    double *cx = mem.cx;
-    double *cy = mem.cy;
-    double *cz = mem.cz;
-    int *cid = mem.cid;
-    seams::team::forRange(static_cast<std::size_t>(n), 8192, [&](std::size_t from, std::size_t to, int) {
-      for (int s = static_cast<int>(from); s < static_cast<int>(to); s++) {
-        const Packed &p = packed[static_cast<size_t>(s)];
-        cx[s] = p.x;
-        cy[s] = p.y;
-        cz[s] = p.z;
-        cid[s] = p.id;
-      }
-    });
     if (width == 1) {
       fillHalfFast(ncell, nx, ny, nz, lat[0][0], lat[1][1], lat[2][2], cellStart.data(), cx, cy, cz, cid, mem.js,
                    nbon.data(), mem.bd, mem.vx, mem.vy, mem.vz);
@@ -2095,220 +1711,31 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
                     bonds.data(), nbon.data());
     }
   }
-  const int cellWalk = fast ? 0 : ncell;
-  seams::team::forRange(static_cast<std::size_t>(cellWalk), 256, [&](std::size_t from, std::size_t to, int) {
-    for (int cell = static_cast<int>(from); cell < static_cast<int>(to); cell++) {
-      const int ix0 = cell % nx;
-      const int iy0 = (cell / nx) % ny;
-      const int iz0 = cell / (nx * ny);
-      const bool interior = fast && ix0 > 0 && iy0 > 0 && iz0 > 0 && ix0 + 1 < nx && iy0 + 1 < ny &&
-                            iz0 + 1 < nz;
-      if (interior) {
-        const int here0 = cellStart[static_cast<size_t>(cell)];
-        const int here1 = cellStart[static_cast<size_t>(cell) + 1];
-        for (int mine = here0; mine < here1; mine++) {
-          const int i = packed[static_cast<size_t>(mine)].id;
-          const double ci0 = packed[static_cast<size_t>(mine)].x;
-          const double ci1 = packed[static_cast<size_t>(mine)].y;
-          const double ci2 = packed[static_cast<size_t>(mine)].z;
-          Bond row[kMaxBond];
-          double rd[kMaxBond];
-          int nb = 0;
-          for (int dz = -1; dz <= 1; dz++) {
-            const int iz = iz0 + dz;
-            for (int dy = -1; dy <= 1; dy++) {
-              const int iy = iy0 + dy;
-              const int row0 = (iz * ny + iy) * nx + ix0;
-              for (int dx = -1; dx <= 1; dx++) {
-                const int nbcell = row0 + dx;
-                const int begin = cellStart[static_cast<size_t>(nbcell)];
-                const int end = cellStart[static_cast<size_t>(nbcell) + 1];
-                for (int m = begin; m < end; m++) {
-                  const Packed &nbr = packed[static_cast<size_t>(m)];
-                  if (nbr.id == i && dx == 0 && dy == 0 && dz == 0) {
-                    continue;
-                  }
-                  if (halfPairs && nbr.id < i) {
-                    continue;
-                  }
-                  const double ddx = nbr.x - ci0;
-                  const double ddy = nbr.y - ci1;
-                  const double ddz = nbr.z - ci2;
-                  const double d2 = ddx * ddx + ddy * ddy + ddz * ddz;
-                  if (d2 > kBond * kBond || d2 < 2.15 * 2.15) {
-                    continue;
-                  }
-                  if (nb < kMaxBond) {
-                    row[nb] = Bond{nbr.id, ddx, ddy, ddz};
-                    rd[nb] = d2;
-                    nb++;
-                  } else {
-                    int worst = 0;
-                    for (int c = 1; c < kMaxBond; c++) {
-                      if (rd[c] > rd[worst]) {
-                        worst = c;
-                      }
-                    }
-                    if (d2 < rd[worst]) {
-                      row[worst] = Bond{nbr.id, ddx, ddy, ddz};
-                      rd[worst] = d2;
-                    }
-                  }
-                  if (halfPairs && nbr.id != i) {
-                    int &onb = nbon[static_cast<size_t>(nbr.id)];
-                    pushClosest(&bonds[static_cast<size_t>(nbr.id) * static_cast<size_t>(kMaxBond)], onb, i,
-                                -ddx, -ddy, -ddz, d2);
-                  }
-                }
-              }
-            }
-          }
-          for (int a = 1; a < nb; a++) {
-            const Bond b = row[a];
-            const double d2 = rd[a];
-            int at = a;
-            while (at > 0 && d2 < rd[at - 1]) {
-              row[at] = row[at - 1];
-              rd[at] = rd[at - 1];
-              at--;
-            }
-            row[at] = b;
-            rd[at] = d2;
-          }
-          Bond *dest = &bonds[static_cast<size_t>(i) * static_cast<size_t>(kMaxBond)];
-          if (halfPairs) {
-            int kept = nbon[static_cast<size_t>(i)];
-            keepClosest(dest, kept, row, nb);
-            nbon[static_cast<size_t>(i)] = kept;
-          } else {
-            nbon[static_cast<size_t>(i)] = nb;
-            for (int a = 0; a < nb; a++) {
-              dest[a] = row[a];
-            }
-          }
-        }
-        continue;
-      }
-      Image local[729];
-      int slot = 0;
-      for (int dz = -reach; dz <= reach; dz++) {
-        int iz = iz0 + dz;
-        int sz = 0;
-        while (iz < 0) {
-          iz += nz;
-          sz--;
-        }
-        while (iz >= nz) {
-          iz -= nz;
-          sz++;
-        }
-        for (int dy = -reach; dy <= reach; dy++) {
-          int iy = iy0 + dy;
-          int sy = 0;
-          while (iy < 0) {
-            iy += ny;
-            sy--;
-          }
-          while (iy >= ny) {
-            iy -= ny;
-            sy++;
-          }
-          for (int dx = -reach; dx <= reach; dx++) {
-            int ix = ix0 + dx;
-            int sx = 0;
-            while (ix < 0) {
-              ix += nx;
-              sx--;
-            }
-            while (ix >= nx) {
-              ix -= nx;
-              sx++;
-            }
-            local[slot++] = Image{(iz * ny + iy) * nx + ix, sx, sy, sz};
-          }
-        }
-      }
-      const Image *im = local;
-      const int here0 = cellStart[static_cast<size_t>(cell)];
-      const int here1 = cellStart[static_cast<size_t>(cell) + 1];
-      for (int mine = here0; mine < here1; mine++) {
-      const int i = packed[static_cast<size_t>(mine)].id;
-      const double ci0 = packed[static_cast<size_t>(mine)].x;
-      const double ci1 = packed[static_cast<size_t>(mine)].y;
-      const double ci2 = packed[static_cast<size_t>(mine)].z;
-      Bond row[kMaxBond];
-      double rd[kMaxBond];
-      int nb = 0;
-      for (int t = 0; t < nImage; t++) {
-        const int sx = im[t].sx;
-        const int sy = im[t].sy;
-        const int sz = im[t].sz;
-        const int begin = cellStart[static_cast<size_t>(im[t].cell)];
-        const int end = cellStart[static_cast<size_t>(im[t].cell) + 1];
-        for (int m = begin; m < end; m++) {
-          const Packed &nbr = packed[static_cast<size_t>(m)];
-          if (nbr.id == i && sx == 0 && sy == 0 && sz == 0) {
+  // Bonds shorter than 2.15 A are left out, those of that length are not.
+  const double inner2 = std::nextafter(2.15 * 2.15, 0.0);
+  const Reach bondReach = reachOf(kBond);
+  seams::team::forRange(
+      static_cast<std::size_t>(fast ? 0 : ncell), 256, [&](std::size_t from, std::size_t to, int) {
+        std::vector<Run> runs;
+        for (int cell = static_cast<int>(from); cell < static_cast<int>(to); cell++) {
+          const int here0 = cellStart[static_cast<size_t>(cell)];
+          const int here1 = cellStart[static_cast<size_t>(cell) + 1];
+          if (here0 == here1) {
             continue;
           }
-          if (halfPairs && nbr.id < i) {
-            continue;
-          }
-          const double dx = nbr.x + sx * lat[0][0] + sy * lat[1][0] + sz * lat[2][0] - ci0;
-          const double dy = nbr.y + sx * lat[0][1] + sy * lat[1][1] + sz * lat[2][1] - ci1;
-          const double dz = nbr.z + sx * lat[0][2] + sy * lat[1][2] + sz * lat[2][2] - ci2;
-          const double d2 = dx * dx + dy * dy + dz * dz;
-          if (d2 > kBond * kBond || d2 < 2.15 * 2.15) {
-            continue;
-          }
-          if (nb < kMaxBond) {
-            row[nb] = Bond{nbr.id, dx, dy, dz};
-            rd[nb] = d2;
-            nb++;
-          } else {
-            int worst = 0;
-            for (int c = 1; c < kMaxBond; c++) {
-              if (rd[c] > rd[worst]) {
-                worst = c;
-              }
+          runs.clear();
+          eachRun(cells, bondReach, cell, lat, [&](const Run &run) { runs.push_back(run); });
+          for (int mine = here0; mine < here1; mine++) {
+            const double at[3] = {cx[mine], cy[mine], cz[mine]};
+            Nearest nearest;
+            for (const Run &run : runs) {
+              takeRun(cells, run, at, inner2, kBond * kBond, nearest);
             }
-            if (d2 < rd[worst]) {
-              row[worst] = Bond{nbr.id, dx, dy, dz};
-              rd[worst] = d2;
-            }
-          }
-          if (halfPairs && nbr.id != i) {
-            int &onb = nbon[static_cast<size_t>(nbr.id)];
-            pushClosest(&bonds[static_cast<size_t>(nbr.id) * static_cast<size_t>(kMaxBond)], onb, i, -dx, -dy,
-                        -dz, d2);
+            const auto i = static_cast<size_t>(cid[mine]);
+            nbon[i] = nearest.write(&bonds[i * static_cast<size_t>(kMaxBond)]);
           }
         }
-      }
-      for (int a = 1; a < nb; a++) {
-        const Bond b = row[a];
-        const double d2 = rd[a];
-        int at = a;
-        while (at > 0 && d2 < rd[at - 1]) {
-          row[at] = row[at - 1];
-          rd[at] = rd[at - 1];
-          at--;
-        }
-        row[at] = b;
-        rd[at] = d2;
-      }
-      Bond *dest = &bonds[static_cast<size_t>(i) * static_cast<size_t>(kMaxBond)];
-      if (halfPairs) {
-        int kept = nbon[static_cast<size_t>(i)];
-        keepClosest(dest, kept, row, nb);
-        nbon[static_cast<size_t>(i)] = kept;
-      } else {
-        nbon[static_cast<size_t>(i)] = nb;
-        for (int a = 0; a < nb; a++) {
-          dest[a] = row[a];
-        }
-      }
-      }
-    }
-  });
+      });
   const auto tBonds = std::chrono::steady_clock::now();
   seams::team::forRange(static_cast<std::size_t>(n), 2048, [&](std::size_t from, std::size_t to, int) {
     for (int i = static_cast<int>(from); i < static_cast<int>(to); i++) {
@@ -2326,7 +1753,7 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
       double bMin = 1e300;
       double bMax = 0.0;
       for (int k = 0; k < 4; k++) {
-        const double l2 = mine[k].dx * mine[k].dx + mine[k].dy * mine[k].dy + mine[k].dz * mine[k].dz;
+        const double l2 = seams::vec3::squared(mine[k].dx, mine[k].dy, mine[k].dz);
         if (l2 < bMin) {
           bMin = l2;
         }
@@ -2354,15 +1781,14 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
         double fx[12];
         double fy[12];
         double fz[12];
-        const bool wide = la > 12.0 && lb > 12.0 && lc > 12.0;
-        if (!gatherTwelve(i, mine, bonds.get(), nbon.data(), wide, openFace, fx, fy, fz)) {
+        if (!gatherTwelve(i, mine, bonds.get(), nbon.data(), oneImage, openFace, fx, fy, fz)) {
           kind[i] = -1;
           continue;
         }
         double sLo = 1e300;
         double sHi = 0.0;
         for (int s = 0; s < 12; s++) {
-          const double r2s = fx[s] * fx[s] + fy[s] * fy[s] + fz[s] * fz[s];
+          const double r2s = seams::vec3::squared(fx[s], fy[s], fz[s]);
           if (r2s < sLo) {
             sLo = r2s;
           }
@@ -2372,11 +1798,7 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
         }
         if (bMax <= bMin * 1.00001 && sHi <= sLo * 1.00001) {
           double first[4][3];
-          for (int k = 0; k < 4; k++) {
-            first[k][0] = mine[k].dx;
-            first[k][1] = mine[k].dy;
-            first[k][2] = mine[k].dz;
-          }
+          bondVectors(mine, first);
           const int even = idealKind(first, fx, fy, fz);
           if (even >= 0) {
             kind[i] = even;
@@ -2419,21 +1841,11 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
           continue;
         }
         const bool tightBonds = bMax <= bMin * (bondRatio * bondRatio);
-        double sMin = 1e300;
-        double sMax = 0.0;
-        for (int s = 0; s < 12; s++) {
-          const double r2s = fx[s] * fx[s] + fy[s] * fy[s] + fz[s] * fz[s];
-          if (r2s < sMin) {
-            sMin = r2s;
-          }
-          if (r2s > sMax) {
-            sMax = r2s;
-          }
-        }
         // -3: worth a fit, but only once a crystal neighbour is known.
         // The neighbour test, not a quenched-crystal q, keeps bulk liquid
         // out of Kabsch. Thermal ice sits below 0.95.
-        if (qNow >= thermalQ && tightBonds && sMax <= sMin * (1.6 * 1.6)) {
+        // The radius ratio is already at most 1.45 here.
+        if (qNow >= thermalQ && tightBonds) {
           kind[i] = -3;
           continue;
         }
@@ -2445,7 +1857,6 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
   const auto tLabel = std::chrono::steady_clock::now();
   // The fit is only for a shell that already touches a labeled crystal.
   // Bulk liquid has a high q and would otherwise all enter Kabsch.
-  const bool wideBox = la > 12.0 && lb > 12.0 && lc > 12.0;
   // A round that relabels nothing leaves the next round the same input, so
   // the later rounds would relabel nothing either.
   bool changed = true;
@@ -2469,26 +1880,18 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
       double fy[12];
       double fz[12];
       changed = true;
-      if (!gatherTwelve(i, mine, bonds.get(), nbon.data(), wideBox, openFace, fx, fy, fz)) {
+      if (!gatherTwelve(i, mine, bonds.get(), nbon.data(), oneImage, openFace, fx, fy, fz)) {
         kind[i] = -1;
         continue;
       }
-      double nbFit[16][3];
-      const double c0 = px[static_cast<size_t>(i)];
-      const double c1 = py[static_cast<size_t>(i)];
-      const double c2 = pz[static_cast<size_t>(i)];
-      for (int k = 0; k < 4; k++) {
-        nbFit[k][0] = c0 + mine[k].dx;
-        nbFit[k][1] = c1 + mine[k].dy;
-        nbFit[k][2] = c2 + mine[k].dz;
+      double first[4][3], second[12][3];
+      bondVectors(mine, first);
+      for (int k = 0; k < 12; ++k) {
+        second[k][0] = fx[k];
+        second[k][1] = fy[k];
+        second[k][2] = fz[k];
       }
-      for (int s = 0; s < 12; s++) {
-        nbFit[4 + s][0] = c0 + fx[s];
-        nbFit[4 + s][1] = c1 + fy[s];
-        nbFit[4 + s][2] = c2 + fz[s];
-      }
-      const double center[3] = {c0, c1, c2};
-      const int fit = shellFit(center, nbFit, 16, canon, gate, false, true, nCrystal < 2);
+      const int fit = shellFit(first, second, canon, gate, false, nCrystal < 2);
       kind[i] = fit >= 0 ? fit : -1;
     }
   }
@@ -2521,8 +1924,8 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
       }
     }
   });
-  recoverHex(n, bonds.get(), nbon.data(), packed.get(), cellStart.data(), nx, ny, nz, reach, bin.get(),
-             lat, px.get(), py.get(), pz.get(), kind, canon, gate, mem.crystal, mem.tried);
+  recoverHex(n, bonds.get(), nbon.data(), cells, reach, bin.get(), lat, px.get(), py.get(),
+             pz.get(), kind, canon, gate, mem.crystal);
   if (timed) {
     const auto tEnd = std::chrono::steady_clock::now();
     std::fprintf(stderr, "sym_time n=%d bonds=%.3f label=%.3f fit=%.3f recover=%.3f total=%.3f\n", n,
@@ -2534,109 +1937,19 @@ void classifyPrepared(const double *x, const double *y, const double *z, int n,
   }
 }
 
-int bondsBeyond(int atom, const Packed *packed, const int *cellStart, int nx, int ny, int nz, int reach,
-               const int *bin, const double lat[3][3], const double *px, const double *py, const double *pz,
-               Bond *out) {
-  Bond row[kMaxWide];
-  double rd[kMaxWide];
-  int nw = 0;
-  const int cell = bin[atom];
-  const int ix0 = cell % nx;
-  const int iy0 = (cell / nx) % ny;
-  const int iz0 = cell / (nx * ny);
-  const double ci0 = px[atom];
-  const double ci1 = py[atom];
-  const double ci2 = pz[atom];
-  for (int dz = -reach; dz <= reach; dz++) {
-    int iz = iz0 + dz;
-    int sz = 0;
-    while (iz < 0) {
-      iz += nz;
-      sz--;
-    }
-    while (iz >= nz) {
-      iz -= nz;
-      sz++;
-    }
-    for (int dy = -reach; dy <= reach; dy++) {
-      int iy = iy0 + dy;
-      int sy = 0;
-      while (iy < 0) {
-        iy += ny;
-        sy--;
-      }
-      while (iy >= ny) {
-        iy -= ny;
-        sy++;
-      }
-      for (int dxs = -reach; dxs <= reach; dxs++) {
-        int ix = ix0 + dxs;
-        int sx = 0;
-        while (ix < 0) {
-          ix += nx;
-          sx--;
-        }
-        while (ix >= nx) {
-          ix -= nx;
-          sx++;
-        }
-        const int nbcell = (iz * ny + iy) * nx + ix;
-        const int begin = cellStart[nbcell];
-        const int end = cellStart[nbcell + 1];
-    for (int m = begin; m < end; m++) {
-      const Packed &nbr = packed[m];
-      if (nbr.id == atom && sx == 0 && sy == 0 && sz == 0) {
-        continue;
-      }
-      const double dx = nbr.x + sx * lat[0][0] + sy * lat[1][0] + sz * lat[2][0] - ci0;
-      const double offY = nbr.y + sx * lat[0][1] + sy * lat[1][1] + sz * lat[2][1] - ci1;
-      const double offZ = nbr.z + sx * lat[0][2] + sy * lat[1][2] + sz * lat[2][2] - ci2;
-      const double d2 = dx * dx + offY * offY + offZ * offZ;
-      if (d2 <= kBond * kBond || d2 > kWide * kWide) {
-        continue;
-      }
-      if (nw < kMaxWide) {
-        row[nw] = Bond{nbr.id, dx, offY, offZ};
-        rd[nw] = d2;
-        nw++;
-      } else {
-        int worst = 0;
-        for (int c = 1; c < kMaxWide; c++) {
-          if (rd[c] > rd[worst]) {
-            worst = c;
-          }
-        }
-        if (d2 < rd[worst]) {
-          row[worst] = Bond{nbr.id, dx, offY, offZ};
-          rd[worst] = d2;
-        }
-      }
-    }
-      }
-    }
-  }
-  for (int a = 1; a < nw; a++) {
-    const Bond b = row[a];
-    const double d2 = rd[a];
-    int at = a;
-    while (at > 0 && d2 < rd[at - 1]) {
-      row[at] = row[at - 1];
-      rd[at] = rd[at - 1];
-      at--;
-    }
-    row[at] = b;
-    rd[at] = d2;
-  }
-  for (int a = 0; a < nw; a++) {
-    out[a] = row[a];
-  }
-  return nw;
+int bondsBeyond(int atom, const Cells &cells, const Reach &reach, const int *bin,
+                const double lat[3][3], const double *px, const double *py, const double *pz,
+                Bond *out) {
+  const double at[3] = {px[atom], py[atom], pz[atom]};
+  Nearest nearest;
+  eachRun(cells, reach, bin[atom], lat,
+          [&](const Run &run) { takeRun(cells, run, at, kBond * kBond, kWide * kWide, nearest); });
+  return nearest.write(out);
 }
 
-void recoverHex(int n, const Bond *bonds, const int *nbon, const Packed *packed, const int *cellStart,
-                int nx, int ny, int nz, int reach, const int *bin, const double lat[3][3], const double *px,
-                const double *py, const double *pz, int *kind, const CanonShell &canon, double gate, char *crystal,
-                char *tried) {
+void recoverHex(int n, const Bond *bonds, const int *nbon, const Cells &cells, const Reach &reach,
+                const int *bin, const double lat[3][3], const double *px, const double *py,
+                const double *pz, int *kind, const CanonShell &canon, double gate, char *crystal) {
   int unlabeled = 0;
   for (int i = 0; i < n; i++) {
     if (kind[i] < 0) {
@@ -2646,14 +1959,12 @@ void recoverHex(int n, const Bond *bonds, const int *nbon, const Packed *packed,
   if (unlabeled == 0) {
     return;
   }
-  std::memset(tried, 0, static_cast<size_t>(n));
-  for (int pass = 0; pass < 1; pass++) {
   for (int i = 0; i < n; i++) {
     crystal[static_cast<size_t>(i)] = kind[i] >= 0 ? 1 : 0;
   }
   seams::team::forRange(static_cast<std::size_t>(n), 2048, [&](std::size_t from, std::size_t to, int) {
     for (int i = static_cast<int>(from); i < static_cast<int>(to); i++) {
-      if (crystal[static_cast<size_t>(i)] || tried[static_cast<size_t>(i)]) {
+      if (crystal[static_cast<size_t>(i)]) {
         continue;
       }
       const int nb = nbon[i];
@@ -2670,26 +1981,25 @@ void recoverHex(int n, const Bond *bonds, const int *nbon, const Packed *packed,
       if (nCrystal < 3) {
         continue;
       }
-      Bond mineWbuf[kMaxWide];
-      const int nw = bondsBeyond(i, packed, cellStart, nx, ny, nz, reach, bin, lat, px, py, pz, mineWbuf);
+      Bond mineWbuf[kMaxBond];
+      const int nw = nb < 4 ? bondsBeyond(i, cells, reach, bin, lat, px, py, pz, mineWbuf) : 0;
       const Bond *mineW = mineWbuf;
       if (nb + nw < 4) {
         continue;
       }
-      tried[static_cast<size_t>(i)] = 1;
       Bond first[4];
       int nf = 0;
       for (int k = 0; k < nb && nf < 4; k++) {
         first[nf++] = mine[k];
       }
       if (nf < 4 && nw > 0) {
-        const double d4 = mineW[0].dx * mineW[0].dx + mineW[0].dy * mineW[0].dy + mineW[0].dz * mineW[0].dz;
+        const double d4 = seams::vec3::squared(mineW[0].dx, mineW[0].dy, mineW[0].dz);
         double rNext = kWide;
         if (nw >= 2) {
-          const double d5 = mineW[1].dx * mineW[1].dx + mineW[1].dy * mineW[1].dy + mineW[1].dz * mineW[1].dz;
-          rNext = std::sqrt(d5);
+          const double d5 = seams::vec3::squared(mineW[1].dx, mineW[1].dy, mineW[1].dz);
+          rNext = rgsafemath::sqrt_inline(d5);
         }
-        const double r4 = std::sqrt(d4);
+        const double r4 = rgsafemath::sqrt_inline(d4);
         if (rNext - r4 >= 0.12) {
           first[nf++] = mineW[0];
         }
@@ -2697,30 +2007,23 @@ void recoverHex(int n, const Bond *bonds, const int *nbon, const Packed *packed,
       if (nf < 4) {
         continue;
       }
-      const double ci0 = px[i];
-      const double ci1 = py[i];
-      const double ci2 = pz[i];
       double nbxyz[16][3];
-      for (int k = 0; k < 4; k++) {
-        nbxyz[k][0] = ci0 + first[k].dx;
-        nbxyz[k][1] = ci1 + first[k].dy;
-        nbxyz[k][2] = ci2 + first[k].dz;
-      }
+      bondVectors(first, nbxyz);
       double sx[48], sy[48], sz[48], sb[48];
       int ns = 0;
       for (int k = 0; k < 4; k++) {
         const int f = first[k].j;
         const Bond *arm = bonds + static_cast<size_t>(f) * kMaxBond;
         const int na = nbon[f];
-        Bond armWbuf[kMaxWide];
-        const int naw = bondsBeyond(f, packed, cellStart, nx, ny, nz, reach, bin, lat, px, py, pz, armWbuf);
+        Bond armWbuf[kMaxBond];
+        const int naw = na < 4 ? bondsBeyond(f, cells, reach, bin, lat, px, py, pz, armWbuf) : 0;
         const Bond *armW = armWbuf;
         int seen = 0;
         auto push = [&](const Bond &b) {
           const double x = first[k].dx + b.dx;
           const double y = first[k].dy + b.dy;
           const double z = first[k].dz + b.dz;
-          const double origin = x * x + y * y + z * z;
+          const double origin = seams::vec3::squared(x, y, z);
           if (origin < 0.25 || origin > kCentreHex * kCentreHex) {
             return;
           }
@@ -2728,16 +2031,16 @@ void recoverHex(int n, const Bond *bonds, const int *nbon, const Packed *packed,
             const double dx = x - first[q].dx;
             const double dy = y - first[q].dy;
             const double dz = z - first[q].dz;
-            if (dx * dx + dy * dy + dz * dz < 0.25) {
+            if (seams::vec3::squared(dx, dy, dz) < 0.25) {
               return;
             }
           }
-          const double bond = b.dx * b.dx + b.dy * b.dy + b.dz * b.dz;
+          const double bond = seams::vec3::squared(b.dx, b.dy, b.dz);
           for (int s = 0; s < ns; s++) {
             const double dx = x - sx[s];
             const double dy = y - sy[s];
             const double dz = z - sz[s];
-            if (dx * dx + dy * dy + dz * dz < 0.25) {
+            if (seams::vec3::squared(dx, dy, dz) < 0.25) {
               if (bond < sb[s]) {
                 sx[s] = x;
                 sy[s] = y;
@@ -2760,13 +2063,13 @@ void recoverHex(int n, const Bond *bonds, const int *nbon, const Packed *packed,
           push(arm[t]);
         }
         if (seen < 4 && naw > 0) {
-          const double d4 = armW[0].dx * armW[0].dx + armW[0].dy * armW[0].dy + armW[0].dz * armW[0].dz;
+          const double d4 = seams::vec3::squared(armW[0].dx, armW[0].dy, armW[0].dz);
           double rNext = kWide;
           if (naw >= 2) {
-            const double d5 = armW[1].dx * armW[1].dx + armW[1].dy * armW[1].dy + armW[1].dz * armW[1].dz;
-            rNext = std::sqrt(d5);
+            const double d5 = seams::vec3::squared(armW[1].dx, armW[1].dy, armW[1].dz);
+            rNext = rgsafemath::sqrt_inline(d5);
           }
-          if (rNext - std::sqrt(d4) >= 0.12) {
+          if (rNext - rgsafemath::sqrt_inline(d4) >= 0.12) {
             push(armW[0]);
           }
         }
@@ -2785,15 +2088,15 @@ void recoverHex(int n, const Bond *bonds, const int *nbon, const Packed *packed,
         std::swap(sx[a], sx[best]);
         std::swap(sy[a], sy[best]);
         std::swap(sz[a], sz[best]);
-        nbxyz[4 + a][0] = ci0 + sx[a];
-        nbxyz[4 + a][1] = ci1 + sy[a];
-        nbxyz[4 + a][2] = ci2 + sz[a];
+        nbxyz[4 + a][0] = sx[a];
+        nbxyz[4 + a][1] = sy[a];
+        nbxyz[4 + a][2] = sz[a];
       }
-      const double ci[3] = {ci0, ci1, ci2};
-      kind[i] = shellFit(ci, nbxyz, 16, canon, gate, true);
+      double inner[4][3], outer[12][3];
+      orderRecovered(nbxyz, inner, outer);
+      kind[i] = shellFit(inner, outer, canon, gate, true);
     }
   });
-  }
 }
 
 } // namespace symm::SEAMS_SHELL_VARIANT

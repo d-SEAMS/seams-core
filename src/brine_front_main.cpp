@@ -18,13 +18,17 @@
 // `--every` steps times `--dt-ps`.
 
 #include <brine_front.hpp>
+#include <centred.hpp>
 #include <chill_plus_scheme.hpp>
 #include <generic.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <percentile.hpp>
+#include <result_file.hpp>
 #include <seams_input.hpp>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -33,6 +37,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -125,6 +130,16 @@ bool isIonType(const Args &args, int type) {
   return std::find(args.ionTypes.begin(), args.ionTypes.end(), type) != args.ionTypes.end();
 }
 
+// The last frame to read: the one that --max-frames allows, else the last of
+// the dump. Only the second needs a pass over the whole file.
+int lastFrame(const Args &args) {
+  std::ifstream dump(args.path);
+  if (!dump) {
+    throw std::system_error(errno, std::generic_category(), "cannot read " + args.path);
+  }
+  return args.maxFrames > 0 ? args.maxFrames : sinp::nLammpsFrames(args.path);
+}
+
 struct Labeled {
   std::vector<bool> ice;
   std::vector<int> waters;
@@ -149,18 +164,6 @@ Labeled labelFrame(Cloud &cloud, const Args &args) {
   return labeled;
 }
 
-double medianOf(std::vector<double> values) {
-  if (values.empty()) {
-    return 0;
-  }
-  std::sort(values.begin(), values.end());
-  const std::size_t n = values.size();
-  if (n % 2 == 1) {
-    return values[n / 2];
-  }
-  return 0.5 * (values[n / 2 - 1] + values[n / 2]);
-}
-
 } // namespace
 
 int main(int argc, char **argv) {
@@ -172,8 +175,8 @@ int main(int argc, char **argv) {
     options.layerHalfWidth = args.cutoff;
     std::vector<double> timeNs;
     std::vector<double> thickness;
-    std::vector<double> kValue;
-    std::vector<double> cLiquid;
+    seams::rows::RunningMean kMean;
+    double cLast = 0.0;
     int traps = 0;
     int releases = 0;
     site::IonEnvironment previous;
@@ -181,10 +184,14 @@ int main(int argc, char **argv) {
     int used = 0;
     Cloud timedCloud;
     bool haveTimed = false;
-    for (int frame = 1; args.maxFrames <= 0 || used < args.maxFrames; ++frame) {
+    const int last = lastFrame(args);
+    for (int frame = 1; frame <= last; ++frame) {
       Cloud cloud;
-      sinp::readLammpsTrj(args.path, frame, cloud);
-      if (cloud.nop <= 0 || cloud.pts.empty()) {
+      cloud = sinp::readLammpsTrj(args.path, frame, cloud);
+      if (cloud.pts.empty()) {
+        if (frame <= sinp::nLammpsFrames(args.path)) {
+          throw std::runtime_error(sinp::unreadFrame(frame, args.path, "it holds no atoms"));
+        }
         break;
       }
       if (!haveTimed) {
@@ -198,9 +205,9 @@ int main(int argc, char **argv) {
       timeNs.push_back(tNs);
       thickness.push_back(snap.fronts.thickness);
       if (snap.rejection.defined) {
-        kValue.push_back(snap.rejection.k);
+        kMean.add(snap.rejection.k);
       }
-      cLiquid.push_back(snap.rejection.cLiquid);
+      cLast = snap.rejection.cLiquid;
       if (havePrevious) {
         for (const auto &event : site::trappingTransitions(previous, snap.ions)) {
           if (event.to == site::IonState::ice) {
@@ -214,10 +221,8 @@ int main(int argc, char **argv) {
       previous = snap.ions;
       havePrevious = true;
       if (!args.labels.empty() && used == 0) {
-        std::ofstream labels(args.labels);
-        if (!labels) {
-          throw std::runtime_error("cannot write " + args.labels);
-        }
+        seams::ResultFile labels;
+        labels.open(args.labels);
         labels << "# index atom x y z chill crystal\n";
         for (int water : labeled.waters) {
           const auto &point = cloud.pts[static_cast<std::size_t>(water)];
@@ -225,6 +230,7 @@ int main(int argc, char **argv) {
                  << " " << static_cast<int>(point.iceType) << " "
                  << (labeled.ice[static_cast<std::size_t>(water)] ? 1 : 0) << "\n";
         }
+        labels.close();
       }
       const int nCrystal = static_cast<int>(
           std::count(labeled.ice.begin(), labeled.ice.end(), true));
@@ -250,20 +256,15 @@ int main(int argc, char **argv) {
       }
       ++used;
     }
+    if (used == 0) {
+      throw std::runtime_error("no frame to read in " + args.path);
+    }
     const auto fit = site::linearFit(timeNs, thickness);
     const double front = fit.slope / 2.0;
     const double frontErr = fit.slopeStdErr / 2.0;
-    double kMean = 0;
-    for (double k : kValue) {
-      kMean += k;
-    }
-    if (!kValue.empty()) {
-      kMean /= static_cast<double>(kValue.size());
-    }
-    double cLast = cLiquid.empty() ? 0 : cLiquid.back();
     std::cout << "summary frames " << used << " front_A_per_ns " << front << " front_stderr " << frontErr
               << " thickness_slope " << fit.slope << " traps " << traps << " releases " << releases
-              << " k_mean " << kMean << " c_liquid_last " << cLast << "\n";
+              << " k_mean " << kMean.value() << " c_liquid_last " << cLast << "\n";
     if (args.profile && haveTimed) {
       auto ms = [](auto a, auto b) {
         return std::chrono::duration<double, std::milli>(b - a).count();
@@ -327,13 +328,17 @@ int main(int argc, char **argv) {
             std::chrono::duration<double, std::milli>(finished - started).count();
         samples.push_back(ms);
       }
-      std::cout << "timing_ms n " << samples.size() << " median " << medianOf(samples);
+      auto ordered = samples;
+      std::cout << "timing_ms n " << samples.size() << " median " << seams::rows::median(ordered);
       for (double sample : samples) {
         std::cout << " " << sample;
       }
       std::cout << "\n";
     }
-    return used > 0 ? 0 : 1;
+    if (const std::string lost = seams::unwritten(std::cout, "standard output"); !lost.empty()) {
+      throw std::runtime_error(lost);
+    }
+    return 0;
   } catch (const std::exception &error) {
     std::cerr << error.what() << "\n";
     return 1;

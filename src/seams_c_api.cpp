@@ -15,12 +15,14 @@
 #include <seams_c_api.h>
 
 #include <bop.hpp>
+#include <order_rows.hpp>
 #include <chill_plus_scheme.hpp>
 #include <diamond_cna.hpp>
 #include <franzblau.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
 #include <team_run.hpp>
+#include <team_sizes.hpp>
 #include <thread_team.hpp>
 #include <water_select.hpp>
 
@@ -58,7 +60,6 @@ template <class Body> int reportErrors(Body &&body) {
 } // namespace
 
 int seams_chill_plus_flat(const double *xyz, int n, const double *box, int *labels) {
-  const seams::FairWidth fair;
   return seams_chill_plus_graph(xyz, n, box, 3.5, nullptr, labels);
 }
 
@@ -67,6 +68,10 @@ namespace {
 int chillLabels(molSys::PointCloud<molSys::Point<double>, double> &cloud,
                 double cutoff, const std::string &name, const char *rule,
                 int *labels) {
+  const seams::FairWidth fair(
+      false, name == "cutoff"
+                 ? seams::solo::cutoffList({cloud}, cutoff)
+                 : seams::solo::nearest({cloud}, chill::chillPlusNeighbours));
   const auto nList =
       name == "cutoff"
           ? nneigh::neighListO(cutoff, cloud, 1)
@@ -105,26 +110,11 @@ cloudFromXyz(const double *xyz, int n, bool index = true) {
 int writeQ4Q6(molSys::PointCloud<molSys::Point<double>, double> &cloud,
               double cutoff, double *q4, double *q6, double *q4bar,
               double *q6bar) {
-  // Two separate calls each rebuild the cutoff list. The paired kernel
-  // walks that list once and writes both orders. Averaged q-bar still
-  // takes the two calls, because the average reads every neighbour's q_lm.
-  if (q4bar == nullptr && q6bar == nullptr) {
-    std::vector<double> a4;
-    std::vector<double> a6;
-    if (chill::localCutoffQ4Q6(cloud, cutoff, 1, a4, a6) &&
-        static_cast<int>(a4.size()) == cloud.nop &&
-        static_cast<int>(a6.size()) == cloud.nop) {
-      if (cloud.nop > 0) {
-        std::memcpy(q4, a4.data(), static_cast<std::size_t>(cloud.nop) * sizeof(double));
-        std::memcpy(q6, a6.data(), static_cast<std::size_t>(cloud.nop) * sizeof(double));
-      }
-      return 0;
-    }
-  }
-  const auto a4 =
-      chill::steinhardtQlCutoff(cloud, cutoff, 4, 1, q4bar != nullptr);
-  const auto a6 =
-      chill::steinhardtQlCutoff(cloud, cutoff, 6, 1, q6bar != nullptr);
+  const seams::FairWidth fair(
+      false, seams::solo::orderCutoff({cloud}, cutoff, 6,
+                                      q4bar == nullptr && q6bar == nullptr));
+  chill::SteinhardtQl a4, a6;
+  chill::q4q6Columns(cloud, cutoff, 1, q4bar != nullptr, q6bar != nullptr, a4, a6);
   if (static_cast<int>(a4.ql.size()) != cloud.nop ||
       static_cast<int>(a6.ql.size()) != cloud.nop) {
     note_c_error("q4 and q6 do not cover every atom");
@@ -151,7 +141,6 @@ int writeQ4Q6(molSys::PointCloud<molSys::Point<double>, double> &cloud,
 
 int seams_chill_plus_graph(const double *xyz, int n, const double *box,
                            double cutoff, const char *graph, int *labels) {
-  const seams::FairWidth fair;
   return reportErrors([&] {
     if (xyz == nullptr || box == nullptr || labels == nullptr || n <= 0 ||
         !(cutoff > 0.0)) {
@@ -178,7 +167,6 @@ int seams_chill_plus_graph(const double *xyz, int n, const double *box,
 int seams_chill_plus_rule(const double *xyz, int n, const double *box,
                           double cutoff, const char *graph, const char *rule,
                           int *labels) {
-  const seams::FairWidth fair;
   return reportErrors([&] {
     if (xyz == nullptr || box == nullptr || labels == nullptr || n <= 0 ||
         !(cutoff > 0.0)) {
@@ -244,9 +232,8 @@ cloudFromSpecies(const double *xyz, int n, const int *types, const int *mols) {
 
 bool applyLammpsBox(molSys::PointCloud<molSys::Point<double>, double> &cloud,
                     const double *box9) {
-  return nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, box9[0], box9[1],
-                                      box9[2], box9[3], box9[4], box9[5],
-                                      box9[6], box9[7], box9[8]);
+  return nneigh::setBoxFromLammpsEdges(cloud, box9[0], box9[1], box9[2], box9[3],
+                                       box9[4], box9[5], box9[6], box9[7], box9[8]);
 }
 
 water::Selection
@@ -277,7 +264,6 @@ const char *seams_c_error(void) { return g_c_error.c_str(); }
 int seams_chill_plus_graph_lammps(const double *xyz, int n,
                                   const double *box9, double cutoff,
                                   const char *graph, int *labels) {
-  const seams::FairWidth fair;
   return reportErrors([&] {
     if (xyz == nullptr || box9 == nullptr || labels == nullptr || n <= 0 ||
         !(cutoff > 0.0)) {
@@ -355,8 +341,7 @@ typeOneCopy(const molSys::PointCloud<molSys::Point<double>, double> &cloud) {
   auto out = cloudFromXyz(nullptr, 0);
   out.nop = cloud.nop;
   out.currentFrame = 1;
-  out.box = cloud.box;
-  out.boxLow = cloud.boxLow;
+  molSys::copyCell(cloud, out);
   out.pts.resize(static_cast<std::size_t>(std::max(cloud.nop, 0)));
   for (int i = 0; i < cloud.nop; ++i) {
     auto &point = out.pts[static_cast<std::size_t>(i)];
@@ -392,9 +377,7 @@ Cloud cloudOf(const double *xyz, int n, const double *box9) {
     p.atomID = i + 1;
     p.molID = i + 1;
   }
-  if (!nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, box9[0], box9[1],
-                                    box9[2], box9[3], box9[4], box9[5], box9[6],
-                                    box9[7], box9[8])) {
+  if (!applyLammpsBox(cloud, box9)) {
     throw std::invalid_argument("box edges are not positive");
   }
   return cloud;
@@ -414,21 +397,24 @@ FrameScratch &frameScratch() {
   return scratch;
 }
 
-// The same cloud as cloudOf, written into the thread's buffer. Callers
-// only read it.
-const Cloud &frameCloud(const double *xyz, int n, const double *box9) {
+// The cell and the number of atoms of a frame in the thread's buffer, which is
+// what tells whether the call starts a team. frameCloud copies the atoms.
+Cloud &frameCell(int n, const double *box9) {
   Cloud &cloud = frameScratch().cloud;
-  if (!nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, box9[0], box9[1],
-                                    box9[2], box9[3], box9[4], box9[5], box9[6],
-                                    box9[7], box9[8])) {
+  if (!applyLammpsBox(cloud, box9)) {
     throw std::invalid_argument("box edges are not positive");
   }
   cloud.nop = n;
   cloud.currentFrame = 1;
   cloud.idIndexMap.clear();
   cloud.pts.resize(static_cast<std::size_t>(n));
+  return cloud;
+}
+
+// The same cloud as cloudOf in the frame of frameCell. Callers only read it.
+const Cloud &frameCloud(const double *xyz, Cloud &cloud) {
   molSys::Point<double> *pts = cloud.pts.data();
-  seams::team::forRange(static_cast<std::size_t>(n), kFrameGrain,
+  seams::team::forRange(cloud.pts.size(), kFrameGrain,
                         [&](std::size_t begin, std::size_t end, int) {
                           for (std::size_t i = begin; i < end; i++) {
                             auto &p = pts[i];
@@ -553,6 +539,7 @@ int oxygenCutoffDegree(const double *xyz, int n, const double *box9, const int *
     scored = typeOneCopy(oxygen);
     back = selection.index;
   }
+  const seams::FairWidth fair(false, seams::solo::cutoffList({scored}, cutoff));
   const auto rows = nneigh::neighListO(cutoff, scored, 1);
   if (static_cast<int>(rows.size()) < scored.nop) {
     note_c_error("neighbour list is empty");
@@ -574,7 +561,6 @@ int seams_chill_plus_species(const double *xyz, int n, const double *box9,
                              int n_mol_ids, double cutoff, const char *graph,
                              int *labels, int *ion_ice, int *ion_liquid,
                              double *ion_front) {
-  const seams::FairWidth fair;
   return reportErrors([&] {
     return chillPlusSpecies(xyz, n, box9, types, mols, oxygen_type, mol_mode, mol_ids,
                             n_mol_ids, cutoff, graph, labels, ion_ice, ion_liquid,
@@ -587,7 +573,6 @@ int seams_oxygen_cutoff_degree(const double *xyz, int n, const double *box9,
                                int oxygen_type, int mol_mode,
                                const int *mol_ids, int n_mol_ids, double cutoff,
                                int *degree) {
-  const seams::FairWidth fair;
   return reportErrors([&] {
     return oxygenCutoffDegree(xyz, n, box9, types, mols, oxygen_type, mol_mode, mol_ids,
                               n_mol_ids, cutoff, degree);
@@ -596,7 +581,6 @@ int seams_oxygen_cutoff_degree(const double *xyz, int n, const double *box9,
 
 int seams_q4_q6(const double *xyz, int n, const double *box, double cutoff,
                 double *q4, double *q6, double *q4bar, double *q6bar) {
-  const seams::FairWidth fair;
   return reportErrors([&] {
     if (xyz == nullptr || box == nullptr || q4 == nullptr || q6 == nullptr ||
         n <= 0 || !(cutoff > 0.0)) {
@@ -617,7 +601,6 @@ int seams_q4_q6(const double *xyz, int n, const double *box, double cutoff,
 int seams_q4_q6_lammps(const double *xyz, int n, const double *box9,
                        double cutoff, double *q4, double *q6, double *q4bar,
                        double *q6bar) {
-  const seams::FairWidth fair;
   return reportErrors([&] {
     if (xyz == nullptr || box9 == nullptr || q4 == nullptr || q6 == nullptr ||
         n <= 0 || !(cutoff > 0.0)) {
@@ -636,13 +619,14 @@ int seams_q4_q6_lammps(const double *xyz, int n, const double *box9,
 
 int seams_cutoff_csr(const double *xyz, int n, const double *box9, double cutoff,
                      int *offsets, int *cols, int cols_cap, int *n_cols) {
-  const seams::FairWidth fair;
   if (badFrame(xyz, n, box9, cutoff) || offsets == nullptr || n_cols == nullptr) {
     return 1;
   }
   try {
+    Cloud &frame = frameCell(n, box9);
+    const seams::FairWidth fair(false, seams::solo::cutoffCsr({frame}));
     const auto t0 = StageClock::now();
-    const Cloud &cloud = frameCloud(xyz, n, box9);
+    const Cloud &cloud = frameCloud(xyz, frame);
     const auto t1 = StageClock::now();
     std::vector<int> &off = frameScratch().off;
     std::vector<int> &col = frameScratch().col;
@@ -675,7 +659,6 @@ int seams_cutoff_csr(const double *xyz, int n, const double *box9, double cutoff
 
 int seams_ql_cutoff(const double *xyz, int n, const double *box9, double cutoff,
                     int order_l, double *ql) {
-  const seams::FairWidth fair;
   if (badFrame(xyz, n, box9, cutoff) || ql == nullptr) {
     return 1;
   }
@@ -684,8 +667,11 @@ int seams_ql_cutoff(const double *xyz, int n, const double *box9, double cutoff,
     return 1;
   }
   try {
+    Cloud &frame = frameCell(n, box9);
+    const seams::FairWidth fair(
+        false, seams::solo::orderCutoff({frame}, cutoff, order_l, true));
     const auto t0 = StageClock::now();
-    const Cloud &cloud = frameCloud(xyz, n, box9);
+    const Cloud &cloud = frameCloud(xyz, frame);
     const auto t1 = StageClock::now();
     const auto result = chill::steinhardtQlCutoff(cloud, cutoff, order_l, 1, false);
     const auto t2 = StageClock::now();
@@ -717,7 +703,6 @@ void seams_c_last_stages(double seconds[4]) {
 
 int seams_diamond_cna(const double *xyz, int n, const double *box9, double cutoff,
                       int *labels) {
-  const seams::FairWidth fair;
   if (badFrame(xyz, n, box9, cutoff) || labels == nullptr) {
     return 1;
   }
@@ -736,6 +721,8 @@ int seams_diamond_cna(const double *xyz, int n, const double *box9, double cutof
                            (4.1887902047863905 * cutoff * cutoff * cutoff)
                      : 0.0;
     const bool crowded = shell > 12.0;
+    const seams::FairWidth fair(false, crowded ? seams::solo::nearest({cloud}, 4)
+                                               : seams::solo::cutoffCsr({cloud}));
     const bool listed =
         crowded ? nneigh::directedKNearestCsr(cloud, 4, cutoff, off, col)
                 : nneigh::orthoFullCsr(cloud, nullptr, cutoff, off, col, false);
@@ -755,13 +742,14 @@ int seams_diamond_cna(const double *xyz, int n, const double *box9, double cutof
 
 int seams_primitive_rings(const double *xyz, int n, const double *box9,
                           double cutoff, int max_depth, int *counts, int counts_len) {
-  const seams::FairWidth fair;
   if (badFrame(xyz, n, box9, cutoff) || counts == nullptr || max_depth < 3 ||
       counts_len < max_depth + 1) {
     return 1;
   }
   try {
-    const Cloud &cloud = frameCloud(xyz, n, box9);
+    Cloud &frame = frameCell(n, box9);
+    const seams::FairWidth fair(false, seams::solo::ringCutoff({frame}, cutoff));
+    const Cloud &cloud = frameCloud(xyz, frame);
     std::vector<int> &off = frameScratch().off;
     std::vector<int> &col = frameScratch().col;
     if (!nneigh::orthoFullCsr(cloud, nullptr, cutoff, off, col, false)) {

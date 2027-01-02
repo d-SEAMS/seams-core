@@ -16,12 +16,19 @@ builds the CSR rows on its own threads, sorted and the same at every
 width, for an orthorhombic box (length 3) or a restricted triclinic
 dump (length at least 6); a cutoff past half the box still lists each
 partner once. seams-core maps the rows to atom IDs or indices on the
-OpenMP team. There is no other builder: an invalid cutoff or a
-coordinate that is not finite throws.
-~nneigh::preferSerialCutoff(true)~ runs the search on one thread.
+OpenMP team. An invalid cutoff or a coordinate that is not finite
+throws. ~nneigh::preferSerialCutoff(true)~ runs the search on one
+thread.
+
+linkcell refuses a cell that needs too fine a mesh, as one with an edge
+of 1e17, or more than 2^24 images, and one with a volume below 1e-18.
+~nneigh::orthoFullCsr~ then lists the pairs. A cutoff past half the
+diagonal of the three edges takes every pair without a search.
 
 Published CHILL+ calls ~orthoFullCsr~ on those boxes
-(~chill::chillPlusPublishedCutoff~). Cutoff q4 and q6 do the same
+(~chill::chillPlusPublishedCutoff~). An orthorhombic frame with more
+than 2^31 - 1 pairs has no such list; CHILL+ then reads the same rows one
+at a time. Cutoff q4 and q6 use the list as well
 (~chill::steinhardtQlCutoff~). The ring census reads the atom-ID rows.
 The pair set does not depend on the thread count.
 
@@ -48,7 +55,7 @@ bond. The result equals ~ringNetwork~ on that frame.
 
 Carry is off for a single frame (~--last~ omitted or equal to
 ~--frame~) and whenever ~--rebuild~ is set. On a LAMMPS dump,
-~--jobs~ above 1 also turns it off, because the frames are split
+~--jobs~ above 1 also turns carry off; frames are split
 across workers. A non-dump range keeps one carry when ~--jobs~ is
 above 1. More than one MPI rank on a dump leaves carry off as well.
 

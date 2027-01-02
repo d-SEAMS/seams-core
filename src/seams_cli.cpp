@@ -14,16 +14,23 @@
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <generic.hpp>
+#include <hydrogen_owner.hpp>
+#include <kept_files.hpp>
 #include <neighbours.hpp>
 #include <order_parameter.hpp>
 #include <ozaki.hpp>
 #include <cluster.hpp>
+#include <cluster_rows.hpp>
 #include <density.hpp>
 #include <edge_set.hpp>
 #include <rdf.hpp>
+#include <result_file.hpp>
+#include <rgsafemath.hpp>
 #include <seams_config.hpp>
 #include <seams_input.hpp>
 #include <site.hpp>
+#include <structure_desc.hpp>
+#include <team_sizes.hpp>
 #include <topo_bulk.hpp>
 #include <topo_one_dim.hpp>
 #include <water_select.hpp>
@@ -31,6 +38,7 @@
 #include <tum_offload.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -156,6 +164,27 @@ Cloud rejectEmpty(const std::string &path, Cloud cloud) {
   }
   return cloud;
 }
+
+// A range of a reader that gives one frame after another ends at the first
+// frame without atoms. A reader gives an unreadable first frame as an empty
+// cloud, and one that accepts a file without a frame, such as an empty GRO,
+// gives none at all. Neither leaves a frame to report.
+template <typename Walk, typename Fn>
+void eachFrameWithAtoms(const std::string &path, Walk &&walk, Fn &&fn) {
+  bool ended = false;
+  bool sawFrame = false;
+  walk([&](int frame, Cloud &cloud) {
+    if (ended || cloud.nop <= 0) {
+      ended = true;
+      return;
+    }
+    sawFrame = true;
+    fn(frame, cloud);
+  });
+  if (!sawFrame) {
+    throw std::runtime_error("cannot read " + path);
+  }
+}
 #endif
 
 Cloud load(const std::string &path, int frame, int typeI,
@@ -163,7 +192,15 @@ Cloud load(const std::string &path, int frame, int typeI,
   Cloud cloud;
   const auto ext = path.substr(path.find_last_of('.') + 1);
   if (ext == "xyz") {
-    return sinp::readXYZ(path);
+    // The reader takes the first frame of a file and knows no other.
+    Cloud first = sinp::readXYZ(path);
+    if (frame == 1) {
+      return first;
+    }
+    std::cerr << "seams reads the first frame of an XYZ file, not frame " << frame
+              << " of " << path << "\n";
+    cloud.currentFrame = frame;
+    return cloud;
   }
   if (ext == "con") {
 #ifdef SEAMS_HAS_READCON
@@ -192,18 +229,42 @@ Cloud load(const std::string &path, int frame, int typeI,
   if (typeI > 0) {
     return sinp::readLammpsTrjO(path, frame, cloud, typeI);
   }
-  // Default oxygen is type 2 when that type is present, otherwise type 1.
-  // On id/type/x/y/z that choice is one pass. A type-1 crystal used to be
-  // parsed twice. Any other layout keeps the two reads.
-  if (sinp::readDefaultOxygen(path, frame, cloud)) {
-    return cloud;
+  // No type was asked for, so the oxygens by the guess.
+  sinp::readDefaultOxygen(path, frame, cloud);
+  return cloud;
+}
+
+//! The oxygens among all atoms of a dump frame, as load guesses them. The
+//! guess goes by names first, and a cloud holds none.
+Cloud guessedOxygens(const std::string &path, const Cloud &cloud) {
+  if (!sinp::dumpNamesElements(path, cloud.currentFrame)) {
+    return water::keepHistoricalOxygen(cloud);
   }
-  cloud = sinp::readLammpsTrjO(path, frame, cloud, 2);
-  if (cloud.nop > 0) {
-    return cloud;
+  Cloud oxygens;
+  sinp::readDefaultOxygen(path, cloud.currentFrame, oxygens);
+  return oxygens;
+}
+
+//! The hydrogens of the frame that the oxygens are from. Where they name no
+//! molecule, both clouds take the numbers of bond::moleculesByPlace. Those need
+//! every atom of the frame, as a hydrogen beside an oxygen can lie on an atom
+//! of another type.
+Cloud hydrogensOf(const std::string &path, Cloud &oxygens, int oxygenType,
+                  int hydrogenType, const sinp::ChemfilesLoadOptions &options) {
+  Cloud hydrogens = load(path, oxygens.currentFrame, hydrogenType, options);
+  if (hydrogens.nop == 0 || oxygenType == hydrogenType ||
+      std::any_of(hydrogens.pts.begin(), hydrogens.pts.end(), bond::namesMolecule)) {
+    return hydrogens;
   }
-  Cloud again;
-  return sinp::readLammpsTrjO(path, frame, again, 1);
+  auto frame = bond::hydrogenFrame(load(path, oxygens.currentFrame, -1, options),
+                                   oxygenType, hydrogenType);
+  for (auto &atom : oxygens.pts) {
+    const auto found = frame.oxygens.idIndexMap.find(atom.atomID);
+    if (found != frame.oxygens.idIndexMap.end()) {
+      atom.molID = frame.oxygens.pts[static_cast<std::size_t>(found->second)].molID;
+    }
+  }
+  return std::move(frame.hydrogens);
 }
 
 std::string_view trimView(std::string_view s) {
@@ -281,6 +342,13 @@ FrameSource frameSource(const std::string &path) {
   return FrameSource::dump;
 }
 
+//! Whether a file holds compressed data. The dump reader takes regular files
+//! alone, and the open of a pipe would wait for its writer.
+bool isCompressed(const std::string &path) {
+  std::error_code ec;
+  return std::filesystem::is_regular_file(path, ec) && seams::files::packed(path);
+}
+
 template <typename Fn>
 bool forEachInputFrame(const std::string &path, int first, int last,
                        int typeFilter, int nThreads,
@@ -302,41 +370,15 @@ bool forEachInputFrame(const std::string &path, int first, int last,
     // frame read every earlier frame again.
     const auto dot = path.find_last_of('.');
     const std::string ext = dot == std::string::npos ? "" : path.substr(dot + 1);
-    // An empty range reads nothing: an MPI rank other than 0 passes one.
+    // An empty range reads nothing.
     if (last < std::max(1, first)) {
       return true;
     }
-    const int lastFrame = last;
     if (ext == "con") {
 #ifdef SEAMS_HAS_READCON
       requireReadable(path);
-      // forEachConFrame catches exceptions thrown from this callback, so
-      // an empty first frame is recorded here and thrown after it returns.
-      bool stopped = false;
-      bool emptyFirst = false;
-      bool sawFrame = false;
-      const int start = std::max(1, first);
-      sinp::forEachConFrame(path, first, lastFrame,
-                            [&](int frame, Cloud &cloud) {
-                              if (stopped) {
-                                return;
-                              }
-                              if (cloud.nop <= 0) {
-                                if (frame == start) {
-                                  emptyFirst = true;
-                                }
-                                stopped = true;
-                                return;
-                              }
-                              sawFrame = true;
-                              fn(frame, cloud);
-                            });
-      // A reader that accepts the file and yields no frame, such as an
-      // empty GRO, never calls this callback. That first requested frame
-      // is empty.
-      if (emptyFirst || !sawFrame) {
-        throw std::runtime_error("cannot read " + path);
-      }
+      eachFrameWithAtoms(
+          path, [&](const auto &visit) { sinp::forEachConFrame(path, first, last, visit); }, fn);
       return true;
 #else
       throw std::runtime_error("readcon-core is not in this build; CON input needs it");
@@ -346,31 +388,12 @@ bool forEachInputFrame(const std::string &path, int first, int last,
     {
       requireReadable(path);
       const int filter = typeFilter > 0 ? typeFilter : -1;
-      bool stopped = false;
-      bool emptyFirst = false;
-      bool sawFrame = false;
-      const int start = std::max(1, first);
-      sinp::forEachChemfilesStep(path, first, lastFrame, filter, options,
-                                 [&](int frame, Cloud &cloud) {
-                                   if (stopped) {
-                                     return;
-                                   }
-                                   if (cloud.nop <= 0) {
-                                     if (frame == start) {
-                                       emptyFirst = true;
-                                     }
-                                     stopped = true;
-                                     return;
-                                   }
-                                   sawFrame = true;
-                                   fn(frame, cloud);
-                                 });
-      // A reader that accepts the file and yields no frame, such as an
-      // empty GRO, never calls this callback. That first requested frame
-      // is empty.
-      if (emptyFirst || !sawFrame) {
-        throw std::runtime_error("cannot read " + path);
-      }
+      eachFrameWithAtoms(
+          path,
+          [&](const auto &visit) {
+            sinp::forEachChemfilesStep(path, first, last, filter, options, visit);
+          },
+          fn);
       return true;
     }
 #endif
@@ -391,6 +414,69 @@ bool forEachInputFrame(const std::string &path, int first, int last,
   sinp::forEachLammpsFrame(path, first, last, typeFilter,
                            std::forward<Fn>(fn), nThreads, part, parts);
   return true;
+}
+
+//! What one frame of a range gave: the exit status and the text.
+struct FrameResult {
+  int status = 0;
+  std::string text;
+};
+
+//! The results of a range by frame number. A range may end far behind the last
+//! frame of its file, so only a frame that was read has one.
+using FrameResults = std::map<int, FrameResult>;
+
+//! The first number from \p first on that has no result.
+long long firstWithoutResult(const FrameResults &results, int first) {
+  long long next = first;
+  for (const auto &entry : results) {
+    if (entry.first != next) {
+      break;
+    }
+    ++next;
+  }
+  return next;
+}
+
+//! What --strict-input says about a frame without atoms.
+std::string noAtoms(int frame) {
+  return "input frame " + std::to_string(frame) + " contains no atoms\n";
+}
+
+//! Whether the box of a frame is the extent of its atoms.
+bool boxIsExtent(const Cloud &cloud) {
+  auto low = std::array{cloud.pts.front().x, cloud.pts.front().y, cloud.pts.front().z};
+  auto high = low;
+  for (const auto &atom : cloud.pts) {
+    const auto place = std::array{atom.x, atom.y, atom.z};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      low[axis] = std::min(low[axis], place[axis]);
+      high[axis] = std::max(high[axis], place[axis]);
+    }
+  }
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    if (cloud.boxLow[axis] != low[axis] || cloud.box[axis] != high[axis] - low[axis]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+//! What a command says about the cell of a frame that it analyses: nothing for
+//! a frame with a cell. Without one no atom has a neighbour, and the zeros that
+//! follow read like a result. readXYZ takes the extent of the atoms where a file
+//! names no lattice, so atoms at opposite ends of the frame are neighbours.
+std::string cellRemark(const std::string &path, const Cloud &cloud) {
+  const std::string frame =
+      "frame " + std::to_string(cloud.currentFrame) + " of " + path;
+  if (!gen::makeFracBox(cloud).ok) {
+    return frame + " has no periodic cell, which neighbour lists and densities need";
+  }
+  if (frameSource(path) == FrameSource::xyz && boxIsExtent(cloud)) {
+    return "the box of " + frame +
+           " is the extent of its atoms, and the analysis takes it for a periodic cell";
+  }
+  return {};
 }
 
 #ifdef SEAMS_HAS_MPI
@@ -478,20 +564,22 @@ struct FrameRanks {
   FrameRanks &operator=(const FrameRanks &) = delete;
 };
 
-//! Every rank's (frame index, status, text) records, unpacked on rank 0.
-//! False on every rank when they would pass MPI's int counts, and on rank 0
-//! when a record does not unpack.
-bool gatherFrameResults(const FrameRanks &ranks,
-                        std::vector<std::string> &lines,
-                        std::vector<int> &status, std::vector<bool> &seen) {
+//! Every rank's (frame, status, text) records, unpacked on rank 0. False on
+//! every rank when they would pass MPI's int counts, and on rank 0 when a
+//! record does not unpack. \p whole says whether this rank read its part to the
+//! end, and then whether every rank did.
+bool gatherFrameResults(const FrameRanks &ranks, FrameResults &results,
+                        bool &whole) {
+  const int ended = whole ? 1 : 0;
+  int allEnded = 0;
+  MPI_Allreduce(&ended, &allEnded, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
+  whole = allEnded == 1;
   std::string pack;
-  for (std::size_t i = 0; i < lines.size(); i++) {
-    if (seen[i]) {
-      const int head[3] = {static_cast<int>(i), status[i],
-                           static_cast<int>(lines[i].size())};
-      pack.append(reinterpret_cast<const char *>(head), sizeof head);
-      pack += lines[i];
-    }
+  for (const auto &[frame, result] : results) {
+    const int head[3] = {frame, result.status,
+                         static_cast<int>(result.text.size())};
+    pack.append(reinterpret_cast<const char *>(head), sizeof head);
+    pack += result.text;
   }
   const long long bytes = static_cast<long long>(pack.size());
   long long total = 0;
@@ -519,15 +607,11 @@ bool gatherFrameResults(const FrameRanks &ranks,
     }
     std::memcpy(head, all.data() + at, sizeof head);
     at += sizeof head;
-    const auto i = static_cast<std::size_t>(head[0]);
     const auto len = static_cast<std::size_t>(head[2]);
-    if (head[0] < 0 || head[2] < 0 || i >= lines.size() ||
-        len > all.size() - at) {
+    if (head[2] < 0 || len > all.size() - at) {
       return false;
     }
-    lines[i] = all.substr(at, len);
-    status[i] = head[1];
-    seen[i] = true;
+    results[head[0]] = {head[1], all.substr(at, len)};
     at += len;
   }
   return true;
@@ -582,6 +666,18 @@ void emitResult(std::ostream &os, std::string_view format,
      << jsonEscape(text) << "\"}\n";
 }
 
+//! The exit status of a run that has printed its results. Standard output
+//! buffers, so a full disk behind `seams ... > FILE` can show no sooner than
+//! here.
+int delivered(int status) {
+  const std::string lost = seams::unwritten(std::cout, "standard output");
+  if (lost.empty()) {
+    return status;
+  }
+  std::cerr << colorizer.error(lost) << "\n";
+  return 2;
+}
+
 std::string exceptionText() {
   try {
     throw;
@@ -624,6 +720,27 @@ int typeOf(const Cloud &cloud, int requested) {
     return 1;
   }
   return cloud.pts[0].type;
+}
+
+//! The atom types of an option such as `--ion-types 3,4`. An empty entry is
+//! left out. Throws std::invalid_argument, with the name of the option, for an
+//! entry that is no type.
+std::vector<int> typeList(const std::string &text, const char *option) {
+  std::vector<int> types;
+  std::string entry;
+  std::istringstream in(text);
+  while (std::getline(in, entry, ',')) {
+    if (entry.empty()) {
+      continue;
+    }
+    try {
+      types.push_back(parseIntegral<int>(entry));
+    } catch (const ParsingException &) {
+      throw std::invalid_argument("bad " + std::string(option) + " '" + text +
+                                  "' (want types such as 3,4)");
+    }
+  }
+  return types;
 }
 
 bool isWaterType(int type, const std::vector<int> &waterTypes) {
@@ -735,11 +852,6 @@ void printFeatures(std::ostream &os) {
 #else
   line("MPI", false);
 #endif
-#ifdef SEAMS_HAS_HWY
-  line("Highway SIMD", true);
-#else
-  line("Highway SIMD", false);
-#endif
   line("linkcell pairs_within", true);
 #ifdef SEAMS_HAS_CHEMFILES
   line("chemfiles", true);
@@ -784,7 +896,8 @@ void printFeatures(std::ostream &os) {
   line("rgdesc", false);
 #endif
   os << "SEAMS_PRODUCT: " << seams::product::modeName(seams::product::mode()) << '\n'
-     << "SEAMS_SUM: " << seams::product::reductionName(seams::product::reduction()) << '\n';
+     << "SEAMS_SUM: " << seams::product::reductionName(seams::product::reduction()) << '\n'
+     << "SEAMS_SOAP: " << chill::soapRouteName(chill::soapRoute()) << '\n';
 }
 
 int cmdRead(std::ostream &os, Cloud &cloud) {
@@ -824,10 +937,15 @@ int cmdSymmetry(std::ostream &os, Cloud &cloud) {
     xyz(i, 1) = p.y;
     xyz(i, 2) = p.z;
   }
-  Eigen::Matrix3d vectors = Eigen::Matrix3d::Zero();
-  vectors(0, 0) = cloud.box[0];
-  vectors(1, 1) = cloud.box[1];
-  vectors(2, 2) = cloud.box[2];
+  double rows[3][3];
+  double corner[3];
+  nneigh::dumpBoundsToH(cloud, rows, corner);
+  Eigen::Matrix3d vectors;
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      vectors(i, j) = rows[i][j];
+    }
+  }
   os << "symmetry backend " << symm::matcher() << "\n";
   // Labels first. A perfect cubic supercell then asks spglib for one
   // conventional cell, which is the same international symbol as the
@@ -1025,19 +1143,7 @@ int cmdPairs(std::ostream &os, Cloud &cloud, const site::Table &table) {
 
 int cmdDomains(std::ostream &os, Cloud &cloud, double cutoff,
                const site::Table &table, site::Kind subset) {
-  std::vector<bool> mask(static_cast<std::size_t>(cloud.nop), false);
-  for (const int i : site::indicesOf(cloud, table, subset)) {
-    mask[static_cast<std::size_t>(i)] = true;
-  }
-  const auto idxList = nneigh::getNewNeighbourListByIndex(cloud, cutoff);
-  std::vector<std::vector<int>> idList(idxList.size());
-  for (std::size_t i = 0; i < idxList.size(); ++i) {
-    idList[i].reserve(idxList[i].size());
-    for (const int idx : idxList[i]) {
-      idList[i].push_back(cloud.pts[static_cast<std::size_t>(idx)].atomID);
-    }
-  }
-  const auto d = clump::largestDomain(cloud, idList, mask);
+  const auto d = clump::cutoffDomain(cloud, cutoff, site::indicesOf(cloud, table, subset));
   const char *name =
       subset == site::Kind::apolar ? "apolar" : "polar";
   os << "subset " << name << " n " << d.subset << " largest " << d.largest
@@ -1052,7 +1158,7 @@ int cmdDensityZ(std::ostream &os, Cloud &cloud, int typeI, int bins, int axis) {
         (static_cast<int>(cloud.box.size()) > a)
             ? cloud.box[static_cast<std::size_t>(a)]
             : 0.0;
-    bins = std::max(1, static_cast<int>(std::lround(span / 0.1)));
+    bins = std::max(1, static_cast<int>(rgsafemath::round_inline(span / 0.1)));
   }
   const auto d = site::densityZ(cloud, typeI, bins, axis);
   os << "# z rho\n";
@@ -1073,6 +1179,30 @@ std::vector<std::vector<int>> sixRings(const std::vector<std::vector<int>> &ring
   return six;
 }
 
+// Same degree bound as the primitive store.
+// Above that bound a carried update would keep every ring size.
+// That list exhausted memory on a 3.5 A bcc frame.
+// A cage reads size 6.
+// The updater is dropped and the frame is searched at that size only.
+constexpr int kDenseNeighbourDegree = 64;
+
+bool denseNeighbourhood(const std::vector<std::vector<int>> &idx) {
+  int maxDeg = 0;
+  const int n = static_cast<int>(idx.size());
+  for (int i = 0; i < n; ++i) {
+    int deg = 0;
+    for (const int w : idx[static_cast<std::size_t>(i)]) {
+      if (w >= 0 && w < n && w != i) {
+        ++deg;
+      }
+    }
+    if (deg > maxDeg) {
+      maxDeg = deg;
+    }
+  }
+  return maxDeg > kDenseNeighbourDegree;
+}
+
 //! The graphs one command builds on a frame, each with its own carried state
 enum class GraphSlot { single, strict, permissive };
 
@@ -1091,7 +1221,8 @@ public:
 
   const Rows &rings(GraphSlot slot, const Rows &idx, int depth) {
     const int key = static_cast<int>(slot);
-    if (!carry_) {
+    if (!carry_ || denseNeighbourhood(idx)) {
+      ringUpdaters_.erase({key, depth});
       return scratchRings_[key] = primitive::ringNetwork(idx, depth);
     }
     auto it = ringUpdaters_.find({key, depth});
@@ -1103,11 +1234,15 @@ public:
     return it->second.update(idx);
   }
 
-  // Six-membered rings only. A cold frame does not search for shorter rings.
-  // A carried frame still updates the full network and drops the other sizes.
+  // Six-membered rings only.
+  // A cold frame does not search for shorter rings.
+  // A carried sparse frame updates the full network.
+  // That update drops the other sizes.
+  // A dense frame never builds that network.
   const Rows &hexRings(GraphSlot slot, const Rows &idx) {
     const int key = static_cast<int>(slot) + 8;
-    if (!carry_) {
+    if (!carry_ || denseNeighbourhood(idx)) {
+      ringUpdaters_.erase({static_cast<int>(slot), 6});
       return scratchRings_[key] = primitive::ringNetworkMinSize(idx, 6, 6);
     }
     return scratchRings_[key] = sixRings(rings(slot, idx, 6));
@@ -1141,10 +1276,8 @@ void writePerAtomDump(const std::string &path, const Cloud &cloud, const std::st
   // --jobs workers append to one file; a frame block must not interleave.
   static std::mutex appendMu;
   std::lock_guard<std::mutex> lock(appendMu);
-  std::ofstream out(path, std::ios::app);
-  if (!out) {
-    throw std::runtime_error("cannot write per-atom dump " + path);
-  }
+  seams::ResultFile out("per-atom dump ");
+  out.open(path, std::ios::app);
   out << "ITEM: TIMESTEP\n" << cloud.currentFrame << "\n";
   out << "ITEM: NUMBER OF ATOMS\n" << cloud.nop << "\n";
   gen::writeDumpBoxBounds(out, cloud);
@@ -1155,6 +1288,7 @@ void writePerAtomDump(const std::string &path, const Cloud &cloud, const std::st
     out << pt.atomID << ' ' << pt.type << ' ' << pt.x << ' ' << pt.y << ' ' << pt.z << ' ' << v
         << '\n';
   }
+  out.close();
 }
 
 int cmdFingerprint(std::ostream &os, FrameCarry &carry, Cloud &cloud,
@@ -1455,7 +1589,7 @@ int cmdIons(std::ostream &os, FrameCarry &carry, Cloud &cloud, double cutoff,
 int cmdRdf(std::ostream &os, Cloud &cloud, double rmax, int bins, int typeI,
            int typeJ) {
   if (bins <= 0) {
-    bins = std::max(1, static_cast<int>(std::lround(rmax / 0.1)));
+    bins = std::max(1, static_cast<int>(rgsafemath::round_inline(rmax / 0.1)));
   }
   const int typI = typeOf(cloud, typeI);
   const int typJ = typeJ > 0 ? typeJ : typI;
@@ -1472,7 +1606,7 @@ int cmdRdf(std::ostream &os, Cloud &cloud, double rmax, int bins, int typeI,
 int cmdCn(std::ostream &os, Cloud &cloud, double rmax, int bins, int typeI,
           int typeJ) {
   if (bins <= 0) {
-    bins = std::max(1, static_cast<int>(std::lround(rmax / 0.1)));
+    bins = std::max(1, static_cast<int>(rgsafemath::round_inline(rmax / 0.1)));
   }
   const int typI = typeOf(cloud, typeI);
   const int typJ = typeJ > 0 ? typeJ : typI;
@@ -1493,40 +1627,47 @@ int cmdRings(std::ostream &os, Cloud &cloud, double cutoff, int typeI, int maxSi
     maxSize = 6;
   }
   const int typ = typeOf(cloud, typeI);
-  std::vector<std::vector<int>> rings;
+  // The printed line is the size histogram.
+  // Storing one vector per ring does not scale on a dense cutoff cell.
+  std::vector<std::vector<int>> idx;
   if (!waterTypes.empty()) {
     const auto ids = cutoffWater(cloud, cutoff, typ, waterTypes);
-    const auto idx = nneigh::neighbourListByIndex(cloud, ids);
-    rings = primitive::ringNetwork(idx, maxSize);
+    idx = nneigh::neighbourListByIndex(cloud, ids);
   } else {
     std::vector<int> subset;
-    const std::vector<int> *sub = nullptr;
-    if (typ > 0) {
-      subset.reserve(static_cast<std::size_t>(cloud.nop));
-      for (int i = 0; i < cloud.nop; ++i) {
-        if (cloud.pts[static_cast<std::size_t>(i)].type == typ) {
-          subset.push_back(i);
-        }
-      }
-      sub = &subset;
-    }
     std::vector<int> offsets;
     std::vector<int> cols;
-    if (nneigh::orthoFullCsr(cloud, sub, cutoff, offsets, cols, false)) {
-      rings = primitive::ringNetwork(offsets, cols, maxSize);
+    if (nneigh::orthoFullCsr(cloud, seams::solo::ofType(cloud, typ).subset(subset), cutoff,
+                             offsets, cols, false)) {
+      const int n = static_cast<int>(offsets.size()) - 1;
+      idx.assign(static_cast<std::size_t>(std::max(n, 0)), {});
+      for (int i = 0; i < n; ++i) {
+        const int a = offsets[static_cast<std::size_t>(i)];
+        const int b = offsets[static_cast<std::size_t>(i + 1)];
+        auto &row = idx[static_cast<std::size_t>(i)];
+        row.reserve(static_cast<std::size_t>(std::max(b - a, 0) + 1));
+        row.push_back(i);
+        if (a >= 0 && b >= a && b <= static_cast<int>(cols.size())) {
+          row.insert(row.end(), cols.begin() + a, cols.begin() + b);
+        }
+      }
     } else {
       const auto ids = nneigh::neighListO(cutoff, cloud, typ);
-      const auto idx = nneigh::neighbourListByIndex(cloud, ids);
-      rings = primitive::ringNetwork(idx, maxSize);
+      idx = nneigh::neighbourListByIndex(cloud, ids);
     }
   }
-  std::map<int, int> hist;
-  for (const auto &ring : rings) {
-    hist[static_cast<int>(ring.size())] += 1;
+  const auto hist = primitive::ringCensusCounts(idx, maxSize);
+  std::size_t total = 0;
+  for (int count : hist) {
+    if (count > 0) {
+      total += static_cast<std::size_t>(count);
+    }
   }
-  os << "nop " << cloud.nop << " rings " << rings.size() << "\n";
-  for (const auto &kv : hist) {
-    os << kv.first << " " << kv.second << "\n";
+  os << "nop " << cloud.nop << " rings " << total << "\n";
+  for (int size = 0; size < static_cast<int>(hist.size()); ++size) {
+    if (hist[static_cast<std::size_t>(size)] > 0) {
+      os << size << " " << hist[static_cast<std::size_t>(size)] << "\n";
+    }
   }
   return 0;
 }
@@ -1560,10 +1701,15 @@ int cmdPrisms(std::ostream &os, Cloud &cloud, double cutoff, int typeI) {
 
 int cmdCluster(std::ostream &os, Cloud &cloud, double cutoff, int typeI) {
   const int typ = typeOf(cloud, typeI);
-  const auto ids = nneigh::neighListO(cutoff, cloud, typ);
-  const auto idx = nneigh::neighbourListByIndex(cloud, ids);
-  const std::vector<bool> mask(static_cast<std::size_t>(std::max(cloud.nop, 0)), true);
-  const auto domain = clump::largestDomain(cloud, idx, mask);
+  // Multi-type files contribute only the requested type to the domain.
+  std::vector<int> selected;
+  selected.reserve(cloud.pts.size());
+  for (int i = 0; i < cloud.nop; ++i) {
+    if (cloud.pts[static_cast<std::size_t>(i)].type == typ) {
+      selected.push_back(i);
+    }
+  }
+  const auto domain = clump::cutoffDomain(cloud, cutoff, selected);
   os << "nop " << cloud.nop << " largest " << domain.largest << " subset "
      << domain.subset << " percolation " << domain.percolation << "\n";
   return 0;
@@ -1760,6 +1906,63 @@ int cmdSteinhardt(std::ostream &os, Cloud &cloud, double cutoff, int typeI,
   return 0;
 }
 
+//! The options of the soap command.
+struct SoapFlags {
+  int radial = 4;
+  int degree = 4;
+  double sigma = 0.5;
+  std::string route;
+};
+
+chill::SoapRoute soapRouteOf(const std::string &name) {
+  if (name.empty()) {
+    return chill::SoapRoute::process;
+  }
+  for (const auto route : {chill::SoapRoute::component, chill::SoapRoute::angle}) {
+    if (name == chill::soapRouteName(route)) {
+      return route;
+    }
+  }
+  throw std::invalid_argument("bad --soap-route '" + name + "' (want component|angle)");
+}
+
+//! Prints the spectrum of the frame, the mean of the spectra of its atoms.
+int cmdSoap(std::ostream &os, const Cloud &cloud, double cutoff, const SoapFlags &flags) {
+  const auto route = soapRouteOf(flags.route);
+  const bool finite = std::isfinite(flags.sigma) && std::isfinite(cutoff);
+  if (flags.radial < 1 || flags.degree < 0 || !(flags.sigma > 0.0) || !(cutoff > 0.0) || !finite) {
+    throw std::invalid_argument(
+        "soap needs --soap-n >= 1, --soap-l >= 0, --soap-sigma > 0 and --cutoff > 0");
+  }
+  const std::size_t width = chill::packedSoapWidth(flags.radial, flags.degree);
+  const auto atoms = static_cast<std::size_t>(cloud.nop);
+  std::vector<double> spectra(atoms * width);
+  if (atoms > 0) {
+    chill::writePackedSoap(cloud, flags.radial, flags.degree, cutoff, flags.sigma, spectra.data(),
+                           route);
+  }
+  os << colorizer.heading("nop") << " " << cloud.nop << " " << colorizer.longOption("width") << " "
+     << width << "\n";
+  if (atoms == 0) {
+    return 0;
+  }
+  std::vector<double> entry(atoms);
+  std::size_t slot = 0;
+  for (int n = 0; n < flags.radial; ++n) {
+    for (int other = n; other < flags.radial; ++other) {
+      os << n << " " << other;
+      for (int l = 0; l <= flags.degree; ++l, ++slot) {
+        for (std::size_t i = 0; i < atoms; ++i) {
+          entry[i] = spectra[i * width + slot];
+        }
+        os << " " << rgsafemath::sum2(entry.data(), entry.size()) / cloud.nop;
+      }
+      os << "\n";
+    }
+  }
+  return 0;
+}
+
 // Several signatures joined with '+' share one ring network and one search.
 std::vector<cage::Signature> parseSignatures(const std::string &spec) {
   std::vector<cage::Signature> sigs;
@@ -1821,7 +2024,7 @@ int cmdCages(std::ostream &os, FrameCarry &carry, Cloud &cloud, double cutoff,
         boxPtr = &cloud.box;
       }
       const auto foundOf = cage::findBySignatures(
-          rings, idx, sigs, rank, xyzPtr, boxPtr, window, &cloud.boxLow);
+          rings, idx, sigs, rank, xyzPtr, boxPtr, window, &cloud.boxLow, &cloud.boxEdges);
       for (size_t si = 0; si < sigs.size(); ++si) {
         const auto &sig = sigs[si];
         const auto &found = foundOf[si];
@@ -2166,6 +2369,7 @@ int main(int argc, char *argv[]) {
   std::string cmd;
   std::string file;
   std::string orderSpec;
+  SoapFlags soapFlags;
   std::string typesFlag;
   std::string siteSpec;
   bool ionsFlag = false;
@@ -2212,7 +2416,7 @@ int main(int argc, char *argv[]) {
                  .handler([&]() {
                    std::cout << colorizer.heading("d-SEAMS") << "\n\n";
                    std::cout << parser.formatHelp(progname, colorizer);
-                   std::exit(EXIT_SUCCESS);
+                   std::exit(delivered(EXIT_SUCCESS));
                  }));
 
   parser.add(Option("--version", "-v")
@@ -2224,14 +2428,14 @@ int main(int argc, char *argv[]) {
 #else
                    std::cout << colorizer.progName("seams") << "\n";
 #endif
-                   std::exit(EXIT_SUCCESS);
+                   std::exit(delivered(EXIT_SUCCESS));
                  }));
 
   parser.add(Option("--features")
                  .help("Print compile-time backends")
                  .handler([&]() {
                    printFeatures(std::cout);
-                   std::exit(EXIT_SUCCESS);
+                   std::exit(delivered(EXIT_SUCCESS));
                  }));
 
   parser.add(Option("--no-cite")
@@ -2284,7 +2488,7 @@ int main(int argc, char *argv[]) {
 
   parser.add(Option("--type", "-t")
                  .argName("I")
-                 .help("Atom type (0 guesses oxygen then type 1; "
+                 .help("Atom type (0 guesses the oxygens; "
                        "density-z: 0 is every atom)")
                  .handler([&](std::string_view value) {
                    typeI = parseIntegral<int>(value);
@@ -2333,6 +2537,31 @@ int main(int argc, char *argv[]) {
                  .handler([&](std::string_view value) {
                    orderSpec = std::string(value);
                  }));
+
+  parser.add(
+      Option("--soap-n")
+          .argName("N")
+          .help("soap: radial functions (default 4)")
+          .handler([&](std::string_view value) { soapFlags.radial = parseIntegral<int>(value); }));
+
+  parser.add(
+      Option("--soap-l")
+          .argName("N")
+          .help("soap: largest degree of the harmonics (default 4)")
+          .handler([&](std::string_view value) { soapFlags.degree = parseIntegral<int>(value); }));
+
+  parser.add(Option("--soap-sigma")
+                 .argName("ANGSTROM")
+                 .help("soap: width of the radial functions (default 0.5)")
+                 .handler([&](std::string_view value) {
+                   soapFlags.sigma = parseFloatingPoint<double>(value);
+                 }));
+
+  parser.add(Option("--soap-route")
+                 .argName("NAME")
+                 .help("soap: component (default, faster) or angle, "
+                       "the route of earlier releases (SEAMS_SOAP)")
+                 .handler([&](std::string_view value) { soapFlags.route = std::string(value); }));
 
   parser.add(Option("--cutoff", "-c")
                  .argName("ANGSTROM")
@@ -2408,7 +2637,7 @@ int main(int argc, char *argv[]) {
 
   parser.add(Option("--axis")
                  .argName("XYZ")
-                 .help("Histogram axis for density-z (x|y|z, default z)")
+                 .help("Axis of density-z, --layers and --tum-layers (x|y|z, default z)")
                  .handler([&](std::string_view value) {
                    axisFlag = std::string(value);
                  }));
@@ -2647,7 +2876,8 @@ int main(int argc, char *argv[]) {
   parser.add(Positional("command")
                  .help("read | chill | chill-plus | ovito-chill+ | cages | symmetry | "
                        "rings | prisms | cluster | fingerprint | ions | "
-                       "f4 | steinhardt | rdf | cn | hbonds | pairs | density-z | "
+                       "f4 | steinhardt | soap | rdf | cn | hbonds | pairs | "
+                       "density-z | "
                        "domains")
                  .occurs(zeroOrOneTime)
                  .handler([&](std::string_view value) { cmd = value; }));
@@ -2665,9 +2895,12 @@ int main(int argc, char *argv[]) {
               << "\n";
     return 2;
   }
+  // One rank of a launch prints the results
+  bool prints = true;
 #ifdef SEAMS_HAS_MPI
   // After parsing: --help, --version and --features leave through std::exit
   const FrameRanks ranks(&argc, &argv);
+  prints = ranks.rank == 0;
   if (ranks.active && environmentColorStatus() != ColorStatus::required) {
     // Open MPI gives ranks a terminal even when mpiexec's output is a file
     colorizer = {};
@@ -2721,7 +2954,7 @@ int main(int argc, char *argv[]) {
 
   if (printConfig) {
     seams::cfg::dump(cfg, std::cout);
-    return 0;
+    return prints ? delivered(0) : 0;
   }
 
   if (!typesFlag.empty()) {
@@ -2814,15 +3047,16 @@ int main(int argc, char *argv[]) {
     std::cerr << colorizer.error("domains needs --site") << "\n";
     return 2;
   }
-  std::vector<int> waterTypes;
-  {
-    std::string tok;
-    std::istringstream in(waterTypesFlag);
-    while (std::getline(in, tok, ',')) {
-      if (!tok.empty()) {
-        waterTypes.push_back(parseIntegral<int>(tok));
-      }
-    }
+  std::vector<int> askedTypes;
+  std::vector<int> ionTypes;
+  std::vector<int> guestTypes;
+  try {
+    askedTypes = typeList(waterTypesFlag, "--water-types");
+    ionTypes = typeList(ionTypesFlag, "--ion-types");
+    guestTypes = typeList(guestTypesFlag, "--guest-types");
+  } catch (...) {
+    std::cerr << colorizer.error(exceptionText()) << "\n";
+    return 2;
   }
   if (!molFlag.empty()) {
     const auto spec = trimView(molFlag);
@@ -2838,20 +3072,6 @@ int main(int argc, char *argv[]) {
       molSet = true;
     }
   }
-  std::vector<int> ionTypes;
-  {
-    std::string tok;
-    std::istringstream in(ionTypesFlag);
-    while (std::getline(in, tok, ',')) {
-      if (!tok.empty()) {
-        try {
-          ionTypes.push_back(parseIntegral<int>(tok));
-        } catch (const ParsingException &) {
-          break;
-        }
-      }
-    }
-  }
   site::Kind domainKind = site::Kind::polar;
   if (cmd == "domains") {
     if (subsetFlag == "apolar" || subsetFlag == "tail") {
@@ -2863,13 +3083,31 @@ int main(int argc, char *argv[]) {
       return 2;
     }
   }
+  if (frameSource(file) == FrameSource::dump && isCompressed(file)) {
+    if (prints) {
+      std::cerr << colorizer.error(sinp::unreadFrame(
+                       frame, file, "the file is compressed; decompress it"))
+                << "\n";
+    }
+    return 2;
+  }
 
   auto runOne = [&](std::ostream &os, FrameCarry &carry, Cloud &cloud) {
     if (strictInput && cloud.nop == 0) {
-      os << "input frame " << cloud.currentFrame << " contains no atoms\n";
+      os << noAtoms(cloud.currentFrame);
       return 2;
     }
+    if (cmd != "read" && cloud.nop > 0) {
+      const std::string remark = cellRemark(file, cloud);
+      if (!remark.empty()) {
+        // One write, as a range runs frames in several threads.
+        std::cerr << colorizer.warning(remark) + "\n";
+      }
+    }
     const bool scoring = scoringCommand(cmd);
+    // The types that bond in this frame. A selection of molecules replaces
+    // them, and a range calls this function from several threads.
+    std::vector<int> waterTypes = askedTypes;
     std::vector<water::IonSite> brineIons;
     if (scoring && cloud.nop > 0 &&
         (molSet || !waterTypes.empty() ||
@@ -2909,7 +3147,7 @@ int main(int argc, char *argv[]) {
             waterTypes.clear();
           }
         } else if (typeI <= 0 && frameSource(file) == FrameSource::dump) {
-          cloud = water::keepHistoricalOxygen(cloud);
+          cloud = guessedOxygens(file, cloud);
         }
       } catch (...) {
         os << colorizer.error(exceptionText()) << "\n";
@@ -2971,14 +3209,6 @@ int main(int argc, char *argv[]) {
     }
     if (cmd == "cages") {
       try {
-        std::vector<int> guestTypes;
-        std::string tok;
-        std::istringstream in(guestTypesFlag);
-        while (std::getline(in, tok, ',')) {
-          if (!tok.empty()) {
-            guestTypes.push_back(parseIntegral<int>(tok));
-          }
-        }
         return cmdCages(os, carry, cloud, cutoff, typeI, k, graph, completeFlag,
                         signatureSpec, guestTypes, guestRadius, perAtomPath,
                         insideFlag, incompleteFlag, waterTypes, shapeFlag,
@@ -2999,15 +3229,7 @@ int main(int argc, char *argv[]) {
       }
     }
     if (cmd == "ions") {
-      std::vector<int> parsedIons;
-      std::string tok;
-      std::istringstream in(ionTypesFlag);
-      while (std::getline(in, tok, ',')) {
-        if (!tok.empty()) {
-          parsedIons.push_back(parseIntegral<int>(tok));
-        }
-      }
-      return cmdIons(os, carry, cloud, cutoff, typeI, k, completeFlag, parsedIons,
+      return cmdIons(os, carry, cloud, cutoff, typeI, k, completeFlag, ionTypes,
                      ionCutoff > 0.0 ? ionCutoff : cutoff, perAtomPath,
                      waterTypes);
     }
@@ -3017,6 +3239,14 @@ int main(int argc, char *argv[]) {
     if (cmd == "steinhardt") {
       try {
         return cmdSteinhardt(os, cloud, cutoff, typeI, orderSpec);
+      } catch (...) {
+        os << colorizer.error(exceptionText()) << "\n";
+        return 2;
+      }
+    }
+    if (cmd == "soap") {
+      try {
+        return cmdSoap(os, cloud, cutoff, soapFlags);
       } catch (...) {
         os << colorizer.error(exceptionText()) << "\n";
         return 2;
@@ -3043,7 +3273,14 @@ int main(int argc, char *argv[]) {
     if (cmd == "hbonds") {
       Cloud hCloud;
       try {
-        hCloud = load(file, cloud.currentFrame, htype, loadOptions);
+        // One type is not both the oxygens and the hydrogens. A caller who
+        // names both types may name them equal.
+        if (typeI <= 0 && cloud.nop > 0 && typeOf(cloud, typeI) == htype) {
+          throw std::invalid_argument("oxygens and hydrogens both have type " +
+                                      std::to_string(htype) +
+                                      "; pass --type and --htype");
+        }
+        hCloud = hydrogensOf(file, cloud, typeOf(cloud, typeI), htype, loadOptions);
       } catch (...) {
         std::cerr << colorizer.error(exceptionText()) << "\n";
         return 2;
@@ -3065,7 +3302,7 @@ int main(int argc, char *argv[]) {
   };
 
   const bool scoreGuess =
-      scoringCommand(cmd) && typeI <= 0 && waterTypes.empty() && !molSet &&
+      scoringCommand(cmd) && typeI <= 0 && askedTypes.empty() && !molSet &&
       frameSource(file) == FrameSource::dump;
   const bool rdfPair = (cmd == "rdf" || cmd == "cn") && typesSet;
   const bool loadAll =
@@ -3073,7 +3310,7 @@ int main(int argc, char *argv[]) {
       (cmd == "cn" && ionsFlag) ||
       (rdfPair && rdfTypeI != rdfTypeJ) ||
       (cmd == "density-z" && typeI <= 0) || cmd == "domains" ||
-      !waterTypes.empty() || molSet || scoreGuess;
+      !askedTypes.empty() || molSet || scoreGuess;
   int loadType = typeI;
   if (loadAll) {
     loadType = -1;
@@ -3104,17 +3341,19 @@ int main(int argc, char *argv[]) {
     }
 #endif
     Cloud cloud;
+    std::ostringstream line;
+    FrameCarry frameCarry(false);
+    int rc = 0;
     try {
       cloud = load(file, frame, loadType, loadOptions);
+      rc = runOne(line, frameCarry, cloud);
     } catch (...) {
       std::cerr << colorizer.error(exceptionText()) << "\n";
       return 2;
     }
-    std::ostringstream line;
-    FrameCarry frameCarry(false);
-    const int rc = runOne(line, frameCarry, cloud);
     emitResult(std::cout, outputFormat, cmd, cloud.currentFrame, rc,
                line.str());
+    rc = delivered(rc);
     if (rc == 0) {
       recordCmdCitation(cmd);
       seams::cite::emit_citations(std::cerr, {}, noCite);
@@ -3123,32 +3362,26 @@ int main(int argc, char *argv[]) {
   }
 
   std::mutex outMu;
-  const int outputCount = std::max(0, last - frame + 1);
-  std::vector<std::string> outputLines(static_cast<std::size_t>(outputCount));
-  std::vector<int> outputStatus(static_cast<std::size_t>(outputCount), 0);
-  std::vector<bool> outputSeen(static_cast<std::size_t>(outputCount), false);
+  FrameResults results;
   const int typeFilter = std::max(0, loadType);
   // Set below, before the walk starts, once the frame split is known
   std::unique_ptr<FrameCarry> walkCarry;
+  // The walk of a dump guesses no type and reads every atom. A command then
+  // takes the oxygens of each frame, as it does of a single one, and seams
+  // read shows the whole frame.
+  const bool guess = loadType == 0 && cmd != "read" &&
+                     frameSource(file) == FrameSource::dump;
   auto processFrame = [&](int fr, Cloud &cloud) {
-        if (typeFilter <= 0 && cloud.nop == 0) {
-          cloud = load(file, cloud.currentFrame, loadType, loadOptions);
+        if (guess) {
+          cloud = guessedOxygens(file, cloud);
         }
         std::ostringstream line;
         FrameCarry fresh(false);
         const int one = runOne(line, walkCarry ? *walkCarry : fresh, cloud);
-        {
-          std::lock_guard<std::mutex> lock(outMu);
-          const int index = fr - frame;
-          if (index >= 0 && index < outputCount) {
-            outputLines[static_cast<std::size_t>(index)] = line.str();
-            outputStatus[static_cast<std::size_t>(index)] = one;
-            outputSeen[static_cast<std::size_t>(index)] = true;
-          }
-        }
+        const std::lock_guard<std::mutex> lock(outMu);
+        results[fr] = {one, line.str()};
       };
-  int lo = frame;
-  int hi = last;
+  bool reads = true;
   int part = 0;
   int parts = 1;
 #ifdef SEAMS_HAS_MPI
@@ -3158,7 +3391,7 @@ int main(int argc, char *argv[]) {
   } else if (ranks.rank != 0) {
     // Other readers end a range at its first missing frame, so rank 0
     // reads them alone
-    lo = hi + 1;
+    reads = false;
   }
 #endif
   // One worker sees every frame of its range in order; RingUpdater state
@@ -3171,15 +3404,17 @@ int main(int argc, char *argv[]) {
   // before the gather leaves the other rank blocked in MPI_Gatherv.
   std::string frameError;
   try {
-    forEachInputFrame(file, lo, hi, typeFilter, jobs, loadOptions,
-                      processFrame, part, parts);
+    if (reads) {
+      forEachInputFrame(file, frame, last, typeFilter, jobs, loadOptions,
+                        processFrame, part, parts);
+    }
   } catch (...) {
     frameError = exceptionText();
     std::cerr << colorizer.error(frameError) << "\n";
   }
+  bool whole = frameError.empty();
 #ifdef SEAMS_HAS_MPI
-  if (ranks.size > 1 &&
-      !gatherFrameResults(ranks, outputLines, outputStatus, outputSeen)) {
+  if (ranks.size > 1 && !gatherFrameResults(ranks, results, whole)) {
     if (ranks.rank == 0) {
       std::cerr << colorizer.error("frame results did not gather: past 2 GiB, "
                                    "or a record that does not unpack")
@@ -3188,17 +3423,25 @@ int main(int argc, char *argv[]) {
     return 2;
   }
 #endif
+  // A frame that the file does not have gives no result. The first of them
+  // fails a strict range; a line for each would not end for a large --last.
+  if (strictInput && prints && whole) {
+    const long long missing = firstWithoutResult(results, frame);
+    if (missing <= last) {
+      const int number = static_cast<int>(missing);
+      results[number] = {2, noAtoms(number)};
+    }
+  }
   int rc = 0;
-  for (std::size_t i = 0; i < outputLines.size(); ++i) {
-    if (!outputSeen[i]) {
-      continue;
+  for (const auto &[number, result] : results) {
+    emitResult(std::cout, outputFormat, cmd, number, result.status,
+               result.text);
+    if (rc == 0 && result.status != 0) {
+      rc = result.status;
     }
-    const int frameNumber = frame + static_cast<int>(i);
-    emitResult(std::cout, outputFormat, cmd, frameNumber, outputStatus[i],
-               outputLines[i]);
-    if (rc == 0 && outputStatus[i] != 0) {
-      rc = outputStatus[i];
-    }
+  }
+  if (prints) {
+    rc = delivered(rc);
   }
   if (!frameError.empty()) {
     return 2;

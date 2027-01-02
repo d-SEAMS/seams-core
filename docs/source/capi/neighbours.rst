@@ -4,7 +4,7 @@ Neighbours
 
 Build a neighbour list and read it back.
 
-The stable C interface provides 134 exported functions through ``include/seams.h``.
+The stable C interface provides 136 exported functions through ``include/seams.h``.
 
 .. literalinclude:: ../../../docs/examples/capi_neighbours.c
    :language: c
@@ -25,7 +25,7 @@ Build a cutoff or mutual neighbour list.
     Frame handle that already holds a frame.
 
 ``cutoff``
-    Positive finite cutoff, Angstrom. The mutual graph keeps the four nearest neighbours inside cutoff + 1.5.
+    Positive finite cutoff, Angstrom. The mutual graph uses cutoff + 1.5 as a search hint and keeps reciprocal nominations.
 
 ``type``
     Species to keep. Zero and negative keep every atom.
@@ -40,7 +40,7 @@ Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, 
 
 On the cutoff graph two atoms are neighbours when some periodic image of one lies strictly closer than cutoff to the other. A pair at exactly the cutoff is not listed. The distance is that of the stored coordinates, edges and tilts: where rounding could change the answer, exact arithmetic decides. The list therefore does not depend on the box origin, the order of the atoms or the number of threads. Atoms may lie any number of edges outside the box.
 
-In a tilted cell the edges are those seams_system_box() returns. They can differ from the values passed in by a rounding. The exact test has limits there. It gives up when the cutoff reaches 65536 or more rows of images, or when two atoms are more than about 2^200 edges apart. The nearest image found in binary64 then decides, and the call returns ::SEAMS_ERR_RANGE when the cell is outside the range of that search.
+The edges and tilts are those seams_system_box() returns. The exact test has limits in a tilted cell. It gives up when the cutoff reaches 65536 or more rows of images, or when two atoms are more than about 2^200 edges apart. The nearest image found in binary64 then decides, and the call returns ::SEAMS_ERR_RANGE when the cell is outside the range of that search.
 
 The mutual graph ranks distances computed in binary64. It returns ::SEAMS_ERR_RANGE when linkcell finds no grid for the cell, for example at an edge of 1e160, and when the nearest image is outside the range of the search in binary64. A type that no atom has gives an empty list on both graphs. A list holds at most 2^31 - 1 entries. A longer one returns ::SEAMS_ERR_RANGE.
 
@@ -175,13 +175,13 @@ k-nearest neighbour list.
     Positive neighbour count.
 
 ``cutoff``
-    Nominal positive cutoff, Angstrom. Candidates are taken inside cutoff + 1.5.
+    Positive finite cutoff, Angstrom. The search uses cutoff + 1.5 as a cell-size hint and expands to find k neighbours.
 
 ``type``
     Species filter. Zero and negative keep every atom.
 
 ``mutual``
-    Non-zero keeps the mutual graph. Zero keeps the one-way k-nearest graph.
+    Non-zero requires both atoms to nominate each other. Zero keeps an undirected edge if either atom nominates the other.
 
 ``out``
     Receives a neighbour handle. On failure \*out is NULL.

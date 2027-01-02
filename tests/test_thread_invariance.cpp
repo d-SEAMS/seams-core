@@ -1,30 +1,37 @@
 // The cutoff neighbour list, local Steinhardt q_l, the ring census, CHILL
 // and CHILL+, the shell match, rings with their symmetry codes, cages,
-// prisms, the monolayer census, the 2D RDF and the k-nearest graph at one,
-// two, four and eight OpenMP threads. Every width must return the
-// one-thread arrays exactly: the same CSR entries in the same order, the
-// same labels, rings and counts, and the same floating-point bits.
+// prisms, the monolayer census, the 2D RDF, Voronoi and radical cells and
+// the k-nearest graph at one, two, four and eight OpenMP threads. Every
+// width must return the one-thread arrays exactly: the same CSR entries in
+// the same order, the same labels, rings and counts, and the same
+// floating-point bits.
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <bop.hpp>
 #include <cage_affiliation.hpp>
+#include <euclidean_mic.hpp>
 #include <franzblau.hpp>
+#include <harmonic_arithmetic.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <ozaki.hpp>
 #include <rdf2d.hpp>
 #include <seams.h>
 #include <seams_c_api.h>
+#include <team_sizes.hpp>
 #include <topo_bulk.hpp>
 #include <topo_one_dim.hpp>
 
 #include "ice_ic.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <thread>
 #include <utility>
@@ -486,6 +493,35 @@ TEST_CASE("local q4 and q6 keep every bit at every width", "[thread_invariance]"
   }
 }
 
+TEST_CASE("a cutoff q_l whose list throws leaves the caller's width", "[thread_invariance]") {
+  // The cell is too thin for the image search, so the list reports a range error.
+  Cloud needle;
+  REQUIRE(nneigh::setBoxFromLammpsEdges(needle, 0.0, 0.0, 0.0, 10.0, 10.0, 1.0e-17, 1.0, 0.0,
+                                        0.0));
+  needle.currentFrame = 1;
+  needle.nop = 2;
+  needle.pts.resize(2);
+  for (int i = 0; i < 2; ++i) {
+    auto &p = needle.pts[static_cast<std::size_t>(i)];
+    p.x = 3.0 * i;
+    p.type = 1;
+    p.atomID = i + 1;
+    p.molID = i + 1;
+  }
+  for (const int width : kWidths) {
+    INFO("width " << width);
+    const Width team(width);
+    for (const int l : {4, 6}) {
+      INFO("l " << l);
+      REQUIRE_THROWS_AS(chill::steinhardtQlCutoff(needle, 2.0, l, 1, true),
+                        gen::mic::RangeError);
+#ifdef SEAMS_HAS_OPENMP
+      REQUIRE(omp_get_max_threads() == width);
+#endif
+    }
+  }
+}
+
 TEST_CASE("averaged q6 and a mixed-type q4 keep every bit at every width",
           "[thread_invariance]") {
   Cloud mixed = jittered(iceIc(13824), 0.6, 4);
@@ -618,6 +654,165 @@ TEST_CASE("CHILL and CHILL+ labels and counts are the same at every width",
   }
 }
 
+TEST_CASE("CHILL and CHILL+ bonds are the same on both sides of the size that starts a team",
+          "[thread_invariance][thread_invariance_bond_sizes]") {
+  using seams::product::Mode;
+  using seams::product::Reduction;
+  struct Frame {
+    Cloud cloud;
+    std::vector<std::vector<int>> rows;
+  };
+  std::vector<Frame> frames;
+  for (const int cells : {5, 6, 7, 10, 11, 12, 13}) {
+    Cloud cloud = jittered(iceIc(8 * cells * cells * cells), 0.8, 26);
+    auto rows = nneigh::neighListO(3.5, cloud, 1);
+    frames.push_back({std::move(cloud), std::move(rows)});
+  }
+  // Every bond with the bits of its correlation, then the ice type.
+  const auto bondsOf = [](const Frame &frame, int width, bool plus) {
+    const Width team(width);
+    Cloud cloud = frame.cloud;
+    if (plus) {
+      chill::getCorrelPlus(cloud, frame.rows, false);
+      chill::getIceTypePlusNoPrint(cloud, frame.rows, false);
+    } else {
+      chill::getCorrel(cloud, frame.rows, false);
+      chill::getIceTypeNoPrint(cloud, frame.rows, false);
+    }
+    std::vector<std::uint64_t> out;
+    for (const auto &p : cloud.pts) {
+      for (const auto &bond : p.c_ij) {
+        std::uint64_t bits = 0;
+        std::memcpy(&bits, &bond.c_value, sizeof bits);
+        out.push_back(bits);
+        out.push_back(static_cast<std::uint64_t>(bond.classifier));
+      }
+      out.push_back(static_cast<std::uint64_t>(p.iceType));
+    }
+    return out;
+  };
+  struct Restore {
+    Mode mode = seams::product::mode();
+    Reduction sum = seams::product::reduction();
+    ~Restore() {
+      seams::product::setMode(mode);
+      seams::product::setReduction(sum);
+    }
+  } const restore;
+  for (const Mode mode : {Mode::Fp64, Mode::Dot2, Mode::OzakiI, Mode::OzakiII, Mode::Repro}) {
+    for (const Reduction sum :
+         {Reduction::Left, Reduction::Pairwise, Reduction::Neumaier, Reduction::Repro}) {
+      seams::product::setMode(mode);
+      seams::product::setReduction(sum);
+      const int from = seams::harmonics::bondTeamAtoms(mode, sum);
+      const auto above = std::find_if(frames.begin(), frames.end(),
+                                      [from](const Frame &f) { return f.cloud.nop >= from; });
+      REQUIRE(above != frames.begin());
+      REQUIRE(above != frames.end());
+      for (const Frame *frame : {&*(above - 1), &*above}) {
+        for (const bool plus : {false, true}) {
+          const auto serial = bondsOf(*frame, 1, plus);
+          REQUIRE(serial.size() > static_cast<std::size_t>(5 * frame->cloud.nop));
+          for (const int width : kWidths) {
+            INFO(seams::product::modeName(mode)
+                 << " " << seams::product::reductionName(sum) << ", " << frame->cloud.nop
+                 << " atoms, width " << width << (plus ? ", CHILL+" : ", CHILL"));
+            REQUIRE(bondsOf(*frame, width, plus) == serial);
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("k-nearest rows and q_l are the same on both sides of the size that starts a team",
+          "[thread_invariance][thread_invariance_order_sizes]") {
+  using seams::product::Mode;
+  using seams::product::Reduction;
+  REQUIRE(kFixedWidth);
+  struct Frame {
+    Cloud cloud;
+    std::vector<std::vector<int>> rows;
+  };
+  std::vector<Frame> frames;
+  const auto add = [&frames](Cloud cloud) {
+    cloud = jittered(std::move(cloud), 0.8, 27);
+    auto rows = nneigh::neighListO(3.5, cloud, 1);
+    frames.push_back({std::move(cloud), std::move(rows)});
+  };
+  // Half of the smallest crystal and five whole ones.
+  Cloud half = iceIc(64);
+  half.nop = 32;
+  half.pts.resize(32);
+  for (int id = 33; id <= 64; ++id) {
+    half.idIndexMap.erase(id);
+  }
+  add(std::move(half));
+  for (const int cells : {2, 3, 4, 5, 6}) {
+    add(iceIc(8 * cells * cells * cells));
+  }
+  // The largest frame that stays on the calling thread and the next one.
+  const auto aroundTheSize = [&frames](const auto &alone) {
+    const auto above = std::find_if(frames.begin(), frames.end(),
+                                    [&alone](const Frame &frame) { return !alone(frame); });
+    REQUIRE(above != frames.begin());
+    REQUIRE(above != frames.end());
+    return std::array<const Frame *, 2>{&*(above - 1), &*above};
+  };
+  for (const int k : {4, 12}) {
+    const auto alone = [k](const Frame &frame) {
+      return seams::solo::nearest({frame.cloud}, k);
+    };
+    for (const Frame *frame : aroundTheSize(alone)) {
+      const auto rowsAt = [&](int width) {
+        const Width team(width);
+        return nneigh::kNearestNeighbourList(frame->cloud, k, 5.0, 1, true);
+      };
+      const auto serial = rowsAt(1);
+      REQUIRE(serial.size() == frame->rows.size());
+      for (const int width : kWidths) {
+        INFO(k << " neighbours, " << frame->cloud.nop << " atoms, width " << width);
+        REQUIRE(rowsAt(width) == serial);
+      }
+    }
+  }
+  struct Restore {
+    Mode mode = seams::product::mode();
+    Reduction sum = seams::product::reduction();
+    ~Restore() {
+      seams::product::setMode(mode);
+      seams::product::setReduction(sum);
+    }
+  } const restore;
+  for (const Mode mode : {Mode::Fp64, Mode::Dot2, Mode::OzakiI, Mode::OzakiII, Mode::Repro}) {
+    for (const Reduction sum :
+         {Reduction::Left, Reduction::Pairwise, Reduction::Neumaier, Reduction::Repro}) {
+      seams::product::setMode(mode);
+      seams::product::setReduction(sum);
+      for (const int l : {3, 4, 6, 8, 12}) {
+        const auto alone = [](const Frame &frame) {
+          return seams::solo::orderRows(frame.rows);
+        };
+        for (const Frame *frame : aroundTheSize(alone)) {
+          const auto orderAt = [&](int width) {
+            const Width team(width);
+            return chill::steinhardtQl(frame->cloud, frame->rows, l);
+          };
+          const auto serial = orderAt(1);
+          for (const int width : kWidths) {
+            INFO(seams::product::modeName(mode)
+                 << " " << seams::product::reductionName(sum) << ", l " << l << ", "
+                 << frame->cloud.nop << " atoms, width " << width);
+            const auto order = orderAt(width);
+            requireSameBits(order.ql, serial.ql);
+            requireSameBits(order.qlBar, serial.qlBar);
+          }
+        }
+      }
+    }
+  }
+}
+
 TEST_CASE("the shell match keeps its labels at every width", "[thread_invariance][c_api]") {
   REQUIRE(kFixedWidth);
   const Cloud warm = jittered(iceIc(32768), 0.8, 22);
@@ -645,7 +840,7 @@ TEST_CASE("the shell match keeps its labels at every width", "[thread_invariance
   }
 }
 
-TEST_CASE("rings, their symmetry codes and the cage planes are the same at every width",
+TEST_CASE("rings and their symmetry codes are the same at every width",
           "[thread_invariance][c_api][thread_invariance_rings]") {
   REQUIRE(kFixedWidth);
   const Cloud warm = jittered(iceIc(32768), 0.8, 23);
@@ -657,7 +852,20 @@ TEST_CASE("rings, their symmetry codes and the cage planes are the same at every
   }
   REQUIRE(serialSet.histogram[6] > 0);
   REQUIRE(distinctLabels(serialSet.symmetry) >= 2);
+  for (const int width : kWidths) {
+    if (width == 1) {
+      continue;
+    }
+    INFO("width " << width);
+    const Width team(width);
+    REQUIRE(ringsOf(sys.handle, 0) == serialSet);
+  }
+}
 
+TEST_CASE("the ring network and the cage planes are the same at every width",
+          "[thread_invariance][thread_invariance_planes]") {
+  REQUIRE(kFixedWidth);
+  const Cloud warm = jittered(iceIc(32768), 0.8, 23);
   const auto idx = indexRows(warm, 3.5);
   std::vector<std::vector<int>> serialRings;
   {
@@ -677,7 +885,6 @@ TEST_CASE("rings, their symmetry codes and the cage planes are the same at every
     }
     INFO("width " << width);
     const Width team(width);
-    REQUIRE(ringsOf(sys.handle, 0) == serialSet);
     REQUIRE(primitive::ringNetwork(idx, 6) == serialRings);
     const auto both = ring::cagePlanes(six, idx);
     REQUIRE(both.affiliation.hc == wantAff.hc);
@@ -805,6 +1012,98 @@ TEST_CASE("the monolayer census, the 2D RDF and k-nearest rows are the same at e
     REQUIRE(mutual == serialMutual);
     REQUIRE(all == serialAll);
   }
+}
+
+// The cells of a frame: ordinary, or radical when radii are given.
+struct CellSet {
+  std::vector<double> reals; // volumes, surfaces, face areas and vertices
+  std::vector<std::size_t> offsets;
+  std::vector<int> faces; // neighbours and shifts
+};
+
+CellSet cellsOf(seams_system *handle, const std::vector<double> *radii) {
+  seams_voronoi *cells = nullptr;
+  if (radii == nullptr) {
+    REQUIRE(seams_voronoi_find(handle, 0.0, &cells) == SEAMS_OK);
+  } else {
+    REQUIRE(seams_voronoi_find_radical(handle, radii->data(), radii->size(), 0.0, &cells) ==
+            SEAMS_OK);
+  }
+  seams_voronoi_view view{};
+  REQUIRE(seams_voronoi_get_view(cells, &view) == SEAMS_OK);
+  CellSet out;
+  out.reals.assign(view.volumes, view.volumes + view.n_sites);
+  out.reals.insert(out.reals.end(), view.surface_areas, view.surface_areas + view.n_sites);
+  out.reals.insert(out.reals.end(), view.face_areas, view.face_areas + view.n_faces);
+  out.reals.insert(out.reals.end(), view.vertex_offsets, view.vertex_offsets + 3 * view.n_vertices);
+  out.offsets.assign(view.site_offsets, view.site_offsets + view.n_sites + 1);
+  out.offsets.insert(out.offsets.end(), view.face_offsets, view.face_offsets + view.n_faces + 1);
+  out.faces.assign(view.neighbours, view.neighbours + view.n_faces);
+  out.faces.insert(out.faces.end(), view.shifts, view.shifts + 3 * view.n_faces);
+  seams_voronoi_destroy(cells);
+  return out;
+}
+
+// The cells of a frame have the same bits at these widths as on one thread. The
+// kinds, ordinary or radical, take turns on one handle.
+void requireSameCells(const Cloud &cloud, std::initializer_list<bool> kinds,
+                      std::initializer_list<int> widths) {
+  REQUIRE(kFixedWidth);
+  std::vector<double> radii;
+  Lcg rng(32);
+  for (int i = 0; i < cloud.nop; ++i) {
+    radii.push_back(1.0 + rng.next());
+  }
+  System sys(cloud);
+  for (const bool radical : kinds) {
+    INFO("radical " << radical);
+    const auto cellsAt = [&](int width) {
+      const Width team(width);
+      return cellsOf(sys.handle, radical ? &radii : nullptr);
+    };
+    const CellSet serial = cellsAt(1);
+    for (const int width : widths) {
+      INFO("width " << width);
+      const CellSet cells = cellsAt(width);
+      REQUIRE(cells.offsets == serial.offsets);
+      REQUIRE(cells.faces == serial.faces);
+      requireSameBits(cells.reals, serial.reals);
+    }
+  }
+}
+
+// The cells at the faces of a layer under vacuum need more than one search.
+Cloud layerUnderVacuum() {
+  Cloud layer = jittered(iceIc(4096), 0.5, 31);
+  layer.box[2] *= 3.0;
+  return layer;
+}
+
+TEST_CASE("Voronoi and radical cells are the same at every width",
+          "[thread_invariance][c_api][thread_invariance_cells]") {
+  requireSameCells(jittered(iceIc(4096), 0.5, 31), {false, true}, {2, 4, 8});
+}
+
+TEST_CASE("radical cells of a layer are the same at every width",
+          "[thread_invariance][c_api][thread_invariance_cells]") {
+  requireSameCells(layerUnderVacuum(), {true}, {2, 4, 8});
+}
+
+// The ordinary cells of the layer take most of the time of all cells in a build
+// without optimization, so each width is a test of its own.
+TEST_CASE("Voronoi cells of a layer are the same on two threads as on one",
+          "[thread_invariance][c_api][thread_invariance_layer][two_threads]") {
+  requireSameCells(layerUnderVacuum(), {false}, {2});
+}
+
+TEST_CASE("Voronoi cells of a layer are the same on four threads as on one",
+          "[thread_invariance][c_api][thread_invariance_layer][four_threads]") {
+  requireSameCells(layerUnderVacuum(), {false}, {4});
+}
+
+TEST_CASE("Voronoi cells of a layer are the same on eight threads as on one",
+          "[thread_invariance][c_api][thread_invariance_layer][eight_threads]") {
+  requireSameCells(layerUnderVacuum(), {false}, {8});
 }
 
 struct KnnGraph {
@@ -957,8 +1256,8 @@ TEST_CASE("triclinic C API CSR and tiltFullCsr match neighListO across thread wi
                                 double shiftCoord = 0.0, bool mixedTypes = false) {
     Cloud cloud;
     cloud.currentFrame = 1;
-    REQUIRE(nneigh::setBoxFromLammpsEdges(cloud.box, cloud.boxLow, box9[0], box9[1], box9[2],
-                                          box9[3], box9[4], box9[5], box9[6], box9[7], box9[8]));
+    REQUIRE(nneigh::setBoxFromLammpsEdges(cloud, box9[0], box9[1], box9[2], box9[3], box9[4],
+                                          box9[5], box9[6], box9[7], box9[8]));
     std::uint64_t s = seed;
     const auto nextU = [&]() {
       s = s * 6364136223846793005ULL + 1442695040888963407ULL;

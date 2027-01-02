@@ -13,6 +13,8 @@
 //-----------------------------------------------------------------------------------
 
 #include <cutoff_frame.hpp>
+#include <generic.hpp>
+#include <image_row.hpp>
 #include <index_range.hpp>
 
 #include <algorithm>
@@ -31,7 +33,10 @@
 #include <utility>
 
 #include <neighbours.hpp>
+#include <periodic_rows.hpp>
 #include <region_errors.hpp>
+#include <rgsafemath.hpp>
+#include <team_sizes.hpp>
 #include <thread_team.hpp>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -42,6 +47,7 @@
 #include <minimage.h>
 #endif
 #include <linkcell.hpp>
+#include <vec3.hpp>
 
 namespace {
 
@@ -68,7 +74,7 @@ bool hasPeriodicBox(
   if (yCloud.box.size() >= 3) {
     double H[3][3];
     double origin[3];
-    nneigh::dumpBoundsToH(yCloud.box, yCloud.boxLow, H, origin);
+    nneigh::dumpBoundsToH(yCloud, H, origin);
     if (H[0][0] > 0.0 && H[1][1] > 0.0 && H[2][2] > 0.0) {
       return true;
     }
@@ -102,12 +108,42 @@ std::vector<int> indexToIDTable(
   return indexToID;
 }
 
+//! One flag per atom, set where the map gives the atom's ID to another atom.
+//! Rows by atom ID leave such an atom out. Empty when the map has an entry for
+//! every atom, and for a cloud without a map.
+std::vector<char> atomsWithoutID(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud) {
+  std::vector<char> without;
+  const std::size_t n = static_cast<std::size_t>(std::max(yCloud.nop, 0));
+  if (yCloud.idIndexMap.empty() || yCloud.idIndexMap.size() >= n) {
+    return without;
+  }
+  for (std::size_t i = 0; i < n; i++) {
+    const auto owner = yCloud.idIndexMap.find(yCloud.pts[i].atomID);
+    if (owner != yCloud.idIndexMap.end() && owner->second != static_cast<int>(i)) {
+      without.resize(n, 0);
+      without[i] = 1;
+    }
+  }
+  return without;
+}
+
 // Below this many atoms a row-by-row pass is cheaper than waking a team.
 constexpr int kParallelRowsMinAtoms = 4096;
 
-// Cells of about this many atoms keep a tiny cutoff in a large box under
-// linkcell's mesh limit instead of one cell per cutoff width.
-constexpr double kAtomsPerLinkcellCell = 20.0;
+// linkcell counts the visit of a cell as this many candidate checks when it
+// splits a cutoff into cells, and it refuses a mesh of more cells than this.
+constexpr double kLinkcellVisitCost = 8.0;
+constexpr double kLinkcellMaxCells = 0x1p24;
+
+//! Atoms in a linkcell cell when a cell as wide as the cutoff would be nearly
+//! empty. A search reads the same 27 cells around each cell whatever they
+//! hold. With c atoms in a cell, one atom pays for 27 / c visits and 27 c
+//! checks. For a visit of v checks the sum v / c + c is least at c = sqrt(v),
+//! at every density, cutoff and frame size.
+double atomsPerLinkcellCell(double kept) {
+  return std::max(rgsafemath::sqrt_inline(kLinkcellVisitCost), kept / kLinkcellMaxCells);
+}
 
 //! Volume of the Cartesian extent linkcell bins on a cell with an open
 //! axis: the kept atoms, folded into the cell along the periodic axes of
@@ -129,12 +165,13 @@ double binnedVolume(const Lattice &h, const std::vector<double> &xyz,
     const double sc = h.lz > 0.0 ? r[2] / h.lz : 0.0;
     const double sb = h.ly > 0.0 ? (r[1] - sc * h.yz) / h.ly : 0.0;
     const double sa = h.lx > 0.0 ? (r[0] - sb * h.xy - sc * h.xz) / h.lx : 0.0;
-    const double na = std::floor(sa);
-    const double nb = std::floor(sb);
-    const double nc = std::floor(sc);
-    r[0] -= na * h.lx + nb * h.xy + nc * h.xz;
-    r[1] -= nb * h.ly + nc * h.yz;
-    r[2] -= nc * h.lz;
+    const double na = rgsafemath::floor_inline(sa);
+    const double nb = rgsafemath::floor_inline(sb);
+    const double nc = rgsafemath::floor_inline(sc);
+    const auto whole = seams::vec3::fromFractions(h, na, nb, nc);
+    r[0] -= whole[0];
+    r[1] -= whole[1];
+    r[2] -= whole[2];
     for (std::size_t axis = 0; axis < 3; ++axis) {
       lo[axis] = std::min(lo[axis], r[axis]);
       hi[axis] = std::max(hi[axis], r[axis]);
@@ -348,8 +385,15 @@ CutoffTest linkcellTest(double peak, const Lattice &h, double rcutoff,
   // linkcell keeps its table of partner cells while the cell and the reach stay
   // the same. The next power of two keeps the reach from following the largest
   // coordinate of every frame.
-  span = std::exp2(std::ceil(std::log2(span)));
+  const double half = rgsafemath::ldexp_inline(0.5, rgsafemath::frexp_exponent_inline(span));
+  span = span > half ? 2.0 * half : half;
   return {rcutoff, h, span, pts};
+}
+
+//! Returns the nearest whole number of cell edges in one direction.
+//! A distance inside half an edge stays in the same image.
+double wholeImages(double x, double edge) {
+  return std::fabs(x) <= 0.5 * edge ? 0.0 : rgsafemath::rint_inline(x / edge);
 }
 
 //! Removes from @a csr the pairs that are not inside the cutoff of @a test.
@@ -364,9 +408,6 @@ void keepInside(const CutoffTest &test, const Lattice &h, const std::vector<doub
   const bool tilted = h.tilted();
   const double sure = test.lo2();
   const double *const r = xyz.data();
-  const auto whole = [&](double x, int axis) {
-    return std::fabs(x) <= 0.5 * edge[axis] ? 0.0 : std::rint(x / edge[axis]);
-  };
   const auto outside = [&](int i, int j) {
     const double *const p = r + 3 * static_cast<std::ptrdiff_t>(i);
     const double *const q = r + 3 * static_cast<std::ptrdiff_t>(j);
@@ -374,20 +415,20 @@ void keepInside(const CutoffTest &test, const Lattice &h, const std::vector<doub
     double y = p[1] - q[1];
     double z = p[2] - q[2];
     if (tilted) {
-      const double nc = whole(z, 2);
+      const double nc = wholeImages(z, edge[2]);
       x -= nc * h.xz;
       y -= nc * h.yz;
       z -= nc * h.lz;
-      const double nb = whole(y, 1);
+      const double nb = wholeImages(y, edge[1]);
       x -= nb * h.xy;
       y -= nb * h.ly;
-      x -= whole(x, 0) * h.lx;
+      x -= wholeImages(x, edge[0]) * h.lx;
     } else {
       x = seams::exact::nearZero(x, edge[0]);
       y = seams::exact::nearZero(y, edge[1]);
       z = seams::exact::nearZero(z, edge[2]);
     }
-    return !(x * x + y * y + z * z < sure) && !test.stored(i, j);
+    return !(seams::vec3::squared(x, y, z) < sure) && !test.stored(i, j);
   };
   int *const offsets = csr.offsets.data();
   int *const cols = csr.cols.data();
@@ -460,7 +501,7 @@ void nneigh::linkcellCutoffCsr(
   // linkcell refuses an edge of zero and takes one below it.
   if ((periodic[0] && !(box.lx > 0.0)) || (periodic[1] && !(box.ly > 0.0)) ||
       (periodic[2] && !(box.lz > 0.0))) {
-    throw linkcell::Error("singular or non-positive cell");
+    throw linkcell::Error(LC_STATUS_BAD_CELL, kBadCell);
   }
   const Lattice lattice = periodicLattice(box, periodic);
   double peak = peakOf(xyz, mask);
@@ -489,8 +530,9 @@ void nneigh::linkcellCutoffCsr(
     const double volume = allPeriodic ? lattice.lx * lattice.ly * lattice.lz
                                       : binnedVolume(lattice, xyz, mask, reach);
     if (std::isfinite(volume) && volume > 0.0) {
-      hint = std::max(reach,
-                      std::cbrt(kAtomsPerLinkcellCell * volume / static_cast<double>(kept)));
+      const double atoms = static_cast<double>(kept);
+      hint =
+          std::max(reach, rgsafemath::cbrt_certified(atomsPerLinkcellCell(atoms) * volume / atoms));
     }
   }
   const double none = 0.0;
@@ -503,6 +545,114 @@ void nneigh::linkcellCutoffCsr(
   });
   keepInside(test, lattice, xyz, half, nop, width, out);
 }
+
+namespace {
+
+//! The rows of a list that holds every pair of the atoms @a mask keeps.
+void everyPair(const std::vector<int> &mask, bool half, int nop, int width,
+               linkcell::PairCsr &csr) {
+  std::vector<int> atoms;
+  for (int i = 0; i < nop; ++i) {
+    if (mask.empty() || mask[static_cast<std::size_t>(i)] != 0) {
+      atoms.push_back(i);
+    }
+  }
+  const auto n = static_cast<std::int64_t>(atoms.size());
+  if (n * (n - 1) / (half ? 2 : 1) > std::numeric_limits<int>::max()) {
+    throw linkcell::Error("n * k overflows");
+  }
+  csr.dist2.clear();
+  csr.offsets.assign(static_cast<std::size_t>(nop) + 1, 0);
+  for (std::int64_t k = 0; k < n; ++k) {
+    csr.offsets[static_cast<std::size_t>(atoms[static_cast<std::size_t>(k)]) + 1] =
+        static_cast<int>(half ? n - 1 - k : n - 1);
+  }
+  std::partial_sum(csr.offsets.begin(), csr.offsets.end(), csr.offsets.begin());
+  csr.cols.resize(static_cast<std::size_t>(csr.offsets.back()));
+  forEachRow(static_cast<int>(n), width, [&](int k) {
+    const int i = atoms[static_cast<std::size_t>(k)];
+    int *to = csr.cols.data() + csr.offsets[static_cast<std::size_t>(i)];
+    if (!half) {
+      to = std::copy(atoms.begin(), atoms.begin() + k, to);
+    }
+    std::copy(atoms.begin() + k + 1, atoms.end(), to);
+  });
+}
+
+//! Holds the caller's OpenMP team at @a width threads or fewer for the scope.
+struct TeamAtMost {
+#ifdef SEAMS_HAS_OPENMP
+  int saved = std::max(1, omp_get_max_threads());
+  explicit TeamAtMost(int width) { omp_set_num_threads(std::clamp(width, 1, saved)); }
+  ~TeamAtMost() { omp_set_num_threads(saved); }
+#else
+  explicit TeamAtMost(int) {}
+#endif
+  TeamAtMost(const TeamAtMost &) = delete;
+  TeamAtMost &operator=(const TeamAtMost &) = delete;
+};
+
+enum class CellFallback { Any, VolumeOnly };
+
+//! Cutoff rows of a frame that is periodic along every axis, for every list
+//! by atom ID or cloud index. linkcell refuses a cell that needs too many bins
+//! or images, or whose volume is out of its range. orthoFullCsr lists the same
+//! pairs there. A frame that neither takes throws what linkcell found.
+void periodicRows(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                  double rcutoff, bool half, const std::vector<int> &mask, int threads,
+                  linkcell::PairCsr &out, CellFallback fallback = CellFallback::Any) {
+  const int nop = std::max(yCloud.nop, 0);
+  const gen::FracBox box = gen::makeFracBox(yCloud);
+  const auto usable = [&] {
+    return box.ok && latticeOf(box).finite() &&
+           std::all_of(yCloud.pts.begin(), yCloud.pts.begin() + nop,
+                       [](const auto &p) { return hasPlace(p); });
+  };
+  // Some image of any pair lies within half an edge along z, then y, then x.
+  // Past half the diagonal of those three every pair is inside, and linkcell
+  // would go through all the images out to the cutoff to find that.
+  const double most = 0.5 * seams::vec3::safeNorm({box.lx, box.ly, box.lz}) * (1.0 + 0x1p-48);
+  if (rcutoff > most && std::isfinite(rcutoff) && usable()) {
+    everyPair(mask, half, nop, std::max(1, threads), out);
+    return;
+  }
+  try {
+    nneigh::linkcellCutoffCsr(yCloud, rcutoff, half, kPeriodic, mask, threads, out);
+  } catch (const linkcell::Error &error) {
+    // A CV rebuild reports a mesh that is too fine and keeps its topology.
+    if (fallback == CellFallback::VolumeOnly && !nneigh::badCell(error)) {
+      throw;
+    }
+    std::vector<int> subset;
+    for (std::size_t i = 0; i < mask.size(); ++i) {
+      if (mask[i] != 0) {
+        subset.push_back(static_cast<int>(i));
+      }
+    }
+    const TeamAtMost team(threads);
+    if (!usable() || !nneigh::orthoFullCsr(yCloud, mask.empty() ? nullptr : &subset, rcutoff,
+                                           out.offsets, out.cols, half)) {
+      throw;
+    }
+    out.dist2.clear();
+  }
+}
+
+void periodicIndexRows(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                       double cutoff, std::vector<std::vector<int>> &rows,
+                       const std::vector<int> &mask, int searchWidth, int rowWidth,
+                       CellFallback fallback) {
+  // Capture the caller's buffer by reference. Naming a thread-local
+  // buffer in the row lambda would read each worker's own copy.
+  thread_local linkcell::PairCsr scratch;
+  linkcell::PairCsr &csr = scratch;
+  periodicRows(yCloud, cutoff, false, mask, searchWidth, csr, fallback);
+  rows.resize(static_cast<std::size_t>(yCloud.nop));
+  forEachRow(yCloud.nop, rowWidth,
+             [&](int i) { indexRow(csr, i, rows[static_cast<std::size_t>(i)]); });
+}
+
+} // namespace
 
 /**
  * @details Function for building neighbour lists for each
@@ -558,33 +708,15 @@ bool nneigh::cellListRowsThreaded(
   if (rcutoff <= 0.0 || !hasPeriodicBox(yCloud)) {
     return false;
   }
-  double H[3][3];
-  double origin[3];
-  nneigh::dumpBoundsToH(yCloud.box, yCloud.boxLow, H, origin);
-  const double lx = H[0][0];
-  const double ly = H[1][1];
-  const double lz = H[2][2];
-  const double xy = H[1][0];
-  const double xz = H[2][0];
-  const double yz = H[2][1];
-  if (lx <= 0.0 || ly <= 0.0 || lz <= 0.0) {
+  const gen::FracBox frame = gen::makeFracBox(yCloud);
+  if (!frame.ok) {
     return false;
   }
-  // perpendicular widths of the cell along a, b and c: V / |b x c| etc.
-  const double volume = lx * ly * lz;
-  const auto norm3 = [](double x, double y, double z) {
-    return std::sqrt(x * x + y * y + z * z);
-  };
-  // a = (lx, 0, 0), b = (xy, ly, 0), c = (xz, yz, lz)
-  const double bxc = norm3(ly * lz, -xy * lz, xy * yz - ly * xz);
-  const double cxa = norm3(0.0, xz * 0.0 + lz * lx, -yz * lx);
-  const double axb = norm3(0.0, 0.0, lx * ly);
-  const double width[3] = {volume / bxc, volume / cxa, volume / axb};
-  const gen::FracBox frame = gen::makeFracBox(yCloud);
+  const double width[3] = {frame.wx, frame.wy, frame.wz};
   const CutoffTest test(rcutoff, latticeOf(frame), spanOf(yCloud, frame), yCloud.pts.data());
   int ncell[3];
   for (int k = 0; k < 3; k++) {
-    const double fit = std::min(std::floor(width[k] / test.wide()), kMaxAxisCells);
+    const double fit = std::min(rgsafemath::floor_inline(width[k] / test.wide()), kMaxAxisCells);
     if (!(fit >= 3.0)) {
       return false;
     }
@@ -595,7 +727,7 @@ bool nneigh::cellListRowsThreaded(
   // a place is in no cell and keeps an empty row.
   std::vector<int> cellOf(n, -1);
   const auto wrap = [](double f) {
-    f -= std::floor(f);
+    f -= rgsafemath::floor_inline(f);
     return f >= 1.0 ? 0.0 : f;
   };
   for (std::size_t k = 0; k < n; k++) {
@@ -603,13 +735,8 @@ bool nneigh::cellListRowsThreaded(
     if (!hasPlace(p)) {
       continue;
     }
-    const double rx = p.x - origin[0];
-    const double ry = p.y - origin[1];
-    const double rz = p.z - origin[2];
-    const double fc = rz / lz;
-    const double fb = (ry - fc * yz) / ly;
-    const double fa = (rx - fb * xy - fc * xz) / lx;
-    const double f[3] = {wrap(fa), wrap(fb), wrap(fc)};
+    const auto raw = seams::vec3::fractionsOf(frame, p.x, p.y, p.z);
+    const double f[3] = {wrap(raw[0]), wrap(raw[1]), wrap(raw[2])};
     int c[3];
     for (int d = 0; d < 3; d++) {
       c[d] = std::min(ncell[d] - 1, static_cast<int>(f[d] * ncell[d]));
@@ -812,7 +939,7 @@ void searchSlots(const double *cx, const double *cy, const double *cz, const int
                   dzv += ez;
                 }
               }
-              if (test(dxv * dxv + dyv * dyv + dzv * dzv, i, j)) {
+              if (test(seams::vec3::squared(dxv, dyv, dzv), i, j)) {
                 mine.emplace_back(i, j);
               }
             }
@@ -949,7 +1076,7 @@ bool nneigh::blockWindowRows(
         }
         const double xyz[3] = {p.x, p.y, p.z};
         double f = xyz[axis] / edge;
-        f -= std::floor(f);
+        f -= rgsafemath::floor_inline(f);
         int b = static_cast<int>(f * kBins);
         if (b < 0) {
           b = 0;
@@ -1098,7 +1225,7 @@ bool nneigh::blockWindowRows(
   // one-rank time. Threads of one rank share this loop.
   int nc[3];
   for (int d = 0; d < 3; d++) {
-    const double fit = std::min(std::floor(edge[d] / wide), kMaxAxisCells);
+    const double fit = std::min(rgsafemath::floor_inline(edge[d] / wide), kMaxAxisCells);
     nc[d] = fit >= 1.0 ? static_cast<int>(fit) : 1;
   }
   seams::coarsenUntilFits(nc[0], nc[1], nc[2], 1);
@@ -1207,6 +1334,7 @@ bool nneigh::blockWindowRows(
     }
   }
   const std::vector<int> indexToID = byId ? indexToIDTable(yCloud) : std::vector<int>{};
+  const std::vector<char> without = byId ? atomsWithoutID(yCloud) : std::vector<char>{};
   const auto atoms = static_cast<std::size_t>(n);
   // How many partners each bag adds to a row, then where in the row they go.
   // The bags are shared out by index, so a team smaller than the one that
@@ -1268,13 +1396,18 @@ bool nneigh::blockWindowRows(
       row.clear();
     }
   }
+  // -1 for an atom without an ID of its own. An atom that the map lacks
+  // altogether goes by the ID it carries.
   auto idOf = [&](int i) {
     if (!byId) {
       return i;
     }
     const int mapped = indexToID[static_cast<std::size_t>(i)];
-    if (mapped >= 0) {
+    if (mapped != -1) {
       return mapped;
+    }
+    if (!without.empty() && without[static_cast<std::size_t>(i)] != 0) {
+      return -1;
     }
     return yCloud.pts[static_cast<std::size_t>(i)].atomID;
   };
@@ -1285,7 +1418,7 @@ bool nneigh::blockWindowRows(
   for (int i = 0; i < n; i++) {
     rowErrors.run([&] {
       const int idi = idOf(i);
-      if (idi < 0) {
+      if (idi == -1) {
         return;
       }
       auto &row = rows[static_cast<std::size_t>(i)];
@@ -1298,7 +1431,7 @@ bool nneigh::blockWindowRows(
       std::sort(begin, end);
       for (const int *j = begin; j != end; ++j) {
         const int idj = idOf(*j);
-        if (idj >= 0) {
+        if (idj != -1) {
           row.push_back(idj);
         }
       }
@@ -1341,7 +1474,7 @@ const std::vector<std::vector<int>> &nneigh::reusedShellList(
     });
     return rows;
   }
-  linkcellCutoffCsr(yCloud, rcutoff, false, kPeriodic, {}, width, csr);
+  periodicRows(yCloud, rcutoff, false, {}, width, csr);
   const std::vector<int> indexToID = indexToIDTable(yCloud);
   rows.resize(static_cast<std::size_t>(n));
   forEachRow(n, width, [&](int i) {
@@ -1370,11 +1503,12 @@ bool nneigh::refillNeighListO(double rcutoff,
   if (!hasPeriodicBox(yCloud)) {
     return false;
   }
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, {&typeI, 1}}, rcutoff));
   const int width = cutoffWidth();
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
-  linkcellCutoffCsr(yCloud, rcutoff, false, kPeriodic,
-                    typeMask(yCloud, [typeI](int t) { return t == typeI; }), width, csr);
+  periodicRows(yCloud, rcutoff, false, typeMask(yCloud, [typeI](int t) { return t == typeI; }),
+               width, csr);
   const std::vector<int> indexToID = indexToIDTable(yCloud);
   rows.resize(static_cast<std::size_t>(yCloud.nop));
   forEachRow(yCloud.nop, width,
@@ -1387,14 +1521,19 @@ bool nneigh::refillIndexRows(const molSys::PointCloud<molSys::Point<double>, dou
   if (!hasPeriodicBox(yCloud)) {
     return false;
   }
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud}, cutoff));
   const int width = cutoffWidth();
-  thread_local linkcell::PairCsr scratch;
-  linkcell::PairCsr &csr = scratch;
-  linkcellCutoffCsr(yCloud, cutoff, false, kPeriodic, {}, width, csr);
-  rows.resize(static_cast<std::size_t>(yCloud.nop));
-  forEachRow(yCloud.nop, width,
-             [&](int i) { indexRow(csr, i, rows[static_cast<std::size_t>(i)]); });
+  periodicIndexRows(yCloud, cutoff, rows, {}, width, width, CellFallback::Any);
   return true;
+}
+
+void nneigh::refillSelectedRows(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
+                               double cutoff, std::vector<std::vector<int>> &rows,
+                               const std::vector<int> &mask, int width) {
+  if (!mask.empty() && mask.size() != static_cast<std::size_t>(yCloud.nop)) {
+    throw std::invalid_argument("the selection mask must have one entry per atom");
+  }
+  periodicIndexRows(yCloud, cutoff, rows, mask, width, width, CellFallback::VolumeOnly);
 }
 
 std::vector<std::vector<int>>
@@ -1404,6 +1543,7 @@ nneigh::neighListLinkcell(
   if (!hasPeriodicBox(yCloud) || !(rcutoff > 0.0) || yCloud.nop <= 0) {
     return {};
   }
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, {&typeI, 1}}, rcutoff));
   const seams::PinSession placed;
   seams::prepareCompute();
   int pool = cutoffWidth();
@@ -1416,18 +1556,14 @@ nneigh::neighListLinkcell(
     pool = std::min(pool, 4);
     wide = std::min(wide, 4);
   }
-#ifdef SEAMS_HAS_OPENMP
-  if (!omp_in_parallel()) {
-    omp_set_num_threads(pool);
-  }
-#endif
+  const TeamAtMost team(pool);
   const auto mask = typeMask(yCloud, [typeI](int t) { return t == typeI; });
   if (!mask.empty() && std::find(mask.begin(), mask.end(), 1) == mask.end()) {
     return {};
   }
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
-  linkcellCutoffCsr(yCloud, rcutoff, false, kPeriodic, mask, wide, csr);
+  periodicRows(yCloud, rcutoff, false, mask, wide, csr);
   return idRows(csr, indexToIDTable(yCloud), yCloud.nop, pool);
 }
 
@@ -1438,6 +1574,7 @@ nneigh::neighListO(double rcutoff,
   // The row fill is an OpenMP walk. Pausing that team here makes the
   // next region pay a wake-up, and an unsized Rayon pool would spin beside
   // it. Record the OpenMP width for linkcell and leave the team running.
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, {&typeI, 1}}, rcutoff));
   const seams::PinSession placed;
   seams::prepareCompute();
   if (!hasPeriodicBox(yCloud)) {
@@ -1446,9 +1583,8 @@ nneigh::neighListO(double rcutoff,
   const int width = cutoffWidth();
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
-  linkcellCutoffCsr(yCloud, rcutoff, false, kPeriodic,
-                    typeMask(yCloud, [typeI](int t) { return t == typeI; }),
-                    seams::poolWidth(width), csr);
+  periodicRows(yCloud, rcutoff, false, typeMask(yCloud, [typeI](int t) { return t == typeI; }),
+               seams::poolWidth(width), csr);
   return idRows(csr, indexToIDTable(yCloud), yCloud.nop, width);
 }
 
@@ -1470,6 +1606,8 @@ nneigh::neighListPair(
   if (typeI == typeJ) {
     return neighListO(rcutoff, yCloud, typeI);
   }
+  const std::array<int, 2> both{typeI, typeJ};
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, both}, rcutoff));
   const seams::PinSession placed;
   seams::prepareCompute();
   if (!hasPeriodicBox(yCloud)) {
@@ -1478,9 +1616,9 @@ nneigh::neighListPair(
   const int width = cutoffWidth();
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
-  linkcellCutoffCsr(yCloud, rcutoff, false, kPeriodic,
-                    typeMask(yCloud, [typeI, typeJ](int t) { return t == typeI || t == typeJ; }),
-                    seams::poolWidth(width), csr);
+  periodicRows(yCloud, rcutoff, false,
+               typeMask(yCloud, [typeI, typeJ](int t) { return t == typeI || t == typeJ; }),
+               seams::poolWidth(width), csr);
   const std::vector<int> indexToID = indexToIDTable(yCloud);
   std::vector<std::vector<int>> nList(static_cast<std::size_t>(yCloud.nop));
   forEachRow(yCloud.nop, width, [&](int i) {
@@ -1507,6 +1645,43 @@ nneigh::neighListPair(
   return nList;
 }
 
+linkcell::PairCsr nneigh::selectedHalfPairs(
+    const molSys::PointCloud<molSys::Point<double>, double> &cloud,
+    double cutoff, const std::vector<int> &mask) {
+  const seams::CallerOnly alone(seams::solo::cutoffList({cloud}, cutoff));
+  const seams::PinSession placed;
+  seams::prepareCompute();
+  linkcell::PairCsr out;
+  if (hasPeriodicBox(cloud)) {
+    periodicRows(cloud, cutoff, true, mask, seams::poolWidth(cutoffWidth()), out);
+  }
+  return out;
+}
+
+void nneigh::halfPairs(double rcutoff,
+                       const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int typeI,
+                       int typeJ, linkcell::PairCsr &out) {
+  const std::array<int, 2> both{typeI, typeJ};
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, both}, rcutoff));
+  const seams::PinSession placed;
+  seams::prepareCompute();
+  out.offsets.clear();
+  out.cols.clear();
+  if (!hasPeriodicBox(yCloud)) {
+    return;
+  }
+  const std::vector<int> indexToID = indexToIDTable(yCloud);
+  std::vector<int> mask(static_cast<std::size_t>(yCloud.nop));
+  for (std::size_t i = 0; i < mask.size(); ++i) {
+    const int type = yCloud.pts[i].type;
+    mask[i] = (type == typeI || type == typeJ) && indexToID[i] != -1 ? 1 : 0;
+  }
+  if (std::find(mask.begin(), mask.end(), 0) == mask.end()) {
+    mask.clear();
+  }
+  periodicRows(yCloud, rcutoff, true, mask, seams::poolWidth(cutoffWidth()), out);
+}
+
 /**
  * @details Function for building neighbour lists for each
  *  particle of only one type, from linkcell's half CSR rows. This
@@ -1522,6 +1697,7 @@ std::vector<std::vector<int>>
 nneigh::halfNeighList(double rcutoff,
                       const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                       int typeI) {
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, {&typeI, 1}}, rcutoff));
   const seams::PinSession placed;
   seams::prepareCompute();
   if (!hasPeriodicBox(yCloud)) {
@@ -1530,9 +1706,8 @@ nneigh::halfNeighList(double rcutoff,
   const int width = cutoffWidth();
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
-  linkcellCutoffCsr(yCloud, rcutoff, true, kPeriodic,
-                    typeMask(yCloud, [typeI](int t) { return t == typeI; }),
-                    seams::poolWidth(width), csr);
+  periodicRows(yCloud, rcutoff, true, typeMask(yCloud, [typeI](int t) { return t == typeI; }),
+               seams::poolWidth(width), csr);
   return idRows(csr, indexToIDTable(yCloud), yCloud.nop, width);
 }
 
@@ -1548,18 +1723,16 @@ nneigh::halfNeighList(double rcutoff,
  */
 std::vector<std::vector<int>> nneigh::getNewNeighbourListByIndex(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff) {
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud}, cutoff));
   const seams::PinSession placed;
   seams::prepareCompute();
   if (!hasPeriodicBox(yCloud)) {
     return {};
   }
   const int width = cutoffWidth();
-  thread_local linkcell::PairCsr scratch;
-  linkcell::PairCsr &csr = scratch;
-  linkcellCutoffCsr(yCloud, cutoff, false, kPeriodic, {}, seams::poolWidth(width), csr);
-  std::vector<std::vector<int>> nList(static_cast<std::size_t>(yCloud.nop));
-  forEachRow(yCloud.nop, width,
-             [&](int i) { indexRow(csr, i, nList[static_cast<std::size_t>(i)]); });
+  std::vector<std::vector<int>> nList;
+  periodicIndexRows(yCloud, cutoff, nList, {}, seams::poolWidth(width), width,
+                    CellFallback::Any);
   return nList;
 }
 
@@ -1696,7 +1869,7 @@ double fourNeighbourEdge(const molSys::PointCloud<molSys::Point<double>, double>
     return hint;
   }
   const double longest = std::max({cloud.box[0], cloud.box[1], cloud.box[2]});
-  const double bins = std::min(256.0, std::cbrt(0.5 * cloud.nop));
+  const double bins = std::min(256.0, rgsafemath::cbrt_certified(0.5 * cloud.nop));
   const double edge = longest / bins;
   return edge > 0.0 ? std::min(hint, edge) : hint;
 }
@@ -1719,8 +1892,7 @@ void nominateByLinkcell(
   if (!stageLinkcell(yCloud, typeI, types, xyz, mask, maskPtr)) {
     return;
   }
-  const linkcell::Cell cell =
-      nneigh::lammpsBoxToLinkcell(yCloud.box, yCloud.boxLow);
+  const linkcell::Cell cell = nneigh::lammpsBoxToLinkcell(yCloud);
   cellHint = fourNeighbourEdge(yCloud, k, maskPtr, cellHint);
   seams::withTeamAsleep(seams::teamWidth(), [&] {
     linkcell::knearest_into(xyz.data(), static_cast<std::size_t>(n), cell,
@@ -1741,7 +1913,35 @@ std::vector<int> nominatePacked(
   return nom;
 }
 
-bool listsPacked(const std::vector<int> &nom, int n, int k, int i, int j) {
+// Nominations for rows by atom ID: nominatePacked without the atoms flagged in
+// without. They were in the search, so a row can be left with fewer than k.
+std::vector<int> nominateByID(
+    const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int k,
+    int typeI, double cellHint, const std::vector<char> &without,
+    const std::vector<int> *types = nullptr) {
+  std::vector<int> nom = nominatePacked(yCloud, k, typeI, cellHint, types);
+  if (!without.empty()) {
+    for (std::size_t slot = 0; slot < nom.size(); slot++) {
+      const int j = nom[slot];
+      if (j >= 0 && (without[slot / static_cast<std::size_t>(k)] != 0 ||
+                     without[static_cast<std::size_t>(j)] != 0)) {
+        nom[slot] = -1;
+      }
+    }
+  }
+  return nom;
+}
+
+// Empties the rows of the atoms flagged in without.
+void dropRows(const std::vector<char> &without, std::vector<std::vector<int>> &rows) {
+  for (std::size_t i = 0; i < without.size(); i++) {
+    if (without[i] != 0) {
+      rows[i].clear();
+    }
+  }
+}
+
+[[maybe_unused]] bool listsPacked(const std::vector<int> &nom, int n, int k, int i, int j) {
   if (i < 0 || i >= n) {
     return false;
   }
@@ -1755,7 +1955,7 @@ bool listsPacked(const std::vector<int> &nom, int n, int k, int i, int j) {
   return false;
 }
 
-void addUndirectedIDs(
+[[maybe_unused]] void addUndirectedIDs(
     std::vector<std::vector<int>> &out,
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int i,
     int j) {
@@ -1849,53 +2049,44 @@ void fillGraphFromNom(
     return;
   }
 #endif
-  std::vector<int> deg(static_cast<std::size_t>(n), 0);
+  // Whether j lists i back is a coin toss, so the accepted edges are packed
+  // without a branch, and both passes over them read one list.
+  const auto rows = static_cast<std::size_t>(n);
+  const auto width = static_cast<std::size_t>(std::max(k, 0));
+  const auto edge = std::make_unique_for_overwrite<int[]>(2 * rows * width);
+  const auto degree = std::make_unique<int[]>(rows);
+  std::size_t edges = 0;
   for (int i = 0; i < n; i++) {
-    for (int t = 0; t < k; t++) {
-      const int j =
-          nom[static_cast<std::size_t>(i) * static_cast<std::size_t>(k) +
-              static_cast<std::size_t>(t)];
-      if (j < 0 || j >= n || j == i) {
-        continue;
+    const int *mine = nom.data() + static_cast<std::size_t>(i) * width;
+    for (std::size_t t = 0; t < width; t++) {
+      const int j = mine[t];
+      const bool named = j >= 0 && j < n && j != i;
+      const int *theirs = nom.data() + static_cast<std::size_t>(named ? j : i) * width;
+      bool listed = false;
+      for (std::size_t u = 0; u < width; u++) {
+        listed |= theirs[u] == i;
       }
-      const bool listed = listsPacked(nom, n, k, j, i);
-      if (mutual) {
-        if (i < j && listed) {
-          deg[static_cast<std::size_t>(i)]++;
-          deg[static_cast<std::size_t>(j)]++;
-        }
-      } else if (i < j || !listed) {
-        deg[static_cast<std::size_t>(i)]++;
-        deg[static_cast<std::size_t>(j)]++;
-      }
+      const bool taken = named & (mutual ? (i < j) & listed : (i < j) | !listed);
+      edge[2 * edges] = i;
+      edge[2 * edges + 1] = j;
+      edges += taken;
     }
   }
-  out.assign(static_cast<std::size_t>(n), {});
-  for (int i = 0; i < n; i++) {
-    out[static_cast<std::size_t>(i)].reserve(
-        static_cast<std::size_t>(1 + deg[static_cast<std::size_t>(i)]));
-    out[static_cast<std::size_t>(i)].push_back(
-        yCloud.pts[static_cast<std::size_t>(i)].atomID);
+  for (std::size_t e = 0; e < 2 * edges; e++) {
+    ++degree[static_cast<std::size_t>(edge[e])];
   }
-  for (int i = 0; i < n; i++) {
-    for (int t = 0; t < k; t++) {
-      const int j =
-          nom[static_cast<std::size_t>(i) * static_cast<std::size_t>(k) +
-              static_cast<std::size_t>(t)];
-      if (j < 0 || j >= n || j == i) {
-        continue;
-      }
-      const bool listed = listsPacked(nom, n, k, j, i);
-      if (mutual) {
-        if (i < j && listed) {
-          addUndirectedIDs(out, yCloud, i, j);
-        }
-      } else if (i < j) {
-        addUndirectedIDs(out, yCloud, i, j);
-      } else if (!listed) {
-        addUndirectedIDs(out, yCloud, i, j);
-      }
-    }
+  const auto id = std::make_unique_for_overwrite<int[]>(rows);
+  out.assign(rows, {});
+  for (std::size_t i = 0; i < rows; i++) {
+    id[i] = yCloud.pts[i].atomID;
+    out[i].reserve(1 + static_cast<std::size_t>(degree[i]));
+    out[i].push_back(id[i]);
+  }
+  for (std::size_t e = 0; e < edges; e++) {
+    const auto i = static_cast<std::size_t>(edge[2 * e]);
+    const auto j = static_cast<std::size_t>(edge[2 * e + 1]);
+    out[i].push_back(id[j]);
+    out[j].push_back(id[i]);
   }
 }
 
@@ -1985,8 +2176,11 @@ bool nneigh::directedKNearestCsr(
   if (n <= 0 || k <= 0 || yCloud.box.size() < 3) {
     return false;
   }
+  constexpr int typeI = 1;
+  const seams::CallerOnly alone(seams::solo::nearest({yCloud, {&typeI, 1}}, k));
+  lc_set_threads(seams::poolFor(n));
   const double hint = candidateCutoff > 0.0 ? 0.75 * candidateCutoff : 3.0;
-  const auto nom = nominatePacked(yCloud, k, 1, hint);
+  const auto nom = nominatePacked(yCloud, k, typeI, hint);
   std::vector<int> counts(static_cast<std::size_t>(n), 0);
   for (int i = 0; i < n; i++) {
     for (int t = 0; t < k; t++) {
@@ -2018,6 +2212,7 @@ std::vector<std::vector<int>>
 nneigh::kNearestNeighbourList(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int k,
     double candidateCutoff, int typeI, bool mutual) {
+  const seams::CallerOnly alone(seams::solo::nearest({yCloud, {&typeI, 1}}, k));
   const seams::PinSession placed;
   seams::prepareCompute();
   [[maybe_unused]] const seams::TeamWidth team(yCloud.nop);
@@ -2028,10 +2223,12 @@ nneigh::kNearestNeighbourList(
   const double hint = candidateCutoff > 0.0 ? 0.75 * candidateCutoff : 3.0;
   const bool timing = std::getenv("SEAMS_KNN_TIME") != nullptr;
   const auto t0 = std::chrono::steady_clock::now();
-  const auto nom = nominatePacked(yCloud, k, typeI, hint);
+  const std::vector<char> without = atomsWithoutID(yCloud);
+  const auto nom = nominateByID(yCloud, k, typeI, hint, without);
   const auto tNom = std::chrono::steady_clock::now();
   std::vector<std::vector<int>> out;
   fillGraphFromNom(yCloud, nom, k, mutual, out);
+  dropRows(without, out);
   if (timing) {
     const auto ms = [](auto a, auto b) {
       return std::chrono::duration<double, std::milli>(b - a).count();
@@ -2045,6 +2242,7 @@ nneigh::kNearestNeighbourList(
 void nneigh::kNearestCsr(const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int k,
                          double candidateCutoff, int typeI, bool mutual,
                          std::vector<int> &offsets, std::vector<int> &cols, bool park) {
+  const seams::CallerOnly alone(seams::solo::nearest({yCloud, {&typeI, 1}}, k));
   seams::prepareCompute();
   [[maybe_unused]] const seams::TeamWidth team(yCloud.nop);
   // The search and the graph build share one linkcell region. An OpenMP
@@ -2057,10 +2255,12 @@ void nneigh::kNearestCsr(const molSys::PointCloud<molSys::Point<double>, double>
   if (omp_in_parallel()) {
     lc_set_threads(1);
   } else {
-    if (park) {
+    const int width = seams::poolFor(yCloud.nop);
+    // A search on the caller alone needs none of those cores.
+    if (park && width > 1) {
       omp_pause_resource_all(omp_pause_soft);
     }
-    lc_set_threads(seams::poolFor(yCloud.nop));
+    lc_set_threads(width);
   }
 #else
   (void)park;
@@ -2085,7 +2285,7 @@ void nneigh::kNearestCsr(const molSys::PointCloud<molSys::Point<double>, double>
     return;
   }
   linkcell::knearest_csr(xyz.data(), static_cast<std::size_t>(n),
-                         nneigh::lammpsBoxToLinkcell(yCloud.box, yCloud.boxLow),
+                         nneigh::lammpsBoxToLinkcell(yCloud),
                          static_cast<std::size_t>(k), mutual, offsets, cols, maskPtr,
                          fourNeighbourEdge(yCloud, k, maskPtr, hint));
 }
@@ -2097,6 +2297,7 @@ void nneigh::kNearestPacked(
   // The q path calls this and then an OpenMP harmonic. Pausing the team
   // here makes the next parallel region pay a wake-up, which is the
   // several-millisecond swing on a few thousand atoms.
+  const seams::CallerOnly alone(seams::solo::nearest({yCloud, {&typeI, 1}}, k));
   const seams::PinSession placed;
   seams::prepareCompute();
   lc_set_threads(seams::poolFor(yCloud.nop));
@@ -2127,14 +2328,18 @@ nneigh::kNearestNeighbourPair(
   if (yCloud.nop <= 0 || k <= 0) {
     return {{}, {}};
   }
+  const seams::CallerOnly alone(seams::solo::nearest({yCloud, {&typeI, 1}}, k));
   const seams::PinSession placed;
   seams::prepareCompute();
   lc_set_threads(seams::poolFor(yCloud.nop));
   const double hint = candidateCutoff > 0.0 ? 0.75 * candidateCutoff : 3.0;
-  const auto nom = nominatePacked(yCloud, k, typeI, hint);
+  const std::vector<char> without = atomsWithoutID(yCloud);
+  const auto nom = nominateByID(yCloud, k, typeI, hint, without);
   std::vector<std::vector<int>> mutual;
   std::vector<std::vector<int>> uni;
   fillBothGraphsFromNom(yCloud, nom, k, mutual, uni);
+  dropRows(without, mutual);
+  dropRows(without, uni);
   return {std::move(mutual), std::move(uni)};
 }
 
@@ -2142,6 +2347,7 @@ std::vector<std::vector<int>>
 nneigh::kNearestNeighbourList(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int k,
     double candidateCutoff, const std::vector<int> &types, bool mutual) {
+  const seams::CallerOnly alone(seams::solo::nearest({yCloud, types}, k));
   const seams::PinSession placed;
   seams::prepareCompute();
   [[maybe_unused]] const seams::TeamWidth team(yCloud.nop);
@@ -2150,9 +2356,11 @@ nneigh::kNearestNeighbourList(
     return {};
   }
   const double hint = candidateCutoff > 0.0 ? 0.75 * candidateCutoff : 3.0;
-  const auto nom = nominatePacked(yCloud, k, types.front(), hint, &types);
+  const std::vector<char> without = atomsWithoutID(yCloud);
+  const auto nom = nominateByID(yCloud, k, types.front(), hint, without, &types);
   std::vector<std::vector<int>> out;
   fillGraphFromNom(yCloud, nom, k, mutual, out);
+  dropRows(without, out);
   return out;
 }
 
@@ -2163,14 +2371,18 @@ nneigh::kNearestNeighbourPair(
   if (yCloud.nop <= 0 || k <= 0 || types.empty()) {
     return {{}, {}};
   }
+  const seams::CallerOnly alone(seams::solo::nearest({yCloud, types}, k));
   const seams::PinSession placed;
   seams::prepareCompute();
   lc_set_threads(seams::poolFor(yCloud.nop));
   const double hint = candidateCutoff > 0.0 ? 0.75 * candidateCutoff : 3.0;
-  const auto nom = nominatePacked(yCloud, k, types.front(), hint, &types);
+  const std::vector<char> without = atomsWithoutID(yCloud);
+  const auto nom = nominateByID(yCloud, k, types.front(), hint, without, &types);
   std::vector<std::vector<int>> mutual;
   std::vector<std::vector<int>> uni;
   fillBothGraphsFromNom(yCloud, nom, k, mutual, uni);
+  dropRows(without, mutual);
+  dropRows(without, uni);
   return {std::move(mutual), std::move(uni)};
 }
 
@@ -2201,7 +2413,9 @@ std::vector<std::tuple<int, int, double>> nneigh::nearestUnlike(
     return out;
   }
 
-  const gen::FracBox frame = gen::makeFracBox(yCloud);
+  const gen::ImageRow images(yCloud);
+  const gen::FracBox &frame = images.box();
+  const std::vector<double> xyz = gen::ImageRow::pack(yCloud, jIdx);
   std::vector<int> iIdx;
   iIdx.reserve(static_cast<std::size_t>(yCloud.nop));
   for (int i = 0; i < yCloud.nop; i++) {
@@ -2212,14 +2426,6 @@ std::vector<std::tuple<int, int, double>> nneigh::nearestUnlike(
   out.resize(iIdx.size());
   const int nI = static_cast<int>(iIdx.size());
   const std::size_t nJ = jIdx.size();
-  double span = 0.0;
-  for (const auto &p : yCloud.pts) {
-    span = std::max(span, std::max(std::fabs(p.x), std::max(std::fabs(p.y), std::fabs(p.z))));
-  }
-  // An uncertified wrap can sit inside the Smith ball and still be the
-  // wrong image. Every pair then takes the reducer, not the fractional
-  // distance.
-  const bool trustPlain = frame.ok && gen::plainWrapCertifies(frame, span);
   seams::RegionErrors errors;
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp parallel if (nI >= 256)
@@ -2234,50 +2440,32 @@ std::vector<std::tuple<int, int, double>> nneigh::nearestUnlike(
       errors.run([&] {
         const int i = iIdx[static_cast<std::size_t>(t)];
         const auto &pi = yCloud.pts[static_cast<std::size_t>(i)];
-        for (std::size_t k = 0; k < nJ; k++) {
-          const int j = jIdx[k];
-          const auto &pj = yCloud.pts[static_cast<std::size_t>(j)];
-          if (frame.ok && trustPlain) {
-            row[k] = gen::fracDistSq(frame, pi.x, pi.y, pi.z, pj.x, pj.y, pj.z);
-          } else if (frame.ok) {
-            const auto dr = gen::exactDelta(frame, pi.x, pi.y, pi.z, pj.x, pj.y, pj.z);
-            row[k] = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
-          } else {
-            row[k] = gen::periodicDistSq(frame, yCloud, i, j);
+        const double at[3] = {pi.x, pi.y, pi.z};
+        if (!images.squared(at, xyz.data(), nJ, row.data(), 0.0)) {
+          for (std::size_t k = 0; k < nJ; k++) {
+            row[k] = gen::periodicDistSq(frame, yCloud, i, jIdx[k]);
           }
         }
         int bestJ = -1;
-        double bestD2 = std::numeric_limits<double>::infinity();
-        for (std::size_t k = 0; k < nJ; k++) {
-          if (jIdx[k] != i && row[k] < bestD2) {
-            bestD2 = row[k];
-            bestJ = jIdx[k];
-          }
-        }
-        // Past the Smith ball the fractional image is not the shortest.
-        // Recompute those pairs. An uncertified cell already used exactDelta.
-        if (bestJ >= 0 && trustPlain && !gen::smithInside(frame, bestD2)) {
+        double bestD2 = 0.0;
+        const auto scan = [&] {
           bestJ = -1;
           bestD2 = std::numeric_limits<double>::infinity();
           for (std::size_t k = 0; k < nJ; k++) {
-            const int j = jIdx[k];
-            if (j == i) {
-              continue;
-            }
-            double d2 = row[k];
-            if (!gen::smithInside(frame, d2)) {
-              const auto &pj = yCloud.pts[static_cast<std::size_t>(j)];
-              const auto dr = gen::exactDelta(frame, pi.x, pi.y, pi.z, pj.x, pj.y, pj.z);
-              d2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
-            }
-            if (d2 < bestD2) {
-              bestD2 = d2;
-              bestJ = j;
+            if (jIdx[k] != i && row[k] < bestD2) {
+              bestD2 = row[k];
+              bestJ = jIdx[k];
             }
           }
+        };
+        scan();
+        // Past the Smith ball the fractional image is not the shortest.
+        if (bestJ >= 0 && frame.triclinic && !gen::smithInside(frame, bestD2)) {
+          images.tighten(at, xyz.data(), nJ, row.data());
+          scan();
         }
         if (bestJ >= 0) {
-          out[static_cast<std::size_t>(t)] = {i, bestJ, std::sqrt(bestD2)};
+          out[static_cast<std::size_t>(t)] = {i, bestJ, rgsafemath::sqrt_inline(bestD2)};
         } else {
           out[static_cast<std::size_t>(t)] = {-1, -1, 0.0};
         }
@@ -2340,28 +2528,28 @@ std::pair<double, double> nneigh::shellSeparation(
   double maxKth = 0.0;
   double minNext = 0.0;
   bool haveNext = false;
-  const gen::FracBox frame = gen::makeFracBox(yCloud);
-  double span = 0.0;
-  for (const auto &p : yCloud.pts) {
-    span = std::max(span, std::max(std::fabs(p.x), std::max(std::fabs(p.y), std::fabs(p.z))));
-  }
-  const bool trustPlain = frame.ok && gen::plainWrapCertifies(frame, span);
-  std::vector<double> dists;
+  std::vector<int> sites;
   for (int i = 0; i < yCloud.nop; i++) {
-    if (yCloud.pts[static_cast<std::size_t>(i)].type != typeI) {
-      continue;
+    if (yCloud.pts[static_cast<std::size_t>(i)].type == typeI) {
+      sites.push_back(i);
     }
-    const auto &pi = yCloud.pts[static_cast<std::size_t>(i)];
-    dists.clear();
-    for (int j = 0; j < yCloud.nop; j++) {
-      if (j == i || yCloud.pts[static_cast<std::size_t>(j)].type != typeI) {
-        continue;
+  }
+  const gen::ImageRow images(yCloud);
+  const std::vector<double> xyz = gen::ImageRow::pack(yCloud, sites);
+  std::vector<double> row(sites.size());
+  std::vector<double> dists;
+  for (std::size_t s = 0; s < sites.size(); s++) {
+    const double *at = &xyz[3 * s];
+    if (!images.squared(at, xyz.data(), row.size(), row.data(), 0.0)) {
+      for (std::size_t t = 0; t < row.size(); t++) {
+        row[t] = gen::periodicDistSq(images.box(), yCloud, sites[s], sites[t]);
       }
-      const auto &pj = yCloud.pts[static_cast<std::size_t>(j)];
-      dists.push_back(frame.ok ? gen::fracDistSq(frame, pi.x, pi.y, pi.z, pj.x,
-                                                 pj.y, pj.z)
-                               : gen::periodicDistSq(frame, yCloud, i, j));
     }
+    const auto others = [&] {
+      dists.assign(row.begin(), row.end());
+      dists.erase(dists.begin() + static_cast<std::ptrdiff_t>(s));
+    };
+    others();
     // A site with fewer than k others has no k-th neighbour, so no cutoff
     // reproduces its k-nearest row. The certificate fails rather than
     // skipping that site.
@@ -2373,23 +2561,18 @@ std::pair<double, double> nneigh::shellSeparation(
     // below; there is no (k+1)-th distance to bound it from above.
     const int want = nOther < k + 1 ? k : k + 1;
     std::partial_sort(dists.begin(), dists.begin() + want, dists.end());
-    if (frame.ok &&
-        (!trustPlain || !gen::smithInside(frame, dists[static_cast<std::size_t>(want - 1)]))) {
-      dists.clear();
-      for (int j = 0; j < yCloud.nop; j++) {
-        if (j == i || yCloud.pts[static_cast<std::size_t>(j)].type != typeI) {
-          continue;
-        }
-        dists.push_back(gen::periodicDistSq(frame, yCloud, i, j));
-      }
+    if (images.box().ok && images.box().triclinic &&
+        !gen::smithInside(images.box(), dists[static_cast<std::size_t>(want - 1)])) {
+      images.tighten(at, xyz.data(), row.size(), row.data());
+      others();
       std::partial_sort(dists.begin(), dists.begin() + want, dists.end());
     }
     if (want == k) {
-      maxKth = std::max(maxKth, std::sqrt(dists[static_cast<std::size_t>(k - 1)]));
+      maxKth = std::max(maxKth, rgsafemath::sqrt_inline(dists[static_cast<std::size_t>(k - 1)]));
       continue;
     }
-    maxKth = std::max(maxKth, std::sqrt(dists[static_cast<std::size_t>(k - 1)]));
-    const double next = std::sqrt(dists[static_cast<std::size_t>(k)]);
+    maxKth = std::max(maxKth, rgsafemath::sqrt_inline(dists[static_cast<std::size_t>(k - 1)]));
+    const double next = rgsafemath::sqrt_inline(dists[static_cast<std::size_t>(k)]);
     minNext = haveNext ? std::min(minNext, next) : next;
     haveNext = true;
   }
@@ -2441,7 +2624,7 @@ double nneigh::SkinNeighborList::covered(
   if (!sameAtoms) {
     return -std::numeric_limits<double>::infinity();
   }
-  return seams::exact::coveredRadius({x0_, y0_, z0_, box0_, boxLow0_}, yCloud, cutoff_ + skin_,
+  return seams::exact::coveredRadius({x0_, y0_, z0_, cell0_}, yCloud, cutoff_ + skin_,
                                      [this](const auto &p) { return p.type == typeI_; });
 }
 
@@ -2451,11 +2634,11 @@ void nneigh::SkinNeighborList::rebuildCandidates(
     throw std::invalid_argument("SkinNeighborList needs the cloud's box");
   }
   const double wide = cutoff_ + skin_;
+  const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, {&typeI_, 1}}, wide));
   thread_local linkcell::PairCsr scratch;
   linkcell::PairCsr &csr = scratch;
-  linkcellCutoffCsr(yCloud, wide, true, kPeriodic,
-                    typeMask(yCloud, [this](int t) { return t == typeI_; }),
-                    seams::poolWidth(cutoffWidth()), csr);
+  periodicRows(yCloud, wide, true, typeMask(yCloud, [this](int t) { return t == typeI_; }),
+               seams::poolWidth(cutoffWidth()), csr);
   candidates_.clear();
   candidates_.reserve(csr.cols.size());
   for (int i = 0; i < yCloud.nop; i++) {
@@ -2474,8 +2657,7 @@ void nneigh::SkinNeighborList::rebuildCandidates(
     z0_[static_cast<std::size_t>(i)] = yCloud.pts[static_cast<std::size_t>(i)].z;
     kept0_[static_cast<std::size_t>(i)] = yCloud.pts[static_cast<std::size_t>(i)].type == typeI_;
   }
-  box0_ = yCloud.box;
-  boxLow0_ = yCloud.boxLow;
+  cell0_ = gen::makeFracBox(yCloud);
 }
 
 bool nneigh::SkinNeighborList::refreshBonds(
@@ -2493,14 +2675,29 @@ bool nneigh::SkinNeighborList::refreshBonds(
   } else {
     // A pair has to measure the same wherever it stands among the candidates,
     // because the index ranks partners at equal distances.
+    const double wide = cutoff_ + skin_;
+    const CutoffTest test(wide, latticeOf(frame), spanOf(yCloud, frame), yCloud.pts.data());
+    // Atoms so far outside the cell, or an edge so long, that rounding could
+    // cost more than 2^-20 of the reach are measured from the stored
+    // coordinates.
+    const bool rough = !(test.reach() <= wide * (1.0 + 0x1p-20));
+    const auto distSq = [&](int i, int j) {
+      if (!rough) {
+        try {
+          const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
+          const auto &q = yCloud.pts[static_cast<std::size_t>(j)];
+          return frame.triclinic ? gen::periodicDistSq(frame, yCloud, i, j)
+                                 : gen::fracDistSq(frame, p.x, p.y, p.z, q.x, q.y, q.z);
+        } catch (const gen::mic::RangeError &) {
+          // Doubles do not reach the nearest image in this cell.
+        }
+      }
+      return test.distanceSq(i, j);
+    };
     std::vector<std::vector<std::pair<double, int>>> byDist(
         static_cast<std::size_t>(yCloud.nop));
     for (const auto &[i, j] : candidates_) {
-      const auto &p = yCloud.pts[static_cast<std::size_t>(i)];
-      const auto &q = yCloud.pts[static_cast<std::size_t>(j)];
-      const double d2 = frame.triclinic
-                            ? gen::periodicDistSq(frame, yCloud, i, j)
-                            : gen::fracDistSq(frame, p.x, p.y, p.z, q.x, q.y, q.z);
+      const double d2 = distSq(i, j);
       byDist[static_cast<std::size_t>(i)].emplace_back(d2, j);
       byDist[static_cast<std::size_t>(j)].emplace_back(d2, i);
     }

@@ -13,6 +13,7 @@
 //-----------------------------------------------------------------------------------
 
 #include <topo_one_dim.hpp>
+#include <generic.hpp>
 #include <neighbours.hpp>
 #include <region_errors.hpp>
 #include <topo_bulk.hpp>
@@ -158,8 +159,10 @@ int ring::prismAnalysis(
     ring::deformedPrismTypes(atomState, atomTypes, maxDepth);
   } // reassign prism block types for deformed prisms
 
-  // Get rid of translations along the axial dimension
-  ring::rmAxialTranslations(yCloud, atomID, firstFrame, currentFrame);
+  // Get rid of translations along the axial dimension. A frame that lacks the
+  // atom of the first frame is written where it stands; the function has
+  // reported it on standard error.
+  static_cast<void>(ring::rmAxialTranslations(yCloud, atomID, firstFrame, currentFrame));
 
   // Write out dump files with the RMSD per atom for the shape-matching
   // criterion
@@ -895,7 +898,7 @@ int ring::rmAxialTranslations(
   int atomIndex;
   double H[3][3];
   double origin[3];
-  nneigh::dumpBoundsToH(yCloud.box, yCloud.boxLow, H, origin);
+  nneigh::dumpBoundsToH(yCloud, H, origin);
   int axialDim = nneigh::dumpAxialDim(yCloud);
   if (axialDim < 0 || axialDim > 2) {
     axialDim = 2;
@@ -923,7 +926,7 @@ int ring::rmAxialTranslations(
     nneigh::dumpToFrac(H, origin, yCloud.pts[static_cast<std::size_t>(iatom)].x, yCloud.pts[static_cast<std::size_t>(iatom)].y,
                        yCloud.pts[static_cast<std::size_t>(iatom)].z, s);
     s[axialDim] += shift;
-    s[axialDim] -= std::floor(s[axialDim]);
+    s[axialDim] -= rgsafemath::floor_inline(s[axialDim]);
     nneigh::dumpFromFrac(H, origin, s, r);
     yCloud.pts[static_cast<std::size_t>(iatom)].x = r[0];
     yCloud.pts[static_cast<std::size_t>(iatom)].y = r[1];

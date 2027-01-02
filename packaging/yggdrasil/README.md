@@ -42,7 +42,6 @@ julia --project=. -e 'using Pkg; Pkg.test()'
 dependencies for rgsafemath, LinkCell, minimage and both readcon libraries. Register
 `libseams_jll` before Dseams so General can resolve the dependency.
 
-The archive holds the Meson subprojects with their patches from
-`subprojects/packagefiles` applied. Five of these make a cross build work:
-minimage, both readcon libraries and rgsafemath take the Rust library from
-the target's directory, and LinkCell places its threads on musl too.
+The archive includes the Meson subprojects with their local patches.
+The pinned upstream releases carry the Cargo target fixes.
+The pinned LinkCell release carries the musl thread fix.

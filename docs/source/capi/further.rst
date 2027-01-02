@@ -4,7 +4,7 @@ Further analyses
 
 Brine fronts, topology, and the remaining exports.
 
-The stable C interface provides 134 exported functions through ``include/seams.h``.
+The stable C interface provides 136 exported functions through ``include/seams.h``.
 
 .. _capi-seams_tetrahedral_order:
 
@@ -47,7 +47,7 @@ Errington-Debenedetti tetrahedral order for arbitrary selections.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_ARG, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
-centres and partners contain zero-based frame indices. A NULL pointer with zero length selects every atom. A centre is excluded from its own partner shell. q = 1 - 9/(2 N (N-1)) sum_{j<k} (cos psi_jk + 1/3)^2 over the N shell neighbours: a perfect tetrahedron is 1 and an ideal gas averages 0. NEAREST_FOUR uses the four nearest selected partners, N = 4 and the Errington-Debenedetti factor 3/8, and ignores cutoff. WITHIN_CUTOFF uses every selected partner at or inside cutoff. In both modes a centre with fewer than four neighbours receives quiet NaN.
+centres and partners contain zero-based frame indices. A NULL pointer with zero length selects every atom. A centre is excluded from its own partner shell. q = 1 - 9/(2 N (N-1)) sum_{j<k} (cos psi_jk + 1/3)^2 over the N shell neighbours: a perfect tetrahedron is 1 and an ideal gas averages 0. NEAREST_FOUR uses the four nearest selected partners, N = 4 and the Errington-Debenedetti factor 3/8, and ignores cutoff. WITHIN_CUTOFF uses every selected partner at or inside cutoff. In both modes a centre with fewer than four neighbours receives quiet NaN. The product mode selects how to compute direction dot products. The sum mode selects how to add the squared angular terms.
 
 @par Handle access Non-const only because the call clears the handle error slot. @par Ownership The caller owns every selection and output buffer. @par Thread safety Exclusive use of sys.
 
@@ -89,7 +89,7 @@ Local Structure Index for arbitrary selections.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_ARG, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
-Shiratani-Sasai index. For each centre, selected-partner distances are sorted, r_1 < ... < r_N <= cutoff < r_{N+1}. The result is the population variance of the N gaps r_{i+1} - r_i, i = 1..N; the last gap reaches the first partner beyond cutoff. A centre with no partner inside cutoff, or none beyond it, receives quiet NaN.
+Shiratani-Sasai index. For each centre, selected-partner distances are sorted, r_1 <= ... <= r_N <= cutoff < r_{N+1}. The result is the population variance of the N gaps r_{i+1} - r_i, i = 1..N; the last gap reaches the first partner beyond cutoff. A centre with no partner inside cutoff, or none beyond it, receives quiet NaN.
 
 @par Handle access Non-const only because the call clears the handle error slot. @par Ownership The caller owns every selection and output buffer. @par Thread safety Exclusive use of sys.
 
@@ -117,6 +117,37 @@ Build the ordinary Voronoi tessellation of a fully periodic frame.
 Returns: ::SEAMS_OK, or an error for invalid input or a cell that cannot be certified.
 
 @par Ownership Free the result with seams_voronoi_destroy(). The frame may be freed independently. @par Thread safety Exclusive use of sys because the call writes the frame's error slot.
+
+.. _capi-seams_voronoi_find_radical:
+
+seams_voronoi_find_radical
+--------------------------
+
+
+.. code-block:: c
+
+   seams_status seams_voronoi_find_radical(seams_system *sys, const double *radii, size_t n_radii, double seed_radius, seams_voronoi **out)
+
+Build the radical (power) tessellation of a fully periodic frame, one radius per site.
+
+``sys``
+    Frame handle. Its selected sites are the generators.
+
+``radii``
+    One finite, nonnegative radius in angstroms for each site, in frame order.
+
+``n_radii``
+    Number of radii. It has to be seams_system_count().
+
+``seed_radius``
+    Positive radius of the first search in angstroms, or zero to choose from the site density. The cells do not depend on it.
+
+``out``
+    Receives an owned result. On failure \*out is NULL.
+
+Returns: ::SEAMS_OK, ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE for a radius or a cell that cannot be certified, ::SEAMS_ERR_ARG for another number of radii, a frame without a periodic box or two sites of one radius at one position, or ::SEAMS_ERR_NOMEM.
+
+A point belongs to the site, or the image of a site, for which the squared distance less the squared radius is least. The larger of two neighbours takes the larger part, and equal radii give the cells of seams_voronoi_find(). A site can own no point at all: its volume and surface area are zero and it has no face. Faces come in the order of their neighbour, then of its shift. @par Ownership Free the result with seams_voronoi_destroy(). The frame may be freed independently. @par Thread safety Exclusive use of sys because the call writes the frame's error slot.
 
 .. _capi-seams_voronoi_get_view:
 
@@ -198,7 +229,7 @@ PLUMED RATIONAL switching function with a C2 taper to zero.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_RANGE.
 
-For x = (r - d0) / r0, s = (1 - x^n) / (1 - x^m) for r > d0 and 1 for r <= d0, times a taper that is 1 below d_on, 0 at and beyond d_max, and 1 - u^3 (10 - 15u + 6u^2) for u = (r - d_on) / (d_max - d_on) between them. s and its first two derivatives vanish at d_max. On r >= 0, s is C^2 in r except at r = d0 > 0 with n < 3, where it is only C^(n-1). At r = d0, dsdr is the right derivative: -1 / r0 for n = 1 and 0 otherwise. Above x = 1, s is evaluated in 1 / x, so for every finite argument s is finite when n and m are at most 4096. A larger exponent is ::SEAMS_ERR_RANGE and the message names 4096. ds/dr can exceed double range when r0 or d_max - d_on is near the smallest doubles; when dsdr is not NULL that is ::SEAMS_ERR_RANGE, and neither output is written. @par Ownership The caller owns s and dsdr. The call keeps no state. @par Thread safety Safe from any thread. @par Example @code double sw = 0, dsw = 0; seams_switch_rational(3.0, 0.5, 2.5, 6, 0, 3.3, 3.5, &sw, &dsw); @endcode
+A value rounded to zero or one can still have a nonzero slope. For small length scales the derivative divides a partial power by the distance scale before the full power can underflow. Within the taper, it retains both the slope of the rational factor and the slope of the taper, even when the rational factor rounds to zero. For x = (r - d0) / r0, s = (1 - x^n) / (1 - x^m) for r > d0 and 1 for r <= d0, times a taper that is 1 below d_on, 0 at and beyond d_max, and 1 - u^3 (10 - 15u + 6u^2) for u = (r - d_on) / (d_max - d_on) between them. s and its first two derivatives vanish at d_max. On r >= 0, s is C^2 in r except at r = d0 > 0 with n < 3, where it is only C^(n-1). At r = d0, dsdr is the right derivative: -1 / r0 for n = 1 and 0 otherwise. Above x = 1, s is evaluated in 1 / x, so for every finite argument s is finite when n and m are at most 4096. A larger exponent is ::SEAMS_ERR_RANGE and the message names 4096. ds/dr can exceed double range when r0 or d_max - d_on is near the smallest doubles; when dsdr is not NULL that is ::SEAMS_ERR_RANGE, and neither output is written. @par Ownership The caller owns s and dsdr. The call keeps no state. @par Thread safety Safe from any thread. @par Example @code double sw = 0, dsw = 0; seams_switch_rational(3.0, 0.5, 2.5, 6, 0, 3.3, 3.5, &sw, &dsw); @endcode
 
 .. _capi-seams_cv_create:
 
@@ -289,7 +320,7 @@ List the graph and fix the candidate rings for the next frames.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_ARG, ::SEAMS_ERR_BOX, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
-Bonds are the selected pairs within d_max + skin, from linkcell. The candidate rings, their shortcut paths and the hexagon pairs are fixed until the next rebuild. A ring, ring-atom or hexagon-pair value computed from this topology equals the value from a fresh rebuild while no selected atom has moved more than skin / 2 from its position here, the cell is unchanged, and every atom type is unchanged; so does a gyration value of a compact selection (see seams_cv_value()). A type change marks the selection stale. The ring and shortcut searches are bounded by the ring size. Each cycle is grown once, from its lowest-index atom, as two vertex-disjoint paths no longer than half the ring. With D the largest degree in the list and L = floor(max_ring / 2), one root may take sum_{k=1}^{L} D^k path steps and at most the smaller of the square of that sum and max_ring squared times that sum cycles. Passing either stores no cycles, and the message names that limit and that root atom. The stored cycles of the whole frame may hold at most 2147483647 ring atoms; passing that also stores no cycles, and the message names that limit. When max_ring is at most 6 the ring count is one rounding of a Neumaier compensated sum, in double, of the stored weights. A complete graph whose closed-form cycle count or simple-path node count would pass that same budget is refused before the search; when max_ring is at most 6 that refusal also stores no cycles and the message names the budget. A ring-atom value, a hexagon-pair value, a prism-stack value, a cage-label value, an equatorial count, a ring-weighted gyration value, or a ring-count gradient then returns ::SEAMS_ERR_RANGE and repeats that message. Above max_ring 6 those listing limits, and a shortcut search on one ring that would pass its degree-and-ring visit budget, are ::SEAMS_ERR_RANGE and the message names that limit. Rings and paths are not dropped. Hexagon pairs are indexed by vertex pair at every frame size. seams_cv_needs_rebuild() reports when the topology no longer matches the frame, and seams_cv_value() then refuses the frame. @par Handle access Writes the topology into cv. Reads sys. @par Ownership The caller owns atoms. The workspace keeps a copy of the selection and of the coordinates and cell of this frame. @par Thread safety Exclusive use of cv. Read-only use of sys. @par Example @code seams_cv \*cv = NULL; seams_cv_create(0.3, 2.8, 6, 0, 2.9, 3.0, 6, &cv); seams_cv_rebuild(cv, sys, 0, NULL, 0, 0.1); seams_cv_destroy(cv); @endcode
+Bonds are the selected pairs within d_max + skin. If linkcell cannot represent the cell volume, the periodic neighbour search uses the same cutoff test as the other lists. A mesh that is too fine returns ::SEAMS_ERR_RANGE and leaves the topology intact. The candidate rings, their shortcut paths and the hexagon pairs are fixed until the next rebuild. While no selected atom has moved more than skin / 2 from its position here, the cell is unchanged and every atom type is unchanged, a ring, ring-atom or hexagon-pair value computed from this topology equals the value from a fresh rebuild. So do prism stacks (::SEAMS_CV_PRISM_STACKS), cage labels (::SEAMS_CV_CAGE_LABEL) and equatorial counts (::SEAMS_CV_EQUATOR_COUNT), read from the same fixed candidates. So does a gyration value of a compact selection. See seams_cv_value(). A type change marks the selection stale. The ring and shortcut searches are bounded by the ring size. Each cycle is grown once, from its lowest-index atom, as two vertex-disjoint paths no longer than half the ring. With D the largest degree in the list and L = floor(max_ring / 2), one root may take sum_{k=1}^{L} D^k path steps and at most the smaller of the square of that sum and max_ring squared times that sum cycles. Passing either stores no cycles, and the message names that limit and that root atom. The stored cycles of the whole frame may hold at most 2147483647 ring atoms; passing that also stores no cycles, and the message names that limit. Stored ring counts use compensated binary64 sums in ring order. A value call without a gradient accumulates all sizes and the total in one traversal. The workspace reuses those counts while the topology and bond weights are unchanged. A complete graph whose closed-form cycle count or simple-path node count would pass that same budget is refused before the search; when max_ring is at most 6 that refusal also stores no cycles and the message names the budget. A ring-atom value, a hexagon-pair value, a prism-stack value, a cage-label value, an equatorial count, a ring-weighted gyration value, or a ring-count gradient then returns ::SEAMS_ERR_RANGE and repeats that message. Above max_ring 6 those listing limits, and a shortcut search on one ring that would pass its degree-and-ring visit budget, are ::SEAMS_ERR_RANGE and the message names that limit. Rings and paths are not dropped. Hexagon pairs are indexed by vertex pair at every frame size. seams_cv_needs_rebuild() reports when the topology no longer matches the frame, and seams_cv_value() then refuses the frame. @par Handle access Writes the topology into cv. Reads sys. @par Ownership The caller owns atoms. The workspace keeps a copy of the selection and of the coordinates and cell of this frame. @par Thread safety Exclusive use of cv. Read-only use of sys. @par Example @code seams_cv \*cv = NULL; seams_cv_create(0.3, 2.8, 6, 0, 2.9, 3.0, 6, &cv); seams_cv_rebuild(cv, sys, 0, NULL, 0, 0.1); seams_cv_destroy(cv); @endcode
 
 .. _capi-seams_cv_needs_rebuild:
 
@@ -379,7 +410,7 @@ Value and gradient of one collective variable.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE when cv needs a rebuild for sys, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
-::SEAMS_CV_RING_COUNT sums the ring weights of size arg. ::SEAMS_CV_RING_ATOMS sums 1 - prod (1 - w) over the rings of size arg through each selected atom. ::SEAMS_CV_HEX_BASAL_PAIRS sums w_a w_b B over vertex-disjoint hexagon pairs, B the soft form of the hexagonal-cage basal test of either ring against the other; arg is 0. These three are as smooth as the switch. ::SEAMS_CV_PRISM_STACKS sums w_a w_b P over vertex-disjoint equal rings of size arg, or of every size when arg is 0, where P is the soft prism basal test of either ring against the other. ::SEAMS_CV_CAGE_LABEL sums the soft population of label arg over the selected atoms: 0 is water, 1 hexagonal, 2 double-diamond and 3 both. That label mirrors only the cutoff-graph labelling. A ring carries a hexagonal flag from the smooth basal or prismatic test and a double-diamond flag from the smooth equatorial test, and an atom's label is the product of those flags over the candidate cycles through it. The label does not run the seeded flood, ringAdjacentCompletion, or the tetragon and shape filters, and it uses those candidate cycles rather than the primitive rings plus the contractible rings. ::SEAMS_CV_EQUATOR_COUNT sums the soft equatorial indicator of each hexagon and takes arg 0. The prism, label and equatorial values are as smooth as the switch. ::SEAMS_CV_GYRATION_RG2, ::SEAMS_CV_GYRATION_VOLUME and ::SEAMS_CV_GYRATION_E2 use the gyration tensor G of the selected atoms, unwrapped along bonds, with weight 1 when arg is -1 and the ring participation of size arg otherwise. The squared radius is tr G. The volume is (4 pi / 3) 5^(3/2) sqrt(det G), the volume of the uniform ellipsoid with that tensor. ::SEAMS_CV_GYRATION_E2 is the sum of the pairwise products of the eigenvalues of G, (tr G)^2 - tr(G^2) over 2, in angstrom to the fourth. A part of the selection that no bond reaches is placed by its minimum image from the first selected atom. A selection that is not compact, one whose unwrapped diameter is at least half the narrowest cell width, uses that same placement: the value and the gradient stay finite, and they are not a smooth function of the coordinates where a minimum-image vector flips. The three are smooth while the selection is compact, its atoms all closer to each other than half the narrowest cell width in some periodic image, and its total weight is positive. With total weight 0 each value and gradient is 0, so with ring weights they jump to 0 as the last ring breaks. The volume is in general not differentiable where the cluster becomes flat, det G = 0; there it and its gradient are 0. The same 0 value and 0 gradient are returned when the smallest eigenvalue of G is at most 1e-10 times the largest, so a coplanar cloud whose determinant rounds positive stays flat. ::SEAMS_CV_GYRATION_E2 is a polynomial in the coordinates, so it stays smooth on that flat cluster, and its gradient is nonzero there when an in-plane motion changes the extent. The ellipsoid volume of a cluster that is not flat is unchanged. ::SEAMS_CV_STATE returns state arg, as smooth as the variables its clauses read. A value or gradient entry outside double range, from switch parameters near the smallest doubles or coordinates near the largest, is ::SEAMS_ERR_RANGE, and neither value nor grad is written. On a summed ring count, a ring-atom value, a hexagon-pair value, a prism-stack value, a cage-label value, an equatorial count, a ring-weighted gyration, or a ring-count gradient is ::SEAMS_ERR_RANGE and the message names the per-root degree limit and the root atom, or the cycle budget when the complete graph was refused before the search; the ring count itself is still returned. @par Handle access Non-const because the evaluation keeps bond-weight scratch on cv. The topology is not changed. @par Ownership The caller owns value and grad. @par Thread safety Exclusive use of cv. Read-only use of sys. @par Example @code seams_cv \*cv = NULL; seams_cv_create(0.3, 2.8, 6, 0, 2.9, 3.0, 6, &cv); seams_cv_rebuild(cv, sys, 0, NULL, 0, 0.1); double n6 = 0; seams_cv_value(cv, sys, SEAMS_CV_RING_COUNT, 6, &n6, NULL, 0); seams_cv_destroy(cv); @endcode
+Gyration uses compensated sums for the centroid and tensor entries. State clauses with the same weights share these results within one evaluation. ::SEAMS_CV_RING_COUNT sums the ring weights of size arg. ::SEAMS_CV_RING_ATOMS sums 1 - prod (1 - w) over the rings of size arg through each selected atom. ::SEAMS_CV_HEX_BASAL_PAIRS sums w_a w_b B over vertex-disjoint hexagon pairs, B the soft form of the hexagonal-cage basal test of either ring against the other; arg is 0. These three are as smooth as the switch. ::SEAMS_CV_PRISM_STACKS sums w_a w_b P over vertex-disjoint equal rings of size arg, or of every size when arg is 0, where P is the soft prism basal test of either ring against the other. ::SEAMS_CV_CAGE_LABEL sums the soft population of label arg over the selected atoms: 0 is water, 1 hexagonal, 2 double-diamond and 3 both. That label mirrors only the cutoff-graph labelling. A ring carries a hexagonal flag from the smooth basal or prismatic test and a double-diamond flag from the smooth equatorial test, and an atom's label is the product of those flags over the candidate cycles through it. The label does not run the seeded flood, ringAdjacentCompletion, or the tetragon and shape filters, and it uses those candidate cycles rather than the primitive rings plus the contractible rings. ::SEAMS_CV_EQUATOR_COUNT sums the soft equatorial indicator of each hexagon and takes arg 0. The prism, label and equatorial values are as smooth as the switch. ::SEAMS_CV_GYRATION_RG2, ::SEAMS_CV_GYRATION_VOLUME and ::SEAMS_CV_GYRATION_E2 use the gyration tensor G of the selected atoms, unwrapped along bonds, with weight 1 when arg is -1 and the ring participation of size arg otherwise. The squared radius is tr G. The volume is (4 pi / 3) 5^(3/2) sqrt(det G), the volume of the uniform ellipsoid with that tensor. ::SEAMS_CV_GYRATION_E2 is the sum of the pairwise products of the eigenvalues of G, (tr G)^2 - tr(G^2) over 2, in angstrom to the fourth. A part of the selection that no bond reaches is placed by its minimum image from the first selected atom. A selection that is not compact, one whose unwrapped diameter is at least half the narrowest cell width, uses that same placement: the value and the gradient stay finite, and they are not a smooth function of the coordinates where a minimum-image vector flips. The three are smooth while the selection is compact, its atoms all closer to each other than half the narrowest cell width in some periodic image, and its total weight is positive. With total weight 0 each value and gradient is 0, so with ring weights they jump to 0 as the last ring breaks. The volume is in general not differentiable where the cluster becomes flat, det G = 0; there it and its gradient are 0. The same 0 value and 0 gradient are returned when the smallest eigenvalue of G is at most 1e-10 times the largest, so a coplanar cloud whose determinant rounds positive stays flat. ::SEAMS_CV_GYRATION_E2 is a polynomial in the coordinates, so it stays smooth on that flat cluster, and its gradient is nonzero there when an in-plane motion changes the extent. The ellipsoid volume of a cluster that is not flat is unchanged. ::SEAMS_CV_STATE returns state arg, as smooth as the variables its clauses read. A value or gradient entry outside double range, from switch parameters near the smallest doubles or coordinates near the largest, is ::SEAMS_ERR_RANGE, and neither value nor grad is written. On a summed ring count, a ring-atom value, a hexagon-pair value, a prism-stack value, a cage-label value, an equatorial count, a ring-weighted gyration, or a ring-count gradient is ::SEAMS_ERR_RANGE and the message names the per-root degree limit and the root atom, or the cycle budget when the complete graph was refused before the search; the ring count itself is still returned. @par Handle access Non-const because the evaluation keeps bond-weight scratch on cv. The topology is not changed. @par Ownership The caller owns value and grad. @par Thread safety Exclusive use of cv. Read-only use of sys. @par Example @code seams_cv \*cv = NULL; seams_cv_create(0.3, 2.8, 6, 0, 2.9, 3.0, 6, &cv); seams_cv_rebuild(cv, sys, 0, NULL, 0, 0.1); double n6 = 0; seams_cv_value(cv, sys, SEAMS_CV_RING_COUNT, 6, &n6, NULL, 0); seams_cv_destroy(cv); @endcode
 
 .. _capi-seams_cv_state_clause:
 
@@ -495,6 +526,8 @@ Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, 
 
 ice[i] is non-zero when atom i is ice. water_type 0 keeps every atom whose type is not ion_type. ion_type 0 means the frame has no ions. n_bins 0 selects 20 bins. axis is 0, 1, or 2. The ice fraction cut is 0.5, and the bulk ice and liquid cuts are 0.85 and 0.15.
 
+The bins are parallel to the faces that the other two edges of the cell span. Places count from the lower face along its normal, and the bins fill the distance of the two faces. With right angles that is the coordinate along axis. In a tilted cell the faces across x or y are closer together than the bounds of the cell. Waters join a pocket by their nearest images. A frame without a cell has no front: found is 0, the first bin of the profile holds every atom, and waters join a pocket by their plain distance.
+
 @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller frees \*out with seams_brine_destroy(). @par Thread safety Exclusive use of sys. @par Example @code seams_brine \*front = NULL; if (seams_brine_analyse(sys, ice, n, 1, 2, 0, 2, &front) == SEAMS_OK) { seams_brine_destroy(front); } @endcode
 
 .. _capi-seams_brine_destroy:
@@ -530,20 +563,20 @@ The two planar crossings of the ice slab.
     Brine handle.
 
 ``z_enter``
-    Where the ice fraction crosses the cut on entering the ice along the positive axis, or NULL.
+    Where the ice fraction crosses the cut on entering the ice from the lower side, or NULL.
 
 ``z_exit``
     The crossing on leaving the ice, or NULL.
 
 ``thickness``
-    Ice run along the axis, or NULL.
+    Ice run between the two, or NULL.
 
 ``found``
     Receives 1 when both crossings exist, otherwise 0, or NULL.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL when front is NULL or every output pointer is NULL.
 
-Lengths are Angstrom, in the frame's cell.
+Lengths are Angstrom, along the normal of the faces across the axis of seams_brine_analyse().
 
 @par Ownership The caller owns front; the call borrows it. z_enter, z_exit, thickness and found are caller storage that the call fills. The library keeps no pointer to any argument. @par Thread safety Read-only: may run alongside other const calls on front, and not alongside a non-const call on front. @par Example @code double thick = 0; int found = 0; seams_brine_fronts(front, NULL, NULL, &thick, &found); @endcode
 
@@ -612,7 +645,7 @@ Concentration profile along the front axis.
 
 Returns: ::SEAMS_OK when every non-NULL column was filled, or when every column pointer was NULL and n_out was written. ::SEAMS_ERR_RANGE when a non-NULL column is short. ::SEAMS_ERR_NULL when front or n_out is NULL.
 
-z_mid is Angstrom. molality is mol/kg. ice_fraction is dimensionless.
+z_mid is Angstrom, along the normal of the faces across the axis of seams_brine_analyse(). molality is mol/kg. ice_fraction is dimensionless.
 
 @par Ownership The caller owns the columns. @par Thread safety Read-only: may run alongside other const calls on front, and not alongside a non-const call on front. @par Example @code size_t bins = 0; seams_brine_profile(front, NULL, NULL, NULL, 0, &bins); @endcode
 
@@ -804,7 +837,7 @@ Hydrogen-bond count on one frame.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_ARG, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
-@par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns sys; the call borrows it. n_bonds is caller storage that the call fills. The library keeps no pointer to any argument. @par Thread safety Exclusive use of sys. @par Example @code int n_bonds = 0; seams_hbonds(sys, 3.5, 1, 2, 2.4, 30.0, &n_bonds); @endcode
+A heavy atom donates the first two hydrogens that share its molID, and none when fewer than two do. An atom whose molID is 0 or its own id names no molecule, as after reading a file without them. Where no hydrogen of the frame names one, a hydrogen belongs to the nearest atom within 1.6 Angstrom, which donates it when it is of oxygen_type. A charge site is no such atom, see seams_directed_hbonds(). @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns sys; the call borrows it. n_bonds is caller storage that the call fills. The library keeps no pointer to any argument. @par Thread safety Exclusive use of sys. @par Example @code int n_bonds = 0; seams_hbonds(sys, 3.5, 1, 2, 2.4, 30.0, &n_bonds); @endcode
 
 .. _capi-seams_hbond_edges:
 
@@ -850,7 +883,7 @@ Hydrogen-bond edges for one frame.
 
 Returns: ::SEAMS_OK, or the same error classes as seams_hbonds(), plus ::SEAMS_ERR_ARG when fields is unknown or size is invalid, and ::SEAMS_ERR_RANGE when cap is smaller than \*n_out.
 
-The pair list is stable and deterministic: donor, then acceptor, then hydrogen index. donor and acceptor are frame indices over the stored atoms. When edges is non-NULL, every element must start with size set by the caller to sizeof(seams_hbond_edge); the library validates size and writes only up to that prefix per element.
+The pair list is stable and deterministic: donor, then acceptor, then hydrogen index. donor and acceptor are frame indices over the stored atoms. The hydrogens belong to the heavy atoms as in seams_hbonds(). When edges is non-NULL, every element must start with size set by the caller to sizeof(seams_hbond_edge); the library validates size and writes only up to that prefix per element.
 
 @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns sys, edges, and n_out. The call borrows sys and writes caller buffers only. @par Thread safety Exclusive use of sys.
 
@@ -907,7 +940,7 @@ Directed hydrogen-bond edges for selected donor and acceptor types.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_ARG, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
-Each edge is one accepting hydrogen. Rows are sorted by donor, then hydrogen, then acceptor, as frame indices. The angle is acceptor-first. The donor-acceptor vector is the minimum image of acceptor minus donor. The acceptor-hydrogen vector is the minimum image of acceptor minus the hydrogen. A linear donor-hydrogen-acceptor geometry has angle 0 degrees. The acceptor-hydrogen distance is kept only when it is strictly below dist_cutoff. The angle is kept when it is less than or equal to angle_cutoff. The pair list keeps a donor and acceptor only when their minimum image is strictly below pair_cutoff, on an orthorhombic or triclinic cell. For a triclinic cell, every face separation must be at least twice pair_cutoff; a thinner cell can miss valid pairs. Each hydrogen is assigned to the nearest heavy atom that shares its molID, then kept only when that atom's type is in donor_types. The lower index wins a distance tie. exclude_same_mol of 1 drops a pair that shares a molID. An empty donor set or acceptor set writes zero edges. Atoms whose type equals hydrogen_type are hydrogens and are never donors or acceptors. Water-water and water-framework counts are two calls with different type sets. When edges is non-NULL, every element must start with size set to sizeof(seams_directed_hbond). @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns sys, the type arrays, edges, and n_out. The call borrows them and writes caller buffers only. @par Thread safety Exclusive use of sys. @par Example @code const int donors[] = {8}; const int acceptors[] = {10}; size_t n_out = 0; seams_directed_hbonds(sys, 3.5, 2.42, 30.0, donors, 1, acceptors, 1, 2, 1, NULL, 0, &n_out); @endcode
+Each edge is one accepting hydrogen. Rows are sorted by donor, then hydrogen, then acceptor, as frame indices. The angle is acceptor-first. The donor-acceptor vector is the minimum image of acceptor minus donor. The acceptor-hydrogen vector is the minimum image of acceptor minus the hydrogen. A linear donor-hydrogen-acceptor geometry has angle 0 degrees. The acceptor-hydrogen distance is kept only when it is strictly below dist_cutoff. The angle is kept when it is less than or equal to angle_cutoff. The pair list keeps a donor and acceptor only when their minimum image is strictly below pair_cutoff, on an orthorhombic or triclinic cell. For a triclinic cell, every face separation must be at least twice pair_cutoff; a thinner cell can miss valid pairs. Each hydrogen is assigned to the nearest heavy atom that shares its molID, then kept only when that atom's type is in donor_types. The lower index wins a distance tie. Where no hydrogen of the frame names a molecule, see seams_hbonds(), the nearest atom within 1.6 Angstrom takes that place. A charge site takes no hydrogen, such as the massless site of a four-site water: an atom whose type is not in donor_types and that is less than half as far from the donor as from the hydrogen, or less than a quarter as far from the hydrogen as the donor is. Sites count while the donor is within dist_cutoff of the hydrogen. exclude_same_mol of 1 drops a pair that shares a molID, and keeps every pair of a frame without molecules. An empty donor set or acceptor set writes zero edges, and so does a frame without a cell. Atoms whose type equals hydrogen_type are hydrogens and are never donors or acceptors. Water-water and water-framework counts are two calls with different type sets. When edges is non-NULL, every element must start with size set to sizeof(seams_directed_hbond). @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns sys, the type arrays, edges, and n_out. The call borrows them and writes caller buffers only. @par Thread safety Exclusive use of sys. @par Example @code const int donors[] = {8}; const int acceptors[] = {10}; size_t n_out = 0; seams_directed_hbonds(sys, 3.5, 2.42, 30.0, donors, 1, acceptors, 1, 2, 1, NULL, 0, &n_out); @endcode
 
 .. _capi-seams_quenched_analysis:
 
@@ -1038,7 +1071,7 @@ Number density along one cell axis.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
-z is Angstrom. rho is number density, atoms per cubic Angstrom.
+z is Angstrom. rho is number density, atoms per cubic Angstrom. z is the coordinate itself, also in a tilted cell. The bins along x or y then reach over the bounds of the cell, and rho falls off towards both ends, where only a part of a bin is inside the cell. The periodic profile across the faces is that of seams_density_fractional().
 
 @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns the columns. @par Thread safety Exclusive use of sys. @par Example @code double z[50], rho[50]; size_t bins = 0; seams_density_axis(sys, 0, 50, 2, z, rho, 50, &bins); @endcode
 
@@ -1252,6 +1285,8 @@ Largest domain of a polar or apolar site subset.
     Receives the largest domain size over the subset size, or NULL. At least one output must be non-NULL.
 
 Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_ARG, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
+
+Both ends of a contact must lie in the chosen subset. Two sites connect when their nearest images are strictly closer than the cutoff. An isolated site counts as a domain of size one. An empty subset has zero size and zero percolation.
 
 @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns sys; the call borrows it. site_spec is read during the call only. n_subset, largest and percolation are caller storage that the call fills. The library keeps no pointer to any argument. @par Thread safety Exclusive use of sys. @par Example @code int largest = 0; seams_domains(sys, 5.0, "1=cationHead,2=anion,3=tail", 0, NULL, &largest, NULL); @endcode
 
@@ -2413,7 +2448,7 @@ Evaluate Smooth Overlap of Atomic Positions (SOAP) power spectra (and optional a
     Capacity of \`values\` in doubles when \`values\` is non-NULL.
 
 ``jacobian``
-    Optional output buffer receiving \`natoms \* (\*dim_out) \* 3 \* natoms\` Cartesian derivatives when built with \`SEAMS_HAS_RGDESC\`, or NULL to skip.
+    Optional output buffer receiving \`natoms \* (\*dim_out) \* 3 \* natoms\` Cartesian derivatives when built with \`SEAMS_HAS_RGDESC\`, or NULL to skip. Entry \`v \* 3 \* natoms + 3 \* i + a\` is the derivative of \`values[v]\` with respect to coordinate \`a\` of atom \`i\`, per Angstrom.
 
 ``jacobian_cap``
     Capacity of \`jacobian\` in doubles when \`jacobian\` is non-NULL.
@@ -2421,9 +2456,66 @@ Evaluate Smooth Overlap of Atomic Positions (SOAP) power spectra (and optional a
 ``dim_out``
     Receives the per-atom SOAP spectrum length.
 
-Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_ARG, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
+Returns: ::SEAMS_OK, or ::SEAMS_ERR_NULL, ::SEAMS_ERR_STATE, ::SEAMS_ERR_ARG, ::SEAMS_ERR_BOX, ::SEAMS_ERR_RANGE, ::SEAMS_ERR_NOMEM, ::SEAMS_ERR_INTERNAL.
 
-When built with \`SEAMS_HAS_RGDESC\`, delegates to the \`rgdesc\` C ABI so both per-atom SOAP vectors and exact analytic Jacobians are computed in Rust with full periodic minimum-image support. Without \`SEAMS_HAS_RGDESC\`, evaluates values using the built-in \`chill::soapSpectrumAll\` backend (\`jacobian\` must be NULL). Pass \`values == NULL\` to query \`dim_out\` (\`\*dim_out\` is the per-atom SOAP dimension) without computing descriptors.
+Each atom has K \* (K + 1) / 2 \* (l_max + 1) entries in order (k, k', l), with k <= k' and l varying fastest. The backend sets the number K of radial channels and the values, so spectra of the two do not compare.
+
+When built with \`SEAMS_HAS_RGDESC\`, the \`rgdesc\` library evaluates the spectra and their exact derivatives. Every periodic image within the cutoff counts, and a cell without a volume has no images. Each atom type of the frame has n_max channels of its own, in ascending order of the types, so K is n_max times the number of types. The radial functions are orthonormal Gaussian-type orbitals, the density holds the centre itself, and a cosine takes the weight of a neighbour to zero over the last 0.5 Angstrom of the cutoff. An entry has the factor 1 / sqrt(2 l + 1), and sqrt(2) in addition when k < k'.
+
+Without \`SEAMS_HAS_RGDESC\`, one set of K = n_max channels includes every atom type. Its radial Gaussians have centres (k + 0.5) \* cutoff / n_max and weights exp(-((r-centre)/sigma)^2). This built-in backend requires a NULL Jacobian and a periodic cell, and returns ::SEAMS_ERR_BOX without one. Its route is SEAMS_SOAP_COMPONENT unless the environment names the other, and seams_soap_spectrum_route() takes the route as an argument.
+
+Pass \`values == NULL\` to query \`dim_out\` (\`\*dim_out\` is the per-atom SOAP dimension) without computing descriptors.
 
 @par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns \`values\`, \`jacobian\`, and \`dim_out\`. The library keeps no pointer. @par Thread safety Exclusive use of sys. @par Example @code size_t dim = 0; seams_soap_spectrum(sys, 4, 4, 3.5, 0.5, NULL, 0, NULL, 0, &dim); @endcode
+
+.. _capi-seams_soap_spectrum_route:
+
+seams_soap_spectrum_route
+-------------------------
+
+
+.. code-block:: c
+
+   seams_status seams_soap_spectrum_route(seams_system *sys, int n_max, int l_max, double cutoff, double sigma, int route, double *values, size_t values_cap, double *jacobian, size_t jacobian_cap, size_t *dim_out)
+
+Evaluate the SOAP power spectra of seams_soap_spectrum() on a named route.
+
+``sys``
+    Frame handle.
+
+``n_max``
+    Maximum radial basis order. Must be at least 1.
+
+``l_max``
+    Maximum spherical harmonic degree. Must be non-negative.
+
+``cutoff``
+    Neighbour cutoff distance in Angstrom. Must be positive.
+
+``sigma``
+    Gaussian smearing width in Angstrom. Must be positive.
+
+``route``
+    A ::seams_soap_route value.
+
+``values``
+    Output buffer as for seams_soap_spectrum(), or NULL to query \`\*dim_out\` only.
+
+``values_cap``
+    Capacity of \`values\` in doubles when \`values\` is non-NULL.
+
+``jacobian``
+    Derivatives as for seams_soap_spectrum(), or NULL to skip.
+
+``jacobian_cap``
+    Capacity of \`jacobian\` in doubles when \`jacobian\` is non-NULL.
+
+``dim_out``
+    Receives the per-atom SOAP spectrum length.
+
+Returns: ::SEAMS_OK, or the codes of seams_soap_spectrum(). A route outside the enumeration is ::SEAMS_ERR_ARG.
+
+The routes belong to the built-in backend. They agree to rounding, and COMPONENT is the faster one. ANGLE returns the bits of a sum over the library's spherical harmonics of the two angles of each bond. A build with \`SEAMS_HAS_RGDESC\` has its own route: it accepts only SEAMS_SOAP_PROCESS and refuses the other two with ::SEAMS_ERR_ARG.
+
+@par Handle access Non-const only because the call clears the handle's error slot on entry, so seams_handle_error() reports this call. It reads the frame and keeps no scratch on the handle. @par Ownership The caller owns \`values\`, \`jacobian\`, and \`dim_out\`. The library keeps no pointer. @par Thread safety Exclusive use of sys. @par Example @code size_t dim = 0; seams_soap_spectrum_route(sys, 4, 4, 3.5, 0.5, SEAMS_SOAP_ANGLE, NULL, 0, NULL, 0, &dim); @endcode
 

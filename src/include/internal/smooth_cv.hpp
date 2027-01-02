@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include <generic.hpp>
 #include <mol_sys.hpp>
 
 /** @file smooth_cv.hpp
@@ -110,7 +111,8 @@ inline constexpr double kFlatEigenRatio = 1e-10;
 
 /** @brief PLUMED RATIONAL switching function times a C2 taper.
  *  @details For x = (r - d0) / r0 the rational part is
- *  (1 - x^n) / (1 - x^m), evaluated as the ratio of the geometric sums
+ *  (1 - x^n) / (1 - x^m). For m = 2n it simplifies to 1 / (1 + x^n).
+ *  The general case uses the ratio of the geometric sums
  *  1 + x + ... + x^(n-1) and 1 + x + ... + x^(m-1), which has no removable
  *  singularity at x = 1, and above x = 1 as y^(m-n) times the same ratio
  *  in y = 1 / x. It is 1 for r at or below d0. The taper is 1 below
@@ -138,6 +140,9 @@ struct RationalSwitch {
   //! at r = d0. No power of x above 1 is formed, so only dsdr can leave
   //! double range, when r0 or dMax - dOn is near the smallest doubles.
   double operator()(double r, double &dsdr) const;
+
+  //! Pass nullptr when only the value is needed.
+  double evaluate(double r, double *dsdr) const;
 };
 
 //! Builds and validates a switch. m == 0 selects m = 2n, as in PLUMED,
@@ -146,8 +151,13 @@ RationalSwitch makeSwitch(double r0, double d0, int n, int m, double dOn,
                           double dMax);
 
 /** @brief Candidate rings, shortcut paths and hexagon pairs of one graph.
- *  @details Fixed between neighbour-list rebuilds. Edge e joins
- *  edges[e][0] < edges[e][1]. Ring k lists its members in
+ *  @details Fixed between neighbour-list rebuilds.
+ *  Prism stacks (::SEAMS_CV_PRISM_STACKS), cage labels
+ *  (::SEAMS_CV_CAGE_LABEL) and equatorial counts
+ *  (::SEAMS_CV_EQUATOR_COUNT) read these same candidates.
+ *  The skin guarantee of seams_cv_rebuild() covers them.
+ *  Edge e joins edges[e][0] < edges[e][1].
+ *  Ring k lists its members in
  *  ringAtoms[ringOff[k] .. ringOff[k + 1]], in cycle order from its lowest
  *  index toward the lesser of that member's ring neighbours, and the edge
  *  from member t to member t + 1 (cyclically) in ringEdges at the same
@@ -198,6 +208,17 @@ struct Topology {
   [[nodiscard]] int ringCount() const { return static_cast<int>(ringOff.size()) - 1; }
   [[nodiscard]] int ringSize(int k) const {
     return ringOff[static_cast<std::size_t>(k) + 1] - ringOff[static_cast<std::size_t>(k)];
+  }
+  //! Test each bond. A product of nonzero weights can underflow to zero.
+  [[nodiscard]] bool ringBondsOpen(int r, const std::vector<double> &s) const {
+    const auto k = static_cast<std::size_t>(r);
+    for (int t = ringOff[k]; t < ringOff[k + 1]; ++t) {
+      const auto e = static_cast<std::size_t>(ringEdges[static_cast<std::size_t>(t)]);
+      if (s[e] == 0.0) {
+        return false;
+      }
+    }
+    return true;
   }
   //! Edge id of the pair (i, j), or -1
   [[nodiscard]] int edgeOf(int i, int j) const;
@@ -344,12 +365,16 @@ private:
     bool above;
   };
 
-  void edgeWeights(const Cloud &cloud);
+  using Coordinates = std::vector<std::array<double, 3>>;
+  enum class Bonds { Images, Weights, Gradients };
+  void prepareEdges(const Cloud &cloud, Bonds need);
+  Coordinates unwrap(const Cloud &cloud) const;
   void refreshHexPairs();
-  double channel(const Cloud &cloud, Kind kind, int arg, std::vector<double> *grad);
-  enum class GyrationTerm { Rg2, Volume, E2 };
-
-  double gyration(const Cloud &cloud, GyrationTerm term, int arg, std::vector<double> *grad);
+  struct Evaluation;
+  double channel(const Cloud &cloud, Kind kind, int arg, std::vector<double> *grad,
+                 Evaluation &frame);
+  void moments(Evaluation &frame, int arg) const;
+  double gyration(Evaluation &frame, Kind kind, int arg, std::vector<double> *grad) const;
   void stateValues(const Cloud &cloud, std::vector<double> &chi,
                    std::vector<std::vector<double>> *grads);
   void edgesToAtoms(const std::vector<double> &sbar, std::vector<double> &grad) const;
@@ -358,12 +383,34 @@ private:
   double cageValue(Kind kind, int arg, const std::vector<double> &w, std::vector<double> *sbar,
                    std::vector<double> *wbar);
 
+  // The indexes share the same key, one byte per bond. They can be
+  // rebuilt at different frames, so each records its own copy.
+  using ZeroPattern = std::vector<char>;
+  static bool zeroPatternMatches(const ZeroPattern &key, const std::vector<double> &weights) {
+    if (key.size() != weights.size()) {
+      return false;
+    }
+    for (std::size_t e = 0; e < weights.size(); ++e) {
+      if ((key[e] != 0) != (weights[e] == 0.0)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static void storeZeroPattern(ZeroPattern &key, const std::vector<double> &weights) {
+    key.resize(weights.size());
+    for (std::size_t e = 0; e < weights.size(); ++e) {
+      key[e] = weights[e] == 0.0;
+    }
+  }
+
   struct CageIndex {
     bool prismsReady = false;
     //! Zero/nonzero pattern of the bond weights the prisms were built from.
     //! A ring with a zero bond is left out. The list is built again when
     //! that pattern changes, not when a nonzero weight changes.
-    std::vector<double> prismsAt;
+    ZeroPattern prismsAt;
     bool chainsReady = false;
     struct Prism {
       int a = 0;
@@ -392,7 +439,7 @@ private:
     //! A bond that is 0 has a zero derivative at dMax, so a chain through
     //! that bond is left out until the pattern changes and the chains are
     //! built again.
-    std::vector<double> chainsAt;
+    ZeroPattern chainsAt;
     //! Chains whose equator or a peripheral is this ring.
     std::vector<int> touchOff;
     std::vector<int> touch;
@@ -412,14 +459,14 @@ private:
   std::vector<int> selected_;
   std::vector<double> reference_;
   std::vector<int> types_;
-  std::vector<double> box_;
-  std::vector<double> boxLow_;
+  gen::FracBox cell_;
   double skin_ = 0.0;
   std::vector<std::vector<Clause>> states_;
-  std::vector<double> s_;
-  std::vector<char> hexZero_;
+  std::vector<double> s_; // empty for a frame evaluated with unit weights alone
+  ZeroPattern hexZero_;
   std::vector<double> ds_;
   std::vector<std::array<double, 3>> unit_;
+  std::vector<double> edgeRow_; // reverse gaps, displacements and radii in edge order
   bool sumsReady_ = false;
   std::vector<double> sumBy_;
   std::vector<double> sumAt_;

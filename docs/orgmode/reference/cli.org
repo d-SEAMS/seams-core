@@ -50,7 +50,8 @@ per output frame, with the fields ~schema~ (=dseams.cli/v1=), ~command~,
 ~frame~, ~status~, and ~text~. The ~text~ field is the command's text
 output, with JSON escapes for characters that need them.
 ~--strict-input~ returns 2 when a requested
-frame has no atoms; without it, empty input retains the legacy text output.
+frame has no atoms or is not in the file; without it, empty input retains
+the legacy text output.
 An MPI build appends a sentence to the ~--last~ help: under ~mpiexec~ the
 ranks share a dump's frames, each with ~--jobs~ workers, and ~SEAMS_MPI=0~
 keeps MPI off.
@@ -59,7 +60,7 @@ keeps MPI off.
 
 The ~command~ positional help string is ~read | chill | chill-plus |
 ovito-chill+ | cages | symmetry | rings | prisms | cluster |
-fingerprint | ions | f4 | steinhardt | rdf | cn | hbonds |
+fingerprint | ions | f4 | steinhardt | soap | rdf | cn | hbonds |
 pairs | density-z | domains~. ~chill_plus~ is an accepted alias of
 ~chill-plus~, and ~ovito_chill_plus~ is an accepted alias of
 ~ovito-chill+~ (neither alias is listed in that help string).
@@ -73,16 +74,17 @@ pairs | density-z | domains~. ~chill_plus~ is an accepted alias of
 | ~symmetry~ | space group, one shell overlay, and the ice-label tally | ~symmetry backend NAME~, then ~space-group NUMBER SYMBOL~, ~space-group off~, or ~space-group none~. A matching whole cell adds the overlay and ~point-group SYMBOL N~. One shell overlay, then ~shells LABEL N ... unmatched U~. IRA, SOFI, and spglib run only when that build linked them. No atoms or no box prints ~symmetry needs a frame and a box~ and exits 2 |
 | ~rings~ | primitive rings on the cutoff list. ~--max-ring N~ is the largest size (default 6). A value below 3 is read as 6 | ~nop N rings R~ then one ~SIZE COUNT~ line for each size that occurs |
 | ~prisms~ | perfect and imperfect prisms of size 3 to 6 on the mutual four-nearest graph | ~nop N~, then ~size S perfect P imperfect I~ for each size, then ~perfect P imperfect I~ |
-| ~cluster~ | largest connected component of the loaded atoms | ~nop N largest L subset S percolation P~ |
+| ~cluster~ | largest connected component of the atoms of one type, ~--type~ or that of the first atom. ~subset~ counts the atoms of the type, ~P = L / S~ | ~nop N largest L subset S percolation P~ |
 | ~cages~ | ice score on six-membered rings. The four counts are disjoint and sum to the water atoms: hexagonal only, cubic only, both, water | ~nop N graph KIND hexagonal IH cubic IC both B water W~ |
 | ~cages --signature SPEC~ | closed polyhedra whose ring-size census matches ~SPEC~; each vertex lies on at least three faces that close around it, V - E + F = 2, and rings that wind the periodic cell are left out | one line per signature, ~nop N graph KIND signature S cages C atoms A~. ~--incomplete~ adds ~incomplete K~. ~--guest-types~ adds ~guests G occupied O multiple M free F~, ~inside 1~ with ~--inside~, and ~occ K:N~ when the histogram is not empty. ~--shape~ adds ~shape N:GROUP~ |
 | ~fingerprint~ | topology keys of the bonded graph | ~nop N graph KIND hops H method M key K classes C rings 3:a 4:b ... top key=count ...~ |
 | ~fingerprint --by-atom~ | the summary, then one row per atom | ~atom I species S coord C homopolar H rings SIZE:COUNT ...~ |
 | ~fingerprint --emit-library LABEL~ | the frame's distinct keys as library lines | ~# method M hops H colors C~ then ~key LABEL~ rows |
-| ~fingerprint --library FILE[,FILE...]~ | atoms named by key libraries | ~nop N graph KIND hops H method M matched X label=count ... unmatched=U~ and, with several libraries, ~depth H1=n1 H2=n2~ |
+| ~fingerprint --library FILE[,FILE...]~ | atoms named by key libraries | ~nop N graph KIND hops H method M matched X label=count ... unmatched=U~ and, with multiple libraries, ~depth H1=n1 H2=n2~ |
 | ~ions~ | ions classed by their first water shell against the seeded cages. An empty cloud prints ~nop 0~ | ~nop N ice A ions I in-ice X front Y liquid Z shell S shell-ice F clusters C ions-in-ice J capped K broken B~ |
 | ~f4~ | Rodger F4 on H-O...O-H pairs | ~nop N f4 MEAN n M~ |
 | ~steinhardt~ | cutoff-shell Steinhardt parameters for the degrees named by ~--l~ (default ~4,6~) and their Lechner-Dellago averages. Degrees 4 and 6 use the solid-harmonic kernel. ~--l 3,4,6,12~ is the former four-degree line | ~nop N~ then ~qL A qLbar B~ for each requested degree, in the order given |
+| ~soap~ | SOAP power spectrum of the frame, the mean over its atoms. ~--soap-n~, ~--soap-l~, ~--soap-sigma~ and ~--cutoff~ set its size, and ~--soap-route~ its method | ~nop N width W~, then one ~n n' p0 p1 ...~ line for each pair of radial functions with one entry per degree |
 | ~rdf~ | partial site-site \(g_{IJ}(r)\) | ~# r g count~ then ~# types I J rmax R bins N volume V~ then one ~r g count~ row per bin |
 | ~cn~ | site-site coordination number | ~# site-site~ then ~# types I J cutoff R cn X nI N nJ M volume V~ |
 | ~cn --ions --site~ | cage degree on ~ionCloud~ | ~cage ionCloud types 1 2 cutoff R degree D nCation N nAnion M~ |
@@ -106,6 +108,13 @@ load filter and is not that mask. Ice names are the
 ~molSys::atom_state_type~ enumerators: ~cubic~, ~hexagonal~,
 ~water~, ~interfacial~, ~clathrate~, ~interClathrate~, ~reCubic~,
 ~reHex~, ~unclassified~.
+
+~--layers~ and ~--tum-layers~ cut the cell across ~--axis~ (default
+~z~) into layers of equal width. The number of layers is the distance
+between the two faces across that axis divided by 3.7 Å, rounded, and
+at least one. With right angles that distance is the edge length. In a
+sheared cell the layers are parallel to those faces; see
+[[file:../user/howto/sheared-cells.org][Sheared cells]].
 
 ~cages~ reports cage membership, not CHILL labels. Hexagonal is
 HC only (Ih), cubic is DDC only (Ic), both is an atom on both,
@@ -131,7 +140,11 @@ every atom; ~--type I~ keeps that LAMMPS type. ~--axis~ is ~x~,
 ~y~, or ~z~ (default ~z~). ~--bins~ defaults to the bound span
 over \(0.1\). Each slab volume is \(A_\perp \times dz\), with
 \(A_\perp\) from dump H (recovered ~lx, ly, lz~, not bound
-spans). This is not an ice score.
+spans). The bins hold the coordinate itself. Where the faces across
+\(x\) or \(y\) lean, a bin at either end is only partly inside the
+cell, and the density falls off there; see
+[[file:../user/howto/sheared-cells.org][Sheared cells]]. ~density-z~
+computes a spatial number density, separate from ice classification.
 
 ~chill~, ~chill-plus~, and ~cages~ call ~site::iceScoreAllowed~.
 When ~--family~ is not ~waterIce~ they print ~site::refuseIceScore~
@@ -151,13 +164,16 @@ both 0 water 0~. A signature on an empty cloud prints
 
 ~hbonds~ loads the heavy-atom cloud with ~--type~ and the hydrogen
 cloud with ~--htype~, then builds a cutoff neighbour list. Without
+~--type~ the heavy atoms are the guessed oxygens. The command exits 2
+and asks for both types when these have the type of ~--htype~. Without
 ~--donors~ it uses the water two-hydrogen-per-molecule set
 (~hAtomMolList~). ~--donors~ passes every hydrogen index to
-~populateHbondsFromDonors~. ~--hdist~ and ~--hangle~ are the acceptor-H
-distance and the acceptor-centered O-O-H angle cutoffs (angle
-between OO and OH). The defaults are 2.42 Å and 30 degrees, the
-water values in ~bond::populateHbonds~. They are not an
-ionic-liquid criterion.
+~populateHbondsFromDonors~. In a file without molecules a hydrogen
+[[file:../explanation/hydrogen-bonds.org][belongs to the oxygen next to it]], in ~f4~ as well.
+~--hdist~ and ~--hangle~ are the acceptor-H distance and the
+acceptor-centered O-O-H angle cutoffs (angle between OO and OH). The
+defaults are 2.42 Å and 30 degrees, the water values in
+~bond::populateHbonds~. They are not an ionic-liquid criterion.
 
 * Options
 
@@ -176,7 +192,7 @@ initializers (Argum does not write defaults into the help).
 | ~--rebuild~ | off | ~Recompute rings and cages on every frame. A one-worker frame range otherwise updates them from the previous frame; the output is the same~ |
 | ~--format KIND~ | ~text~ | ~Output format: text (default) or json~ |
 | ~--strict-input~ | off | ~Fail when a requested frame produces no atoms~ |
-| ~-t~, ~--type I~ | ~0~ | ~Atom type (0 guesses oxygen then type 1; density-z: 0 is every atom)~ |
+| ~-t~, ~--type I~ | ~0~ | ~Atom type (0 guesses the oxygens; density-z: 0 is every atom)~ |
 | ~--resname NAME[,NAME...]~ | unset | Keep chemfiles residues with these names |
 | ~--exclude-resname NAME[,NAME...]~ | unset | Exclude chemfiles residues with these names |
 | ~--atomname NAME[,NAME...]~ | unset | Keep chemfiles atoms with these names |
@@ -200,9 +216,13 @@ initializers (Argum does not write defaults into the help).
 | ~--ions~ | | ~cn~ on ~ionCloud~ cage degree (needs ~--site~) |
 | ~-c~, ~--cutoff ANGSTROM~ | ~3.5~ | ~Neighbour cutoff (rdf/cn rmax; hbonds heavy-atom nList)~ |
 | ~--l LIST~ | ~4,6~ | ~Steinhardt degrees, comma-separated. Default 4,6, the solid-harmonic pair. 3, 8 and 12 are computed only when named~ |
+| ~--soap-n N~ | ~4~ | ~soap: radial functions (default 4)~ |
+| ~--soap-l N~ | ~4~ | ~soap: largest degree of the harmonics (default 4)~ |
+| ~--soap-sigma ANGSTROM~ | ~0.5~ | ~soap: width of the radial functions (default 0.5)~ |
+| ~--soap-route NAME~ | ~component~ | ~soap: component (default, faster) or angle, the route of earlier releases (SEAMS_SOAP)~ |
 | ~--cage-edge SPEC~ | ~2.65,3.15~ | ~cages --signature: keep a face only when every edge lies in LO,HI (coordinate units of the file; default 2.65,3.15). none uses the face census alone (SEAMS_CAGE_EDGE)~ |
 | ~--bins N~ | ~rmax / 0.1~ or ~box[axis] / 0.1~ | ~Histogram bins (rdf: rmax/0.1; density-z: L/0.1)~ |
-| ~--axis XYZ~ | ~z~ | ~Histogram axis for density-z (x\vert{}y\vert{}z, default z)~. ~0~, ~1~, and ~2~ are accepted |
+| ~--axis XYZ~ | ~z~ | ~Axis of density-z, --layers and --tum-layers (x\vert{}y\vert{}z, default z)~. ~0~, ~1~, and ~2~ are accepted |
 | ~-k N~ | ~4~ | ~k for knn / seeded cages~ |
 | ~--graph KIND~ | ~seeded~ | ~Bond graph. cages: cutoff \vert{} knn \vert{} knn-union \vert{} seeded. chill and chill-plus: cutoff \vert{} mutual.~ Help then appends the stored name, ~seeded~ unless the runtime table changed it |
 | ~--complete~ | off | Seeded cages: fill the last vertex of six-rings whose other vertices carry a label (ring completion) |
@@ -244,14 +264,16 @@ passes ~true~ as the fifth argument of ~seededCageAffiliation~.
 
 | value | single frame (~load~) | ~--last~ range (~forEachLammpsFrame~) |
 |-------+------------------------+---------------------------------------|
-| ~0~ | LAMMPS: type 2, then type 1 if that cloud is empty. chemfiles: keep every atom. XYZ: every atom is type 1 | LAMMPS: every atom (~sinp::readLammpsTrj~). Classification uses ~cloud.pts[0].type~ |
-| ~I > 0~ | LAMMPS ~readLammpsTrjO~ / chemfiles filter ~I~ | LAMMPS ~readLammpsTrjO~ with that type. The CLI does not pass a coordinate slice. |
+| ~0~ | LAMMPS: the oxygens by the names of an ~element~ column, else type 2, else type 1. chemfiles, readcon and XYZ: keep every atom | LAMMPS: the same atoms, for each frame. ~seams read~ keeps every atom (~sinp::readLammpsTrj~) |
+| ~I > 0~ | LAMMPS ~readLammpsTrjO~ / chemfiles filter ~I~. readcon and XYZ: keep every atom | LAMMPS ~readLammpsTrjO~ with that type. The CLI does not pass a coordinate slice. |
 
-XYZ always stores type 1. Classification still uses ~--type~ after
-the read (type 0 then becomes 1).
+The types of an XYZ file number its element symbols from 1 in the order
+of their first appearance. Classification uses ~--type~ after the read,
+and type 0 is then the type of the first atom.
 
-A mixed-type dump that is not the water guess needs ~--type I~.
-~density-z~ treats ~0~ as every atom, not the oxygen guess.
+The oxygen guess of a dump is on [[file:data-formats.org][Data formats]].
+A mixed-type dump outside the water convention needs ~--type I~.
+In ~density-z~, ~0~ selects every atom.
 See [[file:../user/howto/ionic-liquid.org][Ionic-liquid dumps]].
 
 * Chemfiles name filters
@@ -263,7 +285,7 @@ both required when both are present. ~--exclude-resname~ and
 case-sensitive.
 
 ~--type-map NAME=ID~ assigns a positive d-SEAMS type before chemfiles
-element inference. Several assignments may be comma-separated. This is
+element inference. Multiple assignments may be comma-separated. This is
 useful when force-field atom names encode chemically distinct sites.
 Without a map, names of the form ~X_suffix~ use the element prefix ~X~;
 for example, ~O_2~, ~N_2~, ~C_3~, ~C_2~, ~C_R~, and ~H_~ become their
@@ -284,8 +306,8 @@ seams chill-plus input/traj/confined_water_40.xtc --frame 1 --last 3 \
 
 * ~--water-types~
 
-~--type~ is a load filter (one LAMMPS type, or the oxygen guess).
-It is not the neighbour mask. ~--water-types T,U~ loads the mixed
+~--type~ is a load filter (one LAMMPS type, or the oxygen guess);
+~--water-types T,U~ acts as the neighbour mask. It loads the mixed
 dump (~loadType = -1~) and builds ~nneigh::kNearestNeighbourList~
 / ~kNearestNeighbourPair~ on that type set. Ag, I, protein and
 ions stay in the cloud for guests and ~ions~, but they never
@@ -316,7 +338,7 @@ sides to ~--type~. These are LAMMPS type IDs on the original cloud
 
 ~--types~ is a deprecated exact alias of ~--pair-types~. It accepts
 the same ~I,J~ text and prints one warning on stderr. ~--type~ and
-~--types~ both bind, because an exact name is taken before a longer
+~--types~ both bind; an exact name takes precedence over a longer
 name that starts with the same characters. ~--ty~ matches both and
 is ambiguous.
 
@@ -332,12 +354,36 @@ is ambiguous.
 * ~seams read~ and the box
 
 ~seams read~ prints ~gen::formatDumpBox~: the three bound spans,
-then ~xy xz yz~ when ~box.size() >= 6~. There is no separate tilt
-flag. ~seams rdf~ uses the same dump H (~gen::periodicDist~ and
+then ~xy xz yz~ when ~box.size() >= 6~. Tilt prints automatically
+without a separate flag. ~seams rdf~ uses the same dump H (~gen::periodicDist~ and
 ~nneigh::dumpVolume~). ~seams density-z~ uses recovered ~lx, ly,
 lz~ for \(A_\perp\), not bound spans. The in-plane sampler remains
 ~rdf2::sampleRDF_AA~; see
 [[file:../user/howto/sheared-cells.org][Sheared cells]].
+
+* Frames without a cell
+
+No atom has a neighbour in a frame without a periodic cell, or with an
+edge of zero. Bonds, rings and cages are then zero, and CHILL and CHILL+
+print ice as ~water~. Every command but ~read~ names such a frame on
+standard error and keeps its exit status:
+
+#+begin_src text
+frame 1 of ice.pdb has no periodic cell, which neighbour lists and densities need
+#+end_src
+
+~ions~ finds the waters around an ion by plain distances there.
+
+An XYZ file without ~Lattice=~ is analysed in a box as large as the
+extent of its atoms. Atoms at opposite ends of the frame become
+neighbours, and the line reads:
+
+#+begin_src text
+the box of frame 1 of ice.xyz is the extent of its atoms, and the analysis takes it for a periodic cell
+#+end_src
+
+Give the cell in a ~Lattice=~ line; see
+[[file:data-formats.org][Data Formats]].
 
 * ~--graph~
 
@@ -441,6 +487,11 @@ Analysis choice (which command) is not this table.
 A missing reader does not parse those suffixes as LAMMPS dumps.
 ~seams --features~ reports chemfiles, readcon-core, and readcon-db.
 
+The dump reader unpacks nothing. A file for it that contains gzip, bzip2, xz
+or zstd data, such as ~run.lammpstrj.gz~, ends the command with exit 2:
+~cannot read frame 1 of run.lammpstrj.gz: the file is compressed;
+decompress it~. The first bytes of the file decide, whatever its suffix.
+
 The molfile suffixes, compared exactly (case matters), with the plugin
 that reads each and the holder of that plugin's copyright and licence:
 
@@ -496,13 +547,24 @@ path calls ~load~ and works for every linked suffix.
 
 A range (~--last~ > ~--frame~) dispatches by suffix. LAMMPS dumps use
 ~sinp::forEachLammpsFrame~, with one handle per OpenMP worker and
-deterministic output order. XYZ is a single-frame input and emits frame 1
-at most. Chemfiles and readcon inputs are read serially until the requested
+deterministic output order. A dump frame that cannot be read is left
+out: the CLI prints the others, then the reason on standard error, and
+exits 2. XYZ is a single-frame input and emits frame 1 at most. Any
+other ~--frame~ is empty, like a frame that a dump does not have.
+Chemfiles and readcon inputs are read serially until the requested
 range or the first missing frame. The first requested frame of a
 ~.pdb~, ~.gro~, ~.dcd~, or ~.con~ range is an error when it is empty,
 and so is a path that is missing, a directory, or not readable:
-the CLI exits 2 and prints ~cannot read PATH~. ~--jobs 1~ is serial;
-non-LAMMPS readers do not use OpenMP workers.
+the CLI exits 2 and prints ~cannot read PATH~. A later frame that
+cannot be read ends the range: the CLI has printed the frames before
+it, writes ~cannot read frame N of PATH: REASON~ on standard error, and
+exits 2. ~--jobs 1~ is serial; non-LAMMPS readers do not use OpenMP
+workers.
+
+A range that asks for more frames than the file has prints the frames
+that are there and exits 0. With ~--strict-input~ it exits 2, and the
+first missing number prints ~input frame N contains no atoms~ in its
+place.
 
 A serial range carries rings and cage affiliation from one frame to the
 next: ~primitive::RingUpdater~ and ~ring::AffiliationUpdater~ recompute only
@@ -518,7 +580,7 @@ frame in order; ranks past the frame count idle. Other readers stay on rank
 0, ~--per-atom~ needs a single rank, ranks that differ in arguments,
 directory or ~SEAMS_~ settings are refused, and color stays off unless the
 environment forces it. Each rank runs ~--jobs~ frame workers, OpenMP threads
-inside a frame, and linkcell's rayon pool; on a launch of several ranks,
+inside a frame, and linkcell's rayon pool; on a multi-rank launch,
 ~OMP_NUM_THREADS~ and ~RAYON_NUM_THREADS~ default to 1 when unset. For
 hybrid runs set them per rank and bind each rank to its cores; with Open
 MPI:
@@ -546,7 +608,6 @@ line is ~NAME: enabled~ or ~NAME: disabled~.
 |--------------+-------|
 | ~OpenMP~ | ~SEAMS_HAS_OPENMP~ |
 | ~MPI~ | ~SEAMS_HAS_MPI~ |
-| ~Highway SIMD~ | ~SEAMS_HAS_HWY~ |
 | ~linkcell pairs_within~ | ~SEAMS_HAS_LINKCELL~ |
 | ~rgsafemath~ | ~SEAMS_HAS_RGSAFEMATH~ |
 | ~chemfiles~ | ~SEAMS_HAS_CHEMFILES~ |
@@ -560,7 +621,7 @@ line is ~NAME: enabled~ or ~NAME: disabled~.
 
 linkcell and rgsafemath are required, so those two lines are always
 ~enabled~. The report also has the version of the linked rgsafemath. The
-product and sum lines describe the current process. For example, to check
+product, sum and SOAP lines describe the current process. For example, to check
 that a binary is configured for reproducible products and sums, run
 
 #+begin_src bash
@@ -571,10 +632,15 @@ The report then has these lines, with the version of the linked library.
 
 #+begin_example
 rgsafemath: enabled
-rgsafemath version: 0.9.0
+rgsafemath version: 0.28.1
 SEAMS_PRODUCT: repro
 SEAMS_SUM: repro
+SEAMS_SOAP: component
 #+end_example
+
+The ~soap~ command takes its route from ~--soap-route~, or from ~SEAMS_SOAP~
+without that option. The [[file:api.org][API reference]] describes the two values,
+~component~ and ~angle~.
 
 * Colors
 
@@ -610,7 +676,7 @@ Color roles on this binary:
 | code | when |
 |------+------|
 | ~0~ | success, including ~--help~ / ~--version~ / ~--features~ / ~--print-config~ |
-| ~2~ | parse error, missing command or file, unknown command, bad ~--format~, bad ~--cage-edge~, bad ~--axis~, bad ~--mol~, bad ~--subset~, bad ~--pair-types~, ~--bins < 0~, unknown ~--family~, ice score refused by ~--family~, ~ions~ without ~--ion-types~, ~pairs~ or ~domains~ without ~--site~, ~cn --ions~ without ~--site~, ~steinhardt --l~ outside 3, 4, 6, 8, 12, CHILL ~--graph~ other than ~cutoff~ or ~mutual~, ~symmetry~ with no atoms or no box, a missing input file, MPI ranks that differ, or ~--per-atom~ on more than one rank |
+| ~2~ | parse error, missing command or file, unknown command, bad ~--format~, bad ~--cage-edge~, bad ~--axis~, bad ~--mol~, bad ~--subset~, bad ~--pair-types~, an entry of ~--water-types~, ~--ion-types~ or ~--guest-types~ that is no type, ~--bins < 0~, unknown ~--family~, ice score refused by ~--family~, ~ions~ without ~--ion-types~, ~pairs~ or ~domains~ without ~--site~, ~cn --ions~ without ~--site~, ~steinhardt --l~ outside 3, 4, 6, 8, 12, ~--soap-route~ other than ~component~ or ~angle~, a ~soap~ size or width out of range, CHILL ~--graph~ other than ~cutoff~ or ~mutual~, ~symmetry~ with no atoms or no box, a missing input file, MPI ranks that differ, ~--per-atom~ on more than one rank, or results that standard output or the ~--per-atom~ file did not take |
 
 * Examples
 

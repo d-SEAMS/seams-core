@@ -21,6 +21,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <numeric>
 #include <random>
 #include <string>
 #include <vector>
@@ -510,6 +511,52 @@ TEST_CASE("primitive rings at the edges of the input", "[ring_oracle]") {
   }
 }
 
+TEST_CASE("every size floor on a hub graph keeps the rings of that size and above",
+          "[ring_oracle]") {
+  // Above degree 16 a source with two shortest paths to one vertex takes the
+  // level walk, which lists each ring size in a loop of its own. The hub is
+  // vertex 0, so every ring through it is listed from the hub. The two wider
+  // hubs are also counted before their rings are stored, with two and three
+  // words to a row of the first shell.
+  for (int hubDegree : {49, 120, 180}) {
+    std::mt19937 rng(static_cast<unsigned>(hubDegree));
+    const int n = 401;
+    Adjacency graph = randomGraph(rng, n, 2.2);
+    std::vector<int> order(static_cast<std::size_t>(n - 1));
+    std::iota(order.begin(), order.end(), 1);
+    std::shuffle(order.begin(), order.end(), rng);
+    graph[0].insert(graph[0].end(), order.begin(), order.begin() + hubDegree);
+    const Adjacency adj = oracle::simpleGraph(graph, n);
+    const auto rows = rowsOf(adj, &rng);
+    std::vector<int> offsets;
+    std::vector<int> cols;
+    csrOf(adj, offsets, cols);
+
+    const Rings all = oracle::primitiveRings(adj, 7);
+    const std::vector<int> sizes = histogramOf(all, 8);
+    for (int size = 3; size <= 7; ++size) {
+      INFO("hub degree " << hubDegree << " size " << size);
+      REQUIRE(sizes[static_cast<std::size_t>(size)] > 0);
+    }
+    for (int depth : {5, 6, 7}) {
+      for (int floor = 3; floor <= depth + 1; ++floor) {
+        INFO("hub degree " << hubDegree << " floor " << floor);
+        Rings want;
+        for (const auto &r : all) {
+          const int size = static_cast<int>(r.size());
+          if (size >= floor && size <= depth) {
+            want.push_back(r);
+          }
+        }
+        REQUIRE_RINGS(primitive::ringNetworkMinSize(rows, depth, floor), want, adj, depth,
+                      "ringNetworkMinSize " + std::to_string(floor));
+        REQUIRE_RINGS(primitive::ringNetworkMinSize(offsets, cols, depth, floor), want, adj,
+                      depth, "CSR ringNetworkMinSize " + std::to_string(floor));
+      }
+    }
+  }
+}
+
 TEST_CASE("RingUpdater follows the oracle across changing frames", "[ring_oracle]") {
   std::mt19937 rng(99u);
   for (int run = 0; run < 12; ++run) {
@@ -547,7 +594,8 @@ TEST_CASE("RingUpdater follows the oracle across changing frames", "[ring_oracle
   }
 }
 
-TEST_CASE("RingUpdater follows the oracle on changing ice frames", "[ring_oracle]") {
+TEST_CASE("RingUpdater follows the oracle on changing ice frames",
+          "[ring_oracle][ring_oracle_ice]") {
   std::mt19937 rng(1234u);
   for (const Frame &f : {iceIh(4, 2, 2), iceIh(9, 8, 8)}) {
     const Adjacency lattice = oracle::cutoffGraph(f.xyz, f.box9.data(), 3.2);
@@ -584,7 +632,8 @@ TEST_CASE("RingUpdater follows the oracle on changing ice frames", "[ring_oracle
   }
 }
 
-TEST_CASE("ring entries on ice lattices match the oracle", "[ring_oracle]") {
+TEST_CASE("ring entries on ice lattices match the oracle",
+          "[ring_oracle][ring_oracle_ice]") {
   std::mt19937 rng(3u);
   SECTION("ice Ih and Ic graphs at every depth") {
     for (const Frame &f : {iceIh(2, 2, 2), iceIc(2)}) {

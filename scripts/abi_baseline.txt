@@ -106,6 +106,7 @@ T seams_signature_cages
 T seams_signature_cages_edge
 T seams_site_table
 T seams_soap_spectrum
+T seams_soap_spectrum_route
 T seams_status_string
 T seams_steinhardt
 T seams_switch_rational
@@ -135,6 +136,7 @@ T seams_version_patch
 T seams_version_string
 T seams_voronoi_destroy
 T seams_voronoi_find
+T seams_voronoi_find_radical
 T seams_voronoi_get_view
 T seams_water_vectors
 ### libseams_lang.so
@@ -184,6 +186,8 @@ T seams_frame_types
 T seams_frame_wl
 T seams_frames_jump_tau90
 T seams_graph_rings
+T seams_lang_last_error
+T seams_lang_path_nframes
 T seams_lang_version
 T seams_last_error
 T seams_path_nframes

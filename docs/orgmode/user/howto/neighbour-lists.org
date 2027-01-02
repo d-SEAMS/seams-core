@@ -14,7 +14,7 @@ A length of 3 is orthorhombic. ~box[0..2]~ are ~Lx, Ly, Lz~.
 The minimum image on each axis is ~dr - L * floor(dr / L + 0.5)~.
 
 A length of at least 6 is a restricted triclinic LAMMPS dump.
-~box[0..2]~ are the bound spans ~xhi_bound - xlo_bound~ and so on.
+~box[0..2]~ are the bound spans ~xhi_bound - xlo_bound~, ~yhi_bound - ylo_bound~, and ~zhi_bound - zlo_bound~.
 ~box[3..5]~ are the tilt factors ~xy, xz, yz~ in the same length unit.
 ~boxLow~ is the bound origin.
 Any other length makes the call return false.
@@ -43,11 +43,10 @@ decided exactly, from the stored coordinates and the cell.
 Such a pair gives the same answer from every cutoff builder, at any box
 origin and in any order of the atoms.
 A perfect crystal with a shell of neighbours exactly at the cutoff has
-many such pairs, and its list takes several times longer to build. A
+many such pairs, slowing list construction. A
 cutoff between two shells avoids that.
-In a tilted cell the edges in that decision are the ones ~makeFracBox~
-recovers from the spans. They can differ from the edges a caller started
-from by a rounding.
+In a tilted cell the edges in that decision are the ones the caller
+gave, or for a LAMMPS dump the ones that its bounds define.
 
 The exact decision has limits in a tilted cell. It gives up when the
 cutoff reaches 65536 or more rows of images, or when two atoms are more
@@ -58,10 +57,12 @@ then decides, the same one in every builder. The call throws
 because the square of that distance overflows.
 
 ~nneigh::setBoxFromLammpsEdges~ stores edge lengths plus tilt as that
-dump box. A zero tilt stays three spans, so the orthorhombic loop is
-unchanged. ~seams read~ prints the three bound spans. When the box has
+dump box. Called with the cloud, it also keeps the edges and the origin
+of a tilted cell in ~boxEdges~, because a span is a rounded sum and does
+not give its edge back exactly. A zero tilt stays three spans, so the
+orthorhombic loop is unchanged. ~seams read~ prints the three bound spans. When the box has
 six entries it appends ~xy~, ~xz~, and ~yz~, each followed by its value.
-There is no tilt flag.
+Tilt prints automatically without a separate flag.
 
 * CSR
 
@@ -81,6 +82,10 @@ on the next call. Inside one, the call uses a local scratch.
 as atom ids.
 ~neighListO~, ~halfNeighList~, and ~getNewNeighbourListByIndex~ take
 their rows from linkcell's CSR instead.
+Two atoms cannot share an id. When a frame has one twice, the readers warn
+and ~idIndexMap~ names the last atom read with it. In every list by atom id
+the other atom has an empty row and is in no other row. A list by index
+keeps both.
 
 ~CutoffSkin~ builds candidates at ~cutoff + skin~.
 ~update~ builds them again when the atom count, the indices in the
@@ -93,7 +98,9 @@ within ~((cutoff + skin) (1 - e) - cutoff) / 2~ of its carried position.
 ~lastReused~ is true when the list was kept.
 ~filter~ then copies the wide CSR down to the pairs now within ~cutoff~.
 ~moved~ and ~filter~ are private. ~offsets~ and ~cols~ are the filtered
-list. When the list out to ~cutoff + skin~ cannot be built, ~update~
+list. When the list out to ~cutoff + skin~ has more pairs than a 32-bit
+offset counts, ~update~ builds the one at ~cutoff~ directly, and does so
+again in the next frame. When that one cannot be built either, ~update~
 returns false and leaves both empty.
 
 ~SkinNeighborList~ keeps its candidates by the same rule and gives rows
@@ -119,18 +126,20 @@ host.
 * Threads
 
 ~orthoFullCsr~ sets ~omp_set_dynamic(0)~ and sizes its scratch for
-~omp_get_max_threads~.
-The thread count is ~OMP_NUM_THREADS~.
-~orthoFullCsr~, ~CutoffSkin~, and the row converters take no thread
+~omp_get_max_threads~. The thread count is ~OMP_NUM_THREADS~.
+~orthoFullCsr~, ~CutoffSkin~ and the row converters take no thread
 argument.
-Outside a parallel region, an orthorhombic list whose subset has fewer
-than 2048 atoms sets the team to one thread for that call and then
-restores the previous count. A triclinic list leaves
-~OMP_NUM_THREADS~ as it was.
-The parallel region starts at 256 atoms.
-A call that is already inside an OpenMP region uses one thread.
-The skin filter and the row converters use a parallel for from 256
-atoms. The row converters skip that team when already inside one.
+
+Outside a parallel region, ~orthoFullCsr~ builds a list on the calling
+thread when the subset has fewer than 2,048 atoms, or fewer than 1,024
+atoms in a tilted cell, and restores the caller's width afterwards. The
+~CutoffSkin~ filter uses a team from 8,192 candidate pairs. The row
+converters use a team from 256 atoms, and none inside a parallel region.
+Any call already inside an OpenMP region uses one thread.
+
+The linkcell lists and the nearest-neighbour lists also build small
+frames on the calling thread; their sizes are on
+[[file:../../explanation/trace-threads.org][Signature-search thread controls]].
 ~nneigh::preferSerialCutoff(true)~ keeps ~neighListO~ on the one-thread
 builder.
 The pinned session also sets ~OMP_PROC_BIND=close~, ~OMP_PLACES=cores~,
@@ -140,7 +149,7 @@ with ~taskset~ to cores ~0 .. T-1~.
 * Orthorhombic session
 
 Ice Ic, lattice constant 6.35 Å, cutoff 3.5 Å.
-Each conventional cell holds 8 molecules, so the three frames are
+Each conventional cell contains 8 molecules, so the three frames are
 10648, 110592, and 884736 molecules.
 The full list has four neighbours per molecule, ~4N~ directed pairs.
 Rows are sorted by cloud index.
@@ -196,7 +205,7 @@ NEIGH_BENCH=$PWD/build-release/tests/bench_cutoff_list \
 #+end_src
 
 =bench_cutoff_list= arguments are the molecule count, the thread count,
-and the number of timed repeats. It builds the CSR once before those
+and the number of timed repeats. Each benchmark run constructs the CSR once before those
 repeats. The Python callers in the script discard two builds before
 the timed repeats. The comparison environment is vesin 0.6.2,
 freud-analysis, matscipy, and ASE. NEIGH_PYTHON selects that
@@ -208,10 +217,10 @@ The same ice, with ~xy = 0.25 L~, ~xz = 0.05 L~, ~yz = 0.12 L~.
 Eight timed calls after one warmup. The median is again the 5th sample.
 This shear does not change which molecules are neighbours: the checksum
 matches the orthorhombic list.
-The numbers below are the list before both boxes shared one stencil.
+The table records the list before both boxes shared one stencil.
 mdapy is 2.0.0 and OVITO is 3.17.2.
-OVITO is timed with a new pipeline on every sample, because a pipeline
-caches its output. ~LD_LIBRARY_PATH~ points at the system libGL
+OVITO runs with a fresh pipeline on every sample to avoid cached
+output. ~LD_LIBRARY_PATH~ points at the system libGL
 directories for that process only, and is unset for d-SEAMS.
 
 | molecules | threads | d-SEAMS | vesin | freud |
@@ -280,8 +289,8 @@ Every molecule of this ice is cubic, so the CHILL+ cubic count is ~N~.
 The symmetry driver prints the atom count as its sink and the number of
 labels other than -1 as its crystal count. Both are ~N~ on this ice.
 The ring counts match mdapy: 221184 at 110592 molecules and
-1769472 at 884736. The OVITO ring sink is the particle count, because
-FindRings does not write a structure code. PTM has no cubic-ice
+1769472 at 884736. The OVITO ring sink is the particle count;
+FindRings writes no structure code. PTM has no cubic-ice
 template, so its structure code is 0 on this crystal.
 
 #+begin_src bash

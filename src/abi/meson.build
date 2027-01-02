@@ -5,7 +5,7 @@
 seams_abi_lib = shared_library(
   'seams',
   '../seams_api.cpp',
-  dependencies: yds_dep,
+  dependencies: _seams_api_deps,
   include_directories: include_directories('../../include'),
   cpp_args: _seams_api_args + ['-g'],
   link_args: _seams_api_link,

@@ -1,7 +1,8 @@
 units real
 atom_style atomic
 boundary p p p
-plugin load ./compute_dseams.so
+# A LAMMPS without the style takes it from a plugin: lmp -var plugin FILE.
+if "$(is_defined(variable,plugin))" then "plugin load ${plugin}"
 read_data water.data
 mass 1 18.015
 pair_style zero 4.0

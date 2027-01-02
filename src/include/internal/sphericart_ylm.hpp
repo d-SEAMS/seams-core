@@ -4,7 +4,7 @@
 // Sphericart (Bigi, Fraux, Browning, Ceriotti, J. Chem. Phys. 159,
 // 064802 (2023); 10.1063/5.0156307) evaluates real Y_lm from
 // Cartesian coordinates. Host Steinhardt pass 1 can batch every bond.
-// The OpenMP-target kernel keeps the closed-form ylmAll.
+// The OpenMP-target kernel keeps the closed-form ylmAllTrig.
 
 namespace seams {
 namespace sphericart_ylm {

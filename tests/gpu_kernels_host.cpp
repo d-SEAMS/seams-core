@@ -2,8 +2,9 @@
 // kernel runs its grid one thread at a time, under the per-frame decisions
 // of gpu::analyzeResident (grow an overflowed buffer and rerun, or label a
 // frame with a row past kRowCap on the host). Every frame must match
-// tum::hostCageCounts per atom, and ddc_affil must pass the repeated-witness
-// fixtures of test_cage_affiliation.cpp. Exits 1 on any mismatch.
+// tum::hostCageCounts per atom. On the ring lists of equator_fixtures.hpp,
+// ddc_affil and the ddcFrom of the offload pipeline must flag the rings that
+// ring::cageAffiliation flags. Exits 1 on any mismatch.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -35,9 +36,13 @@ namespace k {
 #undef __global__
 #undef __device__
 
+#include <cage_affiliation.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <tum_device.hpp>
 #include <tum_offload.hpp>
+
+#include "equator_fixtures.hpp"
 
 using Graph = std::vector<std::vector<int>>;
 namespace {
@@ -280,74 +285,82 @@ bool run(const char *name, const std::vector<Graph> &frames, int per, int rings,
   return ok;
 }
 
-// The repeated-witness fixtures of test_cage_affiliation.cpp: ring 0 has
-// T_k entries that pass every intersection only with a P_k repeated, so it
-// and its peripherals are DDC only once the extra ring supplies a sixth
-// distinct peripheral; ring 6 is a filler and never is
+// Whether both kernels flag the rings of double-diamond cages that the host
+// flags. `flagged` becomes the number of those rings.
+bool sameDdcRings(const Graph &rings, int n, int &flagged) {
+  const int nR = static_cast<int>(rings.size());
+  const int maxPer = tum::device::kRowCap;
+  std::vector<int> ringAtoms;
+  std::vector<int> tc(static_cast<std::size_t>(n), 0),
+      through(static_cast<std::size_t>(n * maxPer), -1);
+  for (int r = 0; r < nR; ++r)
+    for (const int a : rings[static_cast<std::size_t>(r)]) {
+      int &row = tc[static_cast<std::size_t>(a)];
+      if (row == maxPer) {
+        std::printf("atom %d is in more than %d rings\n", a, maxPer);
+        return false;
+      }
+      ringAtoms.push_back(a);
+      through[static_cast<std::size_t>(a * maxPer + row)] = r;
+      ++row;
+    }
+  const std::vector<int> hc(rings.size(), 0);
+  std::vector<int> cuda(rings.size(), 0), offload(rings.size(), 0);
+  grid(nR, [&] {
+    k::ddc_affil(&nR, ringAtoms.data(), tc.data(), through.data(), hc.data(), n,
+                 1, nR, maxPer, cuda.data());
+  });
+  for (int r = 0; r < nR; ++r)
+    tum::device::ddcFrom(r, &nR, ringAtoms.data(), tc.data(), through.data(),
+                         hc.data(), n, maxPer, offload.data());
+  Graph unbonded;
+  for (int a = 0; a < n; ++a)
+    unbonded.push_back({a});
+  const std::vector<bool> host = ring::cageAffiliation(rings, unbonded).ddc;
+  flagged = static_cast<int>(std::count(host.begin(), host.end(), true));
+  bool same = true;
+  for (std::size_t r = 0; r < rings.size(); ++r)
+    same = same && (cuda[r] != 0) == host[r] && (offload[r] != 0) == host[r];
+  return same;
+}
+
 bool ddcFixtures() {
-  struct Fixture {
-    const char *name;
-    Graph rings;
-    std::vector<int> extra;
-  };
-  const std::vector<Fixture> fixtures = {
-      {"P_1 = P_0",
-       {{0, 1, 2, 3, 4, 5},
-        {0, 1, 2, 3, 6, 7},
-        {2, 3, 4, 6, 8, 9},
-        {4, 5, 0, 6, 7, 10},
-        {3, 4, 5, 7, 6, 11},
-        {5, 0, 1, 7, 12, 13},
-        {1, 2, 14, 15, 16, 17}},
-       {1, 2, 3, 7, 6, 12}},
-      {"P_2 = P_0",
-       {{0, 1, 2, 3, 4, 5},
-        {0, 1, 2, 3, 4, 6},
-        {4, 5, 0, 6, 8, 9},
-        {1, 2, 3, 7, 10, 11},
-        {3, 4, 5, 7, 10, 12},
-        {5, 0, 1, 7, 11, 13},
-        {2, 14, 15, 16, 17, 18}},
-       {2, 3, 4, 6, 19, 20}},
-  };
-  const int maxPer = 32;
   bool ok = true;
-  for (const auto &fx : fixtures) {
+  for (const auto &fx : repeatedWitnessFixtures()) {
     for (const bool withExtra : {false, true}) {
       Graph rings = fx.rings;
       if (withExtra)
         rings.push_back(fx.extra);
-      const int nR = static_cast<int>(rings.size());
       int n = 0;
-      std::vector<int> ringAtoms;
-      for (const auto &r : rings) {
-        ringAtoms.insert(ringAtoms.end(), r.begin(), r.end());
+      for (const auto &r : rings)
         n = std::max(n, *std::max_element(r.begin(), r.end()) + 1);
-      }
-      std::vector<int> tc(static_cast<std::size_t>(n), 0),
-          through(static_cast<std::size_t>(n) * maxPer, -1);
-      for (int r = 0; r < nR; ++r)
-        for (const int a : rings[static_cast<std::size_t>(r)]) {
-          const auto ai = static_cast<std::size_t>(a);
-          through[ai * maxPer + static_cast<std::size_t>(tc[ai]++)] = r;
-        }
-      std::vector<int> hc(rings.size(), 0), ddc(rings.size(), 0);
-      grid(nR, [&] {
-        k::ddc_affil(&nR, ringAtoms.data(), tc.data(), through.data(),
-                     hc.data(), n, 1, nR, maxPer, ddc.data());
-      });
-      bool same = true;
-      for (std::size_t r = 0; r < ddc.size(); ++r)
-        same = same && (ddc[r] != 0) == (withExtra && r != 6);
-      std::printf("DDC fixture %s, extra ring %s: DDC rings %d: %s\n", fx.name,
-                  withExtra ? "yes" : "no",
-                  static_cast<int>(std::count_if(ddc.begin(), ddc.end(),
-                                                 [](int v) { return v != 0; })),
-                  same ? "as expected" : "NO");
+      int flagged = 0;
+      const bool same = sameDdcRings(rings, n, flagged) && flagged == 0;
+      std::printf("DDC fixture %s, extra ring %s: no DDC ring %s\n", fx.name,
+                  withExtra ? "yes" : "no", same ? "yes" : "NO");
       ok = ok && same;
     }
   }
   return ok;
+}
+
+bool crowdedEquators() {
+  std::mt19937 rng(7U);
+  int frames = 0, withCage = 0, differ = 0;
+  for (int extra = 0; extra <= 4; ++extra)
+    for (int t = 0; t < 40; ++t) {
+      int flagged = 0;
+      differ +=
+          sameDdcRings(crowdedFrame(rng, extra).rings, kCrowdedAtoms, flagged)
+              ? 0
+              : 1;
+      withCage += flagged > 0 ? 1 : 0;
+      ++frames;
+    }
+  std::printf("crowded equators: %d ring lists, %d with a DDC, %d differ from "
+              "the host\n",
+              frames, withCage, differ);
+  return differ == 0 && withCage > 0 && withCage < frames;
 }
 
 int main() {
@@ -366,6 +379,7 @@ int main() {
             288 * 16, 288 * 16 * 8);
   ok &= run("ice Ih + relabelled, caps 1", {ih, relabel(ih, 3)}, 1, 1, 1);
   ok &= ddcFixtures();
+  ok &= crowdedEquators();
   std::printf("%s\n", ok ? "PASS" : "FAIL");
   return ok ? 0 : 1;
 }

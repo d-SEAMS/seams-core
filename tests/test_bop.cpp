@@ -1,3 +1,6 @@
+#include "crystal_lattice.hpp"
+#include "fresh_temp.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -341,15 +344,13 @@ TEST_CASE("getIceType writes output and classifies atoms", "[bop]") {
   auto cloud = makeTetraCloud();
   auto nList = nneigh::neighListO(3.0, cloud, 1);
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_icetype/").string();
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
 
   chill::getCorrel(cloud, nList, false);
   chill::getIceType(cloud, nList, tmpPath, 1, false);
 
   // Check output file was written (getIceType writes to path + "bop/chill.txt")
   REQUIRE(std::filesystem::exists(tmpPath + "bop/chill.txt"));
-
-  std::error_code _ec_; std::filesystem::remove_all(tmpPath, _ec_);
 }
 
 TEST_CASE("2.13 CHILL+ signatures still link", "[bop][abi]") {
@@ -369,13 +370,10 @@ TEST_CASE("2.13 CHILL+ signatures still link", "[bop][abi]") {
   silent(cloud, nList, false);
   REQUIRE(cloud.pts[0].iceType != molSys::atom_state_type::unclassified);
 
-  const auto dir = std::filesystem::temp_directory_path() / "dseams-abi-chill";
-  std::filesystem::create_directories(dir);
+  const auto dir = dseams_test::freshDir();
   const auto path = (dir / "").string();
   printed(cloud, nList, path, 1, false, "chillPlus.txt");
   REQUIRE(std::filesystem::exists(dir / "bop" / "chillPlus.txt"));
-  std::error_code ec;
-  std::filesystem::remove_all(dir, ec);
 }
 
 TEST_CASE("getCorrelPlus uses CHILL+ algorithm", "[bop]") {
@@ -416,11 +414,9 @@ TEST_CASE("printIceType writes super chill classification", "[bop]") {
   chill::getCorrel(cloud, nList, false);
   chill::getIceTypeNoPrint(cloud, nList, false);
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_printice/").string();
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
   int ret = chill::printIceType(cloud, tmpPath, 1, false);
   REQUIRE(ret == 0);
-
-  std::error_code _ec_; std::filesystem::remove_all(tmpPath, _ec_);
 }
 
 TEST_CASE("numStaggered counts staggered bonds for an atom", "[bop]") {
@@ -601,15 +597,13 @@ TEST_CASE("getIceTypePlus classifies with CHILL+ and writes output", "[bop]") {
   auto cloud = makeTetraCloud();
   auto nList = nneigh::neighListO(3.0, cloud, 1);
 
-  std::string tmpPath = fs::temp_directory_path().append("dseams_test_icetypeplus/").string();
+  std::string tmpPath = dseams_test::freshDir().string() + "/";
 
   chill::getCorrelPlus(cloud, nList, false);
   chill::getIceTypePlus(cloud, nList, tmpPath, 1, false);
 
   // Check output file was written
   REQUIRE(std::filesystem::exists(tmpPath + "bop/chillPlus.txt"));
-
-  std::error_code _ec_; std::filesystem::remove_all(tmpPath, _ec_);
 }
 
 TEST_CASE("isInterfacial checks interfacial criteria", "[bop]") {
@@ -1187,9 +1181,9 @@ TEST_CASE("steinhardtQl rejects unsupported degrees", "[bop]") {
 }
 
 TEST_CASE("steinhardtQl is independent of the OpenMP thread count", "[bop]") {
-  // steinhardtQl starts threads at 256 atoms. A chain of nearest neighbours
-  // is enough to exercise every parallel loop without building a physical
-  // lattice.
+  // The chain is far above the size at which steinhardtQl starts threads. A
+  // chain of nearest neighbours is enough to exercise every parallel loop
+  // without building a physical lattice.
   constexpr int nAtoms = 50000;
   molSys::PointCloud<molSys::Point<double>, double> cloud;
   cloud.nop = nAtoms;
@@ -1334,6 +1328,69 @@ chill::SteinhardtQl perBondSteinhardt(
 }
 
 } // namespace
+
+TEST_CASE("stored CHILL order sorts sparse rows by the periodic distance to each site", "[bop]") {
+  for (double tilt : {0.0, 2.0}) {
+    auto cloud = xorshiftLattice(4, tilt, 100003, 13);
+    const auto frame = gen::makeFracBox(cloud);
+    const auto n = cloud.pts.size();
+    std::vector<std::vector<int>> rows(n);
+    std::vector<std::vector<std::pair<double, int>>> expected(n);
+    const int stale = 99999999;
+    cloud.idIndexMap[stale] = cloud.nop;
+    for (std::size_t i = 0; i < n; ++i) {
+      rows[i] = {cloud.pts[i].atomID, stale, -1};
+      // All row widths from zero to 63, in reverse index order.
+      for (int j = static_cast<int>(i) - 1; j >= 0; --j) {
+        rows[i].push_back(cloud.pts[static_cast<std::size_t>(j)].atomID);
+        expected[i].emplace_back(gen::periodicDistSq(frame, cloud, static_cast<int>(i), j), j);
+      }
+      std::sort(expected[i].begin(), expected[i].end());
+    }
+    for (int keep : {0, 4, 7}) {
+      CAPTURE(tilt, keep);
+      auto rule = chill::chillPlusRule();
+      rule.coordinationNumber = keep;
+      chill::BondOrder order;
+      chill::bondOrder(cloud, rows, rule, order, nullptr);
+      for (std::size_t i = 0; i < n; ++i) {
+        const auto m = keep > 0 ? std::min(i, static_cast<std::size_t>(keep)) : i;
+        REQUIRE(order.nkeep[i] == static_cast<int>(m));
+        for (std::size_t j = 0; j < m; ++j) {
+          const int atom = keep > 0 ? order.chosen[i * static_cast<std::size_t>(keep) + j]
+                                    : order.rows[i][j];
+          REQUIRE(atom == expected[i][j].second);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("refreshing a CHILL selection replaces short and empty rows in place", "[bop]") {
+  auto cloud = xorshiftLattice(4, 0.0, 1, 1);
+  const auto full = nneigh::neighListO(5.2, cloud, 1);
+  auto changed = full;
+  REQUIRE(full[0].size() > 4);
+  REQUIRE(full[1].size() > 4);
+  changed[0].resize(1);
+  changed[1] = {full[1].front(), full[1].back()};
+  std::vector<char> update(full.size(), 0);
+  update[0] = update[1] = 1;
+  for (int keep : {0, 4}) {
+    CAPTURE(keep);
+    auto rule = chill::chillPlusRule();
+    rule.coordinationNumber = keep;
+    chill::BondOrder actual, expected;
+    chill::bondOrder(cloud, changed, rule, expected, nullptr);
+    chill::bondOrder(cloud, full, rule, actual, nullptr);
+    chill::bondOrder(cloud, changed, rule, actual, &update, false);
+    CHECK(actual.nkeep == expected.nkeep);
+    CHECK(actual.norm == expected.norm);
+    CHECK(actual.q == expected.q);
+    CHECK(actual.chosen == expected.chosen);
+    CHECK(actual.rows == expected.rows);
+  }
+}
 
 TEST_CASE("CHILL frame wrapping agrees with per-bond images at half-cell ties",
           "[bop][periodic]") {
@@ -2134,6 +2191,58 @@ TEST_CASE("cutoff q_l skips the Lechner-Dellago average", "[bop]") {
   for (std::size_t i = 0; i < q3.ql.size(); ++i) {
     REQUIRE_THAT(q3.ql[i], Catch::Matchers::WithinAbs(q3rows.ql[i], 1e-8));
     REQUIRE_THAT(q3.qlBar[i], Catch::Matchers::WithinAbs(q3rows.qlBar[i], 1e-8));
+  }
+}
+
+TEST_CASE("cutoff orders retain every bit across distant images of a dyadic lattice",
+          "[bop][translated-order]") {
+  constexpr double length = 12.0;
+  constexpr double cutoff = 4.75;
+  for (bool tilted : {false, true}) {
+    auto reference = dseams_test::lattice({{0, 0, 0}}, 3, 4.0);
+    reference.pts[0].x = 0.125;
+    reference.pts[1].y = -0.25;
+    reference.pts[8].z += 0.375;
+    const double xy = tilted ? 1.25 : 0.0;
+    const double xz = tilted ? -0.5 : 0.0;
+    const double yz = tilted ? 0.75 : 0.0;
+    if (tilted) {
+      reference.box = {length + xy - xz, length + yz, length, xy, xz, yz};
+      reference.boxLow[0] = xz;
+    }
+    // Every coordinate, lattice shift and short displacement is exact.
+    // The common offset also puts one frame outside the fast wrap range.
+    for (double origin : {0.0, 0x1p32}) {
+      CAPTURE(tilted, origin);
+      auto moved = reference;
+      for (auto &p : moved.pts) {
+        const double i = p.atomID % 5 - 2;
+        const double j = p.atomID % 7 - 3;
+        const double k = p.atomID % 3 - 1;
+        p.x += origin + length * i + xy * j + xz * k;
+        p.y += origin + length * j + yz * k;
+        p.z += origin + length * k;
+      }
+      for (int l : {3, 4, 6}) {
+        CAPTURE(l);
+        for (bool average : {false, true}) {
+          CAPTURE(average);
+          const auto a = chill::steinhardtQlCutoff(reference, cutoff, l, 1, average);
+          const auto b = chill::steinhardtQlCutoff(moved, cutoff, l, 1, average);
+          REQUIRE(a.ql.size() == reference.pts.size());
+          REQUIRE(a.ql.front() > 0.0);
+          CHECK(a.ql == b.ql);
+          CHECK(a.qlBar == b.qlBar);
+        }
+      }
+      std::array<std::vector<double>, 4> a, b;
+      REQUIRE(chill::q4q6ChillPlus(reference, cutoff, 1, a[0], a[1], a[2], a[3]));
+      REQUIRE(chill::q4q6ChillPlus(moved, cutoff, 1, b[0], b[1], b[2], b[3]));
+      for (std::size_t i = 0; i < a.size(); ++i) {
+        CAPTURE(i);
+        CHECK(a[i] == b[i]);
+      }
+    }
   }
 }
 

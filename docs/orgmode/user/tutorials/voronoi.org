@@ -5,7 +5,9 @@
 A Voronoi cell contains the points closest to one site. In a periodic
 box, each site competes with all periodic images. The site coordinates
 define an ordinary, equally weighted tessellation. Use the cell volumes
-to measure how much space the selected sites occupy.
+to measure how much space the selected sites occupy. When sites differ
+in size, assign each site a radius as in
+[[*Give each species its own radius][Give each species its own radius]].
 
 * Inspect a cell and its periodic neighbours
 
@@ -142,14 +144,141 @@ int main() {
 }
 #+end_src
 
-Save as ~one_cell.cpp~ and run it after building against an installed
-~libseams~. It exits successfully when the box has one cell with six
+Save as ~one_cell.cpp~, compile against an installed ~libseams~, and
+run it. It exits successfully when the box has one cell with six
 faces and a volume of 27 Å³.
 
 #+begin_src bash
 c++ -std=c++20 one_cell.cpp $(pkg-config --cflags --libs seams) -o one_cell
 ./one_cell
 #+end_src
+
+* Give each species its own radius
+
+When sites differ in size, planes halfway between neighbours give a
+small ion too much volume and a large ion too little. Radical cells
+assign each site \(i\) a radius \(r_i\) and send every point to the
+site or periodic image whose squared distance minus squared radius is
+smallest. Between site \(i\) and an image of site \(k\) at distance
+\(d\), the dividing plane lies at \((d^2 + r_i^2 - r_k^2)/(2d)\)
+from site \(i\), so the larger site takes the larger part. Equal radii
+recover ordinary Voronoi cells, and shifting every squared radius by one
+constant leaves the tessellation unchanged; the cells still fill the box.
+[cite/t:@gellatlyRadicalPlanes1982] introduced the construction as
+radical planes, and [cite/t:@aurenhammerPowerDiagrams1987] analysed it
+as a power diagram.
+
+The brine-front dump ~input/traj/nacl_front.lammpstrj~ contains 864 water
+oxygens (type 1), five chloride ions (type 3), and four sodium ions
+(type 4), with no hydrogens, from ice growing into brine. Run from a
+seams-core checkout, or download the dump into the same path.
+
+#+begin_src bash
+mkdir -p input/traj
+curl -fsSLo input/traj/nacl_front.lammpstrj \
+  https://raw.githubusercontent.com/d-SEAMS/seams-core/v2.16.0/input/traj/nacl_front.lammpstrj
+#+end_src
+
+Save this program as ~measure_species.c~. It uses Shannon's effective
+ionic radii for six neighbours [cite:@shannonIonicRadii1976] (1.40 Å
+for O2-, used for water oxygen; 1.81 Å for Cl-; and 1.02 Å for Na+)
+and passes one finite, nonnegative radius per site in frame order to
+~seams_voronoi_find_radical~. It returns the same ~seams_voronoi~
+handle and ~seams_voronoi_view~ arrays (volumes, surfaces, and faces
+with areas, neighbours, lattice shifts, and corners) as
+~seams_voronoi_find~. Zero as the seed radius lets the engine choose
+where its search begins; the cells do not depend on it.
+
+#+begin_src c
+#include <seams.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+enum { WATER = 1, CHLORIDE = 3, SODIUM = 4, N_TYPES = 5 };
+
+/* Radius of each LAMMPS type in angstroms. */
+static const double radius[N_TYPES] = {[WATER] = 1.40, [CHLORIDE] = 1.81, [SODIUM] = 1.02};
+
+/* Print the mean cell volume of each species. */
+static int report(const char *title, const seams_voronoi *cells, const int *types) {
+  seams_voronoi_view view;
+  if (seams_voronoi_get_view(cells, &view) != SEAMS_OK) {
+    return 0;
+  }
+  double volume[N_TYPES] = {0.0};
+  size_t sites[N_TYPES] = {0};
+  for (size_t i = 0; i < view.n_sites; ++i) {
+    volume[types[i]] += view.volumes[i];
+    ++sites[types[i]];
+  }
+  printf("%-9s water %.2f  chloride %.2f  sodium %.2f\n", title,
+         volume[WATER] / (double)sites[WATER], volume[CHLORIDE] / (double)sites[CHLORIDE],
+         volume[SODIUM] / (double)sites[SODIUM]);
+  return 1;
+}
+
+int main(void) {
+  seams_system *frame = seams_system_create();
+  seams_voronoi *ordinary = NULL;
+  seams_voronoi *radical = NULL;
+  int *types = NULL;
+  double *radii = NULL;
+  size_t n = 0;
+
+  int ok = frame != NULL &&
+           seams_system_read(frame, "input/traj/nacl_front.lammpstrj", 1, -1) == SEAMS_OK &&
+           seams_system_natoms(frame, &n) == SEAMS_OK;
+  if (ok) {
+    types = malloc(n * sizeof *types);
+    radii = malloc(n * sizeof *radii);
+    ok = types != NULL && radii != NULL && seams_system_types(frame, types, n) == SEAMS_OK;
+  }
+  for (size_t i = 0; ok && i < n; ++i) {
+    radii[i] = radius[types[i]];
+  }
+  ok = ok && seams_voronoi_find(frame, 0.0, &ordinary) == SEAMS_OK &&
+       seams_voronoi_find_radical(frame, radii, n, 0.0, &radical) == SEAMS_OK &&
+       report("ordinary", ordinary, types) && report("radical", radical, types);
+  if (!ok) {
+    fprintf(stderr, "%s\n", frame != NULL ? seams_handle_error(frame) : "no frame");
+  }
+
+  seams_voronoi_destroy(radical);
+  seams_voronoi_destroy(ordinary);
+  free(radii);
+  free(types);
+  seams_system_destroy(frame);
+  return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+#+end_src
+
+Build and run against an installed ~libseams~.
+
+#+begin_src bash
+cc -std=c11 measure_species.c $(pkg-config --cflags --libs seams) -o measure_species
+./measure_species
+#+end_src
+
+#+begin_example
+ordinary  water 30.04  chloride 17.01  sodium 12.13
+radical   water 29.99  chloride 31.44  sodium 3.15
+#+end_example
+
+The printed values are mean cell volumes in cubic angstroms. In
+ordinary cells, chloride has little more than half the volume of a
+water molecule though its radius is larger, with every plane lying
+halfway to neighbours that come close to it. With the radii, chloride
+takes 31.44 cubic angstroms and sodium takes 3.15 cubic angstroms.
+Water hardly changes (30.04 to 29.99 cubic angstroms) because almost
+all its neighbours are water. Because the volumes by species depend on
+the chosen radii, report the radii alongside them.
+
+A site can lie outside its own cell, or have no cell at all when a
+larger site covers it: its volume and surface area are zero and it has
+no face. Two sites at one position with equal radii are refused; with
+different radii, the smaller has no cell. In C++, the method is
+~seams::System::radical_voronoi~, and the returned ~Voronoi~ handle is
+read through the same ~view()~.
 
 * How the engine handles sparse regions
 
@@ -160,6 +289,13 @@ grows the search for other cells and asks LinkCell for the new shell of
 periodic images. A partial cell without artificial faces
 can reuse its supporting planes on a retry. All subsequent cuts can
 only shrink it.
+
+A radical cell is finished corner by corner. For each corner that the
+first search leaves open, the engine finds the site or image with the
+least squared distance minus squared radius at that point. If it beats
+the site of the cell, its plane cuts the corner off. The cell is
+complete when every corner stays. A cell that reaches across a gap
+finishes without a search sphere as wide as the gap.
 
 * Facet weights and freud
 

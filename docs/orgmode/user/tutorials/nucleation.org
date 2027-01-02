@@ -60,7 +60,7 @@ count. The other crystal molecules sit in other components.
 | 3 | 44 | 69 | 70 |
 
 On the first frame the cubic and hexagonal counts sum to 109, and the
-largest component holds 59 of them.
+largest component contains 59 of them.
 
 #+begin_export rst
 .. figure:: molecules/nucleation/overlay-web.png

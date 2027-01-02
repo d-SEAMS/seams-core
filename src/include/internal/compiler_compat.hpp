@@ -16,7 +16,15 @@
 #endif
 #define SEAMS_WEAK __attribute__((weak))
 #define SEAMS_NOINLINE __attribute__((noinline))
+// Coverage builds pass -fno-inline. always_inline would still copy the
+// body, and gcov can then mark a line hit with no evaluated branch.
+#if defined(SEAMS_COVERAGE_BUILD)
+#define SEAMS_ALWAYS_INLINE inline
+#define SEAMS_INLINE_ATTR
+#else
 #define SEAMS_ALWAYS_INLINE __attribute__((always_inline)) inline
+#define SEAMS_INLINE_ATTR __attribute__((always_inline))
+#endif
 #define SEAMS_COLD __attribute__((cold))
 // Reads memory and returns a value, nothing else. A caller can keep its own
 // loads in registers across the call.
@@ -29,6 +37,7 @@
 #define SEAMS_WEAK
 #define SEAMS_NOINLINE
 #define SEAMS_ALWAYS_INLINE __forceinline
+#define SEAMS_INLINE_ATTR
 #define SEAMS_COLD
 #define SEAMS_PURE
 #define SEAMS_EXPORT_USED

@@ -6,8 +6,8 @@ The default rule is Nguyen and Molinero, J. Phys. Chem. B 119, 9369
 a neighbour's staggered count. The thresholds are not adjusted.
 
 OVITO 3.17.2 and mdapy 2.0.0 share a different rule. On this machine
-`ovito-chill+` matches mdapy on every atom. The published rule does
-not, because of those edges and the neighbour test.
+`ovito-chill+` matches mdapy on every atom. The published rule differs
+due to those edge conventions and the neighbour test.
 
 Ideal ice is unaffected: every bond sits far inside the staggered
 side, so both rules label the whole crystal cubic.
@@ -25,7 +25,7 @@ frame):
 | clathrate / hydrate | 20 | 21 |
 | interclathrate / interfacial hydrate | 138 | 135 |
 
-The gap is mostly water that OVITO calls interfacial.
+The gap is predominantly water that OVITO calls interfacial.
 
 The same split is in `docs/data/interface-order-nucleus.csv`. On step 15677000,
 `ovito-chill+` matches mdapy and OVITO on all 4096 atoms and the

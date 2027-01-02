@@ -11,24 +11,25 @@ fi
 # engine program gets the preload.
 preload=${LD_PRELOAD-}
 unset LD_PRELOAD
-err=$(mktemp)
-out=$(mktemp)
+# Open MPI leaves its session directory in TMPDIR, so the program gets one
+# that goes with its output.
+work=$(mktemp -d) || exit 1
+trap 'rm -rf "$work"' EXIT
+out=$work/out
+err=$work/err
 if [ -n "$preload" ]; then
-  LD_PRELOAD=$preload "$@" >"$out" 2>"$err"
+  TMPDIR=$work LD_PRELOAD=$preload "$@" >"$out" 2>"$err"
 else
-  "$@" >"$out" 2>"$err"
+  TMPDIR=$work "$@" >"$out" 2>"$err"
 fi
 status=$?
 if [ "$status" -eq 0 ]; then
   cat "$out"
-  rm -f "$out" "$err"
   exit 0
 fi
 cat "$err" >&2
 if grep -q "cannot open shared object file" "$err" || [ "$status" -eq 127 ]; then
   echo "engine skipped: shared library was not found" >&2
-  rm -f "$out" "$err"
   exit 77
 fi
-rm -f "$out" "$err"
 exit "$status"

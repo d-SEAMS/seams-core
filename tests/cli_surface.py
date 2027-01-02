@@ -3,6 +3,8 @@
 usage: cli_surface.py SEAMS
 """
 
+import gzip
+import json
 import os
 import subprocess
 import sys
@@ -11,6 +13,16 @@ import tempfile
 
 def run(seams, args, env=None):
     return subprocess.run([seams, *args], capture_output=True, text=True, env=env)
+
+
+def _peak(seams, args):
+    # The exit status of one run and its largest resident size, which every
+    # system counts in a unit of its own.
+    child = subprocess.Popen([seams, *args], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+    _, status, usage = os.wait4(child.pid, 0)
+    child.returncode = os.waitstatus_to_exitcode(status)
+    return child.returncode, usage.ru_maxrss
 
 
 def _write_interface(path):
@@ -110,6 +122,160 @@ def _write_two_water(path):
         handle.write("\n".join(rows) + "\n")
 
 
+def _write_four_site(path):
+    # Two equal frames of two waters. The oxygen (type 2) and the charge site
+    # (type 3) stand once in a molecule each, so only --water-types tells which
+    # of them bonds.
+    rows = []
+    for step in (0, 1):
+        rows += ["ITEM: TIMESTEP", str(step), "ITEM: NUMBER OF ATOMS", "8",
+                 "ITEM: BOX BOUNDS pp pp pp", "0 20", "0 20", "0 20",
+                 "ITEM: ATOMS id mol type x y z",
+                 "1 1 2 5.0 10.0 10", "2 1 1 5.8 10.6 10", "3 1 1 4.2 10.6 10", "4 1 3 5.0 10.2 10",
+                 "5 2 2 8.0 10.0 10", "6 2 1 8.8 10.6 10", "7 2 1 7.2 10.6 10", "8 2 3 8.0 10.2 10"]
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(rows) + "\n")
+
+
+def _write_named_ice(path, step=1, second=1):
+    # Two equal frames of the ice with two hydrogens behind each oxygen. The
+    # hydrogens are of type 2 and every second oxygen is of the type `second`,
+    # so the names alone tell the oxygens. The IDs are `step` apart.
+    with open("input/traj/ice1h.lammpstrj", encoding="ascii") as handle:
+        lines = handle.read().splitlines()
+    atoms = []
+    for k, line in enumerate(lines[9:]):
+        x, y, z = (float(word) for word in line.split()[2:5])
+        atoms += [(second if k % 2 else 1, "O", x, y, z),
+                  (2, "H", x + 0.6, y + 0.7, z), (2, "H", x - 0.6, y + 0.7, z)]
+    frame = [*lines[:3], str(len(atoms)), *lines[4:8], "ITEM: ATOMS id type element x y z"]
+    frame += [f"{step * k + 1} {kind} {name} {x:.8f} {y:.8f} {z:.8f}"
+              for k, (kind, name, x, y, z) in enumerate(atoms)]
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(frame + frame) + "\n")
+
+
+def _write_bonded_waters(path):
+    # Two equal frames of two waters with one hydrogen bond. The names tell that
+    # the oxygens are of type 1 and the hydrogens of type 2.
+    rows = []
+    for step in (0, 1):
+        rows += ["ITEM: TIMESTEP", str(step), "ITEM: NUMBER OF ATOMS", "6",
+                 "ITEM: BOX BOUNDS pp pp pp", "0 20", "0 20", "0 20",
+                 "ITEM: ATOMS id mol type element x y z",
+                 "1 1 1 O 5.00 10.00 10", "2 1 2 H 5.96 10.00 10", "3 1 2 H 4.76 10.93 10",
+                 "4 2 1 O 7.80 10.00 10", "5 2 2 H 8.40 10.76 10", "6 2 2 H 8.40 9.24 10"]
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(rows) + "\n")
+
+
+def _write_example(path, molecules):
+    # Two equal frames of the example trajectory, with or without its column of
+    # molecules.
+    with open("input/traj/exampleTraj.lammpstrj", encoding="ascii") as handle:
+        lines = handle.read().splitlines()
+    column = lines[8].split().index("mol") - 2
+    rows = lines[:8]
+    rows.append(lines[8] if molecules else lines[8].replace(" mol", ""))
+    for line in lines[9:]:
+        words = line.split()
+        if not molecules:
+            del words[column]
+        rows.append(" ".join(words))
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(rows + rows) + "\n")
+
+
+def _write_chains(path, ids):
+    # A chain of three atoms across the edge of the cell, a pair and a single
+    # atom. Neighbours are 3 Angstrom apart.
+    places = ("29 2 2", "2 2 2", "5 2 2", "2 15 2", "5 15 2", "20 20 20")
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write(
+            "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n6\n"
+            "ITEM: BOX BOUNDS pp pp pp\n0 30\n0 30\n0 30\n"
+            "ITEM: ATOMS id type x y z\n"
+        )
+        for number, place in zip(ids, places):
+            handle.write(f"{number} 1 {place}\n")
+
+
+def _write_mixed_waters(path):
+    # Two waters with one hydrogen bond in frames that differ in the order of
+    # the atoms and in what tells the oxygens: type 2 for O and 1 for H, names
+    # of the elements, or nothing. Two types of named oxygens are refused.
+    waters = [("O", 1, "5.00 10.00 10"), ("H", 1, "5.96 10.00 10"), ("H", 1, "4.76 10.93 10"),
+              ("O", 2, "7.80 10.00 10"), ("H", 2, "8.40 10.76 10"), ("H", 2, "8.40 9.24 10")]
+    frames = (
+        ((0, 1, 2, 3, 4, 5), "2 1 1 2 1 1", ""),
+        ((1, 0, 2, 3, 4, 5), "2 1 1 2 1 1", ""),
+        ((4, 1, 0, 2, 3, 5), "3 2 2 3 2 2", " element"),
+        ((0, 1, 2, 3, 4, 5), "3 4 4 3 4 4", ""),
+        ((2, 1, 0, 5, 4, 3), "1 2 2 3 2 2", " element"),
+        ((5, 4, 3, 2, 1, 0), "2 1 1 2 1 1", " element"),
+    )
+    rows = []
+    for step, (order, kinds, names) in enumerate(frames):
+        rows += ["ITEM: TIMESTEP", str(step), "ITEM: NUMBER OF ATOMS", "6",
+                 "ITEM: BOX BOUNDS pp pp pp", "0 20", "0 20", "0 20",
+                 f"ITEM: ATOMS id mol type x y z{names}"]
+        for k in order:
+            name, molecule, place = waters[k]
+            rows.append(f"{k + 1} {molecule} {kinds.split()[k]} {place}"
+                        + (f" {name}" if names else ""))
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(rows) + "\n")
+    return len(frames)
+
+
+def _write_pdb_ion(path):
+    # A potassium ion with two of three waters beside it. The file has no cell.
+    places = (("K", 5.0, 5.0, 5.0), ("O", 7.4, 5.0, 5.0), ("O", 5.0, 2.6, 5.0),
+              ("O", 5.0, 5.0, 14.0))
+    with open(path, "w", encoding="ascii") as handle:
+        for number, (element, *place) in enumerate(places, start=1):
+            x, y, z = place
+            handle.write(
+                f"ATOM  {number:5d} {element:<4s} SOL  {number:4d}    {x:8.3f}{y:8.3f}{z:8.3f}"
+                f"  1.00  0.00          {element:>2s}\n")
+        handle.write("END\n")
+
+
+def _write_sheets(path, heights):
+    # One frame of two atoms for each height of the cell. Zero is no cell.
+    rows = []
+    for step, height in enumerate(heights):
+        rows += ["ITEM: TIMESTEP", str(step), "ITEM: NUMBER OF ATOMS", "2",
+                 "ITEM: BOX BOUNDS pp pp pp", "0 20", "0 20", f"0 {height}",
+                 "ITEM: ATOMS id type x y z", "1 1 5 5 0", "2 1 8 5 0"]
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(rows) + "\n")
+
+
+def _write_leaning_ice(path, tilts):
+    # Cubic ice of 64 waters. The second and the third edge of the cell lean by
+    # these multiples of the edge: xy, xz and yz. Without them the cell is upright.
+    edge = 8 * 2.75 / 3 ** 0.5
+    sites = ((0, 0, 0), (2, 2, 0), (2, 0, 2), (0, 2, 2), (1, 1, 1), (3, 3, 1), (3, 1, 3), (1, 3, 3))
+    rows = ["ITEM: TIMESTEP", "0", "ITEM: NUMBER OF ATOMS", "64"]
+    if tilts is None:
+        rows += ["ITEM: BOX BOUNDS pp pp pp", *[f"0 {edge!r}"] * 3]
+    else:
+        xy, xz, yz = (edge * tilt for tilt in tilts)
+        corners = (0.0, xy, xz, xy + xz)
+        rows += ["ITEM: BOX BOUNDS xy xz yz pp pp pp",
+                 f"{min(corners)!r} {edge + max(corners)!r} {xy!r}",
+                 f"{min(0.0, yz)!r} {edge + max(0.0, yz)!r} {xz!r}", f"0 {edge!r} {yz!r}"]
+    rows.append("ITEM: ATOMS id type x y z")
+    for number in range(64):
+        block, site = divmod(number, 8)
+        corner = (block & 1, block >> 1 & 1, block >> 2)
+        place = ((4 * c + s) / 8 * edge for c, s in zip(corner, sites[site]))
+        rows.append(f"{number + 1} 1 " + " ".join(map(repr, place)))
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write("\n".join(rows) + "\n")
+
+
 def _write_ions(path):
     with open(path, "w", encoding="ascii") as handle:
         handle.write(
@@ -121,7 +287,16 @@ def _write_ions(path):
         )
 
 
-def main():
+# Every command that analyses a frame, with the options that it cannot do without.
+_ANALYSES = (
+    ["chill"], ["chill-plus"], ["ovito-chill+"], ["symmetry"], ["cages"], ["rings"], ["prisms"],
+    ["cluster"], ["fingerprint"], ["steinhardt"], ["rdf"], ["cn"], ["density-z"],
+    ["ions", "--ion-types", "2"], ["f4", "--htype", "2"], ["hbonds", "--htype", "2"],
+    ["pairs", "--site", "1=cationHead,2=anion"], ["domains", "--site", "1=polar,2=apolar"],
+)
+
+
+def surface(work):
     seams = sys.argv[1]
     ice = "input/traj/ice1h.lammpstrj"
     aliased = run(seams, ["rdf", ice, "--types", "1,1", "--cutoff", "3.5"])
@@ -144,6 +319,16 @@ def main():
             or "--colour-types" in help_text):
         sys.stderr.write("colour-types help\n" + help_text + help_run.stderr)
         return 1
+    # Six digits hide the rounding by which the two SOAP routes differ. A
+    # name that is no route fails, so a passing run did read the option.
+    spectra = [run(seams, ["soap", ice, "--type", "1"] + route)
+               for route in ([], ["--soap-route", "component"], ["--soap-route", "angle"])]
+    first = [line.split() for line in _plain(spectra[0].stdout).splitlines()]
+    if (any(r.returncode != 0 or r.stdout != spectra[0].stdout for r in spectra)
+            or first[0] != ["nop", "128", "width", "50"] or len(first) != 11
+            or any(len(row) != 7 for row in first[1:]) or float(first[1][2]) <= 0.0):
+        sys.stderr.write("soap routes\n" + "".join(r.stdout + r.stderr for r in spectra))
+        return 1
     colored = run(seams, ["fingerprint", ice, "--type", "1", "--hops", "1", "--color-types"])
     british = run(seams, ["fingerprint", ice, "--type", "1", "--hops", "1", "--colour-types"])
     plain = run(seams, ["fingerprint", ice, "--type", "1", "--hops", "1"])
@@ -154,6 +339,337 @@ def main():
             "colour-types alias\n" + colored.stdout + british.stdout + plain.stdout
             + colored.stderr + british.stderr + plain.stderr)
         return 1
+    # Without a type the names of a dump give the oxygens, in one frame and in a
+    # range, and the command prints what it prints for the ice alone.
+    both = ["--frame", "1", "--last", "2", "--jobs", "2"]
+    for step in (1, 2):
+        named = os.path.join(work, f"named{step}.lammpstrj")
+        _write_named_ice(named, step)
+        for guess, asked in (
+            (["read", named], ["read", ice]),
+            (["chill-plus", named], ["chill-plus", ice, "--type", "1"]),
+            ([*both, "chill-plus", named], [*both, "chill-plus", named, "--type", "1"]),
+        ):
+            got = run(seams, guess)
+            want = run(seams, asked)
+            if (got.returncode != 0 or want.returncode != 0 or not want.stdout
+                    or got.stdout != want.stdout):
+                sys.stderr.write(
+                    "oxygens by name " + " ".join(guess) + "\n" + got.stdout + got.stderr
+                    + want.stdout + want.stderr)
+                return 1
+    several = os.path.join(work, "several.lammpstrj")
+    _write_named_ice(several, second=3)
+    reason = (f"cannot read frame 1 of {several}: the atoms named oxygen have the types 1, 3; "
+              "ask for one type")
+    refused = run(seams, ["read", several])
+    scored = run(seams, ["chill-plus", several])
+    single = run(seams, ["read", several, "--type", "1"])
+    if (refused.returncode != 2 or refused.stdout or reason not in _plain(refused.stderr)
+            or scored.returncode != 2 or reason not in _plain(scored.stdout)
+            or single.returncode != 0 or not _plain(single.stdout).startswith("nop 64 ")):
+        sys.stderr.write(
+            "oxygens of two types\n" + refused.stdout + refused.stderr + scored.stdout
+            + scored.stderr + single.stdout + single.stderr)
+        return 1
+    # --htype is 1 when it is not given, and one type is not both the oxygens
+    # and the hydrogens of a guess.
+    waters = os.path.join(work, "waters.lammpstrj")
+    _write_bonded_waters(waters)
+    vacant = os.path.join(work, "vacant.lammpstrj")
+    _write_gap(vacant)
+    equal = "oxygens and hydrogens both have type 1; pass --type and --htype"
+    for args, status, line, said in (
+        (["hbonds", waters, "--type", "1", "--htype", "2"], 0, "nop 2 hbonds 1\n", ""),
+        (["hbonds", waters, "--htype", "2"], 0, "nop 2 hbonds 1\n", ""),
+        (["hbonds", waters], 2, "", equal),
+        ([*both, "hbonds", waters], 2, "", equal),
+        (["hbonds", ice], 2, "", equal),
+        (["--frame", "2", "hbonds", vacant], 0, "nop 0 hbonds 0\n", ""),
+    ):
+        got = run(seams, args)
+        if (got.returncode != status or _plain(got.stdout) != line
+                or said not in _plain(got.stderr)):
+            sys.stderr.write(
+                "types of a bond " + " ".join(args) + " " + str(got.returncode) + "\n"
+                + got.stdout + got.stderr)
+            return 1
+    # The atoms of a dump have the same bonds and the same F4 with and without a
+    # column of molecules, alone and in a range.
+    copies = [os.path.join(work, name) for name in ("labelled.lammpstrj", "bare.lammpstrj")]
+    for path, column in zip(copies, (True, False)):
+        _write_example(path, column)
+    asked = (["hbonds"], "nop 250 hbonds 460\n"), (["hbonds", "--donors"],
+             "nop 250 hbonds 460\n"), (["f4"], "nop 750 f4 ")
+    for span in (["--frame", "2"], both):
+        for (command, *flags), wanted in asked:
+            labelled, bare = (
+                run(seams, [*span, command, path, "--type", "2", "--htype", "1", *flags])
+                for path in copies)
+            if (labelled.returncode != 0 or bare.returncode != 0
+                    or wanted not in _plain(labelled.stdout) or "nan" in labelled.stdout
+                    or bare.stdout != labelled.stdout):
+                sys.stderr.write(
+                    "without molecules " + " ".join([*span, command, *flags]) + "\n"
+                    + labelled.stdout + labelled.stderr + bare.stdout + bare.stderr)
+                return 1
+    # The hydrogen is 1.06 from an atom of type 3 and 1.5 from an oxygen, which
+    # does not hold it.
+    beside = os.path.join(work, "beside.lammpstrj")
+    with open(beside, "w", encoding="ascii") as handle:
+        handle.write(
+            "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n4\n"
+            "ITEM: BOX BOUNDS pp pp pp\n0 20\n0 20\n0 20\n"
+            "ITEM: ATOMS id type x y z\n"
+            "1 1 5.0 5.0 5.0\n2 3 6.5 6.06 5.0\n3 1 8.4 5.0 5.0\n4 2 6.5 5.0 5.0\n"
+        )
+    held = run(seams, ["hbonds", beside, "--type", "1", "--htype", "2", "--donors"])
+    if held.returncode != 0 or _plain(held.stdout) != "nop 2 hbonds 0\n":
+        sys.stderr.write("hydrogen of another type\n" + held.stdout + held.stderr)
+        return 1
+    # The largest cluster is the chain, whatever the IDs of its atoms are.
+    chains = os.path.join(work, "chains.lammpstrj")
+    for ids in ((1, 2, 3, 4, 5, 6), (4, 7, 10, 13, 16, 19), (6, 5, 4, 3, 2, 1)):
+        _write_chains(chains, ids)
+        joined = run(seams, ["cluster", chains, "--type", "1", "--cutoff", "3.5"])
+        if (joined.returncode != 0
+                or joined.stdout != "nop 6 largest 3 subset 6 percolation 0.5\n"):
+            sys.stderr.write(f"cluster of the IDs {ids}\n" + joined.stdout + joined.stderr)
+            return 1
+    # A frame that holds every type gives the cluster of one of them, the asked
+    # one or that of the first atom. An XYZ file names no molecules, and the
+    # hydrogens bond by their places.
+    molecules = os.path.join(work, "molecules.xyz")
+    oxygens = "O 5.0 10.0 10.0\nO 7.8 10.0 10.0\n"
+    hydrogens = ("H 5.96 10.0 10.0\nH 4.76 10.93 10.0\n"
+                 "H 8.4 10.76 10.0\nH 8.4 9.24 10.0\n")
+    for atoms, asked in ((oxygens + hydrogens, []), (hydrogens + oxygens, ["--type", "2"])):
+        with open(molecules, "w", encoding="ascii") as handle:
+            handle.write('6\nLattice="20 0 0 0 20 0 0 0 20"\n' + atoms)
+        joined = run(seams, ["cluster", molecules, "--cutoff", "3.5", *asked])
+        if (joined.returncode != 0
+                or joined.stdout != "nop 6 largest 2 subset 2 percolation 1\n"):
+            sys.stderr.write("cluster of one type\n" + joined.stdout + joined.stderr)
+            return 1
+        types = ("2", "1") if asked else ("1", "2")
+        bonded = run(seams, ["hbonds", molecules, "--type", types[0], "--htype", types[1]])
+        if bonded.returncode != 0 or _plain(bonded.stdout) != "nop 6 hbonds 1\n":
+            sys.stderr.write("bonds of an XYZ file\n" + bonded.stdout + bonded.stderr)
+            return 1
+    # The comment line of an XYZ file names the columns. A list without a place is
+    # refused.
+    numbered = "".join(
+        f"{k} {line}\n" for k, line in enumerate((oxygens + hydrogens).splitlines(), 1))
+    for place, status, said in (
+        ("pos", 0, "nop 6 largest 2 subset 2 percolation 1\n"),
+        ("velo", 2, 'XYZ Properties="id:I:1:species:S:1:velo:R:3" names no column pos:R:3.\n'),
+    ):
+        with open(molecules, "w", encoding="ascii") as handle:
+            handle.write(f'6\nProperties="id:I:1:species:S:1:{place}:R:3" '
+                         'Lattice="20 0 0 0 20 0 0 0 20"\n' + numbered)
+        joined = run(seams, ["cluster", molecules, "--cutoff", "3.5"])
+        told = _plain(joined.stderr if status else joined.stdout)
+        if joined.returncode != status or told != said:
+            sys.stderr.write("columns of an XYZ file\n" + joined.stdout + joined.stderr)
+            return 1
+    # Without a type each frame of a range gives what it gives alone, whatever
+    # atom comes first. seams read shows every atom of the frames of a range.
+    mixed = os.path.join(work, "mixed.lammpstrj")
+    count = _write_mixed_waters(mixed)
+    span = ["--frame", "1", "--last", str(count)]
+    for command, premise in (
+        (["cluster", mixed, "--cutoff", "3.5"], "nop 2 largest 2 "),
+        (["hbonds", mixed], "nop 2 hbonds 1\n"),
+        (["cn", mixed, "--cutoff", "3.5"], "types 2 2 "),
+        (["rdf", mixed, "--cutoff", "3.5", "--bins", "2"], "types 2 2 "),
+        (["prisms", mixed], "nop 2\n"),
+        (["symmetry", mixed], ""),
+        (["chill-plus", mixed], ""),
+    ):
+        asked = ["--format", "json", *command]
+        single = [run(seams, ["--frame", str(k), *asked]) for k in range(1, count + 1)]
+        for jobs in ("1", "2"):
+            got = run(seams, [*span, "--jobs", jobs, *asked])
+            if (premise not in json.loads(single[1].stdout)["text"]
+                    or got.returncode != max(one.returncode for one in single)
+                    or got.stdout != "".join(one.stdout for one in single)):
+                sys.stderr.write(
+                    f"range without a type, --jobs {jobs}, " + " ".join(command)
+                    + f" {got.returncode}\n" + got.stdout + got.stderr
+                    + "".join(one.stdout + one.stderr for one in single))
+                return 1
+    whole = run(seams, [*span, "read", mixed])
+    if whole.returncode != 0 or whole.stdout.count("nop 6 ") != count:
+        sys.stderr.write("every atom of a range\n" + whole.stdout + whole.stderr)
+        return 1
+    # seams reads the first frame of an XYZ file. Any other one is empty, like a
+    # frame that a dump does not have.
+    pair = os.path.join(work, "pair.xyz")
+    with open(pair, "w", encoding="ascii") as handle:
+        for edge in (9, 8):
+            handle.write(f'1\nLattice="{edge} 0 0 0 {edge} 0 0 0 {edge}"\nO 1 2 3\n')
+    for number in (1, 2, 3, 0):
+        there = number == 1
+        line = "nop 1 frame 1 box 9 9 9\n" if there else f"nop 0 frame {number} box \n"
+        lost = f"input frame {number} contains no atoms\n"
+        plain = run(seams, ["--frame", str(number), "read", pair])
+        strict = run(seams, ["--strict-input", "--frame", str(number), "read", pair])
+        if (plain.returncode != 0 or plain.stdout != line
+                or (f"not frame {number} of {pair}" in plain.stderr) == there
+                or strict.returncode != (0 if there else 2)
+                or strict.stdout != (line if there else lost)):
+            sys.stderr.write(
+                f"frame {number} of an XYZ file\n" + plain.stdout + plain.stderr
+                + strict.stdout + strict.stderr)
+            return 1
+    # An analysis names a frame without a periodic cell, which gives zeros, and
+    # an XYZ frame whose box is the extent of its atoms. seams read does not.
+    flat = "frame {} of {} has no periodic cell, which neighbour lists and densities need"
+    extent = ("the box of frame {} of {} is the extent of its atoms, and the analysis takes it"
+              " for a periodic cell")
+    for name, comment, heights, said in (
+        ("celled.xyz", 'Lattice="20 0 0 0 20 0 0 0 20"', (1.0, 1.5, 4.3), None),
+        ("spanned.xyz", "", (1.0, 1.5, 4.3), extent),
+        ("flat.xyz", "", (1.0, 1.0, 1.0), flat),
+    ):
+        path = os.path.join(work, name)
+        first, second, third = heights
+        with open(path, "w", encoding="ascii") as handle:
+            handle.write(f"4\n{comment}\nO 1.0 1.0 {first}\nO 3.8 1.0 {first}\n"
+                         f"H 1.0 3.8 {second}\nH 3.8 3.8 {third}\n")
+        for command in _ANALYSES:
+            got = run(seams, [*command, path, "--type", "1", "--cutoff", "3.5"])
+            lines = [line for line in _plain(got.stderr).splitlines() if path in line]
+            if (got.returncode not in (0, 2)
+                    or lines != ([] if said is None else [said.format(1, path)])):
+                sys.stderr.write(f"cell of {name} in {' '.join(command)}, exit "
+                                 f"{got.returncode}\n" + got.stdout + got.stderr)
+                return 1
+        shown = run(seams, ["read", path])
+        if shown.returncode != 0 or path in shown.stderr:
+            sys.stderr.write(f"cell of {name} in read\n" + shown.stdout + shown.stderr)
+            return 1
+    # A range names each frame without a cell, here the second and the third.
+    sheets = os.path.join(work, "sheets.lammpstrj")
+    _write_sheets(sheets, (20, 0, 0, 20))
+    for jobs in ("1", "2"):
+        got = run(seams, ["--frame", "1", "--last", "4", "--jobs", jobs, "cluster", sheets,
+                          "--type", "1", "--cutoff", "3.5"])
+        if (got.returncode != 0 or got.stdout.splitlines() != [
+                f"nop 2 largest {size} subset 2 percolation {part}"
+                for size, part in ((2, "1"), (1, "0.5"), (1, "0.5"), (2, "1"))]
+                or sorted(line for line in _plain(got.stderr).splitlines() if sheets in line)
+                != [flat.format(number, sheets) for number in (2, 3)]):
+            sys.stderr.write(f"cells of a range, --jobs {jobs}\n" + got.stdout + got.stderr)
+            return 1
+    # A crystal has one space group, first shell and set of labels, whatever cell
+    # of its lattice the frame has.
+    leaning = os.path.join(work, "leaning.lammpstrj")
+    upright = None
+    for tilts in (None, (0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (-1, 1, 1), (5, 0, 0)):
+        _write_leaning_ice(leaning, tilts)
+        got = run(seams, ["symmetry", leaning, "--type", "1"])
+        lines = [line for line in _plain(got.stdout).splitlines()
+                 if line.startswith(("space-group", "shells"))]
+        lines += [line.split()[:2] for line in got.stdout.splitlines() if line.startswith("shell ")]
+        upright = upright or lines
+        if (got.returncode != 0 or lines != upright or len(lines) != 3
+                or "shells ice-Ic 64 unmatched 0" not in lines):
+            sys.stderr.write(f"symmetry of a cell with the tilts {tilts}\n" + got.stdout
+                             + got.stderr)
+            return 1
+    missing_xyz = run(seams, ["--frame", "2", "read", os.path.join(work, "nowhere.xyz")])
+    if missing_xyz.returncode != 2 or missing_xyz.stdout:
+        sys.stderr.write("missing XYZ file\n" + missing_xyz.stdout + missing_xyz.stderr)
+        return 1
+    # A range may end far behind the last frame, up to the largest number. What
+    # it keeps follows the frames of the file.
+    near = _peak(seams, ["--frame", "1", "--last", "2", "read", ice])
+    far = _peak(seams, ["--frame", "1", "--last", "20000000", "read", ice])
+    if near[0] != 0 or far[0] != 0 or far[1] > 3 * near[1]:
+        sys.stderr.write(f"size of a long range: {near} {far}\n")
+        return 1
+    alone = run(seams, ["read", ice])
+    for first in ("1", "0", "-5"):
+        for source in ([ice], [ice, "--jobs", "2"]):
+            got = run(seams, ["--frame", first, "--last", "2147483647", "read", *source])
+            if got.returncode != 0 or got.stdout != alone.stdout:
+                sys.stderr.write(
+                    f"range from {first} to the largest number: {got.returncode}\n"
+                    + got.stdout + got.stderr)
+                return 1
+    # A strict range fails at each frame without atoms and at the first one that
+    # the file does not have. It prints the other frames as before.
+    three_frames = os.path.join(work, "three-frames.lammpstrj")
+    _write_run(three_frames)
+    nowhere = os.path.join(work, "nowhere.lammpstrj")
+    one_xyz = "input/xyz/configuration.xyz"
+    for path, first, last, lost in (
+        (ice, 1, 3, [2]),
+        (ice, 5, 6, [5]),
+        (ice, 0, 1, [0]),
+        (ice, 1, 2147483647, [2]),
+        (nowhere, 1, 2, [1]),
+        (one_xyz, 1, 2, [2]),
+        (one_xyz, 2, 3, [2]),
+        (three_frames, 1, 3, [2]),
+        (three_frames, 1, 9, [2, 4]),
+        (three_frames, 3, 4, [4]),
+        ("input/traj/cubic-real-7.fixture.lammpstrj", 6, 7, []),
+    ):
+        for jobs in ("1", "2"):
+            asked = ["--format", "json", "--jobs", jobs, "--frame", str(first), "--last", str(last)]
+            loose = run(seams, [*asked, "read", path])
+            strict = run(seams, ["--strict-input", *asked, "read", path])
+            want = {}
+            for line in loose.stdout.splitlines():
+                record = json.loads(line)
+                want[record["frame"]] = (record["status"], record["text"])
+            for frame in lost:
+                want[frame] = (2, f"input frame {frame} contains no atoms\n")
+            got = [json.loads(line) for line in strict.stdout.splitlines()]
+            if (loose.returncode != 0 or strict.returncode != (2 if lost else 0)
+                    or [(one["frame"], (one["status"], one["text"])) for one in got]
+                    != sorted(want.items())):
+                sys.stderr.write(
+                    f"strict range {first} to {last} of {path}, --jobs {jobs}: "
+                    f"{loose.returncode} {strict.returncode}\n" + loose.stdout + strict.stdout
+                    + strict.stderr)
+                return 1
+    short = run(seams, ["--strict-input", "--frame", "1", "--last", "3", "read", ice])
+    if (short.returncode != 2
+            or short.stdout != alone.stdout + "input frame 2 contains no atoms\n"):
+        sys.stderr.write("strict range in text\n" + short.stdout + short.stderr)
+        return 1
+    # The dump reader unpacks nothing. The first bytes tell a compressed file,
+    # and a dump of plain text can have any name.
+    with open(ice, "rb") as handle:
+        text = handle.read()
+    for name, data in (
+        ("run.lammpstrj.gz", gzip.compress(text)),
+        ("gzipped.lammpstrj", gzip.compress(text)),
+        ("run.lammpstrj.bz2", b"BZh91AY&SY" + text),
+        ("run.lammpstrj.xz", b"\xfd7zXZ\x00" + text),
+        ("run.lammpstrj.zst", b"\x28\xb5\x2f\xfd" + text),
+        ("slice.xz", text),
+    ):
+        path = os.path.join(work, name)
+        with open(path, "wb") as handle:
+            handle.write(data)
+        reason = f"cannot read frame 1 of {path}: the file is compressed; decompress it"
+        for args in (["read", path], [*both, "read", path], ["--format", "json", "read", path],
+                     ["chill-plus", path, "--type", "1"]):
+            got = run(seams, args)
+            if data == text:
+                wrong = got.returncode != 0 or got.stdout != run(
+                    seams, [ice if arg == path else arg for arg in args]).stdout
+            else:
+                wrong = got.returncode != 2 or got.stdout or reason not in _plain(got.stderr)
+            if wrong:
+                sys.stderr.write(
+                    "compressed dump " + " ".join(args) + " " + str(got.returncode) + "\n"
+                    + got.stdout + got.stderr)
+                return 1
     if os.environ.get("SEAMS_HAS_CHEMFILES", "0") != "1":
         for args in (
             ["read", "missing-cli.pdb"],
@@ -170,10 +686,25 @@ def main():
                 return 1
         # The rest of this surface reads pdb, gro, and dcd.
         return 77
+    # The shell of an ion takes no cell.
+    loose = os.path.join(work, "loose.pdb")
+    _write_pdb_ion(loose)
+    shell = run(seams, ["ions", loose, "--type", "8", "--ion-types", "19"])
+    if (shell.returncode != 0 or _shell(shell.stdout) != 2.0
+            or flat.format(1, loose) not in _plain(shell.stderr)):
+        sys.stderr.write(f"ions without a cell, exit {shell.returncode}\n" + shell.stdout
+                         + shell.stderr)
+        return 1
+    # A refused spectrum prints none of its result.
+    for route in ("component", "angle"):
+        refused = run(seams, ["soap", loose, "--type", "8", "--soap-route", route])
+        if refused.returncode != 2 or "width" in _plain(refused.stdout):
+            sys.stderr.write(f"soap without a cell, exit {refused.returncode}\n"
+                             + refused.stdout + refused.stderr)
+            return 1
     tip = "input/traj/exampleTraj.lammpstrj"
     cubic = "input/traj/cubic-real-7.fixture.lammpstrj"
     guest = "input/traj/genice_sI.lammpstrj"
-    work = tempfile.mkdtemp(prefix="dseams-cli-")
     three = os.path.join(work, "three.lammpstrj")
     _write_three_types(three)
     empty = os.path.join(work, "empty.lammpstrj")
@@ -223,6 +754,8 @@ def main():
         ["fingerprint", tip, "--type", "2", "--by-atom"],
         ["f4", tip, "--type", "2", "--htype", "1"],
         ["steinhardt", tip, "--type", "2", "--cutoff", "3.5"],
+        ["soap", tip, "--type", "2"],
+        ["soap", tip, "--type", "2", "--soap-route", "angle", "--soap-n", "2"],
         ["rdf", tip, "--type", "2", "--cutoff", "6", "--bins", "8"],
         ["cn", tip, "--pair-types", "2,2", "--cutoff", "3.5"],
         ["hbonds", tip, "--type", "2", "--htype", "1"],
@@ -256,6 +789,7 @@ def main():
         ["cn", tip, "--ions", "--site", "1=cationHead,2=anion", "--cutoff", "3.5"],
         ["f4", empty, "--type", "1"],
         ["steinhardt", empty, "--type", "1"],
+        ["soap", empty, "--type", "1"],
         ["cages", empty, "--type", "1"],
         ["cages", empty, "--signature", "512", "--type", "1"],
         ["fingerprint", empty, "--type", "1"],
@@ -333,12 +867,21 @@ def main():
         if result.returncode != 0:
             sys.stderr.write("fail " + " ".join(args) + "\n" + result.stderr)
             failed = True
+    absent = os.path.join(work, "absent.lammpstrj")
+    missing = run(seams, ["--format", "json", "read", absent])
+    if (missing.returncode != 0 or not missing.stdout.startswith("{")
+            or missing.stdout.count("\n") != 1 or absent not in missing.stderr):
+        sys.stderr.write("missing dump in json\n" + missing.stdout + missing.stderr)
+        return 1
     bad = [
         ["nope", tip],
         ["chill-plus", tip, "--rule", "nope"],
         ["chill", tip, "--graph", "banana"],
         ["--format", "yaml", "read", tip],
         ["rdf", tip, "--bins", "-1"],
+        ["soap", tip, "--type", "2", "--soap-route", "banana"],
+        ["soap", tip, "--type", "2", "--soap-n", "0"],
+        ["soap", tip, "--type", "2", "--soap-sigma", "0"],
         ["rdf", tip, "--pair-types", "2,x"],
         ["density-z", tip, "--axis", "q"],
         ["domains", tip, "--subset", "nope", "--site", "1=tail"],
@@ -611,6 +1154,7 @@ def main():
         ["cages", ice, "--type", "1", "--signature", "+"],
         ["--strict-input", "--frame", "1", "--last", "2", "read", gap],
         ["--strict-input", "--frame", "1", "--last", "3", "read", run_path],
+        ["--strict-input", "--frame", "1", "--last", "3", "read", gro],
         ["fingerprint", tip, "--type", "2", "--graph", "seedex"],
         ["fingerprint", tip, "--type", "2", "--graph", "seede"],
         ["fingerprint", tip, "--type", "2", "--graph", "seededX"],
@@ -625,6 +1169,14 @@ def main():
         result = run(seams, args)
         if result.returncode != 2:
             sys.stderr.write("bad exit " + " ".join(args) + " " + str(result.returncode) + "\n")
+            failed = True
+    # A list of types is checked for every command, also for one that takes no
+    # types of this kind.
+    for option in ("--water-types", "--ion-types", "--guest-types"):
+        result = run(seams, [option, "1,x", "read", tip])
+        if result.returncode != 2 or "bad " + option + " '1,x'" not in _plain(result.stderr):
+            sys.stderr.write("took " + option + " 1,x: exit " + str(result.returncode) + "\n"
+                             + result.stderr)
             failed = True
     for args in bad:
         result = run(seams, args)
@@ -745,6 +1297,17 @@ def main():
         sys.stderr.write("two water types\n" + both_types.stdout + both_types.stderr +
                          one_type.stdout + one_type.stderr)
         return 1
+    four_site = os.path.join(work, "four-site.lammpstrj")
+    _write_four_site(four_site)
+    asked = ["--mol", "water", "--water-types", "2", "chill", four_site]
+    single = [run(seams, ["--frame", str(frame), *asked]) for frame in (1, 2)]
+    walked = run(seams, ["--frame", "1", "--last", "2", *asked])
+    if (any(one.returncode != 0 or "nop 2" not in _plain(one.stdout) for one in single)
+            or walked.returncode != 0
+            or walked.stdout != single[0].stdout + single[1].stdout):
+        sys.stderr.write("water types of each frame\n" + single[0].stdout + single[1].stdout
+                         + walked.stdout + walked.stderr)
+        return 1
     ranged = run(seams, ["--frame", "1", "--last", "2", "read", cubic])
     if ranged.returncode != 0:
         sys.stderr.write("two-frame read\n" + ranged.stderr)
@@ -776,6 +1339,11 @@ def main():
         sys.stderr.write("bad site\n" + bad_site.stderr)
         return 1
     return 1 if failed else 0
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="dseams-cli-") as work:
+        return surface(work)
 
 
 if __name__ == "__main__":

@@ -97,14 +97,14 @@ if cpp_id == 'gcc' or cpp_id == 'clang'
               '-Werror=shorten-64-to-32', '-Werror=shadow',
               '-Werror=unknown-attributes']
   endif
-  # Suppress [[nodiscard]] warnings from legacy callers
-  _args += ['-Wno-unused-result']
 endif
 
 # A non-atomic arc update races when a test uses more than one thread.
 # The counter goes negative, and the report then drops the line.
 if get_option('b_coverage') and (cpp_id == 'gcc' or cpp_id == 'clang')
   _args += ['-fprofile-update=atomic']
+  # Forced inlining defeats the coverage build's -fno-inline.
+  add_project_arguments('-DSEAMS_COVERAGE_BUILD', language: ['c', 'cpp'])
   # Subprojects also have threaded kernels, so their counters must not
   # use a read-modify-write update shared by several workers. A
   # top-level build passes the flag globally so those subprojects are
@@ -115,6 +115,18 @@ if get_option('b_coverage') and (cpp_id == 'gcc' or cpp_id == 'clang')
     add_project_arguments('-fprofile-update=atomic', language: ['c', 'cpp'])
   else
     add_global_arguments('-fprofile-update=atomic', language: ['c', 'cpp'])
+  endif
+endif
+
+# The filter patterns contain semicolons. They stay out of CFLAGS because
+# CMake's Unix Makefiles recipe (zlib-ng under cargo) splits them there.
+if get_option('b_coverage') and cpp_id == 'gcc'
+  _cov_filter = '-fprofile-filter-files=../src/.*;../bindings/.*;../subprojects/vesin/.*;../subprojects/minimage/.*;../subprojects/readcon-core/.*;../subprojects/readcon-db/.*;../subprojects/gpulite/.*;../subprojects/linkcell/.*'
+  _cov_exclude = '-fprofile-exclude-files=.*Catch2.*;../tests/.*'
+  if meson.is_subproject()
+    add_project_arguments(_cov_filter, _cov_exclude, language: ['c', 'cpp'])
+  else
+    add_global_arguments(_cov_filter, _cov_exclude, language: ['c', 'cpp'])
   endif
 endif
 
@@ -206,12 +218,6 @@ elif not blas_opt.disabled()
     blas_backend = 'blas+lapack'
   endif
 endif
-# A netlib libblas ships the header but leaves cblas_* in libcblas, so the
-# symbol has to link from the BLAS dependency itself.
-if blas_backend != 'none' and cppc.has_header('cblas.h', dependencies: _deps) and cppc.has_function('cblas_dgemm', prefix: '#include <cblas.h>', dependencies: _deps)
-  _args += ['-DSEAMS_HAS_CBLAS=1']
-endif
-
 # Shared-memory parallelism. libstdc++ routes std::execution::par through TBB,
 # which conda-forge does not put in this environment, so a build relying on it
 # would quietly run serially. OpenMP ships with the compiler on most toolchains.
@@ -435,7 +441,7 @@ if not offload_opt.disabled()
       endif
     endforeach
     if offload_enabled
-      _args += ['-DSEAMS_HAS_OFFLOAD=1']
+      _args += ['-DSEAMS_HAS_OFFLOAD=1', '-DRGSAFEMATH_OFFLOAD=1']
       _args += offload_flags
       _link_args += offload_flags
       if cpp_id == 'nvidia' or cpp_id == 'nvidia_hpc' or cpp_id == 'pgi'
@@ -453,19 +459,6 @@ if not offload_opt.disabled()
   endif
 endif
 
-hwy_opt = get_option('with_highway')
-hwy_dep = dependency('hwy', version: '>=1.3.0', required: hwy_opt.disabled() ? hwy_opt : false)
-if not hwy_dep.found() and not hwy_opt.disabled()
-  # Distro packages publish the same library as libhwy.pc.
-  hwy_dep = dependency('libhwy', version: '>=1.3.0', required: false)
-endif
-if hwy_opt.enabled() and not hwy_dep.found()
-  error('with_highway=enabled but Highway (hwy / libhwy >= 1.3.0) was not found')
-endif
-if hwy_dep.found() and not hwy_opt.disabled()
-  _deps += [hwy_dep]
-  _args += ['-DSEAMS_HAS_HWY=1']
-endif
 
 gpulite_opt = get_option('with_gpulite')
 gpulite_dep = dependency('gpulite', required: gpulite_opt.disabled() ? gpulite_opt : false,
@@ -474,7 +467,8 @@ gpulite_dep = dependency('gpulite', required: gpulite_opt.disabled() ? gpulite_o
 if gpulite_opt.enabled() and not gpulite_dep.found()
   error('with_gpulite=enabled but gpulite was not found')
 endif
-if gpulite_dep.found() and not gpulite_opt.disabled()
+_gpu_batches = gpulite_dep.found() and not gpulite_opt.disabled()
+if _gpu_batches
   _deps += [gpulite_dep]
   _args += ['-DSEAMS_HAS_GPULITE=1']
 endif
@@ -494,7 +488,7 @@ _linkcell_opts = _sub_tests + [
   'use_openmp=' + (openmp_found ? 'true' : 'false'),
   'eh_shared=true',
 ]
-if gpulite_dep.found() and not gpulite_opt.disabled()
+if _gpu_batches
   _linkcell_opts += ['with_gpulite=enabled']
 else
   _linkcell_opts += ['with_gpulite=disabled']
@@ -528,6 +522,17 @@ if not linkcell_dep.found() or not cppc.links(
   _linkcell_wrap = subproject('linkcell', default_options: _linkcell_opts)
   linkcell_dep = _linkcell_wrap.get_variable('linkcell_dep')
 endif
+# The device batches search neighbours with linkcell's GPU library, which
+# linkcell builds only with gpulite. The wrapped linkcell_dep carries that
+# library; an installed linkcell names it in linkcell-gpu.pc. Its flags
+# define LINKCELL_HAS_GPULITE, and gpu_batch.cpp leaves the batches out
+# without that define.
+_linkcell_gpu_dep = dependency('', required: false)
+if _gpu_batches and linkcell_dep.type_name() != 'internal'
+  _linkcell_gpu_dep = dependency('linkcell-gpu', required: gpulite_opt.enabled(),
+                                 allow_fallback: false)
+  _gpu_batches = _linkcell_gpu_dep.found()
+endif
 # The Rust archive stays on libyodaLib. linkcell_eh is shared, so every
 # image that names linkcell::Error links that one library. A partial
 # dependency's links would also pull linkcell_gpu and the Rust archive.
@@ -560,7 +565,7 @@ endif
 # Always set: installed headers and consumers still test it.
 _args += ['-DSEAMS_HAS_LINKCELL=1']
 
-minimage_dep = dependency('minimage', version: '>=0.1.4', required: get_option('with_minimage'),
+minimage_dep = dependency('minimage', version: '>=0.2.2', required: get_option('with_minimage'),
                           fallback: ['minimage', 'minimage_dep'],
                           default_options: _sub_tests)
 if minimage_dep.found()
@@ -568,10 +573,10 @@ if minimage_dep.found()
   _args += ['-DSEAMS_HAS_MINIMAGE=1']
 endif
 
-rgdesc_dep = dependency('rgdesc', version: '>=0.1.0', required: get_option('with_rgdesc'),
+# Keep rgdesc on the SOAP adapter and the alignment comparison.
+rgdesc_dep = dependency('rgdesc', version: '>=0.4.5', required: get_option('with_rgdesc'),
                         fallback: ['rgdesc', 'rgdesc_dep'])
 if rgdesc_dep.found()
-  _deps += [rgdesc_dep]
   _args += ['-DSEAMS_HAS_RGDESC=1']
 endif
 
@@ -579,18 +584,72 @@ endif
 if get_option('with_rgsafemath').disabled()
   error('with_rgsafemath=disabled is no longer supported: rgsafemath is a required dependency')
 endif
-rgsafemath_dep = dependency(
-  'rgsafemath',
-  version: '>=0.7.0',
-  required: true,
-  fallback: ['rgsafemath', 'rgsafemath_dep'],
-  default_options: [
-    'build_tests=false',
-    'build_fortran=false',
-    'with_highway=disabled',
-    'with_par=false',
-  ],
-)
+_rgsafemath_options = [
+  'build_tests=false',
+  'build_fortran=false',
+  'with_highway=disabled',
+  'with_par=false',
+]
+# Test the installed interfaces. The cell steps that round identically
+# with and without contraction provide geometry::rounded.
+_rgsafemath_probe = '''
+#include <rgsafemath.h>
+#include <rgsafemath.hpp>
+#include <rgsafemath_exact.hpp>
+#include <rgsafemath_geometry.hpp>
+#include <rgsafemath_lanes.hpp>
+int main() {
+  double r[9] = {};
+  using Sum = rgsafemath::ExactAccumulator<2>;
+  Sum sum;
+  std::int64_t packed[Sum::kReductionWords];
+  sum.addSquare(rgsafemath_sigmoid_certified(r[0]));
+  sum.packReduction(packed);
+  r[0] = sum.value();
+  rgsafemath::ExactAccumulator<3> det;
+  rgsafemath_pebay_cov_t stats{};
+  rgsafemath_pebay_cov_stats(r, r + 3, 3, &stats);
+  r[2] = rgsafemath::mean2(r, 3);
+  r[3] = rgsafemath::mean2_by(r, 2, 3.0);
+  det.addTripleProduct(r[0], r[0], r[0]);
+  r[1] = det.value();
+  if (!rgsafemath::portable::try_certified_dot(r, r, 1, r[1])) {
+    r[1] = static_cast<double>(packed[Sum::kLimbs - 1]);
+  }
+  rgsafemath_assignment_config_t config{};
+  config.solver = RGSAFEMATH_ASSIGN_SHORTEST_PATHS;
+  size_t row, column, count;
+  double total;
+  rgsafemath_solve_assignment(r, 1, 1, &config, &row, &column, 1, &count, &total,
+                             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+  const rgsafemath::geometry::LowerCell cell{1.0, 1.0, 1.0, 0.0, 0.0, 0.0};
+  const auto gap = cell.fraction_gap(1.0, 1.0, 1.0, 0.0, 0.0, 0.0);
+  rgsafemath_gemm_plain(0, 0, 1, 1, 1, 1.0, r, 1, r, 1, 0.0, r + 1, 1);
+  rgsafemath_exact_gemm(r, r, 1, 1, 1, RGSAFEMATH_EXACT_GEMM_AUTO, r + 1);
+  rgsafemath_frame_kabsch_rotation(r, r, r);
+  return rgsafemath::geometry::rounded(gap.x) + rgsafemath::nearest_period_inline(1.0, 2.0) > rgsafemath::lanes::width();
+}
+'''
+# With the methods named, Meson does not record an installed copy under the
+# name alone. The wrap then can still provide rgsafemath when the copy fails.
+rgsafemath_dep = dependency('', required: false)
+_rgsafemath_wrap = get_option('wrap_mode') == 'forcefallback' or 'rgsafemath' in get_option('force_fallback_for')
+foreach _method : ['pkg-config', 'cmake']
+  if not rgsafemath_dep.found() and not _rgsafemath_wrap
+    _installed = dependency('rgsafemath', version: '>=0.20.6', method: _method,
+                            required: false, allow_fallback: false)
+    if _installed.found() and cppc.links(_rgsafemath_probe, dependencies: _installed,
+                                         name: 'rgsafemath (' + _method + ') has the kernels')
+      rgsafemath_dep = _installed
+    endif
+  endif
+endforeach
+if not rgsafemath_dep.found()
+  if get_option('wrap_mode') == 'nofallback'
+    error('no installed rgsafemath has the kernels of the wrap, and wrap_mode=nofallback forbids the wrap')
+  endif
+  rgsafemath_dep = subproject('rgsafemath', default_options: _rgsafemath_options).get_variable('rgsafemath_dep')
+endif
 _deps += [rgsafemath_dep.partial_dependency(compile_args: true, includes: true, sources: true)]
 _rgsafemath_link_dep = [rgsafemath_dep]
 # Always set, for consumers that test it: the pkg-config files pass it on.
@@ -833,7 +892,8 @@ else
       _chem_patch_text = '\n'.join(_chem_patch_ids)
       _chem_stamp = chem_prefix / 'seams-patches.txt'
       _chem_link = host_system == 'darwin' ? 'libseams-chemfiles.dylib' : 'libseams-chemfiles.so'
-      _chem_soname = host_system == 'darwin' ? 'libseams-chemfiles.0.10.dylib' : 'libseams-chemfiles.so.0.10'
+      # The number is SOVERSION in cmake/ChemfilesDep.cmake.
+      _chem_soname = host_system == 'darwin' ? 'libseams-chemfiles.1.dylib' : 'libseams-chemfiles.so.1'
       _chem_real_name = host_system == 'darwin' ? 'libseams-chemfiles.0.10.4.dylib' : 'libseams-chemfiles.so.0.10.4'
       _chem_current = fs.exists(chem_prefix / 'lib' / _chem_link) and fs.exists(_chem_stamp)
       if _chem_current
@@ -931,7 +991,9 @@ endif
 # static engine would point consumers at a build-directory path.
 _readcon_kind = get_option('default_library') == 'static' ? 'static' : 'shared'
 readcon_opt = get_option('with_readcon')
-readcon_dep = dependency('readcon-core', version: '>=0.16.2', required: readcon_opt,
+# 0.19.0 is the first version whose C layer says why a frame was not read. The
+# reader needs that to tell a frame that does not parse from the end of a file.
+readcon_dep = dependency('readcon-core', version: '>=0.19.0', required: readcon_opt,
                          fallback: ['readcon-core', 'readcon_dep'],
                          include_type: 'system',
                          default_options: ['default_library=' + _readcon_kind])
@@ -1256,11 +1318,10 @@ seams_has_structure_readers = chemfiles_dep.found() and readcon_dep.found()
 # simply absent from the library, with nothing at run time to say so.
 summary({
   'BLAS/LAPACK': blas_backend,
-  'SIMD distance kernel (hwy)': hwy_dep.found() and not hwy_opt.disabled(),
   'Shared-memory parallelism (OpenMP)': openmp_found,
   'MPI atom split (Steinhardt)': mpi_found,
   'OpenMP target offload': offload_enabled,
-  'Device-resident batches (gpulite)': gpulite_dep.found() and not gpulite_opt.disabled(),
+  'Device-resident batches (gpulite)': _gpu_batches,
   'Minimum-image wrap (minimage)': minimage_dep.found(),
   'PDB/GRO/DCD readers (chemfiles)': _chem_report,
   '.con reader (readcon-core)': readcon_dep.found(),
@@ -1342,6 +1403,7 @@ if get_option('with_tests')
     committor_env.set('PYTHONDONTWRITEBYTECODE', '1')
     test('committor_driver', _pytest,
       args: ['-q', '-rs', '-p', 'no:cacheprovider',
+             '--basetemp', meson.current_build_dir() / 'committor_driver.tmp',
              meson.project_source_root() / 'tests' / 'test_committor_driver.py'],
       env: committor_env,
       depends: nucleation_pathway_exe,
@@ -1395,10 +1457,34 @@ if get_option('with_cli') and get_option('with_tests')
     args: ['read', 'input/traj/exampleTraj.lammpstrj'],
     workdir: meson.project_source_root(),
     timeout: 60)
+  test(
+    'brine_front_program',
+    find_program('python3'),
+    args: [
+      files('tests/brine_front_program.py'),
+      brine_front_exe.full_path(),
+      seams_exe.full_path(),
+    ],
+    depends: [brine_front_exe, seams_exe],
+    workdir: meson.project_source_root(),
+    timeout: 120)
   test('seams_help', seams_exe, args: ['--help'])
   test('seams_version', seams_exe, args: ['--version'])
   test('seams_features', seams_exe, args: ['--features'])
   test('seams_print_config', seams_exe, args: ['--print-config'])
+  test(
+    'program_output',
+    find_program('python3'),
+    args: [
+      files('tests/program_output.py'),
+      seams_exe.full_path(),
+      brine_front_exe.full_path(),
+      science_front_exe.full_path(),
+      nucleation_pathway_exe.full_path(),
+    ],
+    depends: [seams_exe, brine_front_exe, science_front_exe, nucleation_pathway_exe],
+    workdir: meson.project_source_root(),
+    timeout: 300)
   # In-situ engine runs checked frame by frame against this CLI.
   subdir('engines/e2e')
 
@@ -1409,8 +1495,9 @@ if get_option('with_cli') and get_option('with_tests')
     args: [
       meson.project_source_root() / 'tests' / 'check_ylm_add8.py',
       ylm_o0_probe.full_path(),
+      ydslib.full_path(),
     ],
-    depends: ylm_o0_probe,
+    depends: [ylm_o0_probe, ydslib],
     timeout: 60)
   test(
     'docs_language_examples',
@@ -2019,7 +2106,7 @@ if get_option('with_cli') and get_option('with_tests')
     python3,
     args: [
       '-c',
-      'import subprocess,sys,tempfile,os; d=tempfile.mkdtemp(); out=os.path.join(d,"cages.lammpstrj"); p=subprocess.run([sys.argv[1],"cages",sys.argv[2],"--graph","cutoff","--cutoff","3.5","--type","1","--per-atom",out],capture_output=True,text=True); text=open(out).read() if os.path.exists(out) else ""; lines=text.splitlines(); n=int(lines[3]) if len(lines)>3 else -1; rows=[l for l in lines[9:9+n]]; sys.exit(0 if p.returncode==0 and "ITEM: ATOMS id type x y z cage" in text and len(rows)==n and all(l.split()[-1] in ("0","1","2","3") for l in rows) else 1)',
+      'import subprocess,sys,tempfile,os; d=tempfile.TemporaryDirectory(); out=os.path.join(d.name,"cages.lammpstrj"); p=subprocess.run([sys.argv[1],"cages",sys.argv[2],"--graph","cutoff","--cutoff","3.5","--type","1","--per-atom",out],capture_output=True,text=True); text=open(out).read() if os.path.exists(out) else ""; d.cleanup(); lines=text.splitlines(); n=int(lines[3]) if len(lines)>3 else -1; rows=[l for l in lines[9:9+n]]; sys.exit(0 if p.returncode==0 and "ITEM: ATOMS id type x y z cage" in text and len(rows)==n and all(l.split()[-1] in ("0","1","2","3") for l in rows) else 1)',
       seams_exe.full_path(),
       meson.project_source_root() / 'input' / 'traj' / 'genice_sI.lammpstrj',
     ],
@@ -2121,6 +2208,13 @@ if get_option('with_cli') and get_option('with_tests')
     timeout: 600)
   # ldd and LD_BIND_NOW are the ELF loader's.
   if host_machine.system() == 'linux'
+    # seams-lang.pc requires the packages that setup took from pkg-config.
+    # The pkg_config_path option names their directories to Meson alone, so
+    # the test hands them to its own pkg-config calls.
+    _lang_pc_env = _snippet_env
+    foreach _pc_dir : get_option('pkg_config_path')
+      _lang_pc_env.append('PKG_CONFIG_PATH', _pc_dir)
+    endforeach
     test(
       'seams_lang_pkgconfig',
       python3,
@@ -2129,7 +2223,7 @@ if get_option('with_cli') and get_option('with_tests')
         meson.project_build_root(),
         meson.project_source_root(),
       ],
-      env: _snippet_env,
+      env: _lang_pc_env,
       depends: _installed_targets,
       timeout: 600)
   endif
@@ -2258,6 +2352,7 @@ if get_option('with_cli') and get_option('with_tests')
     'SEAMS_CUBIC_TRAJ',
     meson.project_source_root() / 'input' / 'traj' / 'cubic-real-7.fixture.lammpstrj',
   )
+  binding_env.set('SEAMS_HAS_CHEMFILES', chemfiles_dep.found() ? '1' : '0')
   binding_env.set('CC', _snippet_cc)
   binding_env.set('CXX', _snippet_cxx)
   if _asan_wrap
@@ -2507,12 +2602,20 @@ if get_option('with_cli') and get_option('with_tests')
     ],
     env: binding_env,
     depends: [seams_api_lib, seams_lang],
+    suite: 'python',
     timeout: 300)
   test(
     'docs_snippet_harness',
     python3,
     args: ['-m', 'doctest', meson.project_source_root() / 'docs' / 'run_snippets.py'],
     workdir: meson.project_source_root() / 'docs',
+    suite: 'docs',
+    timeout: 60)
+  test(
+    'temporary_root_selftest',
+    python3,
+    args: ['-m', 'doctest', meson.project_source_root() / 'scripts' / 'temporary_root.py'],
+    workdir: meson.project_source_root() / 'scripts',
     suite: 'docs',
     timeout: 60)
 endif
@@ -2597,6 +2700,7 @@ if get_option('with_tests')
     ],
     env: _cross_env,
     depends: [seams_api_lib],
+    suite: 'python',
     timeout: 900,
     is_parallel: false)
   if get_option('capi_valgrind')
@@ -2635,13 +2739,21 @@ if get_option('with_tests')
         cpp_args: ['-include', _hdr[1]] + _capi_warn + _hdr[2]))
   endforeach
 
+  # The contract reads a CON and an XYZ file where the build has their readers.
+  _capi_reader_args = []
+  if readcon_dep.found()
+    _capi_reader_args += ['-DSEAMS_HAS_READCON=1']
+  endif
+  if chemfiles_dep.found()
+    _capi_reader_args += ['-DSEAMS_HAS_CHEMFILES=1']
+  endif
   capi_contract = executable(
     'capi_contract',
     files('tests/capi_contract.c'),
     link_with: seams_api_lib,
     include_directories: include_directories('include'),
     override_options: ['c_std=c11'],
-    c_args: _capi_warn + ['-I' + meson.current_build_dir() / 'src'],
+    c_args: _capi_warn + _capi_reader_args + ['-I' + meson.current_build_dir() / 'src'],
     link_args: _libm)
   test(
     'capi_contract',
@@ -2656,7 +2768,7 @@ if get_option('with_tests')
     'capi_thread_scale',
     files('tests/capi_thread_scale.c'),
     link_with: ydslib,
-    dependencies: (openmp_dep.found() ? [dependency('openmp', language: 'c', required: false)] : [])
+    dependencies: (openmp_found ? [dependency('openmp', language: 'c', required: false)] : [])
       + _omp_rpath_dep,
     include_directories: include_directories('src/include/internal'),
     c_args: ['-std=c11'] + _capi_warn,
@@ -2921,9 +3033,13 @@ if get_option('with_tests')
   # plus the capi_sanitize sanitizer, so libFuzzer gets coverage from the
   # harness; capi_fuzz_coverage instruments libseams as well. Other
   # compilers link a clang fuzzer runtime from the usual Debian path,
-  # without coverage, when one is installed.
+  # without coverage, when one is installed. A compiler of the Nix store
+  # has its own linker and C library, and does not link that runtime.
   _fuzz_cc = meson.get_compiler('c')
   _fuzz_args = []
+  _cc_path = find_program(_fuzz_cc.cmd_array()[0], required: false)
+  _cc_full = _cc_path.found() ? _cc_path.full_path() : ''
+  _cc_in_nix_store = _cc_full.startswith('/nix/store/')
   # b_sanitize=thread instruments libseams. This custom link does not
   # inherit that flag. Clang accepts -fsanitize=thread,fuzzer.
   _fuzz_thread = get_option('b_sanitize').contains('thread') or _capi_san.contains('thread')
@@ -2953,7 +3069,7 @@ if get_option('with_tests')
         _fuzz_args += ['-L' + _omp_dir, '-Wl,-rpath,' + _omp_dir]
       endif
     endif
-  elif _capi_san == 'none' and not _fuzz_thread
+  elif _capi_san == 'none' and not _fuzz_thread and not _cc_in_nix_store
     foreach _cand : [
       '/usr/lib/llvm-18/lib/clang/18/lib/linux/libclang_rt.fuzzer-x86_64.a',
       '/usr/lib/llvm-19/lib/clang/19/lib/linux/libclang_rt.fuzzer-x86_64.a',
@@ -2972,12 +3088,10 @@ if get_option('with_tests')
     # puts its sysroot ld there. That ld links the prefix's libpthread and
     # libdl, whose GLIBC_PRIVATE symbols are not in the host libc this
     # compiler was built against. -B names the host linker when the
-    # compiler itself is not the conda one.
+    # compiler comes from neither the conda prefix nor the Nix store.
     _fuzz_bindir = []
     _conda_prefix = run_command('sh', '-c', 'printf %s "${CONDA_PREFIX:-}"', check: false).stdout().strip()
-    _cc_path = find_program(_fuzz_cc.cmd_array()[0], required: false)
-    if _cc_path.found() and host_machine.system() == 'linux' and import('fs').exists('/usr/bin/ld')
-      _cc_full = _cc_path.full_path()
+    if _cc_path.found() and not _cc_in_nix_store and host_machine.system() == 'linux' and import('fs').exists('/usr/bin/ld')
       if _conda_prefix == '' or not _cc_full.startswith(_conda_prefix + '/')
         _fuzz_bindir = ['-B/usr/bin/']
       endif
@@ -3003,11 +3117,13 @@ if get_option('with_tests')
           seams_api_lib.full_path(),
         ] + _fuzz_args + [
           '-Wl,-rpath,' + meson.current_build_dir() / 'src',
-        ] + (_omp_rpath != '' ? [_omp_rpath] : []) + [
+        ] + (_omp_rpath != '' ? [_omp_rpath] : []) + (
           # libseams is passed as a file, so the driver does not add the
           # OpenMP runtime it was built with. The harness needs it, and on
-          # Darwin that runtime is @rpath/libomp.dylib.
-          '-fopenmp',
+          # Darwin that runtime is @rpath/libomp.dylib. A build without
+          # OpenMP may have no such runtime to link.
+          openmp_found ? ['-fopenmp'] : []
+        ) + [
           '-lstdc++', '-lpthread', '-lm',
         ],
         depends: [seams_api_lib],
@@ -3017,6 +3133,9 @@ if get_option('with_tests')
       # shell sets LD_PRELOAD for the exec and is not mapped itself.
       # libFuzzer exits with 77 on a finding unless told otherwise, and
       # Meson reads 77 as a skipped test.
+      # One process runs every input, so an input that takes 15 s or needs
+      # 4 GB fails the test as a crash does. The experimental -fork mode
+      # skips such inputs, and with Clang 23 its own parent process crashes.
       test(
         _fuzz[0],
         find_program('sh'),
@@ -3030,8 +3149,7 @@ if get_option('with_tests')
           'fuzz',
           _fuzz_exe.full_path(),
           '-max_total_time=' + get_option('capi_fuzz_seconds').to_string(),
-          '-timeout=15', '-rss_limit_mb=4096', '-fork=1', '-ignore_timeouts=1',
-          '-error_exitcode=1',
+          '-timeout=15', '-rss_limit_mb=4096', '-error_exitcode=1',
         ],
         timeout: get_option('capi_fuzz_seconds') + 180,
         is_parallel: false)

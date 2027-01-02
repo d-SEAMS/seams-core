@@ -32,6 +32,8 @@ brine full frame 1 hexagonal 160 water 86 front 25.90 stack HHHHHHH.....
 brine full frame 2 hexagonal 218 water 38 front 37.00 stack HHHHHHHHHH..
 ```
 
+These are the lines on Linux. On macOS OpenMM draws its random numbers in another order and gives other frames: hexagonal 94 water 144, hexagonal 160 water 90, hexagonal 224 water 32. Fronts and stacks are the same.
+
 Draft narration:
 
 The brine tutorial prints three frames. Frame 0 is hexagonal 93, water 152, front 18.50. Frame 1 is hexagonal 160, water 86, front 25.90. Frame 2 is hexagonal 218, water 38, front 37.00.

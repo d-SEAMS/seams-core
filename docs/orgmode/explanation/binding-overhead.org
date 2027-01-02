@@ -36,7 +36,7 @@ At 4096 molecules the C median is 991.813 ms at 1 thread and
 1561.161 ms at 8 threads. Every binding is repeated at that size. The
 C search is also recorded at 32768 molecules, 65237.213 ms at 1
 thread and 62041.600 ms at 8 threads. The 110592-molecule ring cells
-are empty. A probe of that search had not returned after several
+are empty. A probe of that search had not returned after multiple
 minutes.
 
 At 4096 molecules the Python ctypes ring call is 1344.104 ms at 1

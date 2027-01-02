@@ -71,6 +71,7 @@ seams_last_error_message
 seams_tetrahedral_order
 seams_lsi
 seams_voronoi_find
+seams_voronoi_find_radical
 seams_voronoi_get_view
 seams_voronoi_destroy
 seams_switch_rational
@@ -132,3 +133,4 @@ seams_pore_frame
 seams_pore_profiles
 seams_host_guest
 seams_soap_spectrum
+seams_soap_spectrum_route

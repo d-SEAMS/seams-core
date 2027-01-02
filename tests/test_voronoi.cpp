@@ -10,6 +10,8 @@
 #include <cmath>
 #include <map>
 #include <random>
+#include <string>
+#include <utility>
 #include <vector>
 
 // Voronoi facet weights on the reference lattices have known geometry: the
@@ -192,6 +194,78 @@ TEST_CASE("Indexed Voronoi cuts share oriented edges", "[voronoi]") {
       REQUIRE(reverse != edges.end());
       REQUIRE(reverse->second == 1);
     }
+  }
+}
+
+// Sites in no order are cut by planes past their corners. In a crystal planes
+// run through corners. A plane that also takes two edges of such a corner hands
+// the cell from one clipper to another.
+TEST_CASE("The corners of a face go round it outwards", "[voronoi]") {
+  std::vector<std::pair<std::string, Cloud>> frames;
+  Cloud shaken = lattice({{0.5, 0.5, 0.5}}, 4, 3.0);
+  std::mt19937 rng(20261231);
+  const auto jitter = [&] {
+    return 1.5 * (static_cast<double>(rng()) * 0x1p-32 - 0.5);
+  };
+  for (auto &point : shaken.pts) {
+    point.x += jitter();
+    point.y += jitter();
+    point.z += jitter();
+  }
+  frames.emplace_back("no order", shaken);
+  Cloud sheared =
+      lattice({{0.0, 0.0, 0.0}, {0.3, 0.6, 0.4}, {0.8, 0.2, 0.7}}, 1, 4.0);
+  sheared.box = {6.0, 5.5, 4.0, 1.5, -0.5, 1.5};
+  frames.emplace_back("sheared cell", sheared);
+  frames.emplace_back("simple cubic", lattice({{0.0, 0.0, 0.0}}, 4, 2.0));
+  frames.emplace_back("body-centred",
+                      lattice({{0.0, 0.0, 0.0}, {0.5, 0.5, 0.5}}, 3, 3.0));
+  const std::vector<std::array<double, 3>> faceCentred{
+      {0.0, 0.0, 0.0}, {0.5, 0.5, 0.0}, {0.5, 0.0, 0.5}, {0.0, 0.5, 0.5}};
+  frames.emplace_back("face-centred", lattice(faceCentred, 3, 4.0));
+  auto diamond = faceCentred;
+  for (const auto &site : faceCentred) {
+    diamond.push_back({site[0] + 0.25, site[1] + 0.25, site[2] + 0.25});
+  }
+  frames.emplace_back("diamond", lattice(diamond, 2, 6.0));
+  // Five sites on steps of 0.75, where more than four cells meet at many
+  // corners. In the cell of each site a plane takes two edges of such a corner.
+  Cloud steps = lattice({{0.0, 2.25, 2.25},
+                         {0.75, 0.75, 3.0},
+                         {1.5, 0.75, 0.75},
+                         {3.75, 3.75, 3.0},
+                         {4.5, 2.25, 2.25}},
+                        1, 1.0);
+  steps.box = {5.25, 5.25, 5.25};
+  frames.emplace_back("steps", steps);
+
+  for (const auto &sample : frames) {
+    CAPTURE(sample.first);
+    double most = 0.0;
+    int inwards = 0;
+    for (const auto &cell : chill::voronoiCells(sample.second, 6.0)) {
+      REQUIRE(cell.certified);
+      double volume = 0.0;
+      for (const auto &face : cell.faces) {
+        // The volume between the site and the face, from its corners. It is
+        // negative for corners that go round the face inwards.
+        double cone = 0.0;
+        const auto &a = face.vertices[0];
+        for (std::size_t k = 2; k < face.vertices.size(); ++k) {
+          const auto &b = face.vertices[k - 1];
+          const auto &c = face.vertices[k];
+          cone += (a[0] * (b[1] * c[2] - b[2] * c[1]) +
+                   a[1] * (b[2] * c[0] - b[0] * c[2]) +
+                   a[2] * (b[0] * c[1] - b[1] * c[0])) /
+                  6.0;
+        }
+        inwards += cone > 0.0 ? 0 : 1;
+        volume += cone;
+      }
+      most = std::max(most, std::abs(volume - cell.volume) / cell.volume);
+    }
+    REQUIRE(inwards == 0);
+    REQUIRE(most < 1e-12);
   }
 }
 
@@ -578,6 +652,24 @@ TEST_CASE("Elongated vacuum slabs and single-site boxes match the full covering 
   }
 }
 
+TEST_CASE("A thick ice slab with a vacuum gap fills the periodic box",
+          "[voronoi]") {
+  Cloud cloud;
+  cloud = sinp::readLammpsTrj("traj/ice1h.lammpstrj", 1, cloud);
+  cloud.box[2] *= 3.0;
+  const double boxVolume = cloud.box[0] * cloud.box[1] * cloud.box[2];
+  for (const double seed : {2.0, 40.0}) {
+    const auto cells = chill::voronoiCells(cloud, seed);
+    REQUIRE(cells.size() == cloud.pts.size());
+    double sum = 0.0;
+    for (const auto &cell : cells) {
+      REQUIRE(cell.certified);
+      sum += cell.volume;
+    }
+    REQUIRE(std::abs(sum - boxVolume) <= 1e-8 * boxVolume);
+  }
+}
+
 TEST_CASE("Multi-vertex degenerate cut and repeated calls keep exact cells", "[voronoi]") {
   // Site 0 is bounded by z in [-1, 1], x >= -1, y in [-3, 3], and two oblique
   // planes x +- 2y <= 10 (distance sqrt(80) ~ 8.944), producing vertices at
@@ -622,4 +714,219 @@ TEST_CASE("Multi-vertex degenerate cut and repeated calls keep exact cells", "[v
   REQUIRE(secondRun[0].faces.size() == 7);
   REQUIRE(std::abs(firstRun[0].volume - expectedVol) <= 1e-11);
   REQUIRE(std::abs(secondRun[0].volume - expectedVol) <= 1e-11);
+}
+
+TEST_CASE("Unwrapped orthorhombic coordinates match wrapped Voronoi cells", "[voronoi]") {
+  const auto rel = [](double got, double expected) {
+    return std::abs(got - expected) / std::max(std::abs(expected), 1.0);
+  };
+  Cloud wrapped;
+  wrapped = sinp::readLammpsTrj("traj/ice1h.lammpstrj", 1, wrapped);
+  auto unwrapped = wrapped;
+  for (std::size_t i = 0; i < unwrapped.pts.size(); ++i) {
+    const int sx = static_cast<int>(i % 5) - 2;
+    const int sy = static_cast<int>((i / 5) % 3) - 1;
+    const int sz = static_cast<int>((i / 15) % 5) - 2;
+    unwrapped.pts[i].x += static_cast<double>(sx) * unwrapped.box[0];
+    unwrapped.pts[i].y += static_cast<double>(sy) * unwrapped.box[1];
+    unwrapped.pts[i].z += static_cast<double>(sz) * unwrapped.box[2];
+  }
+  const double natural = 2.3 * std::cbrt(wrapped.box[0] * wrapped.box[1] * wrapped.box[2] /
+                                         static_cast<double>(wrapped.nop));
+  const auto winding = [](std::size_t i) -> std::array<int, 3> {
+    return {static_cast<int>(i % 5) - 2, static_cast<int>((i / 5) % 3) - 1,
+            static_cast<int>((i / 15) % 5) - 2};
+  };
+  bool farPair = false;
+  for (const double seed : {natural, 2.0}) {
+    const auto ref = chill::voronoiCells(wrapped, seed);
+    const auto got = chill::voronoiCells(unwrapped, seed);
+    REQUIRE(got.size() == ref.size());
+    for (std::size_t i = 0; i < ref.size(); ++i) {
+      REQUIRE(got[i].certified);
+      REQUIRE(got[i].faces.size() == ref[i].faces.size());
+      REQUIRE(rel(got[i].volume, ref[i].volume) <= 1e-12);
+      REQUIRE(rel(got[i].surfaceArea, ref[i].surfaceArea) <= 1e-12);
+      const auto here = winding(i);
+      for (const auto &face : ref[i].faces) {
+        const auto there = winding(static_cast<std::size_t>(face.neighbour));
+        auto shift = face.shift;
+        for (std::size_t axis = 0; axis < shift.size(); ++axis) {
+          shift[axis] += here[axis] - there[axis];
+          if (shift[axis] > 1 || shift[axis] < -1) {
+            farPair = true;
+          }
+        }
+        const auto partner = std::find_if(got[i].faces.begin(), got[i].faces.end(),
+            [&](const auto &f) { return f.neighbour == face.neighbour && f.shift == shift; });
+        REQUIRE(partner != got[i].faces.end());
+      }
+    }
+  }
+  REQUIRE(farPair);
+}
+
+// A cell next to a gap is not certified at the first radius and is searched
+// again. A wrapped orthorhombic box takes that search through its own bins, a
+// tilted box or unwrapped coordinates through the linked-cell grid. A box with
+// half tilts holds the crystal of an orthorhombic box with twice the sites, so
+// both searches give the same cells.
+TEST_CASE("Retried cells of tilted and unwrapped slabs match wrapped boxes",
+          "[voronoi]") {
+  using Vec = std::array<double, 3>;
+  using Lattice = std::array<Vec, 3>;
+  const auto place = [](Cloud &cloud, const Vec &r) {
+    molSys::Point<double> p;
+    p.type = 1;
+    p.atomID = static_cast<int>(cloud.pts.size()) + 1;
+    p.molID = p.atomID;
+    p.x = r[0];
+    p.y = r[1];
+    p.z = r[2];
+    cloud.idIndexMap[p.atomID] = p.atomID - 1;
+    cloud.pts.push_back(p);
+    cloud.nop = static_cast<int>(cloud.pts.size());
+    cloud.currentFrame = 1;
+  };
+  // From a site to the image of the neighbour behind one of its facets.
+  const auto towards = [](const Cloud &cloud, const Lattice &lattice,
+                          std::size_t site, const chill::VoronoiFace &face) {
+    const auto &from = cloud.pts[site];
+    const auto &to = cloud.pts[static_cast<std::size_t>(face.neighbour)];
+    Vec r{to.x - from.x, to.y - from.y, to.z - from.z};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+      for (std::size_t k = 0; k < 3; ++k) {
+        r[k] += face.shift[axis] * lattice[axis][k];
+      }
+    }
+    return r;
+  };
+  struct Shape {
+    Vec b;    // second lattice vector
+    Vec c;    // third lattice vector
+    Vec box;  // edges of the orthorhombic reference
+    Vec copy; // from each site to its copy in the reference, zero without one
+  };
+
+  // The narrow box searches several images from the start. In the wide box
+  // the first radius sees one image of each neighbour.
+  for (const int columns : {3, 9}) {
+    const double lx = 3.0 * columns;
+    const double ly = 3.5 * columns;
+    const double lz = 30.0;
+    std::vector<Vec> sites;
+    // The raw output of the generator is the same in every standard library.
+    std::mt19937 rng(20261225);
+    const auto jitter = [&rng] {
+      return 1.2 * (static_cast<double>(rng()) / 4294967296.0 - 0.5);
+    };
+    for (int k = 0; k < 3; ++k) {
+      for (int j = 0; j < columns; ++j) {
+        for (int i = 0; i < columns; ++i) {
+          const double x = 3.0 * (i + 0.5) + jitter();
+          const double y = 3.5 * (j + 0.5) + jitter();
+          const double z = 3.0 * (k + 0.5) + jitter();
+          sites.push_back({x, y, z});
+        }
+      }
+    }
+    const std::vector<Shape> shapes{
+        {{0.0, ly, 0.0}, {0.0, 0.0, lz}, {lx, ly, lz}, {}},
+        {{0.5 * lx, ly, 0.0},
+         {0.0, 0.0, lz},
+         {lx, 2.0 * ly, lz},
+         {0.5 * lx, ly, 0.0}},
+        {{0.0, ly, 0.0},
+         {0.5 * lx, 0.5 * ly, lz},
+         {lx, ly, 2.0 * lz},
+         {0.5 * lx, 0.5 * ly, lz}},
+    };
+    for (const auto &shape : shapes) {
+      const bool tilted = shape.copy != Vec{};
+      const Lattice lattice{{{lx, 0.0, 0.0}, shape.b, shape.c}};
+      const Lattice edges{{{shape.box[0], 0.0, 0.0},
+                           {0.0, shape.box[1], 0.0},
+                           {0.0, 0.0, shape.box[2]}}};
+      Cloud reference;
+      reference.box = {shape.box[0], shape.box[1], shape.box[2]};
+      reference.boxLow = {0.0, 0.0, 0.0};
+      for (const auto &site : sites) {
+        place(reference, site);
+      }
+      if (tilted) {
+        for (auto site : sites) {
+          for (std::size_t axis = 0; axis < 3; ++axis) {
+            site[axis] += shape.copy[axis];
+            site[axis] -=
+                shape.box[axis] * std::floor(site[axis] / shape.box[axis]);
+          }
+          place(reference, site);
+        }
+      }
+      const auto wanted = chill::voronoiCells(reference, 2.0);
+
+      // Wrapped coordinates, then coordinates unwrapped in the plane of the
+      // slab, then along all three vectors.
+      for (const std::size_t unwrapped : {0U, 2U, 3U}) {
+        Cloud cloud;
+        cloud.box = {lx, ly, lz};
+        if (tilted) {
+          cloud.box[0] += shape.b[0] + shape.c[0];
+          cloud.box[1] += shape.c[1];
+          cloud.box.insert(cloud.box.end(),
+                           {shape.b[0], shape.c[0], shape.c[1]});
+        }
+        cloud.boxLow = {0.0, 0.0, 0.0};
+        for (std::size_t i = 0; i < sites.size(); ++i) {
+          auto site = sites[i];
+          const std::array<int, 3> turns{static_cast<int>(i % 3) - 1,
+                                         static_cast<int>(i / 3 % 3) - 1,
+                                         static_cast<int>(i / 9 % 3) - 1};
+          for (std::size_t axis = 0; axis < unwrapped; ++axis) {
+            for (std::size_t k = 0; k < 3; ++k) {
+              site[k] += turns[axis] * lattice[axis][k];
+            }
+          }
+          place(cloud, site);
+        }
+        const auto cells = chill::voronoiCells(cloud, 2.0);
+        REQUIRE(cells.size() == sites.size());
+
+        double volume = 0.0;
+        double reach = 0.0;
+        for (std::size_t i = 0; i < cells.size(); ++i) {
+          const auto &got = cells[i];
+          const auto &want = wanted[i];
+          REQUIRE(got.certified);
+          REQUIRE(want.certified);
+          REQUIRE(std::abs(got.volume - want.volume) <= 1e-12 * want.volume);
+          REQUIRE(std::abs(got.surfaceArea - want.surfaceArea) <=
+                  1e-12 * want.surfaceArea);
+          REQUIRE(got.faces.size() == want.faces.size());
+          for (const auto &face : got.faces) {
+            const auto r = towards(cloud, lattice, i, face);
+            const auto partner = std::find_if(
+                want.faces.begin(), want.faces.end(), [&](const auto &other) {
+                  const auto s = towards(reference, edges, i, other);
+                  return std::hypot(r[0] - s[0], r[1] - s[1], r[2] - s[2]) <
+                         1e-9;
+                });
+            REQUIRE(partner != want.faces.end());
+            REQUIRE(partner->neighbour % cloud.nop == face.neighbour);
+            REQUIRE(std::abs(face.area - partner->area) <=
+                    1e-12 * want.surfaceArea);
+            for (const auto &vertex : face.vertices) {
+              reach =
+                  std::max(reach, std::hypot(vertex[0], vertex[1], vertex[2]));
+            }
+          }
+          volume += got.volume;
+        }
+        REQUIRE(std::abs(volume - lx * ly * lz) <= 1e-12 * lx * ly * lz);
+        // A search certifies the cells within half its radius. The first one
+        // spans 2.3 mean spacings, so this frame needs a second.
+        REQUIRE(2.0 * reach > 2.3 * std::cbrt(lx * ly * lz / cloud.nop));
+      }
+    }
+  }
 }

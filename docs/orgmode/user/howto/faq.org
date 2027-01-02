@@ -34,8 +34,9 @@ union of each atom's k nearest. ~k~ is 4 unless ~-k~ is set.
 
 * Which ~--type~ do I pass?
 
-On a single LAMMPS frame, ~--type 0~ (the default) keeps type 2 when
-any atom has it, otherwise type 1.
+On a single LAMMPS frame, ~--type 0~ (the default) keeps the atoms that
+an ~element~ column names as oxygen. Without such names it keeps type 2
+when any atom has it, otherwise type 1.
 Mixed TIP4P dumps here, including ~input/traj/exampleTraj.lammpstrj~,
 use type 2 for oxygen and type 1 for hydrogen.
 Single-site dumps use type 1: ~ice1h.lammpstrj~,
@@ -65,7 +66,8 @@ non-empty value to force color on.
 
 Yes. ~--frame N~ is the first frame and ~--last M~ is the last.
 Both are 1-based, and ~--last~ is inclusive. On a LAMMPS dump, a
-~--last~ past the end of the file stops at the last frame.
+~--last~ past the end of the file stops at the last frame, and
+~--strict-input~ makes that an error.
 ~--jobs J~ is the OpenMP worker count for that dump. ~--jobs 1~ is
 serial. ~.xyz~, ~.pdb~, ~.gro~, ~.dcd~, and ~.con~ are read one
 frame at a time. ~seams --features~ prints whether OpenMP is on.
