@@ -152,7 +152,8 @@ if get_option('with_tests')
   )
 
   # The program makes each call in a process of its own and counts the
-  # threads there in /proc. It links all three C interfaces.
+  # threads there in /proc. It links all three C interfaces. A sanitizer
+  # build looks for leaks at the end of each of its 500 processes.
   if host_machine.system() == 'linux' and openmp_found
     test(
       'small_frames',
@@ -165,7 +166,7 @@ if get_option('with_tests')
         cpp_args: ['-I' + meson.project_build_root() / 'src'],
         build_rpath: meson.project_build_root() / 'src' + ':' + meson.current_build_dir(),
       ),
-      timeout: 120,
+      timeout: 300,
     )
   endif
 

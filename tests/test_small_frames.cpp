@@ -34,6 +34,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -832,11 +833,14 @@ int main() {
     failed += held ? 0 : 1;
     return held;
   };
+  // The size for a team of four by the name of the call.
+  std::map<std::string, int> sizes;
   for (const Call &call : calls) {
     const int from = fromFor(call, four);
-    const int fromWhole = whole.width > 1 ? fromFor(call, whole) : from;
+    const bool other = whole.width > 1 && whole.width != four.width;
+    const int fromWhole = other ? fromFor(call, whole) : from;
     std::printf("%5d atoms, %5d on every cpu: %s\n", from, fromWhole, call.name.c_str());
-    if (from <= 0 || fromWhole <= 0) {
+    if (from <= 0 || fromWhole <= 0 || !sizes.emplace(call.name, from).second) {
       ++failed;
     } else if (!check(call, fromWhole - 1, whole, false) || !check(call, from - 1, four, false) ||
                !check(call, from, four, true)) {
@@ -845,8 +849,8 @@ int main() {
   }
   for (const auto &group : {nearestCalls(), rowCalls(), orderCalls(), chillCalls()}) {
     for (const Call &call : group) {
-      const int from = fromFor(call, four);
-      if (from <= 0 || !check(call, from, {four.width, true, true}, false)) {
+      const auto size = sizes.find(call.name);
+      if (size == sizes.end() || !check(call, size->second, {four.width, true, true}, false)) {
         std::printf("FAILED after a stall: %s\n", call.name.c_str());
       }
     }

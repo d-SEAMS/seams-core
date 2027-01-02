@@ -88,10 +88,12 @@ pkg-config --variable=rgsafemath_version seams
 The result is the linked version, such as ~0.28.1~.
 The ~seams-core~ and ~seams-lang~ modules carry the same variable.
 
-Do not compile with ~-ffast-math~, ~-Ofast~ or ~-ffp-contract=fast~.
-They let the compiler reorder operations or fuse a product with a later
-sum. The test that decides a pair at the cutoff needs its operations as
-they are written.
+Meson compiles the library with ~-ffp-contract=off~, because GCC and Clang
+fuse a product with a later sum by default where the processor can, as on
+ARM or with ~-march~. Do not add ~-ffast-math~, ~-Ofast~ or
+~-ffp-contract=fast~. They let the compiler reorder or fuse operations. The
+test that decides a pair at the cutoff needs its operations as they are
+written, and so do the calls that promise the same bits on every path.
 
 ** Offline builds
 

@@ -1,0 +1,15 @@
+Name the install tags of the libraries, so that an install of the runtime files has the .dylib on macOS.
+https://github.com/lode-org/readcon-core/commit/2f42faa57b01ce3e0f08848a3f20a6c0e350e3bb
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -175,6 +175,9 @@
+     build_by_default: true,
+     install: true,
+     install_dir: [get_option('libdir'), get_option('libdir')],
++    # Meson guesses the tag of a .so, not that of a .dylib. An install of the
++    # runtime files leaves out a library without a tag.
++    install_tag: ['runtime', 'devel'],
+ )
+ 
+ install_headers(

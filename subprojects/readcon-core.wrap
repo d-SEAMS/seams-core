@@ -3,6 +3,7 @@ url = https://github.com/lode-org/readcon-core.git
 # readcon-core v0.27.4 release commit.
 revision = 1f60f03bc1dbe47a76f7fcc51c2f74bb577212bc
 depth = 1
+diff_files = readcon-core-install-tags.patch
 
 [provide]
 readcon-core = readcon_dep
