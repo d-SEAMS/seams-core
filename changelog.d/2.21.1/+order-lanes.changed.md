@@ -1,4 +1,4 @@
-q3, q4 and q6 sum the harmonics of several atoms side by side, for a
+q3, q4 and q6 sum the harmonics of up to eight atoms side by side, for a
 shell of any size. On one thread, for ice of 216 to 13,824 molecules,
 averaged orders within a cutoff take 0.62 to 0.78 of the time, orders
 over rows by atom ID 0.28 to 0.37, q4, q6 and CHILL+ in one call 0.41 to

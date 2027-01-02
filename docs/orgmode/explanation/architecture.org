@@ -102,16 +102,15 @@ width of the processor nor the molecules in the other lanes can
 change a label or a correlation.
 
 The Steinhardt orders of degree three, four and six use the lanes in
-the same way, for a shell of any size. A first pass takes the mean
-harmonics of every atom from its bonds. A second pass adds the rows
-of the neighbours for the averaged orders. Each call for one of these
+the same way, for a shell of any size. One pass takes the mean
+harmonics of every atom from its bonds. The other adds the rows of
+the neighbours for the averaged orders. Each call for one of these
 orders builds its own neighbour list and then shares both passes, so
 the same list gives the same bits in every call.
 
-With ~SEAMS_PRODUCT=repro~, the matrix product uses the exact
-rgsafemath kernel. Each entry rounds once, with the same error bound
-as a single reproducible dot product. The Ozaki-II and reproducible
-kernels share the packing of padded rows.
+With ~SEAMS_PRODUCT=repro~, every dot product uses the exact
+rgsafemath kernel. It rounds once, and its error bound covers that
+rounding.
 
 The compensated dot product checks its range before issuing an
 error bound. If individual products overflow, they can still cancel
@@ -157,6 +156,15 @@ then write the rows directly. If the volume is outside the range
 of linkcell, the engine can still enumerate an orthorhombic cell.
 A collective variable rebuild that needs too many bins reports the
 error and keeps its current topology.
+
+A cutoff list also serves the calls that depend on the few partners
+nearest to an atom: the tetrahedral order, the local structure index,
+the shell separation, the nearest unlike site and the contacts of a
+guest. It names these partners in a large frame. In a small frame one
+pass over every partner takes less time. An atom alone in a vacuum has
+no partner within that reach, and the call then measures every
+partner. Each squared distance is computed by itself, so an answer has
+the same bits whichever way its partners were found.
 
 This repository asks for linkcell 0.7.0 or newer.
 ~subprojects/linkcell.wrap~ pins a commit after the v0.12.0 release.
