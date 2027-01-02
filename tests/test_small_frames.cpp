@@ -61,18 +61,8 @@ struct Frame {
 // The first `atoms` sites of an ice Ic lattice, in the box of the whole
 // lattice. The first `searched` of them are type 1, the others type 2.
 Frame iceFrame(int atoms, int searched) {
-  int side = 2;
-  while (8 * side * side * side < atoms) {
-    ++side;
-  }
-  const int sites = 8 * side * side * side;
   Frame frame;
-  frame.cloud = iceIc(sites);
-  frame.cloud.pts.resize(static_cast<std::size_t>(atoms));
-  frame.cloud.nop = atoms;
-  for (int id = atoms + 1; id <= sites; ++id) {
-    frame.cloud.idIndexMap.erase(id);
-  }
+  frame.cloud = iceIcSites(atoms);
   for (int i = 0; i < atoms; ++i) {
     auto &point = frame.cloud.pts[static_cast<std::size_t>(i)];
     point.type = i < searched ? 1 : 2;
@@ -746,18 +736,31 @@ int inProcess(const std::function<int()> &body) {
   return got && ended ? answer : -1;
 }
 
-// One thread, and the arithmetic of the call.
-void prepare(const Call &call) {
+// The team a call may have. Without placement it has its full width on any
+// machine and beside any other process.
+struct Team {
+  int width;
+  bool placed;
+};
+
+// One thread, and the arithmetic of the call. A team that is not placed does not
+// look at other processes either, so the sizes are those of an idle machine.
+void prepare(const Call &call, const Team &team) {
+  if (!team.placed) {
+    ::setenv("SEAMS_PIN", "0", 1);
+    ::setenv("SEAMS_FAIR_WIDTH", "0", 1);
+  }
   omp_set_num_threads(1);
   seams::product::setMode(call.mode);
   seams::product::setReduction(call.sum);
 }
 
-// The fewest atoms with which the library gives the call a team, when it keeps
-// the frame with one atom less on the calling thread. Zero when it names no
-// such size.
-int teamFrom(const Call &call) {
-  prepare(call);
+// The fewest atoms with which the library gives the call that team, when it keeps
+// the frame with one atom less on the calling thread. Zero when it names no such
+// size.
+int teamFrom(const Call &call, const Team &team) {
+  prepare(call, {team.width, false});
+  omp_set_num_threads(team.width);
   int few = 8;
   int many = kSites;
   if (!call.stays(call.make(few)) || call.stays(call.make(many))) {
@@ -775,21 +778,10 @@ int threads() {
                                         std::filesystem::directory_iterator()));
 }
 
-// The team a call may have. Without placement it has its full width on any
-// machine and beside any other process.
-struct Team {
-  int width;
-  bool placed;
-};
-
 // Whether the call for `count` atoms starts threads just when it should, and
 // leaves the caller's team as wide as it was.
 bool holds(const Call &call, int count, const Team &team, bool wanted) {
-  if (!team.placed) {
-    ::setenv("SEAMS_PIN", "0", 1);
-    ::setenv("SEAMS_FAIR_WIDTH", "0", 1);
-  }
-  prepare(call);
+  prepare(call, team);
   const Run run = call.ready(call.make(count));
   omp_set_num_threads(team.width);
   const int before = threads();
@@ -817,19 +809,23 @@ int main() {
   }
   int cases = 0;
   int failed = 0;
+  const auto fromFor = [](const Call &call, const Team &team) {
+    return inProcess([&] { return teamFrom(call, team); });
+  };
+  const auto check = [&](const Call &call, int count, const Team &team, bool wanted) {
+    ++cases;
+    const bool held = inProcess([&] { return holds(call, count, team, wanted) ? 1 : 0; }) == 1;
+    failed += held ? 0 : 1;
+    return held;
+  };
   for (const Call &call : calls) {
-    const int from = inProcess([&call] { return teamFrom(call); });
-    std::printf("%5d atoms: %s\n", from, call.name.c_str());
-    const auto check = [&](int count, const Team &team, bool wanted) {
-      ++cases;
-      const bool held = inProcess([&] { return holds(call, count, team, wanted) ? 1 : 0; }) == 1;
-      failed += held ? 0 : 1;
-      return held;
-    };
-    if (from <= 0) {
+    const int from = fromFor(call, four);
+    const int fromWhole = whole.width > 1 ? fromFor(call, whole) : from;
+    std::printf("%5d atoms, %5d on every cpu: %s\n", from, fromWhole, call.name.c_str());
+    if (from <= 0 || fromWhole <= 0) {
       ++failed;
-    } else if (!check(from - 1, whole, false) || !check(from - 1, four, false) ||
-               !check(from, four, true)) {
+    } else if (!check(call, fromWhole - 1, whole, false) || !check(call, from - 1, four, false) ||
+               !check(call, from, four, true)) {
       std::printf("FAILED: %s\n", call.name.c_str());
     }
   }

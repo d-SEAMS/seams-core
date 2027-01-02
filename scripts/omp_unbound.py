@@ -37,7 +37,6 @@ DROP = (
     "OMP_SCHEDULE",
     "SEAMS_FAIR_WIDTH",
     "SEAMS_NEIGH_PROFILE",
-    "SEAMS_QL_TIME",
 )
 
 

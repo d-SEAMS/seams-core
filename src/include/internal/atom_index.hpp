@@ -4,13 +4,21 @@
 #pragma once
 
 #include <mol_sys.hpp>
+#include <team_run.hpp>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace molSys {
+
+// Whether a mask of atoms takes atom i. Without a mask every atom is taken.
+inline bool taken(const std::vector<char> *mask, int i) {
+  const auto at = static_cast<std::size_t>(i);
+  return mask == nullptr || (at < mask->size() && (*mask)[at] != 0);
+}
 
 // The cloud index of an atom ID, or -1. The IDs of a frame go to a table when
 // none is negative and the largest is below limit.
@@ -18,16 +26,25 @@ class AtomIndex {
   using Cloud = PointCloud<Point<double>, double>;
 
 public:
-  AtomIndex(const Cloud &cloud, std::int64_t limit, [[maybe_unused]] bool wide) : cloud_(cloud) {
+  // With wide a team looks for the largest ID.
+  AtomIndex(const Cloud &cloud, std::int64_t limit, bool wide) : cloud_(cloud) {
+    const auto atoms = static_cast<std::size_t>(std::max(cloud.nop, 0));
+    const seams::team::Chunks chunks(atoms, wide ? 2048 : atoms);
+    std::vector<std::pair<int, int>> ranges(chunks.count());
+    seams::team::run({ranges.size()}, [&](std::size_t, std::size_t chunk, int) {
+      std::pair<int, int> range;
+      const std::size_t end = chunks.end(chunk);
+      for (std::size_t i = chunks.begin(chunk); i < end; ++i) {
+        const int id = cloud.pts[i].atomID;
+        range = {std::min(range.first, id), std::max(range.second, id)};
+      }
+      ranges[chunk] = range;
+    });
     int least = 0;
     int most = 0;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel for schedule(static) reduction(min : least) reduction(max : most) if (wide)
-#endif
-    for (int i = 0; i < cloud.nop; ++i) {
-      const int id = cloud.pts[static_cast<std::size_t>(i)].atomID;
-      least = std::min(least, id);
-      most = std::max(most, id);
+    for (const auto &[lowest, highest] : ranges) {
+      least = std::min(least, lowest);
+      most = std::max(most, highest);
     }
     if (least == 0 && most > 0 && most < limit) {
       index_.assign(static_cast<std::size_t>(most) + 1, -1);

@@ -47,6 +47,9 @@ inline int width() {
   return std::max(teamWidth(), poolFor(0));
 }
 
+// Whether a run started now goes to linkcell's pool.
+inline bool pooled() { return width() > 1 && othersHoldHalf(); }
+
 // Chunks per stage for `width` workers: one per OpenMP thread on a
 // machine the caller has to itself, so each thread keeps one share as the
 // original loops did, and two per worker while other processes crowd the
@@ -58,7 +61,7 @@ inline int parts(int width) {
   if (width <= 1) {
     return 1;
   }
-  return othersHoldHalf() ? 2 * width : std::max(1, std::min(width, teamWidth()));
+  return pooled() ? 2 * width : std::max(1, std::min(width, teamWidth()));
 }
 
 namespace detail {
@@ -106,11 +109,14 @@ template <class C> void ompRun(const std::vector<std::size_t> &sizes, C &call) {
       const std::size_t worker = static_cast<std::size_t>(omp_get_thread_num());
       for (std::size_t s = 0; s < sizes.size(); ++s) {
         const long long count = static_cast<long long>(sizes[s]);
-        // Each thread takes one contiguous run of chunks, as the loops
-        // this replaced did.
-#pragma omp for schedule(static)
+        // Each thread takes one contiguous run of chunks. The last stage
+        // ends with the region.
+#pragma omp for schedule(static) nowait
         for (long long c = 0; c < count; ++c) {
           call.one(s, static_cast<std::size_t>(c), worker);
+        }
+        if (s + 1 < sizes.size()) {
+#pragma omp barrier
         }
       }
     }
@@ -136,12 +142,9 @@ template <class F> void run(const std::vector<std::size_t> &sizes, F &&fn) {
   }
   detail::Call<std::remove_reference_t<F>> call;
   call.fn = &fn;
-  bool alone = std::all_of(sizes.begin(), sizes.end(), [](std::size_t n) { return n < 2; });
-#ifdef SEAMS_HAS_OPENMP
-  alone = alone || omp_in_parallel() != 0;
-#endif
   // One chunk in each stage needs no worker, and no look at other processes.
-  if (!alone && othersHoldHalf()) {
+  const bool alone = std::all_of(sizes.begin(), sizes.end(), [](std::size_t n) { return n < 2; });
+  if (!alone && pooled()) {
     lc_set_threads(poolFor(0));
     if (lc_team_run(sizes.size(), sizes.data(), &decltype(call)::trampoline, &call) != 0) {
       throw std::runtime_error("linkcell team run failed");
@@ -172,23 +175,46 @@ inline std::size_t evenChunk(std::size_t n, std::size_t grain) {
     return n;
   }
   const int most = width();
-  const auto workers = static_cast<std::size_t>(
-      othersHoldHalf() ? most : std::max(1, std::min(most, teamWidth())));
+  const auto workers =
+      static_cast<std::size_t>(pooled() ? most : std::max(1, std::min(most, teamWidth())));
   if (workers > 1) {
     count = std::min(n, (count + workers - 1) / workers * workers);
   }
   return chunksOf(n, count);
 }
 
+// 0..n in even chunks of about `grain`, for the stages of one run.
+struct Chunks {
+  std::size_t all, step;
+
+  Chunks(std::size_t n, std::size_t grain) : all(n), step(evenChunk(n, grain)) {}
+
+  // For a frame that is large enough for the team: each worker gets the same
+  // number of chunks, one at least, and no chunk is much longer than `most`. A kernel
+  // that takes blocks of items side by side wants long ones.
+  static Chunks forTeam(std::size_t n, std::size_t most) { return {n, std::min(most, n / 2)}; }
+
+  std::size_t count() const { return chunksOf(all, step); }
+
+  // Where a chunk starts and where it ends.
+  std::size_t begin(std::size_t chunk) const { return chunk * step; }
+  std::size_t end(std::size_t chunk) const { return std::min(all, begin(chunk) + step); }
+};
+
 // One stage over 0..n in even chunks: fn(begin, end, worker).
 template <class F> void forRange(std::size_t n, std::size_t grain, F &&fn) {
-  if (n == 0) {
-    return;
-  }
-  const std::size_t step = evenChunk(n, grain);
-  run({chunksOf(n, step)}, [&](std::size_t, std::size_t chunk, int worker) {
-    const std::size_t begin = chunk * step;
-    fn(begin, std::min(n, begin + step), worker);
+  const Chunks chunks(n, grain);
+  run({chunks.count()}, [&](std::size_t, std::size_t chunk, int worker) {
+    fn(chunks.begin(chunk), chunks.end(chunk), worker);
+  });
+}
+
+// fn(i) for each i below n, in even chunks of about `grain`.
+template <class F> void forEach(std::size_t n, std::size_t grain, F &&fn) {
+  forRange(n, grain, [&](std::size_t begin, std::size_t end, int) {
+    for (std::size_t i = begin; i < end; ++i) {
+      fn(i);
+    }
   });
 }
 
