@@ -22,7 +22,7 @@ Lookup pages for the engine. Tutorials and how-tos live elsewhere.
 | [[file:release-2.18.org][2.18.8 release notes]] | Changes in the 2.18 series |
 | [[file:release-2.19.org][2.19.1 release notes]] | Changes in the 2.19 series |
 | [[file:release-2.20.org][2.20.4 release notes]] | Changes in the 2.20 series |
-| [[file:release-2.21.org][2.21.0 release notes]] | Changes in the 2.21 series |
+| [[file:release-2.21.org][2.21.1 release notes]] | Changes in the 2.21 series |
 
 #+begin_export rst
 .. toctree::

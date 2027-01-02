@@ -10,6 +10,72 @@ by [towncrier](https://towncrier.readthedocs.io/).
 
 <!-- towncrier release notes start -->
 
+## [2.21.1] - 2027-01-02
+
+### Changed
+
+- An installed sphericart gives the harmonics of degree 8 and 12 only. The
+  orders of degree 3, 4 and 6 no longer depend on it.
+- Neighbour lists from linkcell, bond orders, CHILL and CHILL+ time how long
+  the calling thread waits for a thread without a cpu, as beside another busy
+  process. When these waits add more than half to the time of the calls, the
+  next ones leave the OpenMP team alone for a while: one thread does small
+  frames, and larger ones run on linkcell's pool. On eight cpus with other
+  jobs on them, CHILL+ over the cutoff list of 4,096 to 13,824 atoms took 21
+  to 40 ms and takes 1 to 3 ms.
+- The bond correlations of CHILL and CHILL+, the labels from them and
+  `getq6` use the thread team from 128 atoms for each thread in FP64, up to
+  eight threads, in place of 16,384 atoms. With eight threads, CHILL+ by
+  OVITO's rule over rows by atom ID takes 0.35 of the time for 4,096 atoms
+  and 0.30 for 13,824.
+- The density of a Willard-Chandler surface takes 0.87 to 0.90 of the time on
+  one thread. It compares up to eight distances at once. The radial distribution
+  functions, the cage of a guest, the cluster of an ion and the distance to the
+  ice front use the same search.
+- The local structure index, the tetrahedral order, the shell separation, the
+  nearest unlike site, the contacts of a guest and the local density look at the
+  partners near an atom first. A cutoff list names them in a large frame, and one
+  pass over every partner finds them in a small one. The calls share the caller's
+  threads. The times that follow are shares of those of 2.21.0, for ice of 216 to
+  13,824 molecules, and fall as the frame grows. The index, the order and the
+  separation take 0.68 to 0.03 on one thread and 0.18 to 0.01 on eight. The
+  density takes 0.65 to 0.04 and 0.72 to 0.01. The unlike site and the contacts
+  take 0.65 to 0.41 and 0.87 to 0.14.
+- The same neighbour list gives the same q3, q4 and q6 in every call, bit
+  for bit. A call for q3, for third order invariants or for q4, q6 and
+  CHILL+ together could differ from the others in the last bits.
+- q3, q4 and q6 sum the harmonics of up to eight atoms side by side, for a
+  shell of any size. On one thread, for ice of 216 to 13,824 molecules,
+  averaged orders within a cutoff take 0.62 to 0.78 of the time, orders
+  over rows by atom ID 0.28 to 0.37, q4, q6 and CHILL+ in one call 0.41 to
+  0.45, and q6 over the four nearest neighbours (`getq6`) 0.22 to 0.25. On
+  eight threads averaged orders take 0.67 to 0.98 and `getq6` 0.06 to 0.26.
+
+### Removed
+
+- The C++ header `ozaki.hpp` has no matrix product. `gemm`, `int8Gemm` and
+  the processor checks behind them are gone. No analysis called them. The
+  functions `rgsafemath_gemm_plain`, `rgsafemath_gemm_dot2`,
+  `rgsafemath_ozaki2_gemm` and `rgsafemath_exact_gemm` take their place.
+
+### Fixed
+
+- An install of the runtime files has the readcon libraries on macOS. Meson gives
+  a `.dylib` that Cargo builds no install tag, so `meson install --tags runtime`
+  left them out, and a `pydseamslib` wheel built from the source could not load.
+- Orders over rows by atom ID stay inside their table when a frame has an
+  ID below zero.
+- The local density decides a pair at the cutoff on the stored coordinates, as
+  the cutoff lists do. Rounding could count an atom for one of the two sites and
+  not for the other.
+- The tetrahedral order and the local structure index take the nearest image of a
+  partner in a tilted cell. Past half the narrowest width of the cell they took
+  another image, which can be farther away.
+- Two calls that promise the same bits keep that promise on ARM and in a build
+  with `-march`. GCC and Clang fused products into sums there, and not alike in
+  every call, so a harmonic order could differ in the last bit between them.
+
+
 ## [2.21.0] - 2027-01-01
 
 ### Added
