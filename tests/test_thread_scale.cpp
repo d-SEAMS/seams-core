@@ -7,10 +7,17 @@
 #include <franzblau.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <team_run.hpp>
 #include <thread_team.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdlib>
+#include <string>
+#include <thread>
 #include <vector>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -161,7 +168,86 @@ Snapshot runOnce(const molSys::PointCloud<molSys::Point<double>, double> &base, 
   return snap;
 }
 
+thread_local bool inFirstRegion = false;
+
 } // namespace
+
+#ifdef SEAMS_HAS_OPENMP
+// GNU's runtime ends the workers that a region has no use for. The next region
+// starts others with the cpu mask of the caller, which is a single cpu in a
+// call that places its team.
+TEST_CASE("a stage with fewer chunks than threads keeps every worker", "[thread]") {
+  const int saved = omp_get_max_threads();
+  const int dynamic = omp_get_dynamic();
+  omp_set_dynamic(0);
+  omp_set_num_threads(4);
+  int team = 0;
+#pragma omp parallel reduction(+ : team)
+  {
+    inFirstRegion = true;
+    ++team;
+  }
+  std::atomic<int> chunks{0};
+  auto count = [&](std::size_t, std::size_t, int) { ++chunks; };
+  seams::team::detail::Call<decltype(count)> call;
+  call.fn = &count;
+  // Not through run(), which leaves a busy machine to linkcell's pool.
+  seams::team::detail::ompRun({1, 2, 3}, call);
+  int kept = 0;
+#pragma omp parallel reduction(+ : kept)
+  {
+    kept += inFirstRegion ? 1 : 0;
+    inFirstRegion = false;
+  }
+  omp_set_num_threads(saved);
+  omp_set_dynamic(dynamic);
+  CHECK(chunks.load() == 6);
+  CHECK(kept == team);
+}
+
+// A caller that waits for a worker far longer than it has worked has found two of
+// its threads on one cpu. When these waits cost more than half the time of the runs,
+// the next ones leave the OpenMP team alone for a while. A long stage that the whole
+// team works on is no such wait, and a single time slice is no reason.
+TEST_CASE("long waits for the team send the next runs to the pool", "[thread]") {
+  const char *fair = std::getenv("SEAMS_FAIR_WIDTH");
+  const bool looks = fair == nullptr || std::string(fair) != "0";
+  const int saved = omp_get_max_threads();
+  const int dynamic = omp_get_dynamic();
+  omp_set_dynamic(0);
+  omp_set_num_threads(2);
+  const auto runFor = [](int first, int second) {
+    auto sleep = [&](std::size_t, std::size_t chunk, int) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(chunk == 0 ? first : second));
+    };
+    seams::team::detail::Call<decltype(sleep)> call;
+    call.fn = &sleep;
+    // Not through run(), which goes to the pool after a stall of another test.
+    seams::team::detail::ompRun({2}, call);
+  };
+  // Beside other tests a worker can start so late that the caller has stalled. One
+  // run without that is enough, after the pause of any stall before it.
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+  const auto left = [&] { return std::chrono::steady_clock::now() < deadline; };
+  bool together = true;
+  while (together && left()) {
+    while (seams::stalled() && left()) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    runFor(30, 30);
+    runFor(0, 3);
+    together = seams::stalled();
+  }
+  runFor(0, 100);
+  const bool apart = seams::stalled();
+  const bool pooled = seams::team::pooled();
+  omp_set_num_threads(saved);
+  omp_set_dynamic(dynamic);
+  CHECK_FALSE(together);
+  CHECK(apart == looks);
+  CHECK(pooled == looks);
+}
+#endif
 
 TEST_CASE("one, two and four threads match the serial CHILL+, q6 and rings",
           "[thread]") {

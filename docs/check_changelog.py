@@ -27,6 +27,8 @@ CONFIG = ROOT / "towncrier.toml"
 MINIMUM_FRAGMENTS = 100
 IGNORED = {"README.md", ".gitkeep"}
 CODE = re.compile(r"`([^`]+)`")
+# A word with a last underscore is a link to the target of that name.
+LINK = re.compile(r"(?:^|(?<=[\s'\"(\[{<\-/:]))[^\W_][\w.+:-]*_(?=$|[\s'\")\]}>\-/\\:.,;!?])", re.M)
 VERSION_DIR = re.compile(r"^\d+\.\d+\.\d+$")
 VERSION_RULE = "-"
 TYPE_RULE = "~"
@@ -287,6 +289,8 @@ def load_directory(directory, version, errors, found):
         if not body:
             errors.append("{} is empty".format(name))
             continue
+        for link in LINK.findall(CODE.sub("", body)):
+            errors.append("{} has {} outside backticks, which renders as a link".format(name, link))
         found.append((version, match.group(2), name, body))
 
 

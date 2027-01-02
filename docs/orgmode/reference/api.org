@@ -247,7 +247,8 @@ A nanometer file uses ~0.265,0.315~.
 
 * Fast q4 and q6
 
-Degrees 4 and 6 on an orthorhombic or restricted-triclinic cutoff shell use the solid-harmonic kernel inside ~chill::steinhardtQlCutoff~.
+Degrees 3, 4 and 6 use one Cartesian kernel that takes several atoms at once.
+~chill::steinhardtQlCutoff~, ~chill::steinhardtQl~ and ~chill::steinhardtQlMutual~ differ only in the list of neighbours that they give to it.
 ~seams_q4q6~ in =include/seams.h= is the installed pair on ~libseams~.
 It writes local ~q4~ and ~q6~.
 ~seams_frame_q4_q6~ in =bindings/cxx/seams_lang.h= returns both local values and, when the pointers are non-null, the Lechner-Dellago averages.

@@ -5,6 +5,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <bop.hpp>
+#include <cpu_features.hpp>
 #include <generic.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
@@ -15,6 +16,7 @@
 #include <ylm_batch.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cfenv>
 #include <cmath>
 #include <complex>
@@ -29,6 +31,7 @@
 #include <random>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #ifdef SEAMS_HAS_OPENMP
@@ -275,6 +278,83 @@ TEST_CASE("getq6 preserves tetrahedral correlations across arithmetic modes", "[
     }
     REQUIRE(chill::getq6(cloud, {}, false) == std::vector<double>(actual.size(), 0.0));
   }
+}
+
+TEST_CASE("getq6 is the mean correlation with the four nearest neighbours", "[bop]") {
+  // Atoms at random, with fewer than four neighbours and with many.
+  molSys::PointCloud<molSys::Point<double>, double> cloud;
+  cloud.box = {17.0, 18.0, 19.0};
+  cloud.boxLow = {0.0, 0.0, 0.0};
+  cloud.currentFrame = 1;
+  std::mt19937 rng(77017);
+  std::uniform_real_distribution<double> part(0.0, 1.0);
+  constexpr int atoms = 211;
+  for (int i = 0; i < atoms; ++i) {
+    molSys::Point<double> p;
+    p.type = 1;
+    p.atomID = i + 1;
+    p.molID = p.atomID;
+    p.x = 17.0 * part(rng);
+    p.y = 18.0 * part(rng);
+    p.z = 19.0 * part(rng);
+    cloud.idIndexMap[p.atomID] = i;
+    cloud.pts.push_back(p);
+  }
+  cloud.nop = atoms;
+  const auto rows = nneigh::neighListO(3.6, cloud, 1);
+
+  const gen::FracBox frame = gen::makeFracBox(cloud);
+  std::vector<std::vector<int>> nearest;
+  std::vector<std::array<double, 26>> q;
+  std::size_t fewest = atoms, most = 0;
+  for (int i = 0; i < atoms; ++i) {
+    std::vector<std::pair<double, int>> shell;
+    for (std::size_t k = 1; k < rows[static_cast<std::size_t>(i)].size(); ++k) {
+      const int j = rows[static_cast<std::size_t>(i)][k] - 1;
+      shell.emplace_back(gen::periodicDistSq(frame, cloud, i, j), j);
+    }
+    fewest = std::min(fewest, shell.size());
+    most = std::max(most, shell.size());
+    std::sort(shell.begin(), shell.end());
+    shell.resize(std::min<std::size_t>(shell.size(), 4));
+    std::array<double, 26> mean{};
+    nearest.emplace_back();
+    for (const auto &[distance, j] : shell) {
+      double re[13], im[13];
+      const auto d = gen::relDist(frame, cloud, i, j);
+      REQUIRE(seams::ylm::ylmReal(6, d[0], d[1], d[2], re, im));
+      for (std::size_t m = 0; m < 13; ++m) {
+        mean[2 * m] += re[m] / static_cast<double>(shell.size());
+        mean[2 * m + 1] += im[m] / static_cast<double>(shell.size());
+      }
+      nearest.back().push_back(j);
+    }
+    q.push_back(mean);
+  }
+  REQUIRE(fewest < 4);
+  REQUIRE(most > 4);
+
+  const auto found = chill::getq6(cloud, rows);
+  REQUIRE(found.size() == q.size());
+  for (std::size_t i = 0; i < q.size(); ++i) {
+    const auto product = [](const auto &a, const auto &b) {
+      return std::inner_product(a.begin(), a.end(), b.begin(), 0.0);
+    };
+    double sum = 0.0;
+    for (const int j : nearest[i]) {
+      const auto &other = q[static_cast<std::size_t>(j)];
+      sum += product(q[i], other) / std::sqrt(product(q[i], q[i]) * product(other, other));
+    }
+    const double expected = nearest[i].empty() ? 0.0 : sum / static_cast<double>(nearest[i].size());
+    INFO("atom " << i << " with " << nearest[i].size() << " neighbours");
+    REQUIRE_THAT(found[i], Catch::Matchers::WithinAbs(expected, 1e-13));
+  }
+
+  // Narrow lanes give the same bits.
+  seams::cpu::allowSimdKernels(false);
+  const auto narrow = chill::getq6(cloud, rows);
+  seams::cpu::allowSimdKernels(true);
+  REQUIRE(narrow == found);
 }
 
 TEST_CASE("getq6 uses the four nearest neighbours, not the cutoff list",

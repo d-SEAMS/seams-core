@@ -12,27 +12,6 @@
 
 namespace seams::harmonics {
 
-// Smallest frame whose l = 3 bonds go to the thread team. One thread needs
-// about as long for it as for 16384 atoms in FP64 with the left sum, so the
-// team saves the same time in every arithmetic and a wait for a busy core
-// weighs the same. Per atom dot2 and repro take twice as long as FP64,
-// ozaki-ii six times and ozaki-i eleven times. Another sum than left takes
-// about 1.6 times as long in FP64.
-inline int bondTeamAtoms(product::Mode mode, product::Reduction sum) {
-  switch (mode) {
-  case product::Mode::OzakiI:
-    return 1024;
-  case product::Mode::OzakiII:
-    return 2048;
-  case product::Mode::Dot2:
-  case product::Mode::Repro:
-    return 8192;
-  case product::Mode::Fp64:
-    break;
-  }
-  return sum == product::Reduction::Left ? 16384 : 8192;
-}
-
 // The atoms at the far ends of the bonds of a frame, slots for each atom, and
 // how many of them are bonds.
 struct ShellEnds {
@@ -114,11 +93,13 @@ struct Arithmetic {
     }
   }
 
-  void neighbourMean(double *dst, int width, const double *qlm, int i,
+  // Over the row of atom i and the rows that cols names. A row starts stride
+  // numbers after the one before it.
+  void neighbourMean(double *dst, int width, const double *qlm, int stride, int i,
                      const int *cols, int begin, int end) const {
     mean(dst, width, end - begin + 1, [&](int k) {
       const auto j = static_cast<std::size_t>(k == 0 ? i : cols[begin + k - 1]);
-      return qlm + j * static_cast<std::size_t>(width);
+      return qlm + j * static_cast<std::size_t>(stride);
     });
   }
 };

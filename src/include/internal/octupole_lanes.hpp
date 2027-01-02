@@ -12,6 +12,8 @@ namespace RGSAFEMATH_LANES_NAME {
 
 using namespace rgsafemath::lanes::RGSAFEMATH_LANES_NAME;
 
+#include <row_lanes.hpp>
+
 // The channels of one bond in each lane: m = 0, then the sine and cosine parts
 // of m = 1, 2 and 3. A bond of length zero counts as a bond along z.
 RGSAFEMATH_LANES_INLINE void channels(const Pack &px, const Pack &py, const Pack &pz,
@@ -102,14 +104,6 @@ RGSAFEMATH_LANES_INLINE void inOrder(BondLanes &a, BondLanes &b) {
   exchange(swap, a.z, b.z);
 }
 
-// A pack for each place of a row, with the row at start[k] in lane k.
-RGSAFEMATH_LANES_INLINE void places(const double *column, const int *start, Pack *place) {
-  for (int k = 0; k < Pack::width; ++k) {
-    place[k] = Pack::load(column + start[k]);
-  }
-  transpose(place);
-}
-
 // The bonds of some atoms from the nearest on: bond s of atom a goes to
 // s * stride + a in each column of near. The rows of the atoms follow each
 // other in bonds, and a whole pack after the last can be read. With apart, a
@@ -121,34 +115,28 @@ static inline void nearest(const gen::BondColumns &bonds, const int *offsets, in
                            int stride, const gen::BondColumns &near, double *count) {
   constexpr int wide = Pack::width;
   const Pack none(std::numeric_limits<double>::infinity());
-  const int end = offsets[atoms] - offsets[0];
   for (int first = 0; first < atoms; first += wide) {
-    int start[wide];
-    double length[wide], own[wide];
-    int longest = 0;
+    RowLanes rows(offsets, first, atoms);
+    const int longest = rows.longest;
+    double own[wide];
     for (int k = 0; k < wide; ++k) {
-      const int a = std::min(first + k, atoms - 1);
-      const int size = offsets[a + 1] - offsets[a];
-      start[k] = offsets[a] - offsets[0];
-      length[k] = size;
-      own[k] = begin + a;
-      longest = std::max(longest, size);
+      own[k] = begin + std::min(first + k, atoms - 1);
     }
-    const Pack rows = Pack::load(length), centre = Pack::load(own);
+    const Pack centre = Pack::load(own);
     Pack found(0.0);
     BondLanes site[4];
-    for (int from = 0; from < longest; from += wide) {
+    for (int from = 0; from < longest; from += wide, rows.next()) {
       Pack square[wide], atom[wide], x[wide], y[wide], z[wide];
-      places(bonds.square, start, square);
-      places(bonds.atom, start, atom);
-      places(bonds.x, start, x);
-      places(bonds.y, start, y);
-      places(bonds.z, start, z);
+      rows.read(bonds.square, square);
+      rows.read(bonds.atom, atom);
+      rows.read(bonds.x, x);
+      rows.read(bonds.y, y);
+      rows.read(bonds.z, z);
       for (int k = 0; k < wide && from + k < longest; ++k) {
         const int s = from + k;
         const Mask other =
             apart ? square[k] > Pack(0.0) : either(atom[k] < centre, centre < atom[k]);
-        const Mask in = both(Pack(static_cast<double>(s)) < rows, other);
+        const Mask in = both(rows.has(s), other);
         found = found + select(in, Pack(1.0), Pack(0.0));
         // A bond that does not count goes behind all others.
         BondLanes bond(select(in, square[k], none), atom[k], x[k], y[k], z[k]);
@@ -166,7 +154,6 @@ static inline void nearest(const gen::BondColumns &bonds, const int *offsets, in
           bond.store(near, s * stride + first);
         }
       }
-      for (int &at : start) at = std::min(at + wide, end);
     }
     for (int s = 0; s < 4; ++s) {
       const std::ptrdiff_t at = s * stride + first;
@@ -241,16 +228,6 @@ static inline void shells(const gen::BondColumns &near, int stride, const double
   }
 }
 
-// A pack for each column of rows of eight, with row at[k] in lane k.
-RGSAFEMATH_LANES_INLINE void columns(const double *rows, const int *at, Pack *column) {
-  for (int c = 0; c < 8; c += Pack::width) {
-    for (int k = 0; k < Pack::width; ++k) {
-      column[c + k] = Pack::load(rows + 8 * static_cast<std::size_t>(at[k]) + c);
-    }
-    transpose(column + c);
-  }
-}
-
 // The correlations of each atom from begin to end over its bonds, and how many
 // of these are staggered and eclipsed by the edges of a rule. Atom i has its
 // row in near, the far end of bond s is atom ends.atom[i * ends.slots + s] with
@@ -278,14 +255,14 @@ static inline void correlations(const double *near, const double *far, const She
     }
     const Pack bonds = Pack::load(size);
     Pack mine[8], low(0.0), middle(0.0);
-    columns(near, own, mine);
+    rowColumns(near, 8, own, 8, mine);
     for (int s = 0; s < most; ++s) {
       int at[wide];
       for (int k = 0; k < wide; ++k) {
         at[k] = ends.atom[static_cast<std::ptrdiff_t>(own[k]) * ends.slots + s];
       }
       Pack other[8];
-      columns(far, at, other);
+      rowColumns(far, 8, at, 8, other);
       const Mask whole = both(mine[7] > floor, other[7] > floor);
       const Pack scale = select(whole, sqrt(mine[7] * other[7]), one);
       const Pack c = select(whole, product<exact>(mine, other) / scale, zero);

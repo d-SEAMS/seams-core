@@ -101,6 +101,13 @@ itself, in the same order and with the same rounding. Neither the
 width of the processor nor the molecules in the other lanes can
 change a label or a correlation.
 
+The Steinhardt orders of degree three, four and six use the lanes in
+the same way, for a shell of any size. A first pass takes the mean
+harmonics of every atom from its bonds. A second pass adds the rows
+of the neighbours for the averaged orders. Each call for one of these
+orders builds its own neighbour list and then shares both passes, so
+the same list gives the same bits in every call.
+
 With ~SEAMS_PRODUCT=repro~, the matrix product uses the exact
 rgsafemath kernel. Each entry rounds once, with the same error bound
 as a single reproducible dot product. The Ozaki-II and reproducible

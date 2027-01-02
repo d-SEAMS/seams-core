@@ -38,28 +38,30 @@ the k-nearest list, the shell label and local \(q_l\) use ~TeamWidth~.
 It starts no Rayon pool. A call that searches with linkcell, such as
 the k-nearest list, gives that pool the requested width as well.
 
-The bond loops of CHILL and CHILL+ use an OpenMP team from the frame
-size at which one thread needs about as long as for 16,384 atoms in
-FP64. The size follows ~SEAMS_PRODUCT~ and ~SEAMS_SUM~:
+The bond loops of CHILL, CHILL+ and \(q_6\) over the four nearest neighbours
+use a team from the frame size at which one thread needs about 8 microseconds
+for each thread of the team. Threads count up to eight. The size follows
+~SEAMS_PRODUCT~ and ~SEAMS_SUM~:
 
-| Product | Sum | Smallest frame of a team |
-|---------+-----+--------------------------|
-| ~fp64~ | ~left~ | 16,384 atoms |
-| ~fp64~ | any other | 8,192 atoms |
-| ~dot2~, ~repro~ | any | 8,192 atoms |
-| ~ozaki-ii~ | any | 2,048 atoms |
-| ~ozaki-i~ | any | 1,024 atoms |
+| Product | Sum | Atoms for each thread | Smallest frame of eight threads |
+|---------+-----+-----------------------+---------------------------------|
+| ~fp64~ | ~left~ | 128 | 1,024 atoms |
+| ~fp64~ | any other | 80 | 640 atoms |
+| ~dot2~, ~repro~ | any | 64 | 512 atoms |
+| ~ozaki-ii~ | any | 20 | 160 atoms |
+| ~ozaki-i~ | any | 12 | 96 atoms |
 
-The CHILL and CHILL+ label counts read finished bonds and use a team
-from 16,384 atoms. A team also needs a width above one and a caller
-outside a parallel region. A serial bond calculation leaves worker
-placement alone. The width reported by ~seams_get_num_threads~ still
-applies to other kernels and to larger frames.
+The CHILL and CHILL+ label counts read finished bonds and use a team from
+512 atoms for each thread. A team also needs a width above one and a caller
+outside a parallel region. A serial bond calculation leaves worker placement
+alone. The width reported by ~seams_get_num_threads~ still applies to other
+kernels and to larger frames.
 
 That table covers the bond loops inside CHILL and CHILL+. Other searches
 and sums also run small frames on the calling thread alone, with no
 OpenMP team above one thread and no multi-thread linkcell search,
-because a team of two, four or eight threads gains nothing there. The
+because a team of two, four or eight threads gains nothing there. A size for
+each thread counts up to eight of them. The
 count is the atoms a call works on, so with a type given only atoms of
 that type. Results do not depend on whether a team runs. Below the size
 in the table the calling thread works alone, and from it on a team runs:
@@ -71,17 +73,31 @@ in the table the calling thread works alone, and from it on a team runs:
 | Rows of a cutoff list from linkcell | 20 per atom plus the pairs reach 16,000 (ice: 627 atoms at 3.5 Å, 444 at 5 Å, 250 at 7 Å, 141 at 9 Å) |
 | CSR of a cutoff list (~orthoFullCsr~) | 2,048 atoms; 1,024 in a tilted cell |
 | Filter of a list with a skin (~CutoffSkin~) | 8,192 candidate pairs |
-| Bond order over given rows | 1,024 bonds (~fp64~), 512 (~dot2~, ~repro~), 256 (~ozaki-i~, ~ozaki-ii~) |
+| Bond order over given rows | 512 bonds for each thread (~fp64~), 256 (~dot2~, ~repro~), 128 (~ozaki-i~, ~ozaki-ii~) |
 | Bond order over four nearest neighbours | 256 atoms (~fp64~), 128 (~dot2~, ~repro~), 64 (~ozaki-i~, ~ozaki-ii~) |
 | Bond order within a cutoff | 1,536 pairs (~fp64~; 279 ice atoms at 3.5 Å), 768 (~dot2~, ~repro~), 384 (~ozaki-i~, ~ozaki-ii~) |
 | \(q_4\) or \(q_6\) within a cutoff (one type, ~fp64~, unaveraged, no \(w_l\)) | 640 atoms |
-| \(q_4\), \(q_6\) and CHILL+ in one pass | 768 pairs (~fp64~; 140 ice atoms at 3.5 Å), 384 (~dot2~, ~repro~), 192 (~ozaki-i~, ~ozaki-ii~) |
+| \(q_4\), \(q_6\) and CHILL+ in one pass | 384 pairs for each thread (~fp64~; 70 ice atoms at 3.5 Å), 192 (~dot2~, ~repro~), 96 (~ozaki-i~, ~ozaki-ii~) |
 | Published CHILL and CHILL+ within a cutoff | 256 atoms in every arithmetic |
 | Primitive rings | 160 atoms with neighbours; any size when an atom has over 16 neighbours |
 | Radical Voronoi cells | 16 sites |
 
 The pairs of a cutoff are counted as if the atoms were spread evenly
 over the cell.
+
+The stages of these calls time how long the calling thread waits for its team.
+Two threads can share a cpu, beside another process or after a search on the
+threads of linkcell. Then one of them spins at the end of a loop until its time
+slice is over, 3 to 4 milliseconds, and the other, for which it waits, cannot run.
+A wait of more than one millisecond, and more than twice the time of the caller's
+own work, counts as lost. Once these waits have added more than a half to the time
+of the last calls, and more than one time slice, the calls leave the team alone for
+a quarter of a second, and twice as long, up to 8 seconds, each time it happens
+again. Meanwhile one thread takes bond orders, CHILL and CHILL+ of up to 128 shares
+of work alone, about a millisecond, where a share is the part of a size that the
+table gives for each thread. It takes the \(k\) nearest neighbours and the rows of a
+cutoff list up to 8 times the size in the table. ~SEAMS_FAIR_WIDTH=0~ keeps the
+team.
 
 A multi-step call stays on the calling thread when each of its
 searches and sums does; neighbour lists, bond orders, CHILL and CHILL+,
@@ -125,6 +141,15 @@ millisecond halve the team, down to a quarter of the requested width,
 and a narrowed team tries twice its width again at most once a second.
 ~SEAMS_FAIR_WIDTH=0~ keeps the requested width. ~seams cages --signature~
 does not enter through ~FairWidth~.
+
+The stages of a bond order, CHILL or CHILL+ call, of the cutoff walk, of the
+shell classification and of the rows that linkcell finds start through
+~seams::team::run~. On a machine the caller has to itself they are one OpenMP
+region, whose workers spin from one stage to the next. After a stall they run on
+the pool of linkcell for a while. There a worker claims a chunk when it gets a
+cpu, no stage waits for a worker without one, and a worker without a chunk goes
+to sleep. All stages of one order or label call are one run, with the rows by
+atom ID before them.
 
 #+begin_export rst
 :doc:`/stable/c` documents ``seams_set_num_threads`` and ``seams_get_num_threads``.
