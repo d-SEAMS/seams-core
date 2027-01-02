@@ -4,6 +4,7 @@
 #include <generic.hpp>
 #include <harmonic_arithmetic.hpp>
 #include <mol_sys.hpp>
+#include <thread_team.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -79,9 +80,23 @@ inline Atoms ofType(const molSys::PointCloud<molSys::Point<double>, double> &clo
   return {cloud, {&type, type > 0 ? 1U : 0U}};
 }
 
+// Whether the caller's team has stalled lately. The runs of a call then go to
+// linkcell's pool (seams::team::pooled), whose workers have to wake up, and one
+// thread does a call of up to about 1 ms in less time.
+inline bool crowded() { return seams::teamWidth() > 1 && seams::stalled(); }
+
+// A share of a call takes one thread about 5 us. A team pays from so many shares on
+// an idle machine, and its replacement from 128.
+inline int shares(int idle) { return crowded() ? 128 : idle; }
+
+// The threads of the caller's team, for a call that needs a share for each of them:
+// its part of the start and of every stage takes about as long, and its worker can
+// take a core from the caller. Measured for two to eight.
+inline int counted() { return std::clamp(seams::teamWidth(), 2, 8); }
+
 // k nearest neighbours. Twelve take one thread five to nine times as long as
 // four.
-constexpr int nearestAtoms(int k) { return k > 8 ? 64 : 768; }
+inline int nearestAtoms(int k) { return (k > 8 ? 64 : 768) * (crowded() ? 8 : 1); }
 
 inline bool nearest(const Atoms &atoms, int k) {
   const int most = nearestAtoms(k);
@@ -91,8 +106,8 @@ inline bool nearest(const Atoms &atoms, int k) {
 // Rows of a cutoff list from linkcell. An atom costs as much as 20 pairs, so
 // the size goes from 627 atoms at 3.5 Angstrom to 141 at 9.
 inline bool cutoffList(const Atoms &atoms, double cutoff) {
-  constexpr int work = 16000;
-  constexpr int most = work / 20;
+  const int work = 16000 * (crowded() ? 8 : 1);
+  const int most = work / 20;
   const int found = atoms.upTo(most);
   return found < most && 20.0 * found + atoms.pairs(found, cutoff) < work;
 }
@@ -112,27 +127,45 @@ constexpr bool candidates(std::size_t pairs) { return pairs < 8192; }
 // waits for no other.
 constexpr bool cells(std::size_t sites) { return sites < 16; }
 
-// Bonds whose q_l goes to a team in the arithmetic in use. A bond takes up to
-// twice as long in dot2 and repro as in FP64, and up to three times as long in
-// ozaki-i and ozaki-ii. The degree counts for less.
-inline int orderBonds() {
+// Bonds whose q_l is one share in the arithmetic in use. A bond takes up to twice
+// as long in dot2 and repro as in FP64, and up to three times as long in ozaki-i
+// and ozaki-ii. The degree counts for less.
+inline int bondShare() {
   switch (product::mode()) {
   case product::Mode::OzakiI:
   case product::Mode::OzakiII:
-    return 256;
+    return 128;
   case product::Mode::Dot2:
   case product::Mode::Repro:
-    return 512;
+    return 256;
   case product::Mode::Fp64:
     break;
   }
-  return 1024;
+  return 512;
+}
+
+// Atoms whose l = 3 bonds are one share. Per atom dot2 and repro take twice as long
+// as FP64, ozaki-ii six times and ozaki-i eleven times. Another sum than left
+// takes about 1.6 times as long in FP64.
+inline int bondAtoms(product::Mode mode, product::Reduction sum) {
+  switch (mode) {
+  case product::Mode::OzakiI:
+    return 12;
+  case product::Mode::OzakiII:
+    return 20;
+  case product::Mode::Dot2:
+  case product::Mode::Repro:
+    return 64;
+  case product::Mode::Fp64:
+    break;
+  }
+  return sum == product::Reduction::Left ? 128 : 80;
 }
 
 // q_l over given rows, each with its atom first. As many rows as that go to a
 // team however few bonds they have.
 inline bool orderRows(const std::vector<std::vector<int>> &rows) {
-  const auto most = static_cast<std::size_t>(orderBonds());
+  const auto most = static_cast<std::size_t>(bondShare() * shares(counted()));
   if (rows.size() >= most) return false;
   std::size_t bonds = 0;
   for (const auto &row : rows) {
@@ -141,9 +174,11 @@ inline bool orderRows(const std::vector<std::vector<int>> &rows) {
   return bonds < most;
 }
 
-// q_l over the k nearest neighbours: the search and the sum.
+// q_l over the k nearest neighbours: the search and the sum. The search takes most
+// of the time, and a team of any width pays from about the same size.
 inline bool orderNearest(const Atoms &atoms, int k) {
-  const int most = std::min(nearestAtoms(k), orderBonds() / std::max(k, 1));
+  const int search = nearestAtoms(k);
+  const int most = crowded() ? search : std::min(search, 2 * bondShare() / std::max(k, 1));
   return atoms.upTo(most) < most;
 }
 
@@ -155,8 +190,8 @@ inline bool fewPairs(const Atoms &atoms, double cutoff, int most) {
 
 // q_l within a cutoff: the list and the sum. Ice has four bonds an atom at
 // 3.5 Angstrom where evenly spread atoms have 5.5. With `local`, the call
-// takes neither the average over the neighbours nor w_l, and q4 and q6 of a
-// cloud of one type then go through a kernel for eight atoms at a time.
+// takes neither the average over the neighbours nor w_l, and an atom then takes
+// less time. The list takes most of the time.
 inline bool orderCutoff(const Atoms &atoms, double cutoff, int orderL, bool local) {
   const seams::harmonics::Arithmetic math;
   if (local && math.plain() && (orderL == 4 || orderL == 6)) {
@@ -164,18 +199,18 @@ inline bool orderCutoff(const Atoms &atoms, double cutoff, int orderL, bool loca
     const int found = atoms.upTo(most);
     if (found < most && atoms.alone(found)) return true;
   }
-  return fewPairs(atoms, cutoff, orderBonds() / 2 * 3);
+  return fewPairs(atoms, cutoff, bondShare() / 2 * shares(6));
 }
 
 // q4, q6 and CHILL+ in one pass over the list (chill::q4q6ChillPlus), which
 // takes twice as long as one degree.
 inline bool orderChillCutoff(const Atoms &atoms, double cutoff) {
-  return fewPairs(atoms, cutoff, orderBonds() / 4 * 3);
+  return fewPairs(atoms, cutoff, bondShare() / 8 * 3 * shares(2 * counted()));
 }
 
 // CHILL and CHILL+ within a cutoff: the list, and four bonds for each atom.
 inline bool chillCutoff(const Atoms &atoms) {
-  constexpr int most = 256;
+  const int most = 32 * shares(8);
   return atoms.upTo(most) < most;
 }
 

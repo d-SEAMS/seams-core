@@ -579,7 +579,7 @@ guestOccupancy(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
   for (const auto &c : centers) {
     xyz.insert(xyz.end(), c.begin(), c.end());
   }
-  std::vector<double> row(centers.size());
+  gen::SquareRow row;
   for (int g : guestIndices) {
     if (g < 0 || g >= yCloud.nop) {
       continue;
@@ -588,18 +588,15 @@ guestOccupancy(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     int best = -1;
     double bestSq = r2max;
     const double at[3] = {p.x, p.y, p.z};
-    if (!images.squared(at, xyz.data(), row.size(), row.data(), r2max)) {
-      for (std::size_t c = 0; c < row.size(); c++) {
-        row[c] = seams::vec3::squared(
-            minImage(yCloud, p.x, p.y, p.z, centers[c][0], centers[c][1], centers[c][2]));
-      }
-    }
-    for (std::size_t c = 0; c < row.size(); c++) {
-      if (row[c] <= bestSq) {
-        bestSq = row[c];
+    row.measure(images, at, xyz.data(), centers.size(), r2max);
+    row.mark(r2max);
+    const double *squares = row.squares().data();
+    row.eachMarked([&](std::size_t c) {
+      if (squares[c] <= bestSq) {
+        bestSq = squares[c];
         best = static_cast<int>(c);
       }
-    }
+    });
     out.cageOfGuest.push_back(best);
     out.centreDistance.push_back(best < 0 ? -1.0 : rgsafemath::sqrt_inline(bestSq));
     if (best < 0) {
@@ -1062,7 +1059,7 @@ iceClusterIonCensus(const molSys::PointCloud<molSys::Point<double>, double> &yCl
   }
   const gen::ImageRow images(yCloud);
   const std::vector<double> xyz = gen::ImageRow::pack(yCloud, iceAtoms);
-  std::vector<double> row(iceAtoms.size());
+  gen::SquareRow row;
   for (std::size_t k = 0; k < ionIndices.size(); k++) {
     const int g = ionIndices[k];
     if (g < 0 || g >= n) {
@@ -1070,19 +1067,17 @@ iceClusterIonCensus(const molSys::PointCloud<molSys::Point<double>, double> &yCl
     }
     const auto &ion = yCloud.pts[static_cast<std::size_t>(g)];
     const double at[3] = {ion.x, ion.y, ion.z};
-    if (!images.squared(at, xyz.data(), row.size(), row.data(), r2max)) {
-      for (std::size_t a = 0; a < row.size(); a++) {
-        row[a] = seams::vec3::squared(gen::relDist(yCloud, g, iceAtoms[a]));
-      }
-    }
+    row.measure(images, at, xyz.data(), iceAtoms.size(), r2max);
+    row.mark(r2max);
     int best = -1;
     double bestSq = r2max;
-    for (std::size_t a = 0; a < row.size(); a++) {
-      if (row[a] <= bestSq) {
-        bestSq = row[a];
+    const double *squares = row.squares().data();
+    row.eachMarked([&](std::size_t a) {
+      if (squares[a] <= bestSq) {
+        bestSq = squares[a];
         best = iceAtoms[a];
       }
-    }
+    });
     if (best >= 0) {
       const int cid = out.clusterOf[static_cast<std::size_t>(best)];
       out.clusterOfIon[k] = cid;

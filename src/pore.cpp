@@ -8,6 +8,7 @@
 #include <citations_registry.hpp>
 #include <generic.hpp>
 #include <image_row.hpp>
+#include <near_rows.hpp>
 #include <vec3.hpp>
 
 #include <rgsafemath.hpp>
@@ -1130,8 +1131,6 @@ HostGuest hostGuest(const Cloud &cloud, int guest_type, int framework_type, doub
   out.distance.assign(nguest, -1.0);
   out.contacts.assign(nguest * ntype, 0);
   const double cut2 = cutoff * cutoff;
-  const gen::ImageRow images(cloud);
-  const std::vector<double> xyz = gen::ImageRow::pack(cloud, frames);
   std::vector<std::size_t> columns;
   columns.reserve(frames.size());
   for (int index : frames) {
@@ -1139,34 +1138,33 @@ HostGuest hostGuest(const Cloud &cloud, int guest_type, int framework_type, doub
     columns.push_back(static_cast<std::size_t>(std::lower_bound(types.begin(), types.end(), type) -
                                                types.begin()));
   }
-  std::vector<double> row(frames.size());
-  for (std::size_t g = 0; g < nguest; ++g) {
-    const auto &guest = cloud.pts[static_cast<std::size_t>(guests[g])];
-    const double at[3] = {guest.x, guest.y, guest.z};
-    if (!images.squared(at, xyz.data(), row.size(), row.data(), cut2)) {
-      for (std::size_t k = 0; k < row.size(); ++k) {
-        row[k] = seams::vec3::squared(gen::triclinicMinImage(cloud, at[0], at[1], at[2], xyz[3 * k],
-                                                             xyz[3 * k + 1], xyz[3 * k + 2]));
-      }
-    }
-    if (row.empty()) {
-      continue;
-    }
-    for (std::size_t k = 0; k < row.size(); ++k) {
-      if (row[k] <= cut2) {
-        out.contacts[g * ntype + columns[k]] += 1;
-      }
-    }
-    auto nearest = std::min_element(row.begin(), row.end());
-    if (images.box().ok && !gen::smithInside(images.box(), *nearest)) {
-      images.tighten(at, xyz.data(), row.size(), row.data());
-      nearest = std::min_element(row.begin(), row.end());
-    }
-    const auto k = static_cast<std::size_t>(nearest - row.begin());
-    out.nearest[g] = frames[k];
-    out.nearest_type[g] = types[columns[k]];
-    out.distance[g] = rgsafemath::sqrt_inline(*nearest);
+  if (frames.empty()) {
+    return out;
   }
+  // The contacts and the nearest site.
+  const double reach = std::max(cutoff * (1.0 + 0x1p-20),
+                                nneigh::NearRows::reachFor(cloud, frames.size(), 1));
+  const nneigh::NearRows rows(cloud, guests, frames, reach, 25.0);
+  rows.each([&](std::size_t g, const nneigh::NearRows::Row &row) {
+    const auto nearest = std::min_element(row.squares.begin(), row.squares.end());
+    if (!row.last &&
+        (nearest == row.squares.end() || !(std::max(*nearest, cut2) < row.sure))) {
+      return false;
+    }
+    const auto column = [&](std::size_t k) {
+      return columns[static_cast<std::size_t>(row.numbers[k])];
+    };
+    for (std::size_t k = 0; k < row.size(); ++k) {
+      if (row.squares[k] <= cut2) {
+        out.contacts[g * ntype + column(k)] += 1;
+      }
+    }
+    const auto k = static_cast<std::size_t>(nearest - row.squares.begin());
+    out.nearest[g] = row.atoms[k];
+    out.nearest_type[g] = types[column(k)];
+    out.distance[g] = rgsafemath::sqrt_inline(*nearest);
+    return true;
+  });
   return out;
 }
 

@@ -15,6 +15,7 @@
 #include <cutoff_frame.hpp>
 #include <generic.hpp>
 #include <image_row.hpp>
+#include <index_cast.hpp>
 #include <index_range.hpp>
 
 #include <algorithm>
@@ -36,6 +37,7 @@
 #include <periodic_rows.hpp>
 #include <region_errors.hpp>
 #include <rgsafemath.hpp>
+#include <team_run.hpp>
 #include <team_sizes.hpp>
 #include <thread_team.hpp>
 
@@ -47,6 +49,7 @@
 #include <minimage.h>
 #endif
 #include <linkcell.hpp>
+#include <near_rows.hpp>
 #include <vec3.hpp>
 
 namespace {
@@ -186,9 +189,8 @@ double binnedVolume(const Lattice &h, const std::vector<double> &xyz,
 
 constexpr std::array<bool, 3> kPeriodic{true, true, true};
 
-//! Width of the cutoff search and of the row fill for this call: one
-//! thread inside a parallel region or under preferSerialCutoff, otherwise
-//! the OpenMP team.
+//! Width of the search and of the row fill for this call: one thread inside
+//! a parallel region or under preferSerialCutoff, otherwise the OpenMP team.
 int cutoffWidth() {
 #ifdef SEAMS_HAS_OPENMP
   if (gSerialCutoff || omp_in_parallel()) {
@@ -200,20 +202,29 @@ int cutoffWidth() {
 #endif
 }
 
-//! fill(i) for every row, split over @a width threads once the cloud is
-//! large enough to pay for the team. Each row is written by one thread.
-template <typename Fill> void forEachRow(int nop, int width, Fill &&fill) {
-  seams::RegionErrors errors;
+//! Whether a pass over the rows of so many atoms pays for a team of @a width.
+bool wideRows(int nop, int width) {
+#ifdef SEAMS_HAS_OFFLOAD
   // nvc++ -mp=gpu SIGSEGVs host parallel-fors in libnvomp
-#if defined(SEAMS_HAS_OPENMP) && !defined(SEAMS_HAS_OFFLOAD)
-#pragma omp parallel for schedule(static) num_threads(width) if (width > 1 && nop >= kParallelRowsMinAtoms)
-#else
+  (void)nop;
   (void)width;
+  return false;
+#else
+  return width > 1 && nop >= kParallelRowsMinAtoms;
 #endif
-  for (int i = 0; i < nop; i++) {
-    errors.run([&] { fill(i); });
+}
+
+//! fill(i) for every row, split over the caller's team where wideRows says so.
+//! Each row is written by one thread.
+template <typename Fill> void forEachRow(int nop, int width, Fill &&fill) {
+  if (wideRows(nop, width)) {
+    seams::team::forEach(static_cast<std::size_t>(nop), kParallelRowsMinAtoms / 2,
+                         [&](std::size_t i) { fill(static_cast<int>(i)); });
+    return;
   }
-  errors.rethrow();
+  for (int i = 0; i < nop; i++) {
+    fill(i);
+  }
 }
 
 //! One flag per atom, nonzero where keep(type) holds, for the linkcell
@@ -537,12 +548,17 @@ void nneigh::linkcellCutoffCsr(
   }
   const double none = 0.0;
   lc_set_threads(width);
-  seams::withTeamAsleep(width > 1 ? seams::teamWidth() : 1, [&] {
+  const auto search = [&] {
     linkcell::pairs_within_csr(xyz.empty() ? &none : xyz.data(),
                                static_cast<std::size_t>(nop), linkcellCell(box, periodic),
                                reach, out, half, periodic,
                                mask.empty() ? nullptr : mask.data(), hint);
-  });
+  };
+  if (width > 1) {
+    seams::team::search(search);
+  } else {
+    search();
+  }
   keepInside(test, lattice, xyz, half, nop, width, out);
 }
 
@@ -1544,7 +1560,7 @@ nneigh::neighListLinkcell(
     return {};
   }
   const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, {&typeI, 1}}, rcutoff));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   seams::prepareCompute();
   int pool = cutoffWidth();
   int wide = seams::poolWidth(pool);
@@ -1575,7 +1591,7 @@ nneigh::neighListO(double rcutoff,
   // next region pay a wake-up, and an unsized Rayon pool would spin beside
   // it. Record the OpenMP width for linkcell and leave the team running.
   const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, {&typeI, 1}}, rcutoff));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   seams::prepareCompute();
   if (!hasPeriodicBox(yCloud)) {
     return {};
@@ -1608,7 +1624,7 @@ nneigh::neighListPair(
   }
   const std::array<int, 2> both{typeI, typeJ};
   const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, both}, rcutoff));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   seams::prepareCompute();
   if (!hasPeriodicBox(yCloud)) {
     return {};
@@ -1649,7 +1665,7 @@ linkcell::PairCsr nneigh::selectedHalfPairs(
     const molSys::PointCloud<molSys::Point<double>, double> &cloud,
     double cutoff, const std::vector<int> &mask) {
   const seams::CallerOnly alone(seams::solo::cutoffList({cloud}, cutoff));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   seams::prepareCompute();
   linkcell::PairCsr out;
   if (hasPeriodicBox(cloud)) {
@@ -1663,7 +1679,7 @@ void nneigh::halfPairs(double rcutoff,
                        int typeJ, linkcell::PairCsr &out) {
   const std::array<int, 2> both{typeI, typeJ};
   const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, both}, rcutoff));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   seams::prepareCompute();
   out.offsets.clear();
   out.cols.clear();
@@ -1698,7 +1714,7 @@ nneigh::halfNeighList(double rcutoff,
                       const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
                       int typeI) {
   const seams::CallerOnly alone(seams::solo::cutoffList({yCloud, {&typeI, 1}}, rcutoff));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   seams::prepareCompute();
   if (!hasPeriodicBox(yCloud)) {
     return {};
@@ -1724,7 +1740,7 @@ nneigh::halfNeighList(double rcutoff,
 std::vector<std::vector<int>> nneigh::getNewNeighbourListByIndex(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, double cutoff) {
   const seams::CallerOnly alone(seams::solo::cutoffList({yCloud}, cutoff));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   seams::prepareCompute();
   if (!hasPeriodicBox(yCloud)) {
     return {};
@@ -1753,35 +1769,27 @@ std::vector<std::vector<int>> nneigh::neighbourListByIndex(
   std::vector<std::vector<int>> indexNlist(nList.size());
 
   // rows are independent and the map is only read, so each row is one task
-  seams::RegionErrors errors;
-  // nvc++ -mp=gpu SIGSEGVs this host parallel-for in libnvomp
-#if defined(SEAMS_HAS_OPENMP) && !defined(SEAMS_HAS_OFFLOAD)
-#pragma omp parallel for schedule(static) if (nList.size() >= 4096)
-#endif
-  for (std::int64_t ii = 0; ii < static_cast<std::int64_t>(nList.size()); ii++) {
-    errors.run([&] {
-      const std::size_t iatom = static_cast<std::size_t>(ii);
-      if (nList[iatom].empty()) {
-        return;
+  forEachRow(seams::checkedCast<int>(nList.size()), cutoffWidth(), [&](int i) {
+    const auto iatom = static_cast<std::size_t>(i);
+    if (nList[iatom].empty()) {
+      return;
+    }
+    const int iatomID = nList[iatom][0];
+    auto gotI = yCloud.idIndexMap.find(iatomID);
+    if (gotI == yCloud.idIndexMap.end()) {
+      return;
+    }
+    auto &out = indexNlist[iatom];
+    out.reserve(nList[iatom].size());
+    out.push_back(gotI->second);
+    for (size_t j = 1; j < nList[iatom].size(); j++) {
+      auto gotJ = yCloud.idIndexMap.find(nList[iatom][j]);
+      if (gotJ == yCloud.idIndexMap.end()) {
+        continue;
       }
-      const int iatomID = nList[iatom][0];
-      auto gotI = yCloud.idIndexMap.find(iatomID);
-      if (gotI == yCloud.idIndexMap.end()) {
-        return;
-      }
-      auto &out = indexNlist[iatom];
-      out.reserve(nList[iatom].size());
-      out.push_back(gotI->second);
-      for (size_t j = 1; j < nList[iatom].size(); j++) {
-        auto gotJ = yCloud.idIndexMap.find(nList[iatom][j]);
-        if (gotJ == yCloud.idIndexMap.end()) {
-          continue;
-        }
-        out.push_back(gotJ->second);
-      }
-    });
-  }
-  errors.rethrow();
+      out.push_back(gotJ->second);
+    }
+  });
 
   // Return the new neighbour list
   return indexNlist;
@@ -1894,7 +1902,7 @@ void nominateByLinkcell(
   }
   const linkcell::Cell cell = nneigh::lammpsBoxToLinkcell(yCloud);
   cellHint = fourNeighbourEdge(yCloud, k, maskPtr, cellHint);
-  seams::withTeamAsleep(seams::teamWidth(), [&] {
+  seams::team::search([&] {
     linkcell::knearest_into(xyz.data(), static_cast<std::size_t>(n), cell,
                             static_cast<std::size_t>(k), nom.data(), nom.size(),
                             maskPtr, cellHint);
@@ -1941,7 +1949,7 @@ void dropRows(const std::vector<char> &without, std::vector<std::vector<int>> &r
   }
 }
 
-[[maybe_unused]] bool listsPacked(const std::vector<int> &nom, int n, int k, int i, int j) {
+bool listsPacked(const std::vector<int> &nom, int n, int k, int i, int j) {
   if (i < 0 || i >= n) {
     return false;
   }
@@ -1955,7 +1963,7 @@ void dropRows(const std::vector<char> &without, std::vector<std::vector<int>> &r
   return false;
 }
 
-[[maybe_unused]] void addUndirectedIDs(
+void addUndirectedIDs(
     std::vector<std::vector<int>> &out,
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int i,
     int j) {
@@ -1970,16 +1978,15 @@ void fillGraphFromNom(
     const std::vector<int> &nom, int k, bool mutual,
     std::vector<std::vector<int>> &out) {
   const int n = yCloud.nop;
-#if defined(SEAMS_HAS_OPENMP) && !defined(SEAMS_HAS_OFFLOAD)
-  if (n >= 4096 && k > 0 && omp_get_max_threads() > 1 && !omp_in_parallel()) {
+  const int threads = cutoffWidth();
+  if (k > 0 && wideRows(n, threads)) {
     // The serial fill appends edge (i, j) of nomination slot i * k + t to
     // rows i and j in slot order. A row therefore holds its own accepted
     // slots and the accepted slots naming it, merged by slot. Each thread
     // builds whole rows from those two sorted lists.
     const std::size_t slots = static_cast<std::size_t>(n) * static_cast<std::size_t>(k);
     std::vector<char> accepted(slots, 0);
-#pragma omp parallel for schedule(static)
-    for (int i = 0; i < n; i++) {
+    forEachRow(n, threads, [&](int i) {
       for (int t = 0; t < k; t++) {
         const std::size_t s = static_cast<std::size_t>(i) * static_cast<std::size_t>(k) +
                               static_cast<std::size_t>(t);
@@ -1990,7 +1997,7 @@ void fillGraphFromNom(
         const bool listed = listsPacked(nom, n, k, j, i);
         accepted[s] = mutual ? (i < j && listed) : (i < j || !listed);
       }
-    }
+    });
     std::vector<int> inOff(static_cast<std::size_t>(n) + 1, 0);
     for (std::size_t s = 0; s < slots; s++) {
       if (accepted[s] != 0) {
@@ -2011,44 +2018,38 @@ void fillGraphFromNom(
       }
     }
     out.assign(static_cast<std::size_t>(n), {});
-    seams::RegionErrors errors;
-#pragma omp parallel for schedule(static)
-    for (int r = 0; r < n; r++) {
-      errors.run([&] {
-        const std::size_t own = static_cast<std::size_t>(r) * static_cast<std::size_t>(k);
-        int nOwn = 0;
-        for (int t = 0; t < k; t++) {
-          nOwn += accepted[own + static_cast<std::size_t>(t)] != 0 ? 1 : 0;
+    forEachRow(n, threads, [&](int r) {
+      const std::size_t own = static_cast<std::size_t>(r) * static_cast<std::size_t>(k);
+      int nOwn = 0;
+      for (int t = 0; t < k; t++) {
+        nOwn += accepted[own + static_cast<std::size_t>(t)] != 0 ? 1 : 0;
+      }
+      const int b = inOff[static_cast<std::size_t>(r)];
+      const int e = inOff[static_cast<std::size_t>(r) + 1];
+      auto &row = out[static_cast<std::size_t>(r)];
+      row.reserve(static_cast<std::size_t>(1 + nOwn + (e - b)));
+      row.push_back(yCloud.pts[static_cast<std::size_t>(r)].atomID);
+      int t = 0;
+      int c = b;
+      while (t < k || c < e) {
+        const std::size_t mine = own + static_cast<std::size_t>(t);
+        if (t < k && accepted[mine] == 0) {
+          ++t;
+          continue;
         }
-        const int b = inOff[static_cast<std::size_t>(r)];
-        const int e = inOff[static_cast<std::size_t>(r) + 1];
-        auto &row = out[static_cast<std::size_t>(r)];
-        row.reserve(static_cast<std::size_t>(1 + nOwn + (e - b)));
-        row.push_back(yCloud.pts[static_cast<std::size_t>(r)].atomID);
-        int t = 0;
-        int c = b;
-        while (t < k || c < e) {
-          const std::size_t mine = own + static_cast<std::size_t>(t);
-          if (t < k && accepted[mine] == 0) {
-            ++t;
-            continue;
-          }
-          if (t < k &&
-              (c >= e || mine < static_cast<std::size_t>(inSlot[static_cast<std::size_t>(c)]))) {
-            row.push_back(yCloud.pts[static_cast<std::size_t>(nom[mine])].atomID);
-            ++t;
-          } else {
-            const int from = inSlot[static_cast<std::size_t>(c)] / k;
-            row.push_back(yCloud.pts[static_cast<std::size_t>(from)].atomID);
-            ++c;
-          }
+        if (t < k &&
+            (c >= e || mine < static_cast<std::size_t>(inSlot[static_cast<std::size_t>(c)]))) {
+          row.push_back(yCloud.pts[static_cast<std::size_t>(nom[mine])].atomID);
+          ++t;
+        } else {
+          const int from = inSlot[static_cast<std::size_t>(c)] / k;
+          row.push_back(yCloud.pts[static_cast<std::size_t>(from)].atomID);
+          ++c;
         }
-      });
-    }
-    errors.rethrow();
+      }
+    });
     return;
   }
-#endif
   // Whether j lists i back is a coin toss, so the accepted edges are packed
   // without a branch, and both passes over them read one list.
   const auto rows = static_cast<std::size_t>(n);
@@ -2099,53 +2100,41 @@ void fillBothGraphsFromNom(
   // listsPacked once per candidate. Each thread keeps the candidates of its
   // contiguous atom block, and the blocks are replayed in atom order, so
   // the neighbour rows match the serial fills.
-#if defined(SEAMS_HAS_OPENMP) && !defined(SEAMS_HAS_OFFLOAD)
-  const bool scale = n >= 4096 && k > 0 && omp_get_max_threads() > 1 && !omp_in_parallel();
-#else
-  const bool scale = false;
-#endif
-  if (!scale) {
+  if (k <= 0 || !wideRows(n, cutoffWidth())) {
     fillGraphFromNom(yCloud, nom, k, true, mutual);
     fillGraphFromNom(yCloud, nom, k, false, uni);
     return;
   }
-#if defined(SEAMS_HAS_OPENMP) && !defined(SEAMS_HAS_OFFLOAD)
   struct Edge {
     int i;
     int j;
   };
-  const int team = omp_get_max_threads();
-  std::vector<std::vector<Edge>> mutualParts(static_cast<std::size_t>(team));
-  std::vector<std::vector<Edge>> uniParts(static_cast<std::size_t>(team));
-  seams::RegionErrors errors;
-#pragma omp parallel
-  {
+  const seams::team::Chunks blocks(static_cast<std::size_t>(n), kParallelRowsMinAtoms / 2);
+  std::vector<std::vector<Edge>> mutualParts(blocks.count());
+  std::vector<std::vector<Edge>> uniParts(blocks.count());
+  seams::team::run({blocks.count()}, [&](std::size_t, std::size_t block, int) {
     std::vector<Edge> mutualLocal;
     std::vector<Edge> uniLocal;
-#pragma omp for schedule(static)
-    for (int i = 0; i < n; i++) {
-      errors.run([&] {
-        for (int t = 0; t < k; t++) {
-          const int j =
-              nom[static_cast<std::size_t>(i) * static_cast<std::size_t>(k) +
-                  static_cast<std::size_t>(t)];
-          if (j < 0 || j >= n || j == i) {
-            continue;
-          }
-          const bool listed = listsPacked(nom, n, k, j, i);
-          if (i < j && listed) {
-            mutualLocal.push_back(Edge{i, j});
-          }
-          if (i < j || !listed) {
-            uniLocal.push_back(Edge{i, j});
-          }
+    const int end = static_cast<int>(blocks.end(block));
+    for (int i = static_cast<int>(blocks.begin(block)); i < end; i++) {
+      for (int t = 0; t < k; t++) {
+        const int j = nom[static_cast<std::size_t>(i) * static_cast<std::size_t>(k) +
+                          static_cast<std::size_t>(t)];
+        if (j < 0 || j >= n || j == i) {
+          continue;
         }
-      });
+        const bool listed = listsPacked(nom, n, k, j, i);
+        if (i < j && listed) {
+          mutualLocal.push_back(Edge{i, j});
+        }
+        if (i < j || !listed) {
+          uniLocal.push_back(Edge{i, j});
+        }
+      }
     }
-    mutualParts[static_cast<std::size_t>(omp_get_thread_num())] = std::move(mutualLocal);
-    uniParts[static_cast<std::size_t>(omp_get_thread_num())] = std::move(uniLocal);
-  }
-  errors.rethrow();
+    mutualParts[block] = std::move(mutualLocal);
+    uniParts[block] = std::move(uniLocal);
+  });
   auto replay = [&](const std::vector<std::vector<Edge>> &parts,
                     std::vector<std::vector<int>> &out) {
     out.assign(static_cast<std::size_t>(n), {});
@@ -2162,7 +2151,6 @@ void fillBothGraphsFromNom(
   };
   replay(mutualParts, mutual);
   replay(uniParts, uni);
-#endif
 }
 
 } // namespace
@@ -2213,7 +2201,7 @@ nneigh::kNearestNeighbourList(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int k,
     double candidateCutoff, int typeI, bool mutual) {
   const seams::CallerOnly alone(seams::solo::nearest({yCloud, {&typeI, 1}}, k));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   seams::prepareCompute();
   [[maybe_unused]] const seams::TeamWidth team(yCloud.nop);
   lc_set_threads(seams::poolFor(yCloud.nop));
@@ -2298,7 +2286,7 @@ void nneigh::kNearestPacked(
   // here makes the next parallel region pay a wake-up, which is the
   // several-millisecond swing on a few thousand atoms.
   const seams::CallerOnly alone(seams::solo::nearest({yCloud, {&typeI, 1}}, k));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   seams::prepareCompute();
   lc_set_threads(seams::poolFor(yCloud.nop));
   const int n = yCloud.nop;
@@ -2329,7 +2317,7 @@ nneigh::kNearestNeighbourPair(
     return {{}, {}};
   }
   const seams::CallerOnly alone(seams::solo::nearest({yCloud, {&typeI, 1}}, k));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   seams::prepareCompute();
   lc_set_threads(seams::poolFor(yCloud.nop));
   const double hint = candidateCutoff > 0.0 ? 0.75 * candidateCutoff : 3.0;
@@ -2348,7 +2336,7 @@ nneigh::kNearestNeighbourList(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int k,
     double candidateCutoff, const std::vector<int> &types, bool mutual) {
   const seams::CallerOnly alone(seams::solo::nearest({yCloud, types}, k));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   seams::prepareCompute();
   [[maybe_unused]] const seams::TeamWidth team(yCloud.nop);
   lc_set_threads(seams::poolFor(yCloud.nop));
@@ -2372,7 +2360,7 @@ nneigh::kNearestNeighbourPair(
     return {{}, {}};
   }
   const seams::CallerOnly alone(seams::solo::nearest({yCloud, types}, k));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   seams::prepareCompute();
   lc_set_threads(seams::poolFor(yCloud.nop));
   const double hint = candidateCutoff > 0.0 ? 0.75 * candidateCutoff : 3.0;
@@ -2388,9 +2376,9 @@ nneigh::kNearestNeighbourPair(
 
 /**
  * @details Nearest unlike neighbour of every typeI index among typeJ
- *  indices. Each typeI walks every typeJ with the fractional wrap, and
- *  calls the Euclidean image only when that nearest wrap reaches half
- *  the shortest edge. Ties keep the lowest typeJ index. Particles with
+ *  indices, by the nearest image. A particle looks at the typeJ particles
+ *  within a reach first, and at every one of them where none is there. Ties
+ *  keep the lowest typeJ index. Particles with
  *  no unlike partner are omitted. Results are cloud indices and the
  *  MIC distance, not a coordination number.
  */
@@ -2402,82 +2390,31 @@ std::vector<std::tuple<int, int, double>> nneigh::nearestUnlike(
     return out;
   }
 
-  std::vector<int> jIdx;
-  jIdx.reserve(static_cast<std::size_t>(yCloud.nop));
-  for (int j = 0; j < yCloud.nop; j++) {
-    if (yCloud.pts[static_cast<std::size_t>(j)].type == typeJ) {
-      jIdx.push_back(j);
+  std::vector<int> iIdx, jIdx;
+  iIdx.reserve(static_cast<std::size_t>(yCloud.nop));
+  for (int i = 0; i < yCloud.nop; i++) {
+    const int type = yCloud.pts[static_cast<std::size_t>(i)].type;
+    if (type == typeI) {
+      iIdx.push_back(i);
+    }
+    if (type == typeJ) {
+      jIdx.push_back(i);
     }
   }
   if (jIdx.empty()) {
     return out;
   }
-
-  const gen::ImageRow images(yCloud);
-  const gen::FracBox &frame = images.box();
-  const std::vector<double> xyz = gen::ImageRow::pack(yCloud, jIdx);
-  std::vector<int> iIdx;
-  iIdx.reserve(static_cast<std::size_t>(yCloud.nop));
-  for (int i = 0; i < yCloud.nop; i++) {
-    if (yCloud.pts[static_cast<std::size_t>(i)].type == typeI) {
-      iIdx.push_back(i);
+  std::vector<int> numbers;
+  std::vector<double> squares;
+  NearRows(yCloud, iIdx, jIdx, NearRows::reachFor(yCloud, jIdx.size(), 1), 15.0)
+      .nearest(numbers, squares);
+  out.reserve(iIdx.size());
+  for (std::size_t k = 0; k < iIdx.size(); k++) {
+    if (numbers[k] >= 0) {
+      out.emplace_back(iIdx[k], jIdx[static_cast<std::size_t>(numbers[k])],
+                       rgsafemath::sqrt_inline(squares[k]));
     }
   }
-  out.resize(iIdx.size());
-  const int nI = static_cast<int>(iIdx.size());
-  const std::size_t nJ = jIdx.size();
-  seams::RegionErrors errors;
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp parallel if (nI >= 256)
-#endif
-  {
-    std::vector<double> row;
-    errors.run([&] { row.resize(nJ); });
-#ifdef SEAMS_HAS_OPENMP
-#pragma omp for schedule(static)
-#endif
-    for (int t = 0; t < nI; t++) {
-      errors.run([&] {
-        const int i = iIdx[static_cast<std::size_t>(t)];
-        const auto &pi = yCloud.pts[static_cast<std::size_t>(i)];
-        const double at[3] = {pi.x, pi.y, pi.z};
-        if (!images.squared(at, xyz.data(), nJ, row.data(), 0.0)) {
-          for (std::size_t k = 0; k < nJ; k++) {
-            row[k] = gen::periodicDistSq(frame, yCloud, i, jIdx[k]);
-          }
-        }
-        int bestJ = -1;
-        double bestD2 = 0.0;
-        const auto scan = [&] {
-          bestJ = -1;
-          bestD2 = std::numeric_limits<double>::infinity();
-          for (std::size_t k = 0; k < nJ; k++) {
-            if (jIdx[k] != i && row[k] < bestD2) {
-              bestD2 = row[k];
-              bestJ = jIdx[k];
-            }
-          }
-        };
-        scan();
-        // Past the Smith ball the fractional image is not the shortest.
-        if (bestJ >= 0 && frame.triclinic && !gen::smithInside(frame, bestD2)) {
-          images.tighten(at, xyz.data(), nJ, row.data());
-          scan();
-        }
-        if (bestJ >= 0) {
-          out[static_cast<std::size_t>(t)] = {i, bestJ, rgsafemath::sqrt_inline(bestD2)};
-        } else {
-          out[static_cast<std::size_t>(t)] = {-1, -1, 0.0};
-        }
-      });
-    }
-  }
-  errors.rethrow();
-  out.erase(std::remove_if(out.begin(), out.end(),
-                           [](const std::tuple<int, int, double> &row) {
-                             return std::get<0>(row) < 0;
-                           }),
-            out.end());
   return out;
 }
 
@@ -2534,47 +2471,43 @@ std::pair<double, double> nneigh::shellSeparation(
       sites.push_back(i);
     }
   }
-  const gen::ImageRow images(yCloud);
-  const std::vector<double> xyz = gen::ImageRow::pack(yCloud, sites);
-  std::vector<double> row(sites.size());
-  std::vector<double> dists;
-  for (std::size_t s = 0; s < sites.size(); s++) {
-    const double *at = &xyz[3 * s];
-    if (!images.squared(at, xyz.data(), row.size(), row.data(), 0.0)) {
-      for (std::size_t t = 0; t < row.size(); t++) {
-        row[t] = gen::periodicDistSq(images.box(), yCloud, sites[s], sites[t]);
-      }
+  if (sites.empty()) {
+    return {maxKth, minNext};
+  }
+  // A site with fewer than k others has no k-th neighbour, so no cutoff
+  // reproduces its k-nearest row. The certificate fails rather than
+  // skipping that site.
+  const int nOther = static_cast<int>(sites.size()) - 1;
+  if (nOther < k) {
+    return {std::numeric_limits<double>::infinity(), 0.0};
+  }
+  // With exactly k others the k-th distance still bounds the cutoff from
+  // below; there is no (k+1)-th distance to bound it from above.
+  const int want = nOther < k + 1 ? k : k + 1;
+  // The k-th and the next distance of each site.
+  std::vector<std::array<double, 2>> shells(sites.size());
+  const auto last = static_cast<std::size_t>(want - 1);
+  const NearRows rows(yCloud, sites, sites, NearRows::reachFor(yCloud, sites.size(), want), 60.0);
+  rows.eachWith<std::vector<double>>(
+      [&](std::size_t s, const NearRows::Row &row, std::vector<double> &squares) {
+        if (row.size() <= last) {
+          return false;
+        }
+        squares.assign(row.squares.begin(), row.squares.end());
+        std::partial_sort(squares.begin(), squares.begin() + want, squares.end());
+        if (!row.last && !(squares[last] < row.sure)) {
+          return false;
+        }
+        shells[s] = {rgsafemath::sqrt_inline(squares[static_cast<std::size_t>(k - 1)]),
+                     rgsafemath::sqrt_inline(squares[last])};
+        return true;
+      });
+  for (const auto &[kth, next] : shells) {
+    maxKth = std::max(maxKth, kth);
+    if (want > k) {
+      minNext = haveNext ? std::min(minNext, next) : next;
+      haveNext = true;
     }
-    const auto others = [&] {
-      dists.assign(row.begin(), row.end());
-      dists.erase(dists.begin() + static_cast<std::ptrdiff_t>(s));
-    };
-    others();
-    // A site with fewer than k others has no k-th neighbour, so no cutoff
-    // reproduces its k-nearest row. The certificate fails rather than
-    // skipping that site.
-    const int nOther = static_cast<int>(dists.size());
-    if (nOther < k) {
-      return {std::numeric_limits<double>::infinity(), 0.0};
-    }
-    // With exactly k others the k-th distance still bounds the cutoff from
-    // below; there is no (k+1)-th distance to bound it from above.
-    const int want = nOther < k + 1 ? k : k + 1;
-    std::partial_sort(dists.begin(), dists.begin() + want, dists.end());
-    if (images.box().ok && images.box().triclinic &&
-        !gen::smithInside(images.box(), dists[static_cast<std::size_t>(want - 1)])) {
-      images.tighten(at, xyz.data(), row.size(), row.data());
-      others();
-      std::partial_sort(dists.begin(), dists.begin() + want, dists.end());
-    }
-    if (want == k) {
-      maxKth = std::max(maxKth, rgsafemath::sqrt_inline(dists[static_cast<std::size_t>(k - 1)]));
-      continue;
-    }
-    maxKth = std::max(maxKth, rgsafemath::sqrt_inline(dists[static_cast<std::size_t>(k - 1)]));
-    const double next = rgsafemath::sqrt_inline(dists[static_cast<std::size_t>(k)]);
-    minNext = haveNext ? std::min(minNext, next) : next;
-    haveNext = true;
   }
   return {maxKth, haveNext ? minNext : 0.0};
 }

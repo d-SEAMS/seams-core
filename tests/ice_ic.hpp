@@ -54,6 +54,23 @@ inline molSys::PointCloud<molSys::Point<double>, double> iceIc(int molecules) {
   return cloud;
 }
 
+// The first `atoms` molecules of a lattice of two cells or more along an edge, in
+// the box of the whole lattice.
+inline molSys::PointCloud<molSys::Point<double>, double> iceIcSites(int atoms) {
+  int side = 2;
+  while (8 * side * side * side < atoms) {
+    ++side;
+  }
+  const int sites = 8 * side * side * side;
+  auto cloud = iceIc(sites);
+  cloud.nop = atoms;
+  cloud.pts.resize(static_cast<std::size_t>(atoms));
+  for (int id = atoms + 1; id <= sites; ++id) {
+    cloud.idIndexMap.erase(id);
+  }
+  return cloud;
+}
+
 // Move every sixteenth oxygen by 1.2 A so its bond row changes, and
 // wrap the coordinate back into the box. The stride leaves enough
 // changed vertices that the carried update has a team of work.

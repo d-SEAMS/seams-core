@@ -509,7 +509,7 @@ steinhardtQl(const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
 //! Wall seconds of the last steinhardtQlCutoff call on this thread: the
 //! cutoff list, then q_l and any average from it. @c set is false when
 //! that call took a path that does not time the two apart (orders 8 and
-//! 12, or a cell the solid-harmonic kernel declines).
+//! 12, or a frame for which no cutoff list can hold the pairs).
 struct QlCutoffStages {
   double list = 0.0;
   double ql = 0.0;
@@ -532,10 +532,9 @@ bool localCutoffQ4Q6(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud,
     double cutoff, int typeI, bool average, SteinhardtQl &q4, SteinhardtQl &q6);
 
-//! Mutual k-nearest Steinhardt parameters. The coordinate buffer built
-//! for the nomination is the one the harmonics read, and the neighbour
-//! rows stay in one packed array. l is 3, 4 or 6; other degrees return
-//! the result of building the mutual graph and calling steinhardtQl.
+//! Mutual k-nearest Steinhardt parameters. Two atoms are neighbours when
+//! each is among the k nearest of the other. l is 3, 4 or 6; other degrees
+//! return the result of building the mutual graph and calling steinhardtQl.
 [[nodiscard]] SteinhardtQl steinhardtQlMutual(
     const molSys::PointCloud<molSys::Point<double>, double> &yCloud, int k,
     double candidateCutoff, int typeI, int orderL);

@@ -6,6 +6,7 @@
 #include <local_symmetry.hpp>
 #include <mol_sys.hpp>
 #include <neighbours.hpp>
+#include <order_blocks.hpp>
 #include <shell_hot.hpp>
 #include <ylm_batch.hpp>
 
@@ -16,7 +17,10 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <iterator>
+#include <optional>
 #include <random>
+#include <utility>
 #include <vector>
 
 #if defined(SEAMS_HAS_OPENMP)
@@ -188,7 +192,7 @@ TEST_CASE("the AVX-512 kernels need F, DQ and FMA together", "[ylm][avx512]") {
 #endif
 }
 
-TEST_CASE("ylmBatch and ylmLocalQl give the same bits on every width", "[ylm][avx512]") {
+TEST_CASE("ylmBatch gives the same bits on every width", "[ylm][avx512]") {
   std::mt19937 rng(41017);
   std::uniform_real_distribution<double> u(-3.0, 3.0);
   constexpr int n = 37;
@@ -210,18 +214,92 @@ TEST_CASE("ylmBatch and ylmLocalQl give the same bits on every width", "[ylm][av
     REQUIRE(re == reScalar);
     REQUIRE(im == imScalar);
   }
-  const int nUsed[8] = {0, 1, 4, 7, 12, 25, 36, 37};
-  for (int orderL : {4, 6}) {
-    const double prefactor = 4.0 * M_PI / (2.0 * orderL + 1.0);
-    std::vector<double> ql(8), qlScalar(8);
-    REQUIRE(seams::ylm::ylmLocalQl(orderL, dx.data(), dy.data(), dz.data(), n, nUsed,
-                                   prefactor, ql.data()));
-    {
-      ScalarOnly scalar;
-      REQUIRE(seams::ylm::ylmLocalQl(orderL, dx.data(), dy.data(), dz.data(), n, nUsed,
-                                     prefactor, qlScalar.data()));
+}
+
+TEST_CASE("the orders of a block have the bits of one atom at a time", "[ylm][avx512]") {
+  // Rows with and without bonds, shorter and longer than every set of lanes.
+  // Every seventh bond has no length. The block starts inside a longer list.
+  const int sizes[] = {0, 1, 4, 7, 12, 25, 36, 37, 3, 5, 8, 9, 0, 16, 2, 4, 4, 0, 1};
+  const int atoms = static_cast<int>(std::size(sizes));
+  std::vector<int> offsets = {11};
+  for (const int size : sizes) {
+    offsets.push_back(offsets.back() + size);
+  }
+  const auto bonds = static_cast<std::size_t>(offsets.back() - offsets.front());
+  std::mt19937 rng(41018);
+  std::uniform_real_distribution<double> place(-3.0, 3.0);
+  std::uniform_int_distribution<int> any(0, atoms - 1);
+  std::vector<double> x(bonds + 8), y(bonds + 8), z(bonds + 8);
+  std::vector<int> ends, cols;
+  for (const int at : offsets) {
+    ends.push_back(at - offsets.front());
+  }
+  for (std::size_t k = 0; k < bonds; ++k) {
+    cols.push_back(any(rng));
+    if (k % 7 != 5) {
+      x[k] = place(rng);
+      y[k] = place(rng);
+      z[k] = place(rng);
     }
-    REQUIRE(ql == qlScalar);
+  }
+  const seams::harmonics::Arithmetic math;
+  for (const int l : {3, 4, 6}) {
+    const int whole = 2 * (2 * l + 1);
+    const double prefactor = 4.0 * M_PI / (2.0 * l + 1.0);
+    const auto orderOf = [&](const double *row) {
+      return rgsafemath::sqrt_inline(prefactor * math.complexPower(row, whole));
+    };
+    std::vector<double> rows(static_cast<std::size_t>(atoms * whole)), order, mean;
+    for (int i = 0; i < atoms; ++i) {
+      const auto at = static_cast<std::size_t>(i);
+      double *const row = rows.data() + i * whole;
+      seams::harmonics::BondRow sum(l, row, whole, sizes[i], math.sum);
+      for (auto k = static_cast<std::size_t>(ends[at]); k < static_cast<std::size_t>(ends[at + 1]);
+           ++k) {
+        if (k % 7 != 5) {
+          sum.add(x[k], y[k], z[k]);
+        }
+      }
+      sum.finish();
+      order.push_back(orderOf(row));
+    }
+    for (int i = 0; i < atoms; ++i) {
+      const auto at = static_cast<std::size_t>(i);
+      double row[26];
+      math.neighbourMean(row, whole, rows.data(), whole, i, cols.data(), ends[at], ends[at + 1]);
+      mean.push_back(orderOf(row));
+    }
+    for (const bool half : {false, true}) {
+      for (const bool wide : {true, false}) {
+        INFO("l " << l << " half " << half << " wide " << wide);
+        std::optional<ScalarOnly> narrow;
+        if (!wide) {
+          narrow.emplace();
+        }
+        constexpr int stride = 32;
+        const int width = half ? 2 * (l + 1) : whole;
+        std::vector<double> found(static_cast<std::size_t>(atoms * stride), -7.0);
+        std::vector<double> ql(order.size()), alone(order.size()), bar(order.size());
+        seams::ylm::ylmOrders(l, half, x.data(), y.data(), z.data(), offsets.data(), atoms,
+                              prefactor, found.data(), stride, ql.data());
+        CHECK(ql == order);
+        for (int i = 0; i < atoms; ++i) {
+          for (int c = 0; c < stride; ++c) {
+            REQUIRE(found[static_cast<std::size_t>(i * stride + c)] ==
+                    (c < width ? rows[static_cast<std::size_t>(i * whole + c)] : -7.0));
+          }
+        }
+        seams::ylm::ylmOrders(l, half, x.data(), y.data(), z.data(), offsets.data(), atoms,
+                              prefactor, nullptr, stride, alone.data());
+        CHECK(alone == order);
+        // The averages of the first atoms and of the others from two calls.
+        for (const auto &[begin, end] : {std::pair{0, 5}, std::pair{5, atoms}}) {
+          seams::ylm::ylmAverages(l, half, found.data(), stride, ends.data(), cols.data(), begin,
+                                  end, prefactor, bar.data() + begin);
+        }
+        CHECK(bar == mean);
+      }
+    }
   }
 }
 

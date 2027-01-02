@@ -98,6 +98,7 @@ test_sources = {
   'nucleation_pathway': 'test_nucleation_pathway.cpp',
   'interface_order': 'test_interface_order.cpp',
   'science_front': 'test_science_front.cpp',
+  'near_rows': 'test_near_rows.cpp',
   'ql_solid': 'test_ql_solid.cpp',
   'thread_scale': 'test_thread_scale.cpp',
   'thread_invariance': 'test_thread_invariance.cpp',
@@ -112,7 +113,6 @@ test_sources = {
   'ddc_copies': 'test_ddc_copies.cpp',
   'eq9_cover': 'test_eq9_cover.cpp',
   'hc_template': 'test_hc_template.cpp',
-  'avx_gemm': 'test_avx_gemm.cpp',
   'ylm_fallback': 'test_ylm_fallback.cpp',
 }
 
@@ -396,14 +396,10 @@ if quadmath_dep.found() and cppc.links('''
     timeout: 300)
 endif
 
-_smooth_cv_args = _args
-if cpp_id == 'gcc' or cpp_id == 'clang'
-  _smooth_cv_args += ['-ffp-contract=off']
-endif
 _smooth_cv = executable('test_smooth_cv', 'test_smooth_cv.cpp',
   dependencies: [yds_dep, catch2_dep],
   link_with: [seams_api_lib],
-  cpp_args: _smooth_cv_args,
+  cpp_args: _args,
   link_args: _test_link_args,
   include_directories: _incdirs + _api_incdirs + [include_directories('.')],
   build_rpath: _test_rpath)

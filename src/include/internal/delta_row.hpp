@@ -189,23 +189,32 @@ public:
     return {first, d};
   }
 
-  // The same bonds with the atoms at their far ends, for lanes that read a row
-  // in whole packs. Each column has `past` zeros after its last bond. A column
-  // of the list that names no atom ends at no number.
-  BondColumns columns(int begin, int end, CsrRows rows, std::vector<double> &work) const {
+  // The same bonds for lanes, which read a row in whole packs: each column has
+  // `past` zeros after its last bond. There is no column of atoms.
+  BondColumns vectors(int begin, int end, CsrRows rows, std::vector<double> &work) const {
     const DeltaBlock bonds = (*this)(begin, end, rows, work);
     const int count = rows.offsets[end - begin] - bonds.first;
-    // After the wrap nothing reads the gaps along x.
-    double *const atom = bonds.d.x;
-    for (int k = 0; k < count; ++k) {
-      const int j = rows.cols[bonds.first + k];
-      atom[k] = j >= 0 && j < cloud_.nop ? static_cast<double>(j)
-                                         : std::numeric_limits<double>::quiet_NaN();
-    }
-    for (double *column : {bonds.d.r, atom, bonds.d.dx, bonds.d.dy, bonds.d.dz}) {
+    for (double *column : {bonds.d.r, bonds.d.dx, bonds.d.dy, bonds.d.dz}) {
       std::fill_n(column + count, past, 0.0);
     }
-    return {bonds.d.r, atom, bonds.d.dx, bonds.d.dy, bonds.d.dz};
+    return {bonds.d.r, nullptr, bonds.d.dx, bonds.d.dy, bonds.d.dz};
+  }
+
+  // With the atoms at the far ends. A column of the list that names no atom
+  // ends at no number.
+  BondColumns columns(int begin, int end, CsrRows rows, std::vector<double> &work) const {
+    BondColumns bonds = vectors(begin, end, rows, work);
+    const int *const cols = rows.cols + rows.offsets[0];
+    const int count = rows.offsets[end - begin] - rows.offsets[0];
+    // The gaps along x are first in work, and nothing reads them after the wrap.
+    bonds.atom = work.data();
+    for (int k = 0; k < count; ++k) {
+      bonds.atom[k] = cols[k] >= 0 && cols[k] < cloud_.nop
+                          ? static_cast<double>(cols[k])
+                          : std::numeric_limits<double>::quiet_NaN();
+    }
+    std::fill_n(bonds.atom + count, past, 0.0);
+    return bonds;
   }
 
 private:

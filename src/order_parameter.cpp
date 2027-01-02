@@ -18,10 +18,12 @@
 #include <hydrogen_owner.hpp>
 #include <image_row.hpp>
 #include <linkcell.hpp>
+#include <near_rows.hpp>
 #include <neighbours.hpp>
 #include <ozaki.hpp>
 #include <rgsafemath.hpp>
 #include <rgsafemath_lanes.hpp>
+#include <team_run.hpp>
 #include <team_sizes.hpp>
 #include <thread_team.hpp>
 
@@ -66,19 +68,23 @@ std::vector<int> selectedAtoms(const std::vector<int> &selection, int n,
   return checked;
 }
 
+// Calls visit(distance, displacement) for each partner but the centre itself, at its
+// nearest image or with `wraps` at its fractional wrap.
 template <class Visit>
 void visitPartners(
     const molSys::PointCloud<molSys::Point<double>, double> &cloud,
     const gen::FracBox &box, int centre, const std::vector<int> &partners,
-    Visit visit) {
+    bool wraps, Visit visit) {
   const auto &origin = cloud.pts[static_cast<std::size_t>(centre)];
   for (const int partner : partners) {
     if (partner == centre) {
       continue;
     }
     const auto &point = cloud.pts[static_cast<std::size_t>(partner)];
-    const auto dr = gen::fracDelta(box, point.x, point.y, point.z, origin.x,
-                                   origin.y, origin.z);
+    const auto dr = wraps ? gen::fracDelta(box, point.x, point.y, point.z, origin.x,
+                                           origin.y, origin.z)
+                          : gen::exactDelta(box, point.x, point.y, point.z, origin.x,
+                                            origin.y, origin.z);
     const double r2 = vec3::squared(dr);
     double r;
     if (std::isnormal(r2)) {
@@ -96,77 +102,64 @@ void visitPartners(
   }
 }
 
-// The squared distances of one centre from every partner, which pick the few
-// partners that visitPartners has to measure.
-class PartnerRow {
-public:
-  PartnerRow(const molSys::PointCloud<molSys::Point<double>, double> &cloud,
-             const std::vector<int> &partners)
-      : cloud_(cloud), partners_(partners), images_(cloud),
-        xyz_(gen::ImageRow::pack(cloud, partners)), squared_(partners.size()) {}
-
-  // False when a separation has no normal square or the frame has no batch.
-  // The caller then visits every partner.
-  bool measure(int centre) {
-    const auto &p = cloud_.pts[static_cast<std::size_t>(centre)];
-    const double at[3] = {p.x, p.y, p.z};
-    if (!images_.wrapped(at, xyz_.data(), squared_.size(), squared_.data())) {
-      return false;
-    }
-    bool normal = true;
-    for (std::size_t k = 0; k < squared_.size(); ++k) {
-      const bool self = partners_[k] == centre;
-      normal = normal && (self || (squared_[k] >= std::numeric_limits<double>::min() &&
-                                   squared_[k] <= std::numeric_limits<double>::max()));
-      squared_[k] = self ? std::numeric_limits<double>::infinity() : squared_[k];
-    }
-    return normal;
-  }
-
-  // The fifth smallest square, so a tie at the fourth place stays in reach.
-  double fifth() const {
-    std::array<double, 5> least;
-    least.fill(std::numeric_limits<double>::infinity());
-    for (const double d2 : squared_) {
-      if (d2 < least[4]) {
-        std::size_t hole = 4;
-        for (; hole > 0 && d2 < least[hole - 1]; --hole) {
-          least[hole] = least[hole - 1];
-        }
-        least[hole] = d2;
+// The fifth smallest square of a row, so a tie at the fourth place stays in reach.
+double fifthSquare(std::span<const double> squares) {
+  std::array<double, 5> least;
+  least.fill(std::numeric_limits<double>::infinity());
+  for (const double d2 : squares) {
+    if (d2 < least[4]) {
+      std::size_t hole = 4;
+      for (; hole > 0 && d2 < least[hole - 1]; --hole) {
+        least[hole] = least[hole - 1];
       }
+      least[hole] = d2;
     }
-    return least[4];
   }
+  return least[4];
+}
 
-  // The partners within reach, and the least square past it.
-  double within(double reach, std::vector<int> &near) const {
-    near.clear();
-    double outside = std::numeric_limits<double>::infinity();
-    for (std::size_t k = 0; k < squared_.size(); ++k) {
-      if (squared_[k] <= reach) {
-        near.push_back(partners_[k]);
-      } else {
-        outside = std::min(outside, squared_[k]);
-      }
-    }
-    return outside;
+// The partners in a row with a square of at most reach, and the least square past it.
+double partnersWithin(const nneigh::NearRows::Row &row, double reach, std::vector<int> &near) {
+  near.resize(row.size());
+  double outside = std::numeric_limits<double>::infinity();
+  std::size_t found = 0;
+  for (std::size_t k = 0; k < row.size(); ++k) {
+    const double d2 = row.squares[k];
+    const bool inside = d2 <= reach;
+    near[found] = row.atoms[k];
+    found += inside ? 1 : 0;
+    outside = !inside && d2 < outside ? d2 : outside;
   }
+  near.resize(found);
+  return outside;
+}
 
-private:
-  const molSys::PointCloud<molSys::Point<double>, double> &cloud_;
-  const std::vector<int> &partners_;
-  gen::ImageRow images_;
-  std::vector<double> xyz_;
-  std::vector<double> squared_;
-};
-
-// The batch kernel and fracDelta round apart by a few ulps, so a reach passes
+// The batch kernel and exactDelta round apart by a few ulps, so a reach passes
 // the bound it stands for and the visitor decides on its own distance.
 constexpr double kReachGuard = 1.0 + 0x1p-40;
 
+// Calls settle(place, row, memory, wraps) for every centre as NearRows::eachWith does.
+// The search for the nearest image refuses a cell that is out of its range. Every centre
+// then gets one row without a partner, and `wraps` is true.
+template <class Memory, class Settle>
+void settleCentres(const nneigh::NearRows &rows, std::size_t centres, const Settle &settle) {
+  using Row = nneigh::NearRows::Row;
+  try {
+    rows.eachWith<Memory>([&](std::size_t place, const Row &row, Memory &memory) {
+      return settle(place, row, memory, false);
+    });
+  } catch (const gen::mic::RangeError &) {
+    Memory memory;
+    const Row none{{}, {}, {}, std::numeric_limits<double>::infinity(), true};
+    for (std::size_t place = 0; place < centres; ++place) {
+      settle(place, none, memory, true);
+    }
+  }
+}
+
 // Variance is invariant under translation. Subtract the first gap so a
-// nearly uniform sequence retains differences below one ulp of its mean.
+// nearly uniform sequence retains differences below one ulp of its mean. The caller
+// cites rgsafemath, once for all of its centres.
 double gapVariance(std::vector<double> &radii, double outside) {
   const std::size_t n = radii.size();
   if (n == 1) {
@@ -188,7 +181,6 @@ double gapVariance(std::vector<double> &radii, double outside) {
     }
   }
   double mean = 0.0, variance = 0.0;
-  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   if (rgsafemath_welford_variance_pop(radii.data(), n, &mean, &variance) != RGSAFEMATH_OK) {
     throw std::runtime_error("cannot compute the LSI gap variance");
   }
@@ -243,6 +235,78 @@ void selectNearestFour(std::vector<RadialPartner> &shell) {
   }
 }
 
+// The order of the partners of one centre, four or more, from the angles between
+// each two of them.
+double shellOrder(std::vector<RadialPartner> &shell, bool nearest, seams::product::Mode product,
+                  seams::product::Reduction reduction) {
+  if (nearest) {
+    selectNearestFour(shell);
+  } else {
+    std::sort(shell.begin(), shell.end(),
+              [](const RadialPartner &a, const RadialPartner &b) {
+                return a.distance < b.distance;
+              });
+  }
+  const std::size_t neighbours = shell.size();
+  for (auto &partner : shell) {
+    for (double &component : partner.direction) {
+      component /= partner.distance;
+    }
+  }
+  if (neighbours == 4) {
+    return tetrahedron(shell.data(), product, reduction);
+  }
+  double angular = 0.0;
+  std::vector<double> terms;
+  std::vector<double> rows;
+  const bool fold = reduction == seams::product::Reduction::Left;
+  // A local shell fits in a single reduction. For dense selections
+  // reduce each row of the pair triangle to keep storage linear.
+  const bool split = !fold && neighbours > 64;
+  const bool stream = split && reduction == seams::product::Reduction::Repro;
+  rgsafemath_repro_acc_t accumulator;
+  if (stream) {
+    seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
+    seams::cite::please_cite(seams::cite::CiteKey::DemmelNguyen2015);
+    accumulator = rgsafemath_repro_acc_init();
+  }
+  for (std::size_t j = 0; j + 1 < neighbours; ++j) {
+    for (std::size_t k = j + 1; k < neighbours; ++k) {
+      const double term = angularTerm(shell[j], shell[k], product);
+      if (fold) {
+        angular += term;
+      } else {
+        terms.push_back(term);
+      }
+    }
+    if (split) {
+      // Row boundaries must not round partial reproducible sums.
+      if (stream) {
+        rgsafemath_repro_acc_add_slice(&accumulator, terms.data(), terms.size());
+        terms.clear();
+        continue;
+      }
+      rows.push_back(seams::product::reduce(
+          terms.data(), static_cast<int>(terms.size()), reduction));
+      terms.clear();
+    }
+  }
+  if (stream) {
+    angular = rgsafemath_repro_acc_finalize(&accumulator);
+  }
+  if (!fold && (!split || !rows.empty())) {
+    const auto &values = split ? rows : terms;
+    angular = seams::product::reduce(
+        values.data(), static_cast<int>(values.size()), reduction);
+  }
+  // An isotropic pair has <(cos psi + 1/3)^2> = 4/9, so this factor puts
+  // the ideal-gas mean at zero for every N; it is 3/8 at N = 4.
+  const double norm =
+      9.0 / (2.0 * static_cast<double>(neighbours) *
+             static_cast<double>(neighbours - 1));
+  return 1.0 - norm * angular;
+}
+
 } // namespace
 
 void topoparam::localWaterOrder(std::span<const double> xyz,
@@ -284,10 +348,10 @@ void topoparam::localWaterOrder(std::span<const double> xyz,
   std::vector<double> squared(n * k);
   const seams::CallerOnly alone(
       n < static_cast<std::size_t>(seams::solo::nearestAtoms(static_cast<int>(k))));
-  const seams::PinSession placed;
+  const seams::team::Session placed;
   seams::prepareCompute();
   lc_set_threads(seams::poolFor(static_cast<int>(n)));
-  seams::withTeamAsleep(seams::teamWidth(), [&] {
+  seams::team::search([&] {
     linkcell::knearest_into(xyz.data(), n, lattice, k, indices.data(),
                             indices.size(), nullptr, 0.0, squared.data());
   });
@@ -318,6 +382,7 @@ void topoparam::localWaterOrder(std::span<const double> xyz,
     return;
   }
 
+  seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
   std::vector<double> radii;
   for (std::size_t i = 0; i < n; ++i) {
     radii.clear();
@@ -372,95 +437,38 @@ std::vector<double> topoparam::tetrahedralOrder(
   const bool nearest = convention == TetrahedralNeighbours::NearestFour;
   const auto product = seams::product::mode();
   const auto reduction = seams::product::reduction();
-  const bool fold = reduction == seams::product::Reduction::Left;
-  std::vector<double> terms;
-  std::vector<double> rows;
-  std::vector<RadialPartner> shell;
-  PartnerRow distances(cloud, partnerAtoms);
-  std::vector<int> near;
-  for (std::size_t row = 0; row < centreAtoms.size(); ++row) {
-    shell.clear();
-    const bool measured = distances.measure(centreAtoms[row]);
-    if (measured) {
-      const double reach = nearest ? distances.fifth() : cutoff * cutoff;
-      distances.within(reach * kReachGuard, near);
+  // The fifth partner tells whether the fourth place has a tie.
+  const nneigh::NearRows rows(cloud, centreAtoms, partnerAtoms,
+                              nearest ? nneigh::NearRows::reachFor(cloud, partnerAtoms.size(), 5)
+                                      : cutoff * (1.0 + 0x1p-20),
+                              200.0);
+  struct Memory {
+    std::vector<RadialPartner> shell;
+    std::vector<int> near;
+  };
+  settleCentres<Memory>(rows, centreAtoms.size(), [&](std::size_t place,
+                                                      const nneigh::NearRows::Row &row,
+                                                      Memory &memory, bool wraps) {
+    const double bound = nearest ? fifthSquare(row.squares) : cutoff * cutoff;
+    if (!row.last && !(bound * kReachGuard < row.sure)) {
+      return false;
     }
-    visitPartners(cloud, box, centreAtoms[row], measured ? near : partnerAtoms,
+    // A square that left the range of a normal number ranks no partner.
+    const bool ranked = !wraps && std::isnormal(bound);
+    if (ranked) {
+      partnersWithin(row, bound * kReachGuard, memory.near);
+    }
+    auto &shell = memory.shell;
+    shell.clear();
+    visitPartners(cloud, box, centreAtoms[place], ranked ? memory.near : partnerAtoms, wraps,
                   [&](double r, const auto &dr) {
                     if (nearest || r <= cutoff) {
                       shell.push_back({r, dr});
                     }
                   });
-    if (shell.size() < 4) {
-      continue;
-    }
-    if (nearest) {
-      selectNearestFour(shell);
-    } else {
-      std::sort(shell.begin(), shell.end(),
-                [](const RadialPartner &a, const RadialPartner &b) {
-                  return a.distance < b.distance;
-                });
-    }
-    const std::size_t neighbours = shell.size();
-    for (auto &partner : shell) {
-      for (double &component : partner.direction) {
-        component /= partner.distance;
-      }
-    }
-    if (neighbours == 4) {
-      result[row] = tetrahedron(shell.data(), product, reduction);
-      continue;
-    }
-    double angular = 0.0;
-    terms.clear();
-    rows.clear();
-    // A local shell fits in a single reduction. For dense selections
-    // reduce each row of the pair triangle to keep storage linear.
-    const bool split = !fold && neighbours > 64;
-    const bool stream = split && reduction == seams::product::Reduction::Repro;
-    rgsafemath_repro_acc_t accumulator;
-    if (stream) {
-      seams::cite::please_cite(seams::cite::CiteKey::Rgsafemath);
-      seams::cite::please_cite(seams::cite::CiteKey::DemmelNguyen2015);
-      accumulator = rgsafemath_repro_acc_init();
-    }
-    for (std::size_t j = 0; j + 1 < neighbours; ++j) {
-      for (std::size_t k = j + 1; k < neighbours; ++k) {
-        const double term = angularTerm(shell[j], shell[k], product);
-        if (fold) {
-          angular += term;
-        } else {
-          terms.push_back(term);
-        }
-      }
-      if (split) {
-        // Row boundaries must not round partial reproducible sums.
-        if (stream) {
-          rgsafemath_repro_acc_add_slice(&accumulator, terms.data(), terms.size());
-          terms.clear();
-          continue;
-        }
-        rows.push_back(seams::product::reduce(
-            terms.data(), static_cast<int>(terms.size()), reduction));
-        terms.clear();
-      }
-    }
-    if (stream) {
-      angular = rgsafemath_repro_acc_finalize(&accumulator);
-    }
-    if (!fold && (!split || !rows.empty())) {
-      const auto &values = split ? rows : terms;
-      angular = seams::product::reduce(
-          values.data(), static_cast<int>(values.size()), reduction);
-    }
-    // An isotropic pair has <(cos psi + 1/3)^2> = 4/9, so this factor puts
-    // the ideal-gas mean at zero for every N; it is 3/8 at N = 4.
-    const double norm =
-        9.0 / (2.0 * static_cast<double>(neighbours) *
-               static_cast<double>(neighbours - 1));
-    result[row] = 1.0 - norm * angular;
-  }
+    result[place] = shell.size() < 4 ? nan : shellOrder(shell, nearest, product, reduction);
+    return true;
+  });
   return result;
 }
 
@@ -480,19 +488,30 @@ std::vector<double> topoparam::localStructureIndex(
   const auto partnerAtoms = selectedAtoms(partners, n, "partner");
   const double nan = std::numeric_limits<double>::quiet_NaN();
   std::vector<double> result(centreAtoms.size(), nan);
-  std::vector<double> radii;
-  PartnerRow distances(cloud, partnerAtoms);
-  std::vector<int> near;
-  for (std::size_t row = 0; row < centreAtoms.size(); ++row) {
-    radii.clear();
-    double outside = std::numeric_limits<double>::infinity();
-    const bool measured = distances.measure(centreAtoms[row]);
-    if (measured) {
-      outside = rgsafemath::sqrt_inline(distances.within(cutoff * cutoff * kReachGuard, near));
+  // The closest partner beyond the cutoff is among the first 18 of a liquid.
+  const nneigh::NearRows rows(
+      cloud, centreAtoms, partnerAtoms,
+      std::max(1.25 * cutoff, nneigh::NearRows::reachFor(cloud, partnerAtoms.size(), 5)), 150.0);
+  struct Memory {
+    std::vector<double> radii;
+    std::vector<int> near;
+  };
+  settleCentres<Memory>(rows, centreAtoms.size(), [&](std::size_t place,
+                                                      const nneigh::NearRows::Row &row,
+                                                      Memory &memory, bool wraps) {
+    const double past = partnersWithin(row, cutoff * cutoff * kReachGuard, memory.near);
+    if (!row.last && !(past < row.sure)) {
+      return false;
     }
+    // A square that left the range of a normal number gives no distance.
+    const bool ranked = !wraps && std::isnormal(past);
+    double outside = ranked ? rgsafemath::sqrt_inline(past)
+                            : std::numeric_limits<double>::infinity();
+    auto &radii = memory.radii;
+    radii.clear();
     // Shiratani-Sasai includes the gap to the closest partner beyond
     // the cutoff. Other exterior distances cannot enter the variance.
-    visitPartners(cloud, box, centreAtoms[row], measured ? near : partnerAtoms,
+    visitPartners(cloud, box, centreAtoms[place], ranked ? memory.near : partnerAtoms, wraps,
                   [&](double r, const auto &) {
                     if (r <= cutoff) {
                       radii.push_back(r);
@@ -500,12 +519,11 @@ std::vector<double> topoparam::localStructureIndex(
                       outside = std::min(outside, r);
                     }
                   });
-    if (radii.empty() || !std::isfinite(outside)) {
-      continue;
-    }
     std::sort(radii.begin(), radii.end());
-    result[row] = gapVariance(radii, outside);
-  }
+    result[place] =
+        radii.empty() || !std::isfinite(outside) ? nan : gapVariance(radii, outside);
+    return true;
+  });
   return result;
 }
 

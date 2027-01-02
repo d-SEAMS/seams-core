@@ -190,17 +190,12 @@ if chemfiles_libdir != ''
   _yds_build_rpath = _yds_build_rpath + ':' + chemfiles_libdir
 endif
 
-_ring_fast_args = _args + ['-DSEAMS_EH_EXPORT']
-if cpp_id == 'gcc' or cpp_id == 'clang'
-  _ring_fast_args += ['-ffp-contract=off']
-endif
-
 ring_fast = static_library(
   'ringfast',
   'ring_count_fast.cpp',
   'ring_count_dense.cpp',
   dependencies: _deps,
-  cpp_args: _ring_fast_args,
+  cpp_args: _args + ['-DSEAMS_EH_EXPORT'],
   include_directories: _incdirs)
 
 # libyodaLib.map keeps the symbols of the linked Rust archives private, and
@@ -280,11 +275,13 @@ install_subdir(
                   'oxygen_names.hpp', 'result_file.hpp', 'hydrogen_owner.hpp',
                   'cell_axis.hpp', 'descriptor.hpp', 'xyz_text.hpp',
                   'turned_cell.hpp', 'centred.hpp', 'percentile.hpp', 'q6_summary.hpp',
-                  'image_row.hpp', 'order_rows.hpp', 'max_abs.hpp',
+                  'image_row.hpp', 'near_rows.hpp', 'order_rows.hpp', 'max_abs.hpp',
                   'real_harmonics.hpp', 'real_rows_lanes.hpp', 'weighted_rows_lanes.hpp',
-                  'delta_row.hpp', 'edge_lanes.hpp', 'eigen_products.hpp', 'frame_fit.hpp', 'ideal_shell.hpp',
+                  'delta_row.hpp', 'edge_lanes.hpp', 'scan_lanes.hpp',
+                  'eigen_products.hpp', 'frame_fit.hpp', 'ideal_shell.hpp',
                   'periodic_rows.hpp', 'cluster_rows.hpp', 'shell_bonds.hpp', 'ylm_lanes.hpp',
                   'ring_count_dense_lanes.hpp', 'octupole_lanes.hpp', 'switch_lanes.hpp',
+                  'row_lanes.hpp', 'order_blocks.hpp', 'atom_index.hpp',
                   'coverage_lanes.hpp', 'voronoi_lanes.hpp', 'radical_lanes.hpp',
                   'cosine_lanes.hpp'],
   install_dir: get_option('includedir') / 'seams',

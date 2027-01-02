@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <climits>
 #include <cstddef>
 #include <cstdint>
@@ -975,6 +976,52 @@ int &fairDepth() {
   return level;
 }
 
+namespace {
+
+double steadySeconds() {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+// When the calls may try their team again, and how long they have left it alone.
+std::atomic<double> gTeamAgain{0.0};
+std::atomic<double> gTeamPause{0.0};
+
+// The seconds of the last runs on the team, and what their long waits have added.
+std::atomic<double> gTeamWorked{0.0};
+std::atomic<double> gTeamLost{0.0};
+
+} // namespace
+
+void noteRun(double worked, double lost) {
+  if (!fairEnabled()) {
+    return;
+  }
+  const double runs = gTeamWorked.load(std::memory_order_relaxed) + worked;
+  const double waits = gTeamLost.load(std::memory_order_relaxed) + lost;
+  // One time slice can go to anyone. One thread, or linkcell's pool, takes up to
+  // twice as long as an undisturbed team.
+  const bool leave = lost > 0.0 && waits > 0.005 + 0.5 * runs;
+  // The last 50 to 100 ms count.
+  const double keep = leave ? 0.0 : runs > 0.05 ? 0.5 : 1.0;
+  gTeamWorked.store(keep * runs, std::memory_order_relaxed);
+  gTeamLost.store(keep * waits, std::memory_order_relaxed);
+  if (!leave) {
+    return;
+  }
+  const double now = steadySeconds();
+  const double again = gTeamAgain.load(std::memory_order_relaxed);
+  if (now < again) {
+    return;
+  }
+  const double last = gTeamPause.load(std::memory_order_relaxed);
+  const double pause = now - again < last ? std::min(2.0 * last, 8.0) : 0.25;
+  gTeamPause.store(pause, std::memory_order_relaxed);
+  gTeamAgain.store(now + pause, std::memory_order_relaxed);
+}
+
+bool stalled() { return steadySeconds() < gTeamAgain.load(std::memory_order_relaxed); }
+
 bool placementHeld() {
 #ifdef __linux__
   return holdsPlacement() && gApplied;
@@ -1082,17 +1129,6 @@ int loadWidth(int base) {
   }
   const int busyCpus = static_cast<int>(others + 0.5);
   return std::max(half, std::min(base, ncpu - busyCpus));
-}
-
-bool othersHoldHalf() {
-  int ncpu = 0;
-  const double others = othersLoad(ncpu);
-  return others >= 0.0 && 2.0 * others >= static_cast<double>(ncpu);
-}
-
-bool othersIdle() {
-  int ncpu = 0;
-  return othersLoad(ncpu) < 0.5;
 }
 
 PinSession::PinSession(bool team) : PinSession(team, Later{}) {

@@ -143,9 +143,6 @@ int main(int argc, char **argv) {
   std::fprintf(out, "  \"threads\": %d,\n", threads);
   std::fprintf(out, "  \"reps\": 11,\n");
   std::fprintf(out, "  \"warmup_discarded\": 1,\n");
-  std::fprintf(out, "  \"amx\": %s,\n", seams::product::amxAvailable() ? "true" : "false");
-  std::fprintf(out, "  \"avx512_vnni\": %s,\n",
-               seams::product::vnniAvailable() ? "true" : "false");
   std::fprintf(out, "  \"timing\": \"steady_clock milliseconds, one untimed call then 11\",\n");
   std::fprintf(out, "  \"labels\": [\n");
 
@@ -300,58 +297,7 @@ int main(int argc, char **argv) {
     seams::product::setReduction(seams::product::Reduction::Left);
   }
 
-  // Synthetic GEMMs. These shapes are not d-SEAMS kernels. They locate the
-  // size at which Ozaki-II INT8 can beat an AVX-512 FP64 GEMM on this CPU.
-  std::fprintf(out, "\n  ],\n  \"synthetic_gemm\": [\n");
-  bool firstG = true;
-  for (int n : {32, 64, 128, 256, 512}) {
-    const auto nn = static_cast<std::size_t>(n);
-    std::vector<double> A(nn * nn);
-    std::vector<double> B(nn * nn);
-    std::vector<double> C(nn * nn);
-    std::srand(1);
-    for (std::size_t i = 0; i < A.size(); i++) {
-      A[i] = (std::rand() % 2000) / 1000.0 - 1.0;
-      B[i] = (std::rand() % 2000) / 1000.0 - 1.0;
-    }
-    const auto fp = time11([&] {
-      seams::product::gemm(n, n, n, A.data(), n, B.data(), n, C.data(), n,
-                           seams::product::Mode::Fp64, nullptr);
-    });
-    const auto oz = time11([&] {
-      seams::product::gemm(n, n, n, A.data(), n, B.data(), n, C.data(), n,
-                           seams::product::Mode::OzakiII, nullptr,
-                           seams::product::Int8Backend::Auto);
-    });
-    // One accuracy sample against the FP64 result, not a certificate.
-    std::vector<double> Cfp(C.size());
-    std::vector<double> Coz(C.size());
-    seams::product::gemm(n, n, n, A.data(), n, B.data(), n, Cfp.data(), n,
-                         seams::product::Mode::Fp64, nullptr);
-    const auto info = seams::product::gemm(n, n, n, A.data(), n, B.data(), n, Coz.data(), n,
-                                           seams::product::Mode::OzakiII, nullptr,
-                                           seams::product::Int8Backend::Auto);
-    double maxAbs = 0.0;
-    for (std::size_t i = 0; i < Cfp.size(); i++) {
-      maxAbs = std::max(maxAbs, std::fabs(Cfp[i] - Coz[i]));
-    }
-    if (!firstG) {
-      std::fprintf(out, ",\n");
-    }
-    firstG = false;
-    char a[64], b[64], c[64], d[64], e[64], f[64], g[64], h[64], i[64];
-    const double flops = 2.0 * static_cast<double>(n) * n * n;
-    std::fprintf(out,
-                 "    {\"n\": %d, \"backend\": \"%s\", \"moduli\": %d, "
-                 "\"fp64_median_ms\": %s, \"fp64_min_ms\": %s, \"fp64_max_ms\": %s, "
-                 "\"ozaki2_median_ms\": %s, \"ozaki2_min_ms\": %s, \"ozaki2_max_ms\": %s, "
-                 "\"max_abs_vs_fp64\": %s, \"fp64_gflops\": %s, \"ozaki2_gflops\": %s}",
-                 n, info.backend, info.moduli, jsonNum(fp.median, a, 64), jsonNum(fp.lo, b, 64),
-                 jsonNum(fp.hi, c, 64), jsonNum(oz.median, d, 64), jsonNum(oz.lo, e, 64),
-                 jsonNum(oz.hi, f, 64), jsonNum(maxAbs, g, 64),
-                 jsonNum(fp.median > 0 ? flops / (fp.median * 1e6) : 0, h, 64),
-                 jsonNum(oz.median > 0 ? flops / (oz.median * 1e6) : 0, i, 64));
-  }
+  std::fprintf(out, "\n  ],\n  \"short_dots\": [\n");
   // Short dot, the CHILL shape: length 7 complex is 14 real multiplies.
   {
     std::vector<double> x(14), y(14);
@@ -372,7 +318,6 @@ int main(int argc, char **argv) {
     const auto d2 = time11([&] { batch(seams::product::Mode::Dot2); });
     const auto o1 = time11([&] { batch(seams::product::Mode::OzakiI); });
     const auto o2 = time11([&] { batch(seams::product::Mode::OzakiII); });
-    std::fprintf(out, ",\n");
     char a[64], b[64], c[64], d[64];
     std::fprintf(out,
                  "    {\"n\": 14, \"note\": \"20000 real dots of length 14 per sample\", "

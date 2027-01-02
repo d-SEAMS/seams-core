@@ -530,10 +530,18 @@ TEST_CASE("fused q4 q6 and q-bar match the cutoff Steinhardt", "[ql][chill]") {
     std::vector<double> fq4, fq6, fq4bar, fq6bar;
     auto fused = cloud;
     REQUIRE(chill::q4q6ChillPlus(fused, 3.5, 1, fq4, fq6, fq4bar, fq6bar));
-    REQUIRE(maxAbs(q4.ql, fq4) < 1e-12);
-    REQUIRE(maxAbs(q6.ql, fq6) < 1e-12);
-    REQUIRE(maxAbs(q4.qlBar, fq4bar) < 1e-12);
-    REQUIRE(maxAbs(q6.qlBar, fq6bar) < 1e-12);
+    REQUIRE(q4.ql == fq4);
+    REQUIRE(q6.ql == fq6);
+    REQUIRE(q4.qlBar == fq4bar);
+    REQUIRE(q6.qlBar == fq6bar);
+    // Neither does a call for the third order invariants change an order.
+    for (const auto *order : {&q4, &q6}) {
+      const auto whole =
+          chill::steinhardtQlCutoff(cloud, 3.5, order == &q4 ? 4 : 6, 1, true, true);
+      REQUIRE(whole.ql == order->ql);
+      REQUIRE(whole.qlBar == order->qlBar);
+      REQUIRE(whole.wl.size() == order->ql.size());
+    }
     for (int i = 0; i < cloud.nop; i++) {
       REQUIRE(fused.pts[static_cast<std::size_t>(i)].iceType ==
               labeled.pts[static_cast<std::size_t>(i)].iceType);
@@ -598,13 +606,52 @@ TEST_CASE("fused q6 on a triclinic cell matches the cutoff call", "[ql][chill]")
   std::vector<double> fq4, fq6, fq4bar, fq6bar;
   auto fused = cloud;
   REQUIRE(chill::q4q6ChillPlus(fused, 3.5, 1, fq4, fq6, fq4bar, fq6bar));
-  REQUIRE(maxAbs(q6.ql, fq6) < 1e-12);
-  REQUIRE(maxAbs(q6.qlBar, fq6bar) < 1e-12);
+  REQUIRE(q6.ql == fq6);
+  REQUIRE(q6.qlBar == fq6bar);
   for (int i = 0; i < cloud.nop; i++) {
     REQUIRE(fused.pts[static_cast<std::size_t>(i)].iceType ==
             molSys::atom_state_type::cubic);
     REQUIRE(labeled.pts[static_cast<std::size_t>(i)].iceType ==
             molSys::atom_state_type::cubic);
+  }
+}
+
+TEST_CASE("an order does not depend on the numbers that name the atoms", "[ql][solid]") {
+  // A melted frame, so that the shells differ in size.
+  auto cloud = iceIc(3);
+  std::mt19937 rng(60101);
+  std::uniform_real_distribution<double> shift(-0.5, 0.5);
+  for (auto &p : cloud.pts) {
+    p.x += shift(rng);
+    p.y += shift(rng);
+    p.z += shift(rng);
+  }
+  std::vector<int> offsets, cols;
+  REQUIRE(nneigh::orthoFullCsr(cloud, nullptr, 3.5, offsets, cols));
+  // In turn, with gaps, too large for a table, and from below zero on.
+  using Name = int (*)(int);
+  const Name names[] = {[](int i) { return i + 1; }, [](int i) { return 3 * i + 7; },
+                        [](int i) { return 2000000000 - i; }, [](int i) { return i - 20; }};
+  for (const int l : {3, 4, 6}) {
+    const auto expected = chill::steinhardtQlCutoff(cloud, 3.5, l, 1, true);
+    for (const Name name : names) {
+      INFO("l " << l << " first ID " << name(0));
+      auto named = cloud;
+      named.idIndexMap.clear();
+      std::vector<std::vector<int>> rows(static_cast<std::size_t>(cloud.nop));
+      for (int i = 0; i < cloud.nop; ++i) {
+        const auto at = static_cast<std::size_t>(i);
+        named.pts[at].atomID = name(i);
+        named.idIndexMap[name(i)] = i;
+        rows[at].push_back(name(i));
+        for (int k = offsets[at]; k < offsets[at + 1]; ++k) {
+          rows[at].push_back(name(cols[static_cast<std::size_t>(k)]));
+        }
+      }
+      const auto found = chill::steinhardtQl(named, rows, l);
+      CHECK(found.ql == expected.ql);
+      CHECK(found.qlBar == expected.qlBar);
+    }
   }
 }
 
@@ -647,7 +694,7 @@ TEST_CASE("local q4 and q6 do not need the averaged row", "[ql][solid]") {
     for (int order : {4, 6}) {
       const auto full = chill::steinhardtQlCutoff(*cloud, 3.5, order, 1, true);
       const auto local = chill::steinhardtQlCutoff(*cloud, 3.5, order, 1, false);
-      REQUIRE(maxAbs(full.ql, local.ql) < 1e-12);
+      REQUIRE(full.ql == local.ql);
     }
   }
 }

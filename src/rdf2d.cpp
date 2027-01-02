@@ -394,11 +394,8 @@ rdf2::sampleRDF_AA(const molSys::PointCloud<molSys::Point<double>, double> &yClo
   {
     // Empty when its allocation failed, so the sum below adds nothing.
     std::vector<int> local;
-    std::vector<double> row;
-    errors.run([&] {
-      row.resize(static_cast<std::size_t>(std::max(nop, 0)));
-      local.assign(histogram.size(), 0);
-    });
+    gen::SquareRow row;
+    errors.run([&] { local.assign(histogram.size(), 0); });
 #ifdef SEAMS_HAS_OPENMP
 #pragma omp for schedule(dynamic, 16)
 #endif
@@ -406,16 +403,12 @@ rdf2::sampleRDF_AA(const molSys::PointCloud<molSys::Point<double>, double> &yClo
       errors.run([&] {
         const auto rest = static_cast<std::size_t>(nop - iatom - 1);
         const double *at = &xyz[3 * static_cast<std::size_t>(iatom)];
-        if (!images.squared(at, at + 3, rest, row.data(), reach)) {
-          for (std::size_t k = 0; k < rest; k++) {
-            row[k] = gen::periodicDistSq(frame, yCloud, iatom, iatom + 1 + static_cast<int>(k));
-          }
-        }
-        for (std::size_t k = 0; k < rest; k++) {
-          if (row[k] <= reach) {
-            binPair(rgsafemath::sqrt_inline(row[k]), cutoff, binwidth, nbin, local.data());
-          }
-        }
+        row.measure(images, at, at + 3, rest, reach);
+        row.mark(reach);
+        const double *squares = row.squares().data();
+        row.eachMarked([&](std::size_t k) {
+          binPair(rgsafemath::sqrt_inline(squares[k]), cutoff, binwidth, nbin, local.data());
+        });
       });
     }
 #ifdef SEAMS_HAS_OPENMP

@@ -380,7 +380,7 @@ by [towncrier](https://towncrier.readthedocs.io/).
   for up to 4096 molecules while another process keeps a core busy. Such a
   call could wait 10 to 20 ms for that core.
 - seams-core asks for minimage 0.2.2 or newer.
-  minimage 0.2.2 prefixes its C entry points with minimage_.
+  minimage 0.2.2 prefixes its C entry points with `minimage_`.
 - seams-core asks for rgsafemath 0.20.6 or newer, up from 0.7.0.
   Release 0.8.0 repairs compensated sums, Ozaki products and reproducible sums.
 

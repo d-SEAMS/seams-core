@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <type_traits>
 
 #include <rgsafemath.hpp>
 #include <rgsafemath_lanes.hpp>
@@ -64,13 +65,35 @@ auto dispatch(const Avx512 &avx512, const Avx2 &avx2, const Narrow &narrow) {
   return narrow();
 }
 
+// Calls call with the degree and with mirror as types, for l = 3, 4 and 6.
+template <class Call> void withDegree(int orderL, bool mirror, const Call &call) {
+  const auto with = [&](auto degree) {
+    if (mirror) {
+      call(degree, std::true_type{});
+    } else {
+      call(degree, std::false_type{});
+    }
+  };
+  switch (orderL) {
+  case 3:
+    return with(std::integral_constant<int, 3>{});
+  case 4:
+    return with(std::integral_constant<int, 4>{});
+  case 6:
+    return with(std::integral_constant<int, 6>{});
+  default:
+    return;
+  }
+}
+
 } // namespace
 
 #ifdef RGSAFEMATH_LANES_X86
-#define SEAMS_YLM_PICK(call)                                                                       \
-  dispatch([&] { return avx512::call; }, [&] { return avx2::call; }, [&] { return sse2::call; })
+#define SEAMS_YLM_PICK(...)                                                                        \
+  dispatch([&] { return avx512::__VA_ARGS__; }, [&] { return avx2::__VA_ARGS__; },                 \
+           [&] { return sse2::__VA_ARGS__; })
 #else
-#define SEAMS_YLM_PICK(call) dispatch(0, 0, [&] { return scalar::call; })
+#define SEAMS_YLM_PICK(...) dispatch(0, 0, [&] { return scalar::__VA_ARGS__; })
 #endif
 
 void ylm12AddBonds(const double *dx, const double *dy, const double *dz, int n,
@@ -80,46 +103,36 @@ void ylm12AddBonds(const double *dx, const double *dy, const double *dz, int n,
   }
 }
 
-bool ylmSumRows4(int orderL, const double *dx, const double *dy, const double *dz, double *rows,
-                 int stride, int nKeep) {
-  if (nKeep < 1 || nKeep > 2 * orderL + 1 || stride < 2 * nKeep) {
-    return false;
-  }
-  switch (orderL) {
-  case 4:
-    return SEAMS_YLM_PICK(sumRows4<4>(dx, dy, dz, rows, stride, nKeep));
-  case 6:
-    return SEAMS_YLM_PICK(sumRows4<6>(dx, dy, dz, rows, stride, nKeep));
-  default:
-    return false;
-  }
+void ylmOrders(int orderL, bool mirror, const double *dx, const double *dy, const double *dz,
+               const int *offsets, int atoms, double prefactor, double *rows, int stride,
+               double *ql) {
+  withDegree(orderL, mirror, [&](auto degree, auto half) {
+    SEAMS_YLM_PICK(orders<decltype(degree)::value, decltype(half)::value>(
+        dx, dy, dz, offsets, atoms, prefactor, rows, stride, ql));
+  });
 }
 
-bool ylmLocalQl(int orderL, const double *dx, const double *dy, const double *dz, int nbonds,
-                const int *nUsed, double prefactor, double *ql) {
-  if ((orderL != 4 && orderL != 6) || nbonds < 0 || nUsed == nullptr || ql == nullptr) {
-    return false;
-  }
-  if (orderL == 4) {
-    SEAMS_YLM_PICK(localQl<4>(dx, dy, dz, nbonds, nUsed, prefactor, ql));
-  } else {
-    SEAMS_YLM_PICK(localQl<6>(dx, dy, dz, nbonds, nUsed, prefactor, ql));
-  }
-  return true;
+void ylmAverages(int orderL, bool mirror, const double *rows, int stride, const int *offsets,
+                 const int *cols, int begin, int end, double prefactor, double *ql) {
+  withDegree(orderL, mirror, [&](auto degree, auto half) {
+    SEAMS_YLM_PICK(averages<decltype(degree)::value, decltype(half)::value>(
+        rows, stride, offsets, cols, begin, end, prefactor, ql));
+  });
+}
+
+void ylmCorrelations(int orderL, bool mirror, const double *rows, int stride, const int *ends,
+                     const int *kept, int slots, int begin, int end, double *mean) {
+  withDegree(orderL, mirror, [&](auto degree, auto half) {
+    SEAMS_YLM_PICK(correlations<decltype(degree)::value, decltype(half)::value>(
+        rows, stride, ends, kept, slots, begin, end, mean));
+  });
 }
 
 void ylmBatch(int orderL, const double *dx, const double *dy, const double *dz, int n, double *re,
               double *im) {
-  switch (orderL) {
-  case 3:
-    return SEAMS_YLM_PICK(batch<3>(dx, dy, dz, n, re, im));
-  case 4:
-    return SEAMS_YLM_PICK(batch<4>(dx, dy, dz, n, re, im));
-  case 6:
-    return SEAMS_YLM_PICK(batch<6>(dx, dy, dz, n, re, im));
-  default:
-    return;
-  }
+  withDegree(orderL, false, [&](auto degree, auto) {
+    SEAMS_YLM_PICK(batch<decltype(degree)::value>(dx, dy, dz, n, re, im));
+  });
 }
 
 #undef SEAMS_YLM_PICK

@@ -534,6 +534,14 @@ class ChangelogChecks(unittest.TestCase):
         self.tree.write("changelog.d/{}/+control-empty.fixed.md".format(P2), "\n")
         self.fails("check_changelog.py", "{}/+control-empty.fixed.md is empty".format(P2))
 
+    def test_word_that_renders_as_a_link(self):
+        self.tree.patch_releases()
+        name = "changelog.d/{}/+control-prefix.fixed.md".format(P2)
+        for body in ("The C names begin with seams_.\n", "seams_ begins the C names,\nnot dseams_\n"):
+            with self.subTest(body=body):
+                self.tree.write(name, body)
+                self.fails("check_changelog.py", "+control-prefix.fixed.md has seams_ outside backticks")
+
     def test_repeat_across_releases(self):
         self.tree.patch_releases()
         body = self.tree.read("changelog.d/+mpi-measured-cut.fixed.md")

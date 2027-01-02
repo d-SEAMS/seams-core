@@ -27,11 +27,13 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <thread>
 #include <utility>
@@ -662,13 +664,17 @@ TEST_CASE("CHILL and CHILL+ bonds are the same on both sides of the size that st
     Cloud cloud;
     std::vector<std::vector<int>> rows;
   };
-  std::vector<Frame> frames;
-  for (const int cells : {5, 6, 7, 10, 11, 12, 13}) {
-    Cloud cloud = jittered(iceIc(8 * cells * cells * cells), 0.8, 26);
-    auto rows = nneigh::neighListO(3.5, cloud, 1);
-    frames.push_back({std::move(cloud), std::move(rows)});
-  }
-  // Every bond with the bits of its correlation, then the ice type.
+  std::map<int, Frame> frames;
+  const auto frameOf = [&frames](int atoms) -> const Frame & {
+    Frame &frame = frames[atoms];
+    if (frame.rows.empty()) {
+      frame.cloud = jittered(iceIcSites(atoms), 0.8, 26);
+      frame.rows = nneigh::neighListO(3.5, frame.cloud, 1);
+    }
+    return frame;
+  };
+  // Every bond with the bits of its correlation, then the ice type, and the
+  // averaged q6 of each atom.
   const auto bondsOf = [](const Frame &frame, int width, bool plus) {
     const Width team(width);
     Cloud cloud = frame.cloud;
@@ -689,6 +695,9 @@ TEST_CASE("CHILL and CHILL+ bonds are the same on both sides of the size that st
       }
       out.push_back(static_cast<std::uint64_t>(p.iceType));
     }
+    for (const double q6 : chill::getq6(cloud, frame.rows)) {
+      out.push_back(std::bit_cast<std::uint64_t>(q6));
+    }
     return out;
   };
   struct Restore {
@@ -704,20 +713,21 @@ TEST_CASE("CHILL and CHILL+ bonds are the same on both sides of the size that st
          {Reduction::Left, Reduction::Pairwise, Reduction::Neumaier, Reduction::Repro}) {
       seams::product::setMode(mode);
       seams::product::setReduction(sum);
-      const int from = seams::harmonics::bondTeamAtoms(mode, sum);
-      const auto above = std::find_if(frames.begin(), frames.end(),
-                                      [from](const Frame &f) { return f.cloud.nop >= from; });
-      REQUIRE(above != frames.begin());
-      REQUIRE(above != frames.end());
-      for (const Frame *frame : {&*(above - 1), &*above}) {
-        for (const bool plus : {false, true}) {
-          const auto serial = bondsOf(*frame, 1, plus);
-          REQUIRE(serial.size() > static_cast<std::size_t>(5 * frame->cloud.nop));
-          for (const int width : kWidths) {
-            INFO(seams::product::modeName(mode)
-                 << " " << seams::product::reductionName(sum) << ", " << frame->cloud.nop
-                 << " atoms, width " << width << (plus ? ", CHILL+" : ", CHILL"));
-            REQUIRE(bondsOf(*frame, width, plus) == serial);
+      const int each = seams::solo::bondAtoms(mode, sum);
+      for (const int width : {2, 4, 8}) {
+        // The size on an idle machine, and the one beside a busy process.
+        for (const int from : {each * width, 128 * each}) {
+          for (const int atoms : {from - 1, from}) {
+            const Frame &frame = frameOf(atoms);
+            for (const bool plus : {false, true}) {
+              INFO(seams::product::modeName(mode)
+                   << " " << seams::product::reductionName(sum) << ", " << atoms
+                   << " atoms, width " << width << (plus ? ", CHILL+" : ", CHILL"));
+              const auto serial = bondsOf(frame, 1, plus);
+              // An ice type and a q6 for each atom, and the bonds.
+              REQUIRE(serial.size() > static_cast<std::size_t>(2 * atoms));
+              REQUIRE(bondsOf(frame, width, plus) == serial);
+            }
           }
         }
       }
@@ -741,13 +751,7 @@ TEST_CASE("k-nearest rows and q_l are the same on both sides of the size that st
     frames.push_back({std::move(cloud), std::move(rows)});
   };
   // Half of the smallest crystal and five whole ones.
-  Cloud half = iceIc(64);
-  half.nop = 32;
-  half.pts.resize(32);
-  for (int id = 33; id <= 64; ++id) {
-    half.idIndexMap.erase(id);
-  }
-  add(std::move(half));
+  add(iceIcSites(32));
   for (const int cells : {2, 3, 4, 5, 6}) {
     add(iceIc(8 * cells * cells * cells));
   }
@@ -793,17 +797,17 @@ TEST_CASE("k-nearest rows and q_l are the same on both sides of the size that st
         const auto alone = [](const Frame &frame) {
           return seams::solo::orderRows(frame.rows);
         };
-        for (const Frame *frame : aroundTheSize(alone)) {
-          const auto orderAt = [&](int width) {
-            const Width team(width);
-            return chill::steinhardtQl(frame->cloud, frame->rows, l);
-          };
-          const auto serial = orderAt(1);
-          for (const int width : kWidths) {
+        for (const int width : {2, 4, 8}) {
+          const Width team(width);
+          for (const Frame *frame : aroundTheSize(alone)) {
             INFO(seams::product::modeName(mode)
                  << " " << seams::product::reductionName(sum) << ", l " << l << ", "
                  << frame->cloud.nop << " atoms, width " << width);
-            const auto order = orderAt(width);
+            const auto serial = [&] {
+              const Width one(1);
+              return chill::steinhardtQl(frame->cloud, frame->rows, l);
+            }();
+            const auto order = chill::steinhardtQl(frame->cloud, frame->rows, l);
             requireSameBits(order.ql, serial.ql);
             requireSameBits(order.qlBar, serial.qlBar);
           }

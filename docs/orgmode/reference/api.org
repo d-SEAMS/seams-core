@@ -190,6 +190,11 @@ averages \(q=0\) for every \(N\).
 Both conventions return quiet NaN when fewer than four neighbours are
 available.
 
+Both conventions measure a neighbour at its nearest image. In a tilted
+cell that image can lie past half the narrowest width of the cell. If
+the search for it throws ~gen::mic::RangeError~, the order keeps the
+[[file:../user/howto/sheared-cells.org][wrapped difference]].
+
 In 2.19.1, ~SEAMS_PRODUCT~
 controls the three-component dot product between unit bond vectors.
 ~SEAMS_SUM~ controls the sum of the squared angular terms. Set both
@@ -209,7 +214,8 @@ I = \frac{1}{N}\sum_{i=1}^{N}\left(\Delta_i-\bar\Delta\right)^2 .
 \]
 
 The last gap reaches the first partner beyond the cutoff.  A centre with no
-partner inside the cutoff, or none beyond it, returns quiet NaN.
+partner inside the cutoff, or none beyond it, returns quiet NaN.  The
+radii are those of the nearest images, as for the tetrahedral order.
 Tied radii contribute zero gaps. For example, the radii 1, 1, 2, 3
 and 5 with cutoff 2 give the gaps 0, 1 and 1. Their population
 variance is 2/9. The radius 5 has no effect.
@@ -247,7 +253,8 @@ A nanometer file uses ~0.265,0.315~.
 
 * Fast q4 and q6
 
-Degrees 4 and 6 on an orthorhombic or restricted-triclinic cutoff shell use the solid-harmonic kernel inside ~chill::steinhardtQlCutoff~.
+Degrees 3, 4 and 6 use one Cartesian kernel that takes several atoms at once.
+~chill::steinhardtQlCutoff~, ~chill::steinhardtQl~ and ~chill::steinhardtQlMutual~ differ only in the list of neighbours that they give to it.
 ~seams_q4q6~ in =include/seams.h= is the installed pair on ~libseams~.
 It writes local ~q4~ and ~q6~.
 ~seams_frame_q4_q6~ in =bindings/cxx/seams_lang.h= returns both local values and, when the pointers are non-null, the Lechner-Dellago averages.

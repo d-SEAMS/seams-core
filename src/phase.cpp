@@ -7,17 +7,23 @@
 #include <generic.hpp>
 #include <hydrogen_owner.hpp>
 #include <image_row.hpp>
+#include <near_rows.hpp>
 #include <neighbours.hpp>
+#include <team_run.hpp>
+#include <team_sizes.hpp>
+#include <thread_team.hpp>
 #include <topo_fingerprint.hpp>
 #include <vec3.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace {
 
@@ -229,23 +235,75 @@ std::vector<double> phase::localDensity(
   std::vector<double> rho(static_cast<std::size_t>(yCloud.nop), 0.0);
   const double r2 = rcut * rcut;
   const double vol = (4.0 / 3.0) * 3.14159265358979323846 * rcut * rcut * rcut;
+  const auto nop = rho.size();
+  // How many atoms are around each. A pair counts for both of its atoms.
+  std::vector<int> found(nop, 0);
+  const auto fromList = [&] {
+    std::vector<int> offsets, cols;
+    if (!nneigh::orthoFullCsr(yCloud, nullptr, rcut, offsets, cols, true)) {
+      return false;
+    }
+    for (std::size_t i = 0; i < nop; i++) {
+      found[i] += offsets[i + 1] - offsets[i];
+    }
+    for (const int j : cols) {
+      ++found[static_cast<std::size_t>(j)];
+    }
+    return true;
+  };
   const gen::ImageRow images(yCloud);
-  const std::vector<double> xyz = gen::ImageRow::pack(yCloud);
-  const auto nop = static_cast<std::size_t>(std::max(yCloud.nop, 0));
-  std::vector<double> row(nop);
-  for (std::size_t i = 0; i < nop; i++) {
-    if (!images.squared(&xyz[3 * i], xyz.data(), nop, row.data(), r2)) {
-      for (std::size_t j = 0; j < nop; j++) {
-        row[j] =
-            seams::vec3::squared(gen::relDist(yCloud, static_cast<int>(j), static_cast<int>(i)));
+  // The rows of a few atoms take less than their list. Half a list takes about two
+  // thirds of the time of a whole one.
+  const gen::FracBox &box = images.box();
+  const double pairs = 0.5 * static_cast<double>(nop) * static_cast<double>(nop);
+  const bool few = box.ok && nneigh::NearRows::pairTime(box, pairs) <
+                                 0.65 * nneigh::NearRows::listTime(yCloud, box, nop, rcut);
+  if (few || !fromList()) {
+    const std::vector<double> xyz = gen::ImageRow::pack(yCloud);
+    // Rounding can put a square between these two on either side of the cutoff.
+    const double less = r2 * (1.0 - 0x1p-40);
+    const double more = r2 * (1.0 + 0x1p-40);
+    std::atomic<bool> sure{true};
+    const seams::CallerOnly alone(nneigh::NearRows::pairTime(box, pairs) <
+                                  20e3 * (seams::solo::crowded() ? 8.0 : 1.0));
+    const auto parts = static_cast<std::size_t>(seams::team::parts(seams::team::width()));
+    std::vector<std::vector<int>> counts(parts);
+    seams::team::run({parts, parts}, [&](std::size_t stage, std::size_t part, int) {
+      if (stage > 0) {
+        // The sum over the parts for one share of the atoms.
+        for (std::size_t i = nop * part / parts; i < nop * (part + 1) / parts; i++) {
+          for (const std::vector<int> &count : counts) {
+            found[i] += count[i];
+          }
+        }
+        return;
+      }
+      std::vector<int> &count = counts[part];
+      count.assign(nop, 0);
+      gen::SquareRow row;
+      // Every parts-th row, as the rows become shorter.
+      for (std::size_t i = part; i < nop; i += parts) {
+        const double *at = xyz.data() + 3 * i;
+        row.measure(images, at, at + 3, nop - i - 1, more);
+        std::size_t inside = row.mark(less);
+        if (inside != row.mark(more)) {
+          sure.store(false, std::memory_order_relaxed);
+          inside = row.mark(std::nextafter(r2, 0.0));
+        }
+        count[i] += static_cast<int>(inside);
+        row.eachMarked([&](std::size_t k) { ++count[i + 1 + k]; });
+      }
+    });
+    // The list decides such a pair from the stored places, for a frame of any size.
+    if (few && !sure) {
+      const std::vector<int> rounded = std::exchange(found, std::vector<int>(nop, 0));
+      if (!fromList()) {
+        found = rounded;
       }
     }
-    row[i] = r2;
-    int n = 0;
-    for (const double d2 : row) {
-      n += d2 < r2 ? 1 : 0;
-    }
-    rho[i] = static_cast<double>(n) / vol;
+  }
+  for (std::size_t i = 0; i < nop; i++) {
+    rho[i] = static_cast<double>(found[i]) / vol;
   }
   return rho;
 }
